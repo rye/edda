@@ -39,6 +39,12 @@ test("messages are grouped in plain words and lead with whether anything is wron
 	});
 });
 
+test("contradicting routes count as handled, and a worker without that class has none", () => {
+	expect(outcomes().counts).not.toHaveProperty("identity_conflict");
+	expect(groups(outcomes({ counts: { identity_conflict: 7 } })).Handled).toBe(990_007n);
+	expect(why({ classification: "identity_conflict" })).toBe("Contradicts a stored system");
+});
+
 test("only rejected messages are marked, and not by color alone", () => {
 	expect(show(outcomes())).toContain("outcome-warning");
 	expect(show(outcomes({ counts: { rejected: 0 }, kinds: without("rejected") }))).not.toContain("outcome-warning");

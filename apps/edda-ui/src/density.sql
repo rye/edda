@@ -29,6 +29,8 @@ age_edges AS MATERIALIZED (
 	CROSS JOIN LATERAL (
 		SELECT max((stamp->>0) COLLATE "C") AS latest
 		FROM jsonb_array_elements(provenance->'v') AS stamp
+		-- A plotted route is not an observation of the system.
+		WHERE coalesce(stamp->>2,'') NOT LIKE 'route:%'
 	) clock
 	-- Same expression and inclusive box operator as the system directory.
 	WHERE world='live' AND kind='system'

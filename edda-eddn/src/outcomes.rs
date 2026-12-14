@@ -39,6 +39,8 @@ pub enum Classification {
 	Applied,
 	Duplicate,
 	Ignored,
+	/// Every new fact contradicts the stored identity of its system.
+	IdentityConflict,
 	TestMessage,
 	UnsupportedSchema,
 	UnsupportedEvent,
@@ -48,10 +50,11 @@ pub enum Classification {
 }
 
 impl Classification {
-	pub const ALL: [Self; 9] = [
+	pub const ALL: [Self; 10] = [
 		Self::Applied,
 		Self::Duplicate,
 		Self::Ignored,
+		Self::IdentityConflict,
 		Self::TestMessage,
 		Self::UnsupportedSchema,
 		Self::UnsupportedEvent,
@@ -66,6 +69,7 @@ impl Classification {
 			Self::Applied => "applied",
 			Self::Duplicate => "duplicate",
 			Self::Ignored => "ignored",
+			Self::IdentityConflict => "identity_conflict",
 			Self::TestMessage => "test_message",
 			Self::UnsupportedSchema => "unsupported_schema",
 			Self::UnsupportedEvent => "unsupported_event",

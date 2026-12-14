@@ -137,6 +137,30 @@ mod tests {
 	/// Every spatial write of a message takes its position from the system
 	/// patch, so each schema that carries one must refuse it here.
 	#[test]
+	fn every_route_hop_checks_its_coordinates() -> Result<()> {
+		let envelope = |far: f64| {
+			let hop = |address: u64, x: f64| json!({"StarSystem": "Hop", "SystemAddress": address, "StarPos": [0, x, 0]});
+			json!({
+				"$schemaRef": "https://eddn.edcd.io/schemas/navroute/1",
+				"message": {
+					"event": "NavRoute", "timestamp": "2026-10-31T00:00:00Z",
+					"Route": [hop(1, 0.0), hop(2, far), hop(3, 0.0)],
+				},
+			})
+		};
+		assert_eq!(eddn_patches(&envelope(1e6))?.len(), 3);
+		for far in [1_000_001.0, -1e7, 1e64] {
+			let error = eddn_patches(&envelope(far)).expect_err("far hop");
+			assert_eq!(
+				error.downcast_ref(),
+				Some(&Implausible("coordinates")),
+				"{far}"
+			);
+		}
+		Ok(())
+	}
+
+	#[test]
 	fn every_positioned_message_checks_its_coordinates() -> Result<()> {
 		for (schema, event) in [
 			("journal/1", "FSDJump"),

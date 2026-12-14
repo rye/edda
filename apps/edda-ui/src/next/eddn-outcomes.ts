@@ -12,11 +12,12 @@ export const OTHER = "(other)";
 
 export type GroupId = "handled" | "not-live" | "unsupported" | "waiting" | "rejected" | "unknown";
 
-/** The classes of version 1, each with its group and what it means. */
+/** The known classes, each with its group and what it means. */
 export const classes: ReadonlyMap<string, { group: GroupId; label: string }> = new Map([
 	["applied", { group: "handled", label: "Stored" }],
 	["duplicate", { group: "handled", label: "Already stored" }],
 	["ignored", { group: "handled", label: "Nothing to store" }],
+	["identity_conflict", { group: "handled", label: "Contradicts a stored system" }],
 	["test_message", { group: "not-live", label: "Test message" }],
 	["ignored_outside_scope", { group: "not-live", label: "Outside the worker's area" }],
 	["unsupported_schema", { group: "unsupported", label: "Unsupported schema" }],
@@ -24,6 +25,9 @@ export const classes: ReadonlyMap<string, { group: GroupId; label: string }> = n
 	["deferred_unlocated_or_ambiguous", { group: "waiting", label: "System not known, or not certain" }],
 	["rejected", { group: "rejected", label: "Rejected" }],
 ]);
+
+/** Classes added to version 1 later. A worker that does not publish one has none. */
+const addedClasses: ReadonlySet<string> = new Set(["identity_conflict"]);
 
 const groupLabels: [Exclude<GroupId, "unknown">, string, string][] = [
 	["handled", "Handled", "Stored, or had nothing new to store."],
@@ -104,7 +108,7 @@ export function readOutcomes(value: unknown): Reading {
 		counts.set(name, count);
 	}
 	// A missing class would otherwise read as zero.
-	if ([...classes.keys()].some(name => !counts.has(name))) return malformed;
+	if ([...classes.keys()].some(name => !counts.has(name) && !addedClasses.has(name))) return malformed;
 	const kinds = value.kinds.map(readKind);
 	if (!kinds.every(kind => kind !== undefined)) return malformed;
 	const groups: Group[] = groupLabels.map(([id, label, note]) =>

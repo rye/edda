@@ -123,9 +123,31 @@ the whole read, and the error names the row.
 
 System names follow each EDDN contract: discovery/all-bodies messages use
 `SystemName`, Codex uses `System`, commodity uses `systemName`, and the other
-supported dedicated schemas use `StarSystem`. Scope admission and projection
+supported located schemas use `StarSystem`. Scope admission and projection
 share that resolver. `FSSAllBodiesFound.Count` updates the public body count;
 the disallowed personal discovery `Progress` field is not projected.
+
+`navroute/1` lists the systems of a plotted route. Each hop supplies a system's
+name, coordinates and main-star class, and never a body, a station or a visit.
+Route fields carry a `route:` source prefix in provenance. Any other source
+replaces them at any observation time, and a route fills only missing fields. A
+repeat of a known system writes no entity or evidence row. If two routes report
+different spellings of one value, the larger canonical value hash wins. A hop
+whose name (ignoring ASCII case) or coordinates (to within 1/64 Ly, half the
+game's grid) disagree with the stored system is not applied. Its address is
+listed in `IngestReport::identity_conflicts`; other hops still apply. When a
+visit or dump corrects the name or place that a route reported, the remaining
+route fields of that system are removed.
+
+`dockinggranted/1` and `dockingdenied/1` name a station by market ID without a
+location. They update the name and type of a stored station, newest observation
+first, and leave its position and position time unchanged, including for
+carriers. `LandingPad` is a pad number and a denial reason describes the
+requesting ship, so neither is projected. A station type of `Unknown` is ignored.
+Docking for an unknown station writes
+nothing. When an observation only refreshes the times of unchanged values,
+`apply` updates provenance and leaves the row's stored data, including a large
+market, in place.
 
 Observation identity excludes uploader/gateway/receipt/source. Live, Legacy, and
 unknown clients are separate; unknown schemas and test forms are ignored. Adapters

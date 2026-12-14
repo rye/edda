@@ -273,7 +273,10 @@ The `systems` array preserves request order and returns each canonical decimal
 `address` with `status` equal to `found` or `unknown`. A found system has a
 `stations` array and any available `name`, `coords` in XYZ light years,
 `mainStarClass`, `bodyCount`, and `observed_at` (the oldest available name or
-coordinate observation). Stations expose projected `name`, `type`,
+coordinate observation). `mainStarClass` is a spectral class such as `K1V` from
+Spansh, or the bare class such as `K` when only a plotted route has reported it.
+Match the class letters rather than the whole string. For a system known only
+from a route, `observed_at` is the time the route was plotted. Stations expose projected `name`, `type`,
 `landingPads`, `services`, `distanceToArrival` in light seconds, and
 `padInferredFromType`, a pad-size hint from the station type that is present only
 when no pads were observed. Missing projected fields are omitted. Spansh ingestion projects a spectral class when
@@ -451,9 +454,22 @@ across the galaxy, so the store continues growing. Commodity messages can become
 projectable after a baseline or located Journal observation establishes their
 system. Missing or ambiguous locations are deferred and held in the queue;
 out-of-box records are ignored and expire. Replay after baseline to recover
-earlier deferred commodity observations. Messages that no projector consumes
-are reported as `unsupported_schema` or `unsupported_event`, and EDDN's `*/test`
-schemas as `test_message`. Worker output includes sequence,
+earlier deferred commodity observations.
+
+Plotted routes (`navroute/1`) are admitted hop by hop: galaxy-wide mode admits
+every located hop, and box mode admits the hops inside the box. A message is
+outside when no hop is admitted, and an empty route is accepted and writes
+nothing. One impossible position anywhere in a route rejects the whole message.
+A route with no applied hop and at least one contradicting hop has the
+classification `identity_conflict` and expires like other handled messages;
+`identity_conflicts` in the worker output lists the addresses, also when other
+hops were applied. Docking messages (`dockinggranted/1`, `dockingdenied/1`) have
+no system, so box mode uses the stored position of the station with that market
+ID. A docking message for an unknown station is deferred and held.
+
+Messages that no projector consumes are reported as `unsupported_schema` or
+`unsupported_event`, and EDDN's `*/test` schemas as `test_message`. Worker output
+includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
 outcome. `ack.json` is authoritative and diagnostic state may lag if its write
 fails. After each ACK publication the worker also upserts its status and
@@ -681,7 +697,8 @@ assumes that worker supported the same schemas and events as the installed
 binary; bound the sequences with `--from` and `--through` where that does not
 hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
-without coordinates, are held with the reason `outcome_unknown`. The command
+without coordinates, are held with the reason `outcome_unknown`. So are routes and
+docking messages, which older workers acknowledged without projecting. The command
 never changes a recorded outcome. Sequences that an earlier cleanup deleted are
 recorded without an outcome and reported as `already_deleted`. It can run beside
 the worker and capture, and an interrupted run continues where it stopped.
@@ -1201,7 +1218,8 @@ EDDN archive message timestamp. The importer fixes `age_reference` when the tall
 starts and keeps it across periodic publications and resume. The row's
 `observed_at` still records each publication. Store rescans use the newest
 provenance stamp on the system entity and the read transaction's start time,
-which is also the row's `observed_at`.
+which is also the row's `observed_at`. Plotted-route stamps do not count as
+observations of a system, so a system known only from routes has unknown age.
 The missing Spansh clock sentinel counts as unknown for both paths.
 
 Schema 1 snapshots have four values per cell and still render in the Bun
@@ -1446,6 +1464,8 @@ Use `--from` to narrow the dates probed. Journal files import before Commodity
 files. A missing `Journal.CarrierJump`, `Journal.Docked`, `Journal.FSDJump`, or
 `Journal.Location` archive holds back Commodity imports for that day. Other
 missing Journal families stay pending while Commodity imports can proceed.
+Docking files import after the same day's `Journal.Docked` file. Their messages
+for stations that are still unknown are not retried once the file has a receipt.
 
 Each processed day/family file has a PostgreSQL receipt keyed by scope. Later
 runs skip its metadata check and ignore republications with a new ETag. The
@@ -1481,7 +1501,9 @@ Discovery constructs completed-date EDGalaxyData `YYYY-MM/Family-DATE.jsonl.bz2`
 URLs and HEAD-pins them; no body is downloaded. Dates are UTC, until-exclusive,
 maximum 31 days, and may not include today. Missing selected family files fail
 explicitly. Discovery defaults to every family the projector reads. Use
-`--families` to select a subset of available families. Commodity and Journal
+`--families` to select a subset of available families. The archive has no
+`Journal.DockingGranted` or `Journal.DockingDenied` files for earlier years, so
+leave those families out of older ranges. Commodity and Journal
 families enter the same scoped `ingest_eddn` path as live data. Capture must
 already own the capture lock. The explicit finite catch-up range/list is pinned
 in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.

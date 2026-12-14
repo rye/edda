@@ -489,6 +489,10 @@ impl Tallies {
 		}
 	}
 	pub fn archive(&mut self, record: &Value) {
+		// Routes observe no system, and docking messages name stored stations.
+		if edda_galaxy::eddn_identity::Identity::of(record).is_some() {
+			return;
+		}
 		let m = &record["message"];
 		if m["marketId"].as_u64().is_some() {
 			self.categories

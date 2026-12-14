@@ -359,3 +359,26 @@ async fn repeated_messages_complete_a_list_that_lost_signals() -> Result<()> {
 	assert_eq!(fixture.version().await?, version);
 	fixture.stop().await
 }
+
+/// An unchanged row value is left in place when only its time is newer, but a
+/// list that an earlier build stored as reported must still be rewritten.
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL fixture proof"]
+async fn newer_equal_list_replaces_an_unnormalized_one() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let mut raw = named("CARRIER A");
+	raw["TimeRemaining"] = json!(12.5);
+	fixture
+		.ingest(&message(OLD, "a", std::slice::from_ref(&raw)), "eddn")
+		.await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.entity SET data=jsonb_set(data,'{signals}',$1) WHERE kind='system'",
+	)
+	.bind(json!([raw]))
+	.execute(&mut fixture.db)
+	.await?;
+	fixture.ingest(&message(NEW, "a", &[raw]), "eddn").await?;
+	let system = read_system(&mut fixture.db, 1).await?.unwrap();
+	assert_eq!(system["signals"], json!([named("CARRIER A")]));
+	fixture.stop().await
+}

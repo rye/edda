@@ -77,7 +77,7 @@ async fn plans_overlapping_finalized_days_and_discovers_later_gaps() -> Result<(
 	}
 	expected.sort_unstable_by_key(|&(day, family)| {
 		let by_name = ["Commodity", "Outfitting", "Shipyard"].contains(&family);
-		(by_name, day, family)
+		(family.ends_with(".FCMaterials"), by_name, day, family)
 	});
 	assert_eq!(
 		work.archives
@@ -280,7 +280,13 @@ async fn unavailable_days_do_not_starve_later_downloads() -> Result<()> {
 			.iter()
 			.map(|&(_, family, _)| family)
 			.collect::<Vec<_>>()
-			.ends_with(&["Commodity", "Outfitting", "Shipyard"])
+			.ends_with(&[
+				"Commodity",
+				"Outfitting",
+				"Shipyard",
+				"CAPI.FCMaterials",
+				"Journal.FCMaterials"
+			])
 	);
 	assert_eq!(
 		work.pending
@@ -481,7 +487,17 @@ mod postgres {
 		let earlier = observation("FSDJump", "2024-05-01T06:00:00Z", 60);
 		let later = observation("Location", "2024-05-01T08:00:00Z", 80);
 		let location_url = || probe(first, "Journal.Location").url;
-		let by_name_urls = || ["Commodity", "Outfitting", "Shipyard"].map(|f| probe(first, f).url);
+		// In the order of the projector's list, which is also that of the probes.
+		let by_name_urls = || {
+			[
+				"Commodity",
+				"Outfitting",
+				"Shipyard",
+				"CAPI.FCMaterials",
+				"Journal.FCMaterials",
+			]
+			.map(|f| probe(first, f).url)
+		};
 		let [commodity_url, stock_urls @ ..] = by_name_urls();
 		let request = |method| move |url| (method, url);
 		let probes = || {
@@ -511,6 +527,17 @@ mod postgres {
 					"header": {"gameversion": "4.0"},
 					"message": {"marketId": 9, "systemName": "Fixture", "stationName": "Port",
 						"timestamp": "2024-05-01T08:00:00Z", "modules": ["Int_Fixture"]},
+				})])?,
+			),
+			// The same day's outfitting file is the first to name this station.
+			(
+				(first, "CAPI.FCMaterials"),
+				archive(&[json!({
+					"$schemaRef": "https://eddn.edcd.io/schemas/fcmaterials_capi/1",
+					"header": {"gameversion": "CAPI-Live-market"},
+					"message": {"event": "FCMaterials", "MarketID": 9, "CarrierID": "AAA-00A",
+						"timestamp": "2024-05-01T08:00:00Z",
+						"Items": {"sales": {"1": {"id": 1, "name": "a", "price": 1, "stock": 1}}}},
 				})])?,
 			),
 		]))?;
@@ -578,9 +605,17 @@ mod postgres {
 		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 2);
 		assert_eq!(
 			report["archive_gap_fill"]["pending_archives"],
-			json!(["Outfitting", "Shipyard"].map(
-				|family| json!({"day":first,"family":family,"state":"gap pending migration 0063"})
-			))
+			json!(
+				[
+					"Outfitting",
+					"Shipyard",
+					"CAPI.FCMaterials",
+					"Journal.FCMaterials"
+				]
+				.map(
+					|family| json!({"day":first,"family":family,"state":"gap pending migration 0063"})
+				)
+			)
 		);
 		assert_eq!(
 			report["archive_gap_fill"]["deferred_archives"],
@@ -595,7 +630,7 @@ mod postgres {
 		);
 		edda_galaxy::migrate(&mut connection).await?;
 		let report = run().await?;
-		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 2);
+		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 4);
 		assert_eq!(
 			fixture.drain_requests(),
 			["HEAD", "GET"]
@@ -604,10 +639,10 @@ mod postgres {
 				.collect::<Vec<_>>()
 		);
 		let stored: Vec<String> =
-			sqlx::query_scalar("SELECT symbols[1] FROM edda_galaxy.station_stock")
+			sqlx::query_scalar("SELECT symbols[1] FROM edda_galaxy.station_stock ORDER BY kind")
 				.fetch_all(&mut connection)
 				.await?;
-		assert_eq!(stored, ["int_fixture"]);
+		assert_eq!(stored, ["a", "int_fixture"]);
 		let duplicate_count: i64 = sqlx::query_scalar("SELECT duplicate_messages FROM edda_galaxy.archive_receipt WHERE day=$1 AND family='Journal.Location'")
 			.bind(first).fetch_one(&mut connection).await?;
 		assert_eq!(duplicate_count, 1);

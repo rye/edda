@@ -1,14 +1,17 @@
 //! Modules and ships for sale, from EDDN `outfitting/2`, `outfitting/3` and
-//! `shipyard/2` messages.
+//! `shipyard/2` messages, and the materials that fleet carriers trade, from
+//! `fcmaterials_journal/1` and `fcmaterials_capi/1`.
 use crate::{
 	IngestReport, Patch,
 	eddn_identity::{self, Identity},
 	plausible,
 };
 use anyhow::{Context, Result, ensure};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection};
 use std::sync::Once;
+
+mod materials;
 
 /// `source` of every row, numbered as in the body projections.
 const EDDN: i16 = 3;
@@ -28,25 +31,29 @@ pub const MISSING: &str = "the station stock table is missing; run migrate (migr
 pub enum Kind {
 	Module,
 	Ship,
+	/// On-foot materials that the bartender of a fleet carrier sells.
+	MaterialSale,
+	/// On-foot materials that the bartender of a fleet carrier buys.
+	MaterialPurchase,
+}
+
+/// One complete list in its stored form.
+#[derive(Debug, PartialEq)]
+pub(crate) struct List {
+	kind: Kind,
+	/// Sorted and without repeats.
+	symbols: Vec<String>,
+	/// Price and quantity by symbol, for materials.
+	items: Option<Value>,
 }
 
 impl Kind {
-	/// What messages of a schema such as `outfitting/2` list.
-	#[must_use]
-	pub fn of_schema(schema: &str) -> Option<Self> {
+	/// What messages of a schema such as `outfitting/2` list. A message about
+	/// materials has two lists, so its schema has no single kind.
+	pub(crate) fn of_schema(schema: &str) -> Option<Self> {
 		match schema {
 			"outfitting/2" | "outfitting/3" => Some(Self::Module),
 			"shipyard/2" => Some(Self::Ship),
-			_ => None,
-		}
-	}
-
-	/// What messages of an archive family list.
-	#[must_use]
-	pub fn of_archive_family(family: &str) -> Option<Self> {
-		match family {
-			"Outfitting" => Some(Self::Module),
-			"Shipyard" => Some(Self::Ship),
 			_ => None,
 		}
 	}
@@ -56,38 +63,95 @@ impl Kind {
 		match self {
 			Self::Module => "module",
 			Self::Ship => "ship",
+			Self::MaterialSale => "material_sale",
+			Self::MaterialPurchase => "material_purchase",
 		}
 	}
 
-	/// The reported symbols in their stored form. A missing or null list is
-	/// unknown. An empty list says that nothing is for sale.
-	fn list(self, message: &Value) -> Result<Option<Vec<String>>> {
-		let field = match self {
-			Self::Module => "modules",
-			Self::Ship => "ships",
+	/// The list of this kind in a message. A missing or null list is unknown. An
+	/// empty list says that nothing is offered.
+	fn list(self, message: &Value) -> Result<Option<List>> {
+		let (symbols, items) = match self {
+			Self::Module | Self::Ship => {
+				let field = if self == Self::Module {
+					"modules"
+				} else {
+					"ships"
+				};
+				let Some(symbols) = names(message, field)? else {
+					return Ok(None);
+				};
+				(symbols, None)
+			}
+			Self::MaterialSale | Self::MaterialPurchase => {
+				let sale = self == Self::MaterialSale;
+				let Some(offers) = materials::offers(&message["Items"], sale)? else {
+					return Ok(None);
+				};
+				(offers.keys().cloned().collect(), Some(json!(offers)))
+			}
 		};
-		let Some(list) = message.get(field).filter(|list| !list.is_null()) else {
-			return Ok(None);
-		};
-		let list = list
-			.as_array()
-			.with_context(|| format!("{field} must be an array"))?;
-		plausible::check_list_length(list.len())?;
-		let mut symbols = list
-			.iter()
-			.map(|entry| {
-				// `outfitting/3` adds the price and ID of each module.
-				let name = entry.as_str().or_else(|| entry["Name"].as_str());
-				let symbol = symbol(name.with_context(|| format!("missing name in {field}"))?);
-				ensure!(!symbol.is_empty(), "empty symbol in {field}");
-				plausible::check_symbol(&symbol)?;
-				Ok(symbol)
-			})
-			.collect::<Result<Vec<_>>>()?;
-		symbols.sort_unstable();
-		symbols.dedup();
-		Ok(Some(symbols))
+		Ok(Some(List {
+			kind: self,
+			symbols,
+			items,
+		}))
 	}
+}
+
+/// The lists in a message, or `None` if such messages have none.
+pub(crate) fn lists(identity: Identity, message: &Value) -> Result<Option<Vec<List>>> {
+	let kinds = match identity {
+		Identity::Stock(kind) => vec![kind],
+		Identity::Materials => vec![Kind::MaterialSale, Kind::MaterialPurchase],
+		Identity::Route | Identity::Docking => return Ok(None),
+	};
+	let lists = kinds.into_iter().map(|kind| kind.list(message));
+	Ok(Some(
+		lists.filter_map(Result::transpose).collect::<Result<_>>()?,
+	))
+}
+
+/// Whether messages of a schema such as `outfitting/2` fill the table.
+#[must_use]
+pub fn stores_schema(schema: &str) -> bool {
+	matches!(
+		Identity::of_schema(schema),
+		Some(Identity::Stock(_) | Identity::Materials)
+	)
+}
+
+/// Whether messages of an archive family fill the table.
+#[must_use]
+pub fn stores_archive_family(family: &str) -> bool {
+	crate::PROJECTED_EDDN
+		.iter()
+		.any(|(schema, _, value)| *value == family && stores_schema(schema))
+}
+
+/// The symbols in a field that lists modules or ships.
+fn names(message: &Value, field: &str) -> Result<Option<Vec<String>>> {
+	let Some(list) = message.get(field).filter(|list| !list.is_null()) else {
+		return Ok(None);
+	};
+	let list = list
+		.as_array()
+		.with_context(|| format!("{field} must be an array"))?;
+	plausible::check_list_length(list.len())?;
+	let mut symbols = list
+		.iter()
+		.map(|entry| {
+			// `outfitting/3` adds the price and ID of each module.
+			let name = entry.as_str().or_else(|| entry["Name"].as_str());
+			let symbol = symbol(name.with_context(|| format!("missing name in {field}"))?);
+			ensure!(!symbol.is_empty(), "empty symbol in {field}");
+			plausible::check_symbol(&symbol)?;
+			Ok(symbol)
+		})
+		.collect::<Result<Vec<_>>>()?;
+	symbols.sort_unstable();
+	symbols.dedup();
+	Ok(Some(symbols))
 }
 
 /// `$Name_name;` and `Name` are the same symbol. Unlike commodity symbols these
@@ -105,19 +169,19 @@ fn symbol(name: &str) -> String {
 		.replace(['$', ';'], "")
 }
 
-/// Merge the station's name and position, and its list when the message is Live,
-/// in one transaction. Without the table nothing is merged, and the message has
-/// the outcome of an unsupported schema, so that it stays held.
+/// Merge the station's name and position, if the message has them, and its lists
+/// when the message is Live, in one transaction. Without the table nothing is
+/// merged, and the message has the outcome of an unsupported schema, so that it
+/// stays held. A list of materials for an unknown carrier is deferred.
 pub(crate) async fn ingest(
 	db: &mut PgConnection,
-	kind: Kind,
+	identity: Identity,
 	world: &str,
-	message: &Value,
+	lists: Vec<List>,
 	patches: Vec<Patch>,
 	source: &str,
 	latest: &str,
 ) -> Result<IngestReport> {
-	let symbols = kind.list(message)?;
 	if !installed(db).await? {
 		static WARNED: Once = Once::new();
 		WARNED.call_once(|| eprintln!("warning: {MISSING}. Its messages stay held"));
@@ -129,24 +193,34 @@ pub(crate) async fn ingest(
 	let station = patches.first().context("station identity missing")?;
 	let (market, time) = (station.key.clone(), station.time.clone());
 	let mut tx = db.begin().await?;
-	let identity = Identity::Stock(kind);
 	let mut report =
 		eddn_identity::ingest(&mut tx, identity, world, patches, source, latest).await?;
-	if world == "live"
-		&& !crate::beyond_tolerance(&time, latest)
-		&& let Some(symbols) = symbols
-	{
-		let (written, older) = write(&mut tx, kind, &market, &time, &symbols).await?;
-		if written {
-			report.classification = "applied";
-			report.reason = None;
-			report.applied += 1;
-			report.duplicate = false;
-			report.ignored = false;
-		} else if older {
-			report.dropped_older_fields += 1;
-			if report.ignored {
-				report.reason = Some(crate::ignored_reason(report.dropped_older_fields, 0));
+	if report.classification == eddn_identity::DEFERRED {
+		return Ok(report);
+	}
+	if crate::beyond_tolerance(&time, latest) {
+		// Materials change no station field, so nothing has counted them yet.
+		report.skipped_future_patches = report.skipped_future_patches.max(1);
+		if report.ignored {
+			report.reason = Some(crate::ignored_reason(
+				report.dropped_older_fields,
+				report.skipped_future_patches,
+			));
+		}
+	} else if world == "live" {
+		for list in &lists {
+			let (written, older) = write(&mut tx, &market, &time, list).await?;
+			if written {
+				report.classification = "applied";
+				report.reason = None;
+				report.applied += 1;
+				report.duplicate = false;
+				report.ignored = false;
+			} else if older {
+				report.dropped_older_fields += 1;
+				if report.ignored {
+					report.reason = Some(crate::ignored_reason(report.dropped_older_fields, 0));
+				}
 			}
 		}
 	}
@@ -157,17 +231,17 @@ pub(crate) async fn ingest(
 /// Returns whether the row was written, and whether the stored one is newer.
 async fn write(
 	db: &mut PgConnection,
-	kind: Kind,
 	market: &str,
 	time: &str,
-	symbols: &[String],
+	list: &List,
 ) -> Result<(bool, bool)> {
 	Ok(sqlx::query_as(include_str!("station_stock.sql"))
 		.bind(market)
-		.bind(kind.as_str())
+		.bind(list.kind.as_str())
 		.bind(time)
 		.bind(EDDN)
-		.bind(symbols)
+		.bind(&list.symbols)
+		.bind(&list.items)
 		.fetch_one(db)
 		.await?)
 }
@@ -184,9 +258,11 @@ pub async fn installed(db: &mut PgConnection) -> Result<bool> {
 	)
 }
 
-/// The modules and ships a station sells, each with the time its list was last
-/// seen, or `None` for an unknown station. A kind without a report is absent,
-/// and an empty list means that nothing was for sale.
+/// What a station sells, and the materials a fleet carrier buys. Each list has
+/// the time it was last seen, and lists of materials have `items` with the price
+/// and quantity of each symbol. A kind without a report is absent, and an empty
+/// list means that nothing was offered. The result is `None` for an unknown
+/// station.
 ///
 /// # Errors
 /// Returns an error if the database read fails.
@@ -197,6 +273,7 @@ pub async fn read_station_stock(db: &mut PgConnection, market_id: u64) -> Result
 				'system_address',e.data->'position'->'systemAddress'),
 			k.kind,jsonb_build_object('symbols',k.symbols,
 				'observed_at',to_char(k.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
+				|| CASE WHEN k.items IS NULL THEN '{}' ELSE jsonb_build_object('items',k.items) END
 		 FROM edda_galaxy.entity e LEFT JOIN edda_galaxy.station_stock k ON k.market_id=e.key
 		 WHERE e.world='live' AND e.kind='station' AND e.key=$1",
 	)
@@ -215,8 +292,10 @@ pub async fn read_station_stock(db: &mut PgConnection, market_id: u64) -> Result
 }
 
 /// The nearest stations whose newest list has `name`, with the time it was last
-/// seen. Carriers are included at their last reported position. Reports cover
-/// only a part of all stations.
+/// seen. Materials also have `price` and `quantity`: the stock of a sale, or the
+/// demand of a purchase. Carriers are included at their last reported position,
+/// which can be older or newer than the list. Reports cover only a part of all
+/// stations.
 ///
 /// # Errors
 /// Returns an error if an argument is out of bounds or the database read fails.
@@ -277,5 +356,7 @@ pub async fn find_stock(
 	}
 }
 
+#[cfg(test)]
+mod materials_tests;
 #[cfg(test)]
 mod tests;

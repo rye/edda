@@ -109,7 +109,7 @@ fn every_schema_gives_one_normalized_list() -> Result<()> {
 	] {
 		let list = kind.list(&message)?;
 		assert_eq!(
-			list.as_deref(),
+			list.map(|list| list.symbols).as_deref(),
 			expected
 				.map(|list| list.into_iter().map(str::to_owned).collect::<Vec<_>>())
 				.as_deref(),

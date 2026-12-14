@@ -466,7 +466,9 @@ classification `identity_conflict` and expires like other handled messages;
 `identity_conflicts` in the worker output lists the addresses, also when other
 hops were applied. Docking messages (`dockinggranted/1`, `dockingdenied/1`) have
 no system, so box mode uses the stored position of the station with that market
-ID. A docking message for an unknown station is deferred and held.
+ID. A docking message for an unknown station is deferred and held. Messages about
+carrier materials (`fcmaterials_journal/1`, `fcmaterials_capi/1`) follow the same
+rule for their carrier.
 
 Messages that no projector consumes are reported as `unsupported_schema` or
 `unsupported_event`, and EDDN's `*/test` schemas as `test_message`. Worker output
@@ -699,10 +701,9 @@ binary; bound the sequences with `--from` and `--through` where that does not
 hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
 without coordinates, are held with the reason `outcome_unknown`. So are routes,
-docking, outfitting and shipyard messages and exobiology scans, which older workers
-acknowledged without
-projecting. The command
-never changes a recorded outcome. Sequences that an earlier cleanup deleted are
+docking, outfitting, shipyard and carrier materials messages and exobiology
+scans, which older workers acknowledged without projecting. The command never
+changes a recorded outcome. Sequences that an earlier cleanup deleted are
 recorded without an outcome and reported as `already_deleted`. It can run beside
 the worker and capture, and an interrupted run continues where it stopped.
 
@@ -1464,9 +1465,11 @@ same projection scope.
 The command probes unreceipted families from the oldest eligible day forward
 and counts only days with importable archives toward `--max-days` (1 to 31).
 Use `--from` to narrow the dates probed. Journal files import before Commodity,
-Outfitting and Shipyard files. A missing `Journal.CarrierJump`, `Journal.Docked`,
-`Journal.FSDJump`, or `Journal.Location` archive holds back those three families
-for that day. Other missing Journal families stay pending while they can proceed.
+Outfitting and Shipyard files, and those before `CAPI.FCMaterials` and
+`Journal.FCMaterials`, which only name a carrier that the others can store. A
+missing `Journal.CarrierJump`, `Journal.Docked`, `Journal.FSDJump`, or
+`Journal.Location` archive holds back those five families for that day. Other
+missing Journal families stay pending while they can proceed.
 Docking files import after the same day's `Journal.Docked` file. Their messages
 for stations that are still unknown are not retried once the file has a receipt.
 
@@ -1476,9 +1479,9 @@ download is deleted after the receipt commits. The gap cache retains at most
 one interrupted download for reuse. The projector preserves the newest
 observation timestamp. `duplicate_messages` includes both live copies and
 copies already committed by a partial archive run. `deferred_archives` in the
-fill report counts deferred Commodity, Outfitting and Shipyard observations by day
-and family. Those files receive receipts after processing, so later runs do not
-retry them. To replay one after Journal or baseline data locates its systems,
+fill report counts deferred observations of those five families by day and
+family. Those files receive receipts after processing, so later runs do not
+retry them. To replay one after other data stores its systems or carriers,
 delete the row of that day and family from
 `edda_galaxy.archive_receipt` and run `fill-gaps` again.
 
@@ -1508,13 +1511,14 @@ explicitly. Discovery defaults to every family the projector reads. Use
 `--families` to select a subset of available families. The archive has no
 `Journal.DockingGranted` or `Journal.DockingDenied` files for earlier years, so
 leave those families out of older ranges. `Journal.ScanOrganic` files start in
-July 2026. All selected
-families enter the same scoped `ingest_eddn` path as live data. Capture must
-already own the capture lock. The explicit finite catch-up range/list is pinned
-in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.
-Explicit additions within the same pinned range are allowed to close a later
-finalized day; previous artifacts must remain in the list. `fill-gaps` can run
-independently of this pin and without a listener running.
+July 2026, and those of `CAPI.FCMaterials` and `Journal.FCMaterials` in
+September 2022. All selected families enter the same scoped `ingest_eddn` path
+as live data. Capture must already own the capture lock. The explicit finite
+catch-up range/list is pinned in a ledger, imports/downloads are receipted, and
+an identical rerun is a no-op. Explicit additions within the same pinned range
+are allowed to close a later finalized day; previous artifacts must remain in
+the list. `fill-gaps` can run independently of this pin and without a listener
+running.
 
 Current-day files are mutable raw JSONL, so finalized bzip2 archives are preferred.
 They cannot fill the partial-day gap to a listener started today until that day
@@ -1960,6 +1964,52 @@ DROP TABLE edda_galaxy.station_stock;
 DELETE FROM edda_galaxy.migration WHERE version = 63;
 COMMIT;
 ```
+
+### Carrier materials
+
+Live `fcmaterials_journal/1` and `fcmaterials_capi/1` messages say which on-foot
+materials the bartender of a fleet carrier sells and buys, at what price. They
+fill `edda_galaxy.station_stock` as well, so they need migration 0063 and its
+grants, and no other migration. The
+[galaxy crate](../edda-galaxy/README.md#materials-that-fleet-carriers-trade)
+describes the row rules.
+
+On a store that has migration 0063, restart the worker with the updated binary,
+then replay the held messages. The listener does not need a restart. Without the
+table, the worker keeps these messages held as `unsupported_schema`, a replay
+of either schema refuses to start, an archive import stops, and `fill-gaps`
+reports both families as `gap pending migration 0063`.
+
+Earlier workers held these messages as `unsupported_schema`. Project them beside
+the running worker; without `--apply` the command only counts them:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay \
+  --schema fcmaterials_journal/1 --schema fcmaterials_capi/1 --apply
+```
+
+A message never creates its carrier. While the carrier is unknown, the message
+stays held as `deferred_unlocated_or_ambiguous`. The worker does not retry it by
+itself: run the same command again once a commodity, docking or other message has
+stored the carrier. Lists do not depend on the order of messages, so a replay can
+be interrupted and repeated. For `fill-gaps`, both families are new: days that it
+had filled are pending again for them.
+
+Three published days had 2,205 messages about 318 carriers. Projecting them took
+1.8 MB of WAL and 0.7 seconds per 1,000 messages in an unoptimized build, and
+repeating them 0.25 MB and the same time without changing a row. They gave 636
+rows. The table and its indexes grew to 2.5 MB without a vacuum, and hold 0.6 MB
+when compact, so about 2 KB per carrier.
+
+To remove these lists and keep the others, return the worker to an earlier build
+and run:
+
+```sql
+DELETE FROM edda_galaxy.station_stock WHERE kind IN ('material_sale', 'material_purchase');
+```
+
+The messages that were handled by then are not held anymore, and retention
+deletes them.
 
 ### Exobiology scans
 
@@ -2533,16 +2583,17 @@ cargo fmt --all -- --check
 
 ## Bootstrap replay order
 
-Discovery and `catch-up` sort **all selected dates together**: every
-`Journal.*` artifact precedes every `Commodity`, `Outfitting` and `Shipyard`
-artifact. Caller-supplied lists
-are sorted too; unknown archive filename families are refused. This establishes
-new system identities/positions before those are scope filtered. Within each
-phase dates and URLs give deterministic ordering. A completed import of those families
-with deferred records is replayed on a later invocation, allowing recovery of
-older unsafe-order runs after Journals establish locations. Still-unknown
-systems remain deferred; artifact completion attests traversal, not projection
-of every record.
+Discovery and `catch-up` sort **all selected dates together**. Every `Journal.*`
+artifact precedes every `Commodity`, `Outfitting` and `Shipyard` artifact,
+except `Journal.FCMaterials`: it and `CAPI.FCMaterials` come last, because the
+others can store the carriers that they name. Caller-supplied lists are sorted
+too; unknown archive filename families are refused. This establishes new system
+identities/positions before those are scope filtered. Within each phase dates
+and URLs give deterministic ordering. A completed import of any family after the
+first phase that has deferred records is replayed on a later invocation,
+allowing recovery of older unsafe-order runs after Journals establish locations.
+Messages about still-unknown systems and carriers remain deferred; artifact
+completion attests traversal, not projection of every record.
 
 After the baseline, the parent stops its own continuous worker, runs the finite
 raw queue replay below, then resumes the continuous worker. `--once` captures a finite observed sequence watermark, then opens consecutive

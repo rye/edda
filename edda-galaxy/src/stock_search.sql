@@ -1,5 +1,6 @@
--- Stations within $6 light years that list symbol $2, nearest first. $8 chooses
--- where to start: at the few stations with the symbol, or at the nearby systems.
+-- Stations within $6 light years that list symbol $2, nearest first, with its
+-- price and quantity if the kind has them. $8 chooses where to start: at the few
+-- stations with the symbol, or at the nearby systems.
 -- OFFSET 0 keeps each lookup tied to the row that it belongs to.
 WITH listed AS MATERIALIZED (
 	SELECT st.key,st.data->>'name' AS name,st.data->>'type' AS type,
@@ -67,5 +68,9 @@ SELECT jsonb_build_object('market_id',market_id,'station_name',name,'station_typ
 	'system_address',system_address,'system_name',system_name,'coords',coords,
 	'distance_ly',distance,
 	'observed_at',to_char(observed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+	|| coalesce((
+		SELECT k.items->$2 FROM edda_galaxy.station_stock k
+		WHERE k.market_id=measured.market_id AND k.kind=$1
+	),'{}')
 FROM measured WHERE distance<=$6
 ORDER BY distance,system_address,market_id LIMIT $7

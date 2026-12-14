@@ -2,7 +2,8 @@
 //!
 //! A `navroute/1` message lists the systems of a plotted route. A docking
 //! message names a station by market ID and carries no location. An outfitting or
-//! shipyard message names a station and, like a commodity message, its system.
+//! shipyard message names a station and, like a commodity message, its system. A
+//! list of carrier materials has only the market ID and callsign of the carrier.
 use crate::{
 	IngestReport, Patch, Precedence, coords, expand_provenance, hash, id, ignored, merge,
 	normalize_jsonb, patch, plausible, stock::Kind, text, world,
@@ -23,7 +24,12 @@ pub enum Identity {
 	Route,
 	Docking,
 	Stock(Kind),
+	/// Materials that a fleet carrier's bartender sells and buys.
+	Materials,
 }
+
+/// Outcome of a message whose system or station is not stored.
+pub(crate) const DEFERRED: &str = "deferred_unlocated_or_ambiguous";
 
 impl Identity {
 	#[must_use]
@@ -40,21 +46,26 @@ impl Identity {
 		match schema {
 			"navroute/1" => Some(Self::Route),
 			"dockinggranted/1" | "dockingdenied/1" => Some(Self::Docking),
+			"fcmaterials_journal/1" | "fcmaterials_capi/1" => Some(Self::Materials),
 			_ => Kind::of_schema(schema).map(Self::Stock),
 		}
 	}
 }
 
-/// The stored position of the station a docking message names. `None` means the
-/// message has no usable identity or the station is not stored.
+/// The stored position of the station that a docking or materials message is
+/// about. `None` means that the message has no usable identity or that the station
+/// is not stored.
 ///
 /// # Errors
 /// Returns an error if the database read fails.
 pub async fn station_position(db: &mut PgConnection, envelope: &Value) -> Result<Option<Value>> {
 	let m = &envelope["message"];
-	let (Ok(market), Ok(_)) = (id(&m["MarketID"]), text(m, "StationName")) else {
+	let Ok(market) = id(&m["MarketID"]) else {
 		return Ok(None);
 	};
+	if Identity::of(envelope) == Some(Identity::Docking) && text(m, "StationName").is_err() {
+		return Ok(None);
+	}
 	Ok(sqlx::query_scalar(
 		"SELECT coalesce(data->'position','null'::jsonb) FROM edda_galaxy.entity
 		 WHERE world=$1 AND kind='station' AND key=$2",
@@ -117,6 +128,9 @@ pub(crate) fn patches(identity: Identity, m: &Value, time: &str) -> Result<Vec<P
 			time,
 			json!({"name": text(m, "stationName")?, "position": {"system": text(m, "systemName")?}}),
 		)]),
+		// The callsign is already the station's name, and CarrierName is a display
+		// name. Neither changes the station.
+		Identity::Materials => Ok(vec![patch("station", id(&m["MarketID"])?, time, json!({}))]),
 	}
 }
 
@@ -219,16 +233,18 @@ pub(crate) async fn ingest(
 ) -> Result<IngestReport> {
 	let source = match identity {
 		Identity::Route => format!("{ROUTE_PREFIX}{source}"),
-		Identity::Docking | Identity::Stock(_) => source.to_owned(),
+		Identity::Docking | Identity::Stock(_) | Identity::Materials => source.to_owned(),
 	};
 	let mut stored = stored(db, world, &patches).await?;
 	let mut conflicts = Vec::new();
 	let mut gains = Vec::new();
 	let mut older = 0;
 	for mut patch in patches {
-		if identity == Identity::Docking && !stored.contains_key(&patch.key) {
+		if matches!(identity, Identity::Docking | Identity::Materials)
+			&& !stored.contains_key(&patch.key)
+		{
 			return Ok(IngestReport {
-				classification: "deferred_unlocated_or_ambiguous",
+				classification: DEFERRED,
 				..ignored()
 			});
 		}

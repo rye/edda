@@ -1,20 +1,23 @@
 import { expect, test } from "bun:test";
+import { remember, type History } from "../src/next/eddn-health";
 import type { EddnStatusFeed } from "../src/next/feeds";
 import { iso, type EddnDays } from "../src/next/timeline-data";
-import { eddnLane, gapMarks } from "../src/next/timeline-eddn";
+import { databaseTime, eddnLane, gapMarks } from "../src/next/timeline-eddn";
 import { capture, gap, liveFeed, liveWorker, now } from "./eddn-timeline-fixtures";
 
 const hour = 3_600_000;
 const none: EddnDays = { days: [] };
 const observed = (...dates: string[]): EddnDays => ({ days: dates.map(date => ({ at: Date.parse(date), count: 5n })) });
-const lane = (feed?: EddnStatusFeed, days = none, at = now, error?: string) => {
-	const { note, segments, gaps } = eddnLane(feed, error, days, at);
+/** `at` is the current time. Responses arrived at `now`. */
+const lane = (feed?: EddnStatusFeed, days = none, at = now, { error, resumed, history }: { error?: string; resumed?: boolean; history?: History } = {}) => {
+	const { note, segments, gaps } = eddnLane({ feed, error, days, history, clock: { now: at, elapsed: (at - now) / 1000, resumed } });
 	const bounds = ({ start, end }: { start?: number; end: number }) => [start === undefined ? null : iso(start), iso(end)];
 	const of = (status: string) => segments.filter(segment => segment.status === status);
 	return {
 		note, all: segments, live: of("captured").map(bounds)[0], pieces: of("captured")[0]?.pieces?.map(([start, end]) => [iso(start), iso(end)]),
-		unknown: of("unknown").map(bounds)[0], runs: of("observed").map(bounds), raw: gaps,
-		gaps: gaps.map(entry => [...bounds(entry), entry.open ? "open" : "closed", entry.cause]),
+		unknown: segments.filter(segment => segment.status === "unknown" && !segment.faint).map(bounds)[0],
+		unrecorded: segments.filter(segment => segment.faint).map(bounds), runs: of("observed").map(bounds), raw: gaps,
+		gaps: gaps.map(entry => [...bounds(entry), entry.open ?? "closed", entry.cause]),
 		details: (status: string) => Object.fromEntries(of(status)[0]?.details ?? []),
 	};
 };
@@ -55,12 +58,12 @@ test("capture that stopped leaves an open gap from the last saved message", () =
 		const result = lane(liveFeed([liveWorker({ saved: 3600, capture: history })]));
 		expect(result.note).toBe("No EDDN capture for 60 minutes");
 		expect(result.live?.[1]).toBe("2026-12-13T11:00:00Z");
-		expect(result.gaps).toEqual([["2026-12-13T11:00:00Z", "2026-12-13T12:00:00Z", "open", "not recorded"]]);
+		expect(result.gaps).toEqual([["2026-12-13T11:00:00Z", "2026-12-13T12:00:00Z", "now", "not recorded"]]);
 		expect(result.unknown).toBeUndefined();
 	}
 	// A recorded open gap gives the cause, and is not drawn twice.
 	const open = lane(liveFeed([liveWorker({ saved: 3 * 3600 + 5, capture: capture(-60, [gap(-3, null, "capture_failed")]) })]));
-	expect(open.gaps).toEqual([["2026-12-13T08:59:55Z", "2026-12-13T12:00:00Z", "open", "listener failed"]]);
+	expect(open.gaps).toEqual([["2026-12-13T08:59:55Z", "2026-12-13T12:00:00Z", "now", "listener failed"]]);
 	// The limit is 120 seconds.
 	expect(lane(liveFeed([liveWorker({ saved: 120 })])).gaps).toEqual([]);
 	expect(lane(liveFeed([liveWorker({ saved: 121 })])).gaps).toHaveLength(1);
@@ -74,7 +77,7 @@ test("capture that stopped leaves an open gap from the last saved message", () =
 test("a brief open gap does not call capture stopped", () => {
 	const result = lane(liveFeed([liveWorker({ saved: 25, capture: capture(-60, [gap(-20 / 3600, null, "reconnect")]) })]));
 	expect(result.note).toBe("EDDN capture current");
-	expect(result.gaps).toEqual([["2026-12-13T11:59:40Z", "2026-12-13T12:00:00Z", "open", "connection lost"]]);
+	expect(result.gaps).toEqual([["2026-12-13T11:59:40Z", "2026-12-13T12:00:00Z", "now", "connection lost"]]);
 });
 
 test("a stale report makes the time since unknown, not a gap", () => {
@@ -86,12 +89,15 @@ test("a stale report makes the time since unknown, not a gap", () => {
 	expect(result.gaps).toEqual([]);
 	// A gap that was open at that report is known only up to it.
 	const open = lane(liveFeed([liveWorker({ ...stale, capture: capture(-60, [gap(-3, null, "reconnect")]) })]));
-	expect(open.gaps).toEqual([["2026-12-13T09:00:00Z", "2026-12-13T10:00:00Z", "open", "connection lost"]]);
+	expect(open.gaps).toEqual([["2026-12-13T09:00:00Z", "2026-12-13T10:00:00Z", "reported", "connection lost"]]);
 	expect(open.unknown).toEqual(["2026-12-13T10:00:00Z", "2026-12-13T12:00:00Z"]);
-	// A report ages between polls.
-	const feed = liveFeed([liveWorker()]);
-	expect(lane(feed, none, now + 85_000).unknown).toBeUndefined();
-	expect(lane(feed, none, now + 86_000).unknown?.[0]).toBe("2026-12-13T11:59:54Z");
+	expect(Object.fromEntries(open.raw[0].details)).toMatchObject({
+		Gap: "2026-12-13T09:00:00Z → still open at the last report, 2026-12-13T10:00:00Z", Length: "60 minutes at the last report",
+	});
+	expect(Object.fromEntries(gapMarks([...open.raw, ...open.raw], () => 0)[0].details).Between).toEndWith("still open at the last report, 2026-12-13T10:00:00Z");
+	// The limit is 90 seconds.
+	expect(lane(liveFeed([liveWorker({ reported: 90, saved: 95 })])).unknown).toBeUndefined();
+	expect(lane(liveFeed([liveWorker({ reported: 91, saved: 95 })])).unknown?.[0]).toBe("2026-12-13T11:58:25Z");
 });
 
 test("without a worker status the time after the last known day is unknown, with a reason", () => {
@@ -104,10 +110,11 @@ test("without a worker status the time after the last known day is unknown, with
 		expect(result.note).toBe("No EDDN worker status");
 		expect(result.unknown).toEqual([null, "2026-12-13T12:00:00Z"]);
 		expect(result.details("unknown").Reason).toBe(reason);
+		expect(result.unrecorded).toEqual([]);
 		expect(lane({ status }, observed("2026-12-10")).unknown).toEqual(["2026-12-11T00:00:00Z", "2026-12-13T12:00:00Z"]);
 	}
 	expect(lane({ status: "unavailable" }).note).toBe("EDDN worker status unavailable");
-	expect(lane(undefined, none, now, "Feed unavailable.").note).toBe("EDDN worker status unavailable");
+	expect(lane(undefined, none, now, { error: "Feed unavailable." }).note).toBe("EDDN worker status unavailable");
 	expect(lane(liveFeed([{ ...liveWorker(), listener: null }])).note).toBe("No EDDN listener report");
 	// Nothing is claimed before the first response.
 	expect(lane()).toMatchObject({ note: "EDDN worker status loading", all: [] });
@@ -140,6 +147,11 @@ test("the worker is chosen by its state, not by which row is newest", () => {
 	const twin = { ...current, host: "worker-c", sample_age_seconds: 2 };
 	expect([named(twin, current), named(current, twin)]).toEqual(["worker-b:/spool", "worker-b:/spool"]);
 	expect(named(current)).toBeUndefined();
+	// A worker without a listener report comes last, and time does not change the choice.
+	expect(named({ ...liveWorker(), host: "worker-9", listener: null }, gone)).toBe("worker-0:/spool");
+	const aging = liveWorker({ host: "worker-a", reported: 80, saved: 110 });
+	const feed = liveFeed([aging, current]);
+	for (const seconds of [0, 15, 60]) expect(lane(feed, none, now + seconds * 1000).details("captured").Worker).toBe("worker-a:/spool");
 });
 
 test("a listener clock ahead of the database never draws past Now", () => {
@@ -150,6 +162,78 @@ test("a listener clock ahead of the database never draws past Now", () => {
 	expect(far.live?.[1]).toBe("2026-12-12T17:00:00Z");
 	expect(far.unknown).toEqual(["2026-12-12T17:00:00Z", "2026-12-13T12:00:00Z"]);
 	expect(far.gaps).toHaveLength(1);
+});
+
+test("an old response claims neither capture nor a worker that stopped", () => {
+	const feed = liveFeed([liveWorker({ capture: capture(-60, [gap(-20, 3600, "capture_stop")]) })]);
+	expect(lane(feed, none, now + 30_000)).toMatchObject({ note: "EDDN capture current", unknown: undefined });
+	for (const error of [undefined, "Feed unavailable."]) {
+		const result = lane(feed, none, now + 600_000, { error });
+		expect(result.note).toBe("EDDN status last received 10 minutes ago");
+		expect(result.details("unknown").Reason).toBe("No capture record for this time");
+		expect(result.all.find(segment => segment.status === "unknown" && !segment.faint)?.details[0]).toEqual(["Reason", "This page last received a status 10 minutes ago"]);
+		expect(result.live?.[1]).toBe("2026-12-13T11:59:54Z");
+		expect(result.unknown).toEqual(["2026-12-13T11:59:54Z", "2026-12-13T12:10:00Z"]);
+		expect(result.gaps).toHaveLength(1);
+	}
+	// The same goes for a capture stop and for a missing worker.
+	expect(lane(liveFeed([liveWorker({ saved: 3600 })]), none, now + 600_000)).toMatchObject({ gaps: [], unknown: ["2026-12-13T11:00:00Z", "2026-12-13T12:10:00Z"] });
+	expect(lane({ status: "no_worker_status", received_at_ms: now }, none, now + 600_000).note).toBe("EDDN status last received 10 minutes ago");
+	// A page shown again waits for a response before it says so, unless one failed.
+	expect(lane(feed, none, now + 600_000, { resumed: true })).toMatchObject({ note: "Checking EDDN worker status", live: ["2026-12-11T00:00:00Z", "2026-12-13T11:59:54Z"] });
+	expect(lane(feed, none, now + 600_000, { resumed: true, error: "Feed unavailable." }).note).toBe("EDDN status last received 10 minutes ago");
+	expect(lane(feed, none, now + 20_000, { resumed: true }).note).toBe("EDDN capture current");
+});
+
+test("time without a record is unknown on both sides of each snapshot run", () => {
+	const days = observed("2026-12-05", "2026-12-07", "2026-12-08");
+	const result = lane(liveFeed([liveWorker({ capture: capture(-48, [], true) })]), days);
+	expect(result.unrecorded).toEqual([
+		[null, "2026-12-05T00:00:00Z"], ["2026-12-06T00:00:00Z", "2026-12-07T00:00:00Z"], ["2026-12-09T00:00:00Z", "2026-12-11T12:00:00Z"],
+	]);
+	expect(result.details("unknown").Reason).toBe("No capture record for this time; older history was left out");
+	expect(new Set(result.all.map(segment => segment.id)).size).toBe(result.all.length);
+	// Without a worker, only the time after the last day has another reason.
+	const missing = lane({ status: "no_worker_status" }, days);
+	expect(missing.unrecorded).toEqual([[null, "2026-12-05T00:00:00Z"], ["2026-12-06T00:00:00Z", "2026-12-07T00:00:00Z"]]);
+	expect(missing.unknown?.[0]).toBe("2026-12-09T00:00:00Z");
+	// Every instant up to Now is accounted for once.
+	for (const { all, raw } of [result, missing, lane(liveFeed([liveWorker({ reported: 90_000, saved: 90_000, capture: capture(-48, [gap(-30, null, "reconnect")]) })]), days)]) {
+		let at = -Infinity;
+		for (const { start, end } of [...all, ...raw].sort((a, b) => (a.start ?? -Infinity) - (b.start ?? -Infinity))) {
+			expect(start ?? -Infinity).toBe(at);
+			at = end;
+		}
+		expect(at).toBe(now);
+	}
+});
+
+test("history without a usable last save is unknown after the last receipt, not a gap", () => {
+	const result = lane(liveFeed([liveWorker({ saved: null, capture: capture(-60, [gap(-20, 3600, "reconnect")]) })]));
+	expect(result.live).toEqual(["2026-12-11T00:00:00Z", "2026-12-12T17:00:00Z"]);
+	expect(result.unknown).toEqual(["2026-12-12T17:00:00Z", "2026-12-13T12:00:00Z"]);
+	expect(result.gaps).toHaveLength(1);
+	// A recorded open gap still counts, from its own start.
+	const open = lane(liveFeed([liveWorker({ saved: null, capture: capture(-60, [gap(-2, null, "reconnect")]) })]));
+	expect(open.gaps).toEqual([["2026-12-13T10:00:00Z", "2026-12-13T12:00:00Z", "now", "connection lost"]]);
+	expect(open.live?.[1]).toBe("2026-12-13T10:00:00Z");
+});
+
+test("a rising message count outweighs a listener clock that is behind", () => {
+	const [before, after] = [-20, 0].map(seconds => liveWorker({ at: now + seconds * 1000, saved: 600 }));
+	expect(lane(liveFeed([after])).gaps).toHaveLength(1);
+	const history = remember(remember(new Map(), [before]), [after]);
+	const result = lane(liveFeed([after]), none, now, { history });
+	expect([result.note, result.gaps, result.live?.[1]]).toEqual(["EDDN capture current", [], "2026-12-13T12:00:00Z"]);
+	expect(result.details("captured")["Last saved message"]).toBe("After 2026-12-13T11:59:35Z, from the message count");
+});
+
+test("the response is dated by the database, and a gap that starts after it is kept", () => {
+	expect(databaseTime({ ...liveFeed([liveWorker()]), sampled_at_unix: now / 1000 - 300 })).toBe(now);
+	expect(databaseTime({ status: "no_worker_status", sampled_at_unix: now / 1000 })).toBeUndefined();
+	const result = lane(liveFeed([liveWorker({ saved: 1, capture: capture(-60, [gap(10 / 3600, null, "reconnect")]) })]));
+	expect(result.gaps).toEqual([["2026-12-13T12:00:00Z", "2026-12-13T12:00:00Z", "now", "connection lost"]]);
+	expect(gapMarks(result.raw, () => 0)).toHaveLength(1);
 });
 
 test("gaps too narrow to tell apart share one mark", () => {

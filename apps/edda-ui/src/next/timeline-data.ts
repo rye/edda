@@ -35,6 +35,8 @@ export interface Segment {
 	/** Milliseconds since the epoch; undefined when the span has no lower bound (a full dump). */
 	start?: number;
 	end: number;
+	/** Drawn thin, so time without a record stays quiet. */
+	faint?: boolean;
 	/** The parts to draw when gaps split the span. */
 	pieces?: [number, number][];
 	status: SegmentStatus;

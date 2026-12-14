@@ -287,7 +287,7 @@ test("the live lane reaches Now, with its gaps and Now in the details and the ta
 	expect(svg.lastElementChild!.getAttribute("class")).toContain("timeline-now-line");
 	expect(table()).toContainEqual(["EDDN live", "2026-12-11T00:00:00Z", "2026-12-13T12:00:00Z", "Captured", "2.5 days"]);
 	expect(table()).toContainEqual(["EDDN capture gap", "2026-12-12T16:00:00Z", "2026-12-12T17:00:00Z", "Closed", "60 minutes, listener stopped"]);
-	expect(table()).toContainEqual(["Now", "2026-12-13T12:00:00Z", "—", "Server clock", "EDDN capture current"]);
+	expect(table()).toContainEqual(["Now", "2026-12-13T12:00:00Z", "—", "Database clock", "EDDN capture current"]);
 	expect(table()).toContainEqual(["Next expected", "2026-12-13T22:00:00Z", "—", "Expected", "Due in 10 hours"]);
 	await focus(".capture-gap.short");
 	expect(details()).toContain("Cause connection lost");
@@ -303,10 +303,47 @@ test("the live lane reaches Now, with its gaps and Now in the details and the ta
 	expect(window.localStorage.getItem("edda-coverage-timeline-hidden")).toBe('["gaps","now"]');
 });
 
+test("Now follows the database's clock when the dashboard's is behind", async () => {
+	const feed = { ...liveFeed([liveWorker({ capture: capture(-60, [gap(-1 / 60, null, "reconnect")]) })], now, Date.now()), sampled_at_unix: now / 1000 - 300 };
+	await render(feed);
+	expect(attribute("g.timeline-now", "data-at")).toBe("2026-12-13T12:00:00Z");
+	expect(attribute(".capture-gap", "data-start")).toBe("2026-12-13T11:59:00Z");
+	// Without a worker only the dashboard's clock is left.
+	await render({ status: "no_worker_status", sampled_at_unix: now / 1000 - 300, received_at_ms: Date.now() });
+	expect(attribute("g.timeline-now", "data-at")).toBe("2026-12-13T11:55:00Z");
+	expect(table().at(-2)).toContain("Dashboard server clock");
+});
+
+test("time without a record is quiet, with one label and few keyboard stops", async () => {
+	window.localStorage.setItem("edda-coverage-timeline-zoom", '"30d"');
+	await render(liveFeed([liveWorker({ capture: capture(-60, [], true) })], now, Date.now()));
+	const spans = all('[data-status="unknown"]');
+	expect(spans.map(span => [span.getAttribute("data-start"), span.getAttribute("data-end")])).toEqual([
+		["", "2026-12-01T00:00:00Z"], ["2026-12-03T00:00:00Z", "2026-12-05T00:00:00Z"], ["2026-12-06T00:00:00Z", "2026-12-11T00:00:00Z"],
+	]);
+	expect(spans.map(span => span.textContent).filter(Boolean)).toEqual(["Unknown"]);
+	expect(all(".timeline-frame text").filter(text => text.textContent?.includes("nknown"))).toHaveLength(1);
+	expect(table().filter(row => row[3] === "Unknown").map(row => row[4])).toEqual(Array(3).fill("No capture record for this time; older history was left out"));
+	// A sliver stays hoverable but is not a keyboard stop.
+	await click(button("90 days"));
+	expect(all('[data-status="unknown"]').map(span => span.getAttribute("tabindex"))).toEqual(["0", "-1", "0"]);
+});
+
+test("a bar just begun and a gap from an old report stay truthful at their edges", async () => {
+	await render(liveFeed([liveWorker({ capture: capture(-1 / 60) })], now, Date.now()));
+	const line = Number(mount.querySelector(".timeline-now-line")!.getAttribute("d")!.split(" ")[1]);
+	const bar = mount.querySelector('[data-status="captured"] .bar')!;
+	expect(Number(bar.getAttribute("x")) + Number(bar.getAttribute("width"))).toBeLessThanOrEqual(line + 1e-6);
+
+	await render(liveFeed([liveWorker({ reported: 7200, saved: 7205, capture: capture(-60, [gap(-8, null, "reconnect")]) })], now, Date.now()));
+	expect(attribute(".capture-gap", "aria-label")).toBe("EDDN capture gap: 2026-12-13T04:00:00Z to still open at the last report, 2026-12-13T10:00:00Z");
+	expect(table()).toContainEqual(["EDDN capture gap", "2026-12-13T04:00:00Z", "2026-12-13T10:00:00Z", "Open at the last report", "6 hours, connection lost"]);
+});
+
 test("Now and Next both keep their labels when they nearly coincide", async () => {
 	for (const minutes of [-30, -1, 1, 30]) {
 		const at = Date.parse("2026-12-13T22:00:00Z") + minutes * 60_000;
-		await render(liveFeed([liveWorker()], at, Date.now()));
+		await render(liveFeed([liveWorker({ at })], at, Date.now()));
 		for (const zoom of ["All", "90 days", "30 days", "7 days"]) {
 			await click(button(zoom));
 			expect(mount.querySelector(".timeline-now text")?.textContent).toBe("Now");
@@ -339,8 +376,8 @@ test("without a worker status the live lane keeps its row and says why", async (
 		expect(caption()).toContain(note);
 		expect(all('g.timeline-lane[data-lane="eddn-live"]')).toHaveLength(1);
 		expect(all('[data-status="captured"], .capture-gap')).toHaveLength(0);
-		expect(attribute('[data-status="unknown"]', "data-start")).toBe("2026-12-06T00:00:00Z");
-		await focus('[data-status="unknown"]');
+		expect(attribute('[data-status="unknown"]:not(.faint)', "data-start")).toBe("2026-12-06T00:00:00Z");
+		await focus('[data-status="unknown"]:not(.faint)');
 		expect(details()).toContain("Reason");
 	}
 	await render();
@@ -348,7 +385,7 @@ test("without a worker status the live lane keeps its row and says why", async (
 	expect(all('[data-status="unknown"]')).toHaveLength(0);
 });
 
-test("Now advances on the server's clock without a request, pauses while hidden and is not announced", async () => {
+test("Now advances on the database's clock without a request, pauses while hidden and is not announced", async () => {
 	// The viewer's clock is three hours ahead of the server's.
 	const viewer = now + 3 * 3_600_000;
 	jest.useFakeTimers({ now: viewer });
@@ -380,13 +417,24 @@ test("Now advances on the server's clock without a request, pauses while hidden 
 		expect(at()).toBe("2026-12-13T12:00:30Z");
 		await change("visible");
 		expect(at()).toBe("2026-12-13T12:01:30Z");
-		// A report that is no longer current stops the bar at the last saved message.
-		await advance(30_000);
+		// Until the refetch lands, the page only says that it is checking.
+		expect(caption()).toContain("Checking EDDN worker status");
 		expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T11:59:54Z");
-		expect(attribute('[data-status="unknown"]', "data-end")).toBe("2026-12-13T12:02:00Z");
+		// After 10 seconds without a response it says how old the last one is.
+		await advance(10_010);
+		expect(caption()).toContain("EDDN status last received 100 seconds ago");
+		expect(attribute('[data-status="unknown"]:not(.faint)', "data-end")).toBe("2026-12-13T12:01:40Z");
 		// The next response sets the clock again.
-		await render(liveFeed([liveWorker({ at: now + 300_000 })], now + 300_000, viewer + 120_000));
+		await render(liveFeed([liveWorker({ at: now + 300_000 })], now + 300_000, viewer + 100_010));
 		expect(at()).toBe("2026-12-13T12:05:00Z");
+		expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T12:05:00Z");
+		// While requests fail the data is kept, but it no longer counts as current after 30 seconds.
+		await advance(29_000);
+		await render(liveFeed([liveWorker({ at: now + 300_000 })], now + 300_000, viewer + 100_010), { eddnError: "Feed unavailable." });
+		expect(caption()).toContain("EDDN capture current");
+		await advance(1_010);
+		expect(caption()).toContain("EDDN status last received 30 seconds ago");
+		expect(attribute('[data-status="captured"]', "data-end")).toBe("2026-12-13T12:04:54Z");
 	} finally {
 		jest.useRealTimers();
 	}

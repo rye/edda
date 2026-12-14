@@ -1,17 +1,13 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionContext } from "../access";
 import { useCaptureStatus, type CaptureSnapshot } from "../capture-status";
-import { assess, duration, FEED_STALE_SECONDS, percent, remember, TREND_MIN_SECONDS, verdictLabels, workerKey,
-	type Assessment, type History, type Verdict } from "../eddn-health";
+import { assess, duration, FEED_STALE_SECONDS, observe, percent, RESUME_WAIT_MS, TREND_MIN_SECONDS, verdictLabels, workerKey,
+	type Assessment, type Verdict } from "../eddn-health";
 import { bytes, number, time, useFeed, type EddnStatusFeed, type EddnWorker, type Numeric } from "../feeds";
 import { Metrics } from "../shared";
 
-// Kept outside the component so the trend survives a change of section.
-let history: History = new Map();
 /** A longer pause between ticks means the page was hidden or the computer slept. */
 const RESUME_GAP_MS = 5000;
-/** How long a resumed page waits for a current response before it says the state is unknown. */
-const RESUME_WAIT_MS = 10_000;
 
 /** Each verdict has its own shape, so color is never the only signal. */
 const shapes: Record<Verdict, ReactNode> = {
@@ -186,7 +182,6 @@ export function EddnHealth() {
 	const { capture, receivedAt, retrying } = useCaptureStatus(credentials);
 	const { now, resumed } = useClock();
 	// Safe during render: repeating a sample changes nothing.
-	if (data?.workers) history = remember(history, data.workers);
-	const result = assess(history, { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed: now - resumed < RESUME_WAIT_MS, now });
+	const result = assess(observe(data?.workers), { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed: now - resumed < RESUME_WAIT_MS, now });
 	return <HealthCard result={result} capture={capture} captureAge={(now - receivedAt) / 1000} retrying={retrying} />;
 }

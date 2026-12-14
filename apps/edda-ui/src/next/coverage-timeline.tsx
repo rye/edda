@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FEED_STALE_SECONDS, observe, RESUME_WAIT_MS } from "./eddn-health";
 import type { CoverageFeed, EddnStatusFeed, ImportFeed } from "./feeds";
 import {
 	buildTimeline, due, duration, extentOf, iso, layers, lanes, placeLabels, statusLabel, textWidth, timeTicks, viewRange, zooms,
-	type LayerId, type ZoomId,
+	type LayerId, type Segment, type ZoomId,
 } from "./timeline-data";
-import { eddnLane, gapMarks, OUTAGE_MS } from "./timeline-eddn";
+import { databaseTime, eddnLane, gapEnd, gapMarks, OUTAGE_MS, type Clock } from "./timeline-eddn";
 
 const layerKey = "edda-coverage-timeline-hidden";
 const zoomKey = "edda-coverage-timeline-zoom";
@@ -17,33 +18,61 @@ interface Item { label: string; details: [string, string][] }
 
 /** How often Now moves between polls. */
 const tickMs = 30_000;
+/** A longer pause between ticks means that the computer slept. */
+const pauseMs = tickMs + 10_000;
 
 /**
- * The server's clock in milliseconds, carried forward from its last sample, so a
- * wrong clock in the browser does not move Now. Undefined until a feed arrives.
+ * The database's clock, carried forward from the last response, so a wrong clock
+ * in the browser or on the dashboard's host does not move Now. Without a worker
+ * to date the response, it is the dashboard server's. Undefined until a feed arrives.
  */
-function useServerNow(eddn?: EddnStatusFeed, ...others: (ImportFeed | CoverageFeed | undefined)[]) {
-	const [tick, setTick] = useState(Date.now);
+function useServerClock(eddn?: EddnStatusFeed, ...others: (ImportFeed | CoverageFeed | undefined)[]): Clock & { basis: string } | undefined {
+	const [{ tick, resumed }, setClock] = useState(() => ({ tick: Date.now(), resumed: 0 }));
+	const [advance] = useState(() => (shown?: boolean) => {
+		if (document.visibilityState === "hidden") return;
+		setClock(({ tick: before, resumed }) => {
+			const tick = Date.now();
+			return { tick, resumed: shown || tick - before > pauseMs ? tick : resumed };
+		});
+	});
 	useEffect(() => {
 		let timer: ReturnType<typeof setInterval> | undefined;
-		const run = () => {
+		const start = () => {
 			clearInterval(timer);
-			if (document.visibilityState === "hidden") return;
-			setTick(Date.now());
-			timer = setInterval(() => setTick(Date.now()), tickMs);
+			if (document.visibilityState !== "hidden") timer = setInterval(() => advance(), tickMs);
 		};
-		run();
-		document.addEventListener("visibilitychange", run);
+		const change = () => {
+			start();
+			advance(true);
+		};
+		start();
+		document.addEventListener("visibilitychange", change);
 		return () => {
 			clearInterval(timer);
-			document.removeEventListener("visibilitychange", run);
+			document.removeEventListener("visibilitychange", change);
 		};
-	}, []);
+	}, [advance]);
 	const sampled = [eddn, ...others].map(feed => Number(feed?.sampled_at_unix)).find(Number.isFinite);
 	// Only the EDDN feed records its arrival. Another sample arrived when it was first seen here.
 	const seen = useMemo(() => Date.now(), [sampled]);
 	const received = Number.isFinite(Number(eddn?.sampled_at_unix)) ? eddn!.received_at_ms ?? seen : seen;
-	return sampled === undefined ? undefined : sampled * 1000 + Math.max(0, tick - received);
+	// What an old response or an unanswered resume means changes then, not at the next tick.
+	useEffect(() => {
+		const next = Math.min(...[received + FEED_STALE_SECONDS * 1000, resumed + RESUME_WAIT_MS].filter(at => at >= tick));
+		if (!Number.isFinite(next)) return;
+		const timer = setTimeout(() => advance(), Math.max(0, next - Date.now()) + 1);
+		return () => clearTimeout(timer);
+	}, [advance, received, resumed, tick]);
+	return useMemo(() => {
+		const database = databaseTime(eddn);
+		const answered = database ?? (sampled === undefined ? undefined : sampled * 1000);
+		if (answered === undefined) return;
+		const elapsed = Math.max(0, tick - received);
+		return {
+			now: Math.round(answered + elapsed), elapsed: elapsed / 1000, resumed: tick - resumed < RESUME_WAIT_MS,
+			basis: database === undefined ? "Dashboard server clock" : "Database clock",
+		};
+	}, [eddn, sampled, received, tick, resumed]);
 }
 
 function load<T>(key: string, fallback: T, valid: (value: unknown) => value is T): T {
@@ -74,9 +103,11 @@ const isLayers = (value: unknown): value is LayerId[] =>
 export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 	imports?: ImportFeed; coverage?: CoverageFeed; eddn?: EddnStatusFeed; eddnError?: string;
 }) {
-	const now = useServerNow(eddn, imports, coverage);
+	const clock = useServerClock(eddn, imports, coverage);
+	const now = clock?.now;
 	const timeline = useMemo(() => buildTimeline(imports, coverage), [imports, coverage]);
-	const live = useMemo(() => eddnLane(eddn, eddnError, timeline.eddnDays, now), [eddn, eddnError, timeline, now]);
+	const live = useMemo(() => eddnLane({ feed: eddn, error: eddnError, days: timeline.eddnDays, clock, history: observe(eddn?.workers) }),
+		[eddn, eddnError, timeline, clock]);
 	const segments = useMemo(() => lanes.flatMap(lane => [...timeline.segments, ...live.segments].filter(segment => segment.lane === lane.id)),
 		[timeline, live]);
 	const [hidden, setHidden] = useState(() => new Set(load<LayerId[]>(layerKey, [], isLayers)));
@@ -123,7 +154,7 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 	});
 	if (now !== undefined) items.set("now", {
 		label: "Now",
-		details: [["Time", iso(now)], ["Basis", "Server clock"], ["Source", live.note]],
+		details: [["Time", iso(now)], ["Basis", clock!.basis], ["Source", live.note]],
 	});
 	if (timeline.next !== undefined) items.set("next", {
 		label: "Next expected generation",
@@ -137,9 +168,9 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 		setSpoken(item ? `${item.label}. ${item.details.map(detail => detail.join(" ")).join(". ")}` : "");
 	}
 	// Each item is a named, focusable graphic inside the chart group.
-	const inspect = (id: string) => ({
+	const inspect = (id: string, stop = true) => ({
 		role: "img",
-		tabIndex: 0,
+		tabIndex: stop ? 0 : -1,
 		onPointerEnter: () => activate(id),
 		onFocus: () => activate(id),
 	});
@@ -168,9 +199,12 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 		...(shown("covered") && timeline.covered && visible(timeline.covered.start, timeline.covered.end)
 			? [{ id: "covered", text: "Covered", x: clamp(timeline.covered.end) - half("Covered"), priority: 1, slide: 2 * half("Covered") }] : []),
 	], 2, width - 2);
-	const unknown = shown("eddn-live") ? segments.find(segment => segment.status === "unknown") : undefined;
-	const unknownStart = clamp(unknown?.start ?? -Infinity), unknownWidth = unknown ? clamp(unknown.end) - unknownStart : 0;
-	const unknownText = unknown && [`Unknown: ${live.note}`, "Unknown"].find(text => textWidth(text) + 12 <= unknownWidth);
+	// One unknown span is labeled: the widest current one, else the widest without a record.
+	const spanWidth = (segment: Segment) => clamp(segment.end) - clamp(segment.start ?? -Infinity);
+	const unknown = shown("eddn-live") ? segments.filter(segment => segment.status === "unknown" && visible(segment.start ?? -Infinity, segment.end))
+		.sort((a, b) => Number(a.faint ?? false) - Number(b.faint ?? false) || spanWidth(b) - spanWidth(a))[0] : undefined;
+	const unknownWidth = unknown ? spanWidth(unknown) : 0;
+	const unknownText = unknown && [...(unknown.faint ? [] : [`Unknown: ${live.note}`]), "Unknown"].find(text => textWidth(text) + 12 <= unknownWidth);
 	// Gap and marker labels share one row beneath the plot. The next marker comes first, because gaps can slide.
 	const markerLabels = placeLabels([
 		...visibleGaps.map(gap => ({
@@ -182,8 +216,8 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 			id: mark.id, text: "EDDN capture gap", x: (mark.left + mark.right) / 2,
 			priority: mark.gaps.at(-1)!.open ? 1.5 : 2, slide: half("EDDN capture gap") + 8,
 		})),
-		...(unknown && !unknownText ? [{
-			id: unknown.id, text: "EDDN unknown", x: unknownStart + unknownWidth / 2, priority: 2, slide: half("EDDN unknown") + 8,
+		...(unknown && !unknown.faint && !unknownText ? [{
+			id: unknown.id, text: "EDDN unknown", x: clamp(unknown.end) - unknownWidth / 2, priority: 2, slide: half("EDDN unknown") + 8,
 		}] : []),
 	], 2, width - 2);
 	const liveY = laneY("eddn-live");
@@ -255,21 +289,25 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 					const start = segment.start === undefined ? gutter : clamp(segment.start);
 					const end = clamp(segment.end);
 					// Snapshot days in the live lane are less certain than its capture record.
-					const full = segment.status === "complete" || segment.status === "captured" || segment.status === "unknown"
+					const full = segment.status === "complete" || segment.status === "captured" || (segment.status === "unknown" && !segment.faint)
 						|| segment.lane === "eddn-archive";
+					// The live lane never reaches past Now, however narrow the mark.
+					const leftmost = (at: number, narrowest: number) => segment.lane === "eddn-live" ? Math.min(clamp(at), nowX - narrowest) : clamp(at);
+					const hit = leftmost(segment.start ?? -Infinity, 8);
 					const track = full ? tracks.complete : tracks.partial;
-					return <g key={segment.id} className={`timeline-segment ${lane.tone} status-${segment.status}${active === segment.id ? " active" : ""}`}
+					return <g key={segment.id} className={`timeline-segment ${lane.tone} status-${segment.status}${segment.faint ? " faint" : ""}${active === segment.id ? " active" : ""}`}
 						data-lane={segment.lane} data-status={segment.status} data-start={segment.start === undefined ? "" : iso(segment.start)}
 						data-end={iso(segment.end)} aria-label={`${segment.label}: ${segment.start === undefined ? "through" : `${iso(segment.start)} to`} ${iso(segment.end)}`}
-						{...inspect(segment.id)}>
-						<rect className="hit" x={start} y={top} width={Math.max(8, end - start)} height={laneHeight} />
+						{/* Slivers without a record are in the table, not in the tab order. */
+							...inspect(segment.id, !segment.faint || end - start >= 24)}>
+						<rect className="hit" x={hit} y={top} width={Math.max(8, end - hit)} height={laneHeight} />
 						{(segment.pieces ?? [[segment.start ?? -Infinity, segment.end]]).filter(piece => visible(...piece)).map(piece => {
-							const from = clamp(piece[0]);
+							const from = leftmost(piece[0], 3);
 							const drawn = Math.max(3, clamp(piece[1]) - from);
 							return <rect key={piece[0]} className={`bar${drawn < 8 ? " narrow" : ""}`} x={from} y={top + track[0]}
 								width={drawn} height={track[1]} rx={track[1] / 3} />;
 						})}
-						{segment.status === "unknown" && unknownText && <text x={(start + end) / 2} y={top + laneHeight / 2 - 3.5}
+						{segment === unknown && unknownText && <text x={(start + end) / 2} y={top + laneHeight / 2 - 3.5}
 							textAnchor="middle" dominantBaseline="middle">{unknownText}</text>}
 						{segment.lane === "full" && <path className="cutoff" d={`M ${end} ${top + 2} V ${top + laneHeight - 2}`} />}
 					</g>;
@@ -287,7 +325,7 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 					// A narrow mark beside Now ends before its line.
 					const left = (at: number, narrowest: number) => Math.min(clamp(at), nowX - 1 - narrowest);
 					const hit = left(mark.gaps[0].start, mark.outage ? 4 : 2) - 3;
-					const span = `${iso(mark.gaps[0].start)} to ${mark.gaps.at(-1)!.open ? "still open" : iso(mark.gaps.at(-1)!.end)}`;
+					const span = `${iso(mark.gaps[0].start)} to ${gapEnd(mark.gaps.at(-1)!)}`;
 					return <g key={mark.id} className={`capture-gap ${mark.outage ? "outage" : "short"}${active === mark.id ? " active" : ""}`}
 						data-count={mark.gaps.length} data-start={iso(mark.gaps[0].start)} data-end={iso(mark.gaps.at(-1)!.end)}
 						aria-label={`${mark.label}: ${span}`} {...inspect(mark.id)}>
@@ -343,11 +381,11 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 							<td>{gap.accepted ? "Accepted" : "Unaccepted"}</td><td>{duration(gap.end - Math.max(0, gap.start))}</td>
 						</tr>)}
 						{live.gaps.map(gap => <tr key={gap.id}>
-							<th scope="row">EDDN capture gap</th><td>{iso(gap.start)}</td><td>{gap.open ? "—" : iso(gap.end)}</td>
-							<td>{gap.open ? "Open" : "Closed"}</td><td>{duration(gap.end - gap.start)}, {gap.cause}</td>
+							<th scope="row">EDDN capture gap</th><td>{iso(gap.start)}</td><td>{gap.open === "now" ? "—" : iso(gap.end)}</td>
+							<td>{gap.open === "now" ? "Open" : gap.open ? "Open at the last report" : "Closed"}</td><td>{duration(gap.end - gap.start)}, {gap.cause}</td>
 						</tr>)}
 						{now !== undefined && <tr>
-							<th scope="row">Now</th><td>{iso(now)}</td><td>—</td><td>Server clock</td><td>{live.note}</td>
+							<th scope="row">Now</th><td>{iso(now)}</td><td>—</td><td>{clock!.basis}</td><td>{live.note}</td>
 						</tr>}
 						{timeline.next !== undefined && <tr>
 							<th scope="row">Next expected</th><td>{iso(timeline.next)}</td><td>—</td><td>Expected</td>

@@ -71,9 +71,10 @@ needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
 to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`. The EDDN health card also needs `SELECT` on
+done for `edda_galaxy.entity`. The EDDN health card and the
+Galaxy page's coverage timeline also need `SELECT` on
 `edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
-nobody.
+nobody. Without it the timeline still opens, and shows live EDDN as unknown.
 
 After the restart, open a React route online to register or update the service
 worker under the root scope. An updated worker takes over once every open
@@ -166,7 +167,8 @@ The captions under **EDDN events** describe only that list. The list can skip
 messages that are no longer kept for viewing or cannot be read by the API. The
 worker had already acknowledged each of them, so they do not mean data was lost.
 
-`GET /v1/dashboard/galaxy/eddn-status` is the feed behind the card. It reports
+`GET /v1/dashboard/galaxy/eddn-status` is the feed behind the card and the
+live EDDN lane of the [coverage timeline](#live-eddn-capture). It reports
 `not_configured`, `migration_required`, `no_worker_status`, `unavailable`, or
 `available` with up to 8 `workers`, most recently updated first. Each worker is
 its `edda_galaxy.eddn_worker_status` row, with `ack`, `captured_through` and
@@ -246,8 +248,9 @@ across the Spansh lanes and labeled beneath the plot. An accepted gap uses a gra
 hatch. An unaccepted gap uses a red fill and the label **Unaccepted gap**.
 
 A solid line labeled **Now** crosses every lane, and the future to its right is
-lightly shaded. It follows the server's clock, carried forward from the last
-response, so a wrong clock in the browser does not move it. It advances every
+lightly shaded. It follows the database's clock, carried forward from the last
+response, so a wrong clock in the browser or on the dashboard's host does not move
+it. When no worker has reported, it follows the dashboard host's clock. It advances every
 30 seconds without a request, stops while the page is hidden and catches up when
 the page is shown again.
 
@@ -270,21 +273,35 @@ segment, gap and marker as a table.
 #### Live EDDN capture
 
 The lane shows one worker: the one whose listener has saved a message recently,
-else one that still reports, else the last to report. Ties go by host and spool
-path. It uses the thresholds of [EDDN health](#eddn-health).
+else one that still reports, else the last to report. A worker without a listener
+report is shown only when there is no other. Ties go by host and spool path. The
+lane uses the thresholds and evidence of [EDDN health](#eddn-health).
 
 | Worker status | Lane |
 | --- | --- |
 | Reported in the last 90 seconds, last message saved in the last 120 seconds | The bar reaches Now |
 | Reported in the last 90 seconds, last message saved earlier | The bar ends at the last saved message, and an open capture gap follows |
-| Not reported for 90 seconds | The bar ends at the last saved message, and the time since is **Unknown**. A gap already open in the last report is drawn up to that report |
-| No worker, no listener report, missing migration or no answer | The time after the last snapshot day is **Unknown**, and its details give the reason |
-| Last saved message over 30 seconds ahead of the database clock | The time after the last recorded receipt is **Unknown** |
+| Not reported for 90 seconds | The bar ends at the last saved message, and the time since is **Unknown** |
+| No response for 30 seconds | The same, with how long ago this page last received a status |
+| No usable time for the last saved message | The time after the last recorded receipt is **Unknown** |
+| No worker, no listener report, missing migration or no response yet | The time after the last snapshot day is **Unknown**, and its details give the reason |
 
-`listener.capture` gives the start of the record and its gaps. Nothing is drawn
-before that start except snapshot days. A worker that does not report
-`listener.capture` shows only the time since its listener last connected, and the
-details say that earlier history is not reported.
+When the last report is no longer current, a gap that was open in it is drawn up to
+that report. When the page is shown again after a pause, it says that it is checking
+for up to 10 seconds while it waits for a current status.
+
+`listener.capture` gives the start of the record and its gaps. A worker that does
+not report it shows only the time since its listener last connected. Time before
+the record that has no snapshot day is also **Unknown**, drawn on the thinner track
+with the reason "No capture record for this time". Only one unknown span is
+labeled. **Timeline data** lists them all, including those too narrow for a
+keyboard stop.
+
+A listener clock can differ from the database's. A last save more than 30 seconds
+ahead is not used, and nothing is drawn past Now. When the clock is behind, a
+message count that rises while the page is open still shows that capture is
+current. Until the page has seen it rise, the lane can show a gap. The times of
+recorded gaps are the listener's own and are not corrected.
 
 A capture gap of 60 seconds or more breaks the bar. A shorter one, such as a
 routine reconnect, is a tick beneath it. Gaps too narrow to tell apart share one

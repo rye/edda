@@ -15,8 +15,10 @@ export const capture = (sinceHours: number, gaps: EddnCaptureGap[] = [], truncat
 export function liveWorker({ at = now, reported = 5, saved = 6, connected = -2 * 3600, capture: history = capture(-60), host = "worker-a" }: {
 	at?: number; reported?: number; saved?: number | null; connected?: number | null; capture?: EddnListener["capture"]; host?: string;
 } = {}): EddnWorker {
+	// The count rises with the report's time, as it does while capture runs.
+	const captured = 10_000_000 + Math.round((at - now) / 1000 - reported) * 25;
 	return {
-		host, root: "/spool", ack: "100", captured_through: "110", pending: "10",
+		host, root: "/spool", ack: String(captured - 10), captured_through: String(captured), pending: "10",
 		started_at: iso(at - 24 * hour), updated_at: iso(at - reported * 1000),
 		listener: {
 			started_at: connected === null ? null : iso(at + connected * 1000),

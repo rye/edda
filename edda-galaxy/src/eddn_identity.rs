@@ -103,7 +103,10 @@ pub(crate) fn patches(identity: Identity, m: &Value, time: &str) -> Result<Vec<P
 		// so neither says anything about the station's pads or services.
 		Identity::Docking => {
 			let mut data = json!({"name": text(m, "StationName")?});
-			optional(&mut data, "type", &m["StationType"]);
+			// The game sends "Unknown" for some stations. It is not a type.
+			if m["StationType"] != "Unknown" {
+				optional(&mut data, "type", &m["StationType"]);
+			}
 			Ok(vec![patch("station", id(&m["MarketID"])?, time, data)])
 		}
 	}
@@ -338,11 +341,14 @@ mod tests {
 			);
 			assert_eq!(patches[0].data, json!({"name":"Port","type":"Outpost"}));
 		}
-		let untyped = json!({"MarketID":42,"StationName":"Port","StationType":""});
-		assert_eq!(
-			patches(Identity::Docking, &untyped, EARLY)?[0].data,
-			json!({"name":"Port"})
-		);
+		for kind in ["", "Unknown"] {
+			let untyped = json!({"MarketID":42,"StationName":"Port","StationType":kind});
+			assert_eq!(
+				patches(Identity::Docking, &untyped, EARLY)?[0].data,
+				json!({"name":"Port"}),
+				"{kind:?}"
+			);
+		}
 		Ok(())
 	}
 

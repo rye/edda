@@ -133,7 +133,8 @@ route fields of that system are removed.
 location. They update the name and type of a stored station, newest observation
 first, and leave its position and position time unchanged, including for
 carriers. `LandingPad` is a pad number and a denial reason describes the
-requesting ship, so neither is projected. Docking for an unknown station writes
+requesting ship, so neither is projected. A station type of `Unknown` is ignored.
+Docking for an unknown station writes
 nothing. When an observation only refreshes the times of unchanged values,
 `apply` updates provenance and leaves the row's stored data, including a large
 market, in place.

@@ -15,18 +15,18 @@ use serde_json::json;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-const READER: &str = "synthetic-reader-audience-token";
+pub(in crate::galaxy) const READER: &str = "synthetic-reader-audience-token";
 const API: &str = "/v1/galaxy/find-system";
 const DASHBOARD: &str = "/v1/dashboard/search/systems";
 
-fn request(path: &str, token: &str, body: impl Into<Body>) -> Request<Body> {
+pub(in crate::galaxy) fn request(path: &str, token: &str, body: impl Into<Body>) -> Request<Body> {
 	Request::post(path)
 		.header(header::AUTHORIZATION, format!("Bearer {token}"))
 		.body(body.into())
 		.unwrap()
 }
 
-async fn call(router: &Router, path: &str, query: &Value) -> Response {
+pub(in crate::galaxy) async fn call(router: &Router, path: &str, query: &Value) -> Response {
 	router
 		.clone()
 		.oneshot(request(path, READER, query.to_string()))
@@ -34,12 +34,12 @@ async fn call(router: &Router, path: &str, query: &Value) -> Response {
 		.unwrap()
 }
 
-async fn json_body(response: Response) -> Value {
+pub(in crate::galaxy) async fn json_body(response: Response) -> Value {
 	serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
 }
 
 /// Both routes as the server mounts them, with a shared-secret dashboard.
-fn routes(app: &App, pool: Option<PgPool>) -> Router {
+pub(in crate::galaxy) fn routes(app: &App, pool: Option<PgPool>) -> Router {
 	router_with_pool(app.clone(), pool.clone()).merge(dashboard::router(app.clone(), None, pool))
 }
 

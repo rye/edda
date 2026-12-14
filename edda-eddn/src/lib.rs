@@ -1,6 +1,7 @@
 //! Host-independent EDDN capture and its durable local spool.
 mod connections;
 mod events;
+mod executable;
 mod listener;
 mod locks;
 mod wire;
@@ -50,7 +51,7 @@ impl Default for Config {
 }
 
 impl Config {
-	/// How long to wait for storage that refuses operations for a moment.
+	/// How long to repeat storage operations that fail before giving up.
 	#[must_use]
 	pub fn storage_patience(&self) -> std::time::Duration {
 		std::time::Duration::from_secs(self.storage_retry_seconds)

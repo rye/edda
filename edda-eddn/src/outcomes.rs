@@ -267,6 +267,13 @@ impl Ledger {
 		Ok(Self { db })
 	}
 
+	/// Say so if the system refused permission for the operation that just failed
+	/// on this ledger.
+	#[must_use]
+	pub fn name_refusal(&self, error: anyhow::Error) -> anyhow::Error {
+		spool::name_refusal(&self.db, error)
+	}
+
 	fn checked(db: Connection) -> Result<Self> {
 		let application: i64 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
 		let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;

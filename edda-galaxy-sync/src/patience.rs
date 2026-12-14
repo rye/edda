@@ -1,4 +1,4 @@
-//! Storage operations of the EDDN worker that wait out a refusing volume.
+//! Storage operations of the EDDN worker, repeated while they fail.
 //!
 //! Each call site repeats one operation that is safe to repeat. Nothing is
 //! acknowledged meanwhile, and no PostgreSQL transaction is open.
@@ -41,6 +41,12 @@ impl Patience {
 	}
 
 	#[cfg(test)]
+	pub(crate) fn looking_for_executable(mut self, gone: fn() -> bool) -> Self {
+		self.outage = self.outage.looking_for_executable(gone);
+		self
+	}
+
+	#[cfg(test)]
 	pub(crate) fn standard() -> Self {
 		Self::new(
 			Duration::from_secs(edda_eddn::retry::DEFAULT_PATIENCE_SECONDS),
@@ -48,8 +54,21 @@ impl Patience {
 		)
 	}
 
-	/// Completes once, when the worker is interrupted.
+	/// An error if only a restart helps against refused file access, although
+	/// the work so far is complete.
+	pub(crate) fn check_executable(&self) -> Result<()> {
+		match self.outage.executable_gone() {
+			Some(gone) => Err(gone.into()),
+			None => Ok(()),
+		}
+	}
+
+	/// Completes once, when the worker is interrupted, or at any time if it must
+	/// end for [`Self::check_executable`].
 	pub(crate) async fn interrupted(&mut self) {
+		if self.outage.executable_gone().is_some() {
+			return;
+		}
 		let Some(interrupt) = &mut self.interrupt else {
 			return std::future::pending().await;
 		};

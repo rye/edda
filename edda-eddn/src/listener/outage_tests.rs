@@ -672,7 +672,7 @@ async fn shutdown_ends_a_refused_start() -> Result<()> {
 async fn shutdown_during_an_outage_drains_or_reports_what_it_abandons() -> Result<()> {
 	for recovers in [true, false] {
 		let mut fixture = Fixture::new()?;
-		fixture.drain_limit = Duration::from_millis(400);
+		fixture.drain_limit = Duration::from_millis(if recovers { 10_000 } else { 400 });
 		fixture.faults.refuse(Step::Begin, usize::MAX);
 		let faults = fixture.faults.clone();
 		let (sent, signal) = oneshot::channel();
@@ -807,4 +807,124 @@ fn a_storage_retry_shows_in_the_status_of_hosted_capture() -> Result<()> {
 	drop(running);
 	assert!(status.snapshot().storage_retrying_since.is_none());
 	Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod executable {
+	use super::*;
+	use crate::executable::tests::{Copy, ROOT, say, wait};
+	use std::{fs, os::unix::fs::symlink};
+
+	/// Store ten messages, and receive ten more when the parent has changed the
+	/// executable. Their commit waits for a lock, and then is refused as often
+	/// as the parent asks.
+	#[tokio::test]
+	#[ignore = "runs in a copy of the test binary"]
+	async fn copy_captures() -> Result<()> {
+		let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) else {
+			return Ok(());
+		};
+		let given = |name| fs::read_to_string(root.join(name));
+		let refusals = given("refusals")?.parse()?;
+		let mut fixture = Fixture::new()?;
+		fixture.patience = Duration::from_secs(given("patience")?.parse()?);
+		let faults = fixture.faults.clone();
+		let spool = fixture.root().to_owned();
+		let started = Arc::new(Mutex::new(None));
+		let start = started.clone();
+		let error = fixture
+			.run(
+				move |mut inbox| async move {
+					enqueue(&mut inbox, 1..=10)?;
+					until(|| Ok(Reader::open(&spool)?.latest()? == 10)).await?;
+					say("ready");
+					wait()?;
+					let Reader::Sqlite(other) = Reader::open(&spool)? else {
+						unreachable!()
+					};
+					other.execute_batch("BEGIN IMMEDIATE")?;
+					enqueue(&mut inbox, 11..=20)?;
+					let status = CaptureStatus(inbox.shared.stats.clone());
+					until(|| Ok(status.snapshot().storage_retrying_since.is_some())).await?;
+					faults.refuse(Step::Commit, refusals);
+					*start.lock().unwrap() = Some(Instant::now());
+					drop(other);
+					std::future::pending().await
+				},
+				never,
+			)
+			.await
+			.unwrap_err();
+		let took = started.lock().unwrap().unwrap().elapsed();
+		eprintln!("Error: {error:#}");
+		let stored = fixture.latest()?;
+		fixture.assert_complete(stored)?;
+		say(json!({
+			"error": format!("{error:#}"), "took_ms": took.as_millis() as u64,
+			"refused": fixture.faults.failures(Step::Commit), "stored": stored,
+			"abandoned": fixture.abandoned().unwrap_or(0), "events": fixture.kinds()?,
+		}));
+		Ok(())
+	}
+
+	#[test]
+	fn a_refusal_without_an_executable_ends_capture_soon() -> Result<()> {
+		type Change = fn(&Path) -> std::io::Result<()>;
+		let remove: Change = |d| fs::remove_dir_all(d.join("old"));
+		let repoint: Change = |d| {
+			fs::remove_file(d.join("current"))?;
+			symlink(d.join("new"), d.join("current"))
+		};
+		for (change, refusals, patience, refused, stored) in [
+			// The last attempt succeeds.
+			(remove, 3, 60, 3, 20),
+			(remove, usize::MAX, 60, 4, 10),
+			// The old build is still there, so capture waits as configured.
+			(repoint, usize::MAX, 3, 0, 10),
+		] {
+			let dir = tempfile::tempdir()?;
+			let d = dir.path();
+			for build in ["old", "new"] {
+				fs::create_dir(d.join(build))?;
+				fs::copy(std::env::current_exe()?, d.join(build).join("app"))?;
+			}
+			symlink(d.join("old"), d.join("current"))?;
+			fs::write(d.join("refusals"), refusals.to_string())?;
+			fs::write(d.join("patience"), patience.to_string())?;
+			let test = "listener::outage_tests::executable::copy_captures";
+			let mut copy = Copy::run(&d.join("current/app"), test, d)?;
+			assert_eq!(copy.said()?, "ready");
+			change(d)?;
+			copy.go_on()?;
+			let end: Value = serde_json::from_str(&copy.said()?)?;
+			assert_eq!(end["stored"], stored, "{end}");
+			assert_eq!(end["abandoned"], 20 - stored, "{end}");
+			let events = end["events"].as_array().unwrap();
+			assert_eq!(events.last().unwrap(), "capture_failed", "{end}");
+			let error = end["error"].as_str().unwrap();
+			let took = Duration::from_millis(end["took_ms"].as_u64().unwrap());
+			if refused == 0 {
+				assert!(error.contains("kept failing"), "{end}");
+				assert!(end["refused"].as_u64().unwrap() > 4, "{end}");
+				continue;
+			}
+			assert_eq!(end["refused"], refused, "{end}");
+			assert!(error.contains("running executable was removed"), "{end}");
+			assert!(!error.contains('/'), "{end}");
+			assert!(took < Duration::from_secs(15), "{end}");
+			// Supervisors take these words for a lock of another process.
+			let log = fs::read_to_string(d.join("stderr"))?;
+			let lines: Vec<_> = log.lines().take_while(|line| !line.is_empty()).collect();
+			for line in &lines[lines.len() - 5..] {
+				for lock in [
+					"database is locked",
+					"SQLITE_BUSY",
+					"database table is locked",
+				] {
+					assert!(!line.contains(lock), "{log}");
+				}
+			}
+		}
+		Ok(())
+	}
 }

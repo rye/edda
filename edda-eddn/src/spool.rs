@@ -2,11 +2,13 @@
 //! files; source payloads and sequence numbers survive migration unchanged.
 use crate::{
 	locks::{self, Index},
-	retry::{Gate, QuotaReached, Step},
+	retry::{Gate, QuotaReached, Refused, Step},
 	storage::{self, is_dir, is_file},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{
+	Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, ffi, params,
+};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -73,10 +75,78 @@ pub(crate) fn database(
 	// NOFOLLOW protection for the database file itself.
 	let path = fs::canonicalize(path.parent().context("database parent missing")?)?
 		.join(path.file_name().context("database filename missing")?);
-	let db = Connection::open_with_flags(path, flags)?;
+	let db = match Connection::open_with_flags(&path, flags) {
+		Ok(db) => db,
+		Err(error) if open_refused(&path, flags) => {
+			return Err(anyhow::Error::from(error).context(Refused));
+		}
+		Err(error) => return Err(error.into()),
+	};
 	db.busy_timeout(lock_wait)?;
-	db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;")?;
+	let configured = db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA wal_autocheckpoint=1000;");
+	configured.map_err(|error| name_refusal(&db, error.into()))?;
 	Ok(db)
+}
+fn is_refused(errno: i32) -> bool {
+	std::io::Error::from_raw_os_error(errno).kind() == std::io::ErrorKind::PermissionDenied
+}
+/// Whether the system refuses to open a database. `rusqlite` drops the cause
+/// together with the failed connection, so this opens it once more. Only SQLite
+/// may do that: closing another descriptor would drop this process's locks.
+fn open_refused(path: &Path, flags: OpenFlags) -> bool {
+	let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+		return false;
+	};
+	let mut db = std::ptr::null_mut();
+	// SAFETY: the path is a C string, and the handle is closed even after an
+	// error, as SQLite requires.
+	unsafe {
+		let code = ffi::sqlite3_open_v2(path.as_ptr(), &raw mut db, flags.bits(), std::ptr::null());
+		let errno = ffi::sqlite3_system_errno(db);
+		ffi::sqlite3_close(db);
+		code & 0xff == ffi::SQLITE_CANTOPEN && is_refused(errno)
+	}
+}
+/// Say so if the system refused permission for the operation that just failed
+/// on `db`.
+pub(crate) fn name_refusal(db: &Connection, error: anyhow::Error) -> anyhow::Error {
+	let code = error
+		.downcast_ref::<rusqlite::Error>()
+		.and_then(rusqlite::Error::sqlite_error_code);
+	// SQLite records the cause for these two results only.
+	if !matches!(
+		code,
+		Some(ErrorCode::CannotOpen | ErrorCode::SystemIoFailure)
+	) {
+		return error;
+	}
+	// SAFETY: the connection is open.
+	if is_refused(unsafe { ffi::sqlite3_system_errno(db.handle()) }) {
+		error.context(Refused)
+	} else {
+		error
+	}
+}
+/// Replace a result that blames another process for a lock if the system does
+/// not let this process use locks.
+pub(crate) fn name_lock_refusal(root: &Path, error: anyhow::Error) -> anyhow::Error {
+	let code = error
+		.downcast_ref::<rusqlite::Error>()
+		.and_then(rusqlite::Error::sqlite_error_code);
+	if !matches!(
+		code,
+		Some(
+			ErrorCode::DatabaseBusy
+				| ErrorCode::DatabaseLocked
+				| ErrorCode::FileLockingProtocolFailed
+		)
+	) {
+		return error;
+	}
+	match locks::open(&locks::path(root)).map(|index| index.refusal()) {
+		Ok(Some(refusal)) => anyhow::Error::from(refusal).context("lock the queue"),
+		_ => error,
+	}
 }
 pub(crate) fn connection(path: &Path, create: bool) -> Result<Connection> {
 	connection_waiting(path, create, LOCK_WAIT)
@@ -347,6 +417,11 @@ impl Queue {
 	/// determined.
 	pub fn push_batch(&mut self, records: &[Record]) -> Result<u64> {
 		ensure!(!records.is_empty(), "empty capture batch");
+		self.write(records)
+			.map_err(|error| name_lock_refusal(&self.root, error))
+	}
+
+	fn write(&mut self, records: &[Record]) -> Result<u64> {
 		if let Some(first) = self.recover(records)? {
 			return Ok(first);
 		}
@@ -358,6 +433,10 @@ impl Queue {
 			|| result
 				.as_ref()
 				.is_err_and(|error| error.downcast_ref::<rusqlite::Error>().is_some());
+		let result = match &self.db {
+			Some((db, _)) => result.map_err(|error| name_refusal(db, error)),
+			None => result,
+		};
 		// SQLite reports no refused unlock, and a later commit would find the
 		// queue busy. Every error above counts, because a lock left by this
 		// process looks like one held by another.
@@ -383,6 +462,14 @@ impl Queue {
 		self.db = None;
 		self.gate.pass(Step::Reopen)?;
 		let (db, index) = Self::connect(&self.root, self.lock_wait)?;
+		let durable = self
+			.settle(&db, records)
+			.map_err(|error| name_refusal(&db, error))?;
+		(self.db, self.doubt, self.failed) = (Some((db, index)), None, false);
+		Ok(durable)
+	}
+
+	fn settle(&mut self, db: &Connection, records: &[Record]) -> Result<Option<u64>> {
 		let mut durable = None;
 		if let Some(Doubt { first, checksums }) = &self.doubt {
 			let next: i64 =
@@ -405,14 +492,13 @@ impl Queue {
 					matches,
 					"queue changed while the result of a commit was unknown; capture stopped"
 				);
-				confirm(&db)?;
+				confirm(db)?;
 				if checksums.iter().eq(records.iter().map(Record::checksum)) {
 					durable = Some(u64::try_from(*first)?);
 				}
 			}
 		}
-		self.usage.bytes = counters(&db)?.1;
-		(self.db, self.doubt, self.failed) = (Some((db, index)), None, false);
+		self.usage.bytes = counters(db)?.1;
 		Ok(durable)
 	}
 

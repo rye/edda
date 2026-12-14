@@ -155,7 +155,7 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 			let at = if n == 3 {
 				"invalid".into()
 			} else {
-				format!("2026-10-31T00:00:0{n}Z")
+				format!("2026-10-31T00:00:{n:02}Z")
 			};
 			queue.push_batch(&[spool::Record::encode(
 				&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":at,"StarSystem":format!("Fixture {n}"),"SystemAddress":n,"StarPos":[n,0,0]}}),
@@ -256,6 +256,38 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 	run(Gate::default(), Duration::from_secs(60)).await?;
 	assert_eq!(storage::ack(root)?, 9);
 	assert_eq!(ledger.unrecorded(1, 9)?, 0);
+
+	// Without its executable, a refused worker finishes or drops the work at
+	// hand and ends, however long it may wait otherwise.
+	push(10..=12)?;
+	for (refusals, ack) in [(u64::MAX, 9), (2, 11)] {
+		let (gate, left) = refusing(&[(Step::Ack, refusals)]);
+		let mut patience = Patience::new(Duration::from_hours(1), std::future::pending())
+			.looking_for_executable(|| true);
+		patience.gate = gate;
+		let started = Instant::now();
+		let error = worker(
+			root,
+			url.as_deref(),
+			true,
+			None,
+			policy,
+			None,
+			&guard,
+			patience,
+		)
+		.await
+		.unwrap_err();
+		assert!(format!("{error:#}").contains("running executable was removed"));
+		assert!(started.elapsed() < Duration::from_secs(10));
+		assert_eq!(storage::ack(root)?, ack);
+		assert_eq!(ledger.unrecorded(1, ack)?, 0);
+		assert_eq!(left.lock().unwrap()[&Step::Ack] == 0, refusals == 2);
+	}
+	run(Gate::default(), Duration::from_secs(60)).await?;
+	assert_eq!(storage::ack(root)?, 12);
+	assert_eq!(ledger.unrecorded(1, 12)?, 0);
+
 	let held = lock(root, "worker.lock")?;
 	let started = Instant::now();
 	let error = run(Gate::default(), Duration::from_secs(60))

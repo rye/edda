@@ -513,9 +513,10 @@ impl Retention {
 	pub fn pass(&mut self, stop: &dyn Fn() -> bool) -> Result<Pass> {
 		let connections = self.connections.clone();
 		let pass = self.locked_pass(&|| stop() || connections.closing());
-		if pass.is_err() {
+		if let Err(error) = &pass {
 			// The next pass reopens its connections.
 			connections.release()?;
+			connections.end_if_refused_for_good(error);
 		}
 		pass
 	}

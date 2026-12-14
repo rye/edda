@@ -1,9 +1,14 @@
 //! Which storage failures pass on their own, and how long to wait for that.
 //!
-//! A volume can refuse file operations for a moment and then work again.
-//! Callers decide what to repeat: each operation must be safe to repeat after
-//! a failure whose effect is unknown, so shared helpers never retry.
-use crate::locks::Leaked;
+//! Another process can hold a lock, the spool can be full until retention runs,
+//! and a file operation can be interrupted, time out or hit a busy device. A
+//! refused permission may pass too, for example on a network volume or after
+//! someone corrects it, but not if this process lost its own executable
+//! ([`crate::executable`]).
+//!
+//! Callers decide what to repeat: each operation must be safe to repeat after a
+//! failure whose effect is unknown, so shared helpers never retry.
+use crate::{executable, locks::Leaked};
 use anyhow::{Error, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::ErrorCode;
@@ -20,6 +25,10 @@ const FIRST_DELAY: Duration = Duration::from_millis(50);
 const MAX_DELAY: Duration = Duration::from_secs(2);
 const LOG_INTERVAL: Duration = Duration::from_secs(30);
 const TEXT_BYTES: usize = 240;
+/// Once the executable is gone, how often and how long a refused operation is
+/// still repeated, to store what is already received.
+const LAST_ATTEMPTS: u32 = 3;
+const LAST_PATIENCE: Duration = Duration::from_secs(10);
 
 /// The spool holds as many payload bytes as its quota allows. Retention can
 /// free space, so this passes on its own.
@@ -40,6 +49,69 @@ impl std::fmt::Display for QuotaReached {
 }
 
 impl std::error::Error for QuotaReached {}
+
+/// The system refused a file operation inside SQLite, whose own result does not
+/// say so.
+#[derive(Debug)]
+pub(crate) struct Refused;
+
+impl std::fmt::Display for Refused {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("the system refused a file operation")
+	}
+}
+
+impl std::error::Error for Refused {}
+
+/// The system refuses file operations, and the file this process runs from is
+/// gone. Only a restart helps. The text names no path.
+#[derive(Debug)]
+pub struct ExecutableGone {
+	cause: String,
+}
+
+impl ExecutableGone {
+	pub(crate) fn new(what: &str, error: &Error) -> Self {
+		Self {
+			cause: describe(what, error),
+		}
+	}
+}
+
+impl std::fmt::Display for ExecutableGone {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		write!(
+			f,
+			"the running executable was removed or replaced, so the system may refuse file access until this process is restarted ({})",
+			self.cause
+		)
+	}
+}
+
+impl std::error::Error for ExecutableGone {}
+
+/// Whether the system refused permission for a file operation. SQLite opens a
+/// file read-only when it may not write to it.
+pub(crate) fn is_refusal(error: &Error) -> bool {
+	// A context is not among the causes that `chain` can tell apart.
+	error.is::<Refused>()
+		|| error.chain().any(|cause| {
+			cause.is::<Leaked>()
+				|| cause
+					.downcast_ref::<std::io::Error>()
+					.is_some_and(|error| error.kind() == ErrorKind::PermissionDenied)
+				|| cause
+					.downcast_ref::<serde_json::Error>()
+					.and_then(serde_json::Error::io_error_kind)
+					.is_some_and(|kind| kind == ErrorKind::PermissionDenied)
+				|| cause
+					.downcast_ref::<rusqlite::Error>()
+					.and_then(rusqlite::Error::sqlite_error_code)
+					.is_some_and(|code| {
+						matches!(code, ErrorCode::PermissionDenied | ErrorCode::ReadOnly)
+					})
+		})
+}
 
 fn io_passes(error: &std::io::Error) -> bool {
 	#[cfg(unix)]
@@ -100,12 +172,15 @@ fn sqlite_passes(error: rusqlite::ffi::Error) -> bool {
 /// The first cause with a known verdict: whether it passes, and a text for it
 /// that never contains a path.
 fn verdict(error: &Error) -> Option<(bool, String)> {
+	if error.is::<Refused>() {
+		return Some((true, Refused.to_string()));
+	}
 	error.chain().find_map(|cause| {
 		if let Some(quota) = cause.downcast_ref::<QuotaReached>() {
 			return Some((true, quota.to_string()));
 		}
-		if let Some(leaked) = cause.downcast_ref::<Leaked>() {
-			return Some((true, leaked.to_string()));
+		if cause.is::<Leaked>() {
+			return Some((true, cause.to_string()));
 		}
 		if let Some(error) = cause.downcast_ref::<rusqlite::Error>() {
 			return Some(match error.sqlite_error() {
@@ -134,7 +209,7 @@ fn verdict(error: &Error) -> Option<(bool, String)> {
 	})
 }
 
-/// Whether a storage failure may pass without anyone changing anything.
+/// Whether a storage failure may pass while this process runs.
 /// Corruption, unknown formats, constraint violations, exhausted space and
 /// errors that are not storage errors do not.
 #[must_use]
@@ -175,11 +250,21 @@ pub struct Outage {
 	last: Option<(String, DateTime<Utc>)>,
 	logged: Option<Instant>,
 	announced: bool,
+	gone: fn() -> bool,
+	last_attempts: Option<LastAttempts>,
+}
+
+/// What is left to do once the executable is gone.
+struct LastAttempts {
+	since: Instant,
+	made: u32,
+	cause: String,
 }
 
 impl Outage {
 	#[must_use]
 	pub fn new(name: &'static str, patience: Duration) -> Self {
+		executable::remember();
 		Self {
 			name,
 			patience,
@@ -191,7 +276,17 @@ impl Outage {
 			last: None,
 			logged: None,
 			announced: false,
+			gone: executable::is_gone,
+			last_attempts: None,
 		}
+	}
+
+	/// Replace the search for this process's executable in a test.
+	#[doc(hidden)]
+	#[must_use]
+	pub fn looking_for_executable(mut self, gone: fn() -> bool) -> Self {
+		self.gone = gone;
+		self
 	}
 
 	/// Decide with `transient` instead of [`is_transient`].
@@ -207,7 +302,8 @@ impl Outage {
 	}
 
 	/// Count a failed attempt. Returns the pause before the next one, or
-	/// `None` if the failure will not pass or has lasted too long.
+	/// `None` if the failure will not pass or has lasted too long. A refusal
+	/// after this process lost its executable gets only a few more attempts.
 	pub fn failed(&mut self, what: &str, error: &Error) -> Option<Duration> {
 		self.note(what, error);
 		if !(self.transient)(error) {
@@ -216,11 +312,15 @@ impl Outage {
 		let now = Instant::now();
 		let elapsed = now - self.since.get_or_insert_with(|| (now, Utc::now())).0;
 		self.attempts += 1;
+		let gone = is_refusal(error) && (self.last_attempts.is_some() || (self.gone)());
+		if gone {
+			self.count_last_attempt(what, error)?;
+		}
 		let left = self.patience.checked_sub(elapsed)?;
 		if left.is_zero() {
 			return None;
 		}
-		if self.logged.is_none_or(|at| at.elapsed() >= LOG_INTERVAL) {
+		if !gone && self.logged.is_none_or(|at| at.elapsed() >= LOG_INTERVAL) {
 			(self.logged, self.announced) = (Some(now), true);
 			eprintln!(
 				"{}: {what} failed; retrying for up to {} more seconds: {error:#}",
@@ -239,9 +339,47 @@ impl Outage {
 		Some(delay.min(left))
 	}
 
+	fn count_last_attempt(&mut self, what: &str, error: &Error) -> Option<()> {
+		let cause = describe(what, error);
+		let name = self.name;
+		let last = self.last_attempts.get_or_insert_with(|| {
+			eprintln!("{name}: the running executable was removed or replaced; restart needed");
+			LastAttempts {
+				since: Instant::now(),
+				made: 0,
+				cause: String::new(),
+			}
+		});
+		last.cause.clone_from(&cause);
+		self.announced = true;
+		if last.made >= LAST_ATTEMPTS || last.since.elapsed() >= LAST_PATIENCE {
+			return None;
+		}
+		last.made += 1;
+		eprintln!(
+			"{name}: {cause}; last attempt {} of {LAST_ATTEMPTS}",
+			last.made
+		);
+		Some(())
+	}
+
+	/// Why this process must restart, once a refusal showed that its executable
+	/// is gone. The work at hand may still have succeeded.
+	#[must_use]
+	pub fn executable_gone(&self) -> Option<ExecutableGone> {
+		self.last_attempts.as_ref().map(|last| ExecutableGone {
+			cause: last.cause.clone(),
+		})
+	}
+
 	/// The error to return after [`Self::failed`] gave up.
 	#[must_use]
 	pub fn explain(&self, what: &str, error: Error) -> Error {
+		if let Some(gone) = self.executable_gone()
+			&& is_refusal(&error)
+		{
+			return gone.into();
+		}
 		match self.since {
 			Some((since, _)) if (self.transient)(&error) => error.context(format!(
 				"{what} kept failing for {:.1} seconds",
@@ -265,6 +403,9 @@ impl Outage {
 			);
 		}
 		self.announced = false;
+		if let Some(last) = &mut self.last_attempts {
+			last.made = 0;
+		}
 		self.attempts = 0;
 		self.delay = FIRST_DELAY;
 	}
@@ -494,6 +635,40 @@ mod tests {
 		assert!(
 			format!("{:#}", none.explain("write", refused())).contains("write kept failing for")
 		);
+	}
+
+	#[test]
+	fn only_a_refusal_without_an_executable_gets_a_few_last_attempts() {
+		let refused = || Error::from(std::io::Error::from_raw_os_error(libc::EPERM));
+		let io = || Error::from(std::io::Error::from_raw_os_error(libc::EIO));
+		let hour = || Outage::new("test", Duration::from_hours(1));
+		let mut present = hour().looking_for_executable(|| false);
+		let mut gone = hour().looking_for_executable(|| true);
+		for _ in 0..10 {
+			assert!(present.failed("write", &refused()).is_some());
+			for other in [io(), sqlite(ffi::SQLITE_BUSY), sqlite(ffi::SQLITE_IOERR)] {
+				assert!(gone.failed("write", &other).is_some());
+			}
+		}
+		assert!(present.executable_gone().is_none() && gone.executable_gone().is_none());
+		for error in [
+			refused(),
+			sqlite(ffi::SQLITE_PERM),
+			sqlite(ffi::SQLITE_IOERR_WRITE).context(Refused),
+		] {
+			let mut gone = hour().looking_for_executable(|| true);
+			for _ in 0..LAST_ATTEMPTS {
+				assert!(gone.failed("write", &error).is_some());
+			}
+			// A lock held by another process is still worth waiting for.
+			assert!(gone.failed("write", &sqlite(ffi::SQLITE_BUSY)).is_some());
+			let locked = gone.explain("write", sqlite(ffi::SQLITE_BUSY));
+			assert!(!locked.is::<ExecutableGone>());
+			assert_eq!(gone.failed("write", &error), None);
+			let text = format!("{:#}", gone.explain("write", error));
+			assert!(text.contains("running executable was removed"), "{text}");
+			assert!(!text.contains("/private"), "{text}");
+		}
 	}
 
 	#[tokio::test]

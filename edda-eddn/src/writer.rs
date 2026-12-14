@@ -138,7 +138,9 @@ impl Writer {
 	) -> Result<Attempt<T>> {
 		let index = Arc::clone(&self.index.0);
 		let _writing = index.writing();
-		let result = self.transact(work);
+		let result = self
+			.transact(work)
+			.map_err(|error| spool::name_refusal(&self.db, error));
 		if index.leaked(locks::WRITE)? {
 			return Err(Leaked.into());
 		}
@@ -185,7 +187,8 @@ impl Writer {
 	pub(crate) fn checkpoint(&self) -> Result<Duration> {
 		let started = Instant::now();
 		self.db
-			.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+			.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
+			.map_err(|error| spool::name_refusal(&self.db, error.into()))?;
 		let took = started.elapsed();
 		if self.index.0.leaked(locks::CHECKPOINT)? {
 			return Err(Leaked.into());

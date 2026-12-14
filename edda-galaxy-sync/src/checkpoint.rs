@@ -190,7 +190,7 @@ impl Worker {
 			Some(ledger) => ledger,
 			None => Ledger::open(&self.root)?,
 		};
-		let result = operation(self, &mut ledger);
+		let result = operation(self, &mut ledger).map_err(|error| ledger.name_refusal(error));
 		if result.is_ok() {
 			self.ledger = Some(ledger);
 		} else {

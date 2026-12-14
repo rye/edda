@@ -139,6 +139,31 @@ impl Index {
 		Ok(false)
 	}
 
+	/// The error if the system does not let this process use locks at all.
+	/// SQLite reports that as a lock held by someone else.
+	#[cfg(unix)]
+	pub(crate) fn refusal(&self) -> Option<std::io::Error> {
+		use std::os::fd::AsRawFd;
+		let file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+		// SAFETY: all fields are integers, for which zero is valid.
+		let mut query: libc::flock = unsafe { std::mem::zeroed() };
+		query.l_type = libc::F_RDLCK as _;
+		query.l_whence = libc::SEEK_SET as _;
+		(query.l_start, query.l_len) = (WRITE[0].into(), 1);
+		// SAFETY: the descriptor is open and `query` outlives the call.
+		if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &raw mut query) } == 0 {
+			return None;
+		}
+		let error = std::io::Error::last_os_error();
+		(error.kind() == std::io::ErrorKind::PermissionDenied).then_some(error)
+	}
+
+	#[cfg(not(unix))]
+	#[expect(clippy::unused_self, reason = "one signature")]
+	pub(crate) fn refusal(&self) -> Option<std::io::Error> {
+		None
+	}
+
 	#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 	#[expect(
 		clippy::unused_self,

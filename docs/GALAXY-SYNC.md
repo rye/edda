@@ -415,11 +415,11 @@ wire rejections and projector quarantine counts. Schema counts are a sample.
 
 ### Storage failures
 
-A volume can refuse file operations for a moment and then work again. Capture
-and the worker repeat an operation that fails with a refused permission, an
-interrupted or timed-out call, a busy resource, an I/O error, or SQLite's busy,
-locked, permission, I/O, cannot-open and read-only results. They stop at once on anything
-else, such as a corrupt database, an unknown format, a full disk, free space
+Some storage failures can end without a restart: another process releases a
+lock, or a volume answers again. Capture and the worker therefore repeat an
+operation that fails with a refused permission, an interrupted or timed-out
+call, a busy resource, an I/O error, or SQLite's busy, locked, permission, I/O,
+cannot-open and read-only results. They stop at once on anything else, such as a corrupt database, an unknown format, a full disk, free space
 below the reserve, or a refused budget.
 
 While capture's storage fails:
@@ -473,7 +473,37 @@ passes work that is not durable. When the worker gives up it exits with the
 error, and a restart continues from the last ACK. Database failures still stop
 it at once. Other commands do not repeat failed operations.
 
-A volume can also refuse to release a lock. SQLite does not report that, and the
+#### Replaced executables
+
+A refused permission does not pass while the running executable is missing, for
+example because an upgrade deleted its directory. macOS looks up a process's
+executable when it checks file access, and refuses if it cannot find it. A
+restart fixes that.
+
+After a refused permission (`EPERM`, `EACCES`, or an SQLite error or lock caused
+by one) capture and the worker check whether the file they were started from
+still exists. If it was deleted or another file took its place, they do not wait
+for `storage_retry_seconds`. They repeat the operation at most three times within about ten
+seconds and then exit, even if one of these attempts succeeds, with:
+
+```text
+the running executable was removed or replaced, so the system may refuse file
+access until this process is restarted
+```
+
+Capture stores what it received if it can, and otherwise reports the abandoned
+messages as above. The worker's ACK stays at durable work. API-hosted capture
+also stops with this error, but starting it again inside the same API process
+does not help: restart the API. A refused `listener.json` alone does not stop
+capture; its warning then says that a restart is needed.
+
+A moved or renamed executable, and a symlink that now points to another version,
+do not count as long as the old file exists. The check works on macOS and Linux.
+Elsewhere, and if it fails, the operation is repeated as usual.
+
+#### Locks that are not released
+
+The system can also refuse to release a lock. SQLite does not report that, and the
 process then blocks every other writer until it closes all its connections to
 the queue. Capture checks for such a lock after each write, and the worker after
 each write and once a second. Either closes its connections and reopens them. If
@@ -484,6 +514,10 @@ the worker closes its connections only after a reported error.
 
 #### Upgrade notes
 
+Keep the old executable in place until the process running from it has been
+restarted. Install a new version next to it, not over it, and delete the old one
+afterwards.
+
 Restart both the listener and the worker to get this behavior, in either order.
 Messages sent while the listener restarts are not captured, as with every
 restart. No database migration is needed.
@@ -491,7 +525,7 @@ restart. No database migration is needed.
 Supervise the worker as well as the listener, so that it starts again after it
 exits. A supervisor that looks for `database is locked`, `SQLITE_BUSY` or
 `database table is locked` in the last five lines of the listener's log keeps
-working.
+working. Giving up for a missing executable prints none of them.
 
 ### Spool retention
 

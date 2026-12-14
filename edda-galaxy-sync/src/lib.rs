@@ -544,6 +544,7 @@ async fn project_spool(
 				() = patience.interrupted() => {
 					checkpoint.publish(&mut connection, &mut patience).await?;
 					status.publish_final(&mut connection, checkpoint.durable(), || queue.latest()).await;
+					patience.check_executable()?;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
@@ -615,7 +616,7 @@ async fn project_spool(
 	status
 		.publish_final(&mut connection, checkpoint.durable(), || queue.latest())
 		.await;
-	Ok(())
+	patience.check_executable()
 }
 
 async fn import(

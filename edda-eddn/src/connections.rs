@@ -3,10 +3,12 @@
 //! A failed operation can leave locks that end only with the last connection
 //! of the process ([`crate::locks`]). While they last, capture cannot write.
 use crate::{
+	executable,
 	locks::{self, Leaked},
 	outcomes::Ledger,
 	retention::Deleter,
-	spool::Reader,
+	retry::{ExecutableGone, is_refusal},
+	spool::{self, Reader},
 	writer::Writer,
 };
 use anyhow::{Result, anyhow};
@@ -35,7 +37,9 @@ struct Shared {
 	retention: Mutex<Option<(Ledger, Deleter)>>,
 	quarantine: Mutex<Option<Writer>>,
 	closing: AtomicUsize,
-	failed: tokio::sync::watch::Sender<bool>,
+	/// Why the process must end.
+	failed: tokio::sync::watch::Sender<Option<String>>,
+	gone: fn() -> bool,
 	wait: Duration,
 }
 
@@ -64,17 +68,19 @@ fn close<T>(slot: &Mutex<Option<T>>, deadline: Instant) -> Option<MutexGuard<'_,
 impl Connections {
 	#[must_use]
 	pub fn new(root: &Path) -> Self {
-		Self::waiting(root, CLOSE_WAIT)
+		executable::remember();
+		Self::with(root, CLOSE_WAIT, executable::is_gone)
 	}
 
-	fn waiting(root: &Path, wait: Duration) -> Self {
+	fn with(root: &Path, wait: Duration, gone: fn() -> bool) -> Self {
 		Self(Arc::new(Shared {
 			root: root.to_owned(),
 			reader: Mutex::default(),
 			retention: Mutex::default(),
 			quarantine: Mutex::default(),
 			closing: AtomicUsize::new(0),
-			failed: tokio::sync::watch::Sender::new(false),
+			failed: tokio::sync::watch::Sender::new(None),
+			gone,
 			wait,
 		}))
 	}
@@ -89,7 +95,12 @@ impl Connections {
 	/// # Errors
 	/// Returns an error if the queue cannot be opened or `read` fails.
 	pub fn read<T>(&self, read: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
-		self.using(&self.0.reader, Reader::open, |reader| read(reader))
+		self.using(&self.0.reader, Reader::open, |reader| {
+			read(reader).map_err(|error| match reader {
+				Reader::Sqlite(db) => spool::name_refusal(db, error),
+				Reader::Legacy(_) => error,
+			})
+		})
 	}
 
 	pub(crate) fn quarantine<T>(&self, write: impl FnOnce(&mut Writer) -> Result<T>) -> Result<T> {
@@ -121,7 +132,16 @@ impl Connections {
 		if result.is_err() {
 			self.release()?;
 		}
-		result
+		result.map_err(|error| spool::name_lock_refusal(&self.0.root, error))
+	}
+
+	/// End the worker if `error` is a refusal that only a restart can end. For
+	/// the retention thread, which otherwise repeats a failed pass forever.
+	pub(crate) fn end_if_refused_for_good(&self, error: &anyhow::Error) {
+		if is_refusal(error) && (self.0.gone)() {
+			let gone = ExecutableGone::new("spool retention", error);
+			self.0.failed.send_replace(Some(gone.to_string()));
+		}
 	}
 
 	/// Another user waits for this one to let go of its connection.
@@ -155,8 +175,8 @@ impl Connections {
 		drop(closed);
 		// While the system refuses to tell, the next check decides.
 		if held.unwrap_or(false) {
-			shared.failed.send_replace(true);
-			return Err(stuck());
+			shared.failed.send_replace(Some(STUCK.into()));
+			return Err(anyhow!(STUCK));
 		}
 		Ok(())
 	}
@@ -184,7 +204,8 @@ impl Connections {
 		Ok(())
 	}
 
-	/// Check once a second. Completes when a lock cannot be released, so that
+	/// Check once a second. Completes when a lock cannot be released or
+	/// [`Self::end_if_refused_for_good`] found that only a restart helps, so that
 	/// the process can exit whatever its other threads are doing.
 	///
 	/// The caller must not be in the middle of [`Self::read`].
@@ -194,7 +215,9 @@ impl Connections {
 			tokio::select! {
 				biased;
 				// The sender lives as long as `self`.
-				_ = failed.wait_for(|failed| *failed) => return stuck(),
+				Ok(reason) = failed.wait_for(Option::is_some) => {
+					return anyhow!(reason.clone().unwrap_or_default());
+				}
 				() = tokio::time::sleep(CHECK_INTERVAL) => {}
 			}
 			if let Err(error) = self.check() {
@@ -203,17 +226,13 @@ impl Connections {
 		}
 	}
 
-	/// Whether only the end of the process can release a lock.
+	/// Whether [`Self::watch`] ends the process.
 	pub(crate) fn has_failed(&self) -> bool {
-		*self.0.failed.borrow()
+		self.0.failed.borrow().is_some()
 	}
 }
 
-fn stuck() -> anyhow::Error {
-	anyhow!(
-		"this process holds a lock on the queue that it cannot release; it exits so that capture can write again"
-	)
-}
+const STUCK: &str = "this process holds a lock on the queue that it cannot release; it exits so that capture can write again";
 
 #[cfg(test)]
 mod tests {
@@ -250,7 +269,7 @@ mod tests {
 		}
 		Ledger::open(root)?.commit(&entries)?;
 		storage::atomic(&root.join("ack.json"), &10)?;
-		let connections = Connections::waiting(root, Duration::from_millis(500));
+		let connections = Connections::with(root, Duration::from_millis(500), || true);
 		connections.read(Reader::latest)?;
 		let policy = Policy {
 			age_seconds: DAY,
@@ -360,6 +379,33 @@ mod tests {
 		connections.release()?;
 		assert!(!connections.has_failed());
 		drop(retention);
+		Ok(())
+	}
+
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn a_refused_retention_pass_ends_a_worker_without_an_executable() -> Result<()> {
+		use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+		let (d, connections, mut retention, _) = worker()?;
+		let file = d.path().join("queue.sqlite");
+		std::fs::set_permissions(&file, Permissions::from_mode(0))?;
+		if std::fs::File::open(&file).is_ok() {
+			// The superuser is not refused.
+			return Ok(());
+		}
+		// SQLite reuses open files while it has any.
+		connections.release()?;
+		let error = retention.pass(&|| false).unwrap_err();
+		assert!(is_refusal(&error), "{error:#}");
+		let end = tokio::time::timeout(Duration::from_secs(1), connections.watch()).await?;
+		let text = format!("{end:#}");
+		assert!(text.contains("running executable was removed"), "{text}");
+		assert!(!text.contains(&d.path().display().to_string()), "{text}");
+
+		let present = Connections::with(d.path(), Duration::ZERO, || false);
+		present.end_if_refused_for_good(&error);
+		assert!(!present.has_failed());
+		std::fs::set_permissions(&file, Permissions::from_mode(0o600))?;
 		Ok(())
 	}
 

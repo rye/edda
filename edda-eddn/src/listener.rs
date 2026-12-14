@@ -1,7 +1,8 @@
 use crate::{
 	Config, decompress,
 	events::{EventLog, Rejected},
-	retry::{self, Gate, Outage, Step},
+	executable,
+	retry::{self, ExecutableGone, Gate, Outage, Step},
 	spool::{CaptureLock, Queue, Record, Usage},
 	storage::atomic,
 };
@@ -203,6 +204,8 @@ struct Handoff {
 	lifecycle: Lifecycle,
 	drop_times: Option<(Timestamp, Timestamp)>,
 	failure: Option<String>,
+	// The processor stores what it has, and then ends capture with an error.
+	finishing: bool,
 	// The capture task unwound and left the processor as the last lock holder.
 	orphaned: bool,
 }
@@ -223,6 +226,7 @@ impl Shared {
 					lifecycle: Lifecycle::default(),
 					drop_times: None,
 					failure: None,
+					finishing: false,
 					orphaned: false,
 				}),
 			}),
@@ -237,6 +241,14 @@ impl Shared {
 			self.stats.cancelled.store(true, Relaxed);
 		}
 		handoff.sender.take();
+	}
+
+	/// Stop receiving without giving up what was received. Returns whether
+	/// input was open.
+	fn finish(&self) -> bool {
+		let mut handoff = self.handoff.lock().unwrap();
+		handoff.finishing = true;
+		handoff.sender.take().is_some()
 	}
 }
 
@@ -336,6 +348,9 @@ impl Inbox {
 		let stats = &self.shared.stats;
 		if handoff.sender.is_none() {
 			stats.record_drop(&stats.closed_input_drops);
+			if handoff.finishing {
+				return Ok(());
+			}
 			anyhow::bail!("capture input closed");
 		}
 		let depth = stats.queued_bytes.load(Relaxed);
@@ -633,7 +648,11 @@ where
 			result = shutdown() => result.map_err(Into::into),
 		};
 		shared.stats.connected.store(false, Relaxed);
-		shared.close(stopped.as_ref().err().map(|error| format!("{error:#}")));
+		let failure = stopped.as_ref().err().filter(|error| {
+			// What was received can still be stored.
+			error.downcast_ref::<ExecutableGone>().is_none()
+		});
+		shared.close(failure.map(|error| format!("{error:#}")));
 		receiver.shutdown().await;
 		if let Err(error) = stopped {
 			worker.await??;
@@ -772,7 +791,7 @@ impl Processor {
 	}
 
 	/// Take the capture lock, or `None` if shutdown comes first. Another owner
-	/// refuses at once; only a refusing filesystem is retried.
+	/// refuses at once; only a failure to look is retried.
 	async fn acquire(
 		&mut self,
 		shutdown: &mut impl AsyncFnMut() -> std::io::Result<()>,
@@ -949,7 +968,12 @@ impl Processor {
 				{
 					self.status_failure = Some(Instant::now());
 					eprintln!(
-						"warning: listener.json cannot be written; capture continues: {error:#}"
+						"warning: listener.json cannot be written; capture continues: {error:#}{}",
+						if retry::is_refusal(&error) && executable::is_gone() {
+							"; the running executable was removed or replaced; restart needed"
+						} else {
+							""
+						}
 					);
 				}
 			}
@@ -1170,10 +1194,18 @@ impl Processor {
 		let mut oldest = None::<Instant>;
 		let mut flush_at = None::<Instant>;
 		self.report_at = Instant::now() + STATUS_INTERVAL;
-		let mut finished = None;
+		let mut finished = None::<Result<()>>;
+		let mut leaving = None;
 		loop {
 			if stats.cancelled.load(Relaxed) {
 				return Ok(());
+			}
+			if leaving.is_none()
+				&& let Some(gone) = self.outage.executable_gone()
+				&& shared.finish()
+			{
+				// The operation worked in the end, but later ones may not.
+				leaving = Some(gone);
 			}
 			let now = Instant::now();
 			if !batch.is_empty()
@@ -1210,7 +1242,7 @@ impl Processor {
 				flush_at = None;
 			}
 			if let Some(result) = finished {
-				return result;
+				return result.and_then(|()| leaving.map_or(Ok(()), |gone| Err(gone.into())));
 			}
 			self.report_if_due(shared);
 			let deadline = self.report_at.min(flush_at.unwrap_or(self.report_at));

@@ -72,6 +72,9 @@ struct Progress {
 	deferred: u64,
 	#[serde(default)]
 	outside: u64,
+	/// Archive records that carry impossible data.
+	#[serde(default)]
+	implausible: u64,
 	#[serde(default)]
 	skipped_future_patches: u64,
 	#[serde(default)]
@@ -268,7 +271,11 @@ async fn project(
 	let start = Instant::now();
 	let parsed = serde_json::from_slice::<Value>(&message.payload);
 	record(Phase::Decode, start, &parsed, |_| 0);
-	let schema = parsed.as_ref().ok().map(|v| v["$schemaRef"].clone());
+	// Reports are stored, so they must not repeat a nested value.
+	let schema = parsed
+		.as_ref()
+		.ok()
+		.map(|v| Value::from(v["$schemaRef"].as_str()));
 	let event = parsed
 		.as_ref()
 		.ok()
@@ -755,17 +762,25 @@ async fn import_verified(
 			handle.block_on(budget.check(&mut connection))?;
 			match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
 				scope::Decision::Selected => {
-					let report = handle.block_on(scope::write_eddn(
+					match handle.block_on(scope::write_eddn(
 						&mut connection,
 						&v,
 						&format!("edgalaxydata:{identity}"),
-					))?;
-					duplicates += u64::from(report.duplicate);
-					progress.skipped_future_patches += report.skipped_future_patches;
-					progress.dropped_older_fields += report.dropped_older_fields;
-					progress.selected += 1;
-					if !report.ignored {
-						reporting.borrow_mut().archive(&v);
+					)) {
+						Ok(report) => {
+							duplicates += u64::from(report.duplicate);
+							progress.skipped_future_patches += report.skipped_future_patches;
+							progress.dropped_older_fields += report.dropped_older_fields;
+							progress.selected += 1;
+							if !report.ignored {
+								reporting.borrow_mut().archive(&v);
+							}
+						}
+						Err(error) if error.is::<edda_galaxy::Implausible>() => {
+							eprintln!("skipped archive record {n}: {error:#}");
+							progress.implausible += 1;
+						}
+						Err(error) => return Err(error),
 					}
 				}
 				scope::Decision::Outside => progress.outside += 1,
@@ -850,10 +865,10 @@ async fn retry_rejected(
 		let report = match scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await {
 			Ok(report) => report,
 			Err(e) => {
-				let Some((_, refused)) = refusal::describe(&e) else {
+				if !e.is::<edda_galaxy::Implausible>() && refusal::describe(&e).is_none() {
 					return Err(e);
-				};
-				eprintln!("still rejected {}: {refused}", p.display());
+				}
+				eprintln!("still rejected {}: {e:#}", p.display());
 				continue;
 			}
 		};

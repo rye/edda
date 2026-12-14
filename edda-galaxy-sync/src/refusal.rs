@@ -53,8 +53,11 @@ pub fn is_refused(report: &Value) -> bool {
 
 /// Whether a worker report says that the database accepted the data of the
 /// message. Messages that are not projected say nothing about the database.
+/// Neither does a duplicate: a message that changed nothing is one after a
+/// restart, and would end the run that stopped the worker.
 pub fn is_accepted(report: &Value) -> bool {
-	report.pointer("/report/report/ignored") == Some(&Value::Bool(false))
+	let is_false = |field| report["report"]["report"][field] == Value::Bool(false);
+	is_false("ignored") && is_false("duplicate")
 }
 
 #[cfg(test)]

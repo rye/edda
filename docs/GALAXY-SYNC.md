@@ -414,14 +414,22 @@ A message whose projection fails is held in the queue and recorded as
 copy with its error goes to SQLite's `quarantine` table unless writing it would
 delay capture.
 
-That includes a message whose own data PostgreSQL refuses, such as a NUL in a
-name, a number out of range or a name too long for an index: SQLSTATE class 22,
+Impossible data is rejected before anything is written: coordinates more than
+1,000,000 ly from Sol on an axis, values nested more than 32 levels deep, and
+numbers with an exponent beyond ±64 or outside the range of a double. Such data
+could be stored, but would make later reads or writes fail or become slow. An
+archive import skips these records and counts them as `implausible` in its
+progress file.
+
+A message whose own data PostgreSQL refuses is rejected too, such as a NUL in a
+name, an invalid date or a name too long for an index: SQLSTATE class 22,
 class 23 and 54000. Everything the message wrote is rolled back, and the held
 reason starts with the SQLSTATE. Any other database error still stops the worker.
 
 A faulty constraint or index refuses good messages in the same way. From the
-first refusal on, the ACK waits until the database accepts a message. After 100
-refusals without an accepted message the worker stops with `the database refused
+first refusal on, the ACK waits until the database accepts a message. Duplicates
+and messages that are not projected do not count as accepted. After 100 refusals
+without an accepted message the worker stops with `the database refused
 100 messages without accepting one`. It has recorded no outcome for that run, and
 its messages stay unacknowledged. Their quarantine copies remain. Find out what
 refuses them, fix it, then start the worker again. A `--once` drain that ends

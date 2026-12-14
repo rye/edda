@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
-	Ledger, ResourceGuard, StorageLimit, budget, checkpoint, configure_scope, init, projection_db,
-	reporting, retry_rejected, scope, spool, storage, worker,
+	Artifact, ImportMode, Ledger, MonthMode, ResourceGuard, StorageLimit, archive_url, budget,
+	checkpoint, configure_scope, download, import_with_shutdown, init, projection_db, reporting,
+	retry_rejected, scope, spool, storage, worker,
 };
 use anyhow::{Context, Result};
 use edda_eddn::outcomes::{Classification, Entry};
@@ -43,6 +44,7 @@ fn only_faults_in_the_data_are_refusals() {
 struct Fixture {
 	root: tempfile::TempDir,
 	url: String,
+	replay: Option<u64>,
 	db: PgConnection,
 	_database: edda_test_support::IsolatedDatabase,
 }
@@ -61,6 +63,7 @@ impl Fixture {
 		Ok(Self {
 			root: spool_root()?,
 			url: url.into(),
+			replay: None,
 			db,
 			_database: database,
 		})
@@ -109,7 +112,7 @@ impl Fixture {
 			self.root(),
 			Some(&self.url),
 			true,
-			None,
+			self.replay,
 			policy,
 			None,
 			&guard,
@@ -225,6 +228,9 @@ fn with(mut message: Value, field: &str, value: Value) -> Value {
 	message["message"][field] = value;
 	message
 }
+fn nested(levels: usize) -> Value {
+	number(&format!("{}1{}", "[".repeat(levels), "]".repeat(levels)))
+}
 fn number(text: &str) -> Value {
 	serde_json::from_str(text).expect("JSON number")
 }
@@ -271,16 +277,6 @@ async fn a_refused_message_is_held_and_rolled_back_and_the_next_one_applies() ->
 		),
 		("system lookup", market, "22021"),
 		(
-			"tiny coordinate",
-			with(jump(1), "StarPos", json!([number("1e-400"), 0, 0])),
-			"22003",
-		),
-		(
-			"huge mass",
-			with(scan(1), "MassEM", number("1e200000")),
-			"22003",
-		),
-		(
 			"year 0",
 			with(jump(1), "timestamp", json!("0000-01-01T00:00:00Z")),
 			"22008",
@@ -315,19 +311,100 @@ async fn a_refused_message_is_held_and_rolled_back_and_the_next_one_applies() ->
 		assert_eq!(fixture.ack()?, 4, "{name}");
 		assert_eq!(fixture.held()?, held, "{name}");
 	}
+	Ok(())
+}
 
-	// A spatial index compares areas, which overflow once it has several pages.
-	let mut messages: Vec<_> = (2..402).map(jump).collect();
-	let far = number("1e300");
-	messages.push(with(jump(1), "StarPos", json!([far, far, far])));
-	messages.push(jump(402));
-	fixture.restart_with(&messages).await?;
-	fixture.work().await?;
-	assert_eq!(fixture.ack()?, 402);
-	let held = fixture.held()?;
-	assert_eq!(held.len(), 1, "{held:?}");
-	assert_eq!(held[0].0, 401);
-	assert!(held[0].2.contains("(SQLSTATE 22003)"), "{held:?}");
+/// Each of these used to be stored or to stop the worker. A later message for
+/// the same body must still apply.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn an_implausible_message_is_rejected_without_asking_the_database() -> Result<()> {
+	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+	let mut fixture = Fixture::new(&pg).await?;
+	for (what, message) in [
+		("coordinates", with(scan(1), "StarPos", json!([0, 0, 5e60]))),
+		("number", with(scan(1), "MassEM", number("1e200000"))),
+		(
+			"number",
+			with(scan(1), "Parents", json!([number("1e-16000")])),
+		),
+		("nesting", with(scan(1), "MassEM", nested(123))),
+	] {
+		// A run longer than the guard allows does not stop the worker.
+		let run = MAX_RUN as usize + 1;
+		let mut messages = vec![message; run];
+		messages.push(with(scan(1), "timestamp", json!("2026-10-31T01:00:00Z")));
+		fixture.restart_with(&messages).await?;
+		fixture.work().await.context(what)?;
+		assert_eq!(fixture.ack()?, messages.len() as u64, "{what}");
+		let held = fixture.held()?;
+		assert_eq!(held.len(), run, "{what}");
+		assert_eq!(held[0].2, format!("implausible {what}"));
+		let bodies: i64 =
+			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.entity WHERE kind='body'")
+				.fetch_one(&mut fixture.db)
+				.await?;
+		assert_eq!(bodies, 1, "{what}");
+	}
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn an_archive_import_skips_and_counts_implausible_records() -> Result<()> {
+	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+	let mut fixture = Fixture::new(&pg).await?;
+	let source = fixture.root().join("archive.gz");
+	let mut encoder =
+		flate2::write::GzEncoder::new(fs::File::create(&source)?, flate2::Compression::fast());
+	for record in [
+		jump(1),
+		with(jump(2), "StarPos", json!([0, 1e7, 0])),
+		with(jump(3), "Population", number("1e300")),
+		jump(4),
+	] {
+		writeln!(encoder, "{record}")?;
+	}
+	encoder.finish()?;
+	let start = chrono::DateTime::UNIX_EPOCH;
+	let artifact = Artifact {
+		url: archive_url(start.date_naive(), "Journal.FSDJump"),
+		bytes: source.metadata()?.len(),
+		sha256: None,
+		etag: "\"fixture\"".into(),
+		encoding: "gzip".into(),
+		kind: "archive".into(),
+		coverage_start: start,
+		coverage_end: start + chrono::Duration::days(1),
+	};
+	download::adopt(fixture.root(), &artifact, &source)?;
+	Box::pin(import_with_shutdown(
+		fixture.root(),
+		Some(&fixture.url),
+		&artifact,
+		65_536,
+		&fixture.guard(),
+		ImportMode::Local {
+			month_mode: MonthMode::Normal,
+		},
+		std::future::pending(),
+	))
+	.await?;
+	let scope = scope::Scope::load(fixture.root())?;
+	let progress: Value = storage::load(&fixture.root().join("imports").join(format!(
+		"{}-{}.json",
+		artifact.id(),
+		scope.id()
+	)))?;
+	assert_eq!(progress["complete"], true);
+	assert_eq!(progress["ordinal"], 4);
+	assert_eq!(progress["selected"], 2);
+	assert_eq!(progress["implausible"], 2);
+	let systems: Vec<String> =
+		sqlx::query_scalar("SELECT key FROM edda_galaxy.entity WHERE kind='system' ORDER BY key")
+			.fetch_all(&mut fixture.db)
+			.await?;
+	assert_eq!(systems, ["1", "4"]);
 	Ok(())
 }
 
@@ -495,6 +572,79 @@ async fn a_database_that_refuses_everything_stops_the_worker_before_the_run() ->
 	Ok(())
 }
 
+/// A message that changes nothing is a duplicate after the first restart. It
+/// must not end the run then, or each restart records another part of it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn restarts_do_not_advance_through_a_run_with_messages_that_change_nothing() -> Result<()> {
+	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+	let mut fixture = Fixture::new(&pg).await?;
+	fixture.restart_with(&[jump(1)]).await?;
+	fixture.work().await?;
+	let mut messages = Vec::new();
+	for group in 0..12 {
+		messages.extend((0..40).map(|n| jump(1_000 + group * 100 + n)));
+		messages.push(with(
+			jump(1),
+			"timestamp",
+			json!(format!("2026-10-30T00:00:{group:02}Z")),
+		));
+	}
+	fixture.capture(&messages)?;
+	fixture
+		.sql("ALTER TABLE edda_galaxy.entity ADD CONSTRAINT refuse CHECK (false) NOT VALID")
+		.await?;
+	for restart in 0..4 {
+		let error = format!("{:#}", fixture.work().await.expect_err("guard"));
+		assert!(error.contains("after sequence 1."), "{restart}: {error}");
+		assert_eq!(fixture.ack()?, 1, "{restart}");
+		assert_eq!(fixture.held()?, [], "{restart}");
+	}
+	fixture
+		.sql("ALTER TABLE edda_galaxy.entity DROP CONSTRAINT refuse")
+		.await?;
+	fixture.work().await?;
+	assert_eq!(fixture.ack()?, 1 + messages.len() as u64);
+	assert_eq!(fixture.held()?, []);
+	Ok(())
+}
+
+/// Between duplicates, refusals that the ledger already holds would otherwise
+/// add up to the bound.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn a_rewound_worker_passes_over_refusals_it_already_holds() -> Result<()> {
+	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+	let mut fixture = Fixture::new(&pg).await?;
+	let messages: Vec<_> = (1..=u64::from(MAX_RUN) + 10)
+		.flat_map(|n| [with(jump(1_000 + n), "StarSystem", json!("a\0b")), jump(n)])
+		.collect();
+	fixture.restart_with(&messages).await?;
+	fixture.work().await?;
+	let held = fixture.held()?;
+	assert_eq!(held.len(), messages.len() / 2);
+	fixture.replay = Some(1);
+	fixture.work().await?;
+	assert_eq!(fixture.ack()?, messages.len() as u64);
+	assert_eq!(fixture.held()?, held);
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn a_nested_schema_reference_does_not_reach_the_stored_report() -> Result<()> {
+	let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+	let mut fixture = Fixture::new(&pg).await?;
+	let mut message = jump(1);
+	message["$schemaRef"] = nested(120);
+	fixture.restart_with(&[message]).await?;
+	fixture.work().await?;
+	let state: Value = storage::load(&fixture.root().join("worker-state.json"))?;
+	assert_eq!(state["processed_through"], 1);
+	assert_eq!(state["last_outcome"]["schema"], Value::Null);
+	Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
 async fn the_ack_waits_for_the_end_of_a_run_of_refusals() -> Result<()> {
@@ -520,7 +670,8 @@ async fn the_ack_waits_for_the_end_of_a_run_of_refusals() -> Result<()> {
 	let mut checkpoint = checkpoint::Worker::open(fixture.root(), "scope".into(), 0, policy)?;
 	let outside = json!({"report": {"scope": "outside"}});
 	let refused = json!({"sqlstate": "22P05", "error": "refused"});
-	let accepted = json!({"report": {"scope": "selected", "report": {"ignored": false}}});
+	let accepted =
+		json!({"report": {"scope": "selected", "report": {"ignored": false, "duplicate": false}}});
 	let mut sequence = 0;
 	for (report, durable) in [
 		(&outside, 1),
@@ -559,7 +710,7 @@ async fn retry_rejected_passes_over_a_file_the_database_refuses() -> Result<()> 
 	let files = [
 		("a", with(jump(1), "StarSystem", json!("a\0b")), false),
 		("b", jump(2), true),
-		("c", with(jump(3), "StarSystem", json!("a\0b")), false),
+		("c", with(jump(3), "StarPos", json!([0, 0, 1e7])), false),
 		("d", jump(4), true),
 	];
 	for (name, message, _) in &files {

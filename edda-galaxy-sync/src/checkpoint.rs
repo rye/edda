@@ -11,7 +11,7 @@
 //! recorded outcome would make a message look untracked.
 use crate::{refusal, storage};
 use anyhow::{Context, Result, ensure};
-use edda_eddn::outcomes::{Entry, Ledger};
+use edda_eddn::outcomes::{Classification, Entry, Ledger};
 use edda_galaxy::write_timing::{Phase, record};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -188,6 +188,13 @@ impl Worker {
 	/// the worker with the whole run unrecorded.
 	pub async fn watch_refusals(&mut self, db: &mut PgConnection, report: &Value) -> Result<()> {
 		if !refusal::is_refused(report) {
+			return Ok(());
+		}
+		// A rewound worker meets refusals that were decided before.
+		if let Some(n) = report["sequence"].as_u64()
+			&& let [held] = self.ledger.held(n, n, 1)?.as_slice()
+			&& Classification::parse(&held.classification) == Some(Classification::Rejected)
+		{
 			return Ok(());
 		}
 		if self.refusals == 0 {

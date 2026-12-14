@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "./access";
 import { EddnHealth } from "./backend/eddn-health";
+import { OutcomesCard } from "./backend/eddn-outcomes";
 import { TimingLink } from "./backend/timing";
 import { emptyEventBuffer, EventWorkspace, retainEvent, type Envelope } from "./events";
 import { number, readJson, ReaderRefused, statusLabel, type Feed, type Numeric } from "./feeds";
@@ -158,7 +159,7 @@ function IngestView() {
 		select(null);
 	}
 	return <div className="ingest">
-		<EddnHealth />
+		<EddnHealth>{result => <OutcomesCard result={result} />}</EddnHealth>
 		<TimingLink />
 		<section aria-labelledby="eddn-events-heading">
 			<h2 id="eddn-events-heading">EDDN events</h2>

@@ -296,6 +296,8 @@ async fn commodity_sell_route_forwards_side_and_reports_demand() -> anyhow::Resu
 			(StatusCode::SERVICE_UNAVAILABLE, json!({"error":code}))
 		);
 	}
+	let (_, Json(body)) = query_failure(&sqlx::Error::PoolTimedOut.into());
+	assert_eq!(body, json!({"error":"galaxy_query_busy"}));
 	pg.stop().await?;
 	Ok(())
 }

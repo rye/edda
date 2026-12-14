@@ -398,9 +398,10 @@ is unavailable. The import map continues to show historical import coverage.
 
 Commodity and station searches are measured from the commander's last confirmed
 position unless a center system is chosen. The result names the center that was
-used and how old that position is. They need the legacy galaxy layout, like the
-API searches they share. A search runs on submit, or on arrival with a complete
-link, and never while typing. Results start in the API's order, and each
+used and how old that position is. On this page they need the legacy galaxy
+layout; with the tiered layout, only a buy search without pad or arrival options
+works, through the API. A search runs on submit, or on arrival with a complete
+link, and never while typing. Back and forward show the earlier answer. Results start in the API's order, and each
 column header sorts the rows already loaded. Unknown values sort last.
 
 The URL holds the whole search, with defaults left out, for example

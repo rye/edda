@@ -50,7 +50,7 @@ export function readField(field: Field, raw: string): { value?: Value; problem?:
 			if (new TextEncoder().encode(text).length > field.maxBytes) return { problem: "That is too long." };
 			return /\p{Cc}/u.test(text) || field.pattern && !field.pattern.test(text) ? { problem: "Use letters or digits." } : { value: text };
 		case "number": {
-			const value = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text) ? Number(text) : NaN;
+			const value = /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
 			const valid = value >= field.min && value <= (field.max ?? Number.MAX_SAFE_INTEGER) && (!field.integer || Number.isInteger(value));
 			return valid ? { value } : { problem: range(field) };
 		}
@@ -126,6 +126,10 @@ export function decodeSearch<Mode extends FieldSet>(modes: readonly Mode[], sear
 	const draft: Record<string, string> = { ...emptyDraft(chosen) };
 	for (const field of chosen.fields) {
 		if (search[field.key] === undefined) continue;
+		if (field.kind === "text" && typeof search[field.key] === "object") {
+			invalid[field.key] = "Enter one value.";
+			continue;
+		}
 		const raw = text(search[field.key]);
 		const { problem, missing } = readField(field, raw);
 		if (problem && !missing) invalid[field.key] = problem;

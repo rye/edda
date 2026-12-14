@@ -138,10 +138,12 @@ accepted unless its `Origin` does not match `Host` or its `Sec-Fetch-Site` is
 | --- | --- | --- |
 | 400 | `invalid_commodity_query`, `invalid_station_query` | Malformed body, unknown field or value out of range. |
 | 401 | | Missing or wrong credential. |
+| 408 | | The body did not arrive within five seconds. |
 | 409 | `center_unavailable…` | No `center` was sent and no confirmed commander position is known. |
 | 413 | | The body exceeds 4 KiB. |
 | 429 | | Both request slots are busy. |
 | 503 | `galaxy_query_timeout` | The statement timeout or the total deadline ended the search. Try a smaller radius. |
+| 503 | `galaxy_query_busy` | Other searches held every database connection. Try again shortly. |
 | 503 | `galaxy_query_unavailable` | The database refused or failed the search. |
 | 503 | `galaxy_unavailable` | No galaxy database is configured. |
 

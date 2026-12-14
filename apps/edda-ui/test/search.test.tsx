@@ -29,6 +29,7 @@ const confirmed = {
 interface Call { path: string; method: string; body?: Record<string, unknown>; query: URLSearchParams }
 interface Page {
 	calls: Call[];
+	client: QueryClient;
 	router: ReturnType<typeof dashboardRouter>;
 	all: <T extends Element = HTMLElement>(selector: string) => T[];
 	get: <T extends Element = HTMLElement>(selector: string) => T;
@@ -91,7 +92,7 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 		};
 		await waitFor(() => !trusted || all(".search-form").length);
 		await scenario({
-			calls, router, all, get, waitFor, type,
+			calls, client, router, all, get, waitFor, type,
 			text: selector => get(selector).textContent!.replace(/\s+/g, " ").trim(),
 			set: (name, value) => type(`.search-form [name="${name}"]`, value),
 			click: (selector, text) => act(async () => {
@@ -156,13 +157,27 @@ test("unusable URL values are reported instead of sent or dropped", () => {
 		.toEqual(["include_carriers", "limit", "min_stock", "radius_ly", "side", "system"]);
 	expect(invalid({ commodity: "Gold", radius_ly: 1e21 })).toEqual(["radius_ly"]);
 	expect(invalid({ commodity: ["Gold", "Silver"], radius_ly: 100_001, max_age_days: 36_501, system: 18446744073709551616n.toString() }).sort())
-		.toEqual(["max_age_days", "radius_ly", "system"]);
+		.toEqual(["commodity", "max_age_days", "radius_ly", "system"]);
 	expect(invalid({ commodity: "!!" })).toEqual(["commodity"]);
 	expect(invalid({ mode: "stations", services: "Repair,Moon Landing" })).toEqual(["services"]);
 	expect(invalid({ mode: "treasure", commodity: "Gold" })).toEqual(["mode"]);
 	// Parameters of the other side or mode do not apply.
 	expect(invalid({ commodity: "Gold", min_demand: -1, services: "Moon Landing" })).toEqual([]);
 	expect(decodeSearch(modes, { commodity: "Gold", radius_ly: -5 }).draft.radius_ly).toBe("-5");
+});
+
+test("handwritten links keep search text as written and small numbers survive", () => {
+	const { parseSearch, stringifySearch } = dashboardRouter(createMemoryHistory()).options as {
+		parseSearch: (value: string) => Record<string, unknown>; stringifySearch: (value: Record<string, unknown>) => string;
+	};
+	const read = (url: string) => decodeSearch(modes, parseSearch(url));
+	expect(read("?commodity=1e3").draft.commodity).toBe("1e3");
+	expect(read("?commodity=null").draft.commodity).toBe("null");
+	expect(read(`?mode=systems&q=${address}`).draft.q).toBe(address);
+	expect(Object.keys(read("?commodity=Gold&commodity=Silver").invalid)).toEqual(["commodity"]);
+	const small = read(stringifySearch(encodeSearch(commodities, { ...emptyDraft(commodities), commodity: "Gold", radius_ly: "0.0000001" })));
+	expect(small.invalid).toEqual({});
+	expect(readDraft(commodities, small.draft).values.radius_ly).toBe(1e-7);
 });
 
 test("each mode builds the request its route accepts", () => {
@@ -374,7 +389,8 @@ test("each failure has its own message and next step", async () => {
 		[400, "invalid_commodity_query", "The API refused this search. Check the values", false],
 		[403, "dashboard_origin_refused", "Not authorized from this address. Open the dashboard at its own address", false],
 		[404, undefined, "The API does not have this search yet. Restart the API", false],
-		[429, undefined, "Search is busy. Two searches are already running.", true],
+		[429, undefined, "Search is busy. Other searches are still running.", true],
+		[503, "galaxy_query_busy", "Search is busy. Other searches are still running.", true],
 		[503, "galaxy_query_timeout", "The search timed out. Try a smaller radius", true],
 		[503, "galaxy_query_unavailable", "Search is unavailable. Check that the API", true],
 		[503, "galaxy_unavailable", "Search has no galaxy database.", false],
@@ -447,4 +463,52 @@ test("an observation dated in the future has an unknown age and sorts last", () 
 	const rows = [row("1", "2198-09-24T02:41:44Z"), row("2", days(3)), row("3", days(1))];
 	expect(sortRows(rows, observed, false).map(item => item.system_address)).toEqual(["3", "2", "1"]);
 	expect(sortRows(rows, observed, true).map(item => item.system_address)).toEqual(["2", "3", "1"]);
+});
+
+test("submitting an earlier search again asks the API again", async () => {
+	await page("/search", () => Response.json({ results: [], center_context: confirmed }), async ({ calls, router, set, submit, text, waitFor }) => {
+		for (const [index, commodity] of ["Gold", "Silver", "Gold"].entries()) {
+			await set("commodity", commodity);
+			await submit();
+			await waitFor(() => calls.length === index + 1 && text(status).startsWith("No matches."));
+		}
+		expect(calls.map(call => call.body!.commodity)).toEqual(["Gold", "Silver", "Gold"]);
+		await act(async () => router.history.back());
+		await waitFor(() => text(status).startsWith("No matches."));
+		expect(calls).toHaveLength(3);
+	});
+});
+
+test("a failed refresh of the center keeps the results", async () => {
+	let lookups = 0;
+	await page("/search?commodity=Gold&system=42", call => {
+		if (call.path !== "/v1/galaxy/system/42") return Response.json({ results: [commodityRow("Near")], center_context: { kind: "explicit_coordinates" } });
+		return lookups++ ? new Response(null, { status: 503 }) : Response.json({ id64: 42, name: "Aster", coords: { x: 1, y: 2, z: 3 } });
+	}, async ({ all, client, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		await act(async () => { await client.refetchQueries({ predicate: query => query.queryKey[0] !== "search" }); });
+		expect(lookups).toBeGreaterThan(1);
+		expect(all("tbody tr")).toHaveLength(1);
+		expect(text(status)).toContain("Centered on Aster.");
+	});
+});
+
+test("a center that is unknown or only typed is explained instead of replaced", async () => {
+	await page("/search?commodity=Gold&system=42", () => Response.json({ error: "system_not_found" }, { status: 404 }), async ({ all, calls, text, waitFor }) => {
+		await waitFor(() => text(status).startsWith("Edda has no record of that center system."));
+		expect(all(`${status} button`)).toHaveLength(0);
+		expect(calls).toHaveLength(0);
+	});
+	await page("/search", () => Response.json([]), async ({ calls, get, set, submit, text, type, waitFor }) => {
+		const box = '.search-center [role="combobox"]';
+		await set("commodity", "Gold");
+		await type(box, "Sol");
+		await submit();
+		expect(text(".search-center .search-problem")).toBe("Choose a system from the list, or clear the box.");
+		expect(document.activeElement).toBe(get(box));
+		expect(calls).toHaveLength(0);
+		await type(box, "");
+		await submit();
+		await waitFor(() => calls.length === 1);
+	});
 });

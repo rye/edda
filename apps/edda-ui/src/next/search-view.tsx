@@ -1,8 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { sessionContext } from "./access";
-import { number } from "./feeds";
+import { FeedHttpError, number } from "./feeds";
 import { failures, runSearch, SearchFailure } from "./search-api";
 import {
 	carryDraft, decodeSearch, encodeSearch, isActive, listed, readDraft, type Draft, type Field, type Values,
@@ -60,7 +60,11 @@ function useCenter(address: string, picked: ReadonlyMap<string, DirectorySystem>
 	const name = row?.name ?? record.data?.name ?? `System ${address}`;
 	const position = x !== undefined && y !== undefined && z !== undefined ? [x, y, z] as const : undefined;
 	if (!row && record.isPending) return { name, pending: true };
-	if (!row && record.error) return {
+	// A failed refresh keeps the position already known.
+	if (!row && !record.data && record.error instanceof FeedHttpError && record.error.code === "system_not_found") return {
+		name, pending: false, problem: "Edda has no record of that center system. Choose another.",
+	};
+	if (!row && !record.data && record.error) return {
 		name, pending: false, problem: "The center system could not be looked up. Try again, or choose another.", retry: () => void record.refetch(),
 	};
 	return { name, position, pending: false, problem: position ? undefined : `Edda does not know where ${name} is. Choose another center.` };
@@ -175,6 +179,7 @@ const without = (problems: Problems, keys: readonly string[]): Problems =>
 
 export function SearchView() {
 	const router = useRouter();
+	const client = useQueryClient();
 	const { token, revision, onRefused } = useContext(sessionContext);
 	const url = useRouterState({ select: state => state.location }).search as Readonly<Record<string, unknown>>;
 	const address = JSON.stringify(url);
@@ -222,16 +227,27 @@ export function SearchView() {
 	}
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		const found = readDraft(mode, form).problems;
+		const { values: next, problems } = readDraft(mode, form);
+		const found: Record<string, string> = { ...problems };
+		const box = event.currentTarget.querySelector<HTMLInputElement>(".search-center [role=combobox]");
+		if (box?.value.trim()) found.system = "Choose a system from the list, or clear the box.";
 		setProblems(found);
 		const first = mode.fields.find(field => found[field.key]);
 		if (first) {
 			event.currentTarget.querySelector<HTMLElement>(`[name="${first.key}"]`)?.focus();
 			return;
 		}
+		if (found.system) {
+			box?.focus();
+			return;
+		}
 		const search = encodeSearch(mode, form);
 		if (request && JSON.stringify(search) === JSON.stringify(encodeSearch(mode, submitted))) void query.refetch();
-		else void router.navigate({ to: "/search", search });
+		else {
+			// Submitting always searches, even where an earlier answer is still cached.
+			client.removeQueries({ queryKey: ["search", revision, mode.request(next, formCenter?.position)], exact: true });
+			void router.navigate({ to: "/search", search });
+		}
 	}
 
 	// An edit can hide a field along with its problem.

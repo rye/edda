@@ -21,7 +21,7 @@ export const failures: Record<FailureReason, { title: string; next: string; retr
 	unauthorized: { title: "Not authorized.", next: "Enter a valid reader token to search." },
 	refused: { title: "Not authorized from this address.", next: "Open the dashboard at its own address and search again." },
 	center: { title: "Your position is unknown.", next: "Choose a center system, then search again." },
-	busy: { title: "Search is busy.", next: "Two searches are already running. Try again in a few seconds.", retry: true },
+	busy: { title: "Search is busy.", next: "Other searches are still running. Try again in a few seconds.", retry: true },
 	timeout: { title: "The search timed out.", next: "Try a smaller radius or stricter limits.", retry: true },
 	unconfigured: { title: "Search has no galaxy database.", next: "Configure the API's galaxy database, then restart the API." },
 	missing: { title: "The API does not have this search yet.", next: "Restart the API after upgrading it." },
@@ -39,6 +39,7 @@ export function failureReason(status: number, code?: unknown): FailureReason {
 	if (status === 404 || status === 405) return "missing";
 	if (status === 409 && name.startsWith("center_unavailable")) return "center";
 	if (status === 429) return "busy";
+	if (status === 503 && name === "galaxy_query_busy") return "busy";
 	if (status === 503 && name === "galaxy_query_timeout") return "timeout";
 	if (status === 503 && name === "galaxy_unavailable") return "unconfigured";
 	return "unavailable";

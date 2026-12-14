@@ -75,9 +75,16 @@ export function dashboardRouter(history?: RouterHistory) {
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),
 		parseSearch: value => {
-			const system = new URLSearchParams(value).get("system");
-			const parsed = defaultParseSearch(value);
-			return system === null ? parsed : { ...parsed, system };
+			const raw = new URLSearchParams(value);
+			const parsed: Record<string, unknown> = defaultParseSearch(value);
+			const system = raw.get("system");
+			if (system !== null) parsed.system = system;
+			// Unquoted search text such as "1e3" or a long address is not a number.
+			for (const key of ["commodity", "q"]) {
+				const [text, ...others] = raw.getAll(key);
+				if (text !== undefined && !others.length && typeof parsed[key] !== "string") parsed[key] = text;
+			}
+			return parsed;
 		},
 		stringifySearch: ({ system, ...rest }) => {
 			const search = new URLSearchParams(defaultStringifySearch(rest));

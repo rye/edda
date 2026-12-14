@@ -404,9 +404,10 @@ async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value
 }
 /// `PostgreSQL` cancels a search at the pool's statement timeout, usually before
 /// the request deadline. Report both as a timeout: a smaller search can succeed.
+/// Waiting too long for a pool connection means other searches hold them all.
 fn query_failure(failure: &anyhow::Error) -> Error {
+	let failure = failure.downcast_ref::<sqlx::Error>();
 	let canceled = failure
-		.downcast_ref::<sqlx::Error>()
 		.and_then(sqlx::Error::as_database_error)
 		.and_then(sqlx::error::DatabaseError::code)
 		.is_some_and(|code| code == "57014");
@@ -414,6 +415,8 @@ fn query_failure(failure: &anyhow::Error) -> Error {
 		StatusCode::SERVICE_UNAVAILABLE,
 		if canceled {
 			"galaxy_query_timeout"
+		} else if matches!(failure, Some(sqlx::Error::PoolTimedOut)) {
+			"galaxy_query_busy"
 		} else {
 			"galaxy_query_unavailable"
 		},

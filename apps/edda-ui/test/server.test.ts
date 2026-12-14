@@ -451,7 +451,7 @@ test("dashboard searches forward their body and only run for the dashboard's own
 	const body = '{"commodity":"gold","center":[0,0,0]}';
 	const send = (ui: typeof trustedUi, path: string, headers: Record<string, string>) =>
 		fetch(new URL(path, ui.server.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
-	for (const path of ["/v1/dashboard/search/commodities", "/v1/dashboard/search/stations", "/v1/dashboard/search/systems"]) {
+	for (const path of ["/v1/dashboard/search/commodities", "/v1/dashboard/search/stations", "/v1/dashboard/search/systems", "/v1/dashboard/search/exploration"]) {
 		const own = { origin: trustedUi.server.url.origin, "sec-fetch-site": "same-origin" };
 		const trusted = await send(trustedUi, path, own);
 		expect(trusted.status).toBe(200);

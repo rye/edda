@@ -75,7 +75,10 @@ async fn plans_overlapping_finalized_days_and_discovers_later_gaps() -> Result<(
 	for family in edda_galaxy::projected_archive_families() {
 		expected.extend(["2024-05-01", "2024-05-02", "2024-05-06"].map(|date| (day(date), family)));
 	}
-	expected.sort_unstable_by_key(|&(day, family)| (family == "Commodity", day, family));
+	expected.sort_unstable_by_key(|&(day, family)| {
+		let by_name = ["Commodity", "Outfitting", "Shipyard"].contains(&family);
+		(by_name, day, family)
+	});
 	assert_eq!(
 		work.archives
 			.iter()
@@ -272,7 +275,13 @@ async fn unavailable_days_do_not_starve_later_downloads() -> Result<()> {
 	)
 	.await?;
 	assert!(work.archives.iter().all(|&(d, _, _)| d == third));
-	assert_eq!(work.archives.last().unwrap().1, "Commodity");
+	assert!(
+		work.archives
+			.iter()
+			.map(|&(_, family, _)| family)
+			.collect::<Vec<_>>()
+			.ends_with(&["Commodity", "Outfitting", "Shipyard"])
+	);
 	assert_eq!(
 		work.pending
 			.iter()
@@ -472,7 +481,15 @@ mod postgres {
 		let earlier = observation("FSDJump", "2024-05-01T06:00:00Z", 60);
 		let later = observation("Location", "2024-05-01T08:00:00Z", 80);
 		let location_url = || probe(first, "Journal.Location").url;
-		let commodity_url = || probe(first, "Commodity").url;
+		let by_name_urls = || ["Commodity", "Outfitting", "Shipyard"].map(|f| probe(first, f).url);
+		let [commodity_url, stock_urls @ ..] = by_name_urls();
+		let request = |method| move |url| (method, url);
+		let probes = || {
+			[location_url()]
+				.into_iter()
+				.chain(by_name_urls())
+				.map(request("HEAD"))
+		};
 		let fixture = Fixture::new(HashMap::from([
 			(
 				(first, "Journal.FSDJump"),
@@ -485,6 +502,15 @@ mod postgres {
 					"$schemaRef": "https://eddn.edcd.io/schemas/commodity/3",
 					"header": {"gameversion": "4.0"},
 					"message": {"marketId": 9, "systemName": "Unknown fixture system", "timestamp": "2024-05-01T08:00:00Z"},
+				})])?,
+			),
+			(
+				(first, "Outfitting"),
+				archive(&[json!({
+					"$schemaRef": "https://eddn.edcd.io/schemas/outfitting/2",
+					"header": {"gameversion": "4.0"},
+					"message": {"marketId": 9, "systemName": "Fixture", "stationName": "Port",
+						"timestamp": "2024-05-01T08:00:00Z", "modules": ["Int_Fixture"]},
 				})])?,
 			),
 		]))?;
@@ -515,7 +541,7 @@ mod postgres {
 		assert!(
 			!initial_requests
 				.iter()
-				.any(|(_, file)| file.contains("Commodity"))
+				.any(|(_, file)| by_name_urls().contains(file))
 		);
 
 		// Fail between committing projection and inserting its ledger receipt.
@@ -531,11 +557,9 @@ mod postgres {
 		let interrupted_requests = fixture.drain_requests();
 		assert_eq!(
 			interrupted_requests,
-			[
-				("HEAD", location_url()),
-				("HEAD", commodity_url()),
-				("GET", location_url())
-			]
+			probes()
+				.chain([("GET", location_url())])
+				.collect::<Vec<_>>()
 		);
 
 		sqlx::raw_sql(
@@ -543,21 +567,47 @@ mod postgres {
 		)
 		.execute(&mut connection)
 		.await?;
+		// Without their table, station lists stay pending and the rest completes.
+		sqlx::raw_sql(
+			"DROP TABLE edda_galaxy.station_stock;
+			 DELETE FROM edda_galaxy.migration WHERE version=63",
+		)
+		.execute(&mut connection)
+		.await?;
 		let report = run().await?;
 		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 2);
 		assert_eq!(
-			report["archive_gap_fill"]["deferred_commodity_archives"],
-			json!([{"day": first, "deferred_messages": 1}])
+			report["archive_gap_fill"]["pending_archives"],
+			json!(["Outfitting", "Shipyard"].map(
+				|family| json!({"day":first,"family":family,"state":"gap pending migration 0063"})
+			))
+		);
+		assert_eq!(
+			report["archive_gap_fill"]["deferred_archives"],
+			json!([{"day": first, "family": "Commodity", "deferred_messages": 1}])
 		);
 		let requests = fixture.drain_requests();
 		assert_eq!(
 			requests,
-			[
-				("HEAD", location_url()),
-				("HEAD", commodity_url()),
-				("GET", commodity_url()),
-			]
+			probes()
+				.chain([("GET", commodity_url.clone())])
+				.collect::<Vec<_>>()
 		);
+		edda_galaxy::migrate(&mut connection).await?;
+		let report = run().await?;
+		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 2);
+		assert_eq!(
+			fixture.drain_requests(),
+			["HEAD", "GET"]
+				.into_iter()
+				.flat_map(|method| stock_urls.iter().cloned().map(request(method)))
+				.collect::<Vec<_>>()
+		);
+		let stored: Vec<String> =
+			sqlx::query_scalar("SELECT symbols[1] FROM edda_galaxy.station_stock")
+				.fetch_all(&mut connection)
+				.await?;
+		assert_eq!(stored, ["int_fixture"]);
 		let duplicate_count: i64 = sqlx::query_scalar("SELECT duplicate_messages FROM edda_galaxy.archive_receipt WHERE day=$1 AND family='Journal.Location'")
 			.bind(first).fetch_one(&mut connection).await?;
 		assert_eq!(duplicate_count, 1);

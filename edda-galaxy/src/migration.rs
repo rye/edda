@@ -90,6 +90,11 @@ const TRANSACTIONAL: &[(i32, &str, &str)] = &[
 		"EDDN outcome totals",
 	),
 	(
+		63,
+		include_str!("../../migrations/0063_galaxy_station_stock.sql"),
+		"station stock",
+	),
+	(
 		65,
 		include_str!("../../migrations/0065_galaxy_body_footfall.sql"),
 		"body footfall",

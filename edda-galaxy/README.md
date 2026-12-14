@@ -122,8 +122,8 @@ the whole read, and the error names the row.
 ## EDDN and commodity queries
 
 System names follow each EDDN contract: discovery/all-bodies messages use
-`SystemName`, Codex uses `System`, commodity uses `systemName`, and the other
-supported located schemas use `StarSystem`. Scope admission and projection
+`SystemName`, Codex uses `System`, commodity, outfitting and shipyard use
+`systemName`, and the other supported located schemas use `StarSystem`. Scope admission and projection
 share that resolver. `FSSAllBodiesFound.Count` updates the public body count;
 the disallowed personal discovery `Progress` field is not projected.
 
@@ -176,7 +176,7 @@ availability. Search uses 3D distance, optional age/stock/carrier filters, and
 returns timestamps, provenance, and explicit partial-coverage limitations.
 
 `grant_reader` grants an existing restricted role schema USAGE and SELECT on entity,
-system record, body signal, body value, body footfall and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
+system record, body signal, body value, body footfall, station stock and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
 access, writes, role creation, or security-definer functions are granted. The
 operator must ensure the role has no independently granted write capabilities.
 
@@ -185,6 +185,8 @@ Primary contracts checked:
 - [Spansh models](https://raw.githubusercontent.com/spansh/elite_dangerous_schemas/main/model.openapi.json)
 - [EDDN journal](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/journal-v1.0.json)
 - [EDDN commodity](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/commodity-v3.0.json)
+- [EDDN outfitting 2](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/outfitting-v2.0.json) and [3](https://eddn.edcd.io/schemas/outfitting-v3.0.json)
+- [EDDN shipyard](https://raw.githubusercontent.com/EDCD/EDDN/live/schemas/shipyard-v2.0.json)
 - [EDDN clients](https://github.com/EDCD/EDDN/blob/live/docs/Developers.md)
 
 ## Reported footfall
@@ -210,6 +212,38 @@ footfalls expire the same way when no scan has refreshed them.
 `mark_footfall` records other evidence, such as an organic sample, for an
 existing or new row under the same rules. It needs no position. A missing table
 logs one warning and leaves the rest of the projection running.
+
+## Modules and ships for sale
+
+`edda_galaxy.station_stock` (migration 0063) holds the newest list that EDDN
+reported for a station: one row per market ID and `kind`, `module` from
+`outfitting/2` and `outfitting/3` or `ship` from `shipyard/2`. The two
+outfitting versions fill the same row and compete on observation time alone.
+`symbols` is the complete list in lowercase, sorted and without repeats, with
+the underscores of the game's own names. Any other character, such as a space, a
+NUL or a non-ASCII letter, is removed from a symbol without being counted. A
+symbol that ends up empty rejects the message. `observed_at` is when the list
+was last seen, also if it was the same before.
+
+No row means that nobody reported a list. An empty list is an observation and
+replaces an older one. A message without a list updates only the station's name
+and position. Of two lists with the same time, the longer wins, then the one that
+sorts last, so the order of arrival does not matter. The list depends on what
+the reporting commander may buy, so a newer report can lack a module that the
+station still sells to others. Module prices from `outfitting/3` are not stored.
+
+Only Live messages write here. The same transaction merges the station's name
+and system into its `entity` row, newest first. The message has no system
+address: when it names the stored system, the stored position keeps its address.
+An older message therefore never moves a carrier back, although its list can
+still be the newest one known. Without the table nothing is merged, and the
+outcome is `unsupported_schema`, so the message stays held.
+
+`read_station_stock` returns the lists of one station, and `find_stock` the
+nearest stations that list a symbol, within at most 100 Ly. Both are library
+functions without an API route. Spansh records have their own `outfitting` and
+`shipyard` lists; `read_system` returns those, and this table does not have them
+yet.
 
 ## Validation and measurement
 

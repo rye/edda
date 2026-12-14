@@ -42,8 +42,9 @@ of these makes an event modeled.
 
 **EDDN** names the public schemas from which the galaxy store projects the same
 event when any player uploads it. Edda does not copy private journal events
-into the galaxy store. `commodity/3` is also projected; it corresponds to
-`Market.json`, not to a journal event.
+into the galaxy store. `commodity/3`, `outfitting/2`, `outfitting/3` and
+`shipyard/2` are also projected; they correspond to `Market.json`,
+`Outfitting.json` and `Shipyard.json`, not to journal events.
 
 **Parser** is the first version that recognizes the kind. `none` means that
 every version counts it as unknown.

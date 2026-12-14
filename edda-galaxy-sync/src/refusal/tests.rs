@@ -82,7 +82,7 @@ impl Fixture {
 	async fn restart_with(&mut self, messages: &[Value]) -> Result<()> {
 		self.sql(
 			"TRUNCATE edda_galaxy.entity, edda_galaxy.evidence, edda_galaxy.body_signal, \
-			 edda_galaxy.body_value, edda_galaxy.body_footfall CASCADE",
+			 edda_galaxy.body_value, edda_galaxy.body_footfall, edda_galaxy.station_stock CASCADE",
 		)
 		.await?;
 		self.root = spool_root()?;
@@ -168,6 +168,7 @@ impl Fixture {
 				UNION ALL SELECT 'signal ' || to_jsonb(e)::text FROM edda_galaxy.body_signal e
 				UNION ALL SELECT 'value ' || to_jsonb(e)::text FROM edda_galaxy.body_value e
 				UNION ALL SELECT 'footfall ' || to_jsonb(e)::text FROM edda_galaxy.body_footfall e
+				UNION ALL SELECT 'stock ' || to_jsonb(e)::text FROM edda_galaxy.station_stock e
 			) AS rows(row) ORDER BY row",
 		)
 		.fetch_all(&mut self.db)
@@ -229,6 +230,16 @@ fn signals(address: u64) -> Value {
 			"StarSystem": format!("Fixture {address}"), "SystemAddress": address, "StarPos": [address, 0, 0],
 			"BodyID": 1, "BodyName": format!("Fixture {address} 1"),
 			"Signals": [{"Type": "$SAA_SignalType_Biological;", "Count": 2}],
+		}),
+	)
+}
+/// Located by a stored system.
+fn outfitting(address: u64) -> Value {
+	envelope(
+		"outfitting/2",
+		&json!({
+			"timestamp": "2026-10-31T00:00:00Z", "systemName": format!("Fixture {address}"),
+			"stationName": "Port", "marketId": 9, "modules": ["Hpt_Fixture_Small"],
 		}),
 	)
 }
@@ -430,6 +441,7 @@ async fn a_refusal_in_a_side_projection_undoes_the_whole_message() -> Result<()>
 		("body_signal", signals(1)),
 		("body_value", scan(1)),
 		("body_footfall", scan(1)),
+		("station_stock", outfitting(2)),
 	] {
 		// Old footfall reports are not stored.
 		let message = with(message, "timestamp", json!(chrono::Utc::now().to_rfc3339()));

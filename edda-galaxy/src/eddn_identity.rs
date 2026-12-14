@@ -1,10 +1,11 @@
 //! EDDN messages that identify systems and stations without visiting them.
 //!
 //! A `navroute/1` message lists the systems of a plotted route. A docking
-//! message names a station by market ID and carries no location.
+//! message names a station by market ID and carries no location. An outfitting or
+//! shipyard message names a station and, like a commodity message, its system.
 use crate::{
 	IngestReport, Patch, Precedence, coords, expand_provenance, hash, id, ignored, merge,
-	normalize_jsonb, patch, plausible, text, world,
+	normalize_jsonb, patch, plausible, stock::Kind, text, world,
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ const COORDINATE_TOLERANCE: f64 = 1.0 / 64.0;
 pub enum Identity {
 	Route,
 	Docking,
+	Stock(Kind),
 }
 
 impl Identity {
@@ -38,7 +40,7 @@ impl Identity {
 		match schema {
 			"navroute/1" => Some(Self::Route),
 			"dockinggranted/1" | "dockingdenied/1" => Some(Self::Docking),
-			_ => None,
+			_ => Kind::of_schema(schema).map(Self::Stock),
 		}
 	}
 }
@@ -109,6 +111,12 @@ pub(crate) fn patches(identity: Identity, m: &Value, time: &str) -> Result<Vec<P
 			}
 			Ok(vec![patch("station", id(&m["MarketID"])?, time, data)])
 		}
+		Identity::Stock(_) => Ok(vec![patch(
+			"station",
+			id(&m["marketId"])?,
+			time,
+			json!({"name": text(m, "stationName")?, "position": {"system": text(m, "systemName")?}}),
+		)]),
 	}
 }
 
@@ -191,6 +199,14 @@ pub(crate) fn drop_contradicted(before: &Value, data: &mut Value, provenance: &m
 	(count - provenance.len()) as u64
 }
 
+/// A stock message has no system address. Repeating the stored system confirms
+/// the stored position and must not replace it with less.
+fn confirm_position(patch: &mut Patch, stored: &Value) {
+	if stored["system"] == patch.data["position"]["system"] {
+		patch.data["position"] = stored.clone();
+	}
+}
+
 /// Apply only the patches that change a stored field. Most routes repeat known
 /// systems, and those must not write entity or evidence rows.
 pub(crate) async fn ingest(
@@ -203,13 +219,13 @@ pub(crate) async fn ingest(
 ) -> Result<IngestReport> {
 	let source = match identity {
 		Identity::Route => format!("{ROUTE_PREFIX}{source}"),
-		Identity::Docking => source.to_owned(),
+		Identity::Docking | Identity::Stock(_) => source.to_owned(),
 	};
 	let mut stored = stored(db, world, &patches).await?;
 	let mut conflicts = Vec::new();
 	let mut gains = Vec::new();
 	let mut older = 0;
-	for patch in patches {
+	for mut patch in patches {
 		if identity == Identity::Docking && !stored.contains_key(&patch.key) {
 			return Ok(IngestReport {
 				classification: "deferred_unlocated_or_ambiguous",
@@ -223,6 +239,9 @@ pub(crate) async fn ingest(
 			conflicts.push(patch.key);
 			continue;
 		}
+		if matches!(identity, Identity::Stock(_)) {
+			confirm_position(&mut patch, &data["position"]);
+		}
 		let (changed, dropped) = merge(
 			patch.kind,
 			data,
@@ -234,6 +253,22 @@ pub(crate) async fn ingest(
 		);
 		older += dropped;
 		if changed > 0 {
+			if matches!(identity, Identity::Stock(_)) {
+				// A visit may have stored an address since the read above. The
+				// caller's transaction keeps this lock until the patch is applied.
+				let position: Option<Option<Value>> = sqlx::query_scalar(
+					"SELECT data->'position' FROM edda_galaxy.entity
+					 WHERE world=$1 AND kind=$2 AND key=$3 FOR UPDATE",
+				)
+				.bind(world)
+				.bind(patch.kind)
+				.bind(&patch.key)
+				.fetch_optional(&mut *db)
+				.await?;
+				if let Some(position) = position.flatten() {
+					confirm_position(&mut patch, &position);
+				}
+			}
 			gains.push(patch);
 		}
 	}
@@ -283,7 +318,7 @@ async fn stored(db: &mut PgConnection, world: &str, patches: &[Patch]) -> Result
 		 ) e
 		 CROSS JOIN LATERAL (
 			SELECT jsonb_object_agg(f.key,f.value) AS data FROM jsonb_each(e.data) f
-			WHERE f.key IN ('name','coords','mainStarClass','type')
+			WHERE f.key IN ('name','coords','mainStarClass','type','position')
 		 ) known",
 	)
 	.bind(world)

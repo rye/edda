@@ -4,6 +4,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use edda_galaxy::{archive_family_needs_systems, stock};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -233,9 +234,9 @@ pub struct FillOptions {
 	pub max_record_bytes: usize,
 }
 
-// Commodity messages lack coordinates. These Journal families provide the
-// system positions needed to scope those observations.
-const COMMODITY_LOCATION_FAMILIES: &[&str] = &[
+// Commodity, outfitting and shipyard messages lack coordinates. These Journal
+// families provide the system positions needed to scope those observations.
+const LOCATION_FAMILIES: &[&str] = &[
 	"Journal.CarrierJump",
 	"Journal.Docked",
 	"Journal.FSDJump",
@@ -267,15 +268,13 @@ async fn discover_work(
 		}
 		let first = work.archives.len();
 		let mut missing_location = false;
-		let families = edda_galaxy::projected_archive_families();
-		for family in families
-			.filter(|&family| family != "Commodity")
-			.chain(["Commodity"])
-		{
+		let (unlocated, located): (Vec<_>, Vec<_>) = edda_galaxy::projected_archive_families()
+			.partition(|family| archive_family_needs_systems(family));
+		for family in located.into_iter().chain(unlocated) {
 			if filled.contains(&(day, family.into())) {
 				continue;
 			}
-			if family == "Commodity" && missing_location {
+			if archive_family_needs_systems(family) && missing_location {
 				work.pending.push(
 					json!({"day":day,"family":family,"state":"gap pending location archive"}),
 				);
@@ -288,7 +287,7 @@ async fn discover_work(
 			{
 				work.archives.push((day, family, artifact));
 			} else {
-				missing_location |= COMMODITY_LOCATION_FAMILIES.contains(&family);
+				missing_location |= LOCATION_FAMILIES.contains(&family);
 				work.pending
 					.push(json!({"day":day,"family":family,"state":"gap pending archive"}));
 			}
@@ -300,8 +299,9 @@ async fn discover_work(
 			}
 		}
 	}
-	work.archives
-		.sort_unstable_by_key(|&(day, family, _)| (family == "Commodity", day, family));
+	work.archives.sort_unstable_by_key(|&(day, family, _)| {
+		(archive_family_needs_systems(family), day, family)
+	});
 	Ok(work)
 }
 
@@ -376,7 +376,7 @@ async fn fill_at(
 	let filled = receipts(&mut connection, &scope_hash)
 		.await?
 		.context("archive receipt ledger missing; apply the galaxy migration")?;
-	let work = tokio::select! {
+	let mut work = tokio::select! {
 		biased;
 		signal = &mut shutdown => {
 			signal?;
@@ -385,6 +385,17 @@ async fn fill_at(
 		work = discover_work(days, finalized_before(now), &filled, &options, probe) => work?,
 	};
 	let cache = root.join("gap-archives");
+	if !stock::installed(&mut connection).await? {
+		let pending = &mut work.pending;
+		work.archives.retain(|&(day, family, _)| {
+			let ready = stock::Kind::of_archive_family(family).is_none();
+			if !ready {
+				pending
+					.push(json!({"day":day,"family":family,"state":"gap pending migration 0063"}));
+			}
+			ready
+		});
+	}
 	let count = work.archives.len();
 	let mut deferred = Vec::new();
 	for (day, family, artifact) in work.archives {
@@ -424,8 +435,8 @@ async fn fill_at(
 			.bind(i64::try_from(outcome.duplicates)?)
 			.execute(&mut connection)
 			.await?;
-		if family == "Commodity" && outcome.deferred > 0 {
-			deferred.push(json!({"day":day,"deferred_messages":outcome.deferred}));
+		if archive_family_needs_systems(family) && outcome.deferred > 0 {
+			deferred.push(json!({"day":day,"family":family,"deferred_messages":outcome.deferred}));
 		}
 		fs::remove_dir_all(slot)?;
 	}
@@ -436,7 +447,7 @@ async fn fill_at(
 		"probed_archives":work.probed,
 		"invalid_capture_event_lines":history.invalid_lines,
 		"has_receipt_history":history.has_receipt_history,
-		"deferred_commodity_archives":deferred,
+		"deferred_archives":deferred,
 	}}))
 }
 

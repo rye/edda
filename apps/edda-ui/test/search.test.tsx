@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
-import { ageText, modes, sortRows, stationServices, type Row } from "../src/next/search-modes";
+import { ageText, modes, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
 import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
 
@@ -12,6 +12,7 @@ const address = "18446744073709551615";
 const market = "9007199254740993";
 const commodityPath = "/v1/dashboard/search/commodities";
 const stationPath = "/v1/dashboard/search/stations";
+const systemPath = "/v1/dashboard/search/systems";
 const [commodities, stations, systems] = modes;
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 
@@ -120,10 +121,12 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 const status = ".search-status";
 const firstCells = ({ all }: Page) => all("tbody tr").map(row => row.querySelector("th")!.firstChild!.textContent);
 
-test("station services match the Rust list", async () => {
+test("station services and star classes match the Rust lists", async () => {
 	const source = await Bun.file(`${import.meta.dir}/../../../edda-domain/src/query.rs`).text();
-	const list = source.match(/pub const STATION_SERVICES: &\[&str\] = &\[([^\]]*)\]/)![1];
-	expect([...list.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...stationServices]);
+	for (const [name, values] of [["STATION_SERVICES", stationServices], ["STAR_CLASSES", starClasses]] as const) {
+		const list = source.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))![1];
+		expect([...list.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...values]);
+	}
 });
 
 test("a search survives the URL in every mode, and defaults and hidden fields stay out of it", () => {
@@ -138,6 +141,8 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		[commodities, { commodity: "true", min_stock: "0" }, "?mode=commodities&commodity=%22true%22&min_stock=0"],
 		[stations, { services: "Refuel,Search and Rescue", include_carriers: "true" }, "?mode=stations&services=Refuel%2CSearch+and+Rescue&include_carriers=true"],
 		[systems, { q: address }, `?mode=systems&q=%22${address}%22`],
+		[systems, { star_classes: "K,DA", min_population: "1", max_population: "5000", allegiances: "Pilots Federation", min_bodies: "0", min_age_days: "30", radius_ly: "500", system: address },
+		`?mode=systems&min_population=1&max_population=5000&min_bodies=0&min_age_days=30&radius_ly=500&star_classes=K%2CDA&allegiances=Pilots+Federation&system=${address}`],
 	] as const) {
 		const draft = { ...emptyDraft(mode), ...fields };
 		const search = stringifySearch(encodeSearch(mode, draft));
@@ -161,6 +166,8 @@ test("unusable URL values are reported instead of sent or dropped", () => {
 	expect(invalid({ commodity: "!!" })).toEqual(["commodity"]);
 	expect(invalid({ mode: "stations", services: "Repair,Moon Landing" })).toEqual(["services"]);
 	expect(invalid({ mode: "treasure", commodity: "Gold" })).toEqual(["mode"]);
+	expect(invalid({ mode: "systems", star_classes: "K5" })).toEqual(["star_classes"]);
+	expect(invalid({ mode: "systems", min_population: 2, max_population: 1, min_bodies: 3, max_bodies: 3, min_age_days: 9, max_age_days: 8 })).toEqual(["max_population", "max_age_days"]);
 	// Parameters of the other side or mode do not apply.
 	expect(invalid({ commodity: "Gold", min_demand: -1, services: "Moon Landing" })).toEqual([]);
 	expect(decodeSearch(modes, { commodity: "Gold", radius_ly: -5 }).draft.radius_ly).toBe("-5");
@@ -196,13 +203,21 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(stations, { services: "Repair,Refuel", min_pad: "large", allow_inferred_pads: "true" }, [0, 0, 0])).toEqual({ path: stationPath, body: {
 		services: ["Refuel", "Repair"], radius_ly: 100, limit: 20, min_pad: "large", allow_inferred_pads: true, include_carriers: false, center: [0, 0, 0],
 	} });
-	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: "/v1/galaxy/systems?q=Col+285+%26+more&limit=50" });
+	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
+	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { name_prefix: "Col 285 & more", limit: 20 } });
+	expect(request(systems, {
+		star_classes: "N,K", min_population: "0", max_population: "0", allegiances: "Empire,Alliance", min_bodies: "4", max_bodies: "9",
+		min_age_days: "0.5", max_age_days: "30", radius_ly: "250", limit: "100",
+	}, [0, 1, 2])).toEqual({ path: systemPath, body: {
+		star_classes: ["K", "N"], min_population: 0, max_population: 0, allegiances: ["Alliance", "Empire"], min_bodies: 4, max_bodies: 9,
+		min_age_seconds: 43_200, max_age_seconds: 2_592_000, radius_ly: 250, limit: 100, center: [0, 1, 2],
+	} });
 });
 
 test("switching modes keeps the center and the fields both modes declare", () => {
 	const draft = { ...emptyDraft(commodities), commodity: "Gold", radius_ly: "40", min_pad: "large", include_carriers: "true", system: "42" };
 	expect(carryDraft(commodities, stations, draft)).toEqual({ ...emptyDraft(stations), radius_ly: "40", min_pad: "large", system: "42" });
-	expect(carryDraft(commodities, systems, draft)).toEqual(emptyDraft(systems));
+	expect(carryDraft(commodities, systems, draft)).toEqual({ ...emptyDraft(systems), system: "42" });
 });
 
 test("sorting keeps ties in the API's order and unknown values last both ways", () => {
@@ -424,18 +439,39 @@ test("a refused reader token returns to the token prompt", async () => {
 	}, false);
 });
 
-test("system names are searched through the directory in its own order", async () => {
-	await page("/search?mode=systems&q=Aster", () => new Response(`[
-		{"address":"${address}","name":"Aster","x":1,"y":2.25,"z":null,"observed_at":"${days(400)}"},
-		{"address":"6","name":"Aster 2","x":3,"y":0,"z":0,"observed_at":null}]`), async ({ all, calls, text, waitFor }) => {
+test("systems show the facts behind each cutoff, and a search that stopped early says how far it reached", async () => {
+	const reply = (fields: object) => () => Response.json({ center_context: confirmed, ...fields });
+	await page("/search?mode=systems&star_classes=K&min_population=1", reply({
+		search_complete: false, searched_radius_ly: 41.26,
+		results: [
+			{ system_address: address, system_name: "Aster", coords: [1, 2, 3], distance_ly: 3.74, main_star_class: "K2", body_count: 12, population: 45000, allegiance: "Empire", observed_at: days(400) },
+			{ system_address: "6", system_name: "Aster 2", coords: [9, 0, 0], distance_ly: 9, main_star_class: "K0", body_count: null, population: 1, allegiance: "", observed_at: "2198-01-01T00:00:00Z" },
+		],
+	}), async ({ all, calls, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
-		expect([calls[0].path, calls[0].query.get("q")]).toEqual(["/v1/galaxy/systems", "Aster"]);
-		expect(text(status)).toBe("2 systems found. In name order.");
+		expect(calls[0]).toMatchObject({ path: systemPath, body: { star_classes: ["K"], min_population: 1 } });
+		expect(text(status)).toStartWith("2 systems found. Nearest first.The search ran out of time. Only results within 41.3 ly are complete.Centered on your last");
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
-			["AsterExplorer · Galaxy", "1", "2.3", "Unknown", "400 days ago"], ["Aster 2Explorer · Galaxy", "3", "0", "0", "Unknown"],
+			["AsterExplorer · Galaxy", "3.7", "K2", "12", "45,000", "Empire", "400 days ago"],
+			["Aster 2Explorer · Galaxy", "9", "K0", "Unknown", "1", "Unknown", "Unknown"],
 		]);
-		expect(all("th[aria-sort]")).toHaveLength(0);
-		expect(all(".search-center")).toHaveLength(0);
+	});
+	await page("/search?mode=systems&q=Nowhere", reply({ search_complete: true, searched_radius_ly: null, results: [] }), async ({ text, waitFor }) => {
+		await waitFor(() => text(status).startsWith("No matches."));
+		expect(text(status)).not.toContain("ran out of time");
+		expect(text(status)).toContain("unknown values never match");
+	});
+});
+
+test("a range that can match nothing is explained and not sent", async () => {
+	await page("/search?mode=systems&min_bodies=9&max_bodies=3", () => Response.json({ results: [] }), async ({ calls, set, submit, text, waitFor }) => {
+		expect(text(".search-problem")).toBe("Enter at least the minimum number of bodies.");
+		await submit();
+		expect(calls).toHaveLength(0);
+		await set("max_bodies", "9");
+		await submit();
+		await waitFor(() => calls.length === 1);
+		expect(calls[0].body).toMatchObject({ min_bodies: 9, max_bodies: 9 });
 	});
 });
 

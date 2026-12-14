@@ -115,10 +115,10 @@ impl Index {
 		let free: i16 = libc::F_UNLCK as _;
 		let file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
 		for &at in locks {
-			// SAFETY: all fields are integers, for which zero is valid.
+			// SAFETY: all fields are integers, for which zero is valid. Zero is
+			// also `SEEK_SET`.
 			let mut query: libc::flock = unsafe { std::mem::zeroed() };
 			query.l_type = libc::F_RDLCK as _;
-			query.l_whence = libc::SEEK_SET as _;
 			query.l_start = at.into();
 			query.l_len = 1;
 			// SAFETY: the descriptor is open and `query` outlives the call.
@@ -145,10 +145,10 @@ impl Index {
 	pub(crate) fn refusal(&self) -> Option<std::io::Error> {
 		use std::os::fd::AsRawFd;
 		let file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-		// SAFETY: all fields are integers, for which zero is valid.
+		// SAFETY: all fields are integers, for which zero is valid. Zero is also
+		// `SEEK_SET`.
 		let mut query: libc::flock = unsafe { std::mem::zeroed() };
 		query.l_type = libc::F_RDLCK as _;
-		query.l_whence = libc::SEEK_SET as _;
 		(query.l_start, query.l_len) = (WRITE[0].into(), 1);
 		// SAFETY: the descriptor is open and `query` outlives the call.
 		if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &raw mut query) } == 0 {
@@ -246,7 +246,7 @@ pub(crate) mod tests {
 			let methods = (*file).pMethods;
 			let mut replaced = std::ptr::read(methods);
 			let real = replaced.xShmLock.unwrap();
-			if real as *const () as usize != shm_lock as *const () as usize {
+			if !std::ptr::eq(real as *const (), shm_lock as *const ()) {
 				*REAL.lock().unwrap() = Some(real);
 				replaced.xShmLock = Some(shm_lock);
 				(*file).pMethods = Box::leak(Box::new(replaced));

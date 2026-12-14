@@ -860,7 +860,7 @@ mod executable {
 		let stored = fixture.latest()?;
 		fixture.assert_complete(stored)?;
 		say(json!({
-			"error": format!("{error:#}"), "took_ms": took.as_millis() as u64,
+			"error": format!("{error:#}"), "took_ms": u64::try_from(took.as_millis())?,
 			"refused": fixture.faults.failures(Step::Commit), "stored": stored,
 			"abandoned": fixture.abandoned().unwrap_or(0), "events": fixture.kinds()?,
 		}));

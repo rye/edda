@@ -366,10 +366,10 @@ mod tests {
 			.read(true)
 			.write(true)
 			.open(locks::path(d.path()))?;
-		// SAFETY: all fields are integers, for which zero is valid.
+		// SAFETY: all fields are integers, for which zero is valid. Zero is also
+		// `SEEK_SET`.
 		let mut lock: libc::flock = unsafe { std::mem::zeroed() };
 		lock.l_type = libc::F_WRLCK as _;
-		lock.l_whence = libc::SEEK_SET as _;
 		(lock.l_start, lock.l_len) = (locks::CHECKPOINT[0].into(), 1);
 		// SAFETY: the descriptor is open and `lock` outlives the call.
 		let locked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &raw const lock) };
@@ -388,7 +388,7 @@ mod tests {
 		use std::{fs::Permissions, os::unix::fs::PermissionsExt};
 		let (d, connections, mut retention, _) = worker()?;
 		let file = d.path().join("queue.sqlite");
-		std::fs::set_permissions(&file, Permissions::from_mode(0))?;
+		std::fs::set_permissions(&file, Permissions::from_mode(0o000))?;
 		if std::fs::File::open(&file).is_ok() {
 			// The superuser is not refused.
 			return Ok(());

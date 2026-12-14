@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 /// start with [`remember`]. If the system cannot tell, the file counts as
 /// present.
 pub(crate) fn is_gone() -> bool {
-	system::is_gone(*running())
+	system::is_gone(running())
 }
 
 /// Note which file this process runs from, while it is certainly there.
@@ -18,9 +18,9 @@ pub(crate) fn remember() {
 	running();
 }
 
-fn running() -> &'static Option<system::Identity> {
+fn running() -> Option<system::Identity> {
 	static RUNNING: OnceLock<Option<system::Identity>> = OnceLock::new();
-	RUNNING.get_or_init(system::identity)
+	*RUNNING.get_or_init(system::identity)
 }
 
 #[cfg(target_os = "macos")]

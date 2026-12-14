@@ -266,7 +266,9 @@ mod tests {
 				if status.snapshot().connected {
 					publisher.send(small.clone().into()).await?;
 				}
-				tokio::time::sleep(Duration::from_millis(60)).await;
+				// Messages sent during a slow start are stored as one batch,
+				// which must fit the tiny quota.
+				tokio::time::sleep(Duration::from_millis(500)).await;
 			}
 			Ok::<_, anyhow::Error>(())
 		})

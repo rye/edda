@@ -437,6 +437,12 @@ async fn start_worker(
 		_lock: held_lock,
 	})
 }
+/// Start the retention thread again if it ended.
+fn revive(retention: &mut Option<retention::Running>) -> Result<()> {
+	retention
+		.as_mut()
+		.map_or(Ok(()), retention::Running::revive)
+}
 /// Pass over handled messages that were deleted, from `n` on. Returns the last
 /// one.
 async fn skip_deleted(
@@ -489,7 +495,8 @@ async fn worker(
 }
 #[expect(
 	clippy::too_many_arguments,
-	reason = "the CLI and the tests choose every part of one worker run"
+	clippy::too_many_lines,
+	reason = "one loop keeps projection, durability and the ACK in their required order"
 )]
 async fn project_spool(
 	connections: &edda_eddn::Connections,
@@ -536,15 +543,11 @@ async fn project_spool(
 			.await?;
 		let through = latest.max(ack);
 		while ack < through {
-			retention
-				.as_mut()
-				.map_or(Ok(()), retention::Running::revive)?;
+			revive(&mut retention)?;
 			tokio::select! {
 				biased;
 				() = patience.interrupted() => {
-					checkpoint.publish(&mut connection, &mut patience).await?;
-					status.publish_final(&mut connection, checkpoint.durable(), || queue.latest()).await;
-					patience.check_executable()?;
+					finish(&mut connection, &mut checkpoint, &mut status, &queue, &mut patience).await?;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
@@ -597,9 +600,7 @@ async fn project_spool(
 				.await;
 		}
 		tick();
-		retention
-			.as_mut()
-			.map_or(Ok(()), retention::Running::revive)?;
+		revive(&mut retention)?;
 		if once {
 			break;
 		}
@@ -612,9 +613,27 @@ async fn project_spool(
 		tokio::select! { ()=patience.interrupted()=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
 	}
 	// A finite drain and a graceful interrupt both publish the completed tail.
-	checkpoint.publish(&mut connection, &mut patience).await?;
+	finish(
+		&mut connection,
+		&mut checkpoint,
+		&mut status,
+		&queue,
+		&mut patience,
+	)
+	.await
+}
+/// Publish the completed work. An error if the worker ends because only a
+/// restart helps.
+async fn finish(
+	connection: &mut sqlx::PgConnection,
+	checkpoint: &mut checkpoint::Worker,
+	status: &mut eddn_status::Publisher,
+	queue: &patience::Queue,
+	patience: &mut Patience,
+) -> Result<()> {
+	checkpoint.publish(connection, patience).await?;
 	status
-		.publish_final(&mut connection, checkpoint.durable(), || queue.latest())
+		.publish_final(connection, checkpoint.durable(), || queue.latest())
 		.await;
 	patience.check_executable()
 }
@@ -2160,7 +2179,7 @@ mod postgres_tests {
 		};
 		tokio::time::timeout(Duration::from_secs(60), async {
 			tokio::select! {
-				result = worker(root, url.as_deref(), false, None, eager, None, &guard, Patience::standard()) => {
+				result = Box::pin(worker(root, url.as_deref(), false, None, eager, None, &guard, Patience::standard())) => {
 					anyhow::bail!("the running worker stopped: {result:?}")
 				}
 				result = replays => result,

@@ -19,7 +19,7 @@ async fn ingest_spansh_chunk_rowwise(
 	let raw = serde_json::to_vec(systems)?;
 	ensure!(
 		raw.len() <= MIB || (systems.len() == 1 && raw.len() <= 16 * MIB),
-		"baseline input chunk exceeds byte bound"
+		"record input chunk exceeds byte bound"
 	);
 	let mut sorted = BTreeMap::new();
 	for system in systems {
@@ -29,7 +29,7 @@ async fn ingest_spansh_chunk_rowwise(
 		);
 	}
 	let mut tx = db.begin().await?;
-	// Baseline writers share a short transaction lock; EDDN overlays are independent.
+	// Record writers share a short transaction lock; EDDN overlays are independent.
 	// It also serializes chunk ref changes and maintenance with winner selection.
 	sqlx::query("SELECT pg_advisory_xact_lock(3671360037)")
 		.execute(&mut *tx)
@@ -61,7 +61,7 @@ async fn ingest_spansh_chunk_rowwise(
 		)?;
 		changed |= before.as_ref() != Some(&serde_json::to_value(&merged)?);
 		if let Some(chunk) = sqlx::query_scalar::<_, String>(
-			"SELECT chunk FROM edda_galaxy.baseline_system WHERE address=$1",
+			"SELECT chunk FROM edda_galaxy.system_record_location WHERE address=$1",
 		)
 		.bind(&address)
 		.fetch_optional(&mut *tx)
@@ -80,31 +80,29 @@ async fn ingest_spansh_chunk_rowwise(
 	}
 	// A replay has no raw storage churn. Field times can change without data
 	// changing, so compare complete encoded records against the existing chunks.
-	let digest = measure(
-		Phase::BaselineChunk,
-		store(&mut tx, &records),
-		|(_, rows)| *rows,
-	)
+	let digest = measure(Phase::RecordChunk, store(&mut tx, &records), |(_, rows)| {
+		*rows
+	})
 	.await?
 	.0;
 	for (ordinal, address) in addresses.iter().enumerate() {
-		measure(Phase::BaselineSystem, sqlx::query("INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal) VALUES($1,$2,$3) ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal")
+		measure(Phase::RecordLocation, sqlx::query("INSERT INTO edda_galaxy.system_record_location(address,chunk,ordinal) VALUES($1,$2,$3) ON CONFLICT(address) DO UPDATE SET chunk=excluded.chunk,ordinal=excluded.ordinal")
 			.bind(address).bind(&digest).bind(i32::try_from(ordinal)?).execute(&mut *tx), sqlx::postgres::PgQueryResult::rows_affected).await?;
 	}
 	*old_chunks.entry(digest).or_default() -= i32::try_from(addresses.len())?;
 	for (chunk, decrement) in old_chunks {
 		if decrement != 0 {
-			sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs-$2 WHERE hash=$1")
+			sqlx::query("UPDATE edda_galaxy.system_record_chunk SET refs=refs-$2 WHERE hash=$1")
 				.bind(chunk)
 				.bind(decrement)
 				.execute(&mut *tx)
 				.await?;
 		}
 	}
-	sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
+	sqlx::query("DELETE FROM edda_galaxy.system_record_chunk WHERE hash IN (SELECT hash FROM edda_galaxy.system_record_chunk WHERE refs=0 ORDER BY hash LIMIT 100)").execute(&mut *tx).await?;
 	let mut retained = retained_station_patches(&records)?;
 	measure(
-		Phase::BaselineMaintenance,
+		Phase::RecordMaintenance,
 		compact_fragments_rowwise(&mut tx, 2, &mut retained),
 		|rows| *rows as u64,
 	)
@@ -124,11 +122,11 @@ async fn compact_fragments_rowwise(
 	limit: i64,
 	patches: &mut Vec<Patch>,
 ) -> Result<usize> {
-	let chunks:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.baseline_chunk WHERE refs>0 AND refs<entries ORDER BY hash LIMIT $1").bind(limit).fetch_all(&mut *db).await?;
+	let chunks:Vec<String>=sqlx::query_scalar("SELECT hash FROM edda_galaxy.system_record_chunk WHERE refs>0 AND refs<entries ORDER BY hash LIMIT $1").bind(limit).fetch_all(&mut *db).await?;
 	let count = chunks.len();
 	for old in chunks {
 		let payload: Vec<u8> =
-			sqlx::query_scalar("SELECT payload FROM edda_galaxy.baseline_chunk WHERE hash=$1")
+			sqlx::query_scalar("SELECT payload FROM edda_galaxy.system_record_chunk WHERE hash=$1")
 				.bind(&old)
 				.fetch_one(&mut *db)
 				.await?;
@@ -137,23 +135,23 @@ async fn compact_fragments_rowwise(
 			.iter()
 			.map(|r| id(&r.system["id64"]))
 			.collect::<Result<_>>()?;
-		let live: Vec<(String,i32)>=sqlx::query_as("SELECT address,ordinal FROM edda_galaxy.baseline_system WHERE address=ANY($2) AND chunk=$1 ORDER BY address")
+		let live: Vec<(String,i32)>=sqlx::query_as("SELECT address,ordinal FROM edda_galaxy.system_record_location WHERE address=ANY($2) AND chunk=$1 ORDER BY address")
 			.bind(&old).bind(addresses).fetch_all(&mut *db).await?;
 		let mut decoded: Vec<Option<Record>> = decoded.into_iter().map(Some).collect();
 		let mut retained = Vec::new();
 		for (_, ordinal) in &live {
 			retained.push(
 				decoded
-					.get_mut(usize::try_from(*ordinal).context("invalid live baseline ordinal")?)
+					.get_mut(usize::try_from(*ordinal).context("invalid live record ordinal")?)
 					.and_then(Option::take)
-					.context("invalid live baseline ordinal")?,
+					.context("invalid live record ordinal")?,
 			);
 		}
 		patches.extend(retained_station_patches(&retained)?);
 		let new = store(db, &retained).await?.0;
 		for (i, (address, _)) in live.iter().enumerate() {
 			sqlx::query(
-				"UPDATE edda_galaxy.baseline_system SET chunk=$2,ordinal=$3 WHERE address=$1",
+				"UPDATE edda_galaxy.system_record_location SET chunk=$2,ordinal=$3 WHERE address=$1",
 			)
 			.bind(address)
 			.bind(&new)
@@ -161,12 +159,12 @@ async fn compact_fragments_rowwise(
 			.execute(&mut *db)
 			.await?;
 		}
-		sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs=refs+$2 WHERE hash=$1")
+		sqlx::query("UPDATE edda_galaxy.system_record_chunk SET refs=refs+$2 WHERE hash=$1")
 			.bind(new)
 			.bind(i32::try_from(live.len())?)
 			.execute(&mut *db)
 			.await?;
-		sqlx::query("DELETE FROM edda_galaxy.baseline_chunk WHERE hash=$1")
+		sqlx::query("DELETE FROM edda_galaxy.system_record_chunk WHERE hash=$1")
 			.bind(old)
 			.execute(&mut *db)
 			.await?;
@@ -362,8 +360,8 @@ async fn snapshot(db: &mut PgConnection) -> Result<Vec<Vec<String>>> {
 	for (table, order) in [
 		("entity", "world,kind,key"),
 		("evidence", "hash"),
-		("baseline_system", "address"),
-		("baseline_chunk", "hash"),
+		("system_record_location", "address"),
+		("system_record_chunk", "hash"),
 	] {
 		// PostgreSQL's text includes JSONB numeric spellings and exact gzip bytes.
 		tables.push(
@@ -448,9 +446,9 @@ async fn batched_ingestion_equivalence() -> Result<()> {
 				assert_eq!(
 					*phase_rows.lock().unwrap(),
 					[
-						("baseline_chunk", 1),
-						("baseline_system", size),
-						("baseline_maintenance", 0),
+						("record_chunk", 1),
+						("record_location", size),
+						("record_maintenance", 0),
 						("evidence_insert", 1),
 						("entity_upsert", 2 * size),
 						("entity_lock", 2 * size),
@@ -521,7 +519,7 @@ async fn batched_ingestion_equivalence() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL maintenance privilege proof"]
-async fn compact_baseline_with_membership_update_grant() -> Result<()> {
+async fn compact_records_with_membership_update_grant() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut db = test_database(&pg).await?;
 	ingest_spansh_chunk(
@@ -532,16 +530,16 @@ async fn compact_baseline_with_membership_update_grant() -> Result<()> {
 	.await?;
 	// Leave address 2 at its original ordinal in a partially referenced chunk.
 	sqlx::raw_sql(
-		"DELETE FROM edda_galaxy.baseline_system WHERE address='1';
-		 UPDATE edda_galaxy.baseline_chunk SET refs=1;
+		"DELETE FROM edda_galaxy.system_record_location WHERE address='1';
+		 UPDATE edda_galaxy.system_record_chunk SET refs=1;
 		 UPDATE edda_galaxy.entity
 		 SET data=data-'padInferredFromType',
 		     provenance=jsonb_set(provenance,'{x}',(provenance->'x')-'padInferredFromType')
 		 WHERE kind='station' AND key='2';
 		 CREATE ROLE compact_fixture;
 		 GRANT USAGE ON SCHEMA edda_galaxy TO compact_fixture;
-		 GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.baseline_chunk TO compact_fixture;
-		 GRANT SELECT, UPDATE ON edda_galaxy.baseline_system TO compact_fixture;
+		 GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.system_record_chunk TO compact_fixture;
+		 GRANT SELECT, UPDATE ON edda_galaxy.system_record_location TO compact_fixture;
 		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.entity TO compact_fixture;
 		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.evidence TO compact_fixture;
 		 GRANT SELECT, INSERT, UPDATE ON edda_galaxy.body_signal TO compact_fixture;
@@ -553,16 +551,17 @@ async fn compact_baseline_with_membership_update_grant() -> Result<()> {
 	sqlx::query("SET LOCAL ROLE compact_fixture")
 		.execute(&mut *tx)
 		.await?;
-	let can_insert: bool =
-		sqlx::query_scalar("SELECT has_table_privilege('edda_galaxy.baseline_system','INSERT')")
-			.fetch_one(&mut *tx)
-			.await?;
+	let can_insert: bool = sqlx::query_scalar(
+		"SELECT has_table_privilege('edda_galaxy.system_record_location','INSERT')",
+	)
+	.fetch_one(&mut *tx)
+	.await?;
 	assert!(!can_insert);
-	assert_eq!(compact_baseline(&mut tx, 1, false).await?["repacked"], 1);
+	assert_eq!(compact_records(&mut tx, 1, false).await?["repacked"], 1);
 	tx.commit().await?;
 	let membership: Vec<(String, i32, i32, i32)> = sqlx::query_as(
 		"SELECT s.address,s.ordinal,c.entries,c.refs
-		 FROM edda_galaxy.baseline_system s JOIN edda_galaxy.baseline_chunk c ON c.hash=s.chunk",
+		 FROM edda_galaxy.system_record_location s JOIN edda_galaxy.system_record_chunk c ON c.hash=s.chunk",
 	)
 	.fetch_all(&mut db)
 	.await?;
@@ -617,7 +616,7 @@ async fn batched_ingestion_timing() -> Result<()> {
 }
 
 #[test]
-fn lazy_baseline_hashing_matches_eager_ordering() -> Result<()> {
+fn lazy_record_hashing_matches_eager_ordering() -> Result<()> {
 	let times = [
 		"2025-01-01T00:00:00Z",
 		"2025-01-02T00:00:00Z",
@@ -673,7 +672,7 @@ fn lazy_baseline_hashing_matches_eager_ordering() -> Result<()> {
 	clippy::too_many_lines,
 	reason = "one fixture compares the write paths and then exercises stale preparation"
 )]
-async fn prepared_baseline_equivalence_and_writer_timing() -> Result<()> {
+async fn prepared_record_equivalence_and_writer_timing() -> Result<()> {
 	use std::time::{Duration, Instant};
 
 	let inline_db = edda_test_support::TestDatabase::create().await?;
@@ -822,12 +821,8 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	let observed = Arc::clone(&paths);
 	write_timing::observe(
 		Box::new(move |sample| {
-			if let Some((
-				phase @ (Phase::PrepareHit | Phase::BaselineRebuildFull),
-				_,
-				rows,
-				error,
-			)) = sample
+			if let Some((phase @ (Phase::PrepareHit | Phase::RecordRebuildFull), _, rows, error)) =
+				sample
 			{
 				assert_eq!((rows, error), (1, false));
 				observed.lock().unwrap().push(phase.name());
@@ -844,7 +839,7 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	.await?;
 	assert_eq!(
 		*paths.lock().unwrap(),
-		["prepare_hit", "baseline_rebuild_full"]
+		["prepare_hit", "record_rebuild_full"]
 	);
 	let retained = record(&mut reader, &address.to_string()).await?.unwrap();
 	assert_eq!(
@@ -853,7 +848,7 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	);
 	assert_eq!(retained.system["date"], "2025-01-02T00:00:00Z");
 	let refs: Vec<(i32, i32)> =
-		sqlx::query_as("SELECT refs,entries FROM edda_galaxy.baseline_chunk")
+		sqlx::query_as("SELECT refs,entries FROM edda_galaxy.system_record_chunk")
 			.fetch_all(&mut reader)
 			.await?;
 	assert_eq!(refs, [(1, 1)]);
@@ -867,7 +862,7 @@ async fn prepared_group_rechecks_new_duplicate_address() -> Result<()> {
 	assert_eq!(replay.membership.len(), 1);
 	assert!(replay.reconciled.encoded.is_none());
 	sqlx::raw_sql(
-		"DELETE FROM edda_galaxy.baseline_system; DELETE FROM edda_galaxy.baseline_chunk",
+		"DELETE FROM edda_galaxy.system_record_location; DELETE FROM edda_galaxy.system_record_chunk",
 	)
 	.execute(&mut writer)
 	.await?;
@@ -924,8 +919,8 @@ async fn shared_group_read_rechecks_rewritten_chunk() -> Result<()> {
 			if let Some((
 				phase @ (Phase::PreparePayload
 				| Phase::PrepareHit
-				| Phase::BaselineRebuildPartial
-				| Phase::BaselineRebuildFull),
+				| Phase::RecordRebuildPartial
+				| Phase::RecordRebuildFull),
 				_,
 				rows,
 				false,
@@ -965,7 +960,7 @@ async fn shared_group_read_rechecks_rewritten_chunk() -> Result<()> {
 		[
 			("prepare_payload", 2),
 			("prepare_hit", 1),
-			("baseline_rebuild_partial", 2)
+			("record_rebuild_partial", 2)
 		]
 	);
 	let mut tx = inline.begin().await?;
@@ -1127,14 +1122,14 @@ async fn write_prepared_group(
 		Box::new(move |sample| {
 			if let Some((
 				phase @ (Phase::PrepareHit
-				| Phase::BaselineRebuildPartial
-				| Phase::BaselineRebuildFull
-				| Phase::BaselineMaintenance),
+				| Phase::RecordRebuildPartial
+				| Phase::RecordRebuildFull
+				| Phase::RecordMaintenance),
 				_,
 				rows,
 				false,
 			)) = sample
-				&& (!matches!(phase, Phase::BaselineMaintenance) || rows > 0)
+				&& (!matches!(phase, Phase::RecordMaintenance) || rows > 0)
 			{
 				observed.lock().unwrap().push((phase.name(), rows));
 			}
@@ -1153,7 +1148,7 @@ async fn write_prepared_group(
 	.await?;
 	for (phase, rows) in samples.lock().unwrap().iter() {
 		*paths.entry(phase).or_default() += 1;
-		if phase.starts_with("baseline_rebuild") {
+		if phase.starts_with("record_rebuild") {
 			*paths.entry("refreshed_addresses").or_default() += rows;
 		}
 	}
@@ -1232,9 +1227,9 @@ async fn partial_refresh_matches_full_rebuild_for_random_moves() -> Result<()> {
 	// chunks, which renumbers members that no batch updated.
 	for phase in [
 		"prepare_hit",
-		"baseline_rebuild_partial",
-		"baseline_rebuild_full",
-		"baseline_maintenance",
+		"record_rebuild_partial",
+		"record_rebuild_full",
+		"record_maintenance",
 	] {
 		assert!(paths.get(phase).is_some_and(|&count| count > 0), "{phase}");
 	}
@@ -1330,7 +1325,7 @@ async fn replay_proof_requires_evidence_membership_and_cutoff() -> Result<()> {
 	ingest_spansh_source_chunk(&mut db, &systems, "source", &source).await?;
 	assert!(source.is_replay(&mut db).await?);
 
-	sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash=(SELECT source_batch[2] FROM edda_galaxy.baseline_system WHERE address='7')")
+	sqlx::query("DELETE FROM edda_galaxy.evidence WHERE hash=(SELECT source_batch[2] FROM edda_galaxy.system_record_location WHERE address='7')")
 		.execute(&mut db)
 		.await?;
 	assert!(!source.is_replay(&mut db).await?);

@@ -43,6 +43,7 @@ async fn maintenance_request_wire_matrix() {
 		"analyze",
 		"vacuum",
 		"purge_evidence",
+		"compact_records",
 		"compact_baseline",
 		"unknown",
 	] {
@@ -51,6 +52,8 @@ async fn maintenance_request_wire_matrix() {
 			(r#","table":null"#, false, true),
 			(r#","table":"entity""#, true, false),
 			(r#","table":"evidence""#, true, false),
+			(r#","table":"system_record_chunk""#, true, false),
+			(r#","table":"system_record_location""#, true, false),
 			(r#","table":"baseline_chunk""#, true, false),
 			(r#","table":"baseline_system""#, true, false),
 			(r#","table":"""#, false, false),
@@ -62,7 +65,7 @@ async fn maintenance_request_wire_matrix() {
 				"analyze" | "vacuum" => table_accepted,
 				_ => no_table,
 			};
-			// Limit acceptance for table maintenance, evidence purge and baseline compaction.
+			// Limit acceptance for table maintenance, evidence purge and record compaction.
 			for (limit, [table_limit, purge_limit, compact_limit]) in [
 				("", [true, true, false]),
 				(r#","limit":null"#, [false; 3]),
@@ -83,7 +86,7 @@ async fn maintenance_request_wire_matrix() {
 				let limit_accepted = match action {
 					"analyze" | "vacuum" => table_limit,
 					"purge_evidence" => purge_limit,
-					"compact_baseline" => compact_limit,
+					"compact_records" | "compact_baseline" => compact_limit,
 					_ => false,
 				};
 				for (suffix, fields_accepted) in [
@@ -112,8 +115,8 @@ async fn maintenance_request_json_forms() {
 	for (body, accepted) in [
 		(r#"{"action":{"vacuum":null},"table":"entity"}"#, true),
 		(r#"["analyze","entity"]"#, true),
-		(r#"["compact_baseline",null,1,true]"#, true),
-		(r#"["compact_baseline",null]"#, false),
+		(r#"["compact_records",null,1,true]"#, true),
+		(r#"["compact_records",null]"#, false),
 		(r#"["analyze","entity",1,false,0]"#, false),
 		(
 			r#"{"action":"vacuum","table":"entity","table":"entity"}"#,
@@ -140,8 +143,33 @@ async fn maintenance_request_json_forms() {
 fn maintenance_decodes_typed_operations_and_modes() {
 	for (body, operation, mode) in [
 		(
-			br#"{"action":"analyze","table":"baseline_system","limit":-1}"#.as_slice(),
-			Operation::Table(TableCommand::Analyze, MaintenanceTable("baseline_system")),
+			br#"{"action":"analyze","table":"system_record_location","limit":-1}"#.as_slice(),
+			Operation::Table(
+				TableCommand::Analyze,
+				MaintenanceTable("system_record_location"),
+			),
+			Mode::Preview,
+		),
+		// The embedded dashboard sends the old names, which select the same tables.
+		(
+			br#"{"action":"analyze","table":"baseline_system"}"#,
+			Operation::Table(
+				TableCommand::Analyze,
+				MaintenanceTable("system_record_location"),
+			),
+			Mode::Preview,
+		),
+		(
+			br#"{"action":"vacuum","table":"baseline_chunk","apply":true}"#,
+			Operation::Table(
+				TableCommand::Vacuum,
+				MaintenanceTable("system_record_chunk"),
+			),
+			Mode::Apply,
+		),
+		(
+			br#"{"action":"compact_baseline","limit":5}"#,
+			Operation::CompactRecords(BatchLimit(5)),
 			Mode::Preview,
 		),
 		(
@@ -160,8 +188,8 @@ fn maintenance_decodes_typed_operations_and_modes() {
 			Mode::Apply,
 		),
 		(
-			br#"{"action":"compact_baseline","limit":5}"#,
-			Operation::CompactBaseline(BatchLimit(5)),
+			br#"{"action":"compact_records","limit":5}"#,
+			Operation::CompactRecords(BatchLimit(5)),
 			Mode::Preview,
 		),
 	] {
@@ -171,7 +199,7 @@ fn maintenance_decodes_typed_operations_and_modes() {
 		br#"{"action":"analyze","table":{"entity":null}}"#.as_slice(),
 		br#"{"action":"vacuum","table":"pg_authid"}"#,
 		br#"{"action":"purge_evidence","limit":10001}"#,
-		br#"{"action":"compact_baseline"}"#,
+		br#"{"action":"compact_records"}"#,
 	] {
 		assert!(decode_operation(body).is_err());
 	}
@@ -229,6 +257,10 @@ async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow:
 			.iter()
 			.any(|t| t["name"] == "entity")
 	);
+	assert_eq!(
+		snapshot["capabilities"],
+		json!({"purge_evidence":true,"compact_records":true})
+	);
 	let run = |body: &str| {
 		let (operation, mode) = decode_operation(body.as_bytes()).unwrap();
 		run_operation(&pool, operation, mode)
@@ -259,12 +291,38 @@ async fn storage_previews_and_maintenance_preserve_current_evidence() -> anyhow:
 			"completed"
 		);
 	}
+	// The old table names must reach the tables, not the compatibility views.
+	for (old, current) in [
+		("baseline_chunk", "system_record_chunk"),
+		("baseline_system", "system_record_location"),
+	] {
+		let maintained = "SELECT vacuum_count>0 AND analyze_count>0 FROM pg_stat_user_tables WHERE schemaname='edda_galaxy' AND relname=$1";
+		let before: bool = sqlx::query_scalar(maintained)
+			.bind(current)
+			.fetch_one(&mut db)
+			.await?;
+		assert!(!before);
+		let result = run(&format!(
+			r#"{{"action":"vacuum","table":"{old}","apply":true}}"#
+		))
+		.await?;
+		assert_eq!(result["table"], current);
+		let after: bool = sqlx::query_scalar(maintained)
+			.bind(current)
+			.fetch_one(&mut db)
+			.await?;
+		assert!(after);
+	}
 	assert_eq!(
 		run(r#"{"action":"compact_baseline","limit":1}"#).await?["status"],
 		"preview"
 	);
 	assert_eq!(
-		run(r#"{"action":"compact_baseline","limit":1,"apply":true}"#).await?["status"],
+		run(r#"{"action":"compact_records","limit":1}"#).await?["status"],
+		"preview"
+	);
+	assert_eq!(
+		run(r#"{"action":"compact_records","limit":1,"apply":true}"#).await?["status"],
 		"completed"
 	);
 	assert_eq!(

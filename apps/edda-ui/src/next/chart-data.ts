@@ -80,12 +80,12 @@ export function latency(value: number) {
 }
 
 const phaseFamilies = new Map([
-	// Baseline rebuild phases measure work under the write lock.
-	["baseline", "baseline"],
+	// Record rebuild phases measure work under the write lock.
+	["record", "record"],
 	["entity", "entity"],
 	["evidence", "evidence"],
 	["prepare", "prepare"],
-	// Spansh scan, preparation queue and batch proof phases feed baseline preparation.
+	// Spansh scan, preparation queue and batch proof phases feed record preparation.
 	["spansh", "prepare"],
 ]);
 

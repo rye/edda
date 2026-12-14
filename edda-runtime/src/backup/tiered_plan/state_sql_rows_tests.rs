@@ -51,7 +51,7 @@ async fn setup(pg: &IsolatedPostgres) -> TestResult<(IsolatedDatabase, PgConnect
 async fn assert_bounds(db: &mut PgConnection) -> TestResult<(u64, u64)> {
 	let (mut rows, mut bytes) = (0u64, 0u64);
 	for t in TABLES {
-		let (n,b):(i64,i64)=sqlx::query_as(&format!("SELECT count(*),coalesce(sum(pg_catalog.octet_length(pg_catalog.to_jsonb(t)::text)),0)::bigint FROM {} t",t.name)).fetch_one(&mut *db).await?;
+		let (n,b):(i64,i64)=sqlx::query_as(&format!("SELECT count(*),coalesce(sum(pg_catalog.octet_length(pg_catalog.to_jsonb(t)::text)),0)::bigint FROM {} t",t.relation())).fetch_one(&mut *db).await?;
 		rows += u64::try_from(n).unwrap();
 		bytes += u64::try_from(b).unwrap();
 	}
@@ -277,7 +277,7 @@ async fn grant_reader(db: &mut PgConnection) -> TestResult {
 			.join(",");
 		sqlx::raw_sql(&format!(
 			"GRANT SELECT({cols}) ON {} TO fixture_descriptive_reader",
-			t.name
+			t.relation()
 		))
 		.execute(&mut *db)
 		.await?;

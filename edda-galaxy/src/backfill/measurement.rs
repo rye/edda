@@ -40,12 +40,12 @@ async fn seed_range(db: &mut PgConnection, addresses: impl IntoIterator<Item = u
 		let hash = format!("{:x}", Sha256::digest(&raw));
 		let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
 		gzip.write_all(&raw)?;
-		sqlx::query("INSERT INTO edda_galaxy.baseline_chunk(hash,payload,raw_bytes,raw_system_bytes,entries,refs)
+		sqlx::query("INSERT INTO edda_galaxy.system_record_chunk(hash,payload,raw_bytes,raw_system_bytes,entries,refs)
 			VALUES($1,$2,$3,$3,1,1)")
 			.bind(&hash).bind(gzip.finish()?).bind(i32::try_from(raw.len())?)
 			.execute(&mut *db).await?;
 		sqlx::query(
-			"INSERT INTO edda_galaxy.baseline_system(address,chunk,ordinal) VALUES($1,$2,0)",
+			"INSERT INTO edda_galaxy.system_record_location(address,chunk,ordinal) VALUES($1,$2,0)",
 		)
 		.bind(address.to_string())
 		.bind(hash)
@@ -83,12 +83,12 @@ async fn hash_walk(db: &mut PgConnection) -> Result<u32> {
 			.await?;
 			let row = sqlx::query_as(
 				"SELECT 0::bigint,c.hash,c.payload,c.raw_bytes,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
-				 FROM (SELECT hash,payload,raw_bytes FROM edda_galaxy.baseline_chunk
+				 FROM (SELECT hash,payload,raw_bytes FROM edda_galaxy.system_record_chunk
 				       WHERE hash>$1 AND hash<$2 AND refs>0 ORDER BY hash LIMIT 1) c
 				 CROSS JOIN LATERAL (
 					SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
 					       array_agg(address ORDER BY address COLLATE \"C\") AS addresses
-					FROM edda_galaxy.baseline_system WHERE chunk=c.hash
+					FROM edda_galaxy.system_record_location WHERE chunk=c.hash
 				 ) m",
 			).bind(&last).bind(&ceiling).fetch_optional(&mut *tx).await?;
 			let Some(row): Option<super::ChunkRow> = row else {
@@ -127,7 +127,7 @@ async fn heap_key_scan(db: &mut PgConnection) -> Result<()> {
 		let keys: Vec<(i64, String)> = sqlx::query_as(
 			"SELECT value_id,hash FROM (
 				SELECT coalesce(pg_column_toast_chunk_id(payload)::bigint,0) AS value_id, hash
-				FROM edda_galaxy.baseline_chunk WHERE refs>0
+				FROM edda_galaxy.system_record_chunk WHERE refs>0
 			 ) live WHERE (value_id,hash COLLATE \"C\") > ($1,$2)
 			 ORDER BY value_id,hash COLLATE \"C\" LIMIT $3",
 		)
@@ -161,9 +161,9 @@ async fn compare_hash_and_toast_walk() -> Result<()> {
 	let (toast, buffers, shuffled, volatility): (i64, i64, bool, String) = sqlx::query_as(
 		"SELECT pg_relation_size(reltoastrelid),pg_size_bytes(current_setting('shared_buffers')),
 		 (SELECT array_agg(hash ORDER BY hash) <> array_agg(hash ORDER BY pg_column_toast_chunk_id(payload))
-		  FROM edda_galaxy.baseline_chunk),
+		  FROM edda_galaxy.system_record_chunk),
 		 (SELECT provolatile::text FROM pg_proc WHERE oid='pg_column_toast_chunk_id(\"any\")'::regprocedure)
-		 FROM pg_class WHERE oid='edda_galaxy.baseline_chunk'::regclass",
+		 FROM pg_class WHERE oid='edda_galaxy.system_record_chunk'::regclass",
 	).fetch_one(&mut db).await?;
 	ensure!(
 		toast > buffers && shuffled && volatility == "s",
@@ -272,24 +272,24 @@ async fn churned_locality(db: &mut PgConnection, rounds: u32) -> Result<()> {
 	let mut next = COUNT + 1;
 	for round in 0..rounds {
 		sqlx::raw_sql(&format!(
-			"DELETE FROM edda_galaxy.baseline_system WHERE address::bigint % 5 = {round};
-			 DELETE FROM edda_galaxy.baseline_chunk c
-			 WHERE NOT EXISTS (SELECT FROM edda_galaxy.baseline_system s WHERE s.chunk = c.hash)"
+			"DELETE FROM edda_galaxy.system_record_location WHERE address::bigint % 5 = {round};
+			 DELETE FROM edda_galaxy.system_record_chunk c
+			 WHERE NOT EXISTS (SELECT FROM edda_galaxy.system_record_location s WHERE s.chunk = c.hash)"
 		))
 		.execute(&mut *db)
 		.await?;
-		sqlx::query("VACUUM edda_galaxy.baseline_chunk")
+		sqlx::query("VACUUM edda_galaxy.system_record_chunk")
 			.execute(&mut *db)
 			.await?;
 		seed_range(&mut *db, next..next + COUNT / 5).await?;
 		next += COUNT / 5;
 	}
 	// A refs update rewrites heap tuples without moving TOAST values.
-	sqlx::query("UPDATE edda_galaxy.baseline_chunk SET refs = refs WHERE hash < '8'")
+	sqlx::query("UPDATE edda_galaxy.system_record_chunk SET refs = refs WHERE hash < '8'")
 		.execute(&mut *db)
 		.await?;
 	let toast: String = sqlx::query_scalar(
-		"SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'edda_galaxy.baseline_chunk'::regclass",
+		"SELECT reltoastrelid::regclass::text FROM pg_class WHERE oid = 'edda_galaxy.system_record_chunk'::regclass",
 	)
 	.fetch_one(&mut *db)
 	.await?;
@@ -301,14 +301,14 @@ async fn churned_locality(db: &mut PgConnection, rounds: u32) -> Result<()> {
 
 	// The work-list scan reads only heap and index pages, never TOAST.
 	let heap: i64 = sqlx::query_scalar(
-		"SELECT pg_relation_size('edda_galaxy.baseline_chunk') / current_setting('block_size')::bigint",
+		"SELECT pg_relation_size('edda_galaxy.system_record_chunk') / current_setting('block_size')::bigint",
 	)
 	.fetch_one(&mut *db)
 	.await?;
 	let plan: serde_json::Value = sqlx::query_scalar(
 		"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
 		 SELECT coalesce(pg_column_toast_chunk_id(payload)::bigint, 0), hash, raw_bytes
-		 FROM edda_galaxy.baseline_chunk WHERE refs > 0",
+		 FROM edda_galaxy.system_record_chunk WHERE refs > 0",
 	)
 	.fetch_one(&mut *db)
 	.await?;

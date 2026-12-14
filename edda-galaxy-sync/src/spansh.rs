@@ -416,14 +416,16 @@ async fn read_preparation_group(
 	let result = {
 		let read = timeout(readers.deadline, async {
 			let db = connection.insert(readers.pool.acquire().await?);
-			// A fresh baseline has no preexisting proofs. Check once inside
+			// A fresh store has no preexisting proofs. Check once inside
 			// the reader deadline and keep writing proofs for the next import.
 			let skip_replays = if let Some(candidates) = &readers.replay_candidates {
 				*candidates
 					.get_or_try_init(|| async {
-						sqlx::query_scalar("SELECT EXISTS(SELECT FROM edda_galaxy.baseline_system)")
-							.fetch_one(&mut **db)
-							.await
+						sqlx::query_scalar(
+							"SELECT EXISTS(SELECT FROM edda_galaxy.system_record_location)",
+						)
+						.fetch_one(&mut **db)
+						.await
 					})
 					.await?
 			} else {
@@ -911,7 +913,7 @@ impl Import<'_> {
 		Ok(!budget.sample_due()?)
 	}
 
-	// The baseline advisory lock serializes baseline writers. An EDDN writer
+	// The record write lock serializes record writers. An EDDN writer
 	// can still acquire entity locks between chunks. Either transaction can
 	// lose a deadlock, so both paths retry from the beginning of the transaction.
 	async fn retry_group(

@@ -42,10 +42,10 @@ EDDN capture can advance while projection is deferred. See
 
 `edda-galaxy` owns migrations 0036–0038 and reconciliation:
 
-- `edda_galaxy.baseline_chunk`: bounded gzip `bytea` payload, hash, size, entry
+- `edda_galaxy.system_record_chunk`: bounded gzip `bytea` payload, hash, size, entry
   and reference counts; EXTERNAL storage avoids recompression by PostgreSQL.
-- `baseline_system`: lossless decimal address → chunk hash and ordinal. These
-  source-order batches are not spatial octree cells. Baseline bodies remain
+- `system_record_location`: lossless decimal address → chunk hash and ordinal. These
+  source-order batches are not spatial octree cells. Retained bodies remain
   inside the compressed records rather than becoming one entity row per body.
 - `entity`: world/kind/key identity, JSONB facts and compact field provenance.
   `evidence` retains source, observed time, receipt time and references.

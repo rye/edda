@@ -1,7 +1,7 @@
 # Retained-baseline conversion boundary v1
 
 Owner: lead integrator. This freezes the bounded read and field-evidence bridge,
-compiled under tests in `edda-galaxy/src/retained_baseline.rs`. It changes no running
+compiled under tests in `edda-galaxy/src/retained_record.rs`. It changes no running
 reader, writer, migration, grant or artifact. Full canonical conversion, commerce
 handling, durable progress and operator execution remain separate integration work.
 No dependent conversion worker is released by this boundary alone.

@@ -24,7 +24,7 @@ pub struct System<'a> {
 
 /// One projection over retained systems.
 ///
-/// Deploy the forward path to every baseline writer before backfilling. The
+/// Deploy the forward path to every record writer before backfilling. The
 /// work list includes only chunks live when it was built. A rewritten or
 /// repacked system can also sort behind a saved cursor (TOAST OIDs can wrap
 /// and be reused). The forward path must therefore project the whole
@@ -63,7 +63,7 @@ pub trait Extractor {
 
 	/// Project one chunk's live systems within the cursor transaction. The slice
 	/// is sorted by decimal address, using byte order. Do not commit or modify
-	/// baseline storage. Dry runs never invoke this method.
+	/// record storage. Dry runs never invoke this method.
 	fn write(
 		&self,
 		db: &mut PgConnection,
@@ -73,7 +73,7 @@ pub trait Extractor {
 
 /// Shared field precedence for a backfill with a locked current row.
 /// At equal observation times a forward row wins. For two backfilled rows,
-/// use the baseline's canonical hash tie-breaker. Times must use the chunk
+/// use the record's canonical hash tie-breaker. Times must use the chunk
 /// codec's normalized representation.
 #[must_use]
 pub fn backfill_wins(
@@ -87,14 +87,14 @@ pub fn backfill_wins(
 		&& observation_precedence(time, value, stored_time, stored_value) == Precedence::Incoming
 }
 
-/// Error context for a batch that waited the full 15 seconds for the baseline
+/// Error context for a batch that waited the full 15 seconds for the record
 /// write lock. The batch published nothing and can be retried.
 #[derive(Debug)]
-pub struct BaselineBusy;
+pub struct RecordsBusy;
 
-impl std::fmt::Display for BaselineBusy {
+impl std::fmt::Display for RecordsBusy {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("baseline write lock stayed busy for 15 seconds")
+		f.write_str("record write lock stayed busy for 15 seconds")
 	}
 }
 
@@ -190,7 +190,7 @@ pub async fn prepare<E: Extractor>(
 		 SELECT value_id, hash, raw_bytes
 		 FROM (
 			SELECT coalesce(pg_column_toast_chunk_id(payload)::bigint,0) AS value_id, hash, raw_bytes
-			FROM edda_galaxy.baseline_chunk WHERE refs>0
+			FROM edda_galaxy.system_record_chunk WHERE refs>0
 		 ) live
 		 WHERE value_id >= $1 AND value_id < $2
 		 ORDER BY value_id, hash COLLATE \"C\"",
@@ -350,10 +350,10 @@ impl DecodedChunk {
 				let record = self
 					.records
 					.get(usize::try_from(ordinal)?)
-					.context("invalid live baseline ordinal")?;
+					.context("invalid live record ordinal")?;
 				ensure!(
 					id(&record.system["id64"])? == *address,
-					"baseline membership address mismatch"
+					"record membership address mismatch"
 				);
 				Ok(System {
 					address,
@@ -389,10 +389,10 @@ fn decode_batch(rows: Vec<ChunkRow>) -> Result<Vec<DecodedChunk>> {
 /// Limit sorted keys before touching payloads. The lateral lookup preserves
 /// key order and uses the hash PK; payload and membership share a snapshot.
 /// Keep keys for deleted or retired rows so the cursor can pass them.
-/// The work list orders hashes with `COLLATE "C"`, but the baseline indexes
+/// The work list orders hashes with `COLLATE "C"`, but the record indexes
 /// use the database default collation: each lookup names the default
 /// collation explicitly so PostgreSQL can use those indexes instead of
-/// scanning `baseline_chunk` and `baseline_system` once per key.
+/// scanning `system_record_chunk` and `system_record_location` once per key.
 #[doc(hidden)]
 pub const READ_NEXT_CHUNKS: &str = "SELECT w.value_id,w.hash,c.payload,c.raw_bytes,coalesce(m.ordinals,'{}'),coalesce(m.addresses,'{}')
 	FROM (
@@ -406,7 +406,7 @@ pub const READ_NEXT_CHUNKS: &str = "SELECT w.value_id,w.hash,c.payload,c.raw_byt
 		WHERE bytes <= $6 ORDER BY value_id,hash
 	) w
 	LEFT JOIN LATERAL (
-		SELECT payload,raw_bytes FROM edda_galaxy.baseline_chunk
+		SELECT payload,raw_bytes FROM edda_galaxy.system_record_chunk
 		WHERE hash=w.hash COLLATE \"default\" AND refs>0
 		  AND coalesce(pg_column_toast_chunk_id(payload)::bigint,0)=w.value_id
 		OFFSET 0
@@ -414,7 +414,7 @@ pub const READ_NEXT_CHUNKS: &str = "SELECT w.value_id,w.hash,c.payload,c.raw_byt
 	LEFT JOIN LATERAL (
 		SELECT array_agg(ordinal ORDER BY address COLLATE \"C\") AS ordinals,
 		       array_agg(address ORDER BY address COLLATE \"C\") AS addresses
-		FROM edda_galaxy.baseline_system WHERE chunk=w.hash COLLATE \"default\" AND c.raw_bytes IS NOT NULL
+		FROM edda_galaxy.system_record_location WHERE chunk=w.hash COLLATE \"default\" AND c.raw_bytes IS NOT NULL
 	) m ON true
 	ORDER BY w.value_id,w.hash";
 
@@ -437,14 +437,14 @@ async fn read_next_chunks(
 }
 
 async fn lock_membership(db: &mut PgConnection) -> Result<()> {
-	// The cursor row serializes workers on this shard. Baseline writers never
+	// The cursor row serializes workers on this shard. Record writers never
 	// take it, and the chunk reads hold no row locks. The advisory lock wait
 	// is an active statement, so the idle-in-transaction timeout does not apply.
 	sqlx::raw_sql("SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='16s'")
 		.execute(&mut *db)
 		.await?;
 	sqlx::query("SELECT pg_advisory_xact_lock($1)")
-		.bind(chunks::BASELINE_WRITE_LOCK)
+		.bind(chunks::RECORD_WRITE_LOCK)
 		.execute(&mut *db)
 		.await
 		.map_err(|error| {
@@ -454,7 +454,7 @@ async fn lock_membership(db: &mut PgConnection) -> Result<()> {
 				.is_some_and(|code| code == "55P03");
 			let error = anyhow::Error::from(error);
 			if busy {
-				error.context(BaselineBusy)
+				error.context(RecordsBusy)
 			} else {
 				error
 			}
@@ -475,7 +475,7 @@ async fn recheck_membership(
 	systems: &mut Vec<System<'_>>,
 ) -> Result<()> {
 	let live: std::collections::BTreeSet<String> = sqlx::query_scalar(
-		"SELECT address FROM edda_galaxy.baseline_system WHERE chunk=$1 AND address=ANY($2)",
+		"SELECT address FROM edda_galaxy.system_record_location WHERE chunk=$1 AND address=ANY($2)",
 	)
 	.bind(hash)
 	.bind(addresses)

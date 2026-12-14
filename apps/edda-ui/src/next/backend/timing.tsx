@@ -39,7 +39,7 @@ const phaseSlots: Record<string, number> = {
 // Remaining known phases reuse a slot plus point markers, chosen so a marked phase
 // shares its hue with a phase from a different stage of the write path.
 const markedSlots: Record<string, number> = {
-	apply: 3, evidence_prune: 5, baseline_chunk: 0, baseline_system: 1, baseline_maintenance: 2,
+	apply: 3, evidence_prune: 5, record_chunk: 0, record_location: 1, record_maintenance: 2,
 };
 
 export function phaseTone(name: string, sourceKind: string) {

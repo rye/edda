@@ -55,6 +55,17 @@ struct Table {
 	columns: &'static [Column],
 	key: &'static [&'static str],
 }
+impl Table {
+	/// The relation to read. `name` identifies a table in the row frames and in
+	/// the registry digest, so it keeps the name a table was registered with.
+	fn relation(&self) -> &'static str {
+		match self.name {
+			"edda_galaxy.baseline_chunk" => "edda_galaxy.system_record_chunk",
+			"edda_galaxy.baseline_system" => "edda_galaxy.system_record_location",
+			name => name,
+		}
+	}
+}
 macro_rules! nullable {
 	(!) => {
 		false

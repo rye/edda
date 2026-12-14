@@ -194,12 +194,14 @@ setting. Maintenance operations target the same configured database.
 Maintenance uses explicit JSON POSTs to `/v1/dashboard/maintenance`, with a
 preview followed by a separate Apply button. Supported operations are:
 
-- Analyze one of `entity`, `evidence`, `baseline_chunk`, `baseline_system`.
+- Analyze one of `entity`, `evidence`, `system_record_chunk`,
+  `system_record_location`. The old names `baseline_chunk` and `baseline_system`
+  are accepted as aliases.
 - Ordinary `VACUUM (ANALYZE)` of one of those tables. Space becomes reusable
   internally; files are not shrunk. There is no VACUUM FULL or service control.
 - Purge 1–10,000 unreferenced evidence rows older than 30 days. Referenced
   winners, recent evidence and private journals are preserved.
-- Repack 1–5 partially referenced baseline chunks and delete up to that many
+- Repack 1–5 partially referenced record chunks and delete up to that many
   unreferenced chunks through the existing canonical compaction operation.
   Start with one chunk. Compaction needs temporary memory/disk space and retains
   current system references. The preview reports bounded eligible counts.

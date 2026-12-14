@@ -268,6 +268,36 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 	Ok(())
 }
 
+const WRITE_TIMINGS: &str = r"
+		WITH finish AS (SELECT date_trunc('minute', now()) AS at),
+		windows AS (
+			SELECT at - n * interval '1 minute' AS window_end, 'worker-a' AS process,
+				'eddn' AS source_kind, 'entity_upsert' AS phase, CASE WHEN n = 0 THEN 89 ELSE 90 END AS count, 60 AS rows,
+				CASE WHEN n = 0 THEN 89 ELSE 90 END AS total, 1 AS maximum, 0 AS errors, 2 AS bucket
+			FROM finish, generate_series(0, 1439) n
+			UNION ALL
+			SELECT at, 'worker-b', 'eddn', 'entity_upsert', 8, 80, 800, 100, 0, 8 FROM finish
+			UNION ALL
+			SELECT at, 'worker-c', 'eddn', 'entity_upsert', 3, 40, 15000, 5000, 2, 14 FROM finish
+			UNION ALL
+			SELECT at - interval '2 days', 'import-a', 'import', 'chunk_write', 1, 60, 7, 7, 0, 4 FROM finish
+			UNION ALL
+			SELECT at - interval '5 minutes', 'before', 'import', 'baseline_chunk', 1, 60, 7, 7, 0, 4 FROM finish
+			UNION ALL
+			SELECT at, process, 'import', phase, 1, 60, 7, 7, 0, 4 FROM finish,
+				(VALUES ('before', 'baseline_chunk'), ('after', 'record_chunk')) v(process, phase)
+			UNION ALL
+			SELECT at - interval '8 days', 'expired', 'import', 'expired', 1, 1, 0, 0, 0, 1 FROM finish
+			UNION ALL
+			SELECT at + interval '1 minute', 'future', 'import', 'future', 1, 1, 0, 0, 0, 1 FROM finish
+		)
+		INSERT INTO edda_galaxy.write_timing
+		SELECT window_end - interval '1 minute', window_end, process, '/fixture', source_kind, phase,
+			count, rows, total, maximum, maximum, maximum, errors,
+			ARRAY(SELECT CASE WHEN n = bucket THEN count::bigint ELSE 0 END FROM generate_series(1, 32) n)
+		FROM windows
+		";
+
 #[tokio::test]
 #[ignore = "disposable PostgreSQL write timing fixture; uses the existing service only"]
 async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> anyhow::Result<()> {
@@ -289,34 +319,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 		json!([])
 	);
 
-	sqlx::raw_sql(
-		r"
-		WITH finish AS (SELECT date_trunc('minute', now()) AS at),
-		windows AS (
-			SELECT at - n * interval '1 minute' AS window_end, 'worker-a' AS process,
-				'eddn' AS source_kind, 'entity_upsert' AS phase, CASE WHEN n = 0 THEN 89 ELSE 90 END AS count, 60 AS rows,
-				CASE WHEN n = 0 THEN 89 ELSE 90 END AS total, 1 AS maximum, 0 AS errors, 2 AS bucket
-			FROM finish, generate_series(0, 1439) n
-			UNION ALL
-			SELECT at, 'worker-b', 'eddn', 'entity_upsert', 8, 80, 800, 100, 0, 8 FROM finish
-			UNION ALL
-			SELECT at, 'worker-c', 'eddn', 'entity_upsert', 3, 40, 15000, 5000, 2, 14 FROM finish
-			UNION ALL
-			SELECT at - interval '2 days', 'import-a', 'import', 'chunk_write', 1, 60, 7, 7, 0, 4 FROM finish
-			UNION ALL
-			SELECT at - interval '8 days', 'expired', 'import', 'expired', 1, 1, 0, 0, 0, 1 FROM finish
-			UNION ALL
-			SELECT at + interval '1 minute', 'future', 'import', 'future', 1, 1, 0, 0, 0, 1 FROM finish
-		)
-		INSERT INTO edda_galaxy.write_timing
-		SELECT window_end - interval '1 minute', window_end, process, '/fixture', source_kind, phase,
-			count, rows, total, maximum, maximum, maximum, errors,
-			ARRAY(SELECT CASE WHEN n = bucket THEN count::bigint ELSE 0 END FROM generate_series(1, 32) n)
-		FROM windows
-		",
-	)
-	.execute(&mut db)
-	.await?;
+	sqlx::raw_sql(WRITE_TIMINGS).execute(&mut db).await?;
 	assert_eq!(
 		read_feed(&empty, "write-timing").await?["phases"],
 		json!([])
@@ -325,7 +328,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(payload["status"], "available");
 	assert!(payload["sampled_at_unix"].is_u64());
 	let phases = payload["phases"].as_array().unwrap();
-	assert_eq!(phases.len(), 2);
+	assert_eq!(phases.len(), 3);
 	let entity = &phases[0];
 	assert_eq!(entity["source_kind"], "eddn");
 	assert_eq!(entity["phase"], "entity_upsert");
@@ -369,6 +372,10 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(phases[1]["source_kind"], "import");
 	assert_eq!(phases[1]["latest"]["rows_per_second"], 1.0);
 	assert_eq!(phases[1]["trend"], json!([]));
+	// Earlier and current phase names form one series.
+	assert_eq!(phases[2]["phase"], "record_chunk");
+	assert_eq!(phases[2]["latest"]["rows_per_second"], 2.0);
+	assert_eq!(phases[2]["trend"].as_array().unwrap().len(), 2);
 	Ok(())
 }
 

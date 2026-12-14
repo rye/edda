@@ -215,8 +215,8 @@ async fn measure_scattered_preparation() -> Result<()> {
 		counts.get("prepare"),
 		counts.get("prepare_fallback"),
 		counts.get("prepare_hit"),
-		counts.get("baseline_rebuild_partial"),
-		counts.get("baseline_rebuild_full"),
+		counts.get("record_rebuild_partial"),
+		counts.get("record_rebuild_full"),
 	);
 	drop(db);
 	pg.stop().await

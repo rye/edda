@@ -10,7 +10,7 @@ Repeat calls verify the migration checksum and catalog shape (including column
 storage settings). Existing untracked schemas or missing migration records are
 rejected rather than adopted. Historical migrations and `edda_catalog` are untouched.
 
-## Compressed baseline
+## Compressed system records
 
 `ingest_spansh_chunk(db, systems, artifact)` accepts 1..64 systems with at most
 1 MiB of serialized JSON, or one exceptional system with at most 16 MiB. The
@@ -20,7 +20,7 @@ should batch. Duplicate addresses in one input are rejected.
 Whole admitted system facts, bodies, nested stations, shipyard, outfitting, and
 unknown future fields remain in gzip JSON payloads stored as TOAST-capable bytea
 with EXTERNAL storage (avoiding a second compression pass). There are **no
-baseline body entity rows**. A narrow index maps stable unsigned system address
+retained body entity rows**. A narrow index maps stable unsigned system address
 to chunk hash and ordinal. Only system name/coordinates and station identity,
 position, carrier access, and market facts are projected for commodity queries.
 EDDN retains its field-level entity overlay, including body observations.
@@ -39,7 +39,7 @@ stable ID; retained facts are not a byte-for-byte copy of the source artifact.
 
 Encoded records are bounded to 64 MiB including metadata and inherited fields;
 an oversized cumulative reconciliation fails atomically. Gzip decoding is capped
-at the same size. Baseline writers serialize winner selection, index updates,
+at the same size. Record writers serialize winner selection, index updates,
 and chunk reference changes with a transaction advisory lock. EDDN writers use
 ordered entity/evidence locks independently. Raw/index/projection updates commit
 together, including when the API runs inside a caller transaction/savepoint.
@@ -47,8 +47,8 @@ together, including when the API runs inside a caller transaction/savepoint.
 Chunk references count selected systems. Each changed input deletes at most 100
 unreferenced chunks and repacks at most two partially shadowed chunks, retaining
 only their live members. Partially shadowed chunks retain their dead members
-until repacked. `compact_baseline(db, limit, dry_run)` drains this backlog in
-bounded batches (1..100 chunks). `purge_superseded` invokes bounded baseline
+until repacked. `compact_records(db, limit, dry_run)` drains this backlog in
+bounded batches (1..100 chunks). `purge_superseded` invokes bounded record
 maintenance before evidence maintenance. Compaction preserves all current facts,
 per-field times, and source stamps. PostgreSQL may retain freed pages for reuse;
 logical deletion/repacking does not promise immediate filesystem shrinkage.
@@ -138,7 +138,7 @@ availability. Search uses 3D distance, optional age/stock/carrier filters, and
 returns timestamps, provenance, and explicit partial-coverage limitations.
 
 `grant_reader` grants an existing restricted role schema USAGE and SELECT on entity,
-baseline, body signal, body value and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
+system record, body signal, body value and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
 access, writes, role creation, or security-definer functions are granted. The
 operator must ensure the role has no independently granted write capabilities.
 
@@ -166,7 +166,7 @@ fragment repacking, bounds, reader privileges, and schema integrity.
 The example batches up to 64 systems/1 MiB and reports original JSONL bytes,
 gzip-compressed original JSONL bytes, stored compressed payload bytes, decoded
 record bytes, raw retained system bytes, and table heap/TOAST/index totals. The
-fixture's cluster size is separately reported; its fixed costs are not baseline
+fixture's cluster size is separately reported; its fixed costs are not record
 schema bytes. Measurements are sample-only and never a full-galaxy extrapolation.
 The operational limit remains local source plus database/index/overlays no more
 than twice 118,495,356,573 source bytes; this crate does not claim that bound is
@@ -180,7 +180,7 @@ Final batched sample measurements (31 October 2026):
 | Spread: 1,000 systems, 5,573 bodies, 1 station | 4,752,453 | 880,467 | 951,185 | 2,121,728 |
 
 The regional sample used one chunk; the spread sample used sixteen. Both have
-zero baseline body entity rows. All schema index bytes were 163,840 and 434,176
+zero retained body entity rows. All schema index bytes were 163,840 and 434,176
 respectively; the narrow system-to-chunk table including its index used 32,768
 and 204,800 bytes. Timings were approximately 0.38 and 4.68 seconds. Per-table
 heap/TOAST/index breakdowns are emitted by the example. These are finite prefix
@@ -197,7 +197,7 @@ cargo run -p edda-galaxy --example migrate-online
 
 Set `DATABASE_URL` to the writer database. When it is unset, the helper uses
 the usual PostgreSQL `PG*` connection variables. For the 0046 importer upgrade,
-follow the [galaxy-sync operator steps](../docs/GALAXY-SYNC.md#upgrade-the-baseline-chunk-index).
+follow the [galaxy-sync operator steps](../docs/GALAXY-SYNC.md#upgrade-the-system-record-location-index).
 
 The helper rejects both SQLx transactions and literal SQL `BEGIN` before
 changing session state.

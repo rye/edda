@@ -23,7 +23,7 @@ async fn source(db: &mut PgConnection, records: &[Value]) -> Result<()> {
 		"fixture compressed bound"
 	);
 	crate::ingest_spansh_chunk(&mut *db, records, "synthetic retained source").await?;
-	let bounded:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM edda_galaxy.baseline_chunk WHERE raw_bytes>2097152 OR octet_length(payload)>2097152 OR entries>64)").fetch_one(db).await?;
+	let bounded:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM edda_galaxy.system_record_chunk WHERE raw_bytes>2097152 OR octet_length(payload)>2097152 OR entries>64)").fetch_one(db).await?;
 	ensure!(bounded, "stored synthetic artifact bound");
 	Ok(())
 }
@@ -154,12 +154,12 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 			.await?;
 		let prior = state(&mut db).await?;
 		let payload: Vec<u8> =
-			sqlx::query_scalar("SELECT payload FROM edda_galaxy.baseline_chunk WHERE hash=$1")
+			sqlx::query_scalar("SELECT payload FROM edda_galaxy.system_record_chunk WHERE hash=$1")
 				.bind(&first.chunk)
 				.fetch_one(&mut db)
 				.await?;
 		sqlx::query(
-			"UPDATE edda_galaxy.baseline_chunk SET payload=decode('00','hex') WHERE hash=$1",
+			"UPDATE edda_galaxy.system_record_chunk SET payload=decode('00','hex') WHERE hash=$1",
 		)
 		.bind(&first.chunk)
 		.execute(&mut db)
@@ -172,7 +172,7 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 			state(&mut db).await? == prior,
 			"failed revalidation relabeled marker"
 		);
-		sqlx::query("UPDATE edda_galaxy.baseline_chunk SET payload=$2 WHERE hash=$1")
+		sqlx::query("UPDATE edda_galaxy.system_record_chunk SET payload=$2 WHERE hash=$1")
 			.bind(&first.chunk)
 			.bind(payload)
 			.execute(&mut db)
@@ -200,19 +200,21 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	let payload: Vec<u8> =
-		sqlx::query_scalar("SELECT payload FROM edda_galaxy.baseline_chunk WHERE hash=$1")
+		sqlx::query_scalar("SELECT payload FROM edda_galaxy.system_record_chunk WHERE hash=$1")
 			.bind(&first.chunk)
 			.fetch_one(&mut db)
 			.await?;
-	sqlx::query("UPDATE edda_galaxy.baseline_chunk SET payload=decode('00','hex') WHERE hash=$1")
-		.bind(&first.chunk)
-		.execute(&mut db)
-		.await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.system_record_chunk SET payload=decode('00','hex') WHERE hash=$1",
+	)
+	.bind(&first.chunk)
+	.execute(&mut db)
+	.await?;
 	ensure!(
 		invoke(&database, 1, &path).await.is_err(),
 		"missing member skipped source validation"
 	);
-	sqlx::query("UPDATE edda_galaxy.baseline_chunk SET payload=$2 WHERE hash=$1")
+	sqlx::query("UPDATE edda_galaxy.system_record_chunk SET payload=$2 WHERE hash=$1")
 		.bind(&first.chunk)
 		.bind(payload)
 		.execute(&mut db)
@@ -274,7 +276,7 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 		"new overlay lost"
 	);
 	let prior = state(&mut db).await?;
-	sqlx::query("UPDATE edda_galaxy.baseline_system SET address='999' WHERE address='1'")
+	sqlx::query("UPDATE edda_galaxy.system_record_location SET address='999' WHERE address='1'")
 		.execute(&mut db)
 		.await?;
 	match invoke(&database, 1, &path).await? {
@@ -285,7 +287,7 @@ async fn binding_body(pg: &IsolatedPostgres) -> Result<()> {
 		state(&mut db).await? == prior,
 		"missing source erased target authority"
 	);
-	sqlx::query("UPDATE edda_galaxy.baseline_system SET address='1' WHERE address='999'")
+	sqlx::query("UPDATE edda_galaxy.system_record_location SET address='1' WHERE address='999'")
 		.execute(&mut db)
 		.await?;
 	// Commerce preserves prior NULL marker and clock, or creates no marker.

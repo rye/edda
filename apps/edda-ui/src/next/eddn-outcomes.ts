@@ -1,0 +1,153 @@
+import { messages, whole } from "./eddn-health";
+import { bytes } from "./feeds";
+
+// README.md, "EDDN message outcomes", documents the groups and states. Keep them in step.
+
+/** The only layout of `outcomes` this page reads. */
+export const OUTCOMES_VERSION = "1";
+/** A worker publishes at most this many kinds, so a list this long may be incomplete. */
+export const KIND_LIMIT = 64;
+/** The worker's bucket for kinds beyond the number it can tell apart. */
+export const OTHER = "(other)";
+
+export type GroupId = "handled" | "not-live" | "unsupported" | "waiting" | "rejected" | "unknown";
+
+/** The classes of version 1, each with its group and what it means. */
+export const classes: ReadonlyMap<string, { group: GroupId; label: string }> = new Map([
+	["applied", { group: "handled", label: "Stored" }],
+	["duplicate", { group: "handled", label: "Already stored" }],
+	["ignored", { group: "handled", label: "Nothing to store" }],
+	["test_message", { group: "not-live", label: "Test message" }],
+	["ignored_outside_scope", { group: "not-live", label: "Outside the worker's area" }],
+	["unsupported_schema", { group: "unsupported", label: "Unsupported schema" }],
+	["unsupported_event", { group: "unsupported", label: "Unsupported event" }],
+	["deferred_unlocated_or_ambiguous", { group: "waiting", label: "System not known, or not certain" }],
+	["rejected", { group: "rejected", label: "Rejected" }],
+]);
+
+const groupLabels: [Exclude<GroupId, "unknown">, string, string][] = [
+	["handled", "Handled", "Stored, or had nothing new to store."],
+	["not-live", "Not for live data", "Test messages, or outside the worker's area."],
+	["unsupported", "Unsupported", "Kinds Edda cannot use yet. This is normal."],
+	["waiting", "Waiting for a known system", "Name a system Edda does not know or cannot be sure of."],
+	["rejected", "Rejected", "Failed with an error."],
+];
+
+const reasonLabels: ReadonlyMap<string, string> = new Map([
+	["older_observation", "older than what is stored"],
+	["unchanged", "nothing changed"],
+	["future_observation", "dated in the future"],
+	["outcome_unknown", "the first outcome was not recorded; a replay settles it"],
+]);
+
+export interface Group { id: GroupId; label: string; note: string; count: bigint }
+export interface Kind {
+	schema?: string;
+	event?: string;
+	classification: string;
+	reason?: string;
+	messages: bigint;
+	held: bigint;
+	lastAt?: string;
+}
+export interface Outcomes {
+	trackedFrom?: bigint;
+	untracked: bigint;
+	held: bigint;
+	heldBytes: bigint;
+	/** Every published class, also those this page does not know. */
+	counts: ReadonlyMap<string, bigint>;
+	total: bigint;
+	/** The five known groups, then one for each unknown class with messages. */
+	groups: Group[];
+	/** In the worker's order, the most held first. Never the source of a total. */
+	kinds: Kind[];
+	truncated: boolean;
+}
+export type Reading = { outcomes: Outcomes; unavailable?: undefined } | { outcomes?: undefined; unavailable: string };
+
+const malformed: Reading = { unavailable: "The worker's outcome totals are not in a form this page can read." };
+const isObject = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown) => typeof value === "string" && value !== "" ? value : undefined;
+const sum = (counts: Iterable<bigint>) => [...counts].reduce((total, count) => total + count, 0n);
+
+export const isHandled = (classification: string) => ["handled", "not-live"].includes(classes.get(classification)?.group ?? "");
+
+function readKind(value: unknown): Kind | undefined {
+	if (!isObject(value)) return;
+	const [classification, count, held] = [text(value.classification), whole(value.messages), whole(value.held)];
+	if (!classification || count === undefined || held === undefined) return;
+	return { schema: text(value.schema), event: text(value.event), classification, reason: text(value.reason), messages: count, held, lastAt: text(value.last_at) };
+}
+
+/** Reads a worker's `outcomes` column, or says why there are no totals. Never throws. */
+export function readOutcomes(value: unknown): Reading {
+	if (value === undefined) return { unavailable: "The database has no column for outcome totals. Apply migration 0061." };
+	if (value === null) {
+		return { unavailable: "The worker publishes no outcome totals. Either it predates them and needs an update, or it could not read them and its log says why." };
+	}
+	if (!isObject(value)) return malformed;
+	const { version } = value;
+	if (typeof version !== "string" && typeof version !== "number") return malformed;
+	if (String(version) !== OUTCOMES_VERSION) {
+		return { unavailable: `The worker publishes outcome totals in version ${String(version).slice(0, 20)}, which this page does not know. Update the dashboard.` };
+	}
+	const [untracked, held, heldBytes] = [whole(value.untracked), whole(value.held), whole(value.held_bytes)];
+	if (untracked === undefined || held === undefined || heldBytes === undefined
+		|| !isObject(value.counts) || !Array.isArray(value.kinds)) return malformed;
+	const counts = new Map<string, bigint>();
+	for (const [name, published] of Object.entries(value.counts)) {
+		const count = whole(published);
+		if (count === undefined) return malformed;
+		counts.set(name, count);
+	}
+	// A missing class would otherwise read as zero.
+	if ([...classes.keys()].some(name => !counts.has(name))) return malformed;
+	const kinds = value.kinds.map(readKind);
+	if (!kinds.every(kind => kind !== undefined)) return malformed;
+	const groups: Group[] = groupLabels.map(([id, label, note]) =>
+		({ id, label, note, count: sum([...counts].filter(([name]) => classes.get(name)?.group === id).map(([, count]) => count)) }));
+	for (const [name, count] of counts) {
+		if (!classes.has(name) && count > 0n) groups.push({ id: "unknown", label: name, note: "An outcome this page does not know.", count });
+	}
+	return { outcomes: {
+		trackedFrom: whole(value.tracked_from), untracked, held, heldBytes, counts, total: sum(counts.values()), groups, kinds,
+		truncated: kinds.length >= KIND_LIMIT,
+	} };
+}
+
+/** Why a kind has its outcome, in words. Classes and reasons this page does not know appear verbatim. */
+export function why({ classification, reason }: Pick<Kind, "classification" | "reason">) {
+	const label = classes.get(classification)?.label ?? classification;
+	return reason ? `${label}: ${reasonLabels.get(reason) ?? reason}` : label;
+}
+
+/** Rounds down to a tenth of a percent, so neither a small group nor a small rest disappears. */
+export function share(count: bigint, total: bigint) {
+	if (total === 0n || count === 0n) return "0%";
+	const tenths = count * 1000n / total;
+	return tenths === 0n ? "under 0.1%" : `${Number(tenths) / 10}%`;
+}
+
+/** Whether anything is wrong, what is unhandled, and what is kept. `attention` is set only for rejected messages. */
+export function summarize({ groups, total, held, heldBytes }: Outcomes) {
+	const count = (id: GroupId) => sum(groups.filter(group => group.id === id).map(group => group.count));
+	const [unsupported, waiting, rejected, unknown] = [count("unsupported"), count("waiting"), count("rejected"), count("unknown")];
+	const unhandled = unsupported + waiting + rejected;
+	const rest = [
+		unsupported > 0n && `${messages(unsupported)} ${unsupported === 1n ? "is" : "are"} of a kind Edda cannot use yet.`,
+		waiting > 0n && `${messages(waiting)} ${waiting === 1n ? "waits" : "wait"} until Edda knows ${waiting === 1n ? "its" : "their"} system.`,
+		unknown > 0n && `${messages(unknown)} ${unknown === 1n ? "has" : "have"} an outcome this page does not know.`,
+	].filter(sentence => sentence !== false);
+	const headline = total === 0n ? "No outcome has been recorded yet."
+		: rejected > 0n ? `${messages(rejected)} ${rejected === 1n ? "was rejected and needs" : "were rejected and need"} a look.`
+		: unknown > 0n ? "No message was rejected."
+		: rest.length ? "Nothing is wrong here: no message was rejected."
+		: "Nothing is wrong here: every message was handled or is not for live data.";
+	const kept = held > 0n
+		? `${messages(held)} (${bytes(heldBytes.toString())}) ${held === 1n ? "is kept for a later replay and is" : "are kept for a later replay and are"} not lost.${
+			held < unhandled ? " Some unhandled messages are no longer kept; an operator can discard them." : ""}`
+		: unhandled > 0n ? "None of these is kept for a later replay any longer; an operator can discard them." : undefined;
+	return { headline, rest: rest.join(" "), kept, attention: rejected > 0n, unhandled: unhandled + unknown };
+}

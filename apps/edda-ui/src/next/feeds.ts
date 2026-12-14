@@ -166,12 +166,39 @@ export interface EddnListener {
 }
 export interface EddnSpool {
 	bytes?: Numeric;
-	quota_bytes?: Numeric;
+	/** Null when the worker runs without retention. */
+	quota_bytes?: Numeric | null;
 	/** Allocated file size, which stays at its peak. Not a usage figure. */
 	file_bytes?: Numeric;
-	held_bytes?: Numeric;
-	oldest_sequence?: Numeric;
+	oldest_sequence?: Numeric | null;
 	oldest_at?: string | null;
+}
+/** Up to 64 of these, so they never add up to the totals. */
+export interface EddnOutcomeKind {
+	schema: string | null;
+	event: string | null;
+	classification: string;
+	reason: string | null;
+	messages: Numeric;
+	held: Numeric;
+	last_sequence: Numeric;
+	last_at: string | null;
+}
+/** What became of the worker's messages. `readOutcomes` checks it before use. */
+export interface EddnOutcomes {
+	version?: Numeric;
+	/** First sequence with a recorded outcome. */
+	tracked_from?: Numeric | null;
+	/** Retained, acknowledged messages without a recorded outcome. */
+	untracked?: Numeric;
+	/** Messages kept for a later replay. */
+	held?: Numeric;
+	held_bytes?: Numeric;
+	/** Messages by class since `tracked_from`. */
+	counts?: Record<string, Numeric>;
+	/** The most held first. */
+	kinds?: EddnOutcomeKind[];
+	spool?: EddnSpool | null;
 }
 /** One worker's published status. Ages were current when the response was sent. */
 export interface EddnWorker {
@@ -185,7 +212,8 @@ export interface EddnWorker {
 	listener?: EddnListener | null;
 	started_at: string;
 	updated_at: string;
-	outcomes?: { spool?: EddnSpool | null } | null;
+	/** Absent before migration 0061. Null when the worker does not publish it. */
+	outcomes?: EddnOutcomes | null;
 	sample_age_seconds: number;
 	/** Null when the listener has not reported a valid time. Negative when its clock is ahead of the database's. */
 	last_durable_age_seconds: number | null;

@@ -497,6 +497,8 @@ impl Queue {
 	}
 
 	fn settle(&mut self, db: &Connection, records: &[Record]) -> Result<Option<u64>> {
+		// Nothing may fail once the doubt is settled, or the batch is written again.
+		self.usage.bytes = counters(db)?.1;
 		let mut durable = None;
 		// A commit that did not take effect stays in doubt: its frames can still
 		// be in the WAL, and count again if the WAL is recovered before a later
@@ -529,7 +531,6 @@ impl Queue {
 				self.doubt = None;
 			}
 		}
-		self.usage.bytes = counters(db)?.1;
 		Ok(durable)
 	}
 
@@ -1286,6 +1287,30 @@ mod tests {
 		assert!(retry::is_transient(&error));
 		drop(reader);
 		assert_eq!(queue.push(&json!(3))?, 3);
+		Ok(())
+	}
+
+	/// The batch is written again if its result is settled but not returned.
+	#[test]
+	fn a_failure_after_confirming_a_commit_leaves_it_in_doubt() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		initialize(dir.path())?;
+		let records = batch(1..=3)?;
+		let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+		queue.push_batch(&records)?;
+		queue.doubt = Some(Doubt {
+			first: 1,
+			checksums: records.iter().map(|record| *record.checksum()).collect(),
+		});
+		let db = Connection::open(dir.path().join("queue.sqlite"))?;
+		let bytes = counters(&db)?.1;
+		// Only the read of the counters fails.
+		db.execute("UPDATE queue_meta SET logical_bytes = 'unreadable'", [])?;
+		assert!(queue.settle(&db, &records).is_err());
+		assert!(queue.doubt.is_some());
+		db.execute("UPDATE queue_meta SET logical_bytes = ?1", [bytes])?;
+		assert_eq!(queue.settle(&db, &records)?, Some(1));
+		assert!(queue.doubt.is_none());
 		Ok(())
 	}
 

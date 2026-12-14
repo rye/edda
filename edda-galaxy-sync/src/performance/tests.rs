@@ -324,14 +324,7 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 	);
 	session.db.close().await?;
 
-	// The documented rollback leaves a history that migrates again. It only
-	// applies while this is the newest migration.
-	let latest: i32 = sqlx::query_scalar("SELECT max(version) FROM edda_galaxy.migration")
-		.fetch_one(&mut admin)
-		.await?;
-	if latest > 60 {
-		return pg.stop().await;
-	}
+	// The documented rollback leaves a history that migrates again.
 	let guide = include_str!("../../../docs/QUERY-PERFORMANCE.md");
 	let rollback = guide
 		.rsplit_once("```sql")

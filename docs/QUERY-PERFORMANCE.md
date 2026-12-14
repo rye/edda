@@ -208,7 +208,8 @@ The server's own cost is the library's shared memory, sized by
 2. To remove the stored data but keep the schema, truncate the
    `edda_galaxy.query_*` tables.
 3. To run a build that does not know migration 0060, stop `maintain` and remove
-   the migration. This works only while 0060 is the newest one applied.
+   the migration. That build must know every other
+   migration that was applied.
 
 ```sql
 BEGIN;

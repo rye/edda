@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 /// ten statements can exceed it.
 const TOP_SHARE: f64 = 0.10;
 /// A nearly idle database always has a top statement; ignore it below this.
-const TOP_MIN_WINDOW_MS: f64 = 5_000.;
+const TOP_MIN_WINDOW_MS: f64 = 30_000.;
 /// A mean this long is noticeable in any interactive request.
 const SLOW_MEAN_MS: f64 = 1_000.;
 /// Fewer calls than this do not make a meaningful mean.
@@ -26,8 +26,13 @@ const SLOW_MEAN_CALLS: i64 = 3;
 /// the five-second statement timeout of the API readers.
 const SLOW_MAX_MS: f64 = 10_000.;
 const CRITICAL_MEAN_MS: f64 = 30_000.;
-/// Samples are five seconds apart, so a shorter run may be one ordinary call.
-const INCOMPLETE_MS: f64 = 30_000.;
+/// Sessions are sampled every five seconds, so a ten-second timeout is nearly
+/// always seen running for at least this long. A five-second timeout rarely is.
+const INCOMPLETE_MS: f64 = 5_000.;
+/// A call that is still running when the window ends is left to the next one,
+/// unless it has already run for this long. One canceled before the next sample
+/// is missed.
+const STILL_RUNNING_MS: f64 = 30_000.;
 /// How far the observed run must exceed every completed call.
 const INCOMPLETE_RATIO: f64 = 5.;
 /// Calls per window, windows of history and slowdown a regression needs, so
@@ -59,6 +64,9 @@ const DEAD_SHARE: f64 = 0.30;
 /// Autoanalyze starts at 10% changed rows by default.
 const STALE_ROWS: i64 = 50_000;
 const STALE_SHARE: f64 = 0.25;
+/// On a large table this many changes can add values the planner has never seen,
+/// long before they are a large share of it.
+const STALE_LARGE_ROWS: i64 = 2_000_000;
 /// An idle open transaction holds back vacuum and can hold locks.
 const IDLE_TRANSACTION_MS: f64 = 60_000.;
 const LONG_TRANSACTION_MS: f64 = 15. * 60_000.;
@@ -295,7 +303,7 @@ impl Subject<'_> {
 			.iter()
 			.filter(|component| is_edda(component) == self.edda())
 			.take(LISTED)
-			.map(String::as_str)
+			.map(|component| component.trim_matches(['(', ')']))
 			.collect();
 		if listed.is_empty() {
 			"No component was seen running it.".into()
@@ -397,6 +405,11 @@ impl Subject<'_> {
 		);
 		let advice = if slow_mean {
 			reads.advice().to_owned()
+		} else if calls < SLOW_MEAN_CALLS {
+			format!(
+				"Too few calls to tell whether this is usual. {}",
+				reads.advice()
+			)
 		} else {
 			format!(
 				"Most calls are fast, so look for what delayed the longest one: a lock wait, a cold cache, a checkpoint or unusual parameters. {}",
@@ -419,23 +432,37 @@ impl Subject<'_> {
 
 	fn incomplete_statement(&self) -> Option<Finding> {
 		let statement = self.statement;
-		let observed = statement.longest_running_ms?;
+		let observed = statement.executing_ms;
 		let completed = statement.longest_completed_ms();
-		if observed < INCOMPLETE_MS || observed < completed * INCOMPLETE_RATIO {
+		let least = if statement.still_running {
+			STILL_RUNNING_MS
+		} else {
+			INCOMPLETE_MS
+		};
+		if observed < least || observed < completed * INCOMPLETE_RATIO {
 			return None;
 		}
+		let state = if statement.still_running {
+			"was still running when the window ended"
+		} else {
+			"was probably canceled"
+		};
 		let outcome = if statement.counters.calls == 0 {
-			"No completed call was recorded in the window; it was probably cancelled or is still running."
-				.to_owned()
+			format!("No completed call was recorded in the window; it {state}.")
 		} else {
 			format!(
-				"No completed call in the window took longer than {}; the long one was probably cancelled or is still running.",
+				"No completed call in the window took longer than {}; the long one {state}.",
 				duration(completed)
 			)
 		};
 		Some(self.finding(
 			"incomplete_statement",
-			Severity::Warning,
+			// An index build or a vacuum may simply take this long.
+			if statement.still_running {
+				Severity::Info
+			} else {
+				Severity::Warning
+			},
 			observed,
 			json!({
 				"longest_running_ms": rounded(observed),
@@ -559,14 +586,14 @@ impl Reads {
 	fn sentence(&self) -> String {
 		match self.share {
 			Some(share) => format!(
-				"Each call read {:.0} blocks from storage in {}, {:.0}% of its time.",
-				self.blocks_per_call,
+				"Each call read {} blocks from storage in {}, {:.0}% of its time.",
+				blocks(self.blocks_per_call),
 				duration(self.ms_per_call),
 				share * 100.
 			),
 			None => format!(
-				"Each call read {:.0} blocks from storage; the server does not time reads.",
-				self.blocks_per_call
+				"Each call read {} blocks from storage; the server does not time reads.",
+				blocks(self.blocks_per_call)
 			),
 		}
 	}
@@ -718,13 +745,19 @@ fn dead_tuples(table: &Table) -> Option<Finding> {
 fn stale_statistics(table: &Table) -> Option<Finding> {
 	let share = float(table.modified_rows) / float(table.live_rows.max(1));
 	let never = !table.analyzed && table.live_rows >= STALE_ROWS;
-	if !never && (table.modified_rows < STALE_ROWS || share < STALE_SHARE) {
+	let mostly = table.modified_rows >= STALE_ROWS && share >= STALE_SHARE;
+	if !never && !mostly && table.modified_rows < STALE_LARGE_ROWS {
 		return None;
 	}
 	Some(Finding {
 		rule: "stale_statistics",
 		subject: table.name.clone(),
-		severity: Severity::Warning,
+		// Many changes often leave the distribution of a large table as it was.
+		severity: if never || mostly {
+			Severity::Warning
+		} else {
+			Severity::Info
+		},
 		impact: float(table.bytes) / BYTES_PER_MS,
 		evidence: json!({
 			"table": table.name, "modified_rows": table.modified_rows, "live_rows": table.live_rows,
@@ -906,6 +939,18 @@ fn rounded(value: f64) -> Value {
 	json!((value * 1000.).round() / 1000.)
 }
 
+/// A mean below ten keeps a digit, so that most calls reading nothing does not
+/// become "0 blocks".
+fn blocks(per_call: f64) -> String {
+	if per_call == 0. || per_call >= 10. {
+		format!("{per_call:.0}")
+	} else if per_call < 0.1 {
+		"fewer than 0.1".into()
+	} else {
+		format!("{per_call:.1}")
+	}
+}
+
 pub(super) fn duration(ms: f64) -> String {
 	if ms < 10. {
 		format!("{ms:.1} ms")
@@ -950,6 +995,8 @@ mod tests {
 			},
 			max_ms,
 			longest_running_ms: None,
+			executing_ms: 0.,
+			still_running: false,
 			running_samples: 0,
 			lock_wait_samples: 0,
 		}
@@ -1018,19 +1065,19 @@ mod tests {
 
 	#[test]
 	fn top_total_time_needs_a_busy_window_and_a_large_share() {
-		let mut case = Case::with(statement(10, 3_000., None));
-		case.window.total_ms = 10_000.;
+		let mut case = Case::with(statement(10, 15_000., None));
+		case.window.total_ms = 50_000.;
 		let finding = case.rule("top_total_time").unwrap();
 		assert_eq!(finding.severity, Severity::Info);
 		assert_eq!(finding.evidence["share"], json!(0.3));
 		assert_eq!(finding.evidence["query_id"], json!("42"));
-		case.window.total_ms = 31_000.;
+		case.window.total_ms = 151_000.;
 		assert!(case.rule("top_total_time").is_none());
-		// A large share of almost nothing.
-		case.window.total_ms = 4_000.;
+		// A large share of an almost idle window.
+		case.window.total_ms = 29_000.;
 		assert!(case.rule("top_total_time").is_none());
 		// Nested time is already part of the caller's.
-		case.window.total_ms = 10_000.;
+		case.window.total_ms = 50_000.;
 		case.window.statements[0].key.toplevel = false;
 		assert!(case.rule("top_total_time").is_none());
 	}
@@ -1061,6 +1108,10 @@ mod tests {
 		assert_eq!(stall.evidence["max_ms"], json!(25_000.0));
 		assert!(stall.explanation.contains("7.0 ms on average"));
 		assert!(stall.suggestion.starts_with("Most calls are fast"));
+		let once = Case::with(statement(1, 18_000., Some(18_000.)))
+			.rule("slow_statement")
+			.unwrap();
+		assert!(once.suggestion.starts_with("Too few calls"));
 		assert!(
 			Case::with(statement(10_000, 70_000., Some(9_000.)))
 				.rule("slow_statement")
@@ -1071,6 +1122,7 @@ mod tests {
 	#[test]
 	fn read_time_decides_the_suggestion() {
 		let mut case = Case::with(statement(4, 8_000., None));
+		case.window.total_ms = 40_000.;
 		case.window.statements[0].counters.shared_read = 4_000;
 		case.window.statements[0].counters.read_ms = 7_600.;
 		for rule in ["slow_statement", "top_total_time"] {
@@ -1143,20 +1195,36 @@ mod tests {
 	#[test]
 	fn incomplete_statement_compares_with_completed_calls() {
 		let mut case = Case::with(statement(0, 0., None));
-		case.window.statements[0].longest_running_ms = Some(40_000.);
+		case.window.statements[0].executing_ms = 40_000.;
 		let finding = case.rule("incomplete_statement").unwrap();
-		assert!(finding.explanation.contains(
-			"No completed call was recorded in the window; it was probably cancelled or is still running."
-		));
-		case.window.statements[0].longest_running_ms = Some(29_000.);
+		assert!(
+			finding.explanation.contains(
+				"No completed call was recorded in the window; it was probably canceled."
+			)
+		);
+		// The last sample of a ten-second timeout.
+		case.window.statements[0].executing_ms = 5_000.;
+		assert!(case.rule("incomplete_statement").is_some());
+		case.window.statements[0].executing_ms = 4_999.;
 		assert!(case.rule("incomplete_statement").is_none());
+		// An ordinary call that crosses the window's end is judged in the next one.
+		case.window.statements[0].still_running = true;
+		case.window.statements[0].executing_ms = 29_999.;
+		assert!(case.rule("incomplete_statement").is_none());
+		case.window.statements[0].executing_ms = 30_000.;
+		let open = case.rule("incomplete_statement").unwrap();
+		assert_eq!(open.severity, Severity::Info);
+		assert!(
+			open.explanation
+				.contains("still running when the window ended")
+		);
 		// A completed call of similar length explains the observation.
 		let mut case = Case::with(statement(1, 35_000., Some(35_000.)));
-		case.window.statements[0].longest_running_ms = Some(40_000.);
+		case.window.statements[0].executing_ms = 40_000.;
 		assert!(case.rule("incomplete_statement").is_none());
 		// Without a proven maximum, the total still bounds every call.
 		let mut case = Case::with(statement(100, 500., None));
-		case.window.statements[0].longest_running_ms = Some(40_000.);
+		case.window.statements[0].executing_ms = 40_000.;
 		assert!(case.rule("incomplete_statement").is_some());
 	}
 
@@ -1273,6 +1341,25 @@ mod tests {
 			..table()
 		};
 		assert!(table_rule("stale_statistics", slightly).is_none());
+		// Many changes matter on a large table before they are a large share.
+		let large = |modified_rows| Table {
+			modified_rows,
+			live_rows: 48_000_000,
+			..table()
+		};
+		assert_eq!(
+			table_rule("stale_statistics", large(2_000_000))
+				.unwrap()
+				.severity,
+			Severity::Info
+		);
+		assert_eq!(
+			table_rule("stale_statistics", large(12_000_000))
+				.unwrap()
+				.severity,
+			Severity::Warning
+		);
+		assert!(table_rule("stale_statistics", large(1_999_999)).is_none());
 		let never = Table {
 			analyzed: false,
 			..table()
@@ -1445,6 +1532,19 @@ mod tests {
 		assert_eq!(count("slow_statement"), 1);
 		let slow = findings.iter().find(|f| f.rule == "slow_statement");
 		assert_eq!(slow.unwrap().evidence["total_ms"], json!(9000.0));
+	}
+
+	#[test]
+	fn rare_reads_are_not_written_as_zero() {
+		for (per_call, text) in [
+			(0., "0"),
+			(0.04, "fewer than 0.1"),
+			(0.69, "0.7"),
+			(9.96, "10.0"),
+			(1000., "1000"),
+		] {
+			assert_eq!(blocks(per_call), text);
+		}
 	}
 
 	#[test]

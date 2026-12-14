@@ -1,36 +1,25 @@
-//! Nearest live systems that satisfy optional cutoffs.
-//!
-//! System rows are scattered across the heap, so heap visits dominate the cost
-//! of a search. A server-side cursor reads systems by distance on the galaxy
-//! plane in small batches and stops at the result limit, the radius or a work
-//! budget. Distance on the plane never exceeds the distance in space, so every
-//! system nearer than the plane distance reached has been read.
+//! Nearest live systems that satisfy optional cutoffs, read through
+//! [`crate::nearest`].
 use crate::directory::prefix_pattern;
+use crate::nearest::{
+	EXTENT, Limits, Nearest, Outcome, STATEMENT_TIMEOUT_MS, STOPPED, canonical, half_width,
+	response, scan, seen_within, timed_out,
+};
 use anyhow::{Result, bail, ensure};
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use edda_domain::query::SystemQuery;
-use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection, Row};
+use serde_json::Value;
+use sqlx::PgConnection;
 use std::time::{Duration, Instant};
 
 const SEARCH: &str = include_str!("system_search.sql");
 const ACCESS_PATH: &str = "/* access path */";
 const PLANE_DISTANCE: &str = "/* plane distance */";
-/// Bound on each coordinate of a center and of a system. A system beyond it has
-/// no usable position.
-const EXTENT: f64 = 1e7;
-/// How far ahead of this clock an observation can be and still count as now.
-const CLOCK_TOLERANCE: TimeDelta = TimeDelta::minutes(5);
-/// Systems per FETCH, the unit of work between budget checks. An uncached
-/// system costs about 1 ms, and over 10 ms on a busy disk. Batches grow only
-/// while reads come from memory.
-const BATCH: usize = 50;
 const MAX_BATCH: usize = 200;
-const CACHED_BATCH: Duration = Duration::from_millis(20);
-/// Upper bound of one statement, so a stalled batch cannot consume the deadline.
-const STATEMENT_TIMEOUT_MS: i64 = 2000;
-/// The same for a read by name, which a nearest-first batch may still follow.
+/// The statement timeout of a read by name, which a nearest-first batch may
+/// still follow.
 const NAME_TIMEOUT_MS: i64 = 1000;
+const KNOWN_ONLY: &str = "Known systems only. A cutoff on a star class, body count, population, allegiance or observation time excludes systems where that value is unknown.";
 
 /// Bounds on the work of one search. A search that reaches one returns the
 /// exact results within the distance it covered.
@@ -126,10 +115,6 @@ impl AccessPath {
 	}
 }
 
-fn canonical(time: DateTime<Utc>) -> String {
-	time.to_rfc3339_opts(SecondsFormat::Nanos, true)
-}
-
 /// Values bound to the search statement, in placeholder order.
 struct Cutoffs {
 	x: f64,
@@ -150,15 +135,13 @@ impl Cutoffs {
 	fn new(query: &SystemQuery, center: [f64; 3], now: DateTime<Utc>) -> Result<Self> {
 		let list = |values: Vec<String>| (!values.is_empty()).then_some(values);
 		let count = |n: Option<u64>| n.map(i64::try_from).transpose();
-		let clock = |age: Option<u64>| -> Result<Option<String>> {
-			Ok(count(age)?.map(|seconds| canonical(now - TimeDelta::seconds(seconds))))
-		};
+		let [seen_after, seen_before] = seen_within(query.max_age_seconds, now)?;
+		let not_seen_since = count(query.min_age_seconds)?
+			.map(|seconds| canonical(now - TimeDelta::seconds(seconds)));
 		Ok(Self {
 			x: center[0],
 			z: center[2],
-			// The box only prunes the scan. Widen it past any rounding of its
-			// edges, but never to wild coordinates whose distance can overflow.
-			half_width: query.radius().unwrap_or(f64::INFINITY).min(2.0 * EXTENT) + 0.001,
+			half_width: half_width(query.radius().unwrap_or(f64::INFINITY)),
 			name: query
 				.name_prefix
 				.as_deref()
@@ -175,12 +158,8 @@ impl Cutoffs {
 			),
 			min_bodies: query.min_bodies.map(i64::from),
 			max_bodies: query.max_bodies.map(i64::from),
-			seen_after: clock(query.max_age_seconds)?,
-			seen_before: match (query.min_age_seconds, query.max_age_seconds) {
-				// A clock in the future is not evidence that a system was seen lately.
-				(None, Some(_)) => Some(canonical(now + CLOCK_TOLERANCE)),
-				(age, _) => clock(age)?,
-			},
+			seen_after,
+			seen_before: not_seen_since.or(seen_before),
 		})
 	}
 
@@ -203,194 +182,6 @@ impl Cutoffs {
 			.bind(self.max_bodies)
 			.bind(&self.seen_after)
 			.bind(&self.seen_before)
-	}
-}
-
-/// Whether a plane distance exceeds a distance in space by more than the
-/// rounding of either, so that nothing unread can still be as near.
-fn beyond(planar: f64, distance: f64) -> bool {
-	planar > distance * (1.0 + 1e-12)
-}
-
-/// The nearest matches so far, ordered by distance and then by address.
-struct Nearest {
-	center: [f64; 3],
-	radius: f64,
-	limit: usize,
-	rows: Vec<(f64, String, Value)>,
-}
-
-impl Nearest {
-	fn offer(&mut self, address: String, found: Value) -> Result<()> {
-		let Some(y) = found["coords"][1].as_f64() else {
-			return Ok(());
-		};
-		let (Some(x), Some(z)) = (found["coords"][0].as_f64(), found["coords"][2].as_f64()) else {
-			return Ok(());
-		};
-		// Source coordinates are multiples of 1/32, so equal distances stay equal.
-		let distance = [x, y, z]
-			.iter()
-			.zip(self.center)
-			.map(|(at, center)| (at - center).powi(2))
-			.sum::<f64>()
-			.sqrt();
-		ensure!(distance.is_finite(), "invalid system coordinates");
-		if distance > self.radius {
-			return Ok(());
-		}
-		// Canonical decimal addresses compare as numbers by length, then text.
-		let position = self.rows.partition_point(|(d, a, _)| {
-			d.total_cmp(&distance)
-				.then_with(|| (a.len(), a).cmp(&(address.len(), &address)))
-				.is_lt()
-		});
-		if position < self.limit {
-			self.rows.insert(position, (distance, address, found));
-			self.rows.truncate(self.limit);
-		}
-		Ok(())
-	}
-
-	/// Whether no system at this plane distance or beyond can enter the results.
-	fn complete_at(&self, planar: f64) -> bool {
-		self.rows.len() == self.limit
-			&& self.rows.last().is_some_and(|(d, _, _)| beyond(planar, *d))
-	}
-
-	fn into_json(self, now: DateTime<Utc>) -> Vec<Value> {
-		self.rows
-			.into_iter()
-			.map(|(distance, address, mut row)| {
-				let age = row["observed_at"]
-					.as_str()
-					.and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-					.map(|at| now - at.to_utc())
-					.filter(|age| *age >= -CLOCK_TOLERANCE)
-					.map(|age| age.num_seconds().max(0));
-				row["system_address"] = json!(address);
-				row["distance_ly"] = json!(distance);
-				row["observation_age_seconds"] = json!(age);
-				row
-			})
-			.collect()
-	}
-}
-
-/// How far a scan got.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Outcome {
-	/// Every candidate that could enter the results was read, out to this
-	/// plane distance.
-	Complete(f64),
-	/// The budget ran out at this plane distance.
-	Partial(f64),
-}
-
-fn timed_out(error: &sqlx::Error) -> bool {
-	error
-		.as_database_error()
-		.and_then(sqlx::error::DatabaseError::code)
-		.is_some_and(|code| code == "57014")
-}
-
-struct Scan<'a> {
-	cutoffs: &'a Cutoffs,
-	budget: SystemSearchBudget,
-	started: Instant,
-}
-
-impl Scan<'_> {
-	/// Reads systems through one index until the results are settled or the
-	/// budget ends. A timeout before the first batch arrives is an error.
-	async fn run(
-		&self,
-		db: &mut PgConnection,
-		path: AccessPath,
-		nearest: &mut Nearest,
-	) -> Result<Outcome> {
-		let mut tx = db.begin().await?;
-		sqlx::query("SET TRANSACTION READ ONLY")
-			.execute(&mut *tx)
-			.await?;
-		sqlx::query(
-			"SELECT set_config('enable_seqscan','off',true),
-				set_config('enable_bitmapscan','off',true),
-				set_config('enable_sort','off',true),
-				set_config('jit','off',true),
-				set_config('statement_timeout',least(nullif(setting::bigint,0),$1)::text,true)
-			 FROM pg_catalog.pg_settings WHERE name='statement_timeout'",
-		)
-		.bind(match path {
-			AccessPath::Name => NAME_TIMEOUT_MS,
-			_ => STATEMENT_TIMEOUT_MS,
-		})
-		.execute(&mut *tx)
-		.await?;
-		let declare = path.sql();
-		self.cutoffs.bind(&declare).execute(&mut *tx).await?;
-		let outcome = self.read(&mut tx, path, nearest).await;
-		// Also clears the failed transaction after a statement timeout.
-		tx.rollback().await?;
-		outcome
-	}
-
-	async fn read(
-		&self,
-		db: &mut PgConnection,
-		path: AccessPath,
-		nearest: &mut Nearest,
-	) -> Result<Outcome> {
-		let (visits, time) = match path {
-			// Leave time for the nearest-first search that a broad prefix needs.
-			AccessPath::Name => (self.budget.names, self.budget.time / 2),
-			_ => (self.budget.visits, self.budget.time),
-		};
-		let mut batch = BATCH;
-		let mut visited = 0;
-		let mut reached = 0.0;
-		loop {
-			let fetching = Instant::now();
-			let fetch = format!("FETCH FORWARD {batch} FROM system_search");
-			let fetched = sqlx::query(&fetch)
-				.persistent(false)
-				.fetch_all(&mut *db)
-				.await;
-			let rows = match fetched {
-				Ok(rows) => rows,
-				Err(error) if visited > 0 && timed_out(&error) => {
-					return Ok(Outcome::Partial(reached));
-				}
-				Err(error) => return Err(error.into()),
-			};
-			for row in &rows {
-				// The name path reports no plane distance.
-				if let Some(planar) = row.try_get(1)? {
-					reached = planar;
-				}
-				if let Some(found) = row.try_get::<Option<Value>, _>(2)? {
-					nearest.offer(row.try_get(0)?, found)?;
-				}
-			}
-			visited += rows.len();
-			if rows.len() < batch {
-				return Ok(Outcome::Complete(nearest.radius));
-			}
-			batch = if fetching.elapsed() < CACHED_BATCH {
-				MAX_BATCH.min(2 * batch)
-			} else {
-				BATCH
-			};
-			// Only the nearest-first paths can rule out systems not yet read.
-			if path != AccessPath::Name
-				&& (beyond(reached, nearest.radius) || nearest.complete_at(reached))
-			{
-				return Ok(Outcome::Complete(reached.min(nearest.radius)));
-			}
-			if visited >= visits || self.started.elapsed() >= time {
-				return Ok(Outcome::Partial(reached));
-			}
-		}
 	}
 }
 
@@ -421,18 +212,13 @@ pub async fn find_system(
 	);
 	let now = Utc::now();
 	let cutoffs = Cutoffs::new(query, center, now)?;
-	let scan = Scan {
-		cutoffs: &cutoffs,
-		budget,
-		started: Instant::now(),
-	};
+	let started = Instant::now();
 	let nearest = || -> Result<Nearest> {
-		Ok(Nearest {
+		Ok(Nearest::new(
 			center,
-			radius: query.radius().unwrap_or(f64::INFINITY),
-			limit: usize::try_from(query.limit)?,
-			rows: Vec::new(),
-		})
+			query.radius().unwrap_or(f64::INFINITY),
+			usize::try_from(query.limit)?,
+		))
 	};
 	let indexes: Vec<String> = sqlx::query_scalar(
 		"SELECT c.relname::text FROM pg_catalog.pg_index i
@@ -446,16 +232,19 @@ pub async fn find_system(
 
 	if query.name_prefix.is_some() && installed(AccessPath::Name) {
 		let mut named = nearest()?;
-		match scan.run(db, AccessPath::Name, &mut named).await {
-			Ok(Outcome::Complete(_)) => {
-				return Ok(response(
-					named,
-					now,
-					center,
-					query.radius(),
-					true,
-					Vec::new(),
-				));
+		let limits = Limits {
+			visits: budget.names,
+			batch: MAX_BATCH,
+			started,
+			// Leave time for the nearest-first search that a broad prefix needs.
+			time: budget.time / 2,
+			statement_timeout_ms: NAME_TIMEOUT_MS,
+		};
+		let declare = AccessPath::Name.sql();
+		match scan(db, cutoffs.bind(&declare), limits, &mut named).await {
+			Ok(outcome @ Outcome::Complete(_)) => {
+				let rows = named.into_rows(outcome, now);
+				return Ok(response(&rows, center, query.radius(), true, &[KNOWN_ONLY]));
 			}
 			// Too many names or too slow: the prefix is an ordinary cutoff below.
 			Ok(Outcome::Partial(_)) => {}
@@ -483,17 +272,20 @@ pub async fn find_system(
 		);
 	}
 	let mut found = nearest()?;
-	let (reached, complete) = match scan.run(db, path, &mut found).await? {
+	let limits = Limits {
+		visits: budget.visits,
+		batch: MAX_BATCH,
+		started,
+		time: budget.time,
+		statement_timeout_ms: STATEMENT_TIMEOUT_MS,
+	};
+	let declare = path.sql();
+	let outcome = scan(db, cutoffs.bind(&declare), limits, &mut found).await?;
+	let (reached, complete) = match outcome {
 		// Without a radius, no distance bounds a finished search.
 		Outcome::Complete(reached) => (query.radius().map(|_| reached), true),
 		Outcome::Partial(reached) => {
-			// Systems at exactly this plane distance may remain unread.
-			found
-				.rows
-				.retain(|(distance, _, _)| beyond(reached, *distance));
-			limitations.push(
-				"The search stopped at its work budget: results are complete only nearer than searched_radius_ly.",
-			);
+			limitations.push(STOPPED);
 			if query.name_prefix.is_some() {
 				limitations.push(
 					"This name prefix could not be searched by name alone, so systems were read nearest first. A longer prefix may be found at any distance.",
@@ -502,29 +294,9 @@ pub async fn find_system(
 			(Some(reached), false)
 		}
 	};
-	Ok(response(found, now, center, reached, complete, limitations))
-}
-
-fn response(
-	nearest: Nearest,
-	now: DateTime<Utc>,
-	center: [f64; 3],
-	searched_radius_ly: Option<f64>,
-	search_complete: bool,
-	mut limitations: Vec<&str>,
-) -> Value {
-	limitations.push(
-		"Known systems only. A cutoff on a star class, body count, population, allegiance or observation time excludes systems where that value is unknown.",
-	);
-	json!({
-		"results": nearest.into_json(now),
-		"world": "live",
-		"coverage": "partial",
-		"center_ly": center,
-		"searched_radius_ly": searched_radius_ly,
-		"search_complete": search_complete,
-		"limitations": limitations,
-	})
+	limitations.push(KNOWN_ONLY);
+	let rows = found.into_rows(outcome, now);
+	Ok(response(&rows, center, reached, complete, &limitations))
 }
 
 #[cfg(test)]

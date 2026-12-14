@@ -11,8 +11,10 @@ use std::time::SystemTime;
 pub mod backfill;
 mod chunks;
 mod directory;
+mod exploration_search;
 pub mod explorer;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};
+pub use exploration_search::{ExplorationSearchBudget, find_exploration_target};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]
@@ -22,6 +24,7 @@ use std::time::Duration;
 mod body_values;
 mod footfall;
 pub use footfall::{mark_footfall, replay_footfall};
+mod nearest;
 mod signals;
 mod station_search;
 mod stations;

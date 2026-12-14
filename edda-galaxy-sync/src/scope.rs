@@ -207,10 +207,11 @@ fn eddn_location<'a>(s: &Scope, v: &'a Value) -> EddnLocation<'a> {
 	EddnLocation::Lookup { name, address }
 }
 /// The location decision a message supports on its own, or `None` if it depends
-/// on the stored systems. Workers acknowledged routes and docking messages
-/// before they could project them, so those never prove an outcome.
+/// on the stored systems. Workers acknowledged routes, docking messages and
+/// exobiology scans before they could project them, so those never prove an
+/// outcome.
 pub fn eddn_own_decision(s: &Scope, v: &Value) -> Option<Decision> {
-	if Identity::of(v).is_some() {
+	if Identity::of(v).is_some() || v["message"]["event"] == "ScanOrganic" {
 		return None;
 	}
 	match eddn_location(s, v) {
@@ -511,7 +512,11 @@ mod tests {
 				assert!(error.is::<edda_galaxy::Implausible>(), "{error}");
 			}
 		}
-		for message in [&mixed, &docking(1)] {
+		let organic = envelope(
+			"scanorganic/1",
+			&json!({"event":"ScanOrganic","StarSystem":"Hop 1","SystemAddress":1,"StarPos":[0,0,0]}),
+		);
+		for message in [&mixed, &docking(1), &organic] {
 			assert_eq!(eddn_own_decision(&all, message), None);
 		}
 		Ok(())

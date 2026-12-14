@@ -2806,6 +2806,7 @@ fn archive_family_defaults_match_projector() {
 		"NavRoute",
 		"DockingGranted",
 		"DockingDenied",
+		"ScanOrganic",
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
 	}

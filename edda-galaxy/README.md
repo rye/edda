@@ -176,7 +176,7 @@ availability. Search uses 3D distance, optional age/stock/carrier filters, and
 returns timestamps, provenance, and explicit partial-coverage limitations.
 
 `grant_reader` grants an existing restricted role schema USAGE and SELECT on entity,
-system record, body signal, body value, body footfall and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
+system record, body signal, body value, body footfall, body organic and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
 access, writes, role creation, or security-definer functions are granted. The
 operator must ensure the role has no independently granted write capabilities.
 
@@ -210,6 +210,32 @@ footfalls expire the same way when no scan has refreshed them.
 `mark_footfall` records other evidence, such as an organic sample, for an
 existing or new row under the same rules. It needs no position. A missing table
 logs one warning and leaves the rest of the projection running.
+
+## Reported species
+
+`edda_galaxy.body_organic` (migration 0067) holds one row per body and species
+that a Live `scanorganic/1` message reported, with its genus, its color variant,
+and the first and last time of such a report. `Log`, `Sample` and `Analyse` are
+steps of one sampling and report the same fact. `read_body_organic` returns the
+species of one body.
+
+- A row proves that somebody was on that body at those times. It says nothing
+  about species that nobody reported, or about a commander's own samples. The
+  complete genus list of a surface scan stays in `body_signal.genuses`, which
+  these messages never change.
+- The first time only moves back and the last time only moves forward. If reports
+  disagree on the genus or variant of a species, the larger symbol in byte order
+  wins. Every order of arrival and every repeat therefore gives the same row, and
+  a message that adds nothing does not rewrite it.
+- The message names and places its system under the same rules as other located
+  messages. It creates no body entity, because it has no facts about the body
+  except an optional name. A species on an unknown body is stored under its system
+  address and body ID, and matches the body once a scan or dump supplies it.
+- The message's latitude and longitude are not stored. They are one player's
+  position at one scan, and senders add them from a separate status file. They do
+  not say where else the species grows.
+
+A missing table logs one warning, and the messages are held for replay.
 
 ## Validation and measurement
 

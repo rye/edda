@@ -200,7 +200,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `SRVDestroyed` | raw only | | | | 4 | Vehicle change; Status.json reports the current vehicle. |
 | `Scan` | modeled | exploration, body context, body scans | alerts, narrated | `journal/1` | 1 | Not read yet: What is this body worth, and is its scan data unsold? [#199](https://github.com/rye/edda/issues/199) [#200](https://github.com/rye/edda/issues/200) |
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
-| `ScanOrganic` | unsupported | | alerts, narrated | | 3 | Which species on this body are sampled, and which analyses are unsold? [#199](https://github.com/rye/edda/issues/199) [#205](https://github.com/rye/edda/issues/205) |
+| `ScanOrganic` | unsupported | | alerts, narrated | `scanorganic/1` | 3 | Which species on this body are sampled, and which analyses are unsold? [#199](https://github.com/rye/edda/issues/199) [#205](https://github.com/rye/edda/issues/205) |
 | `Scanned` | raw only | | | | 3 | Momentary ship or combat state. |
 | `ScientificResearch` | unsupported | | | | none | Which materials did this use or add? |
 | `Screenshot` | raw only | | | | 4 | Local image file name. |

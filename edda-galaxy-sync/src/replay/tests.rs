@@ -515,6 +515,84 @@ async fn held_routes_and_docking_fill_gaps_and_never_replace_newer_data() -> Res
 	Ok(())
 }
 
+/// Exobiology scans that an older build held as unsupported, in box scope.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn held_exobiology_scans_add_species_inside_the_box() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	storage::atomic(
+		&root.join("scope.json"),
+		&Scope::Box {
+			center_ly: [0.; 3],
+			half_extent_ly: 10.,
+		},
+	)?;
+	let scan = |address: u64, x: f64, kind: &str, species: &str, day: u64| {
+		message(
+			"scanorganic/1",
+			&json!({"event":"ScanOrganic","timestamp":format!("2026-10-{day}T00:00:00Z"),
+				"StarSystem":format!("System {address}"),"SystemAddress":address,"StarPos":[x,0,0],
+				"BodyID":4,"ScanType":kind,"Genus":"$Genus;","Species":species}),
+		)
+	};
+	let scans = [
+		scan(1, 1.0, "Sample", "$A;", 12),
+		scan(1, 1.0, "Log", "$A;", 11),
+		scan(1, 1.0, "Log", "$B;", 11),
+		scan(2, 50.0, "Log", "$A;", 11),
+		scan(3, 1e7, "Log", "$A;", 11),
+	];
+	let rows = "SELECT coalesce(jsonb_agg(jsonb_build_array(system_address,body_id,species,
+			extract(day FROM first_observed_at AT TIME ZONE 'UTC'),
+			extract(day FROM last_observed_at AT TIME ZONE 'UTC'),ctid,xmin::text)
+			ORDER BY species),'[]') FROM edda_galaxy.body_organic";
+	let facts = |rows: &Value| -> Vec<Value> {
+		let rows = rows.as_array().unwrap().iter();
+		rows.map(|row| json!(row.as_array().unwrap()[..5]))
+			.collect()
+	};
+	let expected = [
+		json!(["1", 4, "$A;", 11, 12]),
+		json!(["1", 4, "$B;", 11, 11]),
+	];
+
+	// A worker that supports the schema projects them as they arrive.
+	fixture.project(&scans).await?;
+	let live: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	assert_eq!(facts(&live), expected);
+
+	sqlx::query("TRUNCATE edda_galaxy.body_organic,edda_galaxy.entity,edda_galaxy.evidence")
+		.execute(&mut fixture.db)
+		.await?;
+	for sequence in 1..=5 {
+		fixture.hold(sequence, Classification::UnsupportedSchema, "")?;
+	}
+	let arguments = ["--schema", "scanorganic/1", "--apply"];
+	let first = fixture.replay(&arguments).await?;
+	assert_eq!(
+		results(&first),
+		counts([("applied", 3), ("ignored_outside_scope", 2)])
+	);
+	assert!(held(&root)?.is_empty());
+	let state: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	assert_eq!(facts(&state), expected);
+	assert_eq!(
+		fixture
+			.scalar("SELECT count(*) FROM edda_galaxy.entity")
+			.await?,
+		1
+	);
+
+	let again = fixture
+		.replay(&[&arguments[..], &["--include-projected"]].concat())
+		.await?;
+	assert_eq!(results(&again).get("applied"), None, "{again}");
+	let repeated: Value = sqlx::query_scalar(rows).fetch_one(&mut fixture.db).await?;
+	assert_eq!(repeated, state);
+	Ok(())
+}
+
 /// Earlier builds kept one of several signal lists with the same time. Repeating
 /// the messages, from the spool or from a finalized archive, completes it.
 #[tokio::test(flavor = "multi_thread")]

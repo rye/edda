@@ -40,6 +40,7 @@ const ADDITIVE_RELATIONS: &[(i32, &str, &str)] = &[
 	(60, "edda_galaxy.query_finding", "r"),
 	(60, "edda_galaxy.query_collector_status", "r"),
 	(65, "edda_galaxy.body_footfall", "r"),
+	(67, "edda_galaxy.body_organic", "r"),
 ];
 const FUNCTIONS: &[&str] = &[
 	"pg_catalog.timestamptz_send(pg_catalog.timestamptz)",

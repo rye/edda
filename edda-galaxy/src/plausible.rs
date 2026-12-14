@@ -67,6 +67,14 @@ pub(crate) fn check_coordinates(coords: &Value) -> Result<(), Implausible> {
 	plausible.then_some(()).ok_or(Implausible("coordinates"))
 }
 
+/// Symbols in the game stay below 70 bytes. `PostgreSQL` refuses index entries
+/// of a few thousand.
+pub(crate) fn check_symbol(symbol: &str) -> Result<(), Implausible> {
+	(symbol.len() <= 128)
+		.then_some(())
+		.ok_or(Implausible("symbol length"))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -169,6 +177,7 @@ mod tests {
 			("journal/1", "SAASignalsFound"),
 			("fssbodysignals/1", "FSSBodySignals"),
 			("fssallbodiesfound/1", "FSSAllBodiesFound"),
+			("scanorganic/1", "ScanOrganic"),
 		] {
 			let envelope = |position: Value| {
 				json!({

@@ -697,8 +697,9 @@ assumes that worker supported the same schemas and events as the installed
 binary; bound the sequences with `--from` and `--through` where that does not
 hold. Messages that carry their own location count as handled. Messages whose
 outcome depended on the database at the time, such as commodity messages
-without coordinates, are held with the reason `outcome_unknown`. So are routes and
-docking messages, which older workers acknowledged without projecting. The command
+without coordinates, are held with the reason `outcome_unknown`. So are routes,
+docking messages and exobiology scans, which older workers acknowledged without
+projecting. The command
 never changes a recorded outcome. Sequences that an earlier cleanup deleted are
 recorded without an outcome and reported as `already_deleted`. It can run beside
 the worker and capture, and an interrupted run continues where it stopped.
@@ -1503,7 +1504,8 @@ maximum 31 days, and may not include today. Missing selected family files fail
 explicitly. Discovery defaults to every family the projector reads. Use
 `--families` to select a subset of available families. The archive has no
 `Journal.DockingGranted` or `Journal.DockingDenied` files for earlier years, so
-leave those families out of older ranges. Commodity and Journal
+leave those families out of older ranges. `Journal.ScanOrganic` files start in
+July 2026. Commodity and Journal
 families enter the same scoped `ingest_eddn` path as live data. Capture must
 already own the capture lock. The explicit finite catch-up range/list is pinned
 in a ledger, imports/downloads are receipted, and an identical rerun is a no-op.
@@ -1859,6 +1861,48 @@ To return to a binary without migration 0065, stop every writer and run:
 BEGIN;
 DROP TABLE edda_galaxy.body_footfall;
 DELETE FROM edda_galaxy.migration WHERE version = 65;
+COMMIT;
+```
+
+### Exobiology scans
+
+Migration 0067 adds `edda_galaxy.body_organic`, filled from Live `scanorganic/1`
+messages. The [galaxy crate](../edda-galaxy/README.md#reported-species) describes
+the row rules. A row means that somebody scanned that species on that body. The
+other species of the body can be missing. The migration creates an empty table
+and locks no existing one.
+
+Run `migrate`, grant access, then restart the worker, in that order. The listener
+does not need a restart. Restricted writers need SELECT, INSERT and UPDATE on
+`edda_galaxy.body_organic`. Repeat the reader grant for a standalone public
+reader. An updated worker that starts before the migration logs one warning and
+holds these messages as `deferred_unlocated_or_ambiguous`. Do not import archives
+or run `fill-gaps` before the migration: a finished archive is not read again.
+
+Earlier workers held these messages as `unsupported_schema`. Project them beside
+the running worker; without `--apply` the command only counts them:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay --schema scanorganic/1 --apply
+```
+
+The same command releases messages that were held for the missing table. Rows do
+not depend on the order of messages, so it can be interrupted and repeated. For
+`fill-gaps`, `Journal.ScanOrganic` is a new family: days that it had filled are
+pending again for that family.
+
+Two published days had 7,090 messages that gave 2,249 rows. Projecting them into
+an empty store took 0.9 seconds and 1.7 MB of WAL per 1,000 messages, most of it
+for the system's `entity` and `evidence` rows, and repeating them took 0.2 seconds
+and 0.25 MB. The table and its index take about 270 bytes per row, so a year at
+that rate adds about 110 MB.
+
+To return to a binary without migration 0067, stop every writer and run:
+
+```sql
+BEGIN;
+DROP TABLE edda_galaxy.body_organic;
+DELETE FROM edda_galaxy.migration WHERE version = 67;
 COMMIT;
 ```
 

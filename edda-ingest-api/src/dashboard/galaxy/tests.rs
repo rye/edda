@@ -268,29 +268,7 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 	Ok(())
 }
 
-#[tokio::test]
-#[ignore = "disposable PostgreSQL write timing fixture; uses the existing service only"]
-async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> anyhow::Result<()> {
-	let database = edda_test_support::TestDatabase::create().await?;
-	let mut db = database.connect().await?;
-	let pool = PgPoolOptions::new()
-		.connect_with(database.options())
-		.await?;
-	let fixture = Fixture::new();
-	let app = test_app(&fixture);
-	let new_router = || router(app.clone(), None, Some(pool.clone()));
-
-	let missing = read_feed(&new_router(), "write-timing").await?;
-	assert_eq!(missing["status"], "migration_required");
-	edda_galaxy::migrate(&mut db).await?;
-	let empty = new_router();
-	assert_eq!(
-		read_feed(&empty, "write-timing").await?["phases"],
-		json!([])
-	);
-
-	sqlx::raw_sql(
-		r"
+const WRITE_TIMINGS: &str = r"
 		WITH finish AS (SELECT date_trunc('minute', now()) AS at),
 		windows AS (
 			SELECT at - n * interval '1 minute' AS window_end, 'worker-a' AS process,
@@ -318,10 +296,30 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 			count, rows, total, maximum, maximum, maximum, errors,
 			ARRAY(SELECT CASE WHEN n = bucket THEN count::bigint ELSE 0 END FROM generate_series(1, 32) n)
 		FROM windows
-		",
-	)
-	.execute(&mut db)
-	.await?;
+		";
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL write timing fixture; uses the existing service only"]
+async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> anyhow::Result<()> {
+	let database = edda_test_support::TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	let pool = PgPoolOptions::new()
+		.connect_with(database.options())
+		.await?;
+	let fixture = Fixture::new();
+	let app = test_app(&fixture);
+	let new_router = || router(app.clone(), None, Some(pool.clone()));
+
+	let missing = read_feed(&new_router(), "write-timing").await?;
+	assert_eq!(missing["status"], "migration_required");
+	edda_galaxy::migrate(&mut db).await?;
+	let empty = new_router();
+	assert_eq!(
+		read_feed(&empty, "write-timing").await?["phases"],
+		json!([])
+	);
+
+	sqlx::raw_sql(WRITE_TIMINGS).execute(&mut db).await?;
 	assert_eq!(
 		read_feed(&empty, "write-timing").await?["phases"],
 		json!([])

@@ -10,7 +10,7 @@ use edda_galaxy_model::{
 };
 use edda_galaxy_store::{
 	Disk, Loaded, Writer, Written, after_load, create_indexes, create_tables, install, is_ready,
-	load,
+	load, thin_history,
 };
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -321,6 +321,40 @@ async fn only_changes_make_history() -> Result<()> {
 			.fetch_all(&mut db).await?,
 		[("02".into(), 10.0), ("03".into(), 12.0), ("05".into(), 10.0)]
 	);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn old_days_keep_their_last_value() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, _writer) = store(&pg).await?;
+	// Four changes on each day, at 0, 6, 12 and 18 hours. The value is the hour
+	// since the first one, and the last day is 29 days ago.
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.price_history (station_id, changed_at, buy_price, sell_price, commodity_id)
+			SELECT station, date_trunc('day', now(), 'UTC') + make_interval(days => -33, hours => hour),
+				hour, hour, commodity
+			FROM generate_series(0, 119, 6) AS hour, generate_series(1, 2) AS station,
+				generate_series(1, 2) AS commodity;
+		INSERT INTO galaxy.influence_history (system_address, changed_at, faction_id, influence)
+			SELECT 1, changed_at, commodity_id, buy_price FROM galaxy.price_history WHERE station_id = 1",
+	)
+	.execute(&mut db)
+	.await?;
+	let left =
+		"SELECT sell_price FROM galaxy.price_history WHERE station_id = 2 AND commodity_id = 1
+		ORDER BY changed_at";
+	// Days 33, 32 and 31 are over for more than 30 days.
+	assert_eq!(thin_history(&mut db, 30).await?, 3 * 3 * (4 + 2));
+	let prices: Vec<i32> = sqlx::query_scalar(left).fetch_all(&mut db).await?;
+	assert_eq!(prices, [18, 42, 66, 72, 78, 84, 90, 96, 102, 108, 114]);
+	let influences: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.influence_history")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(influences, 2 * 11);
+	assert_eq!(thin_history(&mut db, 30).await?, 0);
+	assert_eq!(thin_history(&mut db, 29).await?, 3 * (4 + 2));
 	Ok(())
 }
 

@@ -10,7 +10,7 @@ use edda_galaxy_model::{
 	eddn::{self, Message},
 	spansh,
 };
-use edda_galaxy_store::{Writer, Written, dump_lines, is_ready};
+use edda_galaxy_store::{DAYS_KEPT, Writer, Written, dump_lines, is_ready, thin_history};
 use flate2::read::MultiGzDecoder;
 use std::{
 	fs::{self, File},
@@ -24,6 +24,7 @@ const PAGE: usize = 1_000;
 const POLL: Duration = Duration::from_secs(2);
 /// How long to wait before starting again after an error.
 const RECOVERY: Duration = Duration::from_secs(30);
+const THIN: Duration = Duration::from_hours(1);
 const EDDN: &str = "eddn";
 
 /// Follows both sources until it is interrupted, or with `once` until nothing is
@@ -44,6 +45,7 @@ pub(super) async fn run(
 				tokio::try_join!(
 					messages(root, url, once, &check),
 					dumps(root, url, once, &check),
+					thin(url, once),
 				)
 			} => outcome,
 		};
@@ -147,6 +149,21 @@ async fn dumps(
 			return Ok(());
 		}
 		tokio::time::sleep(60 * POLL).await;
+	}
+}
+
+/// Thins the history of days that are long over, soon after another one is.
+async fn thin(url: Option<&str>, once: bool) -> Result<()> {
+	let mut db = crate::projection_db(url).await?;
+	loop {
+		let deleted = thin_history(&mut db, DAYS_KEPT).await?;
+		if deleted > 0 {
+			eprintln!("galaxy: thinned old history by {deleted} rows");
+		}
+		if once {
+			return Ok(());
+		}
+		tokio::time::sleep(THIN).await;
 	}
 }
 

@@ -6,8 +6,8 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_store::{
-	Disk, Writer, Written, after_load, create_indexes, create_tables, dump_lines, install, load,
-	tables,
+	DAYS_KEPT, Disk, Writer, Written, after_load, create_indexes, create_tables, dump_lines,
+	install, load, tables, thin_history,
 };
 use edda_pg_session::{connect_options, set_default_application_name};
 use sqlx::{Connection, PgConnection};
@@ -21,6 +21,8 @@ usage: edda-galaxy-store <command>
                             standard input; `every` 100 takes a hundredth of it
   finish                    build the indexes after a load
   merge spansh|eddn         merge records or messages from standard input
+  thin [days]               of days that are over for so long, 30 if left out, keep
+                            one price and influence each
   size                      show the rows and bytes of each table
 
 To undo everything: DROP SCHEMA galaxy CASCADE";
@@ -78,6 +80,10 @@ async fn main() -> Result<()> {
 			.await?;
 		}
 		["merge", "eddn"] => merge(Writer::new(db).await?, eddn::read).await?,
+		["thin", ref rest @ ..] if rest.len() <= 1 => {
+			let days = rest.first().map_or(Ok(DAYS_KEPT), |text| text.parse())?;
+			println!("{} rows deleted", thin_history(&mut db, days).await?);
+		}
 		["size"] => size(&mut db).await?,
 		_ => bail!("{USAGE}"),
 	}

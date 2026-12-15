@@ -248,7 +248,13 @@ Indexes should stay below a quarter of the data.
 `price_history` gets a row when a buy or sell price changes, not when only
 supply or demand does. `influence_history` and `population_history` work the
 same way. One day of EDDN changed 63,000 prices, 11,000 influences and 1,800
-populations. Old price rows can be thinned to one per day.
+populations.
+
+Every change stays for 30 days. Of older days only the last change of a price or
+an influence stays, which is the value that the next day starts with.
+`follow-galaxy` goes through these days one at a time, and so does
+`edda-galaxy-store thin`. A late report about a day that is done can leave a
+second row for it, which does no harm.
 
 ## Why not the alternatives
 

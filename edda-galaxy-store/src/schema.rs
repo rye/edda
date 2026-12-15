@@ -11,10 +11,16 @@ use sqlx::{Connection, PgConnection};
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
 /// What changed after the schema was first in use, in order.
-const CHANGES: [(i32, &str); 1] = [(
-	71,
-	include_str!("../../migrations/0071_galaxy_region_names.sql"),
-)];
+const CHANGES: [(i32, &str); 2] = [
+	(
+		71,
+		include_str!("../../migrations/0071_galaxy_region_names.sql"),
+	),
+	(
+		72,
+		include_str!("../../migrations/0072_galaxy_history_time.sql"),
+	),
+];
 const NEWEST: i32 = CHANGES[CHANGES.len() - 1].0;
 /// The lock of everything that changes the schema.
 const LOCK: i64 = 0x6761_6c61_7879;

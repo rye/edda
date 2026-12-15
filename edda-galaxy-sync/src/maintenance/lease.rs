@@ -82,7 +82,7 @@ impl Fence {
 		if released.rows_affected() == 1 {
 			sqlx::query(
 				"UPDATE edda_galaxy.maintenance_status SET lease_holder = NULL, next_poll = NULL,
-				phase = CASE WHEN phase IN ('polling', 'downloading', 'importing') THEN 'stopped' ELSE phase END
+				phase = CASE WHEN phase IN ('polling', 'downloading', 'held', 'importing') THEN 'stopped' ELSE phase END
 				WHERE singleton AND lease_holder = $1",
 			)
 			.bind(self.holder)

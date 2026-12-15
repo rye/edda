@@ -2,7 +2,7 @@ use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
 	check_import_interrupt, checkpoint, classify_history, compare_dump, configure_scope, coverage,
-	db, download, explorer_tiles, footfall_replay, gaps, guarded_listen, import,
+	db, download, explorer_tiles, footfall_replay, gaps, guarded_listen, import, import_hold,
 	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
 	lock, maintenance, maintenance_coverage_status, order_archives, parser, performance, replay,
 	reporting, retention, retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker,
@@ -154,6 +154,9 @@ pub(super) enum Command {
 		#[arg(long)]
 		output: PathBuf,
 	},
+	/// Let `maintain` keep running, but delay the import of its next dump.
+	#[command(subcommand)]
+	ImportHold(import_hold::Command),
 	/// Foreground Spansh-only supervisor; refresh metadata on every cycle.
 	Maintain {
 		#[arg(long, default_value = "https://downloads.spansh.co.uk/galaxy.json.gz")]
@@ -550,6 +553,7 @@ impl Command {
 			// These do not connect today.
 			Self::Split { .. }
 			| Self::Init
+			| Self::ImportHold(_)
 			| Self::ClassifyHistory { .. }
 			| Self::ConfigureBudget { .. }
 			| Self::ConfigureScope { .. }
@@ -771,6 +775,7 @@ async fn dispatch() -> Result<()> {
 		| Command::CompareDump(_)
 		| Command::Listen { .. }
 		| Command::Split { .. } => {}
+		Command::ImportHold(command) => import_hold::run(&c.root, command)?,
 		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
 		Command::ConfigureBudget {
 			manifest,

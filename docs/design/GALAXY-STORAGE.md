@@ -280,13 +280,15 @@ the programs that write them don't change. So each step can be undone with
    `maintain` downloaded, and merges them. It has its own position in both, so
    the EDDN worker and the importer don't notice it. The order of steps 4 and 5
    doesn't matter to a fact, because an older report never replaces a newer one.
-6. **Compare.** Read sampled systems from both layouts and list every
-   difference.
+   Species and footfall are copied from the tables in use, which no source can
+   give again. *Done:* `edda-galaxy-sync follow-galaxy` and `copy-to-galaxy`;
+   [how to run them](../../ops/galaxy-import/README.md#fill-and-follow-the-typed-tables).
+6. **Compare.** Read sampled systems from both layouts and count every
+   difference. *Done:* `edda-galaxy-sync compare-galaxy`.
 7. **Switch readers,** one search at a time, with a setting that switches back.
 8. **Drop the old tables.** The only step that needs a backup to undo. Before
-   it, copy `body_organic` and `body_footfall`, keep the observations of Legacy
-   and unknown game versions, which the typed schema doesn't hold, and check that
-   nothing reads the old tables.
+   it, keep the observations of Legacy and unknown game versions, which the typed
+   schema doesn't hold, and check that nothing reads the old tables.
 
 ### Open questions
 

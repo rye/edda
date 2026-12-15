@@ -129,6 +129,7 @@ if [ -n "${FAIL_BUILD:-}" ]; then exit 20; fi
 printf 'cargo %s\n' "$*" >> "$CALLS"
 mkdir -p "$CARGO_TARGET_DIR/release/examples"
 printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edda-galaxy-sync"
+printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edda-galaxy-store"
 printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/examples/migrate-online"
 STUB
 cat > "$tmp/stubs/taskpolicy" <<'STUB'
@@ -528,6 +529,7 @@ git merge-base --is-ancestor HEAD origin/main
 git rev-parse --verify origin/main^{commit}
 git worktree add --detach aaaaaaaaaaaaaaaa
 cargo build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
+cargo build --locked --release -p edda-galaxy-store --bin edda-galaxy-store
 cargo build --locked --release -p edda-galaxy --example migrate-online
 git status --porcelain
 git merge --ff-only aaaaaaaaaaaaaaaa

@@ -17,10 +17,12 @@ mod download;
 mod eddn_outcomes;
 pub mod eddn_status;
 mod explorer_tiles;
+mod follow_galaxy;
 mod footfall_replay;
 mod gaps;
 mod import_hold;
 mod import_progress;
+mod old_galaxy;
 mod parser;
 #[cfg(test)]
 mod parser_tests;

@@ -33,6 +33,8 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-r
 edda-pg-session = { path = "../edda-pg-session" }
 edda-galaxy = { path = "../edda-galaxy" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
+edda-galaxy-model = { path = "../edda-galaxy-model" }
+edda-galaxy-store = { path = "../edda-galaxy-store" }
 edda-sources = { path = "../edda-sources" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 whoami = { version = "1.6", default-features = false }

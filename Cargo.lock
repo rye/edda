@@ -917,6 +917,8 @@ dependencies = [
  "edda-eddn",
  "edda-galaxy",
  "edda-galaxy-contract",
+ "edda-galaxy-model",
+ "edda-galaxy-store",
  "edda-pg-session",
  "edda-sources",
  "edda-test-support",

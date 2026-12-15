@@ -2,11 +2,11 @@ use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
 	check_import_interrupt, checkpoint, classify_history, compare_dump, configure_scope, coverage,
-	db, download, explorer_tiles, footfall_replay, gaps, guarded_listen, import, import_hold,
-	import_interrupted, import_signals, import_with_shutdown, init, interruptible_blocking, load,
-	lock, maintenance, maintenance_coverage_status, order_archives, parser, performance, replay,
-	reporting, retention, retry_rejected, scope, shard_queue, spansh_chain, spool, status, worker,
-	write_timing,
+	db, download, explorer_tiles, follow_galaxy, footfall_replay, gaps, guarded_listen, import,
+	import_hold, import_interrupted, import_signals, import_with_shutdown, init,
+	interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, old_galaxy,
+	order_archives, parser, performance, replay, reporting, retention, retry_rejected, scope,
+	shard_queue, spansh_chain, spool, status, worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -391,6 +391,29 @@ pub(super) enum Command {
 	/// Repeating or interrupting the command is safe; continue a limited or
 	/// interrupted run with `--from` and the reported `next_sequence`.
 	Replay(replay::Options),
+	/// Keep the typed `galaxy` schema current from this root's messages and dumps.
+	///
+	/// Reads the capture spool and completed dump artifacts, and changes neither.
+	/// It has its own position, so the worker and `maintain` do not notice it.
+	/// Stop it at any time; it goes on where it stopped, as long as the spool
+	/// still holds the messages.
+	FollowGalaxy {
+		/// Stop once everything that is there has been merged.
+		#[arg(long)]
+		once: bool,
+	},
+	/// Copy the facts that only the tables in use have, species and footfall, to
+	/// the typed `galaxy` schema. Run it once after the first load.
+	CopyToGalaxy,
+	/// Read sampled systems from the tables in use and count what the typed
+	/// `galaxy` schema has differently. Writes nothing.
+	CompareGalaxy {
+		#[arg(long, default_value_t = 1_000)]
+		systems: u32,
+		/// Sample only inhabited systems, which have stations and markets.
+		#[arg(long)]
+		inhabited: bool,
+	},
 	/// Fill the footfall projection from Scan messages acknowledged before it existed.
 	///
 	/// Reads the capture spool and writes only footfall rows. The ACK, the
@@ -538,6 +561,8 @@ impl Command {
 			Self::ReplayFootfall { .. } | Self::ReplayOrganicFootfall { .. } => {
 				"edda-footfall-replay"
 			}
+			Self::FollowGalaxy { .. } => "edda-galaxy-follow",
+			Self::CopyToGalaxy | Self::CompareGalaxy { .. } => "edda-galaxy-compare",
 			Self::Replay(_) => "edda-eddn-replay",
 			Self::Migrate => "edda-galaxy-migrate",
 			Self::CoverageSnapshot { .. } => "edda-coverage-snapshot",
@@ -1282,6 +1307,17 @@ async fn dispatch() -> Result<()> {
 			if interrupted {
 				return Err(ImportInterrupted.into());
 			}
+		}
+		Command::FollowGalaxy { once } => {
+			follow_galaxy::run(&c.root, c.database_url.as_deref(), once, &guard).await?;
+		}
+		Command::CopyToGalaxy => {
+			println!("{}", old_galaxy::copy(c.database_url.as_deref()).await?);
+		}
+		Command::CompareGalaxy { systems, inhabited } => {
+			let url = c.database_url.as_deref();
+			let found = old_galaxy::compare(url, systems, inhabited).await?;
+			println!("{}", serde_json::to_string_pretty(&found)?);
 		}
 		Command::ReplayFootfall { from, through } => {
 			let url = c.database_url.as_deref();

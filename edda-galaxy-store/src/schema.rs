@@ -10,6 +10,12 @@ use sqlx::{Connection, PgConnection};
 
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
+/// What changed after the schema was first in use, in order.
+const CHANGES: [(i32, &str); 1] = [(
+	71,
+	include_str!("../../migrations/0071_galaxy_region_names.sql"),
+)];
+const NEWEST: i32 = CHANGES[CHANGES.len() - 1].0;
 /// The lock of everything that changes the schema.
 const LOCK: i64 = 0x6761_6c61_7879;
 
@@ -21,6 +27,31 @@ const LOCK: i64 = 0x6761_6c61_7879;
 pub async fn install(db: &mut PgConnection) -> Result<()> {
 	create_tables(db).await?;
 	create_indexes(db).await
+}
+
+/// Applies the changes that the schema does not have yet, all or none.
+async fn change(db: &mut PgConnection) -> Result<()> {
+	let mut tx = db.begin().await?;
+	sqlx::query("SELECT pg_advisory_xact_lock($1)")
+		.bind(LOCK)
+		.execute(&mut *tx)
+		.await?;
+	let mut changed = false;
+	for (version, statements) in CHANGES {
+		if !is_applied(&mut tx, version).await? {
+			sqlx::raw_sql(statements)
+				.execute(&mut *tx)
+				.await
+				.with_context(|| format!("failed to apply galaxy migration {version}"))?;
+			record(&mut tx, version).await?;
+			changed = true;
+		}
+	}
+	if changed {
+		grant_reader(&mut tx).await?;
+	}
+	tx.commit().await?;
+	Ok(())
 }
 
 /// Creates the tables without the indexes that a first load builds at its end.
@@ -46,7 +77,7 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 		.fetch_one(&mut *tx)
 		.await?;
 	ensure!(
-		newest <= INDEXES,
+		newest <= NEWEST,
 		"a newer program set up the galaxy schema (version {newest})"
 	);
 	add_terms(&mut tx).await?;
@@ -54,8 +85,9 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
-/// Creates the keys and indexes, each in a transaction of its own. If this is
-/// interrupted, the next time goes on with the first one that is missing.
+/// Creates the keys and indexes, each in a transaction of its own, and applies
+/// later changes. If this is interrupted, the next time goes on with the first
+/// one that is missing.
 ///
 /// # Errors
 /// As for [`install`].
@@ -83,9 +115,9 @@ pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 	}
 	sqlx::query("INSERT INTO galaxy.migration (version) VALUES ($1) ON CONFLICT DO NOTHING")
 		.bind(INDEXES)
-		.execute(db)
+		.execute(&mut *db)
 		.await?;
-	Ok(())
+	change(db).await
 }
 
 fn index_statements() -> impl Iterator<Item = &'static str> {
@@ -100,7 +132,7 @@ fn index_statements() -> impl Iterator<Item = &'static str> {
 /// # Errors
 /// Returns an error if the database cannot be read.
 pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
-	is_applied(db, INDEXES).await
+	is_applied(db, NEWEST).await
 }
 
 async fn is_applied(db: &mut PgConnection, version: i32) -> Result<bool> {

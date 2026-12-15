@@ -6,7 +6,8 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_store::{
-	Disk, Writer, Written, create_indexes, create_tables, dump_lines, install, load, tables,
+	Disk, Writer, Written, after_load, create_indexes, create_tables, dump_lines, install, load,
+	tables,
 };
 use edda_pg_session::{connect_options, set_default_application_name};
 use sqlx::{Connection, PgConnection};
@@ -63,6 +64,7 @@ async fn main() -> Result<()> {
 				sqlx::raw_sql(setting).execute(&mut db).await?;
 			}
 			create_indexes(&mut db).await?;
+			after_load(&mut db).await?;
 			for table in tables() {
 				sqlx::raw_sql(&format!("VACUUM (FREEZE, ANALYZE) galaxy.{table}"))
 					.execute(&mut db)

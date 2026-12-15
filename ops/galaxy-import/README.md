@@ -236,7 +236,8 @@ not allocate capacity between the two roots, so leave room for both.
 
 The [typed schema](../../docs/design/GALAXY-STORAGE.md) is separate from the
 tables in use. Filling it doesn't change them, and the listener, the worker and
-maintenance go on as they are. No search reads it yet.
+maintenance go on as they are. Only the [searches in the typed
+tables](../../docs/GALAXY-SEARCH.md) read it.
 
 1. Check the space. A complete dump needs about 170 GiB, and a load stops when
    less than 50 GiB is free. Commands need `DATABASE_URL` and, as the owner of
@@ -247,6 +248,11 @@ maintenance go on as they are. No search reads it yet.
    gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" load 6
    "$RUN_ROOT/bin/edda-galaxy-store" finish
    ```
+
+   The number is how many transactions write at the same time. On a slow disk
+   more of them don't load faster, and the worker then waits long for each
+   commit. Watch its lag, and start the load again with a smaller number if the
+   lag keeps growing.
 
 3. Copy what only the tables in use have, and then keep following:
 

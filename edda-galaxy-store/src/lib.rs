@@ -14,7 +14,7 @@ mod writer;
 
 use anyhow::{Context, Result};
 pub use compare::Difference;
-pub use load::{Disk, Loaded, load};
+pub use load::{Disk, Loaded, after_load, load};
 pub use schema::{create_indexes, create_tables, install, is_ready};
 use sqlx::PgConnection;
 use std::io::BufRead;

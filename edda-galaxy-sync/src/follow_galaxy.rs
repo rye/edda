@@ -16,11 +16,14 @@ use std::{
 	fs::{self, File},
 	io::BufReader,
 	path::Path,
+	sync::atomic::{AtomicBool, Ordering},
 	time::Duration,
 };
 
-/// Messages or records in one merge.
+/// Records of a dump in one merge.
 const PAGE: usize = 1_000;
+/// Messages in one merge.
+const MESSAGES: usize = 4_000;
 const POLL: Duration = Duration::from_secs(2);
 /// How long to wait before starting again after an error.
 const RECOVERY: Duration = Duration::from_secs(30);
@@ -38,13 +41,15 @@ pub(super) async fn run(
 	let limit = StorageLimit::load(root)?;
 	let check = || guard.check(&limit);
 	loop {
-		// Both write through one lock, and messages never wait for a whole dump.
+		// Dumps go on only while no messages wait. The spool deletes messages after
+		// some time, but a dump stays.
+		let caught_up = AtomicBool::new(false);
 		let outcome = tokio::select! {
 			signal = tokio::signal::ctrl_c() => return Ok(signal?),
 			outcome = async {
 				tokio::try_join!(
-					messages(root, url, once, &check),
-					dumps(root, url, once, &check),
+					messages(root, url, once, &check, &caught_up),
+					dumps(root, url, once, &check, &caught_up),
 					thin(url, once),
 				)
 			} => outcome,
@@ -80,6 +85,7 @@ async fn messages(
 	url: Option<&str>,
 	once: bool,
 	check: &impl Fn() -> Result<()>,
+	caught_up: &AtomicBool,
 ) -> Result<()> {
 	let mut writer = writer(url).await?;
 	let mut after = match writer.position(EDDN).await? {
@@ -90,8 +96,9 @@ async fn messages(
 	loop {
 		let page = {
 			let queue = spool::Reader::open(root)?;
-			queue.retained_after(after, u64::MAX >> 1, PAGE)?
+			queue.retained_after(after, u64::MAX >> 1, MESSAGES)?
 		};
+		caught_up.store(page.len() < MESSAGES, Ordering::Relaxed);
 		let Some(&(last, _)) = page.last() else {
 			if once {
 				report(after, &mut unreported);
@@ -114,7 +121,7 @@ async fn messages(
 		unreported.1 += writer.lines(&payloads, eddn::read).await?;
 		after = last;
 		writer.set_position(EDDN, i64::try_from(after)?).await?;
-		if unreported.0 >= 50 * PAGE {
+		if unreported.0 >= 10 * MESSAGES {
 			report(after, &mut unreported);
 		}
 	}
@@ -131,6 +138,7 @@ async fn dumps(
 	url: Option<&str>,
 	once: bool,
 	check: &impl Fn() -> Result<()>,
+	caught_up: &AtomicBool,
 ) -> Result<()> {
 	let mut writer = writer(url).await?;
 	loop {
@@ -138,7 +146,7 @@ async fn dumps(
 			let name = format!("spansh {}", artifact.id());
 			if writer.position(&name).await?.is_none() {
 				eprintln!("galaxy: merging {}", artifact.url);
-				let written = dump(root, &artifact, &mut writer, check)
+				let written = dump(root, &artifact, &mut writer, check, caught_up)
 					.await
 					.with_context(|| format!("failed to merge {}", artifact.url))?;
 				writer.set_position(&name, 1).await?;
@@ -195,6 +203,7 @@ async fn dump(
 	artifact: &Artifact,
 	writer: &mut Writer,
 	check: &impl Fn() -> Result<()>,
+	caught_up: &AtomicBool,
 ) -> Result<Written> {
 	// The open file stays readable if the dump is deleted meanwhile.
 	let file = File::open(
@@ -210,6 +219,9 @@ async fn dump(
 			break;
 		}
 		check()?;
+		while !caught_up.load(Ordering::Relaxed) {
+			tokio::time::sleep(POLL).await;
+		}
 		written += writer
 			.lines(&lines, |line| {
 				Ok(Message::Systems(vec![spansh::read(line)?]))
@@ -333,6 +345,22 @@ mod tests {
 			sqlx::query_as(state).fetch_one(&mut db).await?;
 		assert_eq!((population, &positions[EDDN]), (1_200, &json!(2)));
 		assert_eq!(positions.as_object().context("positions")?.len(), 3);
+
+		// A dump waits until no messages do.
+		artifact(root, 12, "2026-12-12T18:00:00Z", 1_300)?;
+		let behind = AtomicBool::new(false);
+		let nothing = || Ok(());
+		let waiting = dumps(root, url, true, &nothing, &behind);
+		assert!(
+			tokio::time::timeout(Duration::from_secs(2), waiting)
+				.await
+				.is_err()
+		);
+		let (population, _): (i64, Value) = sqlx::query_as(state).fetch_one(&mut db).await?;
+		assert_eq!(population, 1_200);
+		run(root, url, true, &guard).await?;
+		let (population, _): (i64, Value) = sqlx::query_as(state).fetch_one(&mut db).await?;
+		assert_eq!(population, 1_300);
 
 		assert_eq!(storage::ack(root)?, 0);
 		assert_eq!(spool::Reader::open(root)?.retained_after(0, 9, 9)?.len(), 2);

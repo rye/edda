@@ -39,12 +39,9 @@ No worker lint suppression or artificial optional-port references are permitted.
 ## Authenticated input and evidence scope
 
 The ignored exact test MUST require explicit EDDA_S11_PREFLIGHT_REPORT and pass its
-Path to report_auth::authenticated_headers_timed. That port admits ONLY this existing
-S9 hardlink; do not discover or copy another report:
-
-```text
-/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json
-```
+Path to report_auth::authenticated_headers_timed. That port admits ONLY the retained
+S9 preflight report whose bytes match the pinned SHA; do not discover or copy another
+report:
 
 Pinned exact-byte SHA256:
 `a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa`.

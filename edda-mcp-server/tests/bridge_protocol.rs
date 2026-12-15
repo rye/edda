@@ -246,6 +246,17 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			);
 			json!({"schema_version":1,"page":{"view":"ended","total":1,"rows":[{"mission_id":u64::MAX.to_string()}]}})
 		}
+		"/v1/dashboard/galaxy/query-performance" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			let detail = params.get("query_id").map(String::as_str) == Some("-9007199254740993");
+			ensure!(detail || params.get("rule").map(String::as_str) == Some("slow_statement"));
+			json!({"status":"available","report":{"findings":[],"statements":[
+				{"query_id":"-9007199254740993","text":"SELECT ? ".repeat(100),"plan":{"node":"Seq Scan"}}
+			]}})
+		}
+		"/v1/dashboard/galaxy/write-timing" => json!({"status":"available","phases":[
+			{"source_kind":"eddn","phase":"commit","latest":null,"trend":[{"window_end":1,"p99_micros":7}]}
+		]}),
 		"/v1/commander/routes/current" => json!({"status":"active","route":{
 			"file_timestamp":"2026-01-01T00:00:00Z",
 			"waypoint_count":1,
@@ -405,6 +416,24 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	)
 	.await?;
 	ensure!(ended["page"]["rows"][0]["mission_id"] == u64::MAX.to_string());
+	let listed = call(
+		&mut client,
+		"get_query_performance",
+		json!({"rule":"slow_statement"}),
+	)
+	.await?;
+	let statement = &listed["report"]["statements"][0];
+	ensure!(statement["has_plan"] == true && statement.get("plan").is_none());
+	let detail = call(
+		&mut client,
+		"get_query_performance",
+		json!({"query_id":"-9007199254740993"}),
+	)
+	.await?;
+	ensure!(detail["report"]["statements"][0]["plan"]["node"] == "Seq Scan");
+	let timing = call(&mut client, "get_write_timing", json!({})).await?;
+	ensure!(timing["phases"][0]["slowest_24h"]["p99_micros"] == 7);
+	ensure!(timing["phases"][0].get("trend").is_none());
 	let history = call(
 		&mut client,
 		"list_market_snapshots",

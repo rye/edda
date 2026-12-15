@@ -1,14 +1,14 @@
 //! MCP schemas, cancellation budgets, tool annotations and response encoding.
 use crate::{
-	Bridge, MAX_OUTPUT_BYTES, catalog,
+	Bridge, MAX_HTTP_BYTES, MAX_OUTPUT_BYTES, catalog,
 	event_args::{RecentArgs, WaitArgs, valid_event_type},
-	hydration, private_views,
+	hydration, performance, private_views,
 	views::{body_context_view, commander_context_view, opportunities_view},
 };
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{
 	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, ExplorationQuery, MissionsQuery,
-	OwnedShipsQuery, StationQuery, SystemQuery, UnsoldDataQuery,
+	OwnedShipsQuery, QueryPerformanceQuery, StationQuery, SystemQuery, UnsoldDataQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -219,6 +219,46 @@ impl Bridge {
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
 			result = self.private_query("/v1/commander/missions", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report slow and costly SQL on the galaxy database, for investigating Edda's own performance: collector state, open findings (most severe first) with evidence and a suggested next step, and the statements with the most execution time over the last hours (default 24). Read collector first: an old last_window_age_seconds means that the figures are stale. In this list, statement text is cut to 300 characters and plans are left out; pass a statement's query_id to get its full text, estimated generic plan and findings. Text holds ? in place of every literal. Optional rule filters the findings. share is the part of all top-level execution time; components name the programs that ran the statement. status is available, or says what is missing: not_configured, migration_required, permission_required, busy or unavailable (the last two can be retried). Read-only; it never runs or explains a statement.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_query_performance(
+		&self,
+		Parameters(args): Parameters<QueryPerformanceQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.query_performance(args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report how long each phase of writing to the galaxy database takes, for imports and for live EDDN. Without phase: every phase with its latest minute and slowest_24h, the five-minute span with the highest p99 in the last 24 hours. With phase: also its whole 24-hour trend in five-minute spans, oldest first. Optional source_kind is eddn or import. Durations are microseconds. Percentiles come from buckets that double in size, so they are upper bounds. Phases can nest, so do not add them up. An old window_end means that nothing of that kind ran recently. status is available, or says what is missing. Use get_query_performance for the SQL behind a slow phase.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_write_timing(
+		&self,
+		Parameters(args): Parameters<performance::WriteTimingArgs>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.write_timing(args) => result,
 		})
 	}
 
@@ -675,6 +715,15 @@ impl ServerHandler for Bridge {}
 
 impl Bridge {
 	async fn private_query(&self, path: &str, args: &impl serde::Serialize) -> Result<Value> {
+		self.private_query_limit(path, args, MAX_HTTP_BYTES).await
+	}
+
+	pub(crate) async fn private_query_limit(
+		&self,
+		path: &str,
+		args: &impl serde::Serialize,
+		limit: usize,
+	) -> Result<Value> {
 		let operation = async {
 			let mut url = self.base.join(path)?;
 			let fields = serde_json::to_value(args)?;
@@ -689,7 +738,7 @@ impl Bridge {
 					url.query_pairs_mut().append_pair(name, &encoded);
 				}
 			}
-			self.get(url.as_str()).await
+			self.get_limit(url.as_str(), limit).await
 		};
 		tokio::time::timeout(Duration::from_secs(9), operation)
 			.await

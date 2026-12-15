@@ -338,7 +338,23 @@ async fn maintenance(
 			*state.cached.lock().await = None;
 			secured(Json(result))
 		}
-		_ => failure("maintenance_failed_or_timed_out_refresh_before_retry"),
+		Ok(Err(error)) => failure(failure_code(&error)),
+		Err(_) => failure("maintenance_failed_or_timed_out_refresh_before_retry"),
+	}
+}
+
+/// PostgreSQL rolls back or stops the statement in both named cases. Any other
+/// failure, such as a lost connection, can hide a completed operation.
+fn failure_code(error: &anyhow::Error) -> &'static str {
+	let state = error
+		.chain()
+		.find_map(|cause| cause.downcast_ref::<sqlx::Error>())
+		.and_then(sqlx::Error::as_database_error)
+		.and_then(sqlx::error::DatabaseError::code);
+	match state.as_deref() {
+		Some("42501") => "maintenance_permission_required",
+		Some("57014") => "maintenance_timed_out",
+		_ => "maintenance_failed_or_timed_out_refresh_before_retry",
 	}
 }
 

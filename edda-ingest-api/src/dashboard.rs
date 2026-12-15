@@ -181,11 +181,11 @@ async fn trusted_access(
 	if cross_site || wrong_origin {
 		return origin_refused();
 	}
-	if !request.headers().contains_key(header::AUTHORIZATION) {
-		request
-			.headers_mut()
-			.insert(header::AUTHORIZATION, credential);
-	}
+	// Omitting a credential already grants access, so one that a client still
+	// sends, such as a remembered reader token, must not take it away.
+	request
+		.headers_mut()
+		.insert(header::AUTHORIZATION, credential);
 	next.run(request).await
 }
 

@@ -3,11 +3,12 @@ use super::secured;
 use crate::App;
 use axum::{
 	Json, Router,
-	extract::State,
+	extract::{Query, State, rejection::QueryRejection},
 	http::{HeaderMap, StatusCode, header},
 	response::Response,
 	routing::get,
 };
+use edda_domain::query::QueryPerformanceQuery;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgPool, Postgres, Transaction};
 use std::{
@@ -23,6 +24,7 @@ mod tests;
 
 const CACHE_TTL: Duration = Duration::from_secs(20);
 type Cache = Arc<Mutex<Option<(Instant, Value)>>>;
+type ReportCache = Arc<Mutex<Option<(Instant, QueryPerformanceQuery, Value)>>>;
 
 #[derive(Clone, Copy)]
 enum Feed {
@@ -40,6 +42,7 @@ struct Galaxy {
 	database_progress: Cache,
 	coverage: Cache,
 	write_timing: Cache,
+	query_performance: ReportCache,
 }
 
 pub(super) fn router(app: App, root: Option<PathBuf>, pool: Option<PgPool>) -> Router {
@@ -48,7 +51,11 @@ pub(super) fn router(app: App, root: Option<PathBuf>, pool: Option<PgPool>) -> R
 		Router::new()
 			.route("/v1/dashboard/galaxy/imports", get(progress))
 			.route("/v1/dashboard/galaxy/coverage", get(coverage))
-			.route("/v1/dashboard/galaxy/write-timing", get(write_timing)),
+			.route("/v1/dashboard/galaxy/write-timing", get(write_timing))
+			.route(
+				"/v1/dashboard/galaxy/query-performance",
+				get(query_performance),
+			),
 		credential,
 	)
 	.with_state(Galaxy {
@@ -59,6 +66,7 @@ pub(super) fn router(app: App, root: Option<PathBuf>, pool: Option<PgPool>) -> R
 		database_progress: Arc::default(),
 		coverage: Arc::default(),
 		write_timing: Arc::default(),
+		query_performance: Arc::default(),
 	})
 }
 
@@ -127,6 +135,85 @@ async fn write_timing(State(state): State<Galaxy>, headers: HeaderMap) -> Respon
 	))
 }
 
+/// The stored query performance report, as `edda-galaxy-sync performance report
+/// --format json` prints it, under `report`. Without parameters it is the
+/// document that the dashboard shows.
+async fn query_performance(
+	State(state): State<Galaxy>,
+	headers: HeaderMap,
+	query: Result<Query<QueryPerformanceQuery>, QueryRejection>,
+) -> Response {
+	if !state.app.credentials.reader.authorizes(&headers) {
+		return secured(StatusCode::UNAUTHORIZED);
+	}
+	let Some((query, bounds)) = query
+		.ok()
+		.and_then(|Query(query)| query.bounds().map(|bounds| (query, bounds)))
+	else {
+		return secured((
+			StatusCode::BAD_REQUEST,
+			Json(json!({"error":"invalid_query_performance_query"})),
+		));
+	};
+	let Some(pool) = &state.pool else {
+		return secured(Json(json!({"status":"not_configured"})));
+	};
+	let Ok(mut cached) = state.query_performance.try_lock() else {
+		return secured(Json(json!({"status":"busy"})));
+	};
+	if let Some((at, key, value)) = &*cached
+		&& *key == query
+		&& at.elapsed() < CACHE_TTL
+	{
+		return secured(Json(value.clone()));
+	}
+	let rule = query.rule.map(edda_domain::query::PerformanceRule::name);
+	let read = read_query_performance(pool, bounds, rule);
+	let mut value = match tokio::time::timeout(Duration::from_secs(7), read).await {
+		Ok(Ok(value)) => value,
+		Ok(Err(error)) if insufficient_privilege(&error) => {
+			json!({"status":"permission_required"})
+		}
+		_ => json!({"status":"unavailable"}),
+	};
+	value["sampled_at_unix"] = json!(crate::now());
+	*cached = Some((Instant::now(), query, value.clone()));
+	secured(Json(value))
+}
+
+/// The login lacks a grant, which no retry will fix.
+fn insufficient_privilege(error: &sqlx::Error) -> bool {
+	error
+		.as_database_error()
+		.and_then(sqlx::error::DatabaseError::code)
+		.is_some_and(|code| code == "42501")
+}
+
+async fn read_query_performance(
+	pool: &PgPool,
+	(hours, limit, query_id): (i32, i64, Option<i64>),
+	rule: Option<&str>,
+) -> sqlx::Result<Value> {
+	let mut db = pool.acquire().await?;
+	let mut tx = begin_snapshot(&mut db).await?;
+	let exists: bool =
+		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.query_collector_status') IS NOT NULL")
+			.fetch_one(&mut *tx)
+			.await?;
+	if !exists {
+		return Ok(json!({"status":"migration_required"}));
+	}
+	let report: Value = sqlx::query_scalar(edda_galaxy_sync::PERFORMANCE_REPORT_SQL)
+		.bind(hours)
+		.bind(limit)
+		.bind(rule)
+		.bind(query_id)
+		.fetch_one(&mut *tx)
+		.await?;
+	tx.commit().await?;
+	Ok(json!({"status":"available","report":report}))
+}
+
 async fn snapshot(pool: Option<&PgPool>, cache: &Cache, feed: Feed) -> Value {
 	let Some(pool) = pool else {
 		return json!({"status":"not_configured"});
@@ -148,8 +235,7 @@ async fn snapshot(pool: Option<&PgPool>, cache: &Cache, feed: Feed) -> Value {
 	value
 }
 
-async fn read_snapshot(pool: &PgPool, feed: Feed) -> sqlx::Result<Value> {
-	let mut db = pool.acquire().await?;
+async fn begin_snapshot(db: &mut sqlx::PgConnection) -> sqlx::Result<Transaction<'_, Postgres>> {
 	let mut tx = db.begin().await?;
 	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
 		.execute(&mut *tx)
@@ -157,6 +243,12 @@ async fn read_snapshot(pool: &PgPool, feed: Feed) -> sqlx::Result<Value> {
 	sqlx::query("SET LOCAL statement_timeout = '5s'")
 		.execute(&mut *tx)
 		.await?;
+	Ok(tx)
+}
+
+async fn read_snapshot(pool: &PgPool, feed: Feed) -> sqlx::Result<Value> {
+	let mut db = pool.acquire().await?;
+	let mut tx = begin_snapshot(&mut db).await?;
 	let sampled_at = crate::now();
 	let mut value = match feed {
 		Feed::Progress => read_progress(&mut tx).await?,

@@ -51,6 +51,11 @@ fn rule_names() -> Vec<&'static str> {
 	.concat()
 }
 
+/// `report.sql`, for a reader with its own connection and error handling. It binds
+/// hours (`int`), the row limit (`bigint`), a rule (`text`) and a statement id
+/// (`bigint`); the last two may be NULL. It needs migration 0060.
+pub const SQL: &str = include_str!("report.sql");
+
 /// The report was printed, and it holds findings `--fail-on` asked about.
 #[derive(Debug)]
 pub(crate) struct FindingsPresent(u64);
@@ -103,10 +108,11 @@ pub(super) async fn read(
 			"findings": [], "statements": [], "storage": null,
 		}));
 	}
-	let report = sqlx::query_scalar(include_str!("report.sql"))
+	let report = sqlx::query_scalar(SQL)
 		.bind(hours)
 		.bind(limit)
 		.bind(rule)
+		.bind(None::<i64>)
 		.fetch_one(&mut *tx)
 		.await
 		.map_err(|error| {
@@ -347,6 +353,17 @@ fn text(value: &Value) -> &str {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn the_shared_query_contract_names_every_rule() {
+		let contract =
+			edda_domain::query::PerformanceRule::ALL.map(edda_domain::query::PerformanceRule::name);
+		let mut rules = rule_names();
+		rules.sort_unstable();
+		let mut named = contract.to_vec();
+		named.sort_unstable();
+		assert_eq!(named, rules);
+	}
 
 	fn report(state: &str, critical: u64, warning: u64, info: u64, windows: u64) -> Value {
 		let age = (windows > 0).then_some(60);

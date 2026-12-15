@@ -962,9 +962,13 @@ async fn dashboard_searches_use_the_dashboard_credential_and_refuse_other_origin
 			let (status, _) = search(&token_mode, path, headers, centered).await;
 			assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
 		}
-		// Trusted mode supplies a credential only when the request has none.
-		let (status, _) = search(&trusted, path, &token, centered).await;
-		assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+		// Trusted mode ignores a credential that the client still sends.
+		for authorization in [token[0].1, "Bearer stale-synthetic-token", "malformed"] {
+			let headers = [("authorization", authorization)];
+			let (status, body) = search(&trusted, path, &headers, centered).await;
+			assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+			assert!(body.contains("galaxy_unavailable"), "{body}");
+		}
 		for headers in [
 			&[("origin", "https://evil.example")][..],
 			&[("origin", "null")][..],

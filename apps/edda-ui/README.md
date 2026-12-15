@@ -450,7 +450,7 @@ upstream = "http://127.0.0.1:8733"
 # dashboard_dir = "edda-ingest-api/src/dashboard"
 # dashboard_sync_dir = "path/to/galaxy-sync"
 # reader_token_file = "path/to/reader.token"
-dashboard_trusted_devices = false
+# dashboard_trusted_devices = true
 # dashboard_database = "example_dashboard_db"
 # dashboard_maintenance_user = "example_dashboard_operator"
 # dashboard_database_host = "127.0.0.1"
@@ -463,8 +463,8 @@ dashboard_trusted_devices = false
 | `upstream` | `[reader].server`. Use an HTTP(S) origin. Non-loopback HTTP requires `[reader].allow_insecure_http = true`. Without an upstream, proxy routes return 502. |
 | `dashboard_dir` | The Rust dashboard source directory in the checkout. |
 | `dashboard_sync_dir` | `[edda-ingest-api].dashboard_sync_dir`, then `[edda-ingest-api.eddn].spool_root`. The imports feed scans this directory’s `imports/` checkpoints when the database is unconfigured, needs the migration, or returns no import rows. Override with `--dashboard-sync-dir PATH`. |
-| `reader_token_file` | `[reader].token_file`. Use the same current reader credential as the Rust API in token mode. Without it, native token-authenticated reads return 401. |
-| `dashboard_trusted_devices` | `false`. Enable only on a trusted network with trusted mode also enabled on the Rust upstream. |
+| `reader_token_file` | `[reader].token_file`. The Rust API's current reader credential. In trusted mode the server sends it to the API; in token mode it checks requests against it, and without it native reads return 401. |
+| `dashboard_trusted_devices` | `true` when `bind` is a loopback address, otherwise `false`. Allows every dashboard action without a token. Enable it for another address only on a trusted network. |
 | `dashboard_database` | Database name from the selected database group. |
 | `dashboard_maintenance_user` | Existing PostgreSQL login in that group. |
 | `dashboard_database_host` | `PGHOSTADDR`, `PGHOST`, a standard local socket directory with a matching socket, or `localhost`. |
@@ -488,22 +488,33 @@ The pool identifies itself as `edda-ui-dashboard`.
 
 ## Auth and route ownership
 
-In token mode, the clients use the reader token entered by the operator.
-Both clients can opt in to remembering it on the device. Bun verifies the
-current bearer token on native feeds. Use one Authorization header. Commas
-are refused on native token auth because Bun can combine repeated headers
-into a single comma-separated value. Restart the UI to reload its token file.
-The Rust API still handles its own authentication and rotation on proxied routes.
+`dashboard_trusted_devices` selects the access mode. It is on by default when the
+server listens on a loopback address.
 
-For trusted devices, enable the setting on **both** servers. Bun checks
-`Sec-Fetch-Site` and the incoming Origin against Host, then rewrites an
-accepted dashboard Origin to match the upstream Host. Dashboard WebSockets
-also require a matching Origin in token mode. Bun passes an explicit
-Authorization header through and never adds one. With no Authorization
-header, Rust supplies its own process-local credential on trusted dashboard
-routes. Keep the Rust listener on loopback or behind the same trusted network
-boundary. For access beyond loopback, put TLS in front of the UI when carrying
-reader credentials.
+**Trusted mode** allows every dashboard action, including maintenance, to anyone
+who can reach the server. It ignores any Authorization header from the browser.
+On proxied dashboard routes the server identifies itself to the Rust API with the
+token in `reader_token_file`, which it reads for each request, so the API may run
+in either mode. Without a readable token the API must be in trusted mode too. If
+the API refuses a request, the page stays open and retries.
+
+**Token mode** requires the reader token that the operator enters, which both
+clients can remember on the device. Bun verifies it on native feeds and passes it
+through on proxied routes, where the Rust API checks it. Use one Authorization
+header. Commas are refused on native token auth because Bun can combine repeated
+headers into a single comma-separated value. Restart the UI to reload its token
+file. For access beyond loopback, put TLS in front of the UI.
+
+In both modes, requests from other sites are refused, so that a page open in the
+same browser cannot run maintenance. Trusted mode checks `Sec-Fetch-Site` and
+Origin against Host; maintenance and WebSockets require a matching Origin. Bun
+then rewrites an accepted dashboard Origin to match the upstream Host.
+
+Every dashboard route asks the `Access` policy in `src/access.ts`. Finer
+permissions belong in another implementation of it.
+
+Other `/v1/*` routes keep the caller's own Authorization and the Rust API's
+audience checks.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
 bundle, and eight native feeds under `/v1/dashboard/galaxy/`:

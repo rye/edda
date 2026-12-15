@@ -117,9 +117,11 @@ function failureMessage(error: unknown, apply: boolean) {
 		if (error.status === 429) return `Another maintenance operation is running, so this ${step.toLowerCase()} did not start. Try again when it finishes.`;
 		if (error.status === 400) return `The API rejected these maintenance settings. Nothing was ${apply ? "applied" : "previewed"}.`;
 		if (error.code === "database_not_configured") return "Database maintenance is not configured in the API.";
+		if (error.code === "maintenance_permission_required") return `The database login may not do this. Nothing was ${apply ? "applied" : "previewed"}.`;
+		if (error.code === "maintenance_timed_out") return `The ${step.toLowerCase()} reached its time limit and was stopped. Run large operations from the command line.`;
 	}
 	return apply ? "Apply could not be confirmed. Refresh storage before retrying: the operation may have completed."
-		: "Preview failed. Check database availability and maintenance permissions.";
+		: "Preview failed. Check that the API and its database are running.";
 }
 
 function Maintenance({ credentials, available, onApplied }: { credentials: Credentials; available: boolean; onApplied: () => void }) {

@@ -45,7 +45,7 @@ test("the feed uses native authorization, methods and caching", async () => {
 	expect([head.status, await head.text()]).toEqual([200, ""]);
 	const trusted = new URL(path, trustedUi.server.url);
 	expect((await fetch(trusted)).status).toBe(200);
-	expect((await fetch(trusted, { headers })).status).toBe(401);
+	expect((await fetch(trusted, { headers })).status).toBe(200);
 	expect((await fetch(trusted, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);
 });
 

@@ -24,16 +24,20 @@ export function json(body: string, status = 200) {
 
 const digest = (secret: string) => createHash("sha256").update(secret).digest();
 
-export async function tokenDigest(path?: string) {
+export async function readerToken(path?: string) {
 	if (!path) return;
 	const token = (await readUtf8(path, 4096, "reader token file")).replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
 	if (!/^[!-~]{24,4096}$/.test(token)) throw new Error("invalid reader credential");
-	return digest(token);
+	return token;
 }
 
-export function authorizes(headers: Headers, reader: Buffer | undefined, trusted: boolean) {
+export async function tokenDigest(path?: string) {
+	const token = await readerToken(path);
+	return token === undefined ? undefined : digest(token);
+}
+
+export function authorizes(headers: Headers, reader: Buffer | undefined) {
 	const auth = headers.get("authorization");
-	if (trusted) return auth === null;
 	if (!reader || !auth?.startsWith("Bearer ")) return false;
 	const token = auth.slice("Bearer ".length);
 	// A comma can be an HTTP API's representation of combined header lines.

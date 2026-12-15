@@ -449,11 +449,17 @@ const CLAIMS: &str = "
 		(system_address, observed_at, body_id, discovered, mapped, footfall)
 	SELECT system_address, observed_at, body_id, discovered, mapped, footfall FROM stage_body_claim
 	ON CONFLICT (system_address, body_id) DO UPDATE SET
-		observed_at = excluded.observed_at,
-		discovered = coalesce(excluded.discovered, t.discovered),
-		mapped = coalesce(excluded.mapped, t.mapped),
-		footfall = coalesce(excluded.footfall, t.footfall)
-	WHERE excluded.observed_at > t.observed_at";
+		observed_at = greatest(t.observed_at, excluded.observed_at),
+		discovered = CASE WHEN excluded.observed_at > t.observed_at
+			THEN coalesce(excluded.discovered, t.discovered) ELSE coalesce(t.discovered, excluded.discovered) END,
+		mapped = CASE WHEN excluded.observed_at > t.observed_at
+			THEN coalesce(excluded.mapped, t.mapped) ELSE coalesce(t.mapped, excluded.mapped) END,
+		footfall = CASE WHEN excluded.observed_at > t.observed_at
+			THEN coalesce(excluded.footfall, t.footfall) ELSE coalesce(t.footfall, excluded.footfall) END
+	WHERE excluded.observed_at > t.observed_at
+		OR (t.discovered IS NULL AND excluded.discovered IS NOT NULL)
+		OR (t.mapped IS NULL AND excluded.mapped IS NOT NULL)
+		OR (t.footfall IS NULL AND excluded.footfall IS NOT NULL)";
 
 const ORGANISMS: &str = "
 	INSERT INTO galaxy.body_organism AS t (system_address, first_observed_at, last_observed_at,

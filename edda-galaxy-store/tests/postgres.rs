@@ -68,7 +68,7 @@ fn jump(at: &str, population: i64, influence: f64, factions: &[&str]) -> Message
 	)
 }
 
-fn scan(at: &str, temperature: f64) -> Message {
+fn scan(at: &str, temperature: f64, footfall: Option<bool>) -> Message {
 	eddn(
 		"journal/1",
 		at,
@@ -78,7 +78,7 @@ fn scan(at: &str, temperature: f64) -> Message {
 			"Materials": [{"Name": "iron", "Percent": 20.5}], "Landable": true,
 			"Rings": [{"Name": format!("{NAME} 1 A Ring"), "RingClass": "eRingClass_Icy", "MassMT": 5.0,
 				"InnerRad": 2000.0, "OuterRad": 3000.0}],
-			"WasDiscovered": true, "WasMapped": false, "WasFootfalled": false,
+			"WasDiscovered": true, "WasMapped": false, "WasFootfalled": footfall,
 		}),
 	)
 }
@@ -202,12 +202,12 @@ async fn versions(db: &mut PgConnection) -> Result<Vec<String>> {
 fn messages() -> Vec<Message> {
 	let mut messages = vec![
 		record("2026-01-01T00:00:00Z", &json!({})),
-		scan("2026-01-02T00:00:00Z", 120.5),
+		scan("2026-01-02T00:00:00Z", 120.5, Some(false)),
 		jump("2026-01-02T01:00:00Z", 1000, 0.5, &["Red", "Blue"]),
 		docked("2026-01-02T02:00:00Z", &["Dock", "Refuel"]),
 		jump("2026-01-03T00:00:00Z", 1100, 0.25, &["Blue", "Green"]),
 		docked("2026-01-03T01:00:00Z", &["Dock", "Repair", "Contacts"]),
-		scan("2026-01-04T00:00:00Z", 130.5),
+		scan("2026-01-04T00:00:00Z", 130.5, None),
 	];
 	// These say which system or ring they are about only by name, so they have to
 	// come after something that says where that is.
@@ -653,7 +653,7 @@ async fn a_merge_finds_rows_by_key() -> Result<()> {
 		writer
 			.messages(vec![
 				jump(&at, 1_000, 0.5, &["Red", "Blue"]),
-				scan(&at, 100.0),
+				scan(&at, 100.0, Some(false)),
 				ring_signals(&at, &[("Platinum", 2)]),
 				docked(&at, &["dock"]),
 				market(&at, &[("gold", 5, 10), ("silver", 6, 10)]),

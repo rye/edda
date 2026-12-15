@@ -1,0 +1,836 @@
+#![cfg(unix)]
+//! Searches in a small made-up galaxy in a PostgreSQL server of the test's own.
+use anyhow::{Context, Result};
+use edda_galaxy_model::{
+	address::{Cube, SystemAddress},
+	names::generated_name,
+	spansh,
+};
+use edda_galaxy_search::{
+	BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, HistorySearch, HotspotSearch,
+	MarketOrder, MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused,
+	Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader,
+	find_bodies, find_changes, find_hotspots, find_markets, find_materials, find_stations,
+	find_systems, find_trades, list_terms, read_history, read_station, read_systems,
+};
+use edda_galaxy_store::{Writer, install};
+use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+use std::time::Duration;
+
+const AT: &str = "2026-01-02T00:00:00Z";
+
+struct Galaxy {
+	_database: IsolatedDatabase,
+	_server: IsolatedPostgres,
+	db: PgConnection,
+	writer: Writer,
+}
+
+impl Galaxy {
+	async fn new(systems: &[Value]) -> Result<Self> {
+		let server = IsolatedPostgres::start().await?;
+		let database = server.create_database().await?;
+		let mut db = database.connect().await?;
+		install(&mut db).await?;
+		let mut galaxy = Self {
+			writer: Writer::new(database.connect().await?).await?,
+			db,
+			_database: database,
+			_server: server,
+		};
+		galaxy.write(systems).await?;
+		Ok(galaxy)
+	}
+
+	async fn write(&mut self, systems: &[Value]) -> Result<()> {
+		let reports = systems
+			.iter()
+			.map(|system| spansh::read(system.to_string().as_bytes()))
+			.collect::<Result<Vec<_>, _>>()?;
+		self.writer.reports(reports).await?;
+		Ok(())
+	}
+}
+
+fn near(radius_ly: f64) -> Near {
+	Near {
+		center: [0.0; 3],
+		radius_ly,
+		limit: 10,
+	}
+}
+
+/// A system with the addresses of its bodies, which contain its own.
+fn system(name: &str, number: u64, at: [f64; 3], fields: &Value) -> Value {
+	let address = address(at, number).get();
+	let mut system = with(
+		json!({
+			"id64": address, "name": name, "date": AT,
+			"coords": {"x": at[0], "y": at[1], "z": at[2]},
+		}),
+		fields,
+	);
+	for body in system["bodies"].as_array_mut().into_iter().flatten() {
+		body["id64"] = json!(address + (body["bodyId"].as_u64().unwrap() << 55));
+	}
+	system
+}
+
+/// An address for the place, with a number of the system's own.
+#[expect(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "places are near Sol"
+)]
+fn address([x, y, z]: [f64; 3], number: u64) -> SystemAddress {
+	let cube = |at: f64, corner: f64| ((at + corner) / 1280.0) as u16;
+	let cube = Cube::new(7, [cube(x, 49_985.0), cube(y, 40_985.0), cube(z, 24_105.0)]).unwrap();
+	SystemAddress::from_parts(cube, number).unwrap()
+}
+
+fn with(mut value: Value, fields: &Value) -> Value {
+	value
+		.as_object_mut()
+		.unwrap()
+		.extend(fields.as_object().unwrap().clone());
+	value
+}
+
+fn planet(system: &str, id: u8, fields: &Value) -> Value {
+	with(
+		json!({
+			"bodyId": id, "name": format!("{system} {id}"), "type": "Planet", "subType": "Rocky body",
+			"parents": [{"Star": 0}], "updateTime": AT, "earthMasses": 0.5, "isLandable": true,
+			"gravity": 0.2, "distanceToArrival": 100.0 * f64::from(id),
+		}),
+		fields,
+	)
+}
+
+fn station(name: &str, id: u32, fields: &Value) -> Value {
+	with(
+		json!({
+			"id": id, "name": name, "type": "Coriolis Starport", "updateTime": AT,
+			"primaryEconomy": "Refinery", "economies": {"Refinery": 100.0}, "government": "Democracy",
+			"controllingFaction": "Red", "distanceToArrival": 50.0, "services": ["Dock", "Market"],
+			"landingPads": {"small": 1, "medium": 2, "large": 3},
+		}),
+		fields,
+	)
+}
+
+/// Goods as symbol, price to buy, price to sell, supply and demand.
+fn market(at: &str, goods: &[(&str, i32, i32, i32, i32)]) -> Value {
+	let goods: Vec<_> = goods
+		.iter()
+		.map(|(symbol, buy, sell, supply, demand)| {
+			json!({"symbol": symbol, "name": symbol, "buyPrice": buy, "sellPrice": sell,
+				"supply": supply, "demand": demand})
+		})
+		.collect();
+	json!({"updateTime": at, "commodities": goods, "prohibitedCommodities": ["Slaves"]})
+}
+
+fn names(rows: &[Value]) -> Vec<&str> {
+	rows.iter()
+		.map(|row| row["name"].as_str().unwrap_or_default())
+		.collect()
+}
+
+fn texts(values: &[&str]) -> Vec<String> {
+	values.iter().map(ToString::to_string).collect()
+}
+
+/// Inhabited Alpha with stations, empty Beta with rings and Gamma without
+/// anything nearby, and Delta far away.
+fn example() -> Vec<Value> {
+	let ring = |system: &str, letter: &str, class: &str| {
+		json!({"name": format!("{system} 2 {letter} Ring"), "type": class, "mass": 1.0,
+			"innerRadius": 2000.0, "outerRadius": 3000.0})
+	};
+	vec![
+		system(
+			"Alpha",
+			1,
+			[10.0, 0.0, 0.0],
+			&json!({
+				"population": 5_000, "allegiance": "Federation", "government": "Democracy",
+				"primaryEconomy": "Refinery", "security": "Low", "bodyCount": 2,
+				"controllingFaction": {"name": "Red"},
+				"factions": [
+					{"name": "Red", "influence": 0.6, "state": "War", "government": "Democracy", "allegiance": "Federation"},
+					{"name": "Blue", "influence": 0.4, "state": "None", "government": "Anarchy", "allegiance": "Independent"},
+				],
+				"bodies": [
+					{"bodyId": 0, "name": "Alpha", "type": "Star", "subType": "K (Yellow-Orange) Star",
+						"mainStar": true, "updateTime": AT, "distanceToArrival": 0.0},
+					planet("Alpha", 1, &json!({"materials": {"Iron": 20.0, "Polonium": 0.5}})),
+				],
+				"stations": [
+					station("Port", 1000, &json!({
+						"services": ["Dock", "Market", "Material Trader", "Shipyard"],
+						"market": market(AT, &[("Gold", 100, 90, 500, 0), ("Platinum", 0, 900, 0, 50)]),
+						"shipyard": {"updateTime": AT, "ships": [{"symbol": "Anaconda", "name": "Anaconda"}]},
+						"outfitting": {"updateTime": AT, "modules": [{"symbol": "Int_Hyperdrive_Size5_Class5",
+							"name": "Frame Shift Drive", "class": 5, "rating": "A", "category": "standard"}]},
+					})),
+					station("Outpost", 1001, &json!({
+						"type": "Outpost", "landingPads": {"small": 1, "medium": 1, "large": 0},
+						"controllingFaction": "Blue",
+						"market": market(AT, &[("Gold", 0, 250, 0, 500), ("LavianBrandy", 70, 60, 10, 0)]),
+					})),
+				],
+			}),
+		),
+		system(
+			"Beta",
+			2,
+			[0.0, 22.0, 0.0],
+			&json!({
+				"population": 0, "bodyCount": 2,
+				"bodies": [
+					planet("Beta", 1, &json!({
+						"materials": {"Iron": 18.0, "Polonium": 0.9}, "gravity": 1.5,
+						"volcanismType": "Major Silicate Vapour Geysers",
+						"signals": {"signals": {"$SAA_SignalType_Biological;": 4},
+							"genuses": ["$Codex_Ent_Bacterial_Genus_Name;"], "updateTime": AT},
+					})),
+					planet("Beta", 2, &json!({
+						"subType": "Class I gas giant", "isLandable": false, "reserveLevel": "Pristine",
+						"rings": [
+							with(ring("Beta", "A", "Metallic"), &json!({"signals": {"signals": {"Platinum": 2}, "updateTime": AT}})),
+							with(ring("Beta", "B", "Icy"), &json!({"signals": {"signals": {"Alexandrite": 1}, "updateTime": AT}})),
+						],
+					})),
+				],
+			}),
+		),
+		system("Gamma", 3, [0.0, 0.0, -60.0], &json!({"population": 0})),
+		system(
+			"Delta",
+			4,
+			[-70.0, 0.0, 0.0],
+			&json!({
+				"population": 9_000, "allegiance": "Empire", "government": "Patronage",
+				"primaryEconomy": "Industrial", "security": "High",
+				"stations": [
+					station("Camp", 1002, &json!({
+						"type": "Settlement", "primaryEconomy": "Industrial", "government": "Patronage",
+						"services": ["Dock", "Material Trader"],
+						"market": market(AT, &[("Gold", 120, 110, 500, 500), ("Platinum", 0, 1200, 0, 5)]),
+					})),
+					station("K2A-B3C", 1003, &json!({"type": "Drake-Class Carrier", "controllingFaction": "FleetCarrier",
+						"primaryEconomy": "Private Enterprise", "carrierName": "EXAMPLE SHIP"})),
+				],
+			}),
+		),
+	]
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "a list of filters with what they find"
+)]
+async fn bodies_match_every_filter() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let db = &mut galaxy.db;
+	let material = |name: &str, min_percent| MaterialFilter {
+		name: name.into(),
+		min_percent,
+	};
+	let signal = |name: &str, min_count| SignalFilter {
+		name: name.into(),
+		min_count,
+	};
+	let any = BodySearch::default;
+	for (search, expected) in [
+		(any(), vec!["Alpha", "Alpha 1", "Beta 1", "Beta 2"]),
+		(
+			BodySearch {
+				landable: Some(true),
+				..any()
+			},
+			vec!["Alpha 1", "Beta 1"],
+		),
+		(
+			BodySearch {
+				classes: texts(&["K"]),
+				..any()
+			},
+			vec!["Alpha"],
+		),
+		(
+			BodySearch {
+				materials: vec![material("Polonium", 0.4)],
+				order: BodyOrder::Material,
+				..any()
+			},
+			vec!["Beta 1", "Alpha 1"],
+		),
+		(
+			BodySearch {
+				materials: vec![material("polonium", 0.6)],
+				..any()
+			},
+			vec!["Beta 1"],
+		),
+		(
+			BodySearch {
+				max_gravity_g: Some(1.0),
+				landable: Some(true),
+				..any()
+			},
+			vec!["Alpha 1"],
+		),
+		(
+			BodySearch {
+				volcanic: Some(true),
+				..any()
+			},
+			vec!["Beta 1"],
+		),
+		(
+			BodySearch {
+				signals: vec![signal("biological", Some(3)), signal("bacterium", None)],
+				..any()
+			},
+			vec!["Beta 1"],
+		),
+		(
+			BodySearch {
+				signals: vec![signal("platinum", Some(2))],
+				ring_classes: texts(&["metallic"]),
+				reserves: texts(&["pristine"]),
+				..any()
+			},
+			vec!["Beta 2"],
+		),
+		// The mineral is in the other ring.
+		(
+			BodySearch {
+				signals: vec![signal("platinum", None)],
+				ring_classes: texts(&["icy"]),
+				..any()
+			},
+			vec![],
+		),
+		(
+			BodySearch {
+				max_arrival_ls: Some(150.0),
+				landable: Some(true),
+				..any()
+			},
+			vec!["Alpha 1", "Beta 1"],
+		),
+	] {
+		let found = find_bodies(db, &search, &near(100.0), DEFAULT_TIME).await?;
+		assert!(found.search_complete);
+		let mut found = names(&found.rows);
+		if search.order == BodyOrder::Distance {
+			found.sort_unstable();
+		}
+		assert_eq!(found, expected, "{search:?}");
+	}
+	let found = find_bodies(db, &any(), &near(15.0), DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 2, "Beta is farther away");
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn systems_match_every_filter() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let db = &mut galaxy.db;
+	let any = SystemSearch::default;
+	for (search, expected) in [
+		(any(), vec!["Alpha", "Beta", "Gamma", "Delta"]),
+		(
+			SystemSearch {
+				min_population: Some(6_000),
+				..any()
+			},
+			vec!["Delta"],
+		),
+		(
+			SystemSearch {
+				max_population: Some(0),
+				..any()
+			},
+			vec!["Beta", "Gamma"],
+		),
+		(
+			SystemSearch {
+				allegiances: texts(&["federation", "alliance"]),
+				..any()
+			},
+			vec!["Alpha"],
+		),
+		(
+			SystemSearch {
+				economies: texts(&["industrial"]),
+				securities: texts(&["high"]),
+				..any()
+			},
+			vec!["Delta"],
+		),
+		(
+			SystemSearch {
+				star_classes: texts(&["K"]),
+				..any()
+			},
+			vec!["Alpha"],
+		),
+		(
+			SystemSearch {
+				faction: Some("blue".into()),
+				min_influence_percent: Some(30.0),
+				..any()
+			},
+			vec!["Alpha"],
+		),
+		(
+			SystemSearch {
+				faction: Some("Blue".into()),
+				min_influence_percent: Some(50.0),
+				..any()
+			},
+			vec![],
+		),
+		// Beta is 24 light-years from Alpha, and nobody is near Gamma.
+		(
+			SystemSearch {
+				colonizable: true,
+				..any()
+			},
+			vec![],
+		),
+		(
+			SystemSearch {
+				bodies: vec![BodyCount {
+					like: BodySearch {
+						landable: Some(true),
+						..BodySearch::default()
+					},
+					min_count: 1,
+				}],
+				max_population: Some(0),
+				..any()
+			},
+			vec!["Beta"],
+		),
+	] {
+		let found = find_systems(db, &search, &near(100.0), DEFAULT_TIME).await?;
+		assert!(found.search_complete);
+		assert_eq!(names(&found.rows), expected, "{search:?}");
+	}
+	galaxy
+		.write(&[system(
+			"Epsilon",
+			5,
+			[0.0, 10.0, 0.0],
+			&json!({"population": 3}),
+		)])
+		.await?;
+	let search = SystemSearch {
+		colonizable: true,
+		..any()
+	};
+	let found = find_systems(&mut galaxy.db, &search, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(names(&found.rows), ["Beta"]);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn stations_match_every_filter() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let db = &mut galaxy.db;
+	let any = StationSearch::default;
+	for (search, expected) in [
+		(any(), vec!["Camp", "Outpost", "Port"]),
+		(
+			StationSearch {
+				types: texts(&["fleet_carrier"]),
+				..any()
+			},
+			vec!["EXAMPLE SHIP K2A-B3C"],
+		),
+		(
+			StationSearch {
+				surface: Some(true),
+				..any()
+			},
+			vec!["Camp"],
+		),
+		(
+			StationSearch {
+				min_pad: Some(Pad::Large),
+				surface: Some(false),
+				..any()
+			},
+			vec!["Port"],
+		),
+		(
+			StationSearch {
+				material_trader: Some(Trader::Manufactured),
+				..any()
+			},
+			vec!["Camp"],
+		),
+		(
+			StationSearch {
+				ships: texts(&["anaconda"]),
+				modules: vec![ModuleFilter {
+					name: "frame shift drive".into(),
+					class: Some(5),
+					rating: Some("a".into()),
+				}],
+				..any()
+			},
+			vec!["Port"],
+		),
+		(
+			StationSearch {
+				faction: Some("Blue".into()),
+				..any()
+			},
+			vec!["Outpost"],
+		),
+		(
+			StationSearch {
+				name: Some("example".into()),
+				..any()
+			},
+			vec!["EXAMPLE SHIP K2A-B3C"],
+		),
+	] {
+		let found = find_stations(db, &search, &near(100.0), DEFAULT_TIME).await?;
+		let mut found = names(&found.rows);
+		found.sort_unstable();
+		assert_eq!(found, expected, "{search:?}");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn markets_pair_and_rank() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let db = &mut galaxy.db;
+	let sell = |order, commodity: &str, min_quantity| MarketSearch {
+		commodity: Some(commodity.into()),
+		side: Side::Sell,
+		min_quantity,
+		order,
+		..MarketSearch::default()
+	};
+	for (search, expected) in [
+		(
+			sell(MarketOrder::Price, "platinum", 1),
+			vec!["Camp", "Port"],
+		),
+		(
+			sell(MarketOrder::Distance, "platinum", 1),
+			vec!["Port", "Camp"],
+		),
+		(sell(MarketOrder::Price, "Platinum", 20), vec!["Port"]),
+		(
+			MarketSearch {
+				commodity: Some("gold".into()),
+				..MarketSearch::default()
+			},
+			vec!["Port", "Camp"],
+		),
+		(
+			MarketSearch {
+				rare: true,
+				..MarketSearch::default()
+			},
+			vec!["Outpost"],
+		),
+	] {
+		let found = find_markets(db, &search, &near(100.0), DEFAULT_TIME).await?;
+		assert_eq!(names(&found.rows), expected, "{search:?}");
+	}
+
+	let trades = TradeSearch {
+		max_hop_ly: 100.0,
+		max_market_age_hours: 87_600,
+		..TradeSearch::default()
+	};
+	let found = find_trades(db, &trades, &near(100.0), DEFAULT_TIME).await?;
+	let best = &found.rows[0];
+	assert_eq!(best["profit_per_ton"], 150);
+	assert_eq!(best["there"]["commodity"], "Gold");
+	assert_eq!(best["there"]["sell_price"], 250);
+	assert_eq!(best["first"]["type"], "coriolis");
+
+	let hotspots = HotspotSearch {
+		mineral: "platinum".into(),
+		..HotspotSearch::default()
+	};
+	let found = find_hotspots(db, &hotspots, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(names(&found.hotspots.rows), ["Beta 2"]);
+	assert_eq!(names(&found.markets.rows), ["Camp", "Port"]);
+
+	let materials = MaterialSearch {
+		materials: vec![MaterialFilter {
+			name: "polonium".into(),
+			min_percent: 0.0,
+		}],
+		..MaterialSearch::default()
+	};
+	let found = find_materials(db, &materials, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(names(&found.rows), ["Beta 1", "Alpha 1"]);
+	// Camp trades manufactured materials.
+	for row in &found.rows {
+		assert_eq!(row["raw_material_trader"]["station"]["name"], "Port");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn reads_give_everything() -> Result<()> {
+	let place = [30.0, 30.0, 30.0];
+	let generated = generated_name(address(place, 77), None).context("a name")?;
+	let mut systems = example();
+	systems.push(system(&generated, 77, place, &json!({"population": 0})));
+	let mut galaxy = Galaxy::new(&systems).await?;
+	let db = &mut galaxy.db;
+	let request = SystemRead {
+		systems: vec![
+			generated.to_lowercase(),
+			"beta".into(),
+			"Nowhere".into(),
+			address([10.0, 0.0, 0.0], 1).get().to_string(),
+		],
+		bodies: true,
+		stations: true,
+	};
+	let found = read_systems(db, &request).await?;
+	assert_eq!(names(&found), [&generated, "Beta", "", "Alpha"]);
+	assert!(found[2].is_null());
+	let bodies = found[1]["bodies"].as_array().context("bodies")?;
+	let planet = bodies
+		.iter()
+		.find(|body| body["name"] == "Beta 1")
+		.context("a planet")?;
+	assert_eq!(planet["kind"], "planet");
+	assert_eq!(planet["mass_earths"], 0.5);
+	assert!(planet["materials_percent"]["polonium"].is_number());
+	assert!(planet.get("material_polonium_pct").is_none());
+	let stations = found[3]["stations"].as_array().context("stations")?;
+	assert_eq!(names(stations), ["Port", "Outpost"]);
+
+	let request = StationRead {
+		id: "1000".into(),
+		market: true,
+		outfitting: true,
+	};
+	let port = read_station(db, &request).await?.context("a station")?;
+	assert_eq!(port["system"]["name"], "Alpha");
+	assert_eq!(port["market"].as_array().map(Vec::len), Some(2));
+	assert_eq!(port["prohibited"], json!(["Slaves"]));
+	assert_eq!(port["ships"], json!(["Anaconda"]));
+	assert_eq!(port["modules"][0]["class"], 5);
+	let nobody = StationRead {
+		id: "5".into(),
+		..StationRead::default()
+	};
+	assert_eq!(read_station(db, &nobody).await?, None);
+
+	assert!(
+		list_terms(db, "station_service")
+			.await?
+			.contains(&"material_trader".into())
+	);
+	assert!(list_terms(db, "commodity").await?.contains(&"Gold".into()));
+	assert!(list_terms(db, "color").await.unwrap_err().is::<Refused>());
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn changes_compare_before_with_now() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let ago: String = sqlx::query_scalar(
+		"SELECT to_char((now() - interval '5 hours') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+	)
+	.fetch_one(&mut galaxy.db)
+	.await?;
+	let mut later = example().remove(0);
+	later["date"] = json!(ago);
+	later["population"] = json!(6_000);
+	later["factions"][0]["influence"] = json!(0.5);
+	later["factions"][1]["influence"] = json!(0.41);
+	let port = &mut later["stations"][0];
+	port["updateTime"] = json!(ago);
+	port["market"] = market(
+		&ago,
+		&[("Gold", 100, 90, 1, 0), ("Platinum", 0, 1800, 0, 50)],
+	);
+	galaxy.write(&[later]).await?;
+
+	let db = &mut galaxy.db;
+	let search = ChangeSearch {
+		hours: 10,
+		..ChangeSearch::default()
+	};
+	let found = find_changes(db, &search, &near(100.0), DEFAULT_TIME).await?;
+	let [alpha] = &found.rows[..] else {
+		panic!("one system changed: {found:?}")
+	};
+	assert_eq!(alpha["system"]["name"], "Alpha");
+	assert_eq!(alpha["population"], json!({"before": 5000, "now": 6000}));
+	let influence = alpha["influence"].as_array().context("influence")?;
+	assert_eq!(influence.len(), 1, "one point is not worth a row");
+	assert_eq!(influence[0]["faction"], "Red");
+	assert_eq!(influence[0]["before_percent"], 60.0);
+	assert_eq!(influence[0]["now_percent"], 50.0);
+	let prices = alpha["prices"].as_array().context("prices")?;
+	assert_eq!(prices.len(), 1);
+	assert_eq!(prices[0]["commodity"], "Platinum");
+	assert_eq!(prices[0]["sell_price"], json!({"before": 900, "now": 1800}));
+	let search = ChangeSearch {
+		hours: 1,
+		..ChangeSearch::default()
+	};
+	let found = find_changes(db, &search, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(found.rows, [] as [Value; 0]);
+
+	let history = HistorySearch {
+		system: Some("Alpha".into()),
+		days: 1,
+		..HistorySearch::default()
+	};
+	let found = read_history(db, &history).await?.context("a system")?;
+	let population: Vec<_> = found["population"]
+		.as_array()
+		.context("population")?
+		.iter()
+		.map(|row| row["population"].clone())
+		.collect();
+	assert_eq!(population, [5000, 6000], "with the one from before");
+	assert_eq!(found["influence"].as_array().map(Vec::len), Some(2));
+	let history = HistorySearch {
+		station_id: Some("1000".into()),
+		commodity: Some("platinum".into()),
+		..HistorySearch::default()
+	};
+	let found = read_history(db, &history).await?.context("a station")?;
+	assert_eq!(found["prices"].as_array().map(Vec::len), Some(1));
+	assert_eq!(found["prices"][0]["changes"][1]["sell_price"], 1800);
+	let both = HistorySearch::default();
+	assert!(read_history(db, &both).await.unwrap_err().is::<Refused>());
+	Ok(())
+}
+
+/// Numbers that look random and are the same each time.
+fn scatter(seed: u32) -> f64 {
+	let mixed = seed
+		.wrapping_mul(2_654_435_761)
+		.rotate_left(13)
+		.wrapping_mul(2_246_822_519);
+	f64::from(mixed ^ (mixed >> 15)) / f64::from(u32::MAX)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
+	let places: Vec<[f64; 3]> = (0..900)
+		.map(|at| [0, 1, 2].map(|axis| (scatter(at * 3 + axis) * 400.0 - 200.0).round()))
+		.collect();
+	let systems: Vec<_> = (100..)
+		.zip(&places)
+		.map(|(number, at)| {
+			let name = format!("Star {number}");
+			system(
+				&name,
+				number,
+				*at,
+				&json!({"bodies": [planet(&name, 1, &json!({"materials": {"Iron": number % 31}}))]}),
+			)
+		})
+		.collect();
+	let mut galaxy = Galaxy::new(&systems).await?;
+	let db = &mut galaxy.db;
+	for (turn, center) in [[0.0; 3], [-150.0, 60.0, 190.0], [33.0, -64.0, 31.9]]
+		.into_iter()
+		.enumerate()
+	{
+		let near = Near {
+			center,
+			radius_ly: 70.0 + 40.0 * f64::from(u8::try_from(turn)?),
+			limit: 40,
+		};
+		let distance = |at: &[f64; 3]| {
+			(0..3)
+				.map(|axis| (at[axis] - center[axis]).powi(2))
+				.sum::<f64>()
+				.sqrt()
+		};
+		let mut expected: Vec<_> = (100_u32..)
+			.zip(&places)
+			.map(|(number, at)| (distance(at), number))
+			.filter(|(distance, _)| *distance <= near.radius_ly)
+			.collect();
+		expected.sort_by(|a, b| a.0.total_cmp(&b.0));
+		let found = find_systems(db, &SystemSearch::default(), &near, DEFAULT_TIME).await?;
+		assert!(found.search_complete);
+		let distances: Vec<_> = found
+			.rows
+			.iter()
+			.map(|row| row["distance_ly"].as_f64().unwrap_or_default())
+			.collect();
+		assert_eq!(distances.len(), expected.len().min(near.limit));
+		for (found, (expected, _)) in distances.iter().zip(&expected) {
+			assert!((found - expected).abs() < 0.01, "{found} is not {expected}");
+		}
+
+		expected.sort_by(|a, b| (b.1 % 31).cmp(&(a.1 % 31)).then(a.0.total_cmp(&b.0)));
+		let richest = BodySearch {
+			materials: vec![MaterialFilter {
+				name: "iron".into(),
+				min_percent: 0.0,
+			}],
+			order: BodyOrder::Material,
+			..BodySearch::default()
+		};
+		let found = find_bodies(db, &richest, &near, DEFAULT_TIME).await?;
+		let expected: Vec<_> = expected
+			.iter()
+			.take(near.limit)
+			.map(|(_, number)| f64::from(number % 31))
+			.collect();
+		let found: Vec<_> = found
+			.rows
+			.iter()
+			.map(|row| {
+				row["materials_percent"]["iron"]
+					.as_f64()
+					.unwrap_or_default()
+			})
+			.collect();
+		assert_eq!(found, expected);
+	}
+
+	let nothing = find_systems(db, &SystemSearch::default(), &near(50.0), Duration::ZERO).await?;
+	assert!(!nothing.search_complete, "there was no time");
+	assert_eq!(nothing.rows, [] as [Value; 0]);
+	let unknown = SystemSearch {
+		governments: texts(&["tea party"]),
+		..SystemSearch::default()
+	};
+	let refused = find_systems(db, &unknown, &near(50.0), DEFAULT_TIME)
+		.await
+		.unwrap_err();
+	assert!(refused.to_string().contains("democracy"), "{refused}");
+	let outside = find_systems(db, &SystemSearch::default(), &near(f64::NAN), DEFAULT_TIME).await;
+	assert!(outside.unwrap_err().is::<Refused>());
+	Ok(())
+}

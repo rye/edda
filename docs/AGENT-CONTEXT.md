@@ -47,7 +47,8 @@ holds and describes the typed schema that replaces them. The
 [model crate](../edda-galaxy-model) has its names, codes and units, and
 [reads both sources](design/GALAXY-SOURCES.md) into them. The
 [store crate](../edda-galaxy-store) creates, loads and merges the typed tables in
-the PostgreSQL schema `galaxy`; no search reads them yet.
+the PostgreSQL schema `galaxy`, and the [search crate](../edda-galaxy-search)
+[answers questions](design/GALAXY-STORAGE.md#searches) from them.
 
 **Tiered V1, integrated opt-in implementation:** consult
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local

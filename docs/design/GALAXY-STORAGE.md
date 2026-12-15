@@ -259,6 +259,45 @@ populations. Old price rows can be thinned to one per day.
 | One compressed record per system, with a few typed columns | No smaller than typed columns, and a filter on anything else has to decompress it |
 | Keep both stores behind one read function | Keeps both write paths and two copies; this is what reads do today |
 
+## Searches
+
+[`edda-galaxy-search`](../../edda-galaxy-search) only reads the typed tables.
+
+| Question | Function |
+| --- | --- |
+| Systems by population, society, power, star, factions, conflicts, signal sources, bodies, or fit to colonize | `find_systems` |
+| Bodies by class, surface, materials, signals, rings and reserve level | `find_bodies` |
+| Stations by type, place, pad, owner, services, modules and ships | `find_stations` |
+| Where to buy or sell a commodity, carriers included, and who sells rare goods | `find_markets` |
+| Pairs of stations with the best cargo there and back | `find_trades` |
+| Hotspots of a mineral, with the best prices for it | `find_hotspots` |
+| Bodies with the most of a raw material, each with the nearest trader | `find_materials` |
+| Where population, influence or prices changed | `find_changes` |
+| How they changed in one place | `read_history` |
+| One system, or the stops of a route, with everything in them | `read_systems` |
+| One station with its market and outfitting | `read_station` |
+| The values that a filter knows | `list_terms` |
+
+A search near a point has no index for its filters. It reads the map cells around
+the point in shells, from the inside out, follows the keys to the other tables,
+and keeps the rows that match. With enough rows it stops, so what is common is
+found at once, and what is rare costs as much as the space it has to look through.
+When the time is up the search answers with what it has, `search_complete` is
+false, and nothing is missing nearer than `searched_radius_ly`. A search that
+ranks, for example by price, has to see the whole radius first.
+
+A trade pair is computed and not stored: the nearest markets are read once, at
+most 1,500, and compared in memory.
+
+No source says which materials a trader exchanges. The search goes by the
+economy of the station: raw at extraction and refinery, manufactured at
+industrial, encoded at high tech and military.
+
+For questions about all bodies at once, such as a statistical model, read
+`galaxy.body` directly. Its columns have units in their names, and
+`galaxy.term` explains the codes. With a copy of the tables on another server, a
+long scan doesn't slow the searches.
+
 ## Plan
 
 Each step ships alone. Until the last one the tables in use stay as they are, and

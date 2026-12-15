@@ -1,0 +1,51 @@
+//! Runs one search from the command line: `search body '{"landable": true}' 0 0 0 100`.
+use anyhow::{Result, bail};
+use edda_galaxy_search::{
+	DEFAULT_TIME, Near, find_bodies, find_changes, find_hotspots, find_markets, find_materials,
+	find_stations, find_systems, find_trades, list_terms, read_history, read_station, read_systems,
+};
+use sqlx::{Connection, PgConnection};
+use std::time::Instant;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+	let arguments: Vec<_> = std::env::args().skip(1).collect();
+	let [kind, search, x, y, z, radius] = &arguments[..] else {
+		bail!("usage: search KIND JSON X Y Z RADIUS");
+	};
+	let near = Near {
+		center: [x.parse()?, y.parse()?, z.parse()?],
+		radius_ly: radius.parse()?,
+		limit: 5,
+	};
+	let mut db = PgConnection::connect(&std::env::var("DATABASE_URL")?).await?;
+	let start = Instant::now();
+	macro_rules! run {
+		($find:ident) => {
+			serde_json::to_value(
+				$find(&mut db, &serde_json::from_str(search)?, &near, DEFAULT_TIME).await?,
+			)?
+		};
+		($read:ident, $with:tt) => {
+			serde_json::to_value($read(&mut db, &serde_json::from_str(search)?).await?)?
+		};
+	}
+	let found = match &**kind {
+		"body" => run!(find_bodies),
+		"system" => run!(find_systems),
+		"station" => run!(find_stations),
+		"market" => run!(find_markets),
+		"trade" => run!(find_trades),
+		"hotspot" => run!(find_hotspots),
+		"material" => run!(find_materials),
+		"change" => run!(find_changes),
+		"history" => run!(read_history, ()),
+		"read-system" => run!(read_systems, ()),
+		"read-station" => run!(read_station, ()),
+		"terms" => serde_json::to_value(list_terms(&mut db, search).await?)?,
+		_ => bail!("no such search"),
+	};
+	println!("{}", serde_json::to_string_pretty(&found)?);
+	eprintln!("{} ms", start.elapsed().as_millis());
+	Ok(())
+}

@@ -1,0 +1,201 @@
+//! Everything about one system or station, and systems by name.
+use crate::{body, refuse, station, system, terms::name_of};
+use anyhow::{Result, ensure};
+use edda_galaxy_model::{
+	address::SystemAddress,
+	names::address_of,
+	report::MATERIALS,
+	vocabulary::{BODY_SIGNAL, LUMINOSITY},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::PgConnection;
+use std::fmt::Write;
+
+/// Systems that one request may name.
+const MOST_SYSTEMS: usize = 100;
+
+/// Which systems, and how much about them.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct SystemRead {
+	/// Names in any letter case, or addresses as decimal strings. Up to 100, for
+	/// example the stops of a route.
+	pub systems: Vec<String>,
+	/// With every body, ring, signal and organism.
+	pub bodies: bool,
+	/// With every station, settlement and carrier.
+	pub stations: bool,
+}
+
+/// The address and position of a system.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+	pub address: i64,
+	pub position_ly: [f64; 3],
+}
+
+/// Finds a system by its name in any letter case or its address.
+///
+/// # Errors
+/// Returns an error if the database fails.
+pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>> {
+	let name = system.trim();
+	// A generated name spells its address.
+	let address = name
+		.parse::<i64>()
+		.ok()
+		.or_else(|| address_of(name).map(SystemAddress::to_i64));
+	let found: Option<(i64, f32, f32, f32)> = match address {
+		Some(address) => {
+			sqlx::query_as("SELECT address, x, y, z FROM galaxy.system WHERE address = $1")
+				.bind(address)
+				.fetch_optional(&mut *db)
+				.await?
+		}
+		None => None,
+	};
+	let found = match found {
+		Some(found) => Some(found),
+		// Two systems can have one name. The busier one is the likelier meaning.
+		None => {
+			sqlx::query_as(
+				"SELECT address, x, y, z FROM galaxy.system WHERE lower(name) = lower($1)
+				ORDER BY population DESC NULLS LAST, address LIMIT 1",
+			)
+			.bind(name)
+			.fetch_optional(db)
+			.await?
+		}
+	};
+	Ok(found.map(|(address, x, y, z)| Place {
+		address,
+		position_ly: [x, y, z].map(f64::from),
+	}))
+}
+
+/// Reads systems in the order of the request. One that nobody reported gives
+/// null.
+///
+/// # Errors
+/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
+/// the database fails.
+pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result<Vec<Value>> {
+	ensure!(
+		(1..=MOST_SYSTEMS).contains(&request.systems.len()),
+		refuse("name 1 to 100 systems")
+	);
+	let mut statement = format!("SELECT {} - 'distance_ly'", system::answer("f"));
+	if request.bodies {
+		let _ = write!(
+			statement,
+			" || jsonb_build_object('bodies', (SELECT jsonb_agg({} ORDER BY b.body_id)
+				FROM (SELECT f.address AS system_address, f.region, f.name AS system_name, f.x, f.y, f.z,
+					f.distance) AS g, galaxy.body AS b WHERE b.system_address = g.system_address))",
+			whole_body()
+		);
+	}
+	if request.stations {
+		let _ = write!(
+			statement,
+			" || jsonb_build_object('stations', (SELECT jsonb_agg({} - 'system' - 'distance_ly'
+					ORDER BY t.arrival_ls NULLS LAST, t.id)
+				FROM (SELECT *, 0::float8 AS distance FROM galaxy.station AS a
+					WHERE a.system_address = f.address) AS t))",
+			station::answer("t")
+		);
+	}
+	statement +=
+		" FROM (SELECT *, 0::float8 AS distance FROM galaxy.system WHERE address = $1) AS f";
+	let mut answers = Vec::with_capacity(request.systems.len());
+	for name in &request.systems {
+		let found = match locate(db, name).await? {
+			Some(place) => {
+				sqlx::query_scalar(&statement)
+					.bind(place.address)
+					.fetch_optional(&mut *db)
+					.await?
+			}
+			None => None,
+		};
+		answers.push(found.unwrap_or(Value::Null));
+	}
+	Ok(answers)
+}
+
+/// SQL for every fact about a body `b` of a system `g`: the columns as they are,
+/// with names in place of codes.
+fn whole_body() -> String {
+	let mut coded = String::from(
+		"'system_address', 'kind', 'class', 'luminosity', 'atmosphere', 'volcanism', 'terraforming',
+			'reserve', 'scan_source', 'designation', 'name'",
+	);
+	for name in MATERIALS {
+		let _ = write!(coded, ", 'material_{name}_pct'");
+	}
+	format!(
+		"jsonb_strip_nulls((to_jsonb(b) - ARRAY[{coded}]) || ({answer} - 'system' - 'distance_ly')
+			|| jsonb_build_object(
+				'kind', CASE b.kind WHEN 1 THEN 'barycenter' WHEN 2 THEN 'star' WHEN 3 THEN 'planet' END,
+				'luminosity', {luminosity},
+				'organisms', (SELECT jsonb_agg(jsonb_build_object('genus', {genus}, 'species', o.species,
+						'variant', o.variant, 'first_observed_at', o.first_observed_at,
+						'last_observed_at', o.last_observed_at) ORDER BY o.species)
+					FROM galaxy.body_organism AS o
+					WHERE o.system_address = b.system_address AND o.body_id = b.body_id)))",
+		answer = body::answer("g"),
+		luminosity = name_of(&LUMINOSITY, "b.luminosity"),
+		genus = name_of(&BODY_SIGNAL, "o.genus"),
+	)
+}
+
+/// Which stations, and how much about them.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct StationRead {
+	/// The game's market ID as a decimal string, as the searches give it.
+	pub id: String,
+	/// With everything that it buys and sells.
+	pub market: bool,
+	/// With the modules and ships for sale.
+	pub outfitting: bool,
+}
+
+/// Reads one station, or nothing if nobody reported it.
+///
+/// # Errors
+/// Returns [`crate::Refused`] if the ID is not a number, and other errors if the
+/// database fails.
+pub async fn read_station(db: &mut PgConnection, request: &StationRead) -> Result<Option<Value>> {
+	let id: i64 = request
+		.id
+		.trim()
+		.parse()
+		.map_err(|_| refuse("the ID of a station is a number"))?;
+	let mut statement = format!("SELECT {} - 'distance_ly'", station::answer("t"));
+	if request.market {
+		statement += " || jsonb_build_object('market', (SELECT jsonb_agg(jsonb_build_object(
+					'commodity', coalesce(c.name, c.symbol), 'category', c.category, 'rare', c.rare,
+					'buy_price', m.buy_price, 'sell_price', m.sell_price, 'supply', m.supply,
+					'demand', m.demand) ORDER BY c.category, c.name)
+				FROM galaxy.market AS m JOIN galaxy.commodity AS c ON c.id = m.commodity_id
+				WHERE m.station_id = t.id),
+			'prohibited', (SELECT jsonb_agg(coalesce(c.name, c.symbol) ORDER BY c.name)
+				FROM galaxy.commodity AS c WHERE c.id = ANY(t.prohibited)))";
+	}
+	if request.outfitting {
+		statement += " || jsonb_build_object('modules', (SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+					'name', coalesce(c.name, c.symbol), 'class', c.class, 'rating', c.rating, 'ship', c.ship,
+					'category', c.category)) ORDER BY c.category, c.name, c.class, c.rating)
+				FROM galaxy.module AS c WHERE c.id = ANY(t.modules)),
+			'ships', (SELECT jsonb_agg(coalesce(c.name, c.symbol) ORDER BY c.name)
+				FROM galaxy.ship AS c WHERE c.id = ANY(t.ships)))";
+	}
+	statement += " FROM (SELECT *, 0::float8 AS distance FROM galaxy.station WHERE id = $1) AS t";
+	Ok(sqlx::query_scalar(&statement)
+		.bind(id)
+		.fetch_optional(db)
+		.await?)
+}

@@ -452,12 +452,15 @@ async fn sql_derives_the_same_names() -> Result<()> {
 			cases.push((address, None));
 		}
 	}
-	for (id, _, size, cube) in regions() {
-		let cube = Cube::new(size, cube).context("a cube")?;
-		cases.push((
-			SystemAddress::from_parts(cube, 7).context("a number")?,
-			Some(id),
-		));
+	for (id, _, smallest, first) in regions() {
+		for size in smallest..8 {
+			let position = first.map(|at| (at >> (size - smallest)) + 1);
+			let cube = Cube::new(size, position).context("a cube")?;
+			cases.push((
+				SystemAddress::from_parts(cube, 7).context("a number")?,
+				Some(id),
+			));
+		}
 	}
 	let addresses: Vec<_> = cases.iter().map(|(address, _)| address.to_i64()).collect();
 	let ids: Vec<_> = cases

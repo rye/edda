@@ -510,6 +510,13 @@ could be stored, but would make later reads or writes fail or become slow. An
 archive import skips these records and counts them as `implausible` in its
 progress file.
 
+The game can write a `Location` event before it has loaded the station the player
+is docked at. Such a message is `ignored` with the reason `station_not_loaded`,
+and nothing of it is stored. It must be a docked `Location` without a station
+name and type, whose `MarketID` is the placeholder 18446744073709551615 or that
+number rounded to 2^64. Any other message with an unusable market identity is
+still `rejected`, so that it gets noticed.
+
 A message whose own data PostgreSQL refuses is rejected too, such as a NUL in a
 name, an invalid date or a name too long for an index: SQLSTATE class 22,
 class 23 and 54000. Everything the message wrote is rolled back, and the held

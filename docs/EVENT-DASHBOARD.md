@@ -124,8 +124,8 @@ the column again every minute.
 | `kinds` | Up to 64 combinations of `schema`, `event`, `classification` and `reason` with `messages`, `held`, `last_sequence` and `last_at`, the most held first |
 | `spool` | Payload `bytes` against `quota_bytes`, `file_bytes` on disk, `oldest_sequence` and `oldest_at`. `quota_bytes` is null for a worker that runs without retention |
 
-`reason` says why a message was `ignored`: `older_observation`, `unchanged` or
-`future_observation`.
+`reason` says why a message was `ignored`: `older_observation`, `unchanged`,
+`future_observation` or [`station_not_loaded`](GALAXY-SYNC.md).
 
 The EDDN feed serves one source per client. It keeps the client's current
 source (sent back as `source` with the cursor) while that source is live.

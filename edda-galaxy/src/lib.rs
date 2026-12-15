@@ -47,6 +47,7 @@ pub use storage_descriptions::{index_description, table_description};
 #[path = "../../edda-galaxy-sync/tests/tiered_measurement/footprint.rs"]
 pub(crate) mod test_footprint;
 pub mod tiered;
+mod unusable;
 pub mod write_timing;
 pub use chunks::{
 	PreparedSpanshChunk, SpanshPreparationBatch, SpanshSourceBatch, compact_records,
@@ -130,7 +131,8 @@ pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Res
 pub struct IngestReport {
 	pub classification: &'static str,
 	/// Why an `ignored` observation changed nothing: `older_observation`,
-	/// `future_observation` or `unchanged`. Absent for every other outcome.
+	/// `future_observation`, `unchanged` or `station_not_loaded`. Absent for
+	/// every other outcome.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub reason: Option<&'static str>,
 	pub applied: u64,
@@ -459,6 +461,12 @@ async fn ingest_eddn_inner(
 	envelope: &Value,
 	source: &str,
 ) -> Result<IngestReport> {
+	if let Some(reason) = unusable::reason(envelope) {
+		return Ok(IngestReport {
+			reason: Some(reason),
+			..ignored()
+		});
+	}
 	let now = SystemTime::now().into();
 	let latest = latest_observation_time(now);
 	// Header/uploader/gateway/source are deliberately absent from identity.

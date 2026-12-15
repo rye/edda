@@ -195,6 +195,7 @@ test("names, reasons and classes this page does not know appear verbatim", () =>
 	expect(groups(outcomes({ counts: { retired: 0 } }))).not.toHaveProperty("retired");
 	expect(summarize(ready(outcomes({ counts: { ...handledOnly, merged: 7 }, kinds: [] }))).headline).toBe("No message was rejected.");
 	expect(why({ classification: "ignored", reason: "older_observation" })).toBe("Nothing to store: older than what is stored");
+	expect(why({ classification: "ignored", reason: "station_not_loaded" })).toBe("Nothing to store: sent before the game had loaded the station");
 	expect(why({ classification: "deferred_unlocated_or_ambiguous", reason: "outcome_unknown" })).toContain("a replay settles it");
 	expect(why({ classification: "ignored", reason: "new_reason" })).toBe("Nothing to store: new_reason");
 });

@@ -1100,6 +1100,46 @@ async fn a_refused_message_stays_held_with_its_new_error_and_the_run_continues()
 	Ok(())
 }
 
+/// The worker ignores such a message, and a replay settles one that an older
+/// build rejected. A similar message that is not the known placeholder stays.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn a_location_sent_before_its_station_loaded_is_dropped() -> Result<()> {
+	let mut fixture = Fixture::start().await?;
+	let root = fixture.root().to_owned();
+	let location = |market: f64| {
+		message(
+			"journal/1",
+			&json!({"event":"Location","timestamp":"2026-10-31T00:00:00Z","Docked":true,"StarSystem":"Beta","SystemAddress":2,
+				"StarPos":[2,0,0],"Body":"Port","BodyID":46,"BodyType":"Station","MarketID":market}),
+		)
+	};
+	let unloaded = location(18_446_744_073_709_551_616.0);
+	fixture
+		.project(&[unloaded.clone(), unloaded, location(1.5)])
+		.await?;
+	let rejected = |held: &BTreeMap<u64, (String, Option<String>)>| {
+		assert!(held.values().all(|(outcome, _)| outcome == "rejected"));
+		held.keys().copied().collect::<Vec<_>>()
+	};
+	assert_eq!(rejected(&held(&root)?), [3]);
+	fixture.hold(1, Classification::Rejected, "an earlier error")?;
+	assert_eq!(rejected(&held(&root)?), [1, 3]);
+
+	let report = fixture.replay(&["--apply"]).await?;
+	assert_eq!(results(&report), counts([("ignored", 1), ("rejected", 1)]));
+	let reasons = report["results"].as_array().unwrap().iter();
+	assert!(
+		reasons
+			.clone()
+			.any(|row| row["reason"] == "station_not_loaded")
+	);
+	assert_eq!(rejected(&held(&root)?), [3]);
+	let stored = "SELECT (SELECT count(*) FROM edda_galaxy.entity)+(SELECT count(*) FROM edda_galaxy.evidence)";
+	assert_eq!(fixture.scalar(stored).await?, 0);
+	Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
 async fn an_interrupted_replay_records_its_progress_and_continues() -> Result<()> {

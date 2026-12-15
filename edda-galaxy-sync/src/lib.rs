@@ -19,6 +19,7 @@ pub mod eddn_status;
 mod explorer_tiles;
 mod footfall_replay;
 mod gaps;
+mod import_hold;
 mod import_progress;
 mod parser;
 #[cfg(test)]

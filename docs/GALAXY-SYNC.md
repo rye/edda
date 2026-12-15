@@ -1508,6 +1508,30 @@ crash completes any remaining removals. Each cycle lists its retirements in
 `maintenance.json`. To verify retired bytes again, restore the original
 generation matching its pinned manifest and receipt.
 
+### Hold an import
+
+`import-hold` delays the next import without stopping `maintain`:
+
+```sh
+"$SYNC" --root "$ROOT" import-hold set --hours 8 --reason "Compare the dump first"
+"$SYNC" --root "$ROOT" import-hold show
+"$SYNC" --root "$ROOT" import-hold release
+```
+
+Use the root of the running `maintain`. It still discovers, downloads and
+verifies the next dump, then waits with the phase `held` and logs the path of
+the dump. The lease and query performance collection continue. The import starts
+within seconds of the release, or when the hold expires after `--hours` (1 to
+72). Every cycle waits, including `--once` and one that resumes a partial import
+after a restart.
+
+A hold does not pause an import that is already running, and it does not affect
+direct imports or `reconcile`. A hold file that cannot be read fails the cycle
+instead of letting an import start. Until the import finishes, `maintain` does
+not look for newer dumps.
+
+### Query performance during maintenance
+
 While `maintain` holds its lease, it also records which SQL statements use the
 database and what looks wrong. See [query performance](QUERY-PERFORMANCE.md) for
 the server settings, the report and the cost. This runs on its own connection,
@@ -2828,7 +2852,9 @@ root. Every located system is compared, whatever the configured scope.
 "$SYNC" compare-dump --input galaxy_1day.json.gz --every 20 --limit 5000
 ```
 
-Compare a dump before its import starts. The import replaces the state that the
+Compare a dump before its import starts. [Hold the import](#hold-an-import) to
+keep `maintain` running meanwhile, and use the dump path from its log as
+`--input`. The import replaces the state that the
 comparison needs, so an imported dump reports only `times_only` systems, and a
 dump that is being imported gives a mixture.
 

@@ -1,7 +1,7 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Progress, ResourceGuard,
-	atomic, download, import_with_shutdown, is_clean_import_stop, load, load_month_pin, lock,
-	retirement, scope, spansh_chain, storage,
+	atomic, download, import_hold, import_with_shutdown, is_clean_import_stop, load,
+	load_month_pin, lock, retirement, scope, spansh_chain, storage,
 };
 #[cfg(test)]
 use crate::{configure_scope, init};
@@ -100,6 +100,8 @@ pub(crate) async fn maintain_snapshot(
 	} else {
 		fetched?;
 	}
+	// The verified dump is on disk, so it can be read while its import waits.
+	hold(root, url, fence, &a, &mut shutdown).await?;
 	let scope_hash = scope::Scope::load(root)?.id();
 	let checkpoint = root
 		.join("imports")
@@ -141,6 +143,26 @@ pub(crate) async fn maintain_snapshot(
 		"spansh_coverage":state.status()}),
 		stopped,
 	))
+}
+
+async fn hold(
+	root: &Path,
+	url: Option<&str>,
+	fence: Option<&super::Fence>,
+	a: &Artifact,
+	shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
+) -> Result<()> {
+	import_hold::wait(root, shutdown, async |hold| {
+		let path = root.join("artifacts").join(format!("{}.artifact", a.id()));
+		eprintln!(
+			"Holding the import of {} until {}: {}",
+			path.display(),
+			hold.until,
+			hold.reason
+		);
+		super::artifact_status(url, fence, a, "held", None).await
+	})
+	.await
 }
 
 fn legacy_month_bootstrap(

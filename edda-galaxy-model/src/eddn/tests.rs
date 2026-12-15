@@ -52,6 +52,8 @@ fn the_address_must_fit_the_place() {
 	assert!(message("journal/1", jump).is_ok());
 	let elsewhere = json!({"event": "FSDJump", "StarPos": [0.0, 0.0, 0.0]});
 	assert!(message("journal/1", elsewhere).is_err());
+	let future = json!({"event": "FSDJump", "timestamp": "2198-09-24T02:41:44Z"});
+	assert!(message("journal/1", future).is_err());
 	let other_name = json!({"event": "FSDJump", "StarSystem": "Col 359 Sector IL-V c3-7"});
 	assert!(message("journal/1", other_name).is_err());
 }

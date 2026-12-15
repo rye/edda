@@ -45,8 +45,9 @@ The public commodity query does not join the private `Market.json` history in
 this checkout. [Galaxy storage](design/GALAXY-STORAGE.md) says what each table
 holds and describes the typed schema that replaces them. The
 [model crate](../edda-galaxy-model) has its names, codes and units, and
-[reads both sources](design/GALAXY-SOURCES.md) into them; nothing reads or writes
-the typed tables yet.
+[reads both sources](design/GALAXY-SOURCES.md) into them. The
+[store crate](../edda-galaxy-store) creates, loads and merges the typed tables in
+the PostgreSQL schema `galaxy`; no search reads them yet.
 
 **Tiered V1, integrated opt-in implementation:** consult
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local

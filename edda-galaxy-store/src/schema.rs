@@ -1,0 +1,265 @@
+//! Creating the schema and keeping its vocabularies up to date.
+use crate::{copy::Rows, send};
+use anyhow::{Context, Result, ensure};
+use edda_galaxy_model::{
+	catalog::{COMMODITIES, MODULES, SHIPS},
+	names::{regions, sectors},
+	vocabulary::{ALL, FIRST_NEW_CODE},
+};
+use sqlx::{Connection, PgConnection};
+
+const TABLES: i32 = 69;
+const INDEXES: i32 = 70;
+/// The lock of everything that changes the schema.
+const LOCK: i64 = 0x6761_6c61_7879;
+
+/// Creates what is missing of the schema and adds the model's new terms.
+///
+/// # Errors
+/// Returns an error if a statement fails, or if the database was set up by a
+/// newer program. Nothing is changed then.
+pub async fn install(db: &mut PgConnection) -> Result<()> {
+	create_tables(db).await?;
+	create_indexes(db).await
+}
+
+/// Creates the tables without the indexes that a first load builds at its end.
+///
+/// # Errors
+/// As for [`install`].
+pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
+	let mut tx = db.begin().await?;
+	sqlx::query("SELECT pg_advisory_xact_lock($1)")
+		.bind(LOCK)
+		.execute(&mut *tx)
+		.await?;
+	if !is_applied(&mut tx, TABLES).await? {
+		sqlx::raw_sql(include_str!("../../migrations/0069_galaxy_schema.sql"))
+			.execute(&mut *tx)
+			.await
+			.context("failed to create the galaxy schema")?;
+		fill_names(&mut tx).await?;
+		record(&mut tx, TABLES).await?;
+		grant_reader(&mut tx).await?;
+	}
+	let newest: i32 = sqlx::query_scalar("SELECT max(version) FROM galaxy.migration")
+		.fetch_one(&mut *tx)
+		.await?;
+	ensure!(
+		newest <= INDEXES,
+		"a newer program set up the galaxy schema (version {newest})"
+	);
+	add_terms(&mut tx).await?;
+	tx.commit().await?;
+	Ok(())
+}
+
+/// Creates the keys and indexes, each in a transaction of its own. If this is
+/// interrupted, the next time goes on with the first one that is missing.
+///
+/// # Errors
+/// As for [`install`].
+pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
+	for (step, statement) in (0_i64..).zip(index_statements()) {
+		let mut tx = db.begin().await?;
+		sqlx::query("SELECT pg_advisory_xact_lock($1)")
+			.bind(LOCK)
+			.execute(&mut *tx)
+			.await?;
+		let is_new = sqlx::query(
+			"INSERT INTO galaxy.progress (task, step) VALUES ('indexes', $1) ON CONFLICT DO NOTHING",
+		)
+		.bind(step)
+		.execute(&mut *tx)
+		.await?
+		.rows_affected();
+		if is_new == 1 {
+			sqlx::raw_sql(statement)
+				.execute(&mut *tx)
+				.await
+				.with_context(|| format!("failed: {statement}"))?;
+		}
+		tx.commit().await?;
+	}
+	sqlx::query("INSERT INTO galaxy.migration (version) VALUES ($1) ON CONFLICT DO NOTHING")
+		.bind(INDEXES)
+		.execute(db)
+		.await?;
+	Ok(())
+}
+
+fn index_statements() -> impl Iterator<Item = &'static str> {
+	include_str!("../../migrations/0070_galaxy_indexes.sql")
+		.split_inclusive(";\n")
+		.map(str::trim)
+		.filter(|statement| !statement.is_empty())
+}
+
+/// Whether the schema is there with its indexes, so that reports can be merged.
+///
+/// # Errors
+/// Returns an error if the database cannot be read.
+pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
+	is_applied(db, INDEXES).await
+}
+
+async fn is_applied(db: &mut PgConnection, version: i32) -> Result<bool> {
+	let exists: bool = sqlx::query_scalar("SELECT to_regclass('galaxy.migration') IS NOT NULL")
+		.fetch_one(&mut *db)
+		.await?;
+	if !exists {
+		return Ok(false);
+	}
+	Ok(
+		sqlx::query_scalar("SELECT EXISTS (SELECT FROM galaxy.migration WHERE version = $1)")
+			.bind(version)
+			.fetch_one(db)
+			.await?,
+	)
+}
+
+async fn record(db: &mut PgConnection, version: i32) -> Result<()> {
+	sqlx::query("INSERT INTO galaxy.migration (version) VALUES ($1)")
+		.bind(version)
+		.execute(db)
+		.await?;
+	Ok(())
+}
+
+async fn fill_names(db: &mut PgConnection) -> Result<()> {
+	let mut rows = Rows::new(4);
+	for (sector, name) in sectors() {
+		let [x, y, z] = sector.0.map(i16::from);
+		rows.row().put(x).put(y).put(z).put(name);
+	}
+	send(db, "galaxy.sector (x, y, z, name)", &mut rows).await?;
+	let mut rows = Rows::new(6);
+	for (id, name, size, cube) in regions() {
+		let [x, y, z] = cube.map(|at| i16::try_from(at).unwrap_or(i16::MAX));
+		rows.row()
+			.put(id.0)
+			.put(name)
+			.put(i16::from(size))
+			.put(x)
+			.put(y)
+			.put(z);
+	}
+	send(db, "galaxy.region (id, name, size, x, y, z)", &mut rows).await
+}
+
+/// Adds the terms that the model has gained since the last time, and corrects
+/// names that it has changed.
+async fn add_terms(db: &mut PgConnection) -> Result<()> {
+	let (mut vocabularies, mut codes, mut names) = (Vec::new(), Vec::new(), Vec::new());
+	for vocabulary in ALL {
+		if matches!(vocabulary.name, "commodity" | "module" | "ship") {
+			continue;
+		}
+		for term in vocabulary.terms() {
+			ensure!(term.code < FIRST_NEW_CODE);
+			vocabularies.push(vocabulary.name);
+			codes.push(term.code);
+			names.push(&*term.name);
+		}
+	}
+	sqlx::query(
+		"INSERT INTO galaxy.term AS t (vocabulary, code, name, known)
+		SELECT *, true FROM unnest($1::text[], $2::smallint[], $3::text[])
+		ON CONFLICT (vocabulary, code) DO UPDATE SET name = excluded.name
+		WHERE t.name <> excluded.name",
+	)
+	.bind(&vocabularies)
+	.bind(&codes)
+	.bind(&names)
+	.execute(&mut *db)
+	.await?;
+
+	let ids = |count: usize| (1..=i16::try_from(count).unwrap_or(i16::MAX)).collect::<Vec<_>>();
+	let items = &*COMMODITIES;
+	sqlx::query(
+		"INSERT INTO galaxy.commodity AS t (id, symbol, game_id, name, category, rare)
+		SELECT * FROM unnest($1::smallint[], $2::text[], $3::bigint[], $4::text[], $5::text[],
+			$6::boolean[])
+		ON CONFLICT (id) DO UPDATE SET symbol = excluded.symbol, game_id = excluded.game_id,
+			name = excluded.name, category = excluded.category, rare = excluded.rare
+		WHERE t IS DISTINCT FROM excluded",
+	)
+	.bind(ids(items.len()))
+	.bind(items.iter().map(|one| one.symbol).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.game_id).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.name).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.category).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.rare).collect::<Vec<_>>())
+	.execute(&mut *db)
+	.await?;
+
+	let items = &*MODULES;
+	sqlx::query(
+		"INSERT INTO galaxy.module AS t (id, symbol, game_id, name, category, class, rating, ship)
+		SELECT * FROM unnest($1::smallint[], $2::text[], $3::bigint[], $4::text[], $5::text[],
+			$6::smallint[], $7::text[], $8::text[])
+		ON CONFLICT (id) DO UPDATE SET symbol = excluded.symbol, game_id = excluded.game_id,
+			name = excluded.name, category = excluded.category, class = excluded.class,
+			rating = excluded.rating, ship = excluded.ship
+		WHERE t IS DISTINCT FROM excluded",
+	)
+	.bind(ids(items.len()))
+	.bind(items.iter().map(|one| one.symbol).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.game_id).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.name).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.category).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.class).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.rating).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.ship).collect::<Vec<_>>())
+	.execute(&mut *db)
+	.await?;
+
+	let items = &*SHIPS;
+	sqlx::query(
+		"INSERT INTO galaxy.ship AS t (id, symbol, game_id, name)
+		SELECT * FROM unnest($1::smallint[], $2::text[], $3::bigint[], $4::text[])
+		ON CONFLICT (id) DO UPDATE SET symbol = excluded.symbol, game_id = excluded.game_id,
+			name = excluded.name
+		WHERE t IS DISTINCT FROM excluded",
+	)
+	.bind(ids(items.len()))
+	.bind(items.iter().map(|one| one.symbol).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.game_id).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.name).collect::<Vec<_>>())
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
+/// Lets the role that serves public queries read the schema, if there is one.
+async fn grant_reader(db: &mut PgConnection) -> Result<()> {
+	let bound: bool =
+		sqlx::query_scalar("SELECT to_regclass('edda_runtime.role_binding') IS NOT NULL")
+			.fetch_one(&mut *db)
+			.await?;
+	if !bound {
+		return Ok(());
+	}
+	let reader: Option<String> = sqlx::query_scalar(
+		"SELECT quote_ident(roles->>'public_reader') FROM edda_runtime.role_binding WHERE singleton",
+	)
+	.fetch_optional(&mut *db)
+	.await?
+	.flatten();
+	let Some(reader) = reader else { return Ok(()) };
+	let privileged: bool = sqlx::query_scalar(
+		"SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+		FROM pg_roles WHERE quote_ident(rolname) = $1",
+	)
+	.bind(&reader)
+	.fetch_one(&mut *db)
+	.await?;
+	ensure!(!privileged, "unsafe galaxy reader role");
+	sqlx::raw_sql(&format!(
+		"GRANT USAGE ON SCHEMA galaxy TO {reader};
+		GRANT SELECT ON ALL TABLES IN SCHEMA galaxy TO {reader}"
+	))
+	.execute(db)
+	.await?;
+	Ok(())
+}

@@ -1,0 +1,21 @@
+[package]
+name = "edda-galaxy-store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+edda-galaxy-model = { path = "../edda-galaxy-model" }
+edda-pg-session = { path = "../edda-pg-session" }
+fs2 = "0.4"
+serde_json.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+edda-test-support = { path = "../edda-test-support" }

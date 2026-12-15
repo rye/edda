@@ -1,0 +1,261 @@
+//! Walking outward from a point.
+use crate::{Found, refuse};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{Connection, PgConnection, Postgres, QueryBuilder, Row, postgres::PgRow};
+use std::time::{Duration, Instant};
+
+/// Edge of a map cell in light-years, as in `galaxy.cell`.
+const CELL: f64 = 32.0;
+/// About how many cells one statement may read.
+const MOST_CELLS: f64 = 20_000.0;
+
+/// Where to search, and how much to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Near {
+	/// Light-years from Sol.
+	pub center: [f64; 3],
+	pub radius_ly: f64,
+	pub limit: usize,
+}
+
+/// What a statement about one shell needs to know.
+pub(crate) struct Shell {
+	pub cells: Vec<i32>,
+	pub center: [f64; 3],
+	/// Only what is farther away than this.
+	pub inner: f64,
+	/// Nothing that is farther away than this.
+	pub outer: f64,
+}
+
+impl Near {
+	pub(crate) fn check(&self) -> Result<()> {
+		ensure!(
+			self.center
+				.iter()
+				.all(|at| at.is_finite() && at.abs() <= 100_000.0),
+			refuse("the center is not in the galaxy")
+		);
+		ensure!(
+			(0.0..=100_000.0).contains(&self.radius_ly),
+			refuse("the radius must be 0 to 100000 light-years")
+		);
+		ensure!(
+			(1..=100).contains(&self.limit),
+			refuse("the limit must be 1 to 100")
+		);
+		Ok(())
+	}
+}
+
+impl Shell {
+	fn new(center: [f64; 3], inner: f64, outer: f64) -> Self {
+		let cell = |at: f64| (at / CELL).floor();
+		let range = |axis: usize| {
+			let (from, to) = (cell(center[axis] - outer), cell(center[axis] + outer));
+			std::iter::successors(Some(from), |at| Some(at + 1.0)).take_while(move |&at| at <= to)
+		};
+		// Distances from the center to the nearest and the farthest point of a cell.
+		let span = |axis: usize, at: f64| {
+			let (from, to) = (at * CELL - center[axis], (at + 1.0) * CELL - center[axis]);
+			let near = if from > 0.0 { from } else { (-to).max(0.0) };
+			(near * near, from.abs().max(to.abs()).powi(2))
+		};
+		let mut cells = Vec::new();
+		for x in range(0) {
+			let (near_x, far_x) = span(0, x);
+			for z in range(2) {
+				let (near_z, far_z) = span(2, z);
+				if near_x + near_z > outer * outer {
+					continue;
+				}
+				for y in range(1) {
+					let (near_y, far_y) = span(1, y);
+					if near_x + near_y + near_z <= outer * outer
+						&& far_x + far_y + far_z >= inner * inner
+					{
+						cells.push(number(x, y, z));
+					}
+				}
+			}
+		}
+		cells.sort_unstable();
+		// Far apart cells of the whole galaxy can share a number.
+		cells.dedup();
+		Self {
+			cells,
+			center,
+			inner,
+			outer,
+		}
+	}
+
+	/// Adds the conditions for the position in a table with `x`, `y` and `z`.
+	pub fn bound(&self, query: &mut QueryBuilder<'_, Postgres>, table: &str) {
+		query.push(format!(
+			"galaxy.cell({table}.x, {table}.y, {table}.z) = ANY("
+		));
+		query.push_bind(self.cells.clone());
+		query.push(") AND ");
+		self.distance(query, table);
+		query.push(" <= ").push_bind(self.outer);
+		if self.inner > 0.0 {
+			query.push(" AND ");
+			self.distance(query, table);
+			query.push(" > ").push_bind(self.inner);
+		}
+	}
+
+	/// Adds the distance in light-years of a row in such a table.
+	pub fn distance(&self, query: &mut QueryBuilder<'_, Postgres>, table: &str) {
+		query.push("sqrt(");
+		for (axis, at) in ["x", "y", "z"].into_iter().zip(self.center) {
+			if axis != "x" {
+				query.push(" + ");
+			}
+			query.push(format!("({table}.{axis} - "));
+			query.push_bind(at);
+			query.push("::float8) ^ 2");
+		}
+		query.push(")");
+	}
+}
+
+/// `galaxy.cell` for a cell instead of a point in it.
+#[expect(
+	clippy::cast_possible_truncation,
+	reason = "the center is checked to be in the galaxy, and the function in SQL wraps too"
+)]
+fn number(x: f64, y: f64, z: f64) -> i32 {
+	((x as i32 & 4095) << 20) | ((z as i32 & 4095) << 8) | ((y as i32 + 128) & 255)
+}
+
+/// Which rows are the best.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Best {
+	/// The nearest, so the walk ends when there are enough.
+	Nearest,
+	/// Those with the highest `rank`, so the walk has to see the whole radius.
+	Ranked,
+}
+
+/// Runs a statement for one shell after the other. Its rows need a column `row`
+/// with the answer, `distance` in light-years, and for [`Best::Ranked`] `rank`.
+///
+/// # Errors
+/// Returns an error if a statement fails for another reason than the time.
+pub(crate) async fn walk(
+	db: &mut PgConnection,
+	near: &Near,
+	best: Best,
+	time: Duration,
+	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres>,
+) -> Result<Found> {
+	near.check()?;
+	walk_unchecked(db, near, best, time, statement).await
+}
+
+/// [`walk`] for more rows than an answer may have.
+pub(crate) async fn walk_unchecked(
+	db: &mut PgConnection,
+	near: &Near,
+	best: Best,
+	time: Duration,
+	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres>,
+) -> Result<Found> {
+	let start = Instant::now();
+	let mut rows: Vec<(f64, f64, Value)> = Vec::new();
+	let mut searched: f64 = 0.0;
+	let mut complete = false;
+	let mut step: f64 = CELL / 2.0;
+	while !complete {
+		let left = time.saturating_sub(start.elapsed());
+		if left < Duration::from_millis(50) {
+			break;
+		}
+		let most = searched.powi(3) + MOST_CELLS * CELL.powi(3) * 0.75 / std::f64::consts::PI;
+		let outer = (searched + step).min(most.cbrt()).min(near.radius_ly);
+		let shell = Shell::new(near.center, searched, outer);
+		let Some(found) = run(db, statement(&shell), left).await? else {
+			break;
+		};
+		for row in found {
+			let rank = match best {
+				Best::Nearest => 0.0,
+				Best::Ranked => row.try_get::<f64, _>("rank")?,
+			};
+			rows.push((rank, row.try_get("distance")?, row.try_get("row")?));
+		}
+		rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)));
+		rows.truncate(near.limit);
+		searched = outer;
+		complete =
+			searched >= near.radius_ly || (best == Best::Nearest && rows.len() == near.limit);
+		// A shell has about twice the space of all before it.
+		step = (searched * 0.45).max(CELL / 2.0);
+	}
+	Ok(Found {
+		rows: rows.into_iter().map(|(.., row)| row).collect(),
+		search_complete: complete,
+		searched_radius_ly: searched,
+	})
+}
+
+/// Runs one statement, or returns nothing if it takes too long.
+async fn run(
+	db: &mut PgConnection,
+	mut query: QueryBuilder<'static, Postgres>,
+	time: Duration,
+) -> Result<Option<Vec<PgRow>>> {
+	let mut tx = db.begin().await?;
+	// The server cannot know how few rows are left after the cells, and must not
+	// read a table with hundreds of millions of rows instead of following keys.
+	sqlx::raw_sql(&format!(
+		"SET LOCAL statement_timeout = {}; SET LOCAL enable_seqscan = off;
+		SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off; SET LOCAL jit = off",
+		time.as_millis().max(1)
+	))
+	.execute(&mut *tx)
+	.await?;
+	let result = query.build().fetch_all(&mut *tx).await;
+	let timeout = |error: &sqlx::Error| {
+		error
+			.as_database_error()
+			.and_then(sqlx::error::DatabaseError::code)
+			.is_some_and(|code| code == "57014")
+	};
+	match result {
+		Ok(rows) => {
+			tx.commit().await?;
+			Ok(Some(rows))
+		}
+		Err(error) if timeout(&error) => {
+			tx.rollback().await?;
+			Ok(None)
+		}
+		Err(error) => Err(error.into()),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn shells_have_every_cell_once_or_more() {
+		let center = [100.0, -20.0, 5.0];
+		let whole = Shell::new(center, 0.0, 200.0);
+		let mut parts = Vec::new();
+		for (inner, outer) in [(0.0, 16.0), (16.0, 60.0), (60.0, 200.0)] {
+			parts.extend(Shell::new(center, inner, outer).cells);
+		}
+		parts.sort_unstable();
+		parts.dedup();
+		assert_eq!(parts, whole.cells);
+		let outside = Shell::new(center, 150.0, 200.0).cells;
+		assert!(outside.len() < whole.cells.len());
+		assert!(!outside.contains(&number(3.0, -1.0, 0.0)));
+	}
+}

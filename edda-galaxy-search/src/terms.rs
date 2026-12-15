@@ -1,0 +1,125 @@
+//! Names of values in requests, and their codes in the tables.
+use crate::refuse;
+use anyhow::Result;
+use edda_galaxy_model::vocabulary::{ALL, Vocabulary};
+use sqlx::PgConnection;
+
+/// The codes of some names. A name that the model does not know can still be one
+/// that the store has seen.
+///
+/// # Errors
+/// Refuses a name that nobody knows, and lists those that the model has.
+pub(crate) async fn codes(
+	db: &mut PgConnection,
+	vocabulary: &Vocabulary,
+	names: &[String],
+) -> Result<Vec<i16>> {
+	let mut codes = Vec::with_capacity(names.len());
+	for name in names {
+		let code = match vocabulary.code(name) {
+			Some(code) => Some(code),
+			None => {
+				sqlx::query_scalar(
+					"SELECT code FROM galaxy.term WHERE vocabulary = $1 AND lower(name) = lower($2)",
+				)
+				.bind(vocabulary.name)
+				.bind(name.trim())
+				.fetch_optional(&mut *db)
+				.await?
+			}
+		};
+		let Some(code) = code else {
+			let known: Vec<_> = vocabulary.terms().iter().map(|term| &*term.name).collect();
+			return Err(refuse(format!(
+				"unknown {} {name:?}; known are {}",
+				vocabulary.name.replace('_', " "),
+				known.join(", ")
+			)));
+		};
+		codes.push(code);
+	}
+	Ok(codes)
+}
+
+/// SQL for the name of a code. `column` is trusted text.
+pub(crate) fn name_of(vocabulary: &Vocabulary, column: &str) -> String {
+	format!(
+		"(SELECT name FROM galaxy.term WHERE vocabulary = '{}' AND code = {column})",
+		vocabulary.name
+	)
+}
+
+/// SQL for the names of a list of codes, in the order of the list.
+pub(crate) fn names_of(vocabulary: &Vocabulary, column: &str) -> String {
+	format!(
+		"(SELECT jsonb_agg(n.name ORDER BY c.place) FROM unnest({column}) WITH ORDINALITY AS c (code, place)
+			JOIN galaxy.term AS n ON n.vocabulary = '{}' AND n.code = c.code)",
+		vocabulary.name
+	)
+}
+
+/// The ID of a minor faction.
+///
+/// # Errors
+/// Refuses a name that no report had.
+pub(crate) async fn faction(db: &mut PgConnection, name: &str) -> Result<i32> {
+	sqlx::query_scalar(
+		"SELECT id FROM galaxy.faction WHERE lower(name) = lower($1) ORDER BY name = $1 DESC LIMIT 1",
+	)
+	.bind(name.trim())
+	.fetch_optional(db)
+	.await?
+	.ok_or_else(|| refuse(format!("unknown minor faction {name:?}")))
+}
+
+/// The IDs of goods in `galaxy.commodity` or `galaxy.ship`, by name or symbol.
+///
+/// # Errors
+/// Refuses a name that nobody knows.
+pub(crate) async fn goods(
+	db: &mut PgConnection,
+	vocabulary: &Vocabulary,
+	names: &[String],
+) -> Result<Vec<i16>> {
+	let mut ids = Vec::with_capacity(names.len());
+	for name in names {
+		let id = match vocabulary.code(name) {
+			Some(id) => Some(id),
+			None => {
+				sqlx::query_scalar(&format!(
+					"SELECT id FROM galaxy.{} WHERE lower(symbol) = lower($1) OR lower(name) = lower($1)
+					ORDER BY id LIMIT 1",
+					vocabulary.name
+				))
+				.bind(name.trim())
+				.fetch_optional(&mut *db)
+				.await?
+			}
+		};
+		ids.push(id.ok_or_else(|| refuse(format!("unknown {} {name:?}", vocabulary.name)))?);
+	}
+	Ok(ids)
+}
+
+/// The values that a filter knows, for example those of `station_service`.
+///
+/// # Errors
+/// Refuses a vocabulary that does not exist, and lists those that do.
+pub async fn list_terms(db: &mut PgConnection, vocabulary: &str) -> Result<Vec<String>> {
+	let table = match vocabulary {
+		"commodity" | "module" | "ship" => {
+			format!("SELECT DISTINCT coalesce(name, symbol) FROM galaxy.{vocabulary} ORDER BY 1")
+		}
+		_ if ALL.iter().any(|one| one.name == vocabulary) => {
+			format!("SELECT name FROM galaxy.term WHERE vocabulary = '{vocabulary}' ORDER BY code")
+		}
+		_ => {
+			let known: Vec<_> = ALL.iter().map(|one| one.name).collect();
+			return Err(refuse(format!(
+				"unknown vocabulary {vocabulary:?}; known are {}",
+				known.join(", ")
+			)));
+		}
+	};
+	Ok(sqlx::query_scalar(&table).fetch_all(db).await?)
+}

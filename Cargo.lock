@@ -888,6 +888,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "edda-galaxy-search"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "edda-galaxy-model",
+ "edda-galaxy-store",
+ "edda-test-support",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "edda-galaxy-store"
 version = "0.1.0"
 dependencies = [

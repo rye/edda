@@ -1,0 +1,59 @@
+//! Searches in the typed `galaxy` schema. They only read.
+//!
+//! A search near a point reads shells of map cells around it, from the inside
+//! out, so it can stop as soon as it has enough rows or runs out of time. What it
+//! has found by then is complete up to the distance that it reports.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{fmt, time::Duration};
+
+mod body;
+mod history;
+mod market;
+mod mining;
+mod near;
+mod place;
+mod station;
+mod system;
+mod terms;
+
+pub use body::{BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies};
+pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
+pub use market::{
+	MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets, find_trades,
+};
+pub use mining::{HotspotSearch, Hotspots, MaterialSearch, find_hotspots, find_materials};
+pub use near::Near;
+pub use place::{Place, StationRead, SystemRead, locate, read_station, read_systems};
+pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
+pub use system::{BodyCount, SystemSearch, find_systems};
+pub use terms::list_terms;
+
+/// The answer to a search near a point.
+#[derive(Clone, Debug, Serialize)]
+pub struct Found {
+	pub rows: Vec<Value>,
+	/// Whether the rows are all or the best of those within the radius.
+	pub search_complete: bool,
+	/// Nothing is missing that is nearer than this.
+	pub searched_radius_ly: f64,
+}
+
+/// A request that cannot be answered as it is.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Refused(pub String);
+
+impl fmt::Display for Refused {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.0.fmt(f)
+	}
+}
+
+impl std::error::Error for Refused {}
+
+pub(crate) fn refuse(text: impl Into<String>) -> anyhow::Error {
+	Refused(text.into()).into()
+}
+
+/// How long a search may take. It then answers with what it has.
+pub const DEFAULT_TIME: Duration = Duration::from_secs(4);

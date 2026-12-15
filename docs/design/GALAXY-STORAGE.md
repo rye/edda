@@ -125,7 +125,8 @@ kept once its facts are stored.
 - **Facts are grouped, and a group has one time and source.** A report replaces
   a group only if it carries the whole group and is newer. A partial report
   fills blanks, and does not move the group's time. So the order in which
-  reports arrive doesn't change the result.
+  reports arrive doesn't change the result, unless all reports of a group are
+  partial and disagree.
 - **Known values have names; new values are kept and flagged.** Every vocabulary
   is a list of codes in the model crate. An unfamiliar value gets a code of its
   own at run time and is marked as unknown until a release names it.
@@ -154,6 +155,7 @@ kept once its facts are stored.
 | `term` | One value of one vocabulary | Its code, its name, and whether the model knows it |
 | `sector`, `region` | A named part of the galaxy | Where it starts |
 | `unmapped_fact` | One fact that the model has no place for | The source's JSON |
+| `progress`, `source_position`, `migration` | A finished step of the first load; how far a source is merged; an applied migration | |
 
 Materials and gases are columns of `body`, not rows. There are 25 and 13, an
 absent one costs one bit, and a filter such as "polonium above 1%" reads no
@@ -183,26 +185,43 @@ name, or its own name.
 
 ### Size
 
-Rows in that dump, and the space they need:
+Every 50th batch of 5,000 systems of that dump was loaded, 4,069,999 systems in
+all, and then indexed. Times 50 that is:
 
-| Part | Rows | Estimate, GiB |
-| --- | ---: | ---: |
-| `system`, with its primary key and spatial index | 203 million | 22 |
-| `body`, with its primary key | 610 million, and 76 million that only other bodies mention | 115 |
-| `ring` | 95 million | 8 |
-| `body_signal` | 42 million | 3 |
-| `station` | 865 thousand | 1 |
-| `market` | 105 million | 9 |
-| **Total** | | **about 160** |
+| Part | Rows in the dump | Data, GiB | Indexes, GiB | Estimated before, GiB |
+| --- | ---: | ---: | ---: | ---: |
+| `body` | 686 million | 98.4 | 20.2 | 115 |
+| `system` | 203 million | 14.7 | 8.2 | 22 |
+| `ring` | 95 million | 6.1 | 2.8 | 8 |
+| `market` | 105 million | 5.8 | 4.0 | 9 |
+| `body_signal` | 42 million | 1.8 | 2.0 | 3 |
+| `station` | 865 thousand | 0.3 | 0.2 | 1 |
+| **Total** | | **127** | **38** | **about 160** |
 
 The tables in use take 96 GiB for the 47 million systems they cover, so the
-whole galaxy needs less than twice the space of a quarter of it. The estimate
-extrapolates a sample of 17,008 systems; step 4 measures it.
+whole galaxy needs less than twice the space of a quarter of it. Primary keys
+are 25% of the data, and all other indexes together are 5%.
 
-In the same sample one JSONB object per body took 3.4 times as much space as
+Before that, a sample of 17,008 systems was used to choose between layouts.
+In that sample one JSONB object per body took 3.4 times as much space as
 typed columns, and one row per material and gas 2.7 times. A compressed copy of
 each Spansh record was no smaller than typed columns (1,032 against 999 bytes
 per system), and can't be searched.
+
+### Speed
+
+Measured on a laptop, with one connection that merges:
+
+| Work | Time | Write-ahead log |
+| --- | ---: | ---: |
+| Load the sample above, with 6 connections, while reading the whole dump | 549 s | |
+| Build its keys and indexes | 12 s | |
+| Merge 35,880 large systems, 7.5 GB of dump records | 164 s | |
+| Merge the 1,054,000 messages of one day into those | 355 s | 3.4 GB |
+
+A day of messages takes six minutes, about 120 times faster than they arrive.
+91% of the changed `system` rows and 78% of the `body` rows were updated without
+touching an index, against 0.14% of `entity` rows.
 
 ### Searches and the indexes they need
 
@@ -242,8 +261,9 @@ populations. Old price rows can be thinned to one per day.
 
 ## Plan
 
-Each step ships alone. Until the last one the tables in use stay current, so
-each can be undone by dropping the `galaxy` schema.
+Each step ships alone. Until the last one the tables in use stay as they are, and
+the programs that write them don't change. So each step can be undone with
+`DROP SCHEMA galaxy CASCADE`.
 
 1. **Model crate.** Addresses, names, vocabularies, units, and the types of a
    report about one system. *Done.*
@@ -251,18 +271,22 @@ each can be undone by dropping the `galaxy` schema.
    and value that has no place. *Done,* and
    [checked](GALAXY-SOURCES.md#what-was-checked) over a complete dump and a day
    of EDDN.
-3. **Tables and writer.** The migration and one upsert for both sources, tested
-   with reports in any order. Measure size and speed on a sample.
-4. **Load.** Copy a complete dump into the empty tables, build the indexes, then
-   let the EDDN worker and the importer write both layouts. Afterward merge the
-   records and `entity` rows that are newer than the dump. Loading can be
-   interrupted and resumed.
-5. **Compare.** Read sampled systems from both layouts and list every
+3. **Tables and writer.** The [store crate](../../edda-galaxy-store): the
+   migrations and one way to merge a report from either source. *Done.*
+4. **Load.** Copy a complete dump into the empty tables and build the indexes.
+   A load can be interrupted and started again. *Done:*
+   `edda-galaxy-store load` and `finish`.
+5. **Follow.** One more program reads the capture spool and the dumps that
+   `maintain` downloaded, and merges them. It has its own position in both, so
+   the EDDN worker and the importer don't notice it. The order of steps 4 and 5
+   doesn't matter to a fact, because an older report never replaces a newer one.
+6. **Compare.** Read sampled systems from both layouts and list every
    difference.
-6. **Switch readers,** one search at a time, with a setting that switches back.
-7. **Drop the old tables.** The only step that needs a backup to undo. Before
-   it, keep the observations of Legacy and unknown game versions, which the
-   typed schema doesn't hold, and check that nothing reads the old tables.
+7. **Switch readers,** one search at a time, with a setting that switches back.
+8. **Drop the old tables.** The only step that needs a backup to undo. Before
+   it, copy `body_organic` and `body_footfall`, keep the observations of Legacy
+   and unknown game versions, which the typed schema doesn't hold, and check that
+   nothing reads the old tables.
 
 ### Open questions
 

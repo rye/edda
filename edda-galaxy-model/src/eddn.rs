@@ -6,7 +6,7 @@ use crate::{
 		BodyKind, BodyName, CarrierSighting, Claims, Composition, Conflict, ConflictSide,
 		FactionPresence, Factions, Market, MarketItem, Orbit, Organism, Pads, PowerReport, Ring,
 		RingSignals, Scan, Signals, Society, Source, StationReport, Stock, SystemReport,
-		SystemSignal, Time, Unmapped, ring_ordinal,
+		SystemSignal, Time, Unmapped, is_plausible_time, parse_time, ring_ordinal,
 	},
 	source::{Pairs, Text, source},
 	units::{GRAVITY_G, METERS_PER_AU, PASCALS_PER_ATM, SECONDS_PER_DAY, on_grid, real},
@@ -380,7 +380,9 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 
 fn time(text: Option<&Text<'_>>) -> Result<Time> {
 	let text = text.context("the message has no time")?;
-	crate::report::parse_time(text).with_context(|| format!("invalid time {:?}", &**text))
+	parse_time(text)
+		.filter(|&time| is_plausible_time(time))
+		.with_context(|| format!("invalid time {:?}", &**text))
 }
 
 fn code(vocabulary: &Vocabulary, text: Option<&Text<'_>>) -> Option<Code> {

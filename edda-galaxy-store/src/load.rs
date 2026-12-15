@@ -1,0 +1,230 @@
+//! Filling an empty store from a complete dump.
+use crate::{
+	names::Names,
+	record,
+	rows::{Batch, Table},
+	send,
+};
+use anyhow::{Context, Result, anyhow, ensure};
+use edda_galaxy_model::spansh;
+use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+use std::{
+	collections::HashSet,
+	io::BufRead,
+	path::PathBuf,
+	sync::{Arc, Mutex, mpsc},
+	thread,
+};
+
+/// Systems in one transaction. The number of a batch follows from this, so it
+/// must not change while a load is interrupted.
+const BATCH: usize = 5_000;
+const TASK: &str = "load";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Loaded {
+	/// Batches that an earlier run had stored.
+	pub skipped: u64,
+	pub batches: u64,
+	pub systems: u64,
+	pub rejected: u64,
+}
+
+impl std::ops::AddAssign for Loaded {
+	fn add_assign(&mut self, other: Self) {
+		self.skipped += other.skipped;
+		self.batches += other.batches;
+		self.systems += other.systems;
+		self.rejected += other.rejected;
+	}
+}
+
+/// Copies the records of a Spansh dump, one per line, into empty tables without
+/// indexes. With `every` above 1 it takes only every nth batch, which is a sample.
+///
+/// Each batch is stored together with its number. If a load is interrupted, run
+/// it again with the same dump, and it goes on where it stopped.
+///
+/// # Errors
+/// Returns an error if the tables already have indexes, if the input cannot be
+/// read, if the disk gets full, or if a statement fails. Records that cannot be read are counted and
+/// printed to standard error.
+pub async fn load(
+	options: &PgConnectOptions,
+	mut input: impl BufRead + Send,
+	workers: usize,
+	every: usize,
+	disk: Option<&Disk>,
+) -> Result<Loaded> {
+	let mut db = PgConnection::connect_with(options).await?;
+	let (installed, indexed): (bool, bool) = sqlx::query_as(
+		"SELECT to_regclass('galaxy.progress') IS NOT NULL,
+			to_regclass('galaxy.system_cell') IS NOT NULL",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	ensure!(installed, "create the tables first");
+	ensure!(!indexed, "the store is already in use");
+	let done: Vec<i64> = sqlx::query_scalar("SELECT step FROM galaxy.progress WHERE task = $1")
+		.bind(TASK)
+		.fetch_all(&mut db)
+		.await?;
+	db.close().await?;
+	let done: HashSet<i64> = done.into_iter().collect();
+
+	let (sender, receiver) = mpsc::sync_channel::<(i64, Vec<u8>)>(workers);
+	let receiver = Arc::new(Mutex::new(receiver));
+	// Buffers go back and forth. New ones would cost more than reading does.
+	let (giver, returned) = mpsc::channel::<Vec<u8>>();
+	thread::scope(|scope| {
+		let threads: Vec<_> = (0..workers.max(1))
+			.map(|_| {
+				let giver = giver.clone();
+				let receiver = Arc::clone(&receiver);
+				scope.spawn(move || work(options, &receiver, &giver, disk))
+			})
+			.collect();
+		// Sending fails when the last worker stops, and does not wait forever.
+		drop(receiver);
+		let mut lines = Vec::new();
+		let mut total = Loaded::default();
+		for number in 0.. {
+			lines.clear();
+			let found = (0..BATCH)
+				.map(|_| input.read_until(b'\n', &mut lines))
+				.take_while(|read| !matches!(read, Ok(0)))
+				.collect::<Result<Vec<_>, _>>()?
+				.len();
+			if found == 0 {
+				break;
+			}
+			if usize::try_from(number)? % every.max(1) != 0 {
+				continue;
+			}
+			if done.contains(&number) {
+				total.skipped += 1;
+			} else {
+				let next = returned.try_recv().unwrap_or_default();
+				if sender
+					.send((number, std::mem::replace(&mut lines, next)))
+					.is_err()
+				{
+					// Every worker has stopped, and one of them says why.
+					break;
+				}
+			}
+		}
+		drop(sender);
+		for thread in threads {
+			total += thread.join().map_err(|_| anyhow!("a worker panicked"))??;
+		}
+		Ok(total)
+	})
+}
+
+/// The disk of a database server on this machine, and how much has to stay free.
+pub struct Disk {
+	path: PathBuf,
+	reserve: u64,
+}
+
+impl Disk {
+	/// Finds the disk, or nothing if the server is on another machine.
+	///
+	/// # Errors
+	/// Returns an error if the server does not say where its data is.
+	pub async fn find(db: &mut PgConnection, reserve: u64) -> Result<Option<Self>> {
+		let path: String = sqlx::query_scalar("SELECT current_setting('data_directory')")
+			.fetch_one(db)
+			.await?;
+		let path = PathBuf::from(path);
+		Ok(path.exists().then_some(Self { path, reserve }))
+	}
+
+	/// # Errors
+	/// Returns an error if less than the reserve is free.
+	pub fn check(&self) -> Result<()> {
+		let free = fs2::available_space(&self.path)?;
+		ensure!(
+			free >= self.reserve,
+			"only {free} bytes are free, and {} have to stay free",
+			self.reserve
+		);
+		Ok(())
+	}
+}
+
+type Work = Mutex<mpsc::Receiver<(i64, Vec<u8>)>>;
+
+fn work(
+	options: &PgConnectOptions,
+	batches: &Work,
+	giver: &mpsc::Sender<Vec<u8>>,
+	disk: Option<&Disk>,
+) -> Result<Loaded> {
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()?;
+	let mut db = runtime.block_on(PgConnection::connect_with(options))?;
+	let mut names = Names::default();
+	let mut loaded = Loaded::default();
+	loop {
+		let next = batches
+			.lock()
+			.map_err(|_| anyhow!("another worker panicked"))?
+			.recv();
+		let Ok((number, lines)) = next else {
+			return Ok(loaded);
+		};
+		if let Some(disk) = disk {
+			disk.check()?;
+		}
+		let mut reports = Vec::with_capacity(BATCH);
+		for line in lines.split(|&byte| byte == b'\n') {
+			let line = record(line);
+			if line.is_empty() {
+				continue;
+			}
+			match spansh::read(line) {
+				Ok(report) if report.position.is_some() => reports.push(report),
+				Ok(report) => {
+					loaded.rejected += 1;
+					eprintln!("batch {number}: system {} has no position", report.address);
+				}
+				Err(error) => {
+					loaded.rejected += 1;
+					eprintln!("batch {number}: {error:#}");
+				}
+			}
+		}
+		// The reader may be done already.
+		giver.send(lines).ok();
+		runtime
+			.block_on(async {
+				// Committed at once, so that workers seldom wait for each other.
+				let mut tx = db.begin().await?;
+				names.resolve(&mut tx, &mut reports).await?;
+				tx.commit().await?;
+				let mut batch = Batch::new();
+				for report in &reports {
+					batch.add(report, &names);
+				}
+				let mut tx = db.begin().await?;
+				for table in Table::ALL.into_iter().filter(|table| table.is_stored()) {
+					let columns = table.columns().join(", ");
+					let name = format!("galaxy.{} ({columns})", table.name());
+					send(&mut tx, &name, batch.rows(table)).await?;
+				}
+				sqlx::query("INSERT INTO galaxy.progress (task, step) VALUES ($1, $2)")
+					.bind(TASK)
+					.bind(number)
+					.execute(&mut *tx)
+					.await?;
+				tx.commit().await?;
+				anyhow::Ok(())
+			})
+			.with_context(|| format!("failed to load batch {number}"))?;
+		loaded.batches += 1;
+		loaded.systems += reports.len() as u64;
+	}
+}

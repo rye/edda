@@ -3,9 +3,9 @@ use crate::{
 	address::SystemAddress,
 	names::naming,
 	report::{
-		BodyKind, BodyName, BodyReport, Composition, FactionPresence, Factions, Market, MarketItem,
-		Orbit, Pads, PowerReport, Ring, Scan, Signals, Society, Source, StationReport, Stock,
-		SystemReport, Time, Unmapped, ring_ordinal,
+		BodyKind, BodyName, BodyReport, Composition, EARLIEST, FactionPresence, Factions, Market,
+		MarketItem, Orbit, Pads, PowerReport, Ring, Scan, Signals, Society, Source, StationReport,
+		Stock, SystemReport, Time, Unmapped, is_plausible_time, parse_time, ring_ordinal,
 	},
 	source::{Pairs, Text, source},
 	units::{METERS_PER_SUN_RADIUS, on_grid, real},
@@ -196,11 +196,12 @@ pub fn read(record: &[u8]) -> Result<SystemReport> {
 	system(address, raw).with_context(|| format!("system {address}"))
 }
 
+/// `None` if there is no time, or one that cannot be right.
 fn time(text: Option<&Text<'_>>) -> Result<Option<Time>> {
-	text.map(|text| {
-		crate::report::parse_time(text).with_context(|| format!("invalid time {:?}", &**text))
-	})
-	.transpose()
+	let time = text
+		.map(|text| parse_time(text).with_context(|| format!("invalid time {:?}", &**text)))
+		.transpose()?;
+	Ok(time.filter(|&time| is_plausible_time(time)))
 }
 
 fn code(vocabulary: &Vocabulary, text: Option<&Text<'_>>) -> Option<Code> {
@@ -249,7 +250,8 @@ impl Leftovers<'_> {
 }
 
 fn system(address: SystemAddress, mut raw: System<'_>) -> Result<SystemReport> {
-	let observed_at = time(raw.observed_at.as_ref())?.context("the system has no date")?;
+	ensure!(raw.observed_at.is_some(), "the system has no date");
+	let observed_at = time(raw.observed_at.as_ref())?.unwrap_or(EARLIEST);
 	let mut report = SystemReport::new(address, Source::Spansh, observed_at);
 	let mut unmapped = Vec::new();
 	let mut left = Leftovers {

@@ -12,13 +12,33 @@ use crate::{address::SystemAddress, names::Naming, vocabulary::Code};
 use chrono::{DateTime, Utc};
 pub use codes::Visit;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{
+	collections::BTreeMap,
+	sync::LazyLock,
+	time::{Duration, SystemTime},
+};
 
 pub type Time = DateTime<Utc>;
 
 pub(crate) fn parse_time(text: &str) -> Option<Time> {
 	Some(DateTime::parse_from_rfc3339(text).ok()?.to_utc())
 }
+
+/// Whether a time can be right. Some senders have wrong clocks, and a report
+/// from the future would win over every later one.
+pub(crate) fn is_plausible_time(time: Time) -> bool {
+	const DAY: Duration = Duration::from_hours(24);
+	// Saves looking at the clock for every time in a dump.
+	static START: LazyLock<Time> = LazyLock::new(|| SystemTime::now().into());
+	time >= EARLIEST && (time <= *START || time <= DateTime::<Utc>::from(SystemTime::now() + DAY))
+}
+
+/// When the game came out. A system whose time cannot be right is dated so, and
+/// any other report about it is newer.
+pub(crate) const EARLIEST: Time = match DateTime::from_timestamp(1_418_688_000, 0) {
+	Some(time) => time,
+	None => DateTime::UNIX_EPOCH,
+};
 
 /// Where a report came from. The numbers are stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -169,7 +189,7 @@ pub struct Claims {
 	pub footfall: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BodyName {
 	/// What follows the system's name. Empty if the names are equal.
 	Designation(Box<str>),

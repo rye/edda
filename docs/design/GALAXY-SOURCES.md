@@ -49,6 +49,7 @@ and the mean anomaly change with time.
 | Spansh | No `terraformingState` | Unknown. Some of these planets are terraformable. |
 | Spansh | `rotationalPeriodTidallyLocked` is `false` on a star | Unknown. The game does not say it of stars. |
 | Spansh | Names of barycenters | Nothing. Spansh makes them up. |
+| Spansh | A time before the game existed, or in the future | Unknown. The computer that reported it had a wrong clock. Messages with such a time are rejected. |
 | EDDN | A jump without factions, conflicts or a power | There are none. A jump always lists them. |
 | EDDN | `FSSBodySignals` without organisms | The counts only. It does not say which organisms there are. |
 

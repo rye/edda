@@ -156,3 +156,16 @@ fn a_body_must_belong_to_its_system() {
 	let system = json!({"id64": ADDRESS, "date": "2026-01-02T03:04:05Z", "bodies": [planet]});
 	assert!(read(system.to_string().as_bytes()).is_err());
 }
+
+#[test]
+fn a_time_in_the_future_never_wins() {
+	let report = system(
+		json!([planet(json!({"updateTime": "2198-09-24T02:41:44Z"}))]),
+		json!([]),
+	);
+	let scan = report.bodies[&2].scan.as_ref().unwrap();
+	assert_eq!(scan.observed_at, report.observed_at);
+	let odd = json!({"id64": ADDRESS, "date": "2198-09-24T02:41:44Z"});
+	let report = read(odd.to_string().as_bytes()).unwrap();
+	assert_eq!(report.observed_at, EARLIEST);
+}

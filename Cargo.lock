@@ -888,6 +888,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "edda-galaxy-store"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "edda-galaxy-model",
+ "edda-pg-session",
+ "edda-test-support",
+ "fs2",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "edda-galaxy-sync"
 version = "0.1.0"
 dependencies = [

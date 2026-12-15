@@ -7,7 +7,6 @@ use std::{
 	path::Path,
 	time::{Duration, Instant},
 };
-const REPORT: &str = "/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json";
 pub const REPORT_SHA: &str = "a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa";
 fn identity(m: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
 	(
@@ -25,7 +24,8 @@ fn identity(m: &Metadata) -> (u64, u64, u64, i64, i64, i64, i64) {
 pub fn authenticated_headers(path: &Path) -> Result<report::Samples> {
 	Ok(authenticated_headers_timed(path)?.0)
 }
-/// Authentication includes path/type/identity/bounded read/SHA admission;
+/// The caller supplies the report path; the pinned SHA authenticates its bytes.
+/// Authentication includes type/identity/bounded read/SHA admission;
 /// validation includes all shared report checks and header projection work.
 /// Returns (samples, authentication duration, validation duration). The legacy
 /// samples-only port discards both optional timing values without changing data.
@@ -34,10 +34,6 @@ pub fn authenticated_headers(path: &Path) -> Result<report::Samples> {
 /// Returns an error if the report or its provenance fails validation.
 pub fn authenticated_headers_timed(path: &Path) -> Result<(report::Samples, Duration, Duration)> {
 	let start = Instant::now();
-	ensure!(
-		path.as_os_str() == std::ffi::OsStr::new(REPORT),
-		"retained report path refused"
-	);
 	let bytes = read_authenticated(path, REPORT_SHA)?;
 	let authentication = start.elapsed();
 	let start = Instant::now();
@@ -119,7 +115,7 @@ mod tests {
 		);
 		ensure!(
 			authenticated_headers(&path).is_err(),
-			"unpinned path admitted"
+			"unpinned content admitted"
 		);
 		ensure!(
 			read_authenticated(&path, &"0".repeat(64)).is_err(),
@@ -185,11 +181,7 @@ mod tests {
 		);
 		ensure!(
 			authenticated_headers(Path::new("/unapproved/report")).is_err(),
-			"wrong path admitted"
-		);
-		ensure!(
-			authenticated_headers(Path::new(&REPORT.replace("/.edda/", "/./.edda/"))).is_err(),
-			"lexical path alias admitted"
+			"missing report admitted"
 		);
 		Ok(())
 	}

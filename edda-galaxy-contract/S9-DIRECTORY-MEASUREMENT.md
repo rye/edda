@@ -54,9 +54,8 @@ validation is claimed. No broad inherited suite.
 
 ## Authenticated input and actual fixture permission
 
-Only explicit actual mode may read this one public preflight report hardlink:
-
-/Users/kristofer/.t3/worktrees/edda/tiered-galaxy-v1-integrate/.edda/tiered-v1/preflight-5e9bc46.json
+Only explicit actual mode may read the retained preflight report, at the path
+given by `EDDA_S9_PREFLIGHT_REPORT`. Its bytes must match the pinned SHA below.
 
 Exact-byte SHA256:
 a0f58abe2382834f083eea6147ea3df2f74b1049f9e4814e748273d281cfa0aa

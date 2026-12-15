@@ -8,7 +8,7 @@ Each component continues to own its SQL, authorization and operational policy.
 |---|---|---|
 | [edda-galaxy-model](../edda-galaxy-model/Cargo.toml) | Edda's own types for the galaxy: system addresses, generated names, vocabularies, and one report that Spansh records and EDDN messages are read into. No storage | Galaxy store |
 | [edda-galaxy-store](../edda-galaxy-store/Cargo.toml) | The typed `galaxy` schema: its installation, the first load of a complete dump, and the only writer that merges reports into it | Its own command; galaxy sync, which follows both sources; see [galaxy storage](design/GALAXY-STORAGE.md) |
-| [edda-galaxy-search](../edda-galaxy-search/Cargo.toml) | Searches and reads in the typed `galaxy` schema. It never writes | Its example command; see [galaxy storage](design/GALAXY-STORAGE.md#searches) |
+| [edda-galaxy-search](../edda-galaxy-search/Cargo.toml) | Searches and reads in the typed `galaxy` schema. It never writes | The API routes and, for the types of requests, the MCP server; see the [search guide](GALAXY-SEARCH.md) |
 | [edda-pg-session](../edda-pg-session/Cargo.toml) | Read-only PostgreSQL backend/virtual-transaction checks for idle-only and SQLx-owned-or-idle composition | Commander, runtime, ingestion, catalog, cache, search |
 | [edda-prepared-source](../edda-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
 | [edda-commander-state](../edda-commander-state/Cargo.toml) | Pure journal reduction, private location/inventory state, parser/reducer versions and bounded checkpoint codec | Commander; existing API imports through commander |

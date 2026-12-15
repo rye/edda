@@ -36,6 +36,26 @@ impl Bridge {
 		)
 		.await
 	}
+	/// Posts a search of the typed tables. Unlike [`Self::post`] it passes on why
+	/// the API refused a request, because that says what to ask instead.
+	pub(crate) async fn post_search(&self, kind: &str, body: &Value) -> Result<Value> {
+		let _permit = self
+			.slots
+			.clone()
+			.try_acquire_owned()
+			.context("too many concurrent bridge calls")?;
+		let url = self.base.join("/v1/galaxy/search/")?.join(kind)?;
+		let response = self
+			.send(self.http.post(url).json(body))
+			.await
+			.context("server request failed")?;
+		let status = response.status();
+		if status.is_success() {
+			return bounded_json(response, MAX_HTTP_BYTES).await;
+		}
+		let body = bounded_json(response, 16_384).await.ok();
+		anyhow::bail!("{}", search_error(status, body.as_ref()))
+	}
 	async fn json_response(
 		&self,
 		request: reqwest::RequestBuilder,
@@ -84,6 +104,29 @@ impl Bridge {
 		bounded_json(response, MAX_HTTP_BYTES)
 			.await
 			.map_err(|_| "invalid_response".to_owned())
+	}
+}
+
+fn search_error(status: StatusCode, body: Option<&Value>) -> String {
+	let field = |name: &str| body.and_then(|body| body[name].as_str());
+	match (status, field("error")) {
+		(StatusCode::BAD_REQUEST, Some("refused")) => {
+			let detail = field("detail").unwrap_or_default();
+			format!("refused: {detail}")
+		}
+		(StatusCode::CONFLICT, _) => "center_unavailable: no confirmed commander coordinates; \
+			supply center [x,y,z] or near_system"
+			.to_owned(),
+		(
+			StatusCode::SERVICE_UNAVAILABLE,
+			Some(
+				code @ ("typed_galaxy_unavailable"
+				| "galaxy_query_timeout"
+				| "galaxy_query_busy"
+				| "galaxy_query_unavailable"),
+			),
+		) => code.to_owned(),
+		_ => format!("server returned HTTP {status}; response body withheld"),
 	}
 }
 

@@ -21,6 +21,7 @@ use std::{
 mod batch;
 mod exploration;
 mod system_search;
+mod typed;
 
 #[derive(Clone)]
 struct Galaxy {
@@ -208,6 +209,7 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 				"/v1/galaxy/find-exploration-target",
 				post(exploration::find),
 			)
+			.route("/v1/galaxy/search/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
 		4096,
@@ -232,6 +234,7 @@ pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
 			.route("/v1/dashboard/search/stations", post(find_station))
 			.route("/v1/dashboard/search/systems", post(system_search::find))
 			.route("/v1/dashboard/search/exploration", post(exploration::find))
+			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
 		4096,

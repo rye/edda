@@ -3,8 +3,10 @@
 //! A search near a point reads shells of map cells around it, from the inside
 //! out, so it can stop as soon as it has enough rows or runs out of time. What it
 //! has found by then is complete up to the distance that it reports.
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sqlx::PgConnection;
 use std::{fmt, time::Duration};
 
 mod body;
@@ -50,6 +52,56 @@ impl fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
+
+/// A search with the place to start from, as clients send it.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(
+	feature = "schemars",
+	schemars(bound = "T: schemars::JsonSchema + Default + Serialize")
+)]
+#[serde(deny_unknown_fields)]
+pub struct Around<T> {
+	/// Where to start, in light-years from Sol as `[x, y, z]`. Without it and
+	/// `near_system`, the last confirmed place of the commander.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub center: Option<[f64; 3]>,
+	/// The name or address of a system to start from, in place of `center`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub near_system: Option<String>,
+	/// 0 to 100000, 100 if left out.
+	#[serde(default = "default_radius")]
+	pub radius_ly: f64,
+	/// Most rows to answer with, 1 to 100, 20 if left out.
+	#[serde(default = "default_limit")]
+	pub limit: usize,
+	/// What to look for.
+	#[serde(default)]
+	pub filter: T,
+}
+
+fn default_radius() -> f64 {
+	100.0
+}
+
+fn default_limit() -> usize {
+	20
+}
+
+/// Whether the schema is there with its indexes. Without them every search would
+/// read whole tables.
+///
+/// # Errors
+/// Returns an error if the database cannot be read.
+pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
+	let exists: bool = sqlx::query_scalar("SELECT to_regclass('galaxy.migration') IS NOT NULL")
+		.fetch_one(&mut *db)
+		.await?;
+	Ok(exists
+		&& sqlx::query_scalar("SELECT EXISTS (SELECT FROM galaxy.migration WHERE version = 71)")
+			.fetch_one(db)
+			.await?)
+}
 
 pub(crate) fn refuse(text: impl Into<String>) -> anyhow::Error {
 	Refused(text.into()).into()

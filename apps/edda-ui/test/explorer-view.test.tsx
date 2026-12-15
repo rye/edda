@@ -42,7 +42,7 @@ type Explorer = { status: "not_built" | "migration_required" | "unavailable" } |
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
-async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; commander?: () => unknown },
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; commander?: () => unknown; exploration?: (body: Record<string, unknown>) => Response },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -92,6 +92,9 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 					tiles.inflight--;
 				}
 				return bytes ? new Response(bytes.slice(0)) : new Response(null, { status: 404 });
+			}
+			if (url.pathname === "/v1/dashboard/search/exploration" && init.method === "POST" && options.exploration) {
+				return options.exploration(JSON.parse(String(init.body)));
 			}
 			if (url.pathname.startsWith("/v1/galaxy/")) return directory(url);
 			return new Response(null, { status: 404 });
@@ -448,6 +451,100 @@ test("the commander button flies to the confirmed location", async () => {
 		const button = all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
 		expect([button.disabled, button.title]).toEqual([true, "Commander location unavailable"]);
 	});
+});
+
+test("the targets panel lists the nearest exploration targets by system and a row flies to its system", async () => {
+	const asked: Record<string, unknown>[] = [];
+	const body = (id: string, fields: Record<string, unknown> = {}) => ({
+		system_address: 1001, system_name: "Fixture Reach", body_id: id, body_name: `Fixture Reach ${id}`, coords: [100, 10, 200], distance_ly: 12.5,
+		sub_type: "Rocky body", distance_to_arrival_ls: 412, observed_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+		footfall_status: "no_footfall_reported", ...fields,
+	});
+	let answer = (): Response => Response.json({
+		results: [
+			body("3"),
+			body("1", { system_address: 18446744073709551615n.toString(), system_name: null, body_name: null, coords: [400, 20, 600], distance_ly: 512.25 }),
+			body("7"),
+		],
+		search_complete: false, searched_radius_ly: 620.5, limitations: ["Only landable bodies in recent public scans."],
+		center_context: { kind: "last_confirmed_commander", transport_gap: false, location: { system_name: "Fixture Home", observation: { observed_at: null } } },
+	});
+	const commander = () => ({ confirmed_location: { system_name: "Fixture Home", system_address: "1003", star_pos_ly: [90, 0, 150] } });
+	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", {
+		explorer: notBuilt, commander, exploration: request => (asked.push(request), answer()),
+	}, async ({ get, all, click, key, waitFor, search, setSelect }) => {
+		const toolbar = () => all(".explorer-toolbar button").find(candidate => candidate.textContent === "Targets") as HTMLButtonElement;
+		const panel = () => get(".explorer-targets");
+		const button = (name: string) => all(".explorer-targets button").find(candidate => candidate.textContent === name) as HTMLButtonElement;
+		const selects = () => all(".explorer-targets select") as HTMLSelectElement[];
+		await waitFor(() => (all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement)?.disabled === false);
+		expect(panel()).toBeNull();
+		await click(toolbar());
+		expect(toolbar().getAttribute("aria-pressed")).toBe("true");
+		// Nothing is asked until the search is started; it starts from the commander and the no-footfall kind.
+		expect(selects().map(select => select.value)).toEqual(["first_footfall", "commander", "500"]);
+		expect(get(".explorer-targets [role=status]")!.textContent).toBe("Search for the nearest targets.");
+		expect(asked).toEqual([]);
+		await click(button("Find targets"));
+		await waitFor(() => all(".explorer-target-list button").length === 2);
+		expect(asked).toEqual([{ kind: "first_footfall", radius_ly: 500, limit: 50 }]);
+		expect(get(".explorer-targets [role=status]")!.textContent).toBe("3 bodies in 2 systems, nearest first");
+		const text = panel()!.textContent!;
+		expect(text).toContain("The search ran out of time. Only targets within 620.5 ly are complete.");
+		expect(text).toContain("Measured from your last confirmed position, Fixture Home (age unknown).");
+		expect(text).toContain("Only landable bodies in recent public scans.");
+		expect(all(".explorer-target-list strong").map(node => node.textContent)).toEqual(["1. Fixture Reach", "2. System 18446744073709551615"]);
+		expect(all(".explorer-target-list li:first-child small").map(node => node.textContent)).toEqual([
+			"12.5 ly away · 2 bodies",
+			"3 · Rocky body · 412 ls · No footfall reported · scanned 3 days ago",
+			"7 · Rocky body · 412 ls · No footfall reported · scanned 3 days ago",
+		]);
+		// A row selects the system by its exact address and flies there.
+		await click(all(".explorer-target-list button")[1]);
+		await waitFor(() => search().system === "18446744073709551615");
+		await waitFor(() => search().t === "400,20,600" && search().d === 60);
+		expect(all(".explorer-target-list button").length).toBe(2);
+		// The selected system and the view center are other places to measure from.
+		expect([...selects()[1].options].map(option => option.textContent)).toEqual(["My position", "Selected system", "View center"]);
+		await setSelect(selects()[0], "value");
+		await setSelect(selects()[1], "view");
+		await setSelect(selects()[2], "2000");
+		expect(get(".explorer-targets [role=status]")!.textContent).toContain("options changed");
+		answer = () => Response.json({ results: [], search_complete: true, searched_radius_ly: 2000 });
+		await click(button("Search again"));
+		await waitFor(() => get(".explorer-targets [role=status]")!.textContent === "No matches. Try a wider radius.");
+		expect(asked[1]).toEqual({ kind: "value", radius_ly: 2000, limit: 50, center: [400, 20, 600] });
+		expect(panel()!.textContent).toContain("Measured from the view center (X 400, Y 20, Z 600).");
+		// A refusal says what to do here, and the same search can be tried again.
+		answer = () => Response.json({ error: "center_unavailable_no_confirmed_location" }, { status: 409 });
+		await setSelect(selects()[1], "commander");
+		await click(button("Search again"));
+		await waitFor(() => get(".explorer-targets [role=status]")!.textContent!.startsWith("Your position is unknown."));
+		answer = () => Response.json({ error: "galaxy_query_timeout" }, { status: 503 });
+		await click(button("Search again"));
+		await waitFor(() => get(".explorer-targets [role=status]")!.textContent === "The search timed out. Try a smaller radius or stricter limits.");
+		expect(asked.length).toBe(4);
+		// T and Escape close the panel; Escape closes the selection first.
+		await key("Escape");
+		await waitFor(() => search().system === undefined);
+		expect(panel()).not.toBeNull();
+		await key("Escape");
+		expect(panel()).toBeNull();
+		await key("t");
+		expect(panel()).not.toBeNull();
+		await key("T");
+		expect(panel()).toBeNull();
+	});
+	// Without a commander position the search starts from the view center.
+	await explorer("/explorer?m=2d&t=50,0,-70&d=9000&yaw=0&pitch=45", { explorer: notBuilt, exploration: request => (asked.push(request), answer()) },
+		async ({ get, all, click, key, waitFor }) => {
+			await waitFor(() => get(".explorer-notice"));
+			await key("t");
+			expect((all(".explorer-targets select") as HTMLSelectElement[])[1].value).toBe("view");
+			await click(all(".explorer-targets button").find(candidate => candidate.textContent === "Find targets")!);
+			await waitFor(() => asked.length === 5);
+			expect(asked[4].center).toEqual([50, 0, -70]);
+		});
 });
 
 test("commander locations are validated before use", () => {

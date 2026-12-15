@@ -488,8 +488,10 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer-region { border: 0; padding: 0; margin: .5rem 0; display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .85rem; }
 .explorer-region legend { color: var(--muted); padding: 0; }
 .explorer-region .controls { width: 100%; margin-block: .25rem 0; }
-.explorer-stale h2 { font-size: 1.05rem; }
-.explorer-stale .caption { white-space: normal; }
+.explorer-stale h2, .explorer-targets h2 { font-size: 1.05rem; }
+.explorer-stale .caption, .explorer-targets .caption { white-space: normal; }
+.explorer-targets .controls select { min-width: 0; max-width: 100%; }
+.explorer-targets details ul { padding-inline-start: 1.1rem; list-style: disc; }
 .explorer-legend {
 	position: absolute; left: .75rem; bottom: 3.25rem; width: 13rem; padding: .45rem .6rem;
 	background: rgb(20 34 51 / 88%); border: 1px solid var(--line); border-radius: .4rem; pointer-events: none;

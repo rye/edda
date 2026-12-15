@@ -65,6 +65,7 @@ pub async fn load(
 	.await?;
 	ensure!(installed, "create the tables first");
 	ensure!(!indexed, "the store is already in use");
+	during_load(&mut db).await?;
 	let done: Vec<i64> = sqlx::query_scalar("SELECT step FROM galaxy.progress WHERE task = $1")
 		.bind(TASK)
 		.fetch_all(&mut db)
@@ -122,6 +123,42 @@ pub async fn load(
 	})
 }
 
+/// The tables that get nearly all rows of a dump.
+const LARGE: [&str; 5] = ["system", "body", "ring", "body_signal", "market"];
+
+/// Has new pages frozen while they are still in memory, in large steps, so that
+/// the vacuum at the end need not write every page again. Statistics can wait,
+/// because collecting them reads all over the table.
+async fn during_load(db: &mut PgConnection) -> Result<()> {
+	for table in LARGE {
+		sqlx::raw_sql(&format!(
+			"ALTER TABLE galaxy.{table} SET (autovacuum_freeze_min_age = 0,
+				autovacuum_vacuum_insert_threshold = 2000000, autovacuum_vacuum_insert_scale_factor = 0,
+				autovacuum_analyze_threshold = 2000000000)"
+		))
+		.execute(&mut *db)
+		.await?;
+	}
+	Ok(())
+}
+
+/// Gives the tables the settings for everyday use after a load.
+///
+/// # Errors
+/// Returns an error if a statement fails.
+pub async fn after_load(db: &mut PgConnection) -> Result<()> {
+	for table in LARGE {
+		sqlx::raw_sql(&format!(
+			"ALTER TABLE galaxy.{table} RESET (autovacuum_freeze_min_age,
+				autovacuum_vacuum_insert_threshold, autovacuum_analyze_threshold);
+			ALTER TABLE galaxy.{table} SET (autovacuum_vacuum_insert_scale_factor = 0.02)"
+		))
+		.execute(&mut *db)
+		.await?;
+	}
+	Ok(())
+}
+
 /// The disk of a database server on this machine, and how much has to stay free.
 pub struct Disk {
 	path: PathBuf,
@@ -165,7 +202,10 @@ fn work(
 	let runtime = tokio::runtime::Builder::new_current_thread()
 		.enable_all()
 		.build()?;
-	let mut db = runtime.block_on(PgConnection::connect_with(options))?;
+	// After a crash a load repeats the batches that were not on disk yet, so a
+	// commit need not wait for it. Other programs then wait less for the log.
+	let options = options.clone().options([("synchronous_commit", "off")]);
+	let mut db = runtime.block_on(PgConnection::connect_with(&options))?;
 	let mut names = Names::default();
 	let mut loaded = Loaded::default();
 	loop {

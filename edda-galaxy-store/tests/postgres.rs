@@ -9,7 +9,8 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_store::{
-	Disk, Loaded, Writer, Written, create_indexes, create_tables, install, is_ready, load,
+	Disk, Loaded, Writer, Written, after_load, create_indexes, create_tables, install, is_ready,
+	load,
 };
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -555,6 +556,19 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 		}
 	);
 	create_indexes(&mut db).await?;
+	let waits = "SELECT reloptions::text LIKE '%analyze_threshold%' FROM pg_class
+		WHERE oid = 'galaxy.body'::regclass";
+	assert!(
+		sqlx::query_scalar::<_, bool>(waits)
+			.fetch_one(&mut db)
+			.await?
+	);
+	after_load(&mut db).await?;
+	assert!(
+		!sqlx::query_scalar::<_, bool>(waits)
+			.fetch_one(&mut db)
+			.await?
+	);
 	assert!(is_ready(&mut db).await?);
 	let counts: (i64, i64) = sqlx::query_as(
 		"SELECT (SELECT count(*) FROM galaxy.system), (SELECT count(*) FROM galaxy.body)",

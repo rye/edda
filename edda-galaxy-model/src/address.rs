@@ -1,0 +1,259 @@
+//! What a system address says about the system it names.
+//!
+//! An address is not a serial number. Its bits place the system in a cube of
+//! the galaxy, and the generated part of most system names spells the same
+//! bits. From the lowest bit:
+//!
+//! | Bits | Meaning |
+//! | --- | --- |
+//! | 3 | Cube size `s`: the cube's edge is `10 * 2^s` light-years |
+//! | `7 - s`, then 7 | Cube and sector along z |
+//! | `7 - s`, then 6 | Cube and sector along y |
+//! | `7 - s`, then 7 | Cube and sector along x |
+//! | the rest, up to bit 55 | Number of the system in its cube |
+//! | 9, from bit 55 | Body ID, zero for the system itself |
+//!
+//! A sector is 1,280 light-years along each edge.
+use std::fmt;
+
+/// The position of sector (0, 0, 0)'s lowest corner, in light-years.
+const ORIGIN: [f64; 3] = [-49_985.0, -40_985.0, -24_105.0];
+/// The edge of a sector, in light-years.
+pub const SECTOR_LY: f64 = 1_280.0;
+/// The number of bits that address a system. A body ID fills the rest.
+const SYSTEM_BITS: u32 = 55;
+/// The largest body ID that fits in a body address.
+pub const MAX_BODY_ID: u16 = 511;
+/// Bits of the sector number along x, y and z.
+const SECTOR_BITS: [u32; 3] = [7, 6, 7];
+
+/// The address of a star system.
+///
+/// It always fits a signed 64-bit column without changing its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SystemAddress(u64);
+
+/// A cube of the galaxy that systems of one size class share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Cube {
+	/// Size class from 0 (10 light-years) to 7 (1,280 light-years).
+	size: u8,
+	/// Cubes between the lowest corner of the grid and this one, along x, y
+	/// and z.
+	position: [u16; 3],
+}
+
+impl Cube {
+	/// Cubes of this size along one edge of a sector.
+	fn per_sector(size: u8) -> u16 {
+		1 << (7 - size)
+	}
+
+	/// Returns `None` for a cube outside the grid that addresses can name.
+	#[must_use]
+	pub fn new(size: u8, position: [u16; 3]) -> Option<Self> {
+		(size <= 7
+			&& position
+				.iter()
+				.zip(SECTOR_BITS)
+				.all(|(&at, bits)| at / Self::per_sector(size) < 1 << bits))
+		.then_some(Self { size, position })
+	}
+
+	#[must_use]
+	pub fn size(self) -> u8 {
+		self.size
+	}
+
+	#[must_use]
+	pub fn position(self) -> [u16; 3] {
+		self.position
+	}
+
+	/// The sector that contains this cube, along x, y and z.
+	#[must_use]
+	pub fn sector(self) -> Sector {
+		Sector(
+			self.position
+				.map(|at| u8::try_from(at / Self::per_sector(self.size)).unwrap_or(u8::MAX)),
+		)
+	}
+
+	/// The edge of the cube in light-years.
+	#[must_use]
+	pub fn edge_ly(self) -> f64 {
+		f64::from(10_u16 << self.size)
+	}
+
+	/// The corner with the lowest coordinates, in light-years.
+	#[must_use]
+	pub fn corner_ly(self) -> [f64; 3] {
+		std::array::from_fn(|axis| ORIGIN[axis] + f64::from(self.position[axis]) * self.edge_ly())
+	}
+
+	/// Whether a position lies in the cube or on its surface.
+	#[must_use]
+	pub fn contains(self, position_ly: [f64; 3]) -> bool {
+		self.corner_ly()
+			.iter()
+			.zip(position_ly)
+			.all(|(&low, at)| at >= low && at <= low + self.edge_ly())
+	}
+}
+
+/// A 1,280 light-year cube of the galaxy, by its number along x, y and z.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Sector(pub [u8; 3]);
+
+impl Sector {
+	/// The number of the first cube of this sector along each axis.
+	pub(crate) fn first_cube(self, size: u8) -> [u16; 3] {
+		self.0.map(|at| u16::from(at) * Cube::per_sector(size))
+	}
+}
+
+impl SystemAddress {
+	/// Returns `None` if the value has a body ID or more bits than an address.
+	#[must_use]
+	pub fn new(value: u64) -> Option<Self> {
+		(value >> SYSTEM_BITS == 0).then_some(Self(value))
+	}
+
+	/// Returns `None` if the cube holds no system with so large a number.
+	#[must_use]
+	pub fn from_parts(cube: Cube, number: u64) -> Option<Self> {
+		let mut value = u64::from(cube.size);
+		let mut shift = 3;
+		for axis in [2, 1, 0] {
+			// The cube's number within its sector and the sector's own number
+			// are neighbors, so together they are the number along the grid.
+			value |= u64::from(cube.position[axis]) << shift;
+			shift += u32::from(7 - cube.size) + SECTOR_BITS[axis];
+		}
+		(number < 1 << (SYSTEM_BITS - shift)).then_some(Self(value | number << shift))
+	}
+
+	#[must_use]
+	pub fn get(self) -> u64 {
+		self.0
+	}
+
+	/// The same value for a signed database column.
+	#[must_use]
+	pub fn to_i64(self) -> i64 {
+		self.0.cast_signed()
+	}
+
+	/// Reads a database column written by [`Self::to_i64`].
+	#[must_use]
+	pub fn from_i64(value: i64) -> Option<Self> {
+		Self::new(value.cast_unsigned())
+	}
+
+	/// The cube that contains the system.
+	#[must_use]
+	pub fn cube(self) -> Cube {
+		self.parts().0
+	}
+
+	/// The number of the system among those of its cube.
+	#[must_use]
+	pub fn number(self) -> u64 {
+		self.parts().1
+	}
+
+	#[must_use]
+	pub fn parts(self) -> (Cube, u64) {
+		let size = (self.0 & 7) as u8;
+		let mut rest = self.0 >> 3;
+		let mut position = [0; 3];
+		for axis in [2, 1, 0] {
+			let bits = u32::from(7 - size) + SECTOR_BITS[axis];
+			#[expect(
+				clippy::cast_possible_truncation,
+				reason = "masked to 14 bits or fewer"
+			)]
+			let at = (rest & ((1 << bits) - 1)) as u16;
+			position[axis] = at;
+			rest >>= bits;
+		}
+		(Cube { size, position }, rest)
+	}
+
+	/// The address of one of the system's bodies.
+	#[must_use]
+	pub fn body(self, body_id: u16) -> Option<u64> {
+		(body_id <= MAX_BODY_ID).then_some(self.0 | u64::from(body_id) << SYSTEM_BITS)
+	}
+
+	/// Splits a body's address into its system and body ID.
+	#[must_use]
+	pub fn split_body(body_address: u64) -> (Self, u16) {
+		let body_id = (body_address >> SYSTEM_BITS) as u16;
+		(Self(body_address & ((1 << SYSTEM_BITS) - 1)), body_id)
+	}
+}
+
+impl fmt::Display for SystemAddress {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.0.fmt(f)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Public systems with well-known addresses: address, size class, system
+	/// number and position.
+	const KNOWN: [(u64, u8, u64, [f64; 3]); 3] = [
+		(10_477_373_803, 3, 0, [0.0, 0.0, 0.0]),
+		(20_578_934, 6, 0, [25.218_75, -20.906_25, 25_899.968_75]),
+		(164_098_653, 5, 0, [67.5, -119.468_75, 24.843_75]),
+	];
+
+	#[test]
+	fn known_systems_lie_in_the_cube_of_their_address() {
+		for (value, size, number, position) in &KNOWN {
+			let address = SystemAddress::new(*value).unwrap();
+			let (cube, found) = address.parts();
+			assert_eq!((cube.size(), found), (*size, *number), "{value}");
+			assert!(
+				cube.contains(*position),
+				"{value} {cube:?} {:?}",
+				cube.corner_ly()
+			);
+			assert_eq!(SystemAddress::from_parts(cube, found), Some(address));
+		}
+	}
+
+	#[test]
+	fn a_body_address_keeps_its_system_and_body_id() {
+		let sol = SystemAddress::new(10_477_373_803).unwrap();
+		let earth = sol.body(4).unwrap();
+		assert_eq!(earth, 10_477_373_803 + (4 << 55));
+		assert_eq!(SystemAddress::split_body(earth), (sol, 4));
+		assert_eq!(SystemAddress::new(earth), None);
+		assert_eq!(sol.body(MAX_BODY_ID + 1), None);
+		assert_eq!(SystemAddress::from_i64(sol.to_i64()), Some(sol));
+		assert_eq!(SystemAddress::from_i64(-1), None);
+	}
+
+	#[test]
+	fn every_size_class_round_trips_at_its_limits() {
+		for size in 0..=7 {
+			let last = SECTOR_BITS.map(|bits| (1 << (u32::from(7 - size) + bits)) - 1);
+			for position in [[0; 3], last, [last[0], 0, 1.min(last[2])]] {
+				let cube = Cube::new(size, position).unwrap();
+				let numbers = 1 << (3 * u32::from(size) + 11);
+				for number in [0, 1, numbers - 1] {
+					let address = SystemAddress::from_parts(cube, number).unwrap();
+					assert_eq!(address.parts(), (cube, number));
+				}
+				assert_eq!(SystemAddress::from_parts(cube, numbers), None);
+			}
+			assert_eq!(Cube::new(size, [last[0] + 1, 0, 0]), None);
+		}
+		assert_eq!(Cube::new(8, [0; 3]), None);
+	}
+}

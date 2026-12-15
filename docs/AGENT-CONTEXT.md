@@ -43,7 +43,9 @@ JSONB entity/evidence projection for EDDN and commodity queries. Sync admission
 uses an immutable inclusive axis-aligned box or an explicit galaxy-wide scope.
 The public commodity query does not join the private `Market.json` history in
 this checkout. [Galaxy storage](design/GALAXY-STORAGE.md) says what each table
-holds and proposes one row per system as the target.
+holds and describes the typed schema that replaces them. The
+[model crate](../edda-galaxy-model) has its first part, names that follow from
+system addresses; nothing reads or writes the typed schema yet.
 
 **Tiered V1, integrated opt-in implementation:** consult
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local

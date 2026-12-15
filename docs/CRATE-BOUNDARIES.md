@@ -6,6 +6,7 @@ Each component continues to own its SQL, authorization and operational policy.
 
 | Crate | Owns | Principal consumers |
 |---|---|---|
+| [edda-galaxy-model](../edda-galaxy-model/Cargo.toml) | Edda's own types for the galaxy, independent of any source: system addresses, generated names and the tables they need | None yet; the typed schema in [galaxy storage](design/GALAXY-STORAGE.md) |
 | [edda-pg-session](../edda-pg-session/Cargo.toml) | Read-only PostgreSQL backend/virtual-transaction checks for idle-only and SQLx-owned-or-idle composition | Commander, runtime, ingestion, catalog, cache, search |
 | [edda-prepared-source](../edda-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
 | [edda-commander-state](../edda-commander-state/Cargo.toml) | Pure journal reduction, private location/inventory state, parser/reducer versions and bounded checkpoint codec | Commander; existing API imports through commander |

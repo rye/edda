@@ -878,6 +878,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "edda-galaxy-model"
+version = "0.1.0"
+
+[[package]]
 name = "edda-galaxy-sync"
 version = "0.1.0"
 dependencies = [

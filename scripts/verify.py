@@ -15,7 +15,7 @@ def boundaries():
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--offline', '--no-deps', '--format-version', '1'], cwd=ROOT))
     packages = {p['name']: p for p in metadata['packages']}
-    pure = {'edda-domain', 'edda-journal-protocol', 'edda-commander-state',
+    pure = {'edda-domain', 'edda-galaxy-model', 'edda-journal-protocol', 'edda-commander-state',
             'edda-body-context', 'edda-exploration', 'edda-exploration-scoring', 'edda-event-narration', 'edda-sources'}
     infra = {'sqlx', 'reqwest', 'axum', 'tokio', 'hyper', 'clap', 'fs2', 'libc'}
     server = {'edda-domain', 'edda-commander', 'edda-commander-state', 'edda-runtime',

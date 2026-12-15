@@ -41,8 +41,8 @@ impl std::ops::AddAssign for Written {
 /// Reports may come in any order and more than once. Only one writer at a time
 /// merges; others wait for it.
 pub struct Writer {
-	db: PgConnection,
-	names: Names,
+	pub(crate) db: PgConnection,
+	pub(crate) names: Names,
 }
 
 /// Serializes merging, so that each merge sees what others have stored.
@@ -324,7 +324,7 @@ impl Writer {
 
 	/// Moves signals of rings to the bodies that the rings belong to. Where the
 	/// body is unknown, the signals stay behind as an unmapped fact.
-	async fn place_rings(&mut self, reports: &mut [SystemReport]) -> Result<()> {
+	pub(crate) async fn place_rings(&mut self, reports: &mut [SystemReport]) -> Result<()> {
 		let mut addresses = Vec::new();
 		let (mut designations, mut own_names) = (Vec::new(), Vec::new());
 		for report in &*reports {

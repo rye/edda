@@ -3,6 +3,7 @@
 //! docs/design/GALAXY-STORAGE.md describes the tables. [`Writer`] merges reports
 //! from any source and in any order. [`load`] fills an empty store many times
 //! faster.
+mod compare;
 mod copy;
 mod load;
 mod merge;
@@ -12,6 +13,7 @@ mod schema;
 mod writer;
 
 use anyhow::{Context, Result};
+pub use compare::Difference;
 pub use load::{Disk, Loaded, load};
 pub use schema::{create_indexes, create_tables, install, is_ready};
 use sqlx::PgConnection;

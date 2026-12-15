@@ -232,6 +232,47 @@ and the database advisory lock serializes chunk writes. Newer observations win
 regardless of which writer applies them first. The shared disk reserve does
 not allocate capacity between the two roots, so leave room for both.
 
+### Fill and follow the typed tables
+
+The [typed schema](../../docs/design/GALAXY-STORAGE.md) is separate from the
+tables in use. Filling it doesn't change them, and the listener, the worker and
+maintenance go on as they are. No search reads it yet.
+
+1. Check the space. A complete dump needs about 170 GiB, and a load stops when
+   less than 50 GiB is free. Commands need `DATABASE_URL` and, as the owner of
+   the database, create the schema `galaxy`.
+2. Load a complete dump. If this is interrupted, run it again with the same file.
+
+   ```sh
+   gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" load 6
+   "$RUN_ROOT/bin/edda-galaxy-store" finish
+   ```
+
+3. Copy what only the tables in use have, and then keep following:
+
+   ```sh
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" copy-to-galaxy
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" follow-galaxy
+   ```
+
+   `follow-galaxy` merges the messages that the spool still has and the rolling
+   dumps in `root/artifacts`, then waits for more. It only reads the root. Start
+   it before the spool removes messages that are newer than the last dump. If
+   there is a gap, merge a rolling dump that covers it, at any time:
+
+   ```sh
+   gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" merge spansh
+   ```
+
+4. Compare sampled systems. `not_newer_here` counts the differences that newer
+   facts don't explain.
+
+   ```sh
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" compare-galaxy --systems 1000
+   ```
+
+To undo everything, stop `follow-galaxy` and run `DROP SCHEMA galaxy CASCADE`.
+
 ### macOS boot service
 
 For reboot persistence, customize `galaxy-maintain.plist.example` and install

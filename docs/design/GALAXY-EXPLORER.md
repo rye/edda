@@ -594,7 +594,8 @@ illustrative.
 
 `edda-galaxy-sync explorer-tiles build` runs three resumable phases.
 
-1. **Scan.** Read `edda_galaxy.entity` in block ranges with
+1. **Scan.** Read `galaxy.system`, or `edda_galaxy.entity` as long as the typed
+   schema has no systems, in block ranges with
    `ctid >= $1 AND ctid < $2` (a TID range scan), one short read-only
    transaction per range under a statement timeout, with an optional delay
    between ranges. Each live system row yields address, coordinates,
@@ -618,7 +619,7 @@ nothing. Without `--dry-run`, `--limit-ranges` bounds one invocation of a
 resumable build. The [operator section](../GALAXY-SYNC.md#build-galaxy-explorer-tiles)
 documents the command, recovery and measured estimates. The command checks free space on
 the database volume before each write batch, like the backfill worker. It
-takes no record write lock and no maintenance lease, since it reads the entity
+takes no record write lock and no maintenance lease, since it reads the source
 table and writes only its own tables.
 
 A block-range walk is sequential, which is the only access pattern slow

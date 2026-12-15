@@ -43,6 +43,7 @@ fn node_counts_choose_partitions_below_large_ancestors() {
 	let mut state = State {
 		version: STATE_VERSION,
 		generation: 1,
+		source: Source::Entity,
 		started_at: String::new(),
 		midnight: NaiveDate::from_ymd_opt(2026, 12, 13).expect("date"),
 		leaf_cap: 10,
@@ -285,6 +286,50 @@ async fn load_store(db: &mut PgConnection, store: &Store) -> Result<()> {
 		.await?;
 	}
 	Ok(())
+}
+
+/// Puts the placed systems of `store` and one outside the map in `galaxy.system`,
+/// and returns what a build from there must contain.
+async fn typed_store(db: &mut PgConnection, store: &Store) -> Result<Store> {
+	// No address of the game needs the highest bit.
+	let systems: Vec<System> = store
+		.systems
+		.iter()
+		.filter(|s| i64::try_from(s.address).is_ok())
+		.copied()
+		.collect();
+	let outside = System {
+		x: 70_000.,
+		..system(99, 1)
+	};
+	for s in systems.iter().chain([&outside]) {
+		let known = (s.day != UNKNOWN_DAY).then_some(i32::from(s.day));
+		let population = match s.flags {
+			0 => None,
+			1 => Some(0_i64),
+			_ => Some(5),
+		};
+		sqlx::query(
+			"INSERT INTO galaxy.system (address, updated_at, x, y, z, population)
+			VALUES ($1, coalesce(timestamptz '2014-01-01 00:00+00' + $2 * interval '24 hours', '2100-01-01 00:00+00'),
+				$3, $4, $5, $6)",
+		)
+		.bind(i64::try_from(s.address)?)
+		.bind(known)
+		.bind(s.x)
+		.bind(s.y)
+		.bind(s.z)
+		.bind(population)
+		.execute(&mut *db)
+		.await?;
+	}
+	Ok(Store {
+		rows: Vec::new(),
+		systems,
+		outside: 1,
+		without_coordinates: 0,
+		invalid_keys: 0,
+	})
 }
 
 fn options() -> BuildOptions {
@@ -554,7 +599,10 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		.await?;
 	let plan: Vec<String> = sqlx::query_scalar(&format!(
 		"EXPLAIN {}",
-		SCAN.replace("$1", "'(0,0)'").replace("$2", "'(8,0)'")
+		Source::Entity
+			.scan()
+			.replace("$1", "'(0,0)'")
+			.replace("$2", "'(8,0)'")
 	))
 	.fetch_all(&mut db)
 	.await?;
@@ -562,7 +610,7 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		plan.iter().any(|line| line.contains("Tid Range Scan")),
 		"range reads are not TID range scans: {plan:#?}"
 	);
-	let (blocks, _) = heap_blocks(&mut db).await?;
+	let (blocks, _) = heap_blocks(&mut db, Source::Entity).await?;
 	ensure!(blocks > 40, "fixture heap is only {blocks} blocks");
 
 	let dir = tempfile::tempdir()?;
@@ -777,6 +825,16 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 			.await
 			.is_err()
 	);
+
+	// Once the typed tables are filled, a build reads them instead.
+	edda_galaxy_store::install(&mut db).await?;
+	ensure!(Source::find(&mut db).await? == Source::Entity);
+	let typed = typed_store(&mut db, &store).await?;
+	ensure!(Source::find(&mut db).await? == Source::Typed);
+	let scratch_f = dir.path().join("explorer-f");
+	let outcome = build(Some(&url), &options(), &scratch_f, Some(volume), 0, &stop).await?;
+	ensure!(outcome.complete && outcome.report["source"] == json!("galaxy.system"));
+	verify(&mut db, 5, &typed).await?;
 	drop(db);
 
 	// An empty store publishes one empty root leaf.
@@ -964,7 +1022,7 @@ async fn explorer_scan_reads_out_of_line_rows_once() -> Result<()> {
 	sqlx::query("VACUUM ANALYZE edda_galaxy.entity")
 		.execute(&mut db)
 		.await?;
-	let (blocks, _) = heap_blocks(&mut db).await?;
+	let (blocks, _) = heap_blocks(&mut db, Source::Entity).await?;
 	let (data, provenance, compressed): (i64, i64, i64) = sqlx::query_as(
 		"SELECT count(*) FILTER (WHERE pg_column_toast_chunk_id(data) IS NOT NULL),
 			count(*) FILTER (WHERE pg_column_toast_chunk_id(provenance) IS NOT NULL),
@@ -982,7 +1040,7 @@ async fn explorer_scan_reads_out_of_line_rows_once() -> Result<()> {
 	let out_of_line = u64::try_from(data)?;
 	// Each out-of-line row costs a few TOAST buffers (index and chunk) for
 	// each of its two fetches, not one fetch per expression.
-	let (buffers, _) = scan_buffers(&mut db, SCAN, blocks).await?;
+	let (buffers, _) = scan_buffers(&mut db, Source::Entity.scan(), blocks).await?;
 	ensure!(
 		buffers <= blocks + 8 * out_of_line,
 		"scan touched {buffers} buffers for {blocks} heap blocks and {out_of_line} out-of-line rows"

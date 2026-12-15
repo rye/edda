@@ -1,8 +1,8 @@
-//! `explorer-tiles`: build one galaxy explorer tile generation from the live
-//! system entities and publish it (docs/design/GALAXY-EXPLORER.md, "Build").
+//! `explorer-tiles`: build one galaxy explorer tile generation from the stored
+//! systems and publish it (docs/design/GALAXY-EXPLORER.md, "Build").
 //!
 //! Phases, each resumable from `state.json` in the scratch directory:
-//! 1. **scan**: read the entity heap in block ranges and append compact
+//! 1. **scan**: read the heap of systems in block ranges and append compact
 //!    records to one scratch file per level-6 partition;
 //! 2. **dedupe**: sort each partition by address, keep the last read of each
 //!    address, and summarize it at level-5 cell size;
@@ -34,7 +34,42 @@ use std::{
 	time::{Duration, Instant},
 };
 
-const SCAN: &str = include_str!("explorer_scan.sql");
+/// The table that a build reads its systems from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+	/// `edda_galaxy.entity`.
+	#[default]
+	Entity,
+	/// `galaxy.system`.
+	Typed,
+}
+
+impl Source {
+	/// The typed table if it is filled, because it has more systems.
+	async fn find(db: &mut PgConnection) -> Result<Self> {
+		let typed = edda_galaxy_store::is_ready(db).await?
+			&& sqlx::query_scalar("SELECT EXISTS (SELECT FROM galaxy.system)")
+				.fetch_one(db)
+				.await?;
+		Ok(if typed { Self::Typed } else { Self::Entity })
+	}
+
+	const fn table(self) -> &'static str {
+		match self {
+			Self::Entity => "edda_galaxy.entity",
+			Self::Typed => "galaxy.system",
+		}
+	}
+
+	const fn scan(self) -> &'static str {
+		match self {
+			Self::Entity => include_str!("explorer_scan.sql"),
+			Self::Typed => include_str!("explorer_scan_typed.sql"),
+		}
+	}
+}
+
 const STATE: &str = "state.json";
 const STATE_VERSION: u32 = 1;
 /// Scratch bytes buffered in memory before a checkpoint.
@@ -57,7 +92,7 @@ pub(crate) struct Args {
 
 #[derive(Subcommand)]
 enum Action {
-	/// Scan live systems, write one tile generation and publish it. Rerun to resume.
+	/// Scan the stored systems, write one tile generation and publish it. Rerun to resume.
 	Build(BuildOptions),
 	/// Report the scratch checkpoint and the stored generations.
 	Status {
@@ -141,6 +176,8 @@ struct PartitionState {
 struct State {
 	version: u32,
 	generation: i64,
+	#[serde(default)]
+	source: Source,
 	started_at: String,
 	midnight: NaiveDate,
 	leaf_cap: usize,
@@ -234,7 +271,8 @@ impl State {
 		let count =
 			|f: fn(&PartitionState) -> bool| self.partitions.values().filter(|p| f(p)).count();
 		json!({
-			"generation": self.generation.to_string(), "phase": self.phase, "started_at": self.started_at,
+			"generation": self.generation.to_string(), "source": self.source.table(), "phase": self.phase,
+			"started_at": self.started_at,
 			"completed_at": self.completed_at, "midnight": self.midnight,
 			"next_block": self.next_block, "end_block": self.end_block, "scan_percent": percent,
 			"heap_bytes": self.end_block * self.block_size, "rows": self.rows, "outside": self.outside,
@@ -323,6 +361,7 @@ fn transient(error: &anyhow::Error) -> bool {
 
 async fn read_range_once(
 	db: &mut PgConnection,
+	source: Source,
 	start: u64,
 	end: u64,
 	timeout_seconds: u64,
@@ -335,7 +374,7 @@ async fn read_range_once(
 		.bind(format!("{timeout_seconds}s"))
 		.execute(&mut *tx)
 		.await?;
-	let rows = sqlx::query(SCAN)
+	let rows = sqlx::query(source.scan())
 		.bind(format!("({start},0)"))
 		.bind(format!("({end},0)"))
 		.fetch_all(&mut *tx)
@@ -350,6 +389,7 @@ async fn read_range_once(
 /// actually read.
 async fn read_range(
 	db: &mut PgConnection,
+	source: Source,
 	start: u64,
 	mut end: u64,
 	options: &BuildOptions,
@@ -357,7 +397,7 @@ async fn read_range(
 ) -> Result<(Vec<sqlx::postgres::PgRow>, u64)> {
 	let mut retries = 0;
 	loop {
-		match read_range_once(db, start, end, options.statement_timeout_seconds).await {
+		match read_range_once(db, source, start, end, options.statement_timeout_seconds).await {
 			Err(error)
 				if end - start > 1
 					&& sqlstate(&error, &["57014"])
@@ -380,11 +420,12 @@ async fn read_range(
 	}
 }
 
-async fn heap_blocks(db: &mut PgConnection) -> Result<(u64, u64)> {
+async fn heap_blocks(db: &mut PgConnection, source: Source) -> Result<(u64, u64)> {
 	let (blocks, size): (i64, i64) = sqlx::query_as(
-		"SELECT pg_relation_size('edda_galaxy.entity') / current_setting('block_size')::int8,
+		"SELECT pg_relation_size($1::regclass) / current_setting('block_size')::int8,
 			current_setting('block_size')::int8",
 	)
+	.bind(source.table())
 	.fetch_one(db)
 	.await?;
 	Ok((u64::try_from(blocks)?, u64::try_from(size)?))
@@ -684,7 +725,8 @@ impl Builder<'_> {
 		}
 		self.clear_scratch()?;
 		fs::create_dir_all(self.scratch.join("raw"))?;
-		let (blocks, block_size) = heap_blocks(&mut self.db).await?;
+		let source = Source::find(&mut self.db).await?;
+		let (blocks, block_size) = heap_blocks(&mut self.db, source).await?;
 		let (generation, started_at, midnight): (i64, String, NaiveDate) = sqlx::query_as(
 			"INSERT INTO edda_galaxy.explorer_generation (generation, started_at, format, status)
 			SELECT coalesce(max(generation), 0) + 1, transaction_timestamp(), $1, 'building'
@@ -700,6 +742,7 @@ impl Builder<'_> {
 		let state = State {
 			version: STATE_VERSION,
 			generation,
+			source,
 			started_at,
 			midnight,
 			leaf_cap: self.options.leaf_cap,
@@ -722,7 +765,7 @@ impl Builder<'_> {
 		eprintln!(
 			"{}",
 			json!({"event": "explorer_generation_started", "generation": generation.to_string(),
-				"end_block": state.end_block, "heap_bytes": state.end_block * block_size})
+				"source": source.table(), "end_block": state.end_block, "heap_bytes": state.end_block * block_size})
 		);
 		Ok(Some(state))
 	}
@@ -794,7 +837,15 @@ impl Builder<'_> {
 		while state.next_block < state.end_block && !self.stopped() && self.ranges < limit {
 			let start = state.next_block;
 			let end = (start + self.options.range_blocks).min(state.end_block);
-			let (rows, end) = read_range(&mut self.db, start, end, self.options, self.stop).await?;
+			let (rows, end) = read_range(
+				&mut self.db,
+				state.source,
+				start,
+				end,
+				self.options,
+				self.stop,
+			)
+			.await?;
 			for row in &rows {
 				state.rows += 1;
 				state.out_of_line += u64::from(out_of_line(row)?);
@@ -1206,7 +1257,8 @@ impl Builder<'_> {
 
 	/// Reads ranges spread across the heap and builds tiles in memory.
 	async fn sample(&mut self) -> Result<Outcome> {
-		let (blocks, block_size) = heap_blocks(&mut self.db).await?;
+		let source = Source::find(&mut self.db).await?;
+		let (blocks, block_size) = heap_blocks(&mut self.db, source).await?;
 		let midnight: NaiveDate =
 			sqlx::query_scalar("SELECT (transaction_timestamp() AT TIME ZONE 'UTC')::date")
 				.fetch_one(&mut self.db)
@@ -1226,7 +1278,7 @@ impl Builder<'_> {
 			let end = (start + self.options.range_blocks).min(blocks);
 			let read = Instant::now();
 			let (batch, end) =
-				read_range(&mut self.db, start, end, self.options, self.stop).await?;
+				read_range(&mut self.db, source, start, end, self.options, self.stop).await?;
 			reading += read.elapsed();
 			read_blocks += end - start;
 			self.ranges += 1;
@@ -1276,7 +1328,7 @@ impl Builder<'_> {
 			let leaf_per_system =
 				(!systems.is_empty()).then(|| leaf_bytes as f64 / systems.len() as f64);
 			json!({
-				"dry_run": true, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
+				"dry_run": true, "source": source.table(), "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
 				"heap_bytes": blocks * block_size, "ranges": self.ranges, "range_blocks": self.options.range_blocks,
 				"blocks_read": read_blocks, "bytes_read": read_blocks * block_size, "read_seconds": seconds,
 				"elapsed_seconds": started.elapsed().as_secs_f64(),

@@ -16,7 +16,7 @@ use tokio::{
 };
 
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub const TOOLS: [&str; 25] = [
+pub const TOOLS: [&str; 37] = [
 	"find_commodity",
 	"find_station",
 	"find_system",
@@ -42,6 +42,18 @@ pub const TOOLS: [&str; 25] = [
 	"get_system",
 	"get_body",
 	"get_cache_coverage",
+	"galaxy_systems",
+	"galaxy_bodies",
+	"galaxy_stations",
+	"galaxy_markets",
+	"galaxy_trades",
+	"galaxy_hotspots",
+	"galaxy_materials",
+	"galaxy_changes",
+	"galaxy_read_systems",
+	"galaxy_read_station",
+	"galaxy_history",
+	"galaxy_terms",
 ];
 pub const LIVE_TYPES: [&str; 6] = [
 	"Disembark",

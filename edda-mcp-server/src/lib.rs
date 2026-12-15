@@ -4,6 +4,7 @@ mod catalog_args;
 mod config;
 mod event_args;
 mod event_wait;
+mod galaxy_tools;
 mod game_file;
 mod http;
 mod hydration;

@@ -17,6 +17,7 @@ use sqlx::{
 };
 use std::collections::BTreeMap;
 
+pub(crate) mod changes;
 #[cfg(test)]
 mod tests;
 
@@ -58,6 +59,7 @@ const STATIONS: &str = "SELECT kind,key,data,provenance FROM edda_galaxy.entity
 		)";
 
 /// The winning observations of one entity row.
+#[derive(Clone)]
 struct Observed {
 	data: Fields,
 	provenance: Value,
@@ -504,6 +506,11 @@ fn newest_listings(system: &Value, stamps: &Stamps) -> Result<BTreeMap<u64, Stri
 }
 
 impl Place<'_> {
+	/// Whether a station that the record does not list reports a position here.
+	fn holds(&self, station: &Observed) -> bool {
+		station.data.contains_key("position") && !self.left_by(station, "")
+	}
+
 	/// Whether a position at or after the listing puts the station elsewhere.
 	fn left_by(&self, station: &Observed, listed_at: &str) -> bool {
 		let Some(position) = station.data.get("position") else {
@@ -578,7 +585,7 @@ fn lowercase_materials(body: &mut Fields) {
 	}
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Observations {
 	system: Option<Observed>,
 	bodies: BTreeMap<u64, Observed>,
@@ -680,23 +687,83 @@ impl Observations {
 	}
 }
 
+/// A dump record merged with the observations of its system row. The stations it
+/// lists and the names it carries decide which station rows to merge next.
+struct Merge<'a> {
+	system: Value,
+	stamps: Stamps,
+	place: Place<'a>,
+	listed: Vec<String>,
+}
+
+impl<'a> Merge<'a> {
+	/// Start with the whole record, or with `only` just the parts that affect
+	/// one body.
+	fn start(
+		address: &'a str,
+		record: chunks::Record,
+		only: Option<u64>,
+		observed: Option<&Observed>,
+	) -> Result<Self> {
+		let chunks::Record { mut system, stamps } = record;
+		if system.is_null() {
+			system = json!({});
+		}
+		let listings = newest_listings(&system, &stamps)?;
+		let fields = object(&mut system)?;
+		if let Some(only) = only {
+			fields.remove("stations");
+			if fields.contains_key("bodies") {
+				members(fields, "bodies")?.retain(|body| body["bodyId"].as_u64() == Some(only));
+			}
+		}
+		let name = |fields: &Fields| fields.get("name")?.as_str().map(str::to_owned);
+		let recorded_name = name(fields);
+		if let Some(observed) = observed {
+			let clocks = Clocks {
+				stamps: &stamps,
+				prefix: String::new(),
+			};
+			merge_system(fields, observed, &clocks);
+		}
+		let names = recorded_name.into_iter().chain(name(fields)).collect();
+		let listed = chunks::stations(&system)?
+			.into_iter()
+			.map(|(_, station)| id(&station["id"]))
+			.collect::<Result<_>>()?;
+		Ok(Self {
+			system,
+			stamps,
+			place: Place {
+				address,
+				names,
+				listings,
+			},
+			listed,
+		})
+	}
+
+	fn current_name(&self) -> Option<&str> {
+		self.system["name"].as_str()
+	}
+
+	/// Merge the body and station rows.
+	fn finish(mut self, observed: Observations) -> Result<Value> {
+		observed.merge_members(
+			object(&mut self.system)?,
+			&self.stamps,
+			&self.place,
+			&self.listed,
+		)?;
+		Ok(self.system)
+	}
+}
+
 /// Merge the whole system, or with `only` just the parts that affect one body.
 async fn read(db: &mut PgConnection, address: u64, only: Option<u64>) -> Result<Option<Value>> {
 	let address = address.to_string();
 	let record = chunks::record(db, &address).await?;
 	let mut known = record.is_some();
-	let chunks::Record { mut system, stamps } = record.unwrap_or_default();
-	if system.is_null() {
-		system = json!({});
-	}
-	let listings = newest_listings(&system, &stamps)?;
-	let fields = object(&mut system)?;
-	if let Some(only) = only {
-		fields.remove("stations");
-		if fields.contains_key("bodies") {
-			members(fields, "bodies")?.retain(|body| body["bodyId"].as_u64() == Some(only));
-		}
-	}
 
 	let mut observed = Observations::default();
 	let only_text = only.map(|body| body.to_string());
@@ -708,27 +775,18 @@ async fn read(db: &mut PgConnection, address: u64, only: Option<u64>) -> Result<
 		.bind(format!("{address}:{last}"));
 	observed.fetch(db, query).await?;
 
-	let name = |fields: &Fields| fields.get("name")?.as_str().map(str::to_owned);
-	let recorded_name = name(fields);
-	if let Some(observed) = &observed.system {
-		let clocks = Clocks {
-			stamps: &stamps,
-			prefix: String::new(),
-		};
-		merge_system(fields, observed, &clocks);
-	}
-	let current_name = name(fields);
-
-	let listed: Vec<String> = chunks::stations(&system)?
-		.into_iter()
-		.map(|(_, station)| id(&station["id"]))
-		.collect::<Result<_>>()?;
+	let merge = Merge::start(
+		&address,
+		record.unwrap_or_default(),
+		only,
+		observed.system.as_ref(),
+	)?;
 	// One body needs only the stations it lists.
-	if only.is_none() || !listed.is_empty() {
+	if only.is_none() || !merge.listed.is_empty() {
 		let query = sqlx::query(STATIONS)
-			.bind(&listed)
+			.bind(&merge.listed)
 			.bind(only.is_none().then_some(&address))
-			.bind(current_name.as_ref().filter(|_| only.is_none()));
+			.bind(merge.current_name().filter(|_| only.is_none()));
 		observed.fetch(db, query).await?;
 	}
 	known |=
@@ -736,13 +794,7 @@ async fn read(db: &mut PgConnection, address: u64, only: Option<u64>) -> Result<
 	if !known {
 		return Ok(None);
 	}
-	let place = Place {
-		address: &address,
-		names: recorded_name.into_iter().chain(current_name).collect(),
-		listings,
-	};
-	observed.merge_members(object(&mut system)?, &stamps, &place, &listed)?;
-	Ok(Some(system))
+	merge.finish(observed).map(Some)
 }
 
 /// Open the transaction for a system read. Its statements share one snapshot

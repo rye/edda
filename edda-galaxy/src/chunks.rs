@@ -869,6 +869,25 @@ fn finish_reconciliation<'a>(
 	})
 }
 
+/// Each admitted system's retained record, and the record that importing
+/// `systems` would retain. Nothing is written.
+pub(crate) async fn preview(
+	db: &mut PgConnection,
+	systems: &[Value],
+) -> Result<BTreeMap<String, (Option<Record>, Record)>> {
+	let input = chunk_input(systems)?;
+	let addresses: Vec<_> = input.admitted.keys().map(String::as_str).collect();
+	let (_, mut previous) = prepare_records(db, &addresses).await?;
+	addresses
+		.into_iter()
+		.map(|address| {
+			let old = previous.remove(address);
+			let new = reconcile_record(&input, systems, "preview", address, old.as_ref())?.record;
+			Ok((address.to_owned(), (old, new)))
+		})
+		.collect()
+}
+
 /// A candidate record write computed against an unlocked membership snapshot.
 pub struct PreparedSpanshChunk {
 	systems: Arc<[Value]>,

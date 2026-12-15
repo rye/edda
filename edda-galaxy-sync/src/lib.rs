@@ -10,6 +10,7 @@ mod capture_history;
 mod checkpoint;
 mod chunks;
 mod classify_history;
+mod compare_dump;
 mod coverage;
 mod db_retry;
 mod download;

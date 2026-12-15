@@ -56,6 +56,7 @@ pub use chunks::{
 	prepare_spansh_source_group,
 };
 use eddn_identity::Identity;
+pub use system_read::changes::{FactTally, SpanshChanges, SystemTally, preview_spansh_changes};
 use write_timing::{Phase, measure};
 
 /// Open a transaction for [`read_system`] and [`read_body`], for callers that

@@ -295,6 +295,17 @@ impl Drop for Running {
 	}
 }
 
+/// Whether a message uses one of EDDN's `*/test` schemas. Nothing projects
+/// those, so capture discards them instead of spooling them.
+fn is_test(envelope: &serde_json::Value) -> bool {
+	envelope["$schemaRef"].as_str().is_some_and(|schema| {
+		schema
+			.trim_end_matches('#')
+			.strip_prefix("https://eddn.edcd.io/schemas/")
+			.is_some_and(|schema| schema.ends_with("/test"))
+	})
+}
+
 struct Frame {
 	message: ZmqMessage,
 	oversized: bool,
@@ -1085,6 +1096,7 @@ impl Processor {
 		}
 		let part = first.unwrap();
 		match decompress(part, self.bound) {
+			Ok(value) if is_test(&value) => Ok(None),
 			Ok(value) => Ok(Some(Record::encode(&value, frame.received_at)?)),
 			Err(error) => {
 				shared.stats.loss_events.fetch_add(1, Relaxed);
@@ -1319,8 +1331,12 @@ mod tests {
 	}
 
 	pub(super) fn wire(n: usize) -> Result<Vec<u8>> {
+		compress(&json!({"n": n}))
+	}
+
+	fn compress(value: &serde_json::Value) -> Result<Vec<u8>> {
 		let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
-		serde_json::to_writer(&mut encoder, &json!({"n": n}))?;
+		serde_json::to_writer(&mut encoder, value)?;
 		Ok(encoder.finish()?)
 	}
 
@@ -1785,6 +1801,57 @@ mod tests {
 		let pending: usize = fields.nth(1).unwrap().1.parse()?;
 		assert!(queued > 0 && pending > 0);
 		assert_eq!(queued + pending, BATCH_RECORDS + 1);
+		Ok(())
+	}
+
+	#[test]
+	fn test_schemas_are_discarded_without_a_loss() -> Result<()> {
+		struct Schemas(Arc<Mutex<Vec<String>>>);
+		impl Sink for Schemas {
+			fn write_batch(&mut self, records: &[Record]) -> Result<()> {
+				for record in records {
+					let value: serde_json::Value = serde_json::from_slice(record.payload())?;
+					let schema = value["$schemaRef"].as_str().context("schema")?;
+					self.0.lock().unwrap().push(schema.to_owned());
+				}
+				Ok(())
+			}
+		}
+		let dir = tempfile::tempdir()?;
+		let status = CaptureStatus::default();
+		let (shared, incoming) = Shared::with_status(status.clone());
+		let mut inbox = Inbox {
+			shared: shared.clone(),
+			byte_limit: 1024 * 1024,
+			record_bound: 1024,
+		};
+		let kept = [
+			"https://eddn.edcd.io/schemas/journal/1",
+			"https://eddn.edcd.io/schemas/testing/1",
+			"https://example.invalid/schemas/journal/1/test",
+		];
+		for schema in [
+			"https://eddn.edcd.io/schemas/journal/1/test",
+			kept[0],
+			"https://eddn.edcd.io/schemas/commodity/3/test#",
+			kept[1],
+			kept[2],
+		] {
+			let message = compress(&json!({"$schemaRef": schema}))?;
+			inbox.enqueue(message.into(), SystemTime::now(), Instant::now())?;
+		}
+		drop(inbox);
+		shared.close(None);
+		let stored = Arc::new(Mutex::new(Vec::new()));
+		Processor::new(dir.path(), "synthetic", 0, 1024, 1024 * 1024).run(
+			Schemas(stored.clone()),
+			incoming,
+			&shared,
+		)?;
+		assert_eq!(*stored.lock().unwrap(), kept);
+		let status = status.snapshot();
+		assert_eq!((status.loss_events, status.dropped_messages), (0, 0));
+		assert!(!dir.path().join("rejected").exists());
 		Ok(())
 	}
 

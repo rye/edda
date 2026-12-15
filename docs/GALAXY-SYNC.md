@@ -550,8 +550,10 @@ ID. A docking message for an unknown station is deferred and held. Messages abou
 carrier materials (`fcmaterials_journal/1`, `fcmaterials_capi/1`) follow the same
 rule for their carrier.
 
-Messages that no projector consumes are reported as `unsupported_schema` or
-`unsupported_event`, and EDDN's `*/test` schemas as `test_message`. Worker output
+Capture discards messages of EDDN's `*/test` schemas on receipt, without a
+sequence or a loss event. Messages that no projector consumes are reported as
+`unsupported_schema` or `unsupported_event`, and test messages that an earlier
+listener stored as `test_message`. Worker output
 includes sequence,
 schema and scope decision; `worker-state.json` records the latest checkpointed
 outcome. `ack.json` is authoritative and diagnostic state may lag if its write

@@ -131,7 +131,8 @@ kept once its facts are stored.
   own at run time and is marked as unknown until a release names it.
 - **Unfamiliar fields are held, not dropped.** They go to `unmapped_fact` as
   JSONB with their source, subject and path. They can be listed, and replayed
-  once the model has a place for them.
+  once the model has a place for them. [Reading galaxy sources](GALAXY-SOURCES.md)
+  lists what is left out on purpose.
 - **Derived values aren't stored** unless a search needs an index on them.
 
 ### Tables
@@ -245,9 +246,11 @@ Each step ships alone. Until the last one the tables in use stay current, so
 each can be undone by dropping the `galaxy` schema.
 
 1. **Model crate.** Addresses, names, vocabularies, units, and the types of a
-   report about one system. *Addresses and names exist.*
+   report about one system. *Done.*
 2. **Parsers.** Spansh and EDDN into those types, with a report of every field
-   and value that has no place. Run over a complete dump and a day of EDDN.
+   and value that has no place. *Done,* and
+   [checked](GALAXY-SOURCES.md#what-was-checked) over a complete dump and a day
+   of EDDN.
 3. **Tables and writer.** The migration and one upsert for both sources, tested
    with reports in any order. Measure size and speed on a sample.
 4. **Load.** Copy a complete dump into the empty tables, build the indexes, then

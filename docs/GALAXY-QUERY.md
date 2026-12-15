@@ -1,5 +1,8 @@
 # Nearest commodity, station, system and body queries
 
+The [searches in the typed tables](GALAXY-SEARCH.md) know more filters. They need
+a database where those tables are filled.
+
 See the [galaxy batch read](GALAXY-SYNC.md#read-a-batch-of-projected-systems)
 for projected system and station facts by address. For every retained fact about
 one system, use `GET /v1/galaxy/system/{address}`. It returns the system, its

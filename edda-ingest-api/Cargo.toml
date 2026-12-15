@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 edda-galaxy-sync = { path = "../edda-galaxy-sync" }
 edda-galaxy = { path = "../edda-galaxy" }
+edda-galaxy-search = { path = "../edda-galaxy-search" }
 edda-pg-session = { path = "../edda-pg-session" }
 edda-catalog = { path = "../edda-catalog" }
 edda-config = { path = "../edda-config" }
@@ -46,6 +47,8 @@ flate2 = "1"
 zeromq = "0.6"
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
 edda-collector = { path = "../edda-collector" }
+edda-galaxy-store = { path = "../edda-galaxy-store" }
+edda-galaxy-model = { path = "../edda-galaxy-model" }
 edda-test-support = { path = "../edda-test-support" }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

@@ -4,7 +4,10 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Connection, PgConnection, Postgres, QueryBuilder, Row, postgres::PgRow};
-use std::time::{Duration, Instant};
+use std::{
+	pin::Pin,
+	time::{Duration, Instant},
+};
 
 /// Edge of a map cell in light-years, as in `galaxy.cell`.
 const CELL: f64 = 32.0;
@@ -144,17 +147,22 @@ pub(crate) enum Best {
 /// Runs a statement for one shell after the other. Its rows need a column `row`
 /// with the answer, `distance` in light-years, and for [`Best::Ranked`] `rank`.
 ///
+/// The future is boxed, because the compiler can't tell of one that contains the
+/// closures of its callers that it can move between threads.
+///
 /// # Errors
 /// Returns an error if a statement fails for another reason than the time.
-pub(crate) async fn walk(
-	db: &mut PgConnection,
-	near: &Near,
+pub(crate) fn walk<'a>(
+	db: &'a mut PgConnection,
+	near: &'a Near,
 	best: Best,
 	time: Duration,
-	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres>,
-) -> Result<Found> {
-	near.check()?;
-	walk_unchecked(db, near, best, time, statement).await
+	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync + 'a,
+) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
+	Box::pin(async move {
+		near.check()?;
+		walk_unchecked(db, near, best, time, &statement).await
+	})
 }
 
 /// [`walk`] for more rows than an answer may have.
@@ -163,7 +171,7 @@ pub(crate) async fn walk_unchecked(
 	near: &Near,
 	best: Best,
 	time: Duration,
-	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres>,
+	statement: &(dyn Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync),
 ) -> Result<Found> {
 	let start = Instant::now();
 	let mut rows: Vec<(f64, f64, Value)> = Vec::new();
@@ -212,11 +220,12 @@ async fn run(
 	let mut tx = db.begin().await?;
 	// The server cannot know how few rows are left after the cells, and must not
 	// read a table with hundreds of millions of rows instead of following keys.
-	sqlx::raw_sql(&format!(
-		"SET LOCAL statement_timeout = {}; SET LOCAL enable_seqscan = off;
-		SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off; SET LOCAL jit = off",
-		time.as_millis().max(1)
-	))
+	sqlx::query(
+		"SELECT set_config('statement_timeout', $1, true), set_config('enable_seqscan', 'off', true),
+			set_config('enable_hashjoin', 'off', true), set_config('enable_mergejoin', 'off', true),
+			set_config('jit', 'off', true)",
+	)
+	.bind(time.as_millis().max(1).to_string())
 	.execute(&mut *tx)
 	.await?;
 	let result = query.build().fetch_all(&mut *tx).await;

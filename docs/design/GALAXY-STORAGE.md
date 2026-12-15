@@ -261,7 +261,8 @@ populations. Old price rows can be thinned to one per day.
 
 ## Searches
 
-[`edda-galaxy-search`](../../edda-galaxy-search) only reads the typed tables.
+[`edda-galaxy-search`](../../edda-galaxy-search) only reads the typed tables. The
+[search guide](../GALAXY-SEARCH.md) has its API routes, MCP tools and filters.
 
 | Question | Function |
 | --- | --- |

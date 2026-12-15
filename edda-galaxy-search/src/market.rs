@@ -185,7 +185,7 @@ pub async fn find_trades(
 		..*near
 	};
 	let cargo = search.cargo.max(1);
-	let found = crate::near::walk_unchecked(db, &wide, Best::Nearest, time, |shell: &Shell| {
+	let found = crate::near::walk_unchecked(db, &wide, Best::Nearest, time, &|shell: &Shell| {
 		let mut query = QueryBuilder::new(format!(
 			"SELECT f.distance, jsonb_build_object('station', f.name, 'type', {kind}, 'id', f.id::text,
 				'system', (SELECT galaxy.system_name(s.address, s.region, s.name) FROM galaxy.system AS s

@@ -1,0 +1,413 @@
+# id	symbol	game_id	name	category	rare
+1	platinum	128049152	Platinum	Metals	
+2	palladium	128049153	Palladium	Metals	
+3	gold	128049154	Gold	Metals	
+4	silver	128049155	Silver	Metals	
+5	bertrandite	128049156	Bertrandite	Minerals	
+6	indite	128049157	Indite	Minerals	
+7	gallite	128049158	Gallite	Minerals	
+8	coltan	128049159	Coltan	Minerals	
+9	uraninite	128049160	Uraninite	Minerals	
+10	lepidolite	128049161	Lepidolite	Minerals	
+11	cobalt	128049162	Cobalt	Metals	
+12	rutile	128049163	Rutile	Minerals	
+13	bauxite	128049165	Bauxite	Minerals	
+14	water	128049166	Water	Chemicals	
+15	beryllium	128049168	Beryllium	Metals	
+16	indium	128049169	Indium	Metals	
+17	gallium	128049170	Gallium	Metals	
+18	tantalum	128049171	Tantalum	Metals	
+19	uranium	128049172	Uranium	Metals	
+20	lithium	128049173	Lithium	Metals	
+21	titanium	128049174	Titanium	Metals	
+22	copper	128049175	Copper	Metals	
+23	aluminium	128049176	Aluminium	Metals	
+24	algae	128049177	Algae	Foods	
+25	fruitandvegetables	128049178	Fruit and Vegetables	Foods	
+26	grain	128049180	Grain	Foods	
+27	animalmeat	128049182	Animal Meat	Foods	
+28	fish	128049183	Fish	Foods	
+29	foodcartridges	128049184	Food Cartridges	Foods	
+30	syntheticmeat	128049185	Synthetic Meat	Foods	
+31	tea	128049188	Tea	Foods	
+32	coffee	128049189	Coffee	Foods	
+33	leather	128049190	Leather	Textiles	
+34	naturalfabrics	128049191	Natural Fabrics	Textiles	
+35	syntheticfabrics	128049193	Synthetic Fabrics	Textiles	
+36	polymers	128049197	Polymers	Industrial Materials	
+37	semiconductors	128049199	Semiconductors	Industrial Materials	
+38	superconductors	128049200	Superconductors	Industrial Materials	
+39	hydrogenfuel	128049202	Hydrogen Fuel	Chemicals	
+40	mineraloil	128049203	Mineral Oil	Chemicals	
+41	explosives	128049204	Explosives	Chemicals	
+42	pesticides	128049205	Pesticides	Chemicals	
+43	agriculturalmedicines	128049208	Agri-Medicines	Medicines	
+44	performanceenhancers	128049209	Performance Enhancers	Medicines	
+45	basicmedicines	128049210	Basic Medicines	Medicines	
+46	basicnarcotics	128049212	Narcotics	Legal Drugs	
+47	tobacco	128049213	Tobacco	Legal Drugs	
+48	beer	128049214	Beer	Legal Drugs	
+49	wine	128049215	Wine	Legal Drugs	
+50	liquor	128049216	Liquor	Legal Drugs	
+51	powergenerators	128049217	Power Generators	Machinery	
+52	waterpurifiers	128049218	Water Purifiers	Machinery	
+53	heliostaticfurnaces	128049220	Microbial Furnaces	Machinery	
+54	mineralextractors	128049221	Mineral Extractors	Machinery	
+55	cropharvesters	128049222	Crop Harvesters	Machinery	
+56	marinesupplies	128049223	Marine Equipment	Machinery	
+57	computercomponents	128049225	Computer Components	Technology	
+58	hazardousenvironmentsuits	128049226	H.E. Suits	Technology	
+59	robotics	128049227	Robotics	Technology	
+60	autofabricators	128049228	Auto-Fabricators	Technology	
+61	animalmonitors	128049229	Animal Monitors	Technology	
+62	aquaponicsystems	128049230	Aquaponic Systems	Technology	
+63	advancedcatalysers	128049231	Advanced Catalysers	Technology	
+64	terrainenrichmentsystems	128049232	Land Enrichment Systems	Technology	
+65	personalweapons	128049233	Personal Weapons	Weapons	
+66	battleweapons	128049234	Battle Weapons	Weapons	
+67	reactivearmour	128049235	Reactive Armour	Weapons	
+68	nonlethalweapons	128049236	Non-Lethal Weapons	Weapons	
+69	domesticappliances	128049238	Domestic Appliances	Consumer Items	
+70	consumertechnology	128049240	Consumer Technology	Consumer Items	
+71	clothing	128049241	Clothing	Consumer Items	
+72	slaves	128049243	Slaves	Slavery	
+73	biowaste	128049244	Biowaste	Waste	
+74	toxicwaste	128049245	Toxic Waste	Waste	
+75	chemicalwaste	128049246	Chemical Waste	Waste	
+76	scrap	128049248	Scrap	Waste	
+77	progenitorcells	128049669	Progenitor Cells	Medicines	
+78	combatstabilisers	128049670	Combat Stabilisers	Medicines	
+79	resonatingseparators	128049671	Resonating Separators	Technology	
+80	bioreducinglichen	128049672	Bioreducing Lichen	Technology	
+81	atmosphericextractors	128064028	Atmospheric Processors	Machinery	
+82	eraninpearlwhisky	128666746	Eranin Pearl Whisky	Legal Drugs	yes
+83	lavianbrandy	128666747	Lavian Brandy	Legal Drugs	yes
+84	usscargoblackbox	128666752	Black Box	Salvage	
+85	usscargotradedata	128666754	Trade Data	Salvage	
+86	usscargomilitaryplans	128666755	Military Plans	Salvage	
+87	usscargoancientartefact	128666756	Ancient Artefact	Salvage	
+88	usscargorareartwork	128666757	Rare Artwork	Salvage	
+89	usscargoexperimentalchemicals	128666758	Experimental Chemicals	Salvage	
+90	usscargorebeltransmissions	128666759	Rebel Transmissions	Salvage	
+91	usscargoprototypetech	128666760	Prototype Tech	Salvage	
+92	usscargotechnicalblueprints	128666761	Technical Blueprints	Salvage	
+93	hip10175bushmeat	128667019	HIP 10175 Bush Meat	Foods	yes
+94	albinoquechuamammoth	128667020	Albino Quechua Mammoth Meat	Foods	yes
+95	utgaroarmillenialeggs	128667021	Utgaroar Millennial Eggs	Foods	yes
+96	witchhaulkobebeef	128667022	Witchhaul Kobe Beef	Foods	yes
+97	karsukilocusts	128667023	Karsuki Locusts	Foods	yes
+98	giantirukamasnails	128667024	Giant Irukama Snails	Foods	yes
+99	baltahsinevacuumkrill	128667025	Baltah'sine Vacuum Krill	Foods	yes
+100	cetirabbits	128667026	Ceti Rabbits	Foods	yes
+101	kachiriginleaches	128667027	Kachirigin Filter Leeches	Medicines	yes
+102	lyraeweed	128667028	Lyrae Weed	Legal Drugs	yes
+103	onionhead	128667029	Onionhead	Legal Drugs	yes
+104	tarachtorspice	128667030	Tarach Spice	Legal Drugs	yes
+105	wolf1301fesh	128667031	Wolf Fesh	Legal Drugs	yes
+106	borasetanipathogenetics	128667032	Borasetani Pathogenetics	Weapons	yes
+107	hip118311swarm	128667033	HIP 118311 Swarm	Weapons	yes
+108	konggaale	128667034	Kongga Ale	Legal Drugs	yes
+109	wuthielokufroth	128667035	Wuthielo Ku Froth	Legal Drugs	yes
+110	alacarakmoskinart	128667036	Alacarakmo Skin Art	Consumer Items	yes
+111	eleuthermals	128667037	Eleu Thermals	Consumer Items	yes
+112	eshuumbrellas	128667038	Eshu Umbrellas	Consumer Items	yes
+113	karetiicouture	128667039	Karetii Couture	Consumer Items	yes
+114	njangarisaddles	128667040	Njangari Saddles	Consumer Items	yes
+115	anynacoffee	128667041	Any Na Coffee	Foods	yes
+116	cd75catcoffee	128667042	CD-75 Kitten Brand Coffee	Foods	yes
+117	gomanyauponcoffee	128667043	Goman Yaupon Coffee	Foods	yes
+118	volkhabbeedrones	128667044	Volkhab Bee Drones	Machinery	yes
+119	kinagoinstruments	128667045	Kinago Violins	Consumer Items	yes
+120	ngunamodernantiques	128667046	Nguna Modern Antiques	Consumer Items	yes
+121	rajukrustoves	128667047	Rajukru Multi-Stoves	Consumer Items	yes
+122	tiolcewaste2pasteunits	128667048	Tiolce Waste2Paste Units	Consumer Items	yes
+123	chieridanimarinepaste	128667049	Chi Eridani Marine Paste	Foods	yes
+124	esusekucaviar	128667050	Esuseku Caviar	Foods	yes
+125	livehecateseaworms	128667051	Live Hecate Sea Worms	Foods	yes
+126	helvetitjpearls	128667052	Helvetitj Pearls	Metals	yes
+127	hip41181squid	128667053	HIP Proto-Squid	Foods	yes
+128	coquimspongiformvictuals	128667054	Coquim Spongiform Victuals	Foods	yes
+129	aerialedenapple	128667055	Eden Apples of Aerial	Foods	yes
+130	neritusberries	128667056	Neritus Berries	Foods	yes
+131	ochoengchillies	128667057	Ochoeng Chillies	Foods	yes
+132	deuringastruffles	128667058	Deuringas Truffles	Foods	yes
+133	hr7221wheat	128667059	HR 7221 Wheat	Foods	yes
+134	jarouarice	128667060	Jaroua Rice	Foods	yes
+135	belalansrayleather	128667061	Belalans Ray Leather	Textiles	yes
+136	damnacarapaces	128667062	Damna Carapaces	Textiles	yes
+137	rapabaosnakeskins	128667063	Rapa Bao Snake Skins	Textiles	yes
+138	vanayequirhinofur	128667064	Vanayequi Ceratomorpha Fur	Textiles	yes
+139	bastsnakegin	128667065	Bast Snake Gin	Legal Drugs	yes
+140	thrutiscream	128667066	Thrutis Cream	Legal Drugs	yes
+141	wulpahyperboresystems	128667067	Wulpa Hyperbore Systems	Machinery	yes
+142	aganipperush	128667068	Aganippe Rush	Medicines	yes
+143	terramaterbloodbores	128667069	Terra Mater Blood Bores	Medicines	yes
+144	holvaduellingblades	128667070	Holva Duelling Blades	Weapons	yes
+145	kamorinhistoricweapons	128667071	Kamorin Historic Weapons	Weapons	yes
+146	gilyasignatureweapons	128667072	Gilya Signature Weapons	Weapons	yes
+147	deltaphoenicispalms	128667073	Delta Phoenicis Palms	Chemicals	yes
+148	toxandjivirocide	128667074	Toxandji Virocide	Chemicals	yes
+149	xihecompanions	128667075	Xihe Biomorphic Companions	Technology	yes
+150	sanumameat	128667076	Sanuma Decorative Meat	Foods	yes
+151	ethgrezeteabuds	128667077	Ethgreze Tea Buds	Foods	yes
+152	ceremonialheiketea	128667078	Ceremonial Heike Tea	Foods	yes
+153	tanmarktranquiltea	128667079	Tanmark Tranquil Tea	Foods	yes
+154	azcancriformula42	128667080	Az Cancri Formula 42	Technology	yes
+155	kamitracigars	128667081	Kamitra Cigars	Legal Drugs	yes
+156	rusanioldsmokey	128667082	Rusani Old Smokey	Legal Drugs	yes
+157	yasokondileaf	128667083	Yaso Kondi Leaf	Legal Drugs	yes
+158	chateaudeaegaeon	128667084	Chateau De Aegaeon	Legal Drugs	yes
+159	watersofshintara	128667085	The Waters of Shintara	Medicines	yes
+160	ophiuchiexinoartefacts	128667668	Ophiuch Exino Artefacts	Consumer Items	yes
+161	bakedgreebles	128667669	Baked Greebles	Foods	yes
+162	cetiaepyornisegg	128667670	Aepyornis Egg	Foods	yes
+163	saxonwine	128667671	Saxon Wine	Legal Drugs	yes
+164	centaurimegagin	128667672	Centauri Mega Gin	Legal Drugs	yes
+165	anduligafireworks	128667673	Anduliga Fire Works	Consumer Items	yes
+166	bankiamphibiousleather	128667674	Banki Amphibious Leather	Textiles	yes
+167	cherbonesbloodcrystals	128667675	Cherbones Blood Crystals	Metals	yes
+168	motronaexperiencejelly	128667676	Motrona Experience Jelly	Legal Drugs	yes
+169	geawendancedust	128667677	Geawen Dance Dust	Legal Drugs	yes
+170	gerasiangueuzebeer	128667678	Gerasian Gueuze Beer	Legal Drugs	yes
+171	haidneblackbrew	128667679	Haiden Black Brew	Foods	yes
+172	havasupaidreamcatcher	128667680	Havasupai Dream Catcher	Consumer Items	yes
+173	burnhambiledistillate	128667681	Burnham Bile Distillate	Legal Drugs	yes
+174	hiporganophosphates	128667682	HIP Organophosphates	Chemicals	yes
+175	jaradharrepuzzlebox	128667683	Jaradharre Puzzle Box	Consumer Items	yes
+176	korrokungpellets	128667684	Koro Kung Pellets	Chemicals	yes
+177	lftvoidextractcoffee	128667685	Void Extract Coffee	Foods	yes
+178	honestypills	128667686	Honesty Pills	Medicines	yes
+179	noneuclidianexotanks	128667687	Non Euclidian Exotanks	Machinery	yes
+180	ltthypersweet	128667688	LTT Hyper Sweet	Foods	yes
+181	mechucoshightea	128667689	Mechucos High Tea	Foods	yes
+182	medbstarlube	128667690	Medb Starlube	Chemicals	yes
+183	mokojingbeastfeast	128667691	Mokojing Beast Feast	Foods	yes
+184	mukusubiichitinos	128667692	Mukusubii Chitin-os	Foods	yes
+185	mulachigiantfungus	128667693	Mulachi Giant Fungus	Foods	yes
+186	ngadandarifireopals	128667694	Ngadandari Fire Opals	Metals	yes
+187	tiegfriessynthsilk	128667695	Tiegfries Synth Silk	Textiles	yes
+188	uzumokulowgwings	128667696	Uzumoku Low-G Wings	Consumer Items	yes
+189	vherculisbodyrub	128667697	V Herculis Body Rub	Medicines	yes
+190	wheemetewheatcakes	128667698	Wheemete Wheat Cakes	Foods	yes
+191	vegaslimweed	128667699	Vega Slimweed	Medicines	yes
+192	altairianskin	128667700	Altairian Skin	Consumer Items	yes
+193	pavoniseargrubs	128667701	Pavonis Ear Grubs	Legal Drugs	yes
+194	jotunmookah	128667702	Jotun Mookah	Textiles	yes
+195	giantverrix	128667703	Giant Verrix	Machinery	yes
+196	indibourbon	128667704	Indi Bourbon	Legal Drugs	yes
+197	aroucaconventualsweets	128667705	Arouca Conventual Sweets	Foods	yes
+198	taurichimes	128667706	Tauri Chimes	Consumer Items	yes
+199	zeesszeantglue	128667707	Zeessze Ant Grub Glue	Consumer Items	yes
+200	pantaaprayersticks	128667708	Pantaa Prayer Sticks	Medicines	yes
+201	fujintea	128667709	Fujin Tea	Foods	yes
+202	chameleoncloth	128667710	Chameleon Cloth	Textiles	yes
+203	orrerianviciousbrew	128667711	Orrerian Vicious Brew	Foods	yes
+204	uszaiantreegrub	128667712	Uszaian Tree Grub	Foods	yes
+205	momusbogspaniel	128667713	Momus Bog Spaniel	Consumer Items	yes
+206	disomacorn	128667714	Diso Ma Corn	Foods	yes
+207	leestianeviljuice	128667715	Leestian Evil Juice	Legal Drugs	yes
+208	bluemilk	128667716	Azure Milk	Foods	yes
+209	alieneggs	128667717	Leathery Eggs	Consumer Items	yes
+210	alyabodilysoap	128667718	Alya Body Soap	Medicines	yes
+211	vidavantianlace	128667719	Vidavantian Lace	Consumer Items	yes
+212	imperialslaves	128667728	Imperial Slaves	Slavery	
+213	transgeniconionhead	128667760	Lucan Onionhead	Legal Drugs	yes
+214	jaquesquinentianstill	128668017	Jaques Quinentian Still	Consumer Items	yes
+215	soontillrelics	128668018	Soontill Relics	Consumer Items	yes
+216	unknownartifact	128668547	Thargoid Sensor	Salvage	
+217	airelics	128668548	AI Relics	Salvage	
+218	hafnium178	128668549	Hafnium 178	Metals	
+219	painite	128668550	Painite	Minerals	
+220	antiquities	128668551	Antiquities	Salvage	
+221	militaryintelligence	128668552	Military Intelligence	Salvage	
+222	osmium	128671118	Osmium	Metals	
+223	advert1	128671119	Ultra-Compact Processor Prototypes	Consumer Items	yes
+224	sap8corecontainer	128671443	SAP 8 Core Container	Salvage	
+225	trinketsoffortune	128671444	Trinkets of Hidden Fortune	Consumer Items	
+226	thehuttonmug	128672121	The Hutton Mug	Consumer Items	yes
+227	sothiscrystallinegold	128672122	Sothis Crystalline Gold	Metals	yes
+228	wreckagecomponents	128672123	Wreckage Components	Salvage	
+229	encripteddatastorage	128672124	Encrypted Data Storage	Salvage	
+230	occupiedcryopod	128672125	Occupied Escape Pod	Salvage	
+231	personaleffects	128672126	Personal Effects	Salvage	
+232	comercialsamples	128672127	Commercial Samples	Salvage	
+233	tacticaldata	128672128	Tactical Data	Salvage	
+234	assaultplans	128672129	Assault Plans	Salvage	
+235	encryptedcorrespondence	128672130	Encrypted Correspondence	Salvage	
+236	diplomaticbag	128672131	Diplomatic Bag	Salvage	
+237	scientificresearch	128672132	Scientific Research	Salvage	
+238	scientificsamples	128672133	Scientific Samples	Salvage	
+239	politicalprisoner	128672134	Political Prisoners	Salvage	
+240	hostage	128672135	Hostages	Salvage	
+241	largeexplorationdatacash	128672136	Large Survey Data Cache	Salvage	
+242	smallexplorationdatacash	128672137	Small Survey Data Cache	Salvage	
+243	antiquejewellery	128672159	Antique Jewellery	Salvage	
+244	preciousgems	128672160	Precious Gems	Salvage	
+245	earthrelics	128672161	Earth Relics	Salvage	
+246	genebank	128672162	Gene Bank	Salvage	
+247	timecapsule	128672163	Time Capsule	Salvage	
+248	cryolite	128672294	Cryolite	Minerals	
+249	goslarite	128672295	Goslarite	Minerals	
+250	moissanite	128672296	Moissanite	Minerals	
+251	pyrophyllite	128672297	Pyrophyllite	Minerals	
+252	lanthanum	128672298	Lanthanum	Metals	
+253	thallium	128672299	Thallium	Metals	
+254	bismuth	128672300	Bismuth	Metals	
+255	thorium	128672301	Thorium	Metals	
+256	ceramiccomposites	128672302	Ceramic Composites	Industrial Materials	
+257	syntheticreagents	128672303	Synthetic Reagents	Chemicals	
+258	nerveagents	128672304	Nerve Agents	Chemicals	
+259	surfacestabilisers	128672305	Surface Stabilisers	Chemicals	
+260	bootlegliquor	128672306	Bootleg Liquor	Legal Drugs	
+261	geologicalequipment	128672307	Geological Equipment	Machinery	
+262	thermalcoolingunits	128672308	Thermal Cooling Units	Machinery	
+263	buildingfabricators	128672309	Building Fabricators	Machinery	
+264	mutomimager	128672310	Muon Imager	Technology	
+265	structuralregulators	128672311	Structural Regulators	Technology	
+266	landmines	128672312	Landmines	Weapons	
+267	skimercomponents	128672313	Skimmer Components	Machinery	
+268	evacuationshelter	128672314	Evacuation Shelter	Consumer Items	
+269	geologicalsamples	128672315	Geological Samples	Salvage	
+270	masterchefs	128672316	Master Chefs	Slavery	yes
+271	personalgifts	128672431	Personal Gifts	Salvage	yes
+272	crystallinespheres	128672432	Crystalline Spheres	Salvage	yes
+273	metaalloys	128672701	Meta-Alloys	Industrial Materials	
+274	taaffeite	128672775	Taaffeite	Minerals	
+275	jadeite	128672776	Jadeite	Minerals	
+276	unstabledatacore	128672810	Unstable Data Core	Salvage	
+277	damagedescapepod	128672811	Damaged Escape Pod	Salvage	
+278	onionheada	128672812	Onionhead Alpha Strain	Legal Drugs	yes
+279	onionheadb	128673069	Onionhead Beta Strain	Legal Drugs	yes
+280	praseodymium	128673845	Praseodymium	Metals	
+281	bromellite	128673846	Bromellite	Minerals	
+282	samarium	128673847	Samarium	Metals	
+283	lowtemperaturediamond	128673848	Low Temperature Diamonds	Minerals	
+284	hydrogenperoxide	128673850	Hydrogen Peroxide	Chemicals	
+285	liquidoxygen	128673851	Liquid oxygen	Chemicals	
+286	methanolmonohydratecrystals	128673852	Methanol Monohydrate Crystals	Minerals	
+287	lithiumhydroxide	128673853	Lithium Hydroxide	Minerals	
+288	methaneclathrate	128673854	Methane Clathrate	Minerals	
+289	insulatingmembrane	128673855	Insulating Membrane	Industrial Materials	
+290	cmmcomposite	128673856	CMM Composite	Industrial Materials	
+291	coolinghoses	128673857	Micro-weave Cooling Hoses	Industrial Materials	
+292	neofabricinsulation	128673858	Neofabric Insulation	Industrial Materials	
+293	articulationmotors	128673859	Articulation Motors	Machinery	
+294	hnshockmount	128673860	HN Shock Mount	Machinery	
+295	emergencypowercells	128673861	Emergency Power Cells	Machinery	
+296	powerconverter	128673862	Power Converter	Machinery	
+297	powergridassembly	128673863	Energy Grid Assembly	Machinery	
+298	powertransferconduits	128673864	Power Transfer Bus	Machinery	
+299	radiationbaffle	128673865	Radiation Baffle	Machinery	
+300	exhaustmanifold	128673866	Exhaust Manifold	Machinery	
+301	reinforcedmountingplate	128673867	Reinforced Mounting Plate	Machinery	
+302	heatsinkinterlink	128673868	Heatsink Interlink	Machinery	
+303	magneticemittercoil	128673869	Magnetic Emitter Coil	Machinery	
+304	modularterminals	128673870	Modular Terminals	Machinery	
+305	nanobreakers	128673871	Nanobreakers	Technology	
+306	telemetrysuite	128673872	Telemetry Suite	Technology	
+307	microcontrollers	128673873	Micro Controllers	Technology	
+308	iondistributor	128673874	Ion Distributor	Machinery	
+309	diagnosticsensor	128673875	Hardware Diagnostic Sensor	Technology	
+310	unknownartifact2	128673876	Thargoid Probe	Salvage	
+311	conductivefabrics	128682044	Conductive Fabrics	Textiles	
+312	militarygradefabrics	128682045	Military Grade Fabrics	Textiles	
+313	advancedmedicines	128682046	Advanced Medicines	Medicines	
+314	medicaldiagnosticequipment	128682047	Medical Diagnostic Equipment	Technology	
+315	survivalequipment	128682048	Survival Equipment	Consumer Items	
+316	datacore	128682049	Data Core	Salvage	
+317	galactictravelguide	128682050	Galactic Travel Guide	Salvage	
+318	mysteriousidol	128682051	Mysterious Idol	Salvage	
+319	prohibitedresearchmaterials	128682052	Prohibited Research Materials	Salvage	
+320	antimattercontainmentunit	128682053	Antimatter Containment Unit	Salvage	
+321	spacepioneerrelics	128682054	Space Pioneer Relics	Salvage	
+322	fossilremnants	128682055	Fossil Remnants	Salvage	
+323	animaleffigies	128727921	Crom Silver Fesh	Legal Drugs	yes
+324	ancientrelic	128732183	Guardian Relic	Salvage	
+325	ancientorb	128732184	Guardian Orb	Salvage	
+326	ancientcasket	128732185	Guardian Casket	Salvage	
+327	ancienttablet	128732186	Guardian Tablet	Salvage	
+328	ancienturn	128732187	Guardian Urn	Salvage	
+329	ancienttotem	128732188	Guardian Totem	Salvage	
+330	shanscharisorchid	128732551	Shan's Charis Orchid	Consumer Items	yes
+331	unknownresin	128737287	Thargoid Resin	Salvage	
+332	unknownbiologicalmatter	128737288	Thargoid Biological Matter	Salvage	
+333	unknowntechnologysamples	128737289	Thargoid Technology Samples	Salvage	
+334	unknownartifact3	128740752	Thargoid Link	Salvage	
+335	buckyballbeermats	128748428	Buckyball Beer Mats	Consumer Items	yes
+336	harmasilversearum	128793113	Harma Silver Sea Rum	Legal Drugs	yes
+337	platinumaloy	128793114	Platinum Alloy	Metals	yes
+338	thargoidheart	128793127	Thargoid Heart	Salvage	
+339	thargoidtissuesampletype1	128793128	Thargoid Cyclops Tissue Sample	Salvage	
+340	thargoidtissuesampletype2	128793129	Thargoid Basilisk Tissue Sample	Salvage	
+341	thargoidtissuesampletype3	128793130	Thargoid Medusa Tissue Sample	Salvage	
+342	thargoidscouttissuesample	128824468	Thargoid Scout Tissue Sample	Salvage	
+343	ancientkey	128888499	Ancient Key	Salvage	
+344	thargoidtissuesampletype4	128902652	Thargoid Hydra Tissue Sample	Salvage	
+345	nanomedicines	128913661	Nanomedicines	Medicines	yes
+346	m_tissuesample_fluid	128922517	Mollusc Fluid	Salvage	
+347	m_tissuesample_soft	128922518	Mollusc Soft Tissue	Salvage	
+348	m_tissuesample_nerves	128922519	Mollusc Brain Tissue	Salvage	
+349	s_tissuesample_cells	128922520	Pod Core Tissue	Salvage	
+350	s_tissuesample_surface	128922521	Pod Dead Tissue	Salvage	
+351	s_tissuesample_core	128922522	Pod Surface Tissue	Salvage	
+352	p_particulatesample	128922523	Anomaly Particles	Salvage	
+353	duradrives	128922524	Duradrives	Consumer Items	yes
+354	s9_tissuesample_shell	128922781	Pod Tissue	Salvage	
+355	m3_tissuesample_membrane	128922782	Mollusc Membrane	Salvage	
+356	m3_tissuesample_mycelium	128922783	Mollusc Mycelium	Salvage	
+357	m3_tissuesample_spores	128922784	Mollusc Spores	Salvage	
+358	s6_tissuesample_mesoglea	128922785	Pod Mesoglea	Salvage	
+359	s6_tissuesample_cells	128922786	Pod Outer Tissue	Salvage	
+360	s6_tissuesample_coenosarc	128922787	Pod Shell Tissue	Salvage	
+361	rhodplumsite	128924325	Rhodplumsite	Minerals	
+362	serendibite	128924326	Serendibite	Minerals	
+363	monazite	128924327	Monazite	Minerals	
+364	musgravite	128924328	Musgravite	Minerals	
+365	benitoite	128924329	Benitoite	Minerals	
+366	grandidierite	128924330	Grandidierite	Minerals	
+367	alexandrite	128924331	Alexandrite	Minerals	
+368	opal	128924332	Void Opal	Minerals	
+369	rockforthfertiliser	128924333	Rockforth Fertiliser	Chemicals	
+370	agronomictreatment	128924334	Agronomic Treatment	Chemicals	
+371	apavietii	128958679	Apa Vietii	Legal Drugs	yes
+372	tritium	128961249	Tritium	Chemicals	
+373	onionheadc	128983059	Onionhead Gamma Strain	Legal Drugs	
+374	classifiedexperimentalequipment	129002574	Classified Experimental Equipment	Technology	yes
+375	ancientrelictg	129015433	Unclassified Relic	Salvage	
+376	thargoidtissuesampletype5	129019258	Thargoid Orthrus Tissue Sample	Salvage	
+377	thargoidgeneratortissuesample	129019259	Caustic Tissue Sample	Salvage	
+378	unocuppiedescapepod	129022087	Unoccupied Escape Pod	Salvage	
+379	thargoidtissuesampletype6	129022395	Thargoid Glaive Tissue Sample	Salvage	
+380	thargoidtissuesampletype7	129022396	Thargoid Scythe Tissue Sample	Salvage	
+381	thargoidtissuesampletype9a	129022398	Titan Deep Tissue Sample	Salvage	
+382	thargoidtissuesampletype9b	129022399	Titan Tissue Sample	Salvage	
+383	thargoidtissuesampletype9c	129022400	Titan Partial Tissue Sample	Salvage	
+384	thargoidtissuesampletype10a	129022402	Titan Maw Deep Tissue Sample	Salvage	
+385	thargoidtissuesampletype10b	129022403	Titan Maw Tissue Sample	Salvage	
+386	thargoidtissuesampletype10c	129022404	Titan Maw Partial Tissue Sample	Salvage	
+387	unknownsack	129022405	Protective Membrane Scrap	Salvage	
+388	thargoidpod	129022406	Xenobiological Prison Pod	Salvage	
+389	coralsap	129022407	Coral Sap	Salvage	
+390	unknownmineral	129022408	Impure Spire Mineral	Salvage	
+391	unknownrefinedmineral	129022409	Semi-Refined Spire Mineral	Salvage	
+392	thargoidtitandrivecomponent	129030459	Titan Drive Component	Salvage	
+393	thargoidcystspecimen	129030460	Cyst Specimen	Salvage	
+394	thargoidbonefragments	129030461	Bone Fragments	Salvage	
+395	thargoidorgansample	129030462	Organ Sample	Salvage	
+396	steel	129031238	Steel	Metals	
+397	haematite	129031327	Haematite	Minerals	
+398	curatedcommodity	129045961	Curated Commodity Package	Industrial Materials	
+399	iridium	129046165	Iridium	Metals	
+400	helium	129046166	Helium	Chemicals	
+401	helium3	129046167	Helium-3	Chemicals	
+402	bastnasite	129046168	Bastnasite	Minerals	
+403	deuterium	129046169	Deuterium	Minerals	
+404	thortveitite	129046170	Thortveitite	Minerals	
+405	quartzpyroxenite	129046171	Quartz Pyroxenite	Minerals	
+406	olivine	129046172	Olivine	Minerals	
+407	periclasedunite	129046173	Periclase Dunite	Minerals	
+408	sapphire	129046174	Sapphire	Minerals	
+409	diamond	129046175	Diamond	Minerals	
+410	ruby	129046176	Ruby	Minerals	
+411	magnesite	129046177	Magnesite	Minerals	
+412	drones		Limpet		

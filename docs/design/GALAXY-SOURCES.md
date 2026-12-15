@@ -1,0 +1,85 @@
+# Reading galaxy sources
+
+[edda-galaxy-model](../../edda-galaxy-model) reads Spansh records and EDDN
+messages into one report about a system. The report uses the names, codes and
+units of the [typed schema](GALAXY-STORAGE.md#the-typed-schema), so that writers
+and readers never deal with a source's own spelling.
+
+`edda-galaxy-survey` reads a whole source without storing anything. It reports
+what it found, what it rejected, and each field or value that the model does not
+know:
+
+```sh
+pigz -dc galaxy.json.gz | edda-galaxy-survey spansh
+pigz -dc messages.jsonl.gz | edda-galaxy-survey eddn
+```
+
+Run it on a new dump or a day of messages after a game update. To name a new
+value, add it at the end of its list in `vocabulary/lists.rs` or `data/`. Codes
+are stored, so never change or reuse one.
+
+## What was checked
+
+| | A complete Spansh dump | A day of EDDN |
+| --- | ---: | ---: |
+| Records | 203,339,502 systems | 1,054,000 messages |
+| Rejected | 0 | 797 |
+| Bodies, with the ancestors that records imply | 686,074,551 | |
+| Stations | 864,950 | |
+| Market items | 104,549,855 | 5,828,009 |
+| Unfamiliar fields | `thargoidWar`, once | `ThargoidWar`, with no war in it |
+| Unfamiliar values | 0 | 3 kinds of signal, 14 times |
+
+All but one of the rejected messages were lists of signals with the name or
+position of another system. The other had a malformed market ID.
+
+For the systems in those messages, both sources were then compared. The names,
+parents, classes, rings and atmospheres of bodies are always equal. Measures are
+equal except where Spansh has an older scan, which can be rounded or say that a
+planet with an atmosphere is not landable. The distance from the arrival star
+and the mean anomaly change with time.
+
+## What the sources leave unsaid
+
+| Source | What it writes | What the model stores |
+| --- | --- | --- |
+| Spansh | `atmosphereType` is `null`, and there are no gases | No atmosphere. EDDN agreed for all 35,015 planets compared. |
+| Spansh | `atmosphereType` is `null`, and there are gases | Unknown. There is an atmosphere that Spansh does not name. |
+| Spansh | No `volcanismType` on a complete scan of a planet | No volcanism. EDDN agreed for all 24,991 planets compared. |
+| Spansh | No `terraformingState` | Unknown. Some of these planets are terraformable. |
+| Spansh | `rotationalPeriodTidallyLocked` is `false` on a star | Unknown. The game does not say it of stars. |
+| Spansh | Names of barycenters | Nothing. Spansh makes them up. |
+| EDDN | A jump without factions, conflicts or a power | There are none. A jump always lists them. |
+| EDDN | `FSSBodySignals` without organisms | The counts only. It does not say which organisms there are. |
+
+## Which system a message is about
+
+A [system address](GALAXY-STORAGE.md#names-follow-from-addresses) says in which
+cube of space the system is, and which generated name it has. A message is
+rejected if its position or name contradicts its address.
+
+`FSSSignalDiscovered` contains neither a name nor a position. The program that
+relays it adds them, and they can be those of the previous system. Such a report
+cannot introduce or rename a system, and applies only if the stored name is the
+same.
+
+`commodity`, `outfitting` and `shipyard` messages give a system's name without
+its address. The station's ID identifies the station; a generated name also gives
+the address.
+
+## What is left out on purpose
+
+| Source | Left out | Why |
+| --- | --- | --- |
+| EDDN | Belt clusters, and scans of rings as bodies | Positions within a belt. The belt or ring is on its body. |
+| EDDN | Signal sources of type `USS` | They exist for minutes. |
+| EDDN | Stations in lists of signals | Docking reports say more. Carriers are kept, as the place where they were last seen. |
+| EDDN | `NumBodies` of `NavBeaconScan` | It counts belt clusters, so it is not the number of bodies. |
+| EDDN | `ApproachSettlement` without a market ID | Surface sites that are not stations. |
+| EDDN | `CodexEntry`, `DockingGranted`, `DockingDenied`, `FCMaterials` | No search uses them yet. |
+| EDDN | Average prices, brackets and flags of commodities | They follow from the commodity, the supply and the demand. |
+| EDDN | Prices of modules | One price per module and station would be as large as the markets, and no search uses it. |
+| EDDN | Who caused a conflict zone, and its threat level | The kind of the zone says its strength. |
+| EDDN | Messages of the Legacy galaxy, and test messages | Another galaxy. |
+
+A field that is in neither this list nor the model is kept as an unmapped fact.

@@ -1,0 +1,1223 @@
+# id	symbol	game_id	name	category	class	rating	ship
+1	sidewinder_armour_grade1	128049250	Lightweight Alloy	standard	1	I	Sidewinder
+2	sidewinder_armour_grade2	128049251	Reinforced Alloy	standard	1	I	Sidewinder
+3	sidewinder_armour_grade3	128049252	Military Grade Composite	standard	1	I	Sidewinder
+4	sidewinder_armour_mirrored	128049253	Mirrored Surface Composite	standard	1	I	Sidewinder
+5	sidewinder_armour_reactive	128049254	Reactive Surface Composite	standard	1	I	Sidewinder
+6	eagle_armour_grade1	128049256	Lightweight Alloy	standard	1	I	Eagle
+7	eagle_armour_grade2	128049257	Reinforced Alloy	standard	1	I	Eagle
+8	eagle_armour_grade3	128049258	Military Grade Composite	standard	1	I	Eagle
+9	eagle_armour_mirrored	128049259	Mirrored Surface Composite	standard	1	I	Eagle
+10	eagle_armour_reactive	128049260	Reactive Surface Composite	standard	1	I	Eagle
+11	hauler_armour_grade1	128049262	Lightweight Alloy	standard	1	I	Hauler
+12	hauler_armour_grade2	128049263	Reinforced Alloy	standard	1	I	Hauler
+13	hauler_armour_grade3	128049264	Military Grade Composite	standard	1	I	Hauler
+14	hauler_armour_mirrored	128049265	Mirrored Surface Composite	standard	1	I	Hauler
+15	hauler_armour_reactive	128049266	Reactive Surface Composite	standard	1	I	Hauler
+16	adder_armour_grade1	128049268	Lightweight Alloy	standard	1	I	Adder
+17	adder_armour_grade2	128049269	Reinforced Alloy	standard	1	I	Adder
+18	adder_armour_grade3	128049270	Military Grade Composite	standard	1	I	Adder
+19	adder_armour_mirrored	128049271	Mirrored Surface Composite	standard	1	I	Adder
+20	adder_armour_reactive	128049272	Reactive Surface Composite	standard	1	I	Adder
+21	viper_armour_grade1	128049274	Lightweight Alloy	standard	1	I	Viper MkIII
+22	viper_armour_grade2	128049275	Reinforced Alloy	standard	1	I	Viper MkIII
+23	viper_armour_grade3	128049276	Military Grade Composite	standard	1	I	Viper MkIII
+24	viper_armour_mirrored	128049277	Mirrored Surface Composite	standard	1	I	Viper MkIII
+25	viper_armour_reactive	128049278	Reactive Surface Composite	standard	1	I	Viper MkIII
+26	cobramkiii_armour_grade1	128049280	Lightweight Alloy	standard	1	I	Cobra MkIII
+27	cobramkiii_armour_grade2	128049281	Reinforced Alloy	standard	1	I	Cobra MkIII
+28	cobramkiii_armour_grade3	128049282	Military Grade Composite	standard	1	I	Cobra MkIII
+29	cobramkiii_armour_mirrored	128049283	Mirrored Surface Composite	standard	1	I	Cobra MkIII
+30	cobramkiii_armour_reactive	128049284	Reactive Surface Composite	standard	1	I	Cobra MkIII
+31	type6_armour_grade1	128049286	Lightweight Alloy	standard	1	I	Type-6 Transporter
+32	type6_armour_grade2	128049287	Reinforced Alloy	standard	1	I	Type-6 Transporter
+33	type6_armour_grade3	128049288	Military Grade Composite	standard	1	I	Type-6 Transporter
+34	type6_armour_mirrored	128049289	Mirrored Surface Composite	standard	1	I	Type-6 Transporter
+35	type6_armour_reactive	128049290	Reactive Surface Composite	standard	1	I	Type-6 Transporter
+36	dolphin_armour_grade1	128049292	Lightweight Alloy	standard	1	I	Dolphin
+37	dolphin_armour_grade2	128049293	Reinforced Alloy	standard	1	I	Dolphin
+38	dolphin_armour_grade3	128049294	Military Grade Composite	standard	1	I	Dolphin
+39	dolphin_armour_mirrored	128049295	Mirrored Surface Composite	standard	1	I	Dolphin
+40	dolphin_armour_reactive	128049296	Reactive Surface Composite	standard	1	I	Dolphin
+41	type7_armour_grade1	128049298	Lightweight Alloy	standard	1	I	Type-7 Transporter
+42	type7_armour_grade2	128049299	Reinforced Alloy	standard	1	I	Type-7 Transporter
+43	type7_armour_grade3	128049300	Military Grade Composite	standard	1	I	Type-7 Transporter
+44	type7_armour_mirrored	128049301	Mirrored Surface Composite	standard	1	I	Type-7 Transporter
+45	type7_armour_reactive	128049302	Reactive Surface Composite	standard	1	I	Type-7 Transporter
+46	asp_armour_grade1	128049304	Lightweight Alloy	standard	1	I	Asp Explorer
+47	asp_armour_grade2	128049305	Reinforced Alloy	standard	1	I	Asp Explorer
+48	asp_armour_grade3	128049306	Military Grade Composite	standard	1	I	Asp Explorer
+49	asp_armour_mirrored	128049307	Mirrored Surface Composite	standard	1	I	Asp Explorer
+50	asp_armour_reactive	128049308	Reactive Surface Composite	standard	1	I	Asp Explorer
+51	vulture_armour_grade1	128049310	Lightweight Alloy	standard	1	I	Vulture
+52	vulture_armour_grade2	128049311	Reinforced Alloy	standard	1	I	Vulture
+53	vulture_armour_grade3	128049312	Military Grade Composite	standard	1	I	Vulture
+54	vulture_armour_mirrored	128049313	Mirrored Surface Composite	standard	1	I	Vulture
+55	vulture_armour_reactive	128049314	Reactive Surface Composite	standard	1	I	Vulture
+56	empire_trader_armour_grade1	128049316	Lightweight Alloy	standard	1	I	Imperial Clipper
+57	empire_trader_armour_grade2	128049317	Reinforced Alloy	standard	1	I	Imperial Clipper
+58	empire_trader_armour_grade3	128049318	Military Grade Composite	standard	1	I	Imperial Clipper
+59	empire_trader_armour_mirrored	128049319	Mirrored Surface Composite	standard	1	I	Imperial Clipper
+60	empire_trader_armour_reactive	128049320	Reactive Surface Composite	standard	1	I	Imperial Clipper
+61	federation_dropship_armour_grade1	128049322	Lightweight Alloy	standard	1	I	Federal Dropship
+62	federation_dropship_armour_grade2	128049323	Reinforced Alloy	standard	1	I	Federal Dropship
+63	federation_dropship_armour_grade3	128049324	Military Grade Composite	standard	1	I	Federal Dropship
+64	federation_dropship_armour_mirrored	128049325	Mirrored Surface Composite	standard	1	I	Federal Dropship
+65	federation_dropship_armour_reactive	128049326	Reactive Surface Composite	standard	1	I	Federal Dropship
+66	orca_armour_grade1	128049328	Lightweight Alloy	standard	1	I	Orca
+67	orca_armour_grade2	128049329	Reinforced Alloy	standard	1	I	Orca
+68	orca_armour_grade3	128049330	Military Grade Composite	standard	1	I	Orca
+69	orca_armour_mirrored	128049331	Mirrored Surface Composite	standard	1	I	Orca
+70	orca_armour_reactive	128049332	Reactive Surface Composite	standard	1	I	Orca
+71	type9_armour_grade1	128049334	Lightweight Alloy	standard	1	I	Type-9 Heavy
+72	type9_armour_grade2	128049335	Reinforced Alloy	standard	1	I	Type-9 Heavy
+73	type9_armour_grade3	128049336	Military Grade Composite	standard	1	I	Type-9 Heavy
+74	type9_armour_mirrored	128049337	Mirrored Surface Composite	standard	1	I	Type-9 Heavy
+75	type9_armour_reactive	128049338	Reactive Surface Composite	standard	1	I	Type-9 Heavy
+76	python_armour_grade1	128049340	Lightweight Alloy	standard	1	I	Python
+77	python_armour_grade2	128049341	Reinforced Alloy	standard	1	I	Python
+78	python_armour_grade3	128049342	Military Grade Composite	standard	1	I	Python
+79	python_armour_mirrored	128049343	Mirrored Surface Composite	standard	1	I	Python
+80	python_armour_reactive	128049344	Reactive Surface Composite	standard	1	I	Python
+81	belugaliner_armour_grade1	128049346	Lightweight Alloy	standard	1	I	Beluga Liner
+82	belugaliner_armour_grade2	128049347	Reinforced Alloy	standard	1	I	Beluga Liner
+83	belugaliner_armour_grade3	128049348	Military Grade Composite	standard	1	I	Beluga Liner
+84	belugaliner_armour_mirrored	128049349	Mirrored Surface Composite	standard	1	I	Beluga Liner
+85	belugaliner_armour_reactive	128049350	Reactive Surface Composite	standard	1	I	Beluga Liner
+86	ferdelance_armour_grade1	128049352	Lightweight Alloy	standard	1	I	Fer-de-Lance
+87	ferdelance_armour_grade2	128049353	Reinforced Alloy	standard	1	I	Fer-de-Lance
+88	ferdelance_armour_grade3	128049354	Military Grade Composite	standard	1	I	Fer-de-Lance
+89	ferdelance_armour_mirrored	128049355	Mirrored Surface Composite	standard	1	I	Fer-de-Lance
+90	ferdelance_armour_reactive	128049356	Reactive Surface Composite	standard	1	I	Fer-de-Lance
+91	anaconda_armour_grade1	128049364	Lightweight Alloy	standard	1	I	Anaconda
+92	anaconda_armour_grade2	128049365	Reinforced Alloy	standard	1	I	Anaconda
+93	anaconda_armour_grade3	128049366	Military Grade Composite	standard	1	I	Anaconda
+94	anaconda_armour_mirrored	128049367	Mirrored Surface Composite	standard	1	I	Anaconda
+95	anaconda_armour_reactive	128049368	Reactive Surface Composite	standard	1	I	Anaconda
+96	federation_corvette_armour_grade1	128049370	Lightweight Alloy	standard	1	I	Federal Corvette
+97	federation_corvette_armour_grade2	128049371	Reinforced Alloy	standard	1	I	Federal Corvette
+98	federation_corvette_armour_grade3	128049372	Military Grade Composite	standard	1	I	Federal Corvette
+99	federation_corvette_armour_mirrored	128049373	Mirrored Surface Composite	standard	1	I	Federal Corvette
+100	federation_corvette_armour_reactive	128049374	Reactive Surface Composite	standard	1	I	Federal Corvette
+101	cutter_armour_grade1	128049376	Lightweight Alloy	standard	1	I	Imperial Cutter
+102	cutter_armour_grade2	128049377	Reinforced Alloy	standard	1	I	Imperial Cutter
+103	cutter_armour_grade3	128049378	Military Grade Composite	standard	1	I	Imperial Cutter
+104	cutter_armour_mirrored	128049379	Mirrored Surface Composite	standard	1	I	Imperial Cutter
+105	cutter_armour_reactive	128049380	Reactive Surface Composite	standard	1	I	Imperial Cutter
+106	hpt_pulselaser_fixed_small	128049381	Pulse Laser	hardpoint	1	F	
+107	hpt_pulselaser_fixed_medium	128049382	Pulse Laser	hardpoint	2	E	
+108	hpt_pulselaser_fixed_large	128049383	Pulse Laser	hardpoint	3	D	
+109	hpt_pulselaser_fixed_huge	128049384	Pulse Laser	hardpoint	4	A	
+110	hpt_pulselaser_gimbal_small	128049385	Pulse Laser	hardpoint	1	G	
+111	hpt_pulselaser_gimbal_medium	128049386	Pulse Laser	hardpoint	2	F	
+112	hpt_pulselaser_gimbal_large	128049387	Pulse Laser	hardpoint	3	E	
+113	hpt_pulselaser_turret_small	128049388	Pulse Laser	hardpoint	1	G	
+114	hpt_pulselaser_turret_medium	128049389	Pulse Laser	hardpoint	2	F	
+115	hpt_pulselaser_turret_large	128049390	Pulse Laser	hardpoint	3	F	
+116	hpt_pulselaserburst_fixed_small	128049400	Burst Laser	hardpoint	1	F	
+117	hpt_pulselaserburst_fixed_medium	128049401	Burst Laser	hardpoint	2	E	
+118	hpt_pulselaserburst_fixed_large	128049402	Burst Laser	hardpoint	3	D	
+119	hpt_pulselaserburst_fixed_huge	128049403	Burst Laser	hardpoint	4	E	
+120	hpt_pulselaserburst_gimbal_small	128049404	Burst Laser	hardpoint	1	G	
+121	hpt_pulselaserburst_gimbal_large	128049406	Burst Laser	hardpoint	3	E	
+122	hpt_pulselaserburst_turret_small	128049407	Burst Laser	hardpoint	1	G	
+123	hpt_pulselaserburst_turret_medium	128049408	Burst Laser	hardpoint	2	F	
+124	hpt_pulselaserburst_turret_large	128049409	Burst Laser	hardpoint	3	E	
+125	hpt_beamlaser_fixed_small	128049428	Beam Laser	hardpoint	1	E	
+126	hpt_beamlaser_fixed_medium	128049429	Beam Laser	hardpoint	2	D	
+127	hpt_beamlaser_fixed_large	128049430	Beam Laser	hardpoint	3	C	
+128	hpt_beamlaser_gimbal_small	128049432	Beam Laser	hardpoint	1	E	
+129	hpt_beamlaser_gimbal_medium	128049433	Beam Laser	hardpoint	2	D	
+130	hpt_beamlaser_gimbal_large	128049434	Beam Laser	hardpoint	3	C	
+131	hpt_beamlaser_turret_small	128049435	Beam Laser	hardpoint	1	F	
+132	hpt_beamlaser_turret_medium	128049436	Beam Laser	hardpoint	2	E	
+133	hpt_beamlaser_turret_large	128049437	Beam Laser	hardpoint	3	D	
+134	hpt_cannon_fixed_small	128049438	Cannon	hardpoint	1	D	
+135	hpt_cannon_fixed_medium	128049439	Cannon	hardpoint	2	D	
+136	hpt_cannon_fixed_large	128049440	Cannon	hardpoint	3	C	
+137	hpt_cannon_gimbal_small	128049442	Cannon	hardpoint	1	E	
+138	hpt_cannon_gimbal_medium	128049443	Cannon	hardpoint	2	D	
+139	hpt_cannon_gimbal_huge	128049444	Cannon	hardpoint	4	B	
+140	hpt_cannon_turret_small	128049445	Cannon	hardpoint	1	F	
+141	hpt_cannon_turret_medium	128049446	Cannon	hardpoint	2	E	
+142	hpt_cannon_turret_large	128049447	Cannon	hardpoint	3	D	
+143	hpt_slugshot_fixed_small	128049448	Fragment Cannon	hardpoint	1	E	
+144	hpt_slugshot_fixed_medium	128049449	Fragment Cannon	hardpoint	2	A	
+145	hpt_slugshot_fixed_large	128049450	Fragment Cannon	hardpoint	3	C	
+146	hpt_slugshot_gimbal_medium	128049452	Fragment Cannon	hardpoint	2	D	
+147	hpt_slugshot_turret_small	128049453	Fragment Cannon	hardpoint	1	E	
+148	hpt_slugshot_turret_medium	128049454	Fragment Cannon	hardpoint	2	D	
+149	hpt_multicannon_fixed_small	128049455	Multi-Cannon	hardpoint	1	F	
+150	hpt_multicannon_fixed_large	128049457	Multi-Cannon	hardpoint	3	C	
+151	hpt_multicannon_fixed_huge	128049458	Multi-Cannon	hardpoint	4	A	
+152	hpt_multicannon_gimbal_small	128049459	Multi-Cannon	hardpoint	1	G	
+153	hpt_multicannon_gimbal_medium	128049460	Multi-Cannon	hardpoint	2	F	
+154	hpt_multicannon_gimbal_large	128049461	Multi-Cannon	hardpoint	3	C	
+155	hpt_multicannon_turret_small	128049462	Multi-Cannon	hardpoint	1	G	
+156	hpt_multicannon_turret_medium	128049463	Multi-Cannon	hardpoint	2	F	
+157	hpt_multicannon_turret_large	128049464	Multi-Cannon	hardpoint	3	E	
+158	hpt_plasmaaccelerator_fixed_medium	128049465	Plasma Accelerator	hardpoint	2	C	
+159	hpt_plasmaaccelerator_fixed_large	128049466	Plasma Accelerator	hardpoint	3	B	
+160	hpt_plasmaaccelerator_fixed_huge	128049467	Plasma Accelerator	hardpoint	4	A	
+161	hpt_railgun_fixed_small	128049488	Rail Gun	hardpoint	1	D	
+162	hpt_basicmissilerack_fixed_small	128049492	Seeker Missile Rack	hardpoint	1	B	
+163	hpt_minelauncher_fixed_small	128049500	Mine Launcher	hardpoint	1	I	
+164	hpt_minelauncher_fixed_medium	128049501	Mine Launcher	hardpoint	2	I	
+165	hpt_advancedtorppylon_fixed_small	128049509	Torpedo Pylon	hardpoint	1	I	
+166	hpt_advancedtorppylon_fixed_medium	128049510	Torpedo Pylon	hardpoint	2	I	
+167	hpt_advancedtorppylon_fixed_large	128049511	Torpedo Pylon	hardpoint	3	I	
+168	hpt_chafflauncher_tiny	128049513	Chaff Launcher	utility	0	I	
+169	hpt_electroniccountermeasure_tiny	128049516	Electronic Countermeasure	utility	0	F	
+170	hpt_heatsinklauncher_turret_tiny	128049519	Heat Sink Launcher	utility	0	I	
+171	hpt_plasmapointdefence_turret_tiny	128049522	Point Defence	utility	0	I	
+172	hpt_mininglaser_fixed_medium	128049526	Mining Laser	hardpoint	2	D	
+173	int_dockingcomputer_standard	128049549	Standard Docking Computer	internal	1	E	
+174	int_powerplant_size2_class1	128064033	Power Plant	standard	2	E	
+175	int_powerplant_size2_class2	128064034	Power Plant	standard	2	D	
+176	int_powerplant_size2_class3	128064035	Power Plant	standard	2	C	
+177	int_powerplant_size2_class4	128064036	Power Plant	standard	2	B	
+178	int_powerplant_size2_class5	128064037	Power Plant	standard	2	A	
+179	int_powerplant_size3_class1	128064038	Power Plant	standard	3	E	
+180	int_powerplant_size3_class2	128064039	Power Plant	standard	3	D	
+181	int_powerplant_size3_class3	128064040	Power Plant	standard	3	C	
+182	int_powerplant_size3_class4	128064041	Power Plant	standard	3	B	
+183	int_powerplant_size3_class5	128064042	Power Plant	standard	3	A	
+184	int_powerplant_size4_class1	128064043	Power Plant	standard	4	E	
+185	int_powerplant_size4_class2	128064044	Power Plant	standard	4	D	
+186	int_powerplant_size4_class3	128064045	Power Plant	standard	4	C	
+187	int_powerplant_size4_class4	128064046	Power Plant	standard	4	B	
+188	int_powerplant_size4_class5	128064047	Power Plant	standard	4	A	
+189	int_powerplant_size5_class1	128064048	Power Plant	standard	5	E	
+190	int_powerplant_size5_class2	128064049	Power Plant	standard	5	D	
+191	int_powerplant_size5_class3	128064050	Power Plant	standard	5	C	
+192	int_powerplant_size5_class4	128064051	Power Plant	standard	5	B	
+193	int_powerplant_size5_class5	128064052	Power Plant	standard	5	A	
+194	int_powerplant_size6_class1	128064053	Power Plant	standard	6	E	
+195	int_powerplant_size6_class2	128064054	Power Plant	standard	6	D	
+196	int_powerplant_size6_class3	128064055	Power Plant	standard	6	C	
+197	int_powerplant_size6_class4	128064056	Power Plant	standard	6	B	
+198	int_powerplant_size6_class5	128064057	Power Plant	standard	6	A	
+199	int_powerplant_size7_class1	128064058	Power Plant	standard	7	E	
+200	int_powerplant_size7_class2	128064059	Power Plant	standard	7	D	
+201	int_powerplant_size7_class3	128064060	Power Plant	standard	7	C	
+202	int_powerplant_size7_class4	128064061	Power Plant	standard	7	B	
+203	int_powerplant_size7_class5	128064062	Power Plant	standard	7	A	
+204	int_powerplant_size8_class1	128064063	Power Plant	standard	8	E	
+205	int_powerplant_size8_class2	128064064	Power Plant	standard	8	D	
+206	int_powerplant_size8_class3	128064065	Power Plant	standard	8	C	
+207	int_powerplant_size8_class4	128064066	Power Plant	standard	8	B	
+208	int_powerplant_size8_class5	128064067	Power Plant	standard	8	A	
+209	int_engine_size2_class1	128064068	Thrusters	standard	2	E	
+210	int_engine_size2_class2	128064069	Thrusters	standard	2	D	
+211	int_engine_size2_class3	128064070	Thrusters	standard	2	C	
+212	int_engine_size2_class4	128064071	Thrusters	standard	2	B	
+213	int_engine_size2_class5	128064072	Thrusters	standard	2	A	
+214	int_engine_size3_class1	128064073	Thrusters	standard	3	E	
+215	int_engine_size3_class2	128064074	Thrusters	standard	3	D	
+216	int_engine_size3_class3	128064075	Thrusters	standard	3	C	
+217	int_engine_size3_class4	128064076	Thrusters	standard	3	B	
+218	int_engine_size3_class5	128064077	Thrusters	standard	3	A	
+219	int_engine_size4_class1	128064078	Thrusters	standard	4	E	
+220	int_engine_size4_class2	128064079	Thrusters	standard	4	D	
+221	int_engine_size4_class3	128064080	Thrusters	standard	4	C	
+222	int_engine_size4_class4	128064081	Thrusters	standard	4	B	
+223	int_engine_size4_class5	128064082	Thrusters	standard	4	A	
+224	int_engine_size5_class1	128064083	Thrusters	standard	5	E	
+225	int_engine_size5_class2	128064084	Thrusters	standard	5	D	
+226	int_engine_size5_class3	128064085	Thrusters	standard	5	C	
+227	int_engine_size5_class4	128064086	Thrusters	standard	5	B	
+228	int_engine_size5_class5	128064087	Thrusters	standard	5	A	
+229	int_engine_size6_class1	128064088	Thrusters	standard	6	E	
+230	int_engine_size6_class2	128064089	Thrusters	standard	6	D	
+231	int_engine_size6_class3	128064090	Thrusters	standard	6	C	
+232	int_engine_size6_class4	128064091	Thrusters	standard	6	B	
+233	int_engine_size6_class5	128064092	Thrusters	standard	6	A	
+234	int_engine_size7_class1	128064093	Thrusters	standard	7	E	
+235	int_engine_size7_class2	128064094	Thrusters	standard	7	D	
+236	int_engine_size7_class3	128064095	Thrusters	standard	7	C	
+237	int_engine_size7_class4	128064096	Thrusters	standard	7	B	
+238	int_engine_size7_class5	128064097	Thrusters	standard	7	A	
+239	int_engine_size8_class1	128064098	Thrusters	standard	8	E	
+240	int_engine_size8_class2	128064099	Thrusters	standard	8	D	
+241	int_engine_size8_class3	128064100	Thrusters	standard	8	C	
+242	int_engine_size8_class4	128064101	Thrusters	standard	8	B	
+243	int_engine_size8_class5	128064102	Thrusters	standard	8	A	
+244	int_hyperdrive_size2_class1	128064103	Frame Shift Drive	standard	2	E	
+245	int_hyperdrive_size2_class2	128064104	Frame Shift Drive	standard	2	D	
+246	int_hyperdrive_size2_class3	128064105	Frame Shift Drive	standard	2	C	
+247	int_hyperdrive_size2_class4	128064106	Frame Shift Drive	standard	2	B	
+248	int_hyperdrive_size2_class5	128064107	Frame Shift Drive	standard	2	A	
+249	int_hyperdrive_size3_class1	128064108	Frame Shift Drive	standard	3	E	
+250	int_hyperdrive_size3_class2	128064109	Frame Shift Drive	standard	3	D	
+251	int_hyperdrive_size3_class3	128064110	Frame Shift Drive	standard	3	C	
+252	int_hyperdrive_size3_class4	128064111	Frame Shift Drive	standard	3	B	
+253	int_hyperdrive_size3_class5	128064112	Frame Shift Drive	standard	3	A	
+254	int_hyperdrive_size4_class1	128064113	Frame Shift Drive	standard	4	E	
+255	int_hyperdrive_size4_class2	128064114	Frame Shift Drive	standard	4	D	
+256	int_hyperdrive_size4_class3	128064115	Frame Shift Drive	standard	4	C	
+257	int_hyperdrive_size4_class4	128064116	Frame Shift Drive	standard	4	B	
+258	int_hyperdrive_size4_class5	128064117	Frame Shift Drive	standard	4	A	
+259	int_hyperdrive_size5_class1	128064118	Frame Shift Drive	standard	5	E	
+260	int_hyperdrive_size5_class2	128064119	Frame Shift Drive	standard	5	D	
+261	int_hyperdrive_size5_class3	128064120	Frame Shift Drive	standard	5	C	
+262	int_hyperdrive_size5_class4	128064121	Frame Shift Drive	standard	5	B	
+263	int_hyperdrive_size5_class5	128064122	Frame Shift Drive	standard	5	A	
+264	int_hyperdrive_size6_class1	128064123	Frame Shift Drive	standard	6	E	
+265	int_hyperdrive_size6_class2	128064124	Frame Shift Drive	standard	6	D	
+266	int_hyperdrive_size6_class3	128064125	Frame Shift Drive	standard	6	C	
+267	int_hyperdrive_size6_class4	128064126	Frame Shift Drive	standard	6	B	
+268	int_hyperdrive_size6_class5	128064127	Frame Shift Drive	standard	6	A	
+269	int_hyperdrive_size7_class1	128064128	Frame Shift Drive	standard	7	E	
+270	int_hyperdrive_size7_class2	128064129	Frame Shift Drive	standard	7	D	
+271	int_hyperdrive_size7_class3	128064130	Frame Shift Drive	standard	7	C	
+272	int_hyperdrive_size7_class4	128064131	Frame Shift Drive	standard	7	B	
+273	int_hyperdrive_size7_class5	128064132	Frame Shift Drive	standard	7	A	
+274	int_hyperdrive_size8_class1	128064133	Frame Shift Drive	standard	8	E	
+275	int_hyperdrive_size8_class2	128064134	Frame Shift Drive	standard	8	D	
+276	int_hyperdrive_size8_class3	128064135	Frame Shift Drive	standard	8	C	
+277	int_hyperdrive_size8_class4	128064136	Frame Shift Drive	standard	8	B	
+278	int_hyperdrive_size8_class5	128064137	Frame Shift Drive	standard	8	A	
+279	int_lifesupport_size1_class1	128064138	Life Support	standard	1	E	
+280	int_lifesupport_size1_class2	128064139	Life Support	standard	1	D	
+281	int_lifesupport_size1_class3	128064140	Life Support	standard	1	C	
+282	int_lifesupport_size1_class4	128064141	Life Support	standard	1	B	
+283	int_lifesupport_size1_class5	128064142	Life Support	standard	1	A	
+284	int_lifesupport_size2_class1	128064143	Life Support	standard	2	E	
+285	int_lifesupport_size2_class2	128064144	Life Support	standard	2	D	
+286	int_lifesupport_size2_class3	128064145	Life Support	standard	2	C	
+287	int_lifesupport_size2_class4	128064146	Life Support	standard	2	B	
+288	int_lifesupport_size2_class5	128064147	Life Support	standard	2	A	
+289	int_lifesupport_size3_class1	128064148	Life Support	standard	3	E	
+290	int_lifesupport_size3_class2	128064149	Life Support	standard	3	D	
+291	int_lifesupport_size3_class3	128064150	Life Support	standard	3	C	
+292	int_lifesupport_size3_class4	128064151	Life Support	standard	3	B	
+293	int_lifesupport_size3_class5	128064152	Life Support	standard	3	A	
+294	int_lifesupport_size4_class1	128064153	Life Support	standard	4	E	
+295	int_lifesupport_size4_class2	128064154	Life Support	standard	4	D	
+296	int_lifesupport_size4_class3	128064155	Life Support	standard	4	C	
+297	int_lifesupport_size4_class4	128064156	Life Support	standard	4	B	
+298	int_lifesupport_size4_class5	128064157	Life Support	standard	4	A	
+299	int_lifesupport_size5_class1	128064158	Life Support	standard	5	E	
+300	int_lifesupport_size5_class2	128064159	Life Support	standard	5	D	
+301	int_lifesupport_size5_class3	128064160	Life Support	standard	5	C	
+302	int_lifesupport_size5_class4	128064161	Life Support	standard	5	B	
+303	int_lifesupport_size5_class5	128064162	Life Support	standard	5	A	
+304	int_lifesupport_size6_class1	128064163	Life Support	standard	6	E	
+305	int_lifesupport_size6_class2	128064164	Life Support	standard	6	D	
+306	int_lifesupport_size6_class3	128064165	Life Support	standard	6	C	
+307	int_lifesupport_size6_class4	128064166	Life Support	standard	6	B	
+308	int_lifesupport_size6_class5	128064167	Life Support	standard	6	A	
+309	int_lifesupport_size7_class1	128064168	Life Support	standard	7	E	
+310	int_lifesupport_size7_class2	128064169	Life Support	standard	7	D	
+311	int_lifesupport_size7_class3	128064170	Life Support	standard	7	C	
+312	int_lifesupport_size7_class4	128064171	Life Support	standard	7	B	
+313	int_lifesupport_size7_class5	128064172	Life Support	standard	7	A	
+314	int_lifesupport_size8_class1	128064173	Life Support	standard	8	E	
+315	int_lifesupport_size8_class2	128064174	Life Support	standard	8	D	
+316	int_lifesupport_size8_class3	128064175	Life Support	standard	8	C	
+317	int_lifesupport_size8_class4	128064176	Life Support	standard	8	B	
+318	int_lifesupport_size8_class5	128064177	Life Support	standard	8	A	
+319	int_powerdistributor_size1_class1	128064178	Power Distributor	standard	1	E	
+320	int_powerdistributor_size1_class2	128064179	Power Distributor	standard	1	D	
+321	int_powerdistributor_size1_class3	128064180	Power Distributor	standard	1	C	
+322	int_powerdistributor_size1_class4	128064181	Power Distributor	standard	1	B	
+323	int_powerdistributor_size1_class5	128064182	Power Distributor	standard	1	A	
+324	int_powerdistributor_size2_class1	128064183	Power Distributor	standard	2	E	
+325	int_powerdistributor_size2_class2	128064184	Power Distributor	standard	2	D	
+326	int_powerdistributor_size2_class3	128064185	Power Distributor	standard	2	C	
+327	int_powerdistributor_size2_class4	128064186	Power Distributor	standard	2	B	
+328	int_powerdistributor_size2_class5	128064187	Power Distributor	standard	2	A	
+329	int_powerdistributor_size3_class1	128064188	Power Distributor	standard	3	E	
+330	int_powerdistributor_size3_class3	128064190	Power Distributor	standard	3	C	
+331	int_powerdistributor_size3_class4	128064191	Power Distributor	standard	3	B	
+332	int_powerdistributor_size4_class1	128064193	Power Distributor	standard	4	E	
+333	int_powerdistributor_size4_class3	128064195	Power Distributor	standard	4	C	
+334	int_powerdistributor_size4_class4	128064196	Power Distributor	standard	4	B	
+335	int_powerdistributor_size5_class1	128064198	Power Distributor	standard	5	E	
+336	int_powerdistributor_size5_class2	128064199	Power Distributor	standard	5	D	
+337	int_powerdistributor_size5_class3	128064200	Power Distributor	standard	5	C	
+338	int_powerdistributor_size5_class4	128064201	Power Distributor	standard	5	B	
+339	int_powerdistributor_size6_class1	128064203	Power Distributor	standard	6	E	
+340	int_powerdistributor_size6_class2	128064204	Power Distributor	standard	6	D	
+341	int_powerdistributor_size6_class3	128064205	Power Distributor	standard	6	C	
+342	int_powerdistributor_size6_class4	128064206	Power Distributor	standard	6	B	
+343	int_powerdistributor_size7_class1	128064208	Power Distributor	standard	7	E	
+344	int_powerdistributor_size7_class2	128064209	Power Distributor	standard	7	D	
+345	int_powerdistributor_size7_class3	128064210	Power Distributor	standard	7	C	
+346	int_powerdistributor_size7_class4	128064211	Power Distributor	standard	7	B	
+347	int_powerdistributor_size7_class5	128064212	Power Distributor	standard	7	A	
+348	int_powerdistributor_size8_class1	128064213	Power Distributor	standard	8	E	
+349	int_powerdistributor_size8_class2	128064214	Power Distributor	standard	8	D	
+350	int_powerdistributor_size8_class3	128064215	Power Distributor	standard	8	C	
+351	int_powerdistributor_size8_class4	128064216	Power Distributor	standard	8	B	
+352	int_powerdistributor_size8_class5	128064217	Power Distributor	standard	8	A	
+353	int_sensors_size1_class1	128064218	Sensors	standard	1	E	
+354	int_sensors_size1_class2	128064219	Sensors	standard	1	D	
+355	int_sensors_size1_class3	128064220	Sensors	standard	1	C	
+356	int_sensors_size1_class4	128064221	Sensors	standard	1	B	
+357	int_sensors_size1_class5	128064222	Sensors	standard	1	A	
+358	int_sensors_size2_class1	128064223	Sensors	standard	2	E	
+359	int_sensors_size2_class2	128064224	Sensors	standard	2	D	
+360	int_sensors_size2_class3	128064225	Sensors	standard	2	C	
+361	int_sensors_size2_class4	128064226	Sensors	standard	2	B	
+362	int_sensors_size2_class5	128064227	Sensors	standard	2	A	
+363	int_sensors_size3_class1	128064228	Sensors	standard	3	E	
+364	int_sensors_size3_class2	128064229	Sensors	standard	3	D	
+365	int_sensors_size3_class3	128064230	Sensors	standard	3	C	
+366	int_sensors_size3_class4	128064231	Sensors	standard	3	B	
+367	int_sensors_size3_class5	128064232	Sensors	standard	3	A	
+368	int_sensors_size4_class1	128064233	Sensors	standard	4	E	
+369	int_sensors_size4_class2	128064234	Sensors	standard	4	D	
+370	int_sensors_size4_class3	128064235	Sensors	standard	4	C	
+371	int_sensors_size4_class4	128064236	Sensors	standard	4	B	
+372	int_sensors_size4_class5	128064237	Sensors	standard	4	A	
+373	int_sensors_size5_class1	128064238	Sensors	standard	5	E	
+374	int_sensors_size5_class2	128064239	Sensors	standard	5	D	
+375	int_sensors_size5_class3	128064240	Sensors	standard	5	C	
+376	int_sensors_size5_class4	128064241	Sensors	standard	5	B	
+377	int_sensors_size5_class5	128064242	Sensors	standard	5	A	
+378	int_sensors_size6_class1	128064243	Sensors	standard	6	E	
+379	int_sensors_size6_class2	128064244	Sensors	standard	6	D	
+380	int_sensors_size6_class3	128064245	Sensors	standard	6	C	
+381	int_sensors_size6_class4	128064246	Sensors	standard	6	B	
+382	int_sensors_size6_class5	128064247	Sensors	standard	6	A	
+383	int_sensors_size7_class1	128064248	Sensors	standard	7	E	
+384	int_sensors_size7_class2	128064249	Sensors	standard	7	D	
+385	int_sensors_size7_class3	128064250	Sensors	standard	7	C	
+386	int_sensors_size7_class4	128064251	Sensors	standard	7	B	
+387	int_sensors_size7_class5	128064252	Sensors	standard	7	A	
+388	int_sensors_size8_class1	128064253	Sensors	standard	8	E	
+389	int_sensors_size8_class2	128064254	Sensors	standard	8	D	
+390	int_sensors_size8_class3	128064255	Sensors	standard	8	C	
+391	int_sensors_size8_class4	128064256	Sensors	standard	8	B	
+392	int_sensors_size8_class5	128064257	Sensors	standard	8	A	
+393	int_shieldgenerator_size1_class1	128064258	Shield Generator	internal	1	E	
+394	int_shieldgenerator_size1_class2	128064259	Shield Generator	internal	1	D	
+395	int_shieldgenerator_size1_class3	128064260	Shield Generator	internal	1	C	
+396	int_shieldgenerator_size1_class5	128064262	Shield Generator	internal	1	A	
+397	int_shieldgenerator_size2_class1	128064263	Shield Generator	internal	2	E	
+398	int_shieldgenerator_size2_class2	128064264	Shield Generator	internal	2	D	
+399	int_shieldgenerator_size2_class3	128064265	Shield Generator	internal	2	C	
+400	int_shieldgenerator_size2_class4	128064266	Shield Generator	internal	2	B	
+401	int_shieldgenerator_size2_class5	128064267	Shield Generator	internal	2	A	
+402	int_shieldgenerator_size3_class1	128064268	Shield Generator	internal	3	E	
+403	int_shieldgenerator_size3_class2	128064269	Shield Generator	internal	3	D	
+404	int_shieldgenerator_size3_class3	128064270	Shield Generator	internal	3	C	
+405	int_shieldgenerator_size3_class4	128064271	Shield Generator	internal	3	B	
+406	int_shieldgenerator_size3_class5	128064272	Shield Generator	internal	3	A	
+407	int_shieldgenerator_size4_class1	128064273	Shield Generator	internal	4	E	
+408	int_shieldgenerator_size4_class2	128064274	Shield Generator	internal	4	D	
+409	int_shieldgenerator_size4_class3	128064275	Shield Generator	internal	4	C	
+410	int_shieldgenerator_size4_class4	128064276	Shield Generator	internal	4	B	
+411	int_shieldgenerator_size4_class5	128064277	Shield Generator	internal	4	A	
+412	int_shieldgenerator_size5_class1	128064278	Shield Generator	internal	5	E	
+413	int_shieldgenerator_size5_class2	128064279	Shield Generator	internal	5	D	
+414	int_shieldgenerator_size5_class3	128064280	Shield Generator	internal	5	C	
+415	int_shieldgenerator_size5_class4	128064281	Shield Generator	internal	5	B	
+416	int_shieldgenerator_size5_class5	128064282	Shield Generator	internal	5	A	
+417	int_shieldgenerator_size6_class1	128064283	Shield Generator	internal	6	E	
+418	int_shieldgenerator_size6_class2	128064284	Shield Generator	internal	6	D	
+419	int_shieldgenerator_size6_class3	128064285	Shield Generator	internal	6	C	
+420	int_shieldgenerator_size6_class4	128064286	Shield Generator	internal	6	B	
+421	int_shieldgenerator_size6_class5	128064287	Shield Generator	internal	6	A	
+422	int_shieldgenerator_size7_class1	128064288	Shield Generator	internal	7	E	
+423	int_shieldgenerator_size7_class2	128064289	Shield Generator	internal	7	D	
+424	int_shieldgenerator_size7_class3	128064290	Shield Generator	internal	7	C	
+425	int_shieldgenerator_size7_class4	128064291	Shield Generator	internal	7	B	
+426	int_shieldgenerator_size7_class5	128064292	Shield Generator	internal	7	A	
+427	int_shieldgenerator_size8_class1	128064293	Shield Generator	internal	8	E	
+428	int_shieldgenerator_size8_class2	128064294	Shield Generator	internal	8	D	
+429	int_shieldgenerator_size8_class3	128064295	Shield Generator	internal	8	C	
+430	int_shieldgenerator_size8_class4	128064296	Shield Generator	internal	8	B	
+431	int_shieldgenerator_size8_class5	128064297	Shield Generator	internal	8	A	
+432	int_shieldcellbank_size1_class1	128064298	Shield Cell Bank	internal	1	E	
+433	int_shieldcellbank_size1_class2	128064299	Shield Cell Bank	internal	1	D	
+434	int_shieldcellbank_size1_class3	128064300	Shield Cell Bank	internal	1	C	
+435	int_shieldcellbank_size1_class4	128064301	Shield Cell Bank	internal	1	B	
+436	int_shieldcellbank_size1_class5	128064302	Shield Cell Bank	internal	1	A	
+437	int_shieldcellbank_size2_class1	128064303	Shield Cell Bank	internal	2	E	
+438	int_shieldcellbank_size2_class2	128064304	Shield Cell Bank	internal	2	D	
+439	int_shieldcellbank_size2_class3	128064305	Shield Cell Bank	internal	2	C	
+440	int_shieldcellbank_size2_class4	128064306	Shield Cell Bank	internal	2	B	
+441	int_shieldcellbank_size2_class5	128064307	Shield Cell Bank	internal	2	A	
+442	int_shieldcellbank_size3_class1	128064308	Shield Cell Bank	internal	3	E	
+443	int_shieldcellbank_size3_class2	128064309	Shield Cell Bank	internal	3	D	
+444	int_shieldcellbank_size3_class3	128064310	Shield Cell Bank	internal	3	C	
+445	int_shieldcellbank_size3_class4	128064311	Shield Cell Bank	internal	3	B	
+446	int_shieldcellbank_size3_class5	128064312	Shield Cell Bank	internal	3	A	
+447	int_shieldcellbank_size4_class1	128064313	Shield Cell Bank	internal	4	E	
+448	int_shieldcellbank_size4_class2	128064314	Shield Cell Bank	internal	4	D	
+449	int_shieldcellbank_size4_class3	128064315	Shield Cell Bank	internal	4	C	
+450	int_shieldcellbank_size4_class4	128064316	Shield Cell Bank	internal	4	B	
+451	int_shieldcellbank_size4_class5	128064317	Shield Cell Bank	internal	4	A	
+452	int_shieldcellbank_size5_class1	128064318	Shield Cell Bank	internal	5	E	
+453	int_shieldcellbank_size5_class2	128064319	Shield Cell Bank	internal	5	D	
+454	int_shieldcellbank_size5_class3	128064320	Shield Cell Bank	internal	5	C	
+455	int_shieldcellbank_size5_class4	128064321	Shield Cell Bank	internal	5	B	
+456	int_shieldcellbank_size5_class5	128064322	Shield Cell Bank	internal	5	A	
+457	int_shieldcellbank_size6_class1	128064323	Shield Cell Bank	internal	6	E	
+458	int_shieldcellbank_size6_class2	128064324	Shield Cell Bank	internal	6	D	
+459	int_shieldcellbank_size6_class3	128064325	Shield Cell Bank	internal	6	C	
+460	int_shieldcellbank_size6_class4	128064326	Shield Cell Bank	internal	6	B	
+461	int_shieldcellbank_size6_class5	128064327	Shield Cell Bank	internal	6	A	
+462	int_shieldcellbank_size7_class1	128064328	Shield Cell Bank	internal	7	E	
+463	int_shieldcellbank_size7_class2	128064329	Shield Cell Bank	internal	7	D	
+464	int_shieldcellbank_size7_class3	128064330	Shield Cell Bank	internal	7	C	
+465	int_shieldcellbank_size7_class4	128064331	Shield Cell Bank	internal	7	B	
+466	int_shieldcellbank_size7_class5	128064332	Shield Cell Bank	internal	7	A	
+467	int_shieldcellbank_size8_class1	128064333	Shield Cell Bank	internal	8	E	
+468	int_shieldcellbank_size8_class2	128064334	Shield Cell Bank	internal	8	D	
+469	int_shieldcellbank_size8_class3	128064335	Shield Cell Bank	internal	8	C	
+470	int_shieldcellbank_size8_class4	128064336	Shield Cell Bank	internal	8	B	
+471	int_shieldcellbank_size8_class5	128064337	Shield Cell Bank	internal	8	A	
+472	int_cargorack_size1_class1	128064338	Cargo Rack	internal	1	E	
+473	int_cargorack_size2_class1	128064339	Cargo Rack	internal	2	E	
+474	int_cargorack_size3_class1	128064340	Cargo Rack	internal	3	E	
+475	int_cargorack_size4_class1	128064341	Cargo Rack	internal	4	E	
+476	int_cargorack_size7_class1	128064344	Cargo Rack	internal	7	E	
+477	int_cargorack_size8_class1	128064345	Cargo Rack	internal	8	E	
+478	int_fueltank_size1_class3	128064346	Fuel Tank	standard	1	C	
+479	int_fueltank_size2_class3	128064347	Fuel Tank	standard	2	C	
+480	int_fueltank_size3_class3	128064348	Fuel Tank	standard	3	C	
+481	int_fueltank_size4_class3	128064349	Fuel Tank	standard	4	C	
+482	int_fueltank_size5_class3	128064350	Fuel Tank	standard	5	C	
+483	int_fueltank_size6_class3	128064351	Fuel Tank	standard	6	C	
+484	int_fueltank_size7_class3	128064352	Fuel Tank	standard	7	C	
+485	int_fueltank_size8_class3	128064353	Fuel Tank	standard	8	C	
+486	int_dronecontrol_resourcesiphon	128066402	Hatch Breaker Limpet Controller	internal	1	I	
+487	int_dronecontrol_resourcesiphon_size1_class1	128066532	Hatch Breaker Limpet Controller	internal	1	E	
+488	int_dronecontrol_resourcesiphon_size1_class2	128066533	Hatch Breaker Limpet Controller	internal	1	D	
+489	int_dronecontrol_resourcesiphon_size1_class3	128066534	Hatch Breaker Limpet Controller	internal	1	C	
+490	int_dronecontrol_resourcesiphon_size1_class4	128066535	Hatch Breaker Limpet Controller	internal	1	B	
+491	int_dronecontrol_resourcesiphon_size1_class5	128066536	Hatch Breaker Limpet Controller	internal	1	A	
+492	int_dronecontrol_resourcesiphon_size3_class1	128066537	Hatch Breaker Limpet Controller	internal	3	E	
+493	int_dronecontrol_resourcesiphon_size3_class2	128066538	Hatch Breaker Limpet Controller	internal	3	D	
+494	int_dronecontrol_resourcesiphon_size3_class3	128066539	Hatch Breaker Limpet Controller	internal	3	C	
+495	int_dronecontrol_resourcesiphon_size3_class4	128066540	Hatch Breaker Limpet Controller	internal	3	B	
+496	int_dronecontrol_resourcesiphon_size3_class5	128066541	Hatch Breaker Limpet Controller	internal	3	A	
+497	int_dronecontrol_resourcesiphon_size5_class1	128066542	Hatch Breaker Limpet Controller	internal	5	E	
+498	int_dronecontrol_resourcesiphon_size5_class2	128066543	Hatch Breaker Limpet Controller	internal	5	D	
+499	int_dronecontrol_resourcesiphon_size5_class3	128066544	Hatch Breaker Limpet Controller	internal	5	C	
+500	int_dronecontrol_resourcesiphon_size5_class4	128066545	Hatch Breaker Limpet Controller	internal	5	B	
+501	int_dronecontrol_resourcesiphon_size5_class5	128066546	Hatch Breaker Limpet Controller	internal	5	A	
+502	int_dronecontrol_resourcesiphon_size7_class1	128066547	Hatch Breaker Limpet Controller	internal	7	E	
+503	int_dronecontrol_resourcesiphon_size7_class2	128066548	Hatch Breaker Limpet Controller	internal	7	D	
+504	int_dronecontrol_resourcesiphon_size7_class3	128066549	Hatch Breaker Limpet Controller	internal	7	C	
+505	int_dronecontrol_resourcesiphon_size7_class4	128066550	Hatch Breaker Limpet Controller	internal	7	B	
+506	int_dronecontrol_resourcesiphon_size7_class5	128066551	Hatch Breaker Limpet Controller	internal	7	A	
+507	hpt_cargoscanner_size0_class1	128662520	Cargo Scanner	utility	0	E	
+508	hpt_cargoscanner_size0_class2	128662521	Cargo Scanner	utility	0	D	
+509	hpt_cargoscanner_size0_class3	128662522	Cargo Scanner	utility	0	C	
+510	hpt_cargoscanner_size0_class4	128662523	Cargo Scanner	utility	0	B	
+511	hpt_cargoscanner_size0_class5	128662524	Cargo Scanner	utility	0	A	
+512	hpt_cloudscanner_size0_class1	128662525	Frame Shift Wake Scanner	utility	0	E	
+513	hpt_cloudscanner_size0_class2	128662526	Frame Shift Wake Scanner	utility	0	D	
+514	hpt_cloudscanner_size0_class3	128662527	Frame Shift Wake Scanner	utility	0	C	
+515	hpt_cloudscanner_size0_class4	128662528	Frame Shift Wake Scanner	utility	0	B	
+516	hpt_cloudscanner_size0_class5	128662529	Frame Shift Wake Scanner	utility	0	A	
+517	hpt_crimescanner_size0_class1	128662530	Kill Warrant Scanner	utility	0	E	
+518	hpt_crimescanner_size0_class2	128662531	Kill Warrant Scanner	utility	0	D	
+519	hpt_crimescanner_size0_class3	128662532	Kill Warrant Scanner	utility	0	C	
+520	hpt_crimescanner_size0_class4	128662533	Kill Warrant Scanner	utility	0	B	
+521	hpt_crimescanner_size0_class5	128662534	Kill Warrant Scanner	utility	0	A	
+522	int_stellarbodydiscoveryscanner_standard	128662535	Basic Discovery Scanner	internal	1	E	
+523	int_stellarbodydiscoveryscanner_intermediate	128663560	Intermediate Discovery Scanner	internal	1	D	
+524	int_stellarbodydiscoveryscanner_advanced	128663561	Advanced Discovery Scanner	internal	1	C	
+525	int_fuelscoop_size1_class1	128666644	Fuel Scoop	internal	1	E	
+526	int_fuelscoop_size2_class1	128666645	Fuel Scoop	internal	2	E	
+527	int_fuelscoop_size3_class1	128666646	Fuel Scoop	internal	3	E	
+528	int_fuelscoop_size4_class1	128666647	Fuel Scoop	internal	4	E	
+529	int_fuelscoop_size5_class1	128666648	Fuel Scoop	internal	5	E	
+530	int_fuelscoop_size6_class1	128666649	Fuel Scoop	internal	6	E	
+531	int_fuelscoop_size7_class1	128666650	Fuel Scoop	internal	7	E	
+532	int_fuelscoop_size8_class1	128666651	Fuel Scoop	internal	8	E	
+533	int_fuelscoop_size1_class2	128666652	Fuel Scoop	internal	1	D	
+534	int_fuelscoop_size2_class2	128666653	Fuel Scoop	internal	2	D	
+535	int_fuelscoop_size3_class2	128666654	Fuel Scoop	internal	3	D	
+536	int_fuelscoop_size4_class2	128666655	Fuel Scoop	internal	4	D	
+537	int_fuelscoop_size5_class2	128666656	Fuel Scoop	internal	5	D	
+538	int_fuelscoop_size6_class2	128666657	Fuel Scoop	internal	6	D	
+539	int_fuelscoop_size7_class2	128666658	Fuel Scoop	internal	7	D	
+540	int_fuelscoop_size8_class2	128666659	Fuel Scoop	internal	8	D	
+541	int_fuelscoop_size1_class3	128666660	Fuel Scoop	internal	1	C	
+542	int_fuelscoop_size2_class3	128666661	Fuel Scoop	internal	2	C	
+543	int_fuelscoop_size3_class3	128666662	Fuel Scoop	internal	3	C	
+544	int_fuelscoop_size4_class3	128666663	Fuel Scoop	internal	4	C	
+545	int_fuelscoop_size5_class3	128666664	Fuel Scoop	internal	5	C	
+546	int_fuelscoop_size6_class3	128666665	Fuel Scoop	internal	6	C	
+547	int_fuelscoop_size7_class3	128666666	Fuel Scoop	internal	7	C	
+548	int_fuelscoop_size8_class3	128666667	Fuel Scoop	internal	8	C	
+549	int_fuelscoop_size1_class4	128666668	Fuel Scoop	internal	1	B	
+550	int_fuelscoop_size2_class4	128666669	Fuel Scoop	internal	2	B	
+551	int_fuelscoop_size3_class4	128666670	Fuel Scoop	internal	3	B	
+552	int_fuelscoop_size4_class4	128666671	Fuel Scoop	internal	4	B	
+553	int_fuelscoop_size5_class4	128666672	Fuel Scoop	internal	5	B	
+554	int_fuelscoop_size6_class4	128666673	Fuel Scoop	internal	6	B	
+555	int_fuelscoop_size7_class4	128666674	Fuel Scoop	internal	7	B	
+556	int_fuelscoop_size8_class4	128666675	Fuel Scoop	internal	8	B	
+557	int_fuelscoop_size1_class5	128666676	Fuel Scoop	internal	1	A	
+558	int_fuelscoop_size2_class5	128666677	Fuel Scoop	internal	2	A	
+559	int_fuelscoop_size3_class5	128666678	Fuel Scoop	internal	3	A	
+560	int_fuelscoop_size4_class5	128666679	Fuel Scoop	internal	4	A	
+561	int_fuelscoop_size5_class5	128666680	Fuel Scoop	internal	5	A	
+562	int_fuelscoop_size6_class5	128666681	Fuel Scoop	internal	6	A	
+563	int_fuelscoop_size7_class5	128666682	Fuel Scoop	internal	7	A	
+564	int_fuelscoop_size8_class5	128666683	Fuel Scoop	internal	8	A	
+565	int_refinery_size1_class1	128666684	Refinery	internal	1	E	
+566	int_refinery_size2_class1	128666685	Refinery	internal	2	E	
+567	int_refinery_size3_class1	128666686	Refinery	internal	3	E	
+568	int_refinery_size4_class1	128666687	Refinery	internal	4	E	
+569	int_refinery_size1_class2	128666688	Refinery	internal	1	D	
+570	int_refinery_size2_class2	128666689	Refinery	internal	2	D	
+571	int_refinery_size3_class2	128666690	Refinery	internal	3	D	
+572	int_refinery_size4_class2	128666691	Refinery	internal	4	D	
+573	int_refinery_size1_class3	128666692	Refinery	internal	1	C	
+574	int_refinery_size2_class3	128666693	Refinery	internal	2	C	
+575	int_refinery_size3_class3	128666694	Refinery	internal	3	C	
+576	int_refinery_size4_class3	128666695	Refinery	internal	4	C	
+577	int_refinery_size1_class4	128666696	Refinery	internal	1	B	
+578	int_refinery_size2_class4	128666697	Refinery	internal	2	B	
+579	int_refinery_size3_class4	128666698	Refinery	internal	3	B	
+580	int_refinery_size4_class4	128666699	Refinery	internal	4	B	
+581	int_refinery_size1_class5	128666700	Refinery	internal	1	A	
+582	int_refinery_size2_class5	128666701	Refinery	internal	2	A	
+583	int_refinery_size3_class5	128666702	Refinery	internal	3	A	
+584	int_refinery_size4_class5	128666703	Refinery	internal	4	A	
+585	int_fsdinterdictor_size1_class1	128666704	Frame Shift Drive Interdictor	internal	1	E	
+586	int_fsdinterdictor_size2_class1	128666705	Frame Shift Drive Interdictor	internal	2	E	
+587	int_fsdinterdictor_size3_class1	128666706	Frame Shift Drive Interdictor	internal	3	E	
+588	int_fsdinterdictor_size4_class1	128666707	Frame Shift Drive Interdictor	internal	4	E	
+589	int_fsdinterdictor_size1_class2	128666708	Frame Shift Drive Interdictor	internal	1	D	
+590	int_fsdinterdictor_size2_class2	128666709	Frame Shift Drive Interdictor	internal	2	D	
+591	int_fsdinterdictor_size3_class2	128666710	Frame Shift Drive Interdictor	internal	3	D	
+592	int_fsdinterdictor_size4_class2	128666711	Frame Shift Drive Interdictor	internal	4	D	
+593	int_fsdinterdictor_size1_class3	128666712	Frame Shift Drive Interdictor	internal	1	C	
+594	int_fsdinterdictor_size2_class3	128666713	Frame Shift Drive Interdictor	internal	2	C	
+595	int_fsdinterdictor_size3_class3	128666714	Frame Shift Drive Interdictor	internal	3	C	
+596	int_fsdinterdictor_size4_class3	128666715	Frame Shift Drive Interdictor	internal	4	C	
+597	int_fsdinterdictor_size1_class4	128666716	Frame Shift Drive Interdictor	internal	1	B	
+598	int_fsdinterdictor_size2_class4	128666717	Frame Shift Drive Interdictor	internal	2	B	
+599	int_fsdinterdictor_size3_class4	128666718	Frame Shift Drive Interdictor	internal	3	B	
+600	int_fsdinterdictor_size4_class4	128666719	Frame Shift Drive Interdictor	internal	4	B	
+601	int_fsdinterdictor_size1_class5	128666720	Frame Shift Drive Interdictor	internal	1	A	
+602	int_fsdinterdictor_size2_class5	128666721	Frame Shift Drive Interdictor	internal	2	A	
+603	int_fsdinterdictor_size3_class5	128666722	Frame Shift Drive Interdictor	internal	3	A	
+604	int_fsdinterdictor_size4_class5	128666723	Frame Shift Drive Interdictor	internal	4	A	
+605	hpt_dumbfiremissilerack_fixed_small	128666724	Missile Rack	hardpoint	1	B	
+606	hpt_dumbfiremissilerack_fixed_medium	128666725	Missile Rack	hardpoint	2	B	
+607	int_repairer_size1_class1	128667598	Auto Field-Maintenance Unit	internal	1	E	
+608	int_repairer_size2_class1	128667599	Auto Field-Maintenance Unit	internal	2	E	
+609	int_repairer_size3_class1	128667600	Auto Field-Maintenance Unit	internal	3	E	
+610	int_repairer_size4_class1	128667601	Auto Field-Maintenance Unit	internal	4	E	
+611	int_repairer_size5_class1	128667602	Auto Field-Maintenance Unit	internal	5	E	
+612	int_repairer_size6_class1	128667603	Auto Field-Maintenance Unit	internal	6	E	
+613	int_repairer_size7_class1	128667604	Auto Field-Maintenance Unit	internal	7	E	
+614	int_repairer_size8_class1	128667605	Auto Field-Maintenance Unit	internal	8	E	
+615	int_repairer_size1_class2	128667606	Auto Field-Maintenance Unit	internal	1	D	
+616	int_repairer_size2_class2	128667607	Auto Field-Maintenance Unit	internal	2	D	
+617	int_repairer_size3_class2	128667608	Auto Field-Maintenance Unit	internal	3	D	
+618	int_repairer_size4_class2	128667609	Auto Field-Maintenance Unit	internal	4	D	
+619	int_repairer_size5_class2	128667610	Auto Field-Maintenance Unit	internal	5	D	
+620	int_repairer_size6_class2	128667611	Auto Field-Maintenance Unit	internal	6	D	
+621	int_repairer_size7_class2	128667612	Auto Field-Maintenance Unit	internal	7	D	
+622	int_repairer_size8_class2	128667613	Auto Field-Maintenance Unit	internal	8	D	
+623	int_repairer_size1_class3	128667614	Auto Field-Maintenance Unit	internal	1	C	
+624	int_repairer_size2_class3	128667615	Auto Field-Maintenance Unit	internal	2	C	
+625	int_repairer_size3_class3	128667616	Auto Field-Maintenance Unit	internal	3	C	
+626	int_repairer_size4_class3	128667617	Auto Field-Maintenance Unit	internal	4	C	
+627	int_repairer_size5_class3	128667618	Auto Field-Maintenance Unit	internal	5	C	
+628	int_repairer_size6_class3	128667619	Auto Field-Maintenance Unit	internal	6	C	
+629	int_repairer_size7_class3	128667620	Auto Field-Maintenance Unit	internal	7	C	
+630	int_repairer_size8_class3	128667621	Auto Field-Maintenance Unit	internal	8	C	
+631	int_repairer_size1_class4	128667622	Auto Field-Maintenance Unit	internal	1	B	
+632	int_repairer_size2_class4	128667623	Auto Field-Maintenance Unit	internal	2	B	
+633	int_repairer_size3_class4	128667624	Auto Field-Maintenance Unit	internal	3	B	
+634	int_repairer_size4_class4	128667625	Auto Field-Maintenance Unit	internal	4	B	
+635	int_repairer_size5_class4	128667626	Auto Field-Maintenance Unit	internal	5	B	
+636	int_repairer_size6_class4	128667627	Auto Field-Maintenance Unit	internal	6	B	
+637	int_repairer_size7_class4	128667628	Auto Field-Maintenance Unit	internal	7	B	
+638	int_repairer_size8_class4	128667629	Auto Field-Maintenance Unit	internal	8	B	
+639	int_repairer_size1_class5	128667630	Auto Field-Maintenance Unit	internal	1	A	
+640	int_repairer_size2_class5	128667631	Auto Field-Maintenance Unit	internal	2	A	
+641	int_repairer_size3_class5	128667632	Auto Field-Maintenance Unit	internal	3	A	
+642	int_repairer_size4_class5	128667633	Auto Field-Maintenance Unit	internal	4	A	
+643	int_repairer_size5_class5	128667634	Auto Field-Maintenance Unit	internal	5	A	
+644	int_repairer_size6_class5	128667635	Auto Field-Maintenance Unit	internal	6	A	
+645	int_repairer_size7_class5	128667636	Auto Field-Maintenance Unit	internal	7	A	
+646	int_repairer_size8_class5	128667637	Auto Field-Maintenance Unit	internal	8	A	
+647	hpt_shieldbooster_size0_class1	128668532	Shield Booster	utility	0	E	
+648	hpt_shieldbooster_size0_class2	128668533	Shield Booster	utility	0	D	
+649	hpt_shieldbooster_size0_class3	128668534	Shield Booster	utility	0	C	
+650	hpt_shieldbooster_size0_class4	128668535	Shield Booster	utility	0	B	
+651	hpt_shieldbooster_size0_class5	128668536	Shield Booster	utility	0	A	
+652	int_hullreinforcement_size1_class1	128668537	Hull Reinforcement Package	internal	1	E	
+653	int_hullreinforcement_size1_class2	128668538	Hull Reinforcement Package	internal	1	D	
+654	int_hullreinforcement_size2_class1	128668539	Hull Reinforcement Package	internal	2	E	
+655	int_hullreinforcement_size2_class2	128668540	Hull Reinforcement Package	internal	2	D	
+656	int_hullreinforcement_size3_class1	128668541	Hull Reinforcement Package	internal	3	E	
+657	int_hullreinforcement_size3_class2	128668542	Hull Reinforcement Package	internal	3	D	
+658	int_hullreinforcement_size4_class1	128668543	Hull Reinforcement Package	internal	4	E	
+659	int_hullreinforcement_size4_class2	128668544	Hull Reinforcement Package	internal	4	D	
+660	int_hullreinforcement_size5_class1	128668545	Hull Reinforcement Package	internal	5	E	
+661	int_hullreinforcement_size5_class2	128668546	Hull Reinforcement Package	internal	5	D	
+662	hpt_cannon_gimbal_large	128671120	Cannon	hardpoint	3	C	
+663	diamondback_armour_grade1	128671218	Lightweight Alloy	standard	1	I	Diamondback Scout
+664	diamondback_armour_grade2	128671219	Reinforced Alloy	standard	1	I	Diamondback Scout
+665	diamondback_armour_grade3	128671220	Military Grade Composite	standard	1	I	Diamondback Scout
+666	diamondback_armour_mirrored	128671221	Mirrored Surface Composite	standard	1	I	Diamondback Scout
+667	diamondback_armour_reactive	128671222	Reactive Surface Composite	standard	1	I	Diamondback Scout
+668	empire_courier_armour_grade1	128671224	Lightweight Alloy	standard	1	I	Imperial Courier
+669	empire_courier_armour_grade2	128671225	Reinforced Alloy	standard	1	I	Imperial Courier
+670	empire_courier_armour_grade3	128671226	Military Grade Composite	standard	1	I	Imperial Courier
+671	empire_courier_armour_mirrored	128671227	Mirrored Surface Composite	standard	1	I	Imperial Courier
+672	empire_courier_armour_reactive	128671228	Reactive Surface Composite	standard	1	I	Imperial Courier
+673	int_dronecontrol_collection_size1_class1	128671229	Collector Limpet Controller	internal	1	E	
+674	int_dronecontrol_collection_size1_class2	128671230	Collector Limpet Controller	internal	1	D	
+675	int_dronecontrol_collection_size1_class3	128671231	Collector Limpet Controller	internal	1	C	
+676	int_dronecontrol_collection_size1_class4	128671232	Collector Limpet Controller	internal	1	B	
+677	int_dronecontrol_collection_size1_class5	128671233	Collector Limpet Controller	internal	1	A	
+678	int_dronecontrol_collection_size3_class1	128671234	Collector Limpet Controller	internal	3	E	
+679	int_dronecontrol_collection_size3_class2	128671235	Collector Limpet Controller	internal	3	D	
+680	int_dronecontrol_collection_size3_class3	128671236	Collector Limpet Controller	internal	3	C	
+681	int_dronecontrol_collection_size3_class4	128671237	Collector Limpet Controller	internal	3	B	
+682	int_dronecontrol_collection_size3_class5	128671238	Collector Limpet Controller	internal	3	A	
+683	int_dronecontrol_collection_size5_class1	128671239	Collector Limpet Controller	internal	5	E	
+684	int_dronecontrol_collection_size5_class2	128671240	Collector Limpet Controller	internal	5	D	
+685	int_dronecontrol_collection_size5_class3	128671241	Collector Limpet Controller	internal	5	C	
+686	int_dronecontrol_collection_size5_class4	128671242	Collector Limpet Controller	internal	5	B	
+687	int_dronecontrol_collection_size5_class5	128671243	Collector Limpet Controller	internal	5	A	
+688	int_dronecontrol_collection_size7_class1	128671244	Collector Limpet Controller	internal	7	E	
+689	int_dronecontrol_collection_size7_class2	128671245	Collector Limpet Controller	internal	7	D	
+690	int_dronecontrol_collection_size7_class3	128671246	Collector Limpet Controller	internal	7	C	
+691	int_dronecontrol_collection_size7_class4	128671247	Collector Limpet Controller	internal	7	B	
+692	int_dronecontrol_collection_size7_class5	128671248	Collector Limpet Controller	internal	7	A	
+693	int_dronecontrol_fueltransfer_size1_class1	128671249	Fuel Transfer Limpet Controller	internal	1	E	
+694	int_dronecontrol_fueltransfer_size1_class2	128671250	Fuel Transfer Limpet Controller	internal	1	D	
+695	int_dronecontrol_fueltransfer_size1_class3	128671251	Fuel Transfer Limpet Controller	internal	1	C	
+696	int_dronecontrol_fueltransfer_size1_class4	128671252	Fuel Transfer Limpet Controller	internal	1	B	
+697	int_dronecontrol_fueltransfer_size1_class5	128671253	Fuel Transfer Limpet Controller	internal	1	A	
+698	int_dronecontrol_fueltransfer_size3_class1	128671254	Fuel Transfer Limpet Controller	internal	3	E	
+699	int_dronecontrol_fueltransfer_size3_class2	128671255	Fuel Transfer Limpet Controller	internal	3	D	
+700	int_dronecontrol_fueltransfer_size3_class3	128671256	Fuel Transfer Limpet Controller	internal	3	C	
+701	int_dronecontrol_fueltransfer_size3_class4	128671257	Fuel Transfer Limpet Controller	internal	3	B	
+702	int_dronecontrol_fueltransfer_size3_class5	128671258	Fuel Transfer Limpet Controller	internal	3	A	
+703	int_dronecontrol_fueltransfer_size5_class1	128671259	Fuel Transfer Limpet Controller	internal	5	E	
+704	int_dronecontrol_fueltransfer_size5_class2	128671260	Fuel Transfer Limpet Controller	internal	5	D	
+705	int_dronecontrol_fueltransfer_size5_class3	128671261	Fuel Transfer Limpet Controller	internal	5	C	
+706	int_dronecontrol_fueltransfer_size5_class4	128671262	Fuel Transfer Limpet Controller	internal	5	B	
+707	int_dronecontrol_fueltransfer_size5_class5	128671263	Fuel Transfer Limpet Controller	internal	5	A	
+708	int_dronecontrol_fueltransfer_size7_class1	128671264	Fuel Transfer Limpet Controller	internal	7	E	
+709	int_dronecontrol_fueltransfer_size7_class2	128671265	Fuel Transfer Limpet Controller	internal	7	D	
+710	int_dronecontrol_fueltransfer_size7_class3	128671266	Fuel Transfer Limpet Controller	internal	7	C	
+711	int_dronecontrol_fueltransfer_size7_class4	128671267	Fuel Transfer Limpet Controller	internal	7	B	
+712	int_dronecontrol_fueltransfer_size7_class5	128671268	Fuel Transfer Limpet Controller	internal	7	A	
+713	int_dronecontrol_prospector_size1_class1	128671269	Prospector Limpet Controller	internal	1	E	
+714	int_dronecontrol_prospector_size1_class2	128671270	Prospector Limpet Controller	internal	1	D	
+715	int_dronecontrol_prospector_size1_class3	128671271	Prospector Limpet Controller	internal	1	C	
+716	int_dronecontrol_prospector_size1_class4	128671272	Prospector Limpet Controller	internal	1	B	
+717	int_dronecontrol_prospector_size1_class5	128671273	Prospector Limpet Controller	internal	1	A	
+718	int_dronecontrol_prospector_size3_class1	128671274	Prospector Limpet Controller	internal	3	E	
+719	int_dronecontrol_prospector_size3_class2	128671275	Prospector Limpet Controller	internal	3	D	
+720	int_dronecontrol_prospector_size3_class3	128671276	Prospector Limpet Controller	internal	3	C	
+721	int_dronecontrol_prospector_size3_class4	128671277	Prospector Limpet Controller	internal	3	B	
+722	int_dronecontrol_prospector_size3_class5	128671278	Prospector Limpet Controller	internal	3	A	
+723	int_dronecontrol_prospector_size5_class1	128671279	Prospector Limpet Controller	internal	5	E	
+724	int_dronecontrol_prospector_size5_class2	128671280	Prospector Limpet Controller	internal	5	D	
+725	int_dronecontrol_prospector_size5_class3	128671281	Prospector Limpet Controller	internal	5	C	
+726	int_dronecontrol_prospector_size5_class4	128671282	Prospector Limpet Controller	internal	5	B	
+727	int_dronecontrol_prospector_size5_class5	128671283	Prospector Limpet Controller	internal	5	A	
+728	int_dronecontrol_prospector_size7_class1	128671284	Prospector Limpet Controller	internal	7	E	
+729	int_dronecontrol_prospector_size7_class2	128671285	Prospector Limpet Controller	internal	7	D	
+730	int_dronecontrol_prospector_size7_class3	128671286	Prospector Limpet Controller	internal	7	C	
+731	int_dronecontrol_prospector_size7_class4	128671287	Prospector Limpet Controller	internal	7	B	
+732	int_dronecontrol_prospector_size7_class5	128671288	Prospector Limpet Controller	internal	7	A	
+733	hpt_slugshot_turret_large	128671322	Fragment Cannon	hardpoint	3	C	
+734	int_shieldgenerator_size1_class5_strong	128671323	Prismatic Shield Generator	internal	1	A	
+735	int_shieldgenerator_size2_class5_strong	128671324	Prismatic Shield Generator	internal	2	A	
+736	int_shieldgenerator_size3_class5_strong	128671325	Prismatic Shield Generator	internal	3	A	
+737	int_shieldgenerator_size4_class5_strong	128671326	Prismatic Shield Generator	internal	4	A	
+738	int_shieldgenerator_size5_class5_strong	128671327	Prismatic Shield Generator	internal	5	A	
+739	int_shieldgenerator_size6_class5_strong	128671328	Prismatic Shield Generator	internal	6	A	
+740	int_shieldgenerator_size7_class5_strong	128671329	Prismatic Shield Generator	internal	7	A	
+741	int_shieldgenerator_size8_class5_strong	128671330	Prismatic Shield Generator	internal	8	A	
+742	int_shieldgenerator_size1_class3_fast	128671331	Bi-Weave Shield Generator	internal	1	C	
+743	int_shieldgenerator_size2_class3_fast	128671332	Bi-Weave Shield Generator	internal	2	C	
+744	int_shieldgenerator_size3_class3_fast	128671333	Bi-Weave Shield Generator	internal	3	C	
+745	int_shieldgenerator_size4_class3_fast	128671334	Bi-Weave Shield Generator	internal	4	C	
+746	int_shieldgenerator_size5_class3_fast	128671335	Bi-Weave Shield Generator	internal	5	C	
+747	int_shieldgenerator_size6_class3_fast	128671336	Bi-Weave Shield Generator	internal	6	C	
+748	int_shieldgenerator_size7_class3_fast	128671337	Bi-Weave Shield Generator	internal	7	C	
+749	int_shieldgenerator_size8_class3_fast	128671338	Bi-Weave Shield Generator	internal	8	C	
+750	hpt_plasmaaccelerator_fixed_large_advanced	128671339	Advanced Plasma Accelerator	hardpoint	3	B	
+751	hpt_mininglaser_fixed_small_advanced	128671340	Mining Lance	hardpoint	1	D	
+752	hpt_railgun_fixed_medium_burst	128671341	Imperial Hammer Rail Gun	hardpoint	2	B	
+753	hpt_pulselaser_fixed_medium_disruptor	128671342	Pulse Disruptor Laser	hardpoint	2	E	
+754	hpt_slugshot_fixed_large_range	128671343	Pacifier Frag-Cannon	hardpoint	3	C	
+755	hpt_drunkmissilerack_fixed_medium	128671344	Pack-Hound Missile Rack	hardpoint	2	B	
+756	hpt_multicannon_fixed_small_strong	128671345	Enforcer Cannon	hardpoint	1	F	
+757	hpt_beamlaser_fixed_small_heat	128671346	Retributor Beam Laser	hardpoint	1	E	
+758	hpt_minelauncher_fixed_small_impulse	128671448	Shock Mine Launcher	hardpoint	1	I	
+759	hpt_pulselaserburst_fixed_small_scatter	128671449	Cytoscrambler Burst Laser	hardpoint	1	F	
+760	diamondbackxl_armour_grade1	128671832	Lightweight Alloy	standard	1	I	Diamondback Explorer
+761	diamondbackxl_armour_grade2	128671833	Reinforced Alloy	standard	1	I	Diamondback Explorer
+762	diamondbackxl_armour_grade3	128671834	Military Grade Composite	standard	1	I	Diamondback Explorer
+763	diamondbackxl_armour_mirrored	128671835	Mirrored Surface Composite	standard	1	I	Diamondback Explorer
+764	diamondbackxl_armour_reactive	128671836	Reactive Surface Composite	standard	1	I	Diamondback Explorer
+765	empire_eagle_armour_grade1	128672140	Lightweight Alloy	standard	1	I	Imperial Eagle
+766	empire_eagle_armour_grade2	128672141	Reinforced Alloy	standard	1	I	Imperial Eagle
+767	empire_eagle_armour_grade3	128672142	Military Grade Composite	standard	1	I	Imperial Eagle
+768	empire_eagle_armour_mirrored	128672143	Mirrored Surface Composite	standard	1	I	Imperial Eagle
+769	empire_eagle_armour_reactive	128672144	Reactive Surface Composite	standard	1	I	Imperial Eagle
+770	federation_dropship_mkii_armour_grade1	128672147	Lightweight Alloy	standard	1	I	Federal Assault Ship
+771	federation_dropship_mkii_armour_grade2	128672148	Reinforced Alloy	standard	1	I	Federal Assault Ship
+772	federation_dropship_mkii_armour_grade3	128672149	Military Grade Composite	standard	1	I	Federal Assault Ship
+773	federation_dropship_mkii_armour_mirrored	128672150	Mirrored Surface Composite	standard	1	I	Federal Assault Ship
+774	federation_dropship_mkii_armour_reactive	128672151	Reactive Surface Composite	standard	1	I	Federal Assault Ship
+775	federation_gunship_armour_grade1	128672154	Lightweight Alloy	standard	1	I	Federal Gunship
+776	federation_gunship_armour_grade2	128672155	Reinforced Alloy	standard	1	I	Federal Gunship
+777	federation_gunship_armour_grade3	128672156	Military Grade Composite	standard	1	I	Federal Gunship
+778	federation_gunship_armour_mirrored	128672157	Mirrored Surface Composite	standard	1	I	Federal Gunship
+779	federation_gunship_armour_reactive	128672158	Reactive Surface Composite	standard	1	I	Federal Gunship
+780	viper_mkiv_armour_grade1	128672257	Lightweight Alloy	standard	1	I	Viper MkIV
+781	viper_mkiv_armour_grade2	128672258	Reinforced Alloy	standard	1	I	Viper MkIV
+782	viper_mkiv_armour_grade3	128672259	Military Grade Composite	standard	1	I	Viper MkIV
+783	viper_mkiv_armour_mirrored	128672260	Mirrored Surface Composite	standard	1	I	Viper MkIV
+784	viper_mkiv_armour_reactive	128672261	Reactive Surface Composite	standard	1	I	Viper MkIV
+785	cobramkiv_armour_grade1	128672264	Lightweight Alloy	standard	1	I	Cobra MkIV
+786	cobramkiv_armour_grade2	128672265	Reinforced Alloy	standard	1	I	Cobra MkIV
+787	cobramkiv_armour_grade3	128672266	Military Grade Composite	standard	1	I	Cobra MkIV
+788	cobramkiv_armour_mirrored	128672267	Mirrored Surface Composite	standard	1	I	Cobra MkIV
+789	cobramkiv_armour_reactive	128672268	Reactive Surface Composite	standard	1	I	Cobra MkIV
+790	independant_trader_armour_grade1	128672271	Lightweight Alloy	standard	1	I	Keelback
+791	independant_trader_armour_grade2	128672272	Reinforced Alloy	standard	1	I	Keelback
+792	independant_trader_armour_grade3	128672273	Military Grade Composite	standard	1	I	Keelback
+793	independant_trader_armour_mirrored	128672274	Mirrored Surface Composite	standard	1	I	Keelback
+794	independant_trader_armour_reactive	128672275	Reactive Surface Composite	standard	1	I	Keelback
+795	asp_scout_armour_grade1	128672278	Lightweight Alloy	standard	1	I	Asp Scout
+796	asp_scout_armour_grade2	128672279	Reinforced Alloy	standard	1	I	Asp Scout
+797	asp_scout_armour_grade3	128672280	Military Grade Composite	standard	1	I	Asp Scout
+798	asp_scout_armour_mirrored	128672281	Mirrored Surface Composite	standard	1	I	Asp Scout
+799	asp_scout_armour_reactive	128672282	Reactive Surface Composite	standard	1	I	Asp Scout
+800	int_buggybay_size2_class1	128672288	Planetary Vehicle Hangar	internal	2	H	
+801	int_buggybay_size2_class2	128672289	Planetary Vehicle Hangar	internal	2	G	
+802	int_buggybay_size4_class1	128672290	Planetary Vehicle Hangar	internal	4	H	
+803	int_buggybay_size4_class2	128672291	Planetary Vehicle Hangar	internal	4	G	
+804	int_buggybay_size6_class1	128672292	Planetary Vehicle Hangar	internal	6	H	
+805	int_buggybay_size6_class2	128672293	Planetary Vehicle Hangar	internal	6	G	
+806	int_planetapproachsuite	128672317	Planetary Approach Suite	internal	1	I	
+807	int_corrosionproofcargorack_size1_class1	128681641	Corrosion Resistant Cargo Rack	internal	1	E	
+808	int_corrosionproofcargorack_size1_class2	128681992	Corrosion Resistant Cargo Rack	internal	1	F	
+809	hpt_beamlaser_gimbal_huge	128681994	Beam Laser	hardpoint	4	A	
+810	hpt_pulselaser_gimbal_huge	128681995	Pulse Laser	hardpoint	4	A	
+811	hpt_multicannon_gimbal_huge	128681996	Multi-Cannon	hardpoint	4	A	
+812	int_engine_size3_class5_fast	128682013	Enhanced Performance Thrusters	standard	3	A	
+813	int_engine_size2_class5_fast	128682014	Enhanced Performance Thrusters	standard	2	A	
+814	hpt_pulselaserburst_gimbal_huge	128727920	Burst Laser	hardpoint	4	E	
+815	int_passengercabin_size4_class1	128727922	Economy Class Passenger Cabin	internal	4	E	
+816	int_passengercabin_size4_class2	128727923	Business Class Passenger Cabin	internal	4	D	
+817	int_passengercabin_size4_class3	128727924	First Class Passenger Cabin	internal	4	C	
+818	int_passengercabin_size5_class4	128727925	Luxury Class Passenger Cabin	internal	5	B	
+819	int_passengercabin_size6_class1	128727926	Economy Class Passenger Cabin	internal	6	E	
+820	int_passengercabin_size6_class2	128727927	Business Class Passenger Cabin	internal	6	D	
+821	int_passengercabin_size6_class3	128727928	First Class Passenger Cabin	internal	6	C	
+822	int_passengercabin_size6_class4	128727929	Luxury Class Passenger Cabin	internal	6	B	
+823	int_fighterbay_size5_class1	128727930	Vessel Hangar	internal	5	D	
+824	int_fighterbay_size6_class1	128727931	Vessel Hangar	internal	6	D	
+825	int_fighterbay_size7_class1	128727932	Vessel Hangar	internal	7	D	
+826	hpt_dumbfiremissilerack_fixed_medium_lasso	128732552	Rocket Propelled FSD Disruptor	hardpoint	2	B	
+827	int_passengercabin_size2_class1	128734690	Economy Class Passenger Cabin	internal	2	E	
+828	int_passengercabin_size3_class1	128734691	Economy Class Passenger Cabin	internal	3	E	
+829	int_passengercabin_size3_class2	128734692	Business Class Passenger Cabin	internal	3	D	
+830	int_passengercabin_size5_class1	128734693	Economy Class Passenger Cabin	internal	5	E	
+831	int_passengercabin_size5_class2	128734694	Business Class Passenger Cabin	internal	5	D	
+832	int_passengercabin_size5_class3	128734695	First Class Passenger Cabin	internal	5	C	
+833	int_modulereinforcement_size1_class1	128737270	Module Reinforcement Package	internal	1	E	
+834	int_modulereinforcement_size1_class2	128737271	Module Reinforcement Package	internal	1	D	
+835	int_modulereinforcement_size2_class1	128737272	Module Reinforcement Package	internal	2	E	
+836	int_modulereinforcement_size2_class2	128737273	Module Reinforcement Package	internal	2	D	
+837	int_modulereinforcement_size3_class1	128737274	Module Reinforcement Package	internal	3	E	
+838	int_modulereinforcement_size3_class2	128737275	Module Reinforcement Package	internal	3	D	
+839	int_modulereinforcement_size4_class1	128737276	Module Reinforcement Package	internal	4	E	
+840	int_modulereinforcement_size4_class2	128737277	Module Reinforcement Package	internal	4	D	
+841	int_modulereinforcement_size5_class1	128737278	Module Reinforcement Package	internal	5	E	
+842	hpt_mininglaser_turret_small	128740819	Mining Laser	hardpoint	1	D	
+843	hpt_mininglaser_turret_medium	128740820	Mining Laser	hardpoint	2	D	
+844	hpt_antiunknownshutdown_tiny	128771884	Shutdown Field Neutraliser	utility	0	F	
+845	int_dronecontrol_repair_size1_class1	128777327	Repair Limpet Controller	internal	1	E	
+846	int_dronecontrol_repair_size1_class2	128777328	Repair Limpet Controller	internal	1	D	
+847	int_dronecontrol_repair_size1_class3	128777329	Repair Limpet Controller	internal	1	C	
+848	int_dronecontrol_repair_size1_class4	128777330	Repair Limpet Controller	internal	1	B	
+849	int_dronecontrol_repair_size1_class5	128777331	Repair Limpet Controller	internal	1	A	
+850	int_dronecontrol_repair_size3_class1	128777332	Repair Limpet Controller	internal	3	E	
+851	int_dronecontrol_repair_size3_class2	128777333	Repair Limpet Controller	internal	3	D	
+852	int_dronecontrol_repair_size3_class3	128777334	Repair Limpet Controller	internal	3	C	
+853	int_dronecontrol_repair_size3_class4	128777335	Repair Limpet Controller	internal	3	B	
+854	int_dronecontrol_repair_size3_class5	128777336	Repair Limpet Controller	internal	3	A	
+855	int_dronecontrol_repair_size5_class1	128777337	Repair Limpet Controller	internal	5	E	
+856	int_dronecontrol_repair_size5_class2	128777338	Repair Limpet Controller	internal	5	D	
+857	int_dronecontrol_repair_size5_class3	128777339	Repair Limpet Controller	internal	5	C	
+858	int_dronecontrol_repair_size5_class4	128777340	Repair Limpet Controller	internal	5	B	
+859	int_dronecontrol_repair_size5_class5	128777341	Repair Limpet Controller	internal	5	A	
+860	int_dronecontrol_repair_size7_class1	128777342	Repair Limpet Controller	internal	7	E	
+861	int_dronecontrol_repair_size7_class2	128777343	Repair Limpet Controller	internal	7	D	
+862	int_dronecontrol_repair_size7_class3	128777344	Repair Limpet Controller	internal	7	C	
+863	int_dronecontrol_repair_size7_class4	128777345	Repair Limpet Controller	internal	7	B	
+864	int_dronecontrol_repair_size7_class5	128777346	Repair Limpet Controller	internal	7	A	
+865	type9_military_armour_grade1	128785621	Lightweight Alloy	standard	1	I	Type-10 Defender
+866	type9_military_armour_grade2	128785622	Reinforced Alloy	standard	1	I	Type-10 Defender
+867	type9_military_armour_grade3	128785623	Military Grade Composite	standard	1	I	Type-10 Defender
+868	type9_military_armour_mirrored	128785624	Mirrored Surface Composite	standard	1	I	Type-10 Defender
+869	type9_military_armour_reactive	128785625	Reactive Surface Composite	standard	1	I	Type-10 Defender
+870	hpt_flakmortar_fixed_medium	128785626	Remote Release Flak Launcher	hardpoint	2	B	
+871	hpt_atdumbfiremissile_fixed_medium	128788699	AX Missile Rack	hardpoint	2	B	
+872	hpt_atdumbfiremissile_fixed_large	128788700	AX Missile Rack	hardpoint	3	A	
+873	hpt_atmulticannon_fixed_medium	128788701	AX Multi-Cannon	hardpoint	2	E	
+874	hpt_atmulticannon_fixed_large	128788702	AX Multi-Cannon	hardpoint	3	C	
+875	hpt_atdumbfiremissile_turret_medium	128788704	AX Missile Rack	hardpoint	2	B	
+876	hpt_atdumbfiremissile_turret_large	128788705	AX Missile Rack	hardpoint	3	A	
+877	hpt_flakmortar_turret_medium	128793058	Remote Release Flak Launcher	hardpoint	2	B	
+878	hpt_atmulticannon_turret_medium	128793059	AX Multi-Cannon	hardpoint	2	F	
+879	hpt_atmulticannon_turret_large	128793060	AX Multi-Cannon	hardpoint	3	E	
+880	hpt_xenoscanner_basic_tiny	128793115	Xeno Scanner	utility	0	E	
+881	int_dronecontrol_unkvesselresearch	128793116	Research Limpet Controller	internal	1	E	
+882	int_metaalloyhullreinforcement_size1_class1	128793117	Meta Alloy Hull Reinforcement	internal	1	E	
+883	int_metaalloyhullreinforcement_size1_class2	128793118	Meta Alloy Hull Reinforcement	internal	1	D	
+884	int_metaalloyhullreinforcement_size2_class1	128793119	Meta Alloy Hull Reinforcement	internal	2	E	
+885	int_metaalloyhullreinforcement_size2_class2	128793120	Meta Alloy Hull Reinforcement	internal	2	D	
+886	int_metaalloyhullreinforcement_size3_class1	128793121	Meta Alloy Hull Reinforcement	internal	3	E	
+887	int_metaalloyhullreinforcement_size3_class2	128793122	Meta Alloy Hull Reinforcement	internal	3	D	
+888	int_metaalloyhullreinforcement_size4_class1	128793123	Meta Alloy Hull Reinforcement	internal	4	E	
+889	int_metaalloyhullreinforcement_size4_class2	128793124	Meta Alloy Hull Reinforcement	internal	4	D	
+890	int_metaalloyhullreinforcement_size5_class1	128793125	Meta Alloy Hull Reinforcement	internal	5	E	
+891	int_metaalloyhullreinforcement_size5_class2	128793126	Meta Alloy Hull Reinforcement	internal	5	D	
+892	int_dronecontrol_decontamination_size1_class1	128793941	Decontamination Limpet Controller	internal	1	E	
+893	int_dronecontrol_decontamination_size3_class1	128793942	Decontamination Limpet Controller	internal	3	E	
+894	int_dronecontrol_decontamination_size5_class1	128793943	Decontamination Limpet Controller	internal	5	E	
+895	int_dronecontrol_decontamination_size7_class1	128793944	Decontamination Limpet Controller	internal	7	E	
+896	hpt_xenoscannermk2_basic_tiny	128808878	Enhanced Xeno Scanner	utility	0	C	
+897	krait_mkii_armour_grade1	128816569	Lightweight Alloy	standard	1	I	Krait MkII
+898	krait_mkii_armour_grade2	128816570	Reinforced Alloy	standard	1	I	Krait MkII
+899	krait_mkii_armour_grade3	128816571	Military Grade Composite	standard	1	I	Krait MkII
+900	krait_mkii_armour_mirrored	128816572	Mirrored Surface Composite	standard	1	I	Krait MkII
+901	krait_mkii_armour_reactive	128816573	Reactive Surface Composite	standard	1	I	Krait MkII
+902	typex_armour_grade1	128816576	Lightweight Alloy	standard	1	I	Alliance Chieftain
+903	typex_armour_grade2	128816577	Reinforced Alloy	standard	1	I	Alliance Chieftain
+904	typex_armour_grade3	128816578	Military Grade Composite	standard	1	I	Alliance Chieftain
+905	typex_armour_mirrored	128816579	Mirrored Surface Composite	standard	1	I	Alliance Chieftain
+906	typex_armour_reactive	128816580	Reactive Surface Composite	standard	1	I	Alliance Chieftain
+907	typex_2_armour_grade1	128816583	Lightweight Alloy	standard	1	I	Alliance Crusader
+908	typex_2_armour_grade2	128816584	Reinforced Alloy	standard	1	I	Alliance Crusader
+909	typex_2_armour_grade3	128816585	Military Grade Composite	standard	1	I	Alliance Crusader
+910	typex_2_armour_mirrored	128816586	Mirrored Surface Composite	standard	1	I	Alliance Crusader
+911	typex_2_armour_reactive	128816587	Reactive Surface Composite	standard	1	I	Alliance Crusader
+912	typex_3_armour_grade1	128816590	Lightweight Alloy	standard	1	I	Alliance Challenger
+913	typex_3_armour_grade2	128816591	Reinforced Alloy	standard	1	I	Alliance Challenger
+914	typex_3_armour_grade3	128816592	Military Grade Composite	standard	1	I	Alliance Challenger
+915	typex_3_armour_mirrored	128816593	Mirrored Surface Composite	standard	1	I	Alliance Challenger
+916	typex_3_armour_reactive	128816594	Reactive Surface Composite	standard	1	I	Alliance Challenger
+917	hpt_guardian_gausscannon_fixed_medium	128833687	Guardian Gauss Cannon	hardpoint	2	B	
+918	int_corrosionproofcargorack_size4_class1	128833944	Corrosion Resistant Cargo Rack	internal	4	E	
+919	int_guardianhullreinforcement_size1_class1	128833945	Guardian Hull Reinforcement	internal	1	E	
+920	int_guardianhullreinforcement_size1_class2	128833946	Guardian Hull Reinforcement	internal	1	D	
+921	int_guardianhullreinforcement_size2_class1	128833947	Guardian Hull Reinforcement	internal	2	E	
+922	int_guardianhullreinforcement_size2_class2	128833948	Guardian Hull Reinforcement	internal	2	D	
+923	int_guardianhullreinforcement_size3_class1	128833949	Guardian Hull Reinforcement	internal	3	E	
+924	int_guardianhullreinforcement_size3_class2	128833950	Guardian Hull Reinforcement	internal	3	D	
+925	int_guardianhullreinforcement_size4_class1	128833951	Guardian Hull Reinforcement	internal	4	E	
+926	int_guardianhullreinforcement_size4_class2	128833952	Guardian Hull Reinforcement	internal	4	D	
+927	int_guardianhullreinforcement_size5_class1	128833953	Guardian Hull Reinforcement	internal	5	E	
+928	int_guardianhullreinforcement_size5_class2	128833954	Guardian Hull Reinforcement	internal	5	D	
+929	int_guardianmodulereinforcement_size1_class1	128833955	Guardian Module Reinforcement	internal	1	E	
+930	int_guardianmodulereinforcement_size1_class2	128833956	Guardian Module Reinforcement	internal	1	D	
+931	int_guardianmodulereinforcement_size2_class1	128833957	Guardian Module Reinforcement	internal	2	E	
+932	int_guardianmodulereinforcement_size2_class2	128833958	Guardian Module Reinforcement	internal	2	D	
+933	int_guardianmodulereinforcement_size3_class1	128833959	Guardian Module Reinforcement	internal	3	E	
+934	int_guardianmodulereinforcement_size3_class2	128833960	Guardian Module Reinforcement	internal	3	D	
+935	int_guardianmodulereinforcement_size4_class1	128833961	Guardian Module Reinforcement	internal	4	E	
+936	int_guardianmodulereinforcement_size4_class2	128833962	Guardian Module Reinforcement	internal	4	D	
+937	int_guardianmodulereinforcement_size5_class1	128833963	Guardian Module Reinforcement	internal	5	E	
+938	int_guardianmodulereinforcement_size5_class2	128833964	Guardian Module Reinforcement	internal	5	D	
+939	int_guardianshieldreinforcement_size1_class1	128833965	Guardian Shield Reinforcement	internal	1	E	
+940	int_guardianshieldreinforcement_size1_class2	128833966	Guardian Shield Reinforcement	internal	1	D	
+941	int_guardianshieldreinforcement_size2_class1	128833967	Guardian Shield Reinforcement	internal	2	E	
+942	int_guardianshieldreinforcement_size2_class2	128833968	Guardian Shield Reinforcement	internal	2	D	
+943	int_guardianshieldreinforcement_size3_class1	128833969	Guardian Shield Reinforcement	internal	3	E	
+944	int_guardianshieldreinforcement_size3_class2	128833970	Guardian Shield Reinforcement	internal	3	D	
+945	int_guardianshieldreinforcement_size4_class1	128833971	Guardian Shield Reinforcement	internal	4	E	
+946	int_guardianshieldreinforcement_size4_class2	128833972	Guardian Shield Reinforcement	internal	4	D	
+947	int_guardianshieldreinforcement_size5_class1	128833973	Guardian Shield Reinforcement	internal	5	E	
+948	int_guardianshieldreinforcement_size5_class2	128833974	Guardian Shield Reinforcement	internal	5	D	
+949	int_guardianfsdbooster_size1	128833975	Guardian FSD Booster	internal	1	H	
+950	int_guardianfsdbooster_size2	128833976	Guardian FSD Booster	internal	2	H	
+951	int_guardianfsdbooster_size3	128833977	Guardian FSD Booster	internal	3	H	
+952	int_guardianfsdbooster_size4	128833978	Guardian FSD Booster	internal	4	H	
+953	int_guardianfsdbooster_size5	128833979	Guardian FSD Booster	internal	5	H	
+954	int_guardianpowerdistributor_size1	128833980	Guardian Hybrid Power Distributor	internal	1	A	
+955	int_guardianpowerdistributor_size2	128833981	Guardian Hybrid Power Distributor	internal	2	A	
+956	int_guardianpowerdistributor_size3	128833982	Guardian Hybrid Power Distributor	internal	3	A	
+957	int_guardianpowerdistributor_size4	128833983	Guardian Hybrid Power Distributor	internal	4	A	
+958	int_guardianpowerdistributor_size5	128833984	Guardian Hybrid Power Distributor	internal	5	A	
+959	int_guardianpowerdistributor_size6	128833985	Guardian Hybrid Power Distributor	internal	6	A	
+960	int_guardianpowerdistributor_size7	128833986	Guardian Hybrid Power Distributor	internal	7	A	
+961	int_guardianpowerdistributor_size8	128833987	Guardian Hybrid Power Distributor	internal	8	A	
+962	int_guardianpowerplant_size2	128833988	Guardian Hybrid Power Plant	internal	2	A	
+963	int_guardianpowerplant_size3	128833989	Guardian Hybrid Power Plant	internal	3	A	
+964	int_guardianpowerplant_size4	128833990	Guardian Hybrid Power Plant	internal	4	A	
+965	int_guardianpowerplant_size5	128833991	Guardian Hybrid Power Plant	internal	5	A	
+966	int_guardianpowerplant_size6	128833992	Guardian Hybrid Power Plant	internal	6	A	
+967	int_guardianpowerplant_size7	128833993	Guardian Hybrid Power Plant	internal	7	A	
+968	int_guardianpowerplant_size8	128833994	Guardian Hybrid Power Plant	internal	8	A	
+969	hpt_flechettelauncher_fixed_medium	128833996	Remote Release Flechette Launcher	hardpoint	2	B	
+970	hpt_flechettelauncher_turret_medium	128833997	Remote Release Flechette Launcher	hardpoint	2	B	
+971	hpt_guardian_plasmalauncher_fixed_medium	128833998	Guardian Plasma Charger	hardpoint	2	B	
+972	hpt_guardian_plasmalauncher_turret_medium	128833999	Guardian Plasma Charger	hardpoint	2	E	
+973	hpt_guardian_shardcannon_fixed_medium	128834000	Guardian Shard Cannon	hardpoint	2	A	
+974	hpt_guardian_shardcannon_turret_medium	128834001	Guardian Shard Cannon	hardpoint	2	D	
+975	hpt_plasmashockcannon_fixed_medium	128834002	Shock Cannon	hardpoint	2	D	
+976	hpt_plasmashockcannon_gimbal_medium	128834003	Shock Cannon	hardpoint	2	D	
+977	hpt_plasmashockcannon_turret_medium	128834004	Shock Cannon	hardpoint	2	E	
+978	hpt_guardian_shardcannon_fixed_large	128834778	Guardian Shard Cannon	hardpoint	3	C	
+979	hpt_guardian_shardcannon_turret_large	128834779	Guardian Shard Cannon	hardpoint	3	D	
+980	hpt_plasmashockcannon_fixed_large	128834780	Shock Cannon	hardpoint	3	C	
+981	hpt_plasmashockcannon_gimbal_large	128834781	Shock Cannon	hardpoint	3	C	
+982	hpt_plasmashockcannon_turret_large	128834782	Shock Cannon	hardpoint	3	D	
+983	hpt_guardian_plasmalauncher_fixed_large	128834783	Guardian Plasma Charger	hardpoint	3	C	
+984	hpt_guardian_plasmalauncher_turret_large	128834784	Guardian Plasma Charger	hardpoint	3	D	
+985	int_dronecontrol_recon_size1_class1	128837858	Recon Limpet Controller	internal	1	E	
+986	krait_light_armour_grade1	128839283	Lightweight Alloy	standard	1	I	Krait Phantom
+987	krait_light_armour_grade2	128839284	Reinforced Alloy	standard	1	I	Krait Phantom
+988	krait_light_armour_grade3	128839285	Military Grade Composite	standard	1	I	Krait Phantom
+989	krait_light_armour_mirrored	128839286	Mirrored Surface Composite	standard	1	I	Krait Phantom
+990	krait_light_armour_reactive	128839287	Reactive Surface Composite	standard	1	I	Krait Phantom
+991	int_dronecontrol_recon_size3_class1	128841592	Recon Limpet Controller	internal	3	E	
+992	int_dronecontrol_recon_size5_class1	128841593	Recon Limpet Controller	internal	5	E	
+993	int_dronecontrol_recon_size7_class1	128841594	Recon Limpet Controller	internal	7	E	
+994	hpt_dumbfiremissilerack_fixed_large	128891602	Missile Rack	hardpoint	3	A	
+995	hpt_plasmashockcannon_turret_small	128891603	Shock Cannon	hardpoint	1	F	
+996	hpt_plasmashockcannon_gimbal_small	128891604	Shock Cannon	hardpoint	1	E	
+997	hpt_plasmashockcannon_fixed_small	128891605	Shock Cannon	hardpoint	1	D	
+998	hpt_guardian_plasmalauncher_turret_small	128891606	Guardian Plasma Charger	hardpoint	1	F	
+999	hpt_guardian_plasmalauncher_fixed_small	128891607	Guardian Plasma Charger	hardpoint	1	D	
+1000	hpt_guardian_shardcannon_turret_small	128891608	Guardian Shard Cannon	hardpoint	1	F	
+1001	hpt_guardian_shardcannon_fixed_small	128891609	Guardian Shard Cannon	hardpoint	1	D	
+1002	hpt_guardian_gausscannon_fixed_small	128891610	Guardian Gauss Cannon	hardpoint	1	D	
+1003	hpt_mining_subsurfdispmisle_fixed_small	128915454	Sub-Surface Displacement Missile	hardpoint	1	B	
+1004	hpt_mining_subsurfdispmisle_turret_small	128915455	Sub-Surface Displacement Missile	hardpoint	1	B	
+1005	hpt_mining_subsurfdispmisle_fixed_medium	128915456	Sub-Surface Displacement Missile	hardpoint	2	B	
+1006	hpt_mining_subsurfdispmisle_turret_medium	128915457	Sub-Surface Displacement Missile	hardpoint	2	B	
+1007	hpt_mining_abrblstr_turret_small	128915459	Abrasion Blaster	hardpoint	1	D	
+1008	hpt_mining_seismchrgwarhd_fixed_medium	128915460	Seismic Charge Launcher	hardpoint	2	B	
+1009	hpt_mining_seismchrgwarhd_turret_medium	128915461	Seismic Charge Launcher	hardpoint	2	B	
+1010	hpt_mrascanner_size0_class1	128915718	Pulse Wave Analyser	utility	0	E	
+1011	hpt_mrascanner_size0_class2	128915719	Pulse Wave Analyser	utility	0	D	
+1012	hpt_mrascanner_size0_class3	128915720	Pulse Wave Analyser	utility	0	C	
+1013	hpt_mrascanner_size0_class4	128915721	Pulse Wave Analyser	utility	0	B	
+1014	hpt_mrascanner_size0_class5	128915722	Pulse Wave Analyser	utility	0	A	
+1015	mamba_armour_grade1	128915981	Lightweight Alloy	standard	1	I	Mamba
+1016	mamba_armour_grade2	128915982	Reinforced Alloy	standard	1	I	Mamba
+1017	mamba_armour_grade3	128915983	Military Grade Composite	standard	1	I	Mamba
+1018	mamba_armour_mirrored	128915984	Mirrored Surface Composite	standard	1	I	Mamba
+1019	mamba_armour_reactive	128915985	Reactive Surface Composite	standard	1	I	Mamba
+1020	int_supercruiseassist	128932273	Supercruise Assist	internal	1	E	
+1021	int_dockingcomputer_advanced	128935155	Advanced Docking Computer	internal	1	E	
+1022	hpt_multicannon_fixed_medium_advanced	128935980	Advanced Multi-Cannon	hardpoint	2	E	
+1023	hpt_multicannon_fixed_small_advanced	128935981	Advanced Multi-Cannon	hardpoint	1	F	
+1024	hpt_dumbfiremissilerack_fixed_small_advanced	128935982	Advanced Missile Rack	hardpoint	1	B	
+1025	hpt_dumbfiremissilerack_fixed_medium_advanced	128935983	Advanced Missile Rack	hardpoint	2	B	
+1026	int_planetapproachsuite_advanced	128975719	Advanced Planetary Approach Suite	internal	1	I	
+1027	int_multidronecontrol_mining_size3_class1	129001921	Mining Multi Limpet Controller	internal	3	E	
+1028	int_multidronecontrol_mining_size3_class3	129001922	Mining Multi Limpet Controller	internal	3	C	
+1029	int_multidronecontrol_operations_size3_class3	129001923	Operations Multi Limpet Controller	internal	3	C	
+1030	int_multidronecontrol_operations_size3_class4	129001924	Operations Multi Limpet Controller	internal	3	B	
+1031	int_multidronecontrol_rescue_size3_class2	129001925	Rescue Multi Limpet Controller	internal	3	D	
+1032	int_multidronecontrol_rescue_size3_class3	129001926	Rescue Multi Limpet Controller	internal	3	C	
+1033	int_multidronecontrol_xeno_size3_class3	129001927	Xeno Multi Limpet Controller	internal	3	C	
+1034	int_multidronecontrol_xeno_size3_class4	129001928	Xeno Multi Limpet Controller	internal	3	B	
+1035	int_multidronecontrol_universal_size7_class3	129001929	Universal Multi Limpet Controller	internal	7	C	
+1036	int_multidronecontrol_universal_size7_class5	129001930	Universal Multi Limpet Controller	internal	7	A	
+1037	int_expmodulestabiliser_size3_class3	129019260	Experimental Weapon Stabiliser	internal	3	F	
+1038	int_expmodulestabiliser_size5_class3	129019261	Experimental Weapon Stabiliser	internal	5	F	
+1039	hpt_causticsinklauncher_turret_tiny	129019262	Caustic Sink Launcher	utility	0	I	
+1040	hpt_atdumbfiremissile_fixed_large_v2	129022079	Enhanced AX Missile Rack	hardpoint	3	B	
+1041	hpt_atmulticannon_fixed_medium_v2	129022080	Enhanced AX Multi-Cannon	hardpoint	2	D	
+1042	hpt_atdumbfiremissile_fixed_medium_v2	129022081	Enhanced AX Missile Rack	hardpoint	2	D	
+1043	hpt_atdumbfiremissile_turret_large_v2	129022082	Enhanced AX Missile Rack	hardpoint	3	D	
+1044	hpt_atdumbfiremissile_turret_medium_v2	129022083	Enhanced AX Missile Rack	hardpoint	2	E	
+1045	hpt_atmulticannon_fixed_large_v2	129022084	Enhanced AX Multi-Cannon	hardpoint	3	B	
+1046	hpt_atmulticannon_turret_large_v2	129022085	Enhanced AX Multi-Cannon	hardpoint	3	D	
+1047	hpt_atmulticannon_turret_medium_v2	129022086	Enhanced AX Multi-Cannon	hardpoint	2	E	
+1048	hpt_atmulticannon_gimbal_large	129022088	Enhanced AX Multi-Cannon	hardpoint	3	C	
+1049	hpt_atmulticannon_gimbal_medium	129022089	Enhanced AX Multi-Cannon	hardpoint	2	E	
+1050	hpt_antiunknownshutdown_tiny_v2	129022663	Thargoid Pulse Neutraliser	utility	0	E	
+1051	hpt_xenoscanner_advanced_tiny	129022952	Pulse Wave Xeno Scanner	utility	0	C	
+1052	hpt_human_extraction_fixed_medium	129028577	Sub-Surface Extraction Missile	hardpoint	2	B	
+1053	hpt_atventdisruptorpylon_fixed_medium	129030049	Guardian Nanite Torpedo Pylon	hardpoint	2	I	
+1054	hpt_atventdisruptorpylon_fixed_large	129030050	Guardian Nanite Torpedo Pylon	hardpoint	3	I	
+1055	hpt_cannon_gimbal_medium_burst	129030051	Concord Cannon	hardpoint	2	D	
+1056	python_nx_armour_grade1	129030466	Lightweight Alloy	standard	1	I	Python MkII
+1057	python_nx_armour_grade2	129030467	Reinforced Alloy	standard	1	I	Python MkII
+1058	python_nx_armour_grade3	129030468	Military Grade Composite	standard	1	I	Python MkII
+1059	python_nx_armour_mirrored	129030469	Mirrored Surface Composite	standard	1	I	Python MkII
+1060	python_nx_armour_reactive	129030470	Reactive Surface Composite	standard	1	I	Python MkII
+1061	int_hyperdrive_overcharge_size5_class3	129030474	Frame Shift Drive (SCO)	standard	5	C	
+1062	int_hyperdrive_overcharge_size7_class3	129030483	Frame Shift Drive (SCO)	standard	7	C	
+1063	int_hyperdrive_overcharge_size6_class3	129030484	Frame Shift Drive (SCO)	standard	6	C	
+1064	int_hyperdrive_overcharge_size4_class3	129030485	Frame Shift Drive (SCO)	standard	4	C	
+1065	int_hyperdrive_overcharge_size3_class3	129030486	Frame Shift Drive (SCO)	standard	3	C	
+1066	int_hyperdrive_overcharge_size2_class3	129030487	Frame Shift Drive (SCO)	standard	2	C	
+1067	type8_armour_grade1	129030535	Lightweight Alloy	standard	1	I	Type-8 Transporter
+1068	type8_armour_grade2	129030536	Reinforced Alloy	standard	1	I	Type-8 Transporter
+1069	type8_armour_grade3	129030537	Military Grade Composite	standard	1	I	Type-8 Transporter
+1070	type8_armour_mirrored	129030538	Mirrored Surface Composite	standard	1	I	Type-8 Transporter
+1071	type8_armour_reactive	129030539	Reactive Surface Composite	standard	1	I	Type-8 Transporter
+1072	int_hyperdrive_overcharge_size2_class1	129030577	Frame Shift Drive (SCO)	standard	2	E	
+1073	int_hyperdrive_overcharge_size2_class2	129030578	Frame Shift Drive (SCO)	standard	2	D	
+1074	int_hyperdrive_overcharge_size2_class4	129030579	Frame Shift Drive (SCO)	standard	2	B	
+1075	int_hyperdrive_overcharge_size2_class5	129030580	Frame Shift Drive (SCO)	standard	2	A	
+1076	int_hyperdrive_overcharge_size3_class1	129030581	Frame Shift Drive (SCO)	standard	3	E	
+1077	int_hyperdrive_overcharge_size3_class2	129030582	Frame Shift Drive (SCO)	standard	3	D	
+1078	int_hyperdrive_overcharge_size3_class4	129030583	Frame Shift Drive (SCO)	standard	3	B	
+1079	int_hyperdrive_overcharge_size3_class5	129030584	Frame Shift Drive (SCO)	standard	3	A	
+1080	int_hyperdrive_overcharge_size4_class1	129030585	Frame Shift Drive (SCO)	standard	4	E	
+1081	int_hyperdrive_overcharge_size4_class2	129030586	Frame Shift Drive (SCO)	standard	4	D	
+1082	int_hyperdrive_overcharge_size4_class4	129030587	Frame Shift Drive (SCO)	standard	4	B	
+1083	int_hyperdrive_overcharge_size4_class5	129030588	Frame Shift Drive (SCO)	standard	4	A	
+1084	int_hyperdrive_overcharge_size5_class1	129030589	Frame Shift Drive (SCO)	standard	5	E	
+1085	int_hyperdrive_overcharge_size5_class2	129030590	Frame Shift Drive (SCO)	standard	5	D	
+1086	int_hyperdrive_overcharge_size5_class4	129030591	Frame Shift Drive (SCO)	standard	5	B	
+1087	int_hyperdrive_overcharge_size5_class5	129030592	Frame Shift Drive (SCO)	standard	5	A	
+1088	int_hyperdrive_overcharge_size6_class1	129030593	Frame Shift Drive (SCO)	standard	6	E	
+1089	int_hyperdrive_overcharge_size6_class2	129030594	Frame Shift Drive (SCO)	standard	6	D	
+1090	int_hyperdrive_overcharge_size6_class4	129030595	Frame Shift Drive (SCO)	standard	6	B	
+1091	int_hyperdrive_overcharge_size6_class5	129030596	Frame Shift Drive (SCO)	standard	6	A	
+1092	int_hyperdrive_overcharge_size7_class1	129030597	Frame Shift Drive (SCO)	standard	7	E	
+1093	int_hyperdrive_overcharge_size7_class2	129030598	Frame Shift Drive (SCO)	standard	7	D	
+1094	int_hyperdrive_overcharge_size7_class4	129030599	Frame Shift Drive (SCO)	standard	7	B	
+1095	int_hyperdrive_overcharge_size7_class5	129030600	Frame Shift Drive (SCO)	standard	7	A	
+1096	mandalay_armour_grade1	129030681	Lightweight Alloy	standard	1	I	Mandalay
+1097	mandalay_armour_grade2	129030682	Reinforced Alloy	standard	1	I	Mandalay
+1098	mandalay_armour_grade3	129030683	Military Grade Composite	standard	1	I	Mandalay
+1099	mandalay_armour_mirrored	129030684	Mirrored Surface Composite	standard	1	I	Mandalay
+1100	mandalay_armour_reactive	129030685	Reactive Surface Composite	standard	1	I	Mandalay
+1101	cobramkv_armour_grade1	129031231	Lightweight Alloy	standard	1	I	Cobra MkV
+1102	cobramkv_armour_grade2	129031232	Reinforced Alloy	standard	1	I	Cobra MkV
+1103	cobramkv_armour_grade3	129031233	Military Grade Composite	standard	1	I	Cobra MkV
+1104	cobramkv_armour_mirrored	129031234	Mirrored Surface Composite	standard	1	I	Cobra MkV
+1105	cobramkv_armour_reactive	129031235	Reactive Surface Composite	standard	1	I	Cobra MkV
+1106	corsair_armour_grade1	129031322	Lightweight Alloy	standard	1	I	Corsair
+1107	corsair_armour_grade2	129031323	Reinforced Alloy	standard	1	I	Corsair
+1108	corsair_armour_grade3	129031324	Military Grade Composite	standard	1	I	Corsair
+1109	corsair_armour_mirrored	129031325	Mirrored Surface Composite	standard	1	I	Corsair
+1110	corsair_armour_reactive	129031326	Reactive Surface Composite	standard	1	I	Corsair
+1111	panthermkii_armour_grade1	129034271	Lightweight Alloy	standard	1	I	Panther Clipper MkII
+1112	panthermkii_armour_grade2	129034272	Reinforced Alloy	standard	1	I	Panther Clipper MkII
+1113	panthermkii_armour_grade3	129034273	Military Grade Composite	standard	1	I	Panther Clipper MkII
+1114	panthermkii_armour_mirrored	129034274	Mirrored Surface Composite	standard	1	I	Panther Clipper MkII
+1115	panthermkii_armour_reactive	129034275	Reactive Surface Composite	standard	1	I	Panther Clipper MkII
+1116	int_largecargorack_size7_class1	129034963	Mk II Cargo Rack	internal	7	D	
+1117	int_largecargorack_size8_class1	129034964	Mk II Cargo Rack	internal	8	D	
+1118	lakonminer_armour_grade1	129036132	Lightweight Alloy	standard	1	I	Type-11 Prospector
+1119	lakonminer_armour_grade2	129036133	Reinforced Alloy	standard	1	I	Type-11 Prospector
+1120	lakonminer_armour_grade3	129036134	Military Grade Composite	standard	1	I	Type-11 Prospector
+1121	lakonminer_armour_mirrored	129036135	Mirrored Surface Composite	standard	1	I	Type-11 Prospector
+1122	lakonminer_armour_reactive	129036136	Reactive Surface Composite	standard	1	I	Type-11 Prospector
+1123	hpt_miningtoolv2_fixed_large	129036137	Mining Volley Repeater	hardpoint	3	C	
+1124	int_multidronecontrol_miningv2_size5_class5	129036138	Mk II Mining Multi-Limpet Controller	internal	5	A	
+1125	explorer_nx_armour_grade1	129036571	Mk II Ablative Lightweight Alloys	standard	1	C	Caspian Explorer
+1126	explorer_nx_armour_grade2	129036572	Mk II Ablative Reinforced Alloys	standard	1	B	Caspian Explorer
+1127	explorer_nx_armour_grade3	129036573	Mk II Ablative Military Grade Composite	standard	1	A	Caspian Explorer
+1128	explorer_nx_armour_mirrored	129036574	Mk II Ablative Mirrored Surface Composite	standard	1	A	Caspian Explorer
+1129	explorer_nx_armour_reactive	129036575	Mk II Ablative Reactive Surface Composite	standard	1	A	Caspian Explorer
+1130	int_hyperdrive_overcharge_size8_class1	129036576	Frame Shift Drive (SCO)	standard	8	E	
+1131	int_hyperdrive_overcharge_size8_class2	129036577	Frame Shift Drive (SCO)	standard	8	D	
+1132	int_hyperdrive_overcharge_size8_class3	129036578	Frame Shift Drive (SCO)	standard	8	C	
+1133	int_hyperdrive_overcharge_size8_class4	129036579	Frame Shift Drive (SCO)	standard	8	B	
+1134	int_hyperdrive_overcharge_size8_class5	129036580	Frame Shift Drive (SCO)	standard	8	A	
+1135	explorer_nx_armour_grade1_default	129036581	Lightweight Alloy	standard	1	C	Caspian Explorer
+1136	int_hyperdrive_overcharge_size8_class5_overchargebooster_mkii	129038968	Mk II Supercharge Optimised Frame Shift Drive (SCO)	standard	8	A	
+1137	int_engine_size7_class5_gravityoptimised_mkii	129039228	Mk II Gravity Optimised Thrusters	standard	7	A	
+1138	smallcombat01_nx_armour_grade1	129039243	Lightweight Alloy	standard	1	C	Kestrel Mk II
+1139	smallcombat01_nx_armour_grade2	129039244	Reinforced Alloy	standard	1	B	Kestrel Mk II
+1140	smallcombat01_nx_armour_grade3	129039245	Military Grade Composite	standard	1	A	Kestrel Mk II
+1141	smallcombat01_nx_armour_mirrored	129039246	Mirrored Surface Composite	standard	1	A	Kestrel Mk II
+1142	smallcombat01_nx_armour_reactive	129039247	Reactive Surface Composite	standard	1	A	Kestrel Mk II
+1143	hpt_mkiiplasmashockautocannon_fixed_large	129040538	Mk II Plasma Shock Accelerator	hardpoint	3	B	
+1144	int_mkiiagileboost_engine_size5_class5	129041074	Mk II Agile Boost Thrusters	standard	5	A	
+1145	mediumtransport01_armour_grade1	129041444	Lightweight Alloy	standard	1	C	Lynx Highliner
+1146	mediumtransport01_armour_grade2	129041445	Reinforced Alloy	standard	1	B	Lynx Highliner
+1147	mediumtransport01_armour_grade3	129041446	Military Grade Composite	standard	1	A	Lynx Highliner
+1148	mediumtransport01_armour_mirrored	129041447	Mirrored Surface Composite	standard	1	A	Lynx Highliner
+1149	mediumtransport01_armour_reactive	129041448	Reactive Surface Composite	standard	1	A	Lynx Highliner
+1150	int_mkii_passengercabin_size2_class1	129043770	MkII Economy Class Passenger Cabin	internal	2	D	
+1151	int_mkii_passengercabin_size3_class1	129043771	MkII Economy Class Passenger Cabin	internal	3	D	
+1152	int_mkii_passengercabin_size3_class2	129043772	MkII Business Class Passenger Cabin	internal	3	C	
+1153	int_mkii_passengercabin_size4_class1	129043773	MkII Economy Class Passenger Cabin	internal	4	D	
+1154	int_mkii_passengercabin_size4_class2	129043774	MkII Business Class Passenger Cabin	internal	4	C	
+1155	int_mkii_passengercabin_size5_class1	129043775	MkII Economy Class Passenger Cabin	internal	5	D	
+1156	int_mkii_passengercabin_size5_class2	129043776	MkII Business Class Passenger Cabin	internal	5	C	
+1157	int_mkii_passengercabin_size6_class1	129043777	MkII Economy Class Passenger Cabin	internal	5	D	
+1158	int_mkii_passengercabin_size6_class2	129043778	MkII Business Class Passenger Cabin	internal	5	C	
+1159	hpt_railgun_fixed_medium	129044375	Enduring Feedback Rail Gun	mercgear	2	B	
+1160	int_powerdistributor_size5_class5	129044376	Balanced Power Distributor	mercgear	5	A	
+1161	int_modulereinforcement_size5_class2	129044377	Heavy Duty Module Reinforcement Package	mercgear	5	D	
+1162	hpt_mining_abrblstr_fixed_small	129045428	Far-Reaching Abrasion Blaster	mercgear	1	D	
+1163	hpt_causticmissile_fixed_medium	129045429	High-Yield Enzyme Missile Rack	mercgear	2	B	
+1164	hpt_slugshot_gimbal_large	129045430	Double Screaming Fragment Cannon	mercgear	3	C	
+1165	hpt_slugshot_gimbal_small	129045431	Double Screaming Fragment Cannon	mercgear	1	E	
+1166	hpt_mininglaser_fixed_small	129045432	Long Range Mining Laser	mercgear	1	D	
+1167	hpt_multicannon_fixed_medium	129045433	Rapid Phase Multi-Cannon	mercgear	2	E	
+1168	hpt_basicmissilerack_fixed_medium	129045436	Lockdown Seeker Missile Rack	mercgear	2	B	
+1169	int_powerdistributor_size3_class2	129045438	Support Focused Power Distributor	mercgear	3	D	
+1170	int_powerdistributor_size3_class5	129045439	Support Focused Power Distributor	mercgear	3	A	
+1171	int_powerdistributor_size4_class2	129045440	Support Focused Power Distributor	mercgear	4	D	
+1172	int_powerdistributor_size4_class5	129045441	Support Focused Power Distributor	mercgear	4	A	
+1173	int_powerdistributor_size6_class5	129045442	Support Focused Power Distributor	mercgear	6	A	
+1174	int_cargorack_size5_class1	129045443	Extended Cargo Rack	mercgear	5	E	
+1175	int_cargorack_size6_class1	129045444	Extended Cargo Rack	mercgear	6	E	
+1176	int_detailedsurfacescanner_tiny	129045445	Long Range Detailed Surface Scanner	mercgear	1	I	
+1177	int_fighterbaymk2_size6_class1	129045539	Mk II Vessel Hangar	internal	6	D	
+1178	int_fighterbaymk2_size5_class1	129045540	Mk II Vessel Hangar	internal	5	D	
+1179	int_fighterbaymk2_size7_class1	129045541	Mk II Vessel Hangar	internal	7	D	
+1180	int_fighterbaymk2_size5_class1_free	129045677	Mk II Vessel Hangar	internal	5	D	
+1181	int_fighterbaymk2_size6_class1_free	129045678	Mk II Vessel Hangar	internal	6	D	
+1182	int_fighterbaymk2_size7_class1_free	129045679	Mk II Vessel Hangar	internal	7	D	
+1183	int_fighterbay_size5_class1_free	129045963	Vessel Hangar	internal	5	D	
+1184	int_fighterbay_size6_class1_free	129045964	Vessel Hangar	internal	6	D	
+1185	int_fighterbay_size7_class1_free	129045965	Vessel Hangar	internal	7	D	
+1186	anacondamkii_armour_grade1	129046027					
+1187	anacondamkii_armour_grade1_default	129046028					
+1188	anacondamkii_armour_grade2	129046029					
+1189	anacondamkii_armour_grade3	129046030					
+1190	anacondamkii_armour_mirrored	129046031					
+1191	anacondamkii_armour_reactive	129046032					
+1192	int_largebuggybay_size2_class3	129046055	Large Planetary Vehicle Hangar	internal	2	F	
+1193	int_largebuggybay_size4_class3	129046056	Large Planetary Vehicle Hangar	internal	4	F	
+1194	int_largebuggybay_size6_class3	129046057	Large Planetary Vehicle Hangar	internal	6	F	
+1195	int_mkiilargebuggybay_size2_class3	129046058	Mk II Large Planetary Vehicle Hangar	internal	2	F	
+1196	int_mkiilargebuggybay_size4_class3	129046059	Mk II Large Planetary Vehicle Hangar	internal	4	F	
+1197	int_mkiilargebuggybay_size6_class3	129046060	Mk II Large Planetary Vehicle Hangar	internal	6	F	
+1198	int_largebuggybay_size2_class3_free	129046181	Large Planetary Vehicle Hangar	internal	2	F	
+1199	int_largebuggybay_size4_class3_free	129046182	Large Planetary Vehicle Hangar	internal	4	F	
+1200	int_largebuggybay_size6_class3_free	129046183	Large Planetary Vehicle Hangar	internal	6	F	
+1201	int_mkiilargebuggybay_size2_class3_free	129046184	Mk II Large Planetary Vehicle Hangar	internal	2	F	
+1202	int_mkiilargebuggybay_size4_class3_free	129046185	Mk II Large Planetary Vehicle Hangar	internal	4	F	
+1203	int_mkiilargebuggybay_size6_class3_free	129046186	Mk II Large Planetary Vehicle Hangar	internal	6	F	
+1204	hpt_cannon_fixed_huge	129046187	Force Impact Cannon	mercgear	4	B	
+1205	hpt_pulselaserburst_gimbal_medium	129046188	Regenerative Burst Laser	mercgear	2	F	
+1206	hpt_beamlaser_fixed_huge	129046189	Overloaded Beam Laser	mercgear	4	A	
+1207	hpt_basicmissilerack_fixed_large	129046190	Exposing Missiles	mercgear	3	A	
+1208	int_largecargorack_size6_class1	129051593					
+1209	hpt_manifestscanneutraliser	129051855					
+1210	hpt_scanjammer	129051856					
+1211	hpt_fsddestabiliserminelauncher_fixed_medium	129051857					
+1212	hpt_fsddestabiliserminelauncher_fixed_small	129051858					
+1213	hpt_fsddestabiliserminelauncher_fixed_large	129051859					
+1214	mediumsmuggler01_armour_grade1	129051872					
+1215	mediumsmuggler01_armour_grade2	129051873					
+1216	mediumsmuggler01_armour_grade3	129051874					
+1217	mediumsmuggler01_armour_mirrored	129051875					
+1218	mediumsmuggler01_armour_reactive	129051876					
+1219	int_silentrunning_mkii_size2_class3	129055283					
+1220	int_largecargorack_size5_class1	129055284					
+1221	hpt_atdumbfiremissile_turret_medium_refined						
+1222	hpt_atdumbfiremissile_turret_large_refined						

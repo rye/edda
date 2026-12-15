@@ -1,0 +1,267 @@
+use super::*;
+use serde_json::{Value, json};
+
+const ADDRESS: u64 = 2_557_351_138_058;
+
+#[expect(clippy::needless_pass_by_value, reason = "callers pass literals")]
+fn message(schema: &str, fields: Value) -> Result<Message> {
+	let mut message = json!({
+		"timestamp": "2026-01-02T03:04:05Z", "StarSystem": "Col 359 Sector IL-V c3-9",
+		"SystemAddress": ADDRESS, "StarPos": [-251.25, 130.75, 294.6875],
+	});
+	message
+		.as_object_mut()
+		.unwrap()
+		.extend(fields.as_object().unwrap().clone());
+	let envelope = json!({
+		"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
+		"header": {"gameversion": "4.5.0.0"}, "message": message,
+	});
+	read(envelope.to_string().as_bytes())
+}
+
+fn system(schema: &str, fields: Value) -> SystemReport {
+	match message(schema, fields) {
+		Ok(Message::Systems(mut reports)) if reports.len() == 1 => reports.remove(0),
+		other => panic!("not one system: {other:?}"),
+	}
+}
+
+#[test]
+fn other_galaxies_and_tests_are_left_out() {
+	let envelope = |schema: &str, version: &str| {
+		let text = json!({
+			"$schemaRef": schema, "header": {"gameversion": version}, "message": {"event": "Scan"},
+		});
+		read(text.to_string().as_bytes())
+	};
+	let journal = "https://eddn.edcd.io/schemas/journal/1";
+	for (schema, version) in [
+		(journal, "3.8.0.1"),
+		(journal, "CAPI-Legacy-market"),
+		("https://eddn.edcd.io/schemas/journal/1/test", "4.0.0.1"),
+	] {
+		assert!(matches!(envelope(schema, version), Ok(Message::Nothing(_))));
+	}
+	assert!(envelope(journal, "4.0.0.1").is_err());
+}
+
+#[test]
+fn the_address_must_fit_the_place() {
+	let jump = json!({"event": "FSDJump"});
+	assert!(message("journal/1", jump).is_ok());
+	let elsewhere = json!({"event": "FSDJump", "StarPos": [0.0, 0.0, 0.0]});
+	assert!(message("journal/1", elsewhere).is_err());
+	let other_name = json!({"event": "FSDJump", "StarSystem": "Col 359 Sector IL-V c3-7"});
+	assert!(message("journal/1", other_name).is_err());
+}
+
+#[test]
+fn a_jump_says_what_is_not_there() {
+	let report = system(
+		"journal/1",
+		json!({
+			"event": "FSDJump", "Population": 0, "SystemAllegiance": "",
+			"SystemGovernment": "$government_None;", "SystemEconomy": "$economy_None;",
+			"SystemSecondEconomy": "$economy_None;", "SystemSecurity": "$GAlAXY_MAP_INFO_state_anarchy;",
+		}),
+	);
+	let society = report.society.unwrap();
+	assert!(society.complete);
+	assert_eq!(society.population, Some(0));
+	assert_eq!(society.allegiance, Some(Code::Known(0)));
+	assert_eq!(society.government, Some(Code::Known(0)));
+	let factions = report.factions.unwrap();
+	assert_eq!(factions.present, []);
+	assert_eq!(factions.conflicts, Some(Vec::new()));
+	assert_eq!(report.power.unwrap().controlling, None);
+}
+
+#[test]
+fn scans_are_in_the_units_of_the_model() {
+	let report = system(
+		"journal/1",
+		json!({
+			"event": "Scan", "BodyID": 2, "BodyName": "Col 359 Sector IL-V c3-9 1",
+			"Parents": [{"Star": 0}], "PlanetClass": "Rocky body", "MassEM": 0.5,
+			"Radius": 1_000_000.0, "SurfaceGravity": 9.807, "SurfacePressure": 101_325.0,
+			"OrbitalPeriod": 86_400.0, "SemiMajorAxis": 149_597_870_700.0,
+			"Atmosphere": "hot thick carbon dioxide atmosphere", "AtmosphereType": "CarbonDioxide",
+			"AtmosphereComposition": [{"Name": "CarbonDioxide", "Percent": 99.0}],
+			"Composition": {"Rock": 0.5, "Metal": 0.25, "Ice": 0.25}, "Volcanism": "",
+			"WasDiscovered": true, "WasMapped": false, "Sparkle": 1,
+		}),
+	);
+	let body = &report.bodies[&2];
+	let scan = body.scan.as_ref().unwrap();
+	assert!(scan.complete);
+	assert_eq!(scan.radius_km, Some(1_000.0));
+	assert_eq!(scan.gravity_g, Some(1.0));
+	assert_eq!(scan.pressure_atm, Some(1.0));
+	assert_eq!(scan.orbit.period_days, Some(1.0));
+	assert_eq!(scan.orbit.semi_major_axis_au, Some(1.0));
+	assert_eq!(scan.composition.unwrap().rock, 50.0);
+	assert_eq!(scan.gases[2], Some(99.0));
+	assert_eq!(scan.volcanism, Some(Code::Known(0)));
+	assert_eq!(scan.atmosphere, ATMOSPHERE.read("Hot thick Carbon dioxide"));
+	let claims = body.claims.unwrap();
+	assert_eq!(
+		(claims.discovered, claims.mapped, claims.footfall),
+		(Some(true), Some(false), None)
+	);
+	assert_eq!(&*report.unmapped[0].path, "Sparkle");
+}
+
+#[test]
+fn signals_of_a_ring_belong_to_the_body_around() {
+	let report = system(
+		"journal/1",
+		json!({
+			"event": "SAASignalsFound", "BodyID": 9, "BodyName": "Col 359 Sector IL-V c3-9 1 B Ring",
+			"Signals": [{"Type": "Alexandrite", "Count": 2}],
+		}),
+	);
+	assert!(report.bodies.is_empty());
+	let [ring] = &report.ring_signals[..] else {
+		panic!("one ring");
+	};
+	assert_eq!(ring.body, BodyName::Designation("1".into()));
+	assert_eq!((ring.ordinal, ring.ring_body_id), (2, 9));
+	assert_eq!(ring.signals.counts[0].1, 2);
+}
+
+#[test]
+fn sources_in_space_are_counted_by_kind() {
+	let report = system(
+		"fsssignaldiscovered/1",
+		json!({"signals": [
+			{"SignalName": "$MULTIPLAYER_SCENARIO79_TITLE;", "SignalType": "ResourceExtraction"},
+			{"SignalName": "$MULTIPLAYER_SCENARIO79_TITLE;", "SignalType": "ResourceExtraction"},
+			{"SignalName": "$Warzone_PointRace_High:#index=3;", "SignalType": "Combat"},
+			{"SignalName": "Old Relay", "SignalType": "Installation"},
+			{"SignalName": "Example Port", "SignalType": "StationCoriolis", "IsStation": true},
+			{"SignalName": "$USS;", "SignalType": "USS", "USSType": "$USS_Type_Salvage;"},
+			{"SignalName": "EXAMPLE SHIP A1B-C2D", "SignalType": "FleetCarrier", "IsStation": true},
+		]}),
+	);
+	assert!(report.place_is_hearsay);
+	let mut signals: Vec<_> = report
+		.signals
+		.iter()
+		.map(|signal| {
+			let name = match &signal.kind {
+				Code::Known(code) => SYSTEM_SIGNAL.name_of(*code).unwrap(),
+				Code::New(name) => name,
+			};
+			(name, signal.name.as_deref(), signal.count)
+		})
+		.collect();
+	signals.sort_unstable();
+	assert_eq!(
+		signals,
+		[
+			("conflict_zone_high", None, 1),
+			("installation", Some("Old Relay"), 1),
+			("resource_site_hazardous", None, 2),
+		]
+	);
+	let [carrier] = &report.carriers[..] else {
+		panic!("one carrier");
+	};
+	assert_eq!(&*carrier.call_sign, "A1B-C2D");
+	assert_eq!(carrier.name.as_deref(), Some("EXAMPLE SHIP"));
+}
+
+#[test]
+fn both_shapes_of_modules_are_read() {
+	let trade = json!({"systemName": "Sol", "stationName": "Example", "marketId": 128_000_000});
+	for (schema, modules) in [
+		("outfitting/2", json!(["Hpt_Cannon_Fixed_Small"])),
+		(
+			"outfitting/3",
+			json!([{"Name": "hpt_cannon_fixed_small", "id": 1, "BuyPrice": 5}]),
+		),
+	] {
+		let mut trade = trade.clone();
+		trade["modules"] = modules;
+		let Ok(Message::Station {
+			system, station, ..
+		}) = message(schema, trade)
+		else {
+			panic!("a station");
+		};
+		assert_eq!(&*system, "Sol");
+		let modules = station.modules.unwrap();
+		assert!(matches!(modules.items[..], [Code::Known(_)]));
+		assert_eq!(station.ships, None);
+	}
+}
+
+#[test]
+fn a_route_reports_every_system_on_it() {
+	let hop = json!({
+		"StarSystem": "Col 359 Sector IL-V c3-9", "SystemAddress": ADDRESS,
+		"StarPos": [-251.25, 130.75, 294.6875], "StarClass": "K",
+	});
+	let route = json!({"event": "NavRoute", "Route": [hop, hop]});
+	let Ok(Message::Systems(reports)) = message("navroute/1", route) else {
+		panic!("systems");
+	};
+	assert_eq!(reports.len(), 2);
+	assert!(reports.iter().all(|report| report.star_class.is_some()));
+}
+
+#[test]
+fn both_sources_agree_about_a_planet() {
+	let eddn = system(
+		"journal/1",
+		json!({
+			"event": "Scan", "BodyID": 2, "BodyName": "Col 359 Sector IL-V c3-9 1",
+			"Parents": [{"Star": 0}], "PlanetClass": "High metal content body", "MassEM": 0.25,
+			"Radius": 4_000_000.0, "SurfaceGravity": 19.614, "SurfaceTemperature": 300.5,
+			"SurfacePressure": 202_650.0, "OrbitalPeriod": 172_800.0, "RotationPeriod": -43_200.0,
+			"SemiMajorAxis": 299_195_741_400.0, "AxialTilt": 0.5, "TidalLock": false,
+			"Landable": true, "TerraformState": "Terraformable",
+			"Volcanism": "minor silicate vapour geysers volcanism",
+			"Atmosphere": "thin sulfur dioxide atmosphere", "AtmosphereType": "SulphurDioxide",
+			"AtmosphereComposition": [{"Name": "SulphurDioxide", "Percent": 100.0}],
+			"Composition": {"Rock": 0.75, "Metal": 0.25, "Ice": 0.0},
+			"Materials": [{"Name": "iron", "Percent": 20.5}],
+			"Rings": [{
+				"Name": "Col 359 Sector IL-V c3-9 1 A Ring", "RingClass": "eRingClass_MetalRich",
+				"MassMT": 5.0, "InnerRad": 2_000.0, "OuterRad": 3_000.0,
+			}],
+		}),
+	);
+	let spansh = json!({
+		"id64": ADDRESS, "name": "Col 359 Sector IL-V c3-9", "date": "2026-01-02T03:04:05Z",
+		"coords": {"x": -251.25, "y": 130.75, "z": 294.6875},
+		"bodies": [{
+			"id64": ADDRESS + (2_u64 << 55), "bodyId": 2, "name": "Col 359 Sector IL-V c3-9 1",
+			"type": "Planet", "subType": "High metal content world", "parents": [{"Star": 0}],
+			"updateTime": "2026-01-02T03:04:05Z", "earthMasses": 0.25, "radius": 4_000.0,
+			"gravity": 2.0, "surfaceTemperature": 300.5, "surfacePressure": 2.0,
+			"orbitalPeriod": 2.0, "rotationalPeriod": -0.5, "semiMajorAxis": 2.0, "axialTilt": 0.5,
+			"rotationalPeriodTidallyLocked": false, "isLandable": true,
+			"terraformingState": "Terraformable", "volcanismType": "Minor Silicate Vapour Geysers",
+			"atmosphereType": "Thin Sulphur dioxide",
+			"atmosphereComposition": {"Sulphur dioxide": 100.0},
+			"solidComposition": {"Rock": 75.0, "Metal": 25.0, "Ice": 0.0},
+			"materials": {"Iron": 20.5},
+			"rings": [{
+				"name": "Col 359 Sector IL-V c3-9 1 A Ring", "type": "Metal Rich", "mass": 5.0,
+				"innerRadius": 2_000.0, "outerRadius": 3_000.0,
+			}],
+		}],
+	});
+	let spansh = crate::spansh::read(spansh.to_string().as_bytes()).unwrap();
+	assert_eq!(
+		(&eddn.unmapped[..], &spansh.unmapped[..]),
+		(&[][..], &[][..])
+	);
+	assert_eq!(eddn.name, spansh.name);
+	assert_eq!(eddn.position, spansh.position);
+	let mut body = eddn.bodies[&2].clone();
+	assert!(body.claims.take().is_some());
+	assert_eq!(body, spansh.bodies[&2]);
+}

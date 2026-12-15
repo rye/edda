@@ -1,0 +1,1076 @@
+//! EDDN messages.
+use crate::{
+	address::SystemAddress,
+	names::{Naming, address_of, naming},
+	report::{
+		BodyKind, BodyName, CarrierSighting, Claims, Composition, Conflict, ConflictSide,
+		FactionPresence, Factions, Market, MarketItem, Orbit, Organism, Pads, PowerReport, Ring,
+		RingSignals, Scan, Signals, Society, Source, StationReport, Stock, SystemReport,
+		SystemSignal, Time, Unmapped, ring_ordinal,
+	},
+	source::{Pairs, Text, source},
+	units::{GRAVITY_G, METERS_PER_AU, PASCALS_PER_ATM, SECONDS_PER_DAY, on_grid, real},
+	vocabulary::{
+		ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, COMMODITY, CONFLICT_STATUS, CONFLICT_TYPE,
+		Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GAS, GOVERNMENT, HAPPINESS, LUMINOSITY,
+		MATERIAL, MODULE, POWER, POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP, STATION_SERVICE,
+		STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM, Vocabulary,
+	},
+};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+use std::collections::BTreeMap;
+
+/// What a message says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+	Systems(Vec<SystemReport>),
+	/// A station in a system that the message only names.
+	Station {
+		system: Box<str>,
+		station: Box<StationReport>,
+		unmapped: Vec<Unmapped>,
+	},
+	/// The message has nothing for the model, for the reason given.
+	Nothing(&'static str),
+}
+
+#[derive(Deserialize)]
+struct Envelope<'a> {
+	#[serde(rename = "$schemaRef", borrow)]
+	schema: Text<'a>,
+	#[serde(borrow)]
+	header: Header<'a>,
+	#[serde(borrow)]
+	message: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+struct Header<'a> {
+	#[serde(rename = "gameversion", borrow, default)]
+	game_version: Option<Text<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Event<'a> {
+	#[serde(borrow, default)]
+	event: Option<Text<'a>>,
+}
+
+source! {
+	struct Jump {
+		"timestamp" => observed_at: Text<'a>,
+		"StarSystem" => system: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"Population" => population: i64,
+		"SystemAllegiance" => allegiance: Text<'a>,
+		"SystemGovernment" => government: Text<'a>,
+		"SystemEconomy" => economy: Text<'a>,
+		"SystemSecondEconomy" => second_economy: Text<'a>,
+		"SystemSecurity" => security: Text<'a>,
+		"SystemFaction" => controlling_faction: NamedFaction<'a>,
+		"Factions" => factions: Vec<Faction<'a>>,
+		"Conflicts" => conflicts: Vec<RawConflict<'a>>,
+		"ControllingPower" => controlling_power: Text<'a>,
+		"Powers" => powers: Vec<Text<'a>>,
+		"PowerplayState" => power_state: Text<'a>,
+		"PowerplayStateControlProgress" => power_progress: f64,
+		"PowerplayStateReinforcement" => reinforcement: i32,
+		"PowerplayStateUndermining" => undermining: i32,
+		"PowerplayConflictProgress" => contenders: Vec<Contender<'a>>,
+		"Docked" => docked: bool,
+		"MarketID" => market_id: i64,
+		"StationName" => station_name: Text<'a>,
+		"StationType" => station_type: Text<'a>,
+		"StationFaction" => station_faction: NamedFaction<'a>,
+		"StationGovernment" => station_government: Text<'a>,
+		"StationAllegiance" => station_allegiance: Text<'a>,
+		"StationEconomy" => station_economy: Text<'a>,
+		"StationEconomies" => station_economies: Vec<EconomyShare<'a>>,
+		"StationServices" => station_services: Vec<Text<'a>>,
+		"StationState" => station_state: Text<'a>,
+		"DistFromStarLS" => arrival: f64,
+		"LandingPads" => pads: RawPads<'a>,
+	}
+	// Where the sender was within the system, and how they traveled.
+	ignore "event", "horizons", "odyssey", "Body", "BodyID", "BodyType", "Taxi", "Multicrew",
+		"OnFoot", "InSRV";
+
+	struct NamedFaction { "Name" => name: Text<'a>, }
+	ignore "FactionState";
+
+	struct Faction {
+		"Name" => name: Text<'a>,
+		"Allegiance" => allegiance: Text<'a>,
+		"Government" => government: Text<'a>,
+		"Influence" => influence: f64,
+		"Happiness" => happiness: Text<'a>,
+		"FactionState" => state: Text<'a>,
+		"ActiveStates" => active: Vec<FactionState<'a>>,
+		"PendingStates" => pending: Vec<FactionState<'a>>,
+		"RecoveringStates" => recovering: Vec<FactionState<'a>>,
+	}
+
+	// The trend is always zero.
+	struct FactionState { "State" => state: Text<'a>, }
+	ignore "Trend";
+
+	struct RawConflict {
+		"WarType" => kind: Text<'a>,
+		"Status" => status: Text<'a>,
+		"Faction1" => first: RawSide<'a>,
+		"Faction2" => second: RawSide<'a>,
+	}
+
+	struct RawSide { "Name" => name: Text<'a>, "Stake" => stake: Text<'a>, "WonDays" => days_won: i16, }
+
+	struct Contender { "Power" => power: Text<'a>, "ConflictProgress" => progress: f64, }
+
+	struct EconomyShare { "Name" => name: Text<'a>, "Proportion" => share: f64, }
+
+	struct RawPads { "Small" => small: i16, "Medium" => medium: i16, "Large" => large: i16, }
+
+	struct RawScan {
+		"timestamp" => observed_at: Text<'a>,
+		"StarSystem" => system: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"BodyID" => id: i16,
+		"BodyName" => name: Text<'a>,
+		"Parents" => parents: Vec<Pairs<'a, i16>>,
+		"DistanceFromArrivalLS" => arrival: f64,
+		"StarType" => star_class: Text<'a>,
+		"Subclass" => subclass: i16,
+		"Luminosity" => luminosity: Text<'a>,
+		"StellarMass" => mass_suns: f64,
+		"Age_MY" => age: i32,
+		"AbsoluteMagnitude" => absolute_magnitude: f64,
+		"PlanetClass" => planet_class: Text<'a>,
+		"MassEM" => mass_earths: f64,
+		"Radius" => radius_m: f64,
+		"SurfaceGravity" => gravity: f64,
+		"SurfaceTemperature" => temperature: f64,
+		"SurfacePressure" => pressure: f64,
+		"OrbitalPeriod" => period: f64,
+		"SemiMajorAxis" => semi_major_axis: f64,
+		"Eccentricity" => eccentricity: f64,
+		"OrbitalInclination" => inclination: f64,
+		"Periapsis" => periapsis: f64,
+		"AscendingNode" => ascending_node: f64,
+		"MeanAnomaly" => mean_anomaly: f64,
+		"RotationPeriod" => rotation: f64,
+		"AxialTilt" => axial_tilt: f64,
+		"TidalLock" => tidally_locked: bool,
+		"Landable" => landable: bool,
+		"TerraformState" => terraforming: Text<'a>,
+		"Volcanism" => volcanism: Text<'a>,
+		"Atmosphere" => atmosphere: Text<'a>,
+		"AtmosphereType" => atmosphere_type: Text<'a>,
+		"AtmosphereComposition" => gases: Vec<Share<'a>>,
+		"Composition" => composition: Solid<'a>,
+		"Materials" => materials: Vec<Share<'a>>,
+		"ReserveLevel" => reserve: Text<'a>,
+		"Rings" => rings: Vec<RawRing<'a>>,
+		"WasDiscovered" => discovered: bool,
+		"WasMapped" => mapped: bool,
+		"WasFootfalled" => footfall: bool,
+	}
+	ignore "event", "horizons", "odyssey", "ScanType";
+
+	struct Share { "Name" => name: Text<'a>, "Percent" => percent: f64, }
+
+	struct Solid { "Rock" => rock: f64, "Metal" => metal: f64, "Ice" => ice: f64, }
+
+	struct RawRing {
+		"Name" => name: Text<'a>,
+		"RingClass" => class: Text<'a>,
+		"MassMT" => mass: f64,
+		"InnerRad" => inner_radius_m: f64,
+		"OuterRad" => outer_radius_m: f64,
+	}
+
+	struct BodySignals {
+		"timestamp" => observed_at: Text<'a>,
+		"StarSystem" => system: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"BodyID" => id: i16,
+		"BodyName" => name: Text<'a>,
+		"Signals" => signals: Vec<SignalCount<'a>>,
+		"Genuses" => genera: Vec<RawGenus<'a>>,
+	}
+	ignore "event", "horizons", "odyssey";
+
+	struct SignalCount { "Type" => kind: Text<'a>, "Count" => count: i16, }
+	ignore "Type_Localised";
+
+	struct RawGenus { "Genus" => genus: Text<'a>, }
+	ignore "Genus_Localised";
+
+	struct SystemScan {
+		"timestamp" => observed_at: Text<'a>,
+		"StarSystem" => system: Text<'a>,
+		"SystemName" => system_name: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"BodyCount" => body_count: i16,
+		"NonBodyCount" => non_body_count: i16,
+		"Count" => count: i16,
+		"signals" => signals: Vec<RawSystemSignal<'a>>,
+	}
+	// A beacon counts belt clusters among its bodies.
+	ignore "event", "horizons", "odyssey", "NumBodies";
+
+	struct RawSystemSignal {
+		"SignalName" => name: Text<'a>,
+		"SignalType" => kind: Text<'a>,
+		"IsStation" => is_station: bool,
+		"USSType" => unidentified_kind: Text<'a>,
+	}
+	// What caused a conflict zone or a short-lived source.
+	ignore "timestamp", "ThreatLevel", "SpawningFaction", "SpawningState", "SpawningPower",
+		"OpposingPower";
+
+	struct RawRoute { "timestamp" => observed_at: Text<'a>, "Route" => route: Vec<Hop<'a>>, }
+	ignore "event", "horizons", "odyssey";
+
+	struct Hop {
+		"StarSystem" => system: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"StarClass" => star_class: Text<'a>,
+	}
+
+	struct Settlement {
+		"timestamp" => observed_at: Text<'a>,
+		"StarSystem" => system: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"BodyID" => body_id: i16,
+		"MarketID" => market_id: i64,
+		"Name" => name: Text<'a>,
+		"Latitude" => latitude: f64,
+		"Longitude" => longitude: f64,
+		"StationFaction" => faction: NamedFaction<'a>,
+		"StationGovernment" => government: Text<'a>,
+		"StationAllegiance" => allegiance: Text<'a>,
+		"StationEconomy" => economy: Text<'a>,
+		"StationEconomies" => economies: Vec<EconomyShare<'a>>,
+		"StationServices" => services: Vec<Text<'a>>,
+	}
+	ignore "event", "horizons", "odyssey", "BodyName";
+
+	struct OrganicScan {
+		"timestamp" => observed_at: Text<'a>,
+		"StarSystem" => system: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"BodyID" => body_id: i16,
+		"Species" => species: Text<'a>,
+		"Variant" => variant: Text<'a>,
+		"Genus" => genus: Text<'a>,
+	}
+	// Where on the surface the sample was taken is not kept.
+	ignore "event", "horizons", "odyssey", "BodyName", "ScanType", "Latitude", "Longitude";
+
+	struct Trade {
+		"timestamp" => observed_at: Text<'a>,
+		"systemName" => system: Text<'a>,
+		"stationName" => station: Text<'a>,
+		"stationType" => station_type: Text<'a>,
+		"marketId" => market_id: i64,
+		"carrierDockingAccess" => docking_access: Text<'a>,
+		"commodities" => commodities: Vec<RawCommodity<'a>>,
+		"prohibited" => prohibited: Vec<Text<'a>>,
+		"economies" => economies: Vec<MarketEconomy<'a>>,
+		"modules" => modules: Vec<RawModule<'a>>,
+		"ships" => ships: Vec<Text<'a>>,
+	}
+	ignore "horizons", "odyssey", "allowCobraMkIV";
+
+	struct MarketEconomy { "name" => name: Text<'a>, "proportion" => share: f64, }
+
+	// The average price, the brackets and the flags follow from other facts.
+	struct RawCommodity {
+		"name" => name: Text<'a>,
+		"buyPrice" => buy_price: i32,
+		"sellPrice" => sell_price: i32,
+		"stock" => supply: i32,
+		"demand" => demand: i32,
+	}
+	ignore "meanPrice", "stockBracket", "demandBracket", "statusFlags";
+}
+
+/// A module is a symbol, or from `outfitting/3` on an object with its price.
+#[derive(Debug)]
+pub(crate) struct RawModule<'a>(Text<'a>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for RawModule<'a> {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		#[derive(Deserialize)]
+		#[serde(untagged)]
+		enum Either<'a> {
+			Symbol(#[serde(borrow)] Text<'a>),
+			Module {
+				#[serde(rename = "Name", borrow)]
+				name: Text<'a>,
+			},
+		}
+		Ok(Self(match Either::deserialize(deserializer)? {
+			Either::Symbol(name) | Either::Module { name } => name,
+		}))
+	}
+}
+
+/// Reads one message with its envelope.
+///
+/// # Errors
+/// Returns an error if the message is not valid JSON, has a value of the wrong
+/// type, lacks what identifies its subject, or places a system outside the part
+/// of the galaxy that its address names.
+pub fn read(envelope: &[u8]) -> Result<Message> {
+	let envelope: Envelope<'_> = serde_json::from_slice(envelope)?;
+	let Some(schema) = envelope
+		.schema
+		.strip_prefix("https://eddn.edcd.io/schemas/")
+	else {
+		return Ok(Message::Nothing("not an EDDN schema"));
+	};
+	if schema.ends_with("/test") {
+		return Ok(Message::Nothing("a test message"));
+	}
+	// Legacy is another galaxy. Interfaces of the live game name themselves.
+	let version = envelope.header.game_version.as_deref().unwrap_or_default();
+	if !version.starts_with("4.") && !version.starts_with("CAPI-Live-") {
+		return Ok(Message::Nothing("not the live galaxy"));
+	}
+	let text = envelope.message.get();
+	let read = || -> Result<Message> {
+		Ok(match schema {
+			"journal/1" => {
+				let event: Event<'_> = serde_json::from_str(text)?;
+				match event.event.as_deref() {
+					Some("FSDJump" | "Location" | "CarrierJump" | "Docked") => {
+						jump(serde_json::from_str(text)?)?
+					}
+					Some("Scan") => scan(serde_json::from_str(text)?)?,
+					Some("SAASignalsFound") => body_signals(serde_json::from_str(text)?)?,
+					_ => Message::Nothing("an event without facts for the model"),
+				}
+			}
+			"scanbarycentre/1" => barycenter(serde_json::from_str(text)?)?,
+			"fssbodysignals/1" => body_signals(serde_json::from_str(text)?)?,
+			"fssdiscoveryscan/1"
+			| "fssallbodiesfound/1"
+			| "fsssignaldiscovered/1"
+			| "navbeaconscan/1" => system_scan(serde_json::from_str(text)?)?,
+			"navroute/1" => route(serde_json::from_str(text)?)?,
+			"approachsettlement/1" => settlement(serde_json::from_str(text)?)?,
+			"scanorganic/1" => organism(serde_json::from_str(text)?)?,
+			"commodity/3" | "outfitting/2" | "outfitting/3" | "shipyard/2" => {
+				trade(serde_json::from_str(text)?)?
+			}
+			_ => Message::Nothing("a schema without facts for the model"),
+		})
+	};
+	read().with_context(|| schema.to_owned())
+}
+
+fn time(text: Option<&Text<'_>>) -> Result<Time> {
+	let text = text.context("the message has no time")?;
+	crate::report::parse_time(text).with_context(|| format!("invalid time {:?}", &**text))
+}
+
+fn code(vocabulary: &Vocabulary, text: Option<&Text<'_>>) -> Option<Code> {
+	vocabulary.read(text?)
+}
+
+/// Reads a field in which the journal writes an empty string for "none".
+fn code_or_none(vocabulary: &Vocabulary, text: Option<&Text<'_>>) -> Option<Code> {
+	Some(vocabulary.read(text?).unwrap_or(Code::Known(0)))
+}
+
+fn codes<'a>(vocabulary: &Vocabulary, texts: impl IntoIterator<Item = &'a str>) -> Vec<Code> {
+	let mut codes: Vec<_> = texts
+		.into_iter()
+		.filter_map(|text| vocabulary.read(text))
+		.collect();
+	codes.sort_unstable();
+	codes.dedup();
+	codes
+}
+
+fn boxed(text: &Text<'_>) -> Box<str> {
+	(&**text).into()
+}
+
+type Fields = Vec<(Box<str>, serde_json::Value)>;
+
+fn keep(unmapped: &mut Vec<Unmapped>, subject: &str, path: &str, fields: Fields) {
+	unmapped.extend(fields.into_iter().map(|(field, value)| Unmapped {
+		subject: subject.into(),
+		path: format!("{path}{field}").into(),
+		value,
+	}));
+}
+
+/// A report about the system that a message names, checked against its address.
+fn system(
+	name: Option<&Text<'_>>,
+	address: Option<u64>,
+	position: Option<[f64; 3]>,
+	observed_at: Time,
+) -> Result<SystemReport> {
+	let address = address.context("the message has no system address")?;
+	let address = SystemAddress::new(address).context("not a system address")?;
+	let name = name.context("the message has no system name")?;
+	ensure!(!name.trim().is_empty(), "the system name is blank");
+	let position = position.context("the message has no system position")?;
+	ensure!(
+		address.cube().contains(position),
+		"the position is outside the cube of the system address"
+	);
+	let naming = naming(address, name);
+	ensure!(
+		naming != Naming::Own || address_of(name).is_none(),
+		"the name is of another system"
+	);
+	let mut report = SystemReport::new(address, Source::Eddn, observed_at);
+	report.name = Some((boxed(name), naming));
+	report.position = Some(position.map(on_grid));
+	Ok(report)
+}
+
+fn jump(mut raw: Jump<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
+	let mut unmapped = Vec::new();
+	keep(&mut unmapped, "", "", std::mem::take(&mut raw.unmapped));
+	// `Docked` only describes the station.
+	if raw.government.is_some() {
+		society(&mut report, &mut raw, observed_at, &mut unmapped);
+	}
+	if let Some(id) = raw.market_id
+		&& raw.docked != Some(false)
+	{
+		let mut station = StationReport::new(id, observed_at);
+		station.name = raw.station_name.as_ref().map(boxed);
+		station.kind = station_type(raw.station_type.as_ref());
+		station.arrival_ls = raw.arrival.map(real);
+		station.faction = raw
+			.station_faction
+			.and_then(|faction| faction.name.as_ref().map(boxed));
+		station.government = code(&GOVERNMENT, raw.station_government.as_ref());
+		station.allegiance = code(&ALLEGIANCE, raw.station_allegiance.as_ref());
+		station.economy = code(&ECONOMY, raw.station_economy.as_ref());
+		station.economies = raw.station_economies.as_deref().map(economies);
+		station.services = raw
+			.station_services
+			.map(|services| codes(&STATION_SERVICE, services.iter().map(|text| &**text)));
+		station.state = code(&STATION_STATE, raw.station_state.as_ref());
+		station.pads = raw.pads.map(|pads| Pads {
+			small: pads.small.unwrap_or_default(),
+			medium: pads.medium.unwrap_or_default(),
+			large: pads.large.unwrap_or_default(),
+		});
+		station.complete = station.name.is_some()
+			&& station.kind.is_some()
+			&& station.services.is_some()
+			&& station.pads.is_some();
+		report.stations.push(station);
+	}
+	report.unmapped = unmapped;
+	Ok(Message::Systems(vec![report]))
+}
+
+/// Some messages write the type of a station that the game cannot tell.
+fn station_type(text: Option<&Text<'_>>) -> Option<Code> {
+	code(&STATION_TYPE, text.filter(|text| &***text != "Unknown"))
+}
+
+fn economies(shares: &[EconomyShare<'_>]) -> Vec<(Code, f32)> {
+	shares
+		.iter()
+		.filter_map(|raw| Some((code(&ECONOMY, raw.name.as_ref())?, real(raw.share?))))
+		.collect()
+}
+
+/// A jump always reports all of this. What it leaves out does not exist.
+fn society(
+	report: &mut SystemReport,
+	raw: &mut Jump<'_>,
+	observed_at: Time,
+	unmapped: &mut Vec<Unmapped>,
+) {
+	report.society = Some(Society {
+		observed_at,
+		complete: raw.population.is_some() && raw.economy.is_some() && raw.security.is_some(),
+		population: raw.population,
+		allegiance: code_or_none(&ALLEGIANCE, raw.allegiance.as_ref()),
+		government: code(&GOVERNMENT, raw.government.as_ref()),
+		economy: code(&ECONOMY, raw.economy.as_ref()),
+		second_economy: code(&ECONOMY, raw.second_economy.as_ref()),
+		security: code(&SECURITY, raw.security.as_ref()),
+	});
+	let states = |states: Option<Vec<FactionState<'_>>>| {
+		let states = states.unwrap_or_default();
+		codes(
+			&FACTION_STATE,
+			states.iter().filter_map(|state| state.state.as_deref()),
+		)
+	};
+	let mut present = Vec::new();
+	for faction in raw.factions.take().unwrap_or_default() {
+		keep(unmapped, "", "Factions.", faction.unmapped);
+		let Some(name) = &faction.name else { continue };
+		present.push(FactionPresence {
+			name: boxed(name),
+			allegiance: code(&ALLEGIANCE, faction.allegiance.as_ref()),
+			government: code(&GOVERNMENT, faction.government.as_ref()),
+			influence: faction.influence.map(real),
+			state: code(&FACTION_STATE, faction.state.as_ref()),
+			happiness: code(&HAPPINESS, faction.happiness.as_ref()),
+			active_states: states(faction.active),
+			pending_states: states(faction.pending),
+			recovering_states: states(faction.recovering),
+		});
+	}
+	let side = |raw: Option<RawSide<'_>>| {
+		let raw = raw?;
+		Some(ConflictSide {
+			faction: boxed(raw.name.as_ref()?),
+			stake: raw
+				.stake
+				.filter(|stake| !stake.is_empty())
+				.as_ref()
+				.map(boxed),
+			days_won: raw.days_won,
+		})
+	};
+	let mut conflicts = Vec::new();
+	for conflict in raw.conflicts.take().unwrap_or_default() {
+		keep(unmapped, "", "Conflicts.", conflict.unmapped);
+		if let (Some(first), Some(second)) = (side(conflict.first), side(conflict.second)) {
+			conflicts.push(Conflict {
+				kind: code(&CONFLICT_TYPE, conflict.kind.as_ref()),
+				status: code_or_none(&CONFLICT_STATUS, conflict.status.as_ref()),
+				sides: [first, second],
+			});
+		}
+	}
+	report.factions = Some(Factions {
+		observed_at,
+		controlling: raw
+			.controlling_faction
+			.take()
+			.and_then(|faction| faction.name.as_ref().map(boxed)),
+		present,
+		conflicts: Some(conflicts),
+	});
+	report.power = Some(PowerReport {
+		observed_at,
+		controlling: code(&POWER, raw.controlling_power.as_ref()),
+		state: code(&POWER_STATE, raw.power_state.as_ref()),
+		present: codes(&POWER, raw.powers.iter().flatten().map(|power| &**power)),
+		progress: raw.power_progress.map(real),
+		reinforcement: raw.reinforcement,
+		undermining: raw.undermining,
+		contenders: raw
+			.contenders
+			.iter()
+			.flatten()
+			.filter_map(|contender| {
+				Some((
+					code(&POWER, contender.power.as_ref())?,
+					real(contender.progress?),
+				))
+			})
+			.collect(),
+	});
+}
+
+/// The chain of bodies that a body orbits, and whether a belt is among them.
+fn parents(raw: Option<Vec<Pairs<'_, i16>>>, id: i16) -> (Vec<(BodyKind, i16)>, bool) {
+	let mut chain = Vec::new();
+	let mut in_ring = false;
+	for (kind, parent) in raw.into_iter().flatten().flat_map(|pairs| pairs.0) {
+		let kind = match &*kind {
+			"Null" => BodyKind::Barycenter,
+			"Star" => BodyKind::Star,
+			"Planet" => BodyKind::Planet,
+			_ => {
+				in_ring = true;
+				continue;
+			}
+		};
+		if parent != id {
+			chain.push((kind, parent));
+		}
+	}
+	(chain, in_ring)
+}
+
+fn scan(mut raw: RawScan<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
+	let id = raw.id.context("the body has no ID")?;
+	let subject = format!("body {id}");
+	keep(
+		&mut report.unmapped,
+		&subject,
+		"",
+		std::mem::take(&mut raw.unmapped),
+	);
+	let (chain, _) = parents(raw.parents.take(), id);
+	let parent = report.add_ancestors(&chain);
+	let kind = if raw.star_class.is_some() {
+		BodyKind::Star
+	} else if raw.planet_class.is_some() {
+		BodyKind::Planet
+	} else {
+		// A ring or a cluster of a belt, which are not bodies here.
+		return Ok(Message::Systems(vec![report]));
+	};
+	let name = raw.name.take();
+	let name = name.as_deref().unwrap_or_default();
+	let rings = raw.rings.take().map(|rings| {
+		let mut found = Vec::<Ring>::new();
+		for raw in rings {
+			keep(&mut report.unmapped, &subject, "Rings.", raw.unmapped);
+			let Some(ring) = raw.name else { continue };
+			let (ordinal, regular) = ring_ordinal(name, &ring).unwrap_or((1, false));
+			let free = (ordinal..i16::MAX)
+				.find(|&ordinal| found.iter().all(|ring| ring.ordinal != ordinal))
+				.unwrap_or(ordinal);
+			found.push(Ring {
+				ordinal: free,
+				name: (!regular || free != ordinal).then(|| boxed(&ring)),
+				class: code(&RING_CLASS, raw.class.as_ref()),
+				mass_mt: raw.mass.map(real),
+				inner_radius_km: raw.inner_radius_m.map(|radius| real(radius / 1_000.0)),
+				outer_radius_km: raw.outer_radius_m.map(|radius| real(radius / 1_000.0)),
+				body_id: None,
+				signals: None,
+			});
+		}
+		found
+	});
+	let claims = Claims {
+		observed_at,
+		discovered: raw.discovered,
+		mapped: raw.mapped,
+		footfall: raw.footfall,
+	};
+	let scan = scanned(raw, kind, observed_at, &subject, &mut report.unmapped);
+	if scan.main_star == Some(true) {
+		report.star_class.clone_from(&scan.class);
+	}
+	let system_name = report.name.as_ref().map_or("", |(name, _)| &**name);
+	let body_name = (!name.is_empty()).then(|| BodyName::new(system_name, name));
+	let body = report.bodies.entry(id).or_default();
+	body.kind = Some(kind);
+	body.name = body_name;
+	body.parent = parent;
+	body.scan = Some(scan);
+	body.rings = rings.filter(|rings| !rings.is_empty());
+	body.claims = Some(claims);
+	Ok(Message::Systems(vec![report]))
+}
+
+fn scanned(
+	raw: RawScan<'_>,
+	kind: BodyKind,
+	observed_at: Time,
+	subject: &str,
+	unmapped: &mut Vec<Unmapped>,
+) -> Scan {
+	let mut scan = Scan::new(observed_at);
+	let star = kind == BodyKind::Star;
+	scan.arrival_ls = raw.arrival.map(real);
+	scan.main_star = star.then(|| raw.arrival == Some(0.0));
+	scan.class = code(&BODY_CLASS, raw.star_class.or(raw.planet_class).as_ref());
+	scan.subclass = raw.subclass;
+	scan.luminosity = code(&LUMINOSITY, raw.luminosity.as_ref());
+	scan.age_my = raw.age;
+	scan.absolute_magnitude = raw.absolute_magnitude.map(real);
+	scan.mass_suns = raw.mass_suns.map(real);
+	scan.mass_earths = raw.mass_earths.map(real);
+	scan.radius_km = raw.radius_m.map(|radius| real(radius / 1_000.0));
+	scan.gravity_g = raw.gravity.map(|gravity| real(gravity / GRAVITY_G));
+	scan.temperature_k = raw.temperature.map(real);
+	scan.pressure_atm = raw
+		.pressure
+		.map(|pressure| real(pressure / PASCALS_PER_ATM));
+	scan.orbit = orbit(
+		raw.period,
+		raw.semi_major_axis,
+		[
+			raw.eccentricity,
+			raw.inclination,
+			raw.periapsis,
+			raw.ascending_node,
+			raw.mean_anomaly,
+		],
+	);
+	scan.rotation_days = raw.rotation.map(|period| real(period / SECONDS_PER_DAY));
+	scan.axial_tilt_deg = raw.axial_tilt.map(|tilt| real(tilt.to_degrees()));
+	scan.tidally_locked = raw.tidally_locked;
+	scan.landable = raw.landable;
+	scan.terraforming = code_or_none(&TERRAFORMING, raw.terraforming.as_ref());
+	scan.volcanism = code_or_none(&VOLCANISM, raw.volcanism.as_ref());
+	scan.atmosphere = atmosphere(raw.atmosphere_type.as_ref(), raw.atmosphere.as_ref());
+	scan.reserve = code(&RESERVE, raw.reserve.as_ref());
+	scan.composition = raw.composition.and_then(|solid| {
+		Some(Composition {
+			rock: real(solid.rock? * 100.0),
+			metal: real(solid.metal? * 100.0),
+			ice: real(solid.ice? * 100.0),
+		})
+	});
+	for (columns, shares, raw, path) in [
+		(
+			&GAS,
+			&mut scan.gases[..],
+			raw.gases,
+			"AtmosphereComposition.",
+		),
+		(
+			&MATERIAL,
+			&mut scan.materials[..],
+			raw.materials,
+			"Materials.",
+		),
+	] {
+		for share in raw.into_iter().flatten() {
+			let (Some(name), Some(percent)) = (share.name, share.percent) else {
+				continue;
+			};
+			match columns.code(&name).and_then(|at| usize::try_from(at).ok()) {
+				Some(column) => shares[column] = Some(real(percent)),
+				None => keep(
+					unmapped,
+					subject,
+					path,
+					vec![(boxed(&name), percent.into())],
+				),
+			}
+		}
+	}
+	scan.complete = scan.defines(Some(kind));
+	scan
+}
+
+/// The last five are eccentricity, inclination, periapsis, ascending node and
+/// mean anomaly.
+fn orbit(period: Option<f64>, semi_major_axis: Option<f64>, rest: [Option<f64>; 5]) -> Orbit {
+	let [
+		eccentricity,
+		inclination,
+		periapsis,
+		ascending_node,
+		mean_anomaly,
+	] = rest.map(|value| value.map(real));
+	Orbit {
+		period_days: period.map(|period| real(period / SECONDS_PER_DAY)),
+		semi_major_axis_au: semi_major_axis.map(|axis| real(axis / METERS_PER_AU)),
+		eccentricity,
+		inclination_deg: inclination,
+		periapsis_deg: periapsis,
+		ascending_node_deg: ascending_node,
+		mean_anomaly_deg: mean_anomaly,
+	}
+}
+
+/// One field names the gas, and the other describes the atmosphere but leaves
+/// some gases out. Giants have neither.
+fn atmosphere(gas: Option<&Text<'_>>, description: Option<&Text<'_>>) -> Option<Code> {
+	let gas = match ATMOSPHERE.read(gas?)? {
+		Code::Known(0) => return Some(Code::Known(0)),
+		Code::Known(gas) => gas,
+		new @ Code::New(_) => return Some(new),
+	};
+	let mut code = gas;
+	for word in description.map_or("", |text| &**text).split(' ') {
+		code += match word {
+			"hot" => 4,
+			"thin" => 1,
+			"thick" => 2,
+			_ => 0,
+		};
+	}
+	Some(Code::Known(code))
+}
+
+fn barycenter(mut raw: RawScan<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
+	let id = raw.id.context("the body has no ID")?;
+	keep(
+		&mut report.unmapped,
+		&format!("body {id}"),
+		"",
+		std::mem::take(&mut raw.unmapped),
+	);
+	let mut scan = Scan::new(observed_at);
+	scan.orbit = orbit(
+		raw.period,
+		raw.semi_major_axis,
+		[
+			raw.eccentricity,
+			raw.inclination,
+			raw.periapsis,
+			raw.ascending_node,
+			raw.mean_anomaly,
+		],
+	);
+	scan.complete = scan.defines(Some(BodyKind::Barycenter));
+	let body = report.bodies.entry(id).or_default();
+	body.kind = Some(BodyKind::Barycenter);
+	body.scan = Some(scan);
+	Ok(Message::Systems(vec![report]))
+}
+
+fn body_signals(raw: BodySignals<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
+	let id = raw.id.context("the body has no ID")?;
+	keep(
+		&mut report.unmapped,
+		&format!("body {id}"),
+		"",
+		raw.unmapped,
+	);
+	let signals = Signals {
+		observed_at,
+		counts: raw
+			.signals
+			.iter()
+			.flatten()
+			.filter_map(|signal| Some((code(&BODY_SIGNAL, signal.kind.as_ref())?, signal.count?)))
+			.collect(),
+		genera: raw.genera.map(|genera| {
+			codes(
+				&BODY_SIGNAL,
+				genera.iter().filter_map(|genus| genus.genus.as_deref()),
+			)
+		}),
+	};
+	let system_name = report.name.as_ref().map_or("", |(name, _)| &**name);
+	let name = raw.name.as_deref().unwrap_or_default();
+	if let Some((body, _)) = name.rsplit_once(' ').and_then(|(rest, kind)| {
+		// `Sol 6 B Ring` is ring B of `Sol 6`.
+		(kind == "Ring").then(|| rest.rsplit_once(' ')).flatten()
+	}) && let Some((ordinal, true)) = ring_ordinal(body, name)
+	{
+		let body = BodyName::new(system_name, body);
+		report.ring_signals.push(RingSignals {
+			body,
+			ordinal,
+			ring_body_id: id,
+			signals,
+		});
+	} else {
+		let name = (!name.is_empty()).then(|| BodyName::new(system_name, name));
+		let body = report.bodies.entry(id).or_default();
+		body.name = name;
+		body.signals = Some(signals);
+	}
+	Ok(Message::Systems(vec![report]))
+}
+
+fn system_scan(raw: SystemScan<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let name = raw.system.or(raw.system_name);
+	let mut report = system(name.as_ref(), raw.address, raw.position, observed_at)?;
+	keep(&mut report.unmapped, "", "", raw.unmapped);
+	report.place_is_hearsay = raw.signals.is_some();
+	report.body_count = raw.body_count.or(raw.count);
+	report.non_body_count = raw.non_body_count;
+	let mut kinds = BTreeMap::<(Code, Option<Box<str>>), i16>::new();
+	for signal in raw.signals.unwrap_or_default() {
+		keep(&mut report.unmapped, "", "signals.", signal.unmapped);
+		let Some(name) = &signal.name else { continue };
+		match signal.kind.as_deref() {
+			Some("FleetCarrier" | "SquadronCarrier") => {
+				report.carriers.extend(carrier(name, observed_at));
+			}
+			// Short-lived sources, and stations that docking reports describe.
+			Some("USS") => {}
+			_ if signal.unidentified_kind.is_some() || signal.is_station == Some(true) => {}
+			Some(kind) if kind.starts_with("Station") || kind == "Outpost" => {}
+			kind => {
+				// A symbol names the kind. `#index` numbers the sites.
+				let key = match name.split_once(":#") {
+					Some((symbol, _)) => SYSTEM_SIGNAL.read(symbol).map(|kind| (kind, None)),
+					None if name.starts_with('$') => {
+						SYSTEM_SIGNAL.read(name).map(|kind| (kind, None))
+					}
+					None => {
+						let known = SYSTEM_SIGNAL.code(name).or_else(|| {
+							let kind = SYSTEM_SIGNAL.code(kind?)?;
+							(kind != 0).then_some(kind)
+						});
+						let other = || SYSTEM_SIGNAL.code("other").unwrap_or_default();
+						Some((Code::Known(known.unwrap_or_else(other)), Some(boxed(name))))
+					}
+				};
+				if let Some(key) = key {
+					*kinds.entry(key).or_default() += 1;
+				}
+			}
+		}
+	}
+	report.signals = kinds
+		.into_iter()
+		.map(|((kind, name), count)| SystemSignal {
+			kind,
+			name,
+			count,
+			seen_at: observed_at,
+		})
+		.collect();
+	Ok(Message::Systems(vec![report]))
+}
+
+/// Splits `NOSTROMO K7F-N1Y` or `Nostromo | NOST` into name and call sign.
+fn carrier(signal: &str, seen_at: Time) -> Option<CarrierSighting> {
+	let (name, call_sign) = signal.trim().rsplit_once(' ').unwrap_or(("", signal));
+	let name = name.trim_end_matches('|').trim();
+	let fleet = matches!(call_sign.as_bytes(), &[_, _, _, b'-', _, _, _]);
+	let squadron = call_sign.len() == 4;
+	((fleet || squadron) && call_sign.is_ascii()).then(|| CarrierSighting {
+		call_sign: call_sign.into(),
+		name: (!name.is_empty()).then(|| name.into()),
+		seen_at,
+	})
+}
+
+fn route(raw: RawRoute<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut reports = raw
+		.route
+		.unwrap_or_default()
+		.into_iter()
+		.map(|hop| {
+			let mut report = system(hop.system.as_ref(), hop.address, hop.position, observed_at)?;
+			keep(&mut report.unmapped, "", "Route.", hop.unmapped);
+			report.star_class = code(&BODY_CLASS, hop.star_class.as_ref());
+			Ok(report)
+		})
+		.collect::<Result<Vec<_>>>()?;
+	if let Some(first) = reports.first_mut() {
+		keep(&mut first.unmapped, "", "", raw.unmapped);
+	}
+	Ok(Message::Systems(reports))
+}
+
+fn settlement(raw: Settlement<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
+	let Some(id) = raw.market_id else {
+		return Ok(Message::Nothing("a surface site without a market"));
+	};
+	keep(
+		&mut report.unmapped,
+		&format!("station {id}"),
+		"",
+		raw.unmapped,
+	);
+	let mut station = StationReport::new(id, observed_at);
+	station.name = raw.name.as_ref().map(boxed);
+	station.body_id = raw.body_id;
+	station.latitude_deg = raw.latitude.map(real);
+	station.longitude_deg = raw.longitude.map(real);
+	station.faction = raw
+		.faction
+		.and_then(|faction| faction.name.as_ref().map(boxed));
+	station.government = code(&GOVERNMENT, raw.government.as_ref());
+	station.allegiance = code(&ALLEGIANCE, raw.allegiance.as_ref());
+	station.economy = code(&ECONOMY, raw.economy.as_ref());
+	station.economies = raw.economies.as_deref().map(economies);
+	station.services = raw
+		.services
+		.map(|services| codes(&STATION_SERVICE, services.iter().map(|text| &**text)));
+	report.stations.push(station);
+	Ok(Message::Systems(vec![report]))
+}
+
+fn organism(raw: OrganicScan<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
+	let body_id = raw.body_id.context("the body has no ID")?;
+	keep(
+		&mut report.unmapped,
+		&format!("body {body_id}"),
+		"",
+		raw.unmapped,
+	);
+	report.organisms.push(Organism {
+		body_id,
+		observed_at,
+		species: boxed(
+			raw.species
+				.as_ref()
+				.context("the organism has no species")?,
+		),
+		variant: raw.variant.as_ref().map(boxed),
+		genus: code(&BODY_SIGNAL, raw.genus.as_ref()),
+	});
+	Ok(Message::Systems(vec![report]))
+}
+
+fn trade(raw: Trade<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let id = raw.market_id.context("the station has no market ID")?;
+	let system = raw.system.context("the message has no system name")?;
+	let mut unmapped = Vec::new();
+	let subject = format!("station {id}");
+	keep(&mut unmapped, &subject, "", raw.unmapped);
+	let mut station = StationReport::new(id, observed_at);
+	station.name = raw.station.as_ref().map(boxed);
+	station.kind = station_type(raw.station_type.as_ref());
+	station.docking_access = code(&DOCKING_ACCESS, raw.docking_access.as_ref());
+	station.economies = raw.economies.map(|economies| {
+		economies
+			.iter()
+			.filter_map(|raw| Some((code(&ECONOMY, raw.name.as_ref())?, real(raw.share?))))
+			.collect()
+	});
+	station.market = raw.commodities.map(|items| Market {
+		observed_at,
+		items: items
+			.into_iter()
+			.filter_map(|item| {
+				keep(&mut unmapped, &subject, "commodities.", item.unmapped);
+				Some(MarketItem {
+					commodity: code(&COMMODITY, item.name.as_ref())?,
+					buy_price: item.buy_price.unwrap_or_default(),
+					sell_price: item.sell_price.unwrap_or_default(),
+					supply: item.supply.unwrap_or_default(),
+					demand: item.demand.unwrap_or_default(),
+				})
+			})
+			.collect(),
+		prohibited: raw
+			.prohibited
+			.map(|names| codes(&COMMODITY, names.iter().map(|name| &**name))),
+	});
+	station.modules = raw.modules.map(|modules| Stock {
+		observed_at,
+		items: codes(&MODULE, modules.iter().map(|module| &*module.0)),
+	});
+	station.ships = raw.ships.map(|ships| Stock {
+		observed_at,
+		items: codes(&SHIP, ships.iter().map(|ship| &**ship)),
+	});
+	Ok(Message::Station {
+		system: boxed(&system),
+		station: Box::new(station),
+		unmapped,
+	})
+}
+
+#[cfg(test)]
+mod tests;

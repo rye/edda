@@ -2186,17 +2186,23 @@ COMMIT;
 
 Migration 0057 adds `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile`. Install it with `"$SYNC" --root "$ROOT" migrate`.
-`explorer-tiles build` reads the live system entities, writes one tile
-generation and publishes it for the Bun dashboard's explorer feeds. The
+`explorer-tiles build` reads the stored systems, writes one tile generation and
+publishes it for the Bun dashboard's explorer feeds. It reads `galaxy.system` if
+the typed `galaxy` schema is installed and has systems, and otherwise
+`edda_galaxy.entity`. Fill the typed schema with a complete dump before you
+build, because a build has only the systems that are in it. The report and each
+checkpoint name the table in `source`, and an unfinished build goes on with the
+table that it started with. The
 [design](design/GALAXY-EXPLORER.md) defines the tile format, the quadtree and
 the meaning of "seen". The builder reads the legacy layout only, refuses a
 tiered store and needs PostgreSQL 17 or later. Building on a populated store
 is an operator step: a merged build changes nothing until someone runs it.
-Restricted writer roles need SELECT on `edda_galaxy.entity` and SELECT,
+Restricted writer roles need SELECT on `edda_galaxy.entity` and on the tables
+of the schema `galaxy`, and SELECT,
 INSERT, UPDATE and DELETE on both explorer tables.
 
 Run a bounded sample first. A dry run reads ranges spread evenly across the
-entity heap (64 unless `--limit-ranges` says otherwise), builds their tiles in
+heap (64 unless `--limit-ranges` says otherwise), builds their tiles in
 memory and writes nothing: no scratch, no tiles, no generation.
 
 ```sh
@@ -2210,7 +2216,7 @@ not represent a full build, because sampled systems are sparser than the store.
 The heap size alone is also available without a sample:
 
 ```sh
-psql "$DATABASE_URL" -c "SELECT pg_size_pretty(pg_relation_size('edda_galaxy.entity'))"
+psql "$DATABASE_URL" -c "SELECT pg_size_pretty(pg_relation_size('galaxy.system'))"
 ```
 
 Set `DATABASE_URL` to the writer connection and `DATABASE_VOLUME` to the local
@@ -2227,7 +2233,7 @@ directory (`--scratch`, default `$ROOT/explorer-tiles`):
 
 | Phase | Work |
 | --- | --- |
-| `scan` | Read `edda_galaxy.entity` in block ranges (`--range-blocks`, default 1,024 blocks, 8 MiB) with a TID range scan, one short read-only transaction per range under `--statement-timeout-seconds` (default 20). A range that reaches the timeout is halved, down to one block, before the ordinary retries. Append 23-byte records to one scratch file per level-6 tile (2,048 ly square). The next block number is the cursor. |
+| `scan` | Read the source table in block ranges (`--range-blocks`, default 1,024 blocks, 8 MiB) with a TID range scan, one short read-only transaction per range under `--statement-timeout-seconds` (default 20). A range that reaches the timeout is halved, down to one block, before the ordinary retries. Append 23-byte records to one scratch file per level-6 tile (2,048 ly square). The next block number is the cursor. |
 | `dedupe` | Sort each partition by address and keep the last read of each address, which is the newest version of its row. Write a level-5 cell summary per partition. |
 | `partitions` | Encode and insert each partition's subtree, in batches of up to 256 tiles or 16 MiB, unless an ancestor above level 6 holds at most 4,096 systems. |
 | `top` | Encode levels 0–5 from the summaries. A small node becomes a leaf from its partitions' records. |
@@ -2261,7 +2267,7 @@ checkpoint and exit with status 130. Run the same command to resume. A
 timeout, deadlock or serialization failure on a range read is retried up to
 five times. The builder holds a PostgreSQL advisory lock for the whole run and
 a lock file in the scratch directory, so a second builder refuses to start.
-It takes no record write lock and no maintenance lease: it reads the entity table
+It takes no record write lock and no maintenance lease: it reads the source table
 and writes only the explorer tables.
 
 Readers see only `ready` generations. The Bun feed serves the newest one and

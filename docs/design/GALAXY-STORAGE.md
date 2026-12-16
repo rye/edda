@@ -147,11 +147,12 @@ kept once its facts are stored.
 | `body_claim`, `body_organism` | Reported discovery, mapping and footfall of a body; one species on a body | As today |
 | `station` | One station, settlement, megaship or carrier | Type, system, body and surface position, owner, government, economies, services, landing pads, docking access, and the modules and ships for sale |
 | `market` | One commodity at one station | Buy and sell price, supply and demand |
+| `carrier_material` | What one carrier sells, or what it buys, at its bar | On-foot materials with their prices and quantities |
 | `faction`, `system_faction` | One minor faction; its presence in one system | Allegiance and government; influence, happiness and states |
 | `system_conflict`, `system_power` | A war or election; a power's progress in a contested system | Both sides, stakes and days won; progress |
 | `system_signal` | One signal source in a system, such as a resource site, beacon or Titan | Kind, and when it was last seen |
 | `price_history`, `population_history`, `influence_history` | One change | The value from that time on |
-| `commodity`, `module`, `ship` | One item of trade | The game's symbol and ID, name and category |
+| `commodity`, `module`, `ship`, `onfoot_material` | One item of trade | The game's symbol and ID, name and category |
 | `term` | One value of one vocabulary | Its code, its name, and whether the model knows it |
 | `sector`, `region` | A named part of the galaxy | Where it starts |
 | `unmapped_fact` | One fact that the model has no place for | The source's JSON |

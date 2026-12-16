@@ -68,6 +68,19 @@ const coverage: CoverageFeed = {
 	} } },
 };
 
+test("archives without a count and days that end before the snapshot", () => {
+	const later = structuredClone(coverage);
+	const store = later.snapshots!.store!;
+	const [live, archives] = store.data.evidence!.sources!;
+	delete archives.observations;
+	store.data.schema = 3;
+	store.data.evidence = { ...store.data.evidence, sources: [live, archives], days_until: "2026-12-05T09:00:00.000000Z" };
+	const { segments, eddnDays } = buildTimeline(imports, later);
+	expect(segments.find(segment => segment.id === "eddn-archive")!.details)
+		.toEqual([["First observation", "2026-11-28T00:00:00.000000Z"], ["Last observation", "2026-12-04T23:00:00.000000Z"]]);
+	expect(eddnDays.snapshotAt).toBe(Date.parse("2026-12-05T09:00:00Z"));
+});
+
 test("builds lanes, gaps, the covered band and the next cutoff from a synthetic feed", () => {
 	// Another scope's import of the chain's month artifact never colors the chain.
 	const other = { ...progress("month-b", "active", "2026-12-13T11:59:00+00:00"), scope_hash: "other" };

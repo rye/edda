@@ -455,7 +455,7 @@ const GalaxyDashboard = (() => {
 		section.className = "galaxy-card";
 		section.append(node("h3", "Evidence sources"));
 		if (!snapshot || snapshot.data?.schema !== 1 || !snapshot.data.evidence) {
-			section.append(node("p", "Evidence unavailable. Run coverage-snapshot on the target database."));
+			section.append(node("p", "Evidence unavailable. Run explorer-tiles build on the target database."));
 			return section;
 		}
 		section.append(snapshotNote("store", snapshot, now));

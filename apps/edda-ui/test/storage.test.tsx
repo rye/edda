@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { dashboardRouter } from "../src/next/shell";
 import { start } from "../src/server";
+import { postOrigin } from "./next-fixtures";
 
 test("storage refreshes and only applies the exact previewed settings in token mode", async () => {
 	const token = "synthetic-storage-reader-token";
@@ -44,7 +45,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		fetch: (path: string | URL, init: RequestInit) => {
 			if (typeof path !== "string" || !path.startsWith("/")) return httpFetch(path, init);
 			const headers = new Headers(init.headers);
-			if (init.method === "POST") headers.set("origin", ui.server.url.origin);
+			if (init.method === "POST") headers.set("origin", postOrigin(init, ui.server.url.origin));
 			return httpFetch(new URL(path, ui.server.url), { ...init, headers });
 		},
 	};

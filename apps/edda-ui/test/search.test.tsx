@@ -7,6 +7,7 @@ import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from ".
 import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
 import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
+import { postOrigin } from "./next-fixtures";
 
 const address = "18446744073709551615";
 const market = "9007199254740993";
@@ -54,6 +55,9 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 		fetch: async (target: string, init: RequestInit = {}) => {
 			const url = new URL(target, "http://fixture.test");
 			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: trusted });
+			if (init.method === "POST" && postOrigin(init, url.origin) !== url.origin) {
+				return Response.json({ error: "dashboard_origin_refused" }, { status: 403 });
+			}
 			const call: Call = {
 				path: url.pathname, method: init.method ?? "GET", query: url.searchParams,
 				body: init.body ? JSON.parse(String(init.body)) : undefined,

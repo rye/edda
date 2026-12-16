@@ -51,6 +51,8 @@ export async function runSearch({ path, body }: SearchRequest, signal: AbortSign
 			signal,
 			method: body ? "POST" : "GET",
 			mode: "same-origin",
+			// The page's no-referrer policy would make this POST send `Origin: null`, which the API refuses.
+			referrerPolicy: "same-origin",
 			credentials: "omit",
 			cache: "no-store",
 			redirect: "error",

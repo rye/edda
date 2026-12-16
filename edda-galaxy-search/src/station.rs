@@ -18,6 +18,13 @@ use std::time::Duration;
 const SURFACE: &str = "10, 11, 12, 13, 14, 16";
 /// Codes of [`STATION_TYPE`] for carriers, which move.
 pub(crate) const CARRIERS: &str = "8, 9";
+/// Stations with a large pad, for those whose pads nobody reported: types that
+/// always have one.
+const LARGE: &str =
+	"(t.large_pads > 0 OR (t.large_pads IS NULL AND t.kind IN (1, 2, 3, 4, 5, 8, 9, 10)))";
+/// The same with a medium or large pad.
+const MEDIUM: &str = "(t.medium_pads > 0 OR t.large_pads > 0
+	OR (t.large_pads IS NULL AND t.kind IN (1, 2, 3, 4, 5, 6, 8, 9, 10)))";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -233,13 +240,13 @@ impl Filter {
 		match search.min_pad {
 			None => {}
 			Some(Pad::Small) => {
-				query.push(" AND (t.small_pads > 0 OR t.medium_pads > 0 OR t.large_pads > 0)");
+				query.push(format!(" AND (t.small_pads > 0 OR {MEDIUM})"));
 			}
 			Some(Pad::Medium) => {
-				query.push(" AND (t.medium_pads > 0 OR t.large_pads > 0)");
+				query.push(format!(" AND {MEDIUM}"));
 			}
 			Some(Pad::Large) => {
-				query.push(" AND t.large_pads > 0");
+				query.push(format!(" AND {LARGE}"));
 			}
 		}
 		if let Some(faction) = self.faction {

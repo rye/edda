@@ -1,5 +1,5 @@
 //! What the tables in use have that the typed `galaxy` schema needs.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use edda_galaxy_model::{
 	address::SystemAddress,
 	report::{Claims, Organism, Source, SystemReport, Time},
@@ -106,6 +106,19 @@ fn report(
 	report
 }
 
+/// Live messages give a body without its address, and a dump always has one.
+fn add_body_addresses(address: u64, system: &mut Value) {
+	let bodies = system["bodies"].as_array_mut().into_iter().flatten();
+	for body in bodies.filter(|body| body["id64"].is_null()) {
+		let found = body["bodyId"]
+			.as_u64()
+			.and_then(|id| SystemAddress::new(address)?.body(u16::try_from(id).ok()?));
+		if let Some(found) = found {
+			body["id64"] = found.into();
+		}
+	}
+}
+
 /// Reads sampled systems from the tables in use, with everything in them, and
 /// counts what the typed tables have differently. Nothing is written.
 pub(super) async fn compare(url: Option<&str>, systems: u32, inhabited: bool) -> Result<Value> {
@@ -128,14 +141,17 @@ pub(super) async fn compare(url: Option<&str>, systems: u32, inhabited: bool) ->
 		.await?;
 	let mut total = BTreeMap::<String, Difference>::new();
 	let mut compared = 0;
+	let mut unread = Vec::new();
 	for page in addresses.chunks(PAGE) {
 		let mut reports = Vec::with_capacity(page.len());
 		for address in page {
 			let address: u64 = address.parse()?;
-			if let Some(system) = edda_galaxy::read_system(&mut db, address).await? {
-				let report = spansh::read(&serde_json::to_vec(&system)?)
-					.with_context(|| format!("system {address}"))?;
-				reports.push(report);
+			if let Some(mut system) = edda_galaxy::read_system(&mut db, address).await? {
+				add_body_addresses(address, &mut system);
+				match spansh::read(&serde_json::to_vec(&system)?) {
+					Ok(report) => reports.push(report),
+					Err(error) => unread.push(format!("{error:#}")),
+				}
 			}
 		}
 		compared += reports.len();
@@ -159,12 +175,13 @@ pub(super) async fn compare(url: Option<&str>, systems: u32, inhabited: bool) ->
 			(column, value)
 		})
 		.collect();
-	Ok(json!({"systems": compared, "columns": columns}))
+	Ok(json!({"systems": compared, "unread": unread, "columns": columns}))
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use anyhow::Context as _;
 	use edda_galaxy_store::install;
 
 	const NAME: &str = "Col 359 Sector IL-V c3-9";
@@ -188,6 +205,22 @@ mod tests {
 		})
 	}
 
+	#[test]
+	fn a_body_without_an_address_gets_one() {
+		let mut record = system("2026-12-01T00:00:00Z", 1_000, 100.0);
+		let complete = record.clone();
+		record["bodies"][0]["id64"] = Value::Null;
+		assert!(spansh::read(record.to_string().as_bytes()).is_err());
+		add_body_addresses(ADDRESS, &mut record);
+		assert_eq!(record, complete);
+
+		// An address that is there stays, also a wrong one.
+		record["bodies"][0]["id64"] = 1.into();
+		let wrong = record.clone();
+		add_body_addresses(ADDRESS, &mut record);
+		assert_eq!(record, wrong);
+	}
+
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]
 	async fn both_layouts_compare_and_the_old_one_fills_the_new() -> Result<()> {
@@ -208,7 +241,10 @@ mod tests {
 		edda_galaxy::ingest_spansh_chunk(&mut db, std::slice::from_ref(&old), "fixture").await?;
 		let differences = async |inhabited| -> Result<BTreeMap<String, (i64, i64)>> {
 			let found = compare(url, 10, inhabited).await?;
-			assert_eq!(found["systems"], 1);
+			assert_eq!(
+				(&found["systems"], &found["unread"]),
+				(&json!(1), &json!([]))
+			);
 			let columns = found["columns"].as_object().context("columns")?;
 			Ok(columns
 				.iter()

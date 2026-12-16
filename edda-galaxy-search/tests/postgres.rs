@@ -342,6 +342,54 @@ async fn bodies_match_every_filter() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
+async fn untouched_bodies_and_unreported_pads() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let db = &mut galaxy.db;
+	let untouched = BodySearch {
+		no_footfall: true,
+		..BodySearch::default()
+	};
+	// Alpha is inhabited, and Beta 2 is not landable.
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.body_claim (system_address, observed_at, body_id, footfall)
+		SELECT system_address, now(), body_id, false FROM galaxy.body",
+	)
+	.execute(&mut *db)
+	.await?;
+	let found = find_bodies(db, &untouched, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(names(&found.rows), ["Beta 1"]);
+	// Whoever samples an organism has walked there.
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.body_organism
+			(system_address, first_observed_at, last_observed_at, body_id, species)
+		SELECT system_address, now(), now(), body_id, 'example' FROM galaxy.body",
+	)
+	.execute(&mut *db)
+	.await?;
+	let found = find_bodies(db, &untouched, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 0);
+
+	let search = |pad| StationSearch {
+		min_pad: Some(pad),
+		..StationSearch::default()
+	};
+	let found = find_stations(db, &search(Pad::Large), &near(15.0), DEFAULT_TIME).await?;
+	assert_eq!(names(&found.rows), ["Port"]);
+	// Without a report the type decides.
+	sqlx::raw_sql(
+		"UPDATE galaxy.station SET small_pads = NULL, medium_pads = NULL, large_pads = NULL",
+	)
+	.execute(&mut *db)
+	.await?;
+	let found = find_stations(db, &search(Pad::Large), &near(15.0), DEFAULT_TIME).await?;
+	assert_eq!(names(&found.rows), ["Port"]);
+	let found = find_stations(db, &search(Pad::Medium), &near(15.0), DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 2);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
 async fn systems_match_every_filter() -> Result<()> {
 	let mut galaxy = Galaxy::new(&example()).await?;
 	let db = &mut galaxy.db;

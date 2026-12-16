@@ -148,6 +148,23 @@ impl Writer {
 	/// Returns an error if a statement fails. Messages that are not merged yet can
 	/// be given again, together with those that are.
 	pub async fn messages(&mut self, messages: Vec<Message>) -> Result<Written> {
+		// Messages about the same thing take many merges. With a wait for another
+		// writer before each of them, a stream of messages would fall behind.
+		sqlx::query("SELECT pg_advisory_lock($1)")
+			.bind(LOCK)
+			.execute(&mut self.db)
+			.await?;
+		let written = self.messages_in_turn(messages).await;
+		let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)")
+			.bind(LOCK)
+			.execute(&mut self.db)
+			.await;
+		let written = written?;
+		unlocked?;
+		Ok(written)
+	}
+
+	async fn messages_in_turn(&mut self, messages: Vec<Message>) -> Result<Written> {
 		let mut written = Written::default();
 		let mut reports = Vec::new();
 		let mut named = Vec::new();

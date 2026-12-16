@@ -6,7 +6,7 @@
 use super::{
 	activity::{Activity, COMPONENTS, Original, Originals},
 	plans,
-	rules::{Finding, History, Known, REGRESSION_CALLS, REGRESSION_EXCESS_MS, is_edda},
+	rules::{Finding, History, Known, REGRESSION_CALLS, REGRESSION_EXCESS_MS, is_edda, only_locks},
 	scrub::{Quoting, TEXT_BYTES, scrub},
 	statements::{Key, Statement, Window},
 	storage::Storage,
@@ -163,7 +163,7 @@ pub(super) async fn window(
 	.execute(&mut *tx)
 	.await?;
 	let known = sqlx::query(
-		"SELECT /* edda-performance */ s.query_id, s.collector, coalesce(
+		"SELECT /* edda-performance */ s.query_id, s.collector, s.text, coalesce(
 			array_agg(c.component ORDER BY c.samples DESC, c.component) FILTER (WHERE c.component IS NOT NULL), '{}'
 		) AS components
 		FROM edda_galaxy.query_statement s LEFT JOIN edda_galaxy.query_component c USING (query_id)
@@ -178,6 +178,7 @@ pub(super) async fn window(
 			row.try_get("query_id")?,
 			Known {
 				collector: row.try_get("collector")?,
+				advisory_lock: only_locks(row.try_get("text")?),
 				components: row.try_get("components")?,
 			},
 		))

@@ -235,6 +235,47 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 	pg.stop().await
 }
 
+/// Autovacuum cannot reach a temporary table, so nobody can act on a finding.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL query performance proof"]
+async fn temporary_tables_are_left_out() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let (database, mut admin) = migrated_database(&pg).await?;
+	admin
+		.execute(
+			"CREATE TABLE public.kept(n int) WITH (autovacuum_enabled = off);
+			CREATE TEMPORARY TABLE stage(n int);
+			CREATE INDEX kept_n ON public.kept (n);
+			CREATE INDEX stage_n ON stage (n);
+			INSERT INTO public.kept SELECT generate_series(1, 60000);
+			INSERT INTO stage SELECT generate_series(1, 60000);
+			SELECT pg_stat_force_next_flush()",
+		)
+		.await?;
+	let mut session = open(database.options()).await?;
+	// The first round only sets the reference point.
+	session.round(None).await?;
+	session.round(None).await?;
+	let found = report(&mut admin).await?;
+	let stale: Vec<_> = found["findings"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter(|finding| finding["rule"] == "stale_statistics")
+		.map(|finding| finding["subject"].as_str().unwrap_or_default())
+		.collect();
+	assert_eq!(stale, ["public.kept"]);
+	let unused: Vec<_> = unused_indexes(&mut admin, 0)
+		.await?
+		.into_iter()
+		.map(|index| index.name)
+		.filter(|name| !name.starts_with("edda_galaxy."))
+		.collect();
+	assert_eq!(unused, ["public.kept_n"]);
+	session.db.close().await?;
+	pg.stop().await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL query performance proof"]
 async fn collection_degrades_without_the_library() -> Result<()> {

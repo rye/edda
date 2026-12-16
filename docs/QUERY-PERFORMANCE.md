@@ -164,6 +164,14 @@ it comes back, it reopens and counts another occurrence.
 | `lock_wait` | A session waited 5 s for a lock. | The finding names the blocking component. |
 | `io_stall` | In at least two samples, three sessions running different statements waited on storage together. | Check what else uses the database volume. The finding does not name a cause. |
 
+A statement that only takes an advisory lock, such as `SELECT pg_advisory_lock(...)`,
+spends its time waiting for other sessions. `slow_statement` and `regression` leave
+it out, and `top_total_time` says that the time is waiting. `lock_wait` names who
+blocks.
+
+Temporary tables and their indexes are never reported: autovacuum can't analyze
+them, and they end with their session.
+
 For slow statements, the evidence separates waiting for storage from other work:
 `read_blocks_per_call`, `read_ms_per_call` and `read_share`. When reads take at
 least half the time, the next step is to read fewer blocks or look at the

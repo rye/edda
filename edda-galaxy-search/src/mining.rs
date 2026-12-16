@@ -58,6 +58,7 @@ pub async fn find_hotspots(
 		signals: vec![SignalFilter {
 			name: search.mineral.clone(),
 			min_count: search.min_count,
+			include_unconfirmed: false,
 		}],
 		ring_classes: search.ring_classes.clone(),
 		reserves: search.reserves.clone(),

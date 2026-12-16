@@ -188,7 +188,12 @@ pub(crate) fn walk<'a>(
 /// Stations that a search reads one by one instead of walking.
 const FEW: i64 = 1_000;
 
-/// How to search the whole radius at once if the walk runs out of time.
+/// From this radius in light-years a statement that reads the best first is tried
+/// before the walk. Nearer, too few of the best are within the radius, and farther
+/// a walk reads too many stations.
+const WIDE: f64 = 50.0;
+
+/// How to search the whole radius at once, without walking.
 pub(crate) enum Otherwise {
 	/// Selects the IDs of the stations that can match. If there are only a few,
 	/// the answer comes from them.
@@ -197,7 +202,36 @@ pub(crate) enum Otherwise {
 	Whole(QueryBuilder<'static, Postgres>),
 }
 
-/// [`walk`] for stations, with another way to a complete answer.
+impl Otherwise {
+	/// The rows of the whole radius, or nothing if this is not the way.
+	async fn rows(
+		self,
+		db: &mut PgConnection,
+		near: &Near,
+		time: Duration,
+		statement: &(dyn Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync),
+	) -> Result<Option<Vec<PgRow>>> {
+		let mut few = match self {
+			Self::Whole(whole) => return run(db, whole, time).await,
+			Self::Few(few) => few,
+		};
+		let start = Instant::now();
+		few.push(" LIMIT ").push_bind(FEW + 1);
+		let Some(ids) = run(db, few, time).await? else {
+			return Ok(None);
+		};
+		if ids.len() > usize::try_from(FEW)? {
+			return Ok(None);
+		}
+		let ids = ids.iter().map(|row| row.try_get(0));
+		let mut all = Shell::whole(near);
+		all.stations = Some(ids.collect::<Result<_, _>>()?);
+		run(db, statement(&all), time.saturating_sub(start.elapsed())).await
+	}
+}
+
+/// [`walk`] for stations, with another way to a complete answer. Each way gets
+/// half of the time, and what the first leaves goes to the second.
 pub(crate) fn walk_or<'a>(
 	db: &'a mut PgConnection,
 	near: &'a Near,
@@ -208,42 +242,37 @@ pub(crate) fn walk_or<'a>(
 ) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
 	Box::pin(async move {
 		near.check()?;
-		let Some(otherwise) = otherwise else {
-			return walk_unchecked(db, near, best, time, &statement).await;
-		};
 		let start = Instant::now();
-		let found = walk_unchecked(db, near, best, time / 2, &statement).await?;
-		if found.search_complete {
-			return Ok(found);
-		}
 		let left = || time.saturating_sub(start.elapsed());
-		let whole = match otherwise {
-			Otherwise::Whole(whole) => whole,
-			Otherwise::Few(mut few) => {
-				few.push(" LIMIT ").push_bind(FEW + 1);
-				let Some(ids) = run(db, few, left()).await? else {
-					return Ok(found);
-				};
-				if ids.len() > usize::try_from(FEW)? {
+		let whole = |rows: Vec<PgRow>| -> Result<Found> {
+			Ok(Found {
+				rows: rows
+					.iter()
+					.map(|row| row.try_get("row"))
+					.collect::<Result<_, _>>()?,
+				search_complete: true,
+				searched_radius_ly: near.radius_ly,
+			})
+		};
+		match otherwise {
+			None => walk_unchecked(db, near, best, time, &statement).await,
+			Some(first @ Otherwise::Whole(_)) if near.radius_ly >= WIDE => {
+				match first.rows(db, near, time / 2, &statement).await? {
+					Some(rows) => whole(rows),
+					None => walk_unchecked(db, near, best, left(), &statement).await,
+				}
+			}
+			Some(second) => {
+				let found = walk_unchecked(db, near, best, time / 2, &statement).await?;
+				if found.search_complete {
 					return Ok(found);
 				}
-				let ids = ids.iter().map(|row| row.try_get(0));
-				let mut all = Shell::whole(near);
-				all.stations = Some(ids.collect::<Result<_, _>>()?);
-				statement(&all)
+				match second.rows(db, near, left(), &statement).await? {
+					Some(rows) => whole(rows),
+					None => Ok(found),
+				}
 			}
-		};
-		let Some(rows) = run(db, whole, left()).await? else {
-			return Ok(found);
-		};
-		Ok(Found {
-			rows: rows
-				.iter()
-				.map(|row| row.try_get("row"))
-				.collect::<Result<_, _>>()?,
-			search_complete: true,
-			searched_radius_ly: near.radius_ly,
-		})
+		}
 	})
 }
 

@@ -132,7 +132,36 @@ pub(super) struct Finding {
 pub(super) struct Known {
 	/// The collector's own statement.
 	pub(super) collector: bool,
+	/// It only takes an advisory lock, so its time is spent waiting for one.
+	pub(super) advisory_lock: bool,
 	pub(super) components: Vec<String>,
+}
+
+/// Whether a statement does nothing but take an advisory lock. Its counters
+/// hold the wait, which says nothing about its plan. The `pg_try_` functions
+/// never wait.
+pub(super) fn only_locks(text: &str) -> bool {
+	let text = text.trim().trim_end_matches(';').to_ascii_lowercase();
+	let Some((head, arguments)) = text.split_once('(') else {
+		return false;
+	};
+	let mut words = head.split_ascii_whitespace();
+	let (select, function) = (words.next(), words.next());
+	select == Some("select")
+		&& words.next().is_none()
+		&& function.is_some_and(|name| {
+			matches!(
+				name.trim_start_matches("pg_catalog."),
+				"pg_advisory_lock"
+					| "pg_advisory_lock_shared"
+					| "pg_advisory_xact_lock"
+					| "pg_advisory_xact_lock_shared"
+			)
+		})
+		&& arguments
+			.trim_end()
+			.strip_suffix(')')
+			.is_some_and(|arguments| !arguments.contains(['(', ')']))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -208,9 +237,12 @@ pub(super) fn evaluate(facts: &Facts<'_>) -> Vec<Finding> {
 			facts,
 		};
 		rows.extend(subject.top_total_time());
-		rows.extend(subject.slow_statement());
+		// `lock_wait` reports long waits and names who blocks.
+		if !subject.only_locks() {
+			rows.extend(subject.slow_statement());
+			rows.extend(subject.regression());
+		}
 		rows.extend(subject.incomplete_statement());
-		rows.extend(subject.regression());
 		rows.extend(subject.temp_spill());
 	}
 	all.append(&mut rows);
@@ -297,6 +329,13 @@ impl Subject<'_> {
 		self.components.iter().any(|component| is_edda(component))
 	}
 
+	fn only_locks(&self) -> bool {
+		self.facts
+			.known
+			.get(&self.statement.key.query_id)
+			.is_some_and(|known| known.advisory_lock)
+	}
+
 	fn run_by(&self) -> String {
 		let listed: Vec<_> = self
 			.components
@@ -368,19 +407,29 @@ impl Subject<'_> {
 		}
 		let share = own / total;
 		let reads = self.reads();
+		let (time, advice) = if self.only_locks() {
+			(
+				"It only takes an advisory lock, so this is time spent waiting for other sessions to release it.".into(),
+				"Shorten the transactions that hold the lock, or take it less often. The lock_wait findings name who blocks.".into(),
+			)
+		} else {
+			(
+				reads.sentence(),
+				format!("Start here when reducing load. {}", reads.advice()),
+			)
+		};
 		Some(self.finding(
 			"top_total_time",
 			Severity::Info,
 			own,
 			reads.evidence(json!({"share": rounded(share)})),
 			&format!(
-				"This statement used {} of the {} of database time in the window ({:.0}%). {}",
+				"This statement used {} of the {} of database time in the window ({:.0}%). {time}",
 				duration(own),
 				duration(total),
 				share * 100.,
-				reads.sentence()
 			),
-			format!("Start here when reducing load. {}", reads.advice()),
+			advice,
 		))
 	}
 
@@ -1020,8 +1069,8 @@ mod tests {
 				known: HashMap::from([(
 					KEY.query_id,
 					Known {
-						collector: false,
 						components: vec!["edda-fixture".into()],
+						..Known::default()
 					},
 				)]),
 				history: HashMap::new(),
@@ -1161,8 +1210,8 @@ mod tests {
 		case.known.insert(
 			42,
 			Known {
-				collector: false,
 				components: vec!["edda-fixture".into(), "psql".into()],
+				..Known::default()
 			},
 		);
 		let finding = case.rule("slow_statement").unwrap();
@@ -1190,6 +1239,66 @@ mod tests {
 		let mut case = Case::with(statement(3, 900_000., Some(400_000.)));
 		case.known.get_mut(&42).unwrap().collector = true;
 		assert!(case.findings().is_empty());
+	}
+
+	#[test]
+	fn waiting_for_an_advisory_lock_is_only_a_share_of_the_load() {
+		let mut case = Case::with(statement(20, 900_000., Some(400_000.)));
+		case.history.insert(
+			KEY,
+			History {
+				windows: 500,
+				median_ms: 1.,
+			},
+		);
+		assert!(case.rule("slow_statement").is_some());
+		assert!(case.rule("regression").is_some());
+		case.known.get_mut(&42).unwrap().advisory_lock = true;
+		let findings = case.findings();
+		assert_eq!(findings.len(), 1);
+		assert_eq!(findings[0].rule, "top_total_time");
+		assert!(
+			findings[0]
+				.explanation
+				.contains("waiting for other sessions")
+		);
+		assert!(findings[0].suggestion.contains("lock_wait"));
+		// Waits are still reported with the session that blocks.
+		case.activity.lock_waits.insert(
+			("edda-fixture".into(), "edda-other".into()),
+			LockWait {
+				samples: 2,
+				longest_ms: 20_000.,
+				query_id: Some(KEY.query_id),
+				blocking_query_id: None,
+			},
+		);
+		assert!(case.rule("lock_wait").is_some());
+	}
+
+	#[test]
+	fn only_a_bare_advisory_lock_call_counts_as_one() {
+		for text in [
+			"SELECT pg_advisory_lock($1)",
+			"select pg_catalog.pg_advisory_xact_lock(?);",
+			" SELECT pg_advisory_xact_lock_shared($1, $2) ",
+			"SELECT\n\tpg_advisory_lock_shared ( $1 )",
+		] {
+			assert!(only_locks(text), "{text}");
+		}
+		for text in [
+			"SELECT pg_try_advisory_lock($1)",
+			"SELECT pg_advisory_unlock($1)",
+			"SELECT pg_advisory_xact_lock($1) FROM galaxy.system",
+			"SELECT pg_advisory_xact_lock($1), count(*) FROM galaxy.system",
+			"SELECT pg_advisory_xact_lock((SELECT max(address) FROM galaxy.system))",
+			"SELECT count(*), pg_advisory_xact_lock($1)",
+			"WITH l AS (SELECT pg_advisory_xact_lock($1)) SELECT FROM l",
+			"SELECT address FROM galaxy.system",
+			"",
+		] {
+			assert!(!only_locks(text), "{text}");
+		}
 	}
 
 	#[test]

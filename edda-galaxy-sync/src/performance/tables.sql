@@ -1,5 +1,6 @@
 -- Cumulative counters of every user table. Sizes come from pg_class, because
--- pg_relation_size takes a lock and would wait behind a table rewrite.
+-- pg_relation_size takes a lock and would wait behind a table rewrite. Temporary
+-- tables are left out: autovacuum cannot reach them, and they end with their session.
 SELECT /* edda-performance */
 	s.relid::bigint AS id,
 	s.schemaname || '.' || s.relname AS name,
@@ -11,4 +12,5 @@ SELECT /* edda-performance */
 	s.seq_scan AS scans,
 	s.seq_tup_read AS scanned_rows
 FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid
+WHERE c.relpersistence <> 't'
 ORDER BY c.relpages DESC, s.n_live_tup DESC LIMIT 2000

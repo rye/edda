@@ -157,3 +157,83 @@ fn tables_are_complete_and_unambiguous() {
 		assert!(Cube::new(size, corner).is_some(), "{name}");
 	}
 }
+
+/// Every start of a generated name leads to its system, and only to systems whose
+/// names start that way.
+#[test]
+fn the_start_of_a_name_gives_the_cubes_that_it_can_be_in() {
+	let own = [
+		(2_557_351_138_058, "Col 359 Sector IL-V c3-9"),
+		(20_578_934, "Eol Prou RS-T d3-94"),
+	];
+	let generated = GENERATED.map(|(address, name, _)| (address, name));
+	for (_, name) in generated.into_iter().chain(own) {
+		let wanted = address_of(name).unwrap();
+		let place = name.rsplitn(3, ' ').last().unwrap();
+		for end in 1..=name.len() {
+			let start = name[..end].to_uppercase();
+			let found = starting_with(&start);
+			assert!(found.is_sorted_by_key(|candidates| candidates.name));
+			let here: Vec<_> = found.iter().filter(|one| one.name == place).collect();
+			let [here] = here[..] else {
+				panic!("{start:?} gives {found:?}");
+			};
+			let Some(cubes) = &here.cubes else {
+				assert!(end < place.len() + 3, "{start:?}");
+				continue;
+			};
+			let region = match here.place {
+				NamedPlace::Sector(_) => None,
+				NamedPlace::Region(id) => Some(id),
+			};
+			let cube = cubes.iter().find(|one| one.cube == wanted.cube()).unwrap();
+			assert!(cube.addresses().take(2_000).any(|one| one == wanted));
+			for other in cubes {
+				for address in other.addresses().take(12) {
+					let other = generated_name(address, region);
+					// A region has fewer cubes than its names could have.
+					assert!(
+						other.is_none_or(|name| name.to_uppercase().starts_with(&start)),
+						"{start:?} {address}"
+					);
+				}
+			}
+		}
+		let exact = starting_with(name);
+		let first = exact.iter().filter_map(|one| one.cubes.as_ref()).flatten();
+		assert!(
+			first
+				.filter_map(|cube| cube.addresses().next())
+				.any(|one| one == wanted),
+			"{name}"
+		);
+	}
+}
+
+#[test]
+fn text_that_no_generated_name_starts_with_gives_nothing() {
+	for text in [
+		"Sol",
+		"Eephonth  A",
+		"Eephonth 1",
+		"Eephonth AAA",
+		"Eephonth AA-A i",
+		"Eephonth AA-A h01",
+		"Eephonth AA-A h0-1",
+		"Eephonth AA-A h-1",
+		"Eephonth AA-A h128-",
+		"Eephonth AA-A h1x",
+		"Eephonth AA-A h1-2-3",
+		// A sector has a single cube of this size.
+		"Eephonth AB-A h",
+		"Eephonth AA-A hé",
+	] {
+		assert_eq!(starting_with(text), [], "{text}");
+	}
+	let endless = starting_with("Eephonth AA-A h99999999999999999999");
+	let cubes = endless
+		.iter()
+		.filter_map(|one| one.cubes.as_ref())
+		.flatten();
+	assert_eq!(cubes.flat_map(Numbered::addresses).count(), 0);
+}

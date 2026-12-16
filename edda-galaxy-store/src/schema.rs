@@ -7,6 +7,7 @@ use edda_galaxy_model::{
 	vocabulary::{ALL, FIRST_NEW_CODE},
 };
 use sqlx::{Connection, PgConnection};
+use std::time::Duration;
 
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
@@ -33,9 +34,17 @@ const CHANGES: [(i32, &str); 5] = [
 		include_str!("../../migrations/0078_galaxy_market_system.sql"),
 	),
 ];
-const NEWEST: i32 = CHANGES[CHANGES.len() - 1].0;
+/// Indexes on tables that are in use, with their names. They only make reading
+/// faster, so nothing has to wait for them.
+const LATER_INDEXES: [(i32, &str, &str); 1] = [(
+	77,
+	"system_region",
+	include_str!("../../migrations/0077_galaxy_system_region.sql"),
+)];
 /// The lock of everything that changes the schema.
 const LOCK: i64 = 0x6761_6c61_7879;
+/// The lock of building [`LATER_INDEXES`].
+const INDEX_LOCK: i64 = LOCK + 1;
 
 /// Creates what is missing of the schema and adds the model's new terms.
 ///
@@ -66,6 +75,53 @@ async fn change(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
+/// Builds the later indexes that are missing while others read and write.
+async fn create_later_indexes(db: &mut PgConnection) -> Result<()> {
+	// The build waits for every older transaction. One that waits for a lock of
+	// this session would never end, so nobody may wait for this one.
+	while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)")
+		.bind(INDEX_LOCK)
+		.fetch_one(&mut *db)
+		.await?
+	{
+		tokio::time::sleep(Duration::from_secs(1)).await;
+	}
+	let result = create_locked(db).await;
+	sqlx::query("SELECT pg_advisory_unlock($1)")
+		.bind(INDEX_LOCK)
+		.execute(db)
+		.await?;
+	result
+}
+
+async fn create_locked(db: &mut PgConnection) -> Result<()> {
+	for (version, name, statement) in LATER_INDEXES {
+		if is_applied(db, version).await? {
+			continue;
+		}
+		// An interrupted build leaves an index that is kept up to date but that no
+		// query uses.
+		let broken: bool = sqlx::query_scalar(
+			"SELECT EXISTS (SELECT FROM pg_index
+				WHERE indexrelid = to_regclass('galaxy.' || $1) AND NOT indisvalid)",
+		)
+		.bind(name)
+		.fetch_one(&mut *db)
+		.await?;
+		if broken {
+			sqlx::raw_sql(&format!("DROP INDEX CONCURRENTLY galaxy.{name}"))
+				.execute(&mut *db)
+				.await?;
+		}
+		sqlx::raw_sql(statement)
+			.execute(&mut *db)
+			.await
+			.with_context(|| format!("failed to apply galaxy migration {version}"))?;
+		record(db, version).await?;
+	}
+	Ok(())
+}
+
 /// Creates the tables and applies later changes, all or none, without the indexes
 /// that a first load builds at its end.
 ///
@@ -89,8 +145,13 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 	let newest: i32 = sqlx::query_scalar("SELECT max(version) FROM galaxy.migration")
 		.fetch_one(&mut *tx)
 		.await?;
+	let known = CHANGES
+		.map(|(version, _)| version)
+		.into_iter()
+		.chain(LATER_INDEXES.map(|(version, ..)| version))
+		.max();
 	ensure!(
-		newest <= NEWEST,
+		Some(newest) <= known,
 		"a newer program set up the galaxy schema (version {newest})"
 	);
 	// The first load fills columns that these add.
@@ -129,9 +190,9 @@ pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 	}
 	sqlx::query("INSERT INTO galaxy.migration (version) VALUES ($1) ON CONFLICT DO NOTHING")
 		.bind(INDEXES)
-		.execute(db)
+		.execute(&mut *db)
 		.await?;
-	Ok(())
+	create_later_indexes(db).await
 }
 
 fn index_statements() -> impl Iterator<Item = &'static str> {
@@ -141,8 +202,8 @@ fn index_statements() -> impl Iterator<Item = &'static str> {
 		.filter(|statement| !statement.is_empty())
 }
 
-/// Whether the schema is there with its indexes and every change, so that reports
-/// can be merged.
+/// Whether the schema is there with its first indexes and every change, so that
+/// reports can be merged. Indexes that were added later may still be missing.
 ///
 /// # Errors
 /// Returns an error if the database cannot be read.

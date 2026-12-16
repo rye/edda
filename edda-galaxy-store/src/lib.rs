@@ -5,6 +5,7 @@
 //! faster.
 mod compare;
 mod copy;
+mod descriptions;
 mod load;
 mod merge;
 mod names;
@@ -15,6 +16,7 @@ mod writer;
 
 use anyhow::{Context, Result};
 pub use compare::Difference;
+pub use descriptions::description;
 pub use load::{Disk, Loaded, after_load, load};
 pub use schema::{create_indexes, create_tables, install, is_ready};
 use sqlx::PgConnection;

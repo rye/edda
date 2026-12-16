@@ -91,3 +91,10 @@ The API needs a role that can read the schema:
 GRANT USAGE ON SCHEMA galaxy TO galaxy_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA galaxy TO galaxy_reader;
 ```
+
+They cover the tables that exist at the time, so repeat them after a migration
+that adds one. The schema's own migrations grant the same to the bound
+`public_reader`, and `edda_galaxy::grant_reader` to any role that it is given.
+
+The dashboard's storage page needs no more than a login. Its maintenance needs the
+owner of the tables.

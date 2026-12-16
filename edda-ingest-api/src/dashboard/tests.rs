@@ -352,109 +352,82 @@ fn nearby_is_a_sphere_that_follows_the_center_and_excludes_unknowns() {
 }
 
 #[test]
-fn lookup_keys_preserve_world_identity_and_refuse_bad_explicit_coordinates() {
+fn only_live_systems_without_an_explicit_position_are_looked_up() {
 	let event = |version: &str, payload: Value| json!({"envelope":{"header":{"gameversion":version}},"payload":payload});
-	assert_eq!(
-		lookup_key(&event(
+	let address = 10_477_373_803_u64;
+	for (version, payload, expected) in [
+		(
 			"4.2",
-			json!({"systemName":"Near","SystemAddress":u64::MAX})
-		)),
-		Some(("live".into(), "Near".into(), Some(u64::MAX.to_string())))
-	);
-	assert_eq!(
-		lookup_key(&event("CAPI-Legacy-1", json!({"StarSystem":"Near"})))
-			.unwrap()
-			.0,
-		"legacy"
-	);
-	assert!(lookup_key(&event("unknown", json!({"StarSystem":"Near"}))).is_none());
-	assert!(lookup_key(&event("4.2", json!({"StarSystem":"Near","StarPos":[0,0]}))).is_none());
-	assert!(
-		lookup_key(&event(
+			json!({"systemName":"Near","SystemAddress":address}),
+			Some(("Near".into(), SystemAddress::new(address))),
+		),
+		(
+			"CAPI-Live-1",
+			json!({"StarSystem":"Near"}),
+			Some(("Near".into(), None)),
+		),
+		("CAPI-Legacy-1", json!({"StarSystem":"Near"}), None),
+		("3.8", json!({"StarSystem":"Near"}), None),
+		("unknown", json!({"StarSystem":"Near"}), None),
+		("4.2", json!({"StarSystem":"Near","StarPos":[0,0]}), None),
+		(
 			"4.2",
-			json!({"StarSystem":"Near","SystemAddress":"bad"})
-		))
-		.is_none()
-	);
+			json!({"StarSystem":"Near","SystemAddress":"bad"}),
+			None,
+		),
+		(
+			"4.2",
+			json!({"StarSystem":"Near","SystemAddress":u64::MAX}),
+			None,
+		),
+	] {
+		assert_eq!(
+			named_system(&event(version, payload.clone())),
+			expected,
+			"{version} {payload}"
+		);
+	}
 }
 
 #[tokio::test]
-#[ignore = "explicit disposable PostgreSQL fixture; never starts a server or uses edda-dev"]
-async fn nearby_resolves_exact_systems_with_restricted_reader() -> anyhow::Result<()> {
-	let mut database = edda_test_support::TestDatabase::create().await?;
-	let role = format!("{}_reader", database.name());
-	database.register_role_cleanup(vec![role.clone()])?;
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_restricted_reader_resolves_positions_without_the_retained_tables() -> anyhow::Result<()>
+{
+	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate(&mut db).await?;
-	sqlx::raw_sql(&format!("CREATE ROLE {role} LOGIN; REVOKE CREATE ON SCHEMA public FROM PUBLIC; REVOKE CREATE ON DATABASE {} FROM PUBLIC; GRANT CONNECT ON DATABASE {} TO {role};",database.name(),database.name())).execute(&mut db).await?;
-	edda_galaxy::grant_reader(&mut db, &role).await?;
-	for (id, name, x) in [(1, "Near", 3), (2, "Ambiguous", 4), (3, "Ambiguous", 5)] {
-		edda_galaxy::ingest_spansh_system(
-			&mut db,
-			&json!({"id64":id,"name":name,"date":"2026-11-01T00:00:00Z","coords":{"x":x,"y":0,"z":0}}),
-			"fixture",
-		)
-		.await?;
-	}
-	sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES('legacy','system','9',$1,$2)")
-		.bind(json!({"name":"Far","coords":{"x":9,"y":0,"z":0}}))
-		.bind(json!({"v":[],"x":{}}))
+	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy_store::install(&mut db).await?;
+	edda_test_support::drop_retained_tables(&mut db).await?;
+	sqlx::raw_sql("CREATE ROLE position_reader LOGIN")
 		.execute(&mut db)
 		.await?;
-	let pool = crate::galaxy::reader_pool(crate::galaxy::PoolConfig {
-		database: Some(database.name()),
-		user: Some(&role),
-		..Default::default()
-	})?
-	.unwrap();
-	let event = |name: &str, address: Value, version: &str| json!({"payload":{"systemName":name,"SystemAddress":address},"envelope":{"header":{"gameversion":version}}});
-	let events = vec![
-		event("Near", Value::Null, "4.2"),
-		event("Ambiguous", Value::Null, "4.2"),
-		event("Near", json!(2), "4.2"),
-		event("Near", Value::Null, "3.8"),
-		event("Near", Value::Null, "unknown"),
-		event("Ambiguous", json!(2), "4.2"),
-		event("Far", Value::Null, "3.8"),
-		event("Far", json!(9), "3.8"),
-		event("Far", Value::Null, "4.2"),
+	edda_galaxy::grant_reader(&mut db, "position_reader").await?;
+	let record = json!({"id64": 10_477_373_803_u64, "name": "Near", "date": "2026-01-02T00:00:00Z",
+		"coords": {"x": 3, "y": 0, "z": 0}});
+	edda_galaxy_store::Writer::new(database.connect().await?)
+		.await?
+		.reports(vec![edda_galaxy_model::spansh::read(
+			record.to_string().as_bytes(),
+		)?])
+		.await?;
+	let options = database.options().options([("lock_timeout", "0")]);
+	let pool = crate::galaxy::pool_with_options(options.username("position_reader"), None, false);
+	let event = |name: &str, version: &str| json!({"payload":{"systemName":name},"envelope":{"header":{"gameversion":version}}});
+	let events = [
+		event("Elsewhere", "4.2"),
+		event("Near", "3.8"),
+		event("Near", "4.2"),
 	];
 	let resolved = resolve_positions(Some(&pool), &events).await;
 	assert_eq!(resolved.status, "available");
-	assert_eq!(resolved.positions.len(), 4);
-	assert_eq!(resolved.positions[&0], [3., 0., 0.]);
-	assert_eq!(resolved.positions[&5], [4., 0., 0.]);
-	assert_eq!(resolved.positions[&6], [9., 0., 0.]);
-	assert_eq!(resolved.positions[&7], [9., 0., 0.]);
-	// Tiny tables favor sequential scans, so disable them: the plan then shows
-	// whether the partial name index and the whole primary key are usable.
-	// A generic plan is the harder case because it can't see the bound worlds.
-	sqlx::raw_sql(&format!(
-		"SET enable_seqscan=off; SET enable_bitmapscan=off; SET plan_cache_mode=force_generic_plan;
-		PREPARE positions(text[],text[],text[]) AS {}",
-		positions_sql("edda_galaxy.entity")
-	))
-	.execute(&mut db)
-	.await?;
-	let plan = sqlx::raw_sql(
-		"EXPLAIN (COSTS OFF) EXECUTE positions(ARRAY['live'],ARRAY['Near'],ARRAY[NULL]::text[])",
-	)
-	.fetch_all(&mut db)
-	.await?
-	.iter()
-	.map(|row| sqlx::Row::get::<String, _>(row, 0))
-	.collect::<Vec<_>>()
-	.join("\n");
-	assert!(
-		plan.contains("Index Scan using galaxy_system_name"),
-		"{plan}"
-	);
-	assert!(plan.contains("AND (key = q.address)"), "{plan}");
+	assert_eq!(resolved.positions, [(2, [3., 0., 0.])].into());
 	assert_eq!(
 		resolve_positions(None, &events).await.status,
 		"not_configured"
 	);
 	pool.close().await;
+	pg.stop().await?;
 	Ok(())
 }
 

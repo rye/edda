@@ -102,7 +102,7 @@ async fn set_ledger(db: &mut sqlx::PgConnection, path: PathBuf) -> Result<(), sq
 		.await?;
 	Ok(())
 }
-fn pool_with_options(
+pub(crate) fn pool_with_options(
 	options: PgConnectOptions,
 	ledger: Option<PathBuf>,
 	allow_privileged_login: bool,

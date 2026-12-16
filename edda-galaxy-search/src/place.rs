@@ -75,6 +75,59 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 	}))
 }
 
+/// Finds where systems are that a message names. A system counts only if it has
+/// exactly that name, and the address if the message gives one. If two systems
+/// have the name, there is no position, and neither if there is none.
+///
+/// # Errors
+/// Returns an error if the database fails.
+pub async fn positions(
+	db: &mut PgConnection,
+	systems: &[(String, Option<SystemAddress>)],
+) -> Result<Vec<Option<[f64; 3]>>> {
+	let (mut names, mut addresses, mut by_name) = (Vec::new(), Vec::new(), Vec::new());
+	for (name, address) in systems {
+		names.push(&**name);
+		// A generated name spells its address.
+		addresses.push(
+			address
+				.or_else(|| address_of(name))
+				.map(SystemAddress::to_i64),
+		);
+		by_name.push(address.is_none());
+	}
+	let found: Vec<(i64, f32, f32, f32)> = sqlx::query_as(
+		"SELECT q.number, s.x, s.y, s.z
+		FROM unnest($1::text[], $2::bigint[], $3::boolean[]) WITH ORDINALITY
+				AS q (name, address, by_name, number),
+			LATERAL (
+				SELECT s.address, s.x, s.y, s.z FROM galaxy.system AS s
+				WHERE s.address = q.address AND galaxy.system_name(s.address, s.region, s.name) = q.name
+				UNION
+				SELECT s.address, s.x, s.y, s.z FROM galaxy.system AS s
+				WHERE q.by_name AND lower(s.name) = lower(q.name) AND s.name = q.name
+				LIMIT 2
+			) AS s
+		ORDER BY q.number",
+	)
+	.bind(names)
+	.bind(addresses)
+	.bind(by_name)
+	.fetch_all(db)
+	.await?;
+	let mut positions = vec![None; systems.len()];
+	for same in found.chunk_by(|one, other| one.0 == other.0) {
+		if let &[(number, x, y, z)] = same
+			&& let Some(position) = usize::try_from(number - 1)
+				.ok()
+				.and_then(|at| positions.get_mut(at))
+		{
+			*position = Some([x, y, z].map(f64::from));
+		}
+	}
+	Ok(positions)
+}
+
 /// Reads systems in the order of the request. One that nobody reported gives
 /// null.
 ///

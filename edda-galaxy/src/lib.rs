@@ -189,13 +189,27 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 		"reader must be an existing restricted PostgreSQL role"
 	);
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
-	let mut tx = db.begin().await?;
-	sqlx::raw_sql(&format!(
-		"GRANT USAGE ON SCHEMA edda_galaxy TO {quoted}; GRANT SELECT ON edda_galaxy.entity,edda_galaxy.system_record_chunk,edda_galaxy.system_record_location,edda_galaxy.body_signal,edda_galaxy.body_value,edda_galaxy.body_footfall,edda_galaxy.station_stock,edda_galaxy.body_organic,edda_galaxy.explorer_generation,edda_galaxy.explorer_tile TO {quoted};"
-	))
-	.execute(&mut *tx)
+	// Tables that a store does not have, or no longer has, need no grant.
+	let tables: Vec<String> = sqlx::query_scalar(
+		"SELECT c.oid::regclass::text FROM pg_class AS c JOIN pg_namespace AS n ON n.oid=c.relnamespace
+		 WHERE c.relkind='r' AND (n.nspname='galaxy' OR n.nspname='edda_galaxy' AND c.relname IN
+			('entity','system_record_chunk','system_record_location','body_signal','body_value','body_footfall','station_stock','body_organic','explorer_generation','explorer_tile'))",
+	)
+	.fetch_all(&mut *db)
 	.await?;
-	tx.commit().await?;
+	let schemas: Vec<String> = sqlx::query_scalar(
+		"SELECT quote_ident(nspname) FROM pg_namespace WHERE nspname IN ('galaxy','edda_galaxy')",
+	)
+	.fetch_all(&mut *db)
+	.await?;
+	ensure!(!tables.is_empty(), "the database has no galaxy tables");
+	sqlx::raw_sql(&format!(
+		"GRANT USAGE ON SCHEMA {} TO {quoted}; GRANT SELECT ON {} TO {quoted};",
+		schemas.join(","),
+		tables.join(",")
+	))
+	.execute(db)
+	.await?;
 	Ok(())
 }
 /// Normalize an observation clock to canonical UTC with nanosecond precision.

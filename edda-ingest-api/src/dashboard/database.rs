@@ -1,7 +1,6 @@
 //! Bounded storage monitoring and explicit operator maintenance. No arbitrary SQL.
 use super::{Options, secured};
 use crate::Credential;
-use anyhow::Context as _;
 use axum::{
 	Json, Router,
 	extract::{DefaultBodyLimit, State},
@@ -122,9 +121,23 @@ async fn snapshot(State(state): State<Database>, headers: HeaderMap) -> Response
 	}
 }
 
-fn describe(rows: &mut [Value], description: fn(&str) -> Option<&'static str>) {
+/// Adds what each table or index is for, and whether maintenance may run on it.
+fn describe(rows: &mut [Value]) {
 	for row in rows {
-		row["description"] = json!(row["name"].as_str().and_then(description));
+		let name = row["name"].as_str().unwrap_or_default();
+		let typed = row["schema"] == "galaxy";
+		let description = if typed {
+			edda_galaxy_store::description(name)
+		} else {
+			edda_galaxy::table_description(name).or_else(|| edda_galaxy::index_description(name))
+		};
+		let offered = typed && TABLES.contains(&name);
+		if let Some(description) = description {
+			row["description"] = json!(description);
+		}
+		if let Some(owner) = row["can_maintain"].as_bool() {
+			row["can_maintain"] = json!(owner && offered);
+		}
 	}
 }
 
@@ -138,160 +151,81 @@ async fn read_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
 		.execute(&mut *tx)
 		.await?;
 	let database:Value=sqlx::query_scalar("SELECT jsonb_build_object('name',d.datname,'size_bytes',pg_database_size(d.datname),'connections',d.numbackends,'commits',d.xact_commit,'rollbacks',d.xact_rollback,'deadlocks',d.deadlocks,'stats_reset',d.stats_reset,'cache_hit_ratio',CASE WHEN d.blks_hit+d.blks_read>0 THEN d.blks_hit::numeric/(d.blks_hit+d.blks_read) ELSE NULL END,'maintenance_user',current_user) FROM pg_stat_database d WHERE datname=current_database()").fetch_one(&mut *tx).await?;
-	let mut tables:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',s.relname,'table_bytes',pg_table_size(s.relid),'index_bytes',pg_indexes_size(s.relid),'total_bytes',pg_total_relation_size(s.relid),'live_rows_estimate',s.n_live_tup,'dead_rows_estimate',s.n_dead_tup,'last_vacuum',s.last_vacuum,'last_autovacuum',s.last_autovacuum,'last_analyze',s.last_analyze,'last_autoanalyze',s.last_autoanalyze,'inserts_since_stats_reset',s.n_tup_ins,'updates_since_stats_reset',s.n_tup_upd,'deletes_since_stats_reset',s.n_tup_del,'can_maintain',pg_has_role(c.relowner,'USAGE') OR EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=current_user AND r.rolsuper)) FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid WHERE s.schemaname='edda_galaxy' ORDER BY pg_total_relation_size(s.relid) DESC LIMIT 64").fetch_all(&mut *tx).await?;
-	let mut indexes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('name',indexrelname,'table',relname,'bytes',pg_relation_size(indexrelid),'scans',idx_scan) FROM pg_stat_user_indexes WHERE schemaname='edda_galaxy' ORDER BY pg_relation_size(indexrelid) DESC LIMIT 64").fetch_all(&mut *tx).await?;
-	describe(&mut tables, edda_galaxy::table_description);
-	describe(&mut indexes, edda_galaxy::index_description);
+	let mut tables:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('schema',s.schemaname,'name',s.relname,'description',obj_description(s.relid,'pg_class'),'table_bytes',pg_table_size(s.relid),'index_bytes',pg_indexes_size(s.relid),'total_bytes',pg_total_relation_size(s.relid),'live_rows_estimate',s.n_live_tup,'dead_rows_estimate',s.n_dead_tup,'last_vacuum',s.last_vacuum,'last_autovacuum',s.last_autovacuum,'last_analyze',s.last_analyze,'last_autoanalyze',s.last_autoanalyze,'inserts_since_stats_reset',s.n_tup_ins,'updates_since_stats_reset',s.n_tup_upd,'deletes_since_stats_reset',s.n_tup_del,'can_maintain',pg_has_role(c.relowner,'USAGE') OR EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname=current_user AND r.rolsuper)) FROM pg_stat_user_tables s JOIN pg_class c ON c.oid=s.relid WHERE s.schemaname IN ('galaxy','edda_galaxy') ORDER BY pg_total_relation_size(s.relid) DESC LIMIT 128").fetch_all(&mut *tx).await?;
+	let mut indexes:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('schema',schemaname,'name',indexrelname,'table',relname,'bytes',pg_relation_size(indexrelid),'scans',idx_scan) FROM pg_stat_user_indexes WHERE schemaname IN ('galaxy','edda_galaxy') ORDER BY pg_relation_size(indexrelid) DESC LIMIT 128").fetch_all(&mut *tx).await?;
+	describe(&mut tables);
+	describe(&mut indexes);
 	let activity:Value=sqlx::query_scalar("SELECT jsonb_build_object('active',count(*) FILTER(WHERE state='active'),'idle_in_transaction',count(*) FILTER(WHERE state LIKE 'idle in transaction%'),'waiting',count(*) FILTER(WHERE wait_event_type='Lock'),'autovacuum',count(*) FILTER(WHERE backend_type='autovacuum worker'),'longest_transaction_seconds',max(extract(epoch from clock_timestamp()-xact_start))) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()").fetch_one(&mut *tx).await?;
-	let capabilities: Value = sqlx::query_scalar(
-		"SELECT jsonb_build_object(
-			'purge_evidence', (
-				SELECT bool_and(has_table_privilege('edda_galaxy.evidence', p.privilege))
-				FROM unnest(ARRAY['DELETE','SELECT','UPDATE']) AS p(privilege)
-			),
-			'compact_records', (
-				SELECT bool_and(has_table_privilege(relation, p.privilege))
-				FROM (VALUES
-					('edda_galaxy.system_record_chunk', ARRAY['SELECT','INSERT','UPDATE','DELETE']),
-					('edda_galaxy.system_record_location', ARRAY['SELECT','UPDATE']),
-					('edda_galaxy.entity', ARRAY['SELECT','INSERT','UPDATE']),
-					('edda_galaxy.evidence', ARRAY['SELECT','INSERT','UPDATE'])
-				) AS required(relation, privileges)
-				CROSS JOIN LATERAL unnest(privileges) AS p(privilege)
-			)
-		)",
-	)
-	.fetch_one(&mut *tx)
-	.await?;
 	tx.commit().await?;
 	Ok(
-		json!({"status":"available","sampled_at_unix":crate::now(),"database":database,"tables":tables,"indexes":indexes,"activity":activity,"capabilities":capabilities,
+		json!({"status":"available","sampled_at_unix":crate::now(),"database":database,"tables":tables,"indexes":indexes,"activity":activity,
 		"accounting":"Table bytes include TOAST; indexes are added once. Database size excludes source files, raw queue, WAL and backups. Row/dead-row counts are PostgreSQL estimates; dead rows are not a bloat measurement."}),
 	)
 }
 
-const TABLES: &[&str] = &[
-	"entity",
-	"evidence",
-	"system_record_chunk",
-	"system_record_location",
+/// The tables that merges change. The others hardly ever change.
+const TABLES: [&str; 17] = [
+	"system",
+	"system_faction",
+	"system_conflict",
+	"system_power",
+	"system_signal",
+	"body",
+	"ring",
+	"body_signal",
+	"body_claim",
+	"body_organism",
+	"station",
+	"market",
+	"faction",
+	"price_history",
+	"population_history",
+	"influence_history",
+	"unmapped_fact",
 ];
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Action {
-	Analyze,
-	Vacuum,
-	PurgeEvidence,
-	// The embedded dashboard sends the old name.
-	#[serde(alias = "compact_baseline")]
-	CompactRecords,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MaintenanceRequest {
-	action: Action,
-	#[serde(default)]
-	table: Option<String>,
-	#[serde(default = "batch_limit")]
-	limit: i64,
-	#[serde(default)]
-	apply: bool,
-}
-fn batch_limit() -> i64 {
-	1000
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct MaintenanceTable(&'static str);
 
-impl MaintenanceTable {
-	fn new(name: &str) -> Option<Self> {
-		// The embedded dashboard sends the old names. Maintenance must reach the
-		// tables: VACUUM and ANALYZE only warn when given the compatibility views.
-		let name = match name {
-			"baseline_chunk" => "system_record_chunk",
-			"baseline_system" => "system_record_location",
-			name => name,
-		};
-		TABLES
-			.iter()
-			.copied()
-			.find(|&table| table == name)
-			.map(Self)
-	}
-}
+/// The name of a table in the typed `galaxy` schema.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(try_from = "String")]
+struct Table(String);
 
-#[derive(Debug, PartialEq, Eq)]
-struct BatchLimit<const MAX: i64>(i64);
+impl TryFrom<String> for Table {
+	type Error = &'static str;
 
-impl<const MAX: i64> BatchLimit<MAX> {
-	fn new(limit: i64) -> Option<Self> {
-		(1..=MAX).contains(&limit).then_some(Self(limit))
-	}
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TableCommand {
-	Analyze,
-	Vacuum,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Operation {
-	Table(TableCommand, MaintenanceTable),
-	PurgeEvidence(BatchLimit<10_000>),
-	CompactRecords(BatchLimit<5>),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-	Preview,
-	Apply,
-}
-
-impl Mode {
-	fn dry_run(self) -> bool {
-		matches!(self, Self::Preview)
-	}
-
-	fn status(self) -> &'static str {
-		match self {
-			Self::Preview => "preview",
-			Self::Apply => "completed",
+	fn try_from(name: String) -> Result<Self, Self::Error> {
+		if TABLES.contains(&&*name) {
+			Ok(Self(name))
+		} else {
+			Err("not a table to maintain")
 		}
 	}
 }
 
-#[derive(Debug)]
-struct InvalidMaintenanceOperation;
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Command {
+	Analyze,
+	Vacuum,
+}
 
-fn decode_operation(body: &[u8]) -> Result<(Operation, Mode), InvalidMaintenanceOperation> {
-	let request: MaintenanceRequest =
-		serde_json::from_slice(body).map_err(|_| InvalidMaintenanceOperation)?;
-	// Table operations have always accepted and ignored any signed integer limit.
-	let table = || {
-		request
-			.table
-			.as_deref()
-			.and_then(MaintenanceTable::new)
-			.ok_or(InvalidMaintenanceOperation)
-	};
-	let operation = match request.action {
-		Action::Analyze => Operation::Table(TableCommand::Analyze, table()?),
-		Action::Vacuum => Operation::Table(TableCommand::Vacuum, table()?),
-		Action::PurgeEvidence if request.table.is_none() => Operation::PurgeEvidence(
-			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
-		),
-		Action::CompactRecords if request.table.is_none() => Operation::CompactRecords(
-			BatchLimit::new(request.limit).ok_or(InvalidMaintenanceOperation)?,
-		),
-		_ => return Err(InvalidMaintenanceOperation),
-	};
-	let mode = if request.apply {
-		Mode::Apply
-	} else {
-		Mode::Preview
-	};
-	Ok((operation, mode))
+impl Command {
+	fn sql(self) -> &'static str {
+		match self {
+			Self::Analyze => "ANALYZE",
+			Self::Vacuum => "VACUUM (ANALYZE)",
+		}
+	}
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Operation {
+	#[serde(rename = "action")]
+	command: Command,
+	table: Table,
+	/// Without it, the answer only says what would run.
+	#[serde(default)]
+	apply: bool,
 }
 
 async fn maintenance(
@@ -310,14 +244,11 @@ async fn maintenance(
 	}) {
 		return secured(StatusCode::UNSUPPORTED_MEDIA_TYPE);
 	}
-	let (operation, mode) = match decode_operation(&body) {
-		Ok(decoded) => decoded,
-		Err(InvalidMaintenanceOperation) => {
-			return secured((
-				StatusCode::BAD_REQUEST,
-				Json(json!({"error":"invalid_maintenance_operation"})),
-			));
-		}
+	let Ok(operation) = serde_json::from_slice::<Operation>(&body) else {
+		return secured((
+			StatusCode::BAD_REQUEST,
+			Json(json!({"error":"invalid_maintenance_operation"})),
+		));
 	};
 	let Some(pool) = &state.pool else {
 		return failure("database_not_configured");
@@ -328,12 +259,7 @@ async fn maintenance(
 			Json(json!({"error":"maintenance_busy"})),
 		));
 	};
-	match tokio::time::timeout(
-		Duration::from_secs(35),
-		run_operation(pool, operation, mode),
-	)
-	.await
-	{
+	match tokio::time::timeout(Duration::from_secs(35), run(pool, &operation)).await {
 		Ok(Ok(result)) => {
 			*state.cached.lock().await = None;
 			secured(Json(result))
@@ -358,63 +284,16 @@ fn failure_code(error: &anyhow::Error) -> &'static str {
 	}
 }
 
-fn table_maintenance(
-	command: TableCommand,
-	table: MaintenanceTable,
-	mode: Mode,
-) -> (Option<String>, Value) {
-	let command = match command {
-		TableCommand::Analyze => "ANALYZE",
-		TableCommand::Vacuum => "VACUUM (ANALYZE)",
-	};
-	let table = table.0;
-	let sql = match mode {
-		Mode::Preview => None,
-		Mode::Apply => Some(format!("{command} edda_galaxy.\"{table}\"")),
-	};
-	let result = json!({"status":mode.status(),"operation":command,"table":table,"applied":!mode.dry_run(),"effect":"ANALYZE refreshes planner statistics. Ordinary VACUUM makes dead space reusable; it does not shrink the database file. No VACUUM FULL or service restart is performed."});
-	(sql, result)
-}
-
-async fn run_operation(pool: &PgPool, operation: Operation, mode: Mode) -> anyhow::Result<Value> {
-	let mut db = pool.acquire().await?;
-	match operation {
-		Operation::Table(command, table) => {
-			let (sql, result) = table_maintenance(command, table, mode);
-			if let Some(sql) = sql {
-				sqlx::query(&sql).execute(&mut *db).await?;
-			}
-			Ok(result)
-		}
-		Operation::PurgeEvidence(limit) => {
-			let before =
-				chrono::DateTime::from_timestamp(i64::try_from(crate::now())? - 30 * 86_400, 0)
-					.context("evidence purge cutoff is outside the timestamp range")?
-					.to_rfc3339();
-			let mut result =
-				edda_galaxy::purge_evidence(&mut db, &before, limit.0, mode.dry_run()).await?;
-			result["status"] = json!(mode.status());
-			result["effect"] = json!(
-				"Only evidence with zero references older than 30 days. Current entity winners and private journals are preserved. Vacuum afterward to reuse dead space."
-			);
-			Ok(result)
-		}
-		Operation::CompactRecords(limit) => {
-			let unused: i64 = sqlx::query_scalar(
-				"SELECT count(*) FROM (SELECT 1 FROM edda_galaxy.system_record_chunk WHERE refs=0 LIMIT $1) c",
-			)
-			.bind(limit.0)
-			.fetch_one(&mut *db)
+async fn run(pool: &PgPool, operation: &Operation) -> anyhow::Result<Value> {
+	let (command, table) = (operation.command.sql(), &operation.table.0);
+	if operation.apply {
+		sqlx::query(&format!("{command} galaxy.\"{table}\""))
+			.execute(pool)
 			.await?;
-			let mut result = edda_galaxy::compact_records(&mut db, limit.0, mode.dry_run()).await?;
-			result["status"] = json!(mode.status());
-			result["eligible_unreferenced"] = json!(unused);
-			result["effect"] = json!(
-				"Repack partially referenced compressed chunks and delete unreferenced chunks. Current system record references are preserved. Bounded to 5 chunks; may temporarily require extra memory and disk space."
-			);
-			Ok(result)
-		}
 	}
+	Ok(
+		json!({"status":if operation.apply { "completed" } else { "preview" },"operation":command,"table":table,"applied":operation.apply,"effect":"ANALYZE refreshes planner statistics. Ordinary VACUUM makes dead space reusable; it does not shrink the database file. No VACUUM FULL or service restart is performed."}),
+	)
 }
 
 #[cfg(test)]

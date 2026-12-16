@@ -163,18 +163,6 @@ async fn proof() -> anyhow::Result<()> {
 		.0,
 		StatusCode::UNAUTHORIZED
 	);
-	// The inspector keeps its original scoped overlay-name domain and works
-	// through the redacted view without a raw legacy market grant.
-	sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES('live','system','7',$1,$2)")
-		.bind(json!({"name":"Overlay Only","coords":[1,2,3]})).bind(json!({"v":[],"x":{}})).execute(&mut owner).await?;
-	let events = vec![
-		json!({"payload":{"systemName":"Overlay Only"},"envelope":{"header":{"gameversion":"4.2"}}}),
-		json!({"payload":{"systemName":"Near"},"envelope":{"header":{"gameversion":"4.2"}}}),
-	];
-	let resolved = crate::dashboard::resolve_positions(Some(&pool), &events).await;
-	assert_eq!(resolved.status, "available");
-	assert_eq!(resolved.positions.get(&0), Some(&[1., 2., 3.]));
-	assert!(!resolved.positions.contains_key(&1));
 	// Reconcile zero stock before limiting; the farther current market wins.
 	let current: String = sqlx::query_scalar("SELECT edda_market.effective_now()")
 		.fetch_one(&mut owner)

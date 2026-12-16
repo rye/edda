@@ -9,7 +9,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
-import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
+import { ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
@@ -30,11 +30,11 @@ import {
 	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
-import { TileCache, type TileFetch } from "./explorer/tile-cache";
+import { TileCache } from "./explorer/tile-cache";
+import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
 import { decodeViewState, encodeViewSearch, maxCoordinate, validAddress, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
 
-export const explorerFeedPath = "/v1/dashboard/galaxy/explorer";
 export const commanderContextPath = "/v1/dashboard/commander/context";
 /** Viewport used until the stage has been measured (and in tests without layout). */
 export const fallbackViewport: Viewport = { width: 960, height: 640 };
@@ -110,23 +110,6 @@ function useCommanderLocation({ token, revision }: Credentials) {
 	// A failed read keeps the last answer as its data, so a brief outage still flies to the last known position.
 	const latest = useCallback(async () => commanderLocation((await refetch()).data), [refetch]);
 	return { location, latest };
-}
-
-function tileFetcher(token: string | undefined, onRefused: () => void): TileFetch {
-	return async (path, signal) => {
-		// Tiles are immutable within a generation, so the browser cache may keep them.
-		const response = await fetch(path, {
-			signal, credentials: "omit", redirect: "error",
-			headers: token ? { authorization: `Bearer ${token}` } : undefined,
-		});
-		if (response.status === 404) return "absent";
-		if (response.status === 401 || response.status === 403) {
-			onRefused();
-			throw new ReaderRefused();
-		}
-		if (!response.ok) throw new FeedHttpError(response.status);
-		return response.arrayBuffer();
-	};
 }
 
 const sameCameraKeys = (a: Record<string, unknown>, b: Record<string, unknown>, keys: readonly string[]) =>

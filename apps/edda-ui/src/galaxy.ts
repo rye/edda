@@ -4,7 +4,6 @@ import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { dashboardSource, performanceReport, portNumber, type DatabaseConfig } from "./config";
-import { densityFeed, densityPath } from "./density";
 import { eddnStatusFeed, eddnStatusPath, eddnStatusReader } from "./eddn-status";
 import { explorerFeeds, explorerReader, type ExplorerReader } from "./explorer";
 import { checkpointFeed } from "./imports";
@@ -106,7 +105,6 @@ export async function galaxy(database?: DatabaseConfig, syncDir?: string, scanTi
 	const pool = database && await connect(database);
 	const local = syncDir && checkpointFeed(syncDir, undefined, scanTimeoutMs);
 	const native = new Map<string, (query: URLSearchParams) => Promise<{ body: string; status?: number }>>();
-	native.set(densityPath, densityFeed(pool || undefined));
 	native.set(eddnStatusPath, eddnStatusFeed(pool ? eddnStatusReader(pool) : undefined));
 	for (const [path, feed] of Object.entries(feeds)) {
 		const sql = (await Bun.file(resolve(dashboardSource, "galaxy", feed.file)).text()).trim();

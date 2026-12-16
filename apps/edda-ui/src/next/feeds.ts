@@ -11,7 +11,8 @@ export interface Landmark {
 	x: Numeric;
 	z: Numeric;
 }
-export type AgeCounts = [Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric];
+/** Systems per age bucket, newest first; the last bucket has unknown ages. */
+export type AgeCounts = Numeric[];
 export interface DensityGrid {
 	width: Numeric;
 	height: Numeric;
@@ -55,16 +56,20 @@ export interface SpanshCoverage {
 }
 export interface EvidenceSource {
 	label: string;
-	observations: Numeric;
+	/** Absent for archives once the single observations are no longer kept. */
+	observations?: Numeric;
 	first_seen?: string | null;
 	last_seen?: string | null;
 }
 export interface CoverageData {
 	spansh_coverage?: SpanshCoverage & { chain: SpanshChain };
-	/** Retained evidence by source, and EDDN live observations per UTC day. */
-	evidence?: { sources?: EvidenceSource[]; eddn_days?: [string, Numeric][] };
+	/** Observations by source, and EDDN live observations per UTC day until `days_until`, or else until the snapshot. */
+	evidence?: { sources?: EvidenceSource[]; eddn_days?: [string, Numeric][]; days_until?: string | null };
+	/** 1 and 2 come from imports and old scans; 3 is stored with the explorer's tiles and has their cells and ages. */
 	schema: Numeric;
 	age_reference?: string;
+	age_months?: Numeric[];
+	age_edges?: string[];
 	systems?: Numeric;
 	populated?: Numeric;
 	population_unknown?: Numeric;
@@ -81,6 +86,10 @@ export interface Snapshot {
 	complete: boolean;
 	resumed_gap_ordinals?: Numeric;
 	data: CoverageData;
+}
+/** The snapshot's data when this app knows its schema. */
+export function supportedData(snapshot?: Snapshot) {
+	return [1, 2, 3].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
 }
 export interface CoverageFeed extends Feed {
 	snapshots?: Partial<Record<"import" | "store", Snapshot>>;
@@ -346,7 +355,7 @@ export function parseExact<T>(text: string, stringKeys?: ReadonlySet<string>): T
 
 export async function expandCoverageGrids(feed: CoverageFeed) {
 	for (const snapshot of [feed.snapshots?.import, feed.snapshots?.store]) {
-		if (Number(snapshot?.data.schema) !== 2) continue;
+		if (![2, 3].includes(Number(snapshot?.data.schema))) continue;
 		for (const grid of [snapshot?.data.galaxy_grid, snapshot?.data.detail_grid]) {
 			if (!grid?.cells_gzip) continue;
 			const bytes = Uint8Array.from(atob(grid.cells_gzip), char => char.charCodeAt(0));

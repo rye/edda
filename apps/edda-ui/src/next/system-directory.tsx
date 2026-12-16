@@ -5,7 +5,6 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
-import { ageLabels } from "./density-map";
 
 export type DirectorySystem = {
 	address: string;
@@ -48,10 +47,9 @@ export type MapCell = {
 	populated: Numeric;
 	ages?: readonly Numeric[];
 	observed?: string;
-	live?: boolean;
-	/** Names the cell's source when it is neither the snapshot nor the live grid. */
+	/** Names the cell's source when it is not the snapshot. */
 	source?: string;
-	/** Labels for `ages` when they are not the snapshot's eight buckets. */
+	/** Labels for `ages`. */
 	ageLabels?: readonly string[];
 };
 const systemsPath = "/v1/galaxy/systems";
@@ -336,8 +334,7 @@ export function CellSystems({ cell, select, close }: {
 	cell: MapCell; select: (row: DirectorySystem) => void; close: () => void;
 }) {
 	const { minX, minZ, maxX, maxZ } = cell;
-	const source = cell.source ?? (cell.live ? "Live grid" : "Snapshot");
-	const labels = cell.ageLabels ?? ageLabels;
+	const source = cell.source ?? "Snapshot";
 	const path = `${systemsPath}?${new URLSearchParams({
 		x0: String(minX), z0: String(minZ), x1: String(maxX), z1: String(maxZ), limit: "50",
 	})}`;
@@ -351,9 +348,9 @@ export function CellSystems({ cell, select, close }: {
 			<div><dt>Cell</dt><dd>X {number(minX)} to {number(maxX)} ly<small>Z {number(minZ)} to {number(maxZ)} ly</small></dd></div>
 			<div><dt>{source}</dt><dd>{number(cell.systems.toString())} systems<small>{number(cell.populated)} populated · {age(cell.observed)}</small></dd></div>
 		</dl>
-		{cell.ages && <details><summary>{cell.source ?? (cell.live ? "Live" : "Snapshot")} observation ages</summary>
-			<dl className="system-sources">{cell.ages.map((count, index) => <div key={labels[index] ?? index}>
-				<dt>{labels[index]}</dt><dd>{number(count)}</dd>
+		{cell.ages && <details><summary>{source} observation ages</summary>
+			<dl className="system-sources">{cell.ages.map((count, index) => <div key={cell.ageLabels?.[index] ?? index}>
+				<dt>{cell.ageLabels?.[index]}</dt><dd>{number(count)}</dd>
 			</div>)}</dl></details>}
 		{results.isPending && <p role="status">Loading systems…</p>}
 		{results.error && <p role="status">{failure(results.error)} <button type="button" onClick={() => void results.refetch()}>Retry</button></p>}

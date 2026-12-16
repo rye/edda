@@ -2,7 +2,7 @@
 use crate::{copy::Rows, send};
 use anyhow::{Context, Result, ensure};
 use edda_galaxy_model::{
-	catalog::{COMMODITIES, MODULES, SHIPS},
+	catalog::{COMMODITIES, MODULES, ONFOOT_MATERIALS, SHIPS},
 	names::{regions, sectors},
 	vocabulary::{ALL, FIRST_NEW_CODE},
 };
@@ -11,7 +11,7 @@ use sqlx::{Connection, PgConnection};
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
 /// What changed after the schema was first in use, in order.
-const CHANGES: [(i32, &str); 4] = [
+const CHANGES: [(i32, &str); 5] = [
 	(
 		71,
 		include_str!("../../migrations/0071_galaxy_region_names.sql"),
@@ -23,6 +23,10 @@ const CHANGES: [(i32, &str); 4] = [
 	(
 		73,
 		include_str!("../../migrations/0073_galaxy_system_unseen.sql"),
+	),
+	(
+		74,
+		include_str!("../../migrations/0074_galaxy_carrier_materials.sql"),
 	),
 	(
 		78,
@@ -137,7 +141,8 @@ fn index_statements() -> impl Iterator<Item = &'static str> {
 		.filter(|statement| !statement.is_empty())
 }
 
-/// Whether the schema is there with its indexes, so that reports can be merged.
+/// Whether the schema is there with its indexes and every change, so that reports
+/// can be merged.
 ///
 /// # Errors
 /// Returns an error if the database cannot be read.
@@ -203,7 +208,10 @@ async fn fill_names(db: &mut PgConnection) -> Result<()> {
 async fn add_terms(db: &mut PgConnection) -> Result<()> {
 	let (mut vocabularies, mut codes, mut names) = (Vec::new(), Vec::new(), Vec::new());
 	for vocabulary in ALL {
-		if matches!(vocabulary.name, "commodity" | "module" | "ship") {
+		if matches!(
+			vocabulary.name,
+			"commodity" | "module" | "ship" | "onfoot_material"
+		) {
 			continue;
 		}
 		for term in vocabulary.terms() {
@@ -277,6 +285,22 @@ async fn add_terms(db: &mut PgConnection) -> Result<()> {
 	.bind(items.iter().map(|one| one.symbol).collect::<Vec<_>>())
 	.bind(items.iter().map(|one| one.game_id).collect::<Vec<_>>())
 	.bind(items.iter().map(|one| one.name).collect::<Vec<_>>())
+	.execute(&mut *db)
+	.await?;
+
+	let items = &*ONFOOT_MATERIALS;
+	sqlx::query(
+		"INSERT INTO galaxy.onfoot_material AS t (id, symbol, game_id, name, category)
+		SELECT * FROM unnest($1::smallint[], $2::text[], $3::bigint[], $4::text[], $5::text[])
+		ON CONFLICT (id) DO UPDATE SET symbol = excluded.symbol, game_id = excluded.game_id,
+			name = excluded.name, category = excluded.category
+		WHERE t IS DISTINCT FROM excluded",
+	)
+	.bind(ids(items.len()))
+	.bind(items.iter().map(|one| one.symbol).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.game_id).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.name).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.category).collect::<Vec<_>>())
 	.execute(db)
 	.await?;
 	Ok(())

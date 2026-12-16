@@ -7,8 +7,8 @@ use crate::{
 use edda_galaxy_model::{
 	names::Naming,
 	report::{
-		BodyKind, BodyName, BodyReport, GASES, MATERIALS, Scan, Signals, StationReport,
-		SystemReport, Unmapped,
+		BodyKind, BodyName, BodyReport, GASES, MATERIALS, MaterialOffers, Scan, Signals,
+		StationReport, SystemReport, Unmapped,
 	},
 	vocabulary::Code,
 };
@@ -29,6 +29,7 @@ pub(crate) enum Table {
 	BodyOrganism,
 	Station,
 	Market,
+	CarrierMaterial,
 	UnmappedFact,
 	/// Groups that a report states as a whole, so that what it leaves out is gone.
 	Group,
@@ -37,7 +38,7 @@ pub(crate) enum Table {
 }
 
 impl Table {
-	pub const ALL: [Self; 15] = [
+	pub const ALL: [Self; 16] = [
 		Self::System,
 		Self::SystemFaction,
 		Self::SystemConflict,
@@ -50,6 +51,7 @@ impl Table {
 		Self::BodyOrganism,
 		Self::Station,
 		Self::Market,
+		Self::CarrierMaterial,
 		Self::UnmappedFact,
 		Self::Group,
 		Self::Sighting,
@@ -69,6 +71,7 @@ impl Table {
 			Self::BodyOrganism => "body_organism",
 			Self::Station => "station",
 			Self::Market => "market",
+			Self::CarrierMaterial => "carrier_material",
 			Self::UnmappedFact => "unmapped_fact",
 			Self::Group => "group",
 			Self::Sighting => "sighting",
@@ -209,6 +212,14 @@ impl Table {
 				"supply",
 				"demand",
 				"commodity_id",
+			],
+			Self::CarrierMaterial => &[
+				"station_id",
+				"observed_at",
+				"is_sale",
+				"materials",
+				"prices",
+				"quantities",
 			],
 			Self::UnmappedFact => &["source", "observed_at", "subject", "path", "value"],
 			Self::Group => &["kind", "id", "body_id", "ring", "at"],
@@ -603,7 +614,7 @@ impl Batch {
 		self.rows(Table::Station)
 			.row()
 			.put(station.id)
-			.put(system.address.to_i64())
+			.put(place.map(|_| system.address.to_i64()))
 			.put(station.observed_at)
 			.put(station.complete.then_some(station.observed_at))
 			.put(market.map(|market| market.observed_at))
@@ -656,6 +667,8 @@ impl Batch {
 			.put(station.ships.as_ref().map(|ships| codes(&ships.items)))
 			.put(station.name.as_deref())
 			.put(station.given_name.as_deref());
+		self.materials(station.id, true, station.material_sales.as_ref());
+		self.materials(station.id, false, station.material_purchases.as_ref());
 		let Some(market) = market else { return };
 		self.group(Group::Market, station.id, 0, 0, market.observed_at);
 		let mut items: Vec<_> = market.items.iter().collect();
@@ -671,6 +684,26 @@ impl Batch {
 				.put(item.demand)
 				.put(item.commodity.known());
 		}
+	}
+
+	fn materials(&mut self, station: i64, is_sale: bool, offers: Option<&MaterialOffers>) {
+		let Some(offers) = offers else { return };
+		let mut items: Vec<_> = offers.items.iter().collect();
+		items.sort_by_key(|item| item.material.known());
+		items.dedup_by_key(|item| item.material.known());
+		self.rows(Table::CarrierMaterial)
+			.row()
+			.put(station)
+			.put(offers.observed_at)
+			.put(is_sale)
+			.put(
+				items
+					.iter()
+					.filter_map(|item| item.material.known())
+					.collect::<Vec<_>>(),
+			)
+			.put(items.iter().map(|item| item.price).collect::<Vec<_>>())
+			.put(items.iter().map(|item| item.quantity).collect::<Vec<_>>());
 	}
 
 	fn unmapped(&mut self, report: &SystemReport) {

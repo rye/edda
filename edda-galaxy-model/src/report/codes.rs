@@ -2,9 +2,9 @@
 use super::{Signals, StationReport, SystemReport};
 use crate::vocabulary::{
 	ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, COMMODITY, CONFLICT_STATUS, CONFLICT_TYPE,
-	Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GOVERNMENT, HAPPINESS, LUMINOSITY, MODULE, POWER,
-	POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP, STATION_SERVICE, STATION_STATE, STATION_TYPE,
-	SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM, Vocabulary,
+	Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GOVERNMENT, HAPPINESS, LUMINOSITY, MODULE,
+	ONFOOT_MATERIAL, POWER, POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP, STATION_SERVICE,
+	STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM, Vocabulary,
 };
 
 /// Gets each code with its vocabulary. A store replaces new values with codes of
@@ -126,6 +126,16 @@ impl StationReport {
 				market.items.iter_mut().map(|item| &mut item.commodity),
 			);
 			each(visit, &COMMODITY, market.prohibited.iter_mut().flatten());
+		}
+		for offers in [&mut self.material_sales, &mut self.material_purchases]
+			.into_iter()
+			.flatten()
+		{
+			each(
+				visit,
+				&ONFOOT_MATERIAL,
+				offers.items.iter_mut().map(|offer| &mut offer.material),
+			);
 		}
 		for (vocabulary, stock) in [(&MODULE, &mut self.modules), (&SHIP, &mut self.ships)] {
 			if let Some(stock) = stock {

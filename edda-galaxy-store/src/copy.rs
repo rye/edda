@@ -6,6 +6,7 @@ const HEADER: &[u8] = b"PGCOPY\n\xff\r\n\0\0\0\0\0\0\0\0\0";
 /// Seconds from the Unix epoch to 2000-01-01, where PostgreSQL starts counting.
 const POSTGRES_EPOCH: i64 = 946_684_800;
 const INT2_OID: u32 = 21;
+const INT4_OID: u32 = 23;
 const FLOAT4_OID: u32 = 700;
 
 /// Rows of one table, ready to be sent.
@@ -122,6 +123,12 @@ impl Field for Time {
 impl Field for [i16] {
 	fn write(&self, out: &mut Vec<u8>) -> bool {
 		write_array(self, INT2_OID, out)
+	}
+}
+
+impl Field for [i32] {
+	fn write(&self, out: &mut Vec<u8>) -> bool {
+		write_array(self, INT4_OID, out)
 	}
 }
 

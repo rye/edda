@@ -40,6 +40,8 @@
 	"system_signal_kind": "Finds the systems with a kind of signal source.",
 	"body_pkey": "Finds the bodies of a system. Every merge uses it.",
 	"body_name": "Finds bodies with names of their own, by the start of the name.",
+	"body_value_pkey": "Finds the value of a body. Every merge uses it.",
+	"body_value_cell": "Finds the valuable bodies in a cube of 32 light-years, for searches near a point.",
 	"ring_pkey": "Finds the rings of a body.",
 	"body_signal_pkey": "Finds the signals of a body or ring.",
 	"body_signal_signal": "Finds the systems with a kind of signal, hotspot or genus.",

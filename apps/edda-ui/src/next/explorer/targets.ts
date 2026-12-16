@@ -3,7 +3,7 @@
 // system. The search itself runs in the API (docs/GALAXY-SEARCH.md).
 import { biology, bodiesPath, kindFilters, reportedAt, type BodyKind, type FoundBody } from "../bodies";
 import type { SearchRequest } from "../search-api";
-import { words } from "../search-modes";
+import { words } from "../words";
 import type { Vec3 } from "./camera";
 import { maxCoordinate, validAddress } from "./url-state";
 

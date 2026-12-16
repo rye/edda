@@ -7,7 +7,10 @@ use edda_galaxy_model::{
 	names::{Naming, address_of, generated_name, naming},
 	spansh,
 };
-use edda_galaxy_search::{Listed, Refused, find_by_name, find_in_area, is_ready, locate};
+use edda_galaxy_search::{
+	Listed, Near, Refused, SystemSearch, WHOLE_GALAXY, find_by_name, find_in_area, find_systems,
+	is_ready, locate,
+};
 use edda_galaxy_store::{Writer, install};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -444,5 +447,107 @@ async fn searches_read_little_of_a_full_sector() -> Result<()> {
 		before = after;
 	}
 	assert_eq!(reads(db).await?.0, scans);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_search_near_a_point_takes_names_and_ages() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let (_database, mut db) = galaxy(&server, &[generated("Wregoe AA-A h3")?]).await?;
+	let db = &mut db;
+	// More than are looked up by name, one for each light-year.
+	sqlx::query(
+		"INSERT INTO galaxy.system (address, x, y, z, name, body_count, updated_at)
+		SELECT 1000 + n, n, 0, 0, 'Crowd ' || n, n % 100, now() - make_interval(hours => n)
+		FROM generate_series(1, 1500) AS n
+		UNION ALL VALUES (1, 40000, 0, 0, 'Crown', 5, now() - interval '9 hours'),
+			(2, 1, 0, 0, 'Crowned', NULL, NULL),
+			(3, 2, 0, 0, 'Crowns', 0, now() + interval '2 days')",
+	)
+	.execute(&mut *db)
+	.await?;
+	let everywhere = Near {
+		center: [0.0; 3],
+		radius_ly: WHOLE_GALAXY,
+		limit: 3,
+	};
+	let starts_with = |prefix: &str| SystemSearch {
+		name_prefix: Some(prefix.into()),
+		..SystemSearch::default()
+	};
+	for (search, radius_ly, expected) in [
+		(
+			starts_with("CROWN"),
+			WHOLE_GALAXY,
+			&["Crowned", "Crowns", "Crown"][..],
+		),
+		(starts_with("crown"), 100.0, &["Crowned", "Crowns"]),
+		(starts_with("wregoe aa"), WHOLE_GALAXY, &["Wregoe AA-A h3"]),
+		// The nearest of too many to look up by name.
+		(
+			starts_with("crowd"),
+			WHOLE_GALAXY,
+			&["Crowd 1", "Crowd 2", "Crowd 3"],
+		),
+		(
+			SystemSearch {
+				max_bodies: Some(5),
+				..starts_with("crown")
+			},
+			WHOLE_GALAXY,
+			&["Crowns", "Crown"],
+		),
+		// Nobody has reported from Crowned, and the report from Crowns is of no use.
+		(
+			SystemSearch {
+				max_age_hours: Some(10),
+				..starts_with("crown")
+			},
+			WHOLE_GALAXY,
+			&["Crown"],
+		),
+		(
+			SystemSearch {
+				min_age_hours: Some(1),
+				..starts_with("crown")
+			},
+			WHOLE_GALAXY,
+			&["Crown"],
+		),
+		(
+			SystemSearch {
+				min_age_hours: Some(700),
+				max_bodies: Some(50),
+				..SystemSearch::default()
+			},
+			WHOLE_GALAXY,
+			&["Crowd 700", "Crowd 701", "Crowd 702"],
+		),
+	] {
+		let near = Near {
+			radius_ly,
+			..everywhere
+		};
+		let found = find_systems(db, &search, &near, TIME).await?;
+		let found_names: Vec<_> = found
+			.rows
+			.iter()
+			.filter_map(|row| row["name"].as_str())
+			.collect();
+		assert_eq!(found_names, expected, "{search:?}");
+		assert!(found.search_complete, "{search:?}");
+	}
+	for impossible in [
+		starts_with(" "),
+		SystemSearch {
+			min_bodies: Some(5),
+			max_bodies: Some(4),
+			..SystemSearch::default()
+		},
+	] {
+		let refused = find_systems(db, &impossible, &everywhere, TIME).await;
+		assert!(refused.unwrap_err().is::<Refused>());
+	}
 	Ok(())
 }

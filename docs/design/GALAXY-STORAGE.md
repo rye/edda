@@ -281,7 +281,7 @@ second row for it, which does no harm.
 
 | Question | Function |
 | --- | --- |
-| Systems by population, society, power, star, factions, conflicts, signal sources, bodies, or fit to colonize | `find_systems` |
+| Systems by name, age, population, society, power, star, factions, conflicts, signal sources, bodies, or fit to colonize | `find_systems` |
 | Bodies by class, surface, materials, signals, rings, reserve level, value and footfall | `find_bodies` |
 | Stations by type, place, pad, owner, services, modules and ships | `find_stations` |
 | Where to buy or sell a commodity, carriers included, and who sells rare goods | `find_markets` |

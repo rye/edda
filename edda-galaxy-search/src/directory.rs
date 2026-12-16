@@ -92,7 +92,7 @@ pub(crate) async fn match_names(
 }
 
 /// A `LIKE` pattern for names that start with a text.
-fn pattern(prefix: &str) -> String {
+pub(crate) fn pattern(prefix: &str) -> String {
 	let mut pattern = String::with_capacity(prefix.len() + 1);
 	for letter in prefix.chars() {
 		if matches!(letter, '%' | '_' | '\\') {

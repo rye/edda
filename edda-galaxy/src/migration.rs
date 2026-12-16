@@ -615,3 +615,6 @@ pub(crate) async fn undo_drop(db: &mut PgConnection) -> Result<()> {
 	sqlx::raw_sql(&format!("BEGIN;{views}")).execute(db).await?;
 	Ok(())
 }
+
+#[cfg(test)]
+mod index_tests;

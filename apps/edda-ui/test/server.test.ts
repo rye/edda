@@ -333,9 +333,9 @@ test("trusted mode identifies itself upstream on dashboard routes only and rerea
 		await writeFile(file, token);
 		expect(await forwarded("/v1/dashboard/database")).toBe(true);
 		expect(await forwarded("/v1/galaxy/system/1")).toBe(true);
-		expect(await forwarded("/v1/dashboard/search/systems", search)).toBe(true);
+		expect(await forwarded("/v1/dashboard/search/galaxy/systems", search)).toBe(true);
 		expect(await forwarded("/v1/dashboard/maintenance", search)).toBe(true);
-		for (const path of ["/v1/commander/context", "/v1/collector/events", "/v1/galaxy/find-system"]) {
+		for (const path of ["/v1/commander/context", "/v1/collector/events", "/v1/galaxy/find-station"]) {
 			expect(await forwarded(path, { method: "POST", body: "{}" })).toBe(false);
 		}
 		const foreign = await fetch(new URL("/v1/dashboard/maintenance", ui.server.url), { ...search, headers: { origin: "https://foreign.example" } });
@@ -461,7 +461,7 @@ test("dashboard searches forward their body and only run for the dashboard's own
 	const body = '{"commodity":"gold","center":[0,0,0]}';
 	const send = (ui: typeof trustedUi, path: string, headers: Record<string, string>) =>
 		fetch(new URL(path, ui.server.url), { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
-	for (const path of ["/v1/dashboard/search/galaxy/markets", "/v1/dashboard/search/galaxy/stations", "/v1/dashboard/search/systems"]) {
+	for (const path of ["/v1/dashboard/search/galaxy/markets", "/v1/dashboard/search/galaxy/stations", "/v1/dashboard/search/galaxy/systems"]) {
 		const own = { origin: trustedUi.server.url.origin, "sec-fetch-site": "same-origin" };
 		const trusted = await send(trustedUi, path, own);
 		expect(trusted.status).toBe(200);

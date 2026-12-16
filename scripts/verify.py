@@ -95,7 +95,7 @@ def main():
         else:
             tests('edda-galaxy', 'postgres', 'eddn_identity', 'online_migration')
             tests('edda-galaxy-store', 'postgres')
-            tests('edda-galaxy-search', 'postgres', 'stations')
+            tests('edda-galaxy-search', 'directory', 'exploration', 'postgres', 'stations')
             tests('edda-galaxy-sync')
             tests('edda-pg-session', 'transactions')
             tests('edda-runtime', 'public_transactions', 'commit_boundary', 'acquisition_renewal_review',

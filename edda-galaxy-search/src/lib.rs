@@ -75,19 +75,16 @@ pub struct Around<T> {
 	/// The name or address of a system to start from, in place of `center`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub near_system: Option<String>,
-	/// 0 to 100000, 100 if left out.
-	#[serde(default = "default_radius")]
-	pub radius_ly: f64,
+	/// 0 to 100000. If left out it is 100, and for systems with a `name_prefix` there
+	/// is no limit.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub radius_ly: Option<f64>,
 	/// Most rows to answer with, 1 to 100, 20 if left out.
 	#[serde(default = "default_limit")]
 	pub limit: usize,
 	/// What to look for.
 	#[serde(default)]
 	pub filter: T,
-}
-
-fn default_radius() -> f64 {
-	100.0
 }
 
 fn default_limit() -> usize {
@@ -117,6 +114,11 @@ pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
 pub(crate) fn refuse(text: impl Into<String>) -> anyhow::Error {
 	Refused(text.into()).into()
 }
+
+/// The radius in light-years of a search that has none.
+pub const DEFAULT_RADIUS: f64 = 100.0;
+/// A radius that has the whole galaxy in it.
+pub const WHOLE_GALAXY: f64 = 100_000.0;
 
 /// How long a search may take. It then answers with what it has.
 pub const DEFAULT_TIME: Duration = Duration::from_secs(4);

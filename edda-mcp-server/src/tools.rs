@@ -8,7 +8,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{
 	ConstructionHaulQuery, ConstructionQuery, MissionsQuery, OwnedShipsQuery,
-	QueryPerformanceQuery, SystemQuery, UnsoldDataQuery,
+	QueryPerformanceQuery, UnsoldDataQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -40,31 +40,6 @@ pub(crate) fn json_result(result: Result<Value>) -> Result<CallToolResult, McpEr
 
 #[tool_router]
 impl Bridge {
-	#[tool(
-		description = "Find the nearest known systems in the local galaxy projection that satisfy every given cutoff: name_prefix, star_classes (main star class without its subtype digit, such as K, N or DA), min_population, max_population, allegiances, min_bodies, max_bodies, max_age_seconds (seen within) and min_age_seconds (not seen since). All cutoffs are optional. A system with an unknown value never satisfies a cutoff on that value, so max_population 0 finds only systems observed to be unpopulated. Star classes, body counts and populations are known for a small share of systems: no match is not evidence of absence. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: limit 20 and radius_ly 100, or no radius when name_prefix is set. An explicit radius also bounds a name search. Rows are nearest first, with decimal-string addresses, null for unknown values and the time the system was last seen. When search_complete is false, the search reached its work budget: results are complete only nearer than searched_radius_ly, and nothing is claimed beyond it.",
-		annotations(
-			read_only_hint = true,
-			destructive_hint = false,
-			idempotent_hint = true,
-			open_world_hint = false
-		)
-	)]
-	async fn find_system(
-		&self,
-		Parameters(args): Parameters<SystemQuery>,
-		ctx: RequestContext<RoleServer>,
-	) -> Result<CallToolResult, McpError> {
-		let operation = async {
-			ensure!(args.is_valid(), "invalid_system_query");
-			self.post("/v1/galaxy/find-system", &serde_json::to_value(args)?)
-				.await
-		};
-		json_result(tokio::select! {
-			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
-			result = operation => result,
-		})
-	}
-
 	#[tool(
 		description = "Query private construction-depot snapshots by market ID, exact station name, or the explicitly docked depot. Supports latest requirements, historical reports, change-only history, commodity filters and as-of source time/sequence. Returns original timestamps, receipts and processed-prefix/cache coverage. Repeated periodic reports retain their own evidence. Contributions are not subtracted from full reports a second time; no journal-file scan occurs per query.",
 		annotations(

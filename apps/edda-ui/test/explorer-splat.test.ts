@@ -81,20 +81,20 @@ describe("stars", () => {
 	const edgeLy = 20 * leafGrid;
 
 	test("nearby main stars keep exact identity in both renderers and don't recolor analytical layers", () => {
-		const lights = stellarResults({ results: [
-			{ system_address: "18446744073709551615", main_star_class: "K4", observed_at: "2026-01-01" },
-			{ system_address: "18446744073709551614", main_star_class: "B" },
-			{ system_address: "1", main_star_class: "Unknown" },
-			{ system_address: 42, main_star_class: "G" },
+		const lights = stellarResults({ rows: [
+			{ address: "18446744073709551615", star_class: "K_giant", updated_at: "2026-01-01" },
+			{ address: "18446744073709551614", star_class: "neutron_star" },
+			{ address: "1", star_class: null },
+			{ address: 42, star_class: "G" },
 		] });
 		expect(lights.size).toBe(2);
-		expect(stellarLight("K4")!.radius).toBeLessThan(stellarLight("B")!.radius);
-		expect(stellarLight("Black Hole")).toBeUndefined();
+		expect(stellarLight("K")!.radius).toBeLessThan(stellarLight("B")!.radius);
+		expect(stellarLight("black_hole")).toBeUndefined();
 		const sources = [points(leaf(systems), edgeLy)];
 		const frame = buildFrame(createFrame(), sources, { layer: "realistic", threshold: null, lights });
 		expect([...frame.lights.keys()]).toEqual([1]);
 		const light = frame.lights.get(1)!;
-		expect(light.label).toBe("K4");
+		expect(light.label).toBe("K giant");
 		const state = renderFrame(createSplatState(), frame, { ...flat, mode: "3d", distance: 60 }, { width: 128, height: 128 });
 		expect([...state.starColors.slice(0, 2)]).toEqual([starPixel, light.pixel]);
 		const data = new Float32Array(2 * instanceStride);

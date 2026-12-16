@@ -9,6 +9,7 @@ import {
 } from "./search-fields";
 import { ageText, modes, sortRows, type Column, type Mode, type Position, type Row, type Sort } from "./search-modes";
 import { systemPosition, SystemSearch, useSystemRecord, type DirectorySystem } from "./system-directory";
+import { words } from "./words";
 
 type Problems = Readonly<Record<string, string>>;
 
@@ -43,7 +44,7 @@ function FieldControl({ field, value, problem, change }: {
 			<legend>{field.label} <span>({chosen.size} chosen)</span></legend>{notes}
 			<div className="search-options">{field.options.map(option => <label key={option}>
 				<input type="checkbox" name={field.key} checked={chosen.has(option)} aria-invalid={described["aria-invalid"]}
-					onChange={() => change(field.options.filter(item => chosen.has(item) !== (item === option)).join(","))} /> {option}
+					onChange={() => change(field.options.filter(item => chosen.has(item) !== (item === option)).join(","))} /> {words(option)}
 			</label>)}</div>
 		</fieldset>;
 	}

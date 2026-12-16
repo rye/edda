@@ -93,7 +93,7 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 				}
 				return bytes ? new Response(bytes.slice(0)) : new Response(null, { status: 404 });
 			}
-			if (url.pathname === "/v1/dashboard/search/systems" && init.method === "POST" && options.stars) {
+			if (url.pathname === "/v1/dashboard/search/galaxy/systems" && init.method === "POST" && options.stars) {
 				return options.stars(JSON.parse(String(init.body)));
 			}
 			if (url.pathname === "/v1/dashboard/search/galaxy/bodies" && init.method === "POST" && options.exploration) {
@@ -566,7 +566,7 @@ test("nearby 3D stars use one bounded search and keep the class while orbiting",
 		explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) },
 		stars: body => {
 			asked.push(body);
-			return Response.json({ results: [{ system_address: "1001", main_star_class: "M2" }] });
+			return Response.json({ rows: [{ address: "1001", star_class: "M" }] });
 		},
 	}, async ({ get, waitFor, key, search }) => {
 		await waitFor(() => get(".explorer-spectrum"));

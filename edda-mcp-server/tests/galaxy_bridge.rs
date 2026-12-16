@@ -3,122 +3,28 @@ mod support;
 use anyhow::{Result, ensure};
 use axum::{
 	Json, Router,
-	extract::{Path, State},
-	http::{HeaderMap, StatusCode},
+	extract::Path,
+	http::{HeaderMap, StatusCode, header::AUTHORIZATION},
 	routing::post,
 };
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
-#[tokio::test]
-async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result<()> {
-	let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
-	let app = Router::new()
-	.route("/v1/galaxy/find-system", post(|State(log):State<Arc<Mutex<Vec<Value>>>>, headers:HeaderMap, Json(query):Json<Value>| async move {
-		if headers.get("authorization").and_then(|h|h.to_str().ok()) != Some("Bearer synthetic-galaxy-reader-credential") { return Err(StatusCode::UNAUTHORIZED); }
-		if query["name_prefix"] == "require-context" { return Err(StatusCode::CONFLICT); }
-		log.lock().unwrap().push(query);
-		Ok(Json(json!({"results":[{"system_address":"18446744073709551615","population":null}],"searched_radius_ly":40.5,"search_complete":false})))
-	}))
-	.with_state(requests.clone());
-	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-	let url = format!("http://{}", listener.local_addr()?);
-	let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-	let token = support::TemporaryToken::new("synthetic-galaxy-reader-credential")?;
-	let mut client = support::Client::start_at(&token.0, &url, None, &[]).await?;
-	let tools = client.request("tools/list", json!({})).await?;
-	let missing_center = client
-		.request(
-			"tools/call",
-			json!({"name":"find_system","arguments":{"name_prefix":"require-context"}}),
-		)
-		.await?;
-	ensure!(
-		missing_center["isError"] == true
-			&& missing_center.to_string().contains("center_unavailable")
-	);
-	verify_system_tool(&mut client, &tools, &requests).await?;
-	client.close().await?;
-	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
-	let mut client = support::Client::start_at(&wrong.0, &url, None, &[]).await?;
-	let result = client
-		.request(
-			"tools/call",
-			json!({"name":"find_system","arguments":{"center":[0,0,0]}}),
-		)
-		.await?;
-	ensure!(result["isError"] == true && result.to_string().contains("401"));
-	client.close().await?;
-	task.abort();
-	Ok(())
-}
-
-async fn verify_system_tool(
-	client: &mut support::Client,
-	tools: &Value,
-	requests: &Mutex<Vec<Value>>,
-) -> Result<()> {
-	let tool = tools["tools"]
-		.as_array()
-		.unwrap()
-		.iter()
-		.find(|t| t["name"] == "find_system")
-		.unwrap();
-	ensure!(tool["annotations"]["readOnlyHint"] == true);
-	let schema = &tool["inputSchema"];
-	ensure!(schema["additionalProperties"] == false && schema.get("required").is_none());
-	ensure!(
-		schema["properties"]["star_classes"]["items"]["enum"]
-			== json!(edda_domain::query::STAR_CLASSES)
-	);
-	for field in [
-		"name_prefix",
-		"max_population",
-		"min_age_seconds",
-		"radius_ly",
-	] {
-		ensure!(schema["properties"][field]["description"].is_string());
-	}
-	let result = client
-		.call(
-			"find_system",
-			json!({"star_classes":["N"],"max_population":0}),
-		)
-		.await?;
-	ensure!(result["results"][0]["system_address"] == "18446744073709551615");
-	ensure!(result["results"][0]["population"].is_null());
-	ensure!(result["search_complete"] == false && result["searched_radius_ly"] == 40.5);
-	client
-		.call("find_system", json!({"name_prefix":"Sol"}))
-		.await?;
-	let sent = requests.lock().unwrap()[..].to_vec();
-	ensure!(
-		sent == [
-			json!({"star_classes":["N"],"max_population":0,"limit":20}),
-			json!({"name_prefix":"Sol","limit":20}),
-		],
-		"omitted cutoffs, center and radius stay omitted: {sent:?}"
-	);
-	for invalid in [
-		json!({"star_classes":["N0"]}),
-		json!({"min_bodies":2,"max_bodies":1}),
-	] {
-		let refused = client
-			.request(
-				"tools/call",
-				json!({"name":"find_system","arguments":invalid}),
-			)
-			.await?;
-		ensure!(refused["isError"] == true && refused.to_string().contains("invalid_system_query"));
-	}
-	ensure!(requests.lock().unwrap().len() == 2);
-	Ok(())
-}
+const TOKEN: &str = "synthetic-galaxy-reader-credential";
 
 /// Answers like the API: with what it was asked, or with why not.
 async fn typed_search(
 	Path(kind): Path<String>,
+	headers: HeaderMap,
 	Json(query): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+	if headers[AUTHORIZATION] != format!("Bearer {TOKEN}") {
+		return (StatusCode::UNAUTHORIZED, Json(json!({})));
+	}
+	if query.get("center").is_none() && query["filter"]["name_prefix"] == "Sol" {
+		return (
+			StatusCode::CONFLICT,
+			Json(json!({"error": "center_unavailable"})),
+		);
+	}
 	if query["filter"]["governments"][0] == "tea party" {
 		return (
 			StatusCode::BAD_REQUEST,
@@ -140,11 +46,17 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let url = format!("http://{}", listener.local_addr()?);
 	let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-	let token = support::TemporaryToken::new("synthetic-galaxy-reader-credential")?;
+	let token = support::TemporaryToken::new(TOKEN)?;
 	let mut client = support::Client::start_at(&token.0, &url, None, &[]).await?;
 	let tools = client.request("tools/list", json!({})).await?;
 	for (tool, kind, arguments) in [
 		("galaxy_systems", "systems", json!({"near_system": "Sol"})),
+		(
+			"galaxy_systems",
+			"systems",
+			json!({"center": [1.0, 2.0, 3.0], "filter": {"name_prefix": "Sol", "max_bodies": 5,
+				"min_age_hours": 24}}),
+		),
 		(
 			"galaxy_bodies",
 			"bodies",
@@ -202,6 +114,19 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 			ensure!(matches, "{tool} sent {answer}");
 		}
 	}
+	refusals(&mut client).await?;
+	client.close().await?;
+	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
+	let mut client = support::Client::start_at(&wrong.0, &url, None, &[]).await?;
+	let call = json!({"name": "galaxy_systems", "arguments": {"near_system": "Sol"}});
+	let result = client.request("tools/call", call).await?;
+	ensure!(result["isError"] == true && result.to_string().contains("401"));
+	client.close().await?;
+	task.abort();
+	Ok(())
+}
+
+async fn refusals(client: &mut support::Client) -> Result<()> {
 	for (arguments, expected, hidden) in [
 		(
 			json!({"filter": {"governments": ["tea party"]}}),
@@ -212,6 +137,11 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 			json!({"near_system": "Nowhere"}),
 			"withheld",
 			"private text",
+		),
+		(
+			json!({"filter": {"name_prefix": "Sol"}}),
+			"center_unavailable",
+			"withheld",
 		),
 	] {
 		let result = client
@@ -227,7 +157,5 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 		);
 		ensure!(!text.contains(hidden), "{text}");
 	}
-	client.close().await?;
-	task.abort();
 	Ok(())
 }

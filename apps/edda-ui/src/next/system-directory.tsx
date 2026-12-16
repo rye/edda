@@ -5,6 +5,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
+import { words } from "./words";
 
 export type DirectorySystem = {
 	address: string;
@@ -154,9 +155,6 @@ function coordinates({ x, y, z }: Position3) {
 function resultLabel(row: DirectorySystem) {
 	return <><strong>{row.name}</strong><small>{coordinates(systemPosition(undefined, row))} · {age(row.updated_at)}</small></>;
 }
-
-/** Turns a name of the API such as `high_metal_content_world` into words. */
-const words = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " ");
 
 function failure(error: Error) {
 	if (error instanceof FeedHttpError) {

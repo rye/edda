@@ -3,7 +3,7 @@ use crate::{
 	App, dashboard,
 	galaxy::{
 		pool_with_options,
-		system_search::tests::{READER, call, json_body, request, routes},
+		test_routes::{READER, call, json_body, request, routes},
 	},
 	tests::{Temp, query_test_app, record_location},
 };
@@ -207,7 +207,21 @@ async fn valuable_bodies(router: &Router, writer: &mut Writer) -> anyhow::Result
 }
 
 async fn every_kind(router: &Router, query: &Value) {
+	let far = json!([5000, 0, 0]);
 	for (kind, query, pointer, expected) in [
+		(
+			"systems",
+			json!({"center": far, "filter": {"name_prefix": "sO"}}),
+			"/rows/0/name",
+			json!("Sol"),
+		),
+		(
+			"systems",
+			json!({"center": far, "radius_ly": 100, "filter": {"name_prefix": "sO"}}),
+			"/rows",
+			json!([]),
+		),
+		("systems", json!({"center": far}), "/rows", json!([])),
 		("stations", query.clone(), "/rows/0/name", json!("Port")),
 		("bodies", query.clone(), "/rows", json!([])),
 		(

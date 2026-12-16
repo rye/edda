@@ -155,8 +155,8 @@ test("EDDN ingest shows capture health and polls only while it is open", async (
 		const outcomes = health()?.nextElementSibling;
 		expect(outcomes?.getAttribute("aria-labelledby")).toBe("eddn-outcomes-heading");
 		expect(outcomes?.textContent).toContain("There is no worker status to read. EDDN capture health, above, says why.");
-		const notes = mount.querySelector(".list-notes")!;
-		expect(notes.textContent).toContain("Event list: Up to date with the worker · 1 listed");
+		// The page after the last event may still be on its way.
+		await until(() => mount.querySelector(".list-notes")?.textContent?.includes("Event list: Up to date with the worker · 1 listed") === true);
 		expect(mount.querySelector(".ingest")?.textContent).not.toMatch(/stale|Inspection gaps|Retained events/);
 		captureUnavailable = true;
 		await act(async () => client.refetchQueries({ queryKey: ["eddn-capture"] }));

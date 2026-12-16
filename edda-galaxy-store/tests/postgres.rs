@@ -472,6 +472,58 @@ async fn hearsay_needs_a_known_system() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
+async fn a_plotted_route_is_no_sighting() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	let route = |at: &str, class: &str| {
+		eddn(
+			"navroute/1",
+			at,
+			&json!({"event": "NavRoute", "Route": [
+				{"StarSystem": NAME, "SystemAddress": ADDRESS, "StarPos": POSITION, "StarClass": class},
+			]}),
+		)
+	};
+	let seen = "SELECT updated_at::text FROM galaxy.system WHERE x = -251.25";
+
+	// It introduces a system, which nobody has seen yet.
+	writer
+		.messages(vec![route("2026-01-05T00:00:00Z", "K")])
+		.await?;
+	let at: Option<String> = sqlx::query_scalar(seen).fetch_one(&mut db).await?;
+	assert_eq!(at, None);
+
+	// A visit counts, even if the route was plotted later.
+	writer
+		.messages(vec![jump("2026-01-02T00:00:00Z", 1000, 0.5, &["Red"])])
+		.await?;
+	let visited = "SELECT updated_at = '2026-01-02T00:00:00Z' AND star_class IS NOT NULL
+		FROM galaxy.system";
+	let is_visited: bool = sqlx::query_scalar(visited).fetch_one(&mut db).await?;
+	assert!(is_visited);
+
+	// Later routes change nothing.
+	let before = versions(&mut db).await?;
+	writer
+		.messages(vec![route("2026-01-06T00:00:00Z", "M")])
+		.await?;
+	assert_eq!(versions(&mut db).await?, before);
+
+	// The other way around gives the same rows.
+	let expected = contents(&mut db).await?;
+	let (_other, mut db, mut writer) = store(&pg).await?;
+	writer
+		.messages(vec![
+			jump("2026-01-02T00:00:00Z", 1000, 0.5, &["Red"]),
+			route("2026-01-05T00:00:00Z", "K"),
+		])
+		.await?;
+	assert_eq!(contents(&mut db).await?, expected);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
 async fn sql_derives_the_same_names() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let (_database, mut db, _writer) = store(&pg).await?;

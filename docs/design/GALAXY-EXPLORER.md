@@ -465,8 +465,11 @@ fall back to defaults and are rewritten.
 provenance stamps: `max(provenance->'v'[*][0])`, excluding the missing-clock
 sentinel `0001-01-01T00:00:00.000000000Z`. It is the expression the store
 rescan and the live density feed already bucket by
-([coverage query](../../edda-galaxy-sync/src/coverage.sql)).
+([coverage query](../../edda-galaxy-sync/src/coverage.sql)). Once the typed tables
+are filled, the tiles use `galaxy.system.updated_at` instead.
 
+- A plotted route does not advance either of them, because plotting it takes
+  nobody to its systems. A system known only from routes has an unknown day.
 - Every projected EDDN journal event for a system patches the system's name
   and coordinates with the message time, so jumps, scans, dockings and signal
   discoveries all advance it.

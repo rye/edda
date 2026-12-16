@@ -957,6 +957,7 @@ fn route(raw: RawRoute<'_>) -> Result<Message> {
 		.into_iter()
 		.map(|hop| {
 			let mut report = system(hop.system.as_ref(), hop.address, hop.position, observed_at)?;
+			report.is_sighting = false;
 			keep(&mut report.unmapped, "", "Route.", hop.unmapped);
 			report.star_class = code(&BODY_CLASS, hop.star_class.as_ref());
 			Ok(report)

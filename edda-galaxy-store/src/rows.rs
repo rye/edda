@@ -452,7 +452,7 @@ impl Batch {
 		self.rows(Table::System)
 			.row()
 			.put(report.address.to_i64())
-			.put(report.observed_at)
+			.put(report.is_sighting.then_some(report.observed_at))
 			.put(complete.map(|society| society.observed_at))
 			.put(factions.as_ref().map(|factions| factions.observed_at))
 			.put(power.map(|power| power.observed_at))

@@ -246,12 +246,16 @@ fn update(
 	)
 }
 
+/// A report without a time, such as a plotted route, only fills blanks. Any
+/// report with a time is newer than a system that nobody has seen.
 fn update_systems() -> String {
+	let newest =
+		"(s.updated_at IS NOT NULL AND (t.updated_at IS NULL OR s.updated_at > t.updated_at))";
 	update(
 		Table::System,
 		&["address"],
 		&[
-			("is_newest", "s.updated_at > t.updated_at".into()),
+			("is_newest", newest.into()),
 			("new_society", newer("society_at", "society_source")),
 			(
 				"new_factions",
@@ -262,7 +266,7 @@ fn update_systems() -> String {
 				"(s.power_at IS NOT NULL AND (t.power_at IS NULL OR s.power_at > t.power_at))".into(),
 			),
 			// A system has either a region or a name, or neither.
-			("new_name", "(s.updated_at > t.updated_at AND s.x IS NOT NULL)".into()),
+			("new_name", format!("({newest} AND s.x IS NOT NULL)")),
 		],
 		|column| match column {
 			"updated_at" | "society_at" | "factions_at" | "power_at" => Rule::Greatest,

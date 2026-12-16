@@ -69,8 +69,9 @@ impl Survey {
 				unmapped,
 			}) => {
 				self.count("messages", 1);
-				let address = address_of(&system);
-				self.count("systems only named", 1);
+				let address = system.as_deref().and_then(address_of);
+				self.count("systems only named", usize::from(system.is_some()));
+				self.count("stations without a place", usize::from(system.is_none()));
 				self.count(
 					"systems found by their names",
 					usize::from(address.is_some()),
@@ -144,6 +145,13 @@ impl Survey {
 			);
 			self.count("module lists", usize::from(station.modules.is_some()));
 			self.count("ship lists", usize::from(station.ships.is_some()));
+			for offers in [&station.material_sales, &station.material_purchases]
+				.into_iter()
+				.flatten()
+			{
+				self.count("lists of on-foot materials", 1);
+				self.count("offers of on-foot materials", offers.items.len());
+			}
 		}
 		for Unmapped {
 			subject,

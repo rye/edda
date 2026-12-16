@@ -10,6 +10,7 @@ use sqlx::PgConnection;
 use std::{fmt, time::Duration};
 
 mod body;
+mod directory;
 mod history;
 mod market;
 mod mining;
@@ -20,13 +21,14 @@ mod system;
 mod terms;
 
 pub use body::{BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies};
+pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
 pub use market::{
 	MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets, find_trades,
 };
 pub use mining::{HotspotSearch, Hotspots, MaterialSearch, find_hotspots, find_materials};
 pub use near::Near;
-pub use place::{Place, StationRead, SystemRead, locate, read_station, read_systems};
+pub use place::{Place, StationRead, SystemRead, locate, positions, read_station, read_systems};
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
 pub use system::{BodyCount, SystemSearch, find_systems};
 pub use terms::list_terms;
@@ -88,6 +90,10 @@ fn default_limit() -> usize {
 	20
 }
 
+/// Versions of the schema that the searches need: its indexes and the changes that
+/// they read.
+const NEEDED: [i32; 4] = [70, 71, 76, 78];
+
 /// Whether the schema is there with its indexes. Without them every search would
 /// read whole tables.
 ///
@@ -98,7 +104,8 @@ pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
 		.fetch_one(&mut *db)
 		.await?;
 	Ok(exists
-		&& sqlx::query_scalar("SELECT EXISTS (SELECT FROM galaxy.migration WHERE version = 71)")
+		&& sqlx::query_scalar("SELECT $1 <@ ARRAY(SELECT version FROM galaxy.migration)")
+			.bind(NEEDED.as_slice())
 			.fetch_one(db)
 			.await?)
 }

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Read};
 
-const LANDMARKS: [&str; 8] = [
+pub const LANDMARKS: [&str; 8] = [
 	"Sol",
 	"HIP 76875",
 	"Shinrarta Dezhra",

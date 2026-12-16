@@ -70,11 +70,10 @@
 			<div class="storage-table-wrap"><table><caption>Tables · row counts are estimates</caption><thead><tr><th>Table</th><th>Table + TOAST</th><th>Indexes</th><th>Total</th><th>Live rows</th><th>Dead rows</th><th>Last vacuum</th><th>Last analyze</th></tr></thead><tbody id="storage-tables"></tbody></table></div>
 			<div class="storage-table-wrap"><table><caption>Largest indexes</caption><thead><tr><th>Index</th><th>Table</th><th>Size</th><th>Scans since stats reset</th></tr></thead><tbody id="storage-indexes"></tbody></table></div>
 			<section class="maintenance-panel" aria-label="Maintenance controls">
-				<h2>Maintenance</h2><p class="storage-help">Preview an operation, then apply that bounded batch. Vacuum makes space reusable inside PostgreSQL; it does not shrink files on disk.</p>
+				<h2>Maintenance</h2><p class="storage-help">Preview an operation, then apply it. Vacuum makes space reusable inside PostgreSQL; it does not shrink files on disk.</p>
 				<div class="maintenance-controls">
-					<label>Operation<select id="maintenance-action"><option value="vacuum">Vacuum + analyze table</option><option value="analyze">Analyze table</option><option value="purge_evidence">Purge unreferenced evidence older than 30 days</option><option value="compact_baseline">Compact baseline chunks</option></select></label>
-					<label id="maintenance-table-label">Table<select id="maintenance-table"><option value="entity">entity</option><option value="evidence">evidence</option><option value="baseline_chunk">baseline_chunk</option><option value="baseline_system">baseline_system</option></select></label>
-					<label id="maintenance-limit-label" hidden>Batch limit<input id="maintenance-limit" type="number" min="1" max="10000" value="1000"></label>
+					<label>Operation<select id="maintenance-action"><option value="vacuum">Vacuum + analyze table</option><option value="analyze">Analyze table</option></select></label>
+					<label id="maintenance-table-label">Table<select id="maintenance-table"><option value="system">system</option><option value="body">body</option><option value="ring">ring</option><option value="body_signal">body_signal</option><option value="station">station</option><option value="market">market</option></select></label>
 					<button id="maintenance-preview" type="button">Preview operation</button><button id="maintenance-apply" class="primary" type="button" disabled>Apply previewed operation</button>
 				</div>
 				<p id="maintenance-status" role="status">No operation selected for execution.</p><pre id="maintenance-result" hidden tabindex="0"></pre>

@@ -9,8 +9,8 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_store::{
-	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, install,
-	is_ready, load, thin_history,
+	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, description,
+	fill_values, install, is_ready, load, thin_history,
 };
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -146,6 +146,37 @@ fn record(at: &str, body: &Value) -> Message {
 	Message::Systems(vec![report])
 }
 
+/// What a carrier or other station sells and buys on foot, by name and quantity.
+fn materials(
+	at: &str,
+	station: i64,
+	sales: &[(&str, i32)],
+	purchases: Option<&[(&str, i32)]>,
+) -> Message {
+	let sales: serde_json::Map<_, _> = sales
+		.iter()
+		.enumerate()
+		.map(|(id, (name, stock))| {
+			(
+				id.to_string(),
+				json!({"name": name, "price": 10, "stock": stock}),
+			)
+		})
+		.collect();
+	let purchases = purchases.map(|purchases| {
+		let list = purchases.iter();
+		list.map(|(name, left)| json!({"name": name, "price": 20, "outstanding": left}))
+			.collect::<Vec<_>>()
+	});
+	let envelope = json!({
+		"$schemaRef": "https://eddn.edcd.io/schemas/fcmaterials_capi/1",
+		"header": {"gameversion": "CAPI-Live-market"},
+		"message": {"event": "FCMaterials", "timestamp": at, "MarketID": station, "CarrierID": "A1B-C2D",
+			"Items": {"sales": sales, "purchases": purchases}},
+	});
+	eddn::read(envelope.to_string().as_bytes()).unwrap()
+}
+
 /// Every row of the tables that hold the present, with names in place of IDs that
 /// depend on the order of reports.
 async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
@@ -165,8 +196,10 @@ async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
 		("ring", "SELECT * FROM galaxy.ring"),
 		("body_signal", "SELECT * FROM galaxy.body_signal"),
 		("body_claim", "SELECT * FROM galaxy.body_claim"),
+		("body_value", "SELECT * FROM galaxy.body_value"),
 		("station", "SELECT * FROM galaxy.station"),
 		("market", "SELECT * FROM galaxy.market"),
+		("carrier_material", "SELECT * FROM galaxy.carrier_material"),
 	] {
 		let json: Vec<Value> = sqlx::query_scalar(&format!(
 			"SELECT (to_jsonb(t) - '{{controlling_faction,faction_id,first_faction,second_faction}}'::text[])
@@ -225,6 +258,14 @@ fn messages() -> Vec<Message> {
 		"2026-01-05T02:00:00Z",
 		&[("gold", 12, 6), ("tritium", 9, 5)],
 	));
+	messages.push(materials(
+		"2026-01-04T03:00:00Z",
+		128_000_000,
+		&[("aerogel", 2), ("graphene", 1)],
+		Some(&[("weaponschematic", 4)]),
+	));
+	// Nothing is for sale anymore, and what it buys is unknown.
+	messages.push(materials("2026-01-05T03:00:00Z", 128_000_000, &[], None));
 	messages
 }
 
@@ -237,10 +278,9 @@ async fn any_order_gives_the_same_rows() -> Result<()> {
 	assert_eq!(
 		written,
 		Written {
-			reports: 11,
+			reports: 13,
 			unplaced: 0,
-			misplaced: 0,
-			rejected: 0
+			..Written::default()
 		}
 	);
 	let expected = contents(&mut db).await?;
@@ -252,7 +292,7 @@ async fn any_order_gives_the_same_rows() -> Result<()> {
 		let mut first = messages();
 		let mut rest = first.split_off(7);
 		first.rotate_left(turn % 7);
-		rest.rotate_left(turn % 4);
+		rest.rotate_left(turn % 6);
 		if turn > 7 {
 			first.reverse();
 			rest.reverse();
@@ -277,6 +317,151 @@ async fn repeated_reports_write_nothing() -> Result<()> {
 		writer.messages(vec![message]).await?;
 	}
 	assert_eq!(versions(&mut db).await?, before);
+	Ok(())
+}
+
+/// A scan of the body of [`record`] as a planet of some class.
+fn planet(at: &str, class: &str, state: Option<&str>, mass: f64) -> Message {
+	eddn(
+		"journal/1",
+		at,
+		&json!({
+			"event": "Scan", "BodyID": 2, "BodyName": format!("{NAME} 1"), "PlanetClass": class,
+			"TerraformState": state, "MassEM": mass, "SurfaceTemperature": 300.0,
+		}),
+	)
+}
+
+async fn values(db: &mut PgConnection) -> Result<Vec<(i64, i16, i32, f32)>> {
+	Ok(
+		sqlx::query_as("SELECT system_address, body_id, value_cr, x FROM galaxy.body_value")
+			.fetch_all(db)
+			.await?,
+	)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_merge_brings_the_value_of_a_body_up_to_date() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	let address = i64::try_from(ADDRESS)?;
+	let row = |value, x| vec![(address, 2, value, x)];
+	let mut merge = async |message| writer.messages(vec![message]).await;
+
+	let water = |day, state, mass| {
+		planet(
+			&format!("2026-01-{day:02}T00:00:00Z"),
+			"Water world",
+			state,
+			mass,
+		)
+	};
+	merge(water(2, Some("Terraformable"), 1.0)).await?;
+	assert_eq!(values(&mut db).await?, row(1_229_057, -251.25));
+	merge(water(1, Some(""), 5.0)).await?;
+	let found = values(&mut db).await?;
+	assert_eq!(found, row(1_229_057, -251.25), "an older report");
+	merge(water(3, Some("Terraformable"), 2.0)).await?;
+	let heavier = values(&mut db).await?;
+	assert!(heavier[0].2 > 1_229_057, "{heavier:?}");
+
+	// The system is all that this report is about.
+	sqlx::raw_sql("UPDATE galaxy.body_value SET x = 0")
+		.execute(&mut db)
+		.await?;
+	merge(jump("2026-01-04T00:00:00Z", 1_000, 0.5, &["Red"])).await?;
+	assert_eq!(values(&mut db).await?, heavier);
+
+	merge(planet("2026-01-05T00:00:00Z", "Icy body", Some(""), 1.0)).await?;
+	assert_eq!(values(&mut db).await?, []);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn stored_bodies_get_their_values_in_steps() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, _writer) = store(&pg).await?;
+	// Far apart, so that they need more than one step. Those with an even ID are
+	// worth it.
+	sqlx::raw_sql(
+		"ALTER TABLE galaxy.body SET (fillfactor = 10);
+		INSERT INTO galaxy.system (address, x, y, z)
+		SELECT n, n, 0, 0 FROM generate_series(1, 60) AS n;
+		INSERT INTO galaxy.body (system_address, body_id, class, mass_earths)
+		SELECT n, id, CASE WHEN id % 2 = 0 THEN 108 ELSE 105 END, 1
+		FROM generate_series(1, 60) AS n, generate_series(1, 1000) AS id",
+	)
+	.execute(&mut db)
+	.await?;
+	fill_values(&mut db).await?;
+	let filled = values(&mut db).await?;
+	assert_eq!(filled.len(), 30_000);
+	assert!(
+		filled
+			.iter()
+			.all(|row| row.1 % 2 == 0 && row.2 == filled[0].2)
+	);
+	let steps: Vec<i64> = sqlx::query_scalar(
+		"SELECT step FROM galaxy.progress WHERE task LIKE 'values %' ORDER BY step",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	assert!(steps.len() > 1, "{steps:?}");
+
+	// After a stop it goes on with the first step that is not done, and doesn't
+	// look again at what the steps before have stored.
+	sqlx::raw_sql(&format!(
+		"TRUNCATE galaxy.body_value;
+		DELETE FROM galaxy.progress WHERE task LIKE 'values %' AND step > {}",
+		steps[0]
+	))
+	.execute(&mut db)
+	.await?;
+	fill_values(&mut db).await?;
+	let rest = values(&mut db).await?.len();
+	assert!(0 < rest && rest < filled.len(), "{rest}");
+
+	// With another formula it starts again and corrects what is stored.
+	sqlx::raw_sql(
+		"UPDATE galaxy.progress SET task = 'values 1' WHERE task LIKE 'values %';
+		UPDATE galaxy.body_value SET value_cr = 1;
+		INSERT INTO galaxy.body_value (system_address, x, y, z, value_cr, body_id)
+		SELECT n, n, 0, 0, 1, 1 FROM generate_series(1, 60) AS n",
+	)
+	.execute(&mut db)
+	.await?;
+	fill_values(&mut db).await?;
+	let mut again = values(&mut db).await?;
+	again.sort_by_key(|row| (row.0, row.1));
+	let mut filled = filled;
+	filled.sort_by_key(|row| (row.0, row.1));
+	assert_eq!(again, filled);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_footfall_is_never_taken_back() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let reports = [Some(false), Some(true), Some(false), None];
+	for turn in 0..4 {
+		let (_database, mut db, mut writer) = store(&pg).await?;
+		for at in 0..4 {
+			let day = (at + turn) % 4;
+			let at = format!("2026-01-{:02}T00:00:00Z", day + 1);
+			writer
+				.messages(vec![scan(&at, 100.0, reports[day])])
+				.await?;
+		}
+		let claim: (Option<bool>, String) = sqlx::query_as(
+			"SELECT footfall, (observed_at AT TIME ZONE 'UTC')::date::text FROM galaxy.body_claim",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(claim, (Some(true), "2026-01-04".into()), "turn {turn}");
+	}
 	Ok(())
 }
 
@@ -519,6 +704,215 @@ async fn a_plotted_route_is_no_sighting() -> Result<()> {
 		])
 		.await?;
 	assert_eq!(contents(&mut db).await?, expected);
+	Ok(())
+}
+
+const PORT: i64 = 128_000_000;
+const CARRIER: i64 = 3_700_000_000;
+
+/// One message of each kind, the station that it is about, and whether somebody
+/// was in the system to send it.
+fn each_kind() -> Vec<(&'static str, Value, Option<i64>, bool)> {
+	let station = |id: i64, kind: &str| json!({"MarketID": id, "StationName": "Example", "StationType": kind});
+	let event = |name: &str, fields: Value| {
+		let mut event = json!({"event": name});
+		let fields = fields.as_object().unwrap().clone();
+		event.as_object_mut().unwrap().extend(fields);
+		event
+	};
+	let trade = |goods: &str, id: i64| json!({"systemName": NAME, "stationName": "Example", "marketId": id, goods: []});
+	let body = json!({"BodyID": 2, "BodyName": format!("{NAME} 1")});
+	let materials = json!({"MarketID": CARRIER, "CarrierID": "A1B-C2D", "Items": []});
+	vec![
+		("journal/1", event("FSDJump", json!({})), None, true),
+		("journal/1", event("Location", json!({})), None, true),
+		(
+			"journal/1",
+			event("CarrierJump", station(CARRIER, "FleetCarrier")),
+			Some(CARRIER),
+			true,
+		),
+		(
+			"journal/1",
+			event("Docked", station(PORT, "Coriolis")),
+			Some(PORT),
+			true,
+		),
+		("journal/1", event("Scan", body.clone()), None, true),
+		(
+			"journal/1",
+			event("SAASignalsFound", body.clone()),
+			None,
+			true,
+		),
+		("scanbarycentre/1", json!({"BodyID": 1}), None, true),
+		("fssbodysignals/1", body.clone(), None, true),
+		("fssdiscoveryscan/1", json!({"BodyCount": 2}), None, true),
+		("fssallbodiesfound/1", json!({"Count": 2}), None, true),
+		("fsssignaldiscovered/1", json!({"signals": []}), None, true),
+		("navbeaconscan/1", json!({"NumBodies": 2}), None, true),
+		(
+			"approachsettlement/1",
+			json!({"MarketID": PORT, "Name": "Example"}),
+			Some(PORT),
+			true,
+		),
+		(
+			"scanorganic/1",
+			json!({"BodyID": 2, "ScanType": "Log", "Species": "$Codex_Ent_Bacterial_01_Name;"}),
+			None,
+			true,
+		),
+		("commodity/3", trade("commodities", PORT), Some(PORT), true),
+		(
+			"outfitting/2",
+			trade("modules", CARRIER),
+			Some(CARRIER),
+			true,
+		),
+		("outfitting/3", trade("modules", PORT), Some(PORT), true),
+		("shipyard/2", trade("ships", PORT), Some(PORT), true),
+		// A port stays where it is, and a carrier may have left.
+		(
+			"dockinggranted/1",
+			station(PORT, "Unknown"),
+			Some(PORT),
+			true,
+		),
+		(
+			"dockingdenied/1",
+			station(PORT, "Coriolis"),
+			Some(PORT),
+			true,
+		),
+		(
+			"dockinggranted/1",
+			station(CARRIER, "FleetCarrier"),
+			Some(CARRIER),
+			false,
+		),
+		(
+			"dockingdenied/1",
+			station(CARRIER, "Unknown"),
+			Some(CARRIER),
+			false,
+		),
+		(
+			"fcmaterials_journal/1",
+			materials.clone(),
+			Some(CARRIER),
+			false,
+		),
+		("fcmaterials_capi/1", materials, Some(CARRIER), false),
+		// Nobody has to fly a plotted route.
+		(
+			"navroute/1",
+			json!({"Route": [{"StarSystem": NAME, "SystemAddress": ADDRESS, "StarPos": POSITION}]}),
+			None,
+			false,
+		),
+	]
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn one_rule_says_when_things_were_last_seen() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	let dock = |id: i64, kind: &str| {
+		let fields = json!({"event": "Docked", "MarketID": id, "StationName": "Example", "StationType": kind});
+		eddn("journal/1", "2026-01-01T00:00:00Z", &fields)
+	};
+	writer
+		.messages(vec![dock(PORT, "Coriolis"), dock(CARRIER, "FleetCarrier")])
+		.await?;
+	let mut expected = [
+		"2026-01-01 00:00:00".to_owned(),
+		"2026-01-01 00:00:00".into(),
+		"2026-01-01 00:00:00".into(),
+	];
+	for (hour, (schema, fields, station, is_seen)) in (1..).zip(each_kind()) {
+		let (day, hour) = (2 + hour / 24, hour % 24);
+		let at = format!("2026-01-{day:02}T{hour:02}:00:00Z");
+		let merged = writer.messages(vec![eddn(schema, &at, &fields)]).await?;
+		assert_eq!(merged.reports, 1, "{schema} {fields}");
+		let at = format!("2026-01-{day:02} {hour:02}:00:00");
+		if is_seen {
+			expected[0].clone_from(&at);
+		}
+		match station {
+			Some(PORT) => expected[1] = at,
+			Some(_) => expected[2] = at,
+			None => {}
+		}
+		let found: Vec<String> = sqlx::query_scalar(
+			"SELECT (at AT TIME ZONE 'UTC')::text FROM (
+				SELECT 0, updated_at FROM galaxy.system UNION ALL
+				SELECT id, updated_at FROM galaxy.station) AS t (id, at) ORDER BY id",
+		)
+		.fetch_all(&mut db)
+		.await?;
+		assert_eq!(found, expected, "{schema} {fields}");
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_list_of_materials_does_not_place_the_carrier() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let place = address_of(NAME).context("a name")?.parts().0;
+	// Docking at the carrier, in another system each time.
+	let docked = |at: &str, number: u64| {
+		let address = SystemAddress::from_parts(place, number).unwrap();
+		eddn(
+			"journal/1",
+			at,
+			&json!({"event": "Docked", "SystemAddress": address.get(), "StarSystem": format!("Own name {number}"),
+				"MarketID": CARRIER, "StationName": "A1B-C2D", "StationType": "FleetCarrier",
+				"StationServices": ["dock"], "LandingPads": {"Small": 4, "Medium": 4, "Large": 8}}),
+		)
+	};
+	let messages = || {
+		vec![
+			docked("2026-01-01T00:00:00Z", 1),
+			docked("2026-01-02T00:00:00Z", 2),
+			materials("2026-01-03T00:00:00Z", CARRIER, &[("aerogel", 2)], None),
+		]
+	};
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	// An unknown carrier is not stored.
+	let unknown = writer.messages(vec![messages().remove(2)]).await?;
+	assert_eq!((unknown.reports, unknown.unplaced), (0, 1));
+	assert_eq!(contents(&mut db).await?, [] as [&str; 0]);
+
+	for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]] {
+		let (_database, mut db, mut writer) = store(&pg).await?;
+		for message in order {
+			writer.messages(vec![messages().remove(message)]).await?;
+		}
+		let found: (i64, String, String) = sqlx::query_as(
+			"SELECT s.system_address >> 38, to_char(updated_at AT TIME ZONE 'UTC', 'DD'),
+				to_char(placed_at AT TIME ZONE 'UTC', 'DD') FROM galaxy.station AS s",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(found, (2, "03".into(), "02".into()), "{order:?}");
+		// The carrier may have left both systems since somebody docked.
+		let seen: Vec<String> = sqlx::query_scalar(
+			"SELECT to_char(updated_at AT TIME ZONE 'UTC', 'DD') FROM galaxy.system ORDER BY address",
+		)
+		.fetch_all(&mut db)
+		.await?;
+		assert_eq!(seen, ["01", "02"], "{order:?}");
+		let list: (bool, Vec<String>, Vec<i32>, Vec<i32>) = sqlx::query_as(
+			"SELECT is_sale, (SELECT array_agg(symbol ORDER BY id) FROM galaxy.onfoot_material
+				WHERE id = ANY(materials)), prices, quantities FROM galaxy.carrier_material",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(list, (true, vec!["aerogel".into()], vec![10], vec![2]));
+	}
 	Ok(())
 }
 
@@ -776,8 +1170,12 @@ async fn each_message_has_its_outcome() -> Result<()> {
 }
 
 /// How often the tables were read whole and by key. A session reports this when
-/// it ends, so this waits until no other is left.
+/// it ends, so this waits until no other is left. Its own session reports too, but
+/// not more than once a second unless it is told to.
 async fn reads(db: &mut PgConnection) -> Result<(i64, i64)> {
+	sqlx::raw_sql("SELECT pg_stat_force_next_flush()")
+		.execute(&mut *db)
+		.await?;
 	while sqlx::query_scalar(
 		"SELECT EXISTS (SELECT FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid())",
@@ -790,7 +1188,7 @@ async fn reads(db: &mut PgConnection) -> Result<(i64, i64)> {
 	Ok(sqlx::query_as(
 		"SELECT sum(seq_scan)::bigint, sum(idx_scan)::bigint FROM pg_stat_user_tables
 		WHERE schemaname = 'galaxy' AND relname IN ('system', 'body', 'ring', 'body_signal',
-			'station', 'market', 'system_faction', 'system_conflict', 'system_power')",
+			'station', 'market', 'system_faction', 'system_conflict', 'system_power', 'body_value')",
 	)
 	.fetch_one(db)
 	.await?)
@@ -821,5 +1219,61 @@ async fn a_merge_finds_rows_by_key() -> Result<()> {
 	let after = reads(&mut db).await?;
 	assert_eq!(after.0, before.0);
 	assert!(after.1 > before.1);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn every_table_and_index_is_described_once() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, _writer) = store(&pg).await?;
+	let relations: Vec<(String, bool)> = sqlx::query_as(
+		"SELECT relname::text, obj_description(oid, 'pg_class') IS NOT NULL FROM pg_class
+		WHERE relnamespace = 'galaxy'::regnamespace AND relkind IN ('r', 'i')",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	for (name, has_comment) in relations {
+		assert_ne!(
+			description(&name).is_some(),
+			has_comment,
+			"{name} needs a comment in the schema or a line in descriptions.json, and not both"
+		);
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn an_interrupted_index_is_built_again() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (database, mut db, mut writer) = store(&pg).await?;
+	let usable = "SELECT indisvalid FROM pg_index
+		WHERE indexrelid = to_regclass('galaxy.system_region')";
+	let is_usable: bool = sqlx::query_scalar(usable).fetch_one(&mut db).await?;
+	assert!(is_usable);
+
+	sqlx::query("DELETE FROM galaxy.migration WHERE version = 77")
+		.execute(&mut db)
+		.await?;
+	sqlx::query(
+		"UPDATE pg_index SET indisvalid = false
+		WHERE indexrelid = to_regclass('galaxy.system_region')",
+	)
+	.execute(&mut db)
+	.await?;
+	// Writers need not wait for it, and it does not matter how many build it.
+	assert!(is_ready(&mut db).await?);
+	writer.messages(messages()).await?;
+	let mut other = database.connect().await?;
+	let (one, two) = tokio::join!(install(&mut db), install(&mut other));
+	one?;
+	two?;
+	let is_usable: bool = sqlx::query_scalar(usable).fetch_one(&mut db).await?;
+	assert!(is_usable);
+	let times: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.migration WHERE version = 77")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(times, 1);
 	Ok(())
 }

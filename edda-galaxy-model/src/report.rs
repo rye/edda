@@ -8,7 +8,11 @@
 //! complete group may replace an older one. An incomplete group fills in what
 //! is missing.
 mod codes;
-use crate::{address::SystemAddress, names::Naming, vocabulary::Code};
+use crate::{
+	address::SystemAddress,
+	names::Naming,
+	vocabulary::{Code, FIRST_NEW_CODE},
+};
 use chrono::{DateTime, Utc};
 pub use codes::Visit;
 use serde_json::Value;
@@ -48,15 +52,38 @@ pub enum Source {
 	Eddn = 3,
 }
 
+/// Where somebody was who sent a report about a system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Witness {
+	/// In the system. Dumps pass on what such people reported.
+	InSystem,
+	/// Anywhere. They plotted a route through the system.
+	OnRoute,
+	/// At a station that was in the system at some time. The report does not say
+	/// where the station is now.
+	AtStation {
+		/// What [`can_move`] says of the station.
+		can_move: bool,
+	},
+}
+
+/// Whether a station with this code of [`STATION_TYPE`](crate::vocabulary::STATION_TYPE)
+/// can be in another system by now. Carriers and megaships can, and so can a
+/// station of which nobody knows what it is.
+#[must_use]
+pub fn can_move(kind: Option<i16>) -> bool {
+	matches!(kind, None | Some(7..=9 | FIRST_NEW_CODE..))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SystemReport {
 	pub address: SystemAddress,
 	pub source: Source,
-	/// When somebody last reported anything about the system.
+	/// When the report was made. [`SystemReport::seen_at`] says whether somebody was
+	/// in the system then.
 	pub observed_at: Time,
-	/// Whether the report is from somebody who was in the system. A plotted route
-	/// only passes through it, so it does not say when the system was last seen.
-	pub is_sighting: bool,
+	/// Where the one who sent the report was.
+	pub witness: Witness,
 	/// The system's name and how it relates to the address.
 	pub name: Option<(Box<str>, Naming)>,
 	/// Light-years from Sol. The game places systems on a grid of 1/32
@@ -481,6 +508,10 @@ pub struct StationReport {
 	pub market: Option<Market>,
 	pub modules: Option<Stock>,
 	pub ships: Option<Stock>,
+	/// What the bar of a carrier sells to commanders on foot.
+	pub material_sales: Option<MaterialOffers>,
+	/// What the bar of a carrier buys from them.
+	pub material_purchases: Option<MaterialOffers>,
 }
 
 impl StationReport {
@@ -509,6 +540,8 @@ impl StationReport {
 			market: None,
 			modules: None,
 			ships: None,
+			material_sales: None,
+			material_purchases: None,
 		}
 	}
 }
@@ -548,14 +581,39 @@ pub struct Stock {
 	pub items: Vec<Code>,
 }
 
+/// Every material that a carrier sells, or every one that it buys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaterialOffers {
+	pub observed_at: Time,
+	pub items: Vec<MaterialOffer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaterialOffer {
+	pub material: Code,
+	pub price: i32,
+	/// How many are for sale, or how many the carrier still wants.
+	pub quantity: i32,
+}
+
 impl SystemReport {
+	/// When somebody was in the system, if the report proves that anybody was. This
+	/// is the only rule for when a system was last seen, whatever the source.
+	#[must_use]
+	pub fn seen_at(&self) -> Option<Time> {
+		match self.witness {
+			Witness::InSystem | Witness::AtStation { can_move: false } => Some(self.observed_at),
+			Witness::OnRoute | Witness::AtStation { can_move: true } => None,
+		}
+	}
+
 	#[must_use]
 	pub fn new(address: SystemAddress, source: Source, observed_at: Time) -> Self {
 		Self {
 			address,
 			source,
 			observed_at,
-			is_sighting: true,
+			witness: Witness::InSystem,
 			name: None,
 			position: None,
 			place_is_hearsay: false,

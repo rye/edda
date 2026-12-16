@@ -7,9 +7,10 @@ import { dashboardRouter } from "../src/next/shell";
 import { feedFixtures } from "./next-fixtures";
 
 const address = "18446744073709551615";
-const first = { address: "99", name: "Aster", x: -30, y: 2, z: -10, observed_at: "0001-01-01T00:00:00.000000000Z" };
-const second = { address, name: "Aster Reach", x: 10, y: 2, z: 10, observed_at: "2026-01-01T00:00:00Z" };
+const first = { address: "99", name: "Aster", position_ly: [-30, 2, -10], updated_at: null };
+const second = { address, name: "Aster Reach", position_ly: [10, 2, 10], updated_at: "2026-01-01T00:00:00Z" };
 const systems = "/v1/galaxy/systems";
+const answer = (systems: object[], search_complete = true) => Response.json({ systems, search_complete });
 
 async function dashboard(path: string, scenario: (fixture: {
 	get: <T extends Element>(selector: string) => T | null;
@@ -115,13 +116,14 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(get('.system-search-popover [role="status"]')?.textContent).toBe("Searching systems…");
 		await waitFor(() => queries.length === 2);
 		expect(queries[0].signal.aborted).toBe(true);
-		await act(async () => queries[1].reply(Response.json([first, second])));
+		await act(async () => queries[1].reply(answer([first, second], false)));
 		await waitFor(() => get('[role="option"]'));
 		expect(input.getAttribute("aria-controls")).toBe(get('[role="listbox"]')!.id);
 		expect(input.getAttribute("aria-expanded")).toBe("true");
 		expect(get('[role="listbox"]')!.textContent).toContain("Age unknown");
+		expect(get('.system-search-popover [role="status"]')?.textContent).toBe("2 systems found. Type more of the name to narrow the list.");
 		expect(get('[role="listbox"]')!.textContent).toContain("X -30 · Y 2 · Z -10 ly");
-		await act(async () => queries[0].reply(Response.json([{ ...first, name: "Stale result" }])));
+		await act(async () => queries[0].reply(answer([{ ...first, name: "Stale result" }])));
 		expect(get('[role="listbox"]')!.textContent).not.toContain("Stale result");
 		await key("Escape", input);
 		expect(get('[role="listbox"]')).toBeNull();
@@ -184,7 +186,7 @@ test("clicking a cell sends its exact box and keeps snapshot evidence above the 
 		if (url.pathname === `/v1/galaxy/system/${address}`) return detail();
 		if (url.searchParams.has("x0")) {
 			bounds.push(url.searchParams);
-			return Response.json([second, first]);
+			return answer([second, first]);
 		}
 		return new Response(null, { status: 400 });
 	});

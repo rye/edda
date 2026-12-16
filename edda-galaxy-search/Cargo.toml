@@ -17,6 +17,7 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-r
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+chrono = "0.4"
 edda-galaxy-store = { path = "../edda-galaxy-store" }
 edda-test-support = { path = "../edda-test-support" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -10,6 +10,12 @@ use std::{future::Future, pin::Pin, time::Duration};
 
 pub const MAX_READER_ROLES: usize = 64;
 
+/// Ends a transaction that a request left open on a pooled connection, which a
+/// request canceled during `BEGIN` can do. It counts only the time between two
+/// statements, and is longer than the API lets a whole reader request take, so
+/// it does not end a transaction that is in use.
+pub const IDLE_TRANSACTION_TIMEOUT: (&str, &str) = ("idle_in_transaction_session_timeout", "10000");
+
 pub type AdditionalReaderAudit =
 	for<'a> fn(
 		&'a mut PgConnection,
@@ -54,6 +60,7 @@ pub fn public_reader_pool(
 	let options = options.options([
 		("default_transaction_read_only", "on"),
 		("statement_timeout", "5000"),
+		IDLE_TRANSACTION_TIMEOUT,
 		("search_path", "pg_catalog,public"),
 	]);
 	let checks = public_reader_checks(audit_error, additional_audit);

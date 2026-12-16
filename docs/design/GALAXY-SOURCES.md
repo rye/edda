@@ -65,12 +65,40 @@ cannot introduce or rename a system, and applies only if the stored name is the
 same.
 
 `NavRoute` lists the systems of a plotted route, and nobody has to fly it. It can
-introduce a system and fill in what is unknown about it. It never changes when a
-system was last seen, and a system known only from routes has no such time.
+introduce a system and fill in what is unknown about it.
 
 `commodity`, `outfitting` and `shipyard` messages give a system's name without
 its address. The station's ID identifies the station; a generated name also gives
 the address.
+
+`dockinggranted`, `dockingdenied`, `fcmaterials_journal` and `fcmaterials_capi`
+messages have only the market ID and the name of a station, and do not say where
+it is. So they need a stored station with that market ID, and leave it where it
+is. `station.placed_at` keeps the time of the place if the station was seen
+later, so that a report from between the two still moves a carrier.
+
+## When something was last seen
+
+`SystemReport::seen_at` is the only rule for the last-seen time of a system. Dumps
+and messages of every kind go through it.
+
+| The report | Station last seen | System last seen |
+| --- | --- | --- |
+| Is from somebody in the system | If the report is about one | Yes |
+| Has only the ID of a station that stays where it is | Yes | Yes |
+| Has only the ID of a carrier, a megaship, or a station of an unknown type | Yes | No, it can be elsewhere by now |
+| Is a plotted route | | No |
+
+A system that is known only from routes has no last-seen time.
+
+## What carriers trade on foot
+
+Both forms give the same two lists: what the carrier sells, and what it buys. A
+newer list replaces the older one of its side. A side that the message leaves out
+stays as it was, and an empty side means that there is nothing. An order with
+nothing left is not stored, because nobody can use it and the journal does not
+say on which side it was. A message with an impossible offer is rejected: a
+negative price or quantity, no name, or the same material twice.
 
 ## What is left out on purpose
 
@@ -81,10 +109,14 @@ the address.
 | EDDN | Stations in lists of signals | Docking reports say more. Carriers are kept, as the place where they were last seen. |
 | EDDN | `NumBodies` of `NavBeaconScan` | It counts belt clusters, so it is not the number of bodies. |
 | EDDN | `ApproachSettlement` without a market ID | Surface sites that are not stations. |
-| EDDN | `CodexEntry`, `DockingGranted`, `DockingDenied`, `FCMaterials` | No search uses them yet. |
+| EDDN | `CodexEntry` | No search uses them yet. |
+| EDDN | The pad of `DockingGranted`, and the reason of `DockingDenied` | They are about the ship. A number does not say how large the pad is, and a denied ship does not say which pads there are. |
+| EDDN | `ScanOrganic` with the type `Analyse` | It repeats what two samples said, and can be done elsewhere. |
 | EDDN | Average prices, brackets and flags of commodities | They follow from the commodity, the supply and the demand. |
 | EDDN | Prices of modules | One price per module and station would be as large as the markets, and no search uses it. |
+| EDDN | The total size of a carrier's order for materials | What is left of the order is stored. |
 | EDDN | Who caused a conflict zone, and its threat level | The kind of the zone says its strength. |
 | EDDN | Messages of the Legacy galaxy, and test messages | Another galaxy. |
 
 A field that is in neither this list nor the model is kept as an unmapped fact.
+Messages of a schema that the model does not know are counted as `unknown`.

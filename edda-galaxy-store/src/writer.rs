@@ -3,13 +3,15 @@ use crate::{
 	names::Names,
 	rows::{Batch, Table},
 	send,
+	values::merge_values,
 };
 use anyhow::{Context, Result};
 use edda_galaxy_model::{
 	address::SystemAddress,
-	eddn::Message,
+	eddn::{Message, UNKNOWN_SCHEMA},
 	names::{Naming, address_of},
-	report::{BodyName, Ring, Source, StationReport, SystemReport, Unmapped},
+	report::{BodyName, Ring, Source, StationReport, SystemReport, Unmapped, Witness, can_move},
+	vocabulary::Code,
 };
 use sqlx::{Connection, PgConnection};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +27,8 @@ pub struct Written {
 	pub misplaced: u64,
 	/// Records or messages that could not be read or stored.
 	pub rejected: u64,
+	/// Messages of a kind that the model does not know.
+	pub unknown: u64,
 }
 
 /// What became of one message.
@@ -50,6 +54,7 @@ impl std::ops::AddAssign for Written {
 		self.unplaced += other.unplaced;
 		self.misplaced += other.misplaced;
 		self.rejected += other.rejected;
+		self.unknown += other.unknown;
 	}
 }
 
@@ -62,8 +67,11 @@ pub struct Writer {
 	pub(crate) names: Names,
 }
 
+/// A station and facts without a place in the model, as a message reports them.
+type Station = (Box<StationReport>, Vec<Unmapped>);
+
 /// Serializes merging, so that each merge sees what others have stored.
-const LOCK: i64 = 0x6d65_7267_6521;
+pub(crate) const LOCK: i64 = 0x6d65_7267_6521;
 
 impl Writer {
 	/// # Errors
@@ -227,10 +235,13 @@ impl Writer {
 					unmapped,
 				} => {
 					named_senders.push(number);
-					named.push((system, station, unmapped));
+					named.push((system, (station, unmapped)));
 					Outcome::Unplaced
 				}
-				Message::Nothing(reason) => Outcome::Nothing(reason),
+				Message::Nothing(reason) => {
+					written.unknown += u64::from(reason == UNKNOWN_SCHEMA);
+					Outcome::Nothing(reason)
+				}
 			});
 		}
 		let hearsay = self.check_hearsay(&reports).await?;
@@ -254,6 +265,8 @@ impl Writer {
 				written.unplaced += 1;
 			}
 		}
+		// Those without a place can only add to a station that is there.
+		stations.sort_by_key(|report| report.position.is_none());
 		written.reports += self.reports(stations).await?;
 		Ok((written, outcomes))
 	}
@@ -301,6 +314,9 @@ impl Writer {
 					.with_context(|| format!("failed to merge {}", table.name()))?;
 			}
 		}
+		merge_values(&mut tx)
+			.await
+			.context("failed to merge the values of bodies")?;
 		tx.commit().await?;
 		Ok(())
 	}
@@ -347,11 +363,86 @@ impl Writer {
 		Ok(reports.iter().map(check).collect())
 	}
 
-	/// Finds the systems of stations that are reported with only the name of their
+	/// Finds the systems of stations that are reported without the address of their
 	/// system, and returns nothing for one whose system is not stored.
 	async fn place(
 		&mut self,
-		named: Vec<(Box<str>, Box<StationReport>, Vec<Unmapped>)>,
+		stations: Vec<(Option<Box<str>>, Station)>,
+	) -> Result<Vec<Option<SystemReport>>> {
+		let mut named = Vec::new();
+		let mut without_system = Vec::new();
+		let mut is_named = Vec::with_capacity(stations.len());
+		for (system, station) in stations {
+			is_named.push(system.is_some());
+			match system {
+				Some(system) => named.push((system, station)),
+				None => without_system.push(station),
+			}
+		}
+		let named = self.place_by_name(named).await?;
+		let without_system = self.place_by_id(without_system, &named).await?;
+		let (mut named, mut without_system) = (named.into_iter(), without_system.into_iter());
+		Ok(is_named
+			.into_iter()
+			.map(|is_named| {
+				let next = if is_named {
+					named.next()
+				} else {
+					without_system.next()
+				};
+				next.flatten()
+			})
+			.collect())
+	}
+
+	/// Reports about stations that the store or one of the `placed` reports has.
+	/// The messages say nothing about the place, and neither do these reports.
+	async fn place_by_id(
+		&mut self,
+		stations: Vec<Station>,
+		placed: &[Option<SystemReport>],
+	) -> Result<Vec<Option<SystemReport>>> {
+		if stations.is_empty() {
+			return Ok(Vec::new());
+		}
+		let kind = |station: &StationReport| station.kind.as_ref().and_then(Code::known);
+		let ids: Vec<_> = stations.iter().map(|(station, _)| station.id).collect();
+		let stored: Vec<(i64, i64, Option<i16>)> = sqlx::query_as(
+			"SELECT id, system_address, kind FROM galaxy.station WHERE id = ANY($1)",
+		)
+		.bind(ids)
+		.fetch_all(&mut self.db)
+		.await?;
+		let mut known: HashMap<_, _> = placed
+			.iter()
+			.flatten()
+			.flat_map(|report| {
+				let stations = report.stations.iter();
+				stations.map(|one| (one.id, (report.address, kind(one))))
+			})
+			.collect();
+		known.extend(stored.into_iter().filter_map(|(id, address, kind)| {
+			Some((id, (SystemAddress::from_i64(address)?, kind)))
+		}));
+		Ok(stations
+			.into_iter()
+			.map(|(station, unmapped)| {
+				let &(address, known_kind) = known.get(&station.id)?;
+				let mut report = SystemReport::new(address, Source::Eddn, station.observed_at);
+				report.witness = Witness::AtStation {
+					can_move: can_move(known_kind.or(kind(&station))),
+				};
+				report.place_is_hearsay = true;
+				report.stations.push(*station);
+				report.unmapped = unmapped;
+				Some(report)
+			})
+			.collect())
+	}
+
+	async fn place_by_name(
+		&mut self,
+		named: Vec<(Box<str>, Station)>,
 	) -> Result<Vec<Option<SystemReport>>> {
 		if named.is_empty() {
 			return Ok(Vec::new());
@@ -389,7 +480,7 @@ impl Writer {
 		}
 		Ok(named
 			.into_iter()
-			.map(|(system, station, unmapped)| {
+			.map(|(system, (station, unmapped))| {
 				let address = match address_of(&system) {
 					Some(address) => address,
 					None => SystemAddress::from_i64((*by_name.get(&system.to_lowercase())?)?)?,

@@ -1,7 +1,7 @@
 //! Stations near a point.
 use crate::{
 	Found, Near,
-	near::{Best, Shell, walk},
+	near::{Best, Otherwise, Shell, walk_or},
 	refuse,
 	terms::{codes, faction, goods, name_of, names_of},
 };
@@ -18,13 +18,11 @@ use std::time::Duration;
 const SURFACE: &str = "10, 11, 12, 13, 14, 16";
 /// Codes of [`STATION_TYPE`] for carriers, which move.
 pub(crate) const CARRIERS: &str = "8, 9";
-/// Stations with a large pad, for those whose pads nobody reported: types that
-/// always have one.
-const LARGE: &str =
-	"(t.large_pads > 0 OR (t.large_pads IS NULL AND t.kind IN (1, 2, 3, 4, 5, 8, 9, 10)))";
-/// The same with a medium or large pad.
-const MEDIUM: &str = "(t.medium_pads > 0 OR t.large_pads > 0
-	OR (t.large_pads IS NULL AND t.kind IN (1, 2, 3, 4, 5, 6, 8, 9, 10)))";
+/// The size of the largest pad of a station `t`, from 1 to 3. If nobody reported
+/// the pads, it is the one that every station of the type has.
+const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
+		THEN CASE WHEN t.kind IN (1, 2, 3, 4, 5, 8, 9, 10) THEN 3 WHEN t.kind = 6 THEN 2 END
+	WHEN t.large_pads > 0 THEN 3 WHEN t.medium_pads > 0 THEN 2 WHEN t.small_pads > 0 THEN 1 END";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -92,7 +90,8 @@ pub struct StationSearch {
 	pub modules: Vec<ModuleFilter>,
 	/// Every one of these ships for sale, for example anaconda.
 	pub ships: Vec<String>,
-	/// The smallest pad that will do.
+	/// The smallest pad that will do. Without a report of the pads, the pads that
+	/// every station of the type has count.
 	pub min_pad: Option<Pad>,
 	/// Any of these allegiances.
 	pub allegiances: Vec<String>,
@@ -104,7 +103,8 @@ pub struct StationSearch {
 	pub faction: Option<String>,
 	/// Farthest from the arrival star in light-seconds.
 	pub max_arrival_ls: Option<f32>,
-	/// Last reported within so many hours.
+	/// Last reported within so many hours. If services, modules or ships are asked
+	/// for, the lists of those must be as new.
 	pub max_age_hours: Option<i32>,
 }
 
@@ -121,7 +121,8 @@ pub async fn find_stations(
 ) -> Result<Found> {
 	let filter = Filter::new(db, search).await?;
 	let limit = i64::try_from(near.limit)?;
-	walk(db, near, Best::Nearest, time, |shell| {
+	let few = filter.few().map(Otherwise::Few);
+	walk_or(db, near, Best::Nearest, time, few, |shell| {
 		filter.statement(limit, shell)
 	})
 	.await
@@ -169,7 +170,17 @@ impl Filter {
 			.await?;
 			ensure!(
 				!found.is_empty(),
-				refuse(format!("unknown module {module:?}"))
+				refuse(format!(
+					"no module is like {:?}{}{}",
+					module.name,
+					module
+						.class
+						.map_or_else(String::new, |class| format!(" of class {class}")),
+					module
+						.rating
+						.as_ref()
+						.map_or_else(String::new, |rating| format!(" with rating {rating}")),
+				))
 			);
 			modules.push(found);
 		}
@@ -190,6 +201,26 @@ impl Filter {
 		})
 	}
 
+	/// A statement for the IDs of the stations with the modules and ships, if any
+	/// are asked for.
+	fn few(&self) -> Option<QueryBuilder<'static, Postgres>> {
+		(!self.modules.is_empty() || !self.ships.is_empty()).then(|| {
+			let mut query = QueryBuilder::new("SELECT t.id FROM galaxy.station AS t WHERE true");
+			self.push_goods(&mut query);
+			query
+		})
+	}
+
+	/// Adds the conditions for the modules and ships of a station `t`.
+	fn push_goods(&self, query: &mut QueryBuilder<'static, Postgres>) {
+		if !self.ships.is_empty() {
+			query.push(" AND t.ships @> ").push_bind(self.ships.clone());
+		}
+		for fitting in &self.modules {
+			query.push(" AND t.modules && ").push_bind(fitting.clone());
+		}
+	}
+
 	fn statement(&self, limit: i64, shell: &Shell) -> QueryBuilder<'static, Postgres> {
 		let mut query = QueryBuilder::new("SELECT f.distance, ");
 		query.push(answer("f"));
@@ -198,18 +229,20 @@ impl Filter {
 		query.push(" AS distance FROM galaxy.station AS t WHERE ");
 		shell.bound(&mut query, "t");
 		self.push(&mut query);
-		query.push(" ORDER BY distance LIMIT ").push_bind(limit);
-		query.push(") AS f ORDER BY f.distance");
+		query.push(" ORDER BY distance, t.system_address, t.id LIMIT ");
+		query.push_bind(limit);
+		query.push(") AS f ORDER BY f.distance, f.system_address, f.id");
 		query
 	}
 
 	/// Adds the conditions for a row `t` of `galaxy.station`.
 	pub fn push(&self, query: &mut QueryBuilder<'static, Postgres>) {
 		let search = &self.search;
-		// A carrier that was asked for by type or name counts too.
+		// A carrier that was asked for by type or name counts too. Only carriers
+		// report who may dock, which tells them apart when the type is unknown.
 		if !search.include_carriers && self.types.is_empty() && search.name.is_none() {
 			query.push(format!(
-				" AND (t.kind IS NULL OR t.kind NOT IN ({CARRIERS}))"
+				" AND t.docking_access IS NULL AND (t.kind IS NULL OR t.kind NOT IN ({CARRIERS}))"
 			));
 		}
 		if let Some(name) = &search.name {
@@ -224,7 +257,6 @@ impl Filter {
 			("t.kind = ANY(", &self.types),
 			("t.services @> (", &self.services),
 			("t.economy = ANY(", &self.trader),
-			("t.ships @> (", &self.ships),
 			("t.allegiance = ANY(", &self.allegiances),
 			("t.government = ANY(", &self.governments),
 			("(t.economies || t.economy) && (", &self.economies),
@@ -234,20 +266,9 @@ impl Filter {
 				query.push_bind(codes.clone()).push(")");
 			}
 		}
-		for fitting in &self.modules {
-			query.push(" AND t.modules && ").push_bind(fitting.clone());
-		}
-		match search.min_pad {
-			None => {}
-			Some(Pad::Small) => {
-				query.push(format!(" AND (t.small_pads > 0 OR {MEDIUM})"));
-			}
-			Some(Pad::Medium) => {
-				query.push(format!(" AND {MEDIUM}"));
-			}
-			Some(Pad::Large) => {
-				query.push(format!(" AND {LARGE}"));
-			}
+		self.push_goods(query);
+		if let Some(pad) = search.min_pad {
+			query.push(format!(" AND {LARGEST_PAD} >= {}", pad as i16 + 1));
 		}
 		if let Some(faction) = self.faction {
 			query.push(" AND t.faction_id = ").push_bind(faction);
@@ -255,10 +276,31 @@ impl Filter {
 		if let Some(most) = search.max_arrival_ls {
 			query.push(" AND t.arrival_ls <= ").push_bind(most);
 		}
-		if let Some(hours) = search.max_age_hours {
-			query.push(" AND t.updated_at >= now() - make_interval(hours => ");
-			query.push_bind(hours).push(")");
+		for (column, counts) in [
+			("docked_at", !self.services.is_empty()),
+			("modules_at", !self.modules.is_empty()),
+			("ships_at", !self.ships.is_empty()),
+			("updated_at", true),
+		] {
+			if counts {
+				push_age(query, column, search.max_age_hours);
+			}
 		}
+	}
+}
+
+/// Adds the condition that a time of a station `t` is within so many hours.
+pub(crate) fn push_age(
+	query: &mut QueryBuilder<'static, Postgres>,
+	column: &str,
+	hours: Option<i32>,
+) {
+	if let Some(hours) = hours {
+		query.push(format!(
+			" AND t.{column} >= now() - make_interval(hours => "
+		));
+		// Nothing is older, and the server refuses times before its calendar.
+		query.push_bind(hours.clamp(0, 1_000_000)).push(")");
 	}
 }
 
@@ -285,12 +327,15 @@ pub(crate) fn answer(t: &str) -> String {
 			'state', {state},
 			'docking_access', {access},
 			'pads', jsonb_build_object('small', {t}.small_pads, 'medium', {t}.medium_pads, 'large', {t}.large_pads),
+			'largest_pad', ('{{small,medium,large}}'::text[])[{largest_pad}],
 			'services', {services},
 			'updated_at', {t}.updated_at,
+			'docked_at', {t}.docked_at,
 			'market_at', {t}.market_at,
 			'modules_at', {t}.modules_at,
 			'ships_at', {t}.ships_at)",
 		kind = name_of(&STATION_TYPE, &format!("{t}.kind")),
+		largest_pad = LARGEST_PAD.replace("t.", &format!("{t}.")),
 		allegiance = name_of(&ALLEGIANCE, &format!("{t}.allegiance")),
 		government = name_of(&GOVERNMENT, &format!("{t}.government")),
 		economy = name_of(&ECONOMY, &format!("{t}.economy")),

@@ -25,7 +25,10 @@ pub struct Near {
 
 /// What a statement about one shell needs to know.
 pub(crate) struct Shell {
-	pub cells: Vec<i32>,
+	/// The map cells to read, or the stations if they are known already. With
+	/// neither only the distance counts.
+	cells: Vec<i32>,
+	stations: Option<Vec<i64>>,
 	pub center: [f64; 3],
 	/// Only what is farther away than this.
 	pub inner: f64,
@@ -89,19 +92,36 @@ impl Shell {
 		cells.dedup();
 		Self {
 			cells,
+			stations: None,
 			center,
 			inner,
 			outer,
 		}
 	}
 
+	/// The whole radius, for a statement that finds its rows by something else than
+	/// their place.
+	pub fn whole(near: &Near) -> Self {
+		Self {
+			cells: Vec::new(),
+			stations: None,
+			center: near.center,
+			inner: 0.0,
+			outer: near.radius_ly,
+		}
+	}
+
 	/// Adds the conditions for the position in a table with `x`, `y` and `z`.
 	pub fn bound(&self, query: &mut QueryBuilder<'_, Postgres>, table: &str) {
-		query.push(format!(
-			"galaxy.cell({table}.x, {table}.y, {table}.z) = ANY("
-		));
-		query.push_bind(self.cells.clone());
-		query.push(") AND ");
+		if let Some(stations) = &self.stations {
+			query.push(format!("{table}.id = ANY("));
+			query.push_bind(stations.clone()).push(") AND ");
+		} else if !self.cells.is_empty() {
+			query.push(format!(
+				"galaxy.cell({table}.x, {table}.y, {table}.z) = ANY("
+			));
+			query.push_bind(self.cells.clone()).push(") AND ");
+		}
 		self.distance(query, table);
 		query.push(" <= ").push_bind(self.outer);
 		if self.inner > 0.0 {
@@ -165,6 +185,97 @@ pub(crate) fn walk<'a>(
 	})
 }
 
+/// Stations that a search reads one by one instead of walking.
+const FEW: i64 = 1_000;
+
+/// From this radius in light-years a statement that reads the best first is tried
+/// before the walk. Nearer, too few of the best are within the radius, and farther
+/// a walk reads too many stations.
+const WIDE: f64 = 50.0;
+
+/// How to search the whole radius at once, without walking.
+pub(crate) enum Otherwise {
+	/// Selects the IDs of the stations that can match. If there are only a few,
+	/// the answer comes from them.
+	Few(QueryBuilder<'static, Postgres>),
+	/// Gives the answer with the best first, so a wide radius ends early.
+	Whole(QueryBuilder<'static, Postgres>),
+}
+
+impl Otherwise {
+	/// The rows of the whole radius, or nothing if this is not the way.
+	async fn rows(
+		self,
+		db: &mut PgConnection,
+		near: &Near,
+		time: Duration,
+		statement: &(dyn Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync),
+	) -> Result<Option<Vec<PgRow>>> {
+		let mut few = match self {
+			Self::Whole(whole) => return run(db, whole, time).await,
+			Self::Few(few) => few,
+		};
+		let start = Instant::now();
+		few.push(" LIMIT ").push_bind(FEW + 1);
+		let Some(ids) = run(db, few, time).await? else {
+			return Ok(None);
+		};
+		if ids.len() > usize::try_from(FEW)? {
+			return Ok(None);
+		}
+		let ids = ids.iter().map(|row| row.try_get(0));
+		let mut all = Shell::whole(near);
+		all.stations = Some(ids.collect::<Result<_, _>>()?);
+		run(db, statement(&all), time.saturating_sub(start.elapsed())).await
+	}
+}
+
+/// [`walk`] for stations, with another way to a complete answer. Each way gets
+/// half of the time, and what the first leaves goes to the second.
+pub(crate) fn walk_or<'a>(
+	db: &'a mut PgConnection,
+	near: &'a Near,
+	best: Best,
+	time: Duration,
+	otherwise: Option<Otherwise>,
+	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync + 'a,
+) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
+	Box::pin(async move {
+		near.check()?;
+		let start = Instant::now();
+		let left = || time.saturating_sub(start.elapsed());
+		let whole = |rows: Vec<PgRow>| -> Result<Found> {
+			Ok(Found {
+				rows: rows
+					.iter()
+					.map(|row| row.try_get("row"))
+					.collect::<Result<_, _>>()?,
+				search_complete: true,
+				searched_radius_ly: near.radius_ly,
+			})
+		};
+		match otherwise {
+			None => walk_unchecked(db, near, best, time, &statement).await,
+			Some(first @ Otherwise::Whole(_)) if near.radius_ly >= WIDE => {
+				match first.rows(db, near, time / 2, &statement).await? {
+					Some(rows) => whole(rows),
+					None => walk_unchecked(db, near, best, left(), &statement).await,
+				}
+			}
+			Some(second) => {
+				let found = walk_unchecked(db, near, best, time / 2, &statement).await?;
+				if found.search_complete {
+					return Ok(found);
+				}
+				match second.rows(db, near, left(), &statement).await? {
+					Some(rows) => whole(rows),
+					None => Ok(found),
+				}
+			}
+		}
+	})
+}
+
 /// [`walk`] for more rows than an answer may have.
 pub(crate) async fn walk_unchecked(
 	db: &mut PgConnection,
@@ -212,7 +323,7 @@ pub(crate) async fn walk_unchecked(
 }
 
 /// Runs one statement, or returns nothing if it takes too long.
-async fn run(
+pub(crate) async fn run(
 	db: &mut PgConnection,
 	mut query: QueryBuilder<'static, Postgres>,
 	time: Duration,
@@ -228,7 +339,9 @@ async fn run(
 	.bind(time.as_millis().max(1).to_string())
 	.execute(&mut *tx)
 	.await?;
-	let result = query.build().fetch_all(&mut *tx).await;
+	// A statement that is kept can get a plan for any values, which could not use
+	// an index for the start of a name.
+	let result = query.build().persistent(false).fetch_all(&mut *tx).await;
 	let timeout = |error: &sqlx::Error| {
 		error
 			.as_database_error()

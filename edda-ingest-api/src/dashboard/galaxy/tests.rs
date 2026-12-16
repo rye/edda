@@ -4,7 +4,7 @@ use axum::{
 	body::{Body, to_bytes},
 	http::Request,
 };
-use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgConnection, postgres::PgPoolOptions};
 use tower::ServiceExt;
 
 const READER: &str = "Bearer synthetic-reader-audience-token";
@@ -166,6 +166,13 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 	Ok(())
 }
 
+/// The pages read only status, summaries and tiles, so no test keeps the tables
+/// that hold facts about the galaxy.
+async fn migrate(db: &mut PgConnection) -> anyhow::Result<()> {
+	edda_galaxy::migrate_online(db).await?;
+	edda_test_support::drop_retained_tables(db).await
+}
+
 async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {
 	let response = router
 		.clone()
@@ -193,7 +200,7 @@ async fn query_performance_lists_and_selects_stored_statements() -> anyhow::Resu
 	let router = router(test_app(&fixture), None, Some(pool));
 	let missing = read_feed(&router, "query-performance?hours=1").await?;
 	assert_eq!(missing["status"], "migration_required");
-	edda_galaxy::migrate(&mut db).await?;
+	migrate(&mut db).await?;
 	sqlx::raw_sql(
 		r"
 		INSERT INTO edda_galaxy.query_statement (query_id, first_seen, last_seen, text)
@@ -256,7 +263,7 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 		"migration_required"
 	);
 
-	edda_galaxy::migrate(&mut db).await?;
+	migrate(&mut db).await?;
 	let empty = new_router();
 	let progress = read_feed(&empty, "imports").await?;
 	assert_eq!(progress["status"], "available");
@@ -360,6 +367,9 @@ const WRITE_TIMINGS: &str = r"
 			SELECT at, process, 'import', phase, 1, 60, 7, 7, 0, 4 FROM finish,
 				(VALUES ('before', 'baseline_chunk'), ('after', 'record_chunk')) v(process, phase)
 			UNION ALL
+			SELECT at, process, 'import', 'slow_write', 1, 60, maximum, maximum, 0, bucket FROM finish,
+				(VALUES ('fast', 3, 3), ('slow', 5000000000, 32)) v(process, maximum, bucket)
+			UNION ALL
 			SELECT at - interval '8 days', 'expired', 'import', 'expired', 1, 1, 0, 0, 0, 1 FROM finish
 			UNION ALL
 			SELECT at + interval '1 minute', 'future', 'import', 'future', 1, 1, 0, 0, 0, 1 FROM finish
@@ -385,7 +395,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 
 	let missing = read_feed(&new_router(), "write-timing").await?;
 	assert_eq!(missing["status"], "migration_required");
-	edda_galaxy::migrate(&mut db).await?;
+	migrate(&mut db).await?;
 	let empty = new_router();
 	assert_eq!(
 		read_feed(&empty, "write-timing").await?["phases"],
@@ -401,7 +411,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(payload["status"], "available");
 	assert!(payload["sampled_at_unix"].is_u64());
 	let phases = payload["phases"].as_array().unwrap();
-	assert_eq!(phases.len(), 3);
+	assert_eq!(phases.len(), 4);
 	let entity = &phases[0];
 	assert_eq!(entity["source_kind"], "eddn");
 	assert_eq!(entity["phase"], "entity_upsert");
@@ -449,6 +459,12 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 	assert_eq!(phases[2]["phase"], "record_chunk");
 	assert_eq!(phases[2]["latest"]["rows_per_second"], 2.0);
 	assert_eq!(phases[2]["trend"].as_array().unwrap().len(), 2);
+	// Only the third and the last bucket are filled. The last one has no upper
+	// bound of its own, so the longest time stands for it.
+	assert_eq!(phases[3]["phase"], "slow_write");
+	assert_eq!(phases[3]["latest"]["p50_micros"], 3);
+	assert_eq!(phases[3]["latest"]["p90_micros"], 5_000_000_000_u64);
+	assert_eq!(phases[3]["latest"]["p99_micros"], 5_000_000_000_u64);
 	Ok(())
 }
 
@@ -475,7 +491,7 @@ async fn galaxy_imports_classify_sources_from_maintenance_status() -> anyhow::Re
 	let pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate(&mut db).await?;
+	migrate(&mut db).await?;
 	let pool = PgPoolOptions::new()
 		.connect_with(database.options())
 		.await?;

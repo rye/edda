@@ -2,16 +2,17 @@
 use crate::{copy::Rows, send};
 use anyhow::{Context, Result, ensure};
 use edda_galaxy_model::{
-	catalog::{COMMODITIES, MODULES, SHIPS},
+	catalog::{COMMODITIES, MODULES, ONFOOT_MATERIALS, SHIPS},
 	names::{regions, sectors},
 	vocabulary::{ALL, FIRST_NEW_CODE},
 };
 use sqlx::{Connection, PgConnection};
+use std::time::Duration;
 
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
 /// What changed after the schema was first in use, in order.
-const CHANGES: [(i32, &str); 3] = [
+const CHANGES: [(i32, &str); 6] = [
 	(
 		71,
 		include_str!("../../migrations/0071_galaxy_region_names.sql"),
@@ -24,10 +25,30 @@ const CHANGES: [(i32, &str); 3] = [
 		73,
 		include_str!("../../migrations/0073_galaxy_system_unseen.sql"),
 	),
+	(
+		74,
+		include_str!("../../migrations/0074_galaxy_carrier_materials.sql"),
+	),
+	(
+		76,
+		include_str!("../../migrations/0076_galaxy_body_value.sql"),
+	),
+	(
+		78,
+		include_str!("../../migrations/0078_galaxy_market_system.sql"),
+	),
 ];
-const NEWEST: i32 = CHANGES[CHANGES.len() - 1].0;
+/// Indexes on tables that are in use, with their names. They only make reading
+/// faster, so nothing has to wait for them.
+const LATER_INDEXES: [(i32, &str, &str); 1] = [(
+	77,
+	"system_region",
+	include_str!("../../migrations/0077_galaxy_system_region.sql"),
+)];
 /// The lock of everything that changes the schema.
 const LOCK: i64 = 0x6761_6c61_7879;
+/// The lock of building [`LATER_INDEXES`].
+const INDEX_LOCK: i64 = LOCK + 1;
 
 /// Creates what is missing of the schema and adds the model's new terms.
 ///
@@ -39,32 +60,74 @@ pub async fn install(db: &mut PgConnection) -> Result<()> {
 	create_indexes(db).await
 }
 
-/// Applies the changes that the schema does not have yet, all or none.
+/// Applies the changes that the schema does not have yet.
 async fn change(db: &mut PgConnection) -> Result<()> {
-	let mut tx = db.begin().await?;
-	sqlx::query("SELECT pg_advisory_xact_lock($1)")
-		.bind(LOCK)
-		.execute(&mut *tx)
-		.await?;
 	let mut changed = false;
 	for (version, statements) in CHANGES {
-		if !is_applied(&mut tx, version).await? {
+		if !is_applied(db, version).await? {
 			sqlx::raw_sql(statements)
-				.execute(&mut *tx)
+				.execute(&mut *db)
 				.await
 				.with_context(|| format!("failed to apply galaxy migration {version}"))?;
-			record(&mut tx, version).await?;
+			record(db, version).await?;
 			changed = true;
 		}
 	}
 	if changed {
-		grant_reader(&mut tx).await?;
+		grant_reader(db).await?;
 	}
-	tx.commit().await?;
 	Ok(())
 }
 
-/// Creates the tables without the indexes that a first load builds at its end.
+/// Builds the later indexes that are missing while others read and write.
+async fn create_later_indexes(db: &mut PgConnection) -> Result<()> {
+	// The build waits for every older transaction. One that waits for a lock of
+	// this session would never end, so nobody may wait for this one.
+	while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)")
+		.bind(INDEX_LOCK)
+		.fetch_one(&mut *db)
+		.await?
+	{
+		tokio::time::sleep(Duration::from_secs(1)).await;
+	}
+	let result = create_locked(db).await;
+	sqlx::query("SELECT pg_advisory_unlock($1)")
+		.bind(INDEX_LOCK)
+		.execute(db)
+		.await?;
+	result
+}
+
+async fn create_locked(db: &mut PgConnection) -> Result<()> {
+	for (version, name, statement) in LATER_INDEXES {
+		if is_applied(db, version).await? {
+			continue;
+		}
+		// An interrupted build leaves an index that is kept up to date but that no
+		// query uses.
+		let broken: bool = sqlx::query_scalar(
+			"SELECT EXISTS (SELECT FROM pg_index
+				WHERE indexrelid = to_regclass('galaxy.' || $1) AND NOT indisvalid)",
+		)
+		.bind(name)
+		.fetch_one(&mut *db)
+		.await?;
+		if broken {
+			sqlx::raw_sql(&format!("DROP INDEX CONCURRENTLY galaxy.{name}"))
+				.execute(&mut *db)
+				.await?;
+		}
+		sqlx::raw_sql(statement)
+			.execute(&mut *db)
+			.await
+			.with_context(|| format!("failed to apply galaxy migration {version}"))?;
+		record(db, version).await?;
+	}
+	Ok(())
+}
+
+/// Creates the tables and applies later changes, all or none, without the indexes
+/// that a first load builds at its end.
 ///
 /// # Errors
 /// As for [`install`].
@@ -86,18 +149,24 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 	let newest: i32 = sqlx::query_scalar("SELECT max(version) FROM galaxy.migration")
 		.fetch_one(&mut *tx)
 		.await?;
+	let known = CHANGES
+		.map(|(version, _)| version)
+		.into_iter()
+		.chain(LATER_INDEXES.map(|(version, ..)| version))
+		.max();
 	ensure!(
-		newest <= NEWEST,
+		Some(newest) <= known,
 		"a newer program set up the galaxy schema (version {newest})"
 	);
+	// The first load fills columns that these add.
+	change(&mut tx).await?;
 	add_terms(&mut tx).await?;
 	tx.commit().await?;
 	Ok(())
 }
 
-/// Creates the keys and indexes, each in a transaction of its own, and applies
-/// later changes. If this is interrupted, the next time goes on with the first
-/// one that is missing.
+/// Creates the keys and indexes, each in a transaction of its own. If this is
+/// interrupted, the next time goes on with the first one that is missing.
 ///
 /// # Errors
 /// As for [`install`].
@@ -127,7 +196,7 @@ pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 		.bind(INDEXES)
 		.execute(&mut *db)
 		.await?;
-	change(db).await
+	create_later_indexes(db).await
 }
 
 fn index_statements() -> impl Iterator<Item = &'static str> {
@@ -137,12 +206,22 @@ fn index_statements() -> impl Iterator<Item = &'static str> {
 		.filter(|statement| !statement.is_empty())
 }
 
-/// Whether the schema is there with its indexes, so that reports can be merged.
+/// Whether the schema is there with its first indexes and every change, so that
+/// reports can be merged. Indexes that were added later may still be missing.
 ///
 /// # Errors
 /// Returns an error if the database cannot be read.
 pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
-	is_applied(db, NEWEST).await
+	for version in CHANGES
+		.map(|(version, _)| version)
+		.into_iter()
+		.chain([INDEXES])
+	{
+		if !is_applied(db, version).await? {
+			return Ok(false);
+		}
+	}
+	Ok(true)
 }
 
 async fn is_applied(db: &mut PgConnection, version: i32) -> Result<bool> {
@@ -194,7 +273,10 @@ async fn fill_names(db: &mut PgConnection) -> Result<()> {
 async fn add_terms(db: &mut PgConnection) -> Result<()> {
 	let (mut vocabularies, mut codes, mut names) = (Vec::new(), Vec::new(), Vec::new());
 	for vocabulary in ALL {
-		if matches!(vocabulary.name, "commodity" | "module" | "ship") {
+		if matches!(
+			vocabulary.name,
+			"commodity" | "module" | "ship" | "onfoot_material"
+		) {
 			continue;
 		}
 		for term in vocabulary.terms() {
@@ -268,6 +350,22 @@ async fn add_terms(db: &mut PgConnection) -> Result<()> {
 	.bind(items.iter().map(|one| one.symbol).collect::<Vec<_>>())
 	.bind(items.iter().map(|one| one.game_id).collect::<Vec<_>>())
 	.bind(items.iter().map(|one| one.name).collect::<Vec<_>>())
+	.execute(&mut *db)
+	.await?;
+
+	let items = &*ONFOOT_MATERIALS;
+	sqlx::query(
+		"INSERT INTO galaxy.onfoot_material AS t (id, symbol, game_id, name, category)
+		SELECT * FROM unnest($1::smallint[], $2::text[], $3::bigint[], $4::text[], $5::text[])
+		ON CONFLICT (id) DO UPDATE SET symbol = excluded.symbol, game_id = excluded.game_id,
+			name = excluded.name, category = excluded.category
+		WHERE t IS DISTINCT FROM excluded",
+	)
+	.bind(ids(items.len()))
+	.bind(items.iter().map(|one| one.symbol).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.game_id).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.name).collect::<Vec<_>>())
+	.bind(items.iter().map(|one| one.category).collect::<Vec<_>>())
 	.execute(db)
 	.await?;
 	Ok(())

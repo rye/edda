@@ -1,4 +1,4 @@
-//! Commodities, ship modules and ships. A line's ID is stored in databases, so
+//! Commodities, ship modules, ships and on-foot materials. A line's ID is stored in databases, so
 //! lines are only ever added to the end of the tables.
 use crate::vocabulary::Term;
 use std::sync::LazyLock;
@@ -31,6 +31,15 @@ pub struct Ship {
 	pub symbol: &'static str,
 	pub game_id: Option<i64>,
 	pub name: Option<&'static str>,
+}
+
+/// Something that a commander on foot collects, which fleet carriers trade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnfootMaterial {
+	pub symbol: &'static str,
+	pub game_id: Option<i64>,
+	pub name: Option<&'static str>,
+	pub category: Option<&'static str>,
 }
 
 /// The items in the order of their IDs, which count from 1.
@@ -71,6 +80,19 @@ pub static SHIPS: LazyLock<Vec<Ship>> = LazyLock::new(|| {
 			symbol,
 			game_id: game_id.parse().ok(),
 			name: text(name),
+		},
+	)
+});
+
+/// The items in the order of their IDs, which count from 1.
+pub static ONFOOT_MATERIALS: LazyLock<Vec<OnfootMaterial>> = LazyLock::new(|| {
+	rows(
+		include_str!("../data/onfoot_materials.tsv"),
+		|[symbol, game_id, name, category]| OnfootMaterial {
+			symbol,
+			game_id: game_id.parse().ok(),
+			name: text(name),
+			category: text(category),
 		},
 	)
 });

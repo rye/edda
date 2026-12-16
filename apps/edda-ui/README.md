@@ -517,31 +517,26 @@ Other `/v1/*` routes keep the caller's own Authorization and the Rust API's
 audience checks.
 
 Bun serves the legacy shell, assets and session endpoint, the React shell and
-bundle, and eight native feeds under `/v1/dashboard/galaxy/`:
-`write-timing`, `coverage`, `imports`, `query-performance`, `density`,
+bundle, and seven native feeds under `/v1/dashboard/galaxy/`:
+`write-timing`, `coverage`, `imports`, `query-performance`,
 `eddn-status`, `explorer` and
 `explorer/tiles/{generation}/{level}/{x}/{z}`. The snapshot feeds share the
 Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bun streams other `/v1/*` and
 `/health` routes to Rust, including SSE and both dashboard WebSocket streams.
 Maintenance and private write routes also stay with Rust.
 
-The live store map requests a finer X/Z grid after zooming below the snapshot
-cell size. The density feed requires the valid `galaxy_system_xz` index from
-migration 0050 and reports `unavailable` without querying systems until that
-index is valid. Each request covers at most 16,384 ly and 256 cells per axis,
-with cells of at least 1 ly. The feed runs one read-only aggregate at a time
-under a 750 ms statement timeout, shares the result with identical requests,
-and reports `busy` for others. The map falls back to the snapshot when the feed
-is unavailable. The import map continues to show historical import coverage.
+No feed counts systems or bodies. They read status tables, stored summaries and
+tiles, and none needs the retained fact tables of `edda_galaxy`.
 
 ### Search
 
 `/search` has one tab per search:
 
-- **Commodities** finds markets to buy from or sell to, through
-  `POST /v1/dashboard/search/commodities`.
-- **Stations** finds stations that offer every chosen service, through
-  `POST /v1/dashboard/search/stations`.
+- **Commodities** finds markets to buy from or sell to, nearest or best price
+  first, through `POST /v1/dashboard/search/galaxy/markets`.
+- **Stations** finds stations that offer every chosen service and sell a module
+  or ship, through `POST /v1/dashboard/search/galaxy/stations`. A column shows
+  when the services, the outfitting or the shipyard were last seen.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/systems`. Unknown values never match a cutoff. A
@@ -555,9 +550,10 @@ is unavailable. The import map continues to show historical import coverage.
 
 Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old
-that position is. On this page the searches need the legacy galaxy layout; with
-the tiered layout, only a buy search without pad or arrival options works,
-through the API. A search runs on submit, or on arrival with a complete link,
+that position is. Commodities and stations come from the
+[typed galaxy tables](../../docs/GALAXY-SEARCH.md), which also supply the names
+that the form suggests; systems and exploration still need the legacy galaxy
+layout. A search runs on submit, or on arrival with a complete link,
 and never while typing. Back and forward show the earlier answer. Results start
 in the API's order, and each column header sorts the rows already loaded.
 Unknown values sort last.
@@ -569,8 +565,9 @@ for a corrected search.
 
 Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
 builder, row mapping and columns. The form, URL state, results table and error
-messages are shared. `stationServices` there must match `STATION_SERVICES` in
-`edda-domain/src/query.rs`; a test compares them.
+messages are shared. Each of `stationServices` there must be a spelling in
+`STATION_SERVICE` in `edda-galaxy-model/src/vocabulary/lists.rs`; a test compares
+them.
 
 ### Galaxy explorer
 
@@ -751,20 +748,24 @@ Choose Log, Square root, or Linear and apply lower and upper clips in systems
 per cell. Counts outside the clips use the corresponding end of the color bar.
 Leave the upper clip blank to use the grid peak (or one above the lower clip
 when the peak is lower). Scale and clip settings are shared by every density map
-and saved in the browser. Zooming the store map requests finer cells when the
-viewport can resolve more detail than the snapshot. Live cells halve the
-snapshot cell one or more times and start on its lattice, so they nest inside
-snapshot cells. Both panes use the live grid when available. Snapshot cells
-fill the view while the first live grid loads, and the previous live grid stays
-in place while a panned or zoomed box loads. The caption reports whether the
-live grid is loading, busy, or unavailable.
+and saved in the browser. When the store map can resolve more detail than the
+snapshot, the browser reads the stored tiles of the [galaxy explorer](#galaxy-explorer)
+that cover the view, at most 256 cells per axis and down to 1 ly per cell. Fine
+cells halve the snapshot cell one or more times and start on its lattice, so they
+nest inside snapshot cells. Snapshot cells
+fill the view while the first fine cells load, and the previous ones stay
+in place while a panned or zoomed box loads. The caption reports whether finer
+cells are loading or unavailable. Tiles and snapshot come from the same build, so
+both are as old as the time under the map. Only snapshots of schema 3 have cells
+that match the tiles. Import snapshots show their own cells at every zoom.
 
-Schema 2 snapshots add a smaller comparison map alongside the density map.
+Schema 2 and 3 snapshots add a smaller comparison map alongside the density map.
 Both maps share zoom, pan and a color scale. Use **Last observed** to show any
-age or select a threshold of 7, 30 or 90 days, 1 year or 3 years. **Older than**
+age or select a threshold: 1 to 60 months in store snapshots (schema 3), and 7, 30
+or 90 days, 1 year or 3 years in import snapshots (schema 2). **Older than**
 includes the threshold and **Newer than** excludes it. Unknown ages only match
 **Any**. The comparison and age distribution count all systems in the viewport;
 highlighted distribution bars are the buckets the filter includes. Ages are
-measured from the active grid's age reference, shown above the distribution.
+measured from the snapshot's age reference, shown above the distribution.
 Schema 1 snapshots still display their density map with **Age data unavailable**
 and disabled age controls.

@@ -176,7 +176,8 @@ availability. Search uses 3D distance, optional age/stock/carrier filters, and
 returns timestamps, provenance, and explicit partial-coverage limitations.
 
 `grant_reader` grants an existing restricted role schema USAGE and SELECT on entity,
-system record, body signal, body value, body footfall, body organic, station stock and explorer tile tables. Migration also provisions a bound `public_reader`. No evidence
+system record, body signal, body value, body footfall, body organic, station stock and explorer tile tables,
+and on every table of the typed `galaxy` schema. It skips tables that a store does not have. Migration also provisions a bound `public_reader`. No evidence
 access, writes, role creation, or security-definer functions are granted. The
 operator must ensure the role has no independently granted write capabilities.
 

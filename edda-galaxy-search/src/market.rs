@@ -1,8 +1,9 @@
 //! Where to buy or sell, and what to trade between two stations.
 use crate::{
 	Found, Near, StationSearch,
-	near::{Best, Shell, walk},
-	refuse, station,
+	near::{Best, Otherwise, Shell, walk_or},
+	refuse,
+	station::{self, push_age},
 	terms::{goods, name_of},
 };
 use anyhow::{Result, ensure};
@@ -43,8 +44,9 @@ pub struct MarketSearch {
 	/// Any of the rare goods that only a few stations sell.
 	pub rare: bool,
 	pub side: Side,
-	/// Least supply when buying, or demand when selling, in tons.
-	pub min_quantity: i32,
+	/// Least supply when buying, or demand when selling, in tons. 1 if left out, and
+	/// with 0 stations count that trade it but have nothing left or need no more.
+	pub min_quantity: Option<i32>,
 	/// Most credits to pay, or least to get, for a ton.
 	pub price_limit: Option<i32>,
 	/// The market was reported within so many hours.
@@ -52,6 +54,10 @@ pub struct MarketSearch {
 	pub order: Order,
 	pub station: StationSearch,
 }
+
+/// A market counts only in the system where it was reported. A station that has
+/// moved since may trade something else by now.
+const IN_PLACE: &str = " AND coalesce(t.market_system = t.system_address, true)";
 
 /// Finds stations that sell or buy a commodity.
 ///
@@ -75,55 +81,94 @@ pub async fn find_markets(
 	};
 	let filter = station::Filter::new(db, &search.station).await?;
 	let limit = i64::try_from(near.limit)?;
-	let (best, rank) = match (search.order, search.side) {
-		(Order::Distance, _) => (Best::Nearest, "0::float8"),
-		(Order::Price, Side::Buy) => (Best::Ranked, "-m.buy_price::float8"),
-		(Order::Price, Side::Sell) => (Best::Ranked, "m.sell_price::float8"),
+	let (price, quantity, limited) = match search.side {
+		Side::Buy => ("m.buy_price", "m.supply", "<="),
+		Side::Sell => ("m.sell_price", "m.demand", ">="),
 	};
-	walk(db, near, best, time, |shell| {
+	// The first part of the order is one that an index of the prices has.
+	let (best, rank, first) = match (search.order, search.side) {
+		(Order::Distance, _) => (Best::Nearest, "0::float8", "distance"),
+		(Order::Price, Side::Buy) => (Best::Ranked, "-m.buy_price::float8", "m.buy_price"),
+		(Order::Price, Side::Sell) => (Best::Ranked, "m.sell_price::float8", "m.sell_price DESC"),
+	};
+	let columns =
+		format!("m.commodity_id, m.buy_price, m.sell_price, m.supply, m.demand, {rank} AS rank");
+	let stations = |query: &mut QueryBuilder<'static, Postgres>, shell: &Shell| {
+		shell.bound(query, "t");
+		query.push(" AND t.market_at IS NOT NULL").push(IN_PLACE);
+		push_age(query, "market_at", search.max_market_age_hours);
+		filter.push(query);
+	};
+	let offers = |query: &mut QueryBuilder<'static, Postgres>| {
+		query.push(format!(" AND {price} > 0 AND {quantity} >= "));
+		query.push_bind(search.min_quantity.unwrap_or(1));
+		if let Some(most) = search.price_limit {
+			query
+				.push(format!(" AND {price} {limited} "))
+				.push_bind(most);
+		}
+		query.push(format!(
+			" ORDER BY {first}, distance, t.system_address, t.id, m.commodity_id LIMIT "
+		));
+		query.push_bind(limit);
+	};
+	let answer = || {
 		let mut query = QueryBuilder::new("SELECT f.distance, f.rank, ");
 		query.push(station::answer("f"));
 		query.push(
 			" || jsonb_build_object('commodity', (SELECT coalesce(name, symbol)
 					FROM galaxy.commodity WHERE id = f.commodity_id),
 				'buy_price', f.buy_price, 'sell_price', f.sell_price,
-				'supply', f.supply, 'demand', f.demand) AS row
-			FROM (SELECT t.*, m.commodity_id, m.buy_price, m.sell_price, m.supply, m.demand, ",
+				'supply', f.supply, 'demand', f.demand) AS row FROM (",
 		);
-		shell.distance(&mut query, "t");
-		query.push(format!(
-			" AS distance, {rank} AS rank FROM galaxy.station AS t
-			JOIN galaxy.market AS m ON m.station_id = t.id WHERE "
-		));
-		shell.bound(&mut query, "t");
-		query.push(" AND m.commodity_id = ANY(");
-		query.push_bind(commodities.clone()).push(")");
-		let (price, quantity, limited) = match search.side {
-			Side::Buy => ("m.buy_price", "m.supply", "<="),
-			Side::Sell => ("m.sell_price", "m.demand", ">="),
-		};
-		query.push(format!(" AND {price} > 0 AND {quantity} >= "));
-		query.push_bind(search.min_quantity.max(1));
-		if let Some(most) = search.price_limit {
-			query
-				.push(format!(" AND {price} {limited} "))
-				.push_bind(most);
+		query
+	};
+	let order = ") AS f ORDER BY f.rank DESC, f.distance, f.system_address, f.id, f.commodity_id";
+	let otherwise = match best {
+		Best::Nearest => {
+			let mut few = QueryBuilder::new("SELECT m.station_id FROM galaxy.market AS m WHERE ");
+			few.push(format!("{price} > 0 AND m.commodity_id = ANY("));
+			few.push_bind(commodities.clone()).push(")");
+			Otherwise::Few(few)
 		}
-		recent(&mut query, search.max_market_age_hours);
-		filter.push(&mut query);
-		query.push(" ORDER BY rank DESC, distance LIMIT ");
-		query.push_bind(limit);
-		query.push(") AS f ORDER BY f.rank DESC, f.distance");
+		// Goes down the index of the prices of each commodity.
+		Best::Ranked => {
+			let whole = Shell::whole(near);
+			let mut query = answer();
+			query.push("SELECT b.* FROM unnest(");
+			query.push_bind(commodities.clone());
+			query.push(") AS c (id) CROSS JOIN LATERAL (SELECT t.*, ");
+			whole.distance(&mut query, "t");
+			query.push(format!(
+				" AS distance, {columns} FROM galaxy.market AS m
+				JOIN galaxy.station AS t ON t.id = m.station_id WHERE "
+			));
+			stations(&mut query, &whole);
+			query.push(" AND m.commodity_id = c.id");
+			offers(&mut query);
+			query.push(") AS b").push(order).push(" LIMIT ");
+			query.push_bind(limit);
+			Otherwise::Whole(query)
+		}
+	};
+	// Looks at the markets of one station after the other, the nearest first. If
+	// that is also the order of the answer, it ends when there are enough.
+	walk_or(db, near, best, time, Some(otherwise), |shell| {
+		let mut query = answer();
+		query.push(format!("SELECT t.*, {columns} FROM (SELECT t.*, "));
+		shell.distance(&mut query, "t");
+		query.push(" AS distance FROM galaxy.station AS t WHERE ");
+		stations(&mut query, shell);
+		query.push(
+			" ORDER BY distance, t.system_address, t.id OFFSET 0) AS t
+			JOIN galaxy.market AS m ON m.station_id = t.id WHERE m.commodity_id = ANY(",
+		);
+		query.push_bind(commodities.clone()).push(")");
+		offers(&mut query);
+		query.push(order);
 		query
 	})
 	.await
-}
-
-fn recent(query: &mut QueryBuilder<'static, Postgres>, hours: Option<i32>) {
-	if let Some(hours) = hours {
-		query.push(" AND t.market_at >= now() - make_interval(hours => ");
-		query.push_bind(hours).push(")");
-	}
 }
 
 /// What a pilot wants from a route between two stations and back.
@@ -206,11 +251,12 @@ pub async fn find_trades(
 		shell.distance(&mut query, "t");
 		query.push(" AS distance FROM galaxy.station AS t WHERE ");
 		shell.bound(&mut query, "t");
-		recent(&mut query, Some(search.max_market_age_hours));
+		query.push(IN_PLACE);
+		push_age(&mut query, "market_at", Some(search.max_market_age_hours));
 		filter.push(&mut query);
-		query.push(" ORDER BY distance LIMIT ");
+		query.push(" ORDER BY distance, t.system_address, t.id LIMIT ");
 		query.push_bind(MOST_STATIONS);
-		query.push(") AS f ORDER BY f.distance");
+		query.push(") AS f ORDER BY f.distance, f.system_address, f.id");
 		query
 	})
 	.await?;

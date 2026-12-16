@@ -8,21 +8,16 @@ const endpoint = "/v1/dashboard/database";
 const actions = {
 	vacuum: "Vacuum + analyze table",
 	analyze: "Analyze table",
-	purge_evidence: "Purge unreferenced evidence older than 30 days",
-	compact_records: "Compact system record chunks",
 } as const;
-const tables = ["entity", "evidence", "system_record_chunk", "system_record_location"] as const;
 type Action = keyof typeof actions;
-type Table = typeof tables[number];
-type Operation = { action: "vacuum" | "analyze"; table: Table } |
-	{ action: "purge_evidence" | "compact_records"; limit: number };
+interface Operation { action: Action; table: string }
 
 const sizeColumns = [
 	["table_bytes", "Table size"], ["index_bytes", "Index size"], ["total_bytes", "Total size"],
 ] as const;
 type Size = typeof sizeColumns[number][0];
 type StorageTable = Record<Size, Numeric> & {
-	name: string; description?: string | null; live_rows_estimate: Numeric; dead_rows_estimate: Numeric;
+	schema: string; name: string; description?: string | null; can_maintain: boolean; live_rows_estimate: Numeric; dead_rows_estimate: Numeric;
 	last_vacuum: string | null; last_autovacuum: string | null;
 	last_analyze: string | null; last_autoanalyze: string | null;
 };
@@ -32,7 +27,7 @@ interface Snapshot extends Feed {
 		cache_hit_ratio?: Numeric | null; deadlocks?: Numeric; stats_reset?: string | null;
 	};
 	tables?: StorageTable[];
-	indexes?: { name: string; description?: string | null; table: string; bytes: Numeric; scans: Numeric }[];
+	indexes?: { schema: string; name: string; description?: string | null; table: string; bytes: Numeric; scans: Numeric }[];
 	activity?: { active: Numeric; waiting: Numeric; idle_in_transaction: Numeric; autovacuum: Numeric };
 	accounting?: string;
 }
@@ -46,12 +41,13 @@ function latest(first: string | null, second: string | null) {
 	return Number.isFinite(timestamp) ? time(timestamp / 1000) : "—";
 }
 
-function Named({ item }: { item: { name: string; description?: string | null } }) {
+function Named({ item }: { item: { schema: string; name: string; description?: string | null } }) {
 	const id = useId();
-	if (!item.description) return <th scope="row">{item.name}</th>;
+	const name = `${item.schema}.${item.name}`;
+	if (!item.description) return <th scope="row">{name}</th>;
 	// Screen readers repeat a row header for its cells, so name the row without the description.
 	return <th scope="row" aria-labelledby={`${id}name`} aria-describedby={`${id}use`}>
-		<span id={`${id}name`}>{item.name}</span><small id={`${id}use`}>{item.description}</small>
+		<span id={`${id}name`}>{name}</span><small id={`${id}use`}>{item.description}</small>
 	</th>;
 }
 
@@ -59,7 +55,7 @@ function StorageSnapshot({ data }: { data: Snapshot }) {
 	const [sort, setSort] = useState<{ field: Size; descending: boolean }>({ field: "total_bytes", descending: true });
 	const rows = [...(data.tables ?? [])].sort((a, b) => {
 		const difference = BigInt(a[sort.field]) - BigInt(b[sort.field]);
-		return (sort.descending ? -1 : 1) * Math.sign(Number(difference)) || a.name.localeCompare(b.name);
+		return (sort.descending ? -1 : 1) * Math.sign(Number(difference)) || a.name.localeCompare(b.name) || a.schema.localeCompare(b.schema);
 	});
 	const database = data.database;
 	const identity = `${database?.name ?? "Database"} · Maintenance login ${database?.maintenance_user ?? "—"}`;
@@ -86,10 +82,10 @@ function StorageSnapshot({ data }: { data: Snapshot }) {
 						{label}{sort.field === field && (sort.descending ? " ↓" : " ↑")}
 					</button>
 				</th>)}
-				<th scope="col" className="num">Live rows</th><th scope="col" className="num">Dead rows</th>
+				<th scope="col" className="num">Live rows (estimate)</th><th scope="col" className="num">Dead rows (estimate)</th>
 				<th scope="col">Last vacuum</th><th scope="col">Last analyze</th>
 			</tr></thead>
-			<tbody>{rows.map(row => <tr key={row.name}><Named item={row} />
+			<tbody>{rows.map(row => <tr key={`${row.schema}.${row.name}`}><Named item={row} />
 				{sizeColumns.map(([field]) => <td key={field} className="num">{bytes(row[field])}</td>)}
 				<td className="num">{number(row.live_rows_estimate)}</td><td className="num">{number(row.dead_rows_estimate)}</td>
 				<td>{latest(row.last_vacuum, row.last_autovacuum)}</td><td>{latest(row.last_analyze, row.last_autoanalyze)}</td>
@@ -98,7 +94,7 @@ function StorageSnapshot({ data }: { data: Snapshot }) {
 		<h3>Galaxy indexes</h3>
 		{!data.indexes?.length ? <p>No galaxy indexes reported.</p> : <div className="storage-scroll"><table className="storage-table">
 			<thead><tr><th scope="col">Index</th><th scope="col">Table</th><th scope="col" className="num">Size</th><th scope="col" className="num">Scans</th></tr></thead>
-			<tbody>{data.indexes.map(index => <tr key={index.name}><Named item={index} /><td>{index.table}</td><td className="num">{bytes(index.bytes)}</td><td className="num">{number(index.scans)}</td></tr>)}</tbody>
+			<tbody>{data.indexes.map(index => <tr key={`${index.schema}.${index.name}`}><Named item={index} /><td>{index.schema}.{index.table}</td><td className="num">{bytes(index.bytes)}</td><td className="num">{number(index.scans)}</td></tr>)}</tbody>
 		</table></div>}
 	</>;
 }
@@ -124,10 +120,9 @@ function failureMessage(error: unknown, apply: boolean) {
 		: "Preview failed. Check that the API and its database are running.";
 }
 
-function Maintenance({ credentials, available, onApplied }: { credentials: Credentials; available: boolean; onApplied: () => void }) {
+function Maintenance({ credentials, available, tables, onApplied }: { credentials: Credentials; available: boolean; tables: string[]; onApplied: () => void }) {
 	const [action, setAction] = useState<Action>("vacuum");
-	const [table, setTable] = useState<Table>("entity");
-	const [limit, setLimit] = useState("1000");
+	const [chosen, setTable] = useState("system");
 	const [preview, setPreview] = useState<Operation>();
 	const [result, setResult] = useState<Record<string, unknown>>();
 	const [busy, setBusy] = useState(false);
@@ -147,10 +142,8 @@ function Maintenance({ credentials, available, onApplied }: { credentials: Crede
 		setFailed(false);
 	}
 
-	const needsTable = action === "vacuum" || action === "analyze";
-	const maximum = action === "compact_records" ? 5 : 10000;
-	const validLimit = Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= maximum;
-	const operation: Operation | undefined = needsTable ? { action, table } : validLimit ? { action, limit: Number(limit) } : undefined;
+	const table = tables.includes(chosen) ? chosen : tables[0];
+	const operation: Operation | undefined = table === undefined ? undefined : { action, table };
 
 	async function submit(apply: boolean) {
 		if (inFlight.current || !available || !operation) return;
@@ -201,28 +194,21 @@ function Maintenance({ credentials, available, onApplied }: { credentials: Crede
 
 	return <section className="panel">
 		<h2>Maintenance</h2>
-		<fieldset className="controls storage-controls" disabled={busy || !available}>
+		<fieldset className="controls storage-controls" disabled={busy || !available || !tables.length}>
 			<label>Operation <select value={action} onChange={event => {
-				const next = event.target.value as Action;
-				setAction(next);
-				setLimit(next === "compact_records" ? "1" : "1000");
+				setAction(event.target.value as Action);
 				clear();
 			}}>{Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-			{needsTable ? <label>Table <select value={table} onChange={event => {
-				setTable(event.target.value as Table);
+			<label>Table <select value={table} onChange={event => {
+				setTable(event.target.value);
 				clear();
-			}}>{tables.map(value => <option key={value}>{value}</option>)}</select></label> :
-				<label>Batch limit <input type="number" min={1} max={maximum} value={limit} onChange={event => {
-					setLimit(event.target.value);
-					clear();
-				}} /></label>}
+			}}>{tables.map(value => <option key={value}>{value}</option>)}</select></label>
 			<button type="button" disabled={!operation} onClick={() => void submit(false)}>Preview</button>
 			<button type="button" disabled={!preview} onClick={() => void submit(true)}>Apply</button>
 		</fieldset>
-		<p role={failed ? "alert" : "status"}>{message || (available ? "Preview an operation to enable Apply." : "Maintenance requires an available storage snapshot.")}</p>
-		{preview && <p className="storage-confirmation"><strong>{actions[preview.action]}</strong>
-			{"table" in preview ? ` · ${preview.table}` : ` · Batch limit ${number(preview.limit)}`}
-		</p>}
+		<p role={failed ? "alert" : "status"}>{message || (!available ? "Maintenance requires an available storage snapshot."
+			: tables.length ? "Preview an operation to enable Apply." : "The maintenance login does not own the galaxy tables.")}</p>
+		{preview && <p className="storage-confirmation"><strong>{actions[preview.action]}</strong> · {preview.table}</p>}
 		{result && <>
 			{typeof result.effect === "string" && <p>{result.effect}</p>}
 			<details><summary>Result details</summary><pre className="storage-result">{JSON.stringify(result, null, 2)}</pre></details>
@@ -252,6 +238,7 @@ export function StorageView() {
 			{query.isError && <p role="alert">Storage snapshot unavailable.{available && " Showing the last successful snapshot."}</p>}
 			{available && query.data ? <StorageSnapshot data={query.data} /> : query.data && <p>{statusLabel(query.data.status)}</p>}
 		</section>
-		<Maintenance key={revision} credentials={credentials} available={available && !query.isError} onApplied={() => void query.refetch()} />
+		<Maintenance key={revision} credentials={credentials} available={available && !query.isError}
+			tables={(query.data?.tables ?? []).filter(table => table.can_maintain).map(table => table.name).sort()} onApplied={() => void query.refetch()} />
 	</div>;
 }

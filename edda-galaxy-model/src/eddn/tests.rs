@@ -44,6 +44,49 @@ fn other_galaxies_and_tests_are_left_out() {
 		assert!(matches!(envelope(schema, version), Ok(Message::Nothing(_))));
 	}
 	assert!(envelope(journal, "4.0.0.1").is_err());
+	let new = envelope("https://eddn.edcd.io/schemas/journal/2", "4.0.0.1");
+	assert_eq!(new.unwrap(), Message::Nothing(UNKNOWN_SCHEMA));
+}
+
+#[test]
+fn an_answer_to_a_docking_request_names_the_station() {
+	for (schema, rest) in [
+		("dockinggranted/1", json!({"LandingPad": 4})),
+		("dockingdenied/1", json!({"Reason": "TooLarge"})),
+	] {
+		let answer = |station_type: &str| {
+			let mut fields = json!({"MarketID": 128_000_000, "StationName": "Example Port",
+				"StationType": station_type});
+			let rest = rest.as_object().unwrap().clone();
+			fields.as_object_mut().unwrap().extend(rest);
+			match message(schema, fields).unwrap() {
+				Message::Station {
+					system: None,
+					station,
+					..
+				} => station,
+				other => panic!("{other:?}"),
+			}
+		};
+		let station = answer("Coriolis");
+		assert_eq!(station.name.as_deref(), Some("Example Port"));
+		assert_eq!(station.kind, STATION_TYPE.read("coriolis"));
+		// The ship was too large, or got one of the pads. Neither counts them.
+		assert_eq!((station.pads, station.complete), (None, false));
+		assert_eq!(answer("Unknown").kind, None);
+		assert_eq!(answer("").kind, None);
+	}
+}
+
+#[test]
+fn only_samples_report_an_organism() {
+	for (step, counts) in [("Log", true), ("Sample", true), ("Analyse", false)] {
+		let found = message(
+			"scanorganic/1",
+			json!({"BodyID": 2, "ScanType": step, "Species": "$Codex_Ent_Bacterial_01_Name;"}),
+		);
+		assert_eq!(matches!(found, Ok(Message::Systems(_))), counts, "{step}");
+	}
 }
 
 #[test]
@@ -192,10 +235,121 @@ fn both_shapes_of_modules_are_read() {
 		else {
 			panic!("a station");
 		};
-		assert_eq!(&*system, "Sol");
+		assert_eq!(system.as_deref(), Some("Sol"));
 		let modules = station.modules.unwrap();
 		assert!(matches!(modules.items[..], [Code::Known(_)]));
 		assert_eq!(station.ships, None);
+	}
+}
+
+/// Each side as symbols with price and quantity, or `None` if it is unknown.
+type Side = Option<Vec<(String, i32, i32)>>;
+
+fn offers(schema: &str, items: &Value) -> Result<(Side, Side)> {
+	let fields = json!({"event": "FCMaterials", "MarketID": 3_700_000_000_i64,
+		"CarrierID": "A1B-C2D", "Items": items});
+	let Message::Station {
+		system: None,
+		station,
+		unmapped,
+	} = message(schema, fields)?
+	else {
+		panic!("a station without a place");
+	};
+	assert_eq!(
+		(station.id, station.name.as_deref()),
+		(3_700_000_000, Some("A1B-C2D"))
+	);
+	assert!(
+		unmapped
+			.iter()
+			.all(|fact| matches!(&*fact.path, "StarSystem" | "SystemAddress" | "StarPos"))
+	);
+	let side = |offers: Option<MaterialOffers>| -> Side {
+		let items = offers?.items.into_iter();
+		Some(
+			items
+				.map(|offer| {
+					let name = match &offer.material {
+						Code::Known(code) => ONFOOT_MATERIAL.name_of(*code).unwrap(),
+						Code::New(name) => name,
+					};
+					(name.to_owned(), offer.price, offer.quantity)
+				})
+				.collect(),
+		)
+	};
+	Ok((
+		side(station.material_sales),
+		side(station.material_purchases),
+	))
+}
+
+#[test]
+fn both_forms_of_carrier_materials_give_the_same_lists() {
+	let order = |name: &str, price: i32, stock: i32, demand: i32| json!({"id": 1, "Name": name, "Price": price, "Stock": stock, "Demand": demand});
+	// An order with nothing left is on neither side.
+	let journal = json!([
+		order("$Aerogel_Name;", 10, 2, 0),
+		order("$Aerogel_Name;", 5, 0, 0),
+		order("$Future_Thing_Name;", 20, 3, 0),
+		order("$WeaponSchematic_Name;", 30, 0, 4),
+	]);
+	let capi = json!({
+		"sales": {
+			"1": {"id": 1, "name": "future_thing", "price": 20, "stock": 3},
+			"2": {"id": 2, "name": "aerogel", "price": 10, "stock": 2},
+			"3": {"id": 3, "name": "graphene", "price": 5, "stock": 0},
+		},
+		"purchases": [{"name": "weaponschematic", "price": 30, "outstanding": 4, "total": 9}],
+	});
+	let expected = (
+		Some(vec![
+			("aerogel".into(), 10, 2),
+			("future_thing".into(), 20, 3),
+		]),
+		Some(vec![("weaponschematic".into(), 30, 4)]),
+	);
+	assert_eq!(offers("fcmaterials_journal/1", &journal).unwrap(), expected);
+	assert_eq!(offers("fcmaterials_capi/1", &capi).unwrap(), expected);
+}
+
+#[test]
+fn a_missing_list_of_materials_is_not_an_empty_one() {
+	let empty = || Some(Vec::new());
+	for (items, expected) in [
+		(json!([]), (empty(), empty())),
+		(json!({"sales": [], "purchases": []}), (empty(), empty())),
+		(json!({"sales": {}}), (empty(), None)),
+		(json!({"sales": null, "purchases": []}), (None, empty())),
+		(json!({}), (None, None)),
+		(Value::Null, (None, None)),
+	] {
+		assert_eq!(
+			offers("fcmaterials_capi/1", &items).unwrap(),
+			expected,
+			"{items}"
+		);
+	}
+}
+
+#[test]
+fn impossible_lists_of_materials_are_rejected() {
+	let sale = |name: Value, price: Value, stock: Value| json!({"sales": {"1": {"name": name, "price": price, "stock": stock}}});
+	for items in [
+		json!("a"),
+		json!({"sales": 5}),
+		json!([{"Price": 1, "Stock": 1, "Demand": 0}]),
+		sale(json!("$;"), json!(1), json!(1)),
+		sale(json!("a".repeat(129)), json!(1), json!(1)),
+		sale(json!("a"), json!(-1), json!(1)),
+		sale(json!("a"), json!(1), json!(-1)),
+		sale(json!("a"), json!(1.5), json!(1)),
+		sale(json!("a"), Value::Null, json!(1)),
+		json!({"purchases": [{"name": "a", "price": 1, "outstanding": 1},
+			{"name": "$A_name;", "price": 2, "outstanding": 1}]}),
+	] {
+		assert!(offers("fcmaterials_capi/1", &items).is_err(), "{items}");
 	}
 }
 
@@ -211,7 +365,7 @@ fn a_route_reports_every_system_on_it() {
 	};
 	assert_eq!(reports.len(), 2);
 	assert!(reports.iter().all(|report| report.star_class.is_some()));
-	assert!(reports.iter().all(|report| !report.is_sighting));
+	assert!(reports.iter().all(|report| report.seen_at().is_none()));
 }
 
 #[test]

@@ -39,6 +39,7 @@ pub(crate) static STATEMENTS: LazyLock<Vec<(Table, String)>> = LazyLock::new(|| 
 	]);
 	statements.extend(members());
 	statements.extend([
+		(Table::CarrierMaterial, MATERIALS.to_owned()),
 		(Table::BodyClaim, CLAIMS.to_owned()),
 		(Table::BodyOrganism, ORGANISMS.to_owned()),
 		(Table::SystemSignal, SIGNALS.to_owned()),
@@ -188,6 +189,8 @@ enum Rule<'a> {
 	Greatest,
 	/// The stored value, unless there is none.
 	Keep,
+	/// This expression.
+	Is(&'a str),
 }
 
 impl Rule<'_> {
@@ -201,6 +204,7 @@ impl Rule<'_> {
 			}
 			Self::Greatest => format!("greatest(t.{column}, s.{column})"),
 			Self::Keep => format!("coalesce(t.{column}, s.{column})"),
+			Self::Is(value) => (*value).to_owned(),
 		}
 	}
 }
@@ -224,9 +228,15 @@ fn update(
 		.fold(String::new(), |list, (name, condition)| {
 			format!("{list}, {condition} AS {name}")
 		});
+	// Only merging sets this one.
+	let placed_at: &[_] = match table {
+		Table::Station => &["placed_at"],
+		_ => &[],
+	};
 	let columns: Vec<_> = table
 		.columns()
 		.iter()
+		.chain(placed_at)
 		.filter(|column| !keys.contains(column))
 		.collect();
 	let set = columns
@@ -307,6 +317,9 @@ fn update_rings() -> String {
 	)
 }
 
+/// A report without a place, such as a carrier's list of materials, says when the
+/// station was seen, but not that it was still in the stored system. So the place
+/// has a time of its own.
 fn update_stations() -> String {
 	let group = |at: &str| format!("(s.{at} IS NOT NULL AND (t.{at} IS NULL OR s.{at} > t.{at}))");
 	update(
@@ -314,26 +327,42 @@ fn update_stations() -> String {
 		&["id"],
 		&[
 			("is_newer", newer("docked_at", "source")),
-			("is_newest", "s.updated_at > t.updated_at".into()),
+			(
+				"is_placed",
+				format!("(s.x IS NOT NULL AND s.updated_at > {PLACED_AT})"),
+			),
 			("new_market", group("market_at")),
 			("new_modules", group("modules_at")),
 			("new_ships", group("ships_at")),
 			// The body is the old one only as long as the system is.
 			(
 				"has_moved",
-				"(s.updated_at > t.updated_at AND s.system_address <> t.system_address)".into(),
+				format!(
+					"(s.x IS NOT NULL AND s.updated_at > {PLACED_AT} AND s.system_address <> t.system_address)"
+				),
 			),
 		],
-		|column| match column {
+		|column| {
+			match column {
 			"updated_at" | "docked_at" | "market_at" | "modules_at" | "ships_at" => Rule::Greatest,
-			"system_address" | "x" | "y" | "z" => Rule::Newer("s.is_newest"),
+			"system_address" | "x" | "y" | "z" => Rule::Newer("s.is_placed"),
+			"placed_at" => Rule::Is(
+				"nullif(CASE WHEN s.is_placed THEN s.updated_at ELSE coalesce(t.placed_at, t.updated_at) END, greatest(t.updated_at, s.updated_at))",
+			),
 			"body_id" => Rule::Replace(
 				"(s.has_moved OR (t.body_id IS NULL AND s.system_address = t.system_address) OR (s.is_newer AND s.body_id IS NOT NULL))",
+			),
+			// Markets from before this was recorded were reported before a move.
+			"market_system" => Rule::Is(
+				"CASE WHEN s.new_market THEN s.market_system
+					ELSE coalesce(t.market_system,
+						CASE WHEN s.has_moved AND t.market_at IS NOT NULL THEN t.system_address END) END",
 			),
 			"prohibited" => Rule::Newer("s.new_market"),
 			"modules" => Rule::Newer("s.new_modules"),
 			"ships" => Rule::Newer("s.new_ships"),
 			_ => Rule::Newer("s.is_newer"),
+		}
 		},
 	)
 }
@@ -448,6 +477,19 @@ fn members() -> Vec<(Table, String)> {
 	.collect()
 }
 
+/// When the place of the station `t` was reported.
+const PLACED_AT: &str = "coalesce(t.placed_at, t.updated_at)";
+
+const MATERIALS: &str = "
+	INSERT INTO galaxy.carrier_material AS t
+		(station_id, observed_at, is_sale, materials, prices, quantities)
+	SELECT station_id, observed_at, is_sale, materials, prices, quantities
+	FROM stage_carrier_material
+	ON CONFLICT (station_id, is_sale) DO UPDATE SET observed_at = excluded.observed_at,
+		materials = excluded.materials, prices = excluded.prices, quantities = excluded.quantities
+	WHERE excluded.observed_at > t.observed_at";
+
+/// Nobody takes a footfall back, so a later report without it is wrong.
 const CLAIMS: &str = "
 	INSERT INTO galaxy.body_claim AS t
 		(system_address, observed_at, body_id, discovered, mapped, footfall)
@@ -458,12 +500,11 @@ const CLAIMS: &str = "
 			THEN coalesce(excluded.discovered, t.discovered) ELSE coalesce(t.discovered, excluded.discovered) END,
 		mapped = CASE WHEN excluded.observed_at > t.observed_at
 			THEN coalesce(excluded.mapped, t.mapped) ELSE coalesce(t.mapped, excluded.mapped) END,
-		footfall = CASE WHEN excluded.observed_at > t.observed_at
-			THEN coalesce(excluded.footfall, t.footfall) ELSE coalesce(t.footfall, excluded.footfall) END
+		footfall = greatest(t.footfall, excluded.footfall)
 	WHERE excluded.observed_at > t.observed_at
 		OR (t.discovered IS NULL AND excluded.discovered IS NOT NULL)
 		OR (t.mapped IS NULL AND excluded.mapped IS NOT NULL)
-		OR (t.footfall IS NULL AND excluded.footfall IS NOT NULL)";
+		OR greatest(t.footfall, excluded.footfall) IS DISTINCT FROM t.footfall";
 
 const ORGANISMS: &str = "
 	INSERT INTO galaxy.body_organism AS t (system_address, first_observed_at, last_observed_at,
@@ -495,15 +536,19 @@ const SIGHTINGS: &str = "
 	UPDATE galaxy.station AS t SET
 		system_address = s.system_address, x = s.x, y = s.y, z = s.z,
 		body_id = CASE WHEN s.system_address = t.system_address THEN t.body_id END,
-		updated_at = s.seen_at, given_name = coalesce(s.given_name, t.given_name)
+		updated_at = greatest(t.updated_at, s.seen_at),
+		placed_at = nullif(s.seen_at, greatest(t.updated_at, s.seen_at)),
+		given_name = coalesce(s.given_name, t.given_name),
+		market_system = coalesce(t.market_system,
+			CASE WHEN t.market_at IS NOT NULL THEN t.system_address END)
 	FROM (
 		SELECT DISTINCT ON (call_sign) call_sign, given_name, seen_at, system_address, x, y, z
 		FROM stage_sighting JOIN galaxy.system ON address = system_address
 		ORDER BY call_sign, seen_at DESC
 	) AS s
-	WHERE lower(t.name) = lower(s.call_sign) AND s.seen_at > t.updated_at
+	WHERE lower(t.name) = lower(s.call_sign) AND s.seen_at > coalesce(t.placed_at, t.updated_at)
 		AND (s.system_address <> t.system_address OR s.given_name <> t.given_name
-			OR s.seen_at > t.updated_at + interval '1 hour')";
+			OR s.seen_at > coalesce(t.placed_at, t.updated_at) + interval '1 hour')";
 
 const UNMAPPED: &str = "
 	INSERT INTO galaxy.unmapped_fact AS t (source, observed_at, subject, path, value)

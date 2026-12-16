@@ -11,7 +11,7 @@ use edda_galaxy_search::{
 	MarketOrder, MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused,
 	Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader,
 	find_bodies, find_changes, find_hotspots, find_markets, find_materials, find_stations,
-	find_systems, find_trades, list_terms, read_history, read_station, read_systems,
+	find_systems, find_trades, list_terms, positions, read_history, read_station, read_systems,
 };
 use edda_galaxy_store::{Writer, install};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -245,6 +245,7 @@ async fn bodies_match_every_filter() -> Result<()> {
 	let signal = |name: &str, min_count| SignalFilter {
 		name: name.into(),
 		min_count,
+		include_unconfirmed: false,
 	};
 	let any = BodySearch::default;
 	for (search, expected) in [
@@ -572,7 +573,7 @@ async fn markets_pair_and_rank() -> Result<()> {
 	let sell = |order, commodity: &str, min_quantity| MarketSearch {
 		commodity: Some(commodity.into()),
 		side: Side::Sell,
-		min_quantity,
+		min_quantity: Some(min_quantity),
 		order,
 		..MarketSearch::default()
 	};
@@ -880,5 +881,44 @@ async fn the_walk_finds_the_same_as_a_full_scan() -> Result<()> {
 	assert!(refused.to_string().contains("democracy"), "{refused}");
 	let outside = find_systems(db, &SystemSearch::default(), &near(f64::NAN), DEFAULT_TIME).await;
 	assert!(outside.unwrap_err().is::<Refused>());
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn positions_need_the_exact_name_of_one_system() -> Result<()> {
+	let cube = Cube::new(3, [4_998 / 8 + 1, 512, 301]).context("a cube")?;
+	let address = |number| SystemAddress::from_parts(cube, number).context("an address");
+	let generated = generated_name(address(4)?, None).context("a name")?;
+	let mut systems = Vec::new();
+	for (number, name) in (1..).zip(["Near", "Twin", "Twin", &*generated]) {
+		let corner = cube.corner_ly();
+		systems.push(json!({
+			"id64": address(number)?.get(), "name": name, "date": AT,
+			"coords": {"x": corner[0] + f64::from(u8::try_from(number)?), "y": corner[1], "z": corner[2]},
+		}));
+	}
+	let mut galaxy = Galaxy::new(&systems).await?;
+	let at = |number: usize| {
+		let position = &systems[number - 1]["coords"];
+		Some(["x", "y", "z"].map(|axis| position[axis].as_f64().unwrap()))
+	};
+	let asked = [
+		("Near", None, at(1)),
+		("near", None, None),
+		("Near", Some(address(1)?), at(1)),
+		("Near", Some(address(2)?), None),
+		("Twin", None, None),
+		("Twin", Some(address(3)?), at(3)),
+		(&*generated, None, at(4)),
+		(&*generated, Some(address(4)?), at(4)),
+		("Nowhere", None, None),
+	];
+	let named: Vec<_> = asked
+		.map(|(name, address, _)| (name.to_owned(), address))
+		.to_vec();
+	let found = positions(&mut galaxy.db, &named).await?;
+	assert_eq!(found, asked.map(|(.., at)| at));
+	assert_eq!(positions(&mut galaxy.db, &[]).await?, []);
 	Ok(())
 }

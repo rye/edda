@@ -224,9 +224,9 @@ test("the projection toggle keeps the target and follows the 2 and 3 keys", asyn
 });
 
 test("clicking a snapshot cell lists its systems through the directory and a row opens the inspector", async () => {
-	const row = { address: "18446744073709551615", name: "Fixture Reach", x: 600, y: 4, z: 1400, observed_at: "2025-01-01T00:00:00Z" };
+	const row = { address: "18446744073709551615", name: "Fixture Reach", position_ly: [600, 4, 1400], updated_at: "2025-01-01T00:00:00Z" };
 	const directory = (url: URL) => {
-		if (url.pathname === "/v1/galaxy/systems") return url.searchParams.size ? Response.json([row]) : Response.json({ error: "missing_query" }, { status: 400 });
+		if (url.pathname === "/v1/galaxy/systems") return url.searchParams.size ? Response.json({ systems: [row], search_complete: true }) : Response.json({ error: "missing_query" }, { status: 400 });
 		return new Response(`{"id64":${row.address},"name":"Fixture Reach","coords":{"x":600,"y":4,"z":1400}}`);
 	};
 	await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory },

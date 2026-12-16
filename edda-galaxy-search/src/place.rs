@@ -47,32 +47,96 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 		.parse::<i64>()
 		.ok()
 		.or_else(|| address_of(name).map(SystemAddress::to_i64));
-	let found: Option<(i64, f32, f32, f32)> = match address {
-		Some(address) => {
-			sqlx::query_as("SELECT address, x, y, z FROM galaxy.system WHERE address = $1")
-				.bind(address)
-				.fetch_optional(&mut *db)
-				.await?
+	let mut addressed = None;
+	if let Some(address) = address {
+		let found: Option<(i64, f32, f32, f32, bool)> = sqlx::query_as(
+			"SELECT address, x, y, z, address::text = $2
+				OR lower(galaxy.system_name(address, region, name)) = lower($2)
+			FROM galaxy.system WHERE address = $1",
+		)
+		.bind(address)
+		.bind(name)
+		.fetch_optional(&mut *db)
+		.await?;
+		if let Some((address, x, y, z, is_it)) = found {
+			addressed = Some((address, x, y, z));
+			if is_it {
+				return Ok(Some(at(address, x, y, z)));
+			}
 		}
-		None => None,
-	};
-	let found = match found {
-		Some(found) => Some(found),
-		// Two systems can have one name. The busier one is the likelier meaning.
-		None => {
-			sqlx::query_as(
-				"SELECT address, x, y, z FROM galaxy.system WHERE lower(name) = lower($1)
-				ORDER BY population DESC NULLS LAST, address LIMIT 1",
-			)
-			.bind(name)
-			.fetch_optional(db)
-			.await?
-		}
-	};
-	Ok(found.map(|(address, x, y, z)| Place {
+	}
+	// Two systems can have one name. The busier one is the likelier meaning.
+	let named: Option<(i64, f32, f32, f32)> = sqlx::query_as(
+		"SELECT address, x, y, z FROM galaxy.system WHERE lower(name) = lower($1)
+		ORDER BY population DESC NULLS LAST, address LIMIT 1",
+	)
+	.bind(name)
+	.fetch_optional(db)
+	.await?;
+	// Somebody can also call a system by the name that the game would have made.
+	Ok(named
+		.or(addressed)
+		.map(|(address, x, y, z)| at(address, x, y, z)))
+}
+
+fn at(address: i64, x: f32, y: f32, z: f32) -> Place {
+	Place {
 		address,
 		position_ly: [x, y, z].map(f64::from),
-	}))
+	}
+}
+
+/// Finds where systems are that a message names. A system counts only if it has
+/// exactly that name, and the address if the message gives one. If two systems
+/// have the name, there is no position, and neither if there is none.
+///
+/// # Errors
+/// Returns an error if the database fails.
+pub async fn positions(
+	db: &mut PgConnection,
+	systems: &[(String, Option<SystemAddress>)],
+) -> Result<Vec<Option<[f64; 3]>>> {
+	let (mut names, mut addresses, mut by_name) = (Vec::new(), Vec::new(), Vec::new());
+	for (name, address) in systems {
+		names.push(&**name);
+		// A generated name spells its address.
+		addresses.push(
+			address
+				.or_else(|| address_of(name))
+				.map(SystemAddress::to_i64),
+		);
+		by_name.push(address.is_none());
+	}
+	let found: Vec<(i64, f32, f32, f32)> = sqlx::query_as(
+		"SELECT q.number, s.x, s.y, s.z
+		FROM unnest($1::text[], $2::bigint[], $3::boolean[]) WITH ORDINALITY
+				AS q (name, address, by_name, number),
+			LATERAL (
+				SELECT s.address, s.x, s.y, s.z FROM galaxy.system AS s
+				WHERE s.address = q.address AND galaxy.system_name(s.address, s.region, s.name) = q.name
+				UNION
+				SELECT s.address, s.x, s.y, s.z FROM galaxy.system AS s
+				WHERE q.by_name AND lower(s.name) = lower(q.name) AND s.name = q.name
+				LIMIT 2
+			) AS s
+		ORDER BY q.number",
+	)
+	.bind(names)
+	.bind(addresses)
+	.bind(by_name)
+	.fetch_all(db)
+	.await?;
+	let mut positions = vec![None; systems.len()];
+	for same in found.chunk_by(|one, other| one.0 == other.0) {
+		if let &[(number, x, y, z)] = same
+			&& let Some(position) = usize::try_from(number - 1)
+				.ok()
+				.and_then(|at| positions.get_mut(at))
+		{
+			*position = Some([x, y, z].map(f64::from));
+		}
+	}
+	Ok(positions)
 }
 
 /// Reads systems in the order of the request. One that nobody reported gives

@@ -83,7 +83,7 @@ impl Retry {
 	}
 }
 
-struct ImportKey {
+pub(crate) struct ImportKey {
 	root: String,
 	scope_hash: String,
 	source: String,
@@ -472,7 +472,7 @@ pub(crate) async fn short_timeout(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 
-async fn prune(db: &mut PgConnection, import: Option<&ImportKey>) -> Result<()> {
+pub(crate) async fn prune(db: &mut PgConnection, import: Option<&ImportKey>) -> Result<()> {
 	sqlx::query(
 		"DELETE FROM edda_galaxy.coverage_snapshot WHERE id IN (
 			SELECT id FROM edda_galaxy.coverage_snapshot
@@ -488,55 +488,6 @@ async fn prune(db: &mut PgConnection, import: Option<&ImportKey>) -> Result<()> 
 	.execute(db)
 	.await?;
 	Ok(())
-}
-
-pub async fn rescan(
-	db: &mut PgConnection,
-	detail: Option<GridSpec>,
-	timeout_seconds: u64,
-	spansh: Option<Value>,
-) -> Result<i64> {
-	anyhow::ensure!(
-		(1..=86_400).contains(&timeout_seconds),
-		"scan timeout must be 1..86400 seconds"
-	);
-	let mut read = db.begin().await?;
-	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-		.execute(&mut *read)
-		.await?;
-	sqlx::query("SELECT set_config('statement_timeout',$1,true)")
-		.bind(format!("{timeout_seconds}s"))
-		.execute(&mut *read)
-		.await?;
-	let (observed_at, mut data): (String, Value) = sqlx::query_as(include_str!("coverage.sql"))
-		.bind(serde_json::to_value(coverage::GALAXY)?)
-		.bind(detail.map(serde_json::to_value).transpose()?)
-		.bind(detail.and_then(|d| d.max.map(|[x, _]| x)))
-		.bind(detail.and_then(|d| d.max.map(|[_, z]| z)))
-		.fetch_one(&mut *read)
-		.await?;
-	read.commit().await?;
-	if let Some(spansh) = spansh {
-		data["spansh_coverage"] = spansh;
-	}
-	coverage::fit_snapshot(&mut data)?;
-
-	let mut write = db.begin().await?;
-	short_timeout(&mut write).await?;
-	sqlx::query("SELECT pg_advisory_xact_lock(3671360042)")
-		.execute(&mut *write)
-		.await?;
-	let id = sqlx::query_scalar(
-		"INSERT INTO edda_galaxy.coverage_snapshot(kind,observed_at,complete,data)
-		VALUES ('store',$1::text::timestamptz,true,$2) RETURNING id",
-	)
-	.bind(observed_at)
-	.bind(data)
-	.fetch_one(&mut *write)
-	.await?;
-	prune(&mut write, None).await?;
-	write.commit().await?;
-	Ok(id)
 }
 
 #[cfg(test)]
@@ -820,215 +771,5 @@ mod tests {
 			)
 			.await;
 		Ok(())
-	}
-
-	#[tokio::test]
-	#[ignore = "requires a disposable PostgreSQL test database"]
-	async fn coverage_reporting_postgres_store_rescan() -> Result<()> {
-		#[cfg(unix)]
-		let pg = edda_test_support::IsolatedPostgres::start().await?;
-		#[cfg(unix)]
-		let database = pg.create_database().await?;
-		#[cfg(not(unix))]
-		let database = TestDatabase::create().await?;
-		let mut db = database.connect().await?;
-		edda_galaxy::migrate(&mut db).await?;
-		let id = rescan(&mut db, None, 20, None).await?;
-		let empty = read_snapshot(&mut db, id).await?;
-		assert_eq!(empty["systems"], 0);
-		assert_eq!(empty["people"], "0");
-		assert_eq!(empty["bounds"], Value::Null);
-		assert_eq!(empty["detail_grid"], Value::Null);
-		assert_eq!(empty["evidence"], json!({"sources":[],"eddn_days":[]}));
-		let spec = Detail {
-			x: 0.,
-			z: 0.,
-			half_extent_ly: 10.,
-		}
-		.grid()?;
-		let records = seed_rescan_systems(&mut db).await?;
-		sqlx::raw_sql(
-			r#"INSERT INTO edda_galaxy.entity(world,kind,key,data) VALUES
-			('live','station','1','{"type":"Coriolis Starport"}'),
-			('live','station','2','{"type":"FleetCarrier"}'),
-			('legacy','system','3','{"coords":[9999,9999,9999]}');
-			INSERT INTO edda_galaxy.evidence(hash,source,observed_at) VALUES
-			('a','eddn-live','2026-01-01T23:59:59Z'),
-			('b','edgalaxydata:fixture','2026-01-01T02:59:59+02:00'),
-			('c',repeat('b',64),'2200-01-01T00:00:00Z'),
-			('d','other','2026-01-03T00:00:00Z')"#,
-		)
-		.execute(&mut db)
-		.await?;
-		let mut last = id;
-		for _ in 0..3 {
-			last = rescan(&mut db, Some(spec), 20, None).await?;
-		}
-		let mut stored = read_snapshot(&mut db, last).await?;
-		assert_eq!(stored["evidence"]["eddn_days"], json!([["2026-01-01", 1]]));
-		let sources = stored["evidence"]["sources"].as_array().unwrap();
-		assert!(
-			sources
-				.iter()
-				.any(|s| s["label"] == "Spansh dump" && s["future_dated"] == 1)
-		);
-		assert!(
-			sources.iter().any(|s| s["label"] == "EDDN archives"
-				&& s["first_seen"] == "2026-01-01T00:59:59.000000Z")
-		);
-		assert!(sources.iter().any(|s| s["label"] == "other"));
-		stored["evidence"] = Value::Null;
-		let age_reference = stored["age_reference"]
-			.as_str()
-			.context("store snapshot age reference")?
-			.parse()?;
-		let mut tallies = Tallies::at(Some(spec), age_reference);
-		for record in &records {
-			tallies.spansh(record);
-		}
-		let expected = tallies.snapshot().0;
-		// JSONB normalizes integral float literals from some producers.
-		for field in expected.as_object().unwrap().keys() {
-			if field == "bounds"
-				|| field == "landmarks"
-				|| field == "height"
-				|| field.ends_with("_grid")
-			{
-				continue;
-			}
-			assert_eq!(stored[field], expected[field], "{field}");
-		}
-		assert_eq!(
-			stored["galaxy_grid"]["cells"],
-			expected["galaxy_grid"]["cells"]
-		);
-		assert_eq!(
-			stored["detail_grid"]["cells"],
-			expected["detail_grid"]["cells"]
-		);
-		assert_eq!(
-			stored["detail_grid"]["cells"][0][4],
-			json!([0, 0, 0, 0, 0, 0, 1, 0])
-		);
-		assert_eq!(stored["height"]["bins"], expected["height"]["bins"]);
-		assert_eq!(stored["bounds"]["min"][0].as_f64(), Some(-45001.));
-		assert_eq!(stored["landmarks"][0]["name"], "Sol");
-		let ids: Vec<i64> = sqlx::query_scalar(
-			"SELECT id FROM edda_galaxy.coverage_snapshot WHERE kind='store' ORDER BY id",
-		)
-		.fetch_all(&mut db)
-		.await?;
-		assert_eq!(ids.len(), 3);
-		assert!(!ids.contains(&id));
-		Ok(())
-	}
-
-	async fn seed_rescan_systems(db: &mut PgConnection) -> Result<[Value; 3]> {
-		let clock = "2010-01-01T00:00:00.000000000Z";
-		let records = [
-			json!({"name":"Sol","coords":[0,0,0],"date":clock,"population":18_446_744_073_709_551_615_u64,"primaryEconomy":"$economy_HighTech;","stations":[{"type":"Coriolis Starport"},{"type":"FleetCarrier"}]}),
-			json!({"name":"Synthetic","coords":[45001,-6000,80000],"population":0}),
-			json!({"coords":[-45001,5000,-30000]}),
-		];
-		for (i, record) in records.iter().enumerate() {
-			let clocks = record["date"]
-				.as_str()
-				.map_or_else(|| json!([]), |date| json!([[date, "fixture", "spansh"]]));
-			sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES ('live','system',$1,$2,$3)")
-				.bind(i.to_string())
-				.bind(record)
-				.bind(json!({"x":{},"v":clocks}))
-				.execute(&mut *db)
-				.await?;
-		}
-		Ok(records)
-	}
-
-	#[tokio::test]
-	#[ignore = "requires an owned IsolatedPostgres cluster"]
-	async fn coverage_reporting_age_buckets_match_importer() -> Result<()> {
-		use chrono::{SecondsFormat, TimeDelta};
-		use edda_test_support::IsolatedPostgres;
-
-		let pg = IsolatedPostgres::start().await?;
-		let mut db = pg.connect().await?;
-		edda_galaxy::migrate(&mut db).await?;
-		let mut tx = db.begin().await?;
-		let observed_at: String = sqlx::query_scalar(
-			r#"SELECT to_char(transaction_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')"#,
-		)
-		.fetch_one(&mut *tx)
-		.await?;
-		let observed_at: DateTime<Utc> = observed_at.parse()?;
-		let spec = Detail {
-			x: 0.,
-			z: 0.,
-			half_extent_ly: 10.,
-		}
-		.grid()?;
-		let [max_x, max_z] = spec.max.context("fixture detail extents")?;
-		let mut tallies = Tallies::at(Some(spec), observed_at);
-		// A plotted route does not count as an observation of the system.
-		let plotted = observed_at.to_rfc3339_opts(SecondsFormat::Nanos, true);
-		for (key, days) in [
-			Some(0),
-			Some(1),
-			Some(7),
-			Some(30),
-			Some(90),
-			Some(365),
-			Some(1095),
-			None,
-			Some(-1),
-		]
-		.into_iter()
-		.enumerate()
-		{
-			let clock = days.map(|days| {
-				(observed_at - TimeDelta::days(days)).to_rfc3339_opts(SecondsFormat::Nanos, true)
-			});
-			let provenance = clock.as_ref().map_or_else(
-				|| json!({"x":{},"v":[[plotted,"fixture","route:fixture"]]}),
-				|clock| {
-					json!({
-						"x":{"coords":1},
-						"v":[["2010-01-01T00:00:00.000000000Z","fixture","spansh"],[clock,"fixture","spansh"],[plotted,"fixture","route:fixture"]]
-					})
-				},
-			);
-			let system = json!({"coords":[0,0,0],"date":clock});
-			sqlx::query("INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance) VALUES ('live','system',$1,$2,$3)")
-				.bind(key.to_string())
-				.bind(&system)
-				.bind(provenance)
-				.execute(&mut *tx)
-				.await?;
-			tallies.spansh(&system);
-		}
-		let (_, stored): (String, Value) = sqlx::query_as(include_str!("coverage.sql"))
-			.bind(serde_json::to_value(coverage::GALAXY)?)
-			.bind(serde_json::to_value(spec)?)
-			.bind(max_x)
-			.bind(max_z)
-			.fetch_one(&mut *tx)
-			.await?;
-		let (imported, _) = tallies.snapshot();
-		assert_eq!(stored["schema"], 2);
-		assert_eq!(stored["age_reference"], imported["age_reference"]);
-		for grid in ["galaxy_grid", "detail_grid"] {
-			assert_eq!(stored[grid]["cells"][0][4], json!([1, 1, 1, 1, 1, 1, 1, 2]));
-			assert_eq!(stored[grid]["cells"], imported[grid]["cells"]);
-		}
-		tx.rollback().await?;
-		Ok(())
-	}
-
-	async fn read_snapshot(db: &mut PgConnection, id: i64) -> Result<Value> {
-		Ok(sqlx::query_scalar(
-			"SELECT data FROM edda_galaxy.coverage_snapshot WHERE id=$1 AND complete",
-		)
-		.bind(id)
-		.fetch_one(db)
-		.await?)
 	}
 }

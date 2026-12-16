@@ -20,16 +20,16 @@ test("storage refreshes and only applies the exact previewed settings in token m
 			if (path.endsWith("/database")) return Response.json({
 				status: "available",
 				database: { name: `Fixture database ${++reads}`, size_bytes: 2048, maintenance_user: "fixture", connections: 1 },
-				tables: [["entity", 1024], ["evidence", 512]].map(([name, size]) => ({
-					name, description: `What ${name} holds`, table_bytes: size, index_bytes: 0, total_bytes: size,
+				tables: [["galaxy", "system", 1024], ["galaxy", "body", 512], ["edda_galaxy", "body", 256]].map(([schema, name, size]) => ({
+					schema, name, description: `What ${name} holds`, can_maintain: schema === "galaxy", table_bytes: size, index_bytes: 0, total_bytes: size,
 					live_rows_estimate: 0, dead_rows_estimate: 0,
 				})),
 			});
 			if (request.method !== "POST" || request.headers.get("origin") !== server.url.origin ||
 				request.headers.get("content-type")?.split(";")[0] !== "application/json") return new Response(null, { status: 403 });
-			const body = await request.json() as { apply: boolean; limit?: number };
+			const body = await request.json() as { action: string; apply: boolean };
 			requests.push(body);
-			if (body.limit === 5) return Response.json({ error: "maintenance_busy" }, { status: 429 });
+			if (body.action === "analyze") return Response.json({ error: "maintenance_busy" }, { status: 429 });
 			return Response.json({ status: body.apply ? "completed" : "preview", effect: "Fixture effect" });
 		},
 	});
@@ -70,13 +70,6 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		}
 		expect(mount.textContent).toContain(value);
 	}
-	async function type(value: string) {
-		await act(async () => {
-			const input = mount.querySelector('input[type="number"]')!;
-			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-			input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
-		});
-	}
 	async function select(index: number, value: string) {
 		await act(async () => {
 			const input = mount.querySelectorAll("select")[index];
@@ -91,25 +84,16 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
 		await see("Fixture database 1");
 		expect(mount.textContent).toContain("2 KiB");
-		expect(mount.querySelector("tbody th")?.textContent).toBe("entityWhat entity holds");
+		expect(mount.querySelector("tbody th")?.textContent).toBe("galaxy.systemWhat system holds");
 		await click("Total size");
-		expect(mount.querySelector("tbody th")?.textContent).toBe("evidenceWhat evidence holds");
+		expect(mount.querySelector("tbody th")?.textContent).toBe("edda_galaxy.bodyWhat body holds");
 		await click("Refresh");
 		await see("Fixture database 2");
 		expect(button("Apply").disabled).toBe(true);
 		await click("Preview");
 		await see("Preview ready");
-		await select(1, "evidence");
-		expect(button("Apply").disabled).toBe(true);
-		await click("Preview");
-		await see("Preview ready");
-		await select(0, "purge_evidence");
-		expect(button("Apply").disabled).toBe(true);
-		await click("Preview");
-		await see("Preview ready");
-		await type("10001");
-		expect(button("Preview").disabled).toBe(true);
-		await type("17");
+		expect([...mount.querySelectorAll("select")[1].options].map(option => option.value)).toEqual(["body", "system"]);
+		await select(1, "body");
 		expect(button("Apply").disabled).toBe(true);
 		await click("Preview");
 		await see("Preview ready");
@@ -117,27 +101,22 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		await see("Operation completed");
 		await see("Fixture database 3");
 		expect(button("Apply").disabled).toBe(true);
-		await type("5");
+		await select(0, "analyze");
 		await click("Preview");
 		await see("Another maintenance operation is running");
 		expect(button("Apply").disabled).toBe(true);
-		await select(0, "compact_records");
-		await type("6");
-		expect(button("Preview").disabled).toBe(true);
 		expect(requests).toEqual([
-			{ action: "vacuum", table: "entity", apply: false },
-			{ action: "vacuum", table: "evidence", apply: false },
-			{ action: "purge_evidence", limit: 1000, apply: false },
-			{ action: "purge_evidence", limit: 17, apply: false },
-			{ action: "purge_evidence", limit: 17, apply: true },
-			{ action: "purge_evidence", limit: 5, apply: false },
+			{ action: "vacuum", table: "system", apply: false },
+			{ action: "vacuum", table: "body", apply: false },
+			{ action: "vacuum", table: "body", apply: true },
+			{ action: "analyze", table: "body", apply: false },
 		]);
 		const crossOrigin = await httpFetch(new URL("/v1/dashboard/maintenance", ui.server.url), {
 			method: "POST", headers: { authorization: `Bearer ${token}`, origin: "https://unrelated.example", "content-type": "application/json" },
-			body: JSON.stringify({ action: "analyze", table: "entity", apply: true }),
+			body: JSON.stringify({ action: "analyze", table: "system", apply: true }),
 		});
 		expect(crossOrigin.status).toBe(403);
-		expect(requests).toHaveLength(6);
+		expect(requests).toHaveLength(4);
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();

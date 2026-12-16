@@ -16,7 +16,6 @@ use std::time::Duration;
 
 mod batch;
 mod directory;
-mod exploration;
 mod system_search;
 mod typed;
 
@@ -113,10 +112,6 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/find-system", post(system_search::find))
-			.route(
-				"/v1/galaxy/find-exploration-target",
-				post(exploration::find),
-			)
 			.route("/v1/galaxy/search/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
@@ -132,13 +127,13 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	.with_state(Galaxy { app, pool })
 }
 
-/// Galaxy searches for the dashboard, with the API routes' handlers and bounds. The dashboard mounts these with its own reader
-/// credential, so trusted-device sessions authorize them like other feeds.
+/// Galaxy searches for the dashboard, with the API routes' handlers and bounds.
+/// The dashboard mounts these with its own reader credential, so trusted-device
+/// sessions authorize them like other feeds.
 pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/dashboard/search/systems", post(system_search::find))
-			.route("/v1/dashboard/search/exploration", post(exploration::find))
 			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,

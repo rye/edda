@@ -1,9 +1,9 @@
 # Searches in the typed galaxy tables
 
 The API and the MCP bridge answer questions from the PostgreSQL schema `galaxy`
-([how it stores things](design/GALAXY-STORAGE.md)). The searches for
-[systems and exploration targets](GALAXY-QUERY.md) with their own routes still
-read the older tables.
+([how it stores things](design/GALAXY-STORAGE.md)). The
+[system search](GALAXY-QUERY.md) with a route of its own still reads the older
+tables.
 
 | MCP tool | API route `/v1/galaxy/search/…` | Question |
 | --- | --- | --- |
@@ -28,6 +28,15 @@ The dashboard has the same routes under `/v1/dashboard/search/galaxy/`. All are
 ```json
 {"near_system": "Sol", "radius_ly": 200, "limit": 10,
 	"filter": {"materials": [{"name": "polonium", "min_percent": 0.8}], "landable": true, "order": "material"}}
+```
+
+These filters of `bodies` find something to fly to: valuable bodies, bodies with
+a genus, and bodies where nobody reported a footfall:
+
+```json
+{"min_value_cr": 1000000, "order": "value"}
+{"signals": [{"name": "stratum", "include_unconfirmed": true}], "landable": true, "max_gravity_g": 0.5}
+{"no_footfall": true, "max_age_hours": 720}
 ```
 
 Start from `near_system` (a name or address), from `center` (`[x, y, z]` in

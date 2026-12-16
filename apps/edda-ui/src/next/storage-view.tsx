@@ -157,6 +157,8 @@ function Maintenance({ credentials, available, tables, onApplied }: { credential
 			const response = await fetch("/v1/dashboard/maintenance", {
 				method: "POST",
 				mode: "same-origin",
+				// The page's no-referrer policy would make this POST send `Origin: null`, which the API refuses.
+				referrerPolicy: "same-origin",
 				credentials: "omit",
 				redirect: "error",
 				headers: {

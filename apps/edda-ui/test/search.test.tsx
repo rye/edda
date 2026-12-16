@@ -7,13 +7,14 @@ import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from ".
 import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, words, type Row } from "../src/next/search-modes";
 import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
+import { postOrigin } from "./next-fixtures";
 
 const address = "18446744073709551615";
 const market = "9007199254740993";
 const commodityPath = "/v1/dashboard/search/galaxy/markets";
 const stationPath = "/v1/dashboard/search/galaxy/stations";
 const systemPath = "/v1/dashboard/search/systems";
-const explorationPath = "/v1/dashboard/search/exploration";
+const explorationPath = "/v1/dashboard/search/galaxy/bodies";
 const [commodities, stations, systems, exploration] = modes;
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 
@@ -58,6 +59,9 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 		fetch: async (target: string, init: RequestInit = {}) => {
 			const url = new URL(target, "http://fixture.test");
 			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: trusted });
+			if (init.method === "POST" && postOrigin(init, url.origin) !== url.origin) {
+				return Response.json({ error: "dashboard_origin_refused" }, { status: 403 });
+			}
 			const call: Call = {
 				path: url.pathname, method: init.method ?? "GET", query: url.searchParams,
 				body: init.body ? JSON.parse(String(init.body)) : undefined,
@@ -132,12 +136,8 @@ const firstCells = ({ all }: Page) => all("tbody tr").map(row => row.querySelect
 
 test("option lists match the Rust lists", async () => {
 	const source = await Bun.file(`${import.meta.dir}/../../../edda-domain/src/query.rs`).text();
-	for (const [name, values] of [["STAR_CLASSES", starClasses], ["ATMOSPHERES", atmospheres]] as const) {
-		const list = source.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))![1];
-		expect([...list.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...values]);
-	}
-	const names = source.match(/pub const GENERA: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)![1];
-	expect([...names.matchAll(/\("([^"]+)", "\$/g)].map(match => match[1])).toEqual([...genera]);
+	const classes = source.match(/pub const STAR_CLASSES: &\[&str\] = &\[([^\]]*)\]/)![1];
+	expect([...classes.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...starClasses]);
 
 	const lists = await Bun.file(`${import.meta.dir}/../../../edda-galaxy-model/src/vocabulary/lists.rs`).text();
 	const services = lists.match(/STATION_SERVICE: Vocabulary =([^;]*);/)![1];
@@ -147,6 +147,11 @@ test("option lists match the Rust lists", async () => {
 	expect(spellings.size).toBeGreaterThan(60);
 	expect(stationServices.filter(service => !spellings.has(key(service)))).toEqual([]);
 	expect(new Set(stationServices.map(service => spellings.get(key(service)))).size).toBe(stationServices.length);
+	const signals = lists.match(/BODY_SIGNAL: Vocabulary =([^;]*);/)![1];
+	expect([...signals.matchAll(/\(\s*1\d\d,\s*"([^"]+)"/g)].map(match => match[1])).toEqual(genera.map(genus => genus.toLowerCase().replaceAll(" ", "_")));
+	const gases = new Set([...lists.match(/const ATMOSPHERES: &\[&\[&str\]\] = &\[([^;]*)\];/)![1].matchAll(/&\["([^"]+)"/g)].map(match => key(match[1])));
+	expect(gases.size).toBeGreaterThan(15);
+	expect(atmospheres.filter(name => name !== "none" && !gases.has(key(name.replace(/^(hot )?thin /, ""))))).toEqual([]);
 });
 
 test("a search survives the URL in every mode, and defaults and hidden fields stay out of it", () => {
@@ -231,15 +236,24 @@ test("each mode builds the request its route accepts", () => {
 	expect(request(stations, { module: "Fuel Scoop", module_class: "0", module_rating: "B", ship: "Python", max_age_days: "2" }).body!.filter).toEqual({
 		modules: [{ name: "Fuel Scoop", class: 0, rating: "B" }], ships: ["Python"], max_age_hours: 48, include_carriers: false,
 	});
-	// The API refuses the cutoffs of another kind, so switching kinds must not send them.
+	// The form hides the cutoffs of another kind, so switching kinds must not send them.
 	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
-	const common = { radius_ly: 100, limit: 20, max_age_seconds: 86_400 };
-	for (const [kind, body] of [
-		["first_footfall", {}],
-		["value", { min_value: 900_000, sort: "value", landable_only: true }],
-		["biology", { genus: "Stratum", include_unconfirmed: true, min_bio_count: 2, max_gravity_g: 0.5, atmosphere: "thin ammonia", landable_only: true }],
-	] as const) expect(request(exploration, { ...everything, kind })).toEqual({ path: explorationPath, body: { kind, ...common, ...body } });
-	expect(request(exploration, {})).toEqual({ path: explorationPath, body: { kind: "first_footfall", radius_ly: 100, limit: 20 } });
+	const bodies = (filter: object) => ({ path: explorationPath, body: { radius_ly: 100, limit: 20, filter } });
+	for (const [kind, filter] of [
+		["first_footfall", { no_footfall: true }],
+		["value", { min_value_cr: 900_000, order: "value", landable: true }],
+		["biology", {
+			signals: [{ name: "Stratum", include_unconfirmed: true }, { name: "biological", min_count: 2 }],
+			max_gravity_g: 0.5, atmospheres: ["thin ammonia"], landable: true,
+		}],
+	] as const) expect(request(exploration, { ...everything, kind })).toEqual(bodies({ ...filter, max_age_hours: 24 }));
+	expect(request(exploration, {})).toEqual(bodies({ no_footfall: true }));
+	expect(request(exploration, { kind: "value" })).toEqual(bodies({ min_value_cr: 0, order: "distance" }));
+	for (const [fields, signals] of [
+		[{}, [{ name: "biological" }]],
+		[{ min_bio_count: "3" }, [{ name: "biological", min_count: 3 }]],
+		[{ genus: "Brain Trees" }, [{ name: "Brain Trees" }]],
+	] as const) expect(request(exploration, { kind: "biology", ...fields })).toEqual(bodies({ signals }));
 	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
 	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { name_prefix: "Col 285 & more", limit: 20 } });
 	expect(request(systems, {
@@ -436,7 +450,7 @@ test("an unknown position asks for a center, and a chosen system supplies it", a
 
 test("each failure has its own message and next step", async () => {
 	for (const [code, error, message, retry] of [
-		[400, "invalid_commodity_query", "The API refused this search. Check the values", false],
+		[400, "invalid_system_query", "The API refused this search. Check the values", false],
 		[403, "dashboard_origin_refused", "Not authorized from this address. Open the dashboard at its own address", false],
 		[404, undefined, "The API does not have this search yet. Restart the API", false],
 		[429, undefined, "Search is busy. Other searches are still running.", true],
@@ -549,29 +563,33 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 
 test("exploration shows what each kind ranks by and never claims an unvisited body", async () => {
 	const bodyRow = (fields: object) => ({
-		system_address: address, system_name: "Aster", body_id: "3", body_name: "Aster 3", coords: [1, 2, 3], distance_ly: 3.74, sub_type: "Rocky body",
-		landable: true, distance_to_arrival_ls: 500, observed_at: days(1), ...fields,
+		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id: 3, name: "Aster 3", distance_ly: 3.74, class: "rocky_body",
+		landable: true, arrival_ls: 500, scanned_at: days(1), signals_at: days(5), genera_at: days(3), claims: { observed_at: days(2) }, ...fields,
 	});
-	const results: Record<string, object[]> = {
-		first_footfall: [bodyRow({ footfall_status: "no_footfall_reported", system_population: null }), bodyRow({ body_id: "4", body_name: null })],
-		value: [bodyRow({ est_value_mapped: 1_200_000, terraform_state: "Terraformable", landable: null })],
-		biology: [bodyRow({ genus_names: ["Stratum", "Tussock"], genuses: [], confirmation: "dss", biological_count: 2, gravity_g: 0.123, atmosphere_type: "thin ammonia" }),
-			bodyRow({ body_id: "5", genus_names: [], confirmation: "fss_only", biological_count: 1, gravity_g: null, atmosphere_type: null })],
-	};
-	await page("/search?mode=exploration&radius_ly=50", call => Response.json({ center_context: confirmed, search_complete: true, results: results[String(call.body!.kind)] }), async page => {
+	const results = [
+		[bodyRow({}), bodyRow({ body_id: 4, name: null })],
+		[bodyRow({ value_cr: 1_200_000, terraforming: "terraformable", landable: null })],
+		[
+			bodyRow({ signals: [{ name: "biological", count: 2 }, { name: "stratum", count: null }, { name: "brain_trees", count: null }], gravity_g: 0.123, atmosphere: "thin_ammonia" }),
+			bodyRow({ body_id: 5, signals: [{ name: "biological", count: 1 }], genera_at: null, gravity_g: null, atmosphere: null }),
+		],
+	];
+	let asked = 0;
+	await page("/search?mode=exploration&radius_ly=50", () => Response.json({ center_context: confirmed, search_complete: true, rows: results[asked++] }), async page => {
 		const { all, calls, set, submit, text, waitFor } = page;
 		const cells = () => all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		await waitFor(() => all("tbody tr").length === 2);
 		expect(text(status)).toContain("2 bodies found. Nearest first. A public scan reported no footfall at the time shown; someone may have landed since.");
 		expect(text(".search-view")).not.toMatch(/unvisited|never visited|undiscovered/i);
 		expect(firstCells(page)).toEqual(["Aster 3", "Body 4"]);
+		expect(cells()[0].at(-1)).toBe("2 days ago");
 		expect(all('[name="min_value"], [name="genus"], [name="landable_only"]')).toHaveLength(0);
 
 		await set("kind", "value");
 		await set("sort", "value");
 		await submit();
 		await waitFor(() => calls.length === 2 && all("tbody tr").length === 1);
-		expect(calls[1].body).toMatchObject({ kind: "value", sort: "value", radius_ly: 50 });
+		expect(calls[1].body).toEqual({ filter: { min_value_cr: 0, order: "value" }, radius_ly: 50, limit: 20 });
 		expect(cells()).toEqual([["Aster 3Rocky body", "AsterExplorer · Galaxy", "3.7", "500", "1,200,000", "Terraformable", "Unknown", "24 hours ago"]]);
 		expect(text(status)).toContain("1 body found. Highest value first.");
 
@@ -581,8 +599,10 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 		expect(all('[name="include_unconfirmed"]')).toHaveLength(1);
 		await submit();
 		await waitFor(() => calls.length === 3 && all("tbody tr").length === 2);
-		expect(calls[2].body).toEqual({ kind: "biology", genus: "Stratum", include_unconfirmed: false, landable_only: false, radius_ly: 50, limit: 20 });
-		expect(cells().map(row => row.slice(4, 9))).toEqual([["Stratum, Tussock", "2", "0.12", "thin ammonia", "Yes"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes"]]);
+		expect(calls[2].body).toEqual({ filter: { signals: [{ name: "Stratum" }] }, radius_ly: 50, limit: 20 });
+		expect(cells().map(row => row.slice(4))).toEqual([
+			["Stratum, Brain trees", "2", "0.12", "Thin ammonia", "Yes", "3 days ago"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes", "5 days ago"],
+		]);
 	});
 });
 

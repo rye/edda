@@ -1,6 +1,7 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results table and error handling are shared.
 import type { ReactNode } from "react";
+import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import type { SearchRequest } from "./search-api";
 import type { Field, FieldSet, Values } from "./search-fields";
 import { observedTime } from "./system-directory";
@@ -33,13 +34,13 @@ export interface Row {
 	body_name?: string | null;
 	sub_type?: string | null;
 	landable?: boolean | null;
-	terraform_state?: string | null;
-	est_value_mapped?: number | null;
+	terraforming?: string | null;
+	value_cr?: number | null;
 	biological_count?: number | null;
-	genus_names?: readonly string[];
-	confirmation?: "dss" | "fss_only";
+	/** Genera that a surface scan reported. */
+	genera?: readonly string[];
 	gravity_g?: number | null;
-	atmosphere_type?: string | null;
+	atmosphere?: string | null;
 	/** Source time of the observation the search relies on. */
 	observed?: string | null;
 	/** Source times of the services, the outfitting and the shipyard. */
@@ -67,7 +68,7 @@ export interface Mode extends FieldSet {
 	/** Singular and plural of a result. */
 	noun: readonly [string, string];
 	request: (values: Values, center?: Position) => SearchRequest;
-	rows: (payload: unknown) => Row[];
+	rows: (payload: unknown, values: Values) => Row[];
 	/** The most rows the request can return. */
 	limit: (values: Values) => number;
 	columns: (values: Values) => readonly Column[];
@@ -95,16 +96,17 @@ export const starClasses = [
 ] as const;
 const allegiances = ["Alliance", "Empire", "Federation", "Independent", "Pilots Federation"] as const;
 
-// Keep in step with GENERA and ATMOSPHERES in edda-domain/src/query.rs; a test compares them.
+// Keep in step with the genera in BODY_SIGNAL in edda-galaxy-model/src/vocabulary/lists.rs; a test compares them.
 export const genera = [
 	"Aleoida", "Amphora Plant", "Anemone", "Bacterium", "Bark Mounds", "Brain Trees", "Cactoida", "Clypeus", "Concha",
 	"Crystalline Shards", "Electricae", "Fonticulua", "Frutexa", "Fumerola", "Fungoida", "Osseus", "Radicoida",
 	"Recepta", "Sinuous Tubers", "Stratum", "Tubus", "Tussock",
 ] as const;
+// The atmospheres of landable bodies. Each has to be a name in ATMOSPHERE there.
 export const atmospheres = [
-	"hot thin carbon dioxide", "hot thin silicate vapour", "hot thin sulphur dioxide", "thin ammonia", "thin argon",
+	"none", "hot thin carbon dioxide", "hot thin silicate vapor", "hot thin sulfur dioxide", "thin ammonia", "thin argon",
 	"thin argon-rich", "thin carbon dioxide", "thin carbon dioxide-rich", "thin helium", "thin methane",
-	"thin methane-rich", "thin neon", "thin neon-rich", "thin nitrogen", "thin oxygen", "thin sulphur dioxide",
+	"thin methane-rich", "thin neon", "thin neon-rich", "thin nitrogen", "thin oxygen", "thin sulfur dioxide",
 	"thin water", "thin water-rich",
 ] as const;
 
@@ -362,18 +364,47 @@ const systems: Mode = {
 };
 
 const kind = (wanted: string) => (draft: Readonly<Record<string, string>>) => draft.kind === wanted;
-const anyOf = (names: readonly string[]) => [["", "Any"], ...names.map(name => [name, name] as const)] as const;
+const anyOf = (names: readonly string[]) => [["", "Any"], ...names.map(name => [name, words(name)] as const)] as const;
 
 const body: Column = {
 	key: "body", label: "Body", value: row => row.body_name ?? (row.body_id === undefined ? null : `Body ${row.body_id}`),
 	cell: row => <>{row.body_name ?? `Body ${row.body_id}`}{row.sub_type && <small>{row.sub_type}</small>}</>,
 };
 const landable: Column = { key: "landable", label: "Landable", value: row => row.landable == null ? null : row.landable ? "Yes" : "No" };
-const mapped = amount("value", "Mapped value (Cr)", row => row.est_value_mapped);
+const mapped = amount("value", "Mapped value (Cr)", row => row.value_cr);
 const genusColumn: Column = {
 	key: "genera", label: "Genera",
-	value: row => row.confirmation === "fss_only" ? "Not reported yet" : row.genus_names?.join(", ") || null,
+	value: row => row.genera?.map(words).join(", ") || "Not reported yet",
 };
+
+/** Genera and their number are separate facts, so each is a filter of its own. */
+const biologyFilter = ({ genus, include_unconfirmed, min_bio_count }: Values) => [
+	...(genus === undefined ? [] : [{ name: genus, ...(include_unconfirmed === true && { include_unconfirmed }) }]),
+	...(genus !== undefined && min_bio_count === undefined ? [] :
+		[{ ...kindFilters.biology.signals[0], ...(min_bio_count !== undefined && { min_count: min_bio_count }) }]),
+];
+
+function bodyRow(found: FoundBody, kind: BodyKind): Row {
+	const { count, genera } = biology(found.signals);
+	return {
+		system_address: found.system.address,
+		system_name: found.system.name,
+		coords: found.system.position_ly,
+		distance_ly: found.distance_ly,
+		body_id: String(found.body_id),
+		body_name: found.name,
+		sub_type: found.class && words(found.class),
+		landable: found.landable,
+		distance_to_arrival_ls: found.arrival_ls,
+		terraforming: found.terraforming && words(found.terraforming),
+		value_cr: found.value_cr,
+		biological_count: count,
+		genera,
+		gravity_g: found.gravity_g,
+		atmosphere: found.atmosphere && words(found.atmosphere),
+		observed: reportedAt(kind, found),
+	};
+}
 
 const exploration: Mode = {
 	id: "exploration", label: "Exploration", near: true, noun: ["body", "bodies"],
@@ -387,12 +418,12 @@ const exploration: Mode = {
 			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
 			kind: "toggle", initial: "false", active: draft => draft.kind === "biology" && draft.genus !== "",
 		},
-		{ key: "min_bio_count", label: "Minimum biological signals", kind: "number", min: 1, max: 4_294_967_295, integer: true, initial: "", active: kind("biology") },
+		{ key: "min_bio_count", label: "Minimum biological signals", kind: "number", min: 1, max: 32_767, integer: true, initial: "", active: kind("biology") },
 		{ key: "max_gravity_g", label: "Maximum gravity (g)", kind: "number", min: 0, initial: "", active: kind("biology") },
 		{ key: "atmosphere", label: "Atmosphere", kind: "choice", options: anyOf(atmospheres), initial: "", active: kind("biology") },
 		{
 			key: "min_value", label: "Minimum mapped value (Cr)", hint: "An estimate that assumes others scanned and mapped the body first.",
-			kind: "number", min: 0, integer: true, initial: "", active: kind("value"),
+			kind: "number", min: 0, max: most, integer: true, initial: "", active: kind("value"),
 		},
 		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: kind("value") },
 		{
@@ -402,24 +433,26 @@ const exploration: Mode = {
 		{ key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
 		maxAge, radius, limit,
 	],
-	request: ({ max_age_days, ...values }, center) => ({
-		path: "/v1/dashboard/search/exploration",
-		body: {
-			...values,
-			limit: Number(values.limit),
-			...(max_age_days !== undefined && { max_age_seconds: daysToSeconds(max_age_days) }),
-			...(center && { center }),
-		},
+	request: (values, center) => nearRequest("bodies", values, center, {
+		...kindFilters[values.kind as BodyKind],
+		...(values.kind === "biology" && { signals: biologyFilter(values) }),
+		...(values.min_value !== undefined && { min_value_cr: values.min_value }),
+		...(values.sort !== undefined && { order: values.sort }),
+		...(values.landable_only === true && { landable: true }),
+		...(values.atmosphere !== undefined && { atmospheres: [values.atmosphere] }),
+		...(values.max_gravity_g !== undefined && { max_gravity_g: values.max_gravity_g }),
+		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
+		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: payload => rowsOf<Row & { observed_at?: string | null }>(payload, row => ({ ...row, observed: row.observed_at })),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind as BodyKind), "rows"),
 	limit: values => Number(values.limit),
 	columns: values => [
 		body, system, distance, arrival,
-		...(values.kind === "value" ? [mapped, { key: "terraform", label: "Terraforming", value: row => row.terraform_state || null } satisfies Column, landable] : []),
+		...(values.kind === "value" ? [mapped, { key: "terraform", label: "Terraforming", value: row => row.terraforming || null } satisfies Column, landable] : []),
 		...(values.kind === "biology" ? [
 			genusColumn, amount("signals", "Biological signals", row => row.biological_count),
 			{ ...amount("gravity", "Gravity (g)", row => row.gravity_g, false), cell: row => row.gravity_g?.toLocaleString("en-US", { maximumFractionDigits: 2 }) } satisfies Column,
-			{ key: "atmosphere", label: "Atmosphere", value: row => row.atmosphere_type || null } satisfies Column, landable,
+			{ key: "atmosphere", label: "Atmosphere", value: row => row.atmosphere || null } satisfies Column, landable,
 		] : []),
 		observed,
 	],

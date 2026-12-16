@@ -544,17 +544,16 @@ tiles, and none needs the retained fact tables of `edda_galaxy`.
   of time, the page says within which distance the results are complete.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
   estimated scan value or biological signals, through
-  `POST /v1/dashboard/search/exploration`. "No footfall reported" is what a
-  public scan said at the time shown. Bodies with a public exobiology scan in
-  the last 180 days are left out. Someone may have landed since.
+  `POST /v1/dashboard/search/galaxy/bodies`. "No footfall reported" is what a
+  public scan of the last 180 days said at the time shown. Bodies with a public
+  exobiology scan are left out. Someone may have landed since.
 
 Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old
-that position is. Commodities and stations come from the
+that position is. Commodities, stations and exploration come from the
 [typed galaxy tables](../../docs/GALAXY-SEARCH.md), which also supply the names
-that the form suggests; systems and exploration still need the legacy galaxy
-layout. A search runs on submit, or on arrival with a complete link,
-and never while typing. Back and forward show the earlier answer. Results start
+that the form suggests; systems still need the legacy galaxy layout. A search
+runs on submit, or on arrival with a complete link, and never while typing. Back and forward show the earlier answer. Results start
 in the API's order, and each column header sorts the rows already loaded.
 Unknown values sort last.
 
@@ -565,9 +564,8 @@ for a corrected search.
 
 Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
 builder, row mapping and columns. The form, URL state, results table and error
-messages are shared. Each of `stationServices` there must be a spelling in
-`STATION_SERVICE` in `edda-galaxy-model/src/vocabulary/lists.rs`; a test compares
-them.
+messages are shared. The services, genera and atmospheres there must be names
+in `edda-galaxy-model/src/vocabulary/lists.rs`; a test compares them.
 
 ### Galaxy explorer
 
@@ -595,11 +593,11 @@ The starting position determines which system you pick.
 **Targets** and `T` open the nearest exploration targets: bodies with no
 footfall reported, with biological signals, or valuable to map. The list is
 measured from the commander's last confirmed position, the selected system or
-the view center, and groups bodies by system with the age of each scan. The map
+the view center, and groups bodies by system with the age of each report. The map
 numbers the listed systems, and a row flies to its system. "No footfall
 reported" is what one public scan said at that time, not proof that nobody has
-landed. The panel uses `POST /v1/dashboard/search/exploration`, so the Rust API
-must serve the [dashboard search routes](../../docs/GALAXY-QUERY.md#dashboard-routes).
+landed. The panel uses `POST /v1/dashboard/search/galaxy/bodies`, a search in the
+[typed galaxy tables](../../docs/GALAXY-SEARCH.md).
 
 The map is a density cloud with individual systems drawn over it as points
 where they are far enough apart on screen to tell from one another. Brightness

@@ -160,9 +160,6 @@ Entity provenance stores a revision dictionary and base/exception field map.
 `find_system` finds the nearest systems by name, star class, body count,
 population, allegiance or age, and reports how far it searched. See the
 [system query contract](../docs/GALAXY-QUERY.md#nearest-system-queries).
-`find_exploration_target` finds the nearest bodies by estimated value, by
-biological signals, or landable with no footfall reported. See the
-[exploration query contract](../docs/GALAXY-QUERY.md#nearest-exploration-targets).
 Winner evidence refs update after entity locks in hash order; cleanup only removes
 zero-reference evidence. Retained winners keep their source/time/hash permanently.
 

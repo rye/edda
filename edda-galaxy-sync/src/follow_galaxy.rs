@@ -12,6 +12,7 @@ use edda_galaxy_model::{
 };
 use edda_galaxy_store::{DAYS_KEPT, Writer, Written, dump_lines, is_ready, thin_history};
 use flate2::read::MultiGzDecoder;
+use sqlx::PgConnection;
 use std::{
 	fs::{self, File},
 	io::BufReader,
@@ -141,12 +142,13 @@ async fn dumps(
 	caught_up: &AtomicBool,
 ) -> Result<()> {
 	let mut writer = writer(url).await?;
+	let mut db = crate::projection_db(url).await?;
 	loop {
 		for artifact in complete_artifacts(root)? {
 			let name = format!("spansh {}", artifact.id());
 			if writer.position(&name).await?.is_none() {
 				eprintln!("galaxy: merging {}", artifact.url);
-				let written = dump(root, &artifact, &mut writer, check, caught_up)
+				let written = dump(root, &artifact, (&mut writer, &mut db), check, caught_up)
 					.await
 					.with_context(|| format!("failed to merge {}", artifact.url))?;
 				writer.set_position(&name, 1).await?;
@@ -198,10 +200,25 @@ fn complete_artifacts(root: &Path) -> Result<Vec<Artifact>> {
 	Ok(artifacts)
 }
 
+/// If `maintain` is importing a dump into the tables in use. Two dumps at a time
+/// are slow on one disk, and that import keeps the worker waiting.
+async fn import_runs(db: &mut PgConnection) -> Result<bool> {
+	let known: bool =
+		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.maintenance_status') IS NOT NULL")
+			.fetch_one(&mut *db)
+			.await?;
+	Ok(known
+		&& sqlx::query_scalar(
+			"SELECT EXISTS (SELECT FROM edda_galaxy.maintenance_status WHERE phase = 'importing')",
+		)
+		.fetch_one(db)
+		.await?)
+}
+
 async fn dump(
 	root: &Path,
 	artifact: &Artifact,
-	writer: &mut Writer,
+	(writer, db): (&mut Writer, &mut PgConnection),
 	check: &impl Fn() -> Result<()>,
 	caught_up: &AtomicBool,
 ) -> Result<Written> {
@@ -219,7 +236,7 @@ async fn dump(
 			break;
 		}
 		check()?;
-		while !caught_up.load(Ordering::Relaxed) {
+		while !caught_up.load(Ordering::Relaxed) || import_runs(db).await? {
 			tokio::time::sleep(POLL).await;
 		}
 		written += writer
@@ -358,6 +375,26 @@ mod tests {
 		);
 		let (population, _): (i64, Value) = sqlx::query_as(state).fetch_one(&mut db).await?;
 		assert_eq!(population, 1_200);
+
+		// It also waits while `maintain` imports one.
+		sqlx::raw_sql(
+			"CREATE SCHEMA edda_galaxy;
+			CREATE TABLE edda_galaxy.maintenance_status AS SELECT 'importing' AS phase",
+		)
+		.execute(&mut db)
+		.await?;
+		let ready = AtomicBool::new(true);
+		let waiting = dumps(root, url, true, &nothing, &ready);
+		assert!(
+			tokio::time::timeout(Duration::from_secs(2), waiting)
+				.await
+				.is_err()
+		);
+		let (population, _): (i64, Value) = sqlx::query_as(state).fetch_one(&mut db).await?;
+		assert_eq!(population, 1_200);
+		sqlx::query("UPDATE edda_galaxy.maintenance_status SET phase = 'idle'")
+			.execute(&mut db)
+			.await?;
 		run(root, url, true, &guard).await?;
 		let (population, _): (i64, Value) = sqlx::query_as(state).fetch_one(&mut db).await?;
 		assert_eq!(population, 1_300);

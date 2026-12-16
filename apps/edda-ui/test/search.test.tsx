@@ -401,9 +401,9 @@ test("a linked center is looked up by its full address before the search runs", 
 
 test("an unknown position asks for a center, and a chosen system supplies it", async () => {
 	await page("/search?commodity=Gold", call => {
-		if (call.path === "/v1/galaxy/systems") return Response.json([
-			{ address, name: "Aster", x: 10, y: 20, z: -30, observed_at: null }, { address: "5", name: "Aster Void", x: null, y: null, z: null, observed_at: null },
-		]);
+		if (call.path === "/v1/galaxy/systems") return Response.json({ systems: [
+			{ address, name: "Aster", position_ly: [10, 20, -30], updated_at: null }, { address: "5", name: "Aster Void", position_ly: [0, 0, 0], updated_at: null },
+		], search_complete: true });
 		return call.body?.center ? Response.json({ results: [], center_context: { kind: "explicit_coordinates" } }) :
 			Response.json({ error: "center_unavailable: no confirmed commander coordinates; supply center" }, { status: 409 });
 	}, async ({ all, calls, click, key, router, submit, text, type, waitFor }) => {
@@ -428,7 +428,7 @@ test("an unknown position asks for a center, and a chosen system supplies it", a
 		await waitFor(() => all('.search-center [role="option"]').length === 2);
 		await key(picker, "ArrowDown");
 		await key(picker, "Enter");
-		expect(text(".search-center .search-problem")).toContain("does not know where Aster Void is");
+		expect(text(".search-center p")).toContain("Aster Void");
 		await click(".search-center button", "Use my position");
 		expect(text(".search-center p")).toBe("Your last confirmed position");
 	});

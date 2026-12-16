@@ -47,32 +47,43 @@ pub async fn locate(db: &mut PgConnection, system: &str) -> Result<Option<Place>
 		.parse::<i64>()
 		.ok()
 		.or_else(|| address_of(name).map(SystemAddress::to_i64));
-	let found: Option<(i64, f32, f32, f32)> = match address {
-		Some(address) => {
-			sqlx::query_as("SELECT address, x, y, z FROM galaxy.system WHERE address = $1")
-				.bind(address)
-				.fetch_optional(&mut *db)
-				.await?
+	let mut addressed = None;
+	if let Some(address) = address {
+		let found: Option<(i64, f32, f32, f32, bool)> = sqlx::query_as(
+			"SELECT address, x, y, z, address::text = $2
+				OR lower(galaxy.system_name(address, region, name)) = lower($2)
+			FROM galaxy.system WHERE address = $1",
+		)
+		.bind(address)
+		.bind(name)
+		.fetch_optional(&mut *db)
+		.await?;
+		if let Some((address, x, y, z, is_it)) = found {
+			addressed = Some((address, x, y, z));
+			if is_it {
+				return Ok(Some(at(address, x, y, z)));
+			}
 		}
-		None => None,
-	};
-	let found = match found {
-		Some(found) => Some(found),
-		// Two systems can have one name. The busier one is the likelier meaning.
-		None => {
-			sqlx::query_as(
-				"SELECT address, x, y, z FROM galaxy.system WHERE lower(name) = lower($1)
-				ORDER BY population DESC NULLS LAST, address LIMIT 1",
-			)
-			.bind(name)
-			.fetch_optional(db)
-			.await?
-		}
-	};
-	Ok(found.map(|(address, x, y, z)| Place {
+	}
+	// Two systems can have one name. The busier one is the likelier meaning.
+	let named: Option<(i64, f32, f32, f32)> = sqlx::query_as(
+		"SELECT address, x, y, z FROM galaxy.system WHERE lower(name) = lower($1)
+		ORDER BY population DESC NULLS LAST, address LIMIT 1",
+	)
+	.bind(name)
+	.fetch_optional(db)
+	.await?;
+	// Somebody can also call a system by the name that the game would have made.
+	Ok(named
+		.or(addressed)
+		.map(|(address, x, y, z)| at(address, x, y, z)))
+}
+
+fn at(address: i64, x: f32, y: f32, z: f32) -> Place {
+	Place {
 		address,
 		position_ly: [x, y, z].map(f64::from),
-	}))
+	}
 }
 
 /// Finds where systems are that a message names. A system counts only if it has

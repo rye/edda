@@ -98,7 +98,8 @@ fn failure(failure: &anyhow::Error) -> Error {
 	}
 }
 
-async fn connect(state: &Galaxy) -> Result<PoolConnection<Postgres>, Error> {
+/// A connection to a database that has the typed tables.
+pub(super) async fn connect(state: &Galaxy) -> Result<PoolConnection<Postgres>, Error> {
 	let unavailable = || error(StatusCode::SERVICE_UNAVAILABLE, "typed_galaxy_unavailable");
 	let pool = state.pool.as_ref().ok_or_else(unavailable)?;
 	let mut db = pool

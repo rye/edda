@@ -281,13 +281,13 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 		assert!((1025..4096).contains(&committed));
 		assert_eq!(progress["ordinal"], committed);
 		assert_eq!(progress["complete"], false);
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"
 			DROP TRIGGER import_gate ON edda_galaxy.system_record_location;
 			CREATE TRIGGER import_gate BEFORE INSERT ON edda_galaxy.system_record_location
 				FOR EACH ROW EXECUTE FUNCTION import_gate('{committed}');
 		"
-		))
+		)))
 		.execute(&mut db)
 		.await?;
 		if bootstrap {

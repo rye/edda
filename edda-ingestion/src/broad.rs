@@ -174,7 +174,7 @@ pub async fn begin(
 	crate::validate_acquisition(&mut tx, guard).await?;
 	let id = if let Some(id) = resume {
 		let previous = from_row(
-			&sqlx::query(&format!("{ROW} FOR UPDATE"))
+			&sqlx::query(sqlx::AssertSqlSafe(format!("{ROW} FOR UPDATE")))
 				.bind(id.to_string())
 				.fetch_one(&mut *tx)
 				.await?,
@@ -325,7 +325,7 @@ pub async fn commit_chunk(
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	let current = from_row(
-		&sqlx::query(&format!("{ROW} FOR UPDATE"))
+		&sqlx::query(sqlx::AssertSqlSafe(format!("{ROW} FOR UPDATE")))
 			.bind(run.id.to_string())
 			.fetch_one(&mut *tx)
 			.await?,

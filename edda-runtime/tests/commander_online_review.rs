@@ -88,7 +88,7 @@ async fn setup_profile(profile: CommanderProfile) -> Result<Setup> {
 	let roles = CommanderRoles::with_prefix(database.name());
 	edda_runtime::configure_commander_profile(&mut admin, &profile, &roles).await?;
 	let login = format!("{}_review", database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.ingest)).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.ingest))).execute(&mut admin).await?;
 	let mut writer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edda_runtime::verify_commander_service(&mut writer, edda_runtime::CommanderCapability::Ingest)
 		.await?;
@@ -293,9 +293,11 @@ async fn simulate_old_24_profile(db: &mut PgConnection, roles: &CommanderRoles) 
 		.find("REVOKE ALL ON ALL TABLES")
 		.context("old view end missing")?
 		+ start;
-	sqlx::raw_sql(&source[start..end].replace("CREATE VIEW", "CREATE OR REPLACE VIEW"))
-		.execute(&mut *db)
-		.await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(
+		source[start..end].replace("CREATE VIEW", "CREATE OR REPLACE VIEW"),
+	))
+	.execute(&mut *db)
+	.await?;
 	for (name, args) in [
 		("activate_generation", "uuid,uuid"),
 		("index_artifact", "jsonb,jsonb"),
@@ -305,7 +307,7 @@ async fn simulate_old_24_profile(db: &mut PgConnection, roles: &CommanderRoles) 
 			"uuid,numeric,numeric,text,bytea,jsonb,integer,integer",
 		),
 	] {
-		sqlx::raw_sql(&format!("DROP FUNCTION edda_commander.{name}({args});ALTER FUNCTION edda_commander.{name}_unchecked({args}) RENAME TO {name};")).execute(&mut *db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP FUNCTION edda_commander.{name}({args});ALTER FUNCTION edda_commander.{name}_unchecked({args}) RENAME TO {name};"))).execute(&mut *db).await?;
 	}
 	sqlx::raw_sql("DROP TABLE edda_commander.pending_receipt,edda_commander.api_authority,edda_commander.receipt_extent;ALTER TABLE edda_commander.progress DROP COLUMN receipt_through;ALTER TABLE edda_commander.artifact DROP COLUMN receipt_token;DELETE FROM edda_commander.schema_migration WHERE version=27;").execute(&mut *db).await?;
 	let legacy: BTreeSet<&str> = [
@@ -324,17 +326,17 @@ async fn simulate_old_24_profile(db: &mut PgConnection, roles: &CommanderRoles) 
 	for function in functions {
 		let name: String = function.get("proname");
 		if !legacy.contains(name.as_str()) {
-			sqlx::query(&format!(
+			sqlx::query(sqlx::AssertSqlSafe(format!(
 				"DROP FUNCTION edda_commander.\"{}\"({})",
 				name.replace('"', "\"\""),
 				function.get::<String, _>("args")
-			))
+			)))
 			.execute(&mut *db)
 			.await?;
 		}
 	}
-	sqlx::query(&format!(
-        "GRANT EXECUTE ON FUNCTION edda_commander.index_artifact(jsonb,jsonb),edda_commander.advance_receipt(integer),edda_commander.save_checkpoint(uuid,numeric,numeric,text,bytea,jsonb,integer,integer) TO {}",roles.ingest))
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+        "GRANT EXECUTE ON FUNCTION edda_commander.index_artifact(jsonb,jsonb),edda_commander.advance_receipt(integer),edda_commander.save_checkpoint(uuid,numeric,numeric,text,bytea,jsonb,integer,integer) TO {}",roles.ingest)))
     .execute(db)
     .await?;
 	Ok(())
@@ -347,10 +349,10 @@ async fn old_bound_profile_can_upgrade_without_silently_repairing_existing_grant
 		setup().await?;
 	fs::remove_file(root.join(".commander-authority"))?; // generated fixture downgrade only
 	simulate_old_24_profile(&mut admin, &roles).await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT UPDATE(processed_through) ON edda_commander.checkpoint TO {}",
 		roles.ingest
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -372,10 +374,10 @@ async fn old_bound_profile_can_upgrade_without_silently_repairing_existing_grant
 	.fetch_one(&mut admin)
 	.await?;
 	ensure!(!applied, "refused upgrade partially committed migration27");
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE UPDATE(processed_through) ON edda_commander.checkpoint FROM {}",
 		roles.ingest
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	let upgraded = edda_runtime::configure_commander_profile(&mut admin, &profile, &roles).await?;

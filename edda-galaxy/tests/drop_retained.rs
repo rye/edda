@@ -20,7 +20,9 @@ async fn relations(db: &mut PgConnection) -> Result<Vec<String>> {
 
 async fn refuses(db: &mut PgConnection, change: &str, reason: &str) -> Result<()> {
 	let mut tx = db.begin().await?;
-	sqlx::raw_sql(change).execute(&mut *tx).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(change))
+		.execute(&mut *tx)
+		.await?;
 	let error = format!(
 		"{:#}",
 		drop_retained(&mut tx, &Value::Null).await.unwrap_err()

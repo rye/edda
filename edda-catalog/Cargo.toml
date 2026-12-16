@@ -12,7 +12,7 @@ edda-pg-session = { path = "../edda-pg-session" }
 anyhow.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 edda-domain = { path = "../edda-domain" }
 edda-prepared-source = { path = "../edda-prepared-source" }
 serde.workspace = true

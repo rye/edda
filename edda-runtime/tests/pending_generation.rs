@@ -249,10 +249,12 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 		"pending_generation=NULL",
 	] {
 		ensure!(
-			sqlx::query(&format!("UPDATE edda_cache.interest SET {assignment}"))
-				.execute(&mut admin)
-				.await
-				.is_err()
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"UPDATE edda_cache.interest SET {assignment}"
+			)))
+			.execute(&mut admin)
+			.await
+			.is_err()
 		);
 	}
 	ensure!(state(&mut admin).await? == pending);

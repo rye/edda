@@ -167,7 +167,7 @@ pub(super) async fn snapshot(db: &mut PgConnection, schema: &str) -> Result<Snap
 		WHERE dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
 		ORDER BY total_exec_time DESC LIMIT $1"
 	);
-	let rows = sqlx::query(&sql)
+	let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
 		.bind(SNAPSHOT_ROWS)
 		.fetch_all(&mut *db)
 		.await?;
@@ -217,7 +217,7 @@ pub(super) async fn reset_maxima(db: &mut PgConnection, schema: &str) -> Result<
 		"SELECT /* edda-performance */ {schema}.pg_stat_statements_reset(0, oid, 0, true) IS NOT NULL
 		FROM pg_catalog.pg_database WHERE datname = current_database()"
 	);
-	sqlx::query(&sql).execute(db).await?;
+	sqlx::query(sqlx::AssertSqlSafe(sql)).execute(db).await?;
 	Ok(())
 }
 

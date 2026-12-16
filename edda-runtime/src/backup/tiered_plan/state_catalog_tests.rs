@@ -222,10 +222,10 @@ async fn proof(pg: &IsolatedPostgres) -> anyhow::Result<()> {
 			.map(|c| c.name)
 			.collect::<Vec<_>>()
 			.join(",");
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"GRANT SELECT({columns}) ON TABLE {} TO fixture_catalog_reader",
 			table.relation()
-		))
+		)))
 		.execute(&mut db)
 		.await?;
 	}

@@ -47,7 +47,7 @@ async fn report(db: &mut PgConnection) -> Result<Value> {
 
 /// Runs `sql` and takes a session sample once it is seen running.
 async fn sampled(session: &mut Session, worker: &mut PgConnection, sql: &str) -> Result<()> {
-	let (_, sampled) = tokio::join!(worker.execute(sql), async {
+	let (_, sampled) = tokio::join!(worker.execute(sqlx::AssertSqlSafe(sql)), async {
 		tokio::time::sleep(Duration::from_millis(400)).await;
 		session
 			.activity
@@ -83,7 +83,9 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 		.await?;
 	for table in TABLES {
 		admin
-			.execute(format!("GRANT SELECT ON edda_galaxy.{table} TO report_reader").as_str())
+			.execute(sqlx::AssertSqlSafe(format!(
+				"GRANT SELECT ON edda_galaxy.{table} TO report_reader"
+			)))
 			.await?;
 	}
 
@@ -201,9 +203,9 @@ async fn a_window_is_attributed_scrubbed_planned_and_reported() -> Result<()> {
 
 	// No literal a session sent may reach a table, in text, plans or evidence.
 	for table in TABLES {
-		let leaked: i64 = sqlx::query_scalar(&format!(
+		let leaked: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 			"SELECT count(*) FROM edda_galaxy.{table} t WHERE t::text LIKE '%planted%'"
-		))
+		)))
 		.fetch_one(&mut admin)
 		.await?;
 		assert_eq!(leaked, 0, "{table}");
@@ -408,10 +410,9 @@ async fn an_ordinary_login_collects_what_it_is_granted() -> Result<()> {
 		.await?;
 	for table in TABLES {
 		admin
-			.execute(
-				format!("GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.{table} TO collector")
-					.as_str(),
-			)
+			.execute(sqlx::AssertSqlSafe(format!(
+				"GRANT SELECT, INSERT, UPDATE, DELETE ON edda_galaxy.{table} TO collector"
+			)))
 			.await?;
 	}
 	let mut stranger = PgConnection::connect_with(&database.options().username("stranger")).await?;
@@ -696,7 +697,7 @@ async fn a_failing_collector_stays_inside_its_task() -> Result<()> {
 async fn wait(db: &mut PgConnection, condition: &str) -> Result<()> {
 	timeout(Duration::from_secs(20), async {
 		loop {
-			let row = (&mut *db).fetch_one(condition).await?;
+			let row = (&mut *db).fetch_one(sqlx::AssertSqlSafe(condition)).await?;
 			if row.try_get::<bool, _>(0)? {
 				return Ok(());
 			}

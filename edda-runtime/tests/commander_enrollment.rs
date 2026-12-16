@@ -117,9 +117,11 @@ async fn each_private_capability_has_one_distinct_audited_login_without_credenti
 		let mut service =
 			PgConnection::connect_with(&f.database.options().username(&login)).await?;
 		verify_commander_service(&mut service, cap).await?;
-		sqlx::query(&format!("SELECT * FROM edda_commander.{view}"))
-			.execute(&mut service)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"SELECT * FROM edda_commander.{view}"
+		)))
+		.execute(&mut service)
+		.await?;
 		for sql in [
 			format!("SELECT * FROM edda_commander.{forbidden}"),
 			"SELECT * FROM edda_commander.raw_index".into(),
@@ -127,7 +129,10 @@ async fn each_private_capability_has_one_distinct_audited_login_without_credenti
 			"SELECT * FROM edda_catalog.system_catalog".into(),
 		] {
 			ensure!(
-				sqlx::query(&sql).execute(&mut service).await.is_err(),
+				sqlx::query(sqlx::AssertSqlSafe(sql))
+					.execute(&mut service)
+					.await
+					.is_err(),
 				"enrolled login escaped its private capability"
 			);
 		}
@@ -193,10 +198,10 @@ async fn login_audit_requires_existing_exact_scope_and_preserves_unsafe_input() 
 			"refused audit created or repaired enrollment"
 		);
 	}
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT CREATE ON DATABASE {} TO {login}",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	let before = inventory(&mut f.db).await?;
@@ -214,16 +219,16 @@ async fn login_audit_requires_existing_exact_scope_and_preserves_unsafe_input() 
 		inventory(&mut f.db).await? == before,
 		"audit stripped unsafe CREATE instead of refusing"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CREATE ON DATABASE {} FROM {login}",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"ALTER ROLE {login} IN DATABASE {} SET session_replication_role='replica'",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	let before = inventory(&mut f.db).await?;
@@ -340,7 +345,7 @@ async fn unsafe_candidates_and_bound_grants_are_refused_atomically_without_repai
 		("noinherit", "LOGIN NOINHERIT"),
 	] {
 		let login = format!("{}_{suffix}", f.database.name());
-		sqlx::query(&format!("CREATE ROLE {login} {setup}"))
+		sqlx::query(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} {setup}")))
 			.execute(&mut f.db)
 			.await?;
 		let prior = inventory(&mut f.db).await?;
@@ -361,7 +366,7 @@ async fn unsafe_candidates_and_bound_grants_are_refused_atomically_without_repai
 	}
 	for suffix in ["rawgrant", "unrelated", "shared", "admin", "noninherited"] {
 		let login = format!("{}_{suffix}", f.database.name());
-		sqlx::query(&format!("CREATE ROLE {login} LOGIN"))
+		sqlx::query(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN")))
 			.execute(&mut f.db)
 			.await?;
 		let setup = match suffix {
@@ -374,7 +379,9 @@ async fn unsafe_candidates_and_bound_grants_are_refused_atomically_without_repai
 				f.roles.reader
 			),
 		};
-		sqlx::query(&setup).execute(&mut f.db).await?;
+		sqlx::query(sqlx::AssertSqlSafe(setup))
+			.execute(&mut f.db)
+			.await?;
 		let prior = inventory(&mut f.db).await?;
 		ensure!(
 			authorize_commander_login(
@@ -394,20 +401,26 @@ async fn unsafe_candidates_and_bound_grants_are_refused_atomically_without_repai
 		// The intentional shared/admin role attacks also make the bound profile
 		// unsafe. Undo only the exact owned fixture grant before the next case.
 		if suffix == "shared" {
-			sqlx::query(&format!("REVOKE {login} FROM {}", f.public.cache_runtime))
-				.execute(&mut f.db)
-				.await?;
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"REVOKE {login} FROM {}",
+				f.public.cache_runtime
+			)))
+			.execute(&mut f.db)
+			.await?;
 		}
 		if suffix == "admin" {
-			sqlx::query(&format!("REVOKE {} FROM {login}", f.roles.reader))
-				.execute(&mut f.db)
-				.await?;
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"REVOKE {} FROM {login}",
+				f.roles.reader
+			)))
+			.execute(&mut f.db)
+			.await?;
 		}
 	}
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT(event_id) ON edda_commander.raw_index TO {}",
 		f.roles.reader
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	let prior = inventory(&mut f.db).await?;

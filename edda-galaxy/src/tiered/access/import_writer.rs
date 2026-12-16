@@ -200,7 +200,7 @@ pub async fn grant_import_writer(db: &mut PgConnection, role: &str) -> Result<()
 		.fetch_one(&mut *tx)
 		.await?;
 	let database = format!("\"{}\"", database.replace('"', "\"\""));
-	sqlx::raw_sql(&format!("GRANT CONNECT ON DATABASE {database} TO {quoted};
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("GRANT CONNECT ON DATABASE {database} TO {quoted};
 		GRANT USAGE ON SCHEMA edda_galaxy,edda_galaxy_v1,edda_market TO {quoted};
 		GRANT SELECT ON edda_galaxy.migration TO {quoted};
 		GRANT SELECT ON ALL TABLES IN SCHEMA edda_galaxy_v1,edda_market TO {quoted};
@@ -208,7 +208,7 @@ pub async fn grant_import_writer(db: &mut PgConnection, role: &str) -> Result<()
 		GRANT TRUNCATE ON edda_galaxy_v1.import_seen,edda_galaxy_v1.import_seen_lease TO {quoted};
 		GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA edda_galaxy_v1 TO {quoted};
 		GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA edda_galaxy_v1,edda_market TO {quoted};
-		GRANT SET ON PARAMETER log_min_messages,log_min_error_statement,log_error_verbosity TO {quoted};"))
+		GRANT SET ON PARAMETER log_min_messages,log_min_error_statement,log_error_verbosity TO {quoted};")))
 		.execute(&mut *tx).await?;
 	audit_import_writer(&mut tx, role).await?;
 	tx.commit().await?;

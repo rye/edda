@@ -40,7 +40,7 @@ pub async fn thin_history(db: &mut PgConnection, kept: i32) -> Result<u64> {
 				)
 				DELETE FROM galaxy.{table} WHERE ctid IN (SELECT place FROM gone WHERE newness > 1)"
 			);
-			deleted += sqlx::query(&statement)
+			deleted += sqlx::query(sqlx::AssertSqlSafe(statement))
 				.bind(day)
 				.execute(&mut *tx)
 				.await?

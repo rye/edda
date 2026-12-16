@@ -76,7 +76,7 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 		(&reader_login, &roles.reader),
 		(&interest_login, &roles.interest),
 	] {
-		sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {cap} TO {login}")).execute(&mut admin).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {cap} TO {login}"))).execute(&mut admin).await?;
 	}
 	let mut writer =
 		PgConnection::connect_with(&database.options().username(&ingest_login)).await?;
@@ -233,10 +233,10 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 	// Column-only dormant grants and wrong projection scope are visible to audits;
 	// rejection never strips or repairs an operator's unrelated grant.
 	sqlx::raw_sql("CREATE SCHEMA edda_other_private;CREATE VIEW edda_other_private.unrelated_raw AS SELECT event_id FROM edda_commander.raw_index").execute(&mut admin).await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT ON edda_other_private.unrelated_raw TO {}",
 		roles.reader
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -245,16 +245,16 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 			.is_err(),
 		"dormant unrelated-schema raw view grant escaped audit"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT ON edda_other_private.unrelated_raw FROM {}",
 		roles.reader
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT(event_id) ON edda_commander.raw_index TO {}",
 		roles.reader
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -272,16 +272,16 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 	.fetch_one(&mut admin)
 	.await?;
 	ensure!(remains);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT(event_id) ON edda_commander.raw_index FROM {}",
 		roles.reader
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT ON edda_commander.active_context TO {}",
 		roles.interest
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -289,23 +289,29 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 			.await
 			.is_err()
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT ON edda_commander.active_context FROM {}",
 		roles.interest
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::query(&format!("ALTER ROLE {} LOGIN", roles.ingest))
-		.execute(&mut admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} LOGIN",
+		roles.ingest
+	)))
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		verify_commander_service(&mut writer, Capability::Ingest)
 			.await
 			.is_err()
 	);
-	sqlx::query(&format!("ALTER ROLE {} NOLOGIN", roles.ingest))
-		.execute(&mut admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} NOLOGIN",
+		roles.ingest
+	)))
+	.execute(&mut admin)
+	.await?;
 	let mut changed = profile.clone();
 	changed.commander_id = CommanderId::new("another")?;
 	ensure!(

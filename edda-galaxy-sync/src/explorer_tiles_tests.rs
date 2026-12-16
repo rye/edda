@@ -566,10 +566,10 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	sqlx::query("ANALYZE galaxy.system")
 		.execute(&mut db)
 		.await?;
-	let plan: Vec<String> = sqlx::query_scalar(&format!(
+	let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 		"EXPLAIN {}",
 		SCAN.replace("$1", "'(0,0)'").replace("$2", "'(8,0)'")
-	))
+	)))
 	.fetch_all(&mut db)
 	.await?;
 	ensure!(

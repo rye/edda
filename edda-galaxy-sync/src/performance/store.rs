@@ -249,7 +249,11 @@ async fn texts(
 				AND dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
 			ORDER BY queryid"
 		);
-		for row in sqlx::query(&sql).bind(missing).fetch_all(db).await? {
+		for row in sqlx::query(sqlx::AssertSqlSafe(sql))
+			.bind(missing)
+			.fetch_all(db)
+			.await?
+		{
 			raw.insert(row.try_get("queryid")?, row.try_get("query")?);
 		}
 	}

@@ -10,7 +10,9 @@ use edda_test_support::TestDatabase;
 use sqlx::{Connection, PgConnection};
 
 async fn sql(admin: &mut PgConnection, statement: String) -> Result<()> {
-	sqlx::raw_sql(&statement).execute(admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+		.execute(admin)
+		.await?;
 	Ok(())
 }
 
@@ -324,10 +326,13 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	)
 	.await?;
 	let mut delegated = cache.begin().await?;
-	let could_delegate = sqlx::query(&format!("GRANT {} TO {unrelated}", roles.cache_runtime))
-		.execute(&mut *delegated)
-		.await
-		.is_ok();
+	let could_delegate = sqlx::query(sqlx::AssertSqlSafe(format!(
+		"GRANT {} TO {unrelated}",
+		roles.cache_runtime
+	)))
+	.execute(&mut *delegated)
+	.await
+	.is_ok();
 	delegated.rollback().await?;
 	ensure!(
 		could_delegate,
@@ -363,9 +368,9 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	)
 	.await?;
 	let mut delegated = cache.begin().await?;
-	let could_delegate = sqlx::query(&format!(
+	let could_delegate = sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT(config) ON edda_cache.policy TO {unrelated}"
-	))
+	)))
 	.execute(&mut *delegated)
 	.await
 	.is_ok();
@@ -395,9 +400,9 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	)
 	.await?;
 	let mut delegated = cache.begin().await?;
-	let could_delegate = sqlx::query(&format!(
+	let could_delegate = sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT EXECUTE ON FUNCTION edda_cache.accept_interest(jsonb) TO {unrelated}"
-	))
+	)))
 	.execute(&mut *delegated)
 	.await
 	.is_ok();

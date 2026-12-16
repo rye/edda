@@ -60,7 +60,7 @@ async fn stored_exobiology_scans_are_marked_in_resumable_steps() -> Result<()> {
 	};
 	let marked = "SELECT count(*) FROM edda_galaxy.body_footfall WHERE footfalled";
 
-	sqlx::raw_sql(&rows("now()-interval '1 day'"))
+	sqlx::raw_sql(sqlx::AssertSqlSafe(rows("now()-interval '1 day'")))
 		.execute(&mut db)
 		.await?;
 	// Each run starts where the last one stopped, across a page boundary.
@@ -84,9 +84,11 @@ async fn stored_exobiology_scans_are_marked_in_resumable_steps() -> Result<()> {
 	);
 
 	for (table, migration) in [("body_organic", "0067"), ("body_footfall", "0065")] {
-		sqlx::raw_sql(&format!("DROP TABLE edda_galaxy.{table}"))
-			.execute(&mut db)
-			.await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"DROP TABLE edda_galaxy.{table}"
+		)))
+		.execute(&mut db)
+		.await?;
 		let error = format!("{:#}", run("", 10).await.expect_err(table));
 		assert!(error.contains(migration), "{error}");
 	}

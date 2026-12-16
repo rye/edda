@@ -1243,10 +1243,10 @@ async fn restricted_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) ->
 	sqlx::raw_sql("CREATE ROLE fixture_engine_writer LOGIN")
 		.execute(&mut owner)
 		.await?;
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE \"{}\" FROM PUBLIC",
 		database.name()
-	))
+	)))
 	.execute(&mut owner)
 	.await?;
 	let pregrant =

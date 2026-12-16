@@ -19,7 +19,7 @@ axum.workspace = true
 clap.workspace = true
 reqwest.workspace = true
 chrono = "0.4"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 edda-domain = { path = "../edda-domain" }
 edda-cache-client = { path = "../edda-cache-client" }
 edda-catalog = { path = "../edda-catalog" }

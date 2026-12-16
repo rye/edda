@@ -47,11 +47,13 @@ pub(super) async fn plan(
 	} else {
 		// The extended protocol would resolve `$1` as a parameter to bind, which
 		// EXPLAIN (GENERIC_PLAN) exists to avoid, so this uses the simple one.
+		// The text is one plannable statement, as checked above, so nothing can
+		// follow it, and EXPLAIN without ANALYZE doesn't run it.
 		let sql = format!(
 			"EXPLAIN /* edda-performance */ (GENERIC_PLAN, VERBOSE, FORMAT JSON) {}",
 			original.text
 		);
-		match (&mut *tx).fetch_one(sql.as_str()).await {
+		match (&mut *tx).fetch_one(sqlx::AssertSqlSafe(sql)).await {
 			Ok(row) => {
 				let plan: Value = row.try_get(0)?;
 				Ok(Ok(

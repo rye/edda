@@ -247,7 +247,7 @@ FROM edda_catalog.source_artifact a ORDER BY a.imported_at DESC,a.artifact_key L
  };
 	if explain {
 		let explain_sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {MATERIAL_SEARCH_SQL}");
-		let row = bind_material_query(&explain_sql, &request, cursor.as_ref())
+		let row = bind_material_query(sqlx::AssertSqlSafe(explain_sql), &request, cursor.as_ref())
 			.fetch_one(&mut *tx)
 			.await?;
 		let plan: sqlx::types::Json<Value> = row.get(0);
@@ -258,7 +258,7 @@ FROM edda_catalog.source_artifact a ORDER BY a.imported_at DESC,a.artifact_key L
 }
 
 fn bind_material_query<'q>(
-	sql: &'q str,
+	sql: impl sqlx::SqlSafeStr,
 	request: &'q MaterialQuery,
 	cursor: Option<&'q Cursor>,
 ) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {

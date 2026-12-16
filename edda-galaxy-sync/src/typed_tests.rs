@@ -216,7 +216,9 @@ impl Fixture {
 	}
 
 	pub(crate) async fn count(&mut self, sql: &str) -> Result<i64> {
-		Ok(sqlx::query_scalar(sql).fetch_one(&mut self.db).await?)
+		Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+			.fetch_one(&mut self.db)
+			.await?)
 	}
 
 	/// The stored galaxy, without numbers that the database gives out.
@@ -304,13 +306,13 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 
 /// Lets the database fail, as it would if it were stopped, at one system.
 async fn fail_at(db: &mut PgConnection, number: u64) -> Result<()> {
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"CREATE FUNCTION public.fail() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'fixture stops here' USING ERRCODE = '57P01'; END $$;
 		CREATE TRIGGER fail BEFORE INSERT ON galaxy.system FOR EACH ROW
 			WHEN (NEW.address = {}) EXECUTE FUNCTION public.fail()",
 		address(number)
-	))
+	)))
 	.execute(db)
 	.await?;
 	Ok(())
@@ -343,11 +345,11 @@ async fn a_failure_at_any_point_loses_no_message_and_no_dump() -> Result<()> {
 	assert_eq!(fixture.count(systems).await?, 4);
 
 	// The database can also be an older copy than the spool.
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"DELETE FROM galaxy.system WHERE address = {};
 		UPDATE galaxy.source_position SET position = 3 WHERE source = 'eddn'",
 		address(23)
-	))
+	)))
 	.execute(&mut fixture.db)
 	.await?;
 	fixture.drain().await?;
@@ -517,9 +519,11 @@ fn serve(body: Vec<u8>) -> Result<String> {
 
 async fn until(db: &mut PgConnection, condition: &str) -> Result<()> {
 	for _ in 0..300 {
-		if sqlx::query_scalar(&format!("SELECT coalesce(({condition}), false)"))
-			.fetch_one(&mut *db)
-			.await?
+		if sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+			"SELECT coalesce(({condition}), false)"
+		)))
+		.fetch_one(&mut *db)
+		.await?
 		{
 			return Ok(());
 		}

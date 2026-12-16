@@ -203,10 +203,10 @@ pub async fn configure_commander_profile(
    if old_binding {let bound:Option<Value>=sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton").fetch_optional(&mut *tx).await?;if let Some(bound)=bound{let prior:crate::RoleSet=serde_json::from_value(bound)?;ensure!(roles.names().iter().all(|name|!prior.names().iter().any(|old|old==name)),"commander roles must not reuse existing public service identities");}}
    for name in roles.names(){if safe_role(&mut tx,name,name==roles.owner,false).await? {
     let inert:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r ON r.oid=d.refobjid WHERE d.refclassid='pg_catalog.pg_authid'::pg_catalog.regclass AND r.rolname=$1) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid OR r.oid=m.member WHERE r.rolname=$1)").bind(name).fetch_one(&mut *tx).await?;ensure!(inert,"new commander binding refuses preexisting effective role capabilities/dependencies");
-   }else{sqlx::query(&format!("CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",quote(name)?)).execute(&mut *tx).await?;}}
+   }else{sqlx::query(sqlx::AssertSqlSafe(format!("CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",quote(name)?))).execute(&mut *tx).await?;}}
   }
   edda_commander::configure_profile(&mut tx,profile).await?;own_schema(&mut tx,"edda_commander",&roles.owner).await?;
-  for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{let role=quote(cap.role(roles))?;sqlx::query(&format!("GRANT USAGE ON SCHEMA edda_commander TO {role}")).execute(&mut *tx).await?;sqlx::query(&format!("GRANT SELECT ON edda_commander.{} TO {role}",cap.view())).execute(&mut *tx).await?;function_grants(&mut tx,cap.role(roles),cap.functions()).await?;}
+  for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{let role=quote(cap.role(roles))?;sqlx::query(sqlx::AssertSqlSafe(format!("GRANT USAGE ON SCHEMA edda_commander TO {role}"))).execute(&mut *tx).await?;sqlx::query(sqlx::AssertSqlSafe(format!("GRANT SELECT ON edda_commander.{} TO {role}",cap.view()))).execute(&mut *tx).await?;function_grants(&mut tx,cap.role(roles),cap.functions()).await?;}
   sqlx::query("INSERT INTO edda_commander.role_binding(singleton,version,profile_id,roles) VALUES(true,1,$1::text::uuid,$2) ON CONFLICT(singleton) DO NOTHING").bind(profile.profile_id.to_string()).bind(serde_json::to_value(roles)?).execute(&mut *tx).await?;
   owners(&mut tx,roles).await?;for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{audit_capability(&mut tx,cap.role(roles),cap,roles).await?;}
   Ok::<_,anyhow::Error>(json!({"status":"commander_profile_configured","profile_id":profile.profile_id,"roles":roles,"login_created":false,"default_api_activated":false}))
@@ -429,18 +429,18 @@ pub async fn authorize_commander_login(
         let (roles,_)=login_context(&mut tx,login,expected_profile_id).await?;
         let created = !existing_login_identity(&mut tx,login).await?;
         if created {
-            sqlx::query(&format!("CREATE ROLE {} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",quote(login)?)).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!("CREATE ROLE {} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",quote(login)?))).execute(&mut *tx).await?;
         }
         login_defaults(&mut tx,login).await?;
         let bound=cap.role(&roles);
-        sqlx::query(&format!("GRANT {} TO {}",quote(bound)?,quote(login)?)).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!("GRANT {} TO {}",quote(bound)?,quote(login)?))).execute(&mut *tx).await?;
         audit_capability(&mut tx,login,cap,&roles).await?;
         let inherits:bool=sqlx::query_scalar("SELECT pg_catalog.pg_has_role($1,$2,'USAGE')").bind(login).bind(bound).fetch_one(&mut *tx).await?;
         ensure!(inherits,"commander login must inherit its selected capability without SET ROLE");
         if created {
             let database:String=sqlx::query_scalar("SELECT pg_catalog.current_database()").fetch_one(&mut *tx).await?;
             let database=database.replace('"',"\"\"");
-            sqlx::raw_sql(&format!("ALTER ROLE {} IN DATABASE \"{database}\" SET statement_timeout='5s';ALTER ROLE {} IN DATABASE \"{database}\" SET lock_timeout='500ms'",quote(login)?,quote(login)?)).execute(&mut *tx).await?;
+            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("ALTER ROLE {} IN DATABASE \"{database}\" SET statement_timeout='5s';ALTER ROLE {} IN DATABASE \"{database}\" SET lock_timeout='500ms'",quote(login)?,quote(login)?))).execute(&mut *tx).await?;
         }
         Ok::<_,anyhow::Error>(json!({"status":"commander_login_authorized","login":login,"capability":cap,"profile_id":expected_profile_id,"login_created":created,"connect_grants_changed":false,"authority_changed":false,"services_started":false,"credentials":"use separately managed PostgreSQL authentication; no password was created or exposed"}))
     }.await;

@@ -490,9 +490,9 @@ async fn pg_body(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Result<
 	fs::create_dir(&ts)?;
 	// Only this disposable fixture's relation placement is changed, then restored.
 	let quoted = ts.to_str().unwrap().replace('\'', "''");
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"CREATE TABLESPACE ledger_fixture_space LOCATION '{quoted}'"
-	))
+	)))
 	.execute(&mut db)
 	.await?;
 	sqlx::query("ALTER TABLE edda_market.observation SET TABLESPACE ledger_fixture_space")

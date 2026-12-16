@@ -147,7 +147,7 @@ impl NameSearch {
 		self.names.len() >= self.most
 	}
 
-	fn like(&self, query: &mut QueryBuilder<'static, Postgres>, name: &str) {
+	fn like(&self, query: &mut QueryBuilder<Postgres>, name: &str) {
 		query.push(name).push(" LIKE lower(");
 		query.push_bind(self.pattern.clone()).push(")");
 	}
@@ -156,7 +156,7 @@ impl NameSearch {
 	async fn add(
 		&mut self,
 		db: &mut PgConnection,
-		mut query: QueryBuilder<'static, Postgres>,
+		mut query: QueryBuilder<Postgres>,
 	) -> Result<bool> {
 		if self.is_done() {
 			return Ok(true);
@@ -290,7 +290,7 @@ impl NameSearch {
 	}
 
 	/// The generated names in a part of the map.
-	fn read_map(&self, cubes: &[Cube], region: Option<i16>) -> QueryBuilder<'static, Postgres> {
+	fn read_map(&self, cubes: &[Cube], region: Option<i16>) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new("SELECT s.address, ");
 		query.push(NAME).push(" AS name FROM ");
 		push_cells(&mut query, cells_of(cubes));
@@ -398,7 +398,7 @@ pub async fn find_in_area(
 	listed(db, &addresses, complete).await
 }
 
-fn push_distance(query: &mut QueryBuilder<'static, Postgres>, x: f64, z: f64) {
+fn push_distance(query: &mut QueryBuilder<Postgres>, x: f64, z: f64) {
 	query.push("sqrt((s.x - ").push_bind(x);
 	query.push("::float8) ^ 2 + s.y::float8 ^ 2 + (s.z - ");
 	query.push_bind(z).push("::float8) ^ 2)");
@@ -536,7 +536,7 @@ fn push_slab(cells: &mut Vec<(i32, i32)>, x: i32, from: i32, to: i32) {
 }
 
 /// Adds the systems `s` in some ranges of cells.
-fn push_cells(query: &mut QueryBuilder<'static, Postgres>, cells: Vec<(i32, i32)>) {
+fn push_cells(query: &mut QueryBuilder<Postgres>, cells: Vec<(i32, i32)>) {
 	let (first, last): (Vec<i32>, Vec<i32>) = cells.into_iter().unzip();
 	query.push("unnest(").push_bind(first).push("::integer[], ");
 	query.push_bind(last).push(

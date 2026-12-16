@@ -39,7 +39,7 @@ async fn fixture() -> Result<Fixture> {
 	let roles = CommanderRoles::with_prefix(database.name());
 	configure_commander_profile(&mut admin, &profile, &roles).await?;
 	let login = format!("{}_review", database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.reader)).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.reader))).execute(&mut admin).await?;
 	let mut reader = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_commander_service(&mut reader, CommanderCapability::Reader).await?;
 	Ok(Fixture {
@@ -56,14 +56,17 @@ async fn fixture() -> Result<Fixture> {
 async fn startup_refuses_elevated_attributes_on_the_settable_bound_capability() -> Result<()> {
 	let mut f = fixture().await?;
 	for attribute in ["CREATEROLE", "CREATEDB", "REPLICATION", "BYPASSRLS"] {
-		sqlx::query(&format!("ALTER ROLE {} {attribute}", f.roles.reader))
-			.execute(&mut f.admin)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"ALTER ROLE {} {attribute}",
+			f.roles.reader
+		)))
+		.execute(&mut f.admin)
+		.await?;
 		let accepted = verify_commander_service(&mut f.reader, CommanderCapability::Reader)
 			.await
 			.is_ok();
 		if accepted {
-			sqlx::query(&format!("SET ROLE {}", f.roles.reader))
+			sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {}", f.roles.reader)))
 				.execute(&mut f.reader)
 				.await?;
 			let current: String = sqlx::query_scalar("SELECT current_user::text")
@@ -75,9 +78,12 @@ async fn startup_refuses_elevated_attributes_on_the_settable_bound_capability() 
 			);
 			sqlx::query("RESET ROLE").execute(&mut f.reader).await?;
 		}
-		sqlx::query(&format!("ALTER ROLE {} NO{attribute}", f.roles.reader))
-			.execute(&mut f.admin)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"ALTER ROLE {} NO{attribute}",
+			f.roles.reader
+		)))
+		.execute(&mut f.admin)
+		.await?;
 		ensure!(
 			!accepted,
 			"startup accepted {attribute} on the settable bound capability"
@@ -92,7 +98,7 @@ async fn startup_refuses_elevated_attributes_on_the_settable_bound_capability() 
 async fn startup_audits_dormant_private_grants_on_a_noninherited_settable_capability() -> Result<()>
 {
 	let mut f = fixture().await?;
-	sqlx::raw_sql(&format!("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE;GRANT USAGE ON SCHEMA edda_commander TO {};GRANT SELECT ON edda_commander.active_context TO {};GRANT EXECUTE ON FUNCTION edda_commander.configuration_status() TO {};GRANT SELECT(event_id) ON edda_commander.raw_index TO {}",f.roles.reader,f.login,f.login,f.login,f.login,f.roles.reader)).execute(&mut f.admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE;GRANT USAGE ON SCHEMA edda_commander TO {};GRANT SELECT ON edda_commander.active_context TO {};GRANT EXECUTE ON FUNCTION edda_commander.configuration_status() TO {};GRANT SELECT(event_id) ON edda_commander.raw_index TO {}",f.roles.reader,f.login,f.login,f.login,f.login,f.roles.reader))).execute(&mut f.admin).await?;
 	let effective: bool = sqlx::query_scalar("SELECT pg_catalog.has_column_privilege(current_user,'edda_commander.raw_index','event_id','SELECT')").fetch_one(&mut f.reader).await?;
 	ensure!(
 		!effective,
@@ -102,7 +108,7 @@ async fn startup_audits_dormant_private_grants_on_a_noninherited_settable_capabi
 		.await
 		.is_ok();
 	if accepted {
-		sqlx::query(&format!("SET ROLE {}", f.roles.reader))
+		sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {}", f.roles.reader)))
 			.execute(&mut f.reader)
 			.await?;
 		sqlx::query("SELECT event_id FROM edda_commander.raw_index")
@@ -114,10 +120,10 @@ async fn startup_audits_dormant_private_grants_on_a_noninherited_settable_capabi
 		!accepted,
 		"startup accepted a dormant raw locator grant usable after SET ROLE"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT(event_id) ON edda_commander.raw_index FROM {}",
 		f.roles.reader
-	))
+	)))
 	.execute(&mut f.admin)
 	.await?;
 	verify_commander_service(&mut f.reader, CommanderCapability::Reader).await?;
@@ -129,7 +135,7 @@ async fn startup_audits_dormant_private_grants_on_a_noninherited_settable_capabi
 async fn startup_refuses_dormant_function_delegation_outside_managed_namespaces() -> Result<()> {
 	let mut f = fixture().await?;
 	let target = format!("{}_recipient", f.login);
-	sqlx::raw_sql(&format!("CREATE ROLE {target} NOLOGIN;CREATE SCHEMA edda_unrelated;CREATE FUNCTION edda_unrelated.ordinary() RETURNS int LANGUAGE sql AS 'SELECT 1';REVOKE ALL ON FUNCTION edda_unrelated.ordinary() FROM PUBLIC;GRANT EXECUTE ON FUNCTION edda_unrelated.ordinary() TO {} WITH GRANT OPTION",f.roles.reader)).execute(&mut f.admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {target} NOLOGIN;CREATE SCHEMA edda_unrelated;CREATE FUNCTION edda_unrelated.ordinary() RETURNS int LANGUAGE sql AS 'SELECT 1';REVOKE ALL ON FUNCTION edda_unrelated.ordinary() FROM PUBLIC;GRANT EXECUTE ON FUNCTION edda_unrelated.ordinary() TO {} WITH GRANT OPTION",f.roles.reader))).execute(&mut f.admin).await?;
 	let usage: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.has_schema_privilege(current_user,'edda_unrelated','USAGE')",
 	)
@@ -143,13 +149,13 @@ async fn startup_refuses_dormant_function_delegation_outside_managed_namespaces(
 		.await
 		.is_ok();
 	if accepted {
-		sqlx::query(&format!("SET ROLE {}", f.roles.reader))
+		sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {}", f.roles.reader)))
 			.execute(&mut f.reader)
 			.await?;
 		ensure!(
-			sqlx::query(&format!(
+			sqlx::query(sqlx::AssertSqlSafe(format!(
 				"GRANT EXECUTE ON FUNCTION edda_unrelated.ordinary() TO {target}"
-			))
+			)))
 			.execute(&mut f.reader)
 			.await
 			.is_err(),

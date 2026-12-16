@@ -132,7 +132,9 @@ impl Fixture {
 		.await
 	}
 	async fn sql(&mut self, sql: &str) -> Result<()> {
-		sqlx::raw_sql(sql).execute(&mut self.db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+			.execute(&mut self.db)
+			.await?;
 		Ok(())
 	}
 	fn ack(&self) -> Result<u64> {
@@ -541,9 +543,11 @@ async fn a_refusal_in_a_side_projection_undoes_the_whole_message() -> Result<()>
 		let scope = scope::Scope::All { all: true };
 		let outcome = scope::ingest(&mut fixture.db, &scope, &message, "eddn-live").await?;
 		assert_eq!(outcome["report"]["duplicate"], false, "{outcome}");
-		let rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM edda_galaxy.{table}"))
-			.fetch_one(&mut fixture.db)
-			.await?;
+		let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+			"SELECT count(*) FROM edda_galaxy.{table}"
+		)))
+		.fetch_one(&mut fixture.db)
+		.await?;
 		assert_eq!(rows, 1, "{table}");
 	}
 	Ok(())

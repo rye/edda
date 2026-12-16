@@ -592,7 +592,7 @@ async fn parser_upgrade_refuses_stale_or_untrusted_work_before_publication() -> 
 			.await
 			.is_err()
 	);
-	sqlx::query(&format!("SET ROLE {}", roles.owner))
+	sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {}", roles.owner)))
 		.execute(&mut f.db)
 		.await?;
 	ensure!(
@@ -617,7 +617,7 @@ async fn parser_upgrade_refuses_stale_or_untrusted_work_before_publication() -> 
 			.contains("current and session operator authority")
 	);
 	sqlx::query("RESET ROLE").execute(&mut f.db).await?;
-	sqlx::raw_sql(&format!("CREATE SCHEMA upgrade_review;CREATE FUNCTION upgrade_review.invoke(p jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT edda_commander.parser_upgrade_prepare(p) $$;REVOKE ALL ON FUNCTION upgrade_review.invoke(jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA upgrade_review TO {login};GRANT EXECUTE ON FUNCTION upgrade_review.invoke(jsonb) TO {login}")).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA upgrade_review;CREATE FUNCTION upgrade_review.invoke(p jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT edda_commander.parser_upgrade_prepare(p) $$;REVOKE ALL ON FUNCTION upgrade_review.invoke(jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA upgrade_review TO {login};GRANT EXECUTE ON FUNCTION upgrade_review.invoke(jsonb) TO {login}"))).execute(&mut f.db).await?;
 	let refused = sqlx::query("SELECT upgrade_review.invoke($1)")
 		.bind(serde_json::to_value(&plan)?)
 		.execute(&mut service)

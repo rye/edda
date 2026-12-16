@@ -224,9 +224,9 @@ fn number(value: &Value, key: &str) -> Result<u64> {
 }
 async fn row_value(db: &mut PgConnection, table: &str) -> Result<Value> {
 	// `table` is selected only by this module's fixed call sites.
-	Ok(sqlx::query_scalar(&format!(
+	Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 		"SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t WHERE singleton"
-	))
+	)))
 	.fetch_one(db)
 	.await?)
 }
@@ -1050,7 +1050,7 @@ async fn generations(
 	} else {
 		"'building'"
 	};
-	let summary=sqlx::query(&format!("SELECT pg_catalog.count(*) AS total,pg_catalog.count(*) FILTER(WHERE g.state IN('active','building') OR ({payload})='resident') AS resident,pg_catalog.count(*) FILTER(WHERE ({payload})='pruned') AS pruned,pg_catalog.count(*) FILTER(WHERE g.state='aborted') AS aborted,pg_catalog.count(*) FILTER(WHERE c.state_bytes IS NOT NULL) AS blobs,pg_catalog.count(*) FILTER(WHERE g.state NOT IN({states}) OR (c.generation_id IS NULL AND g.state NOT IN({empty_states})) OR (c.generation_id IS NOT NULL AND (({payload}) IS NULL OR ({payload}) NOT IN({payloads}) OR ({declared_length}) IS NULL OR ({declared_length}) NOT BETWEEN 2 AND $1 OR (({payload})='resident' AND (g.state='aborted' OR c.state_bytes IS NULL OR pg_catalog.octet_length(c.state_bytes) IS DISTINCT FROM ({declared_length}))) OR (({payload})='pruned' AND (g.state<>'retired' OR c.state_bytes IS NOT NULL)) OR (({payload})='aborted' AND (g.state<>'aborted' OR c.state_bytes IS NOT NULL)) OR (g.state='aborted' AND ({payload})<>'aborted')))) AS invalid FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id")).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_one(&mut *db).await?;
+	let summary=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.count(*) AS total,pg_catalog.count(*) FILTER(WHERE g.state IN('active','building') OR ({payload})='resident') AS resident,pg_catalog.count(*) FILTER(WHERE ({payload})='pruned') AS pruned,pg_catalog.count(*) FILTER(WHERE g.state='aborted') AS aborted,pg_catalog.count(*) FILTER(WHERE c.state_bytes IS NOT NULL) AS blobs,pg_catalog.count(*) FILTER(WHERE g.state NOT IN({states}) OR (c.generation_id IS NULL AND g.state NOT IN({empty_states})) OR (c.generation_id IS NOT NULL AND (({payload}) IS NULL OR ({payload}) NOT IN({payloads}) OR ({declared_length}) IS NULL OR ({declared_length}) NOT BETWEEN 2 AND $1 OR (({payload})='resident' AND (g.state='aborted' OR c.state_bytes IS NULL OR pg_catalog.octet_length(c.state_bytes) IS DISTINCT FROM ({declared_length}))) OR (({payload})='pruned' AND (g.state<>'retired' OR c.state_bytes IS NOT NULL)) OR (({payload})='aborted' AND (g.state<>'aborted' OR c.state_bytes IS NOT NULL)) OR (g.state='aborted' AND ({payload})<>'aborted')))) AS invalid FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id"))).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_one(&mut *db).await?;
 	let total = u32::try_from(summary.get::<i64, _>("total"))?;
 	let resident = u32::try_from(summary.get::<i64, _>("resident"))?;
 	let pruned = u32::try_from(summary.get::<i64, _>("pruned"))?;
@@ -1067,7 +1067,7 @@ async fn generations(
 			&& summary.get::<i64, _>("invalid") == 0,
 		"commander generation/payload inventory exceeds bounded policy"
 	);
-	let rows=sqlx::query(&format!("SELECT g.id::pg_catalog.text,g.parser_version,g.reducer_version,g.state,pg_catalog.to_jsonb(g) AS generation,c.generation_id IS NOT NULL AS checkpoint_present,({payload}) AS payload_state,c.state_sha256,c.processed_through::pg_catalog.text,c.prefix_sha256,c.confirmed_position,c.observed_at,c.received_at_unix::pg_catalog.text,CASE WHEN c.generation_id IS NOT NULL AND (c.state_bytes IS NULL OR pg_catalog.octet_length(c.state_bytes)<=$1) THEN pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.to_jsonb(c)::pg_catalog.text,'UTF8')),'hex') END AS checkpoint_hash FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id ORDER BY g.id LIMIT 129")).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_all(&mut *db).await?;
+	let rows=sqlx::query(sqlx::AssertSqlSafe(format!("SELECT g.id::pg_catalog.text,g.parser_version,g.reducer_version,g.state,pg_catalog.to_jsonb(g) AS generation,c.generation_id IS NOT NULL AS checkpoint_present,({payload}) AS payload_state,c.state_sha256,c.processed_through::pg_catalog.text,c.prefix_sha256,c.confirmed_position,c.observed_at,c.received_at_unix::pg_catalog.text,CASE WHEN c.generation_id IS NOT NULL AND (c.state_bytes IS NULL OR pg_catalog.octet_length(c.state_bytes)<=$1) THEN pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.to_jsonb(c)::pg_catalog.text,'UTF8')),'hex') END AS checkpoint_hash FROM edda_commander.generation g LEFT JOIN edda_commander.checkpoint c ON c.generation_id=g.id ORDER BY g.id LIMIT 129"))).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_all(&mut *db).await?;
 	ensure!(
 		rows.len() == total as usize && rows.len() <= metadata_limit as usize,
 		"commander generation history differs from bounded inventory"

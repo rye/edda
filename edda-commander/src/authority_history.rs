@@ -233,7 +233,7 @@ pub(crate) async fn audit(
 		("parser_upgrade", "parser_upgrade"),
 	] {
 		crate::backup::budget(started, max_seconds)?;
-		let receipt:Option<Value>=sqlx::query_scalar(&format!("SELECT pg_catalog.to_jsonb(r) FROM edda_commander.{table} r WHERE singleton AND state='verified'")).fetch_optional(&mut *db).await?;
+		let receipt:Option<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(r) FROM edda_commander.{table} r WHERE singleton AND state='verified'"))).fetch_optional(&mut *db).await?;
 		if let Some(receipt) = receipt {
 			let saved:Value=sqlx::query_scalar("SELECT receipt FROM edda_commander.authority_transition WHERE operation_id=($1->'intent'->>'operation_id')::pg_catalog.uuid AND kind=$2").bind(&receipt).bind(kind).fetch_one(&mut *db).await?;
 			ensure!(

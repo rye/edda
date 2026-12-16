@@ -86,7 +86,7 @@ impl Boundary {
 }
 async fn denied(db: &mut PgConnection, statement: &str, id: &str) -> Result<String> {
 	let mut tx = db.begin().await?;
-	let error = sqlx::query(statement)
+	let error = sqlx::query(sqlx::AssertSqlSafe(statement))
 		.bind(id)
 		.execute(&mut *tx)
 		.await

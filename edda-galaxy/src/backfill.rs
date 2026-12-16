@@ -532,7 +532,7 @@ pub async fn progress(db: &mut PgConnection) -> Result<Value> {
 		if readable {
 			let query = format!("SELECT to_jsonb(c) FROM {relation} c ORDER BY extractor,shard");
 			rows.extend(
-				sqlx::query_scalar::<_, Value>(&query)
+				sqlx::query_scalar::<_, Value>(sqlx::AssertSqlSafe(query))
 					.fetch_all(&mut *db)
 					.await?,
 			);

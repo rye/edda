@@ -166,7 +166,7 @@ async fn probes(db: &mut PgConnection, pairs: &[Pair]) -> Result<Vec<BTreeSet<Sy
 						""
 					}
 				);
-				let rows: Vec<(String, String)> = sqlx::query_as(&sql)
+				let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
 					.bind(world(e.key.world))
 					.bind(e.position_ly.x)
 					.bind(e.position_ly.y)

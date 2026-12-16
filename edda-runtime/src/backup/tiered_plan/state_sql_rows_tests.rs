@@ -51,7 +51,7 @@ async fn setup(pg: &IsolatedPostgres) -> TestResult<(IsolatedDatabase, PgConnect
 async fn assert_bounds(db: &mut PgConnection) -> TestResult<(u64, u64)> {
 	let (mut rows, mut bytes) = (0u64, 0u64);
 	for t in TABLES {
-		let (n,b):(i64,i64)=sqlx::query_as(&format!("SELECT count(*),coalesce(sum(pg_catalog.octet_length(pg_catalog.to_jsonb(t)::text)),0)::bigint FROM {} t",t.relation())).fetch_one(&mut *db).await?;
+		let (n,b):(i64,i64)=sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT count(*),coalesce(sum(pg_catalog.octet_length(pg_catalog.to_jsonb(t)::text)),0)::bigint FROM {} t",t.relation()))).fetch_one(&mut *db).await?;
 		rows += u64::try_from(n).unwrap();
 		bytes += u64::try_from(b).unwrap();
 	}
@@ -275,10 +275,10 @@ async fn grant_reader(db: &mut PgConnection) -> TestResult {
 			.map(|c| c.name)
 			.collect::<Vec<_>>()
 			.join(",");
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"GRANT SELECT({cols}) ON {} TO fixture_descriptive_reader",
 			t.relation()
-		))
+		)))
 		.execute(&mut *db)
 		.await?;
 	}
@@ -378,9 +378,11 @@ async fn snapshot_proof(pg: &IsolatedPostgres) -> TestResult {
 	let mut reader = database.connect().await?;
 	quiet(&mut reader).await?;
 	let mut tx = begin(&mut reader).await?;
-	sqlx::raw_sql(&format!("SET TRANSACTION SNAPSHOT '{snapshot}'"))
-		.execute(&mut *tx)
-		.await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"SET TRANSACTION SNAPSHOT '{snapshot}'"
+	)))
+	.execute(&mut *tx)
+	.await?;
 	let gate = barrier.clone();
 	let read = async {
 		let r = rows_with_barrier(&mut tx, limits(), Some(&gate), &mut Trace::default())

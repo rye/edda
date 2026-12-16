@@ -334,7 +334,7 @@ pub(crate) async fn safe_role(
 	Ok(true)
 }
 async fn exec(db: &mut PgConnection, sql: String) -> Result<()> {
-	sqlx::raw_sql(&sql).execute(db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(db).await?;
 	Ok(())
 }
 async fn public_reads(db: &mut PgConnection, role: &str) -> Result<()> {

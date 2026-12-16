@@ -15,13 +15,17 @@ async fn idle_and_typed_guards_preserve_transaction_ownership_without_global_xid
 	let database = cluster.create_database().await?;
 	let mut db = database.connect().await?;
 	for isolation in ["read committed", "repeatable read", "serializable"] {
-		sqlx::query(&format!("SET default_transaction_isolation='{isolation}'"))
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"SET default_transaction_isolation='{isolation}'"
+		)))
+		.execute(&mut db)
+		.await?;
+		for readonly in ["on", "off"] {
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"SET default_transaction_read_only={readonly}"
+			)))
 			.execute(&mut db)
 			.await?;
-		for readonly in ["on", "off"] {
-			sqlx::query(&format!("SET default_transaction_read_only={readonly}"))
-				.execute(&mut db)
-				.await?;
 			ensure_idle_connection(&mut db).await?;
 			ensure_typed_or_idle_connection(&mut db).await?;
 			let xid: Option<String> = sqlx::query_scalar(

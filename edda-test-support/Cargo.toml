@@ -11,6 +11,6 @@ workspace = true
 anyhow.workspace = true
 tokio.workspace = true
 uuid.workspace = true
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
 fs2 = "0.4"
 libc = "0.2"

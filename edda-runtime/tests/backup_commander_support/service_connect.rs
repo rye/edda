@@ -38,10 +38,10 @@ impl Fixture {
 		edda_commander::replay_generation(&mut db, &archive.path, generation, 60).await?;
 		edda_commander::activate_runtime_generation(&mut db, generation, None).await?;
 		edda_commander::prepare_api(&mut db, &archive.path, 60).await?;
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"REVOKE CONNECT ON DATABASE {} FROM PUBLIC",
 			database.name()
-		))
+		)))
 		.execute(&mut db)
 		.await?;
 		let mut logins = Vec::new();
@@ -52,10 +52,10 @@ impl Fixture {
 		] {
 			let login = format!("{}_svc_{suffix}", database.name());
 			authorize_commander_login(&mut db, &login, capability, profile.profile_id).await?;
-			sqlx::query(&format!(
+			sqlx::query(sqlx::AssertSqlSafe(format!(
 				"GRANT CONNECT ON DATABASE {} TO {login}",
 				database.name()
-			))
+			)))
 			.execute(&mut db)
 			.await?;
 			let mut service =
@@ -228,63 +228,63 @@ async fn service_connect_exceptions_are_not_a_general_role_or_acl_allowlist() ->
 	duplicate.logins.push(duplicate.logins[0].clone());
 	f.refused("duplicate-login", &duplicate).await?;
 	let reader = authorization.logins[1].login.clone();
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM {reader}",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	f.refused("missing-explicit-connect", &authorization)
 		.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT CONNECT ON DATABASE {} TO {reader}",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	for (index, privilege) in ["TEMPORARY", "CREATE"].into_iter().enumerate() {
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"GRANT {privilege} ON DATABASE {} TO {reader}",
 			f.database.name()
-		))
+		)))
 		.execute(&mut f.db)
 		.await?;
 		f.refused(&format!("database-privilege-{index}"), &authorization)
 			.await?;
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"REVOKE {privilege} ON DATABASE {} FROM {reader}",
 			f.database.name()
-		))
+		)))
 		.execute(&mut f.db)
 		.await?;
 	}
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT CONNECT ON DATABASE {} TO {reader} WITH GRANT OPTION",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	f.refused("delegating-connect", &authorization).await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE GRANT OPTION FOR CONNECT ON DATABASE {} FROM {reader}",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT ON edda_commander.active_context TO {reader}"
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	f.refused("direct-object-acl", &authorization).await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT ON edda_commander.active_context FROM {reader}"
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO {reader}"
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	f.refused("default-object-acl", &authorization).await?;

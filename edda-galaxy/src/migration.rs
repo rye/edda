@@ -638,7 +638,7 @@ async fn upgrade_step(db: &mut PgConnection, migration: &OnlineMigration) -> Res
 async fn complete_drop(
 	db: &mut PgConnection,
 	migration: &OnlineMigration,
-	statement: &str,
+	statement: &'static str,
 	shape: Value,
 ) -> Result<()> {
 	let mut tx = db.begin().await?;
@@ -659,12 +659,16 @@ async fn ensure_online_index(db: &mut PgConnection, name: &str, statement: &str)
 		.bind(&qualified).fetch_optional(&mut *db).await?;
 	if state == Some(false) {
 		// check() validated committed intent, canonical definitions and older indexes.
-		sqlx::query(&format!("DROP INDEX CONCURRENTLY {qualified}"))
-			.execute(&mut *db)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"DROP INDEX CONCURRENTLY {qualified}"
+		)))
+		.execute(&mut *db)
+		.await?;
 	}
 	if state != Some(true) {
-		sqlx::raw_sql(statement).execute(db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+			.execute(db)
+			.await?;
 	}
 	Ok(())
 }
@@ -679,7 +683,9 @@ pub(crate) async fn undo_drop(db: &mut PgConnection) -> Result<()> {
 	for statement in indexes.split_inclusive(";\n") {
 		sqlx::raw_sql(statement).execute(&mut *db).await?;
 	}
-	sqlx::raw_sql(&format!("BEGIN;{views}")).execute(db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("BEGIN;{views}")))
+		.execute(db)
+		.await?;
 	Ok(())
 }
 

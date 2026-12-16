@@ -66,8 +66,9 @@ Use `--galaxy-database-host <hostname-or-IP>` and `--galaxy-database-port <port>
 (config keys `galaxy_database_host` and `galaxy_database_port`) to override the
 PostgreSQL endpoint for this pool. Both options require a configured database
 and login. Supply IPv6 addresses without brackets and ports from 1 through
-65535. Omitted fields use the existing PostgreSQL defaults. When either
-override is set, SQLx resolves pgpass using the effective host, port, database,
+65535. Omitted fields use the existing PostgreSQL defaults. An IP address goes
+before a `PGHOSTADDR` in the environment. A host name can't, so the connection
+is refused until `PGHOSTADDR` is unset. When either override is set, SQLx resolves pgpass using the effective host, port, database,
 and login. Without an override, pgpass is looked up with the operating-system
 user name, so set `--galaxy-database-host` (even `localhost`) for a login whose
 password lives in pgpass.

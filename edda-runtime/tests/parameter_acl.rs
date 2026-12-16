@@ -50,9 +50,9 @@ impl ParameterCleanup {
 	async fn revoke(db: &mut PgConnection, roles: &[String], parameters: &[String]) -> Result<()> {
 		for role in roles {
 			for parameter in parameters {
-				sqlx::raw_sql(&format!(
+				sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 					"REVOKE ALL PRIVILEGES ON PARAMETER \"{parameter}\" FROM \"{role}\""
-				))
+				)))
 				.execute(&mut *db)
 				.await?;
 			}
@@ -95,9 +95,9 @@ impl Drop for ParameterCleanup {
 }
 
 async fn grant(db: &mut PgConnection, privilege: &str, parameter: &str, role: &str) -> Result<()> {
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"GRANT {privilege} ON PARAMETER \"{parameter}\" TO \"{role}\""
-	))
+	)))
 	.execute(db)
 	.await?;
 	Ok(())
@@ -124,12 +124,14 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 	authorize_login(&mut admin, &login, "importer").await?;
 	let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_importer_service(&mut importer).await?;
-	sqlx::raw_sql(&format!("CREATE SCHEMA {schema};CREATE TABLE {schema}.guarded(value integer);CREATE FUNCTION {schema}.reject_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic trigger rejected insert';END $$;CREATE TRIGGER reject_insert BEFORE INSERT ON {schema}.guarded FOR EACH ROW EXECUTE FUNCTION {schema}.reject_insert();GRANT USAGE ON SCHEMA {schema} TO {login};GRANT INSERT ON {schema}.guarded TO {login};REVOKE ALL ON FUNCTION {schema}.reject_insert() FROM PUBLIC;")).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema};CREATE TABLE {schema}.guarded(value integer);CREATE FUNCTION {schema}.reject_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic trigger rejected insert';END $$;CREATE TRIGGER reject_insert BEFORE INSERT ON {schema}.guarded FOR EACH ROW EXECUTE FUNCTION {schema}.reject_insert();GRANT USAGE ON SCHEMA {schema} TO {login};GRANT INSERT ON {schema}.guarded TO {login};REVOKE ALL ON FUNCTION {schema}.reject_insert() FROM PUBLIC;"))).execute(&mut admin).await?;
 	let mut probe = importer.begin().await?;
-	let rejected = sqlx::query(&format!("INSERT INTO {schema}.guarded VALUES(1)"))
-		.execute(&mut *probe)
-		.await
-		.unwrap_err();
+	let rejected = sqlx::query(sqlx::AssertSqlSafe(format!(
+		"INSERT INTO {schema}.guarded VALUES(1)"
+	)))
+	.execute(&mut *probe)
+	.await
+	.unwrap_err();
 	probe.rollback().await?;
 	ensure!(
 		rejected
@@ -152,9 +154,11 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 	sqlx::query("SET LOCAL session_replication_role=replica")
 		.execute(&mut *bypass)
 		.await?;
-	sqlx::query(&format!("INSERT INTO {schema}.guarded VALUES(2)"))
-		.execute(&mut *bypass)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"INSERT INTO {schema}.guarded VALUES(2)"
+	)))
+	.execute(&mut *bypass)
+	.await?;
 	// Revoking the permission does not restore a connection's existing GUC.
 	// Verify actual trigger mode as well as its now-clean privilege catalogue.
 	ParameterCleanup::revoke(
@@ -178,9 +182,11 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 		"replica-mode rejection was hidden by a different audit error: {error}"
 	);
 	bypass.rollback().await?;
-	let rows: i64 = sqlx::query_scalar(&format!("SELECT count(*) FROM {schema}.guarded"))
-		.fetch_one(&mut admin)
-		.await?;
+	let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"SELECT count(*) FROM {schema}.guarded"
+	)))
+	.fetch_one(&mut admin)
+	.await?;
 	ensure!(
 		rows == 0,
 		"synthetic bypass transaction was not rolled back"

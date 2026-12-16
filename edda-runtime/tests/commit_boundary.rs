@@ -51,7 +51,9 @@ impl Fixture {
 				.filter(|line| !line.contains("IF pg_catalog.current_query() !~*"))
 				.collect::<Vec<_>>()
 				.join("\n");
-			sqlx::raw_sql(&original).execute(&mut admin).await?;
+			sqlx::raw_sql(sqlx::AssertSqlSafe(original))
+				.execute(&mut admin)
+				.await?;
 		}
 		let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 		verify_importer_service(&mut importer).await?;

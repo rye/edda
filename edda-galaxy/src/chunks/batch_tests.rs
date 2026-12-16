@@ -372,9 +372,9 @@ async fn snapshot(db: &mut PgConnection) -> Result<Vec<Vec<String>>> {
 	] {
 		// PostgreSQL's text includes JSONB numeric spellings and exact gzip bytes.
 		tables.push(
-			sqlx::query_scalar(&format!(
+			sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 				"SELECT row_to_json(t)::text FROM edda_galaxy.{table} t ORDER BY {order}"
-			))
+			)))
 			.fetch_all(&mut *db)
 			.await?,
 		);
@@ -994,8 +994,12 @@ async fn assert_body_projections_match(
 		let query = format!(
 			"SELECT row_to_json(t)::text FROM edda_galaxy.{table} t ORDER BY system_address,body_id"
 		);
-		let refreshed: Vec<String> = sqlx::query_scalar(&query).fetch_all(&mut *writer).await?;
-		let rebuilt: Vec<String> = sqlx::query_scalar(&query).fetch_all(&mut *inline).await?;
+		let refreshed: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query.as_str()))
+			.fetch_all(&mut *writer)
+			.await?;
+		let rebuilt: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+			.fetch_all(&mut *inline)
+			.await?;
 		assert!(!refreshed.is_empty(), "{table}");
 		assert_eq!(refreshed, rebuilt, "{table}");
 	}
@@ -1071,9 +1075,9 @@ async fn galaxy_state(db: &mut PgConnection) -> Result<Vec<(String, Vec<String>)
 	.await?;
 	let mut state = Vec::new();
 	for table in tables {
-		let rows = sqlx::query_scalar(&format!(
+		let rows = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 			"SELECT row_to_json(t)::text FROM edda_galaxy.{table} t ORDER BY 1"
-		))
+		)))
 		.fetch_all(&mut *db)
 		.await?;
 		state.push((table, rows));

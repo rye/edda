@@ -166,7 +166,7 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 		)
 		.await?;
 		let next = serde_json::to_string(&interest(9000.0, 3)?)?;
-		sqlx::raw_sql(&format!("CREATE FUNCTION edda_ingestion.change_interest_during_scan() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM edda_cache.accept_interest('{next}'::jsonb);UPDATE edda_cache.demand SET state='expired',expires_at=clock_timestamp()-interval '1 second';RETURN NEW;END $$;CREATE TRIGGER change_interest_during_scan BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW WHEN (OLD.committed_records=0 AND NEW.committed_records>0) EXECUTE FUNCTION edda_ingestion.change_interest_during_scan();")).execute(&mut db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE FUNCTION edda_ingestion.change_interest_during_scan() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM edda_cache.accept_interest('{next}'::jsonb);UPDATE edda_cache.demand SET state='expired',expires_at=clock_timestamp()-interval '1 second';RETURN NEW;END $$;CREATE TRIGGER change_interest_during_scan BEFORE UPDATE ON edda_ingestion.broad_scan_run FOR EACH ROW WHEN (OLD.committed_records=0 AND NEW.committed_records>0) EXECUTE FUNCTION edda_ingestion.change_interest_during_scan();"))).execute(&mut db).await?;
 		let mut rows = vec![
 			row(42, 0.0),
 			row(u64::MAX, 9000.0),

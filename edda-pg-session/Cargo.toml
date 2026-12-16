@@ -11,7 +11,7 @@ workspace = true
 anyhow.workspace = true
 home = "0.5"
 url = "2"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
 
 [dev-dependencies]
 tokio.workspace = true

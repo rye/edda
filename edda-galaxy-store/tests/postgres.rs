@@ -209,10 +209,10 @@ async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
 		("codex_entry", "SELECT * FROM galaxy.codex_entry"),
 		("codex_sighting", "SELECT * FROM galaxy.codex_sighting"),
 	] {
-		let json: Vec<Value> = sqlx::query_scalar(&format!(
+		let json: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 			"SELECT (to_jsonb(t) - '{{controlling_faction,faction_id,first_faction,second_faction}}'::text[])
 			FROM ({query}) AS t"
-		))
+		)))
 		.fetch_all(&mut *db)
 		.await?;
 		let mut lines: Vec<_> = json.iter().map(|row| format!("{table} {row}")).collect();
@@ -231,9 +231,9 @@ async fn versions(db: &mut PgConnection) -> Result<Vec<String>> {
 	.await?;
 	let mut versions = Vec::new();
 	for table in tables {
-		let rows: Vec<String> = sqlx::query_scalar(&format!(
+		let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 			"SELECT '{table} ' || ctid || ' ' || xmin FROM galaxy.{table} ORDER BY ctid"
-		))
+		)))
 		.fetch_all(&mut *db)
 		.await?;
 		versions.extend(rows);
@@ -420,11 +420,11 @@ async fn stored_bodies_get_their_values_in_steps() -> Result<()> {
 
 	// After a stop it goes on with the first step that is not done, and doesn't
 	// look again at what the steps before have stored.
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"TRUNCATE galaxy.body_value;
 		DELETE FROM galaxy.progress WHERE task LIKE 'values %' AND step > {}",
 		steps[0]
-	))
+	)))
 	.execute(&mut db)
 	.await?;
 	fill_values(&mut db).await?;

@@ -241,7 +241,7 @@ pub(crate) enum Action {
 	PlanAbort(Vec<Uuid>),
 	Abort(crate::GenerationAbortPlan),
 }
-async fn sql_port(db: &mut PgConnection, sql: &str, arg: Value) -> Result<Value> {
+async fn sql_port(db: &mut PgConnection, sql: &'static str, arg: Value) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	let result = async {
 		crate::repository::lock(&mut tx).await?;

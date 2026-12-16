@@ -29,7 +29,7 @@ edda-http = { path = "../edda-http" }
 edda-commander = { path = "../edda-commander" }
 edda-journal-archive = { path = "../edda-journal-archive" }
 edda-runtime = { path = "../edda-runtime" }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 sha2.workspace = true
 edda-announcements = { path = "../edda-announcements" }
 edda-events = { path = "../edda-events" }

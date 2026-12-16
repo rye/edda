@@ -23,7 +23,7 @@ edda-prepared-source = { path = "../edda-prepared-source" }
 edda-ingestion = { path = "../edda-ingestion" }
 edda-cache = { path = "../edda-cache" }
 edda-runtime = { path = "../edda-runtime" }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 reqwest.workspace = true
 tokio.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

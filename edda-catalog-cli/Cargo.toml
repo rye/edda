@@ -15,7 +15,7 @@ dotenvy = "0.15"
 serde_json.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 edda-catalog = { path = "../edda-catalog" }
 edda-search = { path = "../edda-search" }
 edda-domain = { path = "../edda-domain" }

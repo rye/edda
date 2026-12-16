@@ -229,9 +229,12 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 	edda_private_journal::migrate(&mut db).await?;
 	let roles = RoleSet::with_prefix(database.name());
 	edda_runtime::configure_roles(&mut db, &roles).await?;
-	sqlx::query(&format!("ALTER ROLE {} LOGIN", roles.public_reader))
-		.execute(&mut db)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} LOGIN",
+		roles.public_reader
+	)))
+	.execute(&mut db)
+	.await?;
 	let fixture = common::Extract::new(
 		json!([common::body(
 			1,

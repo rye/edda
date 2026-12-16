@@ -50,7 +50,7 @@ pub async fn install(db: &mut PgConnection, through: i32) -> Result<()> {
 		if version > through {
 			break;
 		}
-		sqlx::raw_sql(&migration(version)?)
+		sqlx::raw_sql(sqlx::AssertSqlSafe(migration(version)?))
 			.execute(&mut *tx)
 			.await?;
 		let shape = shape(&mut tx, version).await?;
@@ -75,7 +75,7 @@ pub async fn undo_drop(db: &mut PgConnection) -> Result<()> {
 	for statement in indexes.split_inclusive(";\n") {
 		sqlx::raw_sql(statement).execute(&mut *db).await?;
 	}
-	sqlx::raw_sql(&format!("BEGIN;{views}"))
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("BEGIN;{views}")))
 		.execute(&mut *db)
 		.await?;
 	sqlx::query(
@@ -98,7 +98,9 @@ pub async fn install_online(db: &mut PgConnection, version: i32) -> Result<()> {
 	};
 	for statement in statements {
 		if !statement.trim().is_empty() {
-			sqlx::raw_sql(statement).execute(&mut *db).await?;
+			sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+				.execute(&mut *db)
+				.await?;
 		}
 	}
 	let shape = shape(db, 36).await?;

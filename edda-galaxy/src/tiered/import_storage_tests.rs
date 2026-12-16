@@ -35,7 +35,7 @@ async fn authority(db: &mut PgConnection) -> Result<Vec<Value>> {
 		"body_detail",
 		"station_detail",
 	] {
-		values.push(sqlx::query_scalar(&format!("SELECT coalesce(jsonb_agg(row ORDER BY row::text),'[]'::jsonb) FROM (SELECT to_jsonb(t) AS row FROM edda_galaxy_v1.{table} t) q"))
+		values.push(sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT coalesce(jsonb_agg(row ORDER BY row::text),'[]'::jsonb) FROM (SELECT to_jsonb(t) AS row FROM edda_galaxy_v1.{table} t) q")))
 			.fetch_one(&mut *db).await?);
 	}
 	Ok(values)

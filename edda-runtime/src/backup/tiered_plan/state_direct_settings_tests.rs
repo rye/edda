@@ -17,7 +17,7 @@ fn value<'a>(v: &'a [(String, String)], name: &str) -> &'a str {
 }
 async fn probe(db: &mut PgConnection, id: &str, query: &str) -> anyhow::Result<()> {
 	let mut tx = begin(db).await?;
-	let error = sqlx::query(query)
+	let error = sqlx::query(sqlx::AssertSqlSafe(query))
 		.fetch_all(&mut *tx)
 		.await
 		.err()

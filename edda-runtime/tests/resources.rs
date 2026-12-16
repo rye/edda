@@ -65,15 +65,17 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 		"resource_reservation",
 	] {
 		ensure!(
-			sqlx::query(&format!("SELECT * FROM edda_ingestion.{table}"))
-				.fetch_all(&mut runtime)
-				.await
-				.is_err()
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"SELECT * FROM edda_ingestion.{table}"
+			)))
+			.fetch_all(&mut runtime)
+			.await
+			.is_err()
 		);
 	}
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT(source_root) ON edda_ingestion.resource_policy TO {login}"
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -82,15 +84,15 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 			.is_err(),
 		"stale column-only resource path read escaped startup audit"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT(source_root) ON edda_ingestion.resource_policy FROM {login}"
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT UPDATE(valid) ON edda_ingestion.resource_observation TO {}",
 		roles.importer_runtime
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -99,10 +101,10 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 			.is_err(),
 		"stale capability observation mutation escaped configuration audit"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE UPDATE(valid) ON edda_ingestion.resource_observation FROM {}",
 		roles.importer_runtime
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	edda_runtime::verify_importer_service(&mut runtime).await?;

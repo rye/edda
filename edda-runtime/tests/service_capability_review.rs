@@ -3,7 +3,7 @@
 use anyhow::{Result, ensure};
 use edda_runtime::{RoleSet, authorize_login, configure_roles};
 use edda_test_support::IsolatedPostgres;
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
 async fn verify(db: &mut PgConnection, capability: &str) -> Result<()> {
 	match capability {
@@ -39,7 +39,7 @@ async fn startup_rejects_elevated_bound_roles_and_restores_metadata_scope() -> R
 			"BYPASSRLS",
 			"LOGIN",
 		] {
-			sqlx::query(&format!("ALTER ROLE {target} {attribute}"))
+			sqlx::query(AssertSqlSafe(format!("ALTER ROLE {target} {attribute}")))
 				.execute(&mut admin)
 				.await?;
 			let new_login = format!("{}_{}_new", database.name(), capability);
@@ -58,12 +58,12 @@ async fn startup_rejects_elevated_bound_roles_and_restores_metadata_scope() -> R
 			ensure!(!created, "refused enrollment created a login");
 			let accepted = verify(&mut service, capability).await.is_ok();
 			if accepted {
-				sqlx::query(&format!("SET ROLE {target}"))
+				sqlx::query(AssertSqlSafe(format!("SET ROLE {target}")))
 					.execute(&mut service)
 					.await?;
 				sqlx::query("RESET ROLE").execute(&mut service).await?;
 			}
-			sqlx::query(&format!("ALTER ROLE {target} NO{attribute}"))
+			sqlx::query(AssertSqlSafe(format!("ALTER ROLE {target} NO{attribute}")))
 				.execute(&mut admin)
 				.await?;
 			ensure!(
@@ -84,9 +84,9 @@ async fn startup_rejects_elevated_bound_roles_and_restores_metadata_scope() -> R
 			&roles.ingestion_owner,
 			&roles.cache_owner,
 		] {
-			sqlx::query(&format!(
+			sqlx::query(AssertSqlSafe(format!(
 				"GRANT SET ON PARAMETER session_replication_role TO {owner}"
-			))
+			)))
 			.execute(&mut admin)
 			.await?;
 			let accepted = verify(&mut service, capability).await.is_ok();
@@ -100,9 +100,9 @@ async fn startup_rejects_elevated_bound_roles_and_restores_metadata_scope() -> R
 					.is_err(),
 				"enrollment accepted privileged owner parameter access"
 			);
-			sqlx::query(&format!(
+			sqlx::query(AssertSqlSafe(format!(
 				"REVOKE SET ON PARAMETER session_replication_role FROM {owner}"
-			))
+			)))
 			.execute(&mut admin)
 			.await?;
 			ensure!(
@@ -136,27 +136,29 @@ async fn startup_rejects_private_columns_hidden_by_noninheriting_membership() ->
 		authorize_login(&mut admin, &login, capability).await?;
 		// Direct minimum startup grants make the capability's hidden private
 		// column the only difference. No raw/private data is used by this test.
-		sqlx::raw_sql(&format!("GRANT {target} TO {login} WITH INHERIT FALSE, SET TRUE;GRANT USAGE ON SCHEMA edda_runtime TO {login};GRANT SELECT ON edda_runtime.role_binding TO {login}")).execute(&mut admin).await?;
+		sqlx::raw_sql(AssertSqlSafe(format!("GRANT {target} TO {login} WITH INHERIT FALSE, SET TRUE;GRANT USAGE ON SCHEMA edda_runtime TO {login};GRANT SELECT ON edda_runtime.role_binding TO {login}"))).execute(&mut admin).await?;
 		let functions = sqlx::query("SELECT n.nspname,p.proname,pg_catalog.pg_get_function_identity_arguments(p.oid) AS arguments FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a JOIN pg_catalog.pg_roles r ON r.oid=a.grantee WHERE r.rolname=$1 AND a.privilege_type='EXECUTE'")
             .bind(target).fetch_all(&mut admin).await?;
 		for function in functions {
 			let schema: String = function.get("nspname");
 			let name: String = function.get("proname");
 			let arguments: String = function.get("arguments");
-			sqlx::query(&format!("GRANT USAGE ON SCHEMA \"{schema}\" TO {login}"))
-				.execute(&mut admin)
-				.await?;
-			sqlx::query(&format!(
+			sqlx::query(AssertSqlSafe(format!(
+				"GRANT USAGE ON SCHEMA \"{schema}\" TO {login}"
+			)))
+			.execute(&mut admin)
+			.await?;
+			sqlx::query(AssertSqlSafe(format!(
 				"GRANT EXECUTE ON FUNCTION \"{schema}\".\"{name}\"({arguments}) TO {login}"
-			))
+			)))
 			.execute(&mut admin)
 			.await?;
 		}
 		let mut service = PgConnection::connect_with(&database.options().username(&login)).await?;
 		verify(&mut service, capability).await?;
-		sqlx::query(&format!(
+		sqlx::query(AssertSqlSafe(format!(
 			"GRANT SELECT(value) ON edda_private.secret TO {target}"
-		))
+		)))
 		.execute(&mut admin)
 		.await?;
 		let effective: bool = sqlx::query_scalar(
@@ -168,7 +170,7 @@ async fn startup_rejects_private_columns_hidden_by_noninheriting_membership() ->
 		ensure!(!effective, "private column was accidentally inherited");
 		let accepted = verify(&mut service, capability).await.is_ok();
 		if accepted {
-			sqlx::query(&format!("SET ROLE {target}"))
+			sqlx::query(AssertSqlSafe(format!("SET ROLE {target}")))
 				.execute(&mut service)
 				.await?;
 			let exposed: bool = sqlx::query_scalar(
@@ -183,9 +185,9 @@ async fn startup_rejects_private_columns_hidden_by_noninheriting_membership() ->
 			);
 			sqlx::query("RESET ROLE").execute(&mut service).await?;
 		}
-		sqlx::query(&format!(
+		sqlx::query(AssertSqlSafe(format!(
 			"REVOKE SELECT(value) ON edda_private.secret FROM {target}"
-		))
+		)))
 		.execute(&mut admin)
 		.await?;
 		ensure!(

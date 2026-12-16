@@ -61,7 +61,9 @@ async fn install_earlier(db: &mut PgConnection) -> Result<()> {
 	}
 	migrate(db).await?;
 	for statement in historical::migration(62)?.split_inclusive(";\n") {
-		sqlx::raw_sql(statement).execute(&mut *db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+			.execute(&mut *db)
+			.await?;
 	}
 	let shape = sqlx::query_scalar(include_str!("../src/shape.sql"))
 		.bind(36)

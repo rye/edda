@@ -173,9 +173,9 @@ async fn proof() -> Result<()> {
 		("edda_galaxy_v1.conversion_progress", "conversion_binding"),
 	] {
 		for privilege in ["INSERT", "UPDATE", "REFERENCES"] {
-			sqlx::raw_sql(&format!(
+			sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 				"GRANT {privilege}({column}) ON {relation} TO fixture_source_writer"
-			))
+			)))
 			.execute(&mut owner)
 			.await?;
 			let audit_refused = audit_import_writer(&mut owner, "fixture_source_writer")
@@ -187,14 +187,16 @@ async fn proof() -> Result<()> {
 			if privilege == "UPDATE" {
 				// This is an actual restricted-session write capability, even
 				// though the synthetic values are left unchanged.
-				sqlx::raw_sql(&format!("UPDATE {relation} SET {column}={column}"))
-					.execute(&mut db)
-					.await?;
+				sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+					"UPDATE {relation} SET {column}={column}"
+				)))
+				.execute(&mut db)
+				.await?;
 			}
 			protected_results.push(json!({"relation":relation,"column":column,"privilege":privilege,"audit_refused":audit_refused,"grant_refused":grant_refused}));
-			sqlx::raw_sql(&format!(
+			sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 				"REVOKE {privilege}({column}) ON {relation} FROM fixture_source_writer"
-			))
+			)))
 			.execute(&mut owner)
 			.await?;
 			audit_import_writer(&mut owner, "fixture_source_writer").await?;
@@ -202,10 +204,10 @@ async fn proof() -> Result<()> {
 	}
 	let mut database_results = Vec::new();
 	for recipient in ["fixture_source_writer", "PUBLIC"] {
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"GRANT CREATE ON DATABASE \"{}\" TO {recipient}",
 			database.name()
-		))
+		)))
 		.execute(&mut owner)
 		.await?;
 		let audit_refused = audit_import_writer(&mut owner, "fixture_source_writer")
@@ -223,10 +225,10 @@ async fn proof() -> Result<()> {
 		database_results.push(
 			json!({"recipient":recipient,"audit_refused":audit_refused,"grant_refused":grant_refused}),
 		);
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"REVOKE CREATE ON DATABASE \"{}\" FROM {recipient}",
 			database.name()
-		))
+		)))
 		.execute(&mut owner)
 		.await?;
 		audit_import_writer(&mut owner, "fixture_source_writer").await?;
@@ -244,9 +246,9 @@ async fn proof() -> Result<()> {
 	);
 	// R20: real delegation on an otherwise closed database must be detected.
 	let database_name = format!("\"{}\"", database.name());
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {database_name} FROM PUBLIC"
-	))
+	)))
 	.execute(&mut owner)
 	.await?;
 	let before: bool = sqlx::query_scalar(
@@ -255,9 +257,9 @@ async fn proof() -> Result<()> {
 	.fetch_one(&mut owner)
 	.await?;
 	ensure!(!before, "fixture grantee already has database access");
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"GRANT CONNECT ON DATABASE {database_name} TO fixture_source_writer WITH GRANT OPTION"
-	))
+	)))
 	.execute(&mut owner)
 	.await?;
 	let audit_refused = audit_import_writer(&mut owner, "fixture_source_writer")
@@ -266,9 +268,9 @@ async fn proof() -> Result<()> {
 	let grant_refused = grant_import_writer(&mut owner, "fixture_source_writer")
 		.await
 		.is_err();
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"GRANT CONNECT ON DATABASE {database_name} TO fixture_source_bad"
-	))
+	)))
 	.execute(&mut db)
 	.await?;
 	let delegated: bool = sqlx::query_scalar(
@@ -280,14 +282,14 @@ async fn proof() -> Result<()> {
 		delegated,
 		"restricted writer did not exercise actual database delegation"
 	);
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {database_name} FROM fixture_source_bad"
-	))
+	)))
 	.execute(&mut db)
 	.await?;
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"REVOKE GRANT OPTION FOR CONNECT ON DATABASE {database_name} FROM fixture_source_writer"
-	))
+	)))
 	.execute(&mut owner)
 	.await?;
 	audit_import_writer(&mut owner, "fixture_source_writer").await?;

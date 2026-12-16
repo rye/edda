@@ -200,7 +200,9 @@ impl Fixture {
 	}
 
 	async fn scalar(&mut self, sql: &str) -> Result<i64> {
-		Ok(sqlx::query_scalar(sql).fetch_one(&mut self.db).await?)
+		Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+			.fetch_one(&mut self.db)
+			.await?)
 	}
 }
 

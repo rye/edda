@@ -20,7 +20,7 @@ impl TestDatabase {
 		let mut admin = PgConnection::connect_with(&PgConnectOptions::new().database("postgres"))
 			.await
 			.context("connect test database administrator")?;
-		sqlx::query(&format!("CREATE DATABASE {name}"))
+		sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
 			.execute(&mut admin)
 			.await?;
 		Ok(Self {
@@ -79,11 +79,13 @@ impl Drop for TestDatabase {
 					let mut admin =
 						PgConnection::connect_with(&PgConnectOptions::new().database("postgres"))
 							.await?;
-					sqlx::query(&format!("DROP DATABASE {name} WITH (FORCE)"))
-						.execute(&mut admin)
-						.await?;
+					sqlx::query(sqlx::AssertSqlSafe(format!(
+						"DROP DATABASE {name} WITH (FORCE)"
+					)))
+					.execute(&mut admin)
+					.await?;
 					for role in roles {
-						sqlx::query(&format!("DROP ROLE IF EXISTS {role}"))
+						sqlx::query(sqlx::AssertSqlSafe(format!("DROP ROLE IF EXISTS {role}")))
 							.execute(&mut admin)
 							.await?;
 					}

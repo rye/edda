@@ -96,11 +96,11 @@ async fn fixture(pg: &IsolatedPostgres) -> anyhow::Result<IsolatedDatabase> {
 			})
 			.collect::<Vec<_>>()
 			.join(",");
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"CREATE TABLE {}({cols},PRIMARY KEY({}))",
 			table.relation(),
 			table.key.join(",")
-		))
+		)))
 		.execute(&mut conn)
 		.await?;
 		let mut args = PgArguments::default();
@@ -152,11 +152,11 @@ async fn fixture(pg: &IsolatedPostgres) -> anyhow::Result<IsolatedDatabase> {
 			expressions.push(e);
 		}
 		sqlx::query_with(
-			&format!(
+			sqlx::AssertSqlSafe(format!(
 				"INSERT INTO {} VALUES({})",
 				table.relation(),
 				expressions.join(",")
-			),
+			)),
 			args,
 		)
 		.execute(&mut conn)

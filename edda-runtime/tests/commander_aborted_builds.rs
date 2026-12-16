@@ -330,7 +330,7 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 		commander_plan_generation_abort(&mut f.db, &f.root, &f.limits, &[empty, partial]).await?;
 	let facts = f.facts().await?;
 	let login = format!("{}_abort_untrusted", f.database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA abort_review;CREATE FUNCTION abort_review.invoke(p jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT edda_commander.generation_abort(p) $$;REVOKE ALL ON FUNCTION abort_review.invoke(jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA abort_review TO {login};GRANT EXECUTE ON FUNCTION abort_review.invoke(jsonb) TO {login}")).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA abort_review;CREATE FUNCTION abort_review.invoke(p jsonb) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT edda_commander.generation_abort(p) $$;REVOKE ALL ON FUNCTION abort_review.invoke(jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA abort_review TO {login};GRANT EXECUTE ON FUNCTION abort_review.invoke(jsonb) TO {login}"))).execute(&mut f.db).await?;
 	let mut service = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	let error = sqlx::query("SELECT abort_review.invoke($1)")
 		.bind(serde_json::to_value(&plan)?)
@@ -471,7 +471,7 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 			.is_err()
 	);
 	reader.close().await?;
-	sqlx::query(&format!("SET ROLE {}", f.roles.owner))
+	sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {}", f.roles.owner)))
 		.execute(&mut f.db)
 		.await?;
 	ensure!(

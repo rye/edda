@@ -17,9 +17,9 @@ const ESCAPED: &str = r"fixture\:slash\\value";
 async fn scram_cluster() -> Result<IsolatedPostgres> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut admin = pg.connect().await?;
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"CREATE ROLE pgpass_probe LOGIN PASSWORD '{VERIFIER}'"
-	))
+	)))
 	.execute(&mut admin)
 	.await
 	.map_err(|_| anyhow::anyhow!("could not create authentication fixture role"))?;

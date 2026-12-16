@@ -254,7 +254,7 @@ impl Projection {
 		if key_bytes > limits.key_bytes {
 			return Err("projection cursor limit");
 		}
-		sqlx::query_with(&self.sql, args)
+		sqlx::query_with(sqlx::AssertSqlSafe(self.sql.as_str()), args)
 			.fetch_optional(&mut **tx)
 			.await
 			.map_err(|_| "projection SQL refused")

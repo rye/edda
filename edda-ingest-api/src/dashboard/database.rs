@@ -290,7 +290,7 @@ fn failure_code(error: &anyhow::Error) -> &'static str {
 async fn run(pool: &PgPool, operation: &Operation) -> anyhow::Result<Value> {
 	let (command, table) = (operation.command.sql(), &operation.table.0);
 	if operation.apply {
-		sqlx::query(&format!("{command} galaxy.\"{table}\""))
+		sqlx::query(sqlx::AssertSqlSafe(format!("{command} galaxy.\"{table}\"")))
 			.execute(pool)
 			.await?;
 	}

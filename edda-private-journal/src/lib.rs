@@ -394,7 +394,7 @@ async fn verify_prefix(
 	let mut verified = 0;
 	while after < through {
 		// At most 16 MiB raw source per verification query even for maximum-size lines.
-		let rows = sqlx::query(&format!("SELECT {ROW_COLUMNS} FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence>($3::text)::numeric AND source_sequence<=($4::text)::numeric ORDER BY source_sequence LIMIT $5"))
+		let rows = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {ROW_COLUMNS} FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence>($3::text)::numeric AND source_sequence<=($4::text)::numeric ORDER BY source_sequence LIMIT $5")))
             .bind(&archive.enrollment.collector_id).bind(&archive.enrollment.stream_id)
             .bind(after.to_string()).bind(through.to_string()).bind(i64::try_from(batch_size.min(16))?)
             .fetch_all(&mut *db).await?;
@@ -542,7 +542,7 @@ pub async fn project_once(
 			if result.rows_affected() == 1 {
 				inserted += 1;
 			} else {
-				let existing = sqlx::query(&format!("SELECT {ROW_COLUMNS} FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence=($3::text)::numeric"))
+				let existing = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT {ROW_COLUMNS} FROM edda_private.journal_event WHERE collector_id=$1 AND stream_id=$2 AND source_sequence=($3::text)::numeric")))
                     .bind(&report.collector_id).bind(&report.stream_id).bind(record.sequence.to_string())
                     .fetch_optional(&mut *tx).await?.context("event identity is already assigned to a different SQL sequence")?;
 				verify_row(&existing, archive)?;

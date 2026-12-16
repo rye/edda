@@ -61,26 +61,29 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	edda_runtime::migrate(&mut db).await?;
 	let roles = RoleSet::with_prefix(source_db.name());
 	configure_roles(&mut db, &roles).await?;
-	sqlx::query(&format!("ALTER ROLE {} LOGIN", roles.public_reader))
-		.execute(&mut db)
-		.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} LOGIN",
+		roles.public_reader
+	)))
+	.execute(&mut db)
+	.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT CONNECT ON DATABASE {} TO {}",
 		source_db.name(),
 		roles.public_reader
-	))
+	)))
 	.execute(&mut db)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"ALTER DATABASE {} CONNECTION LIMIT 7",
 		source_db.name()
-	))
+	)))
 	.execute(&mut db)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"ALTER DATABASE {} SET application_name='SOURCE-ONLY-BACKUP-PROPERTY'",
 		source_db.name()
-	))
+	)))
 	.execute(&mut db)
 	.await?;
 	// Statement statistics are installed by some other superuser, who also lets a

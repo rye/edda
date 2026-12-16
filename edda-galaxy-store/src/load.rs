@@ -131,11 +131,11 @@ const LARGE: [&str; 5] = ["system", "body", "ring", "body_signal", "market"];
 /// because collecting them reads all over the table.
 async fn during_load(db: &mut PgConnection) -> Result<()> {
 	for table in LARGE {
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"ALTER TABLE galaxy.{table} SET (autovacuum_freeze_min_age = 0,
 				autovacuum_vacuum_insert_threshold = 2000000, autovacuum_vacuum_insert_scale_factor = 0,
 				autovacuum_analyze_threshold = 2000000000)"
-		))
+		)))
 		.execute(&mut *db)
 		.await?;
 	}
@@ -148,11 +148,11 @@ async fn during_load(db: &mut PgConnection) -> Result<()> {
 /// Returns an error if a statement fails.
 pub async fn after_load(db: &mut PgConnection) -> Result<()> {
 	for table in LARGE {
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"ALTER TABLE galaxy.{table} RESET (autovacuum_freeze_min_age,
 				autovacuum_vacuum_insert_threshold, autovacuum_analyze_threshold);
 			ALTER TABLE galaxy.{table} SET (autovacuum_vacuum_insert_scale_factor = 0.02)"
-		))
+		)))
 		.execute(&mut *db)
 		.await?;
 	}

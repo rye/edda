@@ -178,11 +178,11 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	.fetch_all(&mut *db)
 	.await?;
 	ensure!(!tables.is_empty(), "the database has no galaxy tables");
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"GRANT USAGE ON SCHEMA {} TO {quoted}; GRANT SELECT ON {} TO {quoted};",
 		schemas.join(","),
 		tables.join(",")
-	))
+	)))
 	.execute(db)
 	.await?;
 	Ok(())

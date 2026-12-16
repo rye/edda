@@ -32,10 +32,10 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 	let binding: Value = sqlx::query_scalar("SELECT to_jsonb(b) FROM edda_runtime.role_binding b")
 		.fetch_one(&mut admin)
 		.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE EXECUTE ON FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) FROM {}",
 		roles.cache_runtime
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -49,16 +49,16 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 		.fetch_one(&mut admin)
 		.await?;
 	ensure!(path == after_path);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT EXECUTE ON FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) TO {}",
 		roles.cache_runtime
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT(source_root) ON edda_ingestion.resource_policy TO {}",
 		roles.importer_runtime
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -68,10 +68,10 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 	);
 	let still_granted:bool=sqlx::query_scalar("SELECT pg_catalog.has_column_privilege($1,'edda_ingestion.resource_policy','source_root','SELECT')").bind(&roles.importer_runtime).fetch_one(&mut admin).await?;
 	ensure!(still_granted, "audit silently revoked unsafe capability");
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT(source_root) ON edda_ingestion.resource_policy FROM {}",
 		roles.importer_runtime
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	sqlx::query("ALTER FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) OWNER TO edda_fixture_admin").execute(&mut admin).await?;
@@ -85,22 +85,28 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 		owner == "edda_fixture_admin",
 		"audit changed function ownership"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"ALTER FUNCTION edda_ingestion.resource_admission(bigint,bigint,bigint) OWNER TO {}",
 		roles.ingestion_owner
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::query(&format!("ALTER ROLE {} LOGIN", roles.public_reader))
-		.execute(&mut admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} LOGIN",
+		roles.public_reader
+	)))
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		verify_bound_configuration(&mut admin, &roles).await?["reader_login"] == true,
 		"legacy source reader LOGIN was rejected"
 	);
-	sqlx::query(&format!("ALTER ROLE {} NOLOGIN", roles.public_reader))
-		.execute(&mut admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} NOLOGIN",
+		roles.public_reader
+	)))
+	.execute(&mut admin)
+	.await?;
 	let mut wrong = roles.clone();
 	wrong.catalog_owner = format!("{}_wrong", database.name());
 	ensure!(

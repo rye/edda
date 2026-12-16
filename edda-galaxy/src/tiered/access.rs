@@ -20,7 +20,7 @@ pub async fn grant_query_reader(db: &mut PgConnection, role: &str) -> Result<()>
 	);
 	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
 	let mut tx = db.begin().await?;
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"GRANT USAGE ON SCHEMA edda_galaxy,edda_galaxy_v1,edda_market TO {quoted};
 		 GRANT SELECT ON edda_galaxy.migration TO {quoted};
 		 GRANT SELECT ON ALL TABLES IN SCHEMA edda_galaxy_v1 TO {quoted};
@@ -28,7 +28,7 @@ pub async fn grant_query_reader(db: &mut PgConnection, role: &str) -> Result<()>
 		 GRANT EXECUTE ON FUNCTION edda_market.effective_now(),edda_market.age_cutoff() TO {quoted};
 		 GRANT UPDATE(last_access) ON edda_market.access TO {quoted};
 		 GRANT UPDATE(clock_high_water) ON edda_market.control TO {quoted};"
-	)).execute(&mut *tx).await?;
+	))).execute(&mut *tx).await?;
 	tx.commit().await?;
 	Ok(())
 }

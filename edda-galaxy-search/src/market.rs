@@ -93,13 +93,13 @@ pub async fn find_markets(
 	};
 	let columns =
 		format!("m.commodity_id, m.buy_price, m.sell_price, m.supply, m.demand, {rank} AS rank");
-	let stations = |query: &mut QueryBuilder<'static, Postgres>, shell: &Shell| {
+	let stations = |query: &mut QueryBuilder<Postgres>, shell: &Shell| {
 		shell.bound(query, "t");
 		query.push(" AND t.market_at IS NOT NULL").push(IN_PLACE);
 		push_age(query, "market_at", search.max_market_age_hours);
 		filter.push(query);
 	};
-	let offers = |query: &mut QueryBuilder<'static, Postgres>| {
+	let offers = |query: &mut QueryBuilder<Postgres>| {
 		query.push(format!(" AND {price} > 0 AND {quantity} >= "));
 		query.push_bind(search.min_quantity.unwrap_or(1));
 		if let Some(most) = search.price_limit {

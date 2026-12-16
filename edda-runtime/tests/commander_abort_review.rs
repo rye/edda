@@ -28,14 +28,14 @@ async fn contents(db: &mut PgConnection) -> Result<Value> {
 		"generation_policy",
 		"active_interest",
 	] {
-		let rows: Vec<Value> = sqlx::query_scalar(&format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"))
+		let rows: Vec<Value> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text")))
             .fetch_all(&mut *db).await?;
 		body.insert(table.into(), json!(rows));
 	}
 	Ok(Value::Object(body))
 }
 async fn refused(db: &mut PgConnection, sql: &str, id: Uuid, message: &str) -> Result<()> {
-	let error = sqlx::query(sql)
+	let error = sqlx::query(sqlx::AssertSqlSafe(sql))
 		.bind(id.to_string())
 		.execute(db)
 		.await

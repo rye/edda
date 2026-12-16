@@ -75,11 +75,11 @@ async fn count(db: &mut PgConnection, table: &str) -> Result<i64> {
 		]
 		.contains(&table)
 	);
-	Ok(
-		sqlx::query_scalar(&format!("SELECT count(*) FROM edda_ingestion.{table}"))
-			.fetch_one(db)
-			.await?,
-	)
+	Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"SELECT count(*) FROM edda_ingestion.{table}"
+	)))
+	.fetch_one(db)
+	.await?)
 }
 async fn recover(db: &mut PgConnection) -> Result<()> {
 	let ids: Vec<String> =

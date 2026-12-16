@@ -97,7 +97,7 @@ async fn storage_is_reported_and_maintained_without_the_retained_tables() -> any
 		"the typed schema is not there yet"
 	);
 	edda_galaxy_store::install(&mut db).await?;
-	edda_test_support::drop_retained_tables(&mut db).await?;
+	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await?;
 
 	let snapshot = read_snapshot(&pool).await?;
 	assert_eq!(snapshot["status"], "available");

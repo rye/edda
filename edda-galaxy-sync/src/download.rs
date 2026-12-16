@@ -437,6 +437,11 @@ fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
 	hash_file_with_check(file, size, || Ok(()))
 }
 
+/// The checksum of a file that has to have this size.
+pub(crate) fn checksum(path: &Path, size: u64) -> Result<String> {
+	Ok(hash_file_with_check(&mut File::open(path)?, size, || Ok(()))?.0)
+}
+
 fn hash_file_with_check(
 	file: &mut File,
 	size: u64,

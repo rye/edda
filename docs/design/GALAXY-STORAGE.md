@@ -348,9 +348,10 @@ programs that write them don't change. So each of these steps can be undone with
 9. **Drop the old tables.** The only step that needs a
    [backup](../GALAXY-STATE-PLAN.md#back-up-and-restore) to undo. Before it, keep
    the observations of Legacy and unknown game versions, which the typed schema
-   doesn't hold, and check that nothing reads the old tables. It has to be a
-   recorded migration, because `migrate` refuses a database whose tables were
-   changed in another way.
+   doesn't hold, and check that nothing reads the old tables.
+   *Done:* `edda-galaxy-sync drop-retained`, which records it as migration 0082,
+   because `migrate` refuses a database whose tables were changed in another way;
+   [how to run it](../../ops/galaxy-import/README.md#drop-the-retained-tables).
 
 ### Open questions
 

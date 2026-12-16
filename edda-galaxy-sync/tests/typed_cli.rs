@@ -1,5 +1,4 @@
-//! The commands that change a root to the typed tables and show its state. The
-//! tables that they replace are dropped on the way.
+//! The commands that change a root to the typed tables and back, and show its state.
 use anyhow::{Context, Result, ensure};
 use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -80,21 +79,6 @@ async fn a_root_changes_to_the_typed_tables_and_reports_them() -> Result<()> {
 	assert_eq!(outdated["typed_ready"], false);
 	run(&["migrate"])?;
 
-	for table in [
-		"entity",
-		"evidence",
-		"system_record_chunk",
-		"system_record_location",
-		"body_signal",
-		"body_value",
-		"body_footfall",
-		"body_organic",
-		"station_stock",
-	] {
-		sqlx::raw_sql(&format!("DROP TABLE edda_galaxy.{table} CASCADE"))
-			.execute(&mut db)
-			.await?;
-	}
 	run(&[&guarded[..], &["worker", "--once"]].concat())?;
 	run(&[&guarded[..], &["replay", "--apply"]].concat())?;
 	let after = store(&run(&["status"])?).context("status")?;

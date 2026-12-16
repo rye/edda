@@ -355,6 +355,10 @@ typed tables:
 - The scope has to be galaxy-wide.
 - `import-shards` and `follow-galaxy` refuse to run.
 
+Once nothing needs the retained tables any more, `drop-retained` shows what is
+missing before they can go, and drops them with `--apply`. See
+[Drop the retained tables](../ops/galaxy-import/README.md#drop-the-retained-tables).
+
 ## Capture and project independently
 
 Start capture before baseline acquisition. Capture needs an initialized spool.

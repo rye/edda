@@ -2,9 +2,9 @@ use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
 	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
 	check_import_interrupt, checkpoint, classify_history, compare_dump, configure_scope, coverage,
-	db, download, explorer_tiles, follow_galaxy, footfall_replay, gaps, guarded_listen, import,
-	import_hold, import_interrupted, import_signals, import_with_shutdown, init,
-	interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, old_galaxy,
+	db, download, drop_retained, explorer_tiles, follow_galaxy, footfall_replay, gaps,
+	guarded_listen, import, import_hold, import_interrupted, import_signals, import_with_shutdown,
+	init, interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, old_galaxy,
 	order_archives, parser, performance, replay, reporting, retention, retry_rejected, scope,
 	shard_queue, spansh_chain, spool, status,
 	store::{self, Store, intake},
@@ -134,6 +134,12 @@ pub(super) enum Command {
 	ConfigureStore {
 		store: Store,
 	},
+	/// Drop the retained tables, which only a backup can bring back.
+	///
+	/// Shows their sizes, when they were last read, and what is `missing` before
+	/// they can be dropped. Drops them with `--apply`, if nothing is missing and
+	/// the backup matches its checksum.
+	DropRetained(drop_retained::Options),
 	/// Re-read a completed artifact and check its original SHA256 receipt.
 	Verify {
 		#[arg(long)]
@@ -409,7 +415,8 @@ pub(super) enum Command {
 		once: bool,
 	},
 	/// Copy the facts that only the tables in use have, species and footfall, to
-	/// the typed `galaxy` schema. Run it once after the first load.
+	/// the typed `galaxy` schema. Run it after the first load, and again once
+	/// nothing writes to those tables any more. `drop-retained` asks for it.
 	CopyToGalaxy,
 	/// Read sampled systems from the tables in use and count what the typed
 	/// `galaxy` schema has differently. Writes nothing.
@@ -550,6 +557,22 @@ pub async fn run() -> Result<std::process::ExitCode> {
 }
 
 impl Command {
+	/// Whether this has nothing to do without the retained tables. Commands that
+	/// depend on the root's choice of tables look for themselves.
+	fn needs_retained(&self) -> bool {
+		matches!(
+			self,
+			Self::Backfill(_)
+				| Self::ImportShards(_)
+				| Self::ReplayFootfall { .. }
+				| Self::ReplayOrganicFootfall { .. }
+				| Self::Purge { .. }
+				| Self::CompactRecords { .. }
+				| Self::CopyToGalaxy
+				| Self::CompareGalaxy { .. }
+		)
+	}
+
 	/// The name this process's database sessions carry, so a query can be traced
 	/// to the command that ran it.
 	fn component(&self) -> &'static str {
@@ -575,6 +598,7 @@ impl Command {
 			| Self::Status { .. }
 			| Self::Preflight { .. }
 			| Self::ConfigureStore { .. }
+			| Self::DropRetained(_)
 			| Self::BindLedger { .. } => "edda-galaxy-status",
 			Self::ImportProgress(_) | Self::Purge { .. } | Self::CompactRecords { .. } => {
 				"edda-galaxy-cleanup"
@@ -770,6 +794,9 @@ async fn dispatch() -> Result<()> {
 		matches!(c.command, Command::Worker { .. }) || spool::exists(&c.root)?,
 		"run init first"
 	);
+	if c.command.needs_retained() {
+		edda_galaxy::ensure_retained(&mut db(c.database_url.as_deref()).await?).await?;
+	}
 	match c.command {
 		Command::Init
 		| Command::ImportProgress(_)
@@ -959,6 +986,10 @@ async fn dispatch() -> Result<()> {
 			let mut db = db(c.database_url.as_deref()).await?;
 			println!("{}", store::configure(&c.root, store, &mut db).await?);
 		}
+		Command::DropRetained(options) => {
+			let mut db = db(c.database_url.as_deref()).await?;
+			println!("{}", drop_retained::run(&c.root, &mut db, &options).await?);
+		}
 		Command::Verify { manifest } => {
 			let a: Artifact = load(&manifest)?;
 			let id = a.id();
@@ -1017,7 +1048,9 @@ async fn dispatch() -> Result<()> {
 			}
 			if let Some(connection) = connection.as_mut() {
 				println!("{}", store::status(&c.root, connection).await?);
-				if Store::load(&c.root)? == Store::Retained {
+				if Store::load(&c.root)? == Store::Retained
+					&& !edda_galaxy::is_retained_dropped(connection).await?
+				{
 					println!("{}", edda_galaxy::status(connection).await?);
 					println!(
 						"{}",

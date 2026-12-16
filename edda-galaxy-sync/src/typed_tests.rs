@@ -1,5 +1,5 @@
-//! The typed tables as the only ones that a root fills. None of these databases
-//! has the tables that they replace.
+//! The typed tables as the only ones that a root fills. These databases no longer
+//! have the tables that they replace, unless a test changes back to those.
 use crate::{
 	Artifact, ImportMode, MonthMode, Patience, Progress, ResourceGuard, atomic, checkpoint,
 	configure_scope, db, import_with_shutdown, init, maintenance, replay, reporting,
@@ -18,19 +18,6 @@ use std::{fs, io::Write as _, path::Path, time::Duration, time::SystemTime};
 
 const ADDRESS: u64 = 2_557_351_138_058;
 const PORT: i64 = 128_000_000;
-
-/// Everything that the typed tables replace.
-const RETAINED: [&str; 9] = [
-	"entity",
-	"evidence",
-	"system_record_chunk",
-	"system_record_location",
-	"body_signal",
-	"body_value",
-	"body_footfall",
-	"body_organic",
-	"station_stock",
-];
 
 /// A system beside the one at [`ADDRESS`], which has the number 9.
 fn address(number: u64) -> u64 {
@@ -82,6 +69,12 @@ pub(crate) struct Fixture {
 
 impl Fixture {
 	pub(crate) async fn start(pg: &IsolatedPostgres) -> Result<Self> {
+		let mut fixture = Self::with_retained(pg).await?;
+		edda_galaxy::drop_retained(&mut fixture.db, &Value::Null).await?;
+		Ok(fixture)
+	}
+
+	async fn with_retained(pg: &IsolatedPostgres) -> Result<Self> {
 		let database = pg.create_database().await?;
 		let url = format!(
 			"postgresql:///{}?host={}&port={}&user={}",
@@ -92,11 +85,6 @@ impl Fixture {
 		);
 		let mut db = database.connect().await?;
 		edda_galaxy::migrate(&mut db).await?;
-		for table in RETAINED {
-			sqlx::raw_sql(&format!("DROP TABLE edda_galaxy.{table} CASCADE"))
-				.execute(&mut db)
-				.await?;
-		}
 		edda_galaxy_store::install(&mut db).await?;
 		let directory = tempfile::tempdir()?;
 		let root = directory.path();
@@ -428,7 +416,7 @@ async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {
 #[ignore = "explicit isolated PostgreSQL fixture"]
 async fn a_change_of_tables_takes_over_what_they_have() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
-	let mut fixture = Fixture::start(&pg).await?;
+	let mut fixture = Fixture::with_retained(&pg).await?;
 	let root = fixture.root().to_owned();
 	let switch =
 		async |fixture: &mut Fixture, store| store::configure(&root, store, &mut fixture.db).await;

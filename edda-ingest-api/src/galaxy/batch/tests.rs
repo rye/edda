@@ -94,7 +94,7 @@ async fn a_batch_reads_only_the_typed_tables() -> anyhow::Result<()> {
 		json!({"id64": 3, "name": "Empty", "coords": {"x": 7, "y": 8, "z": 9}, "date": at}),
 	];
 	typed_galaxy(&mut db, database.connect().await?, "batch_reader", &systems).await?;
-	edda_test_support::drop_retained_tables(&mut db).await?;
+	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await?;
 
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("batch_reader"));
 	let temp = Temp::new();

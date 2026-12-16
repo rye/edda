@@ -343,6 +343,7 @@ async fn run_with_messages(
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
 	if Store::load(&config.root)? == Store::Retained {
+		edda_galaxy::ensure_retained(status_db).await?;
 		return run_owned(config, url, guard, invocation, status_db, shutdown).await;
 	}
 	let once = invocation.once();

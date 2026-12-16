@@ -2564,7 +2564,7 @@ async fn directory_galaxy(database: &edda_test_support::IsolatedDatabase) -> any
 		&systems,
 	)
 	.await?;
-	edda_test_support::drop_retained_tables(&mut db).await
+	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await
 }
 
 #[tokio::test]

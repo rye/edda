@@ -9,9 +9,12 @@
 //! 3. **partitions**: build and insert each partition's subtree, unless an
 //!    ancestor at levels 0–5 is small enough to be a leaf;
 //! 4. **top**: build levels 0–5 from the summaries;
-//! 5. **publish**: mark the generation ready with its manifest;
+//! 5. **publish**: mark the generation ready with its manifest, and store the
+//!    coverage snapshot of the same systems (`explorer_coverage`);
 //! 6. **prune**: delete generations older than the previous ready one.
-use crate::{ImportInterrupted, ResourceGuard, db, finish_import, import_signals};
+use crate::{
+	ImportInterrupted, ResourceGuard, db, explorer_coverage, finish_import, import_signals,
+};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use clap::{Args as ClapArgs, Subcommand};
@@ -34,44 +37,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
-/// The table that a build reads its systems from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Source {
-	/// `edda_galaxy.entity`.
-	#[default]
-	Entity,
-	/// `galaxy.system`.
-	Typed,
-}
-
-impl Source {
-	/// The typed table if it is filled, because it has more systems.
-	async fn find(db: &mut PgConnection) -> Result<Self> {
-		let typed = edda_galaxy_store::is_ready(db).await?
-			&& sqlx::query_scalar("SELECT EXISTS (SELECT FROM galaxy.system)")
-				.fetch_one(db)
-				.await?;
-		Ok(if typed { Self::Typed } else { Self::Entity })
-	}
-
-	const fn table(self) -> &'static str {
-		match self {
-			Self::Entity => "edda_galaxy.entity",
-			Self::Typed => "galaxy.system",
-		}
-	}
-
-	const fn scan(self) -> &'static str {
-		match self {
-			Self::Entity => include_str!("explorer_scan.sql"),
-			Self::Typed => include_str!("explorer_scan_typed.sql"),
-		}
-	}
-}
-
+const SCAN: &str = include_str!("explorer_scan.sql");
 const STATE: &str = "state.json";
-const STATE_VERSION: u32 = 1;
+const STATE_VERSION: u32 = 2;
 /// Scratch bytes buffered in memory before a checkpoint.
 const FLUSH_BYTES: usize = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
@@ -155,6 +123,10 @@ struct PartitionState {
 	#[serde(default)]
 	systems: Option<u64>,
 	#[serde(default)]
+	populated: u64,
+	#[serde(default)]
+	population_unknown: u64,
+	#[serde(default)]
 	duplicates: u64,
 	/// Length of the level-5 summary file.
 	#[serde(default)]
@@ -176,8 +148,6 @@ struct PartitionState {
 struct State {
 	version: u32,
 	generation: i64,
-	#[serde(default)]
-	source: Source,
 	started_at: String,
 	midnight: NaiveDate,
 	leaf_cap: usize,
@@ -187,11 +157,7 @@ struct State {
 	phase: Phase,
 	rows: u64,
 	outside: u64,
-	without_coordinates: u64,
 	invalid_keys: u64,
-	/// Live system rows whose `data` or `provenance` is stored out of line.
-	#[serde(default)]
-	out_of_line: u64,
 	scan_seconds: f64,
 	partitions: BTreeMap<u16, PartitionState>,
 	#[serde(default)]
@@ -230,7 +196,6 @@ impl State {
 		manifest.leaf_cap = u32::try_from(self.leaf_cap)?;
 		manifest.systems = self.systems().to_string();
 		manifest.outside = self.outside.to_string();
-		manifest.without_coordinates = self.without_coordinates.to_string();
 		let min = self
 			.partitions
 			.values()
@@ -271,13 +236,12 @@ impl State {
 		let count =
 			|f: fn(&PartitionState) -> bool| self.partitions.values().filter(|p| f(p)).count();
 		json!({
-			"generation": self.generation.to_string(), "source": self.source.table(), "phase": self.phase,
+			"generation": self.generation.to_string(), "phase": self.phase,
 			"started_at": self.started_at,
 			"completed_at": self.completed_at, "midnight": self.midnight,
 			"next_block": self.next_block, "end_block": self.end_block, "scan_percent": percent,
 			"heap_bytes": self.end_block * self.block_size, "rows": self.rows, "outside": self.outside,
-			"without_coordinates": self.without_coordinates, "invalid_keys": self.invalid_keys,
-			"out_of_line": self.out_of_line, "scan_seconds": self.scan_seconds,
+			"invalid_keys": self.invalid_keys, "scan_seconds": self.scan_seconds,
 			"partitions": self.partitions.len(), "partitions_deduped": count(|p| p.systems.is_some()),
 			"partitions_written": count(|p| p.written), "systems": self.systems(),
 			"tiles": self.tiles(), "payload_bytes": self.payload_bytes(),
@@ -285,40 +249,36 @@ impl State {
 	}
 }
 
+/// The checkpoint at `path`, whatever its version.
+fn stored_state(path: &Path) -> Result<Option<Value>> {
+	path.try_exists()?.then(|| load(path)).transpose()
+}
+
+fn current_state(stored: Value) -> Result<State> {
+	ensure!(
+		stored["version"] == json!(STATE_VERSION),
+		"scratch checkpoint version {} is not {STATE_VERSION}; pass --restart",
+		stored["version"]
+	);
+	Ok(serde_json::from_value(stored)?)
+}
+
 /// What one scanned row contributes.
 enum Read {
 	Placed(u16, System),
 	Outside,
-	WithoutCoordinates,
 	InvalidKey,
 }
 
-/// Whether a scanned row's `data` or `provenance` is stored out of line.
-fn out_of_line(row: &sqlx::postgres::PgRow) -> Result<bool> {
-	Ok(row.try_get(6)?)
-}
-
 fn classify(row: &sqlx::postgres::PgRow) -> Result<Read> {
-	let key: String = row.try_get(0)?;
-	let Ok(address) = key.parse::<u64>() else {
+	let Ok(address) = u64::try_from(row.try_get::<i64, _>(0)?) else {
 		return Ok(Read::InvalidKey);
 	};
-	let coords: [Option<f64>; 3] = [row.try_get(1)?, row.try_get(2)?, row.try_get(3)?];
-	let [Some(x), Some(y), Some(z)] = coords else {
-		return Ok(Read::WithoutCoordinates);
-	};
-	#[expect(
-		clippy::cast_possible_truncation,
-		reason = "tiles store f32 coordinates; the scan clamps to ±1e9"
-	)]
-	let (x, y, z) = (x as f32, y as f32, z as f32);
-	let Some(fine) = Fine::locate(x, z) else {
+	let [x, y, z]: [f32; 3] = [row.try_get(1)?, row.try_get(2)?, row.try_get(3)?];
+	let Some(fine) = Fine::locate(x, z).filter(|_| y.is_finite()) else {
 		return Ok(Read::Outside);
 	};
-	let seen: Option<String> = row.try_get(4)?;
-	let day = seen
-		.and_then(|date| NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok())
-		.map_or(UNKNOWN_DAY, day_number);
+	let seen: Option<NaiveDate> = row.try_get(4)?;
 	let flags: i16 = row.try_get(5)?;
 	Ok(Read::Placed(
 		fine.partition(),
@@ -327,7 +287,7 @@ fn classify(row: &sqlx::postgres::PgRow) -> Result<Read> {
 			x,
 			y,
 			z,
-			day,
+			day: seen.map_or(UNKNOWN_DAY, day_number),
 			flags: u8::try_from(flags)?,
 		},
 	))
@@ -361,7 +321,6 @@ fn transient(error: &anyhow::Error) -> bool {
 
 async fn read_range_once(
 	db: &mut PgConnection,
-	source: Source,
 	start: u64,
 	end: u64,
 	timeout_seconds: u64,
@@ -374,7 +333,7 @@ async fn read_range_once(
 		.bind(format!("{timeout_seconds}s"))
 		.execute(&mut *tx)
 		.await?;
-	let rows = sqlx::query(source.scan())
+	let rows = sqlx::query(SCAN)
 		.bind(format!("({start},0)"))
 		.bind(format!("({end},0)"))
 		.fetch_all(&mut *tx)
@@ -384,12 +343,11 @@ async fn read_range_once(
 }
 
 /// Reads `start..end`, or a shorter prefix of it: a range that hits the
-/// statement timeout, for example one dense with out-of-line rows, is halved
-/// down to one block before ordinary retries. Returns the rows and the end
+/// statement timeout, for example on a busy disk, is halved down to one block
+/// before ordinary retries. Returns the rows and the end
 /// actually read.
 async fn read_range(
 	db: &mut PgConnection,
-	source: Source,
 	start: u64,
 	mut end: u64,
 	options: &BuildOptions,
@@ -397,7 +355,7 @@ async fn read_range(
 ) -> Result<(Vec<sqlx::postgres::PgRow>, u64)> {
 	let mut retries = 0;
 	loop {
-		match read_range_once(db, source, start, end, options.statement_timeout_seconds).await {
+		match read_range_once(db, start, end, options.statement_timeout_seconds).await {
 			Err(error)
 				if end - start > 1
 					&& sqlstate(&error, &["57014"])
@@ -420,25 +378,20 @@ async fn read_range(
 	}
 }
 
-async fn heap_blocks(db: &mut PgConnection, source: Source) -> Result<(u64, u64)> {
+async fn heap_blocks(db: &mut PgConnection) -> Result<(u64, u64)> {
 	let (blocks, size): (i64, i64) = sqlx::query_as(
-		"SELECT pg_relation_size($1::regclass) / current_setting('block_size')::int8,
+		"SELECT pg_relation_size('galaxy.system') / current_setting('block_size')::int8,
 			current_setting('block_size')::int8",
 	)
-	.bind(source.table())
 	.fetch_one(db)
 	.await?;
 	Ok((u64::try_from(blocks)?, u64::try_from(size)?))
 }
 
 async fn preflight(db: &mut PgConnection) -> Result<()> {
-	let layout: Option<String> =
-		sqlx::query_scalar("SELECT current_setting('edda.galaxy_layout', true)")
-			.fetch_one(&mut *db)
-			.await?;
 	ensure!(
-		matches!(layout.as_deref(), None | Some("" | "legacy")),
-		"explorer tiles read the legacy galaxy layout only"
+		edda_galaxy_store::is_ready(db).await?,
+		"explorer tiles read the galaxy schema, which is missing or out of date; run edda-galaxy-store"
 	);
 	let installed: bool = sqlx::query_scalar(
 		"SELECT to_regclass('edda_galaxy.explorer_generation') IS NOT NULL
@@ -449,13 +402,6 @@ async fn preflight(db: &mut PgConnection) -> Result<()> {
 	ensure!(
 		installed,
 		"explorer tile tables are missing; run edda-galaxy-sync migrate (migration 0057)"
-	);
-	let version: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
-		.fetch_one(&mut *db)
-		.await?;
-	ensure!(
-		version >= 170_000,
-		"explorer tiles need PostgreSQL 17 or later to find out-of-line rows (server {version})"
 	);
 	Ok(())
 }
@@ -591,6 +537,8 @@ impl Progress {
 struct Builder<'a> {
 	db: PgConnection,
 	options: &'a BuildOptions,
+	/// Spool root whose Spansh coverage goes in the coverage snapshot.
+	root: &'a Path,
 	scratch: PathBuf,
 	volume: Option<&'a Path>,
 	reserve: u64,
@@ -694,15 +642,14 @@ impl Builder<'_> {
 	/// Loads the checkpoint, or starts a generation. `None` if stopped while discarding.
 	async fn start(&mut self) -> Result<Option<State>> {
 		let path = self.scratch.join(STATE);
-		let existing: Option<State> = path.try_exists()?.then(|| load(&path)).transpose()?;
-		if let Some(state) = existing.as_ref() {
-			ensure!(
-				state.version == STATE_VERSION,
-				"scratch checkpoint version {} is not {STATE_VERSION}; pass --restart",
-				state.version
-			);
-		}
-		let active = existing.filter(|state| state.phase != Phase::Done);
+		let active = if self.options.restart {
+			None
+		} else {
+			stored_state(&path)?
+				.filter(|stored| stored["phase"] != json!(Phase::Done))
+				.map(current_state)
+				.transpose()?
+		};
 		if self.options.restart {
 			for generation in self.building().await? {
 				if !self.delete_generation(generation).await? {
@@ -725,8 +672,7 @@ impl Builder<'_> {
 		}
 		self.clear_scratch()?;
 		fs::create_dir_all(self.scratch.join("raw"))?;
-		let source = Source::find(&mut self.db).await?;
-		let (blocks, block_size) = heap_blocks(&mut self.db, source).await?;
+		let (blocks, block_size) = heap_blocks(&mut self.db).await?;
 		let (generation, started_at, midnight): (i64, String, NaiveDate) = sqlx::query_as(
 			"INSERT INTO edda_galaxy.explorer_generation (generation, started_at, format, status)
 			SELECT coalesce(max(generation), 0) + 1, transaction_timestamp(), $1, 'building'
@@ -742,7 +688,6 @@ impl Builder<'_> {
 		let state = State {
 			version: STATE_VERSION,
 			generation,
-			source,
 			started_at,
 			midnight,
 			leaf_cap: self.options.leaf_cap,
@@ -752,9 +697,7 @@ impl Builder<'_> {
 			phase: Phase::Scan,
 			rows: 0,
 			outside: 0,
-			without_coordinates: 0,
 			invalid_keys: 0,
-			out_of_line: 0,
 			scan_seconds: 0.,
 			partitions: BTreeMap::new(),
 			top_tiles: TileCounts::default(),
@@ -765,7 +708,7 @@ impl Builder<'_> {
 		eprintln!(
 			"{}",
 			json!({"event": "explorer_generation_started", "generation": generation.to_string(),
-				"source": source.table(), "end_block": state.end_block, "heap_bytes": state.end_block * block_size})
+				"end_block": state.end_block, "heap_bytes": state.end_block * block_size})
 		);
 		Ok(Some(state))
 	}
@@ -837,25 +780,15 @@ impl Builder<'_> {
 		while state.next_block < state.end_block && !self.stopped() && self.ranges < limit {
 			let start = state.next_block;
 			let end = (start + self.options.range_blocks).min(state.end_block);
-			let (rows, end) = read_range(
-				&mut self.db,
-				state.source,
-				start,
-				end,
-				self.options,
-				self.stop,
-			)
-			.await?;
+			let (rows, end) = read_range(&mut self.db, start, end, self.options, self.stop).await?;
 			for row in &rows {
 				state.rows += 1;
-				state.out_of_line += u64::from(out_of_line(row)?);
 				match classify(row)? {
 					Read::Placed(partition, system) => {
 						buffers[usize::from(partition)].extend_from_slice(&system.to_bytes());
 						buffered += LEAF_RECORD_BYTES;
 					}
 					Read::Outside => state.outside += 1,
-					Read::WithoutCoordinates => state.without_coordinates += 1,
 					Read::InvalidKey => state.invalid_keys += 1,
 				}
 			}
@@ -881,7 +814,7 @@ impl Builder<'_> {
 					"{}",
 					json!({"event": "explorer_scan_progress", "generation": state.generation.to_string(),
 						"next_block": state.next_block, "end_block": state.end_block, "rows": state.rows,
-						"out_of_line": state.out_of_line, "read_bytes_per_second": rate, "eta_seconds": eta})
+						"read_bytes_per_second": rate, "eta_seconds": eta})
 				);
 			}
 			if state.next_block < state.end_block {
@@ -946,6 +879,8 @@ impl Builder<'_> {
 			)?;
 			p.summary_bytes = summary.len() as u64;
 			p.systems = Some(systems.len() as u64);
+			p.populated = systems.iter().filter(|s| s.populated()).count() as u64;
+			p.population_unknown = systems.iter().filter(|s| !s.population_known()).count() as u64;
 			p.duplicates = duplicates as u64;
 			p.min_y = systems.iter().map(|s| s.y).reduce(f32::min);
 			p.max_y = systems.iter().map(|s| s.y).reduce(f32::max);
@@ -1160,8 +1095,31 @@ impl Builder<'_> {
 		self.save(state)
 	}
 
+	/// The coverage snapshot of the systems in this build.
+	async fn coverage(&mut self, state: &State) -> Result<Value> {
+		let mut cells = Summary::new();
+		for (&partition, p) in &state.partitions {
+			let path = partition_file(&self.scratch, "summary", partition);
+			explorer_coverage::add(&mut cells, &read_summary(&path, p.summary_bytes)?);
+		}
+		let count = |f: fn(&PartitionState) -> u64| state.partitions.values().map(f).sum();
+		explorer_coverage::snapshot(
+			&mut self.db,
+			self.root,
+			&AgeEdges::new(state.midnight)?,
+			&cells,
+			explorer_coverage::Counts {
+				systems: state.systems(),
+				populated: count(|p| p.populated),
+				population_unknown: count(|p| p.population_unknown),
+			},
+		)
+		.await
+	}
+
 	async fn publish(&mut self, state: &mut State) -> Result<()> {
 		let manifest = serde_json::to_value(state.manifest()?)?;
+		let coverage = self.coverage(state).await?;
 		let mut tx = self.db.begin().await?;
 		let updated = sqlx::query(
 			"UPDATE edda_galaxy.explorer_generation
@@ -1173,6 +1131,9 @@ impl Builder<'_> {
 		.execute(&mut *tx)
 		.await?
 		.rows_affected();
+		if updated == 1 {
+			explorer_coverage::store(&mut tx, &state.started_at, &coverage).await?;
+		}
 		let completed: Option<String> = sqlx::query_scalar(
 			"SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
 			FROM edda_galaxy.explorer_generation WHERE generation = $1 AND status = 'ready'",
@@ -1257,8 +1218,7 @@ impl Builder<'_> {
 
 	/// Reads ranges spread across the heap and builds tiles in memory.
 	async fn sample(&mut self) -> Result<Outcome> {
-		let source = Source::find(&mut self.db).await?;
-		let (blocks, block_size) = heap_blocks(&mut self.db, source).await?;
+		let (blocks, block_size) = heap_blocks(&mut self.db).await?;
 		let midnight: NaiveDate =
 			sqlx::query_scalar("SELECT (transaction_timestamp() AT TIME ZONE 'UTC')::date")
 				.fetch_one(&mut self.db)
@@ -1266,8 +1226,7 @@ impl Builder<'_> {
 		let total_ranges = blocks.div_ceil(self.options.range_blocks);
 		let wanted = self.options.limit_ranges.unwrap_or(64).min(total_ranges);
 		let mut systems = Vec::new();
-		let (mut rows, mut outside, mut without, mut invalid, mut read_blocks) = (0u64, 0, 0, 0, 0);
-		let mut out_of_line_rows = 0u64;
+		let (mut rows, mut outside, mut invalid, mut read_blocks) = (0u64, 0, 0, 0);
 		let started = Instant::now();
 		let mut reading = Duration::ZERO;
 		for i in 0..wanted {
@@ -1278,17 +1237,15 @@ impl Builder<'_> {
 			let end = (start + self.options.range_blocks).min(blocks);
 			let read = Instant::now();
 			let (batch, end) =
-				read_range(&mut self.db, source, start, end, self.options, self.stop).await?;
+				read_range(&mut self.db, start, end, self.options, self.stop).await?;
 			reading += read.elapsed();
 			read_blocks += end - start;
 			self.ranges += 1;
 			for row in &batch {
 				rows += 1;
-				out_of_line_rows += u64::from(out_of_line(row)?);
 				match classify(row)? {
 					Read::Placed(_, system) => systems.push(system),
 					Read::Outside => outside += 1,
-					Read::WithoutCoordinates => without += 1,
 					Read::InvalidKey => invalid += 1,
 				}
 			}
@@ -1324,19 +1281,17 @@ impl Builder<'_> {
 			let rate = (seconds > 0.).then(|| (read_blocks * block_size) as f64 / seconds);
 			let projected_rows = (fraction > 0.).then(|| rows as f64 / fraction);
 			let projected_systems = (fraction > 0.).then(|| systems.len() as f64 / fraction);
-			let projected_out_of_line = (fraction > 0.).then(|| out_of_line_rows as f64 / fraction);
 			let leaf_per_system =
 				(!systems.is_empty()).then(|| leaf_bytes as f64 / systems.len() as f64);
 			json!({
-				"dry_run": true, "source": source.table(), "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
+				"dry_run": true, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
 				"heap_bytes": blocks * block_size, "ranges": self.ranges, "range_blocks": self.options.range_blocks,
 				"blocks_read": read_blocks, "bytes_read": read_blocks * block_size, "read_seconds": seconds,
 				"elapsed_seconds": started.elapsed().as_secs_f64(),
 				"read_bytes_per_second": rate, "rows_per_second": (seconds > 0.).then(|| rows as f64 / seconds),
 				"rows": rows, "placed": read, "duplicates": duplicates, "outside": outside,
-				"without_coordinates": without, "invalid_keys": invalid, "out_of_line_rows": out_of_line_rows,
+				"invalid_keys": invalid,
 				"projected_rows": projected_rows, "projected_systems": projected_systems,
-				"projected_out_of_line_rows": projected_out_of_line,
 				"projected_scan_seconds": rate.map(|rate| (blocks * block_size) as f64 / rate),
 				"projected_scratch_bytes": projected_systems.map(|n| n * LEAF_RECORD_BYTES as f64),
 				"sample_tiles": tiles, "sample_leaf_payload_bytes": leaf_bytes,
@@ -1357,6 +1312,7 @@ impl Builder<'_> {
 pub(crate) async fn build(
 	url: Option<&str>,
 	options: &BuildOptions,
+	root: &Path,
 	scratch: &Path,
 	volume: Option<&Path>,
 	reserve: u64,
@@ -1379,6 +1335,7 @@ pub(crate) async fn build(
 	let mut builder = Builder {
 		db,
 		options,
+		root,
 		scratch: scratch.to_path_buf(),
 		volume,
 		reserve,
@@ -1396,9 +1353,15 @@ pub(crate) async fn build(
 }
 
 async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
-	let path = scratch.join(STATE);
-	let state: Option<State> = path.try_exists()?.then(|| load(&path)).transpose()?;
-	println!("{}", json!({"scratch": state.as_ref().map(State::report)}));
+	let stored = stored_state(&scratch.join(STATE))?;
+	let report = match stored {
+		Some(stored) if stored["version"] != json!(STATE_VERSION) => {
+			Some(json!({"version": stored["version"], "phase": stored["phase"]}))
+		}
+		Some(stored) => Some(current_state(stored)?.report()),
+		None => None,
+	};
+	println!("{}", json!({"scratch": report}));
 	if url.is_some() {
 		let mut db = db(url).await?;
 		preflight(&mut db).await?;
@@ -1447,7 +1410,7 @@ pub(crate) async fn run(
 			let scratch = options.scratch.clone().unwrap_or(default_scratch);
 			let shutdown = import_signals()?;
 			let stop = AtomicBool::new(false);
-			let work = build(url, options, &scratch, volume, guard.reserve, &stop);
+			let work = build(url, options, root, &scratch, volume, guard.reserve, &stop);
 			let (interrupted, outcome) = finish_import(Box::pin(work), &stop, shutdown).await?;
 			let mut report = outcome.report;
 			report["complete"] = json!(outcome.complete);

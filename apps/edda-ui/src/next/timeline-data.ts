@@ -47,7 +47,7 @@ export interface Gap { id: string; start: number; end: number; accepted: boolean
 export interface EddnDays {
 	days: { at: number; count: bigint }[];
 	firstSeen?: string | null;
-	/** When the store snapshot was taken, which bounds its last day. */
+	/** When the days were counted, which bounds the last one. */
 	snapshotAt?: number;
 }
 export interface Timeline {
@@ -140,7 +140,7 @@ function eddnObservations(coverage?: CoverageFeed): EddnDays {
 			.filter((entry): entry is { at: number; count: bigint } => entry.at !== undefined)
 			.sort((a, b) => a.at - b.at),
 		firstSeen: evidence?.sources?.find(source => source.label === "EDDN live")?.first_seen,
-		snapshotAt: parse(store?.observed_at),
+		snapshotAt: parse(evidence?.days_until ?? store?.observed_at),
 	};
 }
 
@@ -149,8 +149,8 @@ function archiveSegment(coverage?: CoverageFeed): Segment[] {
 	const [start, end] = [parse(archive?.first_seen), parse(archive?.last_seen)];
 	return archive && start !== undefined && end !== undefined ? [{
 		id: "eddn-archive", lane: "eddn-archive", start, end, status: "observed", label: "EDDN archive catch-up",
-		details: [["Observations", number(archive.observations)], ["First observation", archive.first_seen!],
-			["Last observation", archive.last_seen!]],
+		details: [...archive.observations === undefined ? [] : [["Observations", number(archive.observations)] as [string, string]],
+			["First observation", archive.first_seen!], ["Last observation", archive.last_seen!]],
 	}] : [];
 }
 

@@ -1,25 +1,27 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { maxDensityCells, minDensityCellLy } from "../density-limits";
 import {
-	ageLabels, cellAt, colorScale, colorStorageKey, defaultColors, fullView, gridExtent, indexGrid, projectGrid, rampStops, readColors,
+	cellAt, colorScale, colorStorageKey, defaultColors, fullView, gridExtent, indexGrid, projectGrid, rampStops, readColors,
 	type AgeFilter, type ColorSettings, type Point, type Position, type Scale, type View,
 } from "./density-map";
-import { number, type CoverageData, type DensityGrid, type Landmark, type Snapshot } from "./feeds";
+import { snapshotScheme, type AgeScheme } from "./explorer/layers";
+import { number, type CoverageData, type DensityGrid, type Landmark } from "./feeds";
 import type { MapCell } from "./system-directory";
 import { useDensityView, type ViewControl } from "./use-density-view";
-import { useFineDensity, type FineStatus } from "./use-fine-density";
+import { maxFineCells, minFineCellLy, useFineDensity, type FineStatus } from "./use-fine-density";
 
 const noLandmarks: Landmark[] = [];
-const ageEdges: Record<number, string> = { 2: "7 days", 3: "30 days", 4: "90 days", 5: "1 year", 6: "3 years" };
+/** Thresholds by the first bucket that is older than them. */
+const ageEdges = (scheme: AgeScheme) => new Map(scheme.thresholds.map(({ older, label }) => [older[0], label]));
 
-function describeAgeFilter({ edge, direction }: AgeFilter) {
-	if (!ageEdges[edge]) return "Systems of any age";
-	return direction === "older" ? `Not observed in the last ${ageEdges[edge]}` : `Observed in the last ${ageEdges[edge]}`;
+function describeAgeFilter({ edge, direction }: AgeFilter, scheme: AgeScheme) {
+	const label = ageEdges(scheme).get(edge);
+	if (!label) return "Systems of any age";
+	return direction === "older" ? `Not observed in the last ${label}` : `Observed in the last ${label}`;
 }
 
-function matchesAgeFilter({ edge, direction }: AgeFilter, bucket: number) {
+function matchesAgeFilter({ edge, direction }: AgeFilter, scheme: AgeScheme, bucket: number) {
 	if (edge === 0) return true;
-	return direction === "older" ? bucket >= edge && bucket < 7 : bucket < edge;
+	return direction === "older" ? bucket >= edge && bucket !== scheme.unknownBucket : bucket < edge;
 }
 export type ColorProps = { colors: ColorSettings; setColors: (settings: ColorSettings) => void };
 
@@ -36,11 +38,6 @@ export function useDensityColors(): ColorProps {
 	return { colors, setColors };
 }
 
-/** The snapshot's data when this app knows its schema. */
-export function supportedData(snapshot?: Snapshot) {
-	return [1, 2].includes(Number(snapshot?.data?.schema)) ? snapshot?.data : undefined;
-}
-
 type Marker = Position & { address: string; name: string; revision?: number };
 export type DirectoryMap = { marker?: Marker; inspectCell?: (cell: MapCell) => void };
 type Layout = "detail" | "galaxy";
@@ -51,15 +48,18 @@ function contains(map: DensityGrid | null | undefined, point: Position) {
 	return point.x >= west && point.x <= east && point.z >= south && point.z <= north;
 }
 
-export function Density({ live, data, colors, setColors, marker, inspectCell }: { live: boolean; data?: CoverageData } & ColorProps & DirectoryMap) {
+export function Density({ data, colors, setColors, marker, inspectCell }: { data?: CoverageData } & ColorProps & DirectoryMap) {
 	const [layout, setLayout] = useState<{ value: Layout; address?: string; revision?: number }>();
 	const preferred = marker && !contains(data?.detail_grid, marker) && data?.galaxy_grid ? "galaxy" : "detail";
 	const requested = layout && layout.address === marker?.address && layout.revision === marker?.revision ? layout.value : preferred;
 	const [populated, setPopulated] = useState(false);
-	const [edge, setEdge] = useState(0);
+	const [chosenEdge, setEdge] = useState(0);
 	const [direction, setDirection] = useState<AgeFilter["direction"]>("older");
+	const scheme = useMemo(() => snapshotScheme(data ?? { schema: 1 }), [data]);
+	const edges = ageEdges(scheme);
+	const edge = edges.has(chosenEdge) ? chosenEdge : 0;
 	const filter = useMemo(() => ({ edge, direction }), [edge, direction]);
-	const ageAvailable = Number(data?.schema) === 2;
+	const ageAvailable = edges.size > 0;
 	const grid = data?.[`${requested}_grid`] ? requested : data?.detail_grid ? "detail" : "galaxy";
 	const map = data?.[`${grid}_grid`];
 	return <figure className="density">
@@ -77,7 +77,7 @@ export function Density({ live, data, colors, setColors, marker, inspectCell }: 
 			<div className="controls">
 				<label>Last observed <select value={edge} disabled={!ageAvailable} onChange={event => setEdge(Number(event.target.value))}>
 					<option value={0}>Any</option>
-					{Object.entries(ageEdges).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+					{[...edges].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
 				</select></label>
 				<label>Age direction <select value={direction} disabled={!ageAvailable || edge === 0}
 					onChange={event => setDirection(event.target.value === "newer" ? "newer" : "older")}>
@@ -86,17 +86,17 @@ export function Density({ live, data, colors, setColors, marker, inspectCell }: 
 			</div>
 			{!ageAvailable && <p className="caption">Age data unavailable</p>}
 		</>}
-		{map ? <DensityMaps key={grid} live={live} map={map} landmarks={data?.landmarks ?? noLandmarks} ageReference={data?.age_reference}
+		{map ? <DensityMaps key={grid} fine={Number(data?.schema) === 3} map={map} scheme={scheme} landmarks={data?.landmarks ?? noLandmarks} ageReference={data?.age_reference}
 			filter={ageAvailable ? filter : undefined} marker={marker}
 			inspectCell={inspectCell} populated={populated} colors={colors} setColors={setColors} /> :
 			<div className="map-frame"><p className="empty">No density grid</p></div>}
 	</figure>;
 }
 
-type MapProps = { live: boolean; map: DensityGrid; landmarks: Landmark[]; populated: boolean } & ColorProps & DirectoryMap;
+type MapProps = { fine: boolean; map: DensityGrid; scheme: AgeScheme; landmarks: Landmark[]; populated: boolean } & ColorProps & DirectoryMap;
 
 function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: AgeFilter; ageReference?: string }) {
-	const { map, colors, setColors, populated, marker, inspectCell } = props;
+	const { map, scheme, colors, setColors, populated, marker, inspectCell } = props;
 	const focus = marker && `${marker.address}/${marker.x}/${marker.z}/${marker.revision ?? 0}`;
 	const [manual, setManual] = useState<{ focus?: string; view: View }>();
 	const defaultView = useMemo(() => marker ?
@@ -105,20 +105,19 @@ function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: A
 	const control = {
 		view,
 		onViewChange: (next: View) => setManual({ focus, view: next }),
-		minSpanLy: props.live ? maxDensityCells * minDensityCellLy : undefined,
+		minSpanLy: props.fine ? maxFineCells * minFineCellLy : undefined,
 	};
 	const activate = inspectCell ? (point: Point) => {
-		const cell = inspectedCell(map, mainView.g, point, fine ? { map: activeMap, rows: main.rows } : undefined, coarseMain.rows);
-		if (cell) inspectCell({ ...cell, observed: cell.live ? activeReference : ageReference });
+		const cell = inspectedCell(map, mainView.g, point, fine ? { map: fine, rows: main.rows } : undefined, coarseMain.rows);
+		if (cell) inspectCell({ ...cell, ageLabels: scheme.bucketLabels, observed: ageReference });
 	} : undefined;
 	const mainView = useDensityView(map, control, undefined, activate, marker);
-	const { status: fineStatus, feed: fine } = useFineDensity(mainView.g, map, props.live);
-	const activeMap = fine?.grid ?? map;
-	const activeReference = fine?.age_reference ?? ageReference;
+	const { status: fineStatus, grid: fine } = useFineDensity(mainView.g, map, props.fine);
+	const activeMap = fine ?? map;
 	const coarseMain = useMemo(() => indexGrid(map, populated), [map, populated]);
 	const coarseFiltered = useMemo(() => filter ? indexGrid(map, false, filter) : undefined, [map, filter]);
-	const main = useMemo(() => fine?.grid ? indexGrid(fine.grid, populated) : coarseMain, [fine, populated, coarseMain]);
-	const filtered = useMemo(() => fine?.grid && filter ? indexGrid(fine.grid, false, filter) : coarseFiltered,
+	const main = useMemo(() => fine ? indexGrid(fine, populated) : coarseMain, [fine, populated, coarseMain]);
+	const filtered = useMemo(() => fine && filter ? indexGrid(fine, false, filter) : coarseFiltered,
 		[fine, filter, coarseFiltered]);
 	const source = fineSource(fineStatus, Boolean(fine));
 	const scale = useMemo(() => colorScale(colors, Math.max(main.peak, filtered?.peak ?? 0)), [colors, main, filtered]);
@@ -130,13 +129,13 @@ function DensityMaps({ filter, ageReference, ...props }: MapProps & { filter?: A
 			<div className="density-primary">
 				{filter && <h3>{populated ? "Populated systems" : "All systems"}</h3>}
 				<DensityMap baseMap={map} map={activeMap} landmarks={props.landmarks} populated={populated} interaction={mainView}
-					marker={marker} interactive={Boolean(inspectCell)} ages={filter && { filter, reference: activeReference }}
+					marker={marker} interactive={Boolean(inspectCell)} ages={filter && { filter, scheme, reference: ageReference }}
 					rows={main.rows} scale={scale} coarseRows={fine ? coarseMain.rows : undefined} coarseScale={coarseScale} source={source} />
 			</div>
 			{filter && filtered && <div className="density-filtered">
-				<h3>{describeAgeFilter(filter)}</h3>
-				<FilteredDensityMap baseMap={map} map={activeMap} landmarks={props.landmarks} control={control} label={describeAgeFilter(filter)}
-					referenceSize={mainView.g.size} observed={{ live: activeReference, snapshot: ageReference }} marker={marker}
+				<h3>{describeAgeFilter(filter, scheme)}</h3>
+				<FilteredDensityMap baseMap={map} map={activeMap} landmarks={props.landmarks} control={control} label={describeAgeFilter(filter, scheme)}
+					referenceSize={mainView.g.size} observed={ageReference} ageLabels={scheme.bucketLabels} marker={marker}
 					inspectCell={inspectCell} rows={filtered.rows} scale={scale}
 					coarseRows={fine ? coarseFiltered?.rows : undefined} coarseScale={coarseScale} source={source} />
 			</div>}
@@ -149,21 +148,17 @@ type Rows = ReturnType<typeof indexGrid>["rows"];
 
 function fineSource(status: FineStatus | undefined, shown: boolean) {
 	switch (status) {
-		case "live": return "Live grid";
-		case "loading": return shown ? "Updating live grid…" : "Loading live grid…";
-		case "busy": return shown ? "Live grid busy" : "Live grid busy · snapshot cells";
-		case "unavailable": return "Live grid unavailable · snapshot cells";
+		case "loading": return shown ? "Updating finer cells…" : "Loading finer cells…";
+		case "unavailable": return "Finer cells unavailable · snapshot cells";
 		default: return undefined;
 	}
 }
 
-/** Prefer the live cell under the pointer, then the snapshot cell around it. */
+/** Prefer the fine cell under the pointer, then the snapshot cell around it. */
 function inspectedCell(map: DensityGrid, base: ReturnType<typeof useDensityView>["g"], point: Point,
 	fine: { map: DensityGrid; rows: Rows } | undefined, coarse: Rows) {
-	const live = fine && cellAt(fine.map, projectGrid(fine.map, base), fine.rows, point, false);
-	if (live) return { ...live, live: true };
-	const cell = cellAt(map, base, coarse, point, false);
-	return cell && { ...cell, live: false };
+	return fine && cellAt(fine.map, projectGrid(fine.map, base), fine.rows, point, false)
+		|| cellAt(map, base, coarse, point, false);
 }
 
 type PlotProps = {
@@ -171,28 +166,28 @@ type PlotProps = {
 	coarseRows?: Rows; coarseScale: DensityScale; source?: string;
 };
 
-function FilteredDensityMap({ control, referenceSize, label, inspectCell, observed, ...props }:
-	PlotProps & { observed: { live?: string; snapshot?: string }; control: ViewControl; referenceSize: number; label: string; inspectCell?: DirectoryMap["inspectCell"] }) {
+function FilteredDensityMap({ control, referenceSize, label, inspectCell, observed, ageLabels, ...props }:
+	PlotProps & { observed?: string; ageLabels: readonly string[]; control: ViewControl; referenceSize: number; label: string; inspectCell?: DirectoryMap["inspectCell"] }) {
 	const activate = inspectCell ? (point: Point) => {
 		const cell = inspectedCell(props.baseMap, interaction.g, point, props.coarseRows ? { map: props.map, rows: props.rows } : undefined,
 			props.coarseRows ?? props.rows);
-		if (cell) inspectCell({ ...cell, observed: cell.live ? observed.live : observed.snapshot });
+		if (cell) inspectCell({ ...cell, ageLabels, observed });
 	} : undefined;
 	const interaction = useDensityView(props.baseMap, control, referenceSize, activate, props.marker);
 	return <DensityMap {...props} interactive={Boolean(inspectCell)} populated={false} filtered={label} interaction={interaction} />;
 }
 
-type AgeSummary = { filter: AgeFilter; reference?: string };
+type AgeSummary = { filter: AgeFilter; scheme: AgeScheme; reference?: string };
 
 function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered, ages: ageSummary, rows, scale, marker, interactive, coarseRows, coarseScale, source }:
 	PlotProps & { populated: boolean; interaction: ReturnType<typeof useDensityView>; filtered?: string; ages?: AgeSummary; interactive?: boolean }) {
-	const showAges = Boolean(ageSummary);
+	const buckets = ageSummary?.scheme.buckets ?? 0;
 	const showedFine = useRef(false);
 	const { canvas, ratio, hover, focused, box, handlers } = interaction;
 	const g = useMemo(() => projectGrid(map, interaction.g), [map, interaction.g]);
 	const { size } = g;
 	const help = useId();
-	// Landmarks belong to the snapshot extent so the caption does not change as live boxes load.
+	// Landmarks belong to the snapshot extent so the caption does not change as finer cells load.
 	const marks = useMemo(() => landmarks.flatMap(mark => {
 		const x = (Number(mark.x) - Number(baseMap.origin_x)) / Number(baseMap.cell_ly);
 		const z = (Number(mark.z) - Number(baseMap.origin_z)) / Number(baseMap.cell_ly);
@@ -205,7 +200,7 @@ function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered,
 	const visible = useMemo(() => {
 		const bounds = g.range({ x: 0, y: 0 }, { x: size, y: size });
 		const cells = [];
-		const ages = ageLabels.map(() => 0n);
+		const ages = Array<bigint>(buckets).fill(0n);
 		let total = 0n;
 		let peak = 0n;
 		for (let y = bounds.top; y < bounds.bottom; y++) {
@@ -214,7 +209,7 @@ function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered,
 			for (let x = bounds.left; x < bounds.right; x++) {
 				const entry = row.get(x);
 				if (!entry) continue;
-				if (showAges) entry.cell[4]?.forEach((count, i) => { ages[i] += BigInt(count); });
+				if (buckets) entry.cell[4]?.forEach((count, i) => { ages[i] += BigInt(count); });
 				if (entry.count <= 0n) continue;
 				const { count } = entry;
 				total += count;
@@ -223,7 +218,7 @@ function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered,
 			}
 		}
 		return { cells, total, peak, ages };
-	}, [g, size, rows, showAges]);
+	}, [g, size, rows, buckets]);
 
 	useEffect(() => {
 		const element = canvas.current!;
@@ -234,7 +229,7 @@ function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered,
 		ctx.setTransform(pixels / size, 0, 0, pixels / size, 0, 0);
 		const tokens = window.getComputedStyle(element);
 		const background = tokens.getPropertyValue("--panel").trim();
-		// Snap every edge to device pixels the same way so nested live cells share
+		// Snap every edge to device pixels the same way so nested fine cells share
 		// their outer edges with the snapshot cells and adjacent cells never leave seams.
 		const snap = (value: number) => Math.round(value * ratio) / ratio;
 		const fillBox = (grid: typeof g, x0: number, y0: number, x1: number, y1: number) => {
@@ -251,7 +246,7 @@ function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered,
 		const draw = (opacity: number) => {
 			ctx.clearRect(0, 0, size, size);
 			if (coarseRows) {
-				// Snapshot cells fill any part of the view the live box does not cover yet.
+				// Snapshot cells fill any part of the view the fine box does not cover yet.
 				const bounds = base.range({ x: 0, y: 0 }, { x: size, y: size });
 				for (let y = bounds.top; y < bounds.bottom; y++) {
 					const row = coarseRows.get(y);
@@ -284,7 +279,7 @@ function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered,
 				ctx.fillText(mark.name, labelX, labelY);
 			}
 		};
-		// Fade only when the live grid first replaces snapshot cells. Later live
+		// Fade only when the fine grid first replaces snapshot cells. Later
 		// boxes swap in place because their cells are aligned with the previous ones.
 		const fade = Boolean(coarseRows) && !showedFine.current;
 		showedFine.current = Boolean(coarseRows);
@@ -366,16 +361,16 @@ function DensityOptions({ colors, setColors, reset, scale }: ColorProps & { rese
 	</>;
 }
 
-function AgeDistribution({ counts, filter, reference }: { counts: bigint[] } & AgeSummary) {
+function AgeDistribution({ counts, filter, scheme, reference }: { counts: bigint[] } & AgeSummary) {
 	const peak = Math.max(1, ...counts.map(Number));
 	const heading = useId();
 	return <section className="density-ages" aria-labelledby={heading}>
 		<h3 id={heading}>Age distribution of all systems in view</h3>
 		<p className="readout">Since last observed{reference ? ` · measured from ${reference}` : ""} · highlighted bars match the filter</p>
 		<ul>{counts.map((count, i) => {
-			const matched = matchesAgeFilter(filter, i);
-			return <li key={ageLabels[i]} data-matched={matched}>
-				<span>{ageLabels[i]}{matched && filter.edge !== 0 && <span className="visually-hidden">, matches filter</span>}</span>
+			const matched = matchesAgeFilter(filter, scheme, i);
+			return <li key={scheme.bucketLabels[i]} data-matched={matched}>
+				<span>{scheme.bucketLabels[i]}{matched && filter.edge !== 0 && <span className="visually-hidden">, matches filter</span>}</span>
 				<span className="age-track" aria-hidden="true">
 					<span style={{ width: `${100 * Number(count) / peak}%`, background: matched ? rampStops[3] : "var(--line)" }} />
 				</span>

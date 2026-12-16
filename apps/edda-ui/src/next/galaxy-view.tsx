@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { CoverageTimeline } from "./coverage-timeline";
-import { Density, supportedData, useDensityColors, type DirectoryMap } from "./density-figure";
-import type { CoverageFeed, EddnStatusFeed, ImportFeed } from "./feeds";
+import { Density, useDensityColors, type DirectoryMap } from "./density-figure";
+import { supportedData, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "./feeds";
 import { FeedStatus } from "./shared";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 
@@ -39,7 +39,7 @@ export function GalaxyView({ data, status, imports, eddn, eddnError, marker, ins
 		<CoverageTimeline imports={imports} coverage={data} eddn={eddn} eddnError={eddnError} />
 		<div className={sidebar ? "galaxy-exploration" : undefined}>
 			<section className="panel galaxy-density" aria-label="System density">
-				<Density live data={map} {...colors} marker={marker}
+				<Density data={map} {...colors} marker={marker}
 					inspectCell={inspectCell && (cell => inspectCell({ ...cell, observed: cell.observed ?? store?.observed_at }))} />
 				<p className="caption">{!store ? "No store snapshot" : !map ? "Unsupported snapshot schema"
 					: `Store observed ${store.observed_at}${map.truncated ? " · Truncated snapshot" : ""}`}</p>

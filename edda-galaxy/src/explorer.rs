@@ -163,6 +163,11 @@ impl System {
 		self.flags & 2 != 0
 	}
 
+	#[must_use]
+	pub fn population_known(&self) -> bool {
+		self.flags & 1 != 0
+	}
+
 	/// Row-wise scratch encoding, `LEAF_RECORD_BYTES` long.
 	#[must_use]
 	pub fn to_bytes(&self) -> [u8; LEAF_RECORD_BYTES] {
@@ -885,9 +890,9 @@ pub struct Manifest {
 	pub age_edges: Vec<String>,
 	/// Placed systems after duplicate removal, decimal.
 	pub systems: String,
-	/// Live system rows read outside the root square, decimal.
+	/// System rows read outside the root square, decimal.
 	pub outside: String,
-	/// Live system rows read without numeric coordinates, decimal.
+	/// Always 0: every stored system has coordinates.
 	pub without_coordinates: String,
 	pub y: YRange,
 	pub tiles: TileCounts,
@@ -917,11 +922,11 @@ pub struct TileCounts {
 /// What the scan read, for operators. Counts are decimal strings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanStats {
-	/// Live system rows read, including duplicates and unplaced rows.
+	/// System rows read, including duplicates and unplaced rows.
 	pub rows: String,
 	/// Rows read twice and removed by address.
 	pub duplicates: String,
-	/// Rows whose key is not an unsigned 64-bit address.
+	/// Rows whose address is negative.
 	pub invalid_keys: String,
 	/// Heap blocks walked.
 	pub blocks: String,

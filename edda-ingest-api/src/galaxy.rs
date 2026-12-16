@@ -6,6 +6,7 @@ use axum::{
 	http::{HeaderMap, StatusCode},
 	routing::{get, post},
 };
+use edda_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edda_domain::query::{CommodityQuery, StationQuery};
 use serde_json::{Value, json};
 use sqlx::{
@@ -116,6 +117,7 @@ pub(crate) fn pool_with_options(
 				("default_transaction_read_only", "on"),
 				("edda.galaxy_layout", "legacy"),
 				("statement_timeout", "5000"),
+				IDLE_TRANSACTION_TIMEOUT,
 				("work_mem", "4MB"),
 				("search_path", "pg_catalog,public"),
 			])),
@@ -172,6 +174,7 @@ fn tiered_pool_with_options(options: PgConnectOptions, ledger: PathBuf) -> PgPoo
 		("default_transaction_read_only", "off"),
 		("edda.galaxy_layout", "tiered-v1"),
 		("statement_timeout", "5000"),
+		IDLE_TRANSACTION_TIMEOUT,
 		("work_mem", "4MB"),
 		("search_path", "pg_catalog,public"),
 	]);
@@ -475,7 +478,7 @@ mod reader_pool_tests {
 		.unwrap();
 		assert_lazy_pool(
 			&pool,
-			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog,public",
+			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public",
 		);
 	}
 
@@ -491,7 +494,7 @@ mod reader_pool_tests {
 		.unwrap();
 		assert_lazy_pool(
 			&pool,
-			"-c default_transaction_read_only=off -c edda.galaxy_layout=tiered-v1 -c statement_timeout=5000 -c work_mem=4MB -c search_path=pg_catalog,public",
+			"-c default_transaction_read_only=off -c edda.galaxy_layout=tiered-v1 -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c work_mem=4MB -c search_path=pg_catalog,public",
 		);
 	}
 

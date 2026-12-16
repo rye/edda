@@ -193,8 +193,7 @@ need none of these indexes.
 To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
 if it was started. Then stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
-drops can block access to the entity table.
-The API's system search also needs `galaxy_system_xz`, so stop using it first. Online
+drops can block access to the entity table. Online
 migrations form one ordered history, so first roll back migration 0062 and any
 later online migration. Otherwise the migrators refuse the store with
 `unknown galaxy migration`.
@@ -253,8 +252,8 @@ COMMIT;
 ## Drop the X/Y index and the old record names
 
 Migration 0064 drops the index `galaxy_system_xy` and the views `baseline_chunk`
-and `baseline_system`. Searches find nearby systems through `galaxy_system_xz`,
-and every current program uses the new table names. Each write of a system has
+and `baseline_system`. No search reads that index, and every current program uses
+the new table names. Each write of a system has
 one index less to update.
 
 `migrate-online` first builds the indexes of any earlier online migration that is

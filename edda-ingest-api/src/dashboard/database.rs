@@ -71,6 +71,9 @@ fn connect_options(options: &Options) -> anyhow::Result<Option<PgConnectOptions>
 			.options([
 				("statement_timeout", "30000"),
 				("lock_timeout", "1000"),
+				// A request canceled during BEGIN can leave its transaction open.
+				// Longer than any request may take, so it never ends one in use.
+				("idle_in_transaction_session_timeout", "40000"),
 				("search_path", "pg_catalog,pg_temp"),
 			]),
 	))

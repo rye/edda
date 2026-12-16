@@ -58,8 +58,9 @@ lists, `hotspots` and `markets`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
 which differs from a reported `none` or 0. Times such as `updated_at` and
-`market_at` say how old the facts are. The reports come from players, so no match
-does not prove that there is nothing.
+`market_at` say how old the facts are. A system without `updated_at` is known only
+from plotted routes. The reports come from players, so no match does not prove
+that there is nothing.
 
 ## What to know about some answers
 

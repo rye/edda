@@ -54,6 +54,9 @@ pub struct SystemReport {
 	pub source: Source,
 	/// When somebody last reported anything about the system.
 	pub observed_at: Time,
+	/// Whether the report is from somebody who was in the system. A plotted route
+	/// only passes through it, so it does not say when the system was last seen.
+	pub is_sighting: bool,
 	/// The system's name and how it relates to the address.
 	pub name: Option<(Box<str>, Naming)>,
 	/// Light-years from Sol. The game places systems on a grid of 1/32
@@ -552,6 +555,7 @@ impl SystemReport {
 			address,
 			source,
 			observed_at,
+			is_sighting: true,
 			name: None,
 			position: None,
 			place_is_hearsay: false,

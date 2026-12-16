@@ -64,6 +64,10 @@ relays it adds them, and they can be those of the previous system. Such a report
 cannot introduce or rename a system, and applies only if the stored name is the
 same.
 
+`NavRoute` lists the systems of a plotted route, and nobody has to fly it. It can
+introduce a system and fill in what is unknown about it. It never changes when a
+system was last seen, and a system known only from routes has no such time.
+
 `commodity`, `outfitting` and `shipyard` messages give a system's name without
 its address. The station's ID identifies the station; a generated name also gives
 the address.

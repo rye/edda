@@ -211,6 +211,7 @@ fn a_route_reports_every_system_on_it() {
 	};
 	assert_eq!(reports.len(), 2);
 	assert!(reports.iter().all(|report| report.star_class.is_some()));
+	assert!(reports.iter().all(|report| !report.is_sighting));
 }
 
 #[test]

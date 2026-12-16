@@ -7,7 +7,7 @@ export interface SearchRequest {
 	body?: Readonly<Record<string, unknown>>;
 }
 
-export type FailureReason = "invalid" | "unauthorized" | "refused" | "center" | "busy" | "timeout" | "unconfigured" | "unprepared" | "missing" | "unavailable";
+export type FailureReason = "invalid" | "unauthorized" | "refused" | "center" | "busy" | "timeout" | "unprepared" | "missing" | "unavailable";
 
 export class SearchFailure extends Error {
 	/** `detail` is the API's own words about what is wrong with the request. */
@@ -24,8 +24,7 @@ export const failures: Record<FailureReason, { title: string; next: string; retr
 	center: { title: "Your position is unknown.", next: "Choose a center system, then search again." },
 	busy: { title: "Search is busy.", next: "Other searches are still running. Try again in a few seconds.", retry: true },
 	timeout: { title: "The search timed out.", next: "Try a smaller radius or stricter limits.", retry: true },
-	unconfigured: { title: "Search has no galaxy database.", next: "Configure the API's galaxy database, then restart the API." },
-	unprepared: { title: "The galaxy tables are not ready.", next: "Run edda-galaxy-store install, then search again.", retry: true },
+	unprepared: { title: "The galaxy tables are not ready.", next: "Check that the API has a galaxy database and run edda-galaxy-store install, then search again.", retry: true },
 	missing: { title: "The API does not have this search yet.", next: "Restart the API after upgrading it." },
 	unavailable: { title: "Search is unavailable.", next: "Check that the API and its database are running, then try again.", retry: true },
 };
@@ -43,7 +42,6 @@ export function failureReason(status: number, code?: unknown): FailureReason {
 	if (status === 429) return "busy";
 	if (status === 503 && name === "galaxy_query_busy") return "busy";
 	if (status === 503 && name === "galaxy_query_timeout") return "timeout";
-	if (status === 503 && name === "galaxy_unavailable") return "unconfigured";
 	if (status === 503 && name === "typed_galaxy_unavailable") return "unprepared";
 	return "unavailable";
 }

@@ -294,9 +294,6 @@ impl ConstructionHaulQuery {
 	}
 }
 
-/// Maximum supported observation age, in seconds (100 years of 365 days).
-pub const MAX_COMMODITY_AGE_SECONDS: u64 = 100 * 365 * 24 * 60 * 60;
-
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -442,123 +439,6 @@ impl PadSize {
 	}
 }
 
-/// Star class families accepted by `find_system`: the source class without its
-/// subtype digit, so `M` covers `M0` through `M9`. White dwarf, Wolf-Rayet and
-/// carbon star families are listed separately.
-#[rustfmt::skip]
-pub const STAR_CLASSES: &[&str] = &[
-	"O", "B", "A", "F", "G", "K", "M", "L", "T", "Y", "TTS", "AeBe",
-	"W", "WN", "WNC", "WC", "WO", "CS", "C", "CN", "CJ", "CH", "CHd", "MS", "S",
-	"D", "DA", "DAB", "DAO", "DAZ", "DAV", "DB", "DBZ", "DBV", "DO", "DOV", "DQ",
-	"DC", "DCV", "DX", "N", "H",
-];
-
-/// Cutoffs for the nearest known systems. A system whose value is unknown never
-/// satisfies a cutoff on that value.
-#[derive(Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct SystemQuery {
-	/// Case-insensitive literal start of the system name.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub name_prefix: Option<String>,
-	/// Main star classes without the subtype digit, for example K or N. Any
-	/// listed class matches; an empty list applies no cutoff.
-	#[cfg_attr(
-		feature = "schemars",
-		schemars(extend("items" = {"type": "string", "enum": STAR_CLASSES}))
-	)]
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub star_classes: Vec<String>,
-	/// Minimum observed population.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub min_population: Option<u64>,
-	/// Maximum observed population. 0 matches only systems observed to be
-	/// unpopulated, never an unknown population.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_population: Option<u64>,
-	/// Superpower allegiances, for example Federation or Independent, ignoring
-	/// case. Any listed allegiance matches; an empty list applies no cutoff.
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub allegiances: Vec<String>,
-	/// Minimum observed body count.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub min_bodies: Option<u32>,
-	/// Maximum observed body count.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_bodies: Option<u32>,
-	/// Only systems seen within this many seconds, at most 3153600000.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_age_seconds: Option<u64>,
-	/// Only systems not seen for at least this many seconds, at most 3153600000.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub min_age_seconds: Option<u64>,
-	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
-	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
-	pub center: Option<[f64; 3]>,
-	/// Search radius in light years, 0 to 100000. The default is 100, or no
-	/// bound when `name_prefix` is set.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub radius_ly: Option<f64>,
-	/// Maximum rows, 1 to 100 (default 20).
-	#[serde(default = "limit")]
-	pub limit: u32,
-}
-
-impl SystemQuery {
-	/// The radius to search, or none for a name search that gave no radius.
-	#[must_use]
-	pub fn radius(&self) -> Option<f64> {
-		self.radius_ly
-			.or_else(|| self.name_prefix.is_none().then(radius))
-	}
-
-	/// Checks cutoffs and search bounds shared by HTTP and MCP. Ranges that no
-	/// system can satisfy are refused.
-	#[must_use]
-	pub fn is_valid(&self) -> bool {
-		let label = |text: &str, bytes: usize| {
-			!text.trim().is_empty() && text.len() <= bytes && !text.contains('\0')
-		};
-		self.name_prefix.as_deref().is_none_or(|p| label(p, 256))
-			&& self
-				.star_classes
-				.iter()
-				.all(|c| STAR_CLASSES.contains(&c.as_str()))
-			&& self.allegiances.iter().all(|a| label(a, 64))
-			&& valid_range(self.min_population, self.max_population, i64::MAX as u64)
-			&& valid_range(self.min_bodies, self.max_bodies, u32::MAX)
-			&& valid_range(
-				self.min_age_seconds,
-				self.max_age_seconds,
-				MAX_COMMODITY_AGE_SECONDS,
-			)
-			&& valid_nearby(self.center, self.radius_ly.unwrap_or_default(), self.limit)
-	}
-}
-
-fn valid_range<T: PartialOrd + Copy>(min: Option<T>, max: Option<T>, bound: T) -> bool {
-	min.is_none_or(|min| min <= max.unwrap_or(bound)) && max.is_none_or(|max| max <= bound)
-}
-
-/// Whether an optional maximum arrival distance is finite and nonnegative.
-#[must_use]
-pub fn valid_arrival_distance(max_arrival_ls: Option<f64>) -> bool {
-	max_arrival_ls.is_none_or(|n| n.is_finite() && n >= 0.0)
-}
-
-fn valid_nearby(center: Option<[f64; 3]>, radius_ly: f64, limit: u32) -> bool {
-	(0.0..=100_000.0).contains(&radius_ly)
-		&& (1..=100).contains(&limit)
-		&& center.is_none_or(|p| p.iter().all(|n| n.abs() <= 1e7))
-}
-
-fn radius() -> f64 {
-	100.0
-}
-fn limit() -> u32 {
-	20
-}
 #[must_use]
 pub const fn default_min_demand() -> u64 {
 	1
@@ -589,57 +469,6 @@ mod tests {
 		}
 		for alias in ["exploration", "techbroker", "$facilitator;", "rearm", "bar"] {
 			assert!(STATION_SERVICES.contains(&station_service(alias).unwrap()));
-		}
-	}
-
-	#[test]
-	fn system_wire_defaults_ranges_and_classes() {
-		let query: SystemQuery = from_value(json!({})).unwrap();
-		assert!(query.is_valid());
-		assert_eq!(query.radius(), Some(100.0));
-		assert_eq!(to_value(query).unwrap(), json!({"limit": 20}));
-		for (input, radius) in [
-			(json!({"name_prefix": "Sol"}), None),
-			(json!({"name_prefix": "Sol", "radius_ly": 5}), Some(5.0)),
-		] {
-			assert_eq!(from_value::<SystemQuery>(input).unwrap().radius(), radius);
-		}
-		let expected = json!({
-			"name_prefix": "Col 285", "star_classes": ["K", "DA", "AeBe"], "min_population": 0,
-			"max_population": i64::MAX, "allegiances": ["Independent"], "min_bodies": 5,
-			"max_bodies": 5, "max_age_seconds": MAX_COMMODITY_AGE_SECONDS, "min_age_seconds": 0,
-			"center": [1e7, -1e7, 0.0], "radius_ly": 100_000.0, "limit": 100
-		});
-		let query: SystemQuery = from_value(expected.clone()).unwrap();
-		assert!(query.is_valid());
-		assert_eq!(to_value(query).unwrap(), expected);
-		for invalid in [
-			json!({"name_prefix": ""}),
-			json!({"name_prefix": "\0"}),
-			json!({"name_prefix": "x".repeat(257)}),
-			json!({"star_classes": ["K5"]}),
-			json!({"star_classes": ["K", ""]}),
-			json!({"allegiances": [" "]}),
-			json!({"min_population": 1, "max_population": 0}),
-			json!({"min_population": u64::MAX}),
-			json!({"max_population": u64::MAX}),
-			json!({"min_bodies": 2, "max_bodies": 1}),
-			json!({"min_age_seconds": 2, "max_age_seconds": 1}),
-			json!({"min_age_seconds": MAX_COMMODITY_AGE_SECONDS + 1}),
-			json!({"radius_ly": -1}),
-			json!({"radius_ly": 100_001}),
-			json!({"limit": 0}),
-			json!({"center": [1e7 + 1.0, 0, 0]}),
-		] {
-			let query: SystemQuery = from_value(invalid.clone()).unwrap();
-			assert!(!query.is_valid(), "{invalid}");
-		}
-		for malformed in [
-			json!({"unknown": 1}),
-			json!({"min_bodies": -1}),
-			json!({"star_classes": "K"}),
-		] {
-			assert!(from_value::<SystemQuery>(malformed).is_err());
 		}
 	}
 

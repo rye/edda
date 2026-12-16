@@ -10,11 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 pub mod backfill;
 mod chunks;
-mod directory;
 mod drop_retained;
 pub mod eddn_identity;
 pub mod explorer;
-pub use directory::{DirectorySystem, directory_box, directory_prefix};
 pub use drop_retained::{
 	RETAINED_TABLES, drop_retained, ensure_droppable, ensure_retained, is_retained_dropped,
 	retained_tables,
@@ -27,7 +25,6 @@ use edda_test_support::IsolatedPostgres;
 use std::time::Duration;
 mod body_values;
 mod footfall;
-mod nearest;
 pub mod organic;
 mod plausible;
 pub use footfall::replay_footfall;
@@ -37,10 +34,8 @@ mod signals;
 mod stations;
 pub mod stock;
 mod storage_descriptions;
-mod system_read;
-mod system_search;
-pub use system_search::{SystemSearchBudget, find_system};
 pub mod storage_limit;
+mod system_read;
 mod system_signals;
 pub use storage_descriptions::{index_description, table_description};
 #[cfg(test)]

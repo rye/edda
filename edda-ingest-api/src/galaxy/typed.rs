@@ -1,13 +1,13 @@
 //! Searches in the typed `galaxy` tables, for API readers and the dashboard.
-use super::{Error, Galaxy, error, query_failure, resolve_center, system_search::DEADLINE};
+use super::{DEADLINE, Error, Galaxy, error, query_failure, resolve_center};
 use axum::{
 	Json,
 	extract::{Path, State},
 	http::StatusCode,
 };
 use edda_galaxy_search::{
-	self as search, Around, DEFAULT_TIME, HistorySearch, Near, Refused, StationRead, SystemRead,
-	is_ready,
+	self as search, Around, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, Near, Refused,
+	StationRead, SystemRead, SystemSearch, WHOLE_GALAXY, is_ready,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -38,7 +38,16 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 		}};
 	}
 	match kind {
-		"systems" => around!(search::find_systems),
+		"systems" => {
+			let mut start = Start::<SystemSearch>::new(&state, body).await?;
+			if start.filter.name_prefix.is_some() && !start.has_radius {
+				start.near.radius_ly = WHOLE_GALAXY;
+			}
+			let found =
+				search::find_systems(&mut start.db, &start.filter, &start.near, DEFAULT_TIME);
+			let found = found.await;
+			start.answer(found)
+		}
 		"bodies" => around!(search::find_bodies),
 		"stations" => around!(search::find_stations),
 		"markets" => around!(search::find_markets),
@@ -118,6 +127,8 @@ pub(super) async fn connect(state: &Galaxy) -> Result<PoolConnection<Postgres>, 
 struct Start<T> {
 	db: PoolConnection<Postgres>,
 	near: Near,
+	/// Whether the request says how far to look.
+	has_radius: bool,
 	context: Value,
 	filter: T,
 }
@@ -146,9 +157,10 @@ impl<T: DeserializeOwned + Default> Start<T> {
 			db,
 			near: Near {
 				center,
-				radius_ly: request.radius_ly,
+				radius_ly: request.radius_ly.unwrap_or(DEFAULT_RADIUS),
 				limit: request.limit,
 			},
+			has_radius: request.radius_ly.is_some(),
 			context,
 			filter: request.filter,
 		})

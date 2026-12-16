@@ -67,7 +67,6 @@ new default startup refuses shared collector/reader credentials.
 
 | Tool | Inputs | Behavior |
 |---|---|---|
-| `find_system` | Optional `name_prefix`, `star_classes`, `min_population`, `max_population`, `allegiances`, `min_bodies`, `max_bodies`, `max_age_seconds`, `min_age_seconds`, `center`, `radius_ly`, `limit` | Nearest known systems that satisfy every cutoff. Unknown values never match, and `search_complete` says whether the search covered the radius ([query guide](GALAXY-QUERY.md#nearest-system-queries)) |
 | `get_construction_depot` | site selector, optional view/commodity/as-of/history filters | Indexed private depot requirements and original evidence; no raw-file scan ([query guide](CONSTRUCTION-QUERIES.md)) |
 | `suggest_construction_haul` | `cargo_capacity`, optional `market_id` or `station_name`, optional `max_market_age_seconds` | One pickup suggestion based on a private depot report and captured market evidence. Returns per-line bounds and excluded markets ([haul guide](CONSTRUCTION-QUERIES.md#suggest-a-construction-haul)) |
 | `get_unsold_data` | Optional `view`, `offset`, `limit` (1–50, default 20; at most 10 for `sales`) | Private exploration and exobiology data held unsold, with estimates, past sales and data lost at deaths ([rules](UNSOLD-DATA.md)) |

@@ -357,8 +357,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		queryKey: ["explorer-stars", revision, generation, x, y, z],
 		enabled: !!generation && colorMode === "realistic" && settled.mode === "3d" && settled.distance <= 250,
 		queryFn: async ({ signal }) => stellarResults(await runSearch({
-			path: "/v1/dashboard/search/systems",
-			body: { center: [x, y, z], radius_ly: 250, limit: 100, star_classes: starClasses },
+			path: "/v1/dashboard/search/galaxy/systems",
+			body: { center: [x, y, z], radius_ly: 250, limit: 100, filter: { star_classes: starClasses } },
 		}, signal, token)),
 		staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
 	});

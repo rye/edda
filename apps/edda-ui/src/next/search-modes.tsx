@@ -5,6 +5,7 @@ import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from 
 import type { SearchRequest } from "./search-api";
 import type { Field, FieldSet, Values } from "./search-fields";
 import { observedTime } from "./system-directory";
+import { words } from "./words";
 
 export type Position = readonly [x: number, y: number, z: number];
 type PadSize = "small" | "medium" | "large";
@@ -26,7 +27,7 @@ export interface Row {
 	sell_price?: number | null;
 	supply?: number | null;
 	demand?: number | null;
-	main_star_class?: string | null;
+	star_class?: string | null;
 	body_count?: number | null;
 	population?: number | null;
 	allegiance?: string | null;
@@ -87,12 +88,13 @@ export const stationServices = [
 	"Squadron Bank", "Station Menu", "Station Operations", "Technology Broker", "Universal Cartographics", "Vista Genomics",
 ] as const;
 
-// Keep in step with STAR_CLASSES in edda-domain/src/query.rs; a test compares them.
+// The stars of BODY_CLASS in edda-galaxy-model/src/vocabulary/lists.rs; a test compares them.
 export const starClasses = [
-	"O", "B", "A", "F", "G", "K", "M", "L", "T", "Y", "TTS", "AeBe",
-	"W", "WN", "WNC", "WC", "WO", "CS", "C", "CN", "CJ", "CH", "CHd", "MS", "S",
-	"D", "DA", "DAB", "DAO", "DAZ", "DAV", "DB", "DBZ", "DBV", "DO", "DOV", "DQ",
-	"DC", "DCV", "DX", "N", "H",
+	"O", "B", "A", "F", "G", "K", "M", "L", "T", "Y",
+	"B_supergiant", "A_supergiant", "F_supergiant", "G_supergiant", "K_giant", "M_giant", "M_supergiant",
+	"TTS", "AeBe", "W", "WN", "WNC", "WC", "WO", "C", "CN", "CJ", "CH", "CHd", "CS", "MS", "S",
+	"D", "DA", "DAB", "DAO", "DAZ", "DAV", "DB", "DBZ", "DBV", "DO", "DOV", "DQ", "DC", "DCV", "DX",
+	"neutron_star", "black_hole", "supermassive_black_hole", "exotic",
 ] as const;
 const allegiances = ["Alliance", "Empire", "Federation", "Independent", "Pilots Federation"] as const;
 
@@ -125,9 +127,6 @@ const most = 2_147_483_647;
 const buying = (draft: Readonly<Record<string, string>>) => draft.side !== "sell";
 
 const padRank: Record<PadSize, number> = { small: 1, medium: 2, large: 3 };
-
-/** Turns a name of the API such as `fleet_carrier` into words. */
-export const words = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " ");
 
 /** A source clock ahead of this one by more than clock skew says nothing about age. */
 function pastTime(observed: string | null | undefined, now = Date.now()) {
@@ -214,6 +213,20 @@ const stationRows = (payload: unknown, time: "market_at" | "updated_at") => rows
 	distance_to_arrival_ls: found.arrival_ls,
 	observed: found[time],
 }), "rows");
+
+/** A system as the search of the typed galaxy tables gives it. */
+interface System {
+	address: string;
+	name: string | null;
+	position_ly: readonly number[];
+	distance_ly: number;
+	star_class: string | null;
+	body_count: number | null;
+	population: number | null;
+	allegiance: string | null;
+	/** Null if it is known only from plotted routes. */
+	updated_at: string | null;
+}
 
 /** Ages are whole hours there, and rounding up leaves nothing out. */
 const daysToHours = (days: unknown) => Math.ceil(Number(days) * 24);
@@ -313,8 +326,6 @@ const stations: Mode = {
 	widen: "Try a larger radius or looser limits.",
 };
 
-const daysToSeconds = (value: unknown) => Math.round(Number(value) * 86_400);
-
 const systems: Mode = {
 	id: "systems", label: "Systems", near: true, noun: ["system", "systems"],
 	fields: [
@@ -324,9 +335,9 @@ const systems: Mode = {
 			key: "max_population", label: "Maximum population", hint: "0 finds systems observed to have no population.", kind: "number", min: 0, integer: true, initial: "",
 			notBelow: { key: "min_population", problem: "Enter at least the minimum population." },
 		},
-		{ key: "min_bodies", label: "Minimum bodies", kind: "number", min: 0, max: 4_294_967_295, integer: true, initial: "" },
+		{ key: "min_bodies", label: "Minimum bodies", kind: "number", min: 0, max: 32_767, integer: true, initial: "" },
 		{
-			key: "max_bodies", label: "Maximum bodies", kind: "number", min: 0, max: 4_294_967_295, integer: true, initial: "",
+			key: "max_bodies", label: "Maximum bodies", kind: "number", min: 0, max: 32_767, integer: true, initial: "",
 			notBelow: { key: "min_bodies", problem: "Enter at least the minimum number of bodies." },
 		},
 		{ key: "min_age_days", label: "Not seen for (days)", kind: "number", min: 0, max: 36_500, initial: "" },
@@ -339,24 +350,22 @@ const systems: Mode = {
 		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
 		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
 	],
-	request: ({ q, min_age_days, max_age_days, ...values }, center) => ({
-		path: "/v1/dashboard/search/systems",
-		body: {
-			...values,
-			limit: Number(values.limit),
-			...(q !== undefined && { name_prefix: q }),
-			...(min_age_days !== undefined && { min_age_seconds: daysToSeconds(min_age_days) }),
-			...(max_age_days !== undefined && { max_age_seconds: daysToSeconds(max_age_days) }),
-			...(center && { center }),
-		},
+	// A search without a radius is one for a name at any distance, or within 100 ly.
+	request: ({ q, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
+		...values,
+		...(q !== undefined && { name_prefix: q }),
+		...(min_age_days !== undefined && { min_age_hours: Math.floor(Number(min_age_days) * 24) }),
+		...(max_age_days !== undefined && { max_age_hours: daysToHours(max_age_days) }),
 	}),
-	rows: payload => rowsOf<Row & { observed_at?: string | null }>(payload, row => ({ ...row, observed: row.observed_at })),
+	rows: payload => rowsOf<System>(payload, ({ address, name, position_ly, updated_at, ...found }) => ({
+		...found, system_address: address, system_name: name, coords: position_ly, observed: updated_at,
+	}), "rows"),
 	limit: values => Number(values.limit),
 	columns: () => [
 		system, distance,
-		{ key: "star", label: "Main star", value: row => row.main_star_class ?? null },
+		{ key: "star", label: "Main star", value: row => row.star_class ? words(row.star_class) : null },
 		amount("bodies", "Bodies", row => row.body_count), amount("population", "Population", row => row.population),
-		{ key: "allegiance", label: "Allegiance", value: row => row.allegiance || null },
+		{ key: "allegiance", label: "Allegiance", value: row => row.allegiance ? words(row.allegiance) : null },
 		observed,
 	],
 	order: () => nearest,

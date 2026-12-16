@@ -1,5 +1,6 @@
 // Illustrative tints and radius multipliers, not measured flux. Unknown
 // classes (and non-luminous objects) keep the ordinary system marker.
+import { words } from "../words";
 import { validAddress } from "./url-state";
 
 export const spectrum = {
@@ -18,9 +19,9 @@ export interface StellarLight {
 	observed?: string;
 }
 
-export function stellarLight(label: string): StellarLight | undefined {
-	const code = /^([A-Za-z]+)(?:\d(?:\.\d+)?)?(?:\s+[IV]+[ab]?)?$/.exec(label)?.[1];
-	if (!code) return;
+/** The light of a star by its class in the typed galaxy tables, for example `K` or `M_giant`. */
+export function stellarLight(name: string): StellarLight | undefined {
+	const code = name === "neutron_star" ? "N" : name.replace(/_(?:super)?giant$/, "");
 	const family = /^(DA[BOVZ]?|DB[VZ]?|DO[V]?|DQ|DCV?|DX)$/.test(code) ? "D"
 		: /^(WN[C]?|WC|WO)$/.test(code) ? "W" : /^(CS|CN|CJ|CHd?)$/.test(code) ? "C" : code;
 	const style = Object.hasOwn(spectrum, family) ? spectrum[family as keyof typeof spectrum]
@@ -28,17 +29,17 @@ export function stellarLight(label: string): StellarLight | undefined {
 	if (!style) return;
 	const [hex, radius] = style;
 	const rgb = parseInt(hex.slice(1), 16);
-	return { label, radius, pixel: (0xff000000 | (rgb & 255) << 16 | (rgb & 65280) | rgb >> 16) >>> 0 };
+	return { label: words(name), radius, pixel: (0xff000000 | (rgb & 255) << 16 | (rgb & 65280) | rgb >> 16) >>> 0 };
 }
 
 export function stellarResults(payload: unknown) {
 	const lights = new Map<bigint, StellarLight>();
-	const rows = (payload as { results?: unknown } | null)?.results;
+	const rows = (payload as { rows?: unknown } | null)?.rows;
 	if (!Array.isArray(rows)) return lights;
 	for (const row of rows) {
-		if (typeof row?.system_address !== "string" || !validAddress(row.system_address) || typeof row.main_star_class !== "string") continue;
-		const light = stellarLight(row.main_star_class);
-		if (light) lights.set(BigInt(row.system_address), { ...light, observed: typeof row.observed_at === "string" ? row.observed_at : undefined });
+		if (typeof row?.address !== "string" || !validAddress(row.address) || typeof row.star_class !== "string") continue;
+		const light = stellarLight(row.star_class);
+		if (light) lights.set(BigInt(row.address), { ...light, observed: typeof row.updated_at === "string" ? row.updated_at : undefined });
 	}
 	return lights;
 }

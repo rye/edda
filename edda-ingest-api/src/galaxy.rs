@@ -16,8 +16,12 @@ use std::time::Duration;
 
 mod batch;
 mod directory;
-mod system_search;
+#[cfg(test)]
+mod test_routes;
 mod typed;
+
+/// Bounds a whole search, including resolving the commander position.
+const DEADLINE: Duration = Duration::from_secs(7);
 
 #[derive(Clone)]
 struct Galaxy {
@@ -111,7 +115,6 @@ async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> Result<(), 
 pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
-			.route("/v1/galaxy/find-system", post(system_search::find))
 			.route("/v1/galaxy/search/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
@@ -133,7 +136,6 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
-			.route("/v1/dashboard/search/systems", post(system_search::find))
 			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,

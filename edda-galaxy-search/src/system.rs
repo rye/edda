@@ -2,18 +2,19 @@
 use crate::{
 	BodySearch, Found, Near,
 	body::Filter as BodyFilter,
-	near::{Best, Shell, walk},
+	directory::{match_names, pattern},
+	near::{Best, Shell, run, walk},
 	refuse,
 	terms::{codes, faction, name_of, names_of},
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use edda_galaxy_model::vocabulary::{
 	ALLEGIANCE, BODY_CLASS, CONFLICT_STATUS, CONFLICT_TYPE, ECONOMY, FACTION_STATE, GOVERNMENT,
 	POWER, POWER_STATE, SECURITY, SYSTEM_SIGNAL,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, Postgres, QueryBuilder};
-use std::time::Duration;
+use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
+use std::time::{Duration, Instant};
 
 /// How far from an inhabited system a claim can be made, in light-years.
 const RANGE: f32 = 15.0;
@@ -40,6 +41,9 @@ fn one() -> i64 {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct SystemSearch {
+	/// The start of the name in any letter case. If few systems have such a name,
+	/// all of them are found at any distance within the radius.
+	pub name_prefix: Option<String>,
 	pub min_population: Option<i64>,
 	/// With 0, only systems that are reported to have no inhabitants.
 	pub max_population: Option<i64>,
@@ -57,7 +61,14 @@ pub struct SystemSearch {
 	pub power_states: Vec<String>,
 	/// Any of these classes of the arrival star, for example K or `neutron_star`.
 	pub star_classes: Vec<String>,
+	/// Least number of stars, planets and moons that the game counts.
 	pub min_bodies: Option<i16>,
+	pub max_bodies: Option<i16>,
+	/// Somebody in the system reported something within so many hours.
+	pub max_age_hours: Option<i32>,
+	/// Nobody has reported anything for so many hours. A system that is known only
+	/// from plotted routes does not count.
+	pub min_age_hours: Option<i32>,
 	/// The name of a minor faction that must be present.
 	pub faction: Option<String>,
 	/// Least influence of that faction in percent.
@@ -87,8 +98,51 @@ pub async fn find_systems(
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
+	near.check()?;
+	search.check()?;
+	let start = Instant::now();
 	let plan = Plan::new(db, search, near.limit).await?;
-	walk(db, near, Best::Nearest, time, |shell| plan.statement(shell)).await
+	if let Some(prefix) = &search.name_prefix {
+		// Half of the time is left to look around if too many have such a name.
+		let named = match_names(db, prefix, MOST_NAMED, time / 2).await?;
+		if named.complete {
+			let statement = plan.statement(&Shell::whole(near), Some(named.addresses));
+			let left = time.saturating_sub(start.elapsed());
+			if let Some(rows) = run(db, statement, left).await? {
+				return Ok(Found {
+					rows: rows
+						.iter()
+						.map(|row| row.try_get("row"))
+						.collect::<Result<_, _>>()?,
+					search_complete: true,
+					searched_radius_ly: near.radius_ly,
+				});
+			}
+		}
+	}
+	let left = time.saturating_sub(start.elapsed());
+	walk(db, near, Best::Nearest, left, |shell| {
+		plan.statement(shell, None)
+	})
+	.await
+}
+
+/// Systems whose names start with a text, up to which they are looked up at once.
+const MOST_NAMED: usize = 1000;
+
+impl SystemSearch {
+	fn check(&self) -> Result<()> {
+		fn is_empty<T: PartialOrd>(least: Option<T>, most: Option<T>) -> bool {
+			least.zip(most).is_some_and(|(least, most)| least > most)
+		}
+		ensure!(
+			!is_empty(self.min_population, self.max_population)
+				&& !is_empty(self.min_bodies, self.max_bodies)
+				&& !is_empty(self.min_age_hours, self.max_age_hours),
+			refuse("a least value is above the most")
+		);
+		Ok(())
+	}
 }
 
 struct Plan<'a> {
@@ -146,13 +200,22 @@ impl<'a> Plan<'a> {
 			|| !(self.faction_states.is_empty() && self.conflicts.is_empty())
 	}
 
-	fn statement(&self, shell: &Shell) -> QueryBuilder<'static, Postgres> {
+	/// The nearest of the systems in a shell, or of those named in all the space
+	/// within it.
+	fn statement(&self, shell: &Shell, named: Option<Vec<i64>>) -> QueryBuilder<'static, Postgres> {
 		let mut query = QueryBuilder::new("SELECT f.distance, ");
 		query.push(answer("f"));
 		query.push(" AS row FROM (SELECT s.*, ");
 		shell.distance(&mut query, "s");
 		query.push(" AS distance FROM galaxy.system AS s WHERE ");
 		shell.bound(&mut query, "s");
+		if let Some(addresses) = named {
+			query.push(" AND s.address = ANY(").push_bind(addresses);
+			query.push(")");
+		} else if let Some(prefix) = &self.search.name_prefix {
+			query.push(" AND lower(galaxy.system_name(s.address, s.region, s.name)) LIKE lower(");
+			query.push_bind(pattern(prefix.trim())).push(")");
+		}
 		self.filter(&mut query);
 		query
 			.push(" ORDER BY distance LIMIT ")
@@ -175,6 +238,10 @@ impl<'a> Plan<'a> {
 		if let Some(least) = search.min_bodies {
 			query.push(" AND s.body_count >= ").push_bind(least);
 		}
+		if let Some(most) = search.max_bodies {
+			query.push(" AND s.body_count <= ").push_bind(most);
+		}
+		self.push_age(query);
 		for (condition, codes) in [
 			("s.allegiance = ANY($)", &self.allegiances),
 			("s.government = ANY($)", &self.governments),
@@ -237,6 +304,24 @@ impl<'a> Plan<'a> {
 							(VALUES (-{RANGE}::real), ({RANGE})) AS c (dz)))
 					AND (n.x - s.x) ^ 2 + (n.y - s.y) ^ 2 + (n.z - s.z) ^ 2 <= {RANGE} * {RANGE})"
 			));
+		}
+	}
+}
+
+impl Plan<'_> {
+	fn push_age(&self, query: &mut QueryBuilder<'static, Postgres>) {
+		// Nothing is older, and the server refuses times before its calendar.
+		let ago = |hours: i32| hours.clamp(0, 1_000_000);
+		if let Some(hours) = self.search.max_age_hours {
+			query.push(" AND s.updated_at >= now() - make_interval(hours => ");
+			// A clock that is far ahead says nothing about how old a report is.
+			query
+				.push_bind(ago(hours))
+				.push(") AND s.updated_at <= now() + interval '5 minutes'");
+		}
+		if let Some(hours) = self.search.min_age_hours {
+			query.push(" AND s.updated_at <= now() - make_interval(hours => ");
+			query.push_bind(ago(hours)).push(")");
 		}
 	}
 }

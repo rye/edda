@@ -184,21 +184,16 @@ indexed row. Estimate build time from the same row-count ratio as a lower
 bound: each concurrent build scans the whole entity table, including station
 and body rows, and validates in a second pass. Allow separate headroom for
 temporary build files and WAL. Relation size, concurrent updates, and storage
-and cache performance affect build time. The isolated fixture
-prints elapsed migration time and both relation sizes.
+and cache performance affect build time.
 
-```sh
-cargo test --release -p edda-galaxy --lib directory_index_cost -- --ignored --test-threads=1 --nocapture
-```
-
-The [system directory](GALAXY-SEARCH.md#systems-by-name-or-area) no longer reads
-these indexes.
+The searches for systems [by name, by area](GALAXY-SEARCH.md#systems-by-name-or-area)
+and [near a point](GALAXY-SEARCH.md#searches-near-a-point) read other tables and
+need none of these indexes.
 
 To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
 if it was started. Then stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
-drops can block access to the entity table.
-The API's system search also needs `galaxy_system_xz`, so stop using it first. Online
+drops can block access to the entity table. Online
 migrations form one ordered history, so first roll back migration 0062 and any
 later online migration. Otherwise the migrators refuse the store with
 `unknown galaxy migration`.
@@ -212,9 +207,8 @@ COMMIT;
 
 ## Index systems by what is known about them
 
-Migration 0062 builds two partial GiST indexes for
-[system searches](GALAXY-QUERY.md#nearest-system-queries). Both index the
-galaxy-plane point that `galaxy_system_xz` uses.
+Migration 0062 builds two partial GiST indexes on the galaxy-plane point that
+`galaxy_system_xz` uses. No search reads them any more.
 
 - `galaxy_system_settled_xz` holds systems with a positive population or an
   allegiance.
@@ -233,8 +227,7 @@ PGOPTIONS='-c statement_timeout=5h' cargo run --release -p edda-galaxy --example
 `CREATE INDEX CONCURRENTLY` takes a `SHARE UPDATE EXCLUSIVE` lock on the entity
 table, so reads and writes continue. Each build scans the whole table twice. An
 index entry takes about 70 bytes. An interrupted or canceled build resumes when
-the command is run again. The search works without the indexes, but stops
-sooner.
+the command is run again.
 
 Apply 0062 before any online migration with a higher number. Once a higher one
 is recorded, a build that includes 0062 refuses the store with `unknown galaxy
@@ -242,10 +235,6 @@ migration` until the higher one is rolled back. Once version 62 is recorded,
 earlier builds of `migrate`, `migrate-online` and programs that use the tiered
 layout refuse the store in the same way. With the legacy layout, migration 0062
 alone does not affect earlier builds of the API, importer and worker.
-
-```sh
-cargo test --release -p edda-galaxy --lib system_search_index_cost -- --ignored --test-threads=1 --nocapture
-```
 
 To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
 if it was started. Then stop the online migrator and run this in a maintenance
@@ -263,8 +252,8 @@ COMMIT;
 ## Drop the X/Y index and the old record names
 
 Migration 0064 drops the index `galaxy_system_xy` and the views `baseline_chunk`
-and `baseline_system`. Searches find nearby systems through `galaxy_system_xz`,
-and every current program uses the new table names. Each write of a system has
+and `baseline_system`. No search reads that index, and every current program uses
+the new table names. Each write of a system has
 one index less to update.
 
 `migrate-online` first builds the indexes of any earlier online migration that is

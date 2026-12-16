@@ -1,9 +1,8 @@
 # Searches in the typed galaxy tables
 
 The API and the MCP bridge answer questions from the PostgreSQL schema `galaxy`
-([how it stores things](design/GALAXY-STORAGE.md)). The
-[system search](GALAXY-QUERY.md) with a route of its own still reads the older
-tables.
+([how it stores things](design/GALAXY-STORAGE.md)). [Galaxy query routes](GALAXY-QUERY.md)
+has their limits and how to switch them on.
 
 | MCP tool | API route `/v1/galaxy/search/…` | Question |
 | --- | --- | --- |
@@ -42,7 +41,8 @@ a genus, and bodies where nobody reported a footfall:
 
 Start from `near_system` (a name or address), from `center` (`[x, y, z]` in
 light-years), or without both from the last confirmed place of the commander.
-`radius_ly` is 100 and `limit` 20 if left out, and the most are 100000 and 100.
+`radius_ly` is 100 and `limit` 20 if left out, and the most are 100000 and 100. A
+search for systems with a `name_prefix` and no `radius_ly` looks everywhere.
 
 Everything in `filter` is optional. A list accepts any of its values, except
 where the table says *every*. A value that nobody reported satisfies no filter.
@@ -52,7 +52,7 @@ lists those that do.
 
 | Search | Filters |
 | --- | --- |
-| `systems` | `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
+| `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
 | `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
 | `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
@@ -99,6 +99,14 @@ that there is nothing.
   and ships that the search asks for.
 - **Material traders.** No source says what a trader exchanges. The search goes
   by the economy of the station.
+- **Names of systems.** If at most 1,000 systems have a name that starts with
+  `name_prefix`, in any letter case, all of them are found however far away. With
+  more, the search goes outwards from the point like any other.
+- **Ages of systems.** `max_age_hours` finds systems from which somebody reported
+  something within so many hours, and `min_age_hours` those from which nobody has
+  for so long. A system known only from plotted routes matches neither.
+- **Star classes** have no number, so `K` finds K0 to K9. Giants and white dwarfs
+  have classes of their own, such as `K_giant` and `DA`.
 - **Colonizable** means uninhabited, without a station, and within 15 light-years
   of an inhabited system. A claim by somebody else may not be reported yet.
 - **Signal sources** have the time when somebody last saw them. An old one may be
@@ -205,7 +213,7 @@ fewer systems.
 | 404 | `system_not_found` | Nobody reported the system |
 | 422 | `galaxy_batch_response_too_large` | Ask for fewer systems or lists |
 | 503 | `galaxy_directory_unavailable` | The directory, the system or the batch could not be read |
-| 503 | `typed_galaxy_unavailable` | The schema is missing, or its indexes are not built yet |
+| 503 | `typed_galaxy_unavailable` | No galaxy database is configured, the schema is missing, or its indexes are not built yet |
 | 503 | `galaxy_query_timeout`, `galaxy_query_busy` | Try a smaller search, or again later |
 
 ## A login of its own

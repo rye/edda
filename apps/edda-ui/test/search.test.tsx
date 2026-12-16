@@ -4,16 +4,17 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
-import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, words, type Row } from "../src/next/search-modes";
+import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
 import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
 import { postOrigin } from "./next-fixtures";
+import { words } from "../src/next/words";
 
 const address = "18446744073709551615";
 const market = "9007199254740993";
 const commodityPath = "/v1/dashboard/search/galaxy/markets";
 const stationPath = "/v1/dashboard/search/galaxy/stations";
-const systemPath = "/v1/dashboard/search/systems";
+const systemPath = "/v1/dashboard/search/galaxy/systems";
 const explorationPath = "/v1/dashboard/search/galaxy/bodies";
 const [commodities, stations, systems, exploration] = modes;
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
@@ -136,10 +137,11 @@ const firstCells = ({ all }: Page) => all("tbody tr").map(row => row.querySelect
 
 test("option lists match the Rust lists", async () => {
 	const source = await Bun.file(`${import.meta.dir}/../../../edda-domain/src/query.rs`).text();
-	const classes = source.match(/pub const STAR_CLASSES: &\[&str\] = &\[([^\]]*)\]/)![1];
-	expect([...classes.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...starClasses]);
 
 	const lists = await Bun.file(`${import.meta.dir}/../../../edda-galaxy-model/src/vocabulary/lists.rs`).text();
+	const classes = lists.match(/BODY_CLASS: Vocabulary =([^;]*);/)![1];
+	const stars = [...classes.matchAll(/\(\s*(\d+),\s*"([^"]+)"/g)].filter(([, code]) => Number(code) < 64).map(match => match[2]);
+	expect<string[]>([...starClasses].sort()).toEqual(stars.sort());
 	const services = lists.match(/STATION_SERVICE: Vocabulary =([^;]*);/)![1];
 	const key = (name: string) => name.toLowerCase().replace(/[^a-z\d]/g, "");
 	const spellings = new Map([...services.matchAll(/\((?:\s*)(\d+),([^\]]*)\]/g)]
@@ -255,13 +257,16 @@ test("each mode builds the request its route accepts", () => {
 		[{ genus: "Brain Trees" }, [{ name: "Brain Trees" }]],
 	] as const) expect(request(exploration, { kind: "biology", ...fields })).toEqual(bodies({ signals }));
 	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
-	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { name_prefix: "Col 285 & more", limit: 20 } });
+	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { limit: 20, filter: { name_prefix: "Col 285 & more" } } });
 	expect(request(systems, {
-		star_classes: "N,K", min_population: "0", max_population: "0", allegiances: "Empire,Alliance", min_bodies: "4", max_bodies: "9",
-		min_age_days: "0.5", max_age_days: "30", radius_ly: "250", limit: "100",
+		star_classes: "neutron_star,K", min_population: "0", max_population: "0", allegiances: "Empire,Alliance", min_bodies: "4", max_bodies: "9",
+		min_age_days: "0.55", max_age_days: "30.01", radius_ly: "250", limit: "100",
 	}, [0, 1, 2])).toEqual({ path: systemPath, body: {
-		star_classes: ["K", "N"], min_population: 0, max_population: 0, allegiances: ["Alliance", "Empire"], min_bodies: 4, max_bodies: 9,
-		min_age_seconds: 43_200, max_age_seconds: 2_592_000, radius_ly: 250, limit: 100, center: [0, 1, 2],
+		radius_ly: 250, limit: 100, center: [0, 1, 2],
+		filter: {
+			star_classes: ["K", "neutron_star"], min_population: 0, max_population: 0, allegiances: ["Alliance", "Empire"], min_bodies: 4, max_bodies: 9,
+			min_age_hours: 13, max_age_hours: 721,
+		},
 	} });
 });
 
@@ -457,7 +462,6 @@ test("each failure has its own message and next step", async () => {
 		[503, "galaxy_query_busy", "Search is busy. Other searches are still running.", true],
 		[503, "galaxy_query_timeout", "The search timed out. Try a smaller radius", true],
 		[503, "galaxy_query_unavailable", "Search is unavailable. Check that the API", true],
-		[503, "galaxy_unavailable", "Search has no galaxy database.", false],
 		[503, "typed_galaxy_unavailable", "The galaxy tables are not ready.", true],
 		[502, "upstream_unavailable", "Search is unavailable.", true],
 	] as const) {
@@ -541,20 +545,20 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 	const reply = (fields: object) => () => Response.json({ center_context: confirmed, ...fields });
 	await page("/search?mode=systems&star_classes=K&min_population=1", reply({
 		search_complete: false, searched_radius_ly: 41.26,
-		results: [
-			{ system_address: address, system_name: "Aster", coords: [1, 2, 3], distance_ly: 3.74, main_star_class: "K2", body_count: 12, population: 45000, allegiance: "Empire", observed_at: days(400) },
-			{ system_address: "6", system_name: "Aster 2", coords: [9, 0, 0], distance_ly: 9, main_star_class: "K0", body_count: null, population: 1, allegiance: "", observed_at: "2198-01-01T00:00:00Z" },
+		rows: [
+			{ address, name: "Aster", position_ly: [1, 2, 3], distance_ly: 3.74, star_class: "K", body_count: 12, population: 45000, allegiance: "pilots_federation", updated_at: days(400) },
+			{ address: "6", name: null, position_ly: [9, 0, 0], distance_ly: 9, star_class: "K_giant", body_count: null, population: 1, allegiance: null, updated_at: null },
 		],
 	}), async ({ all, calls, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
-		expect(calls[0]).toMatchObject({ path: systemPath, body: { star_classes: ["K"], min_population: 1 } });
+		expect(calls[0]).toMatchObject({ path: systemPath, body: { filter: { star_classes: ["K"], min_population: 1 } } });
 		expect(text(status)).toStartWith("2 systems found. Nearest first.The search ran out of time. Only results within 41.3 ly are complete.Centered on your last");
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
-			["AsterExplorer · Galaxy", "3.7", "K2", "12", "45,000", "Empire", "400 days ago"],
-			["Aster 2Explorer · Galaxy", "9", "K0", "Unknown", "1", "Unknown", "Unknown"],
+			["AsterExplorer · Galaxy", "3.7", "K", "12", "45,000", "Pilots federation", "400 days ago"],
+			["System 6Explorer · Galaxy", "9", "K giant", "Unknown", "1", "Unknown", "Unknown"],
 		]);
 	});
-	await page("/search?mode=systems&q=Nowhere", reply({ search_complete: true, searched_radius_ly: null, results: [] }), async ({ text, waitFor }) => {
+	await page("/search?mode=systems&q=Nowhere", reply({ search_complete: true, searched_radius_ly: 100_000, rows: [] }), async ({ text, waitFor }) => {
 		await waitFor(() => text(status).startsWith("No matches."));
 		expect(text(status)).not.toContain("ran out of time");
 		expect(text(status)).toContain("unknown values never match");
@@ -607,14 +611,14 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 });
 
 test("a range that can match nothing is explained and not sent", async () => {
-	await page("/search?mode=systems&min_bodies=9&max_bodies=3", () => Response.json({ results: [] }), async ({ calls, set, submit, text, waitFor }) => {
+	await page("/search?mode=systems&min_bodies=9&max_bodies=3", () => Response.json({ rows: [] }), async ({ calls, set, submit, text, waitFor }) => {
 		expect(text(".search-problem")).toBe("Enter at least the minimum number of bodies.");
 		await submit();
 		expect(calls).toHaveLength(0);
 		await set("max_bodies", "9");
 		await submit();
 		await waitFor(() => calls.length === 1);
-		expect(calls[0].body).toMatchObject({ min_bodies: 9, max_bodies: 9 });
+		expect(calls[0].body).toMatchObject({ filter: { min_bodies: 9, max_bodies: 9 } });
 	});
 });
 

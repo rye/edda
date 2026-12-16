@@ -539,7 +539,7 @@ tiles, and none needs the retained fact tables of `edda_galaxy`.
   when the services, the outfitting or the shipyard were last seen.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
-  `POST /v1/dashboard/search/systems`. Unknown values never match a cutoff. A
+  `POST /v1/dashboard/search/galaxy/systems`. Unknown values never match a cutoff. A
   blank radius means 100 ly, or no limit with a name. When the search runs out
   of time, the page says within which distance the results are complete.
 - **Exploration** finds the nearest bodies with no footfall reported, a high
@@ -550,12 +550,11 @@ tiles, and none needs the retained fact tables of `edda_galaxy`.
 
 Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old
-that position is. Commodities, stations and exploration come from the
-[typed galaxy tables](../../docs/GALAXY-SEARCH.md), which also supply the names
-that the form suggests; systems still need the legacy galaxy layout. A search
-runs on submit, or on arrival with a complete link, and never while typing. Back and forward show the earlier answer. Results start
-in the API's order, and each column header sorts the rows already loaded.
-Unknown values sort last.
+that position is. The answers and the names that the form suggests come from the
+[typed galaxy tables](../../docs/GALAXY-SEARCH.md). A search runs on submit, or
+on arrival with a complete link, and never while typing. Back and forward show
+the earlier answer. Results start in the API's order, and each column header
+sorts the rows already loaded. Unknown values sort last.
 
 The URL holds the whole search, with defaults left out, for example
 `/search?mode=commodities&commodity=Gold&side=sell&radius_ly=50`. `system` is
@@ -633,7 +632,7 @@ system positions. They fade near the tile refinement limit, and more
 can appear when new tiles arrive.
 
 Within 250 ly of the camera target, the settled Realistic 3D tile view
-asks `POST /v1/dashboard/search/systems` for up to 100 nearby classified
+asks `POST /v1/dashboard/search/galaxy/systems` for up to 100 nearby classified
 systems within 250 ly of that target. Only matching leaf addresses receive
 class colors. Hover for the reported main star class. Size and glow suggest
 relative brightness by class and distance. They are illustrative. Unknowns

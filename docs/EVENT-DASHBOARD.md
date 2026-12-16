@@ -184,9 +184,10 @@ browser tab are visible.
 ## Storage and maintenance
 
 The **Storage & maintenance** tab polls `/v1/dashboard/database` every ten
-seconds, reporting database size, galaxy table/TOAST/index sizes, estimated live
-and dead rows, last manual/automatic vacuum and analyze timestamps, largest
-indexes, connection activity and lock waits. Measurements are cached for ten
+seconds, reporting database size, table/TOAST/index sizes of the schemas `galaxy`
+and `edda_galaxy`, live and dead rows as PostgreSQL estimates them, last
+manual/automatic vacuum and analyze timestamps, largest indexes, connection
+activity and lock waits. Measurements are cached for ten
 seconds and stamped with their observation time. PostgreSQL statistics may lag.
 
 Database size excludes raw input queues, source artifacts, WAL and backups.
@@ -214,19 +215,15 @@ setting. Maintenance operations target the same configured database.
 Maintenance uses explicit JSON POSTs to `/v1/dashboard/maintenance`, with a
 preview followed by a separate Apply button. Supported operations are:
 
-- Analyze one of `entity`, `evidence`, `system_record_chunk`,
-  `system_record_location`. The old names `baseline_chunk` and `baseline_system`
-  are accepted as aliases.
+- Analyze one of the tables of the typed `galaxy` schema that merges change, such
+  as `system`, `body`, `station` and `market`.
 - Ordinary `VACUUM (ANALYZE)` of one of those tables. Space becomes reusable
   internally; files are not shrunk. There is no VACUUM FULL or service control.
-- Purge 1–10,000 unreferenced evidence rows older than 30 days. Referenced
-  winners, recent evidence and private journals are preserved.
-- Repack 1–5 partially referenced record chunks and delete up to that many
-  unreferenced chunks through the existing canonical compaction operation.
-  Start with one chunk. Compaction needs temporary memory/disk space and retains
-  current system references. The preview reports bounded eligible counts.
 
-Previews are not frozen snapshots: ingestion can change eligibility before Apply.
+The page offers the tables that the maintenance login owns. The largest ones
+need more than the 30 seconds that a statement may take here: run those with
+`psql`, or leave them to autovacuum.
+
 Only one dashboard maintenance request runs at a time. Connections have a
 one-second lock timeout and 30-second statement timeout; complete maintenance
 requests have a 35-second deadline. After an uncertain failure/cancel, refresh
@@ -581,8 +578,7 @@ views, freeze/resume, retention limits, untrusted HTML displayed as text,
 fragmented SSE input, reconnect/disconnect, and narrow layouts. Actual collector
 and EDDN delivery after activation requires the operator-managed processes.
 
-The ignored `storage_previews_and_maintenance_preserve_current_evidence` test
-uses a disposable database on the existing PostgreSQL service to verify storage
-accounting, non-mutating previews, analyze/vacuum, and winner-preserving evidence
-cleanup. Authentication tests verify trusted endpoints, cross-origin rejection,
+The ignored `storage_is_reported_and_maintained_without_the_retained_tables` test
+starts a PostgreSQL server of its own to verify storage accounting, previews that
+change nothing, and analyze/vacuum. Authentication tests verify trusted endpoints, cross-origin rejection,
 continued protection of the regular API, input bounds and the SQL allowlist.

@@ -26,7 +26,7 @@ pub use market::{
 };
 pub use mining::{HotspotSearch, Hotspots, MaterialSearch, find_hotspots, find_materials};
 pub use near::Near;
-pub use place::{Place, StationRead, SystemRead, locate, read_station, read_systems};
+pub use place::{Place, StationRead, SystemRead, locate, positions, read_station, read_systems};
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
 pub use system::{BodyCount, SystemSearch, find_systems};
 pub use terms::list_terms;

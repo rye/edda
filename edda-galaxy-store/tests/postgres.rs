@@ -9,8 +9,8 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_store::{
-	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, install,
-	is_ready, load, thin_history,
+	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, description,
+	install, is_ready, load, thin_history,
 };
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -825,5 +825,26 @@ async fn a_merge_finds_rows_by_key() -> Result<()> {
 	let after = reads(&mut db).await?;
 	assert_eq!(after.0, before.0);
 	assert!(after.1 > before.1);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn every_table_and_index_is_described_once() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, _writer) = store(&pg).await?;
+	let relations: Vec<(String, bool)> = sqlx::query_as(
+		"SELECT relname::text, obj_description(oid, 'pg_class') IS NOT NULL FROM pg_class
+		WHERE relnamespace = 'galaxy'::regnamespace AND relkind IN ('r', 'i')",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	for (name, has_comment) in relations {
+		assert_ne!(
+			description(&name).is_some(),
+			has_comment,
+			"{name} needs a comment in the schema or a line in descriptions.json, and not both"
+		);
+	}
 	Ok(())
 }

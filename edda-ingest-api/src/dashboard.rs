@@ -12,6 +12,7 @@ use axum::{
 	response::{Html, IntoResponse, Response},
 	routing::get,
 };
+use edda_galaxy_model::address::SystemAddress;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -456,7 +457,8 @@ pub(super) struct Resolved {
 	pub(super) status: &'static str,
 }
 
-fn lookup_key(event: &Value) -> Option<(String, String, Option<String>)> {
+/// The system that a message names. Only the live galaxy is stored.
+fn named_system(event: &Value) -> Option<(String, Option<SystemAddress>)> {
 	let m = &event["payload"];
 	// An explicitly supplied but invalid position must not be repaired by a name guess.
 	if m.get("StarPos").is_some_and(|v| !v.is_null()) {
@@ -472,54 +474,25 @@ fn lookup_key(event: &Value) -> Option<(String, String, Option<String>)> {
 	let version = event["envelope"]["header"]["gameversion"]
 		.as_str()
 		.unwrap_or("");
-	let world = if version.starts_with("CAPI-Live-")
+	let live = version.starts_with("CAPI-Live-")
 		|| version
 			.split('.')
 			.next()
 			.and_then(|v| v.parse::<u32>().ok())
-			.is_some_and(|v| v >= 4)
-	{
-		"live"
-	} else if version.starts_with("CAPI-Legacy-") || version.starts_with("3.") {
-		"legacy"
-	} else {
+			.is_some_and(|v| v >= 4);
+	if !live {
 		return None;
-	};
+	}
 	let address = match m.get("SystemAddress").filter(|v| !v.is_null()) {
-		Some(value) => Some(crate::decimal_address(Some(value))?),
+		Some(value) => Some(
+			crate::decimal_address(Some(value))?
+				.parse()
+				.ok()
+				.and_then(SystemAddress::new)?,
+		),
 		None => None,
 	};
-	Some((world.into(), name.into(), address))
-}
-
-/// Finds each requested system's coordinates, at most two matches per request.
-/// Binds: worlds, names, optional addresses.
-///
-/// Each name branch names its world as a literal. The name index is partial on
-/// the live world, so comparing `world` to a column would make PostgreSQL scan
-/// every system. Each branch's `q` conditions keep it from running otherwise.
-/// The tiered overlay is a security-barrier view over a derived `data` column,
-/// so name branches can't use that index there; its address branch can use the
-/// primary key.
-fn positions_sql(relation: &str) -> String {
-	format!(
-		"SELECT q.ordinality::bigint-1,coalesce(s.data->'coords','null'::jsonb)
-		FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS q(world,name,address,ordinality)
-		CROSS JOIN LATERAL (
-			SELECT data FROM {relation}
-			WHERE q.address IS NOT NULL AND world=q.world AND kind='system' AND key=q.address
-			  AND data->>'name'=q.name
-			UNION ALL
-			SELECT data FROM {relation}
-			WHERE q.address IS NULL AND q.world='live' AND world='live' AND kind='system'
-			  AND data->>'name'=q.name
-			UNION ALL
-			SELECT data FROM {relation}
-			WHERE q.address IS NULL AND q.world='legacy' AND world='legacy' AND kind='system'
-			  AND data->>'name'=q.name
-			LIMIT 2
-		) s"
-	)
+	Some((name.into(), address))
 }
 
 pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Value]) -> Resolved {
@@ -527,60 +500,29 @@ pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Val
 		positions: std::collections::HashMap::default(),
 		status: "not_needed",
 	};
-	let keys = events
+	let (indexes, systems): (Vec<_>, Vec<_>) = events
 		.iter()
 		.enumerate()
-		.filter_map(|(index, e)| lookup_key(e).map(|key| (index, key)))
-		.collect::<Vec<_>>();
-	if keys.is_empty() {
+		.filter_map(|(index, e)| named_system(e).map(|system| (index, system)))
+		.unzip();
+	if systems.is_empty() {
 		return result;
 	}
 	let Some(pool) = pool else {
 		result.status = "not_configured";
 		return result;
 	};
-	let worlds = keys.iter().map(|(_, k)| k.0.clone()).collect::<Vec<_>>();
-	let names = keys.iter().map(|(_, k)| k.1.clone()).collect::<Vec<_>>();
-	let addresses = keys.iter().map(|(_, k)| k.2.clone()).collect::<Vec<_>>();
-	// Exact, same-world identity only. Two matches deliberately remain ambiguous.
-	let work = async {
-		let mut db = pool.acquire().await?;
-		let layout: Option<String> =
-			sqlx::query_scalar("SELECT current_setting('edda.galaxy_layout',true)")
-				.fetch_one(&mut *db)
-				.await?;
-		let relation = match layout.as_deref() {
-			None | Some("" | "legacy") => "edda_galaxy.entity",
-			Some("tiered-v1") => "edda_galaxy_v1.legacy_overlay",
-			_ => return Err(sqlx::Error::Protocol("unsupported galaxy layout".into())),
-		};
-		// Preserve the old scoped observation/name domain. This inspector does
-		// not use the dump-wide index to change missing/ambiguous resolution.
-		sqlx::query_as::<_, (i64, Value)>(&positions_sql(relation))
-			.bind(worlds)
-			.bind(names)
-			.bind(addresses)
-			.fetch_all(&mut *db)
-			.await
-	};
-	let Ok(Ok(rows)) = tokio::time::timeout(std::time::Duration::from_secs(2), work).await else {
+	let work = async { edda_galaxy_search::positions(&mut *pool.acquire().await?, &systems).await };
+	let Ok(Ok(positions)) = tokio::time::timeout(std::time::Duration::from_secs(2), work).await
+	else {
 		result.status = "unavailable";
 		return result;
 	};
-	let mut candidates = std::collections::HashMap::<usize, Vec<Value>>::new();
-	for (index, position) in rows {
-		if let Ok(index) = usize::try_from(index) {
-			candidates.entry(index).or_default().push(position);
-		}
-	}
-	for (index, candidates) in candidates {
-		if candidates.len() == 1
-			&& let (Some((event_index, _)), Some(position)) =
-				(keys.get(index), coords(&candidates[0]))
-		{
-			result.positions.insert(*event_index, position);
-		}
-	}
+	result.positions = indexes
+		.into_iter()
+		.zip(positions)
+		.filter_map(|(index, position)| Some((index, position?)))
+		.collect();
 	result.status = "available";
 	result
 }

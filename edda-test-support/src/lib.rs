@@ -7,6 +7,23 @@ mod isolated_postgres;
 #[cfg(unix)]
 pub use isolated_postgres::{IsolatedDatabase, IsolatedPostgres};
 
+/// Drops the tables of `edda_galaxy` that hold facts about the galaxy, so that a
+/// test proves that nothing reads them. Tiles, status and snapshots stay.
+///
+/// # Errors
+///
+/// Returns an error if a table is missing already.
+pub async fn drop_retained_tables(db: &mut PgConnection) -> Result<()> {
+	sqlx::raw_sql(
+		"DROP TABLE edda_galaxy.entity, edda_galaxy.evidence, edda_galaxy.system_record_chunk,
+			edda_galaxy.system_record_location, edda_galaxy.body_signal, edda_galaxy.body_value,
+			edda_galaxy.body_footfall, edda_galaxy.body_organic, edda_galaxy.station_stock",
+	)
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
 pub struct TestDatabase {
 	name: String,
 	roles: Vec<String>,

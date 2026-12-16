@@ -113,7 +113,6 @@ td { font-family:ui-monospace,monospace; }
 .maintenance-controls { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
 .maintenance-controls label { display:flex; flex-direction:column; gap:8px; font-size:12px; color:var(--muted); max-width:100%; }
 .maintenance-controls select { max-width:100%; }
-#maintenance-limit { width:110px; }
 #maintenance-result { background:#0e141a; border:1px solid var(--line); border-radius:6px; margin-top:12px; }
 #remember-label { display:flex; align-items:center; gap:6px; width:auto; }
 #remember-reader { flex:none; min-width:0; width:15px; }

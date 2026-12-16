@@ -533,23 +533,13 @@ function clearMaintenancePreview() {
 	$("maintenance-status").textContent="Preview the selected operation before applying it.";
 }
 function maintenanceSettings() {
-	const action=$("maintenance-action").value;
-	if(action==="vacuum"||action==="analyze")return {action,table:$("maintenance-table").value};
-	if(!$("maintenance-limit").checkValidity()){$("maintenance-limit").reportValidity();return null;}
-	return {action,limit:Number($("maintenance-limit").value)};
+	return {action:$("maintenance-action").value,table:$("maintenance-table").value};
 }
-$("maintenance-action").addEventListener("change",()=>{
-	const action=$("maintenance-action").value;const table=action==="vacuum"||action==="analyze";
-	$("maintenance-table-label").hidden=!table;$("maintenance-limit-label").hidden=table;
-	$("maintenance-limit").max=action==="compact_baseline"?"5":"10000";
-	$("maintenance-limit").value=action==="compact_baseline"?"1":"1000";
-	clearMaintenancePreview();
-});
-for(const id of ["maintenance-table","maintenance-limit"])$(id).addEventListener("change",clearMaintenancePreview);
+for(const id of ["maintenance-action","maintenance-table"])$(id).addEventListener("change",clearMaintenancePreview);
 async function performMaintenance(apply) {
 	const session=state.session;
 	if(!session){$("maintenance-status").textContent="Connect to the dashboard first.";return;}
-	const operation=apply?state.pendingMaintenance:maintenanceSettings();if(!operation)return;
+	const operation=apply?state.pendingMaintenance:maintenanceSettings();
 	if(apply&&JSON.stringify(operation)!==JSON.stringify(maintenanceSettings())){clearMaintenancePreview();return;}
 	$("maintenance-preview").disabled=true;$("maintenance-apply").disabled=true;
 	$("maintenance-status").textContent=apply?"Running the previewed maintenance operation…":"Preparing a bounded maintenance preview…";
@@ -559,7 +549,7 @@ async function performMaintenance(apply) {
 		$("maintenance-result").hidden=false;$("maintenance-result").textContent=JSON.stringify(result,null,2);
 		state.pendingMaintenance=apply?null:operation;
 		$("maintenance-apply").disabled=apply;
-		$("maintenance-status").textContent=apply?"Operation completed. Refresh storage to inspect the result; PostgreSQL row estimates may update asynchronously.":"Preview ready. Review the affected table, batch limit, and effect before applying.";
+		$("maintenance-status").textContent=apply?"Operation completed. Refresh storage to inspect the result; PostgreSQL row estimates may update asynchronously.":"Preview ready. Review the affected table and effect before applying.";
 		if(apply)await storageOnce(session);
 	} catch(error) {
 		state.pendingMaintenance=null;

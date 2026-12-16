@@ -10,10 +10,16 @@ import { ageLabels } from "./density-map";
 export type DirectorySystem = {
 	address: string;
 	name: string;
-	x: number | null;
-	y: number | null;
-	z: number | null;
-	observed_at: string | null;
+	/** Light-years from Sol. */
+	position_ly: [x: number, y: number, z: number];
+	/** When somebody there last reported anything. Null if it is known only from plotted routes. */
+	updated_at: string | null;
+};
+/** Up to as many systems as the request allows. */
+type DirectoryAnswer = {
+	systems: DirectorySystem[];
+	/** False if more systems match, or the server ran out of time before it had looked everywhere. */
+	search_complete: boolean;
 };
 
 type NamedPart = { id?: number | string; name?: string; type?: string; provenance?: Provenance; stations?: NamedPart[] };
@@ -127,7 +133,7 @@ function finite(value: unknown) {
 export function systemPosition(record?: SystemRecord, summary?: DirectorySystem): Position3 {
 	const coords = record?.coords;
 	const [x, y, z] = Array.isArray(coords) ? coords :
-		coords && typeof coords === "object" ? [coords.x, coords.y, coords.z] : [summary?.x, summary?.y, summary?.z];
+		coords && typeof coords === "object" ? [coords.x, coords.y, coords.z] : summary?.position_ly ?? [];
 	return { x: finite(x), y: finite(y), z: finite(z) };
 }
 
@@ -159,7 +165,7 @@ function coordinates({ x, y, z }: Position3) {
 }
 
 function resultLabel(row: DirectorySystem) {
-	return <><strong>{row.name}</strong><small>{coordinates(systemPosition(undefined, row))} · {age(row.observed_at)}</small></>;
+	return <><strong>{row.name}</strong><small>{coordinates(systemPosition(undefined, row))} · {age(row.updated_at)}</small></>;
 }
 
 function failure(error: Error) {
@@ -190,8 +196,8 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 	}, [prefix]);
 	const path = available && open && valid && prefix === debounced ?
 		`${systemsPath}?${new URLSearchParams({ q: prefix, limit: "20" })}` : undefined;
-	const query = useDirectoryQuery(path, (signal, token) => readJson<DirectorySystem[]>(path!, signal, token));
-	const rows = query.data?.slice(0, 20) ?? [];
+	const query = useDirectoryQuery(path, (signal, token) => readJson<DirectoryAnswer>(path!, signal, token));
+	const rows = query.data?.systems ?? [];
 	const hidden = !available || query.error instanceof FeedHttpError && query.error.status === 404;
 	const expanded = open && prefix.length > 0;
 	useEffect(() => {
@@ -253,8 +259,9 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 					onMouseDown={event => event.preventDefault()} onClick={() => choose(row)}>{resultLabel(row)}</li>)}
 			</ul>}
 			<p className={rows.length ? "visually-hidden" : "caption"} role="status">{!valid ? "Search text is too long." :
-				query.error ? failure(query.error) : rows.length ? `${rows.length} ${rows.length === 1 ? "system" : "systems"} found` :
-				query.isSuccess ? "No matching systems." : "Searching systems…"}</p>
+				query.error ? failure(query.error) : !query.data ? "Searching systems…" :
+				rows.length ? `${rows.length} ${rows.length === 1 ? "system" : "systems"} found${query.data.search_complete ? "" : ". Type more of the name to narrow the list."}` :
+				query.data.search_complete ? "No matching systems." : "No system found in time. Type more of the name."}</p>
 		</div>}
 	</div>;
 }
@@ -300,7 +307,7 @@ export function SystemInspector({ address, summary, record, close }: {
 	close: () => void;
 }) {
 	const data = record.data;
-	const observed = summary?.observed_at ?? data?.date ?? data?.updateTime;
+	const observed = summary?.updated_at ?? data?.date ?? data?.updateTime;
 	const panel = useRef<HTMLElement>(null);
 	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
@@ -334,7 +341,7 @@ export function CellSystems({ cell, select, close }: {
 	const path = `${systemsPath}?${new URLSearchParams({
 		x0: String(minX), z0: String(minZ), x1: String(maxX), z1: String(maxZ), limit: "50",
 	})}`;
-	const results = useDirectoryQuery(path, (signal, token) => readJson<DirectorySystem[]>(path, signal, token));
+	const results = useDirectoryQuery(path, (signal, token) => readJson<DirectoryAnswer>(path, signal, token));
 	const panel = useRef<HTMLElement>(null);
 	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [path]);
 	return <section ref={panel} className="panel system-panel" aria-label="Systems in cell">
@@ -350,10 +357,11 @@ export function CellSystems({ cell, select, close }: {
 			</div>)}</dl></details>}
 		{results.isPending && <p role="status">Loading systems…</p>}
 		{results.error && <p role="status">{failure(results.error)} <button type="button" onClick={() => void results.refetch()}>Retry</button></p>}
-		{results.data?.length === 0 && <p role="status">No indexed systems in this cell.</p>}
-		{results.data && results.data.length > 0 && <>
-			<p className="caption">Closest to cell center{results.data.length === 50 && " · First 50"}</p>
-			<ul className="system-results">{results.data.map(row => <li key={row.address}>
+		{results.data?.systems.length === 0 && <p role="status">{results.data.search_complete ?
+			"No known systems in this cell." : "No system found in time."}</p>}
+		{results.data && results.data.systems.length > 0 && <>
+			<p className="caption">Closest to cell center{!results.data.search_complete && ` · First ${results.data.systems.length}`}</p>
+			<ul className="system-results">{results.data.systems.map(row => <li key={row.address}>
 				<button type="button" onClick={() => select(row)}>{resultLabel(row)}</button>
 			</li>)}</ul>
 		</>}

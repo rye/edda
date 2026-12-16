@@ -191,17 +191,12 @@ prints elapsed migration time and both relation sizes.
 cargo test --release -p edda-galaxy --lib directory_index_cost -- --ignored --test-threads=1 --nocapture
 ```
 
-The system directory reads use the dashboard credential: the reader token, or
-the trusted-device session when `dashboard_trusted_devices` is set. Use
-`GET /v1/galaxy/systems?q=<prefix>&limit=<n>` for a case-insensitive literal
-name prefix, or `GET /v1/galaxy/systems?x0=&z0=&x1=&z1=&limit=` for a
-galaxy-plane box with `x0 < x1` and `z0 < z1`. The box includes its edges and
-sorts systems by distance from its center. Both list queries return up to 50
-rows, give each address as a decimal string, and report the oldest available
-observation time for the name and position. Use
-`GET /v1/galaxy/system/{address}` for one
+The [system directory](GALAXY-SEARCH.md#systems-by-name-or-area) no longer reads
+these indexes. Use `GET /v1/galaxy/system/{address}` for one
 [merged system](../edda-galaxy/README.md#merged-system-reads) with its bodies and
-stations. All three reads use a 750 ms PostgreSQL statement timeout.
+stations. It needs the dashboard credential, which is the reader token, or the
+trusted-device session when `dashboard_trusted_devices` is set, and has a 750 ms
+PostgreSQL statement timeout.
 
 To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
 if it was started. Then stop the online migrator and remove the indexes and migration

@@ -27,6 +27,23 @@ pub struct Written {
 	pub rejected: u64,
 }
 
+/// What became of one message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+	/// At least one of its reports was merged, if only to find nothing new in it.
+	Merged,
+	/// It has nothing for the store, for the reason given.
+	Nothing(&'static str),
+	/// It is about a system that is not stored.
+	Unplaced,
+	/// A program attached it to the wrong system.
+	Misplaced,
+	/// It could not be read.
+	Unreadable(String),
+	/// The database refused its data.
+	Refused { sqlstate: String, error: String },
+}
+
 impl std::ops::AddAssign for Written {
 	fn add_assign(&mut self, other: Self) {
 		self.reports += other.reports;
@@ -79,38 +96,58 @@ impl Writer {
 		lines: &[impl AsRef<[u8]>],
 		read: impl Fn(&[u8]) -> Result<Message>,
 	) -> Result<Written> {
+		Ok(self.each(lines, read).await?.0)
+	}
+
+	/// Like [`Writer::lines`], and also says what became of each line, in order.
+	///
+	/// # Errors
+	/// As for [`Writer::lines`].
+	pub async fn each(
+		&mut self,
+		lines: &[impl AsRef<[u8]>],
+		read: impl Fn(&[u8]) -> Result<Message>,
+	) -> Result<(Written, Vec<Outcome>)> {
 		let mut written = Written::default();
+		let mut outcomes = Vec::with_capacity(lines.len());
 		let mut open = vec![lines];
 		while let Some(lines) = open.pop() {
-			let mut part = Written::default();
 			let mut messages = Vec::with_capacity(lines.len());
-			for line in lines {
+			let mut unreadable = Vec::new();
+			for (at, line) in lines.iter().enumerate() {
 				match read(line.as_ref()) {
 					Ok(message) => messages.push(message),
-					Err(error) => {
-						eprintln!("cannot read: {error:#}");
-						part.rejected += 1;
+					Err(error) => unreadable.push((at, format!("{error:#}"))),
+				}
+			}
+			match self.merge_in_turn(messages).await {
+				Ok((merged, mut each)) => {
+					written += merged;
+					written.rejected += unreadable.len() as u64;
+					for (at, error) in unreadable {
+						eprintln!("cannot read: {error}");
+						each.insert(at, Outcome::Unreadable(error));
+					}
+					outcomes.append(&mut each);
+				}
+				Err(error) => {
+					let Some(sqlstate) = data_fault(&error) else {
+						return Err(error);
+					};
+					if lines.len() <= 1 {
+						let error = format!("{error:#}");
+						eprintln!("cannot store: {error}");
+						written.rejected += 1;
+						outcomes.push(Outcome::Refused { sqlstate, error });
+					} else {
+						// Merging twice does no harm, so halves find the one at fault.
+						let (first, second) = lines.split_at(lines.len() / 2);
+						open.extend([second, first]);
 					}
 				}
 			}
-			match self.messages(messages).await {
-				Ok(merged) => {
-					part += merged;
-					written += part;
-				}
-				Err(error) if !is_about_data(&error) => return Err(error),
-				Err(error) if lines.len() <= 1 => {
-					eprintln!("cannot store: {error:#}");
-					written.rejected += 1;
-				}
-				// Merging twice does no harm, so halves find the one at fault.
-				Err(_) => {
-					let (first, second) = lines.split_at(lines.len() / 2);
-					open.extend([second, first]);
-				}
-			}
 		}
-		Ok(written)
+		Ok((written, outcomes))
 	}
 
 	/// How far a source has been merged.
@@ -148,6 +185,10 @@ impl Writer {
 	/// Returns an error if a statement fails. Messages that are not merged yet can
 	/// be given again, together with those that are.
 	pub async fn messages(&mut self, messages: Vec<Message>) -> Result<Written> {
+		Ok(self.merge_in_turn(messages).await?.0)
+	}
+
+	async fn merge_in_turn(&mut self, messages: Vec<Message>) -> Result<(Written, Vec<Outcome>)> {
 		// Messages about the same thing take many merges. With a wait for another
 		// writer before each of them, a stream of messages would fall behind.
 		sqlx::query("SELECT pg_advisory_lock($1)")
@@ -164,29 +205,57 @@ impl Writer {
 		Ok(written)
 	}
 
-	async fn messages_in_turn(&mut self, messages: Vec<Message>) -> Result<Written> {
+	async fn messages_in_turn(
+		&mut self,
+		messages: Vec<Message>,
+	) -> Result<(Written, Vec<Outcome>)> {
 		let mut written = Written::default();
-		let mut reports = Vec::new();
-		let mut named = Vec::new();
-		for message in messages {
-			match message {
-				Message::Systems(systems) => reports.extend(systems),
+		let mut outcomes = Vec::with_capacity(messages.len());
+		// Reports and the numbers of their messages.
+		let (mut reports, mut senders) = (Vec::new(), Vec::new());
+		let (mut named, mut named_senders) = (Vec::new(), Vec::new());
+		for (number, message) in messages.into_iter().enumerate() {
+			outcomes.push(match message {
+				Message::Systems(systems) => {
+					senders.extend(systems.iter().map(|_| number));
+					reports.extend(systems);
+					Outcome::Nothing("a message about no system")
+				}
 				Message::Station {
 					system,
 					station,
 					unmapped,
-				} => named.push((system, station, unmapped)),
-				Message::Nothing(_) => {}
+				} => {
+					named_senders.push(number);
+					named.push((system, station, unmapped));
+					Outcome::Unplaced
+				}
+				Message::Nothing(reason) => Outcome::Nothing(reason),
+			});
+		}
+		let hearsay = self.check_hearsay(&reports).await?;
+		let mut checks = hearsay.iter();
+		reports.retain(|_| checks.next() == Some(&Outcome::Merged));
+		for (sender, outcome) in senders.into_iter().zip(hearsay) {
+			written.unplaced += u64::from(outcome == Outcome::Unplaced);
+			written.misplaced += u64::from(outcome == Outcome::Misplaced);
+			if outcomes[sender] != Outcome::Merged {
+				outcomes[sender] = outcome;
 			}
 		}
-		self.check_hearsay(&mut reports, &mut written).await?;
 		// The systems of stations can be among the other reports.
 		written.reports += self.reports(reports).await?;
-		let count = named.len() as u64;
-		let stations = self.place(named).await?;
-		written.unplaced += count - stations.len() as u64;
+		let mut stations = Vec::with_capacity(named.len());
+		for (sender, station) in named_senders.into_iter().zip(self.place(named).await?) {
+			if let Some(station) = station {
+				outcomes[sender] = Outcome::Merged;
+				stations.push(station);
+			} else {
+				written.unplaced += 1;
+			}
+		}
 		written.reports += self.reports(stations).await?;
-		Ok(written)
+		Ok((written, outcomes))
 	}
 
 	/// Merges reports about systems.
@@ -236,20 +305,16 @@ impl Writer {
 		Ok(())
 	}
 
-	/// Drops reports whose place a relaying program added, unless the system is
-	/// stored with the same name.
-	async fn check_hearsay(
-		&mut self,
-		reports: &mut Vec<SystemReport>,
-		written: &mut Written,
-	) -> Result<()> {
+	/// Which reports can be merged. One whose place a relaying program added
+	/// cannot, unless the system is stored with the same name.
+	async fn check_hearsay(&mut self, reports: &[SystemReport]) -> Result<Vec<Outcome>> {
 		let addresses: Vec<_> = reports
 			.iter()
 			.filter(|report| report.place_is_hearsay)
 			.map(|report| report.address.to_i64())
 			.collect();
 		if addresses.is_empty() {
-			return Ok(());
+			return Ok(vec![Outcome::Merged; reports.len()]);
 		}
 		let stored: HashMap<i64, (Option<i16>, Option<String>)> = sqlx::query_as(
 			"SELECT address, region, name FROM galaxy.system WHERE address = ANY($1)",
@@ -260,13 +325,12 @@ impl Writer {
 		.into_iter()
 		.map(|(address, region, name)| (address, (region, name)))
 		.collect();
-		reports.retain(|report| {
+		let check = |report: &SystemReport| {
 			if !report.place_is_hearsay {
-				return true;
+				return Outcome::Merged;
 			}
 			let Some((region, stored)) = stored.get(&report.address.to_i64()) else {
-				written.unplaced += 1;
-				return false;
+				return Outcome::Unplaced;
 			};
 			let matches = match &report.name {
 				Some((_, Naming::Sector)) => region.is_none() && stored.is_none(),
@@ -274,18 +338,21 @@ impl Writer {
 				Some((name, Naming::Own)) => stored.as_deref() == Some(&**name),
 				None => false,
 			};
-			written.misplaced += u64::from(!matches);
-			matches
-		});
-		Ok(())
+			if matches {
+				Outcome::Merged
+			} else {
+				Outcome::Misplaced
+			}
+		};
+		Ok(reports.iter().map(check).collect())
 	}
 
 	/// Finds the systems of stations that are reported with only the name of their
-	/// system. Stations in unknown systems are left out.
+	/// system, and returns nothing for one whose system is not stored.
 	async fn place(
 		&mut self,
 		named: Vec<(Box<str>, Box<StationReport>, Vec<Unmapped>)>,
-	) -> Result<Vec<SystemReport>> {
+	) -> Result<Vec<Option<SystemReport>>> {
 		if named.is_empty() {
 			return Ok(Vec::new());
 		}
@@ -322,7 +389,7 @@ impl Writer {
 		}
 		Ok(named
 			.into_iter()
-			.filter_map(|(system, station, unmapped)| {
+			.map(|(system, station, unmapped)| {
 				let address = match address_of(&system) {
 					Some(address) => address,
 					None => SystemAddress::from_i64((*by_name.get(&system.to_lowercase())?)?)?,
@@ -419,19 +486,20 @@ impl Writer {
 	}
 }
 
-/// Whether the server refused a value, so that trying again cannot help: invalid
-/// data, a violated constraint, or a value beyond a limit.
-fn is_about_data(error: &anyhow::Error) -> bool {
+/// The code with which the server refused a value, so that trying again cannot
+/// help: invalid data, a violated constraint, or a value beyond a limit.
+fn data_fault(error: &anyhow::Error) -> Option<String> {
 	error
 		.chain()
 		.filter_map(|cause| cause.downcast_ref::<sqlx::Error>())
 		.filter_map(sqlx::Error::as_database_error)
 		.filter_map(sqlx::error::DatabaseError::code)
-		.any(|code| {
+		.find(|code| {
 			["22", "23", "54"]
 				.iter()
 				.any(|class| code.starts_with(class))
 		})
+		.map(Into::into)
 }
 
 /// Splits reports so that no two in a round are about the same system or station,

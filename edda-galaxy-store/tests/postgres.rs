@@ -9,8 +9,8 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_store::{
-	Disk, Loaded, Writer, Written, after_load, create_indexes, create_tables, install, is_ready,
-	load, thin_history,
+	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, install,
+	is_ready, load, thin_history,
 };
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -706,12 +706,19 @@ async fn one_bad_record_does_not_stop_the_others() -> Result<()> {
 			"coords": {"x": POSITION[0], "y": POSITION[1], "z": POSITION[2]}, "stations": [station]})
 		.to_string()
 	};
-	let lines: Vec<_> = (0..20).map(record).chain(["{".into()]).collect();
-	let written = writer
-		.lines(&lines, |line| {
+	let lines: Vec<_> = ["{".into()]
+		.into_iter()
+		.chain((0..20).map(record))
+		.collect();
+	let (written, outcomes) = writer
+		.each(&lines, |line| {
 			Ok(Message::Systems(vec![spansh::read(line)?]))
 		})
 		.await?;
+	assert!(matches!(outcomes[0], Outcome::Unreadable(_)));
+	assert!(matches!(&outcomes[6], Outcome::Refused { sqlstate, .. } if sqlstate == "54000"));
+	let merged = outcomes.iter().filter(|one| **one == Outcome::Merged);
+	assert_eq!((outcomes.len(), merged.count()), (21, 19));
 	let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
 		.fetch_one(&mut db)
 		.await?;
@@ -719,6 +726,52 @@ async fn one_bad_record_does_not_stop_the_others() -> Result<()> {
 	writer.set_position("eddn", 7).await?;
 	assert_eq!(writer.position("eddn").await?, Some(7));
 	assert_eq!(writer.position("other").await?, None);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn each_message_has_its_outcome() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, _db, mut writer) = store(&pg).await?;
+	let at = "2026-01-02T00:00:00Z";
+	let signals = |system: &str| {
+		eddn(
+			"fsssignaldiscovered/1",
+			at,
+			&json!({"StarSystem": system, "signals": []}),
+		)
+	};
+	let messages = [
+		Message::Nothing("a test message"),
+		market(at, &[("gold", 10, 5)]),
+		signals(NAME),
+		signals("Somewhere Else"),
+		jump(at, 1_000, 0.5, &["Red"]),
+	];
+	// One message per line, named by its number.
+	let lines: Vec<_> = (0..messages.len()).map(|n| n.to_string()).collect();
+	let read = |line: &[u8]| Ok(messages[std::str::from_utf8(line)?.parse::<usize>()?].clone());
+	let nothing = Outcome::Nothing("a test message");
+	// A market finds a system that comes with another message.
+	let (_, first) = writer.each(&lines, read).await?;
+	let expected = [
+		nothing.clone(),
+		Outcome::Merged,
+		Outcome::Unplaced,
+		Outcome::Unplaced,
+		Outcome::Merged,
+	];
+	assert_eq!(first, expected);
+	let (_, second) = writer.each(&lines, read).await?;
+	let expected = [
+		nothing,
+		Outcome::Merged,
+		Outcome::Merged,
+		Outcome::Misplaced,
+		Outcome::Merged,
+	];
+	assert_eq!(second, expected);
 	Ok(())
 }
 

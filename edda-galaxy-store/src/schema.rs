@@ -11,7 +11,7 @@ use sqlx::{Connection, PgConnection};
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
 /// What changed after the schema was first in use, in order.
-const CHANGES: [(i32, &str); 3] = [
+const CHANGES: [(i32, &str); 4] = [
 	(
 		71,
 		include_str!("../../migrations/0071_galaxy_region_names.sql"),
@@ -23,6 +23,10 @@ const CHANGES: [(i32, &str); 3] = [
 	(
 		73,
 		include_str!("../../migrations/0073_galaxy_system_unseen.sql"),
+	),
+	(
+		78,
+		include_str!("../../migrations/0078_galaxy_market_system.sql"),
 	),
 ];
 const NEWEST: i32 = CHANGES[CHANGES.len() - 1].0;
@@ -39,32 +43,27 @@ pub async fn install(db: &mut PgConnection) -> Result<()> {
 	create_indexes(db).await
 }
 
-/// Applies the changes that the schema does not have yet, all or none.
+/// Applies the changes that the schema does not have yet.
 async fn change(db: &mut PgConnection) -> Result<()> {
-	let mut tx = db.begin().await?;
-	sqlx::query("SELECT pg_advisory_xact_lock($1)")
-		.bind(LOCK)
-		.execute(&mut *tx)
-		.await?;
 	let mut changed = false;
 	for (version, statements) in CHANGES {
-		if !is_applied(&mut tx, version).await? {
+		if !is_applied(db, version).await? {
 			sqlx::raw_sql(statements)
-				.execute(&mut *tx)
+				.execute(&mut *db)
 				.await
 				.with_context(|| format!("failed to apply galaxy migration {version}"))?;
-			record(&mut tx, version).await?;
+			record(db, version).await?;
 			changed = true;
 		}
 	}
 	if changed {
-		grant_reader(&mut tx).await?;
+		grant_reader(db).await?;
 	}
-	tx.commit().await?;
 	Ok(())
 }
 
-/// Creates the tables without the indexes that a first load builds at its end.
+/// Creates the tables and applies later changes, all or none, without the indexes
+/// that a first load builds at its end.
 ///
 /// # Errors
 /// As for [`install`].
@@ -90,14 +89,15 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 		newest <= NEWEST,
 		"a newer program set up the galaxy schema (version {newest})"
 	);
+	// The first load fills columns that these add.
+	change(&mut tx).await?;
 	add_terms(&mut tx).await?;
 	tx.commit().await?;
 	Ok(())
 }
 
-/// Creates the keys and indexes, each in a transaction of its own, and applies
-/// later changes. If this is interrupted, the next time goes on with the first
-/// one that is missing.
+/// Creates the keys and indexes, each in a transaction of its own. If this is
+/// interrupted, the next time goes on with the first one that is missing.
 ///
 /// # Errors
 /// As for [`install`].
@@ -125,9 +125,9 @@ pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 	}
 	sqlx::query("INSERT INTO galaxy.migration (version) VALUES ($1) ON CONFLICT DO NOTHING")
 		.bind(INDEXES)
-		.execute(&mut *db)
+		.execute(db)
 		.await?;
-	change(db).await
+	Ok(())
 }
 
 fn index_statements() -> impl Iterator<Item = &'static str> {
@@ -142,7 +142,16 @@ fn index_statements() -> impl Iterator<Item = &'static str> {
 /// # Errors
 /// Returns an error if the database cannot be read.
 pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
-	is_applied(db, NEWEST).await
+	for version in CHANGES
+		.map(|(version, _)| version)
+		.into_iter()
+		.chain([INDEXES])
+	{
+		if !is_applied(db, version).await? {
+			return Ok(false);
+		}
+	}
+	Ok(true)
 }
 
 async fn is_applied(db: &mut PgConnection, version: i32) -> Result<bool> {

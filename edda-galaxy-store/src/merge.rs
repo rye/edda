@@ -330,7 +330,7 @@ fn update_stations() -> String {
 			"body_id" => Rule::Replace(
 				"(s.has_moved OR (t.body_id IS NULL AND s.system_address = t.system_address) OR (s.is_newer AND s.body_id IS NOT NULL))",
 			),
-			"prohibited" => Rule::Newer("s.new_market"),
+			"market_system" | "prohibited" => Rule::Newer("s.new_market"),
 			"modules" => Rule::Newer("s.new_modules"),
 			"ships" => Rule::Newer("s.new_ships"),
 			_ => Rule::Newer("s.is_newer"),

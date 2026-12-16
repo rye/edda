@@ -1,0 +1,706 @@
+#![cfg(unix)]
+//! Searches for stations, their markets and what they sell, compared with plain
+//! filters over the same made-up stations.
+use anyhow::{Context, Result};
+use edda_galaxy_model::{
+	address::{Cube, SystemAddress},
+	eddn::{self, Message},
+	spansh,
+};
+use edda_galaxy_search::{
+	DEFAULT_TIME, Found, MarketOrder, MarketSearch, ModuleFilter, Near, Pad, Refused, Side,
+	StationSearch, find_markets, find_stations,
+};
+use edda_galaxy_store::{Writer, install};
+use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
+use serde_json::{Value, json};
+use sqlx::PgConnection;
+
+struct Galaxy {
+	_database: IsolatedDatabase,
+	_server: IsolatedPostgres,
+	db: PgConnection,
+	writer: Writer,
+}
+
+impl Galaxy {
+	/// A database that has only the typed tables.
+	async fn new(systems: &[Value]) -> Result<Self> {
+		let server = IsolatedPostgres::start().await?;
+		let database = server.create_database().await?;
+		let mut db = database.connect().await?;
+		install(&mut db).await?;
+		let mut writer = Writer::new(database.connect().await?).await?;
+		let reports = systems
+			.iter()
+			.map(|system| spansh::read(system.to_string().as_bytes()))
+			.collect::<Result<Vec<_>, _>>()?;
+		writer.reports(reports).await?;
+		Ok(Self {
+			db,
+			writer,
+			_database: database,
+			_server: server,
+		})
+	}
+
+	async fn say(&mut self, schema: &str, at: &str, message: &Value) -> Result<()> {
+		let mut message = message.clone();
+		message["timestamp"] = json!(at);
+		let envelope = json!({
+			"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
+			"header": {"gameversion": "4.5.0.0"}, "message": message,
+		});
+		let message: Message = eddn::read(envelope.to_string().as_bytes())?;
+		self.writer.messages(vec![message]).await?;
+		Ok(())
+	}
+}
+
+/// Numbers that look random and are the same each time.
+struct Dice(u32);
+
+impl Dice {
+	fn roll(&mut self, sides: u32) -> u32 {
+		self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+		(self.0 >> 8) % sides
+	}
+
+	fn pick<T: Clone>(&mut self, from: &[T]) -> T {
+		from[self.roll(u32::try_from(from.len()).unwrap()) as usize].clone()
+	}
+}
+
+/// What one made-up station is like.
+#[derive(Clone, Debug)]
+struct Station {
+	id: i64,
+	system: u64,
+	at: [f64; 3],
+	kind: Option<&'static str>,
+	/// Small, medium and large.
+	pads: Option<[i32; 3]>,
+	arrival_ls: Option<f64>,
+	services: Vec<&'static str>,
+	hours_ago: i32,
+	/// Prices to buy and sell at, supply and demand of gold.
+	gold: Option<[i32; 4]>,
+	modules: Option<Vec<&'static str>>,
+	ships: Option<Vec<&'static str>>,
+}
+
+const SERVICES: [&str; 4] = ["Vista Genomics", "Repair", "Shipyard", "Black Market"];
+const KINDS: [Option<&str>; 8] = [
+	Some("Coriolis Starport"),
+	Some("Orbis Starport"),
+	Some("Outpost"),
+	Some("Planetary Port"),
+	Some("Settlement"),
+	Some("Drake-Class Carrier"),
+	Some("Mega ship"),
+	None,
+];
+const MODULES: [&str; 3] = [
+	"int_hyperdrive_size5_class5",
+	"int_fuelscoop_size4_class5",
+	"hpt_pulselaser_fixed_small",
+];
+
+impl Station {
+	fn roll(dice: &mut Dice, id: i64, system: u64, at: [f64; 3]) -> Self {
+		let mut some = |from: &[&'static str]| -> Vec<&'static str> {
+			from.iter().filter(|_| dice.roll(2) == 0).copied().collect()
+		};
+		let (services, modules, ships) = (
+			some(&SERVICES),
+			some(&MODULES),
+			some(&["anaconda", "python"]),
+		);
+		Self {
+			id,
+			system,
+			at,
+			kind: dice.pick(&KINDS),
+			pads: dice.pick(&[
+				None,
+				None,
+				Some([1, 0, 0]),
+				Some([2, 1, 0]),
+				Some([4, 2, 1]),
+			]),
+			arrival_ls: dice.pick(&[None, Some(0.0), Some(10.0), Some(500.0), Some(90_000.0)]),
+			services,
+			hours_ago: dice.pick(&[1, 20, 200, 2000]),
+			gold: (dice.roll(5) > 0).then(|| {
+				[
+					dice.pick(&[0, 9000, 9100]),
+					dice.pick(&[0, 8000, 8500, 9900]),
+					dice.pick(&[0, 1, 400]),
+					dice.pick(&[0, 1, 700]),
+				]
+			}),
+			modules: (dice.roll(3) > 0).then_some(modules),
+			ships: (dice.roll(3) > 0).then_some(ships),
+		}
+	}
+
+	fn record(&self, now: chrono::DateTime<chrono::Utc>) -> Value {
+		let time = now - chrono::Duration::hours(self.hours_ago.into());
+		let time = time.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+		let mut station = json!({
+			"id": self.id, "name": format!("Port {}", self.id), "updateTime": time,
+			"services": self.services,
+		});
+		let mut put = |field: &str, value: Option<Value>| {
+			if let Some(value) = value {
+				station[field] = value;
+			}
+		};
+		put("type", self.kind.map(Into::into));
+		put("distanceToArrival", self.arrival_ls.map(Into::into));
+		put(
+			"landingPads",
+			self.pads.map(
+				|[small, medium, large]| json!({"small": small, "medium": medium, "large": large}),
+			),
+		);
+		put(
+			"market",
+			self.gold.map(|[buy, sell, supply, demand]| {
+				json!({"updateTime": time, "commodities": [{"symbol": "Gold", "name": "Gold",
+					"buyPrice": buy, "sellPrice": sell, "supply": supply, "demand": demand}]})
+			}),
+		);
+		let symbols = |list: &Vec<&str>| -> Vec<Value> {
+			list.iter()
+				.map(|symbol| json!({"symbol": symbol, "name": symbol}))
+				.collect()
+		};
+		put(
+			"outfitting",
+			self.modules
+				.as_ref()
+				.map(|list| json!({"updateTime": time, "modules": symbols(list)})),
+		);
+		put(
+			"shipyard",
+			self.ships
+				.as_ref()
+				.map(|list| json!({"updateTime": time, "ships": symbols(list)})),
+		);
+		station
+	}
+
+	fn distance(&self, center: [f64; 3]) -> f64 {
+		(0..3)
+			.map(|axis| (self.at[axis] - center[axis]).powi(2))
+			.sum::<f64>()
+			.sqrt()
+	}
+
+	/// The size of its largest pad, from 1 to 3.
+	fn largest_pad(&self) -> Option<usize> {
+		match (self.pads, self.kind) {
+			(Some(pads), _) => (1..=3).rev().find(|size| pads[size - 1] > 0),
+			(
+				None,
+				Some(
+					"Coriolis Starport"
+					| "Orbis Starport"
+					| "Planetary Port"
+					| "Drake-Class Carrier",
+				),
+			) => Some(3),
+			(None, Some("Outpost")) => Some(2),
+			_ => None,
+		}
+	}
+
+	fn matches(&self, search: &StationSearch) -> bool {
+		let has = |list: &Option<Vec<&str>>, wanted: &str| {
+			list.as_ref().is_some_and(|list| list.contains(&wanted))
+		};
+		(search.include_carriers || self.kind != Some("Drake-Class Carrier"))
+			&& search
+				.services
+				.iter()
+				.all(|service| self.services.contains(&service.as_str()))
+			&& search
+				.modules
+				.iter()
+				.all(|module| has(&self.modules, &module.name))
+			&& search.ships.iter().all(|ship| has(&self.ships, ship))
+			&& search
+				.min_pad
+				.is_none_or(|pad| self.largest_pad().is_some_and(|size| size > pad as usize))
+			&& search.max_arrival_ls.is_none_or(|most| {
+				self.arrival_ls
+					.is_some_and(|arrival| arrival <= f64::from(most))
+			})
+			&& search
+				.max_age_hours
+				.is_none_or(|hours| self.hours_ago < hours)
+	}
+}
+
+fn roll_search(dice: &mut Dice) -> StationSearch {
+	let pick = |from: &[&str], dice: &mut Dice| -> Vec<String> {
+		from.iter()
+			.filter(|_| dice.roll(6) == 0)
+			.map(ToString::to_string)
+			.collect()
+	};
+	StationSearch {
+		services: pick(&SERVICES, dice),
+		modules: pick(&MODULES, dice)
+			.into_iter()
+			.map(|name| ModuleFilter {
+				name,
+				..ModuleFilter::default()
+			})
+			.collect(),
+		ships: pick(&["anaconda", "python"], dice),
+		min_pad: dice.pick(&[
+			None,
+			None,
+			Some(Pad::Small),
+			Some(Pad::Medium),
+			Some(Pad::Large),
+		]),
+		max_arrival_ls: dice.pick(&[None, None, Some(10.0), Some(1000.0)]),
+		include_carriers: dice.roll(2) == 0,
+		max_age_hours: dice.pick(&[None, None, Some(24), Some(500)]),
+		..StationSearch::default()
+	}
+}
+
+fn address([x, y, z]: [f64; 3], number: u64) -> SystemAddress {
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "places are near Sol"
+	)]
+	let cube = |at: f64, corner: f64| ((at + corner) / 1280.0) as u16;
+	let cube = Cube::new(7, [cube(x, 49_985.0), cube(y, 40_985.0), cube(z, 24_105.0)]).unwrap();
+	SystemAddress::from_parts(cube, number).unwrap()
+}
+
+fn system(name: &str, number: u64, at: [f64; 3], date: &str, stations: &[Value]) -> Value {
+	json!({
+		"id64": address(at, number).get(), "name": name, "date": date,
+		"coords": {"x": at[0], "y": at[1], "z": at[2]}, "stations": stations,
+	})
+}
+
+fn scatter(dice: &mut Dice, systems: u64) -> (Vec<Value>, Vec<Station>) {
+	let now = chrono::Utc::now();
+	let mut stations = Vec::new();
+	let records = (0..systems)
+		.map(|number| {
+			let at = [0; 3].map(|_| f64::from(dice.roll(300)) - 150.0);
+			let first = stations.len();
+			for _ in 0..dice.roll(5) {
+				let id = 1000 + i64::try_from(stations.len()).unwrap();
+				stations.push(Station::roll(dice, id, address(at, number).get(), at));
+			}
+			let reported: Vec<_> = stations[first..]
+				.iter()
+				.map(|station| station.record(now))
+				.collect();
+			let date = "2026-01-01T00:00:00Z";
+			system(&format!("Star {number}"), number, at, date, &reported)
+		})
+		.collect();
+	(records, stations)
+}
+
+fn ids(found: &Found) -> Vec<i64> {
+	found
+		.rows
+		.iter()
+		.map(|row| row["id"].as_str().unwrap().parse().unwrap())
+		.collect()
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn searches_agree_with_a_plain_filter() -> Result<()> {
+	let mut dice = Dice(7);
+	let (records, stations) = scatter(&mut dice, 400);
+	let mut galaxy = Galaxy::new(&records).await?;
+	let db = &mut galaxy.db;
+	let mut sizes = Vec::new();
+	for _ in 0..120 {
+		let near = Near {
+			center: [0; 3].map(|_| f64::from(dice.roll(200)) - 100.0),
+			radius_ly: dice.pick(&[30.0, 80.0, 250.0]),
+			limit: dice.pick(&[1, 5, 100]),
+		};
+		let search = roll_search(&mut dice);
+		let mut expected: Vec<_> = stations
+			.iter()
+			.filter(|station| station.distance(near.center) <= near.radius_ly)
+			.filter(|station| station.matches(&search))
+			.collect();
+		expected.sort_by(|a, b| {
+			a.distance(near.center)
+				.total_cmp(&b.distance(near.center))
+				.then(a.system.cmp(&b.system))
+				.then(a.id.cmp(&b.id))
+		});
+		let first = |expected: &[&Station]| -> Vec<i64> {
+			let first = expected.iter().take(near.limit);
+			first.map(|station| station.id).collect()
+		};
+		let found = find_stations(db, &search, &near, DEFAULT_TIME).await?;
+		assert!(found.search_complete);
+		assert_eq!(ids(&found), first(&expected), "{near:?} {search:?}");
+		sizes.push(expected.len());
+
+		let side = dice.pick(&[Side::Buy, Side::Sell]);
+		let market = MarketSearch {
+			commodity: Some("gold".into()),
+			side,
+			order: dice.pick(&[MarketOrder::Price, MarketOrder::Distance]),
+			min_quantity: dice.pick(&[None, Some(0), Some(300)]),
+			max_market_age_hours: dice.pick(&[None, Some(100)]),
+			station: search,
+			..MarketSearch::default()
+		};
+		let offer = |station: &Station| {
+			let [buy, sell, supply, demand] = station.gold?;
+			let (price, quantity) = match side {
+				Side::Buy => (-buy, supply),
+				Side::Sell => (sell, demand),
+			};
+			let recent = market
+				.max_market_age_hours
+				.is_none_or(|hours| station.hours_ago < hours);
+			(price != 0 && quantity >= market.min_quantity.unwrap_or(1) && recent).then_some(price)
+		};
+		expected.retain(|station| offer(station).is_some());
+		if market.order == MarketOrder::Price {
+			expected.sort_by_key(|station| std::cmp::Reverse(offer(station)));
+		}
+		let found = find_markets(db, &market, &near, DEFAULT_TIME).await?;
+		assert!(found.search_complete);
+		assert_eq!(ids(&found), first(&expected), "{near:?} {market:?}");
+		sizes.push(expected.len());
+	}
+	assert!(sizes.contains(&0));
+	assert!(sizes.iter().filter(|&&size| size > 0).count() > 100);
+	assert!(sizes.iter().any(|&size| size > 100));
+	Ok(())
+}
+
+const HOME: [f64; 3] = [10.0, 0.0, 0.0];
+const AWAY: [f64; 3] = [0.0, 20.0, 0.0];
+
+fn homes() -> Vec<Value> {
+	let date = "2026-01-01T00:00:00Z";
+	vec![
+		system("Home", 1, HOME, date, &[]),
+		system("Away", 2, AWAY, date, &[]),
+	]
+}
+
+fn docked(name: &str, place: [f64; 3], number: u64, kind: &str) -> Value {
+	json!({
+		"event": "Docked", "StarSystem": name, "SystemAddress": address(place, number).get(),
+		"StarPos": place, "MarketID": 3_700_000_000_u64, "StationName": "A1B-C2D", "StationType": kind,
+		"DistFromStarLS": 5.0, "StationServices": ["vistagenomics"],
+	})
+}
+
+fn gold(system: &str) -> Value {
+	json!({
+		"systemName": system, "stationName": "A1B-C2D", "marketId": 3_700_000_000_u64,
+		"commodities": [{"name": "gold", "buyPrice": 9000, "sellPrice": 0, "stock": 50, "demand": 0}],
+	})
+}
+
+fn near(radius_ly: f64) -> Near {
+	Near {
+		center: [0.0; 3],
+		radius_ly,
+		limit: 100,
+	}
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_market_counts_where_it_was_reported() -> Result<()> {
+	let stations = StationSearch {
+		include_carriers: true,
+		services: vec!["Vista Genomics".into()],
+		..StationSearch::default()
+	};
+	let markets = MarketSearch {
+		commodity: Some("gold".into()),
+		station: StationSearch {
+			include_carriers: true,
+			..StationSearch::default()
+		},
+		..MarketSearch::default()
+	};
+	let place = |row: &Value| {
+		row["system"]["name"]
+			.as_str()
+			.unwrap_or_default()
+			.to_owned()
+	};
+	let home = docked("Home", HOME, 1, "FleetCarrier");
+	let away = docked("Away", AWAY, 2, "FleetCarrier");
+	for (messages, station, market) in [
+		// A message about a market names its system without the address.
+		(
+			vec![
+				("journal/1", "01", &home),
+				("commodity/3", "02", &gold("Home")),
+			],
+			"Home",
+			Some("Home"),
+		),
+		(
+			vec![
+				("commodity/3", "01", &gold("Home")),
+				("journal/1", "02", &home),
+			],
+			"Home",
+			Some("Home"),
+		),
+		(
+			vec![
+				("journal/1", "01", &home),
+				("commodity/3", "02", &gold("Away")),
+			],
+			"Away",
+			Some("Away"),
+		),
+		// It has jumped since, and nobody has seen its market there.
+		(
+			vec![
+				("commodity/3", "01", &gold("Home")),
+				("journal/1", "02", &away),
+			],
+			"Away",
+			None,
+		),
+	] {
+		for backward in [false, true] {
+			let mut messages = messages.clone();
+			if backward {
+				messages.reverse();
+			}
+			let mut galaxy = Galaxy::new(&homes()).await?;
+			for (schema, day, message) in &messages {
+				let at = format!("2026-01-{day}T12:00:00Z");
+				galaxy.say(schema, &at, message).await?;
+			}
+			let db = &mut galaxy.db;
+			let found = find_stations(db, &stations, &near(50.0), DEFAULT_TIME).await?;
+			let places: Vec<_> = found.rows.iter().map(place).collect();
+			assert_eq!(places, [station], "{messages:?}");
+			let found = find_markets(db, &markets, &near(50.0), DEFAULT_TIME).await?;
+			let places: Vec<_> = found.rows.iter().map(place).collect();
+			assert_eq!(places, Vec::from_iter(market), "{messages:?}");
+		}
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn carriers_are_known_by_type_or_by_who_may_dock() -> Result<()> {
+	let time = "2026-01-02T00:00:00Z";
+	let station = |id: i64, fields: &Value| {
+		let mut station = json!({"id": id, "name": format!("Port {id}"), "updateTime": time,
+			"services": ["Vista Genomics"]});
+		let fields = fields.as_object().unwrap().clone();
+		station.as_object_mut().unwrap().extend(fields);
+		station
+	};
+	let stations = [
+		station(1, &json!({"type": "Orbis Starport"})),
+		station(2, &json!({"type": "Drake-Class Carrier"})),
+		station(3, &json!({"type": "SquadronCarrier"})),
+		station(4, &json!({"carrierDockingAccess": "all"})),
+		station(5, &json!({})),
+	];
+	let mut galaxy = Galaxy::new(&[system("Home", 1, HOME, time, &stations)]).await?;
+	for (include_carriers, expected) in [(false, vec![1, 5]), (true, vec![1, 2, 3, 4, 5])] {
+		let search = StationSearch {
+			include_carriers,
+			..StationSearch::default()
+		};
+		let found = find_stations(&mut galaxy.db, &search, &near(50.0), DEFAULT_TIME).await?;
+		assert_eq!(ids(&found), expected);
+	}
+	let found = find_stations(
+		&mut galaxy.db,
+		&StationSearch {
+			min_pad: Some(Pad::Large),
+			..StationSearch::default()
+		},
+		&near(50.0),
+		DEFAULT_TIME,
+	)
+	.await?;
+	assert_eq!(ids(&found), [1]);
+	assert_eq!(found.rows[0]["largest_pad"], "large");
+	assert!(found.rows[0]["pads"]["large"].is_null(), "nobody counted");
+	assert_eq!(found.rows[0]["docked_at"], Value::Null);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
+	let time = "2026-01-02T00:00:00Z";
+	let port = |id: i64, modules: &[&str], goods: &Value| {
+		let modules: Vec<_> = modules
+			.iter()
+			.map(|symbol| json!({"symbol": symbol, "name": symbol}))
+			.collect();
+		json!({
+			"id": id, "name": format!("Port {id}"), "type": "Orbis Starport", "updateTime": time,
+			"outfitting": {"updateTime": time, "modules": modules},
+			"market": {"updateTime": time, "commodities": goods},
+		})
+	};
+	let common = "int_hyperdrive_size5_class5";
+	let rare = "int_fuelscoop_size4_class5";
+	let goods = json!([{"symbol": "LavianBrandy", "name": "Lavian Brandy", "buyPrice": 70,
+		"sellPrice": 60, "supply": 10, "demand": 0}]);
+	let far = [0.0, 0.0, 9000.0];
+	let mut galaxy = Galaxy::new(&[
+		system("Home", 1, HOME, time, &[port(1, &[common], &json!([]))]),
+		system("Away", 2, AWAY, time, &[port(2, &[], &json!([]))]),
+		system("Far", 3, far, time, &[port(3, &[common, rare], &goods)]),
+	])
+	.await?;
+	let db = &mut galaxy.db;
+	let selling = |module: &str| StationSearch {
+		modules: vec![ModuleFilter {
+			name: module.into(),
+			..ModuleFilter::default()
+		}],
+		..StationSearch::default()
+	};
+	let anywhere = near(50_000.0);
+	for (search, expected) in [
+		(selling(common), vec![1, 3]),
+		(selling(rare), vec![3]),
+		(selling("hpt_pulselaser_fixed_small"), vec![]),
+	] {
+		let found = find_stations(db, &search, &anywhere, DEFAULT_TIME).await?;
+		assert!(found.search_complete, "{search:?}");
+		assert_eq!(ids(&found), expected, "{search:?}");
+		for row in &found.rows {
+			assert_eq!(row["modules_at"], "2026-01-02T00:00:00+00:00");
+		}
+	}
+	let found = find_stations(db, &selling(rare), &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(ids(&found), [] as [i64; 0], "too far away");
+	let unknown = find_stations(db, &selling("warp core"), &anywhere, DEFAULT_TIME).await;
+	assert!(unknown.unwrap_err().is::<Refused>());
+
+	let brandy = MarketSearch {
+		commodity: Some("Lavian Brandy".into()),
+		..MarketSearch::default()
+	};
+	let found = find_markets(db, &brandy, &anywhere, DEFAULT_TIME).await?;
+	assert!(found.search_complete);
+	assert_eq!(ids(&found), [3]);
+	let row = found.rows.first().context("a market")?;
+	assert_eq!(
+		(&row["buy_price"], &row["supply"]),
+		(&json!(70), &json!(10))
+	);
+	Ok(())
+}
+
+/// Every station trades steel, so a wide radius has far more markets than a search
+/// can read, and carriers, which do not count, have the best prices.
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
+	const PRICES: &str = "INSERT INTO galaxy.market (station_id, commodity_id, buy_price,
+			sell_price, supply, demand)
+		SELECT s, c, CASE WHEN s % 3 = 0 THEN 1 ELSE 3000 + s * 7919 % 5000 END,
+			CASE WHEN s % 3 = 0 THEN 99999 ELSE 2000 + s * 6151 % 5000 END, s % 4 * 500, s % 5 * 500
+		FROM generate_series(1, 40000) AS s, unnest($1) AS c";
+	let mut galaxy = Galaxy::new(&[]).await?;
+	let db = &mut galaxy.db;
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.station (id, system_address, updated_at, market_at, x, y, z, kind,
+			source, large_pads, medium_pads, small_pads)
+		SELECT s, s, now(), now(), s * 31 % 601 - 300, s * 17 % 201 - 100, s * 7 % 503 - 250,
+			CASE WHEN s % 3 = 0 THEN 8 ELSE 1 END, 1, s % 2, 1, 1
+		FROM generate_series(1, 40000) AS s",
+	)
+	.execute(&mut *db)
+	.await?;
+	let steel: Vec<i16> =
+		sqlx::query_scalar("SELECT id FROM galaxy.commodity WHERE lower(symbol) = 'steel'")
+			.fetch_all(&mut *db)
+			.await?;
+	let rares: Vec<i16> =
+		sqlx::query_scalar("SELECT id FROM galaxy.commodity WHERE rare ORDER BY id LIMIT 2")
+			.fetch_all(&mut *db)
+			.await?;
+	assert_eq!((steel.len(), rares.len()), (1, 2));
+	sqlx::query(PRICES)
+		.bind([steel.clone(), rares.clone()].concat())
+		.execute(&mut *db)
+		.await?;
+	sqlx::raw_sql("ANALYZE galaxy.station; ANALYZE galaxy.market")
+		.execute(&mut *db)
+		.await?;
+	for (radius_ly, rare, side, order) in [
+		(50_000.0, false, Side::Buy, MarketOrder::Price),
+		(50_000.0, false, Side::Sell, MarketOrder::Price),
+		(50_000.0, false, Side::Buy, MarketOrder::Distance),
+		(50_000.0, true, Side::Sell, MarketOrder::Price),
+		(120.0, false, Side::Sell, MarketOrder::Price),
+	] {
+		let search = MarketSearch {
+			commodity: (!rare).then(|| "Steel".into()),
+			rare,
+			side,
+			order,
+			station: StationSearch {
+				min_pad: Some(Pad::Large),
+				..StationSearch::default()
+			},
+			..MarketSearch::default()
+		};
+		let (price, quantity) = match side {
+			Side::Buy => ("buy_price", "supply"),
+			Side::Sell => ("-sell_price", "demand"),
+		};
+		let first = match order {
+			MarketOrder::Price => price,
+			MarketOrder::Distance => "kind",
+		};
+		let expected: Vec<i64> = sqlx::query_scalar(&format!(
+			"SELECT station_id FROM galaxy.market AS m JOIN galaxy.station AS t ON t.id = station_id
+			WHERE commodity_id = ANY($1) AND {quantity} > 0 AND kind = 1 AND large_pads > 0
+				AND sqrt(t.x::float8 ^ 2 + t.y::float8 ^ 2 + t.z::float8 ^ 2) <= $2
+			ORDER BY {first}, sqrt(t.x::float8 ^ 2 + t.y::float8 ^ 2 + t.z::float8 ^ 2),
+				system_address, commodity_id LIMIT 100",
+		))
+		.bind(if rare { &rares } else { &steel })
+		.bind(radius_ly)
+		.fetch_all(&mut *db)
+		.await?;
+		let start = std::time::Instant::now();
+		let found = find_markets(db, &search, &near(radius_ly), DEFAULT_TIME).await?;
+		assert!(found.search_complete, "{search:?}");
+		let most = DEFAULT_TIME + std::time::Duration::from_secs(1);
+		assert!(start.elapsed() <= most, "{search:?}");
+		assert_eq!(ids(&found), expected, "{search:?}");
+		assert_eq!(expected.len(), 100);
+	}
+	Ok(())
+}

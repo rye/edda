@@ -313,68 +313,6 @@ impl CommoditySide {
 	}
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct CommodityQuery {
-	/// Exact market commodity name or symbol. Engineering materials are not commodities.
-	pub commodity: String,
-	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
-	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
-	pub center: Option<[f64; 3]>,
-	#[serde(default = "radius")]
-	pub radius_ly: f64,
-	#[serde(default = "limit")]
-	pub limit: u32,
-	/// Minimum observed stock in buy mode (default 1). Refused in sell mode unless 1.
-	#[serde(default = "stock")]
-	pub min_stock: u64,
-	/// Trade direction: buy (default) finds the nearest stock; sell ranks demand by sell price, then distance.
-	#[serde(default, skip_serializing_if = "CommoditySide::is_buy")]
-	pub side: CommoditySide,
-	/// Minimum observed demand in sell mode (default 1). Refused in buy mode unless 1.
-	#[serde(
-		default = "default_min_demand",
-		skip_serializing_if = "is_default_min_demand"
-	)]
-	pub min_demand: u64,
-	/// Sell-mode cargo quantity that sets `demand_covers` without filtering. Refused in buy mode.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub quantity: Option<u64>,
-	#[serde(default)]
-	pub max_age_seconds: Option<u64>,
-	#[serde(default = "carriers")]
-	pub include_carriers: bool,
-	/// Minimum landing pad size. Requires observed pad counts unless inference is enabled.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub min_pad: Option<PadSize>,
-	/// Allow station-type inference to satisfy the pad filter when observed counts are missing.
-	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub allow_inferred_pads: bool,
-	/// Maximum arrival distance in light seconds. Excludes unknown distances when set.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_arrival_ls: Option<f64>,
-}
-impl CommodityQuery {
-	/// Checks the commodity request bounds shared by HTTP and MCP.
-	#[must_use]
-	pub fn is_valid(&self) -> bool {
-		!self.commodity.trim().is_empty()
-			&& self.commodity.len() <= 128
-			&& !self.commodity.chars().any(char::is_control)
-			&& self.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
-			&& valid_arrival_distance(self.max_arrival_ls)
-			&& valid_nearby(self.center, self.radius_ly, self.limit)
-			&& i64::try_from(self.min_stock).is_ok()
-			&& i64::try_from(self.min_demand).is_ok()
-			&& self.quantity.is_none_or(|n| i64::try_from(n).is_ok())
-			&& side_options_match(self.side, self.min_stock, self.min_demand, self.quantity)
-			&& self
-				.max_age_seconds
-				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
-	}
-}
-
 /// Whether stock, demand and quantity options all apply to the requested side,
 /// so neither side silently ignores an option meant for the other.
 #[must_use]
@@ -390,8 +328,8 @@ pub fn side_options_match(
 	}
 }
 
-/// Canonical station service names accepted by `find_station`. Every name the
-/// source mapping in [`station_service`] produces appears here exactly once.
+/// Canonical station service names. Every name that the source mapping in
+/// [`station_service`] produces appears here exactly once.
 pub const STATION_SERVICES: &[&str] = &[
 	"Apex Interstellar",
 	"Auto Dock",
@@ -501,56 +439,6 @@ impl PadSize {
 			Self::Medium => "medium",
 			Self::Large => "large",
 		}
-	}
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct StationQuery {
-	/// Exact canonical service names; a station must offer every one.
-	#[cfg_attr(
-		feature = "schemars",
-		schemars(
-			length(min = 1),
-			extend("items" = {"type": "string", "enum": STATION_SERVICES})
-		)
-	)]
-	pub services: Vec<String>,
-	/// Minimum landing pad size.
-	pub min_pad: Option<PadSize>,
-	/// Allow a pad size inferred from station type to satisfy `min_pad` when the
-	/// station has no observed pad counts.
-	#[serde(default)]
-	pub allow_inferred_pads: bool,
-	/// Maximum distance in light seconds from the arrival star. Stations without
-	/// an observed arrival distance are excluded when this is set.
-	pub max_arrival_ls: Option<f64>,
-	/// Include known fleet and squadron carriers (excluded by default).
-	#[serde(default)]
-	pub include_carriers: bool,
-	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
-	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
-	pub center: Option<[f64; 3]>,
-	/// Search radius in light years, 0 to 100000 (default 100).
-	#[serde(default = "radius")]
-	pub radius_ly: f64,
-	/// Maximum rows, 1 to 100 (default 20).
-	#[serde(default = "limit")]
-	pub limit: u32,
-}
-
-impl StationQuery {
-	/// Checks service names and search bounds shared by HTTP and MCP.
-	#[must_use]
-	pub fn is_valid(&self) -> bool {
-		!self.services.is_empty()
-			&& self
-				.services
-				.iter()
-				.all(|s| STATION_SERVICES.contains(&s.as_str()))
-			&& valid_arrival_distance(self.max_arrival_ls)
-			&& valid_nearby(self.center, self.radius_ly, self.limit)
 	}
 }
 
@@ -684,9 +572,6 @@ pub const fn is_default_min_demand(value: &u64) -> bool {
 fn stock() -> u64 {
 	1
 }
-fn carriers() -> bool {
-	true
-}
 
 #[cfg(test)]
 mod tests {
@@ -705,15 +590,6 @@ mod tests {
 		for alias in ["exploration", "techbroker", "$facilitator;", "rearm", "bar"] {
 			assert!(STATION_SERVICES.contains(&station_service(alias).unwrap()));
 		}
-		let query = |services: Value| {
-			from_value::<StationQuery>(json!({"services": services}))
-				.unwrap()
-				.is_valid()
-		};
-		assert!(query(json!(["Vista Genomics", "Repair"])));
-		assert!(!query(json!(["vistagenomics"])));
-		assert!(!query(json!(["Future Service"])));
-		assert!(!query(json!([])));
 	}
 
 	#[test]
@@ -832,77 +708,6 @@ mod tests {
 					.validate()
 					.is_ok()
 			);
-		}
-	}
-
-	#[test]
-	fn commodity_wire_defaults_explicit_fields_and_center_alias() {
-		let query: CommodityQuery = from_value(json!({"commodity": "gold"})).unwrap();
-		assert_eq!(
-			to_value(query).unwrap(),
-			json!({
-				"commodity": "gold", "radius_ly": 100.0, "limit": 20, "min_stock": 1,
-				"max_age_seconds": null, "include_carriers": true
-			})
-		);
-		let expected = json!({
-			"commodity": "gold", "center": [1.0, -2.0, 3.0], "radius_ly": 50.0,
-			"limit": 100, "min_stock": 5, "max_age_seconds": 3600, "include_carriers": false
-		});
-		let mut alias = expected.as_object().unwrap().clone();
-		let center = alias.remove("center").unwrap();
-		alias.insert("center_ly".into(), center);
-		for input in [expected.clone(), Value::Object(alias)] {
-			let query: CommodityQuery = from_value(input).unwrap();
-			assert_eq!(to_value(query).unwrap(), expected);
-		}
-		for invalid in [
-			json!({}),
-			json!({"commodity": "gold", "unexpected": true}),
-			json!({"commodity": "gold", "center": [0, 0, 0], "center_ly": [1, 1, 1]}),
-		] {
-			assert!(from_value::<CommodityQuery>(invalid).is_err());
-		}
-	}
-
-	#[test]
-	fn commodity_validation_retains_query_limits() {
-		let limits = [
-			(json!({"radius_ly": 0, "limit": 1, "min_stock": 0}), true),
-			(
-				json!({
-					"radius_ly": 100_000, "limit": 100, "min_stock": i64::MAX,
-					"max_age_seconds": MAX_COMMODITY_AGE_SECONDS, "center": [1e7, -1e7, 0]
-				}),
-				true,
-			),
-			(json!({"radius_ly": -1}), false),
-			(json!({"radius_ly": 100_001}), false),
-			(json!({"limit": 0}), false),
-			(json!({"limit": 101}), false),
-			(json!({"min_stock": u64::MAX}), false),
-			(
-				json!({"max_age_seconds": MAX_COMMODITY_AGE_SECONDS + 1}),
-				false,
-			),
-			(json!({"max_age_seconds": u64::MAX}), false),
-			(json!({"center": [1e7 + 1.0, 0, 0]}), false),
-			(
-				json!({"side": "sell", "min_stock": 1, "min_demand": i64::MAX, "quantity": 0}),
-				true,
-			),
-			(json!({"side": "buy", "min_demand": 1}), true),
-			(json!({"side": "sell", "min_demand": u64::MAX}), false),
-			(json!({"side": "sell", "quantity": u64::MAX}), false),
-			(json!({"side": "sell", "min_stock": 5}), false),
-			(json!({"min_demand": 5}), false),
-			(json!({"quantity": 300}), false),
-		];
-		for (input, valid) in limits {
-			let mut input = input;
-			input["commodity"] = json!("gold");
-			let args: CommodityQuery = from_value(input.clone()).unwrap();
-			assert_eq!(args.is_valid(), valid, "{input}");
 		}
 	}
 }

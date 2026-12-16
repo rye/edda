@@ -7,7 +7,7 @@ use crate::{
 	plausible,
 };
 use anyhow::{Context, Result, ensure};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 use std::sync::Once;
 
@@ -15,13 +15,6 @@ mod materials;
 
 /// `source` of every row, numbered as in the body projections.
 const EDDN: i16 = 3;
-/// Stations that list a symbol, up to which a search starts from them instead of
-/// from the nearby systems. Both find the same stations. The first costs a few
-/// lookups per station at any distance.
-const SPARSE: i64 = 4_096;
-/// Bounds a search that starts from the nearby systems. The index holds only two
-/// axes, so near Sol 100 Ly already means reading about 90,000 systems.
-const MAX_RADIUS_LY: f64 = 100.0;
 /// Outcome of a message that cannot be stored because the table is missing.
 pub const UNSUPPORTED: &str = "unsupported_schema";
 pub const MISSING: &str = "the station stock table is missing; run migrate (migration 0063)";
@@ -256,104 +249,6 @@ pub async fn installed(db: &mut PgConnection) -> Result<bool> {
 			.fetch_one(db)
 			.await?,
 	)
-}
-
-/// What a station sells, and the materials a fleet carrier buys. Each list has
-/// the time it was last seen, and lists of materials have `items` with the price
-/// and quantity of each symbol. A kind without a report is absent, and an empty
-/// list means that nothing was offered. The result is `None` for an unknown
-/// station.
-///
-/// # Errors
-/// Returns an error if the database read fails.
-pub async fn read_station_stock(db: &mut PgConnection, market_id: u64) -> Result<Option<Value>> {
-	let rows: Vec<(Value, Option<String>, Option<Value>)> = sqlx::query_as(
-		"SELECT jsonb_build_object('market_id',e.key,'station_name',e.data->'name',
-				'station_type',e.data->'type','system_name',e.data->'position'->'system',
-				'system_address',e.data->'position'->'systemAddress'),
-			k.kind,jsonb_build_object('symbols',k.symbols,
-				'observed_at',to_char(k.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
-				|| CASE WHEN k.items IS NULL THEN '{}' ELSE jsonb_build_object('items',k.items) END
-		 FROM edda_galaxy.entity e LEFT JOIN edda_galaxy.station_stock k ON k.market_id=e.key
-		 WHERE e.world='live' AND e.kind='station' AND e.key=$1",
-	)
-	.bind(market_id.to_string())
-	.fetch_all(db)
-	.await?;
-	let Some((mut station, ..)) = rows.first().cloned() else {
-		return Ok(None);
-	};
-	let stock: Map<_, _> = rows
-		.into_iter()
-		.filter_map(|(_, kind, list)| Some((kind?, list?)))
-		.collect();
-	station["stock"] = stock.into();
-	Ok(Some(station))
-}
-
-/// The nearest stations whose newest list has `name`, with the time it was last
-/// seen. Materials also have `price` and `quantity`: the stock of a sale, or the
-/// demand of a purchase. Carriers are included at their last reported position,
-/// which can be older or newer than the list. Reports cover only a part of all
-/// stations.
-///
-/// # Errors
-/// Returns an error if an argument is out of bounds or the database read fails.
-pub async fn find_stock(
-	db: &mut PgConnection,
-	kind: Kind,
-	name: &str,
-	center: [f64; 3],
-	radius_ly: f64,
-	limit: u32,
-) -> Result<Vec<Value>> {
-	ensure!(
-		center
-			.iter()
-			.all(|axis| axis.abs() <= plausible::MAX_COORDINATE_LY),
-		"invalid center"
-	);
-	ensure!(
-		(0.0..=MAX_RADIUS_LY).contains(&radius_ly),
-		"radius must be 0..{MAX_RADIUS_LY}"
-	);
-	ensure!((1..=100).contains(&limit), "limit must be 1..100");
-	let symbol = symbol(name);
-	ensure!(!symbol.is_empty(), "empty symbol");
-	let listed: i64 = sqlx::query_scalar(
-		"SELECT count(*) FROM (
-			SELECT FROM edda_galaxy.station_stock WHERE kind=$1 AND symbols @> ARRAY[$2] LIMIT $3
-		 ) listed",
-	)
-	.bind(kind.as_str())
-	.bind(&symbol)
-	.bind(SPARSE + 1)
-	.fetch_one(&mut *db)
-	.await?;
-	let sparse = listed <= SPARSE;
-	// A sphere that fills the limit has no nearer station outside it.
-	let mut radius = if sparse {
-		radius_ly
-	} else {
-		radius_ly.min(16.0)
-	};
-	loop {
-		let rows: Vec<Value> = sqlx::query_scalar(include_str!("stock_search.sql"))
-			.bind(kind.as_str())
-			.bind(&symbol)
-			.bind(center[0])
-			.bind(center[1])
-			.bind(center[2])
-			.bind(radius)
-			.bind(i64::from(limit))
-			.bind(sparse)
-			.fetch_all(&mut *db)
-			.await?;
-		if rows.len() >= limit as usize || radius >= radius_ly {
-			return Ok(rows);
-		}
-		radius = (radius * 2.0).min(radius_ly);
-	}
 }
 
 #[cfg(test)]

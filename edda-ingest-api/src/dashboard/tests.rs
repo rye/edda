@@ -412,7 +412,7 @@ async fn a_restricted_reader_resolves_positions_without_the_retained_tables() ->
 		)?])
 		.await?;
 	let options = database.options().options([("lock_timeout", "0")]);
-	let pool = crate::galaxy::pool_with_options(options.username("position_reader"), None, false);
+	let pool = crate::galaxy::pool_with_options(options.username("position_reader"), false);
 	let event = |name: &str, version: &str| json!({"payload":{"systemName":name},"envelope":{"header":{"gameversion":version}}});
 	let events = [
 		event("Elsewhere", "4.2"),
@@ -859,16 +859,14 @@ async fn remote_worker_status_and_outcomes_come_from_the_database() -> anyhow::R
 	Ok(())
 }
 
-const SEARCHES: [(&str, &str, &str); 2] = [
+const SEARCHES: [(&str, &str); 2] = [
 	(
-		"/v1/dashboard/search/commodities",
-		r#"{"commodity":"gold","center":[0,0,0]}"#,
-		r#"{"commodity":"gold"}"#,
+		"/v1/dashboard/search/galaxy/markets",
+		r#"{"center":[0,0,0],"filter":{"commodity":"gold"}}"#,
 	),
 	(
-		"/v1/dashboard/search/stations",
-		r#"{"services":["Repair"],"center":[0,0,0]}"#,
-		r#"{"services":["Repair"]}"#,
+		"/v1/dashboard/search/galaxy/stations",
+		r#"{"center":[0,0,0],"filter":{"services":["Repair"]}}"#,
 	),
 ];
 
@@ -913,18 +911,15 @@ async fn dashboard_searches_use_the_dashboard_credential_and_refuse_other_origin
 		("origin", "http://edda.local:8733"),
 		("sec-fetch-site", "same-origin"),
 	];
-	for (path, centered, uncentered) in SEARCHES {
+	for (path, query) in SEARCHES {
 		for (router, headers) in [(&token_mode, &token[..]), (&trusted, &same_origin[..])] {
 			// Without a galaxy database, a valid search stops after authorization.
-			let (status, body) = search(router, path, headers, centered).await;
+			let (status, body) = search(router, path, headers, query).await;
 			assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
-			assert!(body.contains("galaxy_unavailable"), "{body}");
-			let (status, body) = search(router, path, headers, uncentered).await;
-			assert_eq!(status, StatusCode::CONFLICT, "{path}");
-			assert!(body.contains("center_unavailable"), "{body}");
-			let (status, body) = search(router, path, headers, r#"{"limit":0}"#).await;
+			assert!(body.contains("typed_galaxy_unavailable"), "{body}");
+			let (status, body) = search(router, path, headers, r#"{"limit":-1}"#).await;
 			assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
-			assert!(body.contains("_query"), "{body}");
+			assert!(body.contains("refused"), "{body}");
 			let (status, _) = search(router, path, headers, vec![b' '; 4097]).await;
 			assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
 		}
@@ -932,22 +927,22 @@ async fn dashboard_searches_use_the_dashboard_credential_and_refuse_other_origin
 			&[][..],
 			&[("authorization", "Bearer synthetic-collector-audience-token")][..],
 		] {
-			let (status, _) = search(&token_mode, path, headers, centered).await;
+			let (status, _) = search(&token_mode, path, headers, query).await;
 			assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
 		}
 		// Trusted mode ignores a credential that the client still sends.
 		for authorization in [token[0].1, "Bearer stale-synthetic-token", "malformed"] {
 			let headers = [("authorization", authorization)];
-			let (status, body) = search(&trusted, path, &headers, centered).await;
+			let (status, body) = search(&trusted, path, &headers, query).await;
 			assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
-			assert!(body.contains("galaxy_unavailable"), "{body}");
+			assert!(body.contains("typed_galaxy_unavailable"), "{body}");
 		}
 		for headers in [
 			&[("origin", "https://evil.example")][..],
 			&[("origin", "null")][..],
 			&[("sec-fetch-site", "cross-site")][..],
 		] {
-			let (status, body) = search(&trusted, path, headers, centered).await;
+			let (status, body) = search(&trusted, path, headers, query).await;
 			assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
 			assert!(body.contains("dashboard_origin_refused"), "{body}");
 		}
@@ -968,8 +963,8 @@ async fn dashboard_searches_share_two_request_slots() {
 	}));
 	tokio::pin!(held);
 	assert!(futures_util::FutureExt::now_or_never(&mut held).is_none());
-	for (path, centered, _) in SEARCHES {
-		let (status, _) = search(&router, path, &token, centered).await;
+	for (path, query) in SEARCHES {
+		let (status, _) = search(&router, path, &token, query).await;
 		assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{path}");
 	}
 }

@@ -38,15 +38,6 @@ async fn galaxy_pool_connection_options_preserve_defaults_and_accept_remote_endp
 		assert_eq!(remote.get_database(), Some("galaxy warehouse"));
 		assert_eq!(remote.get_username(), "reader@fixture");
 	}
-	assert!(
-		reader_pool(PoolConfig {
-			allow_privileged_login: true,
-			ledger: Some("fixture-market-ledger.json".into()),
-			..config(None, None)
-		})
-		.is_err()
-	);
-
 	for host in ["", "/tmp", "db.example.invalid?password=fixture"] {
 		assert!(reader_pool(config(Some(host), None)).is_err());
 	}

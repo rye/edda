@@ -55,13 +55,12 @@ EDDN capture can advance while projection is deferred. See
 Missing/null updates preserve known facts; independent nested observation times
 and deterministic equal-time tie rules govern reconciliation. Inspect
 `edda-galaxy/src/{lib,chunks}.rs` before changing those semantics.
-`find_commodity` uses this store's station/market projection and does not read
-private companion history. Market identity survives carrier moves; stock must
+No search of markets or stations reads this store: they use the typed `galaxy`
+schema and do not read private companion history. Market identity survives carrier moves; stock must
 belong to a consistent station position/time. Unknown stock is not observed zero.
 Read [the galaxy crate](../edda-galaxy/README.md) and
-[galaxy query contract](GALAXY-QUERY.md). `find_station` uses the same live
-system and station identity projection. It reads the winning capability
-fields and their individual observation clocks.
+[galaxy query contract](GALAXY-QUERY.md), and
+[searches in the typed tables](GALAXY-SEARCH.md) for markets and stations.
 
 ## Private commander pipeline
 

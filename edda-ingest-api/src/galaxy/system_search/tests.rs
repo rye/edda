@@ -178,7 +178,7 @@ async fn both_routes_search_with_a_restricted_reader_and_report_timeouts() -> an
 		.await?;
 	edda_galaxy::grant_reader(&mut db, "system_reader").await?;
 	let options = database.options().options([("lock_timeout", "0")]);
-	let pool = pool_with_options(options.username("system_reader"), None, false);
+	let pool = pool_with_options(options.username("system_reader"), false);
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
 	record_location(&app, "Synthetic", [30.0, 4.0, 0.0])?;

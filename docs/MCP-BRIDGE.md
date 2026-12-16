@@ -67,9 +67,7 @@ new default startup refuses shared collector/reader credentials.
 
 | Tool | Inputs | Behavior |
 |---|---|---|
-| `find_station` | `services`, optional `center`, `radius_ly`, `limit`, `min_pad`, `allow_inferred_pads`, `max_arrival_ls`, `include_carriers` | Nearest observed stations matching every service, with field observation times and partial coverage ([query guide](GALAXY-QUERY.md#nearest-station-queries)) |
 | `find_system` | Optional `name_prefix`, `star_classes`, `min_population`, `max_population`, `allegiances`, `min_bodies`, `max_bodies`, `max_age_seconds`, `min_age_seconds`, `center`, `radius_ly`, `limit` | Nearest known systems that satisfy every cutoff. Unknown values never match, and `search_complete` says whether the search covered the radius ([query guide](GALAXY-QUERY.md#nearest-system-queries)) |
-| `find_commodity` | `commodity`, optional `center`, `radius_ly`, `limit`, `min_stock`, `max_age_seconds`, `include_carriers`, `min_pad`, `allow_inferred_pads`, `max_arrival_ls` | Nearest local observed markets selling stock, through the authenticated API; source age/provenance and partial coverage ([query guide](GALAXY-QUERY.md)) |
 | `get_construction_depot` | site selector, optional view/commodity/as-of/history filters | Indexed private depot requirements and original evidence; no raw-file scan ([query guide](CONSTRUCTION-QUERIES.md)) |
 | `suggest_construction_haul` | `cargo_capacity`, optional `market_id` or `station_name`, optional `max_market_age_seconds` | One pickup suggestion based on a private depot report and captured market evidence. Returns per-line bounds and excluded markets ([haul guide](CONSTRUCTION-QUERIES.md#suggest-a-construction-haul)) |
 | `get_unsold_data` | Optional `view`, `offset`, `limit` (1–50, default 20; at most 10 for `sales`) | Private exploration and exobiology data held unsold, with estimates, past sales and data lost at deaths ([rules](UNSOLD-DATA.md)) |
@@ -101,8 +99,7 @@ Pure lookups carry read-only hints. `search_bodies` conservatively declares a
 side effect: when an operator configures demand admission, it submits bounded
 background intent after obtaining the query result. Its SQL remains SELECT-only;
 it cannot write commander state or public catalog tables. No query downloads
-sources or starts upstream scans. `find_commodity` searches the permanent local
-galaxy market store. Farming-site search and route optimization remain unsupported;
+sources or starts upstream scans. Farming-site search and route optimization remain unsupported;
 companion-file reads expose captured game data. Old confirmed positions keep their original timestamps;
 a recent receipt is not a recent in-game observation.
 
@@ -318,6 +315,19 @@ includes processed-prefix coverage and the index bounds. Addresses and body
 IDs are decimal strings.
 See the [private reader contract](COMPANION-FILES.md#route-scan-evidence).
 
-## Nearest commodity tool
+## Buying and selling
 
-`find_commodity` uses the existing authenticated HTTP bridge to `POST /v1/galaxy/find-commodity`, without requiring the MCP direct catalog reader. Its arguments are `commodity`, optional `center` (`[x,y,z]` light years), `radius_ly` (100), `limit` (20), `min_stock` (1), `max_age_seconds` (null, or 0–3,153,600,000 seconds), and `include_carriers` (true). Legacy-layout searches also accept `min_pad` (`small`, `medium`, or `large`), `allow_inferred_pads` (false), and `max_arrival_ls` (inclusive light seconds). With no explicit center, the API uses the last confirmed commander position and reports an unknown location clearly. An explicit center bypasses private context. The tool preserves the galaxy result's distances, stock, prices, observation ages, provenance and partial coverage. It searches market commodities, without substituting engineering materials or querying upstream providers. See [galaxy query contract and activation](GALAXY-QUERY.md).
+`galaxy_markets` finds where to buy or sell a commodity, and `galaxy_stations`
+finds stations by services, modules and ships. Both go through the authenticated
+HTTP bridge to `/v1/galaxy/search/…`, so they need no catalog database. Markets
+are ordered by price and leave out carriers unless the request says otherwise:
+
+```json
+{"near_system": "Sol", "radius_ly": 100,
+	"filter": {"commodity": "steel", "min_quantity": 500, "order": "distance",
+		"station": {"include_carriers": true, "min_pad": "large"}}}
+```
+
+They search market commodities and never ask an upstream provider. Private market
+snapshots are a separate tool, `list_market_snapshots`. See the
+[filters and answers](GALAXY-SEARCH.md).

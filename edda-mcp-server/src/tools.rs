@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{
-	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, MissionsQuery, OwnedShipsQuery,
-	QueryPerformanceQuery, StationQuery, SystemQuery, UnsoldDataQuery,
+	ConstructionHaulQuery, ConstructionQuery, MissionsQuery, OwnedShipsQuery,
+	QueryPerformanceQuery, SystemQuery, UnsoldDataQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -40,55 +40,6 @@ pub(crate) fn json_result(result: Result<Value>) -> Result<CallToolResult, McpEr
 
 #[tool_router]
 impl Bridge {
-	#[tool(
-		description = "Find observed markets using only the local galaxy store. Default side buy finds the nearest markets with min_stock (default 1). Side sell ranks positive sell prices highest first, then nearest, over the whole radius and requires min_demand (default 1). Optional quantity reports demand_covers without filtering. Stock, demand and quantity options meant for the other side are refused. Sell prices describe observed orders, including carrier buy orders, and can change as cargo is sold. Sell mode requires the legacy galaxy layout. Supply an exact commodity name/symbol; engineering materials are not commodities and unknown symbols are never guessed. Defaults: radius_ly 100, limit 20, no age cutoff, include_carriers true. Set max_age_seconds to a value from 0 through 3153600000 to limit observation age. Optional center is [x,y,z] in light years; otherwise use last confirmed commander location, failing if unknown. Explicit center works offline. Optional min_pad is small, medium or large and needs observed pad counts unless allow_inferred_pads accepts a size inferred from station type. Optional max_arrival_ls excludes stations without an observed arrival distance. These station filters apply before the limit, add landing_pads, pad_basis, distance_to_arrival_ls and their observation times to each row, and are refused on the tiered galaxy layout. Results include distance, prices, observation age, provenance and partial coverage, plus stock in buy mode and demand and station capabilities in sell mode; availability is not guaranteed. No upstream source requests.",
-		annotations(
-			read_only_hint = true,
-			destructive_hint = false,
-			idempotent_hint = true,
-			open_world_hint = false
-		)
-	)]
-	async fn find_commodity(
-		&self,
-		Parameters(args): Parameters<CommodityQuery>,
-		ctx: RequestContext<RoleServer>,
-	) -> Result<CallToolResult, McpError> {
-		let operation = async {
-			ensure!(args.is_valid(), "invalid_commodity_query");
-			self.post("/v1/galaxy/find-commodity", &serde_json::to_value(args)?)
-				.await
-		};
-		json_result(
-			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = operation => result },
-		)
-	}
-
-	#[tool(
-		description = "Find the nearest stations in the local galaxy projection that offer every requested service. Use exact names from the services enum, such as Vista Genomics or Universal Cartographics; other names are refused. Optional min_pad is small, medium or large and needs observed pad counts unless allow_inferred_pads accepts a size inferred from station type. Optional max_arrival_ls excludes stations without an observed arrival distance. Known fleet and squadron carriers are excluded unless include_carriers is true. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: radius_ly 100, limit 20. Rows are nearest first, with straight-line distance, pad_basis (observed or inferred_from_type), per-field observation times and partial coverage.",
-		annotations(
-			read_only_hint = true,
-			destructive_hint = false,
-			idempotent_hint = true,
-			open_world_hint = false
-		)
-	)]
-	async fn find_station(
-		&self,
-		Parameters(args): Parameters<StationQuery>,
-		ctx: RequestContext<RoleServer>,
-	) -> Result<CallToolResult, McpError> {
-		let operation = async {
-			ensure!(args.is_valid(), "invalid_station_query");
-			self.post("/v1/galaxy/find-station", &serde_json::to_value(args)?)
-				.await
-		};
-		json_result(tokio::select! {
-			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
-			result = operation => result,
-		})
-	}
-
 	#[tool(
 		description = "Find the nearest known systems in the local galaxy projection that satisfy every given cutoff: name_prefix, star_classes (main star class without its subtype digit, such as K, N or DA), min_population, max_population, allegiances, min_bodies, max_bodies, max_age_seconds (seen within) and min_age_seconds (not seen since). All cutoffs are optional. A system with an unknown value never satisfies a cutoff on that value, so max_population 0 finds only systems observed to be unpopulated. Star classes, body counts and populations are known for a small share of systems: no match is not evidence of absence. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: limit 20 and radius_ly 100, or no radius when name_prefix is set. An explicit radius also bounds a name search. Rows are nearest first, with decimal-string addresses, null for unknown values and the time the system was last seen. When search_complete is false, the search reached its work budget: results are complete only nearer than searched_radius_ly, and nothing is claimed beyond it.",
 		annotations(

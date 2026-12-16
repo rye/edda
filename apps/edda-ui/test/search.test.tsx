@@ -450,7 +450,7 @@ test("an unknown position asks for a center, and a chosen system supplies it", a
 
 test("each failure has its own message and next step", async () => {
 	for (const [code, error, message, retry] of [
-		[400, "invalid_commodity_query", "The API refused this search. Check the values", false],
+		[400, "invalid_system_query", "The API refused this search. Check the values", false],
 		[403, "dashboard_origin_refused", "Not authorized from this address. Open the dashboard at its own address", false],
 		[404, undefined, "The API does not have this search yet. Restart the API", false],
 		[429, undefined, "Search is busy. Other searches are still running.", true],

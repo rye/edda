@@ -525,7 +525,7 @@ async fn proof() -> Result<()> {
 			// Delayed old snapshots and exact new replay cannot reselect old stock.
 			crate::tiered::markets::ingest(&mut db, &old, &now, &charges).await?;
 			crate::tiered::markets::ingest(&mut db, &newer, &now, &charges).await?;
-			let response = crate::find_commodity(&mut db, &q).await?;
+			let response = crate::tiered::find_commodity(&mut db, &q).await?;
 			let hits = response["results"].as_array().unwrap();
 			assert_eq!(
 				!hits.is_empty(),
@@ -574,7 +574,7 @@ async fn proof() -> Result<()> {
 			crate::tiered::markets::ingest(&mut db, &newer, &now, &charges).await?;
 			crate::tiered::markets::ingest(&mut db, &old, &now, &charges).await?;
 			assert_eq!(
-				crate::find_commodity(&mut db, &q).await?["results"]
+				crate::tiered::find_commodity(&mut db, &q).await?["results"]
 					.as_array()
 					.unwrap()
 					.as_slice(),

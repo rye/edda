@@ -55,8 +55,8 @@ The answer has `rows`, nearest first unless the search ranks them. With
 `searched_radius_ly`, and nothing is known beyond it. Ask again with a smaller
 radius or more filters, not with a higher limit. A commodity, module or ship that
 at most 1,000 stations trade is found in the whole radius, however large.
-`markets` in order of price reads the best prices first if the radius is too wide to
-read every market in it. `hotspots` answers with two such lists, `hotspots` and
+`markets` in order of price reads the best prices first from a radius of 50
+light-years, so a commodity that every station trades has an answer too. `hotspots` answers with two such lists, `hotspots` and
 `markets`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
@@ -80,6 +80,8 @@ that there is nothing.
 - **Clocks.** `docked_at` belongs to services, pads and everything else that only
   a visit tells, `market_at`, `modules_at` and `ships_at` to what is for sale.
   `updated_at` is the newest report of any kind, also from a distance.
+  `max_age_hours` goes by `updated_at`, and by the clocks of the services, modules
+  and ships that the search asks for.
 - **Material traders.** No source says what a trader exchanges. The search goes
   by the economy of the station.
 - **Colonizable** means uninhabited, without a station, and within 15 light-years

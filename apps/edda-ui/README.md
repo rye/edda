@@ -538,10 +538,11 @@ is unavailable. The import map continues to show historical import coverage.
 
 `/search` has one tab per search:
 
-- **Commodities** finds markets to buy from or sell to, through
-  `POST /v1/dashboard/search/commodities`.
-- **Stations** finds stations that offer every chosen service, through
-  `POST /v1/dashboard/search/stations`.
+- **Commodities** finds markets to buy from or sell to, nearest or best price
+  first, through `POST /v1/dashboard/search/galaxy/markets`.
+- **Stations** finds stations that offer every chosen service and sell a module
+  or ship, through `POST /v1/dashboard/search/galaxy/stations`. A column shows
+  when the services, the outfitting or the shipyard were last seen.
 - **Systems** finds the nearest systems by name, main star class, population,
   allegiance, number of bodies and age, through
   `POST /v1/dashboard/search/systems`. Unknown values never match a cutoff. A
@@ -555,9 +556,10 @@ is unavailable. The import map continues to show historical import coverage.
 
 Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old
-that position is. On this page the searches need the legacy galaxy layout; with
-the tiered layout, only a buy search without pad or arrival options works,
-through the API. A search runs on submit, or on arrival with a complete link,
+that position is. Commodities and stations come from the
+[typed galaxy tables](../../docs/GALAXY-SEARCH.md), which also supply the names
+that the form suggests; systems and exploration still need the legacy galaxy
+layout. A search runs on submit, or on arrival with a complete link,
 and never while typing. Back and forward show the earlier answer. Results start
 in the API's order, and each column header sorts the rows already loaded.
 Unknown values sort last.
@@ -569,8 +571,9 @@ for a corrected search.
 
 Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
 builder, row mapping and columns. The form, URL state, results table and error
-messages are shared. `stationServices` there must match `STATION_SERVICES` in
-`edda-domain/src/query.rs`; a test compares them.
+messages are shared. Each of `stationServices` there must be a spelling in
+`STATION_SERVICE` in `edda-galaxy-model/src/vocabulary/lists.rs`; a test compares
+them.
 
 ### Galaxy explorer
 

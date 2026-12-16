@@ -279,8 +279,7 @@ async fn any_order_gives_the_same_rows() -> Result<()> {
 		Written {
 			reports: 13,
 			unplaced: 0,
-			misplaced: 0,
-			rejected: 0
+			..Written::default()
 		}
 	);
 	let expected = contents(&mut db).await?;
@@ -562,10 +561,159 @@ async fn a_plotted_route_is_no_sighting() -> Result<()> {
 	Ok(())
 }
 
+const PORT: i64 = 128_000_000;
+const CARRIER: i64 = 3_700_000_000;
+
+/// One message of each kind, the station that it is about, and whether somebody
+/// was in the system to send it.
+fn each_kind() -> Vec<(&'static str, Value, Option<i64>, bool)> {
+	let station = |id: i64, kind: &str| json!({"MarketID": id, "StationName": "Example", "StationType": kind});
+	let event = |name: &str, fields: Value| {
+		let mut event = json!({"event": name});
+		let fields = fields.as_object().unwrap().clone();
+		event.as_object_mut().unwrap().extend(fields);
+		event
+	};
+	let trade = |goods: &str, id: i64| json!({"systemName": NAME, "stationName": "Example", "marketId": id, goods: []});
+	let body = json!({"BodyID": 2, "BodyName": format!("{NAME} 1")});
+	let materials = json!({"MarketID": CARRIER, "CarrierID": "A1B-C2D", "Items": []});
+	vec![
+		("journal/1", event("FSDJump", json!({})), None, true),
+		("journal/1", event("Location", json!({})), None, true),
+		(
+			"journal/1",
+			event("CarrierJump", station(CARRIER, "FleetCarrier")),
+			Some(CARRIER),
+			true,
+		),
+		(
+			"journal/1",
+			event("Docked", station(PORT, "Coriolis")),
+			Some(PORT),
+			true,
+		),
+		("journal/1", event("Scan", body.clone()), None, true),
+		(
+			"journal/1",
+			event("SAASignalsFound", body.clone()),
+			None,
+			true,
+		),
+		("scanbarycentre/1", json!({"BodyID": 1}), None, true),
+		("fssbodysignals/1", body.clone(), None, true),
+		("fssdiscoveryscan/1", json!({"BodyCount": 2}), None, true),
+		("fssallbodiesfound/1", json!({"Count": 2}), None, true),
+		("fsssignaldiscovered/1", json!({"signals": []}), None, true),
+		("navbeaconscan/1", json!({"NumBodies": 2}), None, true),
+		(
+			"approachsettlement/1",
+			json!({"MarketID": PORT, "Name": "Example"}),
+			Some(PORT),
+			true,
+		),
+		(
+			"scanorganic/1",
+			json!({"BodyID": 2, "ScanType": "Log", "Species": "$Codex_Ent_Bacterial_01_Name;"}),
+			None,
+			true,
+		),
+		("commodity/3", trade("commodities", PORT), Some(PORT), true),
+		(
+			"outfitting/2",
+			trade("modules", CARRIER),
+			Some(CARRIER),
+			true,
+		),
+		("outfitting/3", trade("modules", PORT), Some(PORT), true),
+		("shipyard/2", trade("ships", PORT), Some(PORT), true),
+		// A port stays where it is, and a carrier may have left.
+		(
+			"dockinggranted/1",
+			station(PORT, "Unknown"),
+			Some(PORT),
+			true,
+		),
+		(
+			"dockingdenied/1",
+			station(PORT, "Coriolis"),
+			Some(PORT),
+			true,
+		),
+		(
+			"dockinggranted/1",
+			station(CARRIER, "FleetCarrier"),
+			Some(CARRIER),
+			false,
+		),
+		(
+			"dockingdenied/1",
+			station(CARRIER, "Unknown"),
+			Some(CARRIER),
+			false,
+		),
+		(
+			"fcmaterials_journal/1",
+			materials.clone(),
+			Some(CARRIER),
+			false,
+		),
+		("fcmaterials_capi/1", materials, Some(CARRIER), false),
+		// Nobody has to fly a plotted route.
+		(
+			"navroute/1",
+			json!({"Route": [{"StarSystem": NAME, "SystemAddress": ADDRESS, "StarPos": POSITION}]}),
+			None,
+			false,
+		),
+	]
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn one_rule_says_when_things_were_last_seen() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	let dock = |id: i64, kind: &str| {
+		let fields = json!({"event": "Docked", "MarketID": id, "StationName": "Example", "StationType": kind});
+		eddn("journal/1", "2026-01-01T00:00:00Z", &fields)
+	};
+	writer
+		.messages(vec![dock(PORT, "Coriolis"), dock(CARRIER, "FleetCarrier")])
+		.await?;
+	let mut expected = [
+		"2026-01-01 00:00:00".to_owned(),
+		"2026-01-01 00:00:00".into(),
+		"2026-01-01 00:00:00".into(),
+	];
+	for (hour, (schema, fields, station, is_seen)) in (1..).zip(each_kind()) {
+		let (day, hour) = (2 + hour / 24, hour % 24);
+		let at = format!("2026-01-{day:02}T{hour:02}:00:00Z");
+		let merged = writer.messages(vec![eddn(schema, &at, &fields)]).await?;
+		assert_eq!(merged.reports, 1, "{schema} {fields}");
+		let at = format!("2026-01-{day:02} {hour:02}:00:00");
+		if is_seen {
+			expected[0].clone_from(&at);
+		}
+		match station {
+			Some(PORT) => expected[1] = at,
+			Some(_) => expected[2] = at,
+			None => {}
+		}
+		let found: Vec<String> = sqlx::query_scalar(
+			"SELECT (at AT TIME ZONE 'UTC')::text FROM (
+				SELECT 0, updated_at FROM galaxy.system UNION ALL
+				SELECT id, updated_at FROM galaxy.station) AS t (id, at) ORDER BY id",
+		)
+		.fetch_all(&mut db)
+		.await?;
+		assert_eq!(found, expected, "{schema} {fields}");
+	}
+	Ok(())
+}
+
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn a_list_of_materials_does_not_place_the_carrier() -> Result<()> {
-	const CARRIER: i64 = 3_700_000_000;
 	let pg = IsolatedPostgres::start().await?;
 	let place = address_of(NAME).context("a name")?.parts().0;
 	// Docking at the carrier, in another system each time.

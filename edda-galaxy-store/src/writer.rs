@@ -7,9 +7,10 @@ use crate::{
 use anyhow::{Context, Result};
 use edda_galaxy_model::{
 	address::SystemAddress,
-	eddn::Message,
+	eddn::{Message, UNKNOWN_SCHEMA},
 	names::{Naming, address_of},
-	report::{BodyName, Ring, Source, StationReport, SystemReport, Unmapped},
+	report::{BodyName, Ring, Source, StationReport, SystemReport, Unmapped, Witness, can_move},
+	vocabulary::Code,
 };
 use sqlx::{Connection, PgConnection};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,8 @@ pub struct Written {
 	pub misplaced: u64,
 	/// Records or messages that could not be read or stored.
 	pub rejected: u64,
+	/// Messages of a kind that the model does not know.
+	pub unknown: u64,
 }
 
 /// What became of one message.
@@ -50,6 +53,7 @@ impl std::ops::AddAssign for Written {
 		self.unplaced += other.unplaced;
 		self.misplaced += other.misplaced;
 		self.rejected += other.rejected;
+		self.unknown += other.unknown;
 	}
 }
 
@@ -233,7 +237,10 @@ impl Writer {
 					named.push((system, (station, unmapped)));
 					Outcome::Unplaced
 				}
-				Message::Nothing(reason) => Outcome::Nothing(reason),
+				Message::Nothing(reason) => {
+					written.unknown += u64::from(reason == UNKNOWN_SCHEMA);
+					Outcome::Nothing(reason)
+				}
 			});
 		}
 		let hearsay = self.check_hearsay(&reports).await?;
@@ -394,29 +401,33 @@ impl Writer {
 		if stations.is_empty() {
 			return Ok(Vec::new());
 		}
+		let kind = |station: &StationReport| station.kind.as_ref().and_then(Code::known);
 		let ids: Vec<_> = stations.iter().map(|(station, _)| station.id).collect();
-		let stored: Vec<(i64, i64)> =
-			sqlx::query_as("SELECT id, system_address FROM galaxy.station WHERE id = ANY($1)")
-				.bind(ids)
-				.fetch_all(&mut self.db)
-				.await?;
-		let mut systems: HashMap<_, _> = placed
+		let stored: Vec<(i64, i64, Option<i16>)> = sqlx::query_as(
+			"SELECT id, system_address, kind FROM galaxy.station WHERE id = ANY($1)",
+		)
+		.bind(ids)
+		.fetch_all(&mut self.db)
+		.await?;
+		let mut known: HashMap<_, _> = placed
 			.iter()
 			.flatten()
-			.flat_map(|report| report.stations.iter().map(|one| (one.id, report.address)))
+			.flat_map(|report| {
+				let stations = report.stations.iter();
+				stations.map(|one| (one.id, (report.address, kind(one))))
+			})
 			.collect();
-		systems.extend(
-			stored
-				.into_iter()
-				.filter_map(|(id, address)| Some((id, SystemAddress::from_i64(address)?))),
-		);
+		known.extend(stored.into_iter().filter_map(|(id, address, kind)| {
+			Some((id, (SystemAddress::from_i64(address)?, kind)))
+		}));
 		Ok(stations
 			.into_iter()
 			.map(|(station, unmapped)| {
-				let address = *systems.get(&station.id)?;
+				let &(address, known_kind) = known.get(&station.id)?;
 				let mut report = SystemReport::new(address, Source::Eddn, station.observed_at);
-				// The carrier can be in another system by now.
-				report.is_sighting = false;
+				report.witness = Witness::AtStation {
+					can_move: can_move(known_kind.or(kind(&station))),
+				};
 				report.place_is_hearsay = true;
 				report.stations.push(*station);
 				report.unmapped = unmapped;

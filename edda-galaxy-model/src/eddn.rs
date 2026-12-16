@@ -6,8 +6,8 @@ use crate::{
 		BodyKind, BodyName, CarrierSighting, Claims, Composition, Conflict, ConflictSide,
 		FactionPresence, Factions, Market, MarketItem, MaterialOffer, MaterialOffers, Orbit,
 		Organism, Pads, PowerReport, Ring, RingSignals, Scan, Signals, Society, Source,
-		StationReport, Stock, SystemReport, SystemSignal, Time, Unmapped, is_plausible_time,
-		parse_time, ring_ordinal,
+		StationReport, Stock, SystemReport, SystemSignal, Time, Unmapped, Witness,
+		is_plausible_time, parse_time, ring_ordinal,
 	},
 	source::{Pairs, Text, source},
 	units::{GRAVITY_G, METERS_PER_AU, PASCALS_PER_ATM, SECONDS_PER_DAY, on_grid, real},
@@ -38,6 +38,10 @@ pub enum Message {
 	/// The message has nothing for the model, for the reason given.
 	Nothing(&'static str),
 }
+
+/// Why a message of a schema that this module does not know has nothing. New kinds
+/// of messages show up here first.
+pub const UNKNOWN_SCHEMA: &str = "an unknown schema";
 
 #[derive(Deserialize)]
 struct Envelope<'a> {
@@ -271,12 +275,22 @@ source! {
 		"SystemAddress" => address: u64,
 		"StarPos" => position: [f64; 3],
 		"BodyID" => body_id: i16,
+		"ScanType" => step: Text<'a>,
 		"Species" => species: Text<'a>,
 		"Variant" => variant: Text<'a>,
 		"Genus" => genus: Text<'a>,
 	}
 	// Where on the surface the sample was taken is not kept.
-	ignore "event", "horizons", "odyssey", "BodyName", "ScanType", "Latitude", "Longitude";
+	ignore "event", "horizons", "odyssey", "BodyName", "Latitude", "Longitude";
+
+	// Which pad was free, or why the ship could not land, is about the ship.
+	struct Docking {
+		"timestamp" => observed_at: Text<'a>,
+		"MarketID" => market_id: i64,
+		"StationName" => name: Text<'a>,
+		"StationType" => station_type: Text<'a>,
+	}
+	ignore "event", "horizons", "odyssey", "LandingPad", "Reason";
 
 	struct Trade {
 		"timestamp" => observed_at: Text<'a>,
@@ -407,7 +421,8 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 			"fcmaterials_journal/1" | "fcmaterials_capi/1" => {
 				materials(serde_json::from_str(text)?)?
 			}
-			_ => Message::Nothing("a schema without facts for the model"),
+			"dockinggranted/1" | "dockingdenied/1" => docking(serde_json::from_str(text)?)?,
+			_ => Message::Nothing(UNKNOWN_SCHEMA),
 		})
 	};
 	read().with_context(|| schema.to_owned())
@@ -992,7 +1007,7 @@ fn route(raw: RawRoute<'_>) -> Result<Message> {
 		.into_iter()
 		.map(|hop| {
 			let mut report = system(hop.system.as_ref(), hop.address, hop.position, observed_at)?;
-			report.is_sighting = false;
+			report.witness = Witness::OnRoute;
 			keep(&mut report.unmapped, "", "Route.", hop.unmapped);
 			report.star_class = code(&BODY_CLASS, hop.star_class.as_ref());
 			Ok(report)
@@ -1036,6 +1051,10 @@ fn settlement(raw: Settlement<'_>) -> Result<Message> {
 }
 
 fn organism(raw: OrganicScan<'_>) -> Result<Message> {
+	// Analyzing follows two samples that say the same, and can be done elsewhere.
+	if !matches!(raw.step.as_deref(), Some("Log" | "Sample")) {
+		return Ok(Message::Nothing("not a sample of an organism"));
+	}
 	let observed_at = time(raw.observed_at.as_ref())?;
 	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
 	let body_id = raw.body_id.context("the body has no ID")?;
@@ -1105,6 +1124,26 @@ fn trade(raw: Trade<'_>) -> Result<Message> {
 	});
 	Ok(Message::Station {
 		system: Some(boxed(&system)),
+		station: Box::new(station),
+		unmapped,
+	})
+}
+
+/// An answer to a request to dock. It does not say where the station is.
+fn docking(raw: Docking<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let id = raw.market_id.context("the station has no market ID")?;
+	let mut unmapped = Vec::new();
+	keep(&mut unmapped, &format!("station {id}"), "", raw.unmapped);
+	let mut station = StationReport::new(id, observed_at);
+	station.name = raw
+		.name
+		.as_ref()
+		.filter(|name| !name.trim().is_empty())
+		.map(boxed);
+	station.kind = station_type(raw.station_type.as_ref());
+	Ok(Message::Station {
+		system: None,
 		station: Box::new(station),
 		unmapped,
 	})

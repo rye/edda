@@ -114,7 +114,7 @@ fn application_futures_remain_send() {
 			allow_inferred_pads: false,
 			max_arrival_ls: None,
 		};
-		send(crate::find_commodity(db, &q));
+		send(crate::tiered::find_commodity(db, &q));
 	}
 	let _ = check;
 }
@@ -463,7 +463,7 @@ async fn proof() -> Result<()> {
 		f["expected"]["query_temperature_time"]
 	);
 	assert!(
-		crate::find_commodity(
+		crate::tiered::find_commodity(
 			&mut reader,
 			&CommodityQuery {
 				commodity: "gold".into(),

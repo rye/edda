@@ -202,8 +202,7 @@ To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-
 if it was started. Then stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
 drops can block access to the entity table.
-Station and commodity searches also need `galaxy_system_xz`. Without it they
-scan the whole table and can time out, so roll the API back first. Online
+The API's system search also needs `galaxy_system_xz`, so stop using it first. Online
 migrations form one ordered history, so first roll back migration 0062 and any
 later online migration. Otherwise the migrators refuse the store with
 `unknown galaxy migration`.

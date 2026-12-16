@@ -1,8 +1,9 @@
 # Searches in the typed galaxy tables
 
 The API and the MCP bridge answer questions from the PostgreSQL schema `galaxy`
-([how it stores things](design/GALAXY-STORAGE.md)). The older searches
-([query guide](GALAXY-QUERY.md)) still read the older tables.
+([how it stores things](design/GALAXY-STORAGE.md)). The searches for
+[systems and exploration targets](GALAXY-QUERY.md) with their own routes still
+read the older tables.
 
 | MCP tool | API route `/v1/galaxy/search/…` | Question |
 | --- | --- | --- |

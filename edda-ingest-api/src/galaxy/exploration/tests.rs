@@ -140,7 +140,7 @@ async fn both_routes_search_every_kind_with_a_restricted_reader() -> anyhow::Res
 	let mut db = database.connect().await?;
 	insert_targets(&mut db).await?;
 	let options = database.options().options([("lock_timeout", "0")]);
-	let pool = pool_with_options(options.username("exploration_reader"), None, false);
+	let pool = pool_with_options(options.username("exploration_reader"), false);
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
 	record_location(&app, "Synthetic", [3.0, 4.0, 10.0])?;

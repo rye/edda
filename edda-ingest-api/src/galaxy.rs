@@ -1,21 +1,17 @@
-//! Commodity queries near explicit or confirmed commander XYZ through a dedicated pool.
+//! Galaxy searches and reads through a dedicated pool.
 use crate::App;
 use axum::{
 	Json, Router,
 	extract::{DefaultBodyLimit, Path as AxumPath, State},
-	http::{HeaderMap, StatusCode},
+	http::StatusCode,
 	routing::{get, post},
 };
-use edda_domain::query::{CommodityQuery, StationQuery};
 use serde_json::{Value, json};
 use sqlx::{
 	PgPool,
 	postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{
-	path::{Path, PathBuf},
-	time::Duration,
-};
+use std::time::Duration;
 
 mod batch;
 mod directory;
@@ -42,26 +38,18 @@ pub(crate) fn router(
 	Ok(router_with_pool(app, pool))
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct PoolConfig<'a> {
 	pub(crate) database: Option<&'a str>,
 	pub(crate) user: Option<&'a str>,
 	pub(crate) host: Option<&'a str>,
 	pub(crate) port: Option<u16>,
 	pub(crate) allow_privileged_login: bool,
-	pub(crate) ledger: Option<PathBuf>,
 }
 pub(crate) fn reader_pool(config: PoolConfig<'_>) -> anyhow::Result<Option<PgPool>> {
-	anyhow::ensure!(
-		!config.allow_privileged_login || config.ledger.is_none(),
-		"privileged galaxy login is only available for legacy queries"
-	);
 	match (config.database, config.user) {
 		(None, None)
-			if config.host.is_none()
-				&& config.port.is_none()
-				&& !config.allow_privileged_login
-				&& config.ledger.is_none() =>
+			if config.host.is_none() && config.port.is_none() && !config.allow_privileged_login =>
 		{
 			Ok(None)
 		}
@@ -80,37 +68,16 @@ pub(crate) fn reader_pool(config: PoolConfig<'_>) -> anyhow::Result<Option<PgPoo
 					config.host,
 					config.port,
 				)?,
-				config.ledger,
 				config.allow_privileged_login,
 			)))
 		}
 		_ => anyhow::bail!("galaxy database and reader user must be configured together"),
 	}
 }
-async fn set_ledger(db: &mut sqlx::PgConnection, path: PathBuf) -> Result<(), sqlx::Error> {
-	let text = tokio::task::spawn_blocking(move || -> anyhow::Result<String> {
-		Ok(serde_json::to_string(
-			&edda_galaxy::tiered::load_market_ledger(&path)?,
-		)?)
-	})
-	.await
-	.map_err(|_| sqlx::Error::Protocol("market ledger read unavailable".into()))?
-	.map_err(|_| sqlx::Error::Protocol("market ledger invalid or unavailable".into()))?;
-	sqlx::query("SELECT set_config('edda.market_ledger',$1,false)")
-		.bind(text)
-		.execute(db)
-		.await?;
-	Ok(())
-}
-pub(crate) fn pool_with_options(
-	options: PgConnectOptions,
-	ledger: Option<PathBuf>,
-	allow_privileged_login: bool,
-) -> PgPool {
+pub(crate) fn pool_with_options(options: PgConnectOptions, allow_privileged_login: bool) -> PgPool {
 	let options = options.application_name("edda-api-galaxy-reader");
-	match ledger {
-		Some(path) => tiered_pool_with_options(options, path),
-		None if allow_privileged_login => PgPoolOptions::new()
+	if allow_privileged_login {
+		return PgPoolOptions::new()
 			.max_connections(2)
 			.acquire_timeout(Duration::from_secs(3))
 			.connect_lazy_with(options.options([
@@ -119,13 +86,13 @@ pub(crate) fn pool_with_options(
 				("statement_timeout", "5000"),
 				("work_mem", "4MB"),
 				("search_path", "pg_catalog,public"),
-			])),
-		None => edda_catalog::reader_scope::public_reader_pool(
-			options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
-			"galaxy reader capability audit refused",
-			Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
-		),
+			]));
 	}
+	edda_catalog::reader_scope::public_reader_pool(
+		options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
+		"galaxy reader capability audit refused",
+		Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
+	)
 }
 
 async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
@@ -140,70 +107,9 @@ async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> Result<(), 
 	Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TieredReaderStep {
-	MarketQueryAudit,
-	SchemaAudit,
-	RefreshLedger,
-}
-
-impl TieredReaderStep {
-	async fn run(self, db: &mut sqlx::PgConnection, ledger: &Path) -> Result<(), sqlx::Error> {
-		match self {
-			Self::MarketQueryAudit => edda_catalog::reader_scope::verify_market_query_reader(db)
-				.await
-				.map_err(|_| sqlx::Error::Protocol("tiered query capability audit refused".into())),
-			Self::SchemaAudit => edda_galaxy::tiered::audit_tiered(db)
-				.await
-				.map_err(|_| sqlx::Error::Protocol("tiered schema audit refused".into())),
-			Self::RefreshLedger => set_ledger(db, ledger.to_path_buf()).await,
-		}
-	}
-}
-
-const TIERED_AFTER_CONNECT: [TieredReaderStep; 3] = [
-	TieredReaderStep::MarketQueryAudit,
-	TieredReaderStep::SchemaAudit,
-	TieredReaderStep::RefreshLedger,
-];
-const TIERED_BEFORE_ACQUIRE: TieredReaderStep = TieredReaderStep::RefreshLedger;
-
-fn tiered_pool_with_options(options: PgConnectOptions, ledger: PathBuf) -> PgPool {
-	let options = options.options([
-		("default_transaction_read_only", "off"),
-		("edda.galaxy_layout", "tiered-v1"),
-		("statement_timeout", "5000"),
-		("work_mem", "4MB"),
-		("search_path", "pg_catalog,public"),
-	]);
-	let on_connect = ledger.clone();
-	PgPoolOptions::new()
-		.max_connections(2)
-		.acquire_timeout(Duration::from_secs(3))
-		.after_connect(move |db, _| {
-			let path = on_connect.clone();
-			Box::pin(async move {
-				for step in TIERED_AFTER_CONNECT {
-					step.run(db, &path).await?;
-				}
-				Ok(())
-			})
-		})
-		.before_acquire(move |db, _| {
-			let path = ledger.clone();
-			Box::pin(async move {
-				TIERED_BEFORE_ACQUIRE.run(db, &path).await?;
-				Ok(true)
-			})
-		})
-		.connect_lazy_with(options)
-}
-
 pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
-			.route("/v1/galaxy/find-commodity", post(find))
-			.route("/v1/galaxy/find-station", post(find_station))
 			.route("/v1/galaxy/find-system", post(system_search::find))
 			.route(
 				"/v1/galaxy/find-exploration-target",
@@ -224,14 +130,11 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	.with_state(Galaxy { app, pool })
 }
 
-/// Commodity, station, system and exploration searches for the dashboard, with
-/// the API routes' handlers and bounds. The dashboard mounts these with its own reader
+/// Galaxy searches for the dashboard, with the API routes' handlers and bounds. The dashboard mounts these with its own reader
 /// credential, so trusted-device sessions authorize them like other feeds.
 pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
-			.route("/v1/dashboard/search/commodities", post(find))
-			.route("/v1/dashboard/search/stations", post(find_station))
 			.route("/v1/dashboard/search/systems", post(system_search::find))
 			.route("/v1/dashboard/search/exploration", post(exploration::find))
 			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
@@ -294,78 +197,6 @@ async fn system(
 		.ok_or_else(|| error(StatusCode::NOT_FOUND, "system_not_found"))
 }
 
-async fn find(
-	State(state): State<Galaxy>,
-	headers: HeaderMap,
-	body: axum::body::Bytes,
-) -> Result<Json<Value>, Error> {
-	if !state.app.credentials.reader.authorizes(&headers) {
-		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
-	}
-	// Include confirmed-position resolution in the deadline so the MCP's
-	// eight-second HTTP budget can receive a bounded API response.
-	tokio::time::timeout(Duration::from_secs(7), find_query(state, body))
-		.await
-		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?
-}
-async fn find_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value>, Error> {
-	let query: CommodityQuery = serde_json::from_slice(&body)
-		.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_commodity_query"))?;
-	if !query.is_valid() {
-		return Err(error(StatusCode::BAD_REQUEST, "invalid_commodity_query"));
-	}
-	let (center, context) = resolve_center(&state, query.center).await?;
-	let pool = state
-		.pool
-		.as_ref()
-		.ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_unavailable"))?;
-	let commodity_symbol: String = query
-		.commodity
-		.trim()
-		.trim_start_matches('$')
-		.trim_end_matches(';')
-		.trim_end_matches("_name")
-		.chars()
-		.filter(char::is_ascii_alphanumeric)
-		.flat_map(char::to_lowercase)
-		.collect();
-	let operation = async {
-		let mut db = pool.acquire().await?;
-		edda_galaxy::find_commodity(
-			&mut db,
-			&edda_galaxy::CommodityQuery {
-				commodity: query.commodity,
-				center_ly: center,
-				radius_ly: query.radius_ly,
-				limit: query.limit,
-				min_stock: query.min_stock,
-				side: query.side,
-				min_demand: query.min_demand,
-				quantity: query.quantity,
-				max_age_seconds: query.max_age_seconds,
-				include_carriers: query.include_carriers,
-				min_pad: query.min_pad,
-				allow_inferred_pads: query.allow_inferred_pads,
-				max_arrival_ls: query.max_arrival_ls,
-			},
-		)
-		.await
-	};
-	let mut value = operation.await.map_err(|error| query_failure(&error))?;
-	if let Some(results) = value["results"].as_array_mut() {
-		for row in results {
-			row["commodity_symbol"] = json!(commodity_symbol);
-			let age = row["timestamp"]
-				.as_str()
-				.and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-				.and_then(|d| u64::try_from(d.timestamp()).ok())
-				.and_then(|at| crate::now().checked_sub(at));
-			row["observation_age_seconds"] = json!(age);
-		}
-	}
-	value["center_context"] = context;
-	Ok(Json(value))
-}
 /// `PostgreSQL` cancels a search at the pool's statement timeout, usually before
 /// the request deadline. Report both as a timeout: a smaller search can succeed.
 /// Waiting too long for a pool connection means other searches hold them all.
@@ -417,40 +248,9 @@ async fn resolve_center(
 	Ok(resolved)
 }
 
-async fn find_station(
-	State(state): State<Galaxy>,
-	body: axum::body::Bytes,
-) -> Result<Json<Value>, Error> {
-	tokio::time::timeout(Duration::from_secs(7), station_query(state, body))
-		.await
-		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?
-}
-
-async fn station_query(state: Galaxy, body: axum::body::Bytes) -> Result<Json<Value>, Error> {
-	let query: StationQuery = serde_json::from_slice(&body)
-		.map_err(|_| error(StatusCode::BAD_REQUEST, "invalid_station_query"))?;
-	if !query.is_valid() {
-		return Err(error(StatusCode::BAD_REQUEST, "invalid_station_query"));
-	}
-	let (center, context) = resolve_center(&state, query.center).await?;
-	let pool = state
-		.pool
-		.as_ref()
-		.ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_unavailable"))?;
-	let operation = async {
-		let mut db = pool.acquire().await?;
-		edda_galaxy::find_station(&mut db, &query, center).await
-	};
-	let mut value = operation.await.map_err(|error| query_failure(&error))?;
-	value["center_context"] = context;
-	Ok(Json(value))
-}
 #[cfg(test)]
 #[path = "galaxy_pool_tests.rs"]
 mod pool_tests;
-#[cfg(test)]
-#[path = "galaxy_tiered_tests.rs"]
-mod tiered_tests;
 
 #[cfg(test)]
 mod reader_pool_tests {
@@ -484,34 +284,4 @@ mod reader_pool_tests {
 			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog,public",
 		);
 	}
-
-	#[tokio::test]
-	async fn tiered_galaxy_uses_its_own_lazy_writable_reader_settings() {
-		let pool = reader_pool(PoolConfig {
-			database: Some("fixture_galaxy"),
-			user: Some("fixture_reader"),
-			ledger: Some("fixture-market-ledger.json".into()),
-			..PoolConfig::default()
-		})
-		.unwrap()
-		.unwrap();
-		assert_lazy_pool(
-			&pool,
-			"-c default_transaction_read_only=off -c edda.galaxy_layout=tiered-v1 -c statement_timeout=5000 -c work_mem=4MB -c search_path=pg_catalog,public",
-		);
-	}
-
-	#[test]
-	fn tiered_galaxy_audits_before_loading_and_refreshing_the_ledger() {
-		use TieredReaderStep::{MarketQueryAudit, RefreshLedger, SchemaAudit};
-
-		assert_eq!(
-			TIERED_AFTER_CONNECT,
-			[MarketQueryAudit, SchemaAudit, RefreshLedger]
-		);
-		assert_eq!(TIERED_BEFORE_ACQUIRE, RefreshLedger);
-	}
 }
-
-#[cfg(test)]
-mod station_tests;

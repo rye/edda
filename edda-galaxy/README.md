@@ -156,15 +156,13 @@ and dedicated schemas are enumerated in `ingest_eddn`. Scientific fields with
 unverified/different units remain separately named.
 
 Entity provenance stores a revision dictionary and base/exception field map.
-`expand_provenance` and `find_commodity` return expanded public provenance.
-`find_station` returns field observation times for the projected capabilities.
+`expand_provenance` returns expanded public provenance.
 `find_system` finds the nearest systems by name, star class, body count,
 population, allegiance or age, and reports how far it searched. See the
 [system query contract](../docs/GALAXY-QUERY.md#nearest-system-queries).
 `find_exploration_target` finds the nearest bodies by estimated value, by
 biological signals, or landable with no footfall reported. See the
 [exploration query contract](../docs/GALAXY-QUERY.md#nearest-exploration-targets).
-See the [station query contract](../docs/GALAXY-QUERY.md#nearest-station-queries).
 Winner evidence refs update after entity locks in hash order; cleanup only removes
 zero-reference evidence. Retained winners keep their source/time/hash permanently.
 
@@ -281,9 +279,8 @@ An older message therefore never moves a carrier back, although its list can
 still be the newest one known. Without the table nothing is merged, and the
 outcome is `unsupported_schema`, so the message stays held.
 
-`read_station_stock` returns the lists of one station, and `find_stock` the
-nearest stations that list a symbol, within at most 100 Ly. Both are library
-functions without an API route. Spansh records have their own `outfitting` and
+Nothing searches these lists. Modules and ships are found in
+[the typed tables](../docs/GALAXY-SEARCH.md). Spansh records have their own `outfitting` and
 `shipyard` lists; `read_system` returns those, and this table does not have them
 yet.
 
@@ -317,10 +314,6 @@ A message never creates, renames or moves a carrier, and writes no `entity` or
 callsign is the station's name already, and the display name is not stored. A
 list with an impossible entry is rejected as implausible: a missing name, a
 negative or fractional number, or a symbol that one side repeats.
-
-`find_stock` with either kind returns the nearest carriers that sell or buy a
-material, with the price, the quantity and the time of the list. A carrier
-appears at its last reported position, and may have moved since.
 
 ## Validation and measurement
 

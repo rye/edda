@@ -13,9 +13,16 @@ tool schemas; documentation does not prove a tool is exposed in this session.
 
 - Location: `get_commander_context`; retain confirmed-position evidence and gaps.
   An explicit query center is distinct from a destination or selected body.
-- Buying commodities: `find_commodity` queries the local public galaxy store.
-  It does not query Inara or fetch upstream stock. Engineering materials instead
-  use `search_bodies` and `get_material_inventory`.
+- Buying and selling: `galaxy_markets` searches the local public galaxy tables.
+  It does not query Inara or fetch upstream stock. It orders by price and leaves
+  out carriers: set `order` to `distance` for the nearest, and
+  `station.include_carriers` to count carriers. `min_quantity` is 1 by default;
+  0 also finds markets that reported nothing left. Give `min_pad` and
+  `max_arrival_ls` in `station`.
+- Stations: `galaxy_stations` by services, modules (class and rating), ships,
+  pads, economy or owner. `galaxy_terms` lists the values that a filter knows.
+- Engineering materials: `galaxy_materials` and `search_bodies` for where to
+  collect them, `get_material_inventory` for what the commander has.
 - Captured markets: `list_market_snapshots`, filtered by exact market ID when
   known, then `get_game_file(name="Market.json", snapshot_id=...)`. The latest
   file may belong to another station; select immutable history for station-specific
@@ -49,7 +56,8 @@ public result. Match stable market ID, system/world and original observation
 time; names alone cannot resolve carrier relocation. Read snapshot commodities:
 the index only establishes that a snapshot exists. Compare source times rather
 than receipt times. Preserve observed zero stock; a newer zero must not be hidden
-by an older positive-stock public search. Missing stock is unknown. Do not assume
+by an older positive-stock public search. `galaxy_read_station` with `market` shows
+the public report of one station with its `market_at`. Missing stock is unknown. Do not assume
 the proposed unified market resolver is deployed.
 
 Identify the source and age when an observation changes a recommendation. State
@@ -68,5 +76,5 @@ migrate, grant roles or download sources just to inspect a result. `search_bodie
 can submit hydration intent: use its exposed opt-out for pure reads, and never
 treat a receipt as completed hydration.
 
-Read `docs/GALAXY-QUERY.md`, `docs/COMPANION-FILES.md`,
+Read `docs/GALAXY-SEARCH.md`, `docs/GALAXY-QUERY.md`, `docs/COMPANION-FILES.md`,
 `docs/CONSTRUCTION-QUERIES.md` and `docs/MATERIAL-QUERY.md` as relevant.

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+	App,
 	galaxy::{
 		pool_with_options,
 		system_search::tests::{call, json_body, request, routes},
@@ -9,7 +10,7 @@ use crate::{
 use axum::Router;
 use edda_galaxy_model::spansh;
 use edda_galaxy_store::{Writer, create_tables, install};
-use edda_test_support::IsolatedPostgres;
+use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use tower::ServiceExt;
 
 const API: &str = "/v1/galaxy/search";
@@ -57,10 +58,9 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 		.await?;
 	edda_galaxy::grant_reader(&mut db, "typed_reader").await?;
 	let options = database.options().options([("lock_timeout", "0")]);
-	let pool = pool_with_options(options.username("typed_reader"), None, false);
+	let pool = pool_with_options(options.username("typed_reader"), false);
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
-	record_location(&app, "Synthetic", [30.0, 4.0, 0.0])?;
 	let router = routes(&app, Some(pool));
 	let systems = format!("{API}/systems");
 	let query = json!({"center": [0, 0, 0]});
@@ -94,8 +94,13 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 		.reports(vec![spansh::read(record.to_string().as_bytes())?])
 		.await?;
 
+	let response = call(&router, &systems, &json!({})).await;
+	assert_eq!(response.status(), StatusCode::CONFLICT);
+	record_location(&app, "Synthetic", [30.0, 4.0, 0.0])?;
 	places_to_start_from(&router, &query).await;
 	every_kind(&router, &query).await;
+	readers_with_other_rights_are_refused(&database, &mut db, &app, &query).await?;
+	failures_are_told_apart(&mut db).await?;
 	pg.stop().await?;
 	Ok(())
 }
@@ -184,4 +189,56 @@ async fn every_kind(router: &Router, query: &Value) {
 		let value = json_body(response).await;
 		assert!(value["detail"].as_str().unwrap().contains(hint), "{value}");
 	}
+}
+
+/// A read-only session is not enough, because a reader can turn it off.
+async fn readers_with_other_rights_are_refused(
+	database: &IsolatedDatabase,
+	db: &mut sqlx::PgConnection,
+	app: &App,
+	query: &Value,
+) -> anyhow::Result<()> {
+	for (allow, forbid) in [
+		(
+			"GRANT UPDATE ON edda_galaxy.entity TO typed_reader",
+			"REVOKE UPDATE ON edda_galaxy.entity FROM typed_reader",
+		),
+		(
+			"CREATE FUNCTION edda_galaxy.unsafe_fixture() RETURNS integer
+				LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'",
+			"DROP FUNCTION edda_galaxy.unsafe_fixture()",
+		),
+	] {
+		for (sql, expected) in [
+			(allow, StatusCode::SERVICE_UNAVAILABLE),
+			(forbid, StatusCode::OK),
+		] {
+			sqlx::raw_sql(sql).execute(&mut *db).await?;
+			let options = database.options().username("typed_reader");
+			let router = routes(app, Some(pool_with_options(options, false)));
+			let response = call(&router, &format!("{API}/systems"), query).await;
+			assert_eq!(response.status(), expected, "{sql}");
+		}
+	}
+	Ok(())
+}
+
+async fn failures_are_told_apart(db: &mut sqlx::PgConnection) -> anyhow::Result<()> {
+	sqlx::query("SET statement_timeout='20ms'")
+		.execute(&mut *db)
+		.await?;
+	for (sql, code) in [
+		("SELECT pg_sleep(5)", "galaxy_query_timeout"),
+		("SELECT missing_column", "galaxy_query_unavailable"),
+	] {
+		let failure = sqlx::query(sql).execute(&mut *db).await.unwrap_err();
+		let (status, Json(body)) = query_failure(&failure.into());
+		assert_eq!(
+			(status, body),
+			(StatusCode::SERVICE_UNAVAILABLE, json!({"error": code}))
+		);
+	}
+	let (_, Json(body)) = query_failure(&sqlx::Error::PoolTimedOut.into());
+	assert_eq!(body, json!({"error": "galaxy_query_busy"}));
+	Ok(())
 }

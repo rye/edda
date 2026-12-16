@@ -136,7 +136,7 @@ async fn proof() -> Result<()> {
 	tiered::markets::ingest(&mut owner, &input.commerce, &now, &charges).await?;
 	sqlx::query("SELECT set_config('edda.galaxy_layout','tiered-v1',false),set_config('edda.market_ledger',$1,false)")
 		.bind(serde_json::to_string(&charges)?).execute(&mut reader).await?;
-	let result = edda_galaxy::find_commodity(
+	let result = tiered::find_commodity(
 		&mut reader,
 		&edda_galaxy::CommodityQuery {
 			commodity: "gold".into(),

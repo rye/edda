@@ -699,7 +699,11 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 		.bind([steel.clone(), rares.clone()].concat())
 		.execute(&mut *db)
 		.await?;
-	sqlx::raw_sql("ANALYZE galaxy.station; ANALYZE galaxy.market")
+	sqlx::raw_sql("ANALYZE galaxy.station")
+		.execute(&mut *db)
+		.await?;
+	// An index tells only of pages that were vacuumed which rows are there.
+	sqlx::raw_sql("VACUUM (ANALYZE) galaxy.market")
 		.execute(&mut *db)
 		.await?;
 	for (radius_ly, rare, side, order) in [
@@ -747,17 +751,10 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 		assert!(start.elapsed() <= most, "{search:?}");
 		assert_eq!(ids(&found), expected, "{search:?}");
 		assert_eq!(expected.len(), 100);
-		// It ends when it has enough. The third of the stations that are carriers
-		// have the best prices, and it has to pass them.
+		// The third of the stations that are carriers have the best prices. It passes
+		// them in the index, and reads little more than the answer.
 		let read = reads(db, "market").await? - before;
-		let carriers = if order == MarketOrder::Price {
-			13_334
-		} else {
-			0
-		};
-		let kinds = if rare { 2 } else { 1 };
-		println!("{radius_ly} {rare} {side:?} {order:?}: {read}");
-		assert!(read < (carriers + 5_000) * kinds, "{search:?} read {read}");
+		assert!(read <= 400, "{search:?} read {read}");
 	}
 	Ok(())
 }

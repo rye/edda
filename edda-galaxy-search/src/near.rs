@@ -190,15 +190,17 @@ const FEW: i64 = 1_000;
 
 /// From this radius in light-years a statement that reads the best first is tried
 /// before the walk. Nearer, too few of the best are within the radius, and farther
-/// a walk reads too many stations.
-const WIDE: f64 = 50.0;
+/// a walk reads too many stations, of which there are a thousand within 16
+/// light-years of Sol.
+const WIDE: f64 = 10.0;
 
 /// How to search the whole radius at once, without walking.
 pub(crate) enum Otherwise {
 	/// Selects the IDs of the stations that can match. If there are only a few,
 	/// the answer comes from them.
 	Few(QueryBuilder<'static, Postgres>),
-	/// Gives the answer with the best first, so a wide radius ends early.
+	/// Gives the answer without the map. If the rows are ranked, it reads the best
+	/// first, so a wide radius ends early.
 	Whole(QueryBuilder<'static, Postgres>),
 }
 
@@ -256,7 +258,7 @@ pub(crate) fn walk_or<'a>(
 		};
 		match otherwise {
 			None => walk_unchecked(db, near, best, time, &statement).await,
-			Some(first @ Otherwise::Whole(_)) if near.radius_ly >= WIDE => {
+			Some(first @ Otherwise::Whole(_)) if best == Best::Ranked && near.radius_ly >= WIDE => {
 				match first.rows(db, near, time / 2, &statement).await? {
 					Some(rows) => whole(rows),
 					None => walk_unchecked(db, near, best, left(), &statement).await,

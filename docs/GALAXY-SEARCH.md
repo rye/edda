@@ -65,11 +65,13 @@ lists those that do.
 The answer has `rows`, nearest first unless the search ranks them. With
 `search_complete: false` the time was up: nothing is missing nearer than
 `searched_radius_ly`, and nothing is known beyond it. Ask again with a smaller
-radius or more filters, not with a higher limit. A commodity, module or ship that
-at most 1,000 stations trade is found in the whole radius, however large.
-`markets` in order of price reads the best prices first from a radius of 50
-light-years, so a commodity that every station trades has an answer too. `hotspots` answers with two such lists, `hotspots` and
-`markets`.
+radius or more filters, not with a higher limit. A module or ship that at
+most 1,000 stations sell is found in the whole radius, however large. `markets`
+reads the offers of the commodity from an index when the stations near the point
+take too long, and in order of price before them from a radius of 10 light-years.
+The index `market_supply` or `market_demand` of migration 0083 makes that fast, and
+`edda-galaxy-store install` builds both beside running work. `hotspots` answers with
+two such lists, `hotspots` and `markets`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
 which differs from a reported `none` or 0. Times such as `updated_at` and

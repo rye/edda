@@ -124,36 +124,33 @@ pub async fn find_markets(
 		query
 	};
 	let order = ") AS f ORDER BY f.rank DESC, f.distance, f.system_address, f.id, f.commodity_id";
-	let otherwise = match best {
-		Best::Nearest => {
-			let mut few = QueryBuilder::new("SELECT m.station_id FROM galaxy.market AS m WHERE ");
-			few.push(format!("{price} > 0 AND m.commodity_id = ANY("));
-			few.push_bind(commodities.clone()).push(")");
-			Otherwise::Few(few)
-		}
-		// Goes down the index of the prices of each commodity.
-		Best::Ranked => {
-			let whole = Shell::whole(near);
-			let mut query = answer();
-			query.push("SELECT b.* FROM unnest(");
-			query.push_bind(commodities.clone());
-			query.push(") AS c (id) CROSS JOIN LATERAL (SELECT t.*, ");
-			whole.distance(&mut query, "t");
-			query.push(format!(
-				" AS distance, {columns} FROM galaxy.market AS m
-				JOIN galaxy.station AS t ON t.id = m.station_id WHERE "
-			));
-			stations(&mut query, &whole);
-			query.push(" AND m.commodity_id = c.id");
-			offers(&mut query);
-			query.push(") AS b").push(order).push(" LIMIT ");
-			query.push_bind(limit);
-			Otherwise::Whole(query)
-		}
+	// Goes down the index of the prices of each commodity. All that this reads of
+	// an offer is in the index until it is clear which ones are the answer.
+	let whole = {
+		let whole = Shell::whole(near);
+		let mut query = answer();
+		query.push(format!("SELECT t.*, b.distance, {columns} FROM unnest("));
+		query.push_bind(commodities.clone());
+		query.push(") AS c (id) CROSS JOIN LATERAL (SELECT t.id, ");
+		whole.distance(&mut query, "t");
+		query.push(
+			" AS distance FROM galaxy.market AS m
+			JOIN galaxy.station AS t ON t.id = m.station_id WHERE ",
+		);
+		stations(&mut query, &whole);
+		query.push(" AND m.commodity_id = c.id");
+		offers(&mut query);
+		query.push(
+			") AS b JOIN galaxy.station AS t ON t.id = b.id
+			JOIN galaxy.market AS m ON m.station_id = b.id AND m.commodity_id = c.id",
+		);
+		query.push(order).push(" LIMIT ");
+		query.push_bind(limit);
+		Otherwise::Whole(query)
 	};
 	// Looks at the markets of one station after the other, the nearest first. If
 	// that is also the order of the answer, it ends when there are enough.
-	walk_or(db, near, best, time, Some(otherwise), |shell| {
+	walk_or(db, near, best, time, Some(whole), |shell| {
 		let mut query = answer();
 		query.push(format!("SELECT t.*, {columns} FROM (SELECT t.*, "));
 		shell.distance(&mut query, "t");

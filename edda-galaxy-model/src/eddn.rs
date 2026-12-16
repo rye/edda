@@ -3,20 +3,20 @@ use crate::{
 	address::SystemAddress,
 	names::{Naming, address_of, naming},
 	report::{
-		BodyKind, BodyName, CarrierSighting, Claims, Composition, Conflict, ConflictSide,
-		FactionPresence, Factions, Market, MarketItem, MaterialOffer, MaterialOffers, Orbit,
-		Organism, Pads, PowerReport, Ring, RingSignals, Scan, Signals, Society, Source,
+		BodyKind, BodyName, CarrierSighting, Claims, CodexSighting, Composition, Conflict,
+		ConflictSide, FactionPresence, Factions, Market, MarketItem, MaterialOffer, MaterialOffers,
+		Orbit, Organism, Pads, PowerReport, Ring, RingSignals, Scan, Signals, Society, Source,
 		StationReport, Stock, SystemReport, SystemSignal, Time, Unmapped, Witness,
 		is_plausible_time, parse_time, ring_ordinal,
 	},
 	source::{Pairs, Text, source},
 	units::{GRAVITY_G, METERS_PER_AU, PASCALS_PER_ATM, SECONDS_PER_DAY, on_grid, real},
 	vocabulary::{
-		ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, COMMODITY, CONFLICT_STATUS, CONFLICT_TYPE,
-		Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GAS, GOVERNMENT, HAPPINESS, LUMINOSITY,
-		MATERIAL, MODULE, ONFOOT_MATERIAL, POWER, POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP,
-		STATION_SERVICE, STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM,
-		Vocabulary,
+		ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, CODEX_REGION, COMMODITY, CONFLICT_STATUS,
+		CONFLICT_TYPE, Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GAS, GOVERNMENT, HAPPINESS,
+		LUMINOSITY, MATERIAL, MODULE, ONFOOT_MATERIAL, POWER, POWER_STATE, RESERVE, RING_CLASS,
+		SECURITY, SHIP, STATION_SERVICE, STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING,
+		VOLCANISM, Vocabulary,
 	},
 };
 use anyhow::{Context, Result, ensure};
@@ -292,6 +292,22 @@ source! {
 	}
 	ignore "event", "horizons", "odyssey", "LandingPad", "Reason";
 
+	// What the sender was paid, and where on the surface they were.
+	struct CodexEntry {
+		"timestamp" => observed_at: Text<'a>,
+		"System" => system: Text<'a>,
+		"SystemAddress" => address: u64,
+		"StarPos" => position: [f64; 3],
+		"BodyID" => body_id: i16,
+		"EntryID" => entry_id: i64,
+		"Name" => name: Text<'a>,
+		"Category" => category: Text<'a>,
+		"SubCategory" => subcategory: Text<'a>,
+		"Region" => region: Text<'a>,
+	}
+	ignore "event", "horizons", "odyssey", "BodyName", "Latitude", "Longitude",
+		"NearestDestination", "VoucherAmount", "Traits";
+
 	struct Trade {
 		"timestamp" => observed_at: Text<'a>,
 		"systemName" => system: Text<'a>,
@@ -421,11 +437,27 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 			"fcmaterials_journal/1" | "fcmaterials_capi/1" => {
 				materials(serde_json::from_str(text)?)?
 			}
+			"codexentry/1" => codex(serde_json::from_str(text)?)?,
 			"dockinggranted/1" | "dockingdenied/1" => docking(serde_json::from_str(text)?)?,
 			_ => Message::Nothing(UNKNOWN_SCHEMA),
 		})
 	};
 	read().with_context(|| schema.to_owned())
+}
+
+/// The parts of an envelope that [`read`] uses, without who sent it. Equal
+/// messages give equal text, whoever passed them on.
+///
+/// # Errors
+/// Returns an error if this is not the envelope of a message.
+pub fn without_sender(envelope: &[u8]) -> Result<String> {
+	let envelope: Envelope<'_> = serde_json::from_slice(envelope)?;
+	let schema = serde_json::to_string(&*envelope.schema)?;
+	let version = serde_json::to_string(&envelope.header.game_version.as_deref())?;
+	let message = envelope.message;
+	Ok(format!(
+		r#"{{"$schemaRef":{schema},"header":{{"gameversion":{version}}},"message":{message}}}"#
+	))
 }
 
 fn time(text: Option<&Text<'_>>) -> Result<Time> {
@@ -1074,6 +1106,25 @@ fn organism(raw: OrganicScan<'_>) -> Result<Message> {
 		),
 		variant: raw.variant.as_ref().map(boxed),
 		genus: code(&BODY_SIGNAL, raw.genus.as_ref()),
+	});
+	Ok(Message::Systems(vec![report]))
+}
+
+fn codex(raw: CodexEntry<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
+	let entry_id = raw.entry_id.context("the codex entry has no ID")?;
+	let subject = format!("codex entry {entry_id}");
+	keep(&mut report.unmapped, &subject, "", raw.unmapped);
+	let symbol = |text: Option<&Text<'_>>| text.filter(|text| !text.trim().is_empty()).map(boxed);
+	report.codex.push(CodexSighting {
+		entry_id,
+		body_id: raw.body_id,
+		observed_at,
+		name: symbol(raw.name.as_ref()),
+		category: symbol(raw.category.as_ref()),
+		subcategory: symbol(raw.subcategory.as_ref()),
+		region: code(&CODEX_REGION, raw.region.as_ref()),
 	});
 	Ok(Message::Systems(vec![report]))
 }

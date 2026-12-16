@@ -35,6 +35,7 @@ pub static ALL: &[&Vocabulary] = &[
 	&SYSTEM_SIGNAL,
 	&ATMOSPHERE,
 	&VOLCANISM,
+	&CODEX_REGION,
 ];
 
 type Entry = (i16, &'static str, &'static [&'static str]);
@@ -830,5 +831,53 @@ pub static SYSTEM_SIGNAL: Vocabulary = Vocabulary::new("system_signal", &[], || 
 			&["Operations_PriorityDataRecovery_Megaship_Name"],
 		),
 		(44, "operation_runner", &["Operations_Runner_Name"]),
+	])
+});
+
+/// The regions into which the codex divides the galaxy. The game numbers them.
+pub static CODEX_REGION: Vocabulary = Vocabulary::new("codex_region", &["codexregionname"], || {
+	list(&[
+		(1, "galactic_centre", &["1"]),
+		(2, "empyrean_straits", &["2"]),
+		(3, "rykers_hope", &["3"]),
+		(4, "odins_hold", &["4"]),
+		(5, "norma_arm", &["5"]),
+		(6, "arcadian_stream", &["6"]),
+		(7, "izanami", &["7"]),
+		(8, "inner_orion_perseus_conflux", &["8"]),
+		(9, "inner_scutum_centaurus_arm", &["9"]),
+		(10, "norma_expanse", &["10"]),
+		(11, "trojan_belt", &["11"]),
+		(12, "the_veils", &["12"]),
+		(13, "newtons_vault", &["13"]),
+		(14, "the_conduit", &["14"]),
+		(15, "outer_orion_perseus_conflux", &["15"]),
+		(16, "orion_cygnus_arm", &["16"]),
+		(17, "temple", &["17"]),
+		(18, "inner_orion_spur", &["18"]),
+		(19, "hawkings_gap", &["19"]),
+		(20, "drymans_point", &["20"]),
+		(21, "sagittarius_carina_arm", &["21"]),
+		(22, "mare_somnia", &["22"]),
+		(23, "acheron", &["23"]),
+		(24, "formorian_frontier", &["24"]),
+		(25, "hieronymus_delta", &["25"]),
+		(26, "outer_scutum_centaurus_arm", &["26"]),
+		(27, "outer_arm", &["27"]),
+		(28, "aquilas_halo", &["28"]),
+		(29, "errant_marches", &["29"]),
+		(30, "perseus_arm", &["30"]),
+		(31, "formidine_rift", &["31"]),
+		(32, "vulcan_gate", &["32"]),
+		(33, "elysian_shore", &["33"]),
+		(34, "sanguineous_rim", &["34"]),
+		(35, "outer_orion_spur", &["35"]),
+		(36, "achilless_altar", &["36"]),
+		(37, "xibalba", &["37"]),
+		(38, "lyras_song", &["38"]),
+		(39, "tenebrae", &["39"]),
+		(40, "the_abyss", &["40"]),
+		(41, "keplers_crest", &["41"]),
+		(42, "the_void", &["42"]),
 	])
 });

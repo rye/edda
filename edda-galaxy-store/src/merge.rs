@@ -42,9 +42,13 @@ pub(crate) static STATEMENTS: LazyLock<Vec<(Table, String)>> = LazyLock::new(|| 
 		(Table::CarrierMaterial, MATERIALS.to_owned()),
 		(Table::BodyClaim, CLAIMS.to_owned()),
 		(Table::BodyOrganism, ORGANISMS.to_owned()),
+		(Table::CodexEntry, CODEX_ENTRIES.to_owned()),
+		(Table::CodexSighting, CODEX_SIGHTINGS.to_owned()),
 		(Table::SystemSignal, SIGNALS.to_owned()),
 		(Table::Sighting, SIGHTINGS.to_owned()),
 		(Table::UnmappedFact, UNMAPPED.to_owned()),
+		(Table::System, RELEASE_FOR_SYSTEMS.to_owned()),
+		(Table::Station, RELEASE_FOR_STATIONS.to_owned()),
 	]);
 	statements
 });
@@ -521,6 +525,41 @@ const ORGANISMS: &str = "
 		OR excluded.last_observed_at > t.last_observed_at
 		OR (t.genus IS NULL AND excluded.genus IS NOT NULL)
 		OR (t.variant IS NULL AND excluded.variant IS NOT NULL)";
+
+const CODEX_ENTRIES: &str = "
+	INSERT INTO galaxy.codex_entry AS t (id, name, category, subcategory)
+	SELECT id, max(name), max(category), max(subcategory) FROM stage_codex_entry GROUP BY id
+	ON CONFLICT (id) DO UPDATE SET name = coalesce(t.name, excluded.name),
+		category = coalesce(t.category, excluded.category),
+		subcategory = coalesce(t.subcategory, excluded.subcategory)
+	WHERE (t.name IS NULL AND excluded.name IS NOT NULL)
+		OR (t.category IS NULL AND excluded.category IS NOT NULL)
+		OR (t.subcategory IS NULL AND excluded.subcategory IS NOT NULL)";
+
+const CODEX_SIGHTINGS: &str = "
+	INSERT INTO galaxy.codex_sighting AS t
+		(system_address, entry_id, first_seen_at, last_seen_at, body_id, region)
+	SELECT system_address, entry_id, min(first_seen_at), max(last_seen_at), body_id, max(region)
+	FROM stage_codex_sighting GROUP BY system_address, entry_id, body_id
+	ON CONFLICT (system_address, entry_id, body_id) DO UPDATE SET
+		first_seen_at = least(t.first_seen_at, excluded.first_seen_at),
+		last_seen_at = greatest(t.last_seen_at, excluded.last_seen_at),
+		region = coalesce(t.region, excluded.region)
+	WHERE excluded.first_seen_at < t.first_seen_at OR excluded.last_seen_at > t.last_seen_at
+		OR (t.region IS NULL AND excluded.region IS NOT NULL)";
+
+/// Marks the held messages whose place came with these reports, in the same
+/// transaction. The arrays make the server look up each value in an index. It
+/// would guess how to join, because the temporary tables have no statistics.
+const RELEASE_FOR_SYSTEMS: &str = "
+	UPDATE galaxy.held_message SET is_ready = true WHERE NOT is_ready AND system_address =
+		ANY (ARRAY(SELECT address FROM stage_system WHERE x IS NOT NULL));
+	UPDATE galaxy.held_message SET is_ready = true WHERE NOT is_ready AND system_name =
+		ANY (ARRAY(SELECT lower(name) FROM stage_system WHERE name IS NOT NULL))";
+
+const RELEASE_FOR_STATIONS: &str = "
+	UPDATE galaxy.held_message SET is_ready = true WHERE NOT is_ready AND station_id =
+		ANY (ARRAY(SELECT id FROM stage_station WHERE x IS NOT NULL))";
 
 /// The same sources are reported with every arrival, so an hour decides whether
 /// it is worth a new version of the row.

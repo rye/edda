@@ -29,6 +29,11 @@ async fn store(pg: &IsolatedPostgres) -> Result<(IsolatedDatabase, PgConnection,
 }
 
 fn eddn(schema: &str, at: &str, fields: &Value) -> Message {
+	eddn::read(envelope(schema, at, fields).as_bytes()).unwrap()
+}
+
+/// A message as it arrives, with what identifies its sender.
+fn envelope(schema: &str, at: &str, fields: &Value) -> String {
 	let mut message = json!({
 		"timestamp": at, "StarSystem": NAME, "SystemAddress": ADDRESS, "StarPos": POSITION,
 	});
@@ -38,9 +43,9 @@ fn eddn(schema: &str, at: &str, fields: &Value) -> Message {
 		.extend(fields.as_object().unwrap().clone());
 	let envelope = json!({
 		"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
-		"header": {"gameversion": "4.5.0.0"}, "message": message,
+		"header": {"gameversion": "4.5.0.0", "uploaderID": "example"}, "message": message,
 	});
-	eddn::read(envelope.to_string().as_bytes()).unwrap()
+	envelope.to_string()
 }
 
 fn jump(at: &str, population: i64, influence: f64, factions: &[&str]) -> Message {
@@ -199,6 +204,9 @@ async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
 		("station", "SELECT * FROM galaxy.station"),
 		("market", "SELECT * FROM galaxy.market"),
 		("carrier_material", "SELECT * FROM galaxy.carrier_material"),
+		("body_organism", "SELECT * FROM galaxy.body_organism"),
+		("codex_entry", "SELECT * FROM galaxy.codex_entry"),
+		("codex_sighting", "SELECT * FROM galaxy.codex_sighting"),
 	] {
 		let json: Vec<Value> = sqlx::query_scalar(&format!(
 			"SELECT (to_jsonb(t) - '{{controlling_faction,faction_id,first_faction,second_faction}}'::text[])
@@ -566,6 +574,7 @@ const CARRIER: i64 = 3_700_000_000;
 
 /// One message of each kind, the station that it is about, and whether somebody
 /// was in the system to send it.
+#[expect(clippy::too_many_lines, reason = "a list")]
 fn each_kind() -> Vec<(&'static str, Value, Option<i64>, bool)> {
 	let station = |id: i64, kind: &str| json!({"MarketID": id, "StationName": "Example", "StationType": kind});
 	let event = |name: &str, fields: Value| {
@@ -603,7 +612,6 @@ fn each_kind() -> Vec<(&'static str, Value, Option<i64>, bool)> {
 		("fssbodysignals/1", body.clone(), None, true),
 		("fssdiscoveryscan/1", json!({"BodyCount": 2}), None, true),
 		("fssallbodiesfound/1", json!({"Count": 2}), None, true),
-		("fsssignaldiscovered/1", json!({"signals": []}), None, true),
 		("navbeaconscan/1", json!({"NumBodies": 2}), None, true),
 		(
 			"approachsettlement/1",
@@ -617,6 +625,14 @@ fn each_kind() -> Vec<(&'static str, Value, Option<i64>, bool)> {
 			None,
 			true,
 		),
+		(
+			"codexentry/1",
+			json!({"System": NAME, "EntryID": 1_400_102, "BodyID": 2, "Name": "$Codex_Ent_Example_Name;",
+				"Category": "$Codex_Category_Biology;", "Region": "$Codex_RegionName_18;"}),
+			None,
+			true,
+		),
+		("fsssignaldiscovered/1", json!({"signals": []}), None, true),
 		("commodity/3", trade("commodities", PORT), Some(PORT), true),
 		(
 			"outfitting/2",
@@ -708,6 +724,172 @@ async fn one_rule_says_when_things_were_last_seen() -> Result<()> {
 		.await?;
 		assert_eq!(found, expected, "{schema} {fields}");
 	}
+	Ok(())
+}
+
+/// The rows about messages that wait for a place: the reason, and whether the next
+/// merge takes it.
+async fn held(db: &mut PgConnection) -> Result<Vec<(String, bool)>> {
+	Ok(
+		sqlx::query_as("SELECT reason, is_ready FROM galaxy.held_message ORDER BY 1, 2")
+			.fetch_all(db)
+			.await?,
+	)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn every_kind_of_message_can_come_before_its_place() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let mut lines: Vec<_> = (1..)
+		.zip(each_kind())
+		// A route would place the system before the others.
+		.filter(|(_, (schema, ..))| *schema != "navroute/1")
+		.map(|(minute, (schema, fields, ..))| {
+			envelope(schema, &format!("2026-01-02T00:{minute:02}:00Z"), &fields)
+		})
+		.collect();
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	let written = writer.lines(&lines, eddn::read).await?;
+	assert_eq!((written.held, written.unplaced), (0, 0));
+	let expected = contents(&mut db).await?;
+	assert!(
+		expected.iter().any(|row| row.starts_with("codex_sighting")),
+		"{expected:#?}"
+	);
+
+	lines.reverse();
+	for page in [1, lines.len()] {
+		let (_database, mut db, mut writer) = store(&pg).await?;
+		let mut written = Written::default();
+		for page in lines.chunks(page) {
+			written += writer.lines(page, eddn::read).await?;
+		}
+		assert_eq!(contents(&mut db).await?, expected);
+		assert_eq!(held(&mut db).await?, []);
+		// One at a time, those that do not say where something is have to wait.
+		assert_eq!(written.held, if page == 1 { 11 } else { 0 });
+		assert_eq!((written.released, written.unplaced), (written.held, 0));
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_held_message_is_merged_when_its_place_is_stored() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (database, mut db, mut writer) = store(&pg).await?;
+	let nothing: [String; 0] = [];
+	let trade = |system: &str, id: i64| {
+		let fields = json!({"systemName": system, "stationName": "Example", "marketId": id, "commodities": []});
+		envelope("commodity/3", "2026-01-02T00:00:00Z", &fields)
+	};
+	let in_system = |number: u64, name: &str, fields: Value| {
+		let place = address_of(NAME).unwrap().parts().0;
+		let address = SystemAddress::from_parts(place, number).unwrap();
+		let mut jump =
+			json!({"event": "FSDJump", "SystemAddress": address.get(), "StarSystem": name});
+		let fields = fields.as_object().unwrap().clone();
+		jump.as_object_mut().unwrap().extend(fields);
+		envelope("journal/1", "2026-01-01T00:00:00Z", &jump)
+	};
+	let stations = "SELECT count(*) FROM galaxy.station";
+
+	// A dump brings the system, which marks the message in the same transaction.
+	let market = [trade(NAME, 1)];
+	for _ in 0..2 {
+		let (written, outcomes) = writer.each(&market, eddn::read).await?;
+		assert_eq!((written.held, &outcomes[..]), (1, &[Outcome::Held][..]));
+	}
+	assert_eq!(held(&mut db).await?, [("unknown system".into(), false)]);
+	let sender: bool =
+		sqlx::query_scalar("SELECT message LIKE '%uploader%' FROM galaxy.held_message")
+			.fetch_one(&mut db)
+			.await?;
+	assert!(!sender);
+	let Message::Systems(dump) = record("2026-01-01T00:00:00Z", &json!({})) else {
+		unreachable!();
+	};
+	writer.reports(dump).await?;
+	assert_eq!(held(&mut db).await?, [("unknown system".into(), true)]);
+	// The program stops here, and another one goes on.
+	let mut writer = Writer::new(database.connect().await?).await?;
+	let written = writer.lines(&nothing, eddn::read).await?;
+	assert_eq!((written.released, written.reports), (1, 1));
+	assert_eq!(held(&mut db).await?, []);
+	let count: i64 = sqlx::query_scalar(stations).fetch_one(&mut db).await?;
+	assert_eq!(count, 1);
+
+	// Two systems have this name, and the station is in one of them.
+	let twins = [
+		in_system(1, "Twin", json!({})),
+		in_system(2, "Twin", json!({})),
+	];
+	let market = [trade("Twin", 2)];
+	writer.lines(&twins[..1], eddn::read).await?;
+	writer.lines(&twins[1..], eddn::read).await?;
+	assert_eq!(writer.lines(&market, eddn::read).await?.held, 1);
+	let elsewhere = [in_system(3, "Own name", json!({}))];
+	assert_eq!(writer.lines(&elsewhere, eddn::read).await?.released, 0);
+	// Another report of the name does not help, and the message goes on waiting.
+	let again = [in_system(1, "Twin", json!({"Population": 5}))];
+	assert_eq!(writer.lines(&again, eddn::read).await?.released, 0);
+	assert_eq!(held(&mut db).await?.len(), 1);
+	let dock = json!({"event": "Docked", "MarketID": 2, "StationName": "Example", "StationType": "Outpost"});
+	let docked = [in_system(2, "Twin", dock)];
+	assert_eq!(writer.lines(&docked, eddn::read).await?.released, 1);
+	let traded: bool = sqlx::query_scalar(
+		"SELECT market_at IS NOT NULL AND market_system = system_address FROM galaxy.station WHERE id = 2",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert!(traded);
+	assert_eq!(held(&mut db).await?, []);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn held_messages_are_few_and_found_by_key() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (database, mut db, writer) = store(&pg).await?;
+	drop(writer);
+	// The first five are too old, and the next five are too many.
+	for page in 0..20 {
+		sqlx::query(
+			"INSERT INTO galaxy.held_message
+				(id, held_at, system_address, system_name, station_id, reason, message)
+			SELECT md5(n::text)::uuid, now() - make_interval(days => CASE WHEN n < 5 THEN 8 ELSE 1 END)
+				+ make_interval(secs => n), n, 'name ' || n, n, 'example', ''
+			FROM generate_series($1 * 5001, $1 * 5001 + 5000) AS n WHERE n < 100010",
+		)
+		.bind(page)
+		.execute(&mut db)
+		.await?;
+	}
+	let looked_up =
+		"SELECT sum(idx_tup_read)::bigint FROM pg_stat_user_indexes WHERE indexrelname IN
+		('held_message_system', 'held_message_station', 'held_message_name', 'held_message_ready')";
+	reads(&mut db).await?;
+	let before: i64 = sqlx::query_scalar(looked_up).fetch_one(&mut db).await?;
+
+	let mut writer = Writer::new(database.connect().await?).await?;
+	let lines = [envelope(
+		"journal/1",
+		"2026-01-01T00:00:00Z",
+		&json!({"event": "Docked", "MarketID": PORT}),
+	)];
+	let written = writer.lines(&lines, eddn::read).await?;
+	assert_eq!(written.expired, 10);
+	drop(writer);
+	let left: (i64, i64) =
+		sqlx::query_as("SELECT count(*), min(station_id) FROM galaxy.held_message")
+			.fetch_one(&mut db)
+			.await?;
+	assert_eq!(left, (100_000, 10));
+	reads(&mut db).await?;
+	let after: i64 = sqlx::query_scalar(looked_up).fetch_one(&mut db).await?;
+	assert!(after - before < 10, "read {} entries", after - before);
 	Ok(())
 }
 
@@ -1001,13 +1183,13 @@ async fn each_message_has_its_outcome() -> Result<()> {
 	let lines: Vec<_> = (0..messages.len()).map(|n| n.to_string()).collect();
 	let read = |line: &[u8]| Ok(messages[std::str::from_utf8(line)?.parse::<usize>()?].clone());
 	let nothing = Outcome::Nothing("a test message");
-	// A market finds a system that comes with another message.
+	// A market and a list of signals find a system that comes with another message.
 	let (_, first) = writer.each(&lines, read).await?;
 	let expected = [
 		nothing.clone(),
 		Outcome::Merged,
-		Outcome::Unplaced,
-		Outcome::Unplaced,
+		Outcome::Merged,
+		Outcome::Misplaced,
 		Outcome::Merged,
 	];
 	assert_eq!(first, expected);
@@ -1042,7 +1224,8 @@ async fn reads(db: &mut PgConnection) -> Result<(i64, i64)> {
 	Ok(sqlx::query_as(
 		"SELECT sum(seq_scan)::bigint, sum(idx_scan)::bigint FROM pg_stat_user_tables
 		WHERE schemaname = 'galaxy' AND relname IN ('system', 'body', 'ring', 'body_signal',
-			'station', 'market', 'system_faction', 'system_conflict', 'system_power')",
+			'station', 'market', 'system_faction', 'system_conflict', 'system_power',
+			'codex_entry', 'codex_sighting', 'held_message')",
 	)
 	.fetch_one(db)
 	.await?)

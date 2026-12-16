@@ -1,10 +1,11 @@
 //! Visiting every coded value of a report.
 use super::{Signals, StationReport, SystemReport};
 use crate::vocabulary::{
-	ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, COMMODITY, CONFLICT_STATUS, CONFLICT_TYPE,
-	Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GOVERNMENT, HAPPINESS, LUMINOSITY, MODULE,
-	ONFOOT_MATERIAL, POWER, POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP, STATION_SERVICE,
-	STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM, Vocabulary,
+	ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, CODEX_REGION, COMMODITY, CONFLICT_STATUS,
+	CONFLICT_TYPE, Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GOVERNMENT, HAPPINESS, LUMINOSITY,
+	MODULE, ONFOOT_MATERIAL, POWER, POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP,
+	STATION_SERVICE, STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM,
+	Vocabulary,
 };
 
 /// Gets each code with its vocabulary. A store replaces new values with codes of
@@ -77,6 +78,9 @@ impl SystemReport {
 		}
 		for organism in &mut self.organisms {
 			each(visit, &BODY_SIGNAL, &mut organism.genus);
+		}
+		for sighting in &mut self.codex {
+			each(visit, &CODEX_REGION, &mut sighting.region);
 		}
 		for signal in &mut self.signals {
 			visit(&SYSTEM_SIGNAL, &mut signal.kind);

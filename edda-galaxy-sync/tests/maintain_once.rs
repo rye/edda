@@ -315,7 +315,14 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		status["latest_generations"][0]["observed_data_cutoff"],
 		"2020-12-12T21:59:00Z"
 	);
-	success(command(&rolling_root, url.as_str()).arg("coverage-snapshot")).await?;
+	edda_galaxy_store::install(&mut db).await?;
+	success(
+		command(&rolling_root, url.as_str())
+			.arg("--database-volume")
+			.arg(&rolling_root)
+			.args(["explorer-tiles", "build"]),
+	)
+	.await?;
 	let snapshot: Value = sqlx::query_scalar(
 		"SELECT data->'spansh_coverage' FROM edda_galaxy.coverage_snapshot WHERE kind='store' ORDER BY id DESC LIMIT 1",
 	).fetch_one(&mut db).await?;

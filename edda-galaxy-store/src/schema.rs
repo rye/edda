@@ -42,13 +42,21 @@ const CHANGES: [(i32, &str); 7] = [
 		include_str!("../../migrations/0078_galaxy_market_system.sql"),
 	),
 ];
+const FIRST_INDEXES: &str = include_str!("../../migrations/0070_galaxy_indexes.sql");
 /// Indexes on tables that are in use, with their names. They only make reading
 /// faster, so nothing has to wait for them.
-const LATER_INDEXES: [(i32, &str, &str); 1] = [(
-	77,
-	"system_region",
-	include_str!("../../migrations/0077_galaxy_system_region.sql"),
-)];
+const LATER_INDEXES: [(i32, &[&str], &str); 2] = [
+	(
+		77,
+		&["system_region"],
+		include_str!("../../migrations/0077_galaxy_system_region.sql"),
+	),
+	(
+		83,
+		&["market_demand", "market_supply"],
+		include_str!("../../migrations/0083_galaxy_market_offers.sql"),
+	),
+];
 /// The lock of everything that changes the schema.
 const LOCK: i64 = 0x6761_6c61_7879;
 /// The lock of building [`LATER_INDEXES`].
@@ -103,28 +111,30 @@ async fn create_later_indexes(db: &mut PgConnection) -> Result<()> {
 }
 
 async fn create_locked(db: &mut PgConnection) -> Result<()> {
-	for (version, name, statement) in LATER_INDEXES {
+	for (version, names, script) in LATER_INDEXES {
 		if is_applied(db, version).await? {
 			continue;
 		}
 		// An interrupted build leaves an index that is kept up to date but that no
 		// query uses.
-		let broken: bool = sqlx::query_scalar(
-			"SELECT EXISTS (SELECT FROM pg_index
-				WHERE indexrelid = to_regclass('galaxy.' || $1) AND NOT indisvalid)",
+		let broken: Vec<String> = sqlx::query_scalar(
+			"SELECT name FROM unnest($1) AS name JOIN pg_index
+				ON indexrelid = to_regclass('galaxy.' || name) AND NOT indisvalid",
 		)
-		.bind(name)
-		.fetch_one(&mut *db)
+		.bind(names)
+		.fetch_all(&mut *db)
 		.await?;
-		if broken {
+		for name in broken {
 			sqlx::raw_sql(&format!("DROP INDEX CONCURRENTLY galaxy.{name}"))
 				.execute(&mut *db)
 				.await?;
 		}
-		sqlx::raw_sql(statement)
-			.execute(&mut *db)
-			.await
-			.with_context(|| format!("failed to apply galaxy migration {version}"))?;
+		for statement in statements(script) {
+			sqlx::raw_sql(statement)
+				.execute(&mut *db)
+				.await
+				.with_context(|| format!("failed to apply galaxy migration {version}"))?;
+		}
 		record(db, version).await?;
 	}
 	Ok(())
@@ -175,7 +185,7 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 /// # Errors
 /// As for [`install`].
 pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
-	for (step, statement) in (0_i64..).zip(index_statements()) {
+	for (step, statement) in (0_i64..).zip(statements(FIRST_INDEXES)) {
 		let mut tx = db.begin().await?;
 		sqlx::query("SELECT pg_advisory_xact_lock($1)")
 			.bind(LOCK)
@@ -203,8 +213,8 @@ pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 	create_later_indexes(db).await
 }
 
-fn index_statements() -> impl Iterator<Item = &'static str> {
-	include_str!("../../migrations/0070_galaxy_indexes.sql")
+fn statements(script: &str) -> impl Iterator<Item = &str> {
+	script
 		.split_inclusive(";\n")
 		.map(str::trim)
 		.filter(|statement| !statement.is_empty())

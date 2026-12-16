@@ -5,13 +5,14 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { number, type Credentials } from "./feeds";
 import { failures, runSearch, SearchFailure, type SearchRequest } from "./search-api";
 import { ageText } from "./search-modes";
+import type { BodyKind } from "./bodies";
 import type { Vec3 } from "./explorer/camera";
 import {
-	defaultTargetRadius, parseTargets, targetKinds, targetRadii, targetRequest, type TargetAnswer, type TargetBody, type TargetKind, type TargetSystem,
+	defaultTargetRadius, parseTargets, targetKinds, targetRadii, targetRequest, type TargetAnswer, type TargetBody, type TargetSystem,
 } from "./explorer/targets";
 
 type Near = "commander" | "selected" | "view";
-type Submitted = { request: SearchRequest; kind: TargetKind; form: string; from: string };
+type Submitted = { request: SearchRequest; kind: BodyKind; form: string; from: string };
 
 /** Bodies listed under one system before the rest are counted. */
 const bodiesShown = 4;
@@ -57,7 +58,7 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	const { token, revision, onRefused } = credentials;
 	const client = useQueryClient();
 	const heading = useId();
-	const [kind, setKind] = useState<TargetKind>("first_footfall");
+	const [kind, setKind] = useState<BodyKind>("first_footfall");
 	const [radius, setRadius] = useState<number>(defaultTargetRadius);
 	// Until chosen, measure from the commander when a position is known.
 	const [chosenNear, setNear] = useState<Near>();
@@ -108,7 +109,7 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 		<div className="system-panel-header"><h2 id={heading}>Nearest targets</h2>
 			<button type="button" onClick={close} aria-label="Close nearest targets">×</button></div>
 		<div className="controls">
-			<label>Find <select value={kind} onChange={event => setKind(event.target.value as TargetKind)}>
+			<label>Find <select value={kind} onChange={event => setKind(event.target.value as BodyKind)}>
 				{targetKinds.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
 			</select></label>
 			<label>Near <select value={near} onChange={event => setNear(event.target.value as Near)}>
@@ -138,8 +139,6 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 					{system.bodies.length > bodiesShown && <small>and {number(system.bodies.length - bodiesShown)} more</small>}
 				</button>
 			</li>)}</ol>}
-			{answer.limitations.length > 0 && <details className="readout"><summary>Limits of this data</summary>
-				<ul>{answer.limitations.map(item => <li key={item}>{item}</li>)}</ul></details>}
 		</>}
 	</section>;
 }

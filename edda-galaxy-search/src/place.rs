@@ -27,6 +27,11 @@ pub struct SystemRead {
 	pub bodies: bool,
 	/// With every station, settlement and carrier.
 	pub stations: bool,
+	/// How many bodies and stations of each system to skip, for the next page.
+	pub offset: u16,
+	/// Most bodies and most stations of each system, 1 to 1000, 40 if left out.
+	/// `known_bodies` and `known_stations` say how many there are.
+	pub limit: Option<u16>,
 }
 
 /// The address and position of a system.
@@ -150,34 +155,20 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 		(1..=MOST_SYSTEMS).contains(&request.systems.len()),
 		refuse("name 1 to 100 systems")
 	);
-	let mut statement = format!("SELECT {} - 'distance_ly'", system::answer("f"));
-	if request.bodies {
-		let _ = write!(
-			statement,
-			" || jsonb_build_object('bodies', (SELECT jsonb_agg({} ORDER BY b.body_id)
-				FROM (SELECT f.address AS system_address, f.region, f.name AS system_name, f.x, f.y, f.z,
-					f.distance) AS g, galaxy.body AS b WHERE b.system_address = g.system_address))",
-			whole_body()
-		);
-	}
-	if request.stations {
-		let _ = write!(
-			statement,
-			" || jsonb_build_object('stations', (SELECT jsonb_agg({} - 'system' - 'distance_ly'
-					ORDER BY t.arrival_ls NULLS LAST, t.id)
-				FROM (SELECT *, 0::float8 AS distance FROM galaxy.station AS a
-					WHERE a.system_address = f.address) AS t))",
-			station::answer("t")
-		);
-	}
-	statement +=
-		" FROM (SELECT *, 0::float8 AS distance FROM galaxy.system WHERE address = $1) AS f";
+	let limit = request.limit.unwrap_or(40);
+	ensure!(
+		(1..=1000).contains(&limit),
+		refuse("the limit must be 1 to 1000")
+	);
+	let statement = whole_system(request.bodies, request.stations);
 	let mut answers = Vec::with_capacity(request.systems.len());
 	for name in &request.systems {
 		let found = match locate(db, name).await? {
 			Some(place) => {
 				sqlx::query_scalar(&statement)
 					.bind(place.address)
+					.bind(i64::from(request.offset))
+					.bind(i64::from(limit))
 					.fetch_optional(&mut *db)
 					.await?
 			}
@@ -186,6 +177,63 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 		answers.push(found.unwrap_or(Value::Null));
 	}
 	Ok(answers)
+}
+
+/// Reads one system with all its bodies and stations, or nothing if nobody
+/// reported it.
+///
+/// # Errors
+/// Returns an error if the database fails.
+pub async fn read_system(db: &mut PgConnection, address: i64) -> Result<Option<Value>> {
+	Ok(sqlx::query_scalar(&whole_system(true, true))
+		.bind(address)
+		.bind(0_i64)
+		.bind(None::<i64>)
+		.fetch_optional(db)
+		.await?)
+}
+
+/// SQL for the system with the address `$1`. Its bodies and stations skip `$2` of
+/// each and end after `$3`.
+fn whole_system(bodies: bool, stations: bool) -> String {
+	let mut statement = format!(
+		"SELECT {} - 'distance_ly' || coalesce((SELECT jsonb_build_object('same_name', jsonb_agg(
+				jsonb_build_object('address', o.address::text, 'name', o.name,
+					'position_ly', jsonb_build_array(o.x, o.y, o.z), 'population', o.population)))
+			FROM (SELECT * FROM galaxy.system AS n
+				WHERE lower(n.name) = lower(galaxy.system_name(f.address, f.region, f.name))
+					AND n.address <> f.address LIMIT 20) AS o
+			HAVING count(*) > 0), '{{}}')",
+		system::answer("f")
+	);
+	if bodies {
+		let _ = write!(
+			statement,
+			" || jsonb_build_object(
+				'known_bodies', (SELECT count(*) FROM galaxy.body AS b WHERE b.system_address = f.address),
+				'bodies', (SELECT jsonb_agg({} ORDER BY b.body_id)
+				FROM (SELECT f.address AS system_address, f.region, f.name AS system_name, f.x, f.y, f.z,
+					f.distance) AS g,
+					LATERAL (SELECT * FROM galaxy.body AS b WHERE b.system_address = g.system_address
+						ORDER BY b.body_id OFFSET page.skip LIMIT page.most) AS b))",
+			whole_body()
+		);
+	}
+	if stations {
+		let _ = write!(
+			statement,
+			" || jsonb_build_object(
+				'known_stations', (SELECT count(*) FROM galaxy.station AS a WHERE a.system_address = f.address),
+				'stations', (SELECT jsonb_agg({} - 'system' - 'distance_ly' ORDER BY t.arrival_ls NULLS LAST, t.id)
+				FROM (SELECT *, 0::float8 AS distance FROM galaxy.station AS a
+					WHERE a.system_address = f.address
+					ORDER BY a.arrival_ls NULLS LAST, a.id OFFSET page.skip LIMIT page.most) AS t))",
+			station::answer("t")
+		);
+	}
+	statement
+		+ " FROM (SELECT *, 0::float8 AS distance FROM galaxy.system WHERE address = $1) AS f,
+			(SELECT $2::bigint AS skip, $3::bigint AS most) AS page"
 }
 
 /// SQL for every fact about a body `b` of a system `g`: the columns as they are,

@@ -96,7 +96,7 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 			if (url.pathname === "/v1/dashboard/search/systems" && init.method === "POST" && options.stars) {
 				return options.stars(JSON.parse(String(init.body)));
 			}
-			if (url.pathname === "/v1/dashboard/search/exploration" && init.method === "POST" && options.exploration) {
+			if (url.pathname === "/v1/dashboard/search/galaxy/bodies" && init.method === "POST" && options.exploration) {
 				return options.exploration(JSON.parse(String(init.body)));
 			}
 			if (url.pathname.startsWith("/v1/galaxy/")) return directory(url);
@@ -227,7 +227,7 @@ test("clicking a snapshot cell lists its systems through the directory and a row
 	const row = { address: "18446744073709551615", name: "Fixture Reach", position_ly: [600, 4, 1400], updated_at: "2025-01-01T00:00:00Z" };
 	const directory = (url: URL) => {
 		if (url.pathname === "/v1/galaxy/systems") return url.searchParams.size ? Response.json({ systems: [row], search_complete: true }) : Response.json({ error: "missing_query" }, { status: 400 });
-		return new Response(`{"id64":${row.address},"name":"Fixture Reach","coords":{"x":600,"y":4,"z":1400}}`);
+		return Response.json(row);
 	};
 	await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory },
 		async ({ get, waitFor, pointer, click, search, fetched, key }) => {
@@ -458,18 +458,17 @@ test("the commander button flies to the confirmed location", async () => {
 
 test("the targets panel lists the nearest exploration targets by system and a row flies to its system", async () => {
 	const asked: Record<string, unknown>[] = [];
-	const body = (id: string, fields: Record<string, unknown> = {}) => ({
-		system_address: 1001, system_name: "Fixture Reach", body_id: id, body_name: `Fixture Reach ${id}`, coords: [100, 10, 200], distance_ly: 12.5,
-		sub_type: "Rocky body", distance_to_arrival_ls: 412, observed_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
-		footfall_status: "no_footfall_reported", ...fields,
+	const body = (id: number, fields: Record<string, unknown> = {}) => ({
+		system: { address: "1001", name: "Fixture Reach", position_ly: [100, 10, 200] }, body_id: id, name: `Fixture Reach ${id}`, distance_ly: 12.5,
+		class: "rocky_body", arrival_ls: 412, claims: { footfall: false, observed_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }, ...fields,
 	});
 	let answer = (): Response => Response.json({
-		results: [
-			body("3"),
-			body("1", { system_address: 18446744073709551615n.toString(), system_name: null, body_name: null, coords: [400, 20, 600], distance_ly: 512.25 }),
-			body("7"),
+		rows: [
+			body(3),
+			body(1, { system: { address: "18446744073709551615", name: null, position_ly: [400, 20, 600] }, name: null, distance_ly: 512.25 }),
+			body(7),
 		],
-		search_complete: false, searched_radius_ly: 620.5, limitations: ["Only landable bodies in recent public scans."],
+		search_complete: false, searched_radius_ly: 620.5,
 		center_context: { kind: "last_confirmed_commander", transport_gap: false, location: { system_name: "Fixture Home", observation: { observed_at: null } } },
 	});
 	const commander = () => ({ confirmed_location: { system_name: "Fixture Home", system_address: "1003", star_pos_ly: [90, 0, 150] } });
@@ -490,12 +489,11 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		expect(asked).toEqual([]);
 		await click(button("Find targets"));
 		await waitFor(() => all(".explorer-target-list button").length === 2);
-		expect(asked).toEqual([{ kind: "first_footfall", radius_ly: 500, limit: 50 }]);
+		expect(asked).toEqual([{ filter: { no_footfall: true }, radius_ly: 500, limit: 50 }]);
 		expect(get(".explorer-targets [role=status]")!.textContent).toBe("3 bodies in 2 systems, nearest first");
 		const text = panel()!.textContent!;
 		expect(text).toContain("The search ran out of time. Only targets within 620.5 ly are complete.");
 		expect(text).toContain("Measured from your last confirmed position, Fixture Home (age unknown).");
-		expect(text).toContain("Only landable bodies in recent public scans.");
 		expect(all(".explorer-target-list strong").map(node => node.textContent)).toEqual(["1. Fixture Reach", "2. System 18446744073709551615"]);
 		expect(all(".explorer-target-list li:first-child small").map(node => node.textContent)).toEqual([
 			"12.5 ly away · 2 bodies",
@@ -513,10 +511,10 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		await setSelect(selects()[1], "view");
 		await setSelect(selects()[2], "2000");
 		expect(get(".explorer-targets [role=status]")!.textContent).toContain("options changed");
-		answer = () => Response.json({ results: [], search_complete: true, searched_radius_ly: 2000 });
+		answer = () => Response.json({ rows: [], search_complete: true, searched_radius_ly: 2000 });
 		await click(button("Search again"));
 		await waitFor(() => get(".explorer-targets [role=status]")!.textContent === "No matches. Try a wider radius.");
-		expect(asked[1]).toEqual({ kind: "value", radius_ly: 2000, limit: 50, center: [400, 20, 600] });
+		expect(asked[1]).toEqual({ filter: { min_value_cr: 0 }, radius_ly: 2000, limit: 50, center: [400, 20, 600] });
 		expect(panel()!.textContent).toContain("Measured from the view center (X 400, Y 20, Z 600).");
 		// A refusal says what to do here, and the same search can be tried again.
 		answer = () => Response.json({ error: "center_unavailable_no_confirmed_location" }, { status: 409 });

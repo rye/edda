@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edda_domain::query::{
-	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, ExplorationQuery, MissionsQuery,
-	OwnedShipsQuery, QueryPerformanceQuery, StationQuery, SystemQuery, UnsoldDataQuery,
+	CommodityQuery, ConstructionHaulQuery, ConstructionQuery, MissionsQuery, OwnedShipsQuery,
+	QueryPerformanceQuery, StationQuery, SystemQuery, UnsoldDataQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -107,34 +107,6 @@ impl Bridge {
 			ensure!(args.is_valid(), "invalid_system_query");
 			self.post("/v1/galaxy/find-system", &serde_json::to_value(args)?)
 				.await
-		};
-		json_result(tokio::select! {
-			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
-			result = operation => result,
-		})
-	}
-
-	#[tool(
-		description = "Find the nearest worthwhile bodies to fly to in the local galaxy projection. Choose one kind. value: bodies by estimated mapped value, with min_value in credits; sort value lists the highest estimates in the radius instead of the nearest. biology: bodies with biological signals, by genus (localized name such as Stratum) and/or min_bio_count, with optional max_gravity_g and atmosphere. A genus search returns only bodies whose genera a surface scan reported (confirmation dss); include_unconfirmed adds bodies with signals but no reported genera (fss_only), which may not have the genus. A genus does not establish a species or value. first_footfall: landable bodies with no footfall reported by recent public scans. That is one scan's report at observed_at, not proof that nobody has landed: always report it as no footfall reported, with its age. Systems known to be populated are left out. All kinds accept landable_only, max_arrival_ls and max_age_seconds, and refuse the cutoffs of other kinds. An unknown value never satisfies a cutoff, and no match is not evidence of absence. Supply center [x,y,z] in light years or use the last confirmed commander location. Defaults: radius_ly 100 and limit 20. Rows are nearest first unless sort is value, with decimal-string addresses and body IDs, null for unknown names and facts, and the observation time and age. When search_complete is false, the search reached its work budget: results are complete only nearer than searched_radius_ly, and nothing is claimed beyond it.",
-		annotations(
-			read_only_hint = true,
-			destructive_hint = false,
-			idempotent_hint = true,
-			open_world_hint = false
-		)
-	)]
-	async fn find_exploration_target(
-		&self,
-		Parameters(args): Parameters<ExplorationQuery>,
-		ctx: RequestContext<RoleServer>,
-	) -> Result<CallToolResult, McpError> {
-		let operation = async {
-			ensure!(args.is_valid(), "invalid_exploration_query");
-			self.post(
-				"/v1/galaxy/find-exploration-target",
-				&serde_json::to_value(args)?,
-			)
-			.await
 		};
 		json_result(tokio::select! {
 			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),

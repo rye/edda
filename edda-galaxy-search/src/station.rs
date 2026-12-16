@@ -20,7 +20,7 @@ const SURFACE: &str = "10, 11, 12, 13, 14, 16";
 pub(crate) const CARRIERS: &str = "8, 9";
 /// The size of the largest pad of a station `t`, from 1 to 3. If nobody reported
 /// the pads, it is the one that every station of the type has.
-const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
+pub(crate) const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
 		THEN CASE WHEN t.kind IN (1, 2, 3, 4, 5, 8, 9, 10) THEN 3 WHEN t.kind = 6 THEN 2 END
 	WHEN t.large_pads > 0 THEN 3 WHEN t.medium_pads > 0 THEN 2 WHEN t.small_pads > 0 THEN 1 END";
 

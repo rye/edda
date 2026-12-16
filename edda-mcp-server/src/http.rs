@@ -986,10 +986,10 @@ mod tests {
 		)?;
 		ensure!(
 			value["result"]["tools"].as_array().is_some_and(|rows| {
-				rows.len() == 37
+				rows.len() == 36
 					&& rows.iter().any(|r| r["name"] == "find_station")
 					&& rows.iter().any(|r| r["name"] == "find_system")
-					&& rows.iter().any(|r| r["name"] == "find_exploration_target")
+					&& rows.iter().any(|r| r["name"] == "galaxy_bodies")
 					&& rows.iter().any(|r| r["name"] == "get_current_route")
 					&& rows.iter().any(|r| r["name"] == "get_commander_context")
 					&& rows.iter().any(|r| r["name"] == "recent_commander_events")

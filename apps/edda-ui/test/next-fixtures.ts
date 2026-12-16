@@ -89,3 +89,9 @@ export function feedFixtures(increment = 0) {
 	};
 	return { coverage, imports, "write-timing": timing, "query-performance": queryPerformance };
 }
+
+/** The `Origin` a browser sends with a same-origin POST from a page served with `Referrer-Policy: no-referrer`. */
+export function postOrigin(init: RequestInit, origin: string) {
+	const hidden = (init.mode ?? "cors") !== "cors" && (init.referrerPolicy || "no-referrer") === "no-referrer";
+	return hidden ? "null" : origin;
+}

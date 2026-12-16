@@ -9,23 +9,6 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-async fn exploration_target(
-	State(log): State<Arc<Mutex<Vec<Value>>>>,
-	headers: HeaderMap,
-	Json(query): Json<Value>,
-) -> Result<Json<Value>, StatusCode> {
-	let credential = headers.get("authorization").and_then(|h| h.to_str().ok());
-	if credential != Some("Bearer synthetic-galaxy-reader-credential") {
-		return Err(StatusCode::UNAUTHORIZED);
-	}
-	log.lock().unwrap().push(query);
-	Ok(Json(json!({
-		"results": [{"system_address": "18446744073709551615", "body_id": "7", "body_name": null,
-			"footfall_status": "no_footfall_reported"}],
-		"search_complete": true
-	})))
-}
-
 #[tokio::test]
 async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result<()> {
 	let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -45,7 +28,6 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 		log.lock().unwrap().push(query);
 		Ok(Json(json!({"results":[{"system_address":"18446744073709551615","population":null}],"searched_radius_ly":40.5,"search_complete":false})))
 	}))
-	.route("/v1/galaxy/find-exploration-target", post(exploration_target))
 	.with_state(requests.clone());
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 	let url = format!("http://{}", listener.local_addr()?);
@@ -114,7 +96,6 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 	);
 	verify_station_tool(&mut client, &tools, &requests).await?;
 	verify_system_tool(&mut client, &tools, &requests).await?;
-	verify_exploration_tool(&mut client, &tools, &requests).await?;
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
 	let mut client = support::Client::start_at(&wrong.0, &url, None, &[]).await?;
@@ -261,63 +242,6 @@ async fn verify_system_tool(
 	Ok(())
 }
 
-async fn verify_exploration_tool(
-	client: &mut support::Client,
-	tools: &Value,
-	requests: &Mutex<Vec<Value>>,
-) -> Result<()> {
-	const TOOL: &str = "find_exploration_target";
-	let tool = tools["tools"]
-		.as_array()
-		.unwrap()
-		.iter()
-		.find(|t| t["name"] == TOOL)
-		.unwrap();
-	ensure!(tool["annotations"]["readOnlyHint"] == true);
-	let description = tool["description"].as_str().unwrap();
-	ensure!(description.contains("no footfall reported") && !description.contains("unvisited"));
-	let schema = &tool["inputSchema"];
-	ensure!(schema["additionalProperties"] == false && schema["required"] == json!(["kind"]));
-	let genera = schema["properties"]["genus"]["enum"].as_array().unwrap();
-	ensure!(genera.len() == edda_domain::query::GENERA.len() + 1);
-	ensure!(genera.contains(&json!("Stratum")) && genera.contains(&Value::Null));
-	ensure!(
-		schema["properties"]["atmosphere"]["enum"]
-			.as_array()
-			.unwrap()
-			.contains(&json!("thin ammonia"))
-	);
-	let result = client.call(TOOL, json!({"kind":"first_footfall"})).await?;
-	ensure!(result["results"][0]["system_address"] == "18446744073709551615");
-	ensure!(result["results"][0]["body_name"].is_null());
-	ensure!(result["search_complete"] == true);
-	client
-		.call(TOOL, json!({"kind":"biology","genus":"Stratum","limit":5}))
-		.await?;
-	let sent = requests.lock().unwrap()[6..].to_vec();
-	ensure!(
-		sent == [
-			json!({"kind":"first_footfall","sort":"distance","landable_only":false,
-				"include_unconfirmed":false,"radius_ly":100.0,"limit":20}),
-			json!({"kind":"biology","genus":"Stratum","sort":"distance","landable_only":false,
-				"include_unconfirmed":false,"radius_ly":100.0,"limit":5}),
-		],
-		"omitted cutoffs and center stay omitted: {sent:?}"
-	);
-	for invalid in [
-		json!({"kind":"biology","genus":"Strattum"}),
-		json!({"kind":"first_footfall","min_value":1}),
-	] {
-		let refused = client
-			.request("tools/call", json!({"name":TOOL,"arguments":invalid}))
-			.await?;
-		ensure!(refused["isError"] == true);
-		ensure!(refused.to_string().contains("invalid_exploration_query"));
-	}
-	ensure!(requests.lock().unwrap().len() == 8);
-	Ok(())
-}
-
 /// Answers like the API: with what it was asked, or with why not.
 async fn typed_search(
 	Path(kind): Path<String>,
@@ -352,7 +276,8 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 		(
 			"galaxy_bodies",
 			"bodies",
-			json!({"filter": {"landable": true}}),
+			json!({"filter": {"min_value_cr": 1_000_000, "order": "value",
+				"signals": [{"name": "stratum", "include_unconfirmed": true}]}}),
 		),
 		("galaxy_stations", "stations", json!({})),
 		(

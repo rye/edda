@@ -55,7 +55,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find stars, planets and moons by class, landing, atmosphere, volcanism, terraforming, gravity, temperature, mass, size, distance from the arrival star, share of surface materials, biological and geological signals, genera, ring class, reserve level, mineral hotspots, or no reported footfall. Nearest first, or ranked by the first material, the first signal or gravity. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find stars, planets and moons by class, landing, atmosphere, volcanism, terraforming, gravity, temperature, mass, size, distance from the arrival star, share of surface materials, biological and geological signals, genera, ring class, reserve level, mineral hotspots, estimated value, age of the report, or no reported footfall. Nearest first, or ranked by value, the first material, the first signal or gravity. value_cr estimates credits for scanning and mapping a body that others have already discovered and mapped; only bodies above 300,000 have one, so min_value_cr 0 finds all of those. A genus matches only where a surface scan reported it; include_unconfirmed adds bodies with biological signals and unreported genera, which may not have it. A genus does not establish a species or value. no_footfall goes by what one scan reported at claims.observed_at, which is no proof that nobody has landed: call it no footfall reported, with its age. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -174,7 +174,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Read up to 100 systems by name or address, for example the stops of a route: society, factions, conflicts, powers and signal sources, and on request every body with its rings and every station. A system that nobody reported gives null. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Read up to 100 systems by name or address, for example the stops of a route: society, factions, conflicts, powers and signal sources, and on request its bodies with their rings and its stations, 40 of each at a time: known_bodies and known_stations say how many there are, and offset gives the next ones. A system that nobody reported gives null. If other systems have the same name, same_name lists them with their addresses, so ask for the address. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

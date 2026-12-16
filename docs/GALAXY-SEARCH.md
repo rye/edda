@@ -69,8 +69,9 @@ radius or more filters, not with a higher limit. A module or ship that at
 most 1,000 stations sell is found in the whole radius, however large. `markets`
 reads the offers of the commodity from an index when the stations near the point
 take too long, and in order of price before them from a radius of 10 light-years.
-The index `market_supply` or `market_demand` of migration 0083 makes that fast, and
-`edda-galaxy-store install` builds both beside running work. `hotspots` answers with
+The index `market_in_stock` or `market_wanted` of migration 0084 makes that fast, and
+`edda-galaxy-store install` builds both beside running work. With `min_quantity: 0`
+there is only the way from station to station. `hotspots` answers with
 two such lists, `hotspots` and `markets`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,

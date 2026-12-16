@@ -188,6 +188,8 @@ enum Rule<'a> {
 	Greatest,
 	/// The stored value, unless there is none.
 	Keep,
+	/// This expression.
+	Is(&'a str),
 }
 
 impl Rule<'_> {
@@ -201,6 +203,7 @@ impl Rule<'_> {
 			}
 			Self::Greatest => format!("greatest(t.{column}, s.{column})"),
 			Self::Keep => format!("coalesce(t.{column}, s.{column})"),
+			Self::Is(value) => (*value).to_owned(),
 		}
 	}
 }
@@ -324,16 +327,24 @@ fn update_stations() -> String {
 				"(s.updated_at > t.updated_at AND s.system_address <> t.system_address)".into(),
 			),
 		],
-		|column| match column {
+		|column| {
+			match column {
 			"updated_at" | "docked_at" | "market_at" | "modules_at" | "ships_at" => Rule::Greatest,
 			"system_address" | "x" | "y" | "z" => Rule::Newer("s.is_newest"),
 			"body_id" => Rule::Replace(
 				"(s.has_moved OR (t.body_id IS NULL AND s.system_address = t.system_address) OR (s.is_newer AND s.body_id IS NOT NULL))",
 			),
-			"market_system" | "prohibited" => Rule::Newer("s.new_market"),
+			// Markets from before this was recorded were reported before a move.
+			"market_system" => Rule::Is(
+				"CASE WHEN s.new_market THEN s.market_system
+					ELSE coalesce(t.market_system,
+						CASE WHEN s.has_moved AND t.market_at IS NOT NULL THEN t.system_address END) END",
+			),
+			"prohibited" => Rule::Newer("s.new_market"),
 			"modules" => Rule::Newer("s.new_modules"),
 			"ships" => Rule::Newer("s.new_ships"),
 			_ => Rule::Newer("s.is_newer"),
+		}
 		},
 	)
 }

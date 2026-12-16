@@ -506,6 +506,22 @@ async fn a_market_counts_where_it_was_reported() -> Result<()> {
 			assert_eq!(places, Vec::from_iter(market), "{messages:?}");
 		}
 	}
+
+	// The same jump, where the market is from before its place was recorded.
+	let mut galaxy = Galaxy::new(&homes()).await?;
+	galaxy
+		.say("commodity/3", "2026-01-01T12:00:00Z", &gold("Home"))
+		.await?;
+	sqlx::raw_sql("UPDATE galaxy.station SET market_system = NULL")
+		.execute(&mut galaxy.db)
+		.await?;
+	let found = find_markets(&mut galaxy.db, &markets, &near(50.0), DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 1);
+	galaxy
+		.say("journal/1", "2026-01-02T12:00:00Z", &away)
+		.await?;
+	let found = find_markets(&mut galaxy.db, &markets, &near(50.0), DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 0);
 	Ok(())
 }
 

@@ -52,9 +52,9 @@ const LATER_INDEXES: [(i32, &[&str], &str); 2] = [
 		include_str!("../../migrations/0077_galaxy_system_region.sql"),
 	),
 	(
-		83,
-		&["market_demand", "market_supply"],
-		include_str!("../../migrations/0083_galaxy_market_offers.sql"),
+		84,
+		&["market_wanted", "market_in_stock"],
+		include_str!("../../migrations/0084_galaxy_market_offers.sql"),
 	),
 ];
 /// The lock of everything that changes the schema.

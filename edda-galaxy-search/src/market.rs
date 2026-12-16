@@ -81,6 +81,7 @@ pub async fn find_markets(
 	};
 	let filter = station::Filter::new(db, &search.station).await?;
 	let limit = i64::try_from(near.limit)?;
+	let least = search.min_quantity.unwrap_or(1);
 	let (price, quantity, limited) = match search.side {
 		Side::Buy => ("m.buy_price", "m.supply", "<="),
 		Side::Sell => ("m.sell_price", "m.demand", ">="),
@@ -101,7 +102,11 @@ pub async fn find_markets(
 	};
 	let offers = |query: &mut QueryBuilder<Postgres>| {
 		query.push(format!(" AND {price} > 0 AND {quantity} >= "));
-		query.push_bind(search.min_quantity.unwrap_or(1));
+		query.push_bind(least);
+		if least > 0 {
+			// Says that the index has all of them.
+			query.push(format!(" AND {quantity} > 0"));
+		}
 		if let Some(most) = search.price_limit {
 			query
 				.push(format!(" AND {price} {limited} "))
@@ -125,8 +130,9 @@ pub async fn find_markets(
 	};
 	let order = ") AS f ORDER BY f.rank DESC, f.distance, f.system_address, f.id, f.commodity_id";
 	// Goes down the index of the prices of each commodity. All that this reads of
-	// an offer is in the index until it is clear which ones are the answer.
-	let whole = {
+	// an offer is in the index until it is clear which ones are the answer. Offers
+	// of nothing are not in it.
+	let whole = (least > 0).then(|| {
 		let whole = Shell::whole(near);
 		let mut query = answer();
 		query.push(format!("SELECT t.*, b.distance, {columns} FROM unnest("));
@@ -147,10 +153,10 @@ pub async fn find_markets(
 		query.push(order).push(" LIMIT ");
 		query.push_bind(limit);
 		Otherwise::Whole(query)
-	};
+	});
 	// Looks at the markets of one station after the other, the nearest first. If
 	// that is also the order of the answer, it ends when there are enough.
-	walk_or(db, near, best, time, Some(whole), |shell| {
+	walk_or(db, near, best, time, whole, |shell| {
 		let mut query = answer();
 		query.push(format!("SELECT t.*, {columns} FROM (SELECT t.*, "));
 		shell.distance(&mut query, "t");

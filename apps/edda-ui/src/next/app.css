@@ -491,7 +491,6 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer-stale h2, .explorer-targets h2 { font-size: 1.05rem; }
 .explorer-stale .caption, .explorer-targets .caption { white-space: normal; }
 .explorer-targets .controls select { min-width: 0; max-width: 100%; }
-.explorer-targets details ul { padding-inline-start: 1.1rem; list-style: disc; }
 .explorer-legend {
 	position: absolute; left: .75rem; bottom: 3.25rem; width: 15rem; padding: .45rem .6rem;
 	background: rgb(20 34 51 / 88%); border: 1px solid var(--line); border-radius: .4rem; pointer-events: none;

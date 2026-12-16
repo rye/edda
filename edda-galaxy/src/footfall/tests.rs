@@ -518,47 +518,6 @@ async fn exobiology_scans_and_flags_give_the_same_row_in_every_order() -> Result
 
 #[tokio::test]
 #[ignore = "requires owned isolated PostgreSQL"]
-async fn an_exobiology_scan_removes_the_body_from_the_search() -> Result<()> {
-	async fn found(db: &mut PgConnection) -> Result<Vec<String>> {
-		let query = serde_json::from_value(json!({"kind":"first_footfall"}))?;
-		let found = crate::find_exploration_target(
-			db,
-			&query,
-			[0.0; 3],
-			crate::ExplorationSearchBudget::default(),
-		)
-		.await?;
-		Ok(found["results"]
-			.as_array()
-			.context("results")?
-			.iter()
-			.map(|row| {
-				row["system_address"]
-					.as_str()
-					.unwrap_or_default()
-					.to_owned()
-			})
-			.collect())
-	}
-	let mut pg = IsolatedPostgres::start().await?;
-	let mut db = pg.create_database().await?.connect().await?;
-	migrate_online(&mut db).await?;
-	let now = Utc::now();
-	for address in [1, 2] {
-		ingest_eddn(&mut db, &scan(address, &ago(now, 2), Some(false)), "scan").await?;
-	}
-	assert_eq!(found(&mut db).await?, ["1", "2"]);
-	// The visit was before the scan that did not report it.
-	ingest_eddn(&mut db, &organic(1, &ago(now, 72), 1), "organic").await?;
-	assert_eq!(found(&mut db).await?, ["2"]);
-	ingest_eddn(&mut db, &scan(1, &ago(now, 1), Some(false)), "scan").await?;
-	assert_eq!(found(&mut db).await?, ["2"]);
-	pg.stop().await?;
-	Ok(())
-}
-
-#[tokio::test]
-#[ignore = "requires owned isolated PostgreSQL"]
 async fn exobiology_scans_follow_the_rules_of_footfall_reports() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut db = pg.create_database().await?.connect().await?;

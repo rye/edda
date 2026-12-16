@@ -422,15 +422,15 @@ states when the scan started and completed, and the explorer shows it.
   position. Animation eases over 600 ms and is skipped under
   `prefers-reduced-motion`.
 - **Nearest targets.** **Targets** and the `T` key open a panel that asks
-  `POST /v1/dashboard/search/exploration` for the nearest bodies of one kind:
+  `POST /v1/dashboard/search/galaxy/bodies` for the nearest bodies of one kind:
   no footfall reported, biological signals, or valuable to map. The
-  [API runs the search](../GALAXY-QUERY.md#nearest-exploration-targets); the
+  [API runs the search](../GALAXY-SEARCH.md); the
   explorer adds no query of its own. Distances are measured from the
   commander's last confirmed position, the selected system or the view center,
   within 100 to 20,000 ly. The panel asks for 50 bodies and lists them by
-  system, nearest first, each with the age of the scan it relies on. It says
+  system, nearest first, each with the age of the report it relies on. It says
   where the search was measured from, and how far it is complete when the
-  search stopped at its work budget. The map numbers each listed system, and a
+  time was up. The map numbers each listed system, and a
   row selects its system and flies there. A search runs only when asked for.
 - **Selection and inspector.** The selected system shows a ring, a name label
   and the existing inspector panel (`/v1/galaxy/system/{address}`). Hover shows

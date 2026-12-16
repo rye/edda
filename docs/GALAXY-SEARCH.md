@@ -29,6 +29,15 @@ The dashboard has the same routes under `/v1/dashboard/search/galaxy/`. All are
 	"filter": {"materials": [{"name": "polonium", "min_percent": 0.8}], "landable": true, "order": "material"}}
 ```
 
+These filters of `bodies` find something to fly to: valuable bodies, bodies with
+a genus, and bodies where nobody reported a footfall:
+
+```json
+{"min_value_cr": 1000000, "order": "value"}
+{"signals": [{"name": "stratum", "include_unconfirmed": true}], "landable": true, "max_gravity_g": 0.5}
+{"no_footfall": true, "max_age_hours": 720}
+```
+
 Start from `near_system` (a name or address), from `center` (`[x, y, z]` in
 light-years), or without both from the last confirmed place of the commander.
 `radius_ly` is 100 and `limit` 20 if left out, and the most are 100000 and 100.

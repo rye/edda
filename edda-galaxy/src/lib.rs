@@ -709,6 +709,16 @@ pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 		.map(move |(_, row)| family(row))
 }
 
+/// The schema and event of the messages in an archive family.
+pub fn archive_messages(
+	family: &str,
+) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
+	PROJECTED_EDDN
+		.iter()
+		.filter(move |row| row.2 == family)
+		.map(|(schema, event, _)| (*schema, *event))
+}
+
 /// What another message or a dump must have stored before the messages of an
 /// archive family can be projected. Until then they are deferred. Families import
 /// in this order.

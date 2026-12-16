@@ -1,11 +1,14 @@
 use crate::{
 	Artifact, Progress,
+	scope::Scope,
 	storage::{atomic, load},
+	store::Store,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sqlx::PgConnection;
 use std::path::Path;
 
 type Instant = DateTime<Utc>;
@@ -205,6 +208,16 @@ pub fn newest_observation(value: &Value, ceiling: Option<Instant>) -> Option<Ins
 }
 
 const FILE: &str = "spansh-coverage.json";
+/// The chain of dumps in the typed tables.
+const TYPED_FILE: &str = "typed-coverage.json";
+const LEGACY: &str = "coverage.json";
+
+/// The file for `scope`, which is what [`Store::intake`] returned.
+fn file(root: &Path, scope: &str) -> Result<&'static str> {
+	let typed = Scope::load_optional(root)?
+		.is_some_and(|configured| Store::Typed.intake(&configured) == scope);
+	Ok(if typed { TYPED_FILE } else { FILE })
+}
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct State {
@@ -228,11 +241,17 @@ struct AcceptedGap {
 
 impl State {
 	pub fn exists(root: &Path) -> Result<bool> {
-		Ok(root.join(FILE).try_exists()? || root.join("coverage.json").try_exists()?)
+		for file in [FILE, TYPED_FILE, LEGACY] {
+			if root.join(file).try_exists()? {
+				return Ok(true);
+			}
+		}
+		Ok(false)
 	}
 
 	pub fn load(root: &Path, scope: &str) -> Result<Self> {
-		let path = root.join(FILE);
+		let file = file(root, scope)?;
+		let path = root.join(file);
 		if path.try_exists()? {
 			let mut state: Self = load(&path)?;
 			let first = state.accepted_gap.take();
@@ -246,8 +265,8 @@ impl State {
 			scope_hash: scope.into(),
 			..Self::default()
 		};
-		let legacy = root.join("coverage.json");
-		if legacy.try_exists()? {
+		let legacy = root.join(LEGACY);
+		if file == FILE && legacy.try_exists()? {
 			state.generations.push(Generation {
 				kind: "legacy".into(),
 				source_url: String::new(),
@@ -360,7 +379,8 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 	} else {
 		None
 	};
-	let scan_complete = progress.ordinal == 0 || progress.observation_scan_start == Some(1);
+	let scan_complete = !progress.merged_elsewhere
+		&& (progress.ordinal == 0 || progress.observation_scan_start == Some(1));
 	let observed = progress.observed_data_cutoff.filter(|_| scan_complete);
 	let generation = if let Some(index) = state.generations.iter().position(|g| g.matches(a)) {
 		&mut state.generations[index]
@@ -407,7 +427,70 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 		});
 	}
 	state.accepted_gap = state.accepted_gaps.first().cloned();
-	atomic(&root.join(FILE), &state)
+	atomic(&root.join(file(root, &progress.scope_hash)?), &state)
+}
+
+/// What the typed tables' position says about a dump.
+pub fn source(artifact: &str) -> String {
+	format!("{SOURCE}{artifact}")
+}
+const SOURCE: &str = "spansh ";
+
+/// Enters into the chain of the typed tables the dumps that they have from
+/// another program, such as `follow-galaxy`, and those left out on purpose.
+/// Returns the chain's end and the dumps whose description is gone.
+pub async fn adopt(root: &Path, scope: &Scope, db: &mut PgConnection) -> Result<Value> {
+	let sources: Vec<String> = sqlx::query_scalar(
+		"SELECT source FROM galaxy.source_position WHERE starts_with(source, $1)",
+	)
+	.bind(SOURCE)
+	.fetch_all(db)
+	.await?;
+	let intake = Store::Typed.intake(scope);
+	let retained = State::load(root, &Store::Retained.intake(scope))?;
+	let mut unknown = Vec::new();
+	let mut artifacts = Vec::new();
+	for id in sources
+		.iter()
+		.filter_map(|source| source.strip_prefix(SOURCE))
+	{
+		let manifest = root.join("artifacts").join(format!("{id}.manifest.json"));
+		match load::<Artifact>(&manifest) {
+			Ok(artifact) if artifact.id() == id => artifacts.push(artifact),
+			_ => unknown.push(id),
+		}
+	}
+	artifacts.sort_by_key(|artifact| artifact.coverage_end);
+	for artifact in &artifacts {
+		let path = root
+			.join("imports")
+			.join(format!("{}-{intake}.json", artifact.id()));
+		let mut progress = Progress::load(&path, &intake)?;
+		if progress.complete {
+			continue;
+		}
+		progress.merged_elsewhere = true;
+		progress.complete = true;
+		// The other tables may know more than the nominal window.
+		let known = retained
+			.generation(artifact)
+			.filter(|known| known.complete && known.observation_scan_complete);
+		if let Some(known) = known {
+			progress.observed_data_cutoff = known.observed_data_cutoff;
+			progress
+				.month_observations
+				.clone_from(&known.month_observations);
+			progress.observation_scan_start = Some(1);
+			progress.merged_elsewhere = false;
+		}
+		atomic(&path, &progress)?;
+		record(root, artifact, &progress, MonthMode::Normal)?;
+	}
+	let state = State::load(root, &intake)?;
+	Ok(json!({
+		"known":artifacts.len(),"without_manifest":unknown,
+		"covered_until":Chain::from_generations(&state.generations).covered_until,
+	}))
 }
 
 #[derive(Debug, Serialize)]

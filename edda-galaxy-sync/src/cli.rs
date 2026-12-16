@@ -6,7 +6,9 @@ use crate::{
 	import_hold, import_interrupted, import_signals, import_with_shutdown, init,
 	interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, old_galaxy,
 	order_archives, parser, performance, replay, reporting, retention, retry_rejected, scope,
-	shard_queue, spansh_chain, spool, status, worker, write_timing,
+	shard_queue, spansh_chain, spool, status,
+	store::{self, Store, intake},
+	worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -122,6 +124,15 @@ pub(super) enum Command {
 		/// Box half extent in light-years (default: 500).
 		#[arg(long, requires = "center_ly")]
 		half_extent_ly: Option<f64>,
+	},
+	/// Choose the tables that messages, dumps and archives go to.
+	///
+	/// `typed` is the `galaxy` schema, `retained` the older `edda_galaxy` tables,
+	/// which is the default. Stop `maintain`, the worker and imports first. After
+	/// a change, `maintain` and the worker start with what the chosen tables do
+	/// not have yet.
+	ConfigureStore {
+		store: Store,
 	},
 	/// Re-read a completed artifact and check its original SHA256 receipt.
 	Verify {
@@ -563,6 +574,7 @@ impl Command {
 			Self::StorageReport
 			| Self::Status { .. }
 			| Self::Preflight { .. }
+			| Self::ConfigureStore { .. }
 			| Self::BindLedger { .. } => "edda-galaxy-status",
 			Self::ImportProgress(_) | Self::Purge { .. } | Self::CompactRecords { .. } => {
 				"edda-galaxy-cleanup"
@@ -943,6 +955,10 @@ async fn dispatch() -> Result<()> {
 			}
 			println!("{report}");
 		}
+		Command::ConfigureStore { store } => {
+			let mut db = db(c.database_url.as_deref()).await?;
+			println!("{}", store::configure(&c.root, store, &mut db).await?);
+		}
 		Command::Verify { manifest } => {
 			let a: Artifact = load(&manifest)?;
 			let id = a.id();
@@ -966,12 +982,17 @@ async fn dispatch() -> Result<()> {
 		Command::ExplorerTiles(args) => {
 			explorer_tiles::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
-		Command::Migrate => edda_galaxy::migrate(&mut db(c.database_url.as_deref()).await?).await?,
+		Command::Migrate => {
+			let mut db = db(c.database_url.as_deref()).await?;
+			edda_galaxy::migrate(&mut db).await?;
+			store::migrate(&c.root, &mut db).await?;
+		}
 		Command::Status {
 			spansh_coverage: true,
 		} => {
 			let scope = scope::Scope::load(&c.root)?;
-			println!("{}", maintenance_coverage_status(&c.root, &scope.id())?);
+			let intake = intake(&c.root, &scope)?;
+			println!("{}", maintenance_coverage_status(&c.root, &intake)?);
 		}
 		Command::Status {
 			spansh_coverage: false,
@@ -982,7 +1003,8 @@ async fn dispatch() -> Result<()> {
 				|| c.root.join(REBOOTSTRAP_PIN).try_exists()?)
 				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
 			{
-				let coverage = maintenance_coverage_status(&c.root, &scope.id())?;
+				let intake = intake(&c.root, &scope)?;
+				let coverage = maintenance_coverage_status(&c.root, &intake)?;
 				println!("{}", json!({"spansh_coverage":coverage}));
 			}
 			let mut connection = if c.database_url.is_some() {
@@ -994,11 +1016,14 @@ async fn dispatch() -> Result<()> {
 				println!("{report}");
 			}
 			if let Some(connection) = connection.as_mut() {
-				println!("{}", edda_galaxy::status(connection).await?);
-				println!(
-					"{}",
-					json!({"backfill": edda_galaxy::backfill::progress(connection).await?})
-				);
+				println!("{}", store::status(&c.root, connection).await?);
+				if Store::load(&c.root)? == Store::Retained {
+					println!("{}", edda_galaxy::status(connection).await?);
+					println!(
+						"{}",
+						json!({"backfill": edda_galaxy::backfill::progress(connection).await?})
+					);
+				}
 			}
 		}
 		Command::Preflight {
@@ -1104,6 +1129,7 @@ async fn dispatch() -> Result<()> {
 			.await?;
 		}
 		Command::ImportShards(args) => {
+			store::require_retained(&c.root, "import-shards")?;
 			shard_queue::run(c.database_url.as_deref(), &guard, args).await?;
 		}
 		Command::Reconcile {
@@ -1125,7 +1151,7 @@ async fn dispatch() -> Result<()> {
 				list.push(a);
 			}
 			let scope = scope::Scope::load(&c.root)?;
-			let state = spansh_chain::State::load(&c.root, &scope.id())?;
+			let state = spansh_chain::State::load(&c.root, &intake(&c.root, &scope)?)?;
 			if let Some(a) =
 				spansh_chain::select(&list, &state.generations, false, MonthMode::Normal)?
 			{

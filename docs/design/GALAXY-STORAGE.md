@@ -181,7 +181,9 @@ Checked against a dump of 203,339,502 systems:
 | Name is stored | 151,514 |
 
 A generated name needs no index: it is turned into an address and read by primary
-key. Stored names have a small index. A body stores the part after its system's
+key. The start of one is turned into the cubes that it can mean, which are a part
+of the map. Only the hand-placed regions have no known extent, so the systems that
+they name have a small index. Stored names have one too. A body stores the part after its system's
 name, or its own name.
 
 ### Size
@@ -233,6 +235,8 @@ Indexes should stay below a quarter of the data.
 | Search | Reads |
 | --- | --- |
 | System by name, with everything in it | Primary keys; name index for stored names |
+| Systems by the start of a name | Name index; then primary keys and map cells of the cubes that the text allows, or the region index |
+| Systems in an area of the map | Map cells, from the center of the area outward |
 | Systems near a point by population, allegiance, government, economy, power or star class | Map cell of `system` |
 | Bodies near a point by class, landing, materials, atmosphere, volcanism, terraforming or value | Map cell, then `body` |
 | Rings, hotspots and biology near a point | Map cell, then `ring` and `body_signal`; `body_signal` by signal for rare ones |

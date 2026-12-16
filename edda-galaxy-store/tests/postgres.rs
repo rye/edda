@@ -1096,3 +1096,38 @@ async fn every_table_and_index_is_described_once() -> Result<()> {
 	}
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn an_interrupted_index_is_built_again() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (database, mut db, mut writer) = store(&pg).await?;
+	let usable = "SELECT indisvalid FROM pg_index
+		WHERE indexrelid = to_regclass('galaxy.system_region')";
+	let is_usable: bool = sqlx::query_scalar(usable).fetch_one(&mut db).await?;
+	assert!(is_usable);
+
+	sqlx::query("DELETE FROM galaxy.migration WHERE version = 77")
+		.execute(&mut db)
+		.await?;
+	sqlx::query(
+		"UPDATE pg_index SET indisvalid = false
+		WHERE indexrelid = to_regclass('galaxy.system_region')",
+	)
+	.execute(&mut db)
+	.await?;
+	// Writers need not wait for it, and it does not matter how many build it.
+	assert!(is_ready(&mut db).await?);
+	writer.messages(messages()).await?;
+	let mut other = database.connect().await?;
+	let (one, two) = tokio::join!(install(&mut db), install(&mut other));
+	one?;
+	two?;
+	let is_usable: bool = sqlx::query_scalar(usable).fetch_one(&mut db).await?;
+	assert!(is_usable);
+	let times: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.migration WHERE version = 77")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(times, 1);
+	Ok(())
+}

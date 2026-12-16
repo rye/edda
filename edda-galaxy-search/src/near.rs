@@ -294,7 +294,7 @@ pub(crate) async fn walk_unchecked(
 }
 
 /// Runs one statement, or returns nothing if it takes too long.
-async fn run(
+pub(crate) async fn run(
 	db: &mut PgConnection,
 	mut query: QueryBuilder<'static, Postgres>,
 	time: Duration,
@@ -310,7 +310,9 @@ async fn run(
 	.bind(time.as_millis().max(1).to_string())
 	.execute(&mut *tx)
 	.await?;
-	let result = query.build().fetch_all(&mut *tx).await;
+	// A statement that is kept can get a plan for any values, which could not use
+	// an index for the start of a name.
+	let result = query.build().persistent(false).fetch_all(&mut *tx).await;
 	let timeout = |error: &sqlx::Error| {
 		error
 			.as_database_error()

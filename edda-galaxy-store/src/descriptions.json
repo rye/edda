@@ -31,6 +31,7 @@
 	"system_cell": "Finds the systems in a cube of 32 light-years, for searches near a point.",
 	"system_populated_cell": "Finds the populated systems in a cube of 32 light-years.",
 	"system_name": "Finds systems whose names the address does not give, by the start of the name.",
+	"system_region": "Finds systems whose names come from a region.",
 	"system_faction_pkey": "Finds the factions of a system.",
 	"system_faction_faction": "Finds the systems of a faction.",
 	"system_conflict_pkey": "Finds the conflicts of a system.",

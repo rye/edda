@@ -10,6 +10,9 @@
 use crate::address::{Cube, Sector, SystemAddress};
 use std::{collections::HashMap, fmt, sync::LazyLock};
 
+mod prefix;
+pub use prefix::{Candidates, NamedPlace, Numbered, starting_with};
+
 /// The name of each known sector, by its number along x, y and z.
 const SECTORS: &str = include_str!("../data/sectors.tsv");
 /// Hand-placed regions. An ID is stored in databases, so a line is only ever

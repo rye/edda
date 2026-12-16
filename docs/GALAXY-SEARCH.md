@@ -90,12 +90,43 @@ that there is nothing.
 - **Trade pairs** compare the nearest 1500 markets. With a large radius, set
   `station` filters so that the markets far away count too.
 
+## Systems by name or area
+
+`GET /v1/galaxy/systems` is the directory behind the search field and the map of
+the dashboard. It takes one of two questions, and `limit` up to 50:
+
+- `?q=wregoe aa` finds systems whose names start with a text, in any letter case.
+  They are in the order of their names.
+- `?x0=&z0=&x1=&z1=` finds systems in an area of the map at any height, with
+  `x0 < x1` and `z0 < z1`. Its edges belong to it. The first is the one nearest to
+  the center of the area on the plane of the galaxy.
+
+```json
+{"systems": [{"address": "10477373803", "name": "Sol", "position_ly": [0, 0, 0],
+	"updated_at": "2026-01-02T00:00:00+00:00"}], "search_complete": true}
+```
+
+With `search_complete: false` more systems match than the limit, or the search took
+longer than a second. If more match than the limit, these can be any of them, and
+more of the name or a smaller area gives the others.
+
+The game generates most names from the address, and those are
+[not stored](design/GALAXY-STORAGE.md). The search reads stored names from an index.
+For the others the start of a name says which sectors or regions it can be in, and
+when it goes on, in which cubes. It first looks up the lowest system numbers of
+those cubes, and then reads that part of the map. Names in regions such as
+`Col 285 Sector` need the index `system_region` of migration 0077, which
+`edda-galaxy-store install` builds beside running work. Until then, a search for the
+name of a region can end without them.
+
 ## Errors
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
 | 400 | `refused` | `detail` says what is wrong with the request |
 | 409 | `center_unavailable` | There is no confirmed place of the commander |
+| 400 | `invalid_system_query`, `invalid_system_limit` | The directory takes either `q` or all four edges of an area, and a limit above 0 |
+| 503 | `galaxy_directory_unavailable` | The directory could not be read |
 | 503 | `typed_galaxy_unavailable` | The schema is missing, or its indexes are not built yet |
 | 503 | `galaxy_query_timeout`, `galaxy_query_busy` | Try a smaller search, or again later |
 

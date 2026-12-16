@@ -12,7 +12,7 @@ use std::time::Duration;
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
 /// What changed after the schema was first in use, in order.
-const CHANGES: [(i32, &str); 5] = [
+const CHANGES: [(i32, &str); 6] = [
 	(
 		71,
 		include_str!("../../migrations/0071_galaxy_region_names.sql"),
@@ -28,6 +28,10 @@ const CHANGES: [(i32, &str); 5] = [
 	(
 		74,
 		include_str!("../../migrations/0074_galaxy_carrier_materials.sql"),
+	),
+	(
+		76,
+		include_str!("../../migrations/0076_galaxy_body_value.sql"),
 	),
 	(
 		78,

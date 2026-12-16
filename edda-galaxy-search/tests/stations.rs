@@ -83,6 +83,8 @@ struct Station {
 	arrival_ls: Option<f64>,
 	services: Vec<&'static str>,
 	hours_ago: i32,
+	/// How old the lists of modules and ships are, which is no less.
+	goods_hours_ago: i32,
 	/// Prices to buy and sell at, supply and demand of gold.
 	gold: Option<[i32; 4]>,
 	modules: Option<Vec<&'static str>>,
@@ -116,6 +118,7 @@ impl Station {
 			some(&MODULES),
 			some(&["anaconda", "python"]),
 		);
+		let hours_ago = dice.pick(&[1, 20, 200, 2000]);
 		Self {
 			id,
 			system,
@@ -130,7 +133,8 @@ impl Station {
 			]),
 			arrival_ls: dice.pick(&[None, Some(0.0), Some(10.0), Some(500.0), Some(90_000.0)]),
 			services,
-			hours_ago: dice.pick(&[1, 20, 200, 2000]),
+			hours_ago,
+			goods_hours_ago: hours_ago * dice.pick(&[1, 1, 30]),
 			gold: (dice.roll(5) > 0).then(|| {
 				[
 					dice.pick(&[0, 9000, 9100]),
@@ -145,8 +149,11 @@ impl Station {
 	}
 
 	fn record(&self, now: chrono::DateTime<chrono::Utc>) -> Value {
-		let time = now - chrono::Duration::hours(self.hours_ago.into());
-		let time = time.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+		let ago = |hours: i32| {
+			let time = now - chrono::Duration::hours(hours.into());
+			time.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+		};
+		let (time, goods) = (ago(self.hours_ago), ago(self.goods_hours_ago));
 		let mut station = json!({
 			"id": self.id, "name": format!("Port {}", self.id), "updateTime": time,
 			"services": self.services,
@@ -180,13 +187,13 @@ impl Station {
 			"outfitting",
 			self.modules
 				.as_ref()
-				.map(|list| json!({"updateTime": time, "modules": symbols(list)})),
+				.map(|list| json!({"updateTime": goods, "modules": symbols(list)})),
 		);
 		put(
 			"shipyard",
 			self.ships
 				.as_ref()
-				.map(|list| json!({"updateTime": time, "ships": symbols(list)})),
+				.map(|list| json!({"updateTime": goods, "ships": symbols(list)})),
 		);
 		station
 	}
@@ -237,9 +244,14 @@ impl Station {
 				self.arrival_ls
 					.is_some_and(|arrival| arrival <= f64::from(most))
 			})
-			&& search
-				.max_age_hours
-				.is_none_or(|hours| self.hours_ago < hours)
+			&& search.max_age_hours.is_none_or(|hours| {
+				let goods = search.modules.len() + search.ships.len() > 0;
+				// Without a complete report the time of the services is unknown.
+				let complete = self.kind.is_some() && self.pads.is_some();
+				self.hours_ago < hours
+					&& (!goods || self.goods_hours_ago < hours)
+					&& (search.services.is_empty() || complete)
+			})
 	}
 }
 
@@ -619,7 +631,10 @@ async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
 	let found = find_stations(db, &selling(rare), &near(100.0), DEFAULT_TIME).await?;
 	assert_eq!(ids(&found), [] as [i64; 0], "too far away");
 	let unknown = find_stations(db, &selling("warp core"), &anywhere, DEFAULT_TIME).await;
-	assert!(unknown.unwrap_err().is::<Refused>());
+	assert_eq!(
+		unknown.unwrap_err().downcast::<Refused>()?.to_string(),
+		"no module is like \"warp core\""
+	);
 
 	let brandy = MarketSearch {
 		commodity: Some("Lavian Brandy".into()),
@@ -634,6 +649,19 @@ async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
 		(&json!(70), &json!(10))
 	);
 	Ok(())
+}
+
+/// How many rows of markets were read by an index so far.
+async fn market_reads(db: &mut PgConnection) -> Result<i64> {
+	sqlx::raw_sql("SELECT pg_stat_force_next_flush()")
+		.execute(&mut *db)
+		.await?;
+	Ok(sqlx::query_scalar(
+		"SELECT idx_tup_fetch FROM pg_stat_user_tables
+		WHERE schemaname = 'galaxy' AND relname = 'market'",
+	)
+	.fetch_one(db)
+	.await?)
 }
 
 /// Every station trades steel, so a wide radius has far more markets than a search
@@ -711,12 +739,24 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 		.fetch_all(&mut *db)
 		.await?;
 		let start = std::time::Instant::now();
+		let before = market_reads(db).await?;
 		let found = find_markets(db, &search, &near(radius_ly), DEFAULT_TIME).await?;
 		assert!(found.search_complete, "{search:?}");
 		let most = DEFAULT_TIME + std::time::Duration::from_secs(1);
 		assert!(start.elapsed() <= most, "{search:?}");
 		assert_eq!(ids(&found), expected, "{search:?}");
 		assert_eq!(expected.len(), 100);
+		// It ends when it has enough. The third of the stations that are carriers
+		// have the best prices, and it has to pass them.
+		let read = market_reads(db).await? - before;
+		let carriers = if order == MarketOrder::Price {
+			13_334
+		} else {
+			0
+		};
+		let kinds = if rare { 2 } else { 1 };
+		println!("{radius_ly} {rare} {side:?} {order:?}: {read}");
+		assert!(read < (carriers + 5_000) * kinds, "{search:?} read {read}");
 	}
 	Ok(())
 }

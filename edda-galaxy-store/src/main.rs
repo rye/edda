@@ -7,7 +7,7 @@ use edda_galaxy_model::{
 };
 use edda_galaxy_store::{
 	DAYS_KEPT, Disk, Writer, Written, after_load, create_indexes, create_tables, dump_lines,
-	install, load, tables, thin_history,
+	fill_values, install, load, tables, thin_history,
 };
 use edda_pg_session::{connect_options, set_default_application_name};
 use sqlx::{Connection, PgConnection};
@@ -19,10 +19,12 @@ usage: edda-galaxy-store <command>
   install                   create the schema with its indexes, ready to merge into
   load [workers] [every]    create the tables and fill them from a Spansh dump on
                             standard input; `every` 100 takes a hundredth of it
-  finish                    build the indexes after a load
+  finish                    build the indexes after a load, and value the bodies
   merge spansh|eddn         merge records or messages from standard input
   thin [days]               of days that are over for so long, 30 if left out, keep
                             one price and influence each
+  values                    store the values of the bodies that were merged before
+                            values were stored; goes on where it stopped
   size                      show the rows and bytes of each table
 
 To undo everything: DROP SCHEMA galaxy CASCADE";
@@ -67,6 +69,7 @@ async fn main() -> Result<()> {
 			}
 			create_indexes(&mut db).await?;
 			after_load(&mut db).await?;
+			fill_values(&mut db).await?;
 			for table in tables() {
 				sqlx::raw_sql(&format!("VACUUM (FREEZE, ANALYZE) galaxy.{table}"))
 					.execute(&mut db)
@@ -84,6 +87,7 @@ async fn main() -> Result<()> {
 			let days = rest.first().map_or(Ok(DAYS_KEPT), |text| text.parse())?;
 			println!("{} rows deleted", thin_history(&mut db, days).await?);
 		}
+		["values"] => fill_values(&mut db).await?,
 		["size"] => size(&mut db).await?,
 		_ => bail!("{USAGE}"),
 	}

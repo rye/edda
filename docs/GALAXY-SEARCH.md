@@ -42,7 +42,7 @@ lists those that do.
 | Search | Filters |
 | --- | --- |
 | `systems` | `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
-| `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`), `ring_classes`, `reserves`, `no_footfall`, `order` (`distance`, `material`, `signal`, `gravity`) |
+| `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
 | `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
@@ -55,8 +55,8 @@ The answer has `rows`, nearest first unless the search ranks them. With
 `searched_radius_ly`, and nothing is known beyond it. Ask again with a smaller
 radius or more filters, not with a higher limit. A commodity, module or ship that
 at most 1,000 stations trade is found in the whole radius, however large.
-`markets` in order of price reads the best prices first if the radius is too wide to
-read every market in it. `hotspots` answers with two such lists, `hotspots` and
+`markets` in order of price reads the best prices first from a radius of 50
+light-years, so a commodity that every station trades has an answer too. `hotspots` answers with two such lists, `hotspots` and
 `markets`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
@@ -80,13 +80,32 @@ that there is nothing.
 - **Clocks.** `docked_at` belongs to services, pads and everything else that only
   a visit tells, `market_at`, `modules_at` and `ships_at` to what is for sale.
   `updated_at` is the newest report of any kind, also from a distance.
+  `max_age_hours` goes by `updated_at`, and by the clocks of the services, modules
+  and ships that the search asks for.
 - **Material traders.** No source says what a trader exchanges. The search goes
   by the economy of the station.
 - **Colonizable** means uninhabited, without a station, and within 15 light-years
   of an inhabited system. A claim by somebody else may not be reported yet.
 - **Signal sources** have the time when somebody last saw them. An old one may be
   gone.
-- **No footfall** is what the newest report said, and not a promise.
+- **No footfall** (`no_footfall`) is what a scan of the last 180 days said, and
+  not a promise. The search leaves out a body once any scan has reported a
+  footfall or anybody has sampled an organism on it, and all bodies in inhabited
+  systems, because the game doesn't report footfall reliably there. A system whose
+  population nobody reported counts as uninhabited.
+- **Value** (`value_cr`) is an estimate for scanning and mapping a body that
+  others have already discovered and mapped, without the bonus for using few
+  probes. Only bodies worth more than 300,000 credits have one, so `min_value_cr: 0`
+  finds all of them, and `order: "value"` leaves the others out.
+- **Biology.** `signals` with `biological` finds bodies with biological signals or
+  a reported genus. The name of a genus finds only bodies where a surface scan
+  reported it. With `include_unconfirmed` it also finds bodies with biological
+  signals whose genera nobody has reported, which may not have it. In the answer
+  a genus has no `count`, and `genera_at` says when the genera were reported,
+  which can be long before `signals_at`.
+- **`max_age_hours`** of `bodies` is about what the search asks for: the report of
+  no footfall with `no_footfall`, the signals with `signals`, and otherwise the
+  scan.
 - **Trade pairs** compare the nearest 1500 markets. With a large radius, set
   `station` filters so that the markets far away count too.
 

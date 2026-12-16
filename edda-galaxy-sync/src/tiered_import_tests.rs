@@ -1492,7 +1492,7 @@ async fn query_coverage_body(pg: &IsolatedPostgres) -> Result<()> {
 			allow_inferred_pads: false,
 			max_arrival_ls: None,
 		};
-		let response = edda_galaxy::find_commodity(&mut query, &q).await?;
+		let response = edda_galaxy::tiered::find_commodity(&mut query, &q).await?;
 		ensure!(
 			response["results"].as_array().is_some_and(|r| r.len() == 1),
 			"commodity head missing"

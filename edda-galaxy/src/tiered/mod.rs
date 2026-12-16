@@ -74,3 +74,43 @@ mod legacy_conversion_session;
 
 #[cfg(test)]
 mod legacy_atomic_market;
+
+/// Finds markets that sell a commodity. The layout and the measured ledger are
+/// settings of the connection, and both are required.
+///
+/// # Errors
+/// Returns an error if the query asks for what the layout does not have, the
+/// connection lacks the layout or a ledger, or the database read fails.
+pub async fn find_commodity(db: &mut PgConnection, query: &CommodityQuery) -> Result<Value> {
+	ensure!(
+		enabled(db).await?,
+		"this search requires the tiered galaxy layout"
+	);
+	ensure!(
+		query.side.is_buy(),
+		"commodity sell search is not part of the tiered layout"
+	);
+	ensure!(
+		query.min_pad.is_none() && query.max_arrival_ls.is_none() && !query.allow_inferred_pads,
+		"commodity station capability filters are not part of the tiered layout"
+	);
+	ensure!(
+		edda_domain::query::side_options_match(
+			query.side,
+			query.min_stock,
+			query.min_demand,
+			query.quantity
+		),
+		"commodity stock, demand and quantity options must match the requested side"
+	);
+	let ledger: Option<String> =
+		sqlx::query_scalar("SELECT current_setting('edda.market_ledger',true)")
+			.fetch_one(&mut *db)
+			.await?;
+	let ledger = ledger
+		.filter(|s| !s.is_empty())
+		.context("tiered query requires the measured external market ledger")?;
+	ensure!(ledger.len() <= 65536, "market ledger exceeds bound");
+	let charges = serde_json::from_str(&ledger)?;
+	markets::find_commodity(db, query, &charges).await
+}

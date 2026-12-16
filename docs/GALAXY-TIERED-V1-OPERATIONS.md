@@ -19,9 +19,9 @@ and intentional absent categories must be declared. Do not use fixture charges
 or zero an unknown category. Follow the producer's CLI help and retain its
 inventory report. The operator's actual root inventory is not yet verified.
 
-The source engine takes `--ledger "$LEDGER"` explicitly. The HTTP tiered query
-pool uses its configured ledger path and the same bounded reader. Legacy sync
-capture/worker/import can be explicitly bound to the same file with:
+The source engine takes `--ledger "$LEDGER"` explicitly. The API has no tiered
+query pool. Legacy sync capture/worker/import can be explicitly bound to the same
+file with:
 
 ```sh
 cargo run --release -p edda-galaxy-sync --bin edda-galaxy-sync -- \

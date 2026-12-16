@@ -1,4 +1,4 @@
-use super::*;
+use super::{tests::read_station_stock, *};
 use crate::{Implausible, ingest_eddn, migrate, migrate_online};
 use edda_test_support::IsolatedPostgres;
 
@@ -303,21 +303,6 @@ async fn carriers_are_found_by_what_they_trade_and_never_changed() -> Result<()>
 				"items":{"grapheneb":{"price":20,"quantity":3}}},
 		})
 	);
-	for (kind, name, found) in [
-		(Kind::MaterialSale, "$Aerogel_name;", Some((10, 2))),
-		(Kind::MaterialPurchase, "GrapheneB", Some((20, 3))),
-		(Kind::MaterialPurchase, "Aerogel", None),
-		(Kind::MaterialSale, "GrapheneB", None),
-		(Kind::Module, "Aerogel", None),
-	] {
-		let rows = find_stock(&mut db, kind, name, [0.0; 3], 10.0, 9).await?;
-		let expected = found.map(|(price, quantity)| {
-			json!({"market_id":"42","station_name":"AAA-00A","station_type":"FleetCarrier",
-				"system_address":"7","system_name":"Home","coords":[3,0,4],"distance_ly":5,
-				"observed_at":"2026-10-02T00:00:00.000000Z","price":price,"quantity":quantity})
-		});
-		assert_eq!(rows, expected.into_iter().collect::<Vec<_>>(), "{name}");
-	}
 	let after: Value = sqlx::query_scalar(entities).fetch_one(&mut db).await?;
 	assert_eq!(after, before, "a list changes no system or station");
 	pg.stop().await?;

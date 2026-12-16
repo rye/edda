@@ -28,7 +28,6 @@ pub async fn run() -> Result<()> {
 		host: args.galaxy_database_host.as_deref(),
 		port: args.galaxy_database_port,
 		allow_privileged_login: args.galaxy_allow_privileged_login,
-		ledger: args.galaxy_market_ledger,
 	})?;
 	let companion_root = args.data_dir.join("companion");
 	let tls = tls_config(args.tls_cert_file.as_deref(), args.tls_key_file.as_deref())?;

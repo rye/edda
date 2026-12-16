@@ -266,8 +266,8 @@ existing contracts. Unknown market-like content or inspection errors defer the
 source system with recoverable artifact/ordinal evidence; no hidden raw quarantine
 or bypass of the market budget is allowed.
 
-The existing API resolves its centre once, then calls the same `find_commodity`
-interface. A narrowly audited query role may update only market last-access/clock
+The tiered layout has one commodity query, `tiered::find_commodity`, which the
+API does not call. A narrowly audited query role may update only market last-access/clock
 bookkeeping, not observations or commander data. Detail reads remain read-only;
 commodity read-and-touch uses one owned repeatable-read transaction. No executable
 SECURITY DEFINER capability or broad write grant is introduced. Reader/grant tests
@@ -341,7 +341,7 @@ market conversion imports old public observations plus authorized Market.json
 history using observation time, including zero/empty snapshots, not receipt order.
 
 Keep existing external API/MCP query names/arguments and authentication. Existing
-read_system/read_body and API/MCP find_commodity enter the façade after explicit
+read_system/read_body enter the façade after explicit
 operator activation. Catalogue get_system/get_body/coverage/material-search adapters
 must preserve their prepared-source generation/hydration contracts; route new
 retained detail access through the façade without claiming catalogue completeness
@@ -380,7 +380,6 @@ Existing Rust entry points retain their signatures:
 ```rust,ignore
 async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>>;
 async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>>;
-async fn find_commodity(db: &mut PgConnection, query: &CommodityQuery) -> Result<Value>;
 ```
 
 Activation is an explicit connection option `edda.galaxy_layout=tiered-v1`; absent

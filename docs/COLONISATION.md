@@ -150,6 +150,9 @@ exemptions must be handled separately. A planner is a model, not game authority.
 5. Reserve future construction-supply sites while advancing the first priority.
    Compare construction manifests to local observed stock; prefer builds with
    useful local inputs without assuming the build pays for itself immediately.
+   `galaxy_markets` with `order: "distance"`, the needed tonnes as `min_quantity`
+   and `min_pad`, `surface` and `include_carriers` in `station` finds the nearest
+   supply of each commodity that the depot still needs.
    Keep fallback imports explicit. “All commodities available” and “enough tonnes
    replenished per day” are separate acceptance criteria.
 6. Revisit a completed port, read its market and refresh `Market.json`. Compare

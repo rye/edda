@@ -365,8 +365,8 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		.json()
 		.await?;
 	ensure!(modern["result"]["tools"].as_array().is_some_and(|rows| {
-		rows.len() == 36
-			&& rows.iter().any(|r| r["name"] == "find_station")
+		rows.len() == 34
+			&& rows.iter().any(|r| r["name"] == "galaxy_stations")
 			&& rows.iter().any(|r| r["name"] == "find_system")
 			&& rows.iter().any(|r| r["name"] == "galaxy_bodies")
 			&& rows.iter().any(|r| r["name"] == "get_current_route")

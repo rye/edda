@@ -88,7 +88,7 @@ with its age/eviction limitations even when the system index receipt is complete
 SystemRead replaces its current Unknown placeholders with the loader's tuple.
 Commodity query's private request result carries matches plus that same tuple
 through its owned transaction; the public Vec-returning backend can discard the
-metadata for compatibility, while find_commodity serializes it. Do not call the
+metadata for compatibility, while tiered::find_commodity serializes it. Do not call the
 loader after query() has committed. Preserve one commodity resolver and its
 snapshot/retry/bookkeeping behavior. No MCP/API pool activation occurs here.
 

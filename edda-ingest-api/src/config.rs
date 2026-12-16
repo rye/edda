@@ -39,17 +39,9 @@ pub(crate) struct Args {
 	/// Optional PostgreSQL port for the galaxy database.
 	#[arg(long, requires = "galaxy_database", value_parser = clap::value_parser!(u16).range(1..))]
 	pub(crate) galaxy_database_port: Option<u16>,
-	/// Allow a privileged login for legacy galaxy queries, skipping the reader capability audit.
-	#[arg(
-		long,
-		requires = "galaxy_database",
-		conflicts_with = "galaxy_market_ledger"
-	)]
+	/// Allow a privileged login for galaxy queries, skipping the reader capability audit.
+	#[arg(long, requires = "galaxy_database")]
 	pub(crate) galaxy_allow_privileged_login: bool,
-	/// Explicit tiered galaxy cutover. Refresh this measured external market ledger
-	/// independently; a missing/stale ledger refuses tiered market queries.
-	#[arg(long, requires_all = ["galaxy_database", "galaxy_user"])]
-	pub(crate) galaxy_market_ledger: Option<PathBuf>,
 	#[arg(long, default_value = "127.0.0.1:8733")]
 	pub(crate) bind: SocketAddr,
 	/// Optional direct HTTPS; both PEM files are required. Server key verification is Unix-first.
@@ -235,13 +227,6 @@ galaxy_user = "example_galaxy_reader"
 		assert_eq!(args.galaxy_database_host, None);
 		assert_eq!(args.galaxy_database_port, None);
 		assert!(!args.galaxy_allow_privileged_login);
-		let result = parse(&[
-			"--galaxy-database=galaxy_fixture",
-			"--galaxy-user=reader",
-			"--galaxy-market-ledger=ledger.json",
-			"--galaxy-allow-privileged-login",
-		]);
-		assert_eq!(result.err().unwrap().kind(), ErrorKind::ArgumentConflict);
 		Ok(())
 	}
 

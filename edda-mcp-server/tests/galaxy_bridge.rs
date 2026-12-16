@@ -12,19 +12,10 @@ use std::sync::{Arc, Mutex};
 #[tokio::test]
 async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result<()> {
 	let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
-	let app = Router::new().route("/v1/galaxy/find-commodity", post(|State(log):State<Arc<Mutex<Vec<Value>>>>, headers:HeaderMap, Json(query):Json<Value>| async move {
-		if headers.get("authorization").and_then(|h|h.to_str().ok()) != Some("Bearer synthetic-galaxy-reader-credential") { return Err(StatusCode::UNAUTHORIZED); }
-		if query["commodity"] == "require-context" { return Err(StatusCode::CONFLICT); }
-			log.lock().unwrap().push(query.clone());
-		Ok(Json(json!({"status":"ok","query":query,"results":[{"commodity":"gold","distance_ly":2,"stock":40,"buy_price":100,"sell_price":90,"age_seconds":60,"observed_at":"2026-10-31T00:00:00Z","provenance":{"source":"fixture"}}],"coverage":{"complete":false}})))
-	}))
-	.route("/v1/galaxy/find-station", post(|State(log):State<Arc<Mutex<Vec<Value>>>>, headers:HeaderMap, Json(query):Json<Value>| async move {
-		if headers.get("authorization").and_then(|h|h.to_str().ok()) != Some("Bearer synthetic-galaxy-reader-credential") { return Err(StatusCode::UNAUTHORIZED); }
-		log.lock().unwrap().push(query);
-		Ok(Json(json!({"results":[{"market_id":"18446744073709551615","matching_services":["Vista Genomics"],"observed_at":{"matching_services":"2026-01-02T00:00:00Z"},"coverage":"partial"}]})))
-	}))
+	let app = Router::new()
 	.route("/v1/galaxy/find-system", post(|State(log):State<Arc<Mutex<Vec<Value>>>>, headers:HeaderMap, Json(query):Json<Value>| async move {
 		if headers.get("authorization").and_then(|h|h.to_str().ok()) != Some("Bearer synthetic-galaxy-reader-credential") { return Err(StatusCode::UNAUTHORIZED); }
+		if query["name_prefix"] == "require-context" { return Err(StatusCode::CONFLICT); }
 		log.lock().unwrap().push(query);
 		Ok(Json(json!({"results":[{"system_address":"18446744073709551615","population":null}],"searched_radius_ly":40.5,"search_complete":false})))
 	}))
@@ -35,66 +26,16 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 	let token = support::TemporaryToken::new("synthetic-galaxy-reader-credential")?;
 	let mut client = support::Client::start_at(&token.0, &url, None, &[]).await?;
 	let tools = client.request("tools/list", json!({})).await?;
-	let tool = tools["tools"]
-		.as_array()
-		.unwrap()
-		.iter()
-		.find(|t| t["name"] == "find_commodity")
-		.unwrap();
-	ensure!(
-		tool["annotations"]["readOnlyHint"] == true
-			&& tool["inputSchema"]["additionalProperties"] == false
-	);
-	for name in [
-		"min_pad",
-		"allow_inferred_pads",
-		"max_arrival_ls",
-		"side",
-		"min_demand",
-		"quantity",
-	] {
-		ensure!(tool["inputSchema"]["properties"][name]["description"].is_string());
-	}
-	for args in [
-		json!({"commodity":"gold","center":[0,0,0]}),
-		json!({"commodity":"gold","radius_ly":500,"min_stock":20,"max_age_seconds":60,"include_carriers":false,"limit":4,"min_pad":"large","allow_inferred_pads":true,"max_arrival_ls":750}),
-		json!({"commodity":"gold","side":"sell","min_demand":20,"quantity":30}),
-	] {
-		let result = client.call("find_commodity", args).await?;
-		ensure!(
-			result["results"][0]["provenance"]["source"] == "fixture"
-				&& result["coverage"]["complete"] == false
-		);
-	}
-	let received = requests.lock().unwrap().clone();
-	ensure!(
-		received.len() == 3
-			&& received[0]["radius_ly"].as_f64() == Some(100.0)
-			&& received[0]["limit"] == 20
-			&& received[0]["min_stock"] == 1
-			&& received[0]["include_carriers"] == true
-			&& received[1].get("center").is_none()
-			&& received[1]["min_pad"] == "large"
-			&& received[1]["allow_inferred_pads"] == true
-			&& received[1]["max_arrival_ls"].as_f64() == Some(750.0)
-			&& received[0].get("side").is_none()
-			&& received[2]["side"] == "sell"
-			&& received[2]["min_demand"] == 20
-			&& received[2]["quantity"] == 30
-	);
-	verify_invalid_commodity_queries(&mut client).await?;
-	ensure!(requests.lock().unwrap().len() == 3);
 	let missing_center = client
 		.request(
 			"tools/call",
-			json!({"name":"find_commodity","arguments":{"commodity":"require-context"}}),
+			json!({"name":"find_system","arguments":{"name_prefix":"require-context"}}),
 		)
 		.await?;
 	ensure!(
 		missing_center["isError"] == true
 			&& missing_center.to_string().contains("center_unavailable")
 	);
-	verify_station_tool(&mut client, &tools, &requests).await?;
 	verify_system_tool(&mut client, &tools, &requests).await?;
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
@@ -102,81 +43,12 @@ async fn galaxy_tool_uses_http_without_catalog_and_preserves_results() -> Result
 	let result = client
 		.request(
 			"tools/call",
-			json!({"name":"find_commodity","arguments":{"commodity":"gold","center":[0,0,0]}}),
+			json!({"name":"find_system","arguments":{"center":[0,0,0]}}),
 		)
 		.await?;
 	ensure!(result["isError"] == true && result.to_string().contains("401"));
 	client.close().await?;
 	task.abort();
-	Ok(())
-}
-
-async fn verify_invalid_commodity_queries(client: &mut support::Client) -> Result<()> {
-	for args in [
-		json!({"commodity":"gold","limit":0}),
-		json!({"commodity":"gold","radius_ly":-1}),
-		json!({"commodity":"gold","unknown":1}),
-		json!({"commodity":"gold","min_pad":"huge"}),
-		json!({"commodity":"gold","side":"trade"}),
-		json!({"commodity":"gold","side":"sell","min_demand":9_223_372_036_854_775_808_u64}),
-		json!({"commodity":"gold","quantity":300}),
-		json!({"commodity":"gold","min_demand":5}),
-		json!({"commodity":"gold","side":"sell","min_stock":5}),
-		json!({"commodity":"gold","max_arrival_ls":-1}),
-	] {
-		let result = client
-			.request(
-				"tools/call",
-				json!({"name":"find_commodity","arguments":args}),
-			)
-			.await?;
-		ensure!(result["isError"] == true);
-	}
-	Ok(())
-}
-
-async fn verify_station_tool(
-	client: &mut support::Client,
-	tools: &Value,
-	requests: &Mutex<Vec<Value>>,
-) -> Result<()> {
-	let station_tool = tools["tools"]
-		.as_array()
-		.unwrap()
-		.iter()
-		.find(|t| t["name"] == "find_station")
-		.unwrap();
-	ensure!(station_tool["annotations"]["readOnlyHint"] == true);
-	ensure!(station_tool["inputSchema"]["additionalProperties"] == false);
-	let services = &station_tool["inputSchema"]["properties"]["services"]["items"]["enum"];
-	ensure!(
-		services
-			.as_array()
-			.is_some_and(|names| names.len() == edda_domain::query::STATION_SERVICES.len()),
-		"{services}"
-	);
-	ensure!(services.to_string().contains("\"Vista Genomics\""));
-	let result = client
-		.call(
-			"find_station",
-			json!({"services":["Vista Genomics"],"min_pad":"large"}),
-		)
-		.await?;
-	ensure!(result["results"][0]["market_id"] == "18446744073709551615");
-	ensure!(result["results"][0]["observed_at"]["matching_services"] == "2026-01-02T00:00:00Z");
-	let request = requests.lock().unwrap()[3].clone();
-	ensure!(request["services"] == json!(["Vista Genomics"]) && request["min_pad"] == "large");
-	ensure!(request["include_carriers"] == false && request["allow_inferred_pads"] == false);
-	ensure!(request["radius_ly"].as_f64() == Some(100.0) && request["limit"] == 20);
-	ensure!(request.get("center").is_none());
-	let refused = client
-		.request(
-			"tools/call",
-			json!({"name":"find_station","arguments":{"services":["Unknown Service"]}}),
-		)
-		.await?;
-	ensure!(refused["isError"] == true && refused.to_string().contains("invalid_station_query"));
-	ensure!(requests.lock().unwrap().len() == 4);
 	Ok(())
 }
 
@@ -218,7 +90,7 @@ async fn verify_system_tool(
 	client
 		.call("find_system", json!({"name_prefix":"Sol"}))
 		.await?;
-	let sent = requests.lock().unwrap()[4..].to_vec();
+	let sent = requests.lock().unwrap()[..].to_vec();
 	ensure!(
 		sent == [
 			json!({"star_classes":["N"],"max_population":0,"limit":20}),
@@ -238,7 +110,7 @@ async fn verify_system_tool(
 			.await?;
 		ensure!(refused["isError"] == true && refused.to_string().contains("invalid_system_query"));
 	}
-	ensure!(requests.lock().unwrap().len() == 6);
+	ensure!(requests.lock().unwrap().len() == 2);
 	Ok(())
 }
 

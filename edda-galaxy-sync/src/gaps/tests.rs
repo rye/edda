@@ -677,6 +677,60 @@ mod postgres {
 		Ok(())
 	}
 
+	/// The typed tables fill from the same archives, into receipts of their own.
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	async fn gaps_fill_the_typed_tables() -> Result<()> {
+		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+		let mut typed = crate::typed_tests::Fixture::start(&pg).await?;
+		let first = day("2024-05-01");
+		for (event, at) in [
+			("capture_receipt", "2024-05-01T02:00:00Z"),
+			("capture_stop", "2024-05-01T03:00:00Z"),
+			("capture_receipt", "2024-05-01T09:00:00Z"),
+		] {
+			capture(typed.root(), event, at)?;
+		}
+		let jump = |hour: u32, population| {
+			let at = format!("2024-05-01T{hour:02}:00:00Z");
+			crate::typed_tests::jump(9, &at, population)
+		};
+		// The tables already have a newer report than one of the archive.
+		typed.push(&jump(7, 70))?;
+		typed.drain().await?;
+		let fixture = Fixture::new(HashMap::from([
+			((first, "Journal.FSDJump"), archive(&[jump(6, 60)])?),
+			((first, "Journal.Location"), archive(&[jump(8, 80)])?),
+		]))?;
+		let mut filled = Vec::new();
+		for _ in 0..2 {
+			let report = fill_at(
+				&typed.guard,
+				Some(&typed.url),
+				options(),
+				instant("2024-05-02T03:00:00Z"),
+				async |date, family| Ok(fixture.probe(date, family)),
+				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
+			)
+			.await?;
+			let report = &report["archive_gap_fill"];
+			for pending in report["pending_archives"].as_array().context("pending")? {
+				assert_eq!(
+					pending["state"],
+					"the typed tables have no place for these messages"
+				);
+			}
+			filled.push(report["completed_artifacts"].as_i64().context("filled")?);
+			assert_eq!(typed.population(9).await?, 80);
+		}
+		let receipts = "SELECT count(*) FROM edda_galaxy.archive_receipt";
+		assert_eq!(filled, [typed.count(receipts).await?, 0]);
+		assert!(filled[0] >= 2);
+		drop(typed);
+		pg.stop().await?;
+		Ok(())
+	}
+
 	/// An archive must not get a receipt while there is no table for its data.
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]

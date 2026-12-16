@@ -6,8 +6,9 @@ mod lease;
 pub(crate) use lease::Fence;
 
 use crate::{
-	MonthMode, ResourceGuard, atomic, db, is_clean_import_stop, lock, performance, reporting,
+	MonthMode, ResourceGuard, atomic, db, is_clean_import_stop, live, lock, performance, reporting,
 	scope, spansh_chain, spool,
+	store::{self, Store},
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
@@ -230,7 +231,7 @@ pub async fn run(
 				error = heartbeat(&fence, url, connection) => Err(std::io::Error::other(error)),
 			}
 		};
-		Box::pin(run_owned(
+		Box::pin(run_with_messages(
 			&config,
 			url,
 			&guard,
@@ -331,6 +332,51 @@ async fn record_failure(db: &mut PgConnection, fence: &Fence, error: &anyhow::Er
 	Ok(())
 }
 
+/// Maintains dumps, and for the typed tables also merges live messages. The
+/// setting cannot change while maintain.lock is held.
+async fn run_with_messages(
+	config: &Settings,
+	url: Option<&str>,
+	guard: &ResourceGuard,
+	invocation: Invocation,
+	status_db: &mut PgConnection,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+) -> Result<()> {
+	if Store::load(&config.root)? == Store::Retained {
+		return run_owned(config, url, guard, invocation, status_db, shutdown).await;
+	}
+	let once = invocation.once();
+	let mut live = live::Intake::start(&config.root, url, guard, once);
+	let stopper = live.stopper();
+	tokio::pin!(shutdown);
+	if once {
+		// Messages go first, as they do for a running service.
+		tokio::select! {
+			biased;
+			signal = &mut shutdown => {
+				live.stop().await?;
+				signal?;
+				return Err(crate::ImportInterrupted.into());
+			}
+			result = live.ended() => result?,
+		}
+		return run_owned(config, url, guard, invocation, status_db, shutdown).await;
+	}
+	let ends = async {
+		let result = tokio::select! {
+			signal = &mut shutdown => signal,
+			result = live.ended() => Err(std::io::Error::other(
+				result.err().unwrap_or_else(|| anyhow::anyhow!("merging of live messages ended")),
+			)),
+		};
+		stopper.send_replace(true);
+		result
+	};
+	let result = run_owned(config, url, guard, invocation, status_db, ends).await;
+	let ended = live.stop().await;
+	result.and(ended)
+}
+
 async fn run_owned(
 	config: &Settings,
 	url: Option<&str>,
@@ -340,7 +386,7 @@ async fn run_owned(
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
 	let root = &config.root;
-	let scope = scope::Scope::load(root)?;
+	let intake = store::intake(root, &scope::Scope::load(root)?)?;
 	let interval = Duration::from_secs(config.interval_seconds);
 	let fence = guard
 		.fence
@@ -348,7 +394,7 @@ async fn run_owned(
 		.expect("owned maintenance requires fencing");
 	tokio::pin!(shutdown);
 	loop {
-		let chain = spansh_chain::State::load(root, &scope.id())?.status();
+		let chain = spansh_chain::State::load(root, &intake)?.status();
 		tokio::time::timeout(RETRY, begin_status(status_db, fence, &chain)).await??;
 		let mut signaled = false;
 		let mut retirements = Vec::new();
@@ -402,7 +448,7 @@ async fn run_owned(
 		});
 		// Record the local outcome even if the database status cannot be written.
 		atomic(&root.join("maintenance.json"), &state)?;
-		let chain = spansh_chain::State::load(root, &scope.id())?.status();
+		let chain = spansh_chain::State::load(root, &intake)?.status();
 		tokio::time::timeout(
 			RETRY,
 			finish_status(status_db, fence, &state, chain, next_poll),

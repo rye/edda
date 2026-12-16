@@ -15,10 +15,12 @@
 use crate::{
 	Patience, Projected, ResourceGuard, budget, checkpoint,
 	patience::Queue,
-	project, projection_db, refusal,
+	projection::Projection,
+	refusal,
 	scope::Scope,
 	spool::{Message, Reader},
 	storage,
+	store::Store,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -77,7 +79,8 @@ pub(crate) struct Options {
 	/// kinds. Needs no database.
 	#[arg(long, conflicts_with_all = ["apply", "include_projected", "classification"])]
 	errors: bool,
-	/// Pause after each projected message, in milliseconds.
+	/// Pause after each projected message, or after each merge into the typed
+	/// tables, in milliseconds.
 	#[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=10_000))]
 	delay_ms: u64,
 }
@@ -393,11 +396,10 @@ impl Totals {
 struct Projector<'a> {
 	root: &'a Path,
 	queue: &'a Queue,
-	scope: &'a Scope,
 	guard: &'a ResourceGuard,
 	limit: StorageLimit,
 	budget: budget::Monitor,
-	db: sqlx::PgConnection,
+	projection: Projection,
 	quarantine: edda_eddn::Quarantine,
 	/// Repeats nothing: a failed run is continued by hand.
 	patience: Patience,
@@ -427,31 +429,32 @@ impl<'a> Projector<'a> {
 		url: Option<&str>,
 		queue: &'a Queue,
 		connections: &edda_eddn::Connections,
-		scope: &'a Scope,
+		scope: Scope,
 		guard: &'a ResourceGuard,
 		filter: &Filter,
 	) -> Result<Self> {
-		let mut db = projection_db(url).await?;
-		let organic = |schema: &String| schema == organic::SCHEMA;
-		ensure!(
-			!filter.schemas.iter().any(organic) || organic::installed(&mut db).await?,
-			"replay refused: {}",
-			organic::MISSING
-		);
-		let stock = |schema: &String| stock::stores_schema(schema);
-		ensure!(
-			!filter.schemas.iter().any(stock) || stock::installed(&mut db).await?,
-			"replay refused: {}",
-			stock::MISSING
-		);
+		let mut projection = Projection::open(Store::load(root)?, url, scope).await?;
+		if let Projection::Retained { db, .. } = &mut projection {
+			let organic = |schema: &String| schema == organic::SCHEMA;
+			ensure!(
+				!filter.schemas.iter().any(organic) || organic::installed(db).await?,
+				"replay refused: {}",
+				organic::MISSING
+			);
+			let stock = |schema: &String| stock::stores_schema(schema);
+			ensure!(
+				!filter.schemas.iter().any(stock) || stock::installed(db).await?,
+				"replay refused: {}",
+				stock::MISSING
+			);
+		}
 		Ok(Self {
 			root,
 			queue,
-			scope,
 			guard,
 			limit: StorageLimit::load(root)?,
 			budget: budget::Monitor::load(root)?,
-			db,
+			projection,
 			quarantine: edda_eddn::Quarantine::sharing(connections),
 			patience: Patience::new(Duration::ZERO, std::future::pending()),
 			entries: Vec::new(),
@@ -462,20 +465,33 @@ impl<'a> Projector<'a> {
 		})
 	}
 
-	async fn project(&mut self, selected: &Selected, totals: &mut Totals) -> Result<()> {
-		let sequence = selected.message.sequence;
-		self.unrecorded_from.get_or_insert(sequence);
+	/// Project up to [`Projection::page`] messages.
+	async fn project(&mut self, selected: &[Selected], totals: &mut Totals) -> Result<()> {
+		let Some(first) = selected.first() else {
+			return Ok(());
+		};
+		self.unrecorded_from.get_or_insert(first.message.sequence);
 		self.guard.check(&self.limit)?;
-		self.budget.check(&mut self.db).await?;
-		let Projected { entry, report, .. } = project(
-			&mut self.db,
-			self.scope,
-			&mut self.quarantine,
-			&selected.message,
-			&mut self.patience,
-		)
-		.await?;
+		self.budget.check(self.projection.connection()).await?;
+		let messages: Vec<_> = selected.iter().map(|selected| &selected.message).collect();
+		let projected = self
+			.projection
+			.project(&mut self.quarantine, &messages, &mut self.patience)
+			.await?;
 		self.dirty = true;
+		for (selected, projected) in selected.iter().zip(projected) {
+			self.complete(selected, projected, totals)?;
+		}
+		Ok(())
+	}
+
+	fn complete(
+		&mut self,
+		selected: &Selected,
+		Projected { entry, report, .. }: Projected,
+		totals: &mut Totals,
+	) -> Result<()> {
+		let sequence = selected.message.sequence;
 		totals.complete(&entry);
 		let known = match &selected.recorded {
 			Recorded::Held(held) => {
@@ -542,7 +558,7 @@ impl<'a> Projector<'a> {
 	/// Make the projections durable, then record their outcomes.
 	async fn record(&mut self, ledger: &mut Ledger) -> Result<()> {
 		if std::mem::take(&mut self.dirty) {
-			let _flushed = checkpoint::flush_wal(&mut self.db).await?;
+			let _flushed = checkpoint::flush_wal(self.projection.connection()).await?;
 		}
 		self.recorded_at = Instant::now();
 		if self.entries.is_empty() {
@@ -664,6 +680,10 @@ impl Retry {
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "one loop keeps selection, projection and its record in their required order"
+)]
 async fn run_on(
 	connections: &edda_eddn::Connections,
 	url: Option<&str>,
@@ -699,7 +719,7 @@ async fn run_on(
 	let oldest = queue.read(Reader::oldest)?;
 	let filter = Filter::new(options);
 	let mut projector = if options.apply {
-		Some(Projector::open(root, url, &queue, connections, &scope, guard, &filter).await?)
+		Some(Projector::open(root, url, &queue, connections, scope, guard, &filter).await?)
 	} else {
 		None
 	};
@@ -722,30 +742,36 @@ async fn run_on(
 		}
 		// A worker that rewinds meanwhile projects what is now above its ACK.
 		selection.through = selection.through.min(storage::ack(root)?);
-		for selected in selection.page(&mut ledger)? {
-			let sequence = selected.message.sequence;
+		let page = selection.page(&mut ledger)?;
+		let at_once = projector
+			.as_ref()
+			.map_or(1, |projector| projector.projection.page());
+		for selected in page.chunks(at_once) {
 			tokio::select! {
 				biased;
 				_ = &mut shutdown => {
 					interrupted = true;
-					selection.next = sequence;
+					selection.next = selected[0].message.sequence;
 					break 'pages;
 				},
 				() = std::future::ready(()) => {}
 			}
-			totals.select(&selected);
-			if options.errors {
-				errors.push(rejection(&selected));
+			for selected in selected {
+				totals.select(selected);
+				if options.errors {
+					errors.push(rejection(selected));
+				}
 			}
 			let Some(projector) = &mut projector else {
 				continue;
 			};
-			if let Err(error) = projector.project(&selected, &mut totals).await {
+			if let Err(error) = projector.project(selected, &mut totals).await {
 				return Err(projector.stop(&mut ledger, error).await);
 			}
 			if projector.recorded_at.elapsed() >= RECORD_INTERVAL {
 				projector.record(&mut ledger).await?;
-				progress(&totals, started, sequence);
+				let last = selected[selected.len() - 1].message.sequence;
+				progress(&totals, started, last);
 			}
 			if options.delay_ms > 0 {
 				tokio::time::sleep(Duration::from_millis(options.delay_ms)).await;

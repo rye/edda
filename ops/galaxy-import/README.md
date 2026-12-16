@@ -235,9 +235,9 @@ not allocate capacity between the two roots, so leave room for both.
 ### Fill and follow the typed tables
 
 The [typed schema](../../docs/design/GALAXY-STORAGE.md) is separate from the
-tables in use. Filling it doesn't change them, and the listener, the worker and
-maintenance go on as they are. Only the [searches in the typed
-tables](../../docs/GALAXY-SEARCH.md) read it.
+retained tables. Filling it doesn't change them, and the listener, the worker and
+maintenance go on as they are. Once it is filled, it can [take their
+place](#use-only-the-typed-tables).
 
 1. Check the space. A complete dump needs about 170 GiB, and a load stops when
    less than 50 GiB is free. Commands need `DATABASE_URL` and, as the owner of
@@ -254,7 +254,7 @@ tables](../../docs/GALAXY-SEARCH.md) read it.
    commit. Watch its lag, and start the load again with a smaller number if the
    lag keeps growing.
 
-3. Copy what only the tables in use have, and then keep following:
+3. Copy what only the retained tables have, and then keep following:
 
    ```sh
    "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" copy-to-galaxy
@@ -298,6 +298,82 @@ DELETE FROM galaxy.progress WHERE task LIKE 'values %';
 ```
 
 To undo everything, stop `follow-galaxy` and run `DROP SCHEMA galaxy CASCADE`.
+
+### Use only the typed tables
+
+Until now dumps and messages are written twice. With this setting `maintain`
+merges both into the typed tables, and the worker and `follow-galaxy` aren't
+needed any more. Two programs stay: the capture process, which doesn't change,
+and `maintain`. The retained tables keep their rows but get no new ones, so first
+make sure that nothing you use still reads them.
+
+The setting belongs to the root, in `root/store.json`. It needs a root with
+`configure-scope --all` that is also the root of the capture process, because
+`maintain` reads the spool there.
+
+1. Fill the typed tables and compare them, as above. Let a merge of a dump that
+   is still running finish. A dump with position 0 in `galaxy.source_position`
+   counts as left out on purpose and is never merged.
+2. Deploy. Then stop maintenance, the worker and `follow-galaxy`. Leave capture
+   running. Messages wait in the spool, which keeps every message that isn't
+   acknowledged.
+3. Change the setting, with the `DATABASE_URL` of the owner of the schema:
+
+   ```sh
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" configure-store typed
+   ```
+
+   It refuses to run while maintenance, the worker or an import holds its lock, or
+   while a month dump is pinned. A `follow-galaxy` that still runs ends by itself. `dumps.covered_until` is the end of the dumps
+   that the tables already have, and the next dump follows from there. If it is
+   `null`, start maintenance with `MAINTAIN_BOOTSTRAP=month`. `without_manifest`
+   lists dumps that another root downloaded; they don't count for the chain.
+4. Start maintenance in the same way as before. Its `migrate` step now also
+   updates the typed schema. It merges the messages after the typed tables' own
+   position, 1,000 at a time. A dump waits while 4,000 or more messages do, and
+   then goes on between them, so a backlog needs no extra step.
+5. Settle the messages that the worker held because it had no place for them:
+
+   ```sh
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" replay --apply --limit 10000000
+   ```
+
+   `results` counts what became of them. Those in `still_held` have no place in
+   the typed tables either and stay in the spool for a later version.
+
+Check the result:
+
+- `status` prints `"store":"typed"`, and `typed.messages_through` grows.
+  `typed.messages_at` is the time of the last merge.
+- This is 0 or a small number, and `updated_at` is less than a minute old:
+
+  ```sql
+  SELECT captured_through - ack AS waiting, updated_at FROM edda_galaxy.eddn_worker_status;
+  ```
+
+- `maintenance.json` shows the next cycle without an error. The dashboard reads
+  the same status tables as before.
+
+If the disk reserve is reached, the watchdog now stops the merging of messages
+too. Capture goes on, and the messages wait in the spool up to its quota.
+
+To go back, stop maintenance, change the setting, and start maintenance and the
+worker:
+
+```sh
+"$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" configure-store retained
+```
+
+The worker then begins with the first message that the retained tables don't
+have. `deleted_messages` says how many of those the spool no longer has. It keeps
+merged messages for 24 hours, or less if it fills up, so going back within a day
+loses nothing. After that, the rolling dumps bring systems, bodies and stations
+up to date, and the daily archives the rest, with
+[`catch-up`](../../docs/GALAXY-SYNC.md#one-time-finalized-archive-catch-up).
+`follow-galaxy` can also start again. The typed tables lose nothing either way.
+
+`run-import.sh` is for a full import into the retained tables. Fill the typed ones
+with `edda-galaxy-store load`.
 
 ### macOS boot service
 

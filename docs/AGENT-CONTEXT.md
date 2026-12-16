@@ -48,7 +48,9 @@ holds and describes the typed schema that replaces them. The
 [reads both sources](design/GALAXY-SOURCES.md) into them. The
 [store crate](../edda-galaxy-store) creates, loads and merges the typed tables in
 the PostgreSQL schema `galaxy`, and the [search crate](../edda-galaxy-search)
-[answers questions](design/GALAXY-STORAGE.md#searches) from them.
+[answers questions](design/GALAXY-STORAGE.md#searches) from them. A sync root
+[writes to one of the two](GALAXY-SYNC.md#choose-the-tables), and `configure-store`
+changes which.
 
 **Tiered V1, integrated opt-in implementation:** consult
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local

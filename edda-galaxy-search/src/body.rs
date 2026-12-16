@@ -27,7 +27,7 @@ pub struct MaterialFilter {
 	pub min_percent: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SignalFilter {
@@ -37,6 +37,10 @@ pub struct SignalFilter {
 	/// Fewest signals of it. A genus has no count, so leave this out for one.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub min_count: Option<i16>,
+	/// For a genus: also bodies with biological signals whose genera nobody has
+	/// reported. They may not have this one.
+	#[serde(default)]
+	pub include_unconfirmed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -52,6 +56,8 @@ pub enum Order {
 	Signal,
 	/// The highest gravity first.
 	Gravity,
+	/// The highest `value_cr` first. Bodies without one are left out.
+	Value,
 }
 
 /// What a body must be like. A filter that is left out accepts everything, and an
@@ -91,9 +97,17 @@ pub struct BodySearch {
 	pub ring_classes: Vec<String>,
 	/// Any of these reserve levels, for example pristine.
 	pub reserves: Vec<String>,
-	/// Only landable bodies in uninhabited systems where the newest report says
-	/// that nobody had walked on them, and nobody has sampled an organism.
+	/// Only landable bodies in uninhabited systems where a scan of the last 180
+	/// days said that nobody had walked on them, no scan has said otherwise, and
+	/// nobody has sampled an organism.
 	pub no_footfall: bool,
+	/// Least estimated credits for scanning and mapping the body, if others have
+	/// already done both. Bodies for 300,000 or less have no estimate, so 0 finds
+	/// all that have one.
+	pub min_value_cr: Option<i32>,
+	/// What the search asks for was reported within so many hours: the footfall
+	/// with `no_footfall`, the signals with `signals`, and otherwise the scan.
+	pub max_age_hours: Option<i32>,
 	pub order: Order,
 }
 
@@ -127,7 +141,7 @@ pub(crate) struct Filter {
 	codes: [(&'static str, Vec<i16>); 5],
 	rings: Vec<i16>,
 	materials: Vec<(&'static str, f32)>,
-	signals: Vec<(i16, Option<i16>)>,
+	signals: Vec<(i16, SignalFilter)>,
 }
 
 impl Filter {
@@ -140,7 +154,7 @@ impl Filter {
 		let signals = codes(db, &BODY_SIGNAL, &names)
 			.await?
 			.into_iter()
-			.zip(search.signals.iter().map(|one| one.min_count))
+			.zip(search.signals.iter().cloned())
 			.collect();
 		Ok(Self {
 			search: search.clone(),
@@ -167,6 +181,7 @@ impl Filter {
 	fn rank(&self) -> Result<String> {
 		Ok(match self.search.order {
 			Order::Distance => "0::float8".to_owned(),
+			Order::Value => "v.value_cr::float8".to_owned(),
 			Order::Gravity => "coalesce(b.gravity_g, 0)::float8".to_owned(),
 			Order::Material => {
 				let (name, _) = self
@@ -194,23 +209,61 @@ impl Filter {
 		query.push(
 			" AS row FROM (SELECT b.system_address, b.body_id, s.region, s.name AS system_name, s.x, s.y, s.z, ",
 		);
-		shell.distance(&mut query, "s");
-		query.push(format!(" AS distance, {rank} AS rank"));
-		query.push(
-			" FROM galaxy.system AS s JOIN galaxy.body AS b ON b.system_address = s.address WHERE ",
-		);
-		shell.bound(&mut query, "s");
-		self.push(&mut query);
-		query.push(" ORDER BY rank DESC, distance LIMIT ");
+		if self.search.min_value_cr.is_some() || self.search.order == Order::Value {
+			// These few have their place, so nothing else is read of the others. They
+			// come in the order of the answer, so that the limit stops the search.
+			query.push(format!(
+				"v.distance, {rank} AS rank FROM (SELECT v.system_address, v.body_id, v.value_cr, "
+			));
+			shell.distance(&mut query, "v");
+			query.push(" AS distance FROM galaxy.body_value AS v WHERE ");
+			shell.bound(&mut query, "v");
+			if let Some(least) = self.search.min_value_cr {
+				query.push(" AND v.value_cr >= ").push_bind(least);
+			}
+			query.push(if self.search.order == Order::Value {
+				" ORDER BY v.value_cr::float8 DESC, distance"
+			} else {
+				" ORDER BY distance"
+			});
+			query.push(
+				", v.system_address, v.body_id OFFSET 0) AS v
+				JOIN galaxy.system AS s ON s.address = v.system_address
+				JOIN galaxy.body AS b ON b.system_address = v.system_address AND b.body_id = v.body_id
+				WHERE true",
+			);
+		} else {
+			shell.distance(&mut query, "s");
+			query.push(format!(
+				" AS distance, {rank} AS rank FROM galaxy.system AS s
+				JOIN galaxy.body AS b ON b.system_address = s.address WHERE "
+			));
+			shell.bound(&mut query, "s");
+		}
+		self.push_facts(&mut query);
+		query.push(" ORDER BY rank DESC, distance, b.system_address, b.body_id LIMIT ");
 		query.push_bind(limit);
 		query.push(
-			") AS f JOIN galaxy.body AS b USING (system_address, body_id) ORDER BY f.rank DESC, f.distance",
+			") AS f JOIN galaxy.body AS b USING (system_address, body_id)
+			ORDER BY f.rank DESC, f.distance, f.system_address, f.body_id",
 		);
 		query
 	}
 
 	/// Adds the conditions for a row `b` of `galaxy.body` in the system `s`.
 	pub fn push(&self, query: &mut QueryBuilder<'static, Postgres>) {
+		if let Some(least) = self.search.min_value_cr {
+			query.push(
+				" AND EXISTS (SELECT FROM galaxy.body_value AS v
+					WHERE v.system_address = b.system_address AND v.body_id = b.body_id AND v.value_cr >= ",
+			);
+			query.push_bind(least).push(")");
+		}
+		self.push_facts(query);
+	}
+
+	/// Adds all of them but the value.
+	fn push_facts(&self, query: &mut QueryBuilder<'static, Postgres>) {
 		let search = &self.search;
 		// Barycenters, and bodies that are known only because others orbit them,
 		// are nothing to fly to.
@@ -262,15 +315,33 @@ impl Filter {
 			);
 			query.push_bind(self.rings.clone()).push("))");
 		}
-		for (signal, least) in &self.signals {
+		self.push_signals(query);
+		self.push_reports(query);
+	}
+
+	fn push_signals(&self, query: &mut QueryBuilder<'static, Postgres>) {
+		// The lists of body IDs come from small tables by the key of the system, so
+		// that only bodies in them are read.
+		for (signal, filter) in &self.signals {
 			query.push(
-				" AND EXISTS (SELECT FROM galaxy.body_signal AS g WHERE g.system_address = b.system_address
-					AND g.body_id = b.body_id AND g.signal = ",
+				" AND b.body_id = ANY(ARRAY(SELECT g.body_id FROM galaxy.body_signal AS g
+					WHERE g.system_address = s.address AND (g.signal = ",
 			);
 			query.push_bind(*signal);
-			if let Some(least) = least {
-				query.push(" AND g.count >= ").push_bind(*least);
+			if let Some(least) = filter.min_count {
+				query.push(" AND g.count >= ").push_bind(least);
+			} else if *signal == BIOLOGICAL {
+				// Whoever reports a genus need not report how many there are.
+				query.push(format!(" AND g.count > 0 OR {GENUS}"));
 			}
+			if filter.include_unconfirmed {
+				query.push(format!(
+					" OR g.signal = {BIOLOGICAL} AND g.count > 0 AND NOT EXISTS (SELECT FROM galaxy.body_signal AS o
+						WHERE o.system_address = g.system_address AND o.body_id = g.body_id AND o.ring = 0
+							AND o.count IS NULL)"
+				));
+			}
+			query.push(")");
 			if !self.rings.is_empty() {
 				query.push(
 					" AND EXISTS (SELECT FROM galaxy.ring AS r WHERE r.system_address = g.system_address
@@ -278,20 +349,58 @@ impl Filter {
 				);
 				query.push_bind(self.rings.clone()).push("))");
 			}
-			query.push(")");
+			query.push("))");
 		}
+	}
+
+	/// Adds what has to be reported about footfall, and how long ago the facts may
+	/// have been reported.
+	fn push_reports(&self, query: &mut QueryBuilder<'static, Postgres>) {
+		let search = &self.search;
 		if search.no_footfall {
-			query.push(
+			query.push(format!(
 				// The game doesn't report footfall reliably in inhabited systems.
 				" AND b.landable AND (s.population > 0) IS NOT TRUE
-				AND EXISTS (SELECT FROM galaxy.body_claim AS c
-					WHERE c.system_address = b.system_address AND c.body_id = b.body_id
-						AND NOT c.footfall)
+				AND b.body_id = ANY(ARRAY(SELECT c.body_id FROM galaxy.body_claim AS c
+					WHERE c.system_address = s.address AND NOT c.footfall
+						AND c.observed_at >= now() - interval '{FOOTFALL_DAYS} days'"
+			));
+			if let Some(hours) = search.max_age_hours {
+				query.push(" AND c.observed_at >= ");
+				push_since(query, hours);
+			}
+			query.push(
+				"))
 				AND NOT EXISTS (SELECT FROM galaxy.body_organism AS o
 					WHERE o.system_address = b.system_address AND o.body_id = b.body_id)",
 			);
 		}
+		if let Some(hours) = search.max_age_hours {
+			if !self.signals.is_empty() {
+				query.push(
+					" AND greatest(b.signals_at, b.genera_at, (SELECT max(r.signals_at) FROM galaxy.ring AS r
+						WHERE r.system_address = b.system_address AND r.body_id = b.body_id)) >= ",
+				);
+				push_since(query, hours);
+			} else if !search.no_footfall {
+				query.push(" AND b.scanned_at >= ");
+				push_since(query, hours);
+			}
+		}
 	}
+}
+
+/// The code of biological signals in [`BODY_SIGNAL`].
+const BIOLOGICAL: i16 = 1;
+/// SQL for whether a row `g` of `galaxy.body_signal` is a genus on a body.
+const GENUS: &str = "g.ring = 0 AND g.count IS NULL";
+/// Days after which a report that nobody had walked on a body says too little.
+const FOOTFALL_DAYS: u16 = 180;
+
+/// Adds the time so many hours ago.
+fn push_since(query: &mut QueryBuilder<'static, Postgres>, hours: i32) {
+	query.push("now() - make_interval(hours => ");
+	query.push_bind(hours).push(")");
 }
 
 /// The name of a material in a column.
@@ -344,6 +453,8 @@ pub(crate) fn answer(f: &str) -> String {
 			'volcanism', {volcanism},
 			'terraforming', {terraforming},
 			'reserve', {reserve},
+			'value_cr', (SELECT v.value_cr FROM galaxy.body_value AS v
+				WHERE v.system_address = b.system_address AND v.body_id = b.body_id),
 			'materials_percent', nullif(jsonb_strip_nulls(jsonb_build_object({materials})), '{{}}'),
 			'rings', (SELECT jsonb_agg(jsonb_build_object('ordinal', r.ordinal, 'name', r.name,
 					'class', {ring_class}, 'mass_mt', r.mass_mt, 'inner_radius_km', r.inner_radius_km,
@@ -358,7 +469,8 @@ pub(crate) fn answer(f: &str) -> String {
 				FROM galaxy.body_claim AS c
 				WHERE c.system_address = b.system_address AND c.body_id = b.body_id),
 			'scanned_at', b.scanned_at,
-			'signals_at', b.signals_at)",
+			'signals_at', b.signals_at,
+			'genera_at', b.genera_at)",
 		class = name_of(&BODY_CLASS, "b.class"),
 		atmosphere = name_of(&ATMOSPHERE, "b.atmosphere"),
 		volcanism = name_of(&VOLCANISM, "b.volcanism"),

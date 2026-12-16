@@ -186,7 +186,7 @@ function QueryStatus({ mode, values, center, query }: { mode: Mode; values: Valu
 		return <p><strong>{failure.title}</strong> {detail ? `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.` : failure.next}{" "}
 			{failure.retry && <button type="button" onClick={() => void query.refetch()}>Try again</button>}</p>;
 	}
-	const { length } = mode.rows(query.data);
+	const { length } = mode.rows(query.data, values);
 	const stopped = stoppedText(query.data as Answer);
 	return <>
 		<p>{length ? <><strong>{length.toLocaleString("en-US")} {mode.noun[length === 1 ? 0 : 1]} found.</strong> {mode.order(values).text}
@@ -279,7 +279,7 @@ export function SearchView() {
 
 	// An edit can hide a field along with its problem.
 	const unfit = Object.keys(problems).some(key => mode.fields.every(field => field.key !== key || isActive(field, form)));
-	const rows = query.isSuccess && request ? mode.rows(query.data) : [];
+	const rows = query.isSuccess && request ? mode.rows(query.data, values) : [];
 	return <div className="search-view">
 		<h1>Search</h1>
 		<nav className="search-modes" aria-label="Search for">{modes.map(item => {

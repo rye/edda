@@ -12,10 +12,8 @@ pub mod backfill;
 mod chunks;
 mod directory;
 pub mod eddn_identity;
-mod exploration_search;
 pub mod explorer;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};
-pub use exploration_search::{ExplorationSearchBudget, find_exploration_target};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]

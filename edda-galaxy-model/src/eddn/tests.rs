@@ -44,6 +44,49 @@ fn other_galaxies_and_tests_are_left_out() {
 		assert!(matches!(envelope(schema, version), Ok(Message::Nothing(_))));
 	}
 	assert!(envelope(journal, "4.0.0.1").is_err());
+	let new = envelope("https://eddn.edcd.io/schemas/journal/2", "4.0.0.1");
+	assert_eq!(new.unwrap(), Message::Nothing(UNKNOWN_SCHEMA));
+}
+
+#[test]
+fn an_answer_to_a_docking_request_names_the_station() {
+	for (schema, rest) in [
+		("dockinggranted/1", json!({"LandingPad": 4})),
+		("dockingdenied/1", json!({"Reason": "TooLarge"})),
+	] {
+		let answer = |station_type: &str| {
+			let mut fields = json!({"MarketID": 128_000_000, "StationName": "Example Port",
+				"StationType": station_type});
+			let rest = rest.as_object().unwrap().clone();
+			fields.as_object_mut().unwrap().extend(rest);
+			match message(schema, fields).unwrap() {
+				Message::Station {
+					system: None,
+					station,
+					..
+				} => station,
+				other => panic!("{other:?}"),
+			}
+		};
+		let station = answer("Coriolis");
+		assert_eq!(station.name.as_deref(), Some("Example Port"));
+		assert_eq!(station.kind, STATION_TYPE.read("coriolis"));
+		// The ship was too large, or got one of the pads. Neither counts them.
+		assert_eq!((station.pads, station.complete), (None, false));
+		assert_eq!(answer("Unknown").kind, None);
+		assert_eq!(answer("").kind, None);
+	}
+}
+
+#[test]
+fn only_samples_report_an_organism() {
+	for (step, counts) in [("Log", true), ("Sample", true), ("Analyse", false)] {
+		let found = message(
+			"scanorganic/1",
+			json!({"BodyID": 2, "ScanType": step, "Species": "$Codex_Ent_Bacterial_01_Name;"}),
+		);
+		assert_eq!(matches!(found, Ok(Message::Systems(_))), counts, "{step}");
+	}
 }
 
 #[test]
@@ -322,7 +365,7 @@ fn a_route_reports_every_system_on_it() {
 	};
 	assert_eq!(reports.len(), 2);
 	assert!(reports.iter().all(|report| report.star_class.is_some()));
-	assert!(reports.iter().all(|report| !report.is_sighting));
+	assert!(reports.iter().all(|report| report.seen_at().is_none()));
 }
 
 #[test]

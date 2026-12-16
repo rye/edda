@@ -699,7 +699,7 @@ describe("snapshot fallback layer", () => {
 	};
 
 	test("adapts schema 2 grids with snapshot ages", () => {
-		const layer = layerFromGrid(grid, 2, "2026-12-13T12:00:00.000000Z");
+		const layer = layerFromGrid(grid, { schema: 2, age_reference: "2026-12-13T12:00:00.000000Z" });
 		expect(layer).toMatchObject({ originX: -47_488, cellLy: 371, width: 256, count: 2 });
 		expect(layer.scheme.thresholds.map(t => t.label)).toEqual(["7 days", "30 days", "90 days", "1 year", "3 years"]);
 		const month = layer.scheme.thresholds[1];
@@ -715,7 +715,7 @@ describe("snapshot fallback layer", () => {
 	});
 
 	test("schema 1 grids have no thresholds", () => {
-		const layer: CellLayer = layerFromGrid({ ...grid, cells: grid.cells.map(([x, z, n, p]) => [x, z, n, p]) }, 1);
+		const layer: CellLayer = layerFromGrid({ ...grid, cells: grid.cells.map(([x, z, n, p]) => [x, z, n, p]) }, { schema: 1 });
 		expect(layer.scheme.thresholds).toEqual([]);
 		expect(layer.ages).toBeNull();
 		expect(Number.isNaN(ageValue(layer, 0))).toBe(true);

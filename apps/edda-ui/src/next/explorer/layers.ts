@@ -1,7 +1,7 @@
 // A cell layer is anything drawn as a grid of X/Z cells with counts, a
 // height summary and an age histogram: an explorer aggregate tile or the
 // coverage snapshot's galaxy grid (the fallback when no tiles are built).
-import type { DensityGrid } from "../feeds";
+import type { CoverageData, DensityGrid } from "../feeds";
 import { aggregateBuckets, cellEdge, gridSize, tileBounds, tileKey, unknownBucket, type AggregateTile, type Manifest } from "./tile-format";
 
 export interface AgeThreshold {
@@ -59,13 +59,16 @@ const manifestSchemes = new WeakMap<Manifest, AgeScheme>();
 /** Thirteen buckets from the manifest edges; threshold `k` counts buckets `k+1 … 11` as older. */
 export function manifestScheme(manifest: Manifest): AgeScheme {
 	let scheme = manifestSchemes.get(manifest);
-	if (scheme) return scheme;
-	const months = manifest.ageMonths;
+	if (!scheme) manifestSchemes.set(manifest, scheme = monthScheme(manifest.ageMonths, manifest.ageEdgesMs, null));
+	return scheme;
+}
+
+function monthScheme(months: readonly number[], edgesMs: readonly number[], referenceMs: number | null): AgeScheme {
 	const last = months.length;
-	scheme = {
-		buckets: aggregateBuckets, unknownBucket, referenceMs: null,
+	return {
+		buckets: aggregateBuckets, unknownBucket, referenceMs,
 		thresholds: months.map((value, k) => ({
-			value, unit: "month" as const, label: plural(value, "month"), edgeMs: manifest.ageEdgesMs[k], older: range(k + 1, last + 1),
+			value, unit: "month" as const, label: plural(value, "month"), edgeMs: edgesMs[k], older: range(k + 1, last + 1),
 		})),
 		bucketLabels: [
 			`< ${plural(months[0], "month")}`,
@@ -73,29 +76,36 @@ export function manifestScheme(manifest: Manifest): AgeScheme {
 			`${months[last - 1]}+ months`, "Unknown",
 		],
 	};
-	manifestSchemes.set(manifest, scheme);
-	return scheme;
 }
 
-export const snapshotBucketLabels = ["<1 day", "1–7 days", "7–30 days", "30–90 days", "90 days–1 year", "1–3 years", "3+ years", "Unknown"];
+const dayBucketLabels = ["<1 day", "1–7 days", "7–30 days", "30–90 days", "90 days–1 year", "1–3 years", "3+ years", "Unknown"];
+type AgeFields = Pick<CoverageData, "schema" | "age_reference" | "age_months" | "age_edges">;
 const snapshotDays = [[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"], [1095, "3 years"]] as const;
 
-/** Schema 2 snapshot buckets: edges 1, 7, 30, 90, 365 and 1,095 days of 24 h before `age_reference`. */
-export function snapshotScheme(ageReference: string): AgeScheme {
-	const referenceMs = Date.parse(ageReference);
-	if (!Number.isFinite(referenceMs)) return noAges;
+/**
+ * Age buckets of a snapshot. Schema 1 has none. Schema 2 has edges 1, 7, 30, 90,
+ * 365 and 1,095 days of 24 h before `age_reference`. Schema 3 has the edges of
+ * the tiles, which it states.
+ */
+export function snapshotScheme({ schema, age_reference, age_months, age_edges }: AgeFields): AgeScheme {
+	const referenceMs = Date.parse(age_reference ?? "");
+	if (Number(schema) < 2 || !Number.isFinite(referenceMs)) return noAges;
+	if (Number(schema) === 3) {
+		return age_months?.length === aggregateBuckets - 2 && age_edges?.length === age_months.length
+			? monthScheme(age_months.map(Number), age_edges.map(edge => Date.parse(edge)), referenceMs) : noAges;
+	}
 	return {
-		buckets: 8, unknownBucket: 7, referenceMs, bucketLabels: snapshotBucketLabels,
+		buckets: 8, unknownBucket: 7, referenceMs, bucketLabels: dayBucketLabels,
 		thresholds: snapshotDays.map(([value, label], k) => ({
 			value, unit: "day" as const, label, edgeMs: referenceMs - value * 86_400_000, older: range(k + 2, 7),
 		})),
 	};
 }
 
-/** Layer of a snapshot grid. Schema 1 (or a missing reference) has no ages; Y summaries are zero. */
-export function layerFromGrid(grid: DensityGrid, schema: number, ageReference?: string, key = "snapshot"): CellLayer {
+/** Layer of a snapshot grid. Y summaries are zero. */
+export function layerFromGrid(grid: DensityGrid, ages: AgeFields, key = "snapshot"): CellLayer {
 	const count = grid.cells.length;
-	const scheme = schema >= 2 && ageReference ? snapshotScheme(ageReference) : noAges;
+	const scheme = snapshotScheme(ages);
 	const layer: CellLayer = {
 		key, originX: Number(grid.origin_x), originZ: Number(grid.origin_z), cellLy: Number(grid.cell_ly),
 		width: Number(grid.width), height: Number(grid.height), count,

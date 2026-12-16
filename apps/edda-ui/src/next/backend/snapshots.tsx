@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { sessionContext } from "../access";
-import { Density, supportedData, useDensityColors, type ColorProps } from "../density-figure";
-import { number, useFeed, type CoverageFeed, type Snapshot } from "../feeds";
+import { Density, useDensityColors, type ColorProps } from "../density-figure";
+import { number, supportedData, useFeed, type CoverageFeed, type Snapshot } from "../feeds";
 import { FeedStatus, Metrics } from "../shared";
 
 export function SnapshotsSection() {
@@ -52,6 +52,6 @@ function SnapshotCard({ kind, snapshot, colors, setColors }: { kind: "import" | 
 				<ul>{chain.gaps.map(({ from, until }) => <li key={from}>{from} to {until}</li>)}</ul>
 			</details>}
 		</section>}
-		<Density live={kind === "store"} data={data} colors={colors} setColors={setColors} />
+		<Density data={data} colors={colors} setColors={setColors} />
 	</section>;
 }

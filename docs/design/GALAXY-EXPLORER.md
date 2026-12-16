@@ -16,7 +16,7 @@ a chosen number of months.
   stored as gzip `bytea` rows in PostgreSQL. Interior tiles hold a 64 × 64 grid
   of aggregate cells with a height summary and an age histogram. Leaf tiles hold
   individual systems with exact coordinates and a last-seen day.
-- **Build:** a bounded, resumable batch command walks the entity heap in block
+- **Build:** a bounded, resumable batch command walks the heap of systems in block
   order, partitions compact records on local scratch, and writes one tile
   generation. Readers switch generations atomically.
 - **Serving:** the Bun server reads one tile row by primary key and passes the
@@ -24,20 +24,19 @@ a chosen number of months.
 - **Rendering:** the browser picks tiles by projected cell size under fixed
   tile and point budgets. The same tiles serve both cameras and the CPU
   and WebGL2 renderers.
-- **Staleness:** "seen" is the newest observation time on the live system
-  entity. Aggregate histograms drive the hue readings and prune the search.
+- **Staleness:** "seen" is the time of the newest report about the system. Aggregate histograms drive the hue readings and prune the search.
   Leaf days give exact results. The tiles are the staleness index; no index on
-  the entity table is added.
+  the table of systems is added.
 
 ## Current page and its limits
 
-`/galaxy` renders the coverage snapshot's sparse 256 × 256 X/Z grid (371 ly
-cells, eight age buckets) and, after zooming, a live grid from
-`/v1/dashboard/galaxy/density` ([feed](../../apps/edda-ui/src/density.ts),
-[query](../../apps/edda-ui/src/density.sql)). A cell lists up to 50 systems
-through `GET /v1/galaxy/systems` ([reader](../../edda-galaxy/src/directory.rs)).
+`/galaxy` renders the coverage snapshot's X/Z grid and, after zooming, finer cells
+of the stored tiles. A cell lists up to 50 systems through
+`GET /v1/galaxy/systems` ([reader](../../edda-galaxy/src/directory.rs)).
 The [coverage section](../GALAXY-SYNC.md#postgresql-import-progress-and-coverage)
-documents the snapshot.
+documents the snapshot. The rest of this section and the next one describe the
+page and the store before the explorer, when the grid had 371 ly cells and eight
+age buckets, and a feed aggregated entity rows for the finer cells.
 
 What limits it:
 
@@ -214,9 +213,7 @@ instants, so clients never recompute them.
 | 12 | Unknown: no stamp, the missing-clock sentinel, or a time later than the batch's read time |
 
 "Not seen in N months" sums the buckets older than the N-month edge.
-The coverage snapshot uses the same newest stamp but measures 24-hour
-multiples back from the read time, so its counts differ from the tiles' at
-the edges. Edges fall
+The build also stores the coverage snapshot, with the same edges. Edges fall
 on UTC midnights, so the leaf's day number classifies a system into the same
 bucket as its aggregate cell. Unknown ages match no threshold, as on the
 current page.
@@ -461,14 +458,11 @@ fall back to defaults and are rewritten.
 
 ### What "seen" means
 
-`seen_at` is the newest observation time among the live system entity's
-provenance stamps: `max(provenance->'v'[*][0])`, excluding the missing-clock
-sentinel `0001-01-01T00:00:00.000000000Z`. It is the expression the store
-rescan and the live density feed already bucket by
-([coverage query](../../edda-galaxy-sync/src/coverage.sql)). Once the typed tables
-are filled, the tiles use `galaxy.system.updated_at` instead.
+`seen_at` is `galaxy.system.updated_at`, the time at which somebody last reported
+anything about the system ([scan query](../../edda-galaxy-sync/src/explorer_scan.sql)).
+A time later than the scan's or before the game existed is unknown.
 
-- A plotted route does not advance either of them, because plotting it takes
+- A plotted route does not advance it, because plotting it takes
   nobody to its systems. A system known only from routes has an unknown day.
 - Every projected EDDN journal event for a system patches the system's name
   and coordinates with the message time, so jumps, scans, dockings and signal
@@ -619,11 +613,10 @@ illustrative.
 
 `edda-galaxy-sync explorer-tiles build` runs three resumable phases.
 
-1. **Scan.** Read `galaxy.system`, or `edda_galaxy.entity` as long as the typed
-   schema has no systems, in block ranges with
+1. **Scan.** Read `galaxy.system` in block ranges with
    `ctid >= $1 AND ctid < $2` (a TID range scan), one short read-only
    transaction per range under a statement timeout, with an optional delay
-   between ranges. Each live system row yields address, coordinates,
+   between ranges. Each row yields address, coordinates,
    `seen_at` and the population state. Records are appended to scratch files
    partitioned by level-6 tile (2,048 ly squares). The next block number is
    the cursor.
@@ -644,8 +637,8 @@ nothing. Without `--dry-run`, `--limit-ranges` bounds one invocation of a
 resumable build. The [operator section](../GALAXY-SYNC.md#build-galaxy-explorer-tiles)
 documents the command, recovery and measured estimates. The command checks free space on
 the database volume before each write batch, like the backfill worker. It
-takes no record write lock and no maintenance lease, since it reads the source
-table and writes only its own tables.
+takes no record write lock and no maintenance lease, since it reads the galaxy
+and writes only its own tables and the coverage snapshot.
 
 A block-range walk is sequential, which is the only access pattern slow
 storage serves well, and it avoids one long snapshot that would hold back
@@ -664,13 +657,11 @@ which the delta overlay covers. Until that slice exists the manifest's
 | Tile rows | about 26,000 | about 85,000 | the synthetic build averaged 2,400 systems per leaf and 0.33 aggregates per leaf |
 | Previous and building generations | twice the payload | twice the payload | the previous generation is kept; older ones are pruned after publish |
 | Scratch on the build host | about 1.1 GB | about 3.5 GB | 23 B per system |
-| Scan I/O | entity heap bytes ÷ sequential rate | same | The walk reads every system, station and body row. A live system row with one Spansh stamp takes about 500 bytes, so 47M systems are at least 23 GB of heap; rewritten rows and EDDN body and station rows add more. The [capacity estimate](../GALAXY-SYNC.md#galaxy-wide-capacity) projects about 110 GB of system entity rows and indexes galaxy-wide. At 70 MB/s, 23–100 GB of heap is 6–24 minutes uncontended |
-| Out-of-line rows | two or three random reads per row | same | `data` stored in TOAST, such as populated systems with long faction or signal lists, costs about 20 ms per row on slow flash storage: 50,000 such rows add about 17 minutes. The scan fetches each value twice, the second time from cache. Provenance with SHA-256 evidence stays inline. The dry run counts these rows |
+| Scan I/O | about 3.5 GB | about 11 GB | About 75 bytes of heap per row of `galaxy.system`. At 70 MB/s, 1–3 minutes uncontended |
 | Write I/O | payload bytes plus about the same in WAL | same | |
 
-Real leaf compression, aggregate sparsity, heap size and the share of
-out-of-line rows are unknown until a sample run on the target store. The
-builder prints them.
+Real leaf compression, aggregate sparsity and heap size are unknown until a
+sample run on the target store. The builder prints them.
 
 Serving a cold tile costs about three random reads: the heap tuple, the TOAST
 index and the payload's chunks, which are written together. At about 8 ms per

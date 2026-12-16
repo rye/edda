@@ -32,7 +32,7 @@ fn interest(x: f64, revision: u64) -> CoarseInterest {
 fn scope(principal: &str) -> AuthScope {
 	AuthScope::authenticated(principal, CommanderId::new("synthetic").unwrap()).unwrap()
 }
-async fn count(db: &mut sqlx::PgConnection, sql: &str) -> Result<i64> {
+async fn count(db: &mut sqlx::PgConnection, sql: &'static str) -> Result<i64> {
 	Ok(sqlx::query_scalar(sql).fetch_one(db).await?)
 }
 

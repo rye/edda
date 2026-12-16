@@ -189,9 +189,9 @@ async fn drop_later_relations(db: &mut PgConnection, earlier: &[String]) -> Resu
 				continue;
 			};
 			if !earlier.contains(&name) {
-				sqlx::raw_sql(&format!(
+				sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 					"DROP {kind} IF EXISTS edda_galaxy.{relation} CASCADE"
-				))
+				)))
 				.execute(&mut *db)
 				.await?;
 			}
@@ -316,7 +316,7 @@ async fn upgrade_keeps_storage_privileges_and_old_clients_and_rolls_back() -> Re
 		("record_reader", false, true),
 		("record_outsider", false, false),
 	] {
-		sqlx::raw_sql(&format!("SET ROLE \"{role}\""))
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("SET ROLE \"{role}\"")))
 			.execute(&mut client)
 			.await?;
 		let allowed: bool = sqlx::query_scalar(privileges)
@@ -453,7 +453,9 @@ async fn partly_renamed_stores_are_refused() -> Result<()> {
 		"ALTER TABLE edda_galaxy.baseline_system RENAME CONSTRAINT baseline_system_chunk_fkey TO system_record_location_chunk_fkey",
 	] {
 		let mut tx = db.begin().await?;
-		sqlx::raw_sql(change).execute(&mut *tx).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(change))
+			.execute(&mut *tx)
+			.await?;
 		let error = migrate(&mut tx).await.unwrap_err().to_string();
 		assert_eq!(
 			error, "untracked galaxy system record names schema",
@@ -476,7 +478,9 @@ async fn partly_renamed_stores_are_refused() -> Result<()> {
 		"CREATE OR REPLACE VIEW edda_galaxy.baseline_chunk AS SELECT hash, payload, raw_bytes, raw_system_bytes, entries, refs FROM edda_galaxy.system_record_chunk WHERE refs>0",
 	] {
 		let mut tx = db.begin().await?;
-		sqlx::raw_sql(change).execute(&mut *tx).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(change))
+			.execute(&mut *tx)
+			.await?;
 		let error = migrate(&mut tx).await.unwrap_err().to_string();
 		assert_eq!(
 			error, "galaxy schema drift: system record names",
@@ -491,7 +495,9 @@ async fn partly_renamed_stores_are_refused() -> Result<()> {
 		"ALTER TABLE edda_galaxy.system_record_location DROP CONSTRAINT system_record_location_chunk_fkey, ADD CONSTRAINT system_record_location_chunk_fkey FOREIGN KEY(chunk) REFERENCES edda_galaxy.system_record_chunk(hash) ON DELETE CASCADE",
 	] {
 		let mut tx = db.begin().await?;
-		sqlx::raw_sql(change).execute(&mut *tx).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(change))
+			.execute(&mut *tx)
+			.await?;
 		let error = migrate(&mut tx).await.unwrap_err().to_string();
 		assert_eq!(error, "galaxy schema drift", "{change}");
 		tx.rollback().await?;
@@ -603,7 +609,7 @@ async fn a_pending_location_index_resumes_after_the_rename() -> Result<()> {
 		historical::record(&mut db, 46, serde_json::json!({"pending":base})).await?;
 		let mut oid = None;
 		if build {
-			sqlx::raw_sql(&historical::migration(46)?)
+			sqlx::raw_sql(sqlx::AssertSqlSafe(historical::migration(46)?))
 				.execute(&mut db)
 				.await?;
 			sqlx::query("UPDATE pg_index SET indisvalid=$1 WHERE indexrelid='edda_galaxy.galaxy_baseline_system_chunk'::regclass")

@@ -316,7 +316,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		"completed history/catalog25 changed during recovery"
 	);
 	let caller = format!("{}_review_caller", target_db.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {caller} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {caller};GRANT CONNECT ON DATABASE {} TO {caller}",roles.importer_runtime,target_db.name())).execute(&mut restored).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {caller} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {caller};GRANT CONNECT ON DATABASE {} TO {caller}",roles.importer_runtime,target_db.name()))).execute(&mut restored).await?;
 	let mut restricted = PgConnection::connect_with(&target_db.options().username(&caller)).await?;
 	edda_runtime::verify_importer_service(&mut restricted).await?;
 	ensure!(
@@ -332,10 +332,10 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		"runtime importer gained operator-only Broad recovery"
 	);
 	restricted.close().await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM {caller}",
 		target_db.name()
-	))
+	)))
 	.execute(&mut restored)
 	.await?;
 	let sample: bool =
@@ -354,11 +354,11 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		.is_err(),
 		"stale source-host resource sample allowed review"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT CONNECT ON DATABASE {} TO {}",
 		target_db.name(),
 		roles.ingestion_owner
-	))
+	)))
 	.execute(&mut restored)
 	.await?;
 	let unknown = edda_ingestion::resource_admission(&mut restored, 0, 0, 0).await?;

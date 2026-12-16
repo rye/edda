@@ -217,14 +217,16 @@ async fn install(db: &mut PgConnection, model: Model) -> Result<()> {
 		model.table(),
 		model.evidence()
 	)?;
-	sqlx::raw_sql(&ddl).execute(&mut *db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(ddl))
+		.execute(&mut *db)
+		.await?;
 	ensure!(
 		audit_tiered(db).await.is_err(),
 		"diagnostic adapter must fail runtime audit"
 	);
 	Ok(())
 }
-fn keys(q: &mut sqlx::QueryBuilder<'_, Postgres>, model: Model, e: &DirectoryEntry) {
+fn keys(q: &mut sqlx::QueryBuilder<Postgres>, model: Model, e: &DirectoryEntry) {
 	if model == Model::Compact {
 		q.push_bind(code(e.key.world))
 			.push(",")
@@ -344,7 +346,7 @@ async fn query_sets(db: &mut PgConnection) -> Result<Vec<BTreeSet<SystemKey>>> {
 					""
 				}
 			);
-			let rows: Vec<(String, String)> = sqlx::query_as(&sql)
+			let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
 				.bind(radius)
 				.fetch_all(&mut *db)
 				.await?;
@@ -583,7 +585,7 @@ async fn logical(db: &mut PgConnection, model: Model) -> Result<Value> {
 	let value:Value=sqlx::query_scalar("SELECT jsonb_build_object('rows',count(*),'known_clocks',count(base_observed_seconds),'timestamp_spellings',count(DISTINCT base_original_timestamp),'timestamp_text_bytes',coalesce(sum(octet_length(base_original_timestamp)),0),'digest_payload_bytes',coalesce(sum(octet_length(base_record_sha256)),0),'exceptions',count(*) FILTER(WHERE exceptions<>'{}'),'exception_text_bytes',coalesce(sum(octet_length(exceptions::text)),0),'coordinate_evidence',count(source_coordinates),'coordinate_text_bytes',coalesce(sum(octet_length(source_coordinates::text)),0),'evidence_row_pg_column_size',coalesce(sum(pg_column_size(e)),0),'timestamp_pg_column_size',coalesce(sum(pg_column_size(base_original_timestamp)),0),'digest_pg_column_size',coalesce(sum(pg_column_size(base_record_sha256)),0),'exception_pg_column_size',coalesce(sum(pg_column_size(exceptions)),0),'coordinate_pg_column_size',coalesce(sum(pg_column_size(source_coordinates)),0)) FROM edda_galaxy_v1.directory_evidence e").fetch_one(&mut *db).await?;
 	let names:Value=sqlx::query_scalar("SELECT jsonb_build_object('directory_row_pg_column_size',coalesce(sum(pg_column_size(s)),0),'name_pg_column_size',coalesce(sum(pg_column_size(name)),0),'name_text_bytes',coalesce(sum(octet_length(name)),0),'world_pg_column_size',coalesce(sum(pg_column_size(world)),0),'address_pg_column_size',coalesce(sum(pg_column_size(address)),0),'xyz_pg_column_size',coalesce(sum(pg_column_size(x)+pg_column_size(y)+pg_column_size(z)),0)) FROM edda_galaxy_v1.system_index s").fetch_one(&mut *db).await?;
 	let descriptors:Value=sqlx::query_scalar("SELECT jsonb_build_object('rows',count(*),'row_pg_column_size',coalesce(sum(pg_column_size(d)),0)) FROM edda_galaxy_v1.source_descriptor d").fetch_one(&mut *db).await?;
-	let physical: (i64,i64,i64) = sqlx::query_as(&format!("SELECT coalesce(sum(pg_column_size(t)),0)::bigint,coalesce(sum(pg_column_size(world)),0)::bigint,coalesce(sum(pg_column_size(address)),0)::bigint FROM {} t",model.table())).fetch_one(&mut *db).await?;
+	let physical: (i64,i64,i64) = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT coalesce(sum(pg_column_size(t)),0)::bigint,coalesce(sum(pg_column_size(world)),0)::bigint,coalesce(sum(pg_column_size(address)),0)::bigint FROM {} t",model.table()))).fetch_one(&mut *db).await?;
 	Ok(
 		json!({"view_evidence":value,"view_directory":names,"descriptors":descriptors,"physical_row_world_address_pg_sizes":physical,"logical_not_physical_attribution":true}),
 	)
@@ -622,7 +624,7 @@ async fn constraints(db: &mut PgConnection, model: Model) -> Result<()> {
 	];
 	for (sql, code) in cases {
 		let mut tx = db.begin().await?;
-		let error = sqlx::raw_sql(&sql)
+		let error = sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
 			.execute(&mut *tx)
 			.await
 			.expect_err("invalid physical row accepted");
@@ -644,9 +646,9 @@ async fn constraints(db: &mut PgConnection, model: Model) -> Result<()> {
 			"'987654321'"
 		};
 		let mut tx = db.begin().await?;
-		let error = sqlx::raw_sql(&format!(
+		let error = sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"UPDATE {target} SET address={address} WHERE ctid=(SELECT ctid FROM {target} LIMIT 1)"
-		))
+		)))
 		.execute(&mut *tx)
 		.await
 		.expect_err("orphan evidence accepted");
@@ -703,10 +705,10 @@ async fn transition_proofs(
 	ensure!(task.await.unwrap_err().is_cancelled(), "task not cancelled");
 	// This owned session's lock waits for the cancelled writer to finish rollback.
 	let mut fence = db.begin().await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE",
 		model.table()
-	))
+	)))
 	.execute(&mut *fence)
 	.await?;
 	fence.commit().await?;
@@ -867,15 +869,15 @@ async fn seen_proof(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Resu
 		monitor.reset_phase();
 		let lsn = wal(&mut db).await?;
 		let mut tx = db.begin().await?;
-		sqlx::query(&format!("INSERT INTO edda_cost.seen_{name}(address_bits,first_ordinal,first_selected_ordinal,index_committed,details_committed) SELECT id,ordinal,CASE WHEN ordinal%2=0 THEN ordinal ELSE NULL END,true,ordinal%2=0 FROM unnest($1::bigint[]) WITH ORDINALITY s(id,ordinal)")).bind(&ids).execute(&mut *tx).await?;
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO edda_cost.seen_{name}(address_bits,first_ordinal,first_selected_ordinal,index_committed,details_committed) SELECT id,ordinal,CASE WHEN ordinal%2=0 THEN ordinal ELSE NULL END,true,ordinal%2=0 FROM unnest($1::bigint[]) WITH ORDINALITY s(id,ordinal)"))).bind(&ids).execute(&mut *tx).await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"INSERT INTO edda_cost.lease_{name} VALUES(true,decode(repeat('ab',32),'hex'),'live')"
-		))
+		)))
 		.execute(&mut *tx)
 		.await?;
 		tx.commit().await?;
-		let rows: Vec<(i64, i64, Option<i64>, bool, bool)> = sqlx::query_as(&format!(
-			"SELECT * FROM edda_cost.seen_{name} ORDER BY first_ordinal"
+		let rows: Vec<(i64, i64, Option<i64>, bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(
+			format!("SELECT * FROM edda_cost.seen_{name} ORDER BY first_ordinal"),
 		))
 		.fetch_all(&mut db)
 		.await?;
@@ -893,9 +895,9 @@ async fn seen_proof(pg: &IsolatedPostgres, monitor: &footprint::Monitor) -> Resu
 		}
 		let mut bad = db.begin().await?;
 		ensure!(
-			sqlx::query(&format!(
+			sqlx::query(sqlx::AssertSqlSafe(format!(
 				"UPDATE edda_cost.seen_{name} SET index_committed=false WHERE details_committed"
-			))
+			)))
 			.execute(&mut *bad)
 			.await
 			.is_err(),

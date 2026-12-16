@@ -16,7 +16,10 @@ use sqlx::{Connection, PgConnection};
 async fn denied(db: &mut PgConnection, sql: &str) -> Result<()> {
 	let mut tx = db.begin().await?;
 	ensure!(
-		sqlx::query(sql).execute(&mut *tx).await.is_err(),
+		sqlx::query(sqlx::AssertSqlSafe(sql))
+			.execute(&mut *tx)
+			.await
+			.is_err(),
 		"restricted SQL unexpectedly succeeded: {sql}"
 	);
 	tx.rollback().await?;
@@ -82,24 +85,33 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	sqlx::raw_sql("CREATE SCHEMA edda_private;CREATE TABLE edda_private.secret_data(value text);INSERT INTO edda_private.secret_data VALUES('synthetic private journal');REVOKE ALL ON SCHEMA edda_private FROM PUBLIC;").execute(&mut admin).await?;
 	configure_roles(&mut admin, &roles).await?;
 	configure_roles(&mut admin, &roles).await?;
-	sqlx::query(&format!("ALTER ROLE {} LOGIN", roles.catalog_owner))
-		.execute(&mut admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} LOGIN",
+		roles.catalog_owner
+	)))
+	.execute(&mut admin)
+	.await?;
 	ensure!(
 		configure_roles(&mut admin, &roles).await.is_err(),
 		"login-enabled security-definer owner was accepted"
 	);
-	sqlx::query(&format!("ALTER ROLE {} NOLOGIN", roles.catalog_owner))
-		.execute(&mut admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} NOLOGIN",
+		roles.catalog_owner
+	)))
+	.execute(&mut admin)
+	.await?;
 	authorize_login(&mut admin, &login, "cache").await?;
 	authorize_login(&mut admin, &importer_login, "importer").await?;
 	authorize_login(&mut admin, &reader_login, "reader").await?;
 	// Even a temporary metadata spoof plus SET ROLE cannot turn the migration
 	// login into an authenticated restricted service session.
-	sqlx::query(&format!("SET ROLE {}", roles.cache_runtime))
-		.execute(&mut admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"SET ROLE {}",
+		roles.cache_runtime
+	)))
+	.execute(&mut admin)
+	.await?;
 	sqlx::raw_sql("CREATE TEMP TABLE pg_roles AS SELECT * FROM pg_catalog.pg_roles;UPDATE pg_temp.pg_roles SET rolsuper=false,rolcreatedb=false,rolcreaterole=false,rolreplication=false,rolbypassrls=false;SET search_path=pg_temp,public,pg_catalog;").execute(&mut admin).await?;
 	ensure!(
 		verify_cache_service(&mut admin).await.is_err(),

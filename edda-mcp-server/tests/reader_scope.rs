@@ -38,7 +38,9 @@ async fn mcp_refuses_column_mutation_and_private_column_read_credentials() -> Re
 			format!("REVOKE SELECT(directory) ON edda_ingestion.source_access FROM {login}"),
 		),
 	] {
-		sqlx::query(&grant).execute(&mut admin).await?;
+		sqlx::query(sqlx::AssertSqlSafe(grant.as_str()))
+			.execute(&mut admin)
+			.await?;
 		let mut unsafe_client = Client::start(&token.0, database.name(), &login, &[]).await?;
 		let response = unsafe_client
 			.request(
@@ -51,7 +53,9 @@ async fn mcp_refuses_column_mutation_and_private_column_read_credentials() -> Re
 			"MCP accepted an unsafe reader credential"
 		);
 		unsafe_client.close().await?;
-		sqlx::query(&revoke).execute(&mut admin).await?;
+		sqlx::query(sqlx::AssertSqlSafe(revoke))
+			.execute(&mut admin)
+			.await?;
 	}
 	Ok(())
 }
@@ -71,7 +75,7 @@ async fn mcp_refuses_dormant_mutation_reachable_through_noinherit() -> Result<()
 	edda_runtime::migrate(&mut admin).await?;
 	edda_runtime::configure_roles(&mut admin, &roles).await?;
 	edda_runtime::authorize_login(&mut admin, &login, "reader").await?;
-	sqlx::raw_sql(&format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {dangerous} NOLOGIN;GRANT UPDATE(x_ly) ON edda_catalog.system_positions TO {dangerous};GRANT {dangerous} TO {bridge};GRANT {bridge} TO {login};")).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {dangerous} NOLOGIN;GRANT UPDATE(x_ly) ON edda_catalog.system_positions TO {dangerous};GRANT {dangerous} TO {bridge};GRANT {bridge} TO {login};"))).execute(&mut admin).await?;
 	let inherited: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.has_any_column_privilege($1,'edda_catalog.system_positions','UPDATE')",
 	)
@@ -118,7 +122,7 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 	edda_runtime::migrate(&mut admin).await?;
 	edda_runtime::configure_roles(&mut admin, &roles).await?;
 	edda_runtime::authorize_login(&mut admin, &login, "reader").await?;
-	sqlx::raw_sql(&format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {parent} NOLOGIN;CREATE ROLE {extra} NOLOGIN;GRANT {parent} TO {bridge};GRANT {bridge} TO {login};CREATE SEQUENCE edda_runtime.reader_scope_sequence;")).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {parent} NOLOGIN;CREATE ROLE {extra} NOLOGIN;GRANT {parent} TO {bridge};GRANT {bridge} TO {login};CREATE SEQUENCE edda_runtime.reader_scope_sequence;"))).execute(&mut admin).await?;
 	let mut reader = PgConnection::connect_with(&database.options().username(&login)).await?;
 	sqlx::query("SET search_path=pg_temp,public")
 		.execute(&mut reader)
@@ -199,7 +203,9 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 			format!("REVOKE {extra} FROM {parent}"),
 		),
 	] {
-		sqlx::query(&grant).execute(&mut admin).await?;
+		sqlx::query(sqlx::AssertSqlSafe(grant.as_str()))
+			.execute(&mut admin)
+			.await?;
 		ensure!(
 			edda_catalog::reader_scope::verify_public_reader(&mut reader)
 				.await
@@ -213,7 +219,9 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 			before == after,
 			"audit leaked transaction-local metadata settings"
 		);
-		sqlx::query(&revoke).execute(&mut admin).await?;
+		sqlx::query(sqlx::AssertSqlSafe(revoke))
+			.execute(&mut admin)
+			.await?;
 		edda_catalog::reader_scope::verify_public_reader(&mut reader).await?;
 	}
 	let parameters: bool = sqlx::query_scalar(
@@ -222,9 +230,9 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 	.fetch_one(&mut admin)
 	.await?;
 	if parameters {
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"GRANT SET ON PARAMETER session_replication_role TO {parent}"
-		))
+		)))
 		.execute(&mut admin)
 		.await?;
 		ensure!(
@@ -233,20 +241,20 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 				.is_err(),
 			"dormant protected parameter capability accepted"
 		);
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"REVOKE SET ON PARAMETER session_replication_role FROM {parent}"
-		))
+		)))
 		.execute(&mut admin)
 		.await?;
 	}
 	// Session authority still matters after the connection selects a safe role.
-	sqlx::query(&format!("SET ROLE {bridge}"))
+	sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {bridge}")))
 		.execute(&mut reader)
 		.await?;
 	edda_catalog::reader_scope::verify_public_reader(&mut reader).await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT SELECT(directory) ON edda_ingestion.source_access TO {login}"
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -255,9 +263,9 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 			.is_err(),
 		"audit ignored privileged session_user while current_user was safe"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE SELECT(directory) ON edda_ingestion.source_access FROM {login}"
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	sqlx::query("RESET ROLE").execute(&mut reader).await?;
@@ -286,8 +294,10 @@ async fn legacy_schema_reader_login_and_inherited_login_still_work() -> Result<(
 	}
 	let configure = include_str!("../../edda-catalog/src/configure_reader.sql")
 		.replace("edda_material_reader", &legacy);
-	sqlx::raw_sql(&configure).execute(&mut admin).await?;
-	sqlx::raw_sql(&format!("CREATE ROLE {child} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {legacy} TO {child};")).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(configure))
+		.execute(&mut admin)
+		.await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {child} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {legacy} TO {child};"))).execute(&mut admin).await?;
 	let token = TemporaryToken::new("synthetic-legacy-reader-scope-credential")?;
 	for login in [&legacy, &child] {
 		let mut client = Client::start(&token.0, database.name(), login, &[]).await?;

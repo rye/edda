@@ -211,7 +211,7 @@ pub async fn attach_writer_session(db: &mut PgConnection) -> Result<()> {
 }
 async fn write_port(
 	db: &mut PgConnection,
-	sql: &str,
+	sql: &'static str,
 	args: &[String],
 	values: &[Value],
 ) -> Result<Value> {

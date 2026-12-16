@@ -109,7 +109,7 @@ fn quote(name: &str) -> String {
 	format!("\"{}\"", name.replace('"', "\"\""))
 }
 async fn execute(db: &mut PgConnection, sql: &str) -> Result<()> {
-	sqlx::raw_sql(sql).execute(db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(db).await?;
 	Ok(())
 }
 async fn functions(db: &mut PgConnection, role: &str, signatures: &[&str]) -> Result<()> {

@@ -151,9 +151,9 @@ async fn retained_tables(db: &mut PgConnection) -> Result<Vec<Value>> {
 		"evidence",
 	] {
 		tables.push(
-			sqlx::query_scalar(&format!(
+			sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 				"SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)), '[]') FROM edda_galaxy.{name} t"
-			))
+			)))
 			.fetch_one(&mut *db)
 			.await?,
 		);
@@ -997,10 +997,10 @@ async fn exact_replay_preserves_rows_evidence_and_checkpoint() -> Result<()> {
 				"entity",
 				"evidence",
 			] {
-				sqlx::raw_sql(&format!(
+				sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 					"CREATE TRIGGER reject_replay_write BEFORE INSERT OR UPDATE OR DELETE
 					 ON edda_galaxy.{table} FOR EACH STATEMENT EXECUTE FUNCTION public.reject_replay_write()"
-				))
+				)))
 				.execute(&mut db)
 				.await?;
 			}

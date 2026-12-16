@@ -157,7 +157,7 @@ impl Fixture {
 			"api_authority",
 			"pending_receipt",
 		] {
-			let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text")).fetch_all(&mut self.db).await?;
+			let rows:Vec<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"))).fetch_all(&mut self.db).await?;
 			body.insert(table.into(), Value::Array(rows));
 		}
 		for table in ["generation_policy", "physical_rebind"] {
@@ -166,7 +166,7 @@ impl Fixture {
 				.fetch_one(&mut self.db)
 				.await?;
 			if present {
-				let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::text")).fetch_all(&mut self.db).await?;
+				let rows:Vec<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::text"))).fetch_all(&mut self.db).await?;
 				body.insert(table.into(), Value::Array(rows));
 			}
 		}
@@ -786,7 +786,7 @@ async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted
 				edda_runtime::CommanderCapability::Interest => "interest",
 			}
 		);
-		sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {role} TO {login}")).execute(&mut f.db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {role} TO {login}"))).execute(&mut f.db).await?;
 		let mut service =
 			PgConnection::connect_with(&f.database.options().username(&login)).await?;
 		edda_runtime::verify_commander_service(&mut service, capability).await?;
@@ -818,7 +818,7 @@ async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted
 	sqlx::query("SELECT pg_catalog.pg_advisory_lock(734781944::bigint)")
 		.execute(&mut f.db)
 		.await?;
-	sqlx::query(&format!("SET ROLE {}", f.roles.owner))
+	sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {}", f.roles.owner)))
 		.execute(&mut f.db)
 		.await?;
 	let refused = sqlx::query("SELECT edda_commander.generation_configure($1)")
@@ -837,7 +837,7 @@ async fn lifecycle_ports_refuse_runtime_roles_downscoped_operators_and_untrusted
 	let login = format!("{}_life_untrusted", f.database.name());
 	// The deliberate owning test definer supplies trusted current_user while
 	// the real connected session remains untrusted. It does not publish grants.
-	sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA lifecycle_review;CREATE FUNCTION lifecycle_review.check_operator(enforce boolean,p jsonb) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$BEGIN IF enforce THEN PERFORM edda_commander.generation_configure(p);END IF;RETURN current_user<>session_user;END;$$;REVOKE ALL ON FUNCTION lifecycle_review.check_operator(boolean,jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA lifecycle_review TO {login};GRANT EXECUTE ON FUNCTION lifecycle_review.check_operator(boolean,jsonb) TO {login}")).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA lifecycle_review;CREATE FUNCTION lifecycle_review.check_operator(enforce boolean,p jsonb) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$BEGIN IF enforce THEN PERFORM edda_commander.generation_configure(p);END IF;RETURN current_user<>session_user;END;$$;REVOKE ALL ON FUNCTION lifecycle_review.check_operator(boolean,jsonb) FROM PUBLIC;GRANT USAGE ON SCHEMA lifecycle_review TO {login};GRANT EXECUTE ON FUNCTION lifecycle_review.check_operator(boolean,jsonb) TO {login}"))).execute(&mut f.db).await?;
 	let mut service = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	let distinct: bool = sqlx::query_scalar("SELECT lifecycle_review.check_operator(false,$1)")
 		.bind(&value)

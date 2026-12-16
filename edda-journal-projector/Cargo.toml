@@ -12,5 +12,5 @@ anyhow.workspace = true
 clap.workspace = true
 edda-private-journal = { path = "../edda-private-journal" }
 serde_json.workspace = true
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
 tokio.workspace = true

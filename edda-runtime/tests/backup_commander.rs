@@ -134,9 +134,12 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 		edda_runtime::migrate(&mut db).await?;
 		let public = RoleSet::with_prefix(database.name());
 		edda_runtime::configure_roles(&mut db, &public).await?;
-		sqlx::query(&format!("ALTER ROLE {} LOGIN", public.public_reader))
-			.execute(&mut db)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"ALTER ROLE {} LOGIN",
+			public.public_reader
+		)))
+		.execute(&mut db)
+		.await?;
 		let profile = profile()?;
 		let roles = CommanderRoles::with_prefix(database.name());
 		edda_runtime::configure_commander_profile(&mut db, &profile, &roles).await?;
@@ -148,7 +151,7 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 		let authority = edda_commander::prepare_api(&mut db, &archive.path, 60).await?;
 		let marker = fs::read(archive.path.join(".commander-authority"))?;
 		let login = format!("{}_writer", database.name());
-		sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}", roles.ingest)).execute(&mut db).await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}", roles.ingest))).execute(&mut db).await?;
 		let mut writer = PgConnection::connect_with(&database.options().username(&login)).await?;
 		let online = OnlineArchive::open(&mut writer, &archive.path, &authority).await?;
 		refused(&mut db, &source, &archive.path, "active-refused").await?;
@@ -217,17 +220,17 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 		let source_checkpoint = checkpoint(&mut db).await?;
 		// A source service credential is not part of the bound capability set.
 		// Even a harmless explicit database CONNECT grant is refused in this slice.
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"GRANT CONNECT ON DATABASE {} TO {login}",
 			database.name()
-		))
+		)))
 		.execute(&mut db)
 		.await?;
 		refused(&mut db, &source, &archive.path, "service-acl-refused").await?;
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"REVOKE CONNECT ON DATABASE {} FROM {login}",
 			database.name()
-		))
+		)))
 		.execute(&mut db)
 		.await?;
 		let bundle = source.root().join("bundle");

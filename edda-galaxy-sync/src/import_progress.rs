@@ -129,8 +129,8 @@ pub async fn prune(db: &mut PgConnection, samples: i32, limit: i64, apply: bool)
 			entry.scope_hash.clone(),
 			entry.source.clone(),
 		);
-		let bind = |sql| {
-			sqlx::query_scalar::<_, i64>(sql)
+		let bind = |sql: String| {
+			sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql))
 				.bind(&key.0)
 				.bind(&key.1)
 				.bind(&key.2)
@@ -139,7 +139,7 @@ pub async fn prune(db: &mut PgConnection, samples: i32, limit: i64, apply: bool)
 				.bind(samples)
 		};
 		if !apply {
-			entry.delete = bind(&format!("{VICTIMS} SELECT count(*) FROM victim"))
+			entry.delete = bind(format!("{VICTIMS} SELECT count(*) FROM victim"))
 				.bind(i64::MAX)
 				.fetch_one(&mut *db)
 				.await?;
@@ -166,7 +166,7 @@ pub async fn prune(db: &mut PgConnection, samples: i32, limit: i64, apply: bool)
 			.fetch_one(&mut *tx)
 			.await?;
 			if newest == Some(last) {
-				entry.delete = bind(&format!(
+				entry.delete = bind(format!(
 					"{VICTIMS}, deleted AS (
 						DELETE FROM edda_galaxy.import_progress d USING victim v
 						WHERE d.root = $1 AND d.scope_hash = $2 AND d.source = $3

@@ -126,13 +126,13 @@ impl Names {
 				),
 			)
 		};
-		sqlx::query(&insert)
+		sqlx::query(sqlx::AssertSqlSafe(insert))
 			.bind(&*key.1)
 			.bind(FIRST_NEW_CODE)
 			.execute(&mut *db)
 			.await
 			.with_context(|| format!("failed to add {:?} to {vocabulary}", key.1))?;
-		let code = sqlx::query_scalar(&select)
+		let code = sqlx::query_scalar(sqlx::AssertSqlSafe(select))
 			.bind(&*key.1)
 			.fetch_one(&mut *db)
 			.await?;

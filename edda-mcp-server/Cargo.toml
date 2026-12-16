@@ -31,7 +31,7 @@ edda-galaxy-search = { path = "../edda-galaxy-search", features = ["schemars"] }
 edda-cache-client = { path = "../edda-cache-client" }
 edda-reader-client = { path = "../edda-reader-client" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 
 [dev-dependencies]
 tempfile = "3"

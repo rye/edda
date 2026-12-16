@@ -165,7 +165,7 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 	for name in &request.systems {
 		let found = match locate(db, name).await? {
 			Some(place) => {
-				sqlx::query_scalar(&statement)
+				sqlx::query_scalar(sqlx::AssertSqlSafe(statement.as_str()))
 					.bind(place.address)
 					.bind(i64::from(request.offset))
 					.bind(i64::from(limit))
@@ -185,12 +185,14 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 /// # Errors
 /// Returns an error if the database fails.
 pub async fn read_system(db: &mut PgConnection, address: i64) -> Result<Option<Value>> {
-	Ok(sqlx::query_scalar(&whole_system(true, true))
-		.bind(address)
-		.bind(0_i64)
-		.bind(None::<i64>)
-		.fetch_optional(db)
-		.await?)
+	Ok(
+		sqlx::query_scalar(sqlx::AssertSqlSafe(whole_system(true, true)))
+			.bind(address)
+			.bind(0_i64)
+			.bind(None::<i64>)
+			.fetch_optional(db)
+			.await?,
+	)
 }
 
 /// SQL for the system with the address `$1`. Its bodies and stations skip `$2` of
@@ -306,7 +308,7 @@ pub async fn read_station(db: &mut PgConnection, request: &StationRead) -> Resul
 				FROM galaxy.ship AS c WHERE c.id = ANY(t.ships)))";
 	}
 	statement += " FROM (SELECT *, 0::float8 AS distance FROM galaxy.station WHERE id = $1) AS t";
-	Ok(sqlx::query_scalar(&statement)
+	Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
 		.bind(id)
 		.fetch_optional(db)
 		.await?)

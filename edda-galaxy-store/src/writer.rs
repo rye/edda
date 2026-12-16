@@ -91,7 +91,7 @@ impl Writer {
 	/// Returns an error if the schema is missing.
 	pub async fn new(mut db: PgConnection) -> Result<Self> {
 		// `RawSql::execute` would give a future that other threads cannot run.
-		db.execute(&*create_stages())
+		db.execute(sqlx::AssertSqlSafe(create_stages()))
 			.await
 			.context("failed to prepare merging; is the galaxy schema installed?")?;
 		// A merge finds stored rows by key. The server cannot estimate how few they
@@ -375,7 +375,7 @@ impl Writer {
 		}
 		for (table, statement) in &*STATEMENTS {
 			if filled[*table as usize] {
-				sqlx::raw_sql(statement)
+				sqlx::raw_sql(statement.as_str())
 					.execute(&mut *tx)
 					.await
 					.with_context(|| format!("failed to merge {}", table.name()))?;

@@ -160,13 +160,13 @@ async fn audit_scoped_for_capture(
 	let mut allowed = names(roles, commander)?;
 	allowed.push(endpoint.operator.clone());
 	allowed.push("pg_database_owner".into());
-	let unsafe_owner:bool=sqlx::query_scalar(&format!("WITH {UNDUMPED_MEMBERS},owners AS(SELECT nspowner AS owner FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relowner FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proowner FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typowner FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1)) SELECT EXISTS(SELECT 1 FROM owners o WHERE NOT(pg_catalog.pg_get_userbyid(o.owner)=ANY($2)))"))
+	let unsafe_owner:bool=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("WITH {UNDUMPED_MEMBERS},owners AS(SELECT nspowner AS owner FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relowner FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proowner FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typowner FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1)) SELECT EXISTS(SELECT 1 FROM owners o WHERE NOT(pg_catalog.pg_get_userbyid(o.owner)=ANY($2)))")))
         .bind(&schemas).bind(&allowed).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
 	ensure!(
 		!unsafe_owner,
 		"backup object owner is outside the bounded role manifest"
 	);
-	let unsafe_acl:bool=sqlx::query_scalar(&format!("WITH {UNDUMPED_MEMBERS},lists AS(SELECT nspacl AS acl FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typacl FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM pg_catalog.pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))"))
+	let unsafe_acl:bool=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("WITH {UNDUMPED_MEMBERS},lists AS(SELECT nspacl AS acl FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relacl FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proacl FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typacl FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT defaclacl FROM pg_catalog.pg_default_acl) SELECT EXISTS(SELECT 1 FROM lists l CROSS JOIN LATERAL pg_catalog.aclexplode(l.acl) a WHERE (a.grantee<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantee)=ANY($2))) OR (a.grantor<>0 AND NOT(pg_catalog.pg_get_userbyid(a.grantor)=ANY($2))))")))
         .bind(&schemas).bind(&allowed).bind(UNDUMPED_EXTENSION).fetch_one(&mut *db).await?;
 	ensure!(!unsafe_acl, "backup object ACL references an unbound role");
 	// A source-only exception applies to a nondelegating CONNECT grantee,
@@ -238,10 +238,10 @@ pub(super) async fn prepare_scoped(
 				"existing restore role is not an inert NOLOGIN capability"
 			);
 		} else {
-			sqlx::query(&format!(
+			sqlx::query(sqlx::AssertSqlSafe(format!(
 				"CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",
 				quote(name)?
-			))
+			)))
 			.execute(&mut *db)
 			.await?;
 		}
@@ -274,18 +274,18 @@ pub(super) async fn close_connect_scoped(
 	roles: &RoleSet,
 	commander: Option<&CommanderRoles>,
 ) -> Result<()> {
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM PUBLIC",
 		quote(&endpoint.database)?
-	))
+	)))
 	.execute(&mut *db)
 	.await?;
 	for name in names(roles, commander)? {
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"REVOKE CONNECT ON DATABASE {} FROM {}",
 			quote(&endpoint.database)?,
 			quote(&name)?
-		))
+		)))
 		.execute(&mut *db)
 		.await?;
 	}

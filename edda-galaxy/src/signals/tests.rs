@@ -305,7 +305,7 @@ async fn assert_spatial_index(db: &mut PgConnection) -> Result<()> {
 		.execute(&mut *plan_fixture)
 		.await?;
 	for (query, value) in [(genus_query, STRATUM), (hotspot_query, "platinum")] {
-		let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {query}"))
+		let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {query}")))
 			.bind(value)
 			.fetch_all(&mut *plan_fixture)
 			.await?;

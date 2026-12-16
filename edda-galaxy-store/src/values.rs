@@ -86,7 +86,7 @@ type Found = (
 /// `galaxy.body`.
 async fn find(db: &mut PgConnection, bodies: &str) -> Result<Vec<Found>> {
 	// The inner query comes first, because few of the bodies need their system.
-	Ok(sqlx::query_as(&format!(
+	Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
 		"SELECT f.*, s.x, s.y, s.z
 		FROM (
 			SELECT b.system_address, b.body_id, b.class, {TERRAFORMABLE} AS terraformable,
@@ -97,7 +97,7 @@ async fn find(db: &mut PgConnection, bodies: &str) -> Result<Vec<Found>> {
 			OFFSET 0
 		) AS f JOIN galaxy.system AS s ON s.address = f.system_address",
 		candidate = *CANDIDATE
-	))
+	)))
 	.fetch_all(db)
 	.await?)
 }

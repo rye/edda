@@ -247,9 +247,11 @@ async fn retained_pipeline_postgres() -> Result<()> {
 		.execute(&mut db)
 		.await?;
 	for table in ["body_footfall", "station_stock", "body_organic"] {
-		sqlx::query(&format!("SELECT 1 FROM edda_galaxy.{table} LIMIT 1"))
-			.execute(&mut db)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"SELECT 1 FROM edda_galaxy.{table} LIMIT 1"
+		)))
+		.execute(&mut db)
+		.await?;
 	}
 	// Worker status names the worker's spool root, and query performance names
 	// statements and components; only the dashboard role reads them.
@@ -264,10 +266,12 @@ async fn retained_pipeline_postgres() -> Result<()> {
 		"edda_galaxy.query_collector_status",
 	] {
 		assert!(
-			sqlx::query(&format!("SELECT 1 FROM {table} LIMIT 1"))
-				.execute(&mut db)
-				.await
-				.is_err()
+			sqlx::query(sqlx::AssertSqlSafe(format!(
+				"SELECT 1 FROM {table} LIMIT 1"
+			)))
+			.execute(&mut db)
+			.await
+			.is_err()
 		);
 	}
 	assert!(

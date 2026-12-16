@@ -121,7 +121,7 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 	let roles = CommanderRoles::with_prefix(database.name());
 	configure_commander_profile(&mut admin, &profile, &roles).await?;
 	let login = format!("{}_online", database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.ingest)).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login}",roles.ingest))).execute(&mut admin).await?;
 	let mut writer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_commander_service(&mut writer, CommanderCapability::Ingest).await?;
 	let root = cluster.root().join("raw");

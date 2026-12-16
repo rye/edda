@@ -85,7 +85,7 @@ pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Resu
 					"e.system_address = h.system_address AND e.faction_id = h.faction_id"
 				),
 			);
-			Ok(sqlx::query_scalar(&statement)
+			Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
 				.bind(place.address)
 				.bind(search.days)
 				.fetch_optional(db)
@@ -116,7 +116,7 @@ pub async fn read_history(db: &mut PgConnection, search: &HistorySearch) -> Resu
 					"e.station_id = h.station_id AND e.commodity_id = h.commodity_id"
 				),
 			);
-			Ok(sqlx::query_scalar(&statement)
+			Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(statement))
 				.bind(id)
 				.bind(search.days)
 				.bind(commodity)

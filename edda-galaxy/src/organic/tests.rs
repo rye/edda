@@ -253,7 +253,7 @@ async fn one_body_is_found_through_the_primary_key() -> Result<()> {
 		FROM edda_galaxy.body_organic WHERE system_address=$1 AND body_id=$2::text::numeric
 		HAVING count(*) < $3";
 	for sql in [READ, visited] {
-		let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {sql}"))
+		let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
 			.bind("4500")
 			.bind("2")
 			.bind(MAX_SPECIES)
@@ -271,7 +271,7 @@ async fn one_body_is_found_through_the_primary_key() -> Result<()> {
 			"{plan}"
 		);
 	}
-	let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {VISITED}"))
+	let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {VISITED}")))
 		.bind("4500")
 		.bind("2")
 		.bind(1_000_i64)

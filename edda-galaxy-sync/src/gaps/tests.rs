@@ -671,9 +671,12 @@ mod postgres {
 		);
 
 		drop(connection);
-		sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", database.name()))
-			.execute(&mut pg.connect().await?)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"DROP DATABASE {} WITH (FORCE)",
+			database.name()
+		)))
+		.execute(&mut pg.connect().await?)
+		.await?;
 		Ok(())
 	}
 

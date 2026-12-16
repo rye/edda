@@ -126,7 +126,7 @@ async fn compare_indexed(
 			progress.mark("statistics", label(model), target)?;
 			let statistics = Instant::now();
 			for table in BTreeSet::from([model.table(), model.evidence()]) {
-				sqlx::query(&format!("ANALYZE {table}"))
+				sqlx::query(sqlx::AssertSqlSafe(format!("ANALYZE {table}")))
 					.execute(&mut db)
 					.await?;
 			}

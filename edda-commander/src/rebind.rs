@@ -324,7 +324,7 @@ async fn sql_intent(db: &mut PgConnection) -> Result<Option<(RebindIntent, Strin
 		}
 	}
 }
-async fn sql_port(db: &mut PgConnection, sql: &str, arg: Value) -> Result<Value> {
+async fn sql_port(db: &mut PgConnection, sql: &'static str, arg: Value) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	sqlx::query("SET LOCAL synchronous_commit=on")

@@ -71,9 +71,11 @@ async fn main() -> Result<()> {
 			after_load(&mut db).await?;
 			fill_values(&mut db).await?;
 			for table in tables() {
-				sqlx::raw_sql(&format!("VACUUM (FREEZE, ANALYZE) galaxy.{table}"))
-					.execute(&mut db)
-					.await?;
+				sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+					"VACUUM (FREEZE, ANALYZE) galaxy.{table}"
+				)))
+				.execute(&mut db)
+				.await?;
 			}
 		}
 		["merge", "spansh"] => {

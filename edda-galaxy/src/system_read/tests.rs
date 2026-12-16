@@ -530,13 +530,14 @@ async fn lookups_use_the_key_and_position_indexes() -> Result<()> {
 				.bind(mode)
 				.execute(&mut *db)
 				.await?;
-			let bodies: Value =
-				sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {SYSTEM_AND_BODIES}"))
-					.bind("12")
-					.bind("12:0")
-					.bind(format!("12:{LAST_BODY}"))
-					.fetch_one(&mut *db)
-					.await?;
+			let bodies: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+				"EXPLAIN (FORMAT JSON) {SYSTEM_AND_BODIES}"
+			)))
+			.bind("12")
+			.bind("12:0")
+			.bind(format!("12:{LAST_BODY}"))
+			.fetch_one(&mut *db)
+			.await?;
 			conditions(&bodies[0]["Plan"], &mut found);
 			let range = found.last().context("body range")?;
 			assert_eq!(range.0, "entity_pkey");
@@ -545,12 +546,14 @@ async fn lookups_use_the_key_and_position_indexes() -> Result<()> {
 				"{}",
 				range.1
 			);
-			let stations: Value = sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {STATIONS}"))
-				.bind(vec!["24".to_owned(), "77".into()])
-				.bind("12")
-				.bind("System 12")
-				.fetch_one(&mut *db)
-				.await?;
+			let stations: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+				"EXPLAIN (FORMAT JSON) {STATIONS}"
+			)))
+			.bind(vec!["24".to_owned(), "77".into()])
+			.bind("12")
+			.bind("System 12")
+			.fetch_one(&mut *db)
+			.await?;
 			conditions(&stations[0]["Plan"], &mut found);
 			for index in [
 				"entity_pkey",

@@ -532,11 +532,13 @@ mod tests {
 			("autovacuum_analyze_scale_factor", "0.02", true),
 			("fillfactor", "90", false),
 		] {
-			sqlx::raw_sql(&format!("{table} SET ({option}={value})"))
-				.execute(&mut db)
-				.await?;
+			sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+				"{table} SET ({option}={value})"
+			)))
+			.execute(&mut db)
+			.await?;
 			assert_eq!(audit_tiered(&mut db).await.is_ok(), accepted, "{option}");
-			sqlx::raw_sql(&format!("{table} RESET ({option})"))
+			sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{table} RESET ({option})")))
 				.execute(&mut db)
 				.await?;
 		}

@@ -77,13 +77,13 @@ async fn read(
 	budget: &mut usize,
 ) -> Result<Option<Vec<(i64, Value)>>> {
 	// The server adds up the sizes, so that nothing too large is sent.
-	let rows: Vec<(i64, Option<String>)> = sqlx::query_as(&format!(
+	let rows: Vec<(i64, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
 		"SELECT address, CASE WHEN size <= $2 THEN fact END FROM (
 			SELECT address, fact, number, sum(octet_length(fact)) OVER (ORDER BY number) AS size
 			FROM (SELECT address, jsonb_strip_nulls(fact)::text AS fact, row_number() OVER () AS number
 				FROM ({statement}) AS facts (address, fact)) AS texts
 		) AS sized ORDER BY number"
-	))
+	)))
 	.bind(addresses)
 	.bind(i64::try_from(*budget)?)
 	.fetch_all(db)

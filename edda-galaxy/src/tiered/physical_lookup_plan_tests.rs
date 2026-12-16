@@ -15,9 +15,11 @@ pub(super) async fn add_compact_read_compatibility_indexes(db: &mut PgConnection
 		(Model::Compact.table(), BRIDGES[0]),
 		(Model::Compact.evidence(), BRIDGES[1]),
 	] {
-		sqlx::query(&format!("CREATE INDEX {name} ON {table} (({ADDRESS}))"))
-			.execute(&mut *db)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"CREATE INDEX {name} ON {table} (({ADDRESS}))"
+		)))
+		.execute(&mut *db)
+		.await?;
 	}
 	Ok(())
 }
@@ -60,9 +62,9 @@ async fn plan(db: &mut PgConnection, key: SystemKey) -> Result<Vec<Value>> {
 		include_str!("storage.rs").contains(DIRECTORY_SQL),
 		"directory SQL changed"
 	);
-	let value: Value = sqlx::query_scalar(&format!(
+	let value: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 		"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {DIRECTORY_SQL}"
-	))
+	)))
 	.bind(world(key.world))
 	.bind(key.address.to_string())
 	.fetch_one(db)

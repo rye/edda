@@ -399,7 +399,7 @@ async fn proof() -> Result<()> {
 	reset(&mut db).await?;
 	put(&mut db, &b, &complete).await?;
 	let role = format!("{}_cov", database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {role} LOGIN"))
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {role} LOGIN")))
 		.execute(&mut db)
 		.await?;
 	grant_query_reader(&mut db, &role).await?;

@@ -144,7 +144,7 @@ async fn cancellation(
 	before: &[(i32, String, Value)],
 ) -> Result<()> {
 	const GATE: i64 = 3_671_369_041;
-	sqlx::raw_sql(&format!("CREATE FUNCTION public.fixture_conversion_pause() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN IF EXISTS(SELECT FROM pg_attribute WHERE attrelid='edda_galaxy_v1.conversion_progress'::regclass AND attname='conversion_binding' AND NOT attisdropped) THEN PERFORM pg_advisory_xact_lock({GATE}); END IF; END $$; CREATE EVENT TRIGGER fixture_conversion_pause ON ddl_command_end EXECUTE FUNCTION public.fixture_conversion_pause()"))
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE FUNCTION public.fixture_conversion_pause() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN IF EXISTS(SELECT FROM pg_attribute WHERE attrelid='edda_galaxy_v1.conversion_progress'::regclass AND attname='conversion_binding' AND NOT attisdropped) THEN PERFORM pg_advisory_xact_lock({GATE}); END IF; END $$; CREATE EVENT TRIGGER fixture_conversion_pause ON ddl_command_end EXECUTE FUNCTION public.fixture_conversion_pause()")))
 		.execute(&mut *db).await?;
 	sqlx::query("SELECT pg_advisory_lock($1)")
 		.bind(GATE)

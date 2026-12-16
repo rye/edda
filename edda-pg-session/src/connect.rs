@@ -3,6 +3,7 @@ use std::{
 	env,
 	fs::File,
 	io::{BufRead, BufReader},
+	net::IpAddr,
 	path::{Path, PathBuf},
 	sync::OnceLock,
 };
@@ -20,13 +21,17 @@ pub fn set_default_application_name(name: &str) {
 
 /// Build PostgreSQL options with URL, environment, then password-file precedence.
 ///
+/// `PGHOSTADDR` stands in for a host that the URL doesn't give, also for the
+/// password lookup, and a host in the URL takes its place.
+///
 /// As in libpq, an empty password counts as absent. Socket lookups accept the
 /// socket directory and `localhost`, in file order. A password file that is not
 /// a regular file, or that is group- or world-accessible on Unix, is ignored
 /// with a warning that names only its path.
 ///
 /// # Errors
-/// Returns an error if the URL or its connection parameters are invalid.
+/// Returns an error if the URL or its connection parameters are invalid, or if the
+/// URL names a host while `PGHOSTADDR` is set.
 pub fn connect_options(database_url: Option<&str>) -> Result<PgConnectOptions, sqlx::Error> {
 	let options = authenticated_options(database_url)?;
 	let name = DEFAULT_APPLICATION_NAME.get().map(String::as_str);
@@ -46,6 +51,10 @@ fn authenticated_options(database_url: Option<&str>) -> Result<PgConnectOptions,
 	let environment = env::var("PGPASSWORD")
 		.ok()
 		.filter(|value| !value.is_empty());
+	let address = env::var("PGHOSTADDR")
+		.ok()
+		.filter(|value| !value.is_empty());
+	let address = address.as_deref();
 	let options = if let Some(database_url) = database_url {
 		let mut url = Url::parse(database_url)
 			.map_err(|_| sqlx::Error::Configuration("invalid PostgreSQL URL".into()))?;
@@ -59,15 +68,15 @@ fn authenticated_options(database_url: Option<&str>) -> Result<PgConnectOptions,
 				|(_, value)| !value.is_empty(),
 			);
 		if url_password {
-			return PgConnectOptions::from_url(&url);
+			return with_address(PgConnectOptions::from_url(&url)?, Some(&url), address);
 		}
 		// An explicit empty password stops SQLx's own lookup, which matches the
 		// host field even when a distinct socket directory is set and only
 		// checks password-file permissions on Linux.
 		url.query_pairs_mut().append_pair("password", "");
-		PgConnectOptions::from_url(&url)?
+		with_address(PgConnectOptions::from_url(&url)?, Some(&url), address)?
 	} else {
-		PgConnectOptions::new_without_pgpass()
+		with_address(PgConnectOptions::new_without_pgpass(), None, address)?
 	};
 	if let Some(password) = environment {
 		return Ok(options.password(&password));
@@ -79,6 +88,47 @@ fn authenticated_options(database_url: Option<&str>) -> Result<PgConnectOptions,
 			None => options,
 		},
 	)
+}
+
+/// Makes `options` use the host or address that was asked for. `address` is the
+/// value of `PGHOSTADDR`.
+///
+/// `SQLx` keeps an address apart from the host. The address decides where a TCP
+/// connection goes, whatever the host is, but a local socket that `SQLx` found by
+/// itself goes before both.
+fn with_address(
+	options: PgConnectOptions,
+	url: Option<&Url>,
+	address: Option<&str>,
+) -> Result<PgConnectOptions, sqlx::Error> {
+	let parameter = |name| {
+		url?.query_pairs()
+			.filter(|(key, _)| key == name)
+			.last()
+			.map(|(_, value)| value)
+	};
+	if let Some(address) = parameter("hostaddr") {
+		return Ok(options.host(&address));
+	}
+	let Some(address) = address else {
+		return Ok(options);
+	};
+	let named = parameter("host").is_some()
+		|| url.is_some_and(|url| url.host_str().is_some_and(|host| !host.is_empty()));
+	if !named {
+		return Ok(options.host(address));
+	}
+	let host = options.get_host();
+	if options.get_socket().is_some() || host.starts_with('/') || address.parse::<IpAddr>().is_err()
+	{
+		return Ok(options);
+	}
+	match host.trim_matches(['[', ']']).parse::<IpAddr>() {
+		Ok(host) => Ok(options.hostaddr(host)),
+		Err(_) => Err(sqlx::Error::Configuration(
+			"PGHOSTADDR is set and would replace the configured host; unset it".into(),
+		)),
+	}
 }
 
 fn passfile_path() -> Option<PathBuf> {
@@ -173,8 +223,9 @@ fn read_field(line: &str) -> (String, Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-	use super::{password_from_line, with_default_name};
-	use sqlx::postgres::PgConnectOptions;
+	use super::{password_from_line, with_address, with_default_name};
+	use sqlx::{ConnectOptions, postgres::PgConnectOptions};
+	use url::Url;
 
 	const KEY: [&str; 3] = ["5432", "galaxy", "reader"];
 
@@ -228,6 +279,76 @@ mod tests {
 			lookup(&["/tmp:5432:galaxy:reader:x"], "/run/pg", true),
 			None
 		);
+	}
+
+	#[test]
+	fn a_configured_host_goes_before_the_address_of_the_environment() {
+		// SQLx reads `PGHOSTADDR` itself, so the fixture sets both.
+		let target = |url: Option<&str>, address: Option<&str>| {
+			let url = url.map(|url| Url::parse(url).unwrap());
+			let mut options = match &url {
+				Some(url) => PgConnectOptions::from_url(url).unwrap(),
+				// As if SQLx had found a local socket.
+				None => PgConnectOptions::new_without_pgpass().host("/tmp"),
+			};
+			let given = url
+				.as_ref()
+				.is_some_and(|url| url.query_pairs().any(|(key, _)| key == "hostaddr"));
+			if let Some(Ok(address)) = address.map(str::parse::<std::net::IpAddr>)
+				&& !given
+			{
+				options = options.hostaddr(address);
+			}
+			let options = with_address(options, url.as_ref(), address).ok()?;
+			let host = options
+				.get_socket()
+				.map_or_else(|| options.get_host(), |path| path.to_str().unwrap());
+			// SQLx connects to a socket whatever the address is, and can't put a
+			// socket into a URL.
+			let used = (!host.starts_with('/')).then(|| options.to_url_lossy());
+			let used = used.and_then(|url| {
+				url.query_pairs()
+					.find(|(key, _)| key == "hostaddr")
+					.map(|(_, value)| value.into_owned())
+			});
+			Some((host.to_owned(), used))
+		};
+		let found =
+			|host: &str, address: Option<&str>| Some((host.to_owned(), address.map(str::to_owned)));
+		let (ambient, other) = (Some("192.0.2.1"), Some("192.0.2.2"));
+
+		assert_eq!(target(None, None), found("/tmp", None));
+		assert_eq!(target(None, ambient), found("192.0.2.1", ambient));
+		assert_eq!(target(None, Some("db")), found("db", None));
+		assert_eq!(
+			target(Some("postgres:///galaxy"), ambient),
+			found("192.0.2.1", ambient)
+		);
+		assert_eq!(
+			target(Some("postgres:///galaxy?hostaddr=192.0.2.2"), ambient),
+			found("192.0.2.2", other)
+		);
+		assert_eq!(
+			target(Some("postgres://192.0.2.2/galaxy"), ambient),
+			found("192.0.2.2", other)
+		);
+		assert_eq!(
+			target(Some("postgres:///galaxy?host=2001:db8::1"), ambient),
+			found("2001:db8::1", Some("2001:db8::1"))
+		);
+		assert_eq!(
+			target(Some("postgres://[2001:db8::1]/galaxy"), ambient),
+			found("[2001:db8::1]", Some("2001:db8::1"))
+		);
+		assert_eq!(
+			target(Some("postgres:///galaxy?host=/run/pg"), ambient),
+			found("/run/pg", None)
+		);
+		assert_eq!(
+			target(Some("postgres://db/galaxy"), None),
+			found("db", None)
+		);
+		assert_eq!(target(Some("postgres://db/galaxy"), ambient), None);
 	}
 
 	#[test]

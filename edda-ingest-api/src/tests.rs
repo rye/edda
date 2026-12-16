@@ -2518,10 +2518,10 @@ pub(crate) async fn typed_galaxy(
 	systems: &[Value],
 ) -> anyhow::Result<()> {
 	edda_galaxy_store::install(db).await?;
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"GRANT USAGE ON SCHEMA galaxy TO {reader};
 		GRANT SELECT ON ALL TABLES IN SCHEMA galaxy TO {reader}"
-	))
+	)))
 	.execute(db)
 	.await?;
 	let reports = systems

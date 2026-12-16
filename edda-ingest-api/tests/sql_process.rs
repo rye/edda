@@ -819,7 +819,7 @@ async fn cancelled_contract() -> Result<()> {
 	)
 	.fetch_one(&mut f.admin)
 	.await?;
-	sqlx::query(&format!("CREATE OR REPLACE VIEW edda_commander.active_context AS SELECT original.* FROM ({}) original CROSS JOIN LATERAL (SELECT pg_catalog.pg_sleep(CASE WHEN current_user='{}' THEN 4.0 ELSE 0.0 END)) delay",definition.trim_end_matches(';'),f.reader_login)).execute(&mut f.admin).await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!("CREATE OR REPLACE VIEW edda_commander.active_context AS SELECT original.* FROM ({}) original CROSS JOIN LATERAL (SELECT pg_catalog.pg_sleep(CASE WHEN current_user='{}' THEN 4.0 ELSE 0.0 END)) delay",definition.trim_end_matches(';'),f.reader_login))).execute(&mut f.admin).await?;
 	let abandoned_one = f.raw_request("/v1/commander/context", READER, None).await?;
 	let abandoned_two = f.raw_request("/v1/commander/context", READER, None).await?;
 	let reader_login = f.reader_login.clone();
@@ -853,18 +853,21 @@ async fn cancelled_contract() -> Result<()> {
 	);
 	f.waiting(&reader_login, "PgSleep", 0, Duration::from_secs(3))
 		.await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"CREATE OR REPLACE VIEW edda_commander.active_context AS {definition}"
-	))
+	)))
 	.execute(&mut f.admin)
 	.await?;
 	f.get("/v1/commander/context", READER).await?;
 
 	// Only the owned writer LOGIN is unavailable. Existing reader/interest
 	// sessions and liveness stay available, readiness fails, then reconnects.
-	sqlx::query(&format!("ALTER ROLE {} NOLOGIN", f.writer_login))
-		.execute(&mut f.admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} NOLOGIN",
+		f.writer_login
+	)))
+	.execute(&mut f.admin)
+	.await?;
 	let killed:Vec<bool>=sqlx::query_scalar("SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname=$1 AND usename=$2")
         .bind(f.database.name()).bind(&f.writer_login).fetch_all(&mut f.admin).await?;
 	ensure!(killed == vec![true]);
@@ -879,9 +882,12 @@ async fn cancelled_contract() -> Result<()> {
 	);
 	f.get("/v1/commander/context", READER).await?;
 	f.get("/internal/v1/commander-interest", INTEREST).await?;
-	sqlx::query(&format!("ALTER ROLE {} LOGIN", f.writer_login))
-		.execute(&mut f.admin)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"ALTER ROLE {} LOGIN",
+		f.writer_login
+	)))
+	.execute(&mut f.admin)
+	.await?;
 	f.wait_ready(true).await?;
 	f.post(&batch(vec![record(3, json!({"event":"DockSRV"}))]))
 		.await?;

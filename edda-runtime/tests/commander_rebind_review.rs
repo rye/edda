@@ -118,10 +118,10 @@ async fn fixture(extra_generations: u32) -> Result<Fixture> {
 	private::private_write(&target.join("store.lock"), b"")?;
 	let quarantine = format!("edda-restore-v1:{}\n", uuid::Uuid::new_v4()).into_bytes();
 	private::private_write(&target.join(".restore-incomplete"), &quarantine)?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM PUBLIC",
 		database.name()
-	))
+	)))
 	.execute(&mut db)
 	.await?;
 	Ok(Fixture {
@@ -412,16 +412,16 @@ async fn refusal_preserves_pre28_public_acl_and_full_history_before_any_migratio
 async fn service_and_untrusted_session_cannot_rebind_or_gain_connect() -> Result<()> {
 	let mut f = fixture(0).await?;
 	let login = format!("{}_review_reader", f.database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login};GRANT CONNECT ON DATABASE {} TO {login}",f.roles.reader,f.database.name())).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;GRANT {} TO {login};GRANT CONNECT ON DATABASE {} TO {login}",f.roles.reader,f.database.name()))).execute(&mut f.db).await?;
 	let mut reader = PgConnection::connect_with(&f.database.options().username(&login)).await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM {login}",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.db)
 	.await?;
 	let before = inventory(&mut f.db).await?;
-	sqlx::query(&format!("SET ROLE {}", f.roles.reader))
+	sqlx::query(sqlx::AssertSqlSafe(format!("SET ROLE {}", f.roles.reader)))
 		.execute(&mut f.db)
 		.await?;
 	ensure!(
@@ -480,7 +480,7 @@ async fn service_and_untrusted_session_cannot_rebind_or_gain_connect() -> Result
 	// A controlled owning fixture wrapper proves current_user can be trusted
 	// while session_user is a real untrusted service login.
 	sqlx::raw_sql("CREATE SCHEMA rebind_review;CREATE FUNCTION rebind_review.operator_check(enforce boolean) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$BEGIN IF enforce THEN PERFORM edda_commander.rebind_assert_operator();END IF;RETURN current_user<>session_user;END;$$;REVOKE ALL ON FUNCTION rebind_review.operator_check(boolean) FROM PUBLIC;").execute(&mut f.db).await?;
-	sqlx::raw_sql(&format!("GRANT USAGE ON SCHEMA rebind_review TO {login};GRANT EXECUTE ON FUNCTION rebind_review.operator_check(boolean) TO {login}")).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("GRANT USAGE ON SCHEMA rebind_review TO {login};GRANT EXECUTE ON FUNCTION rebind_review.operator_check(boolean) TO {login}"))).execute(&mut f.db).await?;
 	ensure!(
 		sqlx::query_scalar::<_, bool>("SELECT rebind_review.operator_check(false)")
 			.fetch_one(&mut reader)

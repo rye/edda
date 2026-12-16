@@ -202,7 +202,7 @@ impl<'a> Plan<'a> {
 
 	/// The nearest of the systems in a shell, or of those named in all the space
 	/// within it.
-	fn statement(&self, shell: &Shell, named: Option<Vec<i64>>) -> QueryBuilder<'static, Postgres> {
+	fn statement(&self, shell: &Shell, named: Option<Vec<i64>>) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new("SELECT f.distance, ");
 		query.push(answer("f"));
 		query.push(" AS row FROM (SELECT s.*, ");
@@ -224,7 +224,7 @@ impl<'a> Plan<'a> {
 		query
 	}
 
-	fn filter(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	fn filter(&self, query: &mut QueryBuilder<Postgres>) {
 		let search = self.search;
 		if self.inhabited() {
 			query.push(" AND s.population > 0");
@@ -309,7 +309,7 @@ impl<'a> Plan<'a> {
 }
 
 impl Plan<'_> {
-	fn push_age(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	fn push_age(&self, query: &mut QueryBuilder<Postgres>) {
 		// Nothing is older, and the server refuses times before its calendar.
 		let ago = |hours: i32| hours.clamp(0, 1_000_000);
 		if let Some(hours) = self.search.max_age_hours {

@@ -162,7 +162,7 @@ impl Fixture {
 			"checkpoint",
 			"pending_receipt",
 		] {
-			let rows:Vec<Value>=sqlx::query_scalar(&format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text")).fetch_all(&mut self.db).await?;
+			let rows:Vec<Value>=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT pg_catalog.to_jsonb(t) FROM edda_commander.{table} t ORDER BY pg_catalog.to_jsonb(t)::pg_catalog.text"))).fetch_all(&mut self.db).await?;
 			result.insert(table.into(), Value::Array(rows));
 		}
 		Ok(Value::Object(result))

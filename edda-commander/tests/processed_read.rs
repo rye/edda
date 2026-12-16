@@ -379,7 +379,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 	// No new SQL capabilities: these are exactly the existing metadata/read
 	// functions plus the existing compatible active-context view needed by open.
 	let role = format!("{}_processed_read", database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'owned-fixture'; GRANT CONNECT ON DATABASE {} TO {role}; GRANT USAGE ON SCHEMA edda_commander TO {role}; GRANT EXECUTE ON FUNCTION edda_commander.ingest_profile(),edda_commander.receipt_status(),edda_commander.raw_page(numeric,integer) TO {role}; GRANT SELECT ON edda_commander.active_context TO {role}",database.name())).execute(&mut db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'owned-fixture'; GRANT CONNECT ON DATABASE {} TO {role}; GRANT USAGE ON SCHEMA edda_commander TO {role}; GRANT EXECUTE ON FUNCTION edda_commander.ingest_profile(),edda_commander.receipt_status(),edda_commander.raw_page(numeric,integer) TO {role}; GRANT SELECT ON edda_commander.active_context TO {role}",database.name()))).execute(&mut db).await?;
 	let mut restricted =
 		PgConnection::connect_with(&database.options().username(&role).password("owned-fixture"))
 			.await?;

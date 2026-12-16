@@ -116,15 +116,16 @@ async fn chunk_reads_use_the_record_indexes() -> Result<()> {
 	sqlx::query("SET enable_seqscan = off")
 		.execute(&mut db)
 		.await?;
-	let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {READ_NEXT_CHUNKS}"))
-		.bind(0_i64)
-		.bind("")
-		.bind(0_i64)
-		.bind(1_i64 << 32)
-		.bind(16_i64)
-		.bind(i64::MAX)
-		.fetch_all(&mut db)
-		.await?;
+	let plan: Vec<String> =
+		sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {READ_NEXT_CHUNKS}")))
+			.bind(0_i64)
+			.bind("")
+			.bind(0_i64)
+			.bind(1_i64 << 32)
+			.bind(16_i64)
+			.bind(i64::MAX)
+			.fetch_all(&mut db)
+			.await?;
 	let plan = plan.join("\n");
 	assert!(plan.contains("system_record_chunk_pkey"), "{plan}");
 	assert!(
@@ -484,10 +485,10 @@ async fn toast_order_survives_refs_change_and_resume() -> Result<()> {
 	.bind(&hash)
 	.fetch_one(&mut db)
 	.await?;
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"BEGIN; DELETE FROM edda_galaxy.system_record_location WHERE chunk='{retired}';
 		UPDATE edda_galaxy.system_record_chunk SET refs=0 WHERE hash='{retired}'; COMMIT"
-	))
+	)))
 	.execute(&mut writer)
 	.await?;
 	assert_eq!(batch(&mut db, &Visit, 0, 2, None).await?.unwrap().chunks, 1);

@@ -21,7 +21,7 @@ edda-journal-archive = { path = "../edda-journal-archive" }
 edda-pg-session = { path = "../edda-pg-session" }
 edda-files = { path = "../edda-files" }
 libc = "0.2"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 
 [dev-dependencies]
 edda-test-support = { path = "../edda-test-support" }

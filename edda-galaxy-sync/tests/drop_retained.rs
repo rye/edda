@@ -112,7 +112,7 @@ impl Site<'_> {
 }
 
 async fn run(db: &mut PgConnection, sql: &str) -> Result<()> {
-	sqlx::raw_sql(sql).execute(db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(db).await?;
 	Ok(())
 }
 

@@ -64,7 +64,7 @@ async fn lease_expiry_during_checkpoint_rolls_back_completed_merge_and_attempt()
 	Ok(())
 }
 
-async fn scalar(db: &mut sqlx::PgConnection, sql: &str) -> Result<i64> {
+async fn scalar(db: &mut sqlx::PgConnection, sql: &'static str) -> Result<i64> {
 	Ok(sqlx::query_scalar(sql).fetch_one(db).await?)
 }
 

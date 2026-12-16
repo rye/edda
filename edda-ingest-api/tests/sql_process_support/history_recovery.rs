@@ -121,10 +121,10 @@ pub(super) async fn verify(
 	edda_runtime::migrate(&mut f.admin).await?;
 	let public = RoleSet::with_prefix(&format!("{}_pub", f.database.name()));
 	edda_runtime::configure_roles(&mut f.admin, &public).await?;
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM PUBLIC",
 		f.database.name()
-	))
+	)))
 	.execute(&mut f.admin)
 	.await?;
 	let authorization = CommanderServiceConnect {
@@ -146,11 +146,11 @@ pub(super) async fn verify(
 		.collect(),
 	};
 	for login in &authorization.logins {
-		sqlx::query(&format!(
+		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"GRANT CONNECT ON DATABASE {} TO {}",
 			f.database.name(),
 			login.login
-		))
+		)))
 		.execute(&mut f.admin)
 		.await?;
 	}

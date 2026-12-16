@@ -219,7 +219,7 @@ struct Locality {
 
 async fn locality(db: &mut PgConnection, toast: &str, order: &str) -> Result<Locality> {
 	let (transitions, contiguous, forward, backward, distance): (i64, i64, i64, i64, i64) =
-		sqlx::query_as(&format!(
+		sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"WITH walk AS (
 				SELECT value_id, row_number() OVER (ORDER BY {order}) AS n
 				FROM pg_temp.edda_backfill_work w WHERE value_id > 0
@@ -237,7 +237,7 @@ async fn locality(db: &mut PgConnection, toast: &str, order: &str) -> Result<Loc
 			        count(*) FILTER (WHERE boundary AND d < 0),
 			        coalesce(sum(abs(d)), 0)::bigint
 			 FROM steps"
-		))
+		)))
 		.fetch_one(&mut *db)
 		.await?;
 	Ok(Locality {
@@ -271,11 +271,11 @@ async fn churned_locality(db: &mut PgConnection, rounds: u32) -> Result<()> {
 	// New values get higher value IDs but land in reused low blocks.
 	let mut next = COUNT + 1;
 	for round in 0..rounds {
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"DELETE FROM edda_galaxy.system_record_location WHERE address::bigint % 5 = {round};
 			 DELETE FROM edda_galaxy.system_record_chunk c
 			 WHERE NOT EXISTS (SELECT FROM edda_galaxy.system_record_location s WHERE s.chunk = c.hash)"
-		))
+		)))
 		.execute(&mut *db)
 		.await?;
 		sqlx::query("VACUUM edda_galaxy.system_record_chunk")
@@ -293,9 +293,9 @@ async fn churned_locality(db: &mut PgConnection, rounds: u32) -> Result<()> {
 	)
 	.fetch_one(&mut *db)
 	.await?;
-	let pages: i64 = sqlx::query_scalar(&format!(
+	let pages: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 		"SELECT pg_relation_size('{toast}') / current_setting('block_size')::bigint"
-	))
+	)))
 	.fetch_one(&mut *db)
 	.await?;
 

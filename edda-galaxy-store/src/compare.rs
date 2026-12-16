@@ -72,7 +72,7 @@ impl Writer {
 			let stage = format!("stage_{} ({columns})", table.name());
 			send(&mut tx, &stage, batch.rows(table)).await?;
 			let found: Vec<(String, i64, i64, i64, Option<String>)> =
-				sqlx::query_as(&statement(table, key, time))
+				sqlx::query_as(sqlx::AssertSqlSafe(statement(table, key, time)))
 					.fetch_all(&mut *tx)
 					.await
 					.with_context(|| format!("failed to compare {}", table.name()))?;

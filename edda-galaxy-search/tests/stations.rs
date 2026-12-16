@@ -732,13 +732,13 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 			MarketOrder::Price => price,
 			MarketOrder::Distance => "kind",
 		};
-		let expected: Vec<i64> = sqlx::query_scalar(&format!(
+		let expected: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 			"SELECT station_id FROM galaxy.market AS m JOIN galaxy.station AS t ON t.id = station_id
 			WHERE commodity_id = ANY($1) AND {quantity} > 0 AND kind = 1 AND large_pads > 0
 				AND sqrt(t.x::float8 ^ 2 + t.y::float8 ^ 2 + t.z::float8 ^ 2) <= $2
 			ORDER BY {first}, sqrt(t.x::float8 ^ 2 + t.y::float8 ^ 2 + t.z::float8 ^ 2),
 				system_address, commodity_id LIMIT 100",
-		))
+		)))
 		.bind(if rare { &rares } else { &steel })
 		.bind(radius_ly)
 		.fetch_all(&mut *db)

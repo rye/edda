@@ -218,9 +218,9 @@ async fn actual_cli_sample_retry_failures_and_readonly_public_workflow() -> Resu
 			.is_err(),
 		"maintenance accepted owner/admin credentials"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"GRANT UPDATE(canonical_name) ON edda_catalog.system_catalog TO {login}"
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
 	ensure!(
@@ -229,12 +229,12 @@ async fn actual_cli_sample_retry_failures_and_readonly_public_workflow() -> Resu
 			.is_err(),
 		"maintenance accepted dormant column writes"
 	);
-	sqlx::query(&format!(
+	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE UPDATE(canonical_name) ON edda_catalog.system_catalog FROM {login}"
-	))
+	)))
 	.execute(&mut admin)
 	.await?;
-	sqlx::raw_sql(&format!("CREATE SCHEMA edda_private;CREATE TABLE edda_private.sample_secret(secret TEXT);GRANT SELECT(secret) ON edda_private.sample_secret TO {login};")).execute(&mut admin).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA edda_private;CREATE TABLE edda_private.sample_secret(secret TEXT);GRANT SELECT(secret) ON edda_private.sample_secret TO {login};"))).execute(&mut admin).await?;
 	ensure!(
 		sample_check::public_reader(database.name(), &login)
 			.await

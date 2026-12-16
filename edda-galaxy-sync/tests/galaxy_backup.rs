@@ -82,9 +82,9 @@ async fn contents(db: &mut PgConnection) -> Result<BTreeMap<String, String>> {
 	.fetch_all(&mut *db)
 	.await?;
 	for table in tables {
-		let rows = sqlx::query(&format!(
+		let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
 			"SELECT coalesce(string_agg(t::text, E'\\n' ORDER BY t::text), '') FROM {table} AS t"
-		))
+		)))
 		.fetch_one(&mut *db)
 		.await?
 		.get(0);
@@ -179,7 +179,7 @@ async fn a_bundle_restores_both_schemas_without_the_retained_tables() -> Result<
 	for schema in ["edda_galaxy", "galaxy"] {
 		let taken = pg.create_database().await?;
 		let mut db = taken.connect().await?;
-		sqlx::raw_sql(&format!("CREATE SCHEMA {schema}"))
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
 			.execute(&mut db)
 			.await?;
 		assert!(

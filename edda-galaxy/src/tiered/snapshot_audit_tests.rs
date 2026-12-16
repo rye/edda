@@ -78,9 +78,11 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		);
 		let mut actor = database.connect().await?;
 		let mut tx = begin(&mut actor).await?;
-		sqlx::raw_sql(&format!("SET TRANSACTION SNAPSHOT '{exported}'"))
-			.execute(&mut *tx)
-			.await?;
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"SET TRANSACTION SNAPSHOT '{exported}'"
+		)))
+		.execute(&mut *tx)
+		.await?;
 		let before = context(&mut tx).await?;
 		let mut owner = database.connect().await?;
 		let checksum: String =

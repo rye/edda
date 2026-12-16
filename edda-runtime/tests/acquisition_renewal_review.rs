@@ -150,9 +150,12 @@ async fn sql_ports_refuse_downscoped_current_and_untrusted_session_before_mutati
 	let owner_ok:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(pg_catalog.pg_get_userbyid(p.proowner)=$1 AND NOT p.prosecdef AND NOT pg_catalog.has_function_privilege('public',p.oid,'EXECUTE')) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_ingestion' AND p.proname IN ('reserve_renewable_resources','renew_resources')").bind(&f.roles.ingestion_owner).fetch_one(&mut f.db).await?;
 	ensure!(owner_ok, "renewal ports lack closed invoker ownership");
 	let before = f.state().await?;
-	sqlx::query(&format!("SET ROLE {}", f.roles.ingestion_owner))
-		.execute(&mut f.db)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"SET ROLE {}",
+		f.roles.ingestion_owner
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let reserve = sqlx::query("SELECT edda_ingestion.reserve_renewable_resources(1,5,20,1)")
 		.execute(&mut f.db)
 		.await;
@@ -170,7 +173,7 @@ async fn sql_ports_refuse_downscoped_current_and_untrusted_session_before_mutati
 	);
 	ensure!(f.state().await? == before);
 	let login = format!("{}_renew_review", f.database.name());
-	sqlx::raw_sql(&format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA renewal_review;CREATE FUNCTION renewal_review.reserve() RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT (edda_ingestion.reserve_renewable_resources(1,5,20,1)->>'allowed')::boolean $$;REVOKE ALL ON FUNCTION renewal_review.reserve() FROM PUBLIC;GRANT USAGE ON SCHEMA renewal_review TO {login};GRANT EXECUTE ON FUNCTION renewal_review.reserve() TO {login}")).execute(&mut f.db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;CREATE SCHEMA renewal_review;CREATE FUNCTION renewal_review.reserve() RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT (edda_ingestion.reserve_renewable_resources(1,5,20,1)->>'allowed')::boolean $$;REVOKE ALL ON FUNCTION renewal_review.reserve() FROM PUBLIC;GRANT USAGE ON SCHEMA renewal_review TO {login};GRANT EXECUTE ON FUNCTION renewal_review.reserve() TO {login}"))).execute(&mut f.db).await?;
 	let mut service = PgConnection::connect_with(&f.database.options().username(&login)).await?;
 	ensure!(
 		sqlx::query("SELECT renewal_review.reserve()")
@@ -405,9 +408,12 @@ async fn rust_renewal_refuses_downscoped_current_before_committing_any_observati
 	let mut f = Fixture::new().await?;
 	let guard = f.guard(5, 20).await?;
 	let before = f.state().await?;
-	sqlx::query(&format!("SET ROLE {}", f.roles.ingestion_owner))
-		.execute(&mut f.db)
-		.await?;
+	sqlx::query(sqlx::AssertSqlSafe(format!(
+		"SET ROLE {}",
+		f.roles.ingestion_owner
+	)))
+	.execute(&mut f.db)
+	.await?;
 	let result = renew_acquisition(&mut f.db, &guard).await;
 	sqlx::query("RESET ROLE").execute(&mut f.db).await?;
 	ensure!(

@@ -1985,7 +1985,7 @@ mod postgres_tests {
 		// Each evidence insert records the WAL insert position and the commit
 		// mode of the projecting transaction; one message can be made to fail
 		// with a non-retryable error after earlier messages committed.
-		sqlx::raw_sql(&format!(
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 			"
 			CREATE TABLE public.commit_mark(
 				observed_at timestamptz NOT NULL,
@@ -2009,7 +2009,7 @@ mod postgres_tests {
 			CREATE TRIGGER mark_commit BEFORE INSERT ON edda_galaxy.evidence
 				FOR EACH ROW EXECUTE FUNCTION public.mark_commit();
 			"
-		))
+		)))
 		.execute(&mut conn)
 		.await?;
 		let d = tempfile::tempdir()?;

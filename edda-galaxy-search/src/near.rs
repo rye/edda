@@ -112,7 +112,7 @@ impl Shell {
 	}
 
 	/// Adds the conditions for the position in a table with `x`, `y` and `z`.
-	pub fn bound(&self, query: &mut QueryBuilder<'_, Postgres>, table: &str) {
+	pub fn bound(&self, query: &mut QueryBuilder<Postgres>, table: &str) {
 		if let Some(stations) = &self.stations {
 			query.push(format!("{table}.id = ANY("));
 			query.push_bind(stations.clone()).push(") AND ");
@@ -132,7 +132,7 @@ impl Shell {
 	}
 
 	/// Adds the distance in light-years of a row in such a table.
-	pub fn distance(&self, query: &mut QueryBuilder<'_, Postgres>, table: &str) {
+	pub fn distance(&self, query: &mut QueryBuilder<Postgres>, table: &str) {
 		query.push("sqrt(");
 		for (axis, at) in ["x", "y", "z"].into_iter().zip(self.center) {
 			if axis != "x" {
@@ -177,7 +177,7 @@ pub(crate) fn walk<'a>(
 	near: &'a Near,
 	best: Best,
 	time: Duration,
-	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync + 'a,
+	statement: impl Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync + 'a,
 ) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
 	Box::pin(async move {
 		near.check()?;
@@ -198,10 +198,10 @@ const WIDE: f64 = 10.0;
 pub(crate) enum Otherwise {
 	/// Selects the IDs of the stations that can match. If there are only a few,
 	/// the answer comes from them.
-	Few(QueryBuilder<'static, Postgres>),
+	Few(QueryBuilder<Postgres>),
 	/// Gives the answer without the map. If the rows are ranked, it reads the best
 	/// first, so a wide radius ends early.
-	Whole(QueryBuilder<'static, Postgres>),
+	Whole(QueryBuilder<Postgres>),
 }
 
 impl Otherwise {
@@ -211,7 +211,7 @@ impl Otherwise {
 		db: &mut PgConnection,
 		near: &Near,
 		time: Duration,
-		statement: &(dyn Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync),
+		statement: &(dyn Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync),
 	) -> Result<Option<Vec<PgRow>>> {
 		let mut few = match self {
 			Self::Whole(whole) => return run(db, whole, time).await,
@@ -240,7 +240,7 @@ pub(crate) fn walk_or<'a>(
 	best: Best,
 	time: Duration,
 	otherwise: Option<Otherwise>,
-	statement: impl Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync + 'a,
+	statement: impl Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync + 'a,
 ) -> Pin<Box<dyn Future<Output = Result<Found>> + Send + 'a>> {
 	Box::pin(async move {
 		near.check()?;
@@ -284,7 +284,7 @@ pub(crate) async fn walk_unchecked(
 	near: &Near,
 	best: Best,
 	time: Duration,
-	statement: &(dyn Fn(&Shell) -> QueryBuilder<'static, Postgres> + Send + Sync),
+	statement: &(dyn Fn(&Shell) -> QueryBuilder<Postgres> + Send + Sync),
 ) -> Result<Found> {
 	let start = Instant::now();
 	let mut rows: Vec<(f64, f64, Value)> = Vec::new();
@@ -327,7 +327,7 @@ pub(crate) async fn walk_unchecked(
 /// Runs one statement, or returns nothing if it takes too long.
 pub(crate) async fn run(
 	db: &mut PgConnection,
-	mut query: QueryBuilder<'static, Postgres>,
+	mut query: QueryBuilder<Postgres>,
 	time: Duration,
 ) -> Result<Option<Vec<PgRow>>> {
 	let mut tx = db.begin().await?;

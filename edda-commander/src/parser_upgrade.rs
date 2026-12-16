@@ -161,7 +161,7 @@ async fn installed(db: &mut PgConnection) -> Result<bool> {
 	.fetch_one(db)
 	.await?)
 }
-async fn port(db: &mut PgConnection, sql: &str, arg: Value) -> Result<Value> {
+async fn port(db: &mut PgConnection, sql: &'static str, arg: Value) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	let result = async {
 		crate::repository::lock(&mut tx).await?;

@@ -87,11 +87,11 @@ pub(crate) async fn goods(
 		let id = match vocabulary.code(name) {
 			Some(id) => Some(id),
 			None => {
-				sqlx::query_scalar(&format!(
+				sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 					"SELECT id FROM galaxy.{} WHERE lower(symbol) = lower($1) OR lower(name) = lower($1)
 					ORDER BY id LIMIT 1",
 					vocabulary.name
-				))
+				)))
 				.bind(name.trim())
 				.fetch_optional(&mut *db)
 				.await?
@@ -127,5 +127,7 @@ pub async fn list_terms(db: &mut PgConnection, vocabulary: &str) -> Result<Vec<S
 			)));
 		}
 	};
-	Ok(sqlx::query_scalar(&table).fetch_all(db).await?)
+	Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(table))
+		.fetch_all(db)
+		.await?)
 }

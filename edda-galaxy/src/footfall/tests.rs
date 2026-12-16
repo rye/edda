@@ -329,7 +329,9 @@ async fn populated_systems_and_expired_rows_are_dropped() -> Result<()> {
 			 FROM generate_series(1,{count}) n"
 		)
 	};
-	sqlx::raw_sql(&expired(10)).execute(&mut db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(expired(10)))
+		.execute(&mut db)
+		.await?;
 	let mut remaining = Vec::new();
 	for hours in [5, 4, 3, 2] {
 		ingest_eddn(&mut db, &scan(2, &ago(now, hours), Some(false)), "scan").await?;
@@ -348,7 +350,9 @@ async fn populated_systems_and_expired_rows_are_dropped() -> Result<()> {
 	assert_eq!(rows(&mut db).await?, [unvisited(2, &recent)]);
 
 	// A row locked by another writer is left for a later write.
-	sqlx::raw_sql(&expired(1)).execute(&mut db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(expired(1)))
+		.execute(&mut db)
+		.await?;
 	let mut other = database.connect().await?;
 	let mut holder = sqlx::Connection::begin(&mut other).await?;
 	sqlx::query("SELECT 1 FROM edda_galaxy.body_footfall WHERE system_address='9' FOR UPDATE")

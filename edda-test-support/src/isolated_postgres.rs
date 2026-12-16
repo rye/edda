@@ -228,9 +228,11 @@ impl IsolatedPostgres {
 	pub async fn create_database(&self) -> Result<IsolatedDatabase> {
 		let name = format!("edda_test_{}", uuid::Uuid::new_v4().simple());
 		let mut db = self.connect().await?;
-		sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0"))
-			.execute(&mut db)
-			.await?;
+		sqlx::query(sqlx::AssertSqlSafe(format!(
+			"CREATE DATABASE {name} TEMPLATE template0"
+		)))
+		.execute(&mut db)
+		.await?;
 		Ok(IsolatedDatabase {
 			name: name.clone(),
 			options: self.options().database(&name),

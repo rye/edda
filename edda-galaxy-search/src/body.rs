@@ -203,7 +203,7 @@ impl Filter {
 		})
 	}
 
-	fn statement(&self, rank: &str, limit: i64, shell: &Shell) -> QueryBuilder<'static, Postgres> {
+	fn statement(&self, rank: &str, limit: i64, shell: &Shell) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new("SELECT f.distance, f.rank, ");
 		query.push(answer("f"));
 		query.push(
@@ -251,7 +251,7 @@ impl Filter {
 	}
 
 	/// Adds the conditions for a row `b` of `galaxy.body` in the system `s`.
-	pub fn push(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
 		if let Some(least) = self.search.min_value_cr {
 			query.push(
 				" AND EXISTS (SELECT FROM galaxy.body_value AS v
@@ -263,7 +263,7 @@ impl Filter {
 	}
 
 	/// Adds all of them but the value.
-	fn push_facts(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	fn push_facts(&self, query: &mut QueryBuilder<Postgres>) {
 		let search = &self.search;
 		// Barycenters, and bodies that are known only because others orbit them,
 		// are nothing to fly to.
@@ -319,7 +319,7 @@ impl Filter {
 		self.push_reports(query);
 	}
 
-	fn push_signals(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	fn push_signals(&self, query: &mut QueryBuilder<Postgres>) {
 		// The lists of body IDs come from small tables by the key of the system, so
 		// that only bodies in them are read.
 		for (signal, filter) in &self.signals {
@@ -355,7 +355,7 @@ impl Filter {
 
 	/// Adds what has to be reported about footfall, and how long ago the facts may
 	/// have been reported.
-	fn push_reports(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	fn push_reports(&self, query: &mut QueryBuilder<Postgres>) {
 		let search = &self.search;
 		if search.no_footfall {
 			query.push(format!(
@@ -398,7 +398,7 @@ const GENUS: &str = "g.ring = 0 AND g.count IS NULL";
 const FOOTFALL_DAYS: u16 = 180;
 
 /// Adds the time so many hours ago.
-fn push_since(query: &mut QueryBuilder<'static, Postgres>, hours: i32) {
+fn push_since(query: &mut QueryBuilder<Postgres>, hours: i32) {
 	query.push("now() - make_interval(hours => ");
 	query.push_bind(hours).push(")");
 }

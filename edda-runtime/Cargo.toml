@@ -18,7 +18,7 @@ uuid.workspace = true
 fs2 = "0.4"
 edda-files = { path = "../edda-files" }
 edda-pg-session = { path = "../edda-pg-session" }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "json"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 edda-cache = { path = "../edda-cache" }
 edda-ingestion = { path = "../edda-ingestion" }
 edda-catalog = { path = "../edda-catalog" }

@@ -783,9 +783,9 @@ pub async fn maintain(
 	let stale:Vec<(String,String)>=sqlx::query_as("SELECT a.world::text,a.market_id::text FROM edda_market.access a WHERE a.last_access COLLATE \"C\"<=$1 COLLATE \"C\" AND NOT EXISTS(SELECT 1 FROM edda_market.head h WHERE (h.world,h.market_id)=(a.world,a.market_id)) AND NOT EXISTS(SELECT 1 FROM edda_market.position p WHERE (p.world,p.market_id)=(a.world,a.market_id) AND p.observed_at COLLATE \"C\">$1 COLLATE \"C\")").bind(&deadline).fetch_all(&mut *tx).await?;
 	for (w, id) in stale {
 		for table in ["position", "station_context", "access", "identity"] {
-			sqlx::query(&format!(
+			sqlx::query(sqlx::AssertSqlSafe(format!(
 				"DELETE FROM edda_market.{table} WHERE world=$1::edda_galaxy_v1.world AND market_id=$2"
-			))
+			)))
 			.bind(&w)
 			.bind(&id)
 			.execute(&mut *tx)

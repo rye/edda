@@ -32,10 +32,10 @@ async fn measure() -> Result<()> {
 	] {
 		sqlx::raw_sql("CREATE TABLE public.spatial_fixture(n integer,x double precision,y double precision,z double precision); CREATE INDEX exact_point ON public.spatial_fixture USING gist(public.cube(ARRAY[x,y,z])); CREATE INDEX padded_point ON public.spatial_fixture USING gist(public.cube_enlarge(public.cube(ARRAY[x,y,z]),0.0009765625,3));").execute(&mut db).await?;
 		for start in (0..1000).step_by(100) {
-			sqlx::raw_sql(&format!(
+			sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 				"INSERT INTO public.spatial_fixture SELECT n,{expression} FROM generate_series({start},{}) n",
 				start + 99
-			))
+			)))
 			.execute(&mut db)
 			.await?;
 			pg.assert_storage_bound()?;

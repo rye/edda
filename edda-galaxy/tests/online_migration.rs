@@ -10,7 +10,9 @@ use sqlx::{Connection, PgConnection};
 mod historical;
 
 async fn install_historical_index(db: &mut PgConnection, version: i32, sql: &str) -> Result<()> {
-	sqlx::raw_sql(sql).execute(&mut *db).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+		.execute(&mut *db)
+		.await?;
 	let shape: Value = sqlx::query_scalar(include_str!("../src/shape.sql"))
 		.bind(36)
 		.fetch_one(&mut *db)
@@ -111,10 +113,12 @@ async fn online_keys_migration() -> Result<()> {
 	sqlx::query("SET enable_seqscan=off")
 		.execute(&mut db)
 		.await?;
-	let plan: Value = sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {count}"))
-		.bind("gold")
-		.fetch_one(&mut db)
-		.await?;
+	let plan: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"EXPLAIN (FORMAT JSON) {count}"
+	)))
+	.bind("gold")
+	.fetch_one(&mut db)
+	.await?;
 	assert!(
 		plan.to_string().contains("galaxy_station_commodity_keys"),
 		"{plan}"
@@ -273,10 +277,12 @@ async fn online_address_migration() -> Result<()> {
 		.execute(&mut db)
 		.await?;
 	let query = "SELECT key FROM edda_galaxy.entity WHERE world='live' AND kind='station' AND data->'position'->>'systemAddress'=$1";
-	let plan: Value = sqlx::query_scalar(&format!("EXPLAIN (FORMAT JSON) {query}"))
-		.bind("18446744073709551615")
-		.fetch_one(&mut db)
-		.await?;
+	let plan: Value = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+		"EXPLAIN (FORMAT JSON) {query}"
+	)))
+	.bind("18446744073709551615")
+	.fetch_one(&mut db)
+	.await?;
 	assert!(
 		plan.to_string().contains("galaxy_station_address"),
 		"{plan}"

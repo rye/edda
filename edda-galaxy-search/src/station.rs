@@ -203,7 +203,7 @@ impl Filter {
 
 	/// A statement for the IDs of the stations with the modules and ships, if any
 	/// are asked for.
-	fn few(&self) -> Option<QueryBuilder<'static, Postgres>> {
+	fn few(&self) -> Option<QueryBuilder<Postgres>> {
 		(!self.modules.is_empty() || !self.ships.is_empty()).then(|| {
 			let mut query = QueryBuilder::new("SELECT t.id FROM galaxy.station AS t WHERE true");
 			self.push_goods(&mut query);
@@ -212,7 +212,7 @@ impl Filter {
 	}
 
 	/// Adds the conditions for the modules and ships of a station `t`.
-	fn push_goods(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	fn push_goods(&self, query: &mut QueryBuilder<Postgres>) {
 		if !self.ships.is_empty() {
 			query.push(" AND t.ships @> ").push_bind(self.ships.clone());
 		}
@@ -221,7 +221,7 @@ impl Filter {
 		}
 	}
 
-	fn statement(&self, limit: i64, shell: &Shell) -> QueryBuilder<'static, Postgres> {
+	fn statement(&self, limit: i64, shell: &Shell) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new("SELECT f.distance, ");
 		query.push(answer("f"));
 		query.push(" AS row FROM (SELECT t.*, ");
@@ -236,7 +236,7 @@ impl Filter {
 	}
 
 	/// Adds the conditions for a row `t` of `galaxy.station`.
-	pub fn push(&self, query: &mut QueryBuilder<'static, Postgres>) {
+	pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
 		let search = &self.search;
 		// A carrier that was asked for by type or name counts too. Only carriers
 		// report who may dock, which tells them apart when the type is unknown.
@@ -290,11 +290,7 @@ impl Filter {
 }
 
 /// Adds the condition that a time of a station `t` is within so many hours.
-pub(crate) fn push_age(
-	query: &mut QueryBuilder<'static, Postgres>,
-	column: &str,
-	hours: Option<i32>,
-) {
+pub(crate) fn push_age(query: &mut QueryBuilder<Postgres>, column: &str, hours: Option<i32>) {
 	if let Some(hours) = hours {
 		query.push(format!(
 			" AND t.{column} >= now() - make_interval(hours => "

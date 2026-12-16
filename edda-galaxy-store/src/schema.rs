@@ -125,9 +125,11 @@ async fn create_locked(db: &mut PgConnection) -> Result<()> {
 		.fetch_all(&mut *db)
 		.await?;
 		for name in broken {
-			sqlx::raw_sql(&format!("DROP INDEX CONCURRENTLY galaxy.{name}"))
-				.execute(&mut *db)
-				.await?;
+			sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+				"DROP INDEX CONCURRENTLY galaxy.{name}"
+			)))
+			.execute(&mut *db)
+			.await?;
 		}
 		for statement in statements(script) {
 			sqlx::raw_sql(statement)
@@ -409,10 +411,10 @@ async fn grant_reader(db: &mut PgConnection) -> Result<()> {
 	.fetch_one(&mut *db)
 	.await?;
 	ensure!(!privileged, "unsafe galaxy reader role");
-	sqlx::raw_sql(&format!(
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"GRANT USAGE ON SCHEMA galaxy TO {reader};
 		GRANT SELECT ON ALL TABLES IN SCHEMA galaxy TO {reader}"
-	))
+	)))
 	.execute(db)
 	.await?;
 	Ok(())

@@ -192,11 +192,7 @@ cargo test --release -p edda-galaxy --lib directory_index_cost -- --ignored --te
 ```
 
 The [system directory](GALAXY-SEARCH.md#systems-by-name-or-area) no longer reads
-these indexes. Use `GET /v1/galaxy/system/{address}` for one
-[merged system](../edda-galaxy/README.md#merged-system-reads) with its bodies and
-stations. It needs the dashboard credential, which is the reader token, or the
-trusted-device session when `dashboard_trusted_devices` is set, and has a 750 ms
-PostgreSQL statement timeout.
+these indexes.
 
 To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
 if it was started. Then stop the online migrator and remove the indexes and migration
@@ -333,48 +329,6 @@ privileges. If it fails, run it again.
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f edda-galaxy/src/rollback_0064.sql
 ```
-
-## Read a batch of projected systems
-
-Use `POST /v1/galaxy/systems:batch` with the reader bearer token to read route
-annotations from the Live entity projection. The request takes 1–256 unsigned
-decimal strings and optional facet names.
-
-```json
-{"addresses":["18446744073709551615","1"],"include":["body_signals","high_value_bodies"]}
-```
-
-The `systems` array preserves request order and returns each canonical decimal
-`address` with `status` equal to `found` or `unknown`. A found system has a
-`stations` array and any available `name`, `coords` in XYZ light years,
-`mainStarClass`, `bodyCount`, and `observed_at` (the oldest available name or
-coordinate observation). `mainStarClass` is a spectral class such as `K1V` from
-Spansh, or the bare class such as `K` when only a plotted route has reported it.
-Match the class letters rather than the whole string. For a system known only
-from a route, `observed_at` is the time the route was plotted. Stations expose projected `name`, `type`,
-`landingPads`, `services`, `distanceToArrival` in light seconds, and
-`padInferredFromType`, a pad-size hint from the station type that is present only
-when no pads were observed. Missing projected fields are omitted. Spansh ingestion projects a spectral class when
-exactly one body is marked as the main star. Older retained chunks can contain
-details absent from the projection.
-
-The response's `includes` object reports `available` for requested facets with
-installed tables and `unavailable` for missing tables. Available facets appear
-as arrays on found systems, with an empty array when there are no projected
-rows. Migration 0053 supplies the `body_signals` projection. Each body or ring
-row includes its system-local ID, coordinates, available facts, counts, any
-genus array and ring name, and the snapshot clocks. Availability indicates the
-table is installed. Coverage depends on completed ingestion and backfill.
-The galaxy reader needs SELECT on installed facet tables. Each facet table
-needs a `system_address` column of type `numeric` or `text`, so addresses above
-2^63 compare exactly, and an index led by that column.
-
-The route reads projections in one read-only snapshot with a 750 ms statement
-timeout and does no chunk decompression. Invalid inputs, including duplicate
-numeric addresses, return HTTP 400. Requests are limited to 8 KiB. Responses
-are capped at 1 MiB. An oversized result returns HTTP 422
-`galaxy_batch_response_too_large` and can be retried in smaller batches or with
-fewer facets.
 
 ## Capture and project independently
 

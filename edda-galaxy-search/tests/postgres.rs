@@ -7,11 +7,12 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_search::{
-	BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, HistorySearch, HotspotSearch,
-	MarketOrder, MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near, Pad, Refused,
-	Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch, Trader,
-	find_bodies, find_changes, find_hotspots, find_markets, find_materials, find_stations,
-	find_systems, find_trades, list_terms, positions, read_history, read_station, read_systems,
+	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, HistorySearch,
+	HotspotSearch, MarketOrder, MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near,
+	Pad, Refused, Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch,
+	TradeSearch, Trader, find_bodies, find_changes, find_hotspots, find_markets, find_materials,
+	find_stations, find_systems, find_trades, list_terms, positions, read_batch, read_history,
+	read_station, read_system, read_systems,
 };
 use edda_galaxy_store::{Writer, install};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -660,6 +661,7 @@ async fn reads_give_everything() -> Result<()> {
 		],
 		bodies: true,
 		stations: true,
+		..SystemRead::default()
 	};
 	let found = read_systems(db, &request).await?;
 	assert_eq!(names(&found), [&generated, "Beta", "", "Alpha"]);
@@ -920,5 +922,124 @@ async fn positions_need_the_exact_name_of_one_system() -> Result<()> {
 	let found = positions(&mut galaxy.db, &named).await?;
 	assert_eq!(found, asked.map(|(.., at)| at));
 	assert_eq!(positions(&mut galaxy.db, &[]).await?, []);
+	Ok(())
+}
+
+/// A system with 130 planets and 90 stations, and what they usually have.
+fn large_system(at: [f64; 3]) -> Value {
+	let signals = json!({"updateTime": AT, "genuses": ["$Codex_Ent_Stratum_Genus_Name;"],
+		"signals": {"$SAA_SignalType_Biological;": 5, "$SAA_SignalType_Geological;": 3}});
+	let materials = json!({"Iron": 20.0, "Nickel": 15.0, "Sulphur": 14.0, "Carbon": 12.0, "Phosphorus": 8.0,
+		"Germanium": 5.0, "Zinc": 4.0, "Selenium": 3.0, "Yttrium": 1.0, "Polonium": 0.5, "Tungsten": 0.4});
+	let bodies: Vec<_> = (1..=130)
+		.map(|id| {
+			planet(
+				"Large",
+				id,
+				&json!({"signals": signals, "materials": materials}),
+			)
+		})
+		.collect();
+	let services = [
+		"Dock",
+		"Market",
+		"Shipyard",
+		"Outfitting",
+		"Refuel",
+		"Repair",
+		"Restock",
+		"Contacts",
+		"Crew Lounge",
+		"Missions",
+		"Black Market",
+		"Universal Cartographics",
+		"Material Trader",
+		"Technology Broker",
+	];
+	let stations: Vec<_> = (0_u32..90)
+		.map(|id| {
+			station(
+				&format!("Port {id}"),
+				5000 + id,
+				&json!({"services": services}),
+			)
+		})
+		.collect();
+	let fields = json!({"bodies": bodies, "stations": stations, "population": 7});
+	system("Large", 1, at, &fields)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_large_system_comes_in_pages() -> Result<()> {
+	let at = [10.0, 0.0, 0.0];
+	let mut galaxy = Galaxy::new(&[
+		large_system(at),
+		system("large", 2, at, &json!({"population": 5})),
+	])
+	.await?;
+	let db = &mut galaxy.db;
+
+	let whole = read_system(db, address(at, 1).to_i64())
+		.await?
+		.context("a system")?;
+	// Other bodies orbit the star, so it is known too.
+	assert_eq!(whole["known_bodies"], 131);
+	let (mut bodies, mut stations) = (Vec::new(), Vec::new());
+	for offset in [0, 40, 80, 120, 160] {
+		let request = SystemRead {
+			systems: texts(&["Large"]),
+			bodies: true,
+			stations: true,
+			offset,
+			limit: None,
+		};
+		let mut page = read_systems(db, &request).await?.remove(0);
+		assert!(
+			page.to_string().len() < 200_000,
+			"{}",
+			page.to_string().len()
+		);
+		assert_eq!(page["known_bodies"], 131);
+		assert_eq!(page["known_stations"], 90);
+		// Two systems have the name, and the one with more inhabitants is meant.
+		assert_eq!(page["same_name"][0]["address"], address(at, 2).to_string());
+		for (name, list) in [("bodies", &mut bodies), ("stations", &mut stations)] {
+			match page[name].take() {
+				Value::Array(rows) => list.extend(rows),
+				nothing => assert!(nothing.is_null() && offset > 80),
+			}
+		}
+	}
+	assert_eq!(Value::Array(bodies), whole["bodies"]);
+	assert_eq!(Value::Array(stations), whole["stations"]);
+	assert_eq!(read_system(db, 12_345).await?, None);
+	let refused = SystemRead {
+		systems: texts(&["Large"]),
+		limit: Some(0),
+		..SystemRead::default()
+	};
+	assert!(
+		read_systems(db, &refused)
+			.await
+			.unwrap_err()
+			.is::<Refused>()
+	);
+
+	// A batch gives nothing instead of too much.
+	let batch = BatchRead {
+		addresses: vec![address(at, 1).to_i64(), 12_345, address(at, 2).to_i64()],
+		body_signals: true,
+		high_value_bodies: true,
+	};
+	let found = read_batch(db, &batch, 1_000_000)
+		.await?
+		.context("a batch")?;
+	assert_eq!(found.len(), 2);
+	let large = &found[&address(at, 1).to_i64()];
+	assert_eq!(large["stations"].as_array().map(Vec::len), Some(90));
+	assert_eq!(large["body_signals"].as_array().map(Vec::len), Some(130));
+	assert_eq!(large["body_signals"][0]["name"], "Large 1");
+	assert_eq!(read_batch(db, &batch, 10_000).await?, None);
 	Ok(())
 }

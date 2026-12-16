@@ -3,13 +3,8 @@
 The [searches in the typed tables](GALAXY-SEARCH.md) know more filters. They need
 a database where those tables are filled.
 
-See the [galaxy batch read](GALAXY-SYNC.md#read-a-batch-of-projected-systems)
-for projected system and station facts by address. For every retained fact about
-one system, use `GET /v1/galaxy/system/{address}`. It returns the system, its
-bodies and its stations, each merged from the dump record and newer EDDN
-observations. Stations follow their newest known position, so a carrier that has
-left is not listed. See [merged system reads](../edda-galaxy/README.md#merged-system-reads)
-for field shapes and limits.
+Reads of [one system or many](GALAXY-SEARCH.md#one-system-or-many) by address also
+come from the typed tables.
 
 Tiered V1 is implemented behind an explicit cutover option and is not active on the
 user's server. It keeps one commodity query near resolved commander XYZ and one

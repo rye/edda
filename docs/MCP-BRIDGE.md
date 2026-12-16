@@ -92,7 +92,7 @@ new default startup refuses shared collector/reader credentials.
 | `get_body` | `system_address`, `game_body_id` | Public retained attributes, materials, unknowns or an unavailable identity stub |
 | `get_cache_coverage` | `system_address`, optional `limit`, `demand_id` | Retained source/system/tier states and generation; optional authenticated receipt progress, no hydration request |
 | `galaxy_systems`, `galaxy_bodies`, `galaxy_stations`, `galaxy_markets`, `galaxy_trades`, `galaxy_hotspots`, `galaxy_materials`, `galaxy_changes` | Optional `near_system` or `center`, `radius_ly`, `limit` and `filter` | Searches near a point in the typed galaxy tables ([filters](GALAXY-SEARCH.md)) |
-| `galaxy_read_systems` | `systems` (names or addresses, up to 100), optional `bodies`, `stations` | Whole systems, for example the stops of a route |
+| `galaxy_read_systems` | `systems` (names or addresses, up to 100), optional `bodies`, `stations`, `offset`, `limit` | Whole systems, for example the stops of a route, with 40 bodies and stations of each at a time |
 | `galaxy_read_station` | `id`, optional `market`, `outfitting` | One station |
 | `galaxy_history` | `system` or `station_id`, optional `commodity`, `days` | How population, influence or prices changed |
 | `galaxy_terms` | `vocabulary` | The values that a filter knows |

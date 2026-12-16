@@ -377,6 +377,7 @@ async fn leave_unstorable(
 ) -> Result<()> {
 	let (mut organic, mut stock) = (true, true);
 	if store == Store::Retained {
+		edda_galaxy::ensure_retained(connection).await?;
 		organic = organic::installed(connection).await?;
 		stock = stock::installed(connection).await?;
 	}

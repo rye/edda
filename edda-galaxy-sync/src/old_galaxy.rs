@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 /// Systems in one comparison or merge.
 const PAGE: usize = 500;
 
+/// The position of [`copy`] in the typed tables.
+pub(crate) const COPIED: &str = "retained claims";
+
 async fn writer(url: Option<&str>) -> Result<Writer> {
 	let mut db = crate::projection_db(url).await?;
 	ensure!(is_ready(&mut db).await?, "the galaxy schema is not ready");
@@ -86,6 +89,8 @@ pub(super) async fn copy(url: Option<&str>) -> Result<Value> {
 		}
 		writer.reports(page).await?;
 	}
+	// Dropping the tables in use needs to know that this was done.
+	writer.set_position(COPIED, 1).await?;
 	Ok(json!({
 		"footfall_reports": counts.0,
 		"species": counts.1,

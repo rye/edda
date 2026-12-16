@@ -1,5 +1,7 @@
 use super::{Connection, Context, Digest, PgConnection, Result, Row, Sha256, Value, ensure, json};
 
+use crate::drop_retained;
+
 const SPANSH_REPLAY: i32 = 49;
 const RECORD_NAMES: i32 = 59;
 const EDDN_OUTCOMES: i32 = 61;
@@ -303,7 +305,7 @@ const ONLINE: &[OnlineMigration] = &[
 fn current_names(sql: &str) -> String {
 	sql.replace("baseline_system", "system_record_location")
 }
-fn checksum(sql: &str) -> String {
+pub(crate) fn checksum(sql: &str) -> String {
 	format!("{:x}", Sha256::digest(sql.as_bytes()))
 }
 fn without_online_indexes(
@@ -348,6 +350,53 @@ fn follows(
 		}
 	})
 }
+/// What is left of a recorded shape once the retained tables are dropped.
+/// Recorded shapes have the names that the tables were created with.
+fn without_retained(mut shape: Value) -> Result<Value> {
+	let is_dropped = |table: &str| {
+		drop_retained::RETAINED_TABLES.contains(&table)
+			|| ["baseline_chunk", "baseline_system"].contains(&table)
+	};
+	for (part, items) in shape.as_object_mut().context("invalid schema shape")? {
+		let Some(rows) = items.as_array_mut() else {
+			continue;
+		};
+		rows.retain(|row| {
+			let table = match &**part {
+				// An index has a name of its own, and its definition names the table.
+				"indexes" => row[1]
+					.as_str()
+					.and_then(|definition| definition.split_once(" ON edda_galaxy."))
+					.and_then(|(_, table)| table.split(' ').next()),
+				// Both are only about the record tables.
+				"names" | "views" => return false,
+				_ => row[0].as_str(),
+			};
+			!table.is_some_and(is_dropped)
+		});
+		// An aggregate of no rows is null.
+		if rows.is_empty() {
+			*items = Value::Null;
+		}
+	}
+	Ok(shape)
+}
+/// Whether every migration that [`migrate`] runs is recorded.
+pub(crate) async fn is_complete(db: &mut PgConnection) -> Result<bool> {
+	let versions: Vec<i32> = sqlx::query_scalar("SELECT version FROM edda_galaxy.migration")
+		.fetch_all(db)
+		.await?;
+	Ok(TRANSACTIONAL
+		.iter()
+		.all(|(version, ..)| versions.contains(version)))
+}
+pub(crate) async fn has_pending(db: &mut PgConnection) -> Result<bool> {
+	Ok(sqlx::query_scalar(
+		"SELECT EXISTS(SELECT FROM edda_galaxy.migration WHERE shape ? 'pending')",
+	)
+	.fetch_one(db)
+	.await?)
+}
 pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 	let mut rows =
 		sqlx::query("SELECT version,checksum,shape FROM edda_galaxy.migration ORDER BY version")
@@ -357,6 +406,20 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 		rows.first().is_some_and(|r| r.get::<i32, _>(0) == 36),
 		"untracked galaxy migration; refusing to adopt existing objects"
 	);
+	let retained_drop = rows
+		.iter()
+		.position(|row| row.get::<i32, _>(0) == drop_retained::VERSION)
+		.map(|index| rows.remove(index));
+	if let Some(row) = &retained_drop {
+		ensure!(
+			row.get::<String, _>(1) == checksum(drop_retained::SQL),
+			"galaxy migration checksum drift: dropped tables"
+		);
+	}
+	let left = |shape: Value| match retained_drop {
+		Some(_) => without_retained(shape),
+		None => Ok(shape),
+	};
 	let dropped = rows.iter().any(|row| {
 		row.get::<i32, _>(0) == DROP_SUPERSEDED && row.get::<Value, _>(2).get("pending").is_none()
 	});
@@ -372,7 +435,7 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 			if version == RECORD_NAMES && dropped {
 				expected["views"] = Value::Null;
 			}
-			ensure!(expected == shape, "galaxy schema drift: {name}");
+			ensure!(left(expected)? == shape, "galaxy schema drift: {name}");
 		} else {
 			ensure!(
 				shape
@@ -421,7 +484,7 @@ pub(crate) async fn check(db: &mut PgConnection) -> Result<()> {
 	let current = if let Some(migration) = pending {
 		follows(&tracked, shape, migration, false)?
 	} else {
-		shape == tracked
+		shape == left(tracked)?
 	};
 	ensure!(current, "galaxy schema drift");
 	// Only indexes owned by the latest committed pending intent may be INVALID. Older indexes must remain ready, valid and live throughout recovery.
@@ -477,6 +540,10 @@ pub async fn migrate_online(db: &mut PgConnection) -> Result<()> {
 	Ok(())
 }
 async fn upgrade(db: &mut PgConnection) -> Result<()> {
+	// These are all about the indexes of retained tables.
+	if drop_retained::is_retained_dropped(db).await? {
+		return Ok(());
+	}
 	for migration in ONLINE {
 		upgrade_step(db, migration).await?;
 	}

@@ -101,6 +101,9 @@ python3 scripts/galaxy-backup.py restore --database EMPTY_DATABASE --bundle DIRE
 - A backup can run next to imports and merges. It is one long transaction, though:
   until it ends, vacuum can't remove rows that were replaced meanwhile, and
   migrations that change a table wait.
+- The manifest also lists the tables, and says which database the bundle is of and
+  how many rows of each table had been written when it began. `drop-retained`
+  [asks for this](../ops/galaxy-import/README.md#drop-the-retained-tables).
 - A restore checks size and checksum, runs in one transaction, and refuses a
   database that has either schema. Bundles with only `edda_galaxy` still restore.
 - It doesn't matter whether the tables that the typed schema replaces are there.

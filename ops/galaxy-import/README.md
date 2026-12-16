@@ -387,6 +387,90 @@ up to date, and the daily archives the rest, with
 `run-import.sh` is for a full import into the retained tables. Fill the typed ones
 with `edda-galaxy-store load`.
 
+### Drop the retained tables
+
+Once nothing reads or writes the retained tables, they only take up space.
+`drop-retained` drops them and records it as migration 82. **Only a backup brings
+them back.** No other command drops them, and `migrate` accepts a database with
+and without them. These tables go, and so do the cursors `backfill_cursor` and
+`backfill_toast_cursor`:
+
+`entity`, `evidence`, `system_record_chunk`, `system_record_location`,
+`body_signal`, `body_value`, `body_footfall`, `body_organic`, `station_stock`.
+
+The other tables of `edda_galaxy` stay: status, progress, receipts, coverage,
+explorer tiles and query performance.
+
+The typed tables have no place for observations of Legacy and of unknown game
+versions. After the drop only the backup has those, so keep it if they matter.
+
+1. [Use only the typed tables](#use-only-the-typed-tables), and let them run until
+   you are sure that you won't go back.
+2. Update every program that uses the database to a build that has this command:
+   maintenance, API, tools and the example `migrate-online`. `migrate` of an
+   earlier build stops with `galaxy schema drift` after the drop, so maintenance
+   from a directory that `deploy.sh` kept can't start again.
+3. Copy footfall and species once more. The worker may have written some after
+   the first copy, and no source can give them again:
+
+   ```sh
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" copy-to-galaxy
+   ```
+
+4. Make a [backup](../../docs/GALAXY-STATE-PLAN.md#back-up-and-restore) with the
+   script of the same build, and limits that fit the database. Restore it into an
+   empty database if there is room, to be sure of it.
+
+   ```sh
+   python3 scripts/galaxy-backup.py backup --database DATABASE --bundle DIRECTORY \
+   	--max-bytes 1099511627776 --timeout-seconds 86400
+   ```
+
+5. Look at what would happen. This changes nothing:
+
+   ```sh
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" drop-retained --backup DIRECTORY
+   ```
+
+   It prints the size of each table, its estimated rows, and `last_read`, the time
+   of its last scan (PostgreSQL 16 or later). The backup reads every table, so a
+   time after the backup ended means that a program still reads the table.
+   `missing` has to be empty. It lists which of these are not met:
+
+   - The root uses the typed tables, and they are ready and have systems.
+   - Step 3 ran after the change to the typed tables.
+   - The schema is as recorded, no migration is half done, and the database
+     doesn't have the tiered layout.
+   - No worker of another root has reported in the last two minutes.
+   - The backup is of this database, began after the change to the typed tables,
+     has all these tables, and none was written since.
+
+6. Drop them, with the `DATABASE_URL` of the owner of the schema:
+
+   ```sh
+   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" drop-retained --backup DIRECTORY --apply
+   ```
+
+   This first reads the whole backup to compare its checksum, which takes as long
+   as reading the file, and then checks everything again. The drop itself is one
+   transaction. Maintenance and the API can go on, because it locks no other table.
+   If one of the tables stays in use for two seconds, it gives up and changes
+   nothing; find the transaction in `pg_stat_activity` and run it again.
+
+Check the result: `status` prints `"retained_dropped":true`, `migrate` succeeds,
+and maintenance goes on. PostgreSQL returns the space to the volume at the next
+checkpoint. What still needs the tables fails with `the retained galaxy tables
+were dropped from this database`: the worker, imports, `fill-gaps` and `replay` of
+a root with the retained tables, and `configure-store retained`, `import-shards`,
+`backfill`, `copy-to-galaxy`, `compare-galaxy`, `replay-footfall`,
+`replay-organic-footfall`, `purge` and `compact-records`.
+
+To get the tables back, [restore](../../docs/GALAXY-STATE-PLAN.md#back-up-and-restore)
+the bundle into an empty database. It has both kinds of tables as they were at the
+backup. To go on from there, point the programs to it. The typed tables then miss
+what was merged since, which the spool and the rolling dumps give again as far as
+they go back.
+
 ### macOS boot service
 
 For reboot persistence, customize `galaxy-maintain.plist.example` and install

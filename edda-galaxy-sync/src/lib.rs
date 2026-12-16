@@ -14,6 +14,7 @@ mod compare_dump;
 mod coverage;
 mod db_retry;
 mod download;
+mod drop_retained;
 mod eddn_outcomes;
 pub mod eddn_status;
 mod explorer_coverage;
@@ -1014,6 +1015,9 @@ async fn import_verified(
 	}
 	budget::ensure_import(root, a)?;
 	let mut connection = db(url).await?;
+	if store == Store::Retained {
+		edda_galaxy::ensure_retained(&mut connection).await?;
+	}
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(&mut connection).await?;
 	if a.kind != "archive" {
@@ -1243,7 +1247,10 @@ async fn retry_rejected(
 	let _guard = lock(root, "worker.lock")?;
 	let mut connection = db(url).await?;
 	let mut writer = match Store::load(root)? {
-		Store::Retained => None,
+		Store::Retained => {
+			edda_galaxy::ensure_retained(&mut connection).await?;
+			None
+		}
 		Store::Typed => Some(projection::writer(db(url).await?).await?),
 	};
 	for e in fs::read_dir(root.join("rejected"))? {

@@ -22,14 +22,26 @@ REQUIRED = 'edda_galaxy'
 SCHEMAS = [REQUIRED, 'galaxy']
 
 
-def schemas_in(dump):
-	"""The schemas that a dump creates. pg_dump says nothing about one it didn't find."""
+# Says which database a bundle is of, and what had been written when it began.
+SOURCE = """SELECT json_build_object(
+	'started_at', now(),
+	'system', (SELECT system_identifier::text FROM pg_control_system()),
+	'database', (SELECT oid::bigint FROM pg_database WHERE datname = current_database()),
+	'writes', (SELECT coalesce(json_object_agg(relname, n_tup_ins + n_tup_upd + n_tup_del), '{}')
+		FROM pg_stat_all_tables WHERE schemaname = 'edda_galaxy'))"""
+
+
+def contents(dump):
+	"""The schemas that a dump creates and the tables it has rows of. pg_dump says
+	nothing about a schema it didn't find."""
 	listing = subprocess.run(['pg_restore', '--list', str(dump)], check=True,
 		capture_output=True, text=True).stdout
-	# An entry is "6; 2615 16386 SCHEMA - galaxy owner".
+	# Entries are "6; 2615 16386 SCHEMA - galaxy owner" and
+	# "9; 0 16390 TABLE DATA galaxy system owner".
 	entries = [line.split() for line in listing.splitlines() if not line.startswith(';')]
 	found = {entry[5] for entry in entries if entry[3:5] == ['SCHEMA', '-']}
-	return [schema for schema in SCHEMAS if schema in found]
+	tables = sorted('.'.join(entry[5:7]) for entry in entries if entry[3:5] == ['TABLE', 'DATA'])
+	return [schema for schema in SCHEMAS if schema in found], tables
 
 
 def digest(path):
@@ -61,6 +73,9 @@ def main():
 		with tempfile.TemporaryDirectory(prefix='.galaxy-backup-', dir=bundle.parent) as temporary:
 			stage = Path(temporary)
 			dump = stage / 'galaxy.dump'
+			source = json.loads(subprocess.run(['psql', '--no-password', '-XAtq',
+				'--set=ON_ERROR_STOP=1', '--dbname', args.database, '--command', SOURCE],
+				check=True, capture_output=True, text=True, timeout=60).stdout)
 			# One transaction snapshot, including current winners and provenance.
 			command = ['pg_dump', '--no-password', '--format=custom', '--no-owner',
 				'--no-acl', *(f'--schema={schema}' for schema in SCHEMAS),
@@ -84,10 +99,11 @@ def main():
 				os.fsync(output.fileno())
 			if not 0 < dump.stat().st_size <= args.max_bytes:
 				raise RuntimeError('invalid backup size')
-			schemas = schemas_in(dump)
+			schemas, tables = contents(dump)
 			if REQUIRED not in schemas:
 				raise RuntimeError(f'the database has no schema {REQUIRED}')
 			manifest = {'format': 1, 'schema': REQUIRED, 'schemas': schemas,
+				'tables': tables, 'source': source,
 				'bytes': dump.stat().st_size, 'sha256': digest(dump)}
 			(stage / 'manifest.json').write_text(json.dumps(manifest) + '\n')
 			# mkdir reserves a new destination; files never replace an older bundle.
@@ -102,10 +118,12 @@ def main():
 			or dump.stat().st_size != manifest.get('bytes')
 			or digest(dump) != manifest.get('sha256')):
 			raise RuntimeError('backup integrity verification failed')
-		schemas = schemas_in(dump)
+		schemas, tables = contents(dump)
 		# Bundles from before the typed tables don't list their schemas.
 		if schemas != manifest.get('schemas', [REQUIRED]):
 			raise RuntimeError('the dump does not have the schemas of its manifest')
+		if tables != manifest.get('tables', tables):
+			raise RuntimeError('the dump does not have the tables of its manifest')
 		# No --clean: an existing schema is never overwritten. Errors roll back.
 		subprocess.run(['pg_restore', '--no-password', '--single-transaction',
 			'--exit-on-error', '--no-owner', '--no-acl', '--dbname', args.database,

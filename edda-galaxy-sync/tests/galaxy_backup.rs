@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use edda_galaxy_model::{report::SystemReport, spansh};
 use edda_galaxy_store::Writer;
-use edda_test_support::{IsolatedPostgres, drop_retained_tables};
+use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 use std::{
@@ -127,7 +127,7 @@ async fn a_bundle_restores_both_schemas_without_the_retained_tables() -> Result<
 	let mut db = source.connect().await?;
 	edda_galaxy::migrate_online(&mut db).await?;
 	edda_galaxy_store::install(&mut db).await?;
-	drop_retained_tables(&mut db).await?;
+	edda_galaxy::drop_retained(&mut db, &Value::Null).await?;
 	Writer::new(source.connect().await?)
 		.await?
 		.reports(vec![report("2026-12-10T12:00:00Z", 1_000)?])

@@ -88,6 +88,10 @@ fn default_limit() -> usize {
 	20
 }
 
+/// Versions of the schema that the searches need: its indexes and the changes that
+/// they read.
+const NEEDED: [i32; 3] = [70, 71, 78];
+
 /// Whether the schema is there with its indexes. Without them every search would
 /// read whole tables.
 ///
@@ -98,7 +102,8 @@ pub async fn is_ready(db: &mut PgConnection) -> Result<bool> {
 		.fetch_one(&mut *db)
 		.await?;
 	Ok(exists
-		&& sqlx::query_scalar("SELECT EXISTS (SELECT FROM galaxy.migration WHERE version = 71)")
+		&& sqlx::query_scalar("SELECT $1 <@ ARRAY(SELECT version FROM galaxy.migration)")
+			.bind(NEEDED.as_slice())
 			.fetch_one(db)
 			.await?)
 }

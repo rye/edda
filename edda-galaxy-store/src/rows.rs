@@ -174,6 +174,7 @@ impl Table {
 				"market_at",
 				"modules_at",
 				"ships_at",
+				"market_system",
 				"x",
 				"y",
 				"z",
@@ -608,6 +609,7 @@ impl Batch {
 			.put(market.map(|market| market.observed_at))
 			.put(station.modules.as_ref().map(|modules| modules.observed_at))
 			.put(station.ships.as_ref().map(|ships| ships.observed_at))
+			.put(market.map(|_| system.address.to_i64()))
 			.put(place.map(|[x, _, _]| x))
 			.put(place.map(|[_, y, _]| y))
 			.put(place.map(|[_, _, z]| z))

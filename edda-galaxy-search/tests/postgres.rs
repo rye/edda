@@ -701,6 +701,11 @@ async fn reads_give_everything() -> Result<()> {
 			.contains(&"material_trader".into())
 	);
 	assert!(list_terms(db, "commodity").await?.contains(&"Gold".into()));
+	assert!(
+		list_terms(db, "onfoot_material")
+			.await?
+			.contains(&"Aerogel".into())
+	);
 	assert!(list_terms(db, "color").await.unwrap_err().is::<Refused>());
 	Ok(())
 }

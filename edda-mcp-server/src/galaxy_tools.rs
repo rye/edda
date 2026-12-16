@@ -1,8 +1,9 @@
 //! Tools for the searches in the typed galaxy tables.
 use crate::{Bridge, tools::json_result};
 use edda_galaxy_search::{
-	Around, BodySearch, ChangeSearch, HistorySearch, HotspotSearch, MarketSearch, MaterialSearch,
-	StationRead, StationSearch, SystemRead, SystemSearch, TradeSearch,
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, HistorySearch, HotspotSearch,
+	MarketSearch, MaterialSearch, StationRead, StationSearch, SystemRead, SystemSearch,
+	TradeSearch,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
@@ -154,6 +155,23 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		self.search_typed("materials", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find fleet carriers whose bar sells or buys an on-foot material (a component, data item, good or consumable such as aerogel), best price first or nearest first, with least quantity, a price limit and the age of the list. Side buy finds carriers that sell it. Prices and quantities are as of materials_at and change. The place of the carrier is as of placed_at, and it can be elsewhere by now. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_carrier_materials(
+		&self,
+		Parameters(args): Parameters<Around<CarrierMaterialSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("carrier-materials", &args, ctx).await
 	}
 
 	#[tool(

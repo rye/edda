@@ -8,8 +8,8 @@ use edda_galaxy_model::{
 	spansh,
 };
 use edda_galaxy_search::{
-	DEFAULT_TIME, Found, MarketOrder, MarketSearch, ModuleFilter, Near, Pad, Refused, Side,
-	StationSearch, find_markets, find_stations,
+	CarrierMaterialSearch, DEFAULT_TIME, Found, MarketOrder, MarketSearch, ModuleFilter, Near, Pad,
+	Refused, Side, StationSearch, find_carrier_materials, find_markets, find_stations,
 };
 use edda_galaxy_store::{Writer, install};
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -651,15 +651,16 @@ async fn what_few_stations_sell_is_found_at_any_distance() -> Result<()> {
 	Ok(())
 }
 
-/// How many rows of markets were read by an index so far.
-async fn market_reads(db: &mut PgConnection) -> Result<i64> {
+/// How many rows of a table were read so far.
+async fn reads(db: &mut PgConnection, table: &str) -> Result<i64> {
 	sqlx::raw_sql("SELECT pg_stat_force_next_flush()")
 		.execute(&mut *db)
 		.await?;
 	Ok(sqlx::query_scalar(
-		"SELECT idx_tup_fetch FROM pg_stat_user_tables
-		WHERE schemaname = 'galaxy' AND relname = 'market'",
+		"SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables
+		WHERE schemaname = 'galaxy' AND relname = $1",
 	)
+	.bind(table)
 	.fetch_one(db)
 	.await?)
 }
@@ -739,7 +740,7 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 		.fetch_all(&mut *db)
 		.await?;
 		let start = std::time::Instant::now();
-		let before = market_reads(db).await?;
+		let before = reads(db, "market").await?;
 		let found = find_markets(db, &search, &near(radius_ly), DEFAULT_TIME).await?;
 		assert!(found.search_complete, "{search:?}");
 		let most = DEFAULT_TIME + std::time::Duration::from_secs(1);
@@ -748,7 +749,7 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 		assert_eq!(expected.len(), 100);
 		// It ends when it has enough. The third of the stations that are carriers
 		// have the best prices, and it has to pass them.
-		let read = market_reads(db).await? - before;
+		let read = reads(db, "market").await? - before;
 		let carriers = if order == MarketOrder::Price {
 			13_334
 		} else {
@@ -758,5 +759,182 @@ async fn what_every_station_trades_is_ranked_at_any_distance() -> Result<()> {
 		println!("{radius_ly} {rare} {side:?} {order:?}: {read}");
 		assert!(read < (carriers + 5_000) * kinds, "{search:?} read {read}");
 	}
+	Ok(())
+}
+
+/// A made-up carrier and what it sells and buys of one material: price and number.
+struct Carrier {
+	id: i64,
+	at: [f64; 3],
+	sale: Option<(i32, i32)>,
+	purchase: Option<(i32, i32)>,
+}
+
+impl Carrier {
+	fn roll(dice: &mut Dice, number: i64) -> Self {
+		let mut offer = || {
+			let price = dice.pick(&[None, Some(100), Some(200), Some(300)])?;
+			Some((price, dice.pick(&[1, 5, 50])))
+		};
+		Self {
+			id: 3_700_000_000 + number,
+			// No two are equally far away.
+			at: [
+				f64::from(i32::try_from(number * 37 % 401).unwrap()),
+				5.0,
+				0.0,
+			],
+			sale: offer(),
+			purchase: offer(),
+		}
+	}
+
+	/// Its list, with a second material so that mixed up prices are noticed.
+	fn message(&self) -> Value {
+		let mut sales = json!({"9": {"name": "Graphene", "price": 7, "stock": 900}});
+		if let Some((price, stock)) = self.sale {
+			sales["8"] = json!({"name": "Aerogel", "price": price, "stock": stock});
+		}
+		let mut purchases = vec![json!({"name": "Graphene", "price": 7, "outstanding": 900})];
+		if let Some((price, left)) = self.purchase {
+			purchases.push(json!({"name": "Aerogel", "price": price, "outstanding": left}));
+		}
+		json!({"event": "FCMaterials", "MarketID": self.id, "CarrierID": "A1B-C2D",
+			"Items": {"sales": sales, "purchases": purchases}})
+	}
+}
+
+/// The IDs, prices and numbers that a plain filter finds.
+fn filter_carriers(
+	carriers: &[Carrier],
+	search: &CarrierMaterialSearch,
+	near: &Near,
+) -> Vec<(i64, i32, i32)> {
+	let is_sale = search.side == Side::Buy;
+	let mut found: Vec<_> = carriers
+		.iter()
+		.filter_map(|carrier| {
+			let offer = if is_sale {
+				carrier.sale
+			} else {
+				carrier.purchase
+			};
+			let (price, quantity) = offer?;
+			// What is better is less.
+			let sign = if is_sale { 1 } else { -1 };
+			let distance = carrier.at[0].hypot(carrier.at[1]);
+			let fits = distance <= near.radius_ly
+				&& quantity >= search.min_quantity.unwrap_or(1)
+				&& search
+					.price_limit
+					.is_none_or(|limit| price * sign <= limit * sign);
+			let rank = match search.order {
+				MarketOrder::Distance => 0,
+				MarketOrder::Price => price * sign,
+			};
+			fits.then_some((rank, distance, (carrier.id, price, quantity)))
+		})
+		.collect();
+	found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+	found.truncate(near.limit);
+	found.into_iter().map(|(.., offer)| offer).collect()
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn carriers_are_found_by_what_their_bar_trades() -> Result<()> {
+	let mut dice = Dice(11);
+	let time = "2026-01-02T00:00:00Z";
+	let carriers: Vec<_> = (0..150)
+		.map(|number| Carrier::roll(&mut dice, number))
+		.collect();
+	let records: Vec<_> = (0..)
+		.zip(&carriers)
+		.map(|(number, carrier)| {
+			let station = json!({"id": carrier.id, "name": format!("A1B-{number:03}"),
+				"type": "Drake-Class Carrier", "updateTime": time});
+			let name = format!("Star {number}");
+			system(&name, number, carrier.at, time, &[station])
+		})
+		.collect();
+	let mut galaxy = Galaxy::new(&records).await?;
+	let later = "2026-01-03T00:00:00Z";
+	for carrier in &carriers {
+		let message = carrier.message();
+		galaxy.say("fcmaterials_capi/1", later, &message).await?;
+	}
+	let db = &mut galaxy.db;
+	for _ in 0..80 {
+		let near = Near {
+			limit: dice.pick(&[1, 5, 100]),
+			..near(dice.pick(&[30.0, 100.0, 5_000.0]))
+		};
+		let search = CarrierMaterialSearch {
+			material: dice.pick(&["Aerogel", "aerogel"]).into(),
+			side: dice.pick(&[Side::Buy, Side::Sell]),
+			min_quantity: dice.pick(&[None, Some(5), Some(20)]),
+			price_limit: dice.pick(&[None, None, Some(200)]),
+			order: dice.pick(&[MarketOrder::Price, MarketOrder::Distance]),
+			max_age_hours: None,
+		};
+		let found = find_carrier_materials(db, &search, &near, DEFAULT_TIME).await?;
+		assert!(found.search_complete);
+		let number = |value: &Value| i32::try_from(value.as_i64().unwrap()).unwrap();
+		let offers: Vec<_> = ids(&found)
+			.into_iter()
+			.zip(&found.rows)
+			.map(|(id, row)| (id, number(&row["price"]), number(&row["quantity"])))
+			.collect();
+		let expected = filter_carriers(&carriers, &search, &near);
+		assert_eq!(offers, expected, "{near:?} {search:?}");
+		for row in &found.rows {
+			assert_eq!(row["material"], "Aerogel");
+			assert_eq!(row["materials_at"], "2026-01-03T00:00:00+00:00");
+			assert_eq!(row["placed_at"], "2026-01-02T00:00:00+00:00");
+		}
+	}
+	let stale = CarrierMaterialSearch {
+		material: "aerogel".into(),
+		max_age_hours: Some(1),
+		..CarrierMaterialSearch::default()
+	};
+	let found = find_carrier_materials(db, &stale, &near(5_000.0), DEFAULT_TIME).await?;
+	assert_eq!(ids(&found), [] as [i64; 0]);
+	let unknown = CarrierMaterialSearch::default();
+	let unknown = find_carrier_materials(db, &unknown, &near(50.0), DEFAULT_TIME).await;
+	assert_eq!(
+		unknown.unwrap_err().downcast::<Refused>()?.to_string(),
+		"unknown onfoot material \"\""
+	);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn the_best_of_many_carriers_are_looked_up_first() -> Result<()> {
+	let mut galaxy = Galaxy::new(&[]).await?;
+	let db = &mut galaxy.db;
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.station (id, system_address, updated_at, x, y, z, kind, source)
+		SELECT s, s, now(), s * 31 % 601 - 300, s * 17 % 201 - 100, s * 7 % 503 - 250, 8, 1
+		FROM generate_series(1, 20000) AS s;
+		INSERT INTO galaxy.carrier_material (station_id, observed_at, is_sale, materials, prices, quantities)
+		SELECT s, now(), true, ARRAY[m.id], ARRAY[1000 + s * 7919 % 20000], ARRAY[5]
+		FROM generate_series(1, 20000) AS s, galaxy.onfoot_material AS m WHERE m.symbol = 'aerogel';
+		ANALYZE galaxy.station; ANALYZE galaxy.carrier_material",
+	)
+	.execute(&mut *db)
+	.await?;
+	let search = CarrierMaterialSearch {
+		material: "Aerogel".into(),
+		..CarrierMaterialSearch::default()
+	};
+	let before = reads(db, "station").await?;
+	let found = find_carrier_materials(db, &search, &near(50_000.0), DEFAULT_TIME).await?;
+	let read = reads(db, "station").await? - before;
+	assert!(found.search_complete);
+	assert_eq!(found.rows.len(), 100);
+	assert_eq!(found.rows[99]["price"], 1099);
+	assert!(read < 1_000, "read {read} carriers");
 	Ok(())
 }

@@ -27,6 +27,8 @@ pub(crate) enum Table {
 	BodySignal,
 	BodyClaim,
 	BodyOrganism,
+	CodexEntry,
+	CodexSighting,
 	Station,
 	Market,
 	CarrierMaterial,
@@ -38,7 +40,7 @@ pub(crate) enum Table {
 }
 
 impl Table {
-	pub const ALL: [Self; 16] = [
+	pub const ALL: [Self; 18] = [
 		Self::System,
 		Self::SystemFaction,
 		Self::SystemConflict,
@@ -49,6 +51,8 @@ impl Table {
 		Self::BodySignal,
 		Self::BodyClaim,
 		Self::BodyOrganism,
+		Self::CodexEntry,
+		Self::CodexSighting,
 		Self::Station,
 		Self::Market,
 		Self::CarrierMaterial,
@@ -69,6 +73,8 @@ impl Table {
 			Self::BodySignal => "body_signal",
 			Self::BodyClaim => "body_claim",
 			Self::BodyOrganism => "body_organism",
+			Self::CodexEntry => "codex_entry",
+			Self::CodexSighting => "codex_sighting",
 			Self::Station => "station",
 			Self::Market => "market",
 			Self::CarrierMaterial => "carrier_material",
@@ -221,6 +227,15 @@ impl Table {
 				"prices",
 				"quantities",
 			],
+			Self::CodexEntry => &["id", "name", "category", "subcategory"],
+			Self::CodexSighting => &[
+				"system_address",
+				"entry_id",
+				"first_seen_at",
+				"last_seen_at",
+				"body_id",
+				"region",
+			],
 			Self::UnmappedFact => &["source", "observed_at", "subject", "path", "value"],
 			Self::Group => &["kind", "id", "body_id", "ring", "at"],
 			Self::Sighting => &["system_address", "seen_at", "call_sign", "given_name"],
@@ -341,6 +356,22 @@ impl Batch {
 				.put(code(organism.genus.as_ref()))
 				.put(&*organism.species)
 				.put(organism.variant.as_deref());
+		}
+		for sighting in &report.codex {
+			self.rows(Table::CodexEntry)
+				.row()
+				.put(sighting.entry_id)
+				.put(sighting.name.as_deref())
+				.put(sighting.category.as_deref())
+				.put(sighting.subcategory.as_deref());
+			self.rows(Table::CodexSighting)
+				.row()
+				.put(address)
+				.put(sighting.entry_id)
+				.put(sighting.observed_at)
+				.put(sighting.observed_at)
+				.put(sighting.body_id)
+				.put(code(sighting.region.as_ref()));
 		}
 		for station in &report.stations {
 			self.station(report, station, names);

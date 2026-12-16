@@ -110,6 +110,11 @@ pub(crate) fn classify(outcome: &Outcome) -> (Classification, Option<&str>) {
 			eddn::UNKNOWN_EVENT => (Classification::UnsupportedEvent, None),
 			reason => (Classification::Ignored, Some(reason)),
 		},
+		// The typed tables keep the message, so the spool need not.
+		Outcome::Held => (
+			Classification::Applied,
+			Some("held until its place is stored"),
+		),
 		Outcome::Unplaced => (Classification::Deferred, None),
 		Outcome::Misplaced => (Classification::IdentityConflict, None),
 		Outcome::Unreadable(error) | Outcome::Refused { error, .. } => {
@@ -131,7 +136,7 @@ fn report(sequence: u64, schema: Option<&Value>, outcome: &Outcome) -> Value {
 	}
 	json!({"sequence":sequence,"schema":schema,"report":{"store":Store::Typed,"report":{
 		"classification":classification.as_str(),"reason":reason,"duplicate":false,
-		"ignored":*outcome != Outcome::Merged}}})
+		"ignored":!matches!(outcome, Outcome::Merged | Outcome::Held)}}})
 }
 
 async fn merge(

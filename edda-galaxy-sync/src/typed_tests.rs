@@ -44,10 +44,10 @@ pub(crate) fn jump(number: u64, at: &str, population: i64) -> Value {
 	)
 }
 
-fn trade(at: &str, price: i32) -> Value {
+fn trade(number: u64, at: &str, price: i32) -> Value {
 	envelope(
 		"commodity/3",
-		&json!({"timestamp": at, "systemName": name(9), "stationName": "Example Port",
+		&json!({"timestamp": at, "systemName": name(number), "stationName": "Example Port",
 			"marketId": PORT, "commodities": [{"name": "gold", "meanPrice": 1, "buyPrice": price,
 				"stock": 5, "stockBracket": 1, "sellPrice": price - 1, "demand": 0, "demandBracket": 0}]}),
 	)
@@ -256,7 +256,7 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 	] {
 		let mut fixture = Fixture::start(&pg).await?;
 		// Each of them has the newest report of something.
-		fixture.push(&trade("2026-12-10T15:00:00Z", 200))?;
+		fixture.push(&trade(9, "2026-12-10T15:00:00Z", 200))?;
 		fixture.push(&jump(9, "2026-12-10T12:00:00Z", 1_000))?;
 		fixture.push(&jump(10, "2026-12-10T22:00:00Z", 2_200))?;
 		let dump = fixture.artifact(
@@ -270,7 +270,7 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 		let archive = fixture.artifact(
 			"archive",
 			&[
-				trade("2026-12-10T16:00:00Z", 300),
+				trade(9, "2026-12-10T16:00:00Z", 300),
 				jump(11, "2026-12-10T20:00:00Z", 3_300),
 			],
 		)?;
@@ -281,10 +281,12 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 				Archive => fixture.import(&archive).await?,
 			}
 		}
-		// A trade can arrive before its system. Then it waits in the spool, or the
-		// archive is read again.
-		fixture.replay().await?;
-		fixture.import(&archive).await?;
+		// A trade can arrive before its system. The tables then hold it, so neither
+		// the spool nor another pass over the archive has to.
+		assert_eq!(fixture.replay().await?["selected"], 0, "{steps:?}");
+		assert_eq!(fixture.progress(&archive)?.deferred, 0, "{steps:?}");
+		let held = "SELECT count(*) FROM galaxy.held_message";
+		assert_eq!(fixture.count(held).await?, 0, "{steps:?}");
 		assert_eq!(fixture.population(9).await?, 1_100, "{steps:?}");
 		assert_eq!(fixture.population(10).await?, 2_200, "{steps:?}");
 		assert_eq!(fixture.population(11).await?, 3_300, "{steps:?}");
@@ -549,6 +551,8 @@ async fn maintain_merges_messages_and_dumps_and_reports_both() -> Result<()> {
 	fixture.push(&jump(9, "2026-12-10T12:00:00Z", 1_000))?;
 	fixture.push(&jump(10, "2026-12-10T12:00:00Z", 2_000))?;
 	fixture.push(&envelope("journal/1/test", &json!({})))?;
+	// Its system comes only after the dump.
+	fixture.push(&trade(11, "2026-12-10T12:30:00Z", 300))?;
 	let (stop, mut stopping) = tokio::sync::watch::channel(false);
 	let (url, guard) = (fixture.url.clone(), fixture.guard.clone());
 	let config = |once| {
@@ -567,25 +571,32 @@ async fn maintain_merges_messages_and_dumps_and_reports_both() -> Result<()> {
 	let watching = async {
 		let idle = "SELECT phase = 'idle' FROM edda_galaxy.maintenance_status";
 		until(&mut fixture.db, idle).await?;
+		let held = "SELECT count(*) = 1 FROM galaxy.held_message WHERE NOT is_ready";
+		until(&mut fixture.db, held).await?;
 		// It goes on with messages while it waits for the next dump.
 		fixture.push(&jump(11, "2026-12-10T12:00:00Z", 3_000))?;
-		let merged = "SELECT ack = 4 FROM edda_galaxy.eddn_worker_status";
+		let merged = "SELECT ack = 5 FROM edda_galaxy.eddn_worker_status";
 		until(&mut fixture.db, merged).await?;
 		stop.send_replace(true);
 		Ok(())
 	};
 	tokio::try_join!(running, watching)?;
 
-	assert_eq!(storage::ack(&root)?, 4);
+	assert_eq!(storage::ack(&root)?, 5);
 	assert_eq!(fixture.population(9).await?, 1_100);
 	assert_eq!(fixture.population(11).await?, 3_000);
+	let traded = "SELECT buy_price::bigint FROM galaxy.market";
+	assert_eq!(fixture.count(traded).await?, 300);
+	let held = "SELECT count(*) FROM galaxy.held_message";
+	assert_eq!(fixture.count(held).await?, 0);
 	let outcomes: Vec<(i64, String)> = sqlx::query_as(
 		"SELECT sequence, classification FROM edda_galaxy.eddn_recent_outcome ORDER BY sequence",
 	)
 	.fetch_all(&mut fixture.db)
 	.await?;
 	let outcomes: Vec<_> = outcomes.iter().map(|(_, text)| text.as_str()).collect();
-	assert_eq!(outcomes, ["applied", "applied", "test_message", "applied"]);
+	let expected = ["applied", "applied", "test_message", "applied", "applied"];
+	assert_eq!(outcomes, expected);
 	// The dashboard joins the two by their scope.
 	let imported = "SELECT count(*) FROM edda_galaxy.import_progress p
 		JOIN edda_galaxy.maintenance_status m ON m.chain_state->>'scope_hash' = p.scope_hash

@@ -1,10 +1,14 @@
 use crate::{
 	ImportInterrupted, ImportMode, ResourceGuard, archive_probe, archive_url, db, download,
-	import_signals, import_with_shutdown, scope::Scope, storage::lock,
+	import_signals, import_with_shutdown,
+	scope::Scope,
+	storage::lock,
+	store::{Store, intake},
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use edda_galaxy::{ArchiveNeeds, archive_family_needs, organic, stock};
+use edda_galaxy_model::eddn::{self, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -192,7 +196,7 @@ pub async fn status(root: &Path, connection: Option<&mut PgConnection>) -> Resul
 		return Ok(None);
 	};
 	let filled = match (connection, Scope::load_optional(root)?) {
-		(Some(connection), Some(scope)) => receipts(connection, &scope.id()).await?,
+		(Some(connection), Some(scope)) => receipts(connection, &intake(root, &scope)?).await?,
 		_ => None,
 	};
 	let mut filled_days = Vec::new();
@@ -243,6 +247,21 @@ const LOCATION_FAMILIES: &[&str] = &[
 	"Journal.FSDJump",
 	"Journal.Location",
 ];
+
+/// Whether the model of the typed tables reads the messages of a family.
+fn typed_model_reads(family: &str) -> bool {
+	edda_galaxy::archive_messages(family).all(|(schema, event)| {
+		// A message that it reads lacks something here, which is an error.
+		let message = json!({
+			"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
+			"header": {"gameversion": "4.0"}, "message": {"event": event},
+		});
+		!matches!(
+			eddn::read(message.to_string().as_bytes()),
+			Ok(Message::Nothing(eddn::UNKNOWN_SCHEMA | eddn::UNKNOWN_EVENT))
+		)
+	})
+}
 
 #[derive(Default)]
 struct ArchiveWork {
@@ -350,6 +369,34 @@ pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions
 	Ok(())
 }
 
+/// Moves the archives that the tables have no place for yet to the pending ones.
+async fn leave_unstorable(
+	store: Store,
+	connection: &mut PgConnection,
+	work: &mut ArchiveWork,
+) -> Result<()> {
+	let (mut organic, mut stock) = (true, true);
+	if store == Store::Retained {
+		organic = organic::installed(connection).await?;
+		stock = stock::installed(connection).await?;
+	}
+	let pending = &mut work.pending;
+	work.archives.retain(|&(day, family, _)| {
+		let state = if !organic && family == organic::ARCHIVE_FAMILY {
+			"gap pending migration 0067"
+		} else if !stock && stock::stores_archive_family(family) {
+			"gap pending migration 0063"
+		} else if store == Store::Typed && !typed_model_reads(family) {
+			"the typed tables have no place for these messages"
+		} else {
+			return true;
+		};
+		pending.push(json!({"day":day,"family":family,"state":state}));
+		false
+	});
+	Ok(())
+}
+
 type Shutdown<'a> = std::pin::Pin<&'a mut dyn Future<Output = std::io::Result<()>>>;
 
 async fn fill_at(
@@ -364,7 +411,8 @@ async fn fill_at(
 	let _local_lock = lock(root, "gap-fill.lock")?;
 	let shutdown = import_signals()?;
 	tokio::pin!(shutdown);
-	let scope_hash = Scope::load(root)?.id();
+	let store = Store::load(root)?;
+	let scope_hash = store.intake(&Scope::load(root)?);
 	let history = read_gaps(root, now)?.unwrap_or_default();
 	let days = gap_days(&history.gaps, now);
 	let mut connection = db(url).await?;
@@ -385,23 +433,7 @@ async fn fill_at(
 		work = discover_work(days, finalized_before(now), &filled, &options, probe) => work?,
 	};
 	let cache = root.join("gap-archives");
-	let organic = organic::installed(&mut connection).await?;
-	let stock = stock::installed(&mut connection).await?;
-	if !organic || !stock {
-		let pending = &mut work.pending;
-		work.archives.retain(|&(day, family, _)| {
-			let migration = if !organic && family == organic::ARCHIVE_FAMILY {
-				"0067"
-			} else if !stock && stock::stores_archive_family(family) {
-				"0063"
-			} else {
-				return true;
-			};
-			let state = format!("gap pending migration {migration}");
-			pending.push(json!({"day":day,"family":family,"state":state}));
-			false
-		});
-	}
+	leave_unstorable(store, &mut connection, &mut work).await?;
 	let count = work.archives.len();
 	let mut deferred = Vec::new();
 	for (day, family, artifact) in work.archives {

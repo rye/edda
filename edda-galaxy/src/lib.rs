@@ -12,10 +12,8 @@ pub mod backfill;
 mod chunks;
 mod directory;
 pub mod eddn_identity;
-mod exploration_search;
 pub mod explorer;
 pub use directory::{DirectorySystem, directory_box, directory_prefix};
-pub use exploration_search::{ExplorationSearchBudget, find_exploration_target};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]
@@ -31,12 +29,10 @@ pub use footfall::replay_footfall;
 pub use organic::{ReportedSpecies, read_body_organic};
 pub use plausible::Implausible;
 mod signals;
-mod station_search;
 mod stations;
 pub mod stock;
-mod system_read;
-pub use station_search::find_station;
 mod storage_descriptions;
+mod system_read;
 mod system_search;
 pub use system_search::{SystemSearchBudget, find_system};
 pub mod storage_limit;
@@ -153,27 +149,6 @@ pub struct IngestReport {
 	pub ignored: bool,
 }
 pub use edda_galaxy_contract::{CommodityQuery, CommoditySide};
-
-use edda_domain::query::MAX_COMMODITY_AGE_SECONDS;
-
-fn legacy_commodity_age(age: Option<u64>) -> Result<Option<i64>> {
-	ensure!(
-		age.is_none_or(|seconds| seconds <= MAX_COMMODITY_AGE_SECONDS),
-		"max_age_seconds exceeds the supported commodity age"
-	);
-	Ok(age.map(i64::try_from).transpose()?)
-}
-
-#[cfg(test)]
-#[test]
-fn legacy_commodity_age_checks_supported_range() {
-	assert_eq!(legacy_commodity_age(None).unwrap(), None);
-	assert_eq!(
-		legacy_commodity_age(Some(MAX_COMMODITY_AGE_SECONDS)).unwrap(),
-		Some(3_153_600_000)
-	);
-	assert!(legacy_commodity_age(Some(MAX_COMMODITY_AGE_SECONDS + 1)).is_err());
-}
 
 mod migration;
 pub use migration::{additive_migration_versions, migrate, migrate_online};
@@ -707,6 +682,16 @@ pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 				.any(|r| family(r) == family(row))
 		})
 		.map(move |(_, row)| family(row))
+}
+
+/// The schema and event of the messages in an archive family.
+pub fn archive_messages(
+	family: &str,
+) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
+	PROJECTED_EDDN
+		.iter()
+		.filter(move |row| row.2 == family)
+		.map(|(schema, event, _)| (*schema, *event))
 }
 
 /// What another message or a dump must have stored before the messages of an
@@ -1757,102 +1742,6 @@ async fn apply(
 	})
 }
 
-/// # Errors
-/// Returns an error if the query is invalid or the database read fails.
-pub async fn find_commodity(db: &mut PgConnection, q: &CommodityQuery) -> Result<Value> {
-	ensure!(
-		edda_domain::query::valid_arrival_distance(q.max_arrival_ls),
-		"invalid maximum arrival distance"
-	);
-	ensure!(
-		edda_domain::query::side_options_match(q.side, q.min_stock, q.min_demand, q.quantity),
-		"commodity stock, demand and quantity options must match the requested side"
-	);
-	let sell = !q.side.is_buy();
-	if tiered::enabled(db).await? {
-		ensure!(
-			!sell,
-			"commodity sell search requires the legacy galaxy layout"
-		);
-		// Capabilities are projected only into the legacy entity rows.
-		ensure!(
-			q.min_pad.is_none() && q.max_arrival_ls.is_none() && !q.allow_inferred_pads,
-			"commodity station capability filters require the legacy galaxy layout"
-		);
-		let ledger: Option<String> =
-			sqlx::query_scalar("SELECT current_setting('edda.market_ledger',true)")
-				.fetch_one(&mut *db)
-				.await?;
-		let ledger = ledger
-			.filter(|s| !s.is_empty())
-			.context("tiered query requires the measured external market ledger")?;
-		ensure!(ledger.len() <= 65536, "market ledger exceeds bound");
-		let charges = serde_json::from_str(&ledger)?;
-		return tiered::markets::find_commodity(db, q, &charges).await;
-	}
-	ensure!(
-		q.center_ly.iter().all(|n| n.is_finite() && n.abs() <= 1e7)
-			&& q.radius_ly.is_finite()
-			&& (0.0..=100_000.0).contains(&q.radius_ly),
-		"invalid spatial query"
-	);
-	ensure!((1..=1000).contains(&q.limit), "limit must be 1..1000");
-	let commodity = symbol(&q.commodity);
-	ensure!(!commodity.is_empty(), "empty commodity");
-	let age = legacy_commodity_age(q.max_age_seconds)?;
-	// A bounded indexed probe identifies genuinely sparse commodities. The cap
-	// only chooses a complete search strategy; it never truncates the result set.
-	let sparse_keys: Vec<String> = sqlx::query_scalar(
-		"SELECT key FROM edda_galaxy.entity WHERE world='live' AND kind='station' AND jsonb_path_query_array(data, '$.market.commodities ? (@.type() == \"object\").keyvalue().key'::jsonpath) ? $1 LIMIT 129"
-	).bind(&commodity).fetch_all(&mut *db).await?;
-	let sparse = sparse_keys.len() <= 128;
-	// A full-radius scan reads every regional market even when the nearest
-	// results are a few light years away. Each expansion searches the complete
-	// sphere: once it contains `limit` matches, no omitted point can rank first.
-	// Sell price is independent of distance, so search the full requested radius once.
-	let mut radius = if sparse || sell {
-		q.radius_ly
-	} else {
-		q.radius_ly.min(16.0)
-	};
-	let template = if sparse {
-		include_str!("search_sparse.sql")
-	} else {
-		include_str!("search.sql")
-	};
-	let sql = station_search::with_station_capabilities(template).replace(
-		"/* sell result fields */",
-		include_str!("commodity_sell_fields.sql"),
-	);
-	let minimum = if sell { q.min_demand } else { q.min_stock }.to_string();
-	let quantity = q.quantity.map(|n| n.to_string());
-	let rows = loop {
-		let query = sqlx::query(&sql)
-			.bind(&commodity)
-			.bind(q.center_ly[0])
-			.bind(q.center_ly[1])
-			.bind(q.center_ly[2])
-			.bind(radius)
-			.bind(i64::from(q.limit))
-			.bind(q.min_pad.map(edda_domain::query::PadSize::as_str))
-			.bind(q.allow_inferred_pads)
-			.bind(q.max_arrival_ls)
-			.bind(&minimum)
-			.bind(age)
-			.bind(q.include_carriers)
-			.bind(sell)
-			.bind(&quantity);
-		let rows = query.fetch_all(&mut *db).await?;
-		if rows.len() >= q.limit as usize || radius >= q.radius_ly {
-			break rows;
-		}
-		radius = (radius * 2.0).min(q.radius_ly);
-	};
-	let results: Vec<Value> = rows.iter().map(|r| r.get::<Value, _>(0)).collect();
-	Ok(
-		json!({"results":results,"world":"live","coverage":"partial","limitations":["Observed public markets only; missing or omitted commodities do not establish availability or illegality.","Unknown/Legacy clients and unresolved or ambiguous exact system names are excluded.","Carrier markets require position confirmation no newer than the market snapshot.","Retained system records remain queryable regardless of age; timestamps describe observations, not guarantees."],"query":q}),
-	)
-}
 /// # Errors
 /// Returns an error if the database cannot report galaxy storage status.
 pub async fn status(db: &mut PgConnection) -> Result<Value> {

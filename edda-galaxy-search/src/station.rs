@@ -20,7 +20,7 @@ const SURFACE: &str = "10, 11, 12, 13, 14, 16";
 pub(crate) const CARRIERS: &str = "8, 9";
 /// The size of the largest pad of a station `t`, from 1 to 3. If nobody reported
 /// the pads, it is the one that every station of the type has.
-const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
+pub(crate) const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
 		THEN CASE WHEN t.kind IN (1, 2, 3, 4, 5, 8, 9, 10) THEN 3 WHEN t.kind = 6 THEN 2 END
 	WHEN t.large_pads > 0 THEN 3 WHEN t.medium_pads > 0 THEN 2 WHEN t.small_pads > 0 THEN 1 END";
 
@@ -103,7 +103,8 @@ pub struct StationSearch {
 	pub faction: Option<String>,
 	/// Farthest from the arrival star in light-seconds.
 	pub max_arrival_ls: Option<f32>,
-	/// Last reported within so many hours.
+	/// Last reported within so many hours. If services, modules or ships are asked
+	/// for, the lists of those must be as new.
 	pub max_age_hours: Option<i32>,
 }
 
@@ -169,7 +170,17 @@ impl Filter {
 			.await?;
 			ensure!(
 				!found.is_empty(),
-				refuse(format!("unknown module {module:?}"))
+				refuse(format!(
+					"no module is like {:?}{}{}",
+					module.name,
+					module
+						.class
+						.map_or_else(String::new, |class| format!(" of class {class}")),
+					module
+						.rating
+						.as_ref()
+						.map_or_else(String::new, |rating| format!(" with rating {rating}")),
+				))
 			);
 			modules.push(found);
 		}
@@ -265,7 +276,16 @@ impl Filter {
 		if let Some(most) = search.max_arrival_ls {
 			query.push(" AND t.arrival_ls <= ").push_bind(most);
 		}
-		push_age(query, "updated_at", search.max_age_hours);
+		for (column, counts) in [
+			("docked_at", !self.services.is_empty()),
+			("modules_at", !self.modules.is_empty()),
+			("ships_at", !self.ships.is_empty()),
+			("updated_at", true),
+		] {
+			if counts {
+				push_age(query, column, search.max_age_hours);
+			}
+		}
 	}
 }
 

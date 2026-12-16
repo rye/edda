@@ -1,14 +1,13 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results table and error handling are shared.
 import type { ReactNode } from "react";
-import type { Numeric } from "./feeds";
+import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import type { SearchRequest } from "./search-api";
 import type { Field, FieldSet, Values } from "./search-fields";
 import { observedTime } from "./system-directory";
 
 export type Position = readonly [x: number, y: number, z: number];
 type PadSize = "small" | "medium" | "large";
-type Pads = Partial<Record<PadSize, Numeric | null>>;
 
 /** One result, as any search reports it. Absent and null fields are unknown. */
 export interface Row {
@@ -19,14 +18,14 @@ export interface Row {
 	market_id?: string;
 	station_name?: string | null;
 	station_type?: string | null;
-	landing_pads?: Pads | null;
-	pad_inferred_from_type?: string | null;
-	pad_basis?: "observed" | "inferred_from_type" | null;
+	largest_pad?: PadSize | null;
+	/** Nobody reported the pads, but every station of the type has this one. */
+	pad_inferred?: boolean;
 	distance_to_arrival_ls?: number | null;
-	commodity?: { stock?: number | null; buyPrice?: number | null };
+	buy_price?: number | null;
 	sell_price?: number | null;
+	supply?: number | null;
 	demand?: number | null;
-	demand_covers?: boolean;
 	main_star_class?: string | null;
 	body_count?: number | null;
 	population?: number | null;
@@ -35,15 +34,19 @@ export interface Row {
 	body_name?: string | null;
 	sub_type?: string | null;
 	landable?: boolean | null;
-	terraform_state?: string | null;
-	est_value_mapped?: number | null;
+	terraforming?: string | null;
+	value_cr?: number | null;
 	biological_count?: number | null;
-	genus_names?: readonly string[];
-	confirmation?: "dss" | "fss_only";
+	/** Genera that a surface scan reported. */
+	genera?: readonly string[];
 	gravity_g?: number | null;
-	atmosphere_type?: string | null;
+	atmosphere?: string | null;
 	/** Source time of the observation the search relies on. */
 	observed?: string | null;
+	/** Source times of the services, the outfitting and the shipyard. */
+	docked_at?: string | null;
+	modules_at?: string | null;
+	ships_at?: string | null;
 }
 
 export interface Column {
@@ -65,7 +68,7 @@ export interface Mode extends FieldSet {
 	/** Singular and plural of a result. */
 	noun: readonly [string, string];
 	request: (values: Values, center?: Position) => SearchRequest;
-	rows: (payload: unknown) => Row[];
+	rows: (payload: unknown, values: Values) => Row[];
 	/** The most rows the request can return. */
 	limit: (values: Values) => number;
 	columns: (values: Values) => readonly Column[];
@@ -75,7 +78,7 @@ export interface Mode extends FieldSet {
 	widen: string;
 }
 
-// Keep in step with STATION_SERVICES in edda-domain/src/query.rs; a test compares them.
+// Each has to be a spelling in STATION_SERVICE in edda-galaxy-model/src/vocabulary/lists.rs; a test compares them.
 export const stationServices = [
 	"Apex Interstellar", "Auto Dock", "Bartender", "Black Market", "Commodities", "Contacts", "Crew Lounge", "Docking",
 	"Engineering", "Fleet Carrier Fuel", "Fleet Carrier Management", "Fleet Carrier Vendor", "Flight Control",
@@ -93,16 +96,17 @@ export const starClasses = [
 ] as const;
 const allegiances = ["Alliance", "Empire", "Federation", "Independent", "Pilots Federation"] as const;
 
-// Keep in step with GENERA and ATMOSPHERES in edda-domain/src/query.rs; a test compares them.
+// Keep in step with the genera in BODY_SIGNAL in edda-galaxy-model/src/vocabulary/lists.rs; a test compares them.
 export const genera = [
 	"Aleoida", "Amphora Plant", "Anemone", "Bacterium", "Bark Mounds", "Brain Trees", "Cactoida", "Clypeus", "Concha",
 	"Crystalline Shards", "Electricae", "Fonticulua", "Frutexa", "Fumerola", "Fungoida", "Osseus", "Radicoida",
 	"Recepta", "Sinuous Tubers", "Stratum", "Tubus", "Tussock",
 ] as const;
+// The atmospheres of landable bodies. Each has to be a name in ATMOSPHERE there.
 export const atmospheres = [
-	"hot thin carbon dioxide", "hot thin silicate vapour", "hot thin sulphur dioxide", "thin ammonia", "thin argon",
+	"none", "hot thin carbon dioxide", "hot thin silicate vapor", "hot thin sulfur dioxide", "thin ammonia", "thin argon",
 	"thin argon-rich", "thin carbon dioxide", "thin carbon dioxide-rich", "thin helium", "thin methane",
-	"thin methane-rich", "thin neon", "thin neon-rich", "thin nitrogen", "thin oxygen", "thin sulphur dioxide",
+	"thin methane-rich", "thin neon", "thin neon-rich", "thin nitrogen", "thin oxygen", "thin sulfur dioxide",
 	"thin water", "thin water-rich",
 ] as const;
 
@@ -113,26 +117,17 @@ const minPad: Field = {
 	key: "min_pad", label: "Minimum pad", kind: "choice", initial: "",
 	options: [["", "Any"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]],
 };
-const inferredPads: Field = {
-	key: "allow_inferred_pads", label: "Allow inferred pads", kind: "toggle", initial: "false", active: draft => draft.min_pad !== "",
-	hint: "Accepts a pad size guessed from the station type when no pad count is known.",
-};
 const maxArrival: Field = { key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out stations with an unknown distance." };
 const maxAge: Field = { key: "max_age_days", label: "Max age (days)", kind: "number", min: 0, max: 36_500, initial: "" };
 const carriers = (initial: "true" | "false"): Field => ({ key: "include_carriers", label: "Include carriers", kind: "toggle", initial });
+/** The API takes whole numbers of 32 bits. */
+const most = 2_147_483_647;
 const buying = (draft: Readonly<Record<string, string>>) => draft.side !== "sell";
 
 const padRank: Record<PadSize, number> = { small: 1, medium: 2, large: 3 };
-const padNames = ["None observed", "Small", "Medium", "Large"];
 
-function largestPad(row: Row) {
-	if (row.pad_basis === "observed" && row.landing_pads) {
-		const sizes = Object.entries(row.landing_pads).filter(([, count]) => Number(count) > 0);
-		return { rank: Math.max(0, ...sizes.map(([size]) => padRank[size as PadSize] ?? 0)), inferred: false };
-	}
-	const rank = row.pad_basis === "inferred_from_type" ? padRank[row.pad_inferred_from_type as PadSize] : undefined;
-	return rank === undefined ? undefined : { rank, inferred: true };
-}
+/** Turns a name of the API such as `fleet_carrier` into words. */
+export const words = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " ");
 
 /** A source clock ahead of this one by more than clock skew says nothing about age. */
 function pastTime(observed: string | null | undefined, now = Date.now()) {
@@ -159,35 +154,78 @@ const station: Column = {
 };
 const distance: Column = { key: "distance", label: "Distance (ly)", numeric: true, value: row => finite(row.distance_ly), cell: row => row.distance_ly != null && decimal(row.distance_ly) };
 const pad: Column = {
-	key: "pad", label: "Largest pad", highestFirst: true, value: row => largestPad(row)?.rank ?? null,
-	cell: row => {
-		const largest = largestPad(row);
-		return largest && <>{padNames[largest.rank]}{largest.inferred && <small>Inferred</small>}</>;
-	},
+	key: "pad", label: "Largest pad", highestFirst: true, value: row => row.largest_pad ? padRank[row.largest_pad] : null,
+	cell: row => row.largest_pad && <>{words(row.largest_pad)}{row.pad_inferred && <small>Inferred</small>}</>,
 };
 const arrival: Column = {
 	key: "arrival", label: "Arrival (ls)", numeric: true, value: row => finite(row.distance_to_arrival_ls),
 	cell: row => row.distance_to_arrival_ls != null && decimal(row.distance_to_arrival_ls),
 };
-const observed: Column = {
-	key: "observed", label: "Observed",
+const seen = (key: string, label: string, time: (row: Row) => string | null | undefined): Column => ({
+	key, label,
 	// Sort by age, so ascending means newest first.
-	value: row => { const timestamp = pastTime(row.observed); return timestamp === undefined ? null : -timestamp; },
+	value: row => { const timestamp = pastTime(time(row)); return timestamp === undefined ? null : -timestamp; },
 	cell: row => {
-		const timestamp = pastTime(row.observed);
+		const timestamp = pastTime(time(row));
 		if (timestamp === undefined) return undefined;
 		const iso = new Date(timestamp).toISOString();
-		return <time dateTime={iso} title={`${iso.slice(0, 16).replace("T", " ")} UTC`}>{ageText(row.observed)}</time>;
+		return <time dateTime={iso} title={`${iso.slice(0, 16).replace("T", " ")} UTC`}>{ageText(iso)}</time>;
 	},
-};
+});
+const observed = seen("observed", "Observed", row => row.observed);
 const amount = (key: string, label: string, value: (row: Row) => unknown, highestFirst = true): Column =>
 	({ key, label, numeric: true, highestFirst, value: row => finite(value(row)) });
 
 const nearest = { text: "Nearest first.", sort: { column: "distance", descending: false } };
-const rowsOf = <Raw,>(payload: unknown, row: (raw: Raw) => Row) => {
-	const results = Array.isArray(payload) ? payload : (payload as { results?: unknown } | null)?.results;
+const rowsOf = <Raw,>(payload: unknown, row: (raw: Raw) => Row, list = "results") => {
+	const results = (payload as Record<string, unknown> | null)?.[list];
 	return Array.isArray(results) ? results.map(row) : [];
 };
+
+/** A station as the searches of the typed galaxy tables give it. */
+interface Station {
+	id: string;
+	name: string | null;
+	type: string | null;
+	system: { address: string; name: string | null; position_ly: readonly number[] } | null;
+	distance_ly: number;
+	arrival_ls: number | null;
+	pads: Record<PadSize, number | null>;
+	largest_pad: PadSize | null;
+	buy_price?: number;
+	sell_price?: number;
+	supply?: number;
+	demand?: number;
+	updated_at: string;
+	docked_at: string | null;
+	market_at: string | null;
+	modules_at: string | null;
+	ships_at: string | null;
+}
+const stationRows = (payload: unknown, time: "market_at" | "updated_at") => rowsOf<Station>(payload, ({ system, pads, ...found }) => ({
+	...found,
+	system_address: system?.address ?? "",
+	system_name: system?.name,
+	coords: system?.position_ly,
+	market_id: found.id,
+	station_name: found.name,
+	station_type: found.type && words(found.type),
+	pad_inferred: pads.large === null,
+	distance_to_arrival_ls: found.arrival_ls,
+	observed: found[time],
+}), "rows");
+
+/** Ages are whole hours there, and rounding up leaves nothing out. */
+const daysToHours = (days: unknown) => Math.ceil(Number(days) * 24);
+const stationFilter = ({ min_pad, max_arrival_ls, include_carriers }: Values) => ({
+	include_carriers,
+	...(min_pad !== undefined && { min_pad }),
+	...(max_arrival_ls !== undefined && { max_arrival_ls }),
+});
+const nearRequest = (search: string, { radius_ly, limit }: Values, center: Position | undefined, filter: object): SearchRequest => ({
+	path: `/v1/dashboard/search/galaxy/${search}`,
+	body: { radius_ly, limit: Number(limit), ...(center && { center }), filter },
+});
 
 /** Sorts a copy. Ties keep the API's order and unknown values stay last both ways. */
 export function sortRows(rows: readonly Row[], { value }: Column, descending: boolean) {
@@ -199,59 +237,80 @@ export function sortRows(rows: readonly Row[], { value }: Column, descending: bo
 	}).map(({ row }) => row);
 }
 
+const orders = [["distance", "Nearest first"], ["price", "Best price first"]] as const;
+
 const commodities: Mode = {
 	id: "commodities", label: "Commodities", near: true, noun: ["market", "markets"],
 	fields: [
-		{ key: "commodity", label: "Commodity", hint: "The full name, for example Gold.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, required: true, initial: "" },
+		{ key: "commodity", label: "Commodity", hint: "The full name, for example Gold.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "commodity", required: true, initial: "" },
 		{ key: "side", label: "I want to", kind: "choice", initial: "buy", options: [["buy", "Buy"], ["sell", "Sell"]] },
-		{ key: "min_stock", label: "Minimum stock", kind: "number", min: 0, integer: true, initial: "1", active: buying },
-		{ key: "min_demand", label: "Minimum demand", kind: "number", min: 0, integer: true, initial: "1", active: draft => !buying(draft) },
+		{ key: "min_stock", label: "Minimum stock", kind: "number", min: 0, max: most, integer: true, initial: "1", active: buying },
+		{ key: "min_demand", label: "Minimum demand", kind: "number", min: 0, max: most, integer: true, initial: "1", active: draft => !buying(draft) },
 		{ key: "quantity", label: "Units to sell", hint: "Shows whether demand covers your cargo.", kind: "number", min: 0, integer: true, initial: "", active: draft => !buying(draft) },
-		radius, minPad, inferredPads, maxArrival, maxAge, carriers("true"), limit,
+		{ key: "buy_order", label: "Order", kind: "choice", options: orders, initial: "distance", active: buying },
+		{ key: "sell_order", label: "Order", kind: "choice", options: orders, initial: "price", active: draft => !buying(draft) },
+		radius, minPad, maxArrival, maxAge, carriers("true"), limit,
 	],
-	request: ({ max_age_days, ...values }, center) => ({
-		path: "/v1/dashboard/search/commodities",
-		body: {
-			...values,
-			limit: Number(values.limit),
-			// Without a minimum this filters nothing, but buy results then report pads and arrival distance.
-			...(values.min_pad === undefined && { allow_inferred_pads: true }),
-			...(max_age_days !== undefined && { max_age_seconds: Math.round(Number(max_age_days) * 86_400) }),
-			...(center && { center }),
-		},
+	request: (values, center) => nearRequest("markets", values, center, {
+		commodity: values.commodity,
+		side: values.side,
+		min_quantity: values.min_stock ?? values.min_demand,
+		order: values.buy_order ?? values.sell_order,
+		...(values.max_age_days !== undefined && { max_market_age_hours: daysToHours(values.max_age_days) }),
+		station: stationFilter(values),
 	}),
-	rows: payload => rowsOf<Row & { timestamp?: string }>(payload, row => ({ ...row, observed: row.timestamp })),
+	rows: payload => stationRows(payload, "market_at"),
 	limit: values => Number(values.limit),
 	columns: values => values.side === "sell" ? [
 		station, system, distance, amount("price", "Sell price (Cr)", row => row.sell_price), amount("demand", "Demand", row => row.demand),
 		...(values.quantity === undefined ? [] : [{
-			key: "covers", label: "Covers cargo", value: row => row.demand_covers === undefined ? null : row.demand_covers ? "Yes" : "No",
+			key: "covers", label: "Covers cargo", value: row => row.demand == null ? null : row.demand >= Number(values.quantity) ? "Yes" : "No",
 		} satisfies Column]),
 		pad, arrival, observed,
 	] : [
-		station, system, distance, amount("price", "Buy price (Cr)", row => row.commodity?.buyPrice, false),
-		amount("stock", "Stock", row => row.commodity?.stock), pad, arrival, observed,
+		station, system, distance, amount("price", "Buy price (Cr)", row => row.buy_price, false),
+		amount("stock", "Stock", row => row.supply), pad, arrival, observed,
 	],
-	order: values => values.side === "sell" ? { text: "Highest price first.", sort: { column: "price", descending: true } } : nearest,
-	widen: "Check the commodity name, or try a larger radius and looser limits.",
+	order: ({ side, buy_order, sell_order }) => (buy_order ?? sell_order) !== "price" ? nearest :
+		{ text: side === "sell" ? "Highest price first." : "Lowest price first.", sort: { column: "price", descending: side === "sell" } },
+	widen: "Try a larger radius and looser limits.",
 };
 
 const stations: Mode = {
 	id: "stations", label: "Stations", near: true, noun: ["station", "stations"],
 	fields: [
-		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", kind: "many", options: stationServices, required: true, initial: "" },
-		radius, minPad, inferredPads, maxArrival, carriers("false"), limit,
+		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", kind: "many", options: stationServices, initial: "" },
+		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },
+		{ key: "module_class", label: "Module class", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...Array.from({ length: 9 }, (_, size) => [String(size), String(size)] as const)] },
+		{ key: "module_rating", label: "Module rating", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...[..."ABCDEFGHI"].map(rating => [rating, rating] as const)] },
+		{ key: "ship", label: "Sells ship", hint: "The full name, for example Anaconda.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "ship", initial: "" },
+		radius, minPad, maxArrival,
+		{ ...maxAge, hint: "Of the lists of what you search for." },
+		carriers("false"), limit,
 	],
-	request: (values, center) => ({
-		path: "/v1/dashboard/search/stations",
-		body: { ...values, limit: Number(values.limit), ...(center && { center }) },
+	request: (values, center) => nearRequest("stations", values, center, {
+		...(values.services !== undefined && { services: values.services }),
+		...(values.module !== undefined && { modules: [{
+			name: values.module,
+			...(values.module_class !== undefined && { class: Number(values.module_class) }),
+			...(values.module_rating !== undefined && { rating: values.module_rating }),
+		}] }),
+		...(values.ship !== undefined && { ships: [values.ship] }),
+		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
+		...stationFilter(values),
 	}),
-	// Each station fact has its own clock; the age shown is the service list's.
-	rows: payload => rowsOf<Row & { observed_at?: Record<string, string | null> }>(payload, row => ({ ...row, observed: row.observed_at?.matching_services })),
+	rows: payload => stationRows(payload, "updated_at"),
 	limit: values => Number(values.limit),
-	columns: () => [station, system, distance, pad, arrival, observed],
+	// Each list has its own clock, and what was searched for decides which ones count.
+	columns: ({ services, module, ship }) => [
+		station, system, distance, pad, arrival,
+		...(services === undefined ? [] : [seen("docked", "Services seen", row => row.docked_at)]),
+		...(module === undefined ? [] : [seen("outfitting", "Outfitting seen", row => row.modules_at)]),
+		...(ship === undefined ? [] : [seen("shipyard", "Shipyard seen", row => row.ships_at)]),
+		...((services ?? module ?? ship) === undefined ? [observed] : []),
+	],
 	order: () => nearest,
-	widen: "Try fewer services, a larger radius or looser limits.",
+	widen: "Try a larger radius or looser limits.",
 };
 
 const daysToSeconds = (value: unknown) => Math.round(Number(value) * 86_400);
@@ -305,18 +364,47 @@ const systems: Mode = {
 };
 
 const kind = (wanted: string) => (draft: Readonly<Record<string, string>>) => draft.kind === wanted;
-const anyOf = (names: readonly string[]) => [["", "Any"], ...names.map(name => [name, name] as const)] as const;
+const anyOf = (names: readonly string[]) => [["", "Any"], ...names.map(name => [name, words(name)] as const)] as const;
 
 const body: Column = {
 	key: "body", label: "Body", value: row => row.body_name ?? (row.body_id === undefined ? null : `Body ${row.body_id}`),
 	cell: row => <>{row.body_name ?? `Body ${row.body_id}`}{row.sub_type && <small>{row.sub_type}</small>}</>,
 };
 const landable: Column = { key: "landable", label: "Landable", value: row => row.landable == null ? null : row.landable ? "Yes" : "No" };
-const mapped = amount("value", "Mapped value (Cr)", row => row.est_value_mapped);
+const mapped = amount("value", "Mapped value (Cr)", row => row.value_cr);
 const genusColumn: Column = {
 	key: "genera", label: "Genera",
-	value: row => row.confirmation === "fss_only" ? "Not reported yet" : row.genus_names?.join(", ") || null,
+	value: row => row.genera?.map(words).join(", ") || "Not reported yet",
 };
+
+/** Genera and their number are separate facts, so each is a filter of its own. */
+const biologyFilter = ({ genus, include_unconfirmed, min_bio_count }: Values) => [
+	...(genus === undefined ? [] : [{ name: genus, ...(include_unconfirmed === true && { include_unconfirmed }) }]),
+	...(genus !== undefined && min_bio_count === undefined ? [] :
+		[{ ...kindFilters.biology.signals[0], ...(min_bio_count !== undefined && { min_count: min_bio_count }) }]),
+];
+
+function bodyRow(found: FoundBody, kind: BodyKind): Row {
+	const { count, genera } = biology(found.signals);
+	return {
+		system_address: found.system.address,
+		system_name: found.system.name,
+		coords: found.system.position_ly,
+		distance_ly: found.distance_ly,
+		body_id: String(found.body_id),
+		body_name: found.name,
+		sub_type: found.class && words(found.class),
+		landable: found.landable,
+		distance_to_arrival_ls: found.arrival_ls,
+		terraforming: found.terraforming && words(found.terraforming),
+		value_cr: found.value_cr,
+		biological_count: count,
+		genera,
+		gravity_g: found.gravity_g,
+		atmosphere: found.atmosphere && words(found.atmosphere),
+		observed: reportedAt(kind, found),
+	};
+}
 
 const exploration: Mode = {
 	id: "exploration", label: "Exploration", near: true, noun: ["body", "bodies"],
@@ -330,12 +418,12 @@ const exploration: Mode = {
 			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
 			kind: "toggle", initial: "false", active: draft => draft.kind === "biology" && draft.genus !== "",
 		},
-		{ key: "min_bio_count", label: "Minimum biological signals", kind: "number", min: 1, max: 4_294_967_295, integer: true, initial: "", active: kind("biology") },
+		{ key: "min_bio_count", label: "Minimum biological signals", kind: "number", min: 1, max: 32_767, integer: true, initial: "", active: kind("biology") },
 		{ key: "max_gravity_g", label: "Maximum gravity (g)", kind: "number", min: 0, initial: "", active: kind("biology") },
 		{ key: "atmosphere", label: "Atmosphere", kind: "choice", options: anyOf(atmospheres), initial: "", active: kind("biology") },
 		{
 			key: "min_value", label: "Minimum mapped value (Cr)", hint: "An estimate that assumes others scanned and mapped the body first.",
-			kind: "number", min: 0, integer: true, initial: "", active: kind("value"),
+			kind: "number", min: 0, max: most, integer: true, initial: "", active: kind("value"),
 		},
 		{ key: "sort", label: "Order", kind: "choice", options: [["distance", "Nearest first"], ["value", "Highest value first"]], initial: "distance", active: kind("value") },
 		{
@@ -345,24 +433,26 @@ const exploration: Mode = {
 		{ key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
 		maxAge, radius, limit,
 	],
-	request: ({ max_age_days, ...values }, center) => ({
-		path: "/v1/dashboard/search/exploration",
-		body: {
-			...values,
-			limit: Number(values.limit),
-			...(max_age_days !== undefined && { max_age_seconds: daysToSeconds(max_age_days) }),
-			...(center && { center }),
-		},
+	request: (values, center) => nearRequest("bodies", values, center, {
+		...kindFilters[values.kind as BodyKind],
+		...(values.kind === "biology" && { signals: biologyFilter(values) }),
+		...(values.min_value !== undefined && { min_value_cr: values.min_value }),
+		...(values.sort !== undefined && { order: values.sort }),
+		...(values.landable_only === true && { landable: true }),
+		...(values.atmosphere !== undefined && { atmospheres: [values.atmosphere] }),
+		...(values.max_gravity_g !== undefined && { max_gravity_g: values.max_gravity_g }),
+		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
+		...(values.max_age_days !== undefined && { max_age_hours: daysToHours(values.max_age_days) }),
 	}),
-	rows: payload => rowsOf<Row & { observed_at?: string | null }>(payload, row => ({ ...row, observed: row.observed_at })),
+	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind as BodyKind), "rows"),
 	limit: values => Number(values.limit),
 	columns: values => [
 		body, system, distance, arrival,
-		...(values.kind === "value" ? [mapped, { key: "terraform", label: "Terraforming", value: row => row.terraform_state || null } satisfies Column, landable] : []),
+		...(values.kind === "value" ? [mapped, { key: "terraform", label: "Terraforming", value: row => row.terraforming || null } satisfies Column, landable] : []),
 		...(values.kind === "biology" ? [
 			genusColumn, amount("signals", "Biological signals", row => row.biological_count),
 			{ ...amount("gravity", "Gravity (g)", row => row.gravity_g, false), cell: row => row.gravity_g?.toLocaleString("en-US", { maximumFractionDigits: 2 }) } satisfies Column,
-			{ key: "atmosphere", label: "Atmosphere", value: row => row.atmosphere_type || null } satisfies Column, landable,
+			{ key: "atmosphere", label: "Atmosphere", value: row => row.atmosphere || null } satisfies Column, landable,
 		] : []),
 		observed,
 	],

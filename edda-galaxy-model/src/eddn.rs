@@ -39,9 +39,12 @@ pub enum Message {
 	Nothing(&'static str),
 }
 
-/// Why a message of a schema that this module does not know has nothing. New kinds
-/// of messages show up here first.
+/// Why a message has [`Message::Nothing`]: senders mark it as a test.
+pub const TEST: &str = "a test message";
+/// The model does not know the schema. New kinds of messages show up here first.
 pub const UNKNOWN_SCHEMA: &str = "an unknown schema";
+/// The model reads no journal message of its event.
+pub const UNKNOWN_EVENT: &str = "an event without facts for the model";
 
 #[derive(Deserialize)]
 struct Envelope<'a> {
@@ -401,7 +404,7 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 		return Ok(Message::Nothing("not an EDDN schema"));
 	};
 	if schema.ends_with("/test") {
-		return Ok(Message::Nothing("a test message"));
+		return Ok(Message::Nothing(TEST));
 	}
 	// Legacy is another galaxy. Interfaces of the live game name themselves.
 	let version = envelope.header.game_version.as_deref().unwrap_or_default();
@@ -419,7 +422,7 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 					}
 					Some("Scan") => scan(serde_json::from_str(text)?)?,
 					Some("SAASignalsFound") => body_signals(serde_json::from_str(text)?)?,
-					_ => Message::Nothing("an event without facts for the model"),
+					_ => Message::Nothing(UNKNOWN_EVENT),
 				}
 			}
 			"scanbarycentre/1" => barycenter(serde_json::from_str(text)?)?,

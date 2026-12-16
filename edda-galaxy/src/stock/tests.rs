@@ -1,7 +1,7 @@
 use super::*;
 use crate::{expand_provenance, ingest_eddn, migrate, migrate_online};
 use edda_test_support::IsolatedPostgres;
-use serde_json::json;
+use serde_json::{Map, json};
 
 const DAY_1: &str = "2026-10-01T00:00:00Z";
 const DAY_2: &str = "2026-10-02T00:00:00Z";
@@ -345,119 +345,6 @@ async fn a_list_moves_its_station_only_forward_and_keeps_its_row() -> Result<()>
 	Ok(())
 }
 
-type Search<'q, T> = sqlx::query::QueryScalar<'q, sqlx::Postgres, T, sqlx::postgres::PgArguments>;
-fn search<T>(sql: &str, sparse: bool) -> Search<'_, T>
-where
-	(T,): for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
-{
-	sqlx::query_scalar(sql)
-		.bind("module")
-		.bind("int_rare")
-		.bind(0.0)
-		.bind(0.0)
-		.bind(0.0)
-		.bind(100.0)
-		.bind(20_i64)
-		.bind(sparse)
-}
-
-#[tokio::test]
-#[ignore = "requires owned isolated PostgreSQL"]
-async fn searches_start_from_stations_or_systems_and_agree() -> Result<()> {
-	let mut pg = IsolatedPostgres::start().await?;
-	let mut db = pg.create_database().await?.connect().await?;
-	migrate_online(&mut db).await?;
-	sqlx::query("SET statement_timeout='60s'")
-		.execute(&mut db)
-		.await?;
-	// Station 1000+n is n light years away. Every third has no system address.
-	// The systems of stations 1010 and 1011 share a name.
-	sqlx::raw_sql(
-		"INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance)
-		 SELECT 'live','system',n::text,jsonb_build_object(
-			'name','System '||CASE n WHEN 11 THEN 10 ELSE n END,'coords',jsonb_build_array(n,0,0)),'{}'
-		 FROM generate_series(1,2000) n;
-		 INSERT INTO edda_galaxy.entity(world,kind,key,data,provenance)
-		 SELECT 'live','station',(1000+n)::text,jsonb_build_object('name','Port '||n,'position',
-			jsonb_build_object('system','System '||CASE n WHEN 11 THEN 10 ELSE n END)
-			|| CASE WHEN n%3=2 THEN '{}' ELSE jsonb_build_object('systemAddress',n::text) END),'{}'
-		 FROM generate_series(1,2000) n;
-		 INSERT INTO edda_galaxy.station_stock(observed_at,source,market_id,kind,symbols)
-		 SELECT '2026-10-01T00:00:00Z',3,(1000+n)::text,'module',
-			ARRAY(SELECT 'int_fixture'||s FROM generate_series(1,40) s)
-				|| CASE WHEN n%2=1 THEN ARRAY['int_half'] ELSE '{}' END
-				|| CASE WHEN n%40=5 THEN ARRAY['int_rare'] ELSE '{}' END
-		 FROM generate_series(1,2000) n",
-	)
-	.execute(&mut db)
-	.await?;
-	sqlx::query("VACUUM ANALYZE edda_galaxy.entity,edda_galaxy.station_stock")
-		.execute(&mut db)
-		.await?;
-	let markets = |rows: Vec<Value>| -> Vec<u64> {
-		rows.iter()
-			.map(|row| row["market_id"].as_str().unwrap().parse().unwrap())
-			.collect()
-	};
-	let origin = [0.0; 3];
-	let half = find_stock(&mut db, Kind::Module, "Int_Half", origin, 100.0, 7).await?;
-	assert_eq!(
-		half[0],
-		json!({"market_id":"1001","station_name":"Port 1","station_type":null,"system_address":"1",
-			"system_name":"System 1","coords":[1,0,0],"distance_ly":1,
-			"observed_at":"2026-10-01T00:00:00.000000Z"})
-	);
-	// Station 1011 has only a name that two systems share.
-	assert_eq!(markets(half), [1001, 1003, 1005, 1007, 1009, 1013, 1015]);
-	let rare = find_stock(&mut db, Kind::Module, "$int_rare_name;", origin, 100.0, 9).await?;
-	assert_eq!(markets(rare), [1005, 1045, 1085]);
-	for (kind, name) in [(Kind::Module, "int_none"), (Kind::Ship, "int_half")] {
-		let rows = find_stock(&mut db, kind, name, origin, 50.0, 9).await?;
-		assert_eq!(rows, [] as [Value; 0]);
-	}
-	assert!(
-		find_stock(&mut db, Kind::Ship, "a", origin, 100.1, 9)
-			.await
-			.is_err()
-	);
-
-	// Either start finds the same stations, through its own indexes.
-	let sql = include_str!("../stock_search.sql");
-	let mut found = Vec::new();
-	for (sparse, indexes) in [
-		(
-			true,
-			[
-				"galaxy_station_stock_symbols",
-				"entity_pkey",
-				"galaxy_system_name",
-			],
-		),
-		(
-			false,
-			[
-				"galaxy_system_xz",
-				"galaxy_station_address",
-				"galaxy_station_system",
-			],
-		),
-	] {
-		let explain = format!("EXPLAIN {sql}");
-		let plan: Vec<String> = search(&explain, sparse).fetch_all(&mut db).await?;
-		let plan = plan.join("\n");
-		for index in indexes {
-			assert!(plan.contains(index), "{sparse} {index}: {plan}");
-		}
-		assert!(!plan.contains("Seq Scan on entity"), "{plan}");
-		let rows: Vec<Value> = search(sql, sparse).fetch_all(&mut db).await?;
-		found.push(rows);
-	}
-	assert_eq!(found[0].len(), 3);
-	assert_eq!(found[0], found[1]);
-	pg.stop().await?;
-	Ok(())
-}
-
 #[tokio::test]
 #[ignore = "requires owned isolated PostgreSQL"]
 async fn the_table_is_added_after_later_migrations() -> Result<()> {
@@ -552,4 +439,37 @@ async fn a_concurrent_visit_keeps_its_system_address() -> Result<()> {
 	drop((db, watch));
 	pg.stop().await?;
 	Ok(())
+}
+
+/// What a station sells, and the materials a fleet carrier buys. Each list has
+/// the time it was last seen, and lists of materials have `items` with the price
+/// and quantity of each symbol. A kind without a report is absent, and an empty
+/// list means that nothing was offered. The result is `None` for an unknown
+/// station.
+pub(super) async fn read_station_stock(
+	db: &mut PgConnection,
+	market_id: u64,
+) -> Result<Option<Value>> {
+	let rows: Vec<(Value, Option<String>, Option<Value>)> = sqlx::query_as(
+		"SELECT jsonb_build_object('market_id',e.key,'station_name',e.data->'name',
+				'station_type',e.data->'type','system_name',e.data->'position'->'system',
+				'system_address',e.data->'position'->'systemAddress'),
+			k.kind,jsonb_build_object('symbols',k.symbols,
+				'observed_at',to_char(k.observed_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'))
+				|| CASE WHEN k.items IS NULL THEN '{}' ELSE jsonb_build_object('items',k.items) END
+		 FROM edda_galaxy.entity e LEFT JOIN edda_galaxy.station_stock k ON k.market_id=e.key
+		 WHERE e.world='live' AND e.kind='station' AND e.key=$1",
+	)
+	.bind(market_id.to_string())
+	.fetch_all(db)
+	.await?;
+	let Some((mut station, ..)) = rows.first().cloned() else {
+		return Ok(None);
+	};
+	let stock: Map<_, _> = rows
+		.into_iter()
+		.filter_map(|(_, kind, list)| Some((kind?, list?)))
+		.collect();
+	station["stock"] = stock.into();
+	Ok(Some(station))
 }

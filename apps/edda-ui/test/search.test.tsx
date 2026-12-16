@@ -4,25 +4,27 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
-import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
+import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, words, type Row } from "../src/next/search-modes";
 import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
+import { postOrigin } from "./next-fixtures";
 
 const address = "18446744073709551615";
 const market = "9007199254740993";
-const commodityPath = "/v1/dashboard/search/commodities";
-const stationPath = "/v1/dashboard/search/stations";
+const commodityPath = "/v1/dashboard/search/galaxy/markets";
+const stationPath = "/v1/dashboard/search/galaxy/stations";
 const systemPath = "/v1/dashboard/search/systems";
-const explorationPath = "/v1/dashboard/search/exploration";
+const explorationPath = "/v1/dashboard/search/galaxy/bodies";
 const [commodities, stations, systems, exploration] = modes;
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 
-// Raw JSON, so that identities above 2^53 arrive as bare numbers too.
-const commodityRow = (name: string, fields: object = {}) => ({
-	system_address: "42", system_name: `${name} System`, market_id: "7", station_name: `${name} Port`, station_type: "Orbis Starport",
-	distance_ly: 12.345, commodity: { stock: 500, buyPrice: 9000 }, timestamp: days(3), landing_pads: { small: 4, medium: 2, large: 1 },
-	pad_basis: "observed", distance_to_arrival_ls: 320, ...fields,
+const stationRow = (name: string, fields: object = {}) => ({
+	id: "7", name: `${name} Port`, type: "orbis", system: { address: "42", name: `${name} System`, position_ly: [1, 2, 3] },
+	distance_ly: 12.345, arrival_ls: 320, pads: { small: 4, medium: 2, large: 1 }, largest_pad: "large",
+	updated_at: days(1), docked_at: days(2), market_at: days(3), modules_at: null, ships_at: null, ...fields,
 });
+const marketRow = (name: string, fields: object = {}) =>
+	stationRow(name, { commodity: "Gold", buy_price: 9000, sell_price: 0, supply: 500, demand: 0, ...fields });
 const confirmed = {
 	kind: "last_confirmed_commander", transport_gap: true,
 	location: { system_name: "Fixture Reach", observation: { observed_at: days(2) } },
@@ -31,6 +33,8 @@ const confirmed = {
 interface Call { path: string; method: string; body?: Record<string, unknown>; query: URLSearchParams }
 interface Page {
 	calls: Call[];
+	/** The vocabularies whose names the page asked for. */
+	terms: string[];
 	client: QueryClient;
 	router: ReturnType<typeof dashboardRouter>;
 	all: <T extends Element = HTMLElement>(selector: string) => T[];
@@ -49,15 +53,23 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 	const window = new Window({ url: `http://fixture.test${path}` });
 	if (!trusted) window.localStorage.setItem("edda.readerToken", "synthetic-reader-credential-only");
 	const calls: Call[] = [];
+	const terms: string[] = [];
 	const globals = {
 		window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {},
 		fetch: async (target: string, init: RequestInit = {}) => {
 			const url = new URL(target, "http://fixture.test");
 			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: trusted });
+			if (init.method === "POST" && postOrigin(init, url.origin) !== url.origin) {
+				return Response.json({ error: "dashboard_origin_refused" }, { status: 403 });
+			}
 			const call: Call = {
 				path: url.pathname, method: init.method ?? "GET", query: url.searchParams,
 				body: init.body ? JSON.parse(String(init.body)) : undefined,
 			};
+			if (url.pathname === "/v1/dashboard/search/galaxy/terms") {
+				terms.push(String(call.body!.vocabulary));
+				return Response.json({ terms: ["Gold", "Grid Beam"] });
+			}
 			if (url.pathname.startsWith("/v1/dashboard/search/") || url.searchParams.get("limit") === "50") calls.push(call);
 			else if (url.pathname === "/v1/galaxy/systems" && !url.search) return Response.json({ error: "invalid_system_query" }, { status: 400 });
 			else if (!url.pathname.startsWith("/v1/galaxy/system")) return new Response(null, { status: 404 });
@@ -94,7 +106,7 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 		};
 		await waitFor(() => !trusted || all(".search-form").length);
 		await scenario({
-			calls, client, router, all, get, waitFor, type,
+			calls, terms, client, router, all, get, waitFor, type,
 			text: selector => get(selector).textContent!.replace(/\s+/g, " ").trim(),
 			set: (name, value) => type(`.search-form [name="${name}"]`, value),
 			click: (selector, text) => act(async () => {
@@ -124,12 +136,22 @@ const firstCells = ({ all }: Page) => all("tbody tr").map(row => row.querySelect
 
 test("option lists match the Rust lists", async () => {
 	const source = await Bun.file(`${import.meta.dir}/../../../edda-domain/src/query.rs`).text();
-	for (const [name, values] of [["STATION_SERVICES", stationServices], ["STAR_CLASSES", starClasses], ["ATMOSPHERES", atmospheres]] as const) {
-		const list = source.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))![1];
-		expect([...list.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...values]);
-	}
-	const names = source.match(/pub const GENERA: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)![1];
-	expect([...names.matchAll(/\("([^"]+)", "\$/g)].map(match => match[1])).toEqual([...genera]);
+	const classes = source.match(/pub const STAR_CLASSES: &\[&str\] = &\[([^\]]*)\]/)![1];
+	expect([...classes.matchAll(/"([^"]+)"/g)].map(match => match[1])).toEqual([...starClasses]);
+
+	const lists = await Bun.file(`${import.meta.dir}/../../../edda-galaxy-model/src/vocabulary/lists.rs`).text();
+	const services = lists.match(/STATION_SERVICE: Vocabulary =([^;]*);/)![1];
+	const key = (name: string) => name.toLowerCase().replace(/[^a-z\d]/g, "");
+	const spellings = new Map([...services.matchAll(/\((?:\s*)(\d+),([^\]]*)\]/g)]
+		.flatMap(([, code, names]) => [...names.matchAll(/"([^"]+)"/g)].map(name => [key(name[1]), code])));
+	expect(spellings.size).toBeGreaterThan(60);
+	expect(stationServices.filter(service => !spellings.has(key(service)))).toEqual([]);
+	expect(new Set(stationServices.map(service => spellings.get(key(service)))).size).toBe(stationServices.length);
+	const signals = lists.match(/BODY_SIGNAL: Vocabulary =([^;]*);/)![1];
+	expect([...signals.matchAll(/\(\s*1\d\d,\s*"([^"]+)"/g)].map(match => match[1])).toEqual(genera.map(genus => genus.toLowerCase().replaceAll(" ", "_")));
+	const gases = new Set([...lists.match(/const ATMOSPHERES: &\[&\[&str\]\] = &\[([^;]*)\];/)![1].matchAll(/&\["([^"]+)"/g)].map(match => key(match[1])));
+	expect(gases.size).toBeGreaterThan(15);
+	expect(atmospheres.filter(name => name !== "none" && !gases.has(key(name.replace(/^(hot )?thin /, ""))))).toEqual([]);
 });
 
 test("a search survives the URL in every mode, and defaults and hidden fields stay out of it", () => {
@@ -138,11 +160,13 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		parseSearch: (value: string) => Record<string, unknown>; stringifySearch: (value: Record<string, unknown>) => string;
 	};
 	for (const [mode, fields, url] of [
-		[commodities, { commodity: "Low Temperature Diamonds", side: "sell", quantity: "512", min_demand: "20", min_pad: "large", allow_inferred_pads: "true",
+		[commodities, { commodity: "Low Temperature Diamonds", side: "sell", quantity: "512", min_demand: "20", min_pad: "large", sell_order: "distance",
 			max_arrival_ls: "1000.5", max_age_days: "0.5", include_carriers: "false", radius_ly: "50", limit: "100", system: address },
-		`?mode=commodities&commodity=Low+Temperature+Diamonds&side=sell&min_demand=20&quantity=512&radius_ly=50&min_pad=large&allow_inferred_pads=true&max_arrival_ls=1000.5&max_age_days=0.5&include_carriers=false&limit=100&system=${address}`],
+		`?mode=commodities&commodity=Low+Temperature+Diamonds&side=sell&min_demand=20&quantity=512&sell_order=distance&radius_ly=50&min_pad=large&max_arrival_ls=1000.5&max_age_days=0.5&include_carriers=false&limit=100&system=${address}`],
 		[commodities, { commodity: "true", min_stock: "0" }, "?mode=commodities&commodity=%22true%22&min_stock=0"],
 		[stations, { services: "Refuel,Search and Rescue", include_carriers: "true" }, "?mode=stations&services=Refuel%2CSearch+and+Rescue&include_carriers=true"],
+		[stations, { module: "Frame Shift Drive", module_class: "5", module_rating: "A", ship: "Anaconda", max_age_days: "7" },
+			"?mode=stations&module=Frame+Shift+Drive&module_class=5&module_rating=A&ship=Anaconda&max_age_days=7"],
 		[systems, { q: address }, `?mode=systems&q=%22${address}%22`],
 		[systems, { star_classes: "K,DA", min_population: "1", max_population: "5000", allegiances: "Pilots Federation", min_bodies: "0", min_age_days: "30", radius_ly: "500", system: address },
 		`?mode=systems&min_population=1&max_population=5000&min_bodies=0&min_age_days=30&radius_ly=500&star_classes=K%2CDA&allegiances=Pilots+Federation&system=${address}`],
@@ -156,7 +180,7 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 		expect([read.mode.id, read.draft, read.invalid]).toEqual([mode.id, draft, {}]);
 		expect(stringifySearch(parseSearch(search))).toBe(url);
 	}
-	expect(encodeSearch(commodities, { ...emptyDraft(commodities), commodity: "Gold", quantity: "5", min_demand: "9", allow_inferred_pads: "true" }))
+	expect(encodeSearch(commodities, { ...emptyDraft(commodities), commodity: "Gold", quantity: "5", min_demand: "9", sell_order: "distance" }))
 		.toEqual({ mode: "commodities", commodity: "Gold" });
 	expect(decodeSearch(modes, {}).mode).toBe(commodities);
 });
@@ -195,28 +219,41 @@ test("handwritten links keep search text as written and small numbers survive", 
 test("each mode builds the request its route accepts", () => {
 	const request = (mode: typeof commodities, draft: Record<string, string>, center?: [number, number, number]) =>
 		mode.request(readDraft(mode, { ...emptyDraft(mode), ...draft }).values, center);
-	expect(request(commodities, { commodity: " Gold " })).toEqual({ path: commodityPath, body: {
-		commodity: "Gold", side: "buy", min_stock: 1, radius_ly: 100, limit: 20, include_carriers: true, allow_inferred_pads: true,
-	} });
+	expect(request(commodities, { commodity: " Gold " })).toEqual({ path: commodityPath, body: { radius_ly: 100, limit: 20, filter: {
+		commodity: "Gold", side: "buy", min_quantity: 1, order: "distance", station: { include_carriers: true },
+	} } });
 	expect(request(commodities, {
-		commodity: "Gold", side: "sell", min_stock: "40", min_demand: "30", quantity: "512", radius_ly: "", min_pad: "medium",
-		max_arrival_ls: "0", max_age_days: "1.5", include_carriers: "false", limit: "50",
-	}, [1, -2, 3.5])).toEqual({ path: commodityPath, body: {
-		commodity: "Gold", side: "sell", min_demand: 30, quantity: 512, radius_ly: 100, limit: 50, min_pad: "medium", allow_inferred_pads: false,
-		max_arrival_ls: 0, max_age_seconds: 129_600, include_carriers: false, center: [1, -2, 3.5],
+		commodity: "Gold", side: "sell", min_stock: "40", min_demand: "30", quantity: "512", radius_ly: "", min_pad: "medium", buy_order: "distance",
+		max_arrival_ls: "0", max_age_days: "1.51", include_carriers: "false", limit: "50",
+	}, [1, -2, 3.5])).toEqual({ path: commodityPath, body: { radius_ly: 100, limit: 50, center: [1, -2, 3.5], filter: {
+		commodity: "Gold", side: "sell", min_quantity: 30, order: "price", max_market_age_hours: 37,
+		station: { include_carriers: false, min_pad: "medium", max_arrival_ls: 0 },
+	} } });
+	expect(request(commodities, { commodity: "Gold", min_stock: "0", buy_order: "price" }).body!.filter).toMatchObject({ min_quantity: 0, order: "price" });
+	expect(request(stations, { services: "Repair,Refuel", min_pad: "large", module_class: "5" }, [0, 0, 0])).toEqual({ path: stationPath, body: {
+		radius_ly: 100, limit: 20, center: [0, 0, 0], filter: { services: ["Refuel", "Repair"], min_pad: "large", include_carriers: false },
 	} });
-	expect(request(stations, { services: "Repair,Refuel", min_pad: "large", allow_inferred_pads: "true" }, [0, 0, 0])).toEqual({ path: stationPath, body: {
-		services: ["Refuel", "Repair"], radius_ly: 100, limit: 20, min_pad: "large", allow_inferred_pads: true, include_carriers: false, center: [0, 0, 0],
-	} });
-	// The API refuses the cutoffs of another kind, so switching kinds must not send them.
+	expect(request(stations, { module: "Fuel Scoop", module_class: "0", module_rating: "B", ship: "Python", max_age_days: "2" }).body!.filter).toEqual({
+		modules: [{ name: "Fuel Scoop", class: 0, rating: "B" }], ships: ["Python"], max_age_hours: 48, include_carriers: false,
+	});
+	// The form hides the cutoffs of another kind, so switching kinds must not send them.
 	const everything = { genus: "Stratum", include_unconfirmed: "true", min_bio_count: "2", max_gravity_g: "0.5", atmosphere: "thin ammonia", min_value: "900000", sort: "value", landable_only: "true", max_age_days: "1" };
-	const common = { radius_ly: 100, limit: 20, max_age_seconds: 86_400 };
-	for (const [kind, body] of [
-		["first_footfall", {}],
-		["value", { min_value: 900_000, sort: "value", landable_only: true }],
-		["biology", { genus: "Stratum", include_unconfirmed: true, min_bio_count: 2, max_gravity_g: 0.5, atmosphere: "thin ammonia", landable_only: true }],
-	] as const) expect(request(exploration, { ...everything, kind })).toEqual({ path: explorationPath, body: { kind, ...common, ...body } });
-	expect(request(exploration, {})).toEqual({ path: explorationPath, body: { kind: "first_footfall", radius_ly: 100, limit: 20 } });
+	const bodies = (filter: object) => ({ path: explorationPath, body: { radius_ly: 100, limit: 20, filter } });
+	for (const [kind, filter] of [
+		["first_footfall", { no_footfall: true }],
+		["value", { min_value_cr: 900_000, order: "value", landable: true }],
+		["biology", {
+			signals: [{ name: "Stratum", include_unconfirmed: true }, { name: "biological", min_count: 2 }],
+			max_gravity_g: 0.5, atmospheres: ["thin ammonia"], landable: true,
+		}],
+	] as const) expect(request(exploration, { ...everything, kind })).toEqual(bodies({ ...filter, max_age_hours: 24 }));
+	expect(request(exploration, {})).toEqual(bodies({ no_footfall: true }));
+	expect(request(exploration, { kind: "value" })).toEqual(bodies({ min_value_cr: 0, order: "distance" }));
+	for (const [fields, signals] of [
+		[{}, [{ name: "biological" }]],
+		[{ min_bio_count: "3" }, [{ name: "biological", min_count: 3 }]],
+		[{ genus: "Brain Trees" }, [{ name: "Brain Trees" }]],
+	] as const) expect(request(exploration, { kind: "biology", ...fields })).toEqual(bodies({ signals }));
 	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
 	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { name_prefix: "Col 285 & more", limit: 20 } });
 	expect(request(systems, {
@@ -238,8 +275,8 @@ test("sorting keeps ties in the API's order and unknown values last both ways", 
 	const column = (key: string) => stations.columns({}).find(candidate => candidate.key === key)!;
 	const rows: Row[] = [
 		{ system_address: "1", station_name: "Port 10", distance_to_arrival_ls: null },
-		{ system_address: "2", station_name: "port 9", distance_to_arrival_ls: 30, pad_basis: "observed", landing_pads: { small: 2, medium: 0, large: 0 } },
-		{ system_address: "3", station_name: null, distance_to_arrival_ls: 0, pad_basis: "inferred_from_type", pad_inferred_from_type: "large" },
+		{ system_address: "2", station_name: "port 9", distance_to_arrival_ls: 30, largest_pad: "small" },
+		{ system_address: "3", station_name: null, distance_to_arrival_ls: 0, largest_pad: "large", pad_inferred: true },
 		{ system_address: "4", station_name: "Port 2", distance_to_arrival_ls: 30, observed: "0001-01-01T00:00:00Z" },
 	];
 	const order = (key: string, descending: boolean) => sortRows(rows, column(key), descending).map(row => row.system_address).join("");
@@ -251,27 +288,26 @@ test("sorting keeps ties in the API's order and unknown values last both ways", 
 
 test("a complete link searches near the commander, shows every fact and sorts on request", async () => {
 	const rows = [
-		commodityRow("Near", { system_address: address, distance_ly: 1 }),
-		commodityRow("Cheap", { market_id: "8", distance_ly: 5, commodity: { stock: 1_200_000, buyPrice: 100 }, timestamp: "0001-01-01T00:00:00Z", landing_pads: null, pad_basis: "inferred_from_type", pad_inferred_from_type: "medium" }),
-		commodityRow("Bare", { market_id: "9", distance_ly: 9, commodity: { stock: 3 }, landing_pads: null, pad_basis: null, distance_to_arrival_ls: null }),
+		marketRow("Near", { id: market, system: { address, name: "Near System", position_ly: [1.25, -2, 3] }, distance_ly: 1 }),
+		marketRow("Cheap", { id: "8", distance_ly: 5, supply: 1_200_000, buy_price: 100, market_at: "0001-01-01T00:00:00Z",
+			pads: { small: null, medium: null, large: null }, largest_pad: "medium" }),
+		marketRow("Bare", { id: "9", type: null, distance_ly: 9, supply: 3, pads: { small: null, medium: null, large: null }, largest_pad: null, arrival_ls: null }),
 	];
-	const payload = JSON.stringify({ results: rows, coverage: "partial", limitations: ["Observed public markets only."], center_context: confirmed })
-		.replace('"market_id":"7"', `"market_id":${market}`);
+	const payload = JSON.stringify({ rows, search_complete: true, searched_radius_ly: 9, center_context: confirmed });
 	await page("/search?mode=commodities&commodity=Gold", () => new Response(payload), async fixture => {
 		const { all, get, calls, click, text, waitFor } = fixture;
 		await waitFor(() => all("tbody tr").length === 3);
 		expect(calls).toHaveLength(1);
-		expect(calls[0]).toMatchObject({ path: commodityPath, method: "POST", body: { commodity: "Gold", side: "buy" } });
+		expect(calls[0]).toMatchObject({ path: commodityPath, method: "POST", body: { filter: { commodity: "Gold", side: "buy" } } });
 		expect(calls[0].body).not.toHaveProperty("center");
 		expect(text(status)).toBe("3 markets found. Nearest first.Centered on your last confirmed position, Fixture Reach (seen 2 days ago). Some journal data is missing, so you may have moved since.");
 		expect(text(".search-coverage")).toContain("Coverage is partial");
-		expect(text(".search-coverage")).toContain("Observed public markets only.");
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
-		expect(cells[0]).toEqual(["Near PortOrbis Starport", "Near SystemExplorer · Galaxy", "1", "9,000", "500", "Large", "320", "3 days ago"]);
-		expect(cells[1]).toEqual(["Cheap PortOrbis Starport", "Cheap SystemExplorer · Galaxy", "5", "100", "1,200,000", "MediumInferred", "320", "Unknown"]);
-		expect(cells[2].slice(3)).toEqual(["Unknown", "3", "Unknown", "Unknown", "3 days ago"]);
+		expect(cells[0]).toEqual(["Near PortOrbis", "Near SystemExplorer · Galaxy", "1", "9,000", "500", "Large", "320", "3 days ago"]);
+		expect(cells[1]).toEqual(["Cheap PortOrbis", "Cheap SystemExplorer · Galaxy", "5", "100", "1,200,000", "MediumInferred", "320", "Unknown"]);
+		expect(cells[2]).toEqual(["Bare Port", "Bare SystemExplorer · Galaxy", "9", "9,000", "3", "Unknown", "Unknown", "3 days ago"]);
 		expect(all("tbody tr:first-child a").map(link => [link.getAttribute("href"), link.getAttribute("aria-label")])).toEqual([
-			[`/explorer?system=${address}`, "Show Near System in the explorer"], [`/galaxy?system=${address}`, "Show Near System on the galaxy page"],
+			[`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System in the explorer"], [`/galaxy?system=${address}`, "Show Near System on the galaxy page"],
 		]);
 		const sorted = () => all("th[aria-sort]").map(cell => [cell.textContent, cell.getAttribute("aria-sort")]);
 		expect(sorted()).toEqual([["Distance (ly) ↑", "ascending"]]);
@@ -279,7 +315,7 @@ test("a complete link searches near the commander, shows every fact and sorts on
 		expect(firstCells(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
 		expect(sorted()).toEqual([["Buy price (Cr) ↑", "ascending"]]);
 		await click("thead button", "Buy price");
-		expect(firstCells(fixture)).toEqual(["Near Port", "Cheap Port", "Bare Port"]);
+		expect(firstCells(fixture)).toEqual(["Near Port", "Bare Port", "Cheap Port"]);
 		expect(sorted()).toEqual([["Buy price (Cr) ↓", "descending"]]);
 		await click("thead button", "Stock");
 		expect(firstCells(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
@@ -290,7 +326,7 @@ test("a complete link searches near the commander, shows every fact and sorts on
 });
 
 test("typing does not search; submitting does, and back, forward and links restore each search", async () => {
-	const empty = () => Response.json({ results: [], center_context: confirmed });
+	const empty = () => Response.json({ rows: [], center_context: confirmed });
 	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
@@ -320,7 +356,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 		await set("quantity", "64");
 		await submit();
 		await waitFor(() => calls.length === 3);
-		expect(calls[2].body).toMatchObject({ side: "sell", quantity: 64, radius_ly: 25 });
+		expect(calls[2].body).toMatchObject({ radius_ly: 25, filter: { side: "sell", min_quantity: 1 } });
 		await act(async () => router.history.back());
 		await waitFor(() => get<HTMLSelectElement>('[name="side"]').value === "buy");
 		await waitFor(() => text(status).startsWith("No matches."));
@@ -332,13 +368,12 @@ test("typing does not search; submitting does, and back, forward and links resto
 		await click(".search-modes a", "Stations");
 		await waitFor(() => all('[name="services"]').length === stationServices.length);
 		expect(router.history.location.href).toBe("/search?mode=stations&radius_ly=25");
-		expect(text(status)).toBe("");
-		await submit();
-		expect(text(".search-problem")).toBe("Choose at least one.");
+		// Every station will do until something is asked for.
+		await waitFor(() => calls.length === 4);
 		for (const service of ["Repair", "Refuel"]) await click(".search-options label", service);
 		await submit();
-		await waitFor(() => calls.length === 4);
-		expect(calls[3]).toMatchObject({ path: stationPath, body: { services: ["Refuel", "Repair"], radius_ly: 25, include_carriers: false } });
+		await waitFor(() => calls.length === 5);
+		expect(calls[4]).toMatchObject({ path: stationPath, body: { radius_ly: 25, filter: { services: ["Refuel", "Repair"], include_carriers: false } } });
 		expect(router.history.location.href).toBe("/search?mode=stations&services=Refuel%2CRepair&radius_ly=25");
 	});
 });
@@ -351,7 +386,7 @@ test("an unusable link explains itself and waits for a corrected search", async 
 		await set("radius_ly", "10");
 		await submit();
 		await waitFor(() => calls.length === 1);
-		expect(calls[0].body).toMatchObject({ side: "buy", radius_ly: 10 });
+		expect(calls[0].body).toMatchObject({ radius_ly: 10, filter: { side: "buy" } });
 	});
 	await page("/search?mode=treasure&commodity=Gold", () => Response.json({ results: [] }), async ({ calls, text }) => {
 		expect(text('.search-form [role="alert"]')).toContain("does not have that search");
@@ -363,11 +398,11 @@ test("a linked center is looked up by its full address before the search runs", 
 	const lookup = Promise.withResolvers<Response>();
 	await page(`/search?mode=stations&services=Repair&system=${address}`, call => {
 		if (call.path === `/v1/galaxy/system/${address}`) return lookup.promise;
-		return Response.json({ results: [commodityRow("Near", { observed_at: { matching_services: days(1), station_name: days(90) } })], center_context: { kind: "explicit_coordinates" } });
+		return Response.json({ rows: [stationRow("Near", { docked_at: days(1), updated_at: days(0) })], center_context: { kind: "explicit_coordinates" } });
 	}, async ({ all, calls, router, text, waitFor }) => {
 		expect(text(status)).toBe("Looking up the center system…");
 		expect(calls).toHaveLength(0);
-		await act(async () => lookup.resolve(new Response(`{"id64":${address},"name":"Far Reach","coords":{"x":1.5,"y":-2,"z":3}}`)));
+		await act(async () => lookup.resolve(Response.json({ address, name: "Far Reach", position_ly: [1.5, -2, 3], updated_at: null })));
 		await waitFor(() => all("tbody tr").length === 1);
 		expect(calls[0].body!.center).toEqual([1.5, -2, 3]);
 		expect(text(status)).toBe("1 station found. Nearest first.Centered on Far Reach.");
@@ -415,7 +450,7 @@ test("an unknown position asks for a center, and a chosen system supplies it", a
 
 test("each failure has its own message and next step", async () => {
 	for (const [code, error, message, retry] of [
-		[400, "invalid_commodity_query", "The API refused this search. Check the values", false],
+		[400, "invalid_system_query", "The API refused this search. Check the values", false],
 		[403, "dashboard_origin_refused", "Not authorized from this address. Open the dashboard at its own address", false],
 		[404, undefined, "The API does not have this search yet. Restart the API", false],
 		[429, undefined, "Search is busy. Other searches are still running.", true],
@@ -423,6 +458,7 @@ test("each failure has its own message and next step", async () => {
 		[503, "galaxy_query_timeout", "The search timed out. Try a smaller radius", true],
 		[503, "galaxy_query_unavailable", "Search is unavailable. Check that the API", true],
 		[503, "galaxy_unavailable", "Search has no galaxy database.", false],
+		[503, "typed_galaxy_unavailable", "The galaxy tables are not ready.", true],
 		[502, "upstream_unavailable", "Search is unavailable.", true],
 	] as const) {
 		let fail = true;
@@ -443,6 +479,54 @@ test("each failure has its own message and next step", async () => {
 	await page("/search?commodity=Gold", () => { throw new TypeError("network"); }, async ({ text, waitFor }) => {
 		await waitFor(() => text(status).startsWith("Search is unavailable."));
 	});
+});
+
+test("a name that the API does not know is explained in its words", async () => {
+	await page("/search?commodity=Golld", () => Response.json({ error: "refused", detail: 'unknown commodity "Golld"' }, { status: 400 }), async ({ all, text, waitFor }) => {
+		await waitFor(() => text(status).startsWith("The API refused"));
+		expect(text(status)).toBe('The API refused this search. Unknown commodity "Golld".');
+		expect(all(`${status} button`)).toHaveLength(0);
+	});
+});
+
+test("a module or ship shows when its list was seen, and the form suggests names", async () => {
+	const rows = [
+		stationRow("Near", { modules_at: days(4), ships_at: days(9) }),
+		stationRow("Moving", { id: "8", type: "fleet_carrier", largest_pad: "large", pads: { small: null, medium: null, large: null }, modules_at: days(5) }),
+	];
+	await page("/search?mode=stations&module=Fuel+Scoop&module_class=5&ship=Python", () => Response.json({ rows, search_complete: true, center_context: confirmed }), async ({ all, calls, get, set, submit, terms, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 2);
+		expect(calls[0].body!.filter).toMatchObject({ modules: [{ name: "Fuel Scoop", class: 5 }], ships: ["Python"] });
+		expect(all("thead th").map(cell => cell.textContent).slice(-2)).toEqual(["Outfitting seen", "Shipyard seen"]);
+		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
+			["Near PortOrbis", "Near SystemExplorer · Galaxy", "12.3", "Large", "320", "4 days ago", "9 days ago"],
+			["Moving PortFleet carrier", "Moving SystemExplorer · Galaxy", "12.3", "LargeInferred", "320", "5 days ago", "Unknown"],
+		]);
+		expect([...terms].sort()).toEqual(["module", "ship"]);
+		const names = get('[name="module"]').getAttribute("list")!;
+		expect([...document.getElementById(names)!.children].map(option => option.getAttribute("value"))).toEqual(["Gold", "Grid Beam"]);
+		// The class and rating belong to a module.
+		await set("module", "");
+		expect(all('[name="module_class"], [name="module_rating"]')).toHaveLength(0);
+		await set("ship", "");
+		await submit();
+		await waitFor(() => calls.length === 2 && text(status).startsWith("2 stations"));
+		expect(calls[1].body!.filter).toEqual({ include_carriers: false });
+		expect(all("thead th").at(-1)!.textContent).toBe("Observed");
+	});
+});
+
+test("a sale in order of price shows whether demand covers the cargo", async () => {
+	const rows = [marketRow("Rich", { sell_price: 60_000, demand: 700 }), marketRow("Poor", { id: "8", sell_price: 50_000, demand: 100 })];
+	await page("/search?commodity=Gold&side=sell&quantity=512&radius_ly=500", () => Response.json({
+		rows, search_complete: false, searched_radius_ly: 130.04, center_context: confirmed,
+	}), async ({ all, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 2);
+		expect(text(status)).toStartWith("2 markets found. Highest price first.The search ran out of time. Only results within 130 ly are complete.");
+		expect(all("tbody tr").map(row => [...row.children].slice(3, 6).map(cell => cell.textContent))).toEqual([["60,000", "700", "Yes"], ["50,000", "100", "No"]]);
+	});
+	expect(commodities.order({ side: "buy", buy_order: "price" }).text).toBe("Lowest price first.");
+	expect(words("settlement")).toBe("Settlement");
 });
 
 test("a refused reader token returns to the token prompt", async () => {
@@ -479,29 +563,33 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 
 test("exploration shows what each kind ranks by and never claims an unvisited body", async () => {
 	const bodyRow = (fields: object) => ({
-		system_address: address, system_name: "Aster", body_id: "3", body_name: "Aster 3", coords: [1, 2, 3], distance_ly: 3.74, sub_type: "Rocky body",
-		landable: true, distance_to_arrival_ls: 500, observed_at: days(1), ...fields,
+		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id: 3, name: "Aster 3", distance_ly: 3.74, class: "rocky_body",
+		landable: true, arrival_ls: 500, scanned_at: days(1), signals_at: days(5), genera_at: days(3), claims: { observed_at: days(2) }, ...fields,
 	});
-	const results: Record<string, object[]> = {
-		first_footfall: [bodyRow({ footfall_status: "no_footfall_reported", system_population: null }), bodyRow({ body_id: "4", body_name: null })],
-		value: [bodyRow({ est_value_mapped: 1_200_000, terraform_state: "Terraformable", landable: null })],
-		biology: [bodyRow({ genus_names: ["Stratum", "Tussock"], genuses: [], confirmation: "dss", biological_count: 2, gravity_g: 0.123, atmosphere_type: "thin ammonia" }),
-			bodyRow({ body_id: "5", genus_names: [], confirmation: "fss_only", biological_count: 1, gravity_g: null, atmosphere_type: null })],
-	};
-	await page("/search?mode=exploration&radius_ly=50", call => Response.json({ center_context: confirmed, search_complete: true, results: results[String(call.body!.kind)] }), async page => {
+	const results = [
+		[bodyRow({}), bodyRow({ body_id: 4, name: null })],
+		[bodyRow({ value_cr: 1_200_000, terraforming: "terraformable", landable: null })],
+		[
+			bodyRow({ signals: [{ name: "biological", count: 2 }, { name: "stratum", count: null }, { name: "brain_trees", count: null }], gravity_g: 0.123, atmosphere: "thin_ammonia" }),
+			bodyRow({ body_id: 5, signals: [{ name: "biological", count: 1 }], genera_at: null, gravity_g: null, atmosphere: null }),
+		],
+	];
+	let asked = 0;
+	await page("/search?mode=exploration&radius_ly=50", () => Response.json({ center_context: confirmed, search_complete: true, rows: results[asked++] }), async page => {
 		const { all, calls, set, submit, text, waitFor } = page;
 		const cells = () => all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		await waitFor(() => all("tbody tr").length === 2);
 		expect(text(status)).toContain("2 bodies found. Nearest first. A public scan reported no footfall at the time shown; someone may have landed since.");
 		expect(text(".search-view")).not.toMatch(/unvisited|never visited|undiscovered/i);
 		expect(firstCells(page)).toEqual(["Aster 3", "Body 4"]);
+		expect(cells()[0].at(-1)).toBe("2 days ago");
 		expect(all('[name="min_value"], [name="genus"], [name="landable_only"]')).toHaveLength(0);
 
 		await set("kind", "value");
 		await set("sort", "value");
 		await submit();
 		await waitFor(() => calls.length === 2 && all("tbody tr").length === 1);
-		expect(calls[1].body).toMatchObject({ kind: "value", sort: "value", radius_ly: 50 });
+		expect(calls[1].body).toEqual({ filter: { min_value_cr: 0, order: "value" }, radius_ly: 50, limit: 20 });
 		expect(cells()).toEqual([["Aster 3Rocky body", "AsterExplorer · Galaxy", "3.7", "500", "1,200,000", "Terraformable", "Unknown", "24 hours ago"]]);
 		expect(text(status)).toContain("1 body found. Highest value first.");
 
@@ -511,8 +599,10 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 		expect(all('[name="include_unconfirmed"]')).toHaveLength(1);
 		await submit();
 		await waitFor(() => calls.length === 3 && all("tbody tr").length === 2);
-		expect(calls[2].body).toEqual({ kind: "biology", genus: "Stratum", include_unconfirmed: false, landable_only: false, radius_ly: 50, limit: 20 });
-		expect(cells().map(row => row.slice(4, 9))).toEqual([["Stratum, Tussock", "2", "0.12", "thin ammonia", "Yes"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes"]]);
+		expect(calls[2].body).toEqual({ filter: { signals: [{ name: "Stratum" }] }, radius_ly: 50, limit: 20 });
+		expect(cells().map(row => row.slice(4))).toEqual([
+			["Stratum, Brain trees", "2", "0.12", "Thin ammonia", "Yes", "3 days ago"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes", "5 days ago"],
+		]);
 	});
 });
 
@@ -533,7 +623,7 @@ test("explorer links aim the camera at the system only when all coordinates are 
 	expect(explorerSearch(row([-9530.53125, -0.04, 64.28]))).toEqual({ system: address, t: "-9530.5,0,64.3", d: 60 });
 	for (const coords of [undefined, [1, null, 3], [1, 2]]) expect(explorerSearch(row(coords))).toEqual({ system: address });
 	await page("/search?mode=commodities&commodity=Gold", () => Response.json({
-		results: [commodityRow("Near", { system_address: address, coords: [1.25, -2, 3] })],
+		rows: [marketRow("Near", { system: { address, name: null, position_ly: [1.25, -2, 3] } })],
 	}), async ({ all, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 1);
 		const href = all('tbody a')[0].getAttribute("href")!;
@@ -561,7 +651,7 @@ test("submitting an earlier search again asks the API again", async () => {
 			await submit();
 			await waitFor(() => calls.length === index + 1 && text(status).startsWith("No matches."));
 		}
-		expect(calls.map(call => call.body!.commodity)).toEqual(["Gold", "Silver", "Gold"]);
+		expect(calls.map(call => (call.body!.filter as { commodity: string }).commodity)).toEqual(["Gold", "Silver", "Gold"]);
 		await act(async () => router.history.back());
 		await waitFor(() => text(status).startsWith("No matches."));
 		expect(calls).toHaveLength(3);
@@ -571,8 +661,8 @@ test("submitting an earlier search again asks the API again", async () => {
 test("a failed refresh of the center keeps the results", async () => {
 	let lookups = 0;
 	await page("/search?commodity=Gold&system=42", call => {
-		if (call.path !== "/v1/galaxy/system/42") return Response.json({ results: [commodityRow("Near")], center_context: { kind: "explicit_coordinates" } });
-		return lookups++ ? new Response(null, { status: 503 }) : Response.json({ id64: 42, name: "Aster", coords: { x: 1, y: 2, z: 3 } });
+		if (call.path !== "/v1/galaxy/system/42") return Response.json({ rows: [marketRow("Near")], center_context: { kind: "explicit_coordinates" } });
+		return lookups++ ? new Response(null, { status: 503 }) : Response.json({ address: "42", name: "Aster", position_ly: [1, 2, 3], updated_at: null });
 	}, async ({ all, client, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 1);
 		await act(async () => { await client.refetchQueries({ predicate: query => query.queryKey[0] !== "search" }); });

@@ -20,7 +20,7 @@ ignored `.edda/plans/`.
 | Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edda-commander-state`, `edda-ingest-api` |
 | Open and recently ended missions | [missions](MISSIONS.md) | `edda-commander-state`, `edda-ingest-api` |
 | What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edda-commander-state` |
-| Commodity buying, cargo, construction | [galaxy queries](GALAXY-QUERY.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edda-galaxy`, `edda-files`, `edda-ingest-api` |
+| Commodity buying, cargo, construction | [galaxy searches](GALAXY-SEARCH.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edda-galaxy`, `edda-files`, `edda-ingest-api` |
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edda-colonisation/SKILL.md); personal state in ignored `.edda/plans/` | Research plus Edda observations; no exact production simulator |
 | Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edda-catalog`, `edda-search`, `edda-sources` |
@@ -39,16 +39,18 @@ and cache hydration feed it. Its coverage is independent of the galaxy store.
 
 **Retained galaxy store, implemented here:** `edda_galaxy` retains selected whole
 systems in gzip `bytea` batches, with address-to-chunk membership and an independent
-JSONB entity/evidence projection for EDDN and commodity queries. Sync admission
+JSONB entity/evidence projection for EDDN. Sync admission
 uses an immutable inclusive axis-aligned box or an explicit galaxy-wide scope.
-The public commodity query does not join the private `Market.json` history in
-this checkout. [Galaxy storage](design/GALAXY-STORAGE.md) says what each table
+Searches of markets and stations read the typed schema instead, and do not join
+the private `Market.json` history. [Galaxy storage](design/GALAXY-STORAGE.md) says what each table
 holds and describes the typed schema that replaces them. The
 [model crate](../edda-galaxy-model) has its names, codes and units, and
 [reads both sources](design/GALAXY-SOURCES.md) into them. The
 [store crate](../edda-galaxy-store) creates, loads and merges the typed tables in
 the PostgreSQL schema `galaxy`, and the [search crate](../edda-galaxy-search)
-[answers questions](design/GALAXY-STORAGE.md#searches) from them.
+[answers questions](design/GALAXY-STORAGE.md#searches) from them. A sync root
+[writes to one of the two](GALAXY-SYNC.md#choose-the-tables), and `configure-store`
+changes which.
 
 **Tiered V1, integrated opt-in implementation:** consult
 [operator preparation](GALAXY-TIERED-V1-OPERATIONS.md) and the local

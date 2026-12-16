@@ -23,6 +23,7 @@ mod footfall_replay;
 mod gaps;
 mod import_hold;
 mod import_progress;
+mod live;
 mod old_galaxy;
 mod parser;
 #[cfg(test)]
@@ -32,6 +33,7 @@ mod patience;
 mod patience_tests;
 mod performance;
 pub use performance::report::SQL as PERFORMANCE_REPORT_SQL;
+mod projection;
 mod refusal;
 mod replay;
 mod reporting;
@@ -43,6 +45,10 @@ mod spansh_chain;
 #[cfg(test)]
 mod spool_tests;
 mod status;
+mod store;
+mod typed_import;
+#[cfg(test)]
+mod typed_tests;
 use anyhow::{Context, Result, ensure};
 use download::Artifact;
 use edda_eddn::{
@@ -55,6 +61,7 @@ use edda_galaxy::ArchiveNeeds;
 use edda_galaxy::storage_limit::{self, CONFIG_FILE, DiskFloor, StorageLimit, check_space};
 use edda_galaxy::write_timing::{Phase, observe_blocking, record, tick};
 use patience::Patience;
+use projection::Projection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use spansh_chain::MonthMode;
@@ -69,6 +76,7 @@ use std::{
 	time::{Duration, Instant},
 };
 use storage::{atomic, load, lock};
+use store::Store;
 #[cfg(test)]
 use {
 	clap::Parser,
@@ -104,6 +112,9 @@ struct Progress {
 	skipped_identical: u64,
 	ordinal: u64,
 	complete: bool,
+	/// Another program merged the dump, so its observations are not measured.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	merged_elsewhere: bool,
 }
 impl Progress {
 	fn load(path: &Path, scope_hash: &str) -> Result<Self> {
@@ -396,13 +407,29 @@ fn rewind(root: &Path, queue: &spool::Reader, sequence: u64) -> Result<u64> {
 	atomic(&root.join("ack.json"), &ack)?;
 	Ok(ack)
 }
+/// Moves the ACK back to `through` if it is ahead, so that the messages in
+/// between are projected again. Returns how many at the start are deleted.
+fn resume_after(root: &Path, queue: &spool::Reader, through: u64) -> Result<u64> {
+	let ack = storage::ack(root)?;
+	if ack <= through {
+		return Ok(0);
+	}
+	match queue.next_retained(through + 1, ack)? {
+		Some(next) => {
+			rewind(root, queue, next)?;
+			Ok(next - through - 1)
+		}
+		None => Ok(ack - through),
+	}
+}
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
 const READING: &str = "reading the spool";
 const BUDGET: &str = "checking the storage budget";
 /// Everything a worker holds once it may project.
 struct Started {
 	limit: StorageLimit,
-	scope: scope::Scope,
-	connection: sqlx::PgConnection,
+	intake: String,
+	projection: Projection,
 	budget: budget::Monitor,
 	ack: u64,
 	checkpoint: checkpoint::Worker,
@@ -418,7 +445,7 @@ async fn start_worker(
 	patience: &mut Patience,
 ) -> Result<Started> {
 	let root = connections.root();
-	let (limit, scope, held_lock) = patience
+	let (limit, scope, store, held_lock) = patience
 		.run("starting on the spool", async || {
 			ensure!(spool::exists(root)?, "run init first");
 			let limit = StorageLimit::load(root)?;
@@ -427,32 +454,43 @@ async fn start_worker(
 				scope::Scope::load(root).context("configure-scope required before projection")?;
 			let locked = lock(root, "worker.lock").map_err(held)?;
 			queue.read(|_| Ok(()))?;
-			Ok((limit, scope, locked))
+			Ok((limit, scope, Store::load(root)?, locked))
 		})
 		.await?;
-	let mut connection = projection_db(url).await?;
+	let intake = store.intake(&scope);
+	let mut projection = Projection::open(store, url, scope).await?;
+	let position = projection.position().await?;
 	let mut budget = patience
 		.run(BUDGET, async || budget::Monitor::load(root))
 		.await?;
 	patience
-		.run(BUDGET, async || budget.check(&mut connection).await)
+		.run(BUDGET, async || budget.check(projection.connection()).await)
 		.await?;
 	let (ack, checkpoint) = patience
 		.run("reading the ACK", async || {
-			let mut ack = storage::ack(root)?;
 			let ledger = Ledger::open(root)?;
+			let ack = storage::ack(root)?;
 			queue.read(|queue| ledger.check_queue(queue, ack))?;
+			if let Some(position) = position {
+				let deleted = queue.read(|queue| resume_after(root, queue, position))?;
+				if deleted > 0 {
+					eprintln!(
+						"EDDN worker: {deleted} messages after {position} are no longer in the spool; fill-gaps or the next dumps have to replace them"
+					);
+				}
+			}
+			let mut ack = storage::ack(root)?;
 			if let Some(n) = replay {
 				ack = queue.read(|queue| rewind(root, queue, n))?;
 			}
-			let checkpoint = checkpoint::Worker::open(root, scope.id(), ack, policy)?;
+			let checkpoint = checkpoint::Worker::open(root, intake.clone(), ack, policy)?;
 			Ok((ack, checkpoint))
 		})
 		.await?;
 	Ok(Started {
 		limit,
-		scope,
-		connection,
+		intake,
+		projection,
 		budget,
 		ack,
 		checkpoint: checkpoint
@@ -460,6 +498,28 @@ async fn start_worker(
 			.closing(connections),
 		_lock: held_lock,
 	})
+}
+/// The messages from `from` on, without a gap between them.
+fn next_page(
+	queue: &spool::Reader,
+	from: u64,
+	through: u64,
+	limit: usize,
+) -> Result<Vec<spool::Message>> {
+	if limit == 1 {
+		return Ok(queue.message(from)?.into_iter().collect());
+	}
+	let mut page = queue.page(from, through, limit, PAGE_BYTES)?;
+	let together = page
+		.iter()
+		.zip(from..)
+		.take_while(|(message, sequence)| message.sequence == *sequence)
+		.count();
+	page.truncate(together);
+	for message in &page {
+		message.verify()?;
+	}
+	Ok(page)
 }
 /// Start the retention thread again if it ended.
 fn revive(retention: &mut Option<retention::Running>) -> Result<()> {
@@ -514,8 +574,20 @@ async fn worker(
 	tokio::select! {
 		biased;
 		result = run => result,
-		error = connections.watch() => Err(error),
+		error = connections.watch() => Err(error.context(LockKept)),
 	}
+}
+/// This process keeps a lock on the spool that only its end releases.
+#[derive(Debug)]
+struct LockKept;
+impl std::fmt::Display for LockKept {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("the process has to start again")
+	}
+}
+/// Whether only a new process can go on after an error of [`worker`].
+fn is_final(error: &anyhow::Error) -> bool {
+	error.is::<LockKept>() || error.is::<edda_eddn::retry::ExecutableGone>()
 }
 #[expect(
 	clippy::too_many_arguments,
@@ -536,8 +608,8 @@ async fn project_spool(
 	let queue = patience::Queue::new(connections, patience.gate.clone());
 	let Started {
 		limit,
-		scope,
-		mut connection,
+		intake,
+		mut projection,
 		mut budget,
 		mut ack,
 		mut checkpoint,
@@ -552,13 +624,15 @@ async fn project_spool(
 		&mut patience,
 	)
 	.await?;
+	// One line for each message of the feed is for a worker run by hand.
+	let print = matches!(projection, Projection::Retained { .. });
 	let quota = retention.map(|policy| policy.quota_bytes);
 	// The worker lock is held and the ACK is where projection starts.
 	let mut retention = retention
 		.map(|policy| retention::Retention::sharing(connections, policy).spawn())
 		.transpose()?;
 	let mut quarantine = edda_eddn::Quarantine::sharing(connections);
-	let mut status = eddn_status::Publisher::new(root, scope.id());
+	let mut status = eddn_status::Publisher::new(root, intake);
 	let mut outcomes = eddn_outcomes::Outcomes::new(root, quota);
 	let mut retry = replay::Retry::new();
 	loop {
@@ -574,59 +648,64 @@ async fn project_spool(
 			tokio::select! {
 				biased;
 				() = patience.interrupted() => {
-					finish(&mut connection, &mut checkpoint, &mut status, &mut outcomes, &queue, &mut patience).await?;
+					finish(projection.connection(), &mut checkpoint, &mut status, &mut outcomes, &queue, &mut patience).await?;
 					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
 					return Ok(());
 				},
 				() = std::future::ready(()) => {}
 			}
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
-			let message = patience
-				.run(READING, async || queue.read(|queue| queue.message(n)))
+			let page = patience
+				.run(READING, async || {
+					queue.read(|queue| next_page(queue, n, through, projection.page()))
+				})
 				.await?;
-			let Some(message) = message else {
+			if page.is_empty() {
 				ack = skip_deleted(n, through, &queue, &mut checkpoint, &mut patience).await?;
+				projection.set_position(ack).await?;
 				checkpoint
-					.publish_if_due(&mut connection, &mut patience)
+					.publish_if_due(projection.connection(), &mut patience)
 					.await?;
 				continue;
-			};
+			}
 			patience
 				.run(BUDGET, async || {
 					guard.check(&limit)?;
-					budget.check(&mut connection).await
+					budget.check(projection.connection()).await
 				})
 				.await?;
-			let Projected {
+			let messages: Vec<_> = page.iter().collect();
+			let projected = projection
+				.project(&mut quarantine, &messages, &mut patience)
+				.await?;
+			ack += projected.len() as u64;
+			projection.set_position(ack).await?;
+			for Projected {
 				report,
 				observed,
 				entry,
-			} = project(
-				&mut connection,
-				&scope,
-				&mut quarantine,
-				&message,
-				&mut patience,
-			)
-			.await?;
-			println!("{}", serde_json::to_string(&report)?);
+			} in projected
+			{
+				if print {
+					println!("{}", serde_json::to_string(&report)?);
+				}
+				checkpoint
+					.watch_refusals(projection.connection(), &mut patience, &report)
+					.await?;
+				// Commits (asynchronous) and quarantine precede publication, which
+				// flushes WAL synchronously before the ACK rename. A crash replays at
+				// most the unpublished batch through canonical deduplication; raw
+				// capture is unchanged. No ACK can cover an unprocessed, failed or
+				// not-yet-durable record.
+				status.observe(entry.sequence, observed, &report);
+				checkpoint.completed(entry, report)?;
+			}
 			checkpoint
-				.watch_refusals(&mut connection, &mut patience, &report)
-				.await?;
-			// Commits (asynchronous) and quarantine precede publication, which
-			// flushes WAL synchronously before the ACK rename. A crash replays at
-			// most the unpublished batch through canonical deduplication; raw
-			// capture is unchanged. No ACK can cover an unprocessed, failed or
-			// not-yet-durable record.
-			status.observe(n, observed, &report);
-			checkpoint.completed(entry, report)?;
-			ack = n;
-			checkpoint
-				.publish_if_due(&mut connection, &mut patience)
+				.publish_if_due(projection.connection(), &mut patience)
 				.await?;
 			// The database status copies the ACK file only after its publication.
 			status
-				.publish(&mut connection, checkpoint.durable(), |ack| {
+				.publish(projection.connection(), checkpoint.durable(), |ack| {
 					outcomes.sample(&queue, ack)
 				})
 				.await;
@@ -641,10 +720,10 @@ async fn project_spool(
 			break;
 		}
 		checkpoint
-			.publish_if_due(&mut connection, &mut patience)
+			.publish_if_due(projection.connection(), &mut patience)
 			.await?;
 		status
-			.publish(&mut connection, checkpoint.durable(), |ack| {
+			.publish(projection.connection(), checkpoint.durable(), |ack| {
 				outcomes.sample(&queue, ack)
 			})
 			.await;
@@ -661,7 +740,7 @@ async fn project_spool(
 	}
 	// A finite drain and a graceful interrupt both publish the completed tail.
 	finish(
-		&mut connection,
+		projection.connection(),
 		&mut checkpoint,
 		&mut status,
 		&mut outcomes,
@@ -856,7 +935,8 @@ async fn import_verified(
 	);
 	let _guard = lock(root, "import.lock")?;
 	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
-	let scope_hash = scope.id();
+	let store = Store::load(root)?;
+	let scope_hash = store.intake(&scope);
 	if matches!(month_mode, MonthMode::Rebootstrap) {
 		let state = spansh_chain::State::load(root, &scope_hash)?;
 		if !state
@@ -886,6 +966,10 @@ async fn import_verified(
 	})
 	.await??;
 	check_import_interrupt(&stop)?;
+	let mut writer = match store {
+		Store::Retained => None,
+		Store::Typed => Some(projection::writer(db(url).await?).await?),
+	};
 	let progress_path = root
 		.join("imports")
 		.join(format!("{}-{scope_hash}.json", a.id()));
@@ -904,15 +988,29 @@ async fn import_verified(
 		{
 			// Other files may now have stored what was unknown on an earlier pass.
 			progress = Progress {
-				scope_hash,
+				scope_hash: scope_hash.clone(),
 				..Progress::default()
 			};
 		} else {
 			if a.kind != "archive" {
 				spansh_chain::record(root, a, &progress, month_mode)?;
+				if let Some(writer) = &mut writer {
+					typed_import::set_merged(writer, a).await?;
+				}
 			}
 			return Ok(ArchiveImport::default());
 		}
+	}
+	if a.kind != "archive"
+		&& let Some(writer) = &mut writer
+		&& typed_import::is_merged(writer, a).await?
+	{
+		eprintln!("{} is already in the typed tables", a.url);
+		progress.merged_elsewhere = true;
+		progress.complete = true;
+		atomic(&progress_path, &progress)?;
+		spansh_chain::record(root, a, &progress, month_mode)?;
+		return Ok(ArchiveImport::default());
 	}
 	budget::ensure_import(root, a)?;
 	let mut connection = db(url).await?;
@@ -943,7 +1041,7 @@ async fn import_verified(
 	.await;
 	check_import_interrupt(&stop)?;
 	let (observer, publisher) = write_timing::start(root, url, "import", guard.fence.clone());
-	let (observer, spansh_setup) = if kind == "archive" {
+	let (observer, spansh_setup) = if kind == "archive" || writer.is_some() {
 		(observer, None)
 	} else {
 		let preparation = spansh::Preparation::from_env()?;
@@ -958,6 +1056,30 @@ async fn import_verified(
 	};
 
 	let work = move || -> Result<ArchiveImport> {
+		if let Some(writer) = writer {
+			let checkpoint = local_checkpoint.then_some(&*progress_path);
+			let outcome = typed_import::Import {
+				artifact: &coverage_source,
+				data: &artifact,
+				bound,
+				stop: &stop,
+				guard: &guard,
+				limit: &limit,
+				checkpoint,
+				handle: &handle,
+				writer,
+				budget,
+				reporting,
+			}
+			.run(progress)?;
+			if let Some(path) = checkpoint
+				&& kind != "archive"
+			{
+				let progress = Progress::load(path, &scope_hash)?;
+				spansh_chain::record(&guard.root, &coverage_source, &progress, month_mode)?;
+			}
+			return Ok(outcome);
+		}
 		if let Some((observer, prefetch, preparation)) = spansh_setup {
 			return spansh::Import {
 				timing: spansh::Timing::default(),
@@ -1120,6 +1242,10 @@ async fn retry_rejected(
 	);
 	let _guard = lock(root, "worker.lock")?;
 	let mut connection = db(url).await?;
+	let mut writer = match Store::load(root)? {
+		Store::Retained => None,
+		Store::Typed => Some(projection::writer(db(url).await?).await?),
+	};
 	for e in fs::read_dir(root.join("rejected"))? {
 		let p = e?.path();
 		if p.extension().is_none_or(|x| x != "zlib") || p.with_extension("projected.json").exists()
@@ -1135,6 +1261,24 @@ async fn retry_rejected(
 			}
 		};
 		guard.check(&limit)?;
+		if let Some(writer) = &mut writer {
+			let outcomes = writer
+				.each(&[serde_json::to_vec(&v)?], edda_galaxy_model::eddn::read)
+				.await?
+				.1;
+			let (outcome, reason) = projection::classify(&outcomes[0]);
+			if outcome.held() {
+				let reason = reason.unwrap_or(outcome.as_str());
+				eprintln!("still rejected {}: {reason}", p.display());
+				continue;
+			}
+			atomic(
+				&p.with_extension("projected.json"),
+				&json!({"schema":v["$schemaRef"],"report":{"store":Store::Typed,
+					"report":{"classification":outcome.as_str(),"reason":reason}}}),
+			)?;
+			continue;
+		}
 		let scope = scope::Scope::load(root)?;
 		let report = match scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await {
 			Ok(report) => report,

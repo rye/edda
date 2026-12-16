@@ -3,7 +3,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { FeedHttpError, number } from "./feeds";
-import { failures, runSearch, SearchFailure } from "./search-api";
+import { failures, listTerms, runSearch, SearchFailure } from "./search-api";
 import {
 	carryDraft, decodeSearch, encodeSearch, isActive, listed, readDraft, type Draft, type Field, type Values,
 } from "./search-fields";
@@ -11,6 +11,17 @@ import { ageText, modes, sortRows, type Column, type Mode, type Position, type R
 import { systemPosition, SystemSearch, useSystemRecord, type DirectorySystem } from "./system-directory";
 
 type Problems = Readonly<Record<string, string>>;
+
+/** Names to choose from while typing. Without them the box still works. */
+function Suggestions({ id, vocabulary }: { id: string; vocabulary: string }) {
+	const { token, revision } = useContext(sessionContext);
+	const { data = [] } = useQuery({
+		queryKey: ["search-terms", revision, vocabulary],
+		queryFn: ({ signal }) => listTerms(vocabulary, signal, token),
+		staleTime: Infinity, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
+	});
+	return <datalist id={id}>{data.map(name => <option key={name} value={name} />)}</datalist>;
+}
 
 function FieldControl({ field, value, problem, change }: {
 	field: Field; value: string; problem?: string; change: (value: string) => void;
@@ -44,7 +55,9 @@ function FieldControl({ field, value, problem, change }: {
 			</select> :
 			// Numbers stay text so that an unusable value is still visible next to its problem.
 			<input id={id} name={field.key} type="text" inputMode={field.kind === "number" ? field.integer ? "numeric" : "decimal" : undefined}
-				autoComplete="off" required={field.required} value={value} {...described} onChange={event => change(event.target.value)} />}
+				autoComplete="off" required={field.required} list={field.kind === "text" && field.suggest ? `${id}-names` : undefined}
+				value={value} {...described} onChange={event => change(event.target.value)} />}
+		{field.kind === "text" && field.suggest && <Suggestions id={`${id}-names`} vocabulary={field.suggest} />}
 		{notes}
 	</div>;
 }
@@ -168,11 +181,12 @@ type Query = { data?: unknown; error: Error | null; isFetching: boolean; refetch
 function QueryStatus({ mode, values, center, query }: { mode: Mode; values: Values; center?: Center; query: Query }) {
 	if (query.isFetching) return <p>Searching…</p>;
 	if (query.error) {
-		const failure = failures[query.error instanceof SearchFailure ? query.error.reason : "unavailable"];
-		return <p><strong>{failure.title}</strong> {failure.next}{" "}
+		const { reason, detail } = query.error instanceof SearchFailure ? query.error : new SearchFailure("unavailable");
+		const failure = failures[reason];
+		return <p><strong>{failure.title}</strong> {detail ? `${detail.charAt(0).toUpperCase()}${detail.slice(1)}.` : failure.next}{" "}
 			{failure.retry && <button type="button" onClick={() => void query.refetch()}>Try again</button>}</p>;
 	}
-	const { length } = mode.rows(query.data);
+	const { length } = mode.rows(query.data, values);
 	const stopped = stoppedText(query.data as Answer);
 	return <>
 		<p>{length ? <><strong>{length.toLocaleString("en-US")} {mode.noun[length === 1 ? 0 : 1]} found.</strong> {mode.order(values).text}
@@ -265,7 +279,7 @@ export function SearchView() {
 
 	// An edit can hide a field along with its problem.
 	const unfit = Object.keys(problems).some(key => mode.fields.every(field => field.key !== key || isActive(field, form)));
-	const rows = query.isSuccess && request ? mode.rows(query.data) : [];
+	const rows = query.isSuccess && request ? mode.rows(query.data, values) : [];
 	return <div className="search-view">
 		<h1>Search</h1>
 		<nav className="search-modes" aria-label="Search for">{modes.map(item => {

@@ -1,6 +1,5 @@
 use super::*;
-use crate::tests::{Temp, query_test_app};
-use anyhow::Context;
+use crate::tests::{Temp, query_test_app, typed_galaxy};
 use axum::{
 	Router,
 	body::{Body, to_bytes},
@@ -11,7 +10,10 @@ use tower::ServiceExt;
 
 const PATH: &str = "/v1/galaxy/systems:batch";
 const READER: &str = "synthetic-reader-audience-token";
+/// More than any column can hold, so nobody can have reported it.
 const MAX_ADDRESS: &str = "18446744073709551615";
+/// The largest address of a system.
+const LARGEST: u64 = (1 << 55) - 1;
 
 async fn call(router: &Router, token: &str, body: Value) -> anyhow::Result<Response> {
 	Ok(router
@@ -61,179 +63,85 @@ async fn rejects_invalid_batches_before_opening_a_connection() -> anyhow::Result
 	Ok(())
 }
 
-async fn seed(db: &mut PgConnection) -> anyhow::Result<()> {
-	edda_galaxy::ingest_spansh_chunk(
-		db,
-		&[json!({
-			"id64": u64::MAX,
-			"name": "High",
-			"coords": [1, 2, 3],
-			"bodyCount": 4,
-			"bodies": [
-				{"bodyId": 1, "mainStar": false, "spectralClass": "M",
-					"signals":{"updateTime":"2025-01-02T00:00:00Z",
-						"signals":{"Biological":1},"genuses":["$Codex_Ent_Stratum_Genus_Name;"]}},
-				{"bodyId": 0, "mainStar": true, "spectralClass": "K"},
-				{"bodyId": 5, "type":"Planet", "subType":"Water world",
-					"earthMasses":1, "terraformingState":"Terraformable",
-					"updateTime":"2025-01-02T00:00:00Z"}
-			],
-			"date": "2025-01-02T00:00:00Z"
-		})],
-		"batch-fixture",
-	)
-	.await?;
-	sqlx::raw_sql(
-		r#"CREATE ROLE batch_reader LOGIN;
-		 GRANT USAGE ON SCHEMA edda_galaxy TO batch_reader;
-		 GRANT SELECT ON edda_galaxy.entity, edda_galaxy.body_signal TO batch_reader;
-		 INSERT INTO edda_galaxy.entity (world,kind,key,data)
-		 SELECT 'live','system',n::text,jsonb_build_object('name','Decoy ' || n)
-		 FROM generate_series(1000,41000) n;
-		 INSERT INTO edda_galaxy.entity (world,kind,key,data)
-		 SELECT 'live','station',n::text,jsonb_build_object(
-			'name','Decoy Station ' || n,'position',jsonb_build_object('systemAddress',n::text))
-		 FROM generate_series(1000,41000) n;
-		 UPDATE edda_galaxy.entity SET provenance =
-			'{"v":[["2025-01-02"],["2025-01-01"]],"x":{"coords":1}}'
-			WHERE world='live' AND kind='system' AND key='18446744073709551615';
-		 INSERT INTO edda_galaxy.entity (world,kind,key,data,provenance) VALUES
-		 ('live','system','2','{"name":"Low"}','{}'),
-		 ('live','system','3','{"name":"Empty"}','{}'),
-		 ('legacy','system','1','{"name":"Wrong world"}','{}'),
-		 ('legacy','station','1','{"name":"Wrong station world","position":{"systemAddress":"18446744073709551615"}}','{}'),
-		 ('live','station','1','{"name":"High Port","type":"Coriolis","position":{"systemAddress":"18446744073709551615"},"landingPads":{"large":0},"services":["Refuel"],"distanceToArrival":0,"market":{"privateToFixture":true}}','{}'),
-		 ('live','station','2','{"name":"Low Port","type":"Outpost","padInferredFromType":"medium","position":{"systemAddress":"2"}}','{}');
-		 ANALYZE edda_galaxy.entity;"#,
-	)
-	.execute(db)
-	.await?;
-	Ok(())
-}
-
-async fn assert_index_plans(db: &mut PgConnection) -> anyhow::Result<()> {
-	let mut addresses = vec![MAX_ADDRESS.to_owned(), "2".to_owned(), "1".to_owned()];
-	addresses.extend((3..256).map(|i| i.to_string()));
-	for (query, index) in [
-		(SYSTEMS, "entity_pkey"),
-		(STATIONS, "galaxy_station_address"),
-		(BODY_SIGNALS, "body_signal_pkey"),
-		(HIGH_VALUE_BODIES, "body_value_pkey"),
-	] {
-		let lines: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {query}"))
-			.bind(&addresses)
-			.bind(i32::try_from(RESPONSE_BYTES)?)
-			.fetch_all(&mut *db)
-			.await?;
-		let plan = lines.join("\n");
-		assert!(plan.contains(index), "{plan}");
-		assert!(!plan.contains("Seq Scan on entity"), "{plan}");
-	}
-	Ok(())
-}
-
 #[tokio::test]
-#[ignore = "explicit isolated PostgreSQL batch HTTP and query-plan proof"]
-async fn batch_uses_only_projections_and_indexed_lookups() -> anyhow::Result<()> {
+#[ignore = "explicit isolated PostgreSQL batch HTTP proof"]
+async fn a_batch_reads_only_the_typed_tables() -> anyhow::Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db)
-		.await
-		.context("migrate batch fixture")?;
-	// The fixture writer seeds 80,000 decoys under utility scheduling.
-	// The route still applies its normal timeout on the reader connection.
-	sqlx::query("SET statement_timeout = '30s'")
+	edda_galaxy::migrate_online(&mut db).await?;
+	sqlx::query("CREATE ROLE batch_reader LOGIN")
 		.execute(&mut db)
 		.await?;
-	seed(&mut db).await.context("seed batch fixture")?;
-	assert_index_plans(&mut db)
-		.await
-		.context("explain batch fixture lookups")?;
+	let at = "2025-01-02T00:00:00Z";
+	let systems = [
+		json!({
+			"id64": LARGEST, "name": "High", "coords": {"x": 1, "y": 2, "z": 3}, "date": at, "bodyCount": 4,
+			"bodies": [
+				{"bodyId": 0, "id64": LARGEST, "name": "High A", "type": "Star", "subType": "K (Yellow-Orange) Star",
+					"mainStar": true, "updateTime": at},
+				{"bodyId": 1, "id64": LARGEST + (1 << 55), "name": "High A 1", "type": "Planet", "subType": "Rocky body", "updateTime": at,
+					"signals": {"updateTime": at, "signals": {"$SAA_SignalType_Biological;": 1},
+						"genuses": ["$Codex_Ent_Stratum_Genus_Name;"]}},
+				{"bodyId": 5, "id64": LARGEST + (5 << 55), "name": "High A 5", "type": "Planet", "subType": "Water world", "earthMasses": 1,
+					"terraformingState": "Terraformable", "updateTime": at},
+			],
+			"stations": [{"id": 1, "name": "High Port", "type": "Coriolis Starport", "updateTime": at,
+				"landingPads": {"large": 0, "medium": 2, "small": 0}, "services": ["Refuel"], "distanceToArrival": 0}],
+		}),
+		json!({"id64": 2, "name": "Low", "coords": {"x": 4, "y": 5, "z": 6}, "date": at,
+			"stations": [{"id": 2, "name": "Low Port", "type": "Outpost", "updateTime": at}]}),
+		json!({"id64": 3, "name": "Empty", "coords": {"x": 7, "y": 8, "z": 9}, "date": at}),
+	];
+	typed_galaxy(&mut db, database.connect().await?, "batch_reader", &systems).await?;
+	edda_test_support::drop_retained_tables(&mut db).await?;
 
-	// Exercise availability against a pre-0054 reader schema first.
-	sqlx::query("ALTER TABLE edda_galaxy.body_value RENAME TO body_value_fixture")
-		.execute(&mut db)
-		.await?;
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("batch_reader"));
 	let temp = Temp::new();
 	let router = super::super::router_with_pool(query_test_app(&temp), Some(pool));
-	let request = json!({"addresses":["2","1",MAX_ADDRESS,"3"],"include":["body_signals","high_value_bodies"]});
+	let largest = LARGEST.to_string();
+	let request = json!({"addresses": ["2", "1", largest, MAX_ADDRESS, "3"],
+		"include": ["body_signals", "high_value_bodies"]});
 	let response = call(&router, READER, request.clone()).await?;
 	assert_eq!(response.status(), StatusCode::OK);
 	assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
 	let mut value: Value =
 		serde_json::from_slice(&to_bytes(response.into_body(), RESPONSE_BYTES).await?)?;
-	let signals = value["systems"][2]
-		.as_object_mut()
-		.context("found system")?
-		.remove("body_signals")
-		.context("projected signals")?;
-	let signals = signals.as_array().context("signal rows")?;
-	assert_eq!(signals.len(), 1);
-	assert_eq!(signals[0]["body_id"], 1);
-	assert_eq!(signals[0]["signal_counts"], json!({"biological":1}));
-	assert_eq!(
-		signals[0]["genuses"],
-		json!(["$Codex_Ent_Stratum_Genus_Name;"])
+	let time = "2025-01-02T00:00:00+00:00";
+	let worth = value["systems"][2]["high_value_bodies"][0]["value_cr"].take();
+	assert!(
+		worth.as_i64().is_some_and(|value| value > 300_000),
+		"{worth}"
 	);
-	assert!(signals[0].get("system_address").is_none());
 	assert_eq!(
 		value,
-		json!({
-			"systems":[
-				{"address":"2","status":"found","name":"Low","body_signals":[],"stations":[
-					{"name":"Low Port","type":"Outpost","padInferredFromType":"medium"}
-				]},
-				{"address":"1","status":"unknown"},
-				{"address":MAX_ADDRESS,"status":"found","name":"High","coords":[1,2,3],"mainStarClass":"K",
-				 "bodyCount":4,"observed_at":"2025-01-01","stations":[
-					{"name":"High Port","type":"Coriolis","landingPads":{"large":0},"services":["Refuel"],"distanceToArrival":0}
-				 ]},
-				{"address":"3","status":"found","name":"Empty","stations":[],"body_signals":[]}
-			],
-			"includes":{"body_signals":"available","high_value_bodies":"unavailable"}
-		})
+		json!({"systems": [
+			{"address": "2", "status": "found", "name": "Low", "position_ly": [4, 5, 6], "updated_at": time,
+				"stations": [{"id": "2", "name": "Low Port", "type": "outpost", "largest_pad": "medium", "updated_at": time}],
+				"body_signals": [], "high_value_bodies": []},
+			{"address": "1", "status": "unknown"},
+			{"address": largest, "status": "found", "name": "High", "position_ly": [1, 2, 3], "updated_at": time,
+				"star_class": "K", "body_count": 4,
+				"stations": [{"id": "1", "name": "High Port", "type": "coriolis", "pads": {"small": 0, "medium": 2, "large": 0},
+					"largest_pad": "medium", "services": ["refuel"], "arrival_ls": 0, "updated_at": time}],
+				"body_signals": [{"body_id": 1, "name": "High A 1", "signals_at": time, "genera_at": time,
+					"signals": [{"name": "biological", "count": 1}, {"name": "stratum"}]}],
+				"high_value_bodies": [{"body_id": 5, "name": "High A 5", "class": "water_world",
+					"terraforming": "terraformable", "value_cr": null, "scanned_at": time}]},
+			{"address": MAX_ADDRESS, "status": "unknown"},
+			{"address": "3", "status": "found", "name": "Empty", "position_ly": [7, 8, 9], "updated_at": time,
+				"stations": [], "body_signals": [], "high_value_bodies": []},
+		]})
 	);
 
-	sqlx::raw_sql(
-		"ALTER TABLE edda_galaxy.body_value_fixture RENAME TO body_value;
-		 GRANT SELECT ON edda_galaxy.body_value TO batch_reader;",
-	)
-	.execute(&mut db)
-	.await?;
-	let response = call(&router, READER, request.clone()).await?;
-	assert_eq!(response.status(), StatusCode::OK);
+	sqlx::query("UPDATE galaxy.station SET given_name = repeat('x', 600000)")
+		.execute(&mut db)
+		.await?;
+	let response = call(&router, READER, request).await?;
+	assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 	let value: Value =
 		serde_json::from_slice(&to_bytes(response.into_body(), RESPONSE_BYTES).await?)?;
-	assert_eq!(value["includes"]["high_value_bodies"], "available");
-	let estimates = value["systems"][2]["high_value_bodies"]
-		.as_array()
-		.context("value rows")?;
-	assert_eq!(estimates.len(), 1);
-	assert_eq!(estimates[0]["body_id"], 5);
-	assert_eq!(estimates[0]["est_value_unmapped"], 283_629);
-	assert!(
-		estimates[0]["est_value_mapped"]
-			.as_u64()
-			.is_some_and(|value| value > 300_000)
-	);
-	assert!(estimates[0].get("system_address").is_none());
-	assert_eq!(value["systems"][3]["high_value_bodies"], json!([]));
-
-	for (bytes, keys) in [(1_048_576, &["1"][..]), (600_000, &["1", "2"][..])] {
-		sqlx::query("UPDATE edda_galaxy.entity SET data = data || jsonb_build_object('services',repeat('x',$1))
-			WHERE world='live' AND kind='station' AND key=ANY($2)")
-			.bind(bytes)
-			.bind(keys)
-			.execute(&mut db)
-			.await?;
-		let response = call(&router, READER, request.clone()).await?;
-		assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
-		let value: Value =
-			serde_json::from_slice(&to_bytes(response.into_body(), RESPONSE_BYTES).await?)?;
-		assert_eq!(value["error"], "galaxy_batch_response_too_large");
-	}
+	assert_eq!(value["error"], "galaxy_batch_response_too_large");
 	pg.stop().await?;
 	Ok(())
 }

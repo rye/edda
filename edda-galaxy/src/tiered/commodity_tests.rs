@@ -66,7 +66,7 @@ async fn proof() -> Result<()> {
 	};
 	sqlx::query("SELECT set_config('edda.galaxy_layout','tiered-v1',false),set_config('edda.market_ledger',$1,false)")
 		.bind(serde_json::to_string(&charges)?).execute(&mut db).await?;
-	let response = crate::find_commodity(&mut db, &q).await?;
+	let response = crate::tiered::find_commodity(&mut db, &q).await?;
 	assert_eq!(response["results"][0]["system_address"], "2");
 	assert_eq!(response["results"][0]["coords"], json!([1., 0., 0.]));
 	assert_eq!(response["results"][0]["commodity"]["buyPrice"], 100);
@@ -95,7 +95,7 @@ async fn proof() -> Result<()> {
 	assert_eq!(paused.len(), 1);
 	assert_eq!(paused[0].position_ly.value.x, 1.);
 	assert_eq!(
-		crate::find_commodity(&mut db, &q).await?["results"]
+		crate::tiered::find_commodity(&mut db, &q).await?["results"]
 			.as_array()
 			.unwrap()
 			.as_slice(),
@@ -130,7 +130,7 @@ async fn proof() -> Result<()> {
 	)
 	.await?;
 	assert_eq!(
-		crate::find_commodity(&mut db, &q).await?["results"]
+		crate::tiered::find_commodity(&mut db, &q).await?["results"]
 			.as_array()
 			.unwrap()
 			.as_slice(),
@@ -139,14 +139,14 @@ async fn proof() -> Result<()> {
 	let mut q_unknown = q.clone();
 	q_unknown.commodity = "polonium".into();
 	assert_eq!(
-		crate::find_commodity(&mut db, &q_unknown).await?["results"]
+		crate::tiered::find_commodity(&mut db, &q_unknown).await?["results"]
 			.as_array()
 			.unwrap()
 			.as_slice(),
 		[] as [Value; 0]
 	);
 	sqlx::query("BEGIN").execute(&mut db).await?;
-	assert!(crate::find_commodity(&mut db, &q).await.is_err());
+	assert!(crate::tiered::find_commodity(&mut db, &q).await.is_err());
 	sqlx::query("ROLLBACK").execute(&mut db).await?;
 	pg.assert_storage_bound()?;
 	println!(

@@ -373,8 +373,8 @@ class Bootstrap:
 		for attempt in range(3):
 			try:
 				token = self.a.reader_token.read_text().strip()
-				body = json.dumps({'commodity': 'gold', 'radius_ly': 1000, 'limit': 5}).encode()
-				req = urllib.request.Request(self.a.api_url + '/v1/galaxy/find-commodity', data=body,
+				body = json.dumps({'radius_ly': 1000, 'limit': 5, 'filter': {'commodity': 'gold'}}).encode()
+				req = urllib.request.Request(self.a.api_url + '/v1/galaxy/search/markets', data=body,
 					headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
 				started = time.monotonic()
 				with urllib.request.urlopen(req, timeout=15) as response:

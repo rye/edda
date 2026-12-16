@@ -7,10 +7,11 @@ export interface SearchRequest {
 	body?: Readonly<Record<string, unknown>>;
 }
 
-export type FailureReason = "invalid" | "unauthorized" | "refused" | "center" | "busy" | "timeout" | "unconfigured" | "missing" | "unavailable";
+export type FailureReason = "invalid" | "unauthorized" | "refused" | "center" | "busy" | "timeout" | "unconfigured" | "unprepared" | "missing" | "unavailable";
 
 export class SearchFailure extends Error {
-	constructor(readonly reason: FailureReason) {
+	/** `detail` is the API's own words about what is wrong with the request. */
+	constructor(readonly reason: FailureReason, readonly detail?: string) {
 		super(failures[reason].title);
 	}
 }
@@ -24,6 +25,7 @@ export const failures: Record<FailureReason, { title: string; next: string; retr
 	busy: { title: "Search is busy.", next: "Other searches are still running. Try again in a few seconds.", retry: true },
 	timeout: { title: "The search timed out.", next: "Try a smaller radius or stricter limits.", retry: true },
 	unconfigured: { title: "Search has no galaxy database.", next: "Configure the API's galaxy database, then restart the API." },
+	unprepared: { title: "The galaxy tables are not ready.", next: "Run edda-galaxy-store install, then search again.", retry: true },
 	missing: { title: "The API does not have this search yet.", next: "Restart the API after upgrading it." },
 	unavailable: { title: "Search is unavailable.", next: "Check that the API and its database are running, then try again.", retry: true },
 };
@@ -42,6 +44,7 @@ export function failureReason(status: number, code?: unknown): FailureReason {
 	if (status === 503 && name === "galaxy_query_busy") return "busy";
 	if (status === 503 && name === "galaxy_query_timeout") return "timeout";
 	if (status === 503 && name === "galaxy_unavailable") return "unconfigured";
+	if (status === 503 && name === "typed_galaxy_unavailable") return "unprepared";
 	return "unavailable";
 }
 
@@ -51,6 +54,8 @@ export async function runSearch({ path, body }: SearchRequest, signal: AbortSign
 			signal,
 			method: body ? "POST" : "GET",
 			mode: "same-origin",
+			// The page's no-referrer policy would make this POST send `Origin: null`, which the API refuses.
+			referrerPolicy: "same-origin",
 			credentials: "omit",
 			cache: "no-store",
 			redirect: "error",
@@ -61,12 +66,20 @@ export async function runSearch({ path, body }: SearchRequest, signal: AbortSign
 			body: body && JSON.stringify(body),
 		});
 		if (!response.ok) {
-			const code = await response.json().then(value => value?.error, () => undefined);
-			throw new SearchFailure(failureReason(response.status, code));
+			const problem = await response.json().catch(() => undefined) as { error?: unknown; detail?: unknown } | undefined;
+			const detail = problem?.error === "refused" && typeof problem.detail === "string" ? problem.detail : undefined;
+			throw new SearchFailure(failureReason(response.status, problem?.error), detail);
 		}
 		return parseExact(await response.text(), identities);
 	} catch (error) {
 		if (error instanceof SearchFailure || signal.aborted) throw error;
 		throw new SearchFailure("unavailable");
 	}
+}
+
+/** The names that a filter of the API knows. */
+export async function listTerms(vocabulary: string, signal: AbortSignal, token?: string): Promise<readonly string[]> {
+	const payload = await runSearch({ path: "/v1/dashboard/search/galaxy/terms", body: { vocabulary } }, signal, token);
+	const terms = (payload as { terms?: unknown } | null)?.terms;
+	return Array.isArray(terms) ? terms.filter(term => typeof term === "string") : [];
 }

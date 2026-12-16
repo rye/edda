@@ -313,68 +313,6 @@ impl CommoditySide {
 	}
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct CommodityQuery {
-	/// Exact market commodity name or symbol. Engineering materials are not commodities.
-	pub commodity: String,
-	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
-	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
-	pub center: Option<[f64; 3]>,
-	#[serde(default = "radius")]
-	pub radius_ly: f64,
-	#[serde(default = "limit")]
-	pub limit: u32,
-	/// Minimum observed stock in buy mode (default 1). Refused in sell mode unless 1.
-	#[serde(default = "stock")]
-	pub min_stock: u64,
-	/// Trade direction: buy (default) finds the nearest stock; sell ranks demand by sell price, then distance.
-	#[serde(default, skip_serializing_if = "CommoditySide::is_buy")]
-	pub side: CommoditySide,
-	/// Minimum observed demand in sell mode (default 1). Refused in buy mode unless 1.
-	#[serde(
-		default = "default_min_demand",
-		skip_serializing_if = "is_default_min_demand"
-	)]
-	pub min_demand: u64,
-	/// Sell-mode cargo quantity that sets `demand_covers` without filtering. Refused in buy mode.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub quantity: Option<u64>,
-	#[serde(default)]
-	pub max_age_seconds: Option<u64>,
-	#[serde(default = "carriers")]
-	pub include_carriers: bool,
-	/// Minimum landing pad size. Requires observed pad counts unless inference is enabled.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub min_pad: Option<PadSize>,
-	/// Allow station-type inference to satisfy the pad filter when observed counts are missing.
-	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub allow_inferred_pads: bool,
-	/// Maximum arrival distance in light seconds. Excludes unknown distances when set.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_arrival_ls: Option<f64>,
-}
-impl CommodityQuery {
-	/// Checks the commodity request bounds shared by HTTP and MCP.
-	#[must_use]
-	pub fn is_valid(&self) -> bool {
-		!self.commodity.trim().is_empty()
-			&& self.commodity.len() <= 128
-			&& !self.commodity.chars().any(char::is_control)
-			&& self.commodity.bytes().any(|b| b.is_ascii_alphanumeric())
-			&& valid_arrival_distance(self.max_arrival_ls)
-			&& valid_nearby(self.center, self.radius_ly, self.limit)
-			&& i64::try_from(self.min_stock).is_ok()
-			&& i64::try_from(self.min_demand).is_ok()
-			&& self.quantity.is_none_or(|n| i64::try_from(n).is_ok())
-			&& side_options_match(self.side, self.min_stock, self.min_demand, self.quantity)
-			&& self
-				.max_age_seconds
-				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
-	}
-}
-
 /// Whether stock, demand and quantity options all apply to the requested side,
 /// so neither side silently ignores an option meant for the other.
 #[must_use]
@@ -390,8 +328,8 @@ pub fn side_options_match(
 	}
 }
 
-/// Canonical station service names accepted by `find_station`. Every name the
-/// source mapping in [`station_service`] produces appears here exactly once.
+/// Canonical station service names. Every name that the source mapping in
+/// [`station_service`] produces appears here exactly once.
 pub const STATION_SERVICES: &[&str] = &[
 	"Apex Interstellar",
 	"Auto Dock",
@@ -504,56 +442,6 @@ impl PadSize {
 	}
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct StationQuery {
-	/// Exact canonical service names; a station must offer every one.
-	#[cfg_attr(
-		feature = "schemars",
-		schemars(
-			length(min = 1),
-			extend("items" = {"type": "string", "enum": STATION_SERVICES})
-		)
-	)]
-	pub services: Vec<String>,
-	/// Minimum landing pad size.
-	pub min_pad: Option<PadSize>,
-	/// Allow a pad size inferred from station type to satisfy `min_pad` when the
-	/// station has no observed pad counts.
-	#[serde(default)]
-	pub allow_inferred_pads: bool,
-	/// Maximum distance in light seconds from the arrival star. Stations without
-	/// an observed arrival distance are excluded when this is set.
-	pub max_arrival_ls: Option<f64>,
-	/// Include known fleet and squadron carriers (excluded by default).
-	#[serde(default)]
-	pub include_carriers: bool,
-	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
-	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
-	pub center: Option<[f64; 3]>,
-	/// Search radius in light years, 0 to 100000 (default 100).
-	#[serde(default = "radius")]
-	pub radius_ly: f64,
-	/// Maximum rows, 1 to 100 (default 20).
-	#[serde(default = "limit")]
-	pub limit: u32,
-}
-
-impl StationQuery {
-	/// Checks service names and search bounds shared by HTTP and MCP.
-	#[must_use]
-	pub fn is_valid(&self) -> bool {
-		!self.services.is_empty()
-			&& self
-				.services
-				.iter()
-				.all(|s| STATION_SERVICES.contains(&s.as_str()))
-			&& valid_arrival_distance(self.max_arrival_ls)
-			&& valid_nearby(self.center, self.radius_ly, self.limit)
-	}
-}
-
 /// Star class families accepted by `find_system`: the source class without its
 /// subtype digit, so `M` covers `M0` through `M9`. White dwarf, Wolf-Rayet and
 /// carbon star families are listed separately.
@@ -649,204 +537,6 @@ impl SystemQuery {
 	}
 }
 
-/// Biological genera accepted by `find_exploration_target`, as the localized
-/// name and the codex symbol that sources report.
-#[rustfmt::skip]
-pub const GENERA: &[(&str, &str)] = &[
-	("Aleoida", "$Codex_Ent_Aleoids_Genus_Name;"),
-	("Amphora Plant", "$Codex_Ent_Vents_Name;"),
-	("Anemone", "$Codex_Ent_Sphere_Name;"),
-	("Bacterium", "$Codex_Ent_Bacterial_Genus_Name;"),
-	("Bark Mounds", "$Codex_Ent_Cone_Name;"),
-	("Brain Trees", "$Codex_Ent_Brancae_Name;"),
-	("Cactoida", "$Codex_Ent_Cactoid_Genus_Name;"),
-	("Clypeus", "$Codex_Ent_Clypeus_Genus_Name;"),
-	("Concha", "$Codex_Ent_Conchas_Genus_Name;"),
-	("Crystalline Shards", "$Codex_Ent_Ground_Struct_Ice_Name;"),
-	("Electricae", "$Codex_Ent_Electricae_Genus_Name;"),
-	("Fonticulua", "$Codex_Ent_Fonticulus_Genus_Name;"),
-	("Frutexa", "$Codex_Ent_Shrubs_Genus_Name;"),
-	("Fumerola", "$Codex_Ent_Fumerolas_Genus_Name;"),
-	("Fungoida", "$Codex_Ent_Fungoids_Genus_Name;"),
-	("Osseus", "$Codex_Ent_Osseus_Genus_Name;"),
-	("Radicoida", "$Codex_Ent_Ingensradices_Genus_Name;"),
-	("Recepta", "$Codex_Ent_Recepta_Genus_Name;"),
-	("Sinuous Tubers", "$Codex_Ent_Tube_Name;"),
-	("Stratum", "$Codex_Ent_Stratum_Genus_Name;"),
-	("Tubus", "$Codex_Ent_Tubus_Genus_Name;"),
-	("Tussock", "$Codex_Ent_Tussocks_Genus_Name;"),
-];
-
-/// Resolve a localized genus name, ignoring case, or an exact codex symbol. Any
-/// other spelling is unknown.
-#[must_use]
-pub fn genus_symbol(value: &str) -> Option<&'static str> {
-	let value = value.trim();
-	GENERA
-		.iter()
-		.find(|(name, symbol)| name.eq_ignore_ascii_case(value) || *symbol == value)
-		.map(|(_, symbol)| *symbol)
-}
-
-/// The localized name of a known codex genus symbol.
-#[must_use]
-pub fn genus_name(symbol: &str) -> Option<&'static str> {
-	GENERA
-		.iter()
-		.find(|(_, known)| *known == symbol)
-		.map(|(name, _)| *name)
-}
-
-/// Atmospheres of landable bodies accepted by `find_exploration_target`.
-pub const ATMOSPHERES: &[&str] = &[
-	"hot thin carbon dioxide",
-	"hot thin silicate vapour",
-	"hot thin sulphur dioxide",
-	"thin ammonia",
-	"thin argon",
-	"thin argon-rich",
-	"thin carbon dioxide",
-	"thin carbon dioxide-rich",
-	"thin helium",
-	"thin methane",
-	"thin methane-rich",
-	"thin neon",
-	"thin neon-rich",
-	"thin nitrogen",
-	"thin oxygen",
-	"thin sulphur dioxide",
-	"thin water",
-	"thin water-rich",
-];
-
-/// Resolve an atmosphere name, ignoring case. Sources spell sulphur two ways.
-#[must_use]
-pub fn atmosphere_type(value: &str) -> Option<&'static str> {
-	let value = value.trim().to_lowercase().replace("sulfur", "sulphur");
-	ATMOSPHERES.iter().find(|name| **name == value).copied()
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum ExplorationKind {
-	/// Bodies by estimated mapped value.
-	Value,
-	/// Bodies by biological signals.
-	Biology,
-	/// Landable bodies with no footfall reported.
-	FirstFootfall,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum ExplorationSort {
-	/// Nearest first.
-	#[default]
-	Distance,
-	/// Highest estimated mapped value in the radius first. Only for `value`.
-	Value,
-}
-
-#[cfg(feature = "schemars")]
-fn optional_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Option<&'a str>> {
-	names.map(Some).chain([None]).collect()
-}
-
-/// Cutoffs for the nearest worthwhile bodies. A body whose value is unknown
-/// never satisfies a cutoff on that value.
-#[derive(Debug, Deserialize, Serialize)]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct ExplorationQuery {
-	/// What makes a body worthwhile. Each kind refuses the cutoffs of the others.
-	pub kind: ExplorationKind,
-	/// Order of the results.
-	#[serde(default)]
-	pub sort: ExplorationSort,
-	/// Only bodies known to be landable. Always so for `first_footfall`.
-	#[serde(default)]
-	pub landable_only: bool,
-	/// Maximum distance in light seconds from the arrival star.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_arrival_ls: Option<f64>,
-	/// Only bodies observed within this many seconds, at most 3153600000.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_age_seconds: Option<u64>,
-	/// Only for `value`: minimum estimated mapped value in credits.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub min_value: Option<u64>,
-	/// Only for `biology`: a genus that a surface scan reported, for example
-	/// Stratum. Ignores case; the codex symbol is also accepted.
-	#[cfg_attr(
-		feature = "schemars",
-		schemars(extend("enum" = optional_names(GENERA.iter().map(|(name, _)| *name))))
-	)]
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub genus: Option<String>,
-	/// Only for `biology`: minimum number of biological signals, from 1.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub min_bio_count: Option<u32>,
-	/// Only for `biology`: maximum surface gravity in g.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub max_gravity_g: Option<f64>,
-	/// Only for `biology`: atmosphere, for example thin ammonia. A body without
-	/// an atmosphere has no known one, so it never matches.
-	#[cfg_attr(
-		feature = "schemars",
-		schemars(extend("enum" = optional_names(ATMOSPHERES.iter().copied())))
-	)]
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub atmosphere: Option<String>,
-	/// Only for `biology`: let a genus search also return bodies that have
-	/// biological signals but no reported genera.
-	#[serde(default)]
-	pub include_unconfirmed: bool,
-	/// Explicit [x,y,z] light-year coordinates; omission uses last confirmed commander location.
-	#[serde(default, alias = "center_ly", skip_serializing_if = "Option::is_none")]
-	pub center: Option<[f64; 3]>,
-	/// Search radius in light years, 0 to 100000 (default 100).
-	#[serde(default = "radius")]
-	pub radius_ly: f64,
-	/// Maximum rows, 1 to 100 (default 20).
-	#[serde(default = "limit")]
-	pub limit: u32,
-}
-
-impl ExplorationQuery {
-	/// Checks names, cutoffs and search bounds shared by HTTP and MCP, and that
-	/// no cutoff belongs to another kind.
-	#[must_use]
-	pub fn is_valid(&self) -> bool {
-		let nonnegative = |n: Option<f64>| n.is_none_or(|n| n.is_finite() && n >= 0.0);
-		let value = self.min_value.is_some() || self.sort != ExplorationSort::Distance;
-		let biology = self.genus.is_some()
-			|| self.min_bio_count.is_some()
-			|| self.max_gravity_g.is_some()
-			|| self.atmosphere.is_some()
-			|| self.include_unconfirmed;
-		(!value || self.kind == ExplorationKind::Value)
-			&& (!biology || self.kind == ExplorationKind::Biology)
-			&& self.min_value.is_none_or(|n| i64::try_from(n).is_ok())
-			&& self
-				.genus
-				.as_deref()
-				.is_none_or(|g| genus_symbol(g).is_some())
-			&& self.min_bio_count != Some(0)
-			&& nonnegative(self.max_gravity_g)
-			&& self
-				.atmosphere
-				.as_deref()
-				.is_none_or(|a| atmosphere_type(a).is_some())
-			&& valid_arrival_distance(self.max_arrival_ls)
-			&& self
-				.max_age_seconds
-				.is_none_or(|n| n <= MAX_COMMODITY_AGE_SECONDS)
-			&& valid_nearby(self.center, self.radius_ly, self.limit)
-	}
-}
-
 fn valid_range<T: PartialOrd + Copy>(min: Option<T>, max: Option<T>, bound: T) -> bool {
 	min.is_none_or(|min| min <= max.unwrap_or(bound)) && max.is_none_or(|max| max <= bound)
 }
@@ -882,9 +572,6 @@ pub const fn is_default_min_demand(value: &u64) -> bool {
 fn stock() -> u64 {
 	1
 }
-fn carriers() -> bool {
-	true
-}
 
 #[cfg(test)]
 mod tests {
@@ -903,15 +590,6 @@ mod tests {
 		for alias in ["exploration", "techbroker", "$facilitator;", "rearm", "bar"] {
 			assert!(STATION_SERVICES.contains(&station_service(alias).unwrap()));
 		}
-		let query = |services: Value| {
-			from_value::<StationQuery>(json!({"services": services}))
-				.unwrap()
-				.is_valid()
-		};
-		assert!(query(json!(["Vista Genomics", "Repair"])));
-		assert!(!query(json!(["vistagenomics"])));
-		assert!(!query(json!(["Future Service"])));
-		assert!(!query(json!([])));
 	}
 
 	#[test]
@@ -962,85 +640,6 @@ mod tests {
 			json!({"star_classes": "K"}),
 		] {
 			assert!(from_value::<SystemQuery>(malformed).is_err());
-		}
-	}
-
-	#[test]
-	fn exploration_names_resolve_only_known_spellings() {
-		assert!(GENERA.is_sorted(), "sorted and unique");
-		assert!(ATMOSPHERES.is_sorted(), "sorted and unique");
-		for &(name, symbol) in GENERA {
-			for spelling in [name, &name.to_uppercase(), &format!(" {name} "), symbol] {
-				assert_eq!(genus_symbol(spelling), Some(symbol), "{spelling}");
-			}
-			assert_eq!(genus_name(symbol), Some(name));
-		}
-		for unknown in ["", "Strat", "Stratums", "$codex_ent_stratum_genus_name;"] {
-			assert_eq!(genus_symbol(unknown), None, "{unknown}");
-		}
-		assert_eq!(genus_name("$Codex_Ent_Future_Genus_Name;"), None);
-		for &name in ATMOSPHERES {
-			assert_eq!(atmosphere_type(&name.to_uppercase()), Some(name));
-		}
-		assert_eq!(
-			atmosphere_type("Thin Sulfur Dioxide"),
-			Some("thin sulphur dioxide")
-		);
-		for unknown in ["", "ammonia", "none"] {
-			assert_eq!(atmosphere_type(unknown), None, "{unknown}");
-		}
-	}
-
-	#[test]
-	fn exploration_wire_defaults_bounds_and_kinds() {
-		let query: ExplorationQuery = from_value(json!({"kind": "first_footfall"})).unwrap();
-		assert!(query.is_valid());
-		assert_eq!(
-			to_value(query).unwrap(),
-			json!({"kind": "first_footfall", "sort": "distance", "landable_only": false,
-				"include_unconfirmed": false, "radius_ly": 100.0, "limit": 20})
-		);
-		for full in [
-			json!({"kind": "value", "sort": "value", "min_value": i64::MAX, "landable_only": true,
-				"include_unconfirmed": false, "max_arrival_ls": 0.0, "max_age_seconds": 0,
-				"center": [1e7, 0.0, -1e7], "radius_ly": 0.0, "limit": 1}),
-			json!({"kind": "biology", "sort": "distance", "genus": "stratum", "min_bio_count": 1,
-				"max_gravity_g": 0.5, "atmosphere": "Thin Ammonia", "include_unconfirmed": true,
-				"landable_only": true, "radius_ly": 100_000.0, "limit": 100}),
-		] {
-			let query: ExplorationQuery = from_value(full.clone()).unwrap();
-			assert!(query.is_valid(), "{full}");
-			assert_eq!(to_value(query).unwrap(), full);
-		}
-		for invalid in [
-			json!({"kind": "value", "min_value": u64::MAX}),
-			json!({"kind": "value", "genus": "Stratum"}),
-			json!({"kind": "value", "include_unconfirmed": true}),
-			json!({"kind": "biology", "sort": "value"}),
-			json!({"kind": "biology", "min_value": 1}),
-			json!({"kind": "biology", "genus": "Strattum"}),
-			json!({"kind": "biology", "min_bio_count": 0}),
-			json!({"kind": "biology", "max_gravity_g": -0.1}),
-			json!({"kind": "biology", "atmosphere": "ammonia"}),
-			json!({"kind": "first_footfall", "min_bio_count": 1}),
-			json!({"kind": "first_footfall", "max_gravity_g": 1}),
-			json!({"kind": "first_footfall", "max_arrival_ls": -1}),
-			json!({"kind": "first_footfall", "max_age_seconds": MAX_COMMODITY_AGE_SECONDS + 1}),
-			json!({"kind": "first_footfall", "radius_ly": 100_001}),
-			json!({"kind": "first_footfall", "limit": 101}),
-			json!({"kind": "first_footfall", "center": [0, 1e7 + 1.0, 0]}),
-		] {
-			let query: ExplorationQuery = from_value(invalid.clone()).unwrap();
-			assert!(!query.is_valid(), "{invalid}");
-		}
-		for malformed in [
-			json!({}),
-			json!({"kind": "footfall"}),
-			json!({"kind": "value", "unknown": 1}),
-			json!({"kind": "value", "sort": "age"}),
-			json!({"kind": "biology", "min_bio_count": -1}),
-		] {
-			assert!(from_value::<ExplorationQuery>(malformed).is_err());
 		}
 	}
 
@@ -1109,77 +708,6 @@ mod tests {
 					.validate()
 					.is_ok()
 			);
-		}
-	}
-
-	#[test]
-	fn commodity_wire_defaults_explicit_fields_and_center_alias() {
-		let query: CommodityQuery = from_value(json!({"commodity": "gold"})).unwrap();
-		assert_eq!(
-			to_value(query).unwrap(),
-			json!({
-				"commodity": "gold", "radius_ly": 100.0, "limit": 20, "min_stock": 1,
-				"max_age_seconds": null, "include_carriers": true
-			})
-		);
-		let expected = json!({
-			"commodity": "gold", "center": [1.0, -2.0, 3.0], "radius_ly": 50.0,
-			"limit": 100, "min_stock": 5, "max_age_seconds": 3600, "include_carriers": false
-		});
-		let mut alias = expected.as_object().unwrap().clone();
-		let center = alias.remove("center").unwrap();
-		alias.insert("center_ly".into(), center);
-		for input in [expected.clone(), Value::Object(alias)] {
-			let query: CommodityQuery = from_value(input).unwrap();
-			assert_eq!(to_value(query).unwrap(), expected);
-		}
-		for invalid in [
-			json!({}),
-			json!({"commodity": "gold", "unexpected": true}),
-			json!({"commodity": "gold", "center": [0, 0, 0], "center_ly": [1, 1, 1]}),
-		] {
-			assert!(from_value::<CommodityQuery>(invalid).is_err());
-		}
-	}
-
-	#[test]
-	fn commodity_validation_retains_query_limits() {
-		let limits = [
-			(json!({"radius_ly": 0, "limit": 1, "min_stock": 0}), true),
-			(
-				json!({
-					"radius_ly": 100_000, "limit": 100, "min_stock": i64::MAX,
-					"max_age_seconds": MAX_COMMODITY_AGE_SECONDS, "center": [1e7, -1e7, 0]
-				}),
-				true,
-			),
-			(json!({"radius_ly": -1}), false),
-			(json!({"radius_ly": 100_001}), false),
-			(json!({"limit": 0}), false),
-			(json!({"limit": 101}), false),
-			(json!({"min_stock": u64::MAX}), false),
-			(
-				json!({"max_age_seconds": MAX_COMMODITY_AGE_SECONDS + 1}),
-				false,
-			),
-			(json!({"max_age_seconds": u64::MAX}), false),
-			(json!({"center": [1e7 + 1.0, 0, 0]}), false),
-			(
-				json!({"side": "sell", "min_stock": 1, "min_demand": i64::MAX, "quantity": 0}),
-				true,
-			),
-			(json!({"side": "buy", "min_demand": 1}), true),
-			(json!({"side": "sell", "min_demand": u64::MAX}), false),
-			(json!({"side": "sell", "quantity": u64::MAX}), false),
-			(json!({"side": "sell", "min_stock": 5}), false),
-			(json!({"min_demand": 5}), false),
-			(json!({"quantity": 300}), false),
-		];
-		for (input, valid) in limits {
-			let mut input = input;
-			input["commodity"] = json!("gold");
-			let args: CommodityQuery = from_value(input.clone()).unwrap();
-			assert_eq!(args.is_valid(), valid, "{input}");
 		}
 	}
 }

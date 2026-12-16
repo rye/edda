@@ -1638,11 +1638,7 @@ pub(super) fn query_test_app(temp: &Temp) -> App {
 }
 
 #[tokio::test]
-#[expect(
-	clippy::too_many_lines,
-	reason = "one route fixture checks authorization, validation, and confirmed center evidence"
-)]
-async fn galaxy_route_auth_validation_and_confirmed_center() {
+async fn galaxy_routes_check_authorization_and_bodies_first() {
 	use axum::{
 		body::{Body, to_bytes},
 		http::Request,
@@ -1650,90 +1646,31 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 	use tower::ServiceExt;
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
-	let router = crate::galaxy::router(app.clone(), None, None).unwrap();
+	let router = crate::galaxy::router(app, None, None).unwrap();
+	let gold = r#"{"center":[0,0,0],"filter":{"commodity":"gold"}}"#;
+	let reader = Some("synthetic-reader-audience-token");
 	for (token, payload, status, code) in [
 		(None, "not-json", 401, "unauthorized"),
 		(
 			Some("synthetic-collector-audience-token"),
-			r#"{"commodity":"gold"}"#,
+			gold,
 			401,
 			"unauthorized",
 		),
 		(
 			Some("synthetic-interest-audience-token"),
-			r#"{"commodity":"gold"}"#,
+			gold,
 			401,
 			"unauthorized",
 		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","limit":0}"#,
-			400,
-			"invalid_commodity_query",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","radius_ly":-1}"#,
-			400,
-			"invalid_commodity_query",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","center":[1,2]}"#,
-			400,
-			"invalid_commodity_query",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","commander_id":"other"}"#,
-			400,
-			"invalid_commodity_query",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","center":[0,0,0],"max_age_seconds":3153600001}"#,
-			400,
-			"invalid_commodity_query",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","center":[0,0,0],"max_age_seconds":3153600000}"#,
-			503,
-			"galaxy_unavailable",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold"}"#,
-			409,
-			"center_unavailable",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","center":[0,0,0]}"#,
-			503,
-			"galaxy_unavailable",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","center_ly":[10000000,-10000000,0],"radius_ly":100000,"limit":100,"min_stock":9223372036854775807,"max_age_seconds":3153600000,"include_carriers":false}"#,
-			503,
-			"galaxy_unavailable",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","center":[0,0,0],"center_ly":[0,0,0]}"#,
-			400,
-			"invalid_commodity_query",
-		),
-		(
-			Some("synthetic-reader-audience-token"),
-			r#"{"commodity":"gold","limit":101}"#,
-			400,
-			"invalid_commodity_query",
-		),
+		(reader, "not-json", 400, "refused"),
+		(reader, r#"{"center":[1,2]}"#, 400, "refused"),
+		(reader, r#"{"commander_id":"other"}"#, 400, "refused"),
+		(reader, r#"{"limit":-1}"#, 400, "refused"),
+		(reader, gold, 503, "typed_galaxy_unavailable"),
 	] {
 		let mut req =
-			Request::post("/v1/galaxy/find-commodity").header("content-type", "application/json");
+			Request::post("/v1/galaxy/search/markets").header("content-type", "application/json");
 		if let Some(token) = token {
 			req = req.header("authorization", format!("Bearer {token}"));
 		}
@@ -1757,7 +1694,7 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 	let response = tokio::time::timeout(
 		std::time::Duration::from_secs(1),
 		router.clone().oneshot(
-			Request::post("/v1/galaxy/find-commodity")
+			Request::post("/v1/galaxy/search/markets")
 				.body(pending_body())
 				.unwrap(),
 		),
@@ -1768,7 +1705,7 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 	assert_eq!(response.status(), 401);
 	assert_eq!(response.headers()["cache-control"], "no-store");
 	let authorized = |body| {
-		Request::post("/v1/galaxy/find-commodity")
+		Request::post("/v1/galaxy/search/markets")
 			.header("authorization", "Bearer synthetic-reader-audience-token")
 			.body(body)
 			.unwrap()
@@ -1800,28 +1737,6 @@ async fn galaxy_route_auth_validation_and_confirmed_center() {
 		.expect("incomplete body lacked a deadline")
 		.unwrap();
 	assert_eq!(response.status(), 408);
-	app.store
-		.lock()
-		.unwrap()
-		.ingest(batch(vec![rec(
-			1,
-			r#"{"event":"Location","StarPos":[1,2,3],"StarSystem":"Synthetic","SystemAddress":42}"#,
-		)]))
-		.unwrap();
-	let response = router
-		.oneshot(
-			Request::post("/v1/galaxy/find-commodity")
-				.header("authorization", "Bearer synthetic-reader-audience-token")
-				.body(Body::from(r#"{"commodity":"gold"}"#))
-				.unwrap(),
-		)
-		.await
-		.unwrap();
-	let body = to_bytes(response.into_body(), 8192).await.unwrap();
-	assert!(
-		String::from_utf8_lossy(&body).contains("galaxy_unavailable"),
-		"confirmed context should resolve without live collector: {body:?}"
-	);
 }
 
 #[tokio::test]
@@ -2363,136 +2278,6 @@ async fn unsold_data_refuses_bad_pages_and_reports_missing_records() {
 }
 
 #[tokio::test]
-#[ignore = "explicit disposable PostgreSQL galaxy HTTP fixture; no edda-dev access"]
-#[expect(
-	clippy::too_many_lines,
-	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
-)]
-async fn galaxy_route_queries_fixture_with_restricted_reader() -> anyhow::Result<()> {
-	use axum::{
-		body::{Body, to_bytes},
-		http::Request,
-	};
-	use tower::ServiceExt;
-	let mut database = edda_test_support::TestDatabase::create().await?;
-	let role = format!("{}_reader", database.name());
-	database.register_role_cleanup(vec![role.clone()])?;
-	let mut db = database.connect().await?;
-	edda_galaxy::migrate(&mut db).await?;
-	sqlx::raw_sql(&format!("CREATE ROLE {role} LOGIN; REVOKE CREATE ON SCHEMA public FROM PUBLIC; REVOKE CREATE ON DATABASE {} FROM PUBLIC; GRANT CONNECT ON DATABASE {} TO {role};", database.name(), database.name())).execute(&mut db).await?;
-	edda_galaxy::grant_reader(&mut db, &role).await?;
-	for (id, name, x) in [(42, "Near", 3), (43, "Far", 30)] {
-		edda_galaxy::ingest_spansh_system(&mut db, &json!({"id64":id,"name":name,"date":"2026-10-31T00:00:00Z","coords":{"x":x,"y":0,"z":0},"stations":[{"id":id+100,"name":"Fixture port","type":"Coriolis Starport","distanceToArrival":100-x,"updateTime":"2026-10-31T00:00:00Z","market":{"updateTime":"2026-10-31T00:00:00Z","commodities":[{"name":"Gold","symbol":"gold","stock":50,"buyPrice":100,"sellPrice":90}]}}]}), "fixture").await?;
-	}
-	let temp = Temp::new();
-	let (_sender, shutdown) = tokio::sync::watch::channel(false);
-	let app = App {
-		store: Arc::new(Mutex::new(Store::open(temp.0.clone(), "collector".into())?)).into(),
-		read_slots: store_reads::slots(),
-		freshness: None,
-		credentials: Credentials::new(
-			"synthetic-collector-audience-token",
-			"synthetic-reader-audience-token",
-			None,
-			false,
-		)?,
-		commander_id: CommanderId::new("synthetic")?,
-		collector_id: Arc::new("collector".into()),
-		hub: Hub::new(0),
-		shutdown,
-	};
-	let router = crate::galaxy::router(app.clone(), Some(database.name()), Some(&role))?;
-	for (query, count, distance) in [
-		(json!({"commodity":"Gold","center":[0,0,0]}), 2, 3.0),
-		(json!({"commodity":"polonium","center":[0,0,0]}), 0, 0.0),
-		(
-			json!({"commodity":"Gold","center":[0,0,0],"min_pad":"large","max_arrival_ls":70,"allow_inferred_pads":true}),
-			1,
-			30.0,
-		),
-	] {
-		let response = router
-			.clone()
-			.oneshot(
-				Request::post("/v1/galaxy/find-commodity")
-					.header("authorization", "Bearer synthetic-reader-audience-token")
-					.body(Body::from(query.to_string()))?,
-			)
-			.await?;
-		assert_eq!(response.status(), 200);
-		let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-		assert_eq!(value["results"].as_array().unwrap().len(), count);
-		if count > 0 {
-			assert_eq!(value["results"][0]["distance_ly"], distance);
-			assert_eq!(value["results"][0]["commodity_symbol"], "gold");
-			assert_eq!(value["results"][0]["commodity"]["buyPrice"], 100);
-			assert!(value["results"][0]["observation_age_seconds"].is_number());
-			assert!(!value["results"][0]["provenance"].is_null());
-			assert_eq!(value["coverage"], "partial");
-			if count == 1 {
-				assert_eq!(value["results"][0]["pad_basis"], "inferred_from_type");
-				assert_eq!(value["results"][0]["distance_to_arrival_ls"], 70);
-			}
-		}
-	}
-	app.store.lock().unwrap().ingest(batch(vec![rec(
-		1,
-		r#"{"event":"Location","StarPos":[30,0,0],"StarSystem":"Far","SystemAddress":43}"#,
-	)]))?;
-	let response = router
-		.clone()
-		.oneshot(
-			Request::post("/v1/galaxy/find-commodity")
-				.header("authorization", "Bearer synthetic-reader-audience-token")
-				.body(Body::from(r#"{"commodity":"gold"}"#))?,
-		)
-		.await?;
-	assert_eq!(response.status(), 200);
-	let value: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-	assert_eq!(value["results"][0]["system_name"], "Far");
-	assert_eq!(value["results"][0]["distance_ly"], 0.0);
-	assert_eq!(value["center_context"]["kind"], "last_confirmed_commander");
-	assert_eq!(
-		value["center_context"]["location"]["star_pos_ly"],
-		json!([30.0, 0.0, 0.0])
-	);
-	// A dormant write grant must refuse even though sessions default to read-only.
-	sqlx::query(&format!("GRANT UPDATE ON edda_galaxy.entity TO {role}"))
-		.execute(&mut db)
-		.await?;
-	let unsafe_router = crate::galaxy::router(app.clone(), Some(database.name()), Some(&role))?;
-	let response = unsafe_router
-		.oneshot(
-			Request::post("/v1/galaxy/find-commodity")
-				.header("authorization", "Bearer synthetic-reader-audience-token")
-				.body(Body::from(r#"{"commodity":"gold","center":[0,0,0]}"#))?,
-		)
-		.await?;
-	assert_eq!(
-		response.status(),
-		503,
-		"public reader with writes must be refused"
-	);
-	// Default-read-only alone cannot neutralize an executable definer capability.
-	sqlx::raw_sql(&format!("REVOKE UPDATE ON edda_galaxy.entity FROM {role}; CREATE FUNCTION edda_galaxy.unsafe_fixture() RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';"))
-		.execute(&mut db).await?;
-	let unsafe_router = crate::galaxy::router(app, Some(database.name()), Some(&role))?;
-	let response = unsafe_router
-		.oneshot(
-			Request::post("/v1/galaxy/find-commodity")
-				.header("authorization", "Bearer synthetic-reader-audience-token")
-				.body(Body::from(r#"{"commodity":"gold","center":[0,0,0]}"#))?,
-		)
-		.await?;
-	assert_eq!(
-		response.status(),
-		503,
-		"galaxy definer capability must be refused"
-	);
-	Ok(())
-}
-
-#[tokio::test]
 #[expect(
 	clippy::too_many_lines,
 	reason = "the same hub proves reader authorization and unchanged live subscriber capacity"
@@ -2726,7 +2511,7 @@ async fn construction_haul_reader_route_uses_captured_stock_without_changing_rep
 }
 
 /// Creates the typed tables with some Spansh records and lets a role read them.
-async fn typed_galaxy(
+pub(crate) async fn typed_galaxy(
 	db: &mut sqlx::PgConnection,
 	writer: sqlx::PgConnection,
 	reader: &str,
@@ -2750,6 +2535,38 @@ async fn typed_galaxy(
 	Ok(())
 }
 
+/// 64 systems in a database without the retained tables, for `directory_reader`.
+async fn directory_galaxy(database: &edda_test_support::IsolatedDatabase) -> anyhow::Result<()> {
+	/// The largest address of a system, far beyond the numbers of JavaScript.
+	const LARGEST: u64 = (1 << 55) - 1;
+
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate_online(&mut db).await?;
+	sqlx::query("CREATE ROLE directory_reader LOGIN")
+		.execute(&mut db)
+		.await?;
+	let systems: Vec<_> = (0..64)
+		.map(|n| {
+			json!({
+				"id64": LARGEST - n,
+				"name": format!("Fixture {n:02}"),
+				"coords": {"x": n, "y": 0, "z": 1},
+				"date": "2025-01-01T00:00:00Z",
+				"population": n,
+				"stations": [{"id": n + 1, "name": "Port", "updateTime": "2025-01-01T00:00:00Z"}]
+			})
+		})
+		.collect();
+	typed_galaxy(
+		&mut db,
+		database.connect().await?,
+		"directory_reader",
+		&systems,
+	)
+	.await?;
+	edda_test_support::drop_retained_tables(&mut db).await
+}
+
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL directory HTTP fixture"]
 async fn galaxy_directory_routes() -> anyhow::Result<()> {
@@ -2758,36 +2575,10 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 		http::Request,
 	};
 	use tower::ServiceExt;
-	/// The largest address of a system, far beyond the numbers of JavaScript.
-	const LARGEST: u64 = (1 << 55) - 1;
 
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
-	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
-	sqlx::query("CREATE ROLE directory_reader LOGIN")
-		.execute(&mut db)
-		.await?;
-	edda_galaxy::grant_reader(&mut db, "directory_reader").await?;
-	let systems: Vec<_> = (0..64)
-		.map(|n| {
-			json!({
-				"id64": LARGEST - n,
-				"name": format!("Fixture {n:02}"),
-				"coords": {"x": n, "y": 0, "z": 1},
-				"date": "2025-01-01T00:00:00Z"
-			})
-		})
-		.collect();
-	edda_galaxy::ingest_spansh_chunk(&mut db, &systems, "fixture").await?;
-	let detail = edda_galaxy::read_system(&mut db, LARGEST).await?.unwrap();
-	typed_galaxy(
-		&mut db,
-		database.connect().await?,
-		"directory_reader",
-		&systems,
-	)
-	.await?;
+	directory_galaxy(&database).await?;
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
 	let temp = Temp::new();
 	let router = crate::galaxy::directory_router(query_test_app(&temp), Some(pool.clone()));
@@ -2842,7 +2633,12 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 					assert_eq!(systems[0]["address"], "36028797018963967");
 				}
 			} else {
-				assert_eq!(value, detail);
+				assert_eq!(value["address"], "36028797018963967");
+				assert_eq!(value["name"], "Fixture 00");
+				assert_eq!(value["population"], 0);
+				assert_eq!(value["allegiance"], Value::Null);
+				assert_eq!(value["stations"][0]["name"], "Port");
+				assert_eq!(value["bodies"], Value::Null);
 			}
 		}
 	}

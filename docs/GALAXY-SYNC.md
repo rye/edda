@@ -192,18 +192,13 @@ cargo test --release -p edda-galaxy --lib directory_index_cost -- --ignored --te
 ```
 
 The [system directory](GALAXY-SEARCH.md#systems-by-name-or-area) no longer reads
-these indexes. Use `GET /v1/galaxy/system/{address}` for one
-[merged system](../edda-galaxy/README.md#merged-system-reads) with its bodies and
-stations. It needs the dashboard credential, which is the reader token, or the
-trusted-device session when `dashboard_trusted_devices` is set, and has a 750 ms
-PostgreSQL statement timeout.
+these indexes.
 
 To roll back, first [undo migration 0064](#drop-the-xy-index-and-the-old-record-names)
 if it was started. Then stop the online migrator and remove the indexes and migration
 record atomically during a maintenance window. These transactional index
 drops can block access to the entity table.
-Station and commodity searches also need `galaxy_system_xz`. Without it they
-scan the whole table and can time out, so roll the API back first. Online
+The API's system search also needs `galaxy_system_xz`, so stop using it first. Online
 migrations form one ordered history, so first roll back migration 0062 and any
 later online migration. Otherwise the migrators refuse the store with
 `unknown galaxy migration`.
@@ -334,47 +329,36 @@ privileges. If it fails, run it again.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f edda-galaxy/src/rollback_0064.sql
 ```
 
-## Read a batch of projected systems
+## Choose the tables
 
-Use `POST /v1/galaxy/systems:batch` with the reader bearer token to read route
-annotations from the Live entity projection. The request takes 1–256 unsigned
-decimal strings and optional facet names.
+A root fills either the retained tables of the `edda_galaxy` schema, which is the
+default, or the [typed tables](design/GALAXY-STORAGE.md) of the `galaxy` schema:
 
-```json
-{"addresses":["18446744073709551615","1"],"include":["body_signals","high_value_bodies"]}
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" configure-store typed
 ```
 
-The `systems` array preserves request order and returns each canonical decimal
-`address` with `status` equal to `found` or `unknown`. A found system has a
-`stations` array and any available `name`, `coords` in XYZ light years,
-`mainStarClass`, `bodyCount`, and `observed_at` (the oldest available name or
-coordinate observation). `mainStarClass` is a spectral class such as `K1V` from
-Spansh, or the bare class such as `K` when only a plotted route has reported it.
-Match the class letters rather than the whole string. For a system known only
-from a route, `observed_at` is the time the route was plotted. Stations expose projected `name`, `type`,
-`landingPads`, `services`, `distanceToArrival` in light seconds, and
-`padInferredFromType`, a pad-size hint from the station type that is present only
-when no pads were observed. Missing projected fields are omitted. Spansh ingestion projects a spectral class when
-exactly one body is marked as the main star. Older retained chunks can contain
-details absent from the projection.
+Every command that writes dumps, messages or archives follows this setting.
+[Use only the typed tables](../ops/galaxy-import/README.md#use-only-the-typed-tables)
+has the steps of a change, the checks and the way back. What differs with the
+typed tables:
 
-The response's `includes` object reports `available` for requested facets with
-installed tables and `unavailable` for missing tables. Available facets appear
-as arrays on found systems, with an empty array when there are no projected
-rows. Migration 0053 supplies the `body_signals` projection. Each body or ring
-row includes its system-local ID, coordinates, available facts, counts, any
-genus array and ring name, and the snapshot clocks. Availability indicates the
-table is installed. Coverage depends on completed ingestion and backfill.
-The galaxy reader needs SELECT on installed facet tables. Each facet table
-needs a `system_address` column of type `numeric` or `text`, so addresses above
-2^63 compare exactly, and an index led by that column.
-
-The route reads projections in one read-only snapshot with a 750 ms statement
-timeout and does no chunk decompression. Invalid inputs, including duplicate
-numeric addresses, return HTTP 400. Requests are limited to 8 KiB. Responses
-are capped at 1 MiB. An oversized result returns HTTP 422
-`galaxy_batch_response_too_large` and can be retried in smaller batches or with
-fewer facets.
+- `maintain` also merges the live messages. No separate `worker` is needed, but
+  `worker --once` can still drain the spool while `maintain` is stopped.
+- A message of a kind that the typed tables have no place for is held in the spool
+  as before. `fill-gaps` reports an archive of such messages as pending, without a
+  receipt.
+- A message about a system or station that is not stored yet
+  [waits in the typed tables](design/GALAXY-SOURCES.md#messages-that-come-before-their-place)
+  and counts as applied. The spool doesn't keep it, `replay` doesn't select it, and
+  an archive with such messages isn't read again.
+- Checkpoints, archive receipts and the chain of dumps (`typed-coverage.json`) are
+  separate from those of the retained tables. A dump that another program has
+  merged, or that has position 0 in `galaxy.source_position`, isn't merged again.
+- A dump or archive is merged in parts of at most 1,000 records. After an
+  interruption it starts with the first record that its checkpoint doesn't count.
+- The scope has to be galaxy-wide.
+- `import-shards` and `follow-galaxy` refuse to run.
 
 ## Capture and project independently
 

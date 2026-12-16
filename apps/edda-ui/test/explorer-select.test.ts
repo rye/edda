@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { drawRange, minDrawRange, projection, type Camera } from "../src/next/explorer/camera";
-import { columnTester } from "../src/next/explorer/select";
-import { defaultBudgets, selectTiles, type Budgets, type Selection, type TileLookup } from "../src/next/explorer/select";
+import { drawRange, minDrawRange, project, projection, type Camera } from "../src/next/explorer/camera";
+import { cameraOn, starSweep } from "../src/next/explorer/track";
+import { rangeFade } from "../src/next/explorer/splat";
+import { columnTester, defaultBudgets, selectTiles, type Budgets, type DrawTile, type Selection, type TileLookup } from "../src/next/explorer/select";
 import { childIndex, parentId, tileKey, type Tile } from "../src/next/explorer/tile-format";
 import { random, sharedPyramid } from "./explorer-fixtures";
 
@@ -133,4 +134,39 @@ test("an absent child leaves its quadrant to the parent", () => {
 	const root = selection.draws.find(draw => draw.key === "0/0/0")!;
 	expect(root.hidden & 1).toBe(0);
 	expect(selection.draws.some(draw => draw.key.startsWith("2/"))).toBe(false);
+});
+
+test("visible stars fade through tile changes on the slow zoom, even at the tile limit", () => {
+	const view = { width: 1440, height: 771 };
+	let previous = new Map<string, DrawTile>();
+	let limited = 0, faded = 0, largestStep = 0;
+	// The second half repeats the same camera poses in reverse.
+	for (let i = 0; i <= 36 * 60; i++) {
+		const camera = cameraOn(starSweep, i * 1000 / 60);
+		const selection = selectTiles(manifest, camera, view, everything);
+		if (selection.limited) limited++;
+		const leaves = new Map(selection.draws.filter(d => d.tile.kind === "leaf").map(d => [d.key, d]));
+		const p = projection(camera, view);
+		if (i) for (const key of new Set([...previous.keys(), ...leaves.keys()])) {
+			const before = previous.get(key), after = leaves.get(key);
+			const step = Math.abs((before?.detail ?? 0) - (after?.detail ?? 0));
+			if (step > 0 && step < 1) faded++;
+			// A culled tile can disappear outright. Only count the change
+			// where a star can actually be seen, including draw-range fade.
+			if (step <= largestStep) continue;
+			const tile = (after ?? before)!.tile;
+			if (tile.kind !== "leaf") throw new Error("Expected leaf");
+			for (let j = 0; j < tile.positions.length; j += 3) {
+				const x = tile.positions[j], y = tile.positions[j + 1], z = tile.positions[j + 2];
+				const pixel = project(p, { x, y, z });
+				if (!pixel || pixel.x < 0 || pixel.x > view.width || pixel.y < 0 || pixel.y > view.height) continue;
+				const range = Math.hypot(x - p.eye.x, y - p.eye.y, z - p.eye.z);
+				largestStep = Math.max(largestStep, step * rangeFade(range, p.far));
+			}
+		}
+		previous = leaves;
+	}
+	expect(limited).toBeGreaterThan(100);
+	expect(faded).toBeGreaterThan(100);
+	expect(largestStep).toBeLessThan(0.2);
 });

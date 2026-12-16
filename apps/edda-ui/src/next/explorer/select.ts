@@ -13,7 +13,7 @@ export interface Budgets {
 }
 export const defaultBudgets: Budgets = { tiles: 128, points: 300_000, cellPx: 4 };
 /**
- * Budgets of the realistic view. Its cloud is a faint haze behind the stars,
+ * Budgets of the 2D realistic view. 3D uses defaultBudgets on both backends. Its cloud is a faint haze behind the stars,
  * so cells may be twice as wide on screen and half as many points are drawn;
  * systems near the eye still reach their leaves.
  */
@@ -24,6 +24,8 @@ export type TileLookup = (key: string) => Tile | "absent" | undefined;
 
 export interface DrawTile {
 	key: string;
+	/** Visibility of individual systems as this leaf approaches the 3D refinement limit. */
+	detail?: number;
 	tile: Tile;
 	/** Quadrants (bit `dz·2 + dx`) not to draw: replaced by loaded children or off screen. Always 0 for a leaf. */
 	hidden: number;
@@ -191,6 +193,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 	};
 	if (test.visible(root, heightsOf(rootTile)[0])) consider(root, rootKey, rootTile);
 	let limited = false;
+	const refinements: { size: number; cost: number; points: number }[] = [];
 	while (queue.length) {
 		// Linear scan: the queue stays small (bounded by the tile budget × 4).
 		let best = 0;
@@ -228,6 +231,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 			continue;
 		}
 		for (const request of wanted) requests.set(request.key, request);
+		if (camera.mode === "3d") refinements.push({ size: candidate.size, cost: nextTiles - tiles, points: nextPoints - points });
 		tiles = nextTiles;
 		points = nextPoints;
 		if (parentGone) draws.delete(candidate.key);
@@ -236,9 +240,34 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 			draw.points = parentPoints;
 		}
 		for (const child of added) {
-			draws.set(child.key, { key: child.key, tile: child.tile, hidden: 0, points: tilePoints(child.tile) });
+			draws.set(child.key, {
+				key: child.key, tile: child.tile, hidden: 0, points: tilePoints(child.tile),
+				detail: child.tile.kind === "leaf" && camera.mode === "3d" ? candidate.size : undefined,
+			});
 			consider(child.id, child.key, child.tile);
 		}
+	}
+	// Estimate the refinement boundary from the last 30% of each budget.
+	// Unused slots count at the normal cell threshold. Averaging keeps a
+	// single arriving sibling group from changing the whole view at once.
+	// Bound the contribution of columns containing the eye (unbounded size).
+	const tail = 0.3;
+	let tileCutoff = limits.cellPx, pointCutoff = limits.cellPx;
+	let slots = tiles - limits.tiles * (1 - tail), records = points - limits.points * (1 - tail);
+	for (let i = refinements.length - 1; i >= 0 && (slots > 0 || records > 0); i--) {
+		const step = refinements[i];
+		const extra = Math.min(step.size, 4 * limits.cellPx) - limits.cellPx;
+		tileCutoff += extra * Math.max(0, Math.min(slots, step.cost)) / (limits.tiles * tail);
+		pointCutoff += extra * Math.max(0, Math.min(records, step.points)) / (limits.points * tail);
+		slots -= step.cost;
+		records -= step.points;
+	}
+	const cutoff = Math.max(tileCutoff, pointCutoff);
+	// The parent size is the priority that admitted a leaf. Ease in over
+	// the next 40% above the cutoff, identically on the way back out.
+	for (const draw of draws.values()) if (draw.detail !== undefined) {
+		const t = Math.max(0, Math.min(1, (draw.detail / cutoff - 1) / 0.4));
+		draw.detail = t * t * (3 - 2 * t);
 	}
 	const ordered = [...draws.values()].sort((a, b) => a.tile.level - b.tile.level || a.tile.z - b.tile.z || a.tile.x - b.tile.x);
 	return {

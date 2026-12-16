@@ -8,11 +8,12 @@ import { drawFadeFrom, projection, unproject, type Camera, type ScreenPoint, typ
 import { ageValue, cellAt, cellCenter, cellQuadrant, layerFromAggregate, staleCount, unknownCount, type AgeThreshold, type CellLayer } from "./layers";
 import type { DrawTile } from "./select";
 import { dayMs, tileEdge, unknownDay, type LeafTile, type Manifest } from "./tile-format";
+import type { StellarLight } from "./stellar";
 import type { Layer } from "./url-state";
 
 export type FrameSource =
 	| { kind: "cells"; key: string; layer: CellLayer; hidden: number }
-	| { kind: "points"; key: string; tile: LeafTile; edgeLy: number; centerX: number; centerZ: number; dayEpochMs: number; edgeDays: readonly number[] };
+	| { kind: "points"; key: string; detail?: number; tile: LeafTile; edgeLy: number; centerX: number; centerZ: number; dayEpochMs: number; edgeDays: readonly number[] };
 
 /**
  * What the map shows. `realistic`: systems as stars on a dark ground, with
@@ -27,6 +28,7 @@ const plain = (mode: FrameMode) => mode === "density" || mode === "realistic";
 export interface FrameStyle {
 	layer: Layer;
 	threshold: AgeThreshold | null;
+	lights?: ReadonlyMap<bigint, StellarLight>;
 	/** Aggregate heights are clamped to this range (the manifest's). */
 	yRange?: { min: number; max: number };
 }
@@ -37,11 +39,11 @@ export const frameMode = ({ layer, threshold }: Pick<FrameStyle, "layer" | "thre
 
 /** Draw sources for a selection, in selection order. */
 export function frameSources(manifest: Manifest, draws: readonly DrawTile[]): FrameSource[] {
-	return draws.map(({ key, tile, hidden }) => {
+	return draws.map(({ key, tile, hidden, detail }) => {
 		if (tile.kind === "aggregate") return { kind: "cells", key, layer: layerFromAggregate(manifest, tile), hidden };
 		const edgeLy = tileEdge(manifest, tile.level);
 		return {
-			kind: "points", key, tile, edgeLy, dayEpochMs: manifest.dayEpochMs, edgeDays: manifest.ageEdgeDays,
+			kind: "points", key, tile, detail, edgeLy, dayEpochMs: manifest.dayEpochMs, edgeDays: manifest.ageEdgeDays,
 			centerX: manifest.root.x0 + (tile.x + 0.5) * edgeLy, centerZ: manifest.root.z0 + (tile.z + 0.5) * edgeLy,
 		};
 	});
@@ -57,6 +59,10 @@ export const gridSource = (layer: CellLayer): FrameSource => ({ kind: "cells", k
  */
 export interface Frame {
 	mode: FrameMode;
+	/** Changes when this reusable buffer is rebuilt. */
+	revision: number;
+	/** Classified leaf stars, keyed by frame index. */
+	lights: Map<number, StellarLight>;
 	channels: number;
 	count: number;
 	/** How many of the items are aggregate cells. */
@@ -79,7 +85,7 @@ export interface Frame {
 	/** Item range `[start[s], end[s])` of source `s`. */
 	start: Int32Array;
 	end: Int32Array;
-	/** Per-source seed for the positions of stars drawn inside sparse cells. */
+	/** Per-source seed for 2D samples and the 3D star crossfade. */
 	seeds: Uint32Array;
 	minY: number;
 	maxY: number;
@@ -87,7 +93,7 @@ export interface Frame {
 
 export function createFrame(): Frame {
 	return {
-		mode: "density", channels: 1, count: 0, cells: 0, sources: [], minY: -Infinity, maxY: Infinity,
+		mode: "density", revision: 0, lights: new Map(), channels: 1, count: 0, cells: 0, sources: [], minY: -Infinity, maxY: Infinity,
 		x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), spread: new Float32Array(0), size: new Float32Array(0), crowd: new Float32Array(0),
 		c0: new Float32Array(0), c1: new Float32Array(0), c2: new Float32Array(0),
 		record: new Int32Array(0), start: new Int32Array(0), end: new Int32Array(0), seeds: new Uint32Array(0),
@@ -206,9 +212,44 @@ export function leafCrowding(tile: LeafTile, edgeLy: number, centerX: number, ce
 	return crowd;
 }
 
+// Camera movement often changes only one tile. Reuse the age classification
+// of the others, keeping at most one threshold per immutable cell layer.
+const cellWeights = new WeakMap<CellLayer, { older?: readonly number[]; sums: Float32Array }>();
+function cellAgeWeights(layer: CellLayer, threshold: AgeThreshold | null) {
+	const cached = cellWeights.get(layer);
+	if (cached && cached.older === threshold?.older) return cached.sums;
+	const sums = new Float32Array(layer.count);
+	for (let i = 0; i < layer.count; i++) {
+		const known = layer.systems[i] - unknownCount(layer, i);
+		if (known) sums[i] = threshold ? staleCount(layer, i, threshold) : known * ageValue(layer, i);
+	}
+	cellWeights.set(layer, { older: threshold?.older, sums });
+	return sums;
+}
+
+// Leaf days are unsigned 16-bit values. A small lookup per manifest avoids
+// scanning its descending UTC day boundaries for every uploaded star.
+const ageByDay = new WeakMap<readonly number[], Float32Array>();
+function leafAgeWeights(edges: readonly number[]) {
+	const cached = ageByDay.get(edges);
+	if (cached) return cached;
+	const values = new Float32Array(unknownDay);
+	let end = unknownDay;
+	for (let bucket = 0; bucket < edges.length; bucket++) {
+		const start = Math.max(0, Math.min(end, edges[bucket]));
+		values.fill(bucket / edges.length, start, end);
+		end = start;
+	}
+	values.fill(1, 0, end);
+	ageByDay.set(edges, values);
+	return values;
+}
+
 /** Fills `frame` from sources. Cells in hidden quadrants are skipped. */
 export function buildFrame(frame: Frame, sources: readonly FrameSource[], style: FrameStyle): Frame {
 	const mode = frameMode(style);
+	frame.revision++;
+	frame.lights.clear();
 	const threshold = style.threshold;
 	let total = 0;
 	for (const source of sources) {
@@ -230,10 +271,21 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 		if (source.kind === "points") {
 			const { tile, dayEpochMs, edgeDays } = source;
 			const edgeDay = threshold ? Math.ceil((threshold.edgeMs - dayEpochMs) / dayMs) : 0;
-			const buckets = edgeDays.length;
+			const ageWeights = mode === "age" ? leafAgeWeights(edgeDays) : undefined;
 			const positions = tile.positions, days = tile.seenDays;
 			const crowding = leafCrowding(tile, source.edgeLy, source.centerX, source.centerZ);
 			const cellLy = source.edgeLy / leafGrid;
+			// A bounded set of nearby stars against sorted u64 addresses. Avoid
+			// converting every address in every visible tile on a camera move.
+			if (mode === "realistic" && style.lights) for (const [address, light] of style.lights) {
+				let low = 0, high = tile.count;
+				while (low < high) {
+					const mid = (low + high) >>> 1;
+					if (tile.addresses[mid] < address) low = mid + 1;
+					else high = mid;
+				}
+				if (tile.addresses[low] === address) frame.lights.set(n + low, light);
+			}
 			for (let i = 0; i < tile.count; i++, n++) {
 				sizes[n] = cellLy;
 				crowd[n] = crowding.count[i];
@@ -246,20 +298,16 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 				if (plain(mode)) continue;
 				const day = days[i];
 				if (day === unknownDay) c1[n] = c2[n] = 0;
-				else if (mode === "stale") {
+				else {
 					c1[n] = 1;
-					c2[n] = day < edgeDay ? 1 : 0;
-				} else {
-					let bucket = 0;
-					while (bucket < buckets && day < edgeDays[bucket]) bucket++;
-					c1[n] = 1;
-					c2[n] = bucket / buckets;
+					c2[n] = ageWeights ? ageWeights[day] : day < edgeDay ? 1 : 0;
 				}
 			}
 		} else {
 			const { layer, hidden } = source;
 			const size = layer.cellLy;
 			const crowding = cellCrowding(layer);
+			const weights = plain(mode) ? undefined : cellAgeWeights(layer, threshold);
 			for (let i = 0; i < layer.count; i++) {
 				if (hidden && hidden & 1 << cellQuadrant(layer, i)) continue;
 				const systems = layer.systems[i];
@@ -271,10 +319,9 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 				crowd[n] = crowding[i];
 				record[n] = i;
 				c0[n] = systems;
-				if (!plain(mode)) {
-					const known = systems - unknownCount(layer, i);
-					c1[n] = known;
-					c2[n] = known > 0 ? mode === "stale" ? staleCount(layer, i, threshold!) : known * ageValue(layer, i) : 0;
+				if (weights) {
+					c1[n] = systems - unknownCount(layer, i);
+					c2[n] = weights[i];
 				}
 				n++;
 			}
@@ -298,6 +345,9 @@ export const background = "#0c1622";
 /** Ground of the realistic view, and its haze from thin to dense: warm grays, never bright. */
 export const nightColor = "#07090d";
 export const hazeStops = ["#1b1714", "#3a2f27", "#5c4a3c", "#8a7260", "#b9a48f"];
+/** In 3D, cooler thin regions give way to a warm core. This is a
+ * density ramp, independent of the spectral colors of resolved stars. */
+export const diskStops = ["#13162a", "#36436a", "#958598", "#efbd95", "#fff1d0"];
 /** Opacity of the densest haze. */
 export const hazeOpacity = 0.6;
 /**
@@ -369,14 +419,17 @@ export const hueAlpha = new Float32Array(256).map((_, i) => {
 const [nightR, nightG, nightB] = channelsOf(nightColor);
 export const nightPixel = pack(nightR, nightG, nightB);
 /** Haze color and opacity by tone (0–255), and the haze already laid over the night ground. */
-export const hazeRamp = (() => {
-	const ramp = lookupTable(hazeStops);
+function toneRamp(stops: readonly string[]) {
+	const ramp = lookupTable(stops);
 	return new Uint32Array(256).map((_, i) => ramp[Math.round(255 * tonePosition(i / 255))]);
-})();
+}
+export const hazeRamp = toneRamp(hazeStops);
+const diskRamp = toneRamp(diskStops);
 export const hazeAlphas = new Float32Array(256).map((_, i) => hazeOpacity * smooth(tonePosition(i / 255) / 0.15));
 const over = (color: number, alpha: number, r: number, g: number, b: number) => pack(
 	Math.round(r + ((color & 0xff) - r) * alpha), Math.round(g + ((color >> 8 & 0xff) - g) * alpha), Math.round(b + ((color >> 16 & 0xff) - b) * alpha));
 export const hazeTable = new Uint32Array(256).map((_, i) => over(hazeRamp[i], hazeAlphas[i], nightR, nightG, nightB));
+const diskTable = new Uint32Array(256).map((_, i) => over(diskRamp[i], hazeAlphas[i], nightR, nightG, nightB));
 export const ageTable = lookupTable(ageStops);
 export const backgroundPixel = pack(bgR, bgG, bgB);
 export const starPixel = pack(...channelsOf(starColor) as [number, number, number]);
@@ -398,9 +451,8 @@ const pad = 2;
  * wider cells are split into a lattice of samples that are not.
  */
 export const cloudKernel = 4;
-/** Most samples per side that a cell wider than the kernel is split into, in 2D and in 3D, where each is a column of samples. */
+/** Most samples per side that a cell wider than the kernel is split into, in 2D. */
 export const maxCellSplit = 8;
-const maxColumnSplit = 2;
 /**
  * Mean spacing between systems, in CSS pixels, over which they come out of
  * the cloud as stars: none below the first, every system above the second.
@@ -424,28 +476,8 @@ export const brightDensity = 2;
 /** The same for the realistic view's haze, which keeps its gradations where the density reading is long saturated. */
 export const hazeBright = 8;
 export const toneRange = 20_000;
-/** Most samples of an aggregate cell's column of heights in 3D, and most stars drawn for a sparse cell. */
-export const maxColumnSamples = 6;
-/**
- * A frame of many aggregate cells draws shorter columns of samples: no more
- * than the second number once it holds the first number of cells. Each
- * sample is then wider, so a column is as tall and only less sharp. Such
- * frames are the ones still waiting for finer tiles, and they would
- * otherwise take several times as long to draw as the frames around them.
- */
-export const columnLimits = [[12_000, 3], [32_000, 2]] as const;
+/** Maximum number of representative stars in a 2D aggregate cell. */
 export const maxCellStars = 8;
-
-/** Deviations of height that a column's samples span. */
-const columnSpan = 3.4;
-// For 1–6 samples: evenly spaced heights across the span, in deviations, and the normal weight of each.
-const columnOffsets = Array.from({ length: maxColumnSamples }, (_, n) =>
-	Array.from({ length: n + 1 }, (_, j) => columnSpan * ((j + 0.5) / (n + 1) - 0.5)));
-const columnWeights = columnOffsets.map(offsets => {
-	const weights = offsets.map(t => Math.exp(-t * t / 2));
-	const total = weights.reduce((sum, weight) => sum + weight, 0);
-	return weights.map(weight => weight / total);
-});
 
 export interface SplatState {
 	/** Device pixels. */
@@ -468,6 +500,7 @@ export interface SplatState {
 	 * across the line of sight.
 	 */
 	levels: Float32Array[];
+	columnWeights: Float32Array;
 	levelWidth: Int32Array;
 	levelHeight: Int32Array;
 	/** Highest level written this frame, or −1. */
@@ -476,6 +509,7 @@ export interface SplatState {
 	cloudOpacity: number;
 	/** How far the realistic view's haze is lifted this frame (`hazeLift`); 0 in the other readings. */
 	lift: number;
+	disk: boolean;
 	/** Resolved systems of this frame: device x, y, opacity and radius, then a packed color. */
 	stars: Float32Array;
 	starColors: Uint32Array;
@@ -486,7 +520,7 @@ export function createSplatState(): SplatState {
 	const image = new Uint8ClampedArray(new ArrayBuffer(0));
 	return {
 		width: 0, height: 0, channels: 2, image, pixels: new Uint32Array(image.buffer), cloudScale: 1, cloudWidth: 0, cloudHeight: 0,
-		levels: [], levelWidth: new Int32Array(cloudLevels), levelHeight: new Int32Array(cloudLevels), top: -1, cloudOpacity: 1, lift: 0,
+		levels: [], columnWeights: new Float32Array(0), levelWidth: new Int32Array(cloudLevels), levelHeight: new Int32Array(cloudLevels), top: -1, cloudOpacity: 1, lift: 0, disk: false,
 		stars: new Float32Array(0), starColors: new Uint32Array(0), starCount: 0,
 	};
 }
@@ -497,6 +531,7 @@ function resize(state: SplatState, width: number, height: number, cloudScale: nu
 		state.pixels = new Uint32Array(state.image.buffer);
 	}
 	const cloudWidth = Math.ceil(width / cloudScale), cloudHeight = Math.ceil(height / cloudScale);
+	if (state.columnWeights.length < cloudWidth + 2 * pad) state.columnWeights = new Float32Array(cloudWidth + 2 * pad);
 	const same = state.cloudWidth === cloudWidth && state.cloudHeight === cloudHeight && state.channels === channels && state.levels.length === cloudLevels;
 	for (let i = 0; i < cloudLevels; i++) {
 		const w = Math.ceil(cloudWidth / 2 ** i) + 2 * pad, h = Math.ceil(cloudHeight / 2 ** i) + 2 * pad;
@@ -539,7 +574,7 @@ export const starDepthScale = [0.8, 2.5] as const;
  */
 export const closeRange = [80, 250] as const;
 /** In 3D a star fainter than this opacity is not drawn. */
-const faintStar = 0.04;
+const faintStar = 0.005;
 /** An item this far faded toward the draw range is not drawn. */
 const faintFade = 0.005;
 /** How far a 3D view at this distance from its target has turned from the cloud to stars; even steps per doubling. */
@@ -604,6 +639,42 @@ function deposit4(level: Float32Array, width: number, height: number, u: number,
 	}
 }
 
+// A tilted cell is a continuous column. Evaluate a separable Gaussian
+// over the projection instead of widening a round kernel to hide gaps
+// between discrete heights. Truncate at 3 sigma and restore the lost mass.
+const gaussian = Float32Array.from({ length: 3073 }, (_, i) => Math.exp(-0.5 * (i / 1024) ** 2));
+function depositColumn(state: SplatState, level: number, px: number, py: number, sx: number, sy: number,
+	gain: number, density: number, dim: number, known: number, value: number) {
+	const pixel = levelPixels[level], width = state.levelWidth[level], height = state.levelHeight[level];
+	const u = px / pixel - 0.5 + pad, v = py / pixel - 0.5 + pad;
+	// Never undersample the narrow axis, including at the coarser level.
+	const a = Math.max(0.65, sx / pixel), b = Math.max(0.65, sy / pixel);
+	const left = Math.max(0, Math.ceil(u - 3 * a)), right = Math.min(width - 1, Math.floor(u + 3 * a));
+	const bottom = Math.max(0, Math.ceil(v - 3 * b)), top = Math.min(height - 1, Math.floor(v + 3 * b));
+	if (left > right || bottom > top) return;
+	const data = state.levels[level], channels = state.channels;
+	const norm = gain / (6.2493 * a * b * pixel * pixel);
+	const weights = state.columnWeights;
+	const ix = 1024 / a, iy = 1024 / b;
+	for (let x = left; x <= right; x++) weights[x] = gaussian[Math.round(Math.abs(x - u) * ix)];
+	for (let y = bottom; y <= top; y++) {
+		const row = norm * gaussian[Math.round(Math.abs(y - v) * iy)];
+		let o = (y * width + left) * channels;
+		if (channels === 2 && !dim) {
+			const mass = row * density;
+			for (let x = left; x <= right; x++, o += 2) data[o] += mass * weights[x];
+		} else for (let x = left; x <= right; x++, o += channels) {
+			const weight = row * weights[x];
+			data[o] += weight * density;
+			data[o + 1] += weight * dim;
+			if (channels === 4) {
+				data[o + 2] += weight * known;
+				data[o + 3] += weight * value;
+			}
+		}
+	}
+}
+
 function pushStar(state: SplatState, x: number, y: number, opacity: number, radius: number, color: number) {
 	if (x < -radius - 1 || y < -radius - 1 || x > state.width + radius + 1 || y > state.height + radius + 1) return;
 	let n = state.starCount;
@@ -625,7 +696,7 @@ function pushStar(state: SplatState, x: number, y: number, opacity: number, radi
 }
 
 /** Color of a resolved item: the star color for density, else its place on the age ramp, gray when unknown. */
-const itemColor = (mode: FrameMode, known: number, value: number) =>
+export const itemColor = (mode: FrameMode, known: number, value: number) =>
 	plain(mode) ? starPixel : known > 0 ? ageTable[Math.max(0, Math.min(255, Math.round(255 * value / known)))] : unknownPixel;
 
 /** Pyramid level whose pixels are the cloud's kernel at this many cloud pixels per CSS pixel. */
@@ -642,9 +713,8 @@ const kernelLevel = (cloudPerCss: number) => Math.max(0, Math.min(cloudLevels - 
  *
  * Aggregate cells are drawn with one kernel (`cloudKernel`); cells wider
  * than it become a lattice of samples. A leaf system is drawn at the mean
- * spacing of the systems around it when that is wider. In 3D a cell is a
- * column of samples around its mean height, with a kernel wide enough to
- * close the gaps between them. Wider kernels go to coarser pyramid levels.
+ * spacing of the systems around it when that is wider. 3D cells use a
+ * continuous elliptical footprint, blending between pyramid levels.
  *
  * Where systems are far enough apart to tell from one another (`starFade`)
  * they are also drawn as stars: a leaf system at its own position, a
@@ -672,16 +742,14 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 	const last = cloudLevels - 1;
 	const base = kernelLevel(cs), basePx = levelPixels[base];
 	const hued = channels === 4;
-	const { x, y, z, spread, size: sizes, crowd, c0, c1, c2, record, mode, minY, maxY } = frame;
+	const { x, y, z, spread, size: sizes, crowd, c0, c1, c2, record, mode } = frame;
 	const far = p.far, fadeFrom = far * drawFadeFrom;
 	// Close to its target a 3D view is every system in range as a star and no cloud; see `closeness`.
 	const hazy = mode === "realistic";
-	// The haze is a backdrop, so its columns are as short as a frame of many cells draws them.
-	let columnSamples = mode === "realistic" ? columnLimits[columnLimits.length - 1][1] : maxColumnSamples;
-	for (const [cells, samples] of columnLimits) if (frame.cells >= cells && samples < columnSamples) columnSamples = samples;
 	const close = flat ? 0 : closeness(p.distance);
 	const clouded = close < 1;
 	state.cloudOpacity = 1 - close;
+	state.disk = hazy && !flat;
 	state.lift = mode === "realistic" ? hazeLift(p.distance) : 0;
 	// Screen height of a unit of world height, and of a unit of ground depth, relative to a unit across.
 	const lift = Math.abs(uy), sink = flat ? 1 : Math.abs(fy);
@@ -689,6 +757,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 	for (let s = 0; s < frame.sources.length; s++) {
 		const source = frame.sources[s];
 		const cells = source.kind === "cells";
+		const detail = cells || flat ? 1 : source.detail ?? 1;
 		const populated = !cells && plain(mode) ? source.tile.systemFlags : undefined;
 		const seed = frame.seeds[s];
 		for (let i = frame.start[s], end = frame.end[s]; i < end; i++) {
@@ -720,16 +789,37 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 			// the columns of the cells behind fill the height of this one, so only the cell's
 			// foreshortened ground area counts.
 			const spacing = sizeLy * k * Math.sqrt(sink / crowd[i]);
-			const resolved = spacing <= starFade[0] ? 0 : spacing >= starFade[1] ? 1 : starShare(spacing);
-			// Between stars and cloud a 3D view draws a share of its systems as whole stars, not all of them
-			// faintly: fewer to draw, and the same ones every frame, so they come in one by one on the way in.
-			const star = resolved >= close ? resolved * fade
-				: close >= 1 || unit(seed ^ Math.imul(record[i] + 1, 0x9e3779b1)) < close ? fade : resolved * fade;
+			// Aggregate cells have no individual coordinates. In perspective they
+			// contribute only to the cloud, even during a delayed tile load.
+			const resolved = cells && !flat ? 0 : starShare(spacing);
+			let star = resolved * fade;
+			if (!flat && !cells && close > 0 && resolved < 1) {
+				const threshold = 0.1 + 0.8 * unit(seed ^ Math.imul(record[i] + 1, 0x9e3779b1));
+				star = (resolved + (1 - resolved) * smooth((close - threshold + 0.1) / 0.2)) * fade;
+			}
+			star *= detail;
 			const w1 = hued ? c1[i] : 0, w2 = hued ? c2[i] : 0;
-			let size = basePx, split = 1, samples = 1;
+			const px = (cx + vx * k) * cs, py = (cy - vy * k) * cs;
+			let size = basePx, split = 1;
 			let lower = base, upperShare = 0, gain = kc * kc * fade;
-			if (cells) {
-				const most = flat ? maxCellSplit : maxColumnSplit;
+			if (cells && !flat) {
+				if (clouded) {
+					const ground = 0.56 * footprint / Math.sqrt(Math.min(1, crowd[i]));
+					const floor = Math.max(0.65, 2.1 * cs);
+					const sx = Math.max(floor, ground);
+					const sy = Math.sqrt(Math.max(floor * floor, ground * ground * sink * sink) + column * column);
+					// Bound work on very tall columns without changing detail abruptly
+					// as other tiles arrive. Blend at fractional pyramid levels.
+					const scale = Math.max(1, Math.min(sx, sy) / 1.6, Math.max(sx, sy) / 7);
+					const level = Math.min(last, Math.log2(scale));
+					lower = Math.floor(level);
+					upperShare = level - lower;
+					depositColumn(state, lower, px, py, sx, sy, gain * (1 - upperShare), systems, 0, w1, w2);
+					if (upperShare) depositColumn(state, lower + 1, px, py, sx, sy, gain * upperShare, systems, 0, w1, w2);
+					top = Math.max(top, Math.ceil(level));
+				}
+			} else if (cells) {
+				const most = maxCellSplit;
 				if (footprint > most * basePx) size = footprint / most;
 				// A cell with few systems around it is spread over their spacing, like a leaf system: one system is not a dense cell.
 				if (crowd[i] < 1 && footprint > size * Math.sqrt(crowd[i])) {
@@ -737,12 +827,6 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					// Wider than the coarsest level: drawn narrower and dimmer, at the brightness of its true width.
 					const over = Math.log2(size) - last;
 					if (over > 0) gain *= 4 ** -over;
-				}
-				if (columnSpan * column > 2 * size) {
-					// Half as many samples as kernels fit up the column, and a kernel wide enough to close the gaps between them.
-					samples = Math.min(columnSamples, Math.ceil(columnSpan * column / (2 * size)));
-					const gap = columnSpan * column / samples;
-					if (gap > size) size = gap;
 				}
 				if (size > basePx) lower = Math.min(last, Math.ceil(Math.log2(size) - 0.1));
 				const pixel = levelPixels[lower];
@@ -768,15 +852,14 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					}
 				}
 			}
-			const px = (cx + vx * k) * cs, py = (cy - vy * k) * cs;
 			const reach = levelPixels[upperShare > 0 ? lower + 1 : lower] * 2 + (split > 1 ? footprint : 0);
-			if (clouded && px >= -reach && px <= cloudWidth + reach && py >= -reach - 2 * column && py <= cloudHeight + reach + 2 * column) {
+			if ((!cells || flat) && clouded && px >= -reach && px <= cloudWidth + reach && py >= -reach - 2 * column && py <= cloudHeight + reach + 2 * column) {
 				// A deposit of weight w at a level adds w per level pixel; dividing by the pixel's area makes it a density.
 				gain /= levelPixels[lower] * levelPixels[lower] * split * split;
 				// The haze holds only the systems that are not stars: it does not dim under them, which would leave a
 				// dark ring around a lone near star.
-				const a0 = systems * gain * (hazy ? 1 - resolved : 1), a1 = !hazy && star > 0 ? a0 * cloudDim(spacing) : 0, a2 = w1 * gain, a3 = w2 * gain;
-				if (split === 1 && samples === 1) {
+				const a0 = systems * gain * (hazy ? 1 - resolved * detail : 1), a1 = !hazy && star > 0 ? a0 * cloudDim(spacing) : 0, a2 = w1 * gain, a3 = w2 * gain;
+				if (split === 1) {
 					const scale = 1 / levelPixels[lower], weight = 1 - upperShare;
 					const u = px * scale - 0.5 + pad, v = py * scale - 0.5 + pad;
 					if (hued) deposit4(levels[lower], levelWidth[lower], levelHeight[lower], u, v, a0 * weight, a1 * weight, a2 * weight, a3 * weight);
@@ -791,19 +874,14 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 						if (upper > top) top = upper;
 					}
 				} else {
-					// A lattice across the cell, each point a column of samples up the cell's heights,
-					// straight up the screen.
-					const offsets = columnOffsets[samples - 1], weights = columnWeights[samples - 1];
+					// A lattice across a wide 2D cell.
 					const scale = 1 / levelPixels[lower], step = footprint / split, half = (split - 1) / 2;
 					const level = levels[lower], lw = levelWidth[lower], lh = levelHeight[lower];
 					for (let b = 0; b < split; b++) for (let a = 0; a < split; a++) {
-						const qx = px + ((a - half) * rx + (b - half) * rz) * step, qy = py - ((a - half) * ux + (b - half) * uz) * step;
-						const u = qx * scale - 0.5 + pad;
-						for (let j = 0; j < samples; j++) {
-							const weight = weights[j], v = (qy - offsets[j] * column) * scale - 0.5 + pad;
-							if (hued) deposit4(level, lw, lh, u, v, a0 * weight, a1 * weight, a2 * weight, a3 * weight);
-							else deposit2(level, lw, lh, u, v, a0 * weight, a1 * weight);
-						}
+						const u = (px + (a - half) * step) * scale - 0.5 + pad;
+						const v = (py - (b - half) * step) * scale - 0.5 + pad;
+						if (hued) deposit4(level, lw, lh, u, v, a0, a1, a2, a3);
+						else deposit2(level, lw, lh, u, v, a0, a1);
 					}
 					if (lower > top) top = lower;
 				}
@@ -813,7 +891,9 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 				const radius = starRadius(spacing) * dpr * (nearness < starDepthScale[0] ? starDepthScale[0] : nearness > starDepthScale[1] ? starDepthScale[1] : nearness);
 				const color = itemColor(mode, w1, w2);
 				if (!cells) {
-					pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, radius, populated && populated[record[i]] & 2 ? populatedPixel : color);
+					const light = frame.lights.get(i);
+					pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, radius * (light?.radius ?? 1),
+						light?.pixel ?? (populated && populated[record[i]] & 2 ? populatedPixel : color));
 					continue;
 				}
 				// A cell wholly off screen has no stars to place.
@@ -821,21 +901,11 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 				if (px < -around || px > cloudWidth + around || py < -around || py > cloudHeight + around) continue;
 				const count = Math.min(maxCellStars, systems);
 				const cellSeed = (seed ^ Math.imul(record[i] + 1, 0x9e3779b1)) >>> 0;
-				const deviation = flat ? 0 : spread[i];
+				// Only the flat map uses representative points inside cells.
 				for (let j = 0; j < count; j++) {
 					const hash = Math.imul(cellSeed + j, 0x85ebca6b);
 					const ox = (unit(hash + 1) - 0.5) * sizeLy, oz = (unit(hash + 2) - 0.5) * sizeLy;
-					let oy = 0;
-					if (deviation > 0) {
-						const height = y[i] + (unit(hash + 3) + unit(hash + 4) + unit(hash + 5) - 1.5) * 2 * deviation;
-						oy = (height < minY ? minY : height > maxY ? maxY : height) - y[i];
-					}
-					const sx = vx + ox * rx + oz * rz;
-					const sy = vy + ox * ux + oy * uy + oz * uz;
-					const starDepth = depth + ox * fx + oy * fy + oz * fz;
-					if (!flat && starDepth <= near) continue;
-					const sk = flat ? orthographic : focal / starDepth;
-					pushStar(state, (cx + sx * sk) * dpr, (cy - sy * sk) * dpr, star, radius, color);
+					pushStar(state, (cx + (vx + ox) * k) * dpr, (cy - (vy + oz) * k) * dpr, star, radius, color);
 				}
 			}
 		}
@@ -895,7 +965,9 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 		drawStars(state);
 		return state;
 	}
-	const whole = real ? hazeTable : densityTable, ramp = real ? hazeRamp : rampTable, alphas = real ? hazeAlphas : cloudAlphas;
+	const whole = state.disk ? diskTable : real ? hazeTable : densityTable;
+	const ramp = state.disk ? diskRamp : real ? hazeRamp : rampTable;
+	const alphas = real ? hazeAlphas : cloudAlphas;
 	const groundR = real ? nightR : bgR, groundG = real ? nightG : bgG, groundB = real ? nightB : bgB;
 	// The cloud row is tone-mapped once and repeated over `cloudScale` device rows.
 	for (let cyRow = 0; cyRow < cloudHeight; cyRow++) {
@@ -986,7 +1058,7 @@ export function pickSystem(frame: Frame, camera: Camera, viewport: Viewport, pix
 	let best: { s: number; i: number; distance: number; depth: number } | undefined;
 	for (let s = 0; s < frame.sources.length; s++) {
 		const source = frame.sources[s];
-		if (source.kind !== "points") continue;
+		if (source.kind !== "points" || (source.detail ?? 1) < faintStar) continue;
 		for (let i = frame.start[s], end = frame.end[s]; i < end; i++) {
 			const dx = frame.x[i] - p.eye.x, dy = frame.y[i] - p.eye.y, dz = frame.z[i] - p.eye.z;
 			const depth = dx * p.forward.x + dy * p.forward.y + dz * p.forward.z;

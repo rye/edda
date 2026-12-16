@@ -5,8 +5,10 @@ import { defaultBudgets, hazeBudgets, selectTiles } from "../src/next/explorer/s
 import {
 	accumulate, ageTable, backgroundPixel, brightDensity, buildFrame, cellCrowding, cloudDim, cloudFade, cloudFloor, collapse, createFrame,
 	createSplatState, densityTable, frameMode, frameSources, gridSource, leafCrowding, leafGrid, maxCellStars, pickCell, pickSystem,
-	closeRange, closeness, columnLimits, hazeGlowRange, hazeLift, hazeTable, nightPixel, populatedPixel, rangeFade, renderFrame, toneMap, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
+	closeRange, closeness, hazeGlowRange, hazeLift, hazeTable, nightPixel, populatedPixel, rangeFade, renderFrame, toneMap, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
 } from "../src/next/explorer/splat";
+import { stellarLight, stellarResults } from "../src/next/explorer/stellar";
+import { instanceStride, packInstances } from "../src/next/explorer/webgl";
 import { staleThreshold } from "../src/next/explorer/stale";
 import { decodeTile, parseManifest, unknownDay, type AggregateTile, type LeafTile, type TileId } from "../src/next/explorer/tile-format";
 import type { DensityGrid } from "../src/next/feeds";
@@ -77,6 +79,33 @@ const systems: SyntheticSystem[] = [
 describe("stars", () => {
 	// Crowding cells of 20 ly at 1 px per ly: a lone system is far from the next, so it is drawn as a star.
 	const edgeLy = 20 * leafGrid;
+
+	test("nearby main stars keep exact identity in both renderers and don't recolor analytical layers", () => {
+		const lights = stellarResults({ results: [
+			{ system_address: "18446744073709551615", main_star_class: "K4", observed_at: "2026-01-01" },
+			{ system_address: "18446744073709551614", main_star_class: "B" },
+			{ system_address: "1", main_star_class: "Unknown" },
+			{ system_address: 42, main_star_class: "G" },
+		] });
+		expect(lights.size).toBe(2);
+		expect(stellarLight("K4")!.radius).toBeLessThan(stellarLight("B")!.radius);
+		expect(stellarLight("Black Hole")).toBeUndefined();
+		const sources = [points(leaf(systems), edgeLy)];
+		const frame = buildFrame(createFrame(), sources, { layer: "realistic", threshold: null, lights });
+		expect([...frame.lights.keys()]).toEqual([1]);
+		const light = frame.lights.get(1)!;
+		expect(light.label).toBe("K4");
+		const state = renderFrame(createSplatState(), frame, { ...flat, mode: "3d", distance: 60 }, { width: 128, height: 128 });
+		expect([...state.starColors.slice(0, 2)]).toEqual([starPixel, light.pixel]);
+		const data = new Float32Array(2 * instanceStride);
+		packInstances(frame, data);
+		expect(data[instanceStride + 7]).toBeCloseTo(light.radius);
+		expect(new Uint32Array(data.buffer)[instanceStride + 8]).toBe(light.pixel);
+		const revision = frame.revision;
+		buildFrame(frame, sources, { ...density, lights });
+		expect(frame.lights.size).toBe(0);
+		expect(frame.revision).toBeGreaterThan(revision);
+	});
 
 	test("a 3D view draws nothing past its draw range, fades toward it, and marks populated systems", () => {
 		const view = { width: 200, height: 100 };
@@ -153,15 +182,16 @@ describe("stars", () => {
 		expect([near.starCount, near.stars[2], near.cloudOpacity, near.top]).toEqual([400, 1, 0, -1]);
 		expect(new Set(near.pixels).has(backgroundPixel)).toBe(true);
 		const between = at(Math.sqrt(closeRange[0] * closeRange[1]));
-		// Half way, about half of the systems are whole stars: fewer to draw than all of them faintly.
+		// Each star fades over its own interval. About half the total light is visible.
 		expect(between.starCount).toBeGreaterThan(150);
 		expect(between.starCount).toBeLessThan(250);
-		expect(between.stars[2]).toBe(1);
+		expect(starOpacity(between)).toBeGreaterThan(175);
+		expect(starOpacity(between)).toBeLessThan(225);
+		expect(starOpacity(between)).toBeLessThan(between.starCount - 10);
 		expect(between.cloudOpacity).toBeCloseTo(0.5);
 		expect(between.top).toBeGreaterThanOrEqual(0);
 		const far = at(closeRange[1]);
 		expect([far.starCount, far.cloudOpacity]).toEqual([0, 1]);
-		expect(columnLimits.every(([cells, samples], i) => samples < 6 && (i === 0 || cells > columnLimits[i - 1][0] && samples < columnLimits[i - 1][1]))).toBe(true);
 	});
 
 	test("a resolved system is a star on its pixel in 2D, at device pixel ratio 2, and in 3D", () => {
@@ -211,6 +241,61 @@ describe("stars", () => {
 		}
 		expect(frameMode({ layer: "age", threshold: null })).toBe("age");
 		expect(frameMode(density)).toBe("density");
+	});
+
+	test("leaf date lookup changes buckets only before each UTC boundary", () => {
+		const days = manifest.ageEdgeDays.flatMap(day => [day, day - 1]);
+		const records = days.map((seenDay, i) => ({ ...systems[0], address: BigInt(i + 1), seenDay }));
+		const frame = buildFrame(createFrame(), [points(leaf(records), edgeLy)], { layer: "age", threshold: null });
+		for (let i = 0; i < days.length; i++) {
+			expect(frame.c1[i]).toBe(1);
+			expect(frame.c2[i]).toBeCloseTo(Math.ceil(i / 2) / manifest.ageEdgeDays.length);
+		}
+	});
+
+	test("GPU age and stale weights exclude unknown dates and survive layer switches", () => {
+		const cell = aggregate({ level: 0, x: 0, z: 0 }, 2, [
+			{ index: 64 * 16 + 32, meanY: 0, stdY: 0, systems: 8, populated: 0, ages: [2, ...Array(8).fill(0), 4, 0, 0, 2] },
+		]);
+		const source = points(leaf([{ ...systems[0], address: 5n, seenDay: unknownDay }, ...systems]), edgeLy);
+		const frame = createFrame(), data = new Float32Array(4 * instanceStride);
+		const weights = (i: number) => [...data.slice(instanceStride * i + 10, instanceStride * i + 12)];
+		const color = (i: number) => new Uint32Array(data.buffer)[instanceStride * i + 8];
+		const set = (style: FrameStyle) => packInstances(buildFrame(frame, [cell, source], style), data);
+		set({ layer: "age", threshold: null });
+		expect(weights(1)[1]).toBeCloseTo(9 / 11);
+		expect(weights(3)[1]).toBeCloseTo(4 * 9 / 11);
+		set({ layer: "density", threshold: staleThreshold(manifest, 12)! });
+		expect([weights(0), weights(1), weights(2), weights(3)]).toEqual([[0, 0], [1, 1], [1, 0], [6, 4]]);
+		expect([color(0), color(1), color(2), color(3)]).toEqual([unknownPixel, ageTable[255], ageTable[0], ageTable[170]]);
+		set({ layer: "age", threshold: staleThreshold(manifest, 36)! });
+		expect(weights(1)).toEqual([1, 0]);
+		expect(weights(3)).toEqual([6, 0]);
+		set(density);
+		expect([weights(0), weights(3)]).toEqual([[0, 0], [0, 0]]);
+		expect(color(0)).toBe(starPixel);
+	});
+
+	test("3D refinement adds only measured stars, preserving nearby positions across buffer repacking", () => {
+		const cell = aggregate({ level: 0, x: 0, z: 0 }, 2, [
+			{ index: 64 * 16 + 32, meanY: 0, stdY: 0, systems: 2, populated: 0, ages: ages(0, 2) },
+		]);
+		const camera: Camera = { ...flat, mode: "3d", target: { x: 1024, y: 0, z: 1024 }, distance: 400 };
+		const view = { width: 320, height: 200 };
+		const frame = buildFrame(createFrame(), [cell], density);
+		const state = renderFrame(createSplatState(), frame, camera, view);
+		expect(state.starCount).toBe(0);
+		expect(cloudSum(state)).toBeGreaterThan(0);
+		const source = points(leaf(systems), edgeLy);
+		const data = new Float32Array(3 * instanceStride);
+		for (const sources of [[cell, source], [source], [source, cell]]) {
+			buildFrame(frame, sources, density);
+			packInstances(frame, data, { x: 1, y: 2, z: 3 });
+			expect(frame.count - frame.cells).toBe(2);
+			expect([...data.slice(0, 3)]).toEqual([1, 3, -2]);
+			expect([...data.slice(instanceStride, instanceStride + 3)]).toEqual([-4, -3, -5]);
+			if (frame.cells) expect(data[2 * instanceStride + 6]).toBe(2);
+		}
 	});
 
 	test("a sparse cell draws its systems at fixed places inside the cell", () => {
@@ -349,6 +434,28 @@ describe("cloud", () => {
 			expect(Math.abs(mix[i] / coarse[i] - 1)).toBeLessThan(0.05);
 			expect(Math.abs(fine[i] / coarse[i] - 1)).toBeLessThan(0.05);
 		}
+	});
+
+	test("tilting a tall column spreads it vertically without losing horizontal detail", () => {
+		const source = aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 0, stdY: 6000, systems: 1_000_000, populated: 0, ages: ages(0, 1_000_000) }]);
+		const frame = buildFrame(createFrame(), [source], { layer: "realistic", threshold: null });
+		const state = createSplatState();
+		const at = (pitch: number) => {
+			const camera: Camera = { mode: "3d", target: { x: 1024, y: 0, z: 1024 }, distance: 75_000, yaw: 0, pitch };
+			renderFrame(state, frame, camera, view);
+			let mass = 0, xx = 0, yy = 0;
+			for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+				const value = cloudAt(state, x, y);
+				mass += value;
+				xx += value * (x - 63.5) ** 2;
+				yy += value * (y - 63.5) ** 2;
+			}
+			return { mass, width: Math.sqrt(xx / mass), height: Math.sqrt(yy / mass) };
+		};
+		const top = at(89.9), tilted = at(45);
+		expect(tilted.height).toBeGreaterThan(top.height * 2);
+		expect(tilted.width / top.width).toBeCloseTo(1, 1);
+		for (let pitch = 89; pitch >= 30; pitch--) expect(at(pitch).mass / top.mass).toBeCloseTo(1, 1);
 	});
 
 	test("hue modes mix the hue from the weights under each pixel", () => {

@@ -12,16 +12,21 @@ import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
-	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, toggleMode,
+	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
 	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
 } from "./explorer/camera";
-import { cellCenter, type CellLayer } from "./explorer/layers";
+import { runSearch } from "./search-api";
+import { starClasses } from "./search-modes";
+import { spectrum, stellarResults } from "./explorer/stellar";
+import { useProfile } from "./explorer/profile";
+import { createGalaxyGL } from "./explorer/webgl";
+import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
 import { hazeBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
-	ageStops, brightDensity, buildFrame, hazeBright, hazeGlow, hazeLift, hazeStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
+	ageStops, brightDensity, buildFrame, hazeBright, hazeGlow, hazeLift, hazeStops, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
 	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
@@ -37,6 +42,9 @@ export const fallbackViewport: Viewport = { width: 960, height: 640 };
 export const galaxyRoot = { x0: -45_000, z0: -20_000, edgeLy: 90_000 };
 const maxPixelRatio = 2;
 const urlThrottleMs = 250;
+const clickRadius = 4;
+const orbitApproachMs = 1200;
+const orbitDegreesPerSecond = 3;
 const cameraKeys = ["m", "t", "d", "yaw", "pitch"] as const;
 
 type Available = Extract<ExplorerFeed, { status: "available" }>;
@@ -150,6 +158,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const rootRef = useRef<HTMLElement>(null);
 	const stageRef = useRef<HTMLDivElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const glRef = useRef<HTMLCanvasElement>(null);
 	const overlayRef = useRef<HTMLCanvasElement>(null);
 	const help = useId();
 	const [viewport, setViewport] = useState(fallbackViewport);
@@ -201,6 +210,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
+	const [orbitEnabled, setOrbitEnabled] = useState(false);
+	const orbitAddress = useRef<string | undefined>(undefined);
+	const [orbitAnchor, setOrbitAnchor] = useState<Camera>();
 	const step = stepFor(steps, age);
 	useEffect(() => {
 		if (step && step.months !== age) setAge(step.months);
@@ -227,16 +239,36 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cancelFlight = useCallback(() => {
 		if (flight.current) window.cancelAnimationFrame(flight.current);
 		flight.current = 0;
+		if (orbitAddress.current) {
+			orbitAddress.current = undefined;
+			setOrbitAnchor(undefined);
+		}
 	}, []);
+	useEffect(() => {
+		if (orbitAddress.current && orbitAddress.current !== address) cancelFlight();
+	}, [address, cancelFlight]);
+	const applyPose = useCallback((next: Camera) => {
+		cancelFlight();
+		if (commitFrame.current) window.cancelAnimationFrame(commitFrame.current);
+		cameraRef.current = next;
+		commit();
+	}, [cancelFlight, commit]);
+	const profile = useProfile(camera, applyPose,
+		`${viewport.width}×${viewport.height} @${dpr} · ${colorMode}${step ? " " + step.months + "m" : ""} · ${generation ? "gen " + generation : snapshotLayer ? "snapshot" : "no data"}`);
+	const { cancel: cancelReplay, painted } = profile;
+	const [cpuOnly, setCpuOnly] = useState(false);
+	const [glUnavailable, setGlUnavailable] = useState(false);
 	const moveCamera = useCallback((next: Camera, immediate = false) => {
+		cancelReplay();
 		cancelFlight();
 		cameraRef.current = clampTarget(next);
 		if (immediate) {
 			if (commitFrame.current) window.cancelAnimationFrame(commitFrame.current);
 			commit();
 		} else if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
-	}, [cancelFlight, commit]);
-	const fly = useCallback((to: Camera) => {
+	}, [cancelFlight, cancelReplay, commit]);
+	const fly = useCallback((to: Camera, around?: string) => {
+		cancelReplay();
 		cancelFlight();
 		const from = cameraRef.current;
 		const target = clampTarget(to);
@@ -244,15 +276,22 @@ function Explorer({ coverage, explorer, credentials }: {
 			moveCamera(target, true);
 			return;
 		}
+		orbitAddress.current = around;
 		const start = performance.now();
+		const duration = around ? orbitApproachMs : flyDurationMs;
+		let arrived = false;
 		const tick = (now: number) => {
-			const t = Math.max(0, now - start) / flyDurationMs;
-			cameraRef.current = flyTo(from, target, t);
+			const elapsed = Math.max(0, now - start);
+			if (around && elapsed >= duration) {
+				if (!arrived) setOrbitAnchor(target);
+				arrived = true;
+				cameraRef.current = orbit(target, (elapsed - duration) * orbitDegreesPerSecond / 1000, 0);
+			} else cameraRef.current = flyTo(from, target, elapsed / duration);
 			setCameraState(cameraRef.current);
-			flight.current = t < 1 ? window.requestAnimationFrame(tick) : 0;
+			flight.current = around || elapsed < duration ? window.requestAnimationFrame(tick) : 0;
 		};
 		flight.current = window.requestAnimationFrame(tick);
-	}, [cancelFlight, moveCamera]);
+	}, [cancelFlight, cancelReplay, moveCamera]);
 	useEffect(() => () => {
 		cancelFlight();
 		window.cancelAnimationFrame(commitFrame.current);
@@ -260,7 +299,9 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	// URL state: one write once the view has been still for `urlThrottleMs`, so a moving camera does not also
 	// navigate the router several times a second; one entry is pushed per settled view.
-	const view = useMemo(() => ({ camera, layer, age, system: address ?? null }), [camera, layer, age, address]);
+	// During automatic rotation settle the destination once for history and nearby searches.
+	const viewCamera = orbitAnchor ?? camera;
+	const view = useMemo(() => ({ camera: viewCamera, layer, age, system: address ?? null }), [viewCamera, layer, age, address]);
 	const encoded = useMemo(() => encodeViewSearch(view), [view]);
 	const sync = useRef({ written: encodeViewSearch(initial) as Record<string, unknown>, first: true, open: false, timer: 0, settle: 0 });
 	const locationRef = useRef(location);
@@ -269,6 +310,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	viewRef.current = view;
 	useEffect(() => {
 		const state = sync.current;
+		if (profile.playing) {
+			window.clearTimeout(state.timer);
+			return;
+		}
 		const current = locationRef.current.search as Record<string, unknown>;
 		if (sameCameraKeys(encoded, current, viewKeys)) {
 			state.written = encoded;
@@ -290,7 +335,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		state.settle = window.setTimeout(() => { state.open = false; }, 600);
 		window.clearTimeout(state.timer);
 		state.timer = window.setTimeout(write, urlThrottleMs);
-	}, [encoded, router]);
+	}, [encoded, router, profile.playing]);
 	useEffect(() => () => {
 		window.clearTimeout(sync.current.timer);
 		window.clearTimeout(sync.current.settle);
@@ -321,11 +366,28 @@ function Explorer({ coverage, explorer, credentials }: {
 		return () => observer.disconnect();
 	}, []);
 
+	// The tile format has no class column. Ask once near a settled target,
+	// joining only exact addresses. Unavailable searches leave ordinary stars.
+	const settled = useSettled(viewCamera, 200);
+	const { x, y, z } = settled.target;
+	const nearby = useQuery({
+		queryKey: ["explorer-stars", revision, generation, x, y, z],
+		enabled: !!generation && colorMode === "realistic" && settled.mode === "3d" && settled.distance <= 250,
+		queryFn: async ({ signal }) => stellarResults(await runSearch({
+			path: "/v1/dashboard/search/systems",
+			body: { center: [x, y, z], radius_ly: 250, limit: 100, star_classes: starClasses },
+		}, signal, token)),
+		staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
+	});
+	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;
+
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
-	const scene = useMemo((): { sources: FrameSource[]; requests: string[]; signature: string; selection?: Selection } => {
+	const scene = useMemo((): { sources: FrameSource[]; requests: string[]; signature: string; selection?: Selection; dust?: CellLayer } => {
 		if (source.kind === "tiles") {
-			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, colorMode === "realistic" ? hazeBudgets : undefined);
+			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, colorMode === "realistic" && camera.mode === "2d" ? hazeBudgets : undefined);
+			const root = source.cache.lookup("0/0/0");
 			return {
+				dust: root !== "absent" && root?.kind === "aggregate" ? layerFromAggregate(source.manifest, root) : undefined,
 				sources: frameSources(source.manifest, selection.draws), requests: selection.requests, selection,
 				signature: selection.draws.map(draw => `${draw.key}:${draw.hidden}`).join(","),
 			};
@@ -338,41 +400,52 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (source.kind === "tiles") source.cache.want(scene.requests);
 	}, [source, scene]);
 	const threshold = step?.threshold ?? null;
-	const frameRef = useRef(createFrame());
+	const [frameBuffer] = useState(createFrame);
 	// The signature names the sources; their objects change identity on every camera move.
-	const built = useMemo(() => ({ frame: buildFrame(frameRef.current, scene.sources, { layer, threshold, yRange: manifest?.y }) }),
-		[scene.signature, layer, threshold, manifest]);
-	const frame = built.frame;
+	const built = useMemo(() => ({ frame: buildFrame(frameBuffer, scene.sources, { layer, threshold, yRange: manifest?.y, lights }) }),
+		[scene.signature, layer, threshold, manifest, lights]);
+	// Only the per-source visibility changes between tile selections.
+	// Keep the packed positions and the GPU upload across those changes.
+	const frame = useMemo(() => ({ ...built.frame, sources: scene.sources }), [built, scene.sources]);
 
 	// Selection.
 	const [picked, setPicked] = useState<{ address: string; position: Vec3 }>();
 	const [cell, setCell] = useState<MapCell>();
 	const recordPosition = complete(systemPosition(record.data, summary));
-	const selectedPosition = recordPosition ?? (picked && picked.address === address ? picked.position : undefined);
+	const selectedPosition = picked && picked.address === address ? picked.position : recordPosition;
 	// Flying to a newly selected system rewrites the entry that selected it
 	// rather than pushing a second one, so one Back undoes both.
-	const flyAfterSelection = useCallback((to: Camera) => {
+	const focusSelection = useCallback((next: string, point: Vec3, travel: boolean, autoOrbit = orbitEnabled) => {
+		const from = cameraRef.current;
+		const around = autoOrbit && from.mode === "3d";
+		if (!travel && !around) return;
 		const state = sync.current;
 		state.first = false;
 		state.open = true;
 		window.clearTimeout(state.settle);
-		state.settle = window.setTimeout(() => { state.open = false; }, flyDurationMs + 600);
-		fly(to);
-	}, [fly]);
+		state.settle = window.setTimeout(() => { state.open = false; }, (around ? orbitApproachMs : flyDurationMs) + 600);
+		const distance = around ? Math.min(systemDistance, from.distance * 0.6) : systemDistance;
+		fly(cameraAt(from, point, distance), around ? next : undefined);
+	}, [fly, orbitEnabled]);
+	const toggleOrbit = () => {
+		setOrbitEnabled(!orbitEnabled);
+		if (orbitEnabled && orbitAddress.current) cancelFlight();
+		if (!orbitEnabled && address && selectedPosition) focusSelection(address, selectedPosition, true, true);
+	};
 	// A shared link that names both a view and a system keeps the view.
 	const flown = useRef<string | null>((location.search as Record<string, unknown>).t !== undefined ? initial.system : null);
 	useEffect(() => {
 		if (!address || flown.current === address || !selectedPosition) return;
 		flown.current = address;
-		flyAfterSelection(cameraAt(cameraRef.current, selectedPosition));
-	}, [address, selectedPosition?.x, selectedPosition?.y, selectedPosition?.z, flyAfterSelection]);
+		focusSelection(address, selectedPosition, true);
+	}, [address, selectedPosition?.x, selectedPosition?.y, selectedPosition?.z, focusSelection]);
 	const selectAddress = useCallback((next: string, position: Vec3, travel: boolean) => {
 		setPicked({ address: next, position });
 		flown.current = next;
 		const search = locationRef.current.search as Record<string, unknown>;
 		void router.navigate({ to: "/explorer", search: { ...search, system: next } });
-		if (travel) flyAfterSelection(cameraAt(cameraRef.current, position));
-	}, [flyAfterSelection, router]);
+		focusSelection(next, position, travel);
+	}, [focusSelection, router]);
 	const openCell = useCallback((layerOf: CellLayer, index: number, cellSource: string, observed?: string) => {
 		const minX = layerOf.originX + layerOf.cellX[index] * layerOf.cellLy;
 		const minZ = layerOf.originZ + layerOf.cellZ[index] * layerOf.cellLy;
@@ -406,14 +479,13 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [box, setBox] = useState<Box>();
 	const [drawing, setDrawing] = useState(false);
 	const [draft, setDraft] = useState<Box>();
-	const settled = useSettled(camera, 200);
+
 	const searchBox = useMemo(() => region === "box" && box ? box : viewBox(settled, viewport), [region, box, settled, viewport]);
 	const centerPoint = selectedPosition ?? settled.target;
 	const center = useMemo(() => centerPoint, [centerPoint.x, centerPoint.y, centerPoint.z]);
 
-	// Rendering: one splat per animation frame. The pixel ratio stays the same while the camera moves: the cloud is
-	// kept near CSS resolution at any ratio, and resizing the canvas at every pause costs more than the sharper stars.
-	const splatRef = useRef(createSplatState());
+	// Keep the CPU pyramid and GPU buffers across camera moves.
+	const [splat] = useState(createSplatState);
 	const marker = address && selectedPosition
 		? { position: selectedPosition, label: record.data?.name ?? summary?.name ?? `System ${address}` } : undefined;
 	// Nearest targets: the panel owns the search; the map marks what it found.
@@ -423,41 +495,74 @@ function Explorer({ coverage, explorer, credentials }: {
 	const commanderAt = commander.location?.position;
 	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander", position: commanderAt }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
-	useEffect(() => {
-		const id = window.requestAnimationFrame(() => {
-			const canvas = canvasRef.current;
-			const ctx = canvas?.getContext("2d");
-			if (canvas && ctx && typeof ImageData !== "undefined") {
-				const size = deviceSize(viewport, dpr);
-				if (canvas.width !== size.width || canvas.height !== size.height) {
-					canvas.width = size.width;
-					canvas.height = size.height;
-				}
-				const state = renderFrame(splatRef.current, frame, camera, viewport, dpr);
-				ctx.putImageData(new ImageData(state.image, state.width, state.height), 0, 0);
+	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
+	useLayoutEffect(() => {
+		const canvas = glRef.current!;
+		const lost = (event: Event) => {
+			event.preventDefault();
+			gpu.current = undefined;
+			setGlUnavailable(true);
+		};
+		const restored = () => setGlUnavailable(false);
+		canvas.addEventListener("webglcontextlost", lost);
+		canvas.addEventListener("webglcontextrestored", restored);
+		return () => {
+			canvas.removeEventListener("webglcontextlost", lost);
+			canvas.removeEventListener("webglcontextrestored", restored);
+			gpu.current?.dispose();
+			gpu.current = undefined;
+		};
+	}, []);
+	// Camera commits are already paced by RAF. Drawing on commit avoids
+	// cancelling a queued paint whenever another pose or tile arrives.
+	useLayoutEffect(() => {
+		const start = performance.now();
+		const canvas = canvasRef.current!, glCanvas = glRef.current!;
+		let accelerated = false;
+		if (!cpuOnly && !glUnavailable) {
+			gpu.current ??= createGalaxyGL(glCanvas);
+			accelerated = gpu.current?.draw(frame, camera, viewport, dpr, scene.dust) ?? false;
+			if (!accelerated) {
+				gpu.current?.dispose();
+				gpu.current = undefined;
+				setGlUnavailable(true);
 			}
-			const overlay = overlayRef.current;
-			const context = overlay?.getContext("2d");
-			if (overlay && context) {
-				const size = deviceSize(viewport, dpr);
-				if (overlay.width !== size.width || overlay.height !== size.height) {
-					overlay.width = size.width;
-					overlay.height = size.height;
-				}
-				const tokens = window.getComputedStyle(overlay);
-				const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
-				drawOverlay(context, {
-					camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
-					colors: {
-						text: token("color", "#e3edf4"), halo: token("--background", "#0c1622"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
-						marker: token("--marker", "#ffc857"), box: token("--accent", "#5fddc7"),
-					},
-				});
+		}
+		glCanvas.style.display = accelerated ? "block" : "none";
+		const ctx = !accelerated && canvas.getContext("2d");
+		if (ctx && typeof ImageData !== "undefined") {
+			const size = deviceSize(viewport, dpr);
+			if (canvas.width !== size.width || canvas.height !== size.height) {
+				canvas.width = size.width;
+				canvas.height = size.height;
 			}
+			const state = renderFrame(splat, frame, camera, viewport, dpr);
+			ctx.putImageData(new ImageData(state.image, state.width, state.height), 0, 0);
+		}
+		const overlay = overlayRef.current;
+		const context = overlay?.getContext("2d");
+		if (overlay && context) {
+			const size = deviceSize(viewport, dpr);
+			if (overlay.width !== size.width || overlay.height !== size.height) {
+				overlay.width = size.width;
+				overlay.height = size.height;
+			}
+			const tokens = window.getComputedStyle(overlay);
+			const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback;
+			drawOverlay(context, {
+				camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
+				colors: {
+					text: token("color", "#e3edf4"), halo: token("--background", "#0c1622"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
+					marker: token("--marker", "#ffc857"), box: token("--accent", "#5fddc7"),
+				},
+			});
+		}
+		painted(camera, {
+			renderer: accelerated ? "WebGL2" : "CPU", draw: performance.now() - start,
+			points: frame.count, systems: frame.count - frame.cells, tiles: scene.selection?.tiles ?? 0, pending: scene.requests.length,
 		});
-		return () => window.cancelAnimationFrame(id);
-		// `built` stands for the frame's contents, which change in place.
-	}, [built, camera, viewport, dpr, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label, marks, targetMarks, draft, box, region]);
+	}, [frame, scene.dust, camera, viewport, dpr, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label,
+		marks, targetMarks, draft, box, region, cpuOnly, glUnavailable, painted]);
 
 	// Hover readout.
 	const [hover, setHover] = useState<string>();
@@ -474,7 +579,9 @@ function Explorer({ coverage, explorer, credentials }: {
 				const found = frame.sources.find(candidate => candidate.key === hit.key);
 				const day = found?.kind === "points" ? found.tile.seenDays[hit.index] : undefined;
 				const seen = day === undefined ? "" : ` · last seen ${formatDay(day, source.manifest.dayEpochMs) ?? "unknown"} (${formatAge(day, source.manifest.dayEpochMs, Date.now())})`;
-				return `System ${hit.address} · X ${number(hit.position.x)} Y ${number(hit.position.y)} Z ${number(hit.position.z)}${seen}`;
+				const light = lights?.get(BigInt(hit.address));
+				const spectral = light ? ` · ${light.label}${light.observed ? " (system observed " + light.observed.slice(0, 10) + ")" : ""}` : "";
+				return `System ${hit.address}${spectral} · X ${number(hit.position.x)} Y ${number(hit.position.y)} Z ${number(hit.position.z)}${seen}`;
 			}
 		}
 		const hit = pickCell(frame, current, viewport, pixel);
@@ -483,7 +590,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		const stale = threshold && found?.kind === "cells" && found.layer.ages
 			? ` · ${number(threshold.older.reduce((total, b) => total + found.layer.ages![b * found.layer.count + hit.index], 0))} not seen in ${threshold.label}` : "";
 		return `${where} · ${number(hit.systems)} systems in ${ly(hit.sizeLy)} cell${stale}`;
-	}, [source, frame, viewport, threshold]);
+	}, [source, frame, viewport, threshold, lights]);
 	const queueHover = (pixel: ScreenPoint | null) => {
 		hoverPixel.current = pixel;
 		if (hoverFrame.current) return;
@@ -506,6 +613,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
 		pointers.current.set(event.pointerId, pixel);
+		cancelReplay();
 		cancelFlight();
 		if (pointers.current.size === 1) {
 			const plane = drawing ? unproject(projection(cameraRef.current, viewport), pixel) : undefined;
@@ -524,7 +632,10 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 		const current = gesture.current;
 		if (!current) return;
-		if (Math.hypot(pixel.x - current.start.x, pixel.y - current.start.y) > 4) current.moved = true;
+		if (!current.moved) {
+			if (Math.hypot(pixel.x - current.start.x, pixel.y - current.start.y) <= clickRadius) return;
+			current.moved = true;
+		}
 		if (pointers.current.size === 1 && current.boxStart) {
 			const end = unproject(projection(cameraRef.current, viewport), pixel);
 			if (end) setDraft(boxFrom(current.boxStart, end));
@@ -567,7 +678,10 @@ function Explorer({ coverage, explorer, credentials }: {
 			}
 			return;
 		}
-		if (!current.moved && event.type === "pointerup") activate(pixelOf(event));
+		if (!current.moved && event.type === "pointerup" && event.button === 0) {
+			const pixel = pixelOf(event);
+			if (Math.hypot(pixel.x - current.start.x, pixel.y - current.start.y) <= clickRadius) activate(current.start);
+		}
 	};
 	useEffect(() => {
 		const canvas = canvasRef.current!;
@@ -623,6 +737,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		const handled = () => event.preventDefault();
 		if (event.key === "Escape") {
+			if (profile.playing) return handled(), cancelReplay();
 			if (drawing) {
 				setDrawing(false);
 				setDraft(undefined);
@@ -687,8 +802,11 @@ function Explorer({ coverage, explorer, credentials }: {
 				title={commander.location ? `Fly to the commander's position${commander.location.name ? `: ${commander.location.name}` : ""}` : "Commander location unavailable"}>Commander</button>
 			<button type="button" aria-pressed={targetsOpen} onClick={() => setTargetsOpen(open => !open)}
 				title="Find the nearest exploration targets">Targets</button>
+			<button type="button" aria-pressed={orbitEnabled} disabled={camera.mode !== "3d"} onClick={toggleOrbit}
+				title="Zoom in and slowly orbit each selected system in 3D. Move the camera to stop.">Orbit selection</button>
 			<button type="button" onClick={() => fly(home)}>Reset view</button>
 			<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
+			<button type="button" aria-pressed={profile.open} disabled={!!profile.active} onClick={() => profile.setOpen(!profile.open)}>Profile</button>
 			<SystemSearch />
 		</div>
 		<div ref={stageRef} className="explorer-stage">
@@ -700,6 +818,7 @@ function Explorer({ coverage, explorer, credentials }: {
 					if (!pointers.current.has(event.pointerId)) queueHover(null);
 				}}
 				onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown} />
+			<canvas ref={glRef} className="explorer-overlay" aria-hidden="true" />
 			<canvas ref={overlayRef} className="explorer-overlay" aria-hidden="true" />
 			<p id={help} className="visually-hidden">
 				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
@@ -713,6 +832,14 @@ function Explorer({ coverage, explorer, credentials }: {
 				{commanderNotice && <p className="explorer-notice" role="status">{commanderNotice}</p>}
 			</div>
 			<div className="explorer-panels">
+				{profile.open && <div className="panel explorer-performance">
+					<label>Renderer <select aria-label="Explorer renderer" value={cpuOnly ? "cpu" : "auto"} disabled={profile.playing}
+						onChange={event => setCpuOnly(event.target.value === "cpu")}>
+						<option value="auto">{glUnavailable ? "Auto · CPU fallback" : "Auto · WebGL2"}</option>
+						<option value="cpu">CPU</option>
+					</select></label>
+					{profile.panel}
+				</div>}
 				{(address || invalid) && directory && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
 				{cell && (directory ? <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />
 					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
@@ -728,7 +855,7 @@ function Explorer({ coverage, explorer, credentials }: {
 						openCell(target, index, cellSource, observedAt);
 					}} />}
 			</div>
-			<Legend mode={colorMode} step={step} steps={steps} distance={camera.distance} />
+			<Legend disk={camera.mode === "3d"} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} distance={camera.distance} />
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(scene.selection.points, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
 				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
@@ -783,16 +910,16 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
 
 /** States what hue, brightness and points mean in the current reading. */
-function Legend({ mode, step, steps, distance }: { mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[]; distance: number }) {
+function Legend({ mode, step, steps, distance, classified, disk }: { disk: boolean; classified: number; mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[]; distance: number }) {
 	const haze = hazeBright / (1 + (hazeGlow[0] - 1) * hazeLift(distance));
 	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
 	const oldest = steps.at(-1);
 	return <div className="explorer-legend" aria-label="Legend" role="group">
 		{mode === "realistic" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
-			<div className="density-ramp" style={{ ...gradient(hazeStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
+			<div className="density-ramp" style={{ ...gradient(disk ? diskStops : hazeStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
 			<p className="readout explorer-legend-ends"><span>{perArea(haze / toneRange)}</span><span>{perArea(haze)} or more</span></p>
-			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.</p>
+			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.{disk && " Fine specks sample the cloud."}</p>
 		</> : mode === "density" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
 			<div className="density-ramp" style={gradient(densityStops)} aria-hidden="true" />
@@ -809,13 +936,17 @@ function Legend({ mode, step, steps, distance }: { mode: FrameMode; step?: AgeSt
 		</>}
 		<p className="readout explorer-legend-key">
 			<span className="explorer-swatch explorer-swatch-point" style={{ background: mode === "density" || mode === "realistic" ? starColor : ageStops.at(-1) }} aria-hidden="true" />
-			A point is one system, shown where systems are far enough apart to tell from one another. The cloud dims behind them.
+			A point is one system where stars resolve. Zoom in to separate them.
 		</p>
 		{(mode === "density" || mode === "realistic") && <p className="readout explorer-legend-key">
 			<span className="explorer-swatch explorer-swatch-point" style={{ background: populatedColor }} aria-hidden="true" />
-			A populated system.
+			{classified ? "Populated, no class tint." : "A populated system."}
 		</p>}
-		<p className="readout">A 3D view close to a system shows only the systems around it, as points without the cloud.</p>
+		{classified > 0 && <>
+			<div className="explorer-spectrum">{Object.entries(spectrum).map(([label, [color]]) => <span key={label} style={{ color }}>{label}</span>)}</div>
+			<p className="readout">Nearby stars use reported class for tint and relative brightness. Coverage is partial. Brightness is illustrative.</p>
+		</>}
+		<p className="readout">Within 80 ly of the target, 3D shows nearby stars alone.</p>
 	</div>;
 }
 

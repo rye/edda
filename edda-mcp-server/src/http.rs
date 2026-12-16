@@ -986,7 +986,7 @@ mod tests {
 		)?;
 		ensure!(
 			value["result"]["tools"].as_array().is_some_and(|rows| {
-				rows.len() == 34
+				rows.len() == 35
 					&& rows.iter().any(|r| r["name"] == "galaxy_stations")
 					&& rows.iter().any(|r| r["name"] == "find_system")
 					&& rows.iter().any(|r| r["name"] == "galaxy_bodies")

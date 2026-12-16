@@ -277,7 +277,7 @@ An older message therefore never moves a carrier back, although its list can
 still be the newest one known. Without the table nothing is merged, and the
 outcome is `unsupported_schema`, so the message stays held.
 
-Nothing searches these lists. Modules and ships are found in
+Nothing searches these lists. Modules, ships and the materials below are found in
 [the typed tables](../docs/GALAXY-SEARCH.md). Spansh records have their own `outfitting` and
 `shipyard` lists; `read_system` returns those, and this table does not have them
 yet.

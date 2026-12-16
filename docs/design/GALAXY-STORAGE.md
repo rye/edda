@@ -290,6 +290,7 @@ second row for it, which does no harm.
 | Pairs of stations with the best cargo there and back | `find_trades` |
 | Hotspots of a mineral, with the best prices for it | `find_hotspots` |
 | Bodies with the most of a raw material, each with the nearest trader | `find_materials` |
+| Fleet carriers that sell or buy an on-foot material | `find_carrier_materials` |
 | Where population, influence or prices changed | `find_changes` |
 | How they changed in one place | `read_history` |
 | One system, or the stops of a route, with everything in them | `read_systems` |

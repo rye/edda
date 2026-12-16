@@ -14,6 +14,7 @@ tables.
 | `galaxy_trades` | `trades` | Which two stations trade best there and back? |
 | `galaxy_hotspots` | `hotspots` | Where is a hotspot of this mineral, and who pays most for it? |
 | `galaxy_materials` | `materials` | Where do I collect a raw material, and where is the next trader? |
+| `galaxy_carrier_materials` | `carrier-materials` | Which fleet carrier sells or buys this on-foot material? |
 | `galaxy_changes` | `changes` | What changed near me since my last visit? |
 | `galaxy_read_systems` | `read-systems` | What is in these systems? |
 | `galaxy_read_station` | `read-station` | What does this station have? |
@@ -58,6 +59,7 @@ lists those that do.
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
 | `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station` |
 | `materials` | `materials` (*every*; the first decides the order), `max_gravity_g`, `max_arrival_ls`, `volcanic`, `max_trader_ly` (100), `station` |
+| `carrier-materials` | `material`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_age_hours`, `order` (`price`, `distance`) |
 | `changes` | `hours` (168), `min_influence_points` (5), `min_price_percent` (20) |
 
 The answer has `rows`, nearest first unless the search ranks them. With
@@ -85,7 +87,10 @@ that there is nothing.
   for them. A station of an unknown type is a carrier if it reports who may dock.
 - **Markets** count only in the system where they were reported. After a carrier
   or megaship has moved, its market is left out until somebody reports it there.
-- **`min_quantity`** is 1 if left out. With 0 the search also finds stations that
+- **On-foot materials** are what the bar of a fleet carrier trades. Its list comes
+  without the place of the carrier. `materials_at` says when somebody saw the
+  list, and `placed_at` when the carrier was last seen in the system of the row.
+- **`min_quantity`** is 1 if left out. With 0 the search of markets also finds stations that
   trade the commodity but have nothing left to sell, or need no more of it.
 - **Clocks.** `docked_at` belongs to services, pads and everything else that only
   a visit tells, `market_at`, `modules_at` and `ships_at` to what is for sale.

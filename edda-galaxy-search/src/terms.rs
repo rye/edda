@@ -72,7 +72,8 @@ pub(crate) async fn faction(db: &mut PgConnection, name: &str) -> Result<i32> {
 	.ok_or_else(|| refuse(format!("unknown minor faction {name:?}")))
 }
 
-/// The IDs of goods in `galaxy.commodity` or `galaxy.ship`, by name or symbol.
+/// The IDs of goods in a table of their own, such as `galaxy.commodity`, by name or
+/// symbol.
 ///
 /// # Errors
 /// Refuses a name that nobody knows.
@@ -96,7 +97,12 @@ pub(crate) async fn goods(
 				.await?
 			}
 		};
-		ids.push(id.ok_or_else(|| refuse(format!("unknown {} {name:?}", vocabulary.name)))?);
+		ids.push(id.ok_or_else(|| {
+			refuse(format!(
+				"unknown {} {name:?}",
+				vocabulary.name.replace('_', " ")
+			))
+		})?);
 	}
 	Ok(ids)
 }
@@ -107,7 +113,7 @@ pub(crate) async fn goods(
 /// Refuses a vocabulary that does not exist, and lists those that do.
 pub async fn list_terms(db: &mut PgConnection, vocabulary: &str) -> Result<Vec<String>> {
 	let table = match vocabulary {
-		"commodity" | "module" | "ship" => {
+		"commodity" | "module" | "ship" | "onfoot_material" => {
 			format!("SELECT DISTINCT coalesce(name, symbol) FROM galaxy.{vocabulary} ORDER BY 1")
 		}
 		_ if ALL.iter().any(|one| one.name == vocabulary) => {

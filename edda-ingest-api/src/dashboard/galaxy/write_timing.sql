@@ -34,8 +34,10 @@ WITH bounds AS (
 	GROUP BY series, source_kind, phase, point_end
 ), buckets AS (
 	-- Sum frequencies before computing nearest ranks across processes/minutes.
+	-- Most buckets are empty, and an empty one is never the first to reach a rank.
 	SELECT series, source_kind, phase, point_end, bucket, sum(frequency) AS frequency
 	FROM samples CROSS JOIN LATERAL unnest(histogram) WITH ORDINALITY AS h(frequency, bucket)
+	WHERE frequency > 0
 	GROUP BY series, source_kind, phase, point_end, bucket
 ), ranks AS (
 	SELECT *, sum(frequency) OVER (

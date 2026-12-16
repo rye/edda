@@ -332,14 +332,18 @@ The setting belongs to the root, in `root/store.json`. It needs a root with
    updates the typed schema. It merges the messages after the typed tables' own
    position, 1,000 at a time. A dump waits while 4,000 or more messages do, and
    then goes on between them, so a backlog needs no extra step.
-5. Settle the messages that the worker held because it had no place for them:
+5. Settle the messages that the worker held in the spool:
 
    ```sh
    "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" replay --apply --limit 10000000
    ```
 
-   `results` counts what became of them. Those in `still_held` have no place in
-   the typed tables either and stay in the spool for a later version.
+   `results` counts what became of them. Those about a system or station that is
+   not stored yet count as `applied`, because they move from the spool to
+   `galaxy.held_message`. They are merged when their place is stored, or
+   [deleted after some days](../../docs/design/GALAXY-SOURCES.md#messages-that-come-before-their-place).
+   Those in `still_held` are of a kind that this version does not know, or were
+   rejected, and stay in the spool for a later version.
 
 Check the result:
 
@@ -349,6 +353,14 @@ Check the result:
 
   ```sql
   SELECT captured_through - ack AS waiting, updated_at FROM edda_galaxy.eddn_worker_status;
+  ```
+
+- Messages that wait for their place leave the table again. A count that stays at
+  100,000 means that the oldest ones are lost, because the tables lack many
+  systems or stations:
+
+  ```sql
+  SELECT reason, count(*), min(held_at) FROM galaxy.held_message GROUP BY reason;
   ```
 
 - `maintenance.json` shows the next cycle without an error. The dashboard reads

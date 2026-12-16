@@ -150,6 +150,7 @@ kept once its facts are stored.
 | `body_claim`, `body_organism` | Reported discovery, mapping and footfall of a body; one species on a body | As today |
 | `station` | One station, settlement, megaship or carrier | Type, system, body and surface position, owner, government, economies, services, landing pads, docking access, and the modules and ships for sale |
 | `market` | One commodity at one station | Buy and sell price, supply and demand |
+| `codex_entry`, `codex_sighting` | One entry of the game's codex; that entry in one system or on one body | The game's symbols; the galactic region, and when it was first and last logged |
 | `carrier_material` | What one carrier sells, or what it buys, at its bar | On-foot materials with their prices and quantities |
 | `faction`, `system_faction` | One minor faction; its presence in one system | Allegiance and government; influence, happiness and states |
 | `system_conflict`, `system_power` | A war or election; a power's progress in a contested system | Both sides, stakes and days won; progress |
@@ -159,6 +160,7 @@ kept once its facts are stored.
 | `term` | One value of one vocabulary | Its code, its name, and whether the model knows it |
 | `sector`, `region` | A named part of the galaxy | Where it starts |
 | `unmapped_fact` | One fact that the model has no place for | The source's JSON |
+| `held_message` | One message about a place that is [not stored yet](GALAXY-SOURCES.md#messages-that-come-before-their-place) | The message, and what it waits for |
 | `progress`, `source_position`, `migration` | A finished step of the first load; how far a source is merged; an applied migration | |
 
 Materials and gases are columns of `body`, not rows. There are 25 and 13, an

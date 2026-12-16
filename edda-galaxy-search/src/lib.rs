@@ -92,7 +92,7 @@ fn default_limit() -> usize {
 
 /// Versions of the schema that the searches need: its indexes and the changes that
 /// they read.
-const NEEDED: [i32; 3] = [70, 71, 78];
+const NEEDED: [i32; 4] = [70, 71, 76, 78];
 
 /// Whether the schema is there with its indexes. Without them every search would
 /// read whole tables.

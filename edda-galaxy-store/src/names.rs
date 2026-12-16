@@ -96,7 +96,10 @@ impl Names {
 		if self.codes.contains_key(&key) {
 			return Ok(());
 		}
-		let catalog = matches!(vocabulary, "commodity" | "module" | "ship");
+		let catalog = matches!(
+			vocabulary,
+			"commodity" | "module" | "ship" | "onfoot_material"
+		);
 		// Two writers may add a value at once. Then one waits for the other here.
 		sqlx::query("LOCK TABLE galaxy.term IN SHARE ROW EXCLUSIVE MODE")
 			.execute(&mut *db)

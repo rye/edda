@@ -4,31 +4,34 @@ use crate::{
 	names::{Naming, address_of, naming},
 	report::{
 		BodyKind, BodyName, CarrierSighting, Claims, Composition, Conflict, ConflictSide,
-		FactionPresence, Factions, Market, MarketItem, Orbit, Organism, Pads, PowerReport, Ring,
-		RingSignals, Scan, Signals, Society, Source, StationReport, Stock, SystemReport,
-		SystemSignal, Time, Unmapped, is_plausible_time, parse_time, ring_ordinal,
+		FactionPresence, Factions, Market, MarketItem, MaterialOffer, MaterialOffers, Orbit,
+		Organism, Pads, PowerReport, Ring, RingSignals, Scan, Signals, Society, Source,
+		StationReport, Stock, SystemReport, SystemSignal, Time, Unmapped, is_plausible_time,
+		parse_time, ring_ordinal,
 	},
 	source::{Pairs, Text, source},
 	units::{GRAVITY_G, METERS_PER_AU, PASCALS_PER_ATM, SECONDS_PER_DAY, on_grid, real},
 	vocabulary::{
 		ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, COMMODITY, CONFLICT_STATUS, CONFLICT_TYPE,
 		Code, DOCKING_ACCESS, ECONOMY, FACTION_STATE, GAS, GOVERNMENT, HAPPINESS, LUMINOSITY,
-		MATERIAL, MODULE, POWER, POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP, STATION_SERVICE,
-		STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM, Vocabulary,
+		MATERIAL, MODULE, ONFOOT_MATERIAL, POWER, POWER_STATE, RESERVE, RING_CLASS, SECURITY, SHIP,
+		STATION_SERVICE, STATION_STATE, STATION_TYPE, SYSTEM_SIGNAL, TERRAFORMING, VOLCANISM,
+		Vocabulary,
 	},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a message says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
 	Systems(Vec<SystemReport>),
-	/// A station in a system that the message only names.
+	/// A station in a system that the message only names, or does not name at all.
+	/// Then only the station's ID says where it is.
 	Station {
-		system: Box<str>,
+		system: Option<Box<str>>,
 		station: Box<StationReport>,
 		unmapped: Vec<Unmapped>,
 	},
@@ -301,6 +304,35 @@ source! {
 		"demand" => demand: i32,
 	}
 	ignore "meanPrice", "stockBracket", "demandBracket", "statusFlags";
+
+	struct Materials {
+		"timestamp" => observed_at: Text<'a>,
+		"MarketID" => market_id: i64,
+		"CarrierID" => call_sign: Text<'a>,
+		"CarrierName" => name: Text<'a>,
+		"Items" => items: &'a RawValue,
+	}
+	ignore "event", "horizons", "odyssey";
+
+	// An entry of the journal, in one list of sales and purchases.
+	struct Order {
+		"Name" => name: Text<'a>,
+		"Price" => price: i32,
+		"Stock" => stock: i32,
+		"Demand" => demand: i32,
+	}
+	ignore "id", "Name_Localised";
+
+	// The interface for companion apps has a list for each side.
+	struct Sides { "sales" => sales: &'a RawValue, "purchases" => purchases: &'a RawValue, }
+
+	struct Offer {
+		"name" => name: Text<'a>,
+		"price" => price: i32,
+		"stock" => stock: i32,
+		"outstanding" => outstanding: i32,
+	}
+	ignore "id", "total", "locName";
 }
 
 /// A module is a symbol, or from `outfitting/3` on an object with its price.
@@ -371,6 +403,9 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 			"scanorganic/1" => organism(serde_json::from_str(text)?)?,
 			"commodity/3" | "outfitting/2" | "outfitting/3" | "shipyard/2" => {
 				trade(serde_json::from_str(text)?)?
+			}
+			"fcmaterials_journal/1" | "fcmaterials_capi/1" => {
+				materials(serde_json::from_str(text)?)?
 			}
 			_ => Message::Nothing("a schema without facts for the model"),
 		})
@@ -1069,10 +1104,108 @@ fn trade(raw: Trade<'_>) -> Result<Message> {
 		items: codes(&SHIP, ships.iter().map(|ship| &**ship)),
 	});
 	Ok(Message::Station {
-		system: boxed(&system),
+		system: Some(boxed(&system)),
 		station: Box::new(station),
 		unmapped,
 	})
+}
+
+/// The carrier is known by its market ID. Neither form says where it is.
+fn materials(mut raw: Materials<'_>) -> Result<Message> {
+	let observed_at = time(raw.observed_at.as_ref())?;
+	let id = raw.market_id.context("the carrier has no market ID")?;
+	let subject = format!("station {id}");
+	let mut unmapped = Vec::new();
+	keep(
+		&mut unmapped,
+		&subject,
+		"",
+		std::mem::take(&mut raw.unmapped),
+	);
+	let mut station = StationReport::new(id, observed_at);
+	station.name = raw.call_sign.as_ref().map(boxed);
+	station.given_name = raw.name.as_ref().map(boxed);
+	let offers = |offers: Vec<(Option<Text<'_>>, Option<i32>, Option<i32>)>| {
+		let mut seen = BTreeSet::new();
+		let mut items = Vec::new();
+		for (name, price, quantity) in offers {
+			let material = onfoot_material(name.as_ref())?;
+			let price = price.context("a material has no price")?;
+			let quantity = quantity.context("a material has no quantity")?;
+			ensure!(price >= 0 && quantity >= 0, "a negative offer");
+			// Nothing is left of the order, and the journal does not say on which
+			// side it was.
+			if quantity > 0 {
+				ensure!(seen.insert(material.clone()), "a material is there twice");
+				items.push(MaterialOffer {
+					material,
+					price,
+					quantity,
+				});
+			}
+		}
+		items.sort_by(|a, b| a.material.cmp(&b.material));
+		anyhow::Ok(Some(MaterialOffers { observed_at, items }))
+	};
+	let text = raw.items.map_or("", RawValue::get);
+	if text.starts_with('[') {
+		let mut orders: Vec<Order<'_>> = serde_json::from_str(text).context("Items")?;
+		for order in &mut orders {
+			let fields = std::mem::take(&mut order.unmapped);
+			keep(&mut unmapped, &subject, "Items.", fields);
+		}
+		let side = |quantity: fn(&Order<'_>) -> Option<i32>| {
+			offers(
+				orders
+					.iter()
+					.map(|order| (order.name.clone(), order.price, quantity(order)))
+					.collect(),
+			)
+		};
+		station.material_sales = side(|order| order.stock)?;
+		station.material_purchases = side(|order| order.demand)?;
+	} else if !text.is_empty() {
+		let sides: Sides<'_> = serde_json::from_str(text).context("Items")?;
+		keep(&mut unmapped, &subject, "Items.", sides.unmapped);
+		let mut side = |raw: Option<&RawValue>, quantity: fn(&Offer<'_>) -> Option<i32>| {
+			let Some(raw) = raw else { return Ok(None) };
+			let found = entries(raw)?.into_iter().map(|mut offer| {
+				let fields = std::mem::take(&mut offer.unmapped);
+				keep(&mut unmapped, &subject, "Items.", fields);
+				let quantity = quantity(&offer);
+				(offer.name, offer.price, quantity)
+			});
+			offers(found.collect())
+		};
+		station.material_sales = side(sides.sales, |offer| offer.stock)?;
+		station.material_purchases = side(sides.purchases, |offer| offer.outstanding)?;
+	}
+	Ok(Message::Station {
+		system: None,
+		station: Box::new(station),
+		unmapped,
+	})
+}
+
+/// Sales are an object by item ID, or an empty list if there are none.
+fn entries(raw: &RawValue) -> Result<Vec<Offer<'_>>> {
+	let text = raw.get();
+	if text.starts_with('[') {
+		return Ok(serde_json::from_str(text)?);
+	}
+	let pairs: Pairs<'_, Offer<'_>> = serde_json::from_str(text)?;
+	Ok(pairs.0.into_iter().map(|(_, offer)| offer).collect())
+}
+
+/// `$Graphene_Name;` and `graphene` are the same symbol.
+fn onfoot_material(name: Option<&Text<'_>>) -> Result<Code> {
+	let name = name.context("a material has no name")?.to_ascii_lowercase();
+	let symbol = name.trim().trim_start_matches('$');
+	let symbol = symbol.strip_suffix("_name;").unwrap_or(symbol);
+	ensure!(symbol.len() <= 128, "the name of a material is too long");
+	ONFOOT_MATERIAL
+		.read(symbol)
+		.context("a material has no name")
 }
 
 #[cfg(test)]

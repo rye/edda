@@ -11,6 +11,7 @@ pub static ALL: &[&Vocabulary] = &[
 	&COMMODITY,
 	&MODULE,
 	&SHIP,
+	&ONFOOT_MATERIAL,
 	&ALLEGIANCE,
 	&GOVERNMENT,
 	&ECONOMY,
@@ -709,6 +710,11 @@ pub static MODULE: Vocabulary = Vocabulary::new("module", &[], || {
 /// Ships that stations sell, by the game's symbol.
 pub static SHIP: Vocabulary = Vocabulary::new("ship", &[], || {
 	catalog::terms(&catalog::SHIPS, |item| (item.symbol, item.name))
+});
+
+/// What commanders on foot collect, by the game's symbol.
+pub static ONFOOT_MATERIAL: Vocabulary = Vocabulary::new("onfoot_material", &[], || {
+	catalog::terms(&catalog::ONFOOT_MATERIALS, |item| (item.symbol, item.name))
 });
 
 /// Columns whose code is their place among the names.

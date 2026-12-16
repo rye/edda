@@ -146,6 +146,37 @@ fn record(at: &str, body: &Value) -> Message {
 	Message::Systems(vec![report])
 }
 
+/// What a carrier or other station sells and buys on foot, by name and quantity.
+fn materials(
+	at: &str,
+	station: i64,
+	sales: &[(&str, i32)],
+	purchases: Option<&[(&str, i32)]>,
+) -> Message {
+	let sales: serde_json::Map<_, _> = sales
+		.iter()
+		.enumerate()
+		.map(|(id, (name, stock))| {
+			(
+				id.to_string(),
+				json!({"name": name, "price": 10, "stock": stock}),
+			)
+		})
+		.collect();
+	let purchases = purchases.map(|purchases| {
+		let list = purchases.iter();
+		list.map(|(name, left)| json!({"name": name, "price": 20, "outstanding": left}))
+			.collect::<Vec<_>>()
+	});
+	let envelope = json!({
+		"$schemaRef": "https://eddn.edcd.io/schemas/fcmaterials_capi/1",
+		"header": {"gameversion": "CAPI-Live-market"},
+		"message": {"event": "FCMaterials", "timestamp": at, "MarketID": station, "CarrierID": "A1B-C2D",
+			"Items": {"sales": sales, "purchases": purchases}},
+	});
+	eddn::read(envelope.to_string().as_bytes()).unwrap()
+}
+
 /// Every row of the tables that hold the present, with names in place of IDs that
 /// depend on the order of reports.
 async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
@@ -167,6 +198,7 @@ async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
 		("body_claim", "SELECT * FROM galaxy.body_claim"),
 		("station", "SELECT * FROM galaxy.station"),
 		("market", "SELECT * FROM galaxy.market"),
+		("carrier_material", "SELECT * FROM galaxy.carrier_material"),
 	] {
 		let json: Vec<Value> = sqlx::query_scalar(&format!(
 			"SELECT (to_jsonb(t) - '{{controlling_faction,faction_id,first_faction,second_faction}}'::text[])
@@ -225,6 +257,14 @@ fn messages() -> Vec<Message> {
 		"2026-01-05T02:00:00Z",
 		&[("gold", 12, 6), ("tritium", 9, 5)],
 	));
+	messages.push(materials(
+		"2026-01-04T03:00:00Z",
+		128_000_000,
+		&[("aerogel", 2), ("graphene", 1)],
+		Some(&[("weaponschematic", 4)]),
+	));
+	// Nothing is for sale anymore, and what it buys is unknown.
+	messages.push(materials("2026-01-05T03:00:00Z", 128_000_000, &[], None));
 	messages
 }
 
@@ -237,7 +277,7 @@ async fn any_order_gives_the_same_rows() -> Result<()> {
 	assert_eq!(
 		written,
 		Written {
-			reports: 11,
+			reports: 13,
 			unplaced: 0,
 			misplaced: 0,
 			rejected: 0
@@ -252,7 +292,7 @@ async fn any_order_gives_the_same_rows() -> Result<()> {
 		let mut first = messages();
 		let mut rest = first.split_off(7);
 		first.rotate_left(turn % 7);
-		rest.rotate_left(turn % 4);
+		rest.rotate_left(turn % 6);
 		if turn > 7 {
 			first.reverse();
 			rest.reverse();
@@ -519,6 +559,66 @@ async fn a_plotted_route_is_no_sighting() -> Result<()> {
 		])
 		.await?;
 	assert_eq!(contents(&mut db).await?, expected);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_list_of_materials_does_not_place_the_carrier() -> Result<()> {
+	const CARRIER: i64 = 3_700_000_000;
+	let pg = IsolatedPostgres::start().await?;
+	let place = address_of(NAME).context("a name")?.parts().0;
+	// Docking at the carrier, in another system each time.
+	let docked = |at: &str, number: u64| {
+		let address = SystemAddress::from_parts(place, number).unwrap();
+		eddn(
+			"journal/1",
+			at,
+			&json!({"event": "Docked", "SystemAddress": address.get(), "StarSystem": format!("Own name {number}"),
+				"MarketID": CARRIER, "StationName": "A1B-C2D", "StationType": "FleetCarrier",
+				"StationServices": ["dock"], "LandingPads": {"Small": 4, "Medium": 4, "Large": 8}}),
+		)
+	};
+	let messages = || {
+		vec![
+			docked("2026-01-01T00:00:00Z", 1),
+			docked("2026-01-02T00:00:00Z", 2),
+			materials("2026-01-03T00:00:00Z", CARRIER, &[("aerogel", 2)], None),
+		]
+	};
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	// An unknown carrier is not stored.
+	let unknown = writer.messages(vec![messages().remove(2)]).await?;
+	assert_eq!((unknown.reports, unknown.unplaced), (0, 1));
+	assert_eq!(contents(&mut db).await?, [] as [&str; 0]);
+
+	for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0]] {
+		let (_database, mut db, mut writer) = store(&pg).await?;
+		for message in order {
+			writer.messages(vec![messages().remove(message)]).await?;
+		}
+		let found: (i64, String, String) = sqlx::query_as(
+			"SELECT s.system_address >> 38, to_char(updated_at AT TIME ZONE 'UTC', 'DD'),
+				to_char(placed_at AT TIME ZONE 'UTC', 'DD') FROM galaxy.station AS s",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(found, (2, "03".into(), "02".into()), "{order:?}");
+		// The carrier may have left both systems since somebody docked.
+		let seen: Vec<String> = sqlx::query_scalar(
+			"SELECT to_char(updated_at AT TIME ZONE 'UTC', 'DD') FROM galaxy.system ORDER BY address",
+		)
+		.fetch_all(&mut db)
+		.await?;
+		assert_eq!(seen, ["01", "02"], "{order:?}");
+		let list: (bool, Vec<String>, Vec<i32>, Vec<i32>) = sqlx::query_as(
+			"SELECT is_sale, (SELECT array_agg(symbol ORDER BY id) FROM galaxy.onfoot_material
+				WHERE id = ANY(materials)), prices, quantities FROM galaxy.carrier_material",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(list, (true, vec!["aerogel".into()], vec![10], vec![2]));
+	}
 	Ok(())
 }
 

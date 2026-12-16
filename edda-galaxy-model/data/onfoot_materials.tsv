@@ -1,0 +1,197 @@
+# id	symbol	game_id	name	category
+1	graphene	128064021	Graphene	Component
+2	internalcorrespondence	128672130	Internal Correspondence	Data
+3	healthpack	128932270	Medkit	Consumable
+4	energycell	128941245	Energy Cell	Consumable
+5	amm_grenade_emp	128951161	Shield Disruptor	Consumable
+6	amm_grenade_frag	128951162	Frag Grenade	Consumable
+7	amm_grenade_shield	128951163	Shield Projector	Consumable
+8	chemicalsample	128959449	Chemical Sample	Item
+9	bypass	128961251	E-Breach	Consumable
+10	spyware	128961514	Spyware	Data
+11	aerogel	128961524	Aerogel	Component
+12	carbonfibreplating	128961526	Carbon Fibre Plating	Component
+13	chemicalcatalyst	128961527	Chemical Catalyst	Component
+14	chemicalsuperbase	128961528	Chemical Superbase	Component
+15	circuitboard	128961529	Circuit Board	Component
+16	circuitswitch	128961530	Circuit Switch	Component
+17	electricalfuse	128961531	Electrical Fuse	Component
+18	electricalwiring	128961532	Electrical Wiring	Component
+19	encryptedmemorychip	128961533	Encrypted Memory Chip	Component
+20	epoxyadhesive	128961534	Epoxy Adhesive	Component
+21	memorychip	128961537	Memory Chip	Component
+22	metalcoil	128961538	Metal Coil	Component
+23	microhydraulics	128961539	Micro Hydraulics	Component
+24	microsupercapacitor	128961540	Micro Supercapacitor	Component
+25	microthrusters	128961541	Micro Thrusters	Component
+26	microtransformer	128961542	Micro Transformer	Component
+27	motor	128961543	Motor	Component
+28	opticalfibre	128961544	Optical Fibre	Component
+29	opticallens	128961545	Optical Lens	Component
+30	scrambler	128961547	Scrambler	Component
+31	titaniumplating	128961549	Titanium Plating	Component
+32	transmitter	128961550	Transmitter	Component
+33	tungstencarbide	128961551	Tungsten Carbide	Component
+34	viscoelasticpolymer	128961552	Viscoelastic Polymer	Component
+35	biochemicalagent	128961554	Biochemical Agent	Item
+36	californium	128961556	Californium	Item
+37	castfossil	128961557	Cast Fossil	Item
+38	geneticsample	128961564	Biological Sample	Item
+39	gmeds	128961565	G-Meds	Item
+40	healthmonitor	128961566	Health Monitor	Item
+41	inertiacanister	128961567	Inertia Canister	Item
+42	insight	128961568	Insight	Item
+43	insightdatabank	128961569	Insight Data Bank	Item
+44	ionisedgas	128961570	Ionised Gas	Item
+45	mutageniccatalyst	128961571	Mutagenic Catalyst	Item
+46	personalcomputer	128961584	Personal Computer	Item
+47	petrifiedfossil	128961586	Petrified Fossil	Item
+48	syntheticgenome	128961590	Synthetic Genome	Item
+49	trueformfossil	128961591	True Form Fossil	Item
+50	geneticrepairmeds	128962315	Genetic Repair Meds	Item
+51	rdx	128962572	RDX	Component
+52	electromagnet	128962573	Electromagnet	Component
+53	oxygenicbacteria	128962574	Oxygenic Bacteria	Component
+54	epinephrine	128962575	Epinephrine	Component
+55	phneutraliser	128962576	pH Neutraliser	Component
+56	buildingschematic	128962597	Building Schematic	Item
+57	compactlibrary	128962598	Compact Library	Item
+58	deepmantlesample	128962599	Deep Mantle Sample	Item
+59	hush	128962600	Hush	Item
+60	infinity	128962601	Infinity	Item
+61	insightentertainmentsuite	128962602	Insight Entertainment Suite	Item
+62	lazarus	128962603	Lazarus	Item
+63	microbialinhibitor	128962604	Microbial Inhibitor	Item
+64	nutritionalconcentrate	128962605	Nutritional Concentrate	Item
+65	personaldocuments	128962606	Personal Documents	Item
+66	push	128962607	Push	Item
+67	shipschematic	128962608	Ship Schematic	Item
+68	suitschematic	128962609	Suit Schematic	Item
+69	surveillanceequipment	128962610	Surveillance Equipment	Item
+70	syntheticpathogen	128962611	Synthetic Pathogen	Item
+71	universaltranslator	128962612	Universal Translator	Item
+72	vehicleschematic	128962613	Vehicle Schematic	Item
+73	weaponschematic	128962614	Weapon Schematic	Item
+74	microelectrode	128964025	Microelectrode	Component
+75	biometricdata	128964034	Biometric Data	Data
+76	pyrolyticcatalyst	128965835	Pyrolytic Catalyst	Item
+77	inorganiccontaminant	128965836	Inorganic Contaminant	Item
+78	agriculturalprocesssample	128965837	Agricultural Process Sample	Item
+79	chemicalprocesssample	128965838	Chemical Process Sample	Item
+80	refinementprocesssample	128965839	Refinement Process Sample	Item
+81	compressionliquefiedgas	128965840	Compression-Liquefied Gas	Item
+82	degradedpowerregulator	128965841	Degraded Power Regulator	Item
+83	largecapacitypowerregulator	128965842	Power Regulator	Item
+84	ionbattery	128965844	Ion Battery	Component
+85	weaponcomponent	128965845	Weapon Component	Component
+86	nocdata	128972280	NOC Data	Data
+87	axcombatlogs	128972281	AX Combat Logs	Data
+88	accidentlogs	128972282	Accident Logs	Data
+89	airqualityreports	128972283	Air Quality Reports	Data
+90	atmosphericdata	128972284	Atmospheric Data	Data
+91	audiologs	128972285	Audio Logs	Data
+92	ballisticsdata	128972286	Ballistics Data	Data
+93	biologicalweapondata	128972287	Biological Weapon Data	Data
+94	blacklistdata	128972288	Blacklist Data	Data
+95	bloodtestresults	128972289	Blood Test Results	Data
+96	campaignplans	128972290	Campaign Plans	Data
+97	catmedia	128972291	Cat Media	Data
+98	censusdata	128972292	Census Data	Data
+99	chemicalexperimentdata	128972293	Chemical Experiment Data	Data
+100	chemicalformulae	128972294	Chemical Formulae	Data
+101	chemicalinventory	128972295	Chemical Inventory	Data
+102	chemicalpatents	128972296	Chemical Patents	Data
+103	chemicalweapondata	128972297	Chemical Weapon Data	Data
+104	classicentertainment	128972298	Classic Entertainment	Data
+105	cocktailrecipes	128972299	Cocktail Recipes	Data
+106	combattrainingmaterial	128972300	Combat Training Material	Data
+107	combatantperformance	128972301	Combatant Performance	Data
+108	conflicthistory	128972302	Conflict History	Data
+109	cropyieldanalysis	128972303	Crop Yield Analysis	Data
+110	culinaryrecipes	128972304	Culinary Recipes	Data
+111	digitaldesigns	128972305	Digital Designs	Data
+112	dutyrota	128972306	Duty Rota	Data
+113	employeedirectory	128972307	Employee Directory	Data
+114	employeeexpenses	128972308	Employee Expenses	Data
+115	employeegeneticdata	128972309	Employee Genetic Data	Data
+116	employmenthistory	128972310	Employment History	Data
+117	enhancedinterrogationrecordings	128972311	Enhanced Interrogation Recordings	Data
+118	espionagematerial	128972312	Espionage Material	Data
+119	evacuationprotocols	128972313	Evacuation Protocols	Data
+120	explorationjournals	128972314	Exploration Journals	Data
+121	extractionyielddata	128972315	Extraction Yield Data	Data
+122	factionassociates	128972316	Faction Associates	Data
+123	financialprojections	128972317	Financial Projections	Data
+124	factionnews	128972318	Faction News	Data
+125	fleetregistry	128972319	Fleet Registry	Data
+126	genesequencingdata	128972320	Gene Sequencing Data	Data
+127	geneticresearch	128972321	Genetic Research	Data
+128	hydroponicdata	128972322	Hydroponic Data	Data
+129	incidentlogs	128972323	Incident Logs	Data
+130	influenceprojections	128972324	Influence Projections	Data
+131	interrogationrecordings	128972325	Interrogation Recordings	Data
+132	interviewrecordings	128972326	Interview Recordings	Data
+133	jobapplications	128972327	Job Applications	Data
+134	kompromat	128972328	Kompromat	Data
+135	literaryfiction	128972329	Literary Fiction	Data
+136	maintenancelogs	128972330	Maintenance Logs	Data
+137	manufacturinginstructions	128972331	Manufacturing Instructions	Data
+138	medicalrecords	128972332	Medical Records	Data
+139	medicaltrialrecords	128972333	Clinical Trial Records	Data
+140	meetingminutes	128972334	Meeting Minutes	Data
+141	mineralsurvey	128972335	Mineral Survey	Data
+142	mininganalytics	128972336	Mining Analytics	Data
+143	multimediaentertainment	128972337	Multimedia Entertainment	Data
+144	networkaccesshistory	128972338	Network Access History	Data
+145	networksecurityprotocols	128972339	Network Security Protocols	Data
+146	nextofkinrecords	128972340	Next of Kin Records	Data
+147	operationalmanual	128972341	Operational Manual	Data
+148	opinionpolls	128972342	Opinion Polls	Data
+149	patienthistory	128972343	Patient History	Data
+150	patrolroutes	128972344	Patrol Routes	Data
+151	personallogs	128972345	Personal Logs	Data
+152	photoalbums	128972346	Photo Albums	Data
+153	plantgrowthcharts	128972347	Plant Growth Charts	Data
+154	politicalaffiliations	128972348	Political Affiliations	Data
+155	prisonerlogs	128972349	Prisoner Logs	Data
+156	productionreports	128972350	Production Reports	Data
+157	productionschedule	128972351	Production Schedule	Data
+158	propaganda	128972352	Propaganda	Data
+159	purchaserecords	128972353	Purchase Records	Data
+160	purchaserequests	128972354	Purchase Requests	Data
+161	radioactivitydata	128972355	Radioactivity Data	Data
+162	reactoroutputreview	128972356	Reactor Output Review	Data
+163	recyclinglogs	128972357	Recycling Logs	Data
+164	residentialdirectory	128972358	Residential Directory	Data
+165	riskassessments	128972359	Risk Assessments	Data
+166	salesrecords	128972360	Sales Records	Data
+167	securityexpenses	128972361	Security Expenses	Data
+168	seedgeneaology	128972362	Seed Geneaology	Data
+169	settlementassaultplans	128972363	Settlement Assault Plans	Data
+170	settlementdefenceplans	128972364	Settlement Defence Plans	Data
+171	shareholderinformation	128972365	Shareholder Information	Data
+172	slushfundlogs	128972366	Slush Fund Logs	Data
+173	smearcampaignplans	128972367	Smear Campaign Plans	Data
+174	spectralanalysisdata	128972368	Spectral Analysis Data	Data
+175	stellaractivitylogs	128972369	Stellar Activity Logs	Data
+176	surveilleancelogs	128972370	Surveillance Logs	Data
+177	tacticalplans	128972371	Tactical Plans	Data
+178	taxrecords	128972372	Tax Records	Data
+179	topographicalsurveys	128972373	Topographical Surveys	Data
+180	travelpermits	128972374	Travel Permits	Data
+181	troopdeploymentrecords	128972375	Troop Deployment Records	Data
+182	unionmembership	128972376	Union Membership	Data
+183	vaccinationrecords	128972377	Vaccination Records	Data
+184	vaccineresearch	128972378	Vaccine Research	Data
+185	vipsecuritydetail	128972379	VIP Security Detail	Data
+186	virologydata	128972380	Virology Data	Data
+187	virus	128972381	Virus	Data
+188	visitorregister	128972382	Visitor Register	Data
+189	weaponinventory	128972383	Weapon Inventory	Data
+190	weapontestdata	128972384	Weapon Test Data	Data
+191	xenodefenceprotocols	128972385	Xeno-Defence Protocols	Data
+192	payrollinformation	128972386	Payroll Information	Data
+193	geologicaldata	128972387	Geological Data	Data
+194	criminalrecords	128972388	Criminal Records	Data
+195	factiondonatorlist	128972389	Faction Donator List	Data
+196	pharmaceuticalpatents	128972390	Pharmaceutical Patents	Data

@@ -481,6 +481,10 @@ pub struct StationReport {
 	pub market: Option<Market>,
 	pub modules: Option<Stock>,
 	pub ships: Option<Stock>,
+	/// What the bar of a carrier sells to commanders on foot.
+	pub material_sales: Option<MaterialOffers>,
+	/// What the bar of a carrier buys from them.
+	pub material_purchases: Option<MaterialOffers>,
 }
 
 impl StationReport {
@@ -509,6 +513,8 @@ impl StationReport {
 			market: None,
 			modules: None,
 			ships: None,
+			material_sales: None,
+			material_purchases: None,
 		}
 	}
 }
@@ -546,6 +552,21 @@ pub struct MarketItem {
 pub struct Stock {
 	pub observed_at: Time,
 	pub items: Vec<Code>,
+}
+
+/// Every material that a carrier sells, or every one that it buys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaterialOffers {
+	pub observed_at: Time,
+	pub items: Vec<MaterialOffer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaterialOffer {
+	pub material: Code,
+	pub price: i32,
+	/// How many are for sale, or how many the carrier still wants.
+	pub quantity: i32,
 }
 
 impl SystemReport {

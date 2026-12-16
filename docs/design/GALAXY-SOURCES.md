@@ -72,6 +72,22 @@ system was last seen, and a system known only from routes has no such time.
 its address. The station's ID identifies the station; a generated name also gives
 the address.
 
+`fcmaterials_journal` and `fcmaterials_capi` messages have only the market ID and
+call sign of a carrier. They say that it exists and what its bar trades, but not
+where it is. So they need a stored station with that market ID, and they change
+when the carrier was last seen, but neither its place nor when somebody was last
+in its system. `station.placed_at` keeps the time of the place, so that a report
+from between the two still moves the carrier.
+
+## What carriers trade on foot
+
+Both forms give the same two lists: what the carrier sells, and what it buys. A
+newer list replaces the older one of its side. A side that the message leaves out
+stays as it was, and an empty side means that there is nothing. An order with
+nothing left is not stored, because nobody can use it and the journal does not
+say on which side it was. A message with an impossible offer is rejected: a
+negative price or quantity, no name, or the same material twice.
+
 ## What is left out on purpose
 
 | Source | Left out | Why |
@@ -81,9 +97,10 @@ the address.
 | EDDN | Stations in lists of signals | Docking reports say more. Carriers are kept, as the place where they were last seen. |
 | EDDN | `NumBodies` of `NavBeaconScan` | It counts belt clusters, so it is not the number of bodies. |
 | EDDN | `ApproachSettlement` without a market ID | Surface sites that are not stations. |
-| EDDN | `CodexEntry`, `DockingGranted`, `DockingDenied`, `FCMaterials` | No search uses them yet. |
+| EDDN | `CodexEntry`, `DockingGranted`, `DockingDenied` | No search uses them yet. |
 | EDDN | Average prices, brackets and flags of commodities | They follow from the commodity, the supply and the demand. |
 | EDDN | Prices of modules | One price per module and station would be as large as the markets, and no search uses it. |
+| EDDN | The total size of a carrier's order for materials | What is left of the order is stored. |
 | EDDN | Who caused a conflict zone, and its threat level | The kind of the zone says its strength. |
 | EDDN | Messages of the Legacy galaxy, and test messages | Another galaxy. |
 

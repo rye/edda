@@ -341,9 +341,10 @@ the programs that write them don't change. So each step can be undone with
 6. **Compare.** Read sampled systems from both layouts and count every
    difference. *Done:* `edda-galaxy-sync compare-galaxy`.
 7. **Switch readers,** one search at a time, with a setting that switches back.
-8. **Drop the old tables.** The only step that needs a backup to undo. Before
-   it, keep the observations of Legacy and unknown game versions, which the typed
-   schema doesn't hold, and check that nothing reads the old tables.
+8. **Drop the old tables.** The only step that needs a
+   [backup](../GALAXY-STATE-PLAN.md#back-up-and-restore) to undo.
+   Before it, keep the observations of Legacy and unknown game versions, which the
+   typed schema doesn't hold, and check that nothing reads the old tables.
 
 ### Open questions
 

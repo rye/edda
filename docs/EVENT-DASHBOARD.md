@@ -277,18 +277,16 @@ systems, evidence, or packed chunks, or run the coverage producer.
   recent import sample. It also shows a separate live PostgreSQL database-size
   measurement. Volume figures describe the machine that published the
   sample. Missing measurements are shown as Unknown.
-- **Coverage** lets you choose between the newest import snapshot, which
-  tallies systems selected by that import, and the newest store snapshot,
-  which reflects an operator-run rescan. The selected snapshot supplies the
-  density and height views, population totals and buckets, allegiance,
-  economies, and station counts. The density view can switch between all and
-  populated systems and between the 10 ly detail grid when present and the
-  galaxy-wide grid. Landmark labels come from the snapshot. A resumed import
-  can omit earlier ordinals from its tally. The view shows the gap when the
-  producer reports it.
+- **Coverage** shows the newest import snapshot, which tallies systems selected
+  by that import, and the newest store snapshot, which a build of the explorer's
+  tiles stores for all systems. A page never counts systems or bodies itself: the
+  numbers are as old as the snapshot, and its time is next to them. This embedded
+  page draws schema 1 snapshots only. The
+  [Bun dashboard](../apps/edda-ui/README.md#galaxy-density-maps) draws all of them.
+  A resumed import can omit earlier ordinals from its tally. The view shows the
+  gap when the producer reports it.
 - **Evidence sources and daily EDDN counts** always use the store snapshot.
-  Run galaxy-sync's `coverage-snapshot` on the target database to create or
-  refresh that snapshot.
+  Run `edda-galaxy-sync explorer-tiles build` to create or refresh it.
 - **Local checkpoint files** are a fallback when `dashboard_sync_dir` is set
   and no database progress rows are available in the window, including when
   the database or migration is unconfigured. The API reads only local

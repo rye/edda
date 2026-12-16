@@ -137,17 +137,22 @@ const grid: DensityGrid = {
 };
 
 test("snapshot steps keep the month-sized edges and the URL value snaps to the nearest older step", () => {
-	const layer = layerFromGrid(grid, 2, "2026-12-13T00:00:00Z");
+	const layer = layerFromGrid(grid, { schema: 2, age_reference: "2026-12-13T00:00:00Z" });
 	const steps = snapshotSteps(layer);
 	expect(steps.map(step => [step.months, step.label])).toEqual([[1, "30 days"], [3, "90 days"], [12, "1 year"], [36, "3 years"]]);
 	expect(stepFor(steps, 12)?.label).toBe("1 year");
 	expect(stepFor(steps, 7)?.months).toBe(12);
 	expect(stepFor(steps, 60)?.months).toBe(36);
 	expect(stepFor(steps, null)).toBeUndefined();
-	expect(snapshotSteps(layerFromGrid(grid, 1))).toEqual([]);
+	expect(snapshotSteps(layerFromGrid(grid, { schema: 1 }))).toEqual([]);
 	const manifest = buildPyramid([]).manifest;
 	expect(manifestSteps(manifest).map(step => step.months)).toEqual([1, 2, 3, 4, 6, 9, 12, 18, 24, 36, 60]);
 	expect(manifestSteps(manifest)[6].threshold.older).toEqual([7, 8, 9, 10, 11]);
+	// A snapshot stored with the tiles has the tiles' steps.
+	const stored = layerFromGrid({ ...grid, cells: [[0, 0, 13, 0, Array(13).fill(1)]] },
+		{ schema: 3, age_reference: "2026-12-13T00:00:00Z", age_months: [...manifest.ageMonths], age_edges: [...manifest.ageEdges] });
+	expect(manifestSteps(manifest)).toMatchObject(snapshotSteps(stored));
+	expect(staleCells(stored, snapshotSteps(stored)[6].threshold, undefined, { x: 0, y: 0, z: 0 }).stale).toBe(5);
 });
 
 test("the fallback prefers the store snapshot's galaxy grid", () => {
@@ -165,7 +170,7 @@ test("the fallback prefers the store snapshot's galaxy grid", () => {
 });
 
 test("stale cells are filtered by region and ordered by stale count, then distance", () => {
-	const layer = layerFromGrid(grid, 2, "2026-12-13T00:00:00Z");
+	const layer = layerFromGrid(grid, { schema: 2, age_reference: "2026-12-13T00:00:00Z" });
 	const year = snapshotSteps(layer)[2].threshold;
 	const all = staleCells(layer, year, undefined, { x: 0, y: 0, z: 0 });
 	expect(all.cells.map(cell => [cell.minX, cell.minZ, cell.stale, cell.systems])).toEqual([[0, 1000, 40, 50], [-2000, -2000, 5, 10]]);

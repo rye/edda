@@ -59,7 +59,7 @@ export function geometry(map: DensityGrid, size: number, view: View, referenceSi
 	const { width, height, cell, west, south, east, north } = gridExtent(map);
 	const referenceStep = (referenceSize - 2 * Math.min(20, referenceSize / 10)) / Math.max(width, height);
 	const base = referenceStep * size / referenceSize;
-	// The live grid can resolve smaller regions than the snapshot cell limit.
+	// Finer cells can resolve smaller regions than the snapshot cell limit.
 	const maxStep = minSpanLy ? Math.max(64, referenceSize * cell / minSpanLy) : 64;
 	const maxZoom = Math.max(1, maxStep / referenceStep);
 	const clampView = ({ center, zoom }: View): View => ({
@@ -147,13 +147,13 @@ export function keyboardView(map: DensityGrid, g: Geometry, key: string) {
 }
 
 type Cell = DensityGrid["cells"][number];
-export const ageLabels = ["<1 day", "1–7 days", "7–30 days", "30–90 days", "90 days–1 year", "1–3 years", "3+ years", "Unknown"];
+/** Buckets from `edge` on are older than the filter's time. The last bucket has unknown ages and never matches. */
 export type AgeFilter = { edge: number; direction: "older" | "newer" };
 
 function countByAge(cell: Cell, { edge, direction }: AgeFilter) {
 	if (edge === 0) return BigInt(cell[2]);
 	const counts = cell[4];
-	const matching = direction === "older" ? counts?.slice(edge, 7) : counts?.slice(0, edge);
+	const matching = direction === "older" ? counts?.slice(edge, -1) : counts?.slice(0, edge);
 	return matching?.reduce<bigint>((total, count) => total + BigInt(count), 0n) ?? 0n;
 }
 

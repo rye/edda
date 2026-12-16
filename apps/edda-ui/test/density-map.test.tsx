@@ -5,12 +5,15 @@ import {
 	boxZoom, cellAt, colorScale, defaultColors, fullView, geometry, indexGrid, keyboardView, pan, ramp, readColors, zoomAt,
 } from "../src/next/density-map";
 import { expandCoverageGrids, type CoverageFeed, type DensityGrid } from "../src/next/feeds";
-import { densityParameters } from "../src/density";
-import { maxDensityCells, maxDensitySpanLy, minDensityCellLy } from "../src/density-limits";
+import { TileCache } from "../src/next/explorer/tile-cache";
+import { explorerFeedPath } from "../src/next/explorer/tile-fetch";
+import { cellEdge, unknownDay } from "../src/next/explorer/tile-format";
+import { loadGrid } from "../src/next/explorer/tile-grid";
 import { GalaxyView } from "../src/next/galaxy-view";
 
 import { useDensityView } from "../src/next/use-density-view";
-import { fineRequest } from "../src/next/use-fine-density";
+import { fineBox, maxFineCells, minFineCellLy, tileBox } from "../src/next/use-fine-density";
+import { bucketOf, buildPyramid, dayOf, type SyntheticSystem } from "./explorer-fixtures";
 
 const galaxy: DensityGrid = {
 	width: 256, height: 256, cell_ly: 10, origin_x: -1_280, origin_z: -1_280,
@@ -70,40 +73,87 @@ test("the live galaxy view can zoom into a 2,000 ly region on a wide canvas", ()
 	expect(comparison.size / comparison.pixelsPerLy).toBeCloseTo(2000);
 });
 
-test("live requests nest in snapshot cells and the feed serves the same lattice", () => {
-	const map = { ...galaxy, cell_ly: 95_000 / 256, origin_x: -42_000, origin_z: -20_000 };
-	const full = geometry(map, 800, fullView(map), undefined, undefined, 256);
-	expect(fineRequest(full, map)).toBeUndefined();
+/** A snapshot grid as the tile build stores it: level-2 cells, cropped to the occupied area. */
+const stored: DensityGrid = { width: 160, height: 150, cell_ly: 512, origin_x: -80 * 512, origin_z: -40 * 512, cells: [] };
+
+test("fine boxes nest in snapshot cells, cover the view and are cells of the tiles", () => {
+	const { manifest } = buildPyramid([]);
+	const full = geometry(stored, 800, fullView(stored), undefined, undefined, 256);
 	let finest = Infinity;
-	for (const span of [12_000, 8_000, 2_000, 500, 256]) {
+	for (const span of [60_000, 12_000, 8_000, 2_000, 500, 256]) {
 		const view = zoomAt(full, full.toPixel({ x: 25, z: 25_000 }), 800 / full.pixelsPerLy / span, { x: 400, y: 400 });
-		const g = geometry(map, 800, view, undefined, undefined, 256);
-		const query = new URLSearchParams(fineRequest(g, map));
-		const [x0, z0, x1, z1, cells] = ["x0", "z0", "x1", "z1", "cells"].map(name => Number(query.get(name)));
-		const [, , , , cell, width, height] = densityParameters(query);
-		const ratio = Number(map.cell_ly) / cell;
-		expect(Math.log2(ratio)).toBe(Math.round(Math.log2(ratio)));
-		expect(ratio).toBeGreaterThan(1);
-		expect(cell).toBeGreaterThanOrEqual(minDensityCellLy);
-		expect(cell).toBeLessThan(finest);
-		finest = cell;
-		const lattice = (value: number, origin: number) => (value - origin) / cell;
-		expect(lattice(x0, Number(map.origin_x))).toBeCloseTo(Math.round(lattice(x0, Number(map.origin_x))), 6);
-		expect(lattice(z0, Number(map.origin_z))).toBeCloseTo(Math.round(lattice(z0, Number(map.origin_z))), 6);
-		expect(Math.max(width, height)).toBe(cells);
-		expect(width * cell).toBeCloseTo(x1 - x0, 6);
-		expect(height * cell).toBeCloseTo(z1 - z0, 6);
-		expect(cells).toBeLessThanOrEqual(maxDensityCells);
-		expect(Math.max(x1 - x0, z1 - z0)).toBeLessThanOrEqual(maxDensitySpanLy);
+		const g = geometry(stored, 800, view, undefined, undefined, 256);
+		const fine = fineBox(g, stored)!;
+		expect(fine.cell).toBeGreaterThanOrEqual(minFineCellLy);
+		expect(fine.cell).toBeLessThan(finest);
+		finest = fine.cell;
+		expect(Math.max(fine.width, fine.height)).toBeLessThanOrEqual(maxFineCells);
 		const southwest = g.toLy({ x: 0, y: 800 });
 		const northeast = g.toLy({ x: 800, y: 0 });
-		expect(x0).toBeLessThanOrEqual(southwest.x);
-		expect(z0).toBeLessThanOrEqual(southwest.z);
-		expect(x1).toBeGreaterThanOrEqual(northeast.x);
-		expect(z1).toBeGreaterThanOrEqual(northeast.z);
+		expect(fine.x0).toBeLessThanOrEqual(southwest.x);
+		expect(fine.z0).toBeLessThanOrEqual(southwest.z);
+		expect(fine.x0 + fine.width * fine.cell).toBeGreaterThanOrEqual(northeast.x);
+		expect(fine.z0 + fine.height * fine.cell).toBeGreaterThanOrEqual(northeast.z);
+		const box = tileBox(manifest, fine)!;
+		expect(cellEdge(manifest, box.level)).toBe(fine.cell);
+		expect([box.x % 16, box.z % 16]).toEqual([0, 0]);
 	}
-	expect(() => densityParameters(new URLSearchParams({ x0: "0", z0: "0", x1: "16385", z1: "1", cells: "256" })))
-		.toThrow("at most 16,384 ly");
+	// A grid with other cells has no finer ones in the tiles.
+	expect(tileBox(manifest, { x0: 0, z0: 0, width: 1, height: 1, cell: 95_000 / 1024 })).toBeUndefined();
+	expect(tileBox(manifest, { x0: 3, z0: 0, width: 1, height: 1, cell: 256 })).toBeUndefined();
+});
+
+/** A dense cluster near Sol in a sparse field, so a box reads aggregates and leaves of several levels. */
+function field() {
+	let seed = 7;
+	const random = () => (seed = seed * 48_271 % 2_147_483_647) / 2_147_483_647;
+	const today = dayOf("2026-12-13T00:00:00Z");
+	return Array.from({ length: 3000 }, (_, i): SyntheticSystem => {
+		const spread = i % 2 ? 120 : 20_000;
+		return {
+			address: BigInt(i + 1), x: Math.fround((random() - .5) * spread), y: 0, z: Math.fround((random() - .5) * spread),
+			seenDay: i % 11 ? today - Math.floor(random() * 2500) : unknownDay, flags: i % 7 ? 1 : 3,
+		};
+	});
+}
+
+test("a box of tiles counts every system in it once", async () => {
+	const pyramid = buildPyramid(field(), { leafCap: 40 });
+	const { manifest } = pyramid;
+	for (const [level, width, x0, z0] of [[3, 256, -32_768, -32_768], [6, 160, -2048, -1536], [9, 48, -64, -100], [11, 256, -128, -128]]) {
+		const cell = cellEdge(manifest, level);
+		const box = tileBox(manifest, { x0, z0, width, height: width - 7, cell })!;
+		expect(box.level).toBe(level);
+		const grid = await loadGrid(manifest, box, pyramid.loadTile);
+		const expected = new Map<string, [number, number, number, number, number[]]>();
+		for (const system of pyramid.placed) {
+			const x = Math.floor((system.x - x0) / cell), z = Math.floor((system.z - z0) / cell);
+			if (x < 0 || z < 0 || x >= width || z >= width - 7) continue;
+			let entry = expected.get(`${x}/${z}`);
+			if (!entry) expected.set(`${x}/${z}`, entry = [x, z, 0, 0, Array(13).fill(0)]);
+			entry[2]++;
+			if (system.flags & 2) entry[3]++;
+			entry[4][bucketOf(manifest, system.seenDay)]++;
+		}
+		expect(expected.size).toBeGreaterThan(20);
+		expect(grid).toEqual({ width, height: width - 7, cell_ly: cell, origin_x: x0, origin_z: z0,
+			cells: [...expected.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0]) });
+	}
+	// A moved box reads only tiles that the cache does not have.
+	const paths: string[] = [];
+	const cache = new TileCache("1", async path => {
+		paths.push(path);
+		return pyramid.bytes.get(path.split("/").slice(-3).join("/")) ?? "absent";
+	});
+	const at = (x0: number) => loadGrid(manifest, tileBox(manifest, { x0, z0: 0, width: 64, height: 64, cell: 1 })!, key => cache.load(key));
+	await at(0);
+	const first = paths.length;
+	await at(16);
+	expect(new Set(paths).size).toBe(paths.length);
+	expect(paths.length - first).toBeLessThan(first);
+	// A tile that its parent lists but the server no longer has belongs to a replaced generation.
+	await expect(loadGrid(manifest, tileBox(manifest, { x0: 0, z0: 0, width: 64, height: 64, cell: 1 })!,
+		async key => key === "0/0/0" ? pyramid.loadTile(key) : "absent")).rejects.toThrow("replaced");
 });
 
 test("box zoom fits the selected cells and full view covers the grid", () => {
@@ -199,7 +249,15 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 		const data: CoverageFeed = { status: "ok", snapshots: { store: {
 			complete: true, observed_at: "", data: { schema: 1, galaxy_grid: galaxy, detail_grid: galaxy },
 		} } };
-		if (scenario === "age" || scenario === "fine") {
+		const pyramid = buildPyramid(field(), { leafCap: 40 });
+		if (scenario === "fine") {
+			const { manifest } = pyramid;
+			data.snapshots!.store!.data = {
+				schema: 3, age_reference: "2026-12-13T00:00:00Z", age_months: [...manifest.ageMonths], age_edges: [...manifest.ageEdges],
+				galaxy_grid: await loadGrid(manifest, { level: 2, x: 80, z: 24, width: 80, height: 80 }, pyramid.loadTile),
+			};
+		}
+		if (scenario === "age") {
 			data.snapshots!.store!.data = {
 				schema: 2,
 				age_reference: "2026-11-01T12:00:00.000000Z",
@@ -246,7 +304,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				render();
 				expect(caption()).toBe(full);
 				expect(mount.textContent).toContain("Age data unavailable");
-				expect(get<HTMLSelectElement>("label:has(option[value='2']) select").disabled).toBe(true);
+				expect(get<HTMLSelectElement>("label:has(option[value='0']) select").disabled).toBe(true);
 				expect(get<HTMLSelectElement>("label:has(option[value=newer]) select").disabled).toBe(true);
 				expect(mount.querySelectorAll("canvas")).toHaveLength(1);
 				const canvas = get<HTMLCanvasElement>("canvas");
@@ -297,7 +355,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				pointer("pointermove", point(124.4, 124.4), { shiftKey: true });
 				expect(get(".density-selection")).toBeTruthy();
 				pointer("pointerup", point(124.4, 124.4), { shiftKey: true });
-				expect(caption()).toBe("11.03× · 118 systems in view · peak 99 per 10 ly cell · Loading live grid…");
+				expect(caption()).toBe("11.03× · 118 systems in view · peak 99 per 10 ly cell");
 				key("0");
 				expect(wheel(250, p)).toBe(false);
 				expect(wheel(-250, p)).toBe(true);
@@ -410,71 +468,45 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 
 			if (scenario === "fine") {
 				const originalFetch = globalThis.fetch;
-				const paths: URL[] = [];
-				const requested = Promise.withResolvers<void>();
-				const second = Promise.withResolvers<void>();
-				const fallback = Promise.withResolvers<Response>();
-				const response = Promise.withResolvers<Response>();
+				let available = true;
 				globalThis.fetch = Object.assign(async (input: URL | string | Request) => {
-					const path = new URL(String(input), "http://fixture.test");
-					paths.push(path);
-					if (paths.length > 1) {
-						second.resolve();
-						return fallback.promise;
-					}
-					requested.resolve();
-					return response.promise;
+					const { pathname } = new URL(String(input), "http://fixture.test");
+					if (pathname === explorerFeedPath) return Response.json(available ? {
+						status: "available", generation: "4", format: 1, started_at: "2026-12-13T01:00:00Z", completed_at: null, manifest: pyramid.manifestJson,
+					} : { status: "unavailable" });
+					expect(pathname).toStartWith(`${explorerFeedPath}/tiles/4/`);
+					const bytes = pyramid.bytes.get(pathname.split("/").slice(-3).join("/"));
+					return new Response(bytes ?? null, { status: bytes ? 200 : 404 });
 				}, { preconnect: originalFetch.preconnect });
+				const waitFor = async (check: () => boolean) => {
+					for (let attempt = 0; attempt < 200 && !check(); attempt++) await act(() => Bun.sleep(10));
+					expect(check()).toBe(true);
+				};
+				const inView = (text: string | null) => text!.match(/([\d,]+) (?:populated )?systems in view/)![1];
 				try {
 					render();
-					key("+");
-					// At 1.25× no nested grid fits within the feed's cell limit.
-					expect(caption()).not.toContain("live grid");
-					for (let i = 0; i < 4; i++) key("+");
-					change("label:has(option[value='2']) select", "2");
-					expect(caption()).toContain("per 10 ly cell · Loading live grid…");
-					await act(async () => { await requested.promise; });
-					expect(paths).toHaveLength(1);
-					const path = paths[0];
-					expect(path.pathname).toBe("/v1/dashboard/galaxy/density");
-					const [x0, z0, x1, z1, cells] = ["x0", "z0", "x1", "z1", "cells"].map(name => Number(path.searchParams.get(name)));
-					const cell = Math.max(x1 - x0, z1 - z0) / cells;
-					// Live cells halve the snapshot cell and start on its lattice, so they nest exactly.
-					expect(cell).toBe(5);
-					expect((x0 - Number(galaxy.origin_x)) % (16 * cell)).toBe(0);
-					expect((z0 - Number(galaxy.origin_z)) % (16 * cell)).toBe(0);
-					expect(cells).toBeLessThanOrEqual(256);
-					const view = geometry(galaxy, size, { ...fullView(galaxy), zoom: 1.25 ** 5 });
-					const sw = view.toLy({ x: 0, y: size });
-					const ne = view.toLy({ x: size, y: 0 });
-					expect(x0).toBeLessThanOrEqual(sw.x);
-					expect(z0).toBeLessThanOrEqual(sw.z);
-					expect(x1).toBeGreaterThanOrEqual(ne.x);
-					expect(z1).toBeGreaterThanOrEqual(ne.z);
-					const [, , , , served, width, height] = densityParameters(path.searchParams);
-					expect([served, width, height]).toEqual([cell, (x1 - x0) / cell, (z1 - z0) / cell]);
-					await act(async () => {
-						response.resolve(Response.json({ status: "available", age_reference: "2026-11-02T12:00:00.000000Z", grid: {
-							width, height, cell_ly: cell, origin_x: x0, origin_z: z0,
-							cells: [[-x0 / cell, -z0 / cell, 12, 3, [2, 0, 10, 0, 0, 0, 0, 0]]],
-						} }));
-					});
-					expect(caption()).toContain("12 systems in view · peak 12 per 5 ly cell · Live grid");
-					expect(get(".density-filtered .density-stats").textContent).toContain("10 systems in view");
-					act(() => { panFrame?.(performance.now() + 200); });
-					// Snapshot cells stay beneath a veil over the live box, and the live cell
-					// at the origin starts exactly at the canvas center.
-					const veil = rectangles.findIndex(([left, top, w, h]) => left <= 0 && top <= 0 && left + w >= size && top + h >= size);
-					expect(veil).toBeGreaterThan(0);
-					expect(rectangles.slice(veil + 1)).toEqual([[size / 2, size / 2 - 3, 3, 3]]);
-					pointer("pointermove", { x: size / 2 + 1, y: size / 2 - 1 });
-					expect(readout()).toContain("X 0 to 5 ly · Z 0 to 5 ly · 12 systems · 3 populated");
-					for (let i = 0; i < 3; i++) key("ArrowLeft");
-					// The previous live grid stays in place while the new box loads.
-					expect(caption()).toContain("per 5 ly cell · Updating live grid…");
-					await act(async () => { await second.promise; });
-					await act(async () => { fallback.resolve(new Response(null, { status: 404 })); });
-					expect(caption()).toContain("per 10 ly cell · Live grid unavailable · snapshot cells");
+					expect(caption()).toContain("3,000 systems in view");
+					expect(caption()).toContain("per 512 ly cell · Loading finer cells…");
+					await waitFor(() => caption()!.includes("per 256 ly cell"));
+					expect(caption()).toContain("3,000 systems in view");
+					expect(caption()).not.toContain("finer");
+					// The ages come from the tiles too, and the steps are the tiles' months.
+					expect([...get("label:has(option[value='2']) select").querySelectorAll("option")].slice(0, 3).map(option => option.textContent))
+						.toEqual(["Any", "1 month", "2 months"]);
+					change("label:has(option[value='7']) select", "7");
+					const { manifest, placed } = pyramid;
+					const old = placed.filter(system => [7, 8, 9, 10, 11].includes(bucketOf(manifest, system.seenDay))).length;
+					expect(get(".density-filtered h3").textContent).toBe("Not observed in the last 12 months");
+					expect(inView(get(".density-filtered .density-stats").textContent)).toBe(old.toLocaleString());
+					for (let i = 0; i < 10; i++) key("+");
+					// The last fine cells stay in place while the new box loads.
+					expect(caption()).toContain("per 256 ly cell · Updating finer cells…");
+					await waitFor(() => !caption()!.includes("finer"));
+					expect(caption()).toContain("per 32 ly cell");
+					available = false;
+					for (let i = 0; i < 3; i++) key("+");
+					await waitFor(() => caption()!.includes("unavailable"));
+					expect(caption()).toContain("per 512 ly cell · Finer cells unavailable · snapshot cells");
 				} finally {
 					globalThis.fetch = originalFetch;
 				}
@@ -523,7 +555,7 @@ test("density scale and clips persist across reloads", () => verifyMap("colors")
 test("two controlled maps follow zoom and pan from either map", () => verifyMap("shared"));
 test("age controls filter plotted cells and both maps share the viewport used by the histogram", () => verifyMap("age"));
 
-test("zoom requests nested live cells for both maps, keeps them while panning, and falls back to snapshot cells", () => verifyMap("fine"));
+test("both maps read finer cells from the tiles, keep them while loading, and fall back to snapshot cells", () => verifyMap("fine"));
 
 test("compressed grids retain exact age counts", async () => {
 	const cells = "[[0,0,9007199254740993,0,[0,0,0,0,0,0,9007199254740993,0]]]";

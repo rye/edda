@@ -82,11 +82,6 @@ pub(super) enum Command {
 	/// changed, already known or superseded by a newer value. Every located system
 	/// is compared, whatever the scope of this root.
 	CompareDump(compare_dump::Options),
-	/// Aggregate the retained galaxy store and publish one coverage snapshot.
-	CoverageSnapshot {
-		#[arg(long, default_value_t = 3600)]
-		statement_timeout_seconds: u64,
-	},
 	/// Explicitly use the fresh measured P4 ledger for this root's budget checks.
 	BindLedger {
 		#[arg(long)]
@@ -565,7 +560,6 @@ impl Command {
 			Self::CopyToGalaxy | Self::CompareGalaxy { .. } => "edda-galaxy-compare",
 			Self::Replay(_) => "edda-eddn-replay",
 			Self::Migrate => "edda-galaxy-migrate",
-			Self::CoverageSnapshot { .. } => "edda-coverage-snapshot",
 			Self::StorageReport
 			| Self::Status { .. }
 			| Self::Preflight { .. }
@@ -745,34 +739,6 @@ async fn dispatch() -> Result<()> {
 		// This reads a local file and the database, not a spool root.
 		return compare_dump::run(c.database_url.as_deref(), options).await;
 	}
-	if let Command::CoverageSnapshot {
-		statement_timeout_seconds,
-	} = c.command
-	{
-		let scope = c
-			.root
-			.join("scope.json")
-			.try_exists()?
-			.then(|| scope::Scope::load(&c.root))
-			.transpose()?;
-		let detail = coverage::detail(&serde_json::to_value(scope.as_ref())?, coverage_detail)?;
-		let spansh = if let Some(scope) = scope
-			&& spansh_chain::State::exists(&c.root)?
-		{
-			Some(spansh_chain::State::load(&c.root, &scope.id())?.status())
-		} else {
-			None
-		};
-		let id = reporting::rescan(
-			&mut db(c.database_url.as_deref()).await?,
-			detail,
-			statement_timeout_seconds,
-			spansh,
-		)
-		.await?;
-		println!("{}", json!({"snapshot_id":id}));
-		return Ok(());
-	}
 	let guard = ResourceGuard {
 		no_skip_replays: c.no_skip_replays,
 		root: c.root.clone(),
@@ -794,7 +760,6 @@ async fn dispatch() -> Result<()> {
 	);
 	match c.command {
 		Command::Init
-		| Command::CoverageSnapshot { .. }
 		| Command::ImportProgress(_)
 		| Command::Performance(_)
 		| Command::CompareDump(_)

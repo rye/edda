@@ -1,7 +1,7 @@
 // Data sources, age steps and regions for the explorer view: the coverage
 // snapshot fallback, the "not seen in N months" steps each source offers,
 // and the X/Z box of the current view. DOM-free.
-import type { CoverageFeed, DensityGrid, Snapshot } from "../feeds";
+import { supportedData, type CoverageFeed, type DensityGrid, type Snapshot } from "../feeds";
 import { clampDistance, projection, unproject, type Camera, type Vec3, type Viewport } from "./camera";
 import { cellCenter, layerFromGrid, staleCount, type AgeThreshold, type CellLayer } from "./layers";
 import { staleThreshold, type Box } from "./stale";
@@ -27,11 +27,10 @@ export function snapshotChoice(feed?: CoverageFeed): SnapshotChoice | undefined 
 			const snapshot = feed?.snapshots?.[kind];
 			const data = snapshot?.data;
 			const map = data?.[`${grid}_grid`];
-			const schema = Number(data?.schema);
-			if (!snapshot || !map || (schema !== 1 && schema !== 2)) continue;
+			if (!snapshot || !map || !supportedData(snapshot)) continue;
 			let layer = layers.get(map);
 			if (!layer) {
-				layer = layerFromGrid(map, schema, data?.age_reference, `${kind}:${grid}:${snapshot.observed_at}`);
+				layer = layerFromGrid(map, snapshot.data, `${kind}:${grid}:${snapshot.observed_at}`);
 				layers.set(map, layer);
 			}
 			return { kind, grid, snapshot, layer };

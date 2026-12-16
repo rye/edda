@@ -572,7 +572,7 @@ async fn markets_pair_and_rank() -> Result<()> {
 	let sell = |order, commodity: &str, min_quantity| MarketSearch {
 		commodity: Some(commodity.into()),
 		side: Side::Sell,
-		min_quantity,
+		min_quantity: Some(min_quantity),
 		order,
 		..MarketSearch::default()
 	};

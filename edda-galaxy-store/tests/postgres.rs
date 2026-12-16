@@ -776,8 +776,12 @@ async fn each_message_has_its_outcome() -> Result<()> {
 }
 
 /// How often the tables were read whole and by key. A session reports this when
-/// it ends, so this waits until no other is left.
+/// it ends, so this waits until no other is left. Its own session reports too, but
+/// not more than once a second unless it is told to.
 async fn reads(db: &mut PgConnection) -> Result<(i64, i64)> {
+	sqlx::raw_sql("SELECT pg_stat_force_next_flush()")
+		.execute(&mut *db)
+		.await?;
 	while sqlx::query_scalar(
 		"SELECT EXISTS (SELECT FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid())",

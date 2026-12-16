@@ -67,7 +67,7 @@ pub async fn find_hotspots(
 	let markets = MarketSearch {
 		commodity: Some(search.mineral.clone()),
 		side: Side::Sell,
-		min_quantity: search.min_demand,
+		min_quantity: Some(search.min_demand.max(1)),
 		max_market_age_hours: search.max_market_age_hours,
 		station: search.station.clone(),
 		..MarketSearch::default()

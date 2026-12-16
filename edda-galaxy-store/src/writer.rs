@@ -13,7 +13,7 @@ use edda_galaxy_model::{
 	report::{BodyName, Ring, Source, StationReport, SystemReport, Unmapped, Witness, can_move},
 	vocabulary::Code,
 };
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, Executor as _, PgConnection};
 use std::collections::{HashMap, HashSet};
 
 /// What became of some messages.
@@ -77,16 +77,14 @@ impl Writer {
 	/// # Errors
 	/// Returns an error if the schema is missing.
 	pub async fn new(mut db: PgConnection) -> Result<Self> {
-		sqlx::raw_sql(&create_stages())
-			.execute(&mut db)
+		// `RawSql::execute` would give a future that other threads cannot run.
+		db.execute(&*create_stages())
 			.await
 			.context("failed to prepare merging; is the galaxy schema installed?")?;
 		// A merge finds stored rows by key. The server cannot estimate how few they
 		// are, because the temporary tables have no statistics, and would read all of
 		// a large table for them.
-		sqlx::raw_sql("SET enable_seqscan = off")
-			.execute(&mut db)
-			.await?;
+		db.execute("SET enable_seqscan = off").await?;
 		Ok(Self {
 			db,
 			names: Names::default(),
@@ -156,6 +154,11 @@ impl Writer {
 			}
 		}
 		Ok((written, outcomes))
+	}
+
+	/// The connection, for other statements between merges.
+	pub fn connection(&mut self) -> &mut PgConnection {
+		&mut self.db
 	}
 
 	/// How far a source has been merged.

@@ -261,8 +261,8 @@ populations.
 
 Every change stays for 30 days. Of older days only the last change of a price or
 an influence stays, which is the value that the next day starts with.
-`follow-galaxy` goes through these days one at a time, and so does
-`edda-galaxy-store thin`. A late report about a day that is done can leave a
+The program that merges the messages goes through these days one at a time, and so
+does `edda-galaxy-store thin`. A late report about a day that is done can leave a
 second row for it, which does no harm.
 
 ## Why not the alternatives
@@ -316,8 +316,8 @@ long scan doesn't slow the searches.
 
 ## Plan
 
-Each step ships alone. Until the last one the tables in use stay as they are, and
-the programs that write them don't change. So each step can be undone with
+Each step ships alone. Up to step 7 the retained tables stay as they are, and the
+programs that write them don't change. So each of these steps can be undone with
 `DROP SCHEMA galaxy CASCADE`.
 
 1. **Model crate.** Addresses, names, vocabularies, units, and the types of a
@@ -340,11 +340,17 @@ the programs that write them don't change. So each step can be undone with
    [how to run them](../../ops/galaxy-import/README.md#fill-and-follow-the-typed-tables).
 6. **Compare.** Read sampled systems from both layouts and count every
    difference. *Done:* `edda-galaxy-sync compare-galaxy`.
-7. **Switch readers,** one search at a time, with a setting that switches back.
-8. **Drop the old tables.** The only step that needs a
-   [backup](../GALAXY-STATE-PLAN.md#back-up-and-restore) to undo.
-   Before it, keep the observations of Legacy and unknown game versions, which the
-   typed schema doesn't hold, and check that nothing reads the old tables.
+7. **Switch readers,** one search at a time.
+8. **Switch writers.** `maintain` merges dumps and messages into the typed tables
+   only, and the worker is no longer needed. One setting of the sync root changes
+   this and changes it back. *Done:* `edda-galaxy-sync configure-store`;
+   [how to change](../../ops/galaxy-import/README.md#use-only-the-typed-tables).
+9. **Drop the old tables.** The only step that needs a
+   [backup](../GALAXY-STATE-PLAN.md#back-up-and-restore) to undo. Before it, keep
+   the observations of Legacy and unknown game versions, which the typed schema
+   doesn't hold, and check that nothing reads the old tables. It has to be a
+   recorded migration, because `migrate` refuses a database whose tables were
+   changed in another way.
 
 ### Open questions
 

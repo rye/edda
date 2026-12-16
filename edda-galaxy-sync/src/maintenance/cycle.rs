@@ -1,7 +1,7 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Progress, ResourceGuard,
 	atomic, download, import_hold, import_with_shutdown, is_clean_import_stop, load,
-	load_month_pin, lock, retirement, scope, spansh_chain, storage,
+	load_month_pin, lock, retirement, scope, spansh_chain, storage, store::intake,
 };
 #[cfg(test)]
 use crate::{configure_scope, init};
@@ -102,7 +102,7 @@ pub(crate) async fn maintain_snapshot(
 	}
 	// The verified dump is on disk, so it can be read while its import waits.
 	hold(root, url, fence, &a, &mut shutdown).await?;
-	let scope_hash = scope::Scope::load(root)?.id();
+	let scope_hash = intake(root, &scope::Scope::load(root)?)?;
 	let checkpoint = root
 		.join("imports")
 		.join(format!("{}-{scope_hash}.json", a.id()));
@@ -121,7 +121,6 @@ pub(crate) async fn maintain_snapshot(
 	.map_err(pinned)?;
 	let ordinal = Progress::load(&checkpoint, &scope_hash)?.ordinal;
 	super::artifact_status(url, fence, &a, "importing", Some(ordinal)).await?;
-	let scope = scope::Scope::load(root)?;
 	if let Some(file) = month_mode.pin_file() {
 		// Successful import has durably published both checkpoint and chain entry.
 		fs::remove_file(root.join(file))?;
@@ -129,12 +128,12 @@ pub(crate) async fn maintain_snapshot(
 	}
 	retirement::prune(
 		root,
-		&scope.id(),
+		&scope_hash,
 		policy.retain_completed_per_tier,
 		&[],
 		retirements,
 	)?;
-	let state = spansh_chain::State::load(root, &scope.id())?;
+	let state = spansh_chain::State::load(root, &scope_hash)?;
 	Ok((
 		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
 		"data_cutoff":state.generation(&a).and_then(spansh_chain::Generation::covered_end),
@@ -208,8 +207,7 @@ pub(super) async fn prepare_snapshot(
 	mut policy: MaintenancePolicy,
 	retirements: &mut Vec<retirement::Retirement>,
 ) -> Result<MaintenanceSnapshot> {
-	let scope = scope::Scope::load(root)?;
-	let scope_hash = scope.id();
+	let scope_hash = intake(root, &scope::Scope::load(root)?)?;
 	let state = spansh_chain::State::load(root, &scope_hash)?;
 	if let Some((mode, artifact)) = load_month_pin(root)? {
 		match mode {

@@ -504,7 +504,7 @@ async fn report_inner(
 		// them, immediately before deciding admission, rather than admitting on
 		// relation sizes captured before concurrent replay/import grew the DB.
 		let postgres_started = Instant::now();
-		let rows = sqlx::query("SELECT c.oid::bigint AS oid,n.nspname||'.'||c.relname AS relname,pg_relation_size(c.oid)::bigint AS main,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS indexes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN ('r','m') ORDER BY n.nspname,c.relname").fetch_all(&mut *db).await?;
+		let rows = sqlx::query("SELECT c.oid::bigint AS oid,n.nspname||'.'||c.relname AS relname,pg_relation_size(c.oid)::bigint AS main,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS indexes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('galaxy','edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN ('r','m') ORDER BY n.nspname,c.relname").fetch_all(&mut *db).await?;
 		let postgres_ms = postgres_started.elapsed().as_millis();
 		let sample_age = completed_at
 			.map(|at| (Utc::now() - at).to_std())
@@ -683,7 +683,7 @@ pub(crate) mod tests {
 				assert_eq!(r["source_remaining_reserved_bytes"],bytes-1);
 				let names=r["relations"].as_array().unwrap().iter().filter_map(|x|x["name"].as_str()).collect::<Vec<_>>();
 				for name in ["edda_galaxy.entity","edda_galaxy_v1.system_index","edda_market.observation"] {assert!(names.contains(&name));}
-				let expected:i64=sqlx::query_scalar("SELECT sum(pg_total_relation_size(c.oid))::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN('r','m')").fetch_one(&mut db).await?;
+				let expected:i64=sqlx::query_scalar("SELECT sum(pg_total_relation_size(c.oid))::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('galaxy','edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN('r','m')").fetch_one(&mut db).await?;
 				assert_eq!(r["schema_total_bytes"],expected);
 			}
 			configure(&root,&anchor(118_495_356_573),vec![],OVERALL_CEILING_BYTES,Some(source), StorageLimit::default())?;

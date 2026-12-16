@@ -16,7 +16,11 @@ export type Field = {
 	/** Whether the field applies to the rest of the form. Inactive fields are hidden and never sent. */
 	active?: (draft: Draft) => boolean;
 } & (
-	| { kind: "text"; maxBytes: number; pattern?: RegExp }
+	| {
+		kind: "text"; maxBytes: number; pattern?: RegExp;
+		/** Offers the names that the API knows for this. */
+		suggest?: "commodity" | "module" | "ship";
+	}
 	| {
 		kind: "number"; min: number; max?: number; integer?: boolean;
 		/** A value below this other number field's value can match nothing. */

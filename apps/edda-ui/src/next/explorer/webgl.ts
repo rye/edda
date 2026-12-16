@@ -1,0 +1,443 @@
+// WebGL2 Explorer. Keep the selected world-space frame on the GPU across camera
+// moves. Accumulate surface density in a floating-point target, tone-map it
+// once, then add the resolved stars at device resolution.
+import { defaultBudgets } from "./select";
+import type { CellLayer } from "./layers";
+import { drawFadeFrom, projection, type Camera, type Vec3, type Viewport } from "./camera";
+import {
+	ageStops, background, brightDensity, cloudFade, cloudFloor, closeness, densityStops, deviceSize,
+	diskStops, hazeBright, hazeGlow, hazeLift, hazeOpacity, hazeStops, itemColor, maxCellStars, unknownColor,
+	nightColor, populatedPixel, starDepthScale, starFade, starPixel, toneGamma, toneRange, type Frame,
+} from "./splat";
+
+const number = (n: number) => n.toFixed(8);
+const rgb = (hex: string) => `vec3(${[1, 3, 5].map(i => number(parseInt(hex.slice(i, i + 2), 16) / 255))})`;
+const header = `#version 300 es
+precision highp float;
+precision highp int;
+`;
+const common = `
+layout(location=0) in vec4 item; // position, cell edge
+layout(location=1) in vec4 stats; // crowding, sigma Y, system count or -(source index + 1), star radius
+layout(location=2) in vec4 tint;
+layout(location=3) in uint seed;
+layout(location=4) in vec2 ages; // known count and sum of age values or stale count
+uniform bool orthographic, realistic;
+uniform mat3 basis;
+uniform vec3 eye;
+uniform vec2 viewport;
+uniform float focal, distanceLy, farLy, nearLy, closeUp, dpr;
+uniform vec2 heights;
+uniform float visibility[${defaultBudgets.tiles}];
+
+float randomUnit(uint t) {
+	t = (t ^ (t >> 16)) * 0x7feb352du;
+	t = (t ^ (t >> 15)) * 0x846ca68bu;
+	return float(t ^ (t >> 16)) / 4294967296.0;
+}
+
+void main() {
+	gl_Position = vec4(2., 2., 2., 1.);
+	vec3 delta = item.xyz - eye;
+	vec3 view = orthographic ? vec3(delta.xz, distanceLy) : basis * delta;
+	float fade = 1.;
+	if (!orthographic) {
+		float range = length(delta);
+		if (view.z <= nearLy || range >= farLy) return;
+		fade -= smoothstep(farLy * ${number(drawFadeFrom)}, farLy, range);
+	}
+	float k = focal / view.z;
+	vec2 center = view.xy * k;
+	float edge = item.w * k;
+	float spacing = edge * sqrt(abs(basis[1].z) / stats.x);
+	float resolved = stats.z > 0. && !orthographic ? 0. : smoothstep(${starFade.map(number).join(", ")}, spacing);
+	bool cell = stats.z > 0.;
+	float detail = cell ? 1. : visibility[int(-stats.z) - 1];
+`;
+
+const cloudVertex = header + `out vec2 offset;
+flat out vec4 weight;
+` + common + `
+	if (realistic && resolved * detail >= 1.) return;
+	// Project the cell's X/Z width and measured vertical variance through
+	// the perspective Jacobian. In particular, tall columns along the
+	// sightline can fan out off axis, even in a nearly top-down view.
+	vec2 ratio = orthographic ? vec2(0.) : view.xy / view.z;
+	vec3 dx = vec3(1., 0., -ratio.x) * basis;
+	vec3 dy = vec3(0., 1., -ratio.y) * basis;
+	// Use a common minimum width across neighboring tile levels.
+	float ground = cell ? max(1.75, 0.56 * edge * max(1., inversesqrt(stats.x))) : 0.;
+	vec3 sigma = vec3(ground, cell && !orthographic ? stats.y * k : 0., ground);
+	dx *= sigma;
+	dy *= sigma;
+	// Low-pass even a subpixel splat. Leaves already have exact heights.
+	float floorPx = cell ? 0.75 : max(1.75, 0.56 * spacing);
+	float xx = dot(dx, dx) + floorPx * floorPx;
+	float yy = dot(dy, dy) + floorPx * floorPx;
+	float xy = dot(dx, dy);
+	// Cholesky factor maps a unit disc to this ellipse. Dividing by
+	// its determinant keeps the integrated weight independent of tilt.
+	float a = sqrt(xx), b = xy / a, c = sqrt(max(yy - b*b, 0.01));
+	float count = cell ? stats.z : 1.;
+	float gain = k*k * fade / (6.2134 * a*c);
+	if (realistic) {
+		weight = vec4(count * (1. - resolved * detail) * gain, 0., 0., 0.);
+	} else {
+		// Add counts before computing ratios. Unknown ages still contribute
+		// to density but never to the denominator of the age or stale share.
+		float dim = resolved * detail > 0. ? smoothstep(${cloudFade.map(x => number(Math.log(x))).join(", ")}, log(spacing)) : 0.;
+		weight = vec4(count, count * dim, ages) * gain;
+	}
+	offset = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * 3.;
+	vec2 pixel = center + mat2(a, b, 0., c) * offset;
+	gl_Position = vec4(pixel * 2. / viewport, 0., 1.);
+}`;
+
+const cloudFragment = header + `
+in vec2 offset;
+flat in vec4 weight;
+out vec4 color;
+void main() {
+	float r2 = dot(offset, offset);
+	if (r2 > 9.) discard;
+	color = weight * exp(-0.5 * r2);
+}`;
+
+const starVertex = header + `flat out vec4 light;
+` + common + `
+	gl_PointSize = 1.;
+	// Only the flat map uses seeded representatives for aggregate cells.
+	if (cell) {
+		if (float(gl_VertexID) >= stats.z || resolved <= 0.) return;
+		uint h = (seed + uint(gl_VertexID)) * 0x85ebca6bu;
+		center += (vec2(randomUnit(h+1u), randomUnit(h+2u)) - 0.5) * edge;
+	}
+	float threshold = 0.1 + 0.8 * randomUnit(seed);
+	float reveal = smoothstep(threshold - 0.1, threshold + 0.1, closeUp);
+	float opacity = mix(resolved, 1., reveal) * fade * detail;
+	if (opacity < 0.005) return;
+	float depth = clamp(sqrt(distanceLy / view.z), ${starDepthScale.map(number).join(", ")});
+	float radius = (1. + 1.2 * smoothstep(10., 34., spacing)) * depth * stats.w;
+	gl_PointSize = (realistic && !orthographic ? 6. : 2.) * radius * dpr + 1.;
+	gl_Position = vec4(center * 2. / viewport, 0., 1.);
+	light = vec4(tint.rgb, opacity);
+}`;
+
+// Texture belongs to the immutable root, never to whichever descendants
+// happen to be loaded. Fade it out before individual systems resolve.
+const dustVertex = header + `flat out vec4 light;
+uniform float lift;
+` + common + `
+	gl_PointSize = 1.;
+	if (float(gl_VertexID) >= stats.z) return;
+	uint h = (seed + uint(gl_VertexID)) * 0x85ebca6bu;
+	int index = (gl_VertexID * 5 + int(seed & 15u)) & 15;
+	vec2 bin = vec2(index & 3, index >> 2);
+	vec2 xz = (bin + vec2(randomUnit(h+1u), randomUnit(h+2u))) * 0.25 - 0.5;
+	float y = (randomUnit(h+3u) + randomUnit(h+4u) + randomUnit(h+5u) - 1.5) * 2. * stats.y;
+	y = clamp(item.y + y, heights.x, heights.y) - item.y;
+	view += basis * vec3(xz.x * item.w, y, xz.y * item.w);
+	if (view.z <= nearLy) return;
+	float span = item.w * focal / view.z;
+	float area = span * span * abs(basis[1].z) / 16.;
+	float strength = smoothstep(0., 12., log2(1. + 65536. * stats.z / (item.w * item.w)));
+	float variation = randomUnit(h+6u);
+	float dust = (0.075 + 0.52 * pow(variation, 6.)) * strength * min(1., area / 8.)
+		* (1. - smoothstep(24., 60., span)) * fade * lift;
+	if (dust < 0.005) return;
+	gl_PointSize = 4.92 * dpr + 1.;
+	gl_Position = vec4(view.xy * focal / view.z * 2. / viewport, 0., 1.);
+	light = vec4(1., 1., 1., dust);
+}`;
+
+const starFragment = header + `
+flat in vec4 light;
+uniform bool luminous;
+out vec4 color;
+void main() {
+	if (!luminous) {
+		// Alpha blend the analytical marker so overlap preserves its hue.
+		vec2 p = gl_PointCoord * 2. - 1.;
+		float falloff = max(0., 1. - dot(p, p));
+		color = vec4(light.rgb, falloff * falloff * light.a);
+		return;
+	}
+	vec2 d = (gl_PointCoord - 0.5) * 6.;
+	float r2 = dot(d, d);
+	float core = exp(-2.7 * r2);
+	float halo = max(0., exp(-0.52 * r2) - 0.01);
+	color = vec4((light.rgb * (core + 0.13 * halo) + 0.26 * core * core) * light.a, 1.);
+}`;
+
+const screenVertex = header + `
+out vec2 uv;
+void main() {
+	uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+	gl_Position = vec4(uv * 2. - 1., 0., 1.);
+}`;
+const screenFragment = header + `
+uniform highp sampler2D cloud;
+uniform float lift, closeUp;
+uniform bool realistic, hued;
+uniform vec3 ramp[5];
+in vec2 uv;
+out vec4 color;
+vec3 shade(float t) {
+	float x = 4. * clamp(t, 0., 1.);
+	int i = min(3, int(x));
+	return mix(ramp[i], ramp[i+1], x - float(i));
+}
+void main() {
+	vec4 sums = texture(cloud, uv);
+	vec3 ground = realistic ? ${rgb(nightColor)} : ${rgb(background)};
+	if (sums.r <= 0. || closeUp >= 1.) {
+		color = vec4(ground, 1.);
+		return;
+	}
+	float gain = realistic ? mix(1., ${number(hazeGlow[0])}, lift) * ${number(toneRange / hazeBright)} : ${number(toneRange / brightDensity)};
+	float tone = min(1., log(1. + sums.r * gain) / ${number(Math.log1p(toneRange))});
+	float t = pow(tone, ${number(toneGamma)});
+	vec3 hue = shade(t);
+	float alpha;
+	if (realistic) {
+		alpha = ${number(hazeOpacity)} * smoothstep(0., 0.15, t) * mix(1., ${number(hazeGlow[1])}, lift);
+	} else {
+		float dim = mix(1., ${number(cloudFloor)}, clamp(sums.g / sums.r, 0., 1.));
+		alpha = smoothstep(0., 0.1, t) * dim;
+		if (hued) {
+			hue = ${rgb(unknownColor)};
+			if (sums.b > 0.) hue = mix(hue, shade(sums.a / sums.b), min(1., sums.b / sums.r));
+			alpha *= 0.5 + 0.5 * t;
+		}
+	}
+	color = vec4(mix(ground, hue, alpha * (1. - closeUp)), 1.);
+}`;
+
+const ramp = (stops: readonly string[]) =>
+	new Float32Array(stops.flatMap(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)));
+const disk = ramp(diskStops), haze = ramp(hazeStops), density = ramp(densityStops), age = ramp(ageStops);
+
+// Leaf systems precede cells so the two groups can use different point counts.
+export const instanceStride = 12;
+const zero = { x: 0, y: 0, z: 0 };
+export function packInstances(frame: Frame, buffer: Float32Array, origin: Vec3 = zero) {
+	const bits = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.length);
+	let cell = frame.count - frame.cells, leaf = 0;
+	const hued = frame.mode === "age" || frame.mode === "stale";
+	const lights = frame.lights.size ? frame.lights : undefined;
+	for (let s = 0; s < frame.sources.length; s++) {
+		const source = frame.sources[s];
+		const cells = source.kind === "cells";
+		for (let i = frame.start[s]; i < frame.end[s]; i++) {
+			const o = (cells ? cell++ : leaf++) * instanceStride;
+			const light = lights?.get(i);
+			buffer[o] = frame.x[i] - origin.x;
+			buffer[o + 1] = frame.y[i] - origin.y;
+			buffer[o + 2] = frame.z[i] - origin.z;
+			buffer[o + 3] = frame.size[i];
+			buffer[o + 4] = frame.crowd[i];
+			buffer[o + 5] = frame.spread[i];
+			buffer[o + 6] = cells ? frame.c0[i] : -(s + 1);
+			buffer[o + 7] = light?.radius ?? 1;
+			bits[o + 8] = hued ? itemColor(frame.mode, frame.c1[i], frame.c2[i])
+				: light?.pixel ?? (!cells && source.tile.systemFlags[frame.record[i]] & 2 ? populatedPixel : starPixel);
+			buffer[o + 10] = hued ? frame.c1[i] : 0;
+			buffer[o + 11] = hued ? frame.c2[i] : 0;
+			bits[o + 9] = frame.seeds[s] ^ Math.imul(frame.record[i] + 1, 0x9e3779b1);
+		}
+	}
+}
+
+/** One instance per occupied root cell, independent of the current tile selection. */
+export function packDust(root: CellLayer) {
+	const data = new Float32Array(root.count * instanceStride);
+	const bits = new Uint32Array(data.buffer);
+	for (let i = 0; i < root.count; i++) {
+		const offset = i * instanceStride;
+		data[offset] = root.originX + (root.cellX[i] + 0.5) * root.cellLy;
+		data[offset + 1] = root.meanY[i];
+		data[offset + 2] = root.originZ + (root.cellZ[i] + 0.5) * root.cellLy;
+		data[offset + 3] = root.cellLy;
+		data[offset + 4] = 1;
+		data[offset + 5] = root.stdY[i];
+		data[offset + 6] = root.systems[i];
+		bits[offset + 9] = Math.imul(1 + root.cellZ[i] * root.width + root.cellX[i], 0x9e3779b1);
+	}
+	return data;
+}
+
+export function createGalaxyGL(canvas: HTMLCanvasElement) {
+	const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
+	if (!gl || !(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"))) return;
+	const programs: WebGLProgram[] = [];
+	const texture = gl.createTexture();
+	const target = gl.createFramebuffer();
+	const buffer = gl.createBuffer();
+	const dustBuffer = gl.createBuffer();
+	const dispose = () => {
+		for (const program of programs) gl.deleteProgram(program);
+		gl.deleteFramebuffer(target);
+		gl.deleteTexture(texture);
+		gl.deleteBuffer(buffer);
+		gl.deleteBuffer(dustBuffer);
+	};
+	const link = (vertex: string, fragment: string) => {
+		const program = gl.createProgram()!;
+		programs.push(program);
+		for (const [kind, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
+			const shader = gl.createShader(kind)!;
+			gl.shaderSource(shader, source);
+			gl.compileShader(shader);
+			gl.attachShader(program, shader);
+			gl.deleteShader(shader);
+		}
+		gl.linkProgram(program);
+		if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+			const logs = gl.getAttachedShaders(program)?.map(shader => gl.getShaderInfoLog(shader));
+			throw new Error(`Explorer shader: ${logs?.join(" ")} ${gl.getProgramInfoLog(program)}`);
+		}
+		const uniforms = new Map<string, WebGLUniformLocation | null>();
+		return {
+			use: () => gl.useProgram(program),
+			uniform: (name: string) => {
+				if (!uniforms.has(name)) uniforms.set(name, gl.getUniformLocation(program, name));
+				return uniforms.get(name) ?? null;
+			},
+		};
+	};
+	try {
+		if (!texture || !target || !buffer || !dustBuffer) throw new Error("WebGL allocation failed");
+		const cloud = link(cloudVertex, cloudFragment), stars = link(starVertex, starFragment), screen = link(screenVertex, screenFragment);
+		const dust = link(dustVertex, starFragment);
+		const bind = (instances: WebGLBuffer, start = 0) => {
+			const offset = start * instanceStride * 4;
+			gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+			gl.vertexAttribPointer(0, 4, gl.FLOAT, false, instanceStride * 4, offset);
+			gl.vertexAttribPointer(1, 4, gl.FLOAT, false, instanceStride * 4, offset + 16);
+			gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, instanceStride * 4, offset + 32);
+			gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, instanceStride * 4, offset + 36);
+			gl.vertexAttribPointer(4, 2, gl.FLOAT, false, instanceStride * 4, offset + 40);
+		};
+		for (let i = 0; i < 5; i++) {
+			gl.enableVertexAttribArray(i);
+			gl.vertexAttribDivisor(i, 1);
+		}
+		gl.bindTexture(gl.TEXTURE_2D, texture);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		const visibility = new Float32Array(defaultBudgets.tiles);
+		let uploaded: Frame["x"] | undefined, revision = -1, width = 0, height = 0, format = 0;
+		let data = new Float32Array();
+		let origin = zero;
+		let uploadedDust: CellLayer | undefined;
+		const draw = (frame: Frame, camera: Camera, viewport: Viewport, dpr: number, root?: CellLayer) => {
+			if (gl.isContextLost()) return false;
+			const size = deviceSize(viewport, dpr);
+			const flat = camera.mode === "2d", real = frame.mode === "realistic";
+			const hued = frame.mode === "age" || frame.mode === "stale";
+			const targetFormat = real ? gl.R16F : gl.RGBA16F;
+			if (canvas.width !== size.width || canvas.height !== size.height) {
+				canvas.width = size.width;
+				canvas.height = size.height;
+			}
+			gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+			if (width !== viewport.width || height !== viewport.height || format !== targetFormat) {
+				format = targetFormat;
+				width = viewport.width;
+				height = viewport.height;
+				gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, real ? gl.RED : gl.RGBA, gl.HALF_FLOAT, null);
+				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+				if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+			}
+			bind(buffer);
+			// Keep nearby coordinates small before conversion to float32. A
+			// high/low split in GLSL can be reassociated by Metal's optimizer.
+			const center = camera.target;
+			const rebase = Math.max(Math.abs(center.x - origin.x), Math.abs(center.y - origin.y), Math.abs(center.z - origin.z)) > 256;
+			if (frame.x !== uploaded || frame.revision !== revision || rebase) {
+				if (rebase) origin = { x: Math.round(center.x), y: Math.round(center.y), z: Math.round(center.z) };
+				const length = frame.count * instanceStride;
+				if (data.length < length) data = new Float32Array(Math.max(length, data.length * 2));
+				packInstances(frame, data, origin);
+				gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, length), gl.DYNAMIC_DRAW);
+				uploaded = frame.x;
+				revision = frame.revision;
+			}
+			for (let s = 0; s < frame.sources.length; s++) {
+				const source = frame.sources[s];
+				visibility[s] = source.kind === "points" ? source.detail ?? 1 : 1;
+			}
+			const p = projection(camera, viewport);
+			const close = flat ? 0 : closeness(camera.distance);
+			const scene = ({ use, uniform }: typeof cloud, base = origin) => {
+				use();
+				const { right: r, up: u, forward: f, eye } = p;
+				gl.uniformMatrix3fv(uniform("basis"), false, [r.x, u.x, f.x, r.y, u.y, f.y, r.z, u.z, f.z]);
+				gl.uniform3f(uniform("eye"), eye.x - base.x, eye.y - base.y, eye.z - base.z);
+				gl.uniform2f(uniform("viewport"), width, height);
+				gl.uniform1f(uniform("focal"), p.focal);
+				gl.uniform1f(uniform("nearLy"), p.near);
+				gl.uniform1fv(uniform("visibility[0]"), visibility);
+				gl.uniform1f(uniform("farLy"), flat ? 0 : p.far);
+				gl.uniform1f(uniform("distanceLy"), p.distance);
+				gl.uniform1i(uniform("orthographic"), +flat);
+				gl.uniform1i(uniform("realistic"), +real);
+			};
+			gl.viewport(0, 0, width, height);
+			gl.clear(gl.COLOR_BUFFER_BIT);
+			if (close < 1 && frame.count) {
+				scene(cloud);
+				gl.blendFunc(gl.ONE, gl.ONE);
+				gl.enable(gl.BLEND);
+				gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.count);
+			}
+			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+			gl.viewport(0, 0, size.width, size.height);
+			gl.disable(gl.BLEND);
+			screen.use();
+			gl.uniform3fv(screen.uniform("ramp[0]"), real ? (flat ? haze : disk) : hued ? age : density);
+			gl.uniform1i(screen.uniform("realistic"), +real);
+			gl.uniform1i(screen.uniform("hued"), +hued);
+			gl.uniform1f(screen.uniform("lift"), hazeLift(camera.distance));
+			gl.uniform1f(screen.uniform("closeUp"), close);
+			gl.drawArrays(gl.TRIANGLES, 0, 3);
+			const leaves = frame.count - frame.cells;
+			if (leaves || (flat && frame.cells)) {
+				scene(stars);
+				const luminous = real && !flat;
+				gl.uniform1i(stars.uniform("luminous"), +luminous);
+				if (luminous) gl.blendFunc(gl.ONE, gl.ONE);
+				else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+				gl.uniform1f(stars.uniform("dpr"), dpr);
+				gl.uniform1f(stars.uniform("closeUp"), close);
+				gl.enable(gl.BLEND);
+				if (leaves) gl.drawArraysInstanced(gl.POINTS, 0, 1, leaves);
+				if (flat && frame.cells) {
+					bind(buffer, leaves);
+					gl.drawArraysInstanced(gl.POINTS, 0, maxCellStars, frame.cells);
+				}
+			}
+			if (real && !flat && root && camera.distance > 3000) {
+				bind(dustBuffer);
+				if (root !== uploadedDust) {
+					gl.bufferData(gl.ARRAY_BUFFER, packDust(root), gl.STATIC_DRAW);
+					uploadedDust = root;
+				}
+				scene(dust, zero);
+				gl.uniform1i(dust.uniform("luminous"), 1);
+				gl.uniform1f(dust.uniform("lift"), hazeLift(camera.distance));
+				gl.uniform1f(dust.uniform("dpr"), dpr);
+				gl.uniform2f(dust.uniform("heights"), frame.minY, frame.maxY);
+				gl.enable(gl.BLEND);
+				gl.drawArraysInstanced(gl.POINTS, 0, 16, root.count);
+			}
+			return true;
+		};
+		return { draw, dispose };
+	} catch (error) {
+		dispose();
+		console.warn(error);
+	}
+}

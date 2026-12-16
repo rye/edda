@@ -22,8 +22,8 @@ a chosen number of months.
 - **Serving:** the Bun server reads one tile row by primary key and passes the
   gzip bytes through with immutable cache headers.
 - **Rendering:** the browser picks tiles by projected cell size under fixed
-  tile and point budgets and splats points on the CPU into one canvas. The same
-  tiles serve the 2D and 3D cameras.
+  tile and point budgets. The same tiles serve both cameras and the CPU
+  and WebGL2 renderers.
 - **Staleness:** "seen" is the newest observation time on the live system
   entity. Aggregate histograms drive the hue readings and prune the search.
   Leaf days give exact results. The tiles are the staleness index; no index on
@@ -278,17 +278,17 @@ a yaw and a pitch.
 - Toggling keeps the target and matches scale at the target distance, so the
   point under the screen center does not move.
 
-A leaf draws each system at its own Y. An aggregate cell is drawn as a column
-of up to six samples around its mean Y, weighted by a normal distribution
-with the cell's standard deviation. A selected system gets a stalk to the
+A leaf draws each system at its own Y. A 3D aggregate cell projects as a
+continuous Gaussian centered at its mean Y, with vertical spread from
+the cell's standard deviation. A selected system gets a stalk to the
 Y = 0 plane, and the plane shows a faint grid, as depth cues.
 
 ### Renderer
 
-The renderer runs on the CPU and draws two things: a continuous **density
-cloud**, and **stars** over it where systems are far enough apart on screen
-to tell from one another. A second canvas on top draws labels, the grid,
-selection and stalks with ordinary 2D calls.
+Both renderers draw a continuous **density cloud** and **stars** over it
+where systems are far enough apart to resolve. All color modes in 2D and
+3D use WebGL2 where available, with the CPU as a fallback. An overlay
+canvas draws labels, the grid, selection and stalks with ordinary 2D calls.
 
 **Brightness is a physical quantity.** Every system adds its weight times the
 square of the pixels per light year at its depth, so a cloud pixel holds
@@ -299,35 +299,50 @@ while the view zooms or pans, and in 3D a distant region is as bright as a
 near one of the same depth. A tilted view is brighter where the line of sight
 passes through more of the disc.
 
-**One kernel for every level of detail.** The cloud is accumulated in a
-pyramid of buffers at CSS resolution, each level half the resolution of the
-one below, and collapsed coarse to fine with a bilinear upsample. An
-aggregate cell is deposited with one 4 px kernel whatever its tile level,
-using a 3 × 3 quadratic B-spline so a lattice of cells sums to a flat field.
-A cell wider than the kernel, as drawn while finer tiles load or when a
-budget is reached, is split into a lattice of up to 8 × 8 samples. A field
-therefore looks the same from coarse cells, fine cells or a mix, with no
-seam where tiles of different levels meet. A leaf system is deposited at the
-mean spacing of the systems around it when that is wider than the kernel, so
-sparse systems form a smooth backdrop instead of isolated spots. Wider
-kernels go to coarser pyramid levels, which keeps every deposit at nine
-writes per channel.
+**CPU rendering.** A pyramid of buffers accumulates the cloud and
+collapses coarse to fine with a bilinear upsample. In 2D a 4 px kernel
+uses a 3 × 3 quadratic B-spline. Wider cells split into a lattice of up to
+8 × 8 samples. In 3D, a continuous elliptical kernel separates horizontal
+width from the projected vertical spread. Its weight is normalized by
+area. Wider cells blend between adjacent pyramid levels to avoid sharp
+transitions as the camera tilts. Leaves retain their exact positions and
+use local spacing to spread their unresolved light.
+
+**WebGL2 rendering.** The client subtracts a nearby origin from both
+the star coordinates and the eye before converting to GPU floats. This
+keeps close views smooth even near the galactic rim. The origin follows
+when the target moves more than 256 ly along any axis. Between tile,
+styling and origin changes, camera moves update only uniforms.
+Instanced quads project the ground and height variances through the local
+perspective transform in 3D. In 2D only X and Z affect the projection.
+The fragment shader adds each Gaussian into a floating-point texture at
+CSS resolution. Realistic uses one density channel. The other modes store
+total density, the share to dim under resolved stars, dated density and
+the weighted sum of ages or stale density. A full-screen pass computes
+ratios after accumulation. Undated systems contribute to brightness and
+pull the hue toward gray. Analytical markers use alpha blending to keep
+their legend colors. Realistic 3D adds bright cores, faint halos and fine
+texture on the distant disk. That texture comes from a
+separate buffer of root cells. Its seeded positions stay fixed as child
+tiles load and fade with distance and projected area. These samples have
+no pickable identity. Missing float support, shader failure, an incomplete
+framebuffer or context loss selects the CPU canvas.
 
 **Stars come out of the cloud by spacing.** For each leaf system and each
 aggregate cell the renderer estimates the mean spacing on screen of the
 systems around it, from a 32 × 32 count grid per leaf or the cell's count,
-smoothed over a 3 × 3 neighborhood. Leaves and aggregates use the same
-estimate, so both resolve at the same density. Between 3 and 10 px of
-spacing systems fade in as stars: a leaf system at its own position, a
-sparse cell's systems at fixed pseudo-random positions inside the cell.
+smoothed over a 3 × 3 neighborhood. Between 3 and 10 px of spacing
+systems fade in as stars. Leaves use measured system positions. Only
+the 2D view draws representative points inside sparse aggregate cells.
+Both 3D renderers keep aggregates in the cloud so refinement never
+moves a representative star to a different location.
 Over 3 to 20 px the cloud under them dims to 6% of its opacity and stays
 there: a resolved region is its stars on a nearly dark ground, with a trace
-of the cloud where systems are dense. The default view is `realistic`: systems as stars on a near-black ground,
-and a faint warm-gray haze, at most 60% opaque, where they are too many to
-tell apart. The haze holds only the systems that are not drawn as stars. It
-is a backdrop, so it is drawn with less: cells may be 8 px wide and the
-point budget is 150,000, its columns have at most two samples, and it is
-kept at half the resolution of the density cloud. A view of the whole
+of the cloud where systems are dense. The default realistic view shows
+stars on a near-black ground, with haze for the unresolved share. In 2D
+it uses a warm gray ramp, 8 px cells and a 150,000-point budget. In 3D
+both renderers use the ordinary 4 px threshold and 300,000-point budget,
+with a cool outer haze and a warm core. A view of the whole
 galaxy would leave it nearly dark, so the haze is lifted with the distance
 from the eye to the target: from 3,000 to 40,000 ly it comes to count each
 system 8 times and to be 1.4 times as opaque, and the legend's ends follow.
@@ -335,28 +350,28 @@ Closer views are unchanged. The density, last-seen
 and stale-share readings are choices in the toolbar and in the `layer`
 parameter, which is left out for the realistic view.
 
-A 3D view also turns from the cloud to stars as a whole with the distance
-to its target: within 80 ly every system in the draw range is a star and no
-cloud is drawn, from 250 ly the cloud is whole, and between them the cloud's
-opacity rises while a falling share of the systems is drawn as whole stars,
-the same ones in every frame. One factor for the whole view keeps leaf
-and aggregate tiles alike while finer tiles are still loading. A star nearer
+In 3D the cloud fades as the camera approaches its target, from full
+opacity at 250 ly to zero at 80 ly. Each leaf star also fades in over a
+stable portion of this interval. Near the refinement limit the renderer
+eases individual stars out before their tile disappears. It uses the
+parent's projected cell size and estimates the cutoff from the final 30%
+of the tile and point budgets. Both renderers use the same per-tile
+weights. A star nearer
 than the view's target is drawn larger, and in the density reading a system
-known to be populated has its own color. A frame of 12,000 or more aggregate
-cells draws their columns with at most three samples, and one of 32,000 or
-more with two, so a view still waiting for leaves does not take several
-times as long to draw.
+known to be populated has its own color. In Realistic 3D within 250 ly,
+the dashboard system search can supply up to 100 nearby main star classes.
+A lossless address match on a leaf overrides the ordinary marker with a
+spectral tint and illustrative radius. Tile bytes are unchanged. The
+class comes from the search result, which can differ in age and coverage
+from the tile generation. No luminosity measurement is inferred.
 
-Measured in Bun's JavaScript engine at 1400 × 800 with a full 300,000-point
-frame, a 2D frame takes about 16 ms with one hue and 26 ms with a hue
-reading, and a 3D frame about 37 ms and 65 ms. The pipeline is a pure
-function of points and camera, so tests assert densities and pixels without
-a GPU or a browser.
-
-Raw WebGL2 is the intended second backend behind the same interface when
-budgets need to grow. No library is needed for one shader pair. WebGPU adds
-nothing at these counts. WebGL2 is deferred because it cannot be verified in
-the headless test suite.
+**Profiling.** The [camera profiler](../../apps/edda-ui/README.md#realistic-3d-and-profiling)
+replays a 14-second disk tilt, a 72-second round trip through the stars
+around Sol or a tab-local camera recording against either
+renderer. The first drawn pose establishes the clock. Each following pose
+uses elapsed time, so a slow draw skips ahead along the same track.
+Tile-only redraws do not increase the reported frame count. Compare
+repeated runs on the same view and check the recorded tile workload.
 
 ### Tile updates
 
@@ -386,7 +401,14 @@ states when the scan started and completed, and the explorer shows it.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
 - **Pointer.** Drag pans in 2D and orbits in 3D. Shift-drag or secondary-button
   drag pans in 3D. The wheel zooms about the cursor. Click selects the nearest
-  drawn system within 10 px; clicking an aggregate cell flies to it.
+  drawn system within 10 px of the press. The first 4 px of movement count
+  as a click until the drag threshold is crossed. Clicking an aggregate cell
+  opens its system list.
+- **Orbit selection.** When enabled in 3D, selecting a system centers it,
+  zooms to 60% of the current distance or 60 ly, whichever is closer, then
+  orbits at 3° per second. The destination settles once for URL history and
+  nearby class lookup. Navigation, replay or clearing the selection stops
+  the animation. Reduced motion skips both the flight and the rotation.
 - **Touch.** One finger pans (2D) or orbits (3D). Pinch zooms. Two-finger drag
   pans in 3D, and a two-finger twist yaws.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
@@ -842,9 +864,8 @@ enforced with HTTP 400.
 
 ### 9. Add a WebGL2 renderer
 
-A second backend behind the renderer interface, chosen when WebGL2 is
-available, with the CPU renderer as the fallback. Needs an interactive check
-on real hardware.
+Implemented for all color modes with CPU fallback. Use the same recorded
+camera track to check image stability and frame intervals on target hardware.
 
 ## Risks and open questions
 

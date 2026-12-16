@@ -42,7 +42,7 @@ type Explorer = { status: "not_built" | "migration_required" | "unavailable" } |
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
-async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; commander?: () => unknown; exploration?: (body: Record<string, unknown>) => Response },
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; exploration?: (body: Record<string, unknown>) => Response },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -92,6 +92,9 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 					tiles.inflight--;
 				}
 				return bytes ? new Response(bytes.slice(0)) : new Response(null, { status: 404 });
+			}
+			if (url.pathname === "/v1/dashboard/search/systems" && init.method === "POST" && options.stars) {
+				return options.stars(JSON.parse(String(init.body)));
 			}
 			if (url.pathname === "/v1/dashboard/search/exploration" && init.method === "POST" && options.exploration) {
 				return options.exploration(JSON.parse(String(init.body)));
@@ -557,4 +560,118 @@ test("commander locations are validated before use", () => {
 	}
 	expect(commanderLocation(null)).toBeUndefined();
 	expect(commanderLocation({ confirmed_location: null })).toBeUndefined();
+});
+
+test("nearby 3D stars use one bounded search and keep the class while orbiting", async () => {
+	const asked: Record<string, unknown>[] = [];
+	await explorer("/explorer?m=3d&t=100,10,200&d=60&yaw=0&pitch=45", {
+		explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) },
+		stars: body => {
+			asked.push(body);
+			return Response.json({ results: [{ system_address: "1001", main_star_class: "M2" }] });
+		},
+	}, async ({ get, waitFor, key, search }) => {
+		await waitFor(() => get(".explorer-spectrum"));
+		expect(asked[0]).toMatchObject({ center: [100, 10, 200], radius_ly: 250, limit: 100 });
+		await key("q");
+		await waitFor(() => search().yaw === 345);
+		expect(asked).toHaveLength(1);
+		await key("2");
+		expect(get(".explorer-spectrum")).toBeNull();
+	});
+});
+
+test("Profile records, replays and cancels without losing completed results", async () => {
+	await explorer("/explorer?m=3d&t=0,0,0&d=500&yaw=0&pitch=45", { explorer: notBuilt },
+		async ({ all, get, waitFor, click, key, search, window }) => {
+			const button = (name: string) => all(".explorer button").find(el => el.textContent!.startsWith(name))!;
+			await waitFor(() => get(".explorer-notice"));
+			await click(button("Profile"));
+			await click(button("Record camera"));
+			await key("q");
+			await act(async () => { await Bun.sleep(80); });
+			await click(button("Save track"));
+			await key("q");
+			await click(button("Replay"));
+			await waitFor(() => get(".explorer-result"));
+			expect(get(".explorer-result")!.textContent).toContain("FPS");
+			expect(get(".explorer-result")!.textContent).toContain("CPU");
+			await waitFor(() => search().yaw === 345);
+			// Hold the first RAF so act can return before the sweep finishes.
+			const raf = window.requestAnimationFrame;
+			window.requestAnimationFrame = () => raf.call(window, () => {});
+			await click(button("Star sweep"));
+			await key("Escape");
+			await click(button("Disk sweep"));
+			window.requestAnimationFrame = raf;
+			await key("Escape");
+			await waitFor(() => get(".explorer-profile")?.textContent?.includes("Replay cancelled"));
+			expect(all(".explorer-result")).toHaveLength(1);
+		});
+});
+
+test("a small nudge selects without rotating, while dragging moves the camera", async () => {
+	await explorer("/explorer?m=3d&t=100,10,200&d=100&yaw=30&pitch=45",
+		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } },
+		async ({ get, waitFor, pointer, search }) => {
+			await waitFor(() => get(".explorer-status")?.textContent?.includes("1 tile · 4 points"));
+			const canvas = get("canvas.explorer-map")!;
+			await pointer(canvas, "pointerdown", 480, 320);
+			await pointer(canvas, "pointermove", 483, 322);
+			await pointer(canvas, "pointerup", 483, 322);
+			await waitFor(() => search().system === "1001");
+			await act(async () => { await Bun.sleep(300); });
+			expect(search()).toMatchObject({ t: "100,10,200", d: 100, yaw: 30, pitch: 45 });
+			await pointer(canvas, "pointerdown", 480, 320);
+			await pointer(canvas, "pointermove", 500, 320);
+			await pointer(canvas, "pointerup", 500, 320);
+			await waitFor(() => search().yaw === 25);
+		});
+});
+
+test("selection orbit approaches the picked star, turns at 3°/s and yields to input", async () => {
+	await explorer("/explorer?m=3d&t=99,10,200&d=250&yaw=30&pitch=45",
+		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } },
+		async ({ get, all, click, waitFor, pointer, key, search, window }) => {
+			await waitFor(() => get(".explorer-status")?.textContent?.includes("1 tile · 4 points"));
+			const canvas = get("canvas.explorer-map")!;
+			const toggle = all(".explorer-toolbar button").find(el => el.textContent === "Orbit selection")!;
+			expect(toggle.getAttribute("aria-pressed")).toBe("false");
+			const frames = new Map<number, FrameRequestCallback>();
+			let id = 0;
+			Object.defineProperty(window, "requestAnimationFrame", { value: (cb: FrameRequestCallback) => {
+				frames.set(++id, cb);
+				return id;
+			}, configurable: true });
+			Object.defineProperty(window, "cancelAnimationFrame", { value: (n: number) => frames.delete(n), configurable: true });
+			const tick = (now: number) => act(async () => {
+				const queued = [...frames.values()];
+				frames.clear();
+				for (const callback of queued) callback(now);
+			});
+			await click(toggle);
+			await pointer(canvas, "pointerdown", 480, 320);
+			await pointer(canvas, "pointermove", 481, 321);
+			await pointer(canvas, "pointerup", 481, 321);
+			await waitFor(() => search().system === "1001");
+			const now = performance.now();
+			await tick(now + 1300);
+			await waitFor(() => search().d === 60);
+			expect(search().t).toBe("100,10,200");
+			const yaw = Number(search().yaw);
+			await tick(now + 11300);
+			await click(toggle);
+			await waitFor(() => Math.abs(Number(search().yaw) - yaw - 30) < 0.01);
+			expect(frames.size).toBe(0);
+			await click(toggle);
+			await tick(performance.now() + 2000);
+			await key("q");
+			expect(frames.size).toBe(0);
+			await key("Enter");
+			await tick(performance.now() + 2000);
+			expect(frames.size).toBeGreaterThan(0);
+			await key("Escape");
+			await waitFor(() => search().system === undefined);
+			expect(frames.size).toBe(0);
+		});
 });

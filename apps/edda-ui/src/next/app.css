@@ -443,7 +443,7 @@ input[type=search] {
 main.explorer-main { flex: 1; min-height: 0; width: 100%; padding: 0; display: flex; flex-direction: column; }
 main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer {
-	--explorer-grid: rgb(48 71 90 / 60%);
+	--explorer-grid: rgb(69 95 122 / 28%);
 	position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--background);
 }
 .explorer[data-fullscreen=filled] { position: fixed; inset: 0; z-index: 50; }
@@ -493,9 +493,10 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer-targets .controls select { min-width: 0; max-width: 100%; }
 .explorer-targets details ul { padding-inline-start: 1.1rem; list-style: disc; }
 .explorer-legend {
-	position: absolute; left: .75rem; bottom: 3.25rem; width: 13rem; padding: .45rem .6rem;
+	position: absolute; left: .75rem; bottom: 3.25rem; width: 15rem; padding: .45rem .6rem;
 	background: rgb(20 34 51 / 88%); border: 1px solid var(--line); border-radius: .4rem; pointer-events: none;
 }
+.explorer .readout { height: auto; scrollbar-gutter: auto; margin-top: 0; }
 .explorer-legend .readout { font-size: 12px; margin: .15rem 0; white-space: normal; }
 .explorer-legend .explorer-legend-title { color: inherit; font-weight: 600; }
 .explorer-legend-ends { display: flex; justify-content: space-between; gap: .5rem; }
@@ -564,3 +565,14 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 		position: sticky; left: 0; z-index: 1; background: var(--panel); min-width: 7.5rem; max-width: 9rem; white-space: normal; overflow-wrap: anywhere;
 	}
 }
+
+.explorer-performance { display: grid; gap: .75rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.explorer-performance label { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
+.explorer-profile h2 { font-size: 1rem; margin-bottom: .5rem; }
+.explorer-profile .caption, .explorer-profile .readout { white-space: normal; margin-top: .4rem; }
+.explorer-result { margin-top: .75rem; padding-top: .55rem; border-top: 1px solid var(--line); }
+.explorer-result strong { color: var(--accent); font-size: 1.1rem; }
+.explorer-result button { margin-inline-start: auto; }
+.explorer-spectrum { display: flex; justify-content: space-between; margin-top: .5rem; font: bold .8rem monospace; }
+.explorer-spectrum span { text-shadow: 0 0 8px currentColor; }
+.explorer-frame-times { width: 100%; height: 2.7rem; display: block; color: var(--accent); background: var(--background); margin-top: .5rem; }

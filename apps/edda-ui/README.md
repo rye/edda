@@ -574,7 +574,7 @@ messages are shared. `stationServices` there must match `STATION_SERVICES` in
 
 ### Galaxy explorer
 
-`/explorer` fills the window below the dashboard header with one canvas. It
+`/explorer` fills the window below the dashboard header. It
 switches between a top-down 2D map and a 3D orbit view, and keeps the view in
 the URL (`m`, `t`, `d`, `yaw`, `pitch`, `age`, `layer`, `system`) so a link
 restores it. Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans
@@ -586,6 +586,14 @@ Enter selects at the center and Escape closes the selection. `/` focuses the exp
 a result flies to the system. **Commander** and `C` fly to the commander's
 confirmed location from `/v1/dashboard/commander/context`; the button is
 disabled when that feed has no location.
+
+Enable **Orbit selection** in 3D to zoom toward the current selection or
+the next system you pick. After a 1.2-second approach the camera turns
+3° per second around the system. Moving the camera, clearing the selection
+or switching the option off stops the orbit. The option starts off.
+With reduced motion enabled, the camera goes straight to the system and
+stays there. A click can drift up to four CSS pixels without moving the map.
+The starting position determines which system you pick.
 
 **Targets** and `T` open the nearest exploration targets: bodies with no
 footfall reported, with biological signals, or valuable to map. The list is
@@ -616,6 +624,61 @@ the nearest stale systems from a best-first tile search of at most 48 tiles
 per step. With the snapshot, it lists the most stale cells at the snapshot's
 30-day, 90-day, 1-year and 3-year edges. Changing the threshold recolors
 loaded data without a request.
+
+#### Realistic 3D and profiling
+
+**Auto** uses WebGL2 for all four color modes in 2D and 3D when
+floating-point rendering is available. The CPU takes over if WebGL2
+fails. Use **Profile → Renderer** to force the CPU for any view.
+
+In **Realistic 3D** the haze runs from cool to warm with increasing density. Fine specks in
+the distant WebGL disk stay anchored to the root tile as detail loads.
+They fade out on approach. Individual 3D stars appear only at measured
+system positions. They fade near the tile refinement limit, and more
+can appear when new tiles arrive.
+
+Within 250 ly of the camera target, the settled Realistic 3D tile view
+asks `POST /v1/dashboard/search/systems` for up to 100 nearby classified
+systems within 250 ly of that target. Only matching leaf addresses receive
+class colors. Hover for the reported main star class. Size and glow suggest
+relative brightness by class and distance. They are illustrative. Unknowns
+keep ordinary markers and Density retains its population colors.
+
+Open **Profile** and run **Disk sweep** to tilt from overhead through 60°
+and 45° to 12° and back in 14 seconds. **Star sweep** takes 36 seconds to
+zoom from 6,000 ly to 12 ly around Sol and another 36 seconds to retrace
+the same path. Use it to check star positions across tile changes.
+For a custom path choose **Record camera**, move
+around, and **Save track**. The most recent recording stays in this tab
+across reloads when session storage is available. A recording stops at
+60 seconds or 7,200 poses. It records camera motion only. Moving the
+camera during playback or hiding the tab stops the run.
+
+For a comparison, warm the tile cache with one pass. Keep the window size
+and color layer fixed and repeat with **Auto** and **CPU**. The last two
+runs show the actual renderer, average FPS, 95th percentile and worst
+intervals. The graph shows the slowest frames along the path with a
+16.7 ms guide. Download **CSV** for individual intervals, camera pitch,
+distance, item counts, leaf system counts, tile counts, pending requests
+and CPU draw time.
+Intervals measure elapsed time between consecutive camera draws after
+the initial pose, including application and frame scheduling delays.
+CPU draw time includes submission and overlay work. Neither measures GPU
+execution time directly. Tile selection and arrivals remain live.
+
+For a WebGL motion regression check, run these commands from the UI directory.
+Open the printed local file in a WebGL2 browser and look for `PASS`.
+The test measures a rendered star against the camera projection on every
+frame and compares 72 pairs of views across a synthetic tile pyramid.
+It also checks Density, Last seen and Stale share pixels in both projections,
+including a mix of known and unknown ages.
+
+```sh
+out=$(mktemp -d)
+bun build test/explorer-motion.browser.ts --outfile "$out/motion.js"
+printf '%s\n' '<!doctype html><body><script src="motion.js"></script>' > "$out/motion.html"
+printf 'file://%s/motion.html\n' "$out"
+```
 
 ### Galaxy explorer tiles
 

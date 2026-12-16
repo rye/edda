@@ -78,6 +78,41 @@ acceptance. A production baseline is complete only after verified EOF and all
 required records are committed. Backup/restore must preserve the current state
 and its provenance independently of local source artifact availability.
 
+## Back up and restore
+
+[`scripts/galaxy-backup.py`](../scripts/galaxy-backup.py) writes a local bundle of
+`edda_galaxy` and, if the database has it, the [typed `galaxy`
+schema](design/GALAXY-STORAGE.md). One `pg_dump` reads both, so they are from the
+same moment. It needs `pg_dump` and `pg_restore` in `PATH` and takes the
+connection from the `PG*` variables:
+
+```sh
+python3 scripts/galaxy-backup.py backup --database DATABASE --bundle DIRECTORY \
+	--max-bytes 1099511627776 --timeout-seconds 86400
+python3 scripts/galaxy-backup.py restore --database EMPTY_DATABASE --bundle DIRECTORY \
+	--max-bytes 1099511627776 --timeout-seconds 86400
+```
+
+- The limits default to 2 GiB and an hour, which is too little for a whole
+  galaxy. A backup starts only if the volume of the bundle has `--max-bytes` free.
+- The manifest lists the schemas in the bundle, and so does the output. Check that
+  `galaxy` is there before relying on the bundle to undo a change to the typed
+  tables.
+- A backup can run next to imports and merges. It is one long transaction, though:
+  until it ends, vacuum can't remove rows that were replaced meanwhile, and
+  migrations that change a table wait.
+- A restore checks size and checksum, runs in one transaction, and refuses a
+  database that has either schema. Bundles with only `edda_galaxy` still restore.
+- It doesn't matter whether the tables that the typed schema replaces are there.
+  A bundle has what the database had.
+
+A bundle has no grants, statistics, source artifacts or capture queue; keep the
+artifacts and the queue separately. After a restore, run `VACUUM (ANALYZE)` and
+grant the readers again ([typed tables](GALAXY-SEARCH.md#a-login-of-its-own),
+[dashboard](../apps/edda-ui/README.md)). The backup of the whole runtime
+([BACKUP-RESTORE.md](BACKUP-RESTORE.md)) refuses a database with either galaxy
+schema, so it is not a backup of the galaxy.
+
 ## Initial local measurements (31 October 2026)
 
 The full upstream artifact's HEAD reported 118,495,356,573 compressed bytes,
@@ -101,14 +136,6 @@ The entire compressed baseline can be acquired locally and streamed through the
 filter; only selected complete systems are retained in PostgreSQL. The definitive
 regional size must be measured after that filtered scan, not extrapolated from
 this prefix. Do not exhaust the filesystem based on compressed source size alone.
-
-The separate `scripts/galaxy-backup.py` handles trusted local schema-only bundles
-with size/time bounds and checksums. A disposable local PostgreSQL proof verified
-preserved entity state, refusal to overwrite an existing schema, and rejection
-of a corrupted manifest. Restore does not restore source artifacts, local queue
-checkpoints or reader grants; retain the queue separately and rerun explicit
-reader provisioning. Existing runtime whole-application backup currently rejects
-the additional schema; it must not be reported as full-galaxy backup support.
 
 After replacing repeated per-field stamps with a per-entity revision dictionary
 and exception map, the same spread sample used 9,109,504 schema bytes (down from

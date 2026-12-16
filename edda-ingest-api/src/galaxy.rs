@@ -6,6 +6,7 @@ use axum::{
 	http::StatusCode,
 	routing::{get, post},
 };
+use edda_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use serde_json::{Value, json};
 use sqlx::{
 	PgPool,
@@ -84,6 +85,7 @@ pub(crate) fn pool_with_options(options: PgConnectOptions, allow_privileged_logi
 				("default_transaction_read_only", "on"),
 				("edda.galaxy_layout", "legacy"),
 				("statement_timeout", "5000"),
+				IDLE_TRANSACTION_TIMEOUT,
 				("work_mem", "4MB"),
 				("search_path", "pg_catalog,public"),
 			]));
@@ -281,7 +283,7 @@ mod reader_pool_tests {
 		.unwrap();
 		assert_lazy_pool(
 			&pool,
-			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog,public",
+			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public",
 		);
 	}
 }

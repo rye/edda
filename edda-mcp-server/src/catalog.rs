@@ -233,7 +233,7 @@ mod tests {
 		assert_eq!(
 			options.get_options(),
 			Some(
-				"-c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog,public"
+				"-c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public"
 			)
 		);
 		assert_eq!(catalog.pool.options().get_max_connections(), 2);

@@ -61,7 +61,8 @@ for the system, its bodies and its stations. Each field takes the newer
 observation, with the same equal-time rule as ingestion.
 `read_body(db, address: u64, body_id: u64)` runs the same merge for one body and
 returns it exactly as `read_system` lists it. Both return `None` when neither
-store knows the subject, and neither establishes completeness.
+store knows the subject, and neither establishes completeness. The API reads
+[systems from the typed tables](../docs/GALAXY-SEARCH.md#one-system-or-many) instead.
 
 - Bodies and stations known only from observations are appended to the record's
   lists in numeric order. A station without a retained record is listed at the

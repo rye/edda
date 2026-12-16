@@ -86,12 +86,16 @@ async function dashboard(path: string, scenario: (fixture: {
 	}
 }
 
-// Spansh baselines and tiered reads return coordinates as an object.
-function detail() {
-	return new Response(`{"id64":${address},"name":"Aster Reach","coords":{"x":10,"y":2,"z":10},
-		"date":"2026-01-01 00:00:00","population":9007199254740993,"allegiance":"Independent","bodyCount":4,
-		"stations":[{"id":1,"name":"Fixture Port","provenance":"EDDN"}],
-		"bodies":[{"name":"Fixture Star","stations":[{"id":2,"name":"Fixture Base"},{"id":1,"name":"Fixture Port"}]}]}`);
+const body = (body_id: number, kind?: string, more?: object) => ({ body_id, name: `Aster Reach ${body_id}`, kind, ...more });
+
+// Two bodies and the barycenter that they orbit are known of the four that the game counts.
+function detail(more?: object) {
+	return Response.json({
+		...second, population: 9007199254740991, allegiance: "independent", body_count: 4,
+		stations: [{ id: "1", name: "Fixture Port", type: "coriolis", updated_at: null }, { id: "2", name: "Fixture Base", type: null, updated_at: null }],
+		bodies: [body(0, "barycenter"), body(1, "star", { class: "K" }), body(2, "planet", { class: "water_world" })],
+		...more,
+	});
 }
 
 test("debounces system search, drops late replies and selects a keyboard result on the map", async () => {
@@ -142,11 +146,11 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(marker.style.top).toBe("280px");
 		expect(get('.galaxy-density .density-stats')!.textContent).not.toStartWith("1.00×");
 		const inspector = get('[aria-label="System inspector"]')!;
-		expect(inspector.textContent).toContain("9,007,199,254,740,993");
+		expect(inspector.textContent).toContain("9,007,199,254,740,991");
 		expect(inspector.textContent).toContain("X 10 · Y 2 · Z 10 ly");
 		expect(inspector.querySelector("time")?.getAttribute("datetime")).toBe("2026-01-01T00:00:00.000Z");
 		expect([...inspector.querySelectorAll("summary")].map(summary => summary.textContent))
-			.toEqual(["Stations · 2", "Bodies · 1 of 4 recorded"]);
+			.toEqual(["Stations · 2", "Bodies · 2 of 4 recorded"]);
 		expect(get('[aria-label="System inspector"] details')?.hasAttribute("open")).toBe(false);
 	}, (url, signal) => {
 		if (url.pathname === `/v1/galaxy/system/${address}`) return detail();
@@ -198,9 +202,25 @@ test("a system deep link restores the full address, details and marker", async (
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain(address);
 		const marker = get<HTMLElement>('.galaxy-density .system-marker')!;
 		expect([marker.style.left, marker.style.top]).toEqual(["280px", "280px"]);
-		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Fixture Star");
-		expect(get('[aria-label="System inspector"]')!.textContent).toContain("EDDN");
+		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Water world");
+		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Aster Reach 0Barycenter");
 	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail() : new Response(null, { status: 400 }));
+});
+
+for (const [what, record, summary] of [
+	["fewer bodies than reported", { body_count: 26, bodies: Array.from({ length: 12 }, (_, at) => body(at, "planet")) }, "12 of 26 recorded"],
+	["every body, barycenters and a belt cluster", { body_count: 26, bodies: [
+		...Array.from({ length: 2 }, (_, at) => body(at, "star")), ...Array.from({ length: 24 }, (_, at) => body(at + 2, "planet")),
+		body(50, "barycenter"), body(51, "barycenter"), body(52, undefined, { name: "Aster Reach A Belt Cluster 1" }),
+	] }, "26"],
+	["more bodies than reported", { body_count: 1, bodies: [body(1, "star"), body(2, "planet")] }, "2"],
+	["no body, and no count", { body_count: null, bodies: null }, "Unknown"],
+	["no body of those reported", { body_count: 3, bodies: null }, "0 of 3 recorded"],
+] as const) test(`the inspector counts ${what}`, async () => {
+	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor }) => {
+		await waitFor(() => get('[aria-label="System inspector"] details'));
+		expect([...get('[aria-label="System inspector"]')!.querySelectorAll("summary")].at(-1)!.textContent).toBe(`Bodies · ${summary}`);
+	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail(record) : new Response(null, { status: 400 }));
 });
 
 test("an absent directory hides search and cell inspection while coverage still renders", async () => {

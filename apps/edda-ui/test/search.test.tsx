@@ -388,7 +388,7 @@ test("a linked center is looked up by its full address before the search runs", 
 	}, async ({ all, calls, router, text, waitFor }) => {
 		expect(text(status)).toBe("Looking up the center system…");
 		expect(calls).toHaveLength(0);
-		await act(async () => lookup.resolve(new Response(`{"id64":${address},"name":"Far Reach","coords":{"x":1.5,"y":-2,"z":3}}`)));
+		await act(async () => lookup.resolve(Response.json({ address, name: "Far Reach", position_ly: [1.5, -2, 3], updated_at: null })));
 		await waitFor(() => all("tbody tr").length === 1);
 		expect(calls[0].body!.center).toEqual([1.5, -2, 3]);
 		expect(text(status)).toBe("1 station found. Nearest first.Centered on Far Reach.");
@@ -642,7 +642,7 @@ test("a failed refresh of the center keeps the results", async () => {
 	let lookups = 0;
 	await page("/search?commodity=Gold&system=42", call => {
 		if (call.path !== "/v1/galaxy/system/42") return Response.json({ rows: [marketRow("Near")], center_context: { kind: "explicit_coordinates" } });
-		return lookups++ ? new Response(null, { status: 503 }) : Response.json({ id64: 42, name: "Aster", coords: { x: 1, y: 2, z: 3 } });
+		return lookups++ ? new Response(null, { status: 503 }) : Response.json({ address: "42", name: "Aster", position_ly: [1, 2, 3], updated_at: null });
 	}, async ({ all, client, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 1);
 		await act(async () => { await client.refetchQueries({ predicate: query => query.queryKey[0] !== "search" }); });

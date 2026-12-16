@@ -174,7 +174,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Read up to 100 systems by name or address, for example the stops of a route: society, factions, conflicts, powers and signal sources, and on request every body with its rings and every station. A system that nobody reported gives null. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Read up to 100 systems by name or address, for example the stops of a route: society, factions, conflicts, powers and signal sources, and on request its bodies with their rings and its stations, 40 of each at a time: known_bodies and known_stations say how many there are, and offset gives the next ones. A system that nobody reported gives null. If other systems have the same name, same_name lists them with their addresses, so ask for the address. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

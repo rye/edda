@@ -138,6 +138,47 @@ those cubes, and then reads that part of the map. Names in regions such as
 `edda-galaxy-store install` builds beside running work. Until then, a search for the
 name of a region can end without them.
 
+## One system, or many
+
+`read-systems` takes up to 100 names or addresses. An entry of the answer is null if
+nobody reported the system. With `bodies` or `stations`, each system has the first 40
+of them, and `known_bodies` and `known_stations` say how many there are. Ask again
+with `offset` for the next ones, or with a higher `limit`.
+
+```json
+{"systems": ["Sol"], "bodies": true, "stations": true, "offset": 40}
+```
+
+Two systems can have one name. The answer is then the one with more inhabitants, and
+`same_name` lists the others with their addresses.
+
+`GET /v1/galaxy/system/{address}` gives the same facts about one system with all its
+bodies and stations, and 404 `system_not_found` if nobody reported it. It is behind
+the system page of the dashboard and takes the same credential as the directory.
+`body_count` is how many stars, planets and moons the game counts. `bodies` also has
+barycenters, whose `kind` says so.
+
+`POST /v1/galaxy/systems:batch` gives a few facts about up to 256 systems, for
+example to annotate a route:
+
+```json
+{"addresses": ["10477373803", "1"], "include": ["body_signals", "high_value_bodies"]}
+```
+
+`systems` has one entry for each address, in the order of the request, with `status`
+`found` or `unknown`. A found one has `name`, `position_ly`, `star_class`,
+`body_count`, `updated_at` and `stations`. A fact that nobody reported is left out.
+`include` adds two lists, which are empty if nothing is known:
+
+- `body_signals`: the bodies with signals or genera. Those in a ring have its number
+  as `ring`.
+- `high_value_bodies`: the bodies that are worth a detour to scan and map, the most
+  valuable first, with `value_cr`.
+
+Everything in an answer is from one moment. A request has at most 8 KiB and no
+address twice. If the answer would be larger than 1 MiB, the status is 422: ask for
+fewer systems.
+
 ## Errors
 
 | Status | `error` | Meaning |
@@ -145,7 +186,10 @@ name of a region can end without them.
 | 400 | `refused` | `detail` says what is wrong with the request |
 | 409 | `center_unavailable` | There is no confirmed place of the commander |
 | 400 | `invalid_system_query`, `invalid_system_limit` | The directory takes either `q` or all four edges of an area, and a limit above 0 |
-| 503 | `galaxy_directory_unavailable` | The directory could not be read |
+| 400 | `invalid_galaxy_batch` | The batch has no address, too many, or one that is not a number |
+| 404 | `system_not_found` | Nobody reported the system |
+| 422 | `galaxy_batch_response_too_large` | Ask for fewer systems or lists |
+| 503 | `galaxy_directory_unavailable` | The directory, the system or the batch could not be read |
 | 503 | `typed_galaxy_unavailable` | The schema is missing, or its indexes are not built yet |
 | 503 | `galaxy_query_timeout`, `galaxy_query_busy` | Try a smaller search, or again later |
 

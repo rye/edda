@@ -80,6 +80,11 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 			"materials",
 			json!({"filter": {"materials": [{"name": "iron"}]}}),
 		),
+		(
+			"galaxy_carrier_materials",
+			"carrier-materials",
+			json!({"filter": {"material": "aerogel", "side": "sell"}}),
+		),
 		("galaxy_changes", "changes", json!({"filter": {"hours": 5}})),
 		(
 			"galaxy_read_systems",

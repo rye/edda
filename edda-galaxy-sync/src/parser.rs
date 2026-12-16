@@ -366,6 +366,18 @@ pub fn lines(
 	max: usize,
 	mut accept: impl FnMut(u64, Value) -> Result<()>,
 ) -> Result<u64> {
+	raw_lines(r, max, |n, value, _| accept(n, value))
+}
+
+/// Like [`lines`], and also deliver the bytes of each line.
+///
+/// # Errors
+/// As for [`lines`].
+pub fn raw_lines(
+	r: &mut impl BufRead,
+	max: usize,
+	mut accept: impl FnMut(u64, Value, &[u8]) -> Result<()>,
+) -> Result<u64> {
 	let mut n = 0;
 	loop {
 		let mut buf = Vec::new();
@@ -381,7 +393,7 @@ pub fn lines(
 			continue;
 		}
 		n += 1;
-		accept(n, decode_record(&buf, max)?)?;
+		accept(n, decode_record(&buf, max)?, &buf)?;
 	}
 	Ok(n)
 }

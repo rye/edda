@@ -2,7 +2,7 @@
 //!
 //! This only reads the root. Its position is in the database, so the worker and
 //! `maintain` go on as if it were not there.
-use crate::{Artifact, ResourceGuard, storage};
+use crate::{Artifact, ResourceGuard, storage, store::Store};
 use anyhow::{Context, Result, ensure};
 use edda_eddn::spool;
 use edda_galaxy::storage_limit::StorageLimit;
@@ -10,7 +10,7 @@ use edda_galaxy_model::{
 	eddn::{self, Message},
 	spansh,
 };
-use edda_galaxy_store::{DAYS_KEPT, Writer, Written, dump_lines, is_ready, thin_history};
+use edda_galaxy_store::{DAYS_KEPT, Writer, Written, dump_lines, thin_history};
 use flate2::read::MultiGzDecoder;
 use sqlx::PgConnection;
 use std::{
@@ -40,8 +40,12 @@ pub(super) async fn run(
 	guard: &ResourceGuard,
 ) -> Result<()> {
 	let limit = StorageLimit::load(root)?;
-	let check = || guard.check(&limit);
+	let check = || {
+		ensure_followed(root)?;
+		guard.check(&limit)
+	};
 	loop {
+		ensure_followed(root)?;
 		// Dumps go on only while no messages wait. The spool deletes messages after
 		// some time, but a dump stays.
 		let caught_up = AtomicBool::new(false);
@@ -72,13 +76,17 @@ pub(super) async fn run(
 	}
 }
 
-async fn writer(url: Option<&str>) -> Result<Writer> {
-	let mut db = crate::projection_db(url).await?;
+/// With the typed tables in use, `maintain` merges into them itself.
+fn ensure_followed(root: &Path) -> Result<()> {
 	ensure!(
-		is_ready(&mut db).await?,
-		"the galaxy schema is not ready; run edda-galaxy-store"
+		Store::load(root)? == Store::Retained,
+		"maintain merges into the typed tables of this root itself; there is nothing to follow"
 	);
-	Writer::new(db).await
+	Ok(())
+}
+
+async fn writer(url: Option<&str>) -> Result<Writer> {
+	crate::projection::writer(crate::projection_db(url).await?).await
 }
 
 async fn messages(
@@ -163,7 +171,7 @@ async fn dumps(
 }
 
 /// Thins the history of days that are long over, soon after another one is.
-async fn thin(url: Option<&str>, once: bool) -> Result<()> {
+pub(crate) async fn thin(url: Option<&str>, once: bool) -> Result<()> {
 	let mut db = crate::projection_db(url).await?;
 	loop {
 		let deleted = thin_history(&mut db, DAYS_KEPT).await?;

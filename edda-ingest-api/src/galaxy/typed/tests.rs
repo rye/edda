@@ -243,6 +243,12 @@ async fn every_kind(router: &Router, query: &Value) {
 			"/rows",
 			json!([]),
 		),
+		(
+			"carrier-materials",
+			json!({"center": [0, 0, 0], "filter": {"material": "aerogel"}}),
+			"/rows",
+			json!([]),
+		),
 		("changes", query.clone(), "/rows", json!([])),
 		(
 			"read-systems",

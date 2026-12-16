@@ -318,6 +318,32 @@ privileges. If it fails, run it again.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f edda-galaxy/src/rollback_0064.sql
 ```
 
+## Choose the tables
+
+A root fills either the retained tables of the `edda_galaxy` schema, which is the
+default, or the [typed tables](design/GALAXY-STORAGE.md) of the `galaxy` schema:
+
+```sh
+"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" configure-store typed
+```
+
+Every command that writes dumps, messages or archives follows this setting.
+[Use only the typed tables](../ops/galaxy-import/README.md#use-only-the-typed-tables)
+has the steps of a change, the checks and the way back. What differs with the
+typed tables:
+
+- `maintain` also merges the live messages. No separate `worker` is needed, but
+  `worker --once` can still drain the spool while `maintain` is stopped.
+- A message that the tables have no place for yet is held in the spool as before.
+  `fill-gaps` reports an archive of such messages as pending, without a receipt.
+- Checkpoints, archive receipts and the chain of dumps (`typed-coverage.json`) are
+  separate from those of the retained tables. A dump that another program has
+  merged, or that has position 0 in `galaxy.source_position`, isn't merged again.
+- A dump or archive is merged in parts of at most 1,000 records. After an
+  interruption it starts with the first record that its checkpoint doesn't count.
+- The scope has to be galaxy-wide.
+- `import-shards` and `follow-galaxy` refuse to run.
+
 ## Capture and project independently
 
 Start capture before baseline acquisition. Capture needs an initialized spool.

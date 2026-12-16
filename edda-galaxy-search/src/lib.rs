@@ -11,6 +11,7 @@ use std::{fmt, time::Duration};
 
 mod batch;
 mod body;
+mod carrier;
 mod directory;
 mod history;
 mod market;
@@ -23,6 +24,7 @@ mod terms;
 
 pub use batch::{BatchRead, read_batch};
 pub use body::{BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies};
+pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
 pub use market::{
@@ -93,7 +95,7 @@ fn default_limit() -> usize {
 
 /// Versions of the schema that the searches need: its indexes and the changes that
 /// they read.
-const NEEDED: [i32; 4] = [70, 71, 76, 78];
+const NEEDED: [i32; 5] = [70, 71, 74, 76, 78];
 
 /// Whether the schema is there with its indexes. Without them every search would
 /// read whole tables.

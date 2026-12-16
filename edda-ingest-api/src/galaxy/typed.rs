@@ -54,6 +54,7 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 		"trades" => around!(search::find_trades),
 		"hotspots" => around!(search::find_hotspots),
 		"materials" => around!(search::find_materials),
+		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
 		"read-systems" => {
 			let request: SystemRead = read(body)?;

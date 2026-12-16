@@ -15,14 +15,56 @@ pub struct Batch {
 	pub digests: Arc<[String]>,
 }
 
+type Instant = chrono::DateTime<chrono::Utc>;
+
+/// Measures the time that the records of a dump cover.
+#[derive(Default)]
+pub struct Observations {
+	ceiling: Option<Instant>,
+	month_window: Option<(Instant, Instant)>,
+}
+
+impl Observations {
+	/// Measure coverage bounds for a published artifact. A record cannot have
+	/// been observed after publication, so later timestamps are upstream errors
+	/// and are ignored rather than hiding a short data window.
+	pub fn of(artifact: &crate::Artifact, progress: &mut Progress) -> Self {
+		let mut observations = Self {
+			ceiling: Some(artifact.coverage_end),
+			month_window: None,
+		};
+		if artifact.kind == "month" {
+			let nominal = crate::spansh_chain::cutoff(artifact.coverage_end);
+			observations.month_window =
+				crate::spansh_chain::window_start("month", nominal).map(|start| (start, nominal));
+			if progress.ordinal == 0 {
+				progress.month_observations =
+					Some(crate::spansh_chain::MonthObservations::default());
+			}
+		}
+		observations
+	}
+	pub fn note(&self, progress: &mut Progress, n: u64, value: &Value) {
+		progress.observation_scan_start.get_or_insert(n);
+		let newest = crate::spansh_chain::newest_observation(value, self.ceiling);
+		progress.observed_data_cutoff = progress.observed_data_cutoff.max(newest);
+		if let Some((month, observed)) = progress.month_observations.as_mut().zip(newest)
+			&& self
+				.month_window
+				.is_some_and(|(start, end)| (start..=end).contains(&observed))
+		{
+			month.start = Some(month.start.map_or(observed, |start| start.min(observed)));
+		}
+	}
+}
+
 pub struct Chunks {
 	progress: Progress,
 	input_bytes: u64,
 	pending: Vec<Value>,
 	digests: Vec<String>,
 	bytes: usize,
-	observation_ceiling: Option<chrono::DateTime<chrono::Utc>>,
-	month_window: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)>,
+	observations: Observations,
 }
 
 impl Chunks {
@@ -33,25 +75,12 @@ impl Chunks {
 			pending: Vec::new(),
 			digests: Vec::new(),
 			bytes: 2,
-			observation_ceiling: None,
-			month_window: None,
+			observations: Observations::default(),
 		}
 	}
-	/// Measure coverage bounds for a published artifact. A record cannot have
-	/// been observed after publication, so later timestamps are upstream errors
-	/// and are ignored rather than hiding a short data window.
+	/// See [`Observations::of`].
 	pub fn measure(&mut self, artifact: &crate::Artifact) {
-		self.observation_ceiling = Some(artifact.coverage_end);
-		if artifact.kind != "month" {
-			return;
-		}
-		let nominal = crate::spansh_chain::cutoff(artifact.coverage_end);
-		self.month_window =
-			crate::spansh_chain::window_start("month", nominal).map(|start| (start, nominal));
-		if self.progress.ordinal == 0 {
-			self.progress.month_observations =
-				Some(crate::spansh_chain::MonthObservations::default());
-		}
+		self.observations = Observations::of(artifact, &mut self.progress);
 	}
 	pub fn accept(
 		&mut self,
@@ -73,16 +102,7 @@ impl Chunks {
 		if !self.pending.is_empty() && self.bytes + bytes > MAX {
 			self.flush(emit)?;
 		}
-		self.progress.observation_scan_start.get_or_insert(n);
-		let newest = crate::spansh_chain::newest_observation(&value, self.observation_ceiling);
-		self.progress.observed_data_cutoff = self.progress.observed_data_cutoff.max(newest);
-		if let Some((month, observed)) = self.progress.month_observations.as_mut().zip(newest)
-			&& self
-				.month_window
-				.is_some_and(|(start, end)| (start..=end).contains(&observed))
-		{
-			month.start = Some(month.start.map_or(observed, |start| start.min(observed)));
-		}
+		self.observations.note(&mut self.progress, n, &value);
 		match decision {
 			Decision::Selected => {
 				self.pending.push(value);

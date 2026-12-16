@@ -91,7 +91,8 @@ pub struct BodySearch {
 	pub ring_classes: Vec<String>,
 	/// Any of these reserve levels, for example pristine.
 	pub reserves: Vec<String>,
-	/// Only bodies where the newest report says that nobody had walked on them.
+	/// Only landable bodies in uninhabited systems where the newest report says
+	/// that nobody had walked on them, and nobody has sampled an organism.
 	pub no_footfall: bool,
 	pub order: Order,
 }
@@ -208,7 +209,7 @@ impl Filter {
 		query
 	}
 
-	/// Adds the conditions for a row `b` of `galaxy.body`.
+	/// Adds the conditions for a row `b` of `galaxy.body` in the system `s`.
 	pub fn push(&self, query: &mut QueryBuilder<'static, Postgres>) {
 		let search = &self.search;
 		// Barycenters, and bodies that are known only because others orbit them,
@@ -281,9 +282,13 @@ impl Filter {
 		}
 		if search.no_footfall {
 			query.push(
-				" AND b.landable AND EXISTS (SELECT FROM galaxy.body_claim AS c
+				// The game doesn't report footfall reliably in inhabited systems.
+				" AND b.landable AND (s.population > 0) IS NOT TRUE
+				AND EXISTS (SELECT FROM galaxy.body_claim AS c
 					WHERE c.system_address = b.system_address AND c.body_id = b.body_id
-						AND NOT c.footfall)",
+						AND NOT c.footfall)
+				AND NOT EXISTS (SELECT FROM galaxy.body_organism AS o
+					WHERE o.system_address = b.system_address AND o.body_id = b.body_id)",
 			);
 		}
 	}

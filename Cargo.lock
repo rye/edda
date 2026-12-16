@@ -909,6 +909,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "edda-exploration-scoring",
  "edda-galaxy-model",
  "edda-pg-session",
  "edda-test-support",

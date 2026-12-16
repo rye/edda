@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Back up or restore the retained public galaxy schema using local PostgreSQL tools.
+"""Back up or restore the public galaxy schemas using local PostgreSQL tools.
 
+A bundle has `edda_galaxy` (imports, capture, tiles and status) and, if the
+database has it, `galaxy` (the typed tables), both as they were at one moment.
 Uses libpq PG* credential configuration; never accepts a connection URL or token.
-Restore only trusted, locally produced bundles into a database without this schema.
+Restore only trusted, locally produced bundles into a database without these schemas.
 Capture spool/artifacts are independent; replay after restore remains idempotent.
 """
 import argparse
@@ -14,6 +16,20 @@ import re
 import shutil
 import subprocess
 import tempfile
+
+
+REQUIRED = 'edda_galaxy'
+SCHEMAS = [REQUIRED, 'galaxy']
+
+
+def schemas_in(dump):
+	"""The schemas that a dump creates. pg_dump says nothing about one it didn't find."""
+	listing = subprocess.run(['pg_restore', '--list', str(dump)], check=True,
+		capture_output=True, text=True).stdout
+	# An entry is "6; 2615 16386 SCHEMA - galaxy owner".
+	entries = [line.split() for line in listing.splitlines() if not line.startswith(';')]
+	found = {entry[5] for entry in entries if entry[3:5] == ['SCHEMA', '-']}
+	return [schema for schema in SCHEMAS if schema in found]
 
 
 def digest(path):
@@ -47,8 +63,8 @@ def main():
 			dump = stage / 'galaxy.dump'
 			# One transaction snapshot, including current winners and provenance.
 			command = ['pg_dump', '--no-password', '--format=custom', '--no-owner',
-				'--no-acl', '--schema=edda_galaxy', '--lock-wait-timeout=5s',
-				'--dbname', args.database]
+				'--no-acl', *(f'--schema={schema}' for schema in SCHEMAS),
+				'--lock-wait-timeout=5s', '--dbname', args.database]
 			with dump.open('xb') as output:
 				process = subprocess.Popen(command, stdout=output)
 				try:
@@ -68,7 +84,10 @@ def main():
 				os.fsync(output.fileno())
 			if not 0 < dump.stat().st_size <= args.max_bytes:
 				raise RuntimeError('invalid backup size')
-			manifest = {'format': 1, 'schema': 'edda_galaxy',
+			schemas = schemas_in(dump)
+			if REQUIRED not in schemas:
+				raise RuntimeError(f'the database has no schema {REQUIRED}')
+			manifest = {'format': 1, 'schema': REQUIRED, 'schemas': schemas,
 				'bytes': dump.stat().st_size, 'sha256': digest(dump)}
 			(stage / 'manifest.json').write_text(json.dumps(manifest) + '\n')
 			# mkdir reserves a new destination; files never replace an older bundle.
@@ -78,16 +97,20 @@ def main():
 	else:
 		manifest = json.loads((bundle / 'manifest.json').read_text())
 		dump = bundle / 'galaxy.dump'
-		if (manifest.get('format') != 1 or manifest.get('schema') != 'edda_galaxy'
+		if (manifest.get('format') != 1 or manifest.get('schema') != REQUIRED
 			or not 0 < dump.stat().st_size <= args.max_bytes
 			or dump.stat().st_size != manifest.get('bytes')
 			or digest(dump) != manifest.get('sha256')):
 			raise RuntimeError('backup integrity verification failed')
+		schemas = schemas_in(dump)
+		# Bundles from before the typed tables don't list their schemas.
+		if schemas != manifest.get('schemas', [REQUIRED]):
+			raise RuntimeError('the dump does not have the schemas of its manifest')
 		# No --clean: an existing schema is never overwritten. Errors roll back.
 		subprocess.run(['pg_restore', '--no-password', '--single-transaction',
 			'--exit-on-error', '--no-owner', '--no-acl', '--dbname', args.database,
 			str(dump)], check=True, timeout=args.timeout_seconds)
-	print(json.dumps({'action': args.action, 'schema': 'edda_galaxy',
+	print(json.dumps({'action': args.action, 'schemas': schemas,
 		'bytes': manifest['bytes'], 'sha256': manifest['sha256']}))
 
 

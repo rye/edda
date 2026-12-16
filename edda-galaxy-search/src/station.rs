@@ -103,7 +103,8 @@ pub struct StationSearch {
 	pub faction: Option<String>,
 	/// Farthest from the arrival star in light-seconds.
 	pub max_arrival_ls: Option<f32>,
-	/// Last reported within so many hours.
+	/// Last reported within so many hours. If services, modules or ships are asked
+	/// for, the lists of those must be as new.
 	pub max_age_hours: Option<i32>,
 }
 
@@ -169,7 +170,17 @@ impl Filter {
 			.await?;
 			ensure!(
 				!found.is_empty(),
-				refuse(format!("unknown module {module:?}"))
+				refuse(format!(
+					"no module is like {:?}{}{}",
+					module.name,
+					module
+						.class
+						.map_or_else(String::new, |class| format!(" of class {class}")),
+					module
+						.rating
+						.as_ref()
+						.map_or_else(String::new, |rating| format!(" with rating {rating}")),
+				))
 			);
 			modules.push(found);
 		}
@@ -265,7 +276,16 @@ impl Filter {
 		if let Some(most) = search.max_arrival_ls {
 			query.push(" AND t.arrival_ls <= ").push_bind(most);
 		}
-		push_age(query, "updated_at", search.max_age_hours);
+		for (column, counts) in [
+			("docked_at", !self.services.is_empty()),
+			("modules_at", !self.modules.is_empty()),
+			("ships_at", !self.ships.is_empty()),
+			("updated_at", true),
+		] {
+			if counts {
+				push_age(query, column, search.max_age_hours);
+			}
+		}
 	}
 }
 

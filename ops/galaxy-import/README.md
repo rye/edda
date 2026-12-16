@@ -277,6 +277,26 @@ place](#use-only-the-typed-tables).
    "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" compare-galaxy --systems 1000
    ```
 
+After an upgrade, run `edda-galaxy-store install` before the new programs start,
+because the searches and `follow-galaxy` need the new tables and columns. If
+migration 0076 was new, also store the values of the bodies that are already there:
+
+```sh
+"$RUN_ROOT/bin/edda-galaxy-store" values
+```
+
+It reads `galaxy.body` once, 32 MiB at a time, and says how far it is. Merges go on
+between these steps. If it is interrupted, run it again. Until it is done, searches
+for valuable bodies find only some of them. A release that changes the formula
+says so, and then the same command starts over. To undo only this, go back to the
+older programs and run:
+
+```sql
+DROP TABLE galaxy.body_value;
+DELETE FROM galaxy.migration WHERE version = 76;
+DELETE FROM galaxy.progress WHERE task LIKE 'values %';
+```
+
 To undo everything, stop `follow-galaxy` and run `DROP SCHEMA galaxy CASCADE`.
 
 ### Use only the typed tables

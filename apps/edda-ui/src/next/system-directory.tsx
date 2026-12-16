@@ -21,21 +21,17 @@ type DirectoryAnswer = {
 	search_complete: boolean;
 };
 
-type NamedPart = { id?: number | string; name?: string; type?: string; provenance?: Provenance; stations?: NamedPart[] };
-type Provenance = string | Record<string, string | [string, string] | [string, string, string]>;
-type Coordinates = [unknown, unknown, unknown] | { x?: unknown; y?: unknown; z?: unknown };
-type SystemRecord = {
-	name?: string;
-	// Spansh records and tiered reads use { x, y, z }; overlaid entity data uses [x, y, z].
-	coords?: Coordinates;
-	date?: string;
-	updateTime?: string;
-	population?: number | string;
-	allegiance?: string;
-	stations?: NamedPart[];
-	bodies?: NamedPart[];
-	bodyCount?: number | string;
-	provenance?: Provenance;
+type Station = { id: string; name?: string | null; type?: string | null; updated_at?: string | null };
+/** A star, planet or moon. Barycenters are in the list too, because other bodies orbit them. */
+type Body = { body_id: number; name?: string; kind?: string; class?: string; scanned_at?: string };
+/** A system with everything that was reported about it. Null is what nobody reported. */
+type SystemRecord = DirectorySystem & {
+	population?: number | null;
+	allegiance?: string | null;
+	/** How many stars, planets and moons the game counts. */
+	body_count?: number | null;
+	stations?: Station[] | null;
+	bodies?: Body[] | null;
 };
 
 export type MapCell = {
@@ -53,7 +49,6 @@ export type MapCell = {
 	ageLabels?: readonly string[];
 };
 const systemsPath = "/v1/galaxy/systems";
-const systemKeys = new Set(["id64", "systemAddress", "population"]);
 const DirectoryContext = createContext<{
 	available: boolean;
 	selection?: { row: DirectorySystem; revision: number };
@@ -119,20 +114,14 @@ export function useSystemSelection() {
 
 export function useSystemRecord(address?: string) {
 	const path = address ? `/v1/galaxy/system/${address}` : undefined;
-	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token, systemKeys));
+	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token));
 }
 
 type Position3 = { x?: number; y?: number; z?: number };
 
-function finite(value: unknown) {
-	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
 export function systemPosition(record?: SystemRecord, summary?: DirectorySystem): Position3 {
-	const coords = record?.coords;
-	const [x, y, z] = Array.isArray(coords) ? coords :
-		coords && typeof coords === "object" ? [coords.x, coords.y, coords.z] : summary?.position_ly ?? [];
-	return { x: finite(x), y: finite(y), z: finite(z) };
+	const [x, y, z] = (record ?? summary)?.position_ly ?? [];
+	return { x, y, z };
 }
 
 export function observedTime(observed?: string | null) {
@@ -165,6 +154,9 @@ function coordinates({ x, y, z }: Position3) {
 function resultLabel(row: DirectorySystem) {
 	return <><strong>{row.name}</strong><small>{coordinates(systemPosition(undefined, row))} · {age(row.updated_at)}</small></>;
 }
+
+/** Turns a name of the API such as `high_metal_content_world` into words. */
+const words = (name: string) => name.charAt(0).toUpperCase() + name.slice(1).replaceAll("_", " ");
 
 function failure(error: Error) {
 	if (error instanceof FeedHttpError) {
@@ -264,37 +256,27 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 	</div>;
 }
 
-function Sources({ value }: { value?: Provenance }) {
-	if (!value) return null;
-	if (typeof value === "string") return <p className="caption">Source · {value}</p>;
-	const entries = Object.entries(value).flatMap(([field, stamp]) =>
-		typeof stamp === "string" ? [[field, stamp]] : Array.isArray(stamp) && typeof (stamp[2] ?? stamp[1]) === "string" ? [[field, stamp[2] ?? stamp[1]]] : []);
-	return entries.length ? <dl className="system-sources">{entries.map(([field, source]) =>
-		<div key={field}><dt>{field}</dt><dd>{source}</dd></div>)}</dl> : null;
-}
-
-function stationsOf(data: SystemRecord) {
-	// Spansh lists body-attached stations under their bodies.
-	const lists = [data.stations, ...(data.bodies ?? []).map(body => body.stations)].filter(Array.isArray);
-	if (!lists.length) return undefined;
-	const seen = new Set<string>();
-	return lists.flat().filter(station => {
-		if (station.id == null) return true;
-		const id = String(station.id);
-		return !seen.has(id) && Boolean(seen.add(id));
-	});
-}
-
-function Parts({ label, parts, count }: { label: string; parts?: NamedPart[]; count?: number | string }) {
-	const listed = parts?.length;
-	const total = count == null ? listed : Number(count);
-	const summary = total === undefined ? "Unknown" :
-		listed !== undefined && listed !== total ? `${number(listed)} of ${number(total)} recorded` : number(total);
+function Stations({ stations }: { stations?: Station[] | null }) {
 	return <details>
-		<summary>{label} · {summary}</summary>
-		{parts?.length ? <ul className="system-parts">{parts.map((part, index) => <li key={index}>
-			{part.name ?? "Unnamed"}{part.type && <small>{part.type}</small>}<Sources value={part.provenance} />
-		</li>)}</ul> : <p className="caption">{parts ? "No entries recorded." : "List unavailable."}</p>}
+		<summary>Stations · {stations?.length ? number(stations.length) : "Unknown"}</summary>
+		{stations?.length ? <ul className="system-parts">{stations.map(station => <li key={station.id}>
+			{station.name ?? "Unnamed"}<small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
+		</li>)}</ul> : <p className="caption">Nobody has reported a station.</p>}
+	</details>;
+}
+
+function Bodies({ bodies, total }: { bodies: Body[]; total?: number | null }) {
+	// The game's count has only these. More can be known than were reported to be there.
+	const known = bodies.filter(body => body.kind === "star" || body.kind === "planet");
+	const others = bodies.filter(body => !known.includes(body));
+	const list = (some: Body[]) => <ul className="system-parts">{some.map(body => <li key={body.body_id}>
+		{body.name ?? `Body ${body.body_id}`}<small>{words(body.class ?? body.kind ?? "unknown")}</small>
+	</li>)}</ul>;
+	return <details>
+		<summary>Bodies · {total != null && known.length < total ? `${number(known.length)} of ${number(total)} recorded` :
+			known.length ? number(known.length) : "Unknown"}</summary>
+		{known.length ? list(known) : <p className="caption">Nobody has reported a body.</p>}
+		{others.length > 0 && <><p className="caption">Not in the count of stars, planets and moons</p>{list(others)}</>}
 	</details>;
 }
 
@@ -305,7 +287,7 @@ export function SystemInspector({ address, summary, record, close }: {
 	close: () => void;
 }) {
 	const data = record.data;
-	const observed = summary?.updated_at ?? data?.date ?? data?.updateTime;
+	const observed = data?.updated_at ?? summary?.updated_at;
 	const panel = useRef<HTMLElement>(null);
 	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
@@ -317,14 +299,13 @@ export function SystemInspector({ address, summary, record, close }: {
 				<div><dt>Coordinates</dt><dd>{coordinates(systemPosition(data, summary))}</dd></div>
 				<div><dt>Observed</dt><dd><Observed value={observed} /></dd></div>
 				{data?.population != null && <div><dt>Population</dt><dd>{number(data.population)}</dd></div>}
-				{data?.allegiance && <div><dt>Allegiance</dt><dd>{data.allegiance}</dd></div>}
+				{data?.allegiance && <div><dt>Allegiance</dt><dd>{words(data.allegiance)}</dd></div>}
 			</dl>
 			{record.isPending && <p role="status">Loading system details…</p>}
 			{record.error && <p role="status">{failure(record.error)} <button type="button" onClick={() => void record.refetch()}>Retry</button></p>}
 			{data && <div className="system-sections">
-				<Parts label="Stations" parts={stationsOf(data)} />
-				<Parts label="Bodies" parts={data.bodies} count={data.bodyCount} />
-				{data.provenance && <details><summary>Sources</summary><Sources value={data.provenance} /></details>}
+				<Stations stations={data.stations} />
+				<Bodies bodies={data.bodies ?? []} total={data.body_count} />
 			</div>}
 		</> : <p role="status">Invalid system address.</p>}
 	</section>;

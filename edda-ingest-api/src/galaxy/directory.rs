@@ -2,11 +2,12 @@
 use super::{Error, Galaxy, directory_unavailable, error, typed::connect};
 use axum::{
 	Json,
-	extract::{Query, State},
+	extract::{Path, Query, State},
 	http::StatusCode,
 };
-use edda_galaxy_search::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
+use edda_galaxy_search::{DIRECTORY_TIME, Listed, find_by_name, find_in_area, read_system};
 use serde::Deserialize;
+use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,4 +61,20 @@ pub(super) async fn systems(
 	}
 	.map(Json)
 	.map_err(|_| directory_unavailable())
+}
+
+/// One system with all its bodies and stations.
+pub(super) async fn system(
+	State(state): State<Galaxy>,
+	Path(address): Path<u64>,
+) -> Result<Json<Value>, Error> {
+	let not_found = || error(StatusCode::NOT_FOUND, "system_not_found");
+	// No system has an address that the column can't hold.
+	let address = i64::try_from(address).map_err(|_| not_found())?;
+	let mut db = connect(&state).await?;
+	read_system(&mut db, address)
+		.await
+		.map_err(|_| directory_unavailable())?
+		.map(Json)
+		.ok_or_else(not_found)
 }

@@ -2511,7 +2511,7 @@ async fn construction_haul_reader_route_uses_captured_stock_without_changing_rep
 }
 
 /// Creates the typed tables with some Spansh records and lets a role read them.
-async fn typed_galaxy(
+pub(crate) async fn typed_galaxy(
 	db: &mut sqlx::PgConnection,
 	writer: sqlx::PgConnection,
 	reader: &str,
@@ -2535,6 +2535,38 @@ async fn typed_galaxy(
 	Ok(())
 }
 
+/// 64 systems in a database without the retained tables, for `directory_reader`.
+async fn directory_galaxy(database: &edda_test_support::IsolatedDatabase) -> anyhow::Result<()> {
+	/// The largest address of a system, far beyond the numbers of JavaScript.
+	const LARGEST: u64 = (1 << 55) - 1;
+
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate_online(&mut db).await?;
+	sqlx::query("CREATE ROLE directory_reader LOGIN")
+		.execute(&mut db)
+		.await?;
+	let systems: Vec<_> = (0..64)
+		.map(|n| {
+			json!({
+				"id64": LARGEST - n,
+				"name": format!("Fixture {n:02}"),
+				"coords": {"x": n, "y": 0, "z": 1},
+				"date": "2025-01-01T00:00:00Z",
+				"population": n,
+				"stations": [{"id": n + 1, "name": "Port", "updateTime": "2025-01-01T00:00:00Z"}]
+			})
+		})
+		.collect();
+	typed_galaxy(
+		&mut db,
+		database.connect().await?,
+		"directory_reader",
+		&systems,
+	)
+	.await?;
+	edda_test_support::drop_retained_tables(&mut db).await
+}
+
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL directory HTTP fixture"]
 async fn galaxy_directory_routes() -> anyhow::Result<()> {
@@ -2543,36 +2575,10 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 		http::Request,
 	};
 	use tower::ServiceExt;
-	/// The largest address of a system, far beyond the numbers of JavaScript.
-	const LARGEST: u64 = (1 << 55) - 1;
 
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
-	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
-	sqlx::query("CREATE ROLE directory_reader LOGIN")
-		.execute(&mut db)
-		.await?;
-	edda_galaxy::grant_reader(&mut db, "directory_reader").await?;
-	let systems: Vec<_> = (0..64)
-		.map(|n| {
-			json!({
-				"id64": LARGEST - n,
-				"name": format!("Fixture {n:02}"),
-				"coords": {"x": n, "y": 0, "z": 1},
-				"date": "2025-01-01T00:00:00Z"
-			})
-		})
-		.collect();
-	edda_galaxy::ingest_spansh_chunk(&mut db, &systems, "fixture").await?;
-	let detail = edda_galaxy::read_system(&mut db, LARGEST).await?.unwrap();
-	typed_galaxy(
-		&mut db,
-		database.connect().await?,
-		"directory_reader",
-		&systems,
-	)
-	.await?;
+	directory_galaxy(&database).await?;
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
 	let temp = Temp::new();
 	let router = crate::galaxy::directory_router(query_test_app(&temp), Some(pool.clone()));
@@ -2627,7 +2633,12 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 					assert_eq!(systems[0]["address"], "36028797018963967");
 				}
 			} else {
-				assert_eq!(value, detail);
+				assert_eq!(value["address"], "36028797018963967");
+				assert_eq!(value["name"], "Fixture 00");
+				assert_eq!(value["population"], 0);
+				assert_eq!(value["allegiance"], Value::Null);
+				assert_eq!(value["stations"][0]["name"], "Port");
+				assert_eq!(value["bodies"], Value::Null);
 			}
 		}
 	}

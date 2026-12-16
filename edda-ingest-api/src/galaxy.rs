@@ -2,7 +2,7 @@
 use crate::App;
 use axum::{
 	Json, Router,
-	extract::{DefaultBodyLimit, Path as AxumPath, State},
+	extract::DefaultBodyLimit,
 	http::StatusCode,
 	routing::{get, post},
 };
@@ -148,7 +148,7 @@ pub(crate) fn directory_router(app: App, pool: Option<PgPool>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/systems", get(directory::systems))
-			.route("/v1/galaxy/system/{address}", get(system))
+			.route("/v1/galaxy/system/{address}", get(directory::system))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
 		4096,
@@ -160,38 +160,11 @@ fn error(status: StatusCode, code: &str) -> Error {
 	(status, Json(json!({"error": code})))
 }
 
-async fn configure_directory_transaction(db: &mut sqlx::PgConnection) -> Result<(), Error> {
-	sqlx::query("SELECT set_config('statement_timeout','750ms',true)")
-		.execute(db)
-		.await
-		.map_err(|_| directory_unavailable())?;
-	Ok(())
-}
-
 fn directory_unavailable() -> Error {
 	error(
 		StatusCode::SERVICE_UNAVAILABLE,
 		"galaxy_directory_unavailable",
 	)
-}
-
-async fn system(
-	State(state): State<Galaxy>,
-	AxumPath(address): AxumPath<u64>,
-) -> Result<Json<Value>, Error> {
-	let pool = state.pool.as_ref().ok_or_else(directory_unavailable)?;
-	let mut db = pool.acquire().await.map_err(|_| directory_unavailable())?;
-	let mut tx = edda_galaxy::begin_system_read(&mut db)
-		.await
-		.map_err(|_| directory_unavailable())?;
-	configure_directory_transaction(&mut tx).await?;
-	let result = edda_galaxy::read_system(&mut tx, address)
-		.await
-		.map_err(|_| directory_unavailable())?;
-	tx.commit().await.map_err(|_| directory_unavailable())?;
-	result
-		.map(Json)
-		.ok_or_else(|| error(StatusCode::NOT_FOUND, "system_not_found"))
 }
 
 /// `PostgreSQL` cancels a search at the pool's statement timeout, usually before

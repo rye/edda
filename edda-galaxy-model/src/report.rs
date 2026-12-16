@@ -104,6 +104,7 @@ pub struct SystemReport {
 	/// Signals on rings that are known only by their names.
 	pub ring_signals: Vec<RingSignals>,
 	pub organisms: Vec<Organism>,
+	pub codex: Vec<CodexSighting>,
 	pub stations: Vec<StationReport>,
 	pub signals: Vec<SystemSignal>,
 	/// Carriers that somebody noticed in the system.
@@ -460,6 +461,20 @@ pub struct Organism {
 	pub genus: Option<Code>,
 }
 
+/// An entry of the game's codex that somebody logged in a system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodexSighting {
+	/// The game's number of the entry.
+	pub entry_id: i64,
+	pub body_id: Option<i16>,
+	pub observed_at: Time,
+	/// The game's symbols, such as `$Codex_Ent_Standard_Water_Geysers_Name;`.
+	pub name: Option<Box<str>>,
+	pub category: Option<Box<str>>,
+	pub subcategory: Option<Box<str>>,
+	pub region: Option<Code>,
+}
+
 /// A signal source in space, such as a resource site.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemSignal {
@@ -626,6 +641,7 @@ impl SystemReport {
 			bodies: BTreeMap::new(),
 			ring_signals: Vec::new(),
 			organisms: Vec::new(),
+			codex: Vec::new(),
 			stations: Vec::new(),
 			signals: Vec::new(),
 			carriers: Vec::new(),

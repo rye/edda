@@ -398,7 +398,7 @@ async fn a_restricted_reader_resolves_positions_without_the_retained_tables() ->
 	let mut db = database.connect().await?;
 	edda_galaxy::migrate_online(&mut db).await?;
 	edda_galaxy_store::install(&mut db).await?;
-	edda_test_support::drop_retained_tables(&mut db).await?;
+	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await?;
 	sqlx::raw_sql("CREATE ROLE position_reader LOGIN")
 		.execute(&mut db)
 		.await?;

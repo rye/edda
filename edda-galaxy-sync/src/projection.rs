@@ -6,7 +6,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edda_eddn::{Quarantine, outcomes::Classification, retry::Step, spool::Message};
-use edda_galaxy::write_timing::{Phase, record};
+use edda_galaxy::{
+	ensure_retained,
+	write_timing::{Phase, record},
+};
 use edda_galaxy_model::eddn;
 use edda_galaxy_store::{Outcome, Writer, is_ready};
 use serde_json::{Value, json};
@@ -26,9 +29,12 @@ pub(crate) enum Projection {
 
 impl Projection {
 	pub(crate) async fn open(store: Store, url: Option<&str>, scope: Scope) -> Result<Self> {
-		let db = projection_db(url).await?;
+		let mut db = projection_db(url).await?;
 		Ok(match store {
-			Store::Retained => Self::Retained { db, scope },
+			Store::Retained => {
+				ensure_retained(&mut db).await?;
+				Self::Retained { db, scope }
+			}
 			Store::Typed => Self::Typed(Box::new(writer(db).await?)),
 		})
 	}
@@ -104,6 +110,11 @@ pub(crate) fn classify(outcome: &Outcome) -> (Classification, Option<&str>) {
 			eddn::UNKNOWN_EVENT => (Classification::UnsupportedEvent, None),
 			reason => (Classification::Ignored, Some(reason)),
 		},
+		// The typed tables keep the message, so the spool need not.
+		Outcome::Held => (
+			Classification::Applied,
+			Some("held until its place is stored"),
+		),
 		Outcome::Unplaced => (Classification::Deferred, None),
 		Outcome::Misplaced => (Classification::IdentityConflict, None),
 		Outcome::Unreadable(error) | Outcome::Refused { error, .. } => {
@@ -125,7 +136,7 @@ fn report(sequence: u64, schema: Option<&Value>, outcome: &Outcome) -> Value {
 	}
 	json!({"sequence":sequence,"schema":schema,"report":{"store":Store::Typed,"report":{
 		"classification":classification.as_str(),"reason":reason,"duplicate":false,
-		"ignored":*outcome != Outcome::Merged}}})
+		"ignored":!matches!(outcome, Outcome::Merged | Outcome::Held)}}})
 }
 
 async fn merge(

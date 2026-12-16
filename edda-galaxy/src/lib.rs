@@ -10,8 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 pub mod backfill;
 mod chunks;
+mod drop_retained;
 pub mod eddn_identity;
 pub mod explorer;
+pub use drop_retained::{
+	RETAINED_TABLES, drop_retained, ensure_droppable, ensure_retained, is_retained_dropped,
+	retained_tables,
+};
 #[cfg(test)]
 extern crate self as edda_galaxy;
 #[cfg(test)]

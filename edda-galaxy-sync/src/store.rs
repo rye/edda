@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
 use std::path::Path;
 
-const FILE: &str = "store.json";
+pub(crate) const FILE: &str = "store.json";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -122,6 +122,7 @@ pub async fn configure(root: &Path, store: Store, db: &mut PgConnection) -> Resu
 			Ok(json!({"store":store,"changed":true,"ack":ack,"dumps":dumps}))
 		}
 		Store::Retained => {
+			edda_galaxy::ensure_retained(db).await?;
 			let connections = Connections::new(root);
 			// The messages since then are only in the other tables.
 			let lost = match setting.retained_through {
@@ -149,6 +150,7 @@ pub async fn migrate(root: &Path, db: &mut PgConnection) -> Result<()> {
 /// Which tables the root uses, and how far the typed ones are, if they exist.
 pub async fn status(root: &Path, db: &mut PgConnection) -> Result<Value> {
 	let setting = Setting::load(root)?;
+	let dropped = edda_galaxy::is_retained_dropped(db).await?;
 	let exists: bool =
 		sqlx::query_scalar("SELECT to_regclass('galaxy.source_position') IS NOT NULL")
 			.fetch_one(&mut *db)
@@ -177,6 +179,6 @@ pub async fn status(root: &Path, db: &mut PgConnection) -> Result<Value> {
 	};
 	Ok(
 		json!({"store":setting.store,"retained_through":setting.retained_through,
-			"typed_ready":ready,"typed":typed}),
+			"retained_dropped":dropped,"typed_ready":ready,"typed":typed}),
 	)
 }

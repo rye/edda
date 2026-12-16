@@ -77,6 +77,28 @@ it is. So they need a stored station with that market ID, and leave it where it
 is. `station.placed_at` keeps the time of the place if the station was seen
 later, so that a report from between the two still moves a carrier.
 
+## Messages that come before their place
+
+Some messages can only be merged once something else is stored:
+
+| Message | Waits for |
+| --- | --- |
+| `commodity`, `outfitting` and `shipyard` | The system with that name. If several systems have the name, the station tells which one it is. |
+| `fsssignaldiscovered` | The system with that address. If the stored name is another one, the message is dropped. |
+| `dockinggranted`, `dockingdenied`, `fcmaterials_journal` and `fcmaterials_capi` | The station with that market ID |
+
+Until then they are in `galaxy.held_message`, with the reason. The table has the
+message itself, but not who sent it, and a repeated message is there once. The
+merge that stores the place marks the messages that wait for it in the same
+transaction, whether the place came from another message or from a dump. The next
+turn of any writer then merges and deletes them. This costs a few lookups in small
+indexes per merge: 2.5 ms each for 5,000 systems and 100,000 held messages.
+
+A message is deleted after 7 days, so that a weekly dump can still bring its
+place, and the oldest ones go when there are more than 100,000. The writer looks
+for them every hour, and after every 1,000 messages that it holds. Its totals
+count messages that were `held`, `released` and `expired`.
+
 ## When something was last seen
 
 `SystemReport::seen_at` is the only rule for the last-seen time of a system. Dumps
@@ -109,7 +131,8 @@ negative price or quantity, no name, or the same material twice.
 | EDDN | Stations in lists of signals | Docking reports say more. Carriers are kept, as the place where they were last seen. |
 | EDDN | `NumBodies` of `NavBeaconScan` | It counts belt clusters, so it is not the number of bodies. |
 | EDDN | `ApproachSettlement` without a market ID | Surface sites that are not stations. |
-| EDDN | `CodexEntry` | No search uses them yet. |
+| EDDN | Surface position, traits, nearest destination and voucher of `CodexEntry` | They are about one visit, and no search uses them. |
+| EDDN | Carriers in lists of signals that are not stored | Without a market ID there is no station to move. |
 | EDDN | The pad of `DockingGranted`, and the reason of `DockingDenied` | They are about the ship. A number does not say how large the pad is, and a denied ship does not say which pads there are. |
 | EDDN | `ScanOrganic` with the type `Analyse` | It repeats what two samples said, and can be done elsewhere. |
 | EDDN | Average prices, brackets and flags of commodities | They follow from the commodity, the supply and the demand. |

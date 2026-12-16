@@ -79,6 +79,49 @@ fn an_answer_to_a_docking_request_names_the_station() {
 }
 
 #[test]
+fn a_codex_entry_names_its_region() {
+	let entry = json!({
+		"event": "CodexEntry", "System": "Col 359 Sector IL-V c3-9", "EntryID": 1_400_102, "BodyID": 2,
+		"Name": "$Codex_Ent_Example_Name;", "Category": "$Codex_Category_Biology;",
+		"Region": "$Codex_RegionName_18;", "VoucherAmount": 2_500, "Latitude": 1.5,
+	});
+	let report = system("codexentry/1", entry);
+	let [sighting] = &report.codex[..] else {
+		panic!("one entry");
+	};
+	assert_eq!((sighting.entry_id, sighting.body_id), (1_400_102, Some(2)));
+	assert_eq!(sighting.name.as_deref(), Some("$Codex_Ent_Example_Name;"));
+	assert_eq!(sighting.subcategory, None);
+	assert_eq!(sighting.region, CODEX_REGION.read("Inner Orion Spur"));
+	assert_eq!(sighting.region, Some(Code::Known(18)));
+	assert!(
+		message(
+			"codexentry/1",
+			json!({"System": "Col 359 Sector IL-V c3-9"})
+		)
+		.is_err()
+	);
+}
+
+#[test]
+fn a_message_can_do_without_its_sender() {
+	let message = json!({
+		"$schemaRef": "https://eddn.edcd.io/schemas/dockinggranted/1",
+		"header": {"uploaderID": "example", "gameversion": "4.5.0.0", "softwareName": "a \"program\""},
+		"message": {"event": "DockingGranted", "timestamp": "2026-01-02T03:04:05Z", "MarketID": 5},
+	});
+	let text = message.to_string();
+	let reduced = without_sender(text.as_bytes()).unwrap();
+	assert!(!reduced.contains("example") && !reduced.contains("program"));
+	assert_eq!(
+		read(reduced.as_bytes()).unwrap(),
+		read(text.as_bytes()).unwrap()
+	);
+	assert_eq!(without_sender(reduced.as_bytes()).unwrap(), reduced);
+	assert!(without_sender(b"{}").is_err());
+}
+
+#[test]
 fn only_samples_report_an_organism() {
 	for (step, counts) in [("Log", true), ("Sample", true), ("Analyse", false)] {
 		let found = message(

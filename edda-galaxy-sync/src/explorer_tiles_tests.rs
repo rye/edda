@@ -1,7 +1,7 @@
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
 use edda_galaxy::explorer::{BUCKETS, GRID, MAX_LEVEL, Tile, decode, decompress};
-use edda_test_support::{IsolatedPostgres, drop_retained_tables};
+use edda_test_support::IsolatedPostgres;
 use std::collections::BTreeSet;
 
 const SIGNAL_CHILD: &str = "EDDA_EXPLORER_TILES_SIGNAL_CHILD";
@@ -561,7 +561,7 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		"{error:#}"
 	);
 	edda_galaxy_store::install(&mut db).await?;
-	drop_retained_tables(&mut db).await?;
+	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await?;
 	let store = fill(&mut db, Utc::now()).await?;
 	sqlx::query("ANALYZE galaxy.system")
 		.execute(&mut db)

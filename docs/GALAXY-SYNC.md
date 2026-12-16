@@ -334,8 +334,13 @@ typed tables:
 
 - `maintain` also merges the live messages. No separate `worker` is needed, but
   `worker --once` can still drain the spool while `maintain` is stopped.
-- A message that the tables have no place for yet is held in the spool as before.
-  `fill-gaps` reports an archive of such messages as pending, without a receipt.
+- A message of a kind that the typed tables have no place for is held in the spool
+  as before. `fill-gaps` reports an archive of such messages as pending, without a
+  receipt.
+- A message about a system or station that is not stored yet
+  [waits in the typed tables](design/GALAXY-SOURCES.md#messages-that-come-before-their-place)
+  and counts as applied. The spool doesn't keep it, `replay` doesn't select it, and
+  an archive with such messages isn't read again.
 - Checkpoints, archive receipts and the chain of dumps (`typed-coverage.json`) are
   separate from those of the retained tables. A dump that another program has
   merged, or that has position 0 in `galaxy.source_position`, isn't merged again.
@@ -343,6 +348,10 @@ typed tables:
   interruption it starts with the first record that its checkpoint doesn't count.
 - The scope has to be galaxy-wide.
 - `import-shards` and `follow-galaxy` refuse to run.
+
+Once nothing needs the retained tables any more, `drop-retained` shows what is
+missing before they can go, and drops them with `--apply`. See
+[Drop the retained tables](../ops/galaxy-import/README.md#drop-the-retained-tables).
 
 ## Capture and project independently
 

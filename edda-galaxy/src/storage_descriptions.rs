@@ -138,7 +138,11 @@ mod tests {
 		let mut files = fs::read_dir(directory)?
 			.map(|entry| Ok(entry?.path()))
 			.collect::<Result<Vec<_>>>()?;
-		files.retain(|path| path.extension().is_some_and(|extension| extension == "sql"));
+		// A new database has everything that only an explicit command drops.
+		files.retain(|path| {
+			path.extension().is_some_and(|extension| extension == "sql")
+				&& !path.ends_with("0082_galaxy_drop_retained.sql")
+		});
 		files.sort();
 		let migrations = files
 			.into_iter()

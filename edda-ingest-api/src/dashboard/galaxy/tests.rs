@@ -170,7 +170,7 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 /// that hold facts about the galaxy.
 async fn migrate(db: &mut PgConnection) -> anyhow::Result<()> {
 	edda_galaxy::migrate_online(db).await?;
-	edda_test_support::drop_retained_tables(db).await
+	edda_galaxy::drop_retained(db, &serde_json::Value::Null).await
 }
 
 async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {

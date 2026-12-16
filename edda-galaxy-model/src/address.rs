@@ -91,6 +91,12 @@ impl Cube {
 		std::array::from_fn(|axis| ORIGIN[axis] + f64::from(self.position[axis]) * self.edge_ly())
 	}
 
+	/// The corner with the highest coordinates, in light-years.
+	#[must_use]
+	pub fn far_corner_ly(self) -> [f64; 3] {
+		self.corner_ly().map(|low| low + self.edge_ly())
+	}
+
 	/// Whether a position lies in the cube or on its surface.
 	#[must_use]
 	pub fn contains(self, position_ly: [f64; 3]) -> bool {
@@ -106,6 +112,15 @@ impl Cube {
 pub struct Sector(pub [u8; 3]);
 
 impl Sector {
+	/// The sector as one cube of the largest size class.
+	#[must_use]
+	pub fn cube(self) -> Cube {
+		Cube {
+			size: 7,
+			position: self.0.map(u16::from),
+		}
+	}
+
 	/// The number of the first cube of this sector along each axis.
 	pub(crate) fn first_cube(self, size: u8) -> [u16; 3] {
 		self.0.map(|at| u16::from(at) * Cube::per_sector(size))

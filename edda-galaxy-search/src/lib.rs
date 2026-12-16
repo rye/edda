@@ -10,6 +10,7 @@ use sqlx::PgConnection;
 use std::{fmt, time::Duration};
 
 mod body;
+mod directory;
 mod history;
 mod market;
 mod mining;
@@ -20,6 +21,7 @@ mod system;
 mod terms;
 
 pub use body::{BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies};
+pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
 pub use market::{
 	MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets, find_trades,
@@ -90,7 +92,7 @@ fn default_limit() -> usize {
 
 /// Versions of the schema that the searches need: its indexes and the changes that
 /// they read.
-const NEEDED: [i32; 3] = [70, 71, 78];
+const NEEDED: [i32; 4] = [70, 71, 76, 78];
 
 /// Whether the schema is there with its indexes. Without them every search would
 /// read whole tables.

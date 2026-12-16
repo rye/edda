@@ -42,7 +42,7 @@ lists those that do.
 | Search | Filters |
 | --- | --- |
 | `systems` | `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
-| `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`), `ring_classes`, `reserves`, `no_footfall`, `order` (`distance`, `material`, `signal`, `gravity`) |
+| `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
 | `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
@@ -86,9 +86,55 @@ that there is nothing.
   of an inhabited system. A claim by somebody else may not be reported yet.
 - **Signal sources** have the time when somebody last saw them. An old one may be
   gone.
-- **No footfall** is what the newest report said, and not a promise.
+- **No footfall** (`no_footfall`) is what a scan of the last 180 days said, and
+  not a promise. The search leaves out a body once any scan has reported a
+  footfall or anybody has sampled an organism on it, and all bodies in inhabited
+  systems, because the game doesn't report footfall reliably there. A system whose
+  population nobody reported counts as uninhabited.
+- **Value** (`value_cr`) is an estimate for scanning and mapping a body that
+  others have already discovered and mapped, without the bonus for using few
+  probes. Only bodies worth more than 300,000 credits have one, so `min_value_cr: 0`
+  finds all of them, and `order: "value"` leaves the others out.
+- **Biology.** `signals` with `biological` finds bodies with biological signals or
+  a reported genus. The name of a genus finds only bodies where a surface scan
+  reported it. With `include_unconfirmed` it also finds bodies with biological
+  signals whose genera nobody has reported, which may not have it. In the answer
+  a genus has no `count`, and `genera_at` says when the genera were reported,
+  which can be long before `signals_at`.
+- **`max_age_hours`** of `bodies` is about what the search asks for: the report of
+  no footfall with `no_footfall`, the signals with `signals`, and otherwise the
+  scan.
 - **Trade pairs** compare the nearest 1500 markets. With a large radius, set
   `station` filters so that the markets far away count too.
+
+## Systems by name or area
+
+`GET /v1/galaxy/systems` is the directory behind the search field and the map of
+the dashboard. It takes one of two questions, and `limit` up to 50:
+
+- `?q=wregoe aa` finds systems whose names start with a text, in any letter case.
+  They are in the order of their names.
+- `?x0=&z0=&x1=&z1=` finds systems in an area of the map at any height, with
+  `x0 < x1` and `z0 < z1`. Its edges belong to it. The first is the one nearest to
+  the center of the area on the plane of the galaxy.
+
+```json
+{"systems": [{"address": "10477373803", "name": "Sol", "position_ly": [0, 0, 0],
+	"updated_at": "2026-01-02T00:00:00+00:00"}], "search_complete": true}
+```
+
+With `search_complete: false` more systems match than the limit, or the search took
+longer than a second. If more match than the limit, these can be any of them, and
+more of the name or a smaller area gives the others.
+
+The game generates most names from the address, and those are
+[not stored](design/GALAXY-STORAGE.md). The search reads stored names from an index.
+For the others the start of a name says which sectors or regions it can be in, and
+when it goes on, in which cubes. It first looks up the lowest system numbers of
+those cubes, and then reads that part of the map. Names in regions such as
+`Col 285 Sector` need the index `system_region` of migration 0077, which
+`edda-galaxy-store install` builds beside running work. Until then, a search for the
+name of a region can end without them.
 
 ## Errors
 
@@ -96,6 +142,8 @@ that there is nothing.
 | --- | --- | --- |
 | 400 | `refused` | `detail` says what is wrong with the request |
 | 409 | `center_unavailable` | There is no confirmed place of the commander |
+| 400 | `invalid_system_query`, `invalid_system_limit` | The directory takes either `q` or all four edges of an area, and a limit above 0 |
+| 503 | `galaxy_directory_unavailable` | The directory could not be read |
 | 503 | `typed_galaxy_unavailable` | The schema is missing, or its indexes are not built yet |
 | 503 | `galaxy_query_timeout`, `galaxy_query_busy` | Try a smaller search, or again later |
 

@@ -4,6 +4,7 @@ use crate::{
 	names::Names,
 	rows::{Batch, Table},
 	send,
+	values::merge_values,
 };
 use anyhow::{Context, Result};
 use edda_galaxy_model::{
@@ -83,7 +84,7 @@ pub struct Writer {
 type Station = (Box<StationReport>, Vec<Unmapped>);
 
 /// Serializes merging, so that each merge sees what others have stored.
-const LOCK: i64 = 0x6d65_7267_6521;
+pub(crate) const LOCK: i64 = 0x6d65_7267_6521;
 
 impl Writer {
 	/// # Errors
@@ -377,6 +378,9 @@ impl Writer {
 					.with_context(|| format!("failed to merge {}", table.name()))?;
 			}
 		}
+		merge_values(&mut tx)
+			.await
+			.context("failed to merge the values of bodies")?;
 		tx.commit().await?;
 		Ok(())
 	}

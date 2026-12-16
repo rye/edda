@@ -13,6 +13,7 @@ mod names;
 mod rows;
 mod schema;
 mod thin;
+mod values;
 mod writer;
 
 use anyhow::{Context, Result};
@@ -23,6 +24,7 @@ pub use schema::{create_indexes, create_tables, install, is_ready};
 use sqlx::PgConnection;
 use std::io::BufRead;
 pub use thin::{DAYS_KEPT, thin_history};
+pub use values::fill_values;
 pub use writer::{Outcome, Writer, Written};
 
 /// The tables that reports are written to.

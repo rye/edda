@@ -493,6 +493,7 @@ const MATERIALS: &str = "
 		materials = excluded.materials, prices = excluded.prices, quantities = excluded.quantities
 	WHERE excluded.observed_at > t.observed_at";
 
+/// Nobody takes a footfall back, so a later report without it is wrong.
 const CLAIMS: &str = "
 	INSERT INTO galaxy.body_claim AS t
 		(system_address, observed_at, body_id, discovered, mapped, footfall)
@@ -503,12 +504,11 @@ const CLAIMS: &str = "
 			THEN coalesce(excluded.discovered, t.discovered) ELSE coalesce(t.discovered, excluded.discovered) END,
 		mapped = CASE WHEN excluded.observed_at > t.observed_at
 			THEN coalesce(excluded.mapped, t.mapped) ELSE coalesce(t.mapped, excluded.mapped) END,
-		footfall = CASE WHEN excluded.observed_at > t.observed_at
-			THEN coalesce(excluded.footfall, t.footfall) ELSE coalesce(t.footfall, excluded.footfall) END
+		footfall = greatest(t.footfall, excluded.footfall)
 	WHERE excluded.observed_at > t.observed_at
 		OR (t.discovered IS NULL AND excluded.discovered IS NOT NULL)
 		OR (t.mapped IS NULL AND excluded.mapped IS NOT NULL)
-		OR (t.footfall IS NULL AND excluded.footfall IS NOT NULL)";
+		OR greatest(t.footfall, excluded.footfall) IS DISTINCT FROM t.footfall";
 
 const ORGANISMS: &str = "
 	INSERT INTO galaxy.body_organism AS t (system_address, first_observed_at, last_observed_at,

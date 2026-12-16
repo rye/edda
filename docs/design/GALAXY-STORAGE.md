@@ -135,6 +135,8 @@ kept once its facts are stored.
   once the model has a place for them. [Reading galaxy sources](GALAXY-SOURCES.md)
   lists what is left out on purpose.
 - **Derived values aren't stored** unless a search needs an index on them.
+  `body_value` is one: [`edda-exploration-scoring`](../../edda-exploration-scoring)
+  computes it when a body is merged.
 
 ### Tables
 
@@ -144,6 +146,7 @@ kept once its facts are stored.
 | `body` | One star, planet, moon or barycenter | Parent, class, orbit, rotation, mass, radius, gravity, temperature, pressure, atmosphere and its gases, volcanism, terraforming state, surface materials, reserve level |
 | `ring` | One ring or belt of a body | Class, mass, inner and outer radius |
 | `body_signal` | One kind of signal, hotspot or genus on a body or ring | Count |
+| `body_value` | A body worth more than 300,000 Cr to scan and map | Estimated credits, and the position of the system |
 | `body_claim`, `body_organism` | Reported discovery, mapping and footfall of a body; one species on a body | As today |
 | `station` | One station, settlement, megaship or carrier | Type, system, body and surface position, owner, government, economies, services, landing pads, docking access, and the modules and ships for sale |
 | `market` | One commodity at one station | Buy and sell price, supply and demand |
@@ -183,7 +186,9 @@ Checked against a dump of 203,339,502 systems:
 | Name is stored | 151,514 |
 
 A generated name needs no index: it is turned into an address and read by primary
-key. Stored names have a small index. A body stores the part after its system's
+key. The start of one is turned into the cubes that it can mean, which are a part
+of the map. Only the hand-placed regions have no known extent, so the systems that
+they name have a small index. Stored names have one too. A body stores the part after its system's
 name, or its own name.
 
 ### Size
@@ -235,8 +240,11 @@ Indexes should stay below a quarter of the data.
 | Search | Reads |
 | --- | --- |
 | System by name, with everything in it | Primary keys; name index for stored names |
+| Systems by the start of a name | Name index; then primary keys and map cells of the cubes that the text allows, or the region index |
+| Systems in an area of the map | Map cells, from the center of the area outward |
 | Systems near a point by population, allegiance, government, economy, power or star class | Map cell of `system` |
-| Bodies near a point by class, landing, materials, atmosphere, volcanism, terraforming or value | Map cell, then `body` |
+| Bodies near a point by class, landing, materials, atmosphere, volcanism or terraforming | Map cell, then `body` |
+| Valuable bodies near a point | Map cell of `body_value`, which has the position, then `body` |
 | Rings, hotspots and biology near a point | Map cell, then `ring` and `body_signal`; `body_signal` by signal for rare ones |
 | Buy or sell a commodity near a point; trade loops | Map cell of `station`, then `market`; `market` by commodity and price for the best in the galaxy |
 | Stations by service, module, ship, pad, type, owner or distance | Map cell of `station`; module and ship arrays for rare items |
@@ -276,7 +284,7 @@ second row for it, which does no harm.
 | Question | Function |
 | --- | --- |
 | Systems by population, society, power, star, factions, conflicts, signal sources, bodies, or fit to colonize | `find_systems` |
-| Bodies by class, surface, materials, signals, rings and reserve level | `find_bodies` |
+| Bodies by class, surface, materials, signals, rings, reserve level, value and footfall | `find_bodies` |
 | Stations by type, place, pad, owner, services, modules and ships | `find_stations` |
 | Where to buy or sell a commodity, carriers included, and who sells rare goods | `find_markets` |
 | Pairs of stations with the best cargo there and back | `find_trades` |

@@ -10,7 +10,7 @@ use edda_galaxy_model::{
 };
 use edda_galaxy_store::{
 	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, description,
-	install, is_ready, load, thin_history,
+	fill_values, install, is_ready, load, thin_history,
 };
 use edda_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -201,6 +201,7 @@ async fn contents(db: &mut PgConnection) -> Result<Vec<String>> {
 		("ring", "SELECT * FROM galaxy.ring"),
 		("body_signal", "SELECT * FROM galaxy.body_signal"),
 		("body_claim", "SELECT * FROM galaxy.body_claim"),
+		("body_value", "SELECT * FROM galaxy.body_value"),
 		("station", "SELECT * FROM galaxy.station"),
 		("market", "SELECT * FROM galaxy.market"),
 		("carrier_material", "SELECT * FROM galaxy.carrier_material"),
@@ -324,6 +325,151 @@ async fn repeated_reports_write_nothing() -> Result<()> {
 		writer.messages(vec![message]).await?;
 	}
 	assert_eq!(versions(&mut db).await?, before);
+	Ok(())
+}
+
+/// A scan of the body of [`record`] as a planet of some class.
+fn planet(at: &str, class: &str, state: Option<&str>, mass: f64) -> Message {
+	eddn(
+		"journal/1",
+		at,
+		&json!({
+			"event": "Scan", "BodyID": 2, "BodyName": format!("{NAME} 1"), "PlanetClass": class,
+			"TerraformState": state, "MassEM": mass, "SurfaceTemperature": 300.0,
+		}),
+	)
+}
+
+async fn values(db: &mut PgConnection) -> Result<Vec<(i64, i16, i32, f32)>> {
+	Ok(
+		sqlx::query_as("SELECT system_address, body_id, value_cr, x FROM galaxy.body_value")
+			.fetch_all(db)
+			.await?,
+	)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_merge_brings_the_value_of_a_body_up_to_date() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, mut writer) = store(&pg).await?;
+	let address = i64::try_from(ADDRESS)?;
+	let row = |value, x| vec![(address, 2, value, x)];
+	let mut merge = async |message| writer.messages(vec![message]).await;
+
+	let water = |day, state, mass| {
+		planet(
+			&format!("2026-01-{day:02}T00:00:00Z"),
+			"Water world",
+			state,
+			mass,
+		)
+	};
+	merge(water(2, Some("Terraformable"), 1.0)).await?;
+	assert_eq!(values(&mut db).await?, row(1_229_057, -251.25));
+	merge(water(1, Some(""), 5.0)).await?;
+	let found = values(&mut db).await?;
+	assert_eq!(found, row(1_229_057, -251.25), "an older report");
+	merge(water(3, Some("Terraformable"), 2.0)).await?;
+	let heavier = values(&mut db).await?;
+	assert!(heavier[0].2 > 1_229_057, "{heavier:?}");
+
+	// The system is all that this report is about.
+	sqlx::raw_sql("UPDATE galaxy.body_value SET x = 0")
+		.execute(&mut db)
+		.await?;
+	merge(jump("2026-01-04T00:00:00Z", 1_000, 0.5, &["Red"])).await?;
+	assert_eq!(values(&mut db).await?, heavier);
+
+	merge(planet("2026-01-05T00:00:00Z", "Icy body", Some(""), 1.0)).await?;
+	assert_eq!(values(&mut db).await?, []);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn stored_bodies_get_their_values_in_steps() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (_database, mut db, _writer) = store(&pg).await?;
+	// Far apart, so that they need more than one step. Those with an even ID are
+	// worth it.
+	sqlx::raw_sql(
+		"ALTER TABLE galaxy.body SET (fillfactor = 10);
+		INSERT INTO galaxy.system (address, x, y, z)
+		SELECT n, n, 0, 0 FROM generate_series(1, 60) AS n;
+		INSERT INTO galaxy.body (system_address, body_id, class, mass_earths)
+		SELECT n, id, CASE WHEN id % 2 = 0 THEN 108 ELSE 105 END, 1
+		FROM generate_series(1, 60) AS n, generate_series(1, 1000) AS id",
+	)
+	.execute(&mut db)
+	.await?;
+	fill_values(&mut db).await?;
+	let filled = values(&mut db).await?;
+	assert_eq!(filled.len(), 30_000);
+	assert!(
+		filled
+			.iter()
+			.all(|row| row.1 % 2 == 0 && row.2 == filled[0].2)
+	);
+	let steps: Vec<i64> = sqlx::query_scalar(
+		"SELECT step FROM galaxy.progress WHERE task LIKE 'values %' ORDER BY step",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	assert!(steps.len() > 1, "{steps:?}");
+
+	// After a stop it goes on with the first step that is not done, and doesn't
+	// look again at what the steps before have stored.
+	sqlx::raw_sql(&format!(
+		"TRUNCATE galaxy.body_value;
+		DELETE FROM galaxy.progress WHERE task LIKE 'values %' AND step > {}",
+		steps[0]
+	))
+	.execute(&mut db)
+	.await?;
+	fill_values(&mut db).await?;
+	let rest = values(&mut db).await?.len();
+	assert!(0 < rest && rest < filled.len(), "{rest}");
+
+	// With another formula it starts again and corrects what is stored.
+	sqlx::raw_sql(
+		"UPDATE galaxy.progress SET task = 'values 1' WHERE task LIKE 'values %';
+		UPDATE galaxy.body_value SET value_cr = 1;
+		INSERT INTO galaxy.body_value (system_address, x, y, z, value_cr, body_id)
+		SELECT n, n, 0, 0, 1, 1 FROM generate_series(1, 60) AS n",
+	)
+	.execute(&mut db)
+	.await?;
+	fill_values(&mut db).await?;
+	let mut again = values(&mut db).await?;
+	again.sort_by_key(|row| (row.0, row.1));
+	let mut filled = filled;
+	filled.sort_by_key(|row| (row.0, row.1));
+	assert_eq!(again, filled);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_footfall_is_never_taken_back() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let reports = [Some(false), Some(true), Some(false), None];
+	for turn in 0..4 {
+		let (_database, mut db, mut writer) = store(&pg).await?;
+		for at in 0..4 {
+			let day = (at + turn) % 4;
+			let at = format!("2026-01-{:02}T00:00:00Z", day + 1);
+			writer
+				.messages(vec![scan(&at, 100.0, reports[day])])
+				.await?;
+		}
+		let claim: (Option<bool>, String) = sqlx::query_as(
+			"SELECT footfall, (observed_at AT TIME ZONE 'UTC')::date::text FROM galaxy.body_claim",
+		)
+		.fetch_one(&mut db)
+		.await?;
+		assert_eq!(claim, (Some(true), "2026-01-04".into()), "turn {turn}");
+	}
 	Ok(())
 }
 
@@ -1225,7 +1371,7 @@ async fn reads(db: &mut PgConnection) -> Result<(i64, i64)> {
 		"SELECT sum(seq_scan)::bigint, sum(idx_scan)::bigint FROM pg_stat_user_tables
 		WHERE schemaname = 'galaxy' AND relname IN ('system', 'body', 'ring', 'body_signal',
 			'station', 'market', 'system_faction', 'system_conflict', 'system_power',
-			'codex_entry', 'codex_sighting', 'held_message')",
+			'codex_entry', 'codex_sighting', 'held_message', 'body_value')",
 	)
 	.fetch_one(db)
 	.await?)
@@ -1277,5 +1423,40 @@ async fn every_table_and_index_is_described_once() -> Result<()> {
 			"{name} needs a comment in the schema or a line in descriptions.json, and not both"
 		);
 	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn an_interrupted_index_is_built_again() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let (database, mut db, mut writer) = store(&pg).await?;
+	let usable = "SELECT indisvalid FROM pg_index
+		WHERE indexrelid = to_regclass('galaxy.system_region')";
+	let is_usable: bool = sqlx::query_scalar(usable).fetch_one(&mut db).await?;
+	assert!(is_usable);
+
+	sqlx::query("DELETE FROM galaxy.migration WHERE version = 77")
+		.execute(&mut db)
+		.await?;
+	sqlx::query(
+		"UPDATE pg_index SET indisvalid = false
+		WHERE indexrelid = to_regclass('galaxy.system_region')",
+	)
+	.execute(&mut db)
+	.await?;
+	// Writers need not wait for it, and it does not matter how many build it.
+	assert!(is_ready(&mut db).await?);
+	writer.messages(messages()).await?;
+	let mut other = database.connect().await?;
+	let (one, two) = tokio::join!(install(&mut db), install(&mut other));
+	one?;
+	two?;
+	let is_usable: bool = sqlx::query_scalar(usable).fetch_one(&mut db).await?;
+	assert!(is_usable);
+	let times: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.migration WHERE version = 77")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(times, 1);
 	Ok(())
 }

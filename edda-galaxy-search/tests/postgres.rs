@@ -245,6 +245,7 @@ async fn bodies_match_every_filter() -> Result<()> {
 	let signal = |name: &str, min_count| SignalFilter {
 		name: name.into(),
 		min_count,
+		include_unconfirmed: false,
 	};
 	let any = BodySearch::default;
 	for (search, expected) in [

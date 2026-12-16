@@ -6,6 +6,7 @@ use axum::{
 	http::{HeaderMap, StatusCode},
 	routing::{get, post},
 };
+use edda_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use edda_domain::query::{CommodityQuery, StationQuery};
 use serde_json::{Value, json};
 use sqlx::{
@@ -19,7 +20,6 @@ use std::{
 
 mod batch;
 mod directory;
-mod exploration;
 mod system_search;
 mod typed;
 
@@ -117,6 +117,7 @@ pub(crate) fn pool_with_options(
 				("default_transaction_read_only", "on"),
 				("edda.galaxy_layout", "legacy"),
 				("statement_timeout", "5000"),
+				IDLE_TRANSACTION_TIMEOUT,
 				("work_mem", "4MB"),
 				("search_path", "pg_catalog,public"),
 			])),
@@ -173,6 +174,7 @@ fn tiered_pool_with_options(options: PgConnectOptions, ledger: PathBuf) -> PgPoo
 		("default_transaction_read_only", "off"),
 		("edda.galaxy_layout", "tiered-v1"),
 		("statement_timeout", "5000"),
+		IDLE_TRANSACTION_TIMEOUT,
 		("work_mem", "4MB"),
 		("search_path", "pg_catalog,public"),
 	]);
@@ -205,10 +207,6 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 			.route("/v1/galaxy/find-commodity", post(find))
 			.route("/v1/galaxy/find-station", post(find_station))
 			.route("/v1/galaxy/find-system", post(system_search::find))
-			.route(
-				"/v1/galaxy/find-exploration-target",
-				post(exploration::find),
-			)
 			.route("/v1/galaxy/search/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
@@ -224,7 +222,7 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 	.with_state(Galaxy { app, pool })
 }
 
-/// Commodity, station, system and exploration searches for the dashboard, with
+/// Commodity, station, system and typed searches for the dashboard, with
 /// the API routes' handlers and bounds. The dashboard mounts these with its own reader
 /// credential, so trusted-device sessions authorize them like other feeds.
 pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
@@ -233,7 +231,6 @@ pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
 			.route("/v1/dashboard/search/commodities", post(find))
 			.route("/v1/dashboard/search/stations", post(find_station))
 			.route("/v1/dashboard/search/systems", post(system_search::find))
-			.route("/v1/dashboard/search/exploration", post(exploration::find))
 			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
 		app.credentials.reader,
@@ -454,7 +451,7 @@ mod reader_pool_tests {
 		.unwrap();
 		assert_lazy_pool(
 			&pool,
-			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c search_path=pg_catalog,public",
+			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public",
 		);
 	}
 
@@ -470,7 +467,7 @@ mod reader_pool_tests {
 		.unwrap();
 		assert_lazy_pool(
 			&pool,
-			"-c default_transaction_read_only=off -c edda.galaxy_layout=tiered-v1 -c statement_timeout=5000 -c work_mem=4MB -c search_path=pg_catalog,public",
+			"-c default_transaction_read_only=off -c edda.galaxy_layout=tiered-v1 -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c work_mem=4MB -c search_path=pg_catalog,public",
 		);
 	}
 

@@ -6,6 +6,12 @@ the Python format1 implementation and all production backup/restore code retain
 their existing behavior. No format2/6 bundle can currently be captured or restored
 through this seed. It releases no implementation worker or operational command.
 
+The plan is about the tiered layout and the tables in `edda_galaxy` that it was
+converted from, and its catalog check requires those tables. The typed `galaxy`
+schema, which replaces them, isn't part of it. `scripts/galaxy-backup.py` backs up
+and restores `edda_galaxy` together with `galaxy`, with or without the old tables;
+see [how](../docs/GALAXY-STATE-PLAN.md#back-up-and-restore).
+
 ## Component partition
 
 A future explicitly quiesced galaxy format2 bundle has exactly two SQL components:

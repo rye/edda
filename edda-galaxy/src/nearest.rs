@@ -60,19 +60,16 @@ fn identity(key: &str) -> impl Ord + '_ {
 }
 
 struct Match {
-	/// Compared before the distance. Zero when distance alone ranks matches.
-	rank: i64,
 	distance: f64,
 	key: String,
 	found: Value,
 }
 
-/// The best matches so far, by rank, distance and identity.
+/// The best matches so far, by distance and identity.
 pub(crate) struct Nearest {
 	center: [f64; 3],
 	radius: f64,
 	limit: usize,
-	highest: Option<&'static str>,
 	matches: Vec<Match>,
 }
 
@@ -82,15 +79,8 @@ impl Nearest {
 			center,
 			radius,
 			limit,
-			highest: None,
 			matches: Vec::new(),
 		}
-	}
-
-	/// Ranks matches by the highest value of an integer field before distance.
-	pub(crate) fn highest(mut self, field: &'static str) -> Self {
-		self.highest = Some(field);
-		self
 	}
 
 	fn offer(&mut self, key: String, found: Value) -> Result<()> {
@@ -109,54 +99,37 @@ impl Nearest {
 		if distance > self.radius {
 			return Ok(());
 		}
-		let rank = self
-			.highest
-			.map_or(0, |field| -found[field].as_i64().unwrap_or(0));
 		let position = self.matches.partition_point(|m| {
-			m.rank
-				.cmp(&rank)
-				.then(m.distance.total_cmp(&distance))
+			m.distance
+				.total_cmp(&distance)
 				.then_with(|| identity(&m.key).cmp(&identity(&key)))
 				.is_lt()
 		});
-		// A match is out once enough better ones are at least as near, because a
-		// partial answer that reaches it reaches all of them.
-		let better = self.matches[..position]
-			.iter()
-			.filter(|m| m.distance <= distance)
-			.count();
-		if better < self.limit {
+		if position < self.limit {
 			self.matches.insert(
 				position,
 				Match {
-					rank,
 					distance,
 					key,
 					found,
 				},
 			);
 		}
-		if self.highest.is_none() {
-			self.matches.truncate(self.limit);
-		}
+		self.matches.truncate(self.limit);
 		Ok(())
 	}
 
-	/// Drops matches that enough settled ones outrank, and returns whether the
-	/// results are final. Everything nearer than this plane distance is settled.
-	fn settle(&mut self, planar: f64) -> bool {
-		let mut settled = 0;
-		let last = self.matches.iter().position(|m| {
-			settled += usize::from(beyond(planar, m.distance));
-			settled == self.limit
-		});
-		if let Some(last) = last {
-			self.matches.truncate(last + 1);
-		}
-		last.is_some() && self.highest.is_none()
+	/// Whether the results are final. Everything nearer than this plane distance
+	/// has been read.
+	fn is_settled(&self, planar: f64) -> bool {
+		self.matches.len() == self.limit
+			&& self
+				.matches
+				.last()
+				.is_some_and(|m| beyond(planar, m.distance))
 	}
 
-	/// The results of a scan, nearest or highest first, with distances and ages.
+	/// The results of a scan, nearest first, with distances and ages.
 	pub(crate) fn into_rows(mut self, outcome: Outcome, now: DateTime<Utc>) -> Vec<Value> {
 		if let Outcome::Partial(reached) = outcome {
 			// Rows at exactly this plane distance may remain unread.
@@ -290,7 +263,7 @@ async fn read(db: &mut PgConnection, limits: Limits, nearest: &mut Nearest) -> R
 		} else {
 			BATCH
 		};
-		if nearest.settle(reached) || beyond(reached, nearest.radius) {
+		if nearest.is_settled(reached) || beyond(reached, nearest.radius) {
 			return Ok(Outcome::Complete(reached.min(nearest.radius)));
 		}
 		if visited >= limits.visits || limits.started.elapsed() >= limits.time {

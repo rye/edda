@@ -657,7 +657,7 @@ async fn proof(pg: &IsolatedPostgres) -> Result<()> {
 		.await?
 			== Decision::Deferred(Deferred::Semantic(candidate::Deferral::NoStationAnchor))
 	);
-	let future = segment(22, 43, "4.1.0.1", 903_847_364_995, true, false)?;
+	let future = segment(22, 43, "5.0.0.1", 903_847_364_995, true, false)?;
 	let latest = append_index(&archive, &mut db, &mut index, &future).await?;
 	let future_snapshot = fixture_snapshot(43)?;
 	let future_hint = hint(&future_snapshot, &future, latest.processed_through());

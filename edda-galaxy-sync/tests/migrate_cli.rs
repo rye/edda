@@ -1,4 +1,4 @@
-//! The commands that change a root to the typed tables and back, and show its state.
+//! The commands that prepare the database of a root, and show its state.
 use anyhow::{Context, Result, ensure};
 use edda_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -6,7 +6,7 @@ use std::process::Command;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL command proof"]
-async fn a_root_changes_to_the_typed_tables_and_reports_them() -> Result<()> {
+async fn migrate_prepares_a_database_and_status_reports_it() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
@@ -35,7 +35,12 @@ async fn a_root_changes_to_the_typed_tables_and_reports_them() -> Result<()> {
 			.filter_map(|line| serde_json::from_str(line).ok())
 			.collect())
 	};
-	let store = |lines: &[Value]| lines.iter().find(|line| line["store"].is_string()).cloned();
+	let store = |lines: &[Value]| {
+		lines
+			.iter()
+			.find(|line| line["galaxy"].is_object())
+			.cloned()
+	};
 
 	run(&["init"])?;
 	run(&["configure-scope", "--all"])?;
@@ -54,21 +59,14 @@ async fn a_root_changes_to_the_typed_tables_and_reports_them() -> Result<()> {
 		"--disk-floor-only",
 	];
 	run(&[&guarded[..], &budget].concat())?;
-	run(&["migrate"])?;
 	let before = store(&run(&["status"])?).context("status")?;
-	assert_eq!(
-		(&before["store"], &before["typed"]),
-		(&json!("retained"), &Value::Null)
-	);
-	assert!(run(&["configure-store", "typed"]).is_err());
-
+	assert_eq!(before, json!({"galaxy": {"ready": false, "tables": null}}));
+	assert!(run(&[&guarded[..], &["worker", "--once"]].concat()).is_err());
+	run(&["migrate"])?;
 	let mut db = database.connect().await?;
-	edda_galaxy_store::install(&mut db).await?;
-	let changed = run(&["configure-store", "typed"])?;
-	assert_eq!(changed[0]["changed"], true);
 
 	// The service script runs `migrate` before each start, which also updates the
-	// typed schema.
+	// tables.
 	sqlx::raw_sql(
 		"ALTER TABLE galaxy.station DROP COLUMN market_system;
 		DELETE FROM galaxy.migration WHERE version = 78",
@@ -76,20 +74,17 @@ async fn a_root_changes_to_the_typed_tables_and_reports_them() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	let outdated = store(&run(&["status"])?).context("status")?;
-	assert_eq!(outdated["typed_ready"], false);
+	assert_eq!(outdated["galaxy"]["ready"], false);
 	run(&["migrate"])?;
 
 	run(&[&guarded[..], &["worker", "--once"]].concat())?;
 	run(&[&guarded[..], &["replay", "--apply"]].concat())?;
 	let after = store(&run(&["status"])?).context("status")?;
-	assert_eq!(after["store"], "typed");
-	assert_eq!(after["typed_ready"], true);
-	assert_eq!(after["typed"]["estimated_rows"]["system"], 0);
+	assert_eq!(after["galaxy"]["ready"], true);
+	assert_eq!(after["galaxy"]["tables"]["estimated_rows"]["system"], 0);
 	run(&["status", "--spansh-coverage"])?;
 	run(&["storage-report"])?;
 	run(&["preflight", "--required-bytes", "1", "--reserve-bytes", "1"])?;
-	let back = run(&["configure-store", "retained"])?;
-	assert_eq!(back[0]["deleted_messages"], 0);
 	drop(db);
 	pg.stop().await
 }

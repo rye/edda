@@ -326,9 +326,9 @@ fn bounds_gap_download_retention_without_touching_manual_archives() -> Result<()
 #[cfg(unix)]
 mod postgres {
 	use super::*;
-	use crate::{StorageLimit, budget, configure_scope, init, reporting, storage::atomic};
 	use bzip2::{Compression, write::BzEncoder};
-	use std::{cell::RefCell, collections::HashMap, time::Duration};
+	use edda_test_support::IsolatedPostgres;
+	use std::{cell::RefCell, collections::HashMap};
 
 	fn archive(records: &[Value]) -> Result<Vec<u8>> {
 		let mut encoder = BzEncoder::new(Vec::new(), Compression::fast());
@@ -395,438 +395,93 @@ mod postgres {
 		}
 	}
 
-	fn observation(event: &str, timestamp: &str, population: u64) -> Value {
-		json!({
-			"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
-			"header":{"gameversion":"4.0"},
-			"message":{"event":event,"timestamp":timestamp,"StarSystem":"Fixture",
-				"SystemAddress":1,"StarPos":[0,0,0],"Population":population},
-		})
-	}
-
-	async fn population(connection: &mut PgConnection) -> Result<i64> {
-		Ok(sqlx::query_scalar("SELECT (data->>'population')::bigint FROM edda_galaxy.entity WHERE kind = 'system' AND key = '1'")
-			.fetch_one(connection).await?)
-	}
-
-	#[tokio::test(flavor = "multi_thread")]
-	#[ignore = "explicit owned PostgreSQL and injected archive fixture proof"]
-	#[expect(
-		clippy::too_many_lines,
-		reason = "one fixture walks the failure, resume, rerun and status sequence"
-	)]
-	async fn gap_fill_preserves_precedence_and_resumes_after_commit() -> Result<()> {
-		let pg =
-			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
-		let database = pg.create_database().await?;
-		let mut connection = database.connect().await?;
-		let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
-		socket_url.set_path(database.name());
-		socket_url
-			.query_pairs_mut()
-			.append_pair(
-				"host",
-				pg.socket_dir().to_str().context("fixture socket path")?,
-			)
-			.append_pair("port", &database.options().get_port().to_string())
-			.append_pair("user", database.options().get_username());
-		let url = Some(socket_url.to_string());
-		edda_galaxy::migrate(&mut connection).await?;
-		edda_galaxy::migrate(&mut connection).await?;
-		let root = tempfile::tempdir()?;
-		let root = root.path();
-		init(root)?;
-		configure_scope(root, Scope::All { all: true })?;
-		let baseline = root.join("baseline.part");
-		std::fs::write(&baseline, [])?;
-		budget::configure(
-			root,
-			&budget::tests::anchor(1),
-			vec![],
-			0,
-			Some(baseline),
-			StorageLimit::default(),
-		)?;
-		let pinned = json!({"fixture": "existing manual catch-up plan"});
-		atomic(&root.join("catch-up-plan.json"), &pinned)?;
-		let first = day("2024-05-01");
-		let now = instant("2024-05-02T03:00:00Z");
-		capture(root, "capture_receipt", "2024-05-01T02:00:00Z")?;
-		capture(root, "capture_stop", "2024-05-01T03:00:00Z")?;
-		capture(root, "capture_receipt", "2024-05-01T09:00:00Z")?;
-		let live = observation("FSDJump", "2024-05-01T07:00:00Z", 70);
-		{
-			let mut queue = crate::spool::Queue::open(root, 10_000, 0)?;
-			queue.push_batch(&[crate::spool::Record::encode(
-				&live,
-				instant("2024-05-01T07:01:00Z").into(),
-			)?])?;
-		}
-		let guard = ResourceGuard {
-			no_skip_replays: false,
-			root: root.into(),
-			database_volume: None,
-			reserve: 0,
-			reporting: reporting::Config::new(None, None),
-			fence: None,
-			hosted: false,
-		};
-		crate::worker(
-			root,
-			url.as_deref(),
-			true,
-			None,
-			crate::checkpoint::Policy::default(),
-			None,
-			&guard,
-			crate::Patience::standard(),
-		)
-		.await?;
-		let mut archived_live = live;
-		archived_live["header"]["gatewayTimestamp"] = json!("2024-05-01T07:01:00Z");
-		let earlier = observation("FSDJump", "2024-05-01T06:00:00Z", 60);
-		let later = observation("Location", "2024-05-01T08:00:00Z", 80);
-		let location_url = || probe(first, "Journal.Location").url;
-		// In the order of the projector's list, which is also that of the probes.
-		let by_name_urls = || {
-			[
-				"Commodity",
-				"Outfitting",
-				"Shipyard",
-				"CAPI.FCMaterials",
-				"Journal.FCMaterials",
-			]
-			.map(|f| probe(first, f).url)
-		};
-		let [commodity_url, stock_urls @ ..] = by_name_urls();
-		let request = |method| move |url| (method, url);
-		let probes = || {
-			[location_url()]
-				.into_iter()
-				.chain(by_name_urls())
-				.map(request("HEAD"))
-		};
-		let fixture = Fixture::new(HashMap::from([
-			(
-				(first, "Journal.FSDJump"),
-				archive(&[archived_live, earlier])?,
-			),
-			((first, "Journal.Location"), archive(&[later])?),
-			(
-				(first, "Commodity"),
-				archive(&[json!({
-					"$schemaRef": "https://eddn.edcd.io/schemas/commodity/3",
-					"header": {"gameversion": "4.0"},
-					"message": {"marketId": 9, "systemName": "Unknown fixture system", "timestamp": "2024-05-01T08:00:00Z"},
-				})])?,
-			),
-			(
-				(first, "Outfitting"),
-				archive(&[json!({
-					"$schemaRef": "https://eddn.edcd.io/schemas/outfitting/2",
-					"header": {"gameversion": "4.0"},
-					"message": {"marketId": 9, "systemName": "Fixture", "stationName": "Port",
-						"timestamp": "2024-05-01T08:00:00Z", "modules": ["Int_Fixture"]},
-				})])?,
-			),
-			// The same day's outfitting file is the first to name this station.
-			(
-				(first, "CAPI.FCMaterials"),
-				archive(&[json!({
-					"$schemaRef": "https://eddn.edcd.io/schemas/fcmaterials_capi/1",
-					"header": {"gameversion": "CAPI-Live-market"},
-					"message": {"event": "FCMaterials", "MarketID": 9, "CarrierID": "AAA-00A",
-						"timestamp": "2024-05-01T08:00:00Z",
-						"Items": {"sales": {"1": {"id": 1, "name": "a", "price": 1, "stock": 1}}}},
-				})])?,
-			),
-		]))?;
-		fixture
-			.unavailable
-			.borrow_mut()
-			.insert((first, "Journal.Location"));
-		let run = || {
-			fill_at(
-				&guard,
-				url.as_deref(),
-				options(),
-				now,
-				async |date, family| Ok(fixture.probe(date, family)),
-				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
-			)
-		};
-		let report = run().await?;
-		assert_eq!(
-			report["archive_gap_fill"]["pending_archives"][0]["state"],
-			"gap pending archive"
-		);
-		assert_eq!(population(&mut connection).await?, 70);
-		let duplicate_count: i64 = sqlx::query_scalar("SELECT duplicate_messages FROM edda_galaxy.archive_receipt WHERE day=$1 AND family='Journal.FSDJump'")
-			.bind(first).fetch_one(&mut connection).await?;
-		assert_eq!(duplicate_count, 1);
-		let initial_requests = fixture.drain_requests();
-		assert!(
-			!initial_requests
-				.iter()
-				.any(|(_, file)| by_name_urls().contains(file))
-		);
-
-		// Fail between committing projection and inserting its ledger receipt.
-		sqlx::raw_sql(
-			"ALTER TABLE edda_galaxy.archive_receipt ADD CHECK (family <> 'Journal.Location')",
-		)
-		.execute(&mut connection)
-		.await?;
-		fixture.unavailable.borrow_mut().clear();
-		assert!(format!("{:#}", run().await.unwrap_err()).contains("archive_receipt"));
-		assert_eq!(population(&mut connection).await?, 80);
-		assert_eq!(fs::read_dir(root.join("gap-archives"))?.count(), 1);
-		let interrupted_requests = fixture.drain_requests();
-		assert_eq!(
-			interrupted_requests,
-			probes()
-				.chain([("GET", location_url())])
-				.collect::<Vec<_>>()
-		);
-
-		sqlx::raw_sql(
-			"ALTER TABLE edda_galaxy.archive_receipt DROP CONSTRAINT archive_receipt_family_check",
-		)
-		.execute(&mut connection)
-		.await?;
-		// Without their table, station lists stay pending and the rest completes.
-		sqlx::raw_sql(
-			"DROP TABLE edda_galaxy.station_stock;
-			 DELETE FROM edda_galaxy.migration WHERE version=63",
-		)
-		.execute(&mut connection)
-		.await?;
-		let report = run().await?;
-		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 2);
-		assert_eq!(
-			report["archive_gap_fill"]["pending_archives"],
-			json!(
-				[
-					"Outfitting",
-					"Shipyard",
-					"CAPI.FCMaterials",
-					"Journal.FCMaterials"
-				]
-				.map(
-					|family| json!({"day":first,"family":family,"state":"gap pending migration 0063"})
-				)
-			)
-		);
-		assert_eq!(
-			report["archive_gap_fill"]["deferred_archives"],
-			json!([{"day": first, "family": "Commodity", "deferred_messages": 1}])
-		);
-		let requests = fixture.drain_requests();
-		assert_eq!(
-			requests,
-			probes()
-				.chain([("GET", commodity_url.clone())])
-				.collect::<Vec<_>>()
-		);
-		edda_galaxy::migrate(&mut connection).await?;
-		let report = run().await?;
-		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 4);
-		assert_eq!(
-			fixture.drain_requests(),
-			["HEAD", "GET"]
-				.into_iter()
-				.flat_map(|method| stock_urls.iter().cloned().map(request(method)))
-				.collect::<Vec<_>>()
-		);
-		let stored: Vec<String> =
-			sqlx::query_scalar("SELECT symbols[1] FROM edda_galaxy.station_stock ORDER BY kind")
-				.fetch_all(&mut connection)
-				.await?;
-		assert_eq!(stored, ["a", "int_fixture"]);
-		let duplicate_count: i64 = sqlx::query_scalar("SELECT duplicate_messages FROM edda_galaxy.archive_receipt WHERE day=$1 AND family='Journal.Location'")
-			.bind(first).fetch_one(&mut connection).await?;
-		assert_eq!(duplicate_count, 1);
-		assert_eq!(population(&mut connection).await?, 80);
-		assert_eq!(run().await?["archive_gap_fill"]["completed_artifacts"], 0);
-		assert_eq!(fixture.drain_requests(), []);
-		assert_eq!(fs::read_dir(root.join("gap-archives"))?.count(), 0);
-
-		let pending_at = Utc::now()
-			.date_naive()
-			.and_hms_opt(0, 0, 0)
-			.unwrap()
-			.and_utc();
-		capture_at(root, "capture_loss", pending_at)?;
-		let status = super::super::status(root, Some(&mut connection))
-			.await?
-			.unwrap();
-		assert_eq!(status["archive_gaps"]["filled_days"], json!([first]));
-		assert_eq!(
-			status["archive_gaps"]["pending_days"][0]["state"],
-			"gap pending archive"
-		);
-		assert_eq!(
-			crate::storage::load::<Value>(&root.join("catch-up-plan.json"))?,
-			pinned
-		);
-
-		drop(connection);
-		sqlx::query(sqlx::AssertSqlSafe(format!(
-			"DROP DATABASE {} WITH (FORCE)",
-			database.name()
-		)))
-		.execute(&mut pg.connect().await?)
-		.await?;
-		Ok(())
-	}
-
-	/// The typed tables fill from the same archives, into receipts of their own.
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]
-	async fn gaps_fill_the_typed_tables() -> Result<()> {
-		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
-		let mut typed = crate::typed_tests::Fixture::start(&pg).await?;
+	async fn gaps_are_filled_once_and_after_a_failure() -> Result<()> {
+		let mut pg = IsolatedPostgres::start().await?;
+		let mut galaxy = crate::typed_tests::Fixture::start(&pg).await?;
+		let root = galaxy.root().to_owned();
 		let first = day("2024-05-01");
 		for (event, at) in [
 			("capture_receipt", "2024-05-01T02:00:00Z"),
 			("capture_stop", "2024-05-01T03:00:00Z"),
 			("capture_receipt", "2024-05-01T09:00:00Z"),
 		] {
-			capture(typed.root(), event, at)?;
+			capture(&root, event, at)?;
 		}
 		let jump = |hour: u32, population| {
 			let at = format!("2024-05-01T{hour:02}:00:00Z");
 			crate::typed_tests::jump(9, &at, population)
 		};
 		// The tables already have a newer report than one of the archive.
-		typed.push(&jump(7, 70))?;
-		typed.drain().await?;
+		galaxy.push(&jump(7, 70))?;
+		galaxy.drain().await?;
 		let fixture = Fixture::new(HashMap::from([
 			((first, "Journal.FSDJump"), archive(&[jump(6, 60)])?),
 			((first, "Journal.Location"), archive(&[jump(8, 80)])?),
 		]))?;
-		let mut filled = Vec::new();
-		for _ in 0..2 {
+		fixture
+			.unavailable
+			.borrow_mut()
+			.insert((first, "Journal.Location"));
+		let guard = galaxy.guard.clone();
+		let url = galaxy.url.clone();
+		let run = async || -> Result<Value> {
 			let report = fill_at(
-				&typed.guard,
-				Some(&typed.url),
-				options(),
-				instant("2024-05-02T03:00:00Z"),
-				async |date, family| Ok(fixture.probe(date, family)),
-				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
-			)
-			.await?;
-			let report = &report["archive_gap_fill"];
-			for pending in report["pending_archives"].as_array().context("pending")? {
-				assert_eq!(
-					pending["state"],
-					"the typed tables have no place for these messages"
-				);
-			}
-			filled.push(report["completed_artifacts"].as_i64().context("filled")?);
-			assert_eq!(typed.population(9).await?, 80);
-		}
-		let receipts = "SELECT count(*) FROM edda_galaxy.archive_receipt";
-		assert_eq!(filled, [typed.count(receipts).await?, 0]);
-		assert!(filled[0] >= 2);
-		drop(typed);
-		pg.stop().await?;
-		Ok(())
-	}
-
-	/// An archive must not get a receipt while there is no table for its data.
-	#[tokio::test(flavor = "multi_thread")]
-	#[ignore = "explicit owned PostgreSQL fixture proof"]
-	async fn exobiology_gaps_stay_pending_until_the_table_exists() -> Result<()> {
-		let pg =
-			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
-		let database = pg.create_database().await?;
-		let mut connection = database.connect().await?;
-		let mut url = reqwest::Url::parse("postgresql:///postgres")?;
-		url.set_path(database.name());
-		url.query_pairs_mut()
-			.append_pair(
-				"host",
-				pg.socket_dir().to_str().context("fixture socket path")?,
-			)
-			.append_pair("port", &database.options().get_port().to_string())
-			.append_pair("user", database.options().get_username());
-		edda_galaxy::migrate(&mut connection).await?;
-		let root = tempfile::tempdir()?;
-		let root = root.path();
-		init(root)?;
-		configure_scope(root, Scope::All { all: true })?;
-		let baseline = root.join("baseline.part");
-		fs::write(&baseline, [])?;
-		budget::configure(
-			root,
-			&budget::tests::anchor(1),
-			vec![],
-			0,
-			Some(baseline),
-			StorageLimit::default(),
-		)?;
-		let first = day("2024-05-01");
-		capture(root, "capture_receipt", "2024-05-01T02:00:00Z")?;
-		capture(root, "capture_stop", "2024-05-01T03:00:00Z")?;
-		capture(root, "capture_receipt", "2024-05-01T09:00:00Z")?;
-		let guard = ResourceGuard {
-			no_skip_replays: false,
-			root: root.into(),
-			database_volume: None,
-			reserve: 0,
-			reporting: reporting::Config::new(None, None),
-			fence: None,
-			hosted: false,
-		};
-		let mut scan = observation("ScanOrganic", "2024-05-01T06:00:00Z", 0);
-		scan["$schemaRef"] = json!("https://eddn.edcd.io/schemas/scanorganic/1");
-		for (field, value) in [
-			("BodyID", json!(1)),
-			("ScanType", json!("Log")),
-			("Genus", json!("$Genus;")),
-			("Species", json!("$Species;")),
-		] {
-			scan["message"][field] = value;
-		}
-		let family = organic::ARCHIVE_FAMILY;
-		let fixture = Fixture::new(HashMap::from([((first, family), archive(&[scan])?)]))?;
-		let run = || {
-			fill_at(
 				&guard,
-				Some(url.as_str()),
+				Some(&url),
 				options(),
 				instant("2024-05-02T03:00:00Z"),
 				async |date, family| Ok(fixture.probe(date, family)),
 				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
 			)
+			.await?;
+			Ok(report["archive_gap_fill"].clone())
 		};
-		let receipts = "SELECT count(*) FROM edda_galaxy.archive_receipt WHERE family=$1";
+		let is_location = |pending: &&Value| pending["family"] == "Journal.Location";
+		let report = run().await?;
+		let pending = report["pending_archives"].as_array().context("pending")?;
+		let location = pending
+			.iter()
+			.find(is_location)
+			.context("pending archive")?;
+		assert_eq!(location["state"], "gap pending archive");
+		assert_eq!(galaxy.population(9).await?, 70);
 
-		sqlx::raw_sql(
-			"DROP TABLE edda_galaxy.body_organic;
-			 DELETE FROM edda_galaxy.migration WHERE version=67",
+		// Its messages are merged, and its receipt is not stored.
+		let receipt = async |db: &mut PgConnection, change: &str| {
+			let sql = format!("ALTER TABLE edda_galaxy.archive_receipt {change}");
+			sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(db).await
+		};
+		receipt(
+			&mut galaxy.db,
+			"ADD CONSTRAINT refuse CHECK (family <> 'Journal.Location')",
 		)
-		.execute(&mut connection)
 		.await?;
-		let report = run().await?;
-		assert_eq!(
-			report["archive_gap_fill"]["pending_archives"],
-			json!([{"day":first,"family":family,"state":"gap pending migration 0067"}])
-		);
-		let count: i64 = sqlx::query_scalar(receipts)
-			.bind(family)
-			.fetch_one(&mut connection)
-			.await?;
-		assert_eq!(count, 0);
+		fixture.unavailable.borrow_mut().clear();
+		assert!(format!("{:#}", run().await.unwrap_err()).contains("archive_receipt"));
+		assert_eq!(galaxy.population(9).await?, 80);
+		assert_eq!(fs::read_dir(root.join("gap-archives"))?.count(), 1);
+		receipt(&mut galaxy.db, "DROP CONSTRAINT refuse").await?;
 
-		edda_galaxy::migrate(&mut connection).await?;
 		let report = run().await?;
-		assert_eq!(report["archive_gap_fill"]["completed_artifacts"], 1);
-		let species: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.body_organic")
-			.fetch_one(&mut connection)
-			.await?;
-		assert_eq!(species, 1);
-		Ok(())
+		assert!(report["completed_artifacts"].as_u64() >= Some(1));
+		for pending in report["pending_archives"].as_array().context("pending")? {
+			assert_eq!(
+				pending["state"],
+				"the galaxy tables have no place for these messages"
+			);
+		}
+		assert_eq!(galaxy.population(9).await?, 80);
+		assert_eq!(fs::read_dir(root.join("gap-archives"))?.count(), 0);
+		fixture.drain_requests();
+		assert_eq!(run().await?["completed_artifacts"], 0);
+
+		let status = super::super::status(&root, Some(&mut galaxy.db))
+			.await?
+			.context("status")?;
+		assert_eq!(status["archive_gaps"]["pending_days"], json!([]));
+		drop(galaxy);
+		pg.stop().await
 	}
 }

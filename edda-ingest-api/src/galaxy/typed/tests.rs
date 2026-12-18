@@ -98,7 +98,7 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	sqlx::raw_sql("CREATE ROLE typed_reader LOGIN")
 		.execute(&mut db)
 		.await?;
@@ -305,8 +305,8 @@ async fn readers_with_other_rights_are_refused(
 ) -> anyhow::Result<()> {
 	for (allow, forbid) in [
 		(
-			"GRANT UPDATE ON edda_galaxy.entity TO typed_reader",
-			"REVOKE UPDATE ON edda_galaxy.entity FROM typed_reader",
+			"GRANT UPDATE ON galaxy.system TO typed_reader",
+			"REVOKE UPDATE ON galaxy.system FROM typed_reader",
 		),
 		(
 			"CREATE FUNCTION edda_galaxy.unsafe_fixture() RETURNS integer

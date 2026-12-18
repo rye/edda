@@ -6,7 +6,7 @@ import { parseExact, type EddnStatusFeed } from "../src/next/feeds";
 import { postgresAvailable, startCluster } from "./postgres-cluster";
 
 const database = "edda_test_ui_eddn";
-const migration = resolve(import.meta.dir, "../../../migrations/0058_galaxy_eddn_worker_status.sql");
+const migration = resolve(import.meta.dir, "../../../migrations/0085_galaxy_operations.sql");
 let cluster: Awaited<ReturnType<typeof startCluster>> | undefined;
 let pool: SQL;
 
@@ -25,8 +25,6 @@ describe.skipIf(!postgresAvailable)("EDDN status on an isolated PostgreSQL (need
 	});
 
 	test("reports the migration, an empty table, workers with database ages, and refused or slow reads", async () => {
-		expect((await read()).status).toBe("migration_required");
-		await pool.unsafe("CREATE SCHEMA edda_galaxy");
 		expect((await read()).status).toBe("migration_required");
 		await pool.file(migration);
 		expect((await read()).status).toBe("no_worker_status");
@@ -54,9 +52,8 @@ describe.skipIf(!postgresAvailable)("EDDN status on an isolated PostgreSQL (need
 		expect(malformed.last_durable_age_seconds).toBeNull();
 		expect(silent).toMatchObject({ listener: null, last_durable_age_seconds: null });
 
-		// A column this server does not know passes through.
-		await pool.unsafe(`ALTER TABLE edda_galaxy.eddn_worker_status ADD COLUMN outcomes jsonb;
-			UPDATE edda_galaxy.eddn_worker_status SET outcomes = '{"spool":{"bytes":450,"quota_bytes":1000,"file_bytes":9007199254740993}}' WHERE host = 'worker-a'`);
+		// The worker's outcome counts pass through.
+		await pool.unsafe(`UPDATE edda_galaxy.eddn_worker_status SET outcomes = '{"spool":{"bytes":450,"quota_bytes":1000,"file_bytes":9007199254740993}}' WHERE host = 'worker-a'`);
 		const extended = (await read()).workers!;
 		expect(extended[0].outcomes).toEqual({ spool: { bytes: 450, quota_bytes: 1000, file_bytes: "9007199254740993" } });
 		expect(extended[1].outcomes).toBeNull();

@@ -92,7 +92,7 @@ def main():
             tests('edda-reader-client')
             tests('edda-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
         else:
-            tests('edda-galaxy', 'postgres', 'eddn_identity', 'online_migration')
+            tests('edda-galaxy')
             tests('edda-galaxy-store', 'postgres')
             tests('edda-galaxy-search', 'directory', 'exploration', 'postgres', 'stations')
             tests('edda-galaxy-sync')

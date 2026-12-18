@@ -60,19 +60,19 @@ test("generates common log and linear axes, latency units and nearest hover wind
 });
 
 test("phase colors follow the entity, and defaults pick the preferred phases from both sources", () => {
-	const known = ["chunk_write", "commit", "checkpoint", "decode", "entity_upsert", "evidence_insert", "entity_lock", "evidence_refs"];
+	const known = ["apply", "commit", "checkpoint", "decode", "entity_upsert", "evidence_insert", "entity_lock", "evidence_refs"];
 	expect(known.map(name => phaseTone(name, "import"))).toEqual(known.map((_, slot) => `hue-${slot}`));
-	for (const name of ["apply", "evidence_prune", "record_chunk", "record_location", "record_maintenance", "unknown_phase"]) {
+	for (const name of ["evidence_prune", "record_chunk", "record_location", "record_maintenance", "unknown_phase"]) {
 		expect(phaseTone(name, "import")).toMatch(/^hue-[0-7] marked$/);
 	}
 	expect(phaseTone("commit", "eddn")).toBe("hue-1 source-eddn");
 	expect(phaseTone("unknown_phase", "import")).toBe(phaseTone("unknown_phase", "import"));
 	const point = { window_end: 60, p50_micros: 1, max_micros: 2 };
-	const phases = timingPhases(["decode", "commit", "chunk_write", "checkpoint"].flatMap(phase => ["import", "eddn"].map(source_kind =>
+	const phases = timingPhases(["decode", "commit", "apply", "checkpoint"].flatMap(phase => ["import", "eddn"].map(source_kind =>
 		({ source_kind, phase, latest: point, trend: [point] }))));
 	expect(phases.find(phase => phase.phase === "commit" && phase.source_kind === "eddn")?.label).toBe("eddn · commit");
 	const defaults = [...defaultSeries(phases)].map(id => JSON.parse(id.slice(0, id.lastIndexOf(":")))[1] + id.slice(id.lastIndexOf(":")));
-	expect(new Set(defaults)).toEqual(new Set(["chunk_write", "commit", "checkpoint"].flatMap(name =>
+	expect(new Set(defaults)).toEqual(new Set(["apply", "commit", "checkpoint"].flatMap(name =>
 		[`${name}:p99_micros`, `${name}:max_micros`])));
 	expect(defaults).toHaveLength(12);
 });

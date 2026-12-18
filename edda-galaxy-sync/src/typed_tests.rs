@@ -1,12 +1,8 @@
-//! The typed tables as the only ones that a root fills. These databases no longer
-//! have the tables that they replace, unless a test changes back to those.
+//! Messages, dumps and archives that end up in the same tables.
 use crate::{
 	Artifact, ImportMode, MonthMode, Patience, Progress, ResourceGuard, atomic, checkpoint,
-	configure_scope, db, import_with_shutdown, init, maintenance, replay, reporting,
-	scope::Scope,
-	spansh_chain, spool, storage,
-	store::{self, Store},
-	worker,
+	configure_scope, db, import_with_shutdown, init, maintenance, replay, reporting, scope::Scope,
+	spansh_chain, spool, storage, store, worker,
 };
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -20,15 +16,15 @@ const ADDRESS: u64 = 2_557_351_138_058;
 const PORT: i64 = 128_000_000;
 
 /// A system beside the one at [`ADDRESS`], which has the number 9.
-fn address(number: u64) -> u64 {
+pub(crate) fn address(number: u64) -> u64 {
 	(ADDRESS & ((1 << 38) - 1)) | (number << 38)
 }
 
-fn name(number: u64) -> String {
+pub(crate) fn name(number: u64) -> String {
 	format!("Col 359 Sector IL-V c3-{number}")
 }
 
-fn envelope(schema: &str, message: &Value) -> Value {
+pub(crate) fn envelope(schema: &str, message: &Value) -> Value {
 	json!({"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
 		"header": {"gameversion": "4.5.0.0"}, "message": message})
 }
@@ -44,7 +40,7 @@ pub(crate) fn jump(number: u64, at: &str, population: i64) -> Value {
 	)
 }
 
-fn trade(number: u64, at: &str, price: i32) -> Value {
+pub(crate) fn trade(number: u64, at: &str, price: i32) -> Value {
 	envelope(
 		"commodity/3",
 		&json!({"timestamp": at, "systemName": name(number), "stationName": "Example Port",
@@ -53,7 +49,7 @@ fn trade(number: u64, at: &str, price: i32) -> Value {
 	)
 }
 
-fn record(number: u64, at: &str, population: i64) -> Value {
+pub(crate) fn record(number: u64, at: &str, population: i64) -> Value {
 	json!({"id64": address(number), "name": name(number), "date": at, "bodyCount": 1,
 		"population": population, "allegiance": "Independent", "government": "Democracy",
 		"primaryEconomy": "High Tech", "secondaryEconomy": "Refinery", "security": "Low",
@@ -62,19 +58,13 @@ fn record(number: u64, at: &str, population: i64) -> Value {
 
 pub(crate) struct Fixture {
 	pub(crate) url: String,
-	db: PgConnection,
+	pub(crate) db: PgConnection,
 	directory: tempfile::TempDir,
 	pub(crate) guard: ResourceGuard,
 }
 
 impl Fixture {
 	pub(crate) async fn start(pg: &IsolatedPostgres) -> Result<Self> {
-		let mut fixture = Self::with_retained(pg).await?;
-		edda_galaxy::drop_retained(&mut fixture.db, &Value::Null).await?;
-		Ok(fixture)
-	}
-
-	async fn with_retained(pg: &IsolatedPostgres) -> Result<Self> {
 		let database = pg.create_database().await?;
 		let url = format!(
 			"postgresql:///{}?host={}&port={}&user={}",
@@ -84,14 +74,12 @@ impl Fixture {
 			database.options().get_username()
 		);
 		let mut db = database.connect().await?;
-		edda_galaxy::migrate(&mut db).await?;
-		edda_galaxy_store::install(&mut db).await?;
+		store::migrate(&mut db).await?;
 		let directory = tempfile::tempdir()?;
 		let root = directory.path();
 		init(root)?;
-		configure_scope(root, Scope::All { all: true })?;
+		configure_scope(root)?;
 		let guard = ResourceGuard {
-			no_skip_replays: false,
 			root: root.into(),
 			database_volume: Some(root.into()),
 			reserve: 1,
@@ -102,7 +90,6 @@ impl Fixture {
 		let limit = guard.storage_limit(None, true, Some(1))?;
 		let anchor = crate::budget::tests::anchor(1);
 		crate::budget::configure(root, &anchor, vec![], 0, None, limit)?;
-		store::configure(root, Store::Typed, &mut db).await?;
 		Ok(Self {
 			url,
 			db,
@@ -123,16 +110,20 @@ impl Fixture {
 
 	/// Merges the messages that wait.
 	pub(crate) async fn drain(&self) -> Result<()> {
-		worker(
+		self.work(None, Patience::standard()).await
+	}
+
+	pub(crate) async fn work(&self, replay: Option<u64>, patience: Patience) -> Result<()> {
+		Box::pin(worker(
 			self.root(),
 			Some(&self.url),
 			true,
-			None,
+			replay,
 			checkpoint::Policy::default(),
 			None,
 			&self.guard,
-			Patience::standard(),
-		)
+			patience,
+		))
 		.await
 	}
 
@@ -184,7 +175,7 @@ impl Fixture {
 	}
 
 	fn progress(&self, artifact: &Artifact) -> Result<Progress> {
-		let intake = store::intake(self.root(), &Scope::All { all: true })?;
+		let intake = Scope::ALL.intake();
 		let path = format!("imports/{}-{intake}.json", artifact.id());
 		Progress::load(&self.root().join(path), &intake)
 	}
@@ -418,25 +409,20 @@ async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit isolated PostgreSQL fixture"]
-async fn a_change_of_tables_takes_over_what_they_have() -> Result<()> {
+async fn a_root_goes_on_where_the_tables_are() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
-	let mut fixture = Fixture::with_retained(&pg).await?;
-	let root = fixture.root().to_owned();
-	let switch =
-		async |fixture: &mut Fixture, store| store::configure(&root, store, &mut fixture.db).await;
-	switch(&mut fixture, Store::Retained).await?;
+	let mut fixture = Fixture::start(&pg).await?;
 	for number in 20..24 {
 		fixture.push(&jump(number, "2026-12-10T12:00:00Z", 1_000))?;
 	}
-	// The other tables have three messages, and the typed ones have two.
-	atomic(&root.join("ack.json"), &3)?;
+	// The root acknowledged three messages, and the tables have two.
+	atomic(&fixture.root().join("ack.json"), &3)?;
 	let merged = fixture.artifact("day", &[record(9, "2026-12-10T18:00:00Z", 1_100)])?;
 	let skipped = fixture.artifact("week", &[record(9, "2026-12-10T18:00:00Z", 1_100)])?;
 	for (source, position) in [
 		("eddn".into(), 2),
 		(spansh_chain::source(&merged.id()), 1),
 		(spansh_chain::source(&skipped.id()), 0),
-		(spansh_chain::source("unknown"), 1),
 	] {
 		sqlx::query("INSERT INTO galaxy.source_position (source, position) VALUES ($1, $2)")
 			.bind(source)
@@ -445,43 +431,24 @@ async fn a_change_of_tables_takes_over_what_they_have() -> Result<()> {
 			.await?;
 	}
 
-	let busy = storage::lock(&root, "worker.lock")?;
-	assert!(switch(&mut fixture, Store::Typed).await.is_err());
-	drop(busy);
-	let report = switch(&mut fixture, Store::Typed).await?;
-	assert_eq!(report["ack"], 3);
-	assert_eq!(report["dumps"]["known"], 2);
-	assert_eq!(report["dumps"]["without_manifest"], json!(["unknown"]));
-	assert_eq!(report["dumps"]["covered_until"], "2026-12-10T22:00:00Z");
-	assert_eq!(switch(&mut fixture, Store::Typed).await?["changed"], false);
-
 	// Neither dump is merged again, and the one left out stays marked.
 	fixture.import(&merged).await?;
 	fixture.import(&skipped).await?;
-	assert_eq!(
-		fixture.count("SELECT count(*) FROM galaxy.system").await?,
-		0
-	);
+	let systems = "SELECT count(*) FROM galaxy.system";
+	assert_eq!(fixture.count(systems).await?, 0);
 	let zero = "SELECT count(*) FROM galaxy.source_position WHERE position = 0";
 	assert_eq!(fixture.count(zero).await?, 1);
 
 	fixture.drain().await?;
-	assert_eq!(storage::ack(&root)?, 4);
-	let systems = "SELECT count(*) FROM galaxy.system";
+	assert_eq!(storage::ack(fixture.root())?, 4);
 	assert_eq!(fixture.count(systems).await?, 2);
 
-	let status = store::status(&root, &mut fixture.db).await?;
-	assert_eq!(status["store"], "typed");
-	assert_eq!(status["typed_ready"], true);
-	assert_eq!(status["typed"]["messages_through"], 4);
-	assert_eq!(status["typed"]["dumps_left_out"], 1);
-
-	// On the way back, the other tables get what they missed.
-	let report = switch(&mut fixture, Store::Retained).await?;
-	assert_eq!(
-		(&report["ack"], &report["deleted_messages"]),
-		(&json!(3), &json!(0))
-	);
+	let status = store::status(&mut fixture.db).await?;
+	let status = &status["galaxy"];
+	assert_eq!(status["ready"], true);
+	assert_eq!(status["tables"]["messages_through"], 4);
+	assert_eq!(status["tables"]["dumps"], 1);
+	assert_eq!(status["tables"]["dumps_left_out"], 1);
 	drop(fixture);
 	pg.stop().await?;
 	Ok(())
@@ -606,7 +573,6 @@ async fn maintain_merges_messages_and_dumps_and_reports_both() -> Result<()> {
 		JOIN edda_galaxy.maintenance_status m ON m.chain_state->>'scope_hash' = p.scope_hash
 		WHERE p.complete AND p.ordinal = 1";
 	assert_eq!(fixture.count(imported).await?, 1);
-	assert!(!root.join("spansh-coverage.json").exists());
 
 	// A new process has nothing left to do.
 	maintenance::run(config(true), std::future::pending()).await?;
@@ -625,5 +591,27 @@ async fn maintain_merges_messages_and_dumps_and_reports_both() -> Result<()> {
 	assert_eq!(receive.iter().collect::<Vec<u64>>(), [1]);
 	drop(fixture);
 	pg.stop().await?;
+	Ok(())
+}
+
+#[test]
+fn the_model_knows_every_message_that_is_merged() -> Result<()> {
+	use edda_galaxy_model::eddn::{self, Message};
+	for family in edda_galaxy::projected_archive_families() {
+		for (schema, event) in edda_galaxy::archive_messages(family) {
+			let envelope = json!({
+				"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
+				"header": {"gameversion": "4.0.0.0"},
+				"message": {"event": event},
+			});
+			// A message without its fields may fail to read.
+			if let Ok(Message::Nothing(reason)) = eddn::read(envelope.to_string().as_bytes()) {
+				ensure!(
+					reason != eddn::UNKNOWN_SCHEMA && reason != eddn::UNKNOWN_EVENT,
+					"{schema} {event:?}: {reason}"
+				);
+			}
+		}
+	}
 	Ok(())
 }

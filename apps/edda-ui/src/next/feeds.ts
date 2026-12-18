@@ -221,7 +221,7 @@ export interface EddnWorker {
 	listener?: EddnListener | null;
 	started_at: string;
 	updated_at: string;
-	/** Absent before migration 0061. Null when the worker does not publish it. */
+	/** Null when the worker does not publish it. */
 	outcomes?: EddnOutcomes | null;
 	sample_age_seconds: number;
 	/** Null when the listener has not reported a valid time. Negative when its clock is ahead of the database's. */

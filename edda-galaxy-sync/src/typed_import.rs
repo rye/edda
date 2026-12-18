@@ -2,8 +2,9 @@
 //! messages go first between two parts.
 use crate::{
 	ArchiveImport, Artifact, CountedInput, InterruptibleInput, Progress, ResourceGuard, budget,
-	check_import_interrupt, checkpoint, chunks::Observations, decode, download::VerifiedArtifact,
-	parser, projection::classify, reporting, spansh_chain, storage::atomic, timed_checkpoint,
+	check_import_interrupt, checkpoint, decode, download::VerifiedArtifact,
+	observations::Observations, parser, projection::classify, reporting, spansh_chain,
+	storage::atomic, timed_checkpoint,
 };
 use anyhow::{Result, ensure};
 use edda_eddn::outcomes::Classification;

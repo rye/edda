@@ -86,6 +86,9 @@ pub(super) const APPLICATIONS: &[&str] = &[
 	"edda-ui",
 ];
 
+/// No program reads this section any more, but configuration files may have it.
+const FORMER_SECTION: &str = "galaxy-maintenance";
+
 pub(super) struct Profile {
 	path: PathBuf,
 	settings: toml::Table,
@@ -99,9 +102,7 @@ impl Profile {
 
 	fn new(path: PathBuf, settings: toml::Table) -> Result<Self> {
 		for (section, value) in &settings {
-			if APPLICATIONS.contains(&section.as_str())
-				|| section == super::GALAXY_MAINTENANCE_SECTION
-			{
+			if APPLICATIONS.contains(&section.as_str()) || section == FORMER_SECTION {
 				ensure!(
 					value.is_table(),
 					"application configuration sections must be tables"

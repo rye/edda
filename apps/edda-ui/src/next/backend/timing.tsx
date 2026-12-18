@@ -7,7 +7,7 @@ import { FeedStatus } from "../shared";
 import { seriesClass, TimingChart, type TimingSeries } from "../timing-chart";
 
 const noPoints: TimingPoint[] = [];
-const preferredPhases = ["chunk_write", "commit", "checkpoint"];
+const preferredPhases = ["apply", "commit", "checkpoint"];
 // Stored keys keep their earlier names so saved choices survive.
 const layoutKey = "edda-backfill-latency-layout";
 const seriesKey = "edda-ingest-latency-series";
@@ -33,13 +33,13 @@ function phasePoints(phase: Phase) {
 // The eight most-used write-timing phases (edda-galaxy `Phase`) own one hue each;
 // the defaults take slots 0-2, which stay distinct for every pair of hues.
 const phaseSlots: Record<string, number> = {
-	chunk_write: 0, commit: 1, checkpoint: 2, decode: 3,
+	apply: 0, commit: 1, checkpoint: 2, decode: 3,
 	entity_upsert: 4, evidence_insert: 5, entity_lock: 6, evidence_refs: 7,
 };
 // Remaining known phases reuse a slot plus point markers, chosen so a marked phase
 // shares its hue with a phase from a different stage of the write path.
 const markedSlots: Record<string, number> = {
-	apply: 3, evidence_prune: 5, record_chunk: 0, record_location: 1, record_maintenance: 2,
+	evidence_prune: 5, record_chunk: 0, record_location: 1, record_maintenance: 2,
 };
 
 export function phaseTone(name: string, sourceKind: string) {

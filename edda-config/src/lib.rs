@@ -511,77 +511,6 @@ fn append_bindings(
 	}
 }
 
-const GALAXY_MAINTENANCE_SECTION: &str = "galaxy-maintenance";
-
-/// Dump splitting policy for one Spansh publication tier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GalaxyShardPolicy {
-	pub systems: Option<std::num::NonZeroU64>,
-	pub index_systems: bool,
-	pub zstd_level: i32,
-}
-
-/// Load the configured dump splitting policy for a Spansh tier.
-///
-/// # Errors
-/// Returns an error if the configuration cannot be read, the tier is unknown,
-/// or the policy settings are invalid.
-pub fn galaxy_shard_policy(directory: &Path, tier: &str) -> Result<GalaxyShardPolicy> {
-	let path = std::env::var_os("EDDA_CONFIG").map(PathBuf::from);
-	let path = match path {
-		Some(path) => Some(directory.join(path)),
-		None => discover_shared(directory)?,
-	};
-	let config = path
-		.map(|path| read_table(&path, "edda.toml"))
-		.transpose()?;
-	shard_policy(config.as_ref(), tier)
-}
-
-fn shard_policy(config: Option<&toml::Table>, tier: &str) -> Result<GalaxyShardPolicy> {
-	let default = match tier {
-		"full" => Some(1_000_000),
-		"1month" => Some(10_000),
-		"7days" | "1day" => None,
-		_ => bail!("unknown Spansh tier {tier}"),
-	};
-	let table = config
-		.and_then(|config| config.get(GALAXY_MAINTENANCE_SECTION))
-		.and_then(|maintenance| maintenance.get("tiers"))
-		.and_then(|tiers| tiers.get(tier));
-	let systems = match table.and_then(|tier| tier.get("shard_systems")) {
-		None => default.and_then(std::num::NonZeroU64::new),
-		Some(value) if value.as_str() == Some("whole") => None,
-		Some(value) => Some(
-			value
-				.as_integer()
-				.and_then(|n| u64::try_from(n).ok())
-				.and_then(std::num::NonZeroU64::new)
-				.context("shard_systems must be a positive integer or whole")?,
-		),
-	};
-	let index_systems = table
-		.and_then(|tier| tier.get("index_systems"))
-		.map(|value| value.as_bool().context("index_systems must be a boolean"))
-		.transpose()?
-		.unwrap_or(tier != "full");
-	let zstd_level = table
-		.and_then(|tier| tier.get("zstd_level"))
-		.map(|value| {
-			value
-				.as_integer()
-				.filter(|level| (1..=22).contains(level))
-				.context("zstd_level must be an integer between 1 and 22")
-		})
-		.transpose()?
-		.unwrap_or(3);
-	Ok(GalaxyShardPolicy {
-		systems,
-		index_systems,
-		zstd_level: i32::try_from(zstd_level)?,
-	})
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -995,47 +924,5 @@ mod tests {
 		assert_eq!(explicit.server, "explicit");
 		assert_eq!(explicit.token_file, PathBuf::from("explicit.token"));
 		std::fs::remove_dir_all(root).unwrap();
-	}
-}
-
-#[cfg(test)]
-mod shard_policy_tests {
-	use super::*;
-
-	#[test]
-	fn applies_tier_defaults_and_overrides() -> Result<()> {
-		let config = toml::from_str(
-			r#"
-[galaxy-maintenance.tiers.full]
-shard_systems = 3
-index_systems = true
-zstd_level = 9
-[galaxy-maintenance.tiers."1month"]
-shard_systems = "whole"
-[galaxy-maintenance.tiers."7days"]
-shard_systems = 8
-index_systems = false
-[galaxy-maintenance.tiers."1day"]
-shard_systems = 1
-"#,
-		)?;
-		for (tier, default, override_count, index) in [
-			("full", Some(1_000_000), Some(3), true),
-			("1month", Some(10_000), None, true),
-			("7days", None, Some(8), false),
-			("1day", None, Some(1), true),
-		] {
-			let defaults = shard_policy(None, tier)?;
-			assert_eq!(defaults.systems.map(std::num::NonZeroU64::get), default);
-			assert_eq!(defaults.index_systems, tier != "full");
-			let configured = shard_policy(Some(&config), tier)?;
-			assert_eq!(
-				configured.systems.map(std::num::NonZeroU64::get),
-				override_count
-			);
-			assert_eq!(configured.index_systems, index);
-			assert_eq!(configured.zstd_level, if tier == "full" { 9 } else { 3 });
-		}
-		Ok(())
 	}
 }

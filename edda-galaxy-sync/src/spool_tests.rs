@@ -1,5 +1,5 @@
 //! Capture in its own process, against everything else that writes to a spool.
-use crate::{classify_history, scope::Scope};
+use crate::scope::Scope;
 use anyhow::{Context, Result, ensure};
 use edda_eddn::{
 	outcomes::{Classification, Entry, Ledger},
@@ -112,7 +112,7 @@ fn handled(sequence: u64, classification: Classification, checksum: [u8; 32]) ->
 
 fn prefill(root: &Path, messages: u64) -> Result<()> {
 	spool::initialize(root)?;
-	storage::atomic(&root.join("scope.json"), &Scope::All { all: true })?;
+	storage::atomic(&root.join("scope.json"), &Scope::ALL)?;
 	let mut queue = Queue::open(root, u64::MAX, 0)?;
 	for from in (1..=messages).step_by(1_000) {
 		let count = 1_000.min(messages + 1 - from);
@@ -167,8 +167,7 @@ fn capture_never_waits_long_for_retention_the_ledger_or_commands() -> Result<()>
 	const HISTORY: u64 = 4_000;
 	let d = tempfile::tempdir()?;
 	let root = d.path();
-	// Acknowledged by a worker without a ledger: classification makes these
-	// deletable while everything else runs.
+	// These become deletable, one command after another, while everything else runs.
 	prefill(root, HISTORY)?;
 	let done = AtomicBool::new(false);
 	let deleted = AtomicU64::new(0);
@@ -209,7 +208,16 @@ fn capture_never_waits_long_for_retention_the_ledger_or_commands() -> Result<()>
 				if done.load(Ordering::Relaxed) {
 					break;
 				}
-				classify_history::run(root, Some(from), Some(from + 199), true)?;
+				let reader = Reader::open(root)?;
+				let entries = (from..from + 200)
+					.filter_map(|sequence| reader.message(sequence).transpose())
+					.map(|message| {
+						let message = message?;
+						let checksum = message.checksum;
+						Ok(handled(message.sequence, Classification::Applied, checksum))
+					})
+					.collect::<Result<Vec<_>>>()?;
+				Ledger::open(root)?.commit(&entries)?;
 				let report = cleanup(root, &options)?;
 				deleted.fetch_add(report.deleted, Ordering::Relaxed);
 				std::thread::sleep(Duration::from_millis(100));

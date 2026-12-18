@@ -22,7 +22,8 @@ fn command(root: &Path) -> Command {
 	command
 		.arg("--root")
 		.arg(root)
-		.args(["--disk-reserve-bytes", "0"])
+		.args(["--disk-reserve-bytes", "1", "--database-volume"])
+		.arg(root)
 		.env_remove("DATABASE_URL")
 		.kill_on_drop(true);
 	command
@@ -132,7 +133,9 @@ async fn catch_up_sigterm_stops_hashing_and_keeps_the_part() -> Result<()> {
 async fn maintain_sigterm_stops_hashing_a_downloaded_part() -> Result<()> {
 	let pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
-	edda_galaxy::migrate(&mut database.connect().await?).await?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	edda_galaxy_store::install(&mut db).await?;
 	let options = database.options();
 	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
 	url.set_path(database.name());
@@ -144,6 +147,17 @@ async fn maintain_sigterm_stops_hashing_a_downloaded_part() -> Result<()> {
 	let root = temp.path();
 	success(command(root).arg("init")).await?;
 	success(command(root).args(["configure-scope", "--all"])).await?;
+	let anchor = root.join("anchor.json");
+	fs::write(
+		&anchor,
+		r#"{"url":"https://example.invalid/full","bytes":1,"sha256":null,"etag":"\"pin\"","encoding":"gzip","kind":"full","coverage_start":"1970-01-01T00:00:00Z","coverage_end":"1970-01-01T00:00:00Z"}"#,
+	)?;
+	success(
+		command(root)
+			.args(["configure-budget", "--disk-floor-only", "--manifest"])
+			.arg(anchor),
+	)
+	.await?;
 	let listener = TcpListener::bind("127.0.0.1:0").await?;
 	let base = format!("http://{}", listener.local_addr()?);
 	let manifest = format!(

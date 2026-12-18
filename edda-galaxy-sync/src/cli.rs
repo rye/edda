@@ -1,14 +1,11 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
-	ResourceGuard, archive_probe, archive_url, atomic, backfill, budget, catch_up_artifacts,
-	check_import_interrupt, checkpoint, classify_history, compare_dump, configure_scope, coverage,
-	db, download, drop_retained, explorer_tiles, follow_galaxy, footfall_replay, gaps,
-	guarded_listen, import, import_hold, import_interrupted, import_signals, import_with_shutdown,
-	init, interruptible_blocking, load, lock, maintenance, maintenance_coverage_status, old_galaxy,
-	order_archives, parser, performance, replay, reporting, retention, retry_rejected, scope,
-	shard_queue, spansh_chain, spool, status,
-	store::{self, Store, intake},
-	worker, write_timing,
+	ResourceGuard, archive_probe, archive_url, atomic, budget, catch_up_artifacts,
+	check_import_interrupt, checkpoint, configure_scope, coverage, db, download, explorer_tiles,
+	gaps, guarded_listen, import, import_hold, import_interrupted, import_signals,
+	import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
+	maintenance_coverage_status, order_archives, parser, performance, replay, reporting, retention,
+	retry_rejected, scope, spansh_chain, spool, status, store, worker, write_timing,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
@@ -19,8 +16,7 @@ use serde_json::{Value, json};
 use std::{
 	fs::{self, File},
 	io::BufReader,
-	path::{Path, PathBuf},
-	sync::atomic::Ordering,
+	path::PathBuf,
 	time::Duration,
 };
 
@@ -48,42 +44,15 @@ pub(super) struct Cli {
 	/// Detail heatmap center X, center Z and half extent in light years.
 	#[arg(long, num_args = 3, allow_hyphen_values = true)]
 	coverage_detail: Option<Vec<f64>>,
-	/// Run Spansh imports without reading or populating replay proofs.
-	#[arg(long, global = true)]
-	pub(super) no_skip_replays: bool,
 	#[command(subcommand)]
 	pub(super) command: Command,
 }
 #[derive(Subcommand)]
 pub(super) enum Command {
-	/// Split one Spansh gzip publication into a durable shard queue.
-	Split {
-		/// Local gzip path or HTTPS URL.
-		input: String,
-		#[arg(long, requires = "input")]
-		etag: Option<String>,
-		#[arg(long, value_parser = ["full", "1month", "7days", "1day"])]
-		tier: String,
-		#[arg(long)]
-		output: PathBuf,
-		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=4))]
-		compression_threads: u32,
-		/// Free bytes to leave on the output volume.
-		#[arg(long, default_value_t = 10 * 1024 * 1024 * 1024)]
-		reserve_bytes: u64,
-	},
 	Init,
 	Migrate,
-	/// Walk retained galaxy chunks and checkpoint an extractor.
-	Backfill(backfill::Options),
 	/// Build and publish galaxy explorer tile generations.
 	ExplorerTiles(explorer_tiles::Args),
-	/// Report what a local Spansh dump would change, without importing it. Read-only.
-	///
-	/// Counts each fact that the dump reports for the first time as added,
-	/// changed, already known or superseded by a newer value. Every located system
-	/// is compared, whatever the scope of this root.
-	CompareDump(compare_dump::Options),
 	/// Persist the full compressed source anchor and additional retained filesystem paths.
 	ConfigureBudget {
 		#[arg(long)]
@@ -105,36 +74,11 @@ pub(super) enum Command {
 	/// Detailed heap/TOAST/index and retained filesystem accounting.
 	StorageReport,
 
+	/// Let this root collect the whole galaxy. Every import needs it.
 	ConfigureScope {
-		/// Admit located systems across the galaxy.
-		#[arg(long, conflicts_with_all = ["center_ly", "half_extent_ly"])]
+		#[arg(long, required = true)]
 		all: bool,
-		#[arg(
-			long,
-			num_args = 3,
-			allow_hyphen_values = true,
-			required_unless_present = "all"
-		)]
-		center_ly: Vec<f64>,
-		/// Box half extent in light-years (default: 500).
-		#[arg(long, requires = "center_ly")]
-		half_extent_ly: Option<f64>,
 	},
-	/// Choose the tables that messages, dumps and archives go to.
-	///
-	/// `typed` is the `galaxy` schema, `retained` the older `edda_galaxy` tables,
-	/// which is the default. Stop `maintain`, the worker and imports first. After
-	/// a change, `maintain` and the worker start with what the chosen tables do
-	/// not have yet.
-	ConfigureStore {
-		store: Store,
-	},
-	/// Drop the retained tables, which only a backup can bring back.
-	///
-	/// Shows their sizes, when they were last read, and what is `missing` before
-	/// they can be dropped. Drops them with `--apply`, if nothing is missing and
-	/// the backup matches its checksum.
-	DropRetained(drop_retained::Options),
 	/// Re-read a completed artifact and check its original SHA256 receipt.
 	Verify {
 		#[arg(long)]
@@ -323,8 +267,6 @@ pub(super) enum Command {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
 	},
-	/// Import and retire verified Spansh shards from a local inbox.
-	ImportShards(shard_queue::Args),
 	/// Select the smallest newer rolling dump that extends continuous coverage.
 	Reconcile {
 		#[arg(long)]
@@ -376,21 +318,6 @@ pub(super) enum Command {
 		#[arg(long)]
 		discard_held: bool,
 	},
-	/// Record outcomes for messages acknowledged before outcomes were tracked;
-	/// a dry run unless `--apply`.
-	///
-	/// Uses only the spool. A message whose past outcome cannot be derived from
-	/// its content is held. Repeating or interrupting the command is safe.
-	ClassifyHistory {
-		/// First sequence to classify (default: the oldest retained message).
-		#[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
-		from: Option<u64>,
-		/// Last sequence to classify (default, and at most: the ACK).
-		#[arg(long)]
-		through: Option<u64>,
-		#[arg(long)]
-		apply: bool,
-	},
 	/// Project selected acknowledged messages again; a dry run unless `--apply`.
 	///
 	/// Selects held messages, or with `--include-projected` every matching one
@@ -398,81 +325,12 @@ pub(super) enum Command {
 	/// Repeating or interrupting the command is safe; continue a limited or
 	/// interrupted run with `--from` and the reported `next_sequence`.
 	Replay(replay::Options),
-	/// Keep the typed `galaxy` schema current from this root's messages and dumps.
-	///
-	/// Reads the capture spool and completed dump artifacts, and changes neither.
-	/// It has its own position, so the worker and `maintain` do not notice it.
-	/// Stop it at any time; it goes on where it stopped, as long as the spool
-	/// still holds the messages.
-	FollowGalaxy {
-		/// Stop once everything that is there has been merged.
-		#[arg(long)]
-		once: bool,
-	},
-	/// Copy the facts that only the tables in use have, species and footfall, to
-	/// the typed `galaxy` schema. Run it after the first load, and again once
-	/// nothing writes to those tables any more. `drop-retained` asks for it.
-	CopyToGalaxy,
-	/// Read sampled systems from the tables in use and count what the typed
-	/// `galaxy` schema has differently. Writes nothing.
-	CompareGalaxy {
-		#[arg(long, default_value_t = 1_000)]
-		systems: u32,
-		/// Sample only inhabited systems, which have stations and markets.
-		#[arg(long)]
-		inhabited: bool,
-	},
-	/// Fill the footfall projection from Scan messages acknowledged before it existed.
-	///
-	/// Reads the capture spool and writes only footfall rows. The ACK, the
-	/// queue and entities stay unchanged, so it can run beside the worker and
-	/// be repeated.
-	ReplayFootfall {
-		/// First sequence to read (default: the oldest retained message).
-		#[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
-		from: u64,
-		/// Last sequence to read (default, and at most: the current ACK).
-		#[arg(long)]
-		through: Option<u64>,
-	},
-	/// Mark bodies whose exobiology scans were stored before they counted as footfall evidence.
-	///
-	/// Reads stored species, not the capture spool, and writes only footfall
-	/// rows. It can run beside the worker. Repeating or interrupting it is safe.
-	ReplayOrganicFootfall {
-		/// Start after this body, given as `SYSTEM_ADDRESS:BODY_ID`, such as the reported `last`.
-		#[arg(long, value_parser = footfall_replay::body_key)]
-		after: Option<edda_galaxy::organic::BodyKey>,
-		/// Most bodies read in one run.
-		#[arg(
-			long,
-			default_value_t = 1_000_000,
-			value_parser = clap::value_parser!(u64).range(1..)
-		)]
-		limit: u64,
-	},
-	Purge {
-		#[arg(long)]
-		before: String,
-		#[arg(long, default_value_t = 1000)]
-		limit: i64,
-		#[arg(long)]
-		apply: bool,
-	},
 	/// Inspect or thin the import progress samples behind the dashboard.
 	#[command(subcommand)]
 	ImportProgress(ImportProgressCommand),
 	/// Collect query performance once, or report what was found.
 	#[command(subcommand)]
 	Performance(PerformanceCommand),
-	/// Repack shadowed system records and retire unreferenced chunks.
-	#[command(alias = "compact-baseline")]
-	CompactRecords {
-		#[arg(long, default_value_t = 2)]
-		limit: i64,
-		#[arg(long)]
-		apply: bool,
-	},
 }
 #[derive(Subcommand)]
 pub(super) enum ImportProgressCommand {
@@ -552,22 +410,6 @@ pub async fn run() -> Result<std::process::ExitCode> {
 }
 
 impl Command {
-	/// Whether this has nothing to do without the retained tables. Commands that
-	/// depend on the root's choice of tables look for themselves.
-	fn needs_retained(&self) -> bool {
-		matches!(
-			self,
-			Self::Backfill(_)
-				| Self::ImportShards(_)
-				| Self::ReplayFootfall { .. }
-				| Self::ReplayOrganicFootfall { .. }
-				| Self::Purge { .. }
-				| Self::CompactRecords { .. }
-				| Self::CopyToGalaxy
-				| Self::CompareGalaxy { .. }
-		)
-	}
-
 	/// The name this process's database sessions carry, so a query can be traced
 	/// to the command that ran it.
 	fn component(&self) -> &'static str {
@@ -577,33 +419,19 @@ impl Command {
 			Self::RetryRejected { .. } => "edda-eddn-retry",
 			Self::Maintain { .. } => "edda-spansh-maintain",
 			Self::Import { .. } | Self::Reconcile { .. } => "edda-spansh-import",
-			Self::ImportShards(_) => "edda-spansh-shards",
 			Self::CatchUp { .. } => "edda-archive-catch-up",
 			Self::FillGaps { .. } => "edda-archive-fill-gaps",
-			Self::Backfill(options) => options.component(),
 			Self::ExplorerTiles(_) => "edda-explorer-tiles",
-			Self::ReplayFootfall { .. } | Self::ReplayOrganicFootfall { .. } => {
-				"edda-footfall-replay"
-			}
-			Self::FollowGalaxy { .. } => "edda-galaxy-follow",
-			Self::CopyToGalaxy | Self::CompareGalaxy { .. } => "edda-galaxy-compare",
 			Self::Replay(_) => "edda-eddn-replay",
 			Self::Migrate => "edda-galaxy-migrate",
-			Self::StorageReport
-			| Self::Status { .. }
-			| Self::Preflight { .. }
-			| Self::ConfigureStore { .. }
-			| Self::DropRetained(_) => "edda-galaxy-status",
-			Self::ImportProgress(_) | Self::Purge { .. } | Self::CompactRecords { .. } => {
-				"edda-galaxy-cleanup"
+			Self::StorageReport | Self::Status { .. } | Self::Preflight { .. } => {
+				"edda-galaxy-status"
 			}
+			Self::ImportProgress(_) => "edda-galaxy-cleanup",
 			Self::Performance(_) => "edda-performance",
-			Self::CompareDump(_) => "edda-spansh-compare",
 			// These do not connect today.
-			Self::Split { .. }
-			| Self::Init
+			Self::Init
 			| Self::ImportHold(_)
-			| Self::ClassifyHistory { .. }
 			| Self::ConfigureBudget { .. }
 			| Self::ConfigureScope { .. }
 			| Self::Verify { .. }
@@ -672,46 +500,6 @@ async fn dispatch() -> Result<()> {
 			.await
 			.context(CaptureStopped);
 	}
-	if let Command::Split {
-		input,
-		etag,
-		tier,
-		output,
-		compression_threads,
-		reserve_bytes,
-	} = c.command
-	{
-		use crate::split::{Input, split_with_check};
-		let policy = edda_config::galaxy_shard_policy(Path::new("."), &tier)?;
-		let input = if input.contains("://") {
-			Input::Https {
-				url: input.parse()?,
-				etag: etag.context("HTTPS input requires --etag")?,
-			}
-		} else {
-			ensure!(etag.is_none(), "--etag requires an HTTPS URL");
-			Input::Local(input.into())
-		};
-		let manifest = interruptible_blocking(import_signals()?, move |stop| {
-			split_with_check(
-				&input,
-				&output,
-				&tier,
-				policy,
-				compression_threads,
-				reserve_bytes,
-				|| {
-					if stop.load(Ordering::Relaxed) {
-						return Err(std::io::Error::other(ImportInterrupted));
-					}
-					Ok(())
-				},
-			)
-		})
-		.await?;
-		println!("published {} shards", manifest.shards.len());
-		return Ok(());
-	}
 	let coverage_detail = c.coverage_detail.as_deref().map(|values| {
 		let [x, z, half_extent_ly] =
 			<[f64; 3]>::try_from(values).expect("clap requires three values");
@@ -765,12 +553,7 @@ async fn dispatch() -> Result<()> {
 		}
 		return Ok(());
 	}
-	if let Command::CompareDump(options) = c.command {
-		// This reads a local file and the database, not a spool root.
-		return compare_dump::run(c.database_url.as_deref(), options).await;
-	}
 	let guard = ResourceGuard {
-		no_skip_replays: c.no_skip_replays,
 		root: c.root.clone(),
 		database_volume: c.database_volume.clone(),
 		reserve: c.disk_reserve_bytes.unwrap_or(10_737_418_240),
@@ -788,16 +571,11 @@ async fn dispatch() -> Result<()> {
 		matches!(c.command, Command::Worker { .. }) || spool::exists(&c.root)?,
 		"run init first"
 	);
-	if c.command.needs_retained() {
-		edda_galaxy::ensure_retained(&mut db(c.database_url.as_deref()).await?).await?;
-	}
 	match c.command {
 		Command::Init
 		| Command::ImportProgress(_)
 		| Command::Performance(_)
-		| Command::CompareDump(_)
-		| Command::Listen { .. }
-		| Command::Split { .. } => {}
+		| Command::Listen { .. } => {}
 		Command::ImportHold(command) => import_hold::run(&c.root, command)?,
 		Command::ConfigureBudget {
 			manifest,
@@ -815,7 +593,7 @@ async fn dispatch() -> Result<()> {
 		Command::StorageReport => {
 			let scope = scope::Scope::load_optional(&c.root)?;
 			let mut report = budget::report(&c.root, c.database_url.as_deref()).await?;
-			report["scope_form"] = json!(scope.as_ref().map(scope::Scope::form));
+			report["scoped"] = json!(scope.is_some());
 			println!("{report}");
 		}
 
@@ -952,36 +730,9 @@ async fn dispatch() -> Result<()> {
 				json!({"artifacts":list.len(),"from":from,"until":until,"coverage":"partial: selected families only; current day excluded; archive availability is not delivery completeness"})
 			);
 		}
-		Command::ConfigureScope {
-			all,
-			center_ly,
-			half_extent_ly,
-		} => {
-			let requested = if all {
-				scope::Scope::All { all: true }
-			} else {
-				scope::Scope::Box {
-					center_ly: center_ly
-						.try_into()
-						.map_err(|_| anyhow::anyhow!("three center coordinates required"))?,
-					half_extent_ly: half_extent_ly.unwrap_or(500.),
-				}
-			};
-			let s = configure_scope(&c.root, requested)?;
-			let mut report = json!({"scope_hash":s.id(),"scope_form":s.form()});
-			if let scope::Scope::Box { half_extent_ly, .. } = s {
-				report["half_extent_ly"] = json!(half_extent_ly);
-				report["center"] = json!("stored in private operational scope.json");
-			}
-			println!("{report}");
-		}
-		Command::ConfigureStore { store } => {
-			let mut db = db(c.database_url.as_deref()).await?;
-			println!("{}", store::configure(&c.root, store, &mut db).await?);
-		}
-		Command::DropRetained(options) => {
-			let mut db = db(c.database_url.as_deref()).await?;
-			println!("{}", drop_retained::run(&c.root, &mut db, &options).await?);
+		Command::ConfigureScope { all: _ } => {
+			let scope = configure_scope(&c.root)?;
+			println!("{}", json!({"scope":scope,"scope_hash":scope.intake()}));
 		}
 		Command::Verify { manifest } => {
 			let a: Artifact = load(&manifest)?;
@@ -1000,23 +751,18 @@ async fn dispatch() -> Result<()> {
 			.await?;
 			println!("{}", path.display());
 		}
-		Command::Backfill(options) => {
-			backfill::run(&options, c.database_url.as_deref(), &guard).await?;
-		}
 		Command::ExplorerTiles(args) => {
 			explorer_tiles::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
 		Command::Migrate => {
 			let mut db = db(c.database_url.as_deref()).await?;
-			edda_galaxy::migrate(&mut db).await?;
-			store::migrate(&c.root, &mut db).await?;
+			store::migrate(&mut db).await?;
 		}
 		Command::Status {
 			spansh_coverage: true,
 		} => {
 			let scope = scope::Scope::load(&c.root)?;
-			let intake = intake(&c.root, &scope)?;
-			println!("{}", maintenance_coverage_status(&c.root, &intake)?);
+			println!("{}", maintenance_coverage_status(&c.root, &scope.intake())?);
 		}
 		Command::Status {
 			spansh_coverage: false,
@@ -1027,8 +773,7 @@ async fn dispatch() -> Result<()> {
 				|| c.root.join(REBOOTSTRAP_PIN).try_exists()?)
 				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
 			{
-				let intake = intake(&c.root, &scope)?;
-				let coverage = maintenance_coverage_status(&c.root, &intake)?;
+				let coverage = maintenance_coverage_status(&c.root, &scope.intake())?;
 				println!("{}", json!({"spansh_coverage":coverage}));
 			}
 			let mut connection = if c.database_url.is_some() {
@@ -1040,16 +785,7 @@ async fn dispatch() -> Result<()> {
 				println!("{report}");
 			}
 			if let Some(connection) = connection.as_mut() {
-				println!("{}", store::status(&c.root, connection).await?);
-				if Store::load(&c.root)? == Store::Retained
-					&& !edda_galaxy::is_retained_dropped(connection).await?
-				{
-					println!("{}", edda_galaxy::status(connection).await?);
-					println!(
-						"{}",
-						json!({"backfill": edda_galaxy::backfill::progress(connection).await?})
-					);
-				}
+				println!("{}", store::status(connection).await?);
 			}
 		}
 		Command::Preflight {
@@ -1081,7 +817,7 @@ async fn dispatch() -> Result<()> {
 			let floor = limit.check_floor(&c.root);
 			println!(
 				"{}",
-				json!({"scope_form":scope.as_ref().map(scope::Scope::form),"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes)&&floor.is_ok(),"budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
+				json!({"scoped":scope.is_some(),"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes)&&floor.is_ok(),"budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
 			);
 			floor?;
 			ensure!(
@@ -1154,10 +890,6 @@ async fn dispatch() -> Result<()> {
 			)
 			.await?;
 		}
-		Command::ImportShards(args) => {
-			store::require_retained(&c.root, "import-shards")?;
-			shard_queue::run(c.database_url.as_deref(), &guard, args).await?;
-		}
 		Command::Reconcile {
 			manifests,
 			reserve_bytes,
@@ -1177,7 +909,7 @@ async fn dispatch() -> Result<()> {
 				list.push(a);
 			}
 			let scope = scope::Scope::load(&c.root)?;
-			let state = spansh_chain::State::load(&c.root, &intake(&c.root, &scope)?)?;
+			let state = spansh_chain::State::load(&c.root, &scope.intake())?;
 			if let Some(a) =
 				spansh_chain::select(&list, &state.generations, false, MonthMode::Normal)?
 			{
@@ -1304,13 +1036,6 @@ async fn dispatch() -> Result<()> {
 			)?;
 			println!("{}", serde_json::to_string(&report)?);
 		}
-		Command::ClassifyHistory {
-			from,
-			through,
-			apply,
-		} => {
-			println!("{}", classify_history::run(&c.root, from, through, apply)?);
-		}
 		Command::Replay(options) => {
 			let (report, interrupted) = Box::pin(replay::run(
 				&c.root,
@@ -1325,81 +1050,6 @@ async fn dispatch() -> Result<()> {
 				return Err(ImportInterrupted.into());
 			}
 		}
-		Command::FollowGalaxy { once } => {
-			follow_galaxy::run(&c.root, c.database_url.as_deref(), once, &guard).await?;
-		}
-		Command::CopyToGalaxy => {
-			println!("{}", old_galaxy::copy(c.database_url.as_deref()).await?);
-		}
-		Command::CompareGalaxy { systems, inhabited } => {
-			let url = c.database_url.as_deref();
-			let found = old_galaxy::compare(url, systems, inhabited).await?;
-			println!("{}", serde_json::to_string_pretty(&found)?);
-		}
-		Command::ReplayFootfall { from, through } => {
-			let url = c.database_url.as_deref();
-			let report =
-				footfall_replay::replay_footfall(&c.root, url, from, through, &guard).await?;
-			println!("{report}");
-		}
-		Command::ReplayOrganicFootfall { after, limit } => {
-			let url = c.database_url.as_deref();
-			let report =
-				footfall_replay::replay_organic_footfall(&c.root, url, after, limit, &guard)
-					.await?;
-			println!("{report}");
-		}
-		Command::Purge {
-			before,
-			limit,
-			apply,
-		} => {
-			ensure!((1..=100_000).contains(&limit), "limit must be 1..100000");
-			println!(
-				"{}",
-				edda_galaxy::purge_superseded(
-					&mut db(c.database_url.as_deref()).await?,
-					&before,
-					limit,
-					!apply
-				)
-				.await?
-			);
-		}
-		Command::CompactRecords { limit, apply } => {
-			guard.check(&StorageLimit::load(&c.root)?)?;
-			let mut connection = db(c.database_url.as_deref()).await?;
-			budget::Monitor::load(&c.root)?
-				.check(&mut connection)
-				.await?;
-			println!(
-				"{}",
-				edda_galaxy::compact_records(&mut connection, limit, !apply).await?
-			);
-		}
 	}
 	Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn compaction_accepts_its_earlier_name() {
-		for name in ["compact-records", "compact-baseline"] {
-			let cli = Cli::try_parse_from(["edda-galaxy-sync", name, "--limit", "3"]).unwrap();
-			assert!(matches!(
-				cli.command,
-				Command::CompactRecords {
-					limit: 3,
-					apply: false
-				}
-			));
-		}
-		let mut command = Cli::command();
-		let help = command.render_long_help().to_string();
-		assert!(help.contains("compact-records"));
-		assert!(!help.contains("compact-baseline"));
-	}
 }

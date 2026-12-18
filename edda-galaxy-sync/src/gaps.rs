@@ -1,13 +1,10 @@
 use crate::{
 	ImportInterrupted, ImportMode, ResourceGuard, archive_probe, archive_url, db, download,
-	import_signals, import_with_shutdown,
-	scope::Scope,
-	storage::lock,
-	store::{Store, intake},
+	import_signals, import_with_shutdown, scope::Scope, storage::lock,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use edda_galaxy::{ArchiveNeeds, archive_family_needs, organic, stock};
+use edda_galaxy::{ArchiveNeeds, archive_family_needs};
 use edda_galaxy_model::eddn::{self, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -196,7 +193,7 @@ pub async fn status(root: &Path, connection: Option<&mut PgConnection>) -> Resul
 		return Ok(None);
 	};
 	let filled = match (connection, Scope::load_optional(root)?) {
-		(Some(connection), Some(scope)) => receipts(connection, &intake(root, &scope)?).await?,
+		(Some(connection), Some(scope)) => receipts(connection, &scope.intake()).await?,
 		_ => None,
 	};
 	let mut filled_days = Vec::new();
@@ -248,8 +245,8 @@ const LOCATION_FAMILIES: &[&str] = &[
 	"Journal.Location",
 ];
 
-/// Whether the model of the typed tables reads the messages of a family.
-fn typed_model_reads(family: &str) -> bool {
+/// Whether the model reads the messages of a family.
+fn model_reads(family: &str) -> bool {
 	edda_galaxy::archive_messages(family).all(|(schema, event)| {
 		// A message that it reads lacks something here, which is an error.
 		let message = json!({
@@ -369,33 +366,17 @@ pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions
 	Ok(())
 }
 
-/// Moves the archives that the tables have no place for yet to the pending ones.
-async fn leave_unstorable(
-	store: Store,
-	connection: &mut PgConnection,
-	work: &mut ArchiveWork,
-) -> Result<()> {
-	let (mut organic, mut stock) = (true, true);
-	if store == Store::Retained {
-		edda_galaxy::ensure_retained(connection).await?;
-		organic = organic::installed(connection).await?;
-		stock = stock::installed(connection).await?;
-	}
+/// Moves the archives that the tables have no place for to the pending ones.
+fn leave_unstorable(work: &mut ArchiveWork) {
 	let pending = &mut work.pending;
 	work.archives.retain(|&(day, family, _)| {
-		let state = if !organic && family == organic::ARCHIVE_FAMILY {
-			"gap pending migration 0067"
-		} else if !stock && stock::stores_archive_family(family) {
-			"gap pending migration 0063"
-		} else if store == Store::Typed && !typed_model_reads(family) {
-			"the typed tables have no place for these messages"
-		} else {
-			return true;
-		};
-		pending.push(json!({"day":day,"family":family,"state":state}));
-		false
+		let reads = model_reads(family);
+		if !reads {
+			pending.push(json!({"day":day,"family":family,
+				"state":"the galaxy tables have no place for these messages"}));
+		}
+		reads
 	});
-	Ok(())
 }
 
 type Shutdown<'a> = std::pin::Pin<&'a mut dyn Future<Output = std::io::Result<()>>>;
@@ -412,8 +393,7 @@ async fn fill_at(
 	let _local_lock = lock(root, "gap-fill.lock")?;
 	let shutdown = import_signals()?;
 	tokio::pin!(shutdown);
-	let store = Store::load(root)?;
-	let scope_hash = store.intake(&Scope::load(root)?);
+	let scope_hash = Scope::load(root)?.intake();
 	let history = read_gaps(root, now)?.unwrap_or_default();
 	let days = gap_days(&history.gaps, now);
 	let mut connection = db(url).await?;
@@ -434,7 +414,7 @@ async fn fill_at(
 		work = discover_work(days, finalized_before(now), &filled, &options, probe) => work?,
 	};
 	let cache = root.join("gap-archives");
-	leave_unstorable(store, &mut connection, &mut work).await?;
+	leave_unstorable(&mut work);
 	let count = work.archives.len();
 	let mut deferred = Vec::new();
 	for (day, family, artifact) in work.archives {

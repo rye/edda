@@ -53,7 +53,7 @@ fn rule_names() -> Vec<&'static str> {
 
 /// `report.sql`, for a reader with its own connection and error handling. It binds
 /// hours (`int`), the row limit (`bigint`), a rule (`text`) and a statement id
-/// (`bigint`); the last two may be NULL. It needs migration 0060.
+/// (`bigint`); the last two may be NULL.
 pub const SQL: &str = include_str!("report.sql");
 
 /// The report was printed, and it holds findings `--fail-on` asked about.
@@ -174,7 +174,7 @@ fn judge(report: &Value, severity: Severity, rule: Option<&str>) -> Result<()> {
 fn explain_state(state: &str) -> &'static str {
 	match state {
 		"migration_missing" => {
-			"the query performance tables do not exist; run edda-galaxy-sync migrate (migration 0060)"
+			"the query performance tables do not exist; run edda-galaxy-sync migrate"
 		}
 		"never_ran" => {
 			"the collector has not run; start maintain or run edda-galaxy-sync performance collect"
@@ -429,7 +429,7 @@ mod tests {
 	#[test]
 	fn text_explains_a_missing_migration_and_labels_estimates() {
 		let missing = render(&report("migration_missing", 0, 0, 0, 0));
-		assert!(missing.contains("run edda-galaxy-sync migrate (migration 0060)"));
+		assert!(missing.contains("run edda-galaxy-sync migrate"));
 		assert!(!missing.contains("Open findings"));
 		let mut full = report("collecting", 0, 1, 0, 1);
 		full["findings"] = json!([{

@@ -6,7 +6,7 @@ use std::{
 	process::{Command, Output},
 };
 
-const COVERAGE: &str = "bounded axis-aligned box; partial published observations";
+const COVERAGE: &str = "galaxy-wide; partial published observations";
 const LOSS: &str = "PUB/SUB delivery is unacknowledged; see capture-events.jsonl";
 
 fn run(root: &Path, command: &str) -> Result<Output> {
@@ -50,7 +50,7 @@ fn status_without_optional_evidence_reports_empty_sqlite_spool() -> Result<()> {
 	assert_eq!(
 		status(root.path())?,
 		vec![
-			json!({"scope":null,"scope_form":null,"coverage":"scope unconfigured"}),
+			json!({"scope":null,"coverage":"scope unconfigured"}),
 			json!({
 				"pending_schema_sample_limit":1000,"pending_by_schema":{},
 				"wire_rejected_retained":0,"projector_quarantine_files_including_sidecars":0
@@ -79,7 +79,7 @@ fn status_with_optional_evidence_preserves_legacy_reports() -> Result<()> {
 	fs::write(root.join("ack.json"), ack.to_string())?;
 
 	let state = json!({"sequence":ack,"report":{"address":u64::MAX,"outside":0}});
-	let scope = json!({"center_ly":[0.0,1.0,-2.0],"half_extent_ly":20.0});
+	let scope = json!({"all":true});
 	fs::write(root.join("worker-state.json"), state.to_string())?;
 	fs::write(root.join("maintenance.json"), b"null")?;
 	fs::write(root.join("catch-up-state.json"), b"{}")?;
@@ -105,7 +105,7 @@ fn status_with_optional_evidence_preserves_legacy_reports() -> Result<()> {
 			json!({"state_file":"worker-state.json","state":state}),
 			json!({"state_file":"maintenance.json","state":null}),
 			json!({"state_file":"catch-up-state.json","state":{}}),
-			json!({"scope":scope,"scope_form":"box","coverage":COVERAGE}),
+			json!({"scope":scope,"coverage":COVERAGE}),
 			json!({
 				"pending_schema_sample_limit":1000,
 				"pending_by_schema":{"fixture/journal":1,"malformed/missing":1},

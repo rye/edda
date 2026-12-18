@@ -1,34 +1,24 @@
 //! Galaxy ingestion, Spansh preparation, and scheduled dump maintenance.
 mod cli;
 pub mod maintenance;
-pub mod split;
 #[doc(hidden)]
 pub use cli::run as run_cli;
 
 mod budget;
 mod capture_history;
 mod checkpoint;
-mod chunks;
-mod classify_history;
-mod compare_dump;
 mod coverage;
-mod db_retry;
 mod download;
-mod drop_retained;
 mod eddn_outcomes;
 pub mod eddn_status;
 mod explorer_coverage;
 mod explorer_tiles;
-mod follow_galaxy;
-mod footfall_replay;
 mod gaps;
 mod import_hold;
 mod import_progress;
 mod live;
-mod old_galaxy;
+mod observations;
 mod parser;
-#[cfg(test)]
-mod parser_tests;
 mod patience;
 #[cfg(test)]
 mod patience_tests;
@@ -40,8 +30,6 @@ mod replay;
 mod reporting;
 mod retirement;
 mod scope;
-mod shard_queue;
-mod spansh;
 mod spansh_chain;
 #[cfg(test)]
 mod spool_tests;
@@ -55,7 +43,7 @@ use download::Artifact;
 use edda_eddn::{
 	outcomes::{Classification, Entry, Ledger},
 	retention,
-	retry::{Outage, Step},
+	retry::Outage,
 	spool, storage,
 };
 use edda_galaxy::ArchiveNeeds;
@@ -68,23 +56,21 @@ use serde_json::{Value, json};
 use spansh_chain::MonthMode;
 use sqlx::Connection;
 use std::{
-	cell::{Cell, RefCell},
+	cell::Cell,
 	fs,
-	io::{BufReader, Read},
+	io::Read,
 	path::{Path, PathBuf},
 	sync::Arc,
 	sync::atomic::{AtomicBool, Ordering},
 	time::{Duration, Instant},
 };
 use storage::{atomic, load, lock};
-use store::Store;
 #[cfg(test)]
 use {
 	clap::Parser,
 	cli::{Cli, Command},
 };
 
-mod backfill;
 mod write_timing;
 #[derive(Clone, Serialize, Deserialize, Default)]
 struct Progress {
@@ -134,18 +120,13 @@ impl Progress {
 		Ok(progress)
 	}
 }
-fn configure_scope(root: &Path, scope: scope::Scope) -> Result<scope::Scope> {
-	scope.validate()?;
+fn configure_scope(root: &Path) -> Result<scope::Scope> {
 	let _guard = lock(root, "scope.lock")?;
 	if let Some(stored) = scope::Scope::load_optional(root)? {
-		ensure!(
-			stored == scope,
-			"scope is immutable; use a new root for a different scope"
-		);
 		return Ok(stored);
 	}
-	atomic(&root.join("scope.json"), &scope)?;
-	Ok(scope)
+	scope::Scope::ALL.save(root)?;
+	Ok(scope::Scope::ALL)
 }
 fn init(root: &Path) -> Result<()> {
 	fs::create_dir_all(root)?;
@@ -301,69 +282,6 @@ struct Projected {
 	observed: eddn_status::Observed,
 	entry: Entry,
 }
-/// Project one message. Only a database or lasting storage failure is an error;
-/// a message that cannot be projected, or whose data the database refuses, is an
-/// outcome.
-async fn project(
-	connection: &mut sqlx::PgConnection,
-	scope: &scope::Scope,
-	quarantine: &mut edda_eddn::Quarantine,
-	message: &spool::Message,
-	patience: &mut Patience,
-) -> Result<Projected> {
-	let n = message.sequence;
-	let start = Instant::now();
-	let parsed = serde_json::from_slice::<Value>(&message.payload);
-	record(Phase::Decode, start, &parsed, |_| 0);
-	// Reports are stored, so they must not repeat a nested value.
-	let schema = parsed
-		.as_ref()
-		.ok()
-		.map(|v| Value::from(v["$schemaRef"].as_str()));
-	let event = parsed
-		.as_ref()
-		.ok()
-		.and_then(|v| v["message"]["event"].as_str().map(str::to_owned));
-	let observed = eddn_status::observe_envelope(parsed.as_ref().ok());
-	let outcome = match parsed {
-		Ok(v) => scope::ingest(connection, scope, &v, "eddn-live").await,
-		Err(e) => Err(e.into()),
-	};
-	let report = match outcome {
-		Ok(r) => json!({"sequence":n,"schema":schema,"report":r}),
-		Err(e) => {
-			let refused = refusal::report(n, schema.as_ref(), &e);
-			if refused.is_none() && e.downcast_ref::<sqlx::Error>().is_some() {
-				return Err(e);
-			}
-			let report = refused.unwrap_or_else(
-				|| json!({"sequence":n,"classification":"rejected","error":format!("{e:#}"),"schema":schema}),
-			);
-			// Send the queued rollback, so that no transaction stays open while
-			// storage refuses the quarantine or the next message.
-			connection.ping().await?;
-			let gate = patience.gate.clone();
-			patience
-				.run("storing a rejected message", async || {
-					gate.pass(Step::Rejected)?;
-					keep_rejected(quarantine, message, &report)
-				})
-				.await?;
-			report
-		}
-	};
-	let entry = ledger_entry(
-		message,
-		schema.as_ref().and_then(Value::as_str),
-		event.as_deref(),
-		&report,
-	);
-	Ok(Projected {
-		report,
-		observed,
-		entry,
-	})
-}
 /// Another holder of a lock is not a storage failure that passes.
 fn held(error: anyhow::Error) -> anyhow::Error {
 	if storage::contended(&error) {
@@ -429,20 +347,19 @@ async fn start_worker(
 	patience: &mut Patience,
 ) -> Result<Started> {
 	let root = connections.root();
-	let (limit, scope, store, held_lock) = patience
+	let (limit, scope, held_lock) = patience
 		.run("starting on the spool", async || {
 			ensure!(spool::exists(root)?, "run init first");
 			let limit = StorageLimit::load(root)?;
 			guard.check(&limit)?;
-			let scope =
-				scope::Scope::load(root).context("configure-scope required before projection")?;
+			let scope = scope::Scope::load(root)?;
 			let locked = lock(root, "worker.lock").map_err(held)?;
 			queue.read(|_| Ok(()))?;
-			Ok((limit, scope, Store::load(root)?, locked))
+			Ok((limit, scope, locked))
 		})
 		.await?;
-	let intake = store.intake(&scope);
-	let mut projection = Projection::open(store, url, scope).await?;
+	let intake = scope.intake();
+	let mut projection = Projection::open(url).await?;
 	let position = projection.position().await?;
 	let mut budget = patience
 		.run(BUDGET, async || budget::Monitor::load(root))
@@ -455,13 +372,11 @@ async fn start_worker(
 			let ledger = Ledger::open(root)?;
 			let ack = storage::ack(root)?;
 			queue.read(|queue| ledger.check_queue(queue, ack))?;
-			if let Some(position) = position {
-				let deleted = queue.read(|queue| resume_after(root, queue, position))?;
-				if deleted > 0 {
-					eprintln!(
-						"EDDN worker: {deleted} messages after {position} are no longer in the spool; fill-gaps or the next dumps have to replace them"
-					);
-				}
+			let deleted = queue.read(|queue| resume_after(root, queue, position))?;
+			if deleted > 0 {
+				eprintln!(
+					"EDDN worker: {deleted} messages after {position} are no longer in the spool; fill-gaps or the next dumps have to replace them"
+				);
 			}
 			let mut ack = storage::ack(root)?;
 			if let Some(n) = replay {
@@ -484,16 +399,8 @@ async fn start_worker(
 	})
 }
 /// The messages from `from` on, without a gap between them.
-fn next_page(
-	queue: &spool::Reader,
-	from: u64,
-	through: u64,
-	limit: usize,
-) -> Result<Vec<spool::Message>> {
-	if limit == 1 {
-		return Ok(queue.message(from)?.into_iter().collect());
-	}
-	let mut page = queue.page(from, through, limit, PAGE_BYTES)?;
+fn next_page(queue: &spool::Reader, from: u64, through: u64) -> Result<Vec<spool::Message>> {
+	let mut page = queue.page(from, through, projection::PAGE, PAGE_BYTES)?;
 	let together = page
 		.iter()
 		.zip(from..)
@@ -608,8 +515,6 @@ async fn project_spool(
 		&mut patience,
 	)
 	.await?;
-	// One line for each message of the feed is for a worker run by hand.
-	let print = matches!(projection, Projection::Retained { .. });
 	let quota = retention.map(|policy| policy.quota_bytes);
 	// The worker lock is held and the ACK is where projection starts.
 	let mut retention = retention
@@ -641,7 +546,7 @@ async fn project_spool(
 			let n = ack.checked_add(1).context("queue sequence overflow")?;
 			let page = patience
 				.run(READING, async || {
-					queue.read(|queue| next_page(queue, n, through, projection.page()))
+					queue.read(|queue| next_page(queue, n, through))
 				})
 				.await?;
 			if page.is_empty() {
@@ -670,9 +575,6 @@ async fn project_spool(
 				entry,
 			} in projected
 			{
-				if print {
-					println!("{}", serde_json::to_string(&report)?);
-				}
 				checkpoint
 					.watch_refusals(projection.connection(), &mut patience, &report)
 					.await?;
@@ -918,9 +820,8 @@ async fn import_verified(
 		"unsupported artifact kind"
 	);
 	let _guard = lock(root, "import.lock")?;
-	let scope = scope::Scope::load(root).context("configure-scope required before import")?;
-	let store = Store::load(root)?;
-	let scope_hash = store.intake(&scope);
+	let scope = scope::Scope::load(root)?;
+	let scope_hash = scope.intake();
 	if matches!(month_mode, MonthMode::Rebootstrap) {
 		let state = spansh_chain::State::load(root, &scope_hash)?;
 		if !state
@@ -950,10 +851,7 @@ async fn import_verified(
 	})
 	.await??;
 	check_import_interrupt(&stop)?;
-	let mut writer = match store {
-		Store::Retained => None,
-		Store::Typed => Some(projection::writer(db(url).await?).await?),
-	};
+	let mut writer = projection::writer(db(url).await?).await?;
 	let progress_path = root
 		.join("imports")
 		.join(format!("{}-{scope_hash}.json", a.id()));
@@ -978,18 +876,13 @@ async fn import_verified(
 		} else {
 			if a.kind != "archive" {
 				spansh_chain::record(root, a, &progress, month_mode)?;
-				if let Some(writer) = &mut writer {
-					typed_import::set_merged(writer, a).await?;
-				}
+				typed_import::set_merged(&mut writer, a).await?;
 			}
 			return Ok(ArchiveImport::default());
 		}
 	}
-	if a.kind != "archive"
-		&& let Some(writer) = &mut writer
-		&& typed_import::is_merged(writer, a).await?
-	{
-		eprintln!("{} is already in the typed tables", a.url);
+	if a.kind != "archive" && typed_import::is_merged(&mut writer, a).await? {
+		eprintln!("{} is already in the galaxy tables", a.url);
 		progress.merged_elsewhere = true;
 		progress.complete = true;
 		atomic(&progress_path, &progress)?;
@@ -997,30 +890,20 @@ async fn import_verified(
 		return Ok(ArchiveImport::default());
 	}
 	budget::ensure_import(root, a)?;
-	let mut connection = db(url).await?;
-	if store == Store::Retained {
-		edda_galaxy::ensure_retained(&mut connection).await?;
-	}
 	let mut budget = budget::Monitor::load(root)?;
-	budget.check(&mut connection).await?;
+	budget.check(writer.connection()).await?;
 	if a.kind != "archive" {
 		spansh_chain::record(root, a, &progress, month_mode)?;
 	}
 	let handle = tokio::runtime::Handle::current();
 	let coverage_source = a.clone();
-	let identity = a.id();
-	let kind = a.kind.clone();
-	let encoding = a.encoding.clone();
 	let guard = guard.clone();
-	let detail = coverage::detail(
-		&serde_json::to_value(&scope)?,
-		guard.reporting.coverage_detail,
-	)?;
-	let mut reporting = reporting::Import::open(
+	let detail = coverage::detail(guard.reporting.coverage_detail)?;
+	let reporting = reporting::Import::open(
 		root,
 		url,
 		guard.reporting.clone(),
-		identity.clone(),
+		a.id(),
 		a.bytes,
 		detail,
 		&progress,
@@ -1028,170 +911,29 @@ async fn import_verified(
 	.await;
 	check_import_interrupt(&stop)?;
 	let (observer, publisher) = write_timing::start(root, url, "import", guard.fence.clone());
-	let (observer, spansh_setup) = if kind == "archive" || writer.is_some() {
-		(observer, None)
-	} else {
-		let preparation = spansh::Preparation::from_env()?;
-		let pool = spansh::prefetch_pool(
-			edda_pg_session::connect_options(Some(
-				url.context("--database-url or DATABASE_URL required")?,
-			))?,
-			preparation,
-		);
-		let (writer, parser) = write_timing::share(observer);
-		(writer, Some((parser, pool, preparation)))
-	};
-
 	let work = move || -> Result<ArchiveImport> {
-		if let Some(writer) = writer {
-			let checkpoint = local_checkpoint.then_some(&*progress_path);
-			let outcome = typed_import::Import {
-				artifact: &coverage_source,
-				data: &artifact,
-				bound,
-				stop: &stop,
-				guard: &guard,
-				limit: &limit,
-				checkpoint,
-				handle: &handle,
-				writer,
-				budget,
-				reporting,
-			}
-			.run(progress)?;
-			if let Some(path) = checkpoint
-				&& kind != "archive"
-			{
-				let progress = Progress::load(path, &scope_hash)?;
-				spansh_chain::record(&guard.root, &coverage_source, &progress, month_mode)?;
-			}
-			return Ok(outcome);
+		let checkpoint = local_checkpoint.then_some(&*progress_path);
+		let outcome = typed_import::Import {
+			artifact: &coverage_source,
+			data: &artifact,
+			bound,
+			stop: &stop,
+			guard: &guard,
+			limit: &limit,
+			checkpoint,
+			handle: &handle,
+			writer,
+			budget,
+			reporting,
 		}
-		if let Some((observer, prefetch, preparation)) = spansh_setup {
-			return spansh::Import {
-				timing: spansh::Timing::default(),
-				preparation,
-				source: &artifact,
-				encoding: &encoding,
-				bound,
-				scope: &scope,
-				stop: &stop,
-				artifact: &identity,
-				coverage_artifact: Some((&coverage_source, month_mode)),
-				checkpoint: spansh::CheckpointTarget::File(&progress_path),
-				guard: &guard,
-				limit: &limit,
-			}
-			.run(
-				&handle,
-				progress,
-				(&mut connection, prefetch),
-				&mut budget,
-				&mut reporting,
-				observer,
-			)
-			.map(|()| ArchiveImport::default());
+		.run(progress)?;
+		if let Some(path) = checkpoint
+			&& coverage_source.kind != "archive"
+		{
+			let progress = Progress::load(path, &scope_hash)?;
+			spansh_chain::record(&guard.root, &coverage_source, &progress, month_mode)?;
 		}
-		let input_bytes = Cell::new(0);
-		let mut artifact_reader = artifact.reader()?;
-		let source = BufReader::new(CountedInput {
-			reader: &mut artifact_reader,
-			bytes: &input_bytes,
-		});
-		// Count and hash the same compressed bytes the decoder reads.
-		let input = decode(source, &encoding)?;
-		let mut reader = BufReader::new(InterruptibleInput { input, stop: &stop });
-		let reporting = RefCell::new(&mut reporting);
-		let mut durable = progress.clone();
-		let mut durable_position = None;
-		let mut publish = |p: &Progress| -> Result<()> {
-			if local_checkpoint {
-				timed_checkpoint(|| atomic(&progress_path, p))?;
-			}
-			durable = p.clone();
-			durable_position = Some(input_bytes.get());
-			handle.block_on(reporting.borrow_mut().publish(p, durable_position, false));
-			Ok(())
-		};
-		let mut checkpoint = checkpoint::Cadence::new();
-		let mut duplicates = 0;
-		let result = parser::lines(&mut reader, bound, |n, v| {
-			check_import_interrupt(&stop)?;
-			if n <= progress.ordinal {
-				return Ok(());
-			}
-			if checkpoint.due() {
-				publish(&progress)?;
-				checkpoint.published();
-			}
-			guard.check(&limit)?;
-			handle.block_on(budget.check(&mut connection))?;
-			match handle.block_on(scope::eddn_decision(&mut connection, &scope, &v))? {
-				scope::Decision::Selected => {
-					match handle.block_on(scope::write_eddn(
-						&mut connection,
-						&scope,
-						&v,
-						&format!("edgalaxydata:{identity}"),
-					)) {
-						Ok(report) => {
-							// Counting it would complete the file without its data.
-							if let Some(missing) = missing_table(&v, report.classification) {
-								anyhow::bail!("archive import stopped: {missing}");
-							}
-							duplicates += u64::from(report.duplicate);
-							progress.skipped_future_patches += report.skipped_future_patches;
-							progress.dropped_older_fields += report.dropped_older_fields;
-							progress.selected += 1;
-							if !report.ignored {
-								reporting.borrow_mut().archive(&v);
-							}
-						}
-						Err(error) if error.is::<edda_galaxy::Implausible>() => {
-							eprintln!("skipped archive record {n}: {error:#}");
-							progress.implausible += 1;
-						}
-						Err(error) => return Err(error),
-					}
-				}
-				scope::Decision::Outside => progress.outside += 1,
-				scope::Decision::Deferred => progress.deferred += 1,
-			}
-			progress.ordinal = n;
-			checkpoint.completed();
-			if checkpoint.due() {
-				publish(&progress)?;
-				checkpoint.published();
-			}
-			Ok(())
-		});
-		drop(reader);
-		let outcome = ArchiveImport {
-			duplicates,
-			deferred: progress.deferred,
-		};
-		let result = result.and_then(|_| artifact_reader.finish(&stop));
-		if result.is_ok() {
-			progress.complete = true;
-			publish(&progress)?;
-			return Ok(outcome);
-		}
-		if result.as_ref().is_err_and(is_clean_import_stop) {
-			if progress.ordinal > durable.ordinal {
-				// The uncheckpointed prefix of archive observations already committed.
-				if local_checkpoint {
-					timed_checkpoint(|| atomic(&progress_path, &progress))?;
-				}
-				durable = progress;
-				durable_position = Some(input_bytes.get());
-			}
-			handle.block_on(
-				reporting
-					.borrow_mut()
-					.publish(&durable, durable_position, true),
-			);
-		}
-		result.map(|()| outcome)
+		Ok(outcome)
 	};
 	let result = tokio::task::spawn_blocking(move || observe_blocking(observer, work)).await;
 	publisher.finish().await;
@@ -1202,18 +944,6 @@ fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {
 	let result = write();
 	record(Phase::Checkpoint, start, &result, |()| 0);
 	result
-}
-
-/// Why a supported message was not stored, when its table is missing. It then has
-/// the outcome of an unsupported schema.
-fn missing_table(envelope: &Value, classification: &str) -> Option<&'static str> {
-	if classification != edda_galaxy::stock::UNSUPPORTED {
-		None
-	} else if envelope["message"]["event"] == "ScanOrganic" {
-		Some(edda_galaxy::organic::MISSING)
-	} else {
-		Some(edda_galaxy::stock::MISSING)
-	}
 }
 
 async fn retry_rejected(
@@ -1228,14 +958,7 @@ async fn retry_rejected(
 		"invalid record bound"
 	);
 	let _guard = lock(root, "worker.lock")?;
-	let mut connection = db(url).await?;
-	let mut writer = match Store::load(root)? {
-		Store::Retained => {
-			edda_galaxy::ensure_retained(&mut connection).await?;
-			None
-		}
-		Store::Typed => Some(projection::writer(db(url).await?).await?),
-	};
+	let mut writer = projection::writer(db(url).await?).await?;
 	for e in fs::read_dir(root.join("rejected"))? {
 		let p = e?.path();
 		if p.extension().is_none_or(|x| x != "zlib") || p.with_extension("projected.json").exists()
@@ -1251,43 +974,20 @@ async fn retry_rejected(
 			}
 		};
 		guard.check(&limit)?;
-		if let Some(writer) = &mut writer {
-			let outcomes = writer
-				.each(&[serde_json::to_vec(&v)?], edda_galaxy_model::eddn::read)
-				.await?
-				.1;
-			let (outcome, reason) = projection::classify(&outcomes[0]);
-			if outcome.held() {
-				let reason = reason.unwrap_or(outcome.as_str());
-				eprintln!("still rejected {}: {reason}", p.display());
-				continue;
-			}
-			atomic(
-				&p.with_extension("projected.json"),
-				&json!({"schema":v["$schemaRef"],"report":{"store":Store::Typed,
-					"report":{"classification":outcome.as_str(),"reason":reason}}}),
-			)?;
-			continue;
-		}
-		let scope = scope::Scope::load(root)?;
-		let report = match scope::ingest(&mut connection, &scope, &v, "eddn-recovered-wire").await {
-			Ok(report) => report,
-			Err(e) => {
-				if !e.is::<edda_galaxy::Implausible>() && refusal::describe(&e).is_none() {
-					return Err(e);
-				}
-				eprintln!("still rejected {}: {e:#}", p.display());
-				continue;
-			}
-		};
-		let outcome = report["report"]["classification"].as_str().unwrap_or("");
-		if let Some(missing) = missing_table(&v, outcome) {
-			eprintln!("still rejected {}: {missing}", p.display());
+		let outcomes = writer
+			.each(&[serde_json::to_vec(&v)?], edda_galaxy_model::eddn::read)
+			.await?
+			.1;
+		let (outcome, reason) = projection::classify(&outcomes[0]);
+		if outcome.held() {
+			let reason = reason.unwrap_or(outcome.as_str());
+			eprintln!("still rejected {}: {reason}", p.display());
 			continue;
 		}
 		atomic(
 			&p.with_extension("projected.json"),
-			&json!({"schema":v["$schemaRef"],"report":report}),
+			&json!({"schema":v["$schemaRef"],
+				"report":{"report":{"classification":outcome.as_str(),"reason":reason}}}),
 		)?;
 	}
 	Ok(())
@@ -1299,48 +999,18 @@ mod tests {
 	use scope::Scope;
 
 	#[test]
-	fn configure_scope_requires_one_explicit_form() -> Result<()> {
-		assert!(Cli::try_parse_from(["sync", "configure-scope"]).is_err());
-		assert!(
-			Cli::try_parse_from(["sync", "configure-scope", "--half-extent-ly", "300"]).is_err()
-		);
-		assert!(
-			Cli::try_parse_from([
-				"sync",
-				"configure-scope",
-				"--all",
-				"--half-extent-ly",
-				"300"
-			])
-			.is_err()
-		);
-		assert!(
-			Cli::try_parse_from([
-				"sync",
-				"configure-scope",
-				"--all",
-				"--center-ly",
-				"0",
-				"0",
-				"0"
-			])
-			.is_err()
-		);
-		Cli::try_parse_from(["sync", "configure-scope", "--all"])?;
-		Cli::try_parse_from(["sync", "configure-scope", "--center-ly", "-1", "0", "1"])?;
-
-		let boxed = Scope::Box {
-			center_ly: [-1., 0., 1.],
-			half_extent_ly: 500.,
+	fn configure_scope_takes_only_the_whole_galaxy() -> Result<()> {
+		let parse = |arguments: &[&str]| {
+			Cli::try_parse_from([&["sync", "configure-scope"], arguments].concat())
 		};
-		let all = Scope::All { all: true };
-		for (initial, different) in [(boxed.clone(), all.clone()), (all, boxed)] {
-			let root = tempfile::tempdir()?;
-			assert!(Scope::load_optional(root.path())?.is_none());
-			assert_eq!(configure_scope(root.path(), initial.clone())?, initial);
-			assert!(configure_scope(root.path(), different).is_err());
-			assert_eq!(configure_scope(root.path(), initial.clone())?, initial);
-			assert_eq!(Scope::load(root.path())?, initial);
+		assert!(parse(&[]).is_err());
+		assert!(parse(&["--all", "--half-extent-ly", "300"]).is_err());
+		parse(&["--all"])?;
+
+		let root = tempfile::tempdir()?;
+		for _ in 0..2 {
+			assert_eq!(configure_scope(root.path())?, Scope::ALL);
+			assert_eq!(Scope::load(root.path())?, Scope::ALL);
 		}
 		Ok(())
 	}
@@ -1348,13 +1018,8 @@ mod tests {
 	#[test]
 	fn checkpoints_refuse_cross_scope_resume() -> Result<()> {
 		let root = tempfile::tempdir()?;
-		let boxed = Scope::Box {
-			center_ly: [0.; 3],
-			half_extent_ly: 500.,
-		}
-		.id();
-		let all = Scope::All { all: true }.id();
-		for (saved, other) in [(&boxed, &all), (&all, &boxed)] {
+		let (old, typed) = (Scope::ALL.id(), Scope::ALL.intake());
+		for (saved, other) in [(&old, &typed), (&typed, &old)] {
 			let path = root.path().join(format!("artifact-{saved}.json"));
 			let other_path = root.path().join(format!("artifact-{other}.json"));
 			let progress = Progress {
@@ -1424,7 +1089,6 @@ fn maintenance_coverage_status(root: &Path, scope_hash: &str) -> Result<Value> {
 
 #[derive(Clone)]
 struct ResourceGuard {
-	no_skip_replays: bool,
 	root: PathBuf,
 	database_volume: Option<PathBuf>,
 	reserve: u64,
@@ -1598,7 +1262,7 @@ mod encoding_tests {
 		let mut e = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
 		e.write_all(raw)?;
 		let b = e.finish()?;
-		let mut r = BufReader::new(decode(Cursor::new(b.clone()), "bzip2")?);
+		let mut r = std::io::BufReader::new(decode(Cursor::new(b.clone()), "bzip2")?);
 		assert_eq!(
 			parser::lines(&mut r, 1024, |_, v| {
 				assert_eq!(v["message"]["stations"][0], 2);
@@ -1606,7 +1270,8 @@ mod encoding_tests {
 			})?,
 			1
 		);
-		let mut r = BufReader::new(decode(Cursor::new(b[..b.len() - 6].to_vec()), "bzip2")?);
+		let mut r =
+			std::io::BufReader::new(decode(Cursor::new(b[..b.len() - 6].to_vec()), "bzip2")?);
 		assert!(parser::lines(&mut r, 1024, |_, _| Ok(())).is_err());
 		assert_eq!(
 			archive_url("2026-10-30".parse()?, "Commodity"),
@@ -1623,7 +1288,6 @@ mod guard_tests {
 	fn disk_watchdog_checks_both_volumes() -> Result<()> {
 		let d = tempfile::tempdir()?;
 		let mut g = ResourceGuard {
-			no_skip_replays: false,
 			root: d.path().into(),
 			database_volume: Some(d.path().into()),
 			reserve: 0,
@@ -1645,7 +1309,6 @@ mod guard_tests {
 	{
 		let root = tempfile::tempdir()?;
 		let mut guard = ResourceGuard {
-			no_skip_replays: false,
 			root: root.path().into(),
 			database_volume: None,
 			reserve: u64::MAX,
@@ -1718,9 +1381,15 @@ mod guard_tests {
 #[cfg(test)]
 mod postgres_tests {
 	use super::*;
+	use crate::typed_tests::{Fixture, jump};
 	#[cfg(unix)]
-	use crate::maintenance::cycle::{MaintenancePolicy, MaintenanceSnapshot, maintain_snapshot};
-	use std::{fs::File, io::Write};
+	use crate::{
+		maintenance::cycle::{MaintenancePolicy, MaintenanceSnapshot, maintain_snapshot},
+		typed_tests::{address, record},
+	};
+	use edda_test_support::IsolatedPostgres;
+	#[cfg(unix)]
+	use std::fs::File;
 
 	#[cfg(unix)]
 	#[tokio::test]
@@ -1733,7 +1402,7 @@ mod postgres_tests {
 		const FIXTURE_CHILD: &str = "EDDA_MAINTENANCE_SIGNAL_FIXTURE_CHILD";
 		const WAIT: Duration = Duration::from_secs(90);
 		let Ok(fixture_url) = std::env::var(FIXTURE_CHILD) else {
-			let mut pg = edda_test_support::IsolatedPostgres::start().await?;
+			let mut pg = IsolatedPostgres::start().await?;
 			let database = pg.create_database().await?;
 			let options = database.options();
 			let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
@@ -1797,22 +1466,16 @@ mod postgres_tests {
 			Path::new(&data_dir).canonicalize()? == fixture_root.join("data"),
 			"unexpected fixture data directory"
 		);
-		edda_galaxy::migrate(&mut db).await?;
+		store::migrate(&mut db).await?;
 		let directory = tempfile::tempdir()?;
 		let root = directory.path();
 		init(root)?;
-		let scope = scope::Scope::All { all: true };
-		configure_scope(root, scope.clone())?;
+		configure_scope(root)?;
 		let source = root.join("fixture.json.gz");
 		let mut encoder =
 			flate2::write::GzEncoder::new(File::create(&source)?, flate2::Compression::fast());
-		let records: Vec<_> = (1..=512)
-			.map(|n| {
-				json!({
-					"id64": n, "name": format!("Fixture {n}"),
-					"coords": {"x":0,"y":0,"z":0}, "updateTime":"2025-01-01T00:00:00Z",
-				})
-			})
+		let records: Vec<_> = (1..=2_500)
+			.map(|number| record(number, "2025-01-01T00:00:00Z", 1_000))
 			.collect();
 		serde_json::to_writer(&mut encoder, &records)?;
 		encoder.finish()?;
@@ -1828,7 +1491,6 @@ mod postgres_tests {
 		};
 		download::adopt(root, &artifact, &source)?;
 		let guard = ResourceGuard {
-			no_skip_replays: false,
 			root: root.into(),
 			database_volume: None,
 			reserve: 0,
@@ -1836,20 +1498,15 @@ mod postgres_tests {
 			fence: None,
 			hosted: false,
 		};
-		sqlx::raw_sql(
-			"
-			CREATE FUNCTION public.maintenance_gate() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN
-				IF NEW.address = '321' THEN
-					PERFORM pg_advisory_xact_lock(144);
-				END IF;
-				RETURN NEW;
-			END $$;
-			CREATE TRIGGER maintenance_gate BEFORE INSERT ON edda_galaxy.system_record_location
-				FOR EACH ROW EXECUTE FUNCTION public.maintenance_gate();
-			SELECT pg_advisory_lock(144);
-		",
-		)
+		// The second of three merges waits here.
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"CREATE FUNCTION public.maintenance_gate() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN PERFORM pg_advisory_xact_lock(144); RETURN NEW; END $$;
+			CREATE TRIGGER maintenance_gate BEFORE INSERT ON galaxy.system FOR EACH ROW
+				WHEN (NEW.address = {}) EXECUTE FUNCTION public.maintenance_gate();
+			SELECT pg_advisory_lock(144)",
+			address(1_500)
+		)))
 		.execute(&mut db)
 		.await?;
 
@@ -1911,221 +1568,57 @@ mod postgres_tests {
 		sent?;
 		let error = result.expect_err("SIGTERM must interrupt the maintenance import");
 		ensure!(import_interrupted(&error), "{error:#}");
-		let committed: i64 = sqlx::query_scalar(
-			"SELECT max(address::bigint) FROM edda_galaxy.system_record_location",
-		)
-		.fetch_one(&mut db)
-		.await?;
-		let path = root
-			.join("imports")
-			.join(format!("{}-{}.json", artifact.id(), scope.id()));
+		let committed: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
+			.fetch_one(&mut db)
+			.await?;
+		let path = root.join("imports").join(format!(
+			"{}-{}.json",
+			artifact.id(),
+			scope::Scope::ALL.intake()
+		));
 		let progress: Progress = load(&path)?;
-		assert!((321..512).contains(&committed));
-		assert_eq!(progress.ordinal, u64::try_from(committed)?);
+		assert_eq!((progress.ordinal, committed), (2_000, 2_000));
 		assert!(!progress.complete);
 		Ok(())
 	}
 
-	/// Projection commits run asynchronously, one synchronous commit precedes
-	/// each ACK, and a crash between commits and publication replays from the
-	/// last ACK through canonical deduplication.
+	/// Merges commit without waiting for the disk, so the ACK has to.
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]
-	#[expect(
-		clippy::too_many_lines,
-		reason = "one owned database walks the crash, replay and WAL-ordering sequence"
-	)]
-	async fn worker_flushes_wal_before_each_ack_and_replays_after_a_crash() -> Result<()> {
-		const FAILING: &str = "2026-10-31T00:00:06Z";
-		let pg =
-			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
-		let database = pg.create_database().await?;
-		let mut conn = database.connect().await?;
-		let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
-		socket_url.set_path(database.name());
-		socket_url
-			.query_pairs_mut()
-			.append_pair(
-				"host",
-				pg.socket_dir().to_str().context("fixture socket path")?,
-			)
-			.append_pair("port", &database.options().get_port().to_string())
-			.append_pair("user", database.options().get_username());
-		let url = Some(socket_url.to_string());
-		edda_galaxy::migrate(&mut conn).await?;
-		let setting: String = sqlx::query_scalar("SHOW synchronous_commit")
-			.fetch_one(&mut projection_db(url.as_deref()).await?)
-			.await?;
-		assert_eq!(setting, "off");
-		// The WAL flush needs no superuser or replication privilege.
-		let public: bool = sqlx::query_scalar(
-			"SELECT bool_and(pg_catalog.has_function_privilege('public', oid, 'EXECUTE')) \
-			 FROM pg_catalog.pg_proc WHERE proname = 'pg_logical_emit_message'",
+	async fn the_worker_flushes_the_wal_before_it_acknowledges() -> Result<()> {
+		let mut pg = IsolatedPostgres::start().await?;
+		let mut fixture = Fixture::start(&pg).await?;
+		sqlx::raw_sql(
+			"CREATE TABLE public.mark (
+				lsn pg_lsn DEFAULT pg_current_wal_insert_lsn(),
+				mode text DEFAULT current_setting('synchronous_commit'));
+			CREATE FUNCTION public.mark() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN INSERT INTO public.mark DEFAULT VALUES; RETURN NEW; END $$;
+			CREATE TRIGGER mark BEFORE INSERT ON galaxy.system
+				FOR EACH ROW EXECUTE FUNCTION public.mark()",
 		)
-		.fetch_one(&mut conn)
+		.execute(&mut fixture.db)
 		.await?;
-		assert!(public);
-		// Each evidence insert records the WAL insert position and the commit
-		// mode of the projecting transaction; one message can be made to fail
-		// with a non-retryable error after earlier messages committed.
-		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-			"
-			CREATE TABLE public.commit_mark(
-				observed_at timestamptz NOT NULL,
-				lsn pg_lsn NOT NULL,
-				synchronous_commit text NOT NULL
-			);
-			CREATE TABLE public.fail_message(observed_at timestamptz PRIMARY KEY);
-			INSERT INTO public.fail_message VALUES ('{FAILING}');
-			CREATE FUNCTION public.mark_commit() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN
-				IF EXISTS (SELECT 1 FROM public.fail_message f WHERE f.observed_at = NEW.observed_at) THEN
-					RAISE EXCEPTION 'fixture crash before ACK' USING ERRCODE = 'P0001';
-				END IF;
-				INSERT INTO public.commit_mark VALUES (
-					NEW.observed_at,
-					pg_catalog.pg_current_wal_insert_lsn(),
-					pg_catalog.current_setting('synchronous_commit')
-				);
-				RETURN NEW;
-			END $$;
-			CREATE TRIGGER mark_commit BEFORE INSERT ON edda_galaxy.evidence
-				FOR EACH ROW EXECUTE FUNCTION public.mark_commit();
-			"
-		)))
-		.execute(&mut conn)
-		.await?;
-		let d = tempfile::tempdir()?;
-		let root = d.path();
-		init(root)?;
-		configure_scope(root, scope::Scope::All { all: true })?;
-		let baseline = root.join("baseline.part");
-		fs::write(&baseline, [])?;
-		budget::configure(
-			root,
-			&budget::tests::anchor(1),
-			vec![],
-			0,
-			Some(baseline),
-			StorageLimit::default(),
-		)?;
-		{
-			let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
-			for n in 1..=6 {
-				queue.push_batch(&[spool::Record::encode(
-					&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":format!("2026-10-31T00:00:0{n}Z"),"StarSystem":format!("Fixture {n}"),"SystemAddress":n,"StarPos":[n,0,0]}}),
-					std::time::SystemTime::now(),
-				)?])?;
-			}
+		for number in 1..=3 {
+			fixture.push(&jump(number, "2026-12-10T12:00:00Z", 1_000))?;
+			fixture.drain().await?;
+			assert_eq!(storage::ack(fixture.root())?, number);
+			let state: Value = load(&fixture.root().join("worker-state.json"))?;
+			assert_eq!(state["processed_through"], number);
+			let flushed = state["wal_flushed_lsn"]
+				.as_str()
+				.context("WAL flush position")?;
+			let (marks, is_covered): (i64, bool) = sqlx::query_as(
+				"SELECT count(*), bool_and(mode = 'off' AND lsn < $1::pg_lsn
+					AND $1::pg_lsn <= pg_current_wal_flush_lsn()) FROM public.mark",
+			)
+			.bind(flushed)
+			.fetch_one(&mut fixture.db)
+			.await?;
+			assert_eq!((u64::try_from(marks)?, is_covered), (number, true));
 		}
-		let guard = ResourceGuard {
-			no_skip_replays: false,
-			root: root.into(),
-			database_volume: None,
-			reserve: 0,
-			reporting: reporting::Config::new(None, None),
-			fence: None,
-			hosted: false,
-		};
-		let policy = checkpoint::Policy {
-			records: 3,
-			interval: Duration::from_secs(3_600),
-		};
-		// Messages 1-5 commit, the ACK publishes after 3, and message 6 fails
-		// before the next publication: the worker stops without an ACK for 4-5.
-		assert!(
-			worker(
-				root,
-				url.as_deref(),
-				true,
-				None,
-				policy,
-				None,
-				&guard,
-				Patience::standard()
-			)
-			.await
-			.is_err()
-		);
-		assert_eq!(storage::ack(root)?, 3);
-		let state: Value = load(&root.join("worker-state.json"))?;
-		assert_eq!(state["processed_through"], 3);
-		let flushed = state["wal_flushed_lsn"]
-			.as_str()
-			.context("WAL flush position")?
-			.to_owned();
-		let marks = || {
-			sqlx::query_as::<_, (String, bool, String)>(
-				"SELECT to_char(observed_at AT TIME ZONE 'UTC', 'SS'), lsn < $1::pg_lsn, synchronous_commit \
-				 FROM public.commit_mark ORDER BY observed_at",
-			)
-		};
-		let before = marks().bind(&flushed).fetch_all(&mut conn).await?;
-		assert_eq!(
-			before,
-			[
-				("01".into(), true, "off".into()),
-				("02".into(), true, "off".into()),
-				("03".into(), true, "off".into()),
-				("04".into(), false, "off".into()),
-				("05".into(), false, "off".into()),
-			]
-		);
-		let evidence = || {
-			sqlx::query_as::<_, (String, i64)>(
-				"SELECT to_char(observed_at AT TIME ZONE 'UTC', 'SS'), refs \
-				 FROM edda_galaxy.evidence ORDER BY observed_at",
-			)
-		};
-		let committed = evidence().fetch_all(&mut conn).await?;
-		assert_eq!(
-			committed
-				.iter()
-				.map(|(t, _)| t.as_str())
-				.collect::<Vec<_>>(),
-			["01", "02", "03", "04", "05"]
-		);
-		// Restart: replay resumes at sequence 4. Messages 4-5 deduplicate
-		// (no new evidence insert or reference), and 6 now commits.
-		sqlx::query("DELETE FROM public.fail_message")
-			.execute(&mut conn)
-			.await?;
-		worker(
-			root,
-			url.as_deref(),
-			true,
-			None,
-			policy,
-			None,
-			&guard,
-			Patience::standard(),
-		)
-		.await?;
-		assert_eq!(storage::ack(root)?, 6);
-		let replayed = evidence().fetch_all(&mut conn).await?;
-		assert_eq!(replayed[..5], committed[..]);
-		assert_eq!(replayed.len(), 6);
-		let state: Value = load(&root.join("worker-state.json"))?;
-		let flushed = state["wal_flushed_lsn"]
-			.as_str()
-			.context("WAL flush position")?;
-		let after = marks().bind(flushed).fetch_all(&mut conn).await?;
-		// The BEFORE trigger also fires for the conflicting replayed inserts.
-		let mut seen: Vec<_> = after.iter().map(|(t, ..)| t.as_str()).collect();
-		seen.dedup();
-		assert_eq!(seen, ["01", "02", "03", "04", "05", "06"]);
-		assert!(
-			after
-				.iter()
-				.all(|(_, covered, mode)| *covered && mode == "off")
-		);
-		let durable: bool =
-			sqlx::query_scalar("SELECT pg_catalog.pg_current_wal_flush_lsn() >= $1::pg_lsn")
-				.bind(flushed)
-				.fetch_one(&mut conn)
-				.await?;
-		assert!(durable);
-		Ok(())
+		drop(fixture);
+		pg.stop().await
 	}
 
 	/// A backend writes WAL for its own transaction only when its commit waits
@@ -2150,8 +1643,7 @@ mod postgres_tests {
 			.fetch_one(&mut *conn)
 			.await?)
 		}
-		let pg =
-			edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
+		let pg = IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
 		let database = pg.create_database().await?;
 		let mut conn = database.connect().await?;
 		let version: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
@@ -2201,458 +1693,58 @@ mod postgres_tests {
 		Ok(())
 	}
 
-	/// Scans whose entity receipts already exist must still project their
-	/// footfall report from an archive import, a worker and a footfall replay.
 	#[tokio::test(flavor = "multi_thread")]
 	#[ignore = "explicit owned PostgreSQL fixture proof"]
-	#[expect(
-		clippy::too_many_lines,
-		reason = "one owned database links the live, archive and replay writes of the same scans"
-	)]
-	async fn archive_import_and_footfall_replay_fill_the_projection() -> Result<()> {
-		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
-		let database = pg.create_database().await?;
-		let options = database.options();
-		let mut url = reqwest::Url::parse("postgresql:///postgres")?;
-		url.set_path(database.name());
-		url.query_pairs_mut()
-			.append_pair(
-				"host",
-				pg.socket_dir().to_str().context("fixture socket path")?,
+	async fn a_full_budget_stops_capture_and_merging() -> Result<()> {
+		let mut pg = IsolatedPostgres::start().await?;
+		let mut fixture = Fixture::start(&pg).await?;
+		let root = fixture.root().to_owned();
+		let url = Some(fixture.url.clone());
+		let source = root.join("source.gz");
+		fs::write(&source, [0; 4096])?;
+		let anchor = budget::tests::anchor(118_495_356_573);
+		let configure = |margin| {
+			let source = Some(source.clone());
+			budget::configure(
+				&root,
+				&anchor,
+				vec![],
+				margin,
+				source,
+				StorageLimit::default(),
 			)
-			.append_pair("port", &options.get_port().to_string())
-			.append_pair("user", options.get_username());
-		let url = Some(url.to_string());
-		let mut conn = db(url.as_deref()).await?;
-		edda_galaxy::migrate(&mut conn).await?;
-
-		let directory = tempfile::tempdir()?;
-		let root = directory.path();
-		init(root)?;
-		let scope = scope::Scope::Box {
-			center_ly: [0.; 3],
-			half_extent_ly: 500.,
 		};
-		atomic(&root.join("scope.json"), &scope)?;
-		let guard = ResourceGuard {
-			no_skip_replays: false,
-			root: root.into(),
-			database_volume: None,
-			reserve: 0,
-			reporting: reporting::Config::default(),
-			fence: None,
-			hosted: false,
-		};
+		configure(0)?;
+		fixture.push(&jump(1, "2026-12-10T12:00:00Z", 1_000))?;
+		fixture.drain().await?;
 
-		let observed = chrono::Utc::now() - chrono::Duration::days(2);
-		let scans: Vec<Value> = [(1, Some(false)), (2, Some(true)), (3, None)]
-			.into_iter()
-			.map(|(address, footfalled)| {
-				let mut scan = json!({
-					"$schemaRef":"https://eddn.edcd.io/schemas/journal/1",
-					"header":{"gameversion":"4.5.0.0"},
-					"message":{"event":"Scan","timestamp":observed,"SystemAddress":address,
-						"StarSystem":format!("Fixture {address}"),"StarPos":[0,0,0],"BodyID":4,
-						"BodyName":format!("Fixture {address} 4"),"PlanetClass":"Icy body",
-						"Landable":true,"DistanceFromArrivalLS":9.5,
-						"WasDiscovered":false,"WasMapped":false}
-				});
-				if let Some(footfalled) = footfalled {
-					scan["message"]["WasFootfalled"] = json!(footfalled);
-				}
-				scan
-			})
-			.collect();
-		// The first scan and the footfall already have entity receipts.
-		for scan in &scans[..2] {
-			scope::ingest(&mut conn, &scope, scan, "eddn-live").await?;
-		}
-		let rows = "SELECT system_address, footfalled FROM edda_galaxy.body_footfall
-			ORDER BY system_address";
-		let expected = vec![("1".to_owned(), false), ("2".to_owned(), true)];
-		let truncate = "TRUNCATE edda_galaxy.body_footfall";
-		sqlx::raw_sql(truncate).execute(&mut conn).await?;
-
-		let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
-		for scan in &scans {
-			serde_json::to_writer(&mut encoder, scan)?;
-			encoder.write_all(b"\n")?;
-		}
-		let compressed = encoder.finish()?;
-		let source = root.join("scan-fixture.jsonl.bz2");
-		fs::write(&source, &compressed)?;
-		let day = observed.date_naive();
-		let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
-		let archive = Artifact {
-			url: format!("https://example.invalid/Journal.Scan-{day}.jsonl.bz2"),
-			bytes: compressed.len() as u64,
-			sha256: Some(storage::hash(&source)?),
-			etag: "\"scan-fixture\"".into(),
-			encoding: "bzip2".into(),
-			kind: "archive".into(),
-			coverage_start: start,
-			coverage_end: start + chrono::Duration::days(1),
-		};
-		let anchor = Artifact {
-			url: "https://example.invalid/fixture.gz".into(),
-			bytes: 118_495_356_573,
-			encoding: "gzip".into(),
-			kind: "full".into(),
-			..archive.clone()
-		};
-		budget::configure(
-			root,
-			&anchor,
-			vec![],
-			0,
-			Some(source.clone()),
-			StorageLimit::default(),
-		)?;
-		download::adopt(root, &archive, &source)?;
-		let (interrupted, outcome) = import_with_shutdown(
-			root,
-			url.as_deref(),
-			&archive,
-			16_777_216,
-			&guard,
-			ImportMode::Local {
-				month_mode: MonthMode::Normal,
-			},
-			std::future::pending(),
-		)
-		.await?;
-		assert!(!interrupted);
-		assert_eq!(outcome.duplicates, 2);
-		let imported: Vec<(String, bool)> = sqlx::query_as(rows).fetch_all(&mut conn).await?;
-		assert_eq!(imported, expected);
-
-		// A worker acknowledges the same scans, then projection is cleared, as
-		// if an earlier worker without this projection had processed them.
-		let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
-		let push = |queue: &mut spool::Queue, value: &Value| {
-			queue.push_batch(&[spool::Record::encode(value, std::time::SystemTime::now())?])
-		};
-		push(
-			&mut queue,
-			&json!({"$schemaRef":"fixture/unsupported","message":{}}),
-		)?;
-		for scan in &scans {
-			push(&mut queue, scan)?;
-		}
-		let policy = checkpoint::Policy::default;
-		worker(
-			root,
-			url.as_deref(),
-			true,
-			None,
-			policy(),
-			None,
-			&guard,
-			Patience::standard(),
-		)
-		.await?;
-		assert_eq!(storage::ack(root)?, 4);
-		let drained: Vec<(String, bool)> = sqlx::query_as(rows).fetch_all(&mut conn).await?;
-		assert_eq!(drained, expected);
-		sqlx::raw_sql(truncate).execute(&mut conn).await?;
-
-		// The replay runs beside a worker that writes the same bodies. It leaves
-		// the ACK to the worker and the queue unchanged.
-		let newer = observed + chrono::Duration::hours(1);
-		for n in 0..200 {
-			let mut scan = scans[usize::from(n % 2 == 1)].clone();
-			scan["message"]["timestamp"] = json!(newer + chrono::Duration::seconds(n));
-			scan["message"]["WasFootfalled"] = json!(false);
-			push(&mut queue, &scan)?;
-		}
-		let replays = async {
-			// The worker holds its lock from its first poll.
-			tokio::task::yield_now().await;
-			assert!(
-				worker(
-					root,
-					url.as_deref(),
-					true,
-					Some(1),
-					policy(),
-					None,
-					&guard,
-					Patience::standard()
-				)
-				.await
-				.is_err()
-			);
-			for _ in 0..20 {
-				let report =
-					footfall_replay::replay_footfall(root, url.as_deref(), 1, Some(4), &guard)
-						.await?;
-				assert_eq!(
-					report,
-					json!({"first":1,"last":4,"through":4,"messages":4,"footfall_reports":2,"rejected":0})
-				);
-				assert!(storage::ack(root)? >= 4);
-			}
-			while storage::ack(root)? < 204 {
-				tokio::time::sleep(Duration::from_millis(20)).await;
-			}
-			anyhow::Ok(())
-		};
-		let eager = checkpoint::Policy {
-			records: 10,
-			..policy()
-		};
-		tokio::time::timeout(Duration::from_secs(60), async {
-			tokio::select! {
-				result = Box::pin(worker(root, url.as_deref(), false, None, eager, None, &guard, Patience::standard())) => {
-					anyhow::bail!("the running worker stopped: {result:?}")
-				}
-				result = replays => result,
-			}
-		})
-		.await??;
-		let combined: Vec<(String, bool)> = sqlx::query_as(rows).fetch_all(&mut conn).await?;
-		assert_eq!(combined, expected);
-		let newest: bool = sqlx::query_scalar(
-			"SELECT bool_and(observed_at >= $1::text::timestamptz) FROM edda_galaxy.body_footfall",
-		)
-		.bind((newer + chrono::Duration::seconds(198)).to_rfc3339())
-		.fetch_one(&mut conn)
-		.await?;
-		assert!(newest);
-
-		// By default a replay covers everything acknowledged, and repeating it
-		// changes nothing.
-		let state = "SELECT jsonb_agg(to_jsonb(b) ORDER BY system_address)
-			FROM edda_galaxy.body_footfall b";
-		let before: Value = sqlx::query_scalar(state).fetch_one(&mut conn).await?;
-		let report =
-			footfall_replay::replay_footfall(root, url.as_deref(), 1, None, &guard).await?;
-		assert_eq!(
-			(&report["messages"], &report["last"]),
-			(&json!(204), &json!(204))
-		);
-		let after: Value = sqlx::query_scalar(state).fetch_one(&mut conn).await?;
-		assert_eq!(before, after);
-		assert_eq!(storage::ack(root)?, 204);
-		assert_eq!(
-			spool::Reader::open(root)?
-				.retained_after(0, 204, 500)?
-				.len(),
-			204
-		);
-		pg.stop().await?;
-		Ok(())
-	}
-
-	/// Owns its disposable database lifecycle; never reads `DATABASE_URL`.
-	#[tokio::test(flavor = "multi_thread")]
-	#[ignore = "explicit owned PostgreSQL fixture proof"]
-	#[expect(
-		clippy::too_many_lines,
-		reason = "one owned database links the import, replay, capture, storage and budget proofs"
-	)]
-	async fn isolated_worker_and_chunk_import_replay() -> Result<()> {
-		let mut pg = edda_test_support::IsolatedPostgres::start().await?;
-		let database = pg.create_database().await?;
-		let options = database.options();
-		let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
-		socket_url.set_path(database.name());
-		socket_url
-			.query_pairs_mut()
-			.append_pair(
-				"host",
-				pg.socket_dir().to_str().context("fixture socket path")?,
+		let report = budget::report(&root, url.as_deref()).await?;
+		let schemas = fixture
+			.count(
+				"SELECT sum(pg_total_relation_size(oid))::bigint FROM pg_class
+				WHERE relkind IN ('r', 'm')
+					AND relnamespace IN ('edda_galaxy'::regnamespace, 'galaxy'::regnamespace)",
 			)
-			.append_pair("port", &options.get_port().to_string())
-			.append_pair("user", options.get_username());
-		let url = Some(socket_url.to_string());
-		let mut conn = db(url.as_deref()).await?;
-		let exists: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='edda_galaxy')",
-		)
-		.fetch_one(&mut conn)
-		.await?;
-		ensure!(
-			!exists,
-			"integration test requires a fresh disposable database"
-		);
-		edda_galaxy::migrate(&mut conn).await?;
-		let d = tempfile::tempdir()?;
-		let root = d.path();
-		init(root)?;
-		atomic(
-			&root.join("scope.json"),
-			&scope::Scope::Box {
-				center_ly: [0.; 3],
-				half_extent_ly: 500.,
-			},
-		)?;
-		let systems: Vec<Value> = (1..=4096).map(|n| json!({"id64":n,"name":format!("Fixture {n}"),"coords":{"x":if n>65 && n<=1000 { 501 } else { 0 },"y":0,"z":0},"updateTime":"2026-10-30T00:00:00Z","bodies":[{"bodyId":0,"id64":n,"name":format!("Fixture {n} A"),"type":"Star","updateTime":"2026-10-30T00:00:00Z"}]})).collect();
-		let source = root.join("fixture.gz");
-		let mut encoder =
-			flate2::write::GzEncoder::new(File::create(&source)?, flate2::Compression::default());
-		encoder.write_all(&serde_json::to_vec(&systems)?)?;
-		encoder.finish()?.sync_all()?;
-		let a = Artifact {
-			url: "https://example.invalid/fixture.gz".into(),
-			bytes: source.metadata()?.len(),
-			sha256: None,
-			etag: "\"fixture\"".into(),
-			encoding: "gzip".into(),
-			kind: "full".into(),
-			coverage_start: chrono::DateTime::UNIX_EPOCH,
-			coverage_end: chrono::Utc::now(),
-		};
-		let mut anchor = a.clone();
-		anchor.bytes = 118_495_356_573;
-		budget::configure(
-			root,
-			&anchor,
-			vec![],
-			0,
-			Some(source.clone()),
-			StorageLimit::default(),
-		)?;
-		download::adopt(root, &a, &source)?;
-		let guard = ResourceGuard {
-			no_skip_replays: false,
-			root: root.into(),
-			database_volume: None,
-			reserve: 0,
-			reporting: reporting::Config::default(),
-			fence: None,
-			hosted: false,
-		};
-		import(root, url.as_deref(), &a, 16_777_216, &guard).await?;
-		let checkpoint = root.join("imports").join(format!(
-			"{}-{}.json",
-			a.id(),
-			scope::Scope::load(root)?.id()
-		));
-		let progress: Progress = load(&checkpoint)?;
-		assert!(progress.complete);
+			.await?;
+		assert_eq!(report["schema_total_bytes"], schemas);
+		let bytes = |field: &str| report[field].as_u64().context("bytes");
+		let reserved = bytes("source_remaining_reserved_bytes")?;
+		assert_eq!(reserved, anchor.bytes - 4096);
 		assert_eq!(
-			(progress.ordinal, progress.selected, progress.outside),
-			(4096, 3161, 935)
+			bytes("accounted_total_bytes")?,
+			bytes("filesystem_allocated_bytes")? + reserved + u64::try_from(schemas)?
 		);
-		let bad_batch = [
-			json!({"id64":90001,"name":"rollback one","coords":{"x":0,"y":0,"z":0},"updateTime":"2026-10-30T00:00:00Z"}),
-			json!({"id64":90002,"name":"rollback two","updateTime":"invalid"}),
-		];
+
+		configure(u64::MAX / 2)?;
+		fixture.push(&jump(2, "2026-12-10T12:00:00Z", 1_000))?;
 		assert!(
-			edda_galaxy::ingest_spansh_chunk(&mut conn, &bad_batch, "rollback-fixture")
+			budget::Monitor::load(&root)?
+				.check(&mut fixture.db)
 				.await
 				.is_err()
 		);
-		let count: i64 =
-			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_location")
-				.fetch_one(&mut conn)
-				.await?;
-		assert_eq!(count, 3161);
-		let chunks: i64 =
-			sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_chunk")
-				.fetch_one(&mut conn)
-				.await?;
-		assert!(chunks < 100);
-		// Simulate lost local checkpoint after database commits: all batches replay.
-		fs::remove_file(&checkpoint)?;
-		import(root, url.as_deref(), &a, 16_777_216, &guard).await?;
-		let after: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_chunk")
-			.fetch_one(&mut conn)
-			.await?;
-		assert_eq!(after, chunks);
-		{
-			let mut q = spool::Queue::open(root, u64::MAX, 0)?;
-			q.push_batch(&[spool::Record::encode(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0.0.0"},"message":{"event":"FSDJump","timestamp":"2026-10-31T00:00:00Z","StarSystem":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0]}}), std::time::SystemTime::now())?])?;
-			q.push_batch(&[spool::Record::encode(&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":"invalid","SystemAddress":1,"StarPos":[0,0,0]}}), std::time::SystemTime::now())?])?;
-		}
-		// PostgreSQL sequences survive rollback, so both retryable SQLSTATEs can
-		// fail the statement once before the same message succeeds.
-		sqlx::raw_sql(
-			"
-			CREATE SEQUENCE public.eddn_retry;
-			CREATE FUNCTION public.fail_eddn_twice() RETURNS trigger LANGUAGE plpgsql AS $$
-			BEGIN
-				CASE nextval('public.eddn_retry')
-					WHEN 1 THEN RAISE EXCEPTION 'fixture deadlock' USING ERRCODE = '40P01';
-					WHEN 2 THEN RAISE EXCEPTION 'fixture serialization failure' USING ERRCODE = '40001';
-					ELSE RETURN NEW;
-				END CASE;
-			END $$;
-			CREATE TRIGGER eddn_retry BEFORE INSERT ON edda_galaxy.evidence
-				FOR EACH ROW EXECUTE FUNCTION public.fail_eddn_twice();
-		",
-		)
-		.execute(&mut conn)
-		.await?;
-
-		// A failed status write is logged and never stops projection.
-		sqlx::raw_sql("ALTER TABLE edda_galaxy.eddn_worker_status RENAME TO hidden_worker_status")
-			.execute(&mut conn)
-			.await?;
-		worker(
-			root,
-			url.as_deref(),
-			true,
-			None,
-			checkpoint::Policy::default(),
-			None,
-			&guard,
-			Patience::standard(),
-		)
-		.await?;
-		sqlx::raw_sql("ALTER TABLE edda_galaxy.hidden_worker_status RENAME TO eddn_worker_status")
-			.execute(&mut conn)
-			.await?;
-		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
-			.fetch_one(&mut conn)
-			.await?;
-		assert_eq!(attempts, 3);
-		assert_eq!(storage::ack(root)?, 2);
-		assert!(matches!(
-			spool::Reader::open(root)?.summary(2)?,
-			spool::QueueSummary::Sqlite {
-				quarantine_records: 1,
-				..
-			}
-		));
-		worker(
-			root,
-			url.as_deref(),
-			true,
-			Some(1),
-			checkpoint::Policy::default(),
-			None,
-			&guard,
-			Patience::standard(),
-		)
-		.await?;
-		let r = budget::report(root, url.as_deref()).await?;
-		let actual: i64 = sqlx::query_scalar("SELECT COALESCE(sum(pg_total_relation_size(c.oid)),0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='edda_galaxy' AND c.relkind IN ('r','m')").fetch_one(&mut conn).await?;
-		assert_eq!(r["schema_total_bytes"], actual);
-		assert_eq!(
-			r["source_remaining_reserved_bytes"],
-			anchor.bytes - source.metadata()?.len()
-		);
-		assert_eq!(
-			r["accounted_total_bytes"].as_u64().unwrap(),
-			r["filesystem_allocated_bytes"].as_u64().unwrap()
-				+ r["source_remaining_reserved_bytes"].as_u64().unwrap()
-				+ u64::try_from(actual).expect("bounded fixture value")
-		);
-		let before = storage::ack(root)?;
-
-		budget::configure(
-			root,
-			&anchor,
-			vec![],
-			u64::MAX / 2,
-			Some(source.clone()),
-			StorageLimit::default(),
-		)?;
-		assert!(budget::Monitor::load(root)?.check(&mut conn).await.is_err());
 		assert!(
-			budget::background_check(root, url.as_deref())
+			budget::background_check(&root, url.as_deref())
 				.await
 				.is_err()
 		);
@@ -2660,7 +1752,7 @@ mod postgres_tests {
 			guarded_listen(
 				url.clone(),
 				edda_eddn::Config {
-					spool_root: root.to_owned(),
+					spool_root: root.clone(),
 					endpoint: "tcp://127.0.0.1:1".into(),
 					queue_bytes: 10_000,
 					reserve_bytes: 0,
@@ -2671,47 +1763,21 @@ mod postgres_tests {
 			.await
 			.is_err()
 		);
-		assert!(lock(root, "capture.lock").is_ok());
-		assert!(
-			worker(
-				root,
-				url.as_deref(),
-				true,
-				None,
-				checkpoint::Policy::default(),
-				None,
-				&guard,
-				Patience::standard(),
-			)
-			.await
-			.is_err()
-		);
-		assert_eq!(storage::ack(root)?, before);
-		// Exercise the periodic controller after admission, with an idle owned reader.
-		budget::configure(
-			root,
-			&anchor,
-			vec![],
-			0,
-			Some(source.clone()),
-			StorageLimit::default(),
-		)?;
+		assert!(lock(&root, "capture.lock").is_ok());
+		assert!(fixture.drain().await.is_err());
+		assert_eq!(storage::ack(&root)?, 1);
+
+		// The budget fills up while capture runs.
+		configure(0)?;
 		let reader = async {
-			let _owned_queue = spool::Queue::open(root, u64::MAX, 0)?;
-			budget::configure(
-				root,
-				&anchor,
-				vec![],
-				u64::MAX / 2,
-				Some(source.clone()),
-				StorageLimit::default(),
-			)?;
+			let _owned_queue = spool::Queue::open(&root, u64::MAX, 0)?;
+			configure(u64::MAX / 2)?;
 			std::future::pending::<Result<()>>().await
 		};
 		let refused = tokio::time::timeout(
 			Duration::from_secs(5),
 			budgeted_capture(
-				root,
+				&root,
 				url.as_deref(),
 				Duration::from_millis(10),
 				Duration::from_secs(60),
@@ -2719,153 +1785,88 @@ mod postgres_tests {
 			),
 		)
 		.await?;
-		assert!(refused.is_err());
-		assert!(lock(root, "capture.lock").is_ok());
 		assert!(format!("{:#}", refused.unwrap_err()).contains("combined budget"));
-		// Capture can publish while a finite worker drain enumerates the directory.
-		// Read a consecutive prefix through the observed watermark, then drain the
-		// remainder: directory enumeration itself is not a consistent snapshot.
-		budget::configure(
-			root,
-			&anchor,
-			vec![],
-			0,
-			Some(source.clone()),
-			StorageLimit::default(),
-		)?;
-		let capture_root = root.to_path_buf();
+		assert!(lock(&root, "capture.lock").is_ok());
+
+		configure(0)?;
+		fixture.drain().await?;
+		assert_eq!(storage::ack(&root)?, 2);
+		drop(fixture);
+		pg.stop().await
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	async fn every_message_gets_an_outcome_while_others_arrive() -> Result<()> {
+		let mut pg = IsolatedPostgres::start().await?;
+		let mut fixture = Fixture::start(&pg).await?;
+		let root = fixture.root().to_owned();
+		fixture.push(&jump(1, "2026-12-10T12:00:00Z", 1_000))?;
+		fixture.push(&jump(1, "invalid", 1_000))?;
+		// A failed status write is logged and never stops projection.
+		let rename = async |db: &mut sqlx::PgConnection, from: &str, to: &str| {
+			let sql = format!("ALTER TABLE edda_galaxy.{from} RENAME TO {to}");
+			sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).execute(db).await
+		};
+		rename(&mut fixture.db, "eddn_worker_status", "hidden").await?;
+		fixture.drain().await?;
+		rename(&mut fixture.db, "hidden", "eddn_worker_status").await?;
+		assert_eq!(storage::ack(&root)?, 2);
+		assert!(matches!(
+			spool::Reader::open(&root)?.summary(2)?,
+			spool::QueueSummary::Sqlite {
+				quarantine_records: 1,
+				..
+			}
+		));
+
+		let capture_root = root.clone();
 		let publisher = tokio::task::spawn_blocking(move || -> Result<()> {
 			let mut queue = spool::Queue::open(&capture_root, u64::MAX, 0)?;
 			for _ in 0..750 {
 				queue.push_batch(&[spool::Record::encode(
-					&json!({"$schemaRef":"fixture/ignored","message":{"StarPos":[0,0,0]}}),
+					&typed_tests::envelope("fixture/1", &json!({"StarPos":[0,0,0]})),
 					std::time::SystemTime::now(),
 				)?])?;
 			}
 			Ok(())
 		});
-		for _ in 0..8 {
-			worker(
-				root,
-				url.as_deref(),
-				true,
-				None,
-				checkpoint::Policy::default(),
-				None,
-				&guard,
-				Patience::standard(),
-			)
-			.await?;
-			if publisher.is_finished() {
-				break;
-			}
-			tokio::task::yield_now().await;
+		while !publisher.is_finished() {
+			fixture.drain().await?;
 		}
 		publisher.await??;
-		worker(
-			root,
-			url.as_deref(),
-			true,
-			None,
-			checkpoint::Policy::default(),
-			None,
-			&guard,
-			Patience::standard(),
-		)
-		.await?;
-		assert_eq!(storage::ack(root)?, 752);
-		// Every acknowledged message has an outcome; only the first was projected.
-		let ledger = Ledger::open(root)?;
+		fixture.drain().await?;
+		assert_eq!(storage::ack(&root)?, 752);
+		// Every acknowledged message has an outcome; only the first was merged.
+		let ledger = Ledger::open(&root)?;
 		assert_eq!(ledger.unrecorded(1, 752)?, 0);
 		let totals = ledger.totals()?;
 		assert_eq!((totals.held, totals.counts["rejected"]), (751, 1));
 		assert_eq!(totals.counts["unsupported_schema"], 750);
 		// The database copy matches the published ACK and keeps a bounded tail.
 		let canonical = root.canonicalize()?.into_os_string().into_string().unwrap();
-		let (status_ack, captured): (i64, i64) = sqlx::query_as(
+		let recorded: (i64, i64) = sqlx::query_as(
 			"SELECT ack, captured_through FROM edda_galaxy.eddn_worker_status
 			WHERE host = $1 AND root = $2",
 		)
 		.bind(eddn_status::worker_host())
 		.bind(&canonical)
-		.fetch_one(&mut conn)
+		.fetch_one(&mut fixture.db)
 		.await?;
-		assert_eq!((status_ack, captured), (752, 752));
+		assert_eq!(recorded, (752, 752));
 		let (rows, first, last, classification): (i64, i64, i64, String) = sqlx::query_as(
 			"SELECT count(*), min(sequence), max(sequence), min(classification)
 			FROM edda_galaxy.eddn_recent_outcome WHERE host = $1 AND root = $2",
 		)
 		.bind(eddn_status::worker_host())
 		.bind(&canonical)
-		.fetch_one(&mut conn)
+		.fetch_one(&mut fixture.db)
 		.await?;
 		let retained = i64::try_from(eddn_status::RECENT_OUTCOMES)?;
 		assert_eq!((rows, first, last), (retained, 753 - retained, 752));
 		assert_eq!(classification, "unsupported_schema");
-		// A finalized dedicated-schema archive must accept SystemName (not
-		// StarSystem), preserve an outside prefix, and checkpoint only after EOF.
-		let valid = json!({"$schemaRef":"https://eddn.edcd.io/schemas/fssallbodiesfound/1","header":{"gameversion":"4.0"},"message":{"event":"FSSAllBodiesFound","timestamp":"2026-10-30T12:00:00Z","SystemName":"Fixture 1","SystemAddress":1,"StarPos":[0,0,0],"Count":42}});
-		let mut outside = valid.clone();
-		outside["message"]["StarPos"] = json!([10_000, 0, 0]);
-		let mut archive_encoder =
-			bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
-		for v in [&outside, &valid] {
-			serde_json::to_writer(&mut archive_encoder, v)?;
-			archive_encoder.write_all(b"\n")?;
-		}
-		let compressed = archive_encoder.finish()?;
-		let archive_source = root.join("dedicated-fixture.jsonl.bz2");
-		fs::write(&archive_source, &compressed)?;
-		let archive = Artifact {
-			url: "https://example.invalid/Journal.FSSAllBodiesFound-2026-10-30.jsonl.bz2".into(),
-			bytes: compressed.len() as u64,
-			sha256: Some(storage::hash(&archive_source)?),
-			etag: "\"dedicated-fixture\"".into(),
-			encoding: "bzip2".into(),
-			kind: "archive".into(),
-			coverage_start: "2026-10-30T00:00:00Z".parse()?,
-			coverage_end: "2026-10-31T00:00:00Z".parse()?,
-		};
-		download::adopt(root, &archive, &archive_source)?;
-		sqlx::query("ALTER SEQUENCE public.eddn_retry RESTART")
-			.execute(&mut conn)
-			.await?;
-		import(root, url.as_deref(), &archive, 16_777_216, &guard).await?;
-		let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM public.eddn_retry")
-			.fetch_one(&mut conn)
-			.await?;
-		assert_eq!(attempts, 3);
-		let path = root.join("imports").join(format!(
-			"{}-{}.json",
-			archive.id(),
-			scope::Scope::load(root)?.id()
-		));
-		let progress: Progress = load(&path)?;
-		assert!(progress.complete);
-		assert_eq!(
-			(progress.ordinal, progress.selected, progress.outside),
-			(2, 1, 1)
-		);
-		assert_eq!(
-			edda_galaxy::read_system(&mut conn, 1).await?.unwrap()["bodyCount"],
-			42
-		);
-		// The same schema-specific identity must also resolve known coordinates
-		// during admission when a sender omitted its required StarPos.
-		let mut unlocated = valid;
-		unlocated["message"]
-			.as_object_mut()
-			.unwrap()
-			.remove("StarPos");
-		assert_eq!(
-			scope::eddn_decision(&mut conn, &scope::Scope::load(root)?, &unlocated).await?,
-			scope::Decision::Selected
-		);
-		let alive: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&mut conn).await?;
-		assert_eq!(alive, 1);
-		conn.close().await?;
-		pg.stop().await?;
-		Ok(())
+		drop(fixture);
+		pg.stop().await
 	}
 }
 
@@ -2981,15 +1982,6 @@ fn archive_family_defaults_match_projector() {
 		families,
 		edda_galaxy::projected_archive_families().collect::<Vec<_>>()
 	);
-	// The bootstrap script has a list of its own.
-	let script = include_str!("../../scripts/galaxy-bootstrap.py");
-	let (_, list) = script.split_once("FAMILIES = (").unwrap();
-	let (list, _) = list.split_once(')').unwrap();
-	let bootstrap: std::collections::BTreeSet<_> = list
-		.split(|c: char| c == '\'' || c.is_whitespace())
-		.filter(|family| !family.is_empty())
-		.collect();
-	assert_eq!(bootstrap, families.iter().map(String::as_str).collect());
 	for family in [
 		"Location",
 		"SAASignalsFound",

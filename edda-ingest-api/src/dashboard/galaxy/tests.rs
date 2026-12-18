@@ -4,7 +4,7 @@ use axum::{
 	body::{Body, to_bytes},
 	http::Request,
 };
-use sqlx::{PgConnection, postgres::PgPoolOptions};
+use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
 
 const READER: &str = "Bearer synthetic-reader-audience-token";
@@ -166,13 +166,6 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 	Ok(())
 }
 
-/// The pages read only status, summaries and tiles, so no test keeps the tables
-/// that hold facts about the galaxy.
-async fn migrate(db: &mut PgConnection) -> anyhow::Result<()> {
-	edda_galaxy::migrate_online(db).await?;
-	edda_galaxy::drop_retained(db, &serde_json::Value::Null).await
-}
-
 async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {
 	let response = router
 		.clone()
@@ -200,7 +193,7 @@ async fn query_performance_lists_and_selects_stored_statements() -> anyhow::Resu
 	let router = router(test_app(&fixture), None, Some(pool));
 	let missing = read_feed(&router, "query-performance?hours=1").await?;
 	assert_eq!(missing["status"], "migration_required");
-	migrate(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	sqlx::raw_sql(
 		r"
 		INSERT INTO edda_galaxy.query_statement (query_id, first_seen, last_seen, text)
@@ -263,7 +256,7 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 		"migration_required"
 	);
 
-	migrate(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	let empty = new_router();
 	let progress = read_feed(&empty, "imports").await?;
 	assert_eq!(progress["status"], "available");
@@ -395,7 +388,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 
 	let missing = read_feed(&new_router(), "write-timing").await?;
 	assert_eq!(missing["status"], "migration_required");
-	migrate(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	let empty = new_router();
 	assert_eq!(
 		read_feed(&empty, "write-timing").await?["phases"],
@@ -491,7 +484,7 @@ async fn galaxy_imports_classify_sources_from_maintenance_status() -> anyhow::Re
 	let pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	migrate(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	let pool = PgPoolOptions::new()
 		.connect_with(database.options())
 		.await?;

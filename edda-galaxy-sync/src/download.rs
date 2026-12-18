@@ -204,7 +204,7 @@ fn hash_download(
 	check: impl Fn() -> Result<()>,
 ) -> Result<(String, FileStamp)> {
 	eprintln!("Verifying downloaded artifact SHA256");
-	hash_file_with_check(file, size, check)
+	hash_file(file, size, check)
 }
 
 /// Verify a downloaded artifact and publish its receipt. `check` runs between
@@ -432,17 +432,7 @@ fn open_artifact(path: &Path) -> Result<File> {
 	Ok(File::open(path)?)
 }
 
-#[cfg(test)]
-fn hash_file(file: &mut File, size: u64) -> Result<(String, FileStamp)> {
-	hash_file_with_check(file, size, || Ok(()))
-}
-
-/// The checksum of a file that has to have this size.
-pub(crate) fn checksum(path: &Path, size: u64) -> Result<String> {
-	Ok(hash_file_with_check(&mut File::open(path)?, size, || Ok(()))?.0)
-}
-
-fn hash_file_with_check(
+fn hash_file(
 	file: &mut File,
 	size: u64,
 	check: impl Fn() -> Result<()>,
@@ -498,12 +488,11 @@ fn check_receipt(
 				file,
 				expected,
 				receipt: Some(verified),
-				shard_stamp: None,
 			});
 		}
 	}
 	// Old receipts and metadata changes require a full check against the original digest.
-	let (actual, stamp) = hash_file_with_check(&mut file, a.bytes, &check)?;
+	let (actual, stamp) = hash_file(&mut file, a.bytes, &check)?;
 	ensure!(
 		actual == expected,
 		"artifact integrity failure: SHA256 mismatch"
@@ -520,7 +509,6 @@ fn check_receipt(
 		file,
 		expected,
 		receipt: Some(verified),
-		shard_stamp: None,
 	})
 }
 
@@ -544,47 +532,9 @@ pub struct VerifiedArtifact {
 	expected: String,
 	/// The metadata receipt that let this open skip hashing, if any.
 	receipt: Option<PathBuf>,
-	shard_stamp: Option<FileStamp>,
 }
 
 impl VerifiedArtifact {
-	pub fn shard(path: &Path, bytes: u64, sha256: &str) -> Result<Self> {
-		let published = FileStamp::read(&fs::symlink_metadata(path)?, bytes)?;
-		let file = open_artifact(path)?;
-		ensure!(
-			published == FileStamp::read(&file.metadata()?, bytes)?,
-			"shard changed while opening"
-		);
-		Ok(Self {
-			file,
-			expected: sha256.into(),
-			receipt: None,
-			shard_stamp: Some(published),
-		})
-	}
-
-	pub fn remove_shard(self, path: &Path, bytes: u64) -> Result<()> {
-		ensure!(
-			self.shard_stamp == Some(FileStamp::read(&fs::symlink_metadata(path)?, bytes)?),
-			"shard changed before deletion"
-		);
-		fs::remove_file(path)?;
-		super::storage::sync_dir(path.parent().context("shard directory is missing")?)
-	}
-
-	#[cfg(test)]
-	pub fn fixture(path: &Path) -> Result<Self> {
-		let mut file = File::open(path)?;
-		let size = file.metadata()?.len();
-		let (expected, _) = hash_file(&mut file, size)?;
-		Ok(Self {
-			file,
-			expected,
-			receipt: None,
-			shard_stamp: None,
-		})
-	}
-
 	pub fn reader(&self) -> Result<ArtifactReader> {
 		// Imports use one reader at a time. Cloned file handles share an offset.
 		let mut file = self.file.try_clone()?;
@@ -1126,12 +1076,12 @@ pub fn adopt_with_check(
 	a.validate(false)?;
 	let _guard = lock(root, "download.lock")?;
 	let mut source = open_artifact(input)?;
-	let (digest, stamp) = hash_file_with_check(&mut source, a.bytes, &check)?;
+	let (digest, stamp) = hash_file(&mut source, a.bytes, &check)?;
 	check_digest(a, &digest)?;
 	let dir = root.join("artifacts");
 	let p = dir.join(format!("{}.artifact", a.id()));
 	let stamp = if p.exists() {
-		let (existing, stamp) = hash_file_with_check(&mut open_artifact(&p)?, a.bytes, &check)?;
+		let (existing, stamp) = hash_file(&mut open_artifact(&p)?, a.bytes, &check)?;
 		ensure!(existing == digest, "existing artifact differs");
 		stamp
 	} else {

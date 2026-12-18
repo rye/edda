@@ -860,23 +860,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-domain",
- "edda-eddn",
- "edda-exploration-scoring",
  "edda-galaxy-contract",
- "edda-pg-session",
- "edda-sources",
  "edda-test-support",
  "flate2",
  "fs2",
- "futures-util",
- "libc",
- "memchr",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
- "tempfile",
  "tokio",
 ]
 
@@ -946,7 +937,6 @@ dependencies = [
  "bzip2",
  "chrono",
  "clap",
- "crc32fast",
  "edda-config",
  "edda-domain",
  "edda-eddn",
@@ -964,7 +954,6 @@ dependencies = [
  "memchr",
  "reqwest",
  "rusqlite",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -974,7 +963,6 @@ dependencies = [
  "uuid",
  "whoami 1.6.1",
  "zeromq",
- "zlib-rs",
  "zstd",
 ]
 

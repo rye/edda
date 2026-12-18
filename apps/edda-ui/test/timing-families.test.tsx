@@ -90,15 +90,7 @@ test("every Rust write timing phase has the expected family", async () => {
 	const rust = await Bun.file(new URL("../../../edda-galaxy/src/write_timing.rs", import.meta.url)).text();
 	const names = [...rust.matchAll(/Self::\w+ => "([a-z_]+)"/g)].map(match => match[1]);
 	const expected = {
-		decode: "transaction", apply: "transaction", chunk_write: "transaction",
-		prepare: "prepare", prepare_wait: "prepare", prepare_hit: "prepare", prepare_fallback: "prepare",
-		prepare_lookup: "prepare", prepare_payload: "prepare", prepare_chunks: "prepare", prepare_reconcile: "prepare",
-		entity_upsert: "entity", entity_lock: "entity",
-		evidence_insert: "evidence", evidence_refs: "evidence", evidence_prune: "evidence",
-		record_rebuild_partial: "record", record_rebuild_full: "record",
-		record_chunk: "record", record_location: "record", record_maintenance: "record",
-		commit: "transaction", checkpoint: "transaction",
-		spansh_digest_lookup: "prepare", spansh_parse: "prepare", spansh_queue_wait: "prepare",
+		decode: "transaction", apply: "transaction", commit: "transaction", checkpoint: "transaction",
 	};
 	expect(Object.fromEntries(names.map(name => [name, phaseFamily(name)]))).toEqual(expected);
 	expect(phaseFamily("unknown_phase")).toBe("transaction");

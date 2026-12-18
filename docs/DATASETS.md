@@ -18,7 +18,7 @@ evidence and may not exist in another clone. Do not commit their private content
 | HIP 76875 prepared regional evidence | `.edda/regions/hip76875-identity-single-v2/region-manifest.json`; `.edda/extracts/`; [catalog sample](CATALOG-SAMPLE.md) | README records 45 public bodies loaded by operator preparation. Inspect actual extract manifest, revision, digest and retained coverage for current use; a requested 150 ly radius does not certify complete 150 ly coverage. |
 | Copied private journals | `.edda/journals/`, aggregate results under `.edda/results/`; [event support](JOURNAL-EVENT-SUPPORT.md), [SQL replay](JOURNAL-SQL-REPLAY.md) | 36 local journal files; prior acceptance records 33,369 complete records. Parser recognition, inventory agreement and live transport continuity are separate. No raw contents were reviewed here. |
 | Companion files and private market history | `.edda/server/companion/`, `market-history/`; [companion contract](COMPANION-FILES.md) | 22 immutable market-history files present at review. This is not 22 unique stations. Latest companion state and history are separate; use snapshot source time, stable market ID and digest. Contents remain private. |
-| Tiered V1 regional scans/fixtures | Census and planning estimates (not kept in the repository) | Completed parallel Rust census: 203,339,502 input records, 42,958,727 region18 records; verified compressed SHA/length/stable identity. No tiered rows loaded. Accepted regional metadata/detail serialization totals 2.165 TB before database compression; 1,312 adapter-refused records represent 944,671,549 raw bytes and are excluded from that detail total. Index disk projections remain sample-based, not measured population allocation. |
+| Census of a complete dump | Not kept in the repository | 203,339,502 input records, verified by compressed SHA-256 and length. |
 
 ## Full-source identity and accounting
 
@@ -41,12 +41,7 @@ prove address uniqueness, complete game knowledge, or current stock.
 ## Processing paths and refresh
 
 The [data-model guide](DATA-MODEL.md) separates the prepared material catalog,
-retained galaxy store and private commander pipeline. Tiered V1 code is now
-integrated here, with no live cutover performed by that integration. Its current
-implemented scope is dump-wide index plus region18 details; region18-only indexing
-is a proposed capacity alternative, pending implementation and full regional
-on-disk measurement. Do not reinterpret current box-scoped checkpoints as V1
-progress or load region-18 data based on this inventory.
+the public galaxy tables and the private commander pipeline.
 
 To refresh, inspect bounded manifests/receipts and relevant file metadata first;
 then, if needed, use restricted bounded reads for actual loaded/queryable state.

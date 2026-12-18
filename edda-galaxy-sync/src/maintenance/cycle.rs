@@ -1,7 +1,7 @@
 use crate::{
 	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Progress, ResourceGuard,
 	atomic, download, import_hold, import_with_shutdown, is_clean_import_stop, load,
-	load_month_pin, lock, retirement, scope, spansh_chain, storage, store::intake,
+	load_month_pin, lock, retirement, scope, spansh_chain, storage,
 };
 #[cfg(test)]
 use crate::{configure_scope, init};
@@ -102,7 +102,7 @@ pub(crate) async fn maintain_snapshot(
 	}
 	// The verified dump is on disk, so it can be read while its import waits.
 	hold(root, url, fence, &a, &mut shutdown).await?;
-	let scope_hash = intake(root, &scope::Scope::load(root)?)?;
+	let scope_hash = scope::Scope::load(root)?.intake();
 	let checkpoint = root
 		.join("imports")
 		.join(format!("{}-{scope_hash}.json", a.id()));
@@ -207,7 +207,7 @@ pub(super) async fn prepare_snapshot(
 	mut policy: MaintenancePolicy,
 	retirements: &mut Vec<retirement::Retirement>,
 ) -> Result<MaintenanceSnapshot> {
-	let scope_hash = intake(root, &scope::Scope::load(root)?)?;
+	let scope_hash = scope::Scope::load(root)?.intake();
 	let state = spansh_chain::State::load(root, &scope_hash)?;
 	if let Some((mode, artifact)) = load_month_pin(root)? {
 		match mode {
@@ -344,7 +344,7 @@ async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump()
 	let fixture = tempfile::tempdir()?;
 	let root = fixture.path();
 	init(root)?;
-	let scope = configure_scope(root, scope::Scope::All { all: true })?.id();
+	let scope = configure_scope(root)?.intake();
 	let input = root.join("source.gz");
 	fs::write(&input, b"fixture")?;
 	let older = Artifact {

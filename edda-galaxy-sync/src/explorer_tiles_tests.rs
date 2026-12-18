@@ -508,7 +508,6 @@ async fn signal_child(url: &str, scratch: &Path) -> Result<()> {
 		reporting: crate::reporting::Config::default(),
 		fence: None,
 		hosted: false,
-		no_skip_replays: false,
 	};
 	let mut build = options();
 	build.delay_ms = 200;
@@ -538,7 +537,7 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	let database = pg.create_database().await?;
 	let url = socket_url(&pg, database.name())?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	let dir = tempfile::tempdir()?;
 	let volume = dir.path();
 	let root = dir.path();
@@ -561,7 +560,6 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		"{error:#}"
 	);
 	edda_galaxy_store::install(&mut db).await?;
-	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await?;
 	let store = fill(&mut db, Utc::now()).await?;
 	sqlx::query("ANALYZE galaxy.system")
 		.execute(&mut db)
@@ -912,7 +910,7 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	// An empty store publishes one empty root leaf.
 	let empty = pg.create_database().await?;
 	let mut empty_db = empty.connect().await?;
-	edda_galaxy::migrate_online(&mut empty_db).await?;
+	edda_galaxy::migrate(&mut empty_db).await?;
 	edda_galaxy_store::install(&mut empty_db).await?;
 	let empty_url = socket_url(&pg, empty.name())?;
 	let scratch_e = dir.path().join("explorer-e");
@@ -951,7 +949,7 @@ async fn explorer_scan_halves_a_range_that_times_out() -> Result<()> {
 	let database = pg.create_database().await?;
 	let url = socket_url(&pg, database.name())?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	edda_galaxy_store::install(&mut db).await?;
 	let store = fill(&mut db, Utc::now()).await?;
 	let dir = tempfile::tempdir()?;

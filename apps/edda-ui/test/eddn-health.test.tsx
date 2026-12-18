@@ -28,7 +28,7 @@ const capture = (extra: Partial<CaptureSnapshot> = {}): CaptureSnapshot => ({
 });
 
 test("a feed without a usable worker is unknown and says what to check", () => {
-	for (const [status, text] of [["not_configured", "no database"], ["migration_required", "migration 0058"],
+	for (const [status, text] of [["not_configured", "no database"], ["migration_required", "edda-galaxy-sync migrate"],
 		["no_worker_status", "No EDDN worker has reported"], ["unavailable", "can read edda_galaxy.eddn_worker_status"], ["busy", "not answering"]]) {
 		const result = assess(new Map(), { feed: { status }, now });
 		expect([status, result.verdict]).toEqual([status, "unknown"]);

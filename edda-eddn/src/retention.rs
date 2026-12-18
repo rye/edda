@@ -732,7 +732,7 @@ impl Retention {
 				pressure.unacknowledged,
 				pressure.quota,
 				if untracked > 0 {
-					"Run classify-history --apply for the untracked messages. "
+					"Run replay --include-projected --apply for the untracked messages. "
 				} else {
 					""
 				},

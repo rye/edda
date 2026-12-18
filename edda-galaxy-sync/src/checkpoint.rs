@@ -24,7 +24,6 @@ use std::{
 	time::{Duration, Instant},
 };
 
-const RECORDS: u64 = 100;
 pub(crate) const INTERVAL: Duration = Duration::from_secs(1);
 
 /// EDDN worker ACK publication thresholds: whichever is reached first.
@@ -95,9 +94,6 @@ pub struct Cadence {
 	published_at: Instant,
 }
 impl Cadence {
-	pub fn new() -> Self {
-		Self::with_limit(Some(RECORDS), INTERVAL)
-	}
 	fn policy(policy: Policy) -> Self {
 		Self::with_limit(Some(policy.records), policy.interval)
 	}
@@ -375,7 +371,7 @@ mod tests {
 	};
 
 	const LEGACY: Policy = Policy {
-		records: RECORDS,
+		records: 100,
 		interval: INTERVAL,
 	};
 

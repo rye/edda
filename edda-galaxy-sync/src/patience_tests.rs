@@ -1,6 +1,8 @@
 //! The worker and the budget monitor against storage that refuses them.
 use super::*;
-use edda_eddn::retry::Gate;
+use crate::typed_tests::{Fixture, jump};
+use edda_eddn::retry::{Gate, Step};
+use edda_test_support::IsolatedPostgres;
 use std::{collections::HashMap, sync::Mutex};
 
 #[test]
@@ -111,7 +113,8 @@ fn refusing(steps: &[(Step, u64)]) -> (Gate, Arc<Mutex<HashMap<Step, u64>>>) {
 	(gate, left)
 }
 
-/// Owns its disposable database lifecycle; never reads `DATABASE_URL`.
+/// Reads, merges and acknowledges again after refusals, and never acknowledges a
+/// message before it is stored.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
 #[expect(
@@ -119,83 +122,27 @@ fn refusing(steps: &[(Step, u64)]) -> (Gate, Arc<Mutex<HashMap<Step, u64>>>) {
 	reason = "one owned database walks transient and lasting refusals"
 )]
 async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Result<()> {
-	let pg = edda_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
-	let database = pg.create_database().await?;
-	let mut conn = database.connect().await?;
-	let mut socket_url = reqwest::Url::parse("postgresql:///postgres")?;
-	socket_url.set_path(database.name());
-	socket_url
-		.query_pairs_mut()
-		.append_pair(
-			"host",
-			pg.socket_dir().to_str().context("fixture socket path")?,
-		)
-		.append_pair("port", &database.options().get_port().to_string())
-		.append_pair("user", database.options().get_username());
-	let url = Some(socket_url.to_string());
-	edda_galaxy::migrate(&mut conn).await?;
-	let d = tempfile::tempdir()?;
-	let root = d.path();
-	init(root)?;
-	configure_scope(root, scope::Scope::All { all: true })?;
-	let baseline = root.join("baseline.part");
-	fs::write(&baseline, [])?;
-	budget::configure(
-		root,
-		&budget::tests::anchor(1),
-		vec![],
-		0,
-		Some(baseline),
-		StorageLimit::default(),
-	)?;
-	let push = |range: std::ops::RangeInclusive<u32>| -> Result<()> {
-		let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
-		for n in range {
-			// The third message is rejected after its transaction started.
-			let at = if n == 3 {
-				"invalid".into()
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut fixture = Fixture::start(&pg).await?;
+	let root = fixture.root().to_owned();
+	let push = |fixture: &Fixture, numbers: std::ops::RangeInclusive<u64>| {
+		numbers.into_iter().try_for_each(|number| {
+			// The third message is rejected.
+			let at = if number == 3 {
+				"invalid"
 			} else {
-				format!("2026-10-31T00:00:{n:02}Z")
+				"2026-12-10T12:00:00Z"
 			};
-			queue.push_batch(&[spool::Record::encode(
-				&json!({"$schemaRef":"https://eddn.edcd.io/schemas/journal/1","header":{"gameversion":"4.0"},"message":{"event":"FSDJump","timestamp":at,"StarSystem":format!("Fixture {n}"),"SystemAddress":n,"StarPos":[n,0,0]}}),
-				std::time::SystemTime::now(),
-			)?])?;
-		}
-		Ok(())
+			fixture.push(&jump(number, at, 1_000))
+		})
 	};
-	push(1..=6)?;
-	let guard = ResourceGuard {
-		no_skip_replays: false,
-		root: root.into(),
-		database_volume: None,
-		reserve: 0,
-		reporting: reporting::Config::new(None, None),
-		fence: None,
-		hosted: false,
-	};
-	let policy = checkpoint::Policy {
-		records: 2,
-		interval: Duration::from_secs(3_600),
-	};
-	let run = |gate: Gate, limit: Duration| {
+	let patient = |gate: Gate, limit: Duration| {
 		let mut patience = Patience::new(limit, std::future::pending());
 		patience.gate = gate;
-		worker(
-			root,
-			url.as_deref(),
-			true,
-			None,
-			policy,
-			None,
-			&guard,
-			patience,
-		)
+		patience
 	};
-	let evidence = sqlx::query_as::<_, (String, i64)>(
-		"SELECT to_char(observed_at AT TIME ZONE 'UTC', 'SS'), refs
-		FROM edda_galaxy.evidence ORDER BY observed_at",
-	);
+	push(&fixture, 1..=6)?;
+	let minute = Duration::from_secs(60);
 
 	let (gate, left) = refusing(&[
 		(Step::Read, 3),
@@ -203,19 +150,16 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 		(Step::Outcomes, 3),
 		(Step::Ack, 3),
 	]);
-	run(gate, Duration::from_secs(60)).await?;
+	fixture.work(None, patient(gate, minute)).await?;
 	assert!(left.lock().unwrap().values().all(|left| *left == 0));
-	assert_eq!(storage::ack(root)?, 6);
-	let rows = evidence.fetch_all(&mut conn).await?;
-	assert_eq!(
-		rows.iter().map(|(at, _)| at.as_str()).collect::<Vec<_>>(),
-		["01", "02", "04", "05", "06"]
-	);
-	let ledger = edda_eddn::outcomes::Ledger::open(root)?;
+	assert_eq!(storage::ack(&root)?, 6);
+	let systems = "SELECT count(*) FROM galaxy.system";
+	assert_eq!(fixture.count(systems).await?, 5);
+	let ledger = edda_eddn::outcomes::Ledger::open(&root)?;
 	assert_eq!(ledger.unrecorded(1, 6)?, 0);
 	assert_eq!(ledger.totals()?.counts["rejected"], 1);
 	assert!(matches!(
-		spool::Reader::open(root)?.summary(6)?,
+		spool::Reader::open(&root)?.summary(6)?,
 		spool::QueueSummary::Sqlite {
 			quarantine_records: 1,
 			..
@@ -224,7 +168,8 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 
 	// A lasting refusal stops the worker without acknowledging anything, and
 	// keeps no transaction open meanwhile.
-	push(7..=9)?;
+	push(&fixture, 7..=9)?;
+	let mut watcher = db(Some(&fixture.url)).await?;
 	for step in [Step::Read, Step::Outcomes, Step::Ack] {
 		let (gate, left) = refusing(&[(step, u64::MAX)]);
 		let mut transactions = 0;
@@ -236,7 +181,7 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 						WHERE pid <> pg_backend_pid() AND xact_start IS NOT NULL
 							AND backend_type = 'client backend'",
 					)
-					.fetch_one(&mut conn)
+					.fetch_one(&mut watcher)
 					.await
 					.expect("inspect transactions");
 				}
@@ -244,82 +189,66 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 			}
 		};
 		let error = tokio::select! {
-			result = run(gate, Duration::from_secs(1)) => result.unwrap_err(),
+			result = fixture.work(None, patient(gate, Duration::from_secs(1))) => result.unwrap_err(),
 			() = watch => unreachable!(),
 		};
 		assert!(format!("{error:#}").contains("kept failing"), "{error:#}");
 		assert_eq!(transactions, 0, "{step:?}");
-		assert_eq!(storage::ack(root)?, 6, "{step:?}");
+		assert_eq!(storage::ack(&root)?, 6, "{step:?}");
 		// The worker lock is free again.
-		drop(lock(root, "worker.lock")?);
+		drop(lock(&root, "worker.lock")?);
 	}
-	run(Gate::default(), Duration::from_secs(60)).await?;
-	assert_eq!(storage::ack(root)?, 9);
+	drop(watcher);
+	fixture.drain().await?;
+	assert_eq!(storage::ack(&root)?, 9);
 	assert_eq!(ledger.unrecorded(1, 9)?, 0);
 
 	// Without its executable, a refused worker finishes or drops the work at
 	// hand and ends, however long it may wait otherwise.
-	push(10..=12)?;
-	for (refusals, ack) in [(u64::MAX, 9), (2, 11)] {
+	push(&fixture, 10..=12)?;
+	for (refusals, ack) in [(u64::MAX, 9), (2, 12)] {
 		let (gate, left) = refusing(&[(Step::Ack, refusals)]);
-		let mut patience = Patience::new(Duration::from_hours(1), std::future::pending())
-			.looking_for_executable(|| true);
-		patience.gate = gate;
+		let patience = patient(gate, Duration::from_hours(1)).looking_for_executable(|| true);
 		let started = Instant::now();
-		let error = worker(
-			root,
-			url.as_deref(),
-			true,
-			None,
-			policy,
-			None,
-			&guard,
-			patience,
-		)
-		.await
-		.unwrap_err();
+		let error = fixture.work(None, patience).await.unwrap_err();
 		assert!(format!("{error:#}").contains("running executable was removed"));
 		assert!(started.elapsed() < Duration::from_secs(10));
-		assert_eq!(storage::ack(root)?, ack);
+		assert_eq!(storage::ack(&root)?, ack);
 		assert_eq!(ledger.unrecorded(1, ack)?, 0);
 		assert_eq!(left.lock().unwrap()[&Step::Ack] == 0, refusals == 2);
 	}
-	run(Gate::default(), Duration::from_secs(60)).await?;
-	assert_eq!(storage::ack(root)?, 12);
-	assert_eq!(ledger.unrecorded(1, 12)?, 0);
 
-	let held = lock(root, "worker.lock")?;
+	let held = lock(&root, "worker.lock")?;
 	let started = Instant::now();
-	let error = run(Gate::default(), Duration::from_secs(60))
-		.await
-		.unwrap_err();
+	let error = fixture.drain().await.unwrap_err();
 	assert!(format!("{error:#}").contains("held by another process"));
 	assert!(started.elapsed() < Duration::from_secs(10));
 	drop(held);
 
 	// A write lock of this process that its connections cannot release ends
 	// even an idle worker, long before capture gives up.
-	let spool::Reader::Sqlite(stuck) = spool::Reader::open(root)? else {
+	let spool::Reader::Sqlite(stuck) = spool::Reader::open(&root)? else {
 		unreachable!()
 	};
 	stuck.execute_batch("BEGIN IMMEDIATE")?;
 	let started = Instant::now();
 	let error = worker(
-		root,
-		url.as_deref(),
+		&root,
+		Some(&fixture.url),
 		false,
 		None,
-		policy,
+		checkpoint::Policy::default(),
 		Some(retention::Policy {
 			age_seconds: retention::DEFAULT_AGE_SECONDS,
 			quota_bytes: 1_000_000,
 		}),
-		&guard,
+		&fixture.guard,
 		Patience::new(Duration::from_hours(1), std::future::pending()),
 	)
 	.await
 	.unwrap_err();
 	assert!(format!("{error:#}").contains("holds a lock on the queue"));
 	assert!(started.elapsed() < Duration::from_secs(10));
-	Ok(())
+	drop(fixture);
+	pg.stop().await
 }

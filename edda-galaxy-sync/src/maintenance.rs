@@ -8,7 +8,6 @@ pub(crate) use lease::Fence;
 use crate::{
 	MonthMode, ResourceGuard, atomic, db, is_clean_import_stop, live, lock, performance, reporting,
 	scope, spansh_chain, spool,
-	store::{self, Store},
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
@@ -109,7 +108,6 @@ impl Config {
 	#[must_use]
 	pub fn new(settings: Settings, database_url: String) -> Self {
 		let guard = ResourceGuard {
-			no_skip_replays: false,
 			root: settings.root.clone(),
 			database_volume: None,
 			reserve: settings.reserve_bytes,
@@ -342,10 +340,6 @@ async fn run_with_messages(
 	status_db: &mut PgConnection,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
-	if Store::load(&config.root)? == Store::Retained {
-		edda_galaxy::ensure_retained(status_db).await?;
-		return run_owned(config, url, guard, invocation, status_db, shutdown).await;
-	}
 	let once = invocation.once();
 	let mut live = live::Intake::start(&config.root, url, guard, once);
 	let stopper = live.stopper();
@@ -387,7 +381,7 @@ async fn run_owned(
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
 	let root = &config.root;
-	let intake = store::intake(root, &scope::Scope::load(root)?)?;
+	let intake = scope::Scope::load(root)?.intake();
 	let interval = Duration::from_secs(config.interval_seconds);
 	let fence = guard
 		.fence

@@ -19,7 +19,6 @@ struct StateReport {
 #[derive(Serialize)]
 struct ScopeReport {
 	scope: Option<Scope>,
-	scope_form: Option<&'static str>,
 	coverage: &'static str,
 }
 
@@ -57,16 +56,12 @@ pub fn print_local(root: &Path) -> Result<()> {
 		}
 	}
 	let scope = Scope::load_optional(root)?;
-	let coverage = match scope {
-		Some(Scope::Box { .. }) => "bounded axis-aligned box; partial published observations",
-		Some(Scope::All { .. }) => "galaxy-wide; partial published observations",
-		None => "scope unconfigured",
+	let coverage = if scope.is_some() {
+		"galaxy-wide; partial published observations"
+	} else {
+		"scope unconfigured"
 	};
-	let scope = ScopeReport {
-		scope_form: scope.as_ref().map(Scope::form),
-		scope,
-		coverage,
-	};
+	let scope = ScopeReport { scope, coverage };
 	println!("{}", json!(scope));
 
 	let queue = Reader::open(root)?;

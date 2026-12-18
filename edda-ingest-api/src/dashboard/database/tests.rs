@@ -78,11 +78,11 @@ async fn maintenance_takes_one_command_and_one_typed_table() {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
-async fn storage_is_reported_and_maintained_without_the_retained_tables() -> anyhow::Result<()> {
+async fn storage_is_reported_and_maintained() -> anyhow::Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	let pool = PgPoolOptions::new()
 		.max_connections(2)
 		.connect_with(database.options())
@@ -94,10 +94,9 @@ async fn storage_is_reported_and_maintained_without_the_retained_tables() -> any
 			.unwrap()
 			.iter()
 			.all(|table| table["schema"] == "edda_galaxy" && table["can_maintain"] == false),
-		"the typed schema is not there yet"
+		"the galaxy schema is not there yet"
 	);
 	edda_galaxy_store::install(&mut db).await?;
-	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await?;
 
 	let snapshot = read_snapshot(&pool).await?;
 	assert_eq!(snapshot["status"], "available");

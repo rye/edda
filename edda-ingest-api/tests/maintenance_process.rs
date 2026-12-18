@@ -24,6 +24,7 @@ async fn opt_in_api_maintains_a_spansh_chain() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edda_galaxy::migrate(&mut db).await?;
+	edda_galaxy_store::install(&mut db).await?;
 	let options = database.options();
 	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
 	url.set_path(database.name());
@@ -83,11 +84,10 @@ async fn opt_in_api_maintains_a_spansh_chain() -> Result<()> {
 		.filter_map(|request| request.strip_prefix("GET ").map(str::to_owned))
 		.collect();
 	assert_eq!(gets, ["/month", "/day"]);
-	let system: bool = sqlx::query_scalar(
-		"SELECT EXISTS(SELECT FROM edda_galaxy.system_record_location WHERE address='12')",
-	)
-	.fetch_one(&mut db)
-	.await?;
+	let system: bool =
+		sqlx::query_scalar("SELECT EXISTS(SELECT FROM galaxy.system WHERE address = 12)")
+			.fetch_one(&mut db)
+			.await?;
 	assert!(system);
 	http.abort();
 	Ok(())

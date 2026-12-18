@@ -100,7 +100,7 @@ test("totals that cannot be read say why and show no figures", () => {
 	const { counts, ...rest } = outcomes();
 	const { rejected: _, ...incomplete } = counts!;
 	const cases: [unknown, string][] = [
-		[undefined, "Apply migration 0061"],
+		[undefined, "Run edda-galaxy-sync migrate"],
 		[null, "The worker publishes no outcome totals."],
 		[outcomes({ version: 2 }), "in version 2, which this page does not know"],
 		...[{}, [], "x", 7, true, { spool: { bytes: 1 } }, outcomes({ version: undefined }), rest, { ...rest, counts: null }, { ...rest, counts: [] },
@@ -115,7 +115,7 @@ test("totals that cannot be read say why and show no figures", () => {
 		const shown = text(show(column));
 		expect(shown).toContain("Unavailable.");
 		expect(shown).toContain(reason);
-		expect(shown.replace(/migration 0061|version 2/, "")).not.toMatch(/\d/);
+		expect(shown.replace(/version 2/, "")).not.toMatch(/\d/);
 	}
 });
 

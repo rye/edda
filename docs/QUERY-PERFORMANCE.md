@@ -10,7 +10,7 @@ database.
 
 ## Set up
 
-Collection needs PostgreSQL 17 or later and migration 0060
+Collection needs PostgreSQL 17 or later and the `edda_galaxy` schema
 (`edda-galaxy-sync migrate`). Without the extension, the session and table rules
 still work and the report says what is missing.
 
@@ -37,7 +37,7 @@ REVOKE ALL ON pg_stat_statements, pg_stat_statements_info FROM PUBLIC;
 ```
 
 The `REVOKE` is required. The extension lets every login read its views, and the
-[reader audit](READER-SCOPE.md) refuses a tiered galaxy reader that can read any
+[reader audit](READER-SCOPE.md) refuses a galaxy reader that can read any
 relation in `public`. Migrations neither create nor require the extension.
 
 ### Grants for a collector that is not a superuser
@@ -64,7 +64,7 @@ privileges.
 ### Grants for the report
 
 A login needs `USAGE` on schema `edda_galaxy` and `SELECT` on its `query_*`
-tables. It does not need the extension's views. Migration 0060 grants nothing to
+tables. It does not need the extension's views. `migrate` grants nothing to
 the restricted galaxy reader.
 
 ## Read the report
@@ -126,7 +126,7 @@ in the foreground (`--window-seconds`, 300 by default) and stores it.
 | `not_preloaded` | Add the library to `shared_preload_libraries` and restart the server. |
 | `permission_denied` | Grant the collector's login `EXECUTE` on the function `pg_stat_statements(boolean)` and `USAGE` on its schema. PostgreSQL grants both to every login for an extension in `public`, so something revoked them. |
 
-`migration_missing` means migration 0060 has not been applied.
+`migration_missing` means that the `edda_galaxy` schema does not exist yet.
 
 The state is the last one reported. If it is older than a few windows, the
 collector has stopped. `skipped_rules` names rules whose queries the server
@@ -199,19 +199,7 @@ relies on session samples, five seconds apart.
 ### Autovacuum settings
 
 Tables in the galaxy schemas accept `autovacuum_*` storage options: the schema
-checks ignore them and refuse any other changed option. Migration 0066 sets
-`autovacuum_analyze_scale_factor = 0.02` on `edda_galaxy.entity`, replacing any
-earlier value.
-
-Builds without migration 0066 refuse every one of these options. To go back to
-such a build, `RESET` each option you set, and run:
-
-```sql
-BEGIN;
-ALTER TABLE edda_galaxy.entity RESET (autovacuum_analyze_scale_factor);
-DELETE FROM edda_galaxy.migration WHERE version = 66;
-COMMIT;
-```
+checks ignore them and refuse any other changed option.
 
 ## What is captured
 
@@ -278,14 +266,3 @@ The server's own cost is the library's shared memory, sized by
    `shared_preload_libraries` needs a server restart.
 2. To remove the stored data but keep the schema, truncate the
    `edda_galaxy.query_*` tables.
-3. To run a build that does not know migration 0060, stop `maintain` and remove
-   the migration. That build must know every other
-   migration that was applied.
-
-```sql
-BEGIN;
-DROP TABLE edda_galaxy.query_component, edda_galaxy.query_window, edda_galaxy.query_statement,
-	edda_galaxy.query_window_summary, edda_galaxy.query_finding, edda_galaxy.query_collector_status;
-DELETE FROM edda_galaxy.migration WHERE version = 60;
-COMMIT;
-```

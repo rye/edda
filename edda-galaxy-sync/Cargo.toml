@@ -24,8 +24,6 @@ bzip2 = "0.6"
 fs2 = "0.4"
 rusqlite = "0.32.1"
 zstd = { version = "0.13", features = ["zstdmt"] }
-zlib-rs = { version = "0.6", features = ["__internal-api"] }
-crc32fast = "1"
 edda-config = { path = "../edda-config" }
 edda-eddn = { path = "../edda-eddn" }
 chrono = { version = "0.4", features = ["serde"] }
@@ -44,7 +42,6 @@ libc = "0.2"
 
 [dev-dependencies]
 edda-domain = { path = "../edda-domain" }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 zeromq = "0.6"
 edda-test-support = { path = "../edda-test-support" }
 tempfile = "3"

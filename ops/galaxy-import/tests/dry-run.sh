@@ -57,6 +57,7 @@ case " $* " in
 			while :; do sleep 1; done
 		fi
 		;;
+	*' storage-report '*) exit "${FAIL_REPORT:-0}";;
 	*' import '*)
 		if [ -n "${HOLD_IMPORT:-}" ]; then
 			trap 'if [ -n "${COMPLETE_ON_TERM:-}" ]; then
@@ -70,13 +71,6 @@ case " $* " in
 		printf '{"complete": true}\n' > "$RUN_ROOT/root/imports/fixture-scope.json"
 		;;
 esac
-STUB
-cat > "$RUN_ROOT/bin/edda-galaxy-migrate-online" <<'STUB'
-#!/bin/sh
-set -eu
-[ -n "$DATABASE_URL" ]
-echo migrate-online >> "$CALLS"
-exit "${FAIL_ONLINE:-0}"
 STUB
 cat > "$tmp/stubs/psql" <<'STUB'
 #!/bin/sh
@@ -127,10 +121,9 @@ case "$PWD" in "$CARGO_TARGET_DIR"/.deploy-source.*/source) ;; *) exit 1;; esac
 [ -d "$RUN_ROOT/.deploy-lock" ]
 if [ -n "${FAIL_BUILD:-}" ]; then exit 20; fi
 printf 'cargo %s\n' "$*" >> "$CALLS"
-mkdir -p "$CARGO_TARGET_DIR/release/examples"
+mkdir -p "$CARGO_TARGET_DIR/release"
 printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edda-galaxy-sync"
 printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edda-galaxy-store"
-printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/examples/migrate-online"
 STUB
 cat > "$tmp/stubs/taskpolicy" <<'STUB'
 #!/bin/sh
@@ -251,7 +244,6 @@ sync <--root> <$root> <configure-scope> <--all>
 sync <--root> <$root> <adopt> <--manifest> <$manifest> <--input> <$RUN_ROOT/dump with spaces.json.gz>
 sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <configure-budget> <--manifest> <$manifest> <--disk-floor-only>
 sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <--coverage-detail> <10> <20> <500> <import> <--manifest> <$manifest>
-migrate-online
 sync <--root> <$root> <--database-volume> <$RUN_ROOT/..> <--disk-reserve-bytes> <1025> <storage-report>
 EXPECTED
 diff -u "$tmp/expected" "$CALLS"
@@ -266,11 +258,11 @@ touch "$root/scope.json" "$root/artifacts/fixture.complete.json" "$root/storage-
 sed '1d;4,5d' "$tmp/expected" > "$tmp/resume"
 diff -u "$tmp/resume" "$CALLS"
 done_count=$(grep -c ' ALL DONE$' "$RUN_ROOT/run.log")
-if FAIL_ONLINE=1 "$SCRIPTS/post-import.sh"; then
-	echo 'Expected migration failure' >&2
+if FAIL_REPORT=1 "$SCRIPTS/post-import.sh"; then
+	echo 'Expected a failed storage report' >&2
 	exit 1
 fi
-grep -q 'migrate-online exit=1$' "$RUN_ROOT/run.log"
+grep -q 'storage-report exit=1$' "$RUN_ROOT/run.log"
 [ "$(grep -c ' ALL DONE$' "$RUN_ROOT/run.log")" -eq "$done_count" ]
 
 rm -f "$RUN_ROOT/probed"
@@ -353,7 +345,7 @@ if [ "$rc" -ne 130 ]; then
 	exit 1
 fi
 
-# A successful import exit after the watchdog signals must not start index work.
+# A successful import exit after the watchdog signals must not start the post-import steps.
 : > "$CALLS"
 HOLD_IMPORT=1 COMPLETE_ON_TERM=1 WATCHDOG_INTERVAL_SECONDS=1 "$SCRIPTS/run-import.sh" &
 runner=$!
@@ -368,8 +360,8 @@ children=
 [ "$rc" -eq 1 ]
 grep -q "SIGTERM $importer$" "$RUN_ROOT/watchdog.log"
 tail -n 1 "$RUN_ROOT/run.log" | grep -q ' import exit=0$'
-if grep -q '^migrate-online$' "$CALLS"; then
-	echo 'Post-import index build ran below the disk floor' >&2
+if grep -q '<storage-report>$' "$CALLS"; then
+	echo 'Post-import ran below the disk floor' >&2
 	exit 1
 fi
 rm "$RUN_ROOT/available"
@@ -530,7 +522,6 @@ git rev-parse --verify origin/main^{commit}
 git worktree add --detach aaaaaaaaaaaaaaaa
 cargo build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
 cargo build --locked --release -p edda-galaxy-store --bin edda-galaxy-store
-cargo build --locked --release -p edda-galaxy --example migrate-online
 git status --porcelain
 git merge --ff-only aaaaaaaaaaaaaaaa
 git worktree remove --force
@@ -547,7 +538,7 @@ COMMIT=bbbbbbbbbbbbbbbb "$SCRIPTS/deploy.sh" --allow-running refs/heads/release 
 grep -q '^git fetch origin refs/heads/release$' "$CALLS"
 grep -q 'Removing fallback .*bin-unknown$' "$tmp/deploy"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = bbbbbbbbbbbbbbbb ]
-[ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/edda-galaxy-migrate-online" ]
+[ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/edda-galaxy-store" ]
 [ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/run-import.sh" ]
 [ ! -e "$RUN_ROOT/bin-unknown" ]
 : > "$CALLS"

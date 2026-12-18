@@ -1,6 +1,4 @@
 //! Optional per-task write observer. Callers own collection and publication.
-//! Entity upsert and lock, record location, and evidence ref calls count
-//! batches. Their row totals count affected or locked rows.
 use std::{
 	cell::RefCell,
 	future::Future,
@@ -17,91 +15,20 @@ tokio::task_local! {
 pub enum Phase {
 	Decode,
 	Apply,
-	ChunkWrite,
-	Prepare,
-	PrepareWait,
-	PrepareChunks,
-	PrepareLookup,
-	PreparePayload,
-	PrepareReconcile,
-	PrepareHit,
-	PrepareFallback,
-	EntityUpsert,
-	EntityLock,
-	EvidenceInsert,
-	EvidenceRefs,
-	EvidencePrune,
-	RecordChunk,
-	RecordLocation,
-	RecordMaintenance,
-	RecordRebuildPartial,
-	RecordRebuildFull,
 	Commit,
 	Checkpoint,
-	SpanshDigestLookup,
-	SpanshParse,
-	SpanshQueueWait,
 }
 
 impl Phase {
-	pub const ALL: [Self; 26] = [
-		Self::Decode,
-		Self::Apply,
-		Self::ChunkWrite,
-		Self::Prepare,
-		Self::PrepareWait,
-		Self::PrepareChunks,
-		Self::PrepareLookup,
-		Self::PreparePayload,
-		Self::PrepareReconcile,
-		Self::PrepareHit,
-		Self::PrepareFallback,
-		Self::EntityUpsert,
-		Self::EntityLock,
-		Self::EvidenceInsert,
-		Self::EvidenceRefs,
-		Self::EvidencePrune,
-		Self::RecordChunk,
-		Self::RecordLocation,
-		Self::RecordMaintenance,
-		Self::RecordRebuildPartial,
-		Self::RecordRebuildFull,
-		Self::Commit,
-		Self::Checkpoint,
-		Self::SpanshDigestLookup,
-		Self::SpanshParse,
-		Self::SpanshQueueWait,
-	];
+	pub const ALL: [Self; 4] = [Self::Decode, Self::Apply, Self::Commit, Self::Checkpoint];
 
 	#[must_use]
 	pub const fn name(self) -> &'static str {
 		match self {
 			Self::Decode => "decode",
 			Self::Apply => "apply",
-			Self::ChunkWrite => "chunk_write",
-			Self::Prepare => "prepare",
-			Self::PrepareWait => "prepare_wait",
-			Self::PrepareChunks => "prepare_chunks",
-			Self::PrepareLookup => "prepare_lookup",
-			Self::PreparePayload => "prepare_payload",
-			Self::PrepareReconcile => "prepare_reconcile",
-			Self::PrepareHit => "prepare_hit",
-			Self::PrepareFallback => "prepare_fallback",
-			Self::EntityUpsert => "entity_upsert",
-			Self::EntityLock => "entity_lock",
-			Self::EvidenceInsert => "evidence_insert",
-			Self::EvidenceRefs => "evidence_refs",
-			Self::EvidencePrune => "evidence_prune",
-			Self::RecordChunk => "record_chunk",
-			Self::RecordLocation => "record_location",
-			Self::RecordMaintenance => "record_maintenance",
-			Self::RecordRebuildPartial => "record_rebuild_partial",
-			Self::RecordRebuildFull => "record_rebuild_full",
 			Self::Commit => "commit",
 			Self::Checkpoint => "checkpoint",
-			Self::SpanshDigestLookup => "spansh_digest_lookup",
-			Self::SpanshParse => "spansh_parse",
-			Self::SpanshQueueWait => "spansh_queue_wait",
 		}
 	}
 }

@@ -61,7 +61,7 @@ startup errors from `launch.log`.
 The run root contains `run.log` for import and post-import stages,
 `watchdog.log` for disk space, database size and checkpoints, and
 `storage-report.json` for the completed storage report. The run logs
-`ALL DONE` after both post-import steps succeed. Set `REQUIRE_DONE_LOG` when an
+`ALL DONE` after the storage report succeeds. Set `REQUIRE_DONE_LOG` when an
 earlier run must finish before this one begins. Its last nonblank line must
 end in `ALL DONE`. Set `REQUIRE_IDLE_PID_FILE` to also refuse startup while
 the prerequisite's runner is alive.
@@ -154,6 +154,30 @@ process. It must find the process again and print the same `CDHash` as
 `codesign -dvvv <binary>`. Later deploys keep the directory while the process
 runs.
 
+## Load a complete dump into empty tables
+
+`run-import.sh` merges a dump, which works at any time but is slow for a complete
+one. A first load goes directly into empty tables and builds the indexes
+afterward. It needs about 170 GiB, and it stops when less than 50 GiB is free.
+The commands need `DATABASE_URL` with the owner of the database.
+
+```sh
+gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" load 6
+"$RUN_ROOT/bin/edda-galaxy-store" finish
+```
+
+The number is how many transactions write at the same time. On a slow disk more of
+them don't load faster. If the load is interrupted, run it again with the same
+file. `finish` also stores the values of the bodies; `values` does only that, and
+goes on where it stopped.
+
+Start the capture of messages before the dump is made, or merge a rolling dump
+that covers the time between:
+
+```sh
+gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" merge spansh
+```
+
 ## Continuous maintenance
 
 1. Copy `galaxy-maintain.env.example` to
@@ -211,7 +235,7 @@ binary to run `maintain --rebootstrap month --once` with the same root, writer
 connection, database volume, and reserve settings. Repeat that command to
 resume an interrupted recovery before starting the runner again. The
 [coverage documentation](../../docs/GALAXY-SYNC.md) also describes full-dump
-recovery and recovery from a legacy watermark.
+recovery.
 
 The runner checks the database volume before any startup step. A low-space
 check or watchdog stop creates `RUN_ROOT/disk-floor.stop` and exits cleanly.
@@ -228,248 +252,41 @@ Use `"$RUN_ROOT/bin/stop-maintain.sh"` before upgrading, then run `deploy.sh`
 with the maintenance environment and restart using the same root. A full
 import can run at the same time from its own root, with its own deployment and
 state, against the same database. Root-local locks keep the two runners apart,
-and the database advisory lock serializes chunk writes. Newer observations win
+and a database advisory lock lets only one of them write at a time. Newer observations win
 regardless of which writer applies them first. The shared disk reserve does
 not allocate capacity between the two roots, so leave room for both.
 
-### Fill and follow the typed tables
+### What maintenance needs
 
-The [typed schema](../../docs/design/GALAXY-STORAGE.md) is separate from the
-retained tables. Filling it doesn't change them, and the listener, the worker and
-maintenance go on as they are. Once it is filled, it can [take their
-place](#use-only-the-typed-tables).
+`maintain` merges both the rolling dumps and the captured messages, so `listen`
+is the only other program. It needs a root with `configure-scope --all` that is
+also the root of the capture process, because it reads the spool there. Its
+`migrate` step creates or updates both schemas, so `DATABASE_URL` has to name
+their owner.
 
-1. Check the space. A complete dump needs about 170 GiB, and a load stops when
-   less than 50 GiB is free. Commands need `DATABASE_URL` and, as the owner of
-   the database, create the schema `galaxy`.
-2. Load a complete dump. If this is interrupted, run it again with the same file.
+Messages are merged up to 1,000 at a time. A dump waits while 4,000 or more
+messages do, and then goes on between them. Check the result:
 
-   ```sh
-   gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" load 6
-   "$RUN_ROOT/bin/edda-galaxy-store" finish
-   ```
-
-   The number is how many transactions write at the same time. On a slow disk
-   more of them don't load faster, and the worker then waits long for each
-   commit. Watch its lag, and start the load again with a smaller number if the
-   lag keeps growing.
-
-3. Copy what only the retained tables have, and then keep following:
-
-   ```sh
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" copy-to-galaxy
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" follow-galaxy
-   ```
-
-   `follow-galaxy` merges the messages that the spool still has and the rolling
-   dumps in `root/artifacts`, then waits for more. It only reads the root. Start
-   it before the spool removes messages that are newer than the last dump. If
-   there is a gap, merge a rolling dump that covers it, at any time:
-
-   ```sh
-   gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" merge spansh
-   ```
-
-4. Compare sampled systems. `not_newer_here` counts the differences that newer
-   facts don't explain.
-
-   ```sh
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" compare-galaxy --systems 1000
-   ```
-
-After an upgrade, run `edda-galaxy-store install` before the new programs start,
-because the searches and `follow-galaxy` need the new tables and columns. If
-migration 0076 was new, also store the values of the bodies that are already there:
-
-```sh
-"$RUN_ROOT/bin/edda-galaxy-store" values
-```
-
-It reads `galaxy.body` once, 32 MiB at a time, and says how far it is. Merges go on
-between these steps. If it is interrupted, run it again. Until it is done, searches
-for valuable bodies find only some of them. A release that changes the formula
-says so, and then the same command starts over. To undo only this, go back to the
-older programs and run:
-
-```sql
-DROP TABLE galaxy.body_value;
-DELETE FROM galaxy.migration WHERE version = 76;
-DELETE FROM galaxy.progress WHERE task LIKE 'values %';
-```
-
-To undo everything, stop `follow-galaxy` and run `DROP SCHEMA galaxy CASCADE`.
-
-### Use only the typed tables
-
-Until now dumps and messages are written twice. With this setting `maintain`
-merges both into the typed tables, and the worker and `follow-galaxy` aren't
-needed any more. Two programs stay: the capture process, which doesn't change,
-and `maintain`. The retained tables keep their rows but get no new ones, so first
-make sure that nothing you use still reads them.
-
-The setting belongs to the root, in `root/store.json`. It needs a root with
-`configure-scope --all` that is also the root of the capture process, because
-`maintain` reads the spool there.
-
-1. Fill the typed tables and compare them, as above. Let a merge of a dump that
-   is still running finish. A dump with position 0 in `galaxy.source_position`
-   counts as left out on purpose and is never merged.
-2. Deploy. Then stop maintenance, the worker and `follow-galaxy`. Leave capture
-   running. Messages wait in the spool, which keeps every message that isn't
-   acknowledged.
-3. Change the setting, with the `DATABASE_URL` of the owner of the schema:
-
-   ```sh
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" configure-store typed
-   ```
-
-   It refuses to run while maintenance, the worker or an import holds its lock, or
-   while a month dump is pinned. A `follow-galaxy` that still runs ends by itself. `dumps.covered_until` is the end of the dumps
-   that the tables already have, and the next dump follows from there. If it is
-   `null`, start maintenance with `MAINTAIN_BOOTSTRAP=month`. `without_manifest`
-   lists dumps that another root downloaded; they don't count for the chain.
-4. Start maintenance in the same way as before. Its `migrate` step now also
-   updates the typed schema. It merges the messages after the typed tables' own
-   position, 1,000 at a time. A dump waits while 4,000 or more messages do, and
-   then goes on between them, so a backlog needs no extra step.
-5. Settle the messages that the worker held in the spool:
-
-   ```sh
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" replay --apply --limit 10000000
-   ```
-
-   `results` counts what became of them. Those about a system or station that is
-   not stored yet count as `applied`, because they move from the spool to
-   `galaxy.held_message`. They are merged when their place is stored, or
-   [deleted after some days](../../docs/design/GALAXY-SOURCES.md#messages-that-come-before-their-place).
-   Those in `still_held` are of a kind that this version does not know, or were
-   rejected, and stay in the spool for a later version.
-
-Check the result:
-
-- `status` prints `"store":"typed"`, and `typed.messages_through` grows.
-  `typed.messages_at` is the time of the last merge.
 - This is 0 or a small number, and `updated_at` is less than a minute old:
 
   ```sql
   SELECT captured_through - ack AS waiting, updated_at FROM edda_galaxy.eddn_worker_status;
   ```
 
-- Messages that wait for their place leave the table again. A count that stays at
-  100,000 means that the oldest ones are lost, because the tables lack many
-  systems or stations:
+- Messages about a system or station that is not stored yet wait in
+  `galaxy.held_message` until it is, or are
+  [deleted after some days](../../docs/design/GALAXY-SOURCES.md#messages-that-come-before-their-place).
+  A count that stays at 100,000 means that the oldest ones are lost, because the
+  tables lack many systems or stations:
 
   ```sql
   SELECT reason, count(*), min(held_at) FROM galaxy.held_message GROUP BY reason;
   ```
 
-- `maintenance.json` shows the next cycle without an error. The dashboard reads
-  the same status tables as before.
+- `maintenance.json` shows the next cycle without an error.
 
-If the disk reserve is reached, the watchdog now stops the merging of messages
-too. Capture goes on, and the messages wait in the spool up to its quota.
-
-To go back, stop maintenance, change the setting, and start maintenance and the
-worker:
-
-```sh
-"$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" configure-store retained
-```
-
-The worker then begins with the first message that the retained tables don't
-have. `deleted_messages` says how many of those the spool no longer has. It keeps
-merged messages for 24 hours, or less if it fills up, so going back within a day
-loses nothing. After that, the rolling dumps bring systems, bodies and stations
-up to date, and the daily archives the rest, with
-[`catch-up`](../../docs/GALAXY-SYNC.md#one-time-finalized-archive-catch-up).
-`follow-galaxy` can also start again. The typed tables lose nothing either way.
-
-`run-import.sh` is for a full import into the retained tables. Fill the typed ones
-with `edda-galaxy-store load`.
-
-### Drop the retained tables
-
-Once nothing reads or writes the retained tables, they only take up space.
-`drop-retained` drops them and records it as migration 82. **Only a backup brings
-them back.** No other command drops them, and `migrate` accepts a database with
-and without them. These tables go, and so do the cursors `backfill_cursor` and
-`backfill_toast_cursor`:
-
-`entity`, `evidence`, `system_record_chunk`, `system_record_location`,
-`body_signal`, `body_value`, `body_footfall`, `body_organic`, `station_stock`.
-
-The other tables of `edda_galaxy` stay: status, progress, receipts, coverage,
-explorer tiles and query performance.
-
-The typed tables have no place for observations of Legacy and of unknown game
-versions. After the drop only the backup has those, so keep it if they matter.
-
-1. [Use only the typed tables](#use-only-the-typed-tables), and let them run until
-   you are sure that you won't go back.
-2. Update every program that uses the database to a build that has this command:
-   maintenance, API, tools and the example `migrate-online`. `migrate` of an
-   earlier build stops with `galaxy schema drift` after the drop, so maintenance
-   from a directory that `deploy.sh` kept can't start again.
-3. Copy footfall and species once more. The worker may have written some after
-   the first copy, and no source can give them again:
-
-   ```sh
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" copy-to-galaxy
-   ```
-
-4. Make a [backup](../../docs/GALAXY-STATE-PLAN.md#back-up-and-restore) with the
-   script of the same build, and limits that fit the database. Restore it into an
-   empty database if there is room, to be sure of it.
-
-   ```sh
-   python3 scripts/galaxy-backup.py backup --database DATABASE --bundle DIRECTORY \
-   	--max-bytes 1099511627776 --timeout-seconds 86400
-   ```
-
-5. Look at what would happen. This changes nothing:
-
-   ```sh
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" drop-retained --backup DIRECTORY
-   ```
-
-   It prints the size of each table, its estimated rows, and `last_read`, the time
-   of its last scan (PostgreSQL 16 or later). The backup reads every table, so a
-   time after the backup ended means that a program still reads the table.
-   `missing` has to be empty. It lists which of these are not met:
-
-   - The root uses the typed tables, and they are ready and have systems.
-   - Step 3 ran after the change to the typed tables.
-   - The schema is as recorded, no migration is half done, and the database
-     doesn't have the tiered layout.
-   - No worker of another root has reported in the last two minutes.
-   - The backup is of this database, began after the change to the typed tables,
-     has all these tables, and none was written since.
-
-6. Drop them, with the `DATABASE_URL` of the owner of the schema:
-
-   ```sh
-   "$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" drop-retained --backup DIRECTORY --apply
-   ```
-
-   This first reads the whole backup to compare its checksum, which takes as long
-   as reading the file, and then checks everything again. The drop itself is one
-   transaction. Maintenance and the API can go on, because it locks no other table.
-   If one of the tables stays in use for two seconds, it gives up and changes
-   nothing; find the transaction in `pg_stat_activity` and run it again.
-
-Check the result: `status` prints `"retained_dropped":true`, `migrate` succeeds,
-and maintenance goes on. PostgreSQL returns the space to the volume at the next
-checkpoint. What still needs the tables fails with `the retained galaxy tables
-were dropped from this database`: the worker, imports, `fill-gaps` and `replay` of
-a root with the retained tables, and `configure-store retained`, `import-shards`,
-`backfill`, `copy-to-galaxy`, `compare-galaxy`, `replay-footfall`,
-`replay-organic-footfall`, `purge` and `compact-records`.
-
-To get the tables back, [restore](../../docs/GALAXY-STATE-PLAN.md#back-up-and-restore)
-the bundle into an empty database. It has both kinds of tables as they were at the
-backup. To go on from there, point the programs to it. The typed tables then miss
-what was merged since, which the spool and the rolling dumps give again as far as
-they go back.
+If the disk reserve is reached, the watchdog stops the merging of messages too.
+Capture goes on, and the messages wait in the spool up to its quota.
 
 ### macOS boot service
 
@@ -502,17 +319,10 @@ automatic relaunch. The example sets `ExitTimeOut` to 60 seconds so the
 runner can wait for the importer's 30-second shutdown deadline. Check the logs for shutdown and load the plist again after
 the upgrade. Use only one launch method for the maintenance root.
 
-### Upgrade to leased maintenance
+### Maintenance in the API
 
-Migration 0052 adds the maintenance lease and dashboard status tables. The
-existing runner applies it through its normal `migrate` step. Keep the same root
-and `MAINTAIN_BOOTSTRAP=month` to resume a pinned bootstrap. The runner needs no
-new arguments. Use an updated migration-aware binary after 0052 is recorded.
-Apply 0052 before enabling API-hosted maintenance. Grant the Bun dashboard reader
-SELECT on `edda_galaxy.maintenance_status` to display the status in Backfill.
-
-To host the same loop in the API, set `[edda-ingest-api.maintenance]` with
-`root` pointing to the initialized, scoped root and give the API process the
+The API can host the same loop. Set `[edda-ingest-api.maintenance]` with
+`root` pointing to the initialized root and give the API process the
 writer `DATABASE_URL`. The API refuses to start if the table is invalid or
 `DATABASE_URL` is unset. Paths are relative to the config file. Set
 `bootstrap_month = true` to opt into a fresh month bootstrap. The API does not
@@ -525,6 +335,9 @@ stops on an error or panic, the API records it in the status row while it still
 holds the lease, keeps serving and restarts maintenance after 30 seconds. A
 transient lease renewal failure is retried on a new connection; maintenance
 stops only once the lease is lost or would have expired.
+
+To show the status in Backfill, grant the login of the Bun dashboard `SELECT` on
+`edda_galaxy.maintenance_status`.
 
 Maintenance polls immediately, then every six hours by default. Once a tier
 has imported a generation, subsequent probes send its ETag and the saved

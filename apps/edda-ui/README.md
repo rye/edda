@@ -70,15 +70,13 @@ as well before using `/search`: it serves the two
 [dashboard search routes](../../docs/GALAXY-QUERY.md#dashboard-routes). Search
 needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
-`edda_galaxy.explorer_tile` from migration 0057. The migration grants it only
-to the bound public reader; grant it to a separate dashboard login, as was
-done for `edda_galaxy.entity`. The EDDN health and outcomes cards and the
+`edda_galaxy.explorer_tile`, which `migrate` grants to
+nobody. The EDDN health and outcomes cards and the
 Galaxy page's coverage timeline also need `SELECT` on
-`edda_galaxy.eddn_worker_status` from migration 0058, which grants it to
-nobody. Without it the timeline still opens, and shows live EDDN as unknown.
+`edda_galaxy.eddn_worker_status`. Without it the timeline still opens, and shows live EDDN as unknown.
 
-`/backend/query-performance` needs migration 0060, and the dashboard login needs
-`SELECT` on the report's tables. Run this in the galaxy database, with the login's
+For `/backend/query-performance` the dashboard login needs `SELECT` on the report's
+tables. Run this in the galaxy database, with the login's
 name:
 
 ```sql
@@ -239,13 +237,11 @@ the spool without a recorded outcome are stated separately and are in no group.
 last time seen, with rejected kinds first. **Details** has the handled kinds and
 the worker's own class names.
 
-The figures need the `outcomes` column of `edda_galaxy.eddn_worker_status`, which
-migration 0061 adds, and a worker that publishes it. The card works before the
-column exists and then says what is missing. No unavailable state shows a zero.
+The figures need the `outcomes` column of `edda_galaxy.eddn_worker_status`
+and a worker that publishes it. No unavailable state shows a zero.
 
 | State | Shown |
 | --- | --- |
-| No `outcomes` column | Unavailable: apply migration 0061 |
 | `outcomes` is null | Unavailable: the worker predates the totals or could not read them |
 | Unknown version, or a value that cannot be read | Unavailable, with that reason |
 | No feed or no worker | Unavailable, with a pointer to the health card's reason |
@@ -271,7 +267,7 @@ the login cannot read them.
 phases and polls one feed. The latency legend toggles individual series,
 whole rows or percentile columns, and remembers the selection in browser
 storage. The initial selection shows p99 and Max for the available
-`chunk_write`, `commit` and `checkpoint` phases, or the first three phase names
+`apply`, `commit` and `checkpoint` phases, or the first three phase names
 if none are present. It adds the first EDDN phase when none of those come from
 EDDN. Colors follow the phase, never its rank or visibility.
 The eight most-used phases each own one of eight validated colors, with the
@@ -526,7 +522,7 @@ Rust SQL. Native reads preserve the original JSON numeric tokens on the wire. Bu
 Maintenance and private write routes also stay with Rust.
 
 No feed counts systems or bodies. They read status tables, stored summaries and
-tiles, and none needs the retained fact tables of `edda_galaxy`.
+tiles.
 
 ### Search
 

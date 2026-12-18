@@ -37,7 +37,9 @@ fn command(root: &Path, database: &str) -> Command {
 	command
 		.arg("--root")
 		.arg(root)
-		.args(["--database-url", database, "--disk-reserve-bytes", "0"])
+		.args(["--database-url", database, "--disk-reserve-bytes", "1"])
+		.arg("--database-volume")
+		.arg(root)
 		.env_remove("PGOPTIONS")
 		.kill_on_drop(true)
 		.stdout(Stdio::piped())
@@ -55,6 +57,29 @@ async fn success(command: &mut Command) -> Result<Vec<u8>> {
 	Ok(output.stdout)
 }
 
+/// A root that `maintain` can use, with a budget of nothing but the disk floor.
+async fn prepare(root: &Path, database: &str) -> Result<()> {
+	success(command(root, database).arg("init")).await?;
+	success(command(root, database).args(["configure-scope", "--all"])).await?;
+	let anchor = root.join("anchor.json");
+	std::fs::write(
+		&anchor,
+		json!({
+			"url":"https://example.invalid/full","bytes":1,"sha256":null,
+			"etag":"\"pin\"","encoding":"gzip","kind":"full",
+			"coverage_start":"1970-01-01T00:00:00Z","coverage_end":"1970-01-01T00:00:00Z"
+		})
+		.to_string(),
+	)?;
+	success(
+		command(root, database)
+			.args(["configure-budget", "--disk-floor-only", "--manifest"])
+			.arg(anchor),
+	)
+	.await?;
+	Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "explicit loopback HTTP and isolated PostgreSQL maintenance fixture"]
 #[expect(
@@ -67,6 +92,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	assert!(database.name().starts_with("edda_test_"));
 	let mut db = database.connect().await?;
 	edda_galaxy::migrate(&mut db).await?;
+	edda_galaxy_store::install(&mut db).await?;
 	let options = database.options();
 	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
 	url.set_path(database.name());
@@ -78,12 +104,11 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let full_root = roots.path().join("full");
 	let rolling_root = roots.path().join("rolling");
 	for root in [&full_root, &rolling_root] {
-		success(command(root, url.as_str()).arg("init")).await?;
-		success(command(root, url.as_str()).args(["configure-scope", "--all"])).await?;
+		prepare(root, url.as_str()).await?;
 	}
 	let full_data = roots.path().join("baseline.gz");
 	let full_manifest = roots.path().join("baseline.json");
-	let full_bytes = dump(90, &["2020-12-10 21:59:00"], None)?;
+	let full_bytes = dump(90, &["2020-12-10T21:59:00Z"], None)?;
 	std::fs::write(&full_data, &full_bytes)?;
 	std::fs::write(
 		&full_manifest,
@@ -138,22 +163,22 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 				}
 				let dates: &[&str] = match state.release {
 					0 => &[
-						"2020-12-11 21:59:00",
-						"2020-11-18 01:00:00",
-						"2019-01-01 00:00:00",
+						"2020-12-11T21:59:00Z",
+						"2020-11-18T01:00:00Z",
+						"2019-01-01T00:00:00Z",
 					],
-					1 => &["2020-12-11 21:59:00"],
-					2 => &["2020-12-12 21:59:00"],
-					3 => &["2020-12-14 21:59:00"],
-					4 => &["2020-12-15 21:59:00"],
-					5 => &["2021-01-24 21:59:00", "2020-12-27 01:00:00"],
-					_ if path == "/month" => &["2021-01-25 21:59:00", "2020-12-26 22:00:00"],
-					_ => &["2021-01-25 21:59:00"],
+					1 => &["2020-12-11T21:59:00Z"],
+					2 => &["2020-12-12T21:59:00Z"],
+					3 => &["2020-12-14T21:59:00Z"],
+					4 => &["2020-12-15T21:59:00Z"],
+					5 => &["2021-01-24T21:59:00Z", "2020-12-27T01:00:00Z"],
+					_ if path == "/month" => &["2021-01-25T21:59:00Z", "2020-12-26T22:00:00Z"],
+					_ => &["2021-01-25T21:59:00Z"],
 				};
 				let older = (state.release == 5).then(|| {
 					json!({
 						"id64":140,"name":"Older name","coords":{"x":0,"y":0,"z":0},
-						"date":"2020-12-01 00:00:00"
+						"date":"2020-12-01T00:00:00Z"
 					})
 				});
 				(
@@ -211,10 +236,9 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	assert!(String::from_utf8_lossy(&refused.stderr).contains("--bootstrap month"));
 	assert_eq!(fixture.lock().await.gets, [] as [String; 0]);
 
-	// Hold the same xact lock used by the bulk writer until both independent
-	// import processes have reached the database write path.
+	// Lock the systems until one import process waits for them, and the other for its turn.
 	let mut gate = database.connect().await?;
-	sqlx::raw_sql("BEGIN; SELECT pg_advisory_xact_lock(3671360037)")
+	sqlx::raw_sql("BEGIN; LOCK TABLE galaxy.system IN SHARE MODE")
 		.execute(&mut gate)
 		.await?;
 	let full = command(&full_root, url.as_str())
@@ -225,14 +249,18 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let month = cycle().args(["--bootstrap", "month"]).spawn()?;
 	tokio::time::timeout(Duration::from_secs(25), async {
 		loop {
-			let waiters: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND classid=0 AND objid=3671360037::oid AND NOT granted")
-				.fetch_one(&mut db).await?;
+			let waiters: i64 =
+				sqlx::query_scalar("SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted")
+					.fetch_one(&mut db)
+					.await?;
 			if waiters == 2 {
 				break Ok::<_, sqlx::Error>(());
 			}
 			tokio::time::sleep(Duration::from_millis(50)).await;
 		}
-	}).await.context("both imports should wait on the shared database lock")??;
+	})
+	.await
+	.context("both imports should wait")??;
 	let contender = cycle_for(&full_root, url.as_str()).output().await?;
 	assert!(!contender.status.success());
 	assert!(String::from_utf8_lossy(&contender.stderr).contains("lease is held"));
@@ -298,10 +326,9 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		fixture.lock().await.gets,
 		["/month", "/day", "/day", "/week"]
 	);
-	let systems: i64 =
-		sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.system_record_location")
-			.fetch_one(&mut db)
-			.await?;
+	let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
+		.fetch_one(&mut db)
+		.await?;
 	assert_eq!(systems, 7);
 	let status: Value = serde_json::from_slice(
 		&success(command(&rolling_root, url.as_str()).args(["status", "--spansh-coverage"]))
@@ -315,14 +342,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 		status["latest_generations"][0]["observed_data_cutoff"],
 		"2020-12-12T21:59:00Z"
 	);
-	edda_galaxy_store::install(&mut db).await?;
-	success(
-		command(&rolling_root, url.as_str())
-			.arg("--database-volume")
-			.arg(&rolling_root)
-			.args(["explorer-tiles", "build"]),
-	)
-	.await?;
+	success(command(&rolling_root, url.as_str()).args(["explorer-tiles", "build"])).await?;
 	let snapshot: Value = sqlx::query_scalar(
 		"SELECT data->'spansh_coverage' FROM edda_galaxy.coverage_snapshot WHERE kind='store' ORDER BY id DESC LIMIT 1",
 	).fetch_one(&mut db).await?;
@@ -387,7 +407,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	sqlx::raw_sql(
 		"CREATE FUNCTION public.reject_month_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'fixture rejects the first month write'; END $$;
-		CREATE TRIGGER reject_month_fixture BEFORE INSERT ON edda_galaxy.system_record_location
+		CREATE TRIGGER reject_month_fixture BEFORE INSERT ON galaxy.system
 			FOR EACH ROW EXECUTE FUNCTION public.reject_month_fixture()",
 	)
 	.execute(&mut db)
@@ -395,7 +415,7 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	let failed = cycle().args(["--rebootstrap", "month"]).output().await?;
 	assert!(!failed.status.success());
 	assert!(rolling_root.join("spansh-rebootstrap.json").exists());
-	sqlx::query("DROP TRIGGER reject_month_fixture ON edda_galaxy.system_record_location")
+	sqlx::query("DROP TRIGGER reject_month_fixture ON galaxy.system")
 		.execute(&mut db)
 		.await?;
 	let downloads = fixture.lock().await.gets.len();
@@ -412,11 +432,9 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 			.join(format!("{old_month}.complete.json"))
 			.exists()
 	);
-	let name: String = sqlx::query_scalar(
-		"SELECT data->>'name' FROM edda_galaxy.entity WHERE world='live' AND kind='system' AND key='140'",
-	)
-	.fetch_one(&mut db)
-	.await?;
+	let name: String = sqlx::query_scalar("SELECT name FROM galaxy.system WHERE address = 140")
+		.fetch_one(&mut db)
+		.await?;
 	assert_eq!(name, "Fixture 140");
 	let report: Value = serde_json::from_slice(&success(&mut status(&rolling_root)).await?)?;
 	assert_eq!(
@@ -453,14 +471,6 @@ async fn maintain_once_bootstraps_chains_and_coexists() -> Result<()> {
 	assert_eq!(retained.len(), 3);
 	assert!(retained.iter().any(|id| latest["artifact"] == id.as_str()));
 
-	let legacy = roots.path().join("legacy");
-	success(command(&legacy, url.as_str()).arg("init")).await?;
-	success(command(&legacy, url.as_str()).args(["configure-scope", "--all"])).await?;
-	std::fs::write(legacy.join("coverage.json"), br#""2020-12-14T22:00:00Z""#)?;
-	success(cycle_for(&legacy, url.as_str()).args(["--rebootstrap", "month"])).await?;
-	let report: Value = serde_json::from_slice(&success(&mut status(&legacy)).await?)?;
-	assert_eq!(report["chain"]["legacy_watermark"], "2020-12-14T22:00:00Z");
-	assert_eq!(report["accepted_gaps"][0]["end"], "2020-12-26T22:00:00Z");
 	server.abort();
 	Ok(())
 }
@@ -472,6 +482,7 @@ async fn standby_takes_over_after_killed_process_lease_expires() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edda_galaxy::migrate(&mut db).await?;
+	edda_galaxy_store::install(&mut db).await?;
 	let options = database.options();
 	let mut url = reqwest::Url::parse("postgresql:///postgres")?;
 	url.set_path(database.name());
@@ -485,8 +496,7 @@ async fn standby_takes_over_after_killed_process_lease_expires() -> Result<()> {
 	let mut runners = Vec::new();
 	for name in ["holder", "standby"] {
 		let root = roots.path().join(name);
-		success(command(&root, url.as_str()).arg("init")).await?;
-		success(command(&root, url.as_str()).args(["configure-scope", "--all"])).await?;
+		prepare(&root, url.as_str()).await?;
 		let mut runner = command(&root, url.as_str());
 		runner.args(["maintain", "--allow-loopback-http", "--reserve-bytes", "0"]);
 		for tier in ["day", "week", "month"] {

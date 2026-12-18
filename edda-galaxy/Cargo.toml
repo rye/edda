@@ -8,12 +8,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-edda-exploration-scoring = { path = "../edda-exploration-scoring" }
-edda-domain = { path = "../edda-domain" }
 edda-galaxy-contract = { path = "../edda-galaxy-contract" }
-edda-pg-session = { path = "../edda-pg-session" }
 flate2 = "1"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
 fs2 = "0.4"
 anyhow.workspace = true
 serde.workspace = true
@@ -21,13 +17,7 @@ serde_json.workspace = true
 sha2.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
-
 tokio.workspace = true
 
 [dev-dependencies]
-edda-eddn = { path = "../edda-eddn" }
-edda-sources = { path = "../edda-sources" }
 edda-test-support = { path = "../edda-test-support" }
-libc = "0.2"
-memchr.workspace = true
-tempfile = "3"

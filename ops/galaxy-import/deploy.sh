@@ -101,7 +101,7 @@ if [ -e "$BIN_DIR" ]; then
 			''|*[!0-9a-f]*) die "Invalid commit in bin/DEPLOYED";;
 		esac
 		if [ "$old_commit" = "$commit" ] && [ -x "$BIN_DIR/edda-galaxy-sync" ] &&
-			[ -x "$BIN_DIR/edda-galaxy-migrate-online" ] && [ -x "$BIN_DIR/run-import.sh" ] &&
+			[ -x "$BIN_DIR/edda-galaxy-store" ] && [ -x "$BIN_DIR/run-import.sh" ] &&
 			[ -x "$BIN_DIR/run-maintain.sh" ] && [ -x "$BIN_DIR/stop-maintain.sh" ]; then
 			git merge --ff-only "$commit"
 			printf 'Already deployed %s\n' "$commit"
@@ -127,12 +127,10 @@ checkout=$build_root/source
 	fi
 	"$@" build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
 	"$@" build --locked --release -p edda-galaxy-store --bin edda-galaxy-store
-	"$@" build --locked --release -p edda-galaxy --example migrate-online
 )
 stage=$(mktemp -d "$RUN_ROOT/.deploy-stage.XXXXXX")
 install -m 755 "$CARGO_TARGET_DIR/release/edda-galaxy-sync" "$stage/edda-galaxy-sync"
 install -m 755 "$CARGO_TARGET_DIR/release/edda-galaxy-store" "$stage/edda-galaxy-store"
-install -m 755 "$CARGO_TARGET_DIR/release/examples/migrate-online" "$stage/edda-galaxy-migrate-online"
 for script in run-import.sh watchdog.sh post-import.sh stop.sh run-maintain.sh stop-maintain.sh; do
 	install -m 755 "$checkout/ops/galaxy-import/$script" "$stage/$script"
 done

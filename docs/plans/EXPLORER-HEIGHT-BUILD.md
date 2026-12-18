@@ -4,9 +4,9 @@ Proposed change, dependent on the [height format](EXPLORER-HEIGHT-FORMAT.md).
 Existing generations cannot recover measured height bands from their
 aggregate moments. The [source scan](../../edda-galaxy-sync/src/explorer_scan.sql)
 already reads Y from `galaxy.system`. The
-[generation and tile tables](../../migrations/0057_galaxy_explorer_tile.sql)
+[generation and tile tables](../../migrations/0085_galaxy_operations.sql)
 already store a format number and compressed binary payloads. Start with
-those columns and leave migration 0057 unchanged.
+those columns and leave the migration that creates them unchanged.
 
 ## Approach
 

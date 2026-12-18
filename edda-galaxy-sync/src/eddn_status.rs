@@ -25,8 +25,6 @@ pub const HEARTBEAT: Duration = Duration::from_secs(15);
 /// A failed write is retried after one heartbeat, well inside the readers'
 /// stale threshold, so one transient failure does not report a stale worker.
 const RETRY_AFTER: Duration = HEARTBEAT;
-/// How often a worker that started before migration 0061 looks for its column.
-const COLUMN_RETRY: Duration = Duration::from_secs(60);
 const TEXT_BYTES: usize = 256;
 const KEY_BYTES: usize = 64;
 const HOST_BYTES: usize = 255;
@@ -84,8 +82,6 @@ pub(crate) struct Publisher {
 	recent: VecDeque<Outcome>,
 	written: Option<(u64, Instant)>,
 	retry_at: Option<Instant>,
-	/// When to try the `outcomes` column again after finding it missing.
-	outcomes_retry_at: Option<Instant>,
 }
 
 impl Publisher {
@@ -109,7 +105,6 @@ impl Publisher {
 			recent: VecDeque::new(),
 			written: None,
 			retry_at: None,
-			outcomes_retry_at: None,
 		}
 	}
 
@@ -179,33 +174,15 @@ impl Publisher {
 			captured: captured.max(ack),
 			listener: listener.as_ref(),
 			started_at: self.started_at,
-			totals: self
-				.outcomes_retry_at
-				.is_none_or(|at| now >= at)
-				.then_some(outcome_totals.as_ref().unwrap_or(&Value::Null)),
+			totals: outcome_totals.as_ref(),
 		};
 		// The buffer never exceeds RECENT_OUTCOMES, so neither does one write.
 		let outcomes: Vec<&Outcome> = self.recent.iter().filter(|o| o.sequence <= ack).collect();
 		let mut result = write(db, &status, &outcomes).await;
-		if status.totals.is_some() {
-			if result.as_ref().is_err_and(missing_column) {
-				if self.outcomes_retry_at.is_none() {
-					eprintln!(
-						"warning: EDDN worker status: outcome totals are not published; run migrate (migration 0061)"
-					);
-				}
-				self.outcomes_retry_at = Some(now + COLUMN_RETRY);
-				status.totals = None;
-				result = write(db, &status, &outcomes).await;
-			} else if result.is_ok() {
-				self.outcomes_retry_at = None;
-			}
-		}
-		let optional =
-			!outcomes.is_empty() || status.totals.is_some_and(|totals| !totals.is_null());
+		let optional = !outcomes.is_empty() || status.totals.is_some();
 		if result.as_ref().is_err_and(rejected_row) && optional {
 			// One unstorable value must not hold the status row hostage.
-			status.totals = status.totals.map(|_| &Value::Null);
+			status.totals = None;
 			result = write(db, &status, &[]).await;
 		}
 		// Attempted outcomes are dropped either way, so a failing row is
@@ -226,7 +203,7 @@ impl Publisher {
 				if self.retry_at.is_none() {
 					if missing_table(&error) {
 						eprintln!(
-							"warning: EDDN worker status: table missing; run migrate (migration 0058). Projection continues"
+							"warning: EDDN worker status: table missing; run migrate. Projection continues"
 						);
 					} else {
 						eprintln!(
@@ -269,11 +246,11 @@ async fn write(
 	.await?;
 	sqlx::query(
 		"INSERT INTO edda_galaxy.eddn_worker_status
-			(host, root, scope_hash, ack, captured_through, listener, started_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+			(host, root, scope_hash, ack, captured_through, listener, started_at, outcomes, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 		ON CONFLICT (host, root) DO UPDATE SET scope_hash = excluded.scope_hash, ack = excluded.ack,
 			captured_through = excluded.captured_through, listener = excluded.listener,
-			started_at = excluded.started_at, updated_at = excluded.updated_at",
+			started_at = excluded.started_at, outcomes = excluded.outcomes, updated_at = excluded.updated_at",
 	)
 	.bind(status.host)
 	.bind(status.root)
@@ -282,18 +259,9 @@ async fn write(
 	.bind(captured)
 	.bind(status.listener.map(sqlx::types::Json))
 	.bind(status.started_at)
+	.bind(status.totals.map(sqlx::types::Json))
 	.execute(&mut *tx)
 	.await?;
-	if let Some(totals) = status.totals {
-		sqlx::query(
-			"UPDATE edda_galaxy.eddn_worker_status SET outcomes = nullif($3, 'null'::jsonb) WHERE host = $1 AND root = $2",
-		)
-		.bind(status.host)
-		.bind(status.root)
-		.bind(sqlx::types::Json(totals))
-		.execute(&mut *tx)
-		.await?;
-	}
 	if !outcomes.is_empty() {
 		let mut sequences = Vec::with_capacity(outcomes.len());
 		let mut recorded = Vec::with_capacity(outcomes.len());
@@ -362,10 +330,6 @@ fn sqlstate(error: &sqlx::Error) -> Option<String> {
 
 fn missing_table(error: &sqlx::Error) -> bool {
 	sqlstate(error).as_deref() == Some("42P01")
-}
-
-fn missing_column(error: &sqlx::Error) -> bool {
-	sqlstate(error).as_deref() == Some("42703")
 }
 
 /// The database refused a value (data exception or constraint violation), as

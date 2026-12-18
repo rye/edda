@@ -106,7 +106,7 @@ enum Blocked {
 impl Blocked {
 	fn message(self) -> &'static str {
 		match self {
-			Self::Migration => "tables missing; run migrate (migration 0060)",
+			Self::Migration => "tables missing; run migrate",
 			Self::Busy => "another collector is running for this database",
 		}
 	}

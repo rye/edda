@@ -377,18 +377,6 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 			.contains("shared_preload_libraries")
 	);
 	session.db.close().await?;
-
-	// The documented rollback leaves a history that migrates again.
-	let guide = include_str!("../../../docs/QUERY-PERFORMANCE.md");
-	let rollback = guide
-		.rsplit_once("```sql")
-		.and_then(|(_, sql)| sql.split_once("```"))
-		.context("rollback statements")?
-		.0;
-	admin.execute(rollback).await?;
-	assert!(!migrated(&mut admin).await?);
-	edda_galaxy::migrate(&mut admin).await?;
-	assert!(migrated(&mut admin).await?);
 	pg.stop().await
 }
 

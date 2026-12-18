@@ -1,5 +1,6 @@
 use super::*;
 use chrono::{DateTime, TimeDelta, Utc};
+use edda_eddn::storage::atomic;
 use edda_galaxy::explorer::{BUCKETS, GRID, MAX_LEVEL, Tile, decode, decompress};
 use edda_test_support::IsolatedPostgres;
 use std::collections::BTreeSet;
@@ -37,10 +38,15 @@ fn dedupe_keeps_the_last_read_of_each_address() {
 	);
 }
 
-#[test]
-fn node_counts_choose_partitions_below_large_ancestors() {
-	let mut state = State {
+fn initial_state() -> State {
+	State {
 		version: STATE_VERSION,
+		codec: Format::new(FORMAT).expect("format 1"),
+		raw: BTreeMap::new(),
+		next_bucket: 0,
+		duplicates: 0,
+		without_coordinates: 0,
+		top_digest: [0; 32],
 		generation: 1,
 		started_at: String::new(),
 		midnight: NaiveDate::from_ymd_opt(2026, 12, 13).expect("date"),
@@ -57,7 +63,12 @@ fn node_counts_choose_partitions_below_large_ancestors() {
 		top_tiles: TileCounts::default(),
 		top_payload_bytes: 0,
 		completed_at: None,
-	};
+	}
+}
+
+#[test]
+fn node_counts_choose_partitions_below_large_ancestors() {
+	let mut state = initial_state();
 	let mut add = |partition: u16, systems: u64| {
 		state.partitions.insert(
 			partition,
@@ -285,6 +296,10 @@ async fn verify_coverage(db: &mut PgConnection, generation: i64, store: &Store) 
 
 fn options() -> BuildOptions {
 	BuildOptions {
+		format: FORMAT,
+		confirm_compatible_reader: false,
+		publish_generation: None,
+		stop_before: None,
 		scratch: None,
 		range_blocks: 8,
 		delay_ms: 0,
@@ -311,7 +326,7 @@ fn socket_url(pg: &IsolatedPostgres, name: &str) -> Result<String> {
 async fn newest_ready(db: &mut PgConnection) -> Result<Option<i64>> {
 	// The Bun manifest feed's selection (apps/edda-ui/src/explorer.ts).
 	Ok(sqlx::query_scalar(
-		"SELECT generation FROM edda_galaxy.explorer_generation WHERE status = 'ready' ORDER BY generation DESC LIMIT 1",
+		"SELECT generation FROM edda_galaxy.explorer_generation WHERE status = 'ready' AND NOT (manifest @> '{\"withdrawn\":true}') ORDER BY generation DESC LIMIT 1",
 	)
 	.fetch_optional(db)
 	.await?)
@@ -601,20 +616,17 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 	// A checkpointed second read of a row is removed by the dedupe phase, and
 	// bytes appended after the checkpoint (a torn append) are discarded.
 	let mut checkpoint = checkpoint;
-	let (&partition, _) = checkpoint
-		.partitions
-		.iter()
-		.find(|(_, p)| p.raw_bytes > 0)
-		.context("a scanned partition")?;
+	let (&partition, length) = checkpoint
+		.raw
+		.iter_mut()
+		.find(|(_, bytes)| **bytes > 0)
+		.context("scanned bucket")?;
 	let raw = partition_file(&scratch, "raw", partition);
 	let scanned = fs::read(&raw)?;
 	let reread = &scanned[..LEAF_RECORD_BYTES];
 	fs::write(&raw, [scanned.as_slice(), reread, &[1, 2, 3]].concat())?;
-	checkpoint
-		.partitions
-		.get_mut(&partition)
-		.expect("partition")
-		.raw_bytes += LEAF_RECORD_BYTES as u64;
+	*length += LEAF_RECORD_BYTES as u64;
+	checkpoint.rows += 1;
 	atomic(&scratch.join(STATE), &checkpoint)?;
 
 	// Stop after the first tile batch, as a signal would, then resume.
@@ -990,4 +1002,538 @@ async fn explorer_scan_halves_a_range_that_times_out() -> Result<()> {
 	verify(&mut db, 1, &store).await?;
 	drop(db);
 	pg.stop().await
+}
+
+#[test]
+fn height_scratch_matches_shared_fixtures_and_rejects_other_bindings() -> Result<()> {
+	let mut checkpoint = initial_state();
+	let codec = Format::new(v2::FORMAT)?;
+	checkpoint.codec = codec;
+	let pyramid = Pyramid::new(AgeEdges::new(checkpoint.midnight)?);
+	let golden: Value =
+		serde_json::from_str(include_str!("../../fixtures/explorer/golden-v2.json"))?;
+	assert_eq!(
+		codec.manifest(checkpoint.manifest()?, checkpoint.midnight)?["height_edges_ly"],
+		golden["manifest"]["height_edges_ly"]
+	);
+	let mut bad = serde_json::to_value(&checkpoint)?;
+	bad["codec"]["height_edges_ly"][0] = json!(-4095);
+	assert!(current_state(bad).is_err());
+	let fixtures = [
+		(
+			[-600., 600., -600., 600., -600., 600., -600., 600.],
+			include_bytes!("../../fixtures/explorer/aggregate-layers-v2.bin").as_slice(),
+		),
+		(
+			[-1200., 1200., 0., 0., 0., 0., 0., 0.],
+			include_bytes!("../../fixtures/explorer/aggregate-center-v2.bin").as_slice(),
+		),
+	];
+	for (ys, expected) in fixtures {
+		let rows: Vec<_> = (0..)
+			.zip(ys)
+			.map(|(address, y)| System {
+				x: -65536.,
+				y,
+				z: -32768.,
+				..system(address, UNKNOWN_DAY)
+			})
+			.collect();
+		let mut bytes = codec.header(0);
+		codec
+			.summarize(&pyramid, &rows, PARTITION_LEVEL - 1)?
+			.append(&mut bytes);
+		let mut cells = codec.restore(0, &bytes)?;
+		let mut tiles = Vec::new();
+		for level in (0..PARTITION_LEVEL).rev() {
+			cells = cells.aggregate(&pyramid, TileId { level, x: 0, z: 0 }, 1, &mut tiles)?;
+		}
+		assert_eq!(
+			decompress(&tiles.last().context("root")?.payload)?,
+			expected
+		);
+		assert!(Format::new(FORMAT)?.restore(0, &bytes).is_err());
+		assert!(codec.restore(1, &bytes).is_err());
+		assert!(codec.restore(0, &bytes[1..]).is_err());
+		let mut corrupt = bytes.clone();
+		corrupt[codec.header(0).len() - 1] ^= 1;
+		assert!(codec.restore(0, &corrupt).is_err());
+		*bytes.last_mut().context("last count")? ^= 1;
+		assert!(codec.restore(0, &bytes).is_err());
+	}
+	Ok(())
+}
+
+fn synthetic_scratch(dir: &Path, checkpoint: &mut State, rows: &[System]) -> Result<()> {
+	fs::create_dir_all(dir.join("raw"))?;
+	let mut buckets = BTreeMap::<u16, Vec<u8>>::new();
+	for row in rows {
+		buckets
+			.entry(scratch::bucket(row.address))
+			.or_default()
+			.extend(row.to_bytes());
+	}
+	for (bucket, bytes) in buckets {
+		checkpoint.raw.insert(bucket, bytes.len() as u64);
+		fs::write(partition_file(dir, "raw", bucket), bytes)?;
+	}
+	checkpoint.rows = rows.len() as u64;
+	checkpoint.phase = Phase::Dedupe;
+	save_state(dir, checkpoint)
+}
+
+fn synthetic_tiles(dir: &Path, checkpoint: &State, pyramid: &Pyramid) -> Result<Vec<Encoded>> {
+	let counts = NodeCounts::new(checkpoint);
+	let mut tiles = Vec::new();
+	for partition in counts.roots(pyramid.leaf_cap) {
+		let id = TileId::of_partition(partition);
+		let rows = read_records(&partition_file(dir, "sorted", partition), counts.get(id))?;
+		checkpoint.codec.subtree(pyramid, id, &rows, &mut |tile| {
+			tiles.push(tile);
+			Ok(())
+		})?;
+	}
+	scratch::top_node(dir, TileId::ROOT, checkpoint, &counts, pyramid, &mut tiles)?;
+	Ok(tiles)
+}
+
+/// Direct bins over all input rows, including those absent from the truncated leaf.
+fn verify_profiles(tiles: &[Encoded], retained: &[System], pyramid: &Pyramid) -> Result<()> {
+	let mut levels = BTreeSet::new();
+	let mut truncated = false;
+	for encoded in tiles {
+		let id = encoded.id;
+		let tile = v2::decode(&decompress(&encoded.payload)?)?;
+		assert_eq!(tile.id(), id);
+		assert_eq!(tile.systems(), encoded.systems);
+		match tile {
+			v2::Tile::Leaf {
+				truncated: cut,
+				records,
+				systems,
+				..
+			} => {
+				let rows: Vec<_> = retained.iter().filter(|s| inside(id, s)).copied().collect();
+				assert_eq!(rows.len() as u64, systems);
+				assert_eq!(records, rows[..rows.len().min(explorer::MAX_LEAF_RECORDS)]);
+				assert_eq!(cut, rows.len() > records.len());
+				truncated |= cut;
+			}
+			v2::Tile::Aggregate { cells, systems, .. } => {
+				levels.insert(id.level);
+				let mut direct = BTreeMap::<u16, (v2::Heights, [u32; BUCKETS], u32)>::new();
+				for row in retained.iter().filter(|s| inside(id, s)) {
+					let (x, z) = row.fine().context("placed")?.cell(id.level);
+					let index = u16::try_from(z % GRID * GRID + x % GRID)?;
+					let (heights, ages, populated) = direct.entry(index).or_default();
+					let band = v2::HEIGHT_EDGES_LY
+						.iter()
+						.filter(|&&e| row.y >= f32::from(e))
+						.count();
+					heights[band] += 1;
+					ages[pyramid.edges.bucket(row.day)] += 1;
+					*populated += u32::from(row.populated());
+				}
+				let mut total = 0;
+				for cell in cells {
+					let (heights, ages, populated) =
+						direct.remove(&cell.base.index).context("unexpected cell")?;
+					assert_eq!(cell.heights, heights);
+					assert_eq!(cell.base.systems, heights.iter().sum::<u32>());
+					assert_eq!(cell.base.ages, ages);
+					assert_eq!(cell.base.populated, populated);
+					total += u64::from(cell.base.systems);
+				}
+				assert!(direct.is_empty());
+				assert_eq!(total, systems);
+			}
+		}
+	}
+	assert_eq!(levels, (0..MAX_LEVEL).collect());
+	assert!(truncated);
+	Ok(())
+}
+
+fn dense_column() -> Vec<System> {
+	let mut retained = Vec::new();
+	for i in 0..=explorer::MAX_LEAF_RECORDS {
+		let y = if i == explorer::MAX_LEAF_RECORDS {
+			6000.
+		} else if i % v2::BANDS == 0 {
+			-5000.
+		} else {
+			f32::from(v2::HEIGHT_EDGES_LY[i % v2::BANDS - 1])
+		};
+		retained.push(System {
+			y,
+			flags: if i % 3 == 0 { 3 } else { 0 },
+			..system(i as u64, if i % 2 == 0 { UNKNOWN_DAY } else { 1234 })
+		});
+	}
+	for (address, x) in (u64::MAX - 3..=u64::MAX).zip([-0.25, 2048., 2047.75, 60000.]) {
+		retained.push(System {
+			x,
+			y: 128.,
+			..system(address, UNKNOWN_DAY)
+		});
+	}
+	retained
+}
+
+#[test]
+fn streaming_height_build_deduplicates_before_truncation_and_estimates_space() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let dir = temp.path();
+	let stop = AtomicBool::new(false);
+	let mut checkpoint = initial_state();
+	let codec = Format::new(v2::FORMAT)?;
+	checkpoint.codec = codec;
+	let mut pyramid = Pyramid::new(AgeEdges::new(checkpoint.midnight)?);
+	pyramid.leaf_cap = checkpoint.leaf_cap;
+	let retained = dense_column();
+	let mut rows = vec![
+		System {
+			x: 60000.,
+			y: 1400.,
+			..system(0, 9)
+		},
+		system(1, 0),
+	];
+	rows.extend(&retained);
+	synthetic_scratch(dir, &mut checkpoint, &rows)?;
+	for coords in [
+		[None, Some(1.), Some(1.)],
+		[Some(0.), Some(f32::NAN), Some(0.)],
+	] {
+		assert!(matches!(place_row(3, coords, 0, 0), Read::Missing));
+		checkpoint.without_coordinates += 1;
+		checkpoint.rows += 1;
+	}
+	assert!(scratch::redistribute(dir, &mut checkpoint, u64::MAX, &stop).is_err());
+	assert_eq!(checkpoint.next_bucket, 0);
+	scratch::redistribute(dir, &mut checkpoint, 0, &stop)?;
+	assert_eq!(checkpoint.duplicates, 2);
+	let raw: u64 = checkpoint.raw.values().sum();
+	scratch::summarize(dir, &mut checkpoint, &pyramid, 0, &stop)?;
+	let checkpoint = state(dir)?;
+	assert_eq!(checkpoint.manifest()?.without_coordinates, "2");
+	assert_eq!(checkpoint.systems(), retained.len() as u64);
+	let tiles = synthetic_tiles(dir, &checkpoint, &pyramid)?;
+	verify_profiles(&tiles, &retained, &pyramid)?;
+	let mut report = json!({});
+	estimate::Sample::measure(codec, &pyramid, &retained)?.project(
+		&mut report,
+		codec,
+		&retained,
+		estimate::Budget {
+			scale: 1.,
+			read: rows.len(),
+			range_bytes: 8192,
+			existing: 1000,
+			reserve: 5000,
+		},
+	);
+	let number = |key: &str| report[key].as_f64().expect("projection");
+	let (_, bytes) = Builder::counted(&tiles);
+	let scratch: u64 = checkpoint
+		.partitions
+		.values()
+		.map(|p| p.raw_bytes + p.summary_bytes)
+		.sum();
+	#[expect(clippy::cast_precision_loss, reason = "bounded synthetic sizes")]
+	{
+		assert!(number("projected_scratch_bytes") >= (scratch + raw) as f64);
+		assert!((number("projected_payload_bytes") - bytes as f64).abs() < 1.);
+		assert!(
+			number("projected_peak_memory_bytes")
+				> std::mem::size_of_val(retained.as_slice()) as f64
+		);
+	}
+	assert!(number("projected_database_growth_bytes") > number("projected_payload_bytes"));
+	assert!(number("projected_overlap_bytes") >= number("projected_database_growth_bytes") + 1000.);
+	assert!(
+		number("shared_free_bytes_needed")
+			>= number("projected_scratch_bytes")
+				+ number("projected_wal_bytes")
+				+ number("projected_database_growth_bytes")
+				+ 5000.
+	);
+	eprintln!(
+		"synthetic build {bytes} compressed bytes, {scratch} spatial and summary bytes, {raw} scan bytes, {report}"
+	);
+	Ok(())
+}
+
+/// The tile feed checks only readiness, including for withdrawn generations.
+async fn visible_root(db: &mut PgConnection, generation: i64) -> Result<Option<Vec<u8>>> {
+	Ok(sqlx::query_scalar(
+		"SELECT payload FROM edda_galaxy.explorer_tile t JOIN edda_galaxy.explorer_generation g USING(generation)
+		WHERE generation=$1 AND status='ready' AND level=0 AND x=0 AND z=0"
+	).bind(generation).fetch_optional(db).await?)
+}
+
+async fn fixture_build(url: &str, dir: &Path, options: &BuildOptions) -> Result<Outcome> {
+	build(
+		Some(url),
+		options,
+		dir,
+		&dir.join("scratch"),
+		Some(dir),
+		0,
+		&AtomicBool::new(false),
+	)
+	.await
+}
+
+fn height_options() -> BuildOptions {
+	BuildOptions {
+		format: v2::FORMAT,
+		..options()
+	}
+}
+
+fn release_options(generation: i64) -> BuildOptions {
+	BuildOptions {
+		publish_generation: Some(generation),
+		confirm_compatible_reader: true,
+		..height_options()
+	}
+}
+
+async fn interrupted_staging(url: &str, dir: &Path, db: &mut PgConnection) -> Result<State> {
+	let scratch = dir.join("scratch");
+	for phase in [
+		Phase::Scan,
+		Phase::Dedupe,
+		Phase::Summarize,
+		Phase::Partitions,
+		Phase::Top,
+		Phase::Publish,
+	] {
+		let partial = BuildOptions {
+			stop_before: Some(phase),
+			..height_options()
+		};
+		let outcome = fixture_build(url, dir, &partial).await?;
+		ensure!(!outcome.complete && state(&scratch)?.phase == phase);
+		ensure!(newest_ready(db).await? == Some(1) && visible_root(db, 2).await?.is_none());
+	}
+	let staged = state(&scratch)?;
+	ensure!(!fixture_build(url, dir, &height_options()).await?.complete);
+	ensure!(fixture_build(url, dir, &release_options(3)).await.is_err());
+	ensure!(fixture_build(url, dir, &options()).await.is_err());
+	let mut changed = serde_json::to_value(&staged)?;
+	changed["codec"]["height_edges_ly"][2] = json!(-1535);
+	atomic(&scratch.join(STATE), &changed)?;
+	ensure!(fixture_build(url, dir, &release_options(2)).await.is_err());
+	save_state(&scratch, &staged)?;
+	sqlx::query("UPDATE edda_galaxy.explorer_generation SET format=1 WHERE generation=2")
+		.execute(&mut *db)
+		.await?;
+	ensure!(fixture_build(url, dir, &release_options(2)).await.is_err());
+	sqlx::query("UPDATE edda_galaxy.explorer_generation SET format=2,manifest=jsonb_set(manifest,'{codec,height_edges_ly,0}','0') WHERE generation=2")
+		.execute(&mut *db).await?;
+	ensure!(fixture_build(url, dir, &release_options(2)).await.is_err());
+	sqlx::query("UPDATE edda_galaxy.explorer_generation SET manifest=$1 WHERE generation=2")
+		.bind(staged.codec.binding(staged.leaf_cap))
+		.execute(&mut *db)
+		.await?;
+	Ok(staged)
+}
+
+async fn failed_publications(
+	url: &str,
+	dir: &Path,
+	db: &mut PgConnection,
+	store: &Store,
+) -> Result<()> {
+	let root = tiles(db, 2).await?[&TileId::ROOT].2.clone();
+	sqlx::query(
+		"UPDATE edda_galaxy.explorer_tile SET payload='broken' WHERE generation=2 AND level=0",
+	)
+	.execute(&mut *db)
+	.await?;
+	ensure!(fixture_build(url, dir, &release_options(2)).await.is_err());
+	sqlx::query("UPDATE edda_galaxy.explorer_tile SET payload=$1 WHERE generation=2 AND level=0")
+		.bind(root)
+		.execute(&mut *db)
+		.await?;
+	// Fail after the candidate's UPDATE but before COMMIT.
+	sqlx::query("ALTER TABLE edda_galaxy.coverage_snapshot ADD CONSTRAINT reject_snapshot CHECK (kind <> 'store') NOT VALID")
+		.execute(&mut *db).await?;
+	let error = fixture_build(url, dir, &release_options(2))
+		.await
+		.err()
+		.context("publication succeeded")?;
+	ensure!(
+		format!("{error:#}").contains("reject_snapshot"),
+		"{error:#}"
+	);
+	sqlx::query("ALTER TABLE edda_galaxy.coverage_snapshot DROP CONSTRAINT reject_snapshot")
+		.execute(&mut *db)
+		.await?;
+	ensure!(newest_ready(db).await? == Some(1) && visible_root(db, 2).await?.is_none());
+	verify_coverage(db, 1, store).await?;
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL format-2 publication and rollback proof"]
+async fn explorer_height_resume_publish_and_rollback() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let url = socket_url(&pg, database.name())?;
+	let mut db = database.connect().await?;
+	edda_galaxy::migrate(&mut db).await?;
+	edda_galaxy_store::install(&mut db).await?;
+	let store = fill(&mut db, Utc::now()).await?;
+	let temp = tempfile::tempdir()?;
+	let dir = temp.path();
+	ensure!(fixture_build(&url, dir, &options()).await?.complete);
+	let old_root = visible_root(&mut db, 1).await?.context("format 1 root")?;
+	let old_coverage = verify_coverage(&mut db, 1, &store).await?;
+	let dry = BuildOptions {
+		dry_run: true,
+		limit_ranges: Some(10_000),
+		..height_options()
+	};
+	let estimate = fixture_build(&url, dir, &dry).await?;
+	let staged = interrupted_staging(&url, dir, &mut db).await?;
+	ensure!(estimate.report["sample_tiles"] == json!(staged.tiles()));
+	failed_publications(&url, dir, &mut db, &store).await?;
+	let release = BuildOptions {
+		stop_before: Some(Phase::Prune),
+		..release_options(2)
+	};
+	ensure!(!fixture_build(&url, dir, &release).await?.complete);
+	ensure!(state(&dir.join("scratch"))?.phase == Phase::Prune);
+	ensure!(newest_ready(&mut db).await? == Some(2));
+	let current = visible_root(&mut db, 2).await?.context("format 2 root")?;
+	ensure!(v2::decode(&decompress(&current)?)?.systems() == staged.systems());
+	let manifest: Value = sqlx::query_scalar(
+		"SELECT manifest FROM edda_galaxy.explorer_generation WHERE generation=2 AND format=2",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	ensure!(serde_json::from_value::<v2::Manifest>(manifest)?.base == staged.manifest()?);
+	verify_coverage(&mut db, 2, &store).await?;
+	// Crash after COMMIT but before saving Prune. Resume cannot publish twice.
+	save_state(&dir.join("scratch"), &staged)?;
+	ensure!(
+		fixture_build(&url, dir, &release_options(2))
+			.await?
+			.complete
+	);
+	let count: i64 =
+		sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.coverage_snapshot WHERE kind='store'")
+			.fetch_one(&mut db)
+			.await?;
+	ensure!(count == 2);
+	let before = tiles(&mut db, 2).await?;
+	ensure!(publication::rollback(&mut db, 2, 9).await.is_err());
+	sqlx::query("UPDATE edda_galaxy.coverage_snapshot SET complete=false WHERE kind='store'")
+		.execute(&mut db)
+		.await?;
+	ensure!(publication::rollback(&mut db, 2, 1).await.is_err());
+	sqlx::query("UPDATE edda_galaxy.coverage_snapshot SET complete=true WHERE kind='store'")
+		.execute(&mut db)
+		.await?;
+	ensure!(newest_ready(&mut db).await? == Some(2));
+	publication::rollback(&mut db, 2, 1).await?;
+	ensure!(newest_ready(&mut db).await? == Some(1));
+	ensure!(visible_root(&mut db, 1).await? == Some(old_root.clone()));
+	ensure!(visible_root(&mut db, 2).await? == Some(current));
+	ensure!(tiles(&mut db, 2).await? == before);
+	ensure!(verify_coverage(&mut db, 1, &store).await? == old_coverage);
+	for generation in 3..=5 {
+		ensure!(!fixture_build(&url, dir, &height_options()).await?.complete);
+		ensure!(
+			fixture_build(&url, dir, &release_options(generation))
+				.await?
+				.complete
+		);
+		ensure!(newest_ready(&mut db).await? == Some(generation));
+	}
+	ensure!(visible_root(&mut db, 1).await? == Some(old_root));
+	ensure!(visible_root(&mut db, 2).await?.is_some());
+	ensure!(visible_root(&mut db, 3).await?.is_none());
+	ensure!(visible_root(&mut db, 4).await?.is_some());
+	publication::rollback(&mut db, 5, 4).await?;
+	ensure!(newest_ready(&mut db).await? == Some(4));
+	verify_coverage(&mut db, 4, &store).await?;
+	drop(db);
+	pg.stop().await
+}
+
+#[test]
+fn default_format_and_explicit_release_arguments() -> Result<()> {
+	use clap::Parser;
+	let parse = |args: &[&str]| {
+		crate::Cli::try_parse_from(
+			["sync", "explorer-tiles", "build"]
+				.into_iter()
+				.chain(args.iter().copied()),
+		)
+	};
+	let crate::Command::ExplorerTiles(Args {
+		action: Action::Build(defaults),
+	}) = parse(&[])?.command
+	else {
+		bail!("expected build")
+	};
+	assert_eq!(defaults.format, FORMAT);
+	assert!(!defaults.confirm_compatible_reader);
+	assert!(parse(&["--format", "3"]).is_err());
+	assert!(parse(&["--format", "2", "--publish-generation", "2"]).is_err());
+	assert!(parse(&["--format", "2", "--confirm-compatible-reader"]).is_err());
+	parse(&[
+		"--format",
+		"2",
+		"--publish-generation",
+		"2",
+		"--confirm-compatible-reader",
+	])?;
+	Ok(())
+}
+
+#[test]
+fn default_build_replays_spatial_appends_and_keeps_format_one() -> Result<()> {
+	let temp = tempfile::tempdir()?;
+	let dir = temp.path();
+	let mut checkpoint = initial_state();
+	let stop = AtomicBool::new(false);
+	let mut pyramid = Pyramid::new(AgeEdges::new(checkpoint.midnight)?);
+	pyramid.leaf_cap = checkpoint.leaf_cap;
+	let mut rows: Vec<_> = (0..32).map(|i| system(i, UNKNOWN_DAY)).collect();
+	rows.push(System {
+		x: 2048.,
+		..system(45, 5)
+	});
+	synthetic_scratch(dir, &mut checkpoint, &rows)?;
+	let partition = rows[0].fine().context("placed")?.partition();
+	// A partial spatial append precedes the bucket checkpoint.
+	fs::create_dir_all(dir.join("sorted"))?;
+	fs::write(partition_file(dir, "sorted", partition), rows[0].to_bytes())?;
+	let mut resumed = current_state(stored_state(&dir.join(STATE))?.context("checkpoint")?)?;
+	scratch::redistribute(dir, &mut resumed, 0, &stop)?;
+	scratch::summarize(dir, &mut resumed, &pyramid, 0, &stop)?;
+	let mut expected = Vec::new();
+	pyramid.subtree(TileId::ROOT, &rows, &mut |tile| {
+		expected.push(tile);
+		Ok(())
+	})?;
+	let mut actual = synthetic_tiles(dir, &resumed, &pyramid)?;
+	assert_eq!(
+		publication::fingerprint(&mut actual),
+		publication::fingerprint(&mut expected)
+	);
+	for tile in &actual {
+		assert_eq!(decode(&decompress(&tile.payload)?)?.id(), tile.id);
+	}
+	let path = partition_file(dir, "summary", partition);
+	let mut bytes = fs::read(&path)?;
+	*bytes.last_mut().context("summary")? ^= 1;
+	fs::write(path, bytes)?;
+	assert!(read_summary(dir, &resumed, partition).is_err());
+	Ok(())
 }

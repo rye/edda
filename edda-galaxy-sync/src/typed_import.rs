@@ -1,8 +1,8 @@
 //! Merges dumps and archives into the typed tables, in bounded parts. Live
 //! messages go first between two parts.
 use crate::{
-	ArchiveImport, Artifact, CountedInput, InterruptibleInput, Progress, ResourceGuard, budget,
-	check_import_interrupt, checkpoint, decode, download::VerifiedArtifact,
+	ArchiveImport, Artifact, CountedInput, InterruptibleInput, Progress, ResourceGuard,
+	archive_family, budget, check_import_interrupt, checkpoint, decode, download::VerifiedArtifact,
 	observations::Observations, parser, projection::classify, reporting, spansh_chain,
 	storage::atomic, timed_checkpoint,
 };
@@ -142,6 +142,7 @@ impl Import<'_> {
 			wait_for_messages(self.writer.connection(), self.stop).await
 		})?;
 		let archive = self.artifact.kind == "archive";
+		let family = archive.then(|| archive_family(self.artifact)).transpose()?;
 		let read = |line: &[u8]| {
 			if archive {
 				eddn::read(line)
@@ -161,8 +162,15 @@ impl Import<'_> {
 		);
 		for (value, outcome) in part.values.iter().zip(&outcomes) {
 			match classify(outcome).0 {
-				// Counting it would complete the file without its data.
 				Classification::UnsupportedSchema | Classification::UnsupportedEvent => {
+					if family
+						.as_deref()
+						.is_some_and(|family| !is_for(family, value))
+					{
+						progress.foreign += 1;
+						continue;
+					}
+					// Counting it would complete the file without its data.
 					anyhow::bail!(
 						"archive import stopped: the typed tables have no place for a message of {}",
 						value["$schemaRef"]
@@ -194,6 +202,17 @@ impl Import<'_> {
 			.block_on(self.reporting.publish(progress, Some(position), stopping));
 		Ok(())
 	}
+}
+
+/// Whether a message is one of those that an archive family is for. The archive
+/// files a message by its event, so a `journal/1` message with an event that has
+/// a schema of its own, such as `CodexEntry`, is in that schema's file.
+fn is_for(family: &str, message: &Value) -> bool {
+	let schema = edda_galaxy::eddn_short_schema(message["$schemaRef"].as_str().unwrap_or(""));
+	let event = message["message"]["event"].as_str();
+	edda_galaxy::archive_messages(family).any(|(expected, expected_event)| {
+		expected == schema && (expected_event.is_none() || expected_event == event)
+	})
 }
 
 /// Whether the tables have a dump already, from any program. A dump that was
@@ -240,5 +259,40 @@ async fn wait_for_messages(db: &mut PgConnection, stop: &AtomicBool) -> Result<(
 		}
 		check_import_interrupt(stop)?;
 		tokio::time::sleep(POLL).await;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::is_for;
+	use serde_json::json;
+
+	fn message(schema: &str, event: Option<&str>) -> serde_json::Value {
+		json!({"$schemaRef": format!("https://eddn.edcd.io/schemas/{schema}"),
+			"header": {}, "message": {"event": event}})
+	}
+
+	#[test]
+	fn a_journal_message_with_an_event_of_another_schema_is_not_for_its_file() {
+		let codex = "Journal.CodexEntry";
+		assert!(is_for(codex, &message("codexentry/1", Some("CodexEntry"))));
+		assert!(!is_for(codex, &message("journal/1", Some("CodexEntry"))));
+		assert!(is_for(
+			"Journal.FSDJump",
+			&message("journal/1", Some("FSDJump"))
+		));
+		assert!(!is_for(
+			"Journal.FSDJump",
+			&message("journal/1", Some("Scan"))
+		));
+		assert!(is_for("Commodity", &message("commodity/3", None)));
+		assert!(!is_for("Commodity", &message("commodity/2", None)));
+		for schema in ["outfitting/2", "outfitting/3"] {
+			assert!(is_for("Outfitting", &message(schema, None)));
+		}
+		assert!(!is_for(
+			"Journal.Unknown",
+			&message("journal/1", Some("Unknown"))
+		));
 	}
 }

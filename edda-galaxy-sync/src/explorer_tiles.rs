@@ -1,32 +1,31 @@
 //! `explorer-tiles`: build one galaxy explorer tile generation from the stored
 //! systems and publish it (docs/design/GALAXY-EXPLORER.md, "Build").
 //!
-//! Phases, each resumable from `state.json` in the scratch directory:
-//! 1. **scan**: read the heap of systems in block ranges and append compact
-//!    records to one scratch file per level-6 partition;
-//! 2. **dedupe**: sort each partition by address, keep the last read of each
-//!    address, and summarize it at level-5 cell size;
-//! 3. **partitions**: build and insert each partition's subtree, unless an
-//!    ancestor at levels 0–5 is small enough to be a leaf;
-//! 4. **top**: build levels 0–5 from the summaries;
-//! 5. **publish**: mark the generation ready with its manifest, and store the
-//!    coverage snapshot of the same systems (`explorer_coverage`);
-//! 6. **prune**: delete generations older than the previous ready one.
+//! Each phase resumes from `state.json` in the scratch directory.
+//! Scan into address buckets, deduplicate into spatial partitions, summarize,
+//! encode partition subtrees and upper levels, validate and publish, then prune.
+mod estimate;
+mod format;
+mod publication;
+mod scratch;
 use crate::{
 	ImportInterrupted, ResourceGuard, db, explorer_coverage, finish_import, import_signals,
 };
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use clap::{Args as ClapArgs, Subcommand};
-use edda_eddn::storage::{atomic, load, lock};
+use edda_eddn::storage::{load, lock};
+use edda_galaxy::explorer::v2;
 use edda_galaxy::explorer::{
 	self, AgeEdges, CellSum, Encoded, FORMAT, Fine, LEAF_RECORD_BYTES, Manifest, PARTITION_LEVEL,
 	PARTITIONS, Pyramid, SUMMARY_RECORD_BYTES, ScanStats, Summary, System, TileCounts, TileId,
 	UNKNOWN_DAY, YRange, coarsen, day_number,
 };
 use edda_galaxy::storage_limit::check_space;
+use format::{Cells, Format};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
 use std::{
 	collections::{BTreeMap, HashMap},
@@ -39,7 +38,7 @@ use std::{
 
 const SCAN: &str = include_str!("explorer_scan.sql");
 const STATE: &str = "state.json";
-const STATE_VERSION: u32 = 2;
+const STATE_VERSION: u32 = 3;
 /// Scratch bytes buffered in memory before a checkpoint.
 const FLUSH_BYTES: usize = 64 << 20;
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
@@ -62,6 +61,13 @@ pub(crate) struct Args {
 enum Action {
 	/// Scan the stored systems, write one tile generation and publish it. Rerun to resume.
 	Build(BuildOptions),
+	/// Withdraw the current format-2 manifest and restore its immediate predecessor.
+	Rollback {
+		#[arg(long)]
+		from: i64,
+		#[arg(long)]
+		to: i64,
+	},
 	/// Report the scratch checkpoint and the stored generations.
 	Status {
 		/// Scratch directory (default ROOT/explorer-tiles).
@@ -72,6 +78,18 @@ enum Action {
 
 #[derive(ClapArgs, Clone)]
 pub(crate) struct BuildOptions {
+	/// Generation format. Format 2 stops before publication by default.
+	#[arg(long, default_value_t = FORMAT, value_parser = clap::value_parser!(i16).range(1..=2))]
+	format: i16,
+	/// Publish this exact staged format-2 generation after checking the reader.
+	#[arg(long, requires = "confirm_compatible_reader", conflicts_with_all = ["restart", "dry_run"])]
+	publish_generation: Option<i64>,
+	/// Confirm deployed readers negotiate formats and exclude withdrawn manifests.
+	#[arg(long, requires = "publish_generation")]
+	confirm_compatible_reader: bool,
+	#[cfg(test)]
+	#[arg(skip)]
+	stop_before: Option<Phase>,
 	/// Scratch directory for partitions and the checkpoint (default ROOT/explorer-tiles).
 	#[arg(long)]
 	scratch: Option<PathBuf>,
@@ -107,6 +125,7 @@ pub(crate) struct BuildOptions {
 enum Phase {
 	Scan,
 	Dedupe,
+	Summarize,
 	Partitions,
 	Top,
 	Publish,
@@ -116,10 +135,10 @@ enum Phase {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct PartitionState {
-	/// Checkpointed length of the raw scratch file.
+	/// Checkpointed length of the spatial partition, before and after sorting.
 	#[serde(default)]
 	raw_bytes: u64,
-	/// Systems after duplicate removal; set by the dedupe phase.
+	/// Systems after duplicate removal, set by the summarize phase.
 	#[serde(default)]
 	systems: Option<u64>,
 	#[serde(default)]
@@ -127,7 +146,8 @@ struct PartitionState {
 	#[serde(default)]
 	population_unknown: u64,
 	#[serde(default)]
-	duplicates: u64,
+	summary_digest: [u8; 32],
+	tile_digest: [u8; 32],
 	/// Length of the level-5 summary file.
 	#[serde(default)]
 	summary_bytes: u64,
@@ -146,6 +166,11 @@ struct PartitionState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct State {
+	codec: Format,
+	raw: BTreeMap<u16, u64>,
+	next_bucket: u16,
+	duplicates: u64,
+	without_coordinates: u64,
 	version: u32,
 	generation: i64,
 	started_at: String,
@@ -162,6 +187,7 @@ struct State {
 	partitions: BTreeMap<u16, PartitionState>,
 	#[serde(default)]
 	top_tiles: TileCounts,
+	top_digest: [u8; 32],
 	#[serde(default)]
 	top_payload_bytes: u64,
 	#[serde(default)]
@@ -195,6 +221,7 @@ impl State {
 		let mut manifest = Manifest::new(&AgeEdges::new(self.midnight)?);
 		manifest.leaf_cap = u32::try_from(self.leaf_cap)?;
 		manifest.systems = self.systems().to_string();
+		manifest.without_coordinates = self.without_coordinates.to_string();
 		manifest.outside = self.outside.to_string();
 		let min = self
 			.partitions
@@ -214,12 +241,7 @@ impl State {
 		manifest.payload_bytes = self.payload_bytes().to_string();
 		manifest.scan = ScanStats {
 			rows: self.rows.to_string(),
-			duplicates: self
-				.partitions
-				.values()
-				.map(|p| p.duplicates)
-				.sum::<u64>()
-				.to_string(),
+			duplicates: self.duplicates.to_string(),
 			invalid_keys: self.invalid_keys.to_string(),
 			blocks: self.end_block.to_string(),
 		};
@@ -236,6 +258,7 @@ impl State {
 		let count =
 			|f: fn(&PartitionState) -> bool| self.partitions.values().filter(|p| f(p)).count();
 		json!({
+			"format": self.codec.format, "without_coordinates": self.without_coordinates, "duplicates": self.duplicates,
 			"generation": self.generation.to_string(), "phase": self.phase,
 			"started_at": self.started_at,
 			"completed_at": self.completed_at, "midnight": self.midnight,
@@ -249,6 +272,11 @@ impl State {
 	}
 }
 
+// Serialize once. Writing each JSON token separately is expensive for thousands of partitions.
+fn save_state(scratch: &Path, state: &State) -> Result<()> {
+	edda_eddn::storage::atomic_raw(&scratch.join(STATE), &serde_json::to_vec(state)?)
+}
+
 /// The checkpoint at `path`, whatever its version.
 fn stored_state(path: &Path) -> Result<Option<Value>> {
 	path.try_exists()?.then(|| load(path)).transpose()
@@ -260,12 +288,18 @@ fn current_state(stored: Value) -> Result<State> {
 		"scratch checkpoint version {} is not {STATE_VERSION}; pass --restart",
 		stored["version"]
 	);
-	Ok(serde_json::from_value(stored)?)
+	let state: State = serde_json::from_value(stored)?;
+	ensure!(
+		state.codec == Format::new(state.codec.format)?,
+		"scratch height edges changed"
+	);
+	Ok(state)
 }
 
 /// What one scanned row contributes.
 enum Read {
-	Placed(u16, System),
+	Placed(System),
+	Missing,
 	Outside,
 	InvalidKey,
 }
@@ -274,23 +308,35 @@ fn classify(row: &sqlx::postgres::PgRow) -> Result<Read> {
 	let Ok(address) = u64::try_from(row.try_get::<i64, _>(0)?) else {
 		return Ok(Read::InvalidKey);
 	};
-	let [x, y, z]: [f32; 3] = [row.try_get(1)?, row.try_get(2)?, row.try_get(3)?];
-	let Some(fine) = Fine::locate(x, z).filter(|_| y.is_finite()) else {
-		return Ok(Read::Outside);
-	};
+	let coords = [row.try_get(1)?, row.try_get(2)?, row.try_get(3)?];
 	let seen: Option<NaiveDate> = row.try_get(4)?;
 	let flags: i16 = row.try_get(5)?;
-	Ok(Read::Placed(
-		fine.partition(),
-		System {
-			address,
-			x,
-			y,
-			z,
-			day: seen.map_or(UNKNOWN_DAY, day_number),
-			flags: u8::try_from(flags)?,
-		},
+	Ok(place_row(
+		address,
+		coords,
+		seen.map_or(UNKNOWN_DAY, day_number),
+		u8::try_from(flags)?,
 	))
+}
+
+fn place_row(address: u64, coords: [Option<f32>; 3], day: u16, flags: u8) -> Read {
+	let [Some(x), Some(y), Some(z)] = coords else {
+		return Read::Missing;
+	};
+	if ![x, y, z].into_iter().all(f32::is_finite) {
+		return Read::Missing;
+	}
+	if Fine::locate(x, z).is_none() {
+		return Read::Outside;
+	}
+	Read::Placed(System {
+		address,
+		x,
+		y,
+		z,
+		day,
+		flags,
+	})
 }
 
 /// Sorts records by address and keeps the last read of each one, which is the
@@ -414,6 +460,10 @@ fn partition_file(scratch: &Path, dir: &str, partition: u16) -> PathBuf {
 /// their lengths and is synced, and every read checks the length. A file lost
 /// to a system crash stops the build and asks for a restart.
 fn read_scratch(path: &Path, expected: u64) -> Result<Vec<u8>> {
+	ensure!(
+		fs::metadata(path)?.len() == expected,
+		"unexpected scratch length, pass --restart"
+	);
 	let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
 	ensure!(
 		bytes.len() as u64 == expected,
@@ -442,19 +492,17 @@ fn read_records(path: &Path, systems: u64) -> Result<Vec<System>> {
 		.collect())
 }
 
-fn read_summary(path: &Path, length: u64) -> Result<Summary> {
-	let bytes = read_scratch(path, length)?;
+fn read_summary(scratch: &Path, state: &State, partition: u16) -> Result<Cells> {
+	let p = &state.partitions[&partition];
+	let bytes = read_scratch(
+		&partition_file(scratch, "summary", partition),
+		p.summary_bytes,
+	)?;
 	ensure!(
-		bytes.len() % SUMMARY_RECORD_BYTES == 0,
-		"{} is not a whole summary",
-		path.display()
+		<[u8; 32]>::from(Sha256::digest(&bytes)) == p.summary_digest,
+		"scratch summary changed"
 	);
-	Ok(bytes
-		.as_chunks::<SUMMARY_RECORD_BYTES>()
-		.0
-		.iter()
-		.map(|record| CellSum::from_bytes(record))
-		.collect())
+	state.codec.restore(partition, &bytes)
 }
 
 /// System counts of every node at levels 0 through 6, from partition counts.
@@ -560,7 +608,7 @@ impl Builder<'_> {
 	}
 
 	fn save(&self, state: &State) -> Result<()> {
-		atomic(&self.scratch.join(STATE), state)
+		save_state(&self.scratch, state)
 	}
 
 	async fn delay(&self) {
@@ -617,25 +665,40 @@ impl Builder<'_> {
 	}
 
 	/// A checkpoint resumes only its own generation, in the status its phase implies.
-	async fn verify_resume(&mut self, state: &State) -> Result<()> {
-		let row: Option<(String, String)> = sqlx::query_as(
-			"SELECT status, to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
-			FROM edda_galaxy.explorer_generation WHERE generation = $1",
+	async fn verify_resume(&mut self, state: &mut State) -> Result<()> {
+		ensure!(
+			state.codec == Format::new(self.options.format)?
+				&& state.leaf_cap == self.options.leaf_cap,
+			"checkpoint format or leaf cap mismatch"
+		);
+		let (status, manifest, completed): (String, Value, Option<String>) = sqlx::query_as(
+			"SELECT status, manifest, to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
+			FROM edda_galaxy.explorer_generation WHERE generation = $1 AND format = $2
+			AND started_at = $3::text::timestamptz AND (started_at AT TIME ZONE 'UTC')::date = $4
+			AND generation = (SELECT max(generation) FROM edda_galaxy.explorer_generation)"
 		)
 		.bind(state.generation)
+		.bind(state.codec.format)
+		.bind(&state.started_at)
+		.bind(state.midnight)
 		.fetch_optional(&mut self.db)
-		.await?;
-		let expected = if state.phase >= Phase::Prune {
-			"ready"
+		.await?
+		.context("generation does not match checkpoint")?;
+		if status == "ready" {
+			// COMMIT can succeed just before the process loses its scratch checkpoint.
+			ensure!(
+				matches!(state.phase, Phase::Publish | Phase::Prune)
+					&& manifest == state.codec.manifest(state.manifest()?, state.midnight)?,
+				"ready manifest does not match checkpoint"
+			);
+			state.completed_at = completed;
+			state.phase = Phase::Prune;
 		} else {
-			"building"
-		};
-		ensure!(
-			row.as_ref()
-				.is_some_and(|(status, started)| status == expected && *started == state.started_at),
-			"generation {} in the scratch checkpoint is not a matching {expected} generation; pass --restart to discard this build",
-			state.generation
-		);
+			ensure!(
+				state.phase < Phase::Prune && manifest == state.codec.binding(state.leaf_cap),
+				"generation format or edges changed"
+			);
+		}
 		Ok(())
 	}
 
@@ -650,6 +713,15 @@ impl Builder<'_> {
 				.map(current_state)
 				.transpose()?
 		};
+		if let Some(generation) = self.options.publish_generation {
+			ensure!(
+				self.options.confirm_compatible_reader
+					&& self.options.format == v2::FORMAT
+					&& active.as_ref().is_some_and(|s| s.generation == generation
+						&& matches!(s.phase, Phase::Publish | Phase::Prune)),
+				"publication requires the named staged format-2 generation and compatible reader confirmation"
+			);
+		}
 		if self.options.restart {
 			for generation in self.building().await? {
 				if !self.delete_generation(generation).await? {
@@ -660,8 +732,8 @@ impl Builder<'_> {
 			if path.try_exists()? {
 				fs::remove_file(&path)?;
 			}
-		} else if let Some(state) = active {
-			self.verify_resume(&state).await?;
+		} else if let Some(mut state) = active {
+			self.verify_resume(&mut state).await?;
 			return Ok(Some(state));
 		} else {
 			let unfinished = self.building().await?;
@@ -673,19 +745,26 @@ impl Builder<'_> {
 		self.clear_scratch()?;
 		fs::create_dir_all(self.scratch.join("raw"))?;
 		let (blocks, block_size) = heap_blocks(&mut self.db).await?;
+		let codec = Format::new(self.options.format)?;
 		let (generation, started_at, midnight): (i64, String, NaiveDate) = sqlx::query_as(
-			"INSERT INTO edda_galaxy.explorer_generation (generation, started_at, format, status)
-			SELECT coalesce(max(generation), 0) + 1, transaction_timestamp(), $1, 'building'
+			"INSERT INTO edda_galaxy.explorer_generation (generation, started_at, format, status, manifest)
+			SELECT coalesce(max(generation), 0) + 1, transaction_timestamp(), $1, 'building', $2
 			FROM edda_galaxy.explorer_generation
 			RETURNING generation,
 				to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
 				(started_at AT TIME ZONE 'UTC')::date",
 		)
-		.bind(FORMAT)
+		.bind(codec.format)
+		.bind(codec.binding(self.options.leaf_cap))
 		.fetch_one(&mut self.db)
 		.await?;
 		AgeEdges::new(midnight)?;
 		let state = State {
+			codec,
+			raw: BTreeMap::new(),
+			next_bucket: 0,
+			duplicates: 0,
+			without_coordinates: 0,
 			version: STATE_VERSION,
 			generation,
 			started_at,
@@ -701,6 +780,7 @@ impl Builder<'_> {
 			scan_seconds: 0.,
 			partitions: BTreeMap::new(),
 			top_tiles: TileCounts::default(),
+			top_digest: [0; 32],
 			top_payload_bytes: 0,
 			completed_at: None,
 		};
@@ -715,7 +795,8 @@ impl Builder<'_> {
 
 	/// Appends buffered records and checkpoints the cursor.
 	fn checkpoint(&self, state: &mut State, buffers: &mut [Vec<u8>]) -> Result<()> {
-		check_space(&self.scratch, self.reserve)?;
+		let pending = buffers.iter().map(|b| b.len() as u64).sum();
+		check_space(&self.scratch, self.reserve.saturating_add(pending))?;
 		for (partition, buffer) in (0u16..).zip(buffers.iter_mut()) {
 			if buffer.is_empty() {
 				continue;
@@ -725,7 +806,7 @@ impl Builder<'_> {
 				.append(true)
 				.open(partition_file(&self.scratch, "raw", partition))?;
 			file.write_all(buffer)?;
-			state.partitions.entry(partition).or_default().raw_bytes += buffer.len() as u64;
+			*state.raw.entry(partition).or_default() += buffer.len() as u64;
 			buffer.clear();
 		}
 		self.save(state)
@@ -742,25 +823,25 @@ impl Builder<'_> {
 				.and_then(|stem| stem.to_str())
 				.and_then(|stem| stem.parse::<u16>().ok())
 				.filter(|_| path.extension().is_some_and(|ext| ext == "bin"))
-				.and_then(|partition| state.partitions.get(&partition));
+				.and_then(|partition| state.raw.get(&partition));
 			match known {
-				Some(p) => {
+				Some(&length_saved) => {
 					let file = OpenOptions::new().write(true).open(&path)?;
 					let length = file.metadata()?.len();
 					ensure!(
-						length >= p.raw_bytes,
+						length >= length_saved,
 						"{} is shorter than its checkpoint",
 						path.display()
 					);
-					file.set_len(p.raw_bytes)?;
+					file.set_len(length_saved)?;
 					file.sync_all()?;
 				}
 				None => fs::remove_file(&path)?,
 			}
 		}
-		for (&partition, p) in &state.partitions {
+		for (&partition, &length) in &state.raw {
 			ensure!(
-				p.raw_bytes == 0 || partition_file(&self.scratch, "raw", partition).try_exists()?,
+				length == 0 || partition_file(&self.scratch, "raw", partition).try_exists()?,
 				"scratch partition {partition} is missing; pass --restart"
 			);
 		}
@@ -770,7 +851,7 @@ impl Builder<'_> {
 	async fn scan(&mut self, state: &mut State) -> Result<()> {
 		self.rewind_scan(state)?;
 		check_space(&self.scratch, self.reserve)?;
-		let mut buffers = vec![Vec::new(); PARTITIONS];
+		let mut buffers = vec![Vec::new(); 256];
 		let mut buffered = 0usize;
 		let mut last_checkpoint = Instant::now();
 		let limit = self.options.limit_ranges.unwrap_or(u64::MAX);
@@ -784,11 +865,13 @@ impl Builder<'_> {
 			for row in &rows {
 				state.rows += 1;
 				match classify(row)? {
-					Read::Placed(partition, system) => {
-						buffers[usize::from(partition)].extend_from_slice(&system.to_bytes());
+					Read::Placed(system) => {
+						buffers[usize::from(scratch::bucket(system.address))]
+							.extend_from_slice(&system.to_bytes());
 						buffered += LEAF_RECORD_BYTES;
 					}
 					Read::Outside => state.outside += 1,
+					Read::Missing => state.without_coordinates += 1,
 					Read::InvalidKey => state.invalid_keys += 1,
 				}
 			}
@@ -829,84 +912,12 @@ impl Builder<'_> {
 		Ok(())
 	}
 
-	fn dedupe(&self, state: &mut State, pyramid: &Pyramid) -> Result<()> {
-		for dir in ["sorted", "summary"] {
-			fs::create_dir_all(self.scratch.join(dir))?;
-		}
-		let pending: Vec<u16> = state
-			.partitions
-			.iter()
-			.filter(|(_, p)| p.systems.is_none())
-			.map(|(&partition, _)| partition)
-			.collect();
-		let mut last_save = Instant::now();
-		for partition in pending {
-			if self.stopped() {
-				self.save(state)?;
-				return Ok(());
-			}
-			check_space(&self.scratch, self.reserve)?;
-			let p = state.partitions.get_mut(&partition).expect("pending");
-			let mut systems = if p.raw_bytes == 0 {
-				Vec::new()
-			} else {
-				let bytes = read_scratch(
-					&partition_file(&self.scratch, "raw", partition),
-					p.raw_bytes,
-				)?;
-				ensure!(
-					bytes.len() % LEAF_RECORD_BYTES == 0,
-					"scratch partition {partition} is torn"
-				);
-				bytes
-					.as_chunks::<LEAF_RECORD_BYTES>()
-					.0
-					.iter()
-					.map(|record| System::from_bytes(record))
-					.collect()
-			};
-			let duplicates = dedupe(&mut systems);
-			let bytes: Vec<u8> = systems.iter().flat_map(System::to_bytes).collect();
-			replace_scratch(&partition_file(&self.scratch, "sorted", partition), &bytes)?;
-			let summary: Vec<u8> = pyramid
-				.summarize(&systems, PARTITION_LEVEL - 1)
-				.iter()
-				.flat_map(|(&(gx, gz), sum)| sum.to_bytes(gx, gz))
-				.collect();
-			replace_scratch(
-				&partition_file(&self.scratch, "summary", partition),
-				&summary,
-			)?;
-			p.summary_bytes = summary.len() as u64;
-			p.systems = Some(systems.len() as u64);
-			p.populated = systems.iter().filter(|s| s.populated()).count() as u64;
-			p.population_unknown = systems.iter().filter(|s| !s.population_known()).count() as u64;
-			p.duplicates = duplicates as u64;
-			p.min_y = systems.iter().map(|s| s.y).reduce(f32::min);
-			p.max_y = systems.iter().map(|s| s.y).reduce(f32::max);
-			if last_save.elapsed() >= Duration::from_secs(2) {
-				self.save(state)?;
-				last_save = Instant::now();
-			}
-		}
-		state.phase = Phase::Partitions;
-		self.save(state)?;
-		let raw = self.scratch.join("raw");
-		if raw.try_exists()? {
-			fs::remove_dir_all(raw)?;
-		}
-		Ok(())
-	}
-
 	/// Inserts tiles in bounded transactions. Returns false if stopped first.
 	async fn write_tiles(&mut self, generation: i64, tiles: &[Encoded]) -> Result<bool> {
 		let mut rest = tiles;
 		while !rest.is_empty() {
 			if self.stopped() {
 				return Ok(false);
-			}
-			if let Some(volume) = self.volume {
-				check_space(volume, self.reserve)?;
 			}
 			let mut take = 0;
 			let mut bytes = 0;
@@ -916,6 +927,9 @@ impl Builder<'_> {
 			{
 				bytes += rest[take].payload.len();
 				take += 1;
+			}
+			if let Some(volume) = self.volume {
+				check_space(volume, self.reserve.saturating_add(bytes as u64 * 3))?;
 			}
 			let (batch, tail) = rest.split_at(take);
 			rest = tail;
@@ -990,10 +1004,15 @@ impl Builder<'_> {
 			let count = state.partitions[&partition].systems.unwrap_or(0);
 			let systems = read_records(&partition_file(&self.scratch, "sorted", partition), count)?;
 			let mut tiles = Vec::new();
-			pyramid.subtree(TileId::of_partition(partition), &systems, &mut |tile| {
-				tiles.push(tile);
-				Ok(())
-			})?;
+			state.codec.subtree(
+				pyramid,
+				TileId::of_partition(partition),
+				&systems,
+				&mut |tile| {
+					tiles.push(tile);
+					Ok(())
+				},
+			)?;
 			if !self.write_tiles(state.generation, &tiles).await? {
 				return Ok(());
 			}
@@ -1002,6 +1021,7 @@ impl Builder<'_> {
 				.get_mut(&partition)
 				.expect("root partition");
 			(p.tiles, p.payload_bytes) = Self::counted(&tiles);
+			p.tile_digest = publication::fingerprint(&mut tiles);
 			p.written = true;
 			self.save(state)?;
 			if self.progress.due() {
@@ -1016,81 +1036,26 @@ impl Builder<'_> {
 		self.save(state)
 	}
 
-	/// Builds node `id` at levels 0–5 and returns its cells at its parent's cell size.
-	fn top_node(
-		&self,
-		id: TileId,
-		state: &State,
-		counts: &NodeCounts,
-		pyramid: &Pyramid,
-		out: &mut Vec<Encoded>,
-	) -> Result<Summary> {
-		let count = counts.get(id);
-		if count == 0 {
-			return Ok(Summary::new());
-		}
-		if id.level == PARTITION_LEVEL {
-			let partition = id.partition().expect("level 6");
-			let length = state
-				.partitions
-				.get(&partition)
-				.map_or(0, |p| p.summary_bytes);
-			return read_summary(&partition_file(&self.scratch, "summary", partition), length);
-		}
-		let parent_level = id.level.saturating_sub(1);
-		if count <= pyramid.leaf_cap as u64 {
-			let shift = PARTITION_LEVEL - id.level;
-			let mut systems = Vec::new();
-			for pz in id.z << shift..(id.z + 1) << shift {
-				for px in id.x << shift..(id.x + 1) << shift {
-					let partition = TileId {
-						level: PARTITION_LEVEL,
-						x: px,
-						z: pz,
-					}
-					.partition()
-					.expect("level 6");
-					let count = counts.get(TileId::of_partition(partition));
-					if count != 0 {
-						systems.extend(read_records(
-							&partition_file(&self.scratch, "sorted", partition),
-							count,
-						)?);
-					}
-				}
-			}
-			systems.sort_by_key(|system| system.address);
-			systems.dedup_by_key(|system| system.address);
-			out.push(pyramid.leaf(id, &systems)?);
-			return Ok(pyramid.summarize(&systems, parent_level));
-		}
-		let mut cells = Summary::new();
-		let mut mask = 0u8;
-		for i in 0..4 {
-			let child = self.top_node(id.child(i), state, counts, pyramid, out)?;
-			if !child.is_empty() {
-				mask |= 1 << i;
-			}
-			for (key, sum) in child {
-				cells.entry(key).or_default().merge(&sum);
-			}
-		}
-		out.push(pyramid.aggregate(id, &cells, mask)?);
-		Ok(coarsen(&cells))
-	}
-
 	async fn top(&mut self, state: &mut State, pyramid: &Pyramid) -> Result<()> {
 		let mut tiles = Vec::new();
 		let counts = NodeCounts::new(state);
-		self.top_node(TileId::ROOT, state, &counts, pyramid, &mut tiles)?;
+		scratch::top_node(
+			&self.scratch,
+			TileId::ROOT,
+			state,
+			&counts,
+			pyramid,
+			&mut tiles,
+		)?;
 		if counts.get(TileId::ROOT) == 0 {
 			// An empty store publishes an empty root leaf, so readers find a root.
-			tiles.push(pyramid.leaf(TileId::ROOT, &[])?);
+			tiles.push(state.codec.leaf(pyramid, TileId::ROOT, &[])?);
 		}
 		if !self.write_tiles(state.generation, &tiles).await? {
 			return Ok(());
 		}
 		(state.top_tiles, state.top_payload_bytes) = Self::counted(&tiles);
+		state.top_digest = publication::fingerprint(&mut tiles);
 		state.phase = Phase::Publish;
 		self.save(state)
 	}
@@ -1098,11 +1063,18 @@ impl Builder<'_> {
 	/// The coverage snapshot of the systems in this build.
 	async fn coverage(&mut self, state: &State) -> Result<Value> {
 		let mut cells = Summary::new();
-		for (&partition, p) in &state.partitions {
-			let path = partition_file(&self.scratch, "summary", partition);
-			explorer_coverage::add(&mut cells, &read_summary(&path, p.summary_bytes)?);
+		for &partition in state.partitions.keys() {
+			explorer_coverage::add(
+				&mut cells,
+				&read_summary(&self.scratch, state, partition)?.into_base(),
+			);
 		}
-		let count = |f: fn(&PartitionState) -> u64| state.partitions.values().map(f).sum();
+		let count = |f: fn(&PartitionState) -> u64| state.partitions.values().map(f).sum::<u64>();
+		ensure!(
+			cells.values().map(|s| s.systems).sum::<u64>() == state.systems()
+				&& cells.values().map(|s| s.populated).sum::<u64>() == count(|p| p.populated),
+			"coverage totals mismatch"
+		);
 		explorer_coverage::snapshot(
 			&mut self.db,
 			self.root,
@@ -1117,70 +1089,6 @@ impl Builder<'_> {
 		.await
 	}
 
-	async fn publish(&mut self, state: &mut State) -> Result<()> {
-		let manifest = serde_json::to_value(state.manifest()?)?;
-		let coverage = self.coverage(state).await?;
-		let mut tx = self.db.begin().await?;
-		let updated = sqlx::query(
-			"UPDATE edda_galaxy.explorer_generation
-			SET status = 'ready', completed_at = clock_timestamp(), manifest = $2
-			WHERE generation = $1 AND status = 'building'",
-		)
-		.bind(state.generation)
-		.bind(sqlx::types::Json(&manifest))
-		.execute(&mut *tx)
-		.await?
-		.rows_affected();
-		if updated == 1 {
-			explorer_coverage::store(&mut tx, &state.started_at, &coverage).await?;
-		}
-		let completed: Option<String> = sqlx::query_scalar(
-			"SELECT to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
-			FROM edda_galaxy.explorer_generation WHERE generation = $1 AND status = 'ready'",
-		)
-		.bind(state.generation)
-		.fetch_optional(&mut *tx)
-		.await?;
-		tx.commit().await?;
-		ensure!(
-			completed.is_some(),
-			"generation {} could not be published",
-			state.generation
-		);
-		if updated == 1 {
-			eprintln!(
-				"{}",
-				json!({"event": "explorer_generation_published", "generation": state.generation.to_string()})
-			);
-		}
-		state.completed_at = completed;
-		state.phase = Phase::Prune;
-		self.save(state)
-	}
-
-	async fn prune(&mut self, state: &mut State) -> Result<()> {
-		let rows: Vec<(i64, String)> = sqlx::query_as(
-			"SELECT generation, status FROM edda_galaxy.explorer_generation ORDER BY generation DESC",
-		)
-		.fetch_all(&mut self.db)
-		.await?;
-		let previous = rows
-			.iter()
-			.find(|(generation, status)| *generation < state.generation && status == "ready")
-			.map(|(generation, _)| *generation);
-		for (generation, _) in rows {
-			if generation == state.generation || Some(generation) == previous {
-				continue;
-			}
-			if !self.delete_generation(generation).await? {
-				return Ok(());
-			}
-		}
-		self.clear_scratch()?;
-		state.phase = Phase::Done;
-		self.save(state)
-	}
-
 	async fn run(&mut self) -> Result<Outcome> {
 		let Some(mut state) = self.start().await? else {
 			return Ok(Outcome {
@@ -1192,9 +1100,28 @@ impl Builder<'_> {
 		pyramid.leaf_cap = state.leaf_cap;
 		while !self.stopped() {
 			let before = state.phase;
+			#[cfg(test)]
+			if self.options.stop_before == Some(before) {
+				break;
+			}
+			if before == Phase::Publish
+				&& state.codec.format == v2::FORMAT
+				&& !self.options.confirm_compatible_reader
+			{
+				break;
+			}
 			match state.phase {
 				Phase::Scan => self.scan(&mut state).await?,
-				Phase::Dedupe => self.dedupe(&mut state, &pyramid)?,
+				Phase::Dedupe => {
+					scratch::redistribute(&self.scratch, &mut state, self.reserve, self.stop)?;
+				}
+				Phase::Summarize => scratch::summarize(
+					&self.scratch,
+					&mut state,
+					&pyramid,
+					self.reserve,
+					self.stop,
+				)?,
 				Phase::Partitions => self.partitions(&mut state, &pyramid).await?,
 				Phase::Top => self.top(&mut state, &pyramid).await?,
 				Phase::Publish => self.publish(&mut state).await?,
@@ -1226,6 +1153,7 @@ impl Builder<'_> {
 		let total_ranges = blocks.div_ceil(self.options.range_blocks);
 		let wanted = self.options.limit_ranges.unwrap_or(64).min(total_ranges);
 		let mut systems = Vec::new();
+		let mut missing = 0u64;
 		let (mut rows, mut outside, mut invalid, mut read_blocks) = (0u64, 0, 0, 0);
 		let started = Instant::now();
 		let mut reading = Duration::ZERO;
@@ -1244,7 +1172,8 @@ impl Builder<'_> {
 			for row in &batch {
 				rows += 1;
 				match classify(row)? {
-					Read::Placed(_, system) => systems.push(system),
+					Read::Placed(system) => systems.push(system),
+					Read::Missing => missing += 1,
 					Read::Outside => outside += 1,
 					Read::InvalidKey => invalid += 1,
 				}
@@ -1255,21 +1184,12 @@ impl Builder<'_> {
 		let duplicates = dedupe(&mut systems);
 		let mut pyramid = Pyramid::new(AgeEdges::new(midnight)?);
 		pyramid.leaf_cap = self.options.leaf_cap;
-		let mut tiles = TileCounts::default();
-		let (mut leaf_bytes, mut aggregate_bytes) = (0u64, 0u64);
-		pyramid.subtree(TileId::ROOT, &systems, &mut |tile| {
-			match tile.kind {
-				explorer::Kind::Aggregate => {
-					tiles.aggregate += 1;
-					aggregate_bytes += tile.payload.len() as u64;
-				}
-				explorer::Kind::Leaf => {
-					tiles.leaf += 1;
-					leaf_bytes += tile.payload.len() as u64;
-				}
-			}
-			Ok(())
-		})?;
+		let codec = Format::new(self.options.format)?;
+		let sample = estimate::Sample::measure(codec, &pyramid, &systems)?;
+		let existing: i64 =
+			sqlx::query_scalar("SELECT pg_total_relation_size('edda_galaxy.explorer_tile')")
+				.fetch_one(&mut self.db)
+				.await?;
 		#[expect(clippy::cast_precision_loss, reason = "approximate projections")]
 		let report = {
 			let fraction = if blocks == 0 {
@@ -1281,10 +1201,8 @@ impl Builder<'_> {
 			let rate = (seconds > 0.).then(|| (read_blocks * block_size) as f64 / seconds);
 			let projected_rows = (fraction > 0.).then(|| rows as f64 / fraction);
 			let projected_systems = (fraction > 0.).then(|| systems.len() as f64 / fraction);
-			let leaf_per_system =
-				(!systems.is_empty()).then(|| leaf_bytes as f64 / systems.len() as f64);
-			json!({
-				"dry_run": true, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
+			let mut report = json!({
+				"dry_run": true,"format":codec.format,"without_coordinates":missing, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
 				"heap_bytes": blocks * block_size, "ranges": self.ranges, "range_blocks": self.options.range_blocks,
 				"blocks_read": read_blocks, "bytes_read": read_blocks * block_size, "read_seconds": seconds,
 				"elapsed_seconds": started.elapsed().as_secs_f64(),
@@ -1293,13 +1211,23 @@ impl Builder<'_> {
 				"invalid_keys": invalid,
 				"projected_rows": projected_rows, "projected_systems": projected_systems,
 				"projected_scan_seconds": rate.map(|rate| (blocks * block_size) as f64 / rate),
-				"projected_scratch_bytes": projected_systems.map(|n| n * LEAF_RECORD_BYTES as f64),
-				"sample_tiles": tiles, "sample_leaf_payload_bytes": leaf_bytes,
-				"sample_aggregate_payload_bytes": aggregate_bytes,
-				"leaf_payload_bytes_per_system": leaf_per_system,
-				"projected_leaf_payload_bytes": projected_systems.zip(leaf_per_system).map(|(n, b)| n * b),
-				"note": "aggregate size and tile counts in a sample are not representative of a full build",
-			})
+				"note":"Sample density, memory and database/WAL overhead vary. Budget headroom before building."
+			});
+			if fraction > 0. || blocks == 0 {
+				sample.project(
+					&mut report,
+					codec,
+					&systems,
+					estimate::Budget {
+						scale: if blocks == 0 { 1. } else { 1. / fraction },
+						read,
+						range_bytes: self.options.range_blocks * block_size,
+						existing: u64::try_from(existing)?,
+						reserve: self.reserve,
+					},
+				);
+			}
+			report
 		};
 		Ok(Outcome {
 			complete: !self.stopped(),
@@ -1353,6 +1281,7 @@ pub(crate) async fn build(
 }
 
 async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
+	type Generation = (i64, i16, String, String, Option<String>, i64, Value);
 	let stored = stored_state(&scratch.join(STATE))?;
 	let report = match stored {
 		Some(stored) if stored["version"] != json!(STATE_VERSION) => {
@@ -1365,8 +1294,8 @@ async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
 	if url.is_some() {
 		let mut db = db(url).await?;
 		preflight(&mut db).await?;
-		let rows: Vec<(i64, String, String, Option<String>, i64, Value)> = sqlx::query_as(
-			"SELECT g.generation, g.status,
+		let rows: Vec<Generation> = sqlx::query_as(
+			"SELECT g.generation, g.format, g.status,
 				to_char(g.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
 				to_char(g.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
 				(SELECT count(*) FROM edda_galaxy.explorer_tile t WHERE t.generation = g.generation),
@@ -1378,8 +1307,8 @@ async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
 		let generations: Vec<Value> = rows
 			.into_iter()
 			.map(
-				|(generation, status, started, completed, tiles, manifest)| {
-					json!({"generation": generation.to_string(), "status": status, "started_at": started,
+				|(generation, format, status, started, completed, tiles, manifest)| {
+					json!({"generation": generation.to_string(), "status": status, "format": format, "withdrawn":manifest["withdrawn"]==true, "started_at": started,
 					"completed_at": completed, "tile_rows": tiles, "systems": manifest.get("systems"),
 					"payload_bytes": manifest.get("payload_bytes")})
 				},
@@ -1401,6 +1330,15 @@ pub(crate) async fn run(
 		Action::Status { scratch } => {
 			status(scratch.as_deref().unwrap_or(&default_scratch), url).await
 		}
+		Action::Rollback { from, to } => {
+			let mut db = db(url).await?;
+			publication::rollback(&mut db, *from, *to).await?;
+			println!(
+				"{}",
+				json!({"withdrawn":from.to_string(),"active":to.to_string()})
+			);
+			Ok(())
+		}
 		Action::Build(options) => {
 			let volume = guard.database_volume.as_deref();
 			ensure!(
@@ -1418,7 +1356,12 @@ pub(crate) async fn run(
 			if interrupted || stop.load(Ordering::Relaxed) {
 				return Err(ImportInterrupted.into());
 			}
-			if !outcome.complete && !options.dry_run && options.limit_ranges.is_none() {
+			if !outcome.complete && report["phase"] == "publish" && options.format == v2::FORMAT {
+				eprintln!(
+					"Staged. Verify reader compatibility before rerunning with --publish-generation {} --confirm-compatible-reader",
+					report["generation"]
+				);
+			} else if !outcome.complete && !options.dry_run && options.limit_ranges.is_none() {
 				bail!("explorer tile build stopped before completion; rerun to resume");
 			}
 			Ok(())

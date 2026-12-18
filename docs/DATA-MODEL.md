@@ -1,8 +1,6 @@
 # Data model and processing map
 
-Updated 2026-11-09 for consolidation into main. Follow linked code and
-subsequent migrations for exact constraints. Tiered V1 code is included here;
-its opt-in implementation is distinct from an installed or activated schema.
+Follow linked code and subsequent migrations for exact constraints.
 
 ## Prepared public material catalog
 
@@ -31,36 +29,26 @@ public coordinates do not inherit a body wrapper's date. Spansh arrival-distance
 unit uncertainty is deliberately retained as unknown by the corrected adapter.
 Do not bypass revision policy to make a result appear populated.
 
-## Retained public galaxy and market store
+## Public galaxy and market store
 
-`edda-galaxy-sync` owns immutable acquisition, bounded Rust streaming, scope
-selection, imports and the independent EDDN SQLite capture spool. Its parser
-runs blocking decompression; async SQL ingestion commits before progress is
-published. `scripts/galaxy-bootstrap.py` is supervision, not the bulk JSON parser.
-EDDN capture can advance while projection is deferred. See
-[sync](GALAXY-SYNC.md) for ACK/replay/quarantine rules.
+[Galaxy storage](design/GALAXY-STORAGE.md) describes the schema `galaxy`: one typed
+row per system, body, ring and station, and one per commodity at a station.
 
-`edda-galaxy` owns migrations 0036–0038 and reconciliation:
+- `edda-galaxy-model` reads a Spansh record or an EDDN message into one report
+  about a system, in Edda's own units and codes. What has no place in the model
+  goes to `galaxy.unmapped_fact`.
+- `edda-galaxy-store` merges reports. Facts come in groups with one time and
+  source each, and a newer report replaces a group that it has completely. Missing
+  values never erase known ones. Inspect `edda-galaxy-store/src/merge.rs` before
+  changing this.
+- `edda-galaxy-sync` downloads dumps, captures messages in a SQLite spool, and
+  merges both. Work is committed before its progress is published. Capture goes on
+  while merging waits. See [sync](GALAXY-SYNC.md) for ACK, replay and held messages.
+- `edda-galaxy-search` only reads.
 
-- `edda_galaxy.system_record_chunk`: bounded gzip `bytea` payload, hash, size, entry
-  and reference counts; EXTERNAL storage avoids recompression by PostgreSQL.
-- `system_record_location`: lossless decimal address → chunk hash and ordinal. These
-  source-order batches are not spatial octree cells. Retained bodies remain
-  inside the compressed records rather than becoming one entity row per body.
-- `entity`: world/kind/key identity, JSONB facts and compact field provenance.
-  `evidence` retains source, observed time, receipt time and references.
-- The current system spatial index uses XY point GiST with Z/exact-distance
-  filtering in queries. This differs from the material catalog's cube index.
-
-Missing/null updates preserve known facts; independent nested observation times
-and deterministic equal-time tie rules govern reconciliation. Inspect
-`edda-galaxy/src/{lib,chunks}.rs` before changing those semantics.
-No search of markets or stations reads this store: they use the typed `galaxy`
-schema and do not read private companion history. Market identity survives carrier moves; stock must
-belong to a consistent station position/time. Unknown stock is not observed zero.
-Read [the galaxy crate](../edda-galaxy/README.md) and
-[galaxy query contract](GALAXY-QUERY.md), and
-[searches in the typed tables](GALAXY-SEARCH.md) for markets and stations.
+None of these reads private companion history. A market keeps its ID when its
+carrier moves, and its stock must belong to a consistent position and time.
+Unknown stock is not observed zero.
 
 ## Private commander pipeline
 
@@ -82,26 +70,3 @@ and original game timestamp. Query it with `list_market_snapshots` then
 `get_game_file` by snapshot ID. Depot reports are another private historical
 projection, not a public stock source. Source age, receipt age, sequence continuity
 and parser recognition answer different questions.
-
-## Tiered V1 implementation and activation boundary
-
-`edda-galaxy-contract/{CONTRACT.md,SOURCE-MAPPINGS.md}` govern this
-implementation. Building it does not execute its migrations or activate tiered
-reads.
-
-The recorded direction separates a dump-wide permanent world/address/name/XYZ
-directory, mutable metadata, spatial packed/unpacked regional details and market
-storage with its own lifecycle. Initial details select region 18. Region18-only
-indexing is a proposed capacity alternative, not the implemented dump-wide index
-policy. All normalized
-market observations use one reconciliation/query path, including companion market
-facts, with one 1 GiB pool. Raw commander envelopes retain their authorization.
-Reconciliation precedes stock filtering and limiting, so newer zero stock cannot
-be hidden behind an older positive-stock candidate.
-
-Index and detail coverage stay separate; the global directory must not widen the
-old EDDN admission resolver. Existing committed winners and source evidence must
-survive representation transitions under a consistent read snapshot. Full-scale
-capacity, operational backup/cutover and live activation require their own evidence.
-See [agent context](AGENT-CONTEXT.md) and [datasets](DATASETS.md) before planning
-an import or interpreting a scan as loaded data.

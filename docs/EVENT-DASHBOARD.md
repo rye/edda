@@ -105,17 +105,14 @@ continues independently. Before the worker creates its first ACK, the optional
 EDDN feed reports unavailable and retries.
 
 When the worker runs on another host, configure the dashboard database
-instead. After migration 0058 the worker publishes its ACK, captured sequence,
+instead. The worker publishes its ACK, captured sequence,
 `listener.json` counters and its newest 256 outcomes to
 `edda_galaxy.eddn_worker_status` and `edda_galaxy.eddn_recent_outcome`.
-Migration 0061 adds the `outcomes` column described below. Rows are keyed by the
-worker's host name and canonical spool root, since two hosts may use the same
-path.
+Rows are keyed by the worker's host name and canonical spool root, since two hosts
+may use the same path.
 
 `outcomes` holds the worker's totals from its outcome ledger, replaced whole at
-each publication. It is null when they cannot be read. A worker that starts
-before migration 0061 publishes everything else, logs one warning and looks for
-the column again every minute.
+each publication. It is null when they cannot be read.
 
 | Field | Meaning |
 | --- | --- |
@@ -247,7 +244,7 @@ reloads and back/forward navigation keep it. An unknown hash opens Live events.
   EDDN event list with details, and EDDN store write timing.
 - **Backfill** shows import progress, disk, local checkpoint files and import
   store write timing.
-- **Galaxy** shows retained galaxy coverage, system density and evidence sources.
+- **Galaxy** shows galaxy coverage, system density and evidence sources.
 
 The EDDN inspector, storage and galaxy reads poll only while their tab is shown
 and the browser tab is visible. Write timing feeds both Ingest (EDDN phases)
@@ -349,7 +346,7 @@ without changing the other fields.
 
 The read-only `GET /v1/dashboard/galaxy/write-timing` uses the same access,
 pool, timeouts, and cache as the other Galaxy reads. An unconfigured pool shows
-“Not configured.” A database without migration 0045 shows the migration
+“Not configured.” A database without the table shows the migration
 required message. The configured dashboard database login needs schema usage
 and SELECT on `edda_galaxy.write_timing`.
 
@@ -576,7 +573,7 @@ views, freeze/resume, retention limits, untrusted HTML displayed as text,
 fragmented SSE input, reconnect/disconnect, and narrow layouts. Actual collector
 and EDDN delivery after activation requires the operator-managed processes.
 
-The ignored `storage_is_reported_and_maintained_without_the_retained_tables` test
+The ignored `storage_is_reported_and_maintained` test
 starts a PostgreSQL server of its own to verify storage accounting, previews that
 change nothing, and analyze/vacuum. Authentication tests verify trusted endpoints, cross-origin rejection,
 continued protection of the regular API, input bounds and the SQL allowlist.

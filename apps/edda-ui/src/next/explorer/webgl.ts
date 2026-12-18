@@ -3,10 +3,12 @@
 // once, then add the resolved stars at device resolution.
 import { defaultBudgets } from "./select";
 import type { CellLayer } from "./layers";
+import type { TileImages } from "./tile-fade";
 import { drawFadeFrom, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import {
 	ageStops, background, brightDensity, cloudFade, cloudFloor, closeness, densityStops, deviceSize,
-	diskStops, hazeBright, hazeGlow, hazeLift, hazeOpacity, hazeStops, itemColor, maxCellStars, unknownColor,
+	diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, hazeStops, heightSpan, itemColor, maxCellStars, unknownColor,
+	splitHeight, splitJitter, splitVariance,
 	nightColor, populatedPixel, starDepthScale, starFade, starPixel, toneGamma, toneRange, type Frame,
 } from "./splat";
 
@@ -49,8 +51,11 @@ void main() {
 	float k = focal / view.z;
 	vec2 center = view.xy * k;
 	float edge = item.w * k;
-	float spacing = edge * sqrt(abs(basis[1].z) / stats.x);
-	float resolved = stats.z > 0. && !orthographic ? 0. : smoothstep(${starFade.map(number).join(", ")}, spacing);
+	float thickness = realistic && !orthographic ? min(1., ${number(heightSpan)} * stats.y / item.w) : 0.;
+	float areaScale = length(vec2(basis[1].z, thickness * basis[1].y));
+	float spacing = edge * sqrt(areaScale / stats.x);
+	vec2 transition = realistic && !orthographic ? vec2(${diskStarFade.map(number).join(", ")}) : vec2(${starFade.map(number).join(", ")});
+	float resolved = stats.z > 0. && !orthographic ? 0. : smoothstep(transition.x, transition.y, spacing);
 	bool cell = stats.z > 0.;
 	float detail = cell ? 1. : visibility[int(-stats.z) - 1];
 `;
@@ -67,7 +72,25 @@ flat out vec4 weight;
 	vec3 dy = vec3(0., 1., -ratio.y) * basis;
 	// Use a common minimum width across neighboring tile levels.
 	float ground = cell ? max(1.75, 0.56 * edge * max(1., inversesqrt(stats.x))) : 0.;
-	vec3 sigma = vec3(ground, cell && !orthographic ? stats.y * k : 0., ground);
+	float vertical = cell && !orthographic ? stats.y * k : 0.;
+	float share = 1.;
+	if (cell && realistic && !orthographic) {
+		// Three instances share the same cell. Keep their center of mass
+		// fixed and subtract the pair's variance from the kernel variance.
+		int side = gl_InstanceID % 3 - 1;
+		float variance = ${number(splitVariance)} * smoothstep(0.5, 2., vertical * abs(basis[1].y) / ground);
+		if (side != 0 && variance == 0.) return;
+		float h = mix(${splitHeight.map(number).join(", ")}, randomUnit(seed));
+		float pair = variance / (h * h);
+		share = side == 0 ? 1. - pair : 0.5 * pair;
+		if (side != 0) {
+			vec2 jitter = (vec2(randomUnit(seed+1u), randomUnit(seed+2u)) - 0.5) * ${number(splitJitter)} * edge;
+			vec3 shift = vec3(jitter.x, h * vertical, jitter.y);
+			center += float(side) * vec2(dot(dx, shift), dot(dy, shift));
+		}
+		vertical *= sqrt(1. - variance);
+	}
+	vec3 sigma = vec3(ground, vertical, ground);
 	dx *= sigma;
 	dy *= sigma;
 	// Low-pass even a subpixel splat. Leaves already have exact heights.
@@ -79,7 +102,7 @@ flat out vec4 weight;
 	// its determinant keeps the integrated weight independent of tilt.
 	float a = sqrt(xx), b = xy / a, c = sqrt(max(yy - b*b, 0.01));
 	float count = cell ? stats.z : 1.;
-	float gain = k*k * fade / (6.2134 * a*c);
+	float gain = k*k * fade * share / (6.2134 * a*c);
 	if (realistic) {
 		weight = vec4(count * (1. - resolved * detail) * gain, 0., 0., 0.);
 	} else {
@@ -139,7 +162,7 @@ uniform float lift;
 	view += basis * vec3(xz.x * item.w, y, xz.y * item.w);
 	if (view.z <= nearLy) return;
 	float span = item.w * focal / view.z;
-	float area = span * span * abs(basis[1].z) / 16.;
+	float area = span * span * areaScale / 16.;
 	float strength = smoothstep(0., 12., log2(1. + 65536. * stats.z / (item.w * item.w)));
 	float variation = randomUnit(h+6u);
 	float dust = (0.075 + 0.52 * pow(variation, 6.)) * strength * min(1., area / 8.)
@@ -175,9 +198,17 @@ void main() {
 	uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
 	gl_Position = vec4(uv * 2. - 1., 0., 1.);
 }`;
+const fadeFragment = header + `
+uniform sampler2D previousMap, nextMap;
+uniform float share;
+in vec2 uv;
+out vec4 color;
+void main() {
+	color = mix(texture(previousMap, uv), texture(nextMap, uv), share);
+}`;
 const screenFragment = header + `
 uniform highp sampler2D cloud;
-uniform float lift, closeUp;
+uniform float lift, closeUp, gain;
 uniform bool realistic, hued;
 uniform vec3 ramp[5];
 in vec2 uv;
@@ -194,7 +225,6 @@ void main() {
 		color = vec4(ground, 1.);
 		return;
 	}
-	float gain = realistic ? mix(1., ${number(hazeGlow[0])}, lift) * ${number(toneRange / hazeBright)} : ${number(toneRange / brightDensity)};
 	float tone = min(1., log(1. + sums.r * gain) / ${number(Math.log1p(toneRange))});
 	float t = pow(tone, ${number(toneGamma)});
 	vec3 hue = shade(t);
@@ -309,6 +339,47 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 		if (!texture || !target || !buffer || !dustBuffer) throw new Error("WebGL allocation failed");
 		const cloud = link(cloudVertex, cloudFragment), stars = link(starVertex, starFragment), screen = link(screenVertex, screenFragment);
 		const dust = link(dustVertex, starFragment);
+		const fade = link(screenVertex, fadeFragment);
+		// Keep the completed colors on the GPU. WebGL discards the default
+		// framebuffer between paints, so snapshot it in the same task.
+		const tileImages = (): TileImages | undefined => {
+			const { width, height } = canvas;
+			const maps = [gl.createTexture(), gl.createTexture()];
+			const release = () => maps.forEach(map => gl.deleteTexture(map));
+			if (!maps[0] || !maps[1]) {
+				release();
+				return;
+			}
+			for (const map of maps) {
+				gl.bindTexture(gl.TEXTURE_2D, map);
+				// The context has alpha:false. WebGL requires a compatible
+				// RGB destination when copying from the default framebuffer.
+				gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB8, width, height);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+			}
+			gl.bindTexture(gl.TEXTURE_2D, texture);
+			return {
+				save(slot) {
+					gl.bindTexture(gl.TEXTURE_2D, maps[slot]);
+					gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+					gl.bindTexture(gl.TEXTURE_2D, texture);
+				},
+				mix(share) {
+					gl.disable(gl.BLEND);
+					fade.use();
+					gl.uniform1f(fade.uniform("share"), share);
+					gl.uniform1i(fade.uniform("nextMap"), 1);
+					gl.activeTexture(gl.TEXTURE1);
+					gl.bindTexture(gl.TEXTURE_2D, maps[1]);
+					gl.activeTexture(gl.TEXTURE0);
+					gl.bindTexture(gl.TEXTURE_2D, maps[0]);
+					gl.drawArrays(gl.TRIANGLES, 0, 3);
+					gl.bindTexture(gl.TEXTURE_2D, texture);
+				},
+				dispose: release,
+			};
+		};
 		const bind = (instances: WebGLBuffer, start = 0) => {
 			const offset = start * instanceStride * 4;
 			gl.bindBuffer(gl.ARRAY_BUFFER, instances);
@@ -332,21 +403,25 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 		let data = new Float32Array();
 		let origin = zero;
 		let uploadedDust: CellLayer | undefined;
-		const draw = (frame: Frame, camera: Camera, viewport: Viewport, dpr: number, root?: CellLayer) => {
+		const draw = (frame: Frame, camera: Camera, viewport: Viewport, dpr: number, root?: CellLayer, moving = false) => {
 			if (gl.isContextLost()) return false;
 			const size = deviceSize(viewport, dpr);
 			const flat = camera.mode === "2d", real = frame.mode === "realistic";
 			const hued = frame.mode === "age" || frame.mode === "stale";
 			const targetFormat = real ? gl.R16F : gl.RGBA16F;
+			// Keep the projection, spacing and integrated weights in CSS pixels.
+			// Only rasterize the moving haze at half resolution. Stars remain sharp.
+			const scale = moving && real && !flat ? 2 : 1;
+			const cloudWidth = Math.ceil(viewport.width / scale), cloudHeight = Math.ceil(viewport.height / scale);
 			if (canvas.width !== size.width || canvas.height !== size.height) {
 				canvas.width = size.width;
 				canvas.height = size.height;
 			}
 			gl.bindFramebuffer(gl.FRAMEBUFFER, target);
-			if (width !== viewport.width || height !== viewport.height || format !== targetFormat) {
+			if (width !== cloudWidth || height !== cloudHeight || format !== targetFormat) {
 				format = targetFormat;
-				width = viewport.width;
-				height = viewport.height;
+				width = cloudWidth;
+				height = cloudHeight;
 				gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, real ? gl.RED : gl.RGBA, gl.HALF_FLOAT, null);
 				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
 				if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
@@ -376,7 +451,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				const { right: r, up: u, forward: f, eye } = p;
 				gl.uniformMatrix3fv(uniform("basis"), false, [r.x, u.x, f.x, r.y, u.y, f.y, r.z, u.z, f.z]);
 				gl.uniform3f(uniform("eye"), eye.x - base.x, eye.y - base.y, eye.z - base.z);
-				gl.uniform2f(uniform("viewport"), width, height);
+				gl.uniform2f(uniform("viewport"), viewport.width, viewport.height);
 				gl.uniform1f(uniform("focal"), p.focal);
 				gl.uniform1f(uniform("nearLy"), p.near);
 				gl.uniform1fv(uniform("visibility[0]"), visibility);
@@ -387,11 +462,19 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			};
 			gl.viewport(0, 0, width, height);
 			gl.clear(gl.COLOR_BUFFER_BIT);
+			const leaves = frame.count - frame.cells;
 			if (close < 1 && frame.count) {
 				scene(cloud);
 				gl.blendFunc(gl.ONE, gl.ONE);
 				gl.enable(gl.BLEND);
-				gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.count);
+				if (real && !flat && frame.cells) {
+					if (leaves) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, leaves);
+					bind(buffer, leaves);
+					for (let i = 0; i < 5; i++) gl.vertexAttribDivisor(i, 3);
+					gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 3 * frame.cells);
+					for (let i = 0; i < 5; i++) gl.vertexAttribDivisor(i, 1);
+					bind(buffer);
+				} else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, frame.count);
 			}
 			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 			gl.viewport(0, 0, size.width, size.height);
@@ -400,10 +483,11 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.uniform3fv(screen.uniform("ramp[0]"), real ? (flat ? haze : disk) : hued ? age : density);
 			gl.uniform1i(screen.uniform("realistic"), +real);
 			gl.uniform1i(screen.uniform("hued"), +hued);
-			gl.uniform1f(screen.uniform("lift"), hazeLift(camera.distance));
+			const lift = hazeLift(camera.distance);
+			gl.uniform1f(screen.uniform("lift"), lift);
+			gl.uniform1f(screen.uniform("gain"), toneRange / (real ? hazeLimit(lift, flat ? 90 : camera.pitch) : brightDensity));
 			gl.uniform1f(screen.uniform("closeUp"), close);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
-			const leaves = frame.count - frame.cells;
 			if (leaves || (flat && frame.cells)) {
 				scene(stars);
 				const luminous = real && !flat;
@@ -427,7 +511,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				}
 				scene(dust, zero);
 				gl.uniform1i(dust.uniform("luminous"), 1);
-				gl.uniform1f(dust.uniform("lift"), hazeLift(camera.distance));
+				gl.uniform1f(dust.uniform("lift"), lift);
 				gl.uniform1f(dust.uniform("dpr"), dpr);
 				gl.uniform2f(dust.uniform("heights"), frame.minY, frame.maxY);
 				gl.enable(gl.BLEND);
@@ -435,7 +519,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			}
 			return true;
 		};
-		return { draw, dispose };
+		return { draw, dispose, tileImages };
 	} catch (error) {
 		dispose();
 		console.warn(error);

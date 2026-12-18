@@ -32,7 +32,7 @@ a chosen number of months.
 
 `/galaxy` renders the coverage snapshot's X/Z grid and, after zooming, finer cells
 of the stored tiles. A cell lists up to 50 systems through
-`GET /v1/galaxy/systems` ([reader](../../edda-galaxy/src/directory.rs)).
+`GET /v1/galaxy/systems` ([reader](../../edda-galaxy-search/src/directory.rs)).
 The [coverage section](../GALAXY-SYNC.md#postgresql-import-progress-and-coverage)
 documents the snapshot. The rest of this section and the next one describe the
 page and the store before the explorer, when the grid had 371 ly cells and eight
@@ -233,8 +233,8 @@ The client walks the quadtree from the root on every camera change:
    refinement: its loaded children replace their quadrants, and missing
    children are requested. A leaf is always drawn as points.
 4. Candidates are refined largest cell on screen first, then nearest. A step
-   that would draw more than 128 tiles or queue more than 300,000 points,
-   where a point is a leaf record or an aggregate cell, is skipped and
+   that would draw more than 128 tiles or exceed the view's point budget
+   (one point per leaf record or aggregate cell) is skipped and
    smaller steps are still tried. The frame uses the coarser tile for a
    skipped step.
 
@@ -245,12 +245,23 @@ past the threshold in another. Requests are issued in the same order.
 Both limits are constants in the client, independent of store size. A leaf
 contributes at most `leaf_cap` points, or 262,144 at the maximum level, and an
 aggregate at most 4,096 cells. The root is always drawn once loaded, and no
-other step may cross a budget, so a frame holds at most 128 tiles and 300,000
-points. Requests are limited to four at a time and are aborted when their
-tile leaves the selection. Decoded tiles sit in a 256-entry LRU that never
-evicts a tile the latest selection read: such a tile would be requested again
-at once, and evicting the root would blank the map. A selection that reads
-more than 256 tiles holds the cache above that size until the view changes.
+other step may cross a budget. The default is 300,000 points. Realistic
+3D on WebGL allows 360,000 at rest. Automatic orbit and the CPU renderer
+retain the default 3D budget. Settled views request four tiles at a time and cancel obsolete
+requests. Generation-specific URLs carry a private, immutable one-year
+HTTP cache policy. The decoded LRU is scoped to a generation and credential.
+It targets 640 entries and 128 MiB of tile buffers, counting each shared
+buffer once. Derived grids and renderer storage are separate. Tiles read in
+the latest walk or arriving for the next one can exceed either limit until
+the view moves on. Evicting these tiles would cause repeated reads.
+
+In Realistic 3D beyond 250 ly, a change of more than 1° in pitch or yaw,
+3% in distance or 2% of the target distance in translation switches to
+6 px cells and a 120,000-point budget. WebGL renders the haze at half the
+width and height while keeping projection and spacing in CSS pixels.
+Motion discards queued reads, lets started reads finish and issues new reads
+only while fewer than two are in flight. The ordinary budgets return after
+200 ms at rest.
 
 A 3D view has a draw range, measured from the eye: 2.5 times the distance to
 its target when close, widening by that multiple again for every 500 ly of
@@ -276,9 +287,21 @@ a yaw and a pitch.
   point under the screen center does not move.
 
 A leaf draws each system at its own Y. A 3D aggregate cell projects as a
-continuous Gaussian centered at its mean Y, with vertical spread from
+cloud centered at its mean Y, with vertical spread estimated from
 the cell's standard deviation. A selected system gets a stalk to the
 Y = 0 plane, and the plane shows a faint grid, as depth cues.
+
+In Realistic 3D, an isolated high deviation can draw a spike above
+the disk. Each tile limits the haze spread to 1.25 times the average
+deviation of occupied cells in the surrounding 3 × 3 square. A column
+whose projected height grows from half to twice its width gradually
+splits into a central Gaussian and two smaller ones on opposite sides.
+The pair takes up to 88% of the vertical variance. Its fixed offsets
+come from the tile and record, so the samples move with the cell.
+The three weights preserve the count and mean. This is an estimate.
+Format 1 cannot distinguish different height distributions with the
+same moments. See the [proposed height bands](../plans/EXPLORER-HEIGHT-FORMAT.md).
+The analytical views use one Gaussian with the original deviation.
 
 ### Renderer
 
@@ -287,9 +310,9 @@ where systems are far enough apart to resolve. All color modes in 2D and
 3D use WebGL2 where available, with the CPU as a fallback. An overlay
 canvas draws labels, the grid, selection and stalks with ordinary 2D calls.
 
-**Brightness is a physical quantity.** Every system adds its weight times the
+**The cloud measures projected density.** Every system adds its weight times the
 square of the pixels per light year at its depth, so a cloud pixel holds
-systems per square light year across the line of sight. The tone curve is
+systems per square light year across the line of sight. The analytical tone curve is
 logarithmic over a fixed range, from 1 system per 10,000 ly² up to 2 per
 ly². Nothing is normalized to the frame, so a region keeps its brightness
 while the view zooms or pans, and in 3D a distant region is as bright as a
@@ -328,8 +351,11 @@ framebuffer or context loss selects the CPU canvas.
 **Stars come out of the cloud by spacing.** For each leaf system and each
 aggregate cell the renderer estimates the mean spacing on screen of the
 systems around it, from a 32 × 32 count grid per leaf or the cell's count,
-smoothed over a 3 × 3 neighborhood. Between 3 and 10 px of spacing
-systems fade in as stars. Leaves use measured system positions. Only
+smoothed over a 3 × 3 neighborhood. Realistic 3D includes the projected
+thickness of that neighborhood, up to its width, in the area used for
+star spacing and distant speck visibility. Systems fade in as stars from
+3 to 14 px of spacing in Realistic 3D and 3 to 10 px elsewhere.
+Leaves use measured system positions. Only
 the 2D view draws representative points inside sparse aggregate cells.
 Both 3D renderers keep aggregates in the cloud so refinement never
 moves a representative star to a different location.
@@ -338,12 +364,15 @@ there: a resolved region is its stars on a nearly dark ground, with a trace
 of the cloud where systems are dense. The default realistic view shows
 stars on a near-black ground, with haze for the unresolved share. In 2D
 it uses a warm gray ramp, 8 px cells and a 150,000-point budget. In 3D
-both renderers use the ordinary 4 px threshold and 300,000-point budget,
+both renderers use the ordinary 4 px threshold at rest,
 with a cool outer haze and a warm core. A view of the whole
 galaxy would leave it nearly dark, so the haze is lifted with the distance
 from the eye to the target: from 3,000 to 40,000 ly it comes to count each
 system 8 times and to be 1.4 times as opaque, and the legend's ends follow.
-Closer views are unchanged. The density, last-seen
+In Realistic 3D the legend also follows pitch. To retain contrast along
+long sightlines, the density needed to reach the bright end increases
+by a factor of `1 / sqrt(0.01 + 0.99 sin²(pitch))`. The factor is one
+from above and stays below ten near the plane. The density, last-seen
 and stale-share readings are choices in the toolbar and in the `layer`
 parameter, which is left out for the realistic view.
 
@@ -369,6 +398,36 @@ renderer. The first drawn pose establishes the clock. Each following pose
 uses elapsed time, so a slow draw skips ahead along the same track.
 Tile-only redraws do not increase the reported frame count. Compare
 repeated runs on the same view and check the recorded tile workload.
+
+The separate Landings preset follows three eased quadratic Bézier paths
+in the disk, pausing at all four waypoints. Its motion clock pauses
+during tile refinement and blending. For each pose the landing clock
+records the first full-budget draw, the draw with no remaining tile
+requests and the last blend submission. A budget-limited view can finish
+even if the pyramid contains finer levels. Moving again invalidates an
+unfinished measurement. The pixel diagnostic replays individual arrivals
+at fixed poses separately to avoid readback stalls in the timing run.
+
+### Showing newly loaded tiles
+
+While a Realistic view is stationary and waiting for tiles, keep the
+rendered map before drawing labels and grid lines. When the visible tile
+keys or quadrants change, crossfade between the two map images over
+160 ms. A further arrival starts from the current mixture. The WebGL
+renderer keeps the images in GPU textures and the CPU renderer uses
+two canvases. Neither redraws the point set on animation ticks. Picking
+uses the latest selection throughout.
+
+During the 200 ms motion debounce, cache completions alone do not
+redraw the moving map. The next camera pose uses the latest cache.
+At rest, WebGL redraws the last moving map once to capture its discarded
+framebuffer before reusing the point buffer. The CPU canvas already
+holds that image. Blend to the settled map even when the only change is
+haze resolution. This avoids capturing a pair of textures on every move.
+
+Camera, renderer, size and data-source changes discard the images.
+Reduced motion, analytical views and drawing buffers above 8,847,360
+pixels skip the effect. The last fade releases its buffers.
 
 ### Tile updates
 
@@ -397,7 +456,11 @@ states when the scan started and completed, and the explorer shows it.
   the explorer at the same center.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
 - **Pointer.** Drag pans in 2D and orbits in 3D. Shift-drag or secondary-button
-  drag pans in 3D. The wheel zooms about the cursor. Click selects the nearest
+  drag pans in 3D. The wheel zooms about the cursor. In 3D, if the cursor
+  ray meets the target plane farther from the pivot than the camera's
+  orbit radius, the anchor weight falls as the inverse square of that
+  distance ratio. This bounds the pivot shift by the change in orbit
+  radius and makes it approach zero at the horizon. Click selects the nearest
   drawn system within 10 px of the press. The first 4 px of movement count
   as a click until the drag threshold is crossed. Clicking an aggregate cell
   opens its system list.

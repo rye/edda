@@ -42,7 +42,7 @@ type Explorer = { status: "not_built" | "migration_required" | "unavailable" } |
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
-async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; exploration?: (body: Record<string, unknown>) => Response },
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; exploration?: (body: Record<string, unknown>) => Response },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -84,6 +84,10 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 			}
 			const tile = url.pathname.match(/^\/v1\/dashboard\/galaxy\/explorer\/tiles\/7\/(\d+)\/(\d+)\/(\d+)$/);
 			if (tile && options.explorer.status === "available") {
+				if (options.busyOnce) {
+					options.busyOnce = false;
+					return new Response(null, { status: 503 });
+				}
 				const bytes = options.explorer.pyramid.bytes.get(`${tile[1]}/${tile[2]}/${tile[3]}`);
 				tiles.max = Math.max(tiles.max, ++tiles.inflight);
 				try {
@@ -671,5 +675,19 @@ test("selection orbit approaches the picked star, turns at 3°/s and yields to i
 			await key("Escape");
 			await waitFor(() => search().system === undefined);
 			expect(frames.size).toBe(0);
+		});
+});
+
+test("a parked camera retries a busy root and reports completion without input", async () => {
+	await explorer("/explorer?m=3d&t=100,10,200&d=500&yaw=30&pitch=45",
+		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, busyOnce: true },
+		async ({ get, all, click, waitFor, fetched }) => {
+			await waitFor(() => get(".explorer-status")?.textContent?.includes("retrying"));
+			await click(all(".explorer button").find(b => b.textContent === "Profile")!);
+			expect(get(".explorer-profile")!.textContent).not.toContain("Last settled");
+			await act(async () => { await Bun.sleep(1100); });
+			await waitFor(() => get(".explorer-profile")?.textContent?.includes("Last settled"));
+			expect(get(".explorer-status")!.textContent).toContain("1 tile · 4 points");
+			expect(fetched.filter(r => r.path.endsWith("/tiles/7/0/0/0"))).toHaveLength(2);
 		});
 });

@@ -599,15 +599,19 @@ landed. The panel uses `POST /v1/dashboard/search/galaxy/bodies`, a search in th
 [typed galaxy tables](../../docs/GALAXY-SEARCH.md).
 
 The map is a density cloud with individual systems drawn over it as points
-where they are far enough apart on screen to tell from one another. Brightness
-is systems per square light year of the view on a fixed scale, so it does not
-change with zoom. **Color by** chooses what the hue shows: one hue, how long
+where they are far enough apart on screen to tell from one another. The
+analytical views show systems per square light year of the view on a fixed
+brightness scale. **Color by** chooses what the hue shows: one hue, how long
 ago systems were last seen, or the share not seen within the "Not seen in"
 threshold. The legend names the current reading.
 
 When a tile generation is available, the explorer draws tiles by level of
-detail: at most 128 tiles and 300,000 points per frame, four requests at a time,
-and a 256-tile cache. Clicking a drawn system opens the inspector. Without a
+detail, up to 128 tiles per frame with four concurrent view requests.
+The ordinary point budget is 300,000. Realistic 3D on WebGL allows
+360,000 at rest. The browser can reuse immutable tiles for a year. Each
+in-memory cache keeps up to 640 decoded tiles or 128 MiB of tile buffers,
+whichever comes first, plus any tiles the current view still needs.
+Clicking a drawn system opens the inspector. Without a
 generation, it draws the coverage snapshot's galaxy grid as one flat layer of
 cells and says why tiles are absent. Clicking a cell in either source lists up
 to 50 of its systems through `GET /v1/galaxy/systems`.
@@ -625,11 +629,32 @@ loaded data without a request.
 floating-point rendering is available. The CPU takes over if WebGL2
 fails. Use **Profile → Renderer** to force the CPU for any view.
 
-In **Realistic 3D** the haze runs from cool to warm with increasing density. Fine specks in
+In **Realistic 3D** the haze runs from cool to warm with increasing density.
+The legend adjusts with distance and pitch to keep detail visible through
+the disk. Haze above and below the plane estimates the distribution from
+each cell's mean height and spread. Fine specks in
 the distant WebGL disk stay anchored to the root tile as detail loads.
 They fade out on approach. Individual 3D stars appear only at measured
 system positions. They fade near the tile refinement limit, and more
-can appear when new tiles arrive.
+can appear when new tiles arrive. Stars gradually replace haze over a
+spacing of 3 to 14 CSS pixels.
+
+During substantial camera moves beyond 250 ly, Realistic 3D draws up to
+120,000 points and WebGL halves the haze resolution along each axis.
+Stars and labels stay at device resolution. The map lets existing tile
+reads finish and starts new ones only while fewer than two are in flight.
+A busy response (HTTP 503) pauses the view queue for one second.
+Transiently failed tiles still needed by the view are eligible for
+retry after two seconds, even if the camera stays still.
+The last moving view stays fixed as reads complete. After 200 ms at rest,
+the map restores normal detail and request concurrency, blending into the
+new detail even on a cache hit.
+
+In both Realistic views, newly loaded detail blends in over 160 ms
+when the camera is still. Moving the camera cancels the fade. Reduced
+motion and drawing buffers larger than 4096 × 2160 pixels in area skip
+it. In 3D, scrolling close to the horizon zooms around the pivot to
+avoid large sideways jumps.
 
 Within 250 ly of the camera target, the settled Realistic 3D tile view
 asks `POST /v1/dashboard/search/galaxy/systems` for up to 100 nearby classified
@@ -648,6 +673,22 @@ across reloads when session storage is available. A recording stops at
 60 seconds or 7,200 poses. It records camera motion only. Moving the
 camera during playback or hiding the tab stops the run.
 
+**Landings · 4 views** runs three curved moves with 4.1 seconds of motion.
+It waits at each waypoint for the view to settle, including the starting
+view and the return to it. The middle views look down on the disk and
+across it from another location. An unresolved view stops the run after
+30 seconds. Expand the settling summary or download **Stops CSV**.
+The latest manual landing also appears in Profile.
+
+Each time starts at the first draw of that camera pose. **Detail** is
+the first draw at the settled budget, **ready** is the first such draw
+with no more requested tiles, and **total** includes the final blend.
+The times are cumulative. Updates count changes in drawn tile keys or
+quadrants after the detail draw. Peak pending counts wanted tiles,
+including queued work. A capped selection can finish. The clock excludes
+unrelated traffic, labels and nearby classification queries. As with
+draw times, completion means submission to the renderer.
+
 For a comparison, warm the tile cache with one pass. Keep the window size
 and color layer fixed and repeat with **Auto** and **CPU**. The last two
 runs show the actual renderer, average FPS, 95th percentile and worst
@@ -660,10 +701,32 @@ the initial pose, including application and frame scheduling delays.
 CPU draw time includes submission and overlay work. Neither measures GPU
 execution time directly. Tile selection and arrivals remain live.
 
+To measure tile impact separately, build the
+[pixel diagnostic](test/explorer-impact.browser.ts) with
+`bun build test/explorer-impact.browser.ts --minify --outfile /tmp/impact.js`.
+Run that bundle as a DevTools snippet on a local Explorer with public
+tiles. In the console, `await window.measureTileImpact(0)` measures
+the starting view. Use 1 or 2 for the other two positions. Each call
+reads up to 800 distinct tiles and renders at 1280 × 661, DPR 1.
+
+The diagnostic starts from a fully loaded moving view. It adds one tile
+at a time and redraws the fixed camera without a fade. The first row
+isolates the change of rendering budget. Each later row names the tile
+that triggered the change, including any resulting changes elsewhere in
+the selection. `mean` averages the largest absolute RGB channel change per
+pixel on a 0–255 scale. `percent` counts the share of pixels changing by
+at least eight levels. `remaining` measures mean difference to the final
+map. Compare `rows` (current order) with `byArea` (experimental projected
+area order). Check for identical final pixels and compare the number of
+loads as well as the error along the way. GPU readback and serialized
+loads make this unsuitable for measuring latency.
+
 For a WebGL motion regression check, run these commands from the UI directory.
 Open the printed local file in a WebGL2 browser and look for `PASS`.
 The test measures a rendered star against the camera projection on every
 frame and compares 72 pairs of views across a synthetic tile pyramid.
+It checks that a tall cell has structure at low pitch and returns to
+the same pixels after a tilt.
 It also checks Density, Last seen and Stale share pixels in both projections,
 including a mix of known and unknown ages.
 

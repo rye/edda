@@ -7,8 +7,8 @@ import { selectTiles } from "../src/next/explorer/select";
 import { cameraOn, starSweep } from "../src/next/explorer/track";
 import { layerFromAggregate } from "../src/next/explorer/layers";
 import { staleThreshold } from "../src/next/explorer/stale";
-import { unknownDay } from "../src/next/explorer/tile-format";
-import { buildPyramid, dayOf, fixtureMidnight, syntheticGalaxy } from "./explorer-fixtures";
+import { decodeTile, unknownDay } from "../src/next/explorer/tile-format";
+import { buildPyramid, dayOf, encodeAggregate, fixtureMidnight, syntheticGalaxy } from "./explorer-fixtures";
 
 const canvas = document.createElement("canvas");
 const gpu = createGalaxyGL(canvas);
@@ -118,6 +118,51 @@ for (const mode of ["2d", "3d"] as const) {
 	check(known, { layer: "density", threshold }, ageTable[255]);
 	check(undated, { layer: "age", threshold }, unknownPixel);
 }
+// A single tall, narrow cell should have structure on both sides of its
+// mean when seen edge-on. Measure a vertical strip through its center.
+const column = decodeTile(encodeAggregate({ level: 4, x: 8, z: 4 }, 1, [
+	{ index: 0, systems: 20_000, ages: [20_000], populated: 0, meanY: 0, stdY: 900 },
+]));
+buildFrame(frame, frameSources(pyramid.manifest, [{ tile: column, key: column.key, hidden: 0, points: 1 }]),
+	{ layer: "realistic", threshold: null });
+const profile = (pitch: number, moving = false) => {
+	const camera: Camera = { mode: "3d", target: { x: 64, y: 0, z: 64 }, distance: 12_000, pitch, yaw: 0 };
+	if (!gpu.draw(frame, camera, readout, 1, undefined, moving)) throw new Error("Tilt draw failed");
+	const strip = new Uint8Array(101 * 4);
+	gl.readPixels(200, 100, 1, 101, gl.RGBA, gl.UNSIGNED_BYTE, strip);
+	if (gl.getError() !== gl.NO_ERROR) throw new Error("Tilt read failed");
+	return strip.filter((_, i) => i % 4 === 0);
+};
+const edge = profile(5);
+for (const side of [edge.slice(0, 51).reverse(), edge.slice(50)]) {
+	let low = side[0], rise = 0;
+	for (const red of side) {
+		low = Math.min(low, red);
+		rise = Math.max(rise, red - low);
+	}
+	if (rise < 5) throw new Error("Missing off-plane haze structure");
+}
+for (const pitch of [15, 30, 60, 89.9]) {
+	const moving = profile(pitch, true);
+	if (moving[50] < 30 || canvas.width !== readout.width || canvas.height !== readout.height) throw new Error("Missing or resized moving haze");
+}
+if (profile(5).some((v, i) => v !== edge[i])) throw new Error("Unstable haze after tilt");
+// Fading between finished maps must not resubmit the cloud, move it or
+// leave the history textures bound on the next ordinary draw.
+const images = gpu.tileImages();
+if (!images) throw new Error("Missing fade textures");
+images.save(0);
+const top = profile(89.9);
+images.save(1);
+for (const share of [0, 0.5, 1]) {
+	images.mix(share);
+	const strip = new Uint8Array(101 * 4);
+	gl.readPixels(200, 100, 1, 101, gl.RGBA, gl.UNSIGNED_BYTE, strip);
+	if (gl.getError() !== gl.NO_ERROR) throw new Error("Fade read failed");
+	if (edge.some((v, i) => Math.abs(strip[i * 4] - (v + (top[i] - v) * share)) > 1)) throw new Error("Wrong fade color");
+}
+images.dispose();
+if (profile(5).some((v, i) => v !== edge[i])) throw new Error("Fade changed subsequent draw");
 gpu.dispose();
 document.body.append(JSON.stringify({ transitions, changedPixels }));
 if (transitions < 20 || changedPixels) throw new Error("Unstable round trip");

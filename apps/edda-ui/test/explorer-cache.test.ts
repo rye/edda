@@ -43,6 +43,48 @@ test("the tile cache keeps four requests outstanding, nearest first, and aborts 
 	cache.dispose();
 });
 
+test("motion discards the old queue, finishes started reads and uses the latest priorities on settle", async () => {
+	const { calls, fetchTile } = deferredFetch();
+	const cache = new TileCache("9", fetchTile);
+	cache.want(keys(10));
+	cache.want(keys(10).reverse(), true);
+	expect(cache.pending).toBe(4);
+	for (let i = 0; i < 4; i++) calls[i].resolve(leaf(5, i, 0));
+	await settle();
+	expect(calls).toHaveLength(4);
+	cache.want(keys(10).reverse(), true);
+	expect(cache.inFlight()).toEqual(["5/9/0", "5/8/0"]);
+	cache.want(keys(7), true);
+	expect(calls.some(call => call.signal.aborted)).toBe(false);
+	calls[4].resolve(leaf(5, 9, 0));
+	await settle();
+	expect(cache.pending).toBe(1);
+	cache.want(keys(10));
+	expect(cache.inFlight()).toEqual(["5/8/0", "5/4/0", "5/5/0", "5/6/0"]);
+	expect(cache.pending).toBe(5);
+	expect(cache.lookup("5/9/0")).toBeDefined();
+	cache.dispose();
+});
+
+test("the byte limit counts shared tile buffers once and releases an oversized view when it moves on", async () => {
+	const bytes = leaf(5, 0, 0).byteLength;
+	const cache = new TileCache("9", async path => leaf(5, Number(path.split("/").at(-2)), 0), undefined, 10, 4, Date.now, 2 * bytes);
+	cache.want(keys(3));
+	await settle();
+	expect(cache.retainedBytes).toBe(3 * bytes);
+	for (const key of keys(3)) expect(cache.lookup(key)).toBeDefined();
+	cache.want([]);
+	expect(cache.size).toBe(3);
+	cache.lookup("5/0/0");
+	cache.want([]);
+	expect(cache.retainedBytes).toBe(2 * bytes);
+	expect(cache.lookup("5/1/0")).toBeUndefined();
+	expect(cache.lookup("5/0/0")).toBeDefined();
+	await cache.load("5/3/0");
+	expect(cache.retainedBytes).toBe(2 * bytes);
+	expect(cache.lookup("5/2/0")).toBeUndefined();
+});
+
 test("a pinned load survives selection changes and a 404 is cached as absent", async () => {
 	const { calls, fetchTile } = deferredFetch();
 	const cache = new TileCache("9", fetchTile);
@@ -200,4 +242,37 @@ test("the scale bar picks a round length within its width", () => {
 	expect(scaleBar(0.1)).toEqual({ ly: 1000, px: 100 });
 	expect(scaleBar(2)).toEqual({ ly: 50, px: 100 });
 	expect(scaleBar(0)).toBeUndefined();
+});
+
+test("a busy server pauses the queue and only current tiles schedule a retry", async () => {
+	let now = 1000;
+	const { calls, fetchTile } = deferredFetch();
+	const cache = new TileCache("9", fetchTile, undefined, 10, 1, () => now);
+	const [a, b] = keys(2);
+	cache.want([a, b]);
+	calls[0].reject(Object.assign(new Error("busy"), { status: 503 }));
+	await settle();
+	expect(calls).toHaveLength(1);
+	expect(cache.retryDelay([])).toBeUndefined();
+	expect(cache.retryDelay([b])).toBe(1000);
+	cache.want([b], true);
+	cache.want([a, b]);
+	expect(calls).toHaveLength(1);
+	now += 1000;
+	cache.want([a, b]);
+	expect(cache.inFlight()).toEqual([b]);
+	expect(cache.retryDelay([b])).toBeUndefined();
+	expect(cache.retryDelay([a, b])).toBe(tileRetryMs - 1000);
+	now += tileRetryMs;
+	calls[1].resolve(leaf(5, 1, 0));
+	await settle();
+	cache.want([a]);
+	expect(cache.inFlight()).toEqual([a]);
+	expect(cache.retryDelay([a])).toBeUndefined();
+	calls[2].resolve(leaf(5, 1, 0));
+	await settle();
+	cache.want([a]);
+	expect(cache.retryDelay([a])).toBeUndefined();
+	expect(calls).toHaveLength(3);
+	cache.dispose();
 });

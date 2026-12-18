@@ -19,6 +19,15 @@ export const starSweep: Track = [
 	[0, 44, 12, 6000], [36_000, 30, 36, 12], [72_000, 44, 12, 6000],
 ].map(([ms, pitch, yaw, distance]) => ({ ms, camera: { mode: "3d", target: { x: 0, y: 0, z: 0 }, pitch, yaw, distance } }));
 
+// The profiler parks at each waypoint until the map has finished blending.
+// Times here are motion only. The last leg returns to the starting view.
+export const landingSweep: Track = [
+	[0, 115.1, 19047.9, 1178.9, 274.3, 5],
+	[1200, -2330.3, 18488.1, 12401.4, 270.6, 89.9],
+	[3200, -9530, 19808, 2150, 325, 24],
+	[4100, 115.1, 19047.9, 1178.9, 274.3, 5],
+].map(([ms, x, z, distance, yaw, pitch]) => ({ ms, camera: { mode: "3d", target: { x, y: 0, z }, distance, yaw, pitch } }));
+
 export function readTrack(raw: string | null): Track | undefined {
 	if (!raw || raw.length > 2_000_000) return;
 	try {
@@ -53,13 +62,22 @@ export function cameraOn(track: Track, ms: number): Camera {
 		else right = mid;
 	}
 	const a = track[left], b = track[right], progress = (ms - a.ms) / (b.ms - a.ms);
-	const t = track === starSweep ? (1 - Math.cos(progress * Math.PI)) / 2 : progress;
+	if (track === landingSweep && progress === 0) return { ...a.camera };
+	const t = track === landingSweep ? progress * progress * (3 - 2 * progress)
+		: track === starSweep ? (1 - Math.cos(progress * Math.PI)) / 2 : progress;
 	const from = a.camera, to = b.camera;
 	if (track === sweep) return flyTo(from, to, t);
 	const mix = (x: number, y: number) => x + (y - x) * t;
+	// Quadratic Bézier in the disk with a control point offset by a
+	// quarter of the chord. Ease to zero velocity at both ends.
+	const bow = track === landingSweep ? 0.5 * t * (1 - t) : 0;
 	return {
 		mode: from.mode,
-		target: { x: mix(from.target.x, to.target.x), y: mix(from.target.y, to.target.y), z: mix(from.target.z, to.target.z) },
+		target: {
+			x: mix(from.target.x, to.target.x) - bow * (to.target.z - from.target.z),
+			y: mix(from.target.y, to.target.y),
+			z: mix(from.target.z, to.target.z) + bow * (to.target.x - from.target.x),
+		},
 		yaw: normalizeYaw(from.yaw + ((to.yaw - from.yaw + 540) % 360 - 180) * t),
 		pitch: Math.sign(from.pitch) === Math.sign(to.pitch) ? mix(from.pitch, to.pitch) : from.pitch,
 		distance: Math.exp(mix(Math.log(from.distance), Math.log(to.distance))),

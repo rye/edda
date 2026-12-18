@@ -21,8 +21,6 @@ pub use drop_retained::{
 extern crate self as edda_galaxy;
 #[cfg(test)]
 use edda_test_support::IsolatedPostgres;
-#[cfg(test)]
-use std::time::Duration;
 mod body_values;
 mod footfall;
 pub mod organic;
@@ -38,11 +36,6 @@ pub mod storage_limit;
 mod system_read;
 mod system_signals;
 pub use storage_descriptions::{index_description, table_description};
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../../edda-galaxy-sync/tests/tiered_measurement/footprint.rs"]
-pub(crate) mod test_footprint;
-pub mod tiered;
 mod unusable;
 pub mod write_timing;
 pub use chunks::{
@@ -56,19 +49,14 @@ pub use system_read::changes::{FactTally, SpanshChanges, SystemTally, preview_sp
 use write_timing::{Phase, measure};
 
 /// Open a transaction for [`read_system`] and [`read_body`], for callers that
-/// also set local options. Reads of the retained layout share one snapshot; the
-/// tiered layout keeps its own retry on concurrent updates.
+/// also set local options. The reads share one snapshot.
 ///
 /// # Errors
-/// Returns an error if the layout setting is invalid or the transaction cannot start.
+/// Returns an error if the transaction cannot start.
 pub async fn begin_system_read(
 	db: &mut PgConnection,
 ) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
-	if tiered::enabled(db).await? {
-		Ok(db.begin().await?)
-	} else {
-		system_read::begin(db).await
-	}
+	system_read::begin(db).await
 }
 
 /// Read everything retained about one system: its fields, bodies and stations,
@@ -77,51 +65,14 @@ pub async fn begin_system_read(
 /// # Errors
 /// Returns an error if a retained record, observation, or database read is invalid.
 pub async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value>> {
-	if tiered::enabled(db).await? {
-		tiered::read(
-			db,
-			edda_galaxy_contract::SystemKey {
-				world: edda_galaxy_contract::World::Live,
-				address: edda_galaxy_contract::SystemAddress::new(address),
-			},
-		)
-		.await?
-		.as_ref()
-		.map(tiered::system_projection)
-		.transpose()
-	} else {
-		system_read::read_system(db, address).await
-	}
+	system_read::read_system(db, address).await
 }
 /// Read one body exactly as [`read_system`] lists it.
 ///
 /// # Errors
 /// Returns an error if a retained record, observation, or database read is invalid.
 pub async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>> {
-	if tiered::enabled(db).await? {
-		let read = tiered::read(
-			db,
-			edda_galaxy_contract::SystemKey {
-				world: edda_galaxy_contract::World::Live,
-				address: edda_galaxy_contract::SystemAddress::new(address),
-			},
-		)
-		.await?;
-		read.as_ref()
-			.and_then(|r| r.details.as_ref())
-			.and_then(|d| {
-				d.bodies.iter().find(|b| {
-					b.identity
-						== edda_galaxy_contract::BodyIdentity::GameBodyId(
-							edda_galaxy_contract::SystemAddress::new(body_id),
-						)
-				})
-			})
-			.map(tiered::body_projection)
-			.transpose()
-	} else {
-		system_read::read_body(db, address, body_id).await
-	}
+	system_read::read_body(db, address, body_id).await
 }
 
 #[derive(Debug, Serialize)]

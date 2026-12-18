@@ -182,14 +182,9 @@ async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Resul
 			signals.recv(),
 			async || {
 				ensure!(spool::exists(&root)?, "run init first");
-				let measured = budget::ledger_configured(&root)?;
 				let limit = StorageLimit::load(&root)?;
-				ensure!(
-					!measured || url.is_some(),
-					"bound ledger requires an explicit database for capture admission"
-				);
 				Ok(limit.disk_floor.is_some()
-					|| (url.is_some() && (measured || root.join(CONFIG_FILE).try_exists()?)))
+					|| (url.is_some() && root.join(CONFIG_FILE).try_exists()?))
 			},
 		)
 		.await?;
@@ -220,8 +215,7 @@ async fn guarded_listen(url: Option<String>, config: edda_eddn::Config) -> Resul
 		.await
 }
 /// Run `reader` while the combined budget admits capture. Inputs that cannot be
-/// read for the moment are read again for up to `patience`, but never beyond the
-/// time a measured admission expires. The spool itself checks free space before
+/// read for the moment are read again for up to `patience`. The spool itself checks free space before
 /// every write meanwhile.
 async fn budgeted_capture(
 	root: &Path,
@@ -234,27 +228,19 @@ async fn budgeted_capture(
 	let mut outage =
 		Outage::new("EDDN capture budget", patience).classify(budget::unreadable_for_now);
 	// The caller stops the monitor by dropping it.
-	let (initial, measured_mode) = outage
+	let initial = outage
 		.retry(READING, std::future::pending::<()>(), async || {
-			let measured_mode = budget::ledger_configured(root)?;
-			Ok((budget::background_check(root, url).await?, measured_mode))
+			budget::background_check(root, url).await
 		})
 		.await?;
 	let monitor = async {
 		let mut delay = budget::next_delay(&initial, interval);
-		let mut expires = initial["ledger_remaining_ms"]
-			.as_u64()
-			.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
 		loop {
 			tokio::time::sleep(delay).await;
-			let refresh = outage.retry(READING, std::future::pending::<()>(), async || {
-				ensure!(
-					budget::ledger_configured(root)? == measured_mode,
-					"capture budget mode changed; explicit operator restart required"
-				);
-				budget::background_check(root, url).await
-			});
-			let r = budget::refresh_before_expiry(expires, refresh)
+			let r = outage
+				.retry(READING, std::future::pending::<()>(), async || {
+					budget::background_check(root, url).await
+				})
 				.await
 				.context("combined budget")?;
 			ensure!(
@@ -262,9 +248,6 @@ async fn budgeted_capture(
 				"capture budget mode changed during admission; operator restart required"
 			);
 			delay = budget::next_delay(&r, interval);
-			expires = r["ledger_remaining_ms"]
-				.as_u64()
-				.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
 			eprintln!("capture budget: {r}");
 		}
 	};

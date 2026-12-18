@@ -15,8 +15,6 @@ mod companion;
 mod files;
 mod roles;
 mod service_connect;
-#[cfg(test)]
-mod tiered_plan;
 mod tools;
 pub use service_connect::{CommanderServiceConnect, ServiceConnectLogin};
 async fn metadata_scope(db: &mut PgConnection) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {

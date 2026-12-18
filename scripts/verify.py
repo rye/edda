@@ -60,7 +60,6 @@ def performance_tests():
     # These fixtures preload pg_stat_statements, which the installed PostgreSQL
     # must provide. Nextest reuses the build of the test lane.
     selected = ['package(edda-galaxy-sync) and (test(/^performance::tests::/) or binary(performance_cli))',
-                'package(edda-catalog) and binary(market_reader)',
                 'package(edda-runtime) and binary(backup_review)']
     run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast',
         '--run-ignored', 'only', '--test-threads', '2',

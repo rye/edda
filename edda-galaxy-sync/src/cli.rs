@@ -84,11 +84,6 @@ pub(super) enum Command {
 	/// changed, already known or superseded by a newer value. Every located system
 	/// is compared, whatever the scope of this root.
 	CompareDump(compare_dump::Options),
-	/// Explicitly use the fresh measured P4 ledger for this root's budget checks.
-	BindLedger {
-		#[arg(long)]
-		ledger: PathBuf,
-	},
 	/// Persist the full compressed source anchor and additional retained filesystem paths.
 	ConfigureBudget {
 		#[arg(long)]
@@ -598,8 +593,7 @@ impl Command {
 			| Self::Status { .. }
 			| Self::Preflight { .. }
 			| Self::ConfigureStore { .. }
-			| Self::DropRetained(_)
-			| Self::BindLedger { .. } => "edda-galaxy-status",
+			| Self::DropRetained(_) => "edda-galaxy-status",
 			Self::ImportProgress(_) | Self::Purge { .. } | Self::CompactRecords { .. } => {
 				"edda-galaxy-cleanup"
 			}
@@ -805,7 +799,6 @@ async fn dispatch() -> Result<()> {
 		| Command::Listen { .. }
 		| Command::Split { .. } => {}
 		Command::ImportHold(command) => import_hold::run(&c.root, command)?,
-		Command::BindLedger { ledger } => budget::bind_ledger(&c.root, &ledger)?,
 		Command::ConfigureBudget {
 			manifest,
 			include_path,

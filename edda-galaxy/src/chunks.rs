@@ -1763,8 +1763,3 @@ mod tests {
 		Ok(())
 	}
 }
-
-// Conversion boundary is gated independently before runtime consumers use it.
-#[cfg(test)]
-#[path = "retained_record.rs"]
-pub(crate) mod retained;

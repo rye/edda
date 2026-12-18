@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { cameraOn, maxDuration, readTrack, stats, starSweep, sweep, type Sample } from "../src/next/explorer/track";
+import { LandingTimer } from "../src/next/explorer/landing";
+import { cameraOn, landingSweep, maxDuration, readTrack, stats, starSweep, sweep, type Sample } from "../src/next/explorer/track";
 
 test("the disk sweep visits top down, 30° off vertical, 45° and the edge", () => {
 	expect(sweep.map(({ ms }) => cameraOn(sweep, ms).pitch)).toEqual([89.9, 60, 45, 12, 89.9]);
@@ -42,4 +43,38 @@ test("the slow sweep zooms to the local stars and retraces the same path", () =>
 		expect(before.yaw).toBeCloseTo(after.yaw, 8);
 		expect(before.pitch).toBeCloseTo(after.pitch, 8);
 	}
+});
+
+test("the landing route eases into each exact pose and bends away from the chord", () => {
+	for (const { camera, ms } of landingSweep) {
+		expect(cameraOn(landingSweep, ms)).toEqual(camera);
+		expect(Math.abs(cameraOn(landingSweep, ms + 1).pitch - camera.pitch)).toBeLessThan(0.001);
+		expect(Math.abs(cameraOn(landingSweep, ms - 1).pitch - camera.pitch)).toBeLessThan(0.001);
+	}
+	const [a, b] = landingSweep;
+	expect(cameraOn(landingSweep, b.ms / 2).target.x).not.toBeCloseTo((a.camera.target.x + b.camera.target.x) / 2);
+	expect(landingSweep.at(-1)!.camera).toEqual(a.camera);
+});
+
+test("landing times include motion debounce, tile batches and final blend exactly once", () => {
+	const timer = new LandingTimer(), pose = {};
+	expect(timer.draw(pose, 100, false, "motion", 0)).toBe(false);
+	expect(timer.draw(pose, 305, true, "a", 8)).toBe(false);
+	expect(timer.draw(pose, 310, true, "a", 6)).toBe(false);
+	expect(timer.draw(pose, 320, true, "b", 0)).toBe(true);
+	expect(timer.draw(pose, 325, true, "b", 0)).toBe(true);
+	expect(timer.finish(pose, 480)).toEqual({ detail: 205, ready: 220, total: 380, batches: 1, peakPending: 8 });
+	expect(timer.finish(pose, 490)).toBeUndefined();
+	expect(timer.draw(pose, 500, true, "b", 0)).toBe(false);
+});
+
+test("new work and movement invalidate an obsolete landing", () => {
+	const timer = new LandingTimer(), a = {}, b = {};
+	expect(timer.draw(a, 0, true, "a", 0)).toBe(true);
+	expect(timer.draw(a, 10, true, "b", 1)).toBe(false);
+	expect(timer.finish(a, 15)).toBeUndefined();
+	expect(timer.draw(b, 16, false, "motion", 0)).toBe(false);
+	expect(timer.draw(b, 225, true, "b", 0)).toBe(true);
+	expect(timer.finish(a, 230)).toBeUndefined();
+	expect(timer.finish(b, 385)).toEqual({ detail: 209, ready: 209, total: 369, batches: 0, peakPending: 0 });
 });

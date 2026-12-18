@@ -5,7 +5,7 @@ import { defaultBudgets, hazeBudgets, selectTiles } from "../src/next/explorer/s
 import {
 	accumulate, ageTable, backgroundPixel, brightDensity, buildFrame, cellCrowding, cloudDim, cloudFade, cloudFloor, collapse, createFrame,
 	createSplatState, densityTable, frameMode, frameSources, gridSource, leafCrowding, leafGrid, maxCellStars, pickCell, pickSystem,
-	closeRange, closeness, hazeGlowRange, hazeLift, hazeTable, nightPixel, populatedPixel, rangeFade, renderFrame, toneMap, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
+	closeRange, closeness, hazeBright, hazeGlowRange, hazeLift, hazeLimit, hazeTable, nightPixel, populatedPixel, rangeFade, renderFrame, toneMap, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
 } from "../src/next/explorer/splat";
 import { stellarLight, stellarResults } from "../src/next/explorer/stellar";
 import { instanceStride, packInstances } from "../src/next/explorer/webgl";
@@ -168,6 +168,32 @@ describe("stars", () => {
 		collapse(unlifted);
 		expect(red(lifted)).toBeGreaterThan(red(toneMap(unlifted, "realistic")) + 15);
 		expect(renderFrame(createSplatState(), buildFrame(createFrame(), [points(leaf(thin), 3200)], density), far, view).lift).toBe(0);
+	});
+
+	test("Realistic 3D keeps separated stars visible in a thick neighborhood at low pitch", () => {
+		expect(starShare(10)).toBe(1);
+		expect(starShare(10, true)).toBeLessThan(0.8);
+		expect(starShare(14, true)).toBe(1);
+		const view = { width: 256, height: 256 };
+		const camera: Camera = { ...flat, mode: "3d", distance: 1000, pitch: 5 };
+		const pair = (height: number) => points(leaf([-1, 1].map((side, i) => ({
+			address: BigInt(i + 1), x: 0, y: height * side, z: side, seenDay: today, flags: 0,
+		}))), 16 * leafGrid);
+		const thick = pair(10), thin = pair(0);
+		const visible = (source: FrameSource, pitch: number, style: FrameStyle = { layer: "realistic", threshold: null }) =>
+			renderFrame(createSplatState(), buildFrame(createFrame(), [source], style), { ...camera, pitch }, view).starCount;
+		expect(visible(thin, 89.9)).toBe(2);
+		expect(visible(thin, 5)).toBe(0);
+		expect(visible(thick, 5, density)).toBe(0);
+		for (const pitch of [89.9, 60, 30, 15, 5, -5]) expect(visible(thick, pitch)).toBe(2);
+	});
+
+	test("Realistic 3D gives bright sightlines headroom on either side of the disk", () => {
+		expect(hazeLimit(0, 90)).toBe(hazeBright);
+		expect(hazeLimit(1, 90)).toBe(1);
+		expect(hazeLimit(1, 5)).toBe(hazeLimit(1, -5));
+		expect(hazeLimit(1, 5)).toBeGreaterThan(5);
+		expect(hazeLimit(1, 5)).toBeLessThan(10);
 	});
 
 	test("a 3D view close to its target is stars without a cloud, and crossfades to the cloud farther out", () => {
@@ -436,6 +462,17 @@ describe("cloud", () => {
 		}
 	});
 
+	test("only the realistic haze suppresses isolated height spikes, ignoring unobserved neighbors", () => {
+		const source = aggregate({ level: 0, x: 0, z: 0 }, 1, [100, 1000, 100].map((stdY, index) => ({
+			index, meanY: 0, stdY, systems: 100, populated: 0, ages: ages(0, 100),
+		})));
+		const frame = createFrame();
+		const widths = (style: FrameStyle) => Array.from(buildFrame(frame, [source], style).spread.slice(0, 3));
+		expect(widths({ layer: "realistic", threshold: null })).toEqual([100, 500, 100]);
+		expect(widths(density)).toEqual([100, 1000, 100]);
+		expect(widths({ layer: "age", threshold: null })).toEqual([100, 1000, 100]);
+	});
+
 	test("tilting a tall column spreads it vertically without losing horizontal detail", () => {
 		const source = aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 0, stdY: 6000, systems: 1_000_000, populated: 0, ages: ages(0, 1_000_000) }]);
 		const frame = buildFrame(createFrame(), [source], { layer: "realistic", threshold: null });
@@ -455,7 +492,11 @@ describe("cloud", () => {
 		const top = at(89.9), tilted = at(45);
 		expect(tilted.height).toBeGreaterThan(top.height * 2);
 		expect(tilted.width / top.width).toBeCloseTo(1, 1);
-		for (let pitch = 89; pitch >= 30; pitch--) expect(at(pitch).mass / top.mass).toBeCloseTo(1, 1);
+		for (let pitch = 89; pitch >= 5; pitch--) expect(at(pitch).mass / top.mass).toBeCloseTo(1, 1);
+		const edge = state.image.slice();
+		at(89.9);
+		at(5);
+		expect(state.image).toEqual(edge);
 	});
 
 	test("hue modes mix the hue from the weights under each pixel", () => {

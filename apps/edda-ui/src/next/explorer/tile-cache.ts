@@ -1,13 +1,14 @@
 // Tile requests and the decoded-tile cache ("Selection and budgets"): at
-// most four requests at a time, aborted when their tile leaves the
-// selection, and a 256-entry LRU of decoded tiles that never evicts a tile
+// most four view requests at a time and a byte-bounded LRU that spares tiles
 // the latest selection read. DOM-free; the caller supplies the fetch.
 import { decodeTile, parseTileKey, tilePath, TileFormatError, type Tile } from "./tile-format";
 
 /** Resolves the uncompressed tile bytes, "absent" for a 404, or rejects. */
 export type TileFetch = (path: string, signal: AbortSignal) => Promise<ArrayBuffer | "absent">;
 
-export const tileCacheCapacity = 256;
+export const tileCacheCapacity = 640;
+/** Retained tile buffers. Derived grids and the active drawing have their own storage. */
+export const tileCacheBytes = 128 * 1024 * 1024;
 export const tileConcurrency = 4;
 /** Delay before a failed tile is requested again. */
 export const tileRetryMs = 2000;
@@ -21,7 +22,9 @@ interface Flight {
 
 export class TileCache {
 	private readonly entries = new Map<string, Tile | "absent">();
+	private bytes = 0;
 	private readonly flights = new Map<string, Flight>();
+	private pausedUntil = 0;
 	private readonly retryAt = new Map<string, number>();
 	/** The selection round in which each entry was last read by `lookup` or stored for `want`. */
 	private readonly usedIn = new Map<string, number>();
@@ -42,6 +45,7 @@ export class TileCache {
 		readonly capacity = tileCacheCapacity,
 		readonly concurrency = tileConcurrency,
 		private readonly now: () => number = () => Date.now(),
+		readonly byteLimit = tileCacheBytes,
 	) {}
 
 	/** Synchronous read for `selectTiles`; a hit becomes the most recently used entry. */
@@ -57,20 +61,53 @@ export class TileCache {
 	};
 
 	get size() { return this.entries.size; }
+	get retainedBytes() { return this.bytes; }
 	get pending() { return this.flights.size + this.queue.length; }
 	inFlight() { return [...this.flights.keys()]; }
 
+	/** A quiet view needs a wake-up when its last outstanding read failed.
+	 * Never wake for a malformed tile or an abandoned part of the map. */
+	retryDelay(keys: readonly string[]) {
+		if (!keys.length) return;
+		const now = this.now();
+		if (this.pausedUntil > now) return this.pausedUntil - now;
+		let first = Infinity;
+		for (const key of keys) {
+			const time = this.retryAt.get(key);
+			if (time === undefined || this.flights.has(key)) continue;
+			if (time <= now && this.queue.includes(key)) continue;
+			first = Math.min(first, time);
+		}
+		if (Number.isFinite(first)) return Math.max(0, first - now);
+	}
+
 	/**
-	 * Replaces the wanted list, nearest first. Unpinned requests for tiles no
-	 * longer wanted are aborted; new ones start while fewer than
-	 * `concurrency` are outstanding.
+	 * Replaces the wanted list, nearest first. Settled views cancel unwanted
+	 * work and refill the queue. Moving views start up to two concurrent
+	 * reads without queuing speculative work.
 	 */
-	want(keys: readonly string[]) {
+	want(keys: readonly string[], moving = false) {
 		if (this.disposed) return;
 		// The walk that produced `keys` is now the one whose tiles eviction spares.
 		if (this.readSinceWant) {
 			this.round++;
 			this.readSinceWant = false;
+			this.trim();
+		}
+		const now = this.now();
+		const missing = (key: string) => !this.entries.has(key) && !this.flights.has(key) && (this.retryAt.get(key) ?? 0) <= now;
+		// Do not keep dispatching the previous pose's queue or repeatedly
+		// cancel work the server already started. Sample the latest priorities
+		// at each draw, leaving capacity for the final view.
+		if (moving) {
+			this.queue = [];
+			if (now < this.pausedUntil) return;
+			const limit = Math.min(this.concurrency, 2);
+			for (const key of keys) {
+				if (this.flights.size >= limit) break;
+				if (missing(key)) this.start(key, false);
+			}
+			return;
 		}
 		const wanted = new Set(keys);
 		for (const [key, flight] of this.flights) {
@@ -78,8 +115,7 @@ export class TileCache {
 			flight.controller.abort();
 			this.flights.delete(key);
 		}
-		const now = this.now();
-		this.queue = keys.filter(key => !this.entries.has(key) && !this.flights.has(key) && !((this.retryAt.get(key) ?? 0) > now));
+		this.queue = keys.filter(missing);
 		this.pump();
 	}
 
@@ -109,6 +145,7 @@ export class TileCache {
 	}
 
 	private pump() {
+		if (this.now() < this.pausedUntil) return;
 		while (!this.disposed && this.flights.size < this.concurrency && this.queue.length) this.start(this.queue.shift()!, false);
 	}
 
@@ -126,6 +163,11 @@ export class TileCache {
 			if (!controller.signal.aborted && !this.disposed) {
 				this.failures++;
 				this.lastError = error;
+				// A busy service rejects the entire queue. Respect the tile
+				// endpoint's Retry-After (1 s) across keys, including new poses.
+				if (error instanceof Error && "status" in error && error.status === 503) {
+					this.pausedUntil = this.now() + 1000;
+				}
 				// A malformed tile will not improve on a retry within this generation.
 				this.retryAt.set(key, error instanceof TileFormatError ? Infinity : this.now() + tileRetryMs);
 			}
@@ -143,21 +185,31 @@ export class TileCache {
 
 	private store(key: string, tile: Tile | "absent", pinned: boolean) {
 		this.retryAt.delete(key);
-		this.entries.delete(key);
 		this.entries.set(key, tile);
+		this.bytes += bufferSize(tile);
 		// A tile the selection asked for is kept until the next walk can read it.
 		if (pinned) this.usedIn.delete(key);
 		else this.usedIn.set(key, this.round);
-		if (this.entries.size <= this.capacity) return;
+		this.trim();
+	}
+
+	private trim() {
+		if (this.entries.size <= this.capacity && this.bytes <= this.byteLimit) return;
 		// Least recently used first, but never a tile the latest selection read:
 		// it would be requested again at once, evicting another tile in turn, and
 		// evicting the root blanks the map. A selection that reads more tiles
 		// than the capacity holds the cache above it until the view changes.
-		for (const candidate of this.entries.keys()) {
+		for (const [candidate, tile] of this.entries) {
 			if ((this.usedIn.get(candidate) ?? -Infinity) >= this.round - 1) continue;
+			this.bytes -= bufferSize(tile);
 			this.entries.delete(candidate);
 			this.usedIn.delete(candidate);
-			if (this.entries.size <= this.capacity) break;
+			if (this.entries.size <= this.capacity && this.bytes <= this.byteLimit) break;
 		}
 	}
+}
+
+// All decoded columns are views of one buffer. Count that allocation once.
+function bufferSize(tile: Tile | "absent") {
+	return tile === "absent" ? 0 : (tile.kind === "leaf" ? tile.positions : tile.cells).buffer.byteLength;
 }

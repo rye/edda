@@ -12,8 +12,23 @@ export interface Budgets {
 	cellPx: number;
 }
 export const defaultBudgets: Budgets = { tiles: 128, points: 300_000, cellPx: 4 };
+/** Extra detail for Realistic 3D when the GPU can reuse the settled frame. */
+export const diskBudgets: Partial<Budgets> = { points: 360_000 };
+/** Keep parent coverage while the camera is moving through the disk. */
+export const motionBudgets: Partial<Budgets> = { points: 120_000, cellPx: 6 };
+
+/** Ignore pointer jitter and small corrections. Measure translation against
+ * the scale at the target, and take the short turn across north. */
+export function diskMoving(camera: Camera, settled: Camera) {
+	if (camera === settled || camera.mode !== "3d" || settled.mode !== "3d" || camera.distance <= 250) return false;
+	const a = camera.target, b = settled.target;
+	const yaw = Math.abs(camera.yaw - settled.yaw);
+	return Math.min(yaw, 360 - yaw) > 1 || Math.abs(camera.pitch - settled.pitch) > 1
+		|| Math.abs(camera.distance - settled.distance) > settled.distance * 0.03
+		|| Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > settled.distance * 0.02;
+}
 /**
- * Budgets of the 2D realistic view. 3D uses defaultBudgets on both backends. Its cloud is a faint haze behind the stars,
+ * Budgets of the 2D realistic view. Its cloud is a faint haze behind the stars,
  * so cells may be twice as wide on screen and half as many points are drawn;
  * systems near the eye still reach their leaves.
  */

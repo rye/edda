@@ -87,6 +87,26 @@ test("panning drags the plane point with the pointer", () => {
 	close(moved.target.z, sol.target.z);
 });
 
+test("zooming just below either horizon cannot drag the pivot across the galaxy", () => {
+	for (const pitch of [5, -5]) {
+		const camera = { ...sol, pitch };
+		const p = projection(camera, viewport);
+		const horizon = p.cy - p.focal * Math.tan(pitch * Math.PI / 180);
+		for (const factor of [0.8, 1.25]) {
+			for (const offset of [-1, 0, 0.1, 1, 5, 50, 100]) {
+				const pixel = { x: 475, y: horizon + Math.sign(pitch) * offset };
+				const next = zoomAt(camera, viewport, pixel, factor);
+				const shift = Math.hypot(next.target.x - camera.target.x, next.target.z - camera.target.z);
+				expect(shift).toBeLessThanOrEqual(Math.abs(next.distance - camera.distance));
+				if (offset <= 1) expect(shift).toBeLessThan(6);
+				const back = zoomAt(next, viewport, pixel, 1 / factor);
+				close(back.target.x, camera.target.x);
+				close(back.target.z, camera.target.z);
+			}
+		}
+	}
+});
+
 test("orbit stays on its side of the plane", () => {
 	expect(orbit(sol, 0, -80).pitch).toBe(5);
 	expect(orbit(sol, 0, 80).pitch).toBe(89.9);

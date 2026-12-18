@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { drawRange, minDrawRange, project, projection, type Camera } from "../src/next/explorer/camera";
 import { cameraOn, starSweep } from "../src/next/explorer/track";
 import { rangeFade } from "../src/next/explorer/splat";
-import { columnTester, defaultBudgets, selectTiles, type Budgets, type DrawTile, type Selection, type TileLookup } from "../src/next/explorer/select";
+import { columnTester, defaultBudgets, diskBudgets, diskMoving, motionBudgets, selectTiles, type Budgets, type DrawTile, type Selection, type TileLookup } from "../src/next/explorer/select";
 import { childIndex, parentId, tileKey, type Tile } from "../src/next/explorer/tile-format";
 import { random, sharedPyramid } from "./explorer-fixtures";
 
@@ -41,7 +41,19 @@ function assertConsistent(selection: Selection) {
 }
 
 const everything: TileLookup = key => pyramid.lookup(key);
-const budgets: Partial<Budgets>[] = [{}, { tiles: 12, points: 6000 }, { tiles: 30, points: 40_000, cellPx: 4 }];
+const budgets: Partial<Budgets>[] = [{}, diskBudgets, motionBudgets, { tiles: 12, points: 6000 }, { tiles: 30, points: 40_000, cellPx: 4 }];
+
+test("only substantial 3D moves outside the local star view lower the disk budget", () => {
+	const start: Camera = { mode: "3d", target: { x: 0, y: 0, z: 0 }, distance: 1200, pitch: 5, yaw: 359.8 };
+	expect(diskMoving({ ...start, yaw: 0.2, pitch: 5.4, distance: 1210 }, start)).toBe(false);
+	for (const change of [{ pitch: 30 }, { yaw: 270 }, { distance: 1800 }, { target: { x: 50, y: 0, z: 0 } }]) {
+		const moved = { ...start, ...change };
+		expect(diskMoving(moved, start)).toBe(true);
+		expect(diskMoving(moved, moved)).toBe(false);
+	}
+	expect(diskMoving({ ...start, distance: 200 }, start)).toBe(false);
+	expect(diskMoving({ ...start, mode: "2d", distance: 5000 }, start)).toBe(false);
+});
 
 test("never exceeds the budgets over a camera sweep", () => {
 	let leaves = 0, limited = 0;

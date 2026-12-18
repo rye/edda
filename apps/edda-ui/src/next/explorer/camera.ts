@@ -168,16 +168,22 @@ export function unproject(p: Projection, pixel: ScreenPoint, plane = p.target.y)
 	return { x: p.eye.x + dir.x * t, y: plane, z: p.eye.z + dir.z * t };
 }
 
-/** Zooms by `factor` (> 1 closer) keeping the target-plane point under `pixel` fixed on screen. */
+/** Zoom about the cursor, returning smoothly to the pivot near the 3D horizon. */
 export function zoomAt(camera: Camera, viewport: Viewport, pixel: ScreenPoint | undefined, factor: number): Camera {
 	const distance = clampDistance(camera.distance / factor);
-	const k = distance / camera.distance;
-	const p = projection(camera, viewport);
-	const anchor = pixel && unproject(p, pixel);
+	if (distance === camera.distance) return camera;
+	const anchor = pixel && unproject(projection(camera, viewport), pixel);
 	if (!anchor) return { ...camera, distance };
+	const { x, y, z } = camera.target;
+	const dx = anchor.x - x, dz = anchor.z - z;
+	// A ray grazing the plane can intersect it arbitrarily far away. Keep
+	// normal anchors exact. Beyond one orbit radius, let the displacement
+	// decay to zero at the horizon, matching the fallback above it.
+	const weight = camera.mode === "3d" ? Math.min(1, camera.distance ** 2 / (dx * dx + dz * dz)) : 1;
+	const shift = (1 - distance / camera.distance) * weight;
 	return {
 		...camera, distance,
-		target: { x: anchor.x + (camera.target.x - anchor.x) * k, y: camera.target.y, z: anchor.z + (camera.target.z - anchor.z) * k },
+		target: { x: x + dx * shift, y, z: z + dz * shift },
 	};
 }
 

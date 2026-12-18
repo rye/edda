@@ -18,19 +18,21 @@ import {
 import { runSearch } from "./search-api";
 import { starClasses } from "./search-modes";
 import { spectrum, stellarResults } from "./explorer/stellar";
+import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
 import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
-import { hazeBudgets, selectTiles, type Selection } from "./explorer/select";
+import { diskBudgets, diskMoving, hazeBudgets, motionBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
-	ageStops, brightDensity, buildFrame, hazeBright, hazeGlow, hazeLift, hazeStops, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
+	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, hazeStops, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
 	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
 import { TileCache } from "./explorer/tile-cache";
+import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
 import { decodeViewState, encodeViewSearch, maxCoordinate, validAddress, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
@@ -237,8 +239,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		commit();
 	}, [cancelFlight, commit]);
 	const profile = useProfile(camera, applyPose,
-		`${viewport.width}×${viewport.height} @${dpr} · ${colorMode}${step ? " " + step.months + "m" : ""} · ${generation ? "gen " + generation : snapshotLayer ? "snapshot" : "no data"}`);
-	const { cancel: cancelReplay, painted } = profile;
+		`${viewport.width}×${viewport.height} @${dpr} · ${colorMode}${step ? " " + step.months + "m" : ""} · ${generation ? "gen " + generation : snapshotLayer ? "snapshot" : "no data"}`, source.kind === "tiles");
+	const { cancel: cancelReplay, painted, landed } = profile;
 	const [cpuOnly, setCpuOnly] = useState(false);
 	const [glUnavailable, setGlUnavailable] = useState(false);
 	const moveCamera = useCallback((next: Camera, immediate = false) => {
@@ -351,7 +353,8 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	// The tile format has no class column. Ask once near a settled target,
 	// joining only exact addresses. Unavailable searches leave ordinary stars.
-	const settled = useSettled(viewCamera, 200);
+	const captureMotion = useRef<(() => void) | undefined>(undefined);
+	const settled = useSettled(viewCamera, 200, captureMotion);
 	const { x, y, z } = settled.target;
 	const nearby = useQuery({
 		queryKey: ["explorer-stars", revision, generation, x, y, z],
@@ -365,9 +368,15 @@ function Explorer({ coverage, explorer, credentials }: {
 	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;
 
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
+	const moving = colorMode === "realistic" && !orbitAnchor && diskMoving(camera, settled);
+	const budget = colorMode !== "realistic" ? undefined : camera.mode === "2d" ? hazeBudgets
+		: moving ? motionBudgets : cpuOnly || glUnavailable || orbitAnchor ? undefined : diskBudgets;
+	// A new camera always selects against the latest cache. Hold the last
+	// moving map still during the debounce, even as more tiles arrive.
+	const selectionVersion = moving ? -1 : tileVersion;
 	const scene = useMemo((): { sources: FrameSource[]; requests: string[]; signature: string; selection?: Selection; dust?: CellLayer } => {
 		if (source.kind === "tiles") {
-			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, colorMode === "realistic" && camera.mode === "2d" ? hazeBudgets : undefined);
+			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, budget);
 			const root = source.cache.lookup("0/0/0");
 			return {
 				dust: root !== "absent" && root?.kind === "aggregate" ? layerFromAggregate(source.manifest, root) : undefined,
@@ -377,11 +386,16 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 		if (source.kind === "snapshot") return { sources: [gridSource(source.choice.layer)], requests: [], signature: source.choice.layer.key };
 		return { sources: [], requests: [], signature: "" };
-		// tileVersion re-reads the cache after tiles arrive.
-	}, [source, camera, viewport, tileVersion, colorMode]);
+	}, [source, camera, viewport, selectionVersion, budget]);
 	useEffect(() => {
-		if (source.kind === "tiles") source.cache.want(scene.requests);
-	}, [source, scene]);
+		if (source.kind !== "tiles") return;
+		source.cache.want(scene.requests, moving);
+		if (moving) return;
+		const delay = source.cache.retryDelay(scene.requests);
+		if (delay === undefined) return;
+		const timer = window.setTimeout(() => setTileVersion(version => version + 1), delay);
+		return () => window.clearTimeout(timer);
+	}, [source, scene, moving]);
 	const threshold = step?.threshold ?? null;
 	const [frameBuffer] = useState(createFrame);
 	// The signature names the sources; their objects change identity on every camera move.
@@ -479,10 +493,15 @@ function Explorer({ coverage, explorer, credentials }: {
 	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander", position: commanderAt }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
 	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
+	const [landing] = useState(() => new LandingTimer());
+	const [tileFade] = useState(() => new TileFade());
+	// Only tile arrivals for this exact pose can share a pair of images.
+	const fadeView = useMemo(() => ({}), [camera, viewport, dpr, cache, colorMode, threshold, lights, cpuOnly, glUnavailable]);
 	useLayoutEffect(() => {
 		const canvas = glRef.current!;
 		const lost = (event: Event) => {
 			event.preventDefault();
+			tileFade.reset();
 			gpu.current = undefined;
 			setGlUnavailable(true);
 		};
@@ -492,20 +511,27 @@ function Explorer({ coverage, explorer, credentials }: {
 		return () => {
 			canvas.removeEventListener("webglcontextlost", lost);
 			canvas.removeEventListener("webglcontextrestored", restored);
+			tileFade.reset();
 			gpu.current?.dispose();
 			gpu.current = undefined;
 		};
-	}, []);
+	}, [tileFade]);
 	// Camera commits are already paced by RAF. Drawing on commit avoids
 	// cancelling a queued paint whenever another pose or tile arrives.
 	useLayoutEffect(() => {
 		const start = performance.now();
 		const canvas = canvasRef.current!, glCanvas = glRef.current!;
+		const size = deviceSize(viewport, dpr);
+		const canFade = scene.selection && frame.count && colorMode === "realistic"
+			&& size.width * size.height <= maxFadePixels && !reducedMotion();
+		const fade = canFade && camera === settled;
+		tileFade.before(fade ? fadeView : undefined, scene.signature, start);
 		let accelerated = false;
 		if (!cpuOnly && !glUnavailable) {
 			gpu.current ??= createGalaxyGL(glCanvas);
-			accelerated = gpu.current?.draw(frame, camera, viewport, dpr, scene.dust) ?? false;
+			accelerated = gpu.current?.draw(frame, camera, viewport, dpr, scene.dust, moving) ?? false;
 			if (!accelerated) {
+				tileFade.reset();
 				gpu.current?.dispose();
 				gpu.current = undefined;
 				setGlUnavailable(true);
@@ -514,7 +540,6 @@ function Explorer({ coverage, explorer, credentials }: {
 		glCanvas.style.display = accelerated ? "block" : "none";
 		const ctx = !accelerated && canvas.getContext("2d");
 		if (ctx && typeof ImageData !== "undefined") {
-			const size = deviceSize(viewport, dpr);
 			if (canvas.width !== size.width || canvas.height !== size.height) {
 				canvas.width = size.width;
 				canvas.height = size.height;
@@ -522,10 +547,18 @@ function Explorer({ coverage, explorer, credentials }: {
 			const state = renderFrame(splat, frame, camera, viewport, dpr);
 			ctx.putImageData(new ImageData(state.image, state.width, state.height), 0, 0);
 		}
+		const createImages = () => accelerated ? gpu.current?.tileImages() : ctx ? canvasTileImages(ctx) : undefined;
+		// WebGL discards the framebuffer after presentation. Repaint once
+		// at rest, before buildFrame reuses the moving frame's storage.
+		captureMotion.current = moving && canFade ? () => {
+			if (cameraRef.current !== camera || reducedMotion()) return;
+			if (accelerated && !gpu.current?.draw(frame, camera, viewport, dpr, scene.dust, true)) return;
+			tileFade.fromMotion(fadeView, createImages);
+		} : undefined;
+		if (fade) tileFade.after(scene.signature, scene.requests.length > 0, createImages);
 		const overlay = overlayRef.current;
 		const context = overlay?.getContext("2d");
 		if (overlay && context) {
-			const size = deviceSize(viewport, dpr);
 			if (overlay.width !== size.width || overlay.height !== size.height) {
 				overlay.width = size.width;
 				overlay.height = size.height;
@@ -544,7 +577,14 @@ function Explorer({ coverage, explorer, credentials }: {
 			renderer: accelerated ? "WebGL2" : "CPU", draw: performance.now() - start,
 			points: frame.count, systems: frame.count - frame.cells, tiles: scene.selection?.tiles ?? 0, pending: scene.requests.length,
 		});
-	}, [frame, scene.dust, camera, viewport, dpr, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label,
+		const full = camera === settled && !!scene.selection;
+		if (landing.draw(fadeView, performance.now(), full, scene.signature, scene.requests.length)) {
+			tileFade.whenFinished(() => {
+				const result = landing.finish(fadeView, performance.now());
+				if (result) landed(camera, result);
+			});
+		}
+	}, [frame, scene.dust, camera, viewport, dpr, moving, settled, tileFade, fadeView, landing, landed, marker?.position.x, marker?.position.y, marker?.position.z, marker?.label,
 		marks, targetMarks, draft, box, region, cpuOnly, glUnavailable, painted]);
 
 	// Hover readout.
@@ -748,7 +788,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
 	const loading = source.kind === "tiles" && scene.requests.length > 0;
-	const failing = source.kind === "tiles" && loading && source.cache.failures > 0;
+	const failing = source.kind === "tiles" && loading && source.cache.failures > 0 && source.cache.retryDelay(scene.requests) !== undefined;
 	const recenterBox = () => {
 		setBox(viewBox(cameraRef.current, viewport));
 		setRegion("box");
@@ -838,7 +878,7 @@ function Explorer({ coverage, explorer, credentials }: {
 						openCell(target, index, cellSource, observedAt);
 					}} />}
 			</div>
-			<Legend disk={camera.mode === "3d"} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} distance={camera.distance} />
+			<Legend camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(scene.selection.points, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
 				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
@@ -872,12 +912,15 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 	};
 }
 
-function useSettled<T>(value: T, delay: number) {
+function useSettled<T>(value: T, delay: number, capture: { current: (() => void) | undefined }) {
 	const [settled, setSettled] = useState(value);
 	useEffect(() => {
-		const timer = window.setTimeout(() => setSettled(value), delay);
+		const timer = window.setTimeout(() => {
+			capture.current?.();
+			setSettled(value);
+		}, delay);
 		return () => window.clearTimeout(timer);
-	}, [value, delay]);
+	}, [value, delay, capture]);
 	return settled;
 }
 
@@ -893,8 +936,9 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
 
 /** States what hue, brightness and points mean in the current reading. */
-function Legend({ mode, step, steps, distance, classified, disk }: { disk: boolean; classified: number; mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[]; distance: number }) {
-	const haze = hazeBright / (1 + (hazeGlow[0] - 1) * hazeLift(distance));
+function Legend({ mode, step, steps, classified, camera }: { camera: Camera; classified: number; mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[] }) {
+	const disk = camera.mode === "3d";
+	const haze = hazeLimit(hazeLift(camera.distance), disk ? camera.pitch : 90);
 	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
 	const oldest = steps.at(-1);
 	return <div className="explorer-legend" aria-label="Legend" role="group">

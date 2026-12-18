@@ -1,0 +1,265 @@
+{
+  "cases": [
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "no runs",
+      "set": [
+        [
+          104,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "too many runs",
+      "set": [
+        [
+          104,
+          [
+            13
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "empty run",
+      "set": [
+        [
+          106,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "overlong run",
+      "set": [
+        [
+          106,
+          [
+            255
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "band outside profile",
+      "set": [
+        [
+          111,
+          [
+            24
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "run crosses profile end",
+      "set": [
+        [
+          112,
+          [
+            9
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "descending bands",
+      "set": [
+        [
+          111,
+          [
+            6
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "repeated band",
+      "set": [
+        [
+          111,
+          [
+            7
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "adjacent runs",
+      "set": [
+        [
+          111,
+          [
+            8
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "zero count",
+      "set": [
+        [
+          107,
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "wrong height sum",
+      "set": [
+        [
+          107,
+          [
+            5
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "wrong age sum",
+      "set": [
+        [
+          100,
+          [
+            7
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "wrong tile total",
+      "set": [
+        [
+          16,
+          [
+            7
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "u32 height sum wraps to eight",
+      "set": [
+        [
+          107,
+          [
+            255,
+            255,
+            255,
+            255
+          ]
+        ],
+        [
+          113,
+          [
+            9
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": null,
+      "name": "unbounded cell count",
+      "set": [
+        [
+          24,
+          [
+            255,
+            255,
+            255,
+            255
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-truncated-v2.bin",
+      "length": null,
+      "name": "unbounded leaf count",
+      "set": [
+        [
+          24,
+          [
+            255,
+            255,
+            255,
+            255
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "leaf-truncated-v2.bin",
+      "length": null,
+      "name": "wrong leaf version",
+      "set": [
+        [
+          3,
+          [
+            49
+          ]
+        ]
+      ]
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": 112,
+      "name": "short second run header",
+      "set": []
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": 116,
+      "name": "short count",
+      "set": []
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": 118,
+      "name": "trailing data",
+      "set": []
+    },
+    {
+      "base": "aggregate-layers-v2.bin",
+      "length": 204,
+      "name": "oversized profile",
+      "set": []
+    }
+  ],
+  "format": 2
+}

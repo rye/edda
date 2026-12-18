@@ -198,6 +198,112 @@ and rounded to the nearest `f32`.
 Column-major arrays let gzip remove the zero high bytes of small counts and
 let the browser view each column as a typed array without copying.
 
+### Tile format 2
+
+The [Rust codec](../../edda-galaxy/src/explorer/v2.rs) supports a second
+generation format. The streaming builder and viewer still use format 1.
+Select the decoder by the generation's `format` and require matching magic
+on **every** tile. Format 2 uses `EGT2` at offset 0. The rest of the header,
+the entire leaf body, and all aggregate columns through the age counts use
+the format 1 layout and validation rules. This preserves exact leaf
+coordinates, unsigned addresses, population counts and height moments.
+
+#### Generation and band ownership
+
+For `format = 2`, add the following required field to the [manifest](#manifest).
+Require this exact array at every level, including when resuming a build.
+
+```json
+{
+	"height_edges_ly": [
+		-4096, -2048, -1536, -1024, -896, -768, -640, -512, -384, -256, -128,
+		0, 128, 256, 384, 512, 640, 768, 896, 1024, 1536, 2048, 4096
+	]
+}
+```
+
+The zero-based band number is the number of edges ≤ Y. Interior bands are
+lower-inclusive and upper-exclusive. Band 0 covers Y below −4,096 ly,
+band 23 covers Y ≥ 4,096 ly, and all heights must be finite. The tails
+retain every outlier's weight. Only leaves recover individual positions.
+The 16 central bands resolve 128 ly intervals out to ±1,024 ly. Three
+wider intervals and a tail on each side keep the total at 24 bands,
+or 96 bytes per expanded cell. Ages and heights are separate histograms.
+
+Count each deduplicated system once **before** limiting leaf records.
+Merge corresponding bands of the four finer cells to coarsen a summary.
+The [shared fixtures](../../fixtures/explorer/golden-v2.json) include
+two alternatives for the same cell. Both have eight systems, mean zero,
+deviation 600 ly and eight unknown ages. In `aggregate-layers-v2.bin`
+the four systems at each of ±600 ly occupy bands 7 and 16. In
+`aggregate-center-v2.bin` the counts in bands 3, 12 and 20 are 1, 6 and 1
+for −1,200, zero and +1,200 ly.
+
+#### Profile bytes and limits
+
+At `a + 68n`, append one profile per cell in ascending cell-index order.
+Each starts with a `u8` run count (1–12), followed immediately by that
+many runs. At run offset `p` read the following fields.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| p | u8 | First occupied band `s` |
+| p + 1 | u8 | Number of consecutive occupied bands `k` |
+| p + 2 | u32 × k | Positive counts for bands `s` through `s + k − 1`, little-endian |
+
+The next run or profile starts at `p + 2 + 4k` without padding. Use
+unaligned reads such as `DataView.getUint32(offset, true)`. Require
+`k ≥ 1`, `s + k ≤ 24` and each subsequent start **greater than** the
+previous exclusive end. This leaves at least one zero band between runs.
+Unlisted bands are zero. Sum in at least 64 bits in Rust and require equality
+with the cell's system count. Reject missing or extra bytes. The shared
+[rejection cases](../../fixtures/explorer/reject-v2.json) use the same byte
+edits and optional resize as format 1.
+
+Each profile occupies 7–99 bytes. A full run costs 99 bytes and splitting
+it saves at least four count bytes per two-byte run header. Check
+`1 ≤ n ≤ 4096` and total length in `[a + 75n, a + 167n]` before allocating
+cells. Parse runs into fixed arrays. The maximum aggregate is 692,256
+uncompressed bytes, with at most 98,304 expanded counts (393,216 bytes)
+or 688,128 bytes for the complete Rust cell array on the measured target.
+Leaves still set the global raw limit of 6,029,344 bytes. The Rust reader
+caps compressed input at 6,094,880 bytes, accepts one gzip member, and
+reads at most one byte past the raw limit to detect excess output.
+
+#### Layout comparison
+
+Run the [comparison test](../../edda-galaxy/src/explorer/v2_tests.rs) with
+`cargo test -p edda-galaxy --release --lib compare_height_layouts -- --ignored --nocapture`.
+Both synthetic grids fill 4,096 X/Z cells, with either one occupied band
+per cell or all 24. Each occupied band has 1–4 systems. The dense
+experiment appends 24 little-endian u32 counts per cell. Both decoders
+validate totals and produce identical expanded arrays. The table gives
+whole-tile bytes at gzip level 6 and one release run's median time per
+validated Rust decode over nine batches of 100, excluding inflation.
+
+| Bands per cell | Layout | Raw bytes | Gzip bytes | µs per decode |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | Format 1 | 286,752 | 29,187 | 52.3 |
+| 1 | Dense experiment | 679,968 | 39,165 | 92.8 |
+| 1 | Format 2 runs | 315,424 | 35,870 | 77.5 |
+| 24 | Format 1 | 286,752 | 81,258 | 52.3 |
+| 24 | Dense experiment | 679,968 | 124,426 | 94.0 |
+| 24 | Format 2 runs | 692,256 | 130,636 | 92.9 |
+
+Runs save 364,544 raw bytes and 3,295 gzip bytes on the sparse grid.
+The fully occupied case costs 12,288 more raw bytes and 6,210 more gzip
+bytes with similar decode time. Format 2 uses runs throughout to keep one
+layout and bound the cost of sparse tiles. Timings vary by machine.
+These fixtures do not estimate production occupancy or browser frame time.
+
+For the streaming builder, use `v2::FORMAT`, `v2::Manifest::new` and
+`Pyramid::{summarize_v2, subtree_v2, aggregate_v2, leaf_v2}`. Use
+`v2::CellSum::{add, merge}` and `v2::coarsen` for checked accumulation.
+`parts` exposes the original full-precision summary and 24 counts for
+versioned scratch storage. Restore both with `from_parts`. Format 1
+summaries alone cannot reconstruct the counts. Verify stored tiles with
+`v2::decode(&decompress(payload)?)`.
+
 ### Age buckets
 
 The build fixes `midnight`, the UTC midnight at or before the scan start, and
@@ -300,7 +406,7 @@ The pair takes up to 88% of the vertical variance. Its fixed offsets
 come from the tile and record, so the samples move with the cell.
 The three weights preserve the count and mean. This is an estimate.
 Format 1 cannot distinguish different height distributions with the
-same moments. See the [proposed height bands](../plans/EXPLORER-HEIGHT-FORMAT.md).
+same moments. [Format 2](#tile-format-2) records measured height bands.
 The analytical views use one Gaussian with the original deviation.
 
 ### Renderer

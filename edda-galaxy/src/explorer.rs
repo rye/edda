@@ -1,12 +1,14 @@
-//! Explorer tile format 1, quadtree geometry and an in-memory pyramid builder
-//! (docs/design/GALAXY-EXPLORER.md, "Tile pyramid", "Tile format 1", "Age
+//! Explorer tile formats 1 and 2, quadtree geometry and an in-memory pyramid builder
+//! (docs/design/GALAXY-EXPLORER.md, "Tile pyramid", "Tile format 1", "Tile format 2", "Age
 //! buckets" and "Manifest"). Pure except for gzip: no database access.
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{Months, NaiveDate};
-use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use flate2::{Compression, bufread::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+
+pub mod v2;
 
 pub const FORMAT: i16 = 1;
 pub const HEADER_BYTES: usize = 32;
@@ -32,6 +34,8 @@ pub const PARTITION_LEVEL: u8 = 6;
 pub const PARTITIONS: usize = 1 << (2 * PARTITION_LEVEL);
 /// Largest uncompressed tile: a full leaf at the record limit.
 pub const MAX_RAW_BYTES: usize = HEADER_BYTES + LEAF_RECORD_BYTES * MAX_LEAF_RECORDS;
+/// One gzip member with headroom for DEFLATE overhead on incompressible leaves.
+pub const MAX_PAYLOAD_BYTES: usize = MAX_RAW_BYTES + 65_536;
 const MAGIC: &[u8; 4] = b"EGT1";
 
 /// Tile `(level, x, z)` of the X/Z quadtree.
@@ -424,14 +428,7 @@ fn header(
 	Ok(())
 }
 
-/// Uncompressed leaf bytes. `systems` counts every system in the tile; a value
-/// above `records.len()` marks the tile truncated.
-///
-/// # Errors
-/// Returns an error if records are not strictly ascending by address, exceed
-/// the record limit, carry a non-finite coordinate or reserved flag bits, or
-/// if `systems` is below the record count. Only an empty root may have no records.
-pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u8>> {
+fn validate_leaf(id: TileId, systems: u64, records: &[System]) -> Result<()> {
 	let n = records.len();
 	ensure!(n <= MAX_LEAF_RECORDS, "leaf has {n} records");
 	ensure!(
@@ -452,6 +449,19 @@ pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u
 			.all(|r| r.x.is_finite() && r.y.is_finite() && r.z.is_finite() && r.flags & !3 == 0),
 		"leaf record has a non-finite coordinate or reserved flag bits"
 	);
+	Ok(())
+}
+
+/// Uncompressed leaf bytes. `systems` counts every system in the tile; a value
+/// above `records.len()` marks the tile truncated.
+///
+/// # Errors
+/// Returns an error if records are not strictly ascending by address, exceed
+/// the record limit, carry a non-finite coordinate or reserved flag bits, or
+/// if `systems` is below the record count. Only an empty root may have no records.
+pub fn encode_leaf(id: TileId, systems: u64, records: &[System]) -> Result<Vec<u8>> {
+	validate_leaf(id, systems, records)?;
+	let n = records.len();
 	let mut out = Vec::with_capacity(HEADER_BYTES + LEAF_RECORD_BYTES * n);
 	header(
 		&mut out,
@@ -491,6 +501,42 @@ pub fn quadrant_of_cell(index: u16) -> u8 {
 	u8::from(cz >= GRID / 2) * 2 + u8::from(cx >= GRID / 2)
 }
 
+fn validate_aggregate(id: TileId, child_mask: u8, n: usize) -> Result<()> {
+	ensure!((1..=GRID_CELLS).contains(&n), "aggregate has {n} cells");
+	ensure!((1..=15).contains(&child_mask), "child mask {child_mask}");
+	ensure!(id.level < MAX_LEVEL, "aggregate at the maximum level");
+	Ok(())
+}
+
+fn validate_cell(cell: &Cell, previous: Option<u16>, child_mask: u8) -> Result<()> {
+	ensure!(
+		usize::from(cell.index) < GRID_CELLS,
+		"cell index {}",
+		cell.index
+	);
+	ensure!(
+		previous.is_none_or(|index| index < cell.index),
+		"cells are not ascending"
+	);
+	ensure!(cell.systems > 0, "empty cell {}", cell.index);
+	ensure!(cell.populated <= cell.systems, "populated exceeds systems");
+	ensure!(
+		cell.mean_y.is_finite() && cell.std_y.is_finite() && cell.std_y >= 0.,
+		"cell {} has a non-finite height summary",
+		cell.index
+	);
+	ensure!(
+		cell.ages.iter().map(|&a| u64::from(a)).sum::<u64>() == u64::from(cell.systems),
+		"age buckets do not sum to the cell count"
+	);
+	ensure!(
+		child_mask & (1 << quadrant_of_cell(cell.index)) != 0,
+		"cell {} lies in a quadrant without a child",
+		cell.index
+	);
+	Ok(())
+}
+
 /// Uncompressed aggregate bytes.
 ///
 /// # Errors
@@ -498,36 +544,12 @@ pub fn quadrant_of_cell(index: u16) -> u8 {
 /// quadrant outside `child_mask`.
 pub fn encode_aggregate(id: TileId, child_mask: u8, cells: &[Cell]) -> Result<Vec<u8>> {
 	let n = cells.len();
-	ensure!((1..=GRID_CELLS).contains(&n), "aggregate has {n} cells");
-	ensure!((1..=15).contains(&child_mask), "child mask {child_mask}");
-	ensure!(id.level < MAX_LEVEL, "aggregate at the maximum level");
+	validate_aggregate(id, child_mask, n)?;
 	let mut systems = 0u64;
-	for (i, cell) in cells.iter().enumerate() {
-		ensure!(
-			usize::from(cell.index) < GRID_CELLS,
-			"cell index {}",
-			cell.index
-		);
-		ensure!(
-			i == 0 || cells[i - 1].index < cell.index,
-			"cells are not ascending"
-		);
-		ensure!(cell.systems > 0, "empty cell {}", cell.index);
-		ensure!(cell.populated <= cell.systems, "populated exceeds systems");
-		ensure!(
-			cell.mean_y.is_finite() && cell.std_y.is_finite() && cell.std_y >= 0.,
-			"cell {} has a non-finite height summary",
-			cell.index
-		);
-		ensure!(
-			cell.ages.iter().map(|&a| u64::from(a)).sum::<u64>() == u64::from(cell.systems),
-			"age buckets do not sum to the cell count"
-		);
-		ensure!(
-			child_mask & (1 << quadrant_of_cell(cell.index)) != 0,
-			"cell {} lies in a quadrant without a child",
-			cell.index
-		);
+	let mut previous = None;
+	for cell in cells {
+		validate_cell(cell, previous, child_mask)?;
+		previous = Some(cell.index);
 		systems += u64::from(cell.systems);
 	}
 	let a = aligned_aggregate_offset(n);
@@ -575,9 +597,12 @@ impl Kind {
 	}
 }
 
-/// A decoded tile.
+/// A decoded format-1 tile.
+pub type Tile = Decoded<Cell>;
+
+/// Both versions have identical leaves and different aggregate cell types.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Tile {
+pub enum Decoded<C> {
 	Leaf {
 		id: TileId,
 		systems: u64,
@@ -588,11 +613,11 @@ pub enum Tile {
 		id: TileId,
 		systems: u64,
 		child_mask: u8,
-		cells: Vec<Cell>,
+		cells: Vec<C>,
 	},
 }
 
-impl Tile {
+impl<C> Decoded<C> {
 	#[must_use]
 	pub fn id(&self) -> TileId {
 		match self {
@@ -613,6 +638,20 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+	fn records(&self, n: usize) -> Vec<System> {
+		let base = HEADER_BYTES;
+		(0..n)
+			.map(|i| System {
+				address: self.u64(base + 8 * i),
+				x: self.f32(base + 8 * n + 12 * i),
+				y: self.f32(base + 8 * n + 12 * i + 4),
+				z: self.f32(base + 8 * n + 12 * i + 8),
+				day: self.u16(base + 20 * n + 2 * i),
+				flags: self.bytes[base + 22 * n + i],
+			})
+			.collect()
+	}
+
 	fn u16(&self, at: usize) -> u16 {
 		u16::from_le_bytes([self.bytes[at], self.bytes[at + 1]])
 	}
@@ -633,8 +672,20 @@ impl Reader<'_> {
 /// # Errors
 /// Returns an error for any malformed input.
 pub fn decode(bytes: &[u8]) -> Result<Tile> {
-	ensure!(bytes.len() >= HEADER_BYTES, "tile shorter than its header");
-	ensure!(&bytes[..4] == MAGIC, "tile magic is not EGT1");
+	decode_as(bytes, *MAGIC, 0..=0, |cell, _| Ok(cell))
+}
+
+fn decode_as<C>(
+	bytes: &[u8],
+	magic: [u8; 4],
+	extra_per_cell: std::ops::RangeInclusive<usize>,
+	read_cell: impl Fn(Cell, &mut &[u8]) -> Result<C>,
+) -> Result<Decoded<C>> {
+	ensure!(
+		(HEADER_BYTES..=MAX_RAW_BYTES).contains(&bytes.len()),
+		"invalid tile length"
+	);
+	ensure!(bytes[..4] == magic, "wrong tile format");
 	let r = Reader { bytes };
 	let (kind, level, flags, child_mask) = (bytes[4], bytes[5], bytes[6], bytes[7]);
 	let id = TileId {
@@ -671,20 +722,9 @@ pub fn decode(bytes: &[u8]) -> Result<Tile> {
 				},
 				"leaf system count disagrees with its records"
 			);
-			let base = HEADER_BYTES;
-			let records: Vec<System> = (0..n)
-				.map(|i| System {
-					address: r.u64(base + 8 * i),
-					x: r.f32(base + 8 * n + 12 * i),
-					y: r.f32(base + 8 * n + 12 * i + 4),
-					z: r.f32(base + 8 * n + 12 * i + 8),
-					day: r.u16(base + 20 * n + 2 * i),
-					flags: bytes[base + 22 * n + i],
-				})
-				.collect();
-			// Re-encoding applies the remaining record checks.
-			encode_leaf(id, systems, &records)?;
-			Ok(Tile::Leaf {
+			let records = r.records(n);
+			validate_leaf(id, systems, &records)?;
+			Ok(Decoded::Leaf {
 				id,
 				systems,
 				truncated,
@@ -694,36 +734,42 @@ pub fn decode(bytes: &[u8]) -> Result<Tile> {
 		1 => {
 			ensure!(flags == 0, "aggregate is flagged truncated");
 			ensure!(usize::from(buckets) == BUCKETS, "aggregate buckets");
-			ensure!((1..=GRID_CELLS).contains(&n), "aggregate has {n} cells");
+			validate_aggregate(id, child_mask, n)?;
 			let a = aligned_aggregate_offset(n);
+			let end = a + AGGREGATE_RECORD_BYTES * n;
 			ensure!(
-				bytes.len() == a + AGGREGATE_RECORD_BYTES * n,
+				(end + extra_per_cell.start() * n..=end + extra_per_cell.end() * n)
+					.contains(&bytes.len()),
 				"aggregate length"
 			);
 			ensure!(
 				bytes[HEADER_BYTES + 2 * n..a].iter().all(|&b| b == 0),
 				"aggregate padding is not zero"
 			);
-			let cells: Vec<Cell> = (0..n)
-				.map(|i| {
-					let mut ages = [0; BUCKETS];
-					for (b, age) in ages.iter_mut().enumerate() {
-						*age = r.u32(a + 16 * n + 4 * (b * n + i));
-					}
-					Cell {
-						index: r.u16(HEADER_BYTES + 2 * i),
-						mean_y: r.f32(a + 4 * i),
-						std_y: r.f32(a + 4 * n + 4 * i),
-						systems: r.u32(a + 8 * n + 4 * i),
-						populated: r.u32(a + 12 * n + 4 * i),
-						ages,
-					}
-				})
-				.collect();
-			// Re-encoding applies every remaining structural check.
-			let again = encode_aggregate(id, child_mask, &cells)?;
-			ensure!(again == bytes, "aggregate header disagrees with its cells");
-			Ok(Tile::Aggregate {
+			let mut extra = &bytes[end..];
+			let mut previous = None;
+			let mut total = 0u64;
+			let mut cells = Vec::with_capacity(n);
+			for i in 0..n {
+				let cell = Cell {
+					index: r.u16(HEADER_BYTES + 2 * i),
+					mean_y: r.f32(a + 4 * i),
+					std_y: r.f32(a + 4 * n + 4 * i),
+					systems: r.u32(a + 8 * n + 4 * i),
+					populated: r.u32(a + 12 * n + 4 * i),
+					ages: std::array::from_fn(|b| r.u32(a + 16 * n + 4 * (b * n + i))),
+				};
+				validate_cell(&cell, previous, child_mask)?;
+				previous = Some(cell.index);
+				total += u64::from(cell.systems);
+				cells.push(read_cell(cell, &mut extra)?);
+			}
+			ensure!(extra.is_empty(), "trailing aggregate bytes");
+			ensure!(
+				total == systems,
+				"aggregate header disagrees with its cells"
+			);
+			Ok(Decoded::Aggregate {
 				id,
 				systems,
 				child_mask,
@@ -749,11 +795,18 @@ pub fn compress(raw: &[u8]) -> Result<Vec<u8>> {
 /// # Errors
 /// Returns an error for invalid gzip or an oversized tile.
 pub fn decompress(payload: &[u8]) -> Result<Vec<u8>> {
+	ensure!(
+		payload.len() <= MAX_PAYLOAD_BYTES,
+		"compressed tile is too large"
+	);
 	let mut raw = Vec::new();
-	GzDecoder::new(payload)
+	let mut decoder = GzDecoder::new(payload);
+	decoder
+		.by_ref()
 		.take(MAX_RAW_BYTES as u64 + 1)
 		.read_to_end(&mut raw)?;
 	ensure!(raw.len() <= MAX_RAW_BYTES, "tile payload is too large");
+	ensure!(decoder.into_inner().is_empty(), "trailing gzip data");
 	Ok(raw)
 }
 
@@ -852,11 +905,24 @@ impl Pyramid {
 		systems: &[System],
 		emit: &mut dyn FnMut(Encoded) -> Result<()>,
 	) -> Result<()> {
+		self.subtree_with(id, systems, emit, &|id, rows, mask| match mask {
+			None => self.leaf(id, rows),
+			Some(mask) => self.aggregate(id, &self.summarize(rows, id.level), mask),
+		})
+	}
+
+	fn subtree_with(
+		&self,
+		id: TileId,
+		systems: &[System],
+		emit: &mut dyn FnMut(Encoded) -> Result<()>,
+		encode: &impl Fn(TileId, &[System], Option<u8>) -> Result<Encoded>,
+	) -> Result<()> {
 		if systems.is_empty() {
 			return Ok(());
 		}
 		if systems.len() <= self.leaf_cap || id.level >= self.max_level {
-			return emit(self.leaf(id, systems)?);
+			return emit(encode(id, systems, None)?);
 		}
 		let mut children: [Vec<System>; 4] = Default::default();
 		for system in systems {
@@ -870,9 +936,9 @@ impl Pyramid {
 			.enumerate()
 			.filter(|(_, c)| !c.is_empty())
 			.fold(0u8, |mask, (i, _)| mask | 1 << i);
-		emit(self.aggregate(id, &self.summarize(systems, id.level), mask)?)?;
+		emit(encode(id, systems, Some(mask))?)?;
 		for (i, child) in (0u8..).zip(&children) {
-			self.subtree(id.child(i), child, emit)?;
+			self.subtree_with(id.child(i), child, emit, encode)?;
 		}
 		Ok(())
 	}

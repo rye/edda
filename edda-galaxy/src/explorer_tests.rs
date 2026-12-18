@@ -2,6 +2,9 @@ use super::*;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+#[path = "explorer/v2_tests.rs"]
+mod height;
+
 fn date(text: &str) -> NaiveDate {
 	NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("date")
 }
@@ -708,6 +711,15 @@ fn rejections(dir: &std::path::Path) -> Result<Value> {
 			None,
 		),
 	];
+	reject_cases(dir, cases, FORMAT, decode)
+}
+
+fn reject_cases<T>(
+	dir: &std::path::Path,
+	cases: Vec<Case>,
+	format: i16,
+	decode: fn(&[u8]) -> Result<T>,
+) -> Result<Value> {
 	let mut out = Vec::new();
 	for (name, base, edits, length) in cases {
 		let mut bytes = std::fs::read(dir.join(base))?;
@@ -722,7 +734,7 @@ fn rejections(dir: &std::path::Path) -> Result<Value> {
 		out.push(json!({"name": name, "base": base, "length": length,
 			"set": edits.iter().map(|(at, value)| json!([at, value])).collect::<Vec<_>>()}));
 	}
-	Ok(json!({"format": FORMAT, "cases": out}))
+	Ok(json!({"format": format, "cases": out}))
 }
 
 #[test]

@@ -1,12 +1,12 @@
-// Synthetic explorer tiles: a format-1 encoder and a pyramid builder that
+// Synthetic explorer tiles: encoders and a pyramid builder that
 // follows docs/design/GALAXY-EXPLORER.md, for tests only.
 import {
-	aggregateBuckets, aggregateRecordBytes, alignedAggregateOffset, dayMs, decodeTile, gridSize, headerBytes, leafRecordBytes,
+	aggregateBuckets, aggregateRecordBytes, alignedAggregateOffset, dayMs, decodeTile, gridSize, headerBytes, heightEdges, leafRecordBytes, type TileFormat,
 	maxLeafRecords, maxTileLevel, parseManifest, tileKey, unknownBucket, unknownDay, type Manifest, type Tile, type TileId,
 } from "../src/next/explorer/tile-format";
 
 export interface SyntheticSystem { address: bigint; x: number; y: number; z: number; seenDay: number; flags: number }
-export interface SyntheticCell { index: number; meanY: number; stdY: number; systems: number; populated: number; ages: readonly number[] }
+export interface SyntheticCell { index: number; meanY: number; stdY: number; systems: number; populated: number; ages: readonly number[]; heights?: readonly number[] }
 
 function header(bytes: ArrayBuffer, kind: 1 | 2, tile: TileId, flags: number, childMask: number, systems: bigint, count: number, buckets: number) {
 	const view = new DataView(bytes);
@@ -24,11 +24,12 @@ function header(bytes: ArrayBuffer, kind: 1 | 2, tile: TileId, flags: number, ch
 }
 
 /** Leaf bytes; records must already be in ascending address order. */
-export function encodeLeaf(tile: TileId, records: readonly SyntheticSystem[], options: { systems?: bigint } = {}) {
+export function encodeLeaf(tile: TileId, records: readonly SyntheticSystem[], options: { systems?: bigint; format?: TileFormat } = {}) {
 	const n = records.length;
 	const bytes = new ArrayBuffer(headerBytes + leafRecordBytes * n);
 	const systems = options.systems ?? BigInt(n);
 	const view = header(bytes, 2, tile, systems > BigInt(n) ? 1 : 0, 0, systems, n, 0);
+	if (options.format === 2) view.setUint8(3, 0x32);
 	records.forEach((record, i) => {
 		view.setBigUint64(headerBytes + 8 * i, record.address, true);
 		view.setFloat32(headerBytes + 8 * n + 12 * i, record.x, true);
@@ -44,9 +45,27 @@ export function encodeLeaf(tile: TileId, records: readonly SyntheticSystem[], op
 export function encodeAggregate(tile: TileId, childMask: number, cells: readonly SyntheticCell[]) {
 	const n = cells.length;
 	const a = alignedAggregateOffset(n);
-	const bytes = new ArrayBuffer(a + aggregateRecordBytes * n);
+	const profiles: number[] = [];
+	for (const { heights } of cells) if (heights) {
+		const runs = profiles.push(0) - 1;
+		for (let b = 0; b < heights.length;) {
+			if (!heights[b]) { b++; continue; }
+			profiles[runs]++;
+			const length = profiles.push(b, 0) - 1;
+			while (heights[b]) {
+				const count = heights[b++];
+				profiles[length]++;
+				profiles.push(count & 255, count >>> 8 & 255, count >>> 16 & 255, count >>> 24);
+			}
+		}
+	}
+	const bytes = new ArrayBuffer(a + aggregateRecordBytes * n + profiles.length);
 	const systems = cells.reduce((total, cell) => total + BigInt(cell.systems), 0n);
 	const view = header(bytes, 1, tile, 0, childMask, systems, n, aggregateBuckets);
+	if (profiles.length) {
+		view.setUint8(3, 0x32);
+		new Uint8Array(bytes, a + aggregateRecordBytes * n).set(profiles);
+	}
 	cells.forEach((cell, i) => {
 		view.setUint16(headerBytes + 2 * i, cell.index, true);
 		view.setFloat32(a + 4 * i, cell.meanY, true);
@@ -113,12 +132,13 @@ export interface Pyramid {
  * `maxLevel` is a leaf (truncated to the lowest `maxLeafRecords` addresses),
  * otherwise an aggregate whose cells summarize every system below it.
  */
-export function buildPyramid(systems: readonly SyntheticSystem[], options: { leafCap?: number; maxLevel?: number; maxLeafRecords?: number; y?: { min: number; max: number } } = {}): Pyramid {
+export function buildPyramid(systems: readonly SyntheticSystem[], options: { format?: TileFormat; leafCap?: number; maxLevel?: number; maxLeafRecords?: number; y?: { min: number; max: number } } = {}): Pyramid {
+	const format = options.format ?? 1;
 	const leafCap = options.leafCap ?? 4096;
 	const maxLevel = options.maxLevel ?? maxTileLevel;
 	const leafLimit = options.maxLeafRecords ?? maxLeafRecords;
-	const json = manifestJson({ leaf_cap: leafCap, max_level: maxLevel, ...options.y && { y: options.y } });
-	const manifest = parseManifest(json);
+	const json = manifestJson({ ...format === 2 && { height_edges_ly: heightEdges }, leaf_cap: leafCap, max_level: maxLevel, ...options.y && { y: options.y } });
+	const manifest = parseManifest(json, format);
 	const { x0, z0, edgeLy } = manifest.root;
 	const placed = systems.filter(s => s.x >= x0 && s.x < x0 + edgeLy && s.z >= z0 && s.z < z0 + edgeLy)
 		.sort((a, b) => a.address < b.address ? -1 : a.address > b.address ? 1 : 0);
@@ -130,7 +150,7 @@ export function buildPyramid(systems: readonly SyntheticSystem[], options: { lea
 		const minZ = z0 + tile.z * edge;
 		if (members.length <= leafCap || tile.level === maxLevel) {
 			const kept = members.slice(0, leafLimit);
-			bytes.set(tileKey(tile), encodeLeaf(tile, kept, { systems: BigInt(members.length) }));
+			bytes.set(tileKey(tile), encodeLeaf(tile, kept, { format, systems: BigInt(members.length) }));
 			counts.leaf++;
 			return;
 		}
@@ -153,7 +173,9 @@ export function buildPyramid(systems: readonly SyntheticSystem[], options: { lea
 		const cells = [...sums.entries()].sort((a, b) => a[0] - b[0]).map(([index, entry]) => {
 			const mean = entry.sum / entry.n;
 			const variance = entry.ys.reduce((total, y) => total + (y - mean) ** 2, 0) / entry.n;
-			return { index, meanY: mean, stdY: Math.sqrt(variance), systems: entry.n, populated: entry.populated, ages: entry.ages };
+			const heights = format === 2 ? Array(heightEdges.length + 1).fill(0) : undefined;
+			if (heights) for (const y of entry.ys) heights[heightEdges.filter(edge => edge <= y).length]++;
+			return { index, heights, meanY: mean, stdY: Math.sqrt(variance), systems: entry.n, populated: entry.populated, ages: entry.ages };
 		});
 		let mask = 0;
 		children.forEach((child, i) => { if (child.length) mask |= 1 << i; });
@@ -168,11 +190,11 @@ export function buildPyramid(systems: readonly SyntheticSystem[], options: { lea
 	json.outside = String(systems.length - placed.length);
 	json.tiles = counts;
 	const tiles = new Map<string, Tile>();
-	for (const [key, value] of bytes) tiles.set(key, decodeTile(value));
+	for (const [key, value] of bytes) tiles.set(key, decodeTile(value, undefined, format));
 	const loads: string[] = [];
 	const lookup = (key: string) => tiles.get(key) ?? "absent";
 	return {
-		manifest: parseManifest(json), manifestJson: json, bytes, tiles, lookup, loads, placed,
+		manifest: parseManifest(json, format), manifestJson: json, bytes, tiles, lookup, loads, placed,
 		loadTile: async key => {
 			loads.push(key);
 			return lookup(key);

@@ -38,7 +38,7 @@ const fixtureSystems = [
 	{ address: 1004n, x: 400, y: 20, z: 600, seenDay: today - 500, flags: 0 },
 ];
 
-type Explorer = { status: "not_built" | "migration_required" | "unavailable" } | { status: "available"; pyramid: Pyramid };
+type Explorer = { status: "not_built" | "migration_required" | "unavailable" } | { status: "available"; pyramid: Pyramid; generation?: string; format?: 1 | 2 };
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
@@ -78,11 +78,11 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 				const feed = options.explorer;
 				if (feed.status !== "available") return Response.json(feed);
 				return Response.json({
-					status: "available", generation: "7", format: 1, started_at: "2026-12-12T10:00:00.000000Z",
+					status: "available", generation: feed.generation ?? "7", format: feed.format ?? 1, started_at: "2026-12-12T10:00:00.000000Z",
 					completed_at: "2026-12-12T11:00:00.000000Z", manifest: feed.pyramid.manifestJson,
 				});
 			}
-			const tile = url.pathname.match(/^\/v1\/dashboard\/galaxy\/explorer\/tiles\/7\/(\d+)\/(\d+)\/(\d+)$/);
+			const tile = url.pathname.match(/^\/v1\/dashboard\/galaxy\/explorer\/tiles\/\d+\/(\d+)\/(\d+)\/(\d+)$/);
 			if (tile && options.explorer.status === "available") {
 				if (options.busyOnce) {
 					options.busyOnce = false;
@@ -366,10 +366,28 @@ test("the tile staleness search lists the nearest stale systems and a row flies 
 		});
 });
 
+test("a new generation replaces the whole map even when the root has the same key and manifest", async () => {
+	const options: { explorer: Explorer } = { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } };
+	await explorer("/explorer?m=3d&t=100,10,200&d=100&yaw=0&pitch=45", options, async ({ get, waitFor, client, fetched, pointer, search }) => {
+		const ready = () => get(".explorer-status")!.textContent!.includes("1 tile · 4 points");
+		await waitFor(ready);
+		for (const [generation, offset] of [["8", 1000n], ["9", 2000n]] as const) {
+			const next = fixtureSystems.map(row => ({ ...row, address: row.address + offset }));
+			options.explorer = { status: "available", generation, format: 2, pyramid: buildPyramid(next, { format: 2 }) };
+			await act(async () => { await client.invalidateQueries({ queryKey: ["explorer-manifest"] }); });
+			await waitFor(() => tileRequests(fetched).includes(`/v1/dashboard/galaxy/explorer/tiles/${generation}/0/0/0`) && ready());
+		}
+		const canvas = get("canvas.explorer-map")!;
+		await pointer(canvas, "pointerdown", 480, 320);
+		await pointer(canvas, "pointerup", 480, 320);
+		await waitFor(() => search().system === "3001");
+	});
+});
+
 test("a transient unavailable manifest keeps the drawn generation, and a definite state replaces it", async () => {
 	const options: { explorer: Explorer } = { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) } };
 	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", options, async ({ get, waitFor, client, fetched }) => {
-		const manifests = () => fetched.filter(entry => entry.path === "/v1/dashboard/galaxy/explorer").length;
+		const manifests = () => fetched.filter(entry => entry.path === "/v1/dashboard/galaxy/explorer?formats=1,2").length;
 		const refetch = () => act(async () => { await client.invalidateQueries({ queryKey: ["explorer-manifest"] }); });
 		await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
 		const requests = tileRequests(fetched).length;

@@ -83,9 +83,9 @@ export function useFineDensity(g: ReturnType<typeof geometry>, map: DensityGrid,
 			const wanted = feed.status === "available" && tileBox(feed.manifest, JSON.parse(key!));
 			if (feed.status !== "available" || !wanted) return;
 			const held = tiles.current;
-			if (held?.cache.generation !== feed.generation || held.token !== token || held.revision !== revision) {
+			if (held?.cache.generation !== feed.generation || held.cache.format !== feed.format || held.token !== token || held.revision !== revision) {
 				held?.cache.dispose();
-				tiles.current = { cache: new TileCache(feed.generation, tileFetcher(token, () => refused.current?.())), token, revision };
+				tiles.current = { cache: new TileCache(feed.generation, feed.format, tileFetcher(token, () => refused.current?.())), token, revision };
 			}
 			const { cache } = tiles.current!;
 			return loadGrid(feed.manifest, wanted, name => cache.load(name), signal);

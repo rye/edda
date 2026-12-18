@@ -141,7 +141,7 @@ test("a box of tiles counts every system in it once", async () => {
 	}
 	// A moved box reads only tiles that the cache does not have.
 	const paths: string[] = [];
-	const cache = new TileCache("1", async path => {
+	const cache = new TileCache("1", 1, async path => {
 		paths.push(path);
 		return pyramid.bytes.get(path.split("/").slice(-3).join("/")) ?? "absent";
 	});
@@ -470,11 +470,11 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				const originalFetch = globalThis.fetch;
 				let available = true;
 				globalThis.fetch = Object.assign(async (input: URL | string | Request) => {
-					const { pathname } = new URL(String(input), "http://fixture.test");
-					if (pathname === explorerFeedPath) return Response.json(available ? {
+					const { pathname, search } = new URL(String(input), "http://fixture.test");
+					if (pathname + search === explorerFeedPath) return Response.json(available ? {
 						status: "available", generation: "4", format: 1, started_at: "2026-12-13T01:00:00Z", completed_at: null, manifest: pyramid.manifestJson,
 					} : { status: "unavailable" });
-					expect(pathname).toStartWith(`${explorerFeedPath}/tiles/4/`);
+					expect(pathname).toStartWith(`${explorerFeedPath.split("?")[0]}/tiles/4/`);
 					const bytes = pyramid.bytes.get(pathname.split("/").slice(-3).join("/"));
 					return new Response(bytes ?? null, { status: bytes ? 200 : 404 });
 				}, { preconnect: originalFetch.preconnect });

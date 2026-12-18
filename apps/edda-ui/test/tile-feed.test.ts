@@ -110,6 +110,9 @@ test("the manifest reports each state and passes the stored JSON through", async
 	expect(await response.text()).toBe('{"status":"not_built"}');
 	generation = "migration_required";
 	expect(await (await fetch(url(manifestPath), { headers: auth })).text()).toBe('{"status":"not_built"}');
+	// The server forwards the preference and does not reuse a legacy read.
+	expect(await (await fetch(url(manifestPath + "?formats=1,2"), { headers: auth })).text()).toBe('{"status":"migration_required"}');
+	expect((await fetch(url(manifestPath + "?formats=3"), { headers: auth })).status).toBe(400);
 	const head = await fetch(url(manifestPath), { method: "HEAD", headers: auth });
 	expect(head.status).toBe(200);
 	expect(await head.text()).toBe("");

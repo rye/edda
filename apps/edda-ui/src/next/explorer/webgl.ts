@@ -60,7 +60,8 @@ void main() {
 	float detail = cell ? 1. : visibility[int(-stats.z) - 1];
 `;
 
-const cloudVertex = header + `out vec2 offset;
+const cloudVertex = header + `uniform bool splitCells;
+out vec2 offset;
 flat out vec4 weight;
 ` + common + `
 	if (realistic && resolved * detail >= 1.) return;
@@ -74,7 +75,7 @@ flat out vec4 weight;
 	float ground = cell ? max(1.75, 0.56 * edge * max(1., inversesqrt(stats.x))) : 0.;
 	float vertical = cell && !orthographic ? stats.y * k : 0.;
 	float share = 1.;
-	if (cell && realistic && !orthographic) {
+	if (cell && splitCells) {
 		// Three instances share the same cell. Keep their center of mass
 		// fixed and subtract the pair's variance from the kernel variance.
 		int side = gl_InstanceID % 3 - 1;
@@ -467,7 +468,9 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				scene(cloud);
 				gl.blendFunc(gl.ONE, gl.ONE);
 				gl.enable(gl.BLEND);
-				if (real && !flat && frame.cells) {
+				const split = real && !flat && !frame.measured && frame.cells > 0;
+				gl.uniform1i(cloud.uniform("splitCells"), +split);
+				if (split) {
 					if (leaves) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, leaves);
 					bind(buffer, leaves);
 					for (let i = 0; i < 5; i++) gl.vertexAttribDivisor(i, 3);
@@ -503,7 +506,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 					gl.drawArraysInstanced(gl.POINTS, 0, maxCellStars, frame.cells);
 				}
 			}
-			if (real && !flat && root && camera.distance > 3000) {
+			if (real && !flat && root && !root.heights && camera.distance > 3000) {
 				bind(dustBuffer);
 				if (root !== uploadedDust) {
 					gl.bufferData(gl.ARRAY_BUFFER, packDust(root), gl.STATIC_DRAW);

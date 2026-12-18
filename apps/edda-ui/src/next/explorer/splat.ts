@@ -7,12 +7,12 @@
 import { drawFadeFrom, projection, unproject, type Camera, type ScreenPoint, type Vec3, type Viewport } from "./camera";
 import { ageValue, cellAt, cellCenter, cellQuadrant, layerFromAggregate, staleCount, unknownCount, type AgeThreshold, type CellLayer } from "./layers";
 import type { DrawTile } from "./select";
-import { dayMs, tileEdge, unknownDay, type LeafTile, type Manifest } from "./tile-format";
+import { bands, dayMs, heightEdges, tileEdge, unknownDay, type LeafTile, type Manifest } from "./tile-format";
 import type { StellarLight } from "./stellar";
 import type { Layer } from "./url-state";
 
 export type FrameSource =
-	| { kind: "cells"; key: string; layer: CellLayer; hidden: number }
+	| { kind: "cells"; key: string; layer: CellLayer; hidden: number; profile?: BandProfile }
 	| { kind: "points"; key: string; detail?: number; tile: LeafTile; edgeLy: number; centerX: number; centerZ: number; dayEpochMs: number; edgeDays: readonly number[] };
 
 /**
@@ -37,10 +37,20 @@ export interface FrameStyle {
 export const frameMode = ({ layer, threshold }: Pick<FrameStyle, "layer" | "threshold">): FrameMode =>
 	threshold ? "stale" : layer === "age" ? "age" : layer === "density" ? "density" : "realistic";
 
+interface BandProfile {
+	counts: Uint32Array;
+	capacity: number;
+	mergeLy: number;
+	range: Manifest["y"];
+}
+
 /** Draw sources for a selection, in selection order. */
 export function frameSources(manifest: Manifest, draws: readonly DrawTile[]): FrameSource[] {
-	return draws.map(({ key, tile, hidden, detail }) => {
-		if (tile.kind === "aggregate") return { kind: "cells", key, layer: layerFromAggregate(manifest, tile), hidden };
+	return draws.map(({ key, tile, hidden, detail, mergeLy, points }) => {
+		if (tile.kind === "aggregate") return {
+			kind: "cells", key, layer: layerFromAggregate(manifest, tile), hidden,
+			profile: tile.heights && mergeLy !== undefined ? { counts: tile.heights, capacity: points, mergeLy, range: manifest.y } : undefined,
+		};
 		const edgeLy = tileEdge(manifest, tile.level);
 		return {
 			kind: "points", key, tile, detail, edgeLy, dayEpochMs: manifest.dayEpochMs, edgeDays: manifest.ageEdgeDays,
@@ -53,12 +63,13 @@ export const gridSource = (layer: CellLayer): FrameSource => ({ kind: "cells", k
 
 /**
  * World items with their weights: one per leaf system and one per visible
- * aggregate cell, at the cell's center and mean height. Channels are
+ * aggregate cell or merged band. Channels are
  * density `[systems]`, age `[systems, known, known × age]` and stale
  * `[systems, known, stale]`.
  */
 export interface Frame {
 	mode: FrameMode;
+	measured: boolean;
 	/** Changes when this reusable buffer is rebuilt. */
 	revision: number;
 	/** Classified leaf stars, keyed by frame index. */
@@ -93,7 +104,7 @@ export interface Frame {
 
 export function createFrame(): Frame {
 	return {
-		mode: "density", revision: 0, lights: new Map(), channels: 1, count: 0, cells: 0, sources: [], minY: -Infinity, maxY: Infinity,
+		mode: "density", measured: false, revision: 0, lights: new Map(), channels: 1, count: 0, cells: 0, sources: [], minY: -Infinity, maxY: Infinity,
 		x: new Float32Array(0), y: new Float32Array(0), z: new Float32Array(0), spread: new Float32Array(0), size: new Float32Array(0), crowd: new Float32Array(0),
 		c0: new Float32Array(0), c1: new Float32Array(0), c2: new Float32Array(0),
 		record: new Int32Array(0), start: new Int32Array(0), end: new Int32Array(0), seeds: new Uint32Array(0),
@@ -269,15 +280,59 @@ function leafAgeWeights(edges: readonly number[]) {
 	return values;
 }
 
+/** Emit a single sample per occupied interval, merging adjacent intervals
+ * only while the whole group projects below one pixel. Accumulate moments
+ * before rounding to the frame buffers. A single occupied band already
+ * has an exact mean and deviation in the shared summary. */
+function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandProfile, crowd: Float32Array, hidden: number) {
+	const { range, counts, mergeLy } = profile;
+	const centers = new Float64Array(bands), variances = new Float64Array(bands);
+	for (let b = 0; b < bands; b++) {
+		const low = Math.max(range.min, heightEdges[b - 1] ?? range.min);
+		const high = Math.min(range.max, heightEdges[b] ?? range.max);
+		centers[b] = (low + high) / 2;
+		variances[b] = (high - low) ** 2 / 12;
+	}
+	const size = layer.cellLy;
+	for (let i = 0; i < layer.count; i++) {
+		if (hidden & 1 << cellQuadrant(layer, i)) continue;
+		const base = bands * i;
+		for (let b = 0; b < bands;) {
+			if (!counts[base + b]) { b++; continue; }
+			const first = b;
+			let weight = 0, sum = 0, square = 0;
+			do {
+				const count = counts[base + b], y = centers[b];
+				weight += count;
+				sum += count * y;
+				square += count * (variances[b] + y * y);
+				b++;
+			} while (b < bands && counts[base + b] && centers[b] - centers[first] < mergeLy);
+			const single = b === first + 1 && weight === layer.systems[i];
+			frame.x[n] = layer.originX + (layer.cellX[i] + 0.5) * size;
+			frame.z[n] = layer.originZ + (layer.cellZ[i] + 0.5) * size;
+			frame.y[n] = single ? layer.meanY[i] : sum / weight;
+			frame.spread[n] = single ? layer.stdY[i] : Math.sqrt(Math.max(0, square / weight - (sum / weight) ** 2));
+			frame.size[n] = size;
+			frame.crowd[n] = crowd[i];
+			frame.record[n] = i;
+			frame.c0[n++] = weight;
+		}
+	}
+	return n;
+}
+
 /** Fills `frame` from sources. Cells in hidden quadrants are skipped. */
 export function buildFrame(frame: Frame, sources: readonly FrameSource[], style: FrameStyle): Frame {
 	const mode = frameMode(style);
 	frame.revision++;
+	frame.measured = mode === "realistic" && sources.some(source => source.kind === "cells" && source.profile);
 	frame.lights.clear();
 	const threshold = style.threshold;
 	let total = 0;
 	for (const source of sources) {
 		if (source.kind === "points") total += source.tile.count;
+		else if (frame.measured && source.profile) total += source.profile.capacity;
 		else if (!source.hidden) total += source.layer.count;
 		else for (let i = 0; i < source.layer.count; i++) if (!(source.hidden & 1 << cellQuadrant(source.layer, i))) total++;
 	}
@@ -327,6 +382,8 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 					c2[n] = ageWeights ? ageWeights[day] : day < edgeDay ? 1 : 0;
 				}
 			}
+		} else if (frame.measured && source.profile) {
+			n = appendBands(frame, n, source.layer, source.profile, cellCrowding(source.layer), source.hidden);
 		} else {
 			const { layer, hidden } = source;
 			const size = layer.cellLy;
@@ -854,7 +911,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					const ground = 0.56 * footprint / Math.sqrt(Math.min(1, crowd[i]));
 					const floor = Math.max(0.65, 2.1 * cs);
 					const sx = Math.max(floor, ground);
-					const variance = state.disk ? splitVariance * smooth((column / sx - 0.5) / 1.5) : 0;
+					const variance = state.disk && !frame.measured ? splitVariance * smooth((column / sx - 0.5) / 1.5) : 0;
 					const sy = Math.sqrt(Math.max(floor * floor, ground * ground * sink * sink) + column * column * (1 - variance));
 					// Bound work on very tall columns without changing detail abruptly
 					// as other tiles arrive. Blend at fractional pyramid levels.

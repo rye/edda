@@ -116,7 +116,7 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 				if (!read) return secured(null, 405, { allow: "GET, HEAD" });
 				if (!access.allows(request.headers, { method: request.method, path, native: true })) return secured(null, 401);
 				if (tile) return galaxyFeeds.explorer.tile(path.slice(explorerTilesPrefix.length), head);
-				if (!feed) return galaxyFeeds.explorer.manifest(head);
+				if (!feed) return galaxyFeeds.explorer.manifest(head, incoming.searchParams);
 				const { body, status } = await feed(incoming.searchParams);
 				return json(head ? "" : body, status);
 			}

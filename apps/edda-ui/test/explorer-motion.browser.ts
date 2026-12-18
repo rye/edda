@@ -1,5 +1,6 @@
 // Browser-only pixel check. Bundle this entry with Bun and load the script
 // after <body> on a local page. No server or live galaxy data required.
+import { heightSweep } from "./explorer-height-sweep";
 import { project, projection, type Camera } from "../src/next/explorer/camera";
 import { ageTable, buildFrame, createFrame, densityTable, frameSources, populatedPixel, unknownPixel, type FrameStyle } from "../src/next/explorer/splat";
 import { createGalaxyGL } from "../src/next/explorer/webgl";
@@ -163,6 +164,14 @@ for (const share of [0, 0.5, 1]) {
 }
 images.dispose();
 if (profile(5).some((v, i) => v !== edge[i])) throw new Error("Fade changed subsequent draw");
+const heights = heightSweep((frame, camera) => {
+	if (!gpu.draw(frame, camera, viewport, 1)) throw new Error("Height sweep draw failed");
+	const rgba = new Uint8Array(viewport.width * viewport.height * 4);
+	gl.readPixels(0, 0, viewport.width, viewport.height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+	if (gl.getError() !== gl.NO_ERROR) throw new Error("Height sweep read failed");
+	return rgba;
+});
+document.body.append(JSON.stringify(heights));
 gpu.dispose();
 document.body.append(JSON.stringify({ transitions, changedPixels }));
 if (transitions < 20 || changedPixels) throw new Error("Unstable round trip");

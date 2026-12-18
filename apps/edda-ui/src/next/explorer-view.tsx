@@ -24,7 +24,7 @@ import { createGalaxyGL } from "./explorer/webgl";
 import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
-import { diskBudgets, diskMoving, hazeBudgets, motionBudgets, selectTiles, type Selection } from "./explorer/select";
+import { diskBudgets, diskMoving, drawSignature, hazeBudgets, motionBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
 	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, hazeStops, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
@@ -80,6 +80,7 @@ function useExplorerFeed({ token, revision, onRefused }: Credentials) {
 	const last = useRef<{ revision: number; feed: Available }>(undefined);
 	const data = query.data;
 	if (data?.status === "available") last.current = { revision, feed: data };
+	else if (data && data.status !== "unavailable") last.current = undefined;
 	const kept = last.current?.revision === revision ? last.current.feed : undefined;
 	return { feed: data?.status === "unavailable" && kept ? kept : data, failed: query.isError };
 }
@@ -154,17 +155,18 @@ function Explorer({ coverage, explorer, credentials }: {
 	const tileBump = useRef(0);
 	const feed = explorer.feed;
 	const generation = feed?.status === "available" ? feed.generation : undefined;
+	const format = feed?.status === "available" ? feed.format : undefined;
 	const refusedRef = useRef(credentials.onRefused);
 	refusedRef.current = credentials.onRefused;
 	const { token, revision } = credentials;
-	// One cache per generation and credential; the context object itself changes identity on every render.
-	const cache = useMemo(() => generation ? new TileCache(generation, tileFetcher(token, () => refusedRef.current?.()), () => {
+	// One cache per generation, format and credential; the context object itself changes identity on every render.
+	const cache = useMemo(() => generation && format ? new TileCache(generation, format, tileFetcher(token, () => refusedRef.current?.()), () => {
 		if (tileBump.current) return;
 		tileBump.current = window.requestAnimationFrame(() => {
 			tileBump.current = 0;
 			setTileVersion(version => version + 1);
 		});
-	}) : undefined, [generation, token, revision]);
+	}) : undefined, [generation, format, token, revision]);
 	useEffect(() => () => cache?.dispose(), [cache]);
 	useEffect(() => () => window.cancelAnimationFrame(tileBump.current), []);
 	// Each coverage poll parses new grid objects; keep the layer while the snapshot is the same one.
@@ -376,17 +378,17 @@ function Explorer({ coverage, explorer, credentials }: {
 	const selectionVersion = moving ? -1 : tileVersion;
 	const scene = useMemo((): { sources: FrameSource[]; requests: string[]; signature: string; selection?: Selection; dust?: CellLayer } => {
 		if (source.kind === "tiles") {
-			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, budget);
+			const selection = selectTiles(source.manifest, camera, viewport, source.cache.lookup, budget, colorMode === "realistic");
 			const root = source.cache.lookup("0/0/0");
 			return {
 				dust: root !== "absent" && root?.kind === "aggregate" ? layerFromAggregate(source.manifest, root) : undefined,
 				sources: frameSources(source.manifest, selection.draws), requests: selection.requests, selection,
-				signature: selection.draws.map(draw => `${draw.key}:${draw.hidden}`).join(","),
+				signature: drawSignature(selection.draws),
 			};
 		}
 		if (source.kind === "snapshot") return { sources: [gridSource(source.choice.layer)], requests: [], signature: source.choice.layer.key };
 		return { sources: [], requests: [], signature: "" };
-	}, [source, camera, viewport, selectionVersion, budget]);
+	}, [source, camera, viewport, selectionVersion, budget, colorMode]);
 	useEffect(() => {
 		if (source.kind !== "tiles") return;
 		source.cache.want(scene.requests, moving);
@@ -400,7 +402,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [frameBuffer] = useState(createFrame);
 	// The signature names the sources; their objects change identity on every camera move.
 	const built = useMemo(() => ({ frame: buildFrame(frameBuffer, scene.sources, { layer, threshold, yRange: manifest?.y, lights }) }),
-		[scene.signature, layer, threshold, manifest, lights]);
+		[scene.signature, layer, threshold, manifest, cache, lights]);
 	// Only the per-source visibility changes between tile selections.
 	// Keep the packed positions and the GPU upload across those changes.
 	const frame = useMemo(() => ({ ...built.frame, sources: scene.sources }), [built, scene.sources]);
@@ -880,7 +882,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			</div>
 			<Legend camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			<div className="explorer-status">
-				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(scene.selection.points, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
+				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
 				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
 				{bar && <p className="readout explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</p>}
 			</div>
@@ -1010,7 +1012,7 @@ function StalePanel({ source, step, region, setRegion, box, searchBox, center, c
 				<button type="button" onClick={boxView}>Box this view</button>
 			</div>
 		</fieldset>
-		{source.kind === "tiles" ? <TileStaleList key={source.feed.generation} manifest={source.manifest} cache={source.cache} step={step}
+		{source.kind === "tiles" ? <TileStaleList key={source.feed.generation + "/" + source.feed.format} manifest={source.manifest} cache={source.cache} step={step}
 			box={searchBox} center={center} centerLabel={centerLabel} regionText={regionText} selectRow={selectRow} />
 			: source.kind === "snapshot" ? <SnapshotStaleList layer={source.choice.layer} step={step} box={searchBox} center={center}
 				regionText={regionText} openCell={openCell} /> : null}

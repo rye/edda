@@ -1,12 +1,12 @@
 // Level-of-detail walk ("Selection and budgets"): which loaded tiles to
 // draw for a camera, and which tiles to request next.
 import { projection as project, type Camera, type Projection, type Viewport } from "./camera";
-import { cellEdge, childId, gridSize, tileBounds, tileKey, type AggregateTile, type Manifest, type Tile, type TileId } from "./tile-format";
+import { bands, cellEdge, childId, heightEdges, quadrantOfCell, tileBounds, tileKey, type AggregateTile, type Manifest, type Tile, type TileId } from "./tile-format";
 
 export interface Budgets {
 	/** Most tiles drawn in one frame. */
 	tiles: number;
-	/** Most points queued: leaf records plus aggregate cells in visible quadrants. */
+	/** Most points queued: leaf records plus aggregate cells or occupied bands in visible quadrants. */
 	points: number;
 	/** An aggregate whose projected cell is larger than this many pixels is refined. */
 	cellPx: number;
@@ -42,6 +42,8 @@ export interface DrawTile {
 	/** Visibility of individual systems as this leaf approaches the 3D refinement limit. */
 	detail?: number;
 	tile: Tile;
+	/** Realistic 3D only. Maximum span of band centers that fits below one CSS pixel. */
+	mergeLy?: number;
 	/** Quadrants (bit `dz·2 + dx`) not to draw: replaced by loaded children or off screen. Always 0 for a leaf. */
 	hidden: number;
 	points: number;
@@ -60,25 +62,34 @@ export interface Selection {
 	settled: boolean;
 }
 
+/** Repack on a change of visible quadrants or band grouping. Leaf detail
+ * is a per-source uniform, so changes to it do not invalidate the upload. */
+export const drawSignature = (draws: readonly DrawTile[]) =>
+	draws.map(draw => `${draw.key}:${draw.hidden}:${draw.mergeLy ?? ""}`).join(",");
+
 const quadrantPoints = new WeakMap<AggregateTile, number[]>();
+const quadrantBands = new WeakMap<AggregateTile, number[]>();
 
 /** Records per quadrant of an aggregate tile. */
-export function pointsByQuadrant(tile: AggregateTile) {
-	let totals = quadrantPoints.get(tile);
+export function pointsByQuadrant(tile: AggregateTile, measured = false) {
+	const heights = measured && tile.heights;
+	const cache = heights ? quadrantBands : quadrantPoints;
+	let totals = cache.get(tile);
 	if (!totals) {
 		totals = [0, 0, 0, 0];
 		for (let i = 0; i < tile.count; i++) {
-			const cell = tile.cells[i];
-			totals[((cell >> 6) >= gridSize / 2 ? 2 : 0) + ((cell & 63) >= gridSize / 2 ? 1 : 0)]++;
+			const q = quadrantOfCell(tile.cells[i]);
+			if (!heights) totals[q]++;
+			else for (let j = i * bands; j < (i + 1) * bands; j++) if (heights[j]) totals[q]++;
 		}
-		quadrantPoints.set(tile, totals);
+		cache.set(tile, totals);
 	}
 	return totals;
 }
 
-export function tilePoints(tile: Tile, hidden = 0) {
+export function tilePoints(tile: Tile, hidden = 0, measured = false) {
 	if (tile.kind === "leaf") return tile.count;
-	const totals = pointsByQuadrant(tile);
+	const totals = pointsByQuadrant(tile, measured);
 	let points = 0;
 	for (let i = 0; i < 4; i++) if (!(hidden & 1 << i)) points += totals[i];
 	return points;
@@ -90,15 +101,18 @@ export interface Heights { min: number; max: number }
 /** Deviations of Y either side of a cell's mean that count as the cell's height range. */
 const heightSpread = 2.5;
 const tileHeights = new WeakMap<Tile, Heights[]>();
+const measuredHeights = new WeakMap<Tile, Heights[]>();
 
 /**
  * Height ranges of a loaded tile: the whole tile, then each quadrant. A
- * leaf's range is exact. An aggregate's covers `heightSpread` deviations
- * around each cell's mean, so one far outlier does not stretch a column
- * through the whole galaxy; an empty quadrant has an empty range.
+ * leaf's range is exact. Measured haze covers all occupied bands.
+ * Cell summaries use `heightSpread` deviations around the mean.
+ * An empty quadrant has an empty range.
  */
-export function heightsOf(tile: Tile): Heights[] {
-	let heights = tileHeights.get(tile);
+export function heightsOf(tile: Tile, measured = false): Heights[] {
+	const profile = measured && tile.kind === "aggregate" && tile.heights;
+	const cache = profile ? measuredHeights : tileHeights;
+	let heights = cache.get(tile);
 	if (heights) return heights;
 	heights = Array.from({ length: 5 }, () => ({ min: Infinity, max: -Infinity }));
 	const widen = (range: Heights, low: number, high: number) => {
@@ -109,11 +123,19 @@ export function heightsOf(tile: Tile): Heights[] {
 	else for (let i = 0; i < tile.count; i++) {
 		const cell = tile.cells[i];
 		const reach = heightSpread * tile.stdY[i];
-		const low = tile.meanY[i] - reach, high = tile.meanY[i] + reach;
+		let low = tile.meanY[i] - reach, high = tile.meanY[i] + reach;
+		if (profile) {
+			let first = 0, last = bands - 1;
+			while (!profile[i * bands + first]) first++;
+			while (!profile[i * bands + last]) last--;
+			// columnTester clips the open tails to the manifest.
+			low = heightEdges[first - 1] ?? -Infinity;
+			high = heightEdges[last] ?? Infinity;
+		}
 		widen(heights[0], low, high);
-		widen(heights[1 + ((cell >> 6) >= gridSize / 2 ? 2 : 0) + ((cell & 63) >= gridSize / 2 ? 1 : 0)], low, high);
+		widen(heights[1 + quadrantOfCell(cell)], low, high);
 	}
-	tileHeights.set(tile, heights);
+	cache.set(tile, heights);
 	return heights;
 }
 
@@ -171,6 +193,20 @@ export function columnTester(manifest: Manifest, p: Projection) {
 	};
 }
 
+// Bound the perspective derivative for a vertical line throughout the tile.
+// Its magnitude is at most focal * horizontal distance / depth². Quantize
+// down so small camera changes usually reuse the same frame and GPU upload.
+function mergeSpan(manifest: Manifest, tile: AggregateTile, p: Projection) {
+	const { minX, maxX, minZ, maxZ } = tileBounds(manifest, tile);
+	const { eye, forward: f } = p;
+	const range = heightsOf(tile, true)[0];
+	const y = f.y < 0 ? Math.min(manifest.y.max, range.max) : Math.max(manifest.y.min, range.min);
+	const depth = ((f.x < 0 ? maxX : minX) - eye.x) * f.x + (y - eye.y) * f.y + ((f.z < 0 ? maxZ : minZ) - eye.z) * f.z;
+	if (depth <= p.near) return 0;
+	const farthest = Math.hypot(Math.max(maxX - eye.x, eye.x - minX), Math.max(maxZ - eye.z, eye.z - minZ));
+	return 2 ** Math.floor(Math.log2(depth * depth / (p.focal * farthest)));
+}
+
 interface Candidate extends TileId { key: string; size: number; distance: number }
 /** Largest projected cells first, then nearest (to the eye, or the view center in 2D), then a fixed order. */
 const before = (a: Candidate, b: Candidate) =>
@@ -185,7 +221,9 @@ const before = (a: Candidate, b: Candidate) =>
  * steps after it may still fit. The root, once loaded, is always drawn.
  * Deterministic for equal inputs.
  */
-export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewport, lookup: TileLookup, budgets: Partial<Budgets> = {}): Selection {
+export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewport, lookup: TileLookup, budgets: Partial<Budgets> = {}, realistic = true): Selection {
+	const measured = realistic && camera.mode === "3d";
+	const cost = (tile: Tile, hidden = 0) => tilePoints(tile, hidden, measured);
 	const limits = { ...defaultBudgets, ...budgets };
 	const root = { level: 0, x: 0, z: 0 };
 	const rootKey = tileKey(root);
@@ -195,18 +233,18 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 	const p = project(camera, viewport);
 	const test = columnTester(manifest, p);
 	const draws = new Map<string, DrawTile>();
-	draws.set(rootKey, { key: rootKey, tile: rootTile, hidden: 0, points: tilePoints(rootTile) });
+	draws.set(rootKey, { key: rootKey, tile: rootTile, hidden: 0, points: cost(rootTile) });
 	let tiles = 1;
 	let points = draws.get(rootKey)!.points;
 	const requests = new Map<string, Candidate>();
 	const queue: Candidate[] = [];
 	const consider = (id: TileId, key: string, tile: Tile) => {
 		if (tile.kind !== "aggregate" || id.level >= manifest.maxLevel) return;
-		const heights = heightsOf(tile)[0];
+		const heights = heightsOf(tile, measured)[0];
 		const size = test.cellPx(id, heights);
 		if (size > limits.cellPx) queue.push({ ...id, key, size, distance: test.distance(id, heights) });
 	};
-	if (test.visible(root, heightsOf(rootTile)[0])) consider(root, rootKey, rootTile);
+	if (test.visible(root, heightsOf(rootTile, measured)[0])) consider(root, rootKey, rootTile);
 	let limited = false;
 	const refinements: { size: number; cost: number; points: number }[] = [];
 	while (queue.length) {
@@ -218,7 +256,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		queue.pop();
 		const draw = draws.get(candidate.key)!;
 		const parent = draw.tile as AggregateTile;
-		const quadrants = heightsOf(parent);
+		const quadrants = heightsOf(parent, measured);
 		let hidden = draw.hidden;
 		const added: { id: TileId; key: string; tile: Tile }[] = [];
 		const wanted: Candidate[] = [];
@@ -239,8 +277,8 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		}
 		const parentGone = ((hidden | ~parent.childMask) & 15) === 15;
 		const nextTiles = tiles + added.length - (parentGone ? 1 : 0);
-		const parentPoints = parentGone ? 0 : tilePoints(parent, hidden);
-		const nextPoints = points - draw.points + parentPoints + added.reduce((total, child) => total + tilePoints(child.tile), 0);
+		const parentPoints = parentGone ? 0 : cost(parent, hidden);
+		const nextPoints = points - draw.points + parentPoints + added.reduce((total, child) => total + cost(child.tile), 0);
 		if (nextTiles > limits.tiles || nextPoints > limits.points) {
 			limited = true;
 			continue;
@@ -256,7 +294,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		}
 		for (const child of added) {
 			draws.set(child.key, {
-				key: child.key, tile: child.tile, hidden: 0, points: tilePoints(child.tile),
+				key: child.key, tile: child.tile, hidden: 0, points: cost(child.tile),
 				detail: child.tile.kind === "leaf" && camera.mode === "3d" ? candidate.size : undefined,
 			});
 			consider(child.id, child.key, child.tile);
@@ -283,6 +321,9 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 	for (const draw of draws.values()) if (draw.detail !== undefined) {
 		const t = Math.max(0, Math.min(1, (draw.detail / cutoff - 1) / 0.4));
 		draw.detail = t * t * (3 - 2 * t);
+	}
+	if (measured) for (const draw of draws.values()) {
+		if (draw.tile.kind === "aggregate" && draw.tile.heights) draw.mergeLy = mergeSpan(manifest, draw.tile, p);
 	}
 	const ordered = [...draws.values()].sort((a, b) => a.tile.level - b.tile.level || a.tile.z - b.tile.z || a.tile.x - b.tile.x);
 	return {

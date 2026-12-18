@@ -202,7 +202,7 @@ let the browser view each column as a typed array without copying.
 ### Tile format 2
 
 The [Rust codec](../../edda-galaxy/src/explorer/v2.rs) supports a second
-generation format. The streaming builder and viewer still use format 1.
+generation format. The browser supports both formats.
 Select the decoder by the generation's `format` and require matching magic
 on **every** tile. Format 2 uses `EGT2` at offset 0. The rest of the header,
 the entire leaf body, and all aggregate columns through the age counts use
@@ -331,9 +331,10 @@ The client walks the quadtree from the root on every camera change:
 
 1. Skip a tile whose column is outside the view, with a 6% margin so tiles
    at the edge are ready before they scroll in. The column is the tile's X/Z
-   square and its own height range: the mean ± 2.5 deviations of its cells
-   for an aggregate, the exact range for a leaf. A quadrant of an aggregate
-   uses the range of that quadrant's cells.
+   square and its own height range. Realistic 3D on format 2 takes the
+   outer edges of all occupied bands, clipped to the manifest range.
+   Other aggregate views use the mean ± 2.5 deviations. Leaves use exact
+   heights. Each quadrant uses only its own cells.
 2. Compute the tile's projected cell size in pixels from the camera and the
    nearest point of the column.
 3. An aggregate whose cell is larger than 4 px is a candidate for
@@ -341,9 +342,11 @@ The client walks the quadtree from the root on every camera change:
    children are requested. A leaf is always drawn as points.
 4. Candidates are refined largest cell on screen first, then nearest. A step
    that would draw more than 128 tiles or exceed the view's point budget
-   (one point per leaf record or aggregate cell) is skipped and
-   smaller steps are still tried. The frame uses the coarser tile for a
-   skipped step.
+   is skipped and smaller steps are still tried. Charge one point per
+   leaf record or aggregate cell. For measured haze charge one per
+   occupied band before merging, up to 98,304 per aggregate. Subtract
+   hidden quadrants before charging their replacements. The frame uses
+   the coarser tile for a skipped step.
 
 Ordering by size on screen spends the budget where the error is most
 visible, so a view never keeps a coarse tile in one place while refining
@@ -356,10 +359,12 @@ other step may cross a budget. The default is 300,000 points. Realistic
 3D on WebGL allows 360,000 at rest. Automatic orbit and the CPU renderer
 retain the default 3D budget. Settled views request four tiles at a time and cancel obsolete
 requests. Generation-specific URLs carry a private, immutable one-year
-HTTP cache policy. The decoded LRU is scoped to a generation and credential.
-It targets 640 entries and 128 MiB of tile buffers, counting each shared
-buffer once. Derived grids and renderer storage are separate. Tiles read in
-the latest walk or arriving for the next one can exceed either limit until
+HTTP cache policy. The decoded LRU is scoped to generation, format and
+credential. It targets 640 entries and 128 MiB of tile buffers, counting
+the shared input buffer once plus 96 bytes per format 2 aggregate cell for
+the expanded counts. A full format 2 tile takes at most 1,085,472 bytes
+for an aggregate or 6,029,344 bytes for a leaf. Derived grids and renderer
+storage are separate. Tiles read in the latest walk or arriving for the next one can exceed either limit until
 the view moves on. Evicting these tiles would cause repeated reads.
 
 In Realistic 3D beyond 250 ly, a change of more than 1° in pitch or yaw,
@@ -393,12 +398,12 @@ a yaw and a pitch.
 - Toggling keeps the target and matches scale at the target distance, so the
   point under the screen center does not move.
 
-A leaf draws each system at its own Y. A 3D aggregate cell projects as a
-cloud centered at its mean Y, with vertical spread estimated from
-the cell's standard deviation. A selected system gets a stalk to the
+A leaf draws each system at its own Y. An aggregate cell without a measured
+profile projects as a cloud centered at its mean Y, with vertical spread
+estimated from the cell's standard deviation. A selected system gets a stalk to the
 Y = 0 plane, and the plane shows a faint grid, as depth cues.
 
-In Realistic 3D, an isolated high deviation can draw a spike above
+In format 1 Realistic 3D, an isolated high deviation can draw a spike above
 the disk. Each tile limits the haze spread to 1.25 times the average
 deviation of occupied cells in the surrounding 3 × 3 square. A column
 whose projected height grows from half to twice its width gradually
@@ -407,8 +412,24 @@ The pair takes up to 88% of the vertical variance. Its fixed offsets
 come from the tile and record, so the samples move with the cell.
 The three weights preserve the count and mean. This is an estimate.
 Format 1 cannot distinguish different height distributions with the
-same moments. [Format 2](#tile-format-2) records measured height bands.
-The analytical views use one Gaussian with the original deviation.
+same moments.
+
+In [format 2](#tile-format-2) Realistic 3D both renderers use the same
+samples. A single occupied band uses the cell's measured mean and deviation.
+Otherwise each occupied band contributes its full count at its midpoint
+with the variance of a uniform interval (width² / 12). The manifest bounds
+clip the intervals, including the open tails. These are estimates of
+positions within a band. No extra sample is placed at the cell mean.
+
+Merge only consecutive occupied bands whose first and last centers fit
+within one CSS pixel. A conservative tile-wide bound on projected motion
+per light year is focal length times maximum horizontal distance from the
+eye divided by minimum depth squared. Round the allowed span down to a
+power of two and keep bands separate across the near plane. Combine count
+and weighted first and second moments before rounding into the frame.
+A change of span invalidates the packed frame. The 2D and analytical
+views keep cell summaries because the age and height histograms do not
+provide joint counts. See [offline measurements](../../apps/edda-ui/README.md#realistic-3d-and-profiling).
 
 ### Renderer
 
@@ -439,7 +460,7 @@ use local spacing to spread their unresolved light.
 the star coordinates and the eye before converting to GPU floats. This
 keeps close views smooth even near the galactic rim. The origin follows
 when the target moves more than 256 ly along any axis. Between tile,
-styling and origin changes, camera moves update only uniforms.
+band grouping, styling and origin changes, camera moves update only uniforms.
 Instanced quads project the ground and height variances through the local
 perspective transform in 3D. In 2D only X and Z affect the projection.
 The fragment shader adds each Gaussian into a floating-point texture at
@@ -448,8 +469,8 @@ total density, the share to dim under resolved stars, dated density and
 the weighted sum of ages or stale density. A full-screen pass computes
 ratios after accumulation. Undated systems contribute to brightness and
 pull the hue toward gray. Analytical markers use alpha blending to keep
-their legend colors. Realistic 3D adds bright cores, faint halos and fine
-texture on the distant disk. That texture comes from a
+their legend colors. Realistic 3D adds bright cores and faint halos.
+Format 1 also adds fine texture on the distant disk from a
 separate buffer of root cells. Its seeded positions stay fixed as child
 tiles load and fade with distance and projected area. These samples have
 no pickable identity. Missing float support, shader failure, an incomplete
@@ -869,8 +890,17 @@ Native Bun feeds, authorized like the existing `/v1/dashboard/galaxy/*` feeds
 
 | Route | Response | Bounds |
 | --- | --- | --- |
-| `GET /v1/dashboard/galaxy/explorer` | JSON: `status` (`available`, `not_built`, `migration_required`, `not_configured`, `unavailable`), and for `available` the generation as a decimal string, `format`, `started_at`, `completed_at` and the manifest | One indexed read of the newest `ready` generation; 750 ms statement timeout; 2 s response deadline; result cached in the server for 5 s; `Cache-Control: no-store` |
+| `GET /v1/dashboard/galaxy/explorer` | JSON: `status` (`available`, `not_built`, `migration_required`, `not_configured`, `unavailable`), and for `available` the generation as a decimal string, `format`, `started_at`, `completed_at` and the manifest | One indexed read of the newest compatible, unwithdrawn `ready` generation; 750 ms statement timeout; 2 s response deadline; result cached in the server for 5 s; `Cache-Control: no-store` |
 | `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` | The stored gzip payload, `Content-Type: application/octet-stream`, `Content-Encoding: gzip` | Level 0–13 and indices within the level, else 400. One primary-key read under a 750 ms timeout and a 2 s response deadline. 404 when the tile is absent or its generation is absent or not `ready`. At most 16 reads outstanding; beyond that, and on a timeout, 503 with `Retry-After: 1`. |
+
+The manifest endpoint defaults to format 1. Both updated readers request
+`?formats=1,2`. Accept `1`, `2`, `1,2` or `2,1` once and cache by format set.
+Choose the highest numeric generation in that set with status `ready` and
+without JSONB `{"withdrawn":true}` in its manifest. Return `not_built` if
+none qualifies. Withdrawal takes effect on the next uncached manifest read
+(the server caches for 5 s and the viewer polls every 30 s). Keep serving
+tile GET and HEAD for withdrawn ready generations so existing tabs can
+finish their reads.
 
 A tile never changes within its generation, so tile responses carry
 `Cache-Control: private, max-age=31536000, immutable`. 404 and error responses

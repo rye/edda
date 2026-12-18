@@ -627,9 +627,11 @@ fails. Use **Profile → Renderer** to force the CPU for any view.
 
 In **Realistic 3D** the haze runs from cool to warm with increasing density.
 The legend adjusts with distance and pitch to keep detail visible through
-the disk. Haze above and below the plane estimates the distribution from
-each cell's mean height and spread. Fine specks in
-the distant WebGL disk stay anchored to the root tile as detail loads.
+the disk. On [format 2](../../docs/design/GALAXY-EXPLORER.md#tile-format-2)
+tiles the haze follows counts in 24 measured height bands. Positions within
+a band are approximate. On format 1 the viewer estimates the distribution
+from the mean height and spread. Only format 1 adds fine specks to the
+distant WebGL disk, anchored to the root tile as detail loads.
 They fade out on approach. Individual 3D stars appear only at measured
 system positions. They fade near the tile refinement limit, and more
 can appear when new tiles arrive. Stars gradually replace haze over a
@@ -724,7 +726,11 @@ frame and compares 72 pairs of views across a synthetic tile pyramid.
 It checks that a tall cell has structure at low pitch and returns to
 the same pixels after a tilt.
 It also checks Density, Last seen and Stale share pixels in both projections,
-including a mix of known and unknown ages.
+including a mix of known and unknown ages. The CPU and WebGL tests use the
+same two eight-system profiles at 89.9°, 60°, 30°, 15° and ±5°, then reverse
+the sweep. They verify the input weight before applying the same 10,000×
+exposure to both profiles so a single sparse root cell is visible in 8-bit
+pixels. The test compares the midplane and checks the return strip exactly.
 
 ```sh
 out=$(mktemp -d)
@@ -733,16 +739,49 @@ printf '%s\n' '<!doctype html><body><script src="motion.js"></script>' > "$out/m
 printf 'file://%s/motion.html\n' "$out"
 ```
 
+For an offline comparison of the two formats, use the same commands with
+`test/explorer-height-benchmark.browser.ts` as the entry point. Keep the tab
+in front until `PASS`. The test builds both pyramids from the same 100,000
+seeded systems and preloads the entire decoded cache. Each renderer warms up
+for one Disk sweep and measures 71 frame intervals at 800 × 450, DPR 1.
+It samples the 14-second track every 200 ms of track time, advancing one pose
+per animation frame with the moving budget. This includes selection, frame
+packing and rendering, excluding network, React, labels and CPU canvas copy.
+
+One headless Chrome 159 run gave the following results. Samples count items
+in the shared frame after merging. GPU cloud instances include the format 1
+three-way split, excluding the separate star and decorative speck passes.
+
+| Format | Peak decoded bytes | Peak samples | Peak GPU cloud instances | CPU median / p95 (ms) | WebGL2 median / p95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 7,643,353 | 31,110 | 66,176 | 16.7 / 17.8 | 16.7 / 18.5 |
+| 2 | 15,967,401 | 51,484 | 51,484 | 16.7 / 17.2 | 16.7 / 18.2 |
+
+These intervals include browser scheduling. They do not predict performance
+on a populated store or establish a speedup. The [budget test](test/explorer-height.test.ts)
+uses the fully occupied Rust fixture. A parent and four children occupy
+5,427,360 decoded bytes. All four children together would need 393,216
+samples, so the viewer keeps the parent's 98,304 samples and all four
+quadrants under every Realistic 3D budget.
+
 ### Galaxy explorer tiles
 
 `GET /v1/dashboard/galaxy/explorer` reports `not_configured`,
 `migration_required`, `not_built`, `available` or `unavailable`. When
-available it returns the newest `ready` generation from
-`edda_galaxy.explorer_generation`: the generation as a decimal string,
-`format`, `started_at`, `completed_at` (RFC 3339 UTC) and the stored manifest
-with its numbers unchanged. The read runs in a read-only transaction under a
-750 ms statement timeout and a 2 s response deadline, and Bun reuses the result
-for 5 s.
+available it returns the highest numeric compatible `ready` generation from
+`edda_galaxy.explorer_generation` with its decimal string ID, `format`,
+`started_at`, `completed_at` (RFC 3339 UTC) and stored manifest. Omit
+`formats` for format 1 only. Explorer and the fine density map request
+`?formats=1,2`. The endpoint also accepts `2,1`, `1` or `2`. Invalid or
+repeated parameters return 400. No matching generation yields `not_built`
+and lets the viewer use its snapshot fallback.
+
+Setting the JSON boolean `withdrawn` to true in a ready generation's manifest
+excludes it from every discovery query. Its immutable tile URLs still work
+for GET and HEAD. The server shares in-flight reads and caches responses
+for 5 s separately for each format set. Explorer normally polls every 30 s.
+Allow for both delays during rollback. The read runs in a read-only
+transaction under a 750 ms statement timeout and a 2 s response deadline.
 
 `GET /v1/dashboard/galaxy/explorer/tiles/{generation}/{level}/{x}/{z}` returns
 one stored gzip payload from `edda_galaxy.explorer_tile` unchanged, with

@@ -37,11 +37,15 @@ describe.skipIf(!postgresAvailable)("explorer feeds on an isolated PostgreSQL (n
 		expect((await feeds().tile("1/0/0/0", false)).status).toBe(404);
 
 		await pool`INSERT INTO edda_galaxy.explorer_generation (generation, started_at, completed_at, format, status, manifest) VALUES
-			(3, '2026-11-01 00:00:00+00', '2026-11-01 01:00:00+00', 1, 'ready', '{"older":true}'),
+			(9, '2026-10-01 00:00:00+00', NULL, 1, 'ready', '{}'),
+			(10, '2026-11-01 00:00:00+00', '2026-11-01 01:00:00+00', 1, 'ready', '{"older":true}'),
 			(9007199254740993, '2026-12-01 00:00:00.25+00', '2026-12-01 02:30:00+00', 2, 'ready',
 				'{"systems":"47000000","big":9007199254740993,"y":{"min":-5000.5}}'),
 			(9007199254740994, '2026-12-02 00:00:00+00', NULL, 2, 'building', '{}')`;
-		const body = await manifest();
+		const reader = feeds();
+		const choices = new URLSearchParams("formats=1,2");
+		expect(JSON.parse(await manifest()).generation).toBe("10");
+		const body = await (await reader.manifest(false, choices)).text();
 		expect(body).toBe('{"status":"available","generation":"9007199254740993","format":2,' +
 			'"started_at":"2026-12-01T00:00:00.250000Z","completed_at":"2026-12-01T02:30:00.000000Z",' +
 			'"manifest":{"y": {"min": -5000.5}, "big": 9007199254740993, "systems": "47000000"}}');
@@ -71,6 +75,19 @@ describe.skipIf(!postgresAvailable)("explorer feeds on an isolated PostgreSQL (n
 				expect(response.status).toBe(404);
 				expect(response.headers.get("cache-control")).toBe("no-store");
 			}
+		}
+
+		// Withdrawal changes discovery only. Fresh caches see the rollback,
+		// while an open tab can still load immutable bytes from its old URL.
+		await pool`UPDATE edda_galaxy.explorer_generation SET manifest = manifest || '{"withdrawn":true}'::jsonb
+			WHERE generation IN (10, 9007199254740993)`;
+		expect(JSON.parse(await manifest()).generation).toBe("9");
+		expect(JSON.parse(await (await feeds().manifest(false, choices)).text()).generation).toBe("9");
+		expect(JSON.parse(await (await reader.manifest(false, choices)).text()).generation).toBe("9007199254740993");
+		for (const head of [true, false]) {
+			const response = await feeds().tile("9007199254740993/0/0/0", head);
+			expect(response.status).toBe(200);
+			if (!head) expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from(small));
 		}
 
 		// A read blocked behind a lock ends at the statement timeout.

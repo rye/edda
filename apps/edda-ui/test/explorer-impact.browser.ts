@@ -10,7 +10,7 @@ import { layerFromAggregate } from "../src/next/explorer/layers";
 import { decodeTile, parseExplorerFeed, parseTileKey, tileBounds, tilePath, type Tile } from "../src/next/explorer/tile-format";
 
 const viewport = { width: 1280, height: 661 };
-const endpoint = "/v1/dashboard/galaxy/explorer";
+const endpoint = "/v1/dashboard/galaxy/explorer?formats=1,2";
 
 async function get(path: string) {
 	const response = await fetch(path, { credentials: "omit", redirect: "error" });
@@ -44,7 +44,7 @@ async function measure(stop: number) {
 		}
 		if (fetched.size >= 800) throw new Error("Diagnostic tile limit reached");
 		const id = parseTileKey(key);
-		const tile = decodeTile(await (await get(tilePath(generation, id))).arrayBuffer(), id);
+		const tile = decodeTile(await (await get(tilePath(generation, id))).arrayBuffer(), id, feed.format);
 		fetched.set(key, tile);
 		tiles.set(key, tile);
 	};

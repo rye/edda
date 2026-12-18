@@ -192,7 +192,7 @@ describe("manifest feed", () => {
 // uncompressed contract bytes gzip-compressed; the full deepest-level leaf is
 // listed by generator and SHA-256 only.
 interface GoldenRecord { address: string; x: number; y: number; z: number; day: number; flags: number }
-interface GoldenCell { index: number; mean_y: number; std_y: number; systems: number; populated: number; ages: number[] }
+interface GoldenCell { index: number; mean_y: number; std_y: number; systems: number; populated: number; ages: number[]; heights?: number[] }
 interface GoldenTile {
 	file: string; kind: "leaf" | "aggregate"; level: number; x: number; z: number; systems: string; truncated: boolean;
 	child_mask: number; count: number; records?: GoldenRecord[]; cells?: GoldenCell[];
@@ -207,18 +207,19 @@ const fixtureBytes = (file: string) => {
 	return file.endsWith(".gz") ? new Uint8Array(Bun.gunzipSync(bytes)) : bytes;
 };
 const syntheticRecord = (r: GoldenRecord): SyntheticSystem => ({ address: BigInt(r.address), x: r.x, y: r.y, z: r.z, seenDay: r.day, flags: r.flags });
-const syntheticCell = (c: GoldenCell) => ({ index: c.index, meanY: c.mean_y, stdY: c.std_y, systems: c.systems, populated: c.populated, ages: c.ages });
+const syntheticCell = (c: GoldenCell) => ({ index: c.index, meanY: c.mean_y, stdY: c.std_y, systems: c.systems, populated: c.populated, ages: c.ages, ...c.heights && { heights: c.heights } });
 const leafRecords = (tile: Tile): SyntheticSystem[] => tile.kind !== "leaf" ? [] : [...tile.addresses].map((address, i) => ({
 	address, x: tile.positions[3 * i], y: tile.positions[3 * i + 1], z: tile.positions[3 * i + 2],
 	seenDay: tile.seenDays[i], flags: tile.systemFlags[i],
 }));
 const aggregateCells = (tile: Tile) => tile.kind !== "aggregate" ? [] : [...tile.cells].map((index, i) => ({
 	index, meanY: tile.meanY[i], stdY: tile.stdY[i], systems: tile.counts[i], populated: tile.populated[i],
+	...tile.heights && { heights: [...tile.heights.subarray(i * 24, (i + 1) * 24)] },
 	ages: Array.from({ length: 13 }, (_, b) => tile.ages[b * tile.count + i]),
 }));
 /** Re-encodes a decoded tile with the test encoders. */
-const reencode = (tile: Tile) => new Uint8Array(tile.kind === "leaf"
-	? encodeLeaf(tile, leafRecords(tile), { systems: tile.systems })
+const reencode = (tile: Tile, format: 1 | 2 = 1) => new Uint8Array(tile.kind === "leaf"
+	? encodeLeaf(tile, leafRecords(tile), { systems: tile.systems, format })
 	: encodeAggregate(tile, tile.childMask, aggregateCells(tile)));
 /** Record `i` of the full deepest-level leaf; `max_leaf_record` in the Rust test. */
 const maxLeafRecord = (i: number): SyntheticSystem => ({
@@ -227,14 +228,18 @@ const maxLeafRecord = (i: number): SyntheticSystem => ({
 });
 
 describe("Rust encoder conformance", () => {
-	test("decodes every golden tile to the values the encoder wrote", () => {
-		expect(expected.format).toBe(1);
-		expect(expected.tiles.map(tile => tile.file).sort()).toEqual([
+	for (const format of [1, 2] as const) test(`decodes and re-encodes all format ${format} golden tiles`, () => {
+		const fixture = format === 1 ? expected : JSON.parse(readFileSync(join(golden, "golden-v2.json"), "utf8")) as typeof expected;
+		expect(fixture.format).toBe(format);
+		parseManifest(fixture.manifest, format);
+		expect(fixture.tiles.map(tile => tile.file).sort()).toEqual(format === 2 ? [
+			"aggregate-center-v2.bin", "aggregate-full-v2.bin.gz", "aggregate-layers-v2.bin", "aggregate-sparse-v2.bin.gz", "leaf-truncated-v2.bin",
+		] : [
 			"aggregate-max-v1.bin.gz", "aggregate-v1.bin", "leaf-corner-v1.bin", "leaf-empty-root-v1.bin", "leaf-max-v1",
 			"leaf-truncated-v1.bin", "leaf-v1.bin",
 		]);
 		const buckets = new Set<number>();
-		for (const want of expected.tiles) {
+		for (const want of fixture.tiles) {
 			let bytes: Uint8Array<ArrayBuffer>;
 			if (want.sha256) {
 				// Regenerate the leaf; matching the Rust digest proves the same bytes.
@@ -242,7 +247,8 @@ describe("Rust encoder conformance", () => {
 				bytes = new Uint8Array(encodeLeaf(want, records, { systems: BigInt(want.systems) }));
 				expect(new Bun.CryptoHasher("sha256").update(bytes).digest("hex")).toBe(want.sha256);
 			} else bytes = fixtureBytes(want.file);
-			const tile = decodeTile(bytes, { level: want.level, x: want.x, z: want.z });
+			const tile = decodeTile(bytes, { level: want.level, x: want.x, z: want.z }, format);
+			expect(() => decodeTile(bytes, undefined, format === 1 ? 2 : 1)).toThrow(TileFormatError);
 			expect(tile.kind).toBe(want.kind);
 			expect(tile.systems).toBe(BigInt(want.systems));
 			expect(tile.truncated).toBe(want.truncated);
@@ -262,7 +268,7 @@ describe("Rust encoder conformance", () => {
 				cells.forEach(cell => cell.ages.forEach((count, b) => { if (count) buckets.add(b); }));
 			}
 			// The test encoders produce the same bytes from the decoded values.
-			expect(reencode(tile)).toEqual(bytes);
+			expect(reencode(tile, format)).toEqual(bytes);
 		}
 		expect([...buckets].sort((a, b) => a - b)).toEqual(Array.from({ length: 13 }, (_, b) => b));
 	});
@@ -284,18 +290,18 @@ describe("Rust encoder conformance", () => {
 		expect([...kinds].sort()).toEqual(["aggregate", "leaf", "leaf truncated"]);
 	});
 
-	test("rejects every malformed variant the Rust decoder rejects", () => {
-		const { cases } = JSON.parse(readFileSync(join(golden, "reject-v1.json"), "utf8")) as {
+	for (const format of [1, 2] as const) test(`rejects every format ${format} variant the Rust decoder rejects`, () => {
+		const { cases } = JSON.parse(readFileSync(join(golden, `reject-v${format}.json`), "utf8")) as {
 			cases: { name: string; base: string; length: number | null; set: [number, number[]][] }[];
 		};
-		expect(cases.length).toBeGreaterThan(40);
+		expect(cases.length).toBeGreaterThan(format === 1 ? 40 : 20);
 		for (const { name, base, length, set } of cases) {
 			const source = fixtureBytes(base);
-			expect(() => decodeTile(source.slice()), base).not.toThrow();
+			expect(() => decodeTile(source.slice(), undefined, format), base).not.toThrow();
 			const bytes = new Uint8Array(length ?? source.length);
 			bytes.set(source.subarray(0, bytes.length));
 			for (const [at, values] of set) bytes.set(values, at);
-			expect(() => decodeTile(bytes), name).toThrow(TileFormatError);
+			expect(() => decodeTile(bytes, undefined, format), name).toThrow(TileFormatError);
 		}
 	});
 

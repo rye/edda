@@ -24,7 +24,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 test("the tile cache keeps four requests outstanding, nearest first, and aborts tiles that leave the selection", async () => {
 	const { calls, fetchTile } = deferredFetch();
 	let changes = 0;
-	const cache = new TileCache("9", fetchTile, () => changes++);
+	const cache = new TileCache("9", 1, fetchTile, () => changes++);
 	cache.want(keys(10));
 	expect(calls.map(call => call.path)).toEqual(keys(4).map(key => `/v1/dashboard/galaxy/explorer/tiles/9/${key}`));
 	calls[0].resolve(leaf(5, 0, 0));
@@ -45,7 +45,7 @@ test("the tile cache keeps four requests outstanding, nearest first, and aborts 
 
 test("motion discards the old queue, finishes started reads and uses the latest priorities on settle", async () => {
 	const { calls, fetchTile } = deferredFetch();
-	const cache = new TileCache("9", fetchTile);
+	const cache = new TileCache("9", 1, fetchTile);
 	cache.want(keys(10));
 	cache.want(keys(10).reverse(), true);
 	expect(cache.pending).toBe(4);
@@ -68,7 +68,7 @@ test("motion discards the old queue, finishes started reads and uses the latest 
 
 test("the byte limit counts shared tile buffers once and releases an oversized view when it moves on", async () => {
 	const bytes = leaf(5, 0, 0).byteLength;
-	const cache = new TileCache("9", async path => leaf(5, Number(path.split("/").at(-2)), 0), undefined, 10, 4, Date.now, 2 * bytes);
+	const cache = new TileCache("9", 1, async path => leaf(5, Number(path.split("/").at(-2)), 0), undefined, 10, 4, Date.now, 2 * bytes);
 	cache.want(keys(3));
 	await settle();
 	expect(cache.retainedBytes).toBe(3 * bytes);
@@ -87,7 +87,7 @@ test("the byte limit counts shared tile buffers once and releases an oversized v
 
 test("a pinned load survives selection changes and a 404 is cached as absent", async () => {
 	const { calls, fetchTile } = deferredFetch();
-	const cache = new TileCache("9", fetchTile);
+	const cache = new TileCache("9", 1, fetchTile);
 	cache.want(["1/0/0"]);
 	const loaded = cache.load("1/0/0");
 	const other = cache.load("1/1/0");
@@ -105,7 +105,7 @@ test("a pinned load survives selection changes and a 404 is cached as absent", a
 test("the cache evicts the least recently used tile and retries failures after a delay", async () => {
 	let now = 1000;
 	const { calls, fetchTile } = deferredFetch();
-	const cache = new TileCache("9", fetchTile, undefined, 2, 4, () => now);
+	const cache = new TileCache("9", 1, fetchTile, undefined, 2, 4, () => now);
 	for (const key of ["2/0/0", "2/1/0"]) {
 		const promise = cache.load(key);
 		calls.at(-1)!.resolve(leaf(2, Number(key.split("/")[1]), 0));
@@ -139,7 +139,7 @@ test("the cache evicts the least recently used tile and retries failures after a
 
 test("the cache keeps every tile the latest selection read, even beyond its capacity", async () => {
 	const { calls, fetchTile } = deferredFetch();
-	const cache = new TileCache("9", fetchTile, undefined, 2);
+	const cache = new TileCache("9", 1, fetchTile, undefined, 2);
 	const fill = async (wanted: string[]) => {
 		const from = calls.length;
 		cache.want(wanted);
@@ -247,7 +247,7 @@ test("the scale bar picks a round length within its width", () => {
 test("a busy server pauses the queue and only current tiles schedule a retry", async () => {
 	let now = 1000;
 	const { calls, fetchTile } = deferredFetch();
-	const cache = new TileCache("9", fetchTile, undefined, 10, 1, () => now);
+	const cache = new TileCache("9", 1, fetchTile, undefined, 10, 1, () => now);
 	const [a, b] = keys(2);
 	cache.want([a, b]);
 	calls[0].reject(Object.assign(new Error("busy"), { status: 503 }));

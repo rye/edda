@@ -42,6 +42,7 @@ export interface CellLayer {
 	populated: Counts;
 	meanY: Float32Array;
 	stdY: Float32Array;
+	heights?: Uint32Array;
 	/** Bucket-major `buckets × count`, or null without ages. */
 	ages: Counts | null;
 	scheme: AgeScheme;
@@ -141,7 +142,7 @@ export function layerFromAggregate(manifest: Manifest, tile: AggregateTile): Cel
 	layer = {
 		key: tileKey(tile), originX: minX, originZ: minZ, cellLy: cellEdge(manifest, tile.level), width: gridSize, height: gridSize,
 		count: tile.count, cellX, cellZ, systems: tile.counts, populated: tile.populated, meanY: tile.meanY, stdY: tile.stdY,
-		ages: tile.ages, scheme: manifestScheme(manifest),
+		heights: tile.heights, ages: tile.ages, scheme: manifestScheme(manifest),
 	};
 	aggregateLayers.set(tile, layer);
 	return layer;

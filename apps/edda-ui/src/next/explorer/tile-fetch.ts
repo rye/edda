@@ -2,7 +2,7 @@
 import { FeedHttpError, ReaderRefused } from "../feeds";
 import type { TileFetch } from "./tile-cache";
 
-export const explorerFeedPath = "/v1/dashboard/galaxy/explorer";
+export const explorerFeedPath = "/v1/dashboard/galaxy/explorer?formats=1,2";
 
 export function tileFetcher(token: string | undefined, onRefused: () => void): TileFetch {
 	return async (path, signal) => {

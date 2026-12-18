@@ -1,7 +1,7 @@
 // Tile requests and the decoded-tile cache ("Selection and budgets"): at
 // most four view requests at a time and a byte-bounded LRU that spares tiles
 // the latest selection read. DOM-free; the caller supplies the fetch.
-import { decodeTile, parseTileKey, tilePath, TileFormatError, type Tile } from "./tile-format";
+import { decodeTile, parseTileKey, tilePath, TileFormatError, type Tile, type TileFormat } from "./tile-format";
 
 /** Resolves the uncompressed tile bytes, "absent" for a 404, or rejects. */
 export type TileFetch = (path: string, signal: AbortSignal) => Promise<ArrayBuffer | "absent">;
@@ -39,6 +39,7 @@ export class TileCache {
 
 	constructor(
 		readonly generation: string,
+		readonly format: TileFormat,
 		private readonly fetchTile: TileFetch,
 		/** Called after a tile is stored or fails. */
 		private readonly onChange: () => void = () => {},
@@ -154,7 +155,7 @@ export class TileCache {
 		const id = parseTileKey(key);
 		const flight = { controller, pinned } as Flight;
 		flight.promise = this.fetchTile(tilePath(this.generation, id), controller.signal).then(bytes => {
-			const tile = bytes === "absent" ? "absent" as const : decodeTile(bytes, id);
+			const tile = bytes === "absent" ? "absent" as const : decodeTile(bytes, id, this.format);
 			if (!controller.signal.aborted && !this.disposed) this.store(key, tile, flight.pinned);
 			return tile;
 		});
@@ -209,7 +210,9 @@ export class TileCache {
 	}
 }
 
-// All decoded columns are views of one buffer. Count that allocation once.
+// Format 2 allocates one additional fixed-width array of band counts.
 function bufferSize(tile: Tile | "absent") {
-	return tile === "absent" ? 0 : (tile.kind === "leaf" ? tile.positions : tile.cells).buffer.byteLength;
+	if (tile === "absent") return 0;
+	if (tile.kind === "leaf") return tile.positions.buffer.byteLength;
+	return tile.cells.buffer.byteLength + (tile.heights?.byteLength ?? 0);
 }

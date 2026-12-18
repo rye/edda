@@ -27,7 +27,7 @@ export type ExplorerTile = { generation: string; level: number; x: number; z: nu
 
 export interface ExplorerReader {
 	/** The newest ready generation, "migration_required" without the tables, or undefined if none is ready. */
-	generation(): Promise<ExplorerGeneration | "migration_required" | undefined>;
+	generation(formats: readonly number[]): Promise<ExplorerGeneration | "migration_required" | undefined>;
 	/** The stored payload, or true when `head` and the row exists; undefined when absent. */
 	tile(tile: ExplorerTile, head: boolean): Promise<Uint8Array<ArrayBuffer> | true | undefined>;
 }
@@ -35,16 +35,19 @@ export interface ExplorerReader {
 const utc = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 const generationSql = `SELECT generation::text AS generation, format, ${utc("started_at")} AS started_at,
 	${utc("completed_at")} AS completed_at, manifest::text AS manifest
-	FROM edda_galaxy.explorer_generation WHERE status = 'ready' ORDER BY generation DESC LIMIT 1`;
+	FROM edda_galaxy.explorer_generation g
+	WHERE status = 'ready' AND format IN ($1::smallint, $2::smallint)
+		AND NOT (manifest @> '{"withdrawn":true}'::jsonb)
+	ORDER BY g.generation DESC LIMIT 1`;
 
 export function explorerReader(pool: SQL): ExplorerReader {
 	// One round trip sets the timeout for the transaction and checks the migration.
 	const prepare = (tx: SQL, table: string) => tx`SELECT set_config('statement_timeout', '750ms', true),
 		to_regclass(${table}) IS NOT NULL AS exists`.then(([row]) => row.exists as boolean);
 	return {
-		generation: () => pool.begin("read only", async tx => {
+		generation: formats => pool.begin("read only", async tx => {
 			if (!await prepare(tx, "edda_galaxy.explorer_generation")) return "migration_required" as const;
-			const [row] = await tx.unsafe(generationSql);
+			const [row] = await tx.unsafe(generationSql, [formats[0], formats[1] ?? formats[0]]);
 			return row as ExplorerGeneration | undefined;
 		}),
 		tile: ({ generation, level, x, z }, head) => pool.begin("read only", async tx => {
@@ -102,21 +105,23 @@ const tileError = (status: number, error: string, retry = false) =>
 	secured(JSON.stringify({ error }), status, { "content-type": "application/json", ...retry ? { "retry-after": "1" } : {} });
 
 export function explorerFeeds(reader?: ExplorerReader) {
-	let cached: { body: string; expires: number } | undefined;
-	let pending: Promise<string> | undefined;
+	const cached = new Map<string, { body: string; expires: number }>();
+	const pending = new Map<string, Promise<string>>();
 	let queued = 0;
-	async function manifest() {
+	async function manifest(key: string) {
 		if (!reader) return notConfigured;
-		if (cached && performance.now() < cached.expires) return cached.body;
-		if (pending) return pending;
-		const work = reader.generation().then(manifestBody);
+		const entry = cached.get(key);
+		if (entry && performance.now() < entry.expires) return entry.body;
+		const flight = pending.get(key);
+		if (flight) return flight;
+		const work = reader.generation(key.split(",").map(Number)).then(manifestBody);
 		const read = deadline(work, unavailable);
 		// Keep later requests on this read until PostgreSQL has finished,
 		// even if the response deadline expired while waiting for a connection.
-		pending = read;
-		void work.catch(() => {}).finally(() => { pending = undefined; });
+		pending.set(key, read);
+		void work.catch(() => {}).finally(() => { pending.delete(key); });
 		const body = await read;
-		cached = { body, expires: performance.now() + manifestCacheMs };
+		cached.set(key, { body, expires: performance.now() + manifestCacheMs });
 		return body;
 	}
 	async function tile(path: string, head: boolean) {
@@ -133,5 +138,12 @@ export function explorerFeeds(reader?: ExplorerReader) {
 		const headers = { "content-type": "application/octet-stream", "content-encoding": "gzip" };
 		return secured(result === true ? null : result, 200, headers, immutable);
 	}
-	return { manifest: async (head: boolean) => json(head ? "" : await manifest()), tile };
+	async function response(head: boolean, params = new URLSearchParams()) {
+		const formats = params.getAll("formats");
+		const key = formats[0] ?? "1";
+		if (formats.length > 1 || !["1", "2", "1,2", "2,1"].includes(key))
+			return json(head ? "" : '{"error":"invalid_formats"}', 400);
+		return json(head ? "" : await manifest(key === "2,1" ? "1,2" : key));
+	}
+	return { manifest: response, tile };
 }

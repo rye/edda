@@ -85,6 +85,10 @@ struct Progress {
 	/// Archive records that carry impossible data.
 	#[serde(default)]
 	implausible: u64,
+	/// Archive records of a kind that the file is not for, which a writer cannot
+	/// store. The archive files a message by its event, whatever its schema.
+	#[serde(default)]
+	foreign: u64,
 	#[serde(default)]
 	skipped_future_patches: u64,
 	#[serde(default)]
@@ -1135,17 +1139,22 @@ impl ResourceGuard {
 	}
 }
 
-fn archive_needs(a: &Artifact) -> Result<ArchiveNeeds> {
+/// The message family of an archive, from its file name.
+fn archive_family(a: &Artifact) -> Result<String> {
 	let url = reqwest::Url::parse(&a.url)?;
 	let file = url
 		.path_segments()
 		.and_then(|mut s| s.next_back())
 		.context("archive filename required")?;
-	let family = file.split('-').next().unwrap_or_default();
-	let needs = edda_galaxy::archive_family_needs(family);
+	Ok(file.split('-').next().unwrap_or_default().to_owned())
+}
+fn archive_needs(a: &Artifact) -> Result<ArchiveNeeds> {
+	let family = archive_family(a)?;
+	let needs = edda_galaxy::archive_family_needs(&family);
 	ensure!(
 		needs != ArchiveNeeds::Nothing || family.starts_with("Journal."),
-		"unsupported archive family: {file}"
+		"unsupported archive family: {}",
+		a.url
 	);
 	Ok(needs)
 }

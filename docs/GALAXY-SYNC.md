@@ -64,6 +64,11 @@ each message.
   `worker --once` can still drain the spool while `maintain` is stopped.
 - A message of a kind that the tables have no place for is held in the spool.
   `fill-gaps` reports an archive of such messages as pending, without a receipt.
+- The archive files a message by its event, whatever its schema. Some programs
+  send an event that has a schema of its own, such as `CodexEntry`, as a
+  `journal/1` message, which lands in that event's file. An archive import skips
+  such a message and counts it as `foreign` in its progress file, as live capture
+  holds it.
 - A message about a system or station that is not stored yet
   [waits in the tables](design/GALAXY-SOURCES.md#messages-that-come-before-their-place)
   and counts as applied. The spool doesn't keep it, `replay` doesn't select it, and

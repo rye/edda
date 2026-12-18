@@ -1,46 +1,177 @@
 # Build and publish height-aware Explorer generations
 
-Proposed change, dependent on the [height format](EXPLORER-HEIGHT-FORMAT.md).
-Existing generations cannot recover measured height bands from their
-aggregate moments. The [source scan](../../edda-galaxy-sync/src/explorer_scan.sql)
-already reads Y from `galaxy.system`. The
-[generation and tile tables](../../migrations/0085_galaxy_operations.sql)
-already store a format number and compressed binary payloads. Start with
-those columns and leave the migration that creates them unchanged.
+The [builder](../../edda-galaxy-sync/src/explorer_tiles.rs) defaults to format 1
+and publishes it automatically as before. Format 2 is opt-in. It measures the
+[height bands](../design/GALAXY-EXPLORER.md#tile-format-2) from a new scan of
+`galaxy.system`. Format 1 moments cannot recover those counts. Both formats
+use the [existing tables](../../migrations/0085_galaxy_operations.sql).
 
-## Approach
+A live scan, publication with pruning, or rollback requires a separate operator
+decision. Record the database, sync root, scratch directory, generation IDs,
+measured budget, commands and recovery plan. The examples assume an installed
+schema and a configured writer connection in the environment. Use the same
+sync root throughout for the Spansh coverage included in the snapshot.
 
-Add an opt-in format to the [resumable builder](../../edda-galaxy-sync/src/explorer_tiles.rs).
-Accumulate bands after address deduplication and before any leaf truncation.
-Carry counts through both partition subtrees and the level-5 scratch
-summaries used for the upper levels. Version the checkpoint and summary
-encoding together. Check the requested format and band definition against
-the checkpoint and database generation on resume.
+## Budget and stage
 
-Keep the candidate in `building` while validating totals, payload bounds and
-the matching coverage snapshot. Publish in one transaction. The current
-[manifest query](../../apps/edda-ui/src/explorer.ts) picks the newest ready
-generation, so require the [compatible reader](EXPLORER-HEIGHT-VIEW.md)
-before making a new format visible. Protect the previous compatible
-generation from pruning while it serves older clients or rollback.
+Set `SYNC` to the sync binary, `ROOT` to the sync root, `SCRATCH` to a dedicated
+directory, `DATABASE_VOLUME` to the local PostgreSQL mount and `RESERVE` to
+the minimum free bytes per volume (default 10 GiB). Check free space and RAM
+before approving the build. Keep a ready format 1 generation and its matching
+store snapshot as the initial rollback target.
 
-## Acceptance
+```sh
+"$SYNC" --root "$ROOT" --disk-reserve-bytes "$RESERVE" \
+	explorer-tiles build --format 2 --dry-run --range-blocks 128 --limit-ranges 16
+```
 
-- Extend the [builder tests](../../edda-galaxy-sync/src/explorer_tiles_tests.rs)
-  with synthetic systems across partition boundaries, duplicate addresses,
-  missing coordinates, unknown ages and a truncated leaf. Compare the
-  decoded counts at every level with independent bins of the retained rows.
-- In a disposable PostgreSQL fixture, interrupt and resume each phase.
-  Mismatched checkpoints fail without modifying the ready generation.
-  A failed publish exposes neither partial tiles nor a mismatched snapshot.
-  A successful publish preserves old generation URLs.
-- Extend the existing estimate mode to report scratch, peak memory,
-  compressed payload, database growth and space for overlapping generations.
-  Include WAL and free-space reserves in the operator budget. Verify the
-  estimate against a complete synthetic build and test low-space failure.
-- Document a bounded build command, validation queries, publication step
-  and rollback to the previous compatible manifest and matching snapshot.
-  Exercise rollback without deleting or rewriting immutable tile payloads.
+The dry run holds its sample in memory and writes nothing. The projections
+scale by the fraction of heap blocks read. Sparse samples can misrepresent
+both tree depth and compression. Repeat with a larger sample when uncertain.
 
-Any live build, publication or pruning needs a separate operator decision
-with the exact scope, measured budget, commands and recovery procedure.
+- `projected_payload_bytes` combines gzip leaf and aggregate bytes.
+  `projected_scratch_bytes` includes overlapping 23-byte scan and spatial
+  records, temporary sorting space, summaries and a 16 MiB checkpoint allowance.
+  Each occupied level-5 cell costs 144 bytes in format 1 or 240 in format 2,
+  plus a header per partition. The projection caps occupancy at 4,194,304 cells.
+- `projected_peak_memory_bytes` estimates the largest of scan buffers, an
+  address bucket and a recursive partition build including buffered tiles,
+  plus 64 MiB overhead. It estimates the streaming build. The dry run itself
+  can use more RAM when sampling many ranges.
+- `projected_database_growth_bytes` allows 25% over gzip bytes, 512 bytes
+  per row and 4 MiB for coverage. `projected_overlap_bytes` adds the current
+  tile relation including TOAST, indexes and reusable space. Budget for all
+  existing generations before any pruning. `projected_wal_bytes` assumes
+  twice the estimated growth. Account separately for replication slots,
+  archiving, full-page writes, concurrent jobs and any separate WAL volume.
+- Compare `scratch_free_bytes_needed` and `database_free_bytes_needed` to
+  each mount, or `shared_free_bytes_needed` when both share one filesystem.
+  Each includes the reserve once. These are estimates. The runtime checks
+  free space again before scratch and tile writes. A resource stop leaves the
+  last checkpoint resumable.
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes "$RESERVE" \
+	explorer-tiles build --format 2 --scratch "$SCRATCH" \
+	--range-blocks 128 --limit-ranges 16 --delay-ms 50 --statement-timeout-seconds 10
+"$SYNC" --root "$ROOT" explorer-tiles status --scratch "$SCRATCH"
+```
+
+Repeat to resume. The range limit bounds scan reads only. Reaching the end
+continues through tile writes, then stops at `phase=publish`, `complete=false`.
+The database row stays `building`. SIGINT or SIGTERM requests a checkpoint.
+On resume use the same format, leaf cap and scratch. Checkpoint version 3
+binds the codec and exact edges to the generation, start time and UTC day.
+An unfinished older checkpoint requires an explicit `--restart` after review.
+That discards unfinished generations and this scratch. It cannot recover lost
+data or roll back a publication.
+
+The scan groups placed rows into 256 address buckets. Each bucket keeps the
+last read per address before distributing rows to level-6 spatial partitions,
+including addresses that moved across boundaries. A moving heap can still
+miss updates. Treat the scan start as a freshness bound. The summarize phase
+sorts each partition and saves full-precision statistics plus all 24 counts
+for format 2. Every summary has a version, format, partition and applicable
+edges, with a digest in the checkpoint. Subtrees and upper tiles count all
+deduplicated systems before limiting maximum-depth leaves to 262,144 records.
+
+## Verify and publish
+
+Use the candidate ID from status as the psql variable `candidate`. Check that
+the root, leaf total, tile count and payload sum agree with the checkpoint.
+The leaf total includes systems omitted from truncated records.
+
+```sql
+SELECT g.generation, g.format, g.status, g.manifest->'codec' AS staged_codec,
+	count(*) AS tiles, sum(octet_length(t.payload)) AS payload_bytes,
+	max(t.systems) FILTER (WHERE t.level = 0) AS root_systems,
+	sum(t.systems) FILTER (WHERE t.kind = 2) AS leaf_systems,
+	max(octet_length(t.payload)) <= 6094880 AS payloads_bounded
+FROM edda_galaxy.explorer_generation g
+JOIN edda_galaxy.explorer_tile t USING (generation)
+WHERE g.generation = :'candidate'::bigint
+GROUP BY g.generation;
+```
+
+Before releasing, verify the [compatible reader](EXPLORER-HEIGHT-VIEW.md)
+is deployed everywhere. Requests without preferences must select format 1.
+A reader supporting both formats selects the newest compatible ready generation.
+**Every manifest query must exclude** `manifest @> '{"withdrawn":true}'`.
+Tile GET and HEAD check readiness only, including withdrawn generations.
+Check both formats and a previously loaded tile URL. Set `CANDIDATE` to the
+reviewed ID. The confirmation flag attests to these operator checks.
+
+```sh
+"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes "$RESERVE" \
+	explorer-tiles build --format 2 --scratch "$SCRATCH" \
+	--publish-generation "$CANDIDATE" --confirm-compatible-reader
+```
+
+The builder streams stored tiles through the bounded decoder, checks headers,
+counts, payload sizes and SHA-256 digests, and builds coverage from the same
+summaries. The ready manifest and snapshot commit together. A failed check or
+transaction leaves the previous pair visible. After a disconnect inspect
+status first. If already committed, resuming the checkpoint finishes pruning
+without inserting another snapshot.
+
+Check the following before and after release or rollback. The first row must
+match the active generation. For a rollback, both rows must match, and the
+first must have format 2. A legacy reader may still select a retained format 1
+manifest while the global store snapshot follows the newest active generation.
+
+```sql
+WITH active AS (
+	SELECT generation, format, started_at, manifest,
+		row_number() OVER (ORDER BY generation DESC) AS n
+	FROM edda_galaxy.explorer_generation
+	WHERE status = 'ready' AND NOT (manifest @> '{"withdrawn":true}')
+	ORDER BY generation DESC LIMIT 2
+), snapshots AS (
+	SELECT observed_at, complete, data,
+		row_number() OVER (ORDER BY observed_at DESC, id DESC) AS n
+	FROM edda_galaxy.coverage_snapshot WHERE kind = 'store'
+	ORDER BY observed_at DESC, id DESC LIMIT 2
+)
+SELECT generation, format, manifest->'height_edges_ly' AS edges,
+	complete AND observed_at = started_at
+		AND data->>'systems' = manifest->>'systems'
+		AND data->'age_edges' = manifest->'age_edges' AS matched
+FROM active LEFT JOIN snapshots USING (n) ORDER BY n;
+```
+
+## Roll back one publication
+
+Set `CURRENT` and `PREVIOUS` to those exact IDs. The command takes the builder
+and store snapshot locks, uses a five-second statement timeout and refuses an
+unfinished build, stale pair or snapshot mismatch.
+
+```sh
+"$SYNC" --root "$ROOT" explorer-tiles rollback --from "$CURRENT" --to "$PREVIOUS"
+```
+
+One transaction marks the current manifest `withdrawn=true` and removes its
+store snapshot. The predecessor and its original snapshot become current.
+Both generations stay ready. No tile is rewritten or removed. Allow five
+seconds for the manifest cache and the client's next refresh, then recheck the
+pair and both root URLs. Later builds allocate IDs above withdrawn generations.
+After publication pruning retains the newest two active generations per format
+and the newest withdrawn generation, deleting obsolete tiles in batches of
+2,000. Store snapshots retain their separate three-entry history. Rollback
+requires the immediate predecessor and its snapshot to still be present.
+
+## Portable checks
+
+The [builder tests](../../edda-galaxy-sync/src/explorer_tiles_tests.rs)
+compare every aggregate level to direct bins, check shared fixtures and compare
+the full synthetic compressed output with its projection.
+
+```sh
+cargo test -p edda-galaxy-sync --lib explorer_ -- --nocapture
+```
+
+With explicit permission to start an isolated PostgreSQL server, exercise
+phase boundaries, bad checkpoints, publication failure, rollback and retention.
+
+```sh
+cargo test -p edda-galaxy-sync --lib explorer_tiles::tests::explorer_height_resume_publish_and_rollback -- --exact --ignored --nocapture
+```

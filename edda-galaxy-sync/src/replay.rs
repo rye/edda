@@ -15,12 +15,10 @@
 use crate::{
 	Patience, Projected, ResourceGuard, budget, checkpoint,
 	patience::Queue,
-	projection::Projection,
+	projection::{self, Projection},
 	refusal,
-	scope::Scope,
 	spool::{Message, Reader},
 	storage,
-	store::Store,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -29,7 +27,7 @@ use edda_eddn::{
 	reservation::Reservation,
 	retention,
 };
-use edda_galaxy::{eddn_short_schema, organic, stock, storage_limit::StorageLimit};
+use edda_galaxy::{eddn_short_schema, storage_limit::StorageLimit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -79,8 +77,7 @@ pub(crate) struct Options {
 	/// kinds. Needs no database.
 	#[arg(long, conflicts_with_all = ["apply", "include_projected", "classification"])]
 	errors: bool,
-	/// Pause after each projected message, or after each merge into the typed
-	/// tables, in milliseconds.
+	/// Pause after each merge into the galaxy tables, in milliseconds.
 	#[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=10_000))]
 	delay_ms: u64,
 }
@@ -429,25 +426,9 @@ impl<'a> Projector<'a> {
 		url: Option<&str>,
 		queue: &'a Queue,
 		connections: &edda_eddn::Connections,
-		scope: Scope,
 		guard: &'a ResourceGuard,
-		filter: &Filter,
 	) -> Result<Self> {
-		let mut projection = Projection::open(Store::load(root)?, url, scope).await?;
-		if let Projection::Retained { db, .. } = &mut projection {
-			let organic = |schema: &String| schema == organic::SCHEMA;
-			ensure!(
-				!filter.schemas.iter().any(organic) || organic::installed(db).await?,
-				"replay refused: {}",
-				organic::MISSING
-			);
-			let stock = |schema: &String| stock::stores_schema(schema);
-			ensure!(
-				!filter.schemas.iter().any(stock) || stock::installed(db).await?,
-				"replay refused: {}",
-				stock::MISSING
-			);
-		}
+		let projection = Projection::open(url).await?;
 		Ok(Self {
 			root,
 			queue,
@@ -465,7 +446,7 @@ impl<'a> Projector<'a> {
 		})
 	}
 
-	/// Project up to [`Projection::page`] messages.
+	/// Project up to [`projection::PAGE`] messages.
 	async fn project(&mut self, selected: &[Selected], totals: &mut Totals) -> Result<()> {
 		let Some(first) = selected.first() else {
 			return Ok(());
@@ -693,7 +674,6 @@ async fn run_on(
 ) -> Result<(Value, bool)> {
 	let root = connections.root();
 	let started = Instant::now();
-	let scope = Scope::load(root).context("configure-scope required before replay")?;
 	let queue = Queue::new(connections, edda_eddn::retry::Gate::default());
 	ensure!(
 		queue.read(|queue| Ok(matches!(queue, Reader::Sqlite(_))))?,
@@ -719,7 +699,7 @@ async fn run_on(
 	let oldest = queue.read(Reader::oldest)?;
 	let filter = Filter::new(options);
 	let mut projector = if options.apply {
-		Some(Projector::open(root, url, &queue, connections, scope, guard, &filter).await?)
+		Some(Projector::open(root, url, &queue, connections, guard).await?)
 	} else {
 		None
 	};
@@ -743,9 +723,11 @@ async fn run_on(
 		// A worker that rewinds meanwhile projects what is now above its ACK.
 		selection.through = selection.through.min(storage::ack(root)?);
 		let page = selection.page(&mut ledger)?;
-		let at_once = projector
-			.as_ref()
-			.map_or(1, |projector| projector.projection.page());
+		let at_once = if projector.is_some() {
+			projection::PAGE
+		} else {
+			1
+		};
 		for selected in page.chunks(at_once) {
 			tokio::select! {
 				biased;

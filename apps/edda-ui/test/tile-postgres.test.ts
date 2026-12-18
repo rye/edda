@@ -8,7 +8,7 @@ import { parseExact } from "../src/next/feeds";
 import { parseExplorerFeed } from "../src/next/explorer/tile-format";
 import { postgresAvailable, startCluster } from "./postgres-cluster";
 
-const migration = resolve(import.meta.dir, "../../../migrations/0057_galaxy_explorer_tile.sql");
+const migration = resolve(import.meta.dir, "../../../migrations/0085_galaxy_operations.sql");
 let cluster: Awaited<ReturnType<typeof startCluster>> | undefined;
 let connect: Awaited<ReturnType<typeof startCluster>>["connect"];
 let pool: SQL;
@@ -30,8 +30,6 @@ describe.skipIf(!postgresAvailable)("explorer feeds on an isolated PostgreSQL (n
 
 	test("reports the migration, build and newest ready generation, and round-trips tiles", async () => {
 		const feeds = () => explorerFeeds(explorerReader(pool));
-		expect(await manifest()).toBe('{"status":"migration_required"}');
-		await pool.unsafe("CREATE SCHEMA edda_galaxy");
 		expect(await manifest()).toBe('{"status":"migration_required"}');
 		expect((await feeds().tile("1/0/0/0", false)).status).toBe(404);
 		await pool.file(migration);
@@ -106,7 +104,6 @@ describe.skipIf(!postgresAvailable)("explorer feeds on an isolated PostgreSQL (n
 		await pool.unsafe("CREATE DATABASE edda_test_ui_explorer_swap");
 		const swap = connect("edda_test_ui_explorer_swap");
 		try {
-			await swap.unsafe("CREATE SCHEMA edda_galaxy");
 			await swap.file(migration);
 			const golden = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../fixtures/explorer/golden-v1.json"), "utf8"));
 			const built = JSON.stringify({ ...golden.manifest, systems: "5043", tiles: { aggregate: 3, leaf: 9 }, payload_bytes: "4096" });

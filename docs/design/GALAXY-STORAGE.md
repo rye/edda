@@ -1,110 +1,14 @@
 # Galaxy storage
 
-Status: the first three sections describe the tables in use. The typed schema
-is the target; "Plan" says which parts exist.
+Two schemas hold the galaxy. `galaxy` has the facts, in the typed tables that
+this page describes. `edda_galaxy` has the state of the programs: import
+progress, coverage, worker status, query performance and the map tiles.
 
-## Is everything in one store?
-
-No. Public facts about a system are split between two stores, and neither has
-all of them:
-
-| Store | Has | Lacks |
-| --- | --- | --- |
-| System records (`system_record_chunk`, found through `system_record_location`) | The complete Spansh record of each system: every body, ring, station, shipyard and outfitting list, with a time and source per field | Everything learned from EDDN |
-| `entity` | One JSONB row per system, station or body, with the newest value of each projected field from Spansh **and** EDDN | Spansh bodies, and most Spansh system and station fields |
-
-The record store is larger because it has far more in it, even though it is
-compressed. A sampled system averages 5,750 bytes of record JSON and 4.5
-bodies, stored in 979 bytes. An `entity` system row usually has a name and
-coordinates and little else.
-
-A reader that wants everything known about a system must merge both stores
-field by field and keep the newest observation.
-
-## What each table is for
-
-"Authority" means no other table can rebuild it.
-
-| Table | One row is | Role |
-| --- | --- | --- |
-| `system_record_chunk` | Up to 64 complete system records in one gzip payload | Authority for Spansh facts |
-| `system_record_location` | One system's chunk and position in it, with a digest of its source record | Locator |
-| `entity` | The newest projected fields of one system, station or body | Authority for EDDN facts; search projection for Spansh names, positions, stations and markets |
-| `evidence` | One accepted observation batch and its source | Duplicate detection and field provenance |
-| `body_signal` | Signals and genera of one body or ring | Derived from both stores |
-| `body_value` | Estimated scan value of one valuable body | Derived from both stores |
-| `body_footfall` | Latest reported footfall flags of one landable body, or proof of a visit | Authority for those flags: `entity` does not keep them |
-| `body_organic` | One species reported on one body, with the first and last time | Authority: no other table keeps species |
-| `station_stock` | Newest reported modules or ships for sale at one station, or materials that one fleet carrier sells or buys, with prices | Authority for the lists from EDDN |
-| `explorer_tile`, `explorer_generation` | One map tile, and one complete set of tiles | Derived from `entity` |
-
-The remaining tables hold import progress, coverage, worker status, backfill
-cursors and timing. They carry no galaxy facts.
-
-## Measurements
-
-Sizes come from one store that covers about 47.4 million systems. Record
-figures come from 348 randomly sampled chunks (19,852 systems).
-
-| Measurement | Value |
-| --- | ---: |
-| `system_record_chunk` | 47.3 GiB |
-| `system_record_location`, with indexes | 9.1 GiB |
-| `entity` table and TOAST | 23.6 GiB |
-| `entity` indexes | 16.3 GiB |
-| Total for these tables | 96.3 GiB |
-| Entity rows, by sample | 98% systems, 2% stations, 0.2% bodies |
-| Average entity row: system / station / body | 371 / 6,430 / 1,006 bytes |
-| Bodies per system record | 4.5 |
-| Body JSON without stations | 750 bytes mean |
-| System record JSON, with field stamps | 5,750 bytes mean, 942 median, 45 KB at p99 |
-| Stored bytes per system: gzip batches of 64 (today) | 979 |
-| Stored bytes per system: one gzip payload each | 1,386 |
-| Stored bytes per system: one zstd payload each, shared 110 KB dictionary, level 19 | 749 mean, 145 median, 6.0 KB at p99 |
-| The same at level 9 / level 3 | 866 / 951 |
-| zstd time per system: level 19 / 9 / 3 / decompress | 5,400 / 180 / 80 / 6 µs |
-| Station record JSON, with shipyard, outfitting and market | 28 KB mean |
-| Stored bytes per station record: zstd, shared dictionary, level 9 | 1,881 |
-| EDDN messages applied | 88,000 an hour, about 25 a second |
-| Entity updates that stayed heap-only (HOT) | 68 thousand of 50 million (0.14%) |
-| Read and decode rate of one record backfill | about 3,300 systems/s |
-
-The zstd dictionary was trained on half of the sampled chunks and measured on
-the other half. Compressing each system by itself with a shared dictionary
-takes **less** space than batching 64 systems without one, so batching no longer
-has to be the price of compression.
-
-Heap-only updates are rare because every `entity` index other than the primary
-key is an expression over the one `data` column. PostgreSQL sees any change to
-`data` as a change to an indexed column and writes a new entry in every index
-that covers the row. A single changed field on a system updates five indexes,
-even when no indexed value changed. Typed search columns, kept apart from the
-payload that changes often, remove that cost.
-
-Of these indexes only `galaxy_system_xy` is redundant. `galaxy_station_address`
-can show no scans on a store that nobody has searched yet, but regional searches
-and batch reads use it for every station lookup.
-
-### What an EDDN message would rewrite
-
-EDDN reports busy systems, so average record sizes understate its cost. In 256
-consecutive messages, 190 changed system or body facts, across 68 systems. 50 of
-those systems had a Spansh record:
-
-| Payload rewritten | Mean bytes per message | At 18.5 such messages a second |
-| --- | ---: | ---: |
-| The whole 64-system chunk (gzip) | 122,400 | 195 GB a day |
-| One system's record, stations included (zstd level 9) | 25,900 | 41 GB a day |
-| One system's record without stations (zstd level 9) | 3,900 | 6 GB a day |
-
-These systems average 36 stations each, and their shipyards, outfitting lists
-and markets are most of the record. Leaving stations out changes the galaxy-wide
-average little (825 bytes per system instead of 866).
-
-Messages also arrive in bursts about one system. Merging each system once for
-this group of messages, which spanned 11 seconds, would mean 2.8 times fewer
-rewrites, or about 2 GB a day. WAL adds at least as much again in every row. The
-sample is small; repeat it over a longer period before building on it.
+Until revision 71796ebc there were two stores of facts, and neither was complete.
+Spansh records were kept compressed in batches of 64 systems, and messages were
+merged into one JSONB row per system, station or body. A search had to read both.
+[What was measured there](#measurements-of-the-earlier-stores) led to the typed
+schema.
 
 ## The typed schema
 
@@ -147,7 +51,7 @@ kept once its facts are stored.
 | `ring` | One ring or belt of a body | Class, mass, inner and outer radius |
 | `body_signal` | One kind of signal, hotspot or genus on a body or ring | Count |
 | `body_value` | A body worth more than 300,000 Cr to scan and map | Estimated credits, and the position of the system |
-| `body_claim`, `body_organism` | Reported discovery, mapping and footfall of a body; one species on a body | As today |
+| `body_claim`, `body_organism` | Reported discovery, mapping and footfall of a body; one species on a body | When it was first and last reported |
 | `station` | One station, settlement, megaship or carrier | Type, system, body and surface position, owner, government, economies, services, landing pads, docking access, and the modules and ships for sale |
 | `market` | One commodity at one station | Buy and sell price, supply and demand |
 | `codex_entry`, `codex_sighting` | One entry of the game's codex; that entry in one system or on one body | The game's symbols; the galactic region, and when it was first and last logged |
@@ -206,7 +110,7 @@ all, and then indexed. Times 50 that is:
 | `station` | 865 thousand | 0.3 | 0.2 | 1 |
 | **Total** | | **127** | **38** | **about 160** |
 
-The tables in use take 96 GiB for the 47 million systems they cover, so the
+The earlier stores took 96 GiB for 47 million systems, so the
 whole galaxy needs less than twice the space of a quarter of it. Primary keys
 are 25% of the data, and all other indexes together are 5%.
 
@@ -229,7 +133,7 @@ Measured on a laptop, with one connection that merges:
 
 A day of messages takes six minutes, about 120 times faster than they arrive.
 91% of the changed `system` rows and 78% of the `body` rows were updated without
-touching an index, against 0.14% of `entity` rows.
+touching an index, against 0.14% of the earlier JSONB rows.
 
 ### Searches and the indexes they need
 
@@ -274,7 +178,7 @@ second row for it, which does no harm.
 | Merge EDDN into the 64-system record chunks | Each message would rewrite 122 KB and about 57 location rows |
 | One JSONB row per system, station and body | More than three times the space, no types, and every index is an expression over the document, so any change updates all of them |
 | One compressed record per system, with a few typed columns | No smaller than typed columns, and a filter on anything else has to decompress it |
-| Keep both stores behind one read function | Keeps both write paths and two copies; this is what reads do today |
+| Two stores behind one read function | Two write paths and two copies of the same facts |
 
 ## Searches
 
@@ -317,47 +221,32 @@ For questions about all bodies at once, such as a statistical model, read
 `galaxy.term` explains the codes. With a copy of the tables on another server, a
 long scan doesn't slow the searches.
 
-## Plan
+## Measurements of the earlier stores
 
-Each step ships alone. Up to step 7 the retained tables stay as they are, and the
-programs that write them don't change. So each of these steps can be undone with
-`DROP SCHEMA galaxy CASCADE`.
+From a store of 47.4 million systems. Figures about records come from 348 sampled
+batches (19,852 systems).
 
-1. **Model crate.** Addresses, names, vocabularies, units, and the types of a
-   report about one system. *Done.*
-2. **Parsers.** Spansh and EDDN into those types, with a report of every field
-   and value that has no place. *Done,* and
-   [checked](GALAXY-SOURCES.md#what-was-checked) over a complete dump and a day
-   of EDDN.
-3. **Tables and writer.** The [store crate](../../edda-galaxy-store): the
-   migrations and one way to merge a report from either source. *Done.*
-4. **Load.** Copy a complete dump into the empty tables and build the indexes.
-   A load can be interrupted and started again. *Done:*
-   `edda-galaxy-store load` and `finish`.
-5. **Follow.** One more program reads the capture spool and the dumps that
-   `maintain` downloaded, and merges them. It has its own position in both, so
-   the EDDN worker and the importer don't notice it. The order of steps 4 and 5
-   doesn't matter to a fact, because an older report never replaces a newer one.
-   Species and footfall are copied from the tables in use, which no source can
-   give again. *Done:* `edda-galaxy-sync follow-galaxy` and `copy-to-galaxy`;
-   [how to run them](../../ops/galaxy-import/README.md#fill-and-follow-the-typed-tables).
-6. **Compare.** Read sampled systems from both layouts and count every
-   difference. *Done:* `edda-galaxy-sync compare-galaxy`.
-7. **Switch readers,** one search at a time.
-8. **Switch writers.** `maintain` merges dumps and messages into the typed tables
-   only, and the worker is no longer needed. One setting of the sync root changes
-   this and changes it back. *Done:* `edda-galaxy-sync configure-store`;
-   [how to change](../../ops/galaxy-import/README.md#use-only-the-typed-tables).
-9. **Drop the old tables.** The only step that needs a
-   [backup](../GALAXY-STATE-PLAN.md#back-up-and-restore) to undo. Before it, keep
-   the observations of Legacy and unknown game versions, which the typed schema
-   doesn't hold, and check that nothing reads the old tables.
-   *Done:* `edda-galaxy-sync drop-retained`, which records it as migration 0082,
-   because `migrate` refuses a database whose tables were changed in another way;
-   [how to run it](../../ops/galaxy-import/README.md#drop-the-retained-tables).
+| Measurement | Value |
+| --- | ---: |
+| Records of Spansh, with their index | 56.4 GiB |
+| JSONB rows for EDDN and searches, with their indexes | 39.9 GiB |
+| Average JSONB row: system / station / body | 371 / 6,430 / 1,006 bytes |
+| Record of one system as JSON | 5,750 bytes mean, 942 median, 45 KB at p99 |
+| Stored bytes per system: gzip, batches of 64 | 979 |
+| Stored bytes per system: zstd, one each, shared 110 KB dictionary, level 19 | 749 mean, 145 median, 6.0 KB at p99 |
+| Updates of a JSONB row that touched no index | 68 thousand of 50 million (0.14%) |
 
-### Open questions
+Updates touched every index because each was an expression over the one JSONB
+column, so PostgreSQL saw any change to the document as a change to an indexed
+column. Typed columns remove that cost.
 
-- Whether the opt-in [tiered layout](../GALAXY-TIERED-RESIDENCY.md) is still
-  needed. It solves the same problem with spatial packing and could be retired
-  instead of kept as a third layout.
+Compressed records are expensive to update. EDDN reports busy systems, which have
+36 stations on average:
+
+| What one message rewrites | Mean bytes | At 18.5 such messages a second |
+| --- | ---: | ---: |
+| The batch of 64 systems (gzip) | 122,400 | 195 GB a day |
+| The record of one system (zstd level 9) | 25,900 | 41 GB a day |
+| That record without stations (zstd level 9) | 3,900 | 6 GB a day |
+
+The sample is small: 256 consecutive messages about 68 systems.

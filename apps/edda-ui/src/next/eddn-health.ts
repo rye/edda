@@ -189,7 +189,7 @@ function withoutWorker(feed: EddnStatusFeed | undefined, error?: string): Assess
 		case "not_configured":
 			return unknown("This dashboard has no database, so it cannot read the worker's status. Configure the dashboard database to see it.");
 		case "migration_required":
-			return unknown("The database has no EDDN worker status table. Apply migration 0058.");
+			return unknown("The database has no EDDN worker status table. Run edda-galaxy-sync migrate.");
 		case "available":
 		case "no_worker_status":
 			return unknown("No EDDN worker has reported to this database. Check that the worker is running and uses this database.");

@@ -1,17 +1,18 @@
 //! The live side of `maintain` for the typed tables: it merges the messages of
 //! the spool, acknowledges them, and thins old history.
 use crate::{
-	Patience, ResourceGuard, checkpoint, follow_galaxy::thin, is_final, retention, worker,
-	write_timing,
+	Patience, ResourceGuard, checkpoint, is_final, projection_db, retention, worker, write_timing,
 };
 use anyhow::Result;
 use edda_eddn::retry::DEFAULT_PATIENCE_SECONDS;
 use edda_galaxy::write_timing::observe;
+use edda_galaxy_store::{DAYS_KEPT, thin_history};
 use std::{path::Path, time::Duration};
 use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
 
 /// How long to wait before starting again after an error.
 const RECOVERY: Duration = Duration::from_secs(30);
+const THIN: Duration = Duration::from_hours(1);
 
 /// A thread of its own, since spool reads and writes block.
 pub(crate) struct Intake {
@@ -142,4 +143,19 @@ async fn messages(
 	let result = observe(observer, merging).await;
 	publisher.finish().await;
 	result
+}
+
+/// Thins the history of days that are long over, soon after another one is.
+async fn thin(url: Option<&str>, once: bool) -> Result<()> {
+	let mut db = projection_db(url).await?;
+	loop {
+		let deleted = thin_history(&mut db, DAYS_KEPT).await?;
+		if deleted > 0 {
+			eprintln!("galaxy: thinned old history by {deleted} rows");
+		}
+		if once {
+			return Ok(());
+		}
+		tokio::time::sleep(THIN).await;
+	}
 }

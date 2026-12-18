@@ -2535,13 +2535,13 @@ pub(crate) async fn typed_galaxy(
 	Ok(())
 }
 
-/// 64 systems in a database without the retained tables, for `directory_reader`.
+/// 64 systems, for `directory_reader`.
 async fn directory_galaxy(database: &edda_test_support::IsolatedDatabase) -> anyhow::Result<()> {
 	/// The largest address of a system, far beyond the numbers of JavaScript.
 	const LARGEST: u64 = (1 << 55) - 1;
 
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	sqlx::query("CREATE ROLE directory_reader LOGIN")
 		.execute(&mut db)
 		.await?;
@@ -2563,8 +2563,7 @@ async fn directory_galaxy(database: &edda_test_support::IsolatedDatabase) -> any
 		"directory_reader",
 		&systems,
 	)
-	.await?;
-	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await
+	.await
 }
 
 #[tokio::test]

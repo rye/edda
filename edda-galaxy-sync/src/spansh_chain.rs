@@ -1,14 +1,11 @@
 use crate::{
 	Artifact, Progress,
-	scope::Scope,
 	storage::{atomic, load},
-	store::Store,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
 use std::path::Path;
 
 type Instant = DateTime<Utc>;
@@ -120,7 +117,6 @@ pub struct Chain<'a> {
 	pub continuous_since: Option<Instant>,
 	pub covered_until: Option<Instant>,
 	pub gaps: Vec<Gap>,
-	pub legacy_watermark: Option<Instant>,
 }
 
 #[derive(Serialize)]
@@ -143,7 +139,6 @@ impl<'a> Chain<'a> {
 			.filter(|g| g.kind == "full" && g.covered_end().is_some())
 			.max_by_key(|g| g.covered_end());
 		chain.incomplete_baseline = latest("full", false);
-		chain.legacy_watermark = latest("legacy", false).map(|g| g.cutoff);
 		let mut windows: Vec<_> = generations.iter().filter_map(Generation::window).collect();
 		windows.sort_unstable();
 		for (start, end) in windows {
@@ -207,17 +202,8 @@ pub fn newest_observation(value: &Value, ceiling: Option<Instant>) -> Option<Ins
 	}
 }
 
-const FILE: &str = "spansh-coverage.json";
-/// The chain of dumps in the typed tables.
-const TYPED_FILE: &str = "typed-coverage.json";
-const LEGACY: &str = "coverage.json";
-
-/// The file for `scope`, which is what [`Store::intake`] returned.
-fn file(root: &Path, scope: &str) -> Result<&'static str> {
-	let typed = Scope::load_optional(root)?
-		.is_some_and(|configured| Store::Typed.intake(&configured) == scope);
-	Ok(if typed { TYPED_FILE } else { FILE })
-}
+/// The chain of dumps in the galaxy tables.
+const FILE: &str = "typed-coverage.json";
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct State {
@@ -241,17 +227,11 @@ struct AcceptedGap {
 
 impl State {
 	pub fn exists(root: &Path) -> Result<bool> {
-		for file in [FILE, TYPED_FILE, LEGACY] {
-			if root.join(file).try_exists()? {
-				return Ok(true);
-			}
-		}
-		Ok(false)
+		Ok(root.join(FILE).try_exists()?)
 	}
 
 	pub fn load(root: &Path, scope: &str) -> Result<Self> {
-		let file = file(root, scope)?;
-		let path = root.join(file);
+		let path = root.join(FILE);
 		if path.try_exists()? {
 			let mut state: Self = load(&path)?;
 			let first = state.accepted_gap.take();
@@ -261,25 +241,10 @@ impl State {
 			ensure!(state.scope_hash == scope, "Spansh chain scope changed");
 			return Ok(state);
 		}
-		let mut state = Self {
+		Ok(Self {
 			scope_hash: scope.into(),
 			..Self::default()
-		};
-		let legacy = root.join(LEGACY);
-		if file == FILE && legacy.try_exists()? {
-			state.generations.push(Generation {
-				kind: "legacy".into(),
-				source_url: String::new(),
-				etag: String::new(),
-				artifact: String::new(),
-				cutoff: load(&legacy)?,
-				observed_data_cutoff: None,
-				observation_scan_complete: false,
-				month_observations: None,
-				complete: false,
-			});
-		}
-		Ok(state)
+		})
 	}
 
 	pub fn generation(&self, artifact: &Artifact) -> Option<&Generation> {
@@ -331,7 +296,7 @@ impl State {
 			if let Some(broken) = maintenance
 				.get("broken_chain")
 				.filter(|value| !value.is_null())
-				&& broken["previous_end"] == json!(chain.covered_until.or(chain.legacy_watermark))
+				&& broken["previous_end"] == json!(chain.covered_until)
 			{
 				status["broken_chain"] = broken.clone();
 			}
@@ -371,9 +336,7 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 		let chain = Chain::from_generations(&state.generations);
 		match mode {
 			MonthMode::Bootstrap if chain.covered_until.is_none() => Some(DateTime::UNIX_EPOCH),
-			MonthMode::Rebootstrap => chain
-				.covered_until
-				.or_else(|| chain.legacy_watermark.map(|_| DateTime::UNIX_EPOCH)),
+			MonthMode::Rebootstrap => chain.covered_until,
 			_ => None,
 		}
 	} else {
@@ -427,7 +390,7 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 		});
 	}
 	state.accepted_gap = state.accepted_gaps.first().cloned();
-	atomic(&root.join(file(root, &progress.scope_hash)?), &state)
+	atomic(&root.join(FILE), &state)
 }
 
 /// What the typed tables' position says about a dump.
@@ -435,63 +398,6 @@ pub fn source(artifact: &str) -> String {
 	format!("{SOURCE}{artifact}")
 }
 const SOURCE: &str = "spansh ";
-
-/// Enters into the chain of the typed tables the dumps that they have from
-/// another program, such as `follow-galaxy`, and those left out on purpose.
-/// Returns the chain's end and the dumps whose description is gone.
-pub async fn adopt(root: &Path, scope: &Scope, db: &mut PgConnection) -> Result<Value> {
-	let sources: Vec<String> = sqlx::query_scalar(
-		"SELECT source FROM galaxy.source_position WHERE starts_with(source, $1)",
-	)
-	.bind(SOURCE)
-	.fetch_all(db)
-	.await?;
-	let intake = Store::Typed.intake(scope);
-	let retained = State::load(root, &Store::Retained.intake(scope))?;
-	let mut unknown = Vec::new();
-	let mut artifacts = Vec::new();
-	for id in sources
-		.iter()
-		.filter_map(|source| source.strip_prefix(SOURCE))
-	{
-		let manifest = root.join("artifacts").join(format!("{id}.manifest.json"));
-		match load::<Artifact>(&manifest) {
-			Ok(artifact) if artifact.id() == id => artifacts.push(artifact),
-			_ => unknown.push(id),
-		}
-	}
-	artifacts.sort_by_key(|artifact| artifact.coverage_end);
-	for artifact in &artifacts {
-		let path = root
-			.join("imports")
-			.join(format!("{}-{intake}.json", artifact.id()));
-		let mut progress = Progress::load(&path, &intake)?;
-		if progress.complete {
-			continue;
-		}
-		progress.merged_elsewhere = true;
-		progress.complete = true;
-		// The other tables may know more than the nominal window.
-		let known = retained
-			.generation(artifact)
-			.filter(|known| known.complete && known.observation_scan_complete);
-		if let Some(known) = known {
-			progress.observed_data_cutoff = known.observed_data_cutoff;
-			progress
-				.month_observations
-				.clone_from(&known.month_observations);
-			progress.observation_scan_start = Some(1);
-			progress.merged_elsewhere = false;
-		}
-		atomic(&path, &progress)?;
-		record(root, artifact, &progress, MonthMode::Normal)?;
-	}
-	let state = State::load(root, &intake)?;
-	Ok(json!({
-		"known":artifacts.len(),"without_manifest":unknown,
-		"covered_until":Chain::from_generations(&state.generations).covered_until,
-	}))
-}
 
 #[derive(Debug, Serialize)]
 pub struct BrokenChain {
@@ -554,8 +460,9 @@ pub fn select<'a>(
 		}
 	}
 	if matches!(mode, MonthMode::Rebootstrap) {
-		let previous = end.or(chain.legacy_watermark)
-			.context("re-bootstrap requires an existing chain or legacy watermark; use --bootstrap month for a fresh root")?;
+		let previous = end.context(
+			"re-bootstrap requires an existing chain; use --bootstrap month for a fresh root",
+		)?;
 		ensure!(
 			rolling.is_none(),
 			"re-bootstrap refused: a rolling tier can extend the continuous chain"
@@ -564,7 +471,7 @@ pub fn select<'a>(
 		let start = window_start("month", cutoff(candidate.coverage_end))
 			.context("month window out of range")?;
 		ensure!(
-			end.is_none() || !joins(start, previous),
+			!joins(start, previous),
 			"re-bootstrap refused: the month window overlaps the previous coverage watermark"
 		);
 		return Ok(Some(candidate));
@@ -581,15 +488,14 @@ pub fn select<'a>(
 	if allow_full && full.is_some() {
 		return Ok(full);
 	}
-	let previous_end = end.or(chain.legacy_watermark);
 	let month_start = month.and_then(|a| window_start("month", cutoff(a.coverage_end)));
 	Err(BrokenChain {
-		previous_end,
+		previous_end: end,
 		month_start,
-		gap_seconds: previous_end
+		gap_seconds: end
 			.zip(month_start)
 			.map(|(end, start)| (start - end).num_seconds().max(0)),
-		recovery_command: if previous_end.is_some() {
+		recovery_command: if end.is_some() {
 			"maintain --rebootstrap month --once"
 		} else {
 			"maintain --bootstrap month --once"

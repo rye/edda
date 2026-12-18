@@ -1,4 +1,4 @@
-//! Reads and writes of the collector's own tables (migration 0060).
+//! Reads and writes of the collector's own tables.
 //!
 //! Every table has a fixed upper bound: rows per window, windows, statements,
 //! components per statement and findings are all capped here, and the column

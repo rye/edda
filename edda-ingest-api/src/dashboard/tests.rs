@@ -391,14 +391,12 @@ fn only_live_systems_without_an_explicit_position_are_looked_up() {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
-async fn a_restricted_reader_resolves_positions_without_the_retained_tables() -> anyhow::Result<()>
-{
+async fn a_restricted_reader_resolves_positions() -> anyhow::Result<()> {
 	let mut pg = edda_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	edda_galaxy_store::install(&mut db).await?;
-	edda_galaxy::drop_retained(&mut db, &serde_json::Value::Null).await?;
 	sqlx::raw_sql("CREATE ROLE position_reader LOGIN")
 		.execute(&mut db)
 		.await?;

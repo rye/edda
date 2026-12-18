@@ -3,36 +3,11 @@ use anyhow::{Context, Result, ensure};
 use edda_eddn::decompress;
 use edda_galaxy::write_timing::{Phase, record};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, Read};
 use std::time::Instant;
 
-/// Skip the verified, checkpointed prefix and deliver the remaining systems.
-///
-/// # Errors
-/// Returns an error for malformed or oversized input, a read failure, or a callback failure.
-pub fn array(
-	r: &mut impl BufRead,
-	max: usize,
-	skip: u64,
-	mut accept: impl FnMut(u64, Value) -> Result<()>,
-) -> Result<u64> {
-	scan_array_from(r, max, skip, |ordinal, value, _| accept(ordinal, value))
-}
-
-#[cfg(test)]
-fn array_from(
-	r: &mut impl BufRead,
-	max: usize,
-	skip: u64,
-	mut accept: impl FnMut(RecordMetadata, Value) -> Result<()>,
-) -> Result<u64> {
-	scan_array_from(r, max, skip, |ordinal, value, raw| {
-		accept(record_metadata(ordinal, raw), value)
-	})
-}
-
-/// Deliver each decoded system and its original JSON object bytes.
+/// Skip the verified, checkpointed prefix and deliver each remaining system with
+/// its original JSON object bytes.
 ///
 /// # Errors
 /// Returns an error for malformed or oversized input, a read failure, or a callback failure.
@@ -204,56 +179,6 @@ fn check_array_bound(max: usize) -> Result<()> {
 	Ok(())
 }
 
-#[allow(dead_code)] // Consumed by standalone preflight; legacy importer keeps its binding.
-pub const VERSION: &str = "strict-array-object-bytes-v2";
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct RecordMetadata {
-	pub ordinal: u64,
-	/// Exact object bytes from opening { through closing }, excluding separators.
-	pub original_object_bytes: u64,
-	pub original_object_sha256: String,
-}
-
-#[allow(dead_code)] // Used by the tiered import and size estimation binaries.
-/// # Errors
-/// Returns an error for malformed or oversized input, a read failure, or a callback failure.
-pub fn array_with_metadata(
-	r: &mut impl BufRead,
-	max: usize,
-	mut accept: impl FnMut(RecordMetadata, Value) -> Result<()>,
-) -> Result<u64> {
-	array_with_raw_record(r, max, |meta, value, _| accept(meta, value))
-}
-
-/// Raw bytes are borrowed only for the callback and cover the complete object.
-///
-/// # Errors
-/// Returns an error for malformed or oversized input, a read failure, or a callback failure.
-#[allow(dead_code)] // Used by the preflight binary.
-pub fn array_with_raw_record(
-	r: &mut impl BufRead,
-	max: usize,
-	mut accept: impl FnMut(RecordMetadata, Value, &[u8]) -> Result<()>,
-) -> Result<u64> {
-	scan_array(r, max, |ordinal, value, raw| {
-		accept(record_metadata(ordinal, raw), value, raw)
-	})
-}
-
-fn record_metadata(ordinal: u64, raw: &[u8]) -> RecordMetadata {
-	RecordMetadata {
-		ordinal,
-		original_object_bytes: raw.len() as u64,
-		original_object_sha256: raw_record_digest(raw),
-	}
-}
-
-#[must_use]
-pub fn raw_record_digest(raw: &[u8]) -> String {
-	format!("{:x}", Sha256::digest(raw))
-}
-
 fn scan_array(
 	r: &mut impl BufRead,
 	max: usize,
@@ -410,13 +335,22 @@ mod tests {
 	use serde_json::json;
 	use std::io::BufReader;
 
+	fn array(
+		r: &mut impl BufRead,
+		max: usize,
+		skip: u64,
+		mut accept: impl FnMut(u64, Value) -> Result<()>,
+	) -> Result<u64> {
+		scan_array_from(r, max, skip, |ordinal, value, _| accept(ordinal, value))
+	}
+
 	fn check_resume_suffixes(input: &str, records: &[&str]) -> Result<()> {
 		let mut full = Vec::new();
-		let total = array_with_raw_record(&mut input.as_bytes(), 4096, |meta, value, raw| {
+		let total = scan_array_from(&mut input.as_bytes(), 4096, 0, |at, value, raw| {
 			let ordinal = full.len() + 1;
-			assert_eq!(meta.ordinal, ordinal as u64);
+			assert_eq!(at, ordinal as u64);
 			assert_eq!(raw, records[ordinal - 1].as_bytes());
-			full.push((meta.ordinal, value));
+			full.push((at, value));
 			Ok(())
 		})?;
 		assert_eq!(total, records.len() as u64);
@@ -490,26 +424,6 @@ mod tests {
 			&input,
 			&records.iter().map(String::as_str).collect::<Vec<_>>(),
 		)
-	}
-
-	#[test]
-	fn replay_digest_uses_raw_bytes_after_resume() -> Result<()> {
-		let input = br#"[{"id64":1}, {"id64": 1}, {"id64":1}]"#;
-		let mut records = Vec::new();
-		array_from(&mut input.as_slice(), 128, 0, |meta, value| {
-			records.push((meta.ordinal, meta.original_object_sha256, value));
-			Ok(())
-		})?;
-		assert_eq!(records[0].2, records[1].2);
-		assert_ne!(records[0].1, records[1].1);
-		assert_eq!(records[0].1, records[2].1);
-		let mut suffix = Vec::new();
-		array_from(&mut input.as_slice(), 128, 1, |meta, value| {
-			suffix.push((meta.ordinal, meta.original_object_sha256, value));
-			Ok(())
-		})?;
-		assert_eq!(suffix, records[1..]);
-		Ok(())
 	}
 
 	#[test]
@@ -727,7 +641,7 @@ mod public_record_tests {
 	fn duplicate_decoded_keys_rejected_in_all_formats() -> Result<()> {
 		let raw = br#"{"id64":1,"id\u00364":2}"#;
 		let array_raw = [b"[".as_slice(), raw, b"]"].concat();
-		assert!(array(&mut array_raw.as_slice(), 4096, 0, |_, _| Ok(())).is_err());
+		assert!(scan_array_from(&mut array_raw.as_slice(), 4096, 0, |_, _, _| Ok(())).is_err());
 		assert!(lines(&mut BufReader::new(raw.as_slice()), 4096, |_, _| Ok(())).is_err());
 		let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
 		e.write_all(raw)?;
@@ -740,7 +654,7 @@ mod public_record_tests {
 			br#"{"id64":18446744073709551615,"future":{"unknown":[{"id":18446744073709551615}]}}"#;
 		let expected: Value = serde_json::from_slice(raw)?;
 		let array_raw = [b"[".as_slice(), raw, b"]"].concat();
-		array(&mut array_raw.as_slice(), 4096, 0, |_, v| {
+		scan_array_from(&mut array_raw.as_slice(), 4096, 0, |_, v, _| {
 			assert_eq!(v, expected);
 			Ok(())
 		})?;

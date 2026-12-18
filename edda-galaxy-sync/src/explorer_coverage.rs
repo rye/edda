@@ -1,7 +1,7 @@
 //! The coverage snapshot that the dashboard shows for the whole galaxy. An
 //! explorer tile build has already read every system, so it stores the summary
 //! too, and no page has to count anything.
-use crate::{coverage, reporting, scope, spansh_chain, store::intake};
+use crate::{coverage, reporting, scope, spansh_chain};
 use anyhow::Result;
 use edda_galaxy::explorer::{
 	AGE_MONTHS, AgeEdges, PARTITION_LEVEL, ROOT_EDGE, ROOT_X0, ROOT_Z0, Summary,
@@ -151,7 +151,7 @@ fn spansh(root: &Path) -> Result<Option<Value>> {
 		return Ok(None);
 	}
 	let scope = scope::Scope::load(root)?;
-	let intake = intake(root, &scope)?;
+	let intake = scope.intake();
 	Ok(Some(spansh_chain::State::load(root, &intake)?.status()))
 }
 

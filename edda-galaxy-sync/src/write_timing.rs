@@ -6,7 +6,7 @@ use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
 	path::Path,
 	sync::{
-		Arc, Mutex,
+		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
 	time::{Duration, Instant},
@@ -132,16 +132,6 @@ impl Publisher {
 			eprintln!("warning: galaxy write timing: shutdown deadline exceeded");
 		}
 	}
-}
-
-/// Keep parser and writer samples in the same per-import timing windows.
-pub fn share(observer: Observer) -> (Observer, Observer) {
-	let shared = Arc::new(Mutex::new(observer));
-	let writer = Arc::clone(&shared);
-	(
-		Box::new(move |sample| writer.lock().unwrap()(sample)),
-		Box::new(move |sample| shared.lock().unwrap()(sample)),
-	)
 }
 
 #[expect(
@@ -408,11 +398,10 @@ mod tests {
 
 		edda_galaxy::migrate(&mut db).await?;
 		edda_galaxy::migrate(&mut db).await?;
-		let installed: bool = sqlx::query_scalar(
-			"SELECT EXISTS(SELECT 1 FROM edda_galaxy.migration WHERE version = 45)",
-		)
-		.fetch_one(&mut db)
-		.await?;
+		let installed: bool =
+			sqlx::query_scalar("SELECT to_regclass('edda_galaxy.write_timing') IS NOT NULL")
+				.fetch_one(&mut db)
+				.await?;
 		assert!(installed);
 		let (send, recv) = mpsc::channel(2);
 		send.try_send(window()).ok().unwrap();
@@ -457,7 +446,7 @@ mod tests {
 				.await
 				.unwrap_err()
 				.to_string()
-				.contains("schema drift: write timing")
+				.contains("schema drift")
 		);
 		Ok(())
 	}

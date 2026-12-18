@@ -176,9 +176,7 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 			await empty.close();
 		}
 		const apply = (...args: string[]) => psql("-d", database.name, ...args);
-		await apply("-c", "CREATE SCHEMA edda_galaxy", "-f", join(repo, "migrations/0044_galaxy_import_progress.sql"),
-			"-f", join(repo, "migrations/0045_galaxy_write_timing.sql"),
-			"-f", join(repo, "migrations/0052_galaxy_maintenance.sql"));
+		await apply("-f", join(repo, "migrations/0085_galaxy_operations.sql"));
 		await apply("-c", `
 			INSERT INTO edda_galaxy.import_progress
 				(root, scope_hash, observed_at, source, ordinal, selected, outside, deferred,
@@ -307,8 +305,6 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDA_UI_P
 		await apply("-c", "CREATE ROLE edda_fixture_report LOGIN");
 		expect(JSON.parse(await read()).status).toBe("permission_required");
 		await apply("-c", "GRANT USAGE ON SCHEMA edda_galaxy TO edda_fixture_report");
-		expect(JSON.parse(await read()).status).toBe("migration_required");
-		await apply("-f", join(repo, "migrations/0060_galaxy_query_performance.sql"));
 		expect(JSON.parse(await read()).status).toBe("permission_required");
 		await apply("-c", `
 			GRANT SELECT ON edda_galaxy.query_statement, edda_galaxy.query_component, edda_galaxy.query_window,

@@ -119,15 +119,14 @@ fn report(at: &str, population: i64) -> Result<SystemReport> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
-async fn a_bundle_restores_both_schemas_without_the_retained_tables() -> Result<()> {
+async fn a_bundle_restores_both_schemas() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let directory = tempfile::tempdir()?;
 	let bundle = directory.path().join("bundle");
 	let source = pg.create_database().await?;
 	let mut db = source.connect().await?;
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	edda_galaxy_store::install(&mut db).await?;
-	edda_galaxy::drop_retained(&mut db, &Value::Null).await?;
 	Writer::new(source.connect().await?)
 		.await?
 		.reports(vec![report("2026-12-10T12:00:00Z", 1_000)?])
@@ -234,7 +233,7 @@ async fn a_database_without_the_typed_tables_has_a_bundle_too() -> Result<()> {
 	sqlx::raw_sql("DROP SCHEMA galaxy").execute(&mut db).await?;
 	assert!(std::fs::read_dir(directory.path())?.next().is_none());
 
-	edda_galaxy::migrate_online(&mut db).await?;
+	edda_galaxy::migrate(&mut db).await?;
 	let before = contents(&mut db).await?;
 	let written = success(&pg, "backup", source.name(), &bundle)?;
 	assert_eq!(written["schemas"], json!(["edda_galaxy"]));
@@ -251,6 +250,6 @@ async fn a_database_without_the_typed_tables_has_a_bundle_too() -> Result<()> {
 	success(&pg, "restore", target.name(), &bundle)?;
 	let mut copy = target.connect().await?;
 	assert_eq!(contents(&mut copy).await?, before);
-	edda_galaxy::migrate_online(&mut copy).await?;
+	edda_galaxy::migrate(&mut copy).await?;
 	pg.stop().await
 }

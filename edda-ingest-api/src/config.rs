@@ -198,7 +198,7 @@ galaxy_user = "example_galaxy_reader"
 	}
 
 	#[test]
-	fn galaxy_pool_flags_require_database_and_keep_tiered_strict() -> anyhow::Result<()> {
+	fn galaxy_pool_flags_require_database() -> anyhow::Result<()> {
 		use clap::error::ErrorKind;
 		let parse = |flags: &[&str]| {
 			Args::try_parse_from(

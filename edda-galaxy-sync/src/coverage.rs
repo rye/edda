@@ -77,19 +77,8 @@ impl Detail {
 	}
 }
 
-pub fn detail(scope: &Value, configured: Option<Detail>) -> Result<Option<GridSpec>> {
-	let detail = if let (Some(center), Some(half_extent_ly)) =
-		(point(&scope["center_ly"]), scope["half_extent_ly"].as_f64())
-	{
-		Some(Detail {
-			x: center[0],
-			z: center[2],
-			half_extent_ly,
-		})
-	} else {
-		configured
-	};
-	detail.map(Detail::grid).transpose()
+pub fn detail(configured: Option<Detail>) -> Result<Option<GridSpec>> {
+	configured.map(Detail::grid).transpose()
 }
 
 #[allow(
@@ -489,9 +478,8 @@ impl Tallies {
 		}
 	}
 	pub fn archive(&mut self, record: &Value) {
-		// Routes observe no system. Docking, outfitting, shipyard and materials
-		// messages name stations without a type, mostly ones that other families count.
-		if edda_galaxy::eddn_identity::Identity::of(record).is_some() {
+		// Other families mostly count the stations that these messages name.
+		if edda_galaxy::is_without_system(record) {
 			return;
 		}
 		let m = &record["message"];

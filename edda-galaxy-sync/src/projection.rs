@@ -1,15 +1,10 @@
-//! Where the messages of the spool go: the tables that the root's
-//! [`Store`] names.
+//! Merges the messages of the spool.
 use crate::{
-	Projected, eddn_status, keep_rejected, ledger_entry, patience::Patience, project,
-	projection_db, scope::Scope, store::Store,
+	Projected, eddn_status, keep_rejected, ledger_entry, patience::Patience, projection_db,
 };
 use anyhow::{Context, Result, ensure};
 use edda_eddn::{Quarantine, outcomes::Classification, retry::Step, spool::Message};
-use edda_galaxy::{
-	ensure_retained,
-	write_timing::{Phase, record},
-};
+use edda_galaxy::write_timing::{Phase, record};
 use edda_galaxy_model::eddn;
 use edda_galaxy_store::{Outcome, Writer, is_ready};
 use serde_json::{Value, json};
@@ -18,56 +13,31 @@ use std::time::Instant;
 
 /// Messages in one merge into the typed tables. Dumps wait for it, and so does
 /// the published status.
-const PAGE: usize = 1_000;
+pub(crate) const PAGE: usize = 1_000;
 /// The typed tables' position of the spool.
 const EDDN: &str = "eddn";
 
-pub(crate) enum Projection {
-	Retained { db: PgConnection, scope: Scope },
-	Typed(Box<Writer>),
-}
+/// Merges messages into the typed tables.
+pub(crate) struct Projection(Box<Writer>);
 
 impl Projection {
-	pub(crate) async fn open(store: Store, url: Option<&str>, scope: Scope) -> Result<Self> {
-		let mut db = projection_db(url).await?;
-		Ok(match store {
-			Store::Retained => {
-				ensure_retained(&mut db).await?;
-				Self::Retained { db, scope }
-			}
-			Store::Typed => Self::Typed(Box::new(writer(db).await?)),
-		})
+	pub(crate) async fn open(url: Option<&str>) -> Result<Self> {
+		Ok(Self(Box::new(writer(projection_db(url).await?).await?)))
 	}
 
 	pub(crate) fn connection(&mut self) -> &mut PgConnection {
-		match self {
-			Self::Retained { db, .. } => db,
-			Self::Typed(writer) => writer.connection(),
-		}
+		self.0.connection()
 	}
 
-	/// Messages to project at once.
-	pub(crate) fn page(&self) -> usize {
-		match self {
-			Self::Retained { .. } => 1,
-			Self::Typed(_) => PAGE,
-		}
-	}
-
-	/// The last message that the tables have, if they remember it. The ACK can be
-	/// ahead of it after a change of tables, or with a restored database.
-	pub(crate) async fn position(&mut self) -> Result<Option<u64>> {
-		Ok(match self {
-			Self::Retained { .. } => None,
-			Self::Typed(writer) => Some(writer.position(EDDN).await?.map_or(Ok(0), u64::try_from)?),
-		})
+	/// The last message that the tables have. The ACK can be ahead of it with a
+	/// new or restored database.
+	pub(crate) async fn position(&mut self) -> Result<u64> {
+		let position = self.0.position(EDDN).await?;
+		Ok(position.map_or(Ok(0), u64::try_from)?)
 	}
 
 	pub(crate) async fn set_position(&mut self, sequence: u64) -> Result<()> {
-		if let Self::Typed(writer) = self {
-			writer.set_position(EDDN, i64::try_from(sequence)?).await?;
-		}
-		Ok(())
+		self.0.set_position(EDDN, i64::try_from(sequence)?).await
 	}
 
 	/// Project messages, with one result for each, in order. Only a database or
@@ -78,16 +48,7 @@ impl Projection {
 		messages: &[&Message],
 		patience: &mut Patience,
 	) -> Result<Vec<Projected>> {
-		match self {
-			Self::Retained { db, scope } => {
-				let mut projected = Vec::with_capacity(messages.len());
-				for message in messages {
-					projected.push(project(db, scope, quarantine, message, patience).await?);
-				}
-				Ok(projected)
-			}
-			Self::Typed(writer) => merge(writer, quarantine, messages, patience).await,
-		}
+		merge(&mut self.0, quarantine, messages, patience).await
 	}
 }
 
@@ -95,7 +56,7 @@ impl Projection {
 pub(crate) async fn writer(mut db: PgConnection) -> Result<Writer> {
 	ensure!(
 		is_ready(&mut db).await?,
-		"the galaxy schema is not ready; run edda-galaxy-store install"
+		"the galaxy schema is not ready; run migrate"
 	);
 	Writer::new(db).await
 }
@@ -123,7 +84,7 @@ pub(crate) fn classify(outcome: &Outcome) -> (Classification, Option<&str>) {
 	}
 }
 
-/// The report of a message, in the form that those of the retained tables have.
+/// The report of a message.
 fn report(sequence: u64, schema: Option<&Value>, outcome: &Outcome) -> Value {
 	let (classification, reason) = classify(outcome);
 	if classification == Classification::Rejected {
@@ -134,7 +95,7 @@ fn report(sequence: u64, schema: Option<&Value>, outcome: &Outcome) -> Value {
 		}
 		return report;
 	}
-	json!({"sequence":sequence,"schema":schema,"report":{"store":Store::Typed,"report":{
+	json!({"sequence":sequence,"schema":schema,"report":{"report":{
 		"classification":classification.as_str(),"reason":reason,"duplicate":false,
 		"ignored":!matches!(outcome, Outcome::Merged | Outcome::Held)}}})
 }

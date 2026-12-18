@@ -22,9 +22,6 @@ use std::{
 	path::{Path, PathBuf},
 	time::{Duration, Instant},
 };
-#[path = "budget/ledger.rs"]
-mod ledger;
-pub use ledger::{bind_ledger, ledger_configured};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
 // Queue storage is now a bounded set of SQLite/WAL files. The ten-minute
@@ -44,9 +41,6 @@ fn totals(limit: &StorageLimit, anchor_bytes: u64, charges: [u64; 5]) -> Result<
 }
 
 pub fn next_delay(report: &Value, interval: Duration) -> Duration {
-	if let Some(remaining) = report["ledger_remaining_ms"].as_u64() {
-		return interval.min(Duration::from_millis(remaining / 2));
-	}
 	interval.saturating_sub(Duration::from_millis(
 		report["filesystem_sample_age_ms"].as_u64().unwrap_or(0),
 	))
@@ -128,9 +122,6 @@ pub fn configure(
 	)
 }
 pub fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
-	if ledger_configured(root)? {
-		return Ok(());
-	}
 	let config_path = root.join(CONFIG_FILE);
 	if config_path.try_exists()? {
 		if a.kind == "full" {
@@ -405,7 +396,7 @@ fn disk_only_report(root: &Path, limit: &StorageLimit) -> Result<Value> {
 
 async fn open_report(root: &Path, url: Option<&str>, deadline: Option<Instant>) -> Result<Value> {
 	let limit = StorageLimit::load(root)?;
-	if limit.disk_floor.is_some() && !ledger_configured(root)? {
+	if limit.disk_floor.is_some() {
 		return disk_only_report(root, &limit);
 	}
 	report_inner(
@@ -463,9 +454,6 @@ async fn report_inner(
 	deadline: Option<Instant>,
 ) -> Result<Value> {
 	let started = Instant::now();
-	if ledger_configured(root)? {
-		return ledger::report(root, db).await;
-	}
 	let config: Config = storage::load(&root.join(CONFIG_FILE))
 		.context("initialize import budget or configure-budget with the pinned full manifest")?;
 	config.limit.validate()?;
@@ -504,7 +492,7 @@ async fn report_inner(
 		// them, immediately before deciding admission, rather than admitting on
 		// relation sizes captured before concurrent replay/import grew the DB.
 		let postgres_started = Instant::now();
-		let rows = sqlx::query("SELECT c.oid::bigint AS oid,n.nspname||'.'||c.relname AS relname,pg_relation_size(c.oid)::bigint AS main,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS indexes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('galaxy','edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN ('r','m') ORDER BY n.nspname,c.relname").fetch_all(&mut *db).await?;
+		let rows = sqlx::query("SELECT c.oid::bigint AS oid,n.nspname||'.'||c.relname AS relname,pg_relation_size(c.oid)::bigint AS main,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS indexes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('galaxy','edda_galaxy') AND c.relkind IN ('r','m') ORDER BY n.nspname,c.relname").fetch_all(&mut *db).await?;
 		let postgres_ms = postgres_started.elapsed().as_millis();
 		let sample_age = completed_at
 			.map(|at| (Utc::now() - at).to_std())
@@ -540,54 +528,29 @@ async fn report_inner(
 		);
 	}
 }
-// Capture may continue while a background audit runs. Its previous admission
-// expires independently, even if the audit blocks or a replacement is malformed.
-pub async fn refresh_before_expiry(
-	expires: Option<tokio::time::Instant>,
-	refresh: impl std::future::Future<Output = Result<Value>>,
-) -> Result<Value> {
-	match expires {
-		Some(deadline) => tokio::time::timeout_at(deadline, refresh)
-			.await
-			.context("previous measured admission expired during refresh")?,
-		None => refresh.await,
-	}
-}
-
 pub struct Monitor {
 	root: PathBuf,
 	next: Instant,
-	measured_mode: bool,
 	#[cfg(test)]
 	pub(crate) sample_interval: Duration,
 	limit: StorageLimit,
 }
 impl Monitor {
 	pub fn load(root: &Path) -> Result<Self> {
-		let measured_mode = ledger_configured(root)?;
-		let limit = if measured_mode {
-			StorageLimit::load(root)?
-		} else {
-			let config: Config =
-				storage::load(&root.join(CONFIG_FILE)).context("configure-budget required")?;
-			config.limit
-		};
+		let config: Config =
+			storage::load(&root.join(CONFIG_FILE)).context("configure-budget required")?;
+		let limit = config.limit;
 		limit.validate()?;
 		Ok(Self {
 			root: root.into(),
 			next: Instant::now(),
-			measured_mode,
 			#[cfg(test)]
 			sample_interval: SAMPLE_INTERVAL,
 			limit,
 		})
 	}
-	/// Only checks the binding, disk space floor and deadline. Safe between chunks under database locks.
+	/// Only checks the disk space floor and deadline. Safe between chunks under database locks.
 	pub fn sample_due(&self) -> Result<bool> {
-		ensure!(
-			ledger_configured(&self.root)? == self.measured_mode,
-			"budget mode changed; explicit operator restart required"
-		);
 		self.limit.check_floor(&self.root)?;
 		Ok(Instant::now() >= self.next)
 	}
@@ -615,7 +578,6 @@ impl Monitor {
 #[cfg(test)]
 pub(crate) mod tests {
 	use super::*;
-	use sqlx::Connection;
 	#[test]
 	fn default_budget_preserves_legacy_configs_and_ceiling() -> Result<()> {
 		let root = tempfile::tempdir()?;
@@ -666,34 +628,6 @@ pub(crate) mod tests {
 		Ok(())
 	}
 
-	#[tokio::test]
-	#[ignore = "explicit owned PostgreSQL fixed ceiling/three-schema accounting proof; 256 MiB/120 seconds"]
-	async fn fixed_ceiling_and_all_galaxy_schemas() -> Result<()> {
-		tokio::time::timeout(Duration::from_secs(120),async {
-			let mut pg=edda_test_support::IsolatedPostgres::start().await?;
-			let database=pg.create_database().await?;
-			let mut db=database.connect().await?;
-			edda_galaxy::tiered::migrate_tiered(&mut db).await?;
-			let root=pg.root().join("spool"); fs::create_dir(&root)?;
-			let source=root.join("source.part"); fs::write(&source,[0u8])?;
-			for bytes in [118_495_356_573,190_000_000_000] {
-				configure(&root,&anchor(bytes),vec![],20*1024*1024*1024,Some(source.clone()), StorageLimit::default())?;
-				let r=report_inner(&root,&mut db,false,None).await?;
-				assert_eq!(r["hard_budget_bytes"],236_990_713_146u64);
-				assert_eq!(r["source_remaining_reserved_bytes"],bytes-1);
-				let names=r["relations"].as_array().unwrap().iter().filter_map(|x|x["name"].as_str()).collect::<Vec<_>>();
-				for name in ["edda_galaxy.entity","edda_galaxy_v1.system_index","edda_market.observation"] {assert!(names.contains(&name));}
-				let expected:i64=sqlx::query_scalar("SELECT sum(pg_total_relation_size(c.oid))::bigint FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('galaxy','edda_galaxy','edda_galaxy_v1','edda_market') AND c.relkind IN('r','m')").fetch_one(&mut db).await?;
-				assert_eq!(r["schema_total_bytes"],expected);
-			}
-			configure(&root,&anchor(118_495_356_573),vec![],OVERALL_CEILING_BYTES,Some(source), StorageLimit::default())?;
-			assert_eq!(report_inner(&root,&mut db,false,None).await?["admitted"],false);
-			pg.assert_storage_bound()?;
-			println!("{}",json!({"proof":"fixed_legacy_budget","ceiling_independent_of_source_anchor":true,"legacy_v1_market_relations_charged":true,"over_ceiling_refused":true,"cluster_allocated_bytes":pg.allocated_footprint_bytes()?})); db.close().await?; pg.stop().await?;
-			Ok::<_,anyhow::Error>(())
-		}).await??;
-		Ok(())
-	}
 	pub(crate) fn anchor(bytes: u64) -> Artifact {
 		Artifact {
 			url: "https://example.invalid/full.gz".into(),

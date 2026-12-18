@@ -53,17 +53,18 @@ What limits it:
 
 ## What the store holds
 
-These facts come from the code, not from the source dumps.
+The design was made for the tables below. [Typed tables](GALAXY-STORAGE.md) have
+replaced them, and the builder reads `galaxy.system`.
 
 | Fact | Where | Notes |
 | --- | --- | --- |
-| Name, coordinates | `entity.data` on live `system` rows | Written by Spansh and EDDN patches ([`spansh_patches`, `eddn_patches`](../../edda-galaxy/src/lib.rs)). |
+| Name, coordinates | `entity.data` on live `system` rows | Written by Spansh and EDDN patches. |
 | Body count, main star class | `entity.data` | Spansh and FSS events. |
 | Population, allegiance, economy, government, security, factions | `entity.data` | **EDDN only.** The Spansh patch projects name, body count, main star class and coordinates. Spansh population stays in retained chunks. |
 | Field observation times | `entity.provenance` | `v` is a list of `[time, hash, source]` stamps; `x` maps exceptional fields to a stamp. |
-| Stations | separate `station` entity rows | Linked by `data->'position'->>'systemAddress'` (index from migration 0038). The station's `data` holds its market, so reading the link detoasts the whole row. |
+| Stations | separate `station` entity rows | Linked by `data->'position'->>'systemAddress'`. The station's `data` holds its market, so reading the link detoasts the whole row. |
 | Body signals, body values | `body_signal`, `body_value` | Sparse tables with `x`, `y`, `z` and an X/Z GiST index. |
-| Name prefix, X/Z box | `galaxy_system_prefix`, `galaxy_system_xz` | Migration 0050, partial indexes on live systems. |
+| Name prefix, X/Z box | `galaxy_system_prefix`, `galaxy_system_xz` | Partial indexes on live systems. |
 
 Two consequences shape the design. Filters on population or economy can only
 be as complete as EDDN capture until a later slice projects the retained
@@ -717,7 +718,7 @@ until the delta overlay exists.
 
 ```mermaid
 flowchart LR
-	E[("edda_galaxy.entity<br/>live system rows")] -- "block-range scan,<br/>short transactions" --> S["scratch partitions<br/>23 B per system"]
+	E[("galaxy.system")] -- "block-range scan,<br/>short transactions" --> S["scratch partitions<br/>23 B per system"]
 	S -- "one partition at a time" --> B["tile builder"]
 	B -- "batched inserts" --> T[("explorer_tile<br/>new generation")]
 	B -- "publish" --> G[("explorer_generation")]
@@ -726,7 +727,7 @@ flowchart LR
 	F -- "gzip passthrough,<br/>immutable cache" --> C["browser: select, decode, splat"]
 ```
 
-### Tables (migration 0057)
+### Tables
 
 ```sql
 CREATE TABLE edda_galaxy.explorer_generation (
@@ -840,7 +841,7 @@ populated store is an operator step with its own approval.
 
 ### Delta overlay
 
-Proposed for a later slice, in the next free migration after 0057.
+Proposed for a later slice, in a migration of its own.
 
 `edda_galaxy.explorer_delta` holds one row per system written since the
 current generation's scan started: address (primary key), `x`, `y`, `z`,
@@ -855,19 +856,11 @@ moves those systems' seen days forward and adds new systems as extra points.
 At about 70 B per row with its indexes, a million changed systems is roughly
 120 MB between builds.
 
-### Migration numbers
+### Migrations
 
-Migration files share one sequence under `migrations/`. `0055` was the highest
-on `main` when this design was drafted, `0049` is unused history, and `0056`
-has since merged, so the tile tables take **0057**. A slice checks `migrations/` on `main` and
-on every open pull request, claims the next free number when its own pull
-request opens, and renumbers if another merges first. The delta and
-settled-system tables take the numbers free at that time. Each new relation is registered in `ADDITIVE_TABLES`
-([migration.rs](../../edda-galaxy/src/migration.rs)), in
-[shape.sql](../../edda-galaxy/src/shape.sql) and in the tiered backup state
-catalog, as 0053 and 0054 were. Additive tables install with
-`edda-galaxy-sync migrate`. None of these slices needs a concurrent index
-build.
+[0085](../../migrations/0085_galaxy_operations.sql) creates the tile tables. The
+delta and settled-system tables take the next free number under `migrations/`
+when their pull request opens, and install with `edda-galaxy-sync migrate`.
 
 ## API surface
 
@@ -930,7 +923,7 @@ About a day.
 **Problem or change.** Individual systems cost one random read each, so no
 view can show more than a few dozen.
 
-**Approach.** Migration 0057, the tile codec in `edda-galaxy`, and the
+**Approach.** The migration, the tile codec in `edda-galaxy`, and the
 `explorer-tiles` command in `edda-galaxy-sync` as specified above.
 
 **Acceptance criteria.**
@@ -1047,4 +1040,3 @@ slice.
 | Leaf columns in tall, dense regions | A 16 ly column near the core could exceed the point budget on its own. | The 262,144 cap and `truncated` flag bound it; measure on the real store. |
 | Headless verification | Tests cannot confirm the image looks right, or how it performs in a real browser. | Pixel tests cover the math; each rendering slice lists an operator check. |
 | Lattice alignment | The game's own sectors are 1,280 ly cubes on a different origin. Aligning tiles to them would let tiles carry sector names. | Not aligned; revisit only if sector labels are wanted. |
-| Tiered V1 layout | The tiered store has its own directory tables and no `entity` projection for most systems. | Out of scope; the builder reads the legacy layout only and refuses otherwise. |

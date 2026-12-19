@@ -24,7 +24,7 @@ import { createGalaxyGL } from "./explorer/webgl";
 import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
-import { diskBudgets, diskMoving, drawSignature, hazeBudgets, motionBudgets, selectTiles, type Selection } from "./explorer/select";
+import { diskBudgets, diskMoving, drawSignature, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
 	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, hazeStops, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
@@ -370,9 +370,9 @@ function Explorer({ coverage, explorer, credentials }: {
 	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;
 
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
-	const moving = colorMode === "realistic" && !orbitAnchor && diskMoving(camera, settled);
+	const moving = colorMode === "realistic" && !orbitAnchor && diskMoving(camera, settled, format === 2);
 	const budget = colorMode !== "realistic" ? undefined : camera.mode === "2d" ? hazeBudgets
-		: moving ? motionBudgets : cpuOnly || glUnavailable || orbitAnchor ? undefined : diskBudgets;
+		: moving ? movingBudgets(camera.distance, format === 2) : cpuOnly || glUnavailable || orbitAnchor ? undefined : diskBudgets;
 	// A new camera always selects against the latest cache. Hold the last
 	// moving map still during the debounce, even as more tiles arrive.
 	const selectionVersion = moving ? -1 : tileVersion;
@@ -975,7 +975,9 @@ function Legend({ mode, step, steps, classified, camera }: { camera: Camera; cla
 			<div className="explorer-spectrum">{Object.entries(spectrum).map(([label, [color]]) => <span key={label} style={{ color }}>{label}</span>)}</div>
 			<p className="readout">Nearby stars use reported class for tint and relative brightness. Coverage is partial. Brightness is illustrative.</p>
 		</>}
-		<p className="readout">Within 80 ly of the target, 3D shows nearby stars alone.</p>
+		<p className="readout">{disk && mode === "realistic"
+			? "Within 80 ly, the density haze gives way to nearby stars and a soft background glow. The glow is illustrative."
+			: "Within 80 ly of the target, 3D shows nearby stars alone."}</p>
 	</div>;
 }
 

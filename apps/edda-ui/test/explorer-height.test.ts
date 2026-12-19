@@ -1,13 +1,22 @@
 import { expect, test } from "bun:test";
+import { bandBlock, bandView, bandWindow } from "../src/next/explorer/band-window";
 import { project, projection, type Camera } from "../src/next/explorer/camera";
-import { columnTester, defaultBudgets, diskBudgets, heightsOf, motionBudgets, selectTiles } from "../src/next/explorer/select";
+import { columnTester, defaultBudgets, diskBudgets, diskMoving, drawSignature, heightsOf, motionBudgets, movingBudgets, selectTiles } from "../src/next/explorer/select";
 import { buildFrame, createFrame, createSplatState, frameSources, pickSystem, renderFrame, type Frame } from "../src/next/explorer/splat";
 import { staleThreshold } from "../src/next/explorer/stale";
 import { TileCache } from "../src/next/explorer/tile-cache";
-import { decodeTile, parseManifest, quadrantOfCell, unknownDay } from "../src/next/explorer/tile-format";
+import { bands, decodeTile, heightEdges, parseManifest, quadrantOfCell, tileBounds, unknownDay } from "../src/next/explorer/tile-format";
 import { instanceStride, packInstances } from "../src/next/explorer/webgl";
 import { buildPyramid, encodeAggregate, manifestJson, type SyntheticSystem } from "./explorer-fixtures";
 import { heightSweep, view } from "./explorer-height-sweep";
+import { boundarySweep, boundaryView } from "./explorer-boundary-sweep";
+
+test("a small orbit across a boundary keeps stars on both halves under budget pressure", () => {
+	const state = createSplatState();
+	const result = boundarySweep((frame, pose) => renderFrame(state, frame, pose, boundaryView, 1).image);
+	expect(result.frames).toBe(432);
+	expect(result.limited).toBeGreaterThan(0);
+});
 
 test("equal-moment profiles keep their gap through both directions of the CPU sweep", () => {
 	const state = createSplatState();
@@ -58,9 +67,31 @@ test("occupied tails reach the view even when the cell summary would cull the qu
 	const selection = selectTiles(manifest, high, view, key => key === root ? tile : undefined);
 	expect(selection.requests).toContain("1/1/0");
 	const frame = buildFrame(createFrame(), frameSources(manifest, selection.draws), realistic);
-	expect(frame.count).toBe(2);
-	expect(frame.y[1]).toBeGreaterThan(4096);
-	expect(frame.c0[1]).toBe(1);
+	// The other 100 systems are below this view. Moving to them must
+	// invalidate the upload even though the same tile is still selected.
+	expect(frame.count).toBe(1);
+	expect(frame.y[0]).toBeGreaterThan(4096);
+	expect(frame.c0[0]).toBe(1);
+	const low = { ...high, target: { ...high.target, y: 0 } };
+	const lower = selectTiles(manifest, low, view, key => key === root ? tile : undefined);
+	expect(drawSignature(lower.draws)).not.toBe(drawSignature(selection.draws));
+	buildFrame(frame, frameSources(manifest, lower.draws), realistic);
+	expect(frame.count).toBe(1);
+	expect(frame.c0[0]).toBe(100);
+	expect(frame.y[0]).toBe(64);
+});
+
+test("measured zoom keeps moving detail and resolution on both sides of 250 ly", () => {
+	const start = { ...camera, distance: 1000 };
+	for (const distance of [70, 159, 249, 250, 251, 400, 650, 1200]) {
+		const pose = { ...start, distance };
+		expect(diskMoving(pose, start, true)).toBe(true);
+		expect(diskMoving(pose, pose, true)).toBe(false);
+		expect(movingBudgets(distance, true).points).toBeLessThanOrEqual(200_000);
+	}
+	expect(movingBudgets(249, true)).toEqual(movingBudgets(251, true));
+	expect(movingBudgets(650, true)).toEqual(motionBudgets);
+	expect(movingBudgets(159, false)).toEqual(motionBudgets);
 });
 
 test("2D and analytical modes on both projections retain format 1 pixels and channel weights", () => {
@@ -81,11 +112,47 @@ test("2D and analytical modes on both projections retain format 1 pixels and cha
 	}
 });
 
-test("densest Rust aggregate fits motion, CPU and GPU budgets and retains every quadrant when refinement overflows", async () => {
+async function denseAggregate() {
 	const file = Bun.file(new URL("../../../fixtures/explorer/aggregate-full-v2.bin.gz", import.meta.url));
 	const raw = new Uint8Array(Bun.gunzipSync(await file.arrayBuffer()));
 	const full = decodeTile(raw, undefined, 2);
 	if (full.kind !== "aggregate") throw new Error("Expected full aggregate");
+	return { raw, full };
+}
+
+test("rounded culling planes retain every visible band across projections and draw ranges", async () => {
+	const { full } = await denseAggregate();
+	const manifest = parseManifest(manifestJson());
+	const tile = { ...full, level: 5, x: 15, z: 9 };
+	const { minX, minZ, edge } = tileBounds(manifest, tile);
+	const heights = [-5000, ...heightEdges, 5000];
+	let checked = 0;
+	for (const pitch of [-89.9, -37, -5, 5, 37, 89.9]) {
+		for (let i = 0; i < bands; i++) {
+			const target = { x: minX + edge * 0.51, z: minZ + edge * 0.44, y: (heights[i] + heights[i + 1]) / 2 };
+			const distance = [64, 159, 511, 850][i % 4];
+			const p = projection({ ...camera, target, distance, yaw: i * 137 % 360, pitch }, i % 2 ? view : { width: 280, height: 600 });
+			const window = bandWindow(manifest, tile, bandView(p, 0));
+			if (!window) continue;
+			for (let row = 0; row < 64; row += 3) for (let col = 0; col < 64; col += 3) {
+				const x = minX + (col + 0.5) * edge / 64, z = minZ + (row + 0.5) * edge / 64;
+				const block = bandBlock(col, row);
+				for (let b = 0; b < bands; b++) {
+					const y = (heights[b] + heights[b + 1]) / 2;
+					if (Math.hypot(x - p.eye.x, y - p.eye.y, z - p.eye.z) >= p.far) continue;
+					const pixel = project(p, { x, y, z });
+					if (!pixel || pixel.x < 0 || pixel.x >= p.width || pixel.y < 0 || pixel.y >= p.height) continue;
+					expect(b >= window.first[block] && b < window.end[block]).toBe(true);
+					checked++;
+				}
+			}
+		}
+	}
+	expect(checked).toBeGreaterThan(1000);
+});
+
+test("densest Rust aggregate fits motion, CPU and GPU budgets and retains every quadrant when refinement overflows", async () => {
+	const { raw, full } = await denseAggregate();
 	const bytes = raw.byteLength + full.heights!.byteLength;
 	expect(bytes).toBe(692_256 + 393_216);
 	// Repeat the full fixture in four children and independently sum each

@@ -1,5 +1,6 @@
 // Level-of-detail walk ("Selection and budgets"): which loaded tiles to
 // draw for a camera, and which tiles to request next.
+import { bandView, bandWindow, type BandWindow } from "./band-window";
 import { projection as project, type Camera, type Projection, type Viewport } from "./camera";
 import { bands, cellEdge, childId, heightEdges, quadrantOfCell, tileBounds, tileKey, type AggregateTile, type Manifest, type Tile, type TileId } from "./tile-format";
 
@@ -17,10 +18,20 @@ export const diskBudgets: Partial<Budgets> = { points: 360_000 };
 /** Keep parent coverage while the camera is moving through the disk. */
 export const motionBudgets: Partial<Budgets> = { points: 120_000, cellPx: 6 };
 
+// Keep enough local detail for stars on both sides of a boundary. Use
+// small steps so crossing 250 ly never switches straight to settled detail.
+const localBudgets = Array.from({ length: 9 }, (_, step) => ({
+	points: 120_000 + step * 10_000, cellPx: 6 - step / 4,
+}));
+export function movingBudgets(distance: number, measured: boolean) {
+	if (!measured || distance >= 650) return motionBudgets;
+	return localBudgets[Math.min(8, Math.ceil((650 - distance) / 50))];
+}
+
 /** Ignore pointer jitter and small corrections. Measure translation against
  * the scale at the target, and take the short turn across north. */
-export function diskMoving(camera: Camera, settled: Camera) {
-	if (camera === settled || camera.mode !== "3d" || settled.mode !== "3d" || camera.distance <= 250) return false;
+export function diskMoving(camera: Camera, settled: Camera, measured = false) {
+	if (camera === settled || camera.mode !== "3d" || settled.mode !== "3d" || (!measured && camera.distance <= 250)) return false;
 	const a = camera.target, b = settled.target;
 	const yaw = Math.abs(camera.yaw - settled.yaw);
 	return Math.min(yaw, 360 - yaw) > 1 || Math.abs(camera.pitch - settled.pitch) > 1
@@ -44,6 +55,7 @@ export interface DrawTile {
 	tile: Tile;
 	/** Realistic 3D only. Maximum span of band centers that fits below one CSS pixel. */
 	mergeLy?: number;
+	bandWindow?: BandWindow;
 	/** Quadrants (bit `dz·2 + dx`) not to draw: replaced by loaded children or off screen. Always 0 for a leaf. */
 	hidden: number;
 	points: number;
@@ -52,7 +64,7 @@ export interface DrawTile {
 export interface Selection {
 	/** Tiles to draw, coarse to fine. A parent fully replaced by its children is omitted. */
 	draws: DrawTile[];
-	/** Tile keys to load, largest on screen first. */
+	/** Tile keys to load, in refinement order. */
 	requests: string[];
 	tiles: number;
 	points: number;
@@ -65,7 +77,7 @@ export interface Selection {
 /** Repack on a change of visible quadrants or band grouping. Leaf detail
  * is a per-source uniform, so changes to it do not invalidate the upload. */
 export const drawSignature = (draws: readonly DrawTile[]) =>
-	draws.map(draw => `${draw.key}:${draw.hidden}:${draw.mergeLy ?? ""}`).join(",");
+	draws.map(draw => `${draw.key}:${draw.hidden}:${draw.mergeLy ?? ""}:${draw.bandWindow?.key ?? ""}`).join(",");
 
 const quadrantPoints = new WeakMap<AggregateTile, number[]>();
 const quadrantBands = new WeakMap<AggregateTile, number[]>();
@@ -207,23 +219,18 @@ function mergeSpan(manifest: Manifest, tile: AggregateTile, p: Projection) {
 	return 2 ** Math.floor(Math.log2(depth * depth / (p.focal * farthest)));
 }
 
-interface Candidate extends TileId { key: string; size: number; distance: number }
-/** Largest projected cells first, then nearest (to the eye, or the view center in 2D), then a fixed order. */
+interface Candidate extends TileId { key: string; size: number; distance: number; priority: number }
+/** Use the same stable order for refinement and requests. */
 const before = (a: Candidate, b: Candidate) =>
-	(a.size === b.size ? 0 : b.size - a.size) || a.distance - b.distance || a.level - b.level || a.z - b.z || a.x - b.x;
+	b.priority - a.priority || a.distance - b.distance || a.level - b.level || a.z - b.z || a.x - b.x;
 
 /**
- * Walks the quadtree by screen-space error: the drawn aggregate whose cells
- * are largest on screen is refined first, while they are larger than
- * `budgets.cellPx` and both budgets hold. When a budget runs out the detail
- * that fits is therefore spread evenly over the view instead of gathering
- * near the camera. A step that would cross a budget is skipped; smaller
- * steps after it may still fit. The root, once loaded, is always drawn.
- * Deterministic for equal inputs.
+ * Refine projected cells larger than the pixel threshold while both
+ * budgets hold. A step that would cross a budget keeps its parent. A
+ * later, smaller step may still fit. The loaded root is always available.
  */
 export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewport, lookup: TileLookup, budgets: Partial<Budgets> = {}, realistic = true): Selection {
 	const measured = realistic && camera.mode === "3d";
-	const cost = (tile: Tile, hidden = 0) => tilePoints(tile, hidden, measured);
 	const limits = { ...defaultBudgets, ...budgets };
 	const root = { level: 0, x: 0, z: 0 };
 	const rootKey = tileKey(root);
@@ -231,6 +238,20 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 	if (rootTile === undefined) return { draws: [], requests: [rootKey], tiles: 0, points: 0, limited: false, settled: false };
 	if (rootTile === "absent") return { draws: [], requests: [], tiles: 0, points: 0, limited: false, settled: true };
 	const p = project(camera, viewport);
+	const view = measured && rootTile.kind === "aggregate" && rootTile.heights && p.far < manifest.root.edgeLy ? bandView(p, viewMargin) : undefined;
+	const windows = new Map<Tile, BandWindow | undefined>();
+	const cost = (tile: Tile, hidden = 0) => {
+		if (view && tile.kind === "aggregate") {
+			if (!windows.has(tile)) windows.set(tile, bandWindow(manifest, tile, view));
+			const win = windows.get(tile);
+			if (win) {
+				let n = 0;
+				for (let q = 0; q < 4; q++) if (!(hidden & 1 << q)) n += win.points[q];
+				return n;
+			}
+		}
+		return tilePoints(tile, hidden, measured);
+	};
 	const test = columnTester(manifest, p);
 	const draws = new Map<string, DrawTile>();
 	draws.set(rootKey, { key: rootKey, tile: rootTile, hidden: 0, points: cost(rootTile) });
@@ -238,11 +259,23 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 	let points = draws.get(rootKey)!.points;
 	const requests = new Map<string, Candidate>();
 	const queue: Candidate[] = [];
+	// The nearest point of a column jumps between neighbours as the
+	// eye crosses an edge. Give nearby columns a common distance floor.
+	// Weighting by sqrt(edge) favours nearby stars over distant coarse
+	// cells. Keep the actual projected size for refinement and opacity.
+	const rank = (id: TileId, key: string, size: number, distance: number): Candidate => {
+		if (!view) return { ...id, key, size, distance, priority: size };
+		const range = Math.max(distance, p.distance / 4);
+		return { ...id, key, size, distance: range, priority: Math.sqrt(cellEdge(manifest, id.level)) / range };
+	};
 	const consider = (id: TileId, key: string, tile: Tile) => {
 		if (tile.kind !== "aggregate" || id.level >= manifest.maxLevel) return;
 		const heights = heightsOf(tile, measured)[0];
 		const size = test.cellPx(id, heights);
-		if (size > limits.cellPx) queue.push({ ...id, key, size, distance: test.distance(id, heights) });
+		if (size > limits.cellPx) {
+			const distance = test.distance(id, heights);
+			queue.push(rank(id, key, size, distance));
+		}
 	};
 	if (test.visible(root, heightsOf(rootTile, measured)[0])) consider(root, rootKey, rootTile);
 	let limited = false;
@@ -269,7 +302,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 			}
 			const key = tileKey(id);
 			const tile = lookup(key);
-			if (tile === undefined) wanted.push({ ...id, key, size: test.cellPx(id, quadrants[1 + i]), distance: test.distance(id, quadrants[1 + i]) });
+			if (tile === undefined) wanted.push(rank(id, key, test.cellPx(id, quadrants[1 + i]), test.distance(id, quadrants[1 + i])));
 			else if (tile !== "absent") {
 				hidden |= 1 << i;
 				added.push({ id, key, tile });
@@ -316,14 +349,17 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		records -= step.points;
 	}
 	const cutoff = Math.max(tileCutoff, pointCutoff);
-	// The parent size is the priority that admitted a leaf. Ease in over
+	// Use the parent's projected size for a leaf's opacity. Ease in over
 	// the next 40% above the cutoff, identically on the way back out.
 	for (const draw of draws.values()) if (draw.detail !== undefined) {
 		const t = Math.max(0, Math.min(1, (draw.detail / cutoff - 1) / 0.4));
 		draw.detail = t * t * (3 - 2 * t);
 	}
 	if (measured) for (const draw of draws.values()) {
-		if (draw.tile.kind === "aggregate" && draw.tile.heights) draw.mergeLy = mergeSpan(manifest, draw.tile, p);
+		if (draw.tile.kind === "aggregate" && draw.tile.heights) {
+			draw.mergeLy = mergeSpan(manifest, draw.tile, p);
+			draw.bandWindow = windows.get(draw.tile);
+		}
 	}
 	const ordered = [...draws.values()].sort((a, b) => a.tile.level - b.tile.level || a.tile.z - b.tile.z || a.tile.x - b.tile.x);
 	return {

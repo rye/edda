@@ -340,7 +340,7 @@ The client walks the quadtree from the root on every camera change:
 3. An aggregate whose cell is larger than 4 px is a candidate for
    refinement: its loaded children replace their quadrants, and missing
    children are requested. A leaf is always drawn as points.
-4. Candidates are refined largest cell on screen first, then nearest. A step
+4. By default, refine the largest cells on screen first, then the nearest. A step
    that would draw more than 128 tiles or exceed the view's point budget
    is skipped and smaller steps are still tried. Charge one point per
    leaf record or aggregate cell. For measured haze charge one per
@@ -348,9 +348,16 @@ The client walks the quadtree from the root on every camera change:
    hidden quadrants before charging their replacements. The frame uses
    the coarser tile for a skipped step.
 
-Ordering by size on screen spends the budget where the error is most
-visible, so a view never keeps a coarse tile in one place while refining
-past the threshold in another. Requests are issued in the same order.
+When the draw range is smaller than the root tile, Realistic 3D on format 2
+counts and packs only bands that could intersect the view. It bounds the
+visible heights of each 8 × 8 block of cells using the draw sphere and four
+side planes, with padding for rounding. The resulting band ranges are part
+of the draw signature. In this mode, rank candidates by the square root of
+cell width in light years divided by distance to the column. Use a minimum
+distance of one quarter of the camera's distance to the pivot so crossing
+a tile edge does not give one side overwhelming priority. Requests use
+the same ordering as refinement. The pixel threshold still uses the actual
+projected size.
 
 Both limits are constants in the client, independent of store size. A leaf
 contributes at most `leaf_cap` points, or 262,144 at the maximum level, and an
@@ -367,10 +374,16 @@ for an aggregate or 6,029,344 bytes for a leaf. Derived grids and renderer
 storage are separate. Tiles read in the latest walk or arriving for the next one can exceed either limit until
 the view moves on. Evicting these tiles would cause repeated reads.
 
-In Realistic 3D beyond 250 ly, a change of more than 1° in pitch or yaw,
+In Realistic 3D, a change of more than 1° in pitch or yaw,
 3% in distance or 2% of the target distance in translation switches to
-6 px cells and a 120,000-point budget. WebGL renders the haze at half the
-width and height while keeping projection and spacing in CSS pixels.
+6 px cells and a 120,000-point budget. Format 1 applies this only beyond
+250 ly. Format 2 keeps motion detail throughout the zoom. Starting below
+650 ly, each 50 ly step inward adds 10,000 points and reduces the cell
+threshold by 0.25 px, up to 200,000 points and 4 px. WebGL renders the haze
+at half the width and height while keeping projection and spacing in CSS
+pixels. It prepares both haze targets at the initial 3D draw and on resize
+so switching resolutions does not block on a framebuffer status check.
+The extra R16F target takes two bytes per half-resolution pixel.
 Motion discards queued reads, lets started reads finish and issues new reads
 only while fewer than two are in flight. The ordinary budgets return after
 200 ms at rest.
@@ -505,8 +518,13 @@ and stale-share readings are choices in the toolbar and in the `layer`
 parameter, which is left out for the realistic view.
 
 In 3D the cloud fades as the camera approaches its target, from full
-opacity at 250 ly to zero at 80 ly. Each leaf star also fades in over a
-stable portion of this interval. Near the refinement limit the renderer
+opacity at 250 ly to zero at 80 ly. Realistic 3D uses the same smooth
+transition to increase star radius by up to 18% and intensity by up
+to 32%. A faint blue background brightens toward the galactic plane
+according to the latitude of each viewing ray. This illustrative light
+is independent of tile arrivals and carries no density weight.
+Each leaf star also fades in over a stable portion of this interval.
+Near the refinement limit the renderer
 eases individual stars out before their tile disappears. It uses the
 parent's projected cell size and estimates the cutoff from the final 30%
 of the tile and point budgets. Both renderers use the same per-tile

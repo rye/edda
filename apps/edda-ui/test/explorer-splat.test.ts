@@ -196,6 +196,39 @@ describe("stars", () => {
 		expect(hazeLimit(1, 5)).toBeLessThan(10);
 	});
 
+	test("nearby Realistic 3D stars brighten above a smooth sky even without density tiles", () => {
+		const style = { layer: "realistic", threshold: null } as const;
+		const view = { width: 101, height: 101 };
+		const camera: Camera = { ...flat, mode: "3d", pitch: 5, distance: 60 };
+		const frame = buildFrame(createFrame(), [], style);
+		const state = createSplatState();
+		const middle = Math.floor(view.width * view.height / 2);
+		const center = (pose: Camera) => channelsOf(renderFrame(state, frame, pose, view).pixels[middle]);
+		const [red, green, blue] = center(camera);
+		expect(red).toBeGreaterThan(center({ ...camera, pitch: 89.9 })[0]);
+		expect(red).toBeLessThan(green);
+		expect(green).toBeLessThan(blue);
+		expect(blue).toBeLessThan(55);
+		expect(center({ ...camera, mode: "2d" })).toEqual(channelsOf(nightPixel));
+		let previous = red;
+		for (let distance = 60; distance <= 260; distance += 2) {
+			const value = center({ ...camera, distance })[0];
+			expect(previous - value).toBeGreaterThanOrEqual(0);
+			expect(previous - value).toBeLessThanOrEqual(1);
+			previous = value;
+		}
+		expect(previous).toBe(channelsOf(nightPixel)[0]);
+		const star = { ...systems[0], ...camera.target };
+		buildFrame(frame, [points(leaf([star]), 131072)], style);
+		const contrast = (distance: number) => {
+			const pixels = renderFrame(state, frame, { ...camera, distance }, view).pixels;
+			let light = 0;
+			for (let i = middle - 5; i <= middle + 5; i++) light += (pixels[i] & 255) - (pixels[middle - 20] & 255);
+			return light;
+		};
+		expect(contrast(60)).toBeGreaterThan(contrast(250) * 1.1);
+	});
+
 	test("a 3D view close to its target is stars without a cloud, and crossfades to the cloud farther out", () => {
 		expect([closeness(2), closeness(closeRange[0]), closeness(closeRange[1]), closeness(50_000)]).toEqual([1, 1, 0, 0]);
 		expect(closeness(Math.sqrt(closeRange[0] * closeRange[1]))).toBeCloseTo(0.5);

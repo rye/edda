@@ -635,10 +635,15 @@ distant WebGL disk, anchored to the root tile as detail loads.
 They fade out on approach. Individual 3D stars appear only at measured
 system positions. They fade near the tile refinement limit, and more
 can appear when new tiles arrive. Stars gradually replace haze over a
-spacing of 3 to 14 CSS pixels.
+spacing of 3 to 14 CSS pixels. As Realistic 3D approaches from 250 to
+80 ly, the stars brighten and a soft blue glow appears toward the
+galactic plane. This background is illustrative and independent of
+the measured density.
 
-During substantial camera moves beyond 250 ly, Realistic 3D draws up to
-120,000 points and WebGL halves the haze resolution along each axis.
+During substantial camera moves, Realistic 3D on format 2 draws up to
+120,000 points at 650 ly and beyond. The limit rises in steps to 200,000
+points on approach. Format 1 uses the 120,000-point limit only beyond
+250 ly. During these moves WebGL halves the haze resolution along each axis.
 Stars and labels stay at device resolution. The map lets existing tile
 reads finish and starts new ones only while fewer than two are in flight.
 A busy response (HTTP 503) pauses the view queue for one second.
@@ -704,7 +709,8 @@ To measure tile impact separately, build the
 `bun build test/explorer-impact.browser.ts --minify --outfile /tmp/impact.js`.
 Run that bundle as a DevTools snippet on a local Explorer with public
 tiles. In the console, `await window.measureTileImpact(0)` measures
-the starting view. Use 1 or 2 for the other two positions. Each call
+the starting view. Use 1 or 2 for the other two positions, or pass a
+3D camera object with `mode`, `target`, `distance`, `yaw` and `pitch`. Each call
 reads up to 800 distinct tiles and renders at 1280 × 661, DPR 1.
 
 The diagnostic starts from a fully loaded moving view. It adds one tile
@@ -712,7 +718,8 @@ at a time and redraws the fixed camera without a fade. The first row
 isolates the change of rendering budget. Each later row names the tile
 that triggered the change, including any resulting changes elsewhere in
 the selection. `mean` averages the largest absolute RGB channel change per
-pixel on a 0–255 scale. `percent` counts the share of pixels changing by
+pixel on a 0–255 scale. `lumaDelta` is the signed change in mean image
+brightness on that scale (positive means brighter). `percent` counts the share of pixels changing by
 at least eight levels. `remaining` measures mean difference to the final
 map. Compare `rows` (current order) with `byArea` (experimental projected
 area order). Check for identical final pixels and compare the number of
@@ -731,6 +738,9 @@ same two eight-system profiles at 89.9°, 60°, 30°, 15° and ±5°, then rever
 the sweep. They verify the input weight before applying the same 10,000×
 exposure to both profiles so a single sparse root cell is visible in 8-bit
 pixels. The test compares the midplane and checks the return strip exactly.
+Both renderers also sweep across X and Z tile boundaries at four locations,
+checking for missing stars on either side and abrupt brightness changes
+through small turns under two different point budgets.
 
 ```sh
 out=$(mktemp -d)

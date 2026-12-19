@@ -4,8 +4,9 @@
 // it stands for, so neighboring levels of detail show the same surface
 // brightness. Pure functions over caller-owned buffers; hot loops allocate
 // nothing.
-import { drawFadeFrom, projection, unproject, type Camera, type ScreenPoint, type Vec3, type Viewport } from "./camera";
+import { drawFadeFrom, projection, unproject, type Camera, type Projection, type ScreenPoint, type Vec3, type Viewport } from "./camera";
 import { ageValue, cellAt, cellCenter, cellQuadrant, layerFromAggregate, staleCount, unknownCount, type AgeThreshold, type CellLayer } from "./layers";
+import { bandBlock, type BandWindow } from "./band-window";
 import type { DrawTile } from "./select";
 import { bands, dayMs, heightEdges, tileEdge, unknownDay, type LeafTile, type Manifest } from "./tile-format";
 import type { StellarLight } from "./stellar";
@@ -38,6 +39,7 @@ export const frameMode = ({ layer, threshold }: Pick<FrameStyle, "layer" | "thre
 	threshold ? "stale" : layer === "age" ? "age" : layer === "density" ? "density" : "realistic";
 
 interface BandProfile {
+	bandWindow?: BandWindow;
 	counts: Uint32Array;
 	capacity: number;
 	mergeLy: number;
@@ -46,10 +48,10 @@ interface BandProfile {
 
 /** Draw sources for a selection, in selection order. */
 export function frameSources(manifest: Manifest, draws: readonly DrawTile[]): FrameSource[] {
-	return draws.map(({ key, tile, hidden, detail, mergeLy, points }) => {
+	return draws.map(({ key, tile, hidden, detail, mergeLy, bandWindow, points }) => {
 		if (tile.kind === "aggregate") return {
 			kind: "cells", key, layer: layerFromAggregate(manifest, tile), hidden,
-			profile: tile.heights && mergeLy !== undefined ? { counts: tile.heights, capacity: points, mergeLy, range: manifest.y } : undefined,
+			profile: tile.heights && mergeLy !== undefined ? { bandWindow, counts: tile.heights, capacity: points, mergeLy, range: manifest.y } : undefined,
 		};
 		const edgeLy = tileEdge(manifest, tile.level);
 		return {
@@ -297,7 +299,9 @@ function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandPro
 	for (let i = 0; i < layer.count; i++) {
 		if (hidden & 1 << cellQuadrant(layer, i)) continue;
 		const base = bands * i;
-		for (let b = 0; b < bands;) {
+		const block = bandBlock(layer.cellX[i], layer.cellZ[i]);
+		const end = profile.bandWindow?.end[block] ?? bands;
+		for (let b = profile.bandWindow?.first[block] ?? 0; b < end;) {
 			if (!counts[base + b]) { b++; continue; }
 			const first = b;
 			let weight = 0, sum = 0, square = 0;
@@ -307,7 +311,7 @@ function appendBands(frame: Frame, n: number, layer: CellLayer, profile: BandPro
 				sum += count * y;
 				square += count * (variances[b] + y * y);
 				b++;
-			} while (b < bands && counts[base + b] && centers[b] - centers[first] < mergeLy);
+			} while (b < end && counts[base + b] && centers[b] - centers[first] < mergeLy);
 			const single = b === first + 1 && weight === layer.systems[i];
 			frame.x[n] = layer.originX + (layer.cellX[i] + 0.5) * size;
 			frame.z[n] = layer.originZ + (layer.cellZ[i] + 0.5) * size;
@@ -426,6 +430,12 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 export const background = "#0c1622";
 /** Ground of the realistic view, and its haze from thin to dense: warm grays, never bright. */
 export const nightColor = "#07090d";
+// Illustrative light as the density haze recedes in Realistic 3D. The
+// background depends only on the viewing ray, so tile arrivals cannot
+// move it. The additions are in 8-bit RGB at the galactic equator.
+export const skyGlow = [22, 25, 38] as const;
+export const closeStarRadius = 1.18;
+export const closeStarGain = 1.32;
 export const hazeStops = ["#1b1714", "#3a2f27", "#5c4a3c", "#8a7260", "#b9a48f"];
 /** In 3D, cooler thin regions give way to a warm core. This is a
  * density ramp, independent of the spectral colors of resolved stars. */
@@ -611,6 +621,8 @@ export interface SplatState {
 	lift: number;
 	pitch: number;
 	disk: boolean;
+	/** Vertical components of the view basis and field of view for the close sky. */
+	sky?: Projection;
 	/** Resolved systems of this frame: device x, y, opacity and radius, then a packed color. */
 	stars: Float32Array;
 	starColors: Uint32Array;
@@ -854,6 +866,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 	const clouded = close < 1;
 	state.cloudOpacity = 1 - close;
 	state.disk = hazy && !flat;
+	state.sky = state.disk && close > 0 ? p : undefined;
 	state.pitch = flat ? 90 : camera.pitch;
 	state.lift = mode === "realistic" ? hazeLift(p.distance) : 0;
 	// Screen height of a unit of world height, and of a unit of ground depth, relative to a unit across.
@@ -1011,7 +1024,8 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 				const color = itemColor(mode, w1, w2);
 				if (!cells) {
 					const light = frame.lights.get(i);
-					pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, radius * (light?.radius ?? 1),
+					const scale = state.disk ? 1 + (closeStarRadius - 1) * close : 1;
+					pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, radius * scale * (light?.radius ?? 1),
 						light?.pixel ?? (populated && populated[record[i]] & 2 ? populatedPixel : color));
 					continue;
 				}
@@ -1077,8 +1091,9 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 	const opacity = state.cloudOpacity;
 	const empty = state.top < 0 || opacity <= 0;
 	const fade = 1 - cloudFloor;
+	const sky = real ? state.sky : undefined;
 	const ground = real ? nightPixel : backgroundPixel;
-	if (empty) {
+	if (empty && !sky) {
 		// No cloud this frame: the ground and the stars.
 		pixels.fill(ground);
 		drawStars(state);
@@ -1087,14 +1102,25 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 	const whole = state.disk ? diskTable : real ? hazeTable : densityTable;
 	const ramp = state.disk ? diskRamp : real ? hazeRamp : rampTable;
 	const alphas = real ? hazeAlphas : cloudAlphas;
-	const groundR = real ? nightR : bgR, groundG = real ? nightG : bgG, groundB = real ? nightB : bgB;
+	let groundR = real ? nightR : bgR, groundG = real ? nightG : bgG, groundB = real ? nightB : bgB;
 	// The cloud row is tone-mapped once and repeated over `cloudScale` device rows.
 	for (let cyRow = 0; cyRow < cloudHeight; cyRow++) {
 		const row = cyRow * cloudScale * width;
+		const dy = sky ? (1 - 2 * (cyRow + 0.5) / cloudHeight) * sky.tanY : 0;
+		const vertical = sky ? sky.forward.y + dy * sky.up.y : 0;
 		let o = ((cyRow + pad) * stride + pad) * channels;
 		for (let cxColumn = 0; cxColumn < cloudWidth; cxColumn++, o += channels) {
-			const density = cloud[o];
+			const density = empty ? 0 : cloud[o];
 			let pixel = ground;
+			if (sky) {
+				const dx = (2 * (cxColumn + 0.5) / cloudWidth - 1) * sky.tanX;
+				const latitude2 = vertical * vertical / (1 + dx * dx + dy * dy);
+				const glow = (1 - opacity) * (0.5 + 0.5 / (1 + 6 * latitude2));
+				groundR = nightR + glow * skyGlow[0];
+				groundG = nightG + glow * skyGlow[1];
+				groundB = nightB + glow * skyGlow[2];
+				pixel = pack(Math.round(groundR), Math.round(groundG), Math.round(groundB));
+			}
 			if (density > 0) {
 				const tone = Math.min(255, Math.log1p(density * gain) * scale) | 0;
 				const resolved = cloud[o + 1];
@@ -1129,6 +1155,7 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 /** Blends each star over the image as a soft disc, in list order. */
 function drawStars(state: SplatState) {
 	const { stars, starColors, width, height, image } = state;
+	const gain = state.disk ? 1 + (closeStarGain - 1) * (1 - state.cloudOpacity) : 1;
 	for (let n = 0; n < state.starCount; n++) {
 		const sx = stars[4 * n], sy = stars[4 * n + 1], opacity = stars[4 * n + 2];
 		const reach = stars[4 * n + 3] + 0.5, inverse = 1 / (reach * reach);
@@ -1142,7 +1169,7 @@ function drawStars(state: SplatState) {
 				const dx = px + 0.5 - sx;
 				const falloff = 1 - (dx * dx + dy * dy) * inverse;
 				if (falloff <= 0) continue;
-				const alpha = opacity * falloff * falloff;
+				const alpha = Math.min(1, gain * opacity * falloff * falloff);
 				const o = (py * width + px) * 4;
 				image[o] += (r - image[o]) * alpha;
 				image[o + 1] += (g - image[o + 1]) * alpha;

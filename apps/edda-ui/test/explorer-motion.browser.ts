@@ -1,6 +1,7 @@
 // Browser-only pixel check. Bundle this entry with Bun and load the script
 // after <body> on a local page. No server or live galaxy data required.
 import { heightSweep } from "./explorer-height-sweep";
+import { boundarySweep, boundaryView } from "./explorer-boundary-sweep";
 import { project, projection, type Camera } from "../src/next/explorer/camera";
 import { ageTable, buildFrame, createFrame, densityTable, frameSources, populatedPixel, unknownPixel, type FrameStyle } from "../src/next/explorer/splat";
 import { createGalaxyGL } from "../src/next/explorer/webgl";
@@ -39,7 +40,9 @@ for (const z of [0, 90_000]) {
 		gl.readPixels(x, y, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, image);
 		let mass = 0, mx = 0, my = 0;
 		for (let j = 0; j < image.length / 4; j++) {
-			const light = Math.max(0, image[j * 4] - 7);
+			// Use the local sky at the edge of this scanline. At close
+			// range its brightness varies with galactic latitude.
+			const light = Math.max(0, image[j * 4] - image[(j >> 4) * 64]);
 			mass += light;
 			mx += light * (x + j % 16 + 0.5);
 			my += light * (viewport.height - y - Math.floor(j / 16) - 0.5);
@@ -75,6 +78,29 @@ for (let ms = 0; ms <= 72_000; ms += 500) {
 	if (!gpu.draw({ ...frame, sources }, camera, viewport, 1, dust)) throw new Error("Sweep failed");
 	const pixels = new Uint8Array(viewport.width * viewport.height * 4);
 	gl.readPixels(0, 0, viewport.width, viewport.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+	if (ms === 0) {
+		// Both haze resolutions must already be complete before the first
+		// turn. A status check here can block on the preceding full draw.
+		const check = gl.checkFramebufferStatus;
+		const settled = gl.getParameter(gl.TEXTURE_BINDING_2D);
+		let checks = 0;
+		gl.checkFramebufferStatus = target => { checks++; return check.call(gl, target); };
+		try {
+			const textures = new Set<WebGLTexture>();
+			for (const moving of [true, false, true, false]) {
+				if (!gpu.draw(frame, camera, viewport, 1, dust, moving)) throw new Error("Resolution change failed");
+				const texture = gl.getParameter(gl.TEXTURE_BINDING_2D);
+				if (!texture || (texture === settled) === moving) throw new Error("Wrong haze resolution");
+				textures.add(texture);
+			}
+			if (checks || textures.size !== 2) throw new Error("Motion rebuilt a haze target");
+			const returned = new Uint8Array(pixels.length);
+			gl.readPixels(0, 0, viewport.width, viewport.height, gl.RGBA, gl.UNSIGNED_BYTE, returned);
+			if (returned.some((value, i) => value !== pixels[i])) throw new Error("Motion changed settled pixels");
+		} finally {
+			gl.checkFramebufferStatus = check;
+		}
+	}
 	if (gl.getError() !== gl.NO_ERROR) throw new Error("Pixel read failed");
 	if (ms < 36_000) inbound.push(pixels);
 	if (ms > 36_000) {
@@ -98,6 +124,24 @@ const undated = buildPyramid([{ ...target, address: 1n, flags: 3, seenDay: unkno
 const threshold = staleThreshold(mixed.manifest, 12)!;
 const readout = { width: 401, height: 301 };
 const pixel = new Uint8Array(4);
+// Compare a single resolved star above its local sky at fixed pitch.
+// At these distances the isolated root star already has maximum spacing.
+const lone = [...known.tiles.values()][0];
+const single = buildFrame(createFrame(), frameSources(known.manifest, [{ tile: lone, key: lone.key, hidden: 0, points: 1 }]),
+	{ layer: "realistic", threshold: null });
+const lightAt = (distance: number, pitch: number) => {
+	const pose: Camera = { mode: "3d", target, distance, pitch, yaw: 0 };
+	if (!gpu.draw(single, pose, readout, 1)) throw new Error("Lighting draw failed");
+	const row = new Uint8Array(41 * 4);
+	gl.readPixels(180, 150, 41, 1, gl.RGBA, gl.UNSIGNED_BYTE, row);
+	const sky = row[0];
+	let star = 0;
+	for (let i = 0; i < row.length; i += 4) star += row[i] - sky;
+	return { sky, star };
+};
+const nearLight = lightAt(60, 5), farLight = lightAt(250, 5);
+if (farLight.sky !== 7 || nearLight.sky <= lightAt(60, 89.9).sky || nearLight.sky > 35 || nearLight.star < farLight.star * 1.15)
+	throw new Error("Close sky or star brightness outside expected range");
 for (const mode of ["2d", "3d"] as const) {
 	const check = (data: typeof mixed, style: FrameStyle, expected: number, share = 1) => {
 		const tile = [...data.tiles.values()].find(tile => tile.level === (data === mixed ? 12 : 0))!;
@@ -172,6 +216,14 @@ const heights = heightSweep((frame, camera) => {
 	return rgba;
 });
 document.body.append(JSON.stringify(heights));
+const boundaryPixels = new Uint8Array(boundaryView.width * boundaryView.height * 4);
+const boundaries = boundarySweep((frame, camera) => {
+	if (!gpu.draw(frame, camera, boundaryView, 1)) throw new Error("Boundary draw failed");
+	gl.readPixels(0, 0, boundaryView.width, boundaryView.height, gl.RGBA, gl.UNSIGNED_BYTE, boundaryPixels);
+	if (gl.getError() !== gl.NO_ERROR) throw new Error("Boundary read failed");
+	return boundaryPixels;
+});
+document.body.append(JSON.stringify(boundaries));
 gpu.dispose();
 document.body.append(JSON.stringify({ transitions, changedPixels }));
 if (transitions < 20 || changedPixels) throw new Error("Unstable round trip");

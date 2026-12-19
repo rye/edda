@@ -8,7 +8,7 @@ import { drawFadeFrom, projection, type Camera, type Vec3, type Viewport } from 
 import {
 	ageStops, background, brightDensity, cloudFade, cloudFloor, closeness, densityStops, deviceSize,
 	diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, hazeStops, heightSpan, itemColor, maxCellStars, unknownColor,
-	splitHeight, splitJitter, splitVariance,
+	closeStarGain, closeStarRadius, skyGlow, splitHeight, splitJitter, splitVariance,
 	nightColor, populatedPixel, starDepthScale, starFade, starPixel, toneGamma, toneRange, type Frame,
 } from "./splat";
 
@@ -142,6 +142,10 @@ const starVertex = header + `flat out vec4 light;
 	if (opacity < 0.005) return;
 	float depth = clamp(sqrt(distanceLy / view.z), ${starDepthScale.map(number).join(", ")});
 	float radius = (1. + 1.2 * smoothstep(10., 34., spacing)) * depth * stats.w;
+	if (realistic && !orthographic) {
+		radius *= mix(1., ${number(closeStarRadius)}, closeUp);
+		opacity *= mix(1., ${number(closeStarGain)}, closeUp);
+	}
 	gl_PointSize = (realistic && !orthographic ? 6. : 2.) * radius * dpr + 1.;
 	gl_Position = vec4(center * 2. / viewport, 0., 1.);
 	light = vec4(tint.rgb, opacity);
@@ -210,6 +214,7 @@ void main() {
 const screenFragment = header + `
 uniform highp sampler2D cloud;
 uniform float lift, closeUp, gain;
+uniform vec4 sky; // half-angle tangents, forward Y and up Y
 uniform bool realistic, hued;
 uniform vec3 ramp[5];
 in vec2 uv;
@@ -222,6 +227,13 @@ vec3 shade(float t) {
 void main() {
 	vec4 sums = texture(cloud, uv);
 	vec3 ground = realistic ? ${rgb(nightColor)} : ${rgb(background)};
+	if (realistic && closeUp > 0.) {
+		vec2 ray = (2. * uv - 1.) * sky.xy;
+		float vertical = sky.z + ray.y * sky.w;
+		float latitude2 = vertical * vertical / (1. + dot(ray, ray));
+		float glow = closeUp * (0.5 + 0.5 / (1. + 6. * latitude2));
+		ground += glow * vec3(${skyGlow.map(n => number(n / 255)).join(", ")});
+	}
 	if (sums.r <= 0. || closeUp >= 1.) {
 		color = vec4(ground, 1.);
 		return;
@@ -301,14 +313,18 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 	const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
 	if (!gl || !(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"))) return;
 	const programs: WebGLProgram[] = [];
-	const texture = gl.createTexture();
-	const target = gl.createFramebuffer();
+	const createTarget = () => ({
+		texture: gl.createTexture(), framebuffer: gl.createFramebuffer(), width: 0, height: 0, format: 0,
+	});
+	const full = createTarget(), motion = createTarget();
 	const buffer = gl.createBuffer();
 	const dustBuffer = gl.createBuffer();
 	const dispose = () => {
 		for (const program of programs) gl.deleteProgram(program);
-		gl.deleteFramebuffer(target);
-		gl.deleteTexture(texture);
+		for (const target of [full, motion]) {
+			gl.deleteFramebuffer(target.framebuffer);
+			gl.deleteTexture(target.texture);
+		}
 		gl.deleteBuffer(buffer);
 		gl.deleteBuffer(dustBuffer);
 	};
@@ -337,7 +353,9 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 		};
 	};
 	try {
-		if (!texture || !target || !buffer || !dustBuffer) throw new Error("WebGL allocation failed");
+		if (!full.texture || !full.framebuffer || !motion.texture || !motion.framebuffer || !buffer || !dustBuffer)
+			throw new Error("WebGL allocation failed");
+		let texture = full.texture;
 		const cloud = link(cloudVertex, cloudFragment), stars = link(starVertex, starFragment), screen = link(screenVertex, screenFragment);
 		const dust = link(dustVertex, starFragment);
 		const fade = link(screenVertex, fadeFragment);
@@ -394,13 +412,26 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.enableVertexAttribArray(i);
 			gl.vertexAttribDivisor(i, 1);
 		}
-		gl.bindTexture(gl.TEXTURE_2D, texture);
-		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		// Checking completeness can wait for all earlier GPU work. Prepare
+		// both 3D resolutions on resize so first motion never pays that cost.
+		const prepare = (target: typeof full, width: number, height: number, format: number) => {
+			if (target.width === width && target.height === height && target.format === format) return true;
+			gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+			gl.bindTexture(gl.TEXTURE_2D, target.texture);
+			if (!target.format) {
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
+			}
+			gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, format === gl.R16F ? gl.RED : gl.RGBA, gl.HALF_FLOAT, null);
+			if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+			Object.assign(target, { width, height, format });
+			return true;
+		};
 		const visibility = new Float32Array(defaultBudgets.tiles);
-		let uploaded: Frame["x"] | undefined, revision = -1, width = 0, height = 0, format = 0;
+		let uploaded: Frame["x"] | undefined, revision = -1;
 		let data = new Float32Array();
 		let origin = zero;
 		let uploadedDust: CellLayer | undefined;
@@ -412,21 +443,16 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			const targetFormat = real ? gl.R16F : gl.RGBA16F;
 			// Keep the projection, spacing and integrated weights in CSS pixels.
 			// Only rasterize the moving haze at half resolution. Stars remain sharp.
-			const scale = moving && real && !flat ? 2 : 1;
-			const cloudWidth = Math.ceil(viewport.width / scale), cloudHeight = Math.ceil(viewport.height / scale);
 			if (canvas.width !== size.width || canvas.height !== size.height) {
 				canvas.width = size.width;
 				canvas.height = size.height;
 			}
-			gl.bindFramebuffer(gl.FRAMEBUFFER, target);
-			if (width !== cloudWidth || height !== cloudHeight || format !== targetFormat) {
-				format = targetFormat;
-				width = cloudWidth;
-				height = cloudHeight;
-				gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, real ? gl.RED : gl.RGBA, gl.HALF_FLOAT, null);
-				gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-				if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
-			}
+			if (!prepare(full, Math.ceil(viewport.width), Math.ceil(viewport.height), targetFormat)) return false;
+			if (real && !flat && !prepare(motion, Math.ceil(viewport.width / 2), Math.ceil(viewport.height / 2), gl.R16F)) return false;
+			const target = moving && real && !flat ? motion : full;
+			texture = target.texture!;
+			gl.bindTexture(gl.TEXTURE_2D, texture);
+			gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
 			bind(buffer);
 			// Keep nearby coordinates small before conversion to float32. A
 			// high/low split in GLSL can be reassociated by Metal's optimizer.
@@ -461,7 +487,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				gl.uniform1i(uniform("orthographic"), +flat);
 				gl.uniform1i(uniform("realistic"), +real);
 			};
-			gl.viewport(0, 0, width, height);
+			gl.viewport(0, 0, target.width, target.height);
 			gl.clear(gl.COLOR_BUFFER_BIT);
 			const leaves = frame.count - frame.cells;
 			if (close < 1 && frame.count) {
@@ -490,6 +516,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.uniform1f(screen.uniform("lift"), lift);
 			gl.uniform1f(screen.uniform("gain"), toneRange / (real ? hazeLimit(lift, flat ? 90 : camera.pitch) : brightDensity));
 			gl.uniform1f(screen.uniform("closeUp"), close);
+			if (real && close > 0) gl.uniform4f(screen.uniform("sky"), p.tanX, p.tanY, p.forward.y, p.up.y);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 			if (leaves || (flat && frame.cells)) {
 				scene(stars);

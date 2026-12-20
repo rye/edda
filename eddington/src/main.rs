@@ -5,6 +5,8 @@ use std::{ffi::OsString, process::ExitCode};
 
 #[cfg(feature = "services")]
 mod launcher;
+#[cfg(feature = "services")]
+mod roles;
 
 fn commands() -> Command {
 	let app = Command::new("eddington")
@@ -13,6 +15,11 @@ fn commands() -> Command {
 	#[cfg(feature = "services")]
 	let app = app.subcommands(
 		[
+			(
+				"run",
+				"Start a named role (bare eddington runs the configured default)",
+			),
+			("roles", "List configured roles with roles list"),
 			("ui", "Serve the bundled React dashboard"),
 			(
 				"ingest-api",
@@ -61,6 +68,18 @@ fn main() -> Result<ExitCode> {
 	if input.first().is_some_and(|arg| arg == "help") && input.len() > 1 {
 		input.remove(0);
 		input.push("--help".into());
+	}
+	#[cfg(feature = "services")]
+	if input.is_empty()
+		|| input.first().is_some_and(|arg| {
+			arg == "run"
+				|| arg == "roles"
+				|| arg == "--config"
+				|| arg.to_string_lossy().starts_with("--config=")
+		}) {
+		input.insert(0, "eddington".into());
+		tokio::runtime::Runtime::new()?.block_on(roles::execute(input))?;
+		return Ok(ExitCode::SUCCESS);
 	}
 	let matches = commands().get_matches_from(
 		std::iter::once(OsString::from("eddington")).chain(input.first().cloned()),

@@ -77,3 +77,22 @@ token_file = "path/to/collector.token"
 # root = ".eddington/galaxy-sync"
 # interval_seconds = 21600
 # bootstrap_month = false
+
+# Optional named roles. The dashboard uses [reader].server above.
+# [roles]
+# default = "laptop"
+#
+# [roles.laptop]
+# components = ["ingest-api", "ui"]
+# ui_bind = "127.0.0.1:8740"
+#
+# [roles.host]
+# components = ["ingest-api"]
+# api_bind = "127.0.0.1:8734"
+# galaxy_profile = "public"
+#
+# [databases.public]
+# database = "example_galaxy_db"
+# user = "example_galaxy_reader"
+# host = "localhost"
+# port = 5432

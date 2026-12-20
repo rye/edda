@@ -1318,9 +1318,11 @@ dependencies = [
  "edd-journal-projector",
  "edd-mcp-server",
  "edd-ui",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "toml",
  "uuid",
 ]
 

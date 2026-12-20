@@ -110,7 +110,9 @@ pub fn requested(args: &[OsString]) -> bool {
 		|| (args
 			.first()
 			.is_some_and(|a| a == "--config" || a.to_string_lossy().starts_with("--config="))
-			&& args.iter().skip(1).any(is_client))
+			&& args
+				.get(if args[0] == "--config" { 2 } else { 1 })
+				.is_some_and(is_client))
 }
 
 pub fn translate(input: Vec<OsString>) -> Result<Vec<OsString>> {

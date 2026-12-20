@@ -578,6 +578,8 @@ impl Store {
 				| "FSSBodySignals"
 				| "SAASignalsFound"
 				| "SAAScanComplete"
+				| "Disembark"
+				| "ScanOrganic"
 		) {
 			// State is coalesced separately from event queues and is unfiltered:
 			// clients subscribed only to Bounty must still see departures/DSS.

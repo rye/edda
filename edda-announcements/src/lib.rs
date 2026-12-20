@@ -1,5 +1,6 @@
 //! Deterministic announcement rules for live event frames.
 mod continuation;
+mod footfall;
 pub use continuation::{BodyMessage, Continuation};
 
 use anyhow::{Context, Result, ensure};
@@ -18,6 +19,7 @@ const SCORING_CONTEXT_EVENTS: &[&str] = &[
 	"SAAScanComplete",
 	"ScanOrganic",
 ];
+const FOOTFALL_EVENTS: &[&str] = &["Disembark", "FSSAllBodiesFound", "Touchdown"];
 const SYSTEM_CONTEXT_EVENTS: &[&str] = &["Location", "FSDJump", "CarrierJump"];
 // Internal context events are received even when they are not announced.
 const CARGO_CONTEXT_EVENTS: &[&str] = &[
@@ -41,6 +43,7 @@ pub struct Config {
 	pub construction_load_tonnes: u64,
 	pub max_age_seconds: u64,
 	pub no_exploration: bool,
+	pub no_footfall: bool,
 	pub score_details: bool,
 	pub material: Option<String>,
 }
@@ -52,6 +55,7 @@ impl Default for Config {
 			construction_load_tonnes: DEFAULT_CONSTRUCTION_LOAD_TONNES,
 			max_age_seconds: DEFAULT_MAX_AGE_SECONDS,
 			no_exploration: false,
+			no_footfall: false,
 			score_details: false,
 			material: None,
 		}
@@ -65,6 +69,10 @@ impl Config {
 		types.extend(CARGO_CONTEXT_EVENTS.iter().copied());
 		types.extend(SYSTEM_CONTEXT_EVENTS.iter().copied());
 		types.extend(SCORING_CONTEXT_EVENTS.iter().copied());
+		if !self.no_exploration && !self.no_footfall {
+			types.extend(FOOTFALL_EVENTS.iter().copied());
+			types.insert("FootfallContext");
+		}
 		types
 	}
 }
@@ -288,6 +296,7 @@ pub struct Policy {
 	system_name: Option<String>,
 	scans: VecDeque<String>,
 	scoring: ScoringState,
+	footfalls: footfall::Footfalls,
 	continuation: Continuation<u64>,
 	snapshot_keys: BTreeSet<String>,
 	scoring_keys: BTreeSet<String>,
@@ -307,6 +316,7 @@ impl Policy {
 			system_name: None,
 			scans: VecDeque::new(),
 			scoring: ScoringState::default(),
+			footfalls: footfall::Footfalls::default(),
 			continuation: Continuation::default(),
 			snapshot_keys: BTreeSet::new(),
 			scoring_keys: BTreeSet::new(),
@@ -425,11 +435,47 @@ impl Policy {
 	}
 	/// # Errors
 	/// Returns an error if the stream contract is violated or scoring output cannot be serialized.
+	pub fn update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {
+		let mut update = self.base_update(message, now)?;
+		if self.args.no_exploration || self.args.no_footfall {
+			return Ok(update);
+		}
+		let age = self.args.max_age_seconds;
+		match message {
+			StreamMessage::Ready { .. } | StreamMessage::Lagged { .. } => {
+				self.footfalls = footfall::Footfalls::default();
+			}
+			StreamMessage::Snapshot { snapshot } => {
+				if let Some(item) = self.footfalls.snapshot(
+					snapshot,
+					self.cutoff.unwrap_or_default(),
+					self.activation,
+					now,
+					age,
+				) {
+					update.observations.push(item);
+				}
+			}
+			StreamMessage::Event { event } if update.scoring_keys.is_some() => {
+				let fresh = timestamp(event.observed_at.as_deref()).filter(|at| {
+					*at >= self.activation.saturating_sub(5) && component_fresh(*at, now, age)
+				});
+				self.footfalls.event(event, &mut update, fresh);
+			}
+			StreamMessage::Event { .. } => return Ok(update),
+		}
+		let keys = update
+			.scoring_keys
+			.get_or_insert_with(|| self.scoring.eligible_keys().into_iter().collect());
+		keys.extend(self.footfalls.keys());
+		Ok(update)
+	}
+
 	#[expect(
 		clippy::too_many_lines,
 		reason = "each frame applies one ordered policy transition"
 	)]
-	pub fn update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {
+	fn base_update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {
 		let mut update = Update::default();
 		match message {
 			StreamMessage::Ready {
@@ -633,7 +679,11 @@ impl Policy {
 				if self.args.no_exploration {
 					return Ok(update);
 				}
-				for opportunity in opportunities {
+				for mut opportunity in opportunities {
+					// New servers batch footfall separately, including during FSS.
+					if self.args.no_footfall || snapshot.payload.get("footfall").is_some() {
+						opportunity.footfall_observed_at = None;
+					}
 					if self
 						.scoring
 						.has_biology(&opportunity.system_address, opportunity.body_id)
@@ -701,7 +751,9 @@ mod tests {
 			for (live, used) in [
 				(
 					LiveUse::Alerts,
-					SCORING_CONTEXT_EVENTS.contains(&kind) || SYSTEM_CONTEXT_EVENTS.contains(&kind),
+					SCORING_CONTEXT_EVENTS.contains(&kind)
+						|| SYSTEM_CONTEXT_EVENTS.contains(&kind)
+						|| FOOTFALL_EVENTS.contains(&kind),
 				),
 				(LiveUse::LoadSize, CARGO_CONTEXT_EVENTS.contains(&kind)),
 				(LiveUse::Narrated, narrated),

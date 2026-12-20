@@ -256,6 +256,16 @@ test("each mode builds the request its route accepts", () => {
 		[{ min_bio_count: "3" }, [{ name: "biological", min_count: 3 }]],
 		[{ genus: "Brain Trees" }, [{ name: "Brain Trees" }]],
 	] as const) expect(request(exploration, { kind: "biology", ...fields })).toEqual(bodies({ signals }));
+	expect(request(systems, { survey: "footfall", min_leads: "3", metal: "true", rocky: "true",
+		departure_faction: "East India Company", colonizable: "true", departure_power: "arissa_lavigny_duval",
+		acquisition_power: "arissa_lavigny_duval" }).body!.filter).toEqual({
+		survey: "footfall", departure_faction: "East India Company", colonizable: true,
+		departure_power: "arissa_lavigny_duval", acquisition_power: "arissa_lavigny_duval",
+		bodies: [{ like: { classes: ["rocky"], landable: true } },
+			{ like: { no_footfall: true }, min_count: 3 }, { like: { classes: ["high_metal_content"] } }],
+	});
+	expect(request(systems, { survey: "scanned_only" }).body!.filter).toEqual({ survey: "scanned_only" });
+	expect(request(systems, { survey: "", min_leads: "9", rocky: "true" }).body!.filter).toEqual({});
 	// Without a radius the API decides: no bound for a name, 100 ly otherwise.
 	expect(request(systems, { q: "Col 285 & more" })).toEqual({ path: systemPath, body: { limit: 20, filter: { name_prefix: "Col 285 & more" } } });
 	expect(request(systems, {
@@ -562,6 +572,72 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 		await waitFor(() => text(status).startsWith("No matches."));
 		expect(text(status)).not.toContain("ran out of time");
 		expect(text(status)).toContain("unknown values never match");
+	});
+});
+
+test("expansion presets separate claim ownership, Imperial allegiance and populated acquisitions", async () => {
+	const arissa = "arissa_lavigny_duval";
+	const colony = { max_population: 0, colonizable: true, survey: "overview",
+		bodies: [{ like: { classes: ["rocky"], landable: true } }] };
+	const row = {
+		address, name: "Target", distance_ly: 45, position_ly: [45, 0, 0],
+		departure: { name: "Source", controlling_faction: "Different owner", distance_ly: 9,
+			claim_station: { id: "35", name: "Claim Port", faction: "East India Company", largest_pad: "large", arrival_ls: 789 } },
+		support: { name: "Anchor", distance_ly: 18, power_state: "fortified" },
+		powers: [arissa], power_state: "unoccupied", controlling_faction: "Local faction",
+		factions: [{ name: "Local faction", influence_percent: 55 }, { name: "East India Company", influence_percent: 22.1, pending_states: ["expansion"] }],
+	};
+	await page("/search", () => Response.json({ center_context: confirmed, search_complete: true, rows: [row] }),
+		async ({ click, submit, calls, text, waitFor, set }) => {
+			await click(".search-modes a", "Systems");
+			await set("radius_ly", "125");
+			for (const [label, filter, reported] of [
+				["EIC influence", { min_population: 1, faction: "East India Company" }, "Expansion"],
+				["EIC colonies", { ...colony, claim_faction: "East India Company" }, "Different owner"],
+				["Imperial colonies in Arissa’s reach", { ...colony, claim_allegiance: "empire", acquisition_power: arissa }, "Fortified"],
+				["Arissa acquisition targets", { min_population: 1, power_states: ["unoccupied"], acquisition_power: arissa }, "Unoccupied"],
+			] as const) {
+				const before = calls.length;
+				await click("button", label);
+				expect(calls).toHaveLength(before);
+				await submit();
+				await waitFor(() => calls.length > before && text("tbody").includes(reported));
+				expect(calls[before].body).toEqual({ filter, radius_ly: 125, limit: 100 });
+				if ("faction" in filter) expect(text("tbody")).toContain("22.1");
+				if ("claim_faction" in filter) {
+					expect(text("tbody")).toContain("Claim Port");
+					expect(text("tbody")).toContain("East India Company");
+				}
+				if ("power_states" in filter) expect(text("tbody")).not.toContain("Claim Port");
+			}
+		});
+});
+
+test("the colony preset waits for submission and ranks matching pockets", async () => {
+	const row = (name: string, leads: number) => ({
+		address: String(leads), name, distance_ly: leads, position_ly: [leads, 0, 0],
+		survey: { footfalls: 3, footfalls_within_30_ly: leads, nearest_rocky: "B 4", rocky: 1 },
+		departure: { name: "Source", distance_ly: 14.2, power: "arissa_lavigny_duval" },
+		support: { name: "Anchor", distance_ly: 25, power_state: "stronghold" },
+	});
+	await page("/search", () => Response.json({ center_context: confirmed, search_complete: true,
+		rows: [row("Near", 3), row("Cluster", 12)] }), async fixture => {
+		const { click, set, calls, submit, text, waitFor } = fixture;
+		await click(".search-modes a", "Systems");
+		await set("radius_ly", "75");
+		const before = calls.length;
+		await click("button", "Fill EIC + Arissa colony search");
+		expect(calls).toHaveLength(before);
+		expect(text(".search-form")).toContain("CMM Composite");
+		await submit();
+		await waitFor(() => text(status).includes("Most leads first"));
+		expect(calls[before]).toMatchObject({ path: systemPath, body: { radius_ly: 75, limit: 100, filter: {
+			survey: "footfall", max_population: 0, colonizable: true, departure_faction: "East India Company", claim_faction: "East India Company",
+			departure_power: "arissa_lavigny_duval", acquisition_power: "arissa_lavigny_duval",
+			bodies: [{ like: { classes: ["rocky"], landable: true } }, { like: { no_footfall: true }, min_count: 3 }],
+		} } });
+		expect(firstCells(fixture)).toEqual(["Cluster", "Near"]);
+		for (const label of ["B 4", "Source", "14.20", "Stronghold", "25.00"]) expect(text("tbody")).toContain(label);
 	});
 });
 

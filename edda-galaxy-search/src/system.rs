@@ -35,6 +35,9 @@ fn one() -> i64 {
 	1
 }
 
+mod survey;
+pub use survey::Survey;
+
 /// What a system must be like. A filter that is left out accepts everything, and
 /// an unknown value satisfies no filter.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
@@ -83,6 +86,27 @@ pub struct SystemSearch {
 	/// Only uninhabited systems within reach of an inhabited one, 15 light-years,
 	/// that could be claimed for colonization.
 	pub colonizable: bool,
+	/// Adds survey evidence and counts of leads within 30 ly among returned systems.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub survey: Option<Survey>,
+	/// Only destinations strictly under 15 ly from another inhabited system
+	/// controlled by this minor faction. Returns the nearest such departure.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub departure_faction: Option<String>,
+	/// Require a station owned by this faction with a reported System
+	/// Colonisation contact at the departure, independent of system control.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub claim_faction: Option<String>,
+	/// Allegiance of that same claim station, for example empire.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub claim_allegiance: Option<String>,
+	/// Require this controlling Power at the same departure, strictly under 15 ly.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub departure_power: Option<String>,
+	/// Require a reported Fortified system within 20 ly or Stronghold within
+	/// 30 ly of the destination controlled by this Power. May differ from departure.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub acquisition_power: Option<String>,
 	/// Every one of these kinds of bodies.
 	pub bodies: Vec<BodyCount>,
 }
@@ -93,6 +117,19 @@ pub struct SystemSearch {
 /// Returns [`crate::Refused`] if the request makes no sense, and other errors if
 /// the database fails.
 pub async fn find_systems(
+	db: &mut PgConnection,
+	search: &SystemSearch,
+	near: &Near,
+	time: Duration,
+) -> Result<Found> {
+	let mut found = search_systems(db, search, near, time).await?;
+	if search.survey.is_some() {
+		survey::count_neighbors(&mut found.rows);
+	}
+	Ok(found)
+}
+
+async fn search_systems(
 	db: &mut PgConnection,
 	search: &SystemSearch,
 	near: &Near,
@@ -156,6 +193,10 @@ struct Plan<'a> {
 	power_states: Vec<i16>,
 	star_classes: Vec<i16>,
 	faction: Option<i32>,
+	departure_faction: Option<i32>,
+	claim: Claim,
+	departure_power: Option<i16>,
+	acquisition_power: Option<i16>,
 	faction_states: Vec<i16>,
 	conflicts: Vec<i16>,
 	signals: Vec<i16>,
@@ -164,6 +205,20 @@ struct Plan<'a> {
 
 impl<'a> Plan<'a> {
 	async fn new(db: &mut PgConnection, search: &'a SystemSearch, limit: usize) -> Result<Self> {
+		let departure_faction = match &search.departure_faction {
+			Some(name) => Some(faction(db, name).await?),
+			None => None,
+		};
+		let claim = Claim {
+			faction: match &search.claim_faction {
+				Some(name) => Some(faction(db, name).await?),
+				None => None,
+			},
+			allegiance: codes(db, &ALLEGIANCE, search.claim_allegiance.as_slice())
+				.await?
+				.first()
+				.copied(),
+		};
 		let faction = match &search.faction {
 			Some(name) => Some(faction(db, name).await?),
 			None if search.min_influence_percent.is_some() => {
@@ -186,6 +241,16 @@ impl<'a> Plan<'a> {
 			power_states: codes(db, &POWER_STATE, &search.power_states).await?,
 			star_classes: codes(db, &BODY_CLASS, &search.star_classes).await?,
 			faction,
+			departure_faction,
+			claim,
+			departure_power: codes(db, &POWER, search.departure_power.as_slice())
+				.await?
+				.first()
+				.copied(),
+			acquisition_power: codes(db, &POWER, search.acquisition_power.as_slice())
+				.await?
+				.first()
+				.copied(),
 			faction_states: codes(db, &FACTION_STATE, &search.faction_states).await?,
 			conflicts: codes(db, &CONFLICT_TYPE, &search.conflicts).await?,
 			signals: codes(db, &SYSTEM_SIGNAL, &search.signals).await?,
@@ -205,9 +270,43 @@ impl<'a> Plan<'a> {
 	fn statement(&self, shell: &Shell, named: Option<Vec<i64>>) -> QueryBuilder<Postgres> {
 		let mut query = QueryBuilder::new("SELECT f.distance, ");
 		query.push(answer("f"));
+		if self.search.survey.is_some() {
+			query.push(" || jsonb_build_object('survey', f.survey)");
+		}
+		if self.has_departure() {
+			query.push(" || jsonb_build_object('departure', f.departure)");
+		}
+		if self.acquisition_power.is_some() {
+			query.push(" || jsonb_build_object('support', f.support)");
+		}
 		query.push(" AS row FROM (SELECT s.*, ");
+		if self.has_departure() {
+			query.push("to_jsonb(origin) AS departure, ");
+		}
+		if self.acquisition_power.is_some() {
+			query.push("to_jsonb(support) AS support, ");
+		}
+		if self.search.survey.is_some() {
+			query.push("to_jsonb(report) AS survey, ");
+		}
 		shell.distance(&mut query, "s");
-		query.push(" AS distance FROM galaxy.system AS s WHERE ");
+		query.push(" AS distance FROM galaxy.system AS s ");
+		if self.has_departure() {
+			push_neighbor(
+				&mut query,
+				self.departure_faction,
+				self.departure_power,
+				self.claim,
+				false,
+			);
+		}
+		if let Some(power) = self.acquisition_power {
+			push_neighbor(&mut query, None, Some(power), Claim::default(), true);
+		}
+		if let Some(survey) = self.search.survey {
+			survey::push(&mut query, survey);
+		}
+		query.push(" WHERE ");
 		shell.bound(&mut query, "s");
 		if let Some(addresses) = named {
 			query.push(" AND s.address = ANY(").push_bind(addresses);
@@ -222,6 +321,10 @@ impl<'a> Plan<'a> {
 			.push_bind(self.limit);
 		query.push(") AS f ORDER BY f.distance");
 		query
+	}
+
+	fn has_departure(&self) -> bool {
+		self.departure_faction.is_some() || self.departure_power.is_some() || self.claim.required()
 	}
 
 	fn filter(&self, query: &mut QueryBuilder<Postgres>) {
@@ -293,19 +396,112 @@ impl<'a> Plan<'a> {
 			query.push(") >= ").push_bind(*count);
 		}
 		if search.colonizable {
-			// The cells around a system that its neighbors within reach can be in.
-			query.push(format!(
-				" AND coalesce(s.population, 0) = 0 AND NOT EXISTS (
-					SELECT FROM galaxy.station AS h WHERE h.system_address = s.address AND h.kind NOT IN (7, 8, 9))
-				AND EXISTS (SELECT FROM galaxy.system AS n WHERE n.population > 0
-					AND galaxy.cell(n.x, n.y, n.z) = ANY(ARRAY(
-						SELECT DISTINCT galaxy.cell(s.x + dx, s.y + dy, s.z + dz)
-						FROM (VALUES (-{RANGE}::real), ({RANGE})) AS a (dx), (VALUES (-{RANGE}::real), ({RANGE})) AS b (dy),
-							(VALUES (-{RANGE}::real), ({RANGE})) AS c (dz)))
-					AND (n.x - s.x) ^ 2 + (n.y - s.y) ^ 2 + (n.z - s.z) ^ 2 <= {RANGE} * {RANGE})"
-			));
+			query.push(" AND coalesce(s.population, 0) = 0 AND NOT EXISTS (
+					SELECT FROM galaxy.station AS h WHERE h.system_address = s.address AND h.kind NOT IN (7, 8, 9))");
+			if !self.has_departure() {
+				query.push(format!(
+					" AND EXISTS (SELECT FROM galaxy.system AS n WHERE {}
+					AND {DISTANCE_SQUARED} <= {RANGE} * {RANGE})",
+					neighboring_cells(false)
+				));
+			}
 		}
 	}
+}
+
+const DISTANCE_SQUARED: &str =
+	"(n.x::float8 - s.x) ^ 2 + (n.y::float8 - s.y) ^ 2 + (n.z::float8 - s.z) ^ 2";
+
+// For a 30 ly radius also visit the middle cell on each axis. The final
+// distance check is spherical, before any rounding for display.
+fn neighboring_cells(support: bool) -> String {
+	let offsets = if support {
+		"(-30::real),(0::real),(30::real)"
+	} else {
+		"(-15::real),(15::real)"
+	};
+	format!("n.population > 0 AND galaxy.cell(n.x, n.y, n.z) = ANY(ARRAY(
+		SELECT DISTINCT galaxy.cell(s.x + dx, s.y + dy, s.z + dz)
+		FROM (VALUES {offsets}) AS a (dx), (VALUES {offsets}) AS b (dy), (VALUES {offsets}) AS c (dz)))")
+}
+
+/// Match the owner and service on a single fixed station. The claim
+/// station and the system it orbits can have different controllers.
+#[derive(Clone, Copy, Default)]
+struct Claim {
+	faction: Option<i32>,
+	allegiance: Option<i16>,
+}
+
+impl Claim {
+	fn required(self) -> bool {
+		self.faction.is_some() || self.allegiance.is_some()
+	}
+
+	fn join(self, query: &mut QueryBuilder<Postgres>) {
+		query.push(format!(
+			" JOIN LATERAL (
+			SELECT t.id::text AS id, coalesce(t.given_name || ' ' || t.name, t.name) AS name,
+				(SELECT name FROM galaxy.faction WHERE id = t.faction_id) AS faction,
+				{} AS allegiance, t.arrival_ls, t.docked_at,
+				('{{small,medium,large}}'::text[])[{}] AS largest_pad
+			FROM galaxy.station t WHERE t.system_address = n.address AND t.kind NOT IN (7,8,9)
+			AND 40 = ANY(t.services)",
+			name_of(&ALLEGIANCE, "t.allegiance"),
+			crate::station::LARGEST_PAD
+		));
+		if let Some(id) = self.faction {
+			query.push(" AND t.faction_id = ").push_bind(id);
+		}
+		if let Some(id) = self.allegiance {
+			query.push(" AND t.allegiance = ").push_bind(id);
+		}
+		query.push(format!(
+			" ORDER BY {} DESC NULLS LAST, t.arrival_ls, t.id LIMIT 1) port ON true ",
+			crate::station::LARGEST_PAD
+		));
+	}
+}
+
+fn push_neighbor(
+	query: &mut QueryBuilder<Postgres>,
+	faction: Option<i32>,
+	power: Option<i16>,
+	claim: Claim,
+	support: bool,
+) {
+	query.push(format!(" JOIN LATERAL (
+		SELECT n.address::text AS address, galaxy.system_name(n.address,n.region,n.name) AS name,
+			n.factions_at, (SELECT name FROM galaxy.faction WHERE id = n.controlling_faction) AS controlling_faction,
+			{} AS power, {} AS power_state, n.power_at, sqrt({DISTANCE_SQUARED}) AS distance_ly {}
+		FROM galaxy.system n ",
+		name_of(&POWER, "n.power"), name_of(&POWER_STATE, "n.power_state"),
+		if claim.required() { ", to_jsonb(port) AS claim_station" } else { "" }));
+	if claim.required() {
+		claim.join(query);
+	}
+	query.push(format!(
+		" WHERE {} AND n.address <> s.address",
+		neighboring_cells(support)
+	));
+	if let Some(id) = faction {
+		query.push(" AND n.controlling_faction = ").push_bind(id);
+	}
+	if let Some(id) = power {
+		query.push(" AND n.power = ").push_bind(id);
+	}
+	if support {
+		query.push(format!(
+			" AND n.power_state IN (2,3) AND {DISTANCE_SQUARED}
+			<= CASE n.power_state WHEN 2 THEN 400 ELSE 900 END"
+		));
+	} else {
+		query.push(format!(" AND {DISTANCE_SQUARED} < {RANGE} * {RANGE}"));
+	}
+	query.push(" ORDER BY distance_ly, n.address LIMIT 1) ");
+	query
+		.push(if support { "support" } else { "origin" })
+		.push(" ON true ");
 }
 
 impl Plan<'_> {
@@ -345,6 +541,7 @@ pub(crate) fn answer(s: &str) -> String {
 			'power', {power},
 			'powers', {powers},
 			'power_state', {power_state},
+			'power_at', {s}.power_at,
 			'star_class', {star_class},
 			'body_count', {s}.body_count,
 			'factions', (SELECT jsonb_agg(jsonb_build_object('name', n.name,

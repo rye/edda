@@ -1,4 +1,5 @@
 //! Live, per-connection dashboard announcement streams.
+use crate::footfall::{Sources, Stream as Subscription};
 use crate::{
 	App,
 	credentials::Authorization,
@@ -8,6 +9,7 @@ use crate::{
 		EVENT_KEEPALIVE, EventQuery, HttpError, encode_event, receive_event, subscribe_events,
 	},
 };
+use axum::{Extension, extract::Query};
 use axum::{
 	body::Bytes,
 	extract::{
@@ -21,7 +23,7 @@ use axum::{
 	},
 };
 use edda_announcements::{Config, Policy, RecentIds};
-use edda_events::{StreamMessage, Subscription};
+use edda_events::StreamMessage;
 use futures_util::SinkExt;
 use std::{
 	collections::VecDeque,
@@ -63,11 +65,22 @@ fn now() -> u64 {
 		.as_secs()
 }
 
+#[derive(serde::Deserialize, Default)]
+pub(crate) struct Options {
+	#[serde(default)]
+	no_footfall: bool,
+}
+
 async fn subscribe(
+	voice: Option<Extension<Sources>>,
+	options: Options,
 	app: &App,
 	headers: &HeaderMap,
 ) -> Result<(Subscription, Authorization, Feed), HttpError> {
-	let config = Config::default();
+	let config = Config {
+		no_footfall: options.no_footfall,
+		..Config::default()
+	};
 	let query = EventQuery {
 		types: Some(
 			config
@@ -78,14 +91,23 @@ async fn subscribe(
 		),
 	};
 	let (subscription, authorization) = subscribe_events(app, headers, query).await?;
-	Ok((subscription, authorization, Feed::new(config)))
+	Ok((
+		Subscription::new(
+			subscription,
+			voice.filter(|_| !config.no_footfall).map(|v| v.0),
+		),
+		authorization,
+		Feed::new(config),
+	))
 }
 
 pub(crate) async fn sse(
+	voice: Option<Extension<Sources>>,
+	Query(options): Query<Options>,
 	State(app): State<App>,
 	headers: HeaderMap,
 ) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, HttpError> {
-	let (subscription, authorization, feed) = subscribe(&app, &headers).await?;
+	let (subscription, authorization, feed) = subscribe(voice, options, &app, &headers).await?;
 	let stream = futures_util::stream::unfold(
 		(subscription, app.shutdown.clone(), feed, VecDeque::new()),
 		move |(mut subscription, mut shutdown, mut feed, mut pending)| async move {
@@ -116,6 +138,8 @@ pub(crate) async fn sse(
 }
 
 pub(crate) async fn websocket(
+	voice: Option<Extension<Sources>>,
+	Query(options): Query<Options>,
 	State(app): State<App>,
 	headers: HeaderMap,
 	upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
@@ -123,7 +147,8 @@ pub(crate) async fn websocket(
 	if !dashboard_origin_allowed(&headers) {
 		return dashboard::origin_refused();
 	}
-	let (subscription, authorization, feed) = match subscribe(&app, &headers).await {
+	let (subscription, authorization, feed) = match subscribe(voice, options, &app, &headers).await
+	{
 		Ok(stream) => stream,
 		Err(error) => return error.into_response(),
 	};

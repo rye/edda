@@ -395,7 +395,7 @@ const BIOLOGICAL: i16 = 1;
 /// SQL for whether a row `g` of `galaxy.body_signal` is a genus on a body.
 const GENUS: &str = "g.ring = 0 AND g.count IS NULL";
 /// Days after which a report that nobody had walked on a body says too little.
-const FOOTFALL_DAYS: u16 = 180;
+pub(crate) const FOOTFALL_DAYS: u16 = 180;
 
 /// Adds the time so many hours ago.
 fn push_since(query: &mut QueryBuilder<Postgres>, hours: i32) {
@@ -479,4 +479,31 @@ pub(crate) fn answer(f: &str) -> String {
 		ring_class = name_of(&RING_CLASS, "r.class"),
 		signal = name_of(&BODY_SIGNAL, "g.signal"),
 	)
+}
+
+/// Return a bounded set of public leads and contradictions for one visit.
+/// The private journal supplies the additional zero-population requirement.
+/// # Errors
+/// Returns the database error when the reports cannot be read.
+pub async fn footfall_reports(
+	db: &mut PgConnection,
+	address: edda_galaxy_model::address::SystemAddress,
+) -> Result<Vec<(i16, bool)>> {
+	// Include positive claims and organic samples even without a matching body scan.
+	Ok(sqlx::query_as(
+		"WITH reports AS (
+			SELECT c.body_id, c.footfall IS TRUE AS walked,
+				c.footfall IS FALSE AND b.landable AND (s.population > 0) IS NOT TRUE
+				AND c.observed_at BETWEEN now() - make_interval(days => $2) AND now() AS candidate
+			FROM galaxy.body_claim c JOIN galaxy.system s ON s.address = c.system_address
+			LEFT JOIN galaxy.body b USING (system_address, body_id)
+			WHERE c.system_address = $1
+			UNION ALL SELECT body_id, true, false FROM galaxy.body_organism WHERE system_address = $1
+		) SELECT body_id, NOT bool_or(walked) FROM reports
+		GROUP BY body_id HAVING bool_or(walked) OR bool_or(candidate) LIMIT 512",
+	)
+	.bind(address.to_i64())
+	.bind(i32::from(FOOTFALL_DAYS))
+	.fetch_all(db)
+	.await?)
 }

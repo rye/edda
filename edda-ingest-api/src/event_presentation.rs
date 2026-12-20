@@ -12,6 +12,16 @@ pub(crate) fn snapshot(projection: &Projection, incomplete: Option<bool>) -> Sta
 	let truncated = opportunities.len() > 128;
 	opportunities.truncate(128);
 	let mut payload = json!({"opportunities":opportunities,"truncated":truncated});
+	if incomplete != Some(true)
+		&& let Some(location) = &projection.confirmed_location
+		&& let Some(address) = &location.system_address
+	{
+		payload["footfall"] = json!(projection.exploration.footfalls(
+			address,
+			location.sequence,
+			location.system_name.clone()
+		));
+	}
 	// Legacy snapshots historically omit this field; SQL snapshots explicitly report it.
 	if let Some(incomplete) = incomplete {
 		payload["incomplete"] = json!(incomplete);

@@ -1,6 +1,5 @@
 [package]
 name = "edd-collector"
-default-run = "edd-collector"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

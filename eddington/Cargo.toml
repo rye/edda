@@ -12,5 +12,41 @@ anyhow.workspace = true
 clap.workspace = true
 edd-config = { path = "../edd-config" }
 
+tokio.workspace = true
+edd-ingest-api = { path = "../edd-ingest-api", optional = true }
+edd-eddn = { path = "../edd-eddn", optional = true }
+edd-mcp-server = { path = "../edd-mcp-server", optional = true }
+edd-events-client = { path = "../edd-events-client", optional = true }
+edd-catalog-cli = { path = "../edd-catalog-cli", optional = true }
+edd-importer = { path = "../edd-importer", optional = true }
+edd-galaxy-sync = { path = "../edd-galaxy-sync", optional = true }
+edd-galaxy-model = { path = "../edd-galaxy-model", optional = true }
+edd-galaxy-store = { path = "../edd-galaxy-store", optional = true }
+edd-cache-controller = { path = "../edd-cache-controller", optional = true }
+edd-journal-projector = { path = "../edd-journal-projector", optional = true }
+edd-collector = { path = "../edd-collector", optional = true }
+
+edd-ui = { path = "../edd-ui", optional = true }
+
+[features]
+default = ["services","collector"]
+collector = ["dep:edd-collector"]
+services = [
+	"dep:edd-ui",
+	"dep:edd-ingest-api",
+	"dep:edd-eddn",
+	"dep:edd-mcp-server",
+	"dep:edd-events-client",
+	"dep:edd-catalog-cli",
+	"dep:edd-importer",
+	"dep:edd-galaxy-sync",
+	"dep:edd-galaxy-model",
+	"dep:edd-galaxy-store",
+	"dep:edd-cache-controller",
+	"dep:edd-journal-projector",
+]
+
 [dev-dependencies]
 uuid.workspace = true
+serde_json.workspace = true
+tempfile = "3"

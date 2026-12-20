@@ -1272,12 +1272,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "edd-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "clap",
+ "edd-config",
+ "edd-http",
+ "edd-pg-session",
+ "edd-reader-client",
+ "futures-util",
+ "http-body",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "toml",
+ "tower",
+]
+
+[[package]]
 name = "eddington"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "edd-cache-controller",
+ "edd-catalog-cli",
+ "edd-collector",
  "edd-config",
+ "edd-eddn",
+ "edd-events-client",
+ "edd-galaxy-model",
+ "edd-galaxy-store",
+ "edd-galaxy-sync",
+ "edd-importer",
+ "edd-ingest-api",
+ "edd-journal-projector",
+ "edd-mcp-server",
+ "edd-ui",
+ "serde_json",
+ "tempfile",
+ "tokio",
  "uuid",
 ]
 

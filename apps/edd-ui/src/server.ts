@@ -6,33 +6,9 @@ import { galaxy } from "./galaxy";
 import { dashboardAsset, json, originRefused, secured } from "./http";
 import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
 
-const theme = "#0c1622";
-const manifest = {
-	id: "/events", name: "Eddington Observatory", short_name: "Observatory",
-	start_url: "/backend/events", scope: "/", display: "standalone", theme_color: theme, background_color: theme,
-	icons: [
-		{ src: "/dashboard/icons/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
-		{ src: "/dashboard/icons/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-		{ src: "/dashboard/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
-	],
-};
-
-const nextPage = `<!doctype html>
-<html lang="en">
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<meta name="theme-color" content="${theme}">
-	<title>Eddington Observatory</title>
-	<link rel="manifest" href="/manifest.webmanifest">
-	<link rel="stylesheet" href="/next/app.css">
-	<link rel="icon" href="/dashboard/icons/icon.svg">
-	<script type="module" src="/next/app.js"></script>
-</head>
-<body>
-	<div id="app"></div>
-</body>
-</html>`;
+// The Rust server (edd-ui) compiles in the same two files.
+const manifest = await Bun.file(`${import.meta.dir}/next/manifest.json`).text();
+const nextPage = await Bun.file(`${import.meta.dir}/next/page.html`).text();
 
 const reactRoutes = new Set(["/", "/galaxy", "/explorer", "/search", "/commander", "/backend"]);
 const aliases = new Map([
@@ -74,7 +50,7 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			const head = request.method === "HEAD";
 			const read = head || request.method === "GET";
 			if (read && path === "/manifest.webmanifest") {
-				return secured(head ? null : JSON.stringify(manifest), 200, { "content-type": "application/manifest+json" });
+				return secured(head ? null : manifest, 200, { "content-type": "application/manifest+json" });
 			}
 			if (read && path === "/sw.js") {
 				return secured(head ? null : Bun.file(`${import.meta.dir}/next/sw.js`), 200,

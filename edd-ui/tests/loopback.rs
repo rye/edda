@@ -1,0 +1,209 @@
+//! The whole server against a synthetic API, both on ephemeral loopback ports.
+use axum::{
+	Router,
+	body::{Body, Bytes},
+	extract::Request,
+	http::{HeaderMap, StatusCode, header},
+	response::{IntoResponse, Response},
+	routing::{any, get, post},
+};
+use futures_util::{StreamExt, stream};
+use hyper_util::rt::TokioIo;
+use std::{convert::Infallible, net::SocketAddr, time::Duration};
+use tokio::{
+	io::{AsyncReadExt, AsyncWriteExt},
+	net::{TcpListener, TcpStream},
+	sync::watch,
+	task::JoinHandle,
+	time::timeout,
+};
+
+const TOKEN: &str = "synthetic-reader-token-0123456789";
+const SOON: Duration = Duration::from_secs(4);
+
+/// Reports the headers that the access rules depend on.
+async fn echo(headers: HeaderMap) -> String {
+	["authorization", "origin", "host"]
+		.map(|name| {
+			headers
+				.get(name)
+				.map_or("-", |value| value.to_str().unwrap())
+				.to_owned()
+		})
+		.join("|")
+}
+
+async fn events() -> Response {
+	let first = stream::iter([Ok::<_, Infallible>(Bytes::from_static(b"data: 1\n\n"))]);
+	(
+		[(header::CONTENT_TYPE, "text/event-stream")],
+		Body::from_stream(first.chain(stream::pending())),
+	)
+		.into_response()
+}
+
+/// Accepts any upgrade and echoes its bytes.
+async fn upgrade(mut request: Request) -> Response {
+	let upgrade = request
+		.extensions_mut()
+		.remove::<hyper::upgrade::OnUpgrade>()
+		.unwrap();
+	tokio::spawn(async move {
+		let (mut read, mut write) = tokio::io::split(TokioIo::new(upgrade.await.unwrap()));
+		let _ = tokio::io::copy(&mut read, &mut write).await;
+	});
+	(
+		StatusCode::SWITCHING_PROTOCOLS,
+		[
+			(header::CONNECTION, "Upgrade"),
+			(header::UPGRADE, "websocket"),
+			(header::SEC_WEBSOCKET_ACCEPT, "synthetic"),
+		],
+	)
+		.into_response()
+}
+
+struct Fixture {
+	ui: SocketAddr,
+	api: SocketAddr,
+	stop: watch::Sender<bool>,
+	server: JoinHandle<anyhow::Result<()>>,
+	_directory: tempfile::TempDir,
+}
+
+async fn fixture() -> Fixture {
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let api = listener.local_addr().unwrap();
+	let routes = Router::new()
+		.route("/v1/dashboard/eddn", get(echo))
+		.route("/v1/commander/context", get(echo))
+		.route("/v1/collector/events", post(|body: Bytes| async { body }))
+		.route("/v1/dashboard/events", get(events))
+		.route("/v1/dashboard/events/ws", any(upgrade));
+	tokio::spawn(async move { axum::serve(listener, routes).await });
+
+	let directory = tempfile::tempdir().unwrap();
+	let token = directory.path().join("reader.token");
+	std::fs::write(&token, TOKEN).unwrap();
+	let settings = edd_ui::Settings::parse_from(
+		[
+			"edd-ui",
+			"--no-config",
+			&format!("--upstream=http://{api}"),
+			&format!("--reader-token-file={}", token.display()),
+		]
+		.map(Into::into)
+		.to_vec(),
+	)
+	.unwrap();
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let ui = listener.local_addr().unwrap();
+	let (stop, stopping) = watch::channel(false);
+	Fixture {
+		ui,
+		api,
+		stop,
+		server: tokio::spawn(settings.serve(listener, stopping)),
+		_directory: directory,
+	}
+}
+
+impl Fixture {
+	fn get(&self, path: &str) -> reqwest::RequestBuilder {
+		client().get(format!("http://{}{path}", self.ui))
+	}
+
+	async fn ends(self) {
+		timeout(SOON, self.server).await.unwrap().unwrap().unwrap();
+	}
+}
+
+fn client() -> reqwest::Client {
+	reqwest::Client::builder().no_proxy().build().unwrap()
+}
+
+async fn text(request: reqwest::RequestBuilder) -> String {
+	request.send().await.unwrap().text().await.unwrap()
+}
+
+#[tokio::test]
+async fn proxies_under_the_right_identity() {
+	let fixture = fixture().await;
+	let (ui, api) = (fixture.ui, fixture.api);
+	let origin = format!("http://{ui}");
+	let dashboard = fixture
+		.get("/v1/dashboard/eddn")
+		.header("origin", &origin)
+		.bearer_auth("from-the-browser");
+	assert_eq!(
+		text(dashboard).await,
+		format!("Bearer {TOKEN}|http://{api}|{api}")
+	);
+	// Other routes never receive the server's credential.
+	assert_eq!(
+		text(fixture.get("/v1/commander/context")).await,
+		format!("-|-|{api}")
+	);
+	let upload = vec![b'x'; 300_000];
+	let echoed = client()
+		.post(format!("{origin}/v1/collector/events"))
+		.body(upload.clone())
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(echoed.bytes().await.unwrap(), upload);
+	fixture.stop.send(true).unwrap();
+	fixture.ends().await;
+}
+
+#[tokio::test]
+async fn shutdown_ends_open_event_streams() {
+	let fixture = fixture().await;
+	let mut events = fixture.get("/v1/dashboard/events").send().await.unwrap();
+	assert_eq!(events.chunk().await.unwrap().unwrap(), "data: 1\n\n");
+	fixture.stop.send(true).unwrap();
+	assert!(
+		timeout(SOON, events.chunk())
+			.await
+			.unwrap()
+			.unwrap()
+			.is_none()
+	);
+	fixture.ends().await;
+}
+
+#[tokio::test]
+async fn bridges_web_sockets_until_the_sender_is_dropped() {
+	let fixture = fixture().await;
+	let ui = fixture.ui;
+	let open = async |origin: &str| {
+		let mut socket = TcpStream::connect(ui).await.unwrap();
+		let request = format!(
+			"GET /v1/dashboard/events/ws HTTP/1.1\r\nHost: {ui}\r\nOrigin: {origin}\r\n\
+			Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+			Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+		);
+		socket.write_all(request.as_bytes()).await.unwrap();
+		let mut head = Vec::new();
+		while !head.ends_with(b"\r\n\r\n") {
+			head.push(timeout(SOON, socket.read_u8()).await.unwrap().unwrap());
+		}
+		(socket, String::from_utf8(head).unwrap())
+	};
+	let (_, refused) = open("http://evil.test").await;
+	assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+	let (mut socket, accepted) = open(&format!("http://{ui}")).await;
+	assert!(accepted.starts_with("HTTP/1.1 101"), "{accepted}");
+	assert!(accepted.contains("synthetic"));
+	socket.write_all(b"frame").await.unwrap();
+	let mut frame = [0; 5];
+	timeout(SOON, socket.read_exact(&mut frame))
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(&frame, b"frame");
+	let Fixture { stop, server, .. } = fixture;
+	drop(stop);
+	timeout(SOON, server).await.unwrap().unwrap().unwrap();
+	assert!(timeout(SOON, socket.read_u8()).await.unwrap().is_err());
+}

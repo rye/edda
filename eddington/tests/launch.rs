@@ -186,7 +186,11 @@ fn mcp_preflight_forwards_the_same_reader_options() {
 fn legacy_config_and_state_are_used_in_place() {
 	let fixture = Fixture::new();
 	fs::create_dir(fixture.0.join(".edda")).unwrap();
-	fs::write(fixture.0.join("edda.toml"), "[edda-events-client]\nserver='https://example.org'").unwrap();
+	fs::write(
+		fixture.0.join("edda.toml"),
+		"[edda-events-client]\nserver='https://example.org'",
+	)
+	.unwrap();
 	let result = fixture.launch().arg("events").output().unwrap();
 	let stderr = String::from_utf8(result.stderr).unwrap();
 	assert!(stderr.contains("edda.toml is deprecated"));

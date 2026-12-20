@@ -9,9 +9,9 @@ import { seriesClass, TimingChart, type TimingSeries } from "../timing-chart";
 const noPoints: TimingPoint[] = [];
 const preferredPhases = ["apply", "commit", "checkpoint"];
 // Stored keys keep their earlier names so saved choices survive.
-const layoutKey = "edd-backfill-latency-layout";
-const seriesKey = "edd-ingest-latency-series";
-const earlierSeriesKey = "edd-backfill-latency-series";
+const layoutKey = "edda-backfill-latency-layout";
+const seriesKey = "edda-ingest-latency-series";
+const earlierSeriesKey = "edda-backfill-latency-series";
 type LatencyLayout = "combined" | "family";
 
 function savedLayout(): LatencyLayout {

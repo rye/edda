@@ -37,7 +37,7 @@ test("storage refreshes and only applies the exact previewed settings in token m
 		hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.url, trustedDevices: false,
 	});
 	const window = new Window({ url: new URL("/backend/storage", ui.server.url).href });
-	window.localStorage.setItem("eddington.readerToken", token);
+	window.localStorage.setItem("edda.readerToken", token);
 	const httpFetch = fetch;
 	const globals = {
 		window, document: window.document, localStorage: window.localStorage,

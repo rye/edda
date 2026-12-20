@@ -17,7 +17,7 @@ function ImportMetrics({ sample }: { sample: Checkpoint }) {
 const classificationLabels: Record<string, string> = {
 	active: "Active", complete: "Complete", superseded: "Superseded", stopped: "Stopped",
 };
-const finishedKey = "edd-backfill-show-finished";
+const finishedKey = "edda-backfill-show-finished";
 
 /** Imports without a classification (older feeds) stay visible as active. */
 export const isActive = (item: ImportProgress) => (item.classification ?? "active") === "active";

@@ -28,7 +28,8 @@ import urllib.request
 from datetime import datetime, timezone
 
 VERSION = "2026-07-28"
-NAME = "eddington.journal_event"
+# Wire identifier included in persisted subscription IDs.
+NAME = "edda.journal_event"
 MAX_FRAME = 1024 * 1024
 MAX_SUBSCRIPTIONS = 8
 MAX_PENDING_PER_SUBSCRIPTION = 64

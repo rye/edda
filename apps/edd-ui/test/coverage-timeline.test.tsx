@@ -261,7 +261,7 @@ test("renders one chart with lanes, labeled gaps, hover details, legend toggles 
 	await click(button("1-day"));
 	expect(all('g.timeline-segment[data-lane="day"]')).toHaveLength(0);
 	expect(all("g.timeline-lane").map(lane => lane.getAttribute("data-lane"))).not.toContain("day");
-	expect(window.localStorage.getItem("edd-coverage-timeline-hidden")).toBe('["day"]');
+	expect(window.localStorage.getItem("edda-coverage-timeline-hidden")).toBe('["day"]');
 	await click(button("Gaps"));
 	expect(all("g.timeline-gap")).toHaveLength(0);
 	await click(button("1-day"));
@@ -272,7 +272,7 @@ test("renders one chart with lanes, labeled gaps, hover details, legend toggles 
 	expect(all('g.timeline-segment[data-lane="month"]')).toHaveLength(0);
 	expect(segment("day")).toEqual([["2026-12-11T21:59:00Z", "2026-12-12T21:59:00Z", "complete"]]);
 	expect(all("g.timeline-gap.unaccepted")).toHaveLength(1);
-	expect(window.localStorage.getItem("edd-coverage-timeline-zoom")).toBe('"7d"');
+	expect(window.localStorage.getItem("edda-coverage-timeline-zoom")).toBe('"7d"');
 	expect(mount.querySelector(".table-frame")!.textContent).toContain("Unaccepted");
 });
 
@@ -285,7 +285,7 @@ const focus = (selector: string) => act(async () => (mount.querySelector(selecto
 const details = () => mount.querySelector("[aria-label='Timeline details']")!.textContent;
 
 test("the live lane reaches Now, with its gaps and Now in the details and the table", async () => {
-	window.localStorage.setItem("edd-coverage-timeline-zoom", '"7d"');
+	window.localStorage.setItem("edda-coverage-timeline-zoom", '"7d"');
 	const at = Date.now();
 	await render(liveFeed([liveWorker({ capture: capture(-60, [gap(-20, 3600, "capture_stop"), gap(-5, 20, "reconnect")]) })], now, at));
 	expect(caption()).toBe("Spansh chain from the maintenance status · EDDN capture current");
@@ -313,7 +313,7 @@ test("the live lane reaches Now, with its gaps and Now in the details and the ta
 	expect(all(".capture-gap, .timeline-gap")).toHaveLength(0);
 	await click(button("Now"));
 	expect(all(".timeline-now, .timeline-now-line, .timeline-future")).toHaveLength(0);
-	expect(window.localStorage.getItem("edd-coverage-timeline-hidden")).toBe('["gaps","now"]');
+	expect(window.localStorage.getItem("edda-coverage-timeline-hidden")).toBe('["gaps","now"]');
 });
 
 test("Now follows the database's clock when the dashboard's is behind", async () => {
@@ -328,7 +328,7 @@ test("Now follows the database's clock when the dashboard's is behind", async ()
 });
 
 test("time without a record is quiet, with one label and few keyboard stops", async () => {
-	window.localStorage.setItem("edd-coverage-timeline-zoom", '"30d"');
+	window.localStorage.setItem("edda-coverage-timeline-zoom", '"30d"');
 	await render(liveFeed([liveWorker({ capture: capture(-60, [], true) })], now, Date.now()));
 	const spans = all('[data-status="unknown"]');
 	expect(spans.map(span => [span.getAttribute("data-start"), span.getAttribute("data-end")])).toEqual([
@@ -371,7 +371,7 @@ test("Now and Next both keep their labels when they nearly coincide", async () =
 });
 
 test("an earlier stored layer list still applies and leaves Now visible", async () => {
-	window.localStorage.setItem("edd-coverage-timeline-hidden", '["day","next"]');
+	window.localStorage.setItem("edda-coverage-timeline-hidden", '["day","next"]');
 	await render(liveFeed([liveWorker()], now, Date.now()));
 	expect(all("g.timeline-lane").map(lane => lane.getAttribute("data-lane"))).not.toContain("day");
 	expect(all("g.timeline-next")).toHaveLength(0);
@@ -463,7 +463,7 @@ test("Backfill shows active imports and puts finished ones behind a counted togg
 	await click(toggle);
 	expect(cards()).toEqual(["active", "complete", "stopped", "complete", "superseded"]);
 	expect(button("Hide finished imports").textContent).toBe("Hide finished imports (4)");
-	expect(window.localStorage.getItem("edd-backfill-show-finished")).toBe("true");
+	expect(window.localStorage.getItem("edda-backfill-show-finished")).toBe("true");
 	const superseded = mount.querySelector('[data-classification="superseded"]')!;
 	expect(superseded.textContent).toContain("Superseded");
 	expect(superseded.textContent).toContain("2026-11-01T00:00:00+00:00 → 2026-11-22T03:00:00+00:00");

@@ -21,7 +21,9 @@ application tables from `edda-*` to `edd-*`. Move `.edda/` to `.eddington/`
 when ready. Until then the old names work with warnings. Nothing moves
 automatically. For environment settings, `EDDINGTON_*` wins over `EDD_*`,
 then deprecated `EDDA_*`, then file settings. Existing PostgreSQL database,
-schema and login names stay unchanged. No migration is required.
+schema and login names stay unchanged. No migration is required. The journal event name, saved browser keys, backup
+formats, restore markers and generation identifiers retain their original
+spellings so subscriptions and persisted data survive upgrades.
 
 ## What it will do
 

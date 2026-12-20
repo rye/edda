@@ -144,10 +144,10 @@ impl ParserUpgradePlan {
 		ParserUpgradeOutcome {
 			operation_id: self.operation_id,
 			authority: self.next.clone(),
-			source_generation: crate::repository::sha(format!(
-				"edd-commander-v1:{}:{}",
-				self.next.profile_id, self.next.generation_id
-			)),
+			source_generation: crate::identity::source_generation(
+				self.next.profile_id,
+				self.next.generation_id,
+			),
 			processed_through: self.through.clone(),
 			services_activated: false,
 			coalesced,

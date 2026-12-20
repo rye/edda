@@ -55,7 +55,7 @@ are never alias evidence.
 
 Station-parent identity promotion can change equivalence and hash-tie ordering of
 previous observations. Retain bounded original parent facts as the focused
-`extensions["eddington.v1"]["parentBodyEvidence"]` history; each Value is its original
+`extensions["edda.v1"]["parentBodyEvidence"]` history; each Value is its original
 BodyIdentity, with original time/support. Seed it at adaptation/conversion, merge
 histories, normalize identities through retained explicit witnesses, then derive
 the supported parent winner. Do not merely rewrite the last winning parent and
@@ -382,7 +382,7 @@ async fn read_system(db: &mut PgConnection, address: u64) -> Result<Option<Value
 async fn read_body(db: &mut PgConnection, address: u64, body_id: u64) -> Result<Option<Value>>;
 ```
 
-Activation is an explicit connection option `eddington.galaxy_layout=tiered-v1`; absent
+Activation is an explicit connection option `edda.galaxy_layout=tiered-v1`; absent
 means legacy. Reject unknown nonempty values. The operator configures the query
 pool and restarts the application; migration alone never sets it. Tiered dispatch
 checks this setting before any data lookup and owns the complete snapshot. No

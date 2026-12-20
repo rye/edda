@@ -16,7 +16,7 @@ Only the known archive layout is accepted. Unexpected files, temporary leftovers
 
 ## Restore quarantine and ownership
 
-Restore requires an explicit empty generated database (`edd_restore_` plus 32 hexadecimal characters; disposable tests use `edd_test_` plus the same suffix) and a nonexistent raw output directory. It refuses existing objects or other database clients. Source and target PostgreSQL major versions and existing operator names must match. It never creates the operator login.
+Restore requires an explicit empty generated database (`edd_restore_` or the legacy `edda_restore_` plus 32 hexadecimal characters; disposable tests use `edd_test_` plus the same suffix) and a nonexistent raw output directory. It refuses existing objects or other database clients. Source and target PostgreSQL major versions and existing operator names must match. It never creates the operator login.
 
 Only the six public bound owner/capability names, plus the four separately bound Commander identities when that profile is present, are precreated or verified. All names must be distinct across the profiles. Each target role must be inert `NOLOGIN`, with no privileged attributes, parent membership or stored role startup settings. A legacy source public reader may have `LOGIN`; the target receives that ACL name as `NOLOGIN`. An existing target reader login is refused rather than globally modified. No passwords, unrelated global roles, service memberships or role credentials are copied.
 

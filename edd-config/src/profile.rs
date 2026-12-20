@@ -192,6 +192,8 @@ pub struct ConnectionSources {
 	pub(super) config: toml::Table,
 	pub(super) config_path: PathBuf,
 	profile: Option<Profile>,
+	/// The other application tables in the shared file that was used, if any.
+	applications: toml::Table,
 }
 
 impl ConnectionSources {
@@ -242,6 +244,9 @@ impl ConnectionSources {
 			Some(config) => config,
 			None => files.read_legacy(application, directory)?,
 		};
+		let applications = shared
+			.as_ref()
+			.map_or_default(|document| document.settings.clone());
 		let profile = match profile_path {
 			Some(path) => Some(Profile::read(directory.join(path))?),
 			None if profile => shared,
@@ -251,6 +256,7 @@ impl ConnectionSources {
 			config,
 			config_path,
 			profile,
+			applications,
 		})
 	}
 
@@ -283,6 +289,21 @@ impl ConnectionSources {
 		Self::new(application, directory, &files, true, env)
 	}
 
+	/// The application's own configured value for a flag.
+	#[must_use]
+	pub fn config_value(&self, flag: &str) -> Option<&toml::Value> {
+		self.config
+			.iter()
+			.find(|(key, _)| key.replace('_', "-") == flag)
+			.map(|(_, value)| value)
+	}
+
+	/// Another application's table in the same shared file.
+	#[must_use]
+	pub fn application_table(&self, application: &str) -> Option<&toml::Table> {
+		self.applications.get(application)?.as_table()
+	}
+
 	#[must_use]
 	pub fn has_override(&self, args: &[OsString], binding: Binding) -> bool {
 		explicit_flag(args, binding.flag)
@@ -310,7 +331,7 @@ impl ConnectionSources {
 	}
 
 	pub(super) fn has_config(&self, flag: &str) -> bool {
-		self.config.keys().any(|key| key.replace('_', "-") == flag)
+		self.config_value(flag).is_some()
 	}
 }
 

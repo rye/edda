@@ -22,7 +22,7 @@ establish freshness. See CONTRACT.md for aliases, conflict rules and promotion.
 | `bodies[].mainStar,spectralClass` | body fields + derived metadata | Recompute primary class after retained-body reconciliation; contradictory main-star claims set ambiguity |
 | `bodies[].isLandable` | body landable | False differs from unknown |
 | `bodies[].surfaceTemperature` | body Kelvin | Source-specific Kelvin mapping; reuse bounded domain type |
-| `bodies[].materials` | atomic material percentages | Normalize supported identifiers as existing consumers; retain original spelling in `eddington.spansh-v1/materialSourceNames` evidence, separate from all raw Spansh field names |
+| `bodies[].materials` | atomic material percentages | Normalize supported identifiers as existing consumers; retain original spelling in `edda.spansh-v1/materialSourceNames` evidence, separate from all raw Spansh field names |
 | `bodies[].parents` | source parent chain | Source kind and game ID, including unresolved ancestors |
 | Body `updateTime` | body field clock | Missing/null unknown; never inherit system freshness |
 | Top-level/nested `stations[].id` | stable station market ID | Unsigned, world scoped; retain nested parent-body association as a stamped fact |
@@ -84,10 +84,10 @@ than silently losing clock evidence or inventing an empty snapshot. Unknown
 market-like clock content and malformed times also defer. Explicit null clocks
 still mean unknown, never a parent or receipt freshness substitute.
 
-Generated material spelling evidence is in the reserved `eddington.spansh-v1` namespace;
+Generated material spelling evidence is in the reserved `edda.spansh-v1` namespace;
 a raw `materialSourceNames` field stays independently in `spansh`. The dedicated
 station-parent history and late-witness coalescing rule are specified in CONTRACT.md.
-The adapter exports SPANSH_TRANSFORMATION=edd-spansh-canonical-v2 for import bindings;
+The adapter exports SPANSH_TRANSFORMATION=edda-spansh-canonical-v2 for import bindings;
 workers must use the executable constant rather than copying a version string.
 Canonical body/station lists are ordered by canonical identity; original source
 array pointers remain unchanged in provenance. Both stored detail representations

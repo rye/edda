@@ -7,7 +7,7 @@ export type Scale = "log" | "sqrt" | "linear";
 export type ColorSettings = { scale: Scale; low: number; high: number | null };
 
 export const defaultColors: ColorSettings = { scale: "log", low: 0, high: null };
-export const colorStorageKey = "edd-density-colors";
+export const colorStorageKey = "edda-density-colors";
 export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
 export function readColors(storage: Pick<Storage, "getItem">): ColorSettings {

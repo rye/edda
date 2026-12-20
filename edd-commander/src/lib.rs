@@ -13,6 +13,7 @@ pub use backup::{BackupMigration, BackupSnapshot, verify_backup_archive};
 mod generation;
 mod generation_abort;
 mod generation_lifecycle;
+mod identity;
 pub use archive::{bootstrap_archive, replay_generation, replay_generation_with};
 pub use generation::activate_runtime_generation;
 pub use generation::{RuntimeContext, read_runtime_context, save_runtime_projection};
@@ -26,6 +27,7 @@ pub use generation_lifecycle::{
 	configure_generation_policy, generation_lifecycle_status, generation_policy, generation_usage,
 	plan_generation_reclaim, reclaim_generation_checkpoints, setup_generation_lifecycle,
 };
+pub use identity::restore_marker;
 mod online;
 mod parser_upgrade;
 pub use parser_upgrade::{

@@ -286,7 +286,7 @@ async fn connection(
 			"event stream chunk exceeds limit"
 		);
 		for frame in decoder.feed(&chunk)? {
-			if frame.event != "eddington" {
+			if frame.event != "edda" {
 				continue;
 			}
 			let message: StreamMessage =

@@ -147,7 +147,7 @@ test("Galaxy, Snapshots, Backfill and Write timing retain mounted cards, charts,
 			expect(selected()).toBe(6);
 			await click(press("store p50"));
 			expect(selected()).toBe(7);
-			expect(window.localStorage.getItem("edd-ingest-latency-series")).toContain("p50_micros");
+			expect(window.localStorage.getItem("edda-ingest-latency-series")).toContain("p50_micros");
 			expect(timingFetches).toBe(1);
 			expect(snapshot.textContent).toContain("142");
 			expect(snapshot.textContent).toContain("Covered until2026-12-11T21:59:00Z");

@@ -1,5 +1,5 @@
 {
-  "version": "edd-directory-cost-fixture-v1",
+  "version": "edda-directory-cost-fixture-v1",
   "scope": "Synthetic physical diagnostics only; not approved production key encoding",
   "world_codes": {
     "live": 0,

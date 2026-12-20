@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use sqlx::PgConnection;
 use std::sync::Arc;
 
-pub const PROCESSED_READ_CONTRACT: &str = "edd-commander-processed-read-v1";
+pub const PROCESSED_READ_CONTRACT: &str = "edda-commander-processed-read-v1";
 
 /// Ephemeral identity for one successful open, not a persisted generation. A
 /// retained fence keeps its allocation alive, so a later open cannot reuse the

@@ -195,7 +195,7 @@ impl Cursor {
 		use std::fmt::Write;
 		let raw = serde_json::to_vec(self)?;
 		let mut encoded = String::with_capacity(raw.len() * 2 + 6);
-		encoded.push_str("eddington1.");
+		encoded.push_str("edda1.");
 		for byte in raw {
 			write!(encoded, "{byte:02x}")?;
 		}
@@ -211,7 +211,7 @@ impl Cursor {
 			"search cursor exceeds bound"
 		);
 		let hex = encoded
-			.strip_prefix("eddington1.")
+			.strip_prefix("edda1.")
 			.context("unsupported search cursor")?;
 		ensure!(
 			!hex.is_empty()
@@ -255,5 +255,32 @@ impl Cursor {
 			.parse::<SystemAddress>()
 			.context("invalid cursor system address")?;
 		Ok(value)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn cursors_issued_before_the_rename_still_decode() -> Result<()> {
+		let issued = concat!(
+			"edda1.7b2276657273696f6e223a312c2271756572795f736861323536223a226161616161616161",
+			"61616161616161616161616161616161616161616161616161616161616161616161616161616161",
+			"61616161616161616161616161616161222c22636174616c6f675f67656e65726174696f6e223a37",
+			"2c2264697374616e63655f62697473223a343631323831313931383333343233303532382c227065",
+			"7263656e745f62697473223a343630393433343231383631333730323635362c2273797374656d5f",
+			"61646472657373223a223432222c2267616d655f626f64795f6964223a337d",
+		);
+		let origin = PositionLy {
+			x: 0.0,
+			y: 0.0,
+			z: 0.0,
+		};
+		let query = MaterialQuery::new(origin, 5.0, "polonium", 100);
+		let cursor = Cursor::decode(issued, &query, &"a".repeat(64))?;
+		assert_eq!(cursor.system_address, "42");
+		assert_eq!(cursor.encode()?, issued);
+		Ok(())
 	}
 }

@@ -122,7 +122,7 @@ The bridge exposes MCP 2.0 `server/discover` (version `2026-07-28`),
 stdio startup, but event capability is advertised only with the modern version.
 It does not proxy the existing commander's other MCP tools.
 
-The event is `eddington.journal_event`. Arguments are:
+The event is `edda.journal_event`. Arguments are:
 
 ```json
 {"types":["Touchdown","Disembark","Embark","LaunchSRV","DockSRV"],"max_events":1}
@@ -217,14 +217,14 @@ No runtime credential has been acquired by the bridge automatically.
    select Connection: Tunnel and choose the created Eddington tunnel. This prototype
    relies on the tunnel's workspace authorization and does not add OAuth.
 5. Confirm the plugin lists `get_event_bridge_status` and
-   `eddington.journal_event`. Refresh/rescan after changes. Make a status tool call.
+   `edda.journal_event`. Refresh/rescan after changes. Make a status tool call.
 
 ## One-event chat and voice test
 
 Use the [official MCP Events lifecycle](https://developers.openai.com/plugins/build/mcp-events).
 In a Work Cloud chat with the private plugin selected, say:
 
-> Subscribe to Eddington's eddington.journal_event for types Touchdown, Disembark, Embark,
+> Subscribe to Eddington's edda.journal_event for types Touchdown, Disembark, Embark,
 > LaunchSRV and DockSRV, with max_events 1. When it arrives, tell me its kind,
 > occurrence time and sequence. This is a delivery test.
 

@@ -398,7 +398,7 @@ async fn fill_at(
 	let days = gap_days(&history.gaps, now);
 	let mut connection = db(url).await?;
 	let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
-		.bind(format!("eddington archive gaps:{scope_hash}"))
+		.bind(format!("edda archive gaps:{scope_hash}"))
 		.fetch_one(&mut connection)
 		.await?;
 	ensure!(locked, "another archive gap fill is running for this scope");

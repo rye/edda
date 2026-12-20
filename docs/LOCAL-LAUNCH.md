@@ -15,11 +15,32 @@ cargo run --quiet -- --workspace . events
 ```
 
 `--workspace PATH` selects the Eddington workspace, which becomes the client's
-working directory, and applies the launcher's connection defaults. A `--` directly
-after `events`, `mcp` or `mcp-preflight` also selects the launcher, with the
-current directory as the workspace. Bare `mcp`, `events` and `mcp-preflight` retain development defaults.
-Pass component flags directly to use the component’s own defaults. `--bin-dir PATH` is still accepted for existing host configurations but
-has no effect, because the clients are part of `eddington`.
+working directory, and applies the launcher's connection defaults. `--bin-dir PATH`
+is still accepted for existing host configurations but has no effect, because the
+clients are part of `eddington`.
+
+The launcher's options are `--workspace`, `--bin-dir`, `--config` and `--profile`.
+Each takes `--option VALUE` or `--option=VALUE`, before or after the client.
+
+| Arguments | Handled by |
+| --- | --- |
+| `mcp`, `mcp-preflight` or `events`, alone or with only launcher options | Launcher, with development defaults |
+| A client with launcher options before it, or with `--workspace`, `--bin-dir` or `--` after it | Launcher |
+| A client followed by its own flags, such as `events --config FILE --speak` | The client, with its own defaults |
+| Any other command, such as `--config FILE` before a command that is not a client | That command |
+
+### Build only the clients
+
+A machine that runs only the MCP bridge or event client needs neither Bun nor the
+dashboard's `node_modules`:
+
+```sh
+cargo build --locked -p eddington --no-default-features --features clients
+```
+
+`start-mcp-bridge.sh` and `start-events-client.sh` build this way in
+`target/clients`, so they do not replace a full `eddington` executable. The first
+start after an upgrade compiles the clients.
 
 ## Shared configuration
 

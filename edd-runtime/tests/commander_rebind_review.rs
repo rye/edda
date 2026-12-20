@@ -116,7 +116,7 @@ async fn fixture(extra_generations: u32) -> Result<Fixture> {
 		private::private_write(&target.join(name), &fs::read(archive.path.join(name))?)?;
 	}
 	private::private_write(&target.join("store.lock"), b"")?;
-	let quarantine = format!("edd-restore-v1:{}\n", uuid::Uuid::new_v4()).into_bytes();
+	let quarantine = format!("edda-restore-v1:{}\n", uuid::Uuid::new_v4()).into_bytes();
 	private::private_write(&target.join(".restore-incomplete"), &quarantine)?;
 	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM PUBLIC",

@@ -55,7 +55,10 @@ The launcher uses the first matching entry in the workstation's `~/.pgpass`
 and sends the password through SSH standard input. Set `PGPASS_HOST` if the
 password-file hostname differs from the SSH destination. Set
 `EDDINGTON_IMPORT_CLONE` or `EDDINGTON_IMPORT_REMOTE_ENV` for alternate absolute paths
-on the database host. The launcher waits for the deployed runner to publish its PID and reports
+on the database host. Without these settings, the scripts use `~/eddington` and
+`~/.config/eddington/galaxy-import.env`. If one of these does not exist, they
+use `~/edda` or `~/.config/edda/galaxy-import.env` instead and print a warning.
+The launcher waits for the deployed runner to publish its PID and reports
 startup errors from `launch.log`.
 
 The run root contains `run.log` for import and post-import stages,

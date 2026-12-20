@@ -184,47 +184,136 @@ impl Role {
 	}
 }
 
-async fn component<T>(settings: Option<T>, run: impl AsyncFnOnce(T) -> Result<()>) -> Result<()> {
-	match settings {
-		Some(settings) => run(settings).await,
-		None => std::future::pending().await,
+// Keep driving every sibling until it has released its resources. A component
+// exit requests graceful cleanup but never counts as another user interrupt.
+#[derive(Clone)]
+struct Shutdown {
+	count: watch::Sender<u64>,
+	stopping: watch::Sender<bool>,
+}
+
+impl Shutdown {
+	fn new() -> Self {
+		Self {
+			count: watch::channel(0).0,
+			stopping: watch::channel(false).0,
+		}
 	}
+
+	fn request(&self, interrupt: bool) {
+		self.count.send_modify(|n| {
+			*n = if interrupt {
+				n.saturating_add(1)
+			} else {
+				(*n).max(1)
+			}
+		});
+		self.stopping.send_replace(true);
+	}
+
+	async fn component<T>(
+		&self,
+		settings: Option<T>,
+		run: impl AsyncFnOnce(T) -> Result<()>,
+	) -> Result<()> {
+		if let Some(settings) = settings
+			&& !*self.stopping.borrow()
+		{
+			let result = run(settings).await;
+			self.request(false);
+			result?;
+		}
+		Ok(())
+	}
+
+	async fn drive(
+		&self,
+		services: impl Future<Output = Result<()>>,
+		mut signal: impl AsyncFnMut() -> std::io::Result<()>,
+	) -> Result<()> {
+		tokio::pin!(services);
+		loop {
+			tokio::select! {
+				done = &mut services => return done,
+				result = signal() => {
+					self.request(true);
+					if let Err(error) = result {
+						services.await?;
+						return Err(error).context("shutdown signal failed");
+					}
+				}
+			}
+		}
+	}
+}
+
+pub async fn run_api(api: edd_ingest_api::Settings) -> Result<()> {
+	Stack {
+		api: Some(api),
+		ui: None,
+	}
+	.serve()
+	.await
 }
 
 impl Stack {
 	async fn serve(self) -> Result<()> {
 		let mut signals = edd_eddn::ShutdownSignals::new()?;
-		let (stop, rx) = watch::channel(false);
-		let (has_api, has_ui) = (self.api.is_some(), self.ui.is_some());
-		let api = component(self.api, async |s| {
-			if *rx.borrow() {
-				return Ok(());
-			}
-			s.run(rx.clone()).await.context("ingest-api stopped")
-		});
-		let ui = component(self.ui, async |s| {
-			if *rx.borrow() {
-				return Ok(());
-			}
-			s.run(rx.clone()).await.context("ui stopped")
-		});
-		tokio::pin!(api, ui);
-		// Keep ownership of both futures. Signal the sibling and wait for cleanup
-		// even if the first service returned an error while starting.
-		let (first, api_done, ui_done) = tokio::select! {
-			r=&mut api=>(r,true,false),
-			r=&mut ui=>(r,false,true),
-			r=signals.recv()=>(r.context("shutdown signal failed"),false,false),
-		};
-		stop.send_replace(true);
-		let api_result = if has_api && !api_done {
-			api.await
-		} else {
-			Ok(())
-		};
-		let ui_result = if has_ui && !ui_done { ui.await } else { Ok(()) };
-		first.and(api_result).and(ui_result)
+		let stop = Shutdown::new();
+		let api = Box::pin(stop.component(self.api, async |s| {
+			s.run(stop.count.subscribe())
+				.await
+				.context("ingest-api stopped")
+		}));
+		let ui = Box::pin(stop.component(self.ui, async |s| {
+			s.run(stop.stopping.subscribe()).await.context("ui stopped")
+		}));
+		stop.drive(
+			async {
+				let (api, ui) = tokio::join!(api, ui);
+				api.and(ui)
+			},
+			async || signals.recv().await,
+		)
+		.await
 	}
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn ui_drains_while_api_waits_for_second_signal() {
+	let stop = Shutdown::new();
+	let mut count = stop.count.subscribe();
+	let mut stopping = stop.stopping.subscribe();
+	let (sent, mut received) = tokio::sync::mpsc::channel(2);
+	let api = stop.component(Some(()), async |()| {
+		count.wait_for(|n| *n == 2).await?;
+		Ok(())
+	});
+	let ui = stop.component(Some(()), async |()| {
+		stopping.wait_for(|value| *value).await?;
+		assert_eq!(*stop.count.borrow(), 1);
+		sent.send(()).await?;
+		Ok(())
+	});
+	let services = async {
+		let (api, ui) = tokio::join!(api, ui);
+		api.and(ui)
+	};
+	let run = stop.drive(services, async || {
+		received.recv().await.unwrap();
+		Ok(())
+	});
+	let check = async {
+		tokio::task::yield_now().await;
+		sent.send(()).await.unwrap();
+	};
+	tokio::time::timeout(std::time::Duration::from_secs(2), async {
+		tokio::join!(run, check).0.unwrap();
+	})
+	.await
+	.unwrap();
+	assert_eq!(*stop.count.borrow(), 2);
 }
 
 pub async fn execute(input: Vec<OsString>) -> Result<()> {

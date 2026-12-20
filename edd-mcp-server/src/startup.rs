@@ -12,13 +12,19 @@ use tokio::sync::Semaphore;
 ///
 /// Returns an error if startup, configuration, or serving fails.
 pub async fn run() -> Result<()> {
-	let mut command_line = std::env::args_os().skip(1);
-	let preflight = command_line.next().as_deref() == Some(std::ffi::OsStr::new("preflight"));
+	run_cli(std::env::args_os().collect()).await
+}
+
+/// # Errors
+/// Returns configuration, transport or preflight errors.
+pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
+	let preflight = input.get(1).is_some_and(|arg| arg == "preflight");
 	let args: Args = if preflight {
+		input.remove(1);
 		edd_config::try_parse_profile_from(
 			"edd-mcp-server",
 			std::path::Path::new(""),
-			std::iter::once("edd-mcp-server".into()).chain(command_line),
+			input,
 			CONNECTION,
 			|key| std::env::var_os(key),
 		)
@@ -33,7 +39,13 @@ pub async fn run() -> Result<()> {
 			)
 		})?
 	} else {
-		edd_config::parse_or_exit(edd_config::try_parse_profile("edd-mcp-server", CONNECTION))?
+		edd_config::parse_or_exit(edd_config::try_parse_profile_from(
+			"edd-mcp-server",
+			std::path::Path::new(""),
+			input,
+			CONNECTION,
+			|key| std::env::var_os(key),
+		))?
 	};
 	let config_error = |error| {
 		if preflight {

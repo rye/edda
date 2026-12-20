@@ -3,6 +3,7 @@
 //! docs/design/GALAXY-STORAGE.md describes the tables. [`Writer`] merges reports
 //! from any source and in any order. [`load`] fills an empty store many times
 //! faster.
+mod cli;
 mod compare;
 mod copy;
 mod descriptions;
@@ -17,6 +18,7 @@ mod values;
 mod writer;
 
 use anyhow::{Context, Result};
+pub use cli::run_cli;
 pub use compare::Difference;
 pub use descriptions::description;
 pub use load::{Disk, Loaded, after_load, load};

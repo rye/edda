@@ -447,7 +447,7 @@ async fn preflight(db: &mut PgConnection) -> Result<()> {
 	.await?;
 	ensure!(
 		installed,
-		"explorer tile tables are missing; run edd-galaxy-sync migrate"
+		"explorer tile tables are missing; run eddington galaxy migrate"
 	);
 	Ok(())
 }

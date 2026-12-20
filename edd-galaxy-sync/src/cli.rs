@@ -385,11 +385,12 @@ impl std::fmt::Display for CaptureStopped {
 }
 
 /// Runs the galaxy sync command-line application.
+/// `input` is the whole command line, including the program name.
 ///
 /// # Errors
 /// Returns an error if the selected command fails.
-pub async fn run() -> Result<std::process::ExitCode> {
-	match dispatch().await {
+pub async fn run(input: Vec<std::ffi::OsString>) -> Result<std::process::ExitCode> {
+	match dispatch(input).await {
 		Ok(()) => Ok(std::process::ExitCode::SUCCESS),
 		Err(error) if error.is::<CaptureStopped>() => {
 			// One last line, which a backtrace or list of causes is not.
@@ -450,8 +451,8 @@ impl Command {
 	clippy::too_many_lines,
 	reason = "the command dispatch keeps each CLI arm with its startup and exit ordering"
 )]
-async fn dispatch() -> Result<()> {
-	let matches = Cli::command().get_matches();
+async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let matches = Cli::command().get_matches_from(input);
 	let c = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 	edd_pg_session::set_default_application_name(c.command.component());
 	if let Command::Listen {

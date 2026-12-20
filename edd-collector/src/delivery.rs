@@ -120,7 +120,7 @@ impl Store {
 		}
 		ensure!(
 			receipt.rejected.is_empty(),
-			"server rejected {} records; remaining data preserved; inspect with edd-collector-admin status before explicit retry",
+			"server rejected {} records; remaining data preserved; inspect with eddington collector-admin status before explicit retry",
 			receipt.rejected.len()
 		);
 		Ok(())

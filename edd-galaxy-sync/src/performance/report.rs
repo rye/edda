@@ -174,10 +174,10 @@ fn judge(report: &Value, severity: Severity, rule: Option<&str>) -> Result<()> {
 fn explain_state(state: &str) -> &'static str {
 	match state {
 		"migration_missing" => {
-			"the query performance tables do not exist; run edd-galaxy-sync migrate"
+			"the query performance tables do not exist; run eddington galaxy migrate"
 		}
 		"never_ran" => {
-			"the collector has not run; start maintain or run edd-galaxy-sync performance collect"
+			"the collector has not run; start maintain or run eddington galaxy performance collect"
 		}
 		"starting" => "the collector has its reference point and is measuring its first window",
 		"collecting" => "collecting",
@@ -429,7 +429,7 @@ mod tests {
 	#[test]
 	fn text_explains_a_missing_migration_and_labels_estimates() {
 		let missing = render(&report("migration_missing", 0, 0, 0, 0));
-		assert!(missing.contains("run edd-galaxy-sync migrate"));
+		assert!(missing.contains("run eddington galaxy migrate"));
 		assert!(!missing.contains("Open findings"));
 		let mut full = report("collecting", 0, 1, 0, 1);
 		full["findings"] = json!([{

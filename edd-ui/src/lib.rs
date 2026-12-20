@@ -29,7 +29,11 @@ impl Settings {
 	/// # Errors
 	/// Returns an error if the reader credential is invalid, the address cannot
 	/// be bound, or the listener fails.
-	pub async fn run(self, shutdown: watch::Receiver<bool>) -> Result<()> {
+	pub async fn run(
+		self,
+		shutdown: watch::Receiver<bool>,
+		ready: Option<tokio::sync::oneshot::Sender<()>>,
+	) -> Result<()> {
 		let listener = edd_http::bind(
 			self.bind(),
 			edd_http::BindOptions {
@@ -38,7 +42,7 @@ impl Settings {
 			},
 		)
 		.context("cannot bind the dashboard address")?;
-		self.serve(listener, shutdown).await
+		self.serve_ready(listener, shutdown, ready).await
 	}
 
 	/// Like [`Settings::run`], on a listener that the caller has bound.
@@ -46,7 +50,19 @@ impl Settings {
 	/// # Errors
 	/// Returns an error if the reader credential is invalid or the listener fails.
 	pub async fn serve(self, listener: TcpListener, shutdown: watch::Receiver<bool>) -> Result<()> {
+		self.serve_ready(listener, shutdown, None).await
+	}
+
+	async fn serve_ready(
+		self,
+		listener: TcpListener,
+		shutdown: watch::Receiver<bool>,
+		ready: Option<tokio::sync::oneshot::Sender<()>>,
+	) -> Result<()> {
 		let app = self.router(shutdown.clone())?;
+		if let Some(sender) = ready {
+			let _ = sender.send(());
+		}
 		edd_http::serve(listener, app, LIMITS, shutdown).await
 	}
 

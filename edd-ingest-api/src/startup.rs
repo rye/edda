@@ -25,9 +25,74 @@ impl Settings {
 		self.0.bind
 	}
 
+	/// The private stream is reachable only through the listener this role owns.
+	/// # Errors
+	/// Returns an error if no separate private reader or local HTTP listener is configured.
+	pub fn local_event_feed(&self) -> Result<(std::net::SocketAddr, &std::path::Path)> {
+		let mut address = self.bind();
+		if address.ip().is_unspecified() {
+			address.set_ip(if address.is_ipv4() {
+				std::net::Ipv4Addr::LOCALHOST.into()
+			} else {
+				std::net::Ipv6Addr::LOCALHOST.into()
+			});
+		}
+		if !address.ip().is_loopback() || address.port() == 0 || self.0.tls_cert_file.is_some() {
+			bail!("cloud-events needs local HTTP on a fixed loopback or wildcard API port");
+		}
+		if self.0.allow_shared_credentials_for_development {
+			bail!("cloud-events requires a separate private reader credential");
+		}
+		let Some(reader) = &self.0.reader_token_file else {
+			bail!("cloud-events requires reader_token_file");
+		};
+		Ok((address, reader))
+	}
+
+	/// Check credential separation before starting any external process.
+	/// # Errors
+	/// Rejects an unreadable file, a non-reader or reuse of an API credential.
+	pub fn check_event_credentials(
+		&self,
+		reader: &std::path::Path,
+		runtime: &std::path::Path,
+	) -> Result<()> {
+		fn bearer(path: &std::path::Path) -> Result<axum::http::HeaderMap> {
+			use std::io::Read;
+			let mut token = String::new();
+			std::fs::File::open(path)?
+				.take(4098)
+				.read_to_string(&mut token)?;
+			if token.trim().is_empty() || token.trim().len() > 4096 {
+				bail!("invalid credential file");
+			}
+			let mut headers = axum::http::HeaderMap::new();
+			headers.insert("authorization", format!("Bearer {}", token.trim()).parse()?);
+			Ok(headers)
+		}
+		let credentials = Credentials::load(&self.0)?;
+		if !credentials.reader.authorizes(&bearer(reader)?) {
+			bail!(
+				"bridge authorization failed: select the private reader credential, never the collector credential"
+			);
+		}
+		let key = bearer(runtime)?;
+		if credentials.reader.authorizes(&key)
+			|| credentials.collector.authorizes(&key)
+			|| credentials.interest.is_some_and(|c| c.authorizes(&key))
+		{
+			bail!("tunnel runtime key must be independent of API credentials");
+		}
+		Ok(())
+	}
+
 	/// # Errors
 	/// Returns startup or serving failures after shutting down embedded services.
-	pub async fn run(self, stop: watch::Receiver<u64>) -> Result<()> {
+	pub async fn run(
+		self,
+		stop: watch::Receiver<u64>,
+		ready: tokio::sync::oneshot::Sender<()>,
+	) -> Result<()> {
 		let Self(args, services) = self;
 		let capture = services.eddn.map(eddn_capture::Capture::new).transpose()?;
 		let maintenance = services.maintenance.map(maintenance_config).transpose()?;
@@ -51,8 +116,8 @@ impl Settings {
 			bail!("collector ID must contain 1–128 characters");
 		}
 		let (shutdown_sender, shutdown) = watch::channel(false);
+
 		let network_shutdown = shutdown.clone();
-		let transport_shutdown = shutdown_sender.clone();
 		let shutdown_services = shutdown_sender.clone();
 		let (store, hub) = if let Some(config) = &args.commander_sql_config {
 			let (backend, hub) = sql_backend::Backend::start(
@@ -117,10 +182,11 @@ impl Settings {
 			.merge(crate::companion::router(companion_root, app)?)
 			.layer(axum::Extension(voice));
 		let (capture_shutdown, _) = watch::channel(0);
-		let signal_task = watch_shutdown(shutdown_sender, capture_shutdown.clone(), stop);
+		let signal_task = watch_shutdown(shutdown_sender.clone(), capture_shutdown.clone(), stop);
 		let serve = eddn_capture::serve_with_capture(capture, capture_shutdown, async move {
+			let _ = ready.send(());
 			let result = http_boundary::serve(listener, routes, network_shutdown, tls).await;
-			transport_shutdown.send_replace(true);
+			shutdown_sender.send_replace(true);
 			result
 		});
 		let result = serve_with_maintenance(maintenance, shutdown_services, serve).await;

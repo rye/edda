@@ -40,7 +40,7 @@ use edd_events::valid_event_type;
 use legacy::Store;
 use routes::{ingest, router};
 use serde_json::Value;
-pub use startup::{Settings, run};
+pub use startup::Settings;
 use std::time::{SystemTime, UNIX_EPOCH};
 fn now() -> u64 {
 	SystemTime::now()

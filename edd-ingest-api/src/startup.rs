@@ -10,15 +10,6 @@ use std::{
 	time::Duration,
 };
 use tokio::{sync::watch, task::JoinHandle};
-/// # Errors
-/// Returns an error if configuration, credentials, storage, or HTTP serving fail.
-pub async fn run() -> Result<()> {
-	let (_owner, shutdown) = watch::channel(false);
-	edd_config::parse_or_exit(Settings::parse_from(std::env::args_os().collect()))?
-		.run(shutdown)
-		.await
-}
-
 /// Validated API arguments and optional embedded services, before opening any storage.
 pub struct Settings(config::Args, config::Services);
 

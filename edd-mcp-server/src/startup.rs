@@ -9,13 +9,6 @@ use rmcp::{ServiceExt, transport::stdio};
 use std::{fs::File, io::Read, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 /// # Errors
-///
-/// Returns an error if startup, configuration, or serving fails.
-pub async fn run() -> Result<()> {
-	run_cli(std::env::args_os().collect()).await
-}
-
-/// # Errors
 /// Returns configuration, transport or preflight errors.
 pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 	let preflight = input.get(1).is_some_and(|arg| arg == "preflight");

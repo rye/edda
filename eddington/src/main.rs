@@ -115,8 +115,7 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 		#[cfg(feature = "services")]
 		"ingest-api" => {
 			let settings = edd_config::parse_or_exit(edd_ingest_api::Settings::parse_from(input))?;
-			let (_owner, stop) = tokio::sync::watch::channel(false);
-			settings.run(stop).await?;
+			roles::run_api(settings).await?;
 		}
 		#[cfg(feature = "services")]
 		"mcp" | "mcp-preflight" => {

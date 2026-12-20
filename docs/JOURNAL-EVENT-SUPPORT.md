@@ -313,7 +313,7 @@ it needs a new parser version, so that existing generations replay unchanged.
 The replay harness selects parser 4 by default. Use a new output directory:
 
 ```sh
-cargo build --offline -p edd-ingest-api -p edd-collector --bins
+cargo build --offline -p eddington
 python3 scripts/replay-journals.py \
   --journal-dir .eddington/journals --bin-dir /absolute/cargo/target/debug \
   --run-dir .eddington/results/new-expanded-history-run

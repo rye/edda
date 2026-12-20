@@ -1,15 +1,14 @@
 # Local Rust maintenance
 
-`edd-admin` in the ingestion API package replaces `create-dev-token.py` and
-`read-commander.py`. It opens no database, starts no service and changes no host
-configuration. Existing server invocations still select `edd-ingest-api` by
-default when the package has multiple binaries.
+`eddington admin` replaces `create-dev-token.py` and `read-commander.py`. It
+opens no database, starts no service and changes no host configuration. The
+server itself runs with `eddington ingest-api`.
 
 Create independent local credential files explicitly:
 
 ```sh
-cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/collector.token
-cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/reader.token
+cargo run --quiet -- admin create-token .eddington/collector.token
+cargo run --quiet -- admin create-token .eddington/reader.token
 ```
 
 The command uses 32 OS-random bytes, encoded as 64 hexadecimal characters. It
@@ -23,7 +22,7 @@ only the collector credential belongs on the game PC.
 Read a selected private projection using the separate reader credential:
 
 ```sh
-cargo run --quiet -p edd-ingest-api --bin edd-admin -- read-commander \
+cargo run --quiet -- admin read-commander \
   --server http://127.0.0.1:8733 --token-file .eddington/reader.token --allow-insecure-http
 ```
 

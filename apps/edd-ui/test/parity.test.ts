@@ -107,7 +107,7 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDINGTON
 			CARGO_HOME: process.env.CARGO_HOME,
 			RUSTC_WRAPPER: "",
 		};
-		const build = Bun.spawn(fixtureCommand(["cargo", "build", "--locked", "-p", "edd-ingest-api", "--bin", "edd-ingest-api"]),
+		const build = Bun.spawn(fixtureCommand(["cargo", "build", "--locked", "-p", "eddington"]),
 			{ cwd: repo, env, stdout: "inherit", stderr: "inherit", signal: AbortSignal.timeout(buildTimeout) });
 		if (await build.exited !== 0) throw new Error("isolated Rust API build failed");
 		const cluster = join(directory, "cluster");
@@ -140,7 +140,7 @@ describe.skipIf(!enabled)("throwaway Postgres and Rust API parity (set EDDINGTON
 		await writeFile(join(syncDir, "imports", "duplicate.json"), '{"ordinal":1,"ordinal":2}');
 		async function launch(label: string, options: string[]) {
 			const log = join(directory, `${label}.log`);
-			const proc = logged([join(repo, "target/debug/edd-ingest-api"), "--no-config", "--bind", "127.0.0.1:0",
+			const proc = logged([join(repo, "target/debug/eddington"), "ingest-api", "--no-config", "--bind", "127.0.0.1:0",
 				"--data-dir", join(directory, label), "--collector-id", "fixture",
 				"--token-file", collector, "--reader-token-file", reader, "--dashboard-sync-dir", syncDir, ...options], log);
 			if (label === "rust") rust = proc;

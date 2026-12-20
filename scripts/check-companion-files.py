@@ -50,7 +50,7 @@ def main():
         def start():
             nonlocal server, log
             log = (root / 'api.log').open('w')
-            server = subprocess.Popen([str(binaries / 'edd-ingest-api'), '--config', str(api_config)],
+            server = subprocess.Popen([str(binaries / 'eddington'), 'ingest-api', '--config', str(api_config)],
                                       stdout=log, stderr=log)
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
@@ -74,7 +74,7 @@ def main():
                 log.close()
 
         def collect(base):
-            result = subprocess.run([str(binaries / 'edd-collector'), '--config', str(collector_config),
+            result = subprocess.run([str(binaries / 'eddington'), 'collector', '--config', str(collector_config),
                                      '--server', base], capture_output=True, timeout=30)
             assert result.returncode == 0, 'isolated collector failed; private diagnostics withheld'
 

@@ -7,7 +7,7 @@ authority is unchanged. Collector handover, database/OS credential integration,
 million-record and target-platform acceptance remain incomplete. Explicit
 [HTTP credential overlap](../../docs/HTTP-CREDENTIAL-ROTATION.md) now supports
 bounded audience-specific rotation, including previous-reader SSE expiry. Package: `edd-commander`;
-executable: `edd-ingest-api`. See [acceptance](../../docs/CORE-ACCEPTANCE.md).
+command: `eddington ingest-api`. See [acceptance](../../docs/CORE-ACCEPTANCE.md).
 
 Optional derived-generation lifecycle now includes audited retired-payload
 reclamation and [abandoned-build abort](../../docs/COMMANDER-ABANDONED-BUILDS.md).
@@ -75,7 +75,7 @@ Verify concurrent duplicates, out-of-order batches, missing sequence, reducer cr
 
 ## Optional private SQL mirror
 
-The next sample-first increment adds a separate `edd-journal-projector` workflow, described in [private projection](../../docs/PRIVATE-JOURNAL-PROJECTION.md). It reads the durable filesystem archive and mirrors exact raw facts plus parsed JSON into `edda_private`, with a per-collector/stream contiguous checkpoint committed atomically with each bounded fact batch. Live SSE delivery is not its replay source. Restart/retry cannot skip gaps or silently rewrite earlier facts.
+The next sample-first increment adds a separate `eddington journal-projector` workflow, described in [private projection](../../docs/PRIVATE-JOURNAL-PROJECTION.md). It reads the durable filesystem archive and mirrors exact raw facts plus parsed JSON into `edda_private`, with a per-collector/stream contiguous checkpoint committed atomically with each bounded fact batch. Live SSE delivery is not its replay source. Restart/retry cannot skip gaps or silently rewrite earlier facts.
 
 This is a raw-fact mirror, not a second authoritative commander/inventory reducer. The existing server projection remains the API source, and private position observations do not enter the public system catalog. No archive deletion, expiry or user-server restart is authorized by the projector's normal operation.
 

@@ -6,14 +6,14 @@ process, private Unix socket, UUID database, roles, synthetic source, journal,
 token files and API/collector/importer children. It does not connect to the host
 database, download provider data, read live journals or change running services.
 
-Build the local siblings explicitly, then select the ignored proof:
+Build the `eddington` binary explicitly, then select the ignored proof:
 
 ```sh
-cargo build -p edd-ingest-api -p edd-collector -p edd-importer --bins
+cargo build -p eddington
 cargo test -p edd-runtime --test combined_workload -- --ignored --nocapture
 ```
 
-The test locates already built binaries using offline Cargo metadata. It never
+The test locates the already built binary using offline Cargo metadata. It never
 builds, installs or downloads implicitly. Installed local PostgreSQL binaries
 are required; the fixture reports unavailable tools instead of installing them.
 The ordinary test run only tests the numeric CPU-time parser and does not start

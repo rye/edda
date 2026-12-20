@@ -89,7 +89,7 @@ function readKind(value: unknown): Kind | undefined {
 
 /** Reads a worker's `outcomes` column, or says why there are no totals. Never throws. */
 export function readOutcomes(value: unknown): Reading {
-	if (value === undefined) return { unavailable: "The database has no column for outcome totals. Run edd-galaxy-sync migrate." };
+	if (value === undefined) return { unavailable: "The database has no column for outcome totals. Run eddington galaxy migrate." };
 	if (value === null) {
 		return { unavailable: "The worker publishes no outcome totals. Either it predates them and needs an update, or it could not read them and its log says why." };
 	}

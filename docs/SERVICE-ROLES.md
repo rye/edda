@@ -73,9 +73,9 @@ These commands illustrate setup; they do not run automatically when a service
 starts. Use the dedicated Eddington database and migration credentials:
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- runtime migrate
-cargo run --quiet -p edd-catalog-cli -- runtime configure-roles
-cargo run --quiet -p edd-catalog-cli -- runtime role-status
+cargo run --quiet -- catalog runtime migrate
+cargo run --quiet -- catalog runtime configure-roles
+cargo run --quiet -- catalog runtime role-status
 ```
 
 Configuration transfers only managed schemas/objects to scoped owners, revokes
@@ -88,7 +88,7 @@ not silently stripped of unrelated cluster privileges.
 Login enrollment is a separate explicit operation:
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- runtime authorize-login \
+cargo run --quiet -- catalog runtime authorize-login \
   --login edd_cache_service --capability cache
 ```
 
@@ -106,7 +106,7 @@ untracked literal `BEGIN`; nested SQLx transactions retain caller rollback.
 Top-level backup/restore requires its own idle connection because external
 dump/restore tools need independently committed preparation.
 
-`edd-cache-controller` and `edd-import-work work` verify current and session identity, capability
+`eddington cache-controller` and `eddington import-work work` verify current and session identity, capability
 membership, prohibited privileges, definer ownership and search paths before
 binding. An operator connection fails closed by default. The explicit
 `--allow-operator-credentials-for-development` bypass is for isolated development

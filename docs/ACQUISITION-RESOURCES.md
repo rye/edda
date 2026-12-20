@@ -1,6 +1,6 @@
 # Resource admission for acquisition and registration
 
-The default `edd-importer`, `edd-region-prepare` and `edd-import-work register`
+The default `eddington import`, `eddington region-prepare` and `eddington import-work register`
 paths require an explicit resource policy, verified same-host PostgreSQL/volume
 identity, fresh physical observation and a finite acquisition reservation before
 source processing. No policy, host attestation, directory, credential or running
@@ -22,7 +22,7 @@ attested Unix/local-volume first slice.
 For a configured test/deployment environment, the normal extraction shape is:
 
 ```sh
-cargo run --quiet -p edd-importer -- \
+cargo run --quiet -- import \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/extract-work \
   --resource-bytes 67108864 --resource-seconds 60 \
@@ -45,7 +45,7 @@ invalidates the physical observation; another acquisition needs fresh observatio
 Public region preparation uses the same resource flags:
 
 ```sh
-cargo run --quiet -p edd-importer --bin edd-region-prepare -- \
+cargo run --quiet -- region-prepare \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/region-work \
   --resource-bytes 67108864 --resource-seconds 120 \
@@ -70,7 +70,7 @@ registration API binds that inspected directory to the reservation target and
 validates again inside the owning SQL transaction immediately before commit:
 
 ```sh
-cargo run --quiet -p edd-importer --bin edd-import-work -- \
+cargo run --quiet -- import-work \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/register-token \
   --resource-bytes 67108864 --resource-seconds 60 \
@@ -96,9 +96,9 @@ After reviewing/cleaning only the operation's known files, the operator can list
 and explicitly release its reservation, then measure again:
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- --database edda-dev runtime resource-reservations
-cargo run --quiet -p edd-catalog-cli -- --database edda-dev runtime resource-release --reservation-id RESERVATION_UUID
-cargo run --quiet -p edd-catalog-cli -- --database edda-dev runtime resource-observe
+cargo run --quiet -- catalog --database edda-dev runtime resource-reservations
+cargo run --quiet -- catalog --database edda-dev runtime resource-release --reservation-id RESERVATION_UUID
+cargo run --quiet -- catalog --database edda-dev runtime resource-observe
 ```
 
 These recovery commands are documentation, not actions performed by the tests.

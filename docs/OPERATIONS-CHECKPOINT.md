@@ -43,7 +43,7 @@ directory. The API binds an ephemeral loopback port; existing services, archives
 SQL databases, speech clients and credentials are not used.
 
 ```sh
-cargo build --offline -p edd-ingest-api -p edd-collector --bins
+cargo build --offline -p eddington
 # Supply the debug directory reported by cargo metadata's target_directory.
 python3 scripts/replay-journals.py \
   --journal-dir .eddington/journals --bin-dir /absolute/cargo/target/debug \

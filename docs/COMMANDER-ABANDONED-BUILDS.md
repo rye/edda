@@ -14,14 +14,14 @@ fence, and a complete bounded raw/index/checkpoint audit. They refuse quarantine
 unfinished receipts/rebinds, corrupt input and stale physical authority.
 
 ```text
-edd-catalog-cli --database <database> runtime commander lifecycle setup-abort-builds \
+eddington catalog --database <database> runtime commander lifecycle setup-abort-builds \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
-edd-catalog-cli --database <database> runtime commander lifecycle plan-abort \
+eddington catalog --database <database> runtime commander lifecycle plan-abort \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --generation-id <abandoned-building-uuid> <another-building-uuid>
 
-edd-catalog-cli --database <database> runtime commander lifecycle abort \
+eddington catalog --database <database> runtime commander lifecycle abort \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --plan-file <reviewed-abort-plan.json>
 ```

@@ -31,10 +31,12 @@ ARTIFACT_KEY=fixture
 SCOPE_ARGS='--all'
 TELEMETRY_ARGS='--coverage-detail 10 20 500'
 ENV
-cat > "$RUN_ROOT/bin/edd-galaxy-sync" <<'STUB'
+cat > "$RUN_ROOT/bin/eddington" <<'STUB'
 #!/bin/sh
 set -eu
 [ -n "$DATABASE_URL" ]
+[ "$1" = galaxy ]
+shift
 if [ "$*" = "maintain --help" ]; then
 	[ -n "${OLD_BINARY:-}" ] || printf '  --bootstrap <MODE>\n  --retain-completed-per-tier <N>\n'
 	exit 0
@@ -105,13 +107,18 @@ case "$1" in
 	rev-parse) printf '%s\n' "${COMMIT:?}";;
 	worktree)
 		if [ "$2" = add ]; then
-			mkdir -p "$4/ops"
+			mkdir -p "$4/ops" "$4/apps/edd-ui"
 			cp -R "$SCRIPTS" "$4/ops/galaxy-import"
 		else
 			rm -rf "$4"
 		fi
 		;;
 esac
+STUB
+cat > "$tmp/stubs/bun" <<'STUB'
+#!/bin/sh
+[ "$*" = "install --frozen-lockfile" ] || exit 1
+echo 'bun install --frozen-lockfile' >> "$CALLS"
 STUB
 cat > "$tmp/stubs/cargo" <<'STUB'
 #!/bin/sh
@@ -122,8 +129,7 @@ case "$PWD" in "$CARGO_TARGET_DIR"/.deploy-source.*/source) ;; *) exit 1;; esac
 if [ -n "${FAIL_BUILD:-}" ]; then exit 20; fi
 printf 'cargo %s\n' "$*" >> "$CALLS"
 mkdir -p "$CARGO_TARGET_DIR/release"
-printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edd-galaxy-sync"
-printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edd-galaxy-store"
+printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/eddington"
 STUB
 cat > "$tmp/stubs/taskpolicy" <<'STUB'
 #!/bin/sh
@@ -304,7 +310,7 @@ mv "$RUN_ROOT/run.saved" "$RUN_ROOT/run.log"
 
 rm -f "$RUN_ROOT/watchdog.log"
 mkdir "$RUN_ROOT/watchdog.log"
-HOLD_IMPORT=1 "$RUN_ROOT/bin/edd-galaxy-sync" import &
+HOLD_IMPORT=1 "$RUN_ROOT/bin/eddington" galaxy import &
 importer=$!
 children=$importer
 await_file "$RUN_ROOT/child-ready-$importer"
@@ -320,7 +326,7 @@ rm "$RUN_ROOT/import.pid"
 rmdir "$RUN_ROOT/watchdog.log"
 
 # A hung telemetry probe must not block the next disk-floor check.
-HOLD_IMPORT=1 "$RUN_ROOT/bin/edd-galaxy-sync" import &
+HOLD_IMPORT=1 "$RUN_ROOT/bin/eddington" galaxy import &
 importer=$!
 children=$importer
 await_file "$RUN_ROOT/child-ready-$importer"
@@ -373,7 +379,7 @@ sed 's/^EDDINGTON_ROLE=import$/EDDINGTON_ROLE=maintain/' "$import_env" > "$EDDIN
 export EDDINGTON_IMPORT_REMOTE_ENV="$EDDINGTON_IMPORT_ENV"
 export RUN_ROOT="$fixture/maintenance" STUB_BACKOFF=1
 mkdir -p "$RUN_ROOT/bin" "$RUN_ROOT/root"
-cp "$fixture/run/bin/edd-galaxy-sync" "$RUN_ROOT/bin/"
+cp "$fixture/run/bin/eddington" "$RUN_ROOT/bin/"
 touch "$RUN_ROOT/baseline-manifest.json"
 refuses 'Cannot read' env EDDINGTON_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-maintain.sh"
 refuses 'Remote import environment is missing' env EDDINGTON_IMPORT_REMOTE_ENV="$tmp/missing" "$SCRIPTS/start-remote-maintain.sh"
@@ -520,15 +526,15 @@ git fetch origin
 git merge-base --is-ancestor HEAD origin/main
 git rev-parse --verify origin/main^{commit}
 git worktree add --detach aaaaaaaaaaaaaaaa
-cargo build --locked --release -p edd-galaxy-sync --bin edd-galaxy-sync
-cargo build --locked --release -p edd-galaxy-store --bin edd-galaxy-store
+bun install --frozen-lockfile
+cargo build --locked --release -p eddington
 git status --porcelain
 git merge --ff-only aaaaaaaaaaaaaaaa
 git worktree remove --force
 EXPECTED
 diff -u "$tmp/deploy-expected" "$CALLS"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = aaaaaaaaaaaaaaaa ]
-[ -x "$RUN_ROOT/bin-unknown/edd-galaxy-sync" ]
+[ -x "$RUN_ROOT/bin-unknown/eddington" ]
 [ -x "$RUN_ROOT/bin/run-import.sh" ]
 [ -x "$RUN_ROOT/bin/run-maintain.sh" ]
 [ -x "$RUN_ROOT/bin/stop-maintain.sh" ]
@@ -538,7 +544,7 @@ COMMIT=bbbbbbbbbbbbbbbb "$SCRIPTS/deploy.sh" --allow-running refs/heads/release 
 grep -q '^git fetch origin refs/heads/release$' "$CALLS"
 grep -q 'Removing fallback .*bin-unknown$' "$tmp/deploy"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = bbbbbbbbbbbbbbbb ]
-[ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/edd-galaxy-store" ]
+[ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/eddington" ]
 [ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/run-import.sh" ]
 [ ! -e "$RUN_ROOT/bin-unknown" ]
 : > "$CALLS"
@@ -554,12 +560,12 @@ deploy() {
 	shift
 	env COMMIT="$commit" "$@" "$SCRIPTS/deploy.sh" --allow-running > "$tmp/deploy"
 }
-cp /bin/sleep "$RUN_ROOT/bin/edd-galaxy-sync"
+cp /bin/sleep "$RUN_ROOT/bin/eddington"
 # macOS does not run a copy of a system binary with the original signature.
 if command -v codesign >/dev/null 2>&1; then
-	codesign --force --sign - "$RUN_ROOT/bin/edd-galaxy-sync" 2>/dev/null
+	codesign --force --sign - "$RUN_ROOT/bin/eddington" 2>/dev/null
 fi
-"$RUN_ROOT/bin/edd-galaxy-sync" 300 &
+"$RUN_ROOT/bin/eddington" 300 &
 running=$!
 # Another process only has its working directory there.
 (cd "$RUN_ROOT/bin" && exec /bin/sleep 300) &
@@ -570,16 +576,16 @@ grep -q 'Removing fallback .*bin-aaaaaaaaaaaa$' "$tmp/deploy"
 kill -0 "$running"
 deploy dddddddddddddddd
 grep -q 'Keeping fallback .*bin-bbbbbbbbbbbb: a running process uses it$' "$tmp/deploy"
-[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync" ]
+[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/eddington" ]
 deploy eeeeeeeeeeeeeeee KEEP_FALLBACKS=0
 grep -q 'Removing fallback .*bin-dddddddddddd$' "$tmp/deploy"
 grep -q 'Removing fallback .*bin-cccccccccccc$' "$tmp/deploy"
-[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync" ]
+[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/eddington" ]
 # A removed directory can be put back for a process that still runs from it.
-cp "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync" "$tmp/same-binary"
+cp "$RUN_ROOT/bin-bbbbbbbbbbbb/eddington" "$tmp/same-binary"
 rm -rf "$RUN_ROOT/bin-bbbbbbbbbbbb"
 mkdir "$RUN_ROOT/bin-bbbbbbbbbbbb"
-cp "$tmp/same-binary" "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync"
+cp "$tmp/same-binary" "$RUN_ROOT/bin-bbbbbbbbbbbb/eddington"
 kill -TERM "$visiting"
 wait "$visiting" 2>/dev/null || :
 children=$running

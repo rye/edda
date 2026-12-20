@@ -1,6 +1,6 @@
 # Windows journal collector boundary
 
-Status: initial prototype, with remaining gaps documented in the component README. Library: `edd-journal`; executable: `edd-collector`.
+Status: initial prototype, with remaining gaps documented in the component README. Library: `edd-journal`; command: `eddington collector`.
 
 ## Ownership
 

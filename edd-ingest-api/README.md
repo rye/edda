@@ -1,6 +1,6 @@
 # Journal ingestion prototype
 
-This executable receives opaque journal lines from the separately deployed collector. It parses game events server-side and reconstructs private location and material inventory. It never reads public galaxy dumps or publishes journal data to a public catalog.
+`eddington ingest-api` receives opaque journal lines from the separately deployed collector. It parses game events server-side and reconstructs private location and material inventory. It never reads public galaxy dumps or publishes journal data to a public catalog.
 
 Create independent collector and private-reader token files, each containing a
 24–4096-byte random visible-ASCII secret. The collector and server share only
@@ -8,7 +8,7 @@ the collector credential and configured collector ID. MCP/event/read clients use
 the reader credential. Do not commit either file. Example laptop launch:
 
 ```sh
-cargo run -p edd-ingest-api -- \
+cargo run -- ingest-api \
   --bind 0.0.0.0:8733 \
   --data-dir .eddington/server \
   --token-file .eddington/collector.token \
@@ -86,7 +86,7 @@ Run component tests with `cargo test -p edd-ingest-api`.
 
 The server joins `Scan`, `FSSBodySignals`/`SAASignalsFound` and private DSS completion events by system address/body ID. The collector still transports unchanged journal lines. The opportunities endpoint returns journal-based suggestions only for the most recent confirmed system; it does not mutate the public galaxy catalog. Returned reasons, timestamps, sequence provenance and footfall status distinguish an observation from a species, payout or first-footfall guarantee. No suggestion is expected when a system only reports geological or mining signals and no qualifying biological evidence.
 
-The ingestion server performs **no audio or action delivery**. Use the separate `edd-events-client` to choose event subscriptions and actions. The legacy server flag `--speak-exploration` is recognized only to return an explicit migration error pointing to `edd-events-client --help`. The opportunities response reports `speech_enabled:false` and `speech_delivery:"external_client"`. Old server speech-ledger files remain untouched.
+The ingestion server performs **no audio or action delivery**. Use the separate `eddington events` client to choose event subscriptions and actions. The legacy server flag `--speak-exploration` is recognized only to return an explicit migration error pointing to `eddington events --help`. The opportunities response reports `speech_enabled:false` and `speech_delivery:"external_client"`. Old server speech-ledger files remain untouched.
 
 `GET /v1/commander/events` uses SSE with event name `eddington`; every data frame is the tagged JSON `edd_events::StreamMessage`. The initial `ready` frame explicitly says `live_only:true` and supplies a sequence watermark. `snapshot` frames hydrate current exploration state without replaying old actions. `event` frames carry stable source IDs/sequences, timestamps, system context, and the complete valid event JSON. Malformed JSON remains archived but is not published. Unknown valid event types/fields pass through without collector changes.
 

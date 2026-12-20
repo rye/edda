@@ -99,7 +99,7 @@ async fn run_attempt(
 			move |lock| {
 				ensure!(
 					spool_root.join("queue.sqlite").try_exists()?,
-					"initialize the EDDN spool with edd-galaxy-sync init"
+					"initialize the EDDN spool with eddington galaxy init"
 				);
 				Queue::open_locked(lock, queue_bytes, reserve_bytes)
 			},
@@ -145,14 +145,14 @@ pub(crate) fn health(status: Option<CaptureStatus>) -> axum::Router {
 fn check_capture_budget(root: &Path) -> Result<bool> {
 	if exists(&root.join("allocation-ledger.json"))? {
 		anyhow::bail!(
-			"an EDDN spool with a combined storage ledger requires edd-galaxy-sync listen"
+			"an EDDN spool with a combined storage ledger requires eddington galaxy listen"
 		);
 	}
 	if exists(&root.join(CONFIG_FILE))? {
 		let limit = StorageLimit::load(root)?;
 		ensure!(
 			limit.disk_floor.is_some(),
-			"an EDDN spool with a combined storage ceiling requires edd-galaxy-sync listen"
+			"an EDDN spool with a combined storage ceiling requires eddington galaxy listen"
 		);
 		limit.check_floor(root)?;
 		return Ok(true);

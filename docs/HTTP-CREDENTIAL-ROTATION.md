@@ -74,7 +74,7 @@ accepted raw records.
 ## Deliberate operator workflow
 
 1. Prepare new, independent token files, for example with
-   `edd-admin create-token /private/new-reader-token`. This creates a new private
+   `eddington admin create-token /private/new-reader-token`. This creates a new private
    OS-random token file without printing its contents or replacing an old file.
 2. Prepare a private overlap document naming the previous files and explicit
    expiries no more than 24 hours away. Current arguments point to the new files.

@@ -11,18 +11,18 @@ without sourcing a shell file. Exported values win over the file;
 
 Keep passwords out of the sample and use a database-specific entry in
 `~/.pgpass` (or set `PGPASSFILE`). For example, after creating your dedicated
-database, run `cargo run -p edd-catalog-cli -- migrate` from the root.
+database, run `cargo run -- catalog migrate` from the root.
 
 ## Commands
 
 The CLI uses SQLx with libpq-style PGHOST/PGPORT/PGUSER/PGPASSFILE defaults. Keep passwords in local credential configuration, not arguments/chat. The proof uses the local Unix socket and existing role. Database/schema setup requires database-owner privileges. `configure-reader` provisions the restricted `edda_material_reader` public query role; this does not provision importer/controller service roles.
 
 ```sh
-cargo build -p edd-catalog-cli
-cargo run -p edd-catalog-cli -- --database edda-dev migrate
-cargo run -p edd-catalog-cli -- --database edda-dev load \
+cargo build -p eddington
+cargo run -- catalog --database edda-dev migrate
+cargo run -- catalog --database edda-dev load \
   --extract-dir .eddington/extracts/edsm-center-150ly
-cargo run -p edd-catalog-cli -- --database edda-dev search \
+cargo run -- catalog --database edda-dev search \
   --center-file .eddington/sources/edsm-center-system.json \
   --radius-ly 150 --material polonium --explain
 ```
@@ -79,7 +79,7 @@ reprocess quarantined records after matching public aliases become available.
 Body keys are scoped to their system, including quarantine identities.
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- --database edda-dev get-system \
+cargo run --quiet -- catalog --database edda-dev get-system \
   --name 'HIP 76875' --limit 20
 cargo test -p edd-catalog --test identity -- --ignored
 cargo test -p edd-catalog --test quarantine -- --ignored
@@ -125,7 +125,7 @@ snapshot and tier at the returned catalog generation. Source geometry stays
 operator-only.
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- --database edda-dev coverage \
+cargo run --quiet -- catalog --database edda-dev coverage \
   --system-address 1419260217731
 ```
 
@@ -148,7 +148,7 @@ explicitly evicted. Unchanged replay does not advance catalog generation.
 
 ```sh
 cargo test -p edd-catalog --test retention -- --ignored
-cargo run --quiet -p edd-catalog-cli -- --database edda-dev \
+cargo run --quiet -- catalog --database edda-dev \
   prune-retention-plans --older-than-seconds 86400 --limit 100
 ```
 

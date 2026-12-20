@@ -1,6 +1,6 @@
 # Optional private source-age policy
 
-`edd-ingest-api --private-source-max-age-seconds 3600` enables read-time
+`eddington ingest-api --private-source-max-age-seconds 3600` enables read-time
 staleness for context, inventory and body evidence. The flag accepts a positive
 32-bit integer number of seconds; zero and out-of-range values fail argument
 validation before startup. Omit it to retain unknown staleness and a null policy.

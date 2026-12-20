@@ -1,6 +1,6 @@
 # Galaxy sync CLI
 
-`edd-galaxy-sync` separates always-on EDDN capture from PostgreSQL projection,
+`eddington galaxy` separates always-on EDDN capture from PostgreSQL projection,
 streaming Spansh imports, archive gap fill, and manual catch-up. Use a dedicated
 writer connection URL via `DATABASE_URL`. No command starts the API.
 
@@ -10,14 +10,14 @@ schema `galaxy`. The schema `edda_galaxy` holds progress, status, receipts, map
 tiles and query performance. Coverage depends on published observations.
 
 ```sh
-cargo build -p edd-galaxy-sync
-# In examples SYNC is the built binary, ROOT is a private operational directory.
-SYNC=target/debug/edd-galaxy-sync
+cargo build -p eddington
+# In examples EDDINGTON is the built binary, ROOT is a private operational directory.
+EDDINGTON=target/debug/eddington
 ROOT=.eddington/galaxy-sync
-"$SYNC" --root "$ROOT" init
-"$SYNC" --root "$ROOT" configure-scope --all
-"$SYNC" --root "$ROOT" status
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" migrate
+"$EDDINGTON" galaxy --root "$ROOT" init
+"$EDDINGTON" galaxy --root "$ROOT" configure-scope --all
+"$EDDINGTON" galaxy --root "$ROOT" status
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" migrate
 ```
 
 `configure-scope --all` writes `{"all":true}` to `scope.json`. Every import needs
@@ -32,7 +32,7 @@ budget](#storage-budget) active.
 ## Create or update the schemas
 
 ```sh
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" migrate
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" migrate
 ```
 
 `migrate` creates both schemas, or brings them up to date with the installed
@@ -85,14 +85,14 @@ Projection runs independently as a worker and uses the same spool root.
 Choose either standalone capture or capture hosted by the ingest API.
 
 ```sh
-"$SYNC" --root "$ROOT" listen --queue-bytes 10737418240 --reserve-bytes 1073741824
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+"$EDDINGTON" galaxy --root "$ROOT" listen --queue-bytes 10737418240 --reserve-bytes 1073741824
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" \
   --database-volume /actual/local/postgres/volume --disk-reserve-bytes 10737418240 worker
 # One finite drain, or replay of the retained messages from a sequence:
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker --once --replay-from 1
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" worker --once
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" worker --once --replay-from 1
 # Publish the ACK more or less often (defaults: 2,000 records or 10 seconds):
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" worker \
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" worker \
   --checkpoint-records 500 --checkpoint-seconds 5
 ```
 
@@ -108,7 +108,7 @@ The API handles SIGTERM gracefully even with capture disabled.
 
 ### API-hosted capture
 
-Run `edd-galaxy-sync --root "$ROOT" init` to initialize a new spool, then add
+Run `eddington galaxy --root "$ROOT" init` to initialize a new spool, then add
 the following table to the shared `eddington.toml`.
 
 ```toml
@@ -435,9 +435,9 @@ later messages; `queue.sqlite` does not shrink.
 
 ```sh
 # Report handled, held and untracked messages; add --apply to delete handled ones.
-"$SYNC" --root "$ROOT" cleanup --older-than-seconds 86400 --limit 100000
+"$EDDINGTON" galaxy --root "$ROOT" cleanup --older-than-seconds 86400 --limit 100000
 # Give up the replay of held messages as well:
-"$SYNC" --root "$ROOT" cleanup --discard-held --limit 100000 --apply
+"$EDDINGTON" galaxy --root "$ROOT" cleanup --discard-held --limit 100000 --apply
 ```
 
 `cleanup` can run beside the worker and capture.
@@ -456,13 +456,13 @@ sequences.
 
 ```sh
 # Count held messages by schema, event and reason; needs no database.
-"$SYNC" --root "$ROOT" replay
+"$EDDINGTON" galaxy --root "$ROOT" replay
 # List the error of each rejected message; needs no database.
-"$SYNC" --root "$ROOT" replay --errors
+"$EDDINGTON" galaxy --root "$ROOT" replay --errors
 # Project held messages of a schema that this build supports:
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" replay --schema codexentry/1 --apply
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" replay --schema codexentry/1 --apply
 # Repeat every Scan still in the spool, after a release that stores more of them:
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" \
   replay --schema journal/1 --event Scan --include-projected --limit 10000000 --apply
 ```
 
@@ -535,7 +535,7 @@ frames retain only a bounded first-frame diagnostic prefix, explicitly marked
 incomplete. They cannot necessarily be replayed. After a decoder fix:
 
 ```sh
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" retry-rejected
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" retry-rejected
 ```
 
 Successful retry writes a durable receipt; malformed ones, and those whose data
@@ -546,14 +546,14 @@ wire bytes; use selected finalized archives/reconciliation to reduce that gap.
 ## Measure, pin and acquire
 
 ```sh
-"$SYNC" --root "$ROOT" preflight --required-bytes 118495356573 --reserve-bytes 10737418240
-"$SYNC" --root "$ROOT" size-sample --input /private/sample-of-complete-systems.jsonl
-"$SYNC" --root "$ROOT" inspect \
+"$EDDINGTON" galaxy --root "$ROOT" preflight --required-bytes 118495356573 --reserve-bytes 10737418240
+"$EDDINGTON" galaxy --root "$ROOT" size-sample --input /private/sample-of-complete-systems.jsonl
+"$EDDINGTON" galaxy --root "$ROOT" inspect \
   --url https://downloads.spansh.co.uk/galaxy.json.gz --kind full --encoding gzip \
   --coverage-start 1970-01-01T00:00:00Z --coverage-end "$OBSERVED_SNAPSHOT_END" \
   --output /private/baseline-manifest.json
-"$SYNC" --root "$ROOT" download --manifest /private/baseline-manifest.json
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+"$EDDINGTON" galaxy --root "$ROOT" download --manifest /private/baseline-manifest.json
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" \
   --database-volume /actual/local/postgres/volume --disk-reserve-bytes 10737418240 \
   import --manifest /private/baseline-manifest.json
 ```
@@ -591,7 +591,7 @@ If the parent acquired the same pinned artifact independently, avoid another
 # First finish and close the downloader and verify its HTTP transfer.
 # Keep the configured .part filename stable, even after completion/adoption.
 # Supply its ORIGINAL pinned manifest.
-"$SYNC" --root "$ROOT" adopt --manifest /private/original-pinned-manifest.json \
+"$EDDINGTON" galaxy --root "$ROOT" adopt --manifest /private/original-pinned-manifest.json \
   --input /private/galaxy.json.gz.part
 ```
 
@@ -606,7 +606,7 @@ or changed fingerprint requires a full SHA-256 check against the original comple
 receipt before importing. An import reaching EOF checks the SHA-256 of its
 source bytes before marking completion.
 
-Run `"$SYNC" --root "$ROOT" verify --manifest /private/original-pinned-manifest.json`
+Run `"$EDDINGTON" galaxy --root "$ROOT" verify --manifest /private/original-pinned-manifest.json`
 to force a complete offline check. The fast path assumes a trusted artifacts
 directory and filesystem metadata. It detects ordinary writes, truncation and
 replacement at startup. Silent corruption invisible to filesystem metadata is
@@ -641,7 +641,7 @@ validation. A crash or malformed/truncated stream leaves a resumable checkpoint
 behind the committed tail; merging that tail again changes nothing.
 
 A first load of a complete dump into empty tables is much faster with
-`edd-galaxy-store load`. See [galaxy import
+`eddington galaxy-store load`. See [galaxy import
 operations](../ops/galaxy-import/README.md#load-a-complete-dump-into-empty-tables).
 
 ## PostgreSQL import progress and coverage
@@ -651,8 +651,8 @@ writer connection. Import, reconcile, maintain and catch-up do not change the
 schemas at startup.
 
 ```sh
-"$SYNC" --root "$ROOT" migrate
-"$SYNC" --root "$ROOT" --database-volume-path /actual/local/postgres/volume \
+"$EDDINGTON" galaxy --root "$ROOT" migrate
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume-path /actual/local/postgres/volume \
   import --manifest /private/baseline-manifest.json
 ```
 
@@ -763,8 +763,8 @@ only `--database-url` (or `DATABASE_URL`) for the writer database. It does not
 need an initialized sync root.
 
 ```sh
-"$SYNC" import-progress prune
-"$SYNC" import-progress prune --apply
+"$EDDINGTON" galaxy import-progress prune
+"$EDDINGTON" galaxy import-progress prune --apply
 ```
 
 Coverage counts use JSON numbers. Population sums use decimal strings. Import
@@ -934,7 +934,7 @@ the other root's disk footprint when setting shared capacity limits.
 `maintain` is a foreground supervisor for Spansh:
 
 ```sh
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" \
   --database-volume /actual/local/postgres/volume maintain \
   --day-url "$SPANSH_DAY_URL" --week-url "$SPANSH_WEEK_URL" --month-url "$SPANSH_MONTH_URL" \
   --interval-seconds 21600
@@ -985,9 +985,9 @@ generation matching its pinned manifest and receipt.
 `import-hold` delays the next import without stopping `maintain`:
 
 ```sh
-"$SYNC" --root "$ROOT" import-hold set --hours 8 --reason "Back up the database first"
-"$SYNC" --root "$ROOT" import-hold show
-"$SYNC" --root "$ROOT" import-hold release
+"$EDDINGTON" galaxy --root "$ROOT" import-hold set --hours 8 --reason "Back up the database first"
+"$EDDINGTON" galaxy --root "$ROOT" import-hold show
+"$EDDINGTON" galaxy --root "$ROOT" import-hold release
 ```
 
 Use the root of the running `maintain`. It still discovers, downloads and
@@ -1018,8 +1018,8 @@ Check the month `window_start` against the completed import receipt.
 ## Fill capture gaps from finalized archives
 
 ```sh
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" fill-gaps --max-days 7
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" status
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" fill-gaps --max-days 7
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" status
 ```
 
 Run `fill-gaps` in the capture root that contains `capture-events.jsonl`.
@@ -1068,9 +1068,9 @@ with no receipt history yields an empty gap plan.
 ## One-time finalized archive catch-up
 
 ```sh
-"$SYNC" --root "$ROOT" discover-archives --from "$START_DATE" --until "$EXCLUSIVE_END_DATE" \
+"$EDDINGTON" galaxy --root "$ROOT" discover-archives --from "$START_DATE" --until "$EXCLUSIVE_END_DATE" \
   --output /private/finalized-archive-list.json
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" catch-up \
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" catch-up \
   --manifests /private/finalized-archive-list.json --from "$RANGE_START_UTC" --until "$RANGE_END_UTC"
 ```
 
@@ -1116,7 +1116,7 @@ heap (64 unless `--limit-ranges` says otherwise), builds their tiles in
 memory and writes nothing: no scratch, no tiles, no generation.
 
 ```sh
-"$SYNC" --root "$ROOT" explorer-tiles build --dry-run --limit-ranges 64
+"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles build --dry-run --limit-ranges 64
 ```
 
 It prints the heap size, bytes and rows read, the measured read rate, the
@@ -1133,9 +1133,9 @@ Set `DATABASE_URL` to the writer connection and `DATABASE_VOLUME` to the local
 mount that stores PostgreSQL data, then build:
 
 ```sh
-"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATABASE_VOLUME" \
   explorer-tiles build --delay-ms 25
-"$SYNC" --root "$ROOT" explorer-tiles status
+"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles status
 ```
 
 The build runs these phases and records each in `state.json` in the scratch
@@ -1239,8 +1239,8 @@ volume.
 happens to records without a usable one.
 
 ```sh
-"$SYNC" --root "$ROOT" cleanup --limit 1000
-"$SYNC" --root "$ROOT" cleanup --limit 1000 --apply
+"$EDDINGTON" galaxy --root "$ROOT" cleanup --limit 1000
+"$EDDINGTON" galaxy --root "$ROOT" cleanup --limit 1000 --apply
 cargo test -p edd-galaxy-sync
 ```
 
@@ -1273,11 +1273,11 @@ relation directory: its heap, TOAST and indexes are counted from PostgreSQL.
 
 ```sh
 # Use the ORIGINAL full pin, never the rolling/archive manifest as the anchor.
-"$SYNC" --root "$ROOT" configure-budget --manifest /private/original-pinned-manifest.json \
+"$EDDINGTON" galaxy --root "$ROOT" configure-budget --manifest /private/original-pinned-manifest.json \
   --include-path "$PWD/.eddington/sources" \
   --source-path "$PWD/.eddington/sources/galaxy-20261030.json.gz.part" \
   --margin-bytes 21474836480
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" storage-report
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" storage-report
 ```
 
 Each root defaults to a hard ceiling of **236,990,713,146 bytes**, including the
@@ -1298,7 +1298,7 @@ The root stores both values, and the importer and worker check free space on
 both volumes before each batch. For a 50 GiB reserve, run:
 
 ```sh
-"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes 53687091200 \
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes 53687091200 \
   configure-budget --manifest "$FULL_MANIFEST" --disk-floor-only
 ```
 
@@ -1411,7 +1411,7 @@ completed; quarantine/rejection evidence does not establish that a message was
 merged.
 
 ```sh
-"$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" \
   --database-volume /actual/local/postgres/volume worker --once --replay-from 1
 ```
 

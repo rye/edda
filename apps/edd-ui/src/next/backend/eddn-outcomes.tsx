@@ -91,7 +91,7 @@ function Figures({ outcomes, result: { worker, stale, sampleAge } }: { outcomes:
 	return <>
 		{stale && <h3 className="health-scope">As of the last report{sampleAge !== undefined && `, ${ago(sampleAge)}`}</h3>}
 		<p className="outcome-lead">{attention && warning}<strong>{headline}</strong> {rest}</p>
-		{attention && <p>To list the errors of rejected messages, run <code>edd-galaxy-sync --root &lt;spool&gt; replay --errors</code> on the worker's host.</p>}
+		{attention && <p>To list the errors of rejected messages, run <code>eddington galaxy --root &lt;spool&gt; replay --errors</code> on the worker's host.</p>}
 		{kept && <p>{kept}</p>}
 		<Totals {...outcomes} attention={attention} />
 		{untracked > 0n && <p className="resolution">Not in these totals: {count(untracked)} {untracked === 1n ? "message" : "messages"} in the spool without a recorded outcome.</p>}

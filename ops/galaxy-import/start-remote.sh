@@ -95,7 +95,9 @@ remote='
 		attempt=$((attempt + 1))
 		if live_pid "$RUN_ROOT/run.pid" "$runner_identity" "$identity_match" && [ "$pid" = "$launched" ]; then
 			if [ "$runner_name" = run-maintain.sh ]; then
-				if ! live_pid "$RUN_ROOT/import.pid" "edd-galaxy-sync --root $ROOT"; then
+				# A restored fallback can still hold the former executable.
+				if ! live_pid "$RUN_ROOT/import.pid" "eddington galaxy --root $ROOT" &&
+					! live_pid "$RUN_ROOT/import.pid" "edd-galaxy-sync --root $ROOT"; then
 					sleep 1
 					continue
 				fi

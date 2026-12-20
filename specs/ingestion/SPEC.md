@@ -54,7 +54,7 @@ On ordinary gzip recovery restart the same immutable artifact from zero and repl
 
 ## Operations and acceptance
 
-Proposed CLI: `edd-importer import --source <provider> --input <artifact>`, `verify`, and `work`. Operator-controlled regional selection/backfill is separate from automatic demand admission. Report throughput, selected/discarded records, quarantine counts, source wait, staging usage, merge/WAL cost and completion scope.
+Proposed CLI: `eddington import --source <provider> --input <artifact>`, `verify`, and `work`. Operator-controlled regional selection/backfill is separate from automatic demand admission. Report throughput, selected/discarded records, quarantine counts, source wait, staging usage, merge/WAL cost and completion scope.
 
 Verify crashes before/after merge, duplicate jobs, lost leases, source replacement, failure before EOF, bounded disk/memory, random geographic ordering and absence from rolling updates. Rolling-window omissions never delete catalog entities. Snapshot retention must preserve any source still referenced by runnable jobs or mark those jobs waiting before removal.
 

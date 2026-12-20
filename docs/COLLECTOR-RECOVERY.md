@@ -38,7 +38,7 @@ they never stop a running process, create a new enrollment, contact a server or
 read a token. The same exclusive state lock prevents concurrent modification.
 
 ```sh
-cargo run --quiet -p edd-collector --bin edd-collector-admin -- \
+cargo run --quiet -p eddington --no-default-features --features collector -- collector-admin \
   --state-dir /path/to/existing/collector-state status
 ```
 
@@ -53,7 +53,7 @@ inventory completeness.
 After resolving the issue, authorize retry against the exact current report ID:
 
 ```sh
-cargo run --quiet -p edd-collector --bin edd-collector-admin -- \
+cargo run --quiet -p eddington --no-default-features --features collector -- collector-admin \
   --state-dir /path/to/existing/collector-state retry-rejections \
   --report-id REPORT_UUID_FROM_STATUS
 ```
@@ -68,9 +68,9 @@ a new report blocks again. Reports do not accumulate without bound.
 Stop the collector, then run these commands against its existing state:
 
 ```sh
-edd-collector-admin --state-dir /path/to/existing/collector-state pause
-edd-collector-admin --state-dir /path/to/existing/collector-state status
-edd-collector-admin --state-dir /path/to/existing/collector-state resume
+eddington collector-admin --state-dir /path/to/existing/collector-state pause
+eddington collector-admin --state-dir /path/to/existing/collector-state status
+eddington collector-admin --state-dir /path/to/existing/collector-state resume
 ```
 
 Pause and resume use the same exclusive state lock and refuse access while a

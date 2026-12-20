@@ -51,7 +51,7 @@ The server can reconstruct acknowledged journal state from the restored raw auth
 
 ## Operator entry points
 
-Use the existing `edd-catalog-cli --database <dedicated-name> runtime backup` or `runtime restore` subcommand. Both require `--pg-bin-dir`, `--pg-socket-dir` and `--same-host-untunneled-unix-socket`. Backup additionally requires `--archive-dir` and a new `--output-dir`; restore requires `--bundle-dir` and a new `--archive-dir`. Optional `--limits-file` is a bounded `BackupLimits` JSON document. Output parents must already be private directories. Never pass a password in these arguments.
+Use the existing `eddington catalog --database <dedicated-name> runtime backup` or `runtime restore` subcommand. Both require `--pg-bin-dir`, `--pg-socket-dir` and `--same-host-untunneled-unix-socket`. Backup additionally requires `--archive-dir` and a new `--output-dir`; restore requires `--bundle-dir` and a new `--archive-dir`. Optional `--limits-file` is a bounded `BackupLimits` JSON document. Output parents must already be private directories. Never pass a password in these arguments.
 
 ## Evidence
 
@@ -67,8 +67,7 @@ Tests use only self-owned isolated PostgreSQL clusters, generated databases, pri
 - active archive/client/lease refusal, nonempty target refusal, byte/headroom bounds, corrupt hashes, path traversal and symlink input refusal.
 
 ```text
-cargo build -p edd-ingest-api
-cargo build -p edd-importer --bin edd-broad-scan
+cargo build -p eddington
 cargo test -p edd-runtime --test backup --test backup_review --test backup_broad --test backup_commander -- --include-ignored
 cargo test -p edd-ingest-api incomplete_restore_marker_refuses_store_open_without_touching_raw
 ```

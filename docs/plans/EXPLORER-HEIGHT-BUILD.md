@@ -14,14 +14,14 @@ sync root throughout for the Spansh coverage included in the snapshot.
 
 ## Budget and stage
 
-Set `SYNC` to the sync binary, `ROOT` to the sync root, `SCRATCH` to a dedicated
+Set `EDDINGTON` to the `eddington` binary, `ROOT` to the sync root, `SCRATCH` to a dedicated
 directory, `DATABASE_VOLUME` to the local PostgreSQL mount and `RESERVE` to
 the minimum free bytes per volume (default 10 GiB). Check free space and RAM
 before approving the build. Keep a ready format 1 generation and its matching
 store snapshot as the initial rollback target.
 
 ```sh
-"$SYNC" --root "$ROOT" --disk-reserve-bytes "$RESERVE" \
+"$EDDINGTON" galaxy --root "$ROOT" --disk-reserve-bytes "$RESERVE" \
 	explorer-tiles build --format 2 --dry-run --range-blocks 128 --limit-ranges 16
 ```
 
@@ -51,10 +51,10 @@ both tree depth and compression. Repeat with a larger sample when uncertain.
   last checkpoint resumable.
 
 ```sh
-"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes "$RESERVE" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes "$RESERVE" \
 	explorer-tiles build --format 2 --scratch "$SCRATCH" \
 	--range-blocks 128 --limit-ranges 16 --delay-ms 50 --statement-timeout-seconds 10
-"$SYNC" --root "$ROOT" explorer-tiles status --scratch "$SCRATCH"
+"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles status --scratch "$SCRATCH"
 ```
 
 Repeat to resume. The range limit bounds scan reads only. Reaching the end
@@ -102,7 +102,7 @@ Check both formats and a previously loaded tile URL. Set `CANDIDATE` to the
 reviewed ID. The confirmation flag attests to these operator checks.
 
 ```sh
-"$SYNC" --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes "$RESERVE" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATABASE_VOLUME" --disk-reserve-bytes "$RESERVE" \
 	explorer-tiles build --format 2 --scratch "$SCRATCH" \
 	--publish-generation "$CANDIDATE" --confirm-compatible-reader
 ```
@@ -146,7 +146,7 @@ and store snapshot locks, uses a five-second statement timeout and refuses an
 unfinished build, stale pair or snapshot mismatch.
 
 ```sh
-"$SYNC" --root "$ROOT" explorer-tiles rollback --from "$CURRENT" --to "$PREVIOUS"
+"$EDDINGTON" galaxy --root "$ROOT" explorer-tiles rollback --from "$CURRENT" --to "$PREVIOUS"
 ```
 
 One transaction marks the current manifest `withdrawn=true` and removes its

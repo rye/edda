@@ -6,7 +6,7 @@ database migration, hosted service, or browser dependency to install.
 
 ## Activation
 
-Build `cargo build -p edd-ingest-api --bin edd-ingest-api`. The operator must
+Build with `cargo build -p eddington`. The operator must
 restart the existing API with the new executable, preserving its configuration,
 archive, credentials and SQL authority. Implementation and tests do not restart
 or launch the live service.
@@ -283,7 +283,7 @@ systems, evidence, or packed chunks, or run the coverage producer.
   A resumed import can omit earlier ordinals from its tally. The view shows the
   gap when the producer reports it.
 - **Evidence sources and daily EDDN counts** always use the store snapshot.
-  Run `edd-galaxy-sync explorer-tiles build` to create or refresh it.
+  Run `eddington galaxy explorer-tiles build` to create or refresh it.
 - **Local checkpoint files** are a fallback when `dashboard_sync_dir` is set
   and no database progress rows are available in the window, including when
   the database or migration is unconfigured. The API reads only local

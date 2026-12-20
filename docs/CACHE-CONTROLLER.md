@@ -20,13 +20,13 @@ Role installation and service activation are explicit operator operations.
 All new maintenance is Rust, under the existing catalog CLI:
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- cache migrate
-cargo run --quiet -p edd-catalog-cli -- cache status
-cargo run --quiet -p edd-catalog-cli -- cache configure --policy-file policy.json
-cargo run --quiet -p edd-catalog-cli -- cache interest --projection-file interest.json
-cargo run --quiet -p edd-catalog-cli -- cache pin --system-id 123
-cargo run --quiet -p edd-catalog-cli -- cache tick
-cargo run --quiet -p edd-catalog-cli -- cache prune-demands
+cargo run --quiet -- catalog cache migrate
+cargo run --quiet -- catalog cache status
+cargo run --quiet -- catalog cache configure --policy-file policy.json
+cargo run --quiet -- catalog cache interest --projection-file interest.json
+cargo run --quiet -- catalog cache pin --system-id 123
+cargo run --quiet -- catalog cache tick
+cargo run --quiet -- catalog cache prune-demands
 ```
 
 `configure` requires the expected current revision when replacing existing

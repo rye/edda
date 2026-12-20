@@ -820,7 +820,7 @@ illustrative.
 
 ### Build
 
-`edd-galaxy-sync explorer-tiles build` runs three resumable phases.
+`eddington galaxy explorer-tiles build` runs three resumable phases.
 
 1. **Scan.** Read `galaxy.system` in block ranges with
    `ctid >= $1 AND ctid < $2` (a TID range scan), one short read-only
@@ -899,7 +899,7 @@ At about 70 B per row with its indexes, a million changed systems is roughly
 
 [0085](../../migrations/0085_galaxy_operations.sql) creates the tile tables. The
 delta and settled-system tables take the next free number under `migrations/`
-when their pull request opens, and install with `edd-galaxy-sync migrate`.
+when their pull request opens, and install with `eddington galaxy migrate`.
 
 ## API surface
 
@@ -972,7 +972,7 @@ About a day.
 view can show more than a few dozen.
 
 **Approach.** The migration, the tile codec in `edd-galaxy`, and the
-`explorer-tiles` command in `edd-galaxy-sync` as specified above.
+`explorer-tiles` command in `eddington galaxy` as specified above.
 
 **Acceptance criteria.**
 

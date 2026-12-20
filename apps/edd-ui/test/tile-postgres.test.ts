@@ -117,7 +117,7 @@ describe.skipIf(!postgresAvailable)("explorer feeds on an isolated PostgreSQL (n
 		}
 	});
 	test("serves the builder's manifest and switches when a new generation is published", async () => {
-		// The statements edd-galaxy-sync explorer-tiles build issues to start, publish and prune.
+		// The statements eddington galaxy explorer-tiles build issues to start, publish and prune.
 		await pool.unsafe("CREATE DATABASE edd_test_ui_explorer_swap");
 		const swap = connect("edd_test_ui_explorer_swap");
 		try {

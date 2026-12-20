@@ -3,8 +3,8 @@
 Run a read-only Rust report against an already migrated dedicated database:
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- runtime storage
-cargo run --quiet -p edd-catalog-cli -- runtime storage --exact-catalog-counts
+cargo run --quiet -- catalog runtime storage
+cargo run --quiet -- catalog runtime storage --exact-catalog-counts
 ```
 
 The report inventories at most 512 managed tables/materialized views. It reports

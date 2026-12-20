@@ -1,7 +1,7 @@
 # Local Rust client launcher
 
 `eddington` owns the former shell helpers' configuration and process launch.
-It starts only the selected companion client. It does not start/restart the
+It runs only the selected client, in its own process. It does not start/restart the
 ingestion server, create/read token values, configure PostgreSQL, register an MCP
 host, enable speech, change live settings or connect a cloud tunnel.
 
@@ -11,14 +11,15 @@ For MCP client configuration, follow the
 To run the terminal event client during development, use the repository root:
 
 ```sh
-cargo run --quiet -p eddington -- events
+cargo run --quiet -- --workspace . events
 ```
 
-When `--bin-dir PATH` is supplied, the launcher runs the selected companion
-directly from that directory, which must already contain its executable.
-Otherwise, it runs the companion with `cargo run --quiet -p` and ordinary Cargo
-build behavior applies. In both modes the companion's working directory is the
-verified Eddington workspace selected by `--workspace PATH` (default current directory).
+`--workspace PATH` selects the Eddington workspace, which becomes the client's
+working directory, and applies the launcher's connection defaults. A `--` directly
+after `events`, `mcp` or `mcp-preflight` also selects the launcher, with the
+current directory as the workspace. Bare `mcp`, `events` and `mcp-preflight` retain development defaults.
+Pass component flags directly to use the component’s own defaults. `--bin-dir PATH` is still accepted for existing host configurations but
+has no effect, because the clients are part of `eddington`.
 
 ## Shared configuration
 
@@ -123,10 +124,10 @@ explicit center file without applying configured private-reader options.
 Before connecting an MCP client, check the same resolved reader settings:
 
 ```sh
-cargo run --quiet -p eddington -- mcp-preflight
+cargo run --quiet -- --workspace . mcp-preflight
 ```
 
-For a directly configured companion, use `edd-mcp-server preflight` followed
+For a directly configured companion, use `eddington mcp preflight` followed
 by its usual configuration arguments. The check sends an authenticated
 `HEAD /health/reader` to the ingestion API (three-second deadline). A successful
 response confirms reader authorization and upstream readiness without returning
@@ -139,37 +140,35 @@ an MCP transport or exercise optional demand delivery.
 Arguments after `--` pass literally to the companion, without shell evaluation:
 
 ```sh
-cargo run --quiet -p eddington -- events -- --events Touchdown,Docked
+cargo run --quiet -- events -- --events Touchdown,Docked
 ```
 
 Speech remains off unless the user explicitly passes `--speak` to the event
 client. The launcher emits no banner/configuration on stdout, which belongs to
-MCP JSON-RPC or the selected client. On Unix it replaces its own process so
-signals and exit status go directly to the companion. The non-Unix path waits
-for the child and propagates its exit code; Windows signal/device acceptance
+MCP JSON-RPC or the selected client. The client runs in the launcher's process,
+so signals and exit status need no forwarding. Windows signal/device acceptance
 remains separate.
 
 `start-mcp-bridge.sh` and `start-events-client.sh` remain minimal compatibility
 entry points for existing host configurations. They only select their repository
 root and delegate to this Rust launcher; defaults/environment behavior lives in
 Rust. The old SQL reader-setup script is retired; the checked Rust
-`edd-catalog-cli configure-reader` command is the supported maintenance path.
+`eddington catalog configure-reader` command is the supported maintenance path.
 No existing host configuration or running process was changed by this migration.
 
 ```sh
 cargo test -p eddington
 ```
 
-The Unix process tests launch inert owned probes and verify literal arguments,
-reader-only defaults/overrides, working directory, clean stdout and exit status,
-no implicit speech and missing-workspace/binary refusal. They do not read a real
-credential, contact a server, emit audio or mutate live state.
+The command tests compare component flags against the previous executables,
+exercise help with no configuration and check fallback diagnostics. The stdio
+bridge tests check the actual handshake and tool inventory.
 
 ## EDDN capture
 
-Use `edd-galaxy-sync --root PATH listen` for standalone capture, or add
+Use `eddington galaxy --root PATH listen` for standalone capture, or add
 `[edd-ingest-api.eddn]` to the shared `eddington.toml` to host capture in
-`edd-ingest-api`. Both use the same SQLite spool and capture lock. Keep the
+`eddington ingest-api`. Both use the same SQLite spool and capture lock. Keep the
 projection worker pointed at the configured root. See
 [Galaxy sync](GALAXY-SYNC.md#api-hosted-capture) for the full configuration.
 

@@ -10,7 +10,7 @@ instructions do not require restarting an already-running service for a code
 review or test:
 
 ```sh
-cargo run -p edd-ingest-api -- --bind 0.0.0.0:8733 --data-dir .eddington/server --token-file .eddington/collector.token --reader-token-file .eddington/reader.token --collector-id game-pc
+cargo run -- ingest-api --bind 0.0.0.0:8733 --data-dir .eddington/server --token-file .eddington/collector.token --reader-token-file .eddington/reader.token --collector-id game-pc
 ```
 
 Leave the Windows collector running. Keep all state and token files. The old `--speak-exploration` flag is replaced by the separate client; it now prints a clear migration error rather than starting a second voice process.
@@ -18,12 +18,12 @@ Leave the Windows collector running. Keep all state and token files. The old `--
 ## Another Mac terminal
 
 ```sh
-cargo run -p edd-events-client -- --server http://127.0.0.1:8733 --token-file .eddington/reader.token --allow-insecure-http --speak
+cargo run -- events --server http://127.0.0.1:8733 --token-file .eddington/reader.token --allow-insecure-http --speak
 ```
 
 The client announces its first successful connection once per process when speech is enabled. It prints connection/sequence status and periodic received-count/last-event information. Omit `--speak` for terminal-only diagnostics. All automated checks keep real audio off.
 
-Run `cargo run --quiet -p eddington -- events -- --speak` to use the shared
+Run `cargo run --quiet -- events -- --speak` to use the shared
 connection profile with local fallback settings. [Rust local launcher](LOCAL-LAUNCH.md)
 
 The shell compatibility entry point delegates configuration to Rust. Audio
@@ -34,7 +34,7 @@ Defaults cover bounty awards, incurred crime penalties, surface landing, docking
 For a quieter selection:
 
 ```sh
-cargo run -p edd-events-client -- --server http://127.0.0.1:8733 --token-file .eddington/reader.token --allow-insecure-http --speak --events Bounty,CommitCrime,Touchdown,Docked
+cargo run -- events --server http://127.0.0.1:8733 --token-file .eddington/reader.token --allow-insecure-http --speak --events Bounty,CommitCrime,Touchdown,Docked
 ```
 
 `--no-exploration` disables derived DSS suggestions and [first-footfall alerts](EXPLORATION-ALERTS.md#first-footfall-voice-alerts). `--no-footfall` mutes only the latter. `--min-speech-seconds` defaults to 0 and `--max-age-seconds` to 120. The bounded queue favors recent events; excessive activity can omit confirmations, which are best-effort feedback rather than accounting. The server archive remains authoritative.
@@ -52,7 +52,7 @@ cargo build --workspace
 cargo test -p edd-ingest-api --test journal_process -- --ignored
 ```
 
-The ignored Rust process test uses the three real binaries built above with
+The ignored Rust process test uses the real `eddington` binary built above with
 temporary synthetic data and no speech flag. It checks event confirmations,
 auth/filtering, private payload handling, replay/reconnect behavior and
 exploration-state cancellation. It verifies graceful server shutdown with an

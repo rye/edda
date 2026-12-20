@@ -164,7 +164,7 @@ A separate process variant uses the real collector's capture, spool, cursor,
 batch construction and receipt handling rather than harness-created HTTP batches:
 
 ```sh
-cargo build --offline -p edd-collector --bin edd-collector
+cargo build --offline -p eddington
 cargo test --offline -p edd-ingest-api --test sql_process \
   history_replay::collector::actual_collector_preserves_history_and_restart_never_reuploads \
   -- --ignored --exact --nocapture
@@ -217,7 +217,7 @@ format4 capture, closed quarantine restore and explicit physical rebind used by
 the earlier recovery harness:
 
 ```sh
-cargo build --offline -p edd-collector --bin edd-collector
+cargo build --offline -p eddington
 cargo test --offline -p edd-ingest-api --test sql_process \
   history_replay::collector::actual_collector_history_survives_backup_restore_rebind_and_one_delta \
   -- --ignored --exact --nocapture

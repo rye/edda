@@ -34,7 +34,7 @@ can find public leads before a trip. Public reports may be incomplete or stale.
 ## Inspect suggestions
 
 ```sh
-cargo run --quiet -p edd-ingest-api --bin edd-admin -- read-commander \
+cargo run --quiet -- admin read-commander \
   --server http://127.0.0.1:8733 --token-file .eddington/reader.token \
   --allow-insecure-http --opportunities
 ```
@@ -46,7 +46,7 @@ The authenticated `/v1/commander/opportunities` endpoint returns current confirm
 Native speech has moved from ingestion to the [separate Mac event client](EVENT-CLIENT.md). Start the server without the old `--speak-exploration` flag, then run in another Mac terminal:
 
 ```sh
-cargo run -p edd-events-client -- \
+cargo run -- events \
   --server http://127.0.0.1:8733 \
   --token-file .eddington/reader.token \
   --allow-insecure-http --speak
@@ -70,7 +70,7 @@ cargo test -p edd-ingest-api --test journal_process -- --ignored
 ```
 
 Tests use synthetic journals and mocked audio; they do not play speech or alter
-the live archive. The ignored Rust process test uses the three binaries built
+the live archive. The ignored Rust process test uses the binary built
 above, covers the private endpoint, repeated facts, restart replay and DSS
 suppression with speech disabled, and replaces the former Python integration
 harness. Its process-signal checks run on Unix. Audible delivery requires a live

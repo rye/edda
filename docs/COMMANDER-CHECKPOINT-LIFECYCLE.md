@@ -20,10 +20,10 @@ quarantine, pending receipts/rebinds, stale physical authority or corrupt input.
 An active API must be stopped explicitly; the commands do not stop it.
 
 ```text
-edd-catalog-cli --database <database> runtime commander lifecycle setup \
+eddington catalog --database <database> runtime commander lifecycle setup \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
-edd-catalog-cli --database <database> runtime commander lifecycle status \
+eddington catalog --database <database> runtime commander lifecycle status \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 ```
 
@@ -38,7 +38,7 @@ is an approved production tuning choice. Configuration refuses limits below
 current usage and rejects a stale authority, checkpoint or policy revision.
 
 ```text
-edd-catalog-cli --database <database> runtime commander lifecycle configure \
+eddington catalog --database <database> runtime commander lifecycle configure \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --request-file <reviewed-policy-request.json>
 ```
@@ -54,11 +54,11 @@ Select one to three retired generation UUIDs from retained operation reports or
 operator metadata. Planning and execution are separate commands:
 
 ```text
-edd-catalog-cli --database <database> runtime commander lifecycle plan \
+eddington catalog --database <database> runtime commander lifecycle plan \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --generation-id <retired-uuid> <another-retired-uuid>
 
-edd-catalog-cli --database <database> runtime commander lifecycle reclaim \
+eddington catalog --database <database> runtime commander lifecycle reclaim \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --plan-file <reviewed-plan.json>
 ```

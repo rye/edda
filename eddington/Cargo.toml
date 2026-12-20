@@ -30,6 +30,10 @@ edd-ui = { path = "../edd-ui", optional = true }
 
 serde = {workspace=true,optional=true}
 toml = {version="0.9",optional=true}
+serde_json = {workspace=true,optional=true}
+reqwest = {workspace=true,optional=true}
+edd-reader-client = {path="../edd-reader-client",optional=true}
+edd-galaxy-search = {path="../edd-galaxy-search",optional=true}
 
 [features]
 default = ["services","collector"]
@@ -37,6 +41,10 @@ collector = ["dep:edd-collector"]
 services = [
 	"dep:serde",
 	"dep:toml",
+	"dep:serde_json",
+	"dep:reqwest",
+	"dep:edd-reader-client",
+	"dep:edd-galaxy-search",
 	"dep:edd-ui",
 	"dep:edd-ingest-api",
 	"dep:edd-eddn",
@@ -55,3 +63,6 @@ services = [
 uuid.workspace = true
 serde_json.workspace = true
 tempfile = "3"
+edd-galaxy = {path="../edd-galaxy"}
+edd-test-support = {path="../edd-test-support"}
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }

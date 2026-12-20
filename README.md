@@ -38,7 +38,8 @@ cargo run -- galaxy --help
 
 Run a component directly with its existing flags. For example, use
 `eddington galaxy --root PATH worker` for the projection worker. See the
-[dashboard build and flags](docs/UI-CLI.md), [named roles](docs/NAMED-ROLES.md), [shared configuration](docs/LOCAL-LAUNCH.md)
+[dashboard build and flags](docs/UI-CLI.md), [named roles](docs/NAMED-ROLES.md),
+[peer searches](docs/PEER-SEARCH.md), [shared configuration](docs/LOCAL-LAUNCH.md)
 and [collector-only package](docs/WINDOWS-COLLECTOR-BUILD.md).
 
 ## What it will do

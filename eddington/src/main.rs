@@ -6,6 +6,8 @@ use std::{ffi::OsString, process::ExitCode};
 #[cfg(feature = "services")]
 mod launcher;
 #[cfg(feature = "services")]
+mod peer;
+#[cfg(feature = "services")]
 mod roles;
 
 fn commands() -> Command {
@@ -20,6 +22,7 @@ fn commands() -> Command {
 				"Start a named role (bare eddington runs the configured default)",
 			),
 			("roles", "List configured roles with roles list"),
+			("peer", "Search one configured peer catalog"),
 			("ui", "Serve the bundled React dashboard"),
 			(
 				"ingest-api",
@@ -100,6 +103,8 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 		"collector" => edd_collector::run_cli(input).await?,
 		#[cfg(feature = "collector")]
 		"collector-admin" => edd_collector::run_admin(input)?,
+		#[cfg(feature = "services")]
+		"peer" => peer::run(input).await?,
 		#[cfg(feature = "services")]
 		"ui" => {
 			let settings = edd_config::parse_or_exit(edd_ui::Settings::parse_from(input))?;

@@ -1,9 +1,5 @@
-#![cfg(all(feature = "services", feature = "collector"))]
-use std::{
-	collections::{BTreeMap, BTreeSet},
-	fs,
-	process::Command,
-};
+#![cfg(feature = "clients")]
+use std::{fs, process::Command};
 
 fn cli() -> Command {
 	let mut c = Command::new(env!("CARGO_BIN_EXE_eddington"));
@@ -11,8 +7,10 @@ fn cli() -> Command {
 	c
 }
 
+#[cfg(all(feature = "services", feature = "collector"))]
 #[test]
 fn original_flags_and_help_without_configuration() {
+	use std::collections::{BTreeMap, BTreeSet};
 	let cases: BTreeMap<String, BTreeSet<String>> =
 		serde_json::from_str(include_str!("component-flags.json")).unwrap();
 	let root = String::from_utf8(cli().arg("--help").output().unwrap().stdout).unwrap();
@@ -75,4 +73,49 @@ fn compatibility_launcher_reads_old_config_and_state_without_a_companion() {
 		"{stderr}"
 	);
 	assert!(!path.join(".eddington").exists());
+}
+
+/// Both files supply settings, and the token file they name does not exist, so
+/// a launched client stops before it connects.
+#[test]
+fn launcher_options_work_on_either_side_of_the_client() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path();
+	fs::write(
+		path.join("c.toml"),
+		"[edd-events-client]\nserver='https://example.invalid'",
+	)
+	.unwrap();
+	fs::write(path.join("p.toml"), "[reader]\ntoken_file='absent.token'").unwrap();
+	let run = |line: &str| {
+		let out = cli()
+			.current_dir(path)
+			.args(line.split_whitespace())
+			.output()
+			.unwrap();
+		assert!(!out.status.success(), "{line}");
+		String::from_utf8(out.stderr).unwrap()
+	};
+	let launched = run("--workspace . --config c.toml --profile p.toml events");
+	assert!(!launched.contains("Usage:"), "{launched}");
+	for line in [
+		"--workspace=. --config c.toml --profile p.toml events",
+		"--config c.toml --profile p.toml events",
+		"--profile p.toml --config c.toml events",
+		"--config=c.toml events --profile=p.toml",
+		"events --config c.toml --profile p.toml",
+		"events --workspace=. --profile p.toml --config c.toml",
+	] {
+		assert_eq!(run(line), launched, "{line}");
+	}
+	for line in ["--config c.toml run events", "--config c.toml roles list"] {
+		assert_ne!(run(line), launched, "{line}");
+	}
+	let help = cli()
+		.arg(format!("--workspace={}", path.display()))
+		.args(["mcp", "--", "--help"])
+		.output()
+		.unwrap();
+	assert!(help.status.success());
+	assert!(String::from_utf8_lossy(&help.stdout).contains("--catalog-database"));
 }

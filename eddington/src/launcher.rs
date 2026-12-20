@@ -4,7 +4,10 @@ use clap::{Parser, Subcommand};
 use edd_config::{
 	CATALOG_DATABASE, CATALOG_USER, ConnectionSources, READER_HTTP, READER_SERVER, READER_TOKEN,
 };
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+	ffi::{OsStr, OsString},
+	path::PathBuf,
+};
 
 #[derive(Parser)]
 #[command(
@@ -99,18 +102,52 @@ fn command(args: Args, env: impl Fn(&str) -> Option<OsString>) -> Result<(PathBu
 	Ok((workspace, command))
 }
 
+/// Whether `arg` is a launcher option, and whether its value is the next argument.
+fn launcher_option(arg: &OsStr, names: &[&str]) -> Option<bool> {
+	names.iter().find_map(|name| {
+		let tail = arg.as_encoded_bytes().strip_prefix(name.as_bytes())?;
+		(tail.is_empty() || tail.starts_with(b"=")).then_some(tail.is_empty())
+	})
+}
+
+/// Split off the leading launcher options and their values.
+fn split_options(args: &[OsString]) -> (&[OsString], &[OsString]) {
+	let mut index = 0;
+	while let Some(separate) = args
+		.get(index)
+		.and_then(|arg| launcher_option(arg, &[LAUNCHER_ONLY, SHARED].concat()))
+	{
+		index += 1 + usize::from(separate);
+	}
+	args.split_at(index.min(args.len()))
+}
+
+/// Options that no component has.
+const LAUNCHER_ONLY: &[&str] = &["--workspace", "--bin-dir"];
+/// Options that the components, and other commands, accept too.
+const SHARED: &[&str] = &["--config", "--profile"];
+
+/// Whether the launcher handles these arguments, rather than a component's own
+/// parser. Only the first argument that is not a launcher option can name the
+/// client, so `--config FILE run mcp` is not a launch.
 pub fn requested(args: &[OsString]) -> bool {
-	let is_client =
-		|arg: &OsString| matches!(arg.to_str(), Some("mcp" | "mcp-preflight" | "events"));
-	(args.len() == 1 && is_client(&args[0]))
-		|| (args.first().is_some_and(is_client)
-			&& args
-				.iter()
-				.any(|a| a == "--" || a == "--workspace" || a == "--bin-dir"))
-		|| (args
-			.first()
-			.is_some_and(|a| a == "--config" || a.to_string_lossy().starts_with("--config="))
-			&& args.iter().skip(1).any(is_client))
+	let (leading, rest) = split_options(args);
+	let is_client = rest
+		.first()
+		.is_some_and(|arg| matches!(arg.to_str(), Some("mcp" | "mcp-preflight" | "events")));
+	if !is_client {
+		// The launcher's parser explains a missing or wrong client. `--config`
+		// alone does not select it.
+		return leading.first().is_some_and(|arg| {
+			launcher_option(arg, &[LAUNCHER_ONLY, &["--profile"]].concat()).is_some()
+		});
+	}
+	let tail = &rest[1..];
+	!leading.is_empty()
+		|| split_options(tail).1.is_empty()
+		|| tail
+			.iter()
+			.any(|arg| arg == "--" || launcher_option(arg, LAUNCHER_ONLY).is_some())
 }
 
 pub fn translate(input: Vec<OsString>) -> Result<Vec<OsString>> {
@@ -162,6 +199,55 @@ mod tests {
 	impl Drop for Workspace {
 		fn drop(&mut self) {
 			let _ = fs::remove_dir_all(&self.0);
+		}
+	}
+
+	#[test]
+	fn routes_launcher_syntax_and_leaves_other_commands_alone() {
+		for (line, launches) in [
+			// Development defaults apply when only launcher options are given.
+			("mcp", true),
+			("mcp-preflight", true),
+			("events", true),
+			("--workspace /repo mcp", true),
+			("--workspace=/repo mcp", true),
+			("--bin-dir=bin events", true),
+			("--config c --profile p events", true),
+			("--profile p --config c events", true),
+			("--config=c --profile=p events", true),
+			("--config c mcp -- --no-config", true),
+			("mcp --workspace /repo", true),
+			("mcp --workspace=/repo", true),
+			("events --bin-dir=bin", true),
+			("events --config c --profile p", true),
+			("events --profile=p --config=c", true),
+			("--config c events --profile p", true),
+			("events --config c -- --speak", true),
+			// The launcher's parser reports these.
+			("--workspace=/repo", true),
+			("--workspace=/repo --help", true),
+			("--profile p", true),
+			// Component options select the component's own parser.
+			("mcp --help", false),
+			("mcp preflight --config c", false),
+			("events --speak", false),
+			("events --config c --speak", false),
+			("mcp --server https://api.example.test --config=c", false),
+			// Other commands, even when an argument is named like a client.
+			("", false),
+			("--help", false),
+			("help mcp", false),
+			("catalog --config c", false),
+			("--config c", false),
+			("--config mcp", false),
+			("--config c run mcp", false),
+			("--config=c run events", false),
+			("--config c roles list", false),
+			("run mcp --config c", false),
+			("--workspaces=/repo mcp", false),
+		] {
+			let args: Vec<_> = line.split_whitespace().map(OsString::from).collect();
+			assert_eq!(requested(&args), launches, "{line}");
 		}
 	}
 

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use clap::Parser;
-use edd_config::{Bindings, READER_HTTP, READER_SERVER, READER_TOKEN};
+use edd_config::{Bindings, ConnectionSources, READER_HTTP, READER_SERVER, READER_TOKEN};
 use reqwest::Url;
 use std::{
 	ffi::OsString,
@@ -77,10 +77,18 @@ impl Settings {
 	/// Returns an error if an option, the configuration file or a value is
 	/// invalid. Help and version requests are `clap::Error`s.
 	pub fn parse_from(input: Vec<OsString>) -> Result<Self> {
+		Self::parse_in(Path::new(""), input, |key| std::env::var_os(key))
+	}
+
+	fn parse_in(
+		directory: &Path,
+		input: Vec<OsString>,
+		env: impl Fn(&str) -> Option<OsString>,
+	) -> Result<Self> {
 		let input: Vec<_> = input.into_iter().map(trusted_flag).collect();
 		let args: Args = edd_config::try_parse_profile_from(
 			"edd-ui",
-			Path::new(""),
+			directory,
 			input.clone(),
 			Bindings {
 				root: &[
@@ -90,15 +98,15 @@ impl Settings {
 				],
 				subcommand: None,
 			},
-			|key| std::env::var_os(key),
+			&env,
 		)?;
-		let files = Files::read(&input)?;
+		let files = Files::read(directory, &input[1..], &env)?;
 		if args.dashboard_sync_dir.is_some() {
 			eprintln!(
 				"warning: dashboard_sync_dir has no effect in edd-ui; set it in [edd-ingest-api]"
 			);
 		}
-		// The shared parser cannot pass on a `false`, so look for one in the files.
+		// The shared parser cannot pass on a `false`, so look for one in the file it used.
 		let trusted_devices = if args.dashboard_trusted_devices {
 			!files.distrusted || input.iter().any(|arg| arg == TRUSTED)
 		} else {
@@ -199,88 +207,47 @@ impl Database {
 /// Settings that the shared parser cannot supply.
 #[derive(Default)]
 struct Files {
-	/// A file that applies to this program turns trusted devices off.
+	/// The program's own settings turn trusted devices off.
 	distrusted: bool,
 	/// `[edd-ingest-api]`'s database, used when the dashboard names none.
 	api_database: Database,
 }
 
 impl Files {
-	fn read(input: &[OsString]) -> Result<Self> {
-		let options: Vec<_> = input.iter().take_while(|arg| *arg != "--").collect();
-		if options.iter().any(|arg| *arg == "--no-config") {
-			return Ok(Self::default());
-		}
-		let selected = options
-			.iter()
-			.enumerate()
-			.find_map(|(index, arg)| {
-				if *arg == "--config" {
-					return options.get(index + 1).map(PathBuf::from);
-				}
-				arg.to_str()?.strip_prefix("--config=").map(PathBuf::from)
-			})
-			.or_else(|| edd_config::environment("EDDINGTON_CONFIG").map(PathBuf::from));
-		let shared = match selected {
-			Some(path) => Some(path),
-			None => edd_config::discover_shared(Path::new(""))?,
+	/// Uses the shared parser's file selection, so that a file it did not choose
+	/// has no effect.
+	fn read(
+		directory: &Path,
+		args: &[OsString],
+		env: &impl Fn(&str) -> Option<OsString>,
+	) -> Result<Self> {
+		let sources = ConnectionSources::for_launch("edd-ui", directory, args, env)?;
+		let mut files = Self {
+			distrusted: sources
+				.config_value(&TRUSTED[2..])
+				.and_then(toml::Value::as_bool)
+				== Some(false),
+			..Self::default()
 		};
-		let mut files = Self::default();
-		if let Some(path) = shared {
-			let table = read(&path)?;
-			files.distrusted = distrusts(&table)
-				|| ["edd-ui", "edda-ui"]
-					.iter()
-					.filter_map(|name| table.get(*name)?.as_table())
-					.any(distrusts);
-			if let Some(api) = ["edd-ingest-api", "edda-ingest-api"]
-				.iter()
-				.find_map(|name| table.get(*name)?.as_table())
-			{
-				let text = |key: &str| api.get(key).and_then(|v| v.as_str()).map(str::to_owned);
-				files.api_database = Database {
-					name: text("dashboard_database"),
-					user: text("dashboard_maintenance_user"),
-					host: text("dashboard_database_host"),
-					port: api
-						.get("dashboard_database_port")
-						.map(|port| {
-							port.as_integer()
-								.and_then(|port| u16::try_from(port).ok())
-								.filter(|port| *port != 0)
-								.context("invalid dashboard database port")
-						})
-						.transpose()?,
-				};
-			}
-		}
-		// Per-application files that the shared parser may fall back to.
-		for path in [
-			"config.toml",
-			"edd-ui/config.toml",
-			"apps/edd-ui/config.toml",
-			"edda-ui/config.toml",
-			"apps/edda-ui/config.toml",
-		] {
-			let path = Path::new(path);
-			if path.is_file() {
-				files.distrusted |= distrusts(&read(path)?);
-			}
+		if let Some(api) = sources.application_table("edd-ingest-api") {
+			let text = |key: &str| api.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+			files.api_database = Database {
+				name: text("dashboard_database"),
+				user: text("dashboard_maintenance_user"),
+				host: text("dashboard_database_host"),
+				port: api
+					.get("dashboard_database_port")
+					.map(|port| {
+						port.as_integer()
+							.and_then(|port| u16::try_from(port).ok())
+							.filter(|port| *port != 0)
+							.context("invalid dashboard database port")
+					})
+					.transpose()?,
+			};
 		}
 		Ok(files)
 	}
-}
-
-fn distrusts(table: &toml::Table) -> bool {
-	table.iter().any(|(key, value)| {
-		key.replace('-', "_") == "dashboard_trusted_devices" && value.as_bool() == Some(false)
-	})
-}
-
-fn read(path: &Path) -> Result<toml::Table> {
-	// Diagnostics leave out the content. The shared parser has checked the size.
-	let source = std::fs::read_to_string(path).context("cannot read the configuration file")?;
-	toml::from_str(&source).map_err(|_| anyhow::anyhow!("invalid configuration file"))
 }
 
 #[cfg(test)]
@@ -335,6 +302,66 @@ mod tests {
 				.unwrap()
 				.trusted_devices
 		);
+	}
+
+	#[test]
+	fn only_the_selected_configuration_counts() {
+		let directory = tempfile::tempdir().unwrap();
+		let root = directory.path();
+		let write = |name: &str, text: &str| {
+			let path = root.join(name);
+			std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+			std::fs::write(path, text).unwrap();
+		};
+		let parse = |args: &[&str], env: Option<&str>| {
+			Settings::parse_in(
+				root,
+				["edd-ui"].iter().chain(args).map(OsString::from).collect(),
+				|key| {
+					env.filter(|_| key == "EDDINGTON_CONFIG")
+						.map(OsString::from)
+				},
+			)
+		};
+		let api = "[edd-ingest-api]\ndashboard_database = 'example'\n\
+			dashboard_maintenance_user = 'operator'\n";
+		write(
+			"on.toml",
+			&format!("{api}[edd-ui]\nbind = '127.0.0.1:9000'"),
+		);
+		write("off.toml", "[edd-ui]\ndashboard_trusted_devices = false");
+		write("other.toml", api);
+
+		// Neither a stale nor a malformed file that was not selected matters.
+		for stale in ["dashboard_trusted_devices = false", "not TOML"] {
+			for name in ["config.toml", "edd-ui/config.toml", "eddington.toml"] {
+				write(name, stale);
+			}
+			for (args, env) in [
+				(&["--config", "on.toml"][..], None),
+				(&["--config=on.toml"], Some("off.toml")),
+				(&[], Some("on.toml")),
+			] {
+				let settings = parse(args, env).unwrap();
+				assert!(settings.trusted_devices, "{args:?}");
+				assert_eq!(settings.database.unwrap().name.unwrap(), "example");
+			}
+			let settings = parse(&["--config", "off.toml"], None).unwrap();
+			assert!(!settings.trusted_devices);
+			assert!(parse(&["--no-config"], None).unwrap().trusted_devices);
+		}
+		assert!(parse(&[], None).is_err());
+
+		// Without its own table, the program falls back to its separate file.
+		std::fs::remove_file(root.join("config.toml")).unwrap();
+		write("edd-ui/config.toml", "dashboard_trusted_devices = false");
+		let settings = parse(&["--config", "other.toml"], None).unwrap();
+		assert!(!settings.trusted_devices);
+		assert_eq!(settings.database.unwrap().name.unwrap(), "example");
+		// `config.toml` comes first, so the separate file is not read.
+		write("config.toml", "bind = '127.0.0.1:9001'");
+		let settings = parse(&["--config", "other.toml"], None).unwrap();
+		assert!(settings.trusted_devices);
 	}
 
 	#[test]

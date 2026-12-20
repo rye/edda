@@ -4,6 +4,8 @@
 
 The bridge uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk), pinned to [`rmcp` 3.7.0](https://docs.rs/rmcp/3.7.0/rmcp/) with server, schema/macros and stdio transport support. The dependency version was verified against primary SDK documentation on 25 October 2026. The proof exercises the legacy initialize lifecycle with protocol `2025-11-25`; the SDK performs version negotiation.
 
+For remote access to the same tools, see [private stdio tunnel](PRIVATE-MCP-TUNNEL.md).
+
 ## Configure a local stdio client
 
 This example uses Claude Desktop on macOS. It assumes the Edda API is already

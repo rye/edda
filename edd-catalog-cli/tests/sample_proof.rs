@@ -1,5 +1,7 @@
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "support/sample_check.rs"]
 mod sample_check;
 use anyhow::{Context, Result, ensure};
@@ -31,7 +33,7 @@ impl Drop for Temp {
 async fn cli(database: &str, args: &[&str], success: bool) -> Result<Output> {
 	let output = tokio::time::timeout(
 		Duration::from_secs(15),
-		Command::new(env!("CARGO_BIN_EXE_edd-catalog-cli"))
+		Command::from(eddington::command("catalog"))
 			.args(["--database", database])
 			.args(args)
 			.stdin(Stdio::null())

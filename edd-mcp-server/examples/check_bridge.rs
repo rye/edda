@@ -36,9 +36,15 @@ async fn main() -> Result<()> {
 		args.allow_insecure_http,
 		args.timeout_seconds,
 	)?;
-	let binary = bridge_check::sibling_binary().await?;
+	let path = std::env::current_exe()?
+		.parent()
+		.and_then(std::path::Path::parent)
+		.ok_or_else(|| anyhow::anyhow!("cannot locate the Cargo profile directory"))?
+		.join(format!("eddington{}", std::env::consts::EXE_SUFFIX));
+	let mut binary = tokio::process::Command::new(path);
+	binary.arg("mcp");
 	let output = bridge_check::read_once(
-		&binary,
+		binary,
 		&args.server,
 		&args.reader_token_file,
 		args.allow_insecure_http,

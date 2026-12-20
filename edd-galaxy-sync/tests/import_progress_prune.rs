@@ -1,3 +1,5 @@
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::Value;
@@ -9,7 +11,7 @@ async fn prune(url: &str, args: &[&str]) -> Result<Value> {
 	let root = tempfile::tempdir()?;
 	let output = tokio::time::timeout(
 		Duration::from_secs(30),
-		Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"))
+		Command::from(eddington::command("galaxy"))
 			.arg("--root")
 			.arg(root.path())
 			.args(["--database-url", url, "import-progress", "prune"])

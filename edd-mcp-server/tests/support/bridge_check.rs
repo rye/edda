@@ -3,13 +3,7 @@
 #![allow(dead_code)]
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{
-	fs::File,
-	io::Read,
-	path::{Path, PathBuf},
-	process::Stdio,
-	time::Duration,
-};
+use std::{fs::File, io::Read, path::Path, process::Stdio, time::Duration};
 use tokio::{
 	io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader},
 	process::{Child, ChildStdin, ChildStdout, Command},
@@ -99,45 +93,6 @@ pub fn validate_config(
 	Ok(())
 }
 
-pub async fn sibling_binary() -> Result<PathBuf> {
-	// Offline metadata honors the repository's configured Cargo target path.
-	// This never builds, downloads or chooses a caller-supplied executable.
-	let output = tokio::time::timeout(
-		Duration::from_secs(10),
-		Command::new(env!("CARGO"))
-			.args([
-				"metadata",
-				"--offline",
-				"--no-deps",
-				"--format-version",
-				"1",
-			])
-			.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-			.kill_on_drop(true)
-			.output(),
-	)
-	.await
-	.context("local Cargo metadata deadline exceeded")??;
-	ensure!(
-		output.status.success() && output.stdout.len() <= MAX_LINE_BYTES,
-		"unable to read bounded local Cargo target metadata"
-	);
-	let metadata: Value =
-		serde_json::from_slice(&output.stdout).context("invalid local Cargo target metadata")?;
-	let path = PathBuf::from(
-		metadata["target_directory"]
-			.as_str()
-			.context("local Cargo target directory missing")?,
-	)
-	.join("debug")
-	.join(format!("edd-mcp-server{}", std::env::consts::EXE_SUFFIX));
-	ensure!(
-		path.is_file(),
-		"build the MCP binary first: cargo build -p edd-mcp-server"
-	);
-	Ok(path)
-}
-
 async fn line<R: AsyncBufRead + Unpin>(input: &mut R) -> Result<Vec<u8>> {
 	let mut bytes = Vec::new();
 	loop {
@@ -170,12 +125,11 @@ pub struct Client {
 }
 impl Client {
 	pub async fn start(
-		binary: &Path,
+		mut command: Command,
 		server: &str,
 		reader_token_file: &Path,
 		allow_insecure_http: bool,
 	) -> Result<Self> {
-		let mut command = Command::new(binary);
 		command
 			.args(["--server", server, "--token-file"])
 			.arg(reader_token_file);
@@ -403,14 +357,14 @@ pub fn summary(context: &Value, wait: &Value) -> Result<Value> {
 }
 
 pub async fn read_once(
-	binary: &Path,
+	command: Command,
 	server: &str,
 	token_file: &Path,
 	allow_insecure_http: bool,
 	seconds: u64,
 ) -> Result<Value> {
 	validate_config(server, token_file, allow_insecure_http, seconds)?;
-	let mut client = Client::start(binary, server, token_file, allow_insecure_http).await?;
+	let mut client = Client::start(command, server, token_file, allow_insecure_http).await?;
 	let result = async {
 		let discovery = client
 			.result("tools/list", json!({}), Duration::from_secs(5))

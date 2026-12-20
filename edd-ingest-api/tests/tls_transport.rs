@@ -2,6 +2,8 @@
 #![cfg(unix)]
 #[path = "../../edd-http/tests/support/mod.rs"]
 mod certificates;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, process::Stdio, time::Duration};
@@ -20,7 +22,7 @@ async fn https_api_preserves_audience_checks_and_durable_idempotent_receipts() -
 	let reserved = TcpListener::bind("127.0.0.1:0").await?;
 	let address = reserved.local_addr()?;
 	drop(reserved);
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"));
+	let mut command = Command::from(eddington::command("ingest-api"));
 	command
 		.env_clear()
 		.args([

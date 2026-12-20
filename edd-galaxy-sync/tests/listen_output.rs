@@ -2,6 +2,8 @@
 //! another process blocks the queue, so the wording and its place are fixed.
 #![cfg(unix)]
 
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result};
 use edd_eddn::spool::{Reader, initialize};
 use flate2::{Compression, write::ZlibEncoder};
@@ -22,7 +24,7 @@ use zeromq::{PubSocket, Socket, SocketSend};
 /// `listen` on the spool in `root`, with its output in `root/log`.
 fn listen(root: &Path, endpoint: &str, patience: &str) -> Result<Child> {
 	let output = fs::File::create(root.join("log"))?;
-	Ok(Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"))
+	Ok(Command::from(eddington::command("galaxy"))
 		.args(["--no-config", "--root"])
 		.arg(root)
 		.args(["listen", "--endpoint", endpoint])

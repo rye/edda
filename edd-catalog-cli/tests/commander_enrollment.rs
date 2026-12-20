@@ -1,5 +1,7 @@
 //! Rust operator CLI composition, with an owned local socket and no live names.
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Result, ensure};
 use edd_runtime::{CommanderCapability, commander_operator::Command as CommanderCommand};
 use edd_test_support::IsolatedPostgres;
@@ -22,7 +24,7 @@ async fn login_operation(
 	profile: uuid::Uuid,
 	operation: &str,
 ) -> Result<Output> {
-	let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-catalog-cli"));
+	let mut command = tokio::process::Command::from(eddington::command("catalog"));
 	command
 		.env_clear()
 		.env("PGHOST", cluster.socket_dir())
@@ -119,7 +121,7 @@ async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_p
 	// The lifecycle dispatcher must authorize before opening any operator
 	// document or archive selected by an unprivileged command invocation.
 	let private_path = cluster.root().join("PRIVATE_CLI_PATH_MUST_NOT_BE_OPENED");
-	let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-catalog-cli"));
+	let mut command = tokio::process::Command::from(eddington::command("catalog"));
 	command
 		.env_clear()
 		.env("PGHOST", cluster.socket_dir())
@@ -149,7 +151,7 @@ async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_p
 		"lifecycle CLI observed operator paths before authorization"
 	);
 	for action in ["setup-abort-builds", "plan-abort", "abort"] {
-		let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-catalog-cli"));
+		let mut command = tokio::process::Command::from(eddington::command("catalog"));
 		command
 			.env_clear()
 			.env("PGHOST", cluster.socket_dir())
@@ -187,7 +189,7 @@ async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_p
 		);
 	}
 	for action in ["setup", "plan", "upgrade"] {
-		let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-catalog-cli"));
+		let mut command = tokio::process::Command::from(eddington::command("catalog"));
 		command
 			.env_clear()
 			.env("PGHOST", cluster.socket_dir())
@@ -251,7 +253,7 @@ async fn operator_command(
 	database: &edd_test_support::IsolatedDatabase,
 	args: Vec<String>,
 ) -> Result<Value> {
-	let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-catalog-cli"));
+	let mut command = tokio::process::Command::from(eddington::command("catalog"));
 	command
 		.env_clear()
 		.env("PGHOST", cluster.socket_dir())

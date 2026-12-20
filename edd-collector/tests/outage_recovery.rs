@@ -1,5 +1,7 @@
 //! Bounded owned-process outage/backpressure proof; no live journals/server.
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use axum::{
 	Json, Router,
@@ -50,7 +52,7 @@ impl Fixture {
 		self.0.join("state")
 	}
 	fn command(&self, server: &str, once: bool) -> Command {
-		let mut command = Command::new(env!("CARGO_BIN_EXE_edd-collector"));
+		let mut command = Command::from(eddington::command("collector"));
 		command
 			.args([
 				"--server",

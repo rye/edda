@@ -4,7 +4,6 @@ use std::{io::Read, process::Stdio};
 use tokio::process::{Child, Command};
 
 pub(super) fn importer(
-	bins: &combined_workload_support::Binaries,
 	cluster: &IsolatedPostgres,
 	database: &str,
 	login: &str,
@@ -16,7 +15,7 @@ pub(super) fn importer(
 		.write(true)
 		.mode(0o600)
 		.open(root.join(format!("{label}.log")))?;
-	Ok(Command::new(&bins.importer)
+	Ok(Command::from(eddington::command("import-work"))
 		.env_clear()
 		.env("PGHOST", cluster.socket_dir())
 		.env("PGPORT", cluster.options().get_port().to_string())
@@ -139,7 +138,6 @@ async fn checkpoint_waiting(db: &mut PgConnection, fault: Fault) -> Result<bool>
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
 )]
 async fn run(fault: Fault) -> Result<()> {
-	let bins = binaries().await?;
 	let mut cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
 	let mut admin = database.connect().await?;
@@ -177,13 +175,13 @@ async fn run(fault: Fault) -> Result<()> {
 	let mut reader =
 		PgConnection::connect_with(&database.options().username(&reader_login)).await?;
 	let mut children = Children::new(root.clone());
-	let base = children.start_api(&bins.api, Some(&config)).await?;
+	let base = children.start_api(Some(&config)).await?;
 	let http = reqwest::Client::builder()
 		.timeout(Duration::from_secs(2))
 		.redirect(reqwest::redirect::Policy::none())
 		.no_proxy()
 		.build()?;
-	children.start_collector(&bins.collector, &base)?;
+	children.start_collector(&base)?;
 	// Both owned faults occur at the final transaction checkpoint without
 	// rewriting leases, work outcomes or source identity.
 	if fault == Fault::Crash {
@@ -203,14 +201,7 @@ async fn run(fault: Fault) -> Result<()> {
 		sqlx::raw_sql("CREATE FUNCTION edda_ingestion.combined_pause() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp SET work_mem='64kB' AS $$ BEGIN IF NEW.fence=1 THEN PERFORM pg_catalog.pg_advisory_xact_lock(7819400001234::bigint); BEGIN PERFORM n FROM pg_catalog.generate_series(1,2000000) n ORDER BY n DESC; EXCEPTION WHEN configuration_limit_exceeded THEN RAISE LOG 'combined_native_temp_limit_failure'; RAISE; END; ELSE PERFORM pg_catalog.pg_advisory_xact_lock(7819400001235::bigint); END IF; RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.combined_pause() FROM PUBLIC; CREATE TRIGGER combined_pause BEFORE UPDATE ON edda_ingestion.attempt FOR EACH ROW WHEN (NEW.state='complete') EXECUTE FUNCTION edda_ingestion.combined_pause();")
             .execute(&mut admin).await?;
 	}
-	let mut failed = importer(
-		&bins,
-		&cluster,
-		database.name(),
-		&login,
-		root,
-		"fault-importer",
-	)?;
+	let mut failed = importer(&cluster, database.name(), &login, root, "fault-importer")?;
 	tokio::time::timeout(Duration::from_secs(8), async {
 		loop {
 			ensure!(
@@ -326,14 +317,7 @@ async fn run(fault: Fault) -> Result<()> {
 		);
 		sqlx::raw_sql("DROP TRIGGER combined_pause ON edda_ingestion.attempt; DROP FUNCTION edda_ingestion.combined_pause();")
         .execute(&mut admin).await?;
-		importer(
-			&bins,
-			&cluster,
-			database.name(),
-			&login,
-			root,
-			"recovery-importer",
-		)?
+		importer(&cluster, database.name(), &login, root, "recovery-importer")?
 	} else {
 		// The same process must claim its normal delayed retry. Its second
 		// checkpoint waits only to keep the post-failure read phase observable.

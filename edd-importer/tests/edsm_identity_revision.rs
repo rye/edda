@@ -1,5 +1,7 @@
 //! Actual extract/manifest, restricted importer and retained revision evidence.
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
@@ -93,7 +95,7 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 	let staging = resources.policy.staging_root.join("edsm5-stage");
 	let output = tokio::time::timeout(
 		Duration::from_secs(15),
-		tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-importer"))
+		tokio::process::Command::from(eddington::command("import"))
 			.env_clear()
 			.env("PGHOST", cluster.socket_dir())
 			.env("PGPORT", "55432")

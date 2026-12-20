@@ -1,5 +1,7 @@
 //! Actual owned HTTP process: authenticate before upload, finite slow-input slots.
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Result, ensure};
 use edd_journal_protocol::{JournalBatch, JournalRecord, event_id};
 use serde_json::Value;
@@ -62,7 +64,7 @@ async fn auth_precedes_body_and_slow_uploads_cannot_fill_the_persistence_queue()
 	let address = reserved.local_addr()?;
 	drop(reserved);
 	let base = format!("http://{address}");
-	let mut child = Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"))
+	let mut child = Command::from(eddington::command("ingest-api"))
 		.env_clear()
 		.args(["--bind", &address.to_string(), "--data-dir"])
 		.arg(root.0.join("store"))

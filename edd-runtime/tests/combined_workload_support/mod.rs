@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+use crate::eddington;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -11,46 +12,6 @@ use std::{
 	time::{Duration, Instant},
 };
 
-pub struct Binaries {
-	pub api: PathBuf,
-	pub collector: PathBuf,
-	pub importer: PathBuf,
-}
-pub async fn binaries() -> Result<Binaries> {
-	let mut command = tokio::process::Command::new(env!("CARGO"));
-	command
-		.args([
-			"metadata",
-			"--offline",
-			"--no-deps",
-			"--format-version",
-			"1",
-		])
-		.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-		.kill_on_drop(true);
-	let output = tokio::time::timeout(Duration::from_secs(10), command.output()).await??;
-	ensure!(
-		output.status.success() && output.stdout.len() <= 4 * 1024 * 1024,
-		"local Cargo metadata unavailable"
-	);
-	let metadata: Value = serde_json::from_slice(&output.stdout)?;
-	let root = Path::new(
-		metadata["target_directory"]
-			.as_str()
-			.context("target directory missing")?,
-	)
-	.join("debug");
-	let bins = Binaries {
-		api: root.join("edd-ingest-api"),
-		collector: root.join("edd-collector"),
-		importer: root.join("edd-import-work"),
-	};
-	ensure!(
-		bins.api.is_file() && bins.collector.is_file() && bins.importer.is_file(),
-		"build local binaries first: cargo build -p edd-ingest-api -p edd-collector -p edd-importer --bins"
-	);
-	Ok(bins)
-}
 struct LoggedChild {
 	child: Child,
 	log: PathBuf,
@@ -85,8 +46,8 @@ impl Children {
 		});
 		Ok(())
 	}
-	pub async fn start_api(&mut self, binary: &Path, sql_config: Option<&Path>) -> Result<String> {
-		let mut command = Command::new(binary);
+	pub async fn start_api(&mut self, sql_config: Option<&Path>) -> Result<String> {
+		let mut command = eddington::command("ingest-api");
 		command
 			.env_clear()
 			.args([
@@ -132,8 +93,8 @@ impl Children {
 		})
 		.await?
 	}
-	pub fn start_collector(&mut self, binary: &Path, base: &str) -> Result<()> {
-		let mut command = Command::new(binary);
+	pub fn start_collector(&mut self, base: &str) -> Result<()> {
+		let mut command = eddington::command("collector");
 		command
 			.env_clear()
 			.args([
@@ -155,12 +116,11 @@ impl Children {
 	}
 	pub fn start_importer(
 		&mut self,
-		binary: &Path,
 		cluster: &IsolatedPostgres,
 		database: &str,
 		login: &str,
 	) -> Result<()> {
-		let mut command = Command::new(binary);
+		let mut command = eddington::command("import-work");
 		command
 			.env_clear()
 			.env("PGHOST", cluster.socket_dir())

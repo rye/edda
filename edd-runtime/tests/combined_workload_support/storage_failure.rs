@@ -4,7 +4,6 @@ use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use tokio::process::{Child, Command};
 
 fn extract(
-	binary: &Path,
 	cluster: &IsolatedPostgres,
 	database: &str,
 	root: &Path,
@@ -20,7 +19,7 @@ fn extract(
 		} else {
 			"retry-extract.log"
 		}))?;
-	let mut command = Command::new(binary);
+	let mut command = Command::from(eddington::command("import"));
 	command
 		.env_clear()
 		.env("LC_ALL", "C")
@@ -124,9 +123,6 @@ async fn extractor_write_failure_preserves_reservation_and_private_progress_then
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
 )]
 async fn run() -> Result<()> {
-	let bins = binaries().await?;
-	let extractor = bins.importer.with_file_name("edd-importer");
-	ensure!(extractor.is_file(), "build edd-importer --bins first");
 	let mut cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
 	let mut admin = database.connect().await?;
@@ -155,8 +151,8 @@ async fn run() -> Result<()> {
 	edd_runtime::authorize_login(&mut admin, &reader_login, "reader").await?;
 	let config = prepare_sql(&mut admin, &root, &cluster, &database).await?;
 	let mut children = Children::new(root.clone());
-	let base = children.start_api(&bins.api, Some(&config)).await?;
-	children.start_collector(&bins.collector, &base)?;
+	let base = children.start_api(Some(&config)).await?;
+	children.start_collector(&base)?;
 	let http = reqwest::Client::builder()
 		.timeout(Duration::from_secs(2))
 		.no_proxy()
@@ -170,7 +166,7 @@ async fn run() -> Result<()> {
 		unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) } == 0,
 		"create owned gated input"
 	);
-	let mut failed = extract(&extractor, &cluster, database.name(), &root, &fifo, true)?;
+	let mut failed = extract(&cluster, database.name(), &root, &fifo, true)?;
 	let mut gate = open_gate(&fifo, &mut failed).await?;
 	gate.write_all(b"[\n")?;
 	ensure!(root.join("staging/prepared-output/systems.jsonl").is_file());
@@ -237,7 +233,7 @@ async fn run() -> Result<()> {
 	ensure!(edd_ingestion::observe_resources(&mut admin).await?["allowed"] == true);
 	let input = root.join("retry-input.json");
 	fs::write(&input, format!("[\n{payload}"))?;
-	let mut retry = extract(&extractor, &cluster, database.name(), &root, &input, false)?;
+	let mut retry = extract(&cluster, database.name(), &root, &input, false)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(8), retry.wait())
 			.await??
@@ -260,7 +256,6 @@ async fn run() -> Result<()> {
 		.context("job absent")?
 		.to_owned();
 	let mut worker = recovery::importer(
-		&bins,
 		&cluster,
 		database.name(),
 		&login,

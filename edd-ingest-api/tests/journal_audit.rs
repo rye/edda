@@ -1,9 +1,7 @@
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use serde_json::{Value, json};
-use std::{
-	fs,
-	path::PathBuf,
-	process::{Command, Output},
-};
+use std::{fs, path::PathBuf, process::Output};
 struct Fixture(PathBuf);
 impl Fixture {
 	fn new() -> Self {
@@ -22,7 +20,7 @@ impl Fixture {
 		fs::write(self.0.join("Journal.synthetic.log"), bytes).unwrap();
 	}
 	fn run(&self, args: &[&str]) -> Output {
-		Command::new(env!("CARGO_BIN_EXE_edd-journal-audit"))
+		eddington::command("journal-audit")
 			.env_clear()
 			.arg("--journal-dir")
 			.arg(&self.0)

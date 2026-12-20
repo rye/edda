@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod fixture;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
@@ -31,7 +33,7 @@ impl Drop for Temp {
 }
 const TOKEN: &str = "synthetic-cache-process-authentication-token";
 fn command(database: &str, token: &std::path::Path) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-cache-controller"));
+	let mut command = Command::from(eddington::command("cache-controller"));
 	command
 		.args([
 			"--database",

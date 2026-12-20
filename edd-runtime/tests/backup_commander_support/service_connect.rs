@@ -367,8 +367,7 @@ async fn cli(
 	document: &Path,
 	output: &Path,
 ) -> Result<std::process::Output> {
-	let binary = private::binary("edd-catalog-cli").await?;
-	let mut command = tokio::process::Command::new(binary);
+	let mut command = tokio::process::Command::from(eddington::command("catalog"));
 	command
 		.env_clear()
 		.env("PGHOST", cluster.socket_dir())
@@ -398,7 +397,7 @@ async fn cli(
 }
 
 #[tokio::test]
-#[ignore = "owned actual backup CLI authorization/format4 proof; build edd-catalog-cli first"]
+#[ignore = "owned actual backup CLI authorization/format4 proof; build eddington first"]
 async fn actual_backup_cli_audits_operator_before_documents_and_captures_only_explicit_services()
 -> Result<()> {
 	let mut f = Fixture::new().await?;

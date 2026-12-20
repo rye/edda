@@ -1,5 +1,7 @@
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
@@ -84,7 +86,6 @@ fn request(policy: &str) -> Request {
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
 )]
 async fn api_replay(root: &Path, archive: &private::Archive) -> Result<()> {
-	let binary = private::binary("edd-ingest-api").await?;
 	let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
 	let address = listener.local_addr()?;
 	drop(listener);
@@ -96,7 +97,7 @@ async fn api_replay(root: &Path, archive: &private::Archive) -> Result<()> {
 	private::private_write(&reader_file, reader.as_bytes())?;
 	let log = root.join("replay-api.err");
 	private::private_write(&log, b"")?;
-	let mut child = tokio::process::Command::new(binary)
+	let mut child = tokio::process::Command::from(eddington::command("ingest-api"))
 		.env_clear()
 		.args([
 			"--bind",

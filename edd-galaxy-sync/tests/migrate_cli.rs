@@ -1,8 +1,9 @@
 //! The commands that prepare the database of a root, and show its state.
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
-use std::process::Command;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL command proof"]
@@ -17,7 +18,7 @@ async fn migrate_prepares_a_database_and_status_reports_it() -> Result<()> {
 		.append_pair("user", database.options().get_username());
 	let directory = tempfile::tempdir()?;
 	let run = |arguments: &[&str]| -> Result<Vec<Value>> {
-		let output = Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"))
+		let output = eddington::command("galaxy")
 			.arg("--root")
 			.arg(directory.path().join("root"))
 			.args(["--database-url", url.as_str()])

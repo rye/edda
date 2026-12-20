@@ -1,3 +1,5 @@
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -33,7 +35,7 @@ struct Fixture {
 }
 
 fn command(root: &Path, database: &str) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"));
+	let mut command = Command::from(eddington::command("galaxy"));
 	command
 		.arg("--root")
 		.arg(root)

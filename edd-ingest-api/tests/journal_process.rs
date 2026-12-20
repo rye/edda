@@ -1,6 +1,8 @@
 //! Explicit real-process acceptance with synthetic journals and no speech.
-//! Build sibling binaries first: cargo build -p edd-collector -p edd-events-client.
+//! Build the executable first: cargo build -p eddington.
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -98,62 +100,18 @@ impl Drop for LoggedChild {
 	}
 }
 
-struct Binaries {
-	collector: PathBuf,
-	events: PathBuf,
-}
-impl Binaries {
-	async fn locate() -> Result<Self> {
-		// Cargo's configured shared target directory is not necessarily ./target.
-		// This reads metadata only and never recursively builds or downloads.
-		let mut command = tokio::process::Command::new(env!("CARGO"));
-		command
-			.args([
-				"metadata",
-				"--no-deps",
-				"--offline",
-				"--format-version",
-				"1",
-			])
-			.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-			.kill_on_drop(true);
-		let output = tokio::time::timeout(Duration::from_secs(10), command.output()).await??;
-		ensure!(
-			output.status.success(),
-			"unable to read local Cargo target metadata"
-		);
-		let metadata: Value = serde_json::from_slice(&output.stdout)?;
-		let directory = PathBuf::from(
-			metadata["target_directory"]
-				.as_str()
-				.context("Cargo target directory missing")?,
-		)
-		.join("debug");
-		let result = Self {
-			collector: directory.join("edd-collector"),
-			events: directory.join("edd-events-client"),
-		};
-		ensure!(
-			result.collector.is_file() && result.events.is_file(),
-			"build sibling binaries first: cargo build -p edd-collector -p edd-events-client"
-		);
-		Ok(result)
-	}
-}
-
 struct Harness {
 	// Children drop before temporary state, including after an assertion fails.
 	server: Option<LoggedChild>,
 	events: Option<LoggedChild>,
 	temp: Temporary,
-	binary: Binaries,
 	http: reqwest::Client,
 	bind: SocketAddr,
 	base: String,
 	generation: u32,
 }
 impl Harness {
-	async fn new() -> Result<Self> {
+	fn new() -> Result<Self> {
 		use std::os::unix::fs::OpenOptionsExt;
 		let temp = Temporary::new()?;
 		let journals = temp.0.join("journals");
@@ -179,7 +137,6 @@ impl Harness {
 			server: None,
 			events: None,
 			temp,
-			binary: Binaries::locate().await?,
 			http: reqwest::Client::builder()
 				.timeout(Duration::from_secs(5))
 				.redirect(reqwest::redirect::Policy::none())
@@ -200,7 +157,7 @@ impl Harness {
 	async fn start(&mut self) -> Result<()> {
 		ensure!(self.server.is_none(), "test server already running");
 		self.generation += 1;
-		let mut command = Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"));
+		let mut command = eddington::command("ingest-api");
 		command
 			.args(["--bind", &self.bind.to_string(), "--data-dir"])
 			.arg(self.data())
@@ -289,7 +246,7 @@ impl Harness {
 		Ok(())
 	}
 	async fn collect(&self, success: bool) -> Result<String> {
-		let mut command = tokio::process::Command::new(&self.binary.collector);
+		let mut command = tokio::process::Command::from(eddington::command("collector"));
 		command
 			.args([
 				"--server",
@@ -376,7 +333,7 @@ impl Harness {
 		self.append(&bytes)
 	}
 	fn start_events(&mut self) -> Result<()> {
-		let mut command = Command::new(&self.binary.events);
+		let mut command = eddington::command("events");
 		command
 			.args(["--server", &self.base, "--token-file"])
 			.arg(self.temp.0.join("reader.token"))
@@ -410,13 +367,13 @@ impl Harness {
 }
 
 #[tokio::test]
-#[ignore = "explicit real collector/server/event-client process proof; build sibling binaries first"]
+#[ignore = "explicit real collector/server/event-client process proof; build eddington first"]
 #[expect(
 	clippy::too_many_lines,
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
 )]
 async fn journal_raw_fidelity_offline_spool_restart_and_live_event_privacy() -> Result<()> {
-	let mut test = Harness::new().await?;
+	let mut test = Harness::new()?;
 	test.start().await?;
 	test.assert_unauthenticated("/v1/commander/context").await?;
 	test.collect(true).await?;

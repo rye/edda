@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
@@ -24,7 +26,7 @@ async fn extract(
 	stage: &Path,
 	quarantine: bool,
 ) -> Result<Output> {
-	let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-importer"));
+	let mut command = tokio::process::Command::from(eddington::command("import"));
 	command
 		.env_clear()
 		.env("PGHOST", cluster.socket_dir())

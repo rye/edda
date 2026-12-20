@@ -1,16 +1,14 @@
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::{
-	fs,
-	path::Path,
-	process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 
 const COVERAGE: &str = "galaxy-wide; partial published observations";
 const LOSS: &str = "PUB/SUB delivery is unacknowledged; see capture-events.jsonl";
 
 fn run(root: &Path, command: &str) -> Result<Output> {
-	Ok(Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"))
+	Ok(eddington::command("galaxy")
 		.arg("--root")
 		.arg(root)
 		.arg(command)
@@ -163,7 +161,7 @@ async fn listen_drains_on_sigint_and_sigterm() -> Result<()> {
 			&config,
 			"[edd-galaxy-sync.eddn]\nspool_root = 'spool'\nreserve_bytes = 0\n",
 		)?;
-		let mut command = Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"));
+		let mut command = Command::from(eddington::command("galaxy"));
 		match selection {
 			"explicit" => {
 				command

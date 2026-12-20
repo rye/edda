@@ -2,6 +2,8 @@
 //! Real restricted worker startup and interruption/restart in a disposable DB.
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
 use anyhow::{Context, Result, ensure};
@@ -14,7 +16,7 @@ use std::{process::Stdio, time::Duration};
 use tokio::process::{Child, Command};
 
 fn command(database: &str, name: &str, lease: u32) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-import-work"));
+	let mut command = Command::from(eddington::command("import-work"));
 	command
 		.args([
 			"--database",

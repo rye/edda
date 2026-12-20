@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 #[path = "backup_commander_support/service_connect.rs"]

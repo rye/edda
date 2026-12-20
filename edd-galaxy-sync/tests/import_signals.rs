@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -159,7 +161,7 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 			}))?,
 		)?;
 		let command = || {
-			let mut cmd = Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"));
+			let mut cmd = Command::from(eddington::command("galaxy"));
 			cmd.arg("--root")
 				.arg(&root)
 				.args(["--database-url", url.as_str(), "--disk-reserve-bytes", "0"])

@@ -1,4 +1,6 @@
-use std::{fs, process::Command};
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
+use std::fs;
 
 #[test]
 fn preflight_redacts_configuration_and_reader_errors_before_network_access() {
@@ -22,7 +24,7 @@ fn preflight_redacts_configuration_and_reader_errors_before_network_access() {
 		),
 	] {
 		fs::write(&config, settings).unwrap();
-		let result = Command::new(env!("CARGO_BIN_EXE_edd-mcp-server"))
+		let result = eddington::command("mcp")
 			.current_dir(&root)
 			.args([
 				"preflight",
@@ -39,7 +41,7 @@ fn preflight_redacts_configuration_and_reader_errors_before_network_access() {
 		assert!(!error.contains("secret-marker"));
 	}
 	fs::write(&token, "secret-marker\ninvalid-header").unwrap();
-	let result = Command::new(env!("CARGO_BIN_EXE_edd-mcp-server"))
+	let result = eddington::command("mcp")
 		.current_dir(&root)
 		.args([
 			"preflight",

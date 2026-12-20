@@ -3,6 +3,8 @@
 #[path = "../../edd-cache/tests/support/mod.rs"]
 #[allow(dead_code)]
 mod cache_fixture;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 #[allow(dead_code)]
 mod resources;
@@ -277,7 +279,7 @@ fn scan(
 	stage: &Path,
 	overall: Option<u32>,
 ) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-broad-scan"));
+	let mut command = Command::from(eddington::command("broad-scan"));
 	command
 		.env_clear()
 		.env("PGHOST", f.cluster.socket_dir())

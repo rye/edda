@@ -76,42 +76,8 @@ fn archive(
 	))
 }
 
-async fn binary() -> Result<PathBuf> {
-	let output = tokio::time::timeout(
-		Duration::from_secs(10),
-		tokio::process::Command::new(env!("CARGO"))
-			.args([
-				"metadata",
-				"--offline",
-				"--no-deps",
-				"--format-version",
-				"1",
-			])
-			.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-			.kill_on_drop(true)
-			.output(),
-	)
-	.await??;
-	ensure!(
-		output.status.success(),
-		"cannot inspect local target metadata"
-	);
-	let metadata: Value = serde_json::from_slice(&output.stdout)?;
-	let path = PathBuf::from(
-		metadata["target_directory"]
-			.as_str()
-			.context("target directory absent")?,
-	)
-	.join("debug/edd-collector");
-	ensure!(
-		path.is_file(),
-		"build sibling binary first: cargo build --offline -p edd-collector --bin edd-collector"
-	);
-	Ok(path)
-}
-
-async fn collect(f: &Fixture, source: &Path, binary: &Path, run: usize) -> Result<String> {
-	let mut command = Command::new(binary);
+async fn collect(f: &Fixture, source: &Path, run: usize) -> Result<String> {
+	let mut command = eddington::command("collector");
 	command
 		.env_clear()
 		.args([
@@ -168,7 +134,6 @@ async fn actual_collector_history_survives_backup_restore_rebind_and_one_delta()
 )]
 async fn run(with_recovery: bool) -> Result<()> {
 	let started = Instant::now();
-	let binary = binary().await?;
 	let mut f = Fixture::with_collector_history(RECORDS, ARTIFACTS, 1024, 256, true).await?;
 	let source = match std::env::var_os("EDDINGTON_SQL_REPLAY_JOURNAL_DIR") {
 		Some(path) => {
@@ -220,7 +185,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 	);
 	upgrade_empty_authority(&mut f).await?;
 	f.start().await?;
-	collect(&f, &source, &binary, 1).await?;
+	collect(&f, &source, 1).await?;
 	tokio::time::timeout(Duration::from_secs(480), async {
 		loop {
 			let context = f.get("/v1/commander/context", READER).await?;
@@ -257,7 +222,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 	};
 	f.stop(false).await?;
 	f.start().await?;
-	let restarted = collect(&f, &source, &binary, 2).await?;
+	let restarted = collect(&f, &source, 2).await?;
 	ensure!(
 		!restarted.contains("sending "),
 		"collector restart attempted acknowledged-input upload"

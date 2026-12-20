@@ -197,9 +197,15 @@ impl Stack {
 		let (stop, rx) = watch::channel(false);
 		let (has_api, has_ui) = (self.api.is_some(), self.ui.is_some());
 		let api = component(self.api, async |s| {
+			if *rx.borrow() {
+				return Ok(());
+			}
 			s.run(rx.clone()).await.context("ingest-api stopped")
 		});
 		let ui = component(self.ui, async |s| {
+			if *rx.borrow() {
+				return Ok(());
+			}
 			s.run(rx.clone()).await.context("ui stopped")
 		});
 		tokio::pin!(api, ui);

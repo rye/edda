@@ -293,7 +293,13 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.bridge.db.execute("SELECT COUNT(*) FROM delivery_evidence").fetchone()[0], 100)
 
     def test_refresh_is_idempotent_and_rotates_secret(self):
+        # Protocol name and SQLite subscription ID recorded by the previous server.
+        self.params["name"] = "edda.journal_event"
         first = self.bridge.subscribe(self.params)
+        self.assertEqual(first["id"], "sub_23d2030399360880d773531cbb09dbea35e6f154")
+        self.bridge.db.close()
+        self.bridge = module.Bridge(self.temp.name, self.send)
+        self.bridge.message({"type": "ready", "schema_version": 1, "live_only": True, "latest_sequence": 10})
         self.params["arguments"]["types"].reverse()
         replacement = "whsec_" + base64.b64encode(b"another-synthetic-secret-key-1234").decode()
         self.params["delivery"]["secret"] = replacement

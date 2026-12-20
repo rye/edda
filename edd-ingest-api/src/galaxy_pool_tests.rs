@@ -79,7 +79,7 @@ async fn galaxy_pool_owner_login_requires_opt_in_and_rejects_writes() -> anyhow:
 	let mut reader = privileged.acquire().await?;
 	let settings: (String, String, String, String, String, String) = sqlx::query_as(
 		"SELECT current_user::text, current_setting('default_transaction_read_only'),
-		current_setting('statement_timeout'), current_setting('eddington.galaxy_layout'),
+		current_setting('statement_timeout'), current_setting('edda.galaxy_layout'),
 		current_setting('work_mem'), current_setting('search_path')",
 	)
 	.fetch_one(&mut *reader)

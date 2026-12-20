@@ -86,7 +86,7 @@ pub(crate) fn pool_with_options(options: PgConnectOptions, allow_privileged_logi
 			.acquire_timeout(Duration::from_secs(3))
 			.connect_lazy_with(options.options([
 				("default_transaction_read_only", "on"),
-				("eddington.galaxy_layout", "legacy"),
+				("edda.galaxy_layout", "legacy"),
 				("statement_timeout", "5000"),
 				IDLE_TRANSACTION_TIMEOUT,
 				("work_mem", "4MB"),
@@ -94,7 +94,7 @@ pub(crate) fn pool_with_options(options: PgConnectOptions, allow_privileged_logi
 			]));
 	}
 	edd_catalog::reader_scope::public_reader_pool(
-		options.options([("eddington.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
+		options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
 		"galaxy reader capability audit refused",
 		Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
 	)
@@ -253,7 +253,7 @@ mod reader_pool_tests {
 		.unwrap();
 		assert_lazy_pool(
 			&pool,
-			"-c eddington.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public",
+			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public",
 		);
 	}
 }

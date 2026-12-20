@@ -52,7 +52,7 @@ type Reply = (call: Call) => Response | Promise<Response>;
 
 async function page(path: string, reply: Reply, scenario: (page: Page) => Promise<void>, trusted = true) {
 	const window = new Window({ url: `http://fixture.test${path}` });
-	if (!trusted) window.localStorage.setItem("eddington.readerToken", "synthetic-reader-credential-only");
+	if (!trusted) window.localStorage.setItem("edda.readerToken", "synthetic-reader-credential-only");
 	const calls: Call[] = [];
 	const terms: string[] = [];
 	const globals = {

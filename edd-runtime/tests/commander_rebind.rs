@@ -192,7 +192,7 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 		fs::copy(original.join(name), target.join(name))?;
 	}
 	write(&target.join("store.lock"), b"")?;
-	let q = format!("edd-restore-v1:{}\n", uuid::Uuid::new_v4()).into_bytes();
+	let q = format!("edda-restore-v1:{}\n", uuid::Uuid::new_v4()).into_bytes();
 	write(&target.join(".restore-incomplete"), &q)?;
 	std::fs::File::open(&target)?.sync_all()?;
 	let expected_path = cluster.root().join("expected-authority.json");

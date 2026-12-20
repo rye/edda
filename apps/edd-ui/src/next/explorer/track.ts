@@ -5,7 +5,7 @@ export interface Pose { ms: number; camera: Camera }
 export type Track = readonly Pose[];
 export const maxDuration = 60_000;
 export const maxPoses = 7_200;
-export const storageKey = "eddington.explorer.track.v1";
+export const storageKey = "edda.explorer.track.v1";
 
 // Fixed framing in world units. Repeated runs don't depend on the current
 // camera or the arrival of a new tile generation.

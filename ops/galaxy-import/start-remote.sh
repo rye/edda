@@ -54,9 +54,25 @@ remote='
 		runner_identity="$runner_name $run_root"
 		identity_match=suffix
 	fi
-	clone=${2:-"$HOME/eddington"}
-	EDDINGTON_IMPORT_ENV=${3:-"$HOME/.config/eddington/galaxy-import.env"}
-	export EDDINGTON_IMPORT_ENV
+	clone=$2
+	if [ -z "$clone" ]; then
+		clone=$HOME/eddington
+		if [ ! -e "$clone" ] && [ -d "$HOME/edda" ]; then
+			echo "$HOME/edda is deprecated, use $clone" >&2
+			clone=$HOME/edda
+		fi
+	fi
+	EDDINGTON_IMPORT_ENV=$3
+	if [ -z "$EDDINGTON_IMPORT_ENV" ]; then
+		EDDINGTON_IMPORT_ENV=$HOME/.config/eddington/galaxy-import.env
+		if [ ! -e "$EDDINGTON_IMPORT_ENV" ] && [ -e "$HOME/.config/edda/galaxy-import.env" ]; then
+			echo "$HOME/.config/edda/galaxy-import.env is deprecated, use $EDDINGTON_IMPORT_ENV" >&2
+			EDDINGTON_IMPORT_ENV=$HOME/.config/edda/galaxy-import.env
+		fi
+	fi
+	# Scripts deployed before the rename read only the old variable.
+	EDDA_IMPORT_ENV=$EDDINGTON_IMPORT_ENV
+	export EDDINGTON_IMPORT_ENV EDDA_IMPORT_ENV
 	[ -d "$run_root" ] || { echo "Remote run root is missing" >&2; exit 1; }
 	[ -r "$EDDINGTON_IMPORT_ENV" ] || { echo "Remote import environment is missing" >&2; exit 1; }
 	IFS= read -r PGPASSWORD && [ -n "$PGPASSWORD" ] ||
@@ -97,7 +113,8 @@ remote='
 			if [ "$runner_name" = run-maintain.sh ]; then
 				# A restored fallback can still hold the former executable.
 				if ! live_pid "$RUN_ROOT/import.pid" "eddington galaxy --root $ROOT" &&
-					! live_pid "$RUN_ROOT/import.pid" "edd-galaxy-sync --root $ROOT"; then
+					! live_pid "$RUN_ROOT/import.pid" "edd-galaxy-sync --root $ROOT" &&
+					! live_pid "$RUN_ROOT/import.pid" "edda-galaxy-sync --root $ROOT"; then
 					sleep 1
 					continue
 				fi

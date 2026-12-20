@@ -150,10 +150,10 @@ impl RebindIntent {
 		RebindOutcome {
 			operation_id: self.operation_id,
 			authority: self.next.clone(),
-			source_generation: sha(format!(
-				"edd-commander-v1:{}:{}",
-				self.next.profile_id, self.next.generation_id
-			)),
+			source_generation: crate::identity::source_generation(
+				self.next.profile_id,
+				self.next.generation_id,
+			),
 			processed_through: self.through.clone(),
 			quarantine_cleared: true,
 			services_activated: false,
@@ -211,7 +211,7 @@ pub(crate) fn root_lock(path: &Path) -> Result<(PathBuf, File)> {
 fn quarantine(expected: &[u8]) -> Result<()> {
 	let text = std::str::from_utf8(expected)?;
 	let id = text
-		.strip_prefix("edd-restore-v1:")
+		.strip_prefix(crate::identity::RESTORE_MARKER_PREFIX)
 		.and_then(|s| s.strip_suffix('\n'))
 		.context("exact restore-v1 quarantine marker required")?;
 	let uuid = Uuid::parse_str(id)?;
@@ -789,4 +789,17 @@ where
 	sync(root)?;
 	hook(RebindStage::QuarantineCleared)?;
 	Ok(intent.outcome())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn quarantine_accepts_only_the_original_restore_marker() {
+		let id = Uuid::from_u128(0x1111_1111_1111_4111_8111_1111_1111_1111);
+		assert!(quarantine(crate::restore_marker(id).as_bytes()).is_ok());
+		assert!(quarantine(b"edda-restore-v1:11111111-1111-4111-8111-111111111111\n").is_ok());
+		assert!(quarantine(b"edd-restore-v1:11111111-1111-4111-8111-111111111111\n").is_err());
+	}
 }

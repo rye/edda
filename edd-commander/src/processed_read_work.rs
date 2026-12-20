@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use edd_journal_archive::MAX_ARTIFACT_BYTES;
 use std::{error::Error, fmt};
 
-pub const PROCESSED_READ_WORK_CONTRACT: &str = "edd-commander-read-work-v1";
+pub const PROCESSED_READ_WORK_CONTRACT: &str = "edda-commander-read-work-v1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessedReadLimit {
 	Pages,

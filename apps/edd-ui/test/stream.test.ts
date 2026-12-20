@@ -59,7 +59,7 @@ test("token voice consumes named SSE frames and queues safe numeric speak comman
 		const replacement = makePlayer();
 		replacement.handleCommand(command("active"));
 		expect(completions).toHaveLength(0);
-		expect(JSON.parse(storage.get("eddington.voiceSpoken")!)).toContainEqual(["active", 100]);
+		expect(JSON.parse(storage.get("edda.voiceSpoken")!)).toContainEqual(["active", 100]);
 		expect(["0.49", "2.01", "NaN", null, "0.5", "2"].map(normalizeRate)).toEqual([1, 1, 1, 1, 0.5, 2]);
 	} finally {
 		player.clear();

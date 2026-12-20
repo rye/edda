@@ -188,7 +188,7 @@ pub(crate) async fn assert_close(socket: &mut Client, expected: CloseCode) {
 }
 
 async fn sse_text(sse: &mut axum::body::BodyDataStream) -> String {
-	sse_data(sse, "event: eddington\ndata: ").await
+	sse_data(sse, "event: edda\ndata: ").await
 }
 
 pub(crate) async fn sse_data(sse: &mut axum::body::BodyDataStream, prefix: &str) -> String {

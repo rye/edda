@@ -53,7 +53,7 @@ BEGIN
 				RAISE EXCEPTION 'expected exactly one authoritative system detail representation';
 			END IF;
 			IF row_record.payload IS NOT NULL THEN
-				IF row_record.payload->>'contract' IS DISTINCT FROM 'edd-tiered-galaxy-v1-draft-4'
+				IF row_record.payload->>'contract' IS DISTINCT FROM 'edda-tiered-galaxy-v1-draft-4'
 					OR jsonb_typeof(row_record.payload->'systems') IS DISTINCT FROM 'array' THEN
 					RAISE EXCEPTION 'invalid system-packed envelope';
 				END IF;

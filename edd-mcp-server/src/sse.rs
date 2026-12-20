@@ -25,7 +25,7 @@ impl Decoder {
 				let line = std::mem::take(&mut self.line);
 				let line = std::str::from_utf8(&line)?;
 				if line.is_empty() {
-					if self.kind == "eddington" && !self.data.is_empty() {
+					if self.kind == "edda" && !self.data.is_empty() {
 						self.data.pop();
 						messages.push(std::mem::take(&mut self.data));
 					}
@@ -65,13 +65,13 @@ mod tests {
 		let mut decoder = Decoder::default();
 		let mut frames = Vec::new();
 		for byte in
-			"event: eddington\r\ndata: {\"name\":\"界\",\r\ndata: \"ok\":true}\r\n\r\n".as_bytes()
+			"event: edda\r\ndata: {\"name\":\"界\",\r\ndata: \"ok\":true}\r\n\r\n".as_bytes()
 		{
 			frames.extend(decoder.feed(&[*byte]).unwrap());
 		}
 		assert_eq!(frames, vec!["{\"name\":\"界\",\n\"ok\":true}".to_owned()]);
 		assert_eq!(
-			decoder.feed(b"event: eddington\ndata: partial\n").unwrap(),
+			decoder.feed(b"event: edda\ndata: partial\n").unwrap(),
 			[] as [std::string::String; 0]
 		);
 		assert!(

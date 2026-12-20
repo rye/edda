@@ -272,7 +272,7 @@ pub(crate) async fn events(
 			}
 			let encoded = encode_event(&message)?;
 			Some((
-				Ok::<Event, Infallible>(Event::default().event("eddington").data(encoded)),
+				Ok::<Event, Infallible>(Event::default().event("edda").data(encoded)),
 				(subscription, shutdown, authorization),
 			))
 		},

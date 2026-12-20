@@ -3,9 +3,9 @@ import { type Credentials } from "./feeds";
 import { readStream, reconnect } from "./stream";
 
 const endpoint = "/v1/dashboard/announcements";
-const footfallKey = "eddington.firstFootfall";
-const rateKey = "eddington.voiceRate";
-const ledgerKey = "eddington.voiceSpoken";
+const footfallKey = "edda.firstFootfall";
+const rateKey = "edda.voiceRate";
+const ledgerKey = "edda.voiceSpoken";
 const maxSpoken = 512;
 const maxQueue = 64;
 const now = () => Math.floor(Date.now() / 1000);

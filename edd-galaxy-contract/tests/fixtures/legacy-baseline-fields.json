@@ -1,5 +1,5 @@
 {
-  "schema": "edd-legacy-baseline-field-fixture-v1",
+  "schema": "edda-legacy-baseline-field-fixture-v1",
   "scope": "synthetic retained baseline; no raw dump or actual commander evidence",
   "system": {"id64":18446744073709551615,"name":"Kept","date":"2026-10-18T00:00:00Z","coords":{"x":0,"y":0,"z":0},"bodies":[{"bodyId":1,"id64":777,"name":"Body","materials":{"Iron":0.000007},"stations":[{"id":55,"market":{"updateTime":"2026-10-18T00:00:00Z","commodities":[]}}]}],"future/a~b":{"scientific":0.000007}},
   "stamp_overrides": {

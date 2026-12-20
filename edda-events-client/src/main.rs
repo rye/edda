@@ -50,6 +50,9 @@ struct Args {
 	speak: bool,
 	#[arg(long)]
 	no_exploration: bool,
+	/// Silence first-footfall summaries and reminders while keeping other exploration alerts.
+	#[arg(long)]
+	no_footfall: bool,
 	/// Print structured category scores and reasons alongside normal summaries.
 	#[arg(long)]
 	score_details: bool,
@@ -83,6 +86,7 @@ impl Args {
 			construction_load_tonnes: self.construction_load_tonnes,
 			max_age_seconds: self.max_age_seconds,
 			no_exploration: self.no_exploration,
+			no_footfall: self.no_footfall,
 			score_details: self.score_details,
 			material: self.material.clone(),
 		}

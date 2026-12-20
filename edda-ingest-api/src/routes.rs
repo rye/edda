@@ -235,6 +235,7 @@ pub(crate) async fn subscribe_events(
 }
 
 pub(crate) async fn events(
+	voice: Option<Extension<crate::footfall::Sources>>,
 	State(app): State<App>,
 	headers: HeaderMap,
 	Query(query): Query<EventQuery>,
@@ -242,7 +243,13 @@ pub(crate) async fn events(
 	Sse<impl futures_util::Stream<Item = std::result::Result<Event, Infallible>>>,
 	HttpError,
 > {
+	let enabled = query
+		.types
+		.as_deref()
+		.is_some_and(|types| types.split(',').any(|kind| kind == "FootfallContext"));
 	let (subscription, authorization) = subscribe_events(&app, &headers, query).await?;
+	let subscription =
+		crate::footfall::Stream::new(subscription, voice.filter(|_| enabled).map(|v| v.0));
 	// The initial Ready frame states live-only delivery and a sequence watermark;
 	// raw history remains private durable input, not an unbounded feed replay API.
 	let stream = futures_util::stream::unfold(
@@ -274,7 +281,7 @@ pub(crate) async fn events(
 }
 
 pub(crate) async fn receive_event(
-	subscription: &mut Subscription,
+	subscription: &mut crate::footfall::Stream,
 	shutdown: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Option<StreamMessage> {
 	loop {

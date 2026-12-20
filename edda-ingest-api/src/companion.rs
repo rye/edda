@@ -164,6 +164,7 @@ fn internal(_: impl std::fmt::Debug) -> Error {
 }
 
 async fn upload(
+	voice: Option<Extension<crate::footfall::Sources>>,
 	State(files): State<Files>,
 	Extension(permit): Extension<Arc<http_boundary::UploadPermit>>,
 	Json(snapshot): Json<CompanionSnapshot>,
@@ -216,6 +217,11 @@ async fn upload(
 		}
 		let bytes = serde_json::to_vec(&value).map_err(internal)?;
 		publish(&files.root, &path, &bytes).map_err(internal)?;
+		if snapshot.name == "Status.json"
+			&& let Some(Extension(voice)) = voice
+		{
+			voice.observe(&snapshot.content);
+		}
 		Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})))
 	})
 	.await

@@ -37,7 +37,7 @@ For a quieter selection:
 cargo run -p edda-events-client -- --server http://127.0.0.1:8733 --token-file .edda/reader.token --allow-insecure-http --speak --events Bounty,CommitCrime,Touchdown,Docked
 ```
 
-`--no-exploration` disables derived DSS suggestions. `--min-speech-seconds` defaults to 2 and `--max-age-seconds` to 120. The bounded queue favors recent events; excessive activity can omit confirmations, which are best-effort feedback rather than accounting. The server archive remains authoritative.
+`--no-exploration` disables derived DSS suggestions and [first-footfall alerts](EXPLORATION-ALERTS.md#first-footfall-voice-alerts). `--no-footfall` mutes only the latter. `--min-speech-seconds` defaults to 0 and `--max-age-seconds` to 120. The bounded queue favors recent events; excessive activity can omit confirmations, which are best-effort feedback rather than accounting. The server archive remains authoritative.
 
 The feed begins live at connection. Old kills/landings/scans are not replayed aloud. Reconnect clears stale derived eligibility and begins at a fresh watermark; it does not guarantee every offline event is narrated. An initial connection greeting plus terminal statuses distinguish an idle game from an unconnected client. Mac volume/output devices still control audibility.
 

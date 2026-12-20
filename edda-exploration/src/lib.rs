@@ -7,9 +7,39 @@ use std::collections::BTreeMap;
 
 pub const RULE_VERSION: u32 = 1;
 
+/// A visit's private evidence. A walk or a positive report survives later
+/// negative scans. Mapping and touchdown alone do not establish a walk.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct FootfallReport {
+	pub visit: u64,
+	pub system_name: Option<String>,
+	pub uninhabited: bool,
+	pub excluded: Vec<u64>,
+	pub candidates: Vec<FootfallCandidate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FootfallCandidate {
+	pub body_id: u64,
+	pub name: String,
+	pub sequence: u64,
+	pub observed_at: String,
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ExplorationState {
 	systems: BTreeMap<String, SystemFacts>,
+	// Speech evidence is visit-local. Released parsers must reproduce their
+	// original checkpoint bytes, including after a walk or contradictory scan.
+	#[serde(skip)]
+	visit: Visit,
+}
+
+#[derive(Debug, Default, Clone)]
+struct Visit {
+	address: String,
+	uninhabited: bool,
+	excluded: std::collections::BTreeSet<u64>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -25,6 +55,8 @@ struct BodyFacts {
 	was_mapped: Option<bool>,
 	was_discovered: Option<bool>,
 	was_footfalled: Option<bool>,
+	#[serde(skip)]
+	scan_sequence: Option<u64>,
 	biological_signals: Option<u64>,
 	mapped_by_commander: bool,
 	observed_at: Option<String>,
@@ -82,6 +114,51 @@ fn address(v: Option<&Value>) -> Option<String> {
 }
 
 impl ExplorationState {
+	#[must_use]
+	pub fn footfalls(&self, address: &str, visit: u64, name: Option<String>) -> FootfallReport {
+		let mut report = FootfallReport {
+			visit,
+			system_name: name,
+			..Default::default()
+		};
+		let Some(system) = self.systems.get(address) else {
+			return report;
+		};
+		if !self.visit.uninhabited
+			|| self.visit.address != address
+			|| system.bodies.len() > 1024
+			|| self.visit.excluded.len() > 1024
+		{
+			return report;
+		}
+		report.uninhabited = true;
+		report.excluded.extend(&self.visit.excluded);
+		for (&body_id, body) in &system.bodies {
+			if self.visit.excluded.contains(&body_id) {
+				continue;
+			}
+			if body.was_footfalled == Some(true) || body.landable == Some(false) {
+				report.excluded.push(body_id);
+			} else if body.landable == Some(true)
+				&& body.was_footfalled == Some(false)
+				&& let Some(sequence) = body.scan_sequence.filter(|seq| *seq > visit)
+				&& let Some(observed_at) = &body.footfall_observed_at
+				&& let Some(name) = body
+					.name
+					.as_ref()
+					.filter(|s| !s.is_empty() && s.len() <= 128)
+			{
+				report.candidates.push(FootfallCandidate {
+					body_id,
+					name: name.clone(),
+					sequence,
+					observed_at: observed_at.clone(),
+				});
+			}
+		}
+		report
+	}
+
 	/// Overflow refuses checkpoint activation while raw evidence stays retained.
 	#[must_use]
 	pub fn checkpoint_within_bounds(
@@ -100,6 +177,28 @@ impl ExplorationState {
 			return;
 		};
 		let kind = event.get("event").and_then(Value::as_str);
+		if matches!(kind, Some("Location" | "FSDJump" | "CarrierJump")) {
+			if self.visit.address != system_address {
+				self.visit = Visit {
+					address: system_address.clone(),
+					..Visit::default()
+				};
+			}
+			self.visit.uninhabited = event["Population"].as_u64() == Some(0);
+		}
+		if self.visit.address == system_address && self.visit.excluded.len() <= 1024 {
+			let excluded = match kind {
+				Some("ScanOrganic") => event["Body"].as_u64(),
+				Some("Disembark") if event["OnPlanet"] == true && event["OnStation"] != true => {
+					event["BodyID"].as_u64()
+				}
+				Some("Scan") if event["WasFootfalled"] == true => event["BodyID"].as_u64(),
+				_ => None,
+			};
+			if let Some(id) = excluded {
+				self.visit.excluded.insert(id);
+			}
+		}
 		if !matches!(
 			kind,
 			Some(
@@ -177,6 +276,7 @@ impl ExplorationState {
 				body.landable = event.get("Landable").and_then(Value::as_bool);
 				body.was_mapped = event.get("WasMapped").and_then(Value::as_bool);
 				body.was_discovered = event.get("WasDiscovered").and_then(Value::as_bool);
+				body.scan_sequence = Some(sequence);
 				body.was_footfalled = event.get("WasFootfalled").and_then(Value::as_bool);
 				body.landable_observed_at.clone_from(&observed_at);
 				body.footfall_observed_at.clone_from(&observed_at);
@@ -275,6 +375,50 @@ mod tests {
 	fn signals() -> Value {
 		json!({"event":"FSSBodySignals","timestamp":"2026-10-25T01:00:01Z","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]})
 	}
+	#[test]
+	fn footfalls_need_explicit_scan_evidence_and_a_walk_survives_a_rescan() {
+		let mut s = ExplorationState::default();
+		let candidates = |s: &ExplorationState| s.footfalls("42", 1, None).candidates.len();
+		let mut body = scan();
+		body["WasMapped"] = json!(true);
+		s.apply(&body, 2);
+		assert_eq!(candidates(&s), 0);
+		s.apply(
+			&json!({"event":"FSDJump","SystemAddress":42,"Population":0}),
+			3,
+		);
+		s.apply(
+			&json!({"event":"SAAScanComplete","SystemAddress":42,"BodyID":7}),
+			4,
+		);
+		assert_eq!(candidates(&s), 1);
+		let mut unknown = body.clone();
+		unknown.as_object_mut().unwrap().remove("WasFootfalled");
+		s.apply(&unknown, 5);
+		assert_eq!(candidates(&s), 0);
+		s.apply(&body, 6);
+		s.apply(
+			&json!({"event":"Disembark","SystemAddress":42,"BodyID":7,"OnStation":true}),
+			7,
+		);
+		assert_eq!(candidates(&s), 1);
+		let checkpoint = serde_json::to_value(&s).unwrap();
+		for contradiction in [
+			json!({"event":"Disembark","SystemAddress":42,"BodyID":7,"OnPlanet":true,"SRV":true}),
+			json!({"event":"ScanOrganic","SystemAddress":42,"Body":7}),
+			json!({"event":"Scan","SystemAddress":42,"BodyID":7,"WasFootfalled":true}),
+		] {
+			let mut after = s.clone();
+			after.apply(&contradiction, 8);
+			if contradiction["event"] != "Scan" {
+				assert_eq!(serde_json::to_value(&after).unwrap(), checkpoint);
+			}
+			after.apply(&body, 9);
+			assert_eq!(candidates(&after), 0);
+			assert_eq!(after.footfalls("42", 1, None).excluded, vec![7]);
+		}
+	}
+
 	#[test]
 	fn scan_and_signals_join_in_either_order_and_dss_suppresses() {
 		for reverse in [false, true] {

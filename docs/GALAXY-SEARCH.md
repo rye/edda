@@ -52,7 +52,7 @@ lists those that do.
 
 | Search | Filters |
 | --- | --- |
-| `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
+| `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
 | `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
 | `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
@@ -79,6 +79,81 @@ which differs from a reported `none` or 0. Times such as `updated_at` and
 `market_at` say how old the facts are. A system without `updated_at` is known only
 from plotted routes. The reports come from players, so no match does not prove
 that there is nothing.
+
+## Exploration pockets and potential colonies
+
+Under **Search → Systems**, choose a preset, adjust the fields and submit.
+Presets retain the center and radius, using 200 ly for a blank radius.
+If a search runs out of time, center it on the relevant claim station's
+system or Stronghold and try a smaller radius.
+
+- **EIC influence** uses `faction` on populated targets. Compare the faction's
+  reported influence, active and pending states with the system controller.
+  A pending expansion doesn't establish which system it will reach.
+- **EIC colonies** requires `claim_faction` East India Company. **Imperial
+  colonies in Arissa’s reach** uses `claim_allegiance` empire and independent
+  Powerplay support. Both look for zero population, a potential colony and
+  a landable rocky world. `survey: "overview"` shows known planets even with
+  missing or positive footfall reports. Add a minimum lead count to narrow it.
+- **Arissa acquisition targets** combines `min_population: 1`,
+  `power_states: ["unoccupied"]` and `acquisition_power: "arissa_lavigny_duval"`.
+  Check the dates of both Powerplay reports and confirm available actions
+  in the current [Powerplay cycle](https://newp.io/powerplay).
+- **Fill EIC + Arissa colony search** applies the stricter combined conditions
+  in this `galaxy_systems` request from the last confirmed location.
+
+```json
+{
+	"radius_ly": 200,
+	"limit": 100,
+	"filter": {
+		"survey": "footfall",
+		"max_population": 0,
+		"colonizable": true,
+		"claim_faction": "East India Company",
+		"departure_faction": "East India Company",
+		"departure_power": "arissa_lavigny_duval",
+		"acquisition_power": "arissa_lavigny_duval",
+		"bodies": [
+			{"like": {"classes": ["rocky"], "landable": true}},
+			{"like": {"no_footfall": true}, "min_count": 3}
+		]
+	}
+}
+```
+
+- `survey: "footfall"` includes partly mapped systems. The dashboard ranks
+  the nearest returned matches by their total leads within 30 ly. The API
+  preserves distance order. Each total includes the row itself, overlaps
+  other pockets and covers only this response. Check the radius reached
+  and limit before treating a small count as meaningful.
+- `scanned_only` requires zero reported population, a matching count of
+  classified stars and planets, at least one planet, explicit unmapped
+  reports for all planets, known landability and explicit negative footfall
+  reports for every landable body. `no_activity_reported` admits gaps. Both
+  reject reported mapping, surface scans with genera data, organic samples
+  and positive footfalls. Neither identifies how many commanders passed by.
+- `survey` on each result includes classified and high metal content counts,
+  planets with missing flags, the oldest claim report, landable rocky worlds
+  and the nearest one's designation and arrival distance where known.
+  `value_cr` sums indexed high-value estimates only. First-footfall leads
+  use the 180-day reporting window even in a strict survey.
+- `claim_faction` and `claim_allegiance` require the same fixed station with
+  a reported System Colonisation contact. The nearest matching origin returns
+  `departure.claim_station`, preferring the largest pad then the shortest
+  arrival distance there. Check the [station owner](https://newp.io/colonisation)
+  before claiming. That faction can differ from the system controller.
+- The nearest inhabited `departure` must be **under** 15 ly away and satisfy
+  both requested controlling identities. Faction or power presence alone
+  is insufficient. Clear the departure power to allow a different local
+  Power while retaining the EIC requirement. Independent `support` checks
+  [Powerplay acquisition range](https://edfieldmanual.com/wiki/PP2) from
+  a Fortified system within 20 ly or Stronghold within 30 ly.
+- Check claims, available orbital and surface sites, the colonisation
+  contact and Powerplay eligibility in game. A rocky world is a lead for a
+  [surface Refinery market](COLONISATION.md#economy-mixture-and-construction-supply).
+  A System Architect still needs to plan for outfitting, verify local supply
+  and pursue Powerplay acquisition separately.
 
 ## What to know about some answers
 

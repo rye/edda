@@ -23,7 +23,9 @@ mod system;
 mod terms;
 
 pub use batch::{BatchRead, read_batch};
-pub use body::{BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies};
+pub use body::{
+	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,
+};
 pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};
 pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
@@ -36,7 +38,7 @@ pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,
 };
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
-pub use system::{BodyCount, SystemSearch, find_systems};
+pub use system::{BodyCount, Survey, SystemSearch, find_systems};
 pub use terms::list_terms;
 
 /// The answer to a search near a point.

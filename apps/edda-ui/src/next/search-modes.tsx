@@ -10,8 +10,59 @@ import { words } from "./words";
 export type Position = readonly [x: number, y: number, z: number];
 type PadSize = "small" | "medium" | "large";
 
+interface Presence {
+	name: string;
+	influence_percent: number | null;
+	state: string | null;
+	active_states: string[] | null;
+	pending_states: string[] | null;
+}
+
+interface Neighbor {
+	controlling_faction?: string | null;
+	claim_station?: {
+		id: string;
+		name: string | null;
+		faction: string | null;
+		largest_pad: PadSize | null;
+		arrival_ls: number | null;
+		docked_at: string | null;
+	};
+	name: string | null;
+	address: string;
+	distance_ly: number;
+	factions_at: string | null;
+	power_at: string | null;
+	power_state: string | null;
+	power: string | null;
+}
+
+interface Survey {
+	rocky: number;
+	nearest_rocky: string | null;
+	nearest_rocky_ls: number | null;
+	classified: number;
+	high_metal_content: number;
+	unmapped: number;
+	unknown_claims: number;
+	footfalls: number;
+	footfalls_within_30_ly: number;
+	systems_within_30_ly: number;
+	value_cr: number | null;
+	oldest_claim: string | null;
+}
+
 /** One result, as any search reports it. Absent and null fields are unknown. */
 export interface Row {
+	presence?: Presence;
+	factions_at?: string | null;
+	controlling_faction?: string | null;
+	power_state?: string | null;
+	power_at?: string | null;
+	powers?: string[] | null;
+	survey?: Survey;
+	departure?: Neighbor;
+	support?: Neighbor;
 	system_address: string;
 	system_name?: string | null;
 	coords?: readonly (number | null)[];
@@ -85,7 +136,7 @@ export const stationServices = [
 	"Engineering", "Fleet Carrier Fuel", "Fleet Carrier Management", "Fleet Carrier Vendor", "Flight Control",
 	"Frontline Solutions", "Interstellar Factors", "Material Trader", "Mission Board", "Outfitting", "Pioneer Supplies",
 	"Powerplay", "Redemption Office", "Refuel", "Repair", "Restock", "Search and Rescue", "Shipyard", "Social Space",
-	"Squadron Bank", "Station Menu", "Station Operations", "Technology Broker", "Universal Cartographics", "Vista Genomics",
+	"Squadron Bank", "Station Menu", "Station Operations", "System Colonisation", "Technology Broker", "Universal Cartographics", "Vista Genomics",
 ] as const;
 
 // The stars of BODY_CLASS in edda-galaxy-model/src/vocabulary/lists.rs; a test compares them.
@@ -216,6 +267,8 @@ const stationRows = (payload: unknown, time: "market_at" | "updated_at") => rows
 
 /** A system as the search of the typed galaxy tables gives it. */
 interface System {
+	factions?: Presence[] | null;
+	survey?: Survey;
 	address: string;
 	name: string | null;
 	position_ly: readonly number[];
@@ -326,9 +379,85 @@ const stations: Mode = {
 	widen: "Try a larger radius or looser limits.",
 };
 
+const pocket = amount("pocket", "Leads within 30 ly", row => row.survey?.footfalls_within_30_ly);
+const departureColumns: Column[] = [
+	{ key: "departure", label: "Depart from", value: row => row.departure?.name ?? row.departure?.address ?? null },
+	{ ...amount("leg", "Leg (ly)", row => row.departure?.distance_ly, false), cell: row => row.departure?.distance_ly.toFixed(2) },
+	{ key: "origin_owner", label: "System controller", value: row => row.departure?.controlling_faction ?? null },
+	seen("control", "Faction reported", row => row.departure?.factions_at),
+	{ key: "power", label: "Departure power", value: row => row.departure?.power ? words(row.departure.power) : null },
+	seen("power_age", "Power reported", row => row.departure?.power_at),
+];
+const claimColumns: Column[] = [
+	{ key: "claim_port", label: "Claim at", value: row => row.departure?.claim_station?.name ?? row.departure?.claim_station?.id ?? null },
+	{ key: "claim_owner", label: "Station owner", value: row => row.departure?.claim_station?.faction ?? null },
+	{ key: "claim_pad", label: "Largest pad", value: row => row.departure?.claim_station?.largest_pad ?? null },
+	amount("claim_arrival", "Station (ls)", row => row.departure?.claim_station?.arrival_ls, false),
+	seen("claim_age", "Contact reported", row => row.departure?.claim_station?.docked_at),
+];
+const controller: Column = { key: "target_owner", label: "Local faction", value: row => row.controlling_faction ?? null };
+const influenceColumns: Column[] = [
+	amount("influence", "Influence (%)", row => row.presence?.influence_percent),
+	{ key: "active", label: "Faction state", value: row => row.presence?.active_states?.map(words).join(", ") ||
+		(row.presence?.state ? words(row.presence.state) : null) },
+	{ key: "pending", label: "Pending", value: row => row.presence?.pending_states?.map(words).join(", ") || null },
+	seen("local_age", "Faction report", row => row.factions_at),
+];
+const powerColumns: Column[] = [
+	{ key: "state", label: "Target power state", value: row => row.power_state ? words(row.power_state) : null },
+	{ key: "powers", label: "Powers reported", value: row => row.powers?.map(p => words(p)).join(", ") || null },
+	seen("target_power_age", "Target power report", row => row.power_at),
+];
+const supportColumns: Column[] = [
+	{ key: "support", label: "Powerplay support", value: row => row.support?.name ?? row.support?.address ?? null,
+		cell: row => row.support && <>{row.support.name ?? row.support.address}<small>{words(row.support.power_state ?? "")} · {row.support.distance_ly.toFixed(2)} ly</small></> },
+	seen("support_age", "Support reported", row => row.support?.power_at),
+];
+const surveyColumns = [
+	pocket,
+	amount("neighbors", "Systems within 30 ly", row => row.survey?.systems_within_30_ly),
+	amount("leads", "Local leads", row => row.survey?.footfalls),
+	amount("unmapped", "Unmapped", row => row.survey?.unmapped),
+	amount("rocky", "Landable rocky", row => row.survey?.rocky),
+	{ key: "rocky_body", label: "Nearest rocky world", value: row => row.survey?.nearest_rocky ?? null } satisfies Column,
+	amount("rocky_ls", "Rocky world (ls)", row => row.survey?.nearest_rocky_ls),
+	amount("hmc", "High metal content", row => row.survey?.high_metal_content),
+	amount("value", "Est. scan + map (Cr)", row => row.survey?.value_cr),
+	amount("classified", "Classified", row => row.survey?.classified),
+	amount("bodies", "Bodies", row => row.body_count),
+	amount("unknown", "Unknown claims", row => row.survey?.unknown_claims, false),
+	seen("claim", "Oldest claim report", row => row.survey?.oldest_claim),
+];
+
 const systems: Mode = {
 	id: "systems", label: "Systems", near: true, noun: ["system", "systems"],
 	fields: [
+		{
+			key: "survey", label: "Exploration", kind: "choice", initial: "",
+			options: [["", "Any activity"], ["overview", "Survey including unknown footfalls"], ["footfall", "First-footfall pockets"], ["scanned_only", "Scanned only"], ["no_activity_reported", "No maps or footfalls reported (includes gaps)"]],
+			hint: "Scanned only requires a full body count and explicit reports. Pockets can include mapped worlds.",
+		},
+		{ key: "faction", label: "Local faction", kind: "text", initial: "", maxBytes: 128,
+			hint: "Find systems where the faction is present and compare its influence with local control." },
+		{ key: "claim_faction", label: "Claim station owner", kind: "text", initial: "", maxBytes: 128,
+			hint: "Require a station with a System Colonisation contact owned by this faction under 15 ly away." },
+		{ key: "claim_allegiance", label: "Claim station allegiance", kind: "choice", initial: "",
+			options: [["", "Any"], ...allegiances.map(name => [name.toLowerCase().replaceAll(" ", "_"), name] as const)] },
+		{ key: "departure_faction", label: "Departure faction", kind: "text", initial: "", maxBytes: 128,
+			hint: "Find destinations under 15 ly from a system controlled by this faction, such as East India Company." },
+		{ key: "departure_power", label: "Departure power", kind: "text", initial: "", maxBytes: 128,
+			hint: "Must control the same departure system. Use arissa_lavigny_duval for the Emperor." },
+		{ key: "acquisition_power", label: "Powerplay support", kind: "text", initial: "", maxBytes: 128,
+			hint: "A Fortified system within 20 ly or a Stronghold within 30 ly. May differ from the departure system." },
+		{ key: "power_states", label: "Target Powerplay state", kind: "many", initial: "",
+			options: ["unoccupied", "contested", "exploited", "fortified", "stronghold"],
+			hint: "Unoccupied with population above zero finds potential acquisitions. Check the Powerplay map for this cycle." },
+		{ key: "colonizable", label: "Potential colony sites only", kind: "toggle", initial: "false",
+			hint: "No known population or permanent station. Check claims in game." },
+		{ key: "min_leads", label: "Minimum leads per system", kind: "number", min: 1, max: 512, integer: true, initial: "", active: draft => draft.survey !== "" },
+		{ key: "rocky", label: "Require a landable rocky world", kind: "toggle", initial: "false", active: draft => draft.survey !== "",
+			hint: "Check surface sites for a Refinery market and orbital sites for a primary port in game. Production and outfitting depend on the build." },
+		{ key: "metal", label: "Require a high metal content world", kind: "toggle", initial: "false", active: draft => draft.survey !== "" },
 		{ key: "q", label: "Name starts with", kind: "text", maxBytes: 256, initial: "" },
 		{ key: "min_population", label: "Minimum population", kind: "number", min: 0, integer: true, initial: "" },
 		{
@@ -351,24 +480,47 @@ const systems: Mode = {
 		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
 	],
 	// A search without a radius is one for a name at any distance, or within 100 ly.
-	request: ({ q, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
+	request: ({ q, min_leads, metal, rocky, colonizable, min_age_days, max_age_days, radius_ly, limit, ...values }, center) => nearRequest("systems", { radius_ly, limit }, center, {
 		...values,
+		...(colonizable && { colonizable }),
+		...((min_leads || metal || rocky) && { bodies: [
+			...(rocky ? [{ like: { classes: ["rocky"], landable: true } }] : []),
+			...(min_leads ? [{ like: { no_footfall: true }, min_count: min_leads }] : []),
+			...(metal ? [{ like: { classes: ["high_metal_content"] } }] : []),
+		] }),
 		...(q !== undefined && { name_prefix: q }),
 		...(min_age_days !== undefined && { min_age_hours: Math.floor(Number(min_age_days) * 24) }),
 		...(max_age_days !== undefined && { max_age_hours: daysToHours(max_age_days) }),
 	}),
-	rows: payload => rowsOf<System>(payload, ({ address, name, position_ly, updated_at, ...found }) => ({
-		...found, system_address: address, system_name: name, coords: position_ly, observed: updated_at,
-	}), "rows"),
+	rows: (payload, values) => {
+		const faction = String(values.faction ?? "").toLowerCase();
+		const rows = rowsOf<System>(payload, ({ address, name, position_ly, updated_at, factions, ...found }) => ({
+			presence: factions?.find(p => p.name === values.faction) ?? factions?.find(p => p.name.toLowerCase() === faction),
+			...found, system_address: address, system_name: name, coords: position_ly, observed: updated_at,
+		}), "rows");
+		return values.survey === "footfall" ? sortRows(rows, pocket, true) : rows;
+	},
 	limit: values => Number(values.limit),
-	columns: () => [
+	columns: values => [
 		system, distance,
-		{ key: "star", label: "Main star", value: row => row.star_class ? words(row.star_class) : null },
-		amount("bodies", "Bodies", row => row.body_count), amount("population", "Population", row => row.population),
-		{ key: "allegiance", label: "Allegiance", value: row => row.allegiance ? words(row.allegiance) : null },
-		observed,
+		...(values.claim_faction || values.claim_allegiance ? claimColumns : []),
+		...(values.departure_faction || values.departure_power || values.claim_faction || values.claim_allegiance ? departureColumns : []),
+		...(values.faction || values.power_states ? [controller] : []),
+		...(values.faction ? influenceColumns : []),
+		...(values.power_states ? powerColumns : []),
+		...(values.acquisition_power ? supportColumns : []),
+		...(values.survey ? surveyColumns : [
+			{ key: "star", label: "Main star", value: row => row.star_class ? words(row.star_class) : null },
+			amount("bodies", "Bodies", row => row.body_count), amount("population", "Population", row => row.population),
+			{ key: "allegiance", label: "Allegiance", value: row => row.allegiance ? words(row.allegiance) : null },
+			observed,
+		] satisfies Column[]),
 	],
-	order: () => nearest,
+	order: values => values.survey ? {
+		sort: values.survey === "footfall" ? { column: "pocket", descending: true } : nearest.sort,
+		text: (values.survey === "footfall" ? "Most leads first among the nearest matches. " : "Nearest first. ") +
+			"30 ly totals include the row itself and only the systems returned. Pockets overlap. Leads are landable bodies with no footfall reported in a scan within 180 days. Credit estimates cover high-value bodies only and exclude bonuses.",
+	} : nearest,
 	widen: "Try looser cutoffs or a larger radius. Most systems have no known star class, body count or population, and unknown values never match.",
 };
 

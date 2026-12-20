@@ -102,7 +102,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
 | `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
 | `Died` | modeled | unsold data, owned ships | | | 3 | |
-| `Disembark` | modeled | unsold data, owned ships | narrated | | 3 | Not read yet: Which bodies have I walked on? |
+| `Disembark` | modeled | unsold data, owned ships | alerts, narrated | | 3 | Not read yet: Which bodies have I walked on? |
 | `DockFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
 | `DockSRV` | modeled | unsold data, owned ships | narrated | | 3 | |
 | `Docked` | modeled | construction, owned ships | narrated | `journal/1` | 3 | |
@@ -120,7 +120,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `FCMaterials` | raw only | | | `fcmaterials_capi/1`, `fcmaterials_journal/1` | none | Announces FCMaterials.json, which holds the offers of a carrier's bartender. |
 | `FSDJump` | modeled | location, exploration, body context, construction, unsold data, owned ships | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSDTarget` | unsupported | | | | 1 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
-| `FSSAllBodiesFound` | unsupported | | narrated | `fssallbodiesfound/1` | 3 | How much of this system have I scanned? |
+| `FSSAllBodiesFound` | unsupported | | alerts, narrated | `fssallbodiesfound/1` | 3 | How much of this system have I scanned? |
 | `FSSBodySignals` | modeled | exploration, body context | alerts, narrated | `fssbodysignals/1` | 1 | |
 | `FSSDiscoveryScan` | modeled | unsold data | narrated | `fssdiscoveryscan/1` | 3 | Not read yet: How much of this system have I scanned? |
 | `FSSSignalDiscovered` | unsupported | | | `fsssignaldiscovered/1` | 3 | Which stations, sites and signal sources have I seen in this system? |
@@ -243,7 +243,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `SupercruiseExit` | modeled | body context | | | 1 | |
 | `Synthesis` | modeled | materials | | | 3 | |
 | `TechnologyBroker` | unsupported | | | | none | Which materials did this use or add? |
-| `Touchdown` | modeled | body context | narrated | | 1 | |
+| `Touchdown` | modeled | body context | alerts, narrated | | 1 | |
 | `USSDrop` | raw only | | | | 3 | Arrival label of a short-lived signal source. |
 | `UnderAttack` | raw only | | | | 3 | Momentary ship or combat state. |
 | `Undocked` | modeled | construction, owned ships | | | 3 | |

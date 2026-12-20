@@ -376,7 +376,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Disembark",
 		3,
 		&[UnsoldData, OwnedShips],
-		&[Narrated],
+		&[Alerts, Narrated],
 		Some(FOOTFALL),
 	),
 	raw("DockFighter", 3, SRV_FIGHTER),
@@ -426,7 +426,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		Some(ROUTE),
 	),
 	open("FSDTarget", 1, ROUTE),
-	open("FSSAllBodiesFound", 3, SURVEY).live(&[Narrated]),
+	open("FSSAllBodiesFound", 3, SURVEY).live(&[Alerts, Narrated]),
 	modeled(
 		"FSSBodySignals",
 		1,
@@ -682,7 +682,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("SupercruiseExit", 1, &[BodyContext], &[], None),
 	modeled("Synthesis", 3, &[Materials], &[], None),
 	unrecognized("TechnologyBroker", MATERIALS_SPENT),
-	modeled("Touchdown", 1, &[BodyContext], &[Narrated], None),
+	modeled("Touchdown", 1, &[BodyContext], &[Alerts, Narrated], None),
 	raw(
 		"USSDrop",
 		3,
@@ -718,7 +718,7 @@ mod tests {
 		let mut payload = json!({
 			"event":kind, "timestamp":"2026-01-01T00:00:00Z",
 			"StarSystem":"Synthetic", "SystemAddress":2, "StarPos":[0.0,0.0,0.0], "Population":1,
-			"BodyID":5, "BodyName":"Synthetic 5", "Landable":true, "WasMapped":false,
+			"BodyID":5, "BodyName":"Synthetic 5", "OnPlanet":true, "Landable":true, "WasMapped":false,
 			"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":2}],
 			"Raw":iron, "Category":"Raw", "Name":"iron", "Count":1,
 			"Paid":{"Category":"Raw","Material":"iron","Quantity":1},

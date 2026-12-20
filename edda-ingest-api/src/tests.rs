@@ -795,6 +795,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	};
 	assert_eq!(
 		events(
+			None,
 			State(app.clone()),
 			HeaderMap::new(),
 			Query(EventQuery::default())
@@ -813,6 +814,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	let mut resume_headers = headers.clone();
 	resume_headers.insert("last-event-id", "10".parse().unwrap());
 	let replay = events(
+		None,
 		State(app.clone()),
 		resume_headers,
 		Query(EventQuery::default()),
@@ -824,6 +826,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	assert_eq!(replay.1.0["error"], json!("replay_not_supported"));
 	assert_eq!(
 		events(
+			None,
 			State(app.clone()),
 			headers.clone(),
 			Query(EventQuery {
@@ -841,6 +844,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 		.collect::<Vec<_>>();
 	assert_eq!(
 		events(
+			None,
 			State(app.clone()),
 			headers.clone(),
 			Query(EventQuery::default())
@@ -854,6 +858,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	drop(subscriptions);
 	assert!(
 		events(
+			None,
 			State(app),
 			headers,
 			Query(EventQuery {
@@ -871,6 +876,7 @@ async fn shutdown_closes_an_idle_sse_subscription_without_a_hub_event() {
 	let mut subscription = hub.subscribe(Vec::new(), 1).unwrap();
 	subscription.recv().await; // drain Ready; the feed now has nothing to send
 	let (sender, mut shutdown) = tokio::sync::watch::channel(false);
+	let mut subscription = crate::footfall::Stream::new(subscription, None);
 	let waiting =
 		tokio::spawn(async move { receive_event(&mut subscription, &mut shutdown).await });
 	tokio::task::yield_now().await;

@@ -3,6 +3,7 @@ import { type Credentials } from "./feeds";
 import { readStream, reconnect } from "./stream";
 
 const endpoint = "/v1/dashboard/announcements";
+const footfallKey = "edda.firstFootfall";
 const rateKey = "edda.voiceRate";
 const ledgerKey = "edda.voiceSpoken";
 const maxSpoken = 512;
@@ -125,9 +126,9 @@ export function createPlayer(backend: Backend, { clock = now, claim = claimSpoke
 }
 
 
-function readSocket(signal: AbortSignal, onMessage: (message: Command) => void) {
+function readSocket(signal: AbortSignal, options: string, onMessage: (message: Command) => void) {
 	return new Promise<void>((resolve, reject) => {
-		const url = new URL(endpoint + "/ws", location.href);
+		const url = new URL(endpoint + "/ws" + options, location.href);
 		url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
 		const socket = new WebSocket(url);
 		const close = () => { socket.close(); resolve(); };
@@ -152,6 +153,7 @@ export function normalizeRate(value: string | null) {
 export function useVoice({ token, revision, onRefused }: Credentials) {
 	const supported = typeof window.speechSynthesis !== "undefined" && typeof SpeechSynthesisUtterance === "function";
 	const [enabled, enable] = useState(false);
+	const [footfall, updateFootfall] = useState(() => read(footfallKey) !== "off");
 	const [rate, updateRate] = useState(() => normalizeRate(read(rateKey)));
 	const rateRef = useRef(rate);
 	const [status, setStatus] = useState("");
@@ -182,16 +184,21 @@ export function useVoice({ token, revision, onRefused }: Credentials) {
 					setStatus("Voice connected");
 				} else player.handleCommand(message);
 			};
-			return token ? readStream(endpoint, signal, token, onMessage, "announcement") : readSocket(signal, onMessage);
+			const options = footfall ? "" : "?no_footfall=true";
+			return token ? readStream(endpoint + options, signal, token, onMessage, "announcement") : readSocket(signal, options, onMessage);
 		}, seconds => {
 			player.clear();
 			setStatus(`Reconnecting voice in ${seconds}s`);
 		}, onRefused);
 		return () => { controller.abort(); player.clear(); };
-	}, [enabled, supported, token, revision, player, onRefused]);
+	}, [enabled, footfall, supported, token, revision, player, onRefused]);
 
 	return {
-		supported, enabled, rate, status,
+		supported, enabled, rate, status, footfall,
+		setFootfall(value: boolean) {
+			updateFootfall(value);
+			write(footfallKey, value ? "on" : "off");
+		},
 		setEnabled(value: boolean) {
 			if (value) window.speechSynthesis.resume();
 			else setStatus("");
@@ -213,6 +220,8 @@ export function VoiceControls({ voice }: { voice: ReturnType<typeof useVoice> })
 	return <div className="controls">
 		<label><input type="checkbox" checked={voice.enabled} disabled={!voice.supported}
 			onChange={event => voice.setEnabled(event.target.checked)} /> Voice announcements</label>
+		<label><input type="checkbox" checked={voice.footfall} disabled={!voice.supported}
+			onChange={event => voice.setFootfall(event.target.checked)} /> First-footfall alerts</label>
 		<label>Speech rate <input type="range" min="0.5" max="2" step="0.1" value={voice.rate} disabled={!voice.supported}
 			onChange={event => voice.setRate(event.target.value)} /> {voice.rate}×</label>
 		<button disabled={!voice.supported} onClick={voice.test}>Test voice</button>

@@ -338,3 +338,155 @@ async fn every_search_finds_what_a_plain_reading_finds() -> Result<()> {
 	assert!(found_some > 150, "only {found_some} searches found a body");
 	Ok(())
 }
+
+const SURVEY_FIXTURE: &str = "INSERT INTO galaxy.faction(name) VALUES ('Test Company'), ('Other');
+INSERT INTO galaxy.system(address,x,y,z,population,name,body_count,controlling_faction,power,power_state,updated_at) VALUES
+	(10,0,0,0,0,'Goal',3,null,null,null,now()),
+	(11,14,0,0,100,'Origin',4,1,3,1,now()),
+	(12,0,30,0,200,'Support',6,2,3,3,now()),
+	(13,5,0,0,50,'Wrong faction',3,2,3,1,now()),
+	(14,6,0,0,50,'Wrong power',4,1,4,1,now());
+INSERT INTO galaxy.system_faction(system_address,faction_id) VALUES (13,1);
+UPDATE galaxy.system SET powers=ARRAY[3]::smallint[] WHERE address=14;
+INSERT INTO galaxy.body(system_address,body_id,kind,class,landable,designation,scanned_at) VALUES
+	(10,0,2,1,null,'Star',now()),(10,1,3,103,true,'1',now()),(10,2,3,102,false,'2',now());
+INSERT INTO galaxy.body_claim(system_address,body_id,mapped,footfall,observed_at) VALUES
+	(10,1,false,false,now()),(10,2,false,null,now());
+INSERT INTO galaxy.body_value(system_address,x,y,z,value_cr,body_id) VALUES (10,0,0,0,680000,2);
+";
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn survey_matches_one_controlled_departure_and_a_separate_support_system() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let mut db = server.create_database().await?.connect().await?;
+	install(&mut db).await?;
+	sqlx::raw_sql(SURVEY_FIXTURE).execute(&mut db).await?;
+	let near = Near {
+		center: [0.; 3],
+		radius_ly: 1.,
+		limit: 10,
+	};
+	let mut search: SystemSearch = serde_json::from_value(json!({
+		"survey":"scanned_only","colonizable":true,"departure_faction":"Test Company",
+		"departure_power":"arissa_lavigny_duval","acquisition_power":"arissa_lavigny_duval",
+		"bodies":[{"like":{"landable":true,"classes":["rocky"]}}]
+	}))?;
+	let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 1);
+	let row = &found.rows[0];
+	assert_eq!(row["departure"]["address"], "11");
+	assert_eq!(row["support"]["address"], "12");
+	assert_eq!(row["survey"]["nearest_rocky"], "1");
+	assert_eq!(row["survey"]["value_cr"], 680_000);
+	assert_eq!(row["survey"]["footfalls_within_30_ly"], 1);
+	for (sql, strict, partial, leads) in [
+		("UPDATE galaxy.system SET x=15 WHERE address=11", 0, 0, 0),
+		("UPDATE galaxy.system SET y=30.01 WHERE address=12", 0, 0, 0),
+		(
+			"UPDATE galaxy.system SET power_state=2 WHERE address=12",
+			0,
+			0,
+			0,
+		),
+		(
+			"UPDATE galaxy.body_claim SET mapped=NULL WHERE body_id=2",
+			0,
+			1,
+			1,
+		),
+		(
+			"UPDATE galaxy.body_claim SET footfall=NULL WHERE body_id=1",
+			0,
+			1,
+			0,
+		),
+		(
+			"UPDATE galaxy.system SET body_count=4 WHERE address=10",
+			0,
+			1,
+			1,
+		),
+		(
+			"UPDATE galaxy.body SET genera_at=now() WHERE body_id=2",
+			0,
+			0,
+			1,
+		),
+		(
+			"UPDATE galaxy.body_claim SET mapped=true WHERE body_id=1",
+			0,
+			0,
+			1,
+		),
+		(
+			"UPDATE galaxy.body_claim SET footfall=true WHERE body_id=1",
+			0,
+			0,
+			0,
+		),
+		(
+			"INSERT INTO galaxy.body_organism VALUES(10,now(),now(),1,1,'sample',null)",
+			0,
+			0,
+			0,
+		),
+	] {
+		sqlx::query("BEGIN").execute(&mut db).await?;
+		sqlx::query(sql).execute(&mut db).await?;
+		for (survey, count) in [
+			(edda_galaxy_search::Survey::ScannedOnly, strict),
+			(edda_galaxy_search::Survey::NoActivityReported, partial),
+			(edda_galaxy_search::Survey::Footfall, leads),
+		] {
+			search.survey = Some(survey);
+			let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
+			assert!(found.search_complete);
+			assert_eq!(found.rows.len(), count, "{survey:?} {sql}");
+		}
+		sqlx::query("ROLLBACK").execute(&mut db).await?;
+	}
+	Ok(())
+}
+
+const CLAIM_PORTS: &str = "INSERT INTO galaxy.station
+	(id, system_address, updated_at, docked_at, name, x, y, z, faction_id, allegiance, kind, source, services)
+	VALUES (101,13,now(),now(),'Right port',5,0,0,1,2,1,1,'{40}'),
+		(102,11,now(),now(),'Other owner',14,0,0,2,2,1,1,'{40}'),
+		(103,11,now(),now(),'No contact',14,0,0,1,2,1,1,'{39}'),
+		(104,11,now(),now(),'Other allegiance',14,0,0,1,1,1,1,'{40}'),
+		(105,11,now(),now(),'Carrier',14,0,0,1,2,8,1,'{40}');
+	UPDATE galaxy.body_claim SET footfall=NULL;
+	UPDATE galaxy.system SET power_at=now() WHERE address=12;";
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn claim_contact_can_have_a_different_owner_from_its_system() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let mut db = server.create_database().await?.connect().await?;
+	install(&mut db).await?;
+	sqlx::raw_sql(SURVEY_FIXTURE).execute(&mut db).await?;
+	sqlx::raw_sql(CLAIM_PORTS).execute(&mut db).await?;
+	let near = Near {
+		center: [0.; 3],
+		radius_ly: 1.,
+		limit: 10,
+	};
+	let mut search: SystemSearch = serde_json::from_value(json!({
+		"claim_faction":"Test Company", "claim_allegiance":"empire",
+		"survey":"overview", "colonizable":true, "acquisition_power":"arissa_lavigny_duval"
+	}))?;
+	let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
+	assert_eq!(found.rows.len(), 1);
+	let row = &found.rows[0];
+	assert_eq!(row["departure"]["controlling_faction"], "Other");
+	assert_eq!(row["departure"]["claim_station"]["id"], "101");
+	assert_eq!(row["departure"]["claim_station"]["faction"], "Test Company");
+	assert_eq!(row["support"]["address"], "12");
+	assert_eq!(row["survey"]["footfalls"], 0);
+	search.departure_faction = Some("Test Company".into());
+	let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
+	assert!(found.search_complete);
+	assert_eq!(found.rows, Vec::<Value>::new());
+	Ok(())
+}

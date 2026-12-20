@@ -76,6 +76,7 @@ pub async fn run() -> Result<()> {
 		hub,
 		shutdown,
 	};
+	let voice = crate::footfall::Sources::new(galaxy_pool.clone());
 	let galaxy = crate::galaxy::router_with_pool(app.clone(), galaxy_pool.clone());
 	let listener = bind_listener(args.bind, tls.is_some())?;
 	let dashboard = crate::dashboard::router_with_options(
@@ -98,7 +99,8 @@ pub async fn run() -> Result<()> {
 		))
 		.merge(dashboard)
 		.merge(galaxy)
-		.merge(crate::companion::router(companion_root, app)?);
+		.merge(crate::companion::router(companion_root, app)?)
+		.layer(axum::Extension(voice));
 	let (capture_shutdown, _) = watch::channel(0);
 	let signal_task = watch_shutdown(shutdown_sender, capture_shutdown.clone())?;
 	let serve = eddn_capture::serve_with_capture(capture, capture_shutdown, async move {

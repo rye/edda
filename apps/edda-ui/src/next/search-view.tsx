@@ -5,13 +5,25 @@ import { sessionContext } from "./access";
 import { FeedHttpError, number } from "./feeds";
 import { failures, listTerms, runSearch, SearchFailure } from "./search-api";
 import {
-	carryDraft, decodeSearch, encodeSearch, isActive, listed, readDraft, type Draft, type Field, type Values,
+	carryDraft, decodeSearch, emptyDraft, encodeSearch, isActive, listed, readDraft, type Draft, type Field, type Values,
 } from "./search-fields";
 import { ageText, modes, sortRows, type Column, type Mode, type Position, type Row, type Sort } from "./search-modes";
 import { systemPosition, SystemSearch, useSystemRecord, type DirectorySystem } from "./system-directory";
 import { words } from "./words";
 
 type Problems = Readonly<Record<string, string>>;
+
+const emperor = "arissa_lavigny_duval";
+const company = "East India Company";
+const colony = { survey: "overview", colonizable: "true", max_population: "0", rocky: "true" };
+const systemPresets: readonly [string, Draft][] = [
+	["EIC influence", { faction: company, min_population: "1" }],
+	["EIC colonies", { ...colony, claim_faction: company }],
+	["Imperial colonies in Arissa’s reach", { ...colony, claim_allegiance: "empire", acquisition_power: emperor }],
+	["Arissa acquisition targets", { min_population: "1", power_states: "unoccupied", acquisition_power: emperor }],
+	["Fill EIC + Arissa colony search", { ...colony, survey: "footfall", min_leads: "3", claim_faction: company,
+		departure_faction: company, departure_power: emperor, acquisition_power: emperor }],
+];
 
 /** Names to choose from while typing. Without them the box still works. */
 function Suggestions({ id, vocabulary }: { id: string; vocabulary: string }) {
@@ -293,11 +305,23 @@ export function SearchView() {
 			}}>{item.label}</a>;
 		})}</nav>
 		<form className="panel search-form" noValidate onSubmit={submit} aria-label={`Search ${mode.label.toLowerCase()}`}>
+			{mode.id === "systems" && <div className="controls">
+				<span>Fill search</span>
+				{systemPresets.map(([label, fields]) => <button key={label} type="button" onClick={() => {
+					setProblems({});
+					setDraft({ ...emptyDraft(mode), system: form.system, radius_ly: form.radius_ly || "200", limit: "100", ...fields });
+				}}>{label}</button>)}
+			</div>}
 			<div className="search-fields">
 				{mode.fields.map(field => isActive(field, form) && <FieldControl key={`${mode.id}-${field.key}`} field={field}
 					value={form[field.key]} problem={problems[field.key]} change={value => edit(field.key, value)} />)}
 				{mode.near && <CenterControl address={form.system} center={formCenter} problem={problems.system ?? formCenter?.problem} pick={pick} />}
 			</div>
+			{mode.id === "systems" && form.colonizable === "true" && form.survey && form.rocky === "true" &&
+				<p>Before claiming, check for an orbital site for a Dodec or another T2/T3 port with outfitting.
+					On the rocky world, look for a Civilian surface port site and room for a Refinery Hub.
+					Keep Refinery in the port’s top two economies for CMM Composite and steel.
+					Edda can’t verify free sites, production or Powerplay acquisition.</p>}
 			<button type="submit" className="search-submit">Search</button>
 			{unfit && <p role="alert">{problems.mode ?? "Some values cannot be used."} Check the form, then search.</p>}
 		</form>

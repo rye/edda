@@ -12,6 +12,7 @@ mod eddn_capture;
 mod event_presentation;
 mod event_ws;
 mod failure;
+mod footfall;
 mod freshness;
 mod galaxy;
 mod http_boundary;

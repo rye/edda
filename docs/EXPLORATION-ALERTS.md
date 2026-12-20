@@ -10,6 +10,27 @@ Suggestions carry evidence, observation times, stable system/body identity, rule
 
 WasFootfalled=false supports a reported-absent classification only with explicitly known zero population. Populated-system reports and unknown population stay qualified/uncertain. Missing flags stay unknown. Footfall, mapping and species discovery are different facts. Private scans never become public catalog observations automatically.
 
+## First-footfall voice alerts
+
+With voice enabled, a live jump into a confirmed zero-population system can
+announce a count from recent public reports when galaxy search is available.
+A fresh local Scan with Landable true and WasFootfalled false can independently
+identify a body. This works during FSS without biology or a detailed surface
+scan. Missing flags never establish eligibility. Known walks, organic sampling
+and positive footfall reports rule out a body.
+
+The voice feed groups new names during FSS and releases them about one second
+after Status.json leaves GuiFocus 9. If focus is unavailable it waits for
+FSSAllBodiesFound or 12 seconds without another Scan. A held batch is released after ten minutes without scans if focus stops updating. The summary names up to
+six bodies and counts the rest. Mapping and player touchdown can add a short
+reminder for the same visit. Leaving the system clears pending speech. An
+initial snapshot can restore reminder context without reading an old list.
+
+Use **First-footfall alerts** in dashboard voice controls or pass `--no-footfall`
+to the Mac client to mute this category. `--no-exploration` also mutes it.
+The [system search](GALAXY-SEARCH.md#exploration-pockets-and-potential-colonies)
+can find public leads before a trip. Public reports may be incomplete or stale.
+
 ## Inspect suggestions
 
 ```sh
@@ -18,7 +39,7 @@ cargo run --quiet -p edda-ingest-api --bin edda-admin -- read-commander \
   --allow-insecure-http --opportunities
 ```
 
-The authenticated `/v1/commander/opportunities` endpoint returns current confirmed system, suggestions, processing/gap status and rule version. Speech delivery now belongs to the separate event client. Older known facts can appear here without being eligible for speech.
+The authenticated `/v1/commander/opportunities` endpoint returns current confirmed system, suggestions, processing/gap status and rule version. The Mac event client and dashboard deliver voice alerts. Older known facts can appear here without being eligible for speech.
 
 ## Enable speech
 
@@ -33,7 +54,7 @@ cargo run -p edda-events-client -- \
 
 Leave the Windows collector running. No reset or re-upload is needed. Speech is off unless the client `--speak` flag is supplied, and is supported only on macOS using `/usr/bin/say`.
 
-Client defaults are `--min-speech-seconds 2` and `--max-age-seconds 120`. Old backfill/startup records are not announced. Derived suggestions require fresh, meaningfully changed evidence for the current system and independently fresh landability/biology observations. Hub state snapshots coalesce and cancel superseded derived speech.
+Client defaults are `--min-speech-seconds 0` and `--max-age-seconds 120`. Old backfill/startup records are not announced. Derived suggestions require fresh, meaningfully changed evidence for the current system and independently fresh landability/biology observations. Hub state snapshots coalesce and cancel superseded derived speech.
 
 Audio and its small hashed attempt ledger run outside ingestion, so speech failure cannot revoke a durable journal acknowledgment. Attempts are recorded before audio, favoring omission over repeated speech after a crash. Delivery is best effort. Pending suggestions invalidated by departure or DSS completion are discarded; speech already heard cannot be retracted.
 
@@ -55,7 +76,7 @@ suppression with speech disabled, and replaces the former Python integration
 harness. Its process-signal checks run on Unix. Audible delivery requires a live
 opt-in run.
 
-The prototype does not infer species, plan routes, search every surrounding body on arrival, guarantee first bonuses, or rank valuable terraformable worlds. It uses observations already in the commander's journals. Broader rules and catalog enrichment remain separate work.
+The arrival lookup reads up to 512 public body reports for the current system. If public data is offline or the lookup times out, voice can still use private scans. Neither source establishes a species discovery, a first-footfall award or a payout.
 
 ## Cartography value estimates
 

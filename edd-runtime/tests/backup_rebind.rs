@@ -169,7 +169,7 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 		ensure!(
 			quarantine
 				== format!(
-					"edd-restore-v1:{}\n",
+					"edda-restore-v1:{}\n",
 					manifest["backup_id"]
 						.as_str()
 						.context("backup ID missing")?

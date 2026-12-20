@@ -3,7 +3,7 @@ use anyhow::Result;
 use clap::Command;
 use std::{ffi::OsString, process::ExitCode};
 
-#[cfg(feature = "services")]
+#[cfg(feature = "clients")]
 mod launcher;
 #[cfg(feature = "services")]
 mod roles;
@@ -12,6 +12,12 @@ fn commands() -> Command {
 	let app = Command::new("eddington")
 		.about("Elite Dangerous journal and galaxy services")
 		.subcommand_required(true);
+	#[cfg(feature = "clients")]
+	let app = app.subcommands([
+		Command::new("mcp").about("Run Edwin over stdio or authenticated HTTP"),
+		Command::new("mcp-preflight").about("Check Edwin's reader dependencies"),
+		Command::new("events").about("Subscribe to commander events"),
+	]);
 	#[cfg(feature = "services")]
 	let app = app.subcommands(
 		[
@@ -25,9 +31,6 @@ fn commands() -> Command {
 				"ingest-api",
 				"Serve journal ingestion and authenticated reads",
 			),
-			("mcp", "Run Edwin over stdio or authenticated HTTP"),
-			("mcp-preflight", "Check Edwin's reader dependencies"),
-			("events", "Subscribe to commander events"),
 			("admin", "Manage API credentials and query private views"),
 			("journal-audit", "Audit copied journal records"),
 			("journal-projector", "Project journal records"),
@@ -56,12 +59,8 @@ fn commands() -> Command {
 
 fn main() -> Result<ExitCode> {
 	let mut input: Vec<_> = std::env::args_os().skip(1).collect();
-	#[cfg(feature = "services")]
-	if launcher::requested(&input)
-		|| input
-			.first()
-			.is_some_and(|v| matches!(v.to_str(), Some("--workspace" | "--bin-dir" | "--profile")))
-	{
+	#[cfg(feature = "clients")]
+	if launcher::requested(&input) {
 		input.insert(0, "eddington".into());
 		input = launcher::translate(input)?;
 	}
@@ -117,7 +116,7 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 			let settings = edd_config::parse_or_exit(edd_ingest_api::Settings::parse_from(input))?;
 			roles::run_api(settings).await?;
 		}
-		#[cfg(feature = "services")]
+		#[cfg(feature = "clients")]
 		"mcp" | "mcp-preflight" => {
 			let mut input = input;
 			if name == "mcp-preflight" {
@@ -125,7 +124,7 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 			}
 			edd_mcp_server::run_cli(input).await?;
 		}
-		#[cfg(feature = "services")]
+		#[cfg(feature = "clients")]
 		"events" => edd_events_client::run_cli(input).await?,
 		#[cfg(feature = "services")]
 		"admin" => edd_ingest_api::run_admin(input).await?,

@@ -7,8 +7,8 @@ import {
 } from "./timeline-data";
 import { databaseTime, eddnLane, gapEnd, gapMarks, OUTAGE_MS, type Clock } from "./timeline-eddn";
 
-const layerKey = "edd-coverage-timeline-hidden";
-const zoomKey = "edd-coverage-timeline-zoom";
+const layerKey = "edda-coverage-timeline-hidden";
+const zoomKey = "edda-coverage-timeline-zoom";
 const gutter = 96, right = 14, axisTop = 22, laneHeight = 28, axisBottom = 36;
 // Complete spans fill the upper track; spans that add no coverage take a thin lower track,
 // so overlapping generations in one lane stay visible.

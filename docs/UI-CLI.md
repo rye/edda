@@ -33,7 +33,9 @@ Options come from the command line, then `[edd-ui]` in `eddington.toml`.
 | `--dashboard-dir` | The built-in legacy dashboard. A directory replaces it, for development. |
 | `--dashboard-database`, `--dashboard-maintenance-user`, `--dashboard-database-host`, `--dashboard-database-port` | The same keys in `[edd-ingest-api]`, when none is set here. |
 
-`--config PATH` selects a configuration file and `--no-config` disables it.
+`--config PATH` selects a configuration file and `--no-config` disables it. Files
+that were not selected have no effect. Without an `[edd-ui]` table in the selected
+file, the server uses `config.toml` or `edd-ui/config.toml`.
 
 [Access modes](../apps/edd-ui/README.md#auth-and-route-ownership) work as in the Bun
 server: trusted mode sends the server's own reader token on dashboard routes, and
@@ -50,6 +52,14 @@ other machines.
 - A `/v1` path with dot segments returns 400.
 - It ignores proxy settings in the environment, so that a proxy never sees the
   reader token.
+
+### Upgrade notes
+
+Before replacing the Bun server, put the settings for the feeds that moved to the
+API in `[edd-ingest-api]`: `dashboard_database`, `dashboard_maintenance_user` and,
+if needed, `dashboard_database_host` and `dashboard_database_port`, plus
+`dashboard_sync_dir` for local sync files. Restart the API with them first. Values
+set only in `[edd-ui]` do not reach the API, and those feeds stay unconfigured.
 
 On shutdown the server stops accepting connections, ends event streams and web
 sockets, and gives other requests up to five seconds to finish.

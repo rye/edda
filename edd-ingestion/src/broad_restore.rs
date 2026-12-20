@@ -123,10 +123,12 @@ fn validate_run(run: &Run, eof: bool, source_bytes: Option<i64>) -> Result<()> {
 	);
 	Ok(())
 }
+/// Existing backup manifests contain digests that start with these bytes.
+const HASH_DOMAIN: &[u8] = b"edda-broad-backup-v1\0";
 async fn snapshot_inner(db: &mut PgConnection) -> Result<Snapshot> {
 	let ids = inventory(db).await?;
 	let mut hash = Sha256::new();
-	hash.update(b"edd-broad-backup-v1\0");
+	hash.update(HASH_DOMAIN);
 	let mut result = Snapshot {
 		version: 1,
 		present: ids.is_some(),
@@ -246,5 +248,18 @@ pub async fn review_restored(
 			tx.rollback().await?;
 			Err(error)
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn empty_snapshot_digest_matches_existing_backups() {
+		assert_eq!(
+			format!("{:x}", Sha256::digest(HASH_DOMAIN)),
+			"520727989dcc69f15ebf88f7595e9ba94bc24d5c16d7d71edac20e6c188f6f5d"
+		);
 	}
 }

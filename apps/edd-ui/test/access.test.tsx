@@ -5,7 +5,7 @@ import { act, useContext } from "react";
 import { DashboardAccess, sessionContext } from "../src/next/access";
 import { useFeed } from "../src/next/feeds";
 
-const saved = "eddington.readerToken";
+const saved = "edda.readerToken";
 
 async function fixture(
 	fetch: (path: string, init: RequestInit) => Promise<Response>,

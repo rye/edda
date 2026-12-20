@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useState, type ReactNode } from "react";
 import { ReaderRefused, readJson, type Credentials } from "./feeds";
 
-const rememberedToken = "eddington.readerToken";
+const rememberedToken = "edda.readerToken";
 const refusedRetryMs = 5000;
 export const sessionContext = createContext<Credentials>({ revision: 0 });
 

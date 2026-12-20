@@ -34,14 +34,15 @@ toml = {version="0.9",optional=true}
 [features]
 default = ["services","collector"]
 collector = ["dep:edd-collector"]
+# The MCP bridge and event client, without the dashboard that needs Bun.
+clients = ["dep:edd-mcp-server", "dep:edd-events-client"]
 services = [
 	"dep:serde",
 	"dep:toml",
+	"clients",
 	"dep:edd-ui",
 	"dep:edd-ingest-api",
 	"dep:edd-eddn",
-	"dep:edd-mcp-server",
-	"dep:edd-events-client",
 	"dep:edd-catalog-cli",
 	"dep:edd-importer",
 	"dep:edd-galaxy-sync",

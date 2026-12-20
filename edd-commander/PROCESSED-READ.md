@@ -1,6 +1,6 @@
 # Fenced processed raw reads v1
 
-Contract ID: `edd-commander-processed-read-v1`. Lead owns this additive Rust
+Contract ID: `edda-commander-processed-read-v1`. Lead owns this additive Rust
 boundary. It reuses OnlineArchive, the existing Ingest connection, existing SQL
 ports and immutable artifact verifier. There is no second journal mirror, new
 database object/grant, schema migration, HTTP route or market normalization caller.

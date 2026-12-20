@@ -1,6 +1,6 @@
 # Companion work ownership v1
 
-Contract ID: `edd-companion-context-work-v1`. Test-only queue/owner composition;
+Contract ID: `edda-companion-context-work-v1`. Test-only queue/owner composition;
 no production route, SQL worker, collector or server is activated. This bounds
 outstanding jobs and cancellation ownership. It is **not physical memory admission**,
 a new market allocation, a durable receipt or a complete production scheduler.

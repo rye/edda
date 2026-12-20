@@ -241,7 +241,7 @@ pub(super) async fn verify(
 		companion_hashes(&restored)? == source_companions,
 		"restore changed companion payload/receipt bytes"
 	);
-	let quarantine = format!("edd-restore-v1:{backup_id}\n").into_bytes();
+	let quarantine = format!("edda-restore-v1:{backup_id}\n").into_bytes();
 	ensure!(
 		fs::read(restored.join(".restore-incomplete"))? == quarantine
 			&& fs::read(restored.join(".commander-authority"))? == source_authority,

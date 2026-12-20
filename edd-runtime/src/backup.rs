@@ -258,7 +258,7 @@ async fn verify_copied_commander(
 	let marker_path = path.join(".restore-incomplete");
 	let lock = files::private_file(&lock_path)?;
 	lock.try_lock()?;
-	let marker = format!("edd-copy-verification-v1:{id}\n");
+	let marker = format!("edda-copy-verification-v1:{id}\n");
 	let mut marker_file = files::private_file(&marker_path)?;
 	marker_file.write_all(marker.as_bytes())?;
 	marker_file.sync_all()?;
@@ -831,7 +831,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	}
 	let lock = files::private_file(&raw.join("store.lock"))?;
 	lock.try_lock()?;
-	let marker = format!("edd-restore-v1:{}\n", manifest.backup_id);
+	let marker = edd_commander::restore_marker(manifest.backup_id);
 	let mut marker_file = files::private_file(&raw.join(".restore-incomplete"))?;
 	marker_file.write_all(marker.as_bytes())?;
 	marker_file.sync_all()?;

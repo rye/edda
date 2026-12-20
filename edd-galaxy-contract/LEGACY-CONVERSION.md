@@ -92,8 +92,8 @@ The stable witness is SHA-256 of canonical JSON for this tuple:
 
 Chunk hash, ordinal, current array index, receipt time and import time do not enter
 that witness. Unrelated member insertion or compaction therefore cannot refresh the
-field. Support uses schema `edd-legacy-baseline-expanded-v36`, transformation
-`edd-legacy-field-v1`, `LegacyObservation` digest scope and no artifact SHA. Its
+field. Support uses schema `edda-legacy-baseline-expanded-v36`, transformation
+`edda-legacy-field-v1`, `LegacyObservation` digest scope and no artifact SHA. Its
 source_path is `/stamps/<escaped legacy_stamp_key>`, a real pointer into the expanded
 stamp map. The separate `retained_pointer` addresses `/system/...` in that envelope.
 Do not relabel either as an original source-array pointer or raw-record digest.

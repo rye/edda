@@ -924,7 +924,7 @@ async fn pending_rebind_policy_cas_and_last_reference_protection_preserve_raw_au
 		write(&copy.join(path), bytes)?;
 	}
 	write(&copy.join("store.lock"), b"")?;
-	let marker = format!("edd-restore-v1:{}\n", uuid::Uuid::new_v4());
+	let marker = format!("edda-restore-v1:{}\n", uuid::Uuid::new_v4());
 	let marker = marker.as_bytes();
 	write(&copy.join(".restore-incomplete"), marker)?;
 	let stopped = edd_runtime::commander_operator::rebind_commander_physical_with_hook(

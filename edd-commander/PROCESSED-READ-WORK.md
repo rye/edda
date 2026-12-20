@@ -1,6 +1,6 @@
 # Fenced raw-read work allowance v1
 
-Contract ID: `edd-commander-read-work-v1`. This additive boundary bounds encoded
+Contract ID: `edda-commander-read-work-v1`. This additive boundary bounds encoded
 artifact work for a single caller operation. It changes no SQL port, grant,
 authority, fence lifetime, source-import fingerprint or existing reader behavior.
 It supplies no memory/storage reservation, market allowance, scheduler, deadline,

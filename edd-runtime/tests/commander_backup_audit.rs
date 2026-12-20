@@ -159,7 +159,7 @@ async fn exact_locked_snapshot_accepts_only_consistent_raw_and_explicitly_marked
 		audit(&mut db, &copy, &copy_lock, None).await.is_err(),
 		"unmarked physical copy passed prepared-source audit"
 	);
-	let marker = b"edd-backup-verify-v1:synthetic\n";
+	let marker = b"edda-backup-verify-v1:synthetic\n";
 	write(&copy.join(".restore-incomplete"), marker)?;
 	ensure!(
 		audit(&mut db, &copy, &copy_lock, Some(b"wrong"))

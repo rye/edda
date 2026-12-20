@@ -159,7 +159,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			let expected: edd_commander::ApiAuthority = read(expected_authority_file)?;
 			let limits: edd_commander::RebindLimits = read(limits_file)?;
 			let id = uuid::Uuid::parse_str(&expected_backup_id)?;
-			let marker = format!("edd-restore-v1:{id}\n");
+			let marker = edd_commander::restore_marker(id);
 			Ok(serde_json::to_value(
 				rebind_commander_physical(db, &archive_dir, &expected, marker.as_bytes(), &limits)
 					.await?,

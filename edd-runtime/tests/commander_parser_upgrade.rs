@@ -182,7 +182,7 @@ async fn upgrade_setup_preserves_a_preexisting_physical_receipt_as_exact_history
 		&archive.path.join(".commander-authority"),
 		&fs::read(f.root.join(".commander-authority"))?,
 	)?;
-	let q = format!("edd-restore-v1:{}\n", Uuid::new_v4()).into_bytes();
+	let q = format!("edda-restore-v1:{}\n", Uuid::new_v4()).into_bytes();
 	private::private_write(&archive.path.join(".restore-incomplete"), &q)?;
 	let physical = edd_runtime::rebind_commander_physical(
 		&mut f.db,

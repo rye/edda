@@ -339,6 +339,7 @@ impl Harness {
 			.arg(self.temp.0.join("reader.token"))
 			.arg("--state-dir")
 			.arg(self.temp.0.join("events-client"))
+			.args(["--material", "polonium"]) // Mining notifications require an active target.
 			.arg("--allow-insecure-http"); // Deliberately no --speak.
 		self.events = Some(LoggedChild::spawn(
 			command,

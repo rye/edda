@@ -29,7 +29,7 @@ connection profile with local fallback settings. [Rust local launcher](LOCAL-LAU
 The shell compatibility entry point delegates configuration to Rust. Audio
 remains opt-in, and the launcher works with an already-running server.
 
-Defaults cover bounty awards, incurred crime penalties, surface landing, docking, jumps, ordinary scans, discovery/body signals, all-bodies-found, DSS completion and organic sampling. Ordinary FSS/mining/geological confirmations do not require biological signals. The existing biological-DSS suggestions run separately and carry evidence/uncertainty.
+Defaults cover bounty awards, incurred crime penalties, surface landing, docking, jumps, ordinary scans, discovery/body signals, all-bodies-found, DSS completion and organic sampling. FSS and geological confirmations do not require biological signals. For planetary mining locations, specify a material target such as `--material polonium`. The existing biological-DSS suggestions run separately and carry evidence/uncertainty.
 
 For a quieter selection:
 

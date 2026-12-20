@@ -287,6 +287,14 @@ async fn failures_stay_distinct_and_bounded() -> Result<()> {
 	let many = format!(
 		r#"{{"rows":[{row},{row}],"search_complete":true,"searched_radius_ly":1,"center_ly":[0,0,0],"center_context":null}}"#
 	);
+	let sample = |rows: &str, center: i32, radius: i32| {
+		http(
+			"200 OK",
+			&format!(
+				r#"{{"rows":{rows},"search_complete":true,"searched_radius_ly":{radius},"center_ly":[{center},0,0],"center_context":{{"kind":"explicit_coordinates","center_ly":[{center},0,0]}}}}"#
+			),
+		)
+	};
 	let echoed = format!(r#"{{"error":"refused","detail":"bad {READER}"}}"#);
 	for (response, expected) in [
 		(http("401 Unauthorized", ""), "unauthorized"),
@@ -311,6 +319,10 @@ async fn failures_stay_distinct_and_bounded() -> Result<()> {
 			"http_302",
 		),
 		(http("200 OK", "{}"), "invalid_response"),
+		(sample("[{}]",0,1), "invalid body identity"),
+		(sample(r#"[{"body_id":1,"system":{"address":"wrong"}}]"#,0,1), "invalid body identity"),
+		(sample("[]",1,1), "invalid search center"),
+		(sample("[]",0,-1), "invalid search center"),
 		(http("200 OK", &many), "more rows than requested"),
 		(
 			"HTTP/1.1 200 OK\r\nContent-Length: 9999999\r\nConnection: close\r\n\r\n".to_owned(),

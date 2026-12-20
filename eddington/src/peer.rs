@@ -223,6 +223,36 @@ impl Peer {
 		if found.rows.len() > request.limit {
 			return Err(Failure::InvalidResponse("more rows than requested"));
 		}
+		let address = |value: &Value| {
+			value
+				.as_str()
+				.is_some_and(|text| text.parse::<u64>().is_ok())
+		};
+		let context = &found.center_context;
+		let valid_center = if let Some(center) = request.center {
+			context["kind"] == "explicit_coordinates"
+				&& serde_json::from_value::<[f64; 3]>(context["center_ly"].clone()).ok()
+					== Some(found.center_ly)
+				&& center
+					.iter()
+					.zip(found.center_ly)
+					.all(|(a, b)| (a - b).abs() <= 1e-9)
+		} else {
+			context["kind"] == "system"
+				&& address(&context["address"])
+				&& context["system"].as_str() == request.near_system.as_deref()
+		};
+		if !valid_center || found.searched_radius_ly < 0.0 {
+			return Err(Failure::InvalidResponse("invalid search center or radius"));
+		}
+		// Preserve optional fields (including a null body name) from the API.
+		for row in &found.rows {
+			if !address(&row.get("system").unwrap_or(&Value::Null)["address"])
+				|| row.get("body_id").and_then(Value::as_u64).is_none()
+			{
+				return Err(Failure::InvalidResponse("missing or invalid body identity"));
+			}
+		}
 		Ok(found)
 	}
 

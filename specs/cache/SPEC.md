@@ -1,7 +1,7 @@
 # Cache policy and demand boundary
 
-Status: bounded policy/demand/controller implementation in `edda-cache` and
-`edda-cache-controller`, verified with disposable PostgreSQL and HTTP tests.
+Status: bounded policy/demand/controller implementation in `edd-cache` and
+`edd-cache-controller`, verified with disposable PostgreSQL and HTTP tests.
 Closed cache SQL capabilities, default restricted startup, real-login isolation,
 controller crash/restart and MCP demand-client composition are verified.
 Resource watermarks/cost measurements, importer closed merge/recovery and broader

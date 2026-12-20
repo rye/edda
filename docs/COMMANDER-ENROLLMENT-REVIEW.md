@@ -5,7 +5,7 @@ one fixed private Commander capability. Its required profile UUID acknowledges
 the configured immutable profile before any role mutation:
 
 ```text
-edda-catalog-cli --database <dedicated-db> runtime commander authorize-login --login <distinct-login> --capability reader --expected-profile-id <profile-uuid>
+edd-catalog-cli --database <dedicated-db> runtime commander authorize-login --login <distinct-login> --capability reader --expected-profile-id <profile-uuid>
 ```
 
 Capabilities are `ingest`, `reader` and `interest`. Both current and authenticated
@@ -71,5 +71,5 @@ and synthetic roles in self-owned PostgreSQL clusters. No live enrollment,
 credential or service is changed.
 
 ```text
-cargo test -p edda-runtime --test commander_enrollment --test commander_enrollment_review -- --include-ignored
+cargo test -p edd-runtime --test commander_enrollment --test commander_enrollment_review -- --include-ignored
 ```

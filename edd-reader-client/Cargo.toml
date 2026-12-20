@@ -1,0 +1,17 @@
+[package]
+name = "edd-reader-client"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+reqwest.workspace = true
+thiserror = "2"
+
+[dev-dependencies]
+anyhow.workspace = true
+tempfile = "3"
+tokio.workspace = true

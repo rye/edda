@@ -1,33 +1,33 @@
-# Local Edda MCP bridge
+# Local Eddington MCP bridge
 
-`edda-mcp-server` defaults to a local **stdio** MCP adapter to the existing authenticated Edda HTTP API. A compatible local MCP host starts this executable and communicates through stdin/stdout. This default opens no listening port or host configuration. The separately enabled [authenticated HTTP backend](MCP-HTTP.md) binds only to loopback for an explicitly configured client and trusted TLS proxy; existing launch defaults do not enable it.
+`edd-mcp-server` defaults to a local **stdio** MCP adapter to the existing authenticated Eddington HTTP API. A compatible local MCP host starts this executable and communicates through stdin/stdout. This default opens no listening port or host configuration. The separately enabled [authenticated HTTP backend](MCP-HTTP.md) binds only to loopback for an explicitly configured client and trusted TLS proxy; existing launch defaults do not enable it.
 
 The bridge uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk), pinned to [`rmcp` 3.7.0](https://docs.rs/rmcp/3.7.0/rmcp/) with server, schema/macros and stdio transport support. The dependency version was verified against primary SDK documentation on 25 October 2026. The proof exercises the legacy initialize lifecycle with protocol `2025-11-25`; the SDK performs version negotiation.
 
 ## Configure a local stdio client
 
-This example uses Claude Desktop on macOS. It assumes the Edda API is already
+This example uses Claude Desktop on macOS. It assumes the Eddington API is already
 running at `http://127.0.0.1:8733` and its private-reader token file is available
-at `.edda/reader.token` under the checkout root. Build both executables once from
+at `.eddington/reader.token` under the checkout root. Build both executables once from
 the repository root:
 
 ```sh
-cargo build --locked --target-dir target -p edda-launch -p edda-mcp-server
+cargo build --locked --target-dir target -p eddington -p edd-mcp-server
 ```
 
 In `~/Library/Application Support/Claude/claude_desktop_config.json`, add the
 configuration below. If the file already has an `mcpServers` object, merge the
-`edda` entry into it. Replace every `/absolute/path/to/edda` with the absolute
+`edwin` entry into it. Replace every `/absolute/path/to/eddington` with the absolute
 path to the checkout root.
 
 ```json
 {
 	"mcpServers": {
-		"edda": {
-			"command": "/absolute/path/to/edda/target/debug/edda-launch",
+		"edwin": {
+			"command": "/absolute/path/to/eddington/target/debug/eddington",
 			"args": [
-				"--workspace", "/absolute/path/to/edda",
-				"--bin-dir", "/absolute/path/to/edda/target/debug",
+				"--workspace", "/absolute/path/to/eddington",
+				"--bin-dir", "/absolute/path/to/eddington/target/debug",
 				"mcp", "--", "--no-config"
 			]
 		}
@@ -43,13 +43,13 @@ HTTP transport. Stdout carries only MCP JSON-RPC, and diagnostics go to stderr.
 Client registration and credential provisioning are operator steps. See
 [launcher defaults and environment overrides](LOCAL-LAUNCH.md).
 
-Fully quit and reopen Claude Desktop, then ask it to call Edda's
+Fully quit and reopen Claude Desktop, then ask it to call Eddington's
 `get_commander_context` with `{}`. Expect a commander context result with
 synchronization state. Location can be unknown. If the bridge fails to start,
-check `~/Library/Logs/Claude/mcp-server-edda.log` for stderr diagnostics.
+check `~/Library/Logs/Claude/mcp-server-edwin.log` for stderr diagnostics.
 See the [Claude Desktop setup reference](https://py.sdk.modelcontextprotocol.io/get-started/real-host/#claude-desktop).
 
-Without `--bin-dir`, the Rust launcher starts `cargo run --quiet -p edda-mcp-server`. It takes settings from the shared connection profile, environment and local app configuration; `--no-config` skips automatic file selection (see [local launch](LOCAL-LAUNCH.md)). Its development fallbacks are the loopback API at `http://127.0.0.1:8733`, private-reader token file `.edda/reader.token`, and an HTTP opt-in for that default server. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
+Without `--bin-dir`, the Rust launcher starts `cargo run --quiet -p edd-mcp-server`. It takes settings from the shared connection profile, environment and local app configuration; `--no-config` skips automatic file selection (see [local launch](LOCAL-LAUNCH.md)). Its development fallbacks are the loopback API at `http://127.0.0.1:8733`, private-reader token file `.eddington/reader.token`, and an HTTP opt-in for that default server. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
 
 HTTPS is required unless HTTP is explicitly enabled for the trusted development LAN. HTTP does not encrypt the bearer token or private commander data. URLs cannot contain embedded credentials, query strings or fragments. Tokens are read from a bounded local file, never passed inline or printed. Redirects are disabled.
 
@@ -159,9 +159,9 @@ unavailable service. An accepted receipt is intent, not searched or available
 data. The synchronous result and coverage do not change after admission.
 
 The local helper uses `edda-dev` and `edda_material_reader`; override these with
-`EDDA_CATALOG_DATABASE` and `EDDA_CATALOG_USER`. A directly launched binary needs
+`EDDINGTON_CATALOG_DATABASE` and `EDDINGTON_CATALOG_USER`. A directly launched binary needs
 `--catalog-database NAME --catalog-user READER` to enable catalog reads. The
-operator configures the reader using `edda-catalog-cli --database edda-dev
+operator configures the reader using `edd-catalog-cli --database edda-dev
 configure-reader` as the database owner. MCP rejects owner/admin and catalog-write credentials,
 uses two database connections, read-only repeatable-read transactions, a
 five-second SQL timeout and a nine-second query deadline. Optional admission has
@@ -173,15 +173,15 @@ The isolated Rust protocol proof uses a real restricted reader, independent
 HTTP controller credential and restricted cache login:
 
 ```sh
-cargo test -p edda-mcp-server --test hydration -- --ignored
+cargo test -p edd-mcp-server --test hydration -- --ignored
 ```
 
 Rust now verifies the actual MCP subprocess, real temporary ingestion API and
 catalog CLI against a disposable PostgreSQL catalog with a restricted reader:
 
 ```sh
-cargo build -p edda-ingest-api -p edda-journal-projector -p edda-catalog-cli
-cargo test -p edda-mcp-server --test commander_catalog -- --ignored
+cargo build -p edd-ingest-api -p edd-journal-projector -p edd-catalog-cli
+cargo test -p edd-mcp-server --test commander_catalog -- --ignored
 ```
 
 It covers confirmed/explicit/missing centers, movement, source/receipt ages,
@@ -195,22 +195,22 @@ Public name/address centers have a focused actual MCP/SQL proof, including
 ambiguity, cursor fencing and zero private API/demand calls for unresolved choices:
 
 ```sh
-cargo test -p edda-mcp-server --test center_selectors -- --ignored
+cargo test -p edd-mcp-server --test center_selectors -- --ignored
 ```
 
 The real prepared public-data protocol check is already Rust:
 
 ```sh
-cargo test -p edda-mcp-server --test catalog_protocol -- --ignored
+cargo test -p edd-mcp-server --test catalog_protocol -- --ignored
 ```
 
 It requires the retained v1 HIP 76875 extract plus the loaded v2 provider-ID
-extract at `.edda/regions/hip76875-identity-single-v2`. It independently reads
+extract at `.eddington/regions/hip76875-identity-single-v2`. It independently reads
 the prepared source and compares all four
 Polonium candidates to real MCP subprocess output using explicit public
 coordinates. It performs only catalog reads and does not need the private API
 running. It also calls system/provider, body and coverage tools. The result is
-saved in `.edda/results/material-mcp-hip76875.json`.
+saved in `.eddington/results/material-mcp-hip76875.json`.
 
 `get_body_context` keeps current observed approach/arrival/landing context separate from a historical last scan. Each scan and signal report retains private-journal event kind, sequence and source observation time. Planetary mining, geological and biological counts stay distinct; they do not identify individual surface sites or establish resources/loot. Missing landability/scans/counts remain unknown. The tool reports selected-target support as unavailable rather than inferring selection from approach/scan records, and preserves the server's partial journal/public-catalog coverage status.
 
@@ -243,7 +243,7 @@ returned JSON for sequences above JavaScript's safe integer range. The
 default `limit` is 50, with accepted values from 1 to 100. Frames sharing a
 sequence stay together. Check `gap` for evictions, oversized events or a
 cursor ahead of the current window after restart. The full contract is in
-the [ingestion API README](../edda-ingest-api/README.md#recent-commander-events).
+the [ingestion API README](../edd-ingest-api/README.md#recent-commander-events).
 
 The reader-only HTTP endpoint returns full SSE-shaped event frames. The MCP
 tool replaces `frames` with the same compact confirmations as
@@ -261,8 +261,8 @@ API outputs are projected to tool-specific fields. Both `wait_for_events` and `r
 ## Synthetic proof
 
 ```sh
-cargo build -p edda-mcp-server
-cargo test -p edda-mcp-server --test bridge_protocol
+cargo build -p edd-mcp-server
+cargo test -p edd-mcp-server --test bridge_protocol
 ```
 
 The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subprocess. It checks initialization, the full tool inventory and object schemas, current side-effect hints, authenticated calls, exact unsigned identifier and source timestamp preservation, body/inventory/opportunity privacy views, fragmented SSE cutoff/replay/dedup, raw-chat exclusion, bounded timeout/lag and unsupported-tool rejection. Companion-file reads additionally verify market-row pagination, exact unsigned market identifiers, history listing and immutable snapshot selection. Construction queries verify commodity/as-of selectors and original report evidence. It also verifies redirect refusal and HTTP/frame/result size limits. It uses temporary credentials and does not access live journals, restart the development server, change host configuration or play audio. [Rust verification parity](RUST-VERIFICATION.md) maps every retired Python assertion.
@@ -270,8 +270,8 @@ The Rust proof starts an isolated synthetic HTTP/SSE server and real MCP subproc
 An explicit live mode performs the same MCP initialization/tool discovery, reads the running server's confirmed context, then waits at most ten seconds for newly arriving `Disembark`, `Embark`, `Scan`, `FSSBodySignals`, `Docked` or `Touchdown` confirmations:
 
 ```sh
-cargo run --quiet -p edda-mcp-server --example check_bridge -- \
-  --live --reader-token-file .edda/reader.token \
+cargo run --quiet -p edd-mcp-server --example check_bridge -- \
+  --live --reader-token-file .eddington/reader.token \
   --allow-insecure-http --timeout-seconds 5
 ```
 

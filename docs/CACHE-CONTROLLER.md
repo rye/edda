@@ -1,6 +1,6 @@
 # Bounded cache controller and demand admission
 
-`edda-cache` owns private policy, coarse interest, pins, demand/rate records and
+`edd-cache` owns private policy, coarse interest, pins, demand/rate records and
 the controller. Migration 0009 belongs to ingestion and adds expiring job
 interests; 0010 belongs to cache. Neither schema is readable by public catalog
 readers. Public identities and coordinates stay catalog-owned. Cache never
@@ -20,13 +20,13 @@ Role installation and service activation are explicit operator operations.
 All new maintenance is Rust, under the existing catalog CLI:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- cache migrate
-cargo run --quiet -p edda-catalog-cli -- cache status
-cargo run --quiet -p edda-catalog-cli -- cache configure --policy-file policy.json
-cargo run --quiet -p edda-catalog-cli -- cache interest --projection-file interest.json
-cargo run --quiet -p edda-catalog-cli -- cache pin --system-id 123
-cargo run --quiet -p edda-catalog-cli -- cache tick
-cargo run --quiet -p edda-catalog-cli -- cache prune-demands
+cargo run --quiet -p edd-catalog-cli -- cache migrate
+cargo run --quiet -p edd-catalog-cli -- cache status
+cargo run --quiet -p edd-catalog-cli -- cache configure --policy-file policy.json
+cargo run --quiet -p edd-catalog-cli -- cache interest --projection-file interest.json
+cargo run --quiet -p edd-catalog-cli -- cache pin --system-id 123
+cargo run --quiet -p edd-catalog-cli -- cache tick
+cargo run --quiet -p edd-catalog-cli -- cache prune-demands
 ```
 
 `configure` requires the expected current revision when replacing existing
@@ -125,7 +125,7 @@ Active scopes, systems, radius, global reserved work bytes, expiry, cooldown,
 history and principal count are bounded. Policy/intent creation and ingestion
 job-interest updates share a transaction. Store errors produce an unavailable
 receipt. Configured MCP search submits a post-query suggestion through the
-SQL-free `edda-cache-client`; it retains the successful result independently of
+SQL-free `edd-cache-client`; it retains the successful result independently of
 admission. The MCP integration uses a one-second sub-budget and separate bearer,
 with normalized query fingerprints and minute-bounded retry keys. See
 [MCP-BRIDGE.md](MCP-BRIDGE.md). No live MCP demand endpoint was configured.
@@ -190,9 +190,9 @@ per demand and 1,024 principal rate records. Exhaustion stops admission visibly.
 ## Evidence and remaining work
 
 ```sh
-cargo test -p edda-cache --tests -- --include-ignored
-cargo test -p edda-ingestion --tests -- --include-ignored
-cargo test -p edda-ingest-api
+cargo test -p edd-cache --tests -- --include-ignored
+cargo test -p edd-ingestion --tests -- --include-ignored
+cargo test -p edd-ingest-api
 ```
 
 The cache tests cover rate/idempotency/containment and byte/scope limits, expiry,

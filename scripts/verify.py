@@ -15,11 +15,11 @@ def boundaries():
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--offline', '--no-deps', '--format-version', '1'], cwd=ROOT))
     packages = {p['name']: p for p in metadata['packages']}
-    pure = {'edda-domain', 'edda-galaxy-model', 'edda-journal-protocol', 'edda-commander-state',
-            'edda-body-context', 'edda-exploration', 'edda-exploration-scoring', 'edda-event-narration', 'edda-sources'}
+    pure = {'edd-domain', 'edd-galaxy-model', 'edd-journal-protocol', 'edd-commander-state',
+            'edd-body-context', 'edd-exploration', 'edd-exploration-scoring', 'edd-event-narration', 'edd-sources'}
     infra = {'sqlx', 'reqwest', 'axum', 'tokio', 'hyper', 'clap', 'fs2', 'libc'}
-    server = {'edda-domain', 'edda-commander', 'edda-commander-state', 'edda-runtime',
-              'edda-catalog', 'edda-galaxy', 'edda-ingestion', 'edda-search', 'edda-sources', 'edda-cache',
+    server = {'edd-domain', 'edd-commander', 'edd-commander-state', 'edd-runtime',
+              'edd-catalog', 'edd-galaxy', 'edd-ingestion', 'edd-search', 'edd-sources', 'edd-cache',
               'sqlx', 'axum'}
     def visit(name, forbidden, path):
         for dep in packages[name]['dependencies']:
@@ -34,7 +34,7 @@ def boundaries():
                 visit(target, forbidden, path + [target])
     for name in sorted(pure):
         visit(name, infra, [name])
-    visit('edda-collector', server, ['edda-collector'])
+    visit('edd-collector', server, ['edd-collector'])
     print('Architecture dependency checks passed (normal/build, all target conditions).', flush=True)
 
 def tests(package, *targets):
@@ -59,8 +59,8 @@ def workspace_tests():
 def performance_tests():
     # These fixtures preload pg_stat_statements, which the installed PostgreSQL
     # must provide. Nextest reuses the build of the test lane.
-    selected = ['package(edda-galaxy-sync) and (test(/^performance::tests::/) or binary(performance_cli))',
-                'package(edda-runtime) and binary(backup_review)']
+    selected = ['package(edd-galaxy-sync) and (test(/^performance::tests::/) or binary(performance_cli))',
+                'package(edd-runtime) and binary(backup_review)']
     run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast',
         '--run-ignored', 'only', '--test-threads', '2',
         '-E', ' or '.join(f'({part})' for part in selected))
@@ -87,28 +87,28 @@ def main():
     elif lane in ('process', 'postgres'):
         run('cargo', 'build', '--workspace', '--bins', '--offline')
         if lane == 'process':
-            tests('edda-ingest-api', 'credential_audiences', 'ingress', 'journal_process', 'sql_process', 'tls_transport')
-            tests('edda-mcp-server', 'bridge_protocol', 'http_transport')
-            tests('edda-reader-client')
-            tests('edda-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
+            tests('edd-ingest-api', 'credential_audiences', 'ingress', 'journal_process', 'sql_process', 'tls_transport')
+            tests('edd-mcp-server', 'bridge_protocol', 'http_transport')
+            tests('edd-reader-client')
+            tests('edd-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
         else:
-            tests('edda-galaxy')
-            tests('edda-galaxy-store', 'postgres')
-            tests('edda-galaxy-search', 'directory', 'exploration', 'postgres', 'stations')
-            tests('edda-galaxy-sync')
-            tests('edda-pg-session', 'cancelled_begin', 'transactions')
-            tests('edda-runtime', 'public_transactions', 'commit_boundary', 'acquisition_renewal_review',
+            tests('edd-galaxy')
+            tests('edd-galaxy-store', 'postgres')
+            tests('edd-galaxy-search', 'directory', 'exploration', 'postgres', 'stations')
+            tests('edd-galaxy-sync')
+            tests('edd-pg-session', 'cancelled_begin', 'transactions')
+            tests('edd-runtime', 'public_transactions', 'commit_boundary', 'acquisition_renewal_review',
                   'watermark_selection', 'watermark_selection_review', 'commander_parser_upgrade',
                   'commander_aborted_builds', 'commander_abort_review', 'backup_rebind', 'combined_workload')
-            tests('edda-importer', 'acquisition', 'acquisition_renewal', 'source_quarantine',
+            tests('edd-importer', 'acquisition', 'acquisition_renewal', 'source_quarantine',
                   'edsm_identity_revision', 'broad_scan', 'recovery')
             # Legacy TestDatabase fixtures get an owned server, never ambient PGHOST.
             for package, targets in (
-                ('edda-search', ['material_query', 'center', 'spatial_plan']),
-                ('edda-cache', ['durable', 'resources', 'http', 'demand_status']),
-                ('edda-mcp-server', ['search_query', 'center_selectors', 'reader_scope', 'commander_catalog', 'hydration']),
+                ('edd-search', ['material_query', 'center', 'spatial_plan']),
+                ('edd-cache', ['durable', 'resources', 'http', 'demand_status']),
+                ('edd-mcp-server', ['search_query', 'center_selectors', 'reader_scope', 'commander_catalog', 'hydration']),
             ):
-                args = ['cargo', 'run', '-p', 'edda-test-support', '--example', 'verify-postgres', '--offline', '--', '-p', package]
+                args = ['cargo', 'run', '-p', 'edd-test-support', '--example', 'verify-postgres', '--offline', '--', '-p', package]
                 for target in targets:
                     args += ['--test', target]
                 run(*args, '--', '--include-ignored', '--test-threads=1')

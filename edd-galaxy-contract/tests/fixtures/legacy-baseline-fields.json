@@ -1,0 +1,34 @@
+{
+  "schema": "edd-legacy-baseline-field-fixture-v1",
+  "scope": "synthetic retained baseline; no raw dump or actual commander evidence",
+  "system": {"id64":18446744073709551615,"name":"Kept","date":"2026-10-18T00:00:00Z","coords":{"x":0,"y":0,"z":0},"bodies":[{"bodyId":1,"id64":777,"name":"Body","materials":{"Iron":0.000007},"stations":[{"id":55,"market":{"updateTime":"2026-10-18T00:00:00Z","commodities":[]}}]}],"future/a~b":{"scientific":0.000007}},
+  "stamp_overrides": {
+    "/bodies/body:1/name": [
+      "2026-11-01T00:00:00.000000000Z",
+      "newer-source"
+    ]
+  },
+  "expected": {
+    "body_name": {
+      "observed_at": "2026-11-01T00:00:00.000000000Z",
+      "source": "newer-source",
+      "record_sha256": "405be1c3cc33279e9a15f1a14d57e992b08bba0e7dc64a17a805a0de8dab8e67",
+      "record_digest_scope": "legacy_observation",
+      "source_path": "/stamps/~1bodies~1body:1~1name",
+      "retained_pointer": "/system/bodies/0/name",
+      "stamp_key": "/bodies/body:1/name"
+    },
+    "unknown_name": {
+      "stamp": [
+        "0001-01-01T00:00:00.000000000Z",
+        "unknown-time-source"
+      ],
+      "observed_at": null,
+      "record_sha256": "a808451ba8354b4bde4dc99d11a76e3e3ed2a7fd17f72e69dcb067445a62ec71"
+    },
+    "missing_container_stamp": "/bodies/body:1/stations",
+    "preserved_scientific_token": "0.000007",
+    "reference_changes_refresh_field": false,
+    "timestamp_override_changes_field": false
+  }
+}

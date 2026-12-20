@@ -34,7 +34,7 @@ The audit refuses:
 - Database/schema/object ownership, database or non-system-schema creation,
   mutations on user tables/columns and mutable sequence privileges.
 - Schema usage, table/column reads, sequence reads or callable capabilities in
-  Edda's private/operational ingestion, cache, retention, runtime, journal and
+  Eddington's private/operational ingestion, cache, retention, runtime, journal and
   commander schemas, even if schema usage would currently make a grant dormant.
   It also refuses reads of the operator-only catalog source sphere table.
 - Role `ADMIN OPTION`, object grant options, and explicit privileged/unknown or
@@ -48,12 +48,12 @@ Ordinary temporary-object permission is retained. Temporary namespaces are
 excluded from ownership/DDL inventory, while the metadata scope resists a
 temporary object shadowing `pg_roles`. This is a startup check of existing
 capabilities, not continuous monitoring of later operator grants or a complete
-audit of unrelated data outside Edda's defined schemas. Errors returned through
+audit of unrelated data outside Eddington's defined schemas. Errors returned through
 the MCP pool are generic and do not expose role names or raw metadata.
 
 ## Legacy compatibility and readiness
 
-The helper does not import `edda-runtime`, require its role-binding table, run
+The helper does not import `edd-runtime`, require its role-binding table, run
 migrations or require a `NOLOGIN` capability. The historical reader itself may
 be a `LOGIN` role, and another login may inherit it. A generated schema containing
 only catalog migrations 0001/0003/0004/0005/0006/0007/0011 and the established
@@ -70,7 +70,7 @@ configured dependency to probe.
 ## Disposable evidence
 
 ```sh
-cargo test -p edda-mcp-server --test reader_scope -- --ignored --nocapture
+cargo test -p edd-mcp-server --test reader_scope -- --ignored --nocapture
 ```
 
 The four proofs cover actual MCP rejection of direct column/private grants and

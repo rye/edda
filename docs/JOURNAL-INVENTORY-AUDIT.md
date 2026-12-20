@@ -1,17 +1,17 @@
 # Read-only inventory reconciliation
 
-`edda-journal-audit` streams a directory of copied `Journal.*.log` files in
+`edd-journal-audit` streams a directory of copied `Journal.*.log` files in
 filename order and applies parser3 material rules. Immediately before each
 `Materials` event replaces the inventory, it compares the previously calculated
 counts with the new snapshot. No SQL connection, network request, archive write,
 checkpoint mutation or service activation occurs.
 
 ```sh
-cargo build --offline -p edda-ingest-api --bin edda-journal-audit
+cargo build --offline -p edd-ingest-api --bin edd-journal-audit
 # Use the debug directory reported by cargo metadata's target_directory.
-/absolute/cargo/target/debug/edda-journal-audit \
-  --journal-dir .edda/journals \
-  > .edda/results/inventory-reconciliation.json
+/absolute/cargo/target/debug/edd-journal-audit \
+  --journal-dir .eddington/journals \
+  > .eddington/results/inventory-reconciliation.json
 ```
 
 Keep reports private: mismatch samples contain engineering material names and
@@ -63,7 +63,7 @@ and final snapshot-derived completeness. A reducer recognizing every observed
 event does not independently establish agreement with subsequent game snapshots.
 The new command makes that distinction visible without changing saved parser3
 semantics. Detailed evidence remains in
-`.edda/results/journal-inventory-reconciliation-2026-10-31.json`.
+`.eddington/results/journal-inventory-reconciliation-2026-10-31.json`.
 
 Tests cover material costs followed by an independently specified snapshot,
 count drift before replacement, omitted zeros, malformed/duplicate snapshots,
@@ -75,7 +75,7 @@ and **235 ordinary tests**. Thirteen selected PostgreSQL/HTTP acceptance cases
 also passed for the SQL upgrade, including crash recovery and backup/restore.
 The 201 ignored tests in the ordinary lane are explicit acceptance suites, not
 additional passing tests. Fast-lane evidence:
-`.edda/results/parser3-reconciliation-fast.log`.
+`.eddington/results/parser3-reconciliation-fast.log`.
 
 ## Reproducible interval diagnostics (report schema 2)
 
@@ -110,7 +110,7 @@ Two mismatched categories had no intervening interpreted material transactions;
 the remaining seven had bounded counts of collection, synthesis, engineering or
 trade events. These diagnostics narrow investigation without establishing a
 cause or changing any parser, archive or checkpoint. Private evidence:
-`.edda/results/journal-inventory-intervals-2026-10-31.json`.
+`.eddington/results/journal-inventory-intervals-2026-10-31.json`.
 
 Four CLI regression tests and scoped strict Clippy passed. The interval proof
 covers same-file restarts, cross-file transitions, per-category baselines,

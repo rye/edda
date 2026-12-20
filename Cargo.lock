@@ -570,22 +570,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
-name = "edda-announcements"
+name = "edd-announcements"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-commander-state",
- "edda-event-narration",
- "edda-events",
- "edda-exploration",
- "edda-exploration-scoring",
+ "edd-commander-state",
+ "edd-event-narration",
+ "edd-events",
+ "edd-exploration",
+ "edd-exploration-scoring",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "edda-body-context"
+name = "edd-body-context"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -593,19 +593,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-cache"
+name = "edd-cache"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "chrono",
  "clap",
- "edda-cache-client",
- "edda-catalog",
- "edda-domain",
- "edda-ingestion",
- "edda-pg-session",
- "edda-test-support",
+ "edd-cache-client",
+ "edd-catalog",
+ "edd-domain",
+ "edd-ingestion",
+ "edd-pg-session",
+ "edd-test-support",
  "reqwest",
  "serde",
  "serde_json",
@@ -617,12 +617,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-cache-client"
+name = "edd-cache-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-domain",
+ "edd-domain",
  "reqwest",
  "serde",
  "serde_json",
@@ -631,18 +631,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-cache-controller"
+name = "edd-cache-controller"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "clap",
- "edda-cache",
- "edda-catalog",
- "edda-domain",
- "edda-ingestion",
- "edda-runtime",
- "edda-test-support",
+ "edd-cache",
+ "edd-catalog",
+ "edd-domain",
+ "edd-ingestion",
+ "edd-runtime",
+ "edd-test-support",
  "libc",
  "serde_json",
  "sha2 0.10.9",
@@ -652,15 +652,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-catalog"
+name = "edd-catalog"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "edda-domain",
- "edda-pg-session",
- "edda-prepared-source",
- "edda-search",
- "edda-test-support",
+ "edd-domain",
+ "edd-pg-session",
+ "edd-prepared-source",
+ "edd-search",
+ "edd-test-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -670,21 +670,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-catalog-cli"
+name = "edd-catalog-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "dotenvy",
- "edda-cache",
- "edda-catalog",
- "edda-config",
- "edda-domain",
- "edda-ingestion",
- "edda-reader-client",
- "edda-runtime",
- "edda-search",
- "edda-test-support",
+ "edd-cache",
+ "edd-catalog",
+ "edd-config",
+ "edd-domain",
+ "edd-ingestion",
+ "edd-reader-client",
+ "edd-runtime",
+ "edd-search",
+ "edd-test-support",
  "reqwest",
  "serde_json",
  "sha2 0.10.9",
@@ -695,16 +695,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-collector"
+name = "edd-collector"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "clap",
- "edda-config",
- "edda-files",
- "edda-http",
- "edda-journal-protocol",
+ "edd-config",
+ "edd-files",
+ "edd-http",
+ "edd-journal-protocol",
  "fs2",
  "getrandom 0.4.3",
  "libc",
@@ -717,17 +717,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-commander"
+name = "edd-commander"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "edda-commander-state",
- "edda-domain",
- "edda-files",
- "edda-journal-archive",
- "edda-journal-protocol",
- "edda-pg-session",
- "edda-test-support",
+ "edd-commander-state",
+ "edd-domain",
+ "edd-files",
+ "edd-journal-archive",
+ "edd-journal-protocol",
+ "edd-pg-session",
+ "edd-test-support",
  "libc",
  "serde",
  "serde_json",
@@ -738,22 +738,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-commander-state"
+name = "edd-commander-state"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-body-context",
- "edda-exploration",
- "edda-exploration-scoring",
- "edda-journal-archive",
+ "edd-body-context",
+ "edd-exploration",
+ "edd-exploration-scoring",
+ "edd-journal-archive",
  "serde",
  "serde_json",
  "sha2 0.10.9",
 ]
 
 [[package]]
-name = "edda-config"
+name = "edd-config"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -765,7 +765,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-domain"
+name = "edd-domain"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -776,12 +776,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-eddn"
+name = "edd-eddn"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-sources",
+ "edd-sources",
  "flate2",
  "fs2",
  "libc",
@@ -795,14 +795,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-event-narration"
+name = "edd-event-narration"
 version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
-name = "edda-events"
+name = "edd-events"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -811,15 +811,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-events-client"
+name = "edd-events-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "edda-announcements",
- "edda-config",
- "edda-events",
- "edda-reader-client",
+ "edd-announcements",
+ "edd-config",
+ "edd-events",
+ "edd-reader-client",
  "fs2",
  "reqwest",
  "serde",
@@ -830,7 +830,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-exploration"
+name = "edd-exploration"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -839,7 +839,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-exploration-scoring"
+name = "edd-exploration-scoring"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -847,7 +847,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-files"
+name = "edd-files"
 version = "0.1.0"
 dependencies = [
  "libc",
@@ -855,13 +855,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-galaxy"
+name = "edd-galaxy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-galaxy-contract",
- "edda-test-support",
+ "edd-galaxy-contract",
+ "edd-test-support",
  "flate2",
  "fs2",
  "serde",
@@ -872,13 +872,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-galaxy-contract"
+name = "edd-galaxy-contract"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-domain",
- "edda-test-support",
+ "edd-domain",
+ "edd-test-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -887,7 +887,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-galaxy-model"
+name = "edd-galaxy-model"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -897,14 +897,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-galaxy-search"
+name = "edd-galaxy-search"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-galaxy-model",
- "edda-galaxy-store",
- "edda-test-support",
+ "edd-galaxy-model",
+ "edd-galaxy-store",
+ "edd-test-support",
  "schemars",
  "serde",
  "serde_json",
@@ -913,15 +913,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-galaxy-store"
+name = "edd-galaxy-store"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-exploration-scoring",
- "edda-galaxy-model",
- "edda-pg-session",
- "edda-test-support",
+ "edd-exploration-scoring",
+ "edd-galaxy-model",
+ "edd-pg-session",
+ "edd-test-support",
  "fs2",
  "serde_json",
  "sqlx",
@@ -929,7 +929,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-galaxy-sync"
+name = "edd-galaxy-sync"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -937,16 +937,16 @@ dependencies = [
  "bzip2",
  "chrono",
  "clap",
- "edda-config",
- "edda-domain",
- "edda-eddn",
- "edda-galaxy",
- "edda-galaxy-contract",
- "edda-galaxy-model",
- "edda-galaxy-store",
- "edda-pg-session",
- "edda-sources",
- "edda-test-support",
+ "edd-config",
+ "edd-domain",
+ "edd-eddn",
+ "edd-galaxy",
+ "edd-galaxy-contract",
+ "edd-galaxy-model",
+ "edd-galaxy-store",
+ "edd-pg-session",
+ "edd-sources",
+ "edd-test-support",
  "flate2",
  "fs2",
  "futures-util",
@@ -967,7 +967,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-http"
+name = "edd-http"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -982,21 +982,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-importer"
+name = "edd-importer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "edda-cache",
- "edda-catalog",
- "edda-domain",
- "edda-files",
- "edda-ingestion",
- "edda-prepared-source",
- "edda-runtime",
- "edda-sources",
- "edda-test-support",
+ "edd-cache",
+ "edd-catalog",
+ "edd-domain",
+ "edd-files",
+ "edd-ingestion",
+ "edd-prepared-source",
+ "edd-runtime",
+ "edd-sources",
+ "edd-test-support",
  "flate2",
  "libc",
  "reqwest",
@@ -1009,35 +1009,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-ingest-api"
+name = "edd-ingest-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "chrono",
  "clap",
- "edda-announcements",
- "edda-catalog",
- "edda-collector",
- "edda-commander",
- "edda-config",
- "edda-domain",
- "edda-eddn",
- "edda-events",
- "edda-exploration",
- "edda-files",
- "edda-galaxy",
- "edda-galaxy-contract",
- "edda-galaxy-model",
- "edda-galaxy-search",
- "edda-galaxy-store",
- "edda-galaxy-sync",
- "edda-http",
- "edda-journal-archive",
- "edda-journal-protocol",
- "edda-pg-session",
- "edda-runtime",
- "edda-test-support",
+ "edd-announcements",
+ "edd-catalog",
+ "edd-collector",
+ "edd-commander",
+ "edd-config",
+ "edd-domain",
+ "edd-eddn",
+ "edd-events",
+ "edd-exploration",
+ "edd-files",
+ "edd-galaxy",
+ "edd-galaxy-contract",
+ "edd-galaxy-model",
+ "edd-galaxy-search",
+ "edd-galaxy-store",
+ "edd-galaxy-sync",
+ "edd-http",
+ "edd-journal-archive",
+ "edd-journal-protocol",
+ "edd-pg-session",
+ "edd-runtime",
+ "edd-test-support",
  "flate2",
  "futures-util",
  "getrandom 0.4.3",
@@ -1057,17 +1057,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-ingestion"
+name = "edd-ingestion"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
- "edda-catalog",
- "edda-domain",
- "edda-pg-session",
- "edda-prepared-source",
- "edda-test-support",
+ "edd-catalog",
+ "edd-domain",
+ "edd-pg-session",
+ "edd-prepared-source",
+ "edd-test-support",
  "fs2",
  "serde",
  "serde_json",
@@ -1078,29 +1078,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-journal-archive"
+name = "edd-journal-archive"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "edda-journal-protocol",
+ "edd-journal-protocol",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "edda-journal-projector"
+name = "edd-journal-projector"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "edda-private-journal",
+ "edd-private-journal",
  "serde_json",
  "sqlx",
  "tokio",
 ]
 
 [[package]]
-name = "edda-journal-protocol"
+name = "edd-journal-protocol"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1109,39 +1109,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-launch"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "edda-config",
- "uuid",
-]
-
-[[package]]
-name = "edda-mcp-server"
+name = "edd-mcp-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
  "chrono",
  "clap",
- "edda-cache",
- "edda-cache-client",
- "edda-catalog",
- "edda-config",
- "edda-domain",
- "edda-event-narration",
- "edda-events",
- "edda-galaxy-search",
- "edda-http",
- "edda-ingestion",
- "edda-journal-protocol",
- "edda-private-journal",
- "edda-reader-client",
- "edda-runtime",
- "edda-search",
- "edda-test-support",
+ "edd-cache",
+ "edd-cache-client",
+ "edd-catalog",
+ "edd-config",
+ "edd-domain",
+ "edd-event-narration",
+ "edd-events",
+ "edd-galaxy-search",
+ "edd-http",
+ "edd-ingestion",
+ "edd-journal-protocol",
+ "edd-private-journal",
+ "edd-reader-client",
+ "edd-runtime",
+ "edd-search",
+ "edd-test-support",
  "http-body",
  "libc",
  "reqwest",
@@ -1157,11 +1147,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-pg-session"
+name = "edd-pg-session"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "edda-test-support",
+ "edd-test-support",
  "home",
  "sqlx",
  "tokio",
@@ -1169,12 +1159,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-prepared-source"
+name = "edd-prepared-source"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edda-domain",
+ "edd-domain",
  "libc",
  "serde",
  "serde_json",
@@ -1183,13 +1173,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-private-journal"
+name = "edd-private-journal"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "edda-journal-archive",
- "edda-journal-protocol",
- "edda-test-support",
+ "edd-journal-archive",
+ "edd-journal-protocol",
+ "edd-test-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1199,7 +1189,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-reader-client"
+name = "edd-reader-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1210,23 +1200,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-runtime"
+name = "edd-runtime"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "edda-cache",
- "edda-catalog",
- "edda-collector",
- "edda-commander",
- "edda-domain",
- "edda-files",
- "edda-ingestion",
- "edda-journal-protocol",
- "edda-pg-session",
- "edda-private-journal",
- "edda-search",
- "edda-test-support",
+ "edd-cache",
+ "edd-catalog",
+ "edd-collector",
+ "edd-commander",
+ "edd-domain",
+ "edd-files",
+ "edd-ingestion",
+ "edd-journal-protocol",
+ "edd-pg-session",
+ "edd-private-journal",
+ "edd-search",
+ "edd-test-support",
  "fs2",
  "libc",
  "reqwest",
@@ -1239,14 +1229,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-search"
+name = "edd-search"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "edda-catalog",
- "edda-domain",
- "edda-pg-session",
- "edda-test-support",
+ "edd-catalog",
+ "edd-domain",
+ "edd-pg-session",
+ "edd-test-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1256,11 +1246,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-sources"
+name = "edd-sources"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "edda-domain",
+ "edd-domain",
  "memchr",
  "serde",
  "serde_json",
@@ -1269,14 +1259,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "edda-test-support"
+name = "edd-test-support"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "edd-config",
  "fs2",
  "libc",
  "sqlx",
  "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "eddington"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "edd-config",
  "uuid",
 ]
 

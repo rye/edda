@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location("cloud_events", Path(__file__).with_name("edda-cloud-events.py"))
+spec = importlib.util.spec_from_file_location("cloud_events", Path(__file__).with_name("edd-cloud-events.py"))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 SECRET = "whsec_" + base64.b64encode(b"synthetic-test-key-never-live-1234").decode()
@@ -397,10 +397,10 @@ class Security(unittest.TestCase):
 
 
 def live_check():
-    """Read-only handshake and connection check against the existing Edda feed."""
+    """Read-only handshake and connection check against the existing Eddington feed."""
     with tempfile.TemporaryDirectory() as state:
         child = subprocess.Popen(
-            [sys.executable, "-u", str(Path(__file__).with_name("edda-cloud-events.py")), "--state-dir", state],
+            [sys.executable, "-u", str(Path(__file__).with_name("edd-cloud-events.py")), "--state-dir", state],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
         )
         def call(method, params=None):

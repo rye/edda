@@ -26,7 +26,7 @@ most two requests can occupy the routes at once. Responses use
 ## Dashboard routes
 
 `POST /v1/dashboard/search/galaxy/…` runs the same searches for the dashboard's
-[Search page](../apps/edda-ui/README.md#search). These routes take the same JSON
+[Search page](../apps/edd-ui/README.md#search). These routes take the same JSON
 bodies and return the same responses as `/v1/galaxy/search/…`, with the same
 4 KiB body cap, five-second read deadline and seven-second total deadline. They
 share two request slots, separate from the API routes' slots. Both sets share the
@@ -84,15 +84,15 @@ The operator must restart the API with the selected database/reader options and 
 
 ## Verification
 
-`cargo test -p edda-ingest-api --lib galaxy` covers credentials, invalid
+`cargo test -p edd-ingest-api --lib galaxy` covers credentials, invalid
 arguments, an unknown center and the limits of a request body.
-`cargo test -p edda-mcp-server --test galaxy_bridge` uses a real stdio MCP
+`cargo test -p edd-mcp-server --test galaxy_bridge` uses a real stdio MCP
 subprocess and a synthetic API to check discovery, schemas, calls, defaults,
 validation and refused credentials. The tests that start their own PostgreSQL run
 with `-- --ignored`. One of them checks that a reader with a write grant or an
 executable SECURITY DEFINER function in the galaxy schema is refused.
 
-`cargo test -p edda-ingest-api --lib galaxy_pool_owner_login -- --ignored`
+`cargo test -p edd-ingest-api --lib galaxy_pool_owner_login -- --ignored`
 uses an existing local PostgreSQL server and a disposable database to verify
 that the default pool refuses the owner login and the opt-in pool allows reads
 while rejecting writes in its default read-only transactions.

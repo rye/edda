@@ -1,0 +1,160 @@
+{
+  "schema": "edd-legacy-canonical-fixture-v1",
+  "scope": "synthetic expanded retained record; no source EOF or original raw-record digest claim",
+  "system": {"id64":18446744073709551615,"name":"Legacy retained","coords":{"x":200000,"y":0,"z":0},"date":"2026-10-18T00:00:00Z","population":0,"allegiance":"Independent","timestamps":{"name":"2040-01-01T00:00:00Z"},"bodies":[{"id64":777,"name":"Alias old","updateTime":"2026-10-18T00:00:00Z","materials":{"Iron":12.5},"materialSourceNames":{"original":"keep"},"futureScience":{"scale":0.000007},"signals":{"genuses":["A"],"count":2,"updateTime":"2026-10-18T00:00:00Z"},"stations":[{"id":55,"name":"Old port","updateTime":"2026-10-18T00:00:00Z"}]},{"bodyId":1,"id64":777,"name":"Main","type":"Star","mainStar":true,"spectralClass":"G2 V","isLandable":false,"surfaceTemperature":5778,"parents":[{"Star":0}],"updateTime":"2026-10-18T00:00:00Z","stations":[]}],"stations":[{"id":55,"name":"New port","services":[],"updateTime":"2026-10-18T00:00:00Z"}]},
+  "stamps": {
+    "/id64": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/coords": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/date": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/population": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/allegiance": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/timestamps": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/name": [
+      "2026-11-01T00:00:00.000000000Z",
+      "root-winner"
+    ],
+    "/bodies/id64:777/id64": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/name": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/updateTime": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/materials": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/materialSourceNames": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/futureScience": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/signals/count": [
+      "0001-01-01T00:00:00.000000000Z",
+      "unknown-count"
+    ],
+    "/bodies/id64:777/signals/updateTime": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/signals/genuses": [
+      "2026-11-01T00:00:00.000000000Z",
+      "signals-winner"
+    ],
+    "/bodies/id64:777/stations/55/id": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/stations/55/name": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/id64:777/stations/55/updateTime": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/bodyId": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/id64": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/type": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/mainStar": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/isLandable": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/surfaceTemperature": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/parents": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/updateTime": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/bodies/body:1/name": [
+      "2026-11-01T00:00:00.000000000Z",
+      "body-winner"
+    ],
+    "/bodies/body:1/spectralClass": [
+      "2026-11-01T00:00:00.000000000Z",
+      "body-winner"
+    ],
+    "/stations/55/id": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/stations/55/services": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/stations/55/updateTime": [
+      "2026-10-18T00:00:00.000000000Z",
+      "baseline"
+    ],
+    "/stations/55/name": [
+      "2026-11-01T00:00:00.000000000Z",
+      "station-winner"
+    ]
+  },
+  "expected": {
+    "world": "live",
+    "address": "18446744073709551615",
+    "body_count": 1,
+    "body_identity": "1",
+    "body_address": "777",
+    "body_name": "Main",
+    "primary_star_class": "G2 V",
+    "station_count": 1,
+    "station_name": "New port",
+    "station_parent": "1",
+    "parent_observed_at": null,
+    "material_iron_percent": 12.5,
+    "original_material_spelling": "Iron",
+    "scientific_token": "0.000007",
+    "directory_observed_at": "2026-11-01T00:00:00.000000000Z",
+    "population_observed_at": "2026-10-18T00:00:00.000000000Z",
+    "raw_timestamp_override_used": false,
+    "commerce_count": 0,
+    "no_region_selection": true
+  }
+}

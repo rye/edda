@@ -134,13 +134,13 @@ reports `processed_through`, `received_through`, `indexed_body_keys` and
 ## Configuration
 
 The collector, ingestion API, event client and MCP server read their settings
-from the `[app]` table of a shared `edda.toml` (see `edda.example.toml`), or
+from the `[app]` table of a shared `eddington.toml` (see `eddington.example.toml`), or
 from a legacy per-app `config.toml`. [Local launch](LOCAL-LAUNCH.md#shared-configuration)
-describes the lookup order, `--config PATH`, `EDDA_CONFIG` and migration.
+describes the lookup order, `--config PATH`, `EDDINGTON_CONFIG` and migration.
 `--no-config` disables automatic loading for fully explicit launches and isolated
 process tests; it conflicts with `--config`.
 Each app also has a committed `config.toml.example` beside its manifest. Local
-`edda.toml` and `config.toml` files and token files are ignored by Git.
+`eddington.toml` and `config.toml` files and token files are ignored by Git.
 
 Keys use existing CLI names with underscores. CLI values override file values;
 built-in defaults apply last. Unknown keys and invalid TOML fail before startup.
@@ -153,9 +153,9 @@ Credentials remain in separate token files; TOML stores their paths only.
 From the repository root, after copying/editing the examples:
 
 ```sh
-cargo run -p edda-ingest-api
-cargo run -p edda-events-client
-cargo run -p edda-mcp-server
+cargo run -p edd-ingest-api
+cargo run -p edd-events-client
+cargo run -p edd-mcp-server
 ```
 
 Use separate terminals for the API and event client. MCP normally runs under its
@@ -177,22 +177,22 @@ and prints a warning. See the
 ## Gaspra
 
 Clone this repository once on Gaspra, with Rust and the Visual Studio C++ build
-tools installed. Copy `edda-collector/config.toml.example` to
-`edda-collector/config.toml`. Edit the Mac address, Windows username and
+tools installed. Copy `edd-collector/config.toml.example` to
+`edd-collector/config.toml`. Edit the Mac address, Windows username and
 **existing** state/token locations. Do not create a new collector identity or
 delete its state. The Mac API must be upgraded/restarted before snapshot uploads.
 
 Run from the repository root in PowerShell:
 
 ```powershell
-cargo run --release -p edda-collector
+cargo run --release -p edd-collector
 ```
 
 For later updates, stop the collector with Ctrl-C, then:
 
 ```powershell
 git pull --ff-only
-cargo run --release -p edda-collector
+cargo run --release -p edd-collector
 ```
 
 Git leaves the ignored config and existing state/token files in place. Cargo
@@ -202,7 +202,7 @@ acceptance must still be verified on Gaspra; Mac tests do not establish those.
 ## Isolated verification
 
 ```sh
-cargo build -p edda-collector -p edda-ingest-api --bins
+cargo build -p edd-collector -p edd-ingest-api --bins
 python3 scripts/check-companion-files.py --bin-dir /actual/cargo/target/debug
 ```
 

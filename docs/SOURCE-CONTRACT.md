@@ -4,7 +4,7 @@ This implementation covers supplied Spansh system arrays and paired EDSM public-
 
 ## Typed declarations and private manifest evidence
 
-`edda-sources::SourceCapabilities::for_adapter` produces a bounded, versioned declaration from fixed enums and a fixed reference list. Callers cannot deserialize an arbitrary declaration into a completeness certification. The supported adapters declare exact supplied game IDs, provider or unresolved identities otherwise, supported public fields, missing-field semantics and source-time handling. System and body names do not establish cross-provider identity.
+`edd-sources::SourceCapabilities::for_adapter` produces a bounded, versioned declaration from fixed enums and a fixed reference list. Callers cannot deserialize an arbitrary declaration into a completeness certification. The supported adapters declare exact supplied game IDs, provider or unresolved identities otherwise, supported public fields, missing-field semantics and source-time handling. System and body names do not establish cross-provider identity.
 
 | Adapter | Framing | Scope evidence | Mapping revision |
 | --- | --- | --- | --- |
@@ -109,8 +109,8 @@ Direct reads of the official [EDSM public-system API](https://www.edsm.net/en_GB
 The committed small source fixtures are synthetic records, not redistributed provider samples. They pin unsigned identity, optional/empty fields, casing normalization, selected source times and unit behavior. Tests cover schema drift, corrupt/truncated framing, byte/nesting limits, safe digests/diagnostics, response-role attribution, callback ownership/backpressure and decoder faults. No upstream data was downloaded for this increment.
 
 ```text
-cargo test -p edda-sources -p edda-importer --lib --tests
-cargo test -p edda-importer --test source_revision -- --include-ignored
-cargo test -p edda-importer --test edsm_identity_revision -- --include-ignored
-cargo clippy -p edda-sources -p edda-importer --all-targets -- -D warnings
+cargo test -p edd-sources -p edd-importer --lib --tests
+cargo test -p edd-importer --test source_revision -- --include-ignored
+cargo test -p edd-importer --test edsm_identity_revision -- --include-ignored
+cargo clippy -p edd-sources -p edd-importer --all-targets -- -D warnings
 ```

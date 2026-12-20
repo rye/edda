@@ -1,0 +1,47 @@
+[package]
+name = "edd-mcp-server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+edd-journal-protocol.workspace = true
+edd-config = { path = "../edd-config" }
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+axum.workspace = true
+sha2.workspace = true
+http-body = "1"
+edd-http = { path = "../edd-http" }
+rmcp = { version = "=3.7.0", default-features = false, features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server"] }
+edd-events = { path = "../edd-events" }
+edd-event-narration = { path = "../edd-event-narration" }
+edd-search = { path = "../edd-search" }
+edd-catalog = { path = "../edd-catalog" }
+edd-domain = { path = "../edd-domain", features = ["schemars"] }
+edd-galaxy-search = { path = "../edd-galaxy-search", features = ["schemars"] }
+edd-cache-client = { path = "../edd-cache-client" }
+edd-reader-client = { path = "../edd-reader-client" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+edd-test-support = { path = "../edd-test-support" }
+edd-cache = { path = "../edd-cache" }
+edd-ingestion = { path = "../edd-ingestion" }
+edd-runtime = { path = "../edd-runtime" }
+edd-private-journal = { path = "../edd-private-journal" }
+edd-journal-protocol.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

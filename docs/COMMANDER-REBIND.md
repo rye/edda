@@ -10,10 +10,10 @@ Use the original `manifest.commander.authority` object from the trusted backup a
 the expected-authority document. Retain it separately: the target's authority
 marker changes during the operation and is not a substitute for that expectation
 when resuming. The backup ID must match the exact existing
-`edda-restore-v1:<backup-id>\n` quarantine marker.
+`edd-restore-v1:<backup-id>\n` quarantine marker.
 
 ```text
-edda-catalog-cli --database <restored-database> runtime commander rebind-physical \
+edd-catalog-cli --database <restored-database> runtime commander rebind-physical \
   --archive-dir <restored-private-directory> \
   --expected-authority-file <original-authority.json> \
   --expected-backup-id <backup-uuid> \
@@ -29,7 +29,7 @@ bounded rebind intent. Changing an audit limit on retry does not change any
 frozen identity, record, checkpoint or prospective token.
 
 The canonical Rust entry points are
-`edda_runtime::rebind_commander_physical[_with_hook]`. They audit immutable role
+`edd_runtime::rebind_commander_physical[_with_hook]`. They audit immutable role
 bindings, owners, effective permissions and current/session operator authority
 before migration or filesystem publication. Operator SQL ports are invoker
 functions with no service grants; the operator must already possess the required
@@ -90,9 +90,9 @@ for a deliberately updated SQL API configuration.
 Acceptance:
 
 ```text
-cargo test -p edda-runtime --test commander_rebind -- --ignored
-cargo test -p edda-runtime --test commander_rebind_review -- --ignored
-cargo test -p edda-runtime --test rebind_transaction -- --ignored
+cargo test -p edd-runtime --test commander_rebind -- --ignored
+cargo test -p edd-runtime --test commander_rebind_review -- --ignored
+cargo test -p edd-runtime --test rebind_transaction -- --ignored
 ```
 
 Seven owned subprocess exits cover the durable phases, including a partial known

@@ -1,6 +1,6 @@
 # Optional private source-age policy
 
-`edda-ingest-api --private-source-max-age-seconds 3600` enables read-time
+`edd-ingest-api --private-source-max-age-seconds 3600` enables read-time
 staleness for context, inventory and body evidence. The flag accepts a positive
 32-bit integer number of seconds; zero and out-of-range values fail argument
 validation before startup. Omit it to retain unknown staleness and a null policy.
@@ -68,5 +68,5 @@ Integrated acceptance passed architecture checks, strict workspace Clippy and
 All eight owned SQL API process tests passed. After the final root-scope
 projection refinement, all five MCP protocol tests and scoped strict Clippy
 passed again. Private integrated evidence:
-`.edda/results/source-freshness-fast-2026-10-31.log` and
+`.eddington/results/source-freshness-fast-2026-10-31.log` and
 `source-freshness-sql-process-2026-10-31.log` in the same directory.

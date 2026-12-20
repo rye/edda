@@ -1,0 +1,23 @@
+{
+	"contract": "edd-tiered-galaxy-v1-draft-4",
+	"positions": [
+		{"xyz": [0, 0, 0], "ticks": [0, 0, 0], "root": "v1/0/0/0/"},
+		{"xyz": [-0.0001, 0, 0], "ticks": [-1, 0, 0], "root": "v1/-1/0/0/"},
+		{"xyz": [-1024, 1024, 0], "ticks": [-1048576, 1048576, 0], "root": "v1/-1/1/0/"},
+		{"xyz": [1023.9990234375, -1024.0009765625, 512], "ticks": [1048575, -1048577, 524288], "root": "v1/0/-2/0/"}
+	],
+	"regions": [
+		{"xyz": [0, 0, 0], "region": 18},
+		{"xyz": [0, 0, 25900], "region": 1},
+		{"xyz": [103.59375, 500, 265.15625], "region": 18},
+		{"xyz": [-100000, 0, 0], "region": null},
+		{"xyz": [-3251.120481927712, 0, -1182.5903614457827], "region": 18}
+	],
+	"identities": ["0", "9223372036854775808", "18446744073709551615"],
+	"market_allocation": {
+		"payloads": 1, "provenance": 2, "current_projections": 3,
+		"ordering_coverage": 4, "access_lru": 5, "indexes": 6,
+		"latest_history_files": 7, "staging_replacement": 8, "retained_market_backups": 9
+	},
+	"market_total": 45
+}

@@ -41,20 +41,20 @@ authority using the existing operator workflow. Stop its API writer, install
 [abandoned-build31](COMMANDER-ABANDONED-BUILDS.md), then run:
 
 ```text
-edda-catalog-cli --database <database> runtime commander parser setup \
+edd-catalog-cli --database <database> runtime commander parser setup \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
-edda-catalog-cli --database <database> runtime commander new-generation \
+edd-catalog-cli --database <database> runtime commander new-generation \
   --parser-version 4
 
-edda-catalog-cli --database <database> runtime commander rebuild \
+edd-catalog-cli --database <database> runtime commander rebuild \
   --archive-dir <private-archive> --generation-id <returned-building-uuid>
 
-edda-catalog-cli --database <database> runtime commander parser plan \
+edd-catalog-cli --database <database> runtime commander parser plan \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --generation-id <rebuilt-parser4-uuid>
 
-edda-catalog-cli --database <database> runtime commander parser upgrade \
+edd-catalog-cli --database <database> runtime commander parser upgrade \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --plan-file <reviewed-parser-plan.json>
 ```
@@ -142,11 +142,11 @@ stale metadata, not arbitrary reducer semantics supplied by a trusted private
 writer or administrator.
 
 ```text
-cargo test -p edda-commander-state --test parser_versions
-cargo test -p edda-commander-state --test parser_replay_golden
-cargo test -p edda-runtime --test commander_parser_upgrade -- --ignored
-cargo test -p edda-catalog-cli --test commander_enrollment -- --ignored
-cargo test -p edda-ingest-api --test sql_process corrected_parser_rebuild_is_visible -- --ignored
+cargo test -p edd-commander-state --test parser_versions
+cargo test -p edd-commander-state --test parser_replay_golden
+cargo test -p edd-runtime --test commander_parser_upgrade -- --ignored
+cargo test -p edd-catalog-cli --test commander_enrollment -- --ignored
+cargo test -p edd-ingest-api --test sql_process corrected_parser_rebuild_is_visible -- --ignored
 ```
 
 These proofs cover the failing-before Materials fixture, source-time correction,
@@ -167,8 +167,8 @@ Actual HTTP tests cover both parser2 corrections and parser3 inventory reads,
 restart and duplicate delivery. Existing role/current-session/raw-BEGIN and
 physical-copy refusal tests remain in the same suite.
 
-Acceptance logs: `.edda/results/parser3-sql-upgrade-tests.log` (8 tests),
-`.edda/results/parser3-sql-http-tests.log` (2 tests). Bootstrap, repository and
+Acceptance logs: `.eddington/results/parser3-sql-upgrade-tests.log` (8 tests),
+`.eddington/results/parser3-sql-http-tests.log` (2 tests). Bootstrap, repository and
 service-profile version-fencing tests also pass against owned clusters.
 
 ### Snapshot order through a post-upgrade crash
@@ -186,7 +186,7 @@ sequence 10 unchanged. The omitted Encoded category keeps its prior count.
 Focused owned PostgreSQL/API acceptance and strict test-target Clippy passed:
 
 ```sh
-cargo test --offline -p edda-ingest-api --test sql_process \
+cargo test --offline -p edd-ingest-api --test sql_process \
   parser_upgrade::expanded_parser_material_counts_survive_http_upgrade_and_restart \
   -- --ignored --exact
 ```

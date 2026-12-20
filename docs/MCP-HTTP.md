@@ -1,6 +1,6 @@
 # Optional authenticated MCP HTTP backend
 
-`edda-mcp-server` still uses stdio by default. Optional HTTP offers an explicit
+`edd-mcp-server` still uses stdio by default. Optional HTTP offers an explicit
 [direct TLS mode](DIRECT-TLS.md) or the unchanged loopback backend for a
 separately managed, trusted local TLS proxy. It uses the
 official [`rmcp` 3.7.0 Streamable HTTP transport](https://docs.rs/rmcp/3.7.0/rmcp/transport/streamable_http_server/index.html).
@@ -38,11 +38,11 @@ path is exactly `/mcp`. For example, an operator can prepare the following launc
 after configuring the proxy and private files separately:
 
 ```sh
-cargo run --quiet -p edda-mcp-server -- \
-  --server https://private-edda.example.invalid \
+cargo run --quiet -p edd-mcp-server -- \
+  --server https://private-eddington.example.invalid \
   --token-file /absolute/private/reader.token \
   --http-bind 127.0.0.1:8740 \
-  --http-public-url https://edda.example.invalid/mcp \
+  --http-public-url https://eddington.example.invalid/mcp \
   --http-token-file /absolute/private/mcp-client.token \
   --http-principal-id configured-client \
   --tls-terminated-at-trusted-local-proxy
@@ -113,10 +113,10 @@ to stderr and keeps stdout empty; direct TLS has a separate HTTPS diagnostic.
 ## Verification and limits
 
 ```sh
-cargo test -p edda-mcp-server --bin edda-mcp-server --test http_transport
-cargo test -p edda-mcp-server --test http_transport public_query_readiness -- --ignored
-cargo test -p edda-mcp-server --test bridge_protocol
-cargo clippy -p edda-mcp-server --all-targets -- -D warnings
+cargo test -p edd-mcp-server --bin edd-mcp-server --test http_transport
+cargo test -p edd-mcp-server --test http_transport public_query_readiness -- --ignored
+cargo test -p edd-mcp-server --test bridge_protocol
+cargo clippy -p edd-mcp-server --all-targets -- -D warnings
 ```
 
 Tests start only owned ephemeral loopback listeners and an owned executable.

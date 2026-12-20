@@ -17,7 +17,7 @@ fi
 
 child=
 trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || :; wait "$child" || :; fi; exit 143' TERM INT HUP
-"$BIN_DIR/edda-galaxy-sync" --root "$ROOT" --database-volume "$DATA_VOLUME" \
+"$BIN_DIR/edd-galaxy-sync" --root "$ROOT" --database-volume "$DATA_VOLUME" \
 	--disk-reserve-bytes "$DISK_RESERVE_BYTES" storage-report > "$RUN_ROOT/storage-report.json" 2>> "$RUN_ROOT/run.log" &
 child=$!
 rc=0

@@ -6,7 +6,7 @@ database migration, hosted service, or browser dependency to install.
 
 ## Activation
 
-Build `cargo build -p edda-ingest-api --bin edda-ingest-api`. The operator must
+Build `cargo build -p edd-ingest-api --bin edd-ingest-api`. The operator must
 restart the existing API with the new executable, preserving its configuration,
 archive, credentials and SQL authority. Implementation and tests do not restart
 or launch the live service.
@@ -14,7 +14,7 @@ or launch the live service.
 Open `/dashboard` on the API's existing origin, for example
 `http://127.0.0.1:8733/dashboard` for a loopback development service.
 
-### Install Edda Observatory on the Mac
+### Install Eddington Observatory on the Mac
 
 - **Safari (macOS Sonoma 14 or later)** — open the dashboard and choose
   **File → Add to Dock**, then click **Add**. [Safari web app instructions](https://support.apple.com/en-us/104996)
@@ -36,11 +36,11 @@ app shell; live data unavailable.” The notice clears when the API responds
 successfully. Reopening the app uses the existing trusted-device or
 remembered-token connection flow.
 
-The icon's source is `edda-ingest-api/src/dashboard/icons/icon.svg`. Regenerate
+The icon's source is `edd-ingest-api/src/dashboard/icons/icon.svg`. Regenerate
 the committed PNGs from the repository root with `rsvg-convert` (2.63.4 used):
 
 ```sh
-icons=edda-ingest-api/src/dashboard/icons
+icons=edd-ingest-api/src/dashboard/icons
 for size in 180 192 512; do
 	rsvg-convert --width "$size" --height "$size" \
 		--output "$icons/icon-$size.png" "$icons/icon.svg"
@@ -48,7 +48,7 @@ done
 ```
 
 When adding shell resources, update `SHELL_PATHS` and the cache version in
-`edda-ingest-api/src/dashboard/sw.js`.
+`edd-ingest-api/src/dashboard/sw.js`.
 
 ### Trusted-device access
 
@@ -94,7 +94,7 @@ API configuration setting before the operator's restart:
 
 ```toml
 # Relative to the API configuration file; use your existing sync root.
-dashboard_sync_dir = "../.edda/galaxy-sync"
+dashboard_sync_dir = "../.eddington/galaxy-sync"
 ```
 
 The equivalent CLI flag is `--dashboard-sync-dir /absolute/path/to/galaxy-sync`.
@@ -279,11 +279,11 @@ systems, evidence, or packed chunks, or run the coverage producer.
   tiles stores for all systems. A page never counts systems or bodies itself: the
   numbers are as old as the snapshot, and its time is next to them. This embedded
   page draws schema 1 snapshots only. The
-  [Bun dashboard](../apps/edda-ui/README.md#galaxy-density-maps) draws all of them.
+  [Bun dashboard](../apps/edd-ui/README.md#galaxy-density-maps) draws all of them.
   A resumed import can omit earlier ordinals from its tally. The view shows the
   gap when the producer reports it.
 - **Evidence sources and daily EDDN counts** always use the store snapshot.
-  Run `edda-galaxy-sync explorer-tiles build` to create or refresh it.
+  Run `edd-galaxy-sync explorer-tiles build` to create or refresh it.
 - **Local checkpoint files** are a fallback when `dashboard_sync_dir` is set
   and no database progress rows are available in the window, including when
   the database or migration is unconfigured. The API reads only local
@@ -548,11 +548,11 @@ The reader-authenticated recent-events API and the MCP tool
 a complete history nor an archive replay. Live subscribers still connect
 at the current watermark, and SSE continues to refuse `Last-Event-ID`.
 Current commander state is available through the existing state endpoints and
-tools. See the [recent-events API contract](../edda-ingest-api/README.md#recent-commander-events).
+tools. See the [recent-events API contract](../edd-ingest-api/README.md#recent-commander-events).
 
 ## Verification
 
-`cargo test -p edda-ingest-api --lib` covers the existing SSE contract and adds
+`cargo test -p edd-ingest-api --lib` covers the existing SSE contract and adds
 inspector tests for reader/collector/interest audience separation, live cursor
 initialization, bounded catch-up, missing/oversized/malformed files, backward
 ACKs, exact integer preservation, unconfigured state and static resource headers.
@@ -560,10 +560,10 @@ Additional tests cover 350-record consecutive catch-up, byte-boundary continuati
 spherical radius edges, moving/missing commander coordinates, exact game-world
 identity, invalid query parameters, and unknown-position exclusion.
 
-`cargo test -p edda-ingest-api --lib nearby_resolves_exact_systems_with_restricted_reader -- --ignored`
+`cargo test -p edd-ingest-api --lib nearby_resolves_exact_systems_with_restricted_reader -- --ignored`
 creates a disposable database on the existing PostgreSQL service and proves exact
 name/address/world resolution and ambiguous-name exclusion through an audited
-reader. It never starts PostgreSQL or touches the live Edda database.
+reader. It never starts PostgreSQL or touches the live Eddington database.
 The shell uses a restrictive content security policy, no-store responses,
 no-referrer policy and text-only payload rendering.
 

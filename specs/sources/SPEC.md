@@ -1,6 +1,6 @@
 # Public source adapter boundary
 
-Status: initial bounded sample adapters implemented in `edda-sources`; separate provider entry points share framing and normalization helpers. Provider-specific crate splitting remains optional.
+Status: initial bounded sample adapters implemented in `edd-sources`; separate provider entry points share framing and normalization helpers. Provider-specific crate splitting remains optional.
 
 ## Ownership
 

@@ -1,0 +1,16 @@
+[package]
+name = "edd-journal-projector"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+edd-private-journal = { path = "../edd-private-journal" }
+serde_json.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
+tokio.workspace = true

@@ -69,6 +69,6 @@ owned child processes. No live acquisition, policy, credential or service is
 changed. Measurements are advisory admission evidence rather than disk quotas.
 
 ```text
-cargo test -p edda-runtime --test acquisition_renewal_review --test service_upgrade_review -- --include-ignored
-cargo test -p edda-importer --test acquisition_renewal -- --include-ignored
+cargo test -p edd-runtime --test acquisition_renewal_review --test service_upgrade_review -- --include-ignored
+cargo test -p edd-importer --test acquisition_renewal -- --include-ignored
 ```

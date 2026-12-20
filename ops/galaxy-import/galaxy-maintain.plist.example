@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>org.example.edda.galaxy-maintain</string>
+	<string>org.example.eddington.galaxy-maintain</string>
 	<key>UserName</key>
 	<string>galaxy_operator</string>
 	<key>ProgramArguments</key>
@@ -15,8 +15,8 @@
 	<dict>
 		<key>HOME</key>
 		<string>/Users/galaxy_operator</string>
-		<key>EDDA_IMPORT_ENV</key>
-		<string>/Users/galaxy_operator/.config/edda/galaxy-maintain.env</string>
+		<key>EDDINGTON_IMPORT_ENV</key>
+		<string>/Users/galaxy_operator/.config/eddington/galaxy-maintain.env</string>
 		<key>PATH</key>
 		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
 	</dict>

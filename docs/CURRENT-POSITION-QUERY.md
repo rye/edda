@@ -5,9 +5,9 @@ The sample query CLI can obtain its center from the authenticated local journal 
 With the journal server running on the Mac:
 
 ```sh
-cargo run -p edda-catalog-cli -- --database edda-dev search \
+cargo run -p edd-catalog-cli -- --database edda-dev search \
   --commander-server http://127.0.0.1:8733 \
-  --token-file .edda/reader.token --allow-insecure-http \
+  --token-file .eddington/reader.token --allow-insecure-http \
   --radius-ly 150 --material polonium
 ```
 
@@ -39,7 +39,7 @@ The catalog search remains a repeatable-read, read-only SQL transaction. Fetchin
 
 ## Integration coverage
 
-`cargo test -p edda-mcp-server --test commander_catalog -- --ignored` builds an
+`cargo test -p edd-mcp-server --test commander_catalog -- --ignored` builds an
 isolated synthetic setup with the real journal server, catalog CLI and MCP
 binary. Build the sibling ingestion/projector/catalog binaries first as described
 in [Rust verification](RUST-VERIFICATION.md). The proof checks an old confirmed

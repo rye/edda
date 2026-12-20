@@ -1,0 +1,36 @@
+[package]
+name = "edd-importer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+default-run = "edd-importer"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+flate2 = "1"
+uuid.workspace = true
+edd-domain = { path = "../edd-domain" }
+edd-files = { path = "../edd-files" }
+edd-sources = { path = "../edd-sources" }
+edd-prepared-source = { path = "../edd-prepared-source" }
+edd-ingestion = { path = "../edd-ingestion" }
+edd-cache = { path = "../edd-cache" }
+edd-runtime = { path = "../edd-runtime" }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+reqwest.workspace = true
+tokio.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[dev-dependencies]
+edd-test-support = { path = "../edd-test-support" }
+edd-catalog = { path = "../edd-catalog" }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

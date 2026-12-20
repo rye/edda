@@ -16,14 +16,14 @@ fixture="$tmp/fixture's directory"
 export HOME="$tmp/home"
 export CALLS="$tmp/calls"
 export RUN_ROOT="$fixture/run"
-export EDDA_IMPORT_ENV="$tmp/import.env"
+export EDDINGTON_IMPORT_ENV="$tmp/import.env"
 export CARGO_HOME="$fixture/cargo"
 export CARGO_TARGET_DIR="$fixture/target"
 export DATABASE_URL='postgresql:///fixture?host=/tmp&port=5432&user=fixture'
 mkdir -p "$HOME" "$tmp/stubs" "$RUN_ROOT/bin" "$RUN_ROOT/root/imports"
 export PATH="$tmp/stubs:$PATH"
-cat > "$EDDA_IMPORT_ENV" <<'ENV'
-EDDA_ROLE=import
+cat > "$EDDINGTON_IMPORT_ENV" <<'ENV'
+EDDINGTON_ROLE=import
 DATA_VOLUME="$RUN_ROOT/.."
 DISK_RESERVE_BYTES=1025
 SOURCE_DUMP="$RUN_ROOT/dump with spaces.json.gz"
@@ -31,7 +31,7 @@ ARTIFACT_KEY=fixture
 SCOPE_ARGS='--all'
 TELEMETRY_ARGS='--coverage-detail 10 20 500'
 ENV
-cat > "$RUN_ROOT/bin/edda-galaxy-sync" <<'STUB'
+cat > "$RUN_ROOT/bin/edd-galaxy-sync" <<'STUB'
 #!/bin/sh
 set -eu
 [ -n "$DATABASE_URL" ]
@@ -122,8 +122,8 @@ case "$PWD" in "$CARGO_TARGET_DIR"/.deploy-source.*/source) ;; *) exit 1;; esac
 if [ -n "${FAIL_BUILD:-}" ]; then exit 20; fi
 printf 'cargo %s\n' "$*" >> "$CALLS"
 mkdir -p "$CARGO_TARGET_DIR/release"
-printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edda-galaxy-sync"
-printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edda-galaxy-store"
+printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edd-galaxy-sync"
+printf '#!/bin/sh\n' > "$CARGO_TARGET_DIR/release/edd-galaxy-store"
 STUB
 cat > "$tmp/stubs/taskpolicy" <<'STUB'
 #!/bin/sh
@@ -184,8 +184,8 @@ refuses() {
 	fi
 }
 
-refuses 'Cannot read' env EDDA_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-import.sh"
-refuses 'Cannot read' env EDDA_IMPORT_ENV="$tmp/missing" "$SCRIPTS/deploy.sh"
+refuses 'Cannot read' env EDDINGTON_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-import.sh"
+refuses 'Cannot read' env EDDINGTON_IMPORT_ENV="$tmp/missing" "$SCRIPTS/deploy.sh"
 refuses 'dirty tree' env DIRTY=changed "$SCRIPTS/deploy.sh"
 refuses 'non-fast-forward' env DIVERGED=1 "$SCRIPTS/deploy.sh"
 : > "$CALLS"
@@ -199,8 +199,8 @@ await_file() {
 }
 mkdir -p "$fixture/clone/ops"
 ln -s "$SCRIPTS" "$fixture/clone/ops/galaxy-import"
-export EDDA_IMPORT_HOST=db-host EDDA_IMPORT_CLONE="$fixture/clone"
-export EDDA_IMPORT_REMOTE_ENV="$EDDA_IMPORT_ENV"
+export EDDINGTON_IMPORT_HOST=db-host EDDINGTON_IMPORT_CLONE="$fixture/clone"
+export EDDINGTON_IMPORT_REMOTE_ENV="$EDDINGTON_IMPORT_ENV"
 export PGPASS_PORT=5432 PGPASS_DATABASE=fixture PGPASS_USER=fixture
 
 : > "$HOME/.pgpass"
@@ -304,7 +304,7 @@ mv "$RUN_ROOT/run.saved" "$RUN_ROOT/run.log"
 
 rm -f "$RUN_ROOT/watchdog.log"
 mkdir "$RUN_ROOT/watchdog.log"
-HOLD_IMPORT=1 "$RUN_ROOT/bin/edda-galaxy-sync" import &
+HOLD_IMPORT=1 "$RUN_ROOT/bin/edd-galaxy-sync" import &
 importer=$!
 children=$importer
 await_file "$RUN_ROOT/child-ready-$importer"
@@ -320,7 +320,7 @@ rm "$RUN_ROOT/import.pid"
 rmdir "$RUN_ROOT/watchdog.log"
 
 # A hung telemetry probe must not block the next disk-floor check.
-HOLD_IMPORT=1 "$RUN_ROOT/bin/edda-galaxy-sync" import &
+HOLD_IMPORT=1 "$RUN_ROOT/bin/edd-galaxy-sync" import &
 importer=$!
 children=$importer
 await_file "$RUN_ROOT/child-ready-$importer"
@@ -367,16 +367,16 @@ fi
 rm "$RUN_ROOT/available"
 
 # Maintenance uses a separate state directory and a metadata-only budget anchor.
-import_env=$EDDA_IMPORT_ENV
-export EDDA_IMPORT_ENV="$tmp/maintain.env"
-sed 's/^EDDA_ROLE=import$/EDDA_ROLE=maintain/' "$import_env" > "$EDDA_IMPORT_ENV"
-export EDDA_IMPORT_REMOTE_ENV="$EDDA_IMPORT_ENV"
+import_env=$EDDINGTON_IMPORT_ENV
+export EDDINGTON_IMPORT_ENV="$tmp/maintain.env"
+sed 's/^EDDINGTON_ROLE=import$/EDDINGTON_ROLE=maintain/' "$import_env" > "$EDDINGTON_IMPORT_ENV"
+export EDDINGTON_IMPORT_REMOTE_ENV="$EDDINGTON_IMPORT_ENV"
 export RUN_ROOT="$fixture/maintenance" STUB_BACKOFF=1
 mkdir -p "$RUN_ROOT/bin" "$RUN_ROOT/root"
-cp "$fixture/run/bin/edda-galaxy-sync" "$RUN_ROOT/bin/"
+cp "$fixture/run/bin/edd-galaxy-sync" "$RUN_ROOT/bin/"
 touch "$RUN_ROOT/baseline-manifest.json"
-refuses 'Cannot read' env EDDA_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-maintain.sh"
-refuses 'Remote import environment is missing' env EDDA_IMPORT_REMOTE_ENV="$tmp/missing" "$SCRIPTS/start-remote-maintain.sh"
+refuses 'Cannot read' env EDDINGTON_IMPORT_ENV="$tmp/missing" "$SCRIPTS/run-maintain.sh"
+refuses 'Remote import environment is missing' env EDDINGTON_IMPORT_REMOTE_ENV="$tmp/missing" "$SCRIPTS/start-remote-maintain.sh"
 mkdir "$RUN_ROOT/.deploy-lock"
 refuses 'deploy is in progress' "$SCRIPTS/run-maintain.sh"
 refuses 'deploy is in progress' "$SCRIPTS/start-remote-maintain.sh"
@@ -384,8 +384,8 @@ rmdir "$RUN_ROOT/.deploy-lock"
 : > "$CALLS"
 refuses 'Refusing to run as root' env TEST_UID=0 "$SCRIPTS/run-maintain.sh"
 refuses 'Refusing to run as root' env TEST_UID=0 "$SCRIPTS/deploy.sh"
-refuses 'Set EDDA_ROLE=maintain' env EDDA_IMPORT_ENV="$import_env" "$SCRIPTS/run-maintain.sh"
-refuses 'Set EDDA_ROLE=import' "$SCRIPTS/run-import.sh"
+refuses 'Set EDDINGTON_ROLE=maintain' env EDDINGTON_IMPORT_ENV="$import_env" "$SCRIPTS/run-maintain.sh"
+refuses 'Set EDDINGTON_ROLE=import' "$SCRIPTS/run-import.sh"
 refuses 'requires a binary supporting maintain --bootstrap' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/run-maintain.sh"
 refuses 'Could not confirm maintenance startup' env OLD_BINARY=1 MAINTAIN_BOOTSTRAP=month "$SCRIPTS/start-remote-maintain.sh"
 refuses 'must be at least 1' env MAINTAIN_RETAIN_COMPLETED_PER_TIER=0 "$SCRIPTS/run-maintain.sh"
@@ -494,7 +494,7 @@ CHECK_DB=1 "$SCRIPTS/run-maintain.sh" || rc=$?
 [ ! -s "$RUN_ROOT/delays" ]
 [ "$(cat "$RUN_ROOT/restart.count")" -eq 1 ]
 
-export RUN_ROOT="$fixture/run" EDDA_IMPORT_ENV="$import_env" EDDA_IMPORT_REMOTE_ENV="$import_env"
+export RUN_ROOT="$fixture/run" EDDINGTON_IMPORT_ENV="$import_env" EDDINGTON_IMPORT_REMOTE_ENV="$import_env"
 mkdir -p "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
 refuses "$CARGO_TARGET_DIR/.galaxy-deploy-lock" "$SCRIPTS/deploy.sh"
 rmdir "$CARGO_TARGET_DIR/.galaxy-deploy-lock"
@@ -520,15 +520,15 @@ git fetch origin
 git merge-base --is-ancestor HEAD origin/main
 git rev-parse --verify origin/main^{commit}
 git worktree add --detach aaaaaaaaaaaaaaaa
-cargo build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
-cargo build --locked --release -p edda-galaxy-store --bin edda-galaxy-store
+cargo build --locked --release -p edd-galaxy-sync --bin edd-galaxy-sync
+cargo build --locked --release -p edd-galaxy-store --bin edd-galaxy-store
 git status --porcelain
 git merge --ff-only aaaaaaaaaaaaaaaa
 git worktree remove --force
 EXPECTED
 diff -u "$tmp/deploy-expected" "$CALLS"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = aaaaaaaaaaaaaaaa ]
-[ -x "$RUN_ROOT/bin-unknown/edda-galaxy-sync" ]
+[ -x "$RUN_ROOT/bin-unknown/edd-galaxy-sync" ]
 [ -x "$RUN_ROOT/bin/run-import.sh" ]
 [ -x "$RUN_ROOT/bin/run-maintain.sh" ]
 [ -x "$RUN_ROOT/bin/stop-maintain.sh" ]
@@ -538,7 +538,7 @@ COMMIT=bbbbbbbbbbbbbbbb "$SCRIPTS/deploy.sh" --allow-running refs/heads/release 
 grep -q '^git fetch origin refs/heads/release$' "$CALLS"
 grep -q 'Removing fallback .*bin-unknown$' "$tmp/deploy"
 [ "$(cat "$RUN_ROOT/bin/DEPLOYED")" = bbbbbbbbbbbbbbbb ]
-[ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/edda-galaxy-store" ]
+[ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/edd-galaxy-store" ]
 [ -x "$RUN_ROOT/bin-aaaaaaaaaaaa/run-import.sh" ]
 [ ! -e "$RUN_ROOT/bin-unknown" ]
 : > "$CALLS"
@@ -554,12 +554,12 @@ deploy() {
 	shift
 	env COMMIT="$commit" "$@" "$SCRIPTS/deploy.sh" --allow-running > "$tmp/deploy"
 }
-cp /bin/sleep "$RUN_ROOT/bin/edda-galaxy-sync"
+cp /bin/sleep "$RUN_ROOT/bin/edd-galaxy-sync"
 # macOS does not run a copy of a system binary with the original signature.
 if command -v codesign >/dev/null 2>&1; then
-	codesign --force --sign - "$RUN_ROOT/bin/edda-galaxy-sync" 2>/dev/null
+	codesign --force --sign - "$RUN_ROOT/bin/edd-galaxy-sync" 2>/dev/null
 fi
-"$RUN_ROOT/bin/edda-galaxy-sync" 300 &
+"$RUN_ROOT/bin/edd-galaxy-sync" 300 &
 running=$!
 # Another process only has its working directory there.
 (cd "$RUN_ROOT/bin" && exec /bin/sleep 300) &
@@ -570,16 +570,16 @@ grep -q 'Removing fallback .*bin-aaaaaaaaaaaa$' "$tmp/deploy"
 kill -0 "$running"
 deploy dddddddddddddddd
 grep -q 'Keeping fallback .*bin-bbbbbbbbbbbb: a running process uses it$' "$tmp/deploy"
-[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync" ]
+[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync" ]
 deploy eeeeeeeeeeeeeeee KEEP_FALLBACKS=0
 grep -q 'Removing fallback .*bin-dddddddddddd$' "$tmp/deploy"
 grep -q 'Removing fallback .*bin-cccccccccccc$' "$tmp/deploy"
-[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync" ]
+[ -x "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync" ]
 # A removed directory can be put back for a process that still runs from it.
-cp "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync" "$tmp/same-binary"
+cp "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync" "$tmp/same-binary"
 rm -rf "$RUN_ROOT/bin-bbbbbbbbbbbb"
 mkdir "$RUN_ROOT/bin-bbbbbbbbbbbb"
-cp "$tmp/same-binary" "$RUN_ROOT/bin-bbbbbbbbbbbb/edda-galaxy-sync"
+cp "$tmp/same-binary" "$RUN_ROOT/bin-bbbbbbbbbbbb/edd-galaxy-sync"
 kill -TERM "$visiting"
 wait "$visiting" 2>/dev/null || :
 children=$running

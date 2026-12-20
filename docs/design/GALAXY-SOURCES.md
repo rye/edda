@@ -1,17 +1,17 @@
 # Reading galaxy sources
 
-[edda-galaxy-model](../../edda-galaxy-model) reads Spansh records and EDDN
+[edd-galaxy-model](../../edd-galaxy-model) reads Spansh records and EDDN
 messages into one report about a system. The report uses the names, codes and
 units of the [typed schema](GALAXY-STORAGE.md#the-typed-schema), so that writers
 and readers never deal with a source's own spelling.
 
-`edda-galaxy-survey` reads a whole source without storing anything. It reports
+`edd-galaxy-survey` reads a whole source without storing anything. It reports
 what it found, what it rejected, and each field or value that the model does not
 know:
 
 ```sh
-pigz -dc galaxy.json.gz | edda-galaxy-survey spansh
-pigz -dc messages.jsonl.gz | edda-galaxy-survey eddn
+pigz -dc galaxy.json.gz | edd-galaxy-survey spansh
+pigz -dc messages.jsonl.gz | edd-galaxy-survey eddn
 ```
 
 Run it on a new dump or a day of messages after a game update. To name a new

@@ -59,5 +59,5 @@ durability, Windows behavior or physical resource quotas. No live database,
 archive, policy, credential or service is changed.
 
 ```text
-cargo test -p edda-runtime --test backup_lifecycle --test backup_rebind -- --include-ignored
+cargo test -p edd-runtime --test backup_lifecycle --test backup_rebind -- --include-ignored
 ```

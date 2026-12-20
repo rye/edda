@@ -29,7 +29,7 @@ done
 
 refuse_running() {
 	if [ -z "$allow_running" ] && maintain_live_pid; then
-		die "Maintenance PID $pid is running. Run $BIN_DIR/stop-maintain.sh or, for launchd, sudo launchctl bootout system/org.example.edda.galaxy-maintain before deploying."
+		die "Maintenance PID $pid is running. Run $BIN_DIR/stop-maintain.sh or, for launchd, sudo launchctl bootout system/org.example.eddington.galaxy-maintain before deploying."
 	fi
 	if [ -z "$allow_running" ] && live_pid "$RUN_ROOT/run.pid" run-import.sh; then
 		die "Importer PID $pid is running. Run $BIN_DIR/stop.sh before deploying."
@@ -100,8 +100,8 @@ if [ -e "$BIN_DIR" ]; then
 		case "$old_commit" in
 			''|*[!0-9a-f]*) die "Invalid commit in bin/DEPLOYED";;
 		esac
-		if [ "$old_commit" = "$commit" ] && [ -x "$BIN_DIR/edda-galaxy-sync" ] &&
-			[ -x "$BIN_DIR/edda-galaxy-store" ] && [ -x "$BIN_DIR/run-import.sh" ] &&
+		if [ "$old_commit" = "$commit" ] && [ -x "$BIN_DIR/edd-galaxy-sync" ] &&
+			[ -x "$BIN_DIR/edd-galaxy-store" ] && [ -x "$BIN_DIR/run-import.sh" ] &&
 			[ -x "$BIN_DIR/run-maintain.sh" ] && [ -x "$BIN_DIR/stop-maintain.sh" ]; then
 			git merge --ff-only "$commit"
 			printf 'Already deployed %s\n' "$commit"
@@ -125,12 +125,12 @@ checkout=$build_root/source
 	else
 		set -- cargo
 	fi
-	"$@" build --locked --release -p edda-galaxy-sync --bin edda-galaxy-sync
-	"$@" build --locked --release -p edda-galaxy-store --bin edda-galaxy-store
+	"$@" build --locked --release -p edd-galaxy-sync --bin edd-galaxy-sync
+	"$@" build --locked --release -p edd-galaxy-store --bin edd-galaxy-store
 )
 stage=$(mktemp -d "$RUN_ROOT/.deploy-stage.XXXXXX")
-install -m 755 "$CARGO_TARGET_DIR/release/edda-galaxy-sync" "$stage/edda-galaxy-sync"
-install -m 755 "$CARGO_TARGET_DIR/release/edda-galaxy-store" "$stage/edda-galaxy-store"
+install -m 755 "$CARGO_TARGET_DIR/release/edd-galaxy-sync" "$stage/edd-galaxy-sync"
+install -m 755 "$CARGO_TARGET_DIR/release/edd-galaxy-store" "$stage/edd-galaxy-store"
 for script in run-import.sh watchdog.sh post-import.sh stop.sh run-maintain.sh stop-maintain.sh; do
 	install -m 755 "$checkout/ops/galaxy-import/$script" "$stage/$script"
 done

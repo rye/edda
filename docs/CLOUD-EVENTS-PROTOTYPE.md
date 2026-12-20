@@ -9,7 +9,7 @@ with normal ChatGPT refresh expected before expiry. Monitoring still depends on
 the connected runtime, credential validity, renewal and transport availability.
 No historical replay or spontaneous speech guarantee has been added.
 
-The live `Edda ongoing companion` task has one verified subscription with
+The live `Eddington ongoing companion` task has one verified subscription with
 `max_events: null`, watching travel, docking, vehicle and damage journal types.
 It replaces the exhausted one-event monitor. It reacts in the same conversation,
 uses recent user prompts as context, and publishes useful updates against the
@@ -72,7 +72,7 @@ Session evidence: the private plugin has been installed, its event appears in
 the UI, and a Work Cloud chat successfully called the bridge's live status
 tool. That chat initially overlooked the event-triggered task interface.
 An explicit capability check subsequently used `automations.list_event_sources`
-and `automations.discover_webhook_schema` to discover Edda's custom event.
+and `automations.discover_webhook_schema` to discover Eddington's custom event.
 `automations.create` then successfully registered a real subscription. Callback
 verification succeeded; `Touchdown` sequence 33182, observed at
 2026-10-25T06:38:36Z, was delivered with HTTP 200 on the first attempt. The actual
@@ -110,7 +110,7 @@ that revoked key. Browser navigation now uses direct field assignment and
 verification, without clipboard paste. The credential helper was tested with
 synthetic input for private saving, rejected reuse and successful rotation.
 
-`scripts/edda-cloud-events.py` is a Python standard-library stdio server intended
+`scripts/edd-cloud-events.py` is a Python standard-library stdio server intended
 only for a private, workspace-associated Secure MCP Tunnel. The tunnel provides
 the connection's authorization boundary. One process represents one commander;
 it is not an anonymous public server or a multi-user OAuth implementation.
@@ -122,7 +122,7 @@ The bridge exposes MCP 2.0 `server/discover` (version `2026-07-28`),
 stdio startup, but event capability is advertised only with the modern version.
 It does not proxy the existing commander's other MCP tools.
 
-The event is `edda.journal_event`. Arguments are:
+The event is `eddington.journal_event`. Arguments are:
 
 ```json
 {"types":["Touchdown","Disembark","Embark","LaunchSRV","DockSRV"],"max_events":1}
@@ -137,7 +137,7 @@ are not forwarded or logged. Exploration snapshots are not journal events and
 are ignored by this prototype.
 
 Subscriptions and pending webhook deliveries are persisted in a private SQLite
-database under `.edda/cloud-events/`. Subscription identity includes the one
+database under `.eddington/cloud-events/`. Subscription identity includes the one
 configured principal, callback URL, event name and canonical arguments.
 Refresh retains the captured-event budget; to run another one-event test,
 unsubscribe and subscribe again. Expiration is at most one hour, honoring shorter
@@ -172,59 +172,59 @@ requests, secret rotation, expiry, restart persistence, retries, unsubscribe and
 unsafe callback destinations. They do not contact ChatGPT or the live server.
 
 `--live` starts the real stdio bridge, checks discovery and its status tool, and
-verifies connection to the existing Edda feed. It creates no subscriptions and
+verifies connection to the existing Eddington feed. It creates no subscriptions and
 sends no webhooks. This check has passed against the running ingestion server.
 
 ## Private tunnel setup
 
 Follow the current [Secure MCP Tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
 The session has installed OpenAI's official `tunnel-client` v0.0.18 macOS arm64
-binary under ignored `.edda/bin/`, verified against its published SHA-256:
+binary under ignored `.eddington/bin/`, verified against its published SHA-256:
 `ba7a0994f7dd15bc8708aa1602ecf54371a492319a641ab9c33dc00f1fd56bfe`.
 The official `help quickstart` was checked before configuring the profile.
 
 A private tunnel was created with the user's approval and associated with the
 Personal Organization and the available ChatGPT workspace. Its actual identifier
-and non-secret profile are stored under ignored `.edda/cloud-tunnel/profiles/`.
+and non-secret profile are stored under ignored `.eddington/cloud-tunnel/profiles/`.
 No runtime credential has been acquired by the bridge automatically.
 
 1. In [Platform API keys](https://platform.openai.com/settings/organization/api-keys),
    create a dedicated runtime key with Tunnels Read + Use access to that tunnel.
    Do not use an admin key for the running client.
-2. From the Edda repository, enter it locally at a hidden prompt:
+2. From the Eddington repository, enter it locally at a hidden prompt:
 
    ```sh
    python3 scripts/configure-cloud-tunnel.py
    ```
 
-   The helper writes `.edda/cloud-tunnel/runtime.key` with mode 0600. The
+   The helper writes `.eddington/cloud-tunnel/runtime.key` with mode 0600. The
    tunnel profile contains a file reference, never the literal key. Do not paste
    the key into chat, command arguments or screenshots.
 3. Validate and run the profile:
 
    ```sh
-   .edda/bin/tunnel-client doctor --profile edda-events --profile-dir .edda/cloud-tunnel/profiles --explain
+   .eddington/bin/tunnel-client doctor --profile edd-events --profile-dir .eddington/cloud-tunnel/profiles --explain
    sh scripts/start-cloud-tunnel.sh
    ```
 
    This is an intentionally foreground prototype run. Keep it alive for
    discovery, subscriptions and callbacks. The resolved loopback health URL
-   is written to `.edda/cloud-tunnel/health.url`; check `/readyz` and `/health/mcp`
+   is written to `.eddington/cloud-tunnel/health.url`; check `/readyz` and `/health/mcp`
    there. A ready tunnel is separate from successful discovery of its child.
    For later managed supervision, use the official `runtimes connect` and
    `runtimes status` commands, not `nohup` or `disown`.
 4. In [ChatGPT Plugins](https://chatgpt.com/plugins), add a custom MCP server,
-   select Connection: Tunnel and choose the created Edda tunnel. This prototype
+   select Connection: Tunnel and choose the created Eddington tunnel. This prototype
    relies on the tunnel's workspace authorization and does not add OAuth.
 5. Confirm the plugin lists `get_event_bridge_status` and
-   `edda.journal_event`. Refresh/rescan after changes. Make a status tool call.
+   `eddington.journal_event`. Refresh/rescan after changes. Make a status tool call.
 
 ## One-event chat and voice test
 
 Use the [official MCP Events lifecycle](https://developers.openai.com/plugins/build/mcp-events).
 In a Work Cloud chat with the private plugin selected, say:
 
-> Subscribe to Edda's edda.journal_event for types Touchdown, Disembark, Embark,
+> Subscribe to Eddington's eddington.journal_event for types Touchdown, Disembark, Embark,
 > LaunchSRV and DockSRV, with max_events 1. When it arrives, tell me its kind,
 > occurrence time and sequence. This is a delivery test.
 

@@ -51,7 +51,7 @@ two latest files and two immutable market observations through backup, closed
 restore, explicit rebind and one journal delta applied once. Exact companion
 payload/receipt bytes survive. Fixtures use `--no-config` to exclude ambient
 operator TOML. All eleven SQL process cases and scoped strict Clippy pass.
-Private logs are under `.edda/results/companion-backup-` with suffixes
+Private logs are under `.eddington/results/companion-backup-` with suffixes
 `actual-http-recovery-2026-10-31.log`, `legacy-regression-2026-10-31.log` and
 `sql-process-regression-2026-10-31.log`.
 
@@ -62,7 +62,7 @@ immutable market observations survive exact-byte restore/rebind. Ten target
 roles stay closed, three source-only CONNECT exclusions leave source ACLs
 unchanged, no service activates, and one generated delta applies exactly once.
 Elapsed time was 330.709 seconds under concurrent work, not a benchmark.
-Private evidence: `.edda/results/companion-backup-full-collector-recovery-2026-10-31.json`
+Private evidence: `.eddington/results/companion-backup-full-collector-recovery-2026-10-31.json`
 and matching `.log`. Offline architecture boundary checks pass in
 `companion-backup-closeout-boundaries-2026-10-31.log`.
 

@@ -1,0 +1,28 @@
+[package]
+name = "edd-commander"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+edd-journal-protocol.workspace = true
+edd-domain = { path = "../edd-domain" }
+edd-commander-state = { path = "../edd-commander-state" }
+edd-journal-archive = { path = "../edd-journal-archive" }
+edd-pg-session = { path = "../edd-pg-session" }
+edd-files = { path = "../edd-files" }
+libc = "0.2"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+
+[dev-dependencies]
+edd-test-support = { path = "../edd-test-support" }
+

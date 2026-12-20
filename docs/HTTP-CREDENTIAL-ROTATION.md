@@ -74,7 +74,7 @@ accepted raw records.
 ## Deliberate operator workflow
 
 1. Prepare new, independent token files, for example with
-   `edda-admin create-token /private/new-reader-token`. This creates a new private
+   `edd-admin create-token /private/new-reader-token`. This creates a new private
    OS-random token file without printing its contents or replacing an old file.
 2. Prepare a private overlap document naming the previous files and explicit
    expiries no more than 24 hours away. Current arguments point to the new files.
@@ -113,6 +113,6 @@ grace, unsupported versions, empty documents and shared development credentials.
 Integrated verification passes architecture checks, strict workspace Clippy and
 255 ordinary tests (203 explicit acceptance cases remain ignored). All nine
 owned SQL API process regressions pass. Private evidence:
-`.edda/results/credential-overlap-fast-2026-10-31.log`,
+`.eddington/results/credential-overlap-fast-2026-10-31.log`,
 `credential-overlap-process-2026-10-31.log` and
 `credential-overlap-sql-process-2026-10-31.log` in the same directory.

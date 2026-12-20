@@ -5,7 +5,7 @@ slice merges and an operator runs the build it needs. Statements about current
 behavior cite the code or document that establishes them. Sizes and durations
 are estimates unless a measurement is named.
 
-The explorer is a full-screen view in the Bun dashboard (`apps/edda-ui`) for
+The explorer is a full-screen view in the Bun dashboard (`apps/edd-ui`) for
 moving through the retained galaxy store: from the whole galaxy down to single
 systems, in 2D or 3D, with a search for systems that have not been observed in
 a chosen number of months.
@@ -32,7 +32,7 @@ a chosen number of months.
 
 `/galaxy` renders the coverage snapshot's X/Z grid and, after zooming, finer cells
 of the stored tiles. A cell lists up to 50 systems through
-`GET /v1/galaxy/systems` ([reader](../../edda-galaxy-search/src/directory.rs)).
+`GET /v1/galaxy/systems` ([reader](../../edd-galaxy-search/src/directory.rs)).
 The [coverage section](../GALAXY-SYNC.md#postgresql-import-progress-and-coverage)
 documents the snapshot. The rest of this section and the next one describe the
 page and the store before the explorer, when the grid had 371 ly cells and eight
@@ -201,7 +201,7 @@ let the browser view each column as a typed array without copying.
 
 ### Tile format 2
 
-The [Rust codec](../../edda-galaxy/src/explorer/v2.rs) supports a second
+The [Rust codec](../../edd-galaxy/src/explorer/v2.rs) supports a second
 generation format. The browser supports both formats.
 Select the decoder by the generation's `format` and require matching magic
 on **every** tile. Format 2 uses `EGT2` at offset 0. The rest of the header,
@@ -273,8 +273,8 @@ reads at most one byte past the raw limit to detect excess output.
 
 #### Layout comparison
 
-Run the [comparison test](../../edda-galaxy/src/explorer/v2_tests.rs) with
-`cargo test -p edda-galaxy --release --lib compare_height_layouts -- --ignored --nocapture`.
+Run the [comparison test](../../edd-galaxy/src/explorer/v2_tests.rs) with
+`cargo test -p edd-galaxy --release --lib compare_height_layouts -- --ignored --nocapture`.
 Both synthetic grids fill 4,096 X/Z cells, with either one occupied band
 per cell or all 24. Each occupied band has 1–4 systems. The dense
 experiment appends 24 little-endian u32 counts per cell. Both decoders
@@ -442,7 +442,7 @@ power of two and keep bands separate across the near plane. Combine count
 and weighted first and second moments before rounding into the frame.
 A change of span invalidates the packed frame. The 2D and analytical
 views keep cell summaries because the age and height histograms do not
-provide joint counts. See [offline measurements](../../apps/edda-ui/README.md#realistic-3d-and-profiling).
+provide joint counts. See [offline measurements](../../apps/edd-ui/README.md#realistic-3d-and-profiling).
 
 ### Renderer
 
@@ -537,7 +537,7 @@ spectral tint and illustrative radius. Tile bytes are unchanged. The
 class comes from the search result, which can differ in age and coverage
 from the tile generation. No luminosity measurement is inferred.
 
-**Profiling.** The [camera profiler](../../apps/edda-ui/README.md#realistic-3d-and-profiling)
+**Profiling.** The [camera profiler](../../apps/edd-ui/README.md#realistic-3d-and-profiling)
 replays a 14-second disk tilt, a 72-second round trip through the stars
 around Sol or a tab-local camera recording against either
 renderer. The first drawn pose establishes the clock. Each following pose
@@ -668,7 +668,7 @@ fall back to defaults and are rewritten.
 ### What "seen" means
 
 `seen_at` is `galaxy.system.updated_at`, the time at which somebody last reported
-anything about the system ([scan query](../../edda-galaxy-sync/src/explorer_scan.sql)).
+anything about the system ([scan query](../../edd-galaxy-sync/src/explorer_scan.sql)).
 A time later than the scan's or before the game existed is unknown.
 
 - A plotted route does not advance it, because plotting it takes
@@ -820,7 +820,7 @@ illustrative.
 
 ### Build
 
-`edda-galaxy-sync explorer-tiles build` runs three resumable phases.
+`edd-galaxy-sync explorer-tiles build` runs three resumable phases.
 
 1. **Scan.** Read `galaxy.system` in block ranges with
    `ctid >= $1 AND ctid < $2` (a TID range scan), one short read-only
@@ -899,7 +899,7 @@ At about 70 B per row with its indexes, a million changed systems is roughly
 
 [0085](../../migrations/0085_galaxy_operations.sql) creates the tile tables. The
 delta and settled-system tables take the next free number under `migrations/`
-when their pull request opens, and install with `edda-galaxy-sync migrate`.
+when their pull request opens, and install with `edd-galaxy-sync migrate`.
 
 ## API surface
 
@@ -971,8 +971,8 @@ About a day.
 **Problem or change.** Individual systems cost one random read each, so no
 view can show more than a few dozen.
 
-**Approach.** The migration, the tile codec in `edda-galaxy`, and the
-`explorer-tiles` command in `edda-galaxy-sync` as specified above.
+**Approach.** The migration, the tile codec in `edd-galaxy`, and the
+`explorer-tiles` command in `edd-galaxy-sync` as specified above.
 
 **Acceptance criteria.**
 

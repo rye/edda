@@ -1,0 +1,22 @@
+[package]
+name = "edd-private-journal"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+edd-journal-protocol.workspace = true
+edd-journal-archive = { path = "../edd-journal-archive" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
+
+[dev-dependencies]
+uuid.workspace = true
+tokio.workspace = true
+edd-test-support = { path = "../edd-test-support" }

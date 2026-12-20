@@ -1,0 +1,261 @@
+//! Tools for the searches in the typed galaxy tables.
+use crate::{Bridge, tools::json_result};
+use edd_galaxy_search::{
+	Around, BodySearch, CarrierMaterialSearch, ChangeSearch, HistorySearch, HotspotSearch,
+	MarketSearch, MaterialSearch, StationRead, StationSearch, SystemRead, SystemSearch,
+	TradeSearch,
+};
+use rmcp::{
+	ErrorData as McpError, RoleServer, handler::server::wrapper::Parameters, model::CallToolResult,
+	schemars, service::RequestContext, tool, tool_router,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TermsArgs {
+	/// For example `station_service`.
+	vocabulary: String,
+}
+
+impl Bridge {
+	async fn search_typed(
+		&self,
+		kind: &str,
+		request: &impl Serialize,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation = async {
+			self.post_search(kind, &serde_json::to_value(request)?)
+				.await
+		};
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = operation => result,
+		})
+	}
+}
+
+#[tool_router(router = galaxy_router, vis = "pub(crate)")]
+impl Bridge {
+	#[tool(
+		description = "Find the nearest systems that match every filter: the start of the name (name_prefix, at any distance unless radius_ly is given), population, number of bodies, how long ago anybody reported from there (max_age_hours, min_age_hours), allegiance, government, economy, security, power and its state, class of the arrival star, a minor faction with its influence, states of factions, active wars and elections, signal sources (resource sites, navigation beacons, conflict zones, tourist beacons, titans), bodies that the system must have, or colonizable for uninhabited systems within reach of an inhabited one. departure_faction requires a different inhabited system controlled by that faction strictly under 15 ly away and returns its distance and factions_at. departure_power requires control at that same origin. claim_faction and claim_allegiance require a matching station with a reported colonisation contact there, even if a different faction controls the system. Returns departure.claim_station. For populated acquisition leads combine min_population=1, power_states=[unoccupied] and acquisition_power. survey=overview includes classified planets even with unknown footfall history. acquisition_power checks a separate Fortified (20 ly) or Stronghold (30 ly) support system. Combine with colonizable for prospective claims. A landable rocky world is only a lead for surface Refinery construction, not proof of available slots. For exploration, survey=scanned_only requires complete reported counts and explicit negative mapping and relevant footfall flags. no_activity_reported also allows missing data. footfall finds pockets of potential first footfalls even in partly mapped systems. The 30 ly totals only cover returned rows including the center, and value_cr is a partial scan and map estimate excluding bonuses. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_systems(
+		&self,
+		Parameters(args): Parameters<Around<SystemSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("systems", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find stars, planets and moons by class, landing, atmosphere, volcanism, terraforming, gravity, temperature, mass, size, distance from the arrival star, share of surface materials, biological and geological signals, genera, ring class, reserve level, mineral hotspots, estimated value, age of the report, or no reported footfall. Nearest first, or ranked by value, the first material, the first signal or gravity. value_cr estimates credits for scanning and mapping a body that others have already discovered and mapped; only bodies above 300,000 have one, so min_value_cr 0 finds all of those. A genus matches only where a surface scan reported it; include_unconfirmed adds bodies with biological signals and unreported genera, which may not have it. A genus does not establish a species or value. no_footfall goes by what one scan reported at claims.observed_at, which is no proof that nobody has landed: call it no footfall reported, with its age. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_bodies(
+		&self,
+		Parameters(args): Parameters<Around<BodySearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("bodies", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find the nearest stations, settlements and carriers by name, type, surface, services (for example technology_broker, interstellar_factors, black_market), material trader kind, modules, ships, pad size, allegiance, government, economy, owning minor faction, distance from the arrival star and age. Carriers count only with include_carriers, or when asked for by type or name, and can be elsewhere by now. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_stations(
+		&self,
+		Parameters(args): Parameters<Around<StationSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("stations", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find where to buy or sell a commodity, best price first or nearest first, with least supply or demand, a price limit, the age of the market, and any filter for the station. Set rare to find who sells rare goods, and station.types to fleet_carrier for carriers that trade. Prices and quantities are as of market_at and change. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_markets(
+		&self,
+		Parameters(args): Parameters<Around<MarketSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("markets", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find pairs of stations with the highest profit for a ton there and back, computed from the nearest 1500 markets. Filters: longest hop, cargo, age of the markets, and any filter for the stations. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_trades(
+		&self,
+		Parameters(args): Parameters<Around<TradeSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("trades", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find the nearest ring hotspots of a mineral by count, ring class and reserve level, together with the best prices for it in the same radius. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_hotspots(
+		&self,
+		Parameters(args): Parameters<Around<HotspotSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("hotspots", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find the landable bodies with the most of a raw material, each with the nearest trader that exchanges raw materials. The first material decides the order. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_materials(
+		&self,
+		Parameters(args): Parameters<Around<MaterialSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("materials", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find fleet carriers whose bar sells or buys an on-foot material (a component, data item, good or consumable such as aerogel), best price first or nearest first, with least quantity, a price limit and the age of the list. Side buy finds carriers that sell it. Prices and quantities are as of materials_at and change. The place of the carrier is as of placed_at, and it can be elsewhere by now. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_carrier_materials(
+		&self,
+		Parameters(args): Parameters<Around<CarrierMaterialSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("carrier-materials", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Find the nearest inhabited systems where population, influence or prices changed within so many hours, for example since the last visit, with the values before and now. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_changes(
+		&self,
+		Parameters(args): Parameters<Around<ChangeSearch>>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("changes", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Read up to 100 systems by name or address, for example the stops of a route: society, factions, conflicts, powers and signal sources, and on request its bodies with their rings and its stations, 40 of each at a time: known_bodies and known_stations say how many there are, and offset gives the next ones. A system that nobody reported gives null. If other systems have the same name, same_name lists them with their addresses, so ask for the address. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_read_systems(
+		&self,
+		Parameters(args): Parameters<SystemRead>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("read-systems", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Read one station by its market ID, on request with its whole market, prohibited goods, modules and ships. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_read_station(
+		&self,
+		Parameters(args): Parameters<StationRead>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("read-station", &args, ctx).await
+	}
+
+	#[tool(
+		description = "Read how the population and the influence of factions in a system, or the prices at a station, changed. Each value holds from its time until the next one, and what never changed has no rows. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_history(
+		&self,
+		Parameters(args): Parameters<HistorySearch>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("history", &args, ctx).await
+	}
+
+	#[tool(
+		description = "List the values that a filter knows, by vocabulary: body_class, atmosphere, volcanism, terraforming, reserve, ring_class, body_signal, station_type, station_service, economy, government, allegiance, security, power, power_state, faction_state, conflict_type, system_signal, commodity, module or ship.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn galaxy_terms(
+		&self,
+		Parameters(args): Parameters<TermsArgs>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		self.search_typed("terms", &args, ctx).await
+	}
+}

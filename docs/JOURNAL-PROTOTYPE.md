@@ -1,6 +1,6 @@
 # Run the journal prototype across your LAN
 
-The laptop runs `edda-ingest-api`. The Windows game PC runs `edda-collector`. Both use the shared transport crate. No public galaxy dump or PostgreSQL instance is required for this first slice.
+The laptop runs `edd-ingest-api`. The Windows game PC runs `edd-collector`. Both use the shared transport crate. No public galaxy dump or PostgreSQL instance is required for this first slice.
 
 The server now has [bounded authenticated HTTP ingress](API-HTTP-BOUNDS.md):
 authentication precedes upload buffering, slow input expires, and physical
@@ -14,13 +14,13 @@ For a new deployment, build and create two independent private token files:
 
 ```sh
 cargo build --workspace
-cargo run --quiet -p edda-ingest-api --bin edda-admin -- create-token .edda/collector.token
-cargo run --quiet -p edda-ingest-api --bin edda-admin -- create-token .edda/reader.token
-cargo run -p edda-ingest-api -- \
+cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/collector.token
+cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/reader.token
+cargo run -p edd-ingest-api -- \
   --bind 0.0.0.0:8733 \
-  --data-dir .edda/server \
-  --token-file .edda/collector.token \
-  --reader-token-file .edda/reader.token \
+  --data-dir .eddington/server \
+  --token-file .eddington/collector.token \
+  --reader-token-file .eddington/reader.token \
   --collector-id game-pc
 ```
 
@@ -58,16 +58,16 @@ The default path does not silently fall back to the collector credential.
 
 ## Windows collector
 
-Make the same checkout available on the game PC, with a Rust toolchain and its native build prerequisites. Copy only the collector token privately to `%LOCALAPPDATA%\Edda\collector.token`; use the same collector-token contents and collector ID on both machines. Reader and interest files stay with their authorized clients. From PowerShell in the checkout:
+Make the same checkout available on the game PC, with a Rust toolchain and its native build prerequisites. Copy only the collector token privately to `%LOCALAPPDATA%\Eddington\collector.token`; use the same collector-token contents and collector ID on both machines. Reader and interest files stay with their authorized clients. From PowerShell in the checkout:
 
 ```powershell
-cargo build --release -p edda-collector
-cargo run --release -p edda-collector -- `
+cargo build --release -p edd-collector
+cargo run --release -p edd-collector -- `
   --server http://YOUR-LAPTOP-LAN-IP:8733 `
   --collector-id game-pc `
   --journal-dir "$env:USERPROFILE\Saved Games\Frontier Developments\Elite Dangerous" `
-  --state-dir "$env:LOCALAPPDATA\Edda\collector" `
-  --token-file "$env:LOCALAPPDATA\Edda\collector.token" `
+  --state-dir "$env:LOCALAPPDATA\Eddington\collector" `
+  --token-file "$env:LOCALAPPDATA\Eddington\collector.token" `
   --allow-insecure-http
 ```
 
@@ -90,8 +90,8 @@ acceptance remains separate.
 On the laptop:
 
 ```sh
-cargo run --quiet -p edda-ingest-api --bin edda-admin -- read-commander --server http://127.0.0.1:8733 \
-  --token-file .edda/reader.token --allow-insecure-http
+cargo run --quiet -p edd-ingest-api --bin edd-admin -- read-commander --server http://127.0.0.1:8733 \
+  --token-file .eddington/reader.token --allow-insecure-http
 ```
 
 The result includes confirmed system name, lossless decimal-string address, Cartesian position in light-years, source event timestamp, receipt time, sequence and parser diagnostics. `StartJump` is not a confirmed position. The last confirmed position remains usable when the session ends; inspect its source timestamp rather than treating recent receipt as recent gameplay. The prototype exposes source timestamps but does not yet calculate a stale threshold or derived age field.
@@ -110,8 +110,8 @@ unknown; recent receipt cannot redate an old observation.
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace
-cargo test -p edda-ingest-api --test credential_audiences
-cargo test -p edda-ingest-api --test journal_process -- --ignored
+cargo test -p edd-ingest-api --test credential_audiences
+cargo test -p edd-ingest-api --test journal_process -- --ignored
 ```
 
 The Rust integration test starts the three real collector, server and event-client
@@ -128,7 +128,7 @@ The audience process proof additionally checks required/distinct files, all
 endpoint denials, isolated legacy-sharing behavior and restart durability. Direct
 router tests verify the same capability matrix.
 
-Synthetic integration is validated on the macOS development host. The collector has also compiled and run on Windows, and a live Windows-to-Mac LAN upload has delivered real journal records with no reported transport gaps. Full-history catch-up, Windows crash/power-loss durability and broader real-event reducer coverage still require validation. The filesystem server is intentionally an initial sample-scale implementation: legacy per-record files plus new durable batch files and in-memory receipt indexes; the collector commits bounded capture snapshots. Neither is yet a throughput claim for very large journal histories. See the [collector](../edda-collector/README.md) and [server](../edda-ingest-api/README.md) limitations.
+Synthetic integration is validated on the macOS development host. The collector has also compiled and run on Windows, and a live Windows-to-Mac LAN upload has delivered real journal records with no reported transport gaps. Full-history catch-up, Windows crash/power-loss durability and broader real-event reducer coverage still require validation. The filesystem server is intentionally an initial sample-scale implementation: legacy per-record files plus new durable batch files and in-memory receipt indexes; the collector commits bounded capture snapshots. Neither is yet a throughput claim for very large journal histories. See the [collector](../edd-collector/README.md) and [server](../edd-ingest-api/README.md) limitations.
 
 ## Next slice
 

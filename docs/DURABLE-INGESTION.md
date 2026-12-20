@@ -1,6 +1,6 @@
 # Bounded durable public ingestion
 
-`edda-ingestion` owns migration 0008, immutable prepared-source references,
+`edd-ingestion` owns migration 0008, immutable prepared-source references,
 source-access state, durable work and attempt/checkpoint history. It reads no
 private journals or commander facts. The catalog owns all public merge SQL.
 Maintenance commands use explicit operator credentials; the worker defaults to
@@ -8,11 +8,11 @@ a verified restricted importer login. Catalog-owned leased merge ports and
 ingestion-owned commit fences are tested with that login. See
 [SERVICE-ROLES.md](SERVICE-ROLES.md) and [LEASED-IMPORT-PORTS.md](LEASED-IMPORT-PORTS.md).
 
-The executable is `edda-import-work` in the importer package. Registration
+The executable is `edd-import-work` in the importer package. Registration
 requires measured roots and a resource reservation:
 
 ```sh
-cargo run --quiet -p edda-importer --bin edda-import-work -- \
+cargo run --quiet -p edd-importer --bin edd-import-work -- \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/register-token \
   register --extract-dir /path/to/measured-sources/prepared-extract
@@ -20,13 +20,13 @@ cargo run --quiet -p edda-importer --bin edda-import-work -- \
 
 These paths require prior explicit resource configuration, not inferred defaults;
 see [ACQUISITION-RESOURCES.md](ACQUISITION-RESOURCES.md). Operator maintenance
-also remains under `edda-catalog-cli ingest`:
+also remains under `edd-catalog-cli ingest`:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- ingest migrate
-cargo run --quiet -p edda-catalog-cli -- ingest enqueue --request-file request.json
-cargo run --quiet -p edda-catalog-cli -- ingest status --limit 20
-cargo run --quiet -p edda-importer --bin edda-import-work -- work --max-jobs 1
+cargo run --quiet -p edd-catalog-cli -- ingest migrate
+cargo run --quiet -p edd-catalog-cli -- ingest enqueue --request-file request.json
+cargo run --quiet -p edd-catalog-cli -- ingest status --limit 20
+cargo run --quiet -p edd-importer --bin edd-import-work -- work --max-jobs 1
 ```
 
 The old catalog `ingest register` alias refuses by default. Its explicit
@@ -122,7 +122,7 @@ exception bodies, source paths and private payloads are not progress logs.
 The disposable-database proof is:
 
 ```sh
-cargo test -p edda-ingestion --tests -- --include-ignored
+cargo test -p edd-ingestion --tests -- --include-ignored
 ```
 
 It verifies duplicate/coalesced requests, inaccessible/freshness-waiting sources,
@@ -134,7 +134,7 @@ failure/expiry after nested merge, replay and retained generation rollback.
 Actual process interruption/restart is tested separately:
 
 ```sh
-cargo test -p edda-importer --test recovery -- --ignored
+cargo test -p edd-importer --test recovery -- --ignored
 ```
 
 It confirms an in-flight checkpoint, sends SIGINT or kills only its test child,

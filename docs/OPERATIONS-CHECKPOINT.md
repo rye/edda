@@ -1,7 +1,7 @@
 # Local acceptance and release preparation
 
 31 October 2026. This checkpoint distinguishes local verification from live
-deployment. Private evidence remains under ignored `.edda/results/`.
+deployment. Private evidence remains under ignored `.eddington/results/`.
 
 ## Verified results
 
@@ -31,8 +31,8 @@ The historical result above describes parser 1; use the follow-up for current
 opt-in replay behavior. The same 33,369 records now replay under parser 3 with
 zero unsupported records, no warnings and all three material categories complete.
 
-Private replay evidence: `.edda/results/journal-history-2026-10-31-run3/report.json`.
-Verification logs: `.edda/results/verification-{fast,process,postgres}-2026-10-31.log`.
+Private replay evidence: `.eddington/results/journal-history-2026-10-31-run3/report.json`.
+Verification logs: `.eddington/results/verification-{fast,process,postgres}-2026-10-31.log`.
 
 ## Repeatable real-history replay
 
@@ -43,11 +43,11 @@ directory. The API binds an ephemeral loopback port; existing services, archives
 SQL databases, speech clients and credentials are not used.
 
 ```sh
-cargo build --offline -p edda-ingest-api -p edda-collector --bins
+cargo build --offline -p edd-ingest-api -p edd-collector --bins
 # Supply the debug directory reported by cargo metadata's target_directory.
 python3 scripts/replay-journals.py \
-  --journal-dir .edda/journals --bin-dir /absolute/cargo/target/debug \
-  --run-dir .edda/results/new-history-run
+  --journal-dir .eddington/journals --bin-dir /absolute/cargo/target/debug \
+  --run-dir .eddington/results/new-history-run
 ```
 
 The command checks every complete source line's exact archived bytes, source

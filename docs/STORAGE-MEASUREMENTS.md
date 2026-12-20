@@ -3,8 +3,8 @@
 Run a read-only Rust report against an already migrated dedicated database:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime storage
-cargo run --quiet -p edda-catalog-cli -- runtime storage --exact-catalog-counts
+cargo run --quiet -p edd-catalog-cli -- runtime storage
+cargo run --quiet -p edd-catalog-cli -- runtime storage --exact-catalog-counts
 ```
 
 The report inventories at most 512 managed tables/materialized views. It reports
@@ -26,7 +26,7 @@ The 25 October 2026 development sample measured 11,400,895 database bytes and
 identities/positions, 76 body identities, 121 body observations and 871 material
 observations. The private source registry held one declared 20,125-byte stream,
 one source-system entry and 45 source-body entries. Evidence:
-[storage-sample.json](../.edda/results/storage-sample.json).
+[storage-sample.json](../.eddington/results/storage-sample.json).
 
 Per-row figures include allocated-page/index overhead and multiple retained
 source observations. Tiny sample ratios are not estimates of galaxy-wide
@@ -38,5 +38,5 @@ remain explicit resource acceptance work before broader source acquisition.
 The isolated consistency/privacy proof is:
 
 ```sh
-cargo test -p edda-runtime --test storage -- --ignored
+cargo test -p edd-runtime --test storage -- --ignored
 ```

@@ -1,6 +1,6 @@
 # Initial public source sample
 
-Acquired for local sample-first development on 25 October 2026 UTC. Files live in ignored `.edda/sources/`; they are not repository fixtures or a complete regional catalog. `sample-manifest.json` records URLs, retrieval time, checksums and scope.
+Acquired for local sample-first development on 25 October 2026 UTC. Files live in ignored `.eddington/sources/`; they are not repository fixtures or a complete regional catalog. `sample-manifest.json` records URLs, retrieval time, checksums and scope.
 
 ## Downloaded data
 

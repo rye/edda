@@ -1,6 +1,6 @@
 # Runtime, deployment and operational boundary
 
-Status: shared `edda-runtime` now composes checksummed migrations, scoped SQL
+Status: shared `edd-runtime` now composes checksummed migrations, scoped SQL
 owners/capabilities and restricted cache/importer startup. Real-login isolation,
 leased public merge, controller/worker process recovery, bounded local-volume
 resource admission and isolated database restart/crash proofs pass. Private
@@ -16,14 +16,14 @@ sections are the full contract, not a claim of completed deployment.
 ## Process layout and names
 
 ```text
-edda/
+eddington/
   Cargo.toml
-  edda-domain/  edda-catalog/  edda-sources/  edda-prepared-source/
-  edda-ingestion/  edda-cache/  edda-journal-protocol/
-  edda-journal-archive/  edda-commander-state/  edda-commander/
-  edda-search/  edda-pg-session/  edda-http/  edda-runtime/
-  edda-importer/  edda-cache-controller/  edda-collector/
-  edda-ingest-api/  edda-mcp-server/
+  edd-domain/  edd-catalog/  edd-sources/  edd-prepared-source/
+  edd-ingestion/  edd-cache/  edd-journal-protocol/
+  edd-journal-archive/  edd-commander-state/  edd-commander/
+  edd-search/  edd-pg-session/  edd-http/  edd-runtime/
+  edd-importer/  edd-cache-controller/  edd-collector/
+  edd-ingest-api/  edd-mcp-server/
   migrations/
   fixtures/
   specs/<component>/SPEC.md
@@ -64,7 +64,7 @@ Provide minimal `/health/live` and `/health/ready` per network service. Readines
 
 ## Budgets and operations
 
-Target laptop operation with 8–16 GB RAM available to Edda as a whole, including its PostgreSQL use. This is Edda’s allowance, not total machine memory or a per-process allowance. The game may run alongside the Windows collector; collector overhead must remain bounded. The collector/server split is a first-class deployment: the game PC does not need the server memory allowance, database or source preparation workload. Account for PostgreSQL shared/per-query memory, application heaps, decompression workers and concurrent jobs together. Use bounded concurrency, disk-backed indexes and backpressure rather than requiring the source/index in RAM. Configure independent memory, CPU, pool/concurrency, staging and disk/WAL budgets. Heavy imports cannot consume every connection needed by journal ingestion or search. Freeze and log policy/config versions without logging secrets. Secret values use OS/environment secret facilities and never repository fixtures.
+Target laptop operation with 8–16 GB RAM available to Eddington as a whole, including its PostgreSQL use. This is Eddington’s allowance, not total machine memory or a per-process allowance. The game may run alongside the Windows collector; collector overhead must remain bounded. The collector/server split is a first-class deployment: the game PC does not need the server memory allowance, database or source preparation workload. Account for PostgreSQL shared/per-query memory, application heaps, decompression workers and concurrent jobs together. Use bounded concurrency, disk-backed indexes and backpressure rather than requiring the source/index in RAM. Configure independent memory, CPU, pool/concurrency, staging and disk/WAL budgets. Heavy imports cannot consume every connection needed by journal ingestion or search. Freeze and log policy/config versions without logging secrets. Secret values use OS/environment secret facilities and never repository fixtures.
 
 The approximate database budget is 32–64 GB; count heap and indexes together and establish WAL/temporary-build headroom before filling it. Extra disk for raw dumps and preparation is flexible, separately from the database budget, but should remain reasonable: prefer streaming, avoid redundant full copies, clean up obsolete staging, and measure whether retained source or geographic blocks provide enough value to justify their size. Estimate source, staging and temporary requirements and check actual free space before starting; this preference is not a promise of physically unlimited storage. Plan separate capacity for source spool, database heap/indexes, WAL, temporary index builds and backups. Full galaxy source sizes in the legacy document are historical planning inputs, not current measurements. Prototype representative small datasets before full-dataset work. Establish bytes/system/body/material and import throughput before choosing storage scale; do not assume a galaxy-wide coordinate catalog fits the database budget. Operator-scheduled initial preparation may take hours. “Preparation” means source parsing and building the database/indexed source representation used by later queries. Back up permanent identities, retained catalog, provenance, commander state and replay metadata consistently; restore and replay tests are required.
 

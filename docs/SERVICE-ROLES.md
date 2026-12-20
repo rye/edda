@@ -1,6 +1,6 @@
 # Restricted SQL services
 
-`edda-runtime` composes migration and credential checks. Catalog migration 0012
+`edd-runtime` composes migration and credential checks. Catalog migration 0012
 owns bounded retention functions, ingestion 0013 owns expiring job-interest
 functions, cache 0014 owns policy-checked service functions, and runtime 0015
 records one immutable role-name binding. Cache migration 0016 adds explicit
@@ -70,26 +70,26 @@ policy and lease changes invalidate guards transactionally.
 ## Explicit operator setup
 
 These commands illustrate setup; they do not run automatically when a service
-starts. Use the dedicated Edda database and migration credentials:
+starts. Use the dedicated Eddington database and migration credentials:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime migrate
-cargo run --quiet -p edda-catalog-cli -- runtime configure-roles
-cargo run --quiet -p edda-catalog-cli -- runtime role-status
+cargo run --quiet -p edd-catalog-cli -- runtime migrate
+cargo run --quiet -p edd-catalog-cli -- runtime configure-roles
+cargo run --quiet -p edd-catalog-cli -- runtime role-status
 ```
 
 Configuration transfers only managed schemas/objects to scoped owners, revokes
 PUBLIC access to managed private objects and PUBLIC CREATE in the dedicated
 database, then installs explicit capability grants. Repeated setup is verified;
 changing bound role names in place is refused. Optional `--role-file` accepts
-six distinct bounded `edda_` identifiers. Existing unsafe roles are rejected,
+six distinct bounded `edd_` identifiers. Existing unsafe roles are rejected,
 not silently stripped of unrelated cluster privileges.
 
 Login enrollment is a separate explicit operation:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime authorize-login \
-  --login edda_cache_service --capability cache
+cargo run --quiet -p edd-catalog-cli -- runtime authorize-login \
+  --login edd_cache_service --capability cache
 ```
 
 It creates or verifies a restricted login and grants only the chosen capability.
@@ -106,7 +106,7 @@ untracked literal `BEGIN`; nested SQLx transactions retain caller rollback.
 Top-level backup/restore requires its own idle connection because external
 dump/restore tools need independently committed preparation.
 
-`edda-cache-controller` and `edda-import-work work` verify current and session identity, capability
+`edd-cache-controller` and `edd-import-work work` verify current and session identity, capability
 membership, prohibited privileges, definer ownership and search paths before
 binding. An operator connection fails closed by default. The explicit
 `--allow-operator-credentials-for-development` bypass is for isolated development
@@ -115,12 +115,12 @@ only. Request handlers never migrate schemas or configure roles.
 ## Evidence
 
 ```sh
-cargo test -p edda-runtime --test roles -- --include-ignored
-cargo test -p edda-runtime --test service_capability_review --test commander_review -- --ignored
-cargo test -p edda-runtime --test importer --test importer_bounds --test commit_boundary -- --include-ignored
-cargo test -p edda-cache-controller --test service -- --ignored
-cargo test -p edda-importer --test recovery -- --ignored
-cargo test -p edda-mcp-server --test hydration -- --ignored
+cargo test -p edd-runtime --test roles -- --include-ignored
+cargo test -p edd-runtime --test service_capability_review --test commander_review -- --ignored
+cargo test -p edd-runtime --test importer --test importer_bounds --test commit_boundary -- --include-ignored
+cargo test -p edd-cache-controller --test service -- --ignored
+cargo test -p edd-importer --test recovery -- --ignored
+cargo test -p edd-mcp-server --test hydration -- --ignored
 ```
 
 Tests create a disposable database and unique managed roles, use actual separate
@@ -132,5 +132,5 @@ operator startup, preserves durable intent across graceful restart and rolls
 back admission after a confirmed in-flight process kill. This proves controller
 recovery. The restricted importer process proof additionally verifies SIGINT,
 kill, natural lease expiry and a newer-fence retry. Isolated database recovery
-has separate evidence in `edda-runtime/tests/database_recovery.rs`; consistent
+has separate evidence in `edd-runtime/tests/database_recovery.rs`; consistent
 backup/restore is a separate acceptance boundary.

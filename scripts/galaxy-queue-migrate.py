@@ -11,11 +11,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from state_root import state_root
 import sqlite3
 import time
 
 APP_ID = 1162105138
-SCHEMA = Path(__file__).resolve().parents[1] / 'edda-eddn/src/spool.sql'
+SCHEMA = Path(__file__).resolve().parents[1] / 'edd-eddn/src/spool.sql'
 GIB = 1024 ** 3
 FENCE = b'EDDN queue format 2: messages are in queue.sqlite. This file prevents legacy binaries from recreating the flat-file queue.\n'
 
@@ -246,7 +247,7 @@ def migrate(root, apply=False, max_staging_bytes=20 * GIB, reserve_bytes=10 * GI
 
 def main():
 	p = argparse.ArgumentParser(description=__doc__)
-	p.add_argument('--root', type=Path, default=Path('.edda/galaxy-sync'))
+	p.add_argument('--root', type=Path, default=state_root() / 'galaxy-sync')
 	p.add_argument('--apply', action='store_true')
 	p.add_argument('--keep-originals', action='store_true', help='Verify the full copy but stop before removing any originals')
 	p.add_argument('--max-staging-bytes', type=int, default=20 * GIB)

@@ -1,7 +1,7 @@
-# Edda architectural boundaries
+# Eddington architectural boundaries
 
 Status: working architectural draft, 24 October 2026, implementation checkpoint
-updated 25 October. Edda is the locked initiative name. This tree is the current
+updated 25 October. Eddington is the locked initiative name. This tree is the current
 design; the [v0.3 technical specification](../../elite-dangerous-mcp-technical-spec.md)
 is preserved as historical design input. New decisions here supersede conflicting
 scope in that document. Journal transport/private projections, bounded regional
@@ -17,7 +17,7 @@ application/module ownership.
 
 ## Product and scope
 
-Edda combines a public, reported galaxy catalog with private commander context to find nearby landable bodies containing requested raw materials. Planetary composition is an observation, never a promise of harvesting yield. Coverage and observation age accompany results.
+Eddington combines a public, reported galaxy catalog with private commander context to find nearby landable bodies containing requested raw materials. Planetary composition is an observation, never a promise of harvesting yield. Coverage and observation age accompany results.
 
 Initial scope includes known-system identities and coordinates, regional body trees and material composition, journal-confirmed location, engineering inventory, typed MCP tools, and bounded background hydration. Stations, markets, Powerplay, farming-site evidence/confirmation, feature correlations, trade arithmetic, route optimization, and derived spatial archives are outside initial component contracts. There are no placeholder tables or tools for these features in the initial migrations.
 
@@ -25,7 +25,7 @@ Initial scope includes known-system identities and coordinates, regional body tr
 
 | Decision | Boundary consequence |
 |---|---|
-| Edda is the initiative name | Use Edda in product prose, `edda-*` for packages and executables |
+| Eddington is the initiative name | Use Eddington in product prose, `edd-*` for packages and executables |
 | Separate binaries, allowed on one host | Process, resource, credential, and deployment boundaries are explicit |
 | Collector forwards unchanged journal JSON lines; server is authoritative | Game parsing, normalization, replay/order and reduction belong to commander ingestion; supersedes earlier normalized uploads |
 | Collector is thin and may run on a separate game PC | No dumps, archives, importer or database dependencies; outbound HTTPS only |
@@ -37,7 +37,7 @@ Initial scope includes known-system identities and coordinates, regional body tr
 | Farming-site confirmation deferred | No evidence catalog or confirmed-site search in initial scope |
 | Private observations remain private | No automatic journal-to-public-catalog projection |
 | Searches can request bounded background hydration | Demand admission is an internal write capability, distinct from catalog reads |
-| Edda may use 8–16 GB RAM on a laptop | Bound combined Edda process/database memory, not just importer buffers; this is Edda’s allowance, not total machine RAM |
+| Eddington may use 8–16 GB RAM on a laptop | Bound combined Eddington process/database memory, not just importer buffers; this is Eddington’s allowance, not total machine RAM |
 | Database budget is approximately 32–64 GB | Scope the retained catalog to measured capacity; preparation/source disk is flexible but should minimize redundant copies and unnecessary retention |
 | Prototype representative small samples before full datasets | Initial preparation may take hours; validate resource costs before scaling |
 | Background hydration may lag by minutes | Return partial results immediately and report pending coverage |
@@ -50,22 +50,22 @@ Initial scope includes known-system identities and coordinates, regional body tr
 
 ## Component map and proposed names
 
-Names below are descriptive proposals; only Edda itself is locked. Avoid mythological names for internal components because ownership should be visible in imports and operational logs.
+Names below are descriptive proposals; only Eddington itself is locked. Avoid mythological names for internal components because ownership should be visible in imports and operational logs.
 
 | Component spec | Proposed Rust package(s) | Owns |
 |---|---|---|
-| [Domain](../domain/SPEC.md) | `edda-domain` | IDs, units, observation semantics, transport-safe primitives |
-| [Catalog](../catalog/SPEC.md) | `edda-catalog` | Public identity, coordinates, body/material projections, coverage |
-| [Sources](../sources/SPEC.md) | `edda-sources` (initial adapter crate) | Provider formats and normalization; separate source entry points |
-| [Ingestion](../ingestion/SPEC.md) | `edda-ingestion`, `edda-prepared-source`; `edda-importer` binary | Artifacts, bounded staging, durable jobs and import execution; shared prepared-extract format |
-| [Cache](../cache/SPEC.md) | `edda-cache`; `edda-cache-controller` binary | Demand admission, geographic priority, retention plans |
-| [Journal](../journal/SPEC.md) | `edda-journal`; `edda-collector` binary | Opaque journal line capture and durable transport |
-| [Commander](../commander/SPEC.md) | `edda-commander`, `edda-commander-state`, `edda-journal-archive`; `edda-ingest-api` binary | Private ordered acceptance/storage; pure reduction/checkpoint codecs and bounded raw-archive format |
-| [Exploration](../exploration/SPEC.md) | `edda-exploration` | Private per-body scan facts and explained DSS suggestions |
-| [Events](../events/SPEC.md) | `edda-events`, `edda-event-narration`, `edda-events-client` | Private live fanout, event summaries and client actions |
-| [Search](../search/SPEC.md) | `edda-search` | Typed spatial queries, coverage-aware results |
-| [MCP](../mcp/SPEC.md) | `edda-mcp`; `edda-mcp-server` binary | Agent protocol, authentication, schemas, demand signaling |
-| [Runtime](../runtime/SPEC.md) | `edda-runtime`; shared `edda-pg-session`, `edda-http` | Composition, configuration, migrations and deployment; generic session checks and bounded HTTP serving mechanics |
+| [Domain](../domain/SPEC.md) | `edd-domain` | IDs, units, observation semantics, transport-safe primitives |
+| [Catalog](../catalog/SPEC.md) | `edd-catalog` | Public identity, coordinates, body/material projections, coverage |
+| [Sources](../sources/SPEC.md) | `edd-sources` (initial adapter crate) | Provider formats and normalization; separate source entry points |
+| [Ingestion](../ingestion/SPEC.md) | `edd-ingestion`, `edd-prepared-source`; `edd-importer` binary | Artifacts, bounded staging, durable jobs and import execution; shared prepared-extract format |
+| [Cache](../cache/SPEC.md) | `edd-cache`; `edd-cache-controller` binary | Demand admission, geographic priority, retention plans |
+| [Journal](../journal/SPEC.md) | `edd-journal`; `edd-collector` binary | Opaque journal line capture and durable transport |
+| [Commander](../commander/SPEC.md) | `edd-commander`, `edd-commander-state`, `edd-journal-archive`; `edd-ingest-api` binary | Private ordered acceptance/storage; pure reduction/checkpoint codecs and bounded raw-archive format |
+| [Exploration](../exploration/SPEC.md) | `edd-exploration` | Private per-body scan facts and explained DSS suggestions |
+| [Events](../events/SPEC.md) | `edd-events`, `edd-event-narration`, `edd-events-client` | Private live fanout, event summaries and client actions |
+| [Search](../search/SPEC.md) | `edd-search` | Typed spatial queries, coverage-aware results |
+| [MCP](../mcp/SPEC.md) | `edd-mcp`; `edd-mcp-server` binary | Agent protocol, authentication, schemas, demand signaling |
+| [Runtime](../runtime/SPEC.md) | `edd-runtime`; shared `edd-pg-session`, `edd-http` | Composition, configuration, migrations and deployment; generic session checks and bounded HTTP serving mechanics |
 
 Journal transport envelope types must remain independent of game domain types so the collector does not require domain-parser updates.
 
@@ -83,13 +83,13 @@ and work permits. See the [crate boundary map](../../docs/CRATE-BOUNDARIES.md).
 ## Dependency rules
 
 The approved retained-galaxy extension is described in
-[galaxy state ownership](../../docs/GALAXY-STATE-PLAN.md). `edda-galaxy` owns a
+[galaxy state ownership](../../docs/GALAXY-STATE-PLAN.md). `edd-galaxy` owns a
 permanent public projection in the same PostgreSQL database, independent of
-regional-cache eviction. `edda-galaxy-sync` owns EDDN capture and artifact
+regional-cache eviction. `edd-galaxy-sync` owns EDDN capture and artifact
 acquisition; queries do not invoke upstream sources. This is an additional public
 read model and does not change the existing regional catalog's coverage claims.
 
-`edda-domain` has no infrastructure dependencies. Sources and journal parsing depend on domain types, not SQL. Catalog and commander own independent repositories. Search consumes read ports from both. Cache consumes public coverage, coarse geographic interest and demand; ingestion consumes cache plans and source streams, then calls catalog mutation ports. MCP consumes search and a narrow demand client. Binaries compose these modules.
+`edd-domain` has no infrastructure dependencies. Sources and journal parsing depend on domain types, not SQL. Catalog and commander own independent repositories. Search consumes read ports from both. Cache consumes public coverage, coarse geographic interest and demand; ingestion consumes cache plans and source streams, then calls catalog mutation ports. MCP consumes search and a narrow demand client. Binaries compose these modules.
 
 No source adapter writes SQL. No MCP handler imports provider parsers or holds importer credentials. No collector connects to PostgreSQL. No query waits for a source scan. No cache policy reads raw private journal payloads. Public data remains usable with the collector offline.
 
@@ -97,15 +97,15 @@ No source adapter writes SQL. No MCP handler imports provider parsers or holds i
 
 ```mermaid
 flowchart LR
-  P[Public sources] --> I[edda-importer]
+  P[Public sources] --> I[edd-importer]
   I --> C[(Public catalog)]
-  W[edda-collector on Windows] -->|HTTPS opaque journal lines| A[edda-ingest-api]
+  W[edd-collector on Windows] -->|HTTPS opaque journal lines| A[edd-ingest-api]
   A --> V[(Private commander state)]
   A --> G[(Coarse cache interest)]
-  K[edda-cache-controller] -->|admitted jobs| J[(Durable import queue)]
+  K[edd-cache-controller] -->|admitted jobs| J[(Durable import queue)]
   G --> K
   J --> I
-  M[edda-mcp-server] -->|read-only| C
+  M[edd-mcp-server] -->|read-only| C
   M -->|authorized private reads| V
   M -->|authenticated internal demand request| K
   K -->|owned eviction operations| C
@@ -141,7 +141,7 @@ Performance goals inherited from v0.3 are proposals, not measurements: warm regi
 
 ## Decisions still requiring refinement
 
-- Exact memory cap within Edda’s 8–16 GB allowance and measured operational headroom. Extra preparation/raw-source disk is available as needed; estimate requirements and check free space before acquisition.
+- Exact memory cap within Eddington’s 8–16 GB allowance and measured operational headroom. Extra preparation/raw-source disk is available as needed; estimate requirements and check free space before acquisition.
 - Pin behavior, protection/falloff beyond the agreed 150 ly hydration sphere, maximum automatic hydration cost, and initial refresh cadence.
 - Freshness thresholds for labeling the last confirmed location; staleness does not prevent using it.
 - Authentication for the chosen MCP client, collector enrollment and credential rotation.

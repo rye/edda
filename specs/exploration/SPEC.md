@@ -1,6 +1,6 @@
 # Exploration opportunities and alerts
 
-Status: initial private biology/DSS rule and authenticated opportunity endpoint implemented. Broader valuation, species models and Windows presentation remain future work. `edda-exploration` owns facts/rules; the separate Mac event client owns speech. See the [prototype guide](../../docs/EXPLORATION-ALERTS.md).
+Status: initial private biology/DSS rule and authenticated opportunity endpoint implemented. Broader valuation, species models and Windows presentation remain future work. `edd-exploration` owns facts/rules; the separate Mac event client owns speech. See the [prototype guide](../../docs/EXPLORATION-ALERTS.md).
 
 ## User outcome
 

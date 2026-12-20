@@ -96,6 +96,6 @@ regression passed. The copied-history SQL harness also passed all 33,369 records
 exact raw identities and full checkpoint parity through crash/restart. Its actual
 durable checkpoint is 709,620 bytes under the existing 1 MiB cap; report schema2
 separates that from the 709,368-byte receipt-free baseline. Private evidence:
-`.edda/results/body-receipt-fast-2026-10-31.log`,
+`.eddington/results/body-receipt-fast-2026-10-31.log`,
 `body-receipt-sql-process-2026-10-31.log`, `body-receipt-backup-2026-10-31.log`
 and `journal-sql-body-receipts-v2-2026-10-31.json` in the same directory.

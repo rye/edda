@@ -1,17 +1,27 @@
-# Edda
+# Eddington
 
 For agent work, start with [AGENTS.md](AGENTS.md) and the
 [context guide](docs/AGENT-CONTEXT.md). The [dataset inventory](docs/DATASETS.md)
 and [data-model map](docs/DATA-MODEL.md) distinguish collected artifacts from
 loaded data.
 
-Edda is a Rust project for querying Elite Dangerous galaxy
+Eddington is a Rust project for querying Elite Dangerous galaxy
 data alongside a commander's current location and material inventory through
 Model Context Protocol (MCP) tools and SQL. The prototype also captures and
 serves private journal context.
 
-The name comes from the Eddas, collections of Norse myth and lore, and includes
-**ED** for Elite Dangerous.
+The project is named after Arthur Eddington, who studied how stars move
+through the Milky Way. Edwin is the Eddington MCP assistant.
+
+## Upgrading from Edda
+
+Rebuild and reinstall the binaries and the Windows collector. Register the
+MCP server as `edwin`. Rename `edda.toml` to `eddington.toml` and change
+application tables from `edda-*` to `edd-*`. Move `.edda/` to `.eddington/`
+when ready. Until then the old names work with warnings. Nothing moves
+automatically. For environment settings, `EDDINGTON_*` wins over `EDD_*`,
+then deprecated `EDDA_*`, then file settings. Existing PostgreSQL database,
+schema and login names stay unchanged. No migration is required.
 
 ## What it will do
 
@@ -44,7 +54,7 @@ private commander state remain separate.
 
 ## Data boundaries
 
-Edda covers publicly reported systems and observations. Missing or evicted data
+Eddington covers publicly reported systems and observations. Missing or evicted data
 does not mean a body or feature does not exist. Planetary material percentages
 and biological signals do not establish a confirmed farming site.
 
@@ -52,7 +62,7 @@ Private journal observations remain separate from the public catalog. Stations,
 markets, Powerplay, and farming-site evidence/confirmation are deferred from the
 initial component contracts.
 
-Edda does not automate flight or provide jump-route planning.
+Eddington does not automate flight or provide jump-route planning.
 
 ## Status
 

@@ -1,0 +1,39 @@
+[package]
+name = "edd-runtime"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+clap.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+fs2 = "0.4"
+edd-files = { path = "../edd-files" }
+edd-pg-session = { path = "../edd-pg-session" }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+edd-cache = { path = "../edd-cache" }
+edd-ingestion = { path = "../edd-ingestion" }
+edd-catalog = { path = "../edd-catalog" }
+edd-private-journal = { path = "../edd-private-journal" }
+edd-commander = { path = "../edd-commander" }
+edd-journal-protocol = { path = "../edd-journal-protocol" }
+
+[dev-dependencies]
+edd-collector = { path = "../edd-collector" }
+tokio.workspace = true
+edd-domain = { path = "../edd-domain" }
+edd-test-support = { path = "../edd-test-support" }
+uuid.workspace = true
+edd-search = { path = "../edd-search" }
+reqwest.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

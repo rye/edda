@@ -4,9 +4,9 @@ Follow linked code and subsequent migrations for exact constraints.
 
 ## Prepared public material catalog
 
-Spansh/EDSM input → `edda-sources` normalization → `edda-importer` prepared
-manifest/JSONL → `edda-ingestion` registration/leased import → `edda-catalog`
-observations → `edda-search` → API/MCP. `edda-cache` handles interest, retention
+Spansh/EDSM input → `edd-sources` normalization → `edd-importer` prepared
+manifest/JSONL → `edd-ingestion` registration/leased import → `edd-catalog`
+observations → `edd-search` → API/MCP. `edd-cache` handles interest, retention
 and bounded demand; a hydration receipt is intent rather than returned data.
 
 Key relations begin in `migrations/0001_sample_catalog.sql`, with later revisions
@@ -34,17 +34,17 @@ Do not bypass revision policy to make a result appear populated.
 [Galaxy storage](design/GALAXY-STORAGE.md) describes the schema `galaxy`: one typed
 row per system, body, ring and station, and one per commodity at a station.
 
-- `edda-galaxy-model` reads a Spansh record or an EDDN message into one report
-  about a system, in Edda's own units and codes. What has no place in the model
+- `edd-galaxy-model` reads a Spansh record or an EDDN message into one report
+  about a system, in Eddington's own units and codes. What has no place in the model
   goes to `galaxy.unmapped_fact`.
-- `edda-galaxy-store` merges reports. Facts come in groups with one time and
+- `edd-galaxy-store` merges reports. Facts come in groups with one time and
   source each, and a newer report replaces a group that it has completely. Missing
-  values never erase known ones. Inspect `edda-galaxy-store/src/merge.rs` before
+  values never erase known ones. Inspect `edd-galaxy-store/src/merge.rs` before
   changing this.
-- `edda-galaxy-sync` downloads dumps, captures messages in a SQLite spool, and
+- `edd-galaxy-sync` downloads dumps, captures messages in a SQLite spool, and
   merges both. Work is committed before its progress is published. Capture goes on
   while merging waits. See [sync](GALAXY-SYNC.md) for ACK, replay and held messages.
-- `edda-galaxy-search` only reads.
+- `edd-galaxy-search` only reads.
 
 None of these reads private companion history. A market keeps its ID when its
 carrier moves, and its stock must belong to a consistent position and time.
@@ -52,13 +52,13 @@ Unknown stock is not observed zero.
 
 ## Private commander pipeline
 
-Windows `edda-collector` → unchanged journal lines / companion snapshots →
-authenticated `edda-ingest-api` → archive plus commander reducer / `edda-files`
+Windows `edd-collector` → unchanged journal lines / companion snapshots →
+authenticated `edd-ingest-api` → archive plus commander reducer / `edd-files`
 → bounded reader API/MCP. The server owns parsing and authoritative reduction;
 the collector is transport, not an alternate source of calculated inventory.
 
 Raw archive authority, optional SQL metadata/mirror and active commander state
-are distinct. `edda-commander-state` is pure reduction; `edda-journal-archive`
+are distinct. `edd-commander-state` is pure reduction; `edd-journal-archive`
 owns format/codec, while workflow callers own storage and publication policy.
 See [crate boundaries](CRATE-BOUNDARIES.md),
 [private projection](PRIVATE-JOURNAL-PROJECTION.md) and

@@ -48,7 +48,7 @@ time is unknown; permanent identities and body values remain stable. Historical
 revision-3 and revision-4 request proofs remain in the same test target.
 
 ```sh
-cargo test -p edda-sources --test edsm_provenance --test source_contract --test paired_identity -p edda-importer --lib --offline
-cargo test -p edda-importer --test edsm_identity_revision --offline -- --include-ignored
-cargo clippy -p edda-sources -p edda-importer --all-targets --offline -- -D warnings
+cargo test -p edd-sources --test edsm_provenance --test source_contract --test paired_identity -p edd-importer --lib --offline
+cargo test -p edd-importer --test edsm_identity_revision --offline -- --include-ignored
+cargo clippy -p edd-sources -p edd-importer --all-targets --offline -- -D warnings
 ```

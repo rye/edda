@@ -2,7 +2,7 @@
 
 `ColonisationConstructionDepot` is a full requirements observation keyed by
 `MarketID`. Each resource reports `RequiredAmount`, `ProvidedAmount`, and optional
-`Payment`. Edda computes remaining units as `max(required - provided, 0)` and
+`Payment`. Eddington computes remaining units as `max(required - provided, 0)` and
 retains the original required/provided values. The progress fraction and
 completion/failure flags come from the report; absent fields stay unknown.
 `ColonisationContribution` is separate evidence that a delivery occurred. It
@@ -91,14 +91,14 @@ uncached raw history. Transport IDs/sequences are decimal strings.
 From the repository root, using the local development API:
 
 ```sh
-cargo run -p edda-ingest-api --bin edda-admin -- read-construction \
+cargo run -p edd-ingest-api --bin edd-admin -- read-construction \
   --market-id 123456 --commodity structuralregulators --allow-insecure-http
 
-cargo run -p edda-ingest-api --bin edda-admin -- read-construction \
+cargo run -p edd-ingest-api --bin edd-admin -- read-construction \
   --market-id 123456 --view history --changes-only --allow-insecure-http
 ```
 
-The CLI defaults to `http://127.0.0.1:8733` and `.edda/reader.token`; `--server`
+The CLI defaults to `http://127.0.0.1:8733` and `.eddington/reader.token`; `--server`
 and `--token-file` override these paths. Explicit HTTP opt-in is required. Its
 other query flags mirror the API (`--at-time`, `--at-sequence`, `--before-sequence`,
 `--station-name`, `--remaining-only`, `--limit`).
@@ -112,9 +112,9 @@ The read-only MCP tool `get_construction_depot` exposes the same fields:
 ## Verification
 
 ```sh
-cargo test -p edda-ingest-api --lib construction
-cargo test -p edda-ingest-api --test sql_process construction_cache -- --ignored --test-threads=1
-cargo test -p edda-mcp-server --test bridge_protocol
+cargo test -p edd-ingest-api --lib construction
+cargo test -p edd-ingest-api --test sql_process construction_cache -- --ignored --test-threads=1
+cargo test -p edd-mcp-server --test bridge_protocol
 ```
 
 The proofs cover unchanged periodic reports, a 535-unit delivery, independent

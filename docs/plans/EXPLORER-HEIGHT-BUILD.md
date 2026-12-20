@@ -1,6 +1,6 @@
 # Build and publish height-aware Explorer generations
 
-The [builder](../../edda-galaxy-sync/src/explorer_tiles.rs) defaults to format 1
+The [builder](../../edd-galaxy-sync/src/explorer_tiles.rs) defaults to format 1
 and publishes it automatically as before. Format 2 is opt-in. It measures the
 [height bands](../design/GALAXY-EXPLORER.md#tile-format-2) from a new scan of
 `galaxy.system`. Format 1 moments cannot recover those counts. Both formats
@@ -161,17 +161,17 @@ requires the immediate predecessor and its snapshot to still be present.
 
 ## Portable checks
 
-The [builder tests](../../edda-galaxy-sync/src/explorer_tiles_tests.rs)
+The [builder tests](../../edd-galaxy-sync/src/explorer_tiles_tests.rs)
 compare every aggregate level to direct bins, check shared fixtures and compare
 the full synthetic compressed output with its projection.
 
 ```sh
-cargo test -p edda-galaxy-sync --lib explorer_ -- --nocapture
+cargo test -p edd-galaxy-sync --lib explorer_ -- --nocapture
 ```
 
 With explicit permission to start an isolated PostgreSQL server, exercise
 phase boundaries, bad checkpoints, publication failure, rollback and retention.
 
 ```sh
-cargo test -p edda-galaxy-sync --lib explorer_tiles::tests::explorer_height_resume_publish_and_rollback -- --exact --ignored --nocapture
+cargo test -p edd-galaxy-sync --lib explorer_tiles::tests::explorer_height_resume_publish_and_rollback -- --exact --ignored --nocapture
 ```

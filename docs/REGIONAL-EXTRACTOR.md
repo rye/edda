@@ -1,9 +1,9 @@
 # Regional extraction prototype
 
-The Rust `edda-region-prepare` command adds bounded public API acquisition:
+The Rust `edd-region-prepare` command adds bounded public API acquisition:
 
 ```sh
-cargo run --quiet -p edda-importer --bin edda-region-prepare -- \
+cargo run --quiet -p edd-importer --bin edd-region-prepare -- \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/region-work \
   --resource-bytes 67108864 --resource-seconds 120 \
@@ -30,12 +30,12 @@ reported and selected counts. Every artifact remains explicitly partial.
 Load a prepared system using the existing Rust catalog command:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- --database edda-dev load \
+cargo run --quiet -p edd-catalog-cli -- --database edda-dev load \
   --extract-dir /path/to/measured-sources/hip76875-30ly/extracts/000
 ```
 
 The real one-system Rust proof at
-`.edda/regions/hip76875-rust-single-system` prepared 45 HIP 76875 bodies;
+`.eddington/regions/hip76875-rust-single-system` prepared 45 HIP 76875 bodies;
 its extract is loaded in edda-dev. Regional sphere/cube calls returned HTTP 503
 during verification, so no surrounding-region acquisition is claimed.
 
@@ -46,19 +46,19 @@ and unresolved game identities. The catalog accepts versions 1 and 2. The outer
 regional acquisition manifest has its own version and is not the normalized
 extract schema. This does not change the Windows journal transport contract.
 
-`edda-importer` reads public source files locally, applies an exact Cartesian radius test, and writes normalized system/body/material observations. It does not download sources, build PostgreSQL tables, query a compressed dump interactively, or change commander state. The collector has no new dependencies.
+`edd-importer` reads public source files locally, applies an exact Cartesian radius test, and writes normalized system/body/material observations. It does not download sources, build PostgreSQL tables, query a compressed dump interactively, or change commander state. The collector has no new dependencies.
 
 ## Run on the acquired samples
 
 From the repository root, choose an output directory that does not already exist:
 
 ```sh
-cargo run -p edda-importer -- \
+cargo run -p edd-importer -- \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/spansh-work \
   --source spansh \
-  --input .edda/sources/spansh-prefix-sample.json.gz \
-  --center-file .edda/sources/edsm-center-system.json \
+  --input .eddington/sources/spansh-prefix-sample.json.gz \
+  --center-file .eddington/sources/edsm-center-system.json \
   --radius-ly 150 \
   --source-label spansh-prefix-256-systems \
   --output-dir /path/to/measured-sources/spansh-demo
@@ -69,13 +69,13 @@ The acquired Spansh sample contains 256 complete records, none within 150 ly of 
 For the public EDSM system/body response pair:
 
 ```sh
-cargo run -p edda-importer -- \
+cargo run -p edd-importer -- \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/edsm-work \
   --source edsm \
-  --input .edda/sources/edsm-center-bodies.json \
-  --public-system .edda/sources/edsm-center-system.json \
-  --center-file .edda/sources/edsm-center-system.json \
+  --input .eddington/sources/edsm-center-bodies.json \
+  --public-system .eddington/sources/edsm-center-system.json \
+  --center-file .eddington/sources/edsm-center-system.json \
   --radius-ly 150 \
   --source-label edsm-one-public-system \
   --output-dir /path/to/measured-sources/edsm-demo
@@ -83,7 +83,7 @@ cargo run -p edda-importer -- \
 
 The EDSM sample yields one system and 31 bodies at distance zero from the saved reference. EDSM body identity must match the paired public coordinate response. Public coordinates are not synthesized from private journals. `--center-file` can also read a saved `/v1/commander/context` response, using its confirmed `star_pos_ly`; the extraction center freezes at invocation and does not move during the scan. Missing confirmed position fails rather than falling back to zero or a target.
 
-The two schemas are mapped independently in `edda-sources`. This prototype uses one adapter crate with separate source entry points; splitting provider crates later does not change transport or observation contracts.
+The two schemas are mapped independently in `edd-sources`. This prototype uses one adapter crate with separate source entry points; splitting provider crates later does not change transport or observation contracts.
 
 ## Output and meaning
 
@@ -105,11 +105,11 @@ The complete full Spansh dump was not downloaded or scanned. A populated-only du
 ## Verification
 
 ```sh
-cargo test -p edda-sources -p edda-importer
+cargo test -p edd-sources -p edd-importer
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-Tests cover small read chunks, JSON escaping/framing, exact-radius inclusion, outside-radius exclusion, negative coordinates, unlocated systems, ID64 precision, optional/empty materials, source identity mismatch, output limits and truncated gzip. Real acquired sample runs are recorded under `.edda/extracts/spansh-prefix-150ly` and `.edda/extracts/edsm-center-150ly` on the development laptop; inputs/provenance are described in [SOURCE-SAMPLE.md](SOURCE-SAMPLE.md).
+Tests cover small read chunks, JSON escaping/framing, exact-radius inclusion, outside-radius exclusion, negative coordinates, unlocated systems, ID64 precision, optional/empty materials, source identity mismatch, output limits and truncated gzip. Real acquired sample runs are recorded under `.eddington/extracts/spansh-prefix-150ly` and `.eddington/extracts/edsm-center-150ly` on the development laptop; inputs/provenance are described in [SOURCE-SAMPLE.md](SOURCE-SAMPLE.md).
 
 ## Operational selection metadata stays private
 

@@ -1,0 +1,31 @@
+[package]
+name = "edd-catalog-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+edd-config = { path = "../edd-config" }
+dotenvy = "0.15"
+serde_json.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+edd-catalog = { path = "../edd-catalog" }
+edd-search = { path = "../edd-search" }
+edd-domain = { path = "../edd-domain" }
+edd-ingestion = { path = "../edd-ingestion" }
+edd-cache = { path = "../edd-cache" }
+edd-runtime = { path = "../edd-runtime" }
+edd-reader-client = { path = "../edd-reader-client" }
+
+[dev-dependencies]
+tempfile = "3"
+edd-test-support = { path = "../edd-test-support" }
+sha2.workspace = true
+uuid.workspace = true

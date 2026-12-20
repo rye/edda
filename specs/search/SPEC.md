@@ -1,7 +1,7 @@
 # Search and read-model boundary
 
 Status: typed material search, retained source-tier counts and consistent catalog
-generation implemented in `edda-search`. Explicit source/system coverage is also
+generation implemented in `edd-search`. Explicit source/system coverage is also
 available through catalog read ports/CLI, alongside system/body lookups. A bounded
 typed hydration suggestion is returned for material queries; MCP can submit it
 independently of the synchronous result. Bounded composition/landability/

@@ -72,11 +72,7 @@ async fn json_response(socket: &mut TcpStream, status: &str, value: Value) -> Re
 	Ok(())
 }
 async fn frame(socket: &mut TcpStream, value: Value) -> Result<()> {
-	let bytes = format!(
-		"event: eddington\ndata: {}\n\n",
-		serde_json::to_string(&value)?
-	)
-	.into_bytes();
+	let bytes = format!("event: edda\ndata: {}\n\n", serde_json::to_string(&value)?).into_bytes();
 	// Actual network fragmentation exercises the real decoder and rmcp server.
 	for part in bytes.chunks(17) {
 		socket.write_all(part).await?;

@@ -73,7 +73,7 @@ pub(crate) async fn audit(
 		"authority history inventory differs"
 	);
 	let mut hash = Sha256::new();
-	hash.update(b"edd-authority-transitions-v1\0");
+	hash.update(crate::identity::AUTHORITY_TRANSITIONS_DOMAIN);
 	absorb(&mut hash, &anchor)?;
 	let mut generations = BTreeSet::from([tip.generation_id]);
 	let mut previous_through = 0;

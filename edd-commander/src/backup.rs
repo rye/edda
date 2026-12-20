@@ -420,7 +420,7 @@ async fn audit(
 	expected_upgrade: Option<&[u8]>,
 ) -> Result<BackupSnapshot> {
 	let mut metadata = Sha256::new();
-	metadata.update(b"edd-commander-backup-v1\0");
+	metadata.update(crate::identity::BACKUP_DOMAIN);
 	let migrations: Vec<BackupMigration> = sqlx::query(
 		"SELECT version,sha256 FROM edda_commander.schema_migration ORDER BY version LIMIT $1",
 	)
@@ -1074,11 +1074,11 @@ async fn generations(
 	);
 	let mut hash = Sha256::new();
 	hash.update(if aborts {
-		&b"edd-commander-generations-v3\0"[..]
+		crate::identity::GENERATIONS_V3_DOMAIN
 	} else if policy.is_some() {
-		&b"edd-commander-generations-v2\0"[..]
+		crate::identity::GENERATIONS_V2_DOMAIN
 	} else {
-		&b"edd-commander-generations-v1\0"[..]
+		crate::identity::GENERATIONS_V1_DOMAIN
 	});
 	let mut active = 0u32;
 	let mut checkpoints = 0u32;

@@ -34,7 +34,7 @@ validate canonical quantities/semantics and preserve surviving unsupported field
 The separately computed field seal is canonical-JSON SHA-256 of:
 
 ```text
-["edd-legacy-entity-market-field-v1", MarketKey, retained_market_value, expanded_market_stamp]
+["edda-legacy-entity-market-field-v1", MarketKey, retained_market_value, expanded_market_stamp]
 ```
 
 It seals retained field state, not an original observation. Unrelated name/position

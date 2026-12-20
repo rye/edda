@@ -233,8 +233,8 @@ async fn filters_unknowns_exact_radius_and_keyset_pages_share_a_catalog_snapshot
 	);
 	for cursor in [
 		"malformed".into(),
-		"eddington1.1".into(),
-		"eddington1.ff".into(),
+		"edda1.1".into(),
+		"edda1.ff".into(),
 		"x".repeat(2049),
 	] {
 		invalid = page_query.clone();

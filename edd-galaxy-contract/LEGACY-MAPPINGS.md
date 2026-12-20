@@ -19,7 +19,7 @@ old/MARKET exclusions and a fresh directory/root context before replacing detail
 
 The mapper uses the reviewed per-field bridge, not fresh Spansh clock selection
 or old overlay presentation. Field supports use transformation
-`edd-legacy-canonical-v1/field-v1`; their LegacyObservation witnesses remain the
+`edda-legacy-canonical-v1/field-v1`; their LegacyObservation witnesses remain the
 bridge's stable original-value/stamp tuples. Original source labels and winning
 legacy clocks survive. No label is promoted to a verified artifact SHA. Original
 raw dump evidence already absent from the old store is not fabricated.
@@ -38,7 +38,7 @@ text keys. The old store's explicit Live namespace is preserved.
 | Body `bodyId`, `id64` | preferred identity/address/explicit alias | Numeric IDs only. Reuse bijective alias reducer; never match by name. Retain original identity field facts in focused source extensions too. |
 | Body `name`, `type`, `subType`, `mainStar`, `spectralClass`, `isLandable` | typed body fields | Separate retained clocks; false differs from unknown. Recompute external primary classification after all alias/field merges. |
 | Body `surfaceTemperature` | Kelvin | Existing bounded temperature type and source unit mapping. No inference from another quantity. |
-| Body `materials` | atomic percentage composition | MaterialKey normalization; collisions refuse. Original names in `eddington.legacy-v1/materialSourceNames`, separate from identically named raw source fields. |
+| Body `materials` | atomic percentage composition | MaterialKey normalization; collisions refuse. Original names in `edda.legacy-v1/materialSourceNames`, separate from identically named raw source fields. |
 | Body `parents` | source-kind/game-ID chain | One retained field; unresolved ancestors stay source references, not invented relationships/FKs. |
 | Station `id`, `name`, `type`, `carrierDockingAccess`, `services` | stable market identity and station details | Independent stamps; supplied empty services remains observed empty. No inventory snapshot is created from station metadata. |
 | Non-consumed identity/time/unknown fields | `legacy-baseline` extensions | Keep their own stamps and exact raw values, including date/updateTime and misleading timestamps maps. Unsupported units stay source-specific. |
@@ -56,14 +56,14 @@ Canonical input and detail logical byte caps remain64MiB.
 The old writer did not stamp member containers. A nested station's body association
 is therefore retained structural evidence, not a game observation with a borrowed
 body/station updateTime. Its fact time and original_timestamp are unknown. Source
-schema is `edd-legacy-retained-structure-v36`, source
+schema is `edda-legacy-retained-structure-v36`, source
 `legacy-baseline-retention`, transformation
-`edd-legacy-canonical-v1/structure-v1`, digest scope LegacyObservation.
+`edda-legacy-canonical-v1/structure-v1`, digest scope LegacyObservation.
 
 The stable structural witness hashes system key, identity-keyed logical relationship,
 its reported value, and the structure schema label. Chunk/ordinal/receipt time and
 array position do not enter that witness. The support path records the actual
-retained structure location. Existing `eddington.v1/parentBodyEvidence` lineage retains
+retained structure location. Existing `edda.v1/parentBodyEvidence` lineage retains
 original association observations when a later explicit alias changes the canonical
 parent identity. A structural relationship is not made fresher by another field.
 

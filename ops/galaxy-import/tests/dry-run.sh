@@ -234,6 +234,56 @@ refuses 'Required log does not end with ALL DONE' env REQUIRE_DONE_LOG="$tmp/pre
 refuses 'Could not confirm importer startup' env REQUIRE_DONE_LOG="$tmp/previous.log" "$SCRIPTS/start-remote.sh"
 grep -q 'Required log does not end with ALL DONE' "$tmp/refusal"
 
+# Without explicit paths, the old default locations work until the new ones exist.
+# Each environment file names itself in the error, which shows the file that was read.
+: > "$CALLS"
+new_env=$HOME/.config/eddington/galaxy-import.env
+old_env=$HOME/.config/edda/galaxy-import.env
+used() {
+	if "$@" > "$tmp/defaults" 2>&1; then
+		echo "Expected failure: $*" >&2
+		exit 1
+	fi
+	grep '^Required log' "$tmp/defaults" | sed 's/.*: //'
+}
+import_defaults() {
+	used env -u EDDINGTON_IMPORT_ENV "$@" "$SCRIPTS/run-import.sh"
+}
+remote_defaults() {
+	used env -u EDDINGTON_IMPORT_ENV -u EDDINGTON_IMPORT_REMOTE_ENV -u EDDINGTON_IMPORT_CLONE \
+		"$@" "$SCRIPTS/start-remote.sh"
+}
+mark() {
+	mkdir -p "${1%/*}"
+	cp "$EDDINGTON_IMPORT_ENV" "$1"
+	printf 'REQUIRE_DONE_LOG=%s\n' "$2" >> "$1"
+}
+mark "$old_env" old
+mark "$tmp/explicit.env" explicit
+ln -s "$fixture/clone" "$HOME/edda"
+[ "$(import_defaults)" = old ]
+grep -Fq "$old_env is deprecated, use $new_env" "$tmp/defaults"
+[ "$(remote_defaults)" = old ]
+grep -Fq "$old_env is deprecated, use $new_env" "$tmp/defaults"
+grep -Fq "$HOME/edda is deprecated, use $HOME/eddington" "$tmp/defaults"
+[ "$(import_defaults EDDINGTON_IMPORT_ENV="$tmp/explicit.env")" = explicit ]
+# The new locations win when both exist. The empty clone cannot start a runner.
+mark "$new_env" new
+mv "$HOME/edda" "$HOME/eddington"
+mkdir "$HOME/edda"
+[ "$(import_defaults)" = new ]
+[ "$(remote_defaults)" = new ]
+if grep -q deprecated "$tmp/defaults"; then
+	echo 'Warned about an unused old default' >&2
+	exit 1
+fi
+rm "$HOME/eddington"
+mkdir "$HOME/eddington"
+[ "$(remote_defaults EDDINGTON_IMPORT_CLONE="$fixture/clone" \
+	EDDINGTON_IMPORT_REMOTE_ENV="$tmp/explicit.env")" = explicit ]
+rm -r "$HOME/.config" "$HOME/edda" "$HOME/eddington"
+[ ! -s "$CALLS" ]
+
 "$SCRIPTS/run-import.sh"
 root=$RUN_ROOT/root
 manifest=$RUN_ROOT/baseline-manifest.json

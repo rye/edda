@@ -1,5 +1,5 @@
 {
-  "schema": "edd-legacy-atomic-market-fixture-v1",
+  "schema": "edda-legacy-atomic-market-fixture-v1",
   "scope": "Synthetic retained state, not an original raw observation or location proof",
   "key": {
     "world": "live",

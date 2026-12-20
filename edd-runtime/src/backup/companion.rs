@@ -155,7 +155,7 @@ fn market_history(
 	}
 	names.sort();
 	let mut hash = Sha256::new();
-	hash.update(b"edd-backup-market-history-v1\0");
+	hash.update(b"edda-backup-market-history-v1\0");
 	hash.update((collector.len() as u64).to_be_bytes());
 	hash.update(collector.as_bytes());
 	let mut total = 0u64;
@@ -265,7 +265,7 @@ pub(super) fn snapshot(
 	}
 	names.sort();
 	let mut hash = Sha256::new();
-	hash.update(b"edd-backup-companion-v1\0");
+	hash.update(b"edda-backup-companion-v1\0");
 	hash.update((enrollment.collector_id.len() as u64).to_be_bytes());
 	hash.update(enrollment.collector_id.as_bytes());
 	let mut total = 0u64;
@@ -315,4 +315,44 @@ pub(super) fn snapshot(
 	};
 	snapshot.validate(limits)?;
 	Ok(Some(snapshot))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const CONTENT_SHA256: &str = "12268f7883aaf697f826f1a9d274355bd0d7317785b2ac658f116aa767b9be7c";
+	const LATEST: &str = r#"{"snapshot":{"schema_version":1,"collector_id":"synthetic","name":"Market.json","captured_at_unix":1,"content":"{\"MarketID\":42}","sha256":"12268f7883aaf697f826f1a9d274355bd0d7317785b2ac658f116aa767b9be7c"},"received_at_unix":2,"retention":"latest_observed_version"}"#;
+	const RETAINED: &str = r#"{"snapshot":{"schema_version":1,"collector_id":"synthetic","name":"Market.json","captured_at_unix":1,"content":"{\"MarketID\":42}","sha256":"12268f7883aaf697f826f1a9d274355bd0d7317785b2ac658f116aa767b9be7c"},"received_at_unix":2,"retention":"immutable_market_snapshot"}"#;
+
+	#[test]
+	fn digests_match_backups_made_before_the_rename() -> Result<()> {
+		let path = std::env::temp_dir().join(format!("edd-companion-{}", uuid::Uuid::new_v4()));
+		files::private_dir(&path)?;
+		let temp = files::Temp { path, keep: false };
+		let companion = temp.path.join("companion");
+		let history = companion.join("market-history");
+		files::private_dir(&companion)?;
+		files::private_dir(&history)?;
+		fs::write(
+			temp.path.join("enrollment.json"),
+			r#"{"collector_id":"synthetic","stream_id":"stream"}"#,
+		)?;
+		fs::write(companion.join("Market.json"), LATEST)?;
+		fs::write(history.join(format!("{CONTENT_SHA256}.json")), RETAINED)?;
+		let snapshot = snapshot(&temp.path, &BackupLimits::default(), None)?
+			.context("missing companion snapshot")?;
+		assert_eq!(
+			snapshot
+				.market_history
+				.context("missing market history")?
+				.sha256,
+			"44c31e2bcb1f9465ccacc6be62ca1cc3475c88754fd488d87a3e931851f6fa14"
+		);
+		assert_eq!(
+			snapshot.sha256,
+			"aeffee6f3da559c133fc2e76625be769ac0e4b5abb2be59af54e38c904555f5b"
+		);
+		Ok(())
+	}
 }

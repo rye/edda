@@ -10,7 +10,7 @@ Use the original `manifest.commander.authority` object from the trusted backup a
 the expected-authority document. Retain it separately: the target's authority
 marker changes during the operation and is not a substitute for that expectation
 when resuming. The backup ID must match the exact existing
-`edd-restore-v1:<backup-id>\n` quarantine marker.
+`edda-restore-v1:<backup-id>\n` quarantine marker.
 
 ```text
 edd-catalog-cli --database <restored-database> runtime commander rebind-physical \

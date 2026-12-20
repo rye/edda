@@ -197,7 +197,8 @@ pub(super) async fn empty_target(db: &mut PgConnection, endpoint: &Endpoint) -> 
 	let suffix = endpoint
 		.database
 		.strip_prefix("edd_test_")
-		.or_else(|| endpoint.database.strip_prefix("edd_restore_"));
+		.or_else(|| endpoint.database.strip_prefix("edd_restore_"))
+		.or_else(|| endpoint.database.strip_prefix("edda_restore_"));
 	ensure!(
 		suffix.is_some_and(|v| v.len() == 32 && v.bytes().all(|c| c.is_ascii_hexdigit())),
 		"restore requires an explicit generated dedicated target name"

@@ -491,12 +491,7 @@ pub async fn project_once(
 		raw_authority: "filesystem_archive",
 		projection: "raw_facts_only",
 	};
-	let lock_key = format!(
-		"edd-private-journal:{}:{}:{}",
-		report.collector_id.len(),
-		report.collector_id,
-		report.stream_id
-	);
+	let lock_key = stream_lock_key(&report.collector_id, &report.stream_id);
 	let mut verified_through = 0u64;
 	loop {
 		let mut tx = db.begin().await?;
@@ -588,10 +583,29 @@ pub async fn status(db: &mut PgConnection, collector_id: &str, stream_id: &str) 
 	)
 }
 
+/// Projectors of every version must hash the same key to exclude each other.
+fn stream_lock_key(collector_id: &str, stream_id: &str) -> String {
+	format!(
+		"edda-private-journal:{}:{collector_id}:{stream_id}",
+		collector_id.len()
+	)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use edd_journal_protocol::event_id;
+
+	#[test]
+	fn stream_lock_key_matches_earlier_projectors() {
+		assert_eq!(
+			format!(
+				"{:x}",
+				Sha256::digest(stream_lock_key("synthetic", "stream"))
+			),
+			"20b3deb59303285b32decc9459cc6dde797d5ac19db58bf2808f221d67f29e36"
+		);
+	}
 
 	struct Temp(PathBuf);
 	impl Temp {

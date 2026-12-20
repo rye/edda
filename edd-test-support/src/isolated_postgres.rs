@@ -16,6 +16,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+const ROOT_PREFIX: &str = "edd-pg-";
 const PORT: u16 = 55432;
 const ADMIN: &str = "edd_fixture_admin";
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -125,7 +126,7 @@ impl IsolatedPostgres {
 			fs2::available_space(&base)? >= 512 * 1024 * 1024,
 			"isolated PostgreSQL requires 512 MiB free headroom"
 		);
-		let root = base.join(format!("edd-pg-{}", uuid::Uuid::new_v4().simple()));
+		let root = base.join(format!("{ROOT_PREFIX}{}", uuid::Uuid::new_v4().simple()));
 		ensure!(
 			root.as_os_str().len() < 80,
 			"private PostgreSQL socket path would exceed Unix bounds"
@@ -619,7 +620,8 @@ impl Drop for IsolatedPostgres {
 			.root
 			.file_name()
 			.and_then(OsStr::to_str)
-			.is_some_and(|s| s.starts_with("edd-pg-") && s.len() == 40)
+			.and_then(|s| s.strip_prefix(ROOT_PREFIX))
+			.is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 			&& fs::symlink_metadata(&self.root)
 				.is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o777 == 0o700)
 		{
@@ -632,6 +634,23 @@ impl Drop for IsolatedPostgres {
 mod footprint_tests {
 	use super::*;
 	use std::os::unix::fs::{MetadataExt, symlink};
+	#[test]
+	fn stopped_fixture_removes_its_private_directory() -> Result<()> {
+		let root =
+			std::env::temp_dir().join(format!("{ROOT_PREFIX}{}", uuid::Uuid::new_v4().simple()));
+		fs::DirBuilder::new().mode(0o700).create(&root)?;
+		drop(IsolatedPostgres {
+			root: root.clone(),
+			bin: PathBuf::new(),
+			child: None,
+			options: PgConnectOptions::new_without_pgpass(),
+			loopback: false,
+			settings: &[],
+		});
+		assert!(!root.try_exists()?);
+		Ok(())
+	}
+
 	#[test]
 	fn allocation_counts_hardlinks_once_and_rejects_symlinks() -> Result<()> {
 		struct Owned(PathBuf);

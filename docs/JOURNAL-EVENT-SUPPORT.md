@@ -102,7 +102,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
 | `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
 | `Died` | modeled | unsold data, owned ships | | | 3 | |
-| `Disembark` | modeled | exploration, unsold data, owned ships | alerts, narrated | | 3 | Not read yet: Which bodies have I walked on? |
+| `Disembark` | modeled | unsold data, owned ships | alerts, narrated | | 3 | Not read yet: Which bodies have I walked on? |
 | `DockFighter` | raw only | | | | 3 | Vehicle change; Status.json reports the current vehicle. |
 | `DockSRV` | modeled | unsold data, owned ships | narrated | | 3 | |
 | `Docked` | modeled | construction, owned ships | narrated | `journal/1` | 3 | |
@@ -208,7 +208,7 @@ EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
 | `SRVDestroyed` | modeled | unsold data, owned ships | | | 4 | |
 | `Scan` | modeled | exploration, body context, body scans, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: Which of my chosen scan targets are done? [#200](https://github.com/rye/edda/issues/200) |
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
-| `ScanOrganic` | modeled | exploration, unsold data | alerts, narrated | `scanorganic/1` | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |
+| `ScanOrganic` | modeled | unsold data | alerts, narrated | `scanorganic/1` | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |
 | `Scanned` | raw only | | | | 3 | Momentary ship or combat state. |
 | `ScientificResearch` | unsupported | | | | none | Which materials did this use or add? |
 | `Screenshot` | raw only | | | | 4 | Local image file name. |

@@ -375,7 +375,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Disembark",
 		3,
-		&[Exploration, UnsoldData, OwnedShips],
+		&[UnsoldData, OwnedShips],
 		&[Alerts, Narrated],
 		Some(FOOTFALL),
 	),
@@ -612,7 +612,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"ScanOrganic",
 		3,
-		&[Exploration, UnsoldData],
+		&[UnsoldData],
 		&[Alerts, Narrated],
 		Some(SAMPLES),
 	),

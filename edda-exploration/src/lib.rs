@@ -29,6 +29,17 @@ pub struct FootfallCandidate {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct ExplorationState {
 	systems: BTreeMap<String, SystemFacts>,
+	// Speech evidence is visit-local. Released parsers must reproduce their
+	// original checkpoint bytes, including after a walk or contradictory scan.
+	#[serde(skip)]
+	visit: Visit,
+}
+
+#[derive(Debug, Default, Clone)]
+struct Visit {
+	address: String,
+	uninhabited: bool,
+	excluded: std::collections::BTreeSet<u64>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -44,10 +55,8 @@ struct BodyFacts {
 	was_mapped: Option<bool>,
 	was_discovered: Option<bool>,
 	was_footfalled: Option<bool>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[serde(skip)]
 	scan_sequence: Option<u64>,
-	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	walked: bool,
 	biological_signals: Option<u64>,
 	mapped_by_commander: bool,
 	observed_at: Option<String>,
@@ -115,12 +124,20 @@ impl ExplorationState {
 		let Some(system) = self.systems.get(address) else {
 			return report;
 		};
-		if system.population != Some(0) || system.bodies.len() > 1024 {
+		if !self.visit.uninhabited
+			|| self.visit.address != address
+			|| system.bodies.len() > 1024
+			|| self.visit.excluded.len() > 1024
+		{
 			return report;
 		}
 		report.uninhabited = true;
+		report.excluded.extend(&self.visit.excluded);
 		for (&body_id, body) in &system.bodies {
-			if body.walked || body.was_footfalled == Some(true) || body.landable == Some(false) {
+			if self.visit.excluded.contains(&body_id) {
+				continue;
+			}
+			if body.was_footfalled == Some(true) || body.landable == Some(false) {
 				report.excluded.push(body_id);
 			} else if body.landable == Some(true)
 				&& body.was_footfalled == Some(false)
@@ -160,24 +177,27 @@ impl ExplorationState {
 			return;
 		};
 		let kind = event.get("event").and_then(Value::as_str);
-		if matches!(kind, Some("Disembark" | "ScanOrganic")) {
-			let body = if kind == Some("ScanOrganic") {
-				event["Body"].as_u64()
-			} else if event["OnPlanet"] == true && event["OnStation"] != true {
-				event["BodyID"].as_u64()
-			} else {
-				None
-			};
-			if let Some(id) = body {
-				self.systems
-					.entry(system_address)
-					.or_default()
-					.bodies
-					.entry(id)
-					.or_default()
-					.walked = true;
+		if matches!(kind, Some("Location" | "FSDJump" | "CarrierJump")) {
+			if self.visit.address != system_address {
+				self.visit = Visit {
+					address: system_address.clone(),
+					..Visit::default()
+				};
 			}
-			return;
+			self.visit.uninhabited = event["Population"].as_u64() == Some(0);
+		}
+		if self.visit.address == system_address && self.visit.excluded.len() <= 1024 {
+			let excluded = match kind {
+				Some("ScanOrganic") => event["Body"].as_u64(),
+				Some("Disembark") if event["OnPlanet"] == true && event["OnStation"] != true => {
+					event["BodyID"].as_u64()
+				}
+				Some("Scan") if event["WasFootfalled"] == true => event["BodyID"].as_u64(),
+				_ => None,
+			};
+			if let Some(id) = excluded {
+				self.visit.excluded.insert(id);
+			}
 		}
 		if !matches!(
 			kind,
@@ -223,8 +243,9 @@ impl ExplorationState {
 			return;
 		};
 		if matches!(kind, "Location" | "FSDJump" | "CarrierJump") {
-			self.systems.entry(system_address).or_default().population =
-				event["Population"].as_u64();
+			if let Some(population) = event.get("Population").and_then(Value::as_u64) {
+				self.systems.entry(system_address).or_default().population = Some(population);
+			}
 			return;
 		}
 		if !matches!(
@@ -256,9 +277,7 @@ impl ExplorationState {
 				body.was_mapped = event.get("WasMapped").and_then(Value::as_bool);
 				body.was_discovered = event.get("WasDiscovered").and_then(Value::as_bool);
 				body.scan_sequence = Some(sequence);
-				if body.was_footfalled != Some(true) {
-					body.was_footfalled = event.get("WasFootfalled").and_then(Value::as_bool);
-				}
+				body.was_footfalled = event.get("WasFootfalled").and_then(Value::as_bool);
 				body.landable_observed_at.clone_from(&observed_at);
 				body.footfall_observed_at.clone_from(&observed_at);
 			}
@@ -295,14 +314,7 @@ impl ExplorationState {
 			if body.landable != Some(true) || count == 0 || body.mapped_by_commander {
 				continue;
 			}
-			let footfall_status = match (
-				if body.walked {
-					Some(true)
-				} else {
-					body.was_footfalled
-				},
-				system.population,
-			) {
+			let footfall_status = match (body.was_footfalled, system.population) {
 				(Some(true), _) => FootfallStatus::ReportedPresent,
 				(Some(false), Some(0)) => FootfallStatus::ReportedAbsent,
 				(Some(false), Some(_)) => FootfallStatus::UnreliablePopulatedSystem,
@@ -390,6 +402,7 @@ mod tests {
 			7,
 		);
 		assert_eq!(candidates(&s), 1);
+		let checkpoint = serde_json::to_value(&s).unwrap();
 		for contradiction in [
 			json!({"event":"Disembark","SystemAddress":42,"BodyID":7,"OnPlanet":true,"SRV":true}),
 			json!({"event":"ScanOrganic","SystemAddress":42,"Body":7}),
@@ -397,6 +410,9 @@ mod tests {
 		] {
 			let mut after = s.clone();
 			after.apply(&contradiction, 8);
+			if contradiction["event"] != "Scan" {
+				assert_eq!(serde_json::to_value(&after).unwrap(), checkpoint);
+			}
 			after.apply(&body, 9);
 			assert_eq!(candidates(&after), 0);
 			assert_eq!(after.footfalls("42", 1, None).excluded, vec![7]);

@@ -82,6 +82,7 @@ new default startup refuses shared collector/reader credentials.
 | `get_current_route` | Optional `offset`, `limit` (1–64, default 64) | Current plotted route identity, status and waypoints ([route history](COMPANION-FILES.md#plotted-route-history)) |
 | `get_game_file` | `name`, optional `snapshot_id`, `field`, `offset`, `limit` | Latest private game companion file or an immutable market snapshot; bounded array pages and capture/receipt metadata ([capture guide](COMPANION-FILES.md)) |
 | `list_market_snapshots` | optional `market_id`, `offset`, `limit` | Retained commodity market observations across stations and times, with immutable snapshot IDs and source timestamps |
+| `diff_market_snapshots` | `market_id`, `from` or `to`; optional `commodities`, `min_change`, `include_unchanged`, `offset`, `limit` | Stock, demand and price changes, plus added and removed commodities, between two retained observations of one market; defaults to the latest two ([details](COMPANION-FILES.md)) |
 | `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
 | `wait_for_events` | `types`, optional `timeout_seconds` and `max_events` | One bounded, caller-initiated live event wait; compact confirmations only |
 | `recent_commander_events` | Optional `after`, `types`, `limit` | Compact confirmations from the recent in-memory event window, with `next_after`, `has_more`, and explicit cursor gaps |

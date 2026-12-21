@@ -264,6 +264,14 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 		"/v1/commander/market-snapshots" => {
 			json!({"snapshots":[{"snapshot_id":"a".repeat(64),"market_id":"18446744073709551615","station_name":"Synthetic Station"}],"total":1})
 		}
+		"/v1/commander/market-snapshots/diff" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("market_id").map(String::as_str) == Some("18446744073709551615")
+					&& params.get("commodities").map(String::as_str) == Some("platinum")
+			);
+			json!({"status":"compared","market_id":"18446744073709551615","commodities":[{"name":"platinum","status":"changed","sell_price":{"before":100,"after":123,"change":23}}],"total":1})
+		}
 		path if path.starts_with("/v1/commander/market-snapshots/") => {
 			json!({"snapshot":{"name":"Market.json","content":"{\"MarketID\":18446744073709551615,\"Items\":[{\"Name\":\"platinum\",\"SellPrice\":100}]}"},"retention":"immutable_market_snapshot"})
 		}
@@ -440,6 +448,13 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	)
 	.await?;
 	ensure!(history["total"] == 1);
+	let diff = call(
+		&mut client,
+		"diff_market_snapshots",
+		json!({"market_id":"18446744073709551615","commodities":["platinum"]}),
+	)
+	.await?;
+	ensure!(diff["commodities"][0]["sell_price"]["change"] == 23);
 	let old = call(
 		&mut client,
 		"get_game_file",

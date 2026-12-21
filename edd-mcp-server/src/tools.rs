@@ -283,7 +283,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "List private retained market snapshots across stations and observation times, optionally filtered by exact market_id. Returns market/station/system identity, original game timestamp and immutable snapshot_id. Read commodity rows using get_game_file with name Market.json and that snapshot_id. These are observed historical prices, not a live galaxy-wide market feed.",
+		description = "List private retained market snapshots across stations and observation times, optionally filtered by exact market_id. Returns market/station/system identity, original game timestamp and immutable snapshot_id. Read commodity rows using get_game_file with name Market.json and that snapshot_id, or compare two observations with diff_market_snapshots. These are observed historical prices, not a live galaxy-wide market feed.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -311,6 +311,31 @@ impl Bridge {
 				write!(path, "&market_id={id}").expect("writing to a String cannot fail");
 			}
 			self.get(&path).await
+		};
+		json_result(
+			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9),operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },
+		)
+	}
+	#[tool(
+		description = "Compare two private retained market snapshots of one station market: stock, demand, buy and sell price before and after, with exact changes, plus commodities that appeared or disappeared. Defaults to the latest two snapshots of market_id by reported game time, ties broken by snapshot ID as in list_market_snapshots. Snapshots of different markets are refused; fewer than two report insufficient_history. Both snapshots' game timestamps and IDs are returned. These are historical observations, not live prices.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn diff_market_snapshots(
+		&self,
+		Parameters(args): Parameters<crate::market_diff::Args>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let operation = async {
+			let url = crate::market_diff::url(
+				self.base.join("/v1/commander/market-snapshots/diff")?,
+				&args,
+			)?;
+			self.get_relaying(url, &crate::market_diff::CODES).await
 		};
 		json_result(
 			tokio::select! { () = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")), result = tokio::time::timeout(Duration::from_secs(9),operation) => result.unwrap_or_else(|_|Err(anyhow::anyhow!("market history deadline exceeded"))) },

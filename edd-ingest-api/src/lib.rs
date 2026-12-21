@@ -20,6 +20,7 @@ mod interest_view;
 mod inventory_view;
 mod journal_indexes;
 mod legacy;
+mod market_diff;
 mod market_history;
 mod missions;
 mod owned_ships;

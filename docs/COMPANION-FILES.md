@@ -63,6 +63,27 @@ HTTP endpoints are `GET /v1/commander/market-snapshots` and
 `GET /v1/commander/market-snapshots/{snapshot_id}`. Listing supports `market_id`,
 `offset` and `limit` (1–100), and orders observations by reported game timestamp.
 Historical prices are not advertised as live prices.
+
+`diff_market_snapshots` (HTTP `GET /v1/commander/market-snapshots/diff`) compares
+two retained observations of one market. It accepts `market_id`, `from` and `to`
+snapshot IDs, `commodities` (comma-separated over HTTP, a list over MCP),
+`min_change`, `include_unchanged`, `offset` and `limit` (1–100, default 50).
+Without `to` it uses the market's latest snapshot. Without `from` it uses the
+next older snapshot relative to `to` in listing order, breaking game-time ties by
+snapshot ID. Changes are `to` minus `from` even when the IDs are given in reverse
+order. Each commodity, matched by exact `Name`,
+reports stock, demand, buy and sell price before and after with the exact integer
+change; it is `changed`, `added`, `removed` or (only on request) `unchanged`.
+`min_change` drops changed rows whose largest integer change is smaller, and added
+or removed commodities are always reported. The response names both snapshots'
+IDs and game timestamps. If the defaults cannot select two distinct snapshots,
+the result is `status: "insufficient_history"`. This includes choosing the oldest
+snapshot as `to` or the latest as `from` and leaving the other side unspecified.
+Refusals carry a JSON `error` code.
+`different_markets` (409), `market_snapshot_not_found` (404),
+`invalid_market_diff_query` (400) or `market_snapshot_unreadable` (422).
+An explicit empty `Items` array reports an empty market. A missing or malformed
+array, a blank commodity name or a duplicate name makes the comparison unreadable.
 HTTP retains the existing explicit development-only client opt-in; HTTPS remains
 the collector default. Snapshot content stays private and is not published publicly.
 

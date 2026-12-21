@@ -28,6 +28,7 @@ mod owned_ships;
 mod plotted_routes;
 mod postgres_options;
 mod private_views;
+mod ranks;
 mod read_models;
 mod recent_events;
 mod routes;
@@ -80,6 +81,9 @@ mod event_support_tests;
 
 #[cfg(test)]
 mod system_survey_tests;
+
+#[cfg(test)]
+mod ranks_tests;
 
 #[cfg(test)]
 mod market_context_candidate;

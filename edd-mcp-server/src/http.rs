@@ -983,7 +983,7 @@ mod tests {
 		)?;
 		ensure!(
 			value["result"]["tools"].as_array().is_some_and(|rows| {
-				rows.len() == 37
+				rows.len() == 38
 					&& rows.iter().any(|r| r["name"] == "galaxy_stations")
 					&& rows.iter().any(|r| r["name"] == "galaxy_bodies")
 					&& rows.iter().any(|r| r["name"] == "get_current_route")

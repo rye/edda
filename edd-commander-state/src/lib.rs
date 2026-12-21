@@ -39,6 +39,7 @@ mod expanded_events;
 mod inventory;
 pub mod missions;
 pub mod owned_ships;
+pub mod ranks;
 mod reconciliation;
 mod reducer;
 pub mod route_journal;

@@ -106,6 +106,13 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn ranks(&self) -> Result<Value, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			let through = indexes.through();
+			Ok(crate::ranks::view(&indexes.ranks, through, received, gap))
+		})
+		.await
+	}
 	pub(crate) async fn system_survey(&self) -> Result<Value, Failure> {
 		self.read_journal_indexes(move |indexes, received, gap| {
 			let through = indexes.through();

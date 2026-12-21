@@ -64,7 +64,7 @@ const PROJECTED_EDDN: &[(&str, Option<&str>, &str)] = &[
 	),
 	("scanorganic/1", Some("ScanOrganic"), "Journal.ScanOrganic"),
 	("outfitting/2", None, "Outfitting"),
-	("outfitting/3", None, "Outfitting"),
+	("outfitting/3", None, "Outfitting3"),
 	("shipyard/2", None, "Shipyard"),
 	(
 		"fcmaterials_capi/1",
@@ -97,7 +97,8 @@ pub fn projected_schemas(event: &str) -> impl Iterator<Item = &'static str> {
 }
 
 /// Archive families consumed by the EDDN projector. Versions of one schema share
-/// a family.
+/// a family, except where the archive files a version on its own, such as
+/// `outfitting/3` in `Outfitting3`.
 pub fn projected_archive_families() -> impl Iterator<Item = &'static str> {
 	let family = |(_, _, family): &(_, _, &'static str)| *family;
 	PROJECTED_EDDN
@@ -172,10 +173,31 @@ mod tests {
 					format!("journal.{}", event.to_ascii_lowercase()),
 					ArchiveNeeds::Nothing,
 				),
+				// The archive files `outfitting/3` apart from `outfitting/2`.
+				("outfitting", None) if schema.ends_with("/3") => {
+					("outfitting3".to_owned(), ArchiveNeeds::Systems)
+				}
 				(_, None) => (name.to_owned(), ArchiveNeeds::Systems),
 			};
 			assert_eq!(family.to_ascii_lowercase(), expected);
 			assert_eq!(archive_family_needs(family), needs);
+		}
+	}
+
+	#[test]
+	fn outfitting_versions_have_files_of_their_own() {
+		assert_eq!(
+			archive_messages("Outfitting").collect::<Vec<_>>(),
+			[("outfitting/2", None)]
+		);
+		assert_eq!(
+			archive_messages("Outfitting3").collect::<Vec<_>>(),
+			[("outfitting/3", None)]
+		);
+		let families: Vec<_> = projected_archive_families().collect();
+		for family in ["Outfitting", "Outfitting3"] {
+			assert!(families.contains(&family), "{family}");
+			assert_eq!(archive_family_needs(family), ArchiveNeeds::Systems);
 		}
 	}
 

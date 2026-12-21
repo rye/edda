@@ -119,8 +119,9 @@ Every retained sale whose game time is in the window counts, whatever `view`,
 | `SellOrganicData` | `Value + Bonus` of every species listed |
 
 No estimate or reference price is used. A sale without that amount is counted
-in `unknown_amount_sales`. If every amount in a group is unknown, its credits
-are null. A window containing no sales has zero recorded credits.
+in `unknown_amount_sales`, as is a single organic sale whose species amounts
+overflow when added. If every amount in a group is unknown, its credits are
+null. A window containing no sales has zero recorded credits.
 
 `credits_per_hour` divides `credits` by the full window length in hours and
 rounds down. Only the displayed `window.elapsed_milliseconds` truncates to whole
@@ -146,7 +147,10 @@ counted; `coverage.reasons` lists why:
 | `unreadable_journal_lines` | A journal line could not be read and may have been a sale. |
 
 The last two cover the whole journal, because such a record has no usable
-time. `credits_are_lower_bound` is true when a sale may be missing or an
+time. `coverage.latest_omitted_sale_at` is null both when no sales were dropped
+and when a dropped sale has no valid time. In the latter case,
+`sale_retention_limit` appears in every window.
+`credits_are_lower_bound` is true when a sale may be missing or an
 amount is unknown. Sales made while no journal was captured are unknown.
 
 ## Request and response

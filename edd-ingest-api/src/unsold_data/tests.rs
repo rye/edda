@@ -264,3 +264,31 @@ fn overflowing_species_amounts_cannot_wrap_into_a_payout() {
 	assert_eq!(earned["unknown_amount_sales"], 1);
 	assert!(earned["credits"].is_null());
 }
+
+#[tokio::test]
+async fn unsold_data_route_requires_both_bounds_and_reports_ingested_sales() {
+	use crate::routes::router;
+	use crate::tests::{Temp, batch, query_test_app, read_private, rec};
+	use axum::http::StatusCode;
+
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let sale = exploration("2026-12-01T10:00:00Z", Some(800_000));
+	app.store
+		.lock()
+		.unwrap()
+		.ingest(batch(vec![rec(1, &sale.to_string())]))
+		.unwrap();
+	let router = router(app);
+	let path = "/v1/commander/unsold-data";
+	let (status, body) = read_private(&router, &format!("{path}?{WINDOW}")).await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body["realized_earnings"]["credits_per_hour"], 400_000);
+	let (status, body) = read_private(
+		&router,
+		&format!("{path}?earnings_from=2026-12-01T10:00:00Z"),
+	)
+	.await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+	assert_eq!(body["error"], "invalid_unsold_data_query");
+}

@@ -33,6 +33,7 @@ mod routes;
 mod sql_backend;
 mod startup;
 mod store_reads;
+mod system_survey;
 mod technology_brokers;
 mod unsold_data;
 mod work;
@@ -75,6 +76,9 @@ mod tests;
 
 #[cfg(test)]
 mod event_support_tests;
+
+#[cfg(test)]
+mod system_survey_tests;
 
 #[cfg(test)]
 mod market_context_candidate;

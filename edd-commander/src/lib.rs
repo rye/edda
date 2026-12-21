@@ -61,4 +61,6 @@ pub use repository::{
 
 pub use edd_commander_state::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};
 
-pub use edd_commander_state::{event_support, missions, owned_ships, route_journal, unsold_data};
+pub use edd_commander_state::{
+	body_scans, event_support, missions, owned_ships, route_journal, unsold_data,
+};

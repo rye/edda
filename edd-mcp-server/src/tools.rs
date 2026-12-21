@@ -121,6 +121,25 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Report how much of the current system the commander has surveyed, rebuilt from their own journal since the last commander reset. current_system is the system of the latest arrival (FSDJump, Location or CarrierJump); null means unknown, not nowhere. survey.body_count is BodyCount from the latest FSSDiscoveryScan: stars and planets, without belt clusters and rings. It is null until a discovery scan is captured, and so are bodies_not_found and, unless FSSAllBodiesFound was captured, complete. bodies_found counts only stars and planets with a Scan, so it compares with body_count. found_by splits them by the most direct scan: detailed_scan (the commander's FSS or surface scanner), auto_scan (automatic or basic scan), nav_beacon (the system's navigation beacon) and other_scan. planets_mapped and rings_mapped count surface mappings; belt_clusters and unclassified are not bodies of body_count. complete_by says whether FSSAllBodiesFound or the count settled complete. Scans of a system from earlier visits still count. Read coverage first: current_system_may_be_outdated means that a jump may be missing; survey.may_be_outdated means that a lost record may have held a scan, until FSSAllBodiesFound; mapped_may_be_outdated means that a mapping may be missing.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_system_survey(
+		&self,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.get("/v1/commander/system-survey") => result,
+		})
+	}
+
+	#[tool(
 		description = "Report slow and costly SQL on the galaxy database, for investigating Eddington's own performance: collector state, open findings (most severe first) with evidence and a suggested next step, and the statements with the most execution time over the last hours (default 24). Read collector first: an old last_window_age_seconds means that the figures are stale. In this list, statement text is cut to 300 characters and plans are left out; pass a statement's query_id to get its full text, estimated generic plan and findings. Text holds ? in place of every literal. Optional rule filters the findings. share is the part of all top-level execution time; components name the programs that ran the statement. status is available, or says what is missing: not_configured, migration_required, permission_required, busy or unavailable (the last two can be retried). Read-only; it never runs or explains a statement.",
 		annotations(
 			read_only_hint = true,

@@ -106,6 +106,18 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn system_survey(&self) -> Result<Value, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			let through = indexes.through();
+			Ok(crate::system_survey::view(
+				&indexes.scans,
+				through,
+				received,
+				gap,
+			))
+		})
+		.await
+	}
 	/// The kinds of technology broker that this commander's journal reports, for
 	/// a station search. They stay in this process and the search.
 	pub(crate) async fn broker_reports(&self) -> Result<edd_galaxy_search::BrokerReports, Failure> {

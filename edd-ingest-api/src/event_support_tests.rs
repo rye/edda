@@ -88,6 +88,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		ships,
 		missions,
 		brokers,
+		scans,
 		..
 	} = docked_at_depot();
 	for event in JOURNAL_EVENTS {
@@ -96,6 +97,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		for (reader, changed) in [
 			(Reader::Construction, construction(&indexes) != before),
 			(Reader::BodyScans, body_scanned(&indexes)),
+			(Reader::SystemSurvey, indexes.scans != scans),
 			(Reader::UnsoldData, indexes.unsold != unsold),
 			(Reader::OwnedShips, indexes.ships != ships),
 			(Reader::Missions, indexes.missions != missions),

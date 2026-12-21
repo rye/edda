@@ -76,7 +76,7 @@ async fn plans_overlapping_finalized_days_and_discovers_later_gaps() -> Result<(
 		expected.extend(["2024-05-01", "2024-05-02", "2024-05-06"].map(|date| (day(date), family)));
 	}
 	expected.sort_unstable_by_key(|&(day, family)| {
-		let by_name = ["Commodity", "Outfitting", "Shipyard"].contains(&family);
+		let by_name = ["Commodity", "Outfitting", "Outfitting3", "Shipyard"].contains(&family);
 		(family.ends_with(".FCMaterials"), by_name, day, family)
 	});
 	assert_eq!(
@@ -283,6 +283,7 @@ async fn unavailable_days_do_not_starve_later_downloads() -> Result<()> {
 			.ends_with(&[
 				"Commodity",
 				"Outfitting",
+				"Outfitting3",
 				"Shipyard",
 				"CAPI.FCMaterials",
 				"Journal.FCMaterials"
@@ -302,6 +303,90 @@ async fn unavailable_days_do_not_starve_later_downloads() -> Result<()> {
 	);
 	assert_eq!(work.probed, families().count() + 2);
 	Ok(())
+}
+
+/// Receipts for every family of a day but those named.
+fn filled_except(day: NaiveDate, missing: &[&str]) -> impl Iterator<Item = (NaiveDate, String)> {
+	edd_galaxy::projected_archive_families()
+		.filter(|family| !missing.contains(family))
+		.map(move |family| (day, family.to_owned()))
+}
+
+#[tokio::test]
+async fn outfitting3_is_found_for_days_filled_before_it() -> Result<()> {
+	let first = day("2024-05-01");
+	let second = day("2024-05-02");
+	// Gap fill had completed the first day before `Outfitting3` was a family.
+	// The second day also misses a file that locates systems.
+	let filled: Receipts = filled_except(first, &["Outfitting3"])
+		.chain(filled_except(second, &["Outfitting3", "Journal.FSDJump"]))
+		.collect();
+	let work = discover_work(
+		[first, second].into(),
+		day("2024-05-03"),
+		&filled,
+		&options(),
+		async |d, family| Ok(Some(probe(d, family))),
+	)
+	.await?;
+	assert_eq!(
+		work.archives
+			.iter()
+			.map(|&(d, f, _)| (d, f))
+			.collect::<Vec<_>>(),
+		[
+			(second, "Journal.FSDJump"),
+			(first, "Outfitting3"),
+			(second, "Outfitting3"),
+		]
+	);
+	assert_eq!(work.probed, 3);
+	assert_eq!(work.pending, Vec::<Value>::new());
+
+	// Without the location file of its day, it waits for that file.
+	let work = discover_work(
+		[second].into(),
+		day("2024-05-03"),
+		&filled,
+		&options(),
+		async |d, family| Ok((family != "Journal.FSDJump").then(|| probe(d, family))),
+	)
+	.await?;
+	assert!(work.archives.is_empty());
+	assert_eq!(
+		work.pending,
+		[
+			json!({"day":second,"family":"Journal.FSDJump","state":"gap pending archive"}),
+			json!({"day":second,"family":"Outfitting3","state":"gap pending location archive"}),
+		]
+	);
+	Ok(())
+}
+
+#[test]
+fn status_reports_days_filled_before_outfitting3_as_pending_for_it() {
+	let now = instant("2024-05-04T03:00:00Z");
+	let (first, second) = (day("2024-05-01"), day("2024-05-02"));
+	let days = BTreeSet::from([first, second]);
+	let mut filled: Receipts = filled_except(first, &["Outfitting3"]).collect();
+	filled.extend(filled_except(second, &[]));
+	let (filled_days, pending) = day_status(days.clone(), Some(&filled), now);
+	assert_eq!(filled_days, [second]);
+	assert_eq!(
+		pending,
+		[json!({"day":first,"families":["Outfitting3"],"state":"gap pending archive"})]
+	);
+
+	// Without the receipt ledger, every family of a finalized day is unknown.
+	let (filled_days, pending) = day_status(days, None, now);
+	assert_eq!(filled_days, Vec::<NaiveDate>::new());
+	for row in &pending {
+		assert_eq!(row["state"], "receipt status unavailable");
+		let families = row["families"].as_array().unwrap();
+		assert!(families.contains(&json!("Outfitting")));
+		assert!(families.contains(&json!("Outfitting3")));
+	}
+	assert_eq!(pending.len(), 2);
 }
 
 #[test]

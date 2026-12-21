@@ -34,6 +34,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | unsold data | Scans and samples that are unsold, sold or lost ([rules](UNSOLD-DATA.md)) | `GET /v1/commander/unsold-data` | any |
 | owned ships | Ships, their places and modules, and stored modules ([rules](OWNED-SHIPS.md)) | `GET /v1/commander/ships` | any |
 | missions | Open missions with what they need, and recently ended ones ([rules](MISSIONS.md)) | `GET /v1/commander/missions` | any |
+| technology brokers | The kind of broker (Guardian or Human) and what was unlocked, at stations where the commander unlocked something ([rules](GALAXY-SEARCH.md#guardian-and-human-technology-brokers)) | `POST /v1/galaxy/search/stations` and the `station` filter of other galaxy searches | any |
 
 **Live use** is the announcement policy behind the [event client](EVENT-CLIENT.md)
 and the dashboard voice. It starts empty at each connection and keeps no history.
@@ -80,7 +81,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
-| `ClearSavedGame` | modeled | unsold data, owned ships, missions | | | none | |
+| `ClearSavedGame` | modeled | unsold data, owned ships, missions, technology brokers | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -176,7 +177,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
-| `NewCommander` | modeled | unsold data, owned ships, missions | | | none | |
+| `NewCommander` | modeled | unsold data, owned ships, missions, technology brokers | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | raw only | | | | 3 | Passengers aboard at startup; MissionAccepted has the count. |
@@ -242,7 +243,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `SupercruiseEntry` | raw only | | | | 3 | Flight phase; jumps and SupercruiseExit record the place. |
 | `SupercruiseExit` | modeled | body context | | | 1 | |
 | `Synthesis` | modeled | materials | | | 3 | |
-| `TechnologyBroker` | unsupported | | | | none | Which materials did this use or add? |
+| `TechnologyBroker` | modeled | technology brokers | | | none | Not read yet: Which materials did this use or add? |
 | `Touchdown` | modeled | body context | alerts, narrated | | 1 | |
 | `USSDrop` | raw only | | | | 3 | Arrival label of a short-lived signal source. |
 | `UnderAttack` | raw only | | | | 3 | Momentary ship or combat state. |
@@ -303,7 +304,10 @@ Microresource trades keep conservative handling. The
 [Odyssey journal](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
 lists Encoded, Raw and Manufactured among the categories `BuyMicroResources` can
 carry. `TechnologyBroker`, `EngineerContribution` and `ScientificResearch`
-consume materials and also stay unsupported. `CrimeBountyPayoff` names no
+consume materials, and no parser version counts them either. The technology
+brokers index reads only the broker's kind, market and unlocked items from
+`TechnologyBroker`, not the materials, so the inventory stays incomplete after
+one. `CrimeBountyPayoff` names no
 material, but no parser version recognizes it yet, so one payoff marks all three
 material categories incomplete until the next `Materials` snapshot. Recognizing
 it needs a new parser version, so that existing generations replay unchanged.

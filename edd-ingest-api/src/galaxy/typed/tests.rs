@@ -5,7 +5,7 @@ use crate::{
 		pool_with_options,
 		test_routes::{READER, call, json_body, request, routes},
 	},
-	tests::{Temp, query_test_app, record_location},
+	tests::{Temp, query_test_app, record_journal, record_location},
 };
 use axum::{
 	Router,
@@ -65,6 +65,163 @@ async fn requests_are_authorized_and_checked_first() {
 		assert_eq!(
 			call(&router, &systems, &query).await.status(),
 			StatusCode::TOO_MANY_REQUESTS
+		);
+	}
+}
+
+fn unlock(kind: &str, market: u64, time: &str, item: &str) -> Value {
+	json!({"timestamp": time, "event": "TechnologyBroker", "BrokerType": kind, "MarketID": market,
+		"ItemsUnlocked": [{"Name": item, "Name_Localised": "Synthetic item"}],
+		"Commodities": [], "Materials": []})
+}
+
+/// A journal with the broker fixtures: station 1 had an old Guardian unlock and a
+/// newer Human one, station 3 is Human, station 4 Guardian, and station 2 has
+/// no reports.
+fn brokers_app(temp: &Temp) -> App {
+	let app = query_test_app(temp);
+	record_journal(
+		&app,
+		&[
+			unlock("guardian", 1, "2025-01-01T00:00:00Z", "Synthetic_Old"),
+			unlock("human", 1, "2026-05-01T00:00:00Z", "Int_Engineered_FSD_V1"),
+			unlock("human", 3, "2026-05-20T00:00:00Z", "Synthetic_Human"),
+			unlock(
+				"guardian",
+				4,
+				"2026-05-10T00:00:00Z",
+				"Int_GuardianFSDBooster_Size1",
+			),
+		],
+	)
+	.unwrap();
+	app
+}
+
+fn verified(station: &StationSearch, kind: search::BrokerType) -> Vec<i64> {
+	let reports = station.broker_reports.as_ref().expect("reports");
+	reports.verified(kind, chrono::Utc::now(), None)
+}
+
+#[tokio::test]
+async fn station_searches_get_broker_reports_from_the_journal_only() {
+	let temp = Temp::new();
+	let state = Galaxy {
+		app: brokers_app(&temp),
+		pool: None,
+	};
+	let mut strict: StationSearch =
+		serde_json::from_value(json!({"technology_broker_type": "guardian"})).unwrap();
+	// Whatever a caller could have set is replaced.
+	strict.broker_reports = Some(Arc::new(search::BrokerReports::default()));
+	let coverage = add_brokers(&state, &mut strict, false)
+		.await
+		.unwrap()
+		.unwrap();
+	assert_eq!(verified(&strict, search::BrokerType::Guardian), [4]);
+	assert_eq!(verified(&strict, search::BrokerType::Human), [1, 3]);
+	assert_eq!(coverage["stations"], 3);
+	assert_eq!(coverage["reports_may_be_missing"], false);
+	let station = &strict.broker_reports.as_ref().unwrap().stations[&4];
+	assert_eq!(
+		station.observed_unlocks[0].item,
+		"Int_GuardianFSDBooster_Size1"
+	);
+
+	let mut generic = StationSearch {
+		services: vec!["technology_broker".into()],
+		..StationSearch::default()
+	};
+	assert!(
+		add_brokers(&state, &mut generic, true)
+			.await
+			.unwrap()
+			.is_some()
+	);
+	assert!(generic.broker_reports.is_some(), "rows describe brokers");
+	let mut market_station = StationSearch::default();
+	assert_eq!(
+		add_brokers(&state, &mut market_station, false)
+			.await
+			.unwrap(),
+		None
+	);
+	assert!(market_station.broker_reports.is_none(), "nothing to read");
+}
+
+#[tokio::test]
+async fn a_reset_journal_verifies_nothing() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	record_journal(
+		&app,
+		&[
+			unlock("guardian", 4, "2026-05-10T00:00:00Z", "Synthetic"),
+			json!({"timestamp": "2026-05-11T00:00:00Z", "event": "ClearSavedGame", "Name": "Synthetic"}),
+		],
+	)
+	.unwrap();
+	let state = Galaxy { app, pool: None };
+	let mut strict: StationSearch =
+		serde_json::from_value(json!({"technology_broker_type": "guardian"})).unwrap();
+	add_brokers(&state, &mut strict, false).await.unwrap();
+	assert_eq!(
+		verified(&strict, search::BrokerType::Guardian),
+		[] as [i64; 0]
+	);
+}
+
+#[tokio::test]
+async fn requests_cannot_carry_broker_evidence() {
+	let temp = Temp::new();
+	let router = routes(&brokers_app(&temp), None);
+	let evidence = json!({"4": {"evidence": [{"type": "guardian", "source": "journal_unlock",
+		"observed_at": "2026-05-10T00:00:00Z"}]}});
+	for (kind, filter) in [
+		(
+			"stations",
+			json!({"technology_broker_type": "guardian", "broker_reports": evidence}),
+		),
+		(
+			"markets",
+			json!({"commodity": "gold", "station": {"technology_broker_type": "guardian",
+				"broker_reports": evidence}}),
+		),
+	] {
+		let query = json!({"center": [0, 0, 0], "filter": filter});
+		let response = call(&router, &format!("{API}/{kind}"), &query).await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{kind}");
+		let value = json_body(response).await;
+		assert!(
+			value["detail"].as_str().unwrap().contains("unknown field"),
+			"{value}"
+		);
+	}
+	for (kind, filter) in [
+		("stations", json!({"max_broker_evidence_age_hours": -1})),
+		(
+			"markets",
+			json!({"commodity": "gold", "station": {"technology_broker_type": "human",
+				"max_broker_evidence_age_hours": -24}}),
+		),
+	] {
+		let query = json!({"center": [0, 0, 0], "filter": filter});
+		let response = call(&router, &format!("{API}/{kind}"), &query).await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{kind}");
+		let value = json_body(response).await;
+		assert!(
+			value["detail"].as_str().unwrap().contains("negative"),
+			"{value}"
+		);
+	}
+	for kind in ["guardian", "human"] {
+		let query = json!({"center": [0, 0, 0], "filter": {"technology_broker_type": kind,
+			"max_broker_evidence_age_hours": 720, "max_age_hours": 24}});
+		let response = call(&router, &format!("{API}/stations"), &query).await;
+		assert_eq!(
+			response.status(),
+			StatusCode::SERVICE_UNAVAILABLE,
+			"valid, and needs the galaxy tables"
 		);
 	}
 }

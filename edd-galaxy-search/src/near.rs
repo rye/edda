@@ -186,7 +186,7 @@ pub(crate) fn walk<'a>(
 }
 
 /// Stations that a search reads one by one instead of walking.
-const FEW: i64 = 1_000;
+pub(crate) const FEW: i64 = 1_000;
 
 /// From this radius in light-years a statement that reads the best first is tried
 /// before the walk. Nearer, too few of the best are within the radius, and farther

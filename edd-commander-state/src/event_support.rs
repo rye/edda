@@ -28,6 +28,9 @@ pub enum Reader {
 	OwnedShips,
 	/// [`crate::missions::Missions`].
 	Missions,
+	/// The broker kinds and unlocks index in `edd-ingest-api`, read by station
+	/// searches.
+	TechnologyBrokers,
 }
 
 impl Reader {
@@ -44,6 +47,7 @@ impl Reader {
 			Self::UnsoldData => "unsold data",
 			Self::OwnedShips => "owned ships",
 			Self::Missions => "missions",
+			Self::TechnologyBrokers => "technology brokers",
 		}
 	}
 }
@@ -258,12 +262,18 @@ impl JournalEvent {
 		self.live = live;
 		self
 	}
+
+	/// Names facts that the readers leave.
+	const fn unread(mut self, gap: Gap) -> Self {
+		self.support = Support::Modeled { unread: Some(gap) };
+		self
+	}
 }
 
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
 	BodyContext, BodyScans, Construction, Exploration, Location, Materials, Missions, OwnedShips,
-	Routes, UnsoldData,
+	Routes, TechnologyBrokers, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -314,7 +324,10 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		4,
 		"Releases an impounded ship; StoredShips lists the result.",
 	),
-	index_only("ClearSavedGame", &[UnsoldData, OwnedShips, Missions]),
+	index_only(
+		"ClearSavedGame",
+		&[UnsoldData, OwnedShips, Missions, TechnologyBrokers],
+	),
 	open("CodexEntry", 3, CODEX),
 	raw(
 		"CollectCargo",
@@ -547,7 +560,10 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("NavBeaconScan", 3, SURVEY),
 	modeled("NavRoute", 3, &[Routes], &[], None),
 	modeled("NavRouteClear", 3, &[Routes], &[], None),
-	index_only("NewCommander", &[UnsoldData, OwnedShips, Missions]),
+	index_only(
+		"NewCommander",
+		&[UnsoldData, OwnedShips, Missions, TechnologyBrokers],
+	),
 	raw("NpcCrewPaidWage", 3, CREW),
 	raw(
 		"Outfitting",
@@ -681,7 +697,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	modeled("SupercruiseExit", 1, &[BodyContext], &[], None),
 	modeled("Synthesis", 3, &[Materials], &[], None),
-	unrecognized("TechnologyBroker", MATERIALS_SPENT),
+	index_only("TechnologyBroker", &[TechnologyBrokers]).unread(MATERIALS_SPENT),
 	modeled("Touchdown", 1, &[BodyContext], &[Alerts, Narrated], None),
 	raw(
 		"USSDrop",

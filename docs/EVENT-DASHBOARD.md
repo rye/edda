@@ -167,8 +167,18 @@ the confirmed system. The API takes no body selector and does not observe the
 game's selected target. Scan facts and signal reports retain their own evidence.
 Exploration opportunities are suggestions based on private journal observations.
 
+The unsold data card shows the [unsold data](UNSOLD-DATA.md) estimate and how
+long its oldest record has been held, by the record's game time. A missing
+estimate reads "Not estimated", never zero, and nothing held reads as no
+unsold data in the captured journal. The card shows the possible first-logged
+bonus apart from the total, the part in systems that may already be sold or
+lost, and a warning when holdings may be overstated, coverage has a gap or
+omissions, or held items have no value.
+
 The view reads `/v1/dashboard/commander/{context,inventory,opportunities,body-context}`
-through the same reader handlers as the regular commander API. Trusted mode uses
+through the same reader handlers as the regular commander API, and
+`/v1/commander/unsold-data?limit=1` for the unsold data totals. The Bun server
+treats that one path as a dashboard route. Trusted mode uses
 the existing server-side reader credential and origin checks. Other deployments
 use the dashboard's private-reader session. Large integer IDs display as exact
 decimal strings.

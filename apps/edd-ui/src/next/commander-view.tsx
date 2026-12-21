@@ -1,8 +1,9 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { journalContext } from "./events";
-import { ReaderRefused, readJson, time, type Numeric } from "./feeds";
+import { FeedHttpError, ReaderRefused, readJson, time, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
+import { UnsoldData, unsoldDataPath, unsoldStringKeys, type UnsoldDataView } from "./unsold-data";
 
 type Age = {
 	source_age_seconds?: Numeric | null;
@@ -202,9 +203,19 @@ const sections = [
 	["inventory", "Material inventory"],
 	["opportunities", "Exploration opportunities"],
 	["body-context", "Body context"],
+	["unsold-data", "Unsold data"],
 ] as const;
 type Payloads = {
 	context: Location; inventory: Inventory; opportunities: Opportunities; "body-context": Bodies;
+	"unsold-data": UnsoldDataView;
+};
+/** Unsold data has no dashboard alias; the edge gives it the dashboard's reader identity. */
+const paths: Record<keyof Payloads, string> = {
+	context: "/v1/dashboard/commander/context",
+	inventory: "/v1/dashboard/commander/inventory",
+	opportunities: "/v1/dashboard/commander/opportunities",
+	"body-context": "/v1/dashboard/commander/body-context",
+	"unsold-data": unsoldDataPath,
 };
 type Results = { [K in keyof Payloads]?: { data?: Payloads[K]; error?: string; updated?: number } };
 
@@ -212,13 +223,23 @@ const stringKeys = new Set([
 	"system_address", "body_id", "sequence", "source_sequence",
 	"evidence_change_sequence", "received_through", "processed_through",
 ]);
+const keys = (name: keyof Payloads) => name === "unsold-data" ? unsoldStringKeys : stringKeys;
 const relevantEvents = new Set([
 	"Location", "FSDJump", "CarrierJump", "StartJump", "Docked",
 	"Materials", "MaterialCollected", "MaterialDiscarded", "MaterialTrade",
 	"Synthesis", "EngineerCraft", "MissionCompleted",
 	"Scan", "FSSDiscoveryScan", "FSSBodySignals", "SAASignalsFound", "SAAScanComplete",
 	"ApproachBody", "Touchdown", "Liftoff", "LeaveBody", "SupercruiseExit", "ExplorationOpportunity",
+	"ScanOrganic", "SellExplorationData", "MultiSellExplorationData", "SellOrganicData", "Died", "Resurrect",
+	"Embark", "Disembark", "LaunchSRV", "DockSRV", "SRVDestroyed", "JoinACrew", "ClearSavedGame", "NewCommander",
 ]);
+
+function failure(error: unknown) {
+	if (error instanceof FeedHttpError && (error.code === "journal_index_rebuilding" || error.code === "journal_index_unavailable")) {
+		return "Journal index is catching up. Retrying automatically.";
+	}
+	return "Unavailable. Retrying automatically.";
+}
 
 function useCommander() {
 	const { token, onRefused } = useContext(sessionContext);
@@ -243,9 +264,7 @@ function useCommander() {
 			const { signal } = controller;
 			await Promise.all(sections.map(async ([name]) => {
 				try {
-					const data = await readJson<Payloads[typeof name]>(
-						`/v1/dashboard/commander/${name}`, signal, token, stringKeys,
-					);
+					const data = await readJson<Payloads[typeof name]>(paths[name], signal, token, keys(name));
 					if (visible() && !signal.aborted) {
 						setResults(previous => ({
 							...previous,
@@ -260,7 +279,7 @@ function useCommander() {
 						onRefused?.();
 						return;
 					}
-					setResults(previous => ({ ...previous, [name]: { ...previous[name], error: "Unavailable. Retrying automatically." } }));
+					setResults(previous => ({ ...previous, [name]: { ...previous[name], error: failure(error) } }));
 				}
 			}));
 			inFlight = undefined;
@@ -298,6 +317,7 @@ function CommanderSections() {
 		inventory: results.inventory?.data && <MaterialInventory view={results.inventory.data} />,
 		opportunities: results.opportunities?.data && <ExplorationOpportunities view={results.opportunities.data} />,
 		"body-context": results["body-context"]?.data && <BodyContext view={results["body-context"].data} />,
+		"unsold-data": results["unsold-data"]?.data && <UnsoldData view={results["unsold-data"].data} />,
 	};
 	return <div className="commander-grid">
 		{sections.map(([name, title]) => {

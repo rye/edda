@@ -39,10 +39,13 @@ test("messages are grouped in plain words and lead with whether anything is wron
 	});
 });
 
-test("contradicting routes count as handled, and a worker without that class has none", () => {
+test("system conflicts count as handled, and a worker without that class has none", () => {
 	expect(outcomes().counts).not.toHaveProperty("identity_conflict");
 	expect(groups(outcomes({ counts: { identity_conflict: 7 } })).Handled).toBe(990_007n);
-	expect(why({ classification: "identity_conflict" })).toBe("Contradicts a stored system");
+	const conflict = kind({ schema: "fsssignaldiscovered/1", event: "FSSSignalDiscovered", classification: "identity_conflict", messages: 7, held: 0 });
+	const shown = show(outcomes({ counts: { ...handledOnly, identity_conflict: 7 }, held: 0, kinds: [conflict] }));
+	expect(text(shown)).toContain("FSSSignalDiscovered Skipped because system details conflict");
+	expect(shown).not.toMatch(/outcome-warning|Unhandled kinds/);
 });
 
 test("only rejected messages are marked, and not by color alone", () => {

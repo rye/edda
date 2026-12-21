@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::SystemAddress,
-	eddn::{Message, UNKNOWN_SCHEMA},
+	eddn::{MISPLACED, Message, UNKNOWN_SCHEMA},
 	names::{Naming, address_of},
 	report::{BodyName, Ring, Source, StationReport, SystemReport, Unmapped, Witness, can_move},
 	vocabulary::Code,
@@ -302,6 +302,10 @@ impl Writer {
 					named_senders.push(number);
 					named.push((system, (station, unmapped)));
 					Outcome::Unplaced
+				}
+				Message::Nothing(MISPLACED) => {
+					written.misplaced += 1;
+					Outcome::Misplaced
 				}
 				Message::Nothing(reason) => {
 					written.unknown += u64::from(reason == UNKNOWN_SCHEMA);

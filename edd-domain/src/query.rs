@@ -65,6 +65,16 @@ pub struct UnsoldDataQuery {
 	pub offset: usize,
 	/// Page size, 1..50 and default 20. The sales view allows and defaults to 10.
 	pub limit: Option<usize>,
+	/// Optional start of a realized-earnings window, inclusive: an RFC 3339 game
+	/// time such as 2026-12-01T00:00:00Z. Requires `earnings_to`. With both,
+	/// the response adds `realized_earnings`: the credits that every retained
+	/// sale in the window reported, and credits per hour of the window's
+	/// length, independent of the page.
+	pub earnings_from: Option<String>,
+	/// Optional end of the realized-earnings window, exclusive: an RFC 3339
+	/// game time at least one second after `earnings_from`. Requires
+	/// `earnings_from`.
+	pub earnings_to: Option<String>,
 }
 
 impl UnsoldDataQuery {
@@ -75,7 +85,61 @@ impl UnsoldDataQuery {
 		let rows = self.limit.unwrap_or(max.min(20));
 		(1..=max).contains(&rows).then_some(rows)
 	}
+
+	/// The requested realized-earnings window. `Ok(None)` when neither bound
+	/// is given.
+	///
+	/// # Errors
+	///
+	/// When only one bound is given, a bound is not an RFC 3339 time, or the
+	/// window is shorter than one second.
+	pub fn earnings_window(&self) -> Result<Option<EarningsWindow>, InvalidEarningsWindow> {
+		let (from, to) = match (&self.earnings_from, &self.earnings_to) {
+			(None, None) => return Ok(None),
+			(Some(from), Some(to)) => (from, to),
+			_ => return Err(InvalidEarningsWindow),
+		};
+		let time = |text: &str| {
+			(text.len() <= 64)
+				.then(|| chrono::DateTime::parse_from_rfc3339(text).ok())
+				.flatten()
+				.ok_or(InvalidEarningsWindow)
+		};
+		let window = EarningsWindow {
+			from: time(from)?,
+			to: time(to)?,
+		};
+		if window.elapsed_milliseconds() < 1_000 {
+			return Err(InvalidEarningsWindow);
+		}
+		Ok(Some(window))
+	}
 }
+
+/// A realized-earnings window: from inclusive, to exclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EarningsWindow {
+	pub from: chrono::DateTime<chrono::FixedOffset>,
+	pub to: chrono::DateTime<chrono::FixedOffset>,
+}
+
+impl EarningsWindow {
+	/// The window's length; negative when it ends before it starts.
+	#[must_use]
+	pub fn elapsed_milliseconds(&self) -> i64 {
+		(self.to - self.from).num_milliseconds()
+	}
+
+	/// Whether a game time falls inside the window.
+	#[must_use]
+	pub fn contains(&self, time: &chrono::DateTime<chrono::FixedOffset>) -> bool {
+		self.from <= *time && *time < self.to
+	}
+}
+
+/// The earnings bounds of an unsold-data query are incomplete or invalid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidEarningsWindow;
 
 /// The rows that one owned-ships page lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -498,6 +562,37 @@ mod tests {
 		}
 		for invalid in [json!({"market_id": u64::MAX}), json!({"unexpected": true})] {
 			assert!(from_value::<ConstructionQuery>(invalid).is_err());
+		}
+	}
+
+	#[test]
+	fn unsold_earnings_window_is_opt_in_and_validated() {
+		let query = |value: Value| from_value::<UnsoldDataQuery>(value).unwrap();
+		assert_eq!(query(json!({})).earnings_window(), Ok(None));
+		let window = query(json!({
+			"earnings_from": "2026-12-01T00:00:00Z",
+			"earnings_to": "2026-12-01T01:00:00+01:00"
+		}))
+		.earnings_window();
+		assert_eq!(window, Err(InvalidEarningsWindow), "same instant");
+		let window = query(json!({
+			"earnings_from": "2026-12-01T00:00:00Z",
+			"earnings_to": "2026-12-01T02:30:00+01:00"
+		}))
+		.earnings_window()
+		.unwrap()
+		.unwrap();
+		assert_eq!(window.elapsed_milliseconds(), 5_400_000);
+		assert!(window.contains(&window.from));
+		assert!(!window.contains(&window.to));
+		for invalid in [
+			json!({"earnings_from": "2026-12-01T00:00:00Z"}),
+			json!({"earnings_to": "2026-12-01T00:00:00Z"}),
+			json!({"earnings_from": "2026-12-01", "earnings_to": "2026-12-02"}),
+			json!({"earnings_from": "2026-12-02T00:00:00Z", "earnings_to": "2026-12-01T00:00:00Z"}),
+			json!({"earnings_from": "2026-12-01T00:00:00Z", "earnings_to": "2026-12-01T00:00:00.999Z"}),
+		] {
+			assert_eq!(query(invalid).earnings_window(), Err(InvalidEarningsWindow));
 		}
 	}
 

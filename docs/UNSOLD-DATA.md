@@ -97,6 +97,62 @@ Each sale compares its estimate, made before the sale, with the reported
 `BaseValue + Bonus` in `reported_minus_estimated`. `total_earnings` is reported
 on its own because it can be smaller than that sum.
 
+## Realized credits per hour
+
+A request with both `earnings_from` and `earnings_to` adds `realized_earnings`
+to the response. Without them the response is unchanged. Each bound is an RFC
+3339 game time, such as `2026-12-01T10:00:00Z`. The window includes its start
+and excludes its end, and it must be at least one second long. A single bound,
+another time format or a shorter window returns HTTP 400. Encode a positive
+zone offset as `%2B01:00` in a URL. A commander reset clears all earlier sales.
+
+```text
+GET /v1/commander/unsold-data?earnings_from=2026-12-01T10:00:00Z&earnings_to=2026-12-01T12:00:00Z
+```
+
+Every retained sale whose game time is in the window counts, whatever `view`,
+`offset` and `limit` say. Only what the game reported paying counts:
+
+| Sale | Credits |
+| --- | --- |
+| `SellExplorationData`, `MultiSellExplorationData` | `TotalEarnings` |
+| `SellOrganicData` | `Value + Bonus` of every species listed |
+
+No estimate or reference price is used. A sale without that amount is counted
+in `unknown_amount_sales`, as is a single organic sale whose species amounts
+overflow when added. If every amount in a group is unknown, its credits are
+null. A window containing no sales has zero recorded credits.
+
+`credits_per_hour` divides `credits` by the full window length in hours and
+rounds down. Only the displayed `window.elapsed_milliseconds` truncates to whole
+milliseconds. The window includes idle time as well as time before the first
+sale and after the last. `first_sale_at` and
+`last_sale_at` show where the sales fall. `window.ends_after_read_time` is true
+when the window reaches past the time of the read. Times in the response are
+UTC.
+
+An overflowing sum is null and sets `credits_overflowed`. A rate that exceeds
+64 bits is null and sets `rate_overflowed` without losing the known sum.
+
+`coverage.sales_may_be_missing` is true when a sale in the window may not be
+counted; `coverage.reasons` lists why:
+
+| Reason | Meaning |
+| --- | --- |
+| `transport_gap` | Journal records are missing in transport. |
+| `events_not_yet_processed` | Some received journal records still await processing. |
+| `sale_retention_limit` | Sales were dropped at the 256-sale limit. The window starts at or before `coverage.latest_omitted_sale_at`, or at least one omitted sale had no valid time. |
+| `sales_without_a_valid_time` | `coverage.sales_without_a_valid_time` retained sales have no valid game time and can't be placed. |
+| `malformed_sales` | A sale was too malformed to use. |
+| `unreadable_journal_lines` | A journal line could not be read and may have been a sale. |
+
+The last two cover the whole journal, because such a record has no usable
+time. `coverage.latest_omitted_sale_at` is null both when no sales were dropped
+and when a dropped sale has no valid time. In the latter case,
+`sale_retention_limit` appears in every window.
+`credits_are_lower_bound` is true when a sale may be missing or an
+amount is unknown. Sales made while no journal was captured are unknown.
+
 ## Request and response
 
 ```text

@@ -175,7 +175,7 @@ async fn a_reset_journal_verifies_nothing() {
 async fn requests_cannot_carry_broker_evidence() {
 	let temp = Temp::new();
 	let router = routes(&brokers_app(&temp), None);
-	let evidence = json!({"4": {"evidence": [{"type": "guardian", "source": "catalog",
+	let evidence = json!({"4": {"evidence": [{"type": "guardian", "source": "journal_unlock",
 		"observed_at": "2026-05-10T00:00:00Z"}]}});
 	for (kind, filter) in [
 		(
@@ -198,7 +198,8 @@ async fn requests_cannot_carry_broker_evidence() {
 		);
 	}
 	for kind in ["guardian", "human"] {
-		let query = json!({"center": [0, 0, 0], "filter": {"technology_broker_type": kind}});
+		let query = json!({"center": [0, 0, 0], "filter": {"technology_broker_type": kind,
+			"max_broker_evidence_age_hours": 720, "max_age_hours": 24}});
 		let response = call(&router, &format!("{API}/stations"), &query).await;
 		assert_eq!(
 			response.status(),

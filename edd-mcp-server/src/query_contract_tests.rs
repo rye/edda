@@ -25,6 +25,12 @@ fn station_search_offers_a_strict_broker_kind() {
 		schema["$defs"]["StationSearch"]["properties"]["technology_broker_type"].is_object(),
 		"{schema}"
 	);
+	let properties = &schema["$defs"]["StationSearch"]["properties"];
+	assert!(
+		properties["max_broker_evidence_age_hours"].is_object(),
+		"{schema}"
+	);
+	assert!(properties.get("broker_reports").is_none(), "{schema}");
 	let description = tool.description.as_deref().unwrap_or_default();
 	assert!(
 		description.contains("technology_broker_type"),

@@ -1,8 +1,8 @@
 //! Stations near a point.
 use crate::{
 	Found, Near,
-	broker::{BrokerReports, BrokerType, NO_BROKER_TYPES},
-	near::{Best, Otherwise, Shell, walk_or},
+	broker::{BrokerReports, BrokerType, MAX_BROKER_STATIONS, NO_BROKER_TYPES},
+	near::{Best, FEW, Otherwise, Shell, walk_or},
 	refuse,
 	terms::{codes, faction, goods, name_of, names_of},
 };
@@ -92,6 +92,10 @@ pub struct StationSearch {
 	/// unknown, stale or conflicting ones, are left out. Search `services` for
 	/// `technology_broker` to find brokers of either kind.
 	pub technology_broker_type: Option<BrokerType>,
+	/// The newest report of a broker's kind must be within so many hours, or the
+	/// broker is stale. Without it reports do not age: a station's broker does
+	/// not change kind by itself. `max_age_hours` does not apply to reports.
+	pub max_broker_evidence_age_hours: Option<i32>,
 	/// Reports of brokers that the server adds. A request cannot give them.
 	#[serde(skip)]
 	#[cfg_attr(feature = "schemars", schemars(skip))]
@@ -141,17 +145,20 @@ pub async fn find_stations(
 		.as_deref()
 		.cloned()
 		.unwrap_or_default();
-	let now = chrono::Utc::now();
 	for row in &mut found.rows {
-		add_broker(row, &reports, now, max_age(search));
+		add_broker(row, &reports, filter.now, evidence_age(search));
 	}
 	Ok(found)
 }
 
-/// How old a report may be, from `max_age_hours`.
-fn max_age(search: &StationSearch) -> Option<Duration> {
+// Verified stations are then read by ID, whatever the radius.
+#[allow(clippy::cast_possible_wrap, reason = "both are small constants")]
+const _: () = assert!(MAX_BROKER_STATIONS as i64 <= FEW);
+
+/// How old the newest report of a broker may be.
+fn evidence_age(search: &StationSearch) -> Option<Duration> {
 	search
-		.max_age_hours
+		.max_broker_evidence_age_hours
 		.map(|hours| Duration::from_secs(u64::try_from(hours.max(0)).unwrap_or(0) * 3600))
 }
 
@@ -181,7 +188,7 @@ fn verified_brokers(
 ) -> Option<Vec<i64>> {
 	let kind = search.technology_broker_type?;
 	let reports = search.broker_reports.as_ref()?;
-	Some(reports.verified(kind, now, max_age(search)))
+	Some(reports.verified(kind, now, evidence_age(search)))
 }
 
 /// Refuses what cannot be answered, before anything is read.
@@ -208,11 +215,14 @@ pub(crate) struct Filter {
 	faction: Option<i32>,
 	/// The stations with a verified broker of the kind asked for, if one is.
 	brokers: Option<Vec<i64>>,
+	/// When the reports were judged. Rows are described as of the same time.
+	now: chrono::DateTime<chrono::Utc>,
 }
 
 impl Filter {
 	pub async fn new(db: &mut PgConnection, search: &StationSearch) -> Result<Self> {
 		check(search)?;
+		let now = chrono::Utc::now();
 		let mut services = codes(db, &STATION_SERVICE, &search.services).await?;
 		let trader = match search.material_trader {
 			Some(trader) => {
@@ -265,14 +275,15 @@ impl Filter {
 				Some(name) => Some(faction(db, name).await?),
 				None => None,
 			},
-			brokers: verified_brokers(search, chrono::Utc::now()),
+			brokers: verified_brokers(search, now),
+			now,
 			search: search.clone(),
 		})
 	}
 
 	/// A statement for the IDs of the stations with the modules and ships, or
-	/// with a verified broker, if any are asked for. Those are found at any
-	/// distance, before the nearest are chosen.
+	/// with a verified broker, if any are asked for. If the walk runs out of
+	/// time, those few are read in the whole radius at once.
 	fn few(&self) -> Option<QueryBuilder<Postgres>> {
 		(!self.modules.is_empty() || !self.ships.is_empty() || self.brokers.is_some()).then(|| {
 			let mut query = QueryBuilder::new("SELECT t.id FROM galaxy.station AS t WHERE true");
@@ -447,6 +458,7 @@ mod tests {
 			economies: Vec::new(),
 			faction: None,
 			brokers: verified_brokers(search, now()),
+			now: now(),
 		}
 	}
 
@@ -508,15 +520,20 @@ mod tests {
 	fn only_verified_stations_are_selected_before_the_nearest() {
 		assert_eq!(filter(&strict(BrokerType::Guardian)).brokers, Some(vec![4]));
 		assert_eq!(filter(&strict(BrokerType::Human)).brokers, Some(vec![1, 3]));
-		let aged = StationSearch {
+		let fresh_rows = StationSearch {
 			max_age_hours: Some(24),
 			..strict(BrokerType::Human)
 		};
 		assert_eq!(
-			filter(&aged).brokers,
-			Some(vec![]),
-			"both reports are older"
+			filter(&fresh_rows).brokers,
+			Some(vec![1, 3]),
+			"the age of the station rows does not age the reports"
 		);
+		let aged = StationSearch {
+			max_broker_evidence_age_hours: Some(24 * 14),
+			..strict(BrokerType::Human)
+		};
+		assert_eq!(filter(&aged).brokers, Some(vec![3]), "station 1 is older");
 		let generic = StationSearch {
 			services: vec!["technology_broker".into()],
 			broker_reports: Some(Arc::new(fixtures::reports())),
@@ -536,6 +553,23 @@ mod tests {
 		guardian.push(&mut query);
 		let sql = query.sql();
 		assert!(sql.as_str().contains("t.id = ANY("), "{}", sql.as_str());
+		// Without IDs of its own, as when walking the map.
+		let shell = Shell::whole(&Near {
+			center: [0.0; 3],
+			radius_ly: 100.0,
+			limit: 1,
+		});
+		let statement = guardian.statement(1, &shell);
+		let sql = statement.sql();
+		let sql = sql.as_str();
+		let (condition, limit) = (
+			sql.find("t.id = ANY(").unwrap(),
+			sql.find(" LIMIT ").unwrap(),
+		);
+		assert!(
+			condition < limit,
+			"the condition comes before the limit: {sql}"
+		);
 	}
 
 	#[test]
@@ -551,7 +585,7 @@ mod tests {
 			unknown,
 			Some(
 				json!({"type": null, "status": "unknown", "observed_at": null,
-				"evidence": [], "observed_unlocks": []})
+				"contradicted": false, "evidence": [], "observed_unlocks": []})
 			)
 		);
 		let superseded = describe(json!({"id": "1", "services": ["technology_broker"]})).unwrap();
@@ -559,7 +593,11 @@ mod tests {
 			(&superseded["type"], &superseded["status"]),
 			(&json!("human"), &json!("verified"))
 		);
+		assert_eq!(superseded["contradicted"], true);
 		assert_eq!(superseded["evidence"][1]["type"], "guardian");
+		let mut stale = json!({"id": "1", "services": ["technology_broker"]});
+		add_broker(&mut stale, &reports, now(), Some(Duration::from_hours(24)));
+		assert_eq!(stale["technology_broker"]["status"], "stale");
 		let guardian = describe(json!({"id": "4", "services": null})).unwrap();
 		assert_eq!(
 			guardian["status"], "verified",

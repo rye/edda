@@ -1,10 +1,11 @@
 //! Which kind of technology broker a station has, and how sure that is.
 //!
-//! Only what the game itself shows says what a broker is: the catalog that the
-//! broker offers, or the `BrokerType` of a `TechnologyBroker` journal event, which
-//! the game writes when a commander unlocks something there. The economy, the
+//! Only what the game itself shows says what a broker is. The one input that
+//! records it is the `BrokerType` of a `TechnologyBroker` journal event, which the
+//! game writes when a commander unlocks something there. The economy, the
 //! allegiance, the generic `technology_broker` service and modules for sale after
 //! an unlock say nothing about it, and neither does a label that somebody copied.
+//! A catalog seen in game without an unlock is recorded nowhere.
 //!
 //! No source that the galaxy tables are filled from reports the kind. Station dumps
 //! and EDDN `Docked` events list the service only. The only reports are the
@@ -26,15 +27,17 @@ pub enum BrokerType {
 	Human,
 }
 
-/// Where a report of the kind came from. Only these count.
+/// Where a report of the kind came from. There is one source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrokerSource {
 	/// The `BrokerType` of a `TechnologyBroker` journal event.
 	JournalUnlock,
-	/// The catalog of the broker, seen in game.
-	Catalog,
 }
+
+/// The most stations that reports may name. A strict search then reads the
+/// stations by ID instead of walking the map.
+pub const MAX_BROKER_STATIONS: usize = 1_000;
 
 /// One report of the kind of a broker.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -49,11 +52,12 @@ pub struct BrokerEvidence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BrokerStatus {
-	/// The newest report says so, and none as new says otherwise.
+	/// The newest report says so, and none as new says otherwise. Older reports
+	/// may disagree; then the verdict is `contradicted`.
 	Verified,
 	/// Nobody reported the kind.
 	Unknown,
-	/// The newest report is older than the search allows.
+	/// The newest report is older than `max_broker_evidence_age_hours`.
 	Stale,
 	/// Reports as new as each other disagree.
 	Conflicting,
@@ -68,6 +72,9 @@ pub struct BrokerVerdict {
 	pub status: BrokerStatus,
 	/// When the newest report was made.
 	pub observed_at: Option<DateTime<Utc>>,
+	/// Whether an older report names the other kind. The newest report wins, and
+	/// the older one stays in `evidence`.
+	pub contradicted: bool,
 	/// Every report, newest first, older contradicted ones too.
 	pub evidence: Vec<BrokerEvidence>,
 }
@@ -95,6 +102,7 @@ pub fn judge(
 			broker_type: None,
 			status: BrokerStatus::Unknown,
 			observed_at: None,
+			contradicted: false,
 			evidence,
 		};
 	};
@@ -104,6 +112,7 @@ pub fn judge(
 		.iter()
 		.take_while(|report| report.observed_at == at)
 		.all(|report| report.broker_type == kind);
+	let contradicted = agree && evidence.iter().any(|report| report.broker_type != kind);
 	let stale = max_age.is_some_and(|age| {
 		chrono::Duration::from_std(age).is_ok_and(|age| now.signed_duration_since(at) > age)
 	});
@@ -116,6 +125,7 @@ pub fn judge(
 		broker_type,
 		status,
 		observed_at: Some(at),
+		contradicted,
 		evidence,
 	}
 }
@@ -193,7 +203,7 @@ pub(crate) const NO_BROKER_TYPES: &str = "no source of broker reports is availab
 #[cfg(test)]
 pub(crate) mod fixtures {
 	use super::*;
-	use BrokerSource::{Catalog, JournalUnlock};
+	use BrokerSource::JournalUnlock;
 	use BrokerType::{Guardian, Human};
 
 	pub const NOW: &str = "2026-06-01T00:00:00Z";
@@ -207,23 +217,23 @@ pub(crate) mod fixtures {
 	}
 
 	/// By station ID, nearest first: an old Guardian report contradicted by a
-	/// newer Human catalog, a broker of unknown kind, a known Human and a known
+	/// newer Human one, a broker of unknown kind, a known Human and a known
 	/// Guardian broker.
 	pub fn brokers() -> Vec<(i64, &'static str, Vec<BrokerEvidence>)> {
 		vec![
 			(
 				1,
-				"stale guardian, newer human catalog",
+				"stale guardian, newer human",
 				vec![
 					report(Guardian, JournalUnlock, "2025-01-01T00:00:00Z"),
-					report(Human, Catalog, "2026-05-01T00:00:00Z"),
+					report(Human, JournalUnlock, "2026-05-01T00:00:00Z"),
 				],
 			),
 			(2, "generic, kind unknown", vec![]),
 			(
 				3,
 				"known human",
-				vec![report(Human, Catalog, "2026-05-20T00:00:00Z")],
+				vec![report(Human, JournalUnlock, "2026-05-20T00:00:00Z")],
 			),
 			(
 				4,
@@ -289,7 +299,7 @@ mod tests {
 			(BrokerType::Guardian, vec!["known guardian"]),
 			(
 				BrokerType::Human,
-				vec!["stale guardian, newer human catalog", "known human"],
+				vec!["stale guardian, newer human", "known human"],
 			),
 		] {
 			let strict: Vec<_> = all
@@ -302,11 +312,13 @@ mod tests {
 	}
 
 	#[test]
-	fn a_newer_catalog_supersedes_an_older_label() {
+	fn a_newer_report_supersedes_an_older_one_and_says_so() {
 		let (_, _, evidence) = &fixtures()[0];
 		let verdict = judge(evidence, at(NOW), None);
 		assert_eq!(verdict.status, BrokerStatus::Verified);
 		assert_eq!(verdict.broker_type, Some(BrokerType::Human));
+		assert!(verdict.contradicted);
+		assert!(!judge(&fixtures()[3].2, at(NOW), None).contradicted);
 		assert!(!verdict.is_verified(BrokerType::Guardian));
 		assert_eq!(verdict.observed_at, Some(at("2026-05-01T00:00:00Z")));
 		assert_eq!(verdict.evidence.len(), 2, "the old report stays visible");
@@ -319,12 +331,13 @@ mod tests {
 		let unknown = judge(&[], now, None);
 		assert_eq!(
 			serde_json::to_value(&unknown).unwrap(),
-			serde_json::json!({"type": null, "status": "unknown", "observed_at": null, "evidence": []})
+			serde_json::json!({"type": null, "status": "unknown", "observed_at": null,
+				"contradicted": false, "evidence": []})
 		);
 		let day = Duration::from_hours(24);
 		let old = [report(
 			BrokerType::Guardian,
-			BrokerSource::Catalog,
+			BrokerSource::JournalUnlock,
 			"2026-05-01T00:00:00Z",
 		)];
 		let stale = judge(&old, now, Some(day));
@@ -335,11 +348,12 @@ mod tests {
 		let time = "2026-05-30T00:00:00Z";
 		let split = [
 			report(BrokerType::Guardian, BrokerSource::JournalUnlock, time),
-			report(BrokerType::Human, BrokerSource::Catalog, time),
+			report(BrokerType::Human, BrokerSource::JournalUnlock, time),
 		];
 		let conflicting = judge(&split, now, None);
 		assert_eq!(conflicting.status, BrokerStatus::Conflicting);
 		assert_eq!(conflicting.broker_type, None);
+		assert!(!conflicting.contradicted, "conflicting says more");
 		for kind in [BrokerType::Guardian, BrokerType::Human] {
 			assert!(!conflicting.is_verified(kind));
 		}

@@ -972,7 +972,7 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 				station(vec![
 					report(
 						BrokerType::Human,
-						BrokerSource::Catalog,
+						BrokerSource::JournalUnlock,
 						"2026-05-01T00:00:00Z",
 					),
 					report(
@@ -986,7 +986,7 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 				3,
 				station(vec![report(
 					BrokerType::Human,
-					BrokerSource::Catalog,
+					BrokerSource::JournalUnlock,
 					"2026-05-20T00:00:00Z",
 				)]),
 			),
@@ -1019,6 +1019,11 @@ async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
 		assert!(found.search_complete, "{kind:?}");
 		assert_eq!(ids(&found), expected, "{kind:?}");
 		assert_eq!(found.rows[0]["technology_broker"]["status"], "verified");
+		let contradicted = kind == BrokerType::Human;
+		assert_eq!(
+			found.rows[0]["technology_broker"]["contradicted"],
+			contradicted
+		);
 	}
 	let generic = StationSearch {
 		services: vec!["technology_broker".into()],

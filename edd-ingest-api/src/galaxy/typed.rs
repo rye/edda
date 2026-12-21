@@ -38,12 +38,15 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
 			start.answer(found, None)
 		}};
-		// A search with a station filter, which may ask for a kind of broker.
+		// A search with a station filter, which may ask for a kind of broker. The
+		// reports are read before a galaxy connection is taken.
 		($find:path, $filter:ty, $station:expr, $rows_name_brokers:expr) => {{
-			let mut start = Start::<$filter>::new(&state, body).await?;
+			let mut request: Around<$filter> = read(body)?;
+			check_place(&request)?;
 			let station: fn(&mut $filter) -> &mut StationSearch = $station;
 			let evidence =
-				add_brokers(&state, station(&mut start.filter), $rows_name_brokers).await?;
+				add_brokers(&state, station(&mut request.filter), $rows_name_brokers).await?;
+			let mut start = Start::with(&state, request).await?;
 			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
 			start.answer(found, evidence)
 		}};
@@ -177,6 +180,13 @@ pub(super) async fn connect(state: &Galaxy) -> Result<PoolConnection<Postgres>, 
 	}
 }
 
+fn check_place<T>(request: &Around<T>) -> Result<(), Error> {
+	if request.center.is_some() && request.near_system.is_some() {
+		return Err(refused("give either center or near_system"));
+	}
+	Ok(())
+}
+
 /// A search near a place, ready to run.
 struct Start<T> {
 	db: PoolConnection<Postgres>,
@@ -191,9 +201,12 @@ impl<T: DeserializeOwned + Default> Start<T> {
 	/// Finds the place that the request names.
 	async fn new(state: &Galaxy, body: &[u8]) -> Result<Self, Error> {
 		let request: Around<T> = read(body)?;
-		if request.center.is_some() && request.near_system.is_some() {
-			return Err(refused("give either center or near_system"));
-		}
+		check_place(&request)?;
+		Self::with(state, request).await
+	}
+
+	/// Finds the place that a request read already names.
+	async fn with(state: &Galaxy, request: Around<T>) -> Result<Self, Error> {
 		let mut db = connect(state).await?;
 		let (center, context) = if let Some(name) = &request.near_system {
 			let place = search::locate(&mut db, name)

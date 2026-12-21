@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 
 /// Stations kept. Unlocks happen at few, so this is far more than a journal has.
-pub(crate) const MAX_STATIONS: usize = 1024;
+/// A strict station search reads this many stations by ID at most.
+pub(crate) const MAX_STATIONS: usize = edd_galaxy_search::MAX_BROKER_STATIONS;
 /// Reports of the kind kept for each station, the newest.
 pub(crate) const MAX_REPORTS: usize = 16;
 /// Unlocked items kept for each station, the newest.
@@ -183,7 +184,10 @@ impl Brokers {
 				"processed_through": processed.to_string(),
 				"received_through": received.to_string(),
 				"transport_gap": gap,
-				"reports_may_be_missing": gap || self.missed.is_some(),
+				"reports_may_be_missing": gap
+					|| self.missed.is_some()
+					|| omitted.stations > 0
+					|| omitted.market_ids_out_of_range > 0,
 				"omitted": omitted,
 				"limits": {"stations": MAX_STATIONS, "reports": MAX_REPORTS, "unlocks": MAX_UNLOCKS},
 				"caveat": "The journal reports a broker's kind only where this commander unlocked something. Other brokers are unknown, not absent. observed_unlocks lists what was unlocked and when, not what the broker or Outfitting offers now.",
@@ -327,6 +331,8 @@ mod tests {
 			MAX_EVENT_ITEMS * events - MAX_UNLOCKS
 		);
 		assert_eq!(omitted["stations"], 2);
+		assert_eq!(reports.coverage["reports_may_be_missing"], true);
+		assert_eq!(reports.coverage["limits"]["stations"], MAX_STATIONS);
 	}
 
 	#[test]
@@ -336,5 +342,6 @@ mod tests {
 		let reports = brokers.reports(1, 1, false);
 		assert!(reports.stations.is_empty());
 		assert_eq!(reports.coverage["omitted"]["market_ids_out_of_range"], 1);
+		assert_eq!(reports.coverage["reports_may_be_missing"], true);
 	}
 }

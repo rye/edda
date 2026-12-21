@@ -48,6 +48,8 @@ pub(crate) struct Indexes {
 	pub missions: edd_commander::missions::Missions,
 	/// Private: never written to the public galaxy tables.
 	pub brokers: crate::technology_brokers::Brokers,
+	/// Private: genera analyzed on bodies, for searches that hide finished ones.
+	pub organics: crate::analyzed_organics::AnalyzedOrganics,
 	/// Scanned bodies, and the survey of the current system.
 	pub scans: BodyScans,
 }
@@ -69,12 +71,14 @@ impl Indexes {
 			self.ships.apply(event, stored.record.sequence);
 			self.missions.apply(event, stored.record.sequence);
 			self.brokers.apply(event, stored.record.sequence);
+			self.organics.apply(event, stored.record.sequence);
 			self.scans.apply(event, stored.record.sequence);
 		} else {
 			self.unsold.unreadable_line();
 			self.ships.unreadable_line(stored.record.sequence);
 			self.missions.unreadable_line(stored.record.sequence);
 			self.brokers.unreadable_line(stored.record.sequence);
+			self.organics.unreadable_line(stored.record.sequence);
 			self.scans.unreadable_line(stored.record.sequence);
 		}
 		Ok(())
@@ -134,6 +138,7 @@ mod tests {
 			ships: _,
 			missions: _,
 			brokers: _,
+			organics: _,
 			scans: _,
 		} = Indexes::default();
 	}

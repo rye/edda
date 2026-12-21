@@ -9,6 +9,7 @@ mod galaxy_tools;
 mod game_file;
 mod http;
 mod hydration;
+mod market_diff;
 mod performance;
 mod preflight;
 mod private_api;

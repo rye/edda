@@ -43,6 +43,30 @@ impl Bridge {
 		let body = bounded_json(response, 16_384).await.ok();
 		anyhow::bail!("{}", search_error(status, body.as_ref()))
 	}
+	/// Reads a private endpoint and relays only the listed refusal codes from
+	/// a failed response; any other failure withholds the response body.
+	pub(crate) async fn get_relaying(
+		&self,
+		url: reqwest::Url,
+		codes: &[(StatusCode, &str)],
+	) -> Result<Value> {
+		let _permit = self
+			.slots
+			.clone()
+			.try_acquire_owned()
+			.context("too many concurrent bridge calls")?;
+		let response = self
+			.send(self.http.get(url))
+			.await
+			.context("server request failed")?;
+		let status = response.status();
+		if status.is_success() {
+			return bounded_json(response, MAX_HTTP_BYTES).await;
+		}
+		let body = bounded_json(response, 4096).await.ok();
+		anyhow::bail!("{}", relayed_error(status, body.as_ref(), codes))
+	}
+
 	async fn json_response(&self, request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
 		let response = self.send(request).await.context("server request failed")?;
 		ensure!(
@@ -81,6 +105,14 @@ impl Bridge {
 		bounded_json(response, MAX_HTTP_BYTES)
 			.await
 			.map_err(|_| "invalid_response".to_owned())
+	}
+}
+
+fn relayed_error(status: StatusCode, body: Option<&Value>, codes: &[(StatusCode, &str)]) -> String {
+	let code = body.and_then(|body| body["error"].as_str());
+	match code {
+		Some(code) if codes.contains(&(status, code)) => code.to_owned(),
+		_ => format!("server returned HTTP {status}; response body withheld"),
 	}
 }
 
@@ -158,6 +190,28 @@ async fn bounded_json(mut response: Response, limit: usize) -> Result<Value> {
 mod tests {
 	use super::*;
 	use serde_json::json;
+
+	#[test]
+	fn relayed_errors_preserve_only_listed_codes_and_status() {
+		let codes = [(StatusCode::CONFLICT, "different_markets")];
+		let conflict = Some(json!({"error":"different_markets"}));
+		assert_eq!(
+			relayed_error(StatusCode::CONFLICT, conflict.as_ref(), &codes),
+			"different_markets"
+		);
+		assert_eq!(
+			relayed_error(StatusCode::BAD_REQUEST, conflict.as_ref(), &codes),
+			"server returned HTTP 400 Bad Request; response body withheld"
+		);
+		assert_eq!(
+			relayed_error(
+				StatusCode::CONFLICT,
+				Some(&json!({"error":"private_detail"})),
+				&codes
+			),
+			"server returned HTTP 409 Conflict; response body withheld"
+		);
+	}
 
 	#[test]
 	fn scan_http_errors_preserve_only_recognized_codes_and_status() {

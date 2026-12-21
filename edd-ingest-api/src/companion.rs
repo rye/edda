@@ -70,6 +70,7 @@ fn file_routes(files: Files) -> Router {
 	)
 	.route("/v1/commander/files/{name}", get(read))
 	.route("/v1/commander/market-snapshots", get(list_markets))
+	.route("/v1/commander/market-snapshots/diff", get(diff_markets))
 	.route("/v1/commander/market-snapshots/{id}", get(read_market))
 	.layer(DefaultBodyLimit::max(MAX_BATCH_BYTES))
 	.with_state(files)
@@ -306,19 +307,19 @@ async fn read_routes(
 	Ok(Json(result))
 }
 
-async fn market_read(
+async fn market_read<E: From<Error> + Send + 'static>(
 	files: Files,
 	headers: HeaderMap,
-	operation: impl FnOnce(&crate::market_history::History) -> Result<Value, Error> + Send + 'static,
+	operation: impl FnOnce(&crate::market_history::History) -> Result<Value, E> + Send + 'static,
 ) -> Result<
 	(
 		[(axum::http::header::HeaderName, &'static str); 1],
 		Json<Value>,
 	),
-	Error,
+	E,
 > {
 	if !files.credentials.reader.authorizes(&headers) {
-		return Err((StatusCode::UNAUTHORIZED, "unauthorized"));
+		return Err((StatusCode::UNAUTHORIZED, "unauthorized").into());
 	}
 	let permit = files
 		.reads
@@ -352,6 +353,62 @@ async fn list_markets(
 		history
 			.list(&query)
 			.map_err(|_| (StatusCode::BAD_REQUEST, "invalid market query"))
+	})
+	.await
+}
+
+/// A market comparison refusal with a machine-readable code.
+struct DiffError(StatusCode, &'static str);
+
+impl From<Error> for DiffError {
+	fn from((status, _): Error) -> Self {
+		let code = match status {
+			StatusCode::UNAUTHORIZED => "unauthorized",
+			StatusCode::TOO_MANY_REQUESTS => "market_reads_busy",
+			_ => "market_history_unavailable",
+		};
+		Self(status, code)
+	}
+}
+
+impl From<crate::market_diff::Refusal> for DiffError {
+	fn from(refusal: crate::market_diff::Refusal) -> Self {
+		use crate::market_diff::Refusal;
+		let status = match refusal {
+			Refusal::Invalid => StatusCode::BAD_REQUEST,
+			Refusal::NotFound => StatusCode::NOT_FOUND,
+			Refusal::DifferentMarkets => StatusCode::CONFLICT,
+			Refusal::Unreadable => StatusCode::UNPROCESSABLE_ENTITY,
+		};
+		Self(status, refusal.code())
+	}
+}
+
+impl axum::response::IntoResponse for DiffError {
+	fn into_response(self) -> axum::response::Response {
+		(
+			self.0,
+			[(axum::http::header::CACHE_CONTROL, "no-store")],
+			Json(json!({"error": self.1})),
+		)
+			.into_response()
+	}
+}
+
+async fn diff_markets(
+	State(files): State<Files>,
+	headers: HeaderMap,
+	query: Result<Query<crate::market_diff::Query>, axum::extract::rejection::QueryRejection>,
+) -> Result<
+	(
+		[(axum::http::header::HeaderName, &'static str); 1],
+		Json<Value>,
+	),
+	DiffError,
+> {
+	market_read(files, headers, move |history| {
+		let Query(query) = query.map_err(|_| crate::market_diff::Refusal::Invalid)?;
+		Ok(crate::market_diff::diff(history, &query)?)
 	})
 	.await
 }
@@ -547,6 +604,134 @@ mod tests {
 		)
 		.unwrap();
 		assert_eq!(view["snapshot"]["content"], snapshot.content);
+		fs::remove_dir_all(root).unwrap();
+	}
+
+	/// Routes over three retained snapshots: two of market 1, one of market 2.
+	fn diff_fixture(root: &std::path::Path) -> (Router, Vec<String>) {
+		let credentials = Credentials::new(
+			"synthetic-collector-audience-token",
+			"synthetic-reader-audience-token",
+			None,
+			false,
+		)
+		.unwrap();
+		let files = open_files(root.to_path_buf(), credentials, "gaspra".into()).unwrap();
+		let mut ids = Vec::new();
+		for (market, time) in [
+			(1, "2026-10-31T22:00:00Z"),
+			(1, "2026-10-31T23:00:00Z"),
+			(2, "2026-10-31T23:30:00Z"),
+		] {
+			let content = json!({"MarketID":market,"timestamp":time,"Items":[{"Name":"gold","Stock":market}]}).to_string();
+			let sha256 = format!("{:x}", Sha256::digest(content.as_bytes()));
+			let snapshot = CompanionSnapshot {
+				schema_version: 1,
+				collector_id: "gaspra".into(),
+				name: "Market.json".into(),
+				captured_at_unix: 10,
+				content,
+				sha256: sha256.clone(),
+			};
+			files
+				.history
+				.lock()
+				.unwrap()
+				.capture(&json!({"snapshot":snapshot,"received_at_unix":20}))
+				.unwrap();
+			ids.push(sha256);
+		}
+		(file_routes(files), ids)
+	}
+
+	async fn call(app: &Router, path: String, token: &str) -> (StatusCode, Value) {
+		let request = Request::get(path)
+			.header("Authorization", format!("Bearer {token}"))
+			.body(Body::empty())
+			.unwrap();
+		let response = app.clone().oneshot(request).await.unwrap();
+		let status = response.status();
+		let body = to_bytes(response.into_body(), MAX_BATCH_BYTES)
+			.await
+			.unwrap();
+		(status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+	}
+
+	#[tokio::test]
+	async fn market_diff_route_is_reader_only_and_reports_refusal_codes() {
+		let root =
+			std::env::temp_dir().join(format!("edd-market-diff-api-{}", uuid::Uuid::new_v4()));
+		let (app, ids) = diff_fixture(&root);
+		let call = |path: String, token: &'static str| {
+			let app = app.clone();
+			async move { call(&app, path, token).await }
+		};
+		let reader = "synthetic-reader-audience-token";
+		let (status, view) = call(
+			"/v1/commander/market-snapshots/diff?market_id=1".into(),
+			reader,
+		)
+		.await;
+		assert_eq!(status, StatusCode::OK);
+		assert_eq!(view["status"], "compared");
+		assert_eq!(
+			(&view["from"]["snapshot_id"], &view["to"]["snapshot_id"]),
+			(&json!(ids[0]), &json!(ids[1]))
+		);
+		let (status, view) = call(
+			format!(
+				"/v1/commander/market-snapshots/diff?from={}&to={}",
+				ids[0], ids[2]
+			),
+			reader,
+		)
+		.await;
+		assert_eq!(
+			(status, view),
+			(StatusCode::CONFLICT, json!({"error":"different_markets"}))
+		);
+		let (status, view) = call(
+			"/v1/commander/market-snapshots/diff?market_id=2".into(),
+			reader,
+		)
+		.await;
+		assert_eq!(
+			(status, &view["status"]),
+			(StatusCode::OK, &json!("insufficient_history"))
+		);
+		let (status, view) = call(
+			"/v1/commander/market-snapshots/diff?market_id=1&unknown=1".into(),
+			reader,
+		)
+		.await;
+		assert_eq!(
+			(status, view),
+			(
+				StatusCode::BAD_REQUEST,
+				json!({"error":"invalid_market_diff_query"})
+			)
+		);
+		let (status, view) = call(
+			format!("/v1/commander/market-snapshots/diff?to={}", "f".repeat(64)),
+			reader,
+		)
+		.await;
+		assert_eq!(
+			(status, view),
+			(
+				StatusCode::NOT_FOUND,
+				json!({"error":"market_snapshot_not_found"})
+			)
+		);
+		let (status, view) = call(
+			"/v1/commander/market-snapshots/diff?market_id=1".into(),
+			"synthetic-collector-audience-token",
+		)
+		.await;
+		assert_eq!(
+			(status, view),
+			(StatusCode::UNAUTHORIZED, json!({"error":"unauthorized"}))
+		);
 		fs::remove_dir_all(root).unwrap();
 	}
 }

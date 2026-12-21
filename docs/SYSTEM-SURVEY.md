@@ -36,8 +36,8 @@ visits still count after a return.
 - `bodies_found` counts the stars and planets with a `Scan` of any kind, so it
   compares with `body_count`. `stars` and `planets` split it.
 - `found_by` splits it again by the most direct scan of each body:
-  `detailed_scan` (`ScanType` `Detailed`), `auto_scan` (`AutoScan` or `Basic`), `nav_beacon` (`NavBeacon` or
-  `NavBeaconDetail`) and `other_scan`.
+  `detailed_scan` (`ScanType` `Detailed`), `auto_scan` (`AutoScan` or `Basic`),
+  `nav_beacon` (`NavBeacon` or `NavBeaconDetail`) and `other_scan`.
 - `planets_mapped` counts planets with `SAAScanComplete`, and `rings_mapped`
   the rings. `belt_clusters` counts scanned belt clusters. `unclassified` counts
   bodies scanned or mapped whose kind the event doesn't give. None of these
@@ -46,11 +46,11 @@ visits still count after a return.
   `FSSAllBodiesFound` is captured, or with `complete_by: count` when
   `bodies_found` reaches `body_count`. Otherwise it is `false` with a body count
   and `null` without one. A navigation beacon can complete the count without a
-  scan by the commander; `found_by` shows it.
-- `all_bodies_found.count`, `nav_beacon.count` and `non_body_count` are `null`
-  when the event lacks a usable number. A malformed `Count` or `NumBodies`
-  cannot establish a new completion or beacon report. When a valid completion
-  follows a missed scan, `bodies_found` still counts only captured scans.
+  scan by the commander. Check `found_by` for the source.
+- `non_body_count` is `null` without a usable `NonBodyCount`. A malformed
+  `Count` or `NumBodies` cannot establish a new completion or beacon report.
+  When a valid completion follows a missed scan, `bodies_found` still counts
+  only captured scans.
   With a known total, `bodies_not_found` then becomes zero.
 
 ## Lost and malformed records
@@ -61,9 +61,10 @@ visits still count after a return.
 | `survey.may_be_outdated` | A lost record may have held a scan or a count of this system, or a body did not fit the bound. | A later `FSSAllBodiesFound` for the system |
 | `survey.mapped_may_be_outdated` | The same for mappings. | A commander reset |
 
-A transport gap or a backlog of unprocessed records sets all three. A lost record is a line that cannot be read, an
-event of a kind read here without the fields it needs, or a `Scan` without a
-system address or body ID. A malformed arrival makes the position unknown until the next arrival.
+A transport gap or a backlog of unprocessed records sets all three flags.
+Lost records include unreadable lines and events missing required fields,
+such as a `Scan` without a system address or body ID. A malformed arrival
+makes the position unknown until the next arrival.
 Other malformed records affect the named system or the current one if unnamed.
 An unreadable line may include a late scan, so it affects both the current
 system and the one just left. Before any arrival it waits for the next one.

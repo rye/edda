@@ -211,3 +211,17 @@ async fn system_survey_replays_a_late_torn_record_like_incremental_ingest() {
 	let rebuilt = router(query_test_app(&temp));
 	assert_eq!(read(&rebuilt, "").await, before);
 }
+
+#[test]
+fn system_survey_marks_processing_lag_even_without_a_transport_gap() {
+	let mut scans = edd_commander::body_scans::BodyScans::default();
+	scans.apply(&json!({"event":"Location","SystemAddress":7}), 1);
+	for (received, pending) in [(2, true), (1, false)] {
+		let view = crate::system_survey::view(&scans, 1, received, false);
+		assert_eq!(view["coverage"]["transport_gap"], false);
+		assert_eq!(view["coverage"]["current_system_may_be_outdated"], pending);
+		let survey = &view["current_system"]["survey"];
+		assert_eq!(survey["may_be_outdated"], pending);
+		assert_eq!(survey["mapped_may_be_outdated"], pending);
+	}
+}

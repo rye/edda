@@ -1,7 +1,7 @@
 # Cognitive-complexity report
 
-This report-only pass extends the enforced pedantic gate with Clippy's
-`cognitive_complexity` lint. It does not change lint policy. The default
+This report runs Clippy's `cognitive_complexity` lint alongside the existing
+pedantic checks. The lint remains advisory. The default
 threshold is 25, and no `clippy.toml` overrides it.
 
 ## Reproduce
@@ -20,20 +20,22 @@ collect the diagnostics for sorting.
 
 ## Coverage
 
-- Commit `1d623d76a7afd0ab9efedca28f68fa97267c7e4e`, Rust and Clippy 1.100.0
+- Commit `1d623d76a7afd0ab9efedca28f68fa97267c7e4e`, Rust 1.100.0
   (the `mise.toml` version), macOS `aarch64-apple-darwin`, default features.
 - The pass checked all 43 workspace packages: 42 libraries in normal and test
   mode, 152 test targets, 5 examples and the `eddington` binary. It exited 0.
 - All 38 diagnostics were `cognitive_complexity`. No other pedantic warning
-  remains. The 38 diagnostics cover 28 distinct functions, because some test
-  support modules compile into more than one target.
+  remains. Counting each function once by its source location gives 28
+  distinct functions.
 - Code behind `cfg(windows)`, `cfg(target_os = "linux")` and other non-macOS
   conditions was not compiled. That includes parts of `edd-collector`,
   `edd-files`, `edd-events-client` audio and the platform branches in
   `edd-galaxy-sync`, `edd-commander` and `edd-pg-session`. CI's Ubuntu Clippy
-  pass checks the Linux branches with pedantic only. The Windows CI job builds the collector without running Clippy.
+  pass checks the Linux branches with pedantic only. The Windows CI job
+  builds the collector without running Clippy.
 - Panic review covered only the ten production functions below. It is not a
-  workspace-wide panic audit.
+  workspace-wide panic audit. The non-Unix branch of `audit` was excluded.
+  Line references use the commit above.
 
 ## Production findings, by priority
 
@@ -43,7 +45,7 @@ steps together. Score is Clippy's cognitive complexity.
 
 | Priority | Score | Function | Assessment |
 |---|---:|---|---|
-| 1 | 56 | [`dispatch`](../edd-galaxy-sync/src/cli.rs#L454) | Contains the one reachable panic found (below). The 604-line dispatch could hand each subcommand to its own function. |
+| 1 | 56 | [`dispatch`](../edd-galaxy-sync/src/cli.rs#L454) | Contains the one reachable panic found (below). The dispatch function could hand each subcommand to its own function. |
 | 2 | 75 | [`load_extract_inner`](../edd-catalog/src/lib.rs#L204) | Highest production score. Manifest and quarantine validation, coverage classification and SQL writes share one function. Splitting validation from the transaction would let it be tested without PostgreSQL. |
 | 3 | 55 | [`audit`](../edd-commander/src/backup.rs#L409) | Backup audit runs several independent consistency checks in sequence. Separate check functions would make each failure testable on its own. |
 | 4 | 43 | [`configure_roles_checked`](../edd-runtime/src/roles.rs#L511) | Ordered preflight, migration, grant and postflight steps. Refactor only when touching it. |
@@ -69,7 +71,7 @@ attributes parsed one occurrence as 3 values and two occurrences as 6.
 Proposal: declare the option with `ArgAction::Set` so clap rejects a repeat,
 or return an error instead of calling `expect`.
 
-The other panic sites in these functions are guarded by local invariants:
+The other panic sites depend on local invariants and SQL result shapes.
 
 - `load_extract_inner`: `as_array_mut().unwrap()` acts on coverage reasons that
   [`coverage::classify`](../edd-catalog/src/coverage.rs#L18) always builds as
@@ -82,6 +84,8 @@ The other panic sites in these functions are guarded by local invariants:
   structs, which are always JSON objects. `extents[0]` is checked after
   `extents.len() == 1`. Its `row.get` calls would panic only if the SQL column
   names or types drift from the code, not on archive or user input.
+- `admit` and `claim_outcome` also use `row.get` on their own queries. A
+  mismatch in a column name or type could cause a panic.
 - `dispatch`: `expect("listen subcommand")` runs inside the `Command::Listen`
   branch. `plan["artifacts"].as_array().unwrap()` reads an array the same
   function just built.

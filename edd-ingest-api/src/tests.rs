@@ -1686,6 +1686,16 @@ pub(super) fn record_location(app: &App, system: &str, star_pos: [f64; 3]) -> an
 	Ok(())
 }
 
+/// Stores journal lines, numbered from 1, as one batch.
+pub(super) fn record_journal(app: &App, lines: &[Value]) -> anyhow::Result<()> {
+	let records = (1..)
+		.zip(lines)
+		.map(|(sequence, line)| rec(sequence, &line.to_string()))
+		.collect();
+	app.store.lock().unwrap().ingest(batch(records))?;
+	Ok(())
+}
+
 pub(super) fn query_test_app(temp: &Temp) -> App {
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);

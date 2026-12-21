@@ -34,6 +34,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | unsold data | Scans and samples that are unsold, sold or lost ([rules](UNSOLD-DATA.md)) | `GET /v1/commander/unsold-data` | any |
 | owned ships | Ships, their places and modules, and stored modules ([rules](OWNED-SHIPS.md)) | `GET /v1/commander/ships` | any |
 | missions | Open missions with what they need, and recently ended ones ([rules](MISSIONS.md)) | `GET /v1/commander/missions` | any |
+| technology brokers | The kind of broker (Guardian or Human) and what was unlocked, at stations where the commander unlocked something ([rules](GALAXY-SEARCH.md#guardian-and-human-technology-brokers)) | `POST /v1/galaxy/search/stations` and the `station` filter of other galaxy searches | any |
 
 **Live use** is the announcement policy behind the [event client](EVENT-CLIENT.md)
 and the dashboard voice. It starts empty at each connection and keeps no history.
@@ -80,7 +81,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
-| `ClearSavedGame` | modeled | unsold data, owned ships, missions | | | none | |
+| `ClearSavedGame` | modeled | unsold data, owned ships, missions, technology brokers | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -176,7 +177,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
-| `NewCommander` | modeled | unsold data, owned ships, missions | | | none | |
+| `NewCommander` | modeled | unsold data, owned ships, missions, technology brokers | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | raw only | | | | 3 | Passengers aboard at startup; MissionAccepted has the count. |
@@ -242,7 +243,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `SupercruiseEntry` | raw only | | | | 3 | Flight phase; jumps and SupercruiseExit record the place. |
 | `SupercruiseExit` | modeled | body context | | | 1 | |
 | `Synthesis` | modeled | materials | | | 3 | |
-| `TechnologyBroker` | modeled | materials | | | 5 | |
+| `TechnologyBroker` | modeled | materials, technology brokers | | | 5 | |
 | `Touchdown` | modeled | body context | alerts, narrated | | 1 | |
 | `USSDrop` | raw only | | | | 3 | Arrival label of a short-lived signal source. |
 | `UnderAttack` | raw only | | | | 3 | Momentary ship or combat state. |
@@ -318,7 +319,9 @@ pages of the EDCD journal documentation:
   `Category`.
 - `TechnologyBroker` subtracts each entry of `Materials`. A missing `Materials`
   list marks the inventory incomplete. `Commodities` are cargo and change no
-  material, even when a name matches one.
+  material, even when a name matches one. Independently of the inventory
+  parser version, the technology brokers index reads the broker kind, market
+  and unlocked items from the same event.
 - `BuyMicroResources` is neutral when every item, in the single-item form or in
   the `MicroResources` list, has one of the Odyssey categories `Item`,
   `Component`, `Data` or `Consumable`. The documentation also lists Raw,

@@ -54,7 +54,7 @@ lists those that do.
 | --- | --- |
 | `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
 | `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
-| `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
+| `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `technology_broker_type` (`guardian`, `human`; see below), `max_broker_evidence_age_hours`, `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
 | `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station` |
@@ -79,6 +79,112 @@ which differs from a reported `none` or 0. Times such as `updated_at` and
 `market_at` say how old the facts are. A system without `updated_at` is known only
 from plotted routes. The reports come from players, so no match does not prove
 that there is nothing.
+
+### Guardian and Human technology brokers
+
+The `technology_broker` service only says that a station has a broker. Guardian
+and Human brokers offer different catalogs, and a generic match does not tell
+you which one is there.
+
+The only recorded input that shows the kind of broker is the `BrokerType` field
+of a `TechnologyBroker` journal event. The game writes that event, with
+`MarketID` and `ItemsUnlocked`, only when a commander unlocks something there.
+A catalog seen in the game without an unlock is not recorded anywhere. None of
+the following counts as evidence:
+
+- economy or allegiance
+- the generic service
+- modules for sale after an unlock
+- a label copied from another listing
+
+Station dumps and EDDN `Docked` events report only the service, so the galaxy
+tables never hold a kind. The API keeps a private index of the commander's own
+`TechnologyBroker` events in memory, beside its other journal read models. The
+[event table](JOURNAL-EVENT-SUPPORT.md) lists it as the `technology brokers`
+reader.
+
+- It is rebuilt from the processed journal and forgets everything at
+  `ClearSavedGame` or `NewCommander`.
+- It is bounded: 1,000 stations, and for each the newest 16 reports and 64
+  unlocked items.
+- Nothing from it is written to any table. A search for a kind of broker sends
+  only the IDs of the verified stations to PostgreSQL, as one bound array.
+  Those IDs show where the commander unlocked something. They appear in server
+  logs only if the database logs statement parameters, for example with
+  `log_statement` or `auto_explain` set to log them.
+- A request can't give reports of its own. `broker_reports` and any other
+  unknown field are refused.
+- The API reads the index before it takes a galaxy connection. If the index
+  isn't current, a search for a kind of broker fails with 503 and can be
+  retried. With PostgreSQL journal storage that happens while the index
+  catches up with newly processed lines, for example after a restart. Other
+  station searches go on, and their answer says `"status": "unavailable"` in
+  `technology_broker_reports`.
+
+A station row that reports the service, or that the index names, has a
+`technology_broker` object:
+
+```json
+{"type": "guardian", "status": "verified", "observed_at": "2026-05-10T00:00:00Z",
+ "contradicted": false,
+ "evidence": [{"type": "guardian", "source": "journal_unlock", "observed_at": "2026-05-10T00:00:00Z"}],
+ "observed_unlocks": [{"item": "Int_GuardianFSDBooster_Size1", "name": "Guardian FSD Booster",
+   "observed_at": "2026-05-10T00:00:00Z"}]}
+```
+
+`status` is one of these values:
+
+- `verified`: the newest report gives `type`. No report from the same time
+  disagrees.
+- `unknown`: nobody has reported the kind of broker.
+- `stale`: the newest report is older than `max_broker_evidence_age_hours`.
+- `conflicting`: reports from the same time disagree, so `type` is null.
+
+`contradicted` is true when an older report named the other kind. The newest
+report still decides `type`, and the older one stays in `evidence`, newest
+first. A strict search for the newest kind keeps such a station, so check
+`contradicted` before relying on it. If the bound of 16 reports drops an older
+report, `contradicted` can no longer see it, and `reports_may_be_missing` says so.
+
+Use `max_broker_evidence_age_hours` to limit the age of broker reports. It
+accepts nonnegative values. By default there is no age limit for those reports.
+`max_age_hours` applies to station timestamps (`updated_at`, and `docked_at`
+when filtering by `services`).
+
+`observed_unlocks` lists what the commander unlocked there and when. It is kept
+apart from Outfitting stock. It doesn't say what the broker offers now or what
+Outfitting will sell.
+
+`technology_broker_type` keeps only stations whose broker is `verified` as that
+kind, within `radius_ly`. The condition is part of every query before the
+nearest are taken, both while the map is walked and when the verified stations
+are read by ID. So a nearer broker of unknown, stale or conflicting kind never
+pushes a verified one out of the `limit`.
+
+The `markets`, `trades`, `hotspots` and `materials` searches accept it in
+`station` too:
+
+- Market rows in `markets` and `hotspots.markets`, and both stations in each
+  `trades` pair, get a short `technology_broker` with `type`, `status`, `observed_at` and
+  `contradicted`. They don't repeat `evidence` and `observed_unlocks`. Ask
+  `stations` with the same `technology_broker_type`, and the station's `name`
+  if needed, for those.
+- In `materials`, each `raw_material_trader.station` comes from a station
+  search and has the full object.
+- These rows describe brokers only when `technology_broker_type` is given.
+
+The answer's `technology_broker_reports` gives the coverage of the index:
+
+- `processed_through` and `received_through`
+- `transport_gap`
+- `reports_may_be_missing`, after a gap, an unreadable or invalid line, or a
+  station the bounds left out
+- omitted counts and limits
+
+Brokers where the commander unlocked nothing stay `unknown`. A strict search
+with no rows says only that no broker is verified within the radius, not that
+none exists. For those, search `services: ["technology_broker"]`, compare the
+`docked_at` times, and check the catalog in the game.
 
 ## Exploration pockets and potential colonies
 

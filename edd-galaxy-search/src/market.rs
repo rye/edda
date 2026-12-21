@@ -156,7 +156,7 @@ pub async fn find_markets(
 	});
 	// Looks at the markets of one station after the other, the nearest first. If
 	// that is also the order of the answer, it ends when there are enough.
-	walk_or(db, near, best, time, whole, |shell| {
+	let mut found = walk_or(db, near, best, time, whole, |shell| {
 		let mut query = answer();
 		query.push(format!("SELECT t.*, {columns} FROM (SELECT t.*, "));
 		shell.distance(&mut query, "t");
@@ -171,7 +171,9 @@ pub async fn find_markets(
 		query.push(order);
 		query
 	})
-	.await
+	.await?;
+	filter.describe_brokers(&mut found.rows);
+	Ok(found)
 }
 
 /// What a pilot wants from a route between two stations and back.
@@ -233,8 +235,9 @@ pub async fn find_trades(
 		..*near
 	};
 	let cargo = search.cargo.max(1);
-	let found = crate::near::walk_unchecked(db, &wide, Best::Nearest, time, &|shell: &Shell| {
-		let mut query = QueryBuilder::new(format!(
+	let mut found =
+		crate::near::walk_unchecked(db, &wide, Best::Nearest, time, &|shell: &Shell| {
+			let mut query = QueryBuilder::new(format!(
 			"SELECT f.distance, jsonb_build_object('station', f.name, 'type', {kind}, 'id', f.id::text,
 				'system', (SELECT galaxy.system_name(s.address, s.region, s.name) FROM galaxy.system AS s
 					WHERE s.address = f.system_address),
@@ -244,25 +247,26 @@ pub async fn find_trades(
 						CASE WHEN m.supply >= ",
 			kind = name_of(&STATION_TYPE, "f.kind"),
 		));
-		query.push_bind(cargo);
-		query.push(" THEN m.buy_price ELSE 0 END, CASE WHEN m.demand >= ");
-		query.push_bind(cargo);
-		query.push(
+			query.push_bind(cargo);
+			query.push(" THEN m.buy_price ELSE 0 END, CASE WHEN m.demand >= ");
+			query.push_bind(cargo);
+			query.push(
 			" THEN m.sell_price ELSE 0 END)) FROM galaxy.market AS m WHERE m.station_id = f.id)) AS row
 			FROM (SELECT t.*, ",
 		);
-		shell.distance(&mut query, "t");
-		query.push(" AS distance FROM galaxy.station AS t WHERE ");
-		shell.bound(&mut query, "t");
-		query.push(IN_PLACE);
-		push_age(&mut query, "market_at", Some(search.max_market_age_hours));
-		filter.push(&mut query);
-		query.push(" ORDER BY distance, t.system_address, t.id LIMIT ");
-		query.push_bind(MOST_STATIONS);
-		query.push(") AS f ORDER BY f.distance, f.system_address, f.id");
-		query
-	})
-	.await?;
+			shell.distance(&mut query, "t");
+			query.push(" AS distance FROM galaxy.station AS t WHERE ");
+			shell.bound(&mut query, "t");
+			query.push(IN_PLACE);
+			push_age(&mut query, "market_at", Some(search.max_market_age_hours));
+			filter.push(&mut query);
+			query.push(" ORDER BY distance, t.system_address, t.id LIMIT ");
+			query.push_bind(MOST_STATIONS);
+			query.push(") AS f ORDER BY f.distance, f.system_address, f.id");
+			query
+		})
+		.await?;
+	filter.describe_brokers(&mut found.rows);
 	let names: HashMap<i16, String> =
 		sqlx::query_as("SELECT id, coalesce(name, symbol) FROM galaxy.commodity")
 			.fetch_all(db)

@@ -26,6 +26,7 @@ fn payload(kind: &str) -> Value {
 		"Option":"rebuy", "Docked":true, "MarketID":77, "StationName":"Synthetic depot",
 		"ConstructionProgress":0.5, "ConstructionComplete":false, "ConstructionFailed":false,
 		"ResourcesRequired":[{"Name":"$steel_name;","RequiredAmount":10,"ProvidedAmount":5,"Payment":1}],
+		"BrokerType":"guardian", "ItemsUnlocked":[{"Name":"Synthetic_Item"}],
 	});
 	let mission = json!({
 		"MissionID":1, "Active":[], "Complete":[], "Failed":[], "NewDestinationSystem":"Synthetic",
@@ -49,8 +50,8 @@ fn apply(indexes: &mut Indexes, kind: &str) {
 }
 
 /// Docked at a construction depot that has already reported, with a ship, a
-/// list of stored modules and an open mission, after a death that `Resurrect`
-/// can explain.
+/// list of stored modules, an open mission and a broker unlock, after a death
+/// that `Resurrect` can explain.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
 	for kind in [
@@ -59,6 +60,7 @@ fn docked_at_depot() -> Indexes {
 		"Loadout",
 		"StoredModules",
 		"MissionAccepted",
+		"TechnologyBroker",
 		"Died",
 	] {
 		apply(&mut indexes, kind);
@@ -85,6 +87,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		unsold,
 		ships,
 		missions,
+		brokers,
 		..
 	} = docked_at_depot();
 	for event in JOURNAL_EVENTS {
@@ -96,6 +99,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 			(Reader::UnsoldData, indexes.unsold != unsold),
 			(Reader::OwnedShips, indexes.ships != ships),
 			(Reader::Missions, indexes.missions != missions),
+			(Reader::TechnologyBrokers, indexes.brokers != brokers),
 			(Reader::Routes, indexes.routes.signals().next().is_some()),
 		] {
 			assert_eq!(

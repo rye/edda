@@ -146,11 +146,10 @@ first. A strict search for the newest kind keeps such a station, so check
 `contradicted` before relying on it. If the bound of 16 reports drops an older
 report, `contradicted` can no longer see it, and `reports_may_be_missing` says so.
 
-`max_broker_evidence_age_hours` is optional and must not be negative. Without
-it, reports don't age,
-because a station's broker doesn't change kind by itself. `max_age_hours` keeps
-its meaning for station rows (`updated_at`, and `docked_at` with `services`)
-and doesn't age broker reports.
+Use `max_broker_evidence_age_hours` to limit the age of broker reports. It
+accepts nonnegative values. By default there is no age limit for those reports.
+`max_age_hours` applies to station timestamps (`updated_at`, and `docked_at`
+when filtering by `services`).
 
 `observed_unlocks` lists what the commander unlocked there and when. It is kept
 apart from Outfitting stock. It doesn't say what the broker offers now or what
@@ -165,8 +164,8 @@ pushes a verified one out of the `limit`.
 The `markets`, `trades`, `hotspots` and `materials` searches accept it in
 `station` too:
 
-- `markets` and `hotspots` rows, and each station of a `trades` pair, get a
-  short `technology_broker` with only `type`, `status`, `observed_at` and
+- Market rows in `markets` and `hotspots.markets`, and both stations in each
+  `trades` pair, get a short `technology_broker` with `type`, `status`, `observed_at` and
   `contradicted`. They don't repeat `evidence` and `observed_unlocks`. Ask
   `stations` with the same `technology_broker_type`, and the station's `name`
   if needed, for those.

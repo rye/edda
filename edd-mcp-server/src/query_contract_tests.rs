@@ -37,3 +37,18 @@ fn station_search_offers_a_strict_broker_kind() {
 		"{description}"
 	);
 }
+
+#[test]
+fn market_search_says_what_nested_brokers_carry() {
+	let router = Bridge::galaxy_router();
+	let tool = router.get("galaxy_markets").unwrap();
+	let description = tool.description.as_deref().unwrap_or_default();
+	assert!(
+		description.contains("station.technology_broker_type"),
+		"{description}"
+	);
+	let schema = to_value(&tool.input_schema).unwrap();
+	let station = &schema["$defs"]["StationSearch"]["properties"];
+	assert!(station["technology_broker_type"].is_object(), "{schema}");
+	assert!(station.get("broker_reports").is_none(), "{schema}");
+}

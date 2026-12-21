@@ -197,6 +197,23 @@ async fn requests_cannot_carry_broker_evidence() {
 			"{value}"
 		);
 	}
+	for (kind, filter) in [
+		("stations", json!({"max_broker_evidence_age_hours": -1})),
+		(
+			"markets",
+			json!({"commodity": "gold", "station": {"technology_broker_type": "human",
+				"max_broker_evidence_age_hours": -24}}),
+		),
+	] {
+		let query = json!({"center": [0, 0, 0], "filter": filter});
+		let response = call(&router, &format!("{API}/{kind}"), &query).await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{kind}");
+		let value = json_body(response).await;
+		assert!(
+			value["detail"].as_str().unwrap().contains("negative"),
+			"{value}"
+		);
+	}
 	for kind in ["guardian", "human"] {
 		let query = json!({"center": [0, 0, 0], "filter": {"technology_broker_type": kind,
 			"max_broker_evidence_age_hours": 720, "max_age_hours": 24}});

@@ -187,6 +187,7 @@ impl Brokers {
 				"reports_may_be_missing": gap
 					|| self.missed.is_some()
 					|| omitted.stations > 0
+					|| omitted.older_reports > 0
 					|| omitted.market_ids_out_of_range > 0,
 				"omitted": omitted,
 				"limits": {"stations": MAX_STATIONS, "reports": MAX_REPORTS, "unlocks": MAX_UNLOCKS},
@@ -333,6 +334,25 @@ mod tests {
 		assert_eq!(omitted["stations"], 2);
 		assert_eq!(reports.coverage["reports_may_be_missing"], true);
 		assert_eq!(reports.coverage["limits"]["stations"], MAX_STATIONS);
+	}
+
+	#[test]
+	fn a_dropped_older_report_may_have_contradicted() {
+		let mut brokers = Brokers::default();
+		let mut events = vec![event("guardian", 1, "2025-01-01T00:00:00Z", &[])];
+		events.extend((0..MAX_REPORTS).map(|_| event("human", 1, "2026-05-01T00:00:00Z", &[])));
+		apply(&mut brokers, &events);
+		let reports = brokers.reports(17, 17, false);
+		let station = &reports.stations[&1];
+		assert!(
+			station
+				.evidence
+				.iter()
+				.all(|report| report.broker_type == BrokerType::Human),
+			"the guardian report is gone"
+		);
+		assert_eq!(reports.coverage["omitted"]["older_reports"], 1);
+		assert_eq!(reports.coverage["reports_may_be_missing"], true);
 	}
 
 	#[test]

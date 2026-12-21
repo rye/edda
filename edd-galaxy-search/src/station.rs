@@ -122,6 +122,21 @@ pub struct StationSearch {
 	pub max_age_hours: Option<i32>,
 }
 
+impl StationSearch {
+	/// Refuses a negative `max_broker_evidence_age_hours`.
+	///
+	/// # Errors
+	/// Returns [`crate::Refused`] if it is negative.
+	pub fn check_evidence_age(&self) -> Result<()> {
+		ensure!(
+			self.max_broker_evidence_age_hours
+				.is_none_or(|hours| hours >= 0),
+			refuse("max_broker_evidence_age_hours must not be negative")
+		);
+		Ok(())
+	}
+}
+
 /// Finds the nearest stations.
 ///
 /// # Errors
@@ -193,6 +208,7 @@ fn verified_brokers(
 
 /// Refuses what cannot be answered, before anything is read.
 fn check(search: &StationSearch) -> Result<()> {
+	search.check_evidence_age()?;
 	ensure!(
 		search.technology_broker_type.is_none() || search.broker_reports.is_some(),
 		refuse(NO_BROKER_TYPES)
@@ -279,6 +295,27 @@ impl Filter {
 			now,
 			search: search.clone(),
 		})
+	}
+
+	/// In the rows of another search for a kind of broker, says briefly what the
+	/// reports say of each station: `type`, `status`, `observed_at` and
+	/// `contradicted`. A station search has the evidence and unlocks too.
+	pub(crate) fn describe_brokers(&self, rows: &mut [serde_json::Value]) {
+		let (Some(_), Some(reports)) = (&self.brokers, &self.search.broker_reports) else {
+			return;
+		};
+		let age = evidence_age(&self.search);
+		for row in rows {
+			let id = row["id"].as_str().and_then(|id| id.parse().ok());
+			if let Some(mut broker) = reports.describe(id, true, self.now, age)
+				&& let Some(fields) = broker.as_object_mut()
+				&& let Some(row) = row.as_object_mut()
+			{
+				fields.remove("evidence");
+				fields.remove("observed_unlocks");
+				row.insert("technology_broker".into(), broker);
+			}
+		}
 	}
 
 	/// A statement for the IDs of the stations with the modules and ships, or
@@ -500,6 +537,50 @@ mod tests {
 		}
 		let sent = serde_json::to_value(strict(BrokerType::Guardian)).unwrap();
 		assert!(sent.get("broker_reports").is_none(), "{sent}");
+	}
+
+	#[test]
+	fn negative_evidence_ages_are_refused() {
+		let search = |hours| StationSearch {
+			max_broker_evidence_age_hours: Some(hours),
+			..strict(BrokerType::Guardian)
+		};
+		let refused = check(&search(-1))
+			.unwrap_err()
+			.downcast::<Refused>()
+			.unwrap();
+		assert!(refused.0.contains("negative"), "{refused}");
+		check(&search(0)).unwrap();
+		let generic = StationSearch {
+			max_broker_evidence_age_hours: Some(-24),
+			..StationSearch::default()
+		};
+		assert!(check(&generic).is_err(), "refused in any search");
+	}
+
+	#[test]
+	fn nested_rows_say_briefly_what_the_reports_say() {
+		let mut rows = vec![
+			json!({"id": "1", "station": "One", "services": ["technology_broker"]}),
+			json!({"id": "3", "station": "Three"}),
+		];
+		filter(&strict(BrokerType::Human)).describe_brokers(&mut rows);
+		assert_eq!(
+			rows[0]["technology_broker"],
+			json!({"type": "human", "status": "verified",
+				"observed_at": "2026-05-01T00:00:00Z", "contradicted": true})
+		);
+		assert_eq!(rows[1]["technology_broker"]["contradicted"], false);
+		let mut generic = vec![json!({"id": "1", "services": ["technology_broker"]})];
+		let unasked = StationSearch {
+			broker_reports: Some(Arc::new(fixtures::reports())),
+			..StationSearch::default()
+		};
+		filter(&unasked).describe_brokers(&mut generic);
+		assert!(
+			generic[0].get("technology_broker").is_none(),
+			"only strict searches"
+		);
 	}
 
 	#[test]

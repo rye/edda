@@ -114,11 +114,12 @@ reader.
   `log_statement` or `auto_explain` set to log them.
 - A request can't give reports of its own. `broker_reports` and any other
   unknown field are refused.
-- The API reads the index before it takes a galaxy connection. While the
-  journal index is rebuilding, which can happen briefly while new journal lines
-  are being processed, a search for a kind of broker fails with 503 and can be
-  retried. Other station searches go on, and their answer says
-  `"status": "unavailable"` in `technology_broker_reports`.
+- The API reads the index before it takes a galaxy connection. If the index
+  isn't current, a search for a kind of broker fails with 503 and can be
+  retried. With PostgreSQL journal storage that happens while the index
+  catches up with newly processed lines, for example after a restart. Other
+  station searches go on, and their answer says `"status": "unavailable"` in
+  `technology_broker_reports`.
 
 A station row that reports the service, or that the index names, has a
 `technology_broker` object:
@@ -142,9 +143,11 @@ A station row that reports the service, or that the index names, has a
 `contradicted` is true when an older report named the other kind. The newest
 report still decides `type`, and the older one stays in `evidence`, newest
 first. A strict search for the newest kind keeps such a station, so check
-`contradicted` before relying on it.
+`contradicted` before relying on it. If the bound of 16 reports drops an older
+report, `contradicted` can no longer see it, and `reports_may_be_missing` says so.
 
-`max_broker_evidence_age_hours` is optional. Without it, reports don't age,
+`max_broker_evidence_age_hours` is optional and must not be negative. Without
+it, reports don't age,
 because a station's broker doesn't change kind by itself. `max_age_hours` keeps
 its meaning for station rows (`updated_at`, and `docked_at` with `services`)
 and doesn't age broker reports.
@@ -157,8 +160,19 @@ Outfitting will sell.
 kind, within `radius_ly`. The condition is part of every query before the
 nearest are taken, both while the map is walked and when the verified stations
 are read by ID. So a nearer broker of unknown, stale or conflicting kind never
-pushes a verified one out of the `limit`. The `markets`, `trades`, `hotspots`
-and `materials` searches accept it in `station` too.
+pushes a verified one out of the `limit`.
+
+The `markets`, `trades`, `hotspots` and `materials` searches accept it in
+`station` too:
+
+- `markets` and `hotspots` rows, and each station of a `trades` pair, get a
+  short `technology_broker` with only `type`, `status`, `observed_at` and
+  `contradicted`. They don't repeat `evidence` and `observed_unlocks`. Ask
+  `stations` with the same `technology_broker_type`, and the station's `name`
+  if needed, for those.
+- In `materials`, each `raw_material_trader.station` comes from a station
+  search and has the full object.
+- These rows describe brokers only when `technology_broker_type` is given.
 
 The answer's `technology_broker_reports` gives the coverage of the index:
 

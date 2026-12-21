@@ -128,6 +128,9 @@ async fn add_brokers(
 	rows_name_brokers: bool,
 ) -> Result<Option<Value>, Error> {
 	station.broker_reports = None;
+	station
+		.check_evidence_age()
+		.map_err(|error| failure(&error))?;
 	let strict = station.technology_broker_type.is_some();
 	if !strict && !rows_name_brokers {
 		return Ok(None);

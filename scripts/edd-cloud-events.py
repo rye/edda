@@ -591,14 +591,22 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def stream_worker(bridge, token_file):
+def stream_worker(bridge, token_file, server, role_status):
+    # The private supervisor reads a bounded status enum, never payloads.
+    def report(value):
+        if role_status:
+            temporary = role_status.with_suffix(".tmp")
+            temporary.write_text(value)
+            temporary.replace(role_status)
+
+    last_event = None
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     while not bridge.stop.is_set():
         try:
             token = Path(token_file).read_text().strip()
             if not token or len(token) > 4096:
                 raise ValueError("Invalid local token")
-            request = urllib.request.Request("http://127.0.0.1:8733/v1/commander/events",
+            request = urllib.request.Request(server + "/v1/commander/events",
                                              headers={"Authorization": "Bearer " + token, "Accept": "text/event-stream"})
             with opener.open(request, timeout=90) as response:
                 if response.headers.get_content_type() != "text/event-stream":
@@ -616,14 +624,30 @@ def stream_worker(bridge, token_file):
                         data.append(line[5:].lstrip(" "))
                     elif not line:
                         if data:
-                            bridge.message(json.loads("\n".join(data)))
+                            message = json.loads("\n".join(data))
+                            bridge.message(message)
+                            if message.get("type") == "ready":
+                                last_event = None
+                                report("waiting")
+                            elif message.get("type") == "event":
+                                last_event = time.monotonic()
+                                report("receiving")
+                        if last_event and time.monotonic() - last_event > 60:
+                            last_event = None
+                            report("waiting")
                         data, size = [], 0
         except Exception as error:
+            if getattr(error, "code", None) in (401, 403):
+                report("unauthorized")
+            else:
+                report("disconnected")
             with bridge.lock:
                 bridge.connection_errors += 1
             print(json.dumps({"stream": "error", "error_class": type(error).__name__, "replay": False}), file=sys.stderr, flush=True)
         finally:
             with bridge.lock:
+                if bridge.connected and not bridge.stop.is_set():
+                    report("disconnected")
                 bridge.connected = False
         bridge.stop.wait(2)
 
@@ -637,7 +661,9 @@ def delivery_worker(bridge):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", default=str(state_root() / "cloud-events"))
-    parser.add_argument("--token-file", default=str(state_root() / "collector.token"))
+    parser.add_argument("--token-file", default=str(state_root() / "reader.token"))
+    parser.add_argument("--server", default="http://127.0.0.1:8733")
+    parser.add_argument("--role-status", type=Path, help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--status", action="store_true", help="Read persisted counts without starting a listener")
     mode.add_argument("--objective", help="Persist an explicitly requested user objective without starting a listener")
@@ -646,6 +672,14 @@ def main():
     parser.add_argument("--target-system-address")
     parser.add_argument("--target-market-id")
     args = parser.parse_args()
+    try:
+        origin = urllib.parse.urlsplit(args.server)
+        valid = (origin.scheme == "http" and origin.hostname and ipaddress.ip_address(origin.hostname).is_loopback
+                 and origin.port and origin.username is None and not origin.path and not origin.query and not origin.fragment)
+    except ValueError:
+        valid = False
+    if not valid:
+        parser.error("expected a loopback HTTP server origin with an explicit port")
     os.umask(0o077)
     bridge = Bridge(args.state_dir)
     if args.objective:
@@ -662,7 +696,7 @@ def main():
                           "companion_context": status["companion_context"],
                           "recent_deliveries": status["recent_deliveries"]}, indent=2))
         return
-    threading.Thread(target=stream_worker, args=(bridge, args.token_file), daemon=True).start()
+    threading.Thread(target=stream_worker, args=(bridge, args.token_file, args.server, args.role_status), daemon=True).start()
     threading.Thread(target=delivery_worker, args=(bridge,), daemon=True).start()
     try:
         while raw := sys.stdin.buffer.readline(MAX_FRAME + 1):

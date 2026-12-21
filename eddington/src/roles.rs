@@ -8,7 +8,8 @@ use std::{
 	net::SocketAddr,
 	path::{Path, PathBuf},
 };
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
+mod cloud;
 
 #[derive(Parser)]
 #[command(
@@ -60,6 +61,7 @@ struct Role {
 	api_bind: Option<SocketAddr>,
 	ui_bind: Option<SocketAddr>,
 	galaxy_profile: Option<String>,
+	cloud_events: Option<cloud::Config>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +111,7 @@ fn arguments(path: &Path, component: &str, bind: Option<SocketAddr>) -> Vec<OsSt
 struct Stack {
 	api: Option<edd_ingest_api::Settings>,
 	ui: Option<edd_ui::Settings>,
+	cloud: Option<cloud::Bridge>,
 }
 
 impl Role {
@@ -121,12 +124,13 @@ impl Role {
 			!self.components.is_empty(),
 			"a role must select at least one component"
 		);
-		let (mut api, mut ui) = (false, false);
+		let (mut api, mut ui, mut cloud) = (false, false, false);
 		for component in &self.components {
 			let selected = match component.as_str() {
 				"ingest-api" => &mut api,
 				"ui" => &mut ui,
-				_ => bail!("unknown role component; choose ingest-api or ui"),
+				"cloud-events" => &mut cloud,
+				_ => bail!("unknown role component; choose ingest-api, ui or cloud-events"),
 			};
 			ensure!(!*selected, "duplicate component in role");
 			*selected = true;
@@ -180,7 +184,20 @@ impl Role {
 				"duplicate listener bindings for ingest-api and ui"
 			);
 		}
-		Ok(Stack { api, ui })
+		ensure!(
+			cloud == self.cloud_events.is_some(),
+			"select cloud-events and supply its [roles.NAME.cloud_events] settings together"
+		);
+		let cloud = if let Some(config) = &self.cloud_events {
+			ensure!(ui.is_some(), "cloud-events requires ui and ingest-api");
+			Some(config.prepare(
+				path,
+				api.as_ref().context("cloud-events requires ingest-api")?,
+			)?)
+		} else {
+			None
+		};
+		Ok(Stack { api, ui, cloud })
 	}
 }
 
@@ -251,6 +268,7 @@ pub async fn run_api(api: edd_ingest_api::Settings) -> Result<()> {
 	Stack {
 		api: Some(api),
 		ui: None,
+		cloud: None,
 	}
 	.serve()
 	.await
@@ -260,18 +278,36 @@ impl Stack {
 	async fn serve(self) -> Result<()> {
 		let mut signals = edd_eddn::ShutdownSignals::new()?;
 		let stop = Shutdown::new();
+		let (api_ready, api_started) = oneshot::channel();
+		let (ui_ready, ui_started) = oneshot::channel();
+		let wait_api = self.api.is_some();
 		let api = Box::pin(stop.component(self.api, async |s| {
-			s.run(stop.count.subscribe())
+			s.run(stop.count.subscribe(), api_ready)
 				.await
 				.context("ingest-api stopped")
 		}));
 		let ui = Box::pin(stop.component(self.ui, async |s| {
-			s.run(stop.stopping.subscribe()).await.context("ui stopped")
+			if wait_api && (api_started.await.is_err() || *stop.stopping.borrow()) {
+				return Ok(());
+			}
+			if wait_api {
+				eprintln!("ingest-api listening; collector activity unconfirmed");
+			}
+			s.run(stop.stopping.subscribe(), Some(ui_ready))
+				.await
+				.context("ui stopped")
 		}));
+		let cloud = stop.component(self.cloud, async |c| {
+			if ui_started.await.is_err() || *stop.stopping.borrow() {
+				return Ok(());
+			}
+			eprintln!("ui ready; starting cloud-events");
+			c.run(stop.stopping.subscribe()).await
+		});
 		stop.drive(
 			async {
-				let (api, ui) = tokio::join!(api, ui);
-				api.and(ui)
+				let (api, ui, cloud) = tokio::join!(api, ui, cloud);
+				api.and(ui).and(cloud)
 			},
 			async || signals.recv().await,
 		)

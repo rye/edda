@@ -1,5 +1,10 @@
 # Work Cloud event prototype
 
+For an opt-in foreground stack, see the [Mac role](NAMED-ROLES.md#mac-companion-with-private-event-delivery).
+The standalone bridge uses the private `reader.token` under the selected state
+directory. Pass `--token-file PATH` and `--server http://127.0.0.1:PORT` to
+override its defaults. The tunnel runtime key is a separate credential.
+
 ## Current mode: ongoing companion
 
 The one-event proof has been extended to an ongoing companion in the same Work

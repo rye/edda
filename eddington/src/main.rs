@@ -109,7 +109,7 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 			let settings = edd_config::parse_or_exit(edd_ui::Settings::parse_from(input))?;
 			let (owner, stop) = tokio::sync::watch::channel(false);
 			let mut signals = edd_eddn::ShutdownSignals::new()?;
-			let server = settings.run(stop);
+			let server = settings.run(stop, None);
 			tokio::pin!(server);
 			tokio::select! {
 				result=&mut server=>result?,

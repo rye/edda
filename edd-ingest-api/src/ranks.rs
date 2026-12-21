@@ -35,6 +35,6 @@ pub(crate) fn view(
 		"limits": {
 			"fields": data.limits().fields,
 		},
-		"caveat": "rank is the game's number; the journal documentation names no rank, so none is named here. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
+		"caveat": "rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
 	})
 }

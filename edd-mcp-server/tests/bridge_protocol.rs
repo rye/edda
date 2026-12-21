@@ -274,7 +274,7 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 		}
 		"/v1/commander/ranks" => {
 			ensure!(url.query().is_none());
-			json!({"schema_version":1,"ranks":[{"kind":"Combat","rank":4,"progress_percent":null}],"reputation":[{"superpower":"Empire","reputation":-35.25}]})
+			json!({"schema_version":1,"ranks":[{"kind":"Combat","rank":4,"name":"Expert","progress_percent":null}],"reputation":[{"superpower":"Empire","reputation":-35.25}]})
 		}
 		"/v1/dashboard/galaxy/query-performance" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -481,6 +481,7 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	let ranks = call(&mut client, "get_ranks", json!({})).await?;
 	ensure!(
 		ranks["ranks"][0]["rank"] == 4
+			&& ranks["ranks"][0]["name"] == "Expert"
 			&& ranks["ranks"][0]["progress_percent"].is_null()
 			&& ranks["reputation"][0]["reputation"] == -35.25
 	);

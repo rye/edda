@@ -6,9 +6,8 @@
 //! `Promotion` changes one rank and leaves its progress unknown until the next
 //! `Progress`.
 //!
-//! The journal documentation gives each rank as a number and names none of
-//! them, so ranks stay numbers. Fields are kept under the game's own names, so
-//! a rank that the documentation doesn't list is kept too.
+//! Keep the game's numbers even when the journal appendix has no matching name.
+mod names;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +44,8 @@ pub struct Rank {
 	/// The game's rank number. `None` when no statement since the last
 	/// `Rank` gave it.
 	pub rank: Option<u64>,
+	/// The documented name for this kind and number, when listed.
+	pub name: Option<&'static str>,
 	/// The `Rank` or `Promotion` that gave the number.
 	pub rank_source: Option<Source>,
 	/// Percent of the way to the next rank. `None` when unknown, for example
@@ -168,8 +169,7 @@ impl Ranks {
 				row.progress_percent = old.progress_percent;
 				row.progress_source = old.progress_source;
 			}
-			row.rank = Some(rank);
-			row.rank_source = Some(source.clone());
+			row.set_rank(rank, &source);
 			self.rows.insert(kind, row);
 		}
 		self.ranked = Some(source);
@@ -223,8 +223,7 @@ impl Ranks {
 				.rows
 				.entry(kind.clone())
 				.or_insert_with(|| Rank::unknown(&kind));
-			row.rank = Some(rank);
-			row.rank_source = Some(source.clone());
+			row.set_rank(rank, source);
 			row.progress_percent = None;
 			row.progress_source = None;
 		}
@@ -312,10 +311,17 @@ impl Ranks {
 }
 
 impl Rank {
+	fn set_rank(&mut self, rank: u64, source: &Source) {
+		self.rank = Some(rank);
+		self.name = names::name(&self.kind, rank);
+		self.rank_source = Some(source.clone());
+	}
+
 	fn unknown(kind: &str) -> Self {
 		Self {
 			kind: kind.to_owned(),
 			rank: None,
+			name: None,
 			rank_source: None,
 			progress_percent: None,
 			progress_source: None,

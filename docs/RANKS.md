@@ -18,9 +18,11 @@ processed records and needs no table, migration or particular parser version.
 | `Promotion` | Changes the ranks it names. Their progress is `null` until the next `Progress`. |
 | `ClearSavedGame`, `NewCommander` | Clears the index. |
 
-- `rank` is the game's number. The
-  [journal documentation](https://elite-journal.readthedocs.io/en/latest/Startup.html)
-  names no rank, so the read names none either.
+- `rank` is the game's number. `name` comes from the
+  [journal appendix](https://elite-journal.readthedocs.io/en/latest/Appendix.html#ranks).
+  Unlisted numbers or kinds keep their number and have `name: null`. Naval
+  rank zero has the literal name `"None"`. We interpret `Explore` as Exploration
+  and `Soldier` as Military. Trade 1 uses the spelling `Mostly Penniless`.
 - `kind` and `superpower` are the game's own field names, such as `Combat`,
   `Federation` or `Alliance`. A rank that the documentation doesn't list, for
   example one added by a later game version, is kept the same way.
@@ -42,7 +44,7 @@ The read takes no query: any query is refused with HTTP 400.
 
 | Field | Meaning |
 | --- | --- |
-| `ranks` | One row per rank, by `kind`: `rank`, `rank_source`, `progress_percent`, `progress_source` |
+| `ranks` | One row per rank, by `kind`: `rank`, `name`, `rank_source`, `progress_percent`, `progress_source` |
 | `reputation` | One row per superpower: `superpower`, `reputation` |
 | `statements` | The latest `Rank`, `Progress` and `Reputation`, or `null` |
 

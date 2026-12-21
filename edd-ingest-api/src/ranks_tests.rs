@@ -61,7 +61,7 @@ async fn ranks_report_each_fact_with_its_time_and_rebuild_after_a_restart() {
 	assert_eq!(
 		rank(&before, "Combat"),
 		&json!({
-			"kind":"Combat", "rank":4,
+			"kind":"Combat", "rank":4, "name":"Expert",
 			"rank_source":{"event":"Promotion","sequence":"4","observed_at":"2026-01-01T00:04:00Z"},
 			"progress_percent":null, "progress_source":null,
 		})
@@ -69,13 +69,13 @@ async fn ranks_report_each_fact_with_its_time_and_rebuild_after_a_restart() {
 	assert_eq!(
 		rank(&before, "Trade"),
 		&json!({
-			"kind":"Trade", "rank":5,
+			"kind":"Trade", "rank":5, "name":"Broker",
 			"rank_source":{"event":"Rank","sequence":"1","observed_at":"2026-01-01T00:01:00Z"},
 			"progress_percent":0,
 			"progress_source":{"event":"Progress","sequence":"2","observed_at":"2026-01-01T00:02:00Z"},
 		})
 	);
-	// No documented name: the number itself.
+	assert_eq!(rank(&before, "Federation")["name"], "Admiral");
 	assert_eq!(rank(&before, "Federation")["rank"], 14);
 	assert_eq!(
 		before["reputation"],
@@ -113,6 +113,23 @@ async fn ranks_report_each_fact_with_its_time_and_rebuild_after_a_restart() {
 	drop((live, app));
 	let rebuilt = router(query_test_app(&temp));
 	assert_eq!(read(&rebuilt, "").await.1, before);
+}
+
+#[tokio::test]
+async fn ranks_preserve_numbers_beyond_the_documented_tables() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	ingest_all(
+		&app,
+		vec![line(1, json!({"event":"Rank","Combat":9,"Future":3}))],
+	);
+	let (status, body) = read(&router(app), "").await;
+	assert_eq!(status, StatusCode::OK);
+	for (kind, number) in [("Combat", 9), ("Future", 3)] {
+		let row = rank(&body, kind);
+		assert_eq!(row["rank"], number);
+		assert_eq!(row.get("name"), Some(&Value::Null));
+	}
 }
 
 #[tokio::test]

@@ -49,7 +49,8 @@ fn ranks_tool_says_that_null_is_unknown_and_ranks_are_numbers() {
 	for phrase in [
 		"null means unknown, not zero",
 		"after a Promotion it stays null until the next Progress",
-		"names no rank",
+		"rank is the game's number",
+		"name is the journal appendix label or null",
 		"-100 to +100",
 		"ranks_may_be_outdated",
 		"progress_may_be_outdated",

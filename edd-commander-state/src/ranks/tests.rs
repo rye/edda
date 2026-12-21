@@ -53,7 +53,7 @@ fn startup_statements_give_each_rank_progress_and_reputation_with_their_times() 
 		Some("2026-01-01T00:01:00Z")
 	);
 	assert_eq!(combat.progress_source.as_ref().unwrap().event, "Progress");
-	// A number without a documented name stays a number, also above 8.
+	assert_eq!(find(&ranks, "Federation").name, Some("Admiral"));
 	assert_eq!(find(&ranks, "Federation").rank, Some(14));
 	assert_eq!(find(&ranks, "Explore").progress_percent, Some(100));
 	// Zero is a stated amount, not an unknown one.
@@ -82,6 +82,32 @@ fn startup_statements_give_each_rank_progress_and_reputation_with_their_times() 
 }
 
 #[test]
+fn names_use_the_table_for_each_kind_and_keep_unlisted_numbers() {
+	let ranks = reduce(&[json!({"event":"Rank", "Combat":9, "Trade":1, "Explore":2,
+		"Soldier":4, "Exobiologist":3, "Empire":14, "Federation":0, "CQC":6, "Future":3})]);
+	for (kind, name) in [
+		("Trade", "Mostly Penniless"),
+		("Explore", "Scout"),
+		("Soldier", "Gunslinger"),
+		("Exobiologist", "Collector"),
+		("Empire", "King"),
+		("Federation", "None"),
+		("CQC", "Hero"),
+	] {
+		assert_eq!(find(&ranks, kind).name, Some(name), "{kind}");
+	}
+	for (kind, number) in [("Combat", 9), ("Future", 3)] {
+		let row = find(&ranks, kind);
+		assert_eq!((row.rank, row.name), (Some(number), None));
+	}
+	let promoted = reduce(&[
+		startup()[0].clone(),
+		json!({"event":"Promotion","Combat":9}),
+	]);
+	assert_eq!(find(&promoted, "Combat").name, None);
+}
+
+#[test]
 fn nothing_is_known_before_the_first_statements() {
 	let ranks = reduce(&[]);
 	assert_eq!(ranks.ranks().len(), 0);
@@ -102,6 +128,7 @@ fn a_promotion_changes_one_rank_and_makes_its_progress_unknown() {
 	]);
 	let combat = find(&promoted, "Combat");
 	assert_eq!(combat.rank, Some(4));
+	assert_eq!(combat.name, Some("Expert"));
 	assert_eq!(combat.progress_percent, None);
 	assert_eq!(combat.progress_source, None);
 	let source = combat.rank_source.as_ref().unwrap();
@@ -158,6 +185,7 @@ fn progress_is_a_complete_statement_and_may_come_without_a_rank() {
 	let ranks = reduce(&[json!({"event":"Progress","Combat":10})]);
 	let combat = find(&ranks, "Combat");
 	assert_eq!((combat.rank, combat.progress_percent), (None, Some(10)));
+	assert_eq!(combat.name, None);
 	assert!(ranks.ranks_may_be_outdated());
 	assert!(!ranks.progress_may_be_outdated());
 

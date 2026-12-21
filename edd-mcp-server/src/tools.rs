@@ -180,7 +180,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Suggest one construction haul from the commander's own captured Market.json observations and the latest retained depot report. Requires stated free cargo capacity (1–4096). Optional max_market_age_seconds defaults to 3600 (60–604800). Select by decimal-string market ID, exact station name, or the explicitly docked depot. Returns report and snapshot evidence, exclusions and the limits used for each load line. Advice only; does not mark cargo loaded or delivered.",
+		description = "Suggest one construction haul from the commander's own captured Market.json observations and the latest retained depot report. Requires stated free cargo capacity (1–4096). Optional max_market_age_seconds defaults to 3600 (60–604800). Select by decimal-string market ID, exact station name, or the explicitly docked depot. Set public_supply=true to also consider public market reports near the depot (radius_ly 1–250, default 50; optional min_pad and max_arrival_ls); each candidate then names its source (private_snapshot or public_market) and observation time, and each remaining requirement reports supplied, no_known_supply or incomplete_evidence. Still one pickup, never more than remaining demand, observed stock or capacity. Returns report and snapshot evidence, exclusions and the limits used for each load line. Advice only; does not mark cargo loaded or delivered.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

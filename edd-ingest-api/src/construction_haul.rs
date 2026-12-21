@@ -1,4 +1,5 @@
-//! Advice from a retained depot report and private market observations.
+//! Advice from a retained depot report and private market observations,
+//! optionally with public market reports near the depot.
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
@@ -6,6 +7,11 @@ use serde_json::{Value, json};
 use std::{
 	cmp::Reverse,
 	collections::{BTreeMap, BTreeSet},
+};
+
+mod public;
+pub(crate) use public::{
+	Context as PublicContext, HAUL_ROWS, Options as PublicOptions, Selection, gather, sources,
 };
 
 const MAX_MARKETS: usize = 64;
@@ -132,10 +138,68 @@ pub(crate) fn shortlist(mut observations: Vec<MarketEvidence>) -> (Vec<MarketEvi
 	(observations, truncated)
 }
 
-pub(crate) struct Market {
-	evidence: MarketEvidence,
-	stock: Option<BTreeMap<String, u64>>,
+/// Where an observation of a market comes from. They are never merged.
+pub(crate) enum Source {
+	/// The commander's own retained `Market.json` snapshot.
+	Private(MarketEvidence),
+	/// A public market report in the galaxy store.
+	Public(public::Station),
 }
+
+impl Source {
+	fn market_id(&self) -> u64 {
+		match self {
+			Self::Private(evidence) => evidence.market_id,
+			Self::Public(station) => station.market_id,
+		}
+	}
+
+	fn time(&self) -> Option<DateTime<FixedOffset>> {
+		match self {
+			Self::Private(evidence) => evidence.time(),
+			Self::Public(station) => station.time(),
+		}
+	}
+
+	fn is_private(&self) -> bool {
+		matches!(self, Self::Private(_))
+	}
+
+	/// Labels a private snapshot only when public reports are also considered,
+	/// so the default answer stays as it was.
+	fn render(&self, age_seconds: Option<i64>, labeled: bool) -> Value {
+		match self {
+			Self::Private(evidence) => {
+				let mut out = evidence.render(age_seconds);
+				if labeled {
+					out["source"] = json!("private_snapshot");
+				}
+				out
+			}
+			Self::Public(station) => station.render(age_seconds),
+		}
+	}
+}
+
+pub(crate) struct Market {
+	source: Source,
+	stock: Option<BTreeMap<String, u64>>,
+	/// Why the stated ship cannot use this market, if a pad or arrival filter
+	/// excludes it.
+	dock: Option<&'static str>,
+}
+
+impl Market {
+	fn has_stock(&self) -> bool {
+		self.stock
+			.as_ref()
+			.is_some_and(|stock| stock.values().any(|units| *units > 0))
+	}
+}
+
+/// The stock a market can supply, or why it supplies nothing.
+type Outcome<'a> = Result<&'a BTreeMap<String, u64>, &'static str>;
+type Assessed<'a> = (Option<DateTime<FixedOffset>>, Option<i64>, Outcome<'a>);
 
 impl Depot {
 	#[expect(
@@ -144,7 +208,8 @@ impl Depot {
 	)]
 	fn freshness(
 		&self,
-		evidence: &MarketEvidence,
+		market_id: u64,
+		time: Option<DateTime<FixedOffset>>,
 		now: DateTime<Utc>,
 		limits: Limits,
 	) -> (
@@ -152,8 +217,7 @@ impl Depot {
 		Option<i64>,
 		Option<&'static str>,
 	) {
-		let time = evidence.time();
-		if Some(evidence.market_id) == self.market_id {
+		if Some(market_id) == self.market_id {
 			return (time, None, Some("depot_market"));
 		}
 		let Some(age) = time.map(|time| now.signed_duration_since(time)) else {
@@ -173,57 +237,94 @@ impl Depot {
 		now: DateTime<Utc>,
 		limits: Limits,
 	) -> bool {
-		self.needs_markets() && self.freshness(evidence, now, limits).2.is_none()
+		self.needs_markets()
+			&& self
+				.freshness(evidence.market_id, evidence.time(), now, limits)
+				.2
+				.is_none()
 	}
 
 	pub(crate) fn market(&self, evidence: MarketEvidence, body: Option<&Value>) -> Market {
 		Market {
-			evidence,
 			stock: body.and_then(|body| observed_stock(body, &self.requirements)),
+			source: Source::Private(evidence),
+			dock: None,
 		}
+	}
+
+	/// Age, then the ship's filters, then whether the stock could be read.
+	fn assess<'a>(&self, market: &'a Market, now: DateTime<Utc>, limits: Limits) -> Assessed<'a> {
+		let (time, age_seconds, exclusion) =
+			self.freshness(market.source.market_id(), market.source.time(), now, limits);
+		let outcome = match (exclusion.or(market.dock), &market.stock) {
+			(Some(reason), _) => Err(reason),
+			(None, Some(stock)) => Ok(stock),
+			(None, None) => Err("partial"),
+		};
+		(time, age_seconds, outcome)
 	}
 }
 
+/// One pickup: the market that supplies the most units, private or public.
 pub(crate) fn suggest(
 	depot: &Depot,
-	markets: Vec<Market>,
+	markets: &[Market],
 	now: DateTime<Utc>,
 	limits: Limits,
 	candidates_truncated: bool,
+	public: Option<&PublicContext>,
 ) -> Value {
 	let mut summaries = Vec::new();
+	let mut assessed = Vec::new();
 	let mut best = None;
 	let mut market = Value::Null;
 	let mut load = Vec::new();
 	let mut total_units = 0;
-	for candidate in markets.into_iter().take_while(|_| depot.needs_markets()) {
-		let (time, age_seconds, exclusion) = depot.freshness(&candidate.evidence, now, limits);
-		let evidence = candidate.evidence.render(age_seconds);
-		let reason = if let Some(reason) = exclusion {
-			reason
-		} else if let Some(stock) = candidate.stock {
-			let (lines, units) = load_from(&depot.requirements, &stock, limits.cargo_capacity);
-			if units == 0 {
-				"no_matching_stock"
-			} else {
-				let rank = (units, time, Reverse(candidate.evidence.market_id));
-				if best.is_none_or(|previous| rank > previous) {
-					best = Some(rank);
-					market = evidence.clone();
-					load = lines;
-					total_units = units;
+	for candidate in markets.iter().take_while(|_| depot.needs_markets()) {
+		let (time, age_seconds, outcome) = depot.assess(candidate, now, limits);
+		let evidence = candidate.source.render(age_seconds, public.is_some());
+		let reason = match outcome {
+			Err(reason) => reason,
+			Ok(stock) => {
+				let (lines, units) = load_from(&depot.requirements, stock, limits.cargo_capacity);
+				if units == 0 {
+					"no_matching_stock"
+				} else {
+					let rank = (units, time, Reverse(candidate.source.market_id()));
+					if best.is_none_or(|previous| rank > previous) {
+						best = Some(rank);
+						market = evidence.clone();
+						load = lines;
+						total_units = units;
+					}
+					"eligible"
 				}
-				"eligible"
 			}
-		} else {
-			"partial"
 		};
+		assessed.push((candidate, outcome));
 		let mut summary = evidence;
 		summary["reason"] = json!(reason);
 		summaries.push(summary);
 	}
+	let mut status = if best.is_some() { "ok" } else { depot.status };
+	let mut requirements = Value::Null;
+	if let Some(context) = public {
+		let rows = public::requirement_status(
+			&depot.requirements,
+			&assessed,
+			candidates_truncated,
+			context,
+		);
+		if status == "no_eligible_market"
+			&& !rows.is_empty()
+			&& rows.iter().all(|row| row["status"] == "no_known_supply")
+		{
+			status = "no_known_supply";
+		}
+		requirements = json!(rows);
+	}
 	let mut out = json!({
-		"status": if best.is_some() { "ok" } else { depot.status },
+		"status": status,
 		"site": depot.view["site"],
 		"transport_gap": depot.view["transport_gap"] == true,
 		"market": market,
@@ -238,6 +339,13 @@ pub(crate) fn suggest(
 	});
 	if depot.status == "ambiguous_station" {
 		out["market_ids"] = depot.view["market_ids"].clone();
+	}
+	if let Some(context) = public {
+		out["public_supply"] = context.render();
+		out["requirements"] = requirements;
+		out["note"] = json!(
+			"Advice only. This does not mark cargo loaded or delivered. Public reports come from other players and may be older than they look; stock may have changed."
+		);
 	}
 	out
 }
@@ -334,10 +442,11 @@ mod tests {
 		fn suggest(self, truncated: bool) -> Value {
 			suggest(
 				&self.depot,
-				self.markets,
+				&self.markets,
 				NOW.parse().unwrap(),
 				self.limits,
 				truncated,
+				None,
 			)
 		}
 	}

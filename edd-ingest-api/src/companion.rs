@@ -25,14 +25,29 @@ struct Files {
 	history: Arc<Mutex<crate::market_history::History>>,
 }
 
+#[cfg(test)]
 pub(crate) fn router(root: PathBuf, app: App) -> anyhow::Result<Router> {
+	routes(root, app, None)
+}
+
+/// The companion routes. `galaxy` is the read-only galaxy pool, which only an
+/// explicit public construction-supply request reads.
+pub(crate) fn routes(
+	root: PathBuf,
+	app: App,
+	galaxy: Option<sqlx::PgPool>,
+) -> anyhow::Result<Router> {
 	let files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
 	let haul = Router::new()
 		.route("/v1/commander/construction/haul", get(suggest_haul))
+		.route(
+			"/v1/commander/construction/sources",
+			get(construction_sources),
+		)
 		.route("/v1/commander/routes", get(route_history))
 		.route("/v1/commander/routes/current", get(current_route))
 		.layer(axum::middleware::map_response(no_store))
-		.with_state((app, files.clone()));
+		.with_state((app, files.clone(), galaxy));
 	Ok(file_routes(files).merge(haul))
 }
 
@@ -84,59 +99,65 @@ async fn no_store(mut response: axum::response::Response) -> axum::response::Res
 	response
 }
 
-async fn suggest_haul(
-	State((app, files)): State<(App, Files)>,
-	headers: HeaderMap,
-	Query(query): Query<edd_domain::query::ConstructionHaulQuery>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-	use crate::failure::{FailureKind, fail};
+type HaulState = (App, Files, Option<sqlx::PgPool>);
+type HaulError = (StatusCode, Json<Value>);
 
-	if !files.credentials.reader.authorizes(&headers)
-		|| files.credentials.collector.authorizes(&headers)
+fn private_reader(files: &Files, headers: &HeaderMap) -> Result<(), HaulError> {
+	if !files.credentials.reader.authorizes(headers)
+		|| files.credentials.collector.authorizes(headers)
 	{
 		return Err((
 			StatusCode::UNAUTHORIZED,
 			Json(json!({"error":"unauthorized"})),
 		));
 	}
-	query
-		.validate()
-		.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_haul_query"))?;
-	let limits = construction_haul::Limits {
-		cargo_capacity: query.cargo_capacity,
-		max_market_age_seconds: query.max_market_age_seconds.unwrap_or(3600),
-	};
-	let selector = crate::construction::Query {
-		market_id: query.market_id,
-		station_name: query.station_name,
-		..Default::default()
-	};
+	Ok(())
+}
+
+/// The depot report and every market observation a haul or sourcing list
+/// considers: private snapshots first, then public stations when asked for.
+struct Supply {
+	depot: construction_haul::Depot,
+	markets: Vec<construction_haul::Market>,
+	truncated: bool,
+	public: Option<construction_haul::PublicContext>,
+	now: chrono::DateTime<chrono::Utc>,
+}
+
+async fn gather_supply(
+	(app, files, galaxy): HaulState,
+	selector: crate::construction::Query,
+	limits: construction_haul::Limits,
+	public: Option<construction_haul::PublicOptions>,
+) -> Result<Supply, crate::failure::Failure> {
+	use crate::failure::{FailureKind, fail};
+
 	let view = app.construction(selector).await?;
 	let depot = construction_haul::Depot::from_view(view)
 		.map_err(|_| fail(FailureKind::Internal, "construction_report_unavailable"))?;
 	let now = std::time::SystemTime::now().into();
 	if !depot.needs_markets() {
-		return Ok(Json(construction_haul::suggest(
-			&depot,
-			Vec::new(),
+		return Ok(Supply {
+			depot,
+			markets: Vec::new(),
+			truncated: false,
+			public: public.map(construction_haul::PublicContext::not_needed),
 			now,
-			limits,
-			false,
-		)));
+		});
 	}
 	let permit = files
 		.reads
 		.clone()
 		.try_acquire_owned()
 		.map_err(|_| fail(FailureKind::Busy, "market_reads_busy"))?;
-	let result = tokio::task::spawn_blocking(move || {
+	let (depot, mut markets, truncated) = tokio::task::spawn_blocking(move || {
 		let _permit = permit;
 		let (root, markets, truncated) = files
 			.history
 			.lock()
 			.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))?
 			.haul_candidates();
-		let markets = markets
+		let markets: Vec<_> = markets
 			.into_iter()
 			.map(|market| {
 				let body = if depot.needs_body(&market, now, limits) {
@@ -147,13 +168,113 @@ async fn suggest_haul(
 				depot.market(market, body.as_ref())
 			})
 			.collect();
-		Ok::<_, crate::failure::Failure>(construction_haul::suggest(
-			&depot, markets, now, limits, truncated,
-		))
+		Ok::<_, crate::failure::Failure>((depot, markets, truncated))
 	})
 	.await
 	.map_err(|_| fail(FailureKind::Unavailable, "market_history_unavailable"))??;
-	Ok(Json(result))
+	let public = if let Some(options) = public {
+		let (context, stations) =
+			construction_haul::gather(galaxy, &depot, &mut markets, options, limits).await;
+		markets.extend(stations);
+		Some(context)
+	} else {
+		None
+	};
+	Ok(Supply {
+		depot,
+		markets,
+		truncated,
+		public,
+		now,
+	})
+}
+
+async fn suggest_haul(
+	State(state): State<HaulState>,
+	headers: HeaderMap,
+	Query(query): Query<edd_domain::query::ConstructionHaulQuery>,
+) -> Result<Json<Value>, HaulError> {
+	use crate::failure::{FailureKind, fail};
+
+	private_reader(&state.1, &headers)?;
+	query
+		.validate()
+		.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_haul_query"))?;
+	let limits = construction_haul::Limits {
+		cargo_capacity: query.cargo_capacity,
+		max_market_age_seconds: query.max_market_age_seconds.unwrap_or(3600),
+	};
+	let public = (query.public_supply == Some(true)).then(|| {
+		construction_haul::PublicOptions::new(
+			query.radius_ly,
+			query.min_pad,
+			query.max_arrival_ls,
+			construction_haul::HAUL_ROWS,
+		)
+	});
+	let selector = crate::construction::Query {
+		market_id: query.market_id,
+		station_name: query.station_name,
+		..Default::default()
+	};
+	let supply = gather_supply(state, selector, limits, public).await?;
+	Ok(Json(construction_haul::suggest(
+		&supply.depot,
+		&supply.markets,
+		supply.now,
+		limits,
+		supply.truncated,
+		supply.public.as_ref(),
+	)))
+}
+
+async fn construction_sources(
+	State(state): State<HaulState>,
+	headers: HeaderMap,
+	Query(query): Query<edd_domain::query::ConstructionSourcesQuery>,
+) -> Result<Json<Value>, HaulError> {
+	use crate::failure::{FailureKind, fail};
+
+	private_reader(&state.1, &headers)?;
+	query
+		.validate()
+		.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_sources_query"))?;
+	let limit = query
+		.limit
+		.and_then(|limit| usize::try_from(limit).ok())
+		.unwrap_or(5);
+	let limits = construction_haul::Limits {
+		// No load is suggested here, so no capacity applies.
+		cargo_capacity: 0,
+		max_market_age_seconds: query.max_market_age_seconds.unwrap_or(3600),
+	};
+	let options = construction_haul::PublicOptions::new(
+		query.radius_ly,
+		query.min_pad,
+		query.max_arrival_ls,
+		limit,
+	);
+	let selector = crate::construction::Query {
+		market_id: query.market_id,
+		station_name: query.station_name,
+		..Default::default()
+	};
+	let supply = gather_supply(state, selector, limits, Some(options)).await?;
+	let context = supply
+		.public
+		.unwrap_or_else(|| construction_haul::PublicContext::not_needed(options));
+	Ok(Json(construction_haul::sources(
+		&supply.depot,
+		&supply.markets,
+		supply.now,
+		limits,
+		supply.truncated,
+		&context,
+		construction_haul::Selection {
+			commodity: query.commodity.as_deref(),
+			limit,
+		},
+	)))
 }
 
 type Error = (StatusCode, &'static str);
@@ -252,14 +373,14 @@ pub(crate) fn publish(
 }
 
 async fn route_history(
-	State((app, files)): State<(App, Files)>,
+	State((app, files, _)): State<HaulState>,
 	headers: HeaderMap,
 ) -> Result<Json<Value>, crate::routes::HttpError> {
 	read_routes(app, files, headers, Ok(None)).await
 }
 
 async fn current_route(
-	State((app, files)): State<(App, Files)>,
+	State((app, files, _)): State<HaulState>,
 	headers: HeaderMap,
 	page: Result<Query<plotted_routes::Page>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Value>, crate::routes::HttpError> {
@@ -735,3 +856,7 @@ mod tests {
 		fs::remove_dir_all(root).unwrap();
 	}
 }
+
+#[cfg(test)]
+#[path = "companion_construction_tests.rs"]
+mod construction_tests;

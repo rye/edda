@@ -21,6 +21,7 @@ mod market;
 mod mining;
 mod near;
 mod place;
+mod rings;
 mod station;
 mod system;
 mod terms;
@@ -41,13 +42,15 @@ pub use market::{
 	MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets, find_trades,
 };
 pub use mining::{
-	FarmingOrder, Farms, HotspotSearch, Hotspots, MaterialSearch, Materials, find_hotspots,
-	find_material_farms, find_materials, search_materials,
+	FarmingOrder, Farms, HotspotAnswer, HotspotRings, HotspotSearch, Hotspots, MaterialSearch,
+	Materials, find_hotspot_rings, find_hotspots, find_material_farms, find_materials,
+	search_hotspots, search_materials,
 };
 pub use near::Near;
 pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,
 };
+pub use rings::SellCoverage;
 pub use station::{ModuleFilter, Pad, StationSearch, Trader, find_stations};
 pub use system::{BodyCount, Survey, SystemSearch, find_systems};
 pub use terms::list_terms;

@@ -57,7 +57,7 @@ lists those that do.
 | `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `technology_broker_type` (`guardian`, `human`; see below), `max_broker_evidence_age_hours`, `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
-| `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station` |
+| `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station`, `sell_radius_ly` (see [rings with a sell nearby](#rings-with-a-sell-nearby)) |
 | `materials` | `materials` (*every*; the first decides the order), `max_gravity_g`, `max_arrival_ls`, `volcanic`, `max_trader_ly` (100), `station`, `farming`, `farming_order` (`rank`, `distance`; see [material farming](#material-farming)) |
 | `carrier-materials` | `material`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_age_hours`, `order` (`price`, `distance`) |
 | `changes` | `hours` (168), `min_influence_points` (5), `min_price_percent` (20) |
@@ -72,13 +72,55 @@ take too long, and in order of price before them from a radius of 10 light-years
 The index `market_in_stock` or `market_wanted` of migration 0084 makes that fast, and
 `eddington galaxy-store install` builds both beside running work. With `min_quantity: 0`
 there is only the way from station to station. `hotspots` answers with
-two such lists, `hotspots` and `markets`.
+two such lists, `hotspots` and `markets`, unless it asks for `sell_radius_ly`.
 
 IDs and addresses are decimal strings. Null means that nobody reported the value,
 which differs from a reported `none` or 0. Times such as `updated_at` and
 `market_at` say how old the facts are. A system without `updated_at` is known only
 from plotted routes. The reports come from players, so no match does not prove
 that there is nothing.
+
+### Rings with a sell nearby
+
+`hotspots` with `sell_radius_ly` (0 to 1000) answers with `rings` instead of the
+two lists:
+
+```json
+{"near_system": "Sol", "radius_ly": 100, "limit": 10,
+	"filter": {"mineral": "platinum", "ring_classes": ["metallic"], "min_demand": 500, "sell_radius_ly": 40}}
+```
+
+Each ring with hotspots of the mineral is one row:
+
+- `hotspot_count`: hotspots of the mineral on this ring. `min_count` and
+  `ring_classes` apply to each ring, not to the body.
+- `other_hotspots` and `other_hotspot_count`: hotspots of other minerals reported
+  on the same ring. The reports don't say where in the ring they are, so this
+  doesn't mean that they overlap.
+- `ring` with `ordinal`, `name`, `class` and `signals_at`, the body's `reserve`,
+  `arrival_ls`, `body_signals_at` and `scanned_at`, the `system` and `distance_ly`.
+  A ring class or reserve that nobody reported is null.
+- `sell`: the best result of the sell side of `markets` within `sell_radius_ly`
+  of the ring's system, with the same `min_demand`, `max_market_age_hours` and
+  `station`. `best` has the `station`, `sell_price`, `demand`, `distance_ly` from
+  the ring's system, `market_at` and `age_hours`.
+
+Rings rank by `hotspot_count`, then by `other_hotspot_count`, then nearest
+first. `limit` counts rings after ranking, and there is no estimate that combines
+price and distance. Rings with the same system share one search for a buyer.
+The searches for buyers share the time that the rings leave, and `sell.status`
+says what each one found:
+
+- `found`: the whole sell radius was searched, and `best` is the best price.
+- `no_sell_in_range`: the whole sell radius was searched, and no market buys
+  enough.
+- `partial`: time ran out after `searched_radius_ly`. `best`, if any, is the best
+  within it, and a better one may be farther.
+- `timeout`: time ran out before the search covered any of the sell radius.
+
+`sell_coverage` counts the systems by status, and `complete` says whether every
+system was searched completely. `search_complete` and `searched_radius_ly` at
+the top are about the rings. A hotspot count is a signal, not a yield.
 
 ### Guardian and Human technology brokers
 

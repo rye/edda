@@ -523,6 +523,12 @@ async fn every_kind(router: &Router, query: &Value) {
 			json!([]),
 		),
 		(
+			"hotspots",
+			json!({"center": [0, 0, 0], "filter": {"mineral": "platinum", "sell_radius_ly": 20}}),
+			"/rings",
+			json!([]),
+		),
+		(
 			"materials",
 			json!({"center": [0, 0, 0], "filter": {"materials": [{"name": "iron"}]}}),
 			"/rows",

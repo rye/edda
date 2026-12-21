@@ -1,0 +1,493 @@
+//! Rings with hotspots of a mineral, each with the best place to sell it nearby.
+use crate::{Found, body::RING_KEY};
+use chrono::{DateTime, Utc};
+use edd_galaxy_model::vocabulary::{BODY_SIGNAL, RING_CLASS, Vocabulary};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::cmp::Reverse;
+
+/// How the rings are ordered, in words.
+pub(crate) const RANKING: &str = "most hotspots of the mineral on the ring, then most hotspots of other minerals on the same ring, then nearest";
+
+/// What a ring must have, with the names of the request.
+pub(crate) struct Wanted<'a> {
+	pub mineral: &'a str,
+	pub min_count: Option<i16>,
+	pub ring_classes: &'a [String],
+}
+
+impl Wanted<'_> {
+	fn is_mineral(&self, name: &str) -> bool {
+		same(&BODY_SIGNAL, name, self.mineral)
+	}
+
+	fn has_class(&self, class: Option<&str>) -> bool {
+		self.ring_classes.is_empty()
+			|| class.is_some_and(|class| {
+				self.ring_classes
+					.iter()
+					.any(|wanted| same(&RING_CLASS, class, wanted))
+			})
+	}
+}
+
+/// Whether two spellings name the same value: by the model's code, or for a
+/// value only the store knows, by case-insensitive name as in `terms::codes`.
+fn same(vocabulary: &Vocabulary, one: &str, other: &str) -> bool {
+	match (vocabulary.code(one), vocabulary.code(other)) {
+		(Some(one), Some(other)) => one == other,
+		_ => one.to_lowercase() == other.trim().to_lowercase(),
+	}
+}
+
+/// One ring with hotspots of the mineral, and its place in the order.
+pub(crate) struct Ring {
+	pub row: Value,
+	/// The system to sell from.
+	pub address: String,
+	pub position_ly: [f64; 3],
+	count: i64,
+	others: i64,
+	distance: f64,
+	/// The place of the body in the order of the body search, which breaks ties
+	/// by the exact distance and then by identity.
+	body: usize,
+	ordinal: i64,
+}
+
+impl Ring {
+	fn order(&self) -> (Reverse<i64>, Reverse<i64>, f64, usize, i64) {
+		(
+			Reverse(self.count),
+			Reverse(self.others.min(RING_KEY - 1)),
+			self.distance,
+			self.body,
+			self.ordinal,
+		)
+	}
+}
+
+/// Takes the rings that match out of body rows, in the order of [`RANKING`], at
+/// most `limit` of them. The rows come from [`crate::body::find_by_best_ring`]
+/// in its order, so the best `limit` rings are among them.
+pub(crate) fn rings(bodies: &[Value], wanted: &Wanted<'_>, limit: usize) -> Vec<Ring> {
+	let mut rings = Vec::new();
+	for (place, body) in bodies.iter().enumerate() {
+		let signals = body["signals"].as_array().map_or(&[][..], Vec::as_slice);
+		let on = |ordinal: i64| {
+			signals
+				.iter()
+				.filter(move |signal| signal["ring"].as_i64() == Some(ordinal))
+		};
+		let mut ordinals: Vec<i64> = signals
+			.iter()
+			.filter(|signal| {
+				signal["name"]
+					.as_str()
+					.is_some_and(|name| wanted.is_mineral(name))
+			})
+			.filter_map(|signal| signal["ring"].as_i64())
+			.collect();
+		ordinals.sort_unstable();
+		ordinals.dedup();
+		for ordinal in ordinals {
+			let ring = body["rings"]
+				.as_array()
+				.and_then(|rings| {
+					rings
+						.iter()
+						.find(|ring| ring["ordinal"].as_i64() == Some(ordinal))
+				})
+				.cloned();
+			let class = ring.as_ref().and_then(|ring| ring["class"].as_str());
+			if !wanted.has_class(class) {
+				continue;
+			}
+			let (mut count, mut known) = (None, false);
+			let mut others = Vec::new();
+			let mut other_count = 0;
+			for signal in on(ordinal) {
+				let name = signal["name"].as_str().unwrap_or_default();
+				if wanted.is_mineral(name) {
+					known = true;
+					count = signal["count"].as_i64();
+				} else {
+					other_count += signal["count"].as_i64().unwrap_or(0);
+					others.push(json!({"name": name, "count": signal["count"]}));
+				}
+			}
+			if !known
+				|| wanted
+					.min_count
+					.is_some_and(|least| count.is_none_or(|count| count < i64::from(least)))
+			{
+				continue;
+			}
+			let system = &body["system"];
+			let at = |axis: usize| system["position_ly"][axis].as_f64().unwrap_or_default();
+			let ring = ring.unwrap_or_else(|| json!({"ordinal": ordinal}));
+			rings.push(Ring {
+				row: json!({
+					"system": system,
+					"distance_ly": body["distance_ly"],
+					"body_id": body["body_id"],
+					"body_name": body["name"],
+					"arrival_ls": body["arrival_ls"],
+					"reserve": body["reserve"],
+					"ring": {
+						"ordinal": ordinal,
+						"name": ring["name"],
+						"class": ring["class"],
+						"signals_at": ring["signals_at"],
+					},
+					"hotspot_count": count,
+					"other_hotspots": others,
+					"other_hotspot_count": other_count,
+					"body_signals_at": body["signals_at"],
+					"scanned_at": body["scanned_at"],
+				}),
+				address: system["address"].as_str().unwrap_or_default().to_owned(),
+				position_ly: [at(0), at(1), at(2)],
+				count: count.unwrap_or(0),
+				others: other_count,
+				distance: body["exact_distance_ly"].as_f64().unwrap_or(f64::INFINITY),
+				body: place,
+				ordinal,
+			});
+		}
+	}
+	rings.sort_by(|a, b| {
+		let (a, b) = (a.order(), b.order());
+		(a.0, a.1)
+			.cmp(&(b.0, b.1))
+			.then(a.2.total_cmp(&b.2))
+			.then((a.3, a.4).cmp(&(b.3, b.4)))
+	});
+	rings.truncate(limit);
+	rings
+}
+
+/// What the search for a buyer around one system found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SellStatus {
+	/// The whole sell radius was searched, and this is the best price in it.
+	Found,
+	/// The whole sell radius was searched, and no market buys enough of it.
+	NoSellInRange,
+	/// Time ran out within the sell radius. A buyer, if any, is the best one
+	/// within `searched_radius_ly`, and a better one may be farther.
+	Partial,
+	/// Time ran out before any of the sell radius could be covered.
+	Timeout,
+}
+
+/// The best sell for a ring, from a sell-side market search around its system,
+/// or why there is none. `markets` is `None` if there was no time to search.
+pub(crate) fn best_sell(markets: Option<&Found>, now: DateTime<Utc>) -> (SellStatus, Value) {
+	let Some(markets) = markets else {
+		return (
+			SellStatus::Timeout,
+			json!({"status": SellStatus::Timeout, "best": null,
+				"search_complete": false, "searched_radius_ly": 0.0}),
+		);
+	};
+	let best = markets.rows.first().map(|row| {
+		let age_hours = row["market_at"]
+			.as_str()
+			.and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+			.map(|at| {
+				#[expect(
+					clippy::cast_precision_loss,
+					reason = "minutes of a market's age are far below 2^52"
+				)]
+				let hours = (now - at.with_timezone(&Utc)).num_minutes() as f64 / 60.0;
+				(hours * 10.0).round() / 10.0
+			});
+		json!({
+			"station": {"id": row["id"], "name": row["name"], "type": row["type"],
+				"system": row["system"], "arrival_ls": row["arrival_ls"],
+				"largest_pad": row["largest_pad"]},
+			"sell_price": row["sell_price"],
+			"demand": row["demand"],
+			"distance_ly": row["distance_ly"],
+			"market_at": row["market_at"],
+			"age_hours": age_hours,
+			"technology_broker": row.get("technology_broker"),
+		})
+	});
+	let status = match (markets.search_complete, best.is_some()) {
+		(false, false) if markets.searched_radius_ly == 0.0 => SellStatus::Timeout,
+		(false, _) => SellStatus::Partial,
+		(true, true) => SellStatus::Found,
+		(true, false) => SellStatus::NoSellInRange,
+	};
+	(
+		status,
+		json!({"status": status, "best": best,
+			"search_complete": markets.search_complete,
+			"searched_radius_ly": markets.searched_radius_ly}),
+	)
+}
+
+/// How many of the systems got which answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SellCoverage {
+	/// Systems with at least one of the rings.
+	pub systems: usize,
+	pub found: usize,
+	pub no_sell_in_range: usize,
+	pub partial: usize,
+	pub timeout: usize,
+	/// Whether the sell radius was searched completely around every system.
+	pub complete: bool,
+}
+
+impl SellCoverage {
+	pub(crate) fn new() -> Self {
+		Self {
+			complete: true,
+			..Self::default()
+		}
+	}
+
+	pub(crate) fn count(&mut self, status: SellStatus) {
+		self.systems += 1;
+		match status {
+			SellStatus::Found => self.found += 1,
+			SellStatus::NoSellInRange => self.no_sell_in_range += 1,
+			SellStatus::Partial => self.partial += 1,
+			SellStatus::Timeout => self.timeout += 1,
+		}
+		self.complete = self.partial == 0 && self.timeout == 0;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn body(address: &str, distance: f64, body_id: i64, rings: &Value, signals: &Value) -> Value {
+		json!({
+			"system": {"address": address, "name": format!("S{address}"), "position_ly": [distance, 0.0, 0.0]},
+			"distance_ly": distance, "exact_distance_ly": distance, "body_id": body_id, "name": format!("S{address} {body_id}"),
+			"arrival_ls": null, "reserve": null, "rings": rings, "signals": signals,
+			"signals_at": "2026-01-02T00:00:00Z", "scanned_at": null,
+		})
+	}
+
+	fn wanted(classes: &[String], min_count: Option<i16>) -> Wanted<'_> {
+		Wanted {
+			mineral: "platinum",
+			min_count,
+			ring_classes: classes,
+		}
+	}
+
+	fn label(ring: &Ring) -> String {
+		format!(
+			"{}:{}",
+			ring.row["body_name"].as_str().unwrap(),
+			ring.row["ring"]["ordinal"]
+		)
+	}
+
+	/// Two bodies, one with two matching rings and an unmatched one.
+	fn bodies() -> Vec<Value> {
+		vec![
+			body(
+				"10",
+				5.0,
+				1,
+				&json!([
+					{"ordinal": 1, "name": "A Ring", "class": "Metallic", "signals_at": "2026-01-02T00:00:00Z"},
+					{"ordinal": 2, "name": "B Ring", "class": "Icy", "signals_at": null},
+					{"ordinal": 3, "name": "C Ring", "class": "Rocky", "signals_at": null},
+				]),
+				&json!([
+					{"name": "Platinum", "count": 1, "ring": 1},
+					{"name": "Painite", "count": 2, "ring": 1},
+					{"name": "Platinum", "count": 1, "ring": 2},
+					{"name": "Alexandrite", "count": 3, "ring": 3},
+					{"name": "Biological", "count": 2, "ring": null},
+				]),
+			),
+			body(
+				"20",
+				30.0,
+				2,
+				&json!([{"ordinal": 1, "name": null, "class": null, "signals_at": null}]),
+				&json!([{"name": "Platinum", "count": 3, "ring": 1}]),
+			),
+		]
+	}
+
+	#[test]
+	fn store_only_names_keep_their_punctuation() {
+		assert!(same(&BODY_SIGNAL, "New-Ice", " new-ice "));
+		assert!(!same(&BODY_SIGNAL, "New-Ice", "New Ice"));
+	}
+
+	#[test]
+	fn rings_rank_by_count_then_others_then_distance() {
+		let found = rings(&bodies(), &wanted(&[], None), 10);
+		let labels: Vec<_> = found.iter().map(label).collect();
+		assert_eq!(labels, ["S20 2:1", "S10 1:1", "S10 1:2"]);
+		let first = &found[1].row;
+		assert_eq!(first["hotspot_count"], 1);
+		assert_eq!(first["other_hotspot_count"], 2);
+		assert_eq!(
+			first["other_hotspots"],
+			json!([{"name": "Painite", "count": 2}])
+		);
+		assert_eq!(first["ring"]["class"], "Metallic");
+		assert_eq!(first["ring"]["signals_at"], "2026-01-02T00:00:00Z");
+		// The ring without the mineral is left out, and so is a surface signal.
+		assert!(found.iter().all(|ring| ring.row["ring"]["ordinal"] != 3));
+	}
+
+	#[test]
+	fn the_limit_counts_rings_after_ranking() {
+		let found = rings(&bodies(), &wanted(&[], None), 2);
+		let labels: Vec<_> = found.iter().map(label).collect();
+		assert_eq!(labels, ["S20 2:1", "S10 1:1"]);
+	}
+
+	#[test]
+	fn unknown_class_and_reserve_stay_unknown() {
+		let found = rings(&bodies(), &wanted(&[], None), 10);
+		let unknown = &found[0].row;
+		assert!(unknown["ring"]["class"].is_null());
+		assert!(unknown["reserve"].is_null());
+		assert!(unknown["arrival_ls"].is_null());
+		// An unknown class matches no class filter.
+		let classes = vec!["metallic".to_owned()];
+		let found = rings(&bodies(), &wanted(&classes, None), 10);
+		let labels: Vec<_> = found.iter().map(label).collect();
+		assert_eq!(labels, ["S10 1:1"]);
+	}
+
+	#[test]
+	fn min_count_applies_to_each_ring() {
+		let found = rings(&bodies(), &wanted(&[], Some(2)), 10);
+		let labels: Vec<_> = found.iter().map(label).collect();
+		assert_eq!(labels, ["S20 2:1"]);
+	}
+
+	#[test]
+	fn tied_secondary_rings_use_exact_distance_before_the_limit() {
+		// The farther body came first because of a better primary ring.
+		let mut far = body(
+			"1",
+			1.0,
+			1,
+			&json!([]),
+			&json!([
+				{"name":"platinum","count":3,"ring":1},
+				{"name":"platinum","count":2,"ring":2}
+			]),
+		);
+		let mut near = body(
+			"2",
+			1.0,
+			1,
+			&json!([]),
+			&json!([
+				{"name":"platinum","count":2,"ring":1}
+			]),
+		);
+		far["exact_distance_ly"] = json!(1.004);
+		near["exact_distance_ly"] = json!(1.001);
+		let found = rings(&[far, near], &wanted(&[], None), 2);
+		assert_eq!(found[1].address, "2");
+		assert!(found[1].row.get("exact_distance_ly").is_none());
+	}
+
+	#[test]
+	fn large_secondary_counts_still_break_ties() {
+		let candidate = |id: &str, distance, others: i64| {
+			body(
+				id,
+				distance,
+				1,
+				&json!([]),
+				&json!([
+					{"name":"platinum","count":2,"ring":1},
+					{"name":"painite","count":others,"ring":1}
+				]),
+			)
+		};
+		let rows = [candidate("1", 2.0, 1001), candidate("2", 1.0, 1000)];
+		assert_eq!(rings(&rows, &wanted(&[], None), 1)[0].address, "1");
+	}
+
+	fn markets(rows: Vec<Value>, complete: bool) -> Found {
+		Found {
+			rows,
+			search_complete: complete,
+			searched_radius_ly: if complete { 20.0 } else { 7.5 },
+		}
+	}
+
+	fn now() -> DateTime<Utc> {
+		"2026-01-03T12:00:00Z".parse().unwrap()
+	}
+
+	#[test]
+	fn the_best_sell_carries_price_demand_distance_and_age() {
+		let row = json!({"id": "1000", "name": "Port", "type": "coriolis", "system": {"name": "Alpha"},
+			"distance_ly": 4.5, "sell_price": 900, "demand": 50, "market_at": "2026-01-02T00:00:00Z",
+			"largest_pad": "large", "arrival_ls": 50.0});
+		let (status, sell) = best_sell(Some(&markets(vec![row], true)), now());
+		assert_eq!(status, SellStatus::Found);
+		assert_eq!(sell["status"], "found");
+		assert_eq!(sell["best"]["sell_price"], 900);
+		assert_eq!(sell["best"]["demand"], 50);
+		assert_eq!(sell["best"]["distance_ly"], 4.5);
+		assert_eq!(sell["best"]["age_hours"], 36.0);
+		assert_eq!(sell["best"]["station"]["name"], "Port");
+	}
+
+	#[test]
+	fn a_zero_radius_only_rules_out_buyers_when_complete() {
+		let mut result = markets(vec![], false);
+		result.searched_radius_ly = 0.0;
+		assert_eq!(best_sell(Some(&result), now()).0, SellStatus::Timeout);
+		result.search_complete = true;
+		assert_eq!(best_sell(Some(&result), now()).0, SellStatus::NoSellInRange);
+	}
+
+	#[test]
+	fn no_sell_in_range_differs_from_partial_and_timeout() {
+		let (status, sell) = best_sell(Some(&markets(vec![], true)), now());
+		assert_eq!(status, SellStatus::NoSellInRange);
+		assert_eq!(sell["status"], "no_sell_in_range");
+		assert!(sell["best"].is_null());
+
+		let (status, sell) = best_sell(Some(&markets(vec![], false)), now());
+		assert_eq!(status, SellStatus::Partial);
+		assert_eq!(sell["searched_radius_ly"], 7.5);
+
+		let row = json!({"sell_price": 800, "demand": 10, "distance_ly": 3.0, "market_at": null});
+		let (status, sell) = best_sell(Some(&markets(vec![row], false)), now());
+		assert_eq!(status, SellStatus::Partial);
+		assert!(sell["best"]["age_hours"].is_null());
+
+		let (status, sell) = best_sell(None, now());
+		assert_eq!(status, SellStatus::Timeout);
+		assert_eq!(sell["status"], "timeout");
+
+		let mut coverage = SellCoverage::new();
+		assert!(coverage.complete);
+		for status in [
+			SellStatus::Found,
+			SellStatus::NoSellInRange,
+			SellStatus::Partial,
+			SellStatus::Timeout,
+		] {
+			coverage.count(status);
+		}
+		assert_eq!(coverage.systems, 4);
+		assert!(!coverage.complete);
+	}
+}

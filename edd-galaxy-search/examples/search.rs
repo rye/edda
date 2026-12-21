@@ -1,9 +1,9 @@
 //! Runs one search from the command line: `search body '{"landable": true}' 0 0 0 100`.
 use anyhow::{Result, bail};
 use edd_galaxy_search::{
-	DEFAULT_TIME, Near, find_bodies, find_carrier_materials, find_changes, find_hotspots,
-	find_markets, find_materials, find_stations, find_systems, find_trades, list_terms,
-	read_history, read_station, read_systems,
+	DEFAULT_TIME, Near, find_bodies, find_carrier_materials, find_changes, find_markets,
+	find_materials, find_stations, find_systems, find_trades, list_terms, read_history,
+	read_station, read_systems, search_hotspots,
 };
 use sqlx::{Connection, PgConnection};
 use std::time::Instant;
@@ -37,7 +37,7 @@ async fn main() -> Result<()> {
 		"station" => run!(find_stations),
 		"market" => run!(find_markets),
 		"trade" => run!(find_trades),
-		"hotspot" => run!(find_hotspots),
+		"hotspot" => run!(search_hotspots),
 		"material" => run!(find_materials),
 		"carrier-material" => run!(find_carrier_materials),
 		"change" => run!(find_changes),

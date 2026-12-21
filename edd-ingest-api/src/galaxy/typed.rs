@@ -82,7 +82,7 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 		),
 		"trades" => around!(search::find_trades, TradeSearch, |f| &mut f.station, false),
 		"hotspots" => around!(
-			search::find_hotspots,
+			search::search_hotspots,
 			HotspotSearch,
 			|f| &mut f.station,
 			false

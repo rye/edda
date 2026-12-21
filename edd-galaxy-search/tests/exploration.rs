@@ -347,7 +347,7 @@ const FINISHED: [Placed; 6] = [
 	// Every listed genus analyzed.
 	(1, 1, 1.0, Some(2), &[120, 122], Some(1_400_000)),
 	// One of two analyzed.
-	(1, 2, 2.0, Some(2), &[120, 104], Some(800_000)),
+	(1, 2, 1.0, Some(2), &[120, 104], Some(800_000)),
 	// Only a count of signals, and an analysis there.
 	(2, 1, 3.0, Some(1), &[], Some(1_400_000)),
 	// The same genera as 1:1, analyzed on another body of the same system.

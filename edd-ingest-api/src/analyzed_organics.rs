@@ -45,9 +45,14 @@ impl AnalyzedOrganics {
 	/// Applies one journal event. Other kinds change nothing.
 	pub(crate) fn apply(&mut self, event: &Value, sequence: u64) {
 		match event["event"].as_str() {
-			Some("ScanOrganic") if event["ScanType"].as_str() == Some("Analyse") => {
-				self.analyse(event, sequence);
-			}
+			Some("ScanOrganic") => match event["ScanType"].as_str() {
+				Some("Analyse") => self.analyse(event, sequence),
+				Some("Log" | "Sample") => {}
+				_ => {
+					self.omissions.invalid_events += 1;
+					self.missed = Some(sequence);
+				}
+			},
 			// Another commander, or the same one starting over, analyzed nothing yet.
 			Some("ClearSavedGame" | "NewCommander") => *self = Self::default(),
 			Some(_) => {}
@@ -79,7 +84,8 @@ impl AnalyzedOrganics {
 			self.missed = Some(sequence);
 			return;
 		};
-		let Some(genus) = BODY_SIGNAL.code(genus) else {
+		// BODY_SIGNAL also names minerals and signal kinds. Only 101–199 are genera.
+		let Some(genus @ 101..=199) = BODY_SIGNAL.code(genus) else {
 			self.omissions.unknown_genera += 1;
 			self.missed = Some(sequence);
 			return;
@@ -103,7 +109,7 @@ impl AnalyzedOrganics {
 				"processed_through": processed.to_string(),
 				"received_through": received.to_string(),
 				"transport_gap": gap,
-				"analyses_may_be_missing": gap || self.missed.is_some(),
+				"analyses_may_be_missing": gap || processed < received || self.missed.is_some(),
 				"omitted": self.omissions,
 				"limits": {"bodies": MAX_BODIES},
 				"caveat": "A body is left out only when this commander analyzed every genus that public surface scans list for it. Bodies that list no genus stay in, and so do bodies whose analyses are missing here. A genus the scans have not reported can still be there.",
@@ -168,17 +174,19 @@ mod tests {
 			&mut index,
 			&[
 				no_body,
+				scan("Unrecognized", 2, 5, STRATUM),
+				scan("Analyse", 2, 5, "platinum"),
 				scan("Analyse", 2, 5, ""),
 				scan("Analyse", 2, 5, "$Codex_Ent_Synthetic_Genus_Name;"),
 				scan("Analyse", 2, 40_000, STRATUM),
 				scan("Analyse", u64::MAX, 5, STRATUM),
 			],
 		);
-		let analyzed = index.genera(5, 5, false);
+		let analyzed = index.genera(7, 7, false);
 		assert!(analyzed.bodies.is_empty());
 		let omitted = &analyzed.coverage["omitted"];
-		assert_eq!(omitted["invalid_events"], 2);
-		assert_eq!(omitted["unknown_genera"], 1);
+		assert_eq!(omitted["invalid_events"], 3);
+		assert_eq!(omitted["unknown_genera"], 2);
 		assert_eq!(omitted["out_of_range"], 2);
 		assert_eq!(analyzed.coverage["analyses_may_be_missing"], true);
 	}
@@ -195,6 +203,8 @@ mod tests {
 		);
 		assert_eq!(index, AnalyzedOrganics::default(), "nothing of before");
 		index.apply(&scan("Analyse", 2, 5, STRATUM), 3);
+		let pending = index.genera(3, 5, false);
+		assert_eq!(pending.coverage["analyses_may_be_missing"], true);
 		let gap = index.genera(3, 5, true);
 		assert_eq!(gap.bodies.len(), 1);
 		assert_eq!(gap.coverage["transport_gap"], true);

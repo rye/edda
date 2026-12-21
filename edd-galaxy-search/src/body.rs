@@ -113,6 +113,7 @@ pub struct BodySearch {
 	/// Leave out bodies where this commander analyzed every genus that surface
 	/// scans list, by their own `ScanOrganic` journal events, sold or not. A body
 	/// that lists no genus is never left out. Only the bodies search reads them.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub hide_completed: bool,
 	/// The genera that the server read from this commander's journal for
 	/// `hide_completed`. A request cannot give them.
@@ -569,7 +570,14 @@ mod tests {
 
 	#[test]
 	fn hiding_finished_bodies_is_asked_for_and_needs_the_analyses() {
-		assert!(!parse(&json!({})).unwrap().filter.hide_completed);
+		let default_filter = parse(&json!({})).unwrap().filter;
+		assert!(!default_filter.hide_completed);
+		assert!(
+			serde_json::to_value(default_filter)
+				.unwrap()
+				.get("hide_completed")
+				.is_none()
+		);
 		let request = parse(&json!({"hide_completed": true})).unwrap();
 		assert!(request.filter.hide_completed);
 		assert_eq!(request.filter.analyzed_genera, None);

@@ -301,6 +301,32 @@ async fn a_reset_journal_hides_nothing() {
 }
 
 #[tokio::test]
+async fn a_personal_body_search_checks_authorization_and_requires_the_index() {
+	let temp = Temp::new();
+	let app = organics_app(&temp);
+	app.store.lock().unwrap().received_through += 1;
+	let router = routes(&app, None);
+	for path in [API, DASHBOARD] {
+		let uri = format!("{path}/bodies");
+		let query = json!({"center": [0, 0, 0], "filter": {"hide_completed": true}});
+		let unauthorized = router
+			.clone()
+			.oneshot(request(&uri, "wrong-token", query.to_string()))
+			.await
+			.unwrap();
+		assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+		let response = call(&router, &uri, &query).await;
+		assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+		assert_eq!(
+			json_body(response).await["error"],
+			"journal_index_rebuilding"
+		);
+		let plain = call(&router, &uri, &json!({"center": [0, 0, 0]})).await;
+		assert_eq!(json_body(plain).await["error"], "typed_galaxy_unavailable");
+	}
+}
+
+#[tokio::test]
 async fn requests_cannot_carry_analyses() {
 	let temp = Temp::new();
 	let router = routes(&organics_app(&temp), None);

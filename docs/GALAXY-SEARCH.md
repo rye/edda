@@ -195,7 +195,7 @@ analyzed every genus that public surface scans list for the body:
 {"signals": [{"name": "stratum"}], "landable": true, "hide_completed": true}
 ```
 
-It's off by default, and only a request that sets it reads anything private.
+The filter is off by default. Only a request that sets it reads the analysis index.
 The analyses come from the commander's own `ScanOrganic` journal events with
 `ScanType` `Analyse`. The API keeps them in a private index in memory, beside
 its other journal read models. The [event table](JOURNAL-EVENT-SUPPORT.md) lists
@@ -223,15 +223,16 @@ it as the `analyzed organics` reader.
   `bodies.like`, because only the `bodies` search reads the index.
 - The condition is part of the query before the nearest or best are taken. A
   finished body never pushes another out of the `limit`.
-- If the index isn't current, the search fails with 503 and can be retried. It
-  never answers as if nothing had been analyzed.
+- If the index is unavailable or behind the processed journal, the search
+  fails with 503 and can be retried.
 
 The answer's `analyzed_genera_reports` gives the coverage of the index:
 
 - `bodies`, the number of bodies with an analysis
 - `processed_through`, `received_through` and `transport_gap`
-- `analyses_may_be_missing`, after a gap, an unreadable or invalid line, an
-  unknown genus, or a body the bound left out
+- `analyses_may_be_missing`, while received records await processing or after
+  a gap, an unreadable or invalid line, an unknown genus, or a body the bound
+  left out
 - omitted counts and limits
 
 When analyses may be missing, some finished bodies may still be in the rows. A

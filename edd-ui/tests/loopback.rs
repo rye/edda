@@ -77,6 +77,8 @@ async fn fixture() -> Fixture {
 	let routes = Router::new()
 		.route("/v1/dashboard/eddn", get(echo))
 		.route("/v1/commander/context", get(echo))
+		.route("/v1/dashboard/commander/unsold-data", get(echo))
+		.route("/v1/commander/unsold-data", get(echo))
 		.route("/v1/collector/events", post(|body: Bytes| async { body }))
 		.route("/v1/dashboard/events", get(events))
 		.route("/v1/dashboard/events/ws", any(upgrade));
@@ -139,11 +141,22 @@ async fn proxies_under_the_right_identity() {
 		text(dashboard).await,
 		format!("Bearer {TOKEN}|http://{api}|{api}")
 	);
-	// Other routes never receive the server's credential.
+	// The unsold-data card reads its dashboard alias under the server's credential.
+	let unsold = fixture
+		.get("/v1/dashboard/commander/unsold-data")
+		.header("origin", &origin);
 	assert_eq!(
-		text(fixture.get("/v1/commander/context")).await,
-		format!("-|-|{api}")
+		text(unsold).await,
+		format!("Bearer {TOKEN}|http://{api}|{api}")
 	);
+	// Other routes never receive the server's credential.
+	for path in ["/v1/commander/context", "/v1/commander/unsold-data"] {
+		assert_eq!(
+			text(fixture.get(path)).await,
+			format!("-|-|{api}"),
+			"{path}"
+		);
+	}
 	let upload = vec![b'x'; 300_000];
 	let echoed = client()
 		.post(format!("{origin}/v1/collector/events"))

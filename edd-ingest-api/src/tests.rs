@@ -49,7 +49,7 @@ fn rec(sequence: u64, line: &str) -> JournalRecord {
 		raw_line,
 	}
 }
-fn batch(records: Vec<JournalRecord>) -> JournalBatch {
+pub(super) fn batch(records: Vec<JournalRecord>) -> JournalBatch {
 	JournalBatch {
 		schema_version: 1,
 		collector_id: "collector".into(),
@@ -1869,7 +1869,7 @@ async fn read_private(router: &axum::Router, uri: &str) -> (StatusCode, Value) {
 }
 
 /// An Earth-like world, seen at the minute that its sequence gives.
-fn unsold_scan(sequence: u64, address: u64, name: &str) -> JournalRecord {
+pub(super) fn unsold_scan(sequence: u64, address: u64, name: &str) -> JournalRecord {
 	let scan = json!({
 		"event":"Scan", "timestamp":format!("2026-01-01T00:0{sequence}:00Z"),
 		"ScanType":"Detailed", "SystemAddress":address, "StarSystem":name, "BodyID":1,

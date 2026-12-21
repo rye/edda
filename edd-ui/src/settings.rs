@@ -136,6 +136,12 @@ impl Settings {
 		})
 	}
 
+	/// Whether a role can route browser requests to the API.
+	#[must_use]
+	pub fn has_upstream(&self) -> bool {
+		self.upstream.is_some()
+	}
+
 	/// The address that [`Settings::run`] listens on.
 	#[must_use]
 	pub fn bind(&self) -> SocketAddr {

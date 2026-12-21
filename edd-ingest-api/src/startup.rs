@@ -27,7 +27,7 @@ impl Settings {
 
 	/// # Errors
 	/// Returns startup or serving failures after shutting down embedded services.
-	pub async fn run(self, stop: watch::Receiver<bool>) -> Result<()> {
+	pub async fn run(self, stop: watch::Receiver<u64>) -> Result<()> {
 		let Self(args, services) = self;
 		let capture = services.eddn.map(eddn_capture::Capture::new).transpose()?;
 		let maintenance = services.maintenance.map(maintenance_config).transpose()?;
@@ -117,7 +117,7 @@ impl Settings {
 			.merge(crate::companion::router(companion_root, app)?)
 			.layer(axum::Extension(voice));
 		let (capture_shutdown, _) = watch::channel(0);
-		let signal_task = watch_shutdown(shutdown_sender, capture_shutdown.clone(), stop)?;
+		let signal_task = watch_shutdown(shutdown_sender, capture_shutdown.clone(), stop);
 		let serve = eddn_capture::serve_with_capture(capture, capture_shutdown, async move {
 			let result = http_boundary::serve(listener, routes, network_shutdown, tls).await;
 			transport_shutdown.send_replace(true);
@@ -191,40 +191,19 @@ async fn supervise_maintenance(
 fn watch_shutdown(
 	transport: watch::Sender<bool>,
 	capture: watch::Sender<u64>,
-	mut stop: watch::Receiver<bool>,
-) -> Result<JoinHandle<()>> {
-	let mut signals = edd_eddn::ShutdownSignals::new()?;
-	Ok(tokio::spawn(async move {
-		loop {
-			let signal = tokio::select! {
-				result = signals.recv() => result,
-				_ = stop.wait_for(|value| *value) => {
-					transport.send_replace(true);
-					capture.send_if_modified(|count| {
-						if *count != 0 {return false;}
-						*count = 1;
-						true
-					});
-					break;
-				}
-			};
-			if let Err(error) = signal {
-				eprintln!("shutdown signal listener failed: {error}");
-				transport.send_replace(true);
-				capture.send_if_modified(|count| {
-					if *count != 0 {
-						return false;
-					}
-					*count = 1;
-					true
-				});
+	mut stop: watch::Receiver<u64>,
+) -> JoinHandle<()> {
+	// The CLI counts interrupts once for both standalone and composed services.
+	tokio::spawn(async move {
+		while stop.wait_for(|count| *count != 0).await.is_ok() {
+			let count = *stop.borrow_and_update();
+			capture.send_modify(|current| *current = (*current).max(count));
+			transport.send_replace(true);
+			if count >= 2 || stop.changed().await.is_err() {
 				break;
 			}
-			// Publish every signal to capture, even after transport has stopped.
-			capture.send_modify(|count| *count += 1);
-			transport.send_replace(true);
 		}
-	}))
+	})
 }
 
 fn tls_config(

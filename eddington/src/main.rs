@@ -5,6 +5,8 @@ use std::{ffi::OsString, process::ExitCode};
 
 #[cfg(feature = "clients")]
 mod launcher;
+#[cfg(feature = "services")]
+mod roles;
 
 fn commands() -> Command {
 	let app = Command::new("eddington")
@@ -19,6 +21,11 @@ fn commands() -> Command {
 	#[cfg(feature = "services")]
 	let app = app.subcommands(
 		[
+			(
+				"run",
+				"Start a named role (bare eddington runs the configured default)",
+			),
+			("roles", "List configured roles with roles list"),
 			("ui", "Serve the bundled React dashboard"),
 			(
 				"ingest-api",
@@ -61,6 +68,18 @@ fn main() -> Result<ExitCode> {
 		input.remove(0);
 		input.push("--help".into());
 	}
+	#[cfg(feature = "services")]
+	if input.is_empty()
+		|| input.first().is_some_and(|arg| {
+			arg == "run"
+				|| arg == "roles"
+				|| arg == "--config"
+				|| arg.to_string_lossy().starts_with("--config=")
+		}) {
+		input.insert(0, "eddington".into());
+		tokio::runtime::Runtime::new()?.block_on(roles::execute(input))?;
+		return Ok(ExitCode::SUCCESS);
+	}
 	let matches = commands().get_matches_from(
 		std::iter::once(OsString::from("eddington")).chain(input.first().cloned()),
 	);
@@ -95,8 +114,7 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 		#[cfg(feature = "services")]
 		"ingest-api" => {
 			let settings = edd_config::parse_or_exit(edd_ingest_api::Settings::parse_from(input))?;
-			let (_owner, stop) = tokio::sync::watch::channel(false);
-			settings.run(stop).await?;
+			roles::run_api(settings).await?;
 		}
 		#[cfg(feature = "clients")]
 		"mcp" | "mcp-preflight" => {

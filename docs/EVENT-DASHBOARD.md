@@ -516,6 +516,9 @@ Unchanged ACKs do not establish worker liveness: the dashboard explicitly labels
 liveness unknown. The durable journal archive and retained EDDN input remain the
 authorities, not this best-effort browser view.
 
+MCP clients read the same route through the compact
+[`nearby_eddn_events`](MCP-BRIDGE.md#nearby-eddn-events) tool.
+
 ## Voice
 
 Dashboard voice is off by default. Select **Enable voice** to receive live

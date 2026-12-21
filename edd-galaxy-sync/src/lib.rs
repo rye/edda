@@ -2007,7 +2007,13 @@ fn archive_family_defaults_match_projector() {
 	] {
 		assert!(families.contains(&format!("Journal.{family}")));
 	}
-	for family in ["Commodity", "Outfitting", "Shipyard", "CAPI.FCMaterials"] {
+	for family in [
+		"Commodity",
+		"Outfitting",
+		"Outfitting3",
+		"Shipyard",
+		"CAPI.FCMaterials",
+	] {
 		assert_eq!(families.iter().filter(|f| *f == family).count(), 1);
 	}
 }

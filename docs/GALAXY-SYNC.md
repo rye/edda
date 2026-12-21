@@ -1068,11 +1068,15 @@ unavailable`, and `fill-gaps` stops until `migrate` creates the ledger.
 
 #### Upgrade notes
 
-Before `Outfitting3` was a family, `fill-gaps` and `catch-up` did not read
-`outfitting/3` messages from the archive, and gave a day its `Outfitting`
-receipt without them. After the upgrade, days that gap fill had completed are
-pending for `Outfitting3` only, and the next `fill-gaps` imports those files.
-The other receipts of those days are kept. A `catch-up` list made by an earlier
+Previously, `fill-gaps` and `discover-archives` missed `Outfitting3` files.
+Only `fill-gaps`
+writes archive receipts, and it could mark a day filled without these files.
+After the upgrade, those days are pending for `Outfitting3` only. The next
+`fill-gaps` imports available files and keeps the other receipts. A missing
+file stays pending and is checked again on later runs. A message in the
+wrong family's file is counted as `foreign` and skipped.
+
+A `catch-up` list made by an earlier
 `discover-archives` has no `Outfitting3` files. To read them, run
 `discover-archives --families Outfitting3` for the same range, add its files to
 that list and run `catch-up` again with the same range. A pinned range accepts

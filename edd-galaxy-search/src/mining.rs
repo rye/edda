@@ -110,8 +110,8 @@ pub struct MaterialSearch {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FarmingOrder {
-	/// Geological sites reported first, then the share of the drops where it can
-	/// be estimated, then the share of the surface, then nearest.
+	/// Selenium uses geological evidence and estimated pool share. Other
+	/// raw materials use surface abundance. Distance breaks ties.
 	#[default]
 	Rank,
 	/// Nearest first.
@@ -154,7 +154,7 @@ pub async fn find_materials(
 ) -> Result<Found> {
 	ensure!(
 		!search.farming && search.farming_order == FarmingOrder::Rank,
-		refuse("ask find_material_farms for farming")
+		refuse("farming_order distance requires farming: true")
 	);
 	collect(db, search, BodyOrder::Material, near, time).await
 }
@@ -171,7 +171,7 @@ async fn collect(
 		(0.0..=1000.0).contains(&search.max_trader_ly),
 		refuse("the trader must be within 0 to 1000 light-years")
 	);
-	let bodies = BodySearch {
+	let mut bodies = BodySearch {
 		landable: Some(true),
 		materials: search.materials.clone(),
 		max_gravity_g: search.max_gravity_g,
@@ -180,7 +180,14 @@ async fn collect(
 		order,
 		..BodySearch::default()
 	};
-	let mut found = find_bodies(db, &bodies, near, time * 3 / 4).await?;
+	// A reported zero is not evidence that the material can be collected.
+	if search.farming
+		&& let Some(first) = bodies.materials.first_mut()
+	{
+		first.min_percent = first.min_percent.max(f32::MIN_POSITIVE);
+	}
+	let mut found =
+		crate::body::find_ordered(db, &bodies, near, time * 3 / 4, search.farming).await?;
 	let stations = StationSearch {
 		material_trader: Some(Trader::Raw),
 		..search.station.clone()
@@ -224,6 +231,8 @@ pub struct Farms {
 	pub method: Option<&'static farming::Pool>,
 	/// Places that players reported, within the radius or not located.
 	pub documented_farms: Vec<Value>,
+	/// False if time ran out while locating the documented farms.
+	pub farm_lookup_complete: bool,
 }
 
 /// Either answer of the `materials` search.
@@ -253,8 +262,7 @@ pub async fn search_materials(
 
 /// Ranks bodies for farming the first material, and lists the farms that
 /// players documented within the radius. The order of the candidates is
-/// explained in each row's `farming.reasons`. The same rows within the limit as
-/// [`find_materials`] are ranked, or the nearest with `farming_order` distance.
+/// explained in each row's `farming.reasons`. Ranking precedes the result limit.
 ///
 /// # Errors
 /// Returns [`crate::Refused`] if the request makes no sense, and other errors if
@@ -278,16 +286,20 @@ pub async fn find_material_farms(
 		BodyOrder::Material
 	};
 	let pool = farming::pool_of(name);
+	let start = Instant::now();
 	let mut candidates = collect(db, search, order, near, time).await?;
 	for row in &mut candidates.rows {
 		row["farming"] = farming::assess(row, name, pool);
 	}
-	if !by_distance {
-		candidates.rows.sort_by(|a, b| farming::compare(a, b, name));
-	}
 	let mut documented_farms = Vec::new();
+	let mut farm_lookup_complete = true;
 	for farm in farming::farms_of(name) {
-		let place = locate(db, farm.system).await?;
+		let remaining = time.saturating_sub(start.elapsed());
+		let Ok(place) = tokio::time::timeout(remaining, locate(db, farm.system)).await else {
+			farm_lookup_complete = false;
+			break;
+		};
+		let place = place?;
 		let distance = place.map(|place| {
 			let [x, y, z] = place.position_ly;
 			let [cx, cy, cz] = near.center;
@@ -315,6 +327,7 @@ pub async fn find_material_farms(
 		ranking: farming::ranking(pool, by_distance),
 		method: pool,
 		documented_farms,
+		farm_lookup_complete,
 	})
 }
 
@@ -322,21 +335,18 @@ pub async fn find_material_farms(
 mod tests {
 	use super::*;
 
-	/// The dashboard sends this body; the MCP bridge reads the same arguments and
-	/// forwards what it serializes, so both ask the API the same question.
+	/// The filter shared by the dashboard and MCP survives serialization.
 	#[test]
-	fn farming_request_survives_the_bridge() {
+	fn farming_filter_round_trips() {
 		let sent = json!({
-			"materials": [{"name": "selenium", "min_percent": 0.0}],
-			"max_trader_ly": 100.0,
-			"station": {},
-			"farming": true,
-			"farming_order": "distance",
+			"center": [1.0, 2.0, 3.0], "radius_ly": 60, "limit": 20,
+			"filter": {"materials": [{"name": "selenium"}], "farming": true, "farming_order": "distance"}
 		});
-		let read: MaterialSearch = serde_json::from_value(sent).expect("a farming search");
-		assert!(read.farming);
-		assert_eq!(read.farming_order, FarmingOrder::Distance);
-		let again: MaterialSearch =
+		let read: crate::Around<MaterialSearch> =
+			serde_json::from_value(sent).expect("a farming search");
+		assert!(read.filter.farming);
+		assert_eq!(read.filter.farming_order, FarmingOrder::Distance);
+		let again: crate::Around<MaterialSearch> =
 			serde_json::from_value(serde_json::to_value(&read).expect("json")).expect("again");
 		assert_eq!(again, read);
 	}

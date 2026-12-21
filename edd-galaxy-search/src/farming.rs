@@ -5,7 +5,6 @@
 //! how many nodes a site holds or how many drops an hour gives.
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::cmp::Ordering;
 
 /// Where a claim about collecting materials comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -18,67 +17,46 @@ pub struct Source {
 	pub game_version: Option<&'static str>,
 }
 
-/// How much a statement about a pool of drops can be trusted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Membership {
-	/// The materials of the pool come from a source that was checked.
-	Sourced,
-	/// No source that could be checked lists the materials of the pool, so the
-	/// share of the material cannot be estimated.
-	Unverified,
-}
-
-/// A kind of node that drops one of several materials that a body has.
+/// A historical prospecting model, not a measured drop probability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Pool {
-	/// For example Crystalline Fragments.
 	pub name: &'static str,
-	/// Where the nodes are, for example geological sites.
 	pub found_at: &'static str,
-	/// The materials of the pool, when a source lists them.
-	pub members: Option<&'static [&'static str]>,
-	pub membership: Membership,
-	/// How a node chooses among the members, as the sources describe it.
+	pub members: &'static [&'static str],
 	pub rule: &'static str,
 	pub sources: &'static [Source],
-	/// What the sources leave open, for example a later game version.
 	pub caveats: &'static [&'static str],
 }
 
-const SRV_PROSPECTING_3_3: Source = Source {
-	title: "SRV prospecting made fun (3.3)",
-	url: "https://inara.cz/elite/cmdr-logbook-entry/109795/32684",
-	published: "2018-12-20",
-	game_version: Some("3.3"),
-};
-const EDTOOLS_SELENIUM: Source = Source {
-	title: "EDTools: High Selenium Planets",
-	url: "https://www.edtools.cc/selenium",
-	published: "2025-08-23",
-	game_version: None,
-};
-
-/// Selenium at geological sites. One 3.3 report says that crystalline fragments
-/// drop from a pool of materials by geological grade, and picks among the
-/// members on the surface without regard to their percentages. No source that
-/// could be read lists the members, so the share stays unknown.
-pub const SELENIUM_GEOLOGY: Pool = Pool {
+const SELENIUM_GEOLOGY: Pool = Pool {
 	name: "Crystalline Fragments",
 	found_at: "geological sites",
-	members: None,
-	membership: Membership::Unverified,
-	rule: "One drop per node from the pool's materials that the body has, chosen without regard to their surface percentages (one player's report from game version 3.3).",
-	sources: &[SRV_PROSPECTING_3_3, EDTOOLS_SELENIUM],
+	members: &[
+		"arsenic",
+		"chromium",
+		"germanium",
+		"manganese",
+		"selenium",
+		"vanadium",
+		"zinc",
+		"zirconium",
+	],
+	rule: "The historical Selenium Finder estimate divides selenium abundance by the combined abundance of the reported pool members.",
+	sources: &[Source {
+		title: "Selenium Finder method and pool",
+		url: "https://www.reddit.com/r/EliteMiners/comments/gkye2i",
+		published: "2020-05-16",
+		game_version: None,
+	}],
 	caveats: &[
-		"The materials that share the pool with selenium are not listed by any source that could be checked, so no share is estimated.",
-		"EDTools calls its geological selenium tool obsolete in Odyssey and points to brain trees instead.",
+		"EDTools marks this method obsolete in Odyssey. Geological signals do not locate individual nodes.",
+		"Missing competitors can inflate the estimated share. Check the dated brain-tree reports separately.",
 	],
 };
 
 /// The way to collect a material that the catalog can rank, if one is known.
 #[must_use]
-pub fn pool_of(material: &str) -> Option<&'static Pool> {
+pub(crate) fn pool_of(material: &str) -> Option<&'static Pool> {
 	(material == "selenium").then_some(&SELENIUM_GEOLOGY)
 }
 
@@ -133,7 +111,7 @@ pub const FARMS: &[Farm] = &[
 		headings: Some("10° → 270° → 310°"),
 		method: "Brain tree patches (4)",
 		also_drops: &["technetium", "niobium", "tin"],
-		reported_yield: Some("Up to 180 and 237 of selenium and technetium, as published"),
+		reported_yield: Some("Up to 180 selenium and 237 technetium"),
 		source: RAW_MATERIAL_COLLECTION,
 	},
 	Farm {
@@ -156,7 +134,7 @@ pub const FARMS: &[Farm] = &[
 ];
 
 /// The documented farms of a material.
-pub fn farms_of(material: &str) -> impl Iterator<Item = &'static Farm> {
+pub(crate) fn farms_of(material: &str) -> impl Iterator<Item = &'static Farm> {
 	FARMS.iter().filter(move |farm| farm.material == material)
 }
 
@@ -178,7 +156,7 @@ impl Geology {
 		});
 		match count {
 			Some(count) if count > 0 => (Self::Reported, Some(count)),
-			_ if !row["signals_at"].is_null() => (Self::NoneReported, Some(0)),
+			_ if !row["signals_at"].is_null() => (Self::NoneReported, count),
 			_ => (Self::Unknown, None),
 		}
 	}
@@ -196,133 +174,108 @@ fn percent(row: &Value, material: &str) -> Option<f64> {
 	row["materials_percent"][material].as_f64()
 }
 
-/// The share of a material among the members of a pool that a body has, in
-/// percent, and the other members it has, most first. `None` if the body has no
-/// reported composition.
-fn share(row: &Value, material: &str, members: &[&str]) -> Option<(f64, Vec<(String, f64)>)> {
-	row["materials_percent"].as_object()?;
-	let mut present: Vec<(String, f64)> = members
+/// Rank in every map shell before its LIMIT. The two-point gaps keep the
+/// geology evidence tiers separate even at a share of 100%. Signal code 2 is
+/// geological in `BODY_SIGNAL`. Only fixed column names from the pool enter SQL.
+pub(crate) fn selenium_rank() -> String {
+	let others = SELENIUM_GEOLOGY
+		.members
 		.iter()
-		.filter_map(|name| percent(row, name).map(|value| ((*name).to_owned(), value)))
-		.filter(|(_, value)| *value > 0.0)
-		.collect();
-	let has = present.iter().any(|(name, _)| name == material);
-	#[allow(clippy::cast_precision_loss)]
-	let value = if has {
-		100.0 / present.len() as f64
-	} else {
-		0.0
-	};
-	present.retain(|(name, _)| name != material);
-	present.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-	Some((value, present))
+		.filter(|&&name| name != "selenium")
+		.map(|name| format!("greatest(b.material_{name}_pct::float8, 0)"))
+		.collect::<Vec<_>>()
+		.join(" + ");
+	format!(
+		"(CASE WHEN EXISTS (SELECT 1 FROM galaxy.body_signal g
+		WHERE g.system_address = b.system_address AND g.body_id = b.body_id
+		AND g.ring = 0 AND g.signal = 2 AND g.count > 0) THEN 4
+		WHEN b.signals_at IS NULL THEN 2 ELSE 0 END
+		+ coalesce(b.material_selenium_pct::float8 /
+			(b.material_selenium_pct::float8 + nullif({others}, 0)), 0))"
+	)
 }
 
-/// Describes how a body would be farmed for a material, with the reasons for its
-/// place in the ranking.
-#[must_use]
-pub fn assess(row: &Value, material: &str, pool: Option<&Pool>) -> Value {
+/// Report only measured competitors. Without a second observation a sparse
+/// composition could look like a perfect site, so leave its share unknown.
+fn competitors(row: &Value, material: &str, pool: &Pool) -> Vec<(&'static str, f64)> {
+	let mut others: Vec<_> = pool
+		.members
+		.iter()
+		.copied()
+		.filter(|name| *name != material)
+		.filter_map(|name| Some((name, percent(row, name).filter(|value| *value > 0.0)?)))
+		.collect();
+	others.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+	others
+}
+
+pub(crate) fn assess(row: &Value, material: &str, pool: Option<&Pool>) -> Value {
 	let (geology, sites) = Geology::of(row);
 	let surface = percent(row, material);
-	let mut reasons = Vec::new();
-	reasons.push(match geology {
+	let mut reasons = vec![match geology {
 		Geology::Reported => format!("{} geological signals reported.", sites.unwrap_or_default()),
-		Geology::NoneReported => "A signal scan reported no geological signals.".to_owned(),
-		Geology::Unknown => "Nobody reported its surface signals.".to_owned(),
-	});
-	let estimate = pool.and_then(|pool| pool.members.map(|members| (pool, members)));
+		Geology::NoneReported => "The signal scan lists no geological signals.".to_owned(),
+		Geology::Unknown => "No surface signal scan is available.".to_owned(),
+	}];
 	let mut pool_share = None;
 	let mut competing = None;
-	if let Some((value, others)) = estimate.and_then(|(_, members)| share(row, material, members)) {
-		let names: Vec<_> = others.iter().map(|(name, _)| name.as_str()).collect();
-		reasons.push(format!(
-			"About {value:.0}% of {} drops, shared with {}.",
-			pool.map_or("pool", |pool| pool.name),
-			if names.is_empty() {
-				"no other material of the pool".to_owned()
-			} else {
-				names.join(", ")
-			},
-		));
-		pool_share = Some(value);
-		competing = Some(
-			others
-				.into_iter()
-				.map(|(name, percent)| json!({"name": name, "surface_percent": percent}))
-				.collect::<Vec<_>>(),
-		);
+	if let Some(pool) = pool {
+		let others = competitors(row, material, pool);
+		if let Some(value) = surface.filter(|value| *value > 0.0 && !others.is_empty()) {
+			let total = value + others.iter().map(|other| other.1).sum::<f64>();
+			let share = 100.0 * value / total;
+			let names = others
+				.iter()
+				.map(|other| other.0)
+				.collect::<Vec<_>>()
+				.join(", ");
+			reasons.push(format!(
+				"Historical estimate of {share:.1}% of the reported {} pool, shared with {names}.",
+				pool.name,
+			));
+			pool_share = Some(share);
+			competing = Some(
+				others
+					.iter()
+					.map(|(name, percent)| json!({"name": name, "surface_percent": percent}))
+					.collect::<Vec<_>>(),
+			);
+		} else {
+			reasons.push("Too little composition data to estimate the pool share.".to_owned());
+		}
 	} else {
-		reasons.push(match (pool, estimate) {
-			(Some(pool), None) => format!(
-				"The materials of {} are not verified, so the share is unknown.",
-				pool.name
-			),
-			(Some(_), Some(_)) => "No reported composition, so the share is unknown.".to_owned(),
-			(None, _) => "No collection method is documented for this material.".to_owned(),
-		});
+		reasons.push("No collection method is documented for this material.".to_owned());
 	}
 	reasons.push(match surface {
 		Some(value) => format!("{value:.1}% of the surface, which does not set the drop rate."),
 		None => "Its share of the surface is not reported.".to_owned(),
 	});
 	json!({
-		"method": pool.map(|pool| json!({"collect": pool.name, "at": pool.found_at})),
+		"method": pool.filter(|_| geology == Geology::Reported)
+			.map(|pool| json!({"collect": pool.name, "at": pool.found_at})),
 		"evidence": "catalog_candidate",
 		"geological_sites": geology.name(),
 		"geological_signals": sites,
 		"surface_percent": surface,
-		"pool_membership": pool.map(|pool| pool.membership),
 		"pool_share_percent": pool_share,
 		"competing_materials": competing,
 		"reasons": reasons,
 	})
 }
 
-/// The order of candidates: bodies with geological sites first, then the larger
-/// share of the pool, then more of the material on the surface, then nearest.
-/// Unknown values come after known ones.
-#[must_use]
-pub fn compare(a: &Value, b: &Value, material: &str) -> Ordering {
-	// Known values first, then the larger one.
-	let key = |value: Option<f64>| (value.is_none(), -value.unwrap_or_default());
-	let rank = |row: &Value| {
-		(
-			Geology::of(row).0,
-			key(row["farming"]["pool_share_percent"].as_f64()),
-			key(percent(row, material)),
-		)
-	};
-	let distance = |row: &Value| row["distance_ly"].as_f64().unwrap_or(f64::INFINITY);
-	let ((ga, sa, va), (gb, sb, vb)) = (rank(a), rank(b));
-	ga.cmp(&gb)
-		.then(sa.0.cmp(&sb.0))
-		.then(sa.1.total_cmp(&sb.1))
-		.then(va.0.cmp(&vb.0))
-		.then(va.1.total_cmp(&vb.1))
-		.then_with(|| distance(a).total_cmp(&distance(b)))
-}
-
-/// Words for the order of the candidates.
-#[must_use]
-pub fn ranking(pool: Option<&Pool>, by_distance: bool) -> &'static str {
+pub(crate) fn ranking(pool: Option<&Pool>, by_distance: bool) -> &'static str {
 	if by_distance {
 		"Nearest first."
-	} else if pool.is_some_and(|pool| pool.members.is_some()) {
-		"Bodies with reported geological signals first, then the largest share of the pool's drops, then the most of the material on the surface, then nearest."
+	} else if pool.is_some() {
+		"Reported geology first, then unknown geology, then scans with none reported. Within each group, larger historical pool shares come first, unknown shares last. Distance breaks ties."
 	} else {
-		"Bodies with reported geological signals first, then the most of the material on the surface, then nearest. The share of the pool's drops is unknown, so the surface share only orders the candidates; it does not predict drops."
+		"Largest reported surface share first, then nearest. Surface share does not predict drops."
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	const FRAGMENTS: Pool = Pool {
-		members: Some(&["selenium", "zinc", "chromium", "germanium"]),
-		membership: Membership::Sourced,
-		..SELENIUM_GEOLOGY
-	};
 
 	fn body(name: &str, distance: f64, materials: &Value, geological: Option<i64>) -> Value {
 		let mut row = json!({
@@ -339,41 +292,27 @@ mod tests {
 		row
 	}
 
-	fn ranked(mut rows: Vec<Value>, pool: Option<&Pool>) -> Vec<String> {
-		for row in &mut rows {
-			row["farming"] = assess(row, "selenium", pool);
-		}
-		rows.sort_by(|a, b| compare(a, b, "selenium"));
-		rows.iter()
-			.map(|row| row["name"].as_str().unwrap_or_default().to_owned())
-			.collect()
-	}
-
 	#[test]
 	fn fewer_competitors_beat_more_selenium() {
 		let rich = body(
 			"Rich",
 			5.0,
-			&json!({"selenium": 4.0, "zinc": 3.0, "chromium": 2.0, "germanium": 1.0, "iron": 20.0}),
+			&json!({"selenium": 4.0, "zinc": 6.0, "chromium": 4.0, "germanium": 2.0, "iron": 20.0}),
 			Some(2),
 		);
 		let lean = body(
 			"Lean",
 			9.0,
-			&json!({"selenium": 1.5, "zinc": 4.0, "iron": 25.0}),
+			&json!({"selenium": 1.5, "zinc": 1.5, "iron": 25.0}),
 			Some(2),
 		);
-		assert_eq!(
-			ranked(vec![rich.clone(), lean.clone()], Some(&FRAGMENTS)),
-			["Lean", "Rich"]
-		);
-		let assessed = assess(&lean, "selenium", Some(&FRAGMENTS));
+		let assessed = assess(&lean, "selenium", pool_of("selenium"));
 		assert_eq!(assessed["pool_share_percent"].as_f64(), Some(50.0));
 		assert_eq!(
 			assessed["competing_materials"],
-			json!([{"name": "zinc", "surface_percent": 4.0}])
+			json!([{"name": "zinc", "surface_percent": 1.5}])
 		);
-		let assessed = assess(&rich, "selenium", Some(&FRAGMENTS));
+		let assessed = assess(&rich, "selenium", pool_of("selenium"));
 		assert_eq!(assessed["pool_share_percent"].as_f64(), Some(25.0));
 		assert_eq!(
 			assessed["competing_materials"]
@@ -394,7 +333,7 @@ mod tests {
 			&json!({"selenium": 2.0, "zinc": 2.0, "chromium": 2.0}),
 			Some(4),
 		);
-		let assessed = assess(&mixed, "selenium", Some(&FRAGMENTS));
+		let assessed = assess(&mixed, "selenium", pool_of("selenium"));
 		assert_eq!(assessed["evidence"], "catalog_candidate");
 		assert_eq!(
 			assessed["competing_materials"].as_array().map(Vec::len),
@@ -409,32 +348,28 @@ mod tests {
 	}
 
 	#[test]
-	fn geological_sites_first_and_unknown_kept_visible() {
-		let without = body("Without", 1.0, &json!({"selenium": 3.0}), Some(0));
-		let unknown = body("Unknown", 2.0, &json!({"selenium": 3.0}), None);
-		let with = body("With", 3.0, &json!({"selenium": 1.0, "zinc": 1.0}), Some(1));
-		assert_eq!(
-			ranked(vec![without, unknown.clone(), with], Some(&FRAGMENTS)),
-			["With", "Unknown", "Without"]
-		);
-		let assessed = assess(&unknown, "selenium", Some(&FRAGMENTS));
-		assert_eq!(assessed["geological_sites"], "unknown");
-		assert!(assessed["geological_signals"].is_null());
+	fn missing_geology_does_not_claim_a_method() {
+		for count in [None, Some(0)] {
+			let row = body("Unknown", 2.0, &json!({"selenium": 3.0}), count);
+			let facts = assess(&row, "selenium", pool_of("selenium"));
+			assert!(facts["method"].is_null());
+			assert!(facts["pool_share_percent"].is_null());
+			assert_eq!(facts["geological_signals"], json!(count));
+		}
 	}
 
 	#[test]
-	fn unverified_pool_estimates_nothing() {
-		let row = body("Row", 1.0, &json!({"selenium": 3.0, "zinc": 1.0}), Some(1));
-		let assessed = assess(&row, "selenium", pool_of("selenium"));
-		assert!(assessed["pool_share_percent"].is_null());
-		assert!(assessed["competing_materials"].is_null());
-		assert_eq!(assessed["pool_membership"], "unverified");
-		assert_eq!(assessed["method"]["collect"], "Crystalline Fragments");
-		let lean = body("Lean", 1.0, &json!({"selenium": 1.0}), Some(1));
-		assert_eq!(
-			ranked(vec![lean, row], pool_of("selenium")),
-			["Row", "Lean"]
+	fn weighted_share_uses_the_reported_pool_only() {
+		let row = body(
+			"Row",
+			1.0,
+			&json!({"selenium": 3.0, "zinc": 1.0, "iron": 12.0}),
+			Some(1),
 		);
+		let assessed = assess(&row, "selenium", pool_of("selenium"));
+		assert_eq!(assessed["pool_share_percent"], 75.0);
+		assert_eq!(assessed["method"]["collect"], "Crystalline Fragments");
+		assert!(assess(&row, "iron", pool_of("iron"))["pool_share_percent"].is_null());
 	}
 
 	#[test]

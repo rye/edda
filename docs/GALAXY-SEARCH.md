@@ -202,37 +202,38 @@ The answer keeps two kinds of evidence apart:
 
 - `documented_farms` are places that players reported: body, latitude and
   longitude, landmark and headings where given, what to shoot, the reported
-  yield in the report's words, and the source with its date and game version.
+  yield, and the source with its date and game version.
   Eddington has not checked them (`verified_by_eddington: false`). A farm whose
   system the catalog doesn't know has `distance_ly: null` and is listed anyway;
   others outside `radius_ly` are left out. The list is in
   [`farming.rs`](../edd-galaxy-search/src/farming.rs) and starts with selenium
-  brain-tree patches.
+  brain-tree patches. If the time budget runs out, `farm_lookup_complete: false`
+  means some reports may be missing.
 - `rows` are catalog candidates: landable bodies whose public scans report the
   material. Each has `farming` with the collection `method`, `geological_sites`
   (`reported`, `unknown` or `none_reported`) and their count, `surface_percent`,
-  `pool_membership`, `pool_share_percent`, `competing_materials` and `reasons`.
+  `pool_share_percent`, `competing_materials` and `reasons`.
 
-`ranking` says how the rows are ordered. With `farming_order: "rank"` (the
-default) they are the same bodies within the limit as without `farming`, put in
-this order: reported geological sites first, then unknown, then none reported;
-then the larger share of the pool's drops; then more of the material on the
-surface; then nearest. `farming_order: "distance"` takes the nearest bodies
-instead.
+The default `farming_order: "rank"` ranks selenium candidates **before** the
+result limit. Reported geological signals come first, followed by unknown
+geology and scans with no geological signals. Within each group, higher
+estimated pool shares come first, unknown shares last. Distance breaks ties.
+Other materials use surface abundance until a collection method is documented.
+Use `farming_order: "distance"` for the nearest bodies instead. The dashboard
+shows the ages of the composition and signal scans separately.
 
-A pool share is estimated only where a source lists the materials of the pool.
-It is the material's share among the pool's materials that the body has,
-regardless of their surface percentages, as one report from game version 3.3
-describes crystalline fragments. For selenium at geological sites no checked
-source lists the materials that share Crystalline Fragments with it, and one
-selenium tool calls that route obsolete in Odyssey. So `pool_membership` is
-`unverified`, `pool_share_percent` and `competing_materials` are null, and the
-surface share only orders the candidates. Other materials have no documented
-method yet.
+For selenium, the [historical Selenium Finder model](https://www.reddit.com/r/EliteMiners/comments/gkye2i)
+divides selenium abundance by the sum of the reported abundances of arsenic,
+chromium, germanium, manganese, selenium, vanadium, zinc and zirconium.
+For example, a body with 1.5% selenium and 1.5% zinc in this pool scores 50%.
+One with 4% selenium, 6% zinc and 6% chromium scores 25%. Missing competitors
+can inflate this estimate. With no reported competitor the estimate is unknown.
+Only bodies with reported geological signals show a collection method.
 
-Composition says nothing about node density, drops per hour or a guaranteed
-yield, and the answer claims none of them. Planning a blueprint or a shortfall
-of materials is a separate question.
+[EDTools](https://www.edtools.cc/) marks its geological selenium tool obsolete
+in Odyssey. Treat the share as a historical comparison of reported composition.
+It cannot establish node density, current drop probability, drops per hour or
+guaranteed yield. The brain-tree reports have their own coordinates and sources.
 
 ## Exploration pockets and potential colonies
 

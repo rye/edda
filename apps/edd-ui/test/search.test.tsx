@@ -780,30 +780,30 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 	expect(farming.request(readDraft(farming, emptyDraft(farming)).values)).toEqual({ path: materialsPath, body: {
 		radius_ly: 100, limit: 20, filter: { materials: [{ name: "selenium" }], farming: true },
 	} });
-	expect(farming.request(readDraft(farming, { ...emptyDraft(farming), material: "polonium", farming_order: "distance", max_gravity_g: "0.3" }).values, [1, 2, 3]))
-		.toEqual({ path: materialsPath, body: { radius_ly: 100, limit: 20, center: [1, 2, 3], filter: {
-			materials: [{ name: "polonium" }], farming: true, farming_order: "distance", max_gravity_g: 0.3,
+	expect(farming.request(readDraft(farming, { ...emptyDraft(farming), material: "selenium", radius_ly: "60", farming_order: "distance" }).values, [1, 2, 3]))
+		.toEqual({ path: materialsPath, body: { radius_ly: 60, limit: 20, center: [1, 2, 3], filter: {
+			materials: [{ name: "selenium" }], farming: true, farming_order: "distance",
 		} } });
 	const candidate = (name: string, body_id: number, distance_ly: number, farmingFacts: object) => ({
 		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id, name, distance_ly, class: "rocky_body", landable: true,
 		arrival_ls: 40, gravity_g: 0.2, scanned_at: days(9), signals_at: days(9),
 		farming: {
 			method: { collect: "Crystalline Fragments", at: "geological sites" }, evidence: "catalog_candidate", geological_sites: "reported",
-			geological_signals: 3, surface_percent: 1.5, pool_membership: "sourced", pool_share_percent: 50,
-			competing_materials: [{ name: "zinc", surface_percent: 4 }],
-			reasons: ["3 geological signals reported.", "About 50% of Crystalline Fragments drops, shared with zinc.", "1.5% of the surface, which does not set the drop rate."],
+			geological_signals: 3, surface_percent: 1.5, pool_share_percent: 50,
+			competing_materials: [{ name: "zinc", surface_percent: 1.5 }],
+			reasons: ["3 geological signals reported.", "Historical estimate of 50.0% of the reported Crystalline Fragments pool, shared with zinc.", "1.5% of the surface, which does not set the drop rate."],
 			...farmingFacts,
 		},
 	});
 	const answer = {
 		center_context: confirmed, search_complete: true, material: "selenium",
 		ranking: "Bodies with reported geological signals first, then the largest share of the pool's drops.",
-		method: { name: "Crystalline Fragments", found_at: "geological sites", membership: "unverified", rule: "One drop per node.", caveats: ["Pool unverified."],
+		method: { name: "Crystalline Fragments", found_at: "geological sites", rule: "Historical pool share.", caveats: ["Missing competitors can inflate the estimated share."],
 			sources: [{ title: "A guide", url: "https://example.test/guide", published: "2018-12-20", game_version: "3.3" }] },
 		rows: [
 			candidate("Lean 1", 1, 9, {}),
-			candidate("Rich 2", 2, 5, { surface_percent: 4, pool_share_percent: 25, competing_materials: [{ name: "zinc", surface_percent: 3 }, { name: "chromium", surface_percent: 2 }] }),
-			candidate("Quiet 3", 3, 2, { geological_sites: "unknown", geological_signals: null, pool_share_percent: null, competing_materials: null }),
+			candidate("Rich 2", 2, 5, { surface_percent: 4, pool_share_percent: 25, competing_materials: [{ name: "zinc", surface_percent: 6 }, { name: "chromium", surface_percent: 6 }] }),
+			candidate("Quiet 3", 3, 2, { method: null, geological_sites: "unknown", geological_signals: null, pool_share_percent: null, competing_materials: null }),
 		],
 		documented_farms: [
 			{ evidence: "documented_farm", verified_by_eddington: false, system_address: "77", distance_ly: 30.5, farm: {
@@ -825,7 +825,7 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		expect(cells[0].slice(4, 10)).toEqual(["Crystalline Fragmentsat geological sites", "Reported3 signals", "50%", "Zinc", "1.5%", "0.2"]);
 		expect(cells[1].slice(6, 8)).toEqual(["25%", "Zinc, Chromium"]);
-		expect(cells[2].slice(5, 8)).toEqual(["Not reported", "Unknown", "Unknown"]);
+		expect(cells[2].slice(4, 8)).toEqual(["Unknown", "Not reported", "Unknown", "Unknown"]);
 		expect(cells[0][10]).toContain("does not set the drop rate");
 		expect(text(status)).toContain("3 candidates found.");
 
@@ -838,8 +838,19 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 		// Documented farms never appear among the catalog candidates.
 		expect(all("tbody tr").some(row => row.textContent!.includes("Farm System"))).toBe(false);
 		const ranked = text('[aria-label="How candidates are ranked"]');
-		expect(ranked).toContain("The materials that share this pool are unverified.");
+		expect(ranked).toContain("Missing competitors can inflate the estimated share.");
 		expect(ranked).toContain("game version 3.3");
 		expect(text(".search-view")).not.toMatch(/per hour:|guaranteed (?!yield)|verified farm/i);
+	});
+});
+
+test("timed-out farm lookup never reports that there are no farms", async () => {
+	await page("/search?mode=farming", () => Response.json({
+		center_context: confirmed, search_complete: true, rows: [], documented_farms: [], farm_lookup_complete: false,
+	}), async ({ text, waitFor, all }) => {
+		await waitFor(() => all('[aria-label="Documented farms"]').length === 1);
+		const farms = text('[aria-label="Documented farms"]');
+		expect(farms).toContain("Farm lookup timed out");
+		expect(farms).not.toContain("No documented farm");
 	});
 });

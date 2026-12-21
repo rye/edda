@@ -7,10 +7,10 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_search::{
-	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, HistorySearch,
-	HotspotSearch, MarketOrder, MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near,
-	Pad, Refused, Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch,
-	TradeSearch, Trader, find_bodies, find_changes, find_hotspots, find_markets,
+	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, FarmingOrder,
+	HistorySearch, HotspotSearch, MarketOrder, MarketSearch, MaterialFilter, MaterialSearch,
+	ModuleFilter, Near, Pad, Refused, Side, SignalFilter, StationRead, StationSearch, SystemRead,
+	SystemSearch, TradeSearch, Trader, find_bodies, find_changes, find_hotspots, find_markets,
 	find_material_farms, find_materials, find_stations, find_systems, find_trades, list_terms,
 	positions, read_batch, read_history, read_station, read_system, read_systems,
 };
@@ -655,6 +655,81 @@ async fn markets_pair_and_rank() -> Result<()> {
 		find_materials(db, &farming, &near(100.0), DEFAULT_TIME)
 			.await
 			.is_err()
+	);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn selenium_rank_precedes_the_limit_and_keeps_reports_separate() -> Result<()> {
+	let site = |name: &str, id, distance, composition: Value| {
+		let body = planet(
+			name,
+			1,
+			&json!({
+				"materials": composition,
+				"signals": {"signals": {"$SAA_SignalType_Geological;": 2}, "updateTime": AT},
+			}),
+		);
+		system(name, id, [distance, 0.0, 0.0], &json!({"bodies": [body]}))
+	};
+	let mut galaxy = Galaxy::new(&[
+		site(
+			"Rich",
+			1,
+			5.0,
+			json!({"Selenium": 4.0, "Zinc": 6.0, "Chromium": 6.0}),
+		),
+		site("Lean", 2, 9.0, json!({"Selenium": 1.5, "Zinc": 1.5})),
+		system("HR 3230", 3, [12.0, 0.0, 0.0], &json!({})),
+	])
+	.await?;
+	let request = MaterialSearch {
+		materials: vec![MaterialFilter {
+			name: "Selenium".into(),
+			min_percent: 0.0,
+		}],
+		farming: true,
+		..MaterialSearch::default()
+	};
+	let area = Near {
+		limit: 1,
+		..near(20.0)
+	};
+	let answer = find_material_farms(&mut galaxy.db, &request, &area, DEFAULT_TIME).await?;
+	assert_eq!(names(&answer.candidates.rows), ["Lean 1"]);
+	let facts = &answer.candidates.rows[0]["farming"];
+	assert_eq!(facts["pool_share_percent"], 50.0);
+	assert_eq!(facts["competing_materials"][0]["name"], "zinc");
+	assert_eq!(facts["method"]["collect"], "Crystalline Fragments");
+	assert!(answer.farm_lookup_complete);
+	let farm = &answer.documented_farms[0];
+	assert_eq!(farm["farm"]["body"], "HR 3230 3 a a");
+	assert_eq!(farm["farm"]["coordinates"], json!([17.89, 173.34]));
+	assert_eq!(farm["farm"]["source"]["published"], "2025-04-18");
+	assert_eq!(farm["verified_by_eddington"], false);
+	assert_eq!(farm["distance_ly"], 12.0);
+	assert!(answer.documented_farms[1]["distance_ly"].is_null());
+
+	let nearest = MaterialSearch {
+		farming_order: FarmingOrder::Distance,
+		..request
+	};
+	let closer = Near {
+		radius_ly: 10.0,
+		..area
+	};
+	let answer = find_material_farms(&mut galaxy.db, &nearest, &closer, DEFAULT_TIME).await?;
+	assert_eq!(names(&answer.candidates.rows), ["Rich 1"]);
+	assert_eq!(
+		answer.candidates.rows[0]["farming"]["pool_share_percent"],
+		25.0
+	);
+	assert!(
+		answer
+			.documented_farms
+			.iter()
+			.all(|farm| farm["distance_ly"].is_null())
 	);
 	Ok(())
 }

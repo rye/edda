@@ -122,8 +122,28 @@ pub async fn find_bodies(
 	near: &Near,
 	time: Duration,
 ) -> Result<Found> {
+	find_ordered(db, search, near, time, false).await
+}
+
+pub(crate) async fn find_ordered(
+	db: &mut PgConnection,
+	search: &BodySearch,
+	near: &Near,
+	time: Duration,
+	farming: bool,
+) -> Result<Found> {
 	let filter = Filter::new(db, search).await?;
-	let rank = filter.rank()?;
+	let rank = if farming
+		&& search.order == Order::Material
+		&& filter
+			.materials
+			.first()
+			.is_some_and(|(name, _)| *name == "selenium")
+	{
+		crate::farming::selenium_rank()
+	} else {
+		filter.rank()?
+	};
 	let limit = i64::try_from(near.limit)?;
 	let best = match search.order {
 		Order::Distance => Best::Nearest,

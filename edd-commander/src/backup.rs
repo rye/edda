@@ -16,7 +16,7 @@ use std::{
 	path::Path,
 	time::{Duration, Instant},
 };
-const MIGRATIONS: [(i32, &str); 9] = [
+const MIGRATIONS: [(i32, &str); 10] = [
 	(
 		23,
 		include_str!("../../migrations/0023_commander_metadata.sql"),
@@ -52,6 +52,10 @@ const MIGRATIONS: [(i32, &str); 9] = [
 	(
 		55,
 		include_str!("../../migrations/0055_commander_material_neutral_parser.sql"),
+	),
+	(
+		86,
+		include_str!("../../migrations/0086_commander_material_spend_parser.sql"),
 	),
 ];
 fn valid_migrations(migrations: &[BackupMigration]) -> bool {

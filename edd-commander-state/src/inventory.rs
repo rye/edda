@@ -1,4 +1,5 @@
-//! Versioned category evidence. New transaction kinds are emitted only by parser v3.
+//! Versioned category evidence. Parser 3 added the engineering, synthesis and
+//! mission kinds; parser 5 added the contribution, research and broker kinds.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -11,6 +12,9 @@ pub enum InventoryEventKind {
 	EngineerCraft,
 	Synthesis,
 	MissionCompleted,
+	EngineerContribution,
+	ScientificResearch,
+	TechnologyBroker,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

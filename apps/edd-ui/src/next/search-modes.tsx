@@ -648,7 +648,7 @@ export const rawMaterials = [
 
 const percent = (value: number | null | undefined) => value == null ? null : `${value.toLocaleString("en-US", { maximumFractionDigits: 1 })}%`;
 const geologyRank = { reported: 0, unknown: 1, none_reported: 2 } as const;
-const geologyText = { reported: "Reported", unknown: "Not reported", none_reported: "None reported" } as const;
+const geologyText = { reported: "Reported", unknown: "No signal scan", none_reported: "None reported" } as const;
 
 const farmingColumns: readonly Column[] = [
 	{

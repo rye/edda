@@ -153,7 +153,11 @@ pub async fn find_materials(
 	time: Duration,
 ) -> Result<Found> {
 	ensure!(
-		!search.farming && search.farming_order == FarmingOrder::Rank,
+		!search.farming,
+		refuse("plain material search requires farming: false")
+	);
+	ensure!(
+		search.farming_order == FarmingOrder::Rank,
 		refuse("farming_order distance requires farming: true")
 	);
 	collect(db, search, BodyOrder::Material, near, time).await
@@ -273,7 +277,10 @@ pub async fn find_material_farms(
 	near: &Near,
 	time: Duration,
 ) -> Result<Farms> {
-	ensure!(search.farming, refuse("farming_order needs farming"));
+	ensure!(
+		search.farming,
+		refuse("material farm search requires farming: true")
+	);
 	let first = search
 		.materials
 		.first()

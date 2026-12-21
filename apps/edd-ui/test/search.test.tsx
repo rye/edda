@@ -825,7 +825,7 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		expect(cells[0].slice(4, 10)).toEqual(["Crystalline Fragmentsat geological sites", "Reported3 signals", "50%", "Zinc", "1.5%", "0.2"]);
 		expect(cells[1].slice(6, 8)).toEqual(["25%", "Zinc, Chromium"]);
-		expect(cells[2].slice(4, 8)).toEqual(["Unknown", "Not reported", "Unknown", "Unknown"]);
+		expect(cells[2].slice(4, 8)).toEqual(["Unknown", "No signal scan", "Unknown", "Unknown"]);
 		expect(cells[0][10]).toContain("does not set the drop rate");
 		expect(text(status)).toContain("3 candidates found.");
 

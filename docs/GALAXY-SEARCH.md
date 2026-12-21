@@ -189,9 +189,10 @@ none exists. For those, search `services: ["technology_broker"]`, compare the
 ## Material farming
 
 `materials` with `"farming": true` ranks bodies for farming the first material.
-The dashboard's **Search → Material farming** sends the same request, so the API,
-the MCP tool `galaxy_materials` and the page give the same rows, order and
-reasons. Without `farming` the search and its answer are as before.
+The dashboard's **Search → Material farming** and the MCP tool
+`galaxy_materials` send the same search parameters to the same API route.
+The API supplies the order and explanations. Omitting `farming` preserves the
+original search and response.
 
 ```json
 {"near_system": "Sol", "radius_ly": 200,

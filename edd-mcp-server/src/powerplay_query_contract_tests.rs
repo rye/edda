@@ -56,6 +56,7 @@ fn powerplay_tool_says_that_activity_is_unknown_and_null_is_unknown() {
 		"pledge_may_be_outdated",
 		"rank_may_be_outdated",
 		"merits_may_be_outdated",
+		"time_pledged_may_be_outdated",
 		"commander reset",
 	] {
 		assert!(description.contains(phrase), "{phrase}: {description}");

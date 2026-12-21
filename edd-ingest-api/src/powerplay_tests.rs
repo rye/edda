@@ -79,7 +79,7 @@ async fn powerplay_reports_each_fact_with_its_time_and_rebuilds_after_a_restart(
 	);
 	// The second statement has ten merits fewer than the gains add up to.
 	let check = json!({
-		"statement":source("Powerplay", 6), "stated":1140,
+		"power":"Synthetic Power", "statement":source("Powerplay", 6), "stated":1140,
 		"previous":{"value":1150,"source":source("PowerplayMerits", 4)},
 		"gains":0, "merits_gained":0, "expected":1150, "difference":-10,
 	});
@@ -94,6 +94,7 @@ async fn powerplay_reports_each_fact_with_its_time_and_rebuilds_after_a_restart(
 		"pledge_may_be_outdated",
 		"rank_may_be_outdated",
 		"merits_may_be_outdated",
+		"time_pledged_may_be_outdated",
 	] {
 		assert_eq!(coverage[flag], false, "{flag}");
 	}
@@ -276,7 +277,11 @@ async fn missing_and_malformed_records_mark_the_answer_until_a_statement_settles
 	assert_eq!(reset["discrepancies"], json!([]));
 	assert_eq!(reset["coverage"]["omitted"]["unreadable_lines"], 0);
 	assert_eq!(reset["coverage"]["may_be_outdated"], true);
-	ingest(records().remove(0));
+	ingest(line(
+		12,
+		json!({"event":"PowerplayJoin","Power":"New Power"}),
+	));
+	assert_eq!(read(&router, "").await.1["pledge"]["power"], "New Power");
 	ingest(line(
 		13,
 		json!({"event":"ClearSavedGame","Name":"Synthetic"}),
@@ -285,6 +290,44 @@ async fn missing_and_malformed_records_mark_the_answer_until_a_statement_settles
 	// A stored record that the index lacks makes the read unavailable.
 	app.store.lock().unwrap().received_through = 14;
 	assert_eq!(read(&router, "").await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn powerplay_updates_after_a_gap_do_not_confirm_time_pledged() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	let live = router(app.clone());
+	ingest_all(
+		&app,
+		vec![
+			line(
+				1,
+				json!({"event":"Powerplay","Power":"Alpha","Rank":1,"Merits":5,"TimePledged":200}),
+			),
+			rec(2, r#"{"event":"PowerplayLe"#),
+			line(3, json!({"event":"PowerplayRank","Power":"Alpha","Rank":2})),
+			line(
+				4,
+				json!({"event":"PowerplayMerits","Power":"Alpha","MeritsGained":10,"TotalMerits":15}),
+			),
+		],
+	);
+	let (_, body) = read(&live, "").await;
+	let coverage = &body["coverage"];
+	assert_eq!(coverage["rank_may_be_outdated"], false);
+	assert_eq!(coverage["merits_may_be_outdated"], false);
+	assert_eq!(coverage["time_pledged_may_be_outdated"], true);
+	assert_eq!(coverage["may_be_outdated"], true);
+	ingest_all(
+		&app,
+		vec![line(
+			5,
+			json!({"event":"Powerplay","Power":"Alpha","Rank":2,"Merits":15,"TimePledged":20}),
+		)],
+	);
+	let (_, fresh) = read(&live, "").await;
+	assert_eq!(fresh["coverage"]["may_be_outdated"], false);
+	assert_eq!(fresh["pledge"]["time_pledged_seconds"]["value"], 20);
 }
 
 #[tokio::test]

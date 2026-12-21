@@ -225,7 +225,7 @@ fn leaving_ends_the_pledge() {
 	assert_eq!(powerplay.status(), Status::NotPledged);
 	assert!(powerplay.pledge().is_none());
 	let departure = powerplay.departure().unwrap();
-	assert_eq!(departure.power.as_deref(), Some("Synthetic Power"));
+	assert_eq!(departure.power, "Synthetic Power");
 	assert_eq!(departure.source.evidence.sequence, 2);
 	assert!(!powerplay.pledge_may_be_outdated());
 	assert!(!powerplay.rank_may_be_outdated());
@@ -290,6 +290,10 @@ fn malformed_events_change_nothing_and_unusable_fields_are_unknown() {
 		json!({"event":"Powerplay","Rank":1}),
 		json!({"event":"Powerplay","Power":""}),
 		json!({"event":"PowerplayJoin","Power":7}),
+		json!({"event":"PowerplayJoin","Power":"   "}),
+		json!({"event":"PowerplayLeave"}),
+		json!({"event":"PowerplayLeave","Power":7}),
+		json!({"event":"PowerplayLeave","Power":"x".repeat(LIMITS.text + 1)}),
 		json!({"event":"PowerplayDefect","FromPower":"Synthetic Power"}),
 		json!({"event":"PowerplayMerits","Power":"Synthetic Power"}),
 		json!({"event":"PowerplayMerits","Power":"Synthetic Power","MeritsGained":-1,"TotalMerits":"x"}),
@@ -313,6 +317,42 @@ fn malformed_events_change_nothing_and_unusable_fields_are_unknown() {
 	assert!(partial.rank_may_be_outdated());
 	assert!(partial.merits_may_be_outdated());
 	assert!(!partial.pledge_may_be_outdated());
+}
+
+#[test]
+fn a_malformed_leave_cannot_erase_the_pledge() {
+	let state = reduce(&[statement("Alpha", 3, 20), json!({"event":"PowerplayLeave"})]);
+	assert_eq!(state.status(), Status::Pledged);
+	assert!(state.pledge_may_be_outdated());
+	assert_eq!(state.pledge().unwrap().power, "Alpha");
+}
+
+#[test]
+fn later_readable_facts_clear_only_their_own_field_warnings() {
+	let mut state = reduce(&[
+		json!({"event":"Powerplay","Power":"Alpha","Rank":"?","Merits":"?","TimePledged":40}),
+	]);
+	state.apply(
+		&json!({"event":"PowerplayRank","Power":"Alpha","Rank":4}),
+		2,
+	);
+	assert_eq!(state.pledge().unwrap().unreadable_fields, ["Merits"]);
+	state.apply(&gain("Alpha", 10, 50), 3);
+	assert_eq!(state.pledge().unwrap().unreadable_fields, [] as [&str; 0]);
+}
+
+#[test]
+fn discrepancies_stay_with_the_power_that_reported_them() {
+	let state = reduce(&[
+		statement("Alpha", 3, 20),
+		gain("Alpha", 2, 23),
+		json!({"event":"PowerplayDefect","FromPower":"Alpha","ToPower":"Beta"}),
+		statement("Beta", 1, 10),
+	]);
+	assert_eq!(state.last_check().unwrap().power, "Beta");
+	let mismatch = state.discrepancies().next().unwrap();
+	assert_eq!(mismatch.power, "Alpha");
+	assert_eq!(mismatch.difference, Some(1));
 }
 
 #[test]

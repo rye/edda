@@ -11,7 +11,8 @@ processed records and needs no table, migration or particular parser version.
 
 ## Where the facts come from
 
-Field names follow the public journal documentation.
+See the journal reference for [startup statements](https://elite-journal.readthedocs.io/en/latest/Startup.html#powerplay)
+and [pledge changes](https://elite-journal.readthedocs.io/en/latest/Powerplay.html).
 
 | Event | Effect |
 | --- | --- |
@@ -71,7 +72,7 @@ The read takes no query: any query is refused with HTTP 400.
 | `departure` | `power` and `source` of the `PowerplayLeave`, or `null` |
 | `settled_by` | The latest event that named the pledge or its end |
 | `gains` | The latest first: `power`, `merits_gained`, `total_merits`, `difference`, `system`, `source`, `unreadable_fields` |
-| `last_check` | `statement`, `stated`, `previous`, `gains`, `merits_gained`, `expected`, `difference` |
+| `last_check` | `power`, `statement`, `stated`, `previous`, `gains`, `merits_gained`, `expected`, `difference` |
 | `discrepancies` | The latest checks whose difference is not zero, in the same form |
 
 Each source has the `event`, its `sequence` as a decimal string, and the game's
@@ -90,6 +91,10 @@ its source: `time_pledged_seconds` in particular is written only at game start.
   `PowerplayRank` for the rank, and `Powerplay` or `PowerplayMerits` with a
   readable total for the merits. The rank and merits flags are also true while
   the pledge flag is.
+- `time_pledged_may_be_outdated` stays true if the current pledge has no
+  reported duration or a record was missed after its source. Only a new
+  startup statement supplies the duration. Rank and merit updates cannot
+  confirm it. A confirmed departure clears the pledge and its warnings.
 - `omitted` counts `invalid_events`, `unreadable_lines`, `gains_dropped` and
   `discrepancies_dropped` since the last commander reset. A malformed event
   changes nothing.

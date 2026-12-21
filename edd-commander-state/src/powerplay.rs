@@ -86,7 +86,7 @@ pub struct Pledge {
 /// The power left, and when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Departure {
-	pub power: Option<String>,
+	pub power: String,
 	pub source: Source,
 }
 
@@ -102,6 +102,8 @@ pub struct Place {
 /// How a stated total compares with the previous total and the gains since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Check {
+	/// Identifies historical comparisons even after a defection.
+	pub power: String,
 	/// The statement checked: `Powerplay` or `PowerplayMerits`.
 	pub statement: Source,
 	pub stated: u64,
@@ -214,7 +216,7 @@ impl<'a> Fields<'a> {
 fn text(value: &Value, limit: usize) -> Option<String> {
 	value
 		.as_str()
-		.filter(|text| !text.is_empty() && text.len() <= limit)
+		.filter(|text| text.len() <= limit && !text.trim().is_empty())
 		.map(str::to_owned)
 }
 
@@ -251,10 +253,7 @@ impl Powerplay {
 			"Powerplay" => self.statement(event, source()),
 			"PowerplayJoin" => self.join(event, source()),
 			"PowerplayDefect" => self.defect(event, source()),
-			"PowerplayLeave" => {
-				self.leave(event, source());
-				Some(())
-			}
+			"PowerplayLeave" => self.leave(event, source()),
 			"PowerplayMerits" => self.merits(event, source()),
 			"PowerplayRank" => self.rank(event, source()),
 			"Location" | "FSDJump" | "CarrierJump" => {
@@ -358,9 +357,8 @@ impl Powerplay {
 		Some(())
 	}
 
-	fn leave(&mut self, event: &Value, source: Source) {
-		let mut fields = Fields::new(event, self.limits.text);
-		let power = fields.text("Power");
+	fn leave(&mut self, event: &Value, source: Source) -> Option<()> {
+		let power = self.power(event, "Power")?;
 		self.status = Status::NotPledged;
 		self.pledge = None;
 		self.tally = Tally::empty();
@@ -369,12 +367,14 @@ impl Powerplay {
 			source: source.clone(),
 		});
 		self.settled = Some(source);
+		Some(())
 	}
 
 	fn rank(&mut self, event: &Value, source: Source) -> Option<()> {
 		let power = self.power(event, "Power")?;
 		let rank = credits(event.get("Rank")?)?;
 		let pledge = self.pledged_to(power, &source);
+		pledge.unreadable_fields.retain(|field| *field != "Rank");
 		pledge.rank = Some(Fact {
 			value: rank,
 			source,
@@ -403,6 +403,7 @@ impl Powerplay {
 			None => None,
 		};
 		let pledge = self.pledge.as_mut().expect("pledged above");
+		pledge.unreadable_fields.retain(|field| *field != "Merits");
 		pledge.merits = total.map(|value| Fact {
 			value,
 			source: source.clone(),
@@ -446,6 +447,12 @@ impl Powerplay {
 			i64::try_from(stated).ok()
 		});
 		let check = Check {
+			power: self
+				.pledge
+				.as_ref()
+				.expect("a total names a power")
+				.power
+				.clone(),
 			statement: source.clone(),
 			stated,
 			previous: tally.base,
@@ -535,6 +542,12 @@ impl Powerplay {
 	#[must_use]
 	pub fn merits_may_be_outdated(&self) -> bool {
 		self.fact_outdated(|pledge| pledge.merits.as_ref())
+	}
+
+	/// A rank or merit update does not restate how long the pledge has lasted.
+	#[must_use]
+	pub fn time_pledged_may_be_outdated(&self) -> bool {
+		self.fact_outdated(|pledge| pledge.time_pledged_seconds.as_ref())
 	}
 
 	fn fact_outdated(&self, fact: impl Fn(&Pledge) -> Option<&Fact<u64>>) -> bool {

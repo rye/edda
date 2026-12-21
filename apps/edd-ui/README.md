@@ -206,7 +206,7 @@ gives no verdict on capture or the spool.
 
 | Group | Worker's classes | Means |
 | --- | --- | --- |
-| Handled | `applied`, `duplicate`, `ignored`, `identity_conflict` | Stored, or nothing new to store. A plotted route that contradicts stored systems is not applied |
+| Handled | `applied`, `duplicate`, `ignored`, `identity_conflict` | Stored or skipped. Conflicting system details prevent a merge, including signal lists whose location contradicts their address |
 | Not for live data | `test_message`, `ignored_outside_scope` | Test messages that an earlier listener stored, or outside the worker's area. Capture now discards test messages on receipt, so they are not counted |
 | Unsupported | `unsupported_schema`, `unsupported_event` | Of a kind Eddington could not use on arrival, which is normal. They stay here until a replay, also after Eddington supports them |
 | Waiting for a known system | `deferred_unlocated_or_ambiguous` | The system was not known or not certain on arrival, or the first outcome was not recorded. They stay here until a replay |
@@ -221,7 +221,7 @@ be more. The worker publishes no error text. To list it, run this on the worker'
 host:
 
 ```sh
-edd-galaxy-sync --root "$ROOT" replay --errors
+eddington galaxy --root "$ROOT" replay --errors
 ```
 
 Totals come from the worker's counters, never from the list of kinds, which holds

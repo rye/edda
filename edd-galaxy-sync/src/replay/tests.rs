@@ -356,6 +356,61 @@ fn held(root: &Path) -> Result<BTreeMap<u64, (String, Option<String>)>> {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL fixture proof"]
+async fn replay_releases_misplaced_signals_without_storing_them() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut fixture = Fixture::start(&pg).await?;
+	let root = fixture.root().to_owned();
+	let signals = envelope(
+		"fsssignaldiscovered/1",
+		&json!({
+			"event": "FSSSignalDiscovered", "timestamp": "2026-10-31T00:00:00Z",
+			"StarSystem": typed_tests::name(1), "SystemAddress": typed_tests::address(1),
+			"StarPos": [0, 0, 0], "signals": [{"SignalName": "Relay"}],
+		}),
+	);
+	let mut broken = signals.clone();
+	broken["message"]["timestamp"] = json!("invalid");
+	merge(
+		&fixture,
+		&[signals, broken, envelope("fixture/1", &json!({}))],
+	)
+	.await?;
+	let before = Ledger::open(&root)?.totals()?;
+	assert_eq!(before.counts["identity_conflict"], 1);
+	assert_eq!(before.held, 2);
+	// An older worker kept the first message as a rejection too.
+	hold(&fixture, 1, Classification::Rejected, "wrong position")?;
+	let args = [
+		"--classification",
+		"rejected",
+		"--event",
+		"FSSSignalDiscovered",
+		"--apply",
+	];
+	let report = replay(&fixture, &args).await?;
+	assert_eq!(
+		results(&report),
+		counts([("identity_conflict", 1), ("rejected", 1)])
+	);
+	assert_eq!(replay(&fixture, &args).await?["selected"], 1);
+	let remaining = held(&root)?;
+	assert_eq!(remaining.len(), 2);
+	assert_eq!(remaining[&2].0, "rejected");
+	assert_eq!(remaining[&3].0, "unsupported_schema");
+	assert_eq!(fixture.count(SYSTEMS).await?, 0);
+	assert_eq!(
+		fixture
+			.count("SELECT count(*) FROM galaxy.held_message")
+			.await?,
+		0
+	);
+	assert_eq!(storage::ack(&root)?, 3);
+	drop(fixture);
+	pg.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit owned PostgreSQL fixture proof"]
 async fn a_held_message_never_replaces_newer_prices() -> Result<()> {
 	let mut pg = IsolatedPostgres::start().await?;
 	let mut fixture = Fixture::start(&pg).await?;

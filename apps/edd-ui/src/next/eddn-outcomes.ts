@@ -17,7 +17,7 @@ export const classes: ReadonlyMap<string, { group: GroupId; label: string }> = n
 	["applied", { group: "handled", label: "Stored" }],
 	["duplicate", { group: "handled", label: "Already stored" }],
 	["ignored", { group: "handled", label: "Nothing to store" }],
-	["identity_conflict", { group: "handled", label: "Contradicts a stored system" }],
+	["identity_conflict", { group: "handled", label: "Skipped because system details conflict" }],
 	["test_message", { group: "not-live", label: "Test message" }],
 	["ignored_outside_scope", { group: "not-live", label: "Outside the worker's area" }],
 	["unsupported_schema", { group: "unsupported", label: "Unsupported schema" }],
@@ -30,7 +30,7 @@ export const classes: ReadonlyMap<string, { group: GroupId; label: string }> = n
 const addedClasses: ReadonlySet<string> = new Set(["identity_conflict"]);
 
 const groupLabels: [Exclude<GroupId, "unknown">, string, string][] = [
-	["handled", "Handled", "Stored, or had nothing new to store."],
+	["handled", "Handled", "Stored or skipped, including conflicting system details."],
 	["not-live", "Not for live data", "Test messages, or outside the worker's area."],
 	["unsupported", "Unsupported", "Of a kind Eddington could not use on arrival. This is normal."],
 	["waiting", "Waiting for a known system", "Their system was not certain on arrival, or their first outcome was not recorded."],

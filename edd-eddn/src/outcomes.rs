@@ -39,7 +39,7 @@ pub enum Classification {
 	Applied,
 	Duplicate,
 	Ignored,
-	/// Every new fact contradicts the stored identity of its system.
+	/// The reported location contradicts the system address or stored identity.
 	IdentityConflict,
 	TestMessage,
 	UnsupportedSchema,

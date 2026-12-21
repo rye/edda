@@ -58,6 +58,10 @@ fn app(scratch: &Scratch) -> App {
 		store.projection.processed_through = sequence;
 		store.received_through = sequence;
 	}
+	with_store(store)
+}
+
+fn with_store(store: Store) -> App {
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	App {
 		store: Arc::new(Mutex::new(store)).into(),
@@ -178,7 +182,15 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 async fn unsold_data_alias_reads_only_the_totals() {
 	let scratch =
 		Scratch(std::env::temp_dir().join(format!("edd-commander-{}", uuid::Uuid::new_v4())));
-	let app = app(&scratch);
+	let mut store = Store::open(scratch.0.clone(), "collector".into()).unwrap();
+	store
+		.ingest(crate::tests::batch(vec![crate::tests::unsold_scan(
+			1,
+			u64::MAX,
+			"Synthetic",
+		)]))
+		.unwrap();
+	let app = with_store(store);
 	let legacy = router(app.clone(), None, None).merge(routes::router(app.clone()));
 	let trusted = router_with_options(
 		app.clone(),
@@ -203,7 +215,10 @@ async fn unsold_data_alias_reads_only_the_totals() {
 	.await;
 	assert_eq!(reader.status(), StatusCode::OK);
 	let mut expected = body(reader).await;
-	assert!(expected["page"].is_object());
+	assert_eq!(
+		expected["page"]["rows"][0]["system_address"],
+		u64::MAX.to_string()
+	);
 	assert!(expected["unsold"].is_object());
 	let expected_object = expected.as_object_mut().unwrap();
 	expected_object.remove("page");

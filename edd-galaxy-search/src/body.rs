@@ -1,11 +1,12 @@
 //! Bodies near a point, with their rings and signals.
 use crate::{
 	Found, Near,
+	analyzed::AnalyzedGenera,
 	near::{Best, Shell, walk},
 	refuse,
 	terms::{codes, name_of},
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use edd_galaxy_model::{
 	report::MATERIALS,
 	vocabulary::{
@@ -14,7 +15,7 @@ use edd_galaxy_model::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
-use std::{fmt::Write, time::Duration};
+use std::{fmt::Write, sync::Arc, time::Duration};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -109,7 +110,21 @@ pub struct BodySearch {
 	/// with `no_footfall`, the signals with `signals`, and otherwise the scan.
 	pub max_age_hours: Option<i32>,
 	pub order: Order,
+	/// Leave out bodies where this commander analyzed every genus that surface
+	/// scans list, by their own `ScanOrganic` journal events, sold or not. A body
+	/// that lists no genus is never left out. Only the bodies search reads them.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub hide_completed: bool,
+	/// The genera that the server read from this commander's journal for
+	/// `hide_completed`. A request cannot give them.
+	#[serde(skip)]
+	#[cfg_attr(feature = "schemars", schemars(skip))]
+	pub analyzed_genera: Option<Arc<AnalyzedGenera>>,
 }
+
+/// Why `hide_completed` cannot be answered without the analyses.
+const NO_ANALYSES: &str =
+	"hide_completed needs this commander's analyses of organisms, which only a bodies search reads";
 
 /// Finds bodies near a point.
 ///
@@ -155,6 +170,15 @@ pub(crate) async fn find_ordered(
 	.await
 }
 
+/// Refuses what cannot be answered, before anything is read.
+fn check(search: &BodySearch) -> Result<()> {
+	ensure!(
+		!search.hide_completed || search.analyzed_genera.is_some(),
+		refuse(NO_ANALYSES)
+	);
+	Ok(())
+}
+
 /// Filters with the names in them looked up.
 pub(crate) struct Filter {
 	search: BodySearch,
@@ -166,6 +190,7 @@ pub(crate) struct Filter {
 
 impl Filter {
 	pub async fn new(db: &mut PgConnection, search: &BodySearch) -> Result<Self> {
+		check(search)?;
 		let mut materials = Vec::new();
 		for filter in &search.materials {
 			materials.push((material(&filter.name)?, filter.min_percent));
@@ -337,6 +362,11 @@ impl Filter {
 		}
 		self.push_signals(query);
 		self.push_reports(query);
+		if self.search.hide_completed
+			&& let Some(analyzed) = &self.search.analyzed_genera
+		{
+			analyzed.push_unfinished(query, GENUS);
+		}
 	}
 
 	fn push_signals(&self, query: &mut QueryBuilder<Postgres>) {
@@ -526,4 +556,59 @@ pub async fn footfall_reports(
 	.bind(i32::from(FOOTFALL_DAYS))
 	.fetch_all(db)
 	.await?)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{Around, Refused};
+	use serde_json::json;
+
+	fn parse(filter: &serde_json::Value) -> serde_json::Result<Around<BodySearch>> {
+		serde_json::from_value(json!({"filter": filter}))
+	}
+
+	#[test]
+	fn hiding_finished_bodies_is_asked_for_and_needs_the_analyses() {
+		let default_filter = parse(&json!({})).unwrap().filter;
+		assert!(!default_filter.hide_completed);
+		assert!(
+			serde_json::to_value(default_filter)
+				.unwrap()
+				.get("hide_completed")
+				.is_none()
+		);
+		let request = parse(&json!({"hide_completed": true})).unwrap();
+		assert!(request.filter.hide_completed);
+		assert_eq!(request.filter.analyzed_genera, None);
+		let refused = check(&request.filter)
+			.unwrap_err()
+			.downcast::<Refused>()
+			.unwrap();
+		assert!(refused.0.contains("hide_completed"), "{refused}");
+		check(&BodySearch {
+			analyzed_genera: Some(Arc::default()),
+			..request.filter
+		})
+		.unwrap();
+		check(&BodySearch::default()).unwrap();
+	}
+
+	#[test]
+	fn a_request_cannot_bring_its_own_analyses() {
+		let analyses = json!({"bodies": {"1:2": [120]}});
+		let error = parse(&json!({"hide_completed": true, "analyzed_genera": analyses}));
+		assert!(error.unwrap_err().to_string().contains("unknown field"));
+		let sent = serde_json::to_value(BodySearch {
+			hide_completed: true,
+			analyzed_genera: Some(Arc::new(AnalyzedGenera {
+				bodies: [((1, 2), [120].into())].into(),
+				coverage: json!({"bodies": 1}),
+			})),
+			..BodySearch::default()
+		})
+		.unwrap();
+		assert!(sent.get("analyzed_genera").is_none(), "{sent}");
+		assert_eq!(sent["hide_completed"], true);
+	}
 }

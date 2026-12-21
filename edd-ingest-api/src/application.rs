@@ -126,6 +126,17 @@ impl App {
 		})
 		.await
 	}
+	/// The genera that this commander's journal says they analyzed on each body,
+	/// for a body search that hides finished bodies. They stay in this process
+	/// and the search.
+	pub(crate) async fn analyzed_genera(
+		&self,
+	) -> Result<edd_galaxy_search::AnalyzedGenera, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			Ok(indexes.organics.genera(indexes.through(), received, gap))
+		})
+		.await
+	}
 	pub(crate) async fn read_journal_indexes<T: Send + 'static>(
 		&self,
 		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<T, Failure>

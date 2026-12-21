@@ -34,6 +34,9 @@ pub enum Reader {
 	/// The broker kinds and unlocks index in `edd-ingest-api`, read by station
 	/// searches.
 	TechnologyBrokers,
+	/// The analyzed genera index in `edd-ingest-api`, read by body searches that
+	/// hide finished bodies.
+	AnalyzedOrganics,
 }
 
 impl Reader {
@@ -52,6 +55,7 @@ impl Reader {
 			Self::OwnedShips => "owned ships",
 			Self::Missions => "missions",
 			Self::TechnologyBrokers => "technology brokers",
+			Self::AnalyzedOrganics => "analyzed organics",
 		}
 	}
 }
@@ -257,8 +261,8 @@ impl JournalEvent {
 
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
-	BodyContext, BodyScans, Construction, Exploration, Location, Materials, Missions, OwnedShips,
-	Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
+	AnalyzedOrganics, BodyContext, BodyScans, Construction, Exploration, Location, Materials,
+	Missions, OwnedShips, Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -318,6 +322,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			TechnologyBrokers,
+			AnalyzedOrganics,
 		],
 	),
 	open("CodexEntry", 3, CODEX),
@@ -574,6 +579,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			TechnologyBrokers,
+			AnalyzedOrganics,
 		],
 	),
 	raw("NpcCrewPaidWage", 3, CREW),
@@ -646,7 +652,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"ScanOrganic",
 		3,
-		&[UnsoldData],
+		&[UnsoldData, AnalyzedOrganics],
 		&[Alerts, Narrated],
 		Some(SAMPLES),
 	),

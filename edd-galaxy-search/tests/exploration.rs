@@ -3,14 +3,14 @@
 //! plain reading of the same facts finds.
 use anyhow::Result;
 use edd_galaxy_search::{
-	BodyCount, BodyOrder, BodySearch, DEFAULT_TIME, Found, Near, SignalFilter, SystemSearch,
-	find_bodies, find_systems,
+	AnalyzedGenera, BodyCount, BodyOrder, BodySearch, DEFAULT_TIME, Found, Near, SignalFilter,
+	SystemSearch, find_bodies, find_systems,
 };
 use edd_galaxy_store::install;
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 const DAY: i32 = 24;
 const THIN_AMMONIA: i16 = 9;
@@ -336,6 +336,144 @@ async fn every_search_finds_what_a_plain_reading_finds() -> Result<()> {
 		}
 	}
 	assert!(found_some > 150, "only {found_some} searches found a body");
+	Ok(())
+}
+
+/// A body on a line from the center: system, ID, distance, biological count,
+/// genera and value.
+type Placed = (i64, i16, f64, Option<i16>, &'static [i16], Option<i32>);
+
+const FINISHED: [Placed; 6] = [
+	// Every listed genus analyzed.
+	(1, 1, 1.0, Some(2), &[120, 122], Some(1_400_000)),
+	// One of two analyzed.
+	(1, 2, 1.0, Some(2), &[120, 104], Some(800_000)),
+	// Only a count of signals, and an analysis there.
+	(2, 1, 3.0, Some(1), &[], Some(1_400_000)),
+	// The same genera as 1:1, analyzed on another body of the same system.
+	(3, 1, 4.0, Some(2), &[120, 122], Some(1_400_000)),
+	// Analyzed in another system with the same body ID.
+	(4, 1, 5.0, Some(1), &[120], Some(300_001)),
+	// Nothing analyzed.
+	(5, 1, 6.0, Some(1), &[120], None),
+];
+
+fn analyses() -> AnalyzedGenera {
+	AnalyzedGenera {
+		bodies: [
+			((1, 1), [120, 122].into()),
+			((1, 2), [120].into()),
+			((2, 1), [120].into()),
+			((3, 2), [120, 122].into()),
+			((9, 1), [120].into()),
+		]
+		.into(),
+		coverage: Value::Null,
+	}
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn finished_bodies_are_left_out_before_the_limit() -> Result<()> {
+	let server = IsolatedPostgres::start().await?;
+	let mut db = server.create_database().await?.connect().await?;
+	install(&mut db).await?;
+	let bodies: Vec<_> = FINISHED
+		.iter()
+		.map(|&(system, id, distance, biological, genera, value)| Body {
+			system,
+			id,
+			at: [distance, 0.0, 0.0],
+			value,
+			landable: Some(true),
+			scanned: Some(1),
+			counted: Some(1),
+			mapped: (!genera.is_empty()).then_some(1),
+			biological,
+			genera: genera.to_vec(),
+			..Body::default()
+		})
+		.collect();
+	insert(&mut db, &bodies).await?;
+	let near = |limit| Near {
+		center: [0.0; 3],
+		radius_ly: 10.0,
+		limit,
+	};
+	let signal = |name: &str, include_unconfirmed| SignalFilter {
+		name: name.into(),
+		min_count: None,
+		include_unconfirmed,
+	};
+	let hide = |search: BodySearch| BodySearch {
+		hide_completed: true,
+		analyzed_genera: Some(Arc::new(analyses())),
+		..search
+	};
+	let all = vec![(1, 2), (2, 1), (3, 1), (4, 1), (5, 1)];
+	for (search, limit, expected) in [
+		(BodySearch::default(), 1, vec![(1, 2)]),
+		(BodySearch::default(), 10, all.clone()),
+		(
+			BodySearch {
+				signals: vec![signal("stratum", false)],
+				..BodySearch::default()
+			},
+			2,
+			vec![(1, 2), (3, 1)],
+		),
+		(
+			BodySearch {
+				signals: vec![signal("stratum", true)],
+				..BodySearch::default()
+			},
+			2,
+			vec![(1, 2), (2, 1)],
+		),
+		(
+			BodySearch {
+				order: BodyOrder::Value,
+				..BodySearch::default()
+			},
+			2,
+			vec![(2, 1), (3, 1)],
+		),
+		(
+			BodySearch {
+				min_value_cr: Some(0),
+				..BodySearch::default()
+			},
+			1,
+			vec![(1, 2)],
+		),
+	] {
+		let found = find_bodies(&mut db, &hide(search.clone()), &near(limit), DEFAULT_TIME).await?;
+		assert!(found.search_complete, "{search:?}");
+		assert_eq!(ids(&found), expected, "{search:?} {limit}");
+	}
+	// Off by default, and nothing analyzed hides nothing.
+	let found = find_bodies(&mut db, &BodySearch::default(), &near(10), DEFAULT_TIME).await?;
+	assert_eq!(ids(&found).len(), FINISHED.len());
+	let nothing = BodySearch {
+		hide_completed: true,
+		analyzed_genera: Some(Arc::default()),
+		..BodySearch::default()
+	};
+	let found = find_bodies(&mut db, &nothing, &near(10), DEFAULT_TIME).await?;
+	assert_eq!(ids(&found).len(), FINISHED.len());
+	// A nested body filter cannot hide finished bodies.
+	let systems = SystemSearch {
+		bodies: vec![BodyCount {
+			like: BodySearch {
+				hide_completed: true,
+				..BodySearch::default()
+			},
+			min_count: 1,
+		}],
+		..SystemSearch::default()
+	};
+	let refused = find_systems(&mut db, &systems, &near(10), DEFAULT_TIME).await;
+	assert!(refused.unwrap_err().is::<edd_galaxy_search::Refused>());
 	Ok(())
 }
 

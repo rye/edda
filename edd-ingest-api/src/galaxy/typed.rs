@@ -6,7 +6,7 @@ use axum::{
 	http::StatusCode,
 };
 use edd_galaxy_search::{
-	self as search, Around, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, HotspotSearch,
+	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, HotspotSearch,
 	MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch, SystemRead,
 	SystemSearch, TradeSearch, WHOLE_GALAXY, is_ready,
 };
@@ -48,6 +48,7 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 				add_brokers(&state, station(&mut request.filter), $rows_name_brokers).await?;
 			let mut start = Start::with(&state, request).await?;
 			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
+			let evidence = evidence.map(|coverage| ("technology_broker_reports", coverage));
 			start.answer(found, evidence)
 		}};
 	}
@@ -62,7 +63,16 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 			let found = found.await;
 			start.answer(found, None)
 		}
-		"bodies" => around!(search::find_bodies),
+		"bodies" => {
+			let mut request: Around<BodySearch> = read(body)?;
+			check_place(&request)?;
+			let evidence = add_analyses(&state, &mut request.filter).await?;
+			let mut start = Start::with(&state, request).await?;
+			let found =
+				search::find_bodies(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
+			let evidence = evidence.map(|coverage| ("analyzed_genera_reports", coverage));
+			start.answer(found, evidence)
+		}
 		"stations" => around!(search::find_stations, StationSearch, |f| f, true),
 		"markets" => around!(
 			search::find_markets,
@@ -146,6 +156,21 @@ async fn add_brokers(
 			json!({"status": "unavailable", "reason": failure.code}),
 		)),
 	}
+}
+
+/// Gives a body search that hides finished bodies this commander's analyses,
+/// from the private journal index, never from the request. Other body searches
+/// read nothing private. Without the index the search fails rather than show
+/// finished bodies as if none were. Answers the coverage of the analyses.
+async fn add_analyses(state: &Galaxy, search: &mut BodySearch) -> Result<Option<Value>, Error> {
+	search.analyzed_genera = None;
+	if !search.hide_completed {
+		return Ok(None);
+	}
+	let analyzed = state.app.analyzed_genera().await?;
+	let coverage = analyzed.coverage.clone();
+	search.analyzed_genera = Some(Arc::new(analyzed));
+	Ok(Some(coverage))
 }
 
 fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
@@ -239,15 +264,15 @@ impl<T: DeserializeOwned + Default> Start<T> {
 	fn answer(
 		self,
 		found: anyhow::Result<impl Serialize>,
-		brokers: Option<Value>,
+		evidence: Option<(&str, Value)>,
 	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
 		let mut answer = serde_json::to_value(found)
 			.map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed"))?;
 		answer["center_ly"] = json!(self.near.center);
 		answer["center_context"] = self.context;
-		if let Some(brokers) = brokers {
-			answer["technology_broker_reports"] = brokers;
+		if let Some((key, evidence)) = evidence {
+			answer[key] = evidence;
 		}
 		Ok(Json(answer))
 	}

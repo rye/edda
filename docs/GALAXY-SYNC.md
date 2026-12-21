@@ -1040,10 +1040,10 @@ same projection scope.
 The command probes unreceipted families from the oldest eligible day forward
 and counts only days with importable archives toward `--max-days` (1 to 31).
 Use `--from` to narrow the dates probed. Journal files import before Commodity,
-Outfitting and Shipyard files, and those before `CAPI.FCMaterials` and
+Outfitting, Outfitting3 and Shipyard files, and those before `CAPI.FCMaterials` and
 `Journal.FCMaterials`, which only name a carrier that the others can store. A
 missing `Journal.CarrierJump`, `Journal.Docked`, `Journal.FSDJump`, or
-`Journal.Location` archive holds back those five families for that day. Other
+`Journal.Location` archive holds back those six families for that day. Other
 missing Journal families stay pending while they can proceed.
 Docking files import after the same day's `Journal.Docked` file. Their messages
 for stations that are still unknown are not retried once the file has a receipt.
@@ -1053,11 +1053,34 @@ runs skip its metadata check and ignore republications with a new ETag. The
 download is deleted after the receipt commits. The gap cache retains at most
 one interrupted download for reuse. The projector preserves the newest
 observation timestamp. `deferred_archives` in the
-fill report counts deferred observations of those five families by day and
+fill report counts deferred observations of those six families by day and
 family. Those files receive receipts after processing, so later runs do not
 retry them. To replay one after other data stores its systems or carriers,
 delete the row of that day and family from
 `edda_galaxy.archive_receipt` and run `fill-gaps` again.
+
+The archive files `outfitting/2` messages in `Outfitting-<day>.jsonl.bz2` and
+`outfitting/3` messages in `Outfitting3-<day>.jsonl.bz2`. Each file is its own
+family with its own receipt, and imports only the messages of its schema.
+`status` lists the families that a day misses. Without the receipt ledger,
+`status` reports every family of a finalized day as `receipt status
+unavailable`, and `fill-gaps` stops until `migrate` creates the ledger.
+
+#### Upgrade notes
+
+Previously, `fill-gaps` and `discover-archives` missed `Outfitting3` files.
+Only `fill-gaps`
+writes archive receipts, and it could mark a day filled without these files.
+After the upgrade, those days are pending for `Outfitting3` only. The next
+`fill-gaps` imports available files and keeps the other receipts. A missing
+file stays pending and is checked again on later runs. A message in the
+wrong family's file is counted as `foreign` and skipped.
+
+A `catch-up` list made by an earlier
+`discover-archives` has no `Outfitting3` files. To read them, run
+`discover-archives --families Outfitting3` for the same range, add its files to
+that list and run `catch-up` again with the same range. A pinned range accepts
+added files.
 
 ### Logs of an earlier listener
 
@@ -1395,7 +1418,7 @@ cargo fmt --all -- --check
 ## Order of a first load
 
 Discovery and `catch-up` sort **all selected dates together**. Every `Journal.*`
-artifact precedes every `Commodity`, `Outfitting` and `Shipyard` artifact,
+artifact precedes every `Commodity`, `Outfitting`, `Outfitting3` and `Shipyard` artifact,
 except `Journal.FCMaterials`: it and `CAPI.FCMaterials` come last, because the
 others can store the carriers that they name. Caller-supplied lists are sorted
 too; unknown archive filename families are refused. This stores new systems and

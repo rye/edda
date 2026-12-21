@@ -156,6 +156,25 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Report the community goals the commander joined, and the ones that ended with the reward paid, rebuilt from their own journal since the last commander reset. joined is ordered by deadline (expiry), soonest first, with each goal's title, system, market, current_total, player_contribution, contributors, percentile_band, tier_reached, bonus, top_tier and top_rank_size. The numbers are as old as listed.observed_at, the CommunityGoal list that gave them, because other players keep contributing. null means unknown, not zero: a goal joined since the last list has null numbers, and tier_reached and bonus are null in a listed goal that reached no tier. past_deadline compares expiry with as_of, the server's clock. ended keeps each goal's final numbers; status is discarded, rewarded or not_listed (a later list left it out without a captured discard or reward), and reward is the credits paid or null if no reward was captured. cgid is a decimal string. For not_listed goals, end_may_be_missed warns of a possible lost payout or discard even after membership is current. Read coverage first: may_be_outdated means that a lost, unreadable or malformed record may have changed a goal, until the next readable CommunityGoal list; it is also true before the first one.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_community_goals(
+		&self,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.get("/v1/commander/community-goals") => result,
+		})
+	}
+
+	#[tool(
 		description = "Report slow and costly SQL on the galaxy database, for investigating Eddington's own performance: collector state, open findings (most severe first) with evidence and a suggested next step, and the statements with the most execution time over the last hours (default 24). Read collector first: an old last_window_age_seconds means that the figures are stale. In this list, statement text is cut to 300 characters and plans are left out; pass a statement's query_id to get its full text, estimated generic plan and findings. Text holds ? in place of every literal. Optional rule filters the findings. share is the part of all top-level execution time; components name the programs that ran the statement. status is available, or says what is missing: not_configured, migration_required, permission_required, busy or unavailable (the last two can be retried). Read-only; it never runs or explains a statement.",
 		annotations(
 			read_only_hint = true,
@@ -789,3 +808,7 @@ mod query_contract_tests;
 #[cfg(test)]
 #[path = "ranks_query_contract_tests.rs"]
 mod ranks_query_contract_tests;
+
+#[cfg(test)]
+#[path = "goals_query_contract_tests.rs"]
+mod goals_query_contract_tests;

@@ -28,6 +28,7 @@ fn payload(kind: &str) -> Value {
 		"ConstructionProgress":0.5, "ConstructionComplete":false, "ConstructionFailed":false,
 		"ResourcesRequired":[{"Name":"$steel_name;","RequiredAmount":10,"ProvidedAmount":5,"Payment":1}],
 		"BrokerType":"guardian", "ItemsUnlocked":[{"Name":"Synthetic_Item"}],
+		"CGID":9, "CurrentGoals":[], "Reward":1,
 	});
 	payload["Count"] = json!(3);
 	payload["NumBodies"] = json!(3);
@@ -57,10 +58,15 @@ fn apply_value(indexes: &mut Indexes, value: &Value) {
 
 /// Docked at a construction depot that has already reported, with a ship, a
 /// list of stored modules, an open mission, a broker unlock and an analysis on
-/// another body, after a death that `Resurrect` can explain, with a rank.
+/// another body, after a death that `Resurrect` can explain, with a rank and
+/// a joined community goal.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
 	apply_value(&mut indexes, &json!({"event":"Rank","Combat":1}));
+	apply_value(
+		&mut indexes,
+		&json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":9,"PlayerContribution":0}]}),
+	);
 	let mut analysis = payload("ScanOrganic");
 	analysis["Body"] = json!(6);
 	apply_value(&mut indexes, &analysis);
@@ -98,6 +104,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		ships,
 		missions,
 		ranks,
+		goals,
 		brokers,
 		organics,
 		scans,
@@ -114,6 +121,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 			(Reader::OwnedShips, indexes.ships != ships),
 			(Reader::Missions, indexes.missions != missions),
 			(Reader::Ranks, indexes.ranks != ranks),
+			(Reader::CommunityGoals, indexes.goals != goals),
 			(Reader::TechnologyBrokers, indexes.brokers != brokers),
 			(Reader::AnalyzedOrganics, indexes.organics != organics),
 			(Reader::Routes, indexes.routes.signals().next().is_some()),

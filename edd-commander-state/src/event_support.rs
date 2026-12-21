@@ -33,6 +33,8 @@ pub enum Reader {
 	Missions,
 	/// [`crate::ranks::Ranks`].
 	Ranks,
+	/// [`crate::community_goals::CommunityGoals`].
+	CommunityGoals,
 	/// The broker kinds and unlocks index in `edd-ingest-api`, read by station
 	/// searches.
 	TechnologyBrokers,
@@ -57,6 +59,7 @@ impl Reader {
 			Self::OwnedShips => "owned ships",
 			Self::Missions => "missions",
 			Self::Ranks => "ranks",
+			Self::CommunityGoals => "community goals",
 			Self::TechnologyBrokers => "technology brokers",
 			Self::AnalyzedOrganics => "analyzed organics",
 		}
@@ -260,8 +263,8 @@ impl JournalEvent {
 
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
-	AnalyzedOrganics, BodyContext, BodyScans, Construction, Exploration, Location, Materials,
-	Missions, OwnedShips, Ranks, Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
+	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, Exploration, Location,
+	Materials, Missions, OwnedShips, Ranks, Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -321,6 +324,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			Ranks,
+			CommunityGoals,
 			TechnologyBrokers,
 			AnalyzedOrganics,
 		],
@@ -357,10 +361,10 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Commander name and ID; private identity that no read needs.",
 	),
 	open("CommitCrime", 3, CRIME).live(&[Narrated]),
-	open("CommunityGoal", 3, COMMUNITY_GOALS),
-	open("CommunityGoalDiscard", 3, COMMUNITY_GOALS),
-	open("CommunityGoalJoin", 3, COMMUNITY_GOALS),
-	open("CommunityGoalReward", 3, COMMUNITY_GOALS),
+	modeled("CommunityGoal", 3, &[CommunityGoals], &[], None),
+	modeled("CommunityGoalDiscard", 3, &[CommunityGoals], &[], None),
+	modeled("CommunityGoalJoin", 3, &[CommunityGoals], &[], None),
+	modeled("CommunityGoalReward", 3, &[CommunityGoals], &[], None),
 	raw(
 		"CompleteConstruction",
 		3,
@@ -579,6 +583,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			Ranks,
+			CommunityGoals,
 			TechnologyBrokers,
 			AnalyzedOrganics,
 		],
@@ -754,6 +759,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 mod tests {
 	use super::*;
 	use crate::body_scans::BodyScans as Survey;
+	use crate::community_goals::CommunityGoals as Goals;
 	use crate::missions::Missions as Contracts;
 	use crate::owned_ships::OwnedShips as Ships;
 	use crate::ranks::Ranks as Standing;
@@ -784,6 +790,7 @@ mod tests {
 			"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 			"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
+			"CGID":9, "CurrentGoals":[], "Reward":1,
 		});
 		let ship = json!({
 			"MarketID":7, "StationName":"Synthetic", "ShipID":1, "Ship":"adder", "ShipType":"adder",
@@ -865,6 +872,16 @@ mod tests {
 		standing
 	}
 
+	/// One joined goal in the latest list.
+	fn goals() -> Goals {
+		let mut goals = Goals::default();
+		goals.apply(
+			&json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":9,"PlayerContribution":0}]}),
+			1,
+		);
+		goals
+	}
+
 	/// The commander has arrived in a system.
 	fn survey() -> Survey {
 		let mut survey = Survey::default();
@@ -920,6 +937,15 @@ mod tests {
 			let mut after = standing();
 			after.apply(&payload(word), 2);
 			after != standing()
+		});
+	}
+
+	#[test]
+	fn every_kind_the_community_goals_index_reads_is_registered() {
+		assert_registered(CommunityGoals, include_str!("community_goals.rs"), |word| {
+			let mut after = goals();
+			after.apply(&payload(word), 2);
+			after != goals()
 		});
 	}
 
@@ -1030,6 +1056,8 @@ mod tests {
 			scans.apply(&payload(event.kind), 2);
 			let mut ranks = standing();
 			ranks.apply(&payload(event.kind), 2);
+			let mut joined = goals();
+			joined.apply(&payload(event.kind), 2);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -1055,6 +1083,7 @@ mod tests {
 				(Reader::BodyScans, scans.scanned((2, 5))),
 				(Reader::SystemSurvey, scans != survey()),
 				(Reader::Ranks, ranks != standing()),
+				(Reader::CommunityGoals, joined != goals()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

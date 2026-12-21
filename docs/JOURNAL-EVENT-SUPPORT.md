@@ -36,6 +36,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | owned ships | Ships, their places and modules, and stored modules ([rules](OWNED-SHIPS.md)) | `GET /v1/commander/ships` | any |
 | missions | Open missions with what they need, and recently ended ones ([rules](MISSIONS.md)) | `GET /v1/commander/missions` | any |
 | ranks | Ranks, progress toward each next rank, and reputation with each superpower ([rules](RANKS.md)) | `GET /v1/commander/ranks` | any |
+| community goals | Joined community goals with place, contribution, tier and bonus, and ended ones with the reward paid ([rules](COMMUNITY-GOALS.md)) | `GET /v1/commander/community-goals` | any |
 | technology brokers | The kind of broker (Guardian or Human) and what was unlocked, at stations where the commander unlocked something ([rules](GALAXY-SEARCH.md#guardian-and-human-technology-brokers)) | `POST /v1/galaxy/search/stations` and the `station` filter of other galaxy searches | any |
 | analyzed organics | Genera the commander analyzed on each body, sold or not ([rules](GALAXY-SEARCH.md#bodies-the-commander-has-finished)) | `hide_completed` of `POST /v1/galaxy/search/bodies` | any |
 
@@ -84,7 +85,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
-| `ClearSavedGame` | modeled | system survey, unsold data, owned ships, missions, ranks, technology brokers, analyzed organics | | | none | |
+| `ClearSavedGame` | modeled | system survey, unsold data, owned ships, missions, ranks, community goals, technology brokers, analyzed organics | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -93,10 +94,10 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `ColonisationSystemClaim` | unsupported | | | | 3 | Which systems have I claimed for colonization? |
 | `Commander` | raw only | | | | 1 | Commander name and ID; private identity that no read needs. |
 | `CommitCrime` | unsupported | | narrated | | 3 | Which fines and bounties do I owe, and to whom? |
-| `CommunityGoal` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
-| `CommunityGoalDiscard` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
-| `CommunityGoalJoin` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
-| `CommunityGoalReward` | unsupported | | | | 3 | Which community goals have I joined, and what reward have I reached? |
+| `CommunityGoal` | modeled | community goals | | | 3 | |
+| `CommunityGoalDiscard` | modeled | community goals | | | 3 | |
+| `CommunityGoalJoin` | modeled | community goals | | | 3 | |
+| `CommunityGoalReward` | modeled | community goals | | | 3 | |
 | `CompleteConstruction` | raw only | | | | 3 | Carries no fields; the depot report says when a site is complete. |
 | `Continued` | raw only | | | | 4 | Marks the next file of the same session. |
 | `CrewAssign` | raw only | | | | 3 | NPC crew; no read depends on it. |
@@ -180,7 +181,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `NavBeaconScan` | modeled | system survey | | `navbeaconscan/1` | 3 | |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
-| `NewCommander` | modeled | system survey, unsold data, owned ships, missions, ranks, technology brokers, analyzed organics | | | none | |
+| `NewCommander` | modeled | system survey, unsold data, owned ships, missions, ranks, community goals, technology brokers, analyzed organics | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | raw only | | | | 3 | Passengers aboard at startup; MissionAccepted has the count. |

@@ -54,7 +54,7 @@ lists those that do.
 | --- | --- |
 | `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
 | `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
-| `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `technology_broker_type` (`guardian`, `human`; refused, see below), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
+| `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `technology_broker_type` (`guardian`, `human`; see below), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
 | `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station` |
@@ -84,11 +84,43 @@ that there is nothing.
 
 The `technology_broker` service only says that a station has a broker. Guardian
 and Human brokers offer different catalogs, and a generic match does not tell
-you which one is there. A station row with the service also has a
+you which one is there.
+
+Only two kinds of input show the kind of broker. The first is the catalog the
+broker offers in the game. The second is the `BrokerType` field of a
+`TechnologyBroker` journal event. The game writes that event, with `MarketID`
+and `ItemsUnlocked`, only when a commander unlocks something there. None of the
+following counts as evidence:
+
+- economy or allegiance
+- the generic service
+- modules for sale after an unlock
+- a label copied from another listing
+
+Station dumps and EDDN `Docked` events report only the service, so the galaxy
+tables never hold a kind. The API keeps a private index of the commander's own
+`TechnologyBroker` events in memory, beside its other journal read models:
+
+- It is rebuilt from the processed journal and forgets everything at
+  `ClearSavedGame` or `NewCommander`.
+- It is bounded: 1,024 stations, the newest 16 reports and 64 unlocked items for
+  each.
+- Nothing from it is written to any table. A search for a kind of broker sends
+  only the IDs of the verified stations to PostgreSQL, as one bound array.
+  Those IDs show where the commander unlocked something. They appear in server
+  logs only if the database logs statement parameters, for example with
+  `log_statement` or `auto_explain` set to log them.
+- A request can't give reports of its own. `broker_reports` and any other
+  unknown field are refused.
+
+A station row that reports the service, or that the index names, has a
 `technology_broker` object:
 
 ```json
-{"type": null, "status": "unknown", "observed_at": null, "evidence": []}
+{"type": "guardian", "status": "verified", "observed_at": "2026-05-10T00:00:00Z",
+ "evidence": [{"type": "guardian", "source": "journal_unlock", "observed_at": "2026-05-10T00:00:00Z"}],
+ "observed_unlocks": [{"item": "Int_GuardianFSDBooster_Size1", "name": "Guardian FSD Booster",
+   "observed_at": "2026-05-10T00:00:00Z"}]}
 ```
 
 `status` is one of these values:
@@ -99,29 +131,29 @@ you which one is there. A station row with the service also has a
 - `stale`: the newest report is older than `max_age_hours`.
 - `conflicting`: reports from the same time disagree.
 
-`evidence` lists every report, newest first, with `type`, `source` and
-`observed_at`. A newer report supersedes an older one but doesn't remove it.
-Only `verified` matches a search for a kind of broker.
+`evidence` lists every report, newest first. A newer report supersedes an older
+one but doesn't remove it. `observed_unlocks` lists what the commander unlocked
+there and when. It is kept apart from Outfitting stock. It doesn't say what the
+broker offers now or what Outfitting will sell.
 
-Only two kinds of input show the kind of broker. The first is the catalog the
-broker offers in the game. The second is the `BrokerType` field of a
-`TechnologyBroker` journal event. The game writes that event only when a
-commander unlocks something there. The journal is private to that commander and
-says nothing about brokers where nobody unlocked anything. None of the following
-counts as evidence:
+`technology_broker_type` keeps only stations whose broker is `verified` as that
+kind. They are chosen at any distance before the nearest are taken, so a
+nearer broker of unknown or contradicted kind never pushes them out. The
+`markets`, `trades`, `hotspots` and `materials` searches accept it in `station`
+too. The answer's `technology_broker_reports` gives the coverage of the index:
 
-- economy or allegiance
-- the generic service
-- modules for sale after an unlock
-- a label copied from another listing
+- `processed_through` and `received_through`
+- `transport_gap` and `reports_may_be_missing`, after a gap or an unreadable
+  line
+- omitted counts and limits
 
-Neither station dumps nor EDDN `Docked` events report the kind of broker, and no
-stored source does yet. So every broker is `unknown`, and a search with
-`technology_broker_type` is refused rather than answered with guesses. Search
-`services: ["technology_broker"]` for brokers of either kind, compare the
-`docked_at` times, and check the catalog in the game. Use the same check before
-you rely on a catalog unlock instead of ordinary Outfitting stock. Not finding a
-broker doesn't prove there is none.
+Without the index, for example while it is rebuilding, a search for a kind of
+broker fails instead of guessing.
+
+Brokers where the commander unlocked nothing stay `unknown`. A strict search
+with no rows says only that no broker is verified, not that none exists. For
+those, search `services: ["technology_broker"]`, compare the `docked_at` times,
+and check the catalog in the game.
 
 ## Exploration pockets and potential colonies
 

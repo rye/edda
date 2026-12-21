@@ -32,6 +32,7 @@ mod routes;
 mod sql_backend;
 mod startup;
 mod store_reads;
+mod technology_brokers;
 mod unsold_data;
 mod work;
 use application::{App, StoreAuthority};

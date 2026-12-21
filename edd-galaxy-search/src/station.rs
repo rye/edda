@@ -1,7 +1,7 @@
 //! Stations near a point.
 use crate::{
 	Found, Near,
-	broker::{BrokerType, NO_BROKER_TYPES, judge},
+	broker::{BrokerReports, BrokerType, NO_BROKER_TYPES},
 	near::{Best, Otherwise, Shell, walk_or},
 	refuse,
 	terms::{codes, faction, goods, name_of, names_of},
@@ -13,7 +13,7 @@ use edd_galaxy_model::vocabulary::{
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// Codes of [`STATION_TYPE`] that are on a planet or moon.
 const SURFACE: &str = "10, 11, 12, 13, 14, 16";
@@ -87,11 +87,15 @@ pub struct StationSearch {
 	pub services: Vec<String>,
 	/// A material trader of this kind, judged by the economy of the station.
 	pub material_trader: Option<Trader>,
-	/// A technology broker verified to be of this kind, `guardian` or `human`.
-	/// Only the broker's catalog or a journal unlock event shows the kind, and no
-	/// stored source reports either yet, so such a search is refused. Search
-	/// `services` for `technology_broker` to find brokers of either kind.
+	/// A technology broker verified to be of this kind, `guardian` or `human`, by
+	/// the commander's own `TechnologyBroker` journal events. Other brokers,
+	/// unknown, stale or conflicting ones, are left out. Search `services` for
+	/// `technology_broker` to find brokers of either kind.
 	pub technology_broker_type: Option<BrokerType>,
+	/// Reports of brokers that the server adds. A request cannot give them.
+	#[serde(skip)]
+	#[cfg_attr(feature = "schemars", schemars(skip))]
+	pub broker_reports: Option<Arc<BrokerReports>>,
 	/// Every one of these modules for sale.
 	pub modules: Vec<ModuleFilter>,
 	/// Every one of these ships for sale, for example anaconda.
@@ -132,31 +136,58 @@ pub async fn find_stations(
 		filter.statement(limit, shell)
 	})
 	.await?;
+	let reports = search
+		.broker_reports
+		.as_deref()
+		.cloned()
+		.unwrap_or_default();
+	let now = chrono::Utc::now();
 	for row in &mut found.rows {
-		add_broker(row);
+		add_broker(row, &reports, now, max_age(search));
 	}
 	Ok(found)
 }
 
-/// Says what is known of the kind of the technology broker of a station that
-/// reports one. No stored source reports the kind, so it is unknown.
-fn add_broker(row: &mut serde_json::Value) {
-	let has_broker = row["services"]
+/// How old a report may be, from `max_age_hours`.
+fn max_age(search: &StationSearch) -> Option<Duration> {
+	search
+		.max_age_hours
+		.map(|hours| Duration::from_secs(u64::try_from(hours.max(0)).unwrap_or(0) * 3600))
+}
+
+/// Says what is known of the technology broker of a station that reports one or
+/// that the reports name.
+fn add_broker(
+	row: &mut serde_json::Value,
+	reports: &BrokerReports,
+	now: chrono::DateTime<chrono::Utc>,
+	max_age: Option<Duration>,
+) {
+	let has_service = row["services"]
 		.as_array()
 		.is_some_and(|services| services.iter().any(|name| name == "technology_broker"));
-	if has_broker && let Some(row) = row.as_object_mut() {
-		let verdict = judge(&[], chrono::Utc::now(), None);
-		row.insert(
-			"technology_broker".into(),
-			serde_json::to_value(verdict).unwrap_or_default(),
-		);
+	let id = row["id"].as_str().and_then(|id| id.parse().ok());
+	if let Some(broker) = reports.describe(id, has_service, now, max_age)
+		&& let Some(row) = row.as_object_mut()
+	{
+		row.insert("technology_broker".into(), broker);
 	}
 }
 
-/// Refuses what no stored source can answer, before anything is read.
+/// The stations with a verified broker of the kind asked for, if one is.
+fn verified_brokers(
+	search: &StationSearch,
+	now: chrono::DateTime<chrono::Utc>,
+) -> Option<Vec<i64>> {
+	let kind = search.technology_broker_type?;
+	let reports = search.broker_reports.as_ref()?;
+	Some(reports.verified(kind, now, max_age(search)))
+}
+
+/// Refuses what cannot be answered, before anything is read.
 fn check(search: &StationSearch) -> Result<()> {
 	ensure!(
-		search.technology_broker_type.is_none(),
+		search.technology_broker_type.is_none() || search.broker_reports.is_some(),
 		refuse(NO_BROKER_TYPES)
 	);
 	Ok(())
@@ -175,6 +206,8 @@ pub(crate) struct Filter {
 	governments: Vec<i16>,
 	economies: Vec<i16>,
 	faction: Option<i32>,
+	/// The stations with a verified broker of the kind asked for, if one is.
+	brokers: Option<Vec<i64>>,
 }
 
 impl Filter {
@@ -232,22 +265,31 @@ impl Filter {
 				Some(name) => Some(faction(db, name).await?),
 				None => None,
 			},
+			brokers: verified_brokers(search, chrono::Utc::now()),
 			search: search.clone(),
 		})
 	}
 
-	/// A statement for the IDs of the stations with the modules and ships, if any
-	/// are asked for.
+	/// A statement for the IDs of the stations with the modules and ships, or
+	/// with a verified broker, if any are asked for. Those are found at any
+	/// distance, before the nearest are chosen.
 	fn few(&self) -> Option<QueryBuilder<Postgres>> {
-		(!self.modules.is_empty() || !self.ships.is_empty()).then(|| {
+		(!self.modules.is_empty() || !self.ships.is_empty() || self.brokers.is_some()).then(|| {
 			let mut query = QueryBuilder::new("SELECT t.id FROM galaxy.station AS t WHERE true");
 			self.push_goods(&mut query);
 			query
 		})
 	}
 
-	/// Adds the conditions for the modules and ships of a station `t`.
+	/// Adds the conditions for the modules, ships and verified broker of a
+	/// station `t`.
 	fn push_goods(&self, query: &mut QueryBuilder<Postgres>) {
+		if let Some(brokers) = &self.brokers {
+			query
+				.push(" AND t.id = ANY(")
+				.push_bind(brokers.clone())
+				.push(")");
+		}
 		if !self.ships.is_empty() {
 			query.push(" AND t.ships @> ").push_bind(self.ships.clone());
 		}
@@ -380,11 +422,40 @@ pub(crate) fn answer(t: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Around, Refused};
+	use crate::{Around, Refused, broker::fixtures};
 	use serde_json::json;
 
 	fn parse(filter: &serde_json::Value) -> serde_json::Result<Around<StationSearch>> {
 		serde_json::from_value(json!({"near_system": "Sol", "filter": filter}))
+	}
+
+	fn now() -> chrono::DateTime<chrono::Utc> {
+		fixtures::NOW.parse().unwrap()
+	}
+
+	/// The filter that `Filter::new` makes, without the names it looks up.
+	fn filter(search: &StationSearch) -> Filter {
+		Filter {
+			search: search.clone(),
+			types: Vec::new(),
+			services: Vec::new(),
+			trader: Vec::new(),
+			modules: Vec::new(),
+			ships: Vec::new(),
+			allegiances: Vec::new(),
+			governments: Vec::new(),
+			economies: Vec::new(),
+			faction: None,
+			brokers: verified_brokers(search, now()),
+		}
+	}
+
+	fn strict(kind: BrokerType) -> StationSearch {
+		StationSearch {
+			technology_broker_type: Some(kind),
+			broker_reports: Some(Arc::new(fixtures::reports())),
+			..StationSearch::default()
+		}
 	}
 
 	#[test]
@@ -395,6 +466,7 @@ mod tests {
 		] {
 			let request = parse(&json!({"technology_broker_type": text})).unwrap();
 			assert_eq!(request.filter.technology_broker_type, Some(kind));
+			assert_eq!(request.filter.broker_reports, None);
 		}
 		assert!(parse(&json!({"technology_broker_type": "Guardian"})).is_err());
 		assert!(parse(&json!({"technology_broker_type": "thargoid"})).is_err());
@@ -404,7 +476,22 @@ mod tests {
 	}
 
 	#[test]
-	fn a_search_for_one_kind_is_refused_without_a_source() {
+	fn a_request_cannot_bring_its_own_evidence() {
+		let evidence = json!({"stations": {"1": {"evidence": [{"type": "guardian",
+			"source": "catalog", "observed_at": "2026-05-01T00:00:00Z"}]}}});
+		for key in ["broker_reports", "evidence"] {
+			let error = parse(&json!({"technology_broker_type": "guardian", key: evidence}));
+			assert!(
+				error.unwrap_err().to_string().contains("unknown field"),
+				"{key}"
+			);
+		}
+		let sent = serde_json::to_value(strict(BrokerType::Guardian)).unwrap();
+		assert!(sent.get("broker_reports").is_none(), "{sent}");
+	}
+
+	#[test]
+	fn a_search_for_one_kind_is_refused_without_reports() {
 		for kind in [BrokerType::Guardian, BrokerType::Human] {
 			let search = StationSearch {
 				technology_broker_type: Some(kind),
@@ -413,30 +500,90 @@ mod tests {
 			};
 			let refused = check(&search).unwrap_err().downcast::<Refused>().unwrap();
 			assert!(refused.0.contains("search services"), "{refused}");
+			check(&strict(kind)).unwrap();
 		}
 	}
 
 	#[test]
-	fn rows_with_a_broker_say_its_kind_is_unknown() {
-		let mut broker = json!({"services": ["dock", "technology_broker"]});
-		add_broker(&mut broker);
+	fn only_verified_stations_are_selected_before_the_nearest() {
+		assert_eq!(filter(&strict(BrokerType::Guardian)).brokers, Some(vec![4]));
+		assert_eq!(filter(&strict(BrokerType::Human)).brokers, Some(vec![1, 3]));
+		let aged = StationSearch {
+			max_age_hours: Some(24),
+			..strict(BrokerType::Human)
+		};
 		assert_eq!(
-			broker["technology_broker"],
-			json!({"type": null, "status": "unknown", "observed_at": null, "evidence": []})
+			filter(&aged).brokers,
+			Some(vec![]),
+			"both reports are older"
 		);
-		for services in [json!(["dock"]), json!(null)] {
-			let mut row = json!({"services": services});
-			add_broker(&mut row);
-			assert!(row.get("technology_broker").is_none(), "{row}");
+		let generic = StationSearch {
+			services: vec!["technology_broker".into()],
+			broker_reports: Some(Arc::new(fixtures::reports())),
+			..StationSearch::default()
+		};
+		assert_eq!(filter(&generic).brokers, None);
+		assert!(
+			filter(&generic).few().is_none(),
+			"generic searches walk the map"
+		);
+
+		let guardian = filter(&strict(BrokerType::Guardian));
+		let few = guardian.few().expect("verified stations are few");
+		let sql = few.sql();
+		assert!(sql.as_str().contains("t.id = ANY($1)"), "{}", sql.as_str());
+		let mut query = QueryBuilder::new("SELECT t.id FROM galaxy.station AS t WHERE true");
+		guardian.push(&mut query);
+		let sql = query.sql();
+		assert!(sql.as_str().contains("t.id = ANY("), "{}", sql.as_str());
+	}
+
+	#[test]
+	fn rows_say_what_is_known_of_their_broker() {
+		let reports = fixtures::reports();
+		let describe = |row: serde_json::Value| {
+			let mut row = row;
+			add_broker(&mut row, &reports, now(), None);
+			row.get("technology_broker").cloned()
+		};
+		let unknown = describe(json!({"id": "5", "services": ["dock", "technology_broker"]}));
+		assert_eq!(
+			unknown,
+			Some(
+				json!({"type": null, "status": "unknown", "observed_at": null,
+				"evidence": [], "observed_unlocks": []})
+			)
+		);
+		let superseded = describe(json!({"id": "1", "services": ["technology_broker"]})).unwrap();
+		assert_eq!(
+			(&superseded["type"], &superseded["status"]),
+			(&json!("human"), &json!("verified"))
+		);
+		assert_eq!(superseded["evidence"][1]["type"], "guardian");
+		let guardian = describe(json!({"id": "4", "services": null})).unwrap();
+		assert_eq!(
+			guardian["status"], "verified",
+			"reports count without the service"
+		);
+		assert_eq!(
+			guardian["observed_unlocks"][0]["item"],
+			"Int_GuardianFSDBooster_Size1"
+		);
+		for row in [
+			json!({"id": "6", "services": ["dock"]}),
+			json!({"services": null}),
+		] {
+			assert_eq!(describe(row.clone()), None, "{row}");
 		}
 	}
 
 	#[cfg(feature = "schemars")]
 	#[test]
-	fn the_schema_offers_both_kinds() {
+	fn the_schema_offers_both_kinds_and_no_evidence() {
 		let schema = serde_json::to_value(schemars::schema_for!(Around<StationSearch>)).unwrap();
 		let text = schema.to_string();
 		assert!(text.contains("technology_broker_type"), "{text}");
+		assert!(!text.contains("broker_reports"), "{text}");
 		let kinds = schema["$defs"]["BrokerType"]["enum"].clone();
 		assert_eq!(kinds, json!(["guardian", "human"]), "{schema}");
 	}

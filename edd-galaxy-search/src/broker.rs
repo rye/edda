@@ -7,12 +7,15 @@
 //! an unlock say nothing about it, and neither does a label that somebody copied.
 //!
 //! No source that the galaxy tables are filled from reports the kind. Station dumps
-//! and EDDN `Docked` events list the service only. So every broker is
-//! [`BrokerStatus::Unknown`] there, and a search for one kind is refused rather
-//! than answered with guesses.
+//! and EDDN `Docked` events list the service only. The only reports are the
+//! commander's own journal events, which the caller of a search passes in as
+//! [`BrokerReports`]. They never come from a request. Without them every broker
+//! is [`BrokerStatus::Unknown`], and a search for one kind is refused rather than
+//! answered with guesses.
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use serde_json::Value;
+use std::{collections::BTreeMap, time::Duration};
 
 /// The two kinds of technology broker. They offer different catalogs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -117,53 +120,163 @@ pub fn judge(
 	}
 }
 
-/// Why a search for one kind of broker cannot be answered yet.
-pub(crate) const NO_BROKER_TYPES: &str = "no stored source reports which kind of technology broker a station has; search services [\"technology_broker\"] for stations with a broker of either kind and check its catalog in game";
+/// Something that the journal says a commander unlocked at a broker. It says
+/// nothing about what the broker offers now, or what Outfitting sells.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ObservedUnlock {
+	/// The symbol, as the journal writes it.
+	pub item: String,
+	/// The name in the language of the game, if the journal has one.
+	pub name: Option<String>,
+	pub observed_at: DateTime<Utc>,
+}
 
-#[cfg(test)]
-mod tests {
-	use super::*;
+/// What is known of the broker of one station.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct StationBroker {
+	pub evidence: Vec<BrokerEvidence>,
+	/// Newest first.
+	pub observed_unlocks: Vec<ObservedUnlock>,
+}
 
-	fn at(text: &str) -> DateTime<Utc> {
-		text.parse().unwrap()
+/// Reports of brokers from a private source, by station (market) ID, and how
+/// complete that source is. A search only reads them; they are never part of a
+/// request.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrokerReports {
+	pub stations: BTreeMap<i64, StationBroker>,
+	/// Says how far the source goes. Answers carry it as it is.
+	pub coverage: Value,
+}
+
+impl BrokerReports {
+	/// The stations whose broker is certainly of the kind.
+	#[must_use]
+	pub fn verified(
+		&self,
+		wanted: BrokerType,
+		now: DateTime<Utc>,
+		max_age: Option<Duration>,
+	) -> Vec<i64> {
+		self.stations
+			.iter()
+			.filter(|(_, broker)| judge(&broker.evidence, now, max_age).is_verified(wanted))
+			.map(|(id, _)| *id)
+			.collect()
 	}
 
-	fn report(kind: BrokerType, source: BrokerSource, time: &str) -> BrokerEvidence {
+	/// What a row of the station `id` says of its broker: `None` if nothing is
+	/// known and the station reports no broker.
+	pub(crate) fn describe(
+		&self,
+		id: Option<i64>,
+		has_service: bool,
+		now: DateTime<Utc>,
+		max_age: Option<Duration>,
+	) -> Option<Value> {
+		let broker = id.and_then(|id| self.stations.get(&id));
+		if broker.is_none() && !has_service {
+			return None;
+		}
+		let broker = broker.cloned().unwrap_or_default();
+		let mut value = serde_json::to_value(judge(&broker.evidence, now, max_age)).ok()?;
+		value["observed_unlocks"] = serde_json::to_value(broker.observed_unlocks).ok()?;
+		Some(value)
+	}
+}
+
+/// Why a search for one kind of broker cannot be answered without reports.
+pub(crate) const NO_BROKER_TYPES: &str = "no source of broker reports is available to this search, and the galaxy tables do not say which kind of technology broker a station has; search services [\"technology_broker\"] for stations with a broker of either kind and check its catalog in game";
+
+/// Made-up brokers for tests: what a generic search sees (each has the service
+/// in its row) and what the journal says of the kind.
+#[cfg(test)]
+pub(crate) mod fixtures {
+	use super::*;
+	use BrokerSource::{Catalog, JournalUnlock};
+	use BrokerType::{Guardian, Human};
+
+	pub const NOW: &str = "2026-06-01T00:00:00Z";
+
+	pub fn report(kind: BrokerType, source: BrokerSource, time: &str) -> BrokerEvidence {
 		BrokerEvidence {
 			broker_type: kind,
 			source,
-			observed_at: at(time),
+			observed_at: time.parse().unwrap(),
 		}
 	}
 
-	const NOW: &str = "2026-06-01T00:00:00Z";
-
-	/// Made-up brokers: what a generic search sees (each has the service) and
-	/// what is known of the kind, at different distances.
-	fn fixtures() -> Vec<(&'static str, f64, Vec<BrokerEvidence>)> {
-		use BrokerSource::{Catalog, JournalUnlock};
-		use BrokerType::{Guardian, Human};
+	/// By station ID, nearest first: an old Guardian report contradicted by a
+	/// newer Human catalog, a broker of unknown kind, a known Human and a known
+	/// Guardian broker.
+	pub fn brokers() -> Vec<(i64, &'static str, Vec<BrokerEvidence>)> {
 		vec![
 			(
+				1,
 				"stale guardian, newer human catalog",
-				1.0,
 				vec![
 					report(Guardian, JournalUnlock, "2025-01-01T00:00:00Z"),
 					report(Human, Catalog, "2026-05-01T00:00:00Z"),
 				],
 			),
-			("generic, kind unknown", 2.0, vec![]),
+			(2, "generic, kind unknown", vec![]),
 			(
+				3,
 				"known human",
-				3.0,
 				vec![report(Human, Catalog, "2026-05-20T00:00:00Z")],
 			),
 			(
+				4,
 				"known guardian",
-				4.0,
 				vec![report(Guardian, JournalUnlock, "2026-05-10T00:00:00Z")],
 			),
 		]
+	}
+
+	pub fn reports() -> BrokerReports {
+		let mut stations: BTreeMap<_, _> = brokers()
+			.into_iter()
+			.filter(|(_, _, evidence)| !evidence.is_empty())
+			.map(|(id, _, evidence)| {
+				(
+					id,
+					StationBroker {
+						evidence,
+						observed_unlocks: Vec::new(),
+					},
+				)
+			})
+			.collect();
+		stations
+			.get_mut(&4)
+			.unwrap()
+			.observed_unlocks
+			.push(ObservedUnlock {
+				item: "Int_GuardianFSDBooster_Size1".into(),
+				name: Some("Guardian FSD Booster".into()),
+				observed_at: "2026-05-10T00:00:00Z".parse().unwrap(),
+			});
+		BrokerReports {
+			stations,
+			coverage: serde_json::json!({"source": "fixture"}),
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use fixtures::{NOW, report};
+
+	fn at(text: &str) -> DateTime<Utc> {
+		text.parse().unwrap()
+	}
+
+	fn fixtures() -> Vec<(&'static str, i64, Vec<BrokerEvidence>)> {
+		fixtures::brokers()
+			.into_iter()
+			.map(|(id, name, evidence)| (name, id, evidence))
+			.collect()
 	}
 
 	#[test]
@@ -230,6 +343,23 @@ mod tests {
 		for kind in [BrokerType::Guardian, BrokerType::Human] {
 			assert!(!conflicting.is_verified(kind));
 		}
+	}
+
+	#[test]
+	fn reports_verify_stations_of_one_kind() {
+		let reports = fixtures::reports();
+		let now = at(NOW);
+		assert_eq!(reports.verified(BrokerType::Guardian, now, None), [4]);
+		assert_eq!(reports.verified(BrokerType::Human, now, None), [1, 3]);
+		let fortnight = Duration::from_hours(24 * 14);
+		assert_eq!(
+			reports.verified(BrokerType::Human, now, Some(fortnight)),
+			[3]
+		);
+		assert_eq!(
+			reports.verified(BrokerType::Guardian, now, Some(fortnight)),
+			[] as [i64; 0]
+		);
 	}
 
 	#[test]

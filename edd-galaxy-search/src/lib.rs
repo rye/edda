@@ -28,7 +28,8 @@ pub use body::{
 	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,
 };
 pub use broker::{
-	BrokerEvidence, BrokerSource, BrokerStatus, BrokerType, BrokerVerdict, judge as judge_broker,
+	BrokerEvidence, BrokerReports, BrokerSource, BrokerStatus, BrokerType, BrokerVerdict,
+	ObservedUnlock, StationBroker, judge as judge_broker,
 };
 pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};

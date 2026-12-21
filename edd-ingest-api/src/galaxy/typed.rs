@@ -6,12 +6,14 @@ use axum::{
 	http::StatusCode,
 };
 use edd_galaxy_search::{
-	self as search, Around, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, Near, Refused,
-	StationRead, SystemRead, SystemSearch, WHOLE_GALAXY, is_ready,
+	self as search, Around, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, HotspotSearch,
+	MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch, SystemRead,
+	SystemSearch, TradeSearch, WHOLE_GALAXY, is_ready,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sqlx::{Postgres, pool::PoolConnection};
+use std::sync::Arc;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +36,16 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 		($find:path) => {{
 			let mut start = Start::new(&state, body).await?;
 			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
-			start.answer(found)
+			start.answer(found, None)
+		}};
+		// A search with a station filter, which may ask for a kind of broker.
+		($find:path, $filter:ty, $station:expr, $rows_name_brokers:expr) => {{
+			let mut start = Start::<$filter>::new(&state, body).await?;
+			let station: fn(&mut $filter) -> &mut StationSearch = $station;
+			let evidence =
+				add_brokers(&state, station(&mut start.filter), $rows_name_brokers).await?;
+			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
+			start.answer(found, evidence)
 		}};
 	}
 	match kind {
@@ -46,14 +57,29 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 			let found =
 				search::find_systems(&mut start.db, &start.filter, &start.near, DEFAULT_TIME);
 			let found = found.await;
-			start.answer(found)
+			start.answer(found, None)
 		}
 		"bodies" => around!(search::find_bodies),
-		"stations" => around!(search::find_stations),
-		"markets" => around!(search::find_markets),
-		"trades" => around!(search::find_trades),
-		"hotspots" => around!(search::find_hotspots),
-		"materials" => around!(search::find_materials),
+		"stations" => around!(search::find_stations, StationSearch, |f| f, true),
+		"markets" => around!(
+			search::find_markets,
+			MarketSearch,
+			|f| &mut f.station,
+			false
+		),
+		"trades" => around!(search::find_trades, TradeSearch, |f| &mut f.station, false),
+		"hotspots" => around!(
+			search::find_hotspots,
+			HotspotSearch,
+			|f| &mut f.station,
+			false
+		),
+		"materials" => around!(
+			search::find_materials,
+			MaterialSearch,
+			|f| &mut f.station,
+			false
+		),
 		"carrier-materials" => around!(search::find_carrier_materials),
 		"changes" => around!(search::find_changes),
 		"read-systems" => {
@@ -85,6 +111,34 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 			))
 		}
 		_ => Err(error(StatusCode::NOT_FOUND, "no_such_search")),
+	}
+}
+
+/// Gives a station filter this commander's reports of brokers, from the private
+/// journal index, never from the request. A search for a kind of broker needs
+/// them; rows of other station searches only describe brokers with them, so a
+/// failure to read them leaves those rows unknown. Answers the coverage of the
+/// reports.
+async fn add_brokers(
+	state: &Galaxy,
+	station: &mut StationSearch,
+	rows_name_brokers: bool,
+) -> Result<Option<Value>, Error> {
+	station.broker_reports = None;
+	let strict = station.technology_broker_type.is_some();
+	if !strict && !rows_name_brokers {
+		return Ok(None);
+	}
+	match state.app.broker_reports().await {
+		Ok(reports) => {
+			let coverage = reports.coverage.clone();
+			station.broker_reports = Some(Arc::new(reports));
+			Ok(Some(coverage))
+		}
+		Err(failure) if strict => Err(failure.into()),
+		Err(failure) => Ok(Some(
+			json!({"status": "unavailable", "reason": failure.code}),
+		)),
 	}
 }
 
@@ -166,12 +220,19 @@ impl<T: DeserializeOwned + Default> Start<T> {
 		})
 	}
 
-	fn answer(self, found: anyhow::Result<impl Serialize>) -> Result<Json<Value>, Error> {
+	fn answer(
+		self,
+		found: anyhow::Result<impl Serialize>,
+		brokers: Option<Value>,
+	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
 		let mut answer = serde_json::to_value(found)
 			.map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed"))?;
 		answer["center_ly"] = json!(self.near.center);
 		answer["center_context"] = self.context;
+		if let Some(brokers) = brokers {
+			answer["technology_broker_reports"] = brokers;
+		}
 		Ok(Json(answer))
 	}
 }

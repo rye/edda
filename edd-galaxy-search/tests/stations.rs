@@ -935,3 +935,104 @@ async fn the_best_of_many_carriers_are_looked_up_first() -> Result<()> {
 	assert!(read < 1_000, "read {read} carriers");
 	Ok(())
 }
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_kind_of_broker_is_chosen_before_the_nearest() -> Result<()> {
+	use edd_galaxy_search::{
+		BrokerEvidence, BrokerReports, BrokerSource, BrokerType, StationBroker,
+	};
+	use std::sync::Arc;
+	let time = "2026-01-02T00:00:00Z";
+	let broker = |id: i64| {
+		json!({"id": id, "name": format!("Port {id}"), "type": "Coriolis Starport",
+			"updateTime": time, "services": ["Technology Broker"]})
+	};
+	// Station 1 is the nearest and station 4 the farthest.
+	let mut galaxy = Galaxy::new(&[
+		system("One", 1, [1.0, 0.0, 0.0], time, &[broker(1)]),
+		system("Two", 2, [2.0, 0.0, 0.0], time, &[broker(2)]),
+		system("Three", 3, [3.0, 0.0, 0.0], time, &[broker(3)]),
+		system("Four", 4, [4.0, 0.0, 0.0], time, &[broker(4)]),
+	])
+	.await?;
+	let report = |kind, source, at: &str| BrokerEvidence {
+		broker_type: kind,
+		source,
+		observed_at: at.parse().unwrap(),
+	};
+	let station = |evidence| StationBroker {
+		evidence,
+		observed_unlocks: Vec::new(),
+	};
+	let reports = Arc::new(BrokerReports {
+		stations: [
+			(
+				1,
+				station(vec![
+					report(
+						BrokerType::Human,
+						BrokerSource::Catalog,
+						"2026-05-01T00:00:00Z",
+					),
+					report(
+						BrokerType::Guardian,
+						BrokerSource::JournalUnlock,
+						"2025-01-01T00:00:00Z",
+					),
+				]),
+			),
+			(
+				3,
+				station(vec![report(
+					BrokerType::Human,
+					BrokerSource::Catalog,
+					"2026-05-20T00:00:00Z",
+				)]),
+			),
+			(
+				4,
+				station(vec![report(
+					BrokerType::Guardian,
+					BrokerSource::JournalUnlock,
+					"2026-05-10T00:00:00Z",
+				)]),
+			),
+		]
+		.into(),
+		coverage: json!({}),
+	});
+	let one = Near {
+		limit: 1,
+		..near(50.0)
+	};
+	for (kind, expected) in [
+		(BrokerType::Guardian, vec![4]),
+		(BrokerType::Human, vec![1]),
+	] {
+		let search = StationSearch {
+			technology_broker_type: Some(kind),
+			broker_reports: Some(reports.clone()),
+			..StationSearch::default()
+		};
+		let found = find_stations(&mut galaxy.db, &search, &one, DEFAULT_TIME).await?;
+		assert!(found.search_complete, "{kind:?}");
+		assert_eq!(ids(&found), expected, "{kind:?}");
+		assert_eq!(found.rows[0]["technology_broker"]["status"], "verified");
+	}
+	let generic = StationSearch {
+		services: vec!["technology_broker".into()],
+		broker_reports: Some(reports.clone()),
+		..StationSearch::default()
+	};
+	let found = find_stations(&mut galaxy.db, &generic, &near(50.0), DEFAULT_TIME).await?;
+	assert_eq!(ids(&found), [1, 2, 3, 4]);
+	assert_eq!(found.rows[1]["technology_broker"]["status"], "unknown");
+	let unreported = StationSearch {
+		technology_broker_type: Some(BrokerType::Guardian),
+		..StationSearch::default()
+	};
+	let refused = find_stations(&mut galaxy.db, &unreported, &one, DEFAULT_TIME).await;
+	assert!(refused.unwrap_err().downcast::<Refused>().is_ok());
+	Ok(())
+}

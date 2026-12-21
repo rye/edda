@@ -34,6 +34,7 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 }
 pub mod body_scans;
 mod checkpoint;
+pub mod community_goals;
 pub mod event_support;
 mod expanded_events;
 mod inventory;

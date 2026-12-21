@@ -113,6 +113,20 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn community_goals(&self) -> Result<Value, Failure> {
+		let now = std::time::SystemTime::now().into();
+		self.read_journal_indexes(move |indexes, received, gap| {
+			let through = indexes.through();
+			Ok(crate::community_goals::view(
+				&indexes.goals,
+				now,
+				through,
+				received,
+				gap,
+			))
+		})
+		.await
+	}
 	pub(crate) async fn system_survey(&self) -> Result<Value, Failure> {
 		self.read_journal_indexes(move |indexes, received, gap| {
 			let through = indexes.through();

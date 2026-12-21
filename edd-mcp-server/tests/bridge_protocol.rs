@@ -272,6 +272,10 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"current_system":{"system_address":u64::MAX.to_string(),"survey":{"body_count":null,"bodies_found":2}}})
 		}
+		"/v1/commander/community-goals" => {
+			ensure!(url.query().is_none());
+			json!({"schema_version":1,"joined":[{"cgid":"726","status":"joined","player_contribution":null,"expiry":"2099-01-20T06:00:00Z"}],"ended":[{"cgid":"800","status":"rewarded","reward":5_000_000}]})
+		}
 		"/v1/commander/ranks" => {
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"ranks":[{"kind":"Combat","rank":4,"name":"Expert","progress_percent":null}],"reputation":[{"superpower":"Empire","reputation":-35.25}]})
@@ -484,6 +488,13 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 			&& ranks["ranks"][0]["name"] == "Expert"
 			&& ranks["ranks"][0]["progress_percent"].is_null()
 			&& ranks["reputation"][0]["reputation"] == -35.25
+	);
+	let goals = call(&mut client, "get_community_goals", json!({})).await?;
+	ensure!(
+		goals["joined"][0]["cgid"] == "726"
+			&& goals["joined"][0]["player_contribution"].is_null()
+			&& goals["ended"][0]["status"] == "rewarded"
+			&& goals["ended"][0]["reward"] == 5_000_000
 	);
 	let listed = call(
 		&mut client,

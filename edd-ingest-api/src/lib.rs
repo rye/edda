@@ -6,6 +6,7 @@ mod companion;
 mod construction;
 mod construction_haul;
 pub use construction::Query as ConstructionQuery;
+mod community_goals;
 mod config;
 mod credentials;
 mod dashboard;
@@ -84,6 +85,9 @@ mod system_survey_tests;
 
 #[cfg(test)]
 mod ranks_tests;
+
+#[cfg(test)]
+mod community_goals_tests;
 
 #[cfg(test)]
 mod market_context_candidate;

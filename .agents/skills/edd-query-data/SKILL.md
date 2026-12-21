@@ -43,6 +43,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   expired mission as expired, not failed, and no kill progress.
 - Ranks and reputation: `get_ranks`. A `null` progress is unknown, as after a
   promotion; ranks are numbers, not names.
+- Community goals: `get_community_goals`. Numbers are as old as `listed`; a
+  `null` contribution or reward is unknown, not zero.
 - Current system survey: `get_system_survey`. A `null` body count is unknown;
   report the navigation beacon apart from the commander's own scans.
 - Eddington's own speed: `get_query_performance` for costly SQL and findings, then

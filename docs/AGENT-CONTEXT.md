@@ -20,6 +20,7 @@ ignored `.eddington/plans/`.
 | Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Open and recently ended missions | [missions](MISSIONS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Ranks, rank progress and reputation | [ranks](RANKS.md) | `edd-commander-state`, `edd-ingest-api` |
+| Joined community goals and rewards | [community goals](COMMUNITY-GOALS.md) | `edd-commander-state`, `edd-ingest-api` |
 | How much of the current system is surveyed | [system survey](SYSTEM-SURVEY.md) | `edd-commander-state`, `edd-ingest-api` |
 | What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edd-commander-state` |
 | Commodity buying, cargo, construction | [galaxy searches](GALAXY-SEARCH.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edd-galaxy-search`, `edd-files`, `edd-ingest-api` |

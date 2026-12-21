@@ -145,6 +145,50 @@ fn the_address_must_fit_the_place() {
 }
 
 #[test]
+fn misplaced_signal_lists_have_no_facts() {
+	for (schema, fields) in [
+		(
+			"fsssignaldiscovered/1",
+			json!({"signals": [{"SignalName": "Relay"}]}),
+		),
+		("fssbodysignals/1", json!({"BodyID": 2, "Signals": []})),
+		(
+			"journal/1",
+			json!({"event": "SAASignalsFound", "BodyID": 2, "Signals": []}),
+		),
+	] {
+		assert!(matches!(
+			message(schema, fields.clone()),
+			Ok(Message::Systems(_))
+		));
+		for (key, value) in [
+			("StarPos", json!([0, 0, 0])),
+			("StarSystem", json!("Col 359 Sector IL-V c3-7")),
+		] {
+			let mut misplaced = fields.clone();
+			misplaced[key] = value;
+			assert_eq!(
+				message(schema, misplaced.clone()).unwrap(),
+				Message::Nothing(MISPLACED)
+			);
+			for (field, invalid) in [
+				("timestamp", json!("invalid")),
+				("SystemAddress", Value::Null),
+				("StarSystem", json!(" ")),
+				("StarPos", json!([1, 2])),
+			] {
+				let mut broken = misplaced.clone();
+				broken[field] = invalid;
+				assert!(message(schema, broken).is_err(), "{schema} {field}");
+			}
+		}
+	}
+	let elsewhere = json!({"StarPos": [0, 0, 0], "Signals": []});
+	assert!(message("fssbodysignals/1", elsewhere.clone()).is_err());
+	assert!(message("fssdiscoveryscan/1", elsewhere).is_err());
+}
+
+#[test]
 fn a_jump_says_what_is_not_there() {
 	let report = system(
 		"journal/1",

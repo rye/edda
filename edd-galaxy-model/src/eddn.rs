@@ -41,6 +41,8 @@ pub enum Message {
 
 /// Why a message has [`Message::Nothing`]: senders mark it as a test.
 pub const TEST: &str = "a test message";
+/// A signal list whose system name or position contradicts its address.
+pub const MISPLACED: &str = "a signal list attached to the wrong system";
 /// The model does not know the schema. New kinds of messages show up here first.
 pub const UNKNOWN_SCHEMA: &str = "an unknown schema";
 /// The model reads no journal message of its event.
@@ -394,7 +396,8 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawModule<'a> {
 /// # Errors
 /// Returns an error if the message is not valid JSON, has a value of the wrong
 /// type, lacks what identifies its subject, or places a system outside the part
-/// of the galaxy that its address names.
+/// of the galaxy that its address names. Signal lists with contradictory
+/// locations give [`Message::Nothing`] with [`MISPLACED`].
 pub fn read(envelope: &[u8]) -> Result<Message> {
 	let envelope: Envelope<'_> = serde_json::from_slice(envelope)?;
 	let Some(schema) = envelope
@@ -421,16 +424,18 @@ pub fn read(envelope: &[u8]) -> Result<Message> {
 						jump(serde_json::from_str(text)?)?
 					}
 					Some("Scan") => scan(serde_json::from_str(text)?)?,
-					Some("SAASignalsFound") => body_signals(serde_json::from_str(text)?)?,
+					Some("SAASignalsFound") => {
+						signal_list(body_signals(serde_json::from_str(text)?))?
+					}
 					_ => Message::Nothing(UNKNOWN_EVENT),
 				}
 			}
 			"scanbarycentre/1" => barycenter(serde_json::from_str(text)?)?,
-			"fssbodysignals/1" => body_signals(serde_json::from_str(text)?)?,
-			"fssdiscoveryscan/1"
-			| "fssallbodiesfound/1"
-			| "fsssignaldiscovered/1"
-			| "navbeaconscan/1" => system_scan(serde_json::from_str(text)?)?,
+			"fssbodysignals/1" => signal_list(body_signals(serde_json::from_str(text)?))?,
+			"fsssignaldiscovered/1" => signal_list(system_scan(serde_json::from_str(text)?))?,
+			"fssdiscoveryscan/1" | "fssallbodiesfound/1" | "navbeaconscan/1" => {
+				system_scan(serde_json::from_str(text)?)?
+			}
 			"navroute/1" => route(serde_json::from_str(text)?)?,
 			"approachsettlement/1" => settlement(serde_json::from_str(text)?)?,
 			"scanorganic/1" => organism(serde_json::from_str(text)?)?,
@@ -503,6 +508,24 @@ fn keep(unmapped: &mut Vec<Unmapped>, subject: &str, path: &str, fields: Fields)
 	}));
 }
 
+#[derive(Debug)]
+struct PlaceConflict(&'static str);
+
+impl std::fmt::Display for PlaceConflict {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(self.0)
+	}
+}
+
+/// A relay can attach the previous system's location to a signal list.
+/// As with a mismatch found in the store, none of the list can be placed.
+fn signal_list(result: Result<Message>) -> Result<Message> {
+	match result {
+		Err(error) if error.is::<PlaceConflict>() => Ok(Message::Nothing(MISPLACED)),
+		other => other,
+	}
+}
+
 /// A report about the system that a message names, checked against its address.
 fn system(
 	name: Option<&Text<'_>>,
@@ -517,12 +540,12 @@ fn system(
 	let position = position.context("the message has no system position")?;
 	ensure!(
 		address.cube().contains(position),
-		"the position is outside the cube of the system address"
+		PlaceConflict("the position is outside the cube of the system address")
 	);
 	let naming = naming(address, name);
 	ensure!(
 		naming != Naming::Own || address_of(name).is_none(),
-		"the name is of another system"
+		PlaceConflict("the name is of another system")
 	);
 	let mut report = SystemReport::new(address, Source::Eddn, observed_at);
 	report.name = Some((boxed(name), naming));
@@ -921,8 +944,8 @@ fn barycenter(mut raw: RawScan<'_>) -> Result<Message> {
 
 fn body_signals(raw: BodySignals<'_>) -> Result<Message> {
 	let observed_at = time(raw.observed_at.as_ref())?;
-	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
 	let id = raw.id.context("the body has no ID")?;
+	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
 	keep(
 		&mut report.unmapped,
 		&format!("body {id}"),

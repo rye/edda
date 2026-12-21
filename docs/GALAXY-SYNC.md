@@ -379,7 +379,7 @@ three groups:
 
 | Group | Messages | Deleted |
 | --- | --- | --- |
-| Handled | applied, duplicate, ignored, outside the scope, test | by retention and `cleanup` |
+| Handled | applied, duplicate, ignored, identity conflict, outside the scope, test | by retention and `cleanup` |
 | Held | unsupported schema or event, deferred, rejected | after a successful `replay` or retry, or by `cleanup --discard-held` |
 | Untracked | acknowledged without a recorded outcome | never; `replay --include-projected` records outcomes for them |
 
@@ -477,6 +477,23 @@ counts held entries whose message is gone; `--apply` drops them.
 and stored error of each rejected message. It honors `--schema`, `--event`,
 `--from`, `--through` and `--limit`. Control characters and invisible formatting
 characters appear as escapes, because an error can quote a message.
+
+Older workers rejected [signal lists with conflicting system details](design/GALAXY-SOURCES.md#which-system-a-message-is-about).
+To recheck only those event types, preview the selection and inspect the errors
+before applying it with the updated binary. Use the preview's `through` value
+as `THROUGH` to exclude later arrivals.
+
+```sh
+set -- --event FSSSignalDiscovered --event FSSBodySignals --event SAASignalsFound
+"$EDDINGTON" galaxy --root "$ROOT" replay --classification rejected "$@"
+"$EDDINGTON" galaxy --root "$ROOT" replay --errors --through "$THROUGH" "$@"
+"$EDDINGTON" galaxy --root "$ROOT" --database-url "$DATABASE_URL" \
+  replay --classification rejected --through "$THROUGH" "$@" --apply
+```
+
+A conflict moves to `identity_conflict` under **Handled**. No signal or carrier
+location is written. Normal retention can now remove that message. Malformed
+messages stay rejected and unsupported messages are outside this selection.
 
 A message that is rejected again stays held with its new error, and the run
 continues. If the database refuses messages without accepting one, its errors say

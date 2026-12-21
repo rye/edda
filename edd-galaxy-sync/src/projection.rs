@@ -146,3 +146,32 @@ async fn merge(
 	}
 	Ok(projected)
 }
+
+#[test]
+fn a_misplaced_report_replaces_its_old_rejection_once() -> Result<()> {
+	let mut ledger = edd_eddn::outcomes::Ledger::empty()?;
+	let message = Message {
+		sequence: 1,
+		payload: Vec::new(),
+		captured_at: 1,
+		checksum: [0; 32],
+	};
+	let entry = |outcome: &Outcome| {
+		ledger_entry(
+			&message,
+			Some("fsssignaldiscovered/1"),
+			Some("FSSSignalDiscovered"),
+			&report(1, None, outcome),
+		)
+	};
+	ledger.commit(&[entry(&Outcome::Unreadable("wrong position".into()))])?;
+	assert_eq!(ledger.totals()?.held, 1);
+	for _ in 0..2 {
+		ledger.commit(&[entry(&Outcome::Misplaced)])?;
+		let totals = ledger.totals()?;
+		assert_eq!(totals.held, 0);
+		assert_eq!(totals.counts["identity_conflict"], 1);
+		assert_eq!(totals.counts.values().sum::<u64>(), 1);
+	}
+	Ok(())
+}

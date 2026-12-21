@@ -33,8 +33,9 @@ pub(crate) struct NearbyArgs {
 	/// Radius in light years, 1–500 (default 50). Ignored by the route for `all`.
 	#[schemars(range(min = 1.0, max = 500.0))]
 	pub(crate) radius_ly: Option<f64>,
-	/// `next.after` from a previous result, as a decimal string. Omit to start
-	/// at the current position. Requires `source`.
+	/// `next.after` from a previous result, as a decimal string. Omit to
+	/// start: a local spool then returns no rows, a database source its 128
+	/// most recent retained rows. Requires `source`.
 	pub(crate) after: Option<crate::event_args::EventCursor>,
 	/// `next.source` from the same previous result. A cursor from another
 	/// source is not applied; the result then reports `source_changed`.
@@ -117,7 +118,10 @@ impl Bridge {
 		};
 		let status = response.status();
 		if status.is_success() {
-			return compact(&read_bounded(response, MAX_ROUTE_BYTES).await?);
+			return match read_bounded(response, MAX_ROUTE_BYTES).await {
+				Ok(page) => compact(&page),
+				Err(_) => Ok(state("unavailable", "invalid_response")),
+			};
 		}
 		let body = read_bounded(response, 4096).await.ok();
 		http_state(status, body.as_ref())
@@ -154,19 +158,28 @@ fn state(state: &str, code: &str) -> Value {
 fn http_state(status: StatusCode, body: Option<&Value>) -> Result<Value> {
 	let code = body.and_then(|body| body["error"].as_str());
 	match (status, code) {
-		(StatusCode::TOO_MANY_REQUESTS, _) => Ok(state("busy", code.unwrap_or("http_429"))),
+		// The API sends `FailureKind::Busy` as 429, and a full read pool as
+		// unavailable (503) with a busy code.
 		(
+			StatusCode::TOO_MANY_REQUESTS,
+			Some(code @ ("commander_writer_busy" | "market_reads_busy")),
+		)
+		| (
 			StatusCode::SERVICE_UNAVAILABLE,
-			Some(code @ ("store_read_busy" | "commander_reader_busy" | "commander_writer_busy")),
+			Some(code @ ("store_read_busy" | "commander_reader_busy" | "commander_interest_busy")),
 		) => Ok(state("busy", code)),
+		(StatusCode::TOO_MANY_REQUESTS, _) => Ok(state("busy", "http_429")),
 		(
 			StatusCode::SERVICE_UNAVAILABLE,
 			Some(
 				code @ ("eddn_inspector_unavailable"
 				| "store_read_timeout"
 				| "store_read_worker_unavailable"
-				| "store_unavailable"
-				| "store_restart_required"),
+				| "store_restart_required"
+				| "commander_reader_timeout"
+				| "commander_reader_unavailable"
+				| "commander_checkpoint_missing"
+				| "commander_checkpoint_unavailable"),
 			),
 		) => Ok(state("unavailable", code)),
 		(StatusCode::SERVICE_UNAVAILABLE, _) => Ok(state("unavailable", "http_503")),
@@ -179,8 +192,9 @@ fn http_state(status: StatusCode, body: Option<&Value>) -> Result<Value> {
 	}
 }
 
-/// Compacts a route page. Rows keep the route's order. If the row budget
-/// cuts a page short, the cursor stops at the last returned row, so the next
+/// Compacts a route page. Rows keep the route's order. The route returns at
+/// most 128 rows of bounded size, so a page should always fit; the cut is a
+/// defense against a future route change. If the row budget cuts a page short, the cursor stops at the last returned row, so the next
 /// call reads the rest again from the route: nothing repeats or is skipped.
 pub(crate) fn compact(page: &Value) -> Result<Value> {
 	let status = page["status"]
@@ -261,7 +275,7 @@ pub(crate) fn compact(page: &Value) -> Result<Value> {
 		"compacted_page":cut,
 		"scanned_through":scanned_through,
 		"acknowledged_through":through,
-		"pending":page["pending"],
+		"pending":decimal(&page["pending"]),
 		"live_only":page["live_only"],
 		"liveness":page["liveness"].as_str().unwrap_or("unknown"),
 		"sampled_at_unix":page["sampled_at_unix"],
@@ -295,11 +309,19 @@ fn compact_event(row: &Value) -> Result<Value> {
 		}
 	};
 	put("kind", text(&row["kind"]));
-	// The source time from the message; receipt time is not recorded.
+	// The source time from the message.
 	put("observed_at", text(&row["observed_at"]));
+	// When the EDDN gateway received the message. There is no commander-side
+	// receipt for public rows.
+	put(
+		"gateway_received_at",
+		timestamp(&row["envelope"]["header"]["gatewayTimestamp"]),
+	);
 	put(
 		"system_name",
-		text(&message["StarSystem"]).or_else(|| text(&message["systemName"])),
+		["StarSystem", "SystemName", "systemName", "System"]
+			.iter()
+			.find_map(|key| text(&message[*key])),
 	);
 	put(
 		"system_address",
@@ -329,6 +351,14 @@ fn decimal(value: &Value) -> Option<String> {
 		Value::Number(number) => number.as_u64().map(|n| n.to_string()),
 		_ => None,
 	}
+}
+
+/// An RFC 3339 time as sent, or nothing if it does not parse. Bounded by
+/// the length check before parsing.
+fn timestamp(value: &Value) -> Option<Value> {
+	let text = value.as_str().filter(|text| text.len() <= 40)?;
+	chrono::DateTime::parse_from_rfc3339(text).ok()?;
+	Some(Value::String(text.to_owned()))
 }
 
 /// An unsigned game identifier as a lossless decimal string.

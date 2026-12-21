@@ -13,7 +13,7 @@ fn row(sequence: u64, system: &str, distance: f64) -> Value {
 		"source":"eddn", "sequence":sequence.to_string(), "id":format!("eddn:{sequence}"),
 		"kind":"FSDJump", "observed_at":"2026-12-01T10:00:00Z", "received_at_unix":null,
 		"payload":message,
-		"envelope":{"header":{"uploaderID":"synthetic-uploader","softwareName":"synthetic"},"message":message},
+		"envelope":{"header":{"uploaderID":"synthetic-uploader","softwareName":"synthetic","gatewayTimestamp":"2026-12-01T10:00:01.123456789+00:00"},"message":message},
 		"processing":"worker_acknowledged", "outcome":{"private":"worker detail"}, "replay":null,
 		"distance_ly":distance, "distance_center_ly":[0.0, 0.0, 0.0], "position_basis":"event_star_pos",
 	})
@@ -86,6 +86,8 @@ fn a_page_with_every_row_filtered_still_advances_the_cursor() {
 
 #[test]
 fn a_compacted_page_resumes_after_its_last_row_without_repeats_or_skips() {
+	// The route returns at most 128 rows, which always fit, so this page
+	// of 300 is larger than a real one: it exercises the defensive cut.
 	// Rows with the longest allowed text, more than fit one result.
 	let long = "\u{1}".repeat(4096);
 	let all: Vec<Value> = (1..=400)
@@ -192,12 +194,34 @@ fn unknown_position_unconfigured_feed_busy_and_unavailable_are_distinct() {
 	}
 	let unavailable = StatusCode::SERVICE_UNAVAILABLE;
 	let body = |code: &str| json!({"error":code});
-	let busy = http_state(unavailable, Some(&body("store_read_busy"))).unwrap();
-	assert_eq!(busy["state"], "busy");
+	// A full read pool comes back as 503 with a busy code.
+	for code in ["store_read_busy", "commander_reader_busy"] {
+		let busy = http_state(unavailable, Some(&body(code))).unwrap();
+		assert_eq!(
+			(busy["state"].as_str(), busy["code"].as_str()),
+			(Some("busy"), Some(code))
+		);
+	}
+	// FailureKind::Busy comes back as 429; only known codes are relayed.
+	let many = StatusCode::TOO_MANY_REQUESTS;
+	let busy = http_state(many, Some(&body("market_reads_busy"))).unwrap();
 	assert_eq!(
-		http_state(StatusCode::TOO_MANY_REQUESTS, None).unwrap()["state"],
-		"busy"
+		(busy["state"].as_str(), busy["code"].as_str()),
+		(Some("busy"), Some("market_reads_busy"))
 	);
+	for unknown in [
+		None,
+		Some(body("private detail")),
+		Some(json!({"error":"x".repeat(4000)})),
+	] {
+		let busy = http_state(many, unknown.as_ref()).unwrap();
+		assert_eq!(
+			(busy["state"].as_str(), busy["code"].as_str()),
+			(Some("busy"), Some("http_429"))
+		);
+	}
+	let reader = http_state(unavailable, Some(&body("commander_reader_unavailable"))).unwrap();
+	assert_eq!(reader["state"], "unavailable");
 	let down = http_state(unavailable, Some(&body("eddn_inspector_unavailable"))).unwrap();
 	assert_eq!(down["state"], "unavailable");
 	assert_eq!(down["code"], "eddn_inspector_unavailable");
@@ -232,4 +256,111 @@ fn a_cursor_must_name_its_source_and_bounds_are_checked_locally() {
 		route_path(all).unwrap(),
 		"/v1/dashboard/eddn?scope=all&radius_ly=25"
 	);
+}
+
+#[test]
+fn system_names_come_from_each_schema_spelling() {
+	for key in ["StarSystem", "SystemName", "systemName", "System"] {
+		let mut row = row(1, "unused", 1.0);
+		let message = row["payload"].as_object_mut().unwrap();
+		message.remove("StarSystem");
+		message.insert(key.into(), json!(format!("Named by {key}")));
+		let out = compact(&page(&[row], 1, 1)).unwrap();
+		assert_eq!(out["events"][0]["system_name"], format!("Named by {key}"));
+	}
+}
+
+/// A row shaped like the database source: an excerpt envelope that keeps
+/// the gateway time and software name, a classification and a report.
+fn database_row(sequence: u64, gateway: &Value) -> Value {
+	let message = json!({"event":"FSSDiscoveryScan","timestamp":"2026-12-01T10:00:00Z",
+		"SystemName":"Synthetic B","SystemAddress":5_u64,"StarPos":[1.0, 0.0, 0.0]});
+	json!({
+		"source":"eddn", "sequence":sequence.to_string(), "id":format!("eddn:{sequence}"),
+		"kind":"FSSDiscoveryScan", "observed_at":"2026-12-01T10:00:00Z", "received_at_unix":null,
+		"projected_at_unix":1_765_000_000.5, "classification":"applied",
+		"payload":message,
+		"envelope":{"excerpt":true,"$schemaRef":"https://eddn.edcd.io/schemas/fssdiscoveryscan/1",
+			"header":{"gameversion":"4.0.0.0","softwareName":"synthetic-client",
+				"gatewayTimestamp":gateway,"uploaderID":"synthetic-uploader"},
+			"message":message},
+		"excerpt":true, "processing":"worker_acknowledged",
+		"outcome":{"report":"synthetic worker report"}, "replay":null,
+		"distance_ly":1.0, "position_basis":"event_star_pos",
+	})
+}
+
+#[test]
+fn database_rows_keep_the_gateway_time_and_only_allowed_fields() {
+	let out = compact(&page(
+		&[database_row(9, &json!("2026-12-01T10:00:01.250Z"))],
+		9,
+		9,
+	))
+	.unwrap();
+	let event = out["events"][0].as_object().unwrap();
+	assert_eq!(event["gateway_received_at"], "2026-12-01T10:00:01.250Z");
+	assert_eq!(event["observed_at"], "2026-12-01T10:00:00Z");
+	assert_eq!(event["system_name"], "Synthetic B");
+	assert_eq!(event["system_address"], "5");
+	assert_eq!(event["classification"], "applied");
+	let mut keys: Vec<_> = event.keys().map(String::as_str).collect();
+	keys.sort_unstable();
+	assert_eq!(
+		keys,
+		[
+			"classification",
+			"distance_ly",
+			"gateway_received_at",
+			"kind",
+			"observed_at",
+			"position_basis",
+			"sequence",
+			"system_address",
+			"system_name",
+		]
+	);
+	let text = serde_json::to_string(&out).unwrap();
+	for private in [
+		"synthetic-uploader",
+		"synthetic-client",
+		"synthetic worker report",
+		"schemas/",
+	] {
+		assert!(!text.contains(private), "{private} leaked");
+	}
+}
+
+#[test]
+fn a_missing_or_malformed_gateway_time_is_left_out() {
+	for gateway in [
+		Value::Null,
+		json!("yesterday"),
+		json!(5),
+		json!("2".repeat(4096)),
+	] {
+		let out = compact(&page(&[database_row(9, &gateway)], 9, 9)).unwrap();
+		assert!(
+			out["events"][0].get("gateway_received_at").is_none(),
+			"{gateway}"
+		);
+	}
+}
+
+#[test]
+fn scope_all_has_no_filter_and_drops_worker_state() {
+	let mut route = page(&[database_row(3, &json!("2026-12-01T10:00:01Z"))], 3, 3);
+	route["filter"] = json!({"scope":"all", "outside_radius":0, "unlocated":0});
+	route["pending"] = json!({"private":"worker detail"});
+	let out = compact(&route).unwrap();
+	assert_eq!(out["scope"], "all");
+	assert!(out.get("filter").is_none());
+	assert!(out.get("worker").is_none());
+	assert_eq!(out["pending"], Value::Null);
+	assert!(out["events"][0].get("outcome").is_none());
+	let text = serde_json::to_string(&out).unwrap();
+	assert!(!text.contains("worker detail"));
+
+	route["pending"] = json!("12");
+	assert_eq!(compact(&route).unwrap()["pending"], "12");
 }

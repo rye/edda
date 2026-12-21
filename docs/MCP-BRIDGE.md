@@ -264,8 +264,10 @@ acknowledged, not database insertions and not the commander's own actions.
 
 `scope` is `nearby` (default) or `all`; `radius_ly` is 1–500 and defaults to
 50. Nearby distances are measured from the commander's last confirmed
-position, which the result names in `filter`. The first call starts at the
-current acknowledgment. Pass both `next.after` and `next.source` to page
+position, which the result names in `filter`. Without `after`, a local
+spool starts at its current acknowledgment and returns no rows, while a
+database copy published by a worker on another host returns up to its 128
+most recent retained rows. Pass both `next.after` and `next.source` to page
 forward: the tool refuses `after` without `source`, because the route
 starts a different source afresh instead of applying a foreign cursor. When
 that happens the result sets `source_changed` and `gap`. `gap` also reports
@@ -275,22 +277,31 @@ empty while `has_more` is true.
 
 Each row keeps the sequence and game identifiers as decimal strings, kind,
 the message's own timestamp as `observed_at`, system, station, market and
-body identity, distance and position basis. Receipt times are not recorded
-by the source and are absent. Message bodies, uploader envelopes, worker
+body identity, distance, position basis and the worker's classification.
+`gateway_received_at` is when the EDDN gateway received the message, taken
+from the envelope header when it is a valid RFC 3339 time of at most 40
+bytes; otherwise it is absent. Public rows have no commander-side receipt
+time. The system name comes from `StarSystem`, `SystemName`, `systemName`
+or `System`, whichever the schema uses. Message bodies, uploader envelopes, worker
 outcome reports and the worker's host and spool path are not returned. Text
 fields are cut to 96 serialized bytes and end in `…` when shortened. The
 route can return up to 4 MiB for one page, because it carries the message
 and envelope; the tool reads up to that and returns a page of at most 128
-rows in well under 256 KiB. If a page ever exceeds the row budget, the tool
+rows in well under 256 KiB. The route's 128-row page always fits, so the
+next rule is a defense against a future route change: if a page exceeds
+the row budget, the tool
 returns the rows that fit, sets `compacted_page`, and stops `next.after` at
 the last returned row so the next call rereads the rest. Skip counts in
 `gap` then describe the whole scanned range and can be reported again.
 
 `state` is `available`, `position_unknown` (no confirmed position in nearby
 scope), `not_configured` (no spool or worker status, or a pending
-migration, with the route's `code`), `busy` (a store read or bridge slot is
-in use; retry later) or `unavailable` (the inspector, store or transport
-failed or timed out). Only known machine codes are relayed.
+migration, with the route's `code`), `busy` (HTTP 429, a full store or
+commander read pool, or a full bridge slot; retry later) or `unavailable`
+(the inspector, store, commander reader or transport failed or timed out,
+or a successful response could not be read). Only known machine codes are
+relayed; others become `http_429` or `http_503`. A refused credential, an
+invalid request and other HTTP statuses are tool errors, not states.
 
 ## Bounds and privacy
 

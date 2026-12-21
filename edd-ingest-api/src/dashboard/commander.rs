@@ -15,6 +15,10 @@ pub(super) fn router(app: App) -> Router {
 			"/v1/dashboard/commander/body-context",
 			get(routes::body_context),
 		)
+		.route(
+			"/v1/dashboard/commander/unsold-data",
+			get(routes::dashboard_unsold_totals),
+		)
 		.with_state(app)
 }
 

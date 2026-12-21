@@ -58,6 +58,10 @@ fn app(scratch: &Scratch) -> App {
 		store.projection.processed_through = sequence;
 		store.received_through = sequence;
 	}
+	with_store(store)
+}
+
+fn with_store(store: Store) -> App {
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	App {
 		store: Arc::new(Mutex::new(store)).into(),
@@ -172,6 +176,107 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 			assert_eq!(body(response).await["error"], "dashboard_origin_refused");
 		}
 	}
+}
+
+#[tokio::test]
+async fn unsold_data_alias_reads_only_the_totals() {
+	let scratch =
+		Scratch(std::env::temp_dir().join(format!("edd-commander-{}", uuid::Uuid::new_v4())));
+	let mut store = Store::open(scratch.0.clone(), "collector".into()).unwrap();
+	store
+		.ingest(crate::tests::batch(vec![crate::tests::unsold_scan(
+			1,
+			u64::MAX,
+			"Synthetic",
+		)]))
+		.unwrap();
+	let app = with_store(store);
+	let legacy = router(app.clone(), None, None).merge(routes::router(app.clone()));
+	let trusted = router_with_options(
+		app.clone(),
+		None,
+		None,
+		&Options {
+			trusted_devices: true,
+			..Default::default()
+		},
+	)
+	.unwrap();
+	let alias = "/v1/dashboard/commander/unsold-data";
+
+	assert_eq!(
+		send(&legacy, Request::get(alias)).await.status(),
+		StatusCode::UNAUTHORIZED
+	);
+	let reader = send(
+		&legacy,
+		Request::get("/v1/commander/unsold-data").header(header::AUTHORIZATION, READER),
+	)
+	.await;
+	assert_eq!(reader.status(), StatusCode::OK);
+	let mut expected = body(reader).await;
+	assert_eq!(
+		expected["page"]["rows"][0]["system_address"],
+		u64::MAX.to_string()
+	);
+	assert!(expected["unsold"].is_object());
+	let expected_object = expected.as_object_mut().unwrap();
+	expected_object.remove("page");
+	expected_object["limits"]
+		.as_object_mut()
+		.unwrap()
+		.remove("page_rows");
+
+	// The query string can't select a view or a page.
+	for path in [
+		alias.to_owned(),
+		format!("{alias}?view=sales&limit=50"),
+		format!("{alias}?view=lost_systems&offset=1"),
+		format!("{alias}?unknown=1"),
+	] {
+		let response = send(
+			&legacy,
+			Request::get(&path).header(header::AUTHORIZATION, READER),
+		)
+		.await;
+		assert_eq!(response.status(), StatusCode::OK, "{path}");
+		assert_eq!(
+			response.headers().get(header::CACHE_CONTROL).unwrap(),
+			"no-store",
+			"{path}"
+		);
+		let totals = body(response).await;
+		assert!(totals.get("page").is_none(), "{path}");
+		assert_eq!(totals, expected, "{path}");
+	}
+
+	let same_origin = send(
+		&trusted,
+		Request::get(alias)
+			.header(header::HOST, HOST)
+			.header(header::ORIGIN, format!("http://{HOST}"))
+			.header("sec-fetch-site", "same-origin"),
+	)
+	.await;
+	assert_eq!(same_origin.status(), StatusCode::OK);
+	assert_eq!(body(same_origin).await, expected);
+	let wrong_origin = send(
+		&trusted,
+		Request::get(alias)
+			.header(header::HOST, HOST)
+			.header(header::ORIGIN, "http://other.local:8733")
+			.header("sec-fetch-site", "same-site"),
+	)
+	.await;
+	assert_eq!(wrong_origin.status(), StatusCode::FORBIDDEN);
+	// Trust covers only the alias: the full read still needs the reader token.
+	let trusted = trusted.merge(routes::router(app));
+	assert_eq!(
+		send(&trusted, Request::get("/v1/commander/unsold-data"))
+			.await
+			.status(),
+		StatusCode::UNAUTHORIZED
+	);
 }
 
 #[tokio::test]

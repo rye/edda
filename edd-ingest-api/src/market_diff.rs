@@ -65,17 +65,13 @@ fn filters(raw: Option<&str>) -> Result<Option<BTreeSet<String>>, Refusal> {
 	let Some(raw) = raw else {
 		return Ok(None);
 	};
-	let names: BTreeSet<String> = raw
-		.split(',')
-		.map(|name| name.trim().to_lowercase())
-		.collect();
-	let valid = !names.is_empty()
-		&& names.len() <= MAX_FILTERS
-		&& names
-			.iter()
-			.all(|name| !name.is_empty() && name.chars().count() <= MAX_FILTER_CHARS);
-	if !valid {
-		return Err(Refusal::Invalid);
+	let mut names = BTreeSet::new();
+	for (index, name) in raw.split(',').enumerate() {
+		let name = name.trim();
+		if index >= MAX_FILTERS || name.is_empty() || name.chars().count() > MAX_FILTER_CHARS {
+			return Err(Refusal::Invalid);
+		}
+		names.insert(name.to_lowercase());
 	}
 	Ok(Some(names))
 }
@@ -99,11 +95,12 @@ fn matches(filter: Option<&BTreeSet<String>>, name: &str, row: &Value) -> bool {
 /// Commodity rows by exact `Name`. Duplicate names make the snapshot ambiguous.
 fn rows(content: &Value) -> Result<BTreeMap<&str, &Value>, Refusal> {
 	let mut rows = BTreeMap::new();
-	let Some(items) = content.get("Items") else {
-		return Ok(rows);
-	};
-	for item in items.as_array().ok_or(Refusal::Unreadable)? {
-		let name = item["Name"].as_str().ok_or(Refusal::Unreadable)?;
+	let items = content["Items"].as_array().ok_or(Refusal::Unreadable)?;
+	for item in items {
+		let name = item["Name"]
+			.as_str()
+			.filter(|name| !name.trim().is_empty())
+			.ok_or(Refusal::Unreadable)?;
 		if rows.insert(name, item).is_some() {
 			return Err(Refusal::Unreadable);
 		}
@@ -235,7 +232,8 @@ fn compare_rows(
 	new: &BTreeMap<&str, &Value>,
 	filter: Option<&BTreeSet<String>>,
 	query: &Query,
-) -> (BTreeMap<&'static str, usize>, Vec<Value>) {
+	page: std::ops::Range<usize>,
+) -> (BTreeMap<&'static str, usize>, usize, Vec<Value>) {
 	let names: BTreeSet<&str> = old.keys().chain(new.keys()).copied().collect();
 	let mut counts = BTreeMap::from([
 		("added", 0),
@@ -243,6 +241,7 @@ fn compare_rows(
 		("removed", 0),
 		("unchanged", 0),
 	]);
+	let mut total = 0;
 	let mut reported = Vec::new();
 	for name in names {
 		let (before, after) = (old.get(name).copied(), new.get(name).copied());
@@ -260,10 +259,13 @@ fn compare_rows(
 			_ => true,
 		};
 		if keep {
-			reported.push(row.view);
+			if page.contains(&total) {
+				reported.push(row.view);
+			}
+			total += 1;
 		}
 	}
-	(counts, reported)
+	(counts, total, reported)
 }
 
 /// Compares two snapshots of one market, defaulting to the latest two.
@@ -299,7 +301,7 @@ pub(crate) fn diff(history: &History, query: &Query) -> Result<Value, Refusal> {
 				"from": from,
 				"to": to,
 				"selection": selection,
-				"caveat": "A comparison needs two distinct retained snapshots of this market.",
+				"caveat": "The selected range has fewer than two distinct observations. Try a wider range or wait for another snapshot.",
 			}));
 		}
 	};
@@ -309,9 +311,13 @@ pub(crate) fn diff(history: &History, query: &Query) -> Result<Value, Refusal> {
 			.map_err(|_| Refusal::Unreadable)
 	};
 	let (old, new) = (load(from)?, load(to)?);
-	let (counts, reported) = compare_rows(&rows(&old)?, &rows(&new)?, filter.as_ref(), query);
-	let total = reported.len();
-	let page: Vec<_> = reported.into_iter().skip(offset).take(limit).collect();
+	let (counts, total, page) = compare_rows(
+		&rows(&old)?,
+		&rows(&new)?,
+		filter.as_ref(),
+		query,
+		offset..offset.saturating_add(limit),
+	);
 	Ok(json!({
 		"status": "compared",
 		"market_id": selected.market_id,

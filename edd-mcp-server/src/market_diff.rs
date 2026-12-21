@@ -22,9 +22,9 @@ pub(crate) const CODES: [(StatusCode, &str); 6] = [
 pub(crate) struct Args {
 	/// Exact market ID as a decimal string. Required unless `to` or `from` is given.
 	pub market_id: Option<String>,
-	/// Older snapshot ID from `list_market_snapshots`. Defaults to the snapshot listed just before `to`.
+	/// Starting snapshot ID from `list_market_snapshots`. Defaults to the next older snapshot relative to `to`.
 	pub from: Option<String>,
-	/// Newer snapshot ID. Defaults to the market's latest snapshot by reported game time.
+	/// Ending snapshot ID. Defaults to the latest by game time. Changes are `to` minus `from` even for reversed IDs.
 	pub to: Option<String>,
 	/// Up to 64 commodity names, matched case-insensitively against the symbol (for example `platinum`), `Name` or `Name_Localised`.
 	pub commodities: Option<Vec<String>>,
@@ -32,6 +32,7 @@ pub(crate) struct Args {
 	pub min_change: Option<u64>,
 	/// Also report commodities whose stock, demand and prices did not change. Defaults to false.
 	pub include_unchanged: Option<bool>,
+	/// Number of matching commodity rows to skip. Defaults to zero.
 	pub offset: Option<usize>,
 	/// At most 100 commodity rows; defaults to 50, ordered by commodity name.
 	pub limit: Option<usize>,

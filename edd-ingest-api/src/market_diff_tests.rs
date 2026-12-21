@@ -206,6 +206,11 @@ fn filters_threshold_and_pages_narrow_reported_rows() {
 	assert_eq!(statuses(&view)[0].0, "$painite_name;");
 	assert_eq!(view["has_more"], true);
 	assert_eq!(view["total"], 3);
+	page.offset = Some(usize::MAX);
+	let view = diff(&fx.history, &page).unwrap();
+	assert_eq!(view["commodities"], json!([]));
+	assert_eq!(view["has_more"], false);
+	assert_eq!(view["total"], 3);
 }
 
 #[test]
@@ -289,6 +294,26 @@ fn one_snapshot_reports_insufficient_history() {
 }
 
 #[test]
+fn one_sided_defaults_need_history_in_the_selected_range() {
+	let mut fx = fixture();
+	let (old, new) = two_snapshots(&mut fx);
+	for query in [
+		Query {
+			to: Some(old),
+			..Query::default()
+		},
+		Query {
+			from: Some(new),
+			..Query::default()
+		},
+	] {
+		let view = diff(&fx.history, &query).unwrap();
+		assert_eq!(view["retained_snapshots"], 2);
+		assert_eq!(view["status"], "insufficient_history");
+	}
+}
+
+#[test]
 fn defaults_follow_listing_order_with_snapshot_id_ties() {
 	let mut fx = fixture();
 	let tie = "2026-10-31T22:00:00Z";
@@ -341,6 +366,27 @@ fn defaults_follow_listing_order_with_snapshot_id_ties() {
 }
 
 #[test]
+fn only_an_explicit_empty_list_proves_the_market_is_empty() {
+	for data in [
+		json!({}),
+		json!({"Items":null}),
+		json!({"Items":[{"Name":" "}]}),
+	] {
+		assert_eq!(rows(&data), Err(Refusal::Unreadable));
+	}
+	let mut fx = fixture();
+	capture(
+		&mut fx.history,
+		6,
+		"2026-10-31T22:00:00Z",
+		&json!([item("gold", 1, 0, 0, 0)]),
+	);
+	capture(&mut fx.history, 6, "2026-10-31T22:01:00Z", &json!([]));
+	let view = diff(&fx.history, &query(6)).unwrap();
+	assert_eq!(statuses(&view), vec![("gold".into(), "removed".into())]);
+}
+
+#[test]
 fn malformed_queries_and_snapshots_are_refused() {
 	let mut fx = fixture();
 	let invalid = [
@@ -359,6 +405,10 @@ fn malformed_queries_and_snapshots_are_refused() {
 		},
 		Query {
 			commodities: Some("gold,,".into()),
+			..query(1)
+		},
+		Query {
+			commodities: Some(["gold"; 65].join(",")),
 			..query(1)
 		},
 		Query {

@@ -28,7 +28,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
 - Captured markets: `list_market_snapshots`, filtered by exact market ID when
   known, then `get_game_file(name="Market.json", snapshot_id=...)`. The latest
   file may belong to another station; select immutable history for station-specific
-  evidence. Use pagination/bounds from the actual schema.
+  evidence. Use pagination/bounds from the actual schema. For what changed at a
+  station since an earlier visit, use `diff_market_snapshots`.
 - Cargo: `get_game_file` for `Cargo.json`; check source timestamp and identity.
   Depot requirements: `get_construction_depot`, with latest/history/as-of semantics.
 - Construction pickup: `suggest_construction_haul` uses stated free cargo space,

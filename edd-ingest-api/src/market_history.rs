@@ -21,6 +21,18 @@ pub(crate) fn valid_id(id: &str) -> bool {
 			.all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
+pub(crate) fn canonical_market_id(id: &str) -> bool {
+	id.parse::<u64>().is_ok_and(|v| v.to_string() == id)
+}
+
+/// Listing order: newest reported game timestamp first, ties by snapshot ID.
+fn listing_order(a: &Value, b: &Value) -> std::cmp::Ordering {
+	b["observed_at"]
+		.as_str()
+		.cmp(&a["observed_at"].as_str())
+		.then_with(|| a["snapshot_id"].as_str().cmp(&b["snapshot_id"].as_str()))
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Query {
@@ -199,7 +211,7 @@ impl History {
 		ensure!((1..=100).contains(&limit), "limit must be 1..100");
 		if let Some(id) = &query.market_id {
 			ensure!(
-				id.parse::<u64>().is_ok_and(|v| v.to_string() == *id),
+				canonical_market_id(id),
 				"market_id must be a canonical decimal string"
 			);
 		}
@@ -214,12 +226,7 @@ impl History {
 			})
 			.cloned()
 			.collect();
-		rows.sort_by(|a, b| {
-			b["observed_at"]
-				.as_str()
-				.cmp(&a["observed_at"].as_str())
-				.then_with(|| a["snapshot_id"].as_str().cmp(&b["snapshot_id"].as_str()))
-		});
+		rows.sort_by(listing_order);
 		let total = rows.len();
 		let rows: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
 		Ok(
@@ -235,6 +242,28 @@ impl History {
 			.collect();
 		let (markets, truncated) = shortlist(observations);
 		(self.root.clone(), markets, truncated)
+	}
+
+	/// Listing metadata of one retained snapshot.
+	pub(crate) fn entry(&self, id: &str) -> Option<&Value> {
+		self.entries.get(id)
+	}
+
+	/// Retained snapshots of one market in listing order.
+	pub(crate) fn ordered(&self, market_id: &str) -> Vec<&Value> {
+		let mut rows: Vec<_> = self
+			.entries
+			.values()
+			.filter(|v| v["market_id"].as_str() == Some(market_id))
+			.collect();
+		rows.sort_by(|a, b| listing_order(a, b));
+		rows
+	}
+
+	/// The parsed Market.json content of one retained snapshot.
+	pub(crate) fn content(&self, id: &str) -> Result<Value> {
+		ensure!(self.entries.contains_key(id), "unknown snapshot id");
+		load_candidate(&self.root, id)
 	}
 
 	pub fn read(&self, id: &str) -> Result<Option<Value>> {

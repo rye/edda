@@ -73,7 +73,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find the nearest stations, settlements and carriers by name, type, surface, services (for example technology_broker, interstellar_factors, black_market), material trader kind, modules, ships, pad size, allegiance, government, economy, owning minor faction, distance from the arrival star and age. Carriers count only with include_carriers, or when asked for by type or name, and can be elsewhere by now. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find the nearest stations, settlements and carriers by name, type, surface, services (for example technology_broker, interstellar_factors, black_market), material trader kind, modules, ships, pad size, allegiance, government, economy, owning minor faction, distance from the arrival star and age. A technology_broker service says nothing about the kind of broker. Only this commander's own TechnologyBroker journal events (written when they unlock something) report it: rows carry technology_broker with type, status (verified, unknown, stale or conflicting), contradicted (an older report named the other kind), observed_at, evidence and observed_unlocks, and technology_broker_reports gives their coverage. technology_broker_type (guardian or human) keeps only brokers verified that way within radius_ly, selected before the nearest are taken; other brokers are unknown, not absent, so search services [technology_broker] and check the catalog in game. max_age_hours does not age these reports; max_broker_evidence_age_hours (not negative) does. In markets, trades and hotspots, station.technology_broker_type gives rows a short technology_broker (type, status, observed_at, contradicted); ask galaxy_stations for the evidence. observed_unlocks says what was unlocked, not what the broker or Outfitting offers now. Carriers count only with include_carriers, or when asked for by type or name, and can be elsewhere by now. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -90,7 +90,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find where to buy or sell a commodity, best price first or nearest first, with least supply or demand, a price limit, the age of the market, and any filter for the station. Set rare to find who sells rare goods, and station.types to fleet_carrier for carriers that trade. Prices and quantities are as of market_at and change. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find where to buy or sell a commodity, best price first or nearest first, with least supply or demand, a price limit, the age of the market, and any filter for the station. Set rare to find who sells rare goods, and station.types to fleet_carrier for carriers that trade. With station.technology_broker_type, rows carry a short technology_broker (type, status, observed_at, contradicted); galaxy_stations has the evidence. Prices and quantities are as of market_at and change. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -107,7 +107,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find pairs of stations with the highest profit for a ton there and back, computed from the nearest 1500 markets. Filters: longest hop, cargo, age of the markets, and any filter for the stations. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find pairs of stations with the highest profit for a ton there and back, computed from the nearest 1500 markets. Filters: longest hop, cargo, age of the markets, and any filter for the stations. With station.technology_broker_type, each station in a pair carries a technology_broker summary including contradicted. Use galaxy_stations for evidence. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -124,7 +124,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find the nearest ring hotspots of a mineral by count, ring class and reserve level, together with the best prices for it in the same radius. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find the nearest ring hotspots of a mineral by count, ring class and reserve level, together with the best prices for it in the same radius. With station.technology_broker_type, only the market rows carry a technology_broker summary including contradicted. Use galaxy_stations for evidence. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

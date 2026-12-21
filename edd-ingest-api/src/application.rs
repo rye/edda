@@ -106,12 +106,20 @@ impl App {
 		})
 		.await
 	}
-	pub(crate) async fn read_journal_indexes(
+	/// The kinds of technology broker that this commander's journal reports, for
+	/// a station search. They stay in this process and the search.
+	pub(crate) async fn broker_reports(&self) -> Result<edd_galaxy_search::BrokerReports, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			Ok(indexes.brokers.reports(indexes.through(), received, gap))
+		})
+		.await
+	}
+	pub(crate) async fn read_journal_indexes<T: Send + 'static>(
 		&self,
-		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<Value, Failure>
+		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<T, Failure>
 		+ Send
 		+ 'static,
-	) -> Result<Value, Failure> {
+	) -> Result<T, Failure> {
 		if let Some(sql) = self.store.sql() {
 			if !sql.ready() {
 				return Err(fail(FailureKind::Unavailable, "journal_index_unavailable"));

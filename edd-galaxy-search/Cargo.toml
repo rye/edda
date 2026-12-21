@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+chrono = { version = "0.4", features = ["serde"] }
 edd-galaxy-model = { path = "../edd-galaxy-model" }
 schemars = { version = "1.2", optional = true }
 serde.workspace = true
@@ -17,7 +18,6 @@ sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
-chrono = "0.4"
 edd-galaxy-store = { path = "../edd-galaxy-store" }
 edd-test-support = { path = "../edd-test-support" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

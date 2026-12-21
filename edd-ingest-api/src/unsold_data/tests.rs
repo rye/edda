@@ -149,12 +149,12 @@ fn a_window_before_the_retained_sales_may_miss_sales() {
 	let earned = read(&data, WINDOW, false).unwrap()["realized_earnings"].clone();
 	assert_eq!(earned["credits"], 6);
 	assert_eq!(
-		earned["coverage"]["retained_sales_since"],
-		"2026-12-01T10:10:00Z"
+		earned["coverage"]["latest_omitted_sale_at"],
+		"2026-12-01T10:05:00Z"
 	);
 	assert_eq!(
 		earned["coverage"]["reasons"],
-		json!(["window_starts_before_retained_sales"])
+		json!(["sale_retention_limit"])
 	);
 	let later = "earnings_from=2026-12-01T10:15:00Z&earnings_to=2026-12-01T11:00:00Z";
 	let earned = read(&data, later, false).unwrap()["realized_earnings"].clone();
@@ -178,4 +178,89 @@ fn overflow_is_reported_and_a_future_end_is_flagged() {
 	assert_eq!(earned["credits_overflowed"], true);
 	assert_eq!(earned["exploration"]["credits"], Value::Null);
 	assert_eq!(earned["window"]["ends_after_read_time"], true);
+}
+
+#[test]
+fn dropped_sales_follow_journal_order_even_when_game_times_tie_or_go_backwards() {
+	let limits = Limits { sales: 1, ..LIMITS };
+	for at in ["2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z", "bad"] {
+		let mut data = reduce(
+			limits,
+			&[
+				exploration(at, Some(10)),
+				exploration("2026-12-01T10:00:00Z", Some(20)),
+				exploration("2026-12-01T09:59:59Z", Some(30)),
+			],
+		);
+		let value = read(&data, WINDOW, false).unwrap();
+		let earned = &value["realized_earnings"];
+		assert_eq!(earned["coverage"]["sales_may_be_missing"], true, "{at}");
+		assert_eq!(earned["credits_are_lower_bound"], true);
+		data.apply(&json!({"event":"NewCommander"}), 4);
+		let reset = read(&data, WINDOW, false).unwrap();
+		assert_eq!(
+			reset["realized_earnings"]["coverage"]["sales_may_be_missing"],
+			false
+		);
+	}
+}
+
+#[test]
+fn unknown_only_sales_do_not_claim_zero_proceeds() {
+	let data = reduce(LIMITS, &[exploration("2026-12-01T10:00:00Z", None)]);
+	let view = read(&data, WINDOW, false).unwrap();
+	let earned = &view["realized_earnings"];
+	assert!(earned["credits"].is_null());
+	assert!(earned["credits_per_hour"].is_null());
+	assert!(earned["exploration"]["credits"].is_null());
+	assert_eq!(earned["credits_overflowed"], false);
+	assert_eq!(earned["unknown_amount_sales"], 1);
+}
+
+#[test]
+fn rate_uses_the_whole_duration_and_flags_rate_only_overflow() {
+	let interval = "earnings_from=2026-12-01T10:00:00Z&earnings_to=2026-12-01T10:00:01.000500Z";
+	let data = reduce(LIMITS, &[exploration("2026-12-01T10:00:00Z", Some(1))]);
+	let value = read(&data, interval, false).unwrap();
+	assert_eq!(value["realized_earnings"]["credits_per_hour"], 3598);
+	let data = reduce(
+		LIMITS,
+		&[exploration("2026-12-01T10:00:00Z", Some(u64::MAX))],
+	);
+	let value = read(&data, interval, false).unwrap();
+	let earned = &value["realized_earnings"];
+	assert_eq!(earned["credits"], u64::MAX);
+	assert!(earned["credits_per_hour"].is_null());
+	assert_eq!(earned["credits_overflowed"], false);
+	assert_eq!(earned["rate_overflowed"], true);
+}
+
+#[test]
+fn pending_journal_events_can_hide_sales() {
+	let sale = json!({"event":"SellExplorationData", "timestamp":"2026-12-01T10:00:00Z",
+		"Systems":["Synthetic"], "TotalEarnings":300});
+	let data = reduce(LIMITS, &[sale]);
+	let bounds = "earnings_from=2026-12-01T11:00:00%2B01:00&earnings_to=2026-12-01T12:00:00Z";
+	let view = view_at(&data, &query(bounds), 1, 2, false, NOW_MS).unwrap();
+	let earned = &view["realized_earnings"];
+	assert_eq!(earned["credits_per_hour"], 150);
+	assert_eq!(earned["credits_are_lower_bound"], true);
+	assert_eq!(
+		earned["coverage"]["reasons"],
+		json!(["events_not_yet_processed"])
+	);
+}
+
+#[test]
+fn overflowing_species_amounts_cannot_wrap_into_a_payout() {
+	let mut event = organic("2026-12-01T10:00:00Z", u64::MAX, 0);
+	event["BioData"]
+		.as_array_mut()
+		.unwrap()
+		.push(json!({"Species":"another", "Value":2, "Bonus":0}));
+	let data = reduce(LIMITS, &[event]);
+	let view = read(&data, WINDOW, false).unwrap();
+	let earned = &view["realized_earnings"];
+	assert_eq!(earned["unknown_amount_sales"], 1);
+	assert!(earned["credits"].is_null());
 }

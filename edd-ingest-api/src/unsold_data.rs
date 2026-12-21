@@ -92,7 +92,13 @@ fn view_at(
 	if let (Some(window), Some(fields)) = (window, view.as_object_mut()) {
 		fields.insert(
 			"realized_earnings".to_owned(),
-			earnings::realized(data, &window, gap, now_ms),
+			earnings::realized(
+				data,
+				&window,
+				gap,
+				processed_through < received_through,
+				now_ms,
+			),
 		);
 	}
 	Some(view)

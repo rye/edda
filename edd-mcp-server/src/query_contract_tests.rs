@@ -68,3 +68,24 @@ fn body_search_offers_hiding_finished_bodies_but_takes_no_analyses() {
 		"{description}"
 	);
 }
+
+#[test]
+fn hotspot_search_offers_an_optional_sell_radius_and_explains_missing_results() {
+	let router = Bridge::galaxy_router();
+	let tool = router.get("galaxy_hotspots").unwrap();
+	let schema = to_value(&tool.input_schema).unwrap();
+	let search = &schema["$defs"]["HotspotSearch"];
+	assert!(
+		search["properties"]["sell_radius_ly"].is_object(),
+		"{schema}"
+	);
+	assert!(
+		!search["required"]
+			.as_array()
+			.is_some_and(|keys| keys.iter().any(|key| key == "sell_radius_ly"))
+	);
+	let description = tool.description.as_deref().unwrap_or_default();
+	for term in ["sell_radius_ly", "no_sell_in_range", "partial", "timeout"] {
+		assert!(description.contains(term), "{description}");
+	}
+}

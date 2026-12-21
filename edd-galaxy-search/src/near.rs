@@ -9,6 +9,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
+/// Minimum time left to start a shell query.
+pub(crate) const MIN_SHELL_TIME: Duration = Duration::from_millis(50);
+
 /// Edge of a map cell in light-years, as in `galaxy.cell`.
 const CELL: f64 = 32.0;
 /// About how many cells one statement may read.
@@ -293,7 +296,7 @@ pub(crate) async fn walk_unchecked(
 	let mut step: f64 = CELL / 2.0;
 	while !complete {
 		let left = time.saturating_sub(start.elapsed());
-		if left < Duration::from_millis(50) {
+		if left < MIN_SHELL_TIME {
 			break;
 		}
 		let most = searched.powi(3) + MOST_CELLS * CELL.powi(3) * 0.75 / std::f64::consts::PI;

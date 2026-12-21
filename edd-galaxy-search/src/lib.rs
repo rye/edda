@@ -14,6 +14,7 @@ mod body;
 mod broker;
 mod carrier;
 mod directory;
+pub mod farming;
 mod history;
 mod market;
 mod mining;
@@ -37,7 +38,10 @@ pub use history::{ChangeSearch, HistorySearch, find_changes, read_history};
 pub use market::{
 	MarketSearch, Order as MarketOrder, Side, TradeSearch, find_markets, find_trades,
 };
-pub use mining::{HotspotSearch, Hotspots, MaterialSearch, find_hotspots, find_materials};
+pub use mining::{
+	FarmingOrder, Farms, HotspotSearch, Hotspots, MaterialSearch, Materials, find_hotspots,
+	find_material_farms, find_materials, search_materials,
+};
 pub use near::Near;
 pub use place::{
 	Place, StationRead, SystemRead, locate, positions, read_station, read_system, read_systems,

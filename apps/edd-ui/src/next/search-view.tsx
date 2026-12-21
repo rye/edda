@@ -334,6 +334,7 @@ export function SearchView() {
 		{rows.length > 0 && <section className="panel" aria-label="Results">
 			<ResultsTable key={JSON.stringify(request)} mode={mode} values={values} rows={rows} />
 		</section>}
+		{query.isSuccess && request && mode.extra?.(query.data)}
 		<div className="search-coverage">
 			<p>Coverage is partial: results list only what Eddington has observed, and may be out of date.</p>
 			{query.isSuccess && request && <Limitations answer={query.data as Answer} />}

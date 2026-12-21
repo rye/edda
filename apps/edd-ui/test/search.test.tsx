@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
-import { ageText, atmospheres, genera, modes, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
+import { ageText, atmospheres, genera, modes, rawMaterials, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
 import { explorerSearch } from "../src/next/search-view";
 import { dashboardRouter } from "../src/next/shell";
 import { postOrigin } from "./next-fixtures";
@@ -16,7 +16,8 @@ const commodityPath = "/v1/dashboard/search/galaxy/markets";
 const stationPath = "/v1/dashboard/search/galaxy/stations";
 const systemPath = "/v1/dashboard/search/galaxy/systems";
 const explorationPath = "/v1/dashboard/search/galaxy/bodies";
-const [commodities, stations, systems, exploration] = modes;
+const [commodities, stations, systems, exploration, farming] = modes;
+const materialsPath = "/v1/dashboard/search/galaxy/materials";
 const days = (count: number) => new Date(Date.now() - count * 86_400_000 - 60_000).toISOString();
 
 const stationRow = (name: string, fields: object = {}) => ({
@@ -154,6 +155,9 @@ test("option lists match the Rust lists", async () => {
 	const gases = new Set([...lists.match(/const ATMOSPHERES: &\[&\[&str\]\] = &\[([^;]*)\];/)![1].matchAll(/&\["([^"]+)"/g)].map(match => key(match[1])));
 	expect(gases.size).toBeGreaterThan(15);
 	expect(atmospheres.filter(name => name !== "none" && !gases.has(key(name.replace(/^(hot )?thin /, ""))))).toEqual([]);
+	const report = await Bun.file(`${import.meta.dir}/../../../edd-galaxy-model/src/report.rs`).text();
+	const materials = report.match(/pub const MATERIALS: \[&str; 25\] = \[([^\]]*)\]/)![1];
+	expect([...materials.matchAll(/"([a-z]+)"/g)].map(match => match[1])).toEqual([...rawMaterials]);
 });
 
 test("a search survives the URL in every mode, and defaults and hidden fields stay out of it", () => {
@@ -345,7 +349,7 @@ test("typing does not search; submitting does, and back, forward and links resto
 	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
-			.toEqual([["Commodities", "page"], ["Stations", null], ["Systems", null], ["Exploration", null]]);
+			.toEqual([["Commodities", "page"], ["Stations", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
 		await submit();
 		expect(text(".search-problem")).toBe("Enter a value.");
 		expect(document.activeElement).toBe(get('[name="commodity"]'));
@@ -769,5 +773,84 @@ test("a center that is unknown or only typed is explained instead of replaced", 
 		await type(box, "");
 		await submit();
 		await waitFor(() => calls.length === 1);
+	});
+});
+
+test("material farming keeps documented farms apart from ranked catalog candidates", async () => {
+	expect(farming.request(readDraft(farming, emptyDraft(farming)).values)).toEqual({ path: materialsPath, body: {
+		radius_ly: 100, limit: 20, filter: { materials: [{ name: "selenium" }], farming: true },
+	} });
+	expect(farming.request(readDraft(farming, { ...emptyDraft(farming), material: "selenium", radius_ly: "60", farming_order: "distance" }).values, [1, 2, 3]))
+		.toEqual({ path: materialsPath, body: { radius_ly: 60, limit: 20, center: [1, 2, 3], filter: {
+			materials: [{ name: "selenium" }], farming: true, farming_order: "distance",
+		} } });
+	const candidate = (name: string, body_id: number, distance_ly: number, farmingFacts: object) => ({
+		system: { address, name: "Aster", position_ly: [1, 2, 3] }, body_id, name, distance_ly, class: "rocky_body", landable: true,
+		arrival_ls: 40, gravity_g: 0.2, scanned_at: days(9), signals_at: days(9),
+		farming: {
+			method: { collect: "Crystalline Fragments", at: "geological sites" }, evidence: "catalog_candidate", geological_sites: "reported",
+			geological_signals: 3, surface_percent: 1.5, pool_share_percent: 50,
+			competing_materials: [{ name: "zinc", surface_percent: 1.5 }],
+			reasons: ["3 geological signals reported.", "Historical estimate of 50.0% of the reported Crystalline Fragments pool, shared with zinc.", "1.5% of the surface, which does not set the drop rate."],
+			...farmingFacts,
+		},
+	});
+	const answer = {
+		center_context: confirmed, search_complete: true, material: "selenium",
+		ranking: "Bodies with reported geological signals first, then the largest share of the pool's drops.",
+		method: { name: "Crystalline Fragments", found_at: "geological sites", rule: "Historical pool share.", caveats: ["Missing competitors can inflate the estimated share."],
+			sources: [{ title: "A guide", url: "https://example.test/guide", published: "2018-12-20", game_version: "3.3" }] },
+		rows: [
+			candidate("Lean 1", 1, 9, {}),
+			candidate("Rich 2", 2, 5, { surface_percent: 4, pool_share_percent: 25, competing_materials: [{ name: "zinc", surface_percent: 6 }, { name: "chromium", surface_percent: 6 }] }),
+			candidate("Quiet 3", 3, 2, { method: null, geological_sites: "unknown", geological_signals: null, pool_share_percent: null, competing_materials: null }),
+		],
+		documented_farms: [
+			{ evidence: "documented_farm", verified_by_eddington: false, system_address: "77", distance_ly: 30.5, farm: {
+				material: "selenium", system: "Farm System", body: "Farm System 3 a", coordinates: [-51.48, 63.9], landmark: "Snake Wizard", headings: "280° → 255°",
+				method: "Brain tree patches (3)", also_drops: [], reported_yield: "Up to 237 selenium",
+				source: { title: "A logbook", url: "https://example.test/log", published: "2025-04-18", game_version: null } } },
+			{ evidence: "documented_farm", verified_by_eddington: false, system_address: null, distance_ly: null, farm: {
+				material: "selenium", system: "Elsewhere", body: "Elsewhere AB 1", coordinates: [71.63, -33.85], landmark: null, headings: null,
+				method: "Brain tree patch", also_drops: [], reported_yield: null,
+				source: { title: "Another logbook", url: "https://example.test/other", published: "2024-05-17", game_version: null } } },
+		],
+	};
+	await page("/search?mode=farming&radius_ly=60", () => Response.json(answer), async page => {
+		const { all, calls, text, waitFor } = page;
+		await waitFor(() => all("tbody tr").length === 3);
+		expect(calls[0].body).toEqual({ radius_ly: 60, limit: 20, filter: { materials: [{ name: "selenium" }], farming: true } });
+		// The API's ranking stays: less selenium with fewer competitors comes first.
+		expect(firstCells(page)).toEqual(["Lean 1", "Rich 2", "Quiet 3"]);
+		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
+		expect(cells[0].slice(4, 10)).toEqual(["Crystalline Fragmentsat geological sites", "Reported3 signals", "50%", "Zinc", "1.5%", "0.2"]);
+		expect(cells[1].slice(6, 8)).toEqual(["25%", "Zinc, Chromium"]);
+		expect(cells[2].slice(4, 8)).toEqual(["Unknown", "No signal scan", "Unknown", "Unknown"]);
+		expect(cells[0][10]).toContain("does not set the drop rate");
+		expect(text(status)).toContain("3 candidates found.");
+
+		const farms = text('[aria-label="Documented farms"]');
+		expect(farms).toContain("Farm System 3 a");
+		expect(farms).toContain("Brain tree patches (3) at -51.48, 63.9, near the landmark Snake Wizard");
+		expect(farms).toContain("A logbook, 2025-04-18");
+		expect(farms).toContain("Eddington has not checked them");
+		expect(farms).toContain("Not in Eddington’s catalog, so its distance is unknown");
+		// Documented farms never appear among the catalog candidates.
+		expect(all("tbody tr").some(row => row.textContent!.includes("Farm System"))).toBe(false);
+		const ranked = text('[aria-label="How candidates are ranked"]');
+		expect(ranked).toContain("Missing competitors can inflate the estimated share.");
+		expect(ranked).toContain("game version 3.3");
+		expect(text(".search-view")).not.toMatch(/per hour:|guaranteed (?!yield)|verified farm/i);
+	});
+});
+
+test("timed-out farm lookup never reports that there are no farms", async () => {
+	await page("/search?mode=farming", () => Response.json({
+		center_context: confirmed, search_complete: true, rows: [], documented_farms: [], farm_lookup_complete: false,
+	}), async ({ text, waitFor, all }) => {
+		await waitFor(() => all('[aria-label="Documented farms"]').length === 1);
+		const farms = text('[aria-label="Documented farms"]');
+		expect(farms).toContain("Farm lookup timed out");
+		expect(farms).not.toContain("No documented farm");
 	});
 });

@@ -555,6 +555,9 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .search-form > [role=alert] { color: var(--marker); }
 .search-results th[scope=row] { font-weight: 620; }
 .search-results td { vertical-align: top; }
+.search-reasons { margin: 0; padding-left: 1.1em; min-width: 16em; font-size: 0.9em; }
+.search-farms li + li { margin-top: 0.6em; }
+.search-farms small { color: var(--muted); }
 .search-results th[scope=row] { vertical-align: top; }
 .search-unknown, .search-coverage { color: var(--muted); }
 .search-coverage { font-size: .85rem; }

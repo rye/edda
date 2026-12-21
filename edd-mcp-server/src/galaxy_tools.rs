@@ -141,7 +141,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find the landable bodies with the most of a raw material, each with the nearest trader that exchanges raw materials. The first material decides the order. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find the landable bodies with the most of a raw material, each with the nearest trader that exchanges raw materials. The first material decides the order. With filter.farming true, rows explain candidate ranks and documented_farms lists player reports separately. Check farm_lookup_complete. Selenium uses geological signals and the historical Crystalline Fragments pool share among reported materials, obsolete in Odyssey. Other materials use surface abundance. Set filter.farming_order to distance for nearest first. Composition never gives drops per hour, node density or a guaranteed yield, and a documented farm is a player report that Eddington has not checked. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

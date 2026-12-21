@@ -138,8 +138,13 @@ test("Commander refreshes one batch at a time, only while visible, and discards 
 			<journalContext.Provider value={subscribe}><CommanderView /></journalContext.Provider>
 		</sessionContext.Provider>));
 	const settle = () => act(async () => { await Bun.sleep(20); });
-	const reply = async (from: number, marker: string) => {
-		for (const request of requests.slice(from, from + 4)) request.reply(marker);
+	const batchPaths = ["context", "inventory", "opportunities", "body-context", "unsold-data"]
+		.map(name => `/v1/dashboard/commander/${name}`);
+	const replyBatch = async (index: number, marker: string) => {
+		const from = index * batchPaths.length;
+		const batch = requests.slice(from, from + batchPaths.length);
+		expect(batch.map(request => request.path)).toEqual(batchPaths);
+		for (const request of batch) request.reply(marker);
 		await settle();
 	};
 	const location = () => mount.querySelector('section[aria-labelledby="commander-context"]')?.textContent;
@@ -150,35 +155,34 @@ test("Commander refreshes one batch at a time, only while visible, and discards 
 	};
 	try {
 		await render(0);
-		expect(requests.map(request => request.path)).toEqual(
-			["context", "inventory", "opportunities", "body-context"].map(name => `/v1/dashboard/commander/${name}`));
+		expect(requests.map(request => request.path)).toEqual(batchPaths);
 		expect(requests.every(request => request.authorization === "Bearer synthetic-reader")).toBe(true);
 		expect(location()).toContain("Loading…");
 
 		emit("Scan");
 		await settle();
-		expect(requests).toHaveLength(4);
-		await reply(0, "First");
+		expect(requests).toHaveLength(batchPaths.length);
+		await replyBatch(0, "First");
 		expect(location()).toContain("First system");
 		await act(async () => { await Bun.sleep(1100); });
-		expect(requests).toHaveLength(8);
+		expect(requests).toHaveLength(2 * batchPaths.length);
 
 		await visibility(false);
 		emit("Scan");
 		await settle();
-		expect(requests).toHaveLength(8);
+		expect(requests).toHaveLength(2 * batchPaths.length);
 		// Showing the view again waits for the aborted batch instead of overlapping it.
 		await visibility(true);
-		expect(requests).toHaveLength(8);
-		await reply(4, "Hidden");
+		expect(requests).toHaveLength(2 * batchPaths.length);
+		await replyBatch(1, "Hidden");
 		expect(location()).toContain("First system");
 		expect(location()).not.toContain("Hidden system");
-		expect(requests).toHaveLength(12);
+		expect(requests).toHaveLength(3 * batchPaths.length);
 		await render(1);
-		expect(requests).toHaveLength(16);
-		await reply(8, "Superseded");
+		expect(requests).toHaveLength(4 * batchPaths.length);
+		await replyBatch(2, "Superseded");
 		expect(location()).toContain("Loading…");
-		await reply(12, "Second");
+		await replyBatch(3, "Second");
 		expect(location()).toContain("Second system");
 		expect(location()).not.toContain("Superseded system");
 	} finally {

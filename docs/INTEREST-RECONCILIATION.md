@@ -33,9 +33,9 @@ receipt times, and transport gap only. Do not supply a context/inventory respons
 raw event or planned target. Keep the request file private operational data.
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- cache status
-cargo run --quiet -p edda-catalog-cli -- cache reconcile-interest --request-file reconciliation.json
-cargo run --quiet -p edda-catalog-cli -- cache interest-reconciliations --limit 20
+cargo run --quiet -p edd-catalog-cli -- cache status
+cargo run --quiet -p edd-catalog-cli -- cache reconcile-interest --request-file reconciliation.json
+cargo run --quiet -p edd-catalog-cli -- cache interest-reconciliations --limit 20
 ```
 
 The request is a strict JSON object with these fields:
@@ -95,8 +95,8 @@ coordinates, raw records and source/receipt timestamps.
 The isolated real-login proof is:
 
 ```sh
-cargo test -p edda-runtime --test interest_reconciliation -- --ignored
-cargo test -p edda-runtime --test pending_generation -- --ignored
+cargo test -p edd-runtime --test interest_reconciliation -- --ignored
+cargo test -p edd-runtime --test pending_generation -- --ignored
 ```
 
 It verifies ordinary-polling and runtime denials, stale policy/interest/generation

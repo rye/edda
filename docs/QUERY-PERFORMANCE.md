@@ -1,6 +1,6 @@
 # Query performance
 
-`edda-galaxy-sync` records which SQL statements use the galaxy database, which
+`edd-galaxy-sync` records which SQL statements use the galaxy database, which
 component sends them, and what looks wrong. It stores five-minute windows and
 findings in `edda_galaxy`, and prints them with `performance report`.
 
@@ -11,12 +11,12 @@ database.
 ## Set up
 
 Collection needs PostgreSQL 17 or later and the `edda_galaxy` schema
-(`edda-galaxy-sync migrate`). Without the extension, the session and table rules
+(`edd-galaxy-sync migrate`). Without the extension, the session and table rules
 still work and the report says what is missing.
 
 ### Server settings
 
-Edda reads these settings and never changes them.
+Eddington reads these settings and never changes them.
 
 | Setting | Why |
 | --- | --- |
@@ -70,9 +70,9 @@ the restricted galaxy reader.
 ## Read the report
 
 ```sh
-edda-galaxy-sync performance report
-edda-galaxy-sync performance report --rule slow_statement --hours 4
-edda-galaxy-sync performance report --format json --limit 100
+edd-galaxy-sync performance report
+edd-galaxy-sync performance report --rule slow_statement --hours 4
+edd-galaxy-sync performance report --format json --limit 100
 ```
 
 It prints the collector's state, open findings with the most severe first, and
@@ -134,12 +134,12 @@ refused in the last window; they keep their earlier findings.
 
 ### Components
 
-Each `edda-galaxy-sync` command sets its own `application_name`, for example
-`edda-eddn-worker`, `edda-spansh-maintain`, `edda-backfill-stations` or
-`edda-explorer-tiles`. A name in the database URL or in `PGAPPNAME` takes
-precedence; keep the `edda-` prefix.
+Each `edd-galaxy-sync` command sets its own `application_name`, for example
+`edd-eddn-worker`, `edd-spansh-maintain`, `edd-backfill-stations` or
+`edd-explorer-tiles`. A name in the database URL or in `PGAPPNAME` takes
+precedence; keep the `edd-` prefix.
 
-Sessions whose name does not start with `edda-`, such as `psql`, are labeled ad
+Sessions whose name does not start with `edd-`, such as `psql`, are labeled ad
 hoc. They appear in the report, but their findings never exceed `info`. Very short
 statements can be missed by every session sample, so they may show no component.
 
@@ -225,7 +225,7 @@ reset.
 - Every literal in a statement is replaced with `?`, and comments are dropped,
   before the text is stored. If a literal's end is uncertain, the rest of the
   text is dropped.
-- To plan a statement, its original text is held in memory, only if an Edda
+- To plan a statement, its original text is held in memory, only if an Eddington
   component sent it. It is never stored, and the server does not log it if
   planning fails. Conditions in a stored plan go through the same replacement.
 - Findings hold statement ids and numbers, not text, parameter values or client
@@ -253,7 +253,7 @@ megabytes; each statement is limited to 8 kB of text and 32 kB of plan. The
 managed backup leaves the extension out, so a restore does not need the library.
 
 Each session sample is one bounded read of `pg_stat_activity` that takes no locks
-on Edda's tables. With 15 busy sessions it took less than 1 ms in a local test.
+on Eddington's tables. With 15 busy sessions it took less than 1 ms in a local test.
 The server's own cost is the library's shared memory, sized by
 `pg_stat_statements.max`, and the clock reads of `track_io_timing`.
 

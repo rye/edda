@@ -9,25 +9,25 @@ The [dataset inventory](DATASETS.md) records dated local evidence; the
 The user's durable [HIP 76875 system plan](plans/HIP-76875.md) records station
 selections, reserved sites and current development priorities. Read it before
 recommending further colony construction. Transient observations remain in
-ignored `.edda/plans/`.
+ignored `.eddington/plans/`.
 
 ## Choose the relevant context
 
 | Task | Start with | Implementation owner |
 | --- | --- | --- |
-| Current commander, inventory, body context | [private reads](PRIVATE-READ-CONTRACTS.md), [freshness](PRIVATE-FRESHNESS.md) | `edda-commander`, `edda-commander-state`, `edda-body-context` |
-| Unsold scans and samples, exploration sales | [unsold data](UNSOLD-DATA.md) | `edda-commander-state`, `edda-ingest-api` |
-| Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edda-commander-state`, `edda-ingest-api` |
-| Open and recently ended missions | [missions](MISSIONS.md) | `edda-commander-state`, `edda-ingest-api` |
-| What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edda-commander-state` |
-| Commodity buying, cargo, construction | [galaxy searches](GALAXY-SEARCH.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edda-galaxy-search`, `edda-files`, `edda-ingest-api` |
-| Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edda-colonisation/SKILL.md); personal state in ignored `.edda/plans/` | Research plus Edda observations; no exact production simulator |
+| Current commander, inventory, body context | [private reads](PRIVATE-READ-CONTRACTS.md), [freshness](PRIVATE-FRESHNESS.md) | `edd-commander`, `edd-commander-state`, `edd-body-context` |
+| Unsold scans and samples, exploration sales | [unsold data](UNSOLD-DATA.md) | `edd-commander-state`, `edd-ingest-api` |
+| Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edd-commander-state`, `edd-ingest-api` |
+| Open and recently ended missions | [missions](MISSIONS.md) | `edd-commander-state`, `edd-ingest-api` |
+| What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edd-commander-state` |
+| Commodity buying, cargo, construction | [galaxy searches](GALAXY-SEARCH.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edd-galaxy-search`, `edd-files`, `edd-ingest-api` |
+| Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edd-colonisation/SKILL.md); personal state in ignored `.eddington/plans/` | Research plus Eddington observations; no exact production simulator |
 | Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
-| System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edda-catalog`, `edda-search`, `edda-sources` |
-| Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edda-galaxy-sync`, `edda-galaxy-store` |
-| Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edda-galaxy-sync` |
-| Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edda-importer`, `edda-ingestion`, `edda-cache` |
-| API/MCP behavior and authorization | [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edda-ingest-api`, `edda-mcp-server` |
+| System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edd-catalog`, `edd-search`, `edd-sources` |
+| Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edd-galaxy-sync`, `edd-galaxy-store` |
+| Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edd-galaxy-sync` |
+| Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edd-importer`, `edd-ingestion`, `edd-cache` |
+| API/MCP behavior and authorization | [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |
 
 ## Two storage contexts
 
@@ -39,13 +39,13 @@ and cache hydration feed it. Its coverage is independent of the galaxy store.
 **Galaxy:** the PostgreSQL schema `galaxy` holds everything public that dumps and
 EDDN messages report, in typed tables with one set of rules for a merge.
 [Galaxy storage](design/GALAXY-STORAGE.md) describes them. The
-[model crate](../edda-galaxy-model) has the names, codes and units, and
+[model crate](../edd-galaxy-model) has the names, codes and units, and
 [reads both sources](design/GALAXY-SOURCES.md) into them. The
-[store crate](../edda-galaxy-store) is the only writer, and the
-[search crate](../edda-galaxy-search)
+[store crate](../edd-galaxy-store) is the only writer, and the
+[search crate](../edd-galaxy-search)
 [answers questions](design/GALAXY-STORAGE.md#searches). None of them reads the
 private `Market.json` history. The schema `edda_galaxy` beside it has only the
-[state of the programs](../edda-galaxy/README.md): import progress, coverage,
+[state of the programs](../edd-galaxy/README.md): import progress, coverage,
 worker status, query performance and the map tiles.
 
 ## Evidence discipline

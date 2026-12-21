@@ -88,9 +88,9 @@ the existing managed-role audit remain explicit operator work.
 ## Evidence and cost
 
 ```sh
-cargo test -p edda-catalog --test tier_projection --test tier_upgrade -- --ignored
-cargo test -p edda-runtime --test tier_projection -- --ignored
-cargo test -p edda-search --test spatial_plan -- --ignored --nocapture
+cargo test -p edd-catalog --test tier_projection --test tier_upgrade -- --ignored
+cargo test -p edd-runtime --test tier_projection -- --ignored
+cargo test -p edd-search --test spatial_plan -- --ignored --nocapture
 ```
 
 The disposable proofs cover both import orders, differing composition and

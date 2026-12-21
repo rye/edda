@@ -1,0 +1,17 @@
+[package]
+name = "edd-sources"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+edd-domain = { path = "../edd-domain" }
+memchr.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+smallvec.workspace = true

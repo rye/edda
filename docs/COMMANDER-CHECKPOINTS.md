@@ -2,8 +2,8 @@
 
 Status: verified operator foundation with an explicitly selected SQL API branch.
 The default ingestion API still uses its filesystem Store. Pure reduction and
-checkpoint encoding now live in `edda-commander-state`, reexported through
-`edda-commander`; archive codecs live in `edda-journal-archive`. The optional SQL
+checkpoint encoding now live in `edd-commander-state`, reexported through
+`edd-commander`; archive codecs live in `edd-journal-archive`. The optional SQL
 branch passes real HTTP/audience/recovery proofs. No live migration, role,
 credential, raw archive or server setting was changed by these proofs.
 
@@ -41,12 +41,12 @@ parser/reducer versions. Rejected audits do not strip or repair grants.
 The existing operator executable composes the workflow:
 
 ```text
-edda-catalog-cli --database <isolated-edda-db> runtime commander configure --profile-file <private-profile.json> --role-file <private-roles.json>
-edda-catalog-cli --database <isolated-edda-db> runtime commander bootstrap --archive-dir <offline-raw-dir> --max-seconds 60
-edda-catalog-cli --database <isolated-edda-db> runtime commander new-generation
-edda-catalog-cli --database <isolated-edda-db> runtime commander rebuild --archive-dir <offline-raw-dir> --generation-id <new-id> --max-seconds 60
-edda-catalog-cli --database <isolated-edda-db> runtime commander activate --generation-id <new-id> [--expected-active <previous-id>]
-edda-catalog-cli --database <isolated-edda-db> runtime commander audit
+edd-catalog-cli --database <isolated-edd-db> runtime commander configure --profile-file <private-profile.json> --role-file <private-roles.json>
+edd-catalog-cli --database <isolated-edd-db> runtime commander bootstrap --archive-dir <offline-raw-dir> --max-seconds 60
+edd-catalog-cli --database <isolated-edd-db> runtime commander new-generation
+edd-catalog-cli --database <isolated-edd-db> runtime commander rebuild --archive-dir <offline-raw-dir> --generation-id <new-id> --max-seconds 60
+edd-catalog-cli --database <isolated-edd-db> runtime commander activate --generation-id <new-id> [--expected-active <previous-id>]
+edd-catalog-cli --database <isolated-edd-db> runtime commander audit
 ```
 
 Use an explicit operator connection to an isolated dedicated database. A profile
@@ -118,10 +118,10 @@ SSE or speech during replay and introduces no public-catalog writes.
 Acceptance:
 
 ```text
-cargo test -p edda-commander
-cargo test -p edda-commander -- --ignored
-cargo test -p edda-runtime --test commander_profile -- --ignored
-cargo test -p edda-ingest-api --bins
+cargo test -p edd-commander
+cargo test -p edd-commander -- --ignored
+cargo test -p edd-runtime --test commander_profile -- --ignored
+cargo test -p edd-ingest-api --bins
 ```
 
 The isolated proof uses 305 mixed legacy/batch records, a checkpoint interruption
@@ -187,7 +187,7 @@ quotas, free-space/RSS measurements or an adjustable live capacity policy.
 
 ## Explicit SQL API branch
 
-`edda-ingest-api --commander-sql-config /private/sql-api.json` selects the optional
+`edd-ingest-api --commander-sql-config /private/sql-api.json` selects the optional
 branch alongside the existing data directory, commander/collector IDs and three
 HTTP audience credential files. The config must be a private regular file without
 symlinks/hard links, at most 16 KiB. Its JSON fields are:
@@ -197,7 +197,7 @@ version: 1
 authority: complete ApiAuthority object returned by prepare-api, unchanged
 socket_dir: absolute local PostgreSQL Unix socket directory
 port: explicit PostgreSQL port
-database: explicit dedicated Edda database
+database: explicit dedicated Eddington database
 writer: { username: dedicated ingest LOGIN, password_file: absolute private file or null }
 reader: { username: separate reader LOGIN, password_file: absolute private file or null }
 interest: { username: separate interest LOGIN, password_file: absolute private file or null }
@@ -236,8 +236,8 @@ history. Exploration snapshots clear stale eligibility while incomplete. This
 does not establish automatic speech in ChatGPT or any particular voice client.
 
 ```text
-cargo test -p edda-runtime --test commander_online -- --ignored
-cargo test -p edda-runtime --test commander_online_review -- --ignored
+cargo test -p edd-runtime --test commander_online -- --ignored
+cargo test -p edd-runtime --test commander_online_review -- --ignored
 ```
 
 Owned subprocesses exit at five durability boundaries (SQL prepare, metadata

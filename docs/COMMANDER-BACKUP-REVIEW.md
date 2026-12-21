@@ -1,12 +1,12 @@
 # Commander backup audit review
 
-`edda-runtime/tests/commander_backup_review.rs` independently checks the
+`edd-runtime/tests/commander_backup_review.rs` independently checks the
 commander-owned read-only backup audit. All inputs are synthetic, in an owned
 PostgreSQL cluster and private temporary raw archive. These Unix-only tests are
 ignored during ordinary test runs:
 
 ```sh
-cargo test -p edda-runtime --test commander_backup_review -- --ignored
+cargo test -p edd-runtime --test commander_backup_review -- --ignored
 ```
 
 The supported source scope is an explicitly prepared migration-27 authority

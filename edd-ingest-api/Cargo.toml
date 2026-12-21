@@ -1,0 +1,58 @@
+[package]
+name = "edd-ingest-api"
+default-run = "edd-ingest-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+edd-galaxy-sync = { path = "../edd-galaxy-sync" }
+edd-galaxy = { path = "../edd-galaxy" }
+edd-galaxy-model = { path = "../edd-galaxy-model" }
+edd-galaxy-search = { path = "../edd-galaxy-search" }
+edd-galaxy-store = { path = "../edd-galaxy-store" }
+edd-pg-session = { path = "../edd-pg-session" }
+edd-catalog = { path = "../edd-catalog" }
+edd-config = { path = "../edd-config" }
+edd-eddn = { path = "../edd-eddn" }
+anyhow.workspace = true
+percent-encoding = "2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+axum = { workspace = true, features = ["ws"] }
+clap.workspace = true
+edd-domain = { path = "../edd-domain" }
+edd-files = { path = "../edd-files" }
+edd-http = { path = "../edd-http" }
+edd-commander = { path = "../edd-commander" }
+edd-journal-archive = { path = "../edd-journal-archive" }
+edd-runtime = { path = "../edd-runtime" }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+sha2.workspace = true
+edd-announcements = { path = "../edd-announcements" }
+edd-events = { path = "../edd-events" }
+edd-exploration = { path = "../edd-exploration" }
+edd-journal-protocol.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+reqwest.workspace = true
+getrandom = "0.4"
+libc = "0.2"
+
+[dev-dependencies]
+flate2 = "1"
+zeromq = "0.6"
+edd-galaxy-contract = { path = "../edd-galaxy-contract" }
+edd-collector = { path = "../edd-collector" }
+edd-test-support = { path = "../edd-test-support" }
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+tokio-tungstenite = "0.29"
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

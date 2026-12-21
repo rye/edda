@@ -1,15 +1,15 @@
 # Local Rust maintenance
 
-`edda-admin` in the ingestion API package replaces `create-dev-token.py` and
+`edd-admin` in the ingestion API package replaces `create-dev-token.py` and
 `read-commander.py`. It opens no database, starts no service and changes no host
-configuration. Existing server invocations still select `edda-ingest-api` by
+configuration. Existing server invocations still select `edd-ingest-api` by
 default when the package has multiple binaries.
 
 Create independent local credential files explicitly:
 
 ```sh
-cargo run --quiet -p edda-ingest-api --bin edda-admin -- create-token .edda/collector.token
-cargo run --quiet -p edda-ingest-api --bin edda-admin -- create-token .edda/reader.token
+cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/collector.token
+cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/reader.token
 ```
 
 The command uses 32 OS-random bytes, encoded as 64 hexadecimal characters. It
@@ -23,8 +23,8 @@ only the collector credential belongs on the game PC.
 Read a selected private projection using the separate reader credential:
 
 ```sh
-cargo run --quiet -p edda-ingest-api --bin edda-admin -- read-commander \
-  --server http://127.0.0.1:8733 --token-file .edda/reader.token --allow-insecure-http
+cargo run --quiet -p edd-ingest-api --bin edd-admin -- read-commander \
+  --server http://127.0.0.1:8733 --token-file .eddington/reader.token --allow-insecure-http
 ```
 
 The default is commander context; choose `--inventory` or `--opportunities` for
@@ -40,7 +40,7 @@ an explicit local private read, not a public export or logging interface. It
 never submits hydration, writes commander state or contacts a source provider.
 
 ```sh
-cargo test -p edda-ingest-api --test maintenance
+cargo test -p edd-ingest-api --test maintenance
 ```
 
 Tests use generated temporary files and synthetic local HTTP responses. They

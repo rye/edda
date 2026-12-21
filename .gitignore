@@ -1,10 +1,13 @@
 /target/
-/.edda/
+/.eddington/
 *.token
 __pycache__/
 config.toml
 .config.toml.migrating-*
 /.env
+/eddington.toml
+/apps/edd-ui/node_modules/
+/apps/edd-ui/dist/
+/.edda/
 /edda.toml
 /apps/edda-ui/node_modules/
-/apps/edda-ui/dist/

@@ -11,7 +11,7 @@ malformed and future events, an authoritative recovery snapshot and a partial
 tail. Its independent material expectation is 1,978 iron units.
 
 ```sh
-cargo test --offline -p edda-ingest-api --test sql_process \
+cargo test --offline -p edd-ingest-api --test sql_process \
   history_replay::bounded_history_replay_preserves_raw_and_full_checkpoint_through_crash \
   -- --ignored --exact --nocapture
 ```
@@ -22,9 +22,9 @@ The optional report path must also be absolute; it is created exclusively with
 Unix 0600 permissions and never overwrites an existing report.
 
 ```sh
-EDDA_SQL_REPLAY_JOURNAL_DIR=/absolute/copied-journals \
-EDDA_SQL_REPLAY_REPORT=/absolute/private-results/new-sql-report.json \
-cargo test --offline -p edda-ingest-api --test sql_process \
+EDDINGTON_SQL_REPLAY_JOURNAL_DIR=/absolute/copied-journals \
+EDDINGTON_SQL_REPLAY_REPORT=/absolute/private-results/new-sql-report.json \
+cargo test --offline -p edd-ingest-api --test sql_process \
   history_replay::bounded_history_replay_preserves_raw_and_full_checkpoint_through_crash \
   -- --ignored --exact --nocapture
 ```
@@ -83,7 +83,7 @@ passed. The latest run elapsed 144.165 seconds; this is not a controlled benchma
 All eight SQL API process tests and scoped strict Clippy passed as well.
 
 Latest private evidence:
-`.edda/results/journal-sql-body-receipts-v2-2026-10-31.json` and its matching
+`.eddington/results/journal-sql-body-receipts-v2-2026-10-31.json` and its matching
 `.log`, plus `body-receipt-sql-process-2026-10-31.log` in the same directory.
 The earlier `journal-sql-history-2026-10-31` reports retain the pre-receipt slice
 evidence; their schema1 size field has the limitation described above.
@@ -101,12 +101,12 @@ A second explicit process test extends the same replay with the real offline
 backup, quarantined restore and physical-rebind workflows:
 
 ```sh
-cargo test --offline -p edda-ingest-api --test sql_process \
+cargo test --offline -p edd-ingest-api --test sql_process \
   history_replay::bounded_history_backup_restore_preserves_checkpoint_and_resumes_once \
   -- --ignored --exact --nocapture
 ```
 
-The same absolute `EDDA_SQL_REPLAY_JOURNAL_DIR` and exclusive private report
+The same absolute `EDDINGTON_SQL_REPLAY_JOURNAL_DIR` and exclusive private report
 options select copied input. The default remains synthetic. The recovery variant
 requires room for one additional record within the existing 100,000-record
 profile; it never raises capacity to admit that generated proof record. The
@@ -138,14 +138,14 @@ The 36-file / 33,369-record copied history passed this complete path with its
 10 closed target roles, exact checkpoint/raw preservation, verified quarantine,
 explicit rebind and exactly-once post-restore collection. Elapsed time was
 213.111 seconds under concurrent work, not a controlled benchmark. Private
-report: `.edda/results/journal-sql-backup-recovery-2026-10-31.json`, with the matching
+report: `.eddington/results/journal-sql-backup-recovery-2026-10-31.json`, with the matching
 `.log`. The default synthetic recovery proof also passes.
 
 The format4 source-CONNECT variant passed again with the same 33,369 records,
 709,620-byte checkpoint and 131 artifacts. Three explicit source service grants
 were audited and source database ACLs remained unchanged; target logins/access
 were not restored. Its private aggregate report is
-`.edda/results/journal-sql-service-connect-recovery-2026-10-31.json` (matching
+`.eddington/results/journal-sql-service-connect-recovery-2026-10-31.json` (matching
 `.log`); elapsed time was 231.585 seconds under concurrent verification.
 
 This extends representative copied-history recovery evidence within unchanged
@@ -156,7 +156,7 @@ live restore.
 
 All nine owned SQL API process cases and strict test-target Clippy pass with
 the recovery variant. Regression log:
-`.edda/results/sql-history-recovery-process-2026-10-31.log`.
+`.eddington/results/sql-history-recovery-process-2026-10-31.log`.
 
 ## Actual thin collector to SQL authority
 
@@ -164,16 +164,16 @@ A separate process variant uses the real collector's capture, spool, cursor,
 batch construction and receipt handling rather than harness-created HTTP batches:
 
 ```sh
-cargo build --offline -p edda-collector --bin edda-collector
-cargo test --offline -p edda-ingest-api --test sql_process \
+cargo build --offline -p edd-collector --bin edd-collector
+cargo test --offline -p edd-ingest-api --test sql_process \
   history_replay::collector::actual_collector_preserves_history_and_restart_never_reuploads \
   -- --ignored --exact --nocapture
 ```
 
 The default uses the same 1,033-record synthetic source, including exact CRLF,
 unsigned identifiers, malformed/unknown complete lines and an incomplete tail.
-The existing absolute `EDDA_SQL_REPLAY_JOURNAL_DIR` and exclusive private
-`EDDA_SQL_REPLAY_REPORT` options explicitly select copied input/report output.
+The existing absolute `EDDINGTON_SQL_REPLAY_JOURNAL_DIR` and exclusive private
+`EDDINGTON_SQL_REPLAY_REPORT` options explicitly select copied input/report output.
 Neither option defaults to live journals or credentials.
 
 The fixture initializes one new collector stream through the normal local Store,
@@ -204,7 +204,7 @@ retains 131 artifacts and a 709,620-byte checkpoint, with zero incomplete tail
 bytes and no restart reupload. It read 20,103,953 source bytes in 36 files and
 elapsed 226.635 seconds under concurrent work, not a controlled benchmark.
 Private aggregate evidence:
-`.edda/results/journal-sql-actual-collector-2026-10-31.json` and matching `.log`.
+`.eddington/results/journal-sql-actual-collector-2026-10-31.json` and matching `.log`.
 All ten SQL API process cases, strict SQL test-target Clippy and architecture
 checks pass. All 33 collector local/process/TLS cases also pass; logs:
 `sql-collector-regression-2026-10-31.log` and
@@ -217,8 +217,8 @@ format4 capture, closed quarantine restore and explicit physical rebind used by
 the earlier recovery harness:
 
 ```sh
-cargo build --offline -p edda-collector --bin edda-collector
-cargo test --offline -p edda-ingest-api --test sql_process \
+cargo build --offline -p edd-collector --bin edd-collector
+cargo test --offline -p edd-ingest-api --test sql_process \
   history_replay::collector::actual_collector_history_survives_backup_restore_rebind_and_one_delta \
   -- --ignored --exact --nocapture
 ```
@@ -249,10 +249,10 @@ source CONNECT grants with unchanged source database ACL, ten closed target
 roles, no copied service logins, no activation and one exactly-once generated
 delta. Elapsed time was 313.600 seconds under concurrent work, not a benchmark.
 Private evidence:
-`.edda/results/journal-sql-collector-full-recovery-2026-10-31.json` and matching
+`.eddington/results/journal-sql-collector-full-recovery-2026-10-31.json` and matching
 `.log`. All eleven SQL API process regressions, architecture checks and strict
 SQL test-target Clippy pass; regression log:
-`.edda/results/sql-collector-full-recovery-regression-2026-10-31.log`.
+`.eddington/results/sql-collector-full-recovery-regression-2026-10-31.log`.
 
 The final [companion format5](BACKUP-COMPANION-RECOVERY.md) follow-up passes the
 same 36 files / 33,369 records with two latest companion files and two immutable
@@ -260,6 +260,6 @@ market observations submitted through HTTP. All 131 raw artifacts, checkpoint
 bytes (709,620), companion payload/receipt bytes, closed roles and source ACLs
 survive backup/restore/rebind, followed by one delta applied once. Elapsed time
 was 330.709 seconds under concurrent work. Private report/log:
-`.edda/results/companion-backup-full-collector-recovery-2026-10-31.{json,log}`.
+`.eddington/results/companion-backup-full-collector-recovery-2026-10-31.{json,log}`.
 This closes the format5 copied-history acceptance gap without establishing
 loss/handover, native Windows or representative resource-pressure acceptance.

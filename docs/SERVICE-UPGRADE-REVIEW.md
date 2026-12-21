@@ -1,13 +1,13 @@
 # Older service-profile upgrade review
 
-`edda-runtime/tests/service_upgrade_review.rs` installs the actual
+`edd-runtime/tests/service_upgrade_review.rs` installs the actual
 versioned SQL through migration 15 or 19 into an owned PostgreSQL cluster, with
 matching migration checksums. It then binds six conservative roles with public
 reads and only already-installed closed capabilities. It does not create a
 current schema and delete selected functions to imitate an older installation.
 
 ```sh
-cargo test -p edda-runtime --test service_upgrade_review -- --ignored
+cargo test -p edd-runtime --test service_upgrade_review -- --ignored
 ```
 
 The three ignored Unix-only cases establish:

@@ -1,0 +1,23 @@
+[package]
+name = "edd-galaxy-search"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+edd-galaxy-model = { path = "../edd-galaxy-model" }
+schemars = { version = "1.2", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+chrono = "0.4"
+edd-galaxy-store = { path = "../edd-galaxy-store" }
+edd-test-support = { path = "../edd-test-support" }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

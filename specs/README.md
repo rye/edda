@@ -1,4 +1,4 @@
-# Edda specifications
+# Eddington specifications
 
 The [architectural boundary specification](architecture/SPEC.md) is the entry point and records confirmed decisions, proposed component names, dependency rules and remaining questions.
 

@@ -28,7 +28,7 @@ that every demo alteration, remix, cover or live improvisation has been examined
 The instrumental-looking entries were not independently auditioned. Some older
 Bandcamp pages identify the song but do not publish lyrics, so do not cite those
 pages alone as proof of a phrase inside a song. Raw downloaded text and the
-coverage receipt stay in ignored `.edda/research/gizzard-places/`; tracked
+coverage receipt stay in ignored `.eddington/research/gizzard-places/`; tracked
 documentation contains names, source pointers and analysis only.
 
 ## Additional candidates beyond the first proposed layout

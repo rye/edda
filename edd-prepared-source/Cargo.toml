@@ -1,0 +1,22 @@
+[package]
+name = "edd-prepared-source"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+edd-domain = { path = "../edd-domain" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+uuid.workspace = true

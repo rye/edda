@@ -1,6 +1,6 @@
 # Galaxy sync CLI
 
-`edda-galaxy-sync` separates always-on EDDN capture from PostgreSQL projection,
+`edd-galaxy-sync` separates always-on EDDN capture from PostgreSQL projection,
 streaming Spansh imports, archive gap fill, and manual catch-up. Use a dedicated
 writer connection URL via `DATABASE_URL`. No command starts the API.
 
@@ -10,10 +10,10 @@ schema `galaxy`. The schema `edda_galaxy` holds progress, status, receipts, map
 tiles and query performance. Coverage depends on published observations.
 
 ```sh
-cargo build -p edda-galaxy-sync
+cargo build -p edd-galaxy-sync
 # In examples SYNC is the built binary, ROOT is a private operational directory.
-SYNC=target/debug/edda-galaxy-sync
-ROOT=.edda/galaxy-sync
+SYNC=target/debug/edd-galaxy-sync
+ROOT=.eddington/galaxy-sync
 "$SYNC" --root "$ROOT" init
 "$SYNC" --root "$ROOT" configure-scope --all
 "$SYNC" --root "$ROOT" status
@@ -98,8 +98,8 @@ Choose either standalone capture or capture hosted by the ingest API.
 
 ### Upgrade notes
 
-Upgrade every binary that reads the shared `edda.toml` before adding
-`[edda-ingest-api.eddn]` or `[edda-galaxy-sync]`. Older API binaries reject the
+Upgrade every binary that reads the shared `eddington.toml` before adding
+`[edd-ingest-api.eddn]` or `[edd-galaxy-sync]`. Older API binaries reject the
 embedded capture table, and older Rust applications reject the Galaxy Sync
 section. The same applies to each capture setting added later, such as
 `storage_retry_seconds`. The API reads the capture table at startup. Capture is
@@ -108,11 +108,11 @@ The API handles SIGTERM gracefully even with capture disabled.
 
 ### API-hosted capture
 
-Run `edda-galaxy-sync --root "$ROOT" init` to initialize a new spool, then add
-the following table to the shared `edda.toml`.
+Run `edd-galaxy-sync --root "$ROOT" init` to initialize a new spool, then add
+the following table to the shared `eddington.toml`.
 
 ```toml
-[edda-ingest-api.eddn]
+[edd-ingest-api.eddn]
 spool_root = "path/to/galaxy-sync"
 endpoint = "tcp://eddn.edcd.io:9500"
 queue_bytes = 10737418240
@@ -141,7 +141,7 @@ and also includes `last_error`, which can name local paths. The status keeps
 the last error across restarts.
 
 The EDDN ingest section of the Bun dashboard's Backend page
-[judges whether capture is healthy](../apps/edda-ui/README.md#eddn-health) and,
+[judges whether capture is healthy](../apps/edd-ui/README.md#eddn-health) and,
 under **Capture on this server**, shows the embedded capture's connection, most
 recent frame, buffered bytes, loss indicators, and retry state. Both dashboards use the capture spool for the worker inspector when
 `dashboard_sync_dir` is unset. The worker inspector reports acknowledged
@@ -149,10 +149,10 @@ observations from the spool.
 
 ### Standalone capture
 
-The `listen` command reads `[edda-galaxy-sync.eddn]` from the discovered shared
+The `listen` command reads `[edd-galaxy-sync.eddn]` from the discovered shared
 file. Use `--config PATH` to choose a file explicitly, or `--no-config` to run
 with flags and defaults. Explicit `--root` and `listen` flags override the table.
-`worker` takes its root from `--root`, which defaults to `.edda/galaxy-sync`.
+`worker` takes its root from `--root`, which defaults to `.eddington/galaxy-sync`.
 If the listener's `spool_root` differs from that default, pass its resolved
 path as `--root` before the `worker` subcommand, as shown above.
 
@@ -641,7 +641,7 @@ validation. A crash or malformed/truncated stream leaves a resumable checkpoint
 behind the committed tail; merging that tail again changes nothing.
 
 A first load of a complete dump into empty tables is much faster with
-`edda-galaxy-store load`. See [galaxy import
+`edd-galaxy-store load`. See [galaxy import
 operations](../ops/galaxy-import/README.md#load-a-complete-dump-into-empty-tables).
 
 ## PostgreSQL import progress and coverage
@@ -666,7 +666,7 @@ schemas at startup.
   finished imports.
 - Disk fields report available and total bytes for the sync root and optionally
   `database_volume_path` (`--database-volume-path` or
-  `EDDA_GALAXY_DATABASE_VOLUME_PATH`). The existing `--database-volume` also
+  `EDDINGTON_GALAXY_DATABASE_VOLUME_PATH`). The existing `--database-volume` also
   supplies the telemetry path if the new option is absent. Measurements are
   local to the importer, so omit the volume setting if PostgreSQL storage is
   remote. Unavailable filesystem measurements are NULL. The database size
@@ -1206,7 +1206,7 @@ short file and asks for `--restart`.
 
 These estimates are for 190 million systems on storage that reads about 70 MB/s
 sequentially. Tile sizes come from the ignored `measure_synthetic_pyramid` test in
-`edda-galaxy`: 16 million synthetic systems with random addresses gave 18.3 bytes
+`edd-galaxy`: 16 million synthetic systems with random addresses gave 18.3 bytes
 of leaf payload and 6.4 bytes of aggregate payload per system, about 2,400 systems
 per leaf, and 27 seconds of encoding on one core. Real addresses share sector
 bits, so real leaves should be no larger. Check the heap size and the dry run's
@@ -1241,7 +1241,7 @@ happens to records without a usable one.
 ```sh
 "$SYNC" --root "$ROOT" cleanup --limit 1000
 "$SYNC" --root "$ROOT" cleanup --limit 1000 --apply
-cargo test -p edda-galaxy-sync
+cargo test -p edd-galaxy-sync
 ```
 
 Cleanup deletes only handled messages from the spool, defaults to dry run, and
@@ -1274,8 +1274,8 @@ relation directory: its heap, TOAST and indexes are counted from PostgreSQL.
 ```sh
 # Use the ORIGINAL full pin, never the rolling/archive manifest as the anchor.
 "$SYNC" --root "$ROOT" configure-budget --manifest /private/original-pinned-manifest.json \
-  --include-path "$PWD/.edda/sources" \
-  --source-path "$PWD/.edda/sources/galaxy-20261030.json.gz.part" \
+  --include-path "$PWD/.eddington/sources" \
+  --source-path "$PWD/.eddington/sources/galaxy-20261030.json.gz.part" \
   --margin-bytes 21474836480
 "$SYNC" --root "$ROOT" --database-url "$DATABASE_URL" storage-report
 ```
@@ -1378,7 +1378,7 @@ compressed frames. Neither completed artifacts nor obsolete `.part` files are
 automatically evicted. Account for these retained bytes before selecting cleanup
 policies.
 
-The opt-in PostgreSQL proof uses `edda_test_support::IsolatedPostgres`: a private
+The opt-in PostgreSQL proof uses `edd_test_support::IsolatedPostgres`: a private
 socket-only server and generated database, with explicit stop and Drop cleanup
 on errors. It never reads `DATABASE_URL` or an arbitrary test database URL.
 It exercises interrupted imports, worker ack/replay/quarantine, relation accounting,
@@ -1386,8 +1386,8 @@ partial-source reservation, and worker/capture budget refusal including periodic
 cancellation of an idle owned reader. No production database or API process is touched.
 
 ```sh
-cargo test -p edda-galaxy-sync
-cargo test -p edda-galaxy-sync -- --ignored --test-threads=3
+cargo test -p edd-galaxy-sync
+cargo test -p edd-galaxy-sync -- --ignored --test-threads=3
 cargo fmt --all -- --check
 ```
 
@@ -1416,7 +1416,7 @@ merged.
 ```
 
 Array objects, archive JSONL records and decompressed EDDN wire bytes share
-`edda_sources::parse_public_json_record`; duplicate decoded keys (including
+`edd_sources::parse_public_json_record`; duplicate decoded keys (including
 escaped spellings) are refused before `Value` can collapse them. Unknown fields
 and unsigned 64-bit identifiers survive unchanged. The source helper's maximum
 record bound applies in addition to CLI/parser transport bounds.

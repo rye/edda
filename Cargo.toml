@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["edda-*"]
+members = ["edd-*", "eddington"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,7 +14,7 @@ pedantic = { level = "warn", priority = -1 }
 anyhow = "1"
 axum = "0.8"
 clap = { version = "4", features = ["derive"] }
-edda-journal-protocol = { path = "edda-journal-protocol" }
+edd-journal-protocol = { path = "edd-journal-protocol" }
 memchr = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

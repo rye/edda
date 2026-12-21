@@ -30,7 +30,7 @@ or default operational budgets:
 ```
 
 ```sh
-edda-catalog-cli --database <dedicated-database> cache watermark-select \
+edd-catalog-cli --database <dedicated-database> cache watermark-select \
   --tier body-materials --limits-file <private-limits-file>
 ```
 
@@ -47,7 +47,7 @@ cost bounds. Source age uses the latest supplied time among affected body
 observations; any unknown time excludes that candidate. Among eligible measured
 candidates, older source time ranks first, then greater distance from the frozen
 confirmed center, then system ID. This does not turn read time or import time
-into source age, or introduce LRU evidence that Edda does not maintain.
+into source age, or introduce LRU evidence that Eddington does not maintain.
 
 The catalog-owned cost port examines the same affected body, material, parent
 and coverage tuples used by existing eviction work accounting. A SQL limit and
@@ -119,6 +119,6 @@ unfinished plan because restore invalidated resource evidence. It does not
 activate a restored service, create credentials or attest the target filesystem.
 
 ```sh
-cargo test -p edda-runtime --test watermark_selection --test watermark_selection_review --offline -- --include-ignored
-cargo clippy -p edda-cache -p edda-runtime --all-targets --offline -- -D warnings
+cargo test -p edd-runtime --test watermark_selection --test watermark_selection_review --offline -- --include-ignored
+cargo clippy -p edd-cache -p edd-runtime --all-targets --offline -- -D warnings
 ```

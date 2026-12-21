@@ -1,6 +1,6 @@
 # Encode measured height bands in Explorer aggregates
 
-Proposed change. The [tile codec](../../edda-galaxy/src/explorer.rs)
+Proposed change. The [tile codec](../../edd-galaxy/src/explorer.rs)
 stores a mean and standard deviation of Y for each occupied X/Z cell.
 The renderer cannot tell two layers apart from a single cloud with the
 same moments. For example, half the systems at each of ±600 ly have
@@ -33,7 +33,7 @@ alongside [format 1](../design/GALAXY-EXPLORER.md). Keep format 1 readable.
   with expected values for Rust and TypeScript. Reject out-of-order or
   repeated bands, inconsistent totals, overflow, truncation and oversized
   payloads before allocating from untrusted lengths.
-- [Rust tests](../../edda-galaxy/src/explorer_tests.rs) verify round trips,
+- [Rust tests](../../edd-galaxy/src/explorer_tests.rs) verify round trips,
   merging and bounded decompression. Record raw and gzip bytes for sparse
   and fully occupied fixtures. Existing format 1 fixtures still pass.
 

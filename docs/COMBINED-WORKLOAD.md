@@ -9,8 +9,8 @@ database, download provider data, read live journals or change running services.
 Build the local siblings explicitly, then select the ignored proof:
 
 ```sh
-cargo build -p edda-ingest-api -p edda-collector -p edda-importer --bins
-cargo test -p edda-runtime --test combined_workload -- --ignored --nocapture
+cargo build -p edd-ingest-api -p edd-collector -p edd-importer --bins
+cargo test -p edd-runtime --test combined_workload -- --ignored --nocapture
 ```
 
 The test locates already built binaries using offline Cargo metadata. It never
@@ -87,7 +87,7 @@ material units without duplicate reduction. Secret checks, stopped child handles
 and complete fixture removal are required before reporting success.
 
 ```sh
-cargo test -p edda-runtime --test combined_workload recovery::importer_crash_does_not_block_private_receipt_or_public_reads -- --include-ignored --nocapture
+cargo test -p edd-runtime --test combined_workload recovery::importer_crash_does_not_block_private_receipt_or_public_reads -- --include-ignored --nocapture
 ```
 
 This has a 60-second outer deadline and bounded observation/recovery waits. It
@@ -102,7 +102,7 @@ public material results after completion.
 ## Resource pause while receipt and reads continue
 
 ```sh
-cargo test --offline -p edda-runtime --test combined_workload pressure:: \
+cargo test --offline -p edd-runtime --test combined_workload pressure:: \
   -- --include-ignored --test-threads=1 --nocapture
 ```
 
@@ -139,7 +139,7 @@ source remains intact. This preserves explicit expiry/recovery during pressure.
 All six combined cases (two measurements, importer crash, both pressure cases
 and CPU-parser unit), six durable queue cases, scoped runtime/importer/bounds/
 transaction regressions and strict ingestion/runtime Clippy pass. Evidence:
-`.edda/results/combined-resource-pause-2026-10-31.log`,
+`.eddington/results/combined-resource-pause-2026-10-31.log`,
 `resource-pause-combined-regression-2026-10-31.log`,
 `resource-pause-durable-regression-2026-10-31.log` and
 `resource-pause-runtime-regression-2026-10-31.log` in the same directory.
@@ -147,7 +147,7 @@ transaction regressions and strict ingestion/runtime Clippy pass. Evidence:
 ## Extractor OS write failure and explicit recovery
 
 ```sh
-cargo test --offline -p edda-runtime --test combined_workload \
+cargo test --offline -p edd-runtime --test combined_workload \
   storage_failure::extractor_write_failure_preserves_reservation_and_private_progress_then_recovers \
   -- --ignored --exact --nocapture
 ```
@@ -177,14 +177,14 @@ power loss or Windows. It publishes no performance artifact.
 
 The focused proof, all seven combined cases, four acquisition/registration
 regressions and strict combined-test Clippy pass with freshly built siblings.
-Private logs: `.edda/results/combined-extractor-write-failure-2026-10-31.log`,
+Private logs: `.eddington/results/combined-extractor-write-failure-2026-10-31.log`,
 `combined-storage-failure-regression-2026-10-31.log` and
 `storage-failure-acquisition-regression-2026-10-31.log` in the same directory.
 
 ## Native PostgreSQL temporary-file failure
 
 ```sh
-cargo test --offline -p edda-runtime --test combined_workload \
+cargo test --offline -p edd-runtime --test combined_workload \
   recovery::temporary_file_limit_failure_rolls_back_and_same_worker_recovers \
   -- --ignored --exact --nocapture
 ```
@@ -215,7 +215,7 @@ ENOSPC, failed fsync, power loss or Windows behavior.
 
 Both focused recovery cases and all eight combined cases pass with rebuilt
 siblings, strict combined-test Clippy and architecture checks. Private logs:
-`.edda/results/combined-postgres-temp-failure-2026-10-31.log` and
+`.eddington/results/combined-postgres-temp-failure-2026-10-31.log` and
 `combined-native-temp-regression-2026-10-31.log` in the same results directory.
 
 ## What is measured
@@ -256,8 +256,8 @@ and graceful cleanup afterward are outside the measured interval.
 
 Only after correctness checks, successful child shutdown and verified removal
 of the owned fixture does the proof atomically replace
-`.edda/results/combined-runtime-sample.json` for legacy mode or
-`.edda/results/combined-sql-runtime-sample.json` for SQL mode. Schema2 records
+`.eddington/results/combined-runtime-sample.json` for legacy mode or
+`.eddington/results/combined-sql-runtime-sample.json` for SQL mode. Schema2 records
 the selected authority mode explicitly. The bounded aggregate artifact
 contains no credentials, raw records, public/private names, paths, centers,
 database names, PIDs or command lines. A failed run does not publish a new

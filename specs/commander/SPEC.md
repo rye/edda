@@ -6,8 +6,8 @@ read/ingest/interest sessions and quarantined backup/rebind proofs. Default live
 authority is unchanged. Collector handover, database/OS credential integration,
 million-record and target-platform acceptance remain incomplete. Explicit
 [HTTP credential overlap](../../docs/HTTP-CREDENTIAL-ROTATION.md) now supports
-bounded audience-specific rotation, including previous-reader SSE expiry. Package: `edda-commander`;
-executable: `edda-ingest-api`. See [acceptance](../../docs/CORE-ACCEPTANCE.md).
+bounded audience-specific rotation, including previous-reader SSE expiry. Package: `edd-commander`;
+executable: `edd-ingest-api`. See [acceptance](../../docs/CORE-ACCEPTANCE.md).
 
 Optional derived-generation lifecycle now includes audited retired-payload
 reclamation and [abandoned-build abort](../../docs/COMMANDER-ABANDONED-BUILDS.md).
@@ -25,9 +25,9 @@ completeness or receipt evidence.
 
 Own configured commander identity, collector enrollment, durable raw-record deduplication/order, journal parsing/normalization and server-side reducer, current confirmed location, engineering-material inventory, freshness and minimal geographic interest. Own private event retention and replay checkpoints. No provider catalog ingestion or automatic private-to-public promotion occurs here.
 
-Within this logical owner, `edda-commander-state` contains pure reduction and
-bounded checkpoint codecs, and `edda-journal-archive` contains raw stored-record
-types, capped codecs and generic readers. `edda-commander` retains SQL, locks,
+Within this logical owner, `edd-commander-state` contains pure reduction and
+bounded checkpoint codecs, and `edd-journal-archive` contains raw stored-record
+types, capped codecs and generic readers. `edd-commander` retains SQL, locks,
 physical authority and recovery/publication policy. The API and optional mirror
 share the archive format without acquiring each other's authority; existing
 commander reexports remain compatible.
@@ -75,7 +75,7 @@ Verify concurrent duplicates, out-of-order batches, missing sequence, reducer cr
 
 ## Optional private SQL mirror
 
-The next sample-first increment adds a separate `edda-journal-projector` workflow, described in [private projection](../../docs/PRIVATE-JOURNAL-PROJECTION.md). It reads the durable filesystem archive and mirrors exact raw facts plus parsed JSON into `edda_private`, with a per-collector/stream contiguous checkpoint committed atomically with each bounded fact batch. Live SSE delivery is not its replay source. Restart/retry cannot skip gaps or silently rewrite earlier facts.
+The next sample-first increment adds a separate `edd-journal-projector` workflow, described in [private projection](../../docs/PRIVATE-JOURNAL-PROJECTION.md). It reads the durable filesystem archive and mirrors exact raw facts plus parsed JSON into `edda_private`, with a per-collector/stream contiguous checkpoint committed atomically with each bounded fact batch. Live SSE delivery is not its replay source. Restart/retry cannot skip gaps or silently rewrite earlier facts.
 
 This is a raw-fact mirror, not a second authoritative commander/inventory reducer. The existing server projection remains the API source, and private position observations do not enter the public system catalog. No archive deletion, expiry or user-server restart is authorized by the projector's normal operation.
 

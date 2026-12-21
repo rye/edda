@@ -1,0 +1,79 @@
+[reader]
+server = "http://127.0.0.1:8733"
+token_file = "path/to/reader.token"
+allow_insecure_http = true
+
+[catalog]
+database = "example_catalog_db"
+user = "example_catalog_reader"
+
+# Optional demand endpoint. Remove this section if demand is disabled.
+[demand]
+server = "http://127.0.0.1:8734"
+token_file = "path/to/demand.token"
+namespace = "example-mcp"
+allow_loopback_http = true
+
+[management]
+database = "example_management_db"
+
+[edd-ingest-api]
+bind = "127.0.0.1:8733"
+data_dir = "path/to/server-data"
+token_file = "path/to/collector.token"
+reader_token_file = "path/to/reader.token"
+collector_id = "example-collector"
+# dashboard_database = "example_dashboard_db"
+# dashboard_maintenance_user = "example_dashboard_operator"
+# galaxy_database = "example_galaxy_db"
+# galaxy_user = "example_galaxy_reader"
+
+# Optional embedded capture. Initialize the spool before enabling the table.
+# The same keys work under [edd-galaxy-sync.eddn] for standalone listen.
+# [edd-ingest-api.eddn]
+# spool_root = "path/to/galaxy-sync"
+# endpoint = "tcp://eddn.edcd.io:9500"
+# queue_bytes = 10737418240
+# reserve_bytes = 1073741824
+# max_record_bytes = 16777216
+# storage_retry_seconds = 300
+
+# Optional Bun dashboard. See apps/edd-ui/README.md.
+# [edd-ui]
+# bind = "127.0.0.1:8740"
+# upstream = "http://127.0.0.1:8733"
+# dashboard_dir = "edd-ingest-api/src/dashboard"
+# reader_token_file = "path/to/reader.token"
+# Default: true when bind is a loopback address, otherwise false.
+# dashboard_trusted_devices = true
+# dashboard_database = "example_dashboard_db"
+# dashboard_maintenance_user = "example_dashboard_operator"
+# dashboard_database_host = "127.0.0.1"
+# dashboard_database_port = 5432
+
+[edd-mcp-server]
+# Reader, catalog, and demand defaults come from the connection tables above.
+# demand_namespace = "example-mcp"
+
+[edd-events-client]
+state_dir = "path/to/events-state"
+# events = ["Touchdown", "Docked"]
+
+[edd-collector]
+server = "http://127.0.0.1:8733"
+allow_insecure_http = true
+collector_id = "example-collector"
+journal_dir = "path/to/journals"
+state_dir = "path/to/collector-state"
+token_file = "path/to/collector.token"
+
+[edd-catalog-cli]
+# The management database defaults to the [management] value above.
+# database = "example_management_db"
+
+# Optional scheduled Spansh maintenance. Initialize and configure this root
+# and apply the galaxy migrations before enabling. Uses writer DATABASE_URL.
+# [edd-ingest-api.maintenance]
+# root = ".eddington/galaxy-sync"
+# interval_seconds = 21600
+# bootstrap_month = false

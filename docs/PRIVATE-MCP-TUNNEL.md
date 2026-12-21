@@ -8,24 +8,31 @@ subscriptions and ingest API running independently.
 
 ## Prepare the Mac
 
+For an existing installation with only `.edda/`, substitute `.edda/` for
+`.eddington/` and `edda-full` for `edd-full` throughout. The script warns and
+uses the existing directory and runtime name. Rebuild and install the new
+binaries there before reconnecting. Keep the existing tunnel ID, reader token
+and runtime key. Skip the ID and credential setup steps. Creating an empty
+`.eddington/` disables the legacy directory fallback.
+
 1. In [Platform Tunnels](https://platform.openai.com/settings/organization/tunnels),
    create a dedicated tunnel in the intended organization and associate only
    the authorized private workspace. The creator needs Tunnels Read and Manage.
    The runtime principal and the person selecting the tunnel need Read and Use.
    Anyone authorized to call this server can query one commander's private data.
    Keep the connector private to that reader. Do not publish it.
-2. Install the official macOS tunnel client at `.edda/bin/tunnel-client`
+2. Install the official macOS tunnel client at `.eddington/bin/tunnel-client`
    (commands below use v0.0.18). Use a checkout path containing only letters,
    digits, slashes, dots, underscores and hyphens. From the checkout root,
    install the binaries and save the **new tunnel ID** in the ignored state
    directory. Substitute the ID below. Never use the journal tunnel's ID.
 
    ```sh
-   cargo build --locked --target-dir target -p edda-launch -p edda-mcp-server
-   mkdir -p .edda/bin/full-mcp .edda/cloud-tunnel
-   chmod 700 .edda/cloud-tunnel
-   cp target/debug/edda-launch target/debug/edda-mcp-server .edda/bin/full-mcp/
-   printf '%s\n' 'tunnel_REPLACE_ME' > .edda/cloud-tunnel/full.id
+   cargo build --locked --target-dir target -p eddington -p edd-mcp-server
+   mkdir -p .eddington/bin/full-mcp .eddington/cloud-tunnel
+   chmod 700 .eddington/cloud-tunnel
+   cp target/debug/eddington target/debug/edd-mcp-server .eddington/bin/full-mcp/
+   printf '%s\n' 'tunnel_REPLACE_ME' > .eddington/cloud-tunnel/full.id
    ```
 
 3. Reuse the file reference to the existing authorized runtime credential.
@@ -34,7 +41,7 @@ subscriptions and ingest API running independently.
    replaces the **shared** runtime file. Do not rotate a working journal key
    to add a tunnel. Never supply a key in arguments, logs, YAML or chat.
 4. Use your normal stdio configuration with the private reader in
-   `.edda/reader.token` and the restricted [catalog login](MCP-BRIDGE.md).
+   `.eddington/reader.token` and the restricted [catalog login](MCP-BRIDGE.md).
    Leave HTTP serving disabled. Keep any configured demand credential separate.
    Never use collector, database owner or admin credentials. No database port,
    public proxy, inbound firewall change or schema change is needed.
@@ -56,7 +63,7 @@ Start the managed runtime, then check its status.
 
 ```sh
 sh scripts/full-mcp-tunnel.sh connect
-.edda/bin/tunnel-client runtimes status edda-full
+.eddington/bin/tunnel-client runtimes status edd-full
 ```
 
 Use the reported loopback UI or `/health?details=true`. Look for a recent
@@ -82,8 +89,8 @@ Keep tool approval controls in place. Discovery grants no permission to execute.
    This checks what the tunnel returned. A client can still filter the result.
    Enumerate every page of the connector's actual tools, excluding other
    connectors. Save the unprefixed names as a JSON string array in the ignored
-   `.edda/cloud-tunnel/remote.json` and run
-   `python3 scripts/check-mcp-catalog.py --compare .edda/cloud-tunnel/remote.json`.
+   `.eddington/cloud-tunnel/remote.json` and run
+   `python3 scripts/check-mcp-catalog.py --compare .eddington/cloud-tunnel/remote.json`.
    Require zero missing, extra or duplicate names. Repeat after changing the
    build or optional capabilities.
 2. Through that connector call `get_commander_context` with `{}`. Check the
@@ -116,5 +123,5 @@ and tunnel grants. A failed reader preflight calls for checking the local API
 and reader setup. Fix that layer and repeat the checks.
 
 To disconnect only the full runtime, use
-`.edda/bin/tunnel-client runtimes stop edda-full`. Reconnect with the same
+`.eddington/bin/tunnel-client runtimes stop edd-full`. Reconnect with the same
 `connect` command. Avoid concurrent clients on one tunnel ID.

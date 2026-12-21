@@ -4,17 +4,17 @@ This is an opt-in, isolated acceptance proof for migration 27 and the API's
 `--commander-sql-config` path. It does not activate SQL authority for an existing
 installation. It starts an owned PostgreSQL cluster and API process, creates
 three distinct restricted SQL LOGINs and synthetic HTTP credentials, and removes
-the owned fixture on exit. No live journal, credentials, provider or Edda service
+the owned fixture on exit. No live journal, credentials, provider or Eddington service
 is read or changed. Tests are Unix-only and ignored during ordinary test runs.
 
 ```sh
-cargo test -p edda-runtime --test commander_online_review -- --ignored
-cargo test -p edda-ingest-api --test sql_process -- --ignored
+cargo test -p edd-runtime --test commander_online_review -- --ignored
+cargo test -p edd-ingest-api --test sql_process -- --ignored
 ```
 
 ## HTTP process contract
 
-`edda-ingest-api/tests/sql_process.rs` verifies:
+`edd-ingest-api/tests/sql_process.rs` verifies:
 
 | Case | Observed boundary |
 | --- | --- |
@@ -31,7 +31,7 @@ every kernel-buffer or slow-network queue overflow.
 
 ## Independent receipt authority review
 
-`edda-runtime/tests/commander_online_review.rs` uses actual restricted
+`edd-runtime/tests/commander_online_review.rs` uses actual restricted
 writer sessions and verifies exact committed-retry metadata, refusal of offline
 generation activation after online binding, sparse extents across unsigned
 sequence boundaries, metadata-only durable intents and validation rollback,
@@ -47,6 +47,6 @@ regressions rather than recorded pre-fix runtime failures.
 
 The owner separately tests crash exits at durable receipt stages, unfinished
 scratch retention, physical root/lock identity and writer-session takeover
-fences in `edda-runtime/tests/commander_online.rs`. This document does not
+fences in `edd-runtime/tests/commander_online.rs`. This document does not
 extend those checks into Windows, power-loss/filesystem durability, an automatic
 live authority handover, a cross-host rebind, or automatic speech delivery.

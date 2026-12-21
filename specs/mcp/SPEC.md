@@ -1,6 +1,6 @@
 # MCP and agent interface boundary
 
-Status: proposed contract. Package: `edda-mcp`; executable: `edda-mcp-server`.
+Status: proposed contract. Package: `edd-mcp`; executable: `edd-mcp-server`.
 
 ## Implemented local bridge proof
 

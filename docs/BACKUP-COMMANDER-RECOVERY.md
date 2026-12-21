@@ -72,7 +72,7 @@ refusal, changed snapshot failure and durable quarantine. All tests use generate
 databases and owned private archives; no live data or service is changed.
 
 ```text
-cargo test -p edda-runtime --test backup_commander -- --include-ignored
+cargo test -p edd-runtime --test backup_commander -- --include-ignored
 ```
 
 The [full copied-history SQL recovery harness](JOURNAL-SQL-REPLAY.md) now also

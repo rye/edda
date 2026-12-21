@@ -1,7 +1,7 @@
 # Prepared source format boundary
 
-`edda-prepared-source` owns the SQL-free normalized extract format shared by
-producers and readers. It depends on `edda-domain`, serialization, hashing and
+`edd-prepared-source` owns the SQL-free normalized extract format shared by
+producers and readers. It depends on `edd-domain`, serialization, hashing and
 timestamp parsing; it does not depend on SQLx, the importer, acquisition leases,
 the catalog or ingestion.
 
@@ -13,7 +13,7 @@ cooperative callbacks can reject work around IO and row processing. They do not
 interrupt an already blocked operating-system read. A stream error is terminal;
 the reader neither resynchronizes nor certifies a suffix after failure.
 
-`edda-ingestion::PreparedSource` remains a public reexport. Registration,
+`edd-ingestion::PreparedSource` remains a public reexport. Registration,
 resource admission, source availability, queue wake-up and lease fencing remain
 in ingestion. Catalog readers use the shared byte reader while retaining their
 own format eligibility, privacy whitelist, tier masking, identity and projection
@@ -36,7 +36,7 @@ a manifest changes its identity; extracting the format code does not.
 
 Verification:
 
-- Four `edda-prepared-source` tests pin format 1/2 source IDs, revision fallback,
+- Four `edd-prepared-source` tests pin format 1/2 source IDs, revision fallback,
   unsigned identities, exact output bytes, terminal framing/cancellation errors,
   manifest bounds and producer encodings.
 - Ordinary catalog, ingestion and importer tests pass, including real normal and

@@ -21,7 +21,7 @@ def remove(path):
 
 
 def unit_name(entry):
-	"""`libedda_core-1a2b.rlib` -> `edda_core`, `edda-core-1a2b` -> `edda-core`."""
+	"""`libedd_core-1a2b.rlib` -> `edd_core`, `edd-core-1a2b` -> `edd-core`."""
 	stem = entry.split('.', 1)[0]
 	if stem.startswith('lib'):
 		stem = stem[3:]

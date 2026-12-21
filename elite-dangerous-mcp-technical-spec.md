@@ -1,5 +1,5 @@
-# Edda — original galaxy intelligence technical specification
-> Historical design input. The current [Edda architectural boundary specification](specs/architecture/SPEC.md)
+# Eddington — original galaxy intelligence technical specification
+> Historical design input. The current [Eddington architectural boundary specification](specs/architecture/SPEC.md)
 > and [component specs](specs/README.md) supersede conflicting initial scope and
 > boundary decisions here. In particular, stations, markets, Powerplay and
 > farming-site evidence/confirmation are deferred. Search may request bounded

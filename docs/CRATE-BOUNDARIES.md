@@ -6,15 +6,15 @@ Each component continues to own its SQL, authorization and operational policy.
 
 | Crate | Owns | Principal consumers |
 |---|---|---|
-| [edda-galaxy-model](../edda-galaxy-model/Cargo.toml) | Edda's own types for the galaxy: system addresses, generated names, vocabularies, and one report that Spansh records and EDDN messages are read into. No storage | Galaxy store |
-| [edda-galaxy-store](../edda-galaxy-store/Cargo.toml) | The typed `galaxy` schema: its installation, the first load of a complete dump, and the only writer that merges reports into it | Its own command; galaxy sync, which follows both sources; see [galaxy storage](design/GALAXY-STORAGE.md) |
-| [edda-galaxy-search](../edda-galaxy-search/Cargo.toml) | Searches and reads in the typed `galaxy` schema. It never writes | The API routes and, for the types of requests, the MCP server; see the [search guide](GALAXY-SEARCH.md) |
-| [edda-pg-session](../edda-pg-session/Cargo.toml) | Read-only PostgreSQL backend/virtual-transaction checks for idle-only and SQLx-owned-or-idle composition | Commander, runtime, ingestion, catalog, cache, search |
-| [edda-prepared-source](../edda-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
-| [edda-commander-state](../edda-commander-state/Cargo.toml) | Pure journal reduction, private location/inventory state, parser/reducer versions and bounded checkpoint codec | Commander; existing API imports through commander |
-| [edda-journal-archive](../edda-journal-archive/Cargo.toml) | Stored-record/batch values, versioned format, capped codecs, canonical artifact filenames and generic bounded reads | Commander state, commander storage, ingest API, optional private mirror |
-| [edda-http](../edda-http/Cargo.toml) | Explicit TCP bind, optional direct TLS and bounded HTTP/1 connection/header/shutdown mechanics | Ingest API and MCP HTTP server |
-| [edda-reader-client](../edda-reader-client/Cargo.toml) | Private-reader URL validation, bounded bearer-file loading and redirect-free HTTP client builder | Catalog CLI, MCP server and events client |
+| [edd-galaxy-model](../edd-galaxy-model/Cargo.toml) | Eddington's own types for the galaxy: system addresses, generated names, vocabularies, and one report that Spansh records and EDDN messages are read into. No storage | Galaxy store |
+| [edd-galaxy-store](../edd-galaxy-store/Cargo.toml) | The typed `galaxy` schema: its installation, the first load of a complete dump, and the only writer that merges reports into it | Its own command; galaxy sync, which follows both sources; see [galaxy storage](design/GALAXY-STORAGE.md) |
+| [edd-galaxy-search](../edd-galaxy-search/Cargo.toml) | Searches and reads in the typed `galaxy` schema. It never writes | The API routes and, for the types of requests, the MCP server; see the [search guide](GALAXY-SEARCH.md) |
+| [edd-pg-session](../edd-pg-session/Cargo.toml) | Read-only PostgreSQL backend/virtual-transaction checks for idle-only and SQLx-owned-or-idle composition | Commander, runtime, ingestion, catalog, cache, search |
+| [edd-prepared-source](../edd-prepared-source/Cargo.toml) | Prepared manifest/JSONL format, bounded readers/inspection, hashes, revision compatibility and encoding | Importer, ingestion, catalog |
+| [edd-commander-state](../edd-commander-state/Cargo.toml) | Pure journal reduction, private location/inventory state, parser/reducer versions and bounded checkpoint codec | Commander; existing API imports through commander |
+| [edd-journal-archive](../edd-journal-archive/Cargo.toml) | Stored-record/batch values, versioned format, capped codecs, canonical artifact filenames and generic bounded reads | Commander state, commander storage, ingest API, optional private mirror |
+| [edd-http](../edd-http/Cargo.toml) | Explicit TCP bind, optional direct TLS and bounded HTTP/1 connection/header/shutdown mechanics | Ingest API and MCP HTTP server |
+| [edd-reader-client](../edd-reader-client/Cargo.toml) | Private-reader URL validation, bounded bearer-file loading and redirect-free HTTP client builder | Catalog CLI, MCP server and events client |
 
 ```mermaid
 flowchart TD
@@ -51,7 +51,7 @@ the reservation/observation.
 
 Prepared-source SQL registration stays in ingestion; catalog identity/tier and
 public manifest privacy checks remain independent SQL boundaries. Provider
-normalization remains in `edda-sources`. BroadScan retains its capped producer
+normalization remains in `edd-sources`. BroadScan retains its capped producer
 serializer and frozen execution/admission logic. See
 [prepared-source format](PREPARED-SOURCE-FORMAT.md).
 
@@ -107,10 +107,10 @@ types and existing public reexports.
 ```sh
 cargo test --workspace --offline
 cargo clippy --workspace --all-targets --offline -- -D warnings
-cargo test -p edda-runtime --test operator_transaction_review --test acquisition_renewal_review --test commander_online --test commander_online_review --test backup_rebind --test backup_lifecycle -- --include-ignored
-cargo test -p edda-catalog -p edda-ingestion -p edda-cache -p edda-search --tests -- --include-ignored
-cargo test -p edda-ingest-api --test credential_audiences --test ingress --test journal_process --test sql_process -- --include-ignored
-cargo test -p edda-mcp-server --test http_transport -- --include-ignored
+cargo test -p edd-runtime --test operator_transaction_review --test acquisition_renewal_review --test commander_online --test commander_online_review --test backup_rebind --test backup_lifecycle -- --include-ignored
+cargo test -p edd-catalog -p edd-ingestion -p edd-cache -p edd-search --tests -- --include-ignored
+cargo test -p edd-ingest-api --test credential_audiences --test ingress --test journal_process --test sql_process -- --include-ignored
+cargo test -p edd-mcp-server --test http_transport -- --include-ignored
 ```
 
 These changes introduce no new schema migration, live credential, backend

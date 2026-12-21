@@ -6,8 +6,8 @@ operator command enrolls those identities after profile setup. Service startup
 never enrolls a login, migrates SQL, or repairs grants.
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime commander authorize-login \
-  --login edda_private_reader_service --capability reader \
+cargo run --quiet -p edd-catalog-cli -- runtime commander authorize-login \
+  --login edd_private_reader_service --capability reader \
   --expected-profile-id PROFILE_UUID
 ```
 
@@ -47,17 +47,17 @@ database whose CONNECT grants remain closed. [HTTP bearer overlap](HTTP-CREDENTI
 workflow. Database-password rotation, collector handover and production
 activation remain separate contracts.
 
-The [owned real-login tests](../edda-runtime/tests/commander_enrollment.rs)
+The [owned real-login tests](../edd-runtime/tests/commander_enrollment.rs)
 cover all three scopes, idempotence, NULL password storage, unchanged database
 ACL/profile, atomic refusals, and caller transaction integrity. The actual
 [SQL HTTP process proof](COMMANDER-HTTP-ACCEPTANCE.md) now uses this enrollment
 helper for its three service identities and still passes all four scenarios.
 
 ```sh
-cargo test -p edda-runtime --test commander_enrollment -- --include-ignored
-cargo test -p edda-runtime --test commander_enrollment_review -- --include-ignored
-cargo test -p edda-catalog-cli --test commander_enrollment -- --include-ignored
-cargo test -p edda-ingest-api --test sql_process -- --include-ignored
+cargo test -p edd-runtime --test commander_enrollment -- --include-ignored
+cargo test -p edd-runtime --test commander_enrollment_review -- --include-ignored
+cargo test -p edd-catalog-cli --test commander_enrollment -- --include-ignored
+cargo test -p edd-ingest-api --test sql_process -- --include-ignored
 ```
 
 These are local Unix/PostgreSQL proofs with generated identities and synthetic
@@ -67,8 +67,8 @@ Windows ACLs, or a live credential migration.
 ## Read-only existing-login audit
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime commander audit-login \
-  --login edda_private_reader_service --capability reader \
+cargo run --quiet -p edd-catalog-cli -- runtime commander audit-login \
+  --login edd_private_reader_service --capability reader \
   --expected-profile-id PROFILE_UUID
 ```
 
@@ -92,4 +92,4 @@ Five owned enrollment/audit tests, four enrollment boundary reviews, the actual
 Rust CLI case and scoped strict Clippy pass. They cover exact no-mutation
 metadata comparisons, all three scopes, missing/misdeclared roles, unsafe CREATE
 and persisted settings, unprivileged callers and caller rollback. Private log:
-`.edda/results/commander-login-audit-runtime-2026-10-31.log`.
+`.eddington/results/commander-login-audit-runtime-2026-10-31.log`.

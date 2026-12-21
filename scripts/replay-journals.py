@@ -50,7 +50,7 @@ def main():
     require(args.timeout_seconds > 0, 'timeout must be positive')
     source = args.journal_dir.resolve(strict=True)
     binaries = args.bin_dir.resolve(strict=True)
-    for name in ('edda-ingest-api', 'edda-collector'):
+    for name in ('edd-ingest-api', 'edd-collector'):
         require((binaries / name).is_file(), f'Build {name} first')
     files = sorted(source.glob('Journal.*.log'))
     require(files, 'No journal files found')
@@ -115,7 +115,7 @@ def main():
         log = log_path.open('xb')
         logs.append(log)
         server = subprocess.Popen([
-            str(binaries / 'edda-ingest-api'), '--journal-parser-version', str(args.parser_version), '--bind', '127.0.0.1:0',
+            str(binaries / 'edd-ingest-api'), '--journal-parser-version', str(args.parser_version), '--bind', '127.0.0.1:0',
             '--data-dir', str(root / 'archive'), '--collector-id', 'local-history-validation',
             '--token-file', str(root / 'collector.token'),
             '--reader-token-file', str(root / 'reader.token'),
@@ -124,7 +124,7 @@ def main():
         while time.monotonic() < deadline:
             require(server.poll() is None, 'Owned API failed startup; see private log')
             for line in log_path.read_text().splitlines(keepends=True):
-                prefix = 'Edda journal prototype listening on '
+                prefix = 'Eddington journal prototype listening on '
                 if line.endswith('\n') and line.startswith(prefix):
                     return 'http://' + line[len(prefix):].split()[0]
             time.sleep(0.05)
@@ -141,7 +141,7 @@ def main():
     def collect(base, name):
         with (root / name).open('xb') as log:
             subprocess.run([
-                str(binaries / 'edda-collector'), '--server', base,
+                str(binaries / 'edd-collector'), '--server', base,
                 '--collector-id', 'local-history-validation', '--journal-dir', str(source),
                 '--state-dir', str(root / 'collector'), '--token-file', str(root / 'collector.token'),
                 '--max-spool-bytes', str(2 * 1024 * 1024), '--allow-insecure-http', '--once',

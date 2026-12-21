@@ -16,7 +16,7 @@ Only the known archive layout is accepted. Unexpected files, temporary leftovers
 
 ## Restore quarantine and ownership
 
-Restore requires an explicit empty generated database (`edda_restore_` plus 32 hexadecimal characters; disposable tests use `edda_test_` plus the same suffix) and a nonexistent raw output directory. It refuses existing objects or other database clients. Source and target PostgreSQL major versions and existing operator names must match. It never creates the operator login.
+Restore requires an explicit empty generated database (`edd_restore_` or the legacy `edda_restore_` plus 32 hexadecimal characters; disposable tests use `edd_test_` plus the same suffix) and a nonexistent raw output directory. It refuses existing objects or other database clients. Source and target PostgreSQL major versions and existing operator names must match. It never creates the operator login.
 
 Only the six public bound owner/capability names, plus the four separately bound Commander identities when that profile is present, are precreated or verified. All names must be distinct across the profiles. Each target role must be inert `NOLOGIN`, with no privileged attributes, parent membership or stored role startup settings. A legacy source public reader may have `LOGIN`; the target receives that ACL name as `NOLOGIN`. An existing target reader login is refused rather than globally modified. No passwords, unrelated global roles, service memberships or role credentials are copied.
 
@@ -51,7 +51,7 @@ The server can reconstruct acknowledged journal state from the restored raw auth
 
 ## Operator entry points
 
-Use the existing `edda-catalog-cli --database <dedicated-name> runtime backup` or `runtime restore` subcommand. Both require `--pg-bin-dir`, `--pg-socket-dir` and `--same-host-untunneled-unix-socket`. Backup additionally requires `--archive-dir` and a new `--output-dir`; restore requires `--bundle-dir` and a new `--archive-dir`. Optional `--limits-file` is a bounded `BackupLimits` JSON document. Output parents must already be private directories. Never pass a password in these arguments.
+Use the existing `edd-catalog-cli --database <dedicated-name> runtime backup` or `runtime restore` subcommand. Both require `--pg-bin-dir`, `--pg-socket-dir` and `--same-host-untunneled-unix-socket`. Backup additionally requires `--archive-dir` and a new `--output-dir`; restore requires `--bundle-dir` and a new `--archive-dir`. Optional `--limits-file` is a bounded `BackupLimits` JSON document. Output parents must already be private directories. Never pass a password in these arguments.
 
 ## Evidence
 
@@ -67,8 +67,8 @@ Tests use only self-owned isolated PostgreSQL clusters, generated databases, pri
 - active archive/client/lease refusal, nonempty target refusal, byte/headroom bounds, corrupt hashes, path traversal and symlink input refusal.
 
 ```text
-cargo build -p edda-ingest-api
-cargo build -p edda-importer --bin edda-broad-scan
-cargo test -p edda-runtime --test backup --test backup_review --test backup_broad --test backup_commander -- --include-ignored
-cargo test -p edda-ingest-api incomplete_restore_marker_refuses_store_open_without_touching_raw
+cargo build -p edd-ingest-api
+cargo build -p edd-importer --bin edd-broad-scan
+cargo test -p edd-runtime --test backup --test backup_review --test backup_broad --test backup_commander -- --include-ignored
+cargo test -p edd-ingest-api incomplete_restore_marker_refuses_store_open_without_touching_raw
 ```

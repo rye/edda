@@ -1,6 +1,6 @@
 # Bounded material filters and continuation
 
-`edda-search::MaterialQuery` implements read-only material queries. The existing
+`edd-search::MaterialQuery` implements read-only material queries. The existing
 `search_material` function remains a compatibility wrapper with default filters.
 MCP `search_bodies` exposes the same filters without source adapters, catalog
 writes or direct job admission.
@@ -88,8 +88,8 @@ that result. See [MCP-BRIDGE.md](MCP-BRIDGE.md).
 ## Verification and limits
 
 ```sh
-cargo test -p edda-search --tests -- --include-ignored
-cargo test -p edda-mcp-server --test search_query -- --ignored
+cargo test -p edd-search --tests -- --include-ignored
+cargo test -p edd-mcp-server --test search_query -- --ignored
 ```
 
 Disposable-database tests exercise inclusive numeric bounds, unknowns, true/
@@ -105,8 +105,8 @@ Explicit public center acceptance is separate and uses only disposable SQL and
 synthetic HTTP services:
 
 ```sh
-cargo test -p edda-search --test center -- --ignored
-cargo test -p edda-mcp-server --test center_selectors -- --ignored
+cargo test -p edd-search --test center -- --ignored
+cargo test -p edd-mcp-server --test center_selectors -- --ignored
 ```
 
 These verify unsigned maximum addresses, exact case-insensitive names/aliases,
@@ -120,7 +120,7 @@ read by these tests.
 ## Dense/sparse plan and storage sample
 
 ```sh
-cargo test -p edda-search --test spatial_plan -- --ignored --nocapture
+cargo test -p edd-search --test spatial_plan -- --ignored --nocapture
 ```
 
 This disposable synthetic fixture contains 50,008 shuffled public positions:
@@ -154,11 +154,11 @@ position storage itself is about 3.0 MB main heap plus 7.0 MB indexes; per-sourc
 coverage is about 62.8 MB total. This demonstrates why projection/provenance and
 indexes must enter the storage budget. It does not establish galaxy-wide fit.
 
-Evidence is `.edda/results/spatial-plan-sample.json`, including relation sizes,
+Evidence is `.eddington/results/spatial-plan-sample.json`, including relation sizes,
 full `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plans, ordinary-query timing samples,
 position/body/material row visits, buffer access amplification and reported
 plan-node memory. The initial regression sample is retained separately as
-`.edda/results/spatial-plan-before-narrowing.json`. Buffer accesses may repeat
+`.eddington/results/spatial-plan-before-narrowing.json`. Buffer accesses may repeat
 the same block; row visits derive from rounded per-loop EXPLAIN averages. Node
 memory is not aggregate process/PostgreSQL peak RSS. Coverage totals and source
 age summaries still aggregate retained catalog data; large source/history costs,

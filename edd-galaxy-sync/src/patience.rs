@@ -1,0 +1,169 @@
+//! Storage operations of the EDDN worker, repeated while they fail.
+//!
+//! Each call site repeats one operation that is safe to repeat. Nothing is
+//! acknowledged meanwhile, and no PostgreSQL transaction is open.
+use anyhow::Result;
+use edd_eddn::{
+	Connections,
+	retry::{Gate, Outage, Step, is_transient},
+	spool::Reader,
+};
+use std::{io, pin::Pin, time::Duration};
+
+/// How long an interrupted worker still tries to publish its tail.
+const INTERRUPTED: Duration = Duration::from_secs(10);
+
+/// Database errors stop the worker even if their cause is an I/O error.
+fn storage_only(error: &anyhow::Error) -> bool {
+	!error
+		.chain()
+		.any(<dyn std::error::Error>::is::<sqlx::Error>)
+		&& is_transient(error)
+}
+
+pub(crate) struct Patience {
+	outage: Outage,
+	/// `None` once it was delivered.
+	interrupt: Option<Pin<Box<dyn Future<Output = io::Result<()>>>>>,
+	pub(crate) gate: Gate,
+}
+
+impl Patience {
+	pub(crate) fn new(
+		limit: Duration,
+		interrupt: impl Future<Output = io::Result<()>> + 'static,
+	) -> Self {
+		Self {
+			outage: Outage::new("EDDN worker", limit).classify(storage_only),
+			interrupt: Some(Box::pin(interrupt)),
+			gate: Gate::default(),
+		}
+	}
+
+	#[cfg(test)]
+	pub(crate) fn looking_for_executable(mut self, gone: fn() -> bool) -> Self {
+		self.outage = self.outage.looking_for_executable(gone);
+		self
+	}
+
+	#[cfg(test)]
+	pub(crate) fn standard() -> Self {
+		Self::new(
+			Duration::from_secs(edd_eddn::retry::DEFAULT_PATIENCE_SECONDS),
+			tokio::signal::ctrl_c(),
+		)
+	}
+
+	/// An error if only a restart helps against refused file access, although
+	/// the work so far is complete.
+	pub(crate) fn check_executable(&self) -> Result<()> {
+		match self.outage.executable_gone() {
+			Some(gone) => Err(gone.into()),
+			None => Ok(()),
+		}
+	}
+
+	/// Completes once, when the worker is interrupted, or at any time if it must
+	/// end for [`Self::check_executable`].
+	pub(crate) async fn interrupted(&mut self) {
+		if self.outage.executable_gone().is_some() {
+			return;
+		}
+		let Some(interrupt) = &mut self.interrupt else {
+			return std::future::pending().await;
+		};
+		let _ = interrupt.await;
+		self.interrupt = None;
+	}
+
+	/// Repeat `attempt` while storage refuses it, up to the limit.
+	pub(crate) async fn run<T>(
+		&mut self,
+		what: &str,
+		attempt: impl AsyncFnMut() -> Result<T>,
+	) -> Result<T> {
+		let interrupt = &mut self.interrupt;
+		let stop = async {
+			if let Some(signal) = interrupt {
+				let _ = signal.await;
+				*interrupt = None;
+			} else {
+				tokio::time::sleep(INTERRUPTED).await;
+			}
+		};
+		self.outage.retry(what, stop, attempt).await
+	}
+}
+
+/// The queue, opened again together with the worker's other connections after a
+/// failed read.
+pub(crate) struct Queue {
+	connections: Connections,
+	gate: Gate,
+}
+
+impl Queue {
+	pub(crate) fn new(connections: &Connections, gate: Gate) -> Self {
+		Self {
+			connections: connections.clone(),
+			gate,
+		}
+	}
+
+	pub(crate) fn read<T>(&self, read: impl FnOnce(&Reader) -> Result<T>) -> Result<T> {
+		self.gate.pass(Step::Read)?;
+		self.connections.read(read)
+	}
+
+	pub(crate) fn latest(&self) -> Result<u64> {
+		self.read(Reader::latest)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use anyhow::Context;
+
+	fn refusal() -> anyhow::Error {
+		io::Error::from_raw_os_error(libc::EPERM).into()
+	}
+
+	#[tokio::test]
+	async fn an_interrupt_ends_a_retry_and_bounds_later_ones() {
+		tokio::time::pause();
+		let mut patience = Patience::new(Duration::from_hours(1), async {
+			tokio::time::sleep(Duration::from_secs(5)).await;
+			Ok(())
+		});
+		let started = tokio::time::Instant::now();
+		let error = patience
+			.run("reading", async || Err::<(), _>(refusal()))
+			.await
+			.unwrap_err();
+		assert!(format!("{error:#}").contains("interrupted while reading"));
+		assert_eq!(started.elapsed().as_secs(), 5);
+		let error = patience
+			.run("publishing", async || Err::<(), _>(refusal()))
+			.await
+			.unwrap_err();
+		assert!(format!("{error:#}").contains("interrupted while publishing"));
+		assert_eq!(started.elapsed().as_secs(), 15);
+	}
+
+	#[tokio::test]
+	async fn database_errors_are_not_storage_errors() {
+		let mut patience = Patience::new(Duration::from_hours(1), std::future::pending());
+		let mut attempts = 0;
+		let error = patience
+			.run("checking", async || {
+				attempts += 1;
+				Err::<(), _>(sqlx::Error::Io(io::Error::from_raw_os_error(libc::EPERM)))
+					.context("query")
+			})
+			.await
+			.unwrap_err();
+		assert!(error.downcast_ref::<sqlx::Error>().is_some(), "{error:#}");
+		assert_eq!(attempts, 1);
+	}
+}

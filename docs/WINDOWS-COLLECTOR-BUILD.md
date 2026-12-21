@@ -7,7 +7,7 @@ new `scripts/package-windows-collector.ps1` provides a native Windows build:
 
 ```powershell
 powershell -File .\scripts\package-windows-collector.ps1 `
-  -OutputDirectory "$env:TEMP\Edda-collector-2026-10-31"
+  -OutputDirectory "$env:TEMP\Eddington-collector-2026-10-31"
 ```
 
 Run from the complete source bundle/checkout on a Windows x64 machine with Rust,
@@ -35,6 +35,6 @@ repository Windows cross-build support was found.
 The active compiler was `rustc 1.100.0-beta.7 (fd8e211ae 2026-10-17)`, with
 `aarch64-apple-darwin` as its host. No toolchain was installed, no credentials were
 read and no live collector or service was changed. A Windows x64 Rust target and
-compatible linker/toolchain are required before `edda-collector.exe` and
-`edda-collector-admin.exe` can be built, hashed and packaged. Source files are not
+compatible linker/toolchain are required before `edd-collector.exe` and
+`edd-collector-admin.exe` can be built, hashed and packaged. Source files are not
 a substitute for that release artifact.

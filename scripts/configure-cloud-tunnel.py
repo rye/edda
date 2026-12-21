@@ -4,10 +4,11 @@ import getpass
 import hashlib
 import os
 from pathlib import Path
+from state_root import state_root
 import sys
 
 root = Path(__file__).resolve().parent.parent
-destination = root / ".edda/cloud-tunnel/runtime.key"
+destination = state_root(root) / "cloud-tunnel/runtime.key"
 rotation = destination.with_name("rotate-required.sha256")
 if not sys.stdin.isatty():
     raise SystemExit("Run this command in your own terminal; do not send the key through chat.")

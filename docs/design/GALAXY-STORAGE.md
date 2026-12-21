@@ -12,7 +12,7 @@ schema.
 
 ## The typed schema
 
-One schema, `galaxy`, holds what Edda knows about the galaxy in Edda's own
+One schema, `galaxy`, holds what Eddington knows about the galaxy in Eddington's own
 names, types and units. A Spansh dump and an EDDN message are only inputs: each
 is parsed into its own source types, converted, and written to the same rows.
 Nothing in a row says which format it came from, and no source document is
@@ -20,7 +20,7 @@ kept once its facts are stored.
 
 ### Rules
 
-- **Rust and SQL define it.** The [model crate](../../edda-galaxy-model) holds
+- **Rust and SQL define it.** The [model crate](../../edd-galaxy-model) holds
   the types, vocabularies and unit conversions; the migration holds the tables.
   Other interfaces are derived from them.
 - **Absent, empty and zero differ.** `NULL` means that nobody reported a value.
@@ -39,7 +39,7 @@ kept once its facts are stored.
   once the model has a place for them. [Reading galaxy sources](GALAXY-SOURCES.md)
   lists what is left out on purpose.
 - **Derived values aren't stored** unless a search needs an index on them.
-  `body_value` is one: [`edda-exploration-scoring`](../../edda-exploration-scoring)
+  `body_value` is one: [`edd-exploration-scoring`](../../edd-exploration-scoring)
   computes it when a body is merged.
 
 ### Tables
@@ -75,10 +75,10 @@ searches compare their prices.
 
 ### Names follow from addresses
 
-A system address is a position: the [bits](../../edda-galaxy-model/src/address.rs)
+A system address is a position: the [bits](../../edd-galaxy-model/src/address.rs)
 name a cube between 10 and 1,280 light-years wide and the system's number in it.
 The game generates most names from the same bits, so `system.name` is stored
-only where the [scheme](../../edda-galaxy-model/src/names.rs) doesn't give it.
+only where the [scheme](../../edd-galaxy-model/src/names.rs) doesn't give it.
 
 Checked against a dump of 203,339,502 systems:
 
@@ -168,7 +168,7 @@ populations.
 Every change stays for 30 days. Of older days only the last change of a price or
 an influence stays, which is the value that the next day starts with.
 The program that merges the messages goes through these days one at a time, and so
-does `edda-galaxy-store thin`. A late report about a day that is done can leave a
+does `edd-galaxy-store thin`. A late report about a day that is done can leave a
 second row for it, which does no harm.
 
 ## Why not the alternatives
@@ -182,7 +182,7 @@ second row for it, which does no harm.
 
 ## Searches
 
-[`edda-galaxy-search`](../../edda-galaxy-search) only reads the typed tables. The
+[`edd-galaxy-search`](../../edd-galaxy-search) only reads the typed tables. The
 [search guide](../GALAXY-SEARCH.md) has its API routes, MCP tools and filters.
 
 | Question | Function |

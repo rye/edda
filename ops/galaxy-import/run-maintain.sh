@@ -6,13 +6,13 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/common.sh"
 load_env
 require_role maintain
-export EDDA_IMPORT_ENV
+export EDDINGTON_IMPORT_ENV
 if [ "$#" -eq 0 ]; then
 	exec "$SCRIPT_DIR/run-maintain.sh" "$RUN_ROOT"
 fi
 [ "$#" -eq 1 ] && [ "$1" = "$RUN_ROOT" ] || die "Maintenance RUN_ROOT mismatch"
 cd "$RUN_ROOT"
-SYNC=$BIN_DIR/edda-galaxy-sync
+SYNC=$BIN_DIR/edd-galaxy-sync
 
 step() {
 	name=$1

@@ -2,13 +2,13 @@
 
 ## One-time setup on the database host
 
-1. Clone the repository to `~/edda` and configure a read-only deploy key or other
+1. Clone the repository to `~/eddington` and configure a read-only deploy key or other
    read access for `git fetch origin`. Install the repository's Rust toolchain
    and make Cargo and the PostgreSQL client tools available in the host account.
 2. Copy `galaxy-import.env.example` to
-   `$HOME/.config/edda/galaxy-import.env` and customize it. Export
-   `EDDA_IMPORT_ENV` to use a different absolute path outside the clone.
-   Set `EDDA_ROLE=import` in existing import environments before using
+   `$HOME/.config/eddington/galaxy-import.env` and customize it. Export
+   `EDDINGTON_IMPORT_ENV` to use a different absolute path outside the clone.
+   Set `EDDINGTON_ROLE=import` in existing import environments before using
    the updated scripts. Run the host scripts as the unprivileged operator.
    Keep credentials out of this file and out of `DATABASE_URL`. Set up the
    [host account's password file](#host-local-database-credentials).
@@ -46,7 +46,7 @@ It resumes from the state under `RUN_ROOT/root`. To launch in the background
 from a workstation, use the same absolute `RUN_ROOT` as on the host.
 
 ```sh
-EDDA_IMPORT_HOST=db-host RUN_ROOT=/mnt/galaxy/import \
+EDDINGTON_IMPORT_HOST=db-host RUN_ROOT=/mnt/galaxy/import \
   PGPASS_PORT=5432 PGPASS_DATABASE=galaxy PGPASS_USER=galaxy_writer \
   ops/galaxy-import/start-remote.sh
 ```
@@ -54,8 +54,11 @@ EDDA_IMPORT_HOST=db-host RUN_ROOT=/mnt/galaxy/import \
 The launcher uses the first matching entry in the workstation's `~/.pgpass`
 and sends the password through SSH standard input. Set `PGPASS_HOST` if the
 password-file hostname differs from the SSH destination. Set
-`EDDA_IMPORT_CLONE` or `EDDA_IMPORT_REMOTE_ENV` for alternate absolute paths
-on the database host. The launcher waits for the deployed runner to publish its PID and reports
+`EDDINGTON_IMPORT_CLONE` or `EDDINGTON_IMPORT_REMOTE_ENV` for alternate absolute paths
+on the database host. Without these settings, the scripts use `~/eddington` and
+`~/.config/eddington/galaxy-import.env`. If one of these does not exist, they
+use `~/edda` or `~/.config/edda/galaxy-import.env` instead and print a warning.
+The launcher waits for the deployed runner to publish its PID and reports
 startup errors from `launch.log`.
 
 The run root contains `run.log` for import and post-import stages,
@@ -141,7 +144,7 @@ binary back there:
 ```sh
 lsof -nP -a -p <PID> -d txt
 mkdir "$RUN_ROOT/bin-<old short SHA>"
-install -m 755 <same binary> "$RUN_ROOT/bin-<old short SHA>/edda-galaxy-sync"
+install -m 755 <same binary> "$RUN_ROOT/bin-<old short SHA>/edd-galaxy-sync"
 ```
 
 Take the binary from the build that the process was started from, for example
@@ -162,8 +165,8 @@ afterward. It needs about 170 GiB, and it stops when less than 50 GiB is free.
 The commands need `DATABASE_URL` with the owner of the database.
 
 ```sh
-gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" load 6
-"$RUN_ROOT/bin/edda-galaxy-store" finish
+gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/edd-galaxy-store" load 6
+"$RUN_ROOT/bin/edd-galaxy-store" finish
 ```
 
 The number is how many transactions write at the same time. On a slow disk more of
@@ -175,15 +178,15 @@ Start the capture of messages before the dump is made, or merge a rolling dump
 that covers the time between:
 
 ```sh
-gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" merge spansh
+gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/edd-galaxy-store" merge spansh
 ```
 
 ## Continuous maintenance
 
 1. Copy `galaxy-maintain.env.example` to
-   `$HOME/.config/edda/galaxy-maintain.env` and export `EDDA_IMPORT_ENV` with
+   `$HOME/.config/eddington/galaxy-maintain.env` and export `EDDINGTON_IMPORT_ENV` with
    that absolute path for all host commands, including deploy and stop.
-   Set `EDDA_ROLE=maintain` and create a dedicated `RUN_ROOT` with its own
+   Set `EDDINGTON_ROLE=maintain` and create a dedicated `RUN_ROOT` with its own
    `root/` and `bin/`. Use a separate clone and Cargo target directory for
    parallel maintenance and import deployments. Deploys from a shared Git
    checkout are serialized by a lock in the Git common directory. Use the
@@ -201,7 +204,7 @@ gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/edda-galaxy-store" merge spansh
    `maintain --bootstrap` refuses to start while the variable is set.
 4. Run `"$RUN_ROOT/bin/run-maintain.sh"` as the host account. For an SSH
    launch, use the same workstation settings as the full importer, with
-   the maintenance `RUN_ROOT` and `EDDA_IMPORT_REMOTE_ENV` set to the absolute
+   the maintenance `RUN_ROOT` and `EDDINGTON_IMPORT_REMOTE_ENV` set to the absolute
    maintenance environment path on the host. Invoke
    `ops/galaxy-import/start-remote-maintain.sh`. The workstation password
    travels through SSH stdin.
@@ -213,7 +216,7 @@ watchdog to terminate the maintenance process if the database volume falls below
 the reserve. The watchdog logs to `watchdog.log`. The loop checks for month,
 week, and daily updates every six hours by default. Read
 `RUN_ROOT/root/maintenance.json` for the latest cycle result and timestamp.
-Run `"$RUN_ROOT/bin/edda-galaxy-sync" --root "$RUN_ROOT/root" status --spansh-coverage`
+Run `"$RUN_ROOT/bin/edd-galaxy-sync" --root "$RUN_ROOT/root" status --spansh-coverage`
 to see the pinned month during bootstrap and the accepted gap after completion.
 Restarting the runner resumes the pinned month. See
 [periodic Spansh maintenance](../../docs/GALAXY-SYNC.md#periodic-spansh-maintenance)
@@ -240,7 +243,7 @@ recovery.
 The runner checks the database volume before any startup step. A low-space
 check or watchdog stop creates `RUN_ROOT/disk-floor.stop` and exits cleanly.
 Restore free space above the reserve, remove that marker, and start the runner
-again. For launchd, use `sudo launchctl kickstart system/org.example.edda.galaxy-maintain`
+again. For launchd, use `sudo launchctl kickstart system/org.example.eddington.galaxy-maintain`
 if the job is still loaded.
 
 After a short failed run, the runner waits 60 seconds before the next startup.
@@ -305,23 +308,23 @@ removable volumes for a daemon. If the run root is on such a volume, the job
 exits with code 78 (`EX_CONFIG`) before the runner starts, and the system log
 reports `Unable to open stdout path ... Operation not permitted`. Before
 loading the plist, grant Full Disk Access in System Settings > Privacy &
-Security to `/bin/sh` and to the deployed `edda-galaxy-sync` binary. Grant it
+Security to `/bin/sh` and to the deployed `edd-galaxy-sync` binary. Grant it
 again after a deploy replaces the binary, if macOS asks. Otherwise, keep the
 run root on the boot volume or start the runner over SSH instead. Check the
 result with `launchctl print system/<label>`: the `last exit code` must not be
 78.
 
 After deployment, load the customized plist with
-`sudo launchctl bootstrap system /Library/LaunchDaemons/org.example.edda.galaxy-maintain.plist`.
+`sudo launchctl bootstrap system /Library/LaunchDaemons/org.example.eddington.galaxy-maintain.plist`.
 Before a planned stop or upgrade, use
-`sudo launchctl bootout system/org.example.edda.galaxy-maintain` to disable
+`sudo launchctl bootout system/org.example.eddington.galaxy-maintain` to disable
 automatic relaunch. The example sets `ExitTimeOut` to 60 seconds so the
 runner can wait for the importer's 30-second shutdown deadline. Check the logs for shutdown and load the plist again after
 the upgrade. Use only one launch method for the maintenance root.
 
 ### Maintenance in the API
 
-The API can host the same loop. Set `[edda-ingest-api.maintenance]` with
+The API can host the same loop. Set `[edd-ingest-api.maintenance]` with
 `root` pointing to the initialized root and give the API process the
 writer `DATABASE_URL`. The API refuses to start if the table is invalid or
 `DATABASE_URL` is unset. Paths are relative to the config file. Set

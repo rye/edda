@@ -34,8 +34,8 @@ can find public leads before a trip. Public reports may be incomplete or stale.
 ## Inspect suggestions
 
 ```sh
-cargo run --quiet -p edda-ingest-api --bin edda-admin -- read-commander \
-  --server http://127.0.0.1:8733 --token-file .edda/reader.token \
+cargo run --quiet -p edd-ingest-api --bin edd-admin -- read-commander \
+  --server http://127.0.0.1:8733 --token-file .eddington/reader.token \
   --allow-insecure-http --opportunities
 ```
 
@@ -46,9 +46,9 @@ The authenticated `/v1/commander/opportunities` endpoint returns current confirm
 Native speech has moved from ingestion to the [separate Mac event client](EVENT-CLIENT.md). Start the server without the old `--speak-exploration` flag, then run in another Mac terminal:
 
 ```sh
-cargo run -p edda-events-client -- \
+cargo run -p edd-events-client -- \
   --server http://127.0.0.1:8733 \
-  --token-file .edda/reader.token \
+  --token-file .eddington/reader.token \
   --allow-insecure-http --speak
 ```
 
@@ -66,7 +66,7 @@ The client confirms its initial connection when speech is enabled. An empty sugg
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build --workspace
-cargo test -p edda-ingest-api --test journal_process -- --ignored
+cargo test -p edd-ingest-api --test journal_process -- --ignored
 ```
 
 Tests use synthetic journals and mocked audio; they do not play speech or alter
@@ -80,13 +80,13 @@ The arrival lookup reads up to 512 public body reports for the current system. I
 
 ## Cartography value estimates
 
-The [body value module](../edda-exploration-scoring/src/body_value.rs) provides
+The [body value module](../edd-exploration-scoring/src/body_value.rs) provides
 community-formula credit estimates for a body scan, a mapped planet, and an
 efficiently mapped planet. These estimates are planning figures rather than
 guaranteed payouts. The module accepts Spansh body fields or journal Scan
 fields. The alert rule above still uses the commander's journal observations.
 
-Edda independently implements the formula from
+Eddington independently implements the formula from
 [MattG's exploration value research](https://forums.frontier.co.uk/threads/exploration-value-formulae.232000/).
 [EDDI's Body.cs](https://github.com/EDCD/EDDI/blob/develop/DataDefinitions/Body.cs)
 is the reference for the calculation, and

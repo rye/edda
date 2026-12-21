@@ -10,12 +10,34 @@ die() {
 
 load_env() {
 	[ "$(id -u)" -ne 0 ] || die "Refusing to run as root"
-	unset EDDA_ROLE
-	EDDA_IMPORT_ENV=${EDDA_IMPORT_ENV:-"$HOME/.config/edda/galaxy-import.env"}
-	case "$EDDA_IMPORT_ENV" in /*) ;; *) die "EDDA_IMPORT_ENV must be absolute";; esac
-	[ -r "$EDDA_IMPORT_ENV" ] || die "Cannot read $EDDA_IMPORT_ENV"
+	unset EDDINGTON_ROLE EDD_ROLE EDDA_ROLE
+	if [ "${EDDINGTON_IMPORT_ENV+set}" != set ]; then
+		if [ "${EDD_IMPORT_ENV+set}" = set ]; then
+			EDDINGTON_IMPORT_ENV=$EDD_IMPORT_ENV
+		elif [ "${EDDA_IMPORT_ENV+set}" = set ]; then
+			echo "EDDA_IMPORT_ENV is deprecated, use EDDINGTON_IMPORT_ENV" >&2
+			EDDINGTON_IMPORT_ENV=$EDDA_IMPORT_ENV
+		fi
+	fi
+	if [ -z "${EDDINGTON_IMPORT_ENV:-}" ]; then
+		EDDINGTON_IMPORT_ENV=$HOME/.config/eddington/galaxy-import.env
+		if [ ! -e "$EDDINGTON_IMPORT_ENV" ] && [ -e "$HOME/.config/edda/galaxy-import.env" ]; then
+			echo "$HOME/.config/edda/galaxy-import.env is deprecated, use $EDDINGTON_IMPORT_ENV" >&2
+			EDDINGTON_IMPORT_ENV=$HOME/.config/edda/galaxy-import.env
+		fi
+	fi
+	case "$EDDINGTON_IMPORT_ENV" in /*) ;; *) die "EDDINGTON_IMPORT_ENV must be absolute";; esac
+	[ -r "$EDDINGTON_IMPORT_ENV" ] || die "Cannot read $EDDINGTON_IMPORT_ENV"
 	# shellcheck source=/dev/null
-	. "$EDDA_IMPORT_ENV"
+	. "$EDDINGTON_IMPORT_ENV"
+	if [ "${EDDINGTON_ROLE+set}" != set ]; then
+		if [ "${EDD_ROLE+set}" = set ]; then
+			EDDINGTON_ROLE=$EDD_ROLE
+		elif [ "${EDDA_ROLE+set}" = set ]; then
+			echo "EDDA_ROLE is deprecated, use EDDINGTON_ROLE" >&2
+			EDDINGTON_ROLE=$EDDA_ROLE
+		fi
+	fi
 	: "${RUN_ROOT:?Set RUN_ROOT in the import environment}"
 	case "$RUN_ROOT" in /*) ;; *) die "RUN_ROOT must be absolute";; esac
 	BIN_DIR=${BIN_DIR:-"$RUN_ROOT/bin"}
@@ -24,7 +46,7 @@ load_env() {
 }
 
 require_role() {
-	[ "${EDDA_ROLE:-}" = "$1" ] || die "Set EDDA_ROLE=$1 in $EDDA_IMPORT_ENV"
+	[ "${EDDINGTON_ROLE:-}" = "$1" ] || die "Set EDDINGTON_ROLE=$1 in $EDDINGTON_IMPORT_ENV"
 }
 
 # Return 1 below the floor and 2 if free space cannot be measured.

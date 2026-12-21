@@ -4,7 +4,7 @@ Research checked 2026-11-07. This is an index of mechanics and a planning method
 not an exact production simulator. Read relevant sources before a consequential
 build; a recently crawled page can still describe an older patch. The user-requested
 durable [HIP 76875 plan](plans/HIP-76875.md) preserves decisions and objectives;
-transient journal-derived observations remain in ignored `.edda/plans/`.
+transient journal-derived observations remain in ignored `.eddington/plans/`.
 
 ## Separate the questions
 
@@ -130,7 +130,7 @@ exemptions must be handled separately. A planner is a model, not game authority.
 ## Planning procedure
 
 1. Recover prior decisions from conversation history before asking the user to
-   repeat them. Inspect Edda's current evidence independently; old plans do not
+   repeat them. Inspect Eddington's current evidence independently; old plans do not
    establish completed buildings, available points or present stock.
 2. Record the ordered goals, current station identities/types, immediately
    associated bodies, completed/in-progress status, slots and point balances.
@@ -166,7 +166,7 @@ The links above are intentionally selective summaries, not archived copies of
 manuals. Use [Raven Colonial](https://ravencolonial.com/) for a proposed body/slot
 layout and link preview; a user's plan still needs reconciliation with their game.
 [Ian Doncaster's hybrid planner](https://cdb.sotl.org.uk/specialisation/hybrid)
-is a linked research tool, not an Edda feature; it could not be fetched in this
+is a linked research tool, not an Eddington feature; it could not be fetched in this
 review. [Dubior's advanced guide](https://docs.google.com/document/d/1XI4z6Q9wFjBFk0mH3bdl33nw3df18pvUYXXGtVfSXbI/edit)
 was located via its author's post but its body was inaccessible; it was not
 treated as read or verified. Frontier's own site returned 403, so its Steam

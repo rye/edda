@@ -60,10 +60,10 @@ catalog promotion or cache-interest identity change is introduced.
 Verification uses synthetic records and disposable processes/databases:
 
 ```sh
-cargo test -p edda-commander-state
-cargo test -p edda-ingest-api --lib inventory_view::tests
-cargo test -p edda-ingest-api --test credential_audiences --test sql_process -- --include-ignored
-cargo test -p edda-mcp-server --test bridge_protocol
+cargo test -p edd-commander-state
+cargo test -p edd-ingest-api --lib inventory_view::tests
+cargo test -p edd-ingest-api --test credential_audiences --test sql_process -- --include-ignored
+cargo test -p edd-mcp-server --test bridge_protocol
 ```
 
 The pure tests include the previously failing Raw/Encoded example, absent,

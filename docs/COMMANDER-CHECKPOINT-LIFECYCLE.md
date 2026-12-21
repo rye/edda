@@ -20,10 +20,10 @@ quarantine, pending receipts/rebinds, stale physical authority or corrupt input.
 An active API must be stopped explicitly; the commands do not stop it.
 
 ```text
-edda-catalog-cli --database <database> runtime commander lifecycle setup \
+edd-catalog-cli --database <database> runtime commander lifecycle setup \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
-edda-catalog-cli --database <database> runtime commander lifecycle status \
+edd-catalog-cli --database <database> runtime commander lifecycle status \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 ```
 
@@ -38,7 +38,7 @@ is an approved production tuning choice. Configuration refuses limits below
 current usage and rejects a stale authority, checkpoint or policy revision.
 
 ```text
-edda-catalog-cli --database <database> runtime commander lifecycle configure \
+edd-catalog-cli --database <database> runtime commander lifecycle configure \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --request-file <reviewed-policy-request.json>
 ```
@@ -54,11 +54,11 @@ Select one to three retired generation UUIDs from retained operation reports or
 operator metadata. Planning and execution are separate commands:
 
 ```text
-edda-catalog-cli --database <database> runtime commander lifecycle plan \
+edd-catalog-cli --database <database> runtime commander lifecycle plan \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --generation-id <retired-uuid> <another-retired-uuid>
 
-edda-catalog-cli --database <database> runtime commander lifecycle reclaim \
+edd-catalog-cli --database <database> runtime commander lifecycle reclaim \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --plan-file <reviewed-plan.json>
 ```
@@ -93,9 +93,9 @@ source generation without replaying old deltas. See the
 [actual backup/lifecycle acceptance](BACKUP-CHECKPOINT-LIFECYCLE.md).
 
 ```text
-cargo test -p edda-runtime --test commander_lifecycle -- --ignored
-cargo test -p edda-runtime --test commander_lifecycle_review -- --ignored
-cargo test -p edda-runtime --test backup_lifecycle -- --ignored
+cargo test -p edd-runtime --test commander_lifecycle -- --ignored
+cargo test -p edd-runtime --test commander_lifecycle_review -- --ignored
+cargo test -p edd-runtime --test backup_lifecycle -- --ignored
 ```
 
 These isolated samples cover direct SQL admission, policy/plan CAS, protected

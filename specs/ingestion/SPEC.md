@@ -1,6 +1,6 @@
 # Public ingestion and durable work boundary
 
-Status: local bounded extraction and an `edda-ingestion` prepared-source queue
+Status: local bounded extraction and an `edd-ingestion` prepared-source queue
 are implemented. Verified immutable references, source waits, coalescing, fenced
 leases, bounded retries and atomic scoped catalog merges/checkpoints have
 disposable-database recovery tests. Closed restricted-importer merge and bounded
@@ -19,9 +19,9 @@ measurements and complete restore acceptance remain unfinished. See
 
 Own artifact acquisition/manifests, source snapshots, import-run history, bounded staging, import-work queue and worker leases. Compose source adapters, frozen cache admission plans and catalog mutation ports. Do not own private journal ingestion, scoring policy or interactive search. Run as a separate process with catalog-write credentials and independent CPU/memory/I/O limits.
 
-The SQL-free `edda-prepared-source` crate owns shared normalized manifest/JSONL
+The SQL-free `edd-prepared-source` crate owns shared normalized manifest/JSONL
 IO, checksums, finite inspection and revision compatibility; provider parsing
-remains in `edda-sources`. Ingestion reexports `PreparedSource` and retains SQL
+remains in `edd-sources`. Ingestion reexports `PreparedSource` and retains SQL
 registration, resource admission and source availability. Catalog readers share
 the byte format while independently enforcing identity, tier and public privacy
 rules. This split changes no source identity, format or normalizer revision.
@@ -54,7 +54,7 @@ On ordinary gzip recovery restart the same immutable artifact from zero and repl
 
 ## Operations and acceptance
 
-Proposed CLI: `edda-importer import --source <provider> --input <artifact>`, `verify`, and `work`. Operator-controlled regional selection/backfill is separate from automatic demand admission. Report throughput, selected/discarded records, quarantine counts, source wait, staging usage, merge/WAL cost and completion scope.
+Proposed CLI: `edd-importer import --source <provider> --input <artifact>`, `verify`, and `work`. Operator-controlled regional selection/backfill is separate from automatic demand admission. Report throughput, selected/discarded records, quarantine counts, source wait, staging usage, merge/WAL cost and completion scope.
 
 Verify crashes before/after merge, duplicate jobs, lost leases, source replacement, failure before EOF, bounded disk/memory, random geographic ordering and absence from rolling updates. Rolling-window omissions never delete catalog entities. Snapshot retention must preserve any source still referenced by runnable jobs or mark those jobs waiting before removal.
 
@@ -64,7 +64,7 @@ Under discussion, not yet a selected implementation: retain an immutable upstrea
 
 Hydration selects records spatially, groups nearby byte ranges, restores the nearest earlier restart state, decompresses forward under byte/CPU limits and parses the known record boundaries. Assume geographically adjacent systems are not clustered in source order. Deduplicate restart spans and measure read amplification; a small spatial request can touch many or most spans, so indexed gzip alone provides no bounded regional I/O guarantee. Enforce per-job span-count, compressed/decompressed-byte and CPU limits. On budget exhaustion retain partial progress and defer remaining work; never silently turn random reads into a full scan. Bound memory through on-disk lookup and limited workers. Validate cold reads against sequentially parsed fixtures, corrupt/wrong-artifact sidecars and incomplete index builds.
 
-An alternative is to rewrite independently compressed geographic shards; that trades preparation and storage for physical locality. Neither option authorizes search-triggered full scans. Choose after measuring retained source size, sidecar size and random regional hydration cost. zlib's primary [zran example](https://github.com/madler/zlib/blob/develop/examples/zran.c) demonstrates restart indexing with saved decompression dictionaries; the spatial/record index is an additional Edda responsibility.
+An alternative is to rewrite independently compressed geographic shards; that trades preparation and storage for physical locality. Neither option authorizes search-triggered full scans. Choose after measuring retained source size, sidecar size and random regional hydration cost. zlib's primary [zran example](https://github.com/madler/zlib/blob/develop/examples/zran.c) demonstrates restart indexing with saved decompression dictionaries; the spatial/record index is an additional Eddington responsibility.
 
 The baseline source-order assumption is deliberately unfavorable to locality. Compare indexed original-gzip reads against geographically grouped independently compressed shards using shuffled records. If source-span amplification routinely exceeds laptop I/O budgets, prefer a geographic derived store for automatic hydration rather than increasing the read cap toward a full scan. This remains a design choice to validate, not authorization to implement or retain a second full copy. Preparation should stream and spill to disk under the total-memory envelope; shard/pack count, temporary disk and retained-source costs need explicit budgets.
 

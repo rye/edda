@@ -1,31 +1,31 @@
 # Private journal archive to PostgreSQL
 
-`edda-journal-projector` optionally mirrors the durable private journal archive into PostgreSQL. It reads committed archive files directly, so it can backfill and resume independently of the live event stream. It does not use SSE as a replay log, publish journal scans to the public catalog, send notifications, or require a collector update.
+`edd-journal-projector` optionally mirrors the durable private journal archive into PostgreSQL. It reads committed archive files directly, so it can backfill and resume independently of the live event stream. It does not use SSE as a replay log, publish journal scans to the public catalog, send notifications, or require a collector update.
 
 The filesystem archive remains the replay authority. The first SQL projection stores raw transport facts, parsed event JSON and a contiguous checkpoint. It does **not** replace the current server-side commander reducer: current position, inventory and exploration opportunities are still reconstructed by the journal server. Do not interpret mirrored inventory deltas as an independently authoritative SQL inventory total.
 
 ## Explicit setup and commands
 
-Use a dedicated Edda database, with the existing local connection/credential configuration. The private migration is separate from public catalog migrations. These commands are opt-in and do not run when starting the collector or event client:
+Use a dedicated Eddington database, with the existing local connection/credential configuration. The private migration is separate from public catalog migrations. These commands are opt-in and do not run when starting the collector or event client:
 
 ```sh
-cargo build -p edda-journal-projector
-cargo run -p edda-journal-projector -- --database edda-dev migrate
-cargo run -p edda-journal-projector -- --database edda-dev project \
-  --archive-dir .edda/server --batch-size 256
+cargo build -p edd-journal-projector
+cargo run -p edd-journal-projector -- --database edda-dev migrate
+cargo run -p edd-journal-projector -- --database edda-dev project \
+  --archive-dir .eddington/server --batch-size 256
 ```
 
 Follow newly committed archive files without coupling journal acknowledgments to PostgreSQL availability:
 
 ```sh
-cargo run -p edda-journal-projector -- --database edda-dev project \
-  --archive-dir .edda/server --follow --poll-seconds 5
+cargo run -p edd-journal-projector -- --database edda-dev project \
+  --archive-dir .eddington/server --follow --poll-seconds 5
 ```
 
 The enrollment file contains the archive's opaque collector/stream IDs. Pass those IDs to inspect a mirrored stream:
 
 ```sh
-cargo run -p edda-journal-projector -- --database edda-dev status \
+cargo run -p edd-journal-projector -- --database edda-dev status \
   --collector-id COLLECTOR-ID --stream-id STREAM-ID
 ```
 
@@ -52,9 +52,9 @@ No automatic SQL commander-state projection, tenant-login system, eviction polic
 After building the relevant binaries, run:
 
 ```sh
-cargo build -p edda-ingest-api -p edda-journal-projector -p edda-catalog-cli
-cargo test -p edda-private-journal --test projection -- --ignored
-cargo test -p edda-mcp-server --test commander_catalog -- --ignored
+cargo build -p edd-ingest-api -p edd-journal-projector -p edd-catalog-cli
+cargo test -p edd-private-journal --test projection -- --ignored
+cargo test -p edd-mcp-server --test commander_catalog -- --ignored
 ```
 
 The Rust tests create uniquely generated disposable databases and synthetic
@@ -63,7 +63,7 @@ databases/roles they created. They never accept `edda-dev` as a target, read liv
 journals, restart the user's server, run speech or contact upstream providers.
 The test role needs permission to create/drop those disposable databases. The
 private SQL proof preserves optional database retention through
-`EDDA_KEEP_PRIVATE_TEST_DATABASE=1`; details and the retired Python assertion
+`EDDINGTON_KEEP_PRIVATE_TEST_DATABASE=1`; details and the retired Python assertion
 mapping are in [RUST-VERIFICATION.md](RUST-VERIFICATION.md).
 
 Coverage includes gap/retry/restart/follow behavior, source-rewrite rejection,

@@ -15,9 +15,9 @@ Create a private regular JSON file (Unix mode 0600, no links, at most 16 KiB):
   "version": 1,
   "profile_id": "REPLACE_WITH_EXISTING_PROFILE_UUID",
   "logins": [
-    { "login": "edda_writer_service", "capability": "ingest" },
-    { "login": "edda_reader_service", "capability": "reader" },
-    { "login": "edda_interest_service", "capability": "interest" }
+    { "login": "edd_writer_service", "capability": "ingest" },
+    { "login": "edd_reader_service", "capability": "reader" },
+    { "login": "edd_interest_service", "capability": "interest" }
   ]
 }
 ```

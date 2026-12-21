@@ -63,6 +63,6 @@ and private capability/container/selection metadata remains outside public
 source manifests. No live source, service or upstream artifact is changed.
 
 ```text
-cargo test -p edda-sources
-cargo test -p edda-importer --test edsm_identity_revision -- --include-ignored
+cargo test -p edd-sources
+cargo test -p edd-importer --test edsm_identity_revision -- --include-ignored
 ```

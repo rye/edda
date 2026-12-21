@@ -10,7 +10,7 @@ root and obtaining a fresh resource observation, an operator may add an overall
 execution budget to the existing command:
 
 ```sh
-cargo run --quiet -p edda-importer --bin edda-broad-scan -- \
+cargo run --quiet -p edd-importer --bin edd-broad-scan -- \
   --database ISOLATED_OR_REVIEWED_DATABASE run \
   --input /measured/source/artifact.json.gz --artifact-sha256 EXPECTED_SHA256 \
   --output-dir /measured/source/new-report \
@@ -77,9 +77,9 @@ Outstanding renewed reservations also prevent quiescent backup capture.
 ## Bounded acceptance
 
 ```sh
-cargo test -p edda-importer --test acquisition_renewal -- --ignored
-cargo test -p edda-importer --lib renewable_ -- --ignored
-cargo test -p edda-runtime --test service_upgrade_review -- --ignored
+cargo test -p edd-importer --test acquisition_renewal -- --ignored
+cargo test -p edd-importer --lib renewable_ -- --ignored
+cargo test -p edd-runtime --test service_upgrade_review -- --ignored
 ```
 
 Owned PostgreSQL and synthetic regular files exercise actual two-second leases

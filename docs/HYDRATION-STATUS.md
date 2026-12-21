@@ -61,8 +61,8 @@ The controller uses its existing private service capability. No live endpoint,
 credential, grant or process was changed for this increment.
 
 ```sh
-cargo test -p edda-cache --test demand_status -- --include-ignored
-cargo test -p edda-mcp-server --test hydration -- --include-ignored
+cargo test -p edd-cache --test demand_status -- --include-ignored
+cargo test -p edd-mcp-server --test hydration -- --include-ignored
 ```
 
 Disposable SQL/HTTP tests verify scope isolation, unknown/malformed IDs, query

@@ -4,7 +4,7 @@ Status: initial bounded server hub, authenticated live stream, event formatters 
 
 ## Ownership and sequence
 
-`edda-events` owns versioned stream envelopes and bounded fanout. The ingestion server owns journal durability, ordering, parsing and required private projections. `edda-event-narration` owns pure, bounded human summaries. `edda-events-client` owns subscriptions, console presentation and optional Mac speech.
+`edd-events` owns versioned stream envelopes and bounded fanout. The ingestion server owns journal durability, ordering, parsing and required private projections. `edd-event-narration` owns pure, bounded human summaries. `edd-events-client` owns subscriptions, console presentation and optional Mac speech.
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,7 @@ Raw persistence precedes live publication. Required state is reduced in stream o
 
 ## Wire contract
 
-Authenticated `GET /v1/commander/events?types=Bounty,Touchdown,Docked` serves SSE frames named `edda`, each containing one tagged `StreamMessage` JSON value:
+Authenticated `GET /v1/commander/events?types=Bounty,Touchdown,Docked` serves SSE frames named `eddington`, each containing one tagged `StreamMessage` JSON value:
 
 - `ready`: schema version, live-only declaration and current sequence watermark.
 - `event`: stable ID, sequence, kind, source/receipt times, optional system address, private parsed payload and replay flag.

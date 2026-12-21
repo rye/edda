@@ -1,6 +1,6 @@
 # Journal transport contract
 
-Status: prototype v1, implemented in `edda-journal-protocol`. This transport-only crate is shared by collector and ingestion server. It has no game parser, database or dump dependencies.
+Status: prototype v1, implemented in `edd-journal-protocol`. This transport-only crate is shared by collector and ingestion server. It has no game parser, database or dump dependencies.
 
 ## Envelope and raw records
 

@@ -1,6 +1,6 @@
 # Bounded HTTP serving ownership
 
-`edda-http` owns the TCP listener and HTTP/1 connection lifecycle. Applications
+`edd-http` owns the TCP listener and HTTP/1 connection lifecycle. Applications
 provide an Axum router, explicit connection bounds, a caller-owned shutdown watch
 and optional local TLS configuration. It has no domain, SQL, bearer credential, signal or
 durable storage dependency. Unix listener reuse is explicit; other platforms
@@ -29,7 +29,7 @@ configuration preserves `None` for that application. Long-lived journal SSE
 responses have no new lifetime cutoff. The shared crate neither sends events nor
 starts subscriptions.
 
-`cargo test -p edda-http` uses owned loopback sockets to cover occupied physical
+`cargo test -p edd-http` uses owned loopback sockets to cover occupied physical
 slots, overload recovery, incomplete-header expiry, explicit/default header
 counts, finite versus unbounded response lifetime, graceful drain and cutoff,
 abort, configuration bounds and Unix address reuse. Application acceptance stays

@@ -11,19 +11,19 @@ without sourcing a shell file. Exported values win over the file;
 
 Keep passwords out of the sample and use a database-specific entry in
 `~/.pgpass` (or set `PGPASSFILE`). For example, after creating your dedicated
-database, run `cargo run -p edda-catalog-cli -- migrate` from the root.
+database, run `cargo run -p edd-catalog-cli -- migrate` from the root.
 
 ## Commands
 
 The CLI uses SQLx with libpq-style PGHOST/PGPORT/PGUSER/PGPASSFILE defaults. Keep passwords in local credential configuration, not arguments/chat. The proof uses the local Unix socket and existing role. Database/schema setup requires database-owner privileges. `configure-reader` provisions the restricted `edda_material_reader` public query role; this does not provision importer/controller service roles.
 
 ```sh
-cargo build -p edda-catalog-cli
-cargo run -p edda-catalog-cli -- --database edda-dev migrate
-cargo run -p edda-catalog-cli -- --database edda-dev load \
-  --extract-dir .edda/extracts/edsm-center-150ly
-cargo run -p edda-catalog-cli -- --database edda-dev search \
-  --center-file .edda/sources/edsm-center-system.json \
+cargo build -p edd-catalog-cli
+cargo run -p edd-catalog-cli -- --database edda-dev migrate
+cargo run -p edd-catalog-cli -- --database edda-dev load \
+  --extract-dir .eddington/extracts/edsm-center-150ly
+cargo run -p edd-catalog-cli -- --database edda-dev search \
+  --center-file .eddington/sources/edsm-center-system.json \
   --radius-ly 150 --material polonium --explain
 ```
 
@@ -36,7 +36,7 @@ is sample-scale, not a COPY/bulk-throughput implementation.
 
 ## Ownership and query semantics
 
-`edda-catalog` owns migration/loading SQL. `edda-search` owns the typed read-only search. `edda-catalog-cli` composes them. Private commander data does not enter these catalog relations. The CLI accepts an explicit frozen center file, including a saved authenticated commander-context response if desired; it does not automatically poll live position.
+`edd-catalog` owns migration/loading SQL. `edd-search` owns the typed read-only search. `edd-catalog-cli` composes them. Private commander data does not enter these catalog relations. The CLI accepts an explicit frozen center file, including a saved authenticated commander-context response if desired; it does not automatically poll live position.
 
 Permanent system identities/unsigned addresses and narrow `system_positions` are separate from body identity and source-specific observations. `cube`/GiST indexes only the position expression. Composition and landability join to the same selected body observation. Whole-observation-v2 selects the active verified normalizer revision for each immutable source snapshot/system, then observed date, snapshot digest and artifact key. It preserves alternatives; full per-field source reconciliation remains unfinished.
 
@@ -58,7 +58,7 @@ The raw registry is checked against the primary
 The Rust isolated-database integrity check is:
 
 ```sh
-cargo test -p edda-catalog --test integrity -- --ignored
+cargo test -p edd-catalog --test integrity -- --ignored
 ```
 
 It creates and cleans up its own disposable database. This checks migrations,
@@ -79,10 +79,10 @@ reprocess quarantined records after matching public aliases become available.
 Body keys are scoped to their system, including quarantine identities.
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- --database edda-dev get-system \
+cargo run --quiet -p edd-catalog-cli -- --database edda-dev get-system \
   --name 'HIP 76875' --limit 20
-cargo test -p edda-catalog --test identity -- --ignored
-cargo test -p edda-catalog --test quarantine -- --ignored
+cargo test -p edd-catalog --test identity -- --ignored
+cargo test -p edd-catalog --test quarantine -- --ignored
 ```
 
 Names can return multiple alternatives. Public IDs can resolve with unknown
@@ -100,7 +100,7 @@ identities even when their normalized bytes are unchanged. Full field-policy
 refinement and service-role enforcement remain unfinished.
 
 ```sh
-cargo test -p edda-catalog --test projection -- --ignored
+cargo test -p edd-catalog --test projection -- --ignored
 ```
 
 ## Retained source coverage and guarded eviction ports
@@ -125,7 +125,7 @@ snapshot and tier at the returned catalog generation. Source geometry stays
 operator-only.
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- --database edda-dev coverage \
+cargo run --quiet -p edd-catalog-cli -- --database edda-dev coverage \
   --system-address 1419260217731
 ```
 
@@ -147,8 +147,8 @@ body IDs and source times. One source's replay leaves other evicted snapshots
 explicitly evicted. Unchanged replay does not advance catalog generation.
 
 ```sh
-cargo test -p edda-catalog --test retention -- --ignored
-cargo run --quiet -p edda-catalog-cli -- --database edda-dev \
+cargo test -p edd-catalog --test retention -- --ignored
+cargo run --quiet -p edd-catalog-cli -- --database edda-dev \
   prune-retention-plans --older-than-seconds 86400 --limit 100
 ```
 
@@ -166,12 +166,12 @@ At the saved reference center, the 31-body EDSM sample produces exactly:
 | 12 G. Canis Minoris A 1 | 1.1% | 0 ly |
 | 12 G. Canis Minoris ABC 3 c | 0.52% | 0 ly |
 
-These are source observations around a frozen reference, not the commander's continually updated location. Result and `EXPLAIN (ANALYZE, BUFFERS)` output are saved locally in `.edda/results/polonium-sample-query.json`. A tiny warm sample is not a performance SLA; full-catalog query plans and scaling still need representative measurement.
+These are source observations around a frozen reference, not the commander's continually updated location. Result and `EXPLAIN (ANALYZE, BUFFERS)` output are saved locally in `.eddington/results/polonium-sample-query.json`. A tiny warm sample is not a performance SLA; full-catalog query plans and scaling still need representative measurement.
 
 ## Verification
 
 ```sh
-cargo test -p edda-catalog-cli --test sample_proof -- --include-ignored
+cargo test -p edd-catalog-cli --test sample_proof -- --include-ignored
 ```
 
 The Rust proof applies/repeats migration and loading only in generated disposable databases, compares every returned body/percentage/distance to an independent synthetic source and checks checksum-valid body-address conflict and checksum rejection without changing committed counts/results. Imported fixtures exercise positive/negative exact-radius boundaries, an outside point, bounding-cube false positives, false/unknown landability and unsigned ID64. A READ ONLY transaction rejects writes inside that disposable database. It neither loads nor seeds fixtures into `edda-dev`. [Rust verification parity](RUST-VERIFICATION.md) records the full former Python assertion/workflow mapping.
@@ -179,10 +179,10 @@ The Rust proof applies/repeats migration and loading only in generated disposabl
 An explicit public read-only comparison against an already prepared sample is available separately:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli --example check_sample -- \
+cargo run --quiet -p edd-catalog-cli --example check_sample -- \
   --live-public --database edda-dev --reader-user edda_material_reader \
-  --extract-dir .edda/extracts/edsm-center-150ly \
-  --center-file .edda/sources/edsm-center-system.json --radius-ly 150
+  --extract-dir .eddington/extracts/edsm-center-150ly \
+  --center-file .eddington/sources/edsm-center-system.json --radius-ly 150
 ```
 
 This requires an existing restricted reader and checksum-valid frozen public inputs. It performs no migrations, loading, fixture writes or source downloads. The comparison fits at most 100 matching bodies and retains honest partial coverage. Optional `--output NEW_PATH` saves the bounded full public query/EXPLAIN artifact, refusing to overwrite existing data. Without it, only a bounded candidate summary is printed. The example is never executed by `--include-ignored`; its shared workflow was tested on disposable fixtures, without rerunning the saved live public proof above.
@@ -201,7 +201,7 @@ references/operator archives. Observation/artifact keys survive redaction;
 catalog generation advances when public metadata changes. Search exposes source
 facts and explicit system coverage without private selection geometry.
 
-`cargo test -p edda-catalog --test manifest_privacy -- --ignored` verifies new
+`cargo test -p edd-catalog --test manifest_privacy -- --ignored` verifies new
 loads, direct-write rejection, legacy redaction, generation fencing and stable
 source keys. The Python private-projection fixture was updated to assert source
 digest provenance instead of the removed label; migrating that harness to Rust

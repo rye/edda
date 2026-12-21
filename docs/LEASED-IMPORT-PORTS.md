@@ -108,10 +108,10 @@ source-scope freshness cannot make old/unknown observations satisfy a new clock.
 ## Evidence and remaining work
 
 ```sh
-cargo test -p edda-runtime --test importer -- --ignored
-cargo test -p edda-runtime --test importer_bounds -- --ignored
-cargo test -p edda-importer --test recovery -- --ignored
-cargo test -p edda-ingestion --tests -- --include-ignored
+cargo test -p edd-runtime --test importer -- --ignored
+cargo test -p edd-runtime --test importer_bounds -- --ignored
+cargo test -p edd-importer --test recovery -- --ignored
+cargo test -p edd-ingestion --tests -- --include-ignored
 ```
 
 Actual restricted-login proofs cover publication/checkpoint atomicity, same-size

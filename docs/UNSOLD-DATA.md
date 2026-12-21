@@ -32,18 +32,18 @@ processed records and needs no table, migration or particular parser version.
 
 ### Names that fit several systems
 
-An exploration sale names systems without their addresses. Edda matches a name
+An exploration sale names systems without their addresses. Eddington matches a name
 with the addresses seen in `Location`, `FSDJump`, `CarrierJump` and `Scan`. When
 a name belongs to more than one address, the sale clears none of them. The sale
 row reports `ambiguous`, and each candidate that is still held is marked
 `possibly_sold`.
 
-A biological sale doesn't name the body. Edda clears the oldest match and marks
+A biological sale doesn't name the body. Eddington clears the oldest match and marks
 the same species on other bodies `body_ambiguous`.
 
 ### Deaths
 
-The journal doesn't say what a death cost. Edda follows player reports, which
+The journal doesn't say what a death cost. Eddington follows player reports, which
 are not an official rule:
 
 | Where | Exobiology | Exploration |
@@ -67,7 +67,7 @@ in systems marked `possibly_lost` or `possibly_sold`.
 ## Estimates
 
 Bodies use the formula in
-[`body_value.rs`](../edda-exploration-scoring/src/body_value.rs) with the
+[`body_value.rs`](../edd-exploration-scoring/src/body_value.rs) with the
 commander's own `WasDiscovered` and `WasMapped` flags. A species uses the base
 value from the commander's latest earlier sale of it.
 

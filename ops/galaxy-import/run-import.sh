@@ -11,7 +11,7 @@ load_database_env
 cd "$RUN_ROOT"
 mkdir -p tmp
 export TMPDIR="$RUN_ROOT/tmp"
-SYNC=$BIN_DIR/edda-galaxy-sync
+SYNC=$BIN_DIR/edd-galaxy-sync
 
 step() {
 	name=$1

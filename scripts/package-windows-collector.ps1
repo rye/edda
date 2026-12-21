@@ -35,16 +35,16 @@ try {
         $SourceRevision = & git rev-parse HEAD
         if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source revision.' }
     }
-    & cargo build --locked --release --target $Target -p edda-collector --bins
+    & cargo build --locked --release --target $Target -p edd-collector --bins
     if ($LASTEXITCODE -ne 0) { throw 'Collector build failed; check target and MSVC build tools.' }
-    & cargo test --locked --target $Target -p edda-collector --lib
+    & cargo test --locked --target $Target -p edd-collector --lib
     if ($LASTEXITCODE -ne 0) { throw 'Native collector unit tests failed.' }
     $BinaryDirectory = Join-Path $Metadata.target_directory "$Target/release"
     New-Item -ItemType Directory -Path $Output | Out-Null
-    foreach ($Name in @('edda-collector.exe', 'edda-collector-admin.exe')) {
+    foreach ($Name in @('edd-collector.exe', 'edd-collector-admin.exe')) {
         Copy-Item -LiteralPath (Join-Path $BinaryDirectory $Name) -Destination $Output
     }
-    Copy-Item -LiteralPath (Join-Path $Repository 'edda-collector/README.md') -Destination (Join-Path $Output 'COLLECTOR.md')
+    Copy-Item -LiteralPath (Join-Path $Repository 'edd-collector/README.md') -Destination (Join-Path $Output 'COLLECTOR.md')
     Copy-Item -LiteralPath (Join-Path $Repository 'docs/DIRECT-TLS.md') -Destination $Output
     Copy-Item -LiteralPath (Join-Path $Repository 'docs/COLLECTOR-RECOVERY.md') -Destination $Output
     $Build = [ordered]@{

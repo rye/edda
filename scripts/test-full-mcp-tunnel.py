@@ -53,6 +53,42 @@ class Catalog(unittest.TestCase):
 
 
 class Tunnel(unittest.TestCase):
+	def test_state_selection_and_commands(self):
+		with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+			root = Path(folder)
+			(root / "scripts").mkdir()
+			entry = Path(shutil.copy(scripts / "full-mcp-tunnel.sh", root / "scripts"))
+			for name, profile in [(".edda", "edda-full"), (".eddington", "edd-full")]:
+				# Leave the old directory in place to test precedence.
+				bin_dir = root / name / "bin"
+				(bin_dir / "full-mcp").mkdir(parents=True)
+				for path in (bin_dir / "full-mcp/eddington", bin_dir / "tunnel-client"):
+					path.write_text('#!/bin/sh\necho "$0"\nprintf "%s\\n" "$@"\n')
+					path.chmod(0o700)
+
+				def run(action):
+					result = subprocess.run(["sh", entry, action], check=True, capture_output=True, text=True)
+					self.assertEqual("deprecated" in result.stderr, name == ".edda")
+					return result.stdout.splitlines()
+
+				for action, command in [("stdio", "mcp"), ("mcp-preflight", "mcp-preflight")]:
+					args = run(action)
+					self.assertEqual(Path(args[0]).resolve(), (bin_dir / "full-mcp/eddington").resolve())
+					self.assertEqual(args[-4:], [command, "--", "--token-file", name + "/reader.token"])
+				state = root / name / "cloud-tunnel"
+				(state / "profiles").mkdir(parents=True)
+				(state / "runtime.key").write_text("fixture-value")
+				identifier = "tunnel_" + "2" * 32
+				(state / "full.id").write_text(identifier)
+				args = run("connect")
+				self.assertEqual(args[args.index("--alias") + 1], profile)
+				self.assertEqual(args[args.index("--profile") + 1], profile)
+				self.assertNotIn("fixture-value", str(args))
+				(state / "profiles/edd-events.yaml").write_text(f'tunnel_id: "{identifier}"')
+				result = subprocess.run(["sh", entry, "connect"], capture_output=True, text=True)
+				self.assertNotEqual(result.returncode, 0)
+				self.assertIn("Refusing to share", result.stderr)
+
 	def test_offline_and_journal_guards(self):
 		with tempfile.TemporaryDirectory() as folder:
 			root = Path(folder)

@@ -8,12 +8,12 @@ committed rows and never ask an upstream service.
 
 ## Ownership
 
-- [`edda-galaxy-store`](../edda-galaxy-store) owns the `galaxy` schema and is the
+- [`edd-galaxy-store`](../edd-galaxy-store) owns the `galaxy` schema and is the
   only writer of facts. [Galaxy storage](design/GALAXY-STORAGE.md) describes the
   tables and the rules of a merge.
-- [`edda-galaxy`](../edda-galaxy/README.md) owns the `edda_galaxy` schema of
+- [`edd-galaxy`](../edd-galaxy/README.md) owns the `edda_galaxy` schema of
   operational state.
-- [`edda-galaxy-sync`](GALAXY-SYNC.md) downloads dumps, captures messages and
+- [`edd-galaxy-sync`](GALAXY-SYNC.md) downloads dumps, captures messages and
   merges both. It can't write commander data.
 - The API and MCP only read these schemas.
 
@@ -75,6 +75,6 @@ python3 scripts/galaxy-backup.py restore --database EMPTY_DATABASE --bundle DIRE
 A bundle has no grants, statistics, source artifacts or capture queue; keep the
 artifacts and the queue separately. After a restore, run `VACUUM (ANALYZE)` and
 grant the readers again ([typed tables](GALAXY-SEARCH.md#a-login-of-its-own),
-[dashboard](../apps/edda-ui/README.md)). The backup of the whole runtime
+[dashboard](../apps/edd-ui/README.md)). The backup of the whole runtime
 ([BACKUP-RESTORE.md](BACKUP-RESTORE.md)) refuses a database with either galaxy
 schema, so it is not a backup of the galaxy.

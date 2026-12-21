@@ -1,6 +1,6 @@
 # Bounded operator BroadScan
 
-`edda-broad-scan` is a real, separate Spansh JSON/gzip ingestion path. It freezes
+`edd-broad-scan` is a real, separate Spansh JSON/gzip ingestion path. It freezes
 cache admission, authenticates the selected local artifact, streams permanent
 system identities/coordinates independently of detail admission, and commits
 bounded catalog chunks together with durable progress. Migration 0022 owns its
@@ -20,7 +20,7 @@ commander policy and confirmed interest before starting. A pending generation
 reconciliation or unknown position refuses a new scan.
 
 ```sh
-cargo run --quiet -p edda-importer --bin edda-broad-scan -- \
+cargo run --quiet -p edd-importer --bin edd-broad-scan -- \
   --database edda-dev run \
   --input /measured/sources/sample.json.gz \
   --artifact-sha256 EXPECTED_64_HEX_SHA256 \
@@ -41,7 +41,7 @@ SQL privileges.
 Inspect a run without reading its private selection snapshot:
 
 ```sh
-cargo run --quiet -p edda-importer --bin edda-broad-scan -- \
+cargo run --quiet -p edd-importer --bin edd-broad-scan -- \
   --database edda-dev status --run-id RUN_UUID
 ```
 
@@ -156,7 +156,7 @@ run-state backup contract is implemented. It still accepts pre-0022 bundles.
 ## Acceptance and remaining scope
 
 ```sh
-cargo test -p edda-importer --test broad_scan -- --ignored --nocapture
+cargo test -p edd-importer --test broad_scan -- --ignored --nocapture
 ```
 
 Five disposable tests exercise the real CLI and actual catalog SQL: forward and

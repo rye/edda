@@ -38,7 +38,7 @@ they never stop a running process, create a new enrollment, contact a server or
 read a token. The same exclusive state lock prevents concurrent modification.
 
 ```sh
-cargo run --quiet -p edda-collector --bin edda-collector-admin -- \
+cargo run --quiet -p edd-collector --bin edd-collector-admin -- \
   --state-dir /path/to/existing/collector-state status
 ```
 
@@ -53,7 +53,7 @@ inventory completeness.
 After resolving the issue, authorize retry against the exact current report ID:
 
 ```sh
-cargo run --quiet -p edda-collector --bin edda-collector-admin -- \
+cargo run --quiet -p edd-collector --bin edd-collector-admin -- \
   --state-dir /path/to/existing/collector-state retry-rejections \
   --report-id REPORT_UUID_FROM_STATUS
 ```
@@ -68,9 +68,9 @@ a new report blocks again. Reports do not accumulate without bound.
 Stop the collector, then run these commands against its existing state:
 
 ```sh
-edda-collector-admin --state-dir /path/to/existing/collector-state pause
-edda-collector-admin --state-dir /path/to/existing/collector-state status
-edda-collector-admin --state-dir /path/to/existing/collector-state resume
+edd-collector-admin --state-dir /path/to/existing/collector-state pause
+edd-collector-admin --state-dir /path/to/existing/collector-state status
+edd-collector-admin --state-dir /path/to/existing/collector-state resume
 ```
 
 Pause and resume use the same exclusive state lock and refuse access while a
@@ -178,8 +178,8 @@ resolution or full-history completeness contract. Restoring missing bytes,
 reconciling actual loss and checkpoint lifecycle remain explicit work.
 
 ```sh
-cargo test -p edda-collector
-cargo clippy -p edda-collector --all-targets -- -D warnings
+cargo test -p edd-collector
+cargo clippy -p edd-collector --all-targets -- -D warnings
 ```
 
 Local tests and the original four process proofs cover all-rejected/mixed
@@ -259,4 +259,4 @@ Integrated follow-up verification passed architecture checks, strict workspace
 Clippy and 244 ordinary tests (201 explicit acceptance tests remain ignored).
 The collector contributes 28 passing tests, including the seven existing
 process/transport cases. Private log:
-`.edda/results/collector-source-health-fast-2026-10-31.log`.
+`.eddington/results/collector-source-health-fast-2026-10-31.log`.

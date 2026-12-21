@@ -1,0 +1,51 @@
+[package]
+name = "edd-galaxy-sync"
+default-run = "edd-galaxy-sync"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+clap = { workspace = true, features = ["env"] }
+memchr.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+reqwest = { workspace = true, features = ["stream", "blocking"] }
+flate2 = "1"
+bzip2 = "0.6"
+fs2 = "0.4"
+rusqlite = "0.32.1"
+zstd = { version = "0.13", features = ["zstdmt"] }
+edd-config = { path = "../edd-config" }
+edd-eddn = { path = "../edd-eddn" }
+chrono = { version = "0.4", features = ["serde"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "chrono", "uuid"] }
+edd-pg-session = { path = "../edd-pg-session" }
+edd-galaxy = { path = "../edd-galaxy" }
+edd-galaxy-contract = { path = "../edd-galaxy-contract" }
+edd-galaxy-model = { path = "../edd-galaxy-model" }
+edd-galaxy-store = { path = "../edd-galaxy-store" }
+edd-sources = { path = "../edd-sources" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+whoami = { version = "1.6", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+edd-domain = { path = "../edd-domain" }
+zeromq = "0.6"
+edd-test-support = { path = "../edd-test-support" }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

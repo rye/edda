@@ -48,9 +48,9 @@ and completes it while preserving permanent IDs, old observations, light-second
 values and public manifest privacy. A separate revision-3 request proof remains.
 
 ```sh
-cargo test -p edda-sources -p edda-prepared-source -p edda-importer --lib --tests --offline
-cargo test -p edda-importer --test edsm_identity_revision --offline -- --include-ignored
-cargo clippy -p edda-sources -p edda-prepared-source -p edda-importer --all-targets --offline -- -D warnings
+cargo test -p edd-sources -p edd-prepared-source -p edd-importer --lib --tests --offline
+cargo test -p edd-importer --test edsm_identity_revision --offline -- --include-ignored
+cargo clippy -p edd-sources -p edd-prepared-source -p edd-importer --all-targets --offline -- -D warnings
 ```
 
 EDSM now additionally uses revision 5 for conservative

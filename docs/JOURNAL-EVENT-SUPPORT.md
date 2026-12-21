@@ -1,6 +1,6 @@
 # Journal event coverage
 
-The [event table](#event-table) says what Edda does with each journal event
+The [event table](#event-table) says what Eddington does with each journal event
 kind. The collector keeps every record in the archive, whatever its status.
 After that, "recognized" and "modeled" are different claims:
 
@@ -43,7 +43,7 @@ sentence; a client can subscribe to any other kind and hear a generic one. None
 of these makes an event modeled.
 
 **EDDN** names the public schemas from which the galaxy store projects the same
-event when any player uploads it. Edda does not copy private journal events
+event when any player uploads it. Eddington does not copy private journal events
 into the galaxy store. `commodity/3`, `outfitting/2`, `outfitting/3` and
 `shipyard/2` are also projected; they correspond to `Market.json`,
 `Outfitting.json` and `Shipyard.json`, not to journal events.
@@ -52,12 +52,12 @@ into the galaxy store. `commodity/3`, `outfitting/2`, `outfitting/3` and
 every version counts it as unknown.
 
 The table is generated from
-[`event_support.rs`](../edda-commander-state/src/event_support.rs) and the
+[`event_support.rs`](../edd-commander-state/src/event_support.rs) and the
 EDDN projector's own list. Tests compare both with the readers' behavior. After
 changing either, rewrite the table:
 
 ```sh
-EDDA_WRITE_DOCS=1 cargo test -p edda-ingest-api --lib event_support
+EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 ```
 
 <!-- event table start -->
@@ -274,7 +274,7 @@ versions do not recognize.
   fuel, docking, ranks, and Odyssey locker/backpack snapshots. Recognition does
   not imply separate models for those event families or tracking their contents.
   The reviewed list is in
-  [`expanded_events.rs`](../edda-commander-state/src/expanded_events.rs).
+  [`expanded_events.rs`](../edd-commander-state/src/expanded_events.rs).
 
 Costs generally omit material categories. The reducer resolves a name only when
 it belongs to exactly one category already observed in inventory. Explicit
@@ -313,10 +313,10 @@ it needs a new parser version, so that existing generations replay unchanged.
 The replay harness selects parser 4 by default. Use a new output directory:
 
 ```sh
-cargo build --offline -p edda-ingest-api -p edda-collector --bins
+cargo build --offline -p edd-ingest-api -p edd-collector --bins
 python3 scripts/replay-journals.py \
-  --journal-dir .edda/journals --bin-dir /absolute/cargo/target/debug \
-  --run-dir .edda/results/new-expanded-history-run
+  --journal-dir .eddington/journals --bin-dir /absolute/cargo/target/debug \
+  --run-dir .eddington/results/new-expanded-history-run
 ```
 
 Pass `--parser-version 1`, `2`, or `3` to compare historical behavior. The harness
@@ -369,12 +369,12 @@ controlled throughput benchmark. Completeness means the reducer has a snapshot
 and no detected gaps in the interpreted history, not independent game-server
 confirmation.
 
-Private evidence: `.edda/results/journal-expanded-v3-2026-10-31/report.json` and
+Private evidence: `.eddington/results/journal-expanded-v3-2026-10-31/report.json` and
 `disposition-summary.json`. The updated harness also passed a five-record
 synthetic history including a future unknown event, which correctly invalidated
 completeness. The fast verification lane passed architecture checks, strict
 Clippy and **230 ordinary tests** (199 explicit acceptance tests remain ignored
-in that lane). Log: `.edda/results/verification-expanded-v3-fast-2026-10-31.log`.
+in that lane). Log: `.eddington/results/verification-expanded-v3-fast-2026-10-31.log`.
 
 ## Independent snapshot reconciliation
 

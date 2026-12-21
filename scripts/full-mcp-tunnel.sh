@@ -3,16 +3,27 @@
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
-bin="$PWD/.edda/bin/full-mcp"
-state="$PWD/.edda/cloud-tunnel"
-client="$PWD/.edda/bin/tunnel-client"
+root=.eddington
+profile=edd-full
+if [ ! -e "$root" ] && [ -d .edda ]; then
+	echo 'warning: .edda/ is deprecated, use .eddington/' >&2
+	root=.edda
+	profile=edda-full
+fi
+bin="$PWD/$root/bin/full-mcp"
+state="$PWD/$root/cloud-tunnel"
+client="$PWD/$root/bin/tunnel-client"
 
 case "${1:-}" in
 	stdio|mcp-preflight)
 		mode=mcp
 		if [ "$1" = mcp-preflight ]; then mode=mcp-preflight; fi
-		exec "$bin/edda-launch" --workspace "$PWD" --bin-dir "$bin" \
-			"$mode" -- --token-file .edda/reader.token
+		if [ ! -x "$bin/eddington" ]; then
+			echo "Install the Eddington build in $root/bin/full-mcp (see docs/PRIVATE-MCP-TUNNEL.md)." >&2
+			exit 1
+		fi
+		exec "$bin/eddington" --workspace "$PWD" --bin-dir "$bin" \
+			"$mode" -- --token-file "$root/reader.token"
 		;;
 	doctor|connect) ;;
 	*) echo 'Usage: sh scripts/full-mcp-tunnel.sh {stdio|mcp-preflight|doctor|connect}' >&2; exit 2 ;;
@@ -23,7 +34,7 @@ if [ -f "$state/rotate-required.sha256" ] || [ ! -s "$state/runtime.key" ]; then
 	exit 1
 fi
 if [ ! -s "$state/full.id" ]; then
-	echo 'Offline. Save the separate tunnel ID in .edda/cloud-tunnel/full.id first.' >&2
+	echo 'Offline. Save the separate tunnel ID in the selected cloud-tunnel/full.id first.' >&2
 	exit 1
 fi
 id=$(cat "$state/full.id")
@@ -32,11 +43,12 @@ if ! printf '%s' "$id" | LC_ALL=C grep -Eq '^tunnel_([a-z0-9]{4}_)?[a-z0-9]{32}$
 	echo 'Expected one tunnel ID.' >&2
 	exit 1
 fi
-events="$state/profiles/edda-events.yaml"
-if [ -f "$events" ] && grep -Fq -- "$id" "$events"; then
-	echo 'Refusing to share the journal tunnel. Choose a separate tunnel ID.' >&2
-	exit 1
-fi
+for events in "$state/profiles/edd-events.yaml" "$state/profiles/edda-events.yaml"; do
+	if [ -f "$events" ] && grep -Fq -- "$id" "$events"; then
+		echo 'Refusing to share the journal tunnel. Choose a separate tunnel ID.' >&2
+		exit 1
+	fi
+done
 
 # The managed runtime can launch the child outside this checkout.
 case "$PWD" in
@@ -50,6 +62,6 @@ if [ "$1" = doctor ]; then
 		--control-plane.api-key "file:$state/runtime.key" \
 		--mcp.command "command=$command,channel=main" --health.listen-addr 127.0.0.1:0
 fi
-exec "$client" runtimes connect --alias edda-full --tunnel-id "$id" \
-	--profile edda-full --profile-dir "$state/profiles" \
+exec "$client" runtimes connect --alias "$profile" --tunnel-id "$id" \
+	--profile "$profile" --profile-dir "$state/profiles" \
 	--runtime-api-key "file:$state/runtime.key" --mcp-command "$command"

@@ -59,10 +59,10 @@ multi-tenant authorization or arbitrary remote-host trust.
 ## Verification
 
 ```sh
-cargo test -p edda-ingest-api --bin edda-ingest-api
-cargo test -p edda-ingest-api --test ingress --test credential_audiences
-cargo test -p edda-ingest-api --test journal_process -- --ignored
-cargo clippy -p edda-ingest-api --all-targets -- -D warnings
+cargo test -p edd-ingest-api --bin edd-ingest-api
+cargo test -p edd-ingest-api --test ingress --test credential_audiences
+cargo test -p edd-ingest-api --test journal_process -- --ignored
+cargo clippy -p edd-ingest-api --all-targets -- -D warnings
 ```
 
 Tests use only generated private stores and owned loopback processes. The

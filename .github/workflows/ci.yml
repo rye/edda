@@ -1,4 +1,4 @@
-name: Edda CI
+name: Eddington CI
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: edda-ci-${{ github.event.pull_request.number || github.ref }}
+  group: edd-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

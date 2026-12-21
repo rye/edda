@@ -58,7 +58,7 @@ The earned `Bounty` voucher event is unchanged. No `CommitCrime` example from
 4.5 has been seen yet. Announcing payoffs is tracked in #78.
 
 The working recommendation stays the same: a High RES in a lawful High-security
-system. Re-confirm that police still assist there before relying on it. Edda
+system. Re-confirm that police still assist there before relying on it. Eddington
 stores journals from 4.5 verbatim. New crime or notoriety event kinds are kept
 as raw history, and the material-inventory reducer counts them as unsupported
 until they are reviewed. See [journal event coverage](JOURNAL-EVENT-SUPPORT.md).
@@ -191,7 +191,7 @@ for recommendations or work already performed:
    time**, retaining variation between sessions. Do not select solely by maximum
    police count or maximum enemy difficulty.
 
-Journal bounty events can help track credited-bounty cadence. Edda does not
+Journal bounty events can help track credited-bounty cadence. Eddington does not
 provide a complete nearby-NPC census, engagement map or police arrival/departure
 log; those observations need the player or separately authorized recording.
 Bounty counts are not total spawns or all kills by police. Use normal play,
@@ -203,7 +203,7 @@ a dedicated experiment before making a reasonable choice.
 A bounded November 7 review of the 36 copied journals found 180 distinct bounty
 events in 18 inferred systems. Historical Location/FSDJump context supplies
 population/security at the time. Detailed results remain ignored at
-`.edda/results/bounty-history-2026-11-07.json`.
+`.eddington/results/bounty-history-2026-11-07.json`.
 
 Use this history to recover familiar benchmark systems without asking the user
 to reconstruct every trip. It does not establish police assistance, RES type,

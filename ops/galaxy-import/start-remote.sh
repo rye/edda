@@ -1,6 +1,30 @@
 #!/bin/sh
 set -eu
-: "${EDDA_IMPORT_HOST:?Set EDDA_IMPORT_HOST}"
+if [ "${EDDINGTON_IMPORT_HOST+set}" != set ]; then
+	if [ "${EDD_IMPORT_HOST+set}" = set ]; then
+		EDDINGTON_IMPORT_HOST=$EDD_IMPORT_HOST
+	elif [ "${EDDA_IMPORT_HOST+set}" = set ]; then
+		echo "EDDA_IMPORT_HOST is deprecated, use EDDINGTON_IMPORT_HOST" >&2
+		EDDINGTON_IMPORT_HOST=$EDDA_IMPORT_HOST
+	fi
+fi
+if [ "${EDDINGTON_IMPORT_CLONE+set}" != set ]; then
+	if [ "${EDD_IMPORT_CLONE+set}" = set ]; then
+		EDDINGTON_IMPORT_CLONE=$EDD_IMPORT_CLONE
+	elif [ "${EDDA_IMPORT_CLONE+set}" = set ]; then
+		echo "EDDA_IMPORT_CLONE is deprecated, use EDDINGTON_IMPORT_CLONE" >&2
+		EDDINGTON_IMPORT_CLONE=$EDDA_IMPORT_CLONE
+	fi
+fi
+if [ "${EDDINGTON_IMPORT_REMOTE_ENV+set}" != set ]; then
+	if [ "${EDD_IMPORT_REMOTE_ENV+set}" = set ]; then
+		EDDINGTON_IMPORT_REMOTE_ENV=$EDD_IMPORT_REMOTE_ENV
+	elif [ "${EDDA_IMPORT_REMOTE_ENV+set}" = set ]; then
+		echo "EDDA_IMPORT_REMOTE_ENV is deprecated, use EDDINGTON_IMPORT_REMOTE_ENV" >&2
+		EDDINGTON_IMPORT_REMOTE_ENV=$EDDA_IMPORT_REMOTE_ENV
+	fi
+fi
+: "${EDDINGTON_IMPORT_HOST:?Set EDDINGTON_IMPORT_HOST}"
 : "${RUN_ROOT:?Set RUN_ROOT to the remote run root}"
 : "${PGPASS_PORT:?Set PGPASS_PORT}"
 : "${PGPASS_DATABASE:?Set PGPASS_DATABASE}"
@@ -30,11 +54,27 @@ remote='
 		runner_identity="$runner_name $run_root"
 		identity_match=suffix
 	fi
-	clone=${2:-"$HOME/edda"}
-	EDDA_IMPORT_ENV=${3:-"$HOME/.config/edda/galaxy-import.env"}
-	export EDDA_IMPORT_ENV
+	clone=$2
+	if [ -z "$clone" ]; then
+		clone=$HOME/eddington
+		if [ ! -e "$clone" ] && [ -d "$HOME/edda" ]; then
+			echo "$HOME/edda is deprecated, use $clone" >&2
+			clone=$HOME/edda
+		fi
+	fi
+	EDDINGTON_IMPORT_ENV=$3
+	if [ -z "$EDDINGTON_IMPORT_ENV" ]; then
+		EDDINGTON_IMPORT_ENV=$HOME/.config/eddington/galaxy-import.env
+		if [ ! -e "$EDDINGTON_IMPORT_ENV" ] && [ -e "$HOME/.config/edda/galaxy-import.env" ]; then
+			echo "$HOME/.config/edda/galaxy-import.env is deprecated, use $EDDINGTON_IMPORT_ENV" >&2
+			EDDINGTON_IMPORT_ENV=$HOME/.config/edda/galaxy-import.env
+		fi
+	fi
+	# Scripts deployed before the rename read only the old variable.
+	EDDA_IMPORT_ENV=$EDDINGTON_IMPORT_ENV
+	export EDDINGTON_IMPORT_ENV EDDA_IMPORT_ENV
 	[ -d "$run_root" ] || { echo "Remote run root is missing" >&2; exit 1; }
-	[ -r "$EDDA_IMPORT_ENV" ] || { echo "Remote import environment is missing" >&2; exit 1; }
+	[ -r "$EDDINGTON_IMPORT_ENV" ] || { echo "Remote import environment is missing" >&2; exit 1; }
 	IFS= read -r PGPASSWORD && [ -n "$PGPASSWORD" ] ||
 		{ echo "No matching password in workstation ~/.pgpass" >&2; exit 1; }
 	export PGPASSWORD
@@ -71,7 +111,8 @@ remote='
 		attempt=$((attempt + 1))
 		if live_pid "$RUN_ROOT/run.pid" "$runner_identity" "$identity_match" && [ "$pid" = "$launched" ]; then
 			if [ "$runner_name" = run-maintain.sh ]; then
-				if ! live_pid "$RUN_ROOT/import.pid" "edda-galaxy-sync --root $ROOT"; then
+				if ! live_pid "$RUN_ROOT/import.pid" "edd-galaxy-sync --root $ROOT" &&
+					! live_pid "$RUN_ROOT/import.pid" "edda-galaxy-sync --root $ROOT"; then
 					sleep 1
 					continue
 				fi
@@ -97,7 +138,7 @@ remote='
 	die "Could not confirm importer startup. See $launch_log and $RUN_ROOT/run.log"
 '
 # Match the first applicable .pgpass entry, including escaped colons and backslashes.
-export PGPASS_MATCH_HOST="${PGPASS_HOST:-$EDDA_IMPORT_HOST}" PGPASS_PORT PGPASS_DATABASE PGPASS_USER
+export PGPASS_MATCH_HOST="${PGPASS_HOST:-$EDDINGTON_IMPORT_HOST}" PGPASS_PORT PGPASS_DATABASE PGPASS_USER
 awk '
 	BEGIN {
 		want[1] = ENVIRON["PGPASS_MATCH_HOST"]
@@ -120,4 +161,4 @@ awk '
 		if (i == 5) {print field[5]; exit}
 	}
 ' "$HOME/.pgpass" |
-	ssh -T -o BatchMode=yes -- "$EDDA_IMPORT_HOST" "sh -c $(quote "$remote") sh $(quote "$RUN_ROOT") $(quote "${EDDA_IMPORT_CLONE:-}") $(quote "${EDDA_IMPORT_REMOTE_ENV:-}") $(quote "$runner_name")"
+	ssh -T -o BatchMode=yes -- "$EDDINGTON_IMPORT_HOST" "sh -c $(quote "$remote") sh $(quote "$RUN_ROOT") $(quote "${EDDINGTON_IMPORT_CLONE:-}") $(quote "${EDDINGTON_IMPORT_REMOTE_ENV:-}") $(quote "$runner_name")"

@@ -10,10 +10,10 @@ PSQL=${PSQL:-psql}
 interval=${WATCHDOG_INTERVAL_SECONDS:-300}
 require_uint "$interval" WATCHDOG_INTERVAL_SECONDS
 probe_file=$(mktemp "$RUN_ROOT/.watchdog-probe.XXXXXX") || probe_file=
-identity=edda-galaxy-sync
+identity=edd-galaxy-sync
 if [ "${1:-}" = --maintain ]; then
 	require_role maintain
-	identity="edda-galaxy-sync --root $ROOT"
+	identity="edd-galaxy-sync --root $ROOT"
 fi
 active=
 cleanup() {

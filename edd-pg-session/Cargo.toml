@@ -1,0 +1,19 @@
+[package]
+name = "edd-pg-session"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+home = "0.5"
+url = "2"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
+
+[dev-dependencies]
+tokio.workspace = true
+edd-test-support = { path = "../edd-test-support" }
+

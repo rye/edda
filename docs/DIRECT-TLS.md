@@ -1,6 +1,6 @@
 # Optional direct TLS transport
 
-`edda-http` can terminate TLS for the journal API and the explicit MCP direct-TLS
+`edd-http` can terminate TLS for the journal API and the explicit MCP direct-TLS
 mode. This is an opt-in implementation, not an active deployment. It does not
 enroll certificates, install trust, open a firewall, create accounts, rotate
 credentials, register a connector or start an existing service.
@@ -42,12 +42,12 @@ After separately obtaining and placing a certificate/key suitable for the LAN
 hostname or address, an operator may configure:
 
 ```sh
-edda-ingest-api --bind 0.0.0.0:8733 \
-  --data-dir /private/edda/journal --collector-id configured-collector \
-  --token-file /private/edda/collector.token \
-  --reader-token-file /private/edda/reader.token \
-  --tls-cert-file /private/edda/server-chain.pem \
-  --tls-key-file /private/edda/server-key.pem
+edd-ingest-api --bind 0.0.0.0:8733 \
+  --data-dir /private/eddington/journal --collector-id configured-collector \
+  --token-file /private/eddington/collector.token \
+  --reader-token-file /private/eddington/reader.token \
+  --tls-cert-file /private/eddington/server-chain.pem \
+  --tls-key-file /private/eddington/server-key.pem
 ```
 
 Without the new pair, existing server behavior is unchanged. Existing collector,
@@ -73,14 +73,14 @@ The public URL must still be an exact HTTPS `/mcp` endpoint, and the inbound
 bearer remains independent of the upstream reader and demand credentials.
 
 ```sh
-edda-mcp-server --server https://private-api.example.invalid \
-  --token-file /private/edda/reader.token \
+edd-mcp-server --server https://private-api.example.invalid \
+  --token-file /private/eddington/reader.token \
   --http-bind 0.0.0.0:8740 \
-  --http-public-url https://edda.example.invalid:8740/mcp \
-  --http-token-file /private/edda/mcp.token \
+  --http-public-url https://eddington.example.invalid:8740/mcp \
+  --http-token-file /private/eddington/mcp.token \
   --http-principal-id configured-client --direct-tls \
-  --http-tls-cert-file /private/edda/server-chain.pem \
-  --http-tls-key-file /private/edda/server-key.pem
+  --http-tls-cert-file /private/eddington/server-chain.pem \
+  --http-tls-key-file /private/eddington/server-key.pem
 ```
 
 The certificate must be trusted by the actual client and valid for the URL's
@@ -101,8 +101,8 @@ raw-wire fidelity with explicit CA trust, and MCP bearer/Host/Origin/upstream
 scope under direct HTTPS. Existing plain-HTTP tests cover preserved behavior.
 
 ```sh
-cargo test --offline -p edda-http
-cargo test --offline -p edda-ingest-api --test tls_transport
-cargo test --offline -p edda-collector --test tls_transport
-cargo test --offline -p edda-mcp-server --test http_transport
+cargo test --offline -p edd-http
+cargo test --offline -p edd-ingest-api --test tls_transport
+cargo test --offline -p edd-collector --test tls_transport
+cargo test --offline -p edd-mcp-server --test http_transport
 ```

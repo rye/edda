@@ -8,13 +8,13 @@ activates eviction automatically.
 
 ## Operator setup
 
-The Rust runtime commands are available under `edda-catalog-cli runtime`:
+The Rust runtime commands are available under `edd-catalog-cli runtime`:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime resource-host
-cargo run --quiet -p edda-catalog-cli -- runtime resource-configure --policy-file resource-policy.json
-cargo run --quiet -p edda-catalog-cli -- runtime resource-observe
-cargo run --quiet -p edda-catalog-cli -- runtime resource-status
+cargo run --quiet -p edd-catalog-cli -- runtime resource-host
+cargo run --quiet -p edd-catalog-cli -- runtime resource-configure --policy-file resource-policy.json
+cargo run --quiet -p edd-catalog-cli -- runtime resource-observe
+cargo run --quiet -p edd-catalog-cli -- runtime resource-status
 ```
 
 These are explicit setup operations for an already selected dedicated database.
@@ -48,7 +48,7 @@ refuses outstanding acquisition commitments.
 Check an import estimate against current admission evidence:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime import-readiness \
+cargo run --quiet -p edd-catalog-cli -- runtime import-readiness \
   --database-growth-bytes 1048576 --source-growth-bytes 0 --staging-growth-bytes 262144
 ```
 
@@ -113,9 +113,9 @@ process death retains it because partially published bytes may still exist.
 An operator must inspect the operation's known files before recovery:
 
 ```sh
-cargo run --quiet -p edda-catalog-cli -- runtime resource-reservations
-cargo run --quiet -p edda-catalog-cli -- runtime resource-release --reservation-id RESERVATION_UUID
-cargo run --quiet -p edda-catalog-cli -- runtime resource-observe
+cargo run --quiet -p edd-catalog-cli -- runtime resource-reservations
+cargo run --quiet -p edd-catalog-cli -- runtime resource-release --reservation-id RESERVATION_UUID
+cargo run --quiet -p edd-catalog-cli -- runtime resource-observe
 ```
 
 Listing is bounded to two records and omits paths/manifests. Release deletes no
@@ -128,9 +128,9 @@ activation is implied.
 ## Evidence and limits
 
 ```sh
-cargo test -p edda-cache --test resources --test http -- --include-ignored
-cargo test -p edda-runtime --test resources -- --include-ignored
-cargo test -p edda-importer --test acquisition -- --include-ignored
+cargo test -p edd-cache --test resources --test http -- --include-ignored
+cargo test -p edd-runtime --test resources -- --include-ignored
+cargo test -p edd-importer --test acquisition -- --include-ignored
 ```
 
 Tests use disposable databases, generated roots and synthetic sources. They

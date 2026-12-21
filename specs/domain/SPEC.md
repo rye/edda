@@ -1,8 +1,8 @@
 # Domain boundary
 
 Status: canonical ID/unit/material/missingness values and available-batch tree
-validation implemented in `edda-domain`; broader observation use across all
-private/read ports remains in progress. Package: `edda-domain`.
+validation implemented in `edd-domain`; broader observation use across all
+private/read ports remains in progress. Package: `edd-domain`.
 
 ## Ownership
 

@@ -18,7 +18,7 @@ routing is in `AGENT-CONTEXT.md`, and it no longer requires another worktree.
 conversation, a commodity plan used an October 18 public market result while a
 November 1 private `Market.json` observation existed. The correction required
 `list_market_snapshots` and `get_game_file`. The user then needed clarification
-that “public search” meant local Edda data, not Inara. The query skill now routes
+that “public search” meant local Eddington data, not Inara. The query skill now routes
 to both sources and distinguishes stock zero, missing stock and stale evidence.
 This is an immediate workflow improvement; it does not implement the future
 unified resolver.

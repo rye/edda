@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location("cloud_events", Path(__file__).with_name("edda-cloud-events.py"))
+spec = importlib.util.spec_from_file_location("cloud_events", Path(__file__).with_name("edd-cloud-events.py"))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 SECRET = "whsec_" + base64.b64encode(b"synthetic-test-key-never-live-1234").decode()
@@ -293,7 +293,13 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.bridge.db.execute("SELECT COUNT(*) FROM delivery_evidence").fetchone()[0], 100)
 
     def test_refresh_is_idempotent_and_rotates_secret(self):
+        # Protocol name and SQLite subscription ID recorded by the previous server.
+        self.params["name"] = "edda.journal_event"
         first = self.bridge.subscribe(self.params)
+        self.assertEqual(first["id"], "sub_23d2030399360880d773531cbb09dbea35e6f154")
+        self.bridge.db.close()
+        self.bridge = module.Bridge(self.temp.name, self.send)
+        self.bridge.message({"type": "ready", "schema_version": 1, "live_only": True, "latest_sequence": 10})
         self.params["arguments"]["types"].reverse()
         replacement = "whsec_" + base64.b64encode(b"another-synthetic-secret-key-1234").decode()
         self.params["delivery"]["secret"] = replacement
@@ -397,10 +403,10 @@ class Security(unittest.TestCase):
 
 
 def live_check():
-    """Read-only handshake and connection check against the existing Edda feed."""
+    """Read-only handshake and connection check against the existing Eddington feed."""
     with tempfile.TemporaryDirectory() as state:
         child = subprocess.Popen(
-            [sys.executable, "-u", str(Path(__file__).with_name("edda-cloud-events.py")), "--state-dir", state],
+            [sys.executable, "-u", str(Path(__file__).with_name("edd-cloud-events.py")), "--state-dir", state],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
         )
         def call(method, params=None):

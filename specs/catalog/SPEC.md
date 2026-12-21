@@ -1,7 +1,7 @@
 # Public catalog boundary
 
 Status: checksummed sample and integrity migrations/loader implemented in
-`edda-catalog`, including canonical raw materials, unresolved source materials,
+`edd-catalog`, including canonical raw materials, unresolved source materials,
 name aliases and batch parent integrity. Explicit source/system field coverage,
 generations, guarded bounded retention ports, exact provider aliases, unresolved
 source quarantine, audited coordinate selection and bounded public read ports

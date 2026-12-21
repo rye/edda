@@ -14,14 +14,14 @@ fence, and a complete bounded raw/index/checkpoint audit. They refuse quarantine
 unfinished receipts/rebinds, corrupt input and stale physical authority.
 
 ```text
-edda-catalog-cli --database <database> runtime commander lifecycle setup-abort-builds \
+edd-catalog-cli --database <database> runtime commander lifecycle setup-abort-builds \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
-edda-catalog-cli --database <database> runtime commander lifecycle plan-abort \
+edd-catalog-cli --database <database> runtime commander lifecycle plan-abort \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --generation-id <abandoned-building-uuid> <another-building-uuid>
 
-edda-catalog-cli --database <database> runtime commander lifecycle abort \
+edd-catalog-cli --database <database> runtime commander lifecycle abort \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --plan-file <reviewed-abort-plan.json>
 ```
@@ -65,8 +65,8 @@ remain separate operator steps. Reported payload bytes are logical; immediate
 physical disk shrinkage is not promised.
 
 ```text
-cargo test -p edda-runtime --test commander_aborted_builds -- --ignored
-cargo test -p edda-catalog-cli --test commander_enrollment -- --ignored
+cargo test -p edd-runtime --test commander_aborted_builds -- --ignored
+cargo test -p edd-catalog-cli --test commander_enrollment -- --ignored
 ```
 
 The owned PostgreSQL proofs cover empty/partial builds, stale/tampered plans and

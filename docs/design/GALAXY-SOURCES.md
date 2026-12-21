@@ -30,8 +30,9 @@ are stored, so never change or reuse one.
 | Unfamiliar fields | `thargoidWar`, once | `ThargoidWar`, with no war in it |
 | Unfamiliar values | 0 | 3 kinds of signal, 14 times |
 
-All but one of the rejected messages were lists of signals with the name or
-position of another system. The other had a malformed market ID.
+At the time of this survey, all but one of the rejections were signal lists
+with the name or position of another system. These now count as identity
+conflicts. The other message had a malformed market ID.
 
 For the systems in those messages, both sources were then compared. The names,
 parents, classes, rings and atmospheres of bodies are always equal. Measures are
@@ -56,8 +57,12 @@ and the mean anomaly change with time.
 ## Which system a message is about
 
 A [system address](GALAXY-STORAGE.md#names-follow-from-addresses) says in which
-cube of space the system is, and which generated name it has. A message is
-rejected if its position or name contradicts its address.
+cube of space the system is, and which generated name it has. If the position
+or generated name contradicts the address, nothing in the message is merged.
+For `FSSSignalDiscovered`, `FSSBodySignals` and `SAASignalsFound`, the worker
+records `identity_conflict`. Replaying the same location cannot resolve the
+contradiction. Other messages with this contradiction are rejected, as are
+signal lists with missing identifiers, invalid times or malformed fields.
 
 `FSSSignalDiscovered` contains neither a name nor a position. The program that
 relays it adds them, and they can be those of the previous system. Such a report

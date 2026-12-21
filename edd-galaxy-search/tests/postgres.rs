@@ -10,9 +10,9 @@ use edd_galaxy_search::{
 	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, HistorySearch,
 	HotspotSearch, MarketOrder, MarketSearch, MaterialFilter, MaterialSearch, ModuleFilter, Near,
 	Pad, Refused, Side, SignalFilter, StationRead, StationSearch, SystemRead, SystemSearch,
-	TradeSearch, Trader, find_bodies, find_changes, find_hotspots, find_markets, find_materials,
-	find_stations, find_systems, find_trades, list_terms, positions, read_batch, read_history,
-	read_station, read_system, read_systems,
+	TradeSearch, Trader, find_bodies, find_changes, find_hotspots, find_markets,
+	find_material_farms, find_materials, find_stations, find_systems, find_trades, list_terms,
+	positions, read_batch, read_history, read_station, read_system, read_systems,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -640,6 +640,22 @@ async fn markets_pair_and_rank() -> Result<()> {
 	for row in &found.rows {
 		assert_eq!(row["raw_material_trader"]["station"]["name"], "Port");
 	}
+	let farming = MaterialSearch {
+		farming: true,
+		..materials.clone()
+	};
+	let farms = find_material_farms(db, &farming, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(names(&farms.candidates.rows), ["Beta 1", "Alpha 1"]);
+	assert_eq!(farms.documented_farms, Vec::<serde_json::Value>::new());
+	for row in &farms.candidates.rows {
+		assert_eq!(row["farming"]["evidence"], "catalog_candidate");
+		assert!(row["farming"]["pool_share_percent"].is_null());
+	}
+	assert!(
+		find_materials(db, &farming, &near(100.0), DEFAULT_TIME)
+			.await
+			.is_err()
+	);
 	Ok(())
 }
 

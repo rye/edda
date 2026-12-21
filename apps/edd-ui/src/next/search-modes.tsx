@@ -1,5 +1,6 @@
 // Search modes. Each declares its fields, its request and its columns; the
 // form, URL state, results table and error handling are shared.
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import type { SearchRequest } from "./search-api";
@@ -99,6 +100,20 @@ export interface Row {
 	docked_at?: string | null;
 	modules_at?: string | null;
 	ships_at?: string | null;
+	/** How a body would be farmed for a material (Material farming). */
+	farming?: Farming;
+}
+
+/** What the `materials` search with `farming` says about one catalog candidate. */
+export interface Farming {
+	method: { collect: string; at: string } | null;
+	geological_sites: "reported" | "unknown" | "none_reported";
+	geological_signals: number | null;
+	surface_percent: number | null;
+	pool_membership: "sourced" | "unverified" | null;
+	pool_share_percent: number | null;
+	competing_materials: readonly { name: string; surface_percent: number }[] | null;
+	reasons: readonly string[];
 }
 
 export interface Column {
@@ -128,6 +143,8 @@ export interface Mode extends FieldSet {
 	order: (values: Values) => { text: string; sort?: Sort };
 	/** What to try when nothing matches. */
 	widen: string;
+	/** More of the answer, shown below the table. */
+	extra?: (payload: unknown) => ReactNode;
 }
 
 // Each has to be a spelling in STATION_SERVICE in edd-galaxy-model/src/vocabulary/lists.rs; a test compares them.
@@ -622,5 +639,121 @@ const exploration: Mode = {
 	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
 };
 
+// MATERIALS in edd-galaxy-model/src/report.rs; a test compares them.
+export const rawMaterials = [
+	"antimony", "arsenic", "cadmium", "carbon", "chromium", "germanium", "iron", "manganese", "mercury", "molybdenum",
+	"nickel", "niobium", "phosphorus", "polonium", "ruthenium", "selenium", "sulfur", "technetium", "tellurium", "tin",
+	"tungsten", "vanadium", "yttrium", "zinc", "zirconium",
+] as const;
+
+const percent = (value: number | null | undefined) => value == null ? null : `${value.toLocaleString("en-US", { maximumFractionDigits: 1 })}%`;
+const geologyRank = { reported: 0, unknown: 1, none_reported: 2 } as const;
+const geologyText = { reported: "Reported", unknown: "Not reported", none_reported: "None reported" } as const;
+
+const farmingColumns: readonly Column[] = [
+	{
+		key: "method", label: "Collect", value: row => row.farming?.method?.collect ?? null,
+		cell: row => row.farming?.method && <>{row.farming.method.collect}<small>at {row.farming.method.at}</small></>,
+	},
+	{
+		key: "geology", label: "Geological sites", value: row => row.farming ? geologyRank[row.farming.geological_sites] : null,
+		cell: row => row.farming && <>{geologyText[row.farming.geological_sites]}
+			{row.farming.geological_sites === "reported" && row.farming.geological_signals != null && <small>{row.farming.geological_signals} signals</small>}</>,
+	},
+	{
+		...amount("share", "Share of pool drops", row => row.farming?.pool_share_percent),
+		cell: row => percent(row.farming?.pool_share_percent),
+	},
+	{
+		key: "competing", label: "Competing materials",
+		value: row => row.farming?.competing_materials ? row.farming.competing_materials.map(other => words(other.name)).join(", ") || "None" : null,
+	},
+	{ ...amount("surface", "Surface share", row => row.farming?.surface_percent), cell: row => percent(row.farming?.surface_percent) },
+	{ ...amount("gravity", "Gravity (g)", row => row.gravity_g, false), cell: row => row.gravity_g?.toLocaleString("en-US", { maximumFractionDigits: 2 }) },
+	{
+		key: "reasons", label: "Why this place", value: row => row.farming?.reasons.join(" ") || null,
+		cell: row => <ul className="search-reasons">{row.farming?.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>,
+	},
+];
+
+interface Source { title: string; url: string; published: string; game_version: string | null }
+interface Farm {
+	evidence: "documented_farm";
+	system_address: string | null;
+	distance_ly: number | null;
+	farm: {
+		material: string; system: string; body: string; coordinates: readonly [number, number] | null; landmark: string | null;
+		headings: string | null; method: string; also_drops: readonly string[]; reported_yield: string | null; source: Source;
+	};
+}
+interface Method {
+	name: string; found_at: string; membership: "sourced" | "unverified"; rule: string; sources: readonly Source[]; caveats: readonly string[];
+}
+interface FarmingAnswer { ranking?: string; method?: Method | null; documented_farms?: readonly Farm[] }
+
+const sourceText = (source: Source) => <><a href={source.url} rel="noreferrer noopener" target="_blank">{source.title}</a>
+	{`, ${source.published}${source.game_version ? `, game version ${source.game_version}` : ""}`}</>;
+
+function FarmingNotes({ payload }: { payload: unknown }) {
+	const { ranking, method, documented_farms: farms = [] } = (payload ?? {}) as FarmingAnswer;
+	return <>
+		<section className="panel search-farms" aria-label="Documented farms">
+			<h2>Documented farms</h2>
+			<p>Places that players reported, with their sources. Eddington has not checked them, and a report does not
+				guarantee the same yield today.</p>
+			{farms.length === 0 ? <p>No documented farm of this material within the radius.</p> : <ul>{farms.map(({ farm, distance_ly, system_address }) => <li key={farm.body}>
+				<strong>{farm.body}</strong>{" "}
+				{system_address ? <Link to="/galaxy" search={{ system: system_address }}>{farm.system}</Link> : farm.system}
+				{" · "}{distance_ly == null ? "Not in Eddington’s catalog, so its distance is unknown" : `${decimal(distance_ly)} ly`}
+				<br />{farm.method}
+				{farm.coordinates && ` at ${farm.coordinates[0]}, ${farm.coordinates[1]}`}
+				{farm.landmark && `, near the landmark ${farm.landmark}`}
+				{farm.headings && ` (headings ${farm.headings})`}
+				{farm.also_drops.length > 0 && <>. Also drops {farm.also_drops.map(words).join(", ")}</>}
+				{farm.reported_yield && <>. Reported: {farm.reported_yield}</>}
+				<br /><small>Source: {sourceText(farm.source)}</small>
+			</li>)}</ul>}
+		</section>
+		<section className="panel search-farms" aria-label="How candidates are ranked">
+			<h2>Catalog candidates</h2>
+			<p>Landable bodies whose public scans report the material. {ranking}</p>
+			{method ? <>
+				<p>Collect {method.name} at {method.found_at}. {method.rule}{" "}
+					{method.membership === "unverified" ? "The materials that share this pool are unverified." : ""}</p>
+				<ul>{method.caveats.map(caveat => <li key={caveat}>{caveat}</li>)}</ul>
+				<p><small>Sources: {method.sources.map((source, index) => <span key={source.url}>{index > 0 && "; "}{sourceText(source)}</span>)}</small></p>
+			</> : <p>No collection method is documented for this material, so the surface share only orders the bodies.</p>}
+			<p>Composition does not give node density, drops per hour or a guaranteed yield.</p>
+		</section>
+	</>;
+}
+
+interface FarmingBody extends FoundBody { farming?: Farming }
+
+const farming: Mode = {
+	id: "farming", label: "Material farming", near: true, noun: ["candidate", "candidates"],
+	fields: [
+		{ key: "material", label: "Raw material", kind: "choice", options: rawMaterials.map(name => [name, words(name)] as const), initial: "selenium" },
+		{ key: "farming_order", label: "Order", kind: "choice", options: [["rank", "Best ranked first"], ["distance", "Nearest first"]], initial: "rank" },
+		{ key: "max_gravity_g", label: "Maximum gravity (g)", kind: "number", min: 0, initial: "" },
+		{ key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
+		radius, limit,
+	],
+	request: (values, center) => nearRequest("materials", values, center, {
+		materials: [{ name: values.material }],
+		farming: true,
+		...(values.farming_order === "distance" && { farming_order: "distance" }),
+		...(values.max_gravity_g !== undefined && { max_gravity_g: values.max_gravity_g }),
+		...(values.max_arrival_ls !== undefined && { max_arrival_ls: values.max_arrival_ls }),
+	}),
+	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, "value"), farming: found.farming }), "rows"),
+	limit: values => Number(values.limit),
+	columns: () => [body, system, distance, arrival, ...farmingColumns, observed],
+	order: values => values.farming_order === "distance" ? nearest :
+		{ text: "Ranked by the API; each row says why. Sort by distance with the column or the Order field." },
+	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
+	extra: payload => <FarmingNotes payload={payload} />,
+};
+
 /** Tabs in display order. The first is the default. */
-export const modes: readonly Mode[] = [commodities, stations, systems, exploration];
+export const modes: readonly Mode[] = [commodities, stations, systems, exploration, farming];

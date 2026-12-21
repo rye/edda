@@ -141,7 +141,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Find the landable bodies with the most of a raw material, each with the nearest trader that exchanges raw materials. The first material decides the order. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
+		description = "Find the landable bodies with the most of a raw material, each with the nearest trader that exchanges raw materials. The first material decides the order. With farming true, the same search ranks bodies for farming the first material and answers documented_farms, places players reported with coordinates and a dated source, apart from the catalog candidates in rows. Each row's farming says how the material is collected, its geological sites, the pool share where one can be estimated, the competing materials, and reasons for its place; farming_order distance puts the nearest first. Composition never gives drops per hour, node density or a guaranteed yield, and a documented farm is a player report that Eddington has not checked. Start from near_system, center [x,y,z] in light-years, or the last confirmed commander location. When search_complete is false, the time was up and nothing is missing only nearer than searched_radius_ly. Unknown values are null and match no filter. IDs are decimal strings. Public reports, partial and of different ages: no match is not evidence of absence.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

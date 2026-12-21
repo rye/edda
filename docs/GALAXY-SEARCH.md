@@ -58,7 +58,7 @@ lists those that do.
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
 | `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station` |
-| `materials` | `materials` (*every*; the first decides the order), `max_gravity_g`, `max_arrival_ls`, `volcanic`, `max_trader_ly` (100), `station` |
+| `materials` | `materials` (*every*; the first decides the order), `max_gravity_g`, `max_arrival_ls`, `volcanic`, `max_trader_ly` (100), `station`, `farming`, `farming_order` (`rank`, `distance`; see [material farming](#material-farming)) |
 | `carrier-materials` | `material`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_age_hours`, `order` (`price`, `distance`) |
 | `changes` | `hours` (168), `min_influence_points` (5), `min_price_percent` (20) |
 
@@ -185,6 +185,54 @@ Brokers where the commander unlocked nothing stay `unknown`. A strict search
 with no rows says only that no broker is verified within the radius, not that
 none exists. For those, search `services: ["technology_broker"]`, compare the
 `docked_at` times, and check the catalog in the game.
+
+## Material farming
+
+`materials` with `"farming": true` ranks bodies for farming the first material.
+The dashboard's **Search → Material farming** sends the same request, so the API,
+the MCP tool `galaxy_materials` and the page give the same rows, order and
+reasons. Without `farming` the search and its answer are as before.
+
+```json
+{"near_system": "Sol", "radius_ly": 200,
+	"filter": {"materials": [{"name": "selenium"}], "farming": true}}
+```
+
+The answer keeps two kinds of evidence apart:
+
+- `documented_farms` are places that players reported: body, latitude and
+  longitude, landmark and headings where given, what to shoot, the reported
+  yield in the report's words, and the source with its date and game version.
+  Eddington has not checked them (`verified_by_eddington: false`). A farm whose
+  system the catalog doesn't know has `distance_ly: null` and is listed anyway;
+  others outside `radius_ly` are left out. The list is in
+  [`farming.rs`](../edd-galaxy-search/src/farming.rs) and starts with selenium
+  brain-tree patches.
+- `rows` are catalog candidates: landable bodies whose public scans report the
+  material. Each has `farming` with the collection `method`, `geological_sites`
+  (`reported`, `unknown` or `none_reported`) and their count, `surface_percent`,
+  `pool_membership`, `pool_share_percent`, `competing_materials` and `reasons`.
+
+`ranking` says how the rows are ordered. With `farming_order: "rank"` (the
+default) they are the same bodies within the limit as without `farming`, put in
+this order: reported geological sites first, then unknown, then none reported;
+then the larger share of the pool's drops; then more of the material on the
+surface; then nearest. `farming_order: "distance"` takes the nearest bodies
+instead.
+
+A pool share is estimated only where a source lists the materials of the pool.
+It is the material's share among the pool's materials that the body has,
+regardless of their surface percentages, as one report from game version 3.3
+describes crystalline fragments. For selenium at geological sites no checked
+source lists the materials that share Crystalline Fragments with it, and one
+selenium tool calls that route obsolete in Odyssey. So `pool_membership` is
+`unverified`, `pool_share_percent` and `competing_materials` are null, and the
+surface share only orders the candidates. Other materials have no documented
+method yet.
+
+Composition says nothing about node density, drops per hour or a guaranteed
+yield, and the answer claims none of them. Planning a blueprint or a shortfall
+of materials is a separate question.
 
 ## Exploration pockets and potential colonies
 

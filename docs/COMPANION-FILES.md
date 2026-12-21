@@ -148,7 +148,9 @@ Both storage authorities maintain an in-memory index of up to 1,000,000 distinct
 pairs in up to 262,144 systems using the same verified processed prefix as the
 [construction cache](CONSTRUCTION-QUERIES.md). Bodies that only
 `SAAScanComplete` names count toward the bound, because the same index serves
-the [system survey](SYSTEM-SURVEY.md); they are not scan evidence. Commander
+the [system survey](SYSTEM-SURVEY.md). Only scanned pairs contribute to
+`coverage.indexed_body_keys`. Mapping-only entries and the system limit can
+therefore cause truncation below one million scanned pairs. Commander
 resets don't clear scans from this read. The endpoint returns HTTP 503
 while the index is unavailable or behind the processed prefix. Its `coverage`
 reports `processed_through`, `received_through`, `indexed_body_keys` and

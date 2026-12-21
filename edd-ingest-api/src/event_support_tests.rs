@@ -28,6 +28,8 @@ fn payload(kind: &str) -> Value {
 		"ResourcesRequired":[{"Name":"$steel_name;","RequiredAmount":10,"ProvidedAmount":5,"Payment":1}],
 		"BrokerType":"guardian", "ItemsUnlocked":[{"Name":"Synthetic_Item"}],
 	});
+	payload["Count"] = json!(3);
+	payload["NumBodies"] = json!(3);
 	let mission = json!({
 		"MissionID":1, "Active":[], "Complete":[], "Failed":[], "NewDestinationSystem":"Synthetic",
 		"ItemsDelivered":1, "TotalItemsToDeliver":2,

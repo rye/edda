@@ -271,7 +271,10 @@ fn lost_and_malformed_records_mark_the_survey_until_all_bodies_are_found() {
 		&mut fresh,
 		&[json!({"event":"FSSAllBodiesFound","SystemAddress":HOME,"Count":"x"})],
 	);
-	assert_eq!(survey(&fresh).all_bodies_found.unwrap().count, None);
+	assert!(survey(&fresh).all_bodies_found.is_none());
+	assert!(survey(&fresh).may_be_outdated);
+	assert!(!fresh.position_may_be_outdated());
+	run(&mut fresh, &[all_found(HOME, 2)]);
 	assert!(!survey(&fresh).may_be_outdated);
 }
 
@@ -370,4 +373,28 @@ fn applying_the_same_records_again_gives_the_same_index() {
 	}
 	assert_eq!(first, second);
 	assert_eq!(first.current(), second.current());
+}
+
+#[test]
+fn torn_late_scans_and_malformed_arrivals_have_different_scope() {
+	let mut index = BodyScans::default();
+	run(&mut index, &[jump(HOME), honk(HOME, 2), jump(AWAY)]);
+	index.unreadable_line(next(&index));
+	run(&mut index, &[jump(HOME)]);
+	assert!(survey(&index).may_be_outdated);
+	assert!(!index.position_may_be_outdated());
+	run(&mut index, &[all_found(HOME, 2)]);
+	assert_eq!(survey(&index).bodies_not_found, Some(0));
+	assert_eq!(survey(&index).bodies_found, 0);
+	run(&mut index, &[json!({"event":"FSDJump"})]);
+	assert!(index.position_may_be_outdated());
+	run(&mut index, &[jump(99)]);
+	assert!(!survey(&index).mapped_may_be_outdated);
+	run(
+		&mut index,
+		&[json!({"event":"NavBeaconScan","SystemAddress":99,"NumBodies":-1})],
+	);
+	assert!(survey(&index).may_be_outdated);
+	assert!(survey(&index).nav_beacon.is_none());
+	assert!(!index.position_may_be_outdated());
 }

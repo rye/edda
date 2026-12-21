@@ -44,8 +44,7 @@ enum Revealed {
 	/// `AutoScan` or `Basic`: the automatic scan close to a body, or the basic
 	/// discovery scan.
 	Auto,
-	/// `Detailed`: the commander resolved the body in the full spectrum
-	/// scanner or the surface scanner.
+	/// `Detailed` scan, separate from surface mapping.
 	Detailed,
 }
 
@@ -192,7 +191,7 @@ pub struct Survey {
 	pub complete_by: Option<CompleteBy>,
 	/// Stars and planets with a `Scan` of any kind.
 	pub bodies_found: u64,
-	/// `body_count` less `bodies_found`; `None` without a body count.
+	/// Remaining bodies, unknown without a body count and zero after a valid completion.
 	pub bodies_not_found: Option<u64>,
 	pub found_by: FoundBy,
 	pub stars: u64,
@@ -237,6 +236,7 @@ pub struct BodyScans {
 	unscoped_scan_events: u64,
 	epoch: u32,
 	current: Option<Arrival>,
+	previous_system: Option<u64>,
 	/// A record lost before any arrival, for the system of the next one.
 	pending_missed: Option<u64>,
 	/// The latest lost record since the last commander reset.
@@ -270,6 +270,7 @@ impl BodyScans {
 			unscoped_scan_events: 0,
 			epoch: 0,
 			current: None,
+			previous_system: None,
 			pending_missed: None,
 			last_missed: None,
 			omissions: Omissions::default(),
@@ -301,6 +302,7 @@ impl BodyScans {
 			"ClearSavedGame" | "NewCommander" => {
 				self.epoch = self.epoch.saturating_add(1);
 				self.current = None;
+				self.previous_system = None;
 				self.pending_missed = None;
 				self.last_missed = None;
 				self.omissions = Omissions::default();
@@ -310,7 +312,11 @@ impl BodyScans {
 		};
 		if applied.is_none() {
 			self.omissions.invalid_events += 1;
-			self.miss(sequence, address(event));
+			if matches!(kind, "FSDJump" | "Location" | "CarrierJump") {
+				self.last_missed = Some(sequence);
+			} else {
+				self.miss(sequence, address(event));
+			}
 		}
 	}
 
@@ -318,11 +324,15 @@ impl BodyScans {
 	/// scan of the current system, or an arrival elsewhere.
 	pub fn unreadable_line(&mut self, sequence: u64) {
 		self.omissions.unreadable_lines += 1;
+		self.last_missed = Some(sequence);
 		self.miss(sequence, None);
+		// A late scan of the system just left may be written after the jump.
+		if let Some(previous) = self.previous_system {
+			self.miss(sequence, Some(previous));
+		}
 	}
 
 	fn miss(&mut self, sequence: u64, system: Option<u64>) {
-		self.last_missed = self.last_missed.max(Some(sequence));
 		match system.or_else(|| self.current.as_ref().map(|c| c.system_address)) {
 			Some(address) => {
 				if let Some(system) = self.system_mut(address) {
@@ -379,6 +389,10 @@ impl BodyScans {
 			self.miss(sequence, address(event));
 			return;
 		};
+		if !event["ScanType"].is_string() {
+			self.omissions.invalid_events += 1;
+			self.miss(sequence, Some(system));
+		}
 		let revealed = Revealed::of(event["ScanType"].as_str());
 		let class = Class::of_scan(event);
 		let Some(body) = self.body_mut(system, body_id, true) else {
@@ -420,7 +434,7 @@ impl BodyScans {
 	fn all_found(&mut self, event: &Value, sequence: u64) -> Option<()> {
 		let system = address(event)?;
 		let stated = Stated {
-			count: count(&event["Count"]),
+			count: Some(count(&event["Count"])?),
 			evidence: evidence(event, sequence),
 		};
 		if let Some(system) = self.system_mut(system) {
@@ -432,7 +446,7 @@ impl BodyScans {
 	fn nav_beacon(&mut self, event: &Value, sequence: u64) -> Option<()> {
 		let system = address(event)?;
 		let stated = Stated {
-			count: count(&event["NumBodies"]),
+			count: Some(count(&event["NumBodies"])?),
 			evidence: evidence(event, sequence),
 		};
 		if let Some(system) = self.system_mut(system) {
@@ -442,6 +456,11 @@ impl BodyScans {
 	}
 
 	fn arrive(&mut self, kind: &str, event: &Value, sequence: u64) -> Option<()> {
+		if let Some(current) = &self.current
+			&& Some(current.system_address) != address(event)
+		{
+			self.previous_system = Some(current.system_address);
+		}
 		let Some(system_address) = address(event) else {
 			// The commander has moved, to an unknown system.
 			self.current = None;
@@ -593,6 +612,7 @@ impl BodyScans {
 			.body_count
 			.map(|total| total.saturating_sub(survey.bodies_found));
 		if survey.all_bodies_found.is_some() {
+			survey.bodies_not_found = survey.body_count.map(|_| 0);
 			survey.complete = Some(true);
 			survey.complete_by = Some(CompleteBy::AllBodiesFound);
 		} else if let Some(total) = survey.body_count {

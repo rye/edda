@@ -38,11 +38,13 @@ fn survey_records() -> Vec<JournalRecord> {
 async fn system_survey_reports_the_current_system_and_rebuilds_after_a_restart() {
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
-	app.store
-		.lock()
-		.unwrap()
-		.ingest(batch(survey_records()))
-		.unwrap();
+	for record in survey_records() {
+		app.store
+			.lock()
+			.unwrap()
+			.ingest(batch(vec![record]))
+			.unwrap();
+	}
 	let live = router(app.clone());
 	let (status, before) = read(&live, "").await;
 	assert_eq!(status, StatusCode::OK);
@@ -181,4 +183,31 @@ async fn system_survey_refuses_queries_and_reports_missing_records() {
 	// A stored record that the index lacks makes the read unavailable.
 	app.store.lock().unwrap().received_through = 13;
 	assert_eq!(read(&router, "").await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn system_survey_replays_a_late_torn_record_like_incremental_ingest() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	for record in survey_records().into_iter().chain([
+		line(
+			10,
+			json!({"event":"FSSAllBodiesFound","SystemAddress":u64::MAX,"Count":3}),
+		),
+		rec(9, r#"{"event":"Sca"#),
+	]) {
+		app.store
+			.lock()
+			.unwrap()
+			.ingest(batch(vec![record]))
+			.unwrap();
+	}
+	let live = router(app);
+	let before = read(&live, "").await;
+	assert_eq!(before.0, StatusCode::OK);
+	assert_eq!(before.1["coverage"]["omitted"]["unreadable_lines"], 1);
+	assert_eq!(before.1["current_system"]["survey"]["bodies_not_found"], 0);
+	drop(live);
+	let rebuilt = router(query_test_app(&temp));
+	assert_eq!(read(&rebuilt, "").await, before);
 }

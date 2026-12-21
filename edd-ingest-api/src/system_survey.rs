@@ -9,11 +9,12 @@ pub(crate) fn view(
 	received_through: u64,
 	gap: bool,
 ) -> Value {
+	let pending = gap || processed_through < received_through;
 	let current = scans.current().map(|mut current| {
 		// Records after a gap wait, and any of them can be a scan.
 		if let Some(survey) = current.survey.as_mut() {
-			survey.may_be_outdated |= gap;
-			survey.mapped_may_be_outdated |= gap;
+			survey.may_be_outdated |= pending;
+			survey.mapped_may_be_outdated |= pending;
 		}
 		current
 	});
@@ -28,7 +29,7 @@ pub(crate) fn view(
 			"processed_through": processed_through.to_string(),
 			"received_through": received_through.to_string(),
 			"transport_gap": gap,
-			"current_system_may_be_outdated": gap || scans.position_may_be_outdated(),
+			"current_system_may_be_outdated": pending || scans.position_may_be_outdated(),
 			"index_truncated": index_truncated,
 			"indexed_systems": scans.systems(),
 			"indexed_body_keys": scans.body_keys(),

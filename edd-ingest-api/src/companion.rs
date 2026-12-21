@@ -129,14 +129,18 @@ async fn gather_supply(
 	selector: crate::construction::Query,
 	limits: construction_haul::Limits,
 	public: Option<construction_haul::PublicOptions>,
+	commodity: Option<&str>,
 ) -> Result<Supply, crate::failure::Failure> {
 	use crate::failure::{FailureKind, fail};
 
 	let view = app.construction(selector).await?;
-	let depot = construction_haul::Depot::from_view(view)
+	let mut depot = construction_haul::Depot::from_view(view)
 		.map_err(|_| fail(FailureKind::Internal, "construction_report_unavailable"))?;
 	let now = std::time::SystemTime::now().into();
-	if !depot.needs_markets() {
+	if let Some(name) = commodity {
+		depot.select_commodity(name);
+	}
+	if !depot.needs_markets() || depot.requirements_empty() {
 		return Ok(Supply {
 			depot,
 			markets: Vec::new(),
@@ -217,7 +221,7 @@ async fn suggest_haul(
 		station_name: query.station_name,
 		..Default::default()
 	};
-	let supply = gather_supply(state, selector, limits, public).await?;
+	let supply = gather_supply(state, selector, limits, public, None).await?;
 	Ok(Json(construction_haul::suggest(
 		&supply.depot,
 		&supply.markets,
@@ -252,14 +256,21 @@ async fn construction_sources(
 		query.radius_ly,
 		query.min_pad,
 		query.max_arrival_ls,
-		limit,
+		construction_haul::HAUL_ROWS,
 	);
 	let selector = crate::construction::Query {
 		market_id: query.market_id,
 		station_name: query.station_name,
 		..Default::default()
 	};
-	let supply = gather_supply(state, selector, limits, Some(options)).await?;
+	let supply = gather_supply(
+		state,
+		selector,
+		limits,
+		Some(options),
+		query.commodity.as_deref(),
+	)
+	.await?;
 	let context = supply
 		.public
 		.unwrap_or_else(|| construction_haul::PublicContext::not_needed(options));

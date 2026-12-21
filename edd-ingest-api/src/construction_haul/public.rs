@@ -124,7 +124,7 @@ impl Context {
 			"max_arrival_ls": self.options.max_arrival_ls,
 			"rows_per_commodity": self.options.rows,
 			"include_carriers": false,
-			"commodities_searched": searched,
+			"commodities_attempted": searched,
 			"coverage": self.coverage,
 			"stations_truncated": self.stations_truncated,
 			"budget_ms": BUDGET.as_millis(),
@@ -237,7 +237,7 @@ fn positive(value: &Value) -> Option<u64> {
 
 /// Groups search rows by station, nearest first. A requirement reported twice
 /// by one station is ambiguous and counts as no stock.
-pub(crate) fn stations(rows: Vec<(String, Value)>) -> (Vec<Market>, bool) {
+fn stations(rows: Vec<(String, Value)>) -> (Vec<Market>, BTreeSet<String>) {
 	let mut by_id: BTreeMap<u64, (Station, BTreeMap<String, u64>)> = BTreeMap::new();
 	for (requirement, row) in rows {
 		let Some(market_id) = row["id"]
@@ -270,7 +270,11 @@ pub(crate) fn stations(rows: Vec<(String, Value)>) -> (Vec<Market>, bool) {
 				BTreeMap::new(),
 			)
 		});
-		if stock.contains_key(&requirement) {
+		// Separate searches can straddle a market update. Do not attribute
+		// offers from different snapshots to one observation time.
+		if station.observed_at.as_deref() != row["market_at"].as_str()
+			|| stock.contains_key(&requirement)
+		{
 			stock.insert(requirement.clone(), 0);
 			station.prices.remove(&requirement);
 		} else {
@@ -284,7 +288,11 @@ pub(crate) fn stations(rows: Vec<(String, Value)>) -> (Vec<Market>, bool) {
 			.total_cmp(&b.distance_ly)
 			.then(a.market_id.cmp(&b.market_id))
 	});
-	let truncated = markets.len() > MAX_STATIONS;
+	let truncated = markets
+		.iter()
+		.skip(MAX_STATIONS)
+		.flat_map(|(_, stock)| stock.keys().cloned())
+		.collect();
 	markets.truncate(MAX_STATIONS);
 	let markets = markets
 		.into_iter()
@@ -389,12 +397,24 @@ async fn depot_position(
 		return Ok(None);
 	};
 	match timeout(left(deadline), search::locate(db, address)).await {
-		Ok(Ok(Some(place))) => Ok(Some((
+		Ok(Ok(Some(place))) if place.address.to_string() == address => Ok(Some((
 			place.position_ly,
 			json!({"source":"depot_system","system_address":address,"position_ly":place.position_ly}),
 		))),
-		Ok(Ok(None)) => Ok(None),
+		Ok(Ok(_)) => Ok(None),
 		_ => Err(()),
+	}
+}
+
+// The nearest search is complete when it fills its limit, even if the
+// radius extends farther. Those rows may later fail the exact age check.
+fn coverage(complete: bool, rows: usize, limit: usize) -> &'static str {
+	if !complete {
+		"public_search_incomplete"
+	} else if rows >= limit {
+		"public_row_limit"
+	} else {
+		"complete"
 	}
 }
 
@@ -439,17 +459,14 @@ async fn search_near(
 		.await;
 		let state = match found {
 			Ok(Ok(found)) => {
+				let state = coverage(found.search_complete, found.rows.len(), near.limit);
 				rows.extend(
 					found
 						.rows
 						.into_iter()
 						.map(|row| (requirement.name.clone(), row)),
 				);
-				if found.search_complete {
-					"complete"
-				} else {
-					"public_search_incomplete"
-				}
+				state
 			}
 			Ok(Err(error)) if error.downcast_ref::<Refused>().is_some() => {
 				"unknown_public_commodity"
@@ -470,7 +487,10 @@ async fn search_near(
 			.or_insert("public_search_not_run");
 	}
 	let (markets, truncated) = stations(rows);
-	context.stations_truncated = truncated;
+	context.stations_truncated = !truncated.is_empty();
+	for name in truncated {
+		context.coverage.insert(name, "public_stations_truncated");
+	}
 	(context, markets)
 }
 
@@ -498,11 +518,26 @@ pub(crate) fn requirement_status(
 							public += 1;
 						}
 					}
+					Ok(stock)
+						if !market.source.is_private()
+							&& stock.get(&requirement.name) == Some(&0) =>
+					{
+						reasons.insert("ambiguous_public_offer");
+					}
 					Err("partial") if market.source.is_private() => {
 						reasons.insert("private_snapshot_partial");
 					}
-					Err("dock_unverified") => {
-						reasons.insert("dock_unverified");
+					// Public searches may omit goods in the older snapshot.
+					Err(
+						reason @ ("dock_unverified"
+						| "pad_unknown"
+						| "arrival_unknown"
+						| "superseded_by_public_market"),
+					) if market.stock.as_ref().is_some_and(|stock| {
+						stock.get(&requirement.name).is_some_and(|units| *units > 0)
+					}) =>
+					{
+						reasons.insert(*reason);
 					}
 					_ => {}
 				}
@@ -540,6 +575,18 @@ pub(crate) struct Selection<'a> {
 	pub(crate) limit: usize,
 }
 
+impl Depot {
+	/// Select before loading inventories and applying the public search budget.
+	pub(crate) fn select_commodity(&mut self, name: &str) {
+		self.requirements
+			.retain(|requirement| matches(requirement, name));
+	}
+
+	pub(crate) fn requirements_empty(&self) -> bool {
+		self.requirements.is_empty()
+	}
+}
+
 fn matches(requirement: &Requirement, commodity: &str) -> bool {
 	let needle = crate::construction::key(commodity);
 	(!needle.is_empty() && needle == requirement.name)
@@ -562,7 +609,7 @@ pub(crate) fn sources(
 	let assessed: Vec<(&Market, Assessed)> = markets
 		.iter()
 		.take_while(|_| depot.needs_markets())
-		.map(|market| (market, depot.assess(market, now, limits)))
+		.map(|market| (market, depot.assess(market, markets, now, limits)))
 		.collect();
 	let outcomes: Vec<_> = assessed
 		.iter()

@@ -82,7 +82,7 @@ fn private_and_public_candidates_are_labeled_and_bounded() {
 			("steel".into(), public_row("3", "Steel", 80, 12, 4.5)),
 			("copper".into(), public_row("3", "Copper", 70, 20, 4.5)),
 		]);
-		assert!(!truncated);
+		assert!(truncated.is_empty());
 		markets.extend(public);
 		let context = searched(&depot, "complete");
 		let out = suggest(
@@ -254,7 +254,7 @@ fn search_rows_group_by_station_nearest_first() {
 		("steel".into(), public_row("x", "Steel", 5, 1, 1.0)),
 		("steel".into(), public_row("05", "Steel", 5, 1, 1.0)),
 	]);
-	assert!(!truncated);
+	assert!(truncated.is_empty());
 	let ids: Vec<_> = markets
 		.iter()
 		.map(|market| market.source.market_id())
@@ -278,7 +278,7 @@ fn search_rows_group_by_station_nearest_first() {
 		})
 		.collect();
 	let (markets, truncated) = stations(rows);
-	assert!(truncated);
+	assert_eq!(truncated, BTreeSet::from(["steel".into()]));
 	assert_eq!(markets.len(), MAX_STATIONS);
 }
 
@@ -443,4 +443,135 @@ fn sources_list_each_requirement_by_source_without_adding_units() {
 	assert_eq!(out["status"], "no_report");
 	assert_eq!(out["requirements"], json!([]));
 	assert_eq!(out["public_supply"]["status"], "not_needed");
+}
+
+#[test]
+fn capped_station_set_does_not_prove_absence() {
+	let depot = depot(&[("steel", 10)]);
+	let context = searched(&depot, "public_stations_truncated");
+	let out = suggest(&depot, &[], now(), limits(10), false, Some(&context));
+	assert_eq!(out["requirements"][0]["status"], "incomplete_evidence");
+}
+
+#[test]
+fn newer_private_observation_of_no_stock_rules_out_an_older_public_pickup() {
+	let depot = depot(&[("steel", 10)]);
+	let mut markets = vec![private(
+		&depot,
+		3,
+		json!([{"Name":"steel","Stock":0,"BuyPrice":1}]),
+	)];
+	let (public, _) = stations(vec![("steel".into(), public_row("3", "Steel", 50, 1, 1.0))]);
+	markets.extend(public);
+	let context = searched(&depot, "complete");
+	let out = suggest(&depot, &markets, now(), limits(10), false, Some(&context));
+	assert_eq!(out["load"], json!([]));
+	assert_eq!(
+		out["market_summaries"][1]["reason"],
+		"superseded_by_private_snapshot"
+	);
+	let list = sources(
+		&depot,
+		&markets,
+		now(),
+		limits(0),
+		false,
+		&context,
+		Selection {
+			commodity: None,
+			limit: 1,
+		},
+	);
+	assert_eq!(list["requirements"][0]["public"], json!([]));
+}
+
+#[test]
+fn repeated_public_offers_are_ambiguous() {
+	let depot = depot(&[("steel", 10)]);
+	let row = public_row("3", "Steel", 50, 1, 1.0);
+	let (markets, _) = stations(vec![("steel".into(), row.clone()), ("steel".into(), row)]);
+	let context = searched(&depot, "complete");
+	let out = suggest(&depot, &markets, now(), limits(10), false, Some(&context));
+	assert_eq!(out["requirements"][0]["status"], "incomplete_evidence");
+}
+
+#[test]
+fn filled_nearest_page_of_stale_rows_is_not_a_negative_result() {
+	let depot = depot(&[("steel", 10)]);
+	let mut stale = public_row("3", "Steel", 50, 1, 1.0);
+	stale["market_at"] = json!("2026-10-31T21:50:00Z");
+	let (markets, _) = stations(vec![("steel".into(), stale)]);
+	let context = searched(&depot, coverage(true, 1, 1));
+	let out = suggest(
+		&depot,
+		&markets,
+		now(),
+		Limits {
+			cargo_capacity: 10,
+			max_market_age_seconds: 3700,
+		},
+		false,
+		Some(&context),
+	);
+	assert_eq!(out["requirements"][0]["status"], "incomplete_evidence");
+	assert_eq!(
+		out["requirements"][0]["incomplete_reasons"],
+		json!(["public_row_limit"])
+	);
+	assert_eq!(coverage(true, 0, 1), "complete");
+}
+
+#[test]
+fn selected_commodity_gets_the_search_budget_even_after_sixteen_larger_requirements() {
+	let mut depot = depot(&[("copper", 1)]);
+	for n in 0..MAX_COMMODITIES {
+		depot.requirements.insert(
+			0,
+			Requirement {
+				name: format!("other{n}"),
+				display_name: format!("Other {n}"),
+				remaining: 50,
+			},
+		);
+	}
+	depot.select_commodity("Display copper");
+	assert_eq!(depot.requirements.len(), 1);
+	assert_eq!(depot.requirements[0].name, "copper");
+	depot.select_commodity("steel");
+	assert!(depot.requirements_empty());
+}
+
+#[test]
+fn a_market_update_between_searches_is_not_one_combined_offer() {
+	let depot = depot(&[("steel", 10), ("copper", 5)]);
+	let mut copper = public_row("3", "Copper", 4, 1, 1.0);
+	copper["market_at"] = json!(RECENT);
+	let (markets, _) = stations(vec![
+		("steel".into(), public_row("3", "Steel", 8, 1, 1.0)),
+		("copper".into(), copper),
+	]);
+	let context = searched(&depot, "complete");
+	let out = suggest(&depot, &markets, now(), limits(20), false, Some(&context));
+	assert_eq!(out["total_units"], 8);
+	assert_eq!(out["requirements"][1]["status"], "incomplete_evidence");
+}
+
+#[test]
+fn newer_public_report_wins_over_a_larger_private_estimate_at_the_same_station() {
+	let depot = depot(&[("steel", 20), ("copper", 5)]);
+	let mut markets = vec![private(
+		&depot,
+		3,
+		json!([
+			{"Name":"steel","Stock":20,"BuyPrice":2}, {"Name":"copper","Stock":5,"BuyPrice":1}
+		]),
+	)];
+	let mut row = public_row("3", "Steel", 2, 1, 1.0);
+	row["market_at"] = json!(NOW);
+	markets.extend(stations(vec![("steel".into(), row)]).0);
+	let context = searched(&depot, "complete");
+	let out = suggest(&depot, &markets, now(), limits(25), false, Some(&context));
+	assert_eq!(out["market"]["source"], "public_market");
+	assert_eq!(out["total_units"], 2);
+	assert_eq!(out["requirements"][1]["status"], "incomplete_evidence");
 }

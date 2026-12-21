@@ -155,6 +155,10 @@ async fn public_supply_is_opt_in_private_only_and_labeled_without_a_galaxy() {
 	assert_eq!(steel["public"], json!([]));
 	assert_eq!(sources["public_supply"]["status"], "unavailable");
 
+	let (_, unmatched) = get(&router, &format!("{SOURCES}?commodity=gold"), READER).await;
+	assert_eq!(unmatched["commodity_match"], false);
+	assert_eq!(unmatched["requirements"], json!([]));
+	assert_eq!(unmatched["public_supply"]["status"], "not_needed");
 	let (_, missing) = get(&router, &format!("{SOURCES}?market_id=43"), READER).await;
 	assert_eq!(missing["status"], "no_report");
 	assert_eq!(missing["requirements"], json!([]));
@@ -210,6 +214,7 @@ async fn public_markets_near_the_depot_respect_pad_and_source_labels() -> anyhow
 	let pool =
 		crate::galaxy::pool_with_options(database.options().username("construction_reader"), false);
 	let temp = Temp::new();
+	check_depot_system_fallback(&pool).await?;
 	let router = depot_router(&temp, Some(pool));
 	upload_market(&router).await;
 
@@ -254,5 +259,27 @@ async fn public_markets_near_the_depot_respect_pad_and_source_labels() -> anyhow
 	assert_eq!(public[0]["largest_pad"], "large");
 	assert!(public[0]["observed_at"].is_string());
 	pg.stop().await?;
+	Ok(())
+}
+
+async fn check_depot_system_fallback(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+	// No public station for this depot. Resolve its docked system by address.
+	let depot = construction_haul::Depot::from_view(json!({
+		"site":{"market_id":"999","identity":{"system_address":"7"}},
+		"snapshot":{"resources":[{"name":"steel","display_name":"Steel","remaining":15}]}
+	}))?;
+	let (context, markets) = construction_haul::gather(
+		Some(pool.clone()),
+		&depot,
+		&mut [],
+		construction_haul::PublicOptions::new(None, None, None, 10),
+		construction_haul::Limits {
+			cargo_capacity: 50,
+			max_market_age_seconds: 3600,
+		},
+	)
+	.await;
+	assert_eq!(context.render()["center"]["source"], "depot_system");
+	assert_eq!(markets.len(), 2);
 	Ok(())
 }

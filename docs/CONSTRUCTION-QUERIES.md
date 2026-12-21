@@ -200,7 +200,7 @@ is `depot_position_unknown` and no public search runs.
 Each remaining requirement, largest first, runs one buy-side search of the typed
 galaxy tables (the same search as `galaxy_markets`), ordered by distance, with
 the pad and arrival filters. Carriers are excluded because they move. At most 16
-requirements are searched, the haul keeps the nearest 10 stations per
+requirements are searched. Both reads check the nearest 10 stations per
 requirement, and at most 64 distinct public stations are considered. All public
 reads of one request share a 5-second budget, and each search may walk outward
 for at most 1.5 seconds. The galaxy reader pool is read-only and has its own
@@ -210,8 +210,12 @@ Public candidates follow the haul's rules. Each needs positive supply and buy
 price. Its age comes from the station's own market report time, and stale,
 unknown-age and depot-market reports are excluded with the same reasons as
 private snapshots. A public report is never merged with a private snapshot of
-the same market, and units are never added across candidates. A station's stock
-covers only the requirements whose searches returned it, so it is a lower bound.
+the same market, and units are never added across candidates. When both
+sources report the same market, the newer observation takes precedence. The
+private snapshot wins a tie. If a newer public observation omits a requirement
+that the private snapshot could supply, that older stock is unverified.
+A public station's stock covers only the requirements whose searches returned
+it, so it is a lower bound.
 The haul still recommends one pickup, capped by remaining demand, observed stock
 and stated capacity. The search does not plan multi-stop routes.
 
@@ -241,14 +245,22 @@ center, filters, per-requirement `coverage` and `stations_truncated`.
   `galaxy_not_configured`, `typed_galaxy_unavailable` and
   `depot_position_unknown`.
 
-Stale or unknown-age listings do not make evidence incomplete; they are known
-but too old to promise stock. If no market supplies anything and every
+A full page of nearest results (`public_row_limit`) may hide eligible offers
+farther away, especially when the exact age check excludes those nearest.
+A station dropped at the global bound marks its affected requirements
+`public_stations_truncated`. Duplicate offers or different report times in a
+single public candidate give `ambiguous_public_offer`. Missing pad or arrival
+evidence leaves the relevant filtered results incomplete.
+Stale or undated listings alone are ineligible. If no market supplies
+anything and every
 requirement is `no_known_supply`, the haul status is `no_known_supply` instead
 of `no_eligible_market`.
 
 `GET /v1/commander/construction/sources` always includes public reports. It
 lists the eligible sources for each remaining requirement, or for one
-requirement selected by `commodity`. Private snapshots come newest first,
+requirement selected by `commodity`. Selection happens before the 16-requirement
+limit, so a smaller requirement can be searched on its own.
+Private snapshots come newest first,
 followed by public stations nearest first. `limit` (1 to 10, default 5) caps each
 source's list for each requirement. Each candidate gives `stock` and
 `up_to_units`, the smaller of stock and remaining demand. The same requirement

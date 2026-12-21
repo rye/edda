@@ -253,9 +253,33 @@ impl Depot {
 	}
 
 	/// Age, then the ship's filters, then whether the stock could be read.
-	fn assess<'a>(&self, market: &'a Market, now: DateTime<Utc>, limits: Limits) -> Assessed<'a> {
+	fn assess<'a>(
+		&self,
+		market: &'a Market,
+		markets: &[Market],
+		now: DateTime<Utc>,
+		limits: Limits,
+	) -> Assessed<'a> {
 		let (time, age_seconds, exclusion) =
 			self.freshness(market.source.market_id(), market.source.time(), now, limits);
+		// Do not rank an older report ahead of newer evidence merely because
+		// it lists more stock. Private snapshots break ties at equal game time.
+		if exclusion.is_none()
+			&& let Some(other) = markets.iter().find(|other| {
+				other.source.is_private() != market.source.is_private()
+					&& other.source.market_id() == market.source.market_id()
+			})
+			&& let Some(observed) = other.source.time()
+			&& observed <= now + chrono::TimeDelta::seconds(300)
+			&& (Some(observed), other.source.is_private()) > (time, market.source.is_private())
+		{
+			let reason = if other.source.is_private() {
+				"superseded_by_private_snapshot"
+			} else {
+				"superseded_by_public_market"
+			};
+			return (time, age_seconds, Err(reason));
+		}
 		let outcome = match (exclusion.or(market.dock), &market.stock) {
 			(Some(reason), _) => Err(reason),
 			(None, Some(stock)) => Ok(stock),
@@ -281,7 +305,7 @@ pub(crate) fn suggest(
 	let mut load = Vec::new();
 	let mut total_units = 0;
 	for candidate in markets.iter().take_while(|_| depot.needs_markets()) {
-		let (time, age_seconds, outcome) = depot.assess(candidate, now, limits);
+		let (time, age_seconds, outcome) = depot.assess(candidate, markets, now, limits);
 		let evidence = candidate.source.render(age_seconds, public.is_some());
 		let reason = match outcome {
 			Err(reason) => reason,
@@ -309,12 +333,16 @@ pub(crate) fn suggest(
 	let mut status = if best.is_some() { "ok" } else { depot.status };
 	let mut requirements = Value::Null;
 	if let Some(context) = public {
-		let rows = public::requirement_status(
-			&depot.requirements,
-			&assessed,
-			candidates_truncated,
-			context,
-		);
+		let rows = if depot.needs_markets() {
+			public::requirement_status(
+				&depot.requirements,
+				&assessed,
+				candidates_truncated,
+				context,
+			)
+		} else {
+			Vec::new()
+		};
 		if status == "no_eligible_market"
 			&& !rows.is_empty()
 			&& rows.iter().all(|row| row["status"] == "no_known_supply")

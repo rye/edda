@@ -518,9 +518,14 @@ pub(crate) fn requirement_status(
 							public += 1;
 						}
 					}
-					Ok(stock)
-						if !market.source.is_private()
-							&& stock.get(&requirement.name) == Some(&0) =>
+					// A later offer can be fresh even if the station's first row
+					// was stale. Preserve the ambiguity regardless of that age check.
+					_ if !market.source.is_private()
+						&& market
+							.stock
+							.as_ref()
+							.and_then(|stock| stock.get(&requirement.name))
+							== Some(&0) =>
 					{
 						reasons.insert("ambiguous_public_offer");
 					}

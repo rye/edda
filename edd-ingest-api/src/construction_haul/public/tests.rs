@@ -575,3 +575,32 @@ fn newer_public_report_wins_over_a_larger_private_estimate_at_the_same_station()
 	assert_eq!(out["total_units"], 2);
 	assert_eq!(out["requirements"][1]["status"], "incomplete_evidence");
 }
+
+#[test]
+fn stale_first_report_does_not_mask_a_later_market_update() {
+	let depot = depot(&[("steel", 10), ("copper", 5)]);
+	let mut steel = public_row("3", "Steel", 8, 1, 1.0);
+	steel["market_at"] = json!("2026-10-31T21:50:00Z");
+	let (markets, _) = stations(vec![
+		("steel".into(), steel),
+		("copper".into(), public_row("3", "Copper", 4, 1, 1.0)),
+	]);
+	let context = searched(&depot, "complete");
+	let out = suggest(
+		&depot,
+		&markets,
+		now(),
+		Limits {
+			cargo_capacity: 20,
+			max_market_age_seconds: 3700,
+		},
+		false,
+		Some(&context),
+	);
+	assert_eq!(out["load"], json!([]));
+	assert_eq!(out["requirements"][1]["status"], "incomplete_evidence");
+	assert_eq!(
+		out["requirements"][1]["incomplete_reasons"],
+		json!(["ambiguous_public_offer"])
+	);
+}

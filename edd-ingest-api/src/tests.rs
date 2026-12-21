@@ -312,6 +312,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/ships",
 		"/v1/commander/missions",
 		"/v1/commander/system-survey",
+		"/v1/commander/ranks",
 		"/v1/commander/events",
 	] {
 		for (token, expected) in [

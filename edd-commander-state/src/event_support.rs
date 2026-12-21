@@ -127,7 +127,6 @@ const fn gap(question: &'static str, issues: &'static [u32]) -> Gap {
 
 const ENGINEERING: Gap = gap("What did the engineering on each module take?", &[]);
 const ENGINEERS: Gap = gap("Which engineers are unlocked, and to what grade?", &[]);
-const MATERIALS_SPENT: Gap = gap("Which materials did this use or add?", &[]);
 const MISSION_REWARDS: Gap = gap(
 	"Which permits, commodities and faction effects did this mission give?",
 	&[],
@@ -231,17 +230,6 @@ const fn unrecognized_raw(kind: &'static str, reason: &'static str) -> JournalEv
 	}
 }
 
-/// Not recognized by any parser version. Adding one needs a new version.
-const fn unrecognized(kind: &'static str, missing: Gap) -> JournalEvent {
-	JournalEvent {
-		kind,
-		recognized_since: None,
-		readers: &[],
-		live: &[],
-		support: Support::Unsupported(missing),
-	}
-}
-
 /// Read by an index although no parser version recognizes it.
 const fn index_only(kind: &'static str, readers: &'static [Reader]) -> JournalEvent {
 	JournalEvent {
@@ -286,7 +274,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("BuyAmmo", 3, RUNNING_COST),
 	raw("BuyDrones", 3, RUNNING_COST),
 	raw("BuyExplorationData", 3, RUNNING_COST),
-	unrecognized("BuyMicroResources", MATERIALS_SPENT),
+	raw("BuyMicroResources", 5, ON_FOOT),
 	raw(
 		"Cargo",
 		3,
@@ -360,7 +348,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("CrewAssign", 3, CREW),
 	raw("CrewFire", 4, CREW),
 	raw("CrewHire", 4, CREW),
-	unrecognized("CrimeBountyPayoff", CRIME).live(&[Narrated]),
+	open("CrimeBountyPayoff", 5, CRIME).live(&[Narrated]),
 	raw(
 		"CrimeVictim",
 		3,
@@ -397,7 +385,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		"Cargo lost in flight; Cargo.json has the resulting hold.",
 	),
 	modeled("Embark", 3, &[UnsoldData, OwnedShips], &[Narrated], None),
-	unrecognized("EngineerContribution", MATERIALS_SPENT),
+	modeled(
+		"EngineerContribution",
+		5,
+		&[Materials],
+		&[],
+		Some(ENGINEERS),
+	),
 	modeled(
 		"EngineerCraft",
 		3,
@@ -617,7 +611,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		Some(SAMPLES),
 	),
 	raw("Scanned", 3, COMBAT_MOMENT),
-	unrecognized("ScientificResearch", MATERIALS_SPENT),
+	modeled(
+		"ScientificResearch",
+		5,
+		&[Materials],
+		&[],
+		Some(COMMUNITY_GOALS),
+	),
 	raw("Screenshot", 4, "Local image file name."),
 	raw(
 		"SearchAndRescue",
@@ -681,7 +681,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	modeled("SupercruiseExit", 1, &[BodyContext], &[], None),
 	modeled("Synthesis", 3, &[Materials], &[], None),
-	unrecognized("TechnologyBroker", MATERIALS_SPENT),
+	modeled("TechnologyBroker", 5, &[Materials], &[], None),
 	modeled("Touchdown", 1, &[BodyContext], &[Alerts, Narrated], None),
 	raw(
 		"USSDrop",
@@ -705,7 +705,7 @@ mod tests {
 	use crate::route_journal::RouteJournal;
 	use crate::unsold_data::UnsoldData as Ledger;
 	use crate::{
-		MATERIAL_NEUTRAL_PARSER_VERSION, Projection, REDUCER_VERSION, StoredRecord,
+		MATERIAL_SPEND_PARSER_VERSION, Projection, REDUCER_VERSION, StoredRecord,
 		require_supported_versions,
 	};
 	use serde_json::{Value, json};
@@ -724,6 +724,7 @@ mod tests {
 			"Paid":{"Category":"Raw","Material":"iron","Quantity":1},
 			"Received":{"Category":"Raw","Material":"iron","Quantity":1},
 			"Ingredients":iron, "Materials":iron, "MaterialsReward":iron,
+			"Type":"Materials", "Material":"iron", "Quantity":1,
 			"ScanType":"Analyse", "Body":5, "Species":"$Synthetic_Name;",
 			"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
@@ -921,7 +922,7 @@ mod tests {
 	#[test]
 	fn readers_are_the_ones_whose_state_changes() {
 		for event in JOURNAL_EVENTS {
-			let before = projection(MATERIAL_NEUTRAL_PARSER_VERSION);
+			let before = projection(MATERIAL_SPEND_PARSER_VERSION);
 			let mut after = before.clone();
 			apply(&mut after, &payload(event.kind));
 			let mut routes = RouteJournal::default();

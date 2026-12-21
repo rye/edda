@@ -1608,7 +1608,71 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 	assert_eq!(expanded.projection.unknown_events, 2);
 	assert!(!expanded.projection.inventory_complete["Raw"]);
 	drop(expanded);
-	assert!(Store::open_with_parser(temp.0.clone(), "collector".into(), 5).is_err());
+	assert!(Store::open_with_parser(temp.0.clone(), "collector".into(), 6).is_err());
+}
+
+#[test]
+fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete() {
+	let temp = Temp::new();
+	let records = vec![
+		rec(
+			1,
+			r#"{"event":"Materials","Raw":[{"Name":"iron","Count":20}],"Manufactured":[],"Encoded":[{"Name":"legacyfirmware","Count":5}]}"#,
+		),
+		rec(
+			2,
+			r#"{"event":"EngineerContribution","Engineer":"Synthetic","EngineerID":1,"Type":"Materials","Material":"iron","Quantity":3,"TotalQuantity":3}"#,
+		),
+		rec(
+			3,
+			r#"{"event":"EngineerContribution","Engineer":"Synthetic","EngineerID":1,"Type":"Credits","Quantity":1000,"TotalQuantity":1000}"#,
+		),
+		rec(
+			4,
+			r#"{"event":"ScientificResearch","MarketID":7,"Name":"legacyfirmware","Category":"Encoded","Count":2}"#,
+		),
+		rec(
+			5,
+			r#"{"event":"TechnologyBroker","BrokerType":"Human","MarketID":7,"ItemsUnlocked":[],"Commodities":[{"Name":"gold","Count":6}],"Materials":[{"Name":"iron","Count":4,"Category":"Raw"}]}"#,
+		),
+		rec(
+			6,
+			r#"{"event":"CrimeBountyPayoff","WasGlobalPayoff":0,"MaxTierPaidOff":1,"Jurisdictions":[]}"#,
+		),
+	];
+	let mut store = Store::open_with_parser(
+		temp.0.clone(),
+		"collector".into(),
+		edd_commander::MATERIAL_SPEND_PARSER_VERSION,
+	)
+	.unwrap();
+	store.ingest(batch(records)).unwrap();
+	assert_eq!(store.projection.unknown_events, 0);
+	assert!(store.projection.inventory_complete["Raw"]);
+	assert!(store.projection.inventory_complete["Encoded"]);
+	assert_eq!(store.projection.material_inventory["Raw"]["iron"], 13);
+	assert_eq!(
+		store.projection.material_inventory["Encoded"]["legacyfirmware"],
+		3
+	);
+	drop(store);
+	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
+		.unwrap()
+		.lines()
+	{
+		let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
+		assert_eq!(disposition["parser_version"], 5);
+	}
+	// The same archive replays under parser 4 with its earlier meaning.
+	let neutral = Store::open_with_parser(
+		temp.0.clone(),
+		"collector".into(),
+		edd_commander::MATERIAL_NEUTRAL_PARSER_VERSION,
+	)
+	.unwrap();
+	assert_eq!(neutral.projection.unknown_events, 5);
+	assert!(!neutral.projection.inventory_complete["Raw"]);
+	assert_eq!(neutral.projection.material_inventory["Raw"]["iron"], 20);
 }
 
 /// Confirms a commander position the way a journal upload does.

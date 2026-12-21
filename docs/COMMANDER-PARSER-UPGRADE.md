@@ -2,15 +2,15 @@
 
 Optional migration32 supplies a reviewed authority transition from a prepared
 SQL API generation into a separately rebuilt parser2/reducer1 generation.
-Optional migrations 35 and 55 extend the same workflow to parsers 3 and 4
-with reducer 1. Running `parser setup` installs and checks these migrations
+Optional migrations 35, 55 and 86 extend the same workflow to parsers 3, 4
+and 5 with reducer 1. Running `parser setup` installs and checks these migrations
 in order. Raw files remain the source of journal content. The operation
 replays those files into the new generation.
 
 Default authorities use parser 1 with reducer 1. The binary supports parsers 1
-through 4 with reducer 1 and uses the parser version declared by each generation
+through 5 with reducer 1 and uses the parser version declared by each generation
 for reproducible reads and replay. The `new-generation` command defaults to
-parser 1. Select parsers 2 through 4 explicitly. A fresh SQL commander binds its
+parser 1. Select parsers 2 through 5 explicitly. A fresh SQL commander binds its
 first API authority at parser 1, because `parser setup` needs that authority;
 upgrade it with the steps below. Filesystem stores keep no parser version, so
 `--journal-parser-version` also defaults to 1 to leave existing deployments
@@ -22,6 +22,25 @@ and inventory-neutral event classification](JOURNAL-EVENT-SUPPORT.md).
 Parser 4 adds the inventory-neutral events listed in the journal event coverage
 document. Existing SQL authorities need the setup, generation creation, rebuild,
 plan and upgrade steps below to benefit from the change.
+
+Parser 5 applies the material amounts of `EngineerContribution`,
+`ScientificResearch` and `TechnologyBroker`, and recognizes `BuyMicroResources`
+and `CrimeBountyPayoff` ([details](JOURNAL-EVENT-SUPPORT.md#parser-versions)).
+It needs migration 86 and the same steps. Parser 1 stays the default for new
+generations and filesystem stores.
+
+### What a change of parser rebuilds
+
+A generation records one parser version, and its checkpoint holds the state
+that parser derived from the raw archive. Changing the parser never edits a
+checkpoint or a raw file. `rebuild` replays the whole raw archive from the first
+record into the new generation's checkpoint. Between parsers 4 and 5 only the
+material inventory differs: counts, category completeness, category evidence,
+`unknown_events` and the warning codes. Location, exploration, body context and
+the archive-built indexes read every parser version the same way. A filesystem
+API rebuilds its derived state from raw history at each open, with the parser
+named by `--journal-parser-version`, so changing the flag and restarting is the
+whole change there.
 
 Parser2 corrects two demonstrated interpretation faults. A present non-array
 `Materials` category such as `Raw:false` retains prior counts but invalidates
@@ -45,14 +64,14 @@ eddington catalog --database <database> runtime commander parser setup \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
 eddington catalog --database <database> runtime commander new-generation \
-  --parser-version 4
+  --parser-version 5
 
 eddington catalog --database <database> runtime commander rebuild \
   --archive-dir <private-archive> --generation-id <returned-building-uuid>
 
 eddington catalog --database <database> runtime commander parser plan \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
-  --generation-id <rebuilt-parser4-uuid>
+  --generation-id <rebuilt-parser5-uuid>
 
 eddington catalog --database <database> runtime commander parser upgrade \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
@@ -70,15 +89,16 @@ generation with the [abandoned-build abort](COMMANDER-ABANDONED-BUILDS.md) and
 restart the API on its existing authority.
 
 After `parser upgrade`, the workflow refuses a lower target parser, so there is
-no in-place downgrade. The retired parser 3 checkpoint stays immutable until
-lifecycle pruning removes its payload. To return to parser 3, restore a commander
-backup taken before the upgrade, using the [commander recovery](BACKUP-COMMANDER-RECOVERY.md)
+no in-place downgrade. The retired checkpoint of the earlier parser stays
+immutable until lifecycle pruning removes its payload. To return to that parser,
+restore a commander backup taken before the upgrade, using the [commander recovery](BACKUP-COMMANDER-RECOVERY.md)
 and [physical rebind](COMMANDER-REBIND.md) procedures. Take that backup with the
 API writer stopped before running `parser setup`.
 
-Migration 55 only widens parser guards and cannot be uninstalled. Once
-`parser setup` installs it, binaries without parser 4 refuse that database's
-backups, so keep the parser 4 binary for any later restore.
+Migrations 55 and 86 only widen parser guards and cannot be uninstalled. Once
+`parser setup` installs migration 86, binaries without parser 5 refuse that
+database's backups, so keep a parser 5 binary for any later restore. The same
+holds for migration 55 and parser 4.
 
 The required limits document contains `max_files`, `max_records`,
 `max_archive_bytes` and `max_seconds`, with the finite bounds in
@@ -87,7 +107,7 @@ chosen automatically. Rebuild reserves an ordinary finite building identity;
 resident capacity stays at most four, metadata at most128. Existing installations
 keep their configured/default budgets until a separate policy CAS.
 
-The target must be a resident, inactive checkpoint with parser 2, 3, or 4 and
+The target must be a resident, inactive checkpoint with parser 2, 3, 4 or 5 and
 reducer 1 at the same complete ordered raw prefix as the old active generation. The bounded plan
 freezes both checkpoint hashes, exact old/new authority, physical root/lock
 identity, raw counters/prefix, profile/role hashes, generation count and policy
@@ -135,7 +155,7 @@ identities remain. Nothing expires raw receipts, identities or transition facts.
 
 Backups with migration 32 use commander Snapshot version 4 and record the
 authority-transition count and digest. Binaries need to recognize each installed
-migration, including 35 and 55, to restore the backup. Snapshot versions1/2/3 omit these fields unchanged. Restore retains
+migration, including 35, 55 and 86, to restore the backup. Snapshot versions1/2/3 omit these fields unchanged. Restore retains
 the complete ledger under quarantine; explicit physical rebind appends its own
 exact edge and preserves the supported parser pair. Hashes detect corruption and
 stale metadata, not arbitrary reducer semantics supplied by a trusted private

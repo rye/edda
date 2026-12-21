@@ -1,6 +1,7 @@
 //! Synthetic fixtures: never commit private commander journal payloads.
 use edd_commander_state::{
-	EXPANDED_PARSER_VERSION, MATERIAL_NEUTRAL_PARSER_VERSION, Projection, StoredRecord,
+	EXPANDED_PARSER_VERSION, MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION,
+	Projection, StoredRecord,
 };
 use serde_json::{Value, json};
 
@@ -273,4 +274,184 @@ fn expanded_checkpoint_retains_new_evidence_and_inherits_corrected_validation() 
 	);
 	assert!(!p.inventory_complete["Encoded"]);
 	assert_eq!(p.material_inventory["Encoded"]["legacyfirmware"], 5);
+}
+
+/// Field layouts from the EDCD journal documentation, with synthetic values.
+fn contribution(kind: &str, quantity: &Value) -> Value {
+	let mut event = json!({"event":"EngineerContribution","Engineer":"Synthetic",
+		"EngineerID":300_000,"Type":kind,"Quantity":quantity,"TotalQuantity":10});
+	match kind {
+		"Materials" => event["Material"] = json!("iron"),
+		"Commodity" => event["Commodity"] = json!("legacyfirmware"),
+		"Bond" | "Bounty" => event["Faction"] = json!("Synthetic"),
+		_ => {}
+	}
+	event
+}
+
+#[test]
+fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
+	let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
+	assert_eq!(
+		apply(&mut p, contribution("Materials", &json!(3))),
+		"inventory_consumption"
+	);
+	assert_eq!(
+		apply(
+			&mut p,
+			json!({"event":"ScientificResearch","MarketID":7,"Name":"legacyfirmware",
+				"Category":"Encoded","Count":2})
+		),
+		"inventory_consumption"
+	);
+	assert_eq!(
+		apply(
+			&mut p,
+			json!({"event":"TechnologyBroker","BrokerType":"Human","MarketID":7,
+				"ItemsUnlocked":[{"Name":"synthetic_module"}],
+				"Commodities":[{"Name":"iron","Count":6}],
+				"Materials":[{"Name":"iron","Count":4,"Category":"Raw"},
+					{"Name":"chemicalprocessors","Count":5,"Category":"Manufactured"}]})
+		),
+		"inventory_consumption"
+	);
+	assert_eq!(
+		apply(
+			&mut p,
+			json!({"event":"BuyMicroResources","TotalCount":3,"Price":30,"MarketID":7,
+				"MicroResources":[{"Name":"healthpack","Category":"Consumable","Count":2},
+					{"Name":"circuitboard","Category":"Component","Count":1}]})
+		),
+		"ignored_known_event"
+	);
+	assert_eq!(
+		apply(
+			&mut p,
+			json!({"event":"BuyMicroResources","Name":"healthpack","Category":"Consumable",
+				"Count":4,"Price":2000,"MarketID":7})
+		),
+		"ignored_known_event"
+	);
+	assert_eq!(
+		apply(
+			&mut p,
+			json!({"event":"CrimeBountyPayoff","WasGlobalPayoff":0,"MaxTierPaidOff":1,
+				"Jurisdictions":[{"Type":"Faction","Name":"Synthetic","FactionID":1,
+					"CrimeTier":1,"Bounty":0,"Fine":10}]})
+		),
+		"ignored_known_event"
+	);
+	assert_eq!(p.material_inventory["Raw"]["iron"], 13);
+	assert_eq!(
+		p.material_inventory["Manufactured"]["chemicalprocessors"],
+		3
+	);
+	assert_eq!(p.material_inventory["Encoded"]["legacyfirmware"], 3);
+	assert!(p.inventory_complete.values().all(|v| *v));
+	assert_eq!(p.unknown_events, 0);
+	assert_eq!(p.warnings, Vec::<String>::new());
+	let evidence = serde_json::to_value(&p.inventory_evidence).unwrap();
+	assert_eq!(
+		evidence["categories"]["Raw"]["event_kind"],
+		"TechnologyBroker"
+	);
+	assert_eq!(
+		evidence["categories"]["Encoded"]["event_kind"],
+		"ScientificResearch"
+	);
+	let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
+	apply(&mut p, contribution("Materials", &json!(1)));
+	let evidence = serde_json::to_value(&p.inventory_evidence).unwrap();
+	assert_eq!(
+		evidence["categories"]["Raw"]["event_kind"],
+		"EngineerContribution"
+	);
+}
+
+#[test]
+fn contributions_of_credits_or_commodities_change_no_material() {
+	for kind in ["Commodity", "Credits", "Bond", "Bounty"] {
+		let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
+		let mut expected = p.clone();
+		expected.processed_through += 1;
+		assert_eq!(
+			apply(&mut p, contribution(kind, &json!(5))),
+			"ignored_known_event",
+			"{kind}"
+		);
+		assert_eq!(
+			serde_json::to_value(&p).unwrap(),
+			serde_json::to_value(expected).unwrap(),
+			"{kind}"
+		);
+	}
+	// Broker commodities are cargo, even when a name matches a material.
+	let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
+	apply(
+		&mut p,
+		json!({"event":"TechnologyBroker","BrokerType":"Guardian","MarketID":7,
+			"ItemsUnlocked":[{"Name":"synthetic_module"}],
+			"Commodities":[{"Name":"iron","Count":6}],"Materials":[]}),
+	);
+	assert_eq!(p.material_inventory["Raw"]["iron"], 20);
+	assert!(p.inventory_complete.values().all(|v| *v));
+}
+
+#[test]
+fn parser_five_malformed_spending_marks_inventory_incomplete_without_partial_changes() {
+	for transaction in [
+		contribution("Materials", &json!(-1)),
+		contribution("Materials", &json!("3")),
+		contribution("Materials", &Value::Null),
+		json!({"event":"EngineerContribution","Type":"Materials","Quantity":2}),
+		json!({"event":"EngineerContribution","Material":"iron","Quantity":2}),
+		json!({"event":"EngineerContribution","Type":"Materials","Material":"unseen","Quantity":2}),
+		json!({"event":"ScientificResearch","Name":"iron","Category":"Raw","Count":1.5}),
+		json!({"event":"ScientificResearch","Name":"iron","Category":"Raw"}),
+		json!({"event":"ScientificResearch","Name":"iron","Category":"Other","Count":1}),
+		json!({"event":"TechnologyBroker","Materials":[{"Name":"iron","Count":1,"Category":"Raw"},
+			{"Name":"chemicalprocessors","Count":-2,"Category":"Manufactured"}]}),
+		json!({"event":"TechnologyBroker","Commodities":[]}),
+		json!({"event":"BuyMicroResources","MicroResources":[
+			{"Name":"healthpack","Category":"Consumable","Count":1},
+			{"Name":"iron","Category":"Raw","Count":1}]}),
+		json!({"event":"BuyMicroResources","Name":"healthpack","Count":1}),
+		json!({"event":"BuyMicroResources","MicroResources":[]}),
+	] {
+		let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
+		let before = p.material_inventory.clone();
+		assert_eq!(
+			apply(&mut p, transaction.clone()),
+			"invalid_inventory_transaction",
+			"{transaction}"
+		);
+		assert_eq!(p.material_inventory, before, "{transaction}");
+		assert!(p.inventory_complete.values().all(|v| !*v), "{transaction}");
+		assert_eq!(p.unknown_events, 0, "{transaction}");
+	}
+}
+
+#[test]
+fn earlier_parsers_keep_material_spending_unsupported() {
+	for version in [
+		1,
+		2,
+		EXPANDED_PARSER_VERSION,
+		MATERIAL_NEUTRAL_PARSER_VERSION,
+	] {
+		for event in [
+			contribution("Materials", &json!(3)),
+			contribution("Credits", &json!(3)),
+			json!({"event":"ScientificResearch","Name":"iron","Category":"Raw","Count":1}),
+			json!({"event":"TechnologyBroker","Materials":[]}),
+			json!({"event":"BuyMicroResources","Name":"healthpack","Category":"Consumable","Count":1}),
+			json!({"event":"CrimeBountyPayoff","WasGlobalPayoff":0}),
+		] {
+			let mut p = state(version);
+			assert_eq!(apply(&mut p, event), "unsupported_event", "{version}");
+			assert_eq!(p.unknown_events, 1);
+			assert_eq!(p.material_inventory["Raw"]["iron"], 20);
+			assert!(p.inventory_complete.values().all(|v| !*v));
+		}
+	}
 }

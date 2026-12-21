@@ -1,11 +1,11 @@
-//! Parser v3 and v4. Recognition here concerns the Raw/Manufactured/Encoded
+//! Parser v3, v4 and v5. Recognition here concerns the Raw/Manufactured/Encoded
 //! inventory contract; it does not claim full state models for these events.
 use crate::reducer::{canonical_category, timestamp};
 use crate::{
-	EXPANDED_PARSER_VERSION, InventoryEventKind, MATERIAL_NEUTRAL_PARSER_VERSION, Projection,
-	StoredRecord,
+	EXPANDED_PARSER_VERSION, InventoryEventKind, MATERIAL_NEUTRAL_PARSER_VERSION,
+	MATERIAL_SPEND_PARSER_VERSION, Projection, StoredRecord,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
 impl Projection {
@@ -17,9 +17,16 @@ impl Projection {
 	) -> Option<&'static str> {
 		if !matches!(
 			self.parser_version,
-			EXPANDED_PARSER_VERSION | MATERIAL_NEUTRAL_PARSER_VERSION
+			EXPANDED_PARSER_VERSION
+				| MATERIAL_NEUTRAL_PARSER_VERSION
+				| MATERIAL_SPEND_PARSER_VERSION
 		) {
 			return None;
+		}
+		if self.parser_version == MATERIAL_SPEND_PARSER_VERSION
+			&& let Some(disposition) = self.apply_spend_event(event, v, stored)
+		{
+			return Some(disposition);
 		}
 		let (field, kind, add) = match event {
 			"EngineerCraft" => ("Ingredients", InventoryEventKind::EngineerCraft, false),
@@ -30,7 +37,7 @@ impl Projection {
 				true,
 			),
 			_ if MATERIAL_NEUTRAL_EVENTS.binary_search(&event).is_ok()
-				|| (self.parser_version == MATERIAL_NEUTRAL_PARSER_VERSION
+				|| (self.parser_version >= MATERIAL_NEUTRAL_PARSER_VERSION
 					&& V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS
 						.binary_search(&event)
 						.is_ok()) =>
@@ -48,6 +55,108 @@ impl Projection {
 			self.invalidate_inventory("INVALID_MATERIAL_TRANSACTION");
 			return Some("invalid_inventory_transaction");
 		};
+		Some(self.apply_material_list(items, kind, add, v, stored))
+	}
+
+	/// Parser v5 only. Each kind's fields follow the EDCD journal documentation;
+	/// commodities, credits, bonds and bounties never change a material count.
+	fn apply_spend_event(
+		&mut self,
+		event: &str,
+		v: &Value,
+		stored: &StoredRecord,
+	) -> Option<&'static str> {
+		match event {
+			// One material per event: `Material` and `Quantity`, without a
+			// category. Other contribution types name no material.
+			"EngineerContribution" => {
+				let Some(kind) = v.get("Type").and_then(Value::as_str) else {
+					self.invalidate_inventory("INVALID_MATERIAL_TRANSACTION");
+					return Some("invalid_inventory_transaction");
+				};
+				if !kind.eq_ignore_ascii_case("Materials") {
+					return Some("ignored_known_event");
+				}
+				let item = single_item(v, "Material", "Quantity");
+				Some(self.apply_material_list(
+					&[item],
+					InventoryEventKind::EngineerContribution,
+					false,
+					v,
+					stored,
+				))
+			}
+			// One material per event: `Name`, `Category` and `Count`.
+			"ScientificResearch" => {
+				let item = single_item(v, "Name", "Count");
+				Some(self.apply_material_list(
+					&[item],
+					InventoryEventKind::ScientificResearch,
+					false,
+					v,
+					stored,
+				))
+			}
+			// `Materials` lists what the unlock took; `Commodities` is cargo.
+			"TechnologyBroker" => {
+				let Some(items) = v.get("Materials").and_then(Value::as_array) else {
+					self.invalidate_inventory("INVALID_MATERIAL_TRANSACTION");
+					return Some("invalid_inventory_transaction");
+				};
+				Some(self.apply_material_list(
+					items,
+					InventoryEventKind::TechnologyBroker,
+					false,
+					v,
+					stored,
+				))
+			}
+			// The documented categories include Raw, Manufactured and Encoded
+			// besides the Odyssey ones, so only a purchase whose every item has
+			// an Odyssey category is neutral.
+			"BuyMicroResources" => {
+				let items = match v.get("MicroResources") {
+					Some(list) => list.as_array().map(Vec::as_slice),
+					None => Some(std::slice::from_ref(v)),
+				};
+				let neutral = items.is_some_and(|items| {
+					!items.is_empty()
+						&& items.iter().all(|item| {
+							item.get("Category")
+								.and_then(Value::as_str)
+								.is_some_and(|category| {
+									MICRORESOURCE_CATEGORIES
+										.iter()
+										.any(|known| known.eq_ignore_ascii_case(category))
+								})
+						})
+				});
+				if neutral {
+					Some("ignored_known_event")
+				} else {
+					self.invalidate_inventory("UNRESOLVED_MICRORESOURCE_CATEGORY");
+					Some("invalid_inventory_transaction")
+				}
+			}
+			_ if V5_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS
+				.binary_search(&event)
+				.is_ok() =>
+			{
+				Some("ignored_known_event")
+			}
+			_ => None,
+		}
+	}
+
+	/// Validates the whole list before applying any part of it.
+	fn apply_material_list(
+		&mut self,
+		items: &[Value],
+		kind: InventoryEventKind,
+		add: bool,
+		v: &Value,
+		stored: &StoredRecord,
+	) -> &'static str {
 		let mut changes = Vec::new();
 		let mut seen = BTreeSet::new();
 		for item in items {
@@ -86,7 +195,7 @@ impl Projection {
 			let Some(change) = parsed else {
 				// Validate the entire transaction before applying any part.
 				self.invalidate_inventory("UNRESOLVED_MATERIAL_TRANSACTION");
-				return Some("invalid_inventory_transaction");
+				return "invalid_inventory_transaction";
 			};
 			changes.push(change);
 		}
@@ -97,13 +206,30 @@ impl Projection {
 		if !items.is_empty() {
 			self.inventory_observed_at = timestamp(v);
 		}
-		Some(if add {
+		if add {
 			"inventory_reward"
 		} else {
 			"inventory_consumption"
-		})
+		}
 	}
 }
+
+/// Rebuilds one `{Name, Category, Count}` item from an event that reports a
+/// single material in top-level fields. Absent fields stay absent, so the
+/// shared validation rejects them.
+fn single_item(v: &Value, name: &str, count: &str) -> Value {
+	let mut item = Map::new();
+	for (from, to) in [(name, "Name"), ("Category", "Category"), (count, "Count")] {
+		if let Some(value) = v.get(from) {
+			item.insert(to.into(), value.clone());
+		}
+	}
+	Value::Object(item)
+}
+
+/// Odyssey microresource categories that `BuyMicroResources` documents
+/// besides Raw, Manufactured and Encoded.
+const MICRORESOURCE_CATEGORIES: &[&str] = &["Component", "Consumable", "Data", "Item"];
 
 /// Exact reviewed kinds only. Cargo commodities, Odyssey locker/backpack items,
 /// credit transactions and observations are distinct from engineering materials.
@@ -244,8 +370,8 @@ const MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
 
 /// Parser v4 additions. The v3 table above stays fixed so existing generations
 /// replay unchanged. Each kind's documented fields name no engineering material.
-/// Microresource trades stay unsupported: `BuyMicroResources` documents Raw,
-/// Manufactured and Encoded categories.
+/// `BuyMicroResources` stays unsupported here, because it documents Raw,
+/// Manufactured and Encoded categories; parser v5 reads its categories.
 const V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
 	"CarrierJumpCancelled",
 	"CarrierJumpRequest",
@@ -273,22 +399,38 @@ const V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS: &[&str] = &[
 	"WingLeave",
 ];
 
+/// Parser v5 additions beside the events that `apply_spend_event` reads.
+/// `CrimeBountyPayoff` appeared with game update 4.5 and is not in the EDCD
+/// documentation yet. Its observed fields (`WasGlobalPayoff`,
+/// `MaxTierPaidOff` and `Jurisdictions` with `Type`, `Name`, `FactionID`,
+/// `CrimeTier`, `Bounty` and `Fine`) name no engineering material.
+const V5_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS: &[&str] = &["CrimeBountyPayoff"];
+
 #[cfg(test)]
 mod tests {
-	use super::{MATERIAL_NEUTRAL_EVENTS, V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS};
+	use super::{
+		MATERIAL_NEUTRAL_EVENTS, V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS,
+		V5_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS,
+	};
 
 	#[test]
 	fn neutral_tables_are_strictly_sorted_and_disjoint() {
-		for table in [
+		let tables = [
 			MATERIAL_NEUTRAL_EVENTS,
 			V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS,
-		] {
+			V5_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS,
+		];
+		for table in tables {
 			assert!(table.windows(2).all(|pair| pair[0] < pair[1]));
 		}
-		assert!(
-			V4_ADDITIONAL_MATERIAL_NEUTRAL_EVENTS
-				.iter()
-				.all(|event| MATERIAL_NEUTRAL_EVENTS.binary_search(event).is_err())
-		);
+		for (index, table) in tables.iter().enumerate() {
+			for other in &tables[index + 1..] {
+				assert!(
+					table
+						.iter()
+						.all(|event| other.binary_search(event).is_err())
+				);
+			}
+		}
 	}
 }

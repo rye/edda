@@ -759,6 +759,11 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 	let manifest: serde_json::Value =
 		serde_json::from_slice(&fs::read(bundle.join("manifest.json"))?)?;
 	let snapshot: BackupSnapshot = serde_json::from_value(manifest["commander"].clone())?;
+	// Setup installed every parser migration, so the backup lists 86 last.
+	ensure!(
+		snapshot.migrations.last().map(|m| m.version) == Some(86),
+		"backup omits migration 86"
+	);
 	ensure!(
 		snapshot.version == 4
 			&& snapshot.generation_count == 5
@@ -922,7 +927,7 @@ async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Resu
 	let before = fs::read(f.root.join(".commander-authority"))?;
 	let setup = commander_setup_parser_upgrade(&mut f.db, &f.root, &limits()).await?;
 	ensure!(
-		setup["supported_parser_versions"] == json!([1, 2, 3, 4])
+		setup["supported_parser_versions"] == json!([1, 2, 3, 4, 5])
 			&& fs::read(f.root.join(".commander-authority"))? == before
 	);
 	// Repeated setup is checksum-checked and leaves active state untouched.
@@ -1022,6 +1027,175 @@ async fn data_sales_become_neutral_only_after_parser_four_activation() -> Result
 		.context("retired parser 3 checkpoint absent")?;
 	ensure!(serde_json::to_vec(&retired.projection)? == serde_json::to_vec(&old.projection)?);
 	ensure!(f.raw_hashes()? == raw);
+	f.cluster.assert_storage_bound()?;
+	Ok(())
+}
+
+/// Installs one historical migration exactly, as an older binary's `parser
+/// setup` would have left it.
+async fn install_exact(db: &mut PgConnection, version: i32, migration: &'static str) -> Result<()> {
+	sqlx::raw_sql(migration).execute(&mut *db).await?;
+	sqlx::query("INSERT INTO edda_commander.schema_migration VALUES($1,encode(sha256(convert_to($2,'UTF8')),'hex'))")
+		.bind(version)
+		.bind(migration)
+		.execute(&mut *db)
+		.await?;
+	Ok(())
+}
+
+async fn migration_rows(db: &mut PgConnection) -> Result<Vec<(i32, String)>> {
+	Ok(sqlx::query_as(
+		"SELECT version,sha256 FROM edda_commander.schema_migration WHERE version>=32 ORDER BY version",
+	)
+	.fetch_all(db)
+	.await?)
+}
+
+#[tokio::test]
+#[ignore = "owned migration 86 over an existing parser 4 authority, parser 5 spending, downgrade refusal and restart"]
+#[expect(
+	clippy::too_many_lines,
+	reason = "one owned database carries the proof from parser 4 through migration 86 to parser 5"
+)]
+async fn material_spending_applies_only_after_migration_86_and_parser_five_activation() -> Result<()>
+{
+	let mut f = Fixture::with_upgrade(false).await?;
+	// A database that an earlier binary set up for parser 4.
+	for (version, migration) in [
+		(
+			32,
+			include_str!("../../migrations/0032_commander_parser_upgrade.sql"),
+		),
+		(
+			35,
+			include_str!("../../migrations/0035_commander_expanded_parser.sql"),
+		),
+		(
+			55,
+			include_str!("../../migrations/0055_commander_material_neutral_parser.sql"),
+		),
+	] {
+		install_exact(&mut f.db, version, migration).await?;
+	}
+	let earlier = migration_rows(&mut f.db).await?;
+	ensure!(earlier.iter().map(|(v, _)| *v).collect::<Vec<_>>() == [32, 35, 55]);
+	let plan = f.plan_version(MATERIAL_NEUTRAL_PARSER_VERSION).await?;
+	let v4 = commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan).await?;
+	let online = OnlineArchive::open(&mut f.db, &f.root, &v4.authority).await?;
+	let events = [
+		json!({"event":"Materials","Raw":[{"Name":"polonium","Count":30},{"Name":"vanadium","Count":40}],
+			"Manufactured":[{"Name":"chemicalprocessors","Count":8}],"Encoded":[{"Name":"legacyfirmware","Count":5}]}),
+		json!({"event":"EngineerContribution","Engineer":"Synthetic","EngineerID":1,
+			"Type":"Materials","Material":"polonium","Quantity":3,"TotalQuantity":3}),
+		json!({"event":"EngineerContribution","Engineer":"Synthetic","EngineerID":1,
+			"Type":"Commodity","Commodity":"gold","Quantity":2,"TotalQuantity":2}),
+		json!({"event":"ScientificResearch","MarketID":7,"Name":"legacyfirmware","Category":"Encoded","Count":2}),
+		json!({"event":"TechnologyBroker","BrokerType":"Human","MarketID":7,"ItemsUnlocked":[],
+			"Commodities":[{"Name":"gold","Count":6}],
+			"Materials":[{"Name":"vanadium","Count":30,"Category":"Raw"},
+				{"Name":"chemicalprocessors","Count":2,"Category":"Manufactured"}]}),
+		json!({"event":"BuyMicroResources","TotalCount":2,"Price":10,"MarketID":7,
+			"MicroResources":[{"Name":"healthpack","Category":"Consumable","Count":2}]}),
+		json!({"event":"CrimeBountyPayoff","WasGlobalPayoff":0,"MaxTierPaidOff":1,"Jurisdictions":[]}),
+	];
+	let records = events
+		.into_iter()
+		.enumerate()
+		.map(|(i, e)| private::record(i as u64 + 7, e))
+		.collect::<Vec<_>>();
+	online.append(&mut f.db, &records).await?;
+	online.tick(&mut f.db).await?;
+	online.close(&mut f.db).await?;
+	let raw = f.raw_hashes()?;
+	let old = read_generation(&mut f.db, v4.authority.generation_id)
+		.await?
+		.context("parser 4 checkpoint absent")?;
+	ensure!(
+		old.projection.unknown_events == 6
+			&& old.projection.inventory_complete.values().all(|v| !*v)
+			&& old.projection.material_inventory["Raw"]["polonium"] == 30
+	);
+
+	// Parser 5 is refused until migration 86 widens the guards.
+	let target = new_generation(&mut f.db, MATERIAL_SPEND_PARSER_VERSION, 1).await?;
+	replay_generation(&mut f.db, &f.root, target, 60).await?;
+	ensure!(
+		commander_plan_parser_upgrade(&mut f.db, &f.root, &limits(), target)
+			.await
+			.is_err(),
+		"parser5 admitted before explicit86"
+	);
+	let marker = fs::read(f.root.join(".commander-authority"))?;
+	let setup = commander_setup_parser_upgrade(&mut f.db, &f.root, &limits()).await?;
+	ensure!(
+		setup["supported_parser_versions"] == json!([1, 2, 3, 4, 5])
+			&& fs::read(f.root.join(".commander-authority"))? == marker
+	);
+	// Setup keeps the earlier rows and adds only 86, with the checksum of the
+	// migration this binary carries.
+	let installed = migration_rows(&mut f.db).await?;
+	let migration86 = include_str!("../../migrations/0086_commander_material_spend_parser.sql");
+	let expected86: String =
+		sqlx::query_scalar("SELECT encode(sha256(convert_to($1,'UTF8')),'hex')")
+			.bind(migration86)
+			.fetch_one(&mut f.db)
+			.await?;
+	ensure!(installed[..3] == earlier[..] && installed[3..] == [(86, expected86)]);
+	commander_setup_parser_upgrade(&mut f.db, &f.root, &limits()).await?;
+	ensure!(migration_rows(&mut f.db).await? == installed);
+
+	let plan = commander_plan_parser_upgrade(&mut f.db, &f.root, &limits(), target).await?;
+	ensure!(
+		plan.previous_parser == MATERIAL_NEUTRAL_PARSER_VERSION
+			&& plan.target_parser == MATERIAL_SPEND_PARSER_VERSION
+	);
+	let v5 = commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan).await?;
+	let p = read_runtime_context(&mut f.db, &f.profile.checkpoint)
+		.await?
+		.context("parser 5 context absent")?
+		.projection;
+	ensure!(
+		p.parser_version == MATERIAL_SPEND_PARSER_VERSION
+			&& p.unknown_events == 0
+			&& p.inventory_complete.values().all(|v| *v)
+	);
+	ensure!(
+		p.material_inventory["Raw"]["polonium"] == 27
+			&& p.material_inventory["Raw"]["vanadium"] == 10
+			&& p.material_inventory["Manufactured"]["chemicalprocessors"] == 6
+			&& p.material_inventory["Encoded"]["legacyfirmware"] == 3
+	);
+	let edges: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM edda_commander.authority_transition WHERE previous_parser=4 AND target_parser=5",
+	)
+	.fetch_one(&mut f.db)
+	.await?;
+	ensure!(edges == 1, "parser 4 to 5 edge not recorded");
+	let retired = read_generation(&mut f.db, old.id)
+		.await?
+		.context("retired parser 4 checkpoint absent")?;
+	ensure!(serde_json::to_vec(&retired.projection)? == serde_json::to_vec(&old.projection)?);
+	ensure!(f.raw_hashes()? == raw);
+
+	let lower = new_generation(&mut f.db, MATERIAL_NEUTRAL_PARSER_VERSION, 1).await?;
+	replay_generation(&mut f.db, &f.root, lower, 60).await?;
+	ensure!(
+		commander_plan_parser_upgrade(&mut f.db, &f.root, &limits(), lower)
+			.await
+			.is_err(),
+		"parser downgrade admitted"
+	);
+	// A fresh writer session resumes parser 5 under the returned authority.
+	let mut restarted = f.database.connect().await?;
+	let online = OnlineArchive::open(&mut restarted, &f.root, &v5.authority).await?;
+	online.recover(&mut restarted).await?;
+	online.tick(&mut restarted).await?;
+	online.close(&mut restarted).await?;
+	let after = read_runtime_context(&mut restarted, &f.profile.checkpoint)
+		.await?
+		.context("restarted context absent")?
+		.projection;
+	ensure!(serde_json::to_value(after)? == serde_json::to_value(p)? && f.raw_hashes()? == raw);
 	f.cluster.assert_storage_bound()?;
 	Ok(())
 }

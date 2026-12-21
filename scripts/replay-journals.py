@@ -43,7 +43,7 @@ def main():
     parser.add_argument('--bin-dir', type=Path, required=True)
     parser.add_argument('--run-dir', type=Path, required=True,
                         help='New private directory; existing destinations are refused')
-    parser.add_argument('--parser-version', type=int, choices=(1, 2, 3, 4), default=4,
+    parser.add_argument('--parser-version', type=int, choices=(1, 2, 3, 4, 5), default=4,
                         help='Filesystem replay parser (default: %(default)s)')
     parser.add_argument('--timeout-seconds', type=int, default=600)
     args = parser.parse_args()

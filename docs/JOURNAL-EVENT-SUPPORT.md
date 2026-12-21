@@ -25,7 +25,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | Reader | State | Served by | Parser |
 | --- | --- | --- | --- |
 | location | Last confirmed system and position | `GET /v1/commander/context` | any |
-| materials | Raw, Manufactured and Encoded counts | `GET /v1/commander/inventory` | selected version; 4 recognizes the most kinds |
+| materials | Raw, Manufactured and Encoded counts | `GET /v1/commander/inventory` | selected version; 5 recognizes the most kinds |
 | exploration | Landable bodies with biology that the commander has not mapped | `GET /v1/commander/opportunities` | any |
 | body context | Current body, last scanned body and signals in the current system | `GET /v1/commander/body-context` | any |
 | construction | Construction depot requirements and the docked depot | `GET /v1/commander/construction` | any |
@@ -74,7 +74,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `BuyAmmo` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
 | `BuyDrones` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
 | `BuyExplorationData` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
-| `BuyMicroResources` | unsupported | | | | none | Which materials did this use or add? |
+| `BuyMicroResources` | raw only | | | | 5 | On-foot gear; no read covers on-foot play. |
 | `Cargo` | raw only | | | | 3 | The collector captures the current hold from Cargo.json. |
 | `CargoDepot` | modeled | missions | | | 3 | |
 | `CarrierJump` | modeled | location, exploration, body context, construction, unsold data, owned ships | alerts | `journal/1` | 1 | |
@@ -99,7 +99,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `CrewAssign` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `CrewFire` | raw only | | | | 4 | NPC crew; no read depends on it. |
 | `CrewHire` | raw only | | | | 4 | NPC crew; no read depends on it. |
-| `CrimeBountyPayoff` | unsupported | | narrated | | none | Which fines and bounties do I owe, and to whom? |
+| `CrimeBountyPayoff` | unsupported | | narrated | | 5 | Which fines and bounties do I owe, and to whom? |
 | `CrimeVictim` | raw only | | | | 3 | Crime by somebody else; the commander owes nothing. |
 | `DataScanned` | raw only | | | | 3 | Type of a scanned data link, without its contents. |
 | `Died` | modeled | unsold data, owned ships | | | 3 | |
@@ -114,7 +114,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `EjectCargo` | raw only | | | | 3 | Cargo lost in flight; Cargo.json has the resulting hold. |
 | `Embark` | modeled | unsold data, owned ships | narrated | | 3 | |
-| `EngineerContribution` | unsupported | | | | none | Which materials did this use or add? |
+| `EngineerContribution` | modeled | materials | | | 5 | Not read yet: Which engineers are unlocked, and to what grade? |
 | `EngineerCraft` | modeled | materials, owned ships | | | 3 | Not read yet: What did the engineering on each module take? |
 | `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
 | `EscapeInterdiction` | raw only | | | | 3 | Momentary ship or combat state. |
@@ -211,7 +211,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
 | `ScanOrganic` | modeled | unsold data | alerts, narrated | `scanorganic/1` | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |
 | `Scanned` | raw only | | | | 3 | Momentary ship or combat state. |
-| `ScientificResearch` | unsupported | | | | none | Which materials did this use or add? |
+| `ScientificResearch` | modeled | materials | | | 5 | Not read yet: Which community goals have I joined, and what reward have I reached? |
 | `Screenshot` | raw only | | | | 4 | Local image file name. |
 | `SearchAndRescue` | raw only | | | | 3 | Reward for handed-in items; only a full credit ledger would need it. |
 | `SellDrones` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
@@ -243,7 +243,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `SupercruiseEntry` | raw only | | | | 3 | Flight phase; jumps and SupercruiseExit record the place. |
 | `SupercruiseExit` | modeled | body context | | | 1 | |
 | `Synthesis` | modeled | materials | | | 3 | |
-| `TechnologyBroker` | modeled | technology brokers | | | none | Not read yet: Which materials did this use or add? |
+| `TechnologyBroker` | modeled | materials, technology brokers | | | 5 | |
 | `Touchdown` | modeled | body context | alerts, narrated | | 1 | |
 | `USSDrop` | raw only | | | | 3 | Arrival label of a short-lived signal source. |
 | `UnderAttack` | raw only | | | | 3 | Momentary ship or combat state. |
@@ -258,7 +258,8 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 ## Parser versions
 
 Parser **3** expands the filesystem journal replay's handling of engineering
-materials, and parser **4** recognizes more kinds. Parsers 1 and 2 retain their
+materials, parser **4** recognizes more kinds, and parser **5** applies material
+spending at engineers, research goals and technology brokers. Parsers 1 and 2 retain their
 prior semantics, including conservative invalidation on events that those
 versions do not recognize.
 
@@ -300,17 +301,44 @@ requests and journal continuation. Their documented fields in the
 name no engineering material. Parser 3 keeps treating them as unsupported, so
 existing generations replay unchanged.
 
-Microresource trades keep conservative handling. The
-[Odyssey journal](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
-lists Encoded, Raw and Manufactured among the categories `BuyMicroResources` can
-carry. `TechnologyBroker`, `EngineerContribution` and `ScientificResearch`
-consume materials, and no parser version counts them either. The technology
-brokers index reads only the broker's kind, market and unlocked items from
-`TechnologyBroker`, not the materials, so the inventory stays incomplete after
-one. `CrimeBountyPayoff` names no
-material, but no parser version recognizes it yet, so one payoff marks all three
-material categories incomplete until the next `Materials` snapshot. Recognizing
-it needs a new parser version, so that existing generations replay unchanged.
+Parsers 3 and 4 treat `TechnologyBroker`, `EngineerContribution`,
+`ScientificResearch`, `BuyMicroResources` and `CrimeBountyPayoff` as unknown,
+so each one marks all three material categories incomplete until the next
+`Materials` snapshot. Parser 5 recognizes all five. Its field layouts follow the
+[station services](https://elite-journal.readthedocs.io/en/latest/Station%20Services.html)
+and [Odyssey](https://elite-journal.readthedocs.io/en/latest/New%20in%20Odyssey.html#buymicroresources)
+pages of the EDCD journal documentation:
+
+- `EngineerContribution` with `Type` `Materials` subtracts `Quantity` of the
+  named `Material`. The event carries no category, so the name must belong to
+  exactly one category already observed in inventory, as for other costs.
+  Contributions of the documented types `Commodity`, `Credits`, `Bond` and
+  `Bounty` change no material. Any other or missing `Type` marks the inventory
+  incomplete.
+- `ScientificResearch` subtracts `Count` of the material in `Name` and
+  `Category`.
+- `TechnologyBroker` subtracts each entry of `Materials`. A missing `Materials`
+  list marks the inventory incomplete. `Commodities` are cargo and change no
+  material, even when a name matches one. Independently of the inventory
+  parser version, the technology brokers index reads the broker kind, market
+  and unlocked items from the same event.
+- `BuyMicroResources` is neutral when every item, in the single-item form or in
+  the `MicroResources` list, has one of the Odyssey categories `Item`,
+  `Component`, `Data` or `Consumable`. The documentation also lists Raw,
+  Manufactured and Encoded among its categories. A purchase with one of those, a
+  missing category or an empty list marks the inventory incomplete instead of
+  guessing what it added.
+- `CrimeBountyPayoff` is neutral. It arrived with game update 4.5 and is not in
+  the EDCD documentation yet. Its observed fields, `WasGlobalPayoff`,
+  `MaxTierPaidOff` and a `Jurisdictions` list of `Type`, `Name`, `FactionID`,
+  `CrimeTier`, `Bounty` and `Fine` ([bounty hunting](BOUNTY-HUNTING.md)), name
+  no material.
+
+The same validation as parser 3 applies: a malformed or negative amount, an
+unresolved or ambiguous name, or an invalid category marks all three categories
+incomplete and applies no part of the event. Category evidence names the
+event as `EngineerContribution`, `ScientificResearch` or `TechnologyBroker`.
+Parsers 1 through 4 keep their meaning; pinned replay hashes check that.
 
 ## Run it
 
@@ -323,19 +351,21 @@ python3 scripts/replay-journals.py \
   --run-dir .eddington/results/new-expanded-history-run
 ```
 
-Pass `--parser-version 1`, `2`, or `3` to compare historical behavior. The harness
+Pass `--parser-version 5` to apply material spending at engineers, research
+goals and technology brokers. Whether parser 5 becomes the default is still
+open. Pass `--parser-version 1`, `2`, or `3` to compare historical behavior. The harness
 reports the selected version, unsupported count, warnings, per-disposition counts
 and category completeness, alongside transport/restart acceptance.
 
-For a filesystem API, explicitly pass `--journal-parser-version 4`. Omitting the
-flag retains parser 1. Each open rebuilds derived state from immutable raw history;
+For a filesystem API, explicitly pass `--journal-parser-version 4` or `5`.
+Omitting the flag retains parser 1. Each open rebuilds derived state from immutable raw history;
 keep the flag in the launch configuration to select the same interpretation after
 restart. Processing diagnostics record the actual selected version.
 
-SQL authorities continue using their declared parser. To select parser 3 or 4,
-use the explicit [SQL parser upgrade workflow](COMMANDER-PARSER-UPGRADE.md), which
-installs migrations 35 and 55 and rebuilds an inactive generation before
-activation. The
+SQL authorities continue using their declared parser. To select parser 3, 4 or
+5, use the explicit [SQL parser upgrade workflow](COMMANDER-PARSER-UPGRADE.md),
+which installs migrations 35, 55 and 86 and rebuilds an inactive generation
+before activation. The
 filesystem flag conflicts with `--commander-sql-config`. Neither installing a new
 binary nor running an isolated replay upgrades an existing authority.
 

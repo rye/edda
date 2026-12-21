@@ -110,8 +110,10 @@ impl Profile {
 		}
 		for (section, value) in &settings {
 			if APPLICATIONS.contains(&section.as_str())
-				|| matches!(section.as_str(), FORMER_SECTION | "roles" | "databases")
-			{
+				|| matches!(
+					section.as_str(),
+					FORMER_SECTION | "roles" | "databases" | "peers"
+				) {
 				ensure!(
 					value.is_table(),
 					"application configuration sections must be tables"

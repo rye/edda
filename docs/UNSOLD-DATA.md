@@ -97,6 +97,54 @@ Each sale compares its estimate, made before the sale, with the reported
 `BaseValue + Bonus` in `reported_minus_estimated`. `total_earnings` is reported
 on its own because it can be smaller than that sum.
 
+## Realized credits per hour
+
+A request with both `earnings_from` and `earnings_to` adds `realized_earnings`
+to the response. Without them the response is unchanged. Each bound is an RFC
+3339 game time, such as `2026-12-01T10:00:00Z`. The window includes its start
+and excludes its end, and it must be at least one second long. A single bound,
+another time format or a shorter window returns HTTP 400.
+
+```text
+GET /v1/commander/unsold-data?earnings_from=2026-12-01T10:00:00Z&earnings_to=2026-12-01T12:00:00Z
+```
+
+Every retained sale whose game time is in the window counts, whatever `view`,
+`offset` and `limit` say. Only what the game reported paying counts:
+
+| Sale | Credits |
+| --- | --- |
+| `SellExplorationData`, `MultiSellExplorationData` | `TotalEarnings` |
+| `SellOrganicData` | `Value + Bonus` of every species listed |
+
+No estimate or reference price is used. A sale without that amount is counted
+in `unknown_amount_sales`, never as zero.
+
+`credits_per_hour` divides `credits` by `window.elapsed_milliseconds`, the
+whole requested window, and rounds down. That length includes time not playing,
+time before the first sale and time after the last; `first_sale_at` and
+`last_sale_at` show where the sales fall. `window.ends_after_read_time` is true
+when the window reaches past the time of the read. Times in the response are
+UTC.
+
+`credits` and the per-kind credits are `null`, and `credits_overflowed` is
+true, when a sum does not fit in 64 bits.
+
+`coverage.sales_may_be_missing` is true when a sale in the window may not be
+counted; `coverage.reasons` lists why:
+
+| Reason | Meaning |
+| --- | --- |
+| `transport_gap` | Journal records are missing in transport. |
+| `window_starts_before_retained_sales` | Older sales were dropped by the bound of 256, and the window starts before `coverage.retained_sales_since`, the oldest retained sale. |
+| `sales_without_a_valid_time` | `coverage.sales_without_a_valid_time` retained sales have no valid game time and can't be placed. |
+| `malformed_sales` | A sale was too malformed to use. |
+| `unreadable_journal_lines` | A journal line could not be read and may have been a sale. |
+
+The last two cover the whole journal, because such a record has no usable
+time. `credits_are_lower_bound` is true when a sale may be missing or an
+amount is unknown. Sales made while no journal was captured are unknown.
+
 ## Request and response
 
 ```text

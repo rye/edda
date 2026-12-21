@@ -4,7 +4,11 @@ use edd_domain::query::{UnsoldDataQuery as Query, UnsoldDataView as View};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// `None` when the requested page size is out of range.
+mod earnings;
+#[cfg(test)]
+mod tests;
+
+/// `None` when the requested page size or earnings window is invalid.
 pub(crate) fn view(
 	data: &UnsoldData,
 	query: &Query,
@@ -12,7 +16,32 @@ pub(crate) fn view(
 	received_through: u64,
 	gap: bool,
 ) -> Option<Value> {
+	let now_ms = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.ok()
+		.and_then(|since| i64::try_from(since.as_millis()).ok())
+		.unwrap_or(i64::MAX);
+	view_at(
+		data,
+		query,
+		processed_through,
+		received_through,
+		gap,
+		now_ms,
+	)
+}
+
+/// [`view`] at a read time in Unix milliseconds.
+fn view_at(
+	data: &UnsoldData,
+	query: &Query,
+	processed_through: u64,
+	received_through: u64,
+	gap: bool,
+	now_ms: i64,
+) -> Option<Value> {
 	let limit = query.rows()?;
+	let window = query.earnings_window().ok()?;
 	let exploration = data.exploration();
 	let exobiology = data.exobiology();
 	let estimated_credits = exploration
@@ -27,7 +56,7 @@ pub(crate) fn view(
 		.min_by_key(|first| first.sequence)
 		.cloned();
 	let omissions = data.omissions();
-	Some(json!({
+	let mut view = json!({
 		"schema_version": 1,
 		"unsold": {
 			"estimated_credits": estimated_credits,
@@ -59,7 +88,14 @@ pub(crate) fn view(
 			"first_logged_bonus",
 		],
 		"caveat": "Estimates are usually lower than the real payout, mostly because unscanned bodies are credited only the minimum. Items without a value are counted, never priced at zero. After a death on foot, in an SRV or in an unclear place, exobiology data counts as lost and exploration data stays held, marked as possibly lost.",
-	}))
+	});
+	if let (Some(window), Some(fields)) = (window, view.as_object_mut()) {
+		fields.insert(
+			"realized_earnings".to_owned(),
+			earnings::realized(data, &window, gap, now_ms),
+		);
+	}
+	Some(view)
 }
 
 fn page(data: &UnsoldData, query: &Query, limit: usize) -> Value {

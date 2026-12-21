@@ -322,6 +322,125 @@ pub struct ConstructionHaulQuery {
 	/// Maximum age of the game's market observation in seconds. Defaults to 3600.
 	#[cfg_attr(feature = "schemars", schemars(range(min = 60, max = 604_800)))]
 	pub max_market_age_seconds: Option<u64>,
+	/// Also consider public market reports near the depot. Off unless true; the options below need it.
+	pub public_supply: Option<bool>,
+	/// Search radius around the depot in light-years, 1..250; default 50.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 250)))]
+	pub radius_ly: Option<f64>,
+	/// Smallest landing pad the ship needs. Markets without a known pad that large are excluded.
+	pub min_pad: Option<LandingPad>,
+	/// Farthest station distance from the arrival star in light-seconds.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 1_000_000)))]
+	pub max_arrival_ls: Option<f64>,
+}
+
+/// The smallest landing pad a ship needs.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LandingPad {
+	Small,
+	Medium,
+	Large,
+}
+
+fn validate_public_options(
+	enabled: bool,
+	radius_ly: Option<f64>,
+	min_pad: Option<LandingPad>,
+	max_arrival_ls: Option<f64>,
+) -> anyhow::Result<()> {
+	use anyhow::ensure;
+	ensure!(
+		enabled || (radius_ly.is_none() && min_pad.is_none() && max_arrival_ls.is_none()),
+		"radius_ly, min_pad and max_arrival_ls need public_supply=true"
+	);
+	ensure!(
+		radius_ly.is_none_or(|radius| (1.0..=250.0).contains(&radius)),
+		"radius_ly must be 1..250"
+	);
+	ensure!(
+		max_arrival_ls.is_none_or(|distance| (1.0..=1_000_000.0).contains(&distance)),
+		"max_arrival_ls must be 1..1000000"
+	);
+	Ok(())
+}
+
+fn validate_depot_selector(
+	market_id: Option<&String>,
+	station_name: Option<&String>,
+) -> anyhow::Result<()> {
+	use anyhow::ensure;
+	ensure!(
+		market_id.is_none() || station_name.is_none(),
+		"choose market_id or station_name"
+	);
+	ensure!(
+		market_id.is_none_or(|id| id.parse::<u64>().is_ok_and(|v| v.to_string() == *id)),
+		"market_id must be a canonical decimal string"
+	);
+	ensure!(
+		station_name.is_none_or(|name| !name.is_empty() && name.len() <= 512),
+		"invalid station name"
+	);
+	Ok(())
+}
+
+/// Where each remaining construction requirement can be bought, from the
+/// commander's own market snapshots and public market reports near the depot.
+#[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ConstructionSourcesQuery {
+	#[allow(
+		clippy::doc_markdown,
+		reason = "preserve the published JSON Schema description"
+	)]
+	/// Exact market ID as a decimal string. Cannot be combined with station_name.
+	pub market_id: Option<String>,
+	/// Exact station label. With neither selector, use only the explicitly docked depot.
+	pub station_name: Option<String>,
+	/// Only this requirement, by canonical commodity name or display name.
+	pub commodity: Option<String>,
+	/// Maximum age of a market observation in seconds, 60..604800; default 3600.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 60, max = 604_800)))]
+	pub max_market_age_seconds: Option<u64>,
+	/// Search radius around the depot in light-years, 1..250; default 50.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 250)))]
+	pub radius_ly: Option<f64>,
+	/// Smallest landing pad the ship needs.
+	pub min_pad: Option<LandingPad>,
+	/// Farthest station distance from the arrival star in light-seconds.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 1_000_000)))]
+	pub max_arrival_ls: Option<f64>,
+	/// Most candidates of each source for each requirement, 1..10; default 5.
+	#[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 10)))]
+	pub limit: Option<u64>,
+}
+
+impl ConstructionSourcesQuery {
+	/// # Errors
+	/// Returns an error if a bound, filter or depot selector is invalid.
+	pub fn validate(&self) -> anyhow::Result<()> {
+		use anyhow::ensure;
+		ensure!(
+			self.max_market_age_seconds
+				.is_none_or(|age| (60..=604_800).contains(&age)),
+			"max_market_age_seconds must be 60..604800"
+		);
+		ensure!(
+			self.limit.is_none_or(|limit| (1..=10).contains(&limit)),
+			"limit must be 1..10"
+		);
+		ensure!(
+			self.commodity
+				.as_ref()
+				.is_none_or(|name| !name.trim().is_empty() && name.len() <= 128),
+			"invalid commodity"
+		);
+		validate_public_options(true, self.radius_ly, self.min_pad, self.max_arrival_ls)?;
+		validate_depot_selector(self.market_id.as_ref(), self.station_name.as_ref())
+	}
 }
 
 impl ConstructionHaulQuery {
@@ -338,23 +457,13 @@ impl ConstructionHaulQuery {
 				.is_none_or(|age| (60..=604_800).contains(&age)),
 			"max_market_age_seconds must be 60..604800"
 		);
-		ensure!(
-			self.market_id.is_none() || self.station_name.is_none(),
-			"choose market_id or station_name"
-		);
-		ensure!(
-			self.market_id
-				.as_ref()
-				.is_none_or(|id| id.parse::<u64>().is_ok_and(|v| v.to_string() == *id)),
-			"market_id must be a canonical decimal string"
-		);
-		ensure!(
-			self.station_name
-				.as_ref()
-				.is_none_or(|name| !name.is_empty() && name.len() <= 512),
-			"invalid station name"
-		);
-		Ok(())
+		validate_public_options(
+			self.public_supply == Some(true),
+			self.radius_ly,
+			self.min_pad,
+			self.max_arrival_ls,
+		)?;
+		validate_depot_selector(self.market_id.as_ref(), self.station_name.as_ref())
 	}
 }
 
@@ -613,6 +722,11 @@ mod tests {
 			json!({"cargo_capacity":1,"market_id":"01"}),
 			json!({"cargo_capacity":1,"station_name":""}),
 			json!({"cargo_capacity":1,"market_id":"1","station_name":"Depot"}),
+			json!({"cargo_capacity":1,"min_pad":"large"}),
+			json!({"cargo_capacity":1,"public_supply":false,"radius_ly":10.0}),
+			json!({"cargo_capacity":1,"public_supply":true,"radius_ly":0.5}),
+			json!({"cargo_capacity":1,"public_supply":true,"radius_ly":251.0}),
+			json!({"cargo_capacity":1,"public_supply":true,"max_arrival_ls":0.0}),
 		] {
 			assert!(
 				serde_json::from_value::<ConstructionHaulQuery>(invalid)
@@ -625,6 +739,8 @@ mod tests {
 			json!({"cargo_capacity":1}),
 			json!({"cargo_capacity":4096,"max_market_age_seconds":604_800,"market_id":"18446744073709551615"}),
 			json!({"cargo_capacity":1,"max_market_age_seconds":60,"station_name":"Depot"}),
+			json!({"cargo_capacity":1,"public_supply":false}),
+			json!({"cargo_capacity":1,"public_supply":true,"radius_ly":250.0,"min_pad":"medium","max_arrival_ls":5000.0}),
 		] {
 			assert!(
 				serde_json::from_value::<ConstructionHaulQuery>(valid)
@@ -633,5 +749,29 @@ mod tests {
 					.is_ok()
 			);
 		}
+	}
+
+	#[test]
+	fn construction_sources_bounds_filters_and_selectors() {
+		let parse = |value: Value| from_value::<ConstructionSourcesQuery>(value).unwrap();
+		for valid in [
+			json!({}),
+			json!({"market_id":"7","commodity":"steel","limit":10,"radius_ly":1.0,"min_pad":"small"}),
+			json!({"station_name":"Depot","max_market_age_seconds":60,"max_arrival_ls":1.0}),
+		] {
+			assert!(parse(valid).validate().is_ok());
+		}
+		for invalid in [
+			json!({"limit":0}),
+			json!({"limit":11}),
+			json!({"commodity":" "}),
+			json!({"radius_ly":300.0}),
+			json!({"max_market_age_seconds":59}),
+			json!({"market_id":"7","station_name":"Depot"}),
+		] {
+			assert!(parse(invalid).validate().is_err());
+		}
+		assert!(from_value::<ConstructionSourcesQuery>(json!({"min_pad":"huge"})).is_err());
+		assert!(from_value::<ConstructionSourcesQuery>(json!({"cargo_capacity":1})).is_err());
 	}
 }

@@ -219,6 +219,18 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			ensure!(params.get("at_time").map(String::as_str) == Some("2026-10-31T22:46:30Z"));
 			json!({"schema_version":1,"status":"ok","processed_through":"33769","snapshot":{"evidence":{"sequence":"33713","observed_at":"2026-10-31T22:46:30Z"},"resources":[{"name":"structuralregulators","remaining":535}]}})
 		}
+		"/v1/commander/construction/haul" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(
+				params.get("market_id").map(String::as_str) == Some("4397861635")
+					&& params.get("cargo_capacity").map(String::as_str) == Some("64")
+					&& params.get("public_supply").map(String::as_str) == Some("true")
+					&& params.get("min_pad").map(String::as_str) == Some("large")
+					&& params.get("radius_ly").and_then(|v| v.parse::<f64>().ok()) == Some(40.0)
+					&& !params.contains_key("max_arrival_ls")
+			);
+			json!({"status":"ok","market":{"source":"public_market","market_id":"128"},"total_units":64,"requirements":[{"commodity":"steel","status":"supplied"}]})
+		}
 		"/v1/commander/unsold-data" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
 			ensure!(
@@ -416,6 +428,16 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	ensure!(
 		depot["snapshot"]["resources"][0]["remaining"] == 535
 			&& depot["snapshot"]["evidence"]["sequence"] == "33713"
+	);
+	let haul = call(
+		&mut client,
+		"suggest_construction_haul",
+		json!({"market_id":"4397861635","cargo_capacity":64,"public_supply":true,"min_pad":"large","radius_ly":40}),
+	)
+	.await?;
+	ensure!(
+		haul["market"]["source"] == "public_market"
+			&& haul["requirements"][0]["status"] == "supplied"
 	);
 	let unsold = call(
 		&mut client,

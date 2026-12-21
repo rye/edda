@@ -18,8 +18,11 @@ pub enum Reader {
 	BodyContext,
 	/// The construction depot index in `edd-ingest-api`.
 	Construction,
-	/// The scanned-body index in `edd-ingest-api`.
+	/// Whether a `Scan` named a body: [`crate::body_scans::BodyScans::scanned`].
 	BodyScans,
+	/// How much of the current system is surveyed:
+	/// [`crate::body_scans::BodyScans::current`].
+	SystemSurvey,
 	/// [`crate::route_journal::RouteJournal`].
 	Routes,
 	/// [`crate::unsold_data::UnsoldData`].
@@ -43,6 +46,7 @@ impl Reader {
 			Self::BodyContext => "body context",
 			Self::Construction => "construction",
 			Self::BodyScans => "body scans",
+			Self::SystemSurvey => "system survey",
 			Self::Routes => "routes",
 			Self::UnsoldData => "unsold data",
 			Self::OwnedShips => "owned ships",
@@ -145,7 +149,6 @@ const ROUTE: Gap = gap(
 	"How far along the plotted route am I, and will the fuel last?",
 	&[202],
 );
-const SURVEY: Gap = gap("How much of this system have I scanned?", &[]);
 const CODEX: Gap = gap("Which codex entries have I logged, and where?", &[]);
 const SIGNALS: Gap = gap(
 	"Which stations, sites and signal sources have I seen in this system?",
@@ -255,7 +258,7 @@ impl JournalEvent {
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
 	BodyContext, BodyScans, Construction, Exploration, Location, Materials, Missions, OwnedShips,
-	Routes, TechnologyBrokers, UnsoldData,
+	Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -293,6 +296,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			Exploration,
 			BodyContext,
 			Construction,
+			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
 		],
@@ -308,7 +312,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	index_only(
 		"ClearSavedGame",
-		&[UnsoldData, OwnedShips, Missions, TechnologyBrokers],
+		&[
+			SystemSurvey,
+			UnsoldData,
+			OwnedShips,
+			Missions,
+			TechnologyBrokers,
+		],
 	),
 	open("CodexEntry", 3, CODEX),
 	raw(
@@ -420,6 +430,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			Exploration,
 			BodyContext,
 			Construction,
+			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
 		],
@@ -427,7 +438,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		Some(ROUTE),
 	),
 	open("FSDTarget", 1, ROUTE),
-	open("FSSAllBodiesFound", 3, SURVEY).live(&[Alerts, Narrated]),
+	modeled(
+		"FSSAllBodiesFound",
+		3,
+		&[SystemSurvey],
+		&[Alerts, Narrated],
+		None,
+	),
 	modeled(
 		"FSSBodySignals",
 		1,
@@ -438,9 +455,9 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"FSSDiscoveryScan",
 		3,
-		&[UnsoldData],
+		&[SystemSurvey, UnsoldData],
 		&[Narrated],
-		Some(SURVEY),
+		None,
 	),
 	open("FSSSignalDiscovered", 3, SIGNALS),
 	open("FactionKillBond", 3, VOUCHERS),
@@ -496,6 +513,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			Exploration,
 			BodyContext,
 			Construction,
+			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
 		],
@@ -545,12 +563,18 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled("ModuleSwap", 3, &[OwnedShips], &[LoadSize], None),
 	modeled("MultiSellExplorationData", 3, &[UnsoldData], &[], None),
 	raw("Music", 3, "Soundtrack cue."),
-	open("NavBeaconScan", 3, SURVEY),
+	modeled("NavBeaconScan", 3, &[SystemSurvey], &[], None),
 	modeled("NavRoute", 3, &[Routes], &[], None),
 	modeled("NavRouteClear", 3, &[Routes], &[], None),
 	index_only(
 		"NewCommander",
-		&[UnsoldData, OwnedShips, Missions, TechnologyBrokers],
+		&[
+			SystemSurvey,
+			UnsoldData,
+			OwnedShips,
+			Missions,
+			TechnologyBrokers,
+		],
 	),
 	raw("NpcCrewPaidWage", 3, CREW),
 	raw(
@@ -589,7 +613,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"SAAScanComplete",
 		1,
-		&[Exploration, UnsoldData],
+		&[Exploration, SystemSurvey, UnsoldData],
 		&[Alerts, Narrated],
 		None,
 	),
@@ -604,7 +628,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	modeled(
 		"Scan",
 		1,
-		&[Exploration, BodyContext, BodyScans, UnsoldData],
+		&[
+			Exploration,
+			BodyContext,
+			BodyScans,
+			SystemSurvey,
+			UnsoldData,
+		],
 		&[Alerts, Narrated],
 		Some(TARGETS),
 	),
@@ -716,6 +746,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::body_scans::BodyScans as Survey;
 	use crate::missions::Missions as Contracts;
 	use crate::owned_ships::OwnedShips as Ships;
 	use crate::route_journal::RouteJournal;
@@ -819,6 +850,13 @@ mod tests {
 		missions
 	}
 
+	/// The commander has arrived in a system.
+	fn survey() -> Survey {
+		let mut survey = Survey::default();
+		survey.apply(&payload("FSDJump"), 1);
+		survey
+	}
+
 	/// Tries every quoted word in an index's source as an event kind.
 	fn assert_registered(reader: Reader, source: &str, changes: impl Fn(&str) -> bool) {
 		let read: BTreeSet<&str> = source
@@ -858,6 +896,20 @@ mod tests {
 			let mut after = missions();
 			after.apply(&payload(word), 2);
 			after != missions()
+		});
+	}
+
+	#[test]
+	fn every_kind_the_body_scan_index_reads_is_registered() {
+		assert_registered(SystemSurvey, include_str!("body_scans.rs"), |word| {
+			let mut after = survey();
+			after.apply(&payload(word), 2);
+			after != survey()
+		});
+		assert_registered(BodyScans, include_str!("body_scans.rs"), |word| {
+			let mut after = survey();
+			after.apply(&payload(word), 2);
+			after.scanned((2, 5))
 		});
 	}
 
@@ -950,6 +1002,8 @@ mod tests {
 			fleet.apply(&payload(event.kind), 5);
 			let mut contracts = missions();
 			contracts.apply(&payload(event.kind), 2);
+			let mut scans = survey();
+			scans.apply(&payload(event.kind), 2);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -972,6 +1026,8 @@ mod tests {
 				(Reader::UnsoldData, ledger != dead),
 				(Reader::OwnedShips, fleet != ships()),
 				(Reader::Missions, contracts != missions()),
+				(Reader::BodyScans, scans.scanned((2, 5))),
+				(Reader::SystemSurvey, scans != survey()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

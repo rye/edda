@@ -37,7 +37,7 @@ impl Drop for Temp {
 		let _ = fs::remove_dir_all(&self.0);
 	}
 }
-fn rec(sequence: u64, line: &str) -> JournalRecord {
+pub(super) fn rec(sequence: u64, line: &str) -> JournalRecord {
 	let raw_line = format!("{line}\n");
 	let file_id = "file-a".to_owned();
 	let byte_offset = sequence * 100;
@@ -311,6 +311,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 		"/v1/commander/unsold-data",
 		"/v1/commander/ships",
 		"/v1/commander/missions",
+		"/v1/commander/system-survey",
 		"/v1/commander/events",
 	] {
 		for (token, expected) in [
@@ -1918,7 +1919,7 @@ async fn read_missions(router: &axum::Router, query: &str) -> (StatusCode, Value
 	(status, body)
 }
 
-async fn read_private(router: &axum::Router, uri: &str) -> (StatusCode, Value) {
+pub(super) async fn read_private(router: &axum::Router, uri: &str) -> (StatusCode, Value) {
 	use axum::{
 		body::{Body, to_bytes},
 		http::Request,

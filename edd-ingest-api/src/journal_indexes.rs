@@ -1,11 +1,10 @@
 //! In-memory read models rebuilt together from the verified processed prefix.
 use edd_commander::StoredRecord;
+pub(crate) use edd_commander::body_scans::BodyKey;
+use edd_commander::body_scans::BodyScans;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashSet;
 
-pub(crate) type BodyKey = (u64, u64);
-const MAX_SCAN_KEYS: usize = 1_000_000;
 const MAX_QUERY_BODIES: usize = 64;
 
 #[derive(Deserialize)]
@@ -49,9 +48,8 @@ pub(crate) struct Indexes {
 	pub missions: edd_commander::missions::Missions,
 	/// Private: never written to the public galaxy tables.
 	pub brokers: crate::technology_brokers::Brokers,
-	scans: HashSet<BodyKey>,
-	scans_truncated: bool,
-	unscoped_scan_events: u64,
+	/// Scanned bodies, and the survey of the current system.
+	pub scans: BodyScans,
 }
 
 impl Indexes {
@@ -64,15 +62,6 @@ impl Indexes {
 		value: Option<&Value>,
 		stored: &StoredRecord,
 	) -> anyhow::Result<()> {
-		self.apply_with_scan_limit(value, stored, MAX_SCAN_KEYS)
-	}
-
-	fn apply_with_scan_limit(
-		&mut self,
-		value: Option<&Value>,
-		stored: &StoredRecord,
-		scan_limit: usize,
-	) -> anyhow::Result<()> {
 		self.construction.apply(value, stored)?;
 		if let Some(event) = value {
 			self.routes.apply(event, stored.record.sequence);
@@ -80,23 +69,13 @@ impl Indexes {
 			self.ships.apply(event, stored.record.sequence);
 			self.missions.apply(event, stored.record.sequence);
 			self.brokers.apply(event, stored.record.sequence);
+			self.scans.apply(event, stored.record.sequence);
 		} else {
 			self.unsold.unreadable_line();
 			self.ships.unreadable_line(stored.record.sequence);
 			self.missions.unreadable_line(stored.record.sequence);
 			self.brokers.unreadable_line(stored.record.sequence);
-		}
-		if let Some(scan) = value.filter(|event| event["event"] == "Scan") {
-			let key = scan["SystemAddress"].as_u64().zip(scan["BodyID"].as_u64());
-			if let Some(key) = key {
-				if self.scans.len() < scan_limit {
-					self.scans.insert(key);
-				} else if !self.scans.contains(&key) {
-					self.scans_truncated = true;
-				}
-			} else {
-				self.unscoped_scan_events += 1;
-			}
+			self.scans.unreadable_line(stored.record.sequence);
 		}
 		Ok(())
 	}
@@ -110,9 +89,9 @@ impl Indexes {
 		let bodies: Vec<_> = keys
 			.iter()
 			.map(|key| {
-				let status = if self.scans.contains(key) {
+				let status = if self.scans.scanned(*key) {
 					"scanned"
-				} else if gap || self.scans_truncated {
+				} else if gap || self.scans.scans_truncated() {
 					"unknown"
 				} else {
 					"not_observed_in_imported_journals"
@@ -126,11 +105,14 @@ impl Indexes {
 				"processed_through": self.through().to_string(),
 				"received_through": received_through.to_string(),
 				"transport_gap": gap,
-				"index_truncated": self.scans_truncated,
-				"indexed_body_keys": self.scans.len().to_string(),
-				"unscoped_scan_events": self.unscoped_scan_events.to_string(),
+				"index_truncated": self.scans.scans_truncated(),
+				"indexed_body_keys": self.scans.scanned_keys().to_string(),
+				"unscoped_scan_events": self.scans.unscoped_scan_events().to_string(),
 			},
-			"limits": {"query_bodies": MAX_QUERY_BODIES, "indexed_body_keys": MAX_SCAN_KEYS},
+			"limits": {
+				"query_bodies": MAX_QUERY_BODIES,
+				"indexed_body_keys": self.scans.limits().body_keys,
+			},
 		})
 	}
 }
@@ -153,12 +135,17 @@ mod tests {
 			missions: _,
 			brokers: _,
 			scans: _,
-			scans_truncated: _,
-			unscoped_scan_events: _,
 		} = Indexes::default();
 	}
 
+	/// Keeps at most `cap` bodies.
 	fn apply(indexes: &mut Indexes, value: &Value, cap: usize) {
+		if indexes.through() == 0 {
+			indexes.scans = BodyScans::with_limits(edd_commander::body_scans::Limits {
+				body_keys: cap,
+				..edd_commander::body_scans::LIMITS
+			});
+		}
 		let sequence = indexes.through() + 1;
 		let raw_line = format!("{value}\n");
 		let stored = StoredRecord {
@@ -172,9 +159,7 @@ mod tests {
 			received_at_unix: 1000 + sequence,
 		};
 		let parsed = serde_json::from_str(&stored.record.raw_line).unwrap();
-		indexes
-			.apply_with_scan_limit(Some(&parsed), &stored, cap)
-			.unwrap();
+		indexes.apply(Some(&parsed), &stored).unwrap();
 	}
 
 	#[test]

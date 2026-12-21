@@ -19,6 +19,7 @@ ignored `.eddington/plans/`.
 | Unsold scans and samples, exploration sales | [unsold data](UNSOLD-DATA.md) | `edd-commander-state`, `edd-ingest-api` |
 | Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Open and recently ended missions | [missions](MISSIONS.md) | `edd-commander-state`, `edd-ingest-api` |
+| How much of the current system is surveyed | [system survey](SYSTEM-SURVEY.md) | `edd-commander-state`, `edd-ingest-api` |
 | What a journal event kind is used for | [event table](JOURNAL-EVENT-SUPPORT.md) | `edd-commander-state` |
 | Commodity buying, cargo, construction | [galaxy searches](GALAXY-SEARCH.md), [companion files](COMPANION-FILES.md), [construction](CONSTRUCTION-QUERIES.md) | `edd-galaxy-search`, `edd-files`, `edd-ingest-api` |
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edd-colonisation/SKILL.md); personal state in ignored `.eddington/plans/` | Research plus Eddington observations; no exact production simulator |

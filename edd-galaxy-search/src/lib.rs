@@ -11,6 +11,7 @@ use std::{fmt, time::Duration};
 
 mod batch;
 mod body;
+mod broker;
 mod carrier;
 mod directory;
 mod history;
@@ -25,6 +26,9 @@ mod terms;
 pub use batch::{BatchRead, read_batch};
 pub use body::{
 	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,
+};
+pub use broker::{
+	BrokerEvidence, BrokerSource, BrokerStatus, BrokerType, BrokerVerdict, judge as judge_broker,
 };
 pub use carrier::{CarrierMaterialSearch, find_carrier_materials};
 pub use directory::{DIRECTORY_TIME, Listed, find_by_name, find_in_area};

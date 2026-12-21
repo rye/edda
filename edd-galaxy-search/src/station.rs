@@ -1,6 +1,7 @@
 //! Stations near a point.
 use crate::{
 	Found, Near,
+	broker::{BrokerType, NO_BROKER_TYPES, judge},
 	near::{Best, Otherwise, Shell, walk_or},
 	refuse,
 	terms::{codes, faction, goods, name_of, names_of},
@@ -86,6 +87,11 @@ pub struct StationSearch {
 	pub services: Vec<String>,
 	/// A material trader of this kind, judged by the economy of the station.
 	pub material_trader: Option<Trader>,
+	/// A technology broker verified to be of this kind, `guardian` or `human`.
+	/// Only the broker's catalog or a journal unlock event shows the kind, and no
+	/// stored source reports either yet, so such a search is refused. Search
+	/// `services` for `technology_broker` to find brokers of either kind.
+	pub technology_broker_type: Option<BrokerType>,
 	/// Every one of these modules for sale.
 	pub modules: Vec<ModuleFilter>,
 	/// Every one of these ships for sale, for example anaconda.
@@ -122,10 +128,38 @@ pub async fn find_stations(
 	let filter = Filter::new(db, search).await?;
 	let limit = i64::try_from(near.limit)?;
 	let few = filter.few().map(Otherwise::Few);
-	walk_or(db, near, Best::Nearest, time, few, |shell| {
+	let mut found = walk_or(db, near, Best::Nearest, time, few, |shell| {
 		filter.statement(limit, shell)
 	})
-	.await
+	.await?;
+	for row in &mut found.rows {
+		add_broker(row);
+	}
+	Ok(found)
+}
+
+/// Says what is known of the kind of the technology broker of a station that
+/// reports one. No stored source reports the kind, so it is unknown.
+fn add_broker(row: &mut serde_json::Value) {
+	let has_broker = row["services"]
+		.as_array()
+		.is_some_and(|services| services.iter().any(|name| name == "technology_broker"));
+	if has_broker && let Some(row) = row.as_object_mut() {
+		let verdict = judge(&[], chrono::Utc::now(), None);
+		row.insert(
+			"technology_broker".into(),
+			serde_json::to_value(verdict).unwrap_or_default(),
+		);
+	}
+}
+
+/// Refuses what no stored source can answer, before anything is read.
+fn check(search: &StationSearch) -> Result<()> {
+	ensure!(
+		search.technology_broker_type.is_none(),
+		refuse(NO_BROKER_TYPES)
+	);
+	Ok(())
 }
 
 /// Filters with the names in them looked up.
@@ -145,6 +179,7 @@ pub(crate) struct Filter {
 
 impl Filter {
 	pub async fn new(db: &mut PgConnection, search: &StationSearch) -> Result<Self> {
+		check(search)?;
 		let mut services = codes(db, &STATION_SERVICE, &search.services).await?;
 		let trader = match search.material_trader {
 			Some(trader) => {
@@ -340,4 +375,69 @@ pub(crate) fn answer(t: &str) -> String {
 		access = name_of(&DOCKING_ACCESS, &format!("{t}.docking_access")),
 		services = names_of(&STATION_SERVICE, &format!("{t}.services")),
 	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{Around, Refused};
+	use serde_json::json;
+
+	fn parse(filter: &serde_json::Value) -> serde_json::Result<Around<StationSearch>> {
+		serde_json::from_value(json!({"near_system": "Sol", "filter": filter}))
+	}
+
+	#[test]
+	fn requests_name_a_kind_of_broker_or_none() {
+		for (text, kind) in [
+			("guardian", BrokerType::Guardian),
+			("human", BrokerType::Human),
+		] {
+			let request = parse(&json!({"technology_broker_type": text})).unwrap();
+			assert_eq!(request.filter.technology_broker_type, Some(kind));
+		}
+		assert!(parse(&json!({"technology_broker_type": "Guardian"})).is_err());
+		assert!(parse(&json!({"technology_broker_type": "thargoid"})).is_err());
+		let generic = parse(&json!({"services": ["technology_broker"]})).unwrap();
+		assert_eq!(generic.filter.technology_broker_type, None);
+		check(&generic.filter).unwrap();
+	}
+
+	#[test]
+	fn a_search_for_one_kind_is_refused_without_a_source() {
+		for kind in [BrokerType::Guardian, BrokerType::Human] {
+			let search = StationSearch {
+				technology_broker_type: Some(kind),
+				services: vec!["technology_broker".into()],
+				..StationSearch::default()
+			};
+			let refused = check(&search).unwrap_err().downcast::<Refused>().unwrap();
+			assert!(refused.0.contains("search services"), "{refused}");
+		}
+	}
+
+	#[test]
+	fn rows_with_a_broker_say_its_kind_is_unknown() {
+		let mut broker = json!({"services": ["dock", "technology_broker"]});
+		add_broker(&mut broker);
+		assert_eq!(
+			broker["technology_broker"],
+			json!({"type": null, "status": "unknown", "observed_at": null, "evidence": []})
+		);
+		for services in [json!(["dock"]), json!(null)] {
+			let mut row = json!({"services": services});
+			add_broker(&mut row);
+			assert!(row.get("technology_broker").is_none(), "{row}");
+		}
+	}
+
+	#[cfg(feature = "schemars")]
+	#[test]
+	fn the_schema_offers_both_kinds() {
+		let schema = serde_json::to_value(schemars::schema_for!(Around<StationSearch>)).unwrap();
+		let text = schema.to_string();
+		assert!(text.contains("technology_broker_type"), "{text}");
+		let kinds = schema["$defs"]["BrokerType"]["enum"].clone();
+		assert_eq!(kinds, json!(["guardian", "human"]), "{schema}");
+	}
 }

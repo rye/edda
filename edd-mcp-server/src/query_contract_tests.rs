@@ -13,3 +13,21 @@ fn registered_query_tools_keep_input_schemas() {
 		assert_eq!(&to_value(schema).unwrap(), expected, "{name}");
 	}
 }
+
+#[test]
+fn station_search_offers_a_strict_broker_kind() {
+	let router = Bridge::galaxy_router();
+	let tool = router.get("galaxy_stations").unwrap();
+	let schema = to_value(&tool.input_schema).unwrap();
+	let kinds = &schema["$defs"]["BrokerType"]["enum"];
+	assert_eq!(kinds, &serde_json::json!(["guardian", "human"]), "{schema}");
+	assert!(
+		schema["$defs"]["StationSearch"]["properties"]["technology_broker_type"].is_object(),
+		"{schema}"
+	);
+	let description = tool.description.as_deref().unwrap_or_default();
+	assert!(
+		description.contains("technology_broker_type"),
+		"{description}"
+	);
+}

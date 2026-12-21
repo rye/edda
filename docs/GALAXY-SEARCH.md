@@ -54,7 +54,7 @@ lists those that do.
 | --- | --- |
 | `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
 | `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
-| `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
+| `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `technology_broker_type` (`guardian`, `human`; refused, see below), `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
 | `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station` |
@@ -79,6 +79,49 @@ which differs from a reported `none` or 0. Times such as `updated_at` and
 `market_at` say how old the facts are. A system without `updated_at` is known only
 from plotted routes. The reports come from players, so no match does not prove
 that there is nothing.
+
+### Guardian and Human technology brokers
+
+The `technology_broker` service only says that a station has a broker. Guardian
+and Human brokers offer different catalogs, and a generic match does not tell
+you which one is there. A station row with the service also has a
+`technology_broker` object:
+
+```json
+{"type": null, "status": "unknown", "observed_at": null, "evidence": []}
+```
+
+`status` is one of these values:
+
+- `verified`: the newest report gives `type`. No report from the same time
+  disagrees.
+- `unknown`: nobody has reported the kind of broker.
+- `stale`: the newest report is older than `max_age_hours`.
+- `conflicting`: reports from the same time disagree.
+
+`evidence` lists every report, newest first, with `type`, `source` and
+`observed_at`. A newer report supersedes an older one but doesn't remove it.
+Only `verified` matches a search for a kind of broker.
+
+Only two kinds of input show the kind of broker. The first is the catalog the
+broker offers in the game. The second is the `BrokerType` field of a
+`TechnologyBroker` journal event. The game writes that event only when a
+commander unlocks something there. The journal is private to that commander and
+says nothing about brokers where nobody unlocked anything. None of the following
+counts as evidence:
+
+- economy or allegiance
+- the generic service
+- modules for sale after an unlock
+- a label copied from another listing
+
+Neither station dumps nor EDDN `Docked` events report the kind of broker, and no
+stored source does yet. So every broker is `unknown`, and a search with
+`technology_broker_type` is refused rather than answered with guesses. Search
+`services: ["technology_broker"]` for brokers of either kind, compare the
+`docked_at` times, and check the catalog in the game. Use the same check before
+you rely on a catalog unlock instead of ordinary Outfitting stock. Not finding a
+broker doesn't prove there is none.
 
 ## Exploration pockets and potential colonies
 

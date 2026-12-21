@@ -1,8 +1,8 @@
 import type { Numeric } from "./feeds";
 import { Metrics } from "./shared";
 
-/** The totals that every `GET /v1/commander/unsold-data` page carries. See docs/UNSOLD-DATA.md. */
-export const unsoldDataPath = "/v1/commander/unsold-data?limit=1";
+/** The totals of `GET /v1/commander/unsold-data`, without rows. See docs/UNSOLD-DATA.md. */
+export const unsoldDataPath = "/v1/dashboard/commander/unsold-data";
 
 type Evidence = { sequence?: string; observed_at?: string | null };
 type Credits = Numeric | null | undefined;
@@ -66,11 +66,10 @@ export function heldFor(observedAt: string | null | undefined, now: number) {
 }
 
 /** Whether the index has applied every received record, from decimal sequence strings. */
-function processing(coverage: UnsoldDataView["coverage"]) {
+function caughtUp(coverage: UnsoldDataView["coverage"]) {
 	const processed = coverage?.processed_through == null ? undefined : integer(coverage.processed_through);
 	const received = coverage?.received_through == null ? undefined : integer(coverage.received_through);
-	if (processed == null || received == null) return "Unknown";
-	return processed >= received ? "Caught up with received records" : "Behind received records";
+	return processed == null || received == null ? undefined : processed >= received;
 }
 
 const deathRules: Record<string, string> = {
@@ -98,6 +97,7 @@ export function UnsoldData({ view, now = Date.now() }: { view: UnsoldDataView; n
 	const empty = known && !positive(systems) && !positive(organisms);
 	const omitted = sum(coverage?.omitted);
 	const death = unsold?.last_death;
+	const current = caughtUp(coverage);
 	const marked = positive(exploration?.possibly_sold_systems) || positive(exploration?.possibly_lost_systems);
 	const heldCredits = (held: Numeric | undefined, value: Credits) => held != null && !positive(held) ? "None held" : credits(value);
 	const warnings = [
@@ -109,7 +109,9 @@ export function UnsoldData({ view, now = Date.now() }: { view: UnsoldDataView; n
 
 	return <>
 		{empty
-			? <p className="note">No unsold data in the captured journal. Data collected while no journal was captured is unknown.</p>
+			? <p className="note">{current === true
+				? "No unsold data in the captured journal. Data collected while no journal was captured is unknown."
+				: "No unsold data processed so far. Received records are not all processed yet."}</p>
 			: <Metrics values={[
 				["Estimated total", credits(unsold?.estimated_credits)],
 				["Oldest unsold record", unsold?.oldest?.observed_at ?? "Unknown"],
@@ -141,7 +143,7 @@ export function UnsoldData({ view, now = Date.now() }: { view: UnsoldDataView; n
 			]} />
 		</details>
 		<Metrics values={[
-			["Index", processing(coverage)],
+			["Index", current == null ? "Unknown" : current ? "Caught up with received records" : "Behind received records"],
 			["Last death", death == null ? "None recorded" : `${death.evidence?.observed_at ?? "Unknown time"} · ${named(death.vehicle, vehicles)} · ${named(death.rule, deathRules)}`],
 		]} />
 		{view.caveat && <p className="note">{view.caveat}</p>}

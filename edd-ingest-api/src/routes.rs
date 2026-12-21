@@ -83,6 +83,32 @@ async fn unsold_data(
 		Json(app.unsold_data(query).await?),
 	))
 }
+/// The dashboard's unsold-data card: the totals and coverage of
+/// `/v1/commander/unsold-data` without a page of rows. The query string is
+/// ignored, so the alias reads no systems, samples, sales or losses.
+pub(crate) async fn dashboard_unsold_totals(
+	State(app): State<App>,
+	headers: HeaderMap,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	let query = edd_domain::query::UnsoldDataQuery {
+		limit: Some(1),
+		..Default::default()
+	};
+	let mut view = app.unsold_data(query).await?;
+	if let Some(view) = view.as_object_mut() {
+		view.remove("page");
+		if let Some(Value::Object(limits)) = view.get_mut("limits") {
+			limits.remove("page_rows");
+		}
+	}
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(view),
+	))
+}
 async fn owned_ships(
 	State(app): State<App>,
 	headers: HeaderMap,

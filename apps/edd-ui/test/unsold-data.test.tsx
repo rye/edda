@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CommanderView } from "../src/next/commander-view";
 import { parseExact } from "../src/next/feeds";
 import { credits, heldFor, UnsoldData, unsoldDataPath, unsoldStringKeys, type UnsoldDataView } from "../src/next/unsold-data";
-import { isDashboardPath } from "../src/proxy";
 
 const now = Date.parse("2026-12-20T12:00:00Z");
 const text = (view: UnsoldDataView) => {
@@ -90,6 +89,18 @@ test("nothing held reads as no unsold data, not as zero credits", () => {
 	expect(body.textContent).not.toContain("0 Cr");
 });
 
+test("nothing held while the index is behind does not claim the journal has none", () => {
+	const body = text(response({
+		unsold: { estimated_credits: null, oldest: null },
+		exploration: { systems: 0, estimated_credits: null, oldest: null },
+		exobiology: { organisms: 0, estimated_credits: null, possible_first_logged_bonus: null, oldest: null },
+		coverage: { processed_through: "4", received_through: "5" },
+	}));
+	expect(body.textContent).toContain("No unsold data processed so far.");
+	expect(body.textContent).not.toContain("No unsold data in the captured journal");
+	expect(metric(body, "Index")).toBe("Behind received records");
+});
+
 test("held items without a value are counted and the total is not estimated", () => {
 	const body = text(response({
 		unsold: { estimated_credits: null },
@@ -138,15 +149,6 @@ test("sequences parse as exact decimal strings", () => {
 	expect(parsed.coverage?.processed_through).toBe("9007199254740993");
 });
 
-test("the edge treats only the unsold-data read as an added dashboard path", () => {
-	expect(isDashboardPath("/v1/commander/unsold-data")).toBe(true);
-	expect(isDashboardPath("/v1/dashboard/commander/context")).toBe(true);
-	expect(isDashboardPath("/v1/galaxy/systems")).toBe(true);
-	for (const path of ["/v1/commander/missions", "/v1/commander/ships", "/v1/commander/unsold-data/", "/v1/commander/events"]) {
-		expect(isDashboardPath(path)).toBe(false);
-	}
-});
-
 test("Commander reads the unsold-data totals, keeps the last data on failure and names a rebuilding index", async () => {
 	const window = new Window({ url: "http://fixture.test/commander" });
 	const requests: string[] = [];
@@ -171,7 +173,8 @@ test("Commander reads the unsold-data totals, keeps the last data on failure and
 			root.render(<CommanderView />);
 			await Bun.sleep(20);
 		});
-		expect(requests).toContain("/v1/commander/unsold-data?limit=1");
+		expect(requests).toContain("/v1/dashboard/commander/unsold-data");
+		expect(requests.filter(path => !path.startsWith("/v1/dashboard/commander/"))).toEqual([]);
 		expect(card()?.querySelector("h2")?.textContent).toBe("Unsold data");
 		expect(card()?.querySelector('[role="status"]')?.textContent).toBe("Current");
 		expect(card()?.textContent).toContain("1,234,567 Cr");
@@ -186,6 +189,19 @@ test("Commander reads the unsold-data totals, keeps the last data on failure and
 		expect(card()?.querySelector('[role="status"]')?.textContent)
 			.toBe("Showing last available data · Journal index is catching up. Retrying automatically.");
 		expect(card()?.textContent).toContain("1,234,567 Cr");
+
+		// An API without the alias answers 404: only this card says so, and refreshes continue.
+		unsold = () => new Response(null, { status: 404 });
+		const before = requests.length;
+		await act(async () => {
+			window.document.dispatchEvent(new window.Event("visibilitychange"));
+			await Bun.sleep(20);
+		});
+		expect(requests.length).toBeGreaterThan(before);
+		expect(card()?.querySelector('[role="status"]')?.textContent)
+			.toBe("Showing last available data · Not available from this API version.");
+		expect(mount.querySelector('section[aria-labelledby="commander-context"] [role="status"]')?.textContent)
+			.toBe("Unavailable. Retrying automatically.");
 	} finally {
 		await act(async () => root.unmount());
 		for (const [key, descriptor] of Object.entries(previous)) {

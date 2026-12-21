@@ -15,16 +15,6 @@ function endToEnd(source: Headers) {
 	return headers;
 }
 
-/** Private commander reads that the dashboard makes without a `/v1/dashboard/` alias. */
-const dashboardCommanderReads = new Set(["/v1/commander/unsold-data"]);
-
-/**
- * Whether a proxied path is a dashboard route: origin checks apply, and the request
- * carries the dashboard's identity upstream rather than the browser's own.
- */
-export const isDashboardPath = (path: string) => path.startsWith("/v1/dashboard/") ||
-	path === "/v1/galaxy/systems" || path.startsWith("/v1/galaxy/system/") || dashboardCommanderReads.has(path);
-
 /** Set for a dashboard route, which the browser reaches under this server's origin and access policy. */
 export interface Dashboard { authorization: string | null }
 

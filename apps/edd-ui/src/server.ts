@@ -4,7 +4,7 @@ import type { Config } from "./config";
 import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
 import { dashboardAsset, json, originRefused, secured } from "./http";
-import { isDashboardPath, proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
+import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
 
 // The Rust server (edd-ui) compiles in the same two files.
 const manifest = await Bun.file(`${import.meta.dir}/next/manifest.json`).text();
@@ -79,7 +79,8 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 				return secured(head ? null : nextPage, 200, { "content-type": "text/html; charset=utf-8" });
 			}
 
-			const dashboard = isDashboardPath(path);
+			const dashboard = path.startsWith("/v1/dashboard/") ||
+				path === "/v1/galaxy/systems" || path.startsWith("/v1/galaxy/system/");
 			const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
 			const maintenance = path === "/v1/dashboard/maintenance" && request.method === "POST";
 			if (dashboard && (config.trustedDevices || upgrade || maintenance) && originRefused(request.headers, upgrade || (maintenance && config.trustedDevices))) {

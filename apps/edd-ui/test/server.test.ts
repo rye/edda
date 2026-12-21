@@ -333,9 +333,10 @@ test("trusted mode identifies itself upstream on dashboard routes only and rerea
 		await writeFile(file, token);
 		expect(await forwarded("/v1/dashboard/database")).toBe(true);
 		expect(await forwarded("/v1/galaxy/system/1")).toBe(true);
+		expect(await forwarded("/v1/dashboard/commander/unsold-data")).toBe(true);
 		expect(await forwarded("/v1/dashboard/search/galaxy/systems", search)).toBe(true);
 		expect(await forwarded("/v1/dashboard/maintenance", search)).toBe(true);
-		for (const path of ["/v1/commander/context", "/v1/collector/events", "/v1/galaxy/find-station"]) {
+		for (const path of ["/v1/commander/context", "/v1/commander/unsold-data", "/v1/collector/events", "/v1/galaxy/find-station"]) {
 			expect(await forwarded(path, { method: "POST", body: "{}" })).toBe(false);
 		}
 		const foreign = await fetch(new URL("/v1/dashboard/maintenance", ui.server.url), { ...search, headers: { origin: "https://foreign.example" } });

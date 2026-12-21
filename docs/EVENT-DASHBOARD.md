@@ -173,12 +173,15 @@ estimate reads "Not estimated", never zero, and nothing held reads as no
 unsold data in the captured journal. The card shows the possible first-logged
 bonus apart from the total, the part in systems that may already be sold or
 lost, and a warning when holdings may be overstated, coverage has a gap or
-omissions, or held items have no value.
+omissions, or held items have no value. While the index is behind the received
+records, an empty result says that nothing has been processed yet.
 
-The view reads `/v1/dashboard/commander/{context,inventory,opportunities,body-context}`
-through the same reader handlers as the regular commander API, and
-`/v1/commander/unsold-data?limit=1` for the unsold data totals. The Bun server
-treats that one path as a dashboard route. Trusted mode uses
+The view reads `/v1/dashboard/commander/{context,inventory,opportunities,body-context,unsold-data}`
+through the same reader handlers as the regular commander API. The
+`unsold-data` alias returns only the totals and coverage of
+`/v1/commander/unsold-data`: it ignores the query string and has no page of
+systems, samples, sales or losses. An API without the alias answers 404, and
+the card says it isn't available from that API version. Trusted mode uses
 the existing server-side reader credential and origin checks. Other deployments
 use the dashboard's private-reader session. Large integer IDs display as exact
 decimal strings.

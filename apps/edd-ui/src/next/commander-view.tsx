@@ -209,7 +209,6 @@ type Payloads = {
 	context: Location; inventory: Inventory; opportunities: Opportunities; "body-context": Bodies;
 	"unsold-data": UnsoldDataView;
 };
-/** Unsold data has no dashboard alias; the edge gives it the dashboard's reader identity. */
 const paths: Record<keyof Payloads, string> = {
 	context: "/v1/dashboard/commander/context",
 	inventory: "/v1/dashboard/commander/inventory",
@@ -234,7 +233,11 @@ const relevantEvents = new Set([
 	"Embark", "Disembark", "LaunchSRV", "DockSRV", "SRVDestroyed", "JoinACrew", "ClearSavedGame", "NewCommander",
 ]);
 
-function failure(error: unknown) {
+function failure(name: keyof Payloads, error: unknown) {
+	// An API older than the unsold-data alias answers 404; the other sections keep working.
+	if (name === "unsold-data" && error instanceof FeedHttpError && error.status === 404) {
+		return "Not available from this API version.";
+	}
 	if (error instanceof FeedHttpError && (error.code === "journal_index_rebuilding" || error.code === "journal_index_unavailable")) {
 		return "Journal index is catching up. Retrying automatically.";
 	}
@@ -279,7 +282,7 @@ function useCommander() {
 						onRefused?.();
 						return;
 					}
-					setResults(previous => ({ ...previous, [name]: { ...previous[name], error: failure(error) } }));
+					setResults(previous => ({ ...previous, [name]: { ...previous[name], error: failure(name, error) } }));
 				}
 			}));
 			inFlight = undefined;

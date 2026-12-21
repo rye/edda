@@ -163,7 +163,7 @@ impl Settings {
 			app.clone(),
 			args.dashboard_sync_dir
 				.or_else(|| capture.as_ref().map(|capture| capture.root().to_owned())),
-			galaxy_pool,
+			galaxy_pool.clone(),
 			&crate::dashboard::Options {
 				trusted_devices: args.dashboard_trusted_devices,
 				database: args.dashboard_database,
@@ -179,7 +179,7 @@ impl Settings {
 			))
 			.merge(dashboard)
 			.merge(galaxy)
-			.merge(crate::companion::router(companion_root, app)?)
+			.merge(crate::companion::routes(companion_root, app, galaxy_pool)?)
 			.layer(axum::Extension(voice));
 		let (capture_shutdown, _) = watch::channel(0);
 		let signal_task = watch_shutdown(shutdown_sender.clone(), capture_shutdown.clone(), stop);

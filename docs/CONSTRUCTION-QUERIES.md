@@ -173,3 +173,113 @@ each load line, and up to 64 market summaries with their eligibility reasons.
 This is advice for one pickup using observed stock, which may have changed.
 The haul performs no route optimization and makes no changes to cargo,
 deliveries, or inventory.
+
+## Public supply near the depot
+
+The haul considers only the commander's own snapshots unless the request sets
+`public_supply=true`:
+
+```text
+GET /v1/commander/construction/haul?market_id=123456&cargo_capacity=128&public_supply=true&radius_ly=50&min_pad=large
+GET /v1/commander/construction/sources?market_id=123456&commodity=steel&min_pad=medium&limit=5
+```
+
+The MCP tool `suggest_construction_haul` accepts the same options, for example
+`{"market_id":"123456","cargo_capacity":128,"public_supply":true,"min_pad":"large"}`.
+Both reads use the private reader credential and return
+`Cache-Control: no-store`. Without `public_supply` the haul answer is unchanged,
+and `radius_ly`, `min_pad` and `max_arrival_ls` are refused.
+
+`radius_ly` is 1 to 250 and defaults to 50. `min_pad` is `small`, `medium` or
+`large`, and `max_arrival_ls` is 1 to 1,000,000 light-seconds. The search is
+centered on the depot: its own public station report, or else the system named
+by the commander's docking evidence for the depot. It is never centered on the
+commander's current location. If neither position is known, the public status
+is `depot_position_unknown` and no public search runs.
+
+Each remaining requirement, largest first, runs one buy-side search of the typed
+galaxy tables (the same search as `galaxy_markets`), ordered by distance, with
+the pad and arrival filters. Carriers are excluded because they move. At most 16
+requirements are searched. Both reads check the nearest 10 stations per
+requirement, and at most 64 distinct public stations are considered. All public
+reads of one request share a 5-second budget, and each search may walk outward
+for at most 1.5 seconds. The galaxy reader pool is read-only and has its own
+statement timeout. Public reads never use the commander's market history.
+
+Public candidates follow the haul's rules. Each needs positive supply and buy
+price. Its age comes from the station's own market report time, and stale,
+unknown-age and depot-market reports are excluded with the same reasons as
+private snapshots. A public report is never merged with a private snapshot of
+the same market, and units are never added across candidates. When both
+sources report the same market, the newer observation takes precedence. The
+private snapshot wins a tie. If a newer public observation omits a requirement
+that the private snapshot could supply, that older stock is unverified.
+A public station's stock covers only the requirements whose searches returned
+it, so it is a lower bound.
+The haul still recommends one pickup, capped by remaining demand, observed stock
+and stated capacity. The search does not plan multi-stop routes.
+
+In public mode every market summary has `source`, either `private_snapshot` or
+`public_market`, along with that observation's own `observed_at` and
+`age_seconds`. Public entries also include the station, system, distance from
+the depot, arrival distance, largest pad and buy prices. With `min_pad` or
+`max_arrival_ls`, the requirement-bearing private snapshots are checked against
+their public station report. A private snapshot whose station is missing, or
+that cannot be checked in time, is excluded as `dock_unverified`. An unknown
+pad or distance satisfies no filter (`pad_unknown`, `arrival_unknown`). Other
+exclusions are `pad_too_small` and `arrival_too_far`.
+
+`public_supply` reports the search status (`searched`, `not_needed`,
+`unavailable` with a reason, or `depot_position_unknown`). It also gives the
+center, filters, per-requirement `coverage` and `stations_truncated`.
+`requirements` gives each remaining requirement a status:
+
+- `supplied`: at least one eligible private or public market has it.
+- `no_known_supply`: no eligible market has it, every private snapshot in the
+  window was readable, the private window was not truncated, and the public
+  search covered the whole radius under the stated filters.
+- `incomplete_evidence`: no eligible market has it, and `incomplete_reasons`
+  names what was missing. Reasons include `private_snapshot_partial`,
+  `private_candidates_truncated`, `dock_unverified`, `public_search_incomplete`,
+  `public_search_timeout`, `public_search_not_run`, `unknown_public_commodity`,
+  `galaxy_not_configured`, `typed_galaxy_unavailable` and
+  `depot_position_unknown`.
+
+A full page of nearest results (`public_row_limit`) may hide eligible offers
+farther away, especially when the exact age check excludes those nearest.
+A station dropped at the global bound marks its affected requirements
+`public_stations_truncated`. Duplicate offers or different report times in a
+single public candidate give `ambiguous_public_offer`. Missing pad or arrival
+evidence leaves the relevant filtered results incomplete.
+Stale or undated listings alone are ineligible. If no market supplies
+anything and every
+requirement is `no_known_supply`, the haul status is `no_known_supply` instead
+of `no_eligible_market`.
+
+`GET /v1/commander/construction/sources` always includes public reports. It
+lists the eligible sources for each remaining requirement, or for one
+requirement selected by `commodity`. Selection happens before the 16-requirement
+limit, so a smaller requirement can be searched on its own.
+Private snapshots come newest first,
+followed by public stations nearest first. `limit` (1 to 10, default 5) caps each
+source's list for each requirement. Each candidate gives `stock` and
+`up_to_units`, the smaller of stock and remaining demand. The same requirement
+statuses, the depot report gates (`no_report`, `transport_gap`, and others) and
+the `ambiguous_station` alternatives apply. A depot that needs nothing returns an
+empty list.
+
+Public reports come from other players through EDDN and dumps. They can be
+older than they look, and stock may have changed since. No result proves that
+stock exists or that no station within the radius sells a commodity.
+
+Verification without a server:
+
+```sh
+cargo test -p edd-domain -- haul construction_sources
+cargo test -p edd-ingest-api --lib construction
+cargo test -p edd-mcp-server --lib query_contract
+```
+
+The `public_markets_near_the_depot_respect_pad_and_source_labels` test runs the
+public search against the typed tables. It starts an isolated PostgreSQL server,
+so it is ignored by default.

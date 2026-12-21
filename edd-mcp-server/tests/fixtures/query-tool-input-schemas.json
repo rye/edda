@@ -83,6 +83,17 @@
 		"type": "object"
 	},
 	"suggest_construction_haul": {
+		"$defs": {
+			"LandingPad": {
+				"description": "The smallest landing pad a ship needs.",
+				"enum": [
+					"small",
+					"medium",
+					"large"
+				],
+				"type": "string"
+			}
+		},
 		"$schema": "https://json-schema.org/draft/2020-12/schema",
 		"additionalProperties": false,
 		"properties": {
@@ -100,6 +111,16 @@
 					"null"
 				]
 			},
+			"max_arrival_ls": {
+				"description": "Farthest station distance from the arrival star in light-seconds.",
+				"format": "double",
+				"maximum": 1000000,
+				"minimum": 1,
+				"type": [
+					"number",
+					"null"
+				]
+			},
 			"max_market_age_seconds": {
 				"description": "Maximum age of the game's market observation in seconds. Defaults to 3600.",
 				"format": "uint64",
@@ -107,6 +128,34 @@
 				"minimum": 60,
 				"type": [
 					"integer",
+					"null"
+				]
+			},
+			"min_pad": {
+				"anyOf": [
+					{
+						"$ref": "#/$defs/LandingPad"
+					},
+					{
+						"type": "null"
+					}
+				],
+				"description": "Smallest landing pad the ship needs. Markets without a known pad that large are excluded."
+			},
+			"public_supply": {
+				"description": "Also consider public market reports near the depot. Off unless true; the options below need it.",
+				"type": [
+					"boolean",
+					"null"
+				]
+			},
+			"radius_ly": {
+				"description": "Search radius around the depot in light-years, 1..250; default 50.",
+				"format": "double",
+				"maximum": 250,
+				"minimum": 1,
+				"type": [
+					"number",
 					"null"
 				]
 			},

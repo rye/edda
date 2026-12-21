@@ -17,7 +17,7 @@ The fields are those of the
 | Event | Effect |
 | --- | --- |
 | `CommunityGoal` | Every goal the commander is subscribed to, under `CurrentGoals`. Replaces the numbers of each listed goal. A joined goal that the list leaves out ends as `not_listed`. |
-| `CommunityGoalJoin` | Adds or reopens one goal, with `Name` and `System`. Its numbers are `null` until the next list. |
+| `CommunityGoalJoin` | Starts a fresh subscription with `Name` and `System`. Its numbers are `null` until the next list, even after rejoining. |
 | `CommunityGoalDiscard` | Ends one goal as `discarded`. Its last numbers stay. |
 | `CommunityGoalReward` | Ends one goal as `rewarded` with `Reward` in credits. Its last numbers stay. |
 | `ClearSavedGame`, `NewCommander` | Clears the index. |
@@ -32,11 +32,16 @@ The fields are those of the
 - `not_listed` means that a later list left the goal out. The journal doesn't
   say why: the goal may have ended, or the commander left it without a captured
   discard. A later list that has it, or a join, reopens it.
-- A reward ends a goal for good. A later list still updates its numbers; a
-  discard keeps the reward. A reward or discard for a goal that no list gave
-  adds it as ended, with only what the event names.
+- A reward ends a goal for good. A later list can update its numbers. A
+  discard keeps the reward. A conflicting join is rejected as malformed.
+  A reward or discard for an unseen goal adds it as ended, with only what
+  the event names.
 - `reward` is the latest `CommunityGoalReward`. `null` means that none was
-  captured: the goal may not have paid yet, or its record was missed.
+  captured. The goal may not have paid yet, or its record was missed.
+- A `not_listed` goal has `end_may_be_missed: true` if a record was missed
+  after its last list entry or join. A later list can settle membership
+  without recovering a missing reward or discard. A captured reward or
+  discard clears that goal's warning.
 
 ## Request and response
 
@@ -88,7 +93,8 @@ list or one join too many, and a reward without a whole-number `Reward`.
 A single detail that is there but unusable, such as a text longer than 256
 bytes, a time that is not RFC 3339 or a number that is not a whole one, is
 `null` and named by its game field name in `unreadable_fields`. The rest of the
-goal is kept.
+goal is kept. Coverage stays marked `may_be_outdated` until a list with
+readable details arrives.
 
 The index assumes one commander per journal. The read returns HTTP 503 while it
 is behind the processed records.

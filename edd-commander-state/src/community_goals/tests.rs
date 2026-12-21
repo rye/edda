@@ -188,7 +188,10 @@ fn a_discard_ends_the_goal_and_keeps_its_last_numbers() {
 	let haulage = goal(&goals, 800);
 	assert_eq!(haulage.status, Status::Joined);
 	assert_eq!(haulage.ended, None);
-	assert_eq!(haulage.current_total, Some(5_000));
+	assert_eq!(haulage.current_total, None);
+	assert_eq!(haulage.player_contribution, None);
+	assert_eq!(haulage.listed, None);
+	assert_eq!(sequence(haulage.joined.as_ref()), Some(3));
 
 	// So does a later list that has it.
 	let goals = reduce(&[
@@ -208,14 +211,16 @@ fn a_reward_after_the_deadline_keeps_the_final_state_and_the_amount_paid() {
 	complete["TierReached"] = json!("Tier 4");
 	complete["Bonus"] = json!(5_000_000);
 	complete["PlayerContribution"] = json!(9_000);
-	let goals = reduce(&[
+	let mut goals = reduce(&[
 		list(&[research_entry(), haulage_entry()]),
 		list(&[complete, haulage_entry()]),
-		// The goal has ended and the next list leaves it out.
 		list(&[haulage_entry()]),
-		json!({"event":"CommunityGoalReward","CGID":726,"Name":"Synthetic Research Initiative",
-			"System":"Synthetic A","Reward":5_000_000}),
 	]);
+	goals.apply(
+		&json!({"event":"CommunityGoalReward","CGID":726,"Name":"Synthetic Research Initiative",
+		"System":"Synthetic A","Reward":5_000_000,"timestamp":"2026-02-01T00:00:00Z"}),
+		4,
+	);
 	let ended = goals.ended(later());
 	assert_eq!(ids(&ended), [726]);
 	let research = ended[0].goal;
@@ -230,6 +235,10 @@ fn a_reward_after_the_deadline_keeps_the_final_state_and_the_amount_paid() {
 	assert_eq!(
 		(ending.event.as_str(), ending.evidence.sequence),
 		("CommunityGoalReward", 4)
+	);
+	assert_eq!(
+		ending.evidence.observed_at.as_deref(),
+		Some("2026-02-01T00:00:00Z")
 	);
 	assert_eq!(ended[0].past_deadline, Some(true));
 
@@ -263,6 +272,21 @@ fn a_reward_after_the_deadline_keeps_the_final_state_and_the_amount_paid() {
 }
 
 #[test]
+fn a_join_cannot_reopen_a_rewarded_goal_or_erase_the_payout_source() {
+	let goals = reduce(&[
+		list(&[research_entry()]),
+		json!({"event":"CommunityGoalReward","CGID":726,"Reward":500}),
+		json!({"event":"CommunityGoalJoin","CGID":726}),
+		list(&[]),
+	]);
+	let paid = goal(&goals, 726);
+	assert_eq!(paid.status, Status::Rewarded);
+	assert_eq!(paid.reward, Some(500));
+	assert_eq!(sequence(paid.ended.as_ref()), Some(2));
+	assert_eq!(paid.player_contribution, Some(1_500));
+}
+
+#[test]
 fn a_goal_that_a_later_list_leaves_out_is_no_longer_listed() {
 	let goals = reduce(&[
 		list(&[research_entry(), haulage_entry()]),
@@ -284,6 +308,29 @@ fn a_goal_that_a_later_list_leaves_out_is_no_longer_listed() {
 	assert_eq!(goals.joined(now()), []);
 	assert_eq!(ids(&goals.ended(now())), [726, 800]);
 	assert!(!goals.may_be_outdated());
+}
+
+#[test]
+fn a_list_settles_membership_but_cannot_recover_a_lost_payment() {
+	let mut goals = reduce(&[
+		list(&[research_entry(), haulage_entry()]),
+		Value::Null,
+		list(&[haulage_entry()]),
+		list(&[]),
+	]);
+	assert!(!goals.may_be_outdated());
+	let ended = goals.ended(later());
+	assert_eq!(ids(&ended), [800, 726]);
+	assert!(!ended[0].end_may_be_missed);
+	assert!(ended[1].end_may_be_missed);
+	assert_eq!(ended[1].goal.reward, None);
+	goals.apply(
+		&json!({"event":"CommunityGoalReward","CGID":726,"Reward":100}),
+		5,
+	);
+	let paid = &goals.ended(later())[0];
+	assert_eq!(paid.goal.reward, Some(100));
+	assert!(!paid.end_may_be_missed);
 }
 
 #[test]
@@ -346,7 +393,7 @@ fn an_unusable_detail_is_unknown_and_named() {
 	odd["TopTier"] = json!({"Name":3});
 	odd["Title"] = json!("x".repeat(300));
 	odd["IsComplete"] = Value::Null;
-	let goals = reduce(&[list(&[odd])]);
+	let goals = reduce(&[list(&[research_entry()]), list(&[odd])]);
 	let research = goal(&goals, 726);
 	assert_eq!(research.player_contribution, None);
 	assert_eq!(research.expiry, None);
@@ -360,7 +407,15 @@ fn an_unusable_detail_is_unknown_and_named() {
 	);
 	assert_eq!(research.current_total, Some(120_000));
 	assert_eq!(goals.omissions().invalid_events, 0);
-	assert!(!goals.may_be_outdated());
+	assert!(goals.may_be_outdated());
+	let mut repaired = goals;
+	repaired.apply(&list(&[research_entry()]), 3);
+	assert!(!repaired.may_be_outdated());
+	repaired.apply(
+		&json!({"event":"CommunityGoalDiscard","CGID":726,"Name":12}),
+		4,
+	);
+	assert!(repaired.may_be_outdated());
 }
 
 #[test]

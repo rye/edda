@@ -51,6 +51,7 @@ fn goals_tool_says_how_old_the_numbers_are_and_that_null_is_unknown() {
 		"as old as listed.observed_at",
 		"null means unknown, not zero",
 		"not_listed",
+		"end_may_be_missed",
 		"reward is the credits paid",
 		"past_deadline",
 		"may_be_outdated",

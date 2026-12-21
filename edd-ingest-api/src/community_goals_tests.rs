@@ -102,7 +102,7 @@ async fn goals_report_each_number_with_its_list_and_rebuild_after_a_restart() {
 			"player_in_top_rank":false, "tier_reached":"Tier 1", "bonus":200_000,
 			"top_tier":{"name":"Tier 5","bonus":"Synthetic bonus"},
 			"listed":list_source, "joined":null, "ended":null, "reward":null,
-			"unreadable_fields":[], "past_deadline":false,
+			"unreadable_fields":[], "past_deadline":false, "end_may_be_missed":false,
 		})
 	);
 	// Joined without a contribution: unknown, not zero.
@@ -260,6 +260,57 @@ async fn missing_and_malformed_records_mark_the_answer_until_a_list_settles_it()
 	// A stored record that the index lacks makes the read unavailable.
 	app.store.lock().unwrap().received_through = 13;
 	assert_eq!(read(&router, "").await.0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn rejoining_drops_old_numbers_and_only_a_readable_list_settles_coverage() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	ingest_all(&app, records());
+	let router = router(app.clone());
+	ingest_all(
+		&app,
+		vec![line(4, json!({"event":"CommunityGoalJoin","CGID":800}))],
+	);
+	let (_, again) = read(&router, "").await;
+	assert_eq!(ids(&again["joined"]), ["726", "800", "900"]);
+	let reopened = &again["joined"][1];
+	assert!(reopened["listed"].is_null());
+	assert!(reopened["player_contribution"].is_null());
+	let mut bad = haulage();
+	bad["PlayerContribution"] = json!("unknown");
+	ingest_all(&app, vec![line(5, list(&[bad]))]);
+	let (_, partial) = read(&router, "").await;
+	assert_eq!(partial["coverage"]["may_be_outdated"], true);
+	assert_eq!(
+		partial["joined"][0]["unreadable_fields"],
+		json!(["PlayerContribution"])
+	);
+	ingest_all(&app, vec![line(6, list(&[haulage()]))]);
+	let (_, current) = read(&router, "").await;
+	assert_eq!(current["coverage"]["may_be_outdated"], false);
+	assert_eq!(current["joined"][0]["player_contribution"], 0);
+}
+
+#[tokio::test]
+async fn a_new_list_cannot_clear_an_ended_goals_missing_reward_warning() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	ingest_all(
+		&app,
+		vec![
+			line(1, list(&[research()])),
+			rec(2, r#"{"event":"CommunityGoalRewa"#),
+			line(3, list(&[])),
+		],
+	);
+	let (status, body) = read(&router(app), "").await;
+	assert_eq!(status, StatusCode::OK);
+	assert_eq!(body["coverage"]["may_be_outdated"], false);
+	let ended = &body["ended"][0];
+	assert_eq!(ended["status"], "not_listed");
+	assert_eq!(ended["end_may_be_missed"], true);
+	assert!(ended["reward"].is_null());
 }
 
 #[tokio::test]

@@ -93,7 +93,7 @@ pub struct Goal {
 	pub player_in_top_rank: Option<bool>,
 	/// Absent from a list until the goal reaches its first tier.
 	pub tier_reached: Option<String>,
-	/// The bonus reached, in credits. Absent from a list with `TierReached`.
+	/// The bonus reached, in credits. Reported with `TierReached`.
 	pub bonus: Option<u64>,
 	pub top_tier: Option<TopTier>,
 	/// The list that gave the numbers above. They are as old as it is.
@@ -115,6 +115,8 @@ pub struct Row<'a> {
 	pub goal: &'a Goal,
 	/// `None` when the deadline is unknown.
 	pub past_deadline: Option<bool>,
+	/// A list confirms membership but cannot recover a lost reward or discard.
+	pub end_may_be_missed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -309,6 +311,9 @@ impl CommunityGoals {
 			}
 		}
 		for (id, mut goal) in listed {
+			if !goal.unreadable_fields.is_empty() {
+				self.missed = Some(source.evidence.sequence);
+			}
 			if let Some(old) = self.goals.remove(&id) {
 				goal.joined = old.joined;
 				goal.reward = old.reward;
@@ -317,8 +322,12 @@ impl CommunityGoals {
 					goal.status = Status::Rewarded;
 					goal.ended = old.ended;
 				}
-				goal.title = goal.title.or(old.title);
-				goal.system = goal.system.or(old.system);
+				if !goal.unreadable_fields.contains(&"Title") {
+					goal.title = goal.title.or(old.title);
+				}
+				if !goal.unreadable_fields.contains(&"SystemName") {
+					goal.system = goal.system.or(old.system);
+				}
 			}
 			self.goals.insert(id, goal);
 		}
@@ -331,16 +340,21 @@ impl CommunityGoals {
 	fn join(&mut self, event: &Value, source: Source) -> Option<()> {
 		let object = event.as_object()?;
 		let id = cgid(object)?;
-		let reopened = self
-			.goals
-			.get(&id)
-			.is_none_or(|goal| goal.status != Status::Joined);
-		if reopened && self.joined_count() == self.limits.joined {
+		let previous = self.goals.get(&id).map(|goal| goal.status);
+		if previous == Some(Status::Rewarded) {
+			// A conflicting join cannot undo a recorded payout.
 			return None;
 		}
-		let goal = self.goal(object, id);
-		goal.status = Status::Joined;
-		goal.ended = None;
+		if previous != Some(Status::Joined) && self.joined_count() == self.limits.joined {
+			return None;
+		}
+		// A fresh subscription has no contribution or tier statement yet.
+		let old = self.goals.remove(&id);
+		let goal = self.goal(object, id, source.evidence.sequence);
+		if let Some(old) = old {
+			goal.title = goal.title.take().or(old.title);
+			goal.system = goal.system.take().or(old.system);
+		}
 		goal.joined = Some(source);
 		Some(())
 	}
@@ -354,7 +368,7 @@ impl CommunityGoals {
 		} else {
 			None
 		};
-		let goal = self.goal(object, id);
+		let goal = self.goal(object, id, source.evidence.sequence);
 		// A discard after a reward changes nothing that was paid.
 		if goal.status != Status::Rewarded || status == Status::Rewarded {
 			goal.status = status;
@@ -367,12 +381,14 @@ impl CommunityGoals {
 		Some(())
 	}
 
-	/// The goal with this `CGID`, added as ended with what the event names if
-	/// it is new. `CommunityGoalJoin` reopens it.
-	fn goal(&mut self, object: &Map<String, Value>, id: u64) -> &mut Goal {
+	/// Read the identifying fields shared by join, discard and reward events.
+	fn goal(&mut self, object: &Map<String, Value>, id: u64, sequence: u64) -> &mut Goal {
 		let mut fields = Fields::new(object, self.limits.text);
 		let title = fields.text("Name");
 		let system = fields.text("System");
+		if !fields.unreadable.is_empty() {
+			self.missed = Some(sequence);
+		}
 		let goal = self.goals.entry(id).or_insert_with(|| Goal::unknown(id));
 		goal.title = goal.title.take().or(title);
 		goal.system = goal.system.take().or(system);
@@ -413,7 +429,9 @@ impl CommunityGoals {
 			.filter(|goal| goal.status == Status::Joined)
 			.collect();
 		rows.sort_by_key(|goal| (goal.deadline.is_none(), goal.deadline, goal.cgid));
-		rows.into_iter().map(|goal| goal.row(now)).collect()
+		rows.into_iter()
+			.map(|goal| goal.row(now, self.missed))
+			.collect()
 	}
 
 	/// Ended goals, the one that ended last first.
@@ -425,7 +443,9 @@ impl CommunityGoals {
 			.filter(|goal| goal.status != Status::Joined)
 			.collect();
 		rows.sort_by_key(|goal| (std::cmp::Reverse(goal.ended_sequence()), goal.cgid));
-		rows.into_iter().map(|goal| goal.row(now)).collect()
+		rows.into_iter()
+			.map(|goal| goal.row(now, self.missed))
+			.collect()
 	}
 
 	/// The latest list.
@@ -488,9 +508,16 @@ impl Goal {
 			.map_or(0, |source| source.evidence.sequence)
 	}
 
-	fn row(&self, now: DateTime<Utc>) -> Row<'_> {
+	fn row(&self, now: DateTime<Utc>, missed: Option<u64>) -> Row<'_> {
+		let last_seen = self
+			.listed
+			.iter()
+			.chain(&self.joined)
+			.map(|source| source.evidence.sequence)
+			.max();
 		Row {
 			goal: self,
+			end_may_be_missed: self.status == Status::NotListed && missed > last_seen,
 			past_deadline: self.deadline.map(|deadline| deadline <= now),
 		}
 	}

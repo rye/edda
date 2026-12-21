@@ -57,9 +57,10 @@ fn apply_value(indexes: &mut Indexes, value: &Value) {
 
 /// Docked at a construction depot that has already reported, with a ship, a
 /// list of stored modules, an open mission, a broker unlock and an analysis on
-/// another body, after a death that `Resurrect` can explain.
+/// another body, after a death that `Resurrect` can explain, with a rank.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
+	apply_value(&mut indexes, &json!({"event":"Rank","Combat":1}));
 	let mut analysis = payload("ScanOrganic");
 	analysis["Body"] = json!(6);
 	apply_value(&mut indexes, &analysis);
@@ -96,6 +97,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		unsold,
 		ships,
 		missions,
+		ranks,
 		brokers,
 		organics,
 		scans,
@@ -111,6 +113,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 			(Reader::UnsoldData, indexes.unsold != unsold),
 			(Reader::OwnedShips, indexes.ships != ships),
 			(Reader::Missions, indexes.missions != missions),
+			(Reader::Ranks, indexes.ranks != ranks),
 			(Reader::TechnologyBrokers, indexes.brokers != brokers),
 			(Reader::AnalyzedOrganics, indexes.organics != organics),
 			(Reader::Routes, indexes.routes.signals().next().is_some()),

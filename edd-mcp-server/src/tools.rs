@@ -140,6 +140,22 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Report the commander's ranks, the progress toward each next rank, and the reputation with each superpower, rebuilt from their own journal since the last commander reset. ranks has one row per rank under the game's field name in kind (for example Combat, Trade, Explore, Empire, Federation, CQC). rank is the game's number; the journal documentation names no rank, so read it as a number. progress_percent is the way from that rank to the next, 0 to 100. null means unknown, not zero: after a Promotion it stays null until the next Progress. reputation lists each superpower with its reputation on the game's scale of -100 to +100. rank_source, progress_source and statements give the event, sequence and game time of each fact. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: ranks_may_be_outdated, progress_may_be_outdated and reputation_may_be_outdated mean that a lost, unreadable or malformed record may have changed that part, until the next statement of its kind; they are also true before the first one.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_ranks(&self, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.get("/v1/commander/ranks") => result,
+		})
+	}
+
+	#[tool(
 		description = "Report slow and costly SQL on the galaxy database, for investigating Eddington's own performance: collector state, open findings (most severe first) with evidence and a suggested next step, and the statements with the most execution time over the last hours (default 24). Read collector first: an old last_window_age_seconds means that the figures are stale. In this list, statement text is cut to 300 characters and plans are left out; pass a statement's query_id to get its full text, estimated generic plan and findings. Text holds ? in place of every literal. Optional rule filters the findings. share is the part of all top-level execution time; components name the programs that ran the statement. status is available, or says what is missing: not_configured, migration_required, permission_required, busy or unavailable (the last two can be retried). Read-only; it never runs or explains a statement.",
 		annotations(
 			read_only_hint = true,
@@ -769,3 +785,7 @@ mod tests {
 #[cfg(test)]
 #[path = "query_contract_tests.rs"]
 mod query_contract_tests;
+
+#[cfg(test)]
+#[path = "ranks_query_contract_tests.rs"]
+mod ranks_query_contract_tests;

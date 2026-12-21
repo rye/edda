@@ -31,6 +31,8 @@ pub enum Reader {
 	OwnedShips,
 	/// [`crate::missions::Missions`].
 	Missions,
+	/// [`crate::ranks::Ranks`].
+	Ranks,
 	/// The broker kinds and unlocks index in `edd-ingest-api`, read by station
 	/// searches.
 	TechnologyBrokers,
@@ -54,6 +56,7 @@ impl Reader {
 			Self::UnsoldData => "unsold data",
 			Self::OwnedShips => "owned ships",
 			Self::Missions => "missions",
+			Self::Ranks => "ranks",
 			Self::TechnologyBrokers => "technology brokers",
 			Self::AnalyzedOrganics => "analyzed organics",
 		}
@@ -172,10 +175,6 @@ const POWERPLAY: Gap = gap(
 	"What is my Powerplay rank, and which activity earned my merits?",
 	&[],
 );
-const STANDING: Gap = gap(
-	"What are my ranks and reputation, and how close is the next rank?",
-	&[],
-);
 const COMMUNITY_GOALS: Gap = gap(
 	"Which community goals have I joined, and what reward have I reached?",
 	&[],
@@ -262,7 +261,7 @@ impl JournalEvent {
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
 	AnalyzedOrganics, BodyContext, BodyScans, Construction, Exploration, Location, Materials,
-	Missions, OwnedShips, Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
+	Missions, OwnedShips, Ranks, Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -321,6 +320,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			UnsoldData,
 			OwnedShips,
 			Missions,
+			Ranks,
 			TechnologyBrokers,
 			AnalyzedOrganics,
 		],
@@ -578,6 +578,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			UnsoldData,
 			OwnedShips,
 			Missions,
+			Ranks,
 			TechnologyBrokers,
 			AnalyzedOrganics,
 		],
@@ -600,10 +601,10 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	open("PowerplayDeliver", 3, POWERPLAY),
 	open("PowerplayMerits", 3, POWERPLAY),
 	open("PowerplayRank", 3, POWERPLAY),
-	open("Progress", 3, STANDING),
-	open("Promotion", 3, STANDING),
+	modeled("Progress", 3, &[Ranks], &[], None),
+	modeled("Promotion", 3, &[Ranks], &[], None),
 	open("ProspectedAsteroid", 3, MINING),
-	open("Rank", 3, STANDING),
+	modeled("Rank", 3, &[Ranks], &[], None),
 	raw("RebootRepair", 3, MODULE_HEALTH),
 	raw("ReceiveText", 3, "Private messages and NPC chatter."),
 	open("RedeemVoucher", 3, VOUCHERS),
@@ -612,7 +613,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("Repair", 3, RUNNING_COST),
 	raw("RepairAll", 3, RUNNING_COST),
 	raw("RepairDrone", 4, COMBAT_MOMENT),
-	open("Reputation", 3, STANDING),
+	modeled("Reputation", 3, &[Ranks], &[], None),
 	open("ReservoirReplenished", 3, ROUTE),
 	raw("RestockVehicle", 3, RUNNING_COST),
 	modeled("Resurrect", 3, &[UnsoldData, OwnedShips], &[], None),
@@ -755,6 +756,7 @@ mod tests {
 	use crate::body_scans::BodyScans as Survey;
 	use crate::missions::Missions as Contracts;
 	use crate::owned_ships::OwnedShips as Ships;
+	use crate::ranks::Ranks as Standing;
 	use crate::route_journal::RouteJournal;
 	use crate::unsold_data::UnsoldData as Ledger;
 	use crate::{
@@ -856,6 +858,13 @@ mod tests {
 		missions
 	}
 
+	/// Ranks from game start.
+	fn standing() -> Standing {
+		let mut standing = Standing::default();
+		standing.apply(&json!({"event":"Rank","Combat":1}), 1);
+		standing
+	}
+
 	/// The commander has arrived in a system.
 	fn survey() -> Survey {
 		let mut survey = Survey::default();
@@ -902,6 +911,15 @@ mod tests {
 			let mut after = missions();
 			after.apply(&payload(word), 2);
 			after != missions()
+		});
+	}
+
+	#[test]
+	fn every_kind_the_ranks_index_reads_is_registered() {
+		assert_registered(Ranks, include_str!("ranks.rs"), |word| {
+			let mut after = standing();
+			after.apply(&payload(word), 2);
+			after != standing()
 		});
 	}
 
@@ -1010,6 +1028,8 @@ mod tests {
 			contracts.apply(&payload(event.kind), 2);
 			let mut scans = survey();
 			scans.apply(&payload(event.kind), 2);
+			let mut ranks = standing();
+			ranks.apply(&payload(event.kind), 2);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -1034,6 +1054,7 @@ mod tests {
 				(Reader::Missions, contracts != missions()),
 				(Reader::BodyScans, scans.scanned((2, 5))),
 				(Reader::SystemSurvey, scans != survey()),
+				(Reader::Ranks, ranks != standing()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

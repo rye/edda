@@ -1944,6 +1944,7 @@ mod archive_order_tests {
 			make("Journal.Scan", "2026-10-30")?,
 			make("Commodity", "2026-10-30")?,
 			make("Outfitting", "2026-10-28")?,
+			make("Outfitting3", "2026-10-28")?,
 			make("CAPI.FCMaterials", "2026-10-27")?,
 			make("Journal.FCMaterials", "2026-10-27")?,
 			make("Journal.FSDJump", "2026-10-29")?,
@@ -1958,7 +1959,7 @@ mod archive_order_tests {
 		assert_eq!(
 			needs,
 			[
-				nothing, nothing, systems, systems, systems, carriers, carriers
+				nothing, nothing, systems, systems, systems, systems, carriers, carriers
 			]
 		);
 		assert!(list[0].coverage_start < list[1].coverage_start);

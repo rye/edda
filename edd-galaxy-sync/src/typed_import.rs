@@ -287,9 +287,10 @@ mod tests {
 		));
 		assert!(is_for("Commodity", &message("commodity/3", None)));
 		assert!(!is_for("Commodity", &message("commodity/2", None)));
-		for schema in ["outfitting/2", "outfitting/3"] {
-			assert!(is_for("Outfitting", &message(schema, None)));
-		}
+		assert!(is_for("Outfitting", &message("outfitting/2", None)));
+		assert!(!is_for("Outfitting", &message("outfitting/3", None)));
+		assert!(is_for("Outfitting3", &message("outfitting/3", None)));
+		assert!(!is_for("Outfitting3", &message("outfitting/2", None)));
 		assert!(!is_for(
 			"Journal.Unknown",
 			&message("journal/1", Some("Unknown"))

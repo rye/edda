@@ -571,6 +571,24 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Read recent public EDDN observations that the galaxy worker has acknowledged, within radius_ly (default 50) of the commander's last confirmed position, or all of them with scope all. Rows carry the message's source time, the EDDN gateway's receipt time, system, station and distance; uploader envelopes are not returned. Without after, a local spool starts at its current acknowledgment with no rows, and a database source returns up to 128 recent retained rows. Page with next.after and next.source together; check gap and source_changed, because a cursor from another source is not applied. state separates available, position_unknown, not_configured, busy and unavailable. These are other players' public reports, not the commander's actions.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn nearby_eddn_events(
+		&self,
+		Parameters(args): Parameters<crate::eddn_events::NearbyArgs>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=self.read_eddn_inspector(args)=>result};
+		json_result(result)
+	}
+
+	#[tool(
 		description = "Explicitly wait for newly arriving private journal events for at most 20 seconds, returning bounded compact confirmations only. This is a client-initiated tool wait, not autonomous push, historical replay, continuous monitoring, or guaranteed delivery. No raw chat, friends or journal payloads are returned.",
 		annotations(
 			read_only_hint = true,

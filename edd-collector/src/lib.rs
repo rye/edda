@@ -1025,3 +1025,9 @@ mod tests {
 		);
 	}
 }
+
+mod cli;
+pub use cli::run_cli;
+
+mod admin;
+pub use admin::run_admin;

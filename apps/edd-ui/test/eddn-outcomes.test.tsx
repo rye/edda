@@ -56,7 +56,7 @@ test("only rejected messages are marked, and not by color alone", () => {
 test("the warning covers exactly the rejected messages that are still kept", () => {
 	const column = (held: number, rest: Partial<EddnOutcomes> = {}) => outcomes({ kinds: [kind(), rejection(held, 12)], held: 100 + held, ...rest });
 	expect(summarize(ready(column(3)))).toMatchObject({ headline: "3 messages were rejected and need a look.", attention: true });
-	expect(text(show(column(3)))).toContain("To list the errors of rejected messages, run edd-galaxy-sync --root <spool> replay --errors");
+	expect(text(show(column(3)))).toContain("To list the errors of rejected messages, run eddington galaxy --root <spool> replay --errors");
 	// The total keeps discarded messages.
 	expect(summarize(ready(column(0)))).toMatchObject({ headline: "Nothing is wrong here: no rejected message is still kept.", attention: false });
 	expect(show(column(0))).not.toMatch(/outcome-warning|the errors of/);
@@ -100,7 +100,7 @@ test("totals that cannot be read say why and show no figures", () => {
 	const { counts, ...rest } = outcomes();
 	const { rejected: _, ...incomplete } = counts!;
 	const cases: [unknown, string][] = [
-		[undefined, "Run edd-galaxy-sync migrate"],
+		[undefined, "Run eddington galaxy migrate"],
 		[null, "The worker publishes no outcome totals."],
 		[outcomes({ version: 2 }), "in version 2, which this page does not know"],
 		...[{}, [], "x", 7, true, { spool: { bytes: 1 } }, outcomes({ version: undefined }), rest, { ...rest, counts: null }, { ...rest, counts: [] },

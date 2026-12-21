@@ -18,7 +18,7 @@ mod sse;
 mod startup;
 mod tools;
 mod views;
-pub use startup::run;
+pub use startup::run_cli;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use views::subset;

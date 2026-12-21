@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+default-members = ["eddington"]
 members = ["edd-*", "eddington"]
 
 [workspace.package]

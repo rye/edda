@@ -59,7 +59,7 @@ multi-tenant authorization or arbitrary remote-host trust.
 ## Verification
 
 ```sh
-cargo test -p edd-ingest-api --bin edd-ingest-api
+cargo test -p edd-ingest-api --lib
 cargo test -p edd-ingest-api --test ingress --test credential_audiences
 cargo test -p edd-ingest-api --test journal_process -- --ignored
 cargo clippy -p edd-ingest-api --all-targets -- -D warnings

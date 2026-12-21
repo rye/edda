@@ -1,6 +1,5 @@
 [package]
 name = "edd-galaxy-sync"
-default-run = "edd-galaxy-sync"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

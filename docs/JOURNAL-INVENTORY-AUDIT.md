@@ -1,15 +1,15 @@
 # Read-only inventory reconciliation
 
-`edd-journal-audit` streams a directory of copied `Journal.*.log` files in
+`eddington journal-audit` streams a directory of copied `Journal.*.log` files in
 filename order and applies parser3 material rules. Immediately before each
 `Materials` event replaces the inventory, it compares the previously calculated
 counts with the new snapshot. No SQL connection, network request, archive write,
 checkpoint mutation or service activation occurs.
 
 ```sh
-cargo build --offline -p edd-ingest-api --bin edd-journal-audit
+cargo build --offline -p eddington
 # Use the debug directory reported by cargo metadata's target_directory.
-/absolute/cargo/target/debug/edd-journal-audit \
+/absolute/cargo/target/debug/eddington journal-audit \
   --journal-dir .eddington/journals \
   > .eddington/results/inventory-reconciliation.json
 ```

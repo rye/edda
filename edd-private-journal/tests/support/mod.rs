@@ -149,50 +149,6 @@ impl Archive {
 			.collect()
 	}
 }
-pub async fn binary(name: &str) -> Result<PathBuf> {
-	ensure!(
-		[
-			"edd-ingest-api",
-			"edd-journal-projector",
-			"edd-catalog-cli",
-			"edd-broad-scan"
-		]
-		.contains(&name),
-		"unknown synthetic proof binary"
-	);
-	let output = tokio::time::timeout(
-		Duration::from_secs(10),
-		Command::new(env!("CARGO"))
-			.args([
-				"metadata",
-				"--offline",
-				"--no-deps",
-				"--format-version",
-				"1",
-			])
-			.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-			.kill_on_drop(true)
-			.output(),
-	)
-	.await??;
-	ensure!(
-		output.status.success(),
-		"unable to read local Cargo target metadata"
-	);
-	let metadata: Value = serde_json::from_slice(&output.stdout)?;
-	let path = PathBuf::from(
-		metadata["target_directory"]
-			.as_str()
-			.context("Cargo target directory missing")?,
-	)
-	.join("debug")
-	.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-	ensure!(
-		path.is_file(),
-		"build sibling proof binaries first: cargo build -p edd-ingest-api -p edd-journal-projector -p edd-catalog-cli -p edd-importer --bins"
-	);
-	Ok(path)
-}
 pub async fn run(mut command: Command, success: bool) -> Result<std::process::Output> {
 	command
 		.stdin(Stdio::null())

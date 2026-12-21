@@ -404,14 +404,14 @@ async fn prepare(args: &Args, api: &mut Api<'_>) -> Result<Value> {
 
 /// # Errors
 /// Returns an error if acquisition, source normalization, or publication fails.
-pub async fn prepare_region_cli() -> Result<()> {
+pub async fn prepare_region_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let Cli {
 		database,
 		resources,
 		mut region,
 		source_server,
 		allow_source_loopback_http_for_development,
-	} = Cli::parse();
+	} = Cli::parse_from(input);
 	validate_args(&region)?;
 	let url = reqwest::Url::parse(&source_server)?;
 	ensure!(

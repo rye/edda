@@ -1,6 +1,6 @@
+use crate::{MAX_SPOOL_BYTES, Store};
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use edd_collector::{MAX_SPOOL_BYTES, Store};
 use edd_journal_protocol::BatchReceipt;
 use std::{io::Read, path::PathBuf, time::Duration};
 
@@ -112,9 +112,10 @@ fn http_client(args: &Args, server: &reqwest::Url) -> Result<reqwest::Client> {
 	Ok(client.build()?)
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-	let args: Args = edd_config::parse("edd-collector")?;
+/// # Errors
+/// Returns configuration or operation errors from this command.
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args: Args = edd_config::parse_from("edd-collector", input)?;
 	ensure!(args.poll_seconds > 0, "poll interval must be positive");
 	ensure!(
 		(2 * 1024 * 1024..=MAX_SPOOL_BYTES).contains(&args.max_spool_bytes),
@@ -140,12 +141,12 @@ async fn main() -> Result<()> {
 		&& store.is_paused()
 	{
 		eprintln!(
-			"collector paused; pending={}; use edd-collector-admin resume",
+			"collector paused; pending={}; use eddington collector-admin resume",
 			store.state.pending.len()
 		);
 		return Ok(());
 	}
-	let token = edd_collector::read_credential_file(&args.token_file)?;
+	let token = crate::read_credential_file(&args.token_file)?;
 	let client = http_client(&args, &server)?;
 	let mut store = match existing {
 		Some(store) => store,
@@ -155,7 +156,7 @@ async fn main() -> Result<()> {
 	// state directory. Enrollment never clears an existing pause.
 	if store.is_paused() {
 		eprintln!(
-			"collector paused; pending={}; use edd-collector-admin resume",
+			"collector paused; pending={}; use eddington collector-admin resume",
 			store.state.pending.len()
 		);
 		return Ok(());
@@ -434,7 +435,7 @@ async fn upload_journal(
 		let receipt: BatchReceipt =
 			serde_json::from_slice(&bytes).context("invalid receipt; pending lines retained")?;
 		if let Err(error) = store.acknowledge(&batch, &receipt) {
-			if !once && error.is::<edd_collector::NoProgressReceipt>() {
+			if !once && error.is::<crate::NoProgressReceipt>() {
 				eprintln!("receipt made no progress; pending lines retained");
 				network_failed = true;
 				break;

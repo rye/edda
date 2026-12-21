@@ -63,7 +63,7 @@ async fn construction_cache_uses_only_the_verified_processed_prefix_and_rebuilds
 	f.post(&batch(vec![record(3,json!({"event":"ColonisationContribution","MarketID":4_397_861_635_u64,"Contributions":[{"Name":"$StructuralRegulators_name;","Amount":535}]}))])).await?;
 	f.wait_through(4).await?;
 	let latest = read(&f, "").await?;
-	let cli = Command::new(env!("CARGO_BIN_EXE_edd-admin"))
+	let cli = eddington::command("admin")
 		.args(["read-construction", "--server", &f.base, "--token-file"])
 		.arg(f.root.join("reader.token"))
 		.args([

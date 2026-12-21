@@ -1,4 +1,6 @@
 //! Maintenance acceptance uses only generated paths and synthetic HTTP responses.
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Result, ensure};
 use axum::{
 	Json, Router,
@@ -6,7 +8,7 @@ use axum::{
 	routing::get,
 };
 use serde_json::{Value, json};
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 struct Temp(PathBuf);
 impl Temp {
 	fn new() -> Result<Self> {
@@ -34,7 +36,7 @@ fn secret_creation_is_independent_private_durable_and_never_overwrites_or_prints
 	let mut contents = vec![];
 	for name in ["collector", "reader"] {
 		let path = temp.0.join("credentials").join(name);
-		let result = Command::new(env!("CARGO_BIN_EXE_edd-admin"))
+		let result = eddington::command("admin")
 			.arg("create-token")
 			.arg(&path)
 			.output()?;
@@ -61,7 +63,7 @@ fn secret_creation_is_independent_private_durable_and_never_overwrites_or_prints
 						>= 6
 			);
 		}
-		let denied = Command::new(env!("CARGO_BIN_EXE_edd-admin"))
+		let denied = eddington::command("admin")
 			.arg("create-token")
 			.arg(&path)
 			.output()?;
@@ -132,7 +134,7 @@ async fn private_read_is_authenticated_bounded_and_never_echoes_failure_bodies_o
 		let _ = axum::serve(listener, app).await;
 	}));
 	let run = |extra: Vec<&str>| {
-		let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-admin"));
+		let mut command = tokio::process::Command::from(eddington::command("admin"));
 		command
 			.args(["read-commander", "--server", &base, "--token-file"])
 			.arg(&token)

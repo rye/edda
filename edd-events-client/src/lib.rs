@@ -300,11 +300,15 @@ async fn connection(
 	}
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-	let args: Args = edd_config::parse_or_exit(edd_config::try_parse_profile(
+/// # Errors
+/// Returns configuration or operation errors from this command.
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args: Args = edd_config::parse_or_exit(edd_config::try_parse_profile_from(
 		"edd-events-client",
+		std::path::Path::new(""),
+		input,
 		CONNECTION,
+		|key| std::env::var_os(key),
 	))?;
 	ensure!(
 		!args.events.is_empty() && args.events.len() <= 64,

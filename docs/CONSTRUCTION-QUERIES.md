@@ -91,10 +91,10 @@ uncached raw history. Transport IDs/sequences are decimal strings.
 From the repository root, using the local development API:
 
 ```sh
-cargo run -p edd-ingest-api --bin edd-admin -- read-construction \
+cargo run -- admin read-construction \
   --market-id 123456 --commodity structuralregulators --allow-insecure-http
 
-cargo run -p edd-ingest-api --bin edd-admin -- read-construction \
+cargo run -- admin read-construction \
   --market-id 123456 --view history --changes-only --allow-insecure-http
 ```
 

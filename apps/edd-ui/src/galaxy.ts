@@ -92,7 +92,7 @@ const feeds: Record<string, SnapshotFeed> = {
 	"/v1/dashboard/galaxy/imports": { file: "progress.sql", table: "edda_galaxy.import_progress", key: "imports" },
 	"/v1/dashboard/galaxy/write-timing": { file: "write_timing.sql", table: "edda_galaxy.write_timing", key: "phases" },
 	"/v1/dashboard/galaxy/coverage": { file: "snapshots.sql", table: "edda_galaxy.coverage_snapshot", key: "snapshots" },
-	// The document `edd-galaxy-sync performance report` prints: 24 hours, 30 entries, every rule and statement.
+	// The document `eddington galaxy performance report` prints: 24 hours, 30 entries, every rule and statement.
 	"/v1/dashboard/galaxy/query-performance": {
 		file: performanceReport, table: "edda_galaxy.query_collector_status", key: "report", parameters: [24, 30, null, null],
 	},

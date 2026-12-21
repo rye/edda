@@ -606,8 +606,8 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 }
 /// # Errors
 /// Returns an error if setup, source verification, normalization, or publication fails.
-pub async fn run_cli() -> Result<()> {
-	let args = Args::parse();
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args = Args::parse_from(input);
 	let mut db = acquisition::connect(&args.database).await?;
 	let result = match args.command {
 		Command::Status { run_id } => broad::report(&broad::read(&mut db, run_id).await?),

@@ -5,7 +5,7 @@ one fixed private Commander capability. Its required profile UUID acknowledges
 the configured immutable profile before any role mutation:
 
 ```text
-edd-catalog-cli --database <dedicated-db> runtime commander authorize-login --login <distinct-login> --capability reader --expected-profile-id <profile-uuid>
+eddington catalog --database <dedicated-db> runtime commander authorize-login --login <distinct-login> --capability reader --expected-profile-id <profile-uuid>
 ```
 
 Capabilities are `ingest`, `reader` and `interest`. Both current and authenticated

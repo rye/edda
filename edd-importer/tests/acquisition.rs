@@ -1,5 +1,7 @@
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 #[allow(dead_code)]
 mod resources;
@@ -34,14 +36,14 @@ impl Drop for Temp {
 		let _ = fs::remove_dir_all(&self.0);
 	}
 }
-fn command(binary: &str, database: &str) -> Command {
-	let binary = match binary {
-		"extract" => env!("CARGO_BIN_EXE_edd-importer"),
-		"region" => env!("CARGO_BIN_EXE_edd-region-prepare"),
-		"register" => env!("CARGO_BIN_EXE_edd-import-work"),
+fn command(operation: &str, database: &str) -> Command {
+	let subcommand = match operation {
+		"extract" => "import",
+		"region" => "region-prepare",
+		"register" => "import-work",
 		_ => unreachable!(),
 	};
-	let mut command = Command::new(binary);
+	let mut command = Command::from(eddington::command(subcommand));
 	command
 		.args(["--database", database])
 		.stdin(Stdio::null())

@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
@@ -118,7 +120,7 @@ async fn api(dir: &Path, url: &str, table: &str) -> Result<Child> {
 			"[edd-ingest-api]\nbind = '127.0.0.1:0'\ndata_dir = 'data'\ntoken_file = 'collector.token'\nreader_token_file = 'reader.token'\ncollector_id = 'fixture'\n{table}"
 		),
 	)?;
-	let mut child = Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"))
+	let mut child = Command::from(eddington::command("ingest-api"))
 		.arg("--config")
 		.arg(config)
 		.env("DATABASE_URL", url)

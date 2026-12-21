@@ -50,8 +50,8 @@ def main():
     require(args.timeout_seconds > 0, 'timeout must be positive')
     source = args.journal_dir.resolve(strict=True)
     binaries = args.bin_dir.resolve(strict=True)
-    for name in ('edd-ingest-api', 'edd-collector'):
-        require((binaries / name).is_file(), f'Build {name} first')
+    eddington = binaries / 'eddington'
+    require(eddington.is_file(), 'Build eddington first')
     files = sorted(source.glob('Journal.*.log'))
     require(files, 'No journal files found')
     # Retain only digests and offsets, never all raw payloads in the harness.
@@ -115,7 +115,7 @@ def main():
         log = log_path.open('xb')
         logs.append(log)
         server = subprocess.Popen([
-            str(binaries / 'edd-ingest-api'), '--journal-parser-version', str(args.parser_version), '--bind', '127.0.0.1:0',
+            str(eddington), 'ingest-api', '--journal-parser-version', str(args.parser_version), '--bind', '127.0.0.1:0',
             '--data-dir', str(root / 'archive'), '--collector-id', 'local-history-validation',
             '--token-file', str(root / 'collector.token'),
             '--reader-token-file', str(root / 'reader.token'),
@@ -141,7 +141,7 @@ def main():
     def collect(base, name):
         with (root / name).open('xb') as log:
             subprocess.run([
-                str(binaries / 'edd-collector'), '--server', base,
+                str(eddington), 'collector', '--server', base,
                 '--collector-id', 'local-history-validation', '--journal-dir', str(source),
                 '--state-dir', str(root / 'collector'), '--token-file', str(root / 'collector.token'),
                 '--max-spool-bytes', str(2 * 1024 * 1024), '--allow-insecure-http', '--once',

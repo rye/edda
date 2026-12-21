@@ -8,11 +8,11 @@ a verified restricted importer login. Catalog-owned leased merge ports and
 ingestion-owned commit fences are tested with that login. See
 [SERVICE-ROLES.md](SERVICE-ROLES.md) and [LEASED-IMPORT-PORTS.md](LEASED-IMPORT-PORTS.md).
 
-The executable is `edd-import-work` in the importer package. Registration
+The command is `eddington import-work`. Registration
 requires measured roots and a resource reservation:
 
 ```sh
-cargo run --quiet -p edd-importer --bin edd-import-work -- \
+cargo run --quiet -- import-work \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/register-token \
   register --extract-dir /path/to/measured-sources/prepared-extract
@@ -20,19 +20,19 @@ cargo run --quiet -p edd-importer --bin edd-import-work -- \
 
 These paths require prior explicit resource configuration, not inferred defaults;
 see [ACQUISITION-RESOURCES.md](ACQUISITION-RESOURCES.md). Operator maintenance
-also remains under `edd-catalog-cli ingest`:
+also remains under `eddington catalog ingest`:
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- ingest migrate
-cargo run --quiet -p edd-catalog-cli -- ingest enqueue --request-file request.json
-cargo run --quiet -p edd-catalog-cli -- ingest status --limit 20
-cargo run --quiet -p edd-importer --bin edd-import-work -- work --max-jobs 1
+cargo run --quiet -- catalog ingest migrate
+cargo run --quiet -- catalog ingest enqueue --request-file request.json
+cargo run --quiet -- catalog ingest status --limit 20
+cargo run --quiet -- import-work work --max-jobs 1
 ```
 
 The old catalog `ingest register` alias refuses by default. Its explicit
 `--allow-unmeasured-resources-for-development` flag retains isolated legacy
 compatibility. It does not remove the SQL admission checks. The catalog
-maintenance interface remains an operator boundary; run the worker binary for
+maintenance interface remains an operator boundary; run `import-work work` for
 default restricted-login verification.
 
 A request document uses exact public system addresses, not a private location:

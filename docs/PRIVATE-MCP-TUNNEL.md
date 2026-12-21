@@ -11,7 +11,7 @@ subscriptions and ingest API running independently.
 For an existing installation with only `.edda/`, substitute `.edda/` for
 `.eddington/` and `edda-full` for `edd-full` throughout. The script warns and
 uses the existing directory and runtime name. Rebuild and install the new
-binaries there before reconnecting. Keep the existing tunnel ID, reader token
+executable there before reconnecting. Keep the existing tunnel ID, reader token
 and runtime key. Skip the ID and credential setup steps. Creating an empty
 `.eddington/` disables the legacy directory fallback.
 
@@ -24,14 +24,14 @@ and runtime key. Skip the ID and credential setup steps. Creating an empty
 2. Install the official macOS tunnel client at `.eddington/bin/tunnel-client`
    (commands below use v0.0.18). Use a checkout path containing only letters,
    digits, slashes, dots, underscores and hyphens. From the checkout root,
-   install the binaries and save the **new tunnel ID** in the ignored state
+   install the executable and save the **new tunnel ID** in the ignored state
    directory. Substitute the ID below. Never use the journal tunnel's ID.
 
    ```sh
-   cargo build --locked --target-dir target -p eddington -p edd-mcp-server
+   cargo build --locked --target-dir target/clients -p eddington --no-default-features --features clients
    mkdir -p .eddington/bin/full-mcp .eddington/cloud-tunnel
    chmod 700 .eddington/cloud-tunnel
-   cp target/debug/eddington target/debug/edd-mcp-server .eddington/bin/full-mcp/
+   cp target/clients/debug/eddington .eddington/bin/full-mcp/
    printf '%s\n' 'tunnel_REPLACE_ME' > .eddington/cloud-tunnel/full.id
    ```
 

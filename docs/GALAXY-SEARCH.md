@@ -70,7 +70,7 @@ most 1,000 stations sell is found in the whole radius, however large. `markets`
 reads the offers of the commodity from an index when the stations near the point
 take too long, and in order of price before them from a radius of 10 light-years.
 The index `market_in_stock` or `market_wanted` of migration 0084 makes that fast, and
-`edd-galaxy-store install` builds both beside running work. With `min_quantity: 0`
+`eddington galaxy-store install` builds both beside running work. With `min_quantity: 0`
 there is only the way from station to station. `hotspots` answers with
 two such lists, `hotspots` and `markets`.
 
@@ -236,7 +236,7 @@ For the others the start of a name says which sectors or regions it can be in, a
 when it goes on, in which cubes. It first looks up the lowest system numbers of
 those cubes, and then reads that part of the map. Names in regions such as
 `Col 285 Sector` need the index `system_region` of migration 0077, which
-`edd-galaxy-store install` builds beside running work. Until then, a search for the
+`eddington galaxy-store install` builds beside running work. Until then, a search for the
 name of a region can end without them.
 
 ## One system, or many

@@ -1,6 +1,6 @@
 # Run the journal prototype across your LAN
 
-The laptop runs `edd-ingest-api`. The Windows game PC runs `edd-collector`. Both use the shared transport crate. No public galaxy dump or PostgreSQL instance is required for this first slice.
+The laptop runs `eddington ingest-api`. The Windows game PC runs `eddington collector`. Both use the shared transport crate. No public galaxy dump or PostgreSQL instance is required for this first slice.
 
 The server now has [bounded authenticated HTTP ingress](API-HTTP-BOUNDS.md):
 authentication precedes upload buffering, slow input expires, and physical
@@ -13,10 +13,10 @@ configured certificate/key pair. Existing live services are unchanged.
 For a new deployment, build and create two independent private token files:
 
 ```sh
-cargo build --workspace
-cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/collector.token
-cargo run --quiet -p edd-ingest-api --bin edd-admin -- create-token .eddington/reader.token
-cargo run -p edd-ingest-api -- \
+cargo build
+cargo run --quiet -- admin create-token .eddington/collector.token
+cargo run --quiet -- admin create-token .eddington/reader.token
+cargo run -- ingest-api \
   --bind 0.0.0.0:8733 \
   --data-dir .eddington/server \
   --token-file .eddington/collector.token \
@@ -61,8 +61,8 @@ The default path does not silently fall back to the collector credential.
 Make the same checkout available on the game PC, with a Rust toolchain and its native build prerequisites. Copy only the collector token privately to `%LOCALAPPDATA%\Eddington\collector.token`; use the same collector-token contents and collector ID on both machines. Reader and interest files stay with their authorized clients. From PowerShell in the checkout:
 
 ```powershell
-cargo build --release -p edd-collector
-cargo run --release -p edd-collector -- `
+cargo build --release -p eddington --no-default-features --features collector
+cargo run --release -p eddington --no-default-features --features collector -- collector `
   --server http://YOUR-LAPTOP-LAN-IP:8733 `
   --collector-id game-pc `
   --journal-dir "$env:USERPROFILE\Saved Games\Frontier Developments\Elite Dangerous" `
@@ -90,7 +90,7 @@ acceptance remains separate.
 On the laptop:
 
 ```sh
-cargo run --quiet -p edd-ingest-api --bin edd-admin -- read-commander --server http://127.0.0.1:8733 \
+cargo run --quiet -- admin read-commander --server http://127.0.0.1:8733 \
   --token-file .eddington/reader.token --allow-insecure-http
 ```
 
@@ -114,8 +114,8 @@ cargo test -p edd-ingest-api --test credential_audiences
 cargo test -p edd-ingest-api --test journal_process -- --ignored
 ```
 
-The Rust integration test starts the three real collector, server and event-client
-binaries on loopback using temporary synthetic data and distinct collector/reader
+The Rust integration test starts the real collector, server and event-client
+commands on loopback using temporary synthetic data and distinct collector/reader
 files. It verifies raw byte preservation, unsigned IDs, authentication, confirmed versus target position,
 snapshot/delta, unknown events, duplicate delivery, restart recovery, legacy
 archive upgrade, partial-line completion, pending-first delivery and offline
@@ -123,7 +123,7 @@ spool delivery. It also checks private biology evidence, DSS suppression and
 live-only event reconnect. Speech is disabled. The process proof uses Unix
 signals; Windows crash/power-loss acceptance remains separate. It does not
 contact public data providers or use real journals. The ignored test requires
-the sibling collector/event binaries built by `cargo build --workspace` above.
+the `eddington` binary built by `cargo build --workspace` above.
 The audience process proof additionally checks required/distinct files, all
 endpoint denials, isolated legacy-sharing behavior and restart durability. Direct
 router tests verify the same capability matrix.

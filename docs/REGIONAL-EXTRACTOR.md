@@ -1,9 +1,9 @@
 # Regional extraction prototype
 
-The Rust `edd-region-prepare` command adds bounded public API acquisition:
+The Rust `eddington region-prepare` command adds bounded public API acquisition:
 
 ```sh
-cargo run --quiet -p edd-importer --bin edd-region-prepare -- \
+cargo run --quiet -- region-prepare \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/region-work \
   --resource-bytes 67108864 --resource-seconds 120 \
@@ -30,7 +30,7 @@ reported and selected counts. Every artifact remains explicitly partial.
 Load a prepared system using the existing Rust catalog command:
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- --database edda-dev load \
+cargo run --quiet -- catalog --database edda-dev load \
   --extract-dir /path/to/measured-sources/hip76875-30ly/extracts/000
 ```
 
@@ -46,14 +46,14 @@ and unresolved game identities. The catalog accepts versions 1 and 2. The outer
 regional acquisition manifest has its own version and is not the normalized
 extract schema. This does not change the Windows journal transport contract.
 
-`edd-importer` reads public source files locally, applies an exact Cartesian radius test, and writes normalized system/body/material observations. It does not download sources, build PostgreSQL tables, query a compressed dump interactively, or change commander state. The collector has no new dependencies.
+`eddington import` reads public source files locally, applies an exact Cartesian radius test, and writes normalized system/body/material observations. It does not download sources, build PostgreSQL tables, query a compressed dump interactively, or change commander state. The collector has no new dependencies.
 
 ## Run on the acquired samples
 
 From the repository root, choose an output directory that does not already exist:
 
 ```sh
-cargo run -p edd-importer -- \
+cargo run -- import \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/spansh-work \
   --source spansh \
@@ -69,7 +69,7 @@ The acquired Spansh sample contains 256 complete records, none within 150 ly of 
 For the public EDSM system/body response pair:
 
 ```sh
-cargo run -p edd-importer -- \
+cargo run -- import \
   --database edda-dev \
   --resource-staging-dir /path/to/measured-staging/edsm-work \
   --source edsm \

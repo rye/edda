@@ -100,8 +100,8 @@ if [ -e "$BIN_DIR" ]; then
 		case "$old_commit" in
 			''|*[!0-9a-f]*) die "Invalid commit in bin/DEPLOYED";;
 		esac
-		if [ "$old_commit" = "$commit" ] && [ -x "$BIN_DIR/edd-galaxy-sync" ] &&
-			[ -x "$BIN_DIR/edd-galaxy-store" ] && [ -x "$BIN_DIR/run-import.sh" ] &&
+		if [ "$old_commit" = "$commit" ] && [ -x "$BIN_DIR/eddington" ] &&
+			[ -x "$BIN_DIR/run-import.sh" ] &&
 			[ -x "$BIN_DIR/run-maintain.sh" ] && [ -x "$BIN_DIR/stop-maintain.sh" ]; then
 			git merge --ff-only "$commit"
 			printf 'Already deployed %s\n' "$commit"
@@ -120,17 +120,16 @@ git worktree add --detach "$build_root/source" "$commit"
 checkout=$build_root/source
 (
 	cd "$checkout"
+	(cd apps/edd-ui && bun install --frozen-lockfile)
 	if command -v taskpolicy >/dev/null 2>&1; then
 		set -- nice -n 10 taskpolicy -c utility cargo
 	else
 		set -- cargo
 	fi
-	"$@" build --locked --release -p edd-galaxy-sync --bin edd-galaxy-sync
-	"$@" build --locked --release -p edd-galaxy-store --bin edd-galaxy-store
+	"$@" build --locked --release -p eddington
 )
 stage=$(mktemp -d "$RUN_ROOT/.deploy-stage.XXXXXX")
-install -m 755 "$CARGO_TARGET_DIR/release/edd-galaxy-sync" "$stage/edd-galaxy-sync"
-install -m 755 "$CARGO_TARGET_DIR/release/edd-galaxy-store" "$stage/edd-galaxy-store"
+install -m 755 "$CARGO_TARGET_DIR/release/eddington" "$stage/eddington"
 for script in run-import.sh watchdog.sh post-import.sh stop.sh run-maintain.sh stop-maintain.sh; do
 	install -m 755 "$checkout/ops/galaxy-import/$script" "$stage/$script"
 done

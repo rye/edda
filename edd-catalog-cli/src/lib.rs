@@ -1,3 +1,4 @@
+//! Catalog operator command line.
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use edd_domain::PositionLy;
@@ -312,8 +313,14 @@ fn connect_options(database: &str) -> Result<PgConnectOptions> {
 		.application_name("edd-sample"))
 }
 
-fn main() -> Result<()> {
-	let command_line: Vec<_> = std::env::args_os().collect();
+/// Runs the catalog command line. `command_line` includes the program name.
+///
+/// It loads `.env` into the process environment and starts its own Tokio runtime,
+/// so call it before starting another runtime or thread.
+///
+/// # Errors
+/// Returns an error if the configuration is invalid or the selected command fails.
+pub fn run_cli(command_line: Vec<std::ffi::OsString>) -> Result<()> {
 	let env_file = std::path::Path::new(".env");
 	if !edd_config::help_requested(&command_line) && env_file.try_exists()? {
 		// Load before starting Tokio. Keep values out of dotenv parse errors.
@@ -382,7 +389,7 @@ async fn run(args: Args, options: PgConnectOptions) -> Result<()> {
 					command: edd_ingestion::operator::Command::Register { .. }
 				}
 			),
-		"measured registration requires edd-import-work register with resource options; the catalog CLI alias requires --allow-unmeasured-resources-for-development"
+		"measured registration requires eddington import-work register with resource options; the catalog CLI alias requires --allow-unmeasured-resources-for-development"
 	);
 	let mut db = PgConnection::connect_with(&options)
 		.await

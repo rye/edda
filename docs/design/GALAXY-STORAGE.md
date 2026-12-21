@@ -168,7 +168,7 @@ populations.
 Every change stays for 30 days. Of older days only the last change of a price or
 an influence stays, which is the value that the next day starts with.
 The program that merges the messages goes through these days one at a time, and so
-does `edd-galaxy-store thin`. A late report about a day that is done can leave a
+does `eddington galaxy-store thin`. A late report about a day that is done can leave a
 second row for it, which does no harm.
 
 ## Why not the alternatives

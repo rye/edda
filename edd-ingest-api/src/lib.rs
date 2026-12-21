@@ -40,7 +40,7 @@ use edd_events::valid_event_type;
 use legacy::Store;
 use routes::{ingest, router};
 use serde_json::Value;
-pub use startup::run;
+pub use startup::Settings;
 use std::time::{SystemTime, UNIX_EPOCH};
 fn now() -> u64 {
 	SystemTime::now()
@@ -88,3 +88,9 @@ mod market_context_agreement;
 
 #[cfg(test)]
 mod market_context_work;
+
+mod admin;
+pub use admin::run_admin;
+
+mod audit;
+pub use audit::run_audit;

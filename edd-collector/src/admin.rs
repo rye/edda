@@ -1,7 +1,7 @@
 //! Explicit offline transport recovery; never edits source lines or sends requests.
+use crate::Store;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use edd_collector::Store;
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -29,8 +29,10 @@ enum Command {
 		report_id: Uuid,
 	},
 }
-fn main() -> Result<()> {
-	let args = Args::parse();
+/// # Errors
+/// Returns configuration or operation errors from this command.
+pub fn run_admin(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args = Args::parse_from(input);
 	let mut store = Store::open_existing(&args.state_dir)?;
 	let value = match args.command {
 		Command::Status => store.status(),

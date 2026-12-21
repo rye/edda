@@ -24,6 +24,7 @@ use uuid::Uuid;
 
 pub mod acquisition;
 pub mod broad;
+pub mod import_work;
 mod region;
 pub use region::prepare_region_cli;
 
@@ -163,7 +164,7 @@ fn run(args: &Args) -> Result<()> {
 }
 /// # Errors
 /// Returns an error if the requested import operation or its prerequisites fail.
-pub async fn run_cli() -> Result<()> {
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let Cli {
 		database,
 		resources,
@@ -171,7 +172,7 @@ pub async fn run_cli() -> Result<()> {
 		quarantine_complete_records,
 		max_quarantined_records,
 		max_quarantine_bytes,
-	} = Cli::parse();
+	} = Cli::parse_from(input);
 	validate_args(&extract)?;
 	let quarantine = if quarantine_complete_records {
 		ensure!(

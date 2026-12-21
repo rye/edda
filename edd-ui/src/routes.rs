@@ -1,0 +1,268 @@
+use crate::{
+	Settings,
+	assets::{self, json, secured, typed},
+	native::Native,
+	proxy::{Identity, Proxy, is_websocket, unavailable},
+};
+use anyhow::{Context, Result, ensure};
+use axum::{
+	Router,
+	body::Body,
+	extract::{Request, State},
+	http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+	response::Response,
+};
+use reqwest::Url;
+use sha2::{Digest, Sha256};
+use std::{
+	path::{Path, PathBuf},
+	sync::Arc,
+};
+use subtle::ConstantTimeEq;
+use tokio::sync::watch;
+
+struct App {
+	upstream: Option<Url>,
+	dashboard_dir: Option<PathBuf>,
+	access: Access,
+	native: Native,
+	proxy: Proxy,
+}
+
+/// Who may use the dashboard routes. Cross-site requests are refused first.
+enum Access {
+	/// Everyone. The server, not the browser, identifies itself to the API.
+	Open { token_file: Option<PathBuf> },
+	/// Holders of the reader token. Without a token file, the feeds served
+	/// here refuse everyone.
+	Token { digest: Option<[u8; 32]> },
+}
+
+pub(crate) fn router(settings: Settings, shutdown: watch::Receiver<bool>) -> Result<Router> {
+	let access = if settings.trusted_devices {
+		Access::Open {
+			token_file: settings.reader_token_file,
+		}
+	} else {
+		Access::Token {
+			digest: settings
+				.reader_token_file
+				.map(|path| reader_token(&path).map(|token| Sha256::digest(token).into()))
+				.transpose()?,
+		}
+	};
+	let app = App {
+		upstream: settings.upstream,
+		dashboard_dir: settings.dashboard_dir,
+		access,
+		native: Native::new(settings.database.as_ref())?,
+		proxy: Proxy::new(shutdown)?,
+	};
+	Ok(Router::new().fallback(handle).with_state(Arc::new(app)))
+}
+
+fn reader_token(path: &Path) -> Result<String> {
+	let token = edd_reader_client::read_token_file(path).context("invalid reader credential")?;
+	let token = token.expose_secret();
+	ensure!(
+		token.len() >= 24 && token.bytes().all(|ch| ch.is_ascii_graphic()),
+		"invalid reader credential"
+	);
+	Ok(token.to_owned())
+}
+
+impl Access {
+	fn allows(&self, headers: &HeaderMap, native: bool) -> bool {
+		match self {
+			Self::Open { .. } => true,
+			// The API checks the token on the routes proxied to it.
+			Self::Token { .. } if !native => headers.contains_key(header::AUTHORIZATION),
+			Self::Token { digest } => {
+				let Some(digest) = digest else {
+					return false;
+				};
+				only(headers, header::AUTHORIZATION)
+					.and_then(|value| value.strip_prefix("Bearer "))
+					.is_some_and(|token| Sha256::digest(token).as_slice().ct_eq(digest).into())
+			}
+		}
+	}
+
+	/// Reads the token for each request, so a replaced one needs no restart.
+	/// An API that trusts its devices needs none.
+	async fn identity(&self, headers: &HeaderMap) -> Identity {
+		let authorization = match self {
+			Self::Token { .. } => headers.get(header::AUTHORIZATION).cloned(),
+			Self::Open { token_file: None } => None,
+			Self::Open {
+				token_file: Some(path),
+			} => {
+				let path = path.clone();
+				tokio::task::spawn_blocking(move || reader_token(&path))
+					.await
+					.ok()
+					.and_then(Result::ok)
+					.and_then(|token| HeaderValue::try_from(format!("Bearer {token}")).ok())
+					.map(|mut value| {
+						value.set_sensitive(true);
+						value
+					})
+			}
+		};
+		Identity { authorization }
+	}
+}
+
+/// A header that was sent exactly once, as text.
+fn only(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
+	let mut values = headers.get_all(name).iter();
+	let value = values.next()?.to_str().ok()?;
+	values.next().is_none().then_some(value)
+}
+
+fn origin_refused(headers: &HeaderMap, required: bool) -> bool {
+	let cross_site = headers.get_all("sec-fetch-site").iter().any(|value| {
+		value
+			.as_bytes()
+			.split(|ch| *ch == b',')
+			.any(|site| site.trim_ascii() == b"cross-site")
+	});
+	let matches = || {
+		let host = only(headers, header::HOST)?;
+		let origin = only(headers, header::ORIGIN)?;
+		let origin = origin
+			.strip_prefix("https://")
+			.or_else(|| origin.strip_prefix("http://"))?;
+		Some(origin == host)
+	};
+	cross_site || ((required || headers.contains_key(header::ORIGIN)) && matches() != Some(true))
+}
+
+/// Section names are lowercase words joined by single hyphens. The client
+/// names unknown sections, so any well-formed one gets the page.
+fn is_section(path: &str) -> bool {
+	path.strip_prefix("/backend/").is_some_and(|section| {
+		section.starts_with(|ch: char| ch.is_ascii_lowercase())
+			&& section.split('-').all(|word| {
+				!word.is_empty()
+					&& word
+						.bytes()
+						.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+			})
+	})
+}
+
+fn redirect(path: &str) -> Option<&str> {
+	Some(match path {
+		"/next" | "/next/" => "/",
+		"/next/galaxy" => "/galaxy",
+		"/next/backfill" | "/backfill" => "/backend/backfill",
+		"/events" => "/backend/events",
+		"/ingest" => "/backend/ingest",
+		"/storage" => "/backend/storage",
+		"/backend/" => "/backend",
+		_ => return path.strip_suffix('/').filter(|path| is_section(path)),
+	})
+}
+
+/// The pages and their assets, which need no credential.
+async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
+	const SCRIPT: &str = "text/javascript; charset=utf-8";
+	Some(match path {
+		"/manifest.webmanifest" => typed("application/manifest+json", assets::MANIFEST),
+		"/sw.js" => typed(SCRIPT, assets::SERVICE_WORKER),
+		"/next/app.js" => typed(SCRIPT, assets::APP_JS),
+		"/next/app.css" => typed("text/css; charset=utf-8", assets::APP_CSS),
+		"/next/legacy-bridge.js" => typed(SCRIPT, assets::LEGACY_BRIDGE),
+		"/dashboard/session" => {
+			let trusted = matches!(app.access, Access::Open { .. });
+			json(
+				StatusCode::OK,
+				format!(r#"{{"trusted_devices":{trusted}}}"#),
+			)
+		}
+		"/" | "/galaxy" | "/explorer" | "/search" | "/commander" | "/backend" => {
+			typed(assets::HTML, assets::PAGE)
+		}
+		_ if is_section(path) => typed(assets::HTML, assets::PAGE),
+		_ if path == "/dashboard" || path.starts_with("/dashboard/") => {
+			assets::legacy(app.dashboard_dir.as_deref(), path).await
+		}
+		_ => {
+			let mut target = redirect(path)?.to_owned();
+			if let Some(query) = query {
+				target.push('?');
+				target.push_str(query);
+			}
+			let mut response = secured(StatusCode::FOUND, Body::empty());
+			response
+				.headers_mut()
+				.insert(header::LOCATION, target.parse().ok()?);
+			response
+		}
+	})
+}
+
+async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
+	let path = request.uri().path();
+	let method = request.method();
+	let headers = request.headers();
+	let read = method == Method::GET || method == Method::HEAD;
+	if read && let Some(response) = shell(&app, path, request.uri().query()).await {
+		return response;
+	}
+	if !(path.starts_with("/v1/") || path == "/health" || path.starts_with("/health/")) {
+		return secured(StatusCode::NOT_FOUND, Body::empty());
+	}
+	// The access rules below must see the path that the API will see, so refuse
+	// dot segments and anything else that a URL would rewrite.
+	let mut url = app
+		.upstream
+		.clone()
+		.unwrap_or_else(|| Url::parse("http://localhost/").expect("a constant, valid URL"));
+	url.set_path(path);
+	if url.path() != path {
+		return json(StatusCode::BAD_REQUEST, r#"{"error":"bad_request"}"#);
+	}
+	url.set_query(request.uri().query());
+
+	let dashboard = path.starts_with("/v1/dashboard/")
+		|| path == "/v1/galaxy/systems"
+		|| path.starts_with("/v1/galaxy/system/");
+	if dashboard {
+		let trusted = matches!(app.access, Access::Open { .. });
+		let upgrade = is_websocket(headers);
+		let maintenance = path == "/v1/dashboard/maintenance" && method == Method::POST;
+		if (trusted || upgrade || maintenance)
+			&& origin_refused(headers, upgrade || (maintenance && trusted))
+		{
+			return json(
+				StatusCode::FORBIDDEN,
+				r#"{"error":"dashboard_origin_refused"}"#,
+			);
+		}
+		let native = Native::serves(path);
+		if native && !read {
+			let mut response = secured(StatusCode::METHOD_NOT_ALLOWED, Body::empty());
+			response
+				.headers_mut()
+				.insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
+			return response;
+		}
+		if !app.access.allows(headers, native) {
+			return secured(StatusCode::UNAUTHORIZED, Body::empty());
+		}
+		if native {
+			return app.native.respond(method, request.uri()).await;
+		}
+	}
+	if app.upstream.is_none() {
+		return unavailable();
+	}
+	let identity = if dashboard {
+		Some(app.access.identity(headers).await)
+	} else {
+		None
+	};
+	app.proxy.forward(request, url, identity).await
+}

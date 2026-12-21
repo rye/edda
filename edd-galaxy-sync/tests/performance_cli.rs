@@ -1,8 +1,10 @@
 //! Exit statuses and output of `performance report`.
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result};
 use edd_test_support::IsolatedPostgres;
 use serde_json::Value;
-use std::process::{Command, Output};
+use std::process::Output;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "explicit owned PostgreSQL query performance proof"]
@@ -17,7 +19,7 @@ async fn fail_on_separates_findings_from_missing_measurements() -> Result<()> {
 		.append_pair("user", database.options().get_username());
 	let empty = tempfile::tempdir()?;
 	let report = |arguments: &[&str]| -> Result<Output> {
-		Ok(Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"))
+		Ok(eddington::command("galaxy")
 			// The root does not exist: the report needs only the database.
 			.arg("--root")
 			.arg(empty.path().join("missing"))

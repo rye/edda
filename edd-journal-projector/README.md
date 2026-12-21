@@ -9,10 +9,10 @@ This increment is a **raw-fact mirror with a transactional contiguous cursor**. 
 Use a dedicated database. The proposed deployment destination is `edda-dev`; migrations and projection are opt-in separate commands, never implicit effects of running the ingestion server. Connection settings use the same `PGHOST`, `PGPORT`, `PGUSER`, and `PGPASSFILE` handling as the catalog CLI. No password or database URL needs to appear in command arguments.
 
 ```sh
-cargo run -p edd-journal-projector -- --database YOUR_DATABASE migrate
-cargo run -p edd-journal-projector -- --database YOUR_DATABASE project \
+cargo run -- journal-projector --database YOUR_DATABASE migrate
+cargo run -- journal-projector --database YOUR_DATABASE project \
   --archive-dir PATH_TO_EXISTING_SERVER_ARCHIVE --batch-size 256
-cargo run -p edd-journal-projector -- --database YOUR_DATABASE status \
+cargo run -- journal-projector --database YOUR_DATABASE status \
   --collector-id YOUR_COLLECTOR --stream-id YOUR_STREAM
 ```
 
@@ -48,7 +48,7 @@ Unit tests use isolated synthetic temporary archives and no database: mixed lega
 The Rust SQL/CLI/follow integration proof creates its own disposable database:
 
 ```sh
-cargo build -p edd-journal-projector
+cargo build -p eddington
 cargo test -p edd-private-journal --test projection -- --ignored
 ```
 

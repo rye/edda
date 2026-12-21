@@ -22,7 +22,7 @@ case "${1:-}" in
 			echo "Install the Eddington build in $root/bin/full-mcp (see docs/PRIVATE-MCP-TUNNEL.md)." >&2
 			exit 1
 		fi
-		exec "$bin/eddington" --workspace "$PWD" --bin-dir "$bin" \
+		exec "$bin/eddington" --workspace "$PWD" \
 			"$mode" -- --token-file "$root/reader.token"
 		;;
 	doctor|connect) ;;

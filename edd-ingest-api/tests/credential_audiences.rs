@@ -1,5 +1,7 @@
 //! Real startup and HTTP audience proof with private, distinct synthetic files.
 #![cfg(unix)]
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use edd_journal_protocol::{JournalBatch, JournalRecord, event_id};
 use serde_json::{Value, json};
@@ -54,7 +56,7 @@ impl Drop for Files {
 	}
 }
 fn command(files: &Files, store: &str, reader: Option<&str>) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"));
+	let mut command = Command::from(eddington::command("ingest-api"));
 	command.arg("--no-config");
 	command
 		.args(["--bind", "127.0.0.1:0", "--data-dir"])
@@ -493,7 +495,7 @@ async fn startup_refuses_missing_shared_reused_interest_and_remote_legacy_creden
 		rejected(reuse, &files.0.join(store)).await?;
 	}
 	// Replace the one generated bind argument; the child still never binds.
-	let mut remote = Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"));
+	let mut remote = Command::from(eddington::command("ingest-api"));
 	remote.arg("--no-config");
 	remote
 		.args([

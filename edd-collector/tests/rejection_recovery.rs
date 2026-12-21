@@ -1,3 +1,5 @@
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use axum::{Json, Router, extract::State, routing::post};
 use edd_journal_protocol::{BatchReceipt, JournalBatch, RecordRejection, SCHEMA_VERSION};
@@ -140,12 +142,12 @@ impl Fixture {
 		Ok(Self(root))
 	}
 	fn admin(&self) -> Command {
-		let mut c = Command::new(env!("CARGO_BIN_EXE_edd-collector-admin"));
+		let mut c = eddington::command("collector-admin");
 		c.arg("--state-dir").arg(self.0.join("state"));
 		c
 	}
 	fn collector_command(&self, server: &str) -> tokio::process::Command {
-		let mut c = tokio::process::Command::new(env!("CARGO_BIN_EXE_edd-collector"));
+		let mut c = tokio::process::Command::from(eddington::command("collector"));
 		c.args([
 			"--server",
 			server,
@@ -345,7 +347,7 @@ async fn exact_admin_retry_retains_rejected_raw_identity_and_never_reuploads_acc
 		"rejection must stop the collector"
 	);
 	let logs = String::from_utf8(output.stderr)?;
-	ensure!(logs.contains("edd-collector-admin status"));
+	ensure!(logs.contains("eddington collector-admin status"));
 	ensure!(!logs.contains(PRIVATE_LINE) && !logs.contains(SERVER_TEXT) && !logs.contains(TOKEN));
 	let output = fixture.admin().arg("status").output()?;
 	ensure!(output.status.success());

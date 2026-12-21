@@ -3,6 +3,8 @@
 mod combined_workload_support;
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "combined_workload_support/pressure.rs"]
 mod pressure;
 #[path = "combined_workload_support/recovery.rs"]
@@ -12,7 +14,7 @@ mod resources;
 #[path = "combined_workload_support/storage_failure.rs"]
 mod storage_failure;
 use anyhow::{Context, Result, ensure};
-use combined_workload_support::{Children, CpuSamples, Snapshot, binaries, tree_bytes};
+use combined_workload_support::{Children, CpuSamples, Snapshot, tree_bytes};
 use edd_domain::{CollectorId, CommanderId, PositionLy, SystemAddress};
 use edd_ingestion::{DetailTier, PreparedSource, Request};
 use edd_test_support::IsolatedPostgres;
@@ -74,7 +76,7 @@ fn secret_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "explicit owned PostgreSQL/API/collector/importer combined measurement; builds no binaries, emits aggregate artifact only on success"]
+#[ignore = "explicit owned PostgreSQL/API/collector/importer combined measurement; build eddington first, emits aggregate artifact only on success"]
 async fn owned_combined_workload_emits_sanitized_sample() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(75), sample(false)).await??;
 	Ok(())
@@ -160,7 +162,6 @@ async fn prepare_sql(
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
 )]
 async fn sample(sql_authority: bool) -> Result<()> {
-	let bins = binaries().await?;
 	let mut cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
 	let mut admin = database.connect().await?;
@@ -211,7 +212,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 		"reader unexpectedly reached private work"
 	);
 	let mut children = Children::new(root.clone());
-	let base = children.start_api(&bins.api, sql_config.as_deref()).await?;
+	let base = children.start_api(sql_config.as_deref()).await?;
 	let http = reqwest::Client::builder()
 		.timeout(Duration::from_secs(2))
 		.redirect(reqwest::redirect::Policy::none())
@@ -231,7 +232,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 		.sample(&mut admin, &cluster, children.pids(), true)
 		.await?;
 	let started = Instant::now();
-	children.start_importer(&bins.importer, &cluster, database.name(), &importer_login)?;
+	children.start_importer(&cluster, database.name(), &importer_login)?;
 	tokio::time::timeout(Duration::from_secs(5),async {loop {
         let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE application_name='edd-import-work' AND datname=current_database())").fetch_one(&mut admin).await?;
         if active{return Ok::<_,anyhow::Error>(());}
@@ -260,7 +261,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 		}
 		Ok::<_, anyhow::Error>(())
 	};
-	children.start_collector(&bins.collector, &base)?;
+	children.start_collector(&base)?;
 	let measured = async {
 		let mut query_ms = vec![];
 		let mut context_ms = vec![];

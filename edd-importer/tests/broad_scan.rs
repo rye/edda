@@ -1,5 +1,7 @@
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-cache/tests/support/mod.rs"]
 #[allow(dead_code)]
 mod fixture;
@@ -71,7 +73,7 @@ fn command_chunk(
 	stage: &Path,
 	records: u32,
 ) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-broad-scan"));
+	let mut command = Command::from(eddington::command("broad-scan"));
 	command
 		.args([
 			"--database",

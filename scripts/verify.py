@@ -2,6 +2,7 @@
 """Explicit offline verification lanes; never selects live journals or credentials."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -69,6 +70,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('lane', choices=['boundaries', 'clippy', 'test', 'fast', 'process', 'postgres', 'performance', 'platform'])
     lane = parser.parse_args().lane
+    if lane in ('fast', 'test', 'performance', 'process', 'postgres'):
+        run('cargo', 'build', '--locked', '--offline', '-p', 'eddington')
+        metadata = json.loads(subprocess.check_output(
+            ['cargo', 'metadata', '--offline', '--no-deps', '--format-version', '1'], cwd=ROOT))
+        executable = 'eddington.exe' if os.name == 'nt' else 'eddington'
+        os.environ['EDDINGTON_TEST_BINARY'] = str(Path(metadata['target_directory']) / 'debug' / executable)
     if lane == 'platform':
         raise SystemExit('Platform acceptance is manual: see docs/WINDOWS-COLLECTOR-BUILD.md and docs/DIRECT-TLS.md. No deployment is performed.')
     if lane == 'clippy':
@@ -85,7 +92,6 @@ def main():
         clippy()
         workspace_tests()
     elif lane in ('process', 'postgres'):
-        run('cargo', 'build', '--workspace', '--bins', '--offline')
         if lane == 'process':
             tests('edd-ingest-api', 'credential_audiences', 'ingress', 'journal_process', 'sql_process', 'tls_transport')
             tests('edd-mcp-server', 'bridge_protocol', 'http_transport')

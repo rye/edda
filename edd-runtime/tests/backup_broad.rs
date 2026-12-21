@@ -2,6 +2,8 @@
 #[path = "../../edd-cache/tests/support/mod.rs"]
 #[allow(dead_code)]
 mod cache;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
@@ -57,8 +59,8 @@ fn input(path: &Path, ids: &[u64]) -> Result<String> {
 	fs::write(path, &bytes)?;
 	Ok(format!("{:x}", Sha256::digest(bytes)))
 }
-async fn command(pg: &IsolatedPostgres, db: &IsolatedDatabase) -> Result<Command> {
-	let mut command = Command::new(private::binary("edd-broad-scan").await?);
+fn command(pg: &IsolatedPostgres, db: &IsolatedDatabase) -> Result<Command> {
+	let mut command = Command::from(eddington::command("broad-scan"));
 	command.env_clear();
 	for (key, value) in pg.command("psql")?.get_envs() {
 		if let Some(value) = value {
@@ -97,7 +99,7 @@ async fn scan(
 	resume: Option<Uuid>,
 	success: bool,
 ) -> Result<Output> {
-	let mut command = command(pg, db).await?;
+	let mut command = command(pg, db)?;
 	command
 		.args(["run", "--input"])
 		.arg(input)
@@ -148,7 +150,7 @@ async fn projection(db: &mut PgConnection) -> Result<Value> {
 }
 
 #[tokio::test]
-#[ignore = "owned PG Broad interrupted/complete backup, target review CAS and actual resume proof; build edd-broad-scan first"]
+#[ignore = "owned PG Broad interrupted/complete backup, target review CAS and actual resume proof; build eddington first"]
 #[expect(
 	clippy::too_many_lines,
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
@@ -444,7 +446,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		.await
 		.is_err()
 	);
-	let mut review = command(&target, &target_db).await?;
+	let mut review = command(&target, &target_db)?;
 	review.args([
 		"review-restored",
 		"--run-id",

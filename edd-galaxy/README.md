@@ -18,7 +18,7 @@ again, it compares the tables with the migration and refuses a schema that was
 changed in another way. A change to the schema is a new migration file that
 `migrate` applies after this one.
 
-Run it with [`edd-galaxy-sync migrate`](../docs/GALAXY-SYNC.md#create-or-update-the-schemas),
+Run it with [`eddington galaxy migrate`](../docs/GALAXY-SYNC.md#create-or-update-the-schemas),
 which also installs the typed schema. A database that still has the tables which
 the typed schema replaced is refused, and the message says how to drop them.
 

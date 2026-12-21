@@ -51,14 +51,14 @@ port. This does not enroll a service login or open PUBLIC access.
 Inspect the restored run with:
 
 ```text
-edd-broad-scan --database <restored-db> status --run-id <run-id>
+eddington broad-scan --database <restored-db> status --run-id <run-id>
 ```
 
 After reviewing its original private selection/caps through the operator's
 private database access, acknowledge the displayed fence and plan checksum:
 
 ```text
-edd-broad-scan --database <restored-db> review-restored --run-id <run-id> --expected-fence <fence> --expected-plan-sha256 <plan-sha256>
+eddington broad-scan --database <restored-db> review-restored --run-id <run-id> --expected-fence <fence> --expected-plan-sha256 <plan-sha256>
 ```
 
 This operator-only port checks the restored marker, inactive state, fence and
@@ -92,7 +92,7 @@ whole-body selection view, normalized evidence SHA and selected provenance are
 preserved with the same exported snapshot.
 
 ```sh
-cargo build -p edd-importer --bin edd-broad-scan
+cargo build -p eddington
 cargo test -p edd-runtime --test backup_broad -- --ignored
 ```
 

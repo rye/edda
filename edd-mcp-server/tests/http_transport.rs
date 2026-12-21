@@ -16,6 +16,7 @@ use std::{
 	},
 	time::Duration,
 };
+use support::eddington;
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
 	net::{TcpListener, TcpStream},
@@ -169,7 +170,7 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 		"--tls-terminated-at-trusted-local-proxy",
 		"--allow-loopback-http-for-development",
 	] {
-		let output = Command::new(env!("CARGO_BIN_EXE_edd-mcp-server"))
+		let output = Command::from(eddington::command("mcp"))
 			.env_clear()
 			.args(["--direct-tls", existing])
 			.output()
@@ -179,7 +180,7 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 			"TLS mode accepted a conflicting backend contract"
 		);
 	}
-	let mut child = Command::new(env!("CARGO_BIN_EXE_edd-mcp-server"))
+	let mut child = Command::from(eddington::command("mcp"))
 		.env_clear()
 		.args([
 			"--server",
@@ -299,7 +300,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 	let reader = support::TemporaryToken::new(READER)?;
 	let root = Owned::new()?;
 	let proxy = HostileProxy::start().await?;
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-mcp-server"));
+	let mut command = Command::from(eddington::command("mcp"));
 	command
 		.env_clear()
 		.args([
@@ -542,7 +543,7 @@ async fn public_query_readiness_survives_private_outage_and_recovers_after_datab
 	let reader = support::TemporaryToken::new(READER)?;
 	let demand = support::TemporaryToken::new("synthetic-offline-demand-credential-0003")?;
 	let root = Owned::new()?;
-	let mut child = Command::new(env!("CARGO_BIN_EXE_edd-mcp-server"))
+	let mut child = Command::from(eddington::command("mcp"))
 		.env_clear()
 		.env("PGHOST", cluster.socket_dir())
 		.env("PGPORT", database.options().get_port().to_string())

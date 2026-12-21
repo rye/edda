@@ -1,0 +1,178 @@
+//! Requests to the router itself: no listener, upstream or database.
+use axum::{
+	Router,
+	body::{Body, to_bytes},
+	http::{Request, Response},
+};
+use std::path::Path;
+use tokio::sync::watch;
+use tower::ServiceExt;
+
+const TOKEN: &str = "synthetic-reader-token-0123456789";
+
+fn router(args: &[&str]) -> Router {
+	let input = ["edd-ui", "--no-config"].iter().chain(args);
+	let settings = edd_ui::Settings::parse_from(input.map(Into::into).collect()).unwrap();
+	settings.router(watch::channel(false).1).unwrap()
+}
+
+async fn send(app: &Router, method: &str, path: &str, headers: &[(&str, &str)]) -> Response<Body> {
+	let mut request = Request::builder().method(method).uri(path);
+	for (name, value) in headers {
+		request = request.header(*name, *value);
+	}
+	let request = request.body(Body::empty()).unwrap();
+	app.clone().oneshot(request).await.unwrap()
+}
+
+async fn text(response: Response<Body>) -> String {
+	let bytes = to_bytes(response.into_body(), 16 << 20).await.unwrap();
+	String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+fn token_file(directory: &Path) -> String {
+	let path = directory.join("reader.token");
+	std::fs::write(&path, format!("{TOKEN}\n")).unwrap();
+	format!("--reader-token-file={}", path.display())
+}
+
+#[tokio::test]
+async fn serves_the_react_pages_and_their_assets() {
+	let app = router(&[]);
+	for path in ["/", "/explorer", "/backend/query-performance"] {
+		let response = send(&app, "GET", path, &[]).await;
+		assert_eq!(response.status(), 200, "{path}");
+		assert_eq!(response.headers()["cache-control"], "no-store");
+		assert!(response.headers().contains_key("content-security-policy"));
+		assert!(text(response).await.contains(r#"src="/next/app.js""#));
+	}
+	for path in [
+		"/next/app.js",
+		"/next/app.css",
+		"/next/legacy-bridge.js",
+		"/sw.js",
+		"/manifest.webmanifest",
+		"/dashboard/icons/icon.svg",
+		"/dashboard/app.js",
+	] {
+		let response = send(&app, "GET", path, &[]).await;
+		assert_eq!(response.status(), 200, "{path}");
+		assert!(!text(response).await.is_empty(), "{path}");
+	}
+	let legacy = text(send(&app, "GET", "/dashboard", &[]).await).await;
+	assert!(legacy.contains("/next/legacy-bridge.js"));
+	let moved = send(&app, "GET", "/ingest?a=1", &[]).await;
+	assert_eq!(moved.status(), 302);
+	assert_eq!(moved.headers()["location"], "/backend/ingest?a=1");
+	for (method, path) in [("GET", "/missing"), ("GET", "/backend/Bad"), ("POST", "/")] {
+		assert_eq!(send(&app, method, path, &[]).await.status(), 404, "{path}");
+	}
+}
+
+#[tokio::test]
+async fn trusted_mode_refuses_other_sites() {
+	let app = router(&[]);
+	let feed = "/v1/dashboard/galaxy/eddn-status";
+	let response = send(&app, "GET", feed, &[]).await;
+	assert_eq!(response.status(), 200);
+	assert_eq!(text(response).await, r#"{"status":"not_configured"}"#);
+	let same = [("host", "ui.test"), ("origin", "http://ui.test")];
+	let other = [("host", "ui.test"), ("origin", "http://evil.test")];
+	let maintenance = "/v1/dashboard/maintenance";
+	for (method, path, headers, status) in [
+		("GET", feed, &same[..], 200),
+		("GET", feed, &other, 403),
+		("GET", feed, &[("sec-fetch-site", "cross-site")], 403),
+		("POST", feed, &same, 405),
+		("POST", maintenance, &[], 403),
+		("POST", maintenance, &other, 403),
+		// Allowed, but there is no upstream.
+		("POST", maintenance, &same, 502),
+		("GET", "/v1/dashboard/events", &[], 502),
+		("GET", "/health/ready", &[], 502),
+	] {
+		let response = send(&app, method, path, headers).await;
+		assert_eq!(response.status(), status, "{method} {path} {headers:?}");
+	}
+}
+
+#[tokio::test]
+async fn token_mode_requires_the_reader_token_once() {
+	let directory = tempfile::tempdir().unwrap();
+	let app = router(&[
+		"--dashboard-trusted-devices=false",
+		&token_file(directory.path()),
+	]);
+	let feed = "/v1/dashboard/galaxy/explorer";
+	let good = format!("Bearer {TOKEN}");
+	let wrong = format!("Bearer {TOKEN}x");
+	for (headers, status) in [
+		(&[][..], 401),
+		(&[("authorization", wrong.as_str())], 401),
+		(&[("authorization", TOKEN)], 401),
+		(&[("authorization", good.as_str())], 200),
+		(
+			&[
+				("authorization", good.as_str()),
+				("authorization", good.as_str()),
+			],
+			401,
+		),
+	] {
+		let response = send(&app, "GET", feed, headers).await;
+		assert_eq!(response.status(), status, "{headers:?}");
+	}
+	assert_eq!(
+		send(&app, "GET", "/v1/dashboard/events", &[])
+			.await
+			.status(),
+		401
+	);
+	let session = text(send(&app, "GET", "/dashboard/session", &[]).await).await;
+	assert_eq!(session, r#"{"trusted_devices":false}"#);
+}
+
+#[tokio::test]
+async fn refuses_paths_that_a_url_would_rewrite() {
+	let app = router(&[]);
+	for path in [
+		"/v1/x/../dashboard/maintenance",
+		"/v1/x/%2e%2e/dashboard/maintenance",
+		"/v1/./dashboard/maintenance",
+	] {
+		assert_eq!(send(&app, "POST", path, &[]).await.status(), 400, "{path}");
+	}
+}
+
+#[tokio::test]
+async fn validates_explorer_requests() {
+	let app = router(&[]);
+	let explorer = "/v1/dashboard/galaxy/explorer";
+	for (suffix, status) in [
+		("", 200),
+		("?formats=1%2C2", 200),
+		("?formats=3", 400),
+		("?formats=1&formats=2", 400),
+		("/tiles/1/0/0/0", 404),
+		("/tiles/1/0/1/0", 400),
+	] {
+		let response = send(&app, "GET", &format!("{explorer}{suffix}"), &[]).await;
+		assert_eq!(response.status(), status, "{suffix}");
+	}
+}
+
+#[test]
+fn an_unusable_token_file_stops_token_mode() {
+	let directory = tempfile::tempdir().unwrap();
+	let path = directory.path().join("short.token");
+	std::fs::write(&path, "short").unwrap();
+	let input = [
+		"edd-ui",
+		"--no-config",
+		"--no-dashboard-trusted-devices",
+		"--reader-token-file",
+		path.to_str().unwrap(),
+	];
+	let settings = edd_ui::Settings::parse_from(input.map(Into::into).to_vec()).unwrap();
+	assert!(settings.router(watch::channel(false).1).is_err());
+}

@@ -5,7 +5,7 @@ The Mac client subscribes to the private server event stream and prints bounded 
 Run from the workspace on the laptop, with the same enrollment token used by the development server:
 
 ```sh
-cargo run -p edd-events-client -- \
+cargo run -- events \
   --server http://127.0.0.1:8733 \
   --token-file .eddington/collector.token \
   --allow-insecure-http \

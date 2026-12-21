@@ -42,7 +42,7 @@ After separately obtaining and placing a certificate/key suitable for the LAN
 hostname or address, an operator may configure:
 
 ```sh
-edd-ingest-api --bind 0.0.0.0:8733 \
+eddington ingest-api --bind 0.0.0.0:8733 \
   --data-dir /private/eddington/journal --collector-id configured-collector \
   --token-file /private/eddington/collector.token \
   --reader-token-file /private/eddington/reader.token \
@@ -73,7 +73,7 @@ The public URL must still be an exact HTTPS `/mcp` endpoint, and the inbound
 bearer remains independent of the upstream reader and demand credentials.
 
 ```sh
-edd-mcp-server --server https://private-api.example.invalid \
+eddington mcp --server https://private-api.example.invalid \
   --token-file /private/eddington/reader.token \
   --http-bind 0.0.0.0:8740 \
   --http-public-url https://eddington.example.invalid:8740/mcp \

@@ -2,11 +2,10 @@
 //! what the model makes of it. Nothing is stored.
 //!
 //! ```text
-//! pigz -dc galaxy.json.gz | edd-galaxy-survey spansh
-//! pigz -dc messages.jsonl.gz | edd-galaxy-survey eddn
+//! pigz -dc galaxy.json.gz | eddington galaxy-survey spansh
+//! pigz -dc messages.jsonl.gz | eddington galaxy-survey eddn
 //! ```
-use anyhow::{Context, Result, bail};
-use edd_galaxy_model::{
+use crate::{
 	address::SystemAddress,
 	eddn::{self, Message},
 	names::address_of,
@@ -14,6 +13,7 @@ use edd_galaxy_model::{
 	spansh,
 	vocabulary::{ALL, Code},
 };
+use anyhow::{Context, Result, bail};
 use std::{
 	collections::BTreeMap,
 	io::{BufRead, Read},
@@ -165,16 +165,14 @@ impl Survey {
 				.add(|| format!("{} {subject}: {value}", report.address));
 		}
 		let new_values = &mut self.new_values;
-		report.visit_codes(
-			&mut |vocabulary: &'static edd_galaxy_model::vocabulary::Vocabulary,
-			      code: &mut Code| {
-				if let Code::New(value) = code {
-					*new_values
-						.entry((vocabulary.name, value.to_string()))
-						.or_default() += 1;
-				}
-			},
-		);
+		report.visit_codes(&mut |vocabulary: &'static crate::vocabulary::Vocabulary,
+		                         code: &mut Code| {
+			if let Code::New(value) = code {
+				*new_values
+					.entry((vocabulary.name, value.to_string()))
+					.or_default() += 1;
+			}
+		});
 	}
 
 	fn add(&mut self, other: Self) {
@@ -215,6 +213,8 @@ impl Survey {
 	}
 }
 
+const USAGE: &str = "usage: eddington galaxy-survey spansh|eddn < one JSON object per line";
+
 /// Reads whole lines, about [`BATCH_BYTES`] at a time.
 fn batches(input: &mut impl BufRead, mut send: impl FnMut(Vec<u8>) -> Result<()>) -> Result<()> {
 	loop {
@@ -229,14 +229,23 @@ fn batches(input: &mut impl BufRead, mut send: impl FnMut(Vec<u8>) -> Result<()>
 	}
 }
 
-fn main() -> Result<()> {
-	let source = std::env::args().nth(1);
-	let read = match source.as_deref() {
+/// Runs the galaxy survey command line, which blocks until standard input ends.
+/// `input` is the whole command line, including the program name.
+///
+/// # Errors
+/// Returns an error if the selected command fails.
+pub fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let source = input.into_iter().nth(1);
+	let read = match source.as_deref().and_then(std::ffi::OsStr::to_str) {
+		Some("--help" | "-h" | "help") => {
+			println!("{USAGE}");
+			return Ok(());
+		}
 		Some("spansh") => {
 			|line: &[u8]| spansh::read(line).map(|report| Message::Systems(vec![report]))
 		}
 		Some("eddn") => eddn::read,
-		_ => bail!("usage: edd-galaxy-survey spansh|eddn < one JSON object per line"),
+		_ => bail!(USAGE),
 	};
 	// Read the tables here, so that a fault in one stops the command.
 	for vocabulary in ALL {

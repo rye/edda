@@ -152,7 +152,7 @@ async fn read_private(
 	token_file: &Path,
 	allow_http: bool,
 	endpoint: &str,
-	query: Option<&edd_ingest_api::ConstructionQuery>,
+	query: Option<&crate::ConstructionQuery>,
 ) -> Result<Value> {
 	let base = reqwest::Url::parse(server).context("invalid private API URL")?;
 	ensure!(
@@ -204,9 +204,10 @@ async fn read_private(
 	}
 	serde_json::from_slice(&bytes).context("private response is not valid JSON")
 }
-#[tokio::main]
-async fn main() -> Result<()> {
-	let value = match Args::parse().command {
+/// # Errors
+/// Returns configuration or operation errors from this command.
+pub async fn run_admin(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let value = match Args::parse_from(input).command {
 		Command::ReadConstruction {
 			server,
 			token_file,
@@ -222,7 +223,7 @@ async fn main() -> Result<()> {
 			limit,
 			allow_insecure_http,
 		} => {
-			let query = edd_ingest_api::ConstructionQuery {
+			let query = crate::ConstructionQuery {
 				market_id,
 				station_name,
 				view: Some(view),

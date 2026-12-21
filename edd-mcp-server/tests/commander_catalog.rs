@@ -24,7 +24,7 @@ use std::{
 	sync::{Arc, RwLock},
 	time::Duration,
 };
-use support::{Client, TemporaryToken};
+use support::{Client, TemporaryToken, eddington};
 use tokio::{
 	io::{AsyncBufReadExt, BufReader},
 	process::{Child, Command},
@@ -40,13 +40,12 @@ struct Api {
 }
 impl Api {
 	async fn start(
-		binary: &Path,
 		archive: &Path,
 		collector: &str,
 		reader_token: &Path,
 		collector_token: &Path,
 	) -> Result<Self> {
-		let mut child = Command::new(binary)
+		let mut child = Command::from(eddington::command("ingest-api"))
 			.args(["--bind", "127.0.0.1:0", "--data-dir"])
 			.arg(archive)
 			.args([
@@ -177,14 +176,8 @@ async fn public_count(db: &mut PgConnection) -> Result<i64> {
 			.await?,
 	)
 }
-async fn cli_search(
-	binary: &Path,
-	database: &str,
-	base: &str,
-	token: &Path,
-	success: bool,
-) -> Result<Value> {
-	let mut command = Command::new(binary);
+async fn cli_search(database: &str, base: &str, token: &Path, success: bool) -> Result<Value> {
+	let mut command = Command::from(eddington::command("catalog"));
 	command
 		.args([
 			"--database",
@@ -308,12 +301,9 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 		public_count(&mut db).await? == 1,
 		"private raw mirror promoted a public system"
 	);
-	let api_binary = private_fixture::binary("edd-ingest-api").await?;
-	let catalog_binary = private_fixture::binary("edd-catalog-cli").await?;
 	let reader_token = TemporaryToken::new(READER)?;
 	let collector_token = TemporaryToken::new(COLLECTOR)?;
 	let api = Api::start(
-		&api_binary,
 		&archive.path,
 		&archive.collector,
 		&reader_token.0,
@@ -384,14 +374,7 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 			ensure!(source.get(key).is_none());
 		}
 	}
-	let cli = cli_search(
-		&catalog_binary,
-		database.name(),
-		&api.base,
-		&reader_token.0,
-		true,
-	)
-	.await?;
+	let cli = cli_search(database.name(), &api.base, &reader_token.0, true).await?;
 	ensure!(
 		cli["results"] == first["results"]
 			&& cli["center_context"]["observed_at"] == first["center_context"]["observed_at"]
@@ -402,8 +385,7 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 		.timeout(Duration::from_secs(3))
 		.redirect(reqwest::redirect::Policy::none())
 		.build()?;
-	let projector = private_fixture::binary("edd-journal-projector").await?;
-	let mut follow = Command::new(projector)
+	let mut follow = Command::from(eddington::command("journal-projector"))
 		.args(["--database", database.name(), "project", "--archive-dir"])
 		.arg(&archive.path)
 		.args(["--batch-size", "256", "--follow", "--poll-seconds", "1"])
@@ -451,14 +433,7 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 			&& moved_result["coverage"]["empty_result_reason"] == "no_retained_systems_in_radius"
 			&& moved_result["coverage"]["status"] == "partial"
 	);
-	let cli = cli_search(
-		&catalog_binary,
-		database.name(),
-		&api.base,
-		&reader_token.0,
-		true,
-	)
-	.await?;
+	let cli = cli_search(database.name(), &api.base, &reader_token.0, true).await?;
 	ensure!(
 		cli["center_ly"] == moved_result["center_ly"] && cli["results"] == moved_result["results"]
 	);
@@ -474,7 +449,6 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 
 	let empty = Archive::new(&temp.0, "empty", "synthetic-collector", "empty-stream")?;
 	let api = Api::start(
-		&api_binary,
 		&empty.path,
 		&empty.collector,
 		&reader_token.0,
@@ -494,14 +468,7 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 		Some("center_unavailable"),
 	)
 	.await?;
-	cli_search(
-		&catalog_binary,
-		database.name(),
-		&api.base,
-		&reader_token.0,
-		false,
-	)
-	.await?;
+	cli_search(database.name(), &api.base, &reader_token.0, false).await?;
 	let explicit = json!({"material":"polonium","radius_ly":0,"center_ly":{"x":0,"y":0,"z":0}});
 	ensure!(client.call("search_bodies", explicit.clone()).await?["results"] == first["results"]);
 	for invalid in [

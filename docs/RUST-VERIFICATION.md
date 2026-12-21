@@ -11,6 +11,7 @@ Install the same versions locally from the repository root:
 
 ```sh
 mise install
+(cd apps/edd-ui && bun install --frozen-lockfile)
 cargo nextest --version
 ```
 
@@ -36,6 +37,11 @@ python3 scripts/verify.py fast
 All workspace packages inherit Clippy's pedantic lints, and the fast lane
 treats those warnings as errors.
 
+Process tests invoke the unified CLI. The harness builds it and sets
+`EDDINGTON_TEST_BINARY` for split Cargo build directories. For individual
+process tests, build `cargo build -p eddington` first and set this variable
+to its absolute path if the test executable lives outside the target directory.
+
 The fast lane uses nextest for ordinary workspace tests and Cargo for workspace
 doctests. Both use their default ignored-test selection. To list ordinary
 tests without executing them, run `cargo nextest list --workspace --locked --offline`.
@@ -45,10 +51,10 @@ or choose one of these explicit offline lanes:
 
 - `fast`: architecture checks, strict workspace Clippy, and ordinary workspace
   tests. Ignored database acceptance is not implied by this lane.
-- `process`: builds sibling binaries, then runs ingestion, MCP HTTP/protocol,
+- `process`: builds the workspace binaries, then runs ingestion, MCP HTTP/protocol,
   collector recovery and TLS process proofs, including their owned-cluster cases.
   It also runs the private-reader redirect test against a loopback listener.
-- `postgres`: builds sibling binaries, then runs transaction/fence, acquisition,
+- `postgres`: builds the workspace binaries, then runs transaction/fence, acquisition,
   watermark, commander lifecycle/parser-upgrade, backup/rebind, source quarantine,
   combined workload and query/reader acceptance. PostgreSQL tools must already
   be installed; a missing prerequisite fails the lane rather than skipping it.
@@ -84,7 +90,7 @@ This guards package dependencies, not arbitrary filesystem calls inside Rust.
 
 Ingestion and MCP unit tests now belong to their application libraries. Use
 `cargo test -p edd-ingest-api --lib` and `cargo test -p edd-mcp-server --lib`;
-their binaries remain the actual processes exercised by integration tests.
+`eddington` subcommands are the actual processes exercised by integration tests.
 
 The `check-private-projection.py`, `check-material-mcp.py` and
 `check-mcp-bridge.py` and `check-catalog-sample.py` workflows are replaced by Rust integration tests and
@@ -94,16 +100,16 @@ disposable databases, scoped test roles, synthetic archives/credentials and
 owned child binaries. They do not read live journals, write `edda-dev`, restart
 user services, contact source providers or play speech.
 
-Build the sibling binaries used by process proofs:
+Build the `eddington` binary used by process proofs:
 
 ```sh
-cargo build -p edd-ingest-api -p edd-journal-projector -p edd-catalog-cli
+cargo build -p eddington
 cargo test -p edd-private-journal --test projection -- --ignored
 cargo test -p edd-mcp-server --test commander_catalog -- --ignored
 cargo test -p edd-mcp-server --test bridge_protocol
 ```
 
-Cargo builds the MCP test binary itself. Sibling discovery reads offline Cargo
+Binary discovery reads offline Cargo
 metadata, respects the configured target directory and never launches a nested
 build or download. The ignored tests require local disposable-database creation
 privileges; they accept no caller-selected database/archive destination.
@@ -112,7 +118,7 @@ privileges; they accept no caller-selected database/archive destination.
 
 | Retired workflow assertion | Rust evidence |
 |---|---|
-| Repeat private migration, mixed legacy/batch archives, contiguous checkpoint stops at a gap, retry inserts zero and verifies old prefix | [Private projection test](../edd-private-journal/tests/projection.rs), using the actual `edd-journal-projector` CLI |
+| Repeat private migration, mixed legacy/batch archives, contiguous checkpoint stops at a gap, retry inserts zero and verifies old prefix | [Private projection test](../edd-private-journal/tests/projection.rs), using the actual `eddington journal-projector` command |
 | Arrival of the missing record unlocks buffered later records; source files remain byte-identical | Private projection test compares SQL fact/cursor counts and hashes of enrolled raw archive files |
 | Unsigned address and inventory-delta payload are preserved | Private projection test queries PostgreSQL JSON fields, including `18446744073709551615`; every original raw line is compared to `BYTEA` |
 | Below-cursor source rewrite fails without changing prior facts/cursor | Private projection test replaces/restores an actual legacy fixture file and runs a new projector process |
@@ -165,11 +171,11 @@ withheld in maintenance output, so raw HTTP error bodies and credentials are not
 echoed by the check.
 
 Live access is a separate **explicit command**, never an ignored test. Running
-`cargo test -- --include-ignored` cannot launch it. Build the MCP sibling once,
+`cargo test -- --include-ignored` cannot launch it. Build the `eddington` binary once,
 then run this only when live private reads are intended:
 
 ```sh
-cargo build -p edd-mcp-server
+cargo build -p eddington
 cargo run --quiet -p edd-mcp-server --example check_bridge -- \
   --live --reader-token-file .eddington/reader.token \
   --allow-insecure-http --timeout-seconds 5
@@ -225,7 +231,7 @@ cargo run --locked --offline -p edd-test-support --example verify-postgres -- \
 The old catalog script mixed migration/loading and rollback-only fixture writes
 with reads against a caller-selected database, defaulting to `edda-dev`. Those
 mutation assertions now run only in generated disposable databases, through the
-actual `edd-catalog-cli` binary. The explicit public-read workflow is preserved
+actual `eddington catalog` command. The explicit public-read workflow is preserved
 as a separate Rust maintenance example and never performs those mutations.
 
 ```sh

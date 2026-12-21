@@ -25,12 +25,12 @@
 
 ### Host-local database credentials
 
-For direct runs, give the account that runs the galaxy binaries a mode-600
+For direct runs, give the account that runs the galaxy commands a mode-600
 `$HOME/.pgpass`. To use a different file, set `PGPASSFILE` to its absolute path
 in the process environment and give it the same permissions. Files that other
 users can read are ignored with a warning. Add an entry in
 `host:port:database:user:password` format. For a Unix socket, the galaxy
-binaries accept either the socket directory from `DATABASE_URL` or `localhost`
+commands accept either the socket directory from `DATABASE_URL` or `localhost`
 as the host field. `psql`, including the runner's watchdog, accepts only
 `localhost` for libpq's default socket directory, usually `/tmp`, and only the
 directory path for any other socket directory; use that form when they share
@@ -81,7 +81,7 @@ the prerequisite's runner is alive.
    exceeds 30 seconds.
    After a timeout, resume from the last published checkpoint. This can replay
    committed rows. Check `run.log` for the stop and any timeout message.
-2. Run `ops/galaxy-import/deploy.sh`. It stages the scripts and both binaries together, moves the previous
+2. Run `ops/galaxy-import/deploy.sh`. It stages the scripts and the `eddington` binary together, moves the previous
    `bin/` to `bin-<old short SHA>/`, and records the full new SHA in
    `bin/DEPLOYED`. A preexisting manual install without a commit marker moves
    to `bin-unknown/`. The default retention is one fallback directory. Deploy
@@ -100,6 +100,11 @@ the prerequisite's runner is alive.
    ```
 
 4. Start the importer again using either entry point above.
+
+Deployments now contain one `eddington` binary instead of `edd-galaxy-sync` and
+`edd-galaxy-store`. Before the first such deploy, change any other service or
+wrapper that names those files in `bin/` to `bin/eddington galaxy` or
+`bin/eddington galaxy-store`. The remaining arguments stay the same.
 
 Deploy refuses a live `run.pid` unless explicitly passed `--allow-running`.
 That override can let a single run use binaries from different commits across
@@ -144,8 +149,11 @@ binary back there:
 ```sh
 lsof -nP -a -p <PID> -d txt
 mkdir "$RUN_ROOT/bin-<old short SHA>"
-install -m 755 <same binary> "$RUN_ROOT/bin-<old short SHA>/edd-galaxy-sync"
+install -m 755 <same binary> "$RUN_ROOT/bin-<old short SHA>/<executable name>"
 ```
+
+Use the executable name that `lsof` prints. Processes from deployments before
+the single `eddington` binary ran `edd-galaxy-sync`.
 
 Take the binary from the build that the process was started from, for example
 from a backup or the Cargo target directory. A new build of the same commit can
@@ -165,8 +173,8 @@ afterward. It needs about 170 GiB, and it stops when less than 50 GiB is free.
 The commands need `DATABASE_URL` with the owner of the database.
 
 ```sh
-gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/edd-galaxy-store" load 6
-"$RUN_ROOT/bin/edd-galaxy-store" finish
+gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/eddington" galaxy-store load 6
+"$RUN_ROOT/bin/eddington" galaxy-store finish
 ```
 
 The number is how many transactions write at the same time. On a slow disk more of
@@ -178,7 +186,7 @@ Start the capture of messages before the dump is made, or merge a rolling dump
 that covers the time between:
 
 ```sh
-gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/edd-galaxy-store" merge spansh
+gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/eddington" galaxy-store merge spansh
 ```
 
 ## Continuous maintenance
@@ -216,7 +224,7 @@ watchdog to terminate the maintenance process if the database volume falls below
 the reserve. The watchdog logs to `watchdog.log`. The loop checks for month,
 week, and daily updates every six hours by default. Read
 `RUN_ROOT/root/maintenance.json` for the latest cycle result and timestamp.
-Run `"$RUN_ROOT/bin/edd-galaxy-sync" --root "$RUN_ROOT/root" status --spansh-coverage`
+Run `"$RUN_ROOT/bin/eddington" galaxy --root "$RUN_ROOT/root" status --spansh-coverage`
 to see the pinned month during bootstrap and the accepted gap after completion.
 Restarting the runner resumes the pinned month. See
 [periodic Spansh maintenance](../../docs/GALAXY-SYNC.md#periodic-spansh-maintenance)
@@ -234,7 +242,7 @@ Manifests, receipts, checkpoints and coverage history remain available.
 Check `maintenance.json` for retirement results.
 
 If maintenance reports a broken chain, stop the runner and use the deployed
-binary to run `maintain --rebootstrap month --once` with the same root, writer
+binary to run `eddington galaxy maintain --rebootstrap month --once` with the same root, writer
 connection, database volume, and reserve settings. Repeat that command to
 resume an interrupted recovery before starting the runner again. The
 [coverage documentation](../../docs/GALAXY-SYNC.md) also describes full-dump
@@ -308,7 +316,7 @@ removable volumes for a daemon. If the run root is on such a volume, the job
 exits with code 78 (`EX_CONFIG`) before the runner starts, and the system log
 reports `Unable to open stdout path ... Operation not permitted`. Before
 loading the plist, grant Full Disk Access in System Settings > Privacy &
-Security to `/bin/sh` and to the deployed `edd-galaxy-sync` binary. Grant it
+Security to `/bin/sh` and to the deployed `eddington` binary. Grant it
 again after a deploy replaces the binary, if macOS asks. Otherwise, keep the
 run root on the boot volume or start the runner over SSH instead. Check the
 result with `launchctl print system/<label>`: the `last exit code` must not be

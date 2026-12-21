@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Stdio, time::Duration};
@@ -18,7 +20,7 @@ const BYTES: u64 = 256 * 1024 * 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(300);
 
 fn command(root: &Path) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_edd-galaxy-sync"));
+	let mut command = Command::from(eddington::command("galaxy"));
 	command
 		.arg("--root")
 		.arg(root)

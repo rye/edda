@@ -41,20 +41,20 @@ authority using the existing operator workflow. Stop its API writer, install
 [abandoned-build31](COMMANDER-ABANDONED-BUILDS.md), then run:
 
 ```text
-edd-catalog-cli --database <database> runtime commander parser setup \
+eddington catalog --database <database> runtime commander parser setup \
   --archive-dir <private-archive> --limits-file <audit-limits.json>
 
-edd-catalog-cli --database <database> runtime commander new-generation \
+eddington catalog --database <database> runtime commander new-generation \
   --parser-version 4
 
-edd-catalog-cli --database <database> runtime commander rebuild \
+eddington catalog --database <database> runtime commander rebuild \
   --archive-dir <private-archive> --generation-id <returned-building-uuid>
 
-edd-catalog-cli --database <database> runtime commander parser plan \
+eddington catalog --database <database> runtime commander parser plan \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --generation-id <rebuilt-parser4-uuid>
 
-edd-catalog-cli --database <database> runtime commander parser upgrade \
+eddington catalog --database <database> runtime commander parser upgrade \
   --archive-dir <private-archive> --limits-file <audit-limits.json> \
   --plan-file <reviewed-parser-plan.json>
 ```

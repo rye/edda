@@ -13,7 +13,7 @@ when resuming. The backup ID must match the exact existing
 `edda-restore-v1:<backup-id>\n` quarantine marker.
 
 ```text
-edd-catalog-cli --database <restored-database> runtime commander rebind-physical \
+eddington catalog --database <restored-database> runtime commander rebind-physical \
   --archive-dir <restored-private-directory> \
   --expected-authority-file <original-authority.json> \
   --expected-backup-id <backup-uuid> \

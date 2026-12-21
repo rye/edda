@@ -12,7 +12,7 @@ if [ "$#" -eq 0 ]; then
 fi
 [ "$#" -eq 1 ] && [ "$1" = "$RUN_ROOT" ] || die "Maintenance RUN_ROOT mismatch"
 cd "$RUN_ROOT"
-SYNC=$BIN_DIR/edd-galaxy-sync
+EDDINGTON=$BIN_DIR/eddington
 
 step() {
 	name=$1
@@ -140,7 +140,7 @@ if [ -n "${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
 fi
 [ -r "${MAINTAIN_BUDGET_MANIFEST:-$MANIFEST}" ] || die "A full compressed dump manifest is required for configure-budget"
 if [ -n "${MAINTAIN_BOOTSTRAP:-}${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
-	help=$("$SYNC" maintain --help) || die "Cannot read maintain help from $SYNC"
+	help=$("$EDDINGTON" galaxy maintain --help) || die "Cannot read maintain help from $EDDINGTON"
 fi
 if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
 	printf '%s\n' "$help" | grep -Eq '(^|[[:space:]])--bootstrap([[:space:]=]|$)' ||
@@ -158,17 +158,17 @@ rm -f import.pid
 rmdir .bin-transition
 transition=
 
-[ -f "$ROOT/scope.json" ] || step init "$SYNC" --root "$ROOT" init
-step migrate "$SYNC" --root "$ROOT" migrate
+[ -f "$ROOT/scope.json" ] || step init "$EDDINGTON" galaxy --root "$ROOT" init
+step migrate "$EDDINGTON" galaxy --root "$ROOT" migrate
 # Intentional whitespace-separated arguments, with globbing disabled.
 # shellcheck disable=SC2086
-step configure-scope "$SYNC" --root "$ROOT" configure-scope $SCOPE_ARGS
-step configure-budget "$SYNC" --root "$ROOT" --database-volume "$DATA_VOLUME" \
+step configure-scope "$EDDINGTON" galaxy --root "$ROOT" configure-scope $SCOPE_ARGS
+step configure-budget "$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATA_VOLUME" \
 	--disk-reserve-bytes "$DISK_RESERVE_BYTES" configure-budget \
 	--manifest "${MAINTAIN_BUDGET_MANIFEST:-$MANIFEST}" --disk-floor-only
 
 say "maintain start"
-"$SYNC" --root "$ROOT" --database-volume "$DATA_VOLUME" --disk-reserve-bytes "$DISK_RESERVE_BYTES" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATA_VOLUME" --disk-reserve-bytes "$DISK_RESERVE_BYTES" \
 	maintain --reserve-bytes "$DISK_RESERVE_BYTES" --interval-seconds "$interval" "$@" >> "$RUN_ROOT/run.log" 2>&1 &
 child=$!
 printf '%s\n' "$child" > import.pid

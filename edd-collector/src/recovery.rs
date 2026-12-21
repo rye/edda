@@ -103,11 +103,11 @@ impl Store {
 	pub(super) fn ensure_unblocked(&self) -> Result<()> {
 		ensure!(
 			!self.state.paused,
-			"collector paused; use edd-collector-admin resume before capture or delivery"
+			"collector paused; use eddington collector-admin resume before capture or delivery"
 		);
 		ensure!(
 			self.state.rejection.is_none(),
-			"collector blocked by durable server rejection; inspect with edd-collector-admin status before explicit retry"
+			"collector blocked by durable server rejection; inspect with eddington collector-admin status before explicit retry"
 		);
 		Ok(())
 	}

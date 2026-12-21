@@ -1,6 +1,5 @@
 [package]
 name = "edd-ingest-api"
-default-run = "edd-ingest-api"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -1,20 +1,20 @@
 //! Sets up and fills the `galaxy` schema. docs/design/GALAXY-STORAGE.md explains
 //! it, and `DATABASE_URL` says which database it is in.
+use crate::{
+	DAYS_KEPT, Disk, Writer, Written, after_load, create_indexes, create_tables, dump_lines,
+	fill_values, install, load, tables, thin_history,
+};
 use anyhow::{Context, Result, bail};
 use edd_galaxy_model::{
 	eddn::{self, Message},
 	spansh,
-};
-use edd_galaxy_store::{
-	DAYS_KEPT, Disk, Writer, Written, after_load, create_indexes, create_tables, dump_lines,
-	fill_values, install, load, tables, thin_history,
 };
 use edd_pg_session::{connect_options, set_default_application_name};
 use sqlx::{Connection, PgConnection};
 use std::{io::BufReader, time::Instant};
 
 const USAGE: &str = "\
-usage: edd-galaxy-store <command>
+usage: eddington galaxy-store <command>
 
   install                   create the schema with its indexes, ready to merge into
   load [workers] [every]    create the tables and fill them from a Spansh dump on
@@ -34,10 +34,27 @@ const MERGE: usize = 1_000;
 /// Bytes of the server's disk that a load leaves free.
 const RESERVE: u64 = 50 << 30;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-	let arguments: Vec<_> = std::env::args().skip(1).collect();
+/// Runs the galaxy store command line.
+/// `input` is the whole command line, including the program name.
+///
+/// # Errors
+/// Returns an error if the selected command fails.
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let arguments = input
+		.into_iter()
+		.skip(1)
+		.map(|argument| {
+			argument
+				.into_string()
+				.ok()
+				.context("arguments must be UTF-8")
+		})
+		.collect::<Result<Vec<_>>>()?;
 	let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+	if matches!(arguments[..], ["--help" | "-h" | "help", ..]) {
+		println!("{USAGE}");
+		return Ok(());
+	}
 	set_default_application_name("edd-galaxy-store");
 	let url = std::env::var("DATABASE_URL").ok();
 	if arguments.is_empty() {

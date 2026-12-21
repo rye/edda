@@ -135,7 +135,7 @@ async fn write_timing(State(state): State<Galaxy>, headers: HeaderMap) -> Respon
 	))
 }
 
-/// The stored query performance report, as `edd-galaxy-sync performance report
+/// The stored query performance report, as `eddington galaxy performance report
 /// --format json` prints it, under `report`. Without parameters it is the
 /// document that the dashboard shows.
 async fn query_performance(

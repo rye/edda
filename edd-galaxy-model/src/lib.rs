@@ -6,5 +6,6 @@ pub mod names;
 pub mod report;
 mod source;
 pub mod spansh;
+pub mod survey;
 pub mod units;
 pub mod vocabulary;

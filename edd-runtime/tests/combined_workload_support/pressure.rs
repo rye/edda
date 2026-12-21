@@ -82,7 +82,6 @@ async fn source_pressure_pauses_worker_without_blocking_receipts_and_resumes_wit
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
 )]
 async fn run() -> Result<()> {
-	let bins = binaries().await?;
 	let mut cluster = IsolatedPostgres::start().await?;
 	let database = cluster.create_database().await?;
 	let mut admin = database.connect().await?;
@@ -187,21 +186,15 @@ async fn run() -> Result<()> {
         .bind(&job).bind(&source_id).execute(&mut runtime).await.err().context("direct SQL bypassed admission trigger")?;
 	ensure!(denied.to_string().contains("resource admission refused"));
 	let mut children = Children::new(root.clone());
-	let base = children.start_api(&bins.api, Some(&config)).await?;
-	children.start_collector(&bins.collector, &base)?;
+	let base = children.start_api(Some(&config)).await?;
+	children.start_collector(&base)?;
 	let http = reqwest::Client::builder()
 		.timeout(Duration::from_secs(2))
 		.no_proxy()
 		.redirect(reqwest::redirect::Policy::none())
 		.build()?;
-	let mut worker = recovery::importer(
-		&bins,
-		&cluster,
-		database.name(),
-		&login,
-		&root,
-		"pressure-worker",
-	)?;
+	let mut worker =
+		recovery::importer(&cluster, database.name(), &login, &root, "pressure-worker")?;
 	tokio::time::timeout(Duration::from_secs(5), async {
 		loop {
 			ensure!(

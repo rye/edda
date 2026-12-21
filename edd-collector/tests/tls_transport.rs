@@ -2,6 +2,8 @@
 #![cfg(unix)]
 #[path = "../../edd-http/tests/support/mod.rs"]
 mod certificates;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Result, ensure};
 use axum::{
 	Json, Router,
@@ -85,7 +87,7 @@ async fn collector_additional_ca_is_explicit_and_preserves_tls_name_checks_and_r
 		Some(tls),
 	));
 	let run = |name: &str, ca: Option<&std::path::Path>| {
-		let mut command = Command::new(env!("CARGO_BIN_EXE_edd-collector"));
+		let mut command = Command::from(eddington::command("collector"));
 		command
 			.env_clear()
 			.args([

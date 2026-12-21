@@ -41,12 +41,12 @@ parser/reducer versions. Rejected audits do not strip or repair grants.
 The existing operator executable composes the workflow:
 
 ```text
-edd-catalog-cli --database <isolated-edd-db> runtime commander configure --profile-file <private-profile.json> --role-file <private-roles.json>
-edd-catalog-cli --database <isolated-edd-db> runtime commander bootstrap --archive-dir <offline-raw-dir> --max-seconds 60
-edd-catalog-cli --database <isolated-edd-db> runtime commander new-generation
-edd-catalog-cli --database <isolated-edd-db> runtime commander rebuild --archive-dir <offline-raw-dir> --generation-id <new-id> --max-seconds 60
-edd-catalog-cli --database <isolated-edd-db> runtime commander activate --generation-id <new-id> [--expected-active <previous-id>]
-edd-catalog-cli --database <isolated-edd-db> runtime commander audit
+eddington catalog --database <isolated-edd-db> runtime commander configure --profile-file <private-profile.json> --role-file <private-roles.json>
+eddington catalog --database <isolated-edd-db> runtime commander bootstrap --archive-dir <offline-raw-dir> --max-seconds 60
+eddington catalog --database <isolated-edd-db> runtime commander new-generation
+eddington catalog --database <isolated-edd-db> runtime commander rebuild --archive-dir <offline-raw-dir> --generation-id <new-id> --max-seconds 60
+eddington catalog --database <isolated-edd-db> runtime commander activate --generation-id <new-id> [--expected-active <previous-id>]
+eddington catalog --database <isolated-edd-db> runtime commander audit
 ```
 
 Use an explicit operator connection to an isolated dedicated database. A profile
@@ -121,7 +121,7 @@ Acceptance:
 cargo test -p edd-commander
 cargo test -p edd-commander -- --ignored
 cargo test -p edd-runtime --test commander_profile -- --ignored
-cargo test -p edd-ingest-api --bins
+cargo test -p edd-ingest-api --lib
 ```
 
 The isolated proof uses 305 mixed legacy/batch records, a checkpoint interruption
@@ -187,7 +187,7 @@ quotas, free-space/RSS measurements or an adjustable live capacity policy.
 
 ## Explicit SQL API branch
 
-`edd-ingest-api --commander-sql-config /private/sql-api.json` selects the optional
+`eddington ingest-api --commander-sql-config /private/sql-api.json` selects the optional
 branch alongside the existing data directory, commander/collector IDs and three
 HTTP audience credential files. The config must be a private regular file without
 symlinks/hard links, at most 16 KiB. Its JSON fields are:

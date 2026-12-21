@@ -5,7 +5,7 @@ The sample query CLI can obtain its center from the authenticated local journal 
 With the journal server running on the Mac:
 
 ```sh
-cargo run -p edd-catalog-cli -- --database edda-dev search \
+cargo run -- catalog --database edda-dev search \
   --commander-server http://127.0.0.1:8733 \
   --token-file .eddington/reader.token --allow-insecure-http \
   --radius-ly 150 --material polonium
@@ -41,7 +41,7 @@ The catalog search remains a repeatable-read, read-only SQL transaction. Fetchin
 
 `cargo test -p edd-mcp-server --test commander_catalog -- --ignored` builds an
 isolated synthetic setup with the real journal server, catalog CLI and MCP
-binary. Build the sibling ingestion/projector/catalog binaries first as described
+binary. Build the `eddington` binary first as described
 in [Rust verification](RUST-VERIFICATION.md). The proof checks an old confirmed
 location with recent receipt, ignored planned target, newly confirmed movement,
 explicit partial/empty coverage, missing/explicit centers, separate credentials

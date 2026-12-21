@@ -57,6 +57,19 @@ jobs:
       - name: Check Bun dashboard
         run: mise run ui
 
+      - name: Check the Windows collector dependency graph
+        run: |
+          cargo tree --locked -p eddington --no-default-features --features collector --target x86_64-pc-windows-msvc -e normal,build --prefix none > collector.tree
+          if grep -E '^(sqlx|rmcp|axum) ' collector.tree; then exit 1; fi
+
+      # Building edd-ui needs Bun and the installed dashboard dependencies.
+      - name: Check the headless client dependency graph
+        run: |
+          cargo tree --locked -p eddington --no-default-features --features clients --target all -e normal,build --prefix none > clients.tree
+          grep -q '^edd-mcp-server ' clients.tree
+          grep -q '^edd-events-client ' clients.tree
+          if grep -E '^(edd-ui|edd-ingest-api|edd-collector) ' clients.tree; then exit 1; fi
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -77,6 +90,10 @@ jobs:
 
       - name: Install tools pinned in mise.toml
         uses: ./.github/actions/setup-mise
+
+      - name: Install dashboard build dependencies
+        working-directory: apps/edd-ui
+        run: bun install --frozen-lockfile
 
       - name: Restore Cargo cache
         id: cargo-cache
@@ -125,6 +142,10 @@ jobs:
 
       - name: Install tools pinned in mise.toml
         uses: ./.github/actions/setup-mise
+
+      - name: Install dashboard build dependencies
+        working-directory: apps/edd-ui
+        run: bun install --frozen-lockfile
 
       - name: Restore Cargo cache
         id: cargo-cache
@@ -180,11 +201,29 @@ jobs:
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
+  windows-collector:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and exercise the minimal collector
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'collector'
+          ./scripts/package-windows-collector.ps1 -OutputDirectory $out
+          & "$out/eddington.exe" collector --help
+          if ($LASTEXITCODE) { throw 'collector help failed' }
+          & "$out/eddington.exe" collector-admin --help
+          if ($LASTEXITCODE) { throw 'collector admin help failed' }
+
   # The "protect main" ruleset requires a check named `verify`. It passes only
   # when every job above passed, so the ruleset needs no update when jobs change.
   verify:
     if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    needs: [lint, clippy, test]
+    needs: [lint, clippy, test, windows-collector]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -193,6 +232,7 @@ jobs:
           LINT: ${{ needs.lint.result }}
           CLIPPY: ${{ needs.clippy.result }}
           TEST: ${{ needs.test.result }}
+          WINDOWS: ${{ needs.windows-collector.result }}
         run: |
           echo "lint=$LINT clippy=$CLIPPY test=$TEST"
-          test "$LINT" = success && test "$CLIPPY" = success && test "$TEST" = success
+          test "$LINT" = success && test "$CLIPPY" = success && test "$TEST" = success && test "$WINDOWS" = success

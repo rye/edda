@@ -173,8 +173,10 @@ impl MaterialAudit {
 	}
 }
 
-fn main() -> Result<()> {
-	let args = Args::parse();
+/// # Errors
+/// Returns configuration or operation errors from this command.
+pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args = Args::parse_from(input);
 	let files = journal_files(&args.journal_dir)?;
 	let mut projection = Projection {
 		parser_version: MATERIAL_NEUTRAL_PARSER_VERSION,

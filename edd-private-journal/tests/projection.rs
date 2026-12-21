@@ -1,20 +1,22 @@
 //! SQL/CLI/follow parity for the former Python private-projection harness.
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 mod support;
 use anyhow::{Result, ensure};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{process::Stdio, time::Duration};
 use support::{Archive, Temp, private_write, raw_record, record};
 use tokio::process::Command;
 
-fn command(binary: &Path, database: &str) -> Command {
-	let mut command = Command::new(binary);
+fn command(database: &str) -> Command {
+	let mut command = Command::from(eddington::command("journal-projector"));
 	command.args(["--database", database]);
 	command
 }
-async fn project(binary: &Path, database: &str, archive: &Archive, success: bool) -> Result<Value> {
-	let mut command = command(binary, database);
+async fn project(database: &str, archive: &Archive, success: bool) -> Result<Value> {
+	let mut command = command(database);
 	command
 		.arg("project")
 		.arg("--archive-dir")
@@ -56,10 +58,9 @@ async fn check_cursor(
 )]
 async fn exercise(database: &TestDatabase) -> Result<()> {
 	let temp = Temp::new("private-projection-rust")?;
-	let binary = support::binary("edd-journal-projector").await?;
 	let mut db = database.connect().await?;
 	for _ in 0..2 {
-		let mut migrate = command(&binary, database.name());
+		let mut migrate = command(database.name());
 		migrate.arg("migrate");
 		support::run(migrate, true).await?;
 	}
@@ -76,16 +77,16 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	archive.legacy(&entries[0])?;
 	archive.batch(&[entries[1].clone(), entries[3].clone()])?;
 	let hashes = archive.hashes()?;
-	let first = project(&binary, database.name(), &archive, true).await?;
+	let first = project(database.name(), &archive, true).await?;
 	ensure!(first["projected_through"] == "2" && first["waiting_for_sequence"] == "3");
 	check_cursor(&mut db, &archive, "2", 2).await?;
-	let again = project(&binary, database.name(), &archive, true).await?;
+	let again = project(database.name(), &archive, true).await?;
 	ensure!(
 		again["inserted"] == 0 && again["verified_existing"] == 2 && archive.hashes()? == hashes
 	);
 	check_cursor(&mut db, &archive, "2", 2).await?;
 	archive.batch(&[entries[2].clone()])?;
-	project(&binary, database.name(), &archive, true).await?;
+	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "4", 4).await?;
 	let address: String = sqlx::query_scalar(
 		"SELECT payload->>'SystemAddress' FROM edda_private.journal_event WHERE source_sequence=1",
@@ -101,11 +102,11 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	ensure!(delta == "3");
 	let before = std::fs::read(archive.legacy_path(1))?;
 	archive.legacy(&record(1,json!({"event":"Location","StarSystem":"Conflicting Rewrite","SystemAddress":42,"StarPos":[500,0,0]})))?;
-	project(&binary, database.name(), &archive, false).await?;
+	project(database.name(), &archive, false).await?;
 	check_cursor(&mut db, &archive, "4", 4).await?;
 	private_write(&archive.legacy_path(1), &before)?;
 	archive.batch(&[entries[4].clone()])?;
-	project(&binary, database.name(), &archive, true).await?;
+	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "5", 5).await?;
 	let malformed: (String, bool) = sqlx::query_as(
 		"SELECT parse_status,payload IS NULL FROM edda_private.journal_event WHERE source_sequence=5",
@@ -113,12 +114,12 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(malformed == ("malformed_json".into(), true));
-	project(&binary, database.name(), &archive, true).await?;
+	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "5", 5).await?;
 
 	// Real follow loop sees a newly atomically published source batch. Its
 	// database checkpoint, not stdout timing or SSE, is the authoritative proof.
-	let mut following = command(&binary, database.name());
+	let mut following = command(database.name());
 	following
 		.arg("project")
 		.arg("--archive-dir")
@@ -149,7 +150,7 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	.await??;
 	follow.start_kill()?;
 	tokio::time::timeout(Duration::from_secs(5), follow.wait()).await??;
-	project(&binary, database.name(), &archive, true).await?;
+	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "6", 6).await?;
 	let deltas: i64 = sqlx::query_scalar(
 		"SELECT count(*) FROM edda_private.journal_event WHERE event_kind='MaterialCollected'",
@@ -167,7 +168,7 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 		),
 	];
 	archive.batch(&special)?;
-	project(&binary, database.name(), &archive, true).await?;
+	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "9", 9).await?;
 	for stored in entries
 		.iter()
@@ -198,7 +199,7 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(huge);
-	let mut status = command(&binary, database.name());
+	let mut status = command(database.name());
 	status.args([
 		"status",
 		"--collector-id",
@@ -217,23 +218,23 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 		&uuid::Uuid::new_v4().to_string(),
 	)?;
 	other.legacy(&entries[0])?;
-	project(&binary, database.name(), &other, true).await?;
+	project(database.name(), &other, true).await?;
 	check_cursor(&mut db, &archive, "9", 10).await?;
 	ensure!(cursor(&mut db, &other).await? == "1");
 	let mut invalid = record(11, json!({"event":"SyntheticFuture"}));
 	invalid.record.event_id = "0".repeat(64);
 	let bad = archive.batch(&[record(10, json!({"event":"SyntheticFuture"})), invalid])?;
-	project(&binary, database.name(), &archive, false).await?;
+	project(database.name(), &archive, false).await?;
 	check_cursor(&mut db, &archive, "9", 10).await?;
 	std::fs::remove_file(bad)?;
-	project(&binary, database.name(), &archive, true).await?;
+	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "9", 10).await?;
 	archive.batch(&[
 		record(10, json!({"event":"SyntheticFuture"})),
 		record(11, json!({"event":"SyntheticFuture"})),
 	])?;
 	sqlx::query("ALTER TABLE edda_private.journal_event ADD CONSTRAINT synthetic_projection_failure CHECK(source_sequence<>11)").execute(&mut db).await?;
-	let failure = project(&binary, database.name(), &archive, false).await?;
+	let failure = project(database.name(), &archive, false).await?;
 	ensure!(
 		failure["stderr"]
 			.as_str()
@@ -247,7 +248,7 @@ async fn exercise(database: &TestDatabase) -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	let hashes = archive.hashes()?;
-	project(&binary, database.name(), &archive, true).await?;
+	project(database.name(), &archive, true).await?;
 	check_cursor(&mut db, &archive, "11", 12).await?;
 	ensure!(archive.hashes()? == hashes);
 	let rows = sqlx::query("SELECT collector_id,stream_id FROM edda_private.journal_stream")

@@ -33,9 +33,9 @@ receipt times, and transport gap only. Do not supply a context/inventory respons
 raw event or planned target. Keep the request file private operational data.
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- cache status
-cargo run --quiet -p edd-catalog-cli -- cache reconcile-interest --request-file reconciliation.json
-cargo run --quiet -p edd-catalog-cli -- cache interest-reconciliations --limit 20
+cargo run --quiet -- catalog cache status
+cargo run --quiet -- catalog cache reconcile-interest --request-file reconciliation.json
+cargo run --quiet -- catalog cache interest-reconciliations --limit 20
 ```
 
 The request is a strict JSON object with these fields:

@@ -153,13 +153,13 @@ Credentials remain in separate token files; TOML stores their paths only.
 From the repository root, after copying/editing the examples:
 
 ```sh
-cargo run -p edd-ingest-api
-cargo run -p edd-events-client
-cargo run -p edd-mcp-server
+cargo run -- ingest-api
+cargo run -- events
+cargo run -- mcp
 ```
 
 Use separate terminals for the API and event client. MCP normally runs under its
-host. Existing shell launchers still pass their explicit defaults; direct crate
+host. Existing shell launchers still pass their explicit defaults; direct
 launch is the simplest way to use TOML without launcher overrides.
 
 ### Upgrade notes
@@ -185,14 +185,14 @@ delete its state. The Mac API must be upgraded/restarted before snapshot uploads
 Run from the repository root in PowerShell:
 
 ```powershell
-cargo run --release -p edd-collector
+cargo run --release -p eddington --no-default-features --features collector -- collector
 ```
 
 For later updates, stop the collector with Ctrl-C, then:
 
 ```powershell
 git pull --ff-only
-cargo run --release -p edd-collector
+cargo run --release -p eddington --no-default-features --features collector -- collector
 ```
 
 Git leaves the ignored config and existing state/token files in place. Cargo
@@ -202,7 +202,7 @@ acceptance must still be verified on Gaspra; Mac tests do not establish those.
 ## Isolated verification
 
 ```sh
-cargo build -p edd-collector -p edd-ingest-api --bins
+cargo build -p eddington
 python3 scripts/check-companion-files.py --bin-dir /actual/cargo/target/debug
 ```
 

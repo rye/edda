@@ -1,6 +1,6 @@
 # Local Eddington MCP bridge
 
-`edd-mcp-server` defaults to a local **stdio** MCP adapter to the existing authenticated Eddington HTTP API. A compatible local MCP host starts this executable and communicates through stdin/stdout. This default opens no listening port or host configuration. The separately enabled [authenticated HTTP backend](MCP-HTTP.md) binds only to loopback for an explicitly configured client and trusted TLS proxy; existing launch defaults do not enable it.
+`eddington mcp` defaults to a local **stdio** MCP adapter to the existing authenticated Eddington HTTP API. A compatible local MCP host starts this executable and communicates through stdin/stdout. This default opens no listening port or host configuration. The separately enabled [authenticated HTTP backend](MCP-HTTP.md) binds only to loopback for an explicitly configured client and trusted TLS proxy; existing launch defaults do not enable it.
 
 The bridge uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk), pinned to [`rmcp` 3.7.0](https://docs.rs/rmcp/3.7.0/rmcp/) with server, schema/macros and stdio transport support. The dependency version was verified against primary SDK documentation on 25 October 2026. The proof exercises the legacy initialize lifecycle with protocol `2025-11-25`; the SDK performs version negotiation.
 
@@ -10,11 +10,11 @@ For remote access to the same tools, see [private stdio tunnel](PRIVATE-MCP-TUNN
 
 This example uses Claude Desktop on macOS. It assumes the Eddington API is already
 running at `http://127.0.0.1:8733` and its private-reader token file is available
-at `.eddington/reader.token` under the checkout root. Build both executables once from
+at `.eddington/reader.token` under the checkout root. Build the executable once from
 the repository root:
 
 ```sh
-cargo build --locked --target-dir target -p eddington -p edd-mcp-server
+cargo build --locked --target-dir target -p eddington
 ```
 
 In `~/Library/Application Support/Claude/claude_desktop_config.json`, add the
@@ -29,7 +29,6 @@ path to the checkout root.
 			"command": "/absolute/path/to/eddington/target/debug/eddington",
 			"args": [
 				"--workspace", "/absolute/path/to/eddington",
-				"--bin-dir", "/absolute/path/to/eddington/target/debug",
 				"mcp", "--", "--no-config"
 			]
 		}
@@ -51,7 +50,7 @@ synchronization state. Location can be unknown. If the bridge fails to start,
 check `~/Library/Logs/Claude/mcp-server-edwin.log` for stderr diagnostics.
 See the [Claude Desktop setup reference](https://py.sdk.modelcontextprotocol.io/get-started/real-host/#claude-desktop).
 
-Without `--bin-dir`, the Rust launcher starts `cargo run --quiet -p edd-mcp-server`. It takes settings from the shared connection profile, environment and local app configuration; `--no-config` skips automatic file selection (see [local launch](LOCAL-LAUNCH.md)). Its development fallbacks are the loopback API at `http://127.0.0.1:8733`, private-reader token file `.eddington/reader.token`, and an HTTP opt-in for that default server. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace/binary paths and literal argument forwarding.
+For development, `cargo run --quiet -- --workspace . mcp` builds and runs the same launcher. It takes settings from the shared connection profile, environment and local app configuration; `--no-config` skips automatic file selection (see [local launch](LOCAL-LAUNCH.md)). Its development fallbacks are the loopback API at `http://127.0.0.1:8733`, private-reader token file `.eddington/reader.token`, and an HTTP opt-in for that default server. It does not create a credential, start/restart the ingestion server or play audio. Its stdout is MCP JSON-RPC, so a terminal invocation waits for an MCP client rather than displaying a dashboard. Compiler errors and diagnostics use stderr. See [local launch](LOCAL-LAUNCH.md) for explicit workspace paths and literal argument forwarding.
 
 HTTPS is required unless HTTP is explicitly enabled for the trusted development LAN. HTTP does not encrypt the bearer token or private commander data. URLs cannot contain embedded credentials, query strings or fragments. Tokens are read from a bounded local file, never passed inline or printed. Redirects are disabled.
 
@@ -163,7 +162,7 @@ data. The synchronous result and coverage do not change after admission.
 The local helper uses `edda-dev` and `edda_material_reader`; override these with
 `EDDINGTON_CATALOG_DATABASE` and `EDDINGTON_CATALOG_USER`. A directly launched binary needs
 `--catalog-database NAME --catalog-user READER` to enable catalog reads. The
-operator configures the reader using `edd-catalog-cli --database edda-dev
+operator configures the reader using `eddington catalog --database edda-dev
 configure-reader` as the database owner. MCP rejects owner/admin and catalog-write credentials,
 uses two database connections, read-only repeatable-read transactions, a
 five-second SQL timeout and a nine-second query deadline. Optional admission has
@@ -182,7 +181,7 @@ Rust now verifies the actual MCP subprocess, real temporary ingestion API and
 catalog CLI against a disposable PostgreSQL catalog with a restricted reader:
 
 ```sh
-cargo build -p edd-ingest-api -p edd-journal-projector -p edd-catalog-cli
+cargo build -p eddington
 cargo test -p edd-mcp-server --test commander_catalog -- --ignored
 ```
 
@@ -263,7 +262,7 @@ API outputs are projected to tool-specific fields. Both `wait_for_events` and `r
 ## Synthetic proof
 
 ```sh
-cargo build -p edd-mcp-server
+cargo build -p eddington
 cargo test -p edd-mcp-server --test bridge_protocol
 ```
 

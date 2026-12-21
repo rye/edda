@@ -57,14 +57,14 @@ Names below are descriptive proposals; only Eddington itself is locked. Avoid my
 | [Domain](../domain/SPEC.md) | `edd-domain` | IDs, units, observation semantics, transport-safe primitives |
 | [Catalog](../catalog/SPEC.md) | `edd-catalog` | Public identity, coordinates, body/material projections, coverage |
 | [Sources](../sources/SPEC.md) | `edd-sources` (initial adapter crate) | Provider formats and normalization; separate source entry points |
-| [Ingestion](../ingestion/SPEC.md) | `edd-ingestion`, `edd-prepared-source`; `edd-importer` binary | Artifacts, bounded staging, durable jobs and import execution; shared prepared-extract format |
-| [Cache](../cache/SPEC.md) | `edd-cache`; `edd-cache-controller` binary | Demand admission, geographic priority, retention plans |
-| [Journal](../journal/SPEC.md) | `edd-journal`; `edd-collector` binary | Opaque journal line capture and durable transport |
-| [Commander](../commander/SPEC.md) | `edd-commander`, `edd-commander-state`, `edd-journal-archive`; `edd-ingest-api` binary | Private ordered acceptance/storage; pure reduction/checkpoint codecs and bounded raw-archive format |
+| [Ingestion](../ingestion/SPEC.md) | `edd-ingestion`, `edd-prepared-source`; `edd-importer` (`eddington import`) | Artifacts, bounded staging, durable jobs and import execution; shared prepared-extract format |
+| [Cache](../cache/SPEC.md) | `edd-cache`; `edd-cache-controller` (`eddington cache-controller`) | Demand admission, geographic priority, retention plans |
+| [Journal](../journal/SPEC.md) | `edd-journal`; `edd-collector` (`eddington collector`) | Opaque journal line capture and durable transport |
+| [Commander](../commander/SPEC.md) | `edd-commander`, `edd-commander-state`, `edd-journal-archive`; `edd-ingest-api` (`eddington ingest-api`) | Private ordered acceptance/storage; pure reduction/checkpoint codecs and bounded raw-archive format |
 | [Exploration](../exploration/SPEC.md) | `edd-exploration` | Private per-body scan facts and explained DSS suggestions |
 | [Events](../events/SPEC.md) | `edd-events`, `edd-event-narration`, `edd-events-client` | Private live fanout, event summaries and client actions |
 | [Search](../search/SPEC.md) | `edd-search` | Typed spatial queries, coverage-aware results |
-| [MCP](../mcp/SPEC.md) | `edd-mcp`; `edd-mcp-server` binary | Agent protocol, authentication, schemas, demand signaling |
+| [MCP](../mcp/SPEC.md) | `edd-mcp`; `edd-mcp-server` (`eddington mcp`) | Agent protocol, authentication, schemas, demand signaling |
 | [Runtime](../runtime/SPEC.md) | `edd-runtime`; shared `edd-pg-session`, `edd-http` | Composition, configuration, migrations and deployment; generic session checks and bounded HTTP serving mechanics |
 
 Journal transport envelope types must remain independent of game domain types so the collector does not require domain-parser updates.

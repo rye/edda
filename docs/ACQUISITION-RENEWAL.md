@@ -10,7 +10,7 @@ root and obtaining a fresh resource observation, an operator may add an overall
 execution budget to the existing command:
 
 ```sh
-cargo run --quiet -p edd-importer --bin edd-broad-scan -- \
+cargo run --quiet -- broad-scan \
   --database ISOLATED_OR_REVIEWED_DATABASE run \
   --input /measured/source/artifact.json.gz --artifact-sha256 EXPECTED_SHA256 \
   --output-dir /measured/source/new-report \

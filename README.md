@@ -25,6 +25,24 @@ schema and login names stay unchanged. No migration is required. The journal eve
 formats, restore markers and generation identifiers retain their original
 spellings so subscriptions and persisted data survive upgrades.
 
+## One CLI
+
+Install the pinned tools with `mise install`, then install the dashboard
+dependencies once with `(cd apps/edd-ui && bun install --frozen-lockfile)`.
+The default build embeds the React dashboard. Installed binaries need no Bun.
+
+```sh
+cargo run -- --help
+cargo run -- ingest-api --help
+cargo run -- ui --help
+cargo run -- galaxy --help
+```
+
+Run a component directly with its existing flags. For example, use
+`eddington galaxy --root PATH worker` for the projection worker. See the
+[dashboard build and flags](docs/UI-CLI.md), [shared configuration](docs/LOCAL-LAUNCH.md)
+and [collector-only package](docs/WINDOWS-COLLECTOR-BUILD.md).
+
 ## What it will do
 
 - Import known systems, bodies, and material composition from Spansh and EDSM.

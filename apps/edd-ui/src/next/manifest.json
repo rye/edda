@@ -1,0 +1,10 @@
+{
+	"id": "/events", "name": "Eddington Observatory", "short_name": "Observatory",
+	"start_url": "/backend/events", "scope": "/", "display": "standalone",
+	"theme_color": "#0c1622", "background_color": "#0c1622",
+	"icons": [
+		{ "src": "/dashboard/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+		{ "src": "/dashboard/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "/dashboard/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+	]
+}

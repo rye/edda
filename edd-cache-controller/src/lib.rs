@@ -1,3 +1,4 @@
+//! Private bounded cache demand and policy controller.
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_cache::http::InterestClient;
@@ -38,9 +39,13 @@ fn secret(path: PathBuf) -> Result<String> {
 	);
 	Ok(token.into())
 }
-#[tokio::main]
-async fn main() -> Result<()> {
-	let args = Args::parse();
+/// Runs the cache controller command line.
+/// `input` is the whole command line, including the program name.
+///
+/// # Errors
+/// Returns an error if the selected command fails.
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args = Args::parse_from(input);
 	ensure!(
 		args.bind.ip().is_loopback(),
 		"initial controller binds to loopback; protected remote transport requires the deployment implementation"

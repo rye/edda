@@ -2,6 +2,8 @@
 #![cfg(unix)]
 #[path = "sql_process_support/construction.rs"]
 mod construction;
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 #[path = "sql_process_support/history_replay.rs"]
 mod history_replay;
 #[path = "sql_process_support/parser_upgrade.rs"]
@@ -276,7 +278,7 @@ impl Fixture {
 		})
 	}
 	fn command(&self, config: &Path) -> Command {
-		let mut command = Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"));
+		let mut command = eddington::command("ingest-api");
 		if let Some(maximum) = self.source_max_age_seconds {
 			command
 				.arg("--private-source-max-age-seconds")

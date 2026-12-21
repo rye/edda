@@ -30,7 +30,7 @@ or default operational budgets:
 ```
 
 ```sh
-edd-catalog-cli --database <dedicated-database> cache watermark-select \
+eddington catalog --database <dedicated-database> cache watermark-select \
   --tier body-materials --limits-file <private-limits-file>
 ```
 

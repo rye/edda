@@ -5,7 +5,7 @@ directory, set the Mac address and existing Windows paths, then run from the
 repository root:
 
 ```powershell
-cargo run --release -p edd-collector
+cargo run --release -p eddington --no-default-features --features collector -- collector
 ```
 
 The collector also captures the game's companion JSON files, including market
@@ -18,8 +18,8 @@ The collector forwards complete source lines without parsing game events. It has
 Build on the Windows PC with Rust installed:
 
 ```powershell
-cargo build --release -p edd-collector
-.\target\release\edd-collector.exe `
+cargo build --release -p eddington --no-default-features --features collector
+.\target\release\eddington.exe collector `
   --server https://YOUR-LAPTOP-CERTIFICATE-NAME:8733 `
   --collector-id game-pc `
   --journal-dir "$env:USERPROFILE\Saved Games\Frontier Developments\Elite Dangerous" `
@@ -34,7 +34,7 @@ Keep the state directory across testing and restarts. It holds stable collector/
 Transient retries now use capped exponential jitter. A per-record server
 rejection persists one bounded diagnostic report and blocks capture/upload
 until an explicit matching retry; raw records remain in the spool. The Rust
-`edd-collector-admin` provides offline status and retry without changing bytes
+`eddington collector-admin` provides offline status and retry without changing bytes
 or sequences. It also provides durable offline `pause` and `resume`: stop the
 collector first, then pause its existing state. A paused startup exits without
 reading credentials, capturing lines or sending HTTP; resume does not clear

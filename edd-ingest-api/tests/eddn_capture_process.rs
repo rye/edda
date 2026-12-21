@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "../../edd-test-support/src/eddington.rs"]
+mod eddington;
 use anyhow::{Context, Result, ensure};
 use edd_eddn::spool::{Reader, initialize};
 use flate2::{Compression, write::ZlibEncoder};
@@ -191,7 +193,7 @@ max_record_bytes = 1024
 "#
 		),
 	)?;
-	Ok(Command::new(env!("CARGO_BIN_EXE_edd-ingest-api"))
+	Ok(Command::from(eddington::command("ingest-api"))
 		.arg("--config")
 		.arg(config)
 		.current_dir(dir)

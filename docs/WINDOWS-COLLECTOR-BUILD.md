@@ -12,14 +12,14 @@ powershell -File .\scripts\package-windows-collector.ps1 `
 
 Run from the complete source bundle/checkout on a Windows x64 machine with Rust,
 the `x86_64-pc-windows-msvc` target, and Visual Studio C++ build tools installed.
-The command builds both release executables with `Cargo.lock`, runs native
+The command builds the collector-only `eddington.exe` release executable with `Cargo.lock`, runs native
 collector library tests, and creates a ZIP with executable/document hashes,
 compiler metadata and the lockfile digest. Existing output paths are refused.
 Cargo may download dependencies. The script never installs or starts a collector,
 reads credentials/journals/state, or changes certificate trust. Its execution on
 Windows remains pending; a source ZIP is not a built release.
 
-After building, verify both executable hashes and help commands on Windows,
+After building, verify the executable hash and the `collector` and `collector-admin` help commands on Windows,
 then perform the separate credential/TLS and LAN receipt checks before replacing
 the existing installation. Preserve its collector state directory. Crash,
 power-loss, ACL, long-outage and gameplay-performance acceptance remain manual.
@@ -35,6 +35,6 @@ repository Windows cross-build support was found.
 The active compiler was `rustc 1.100.0-beta.7 (fd8e211ae 2026-10-17)`, with
 `aarch64-apple-darwin` as its host. No toolchain was installed, no credentials were
 read and no live collector or service was changed. A Windows x64 Rust target and
-compatible linker/toolchain are required before `edd-collector.exe` and
-`edd-collector-admin.exe` can be built, hashed and packaged. Source files are not
+compatible linker/toolchain are required before the collector
+executable can be built, hashed and packaged. Source files are not
 a substitute for that release artifact.

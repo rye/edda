@@ -11,7 +11,7 @@ load_database_env
 cd "$RUN_ROOT"
 mkdir -p tmp
 export TMPDIR="$RUN_ROOT/tmp"
-SYNC=$BIN_DIR/edd-galaxy-sync
+EDDINGTON=$BIN_DIR/eddington
 
 step() {
 	name=$1
@@ -79,20 +79,20 @@ rm -f import.pid
 rmdir .bin-transition
 transition=
 
-[ -f "$ROOT/scope.json" ] || step init "$SYNC" --root "$ROOT" init
-step migrate "$SYNC" --root "$ROOT" migrate
+[ -f "$ROOT/scope.json" ] || step init "$EDDINGTON" galaxy --root "$ROOT" init
+step migrate "$EDDINGTON" galaxy --root "$ROOT" migrate
 # Intentional whitespace-separated arguments, with globbing disabled.
 # shellcheck disable=SC2086
-step configure-scope "$SYNC" --root "$ROOT" configure-scope $SCOPE_ARGS
+step configure-scope "$EDDINGTON" galaxy --root "$ROOT" configure-scope $SCOPE_ARGS
 [ -f "$ROOT/artifacts/$ARTIFACT_KEY.complete.json" ] ||
-	step adopt "$SYNC" --root "$ROOT" adopt --manifest "$MANIFEST" --input "$SOURCE_DUMP"
+	step adopt "$EDDINGTON" galaxy --root "$ROOT" adopt --manifest "$MANIFEST" --input "$SOURCE_DUMP"
 [ -f "$ROOT/storage-budget.json" ] ||
-	step configure-budget "$SYNC" --root "$ROOT" --database-volume "$DATA_VOLUME" \
+	step configure-budget "$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATA_VOLUME" \
 		--disk-reserve-bytes "$DISK_RESERVE_BYTES" configure-budget --manifest "$MANIFEST" --disk-floor-only
 
 say "import start"
 # shellcheck disable=SC2086
-"$SYNC" --root "$ROOT" --database-volume "$DATA_VOLUME" --disk-reserve-bytes "$DISK_RESERVE_BYTES" \
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$DATA_VOLUME" --disk-reserve-bytes "$DISK_RESERVE_BYTES" \
 	${TELEMETRY_ARGS:-} import --manifest "$MANIFEST" >> "$RUN_ROOT/run.log" 2>&1 &
 child=$!
 printf '%s\n' "$child" > import.pid

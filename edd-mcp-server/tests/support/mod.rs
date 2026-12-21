@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+#[path = "../../../edd-test-support/src/eddington.rs"]
+pub mod eddington;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Stdio, time::Duration};
@@ -27,7 +29,7 @@ impl Client {
 		catalog: Option<(&str, &str)>,
 		extra: &[&str],
 	) -> Result<Self> {
-		let mut command = Command::new(env!("CARGO_BIN_EXE_edd-mcp-server"));
+		let mut command = Command::from(eddington::command("mcp"));
 		command
 			.args(["--server", server, "--allow-insecure-http", "--token-file"])
 			.arg(token);

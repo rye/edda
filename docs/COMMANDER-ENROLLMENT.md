@@ -6,7 +6,7 @@ operator command enrolls those identities after profile setup. Service startup
 never enrolls a login, migrates SQL, or repairs grants.
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- runtime commander authorize-login \
+cargo run --quiet -- catalog runtime commander authorize-login \
   --login edd_private_reader_service --capability reader \
   --expected-profile-id PROFILE_UUID
 ```
@@ -67,7 +67,7 @@ Windows ACLs, or a live credential migration.
 ## Read-only existing-login audit
 
 ```sh
-cargo run --quiet -p edd-catalog-cli -- runtime commander audit-login \
+cargo run --quiet -- catalog runtime commander audit-login \
   --login edd_private_reader_service --capability reader \
   --expected-profile-id PROFILE_UUID
 ```

@@ -1,3 +1,4 @@
+//! Durable import work queue command line.
 use anyhow::{Result, ensure};
 use clap::Parser;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
@@ -11,13 +12,18 @@ struct Args {
 	#[arg(long)]
 	allow_operator_credentials_for_development: bool,
 	#[command(flatten)]
-	resources: edd_importer::acquisition::ResourceOptions,
+	resources: crate::acquisition::ResourceOptions,
 	#[command(subcommand)]
 	command: edd_ingestion::operator::Command,
 }
-#[tokio::main]
-async fn main() -> Result<()> {
-	let args = Args::parse();
+
+/// Runs the durable import work command line.
+/// `input` is the whole command line, including the program name.
+///
+/// # Errors
+/// Returns an error if the selected command fails.
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args = Args::parse_from(input);
 	ensure!(
 		!["postgres", "template0", "template1"].contains(&args.database.as_str()),
 		"use a dedicated Eddington database"
@@ -27,7 +33,7 @@ async fn main() -> Result<()> {
 		edd_ingestion::operator::Command::Register { .. }
 	) && !args.resources.allow_unmeasured_resources_for_development;
 	let mut db = if measured_registration {
-		edd_importer::acquisition::connect(&args.database).await?
+		crate::acquisition::connect(&args.database).await?
 	} else {
 		PgConnection::connect_with(
 			&PgConnectOptions::new()
@@ -51,8 +57,7 @@ async fn main() -> Result<()> {
 			if !args.resources.allow_unmeasured_resources_for_development =>
 		{
 			edd_ingestion::require_measured_source(&mut db, &extract_dir).await?;
-			let guard =
-				edd_importer::acquisition::begin(&mut db, &args.resources, &extract_dir).await?;
+			let guard = crate::acquisition::begin(&mut db, &args.resources, &extract_dir).await?;
 			edd_ingestion::validate_acquisition(&mut db, &guard).await?;
 			let source =
 				edd_ingestion::PreparedSource::inspect_with_check(guard.source_target(), || {

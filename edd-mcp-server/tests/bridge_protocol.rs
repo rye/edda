@@ -5,7 +5,6 @@ use anyhow::{Context, Result, ensure};
 use bridge_check::Client;
 use serde_json::{Value, json};
 use std::{
-	path::Path,
 	sync::{Arc, Mutex},
 	time::{Duration, Instant},
 };
@@ -323,8 +322,8 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 	}
 	json_response(&mut socket, "200 OK", value).await
 }
-fn binary() -> &'static Path {
-	Path::new(env!("CARGO_BIN_EXE_edd-mcp-server"))
+fn mcp() -> tokio::process::Command {
+	support::eddington::command("mcp").into()
 }
 async fn call(client: &mut Client, name: &str, args: Value) -> Result<Value> {
 	let value = client.call(name, args, DEADLINE).await?;
@@ -343,7 +342,7 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
 -> Result<()> {
 	let server = Server::start(Mode::MalformedTimes).await?;
 	let token = support::TemporaryToken::new(SECRET)?;
-	let mut client = Client::start(binary(), &server.url, &token.0, true).await?;
+	let mut client = Client::start(mcp(), &server.url, &token.0, true).await?;
 	let context = call(&mut client, "get_commander_context", json!({})).await?;
 	ensure!(
 		context["confirmed_location"]["observed_at"].is_null()
@@ -387,7 +386,7 @@ async fn malformed_private_source_times_and_large_body_ids_are_normalized_by_the
 async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Result<()> {
 	let server = Server::start(Mode::Normal).await?;
 	let token = support::TemporaryToken::new(SECRET)?;
-	let mut client = Client::start(binary(), &server.url, &token.0, true).await?;
+	let mut client = Client::start(mcp(), &server.url, &token.0, true).await?;
 	let discovery = client.result("tools/list", json!({}), DEADLINE).await?;
 	bridge_check::validate_discovery(&discovery)?;
 	let depot=call(&mut client,"get_construction_depot",json!({"market_id":"4397861635","commodity":"structuralregulators","at_time":"2026-10-31T22:46:30Z"})).await?;
@@ -582,7 +581,7 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	));
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("wrong-synthetic-reader-token")?;
-	let mut client = Client::start(binary(), &server.url, &wrong.0, true).await?;
+	let mut client = Client::start(mcp(), &server.url, &wrong.0, true).await?;
 	let failure = client
 		.request(
 			"tools/call",
@@ -610,7 +609,7 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 async fn explicit_read_wait_workflow_is_one_bounded_sanitized_operation() -> Result<()> {
 	let server = Server::start(Mode::Normal).await?;
 	let token = support::TemporaryToken::new(SECRET)?;
-	let report = bridge_check::read_once(binary(), &server.url, &token.0, true, 1).await?;
+	let report = bridge_check::read_once(mcp(), &server.url, &token.0, true, 1).await?;
 	ensure!(
 		report["status"] == "passed"
 			&& report["tools"] == bridge_check::TOOLS.len()
@@ -671,7 +670,7 @@ async fn redirects_and_body_frame_contract_limits_fail_without_forwarding_secret
 		(Mode::OversizedCompactResult, "limit"),
 	] {
 		let server = Server::start(mode).await?;
-		let mut client = Client::start(binary(), &server.url, &token.0, true).await?;
+		let mut client = Client::start(mcp(), &server.url, &token.0, true).await?;
 		let failure = client
 			.request(
 				"tools/call",
@@ -692,7 +691,7 @@ async fn redirects_and_body_frame_contract_limits_fail_without_forwarding_secret
 		"redirect forwarded the private-reader credential"
 	);
 	let server = Server::start(Mode::Normal).await?;
-	let mut client = Client::start(binary(), &server.url, &token.0, true).await?;
+	let mut client = Client::start(mcp(), &server.url, &token.0, true).await?;
 	for (kind, reason) in [
 		("BadReadyTest", "contract mismatch"),
 		("NoReadyTest", "omitted ready"),

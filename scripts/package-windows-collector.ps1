@@ -35,15 +35,13 @@ try {
         $SourceRevision = & git rev-parse HEAD
         if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source revision.' }
     }
-    & cargo build --locked --release --target $Target -p edd-collector --bins
+    & cargo build --locked --release --target $Target -p eddington --no-default-features --features collector
     if ($LASTEXITCODE -ne 0) { throw 'Collector build failed; check target and MSVC build tools.' }
     & cargo test --locked --target $Target -p edd-collector --lib
     if ($LASTEXITCODE -ne 0) { throw 'Native collector unit tests failed.' }
     $BinaryDirectory = Join-Path $Metadata.target_directory "$Target/release"
     New-Item -ItemType Directory -Path $Output | Out-Null
-    foreach ($Name in @('edd-collector.exe', 'edd-collector-admin.exe')) {
-        Copy-Item -LiteralPath (Join-Path $BinaryDirectory $Name) -Destination $Output
-    }
+    Copy-Item -LiteralPath (Join-Path $BinaryDirectory 'eddington.exe') -Destination $Output
     Copy-Item -LiteralPath (Join-Path $Repository 'edd-collector/README.md') -Destination (Join-Path $Output 'COLLECTOR.md')
     Copy-Item -LiteralPath (Join-Path $Repository 'docs/DIRECT-TLS.md') -Destination $Output
     Copy-Item -LiteralPath (Join-Path $Repository 'docs/COLLECTOR-RECOVERY.md') -Destination $Output

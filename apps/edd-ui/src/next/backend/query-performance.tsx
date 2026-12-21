@@ -8,13 +8,13 @@ import { FeedStatus, Metrics } from "../shared";
 
 /** What to do when the feed has no report at all. */
 const feedRemedies: Record<string, string> = {
-	migration_required: "The query performance tables are missing. Run edd-galaxy-sync migrate, then restart the maintain service.",
+	migration_required: "The query performance tables are missing. Run eddington galaxy migrate, then restart the maintain service.",
 	permission_required: "The dashboard's database login cannot read the report. Grant it USAGE on the edda_galaxy schema and SELECT on its query_* tables.",
 	not_configured: "The dashboard has no database connection, so it cannot read the report.",
 };
 /** What to do about a collector that is not collecting. */
 const stateRemedies: Record<string, string> = {
-	never_ran: "The collector has not run yet. It runs inside edd-galaxy-sync maintain; restart that service if it predates this feature.",
+	never_ran: "The collector has not run yet. It runs inside eddington galaxy maintain; restart that service if it predates this feature.",
 	starting: "The collector is measuring its first window since it started. Statement results appear when it ends.",
 	extension_missing: "The pg_stat_statements extension is not installed in this database. A superuser can create it.",
 	extension_outdated: "Collection needs PostgreSQL 17 or later and pg_stat_statements 1.11 or later. After a server upgrade, a superuser can update the extension.",
@@ -83,7 +83,7 @@ export function QueryPerformance({ data, status }: { data?: QueryPerformanceFeed
 function Collector({ report: { collector, storage, finding_counts: counts, hours, windows } }: { report: QueryReport }) {
 	const notes = [
 		// An old state says nothing about what the collector is doing now.
-		stopped(collector) ? `The collector last reported ${ago(collector.age_seconds)}. Check that edd-galaxy-sync maintain is running.`
+		stopped(collector) ? `The collector last reported ${ago(collector.age_seconds)}. Check that eddington galaxy maintain is running.`
 			: stateRemedies[collector.state],
 		collector.detail,
 		Number(collector.omitted_statements) > 0

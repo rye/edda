@@ -1,6 +1,6 @@
 # Query performance
 
-`edd-galaxy-sync` records which SQL statements use the galaxy database, which
+`eddington galaxy` records which SQL statements use the galaxy database, which
 component sends them, and what looks wrong. It stores five-minute windows and
 findings in `edda_galaxy`, and prints them with `performance report`.
 
@@ -11,7 +11,7 @@ database.
 ## Set up
 
 Collection needs PostgreSQL 17 or later and the `edda_galaxy` schema
-(`edd-galaxy-sync migrate`). Without the extension, the session and table rules
+(`eddington galaxy migrate`). Without the extension, the session and table rules
 still work and the report says what is missing.
 
 ### Server settings
@@ -70,9 +70,9 @@ the restricted galaxy reader.
 ## Read the report
 
 ```sh
-edd-galaxy-sync performance report
-edd-galaxy-sync performance report --rule slow_statement --hours 4
-edd-galaxy-sync performance report --format json --limit 100
+eddington galaxy performance report
+eddington galaxy performance report --rule slow_statement --hours 4
+eddington galaxy performance report --format json --limit 100
 ```
 
 It prints the collector's state, open findings with the most severe first, and
@@ -134,7 +134,7 @@ refused in the last window; they keep their earlier findings.
 
 ### Components
 
-Each `edd-galaxy-sync` command sets its own `application_name`, for example
+Each `eddington galaxy` command sets its own `application_name`, for example
 `edd-eddn-worker`, `edd-spansh-maintain`, `edd-backfill-stations` or
 `edd-explorer-tiles`. A name in the database URL or in `PGAPPNAME` takes
 precedence; keep the `edd-` prefix.

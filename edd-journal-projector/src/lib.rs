@@ -1,3 +1,4 @@
+//! Opt-in private journal archive to PostgreSQL mirror.
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use edd_private_journal::ArchiveIndex;
@@ -43,9 +44,13 @@ enum Command {
 	},
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-	let args = Args::parse();
+/// Runs the journal projector command line.
+/// `input` is the whole command line, including the program name.
+///
+/// # Errors
+/// Returns an error if the selected command fails.
+pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
+	let args = Args::parse_from(input);
 	ensure!(
 		!["postgres", "template0", "template1"].contains(&args.database.as_str()),
 		"use a dedicated Eddington database"

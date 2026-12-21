@@ -85,6 +85,7 @@ new default startup refuses shared collector/reader credentials.
 | `get_exploration_opportunities` | none | Up to 100 private biological candidates, evidence timestamps and uncertainty |
 | `wait_for_events` | `types`, optional `timeout_seconds` and `max_events` | One bounded, caller-initiated live event wait; compact confirmations only |
 | `recent_commander_events` | Optional `after`, `types`, `limit` | Compact confirmations from the recent in-memory event window, with `next_after`, `has_more`, and explicit cursor gaps |
+| `nearby_eddn_events` | Optional `scope` (`nearby`/`all`), `radius_ly`, `after` with `source` | Compact public EDDN observations acknowledged by the galaxy worker near the last confirmed position, with source times, distances, a `{after, source}` cursor, gaps and distinct `busy`, `unavailable`, `not_configured` and `position_unknown` states |
 | `search_bodies` | `material`, filters, optional `radius_ly`, `limit`, one of `center_ly`/`center_system_address`/`center_system_name`, `request_hydration` | Retained composition candidates, public center resolution, provenance, partial coverage and optional background-demand receipt |
 | `get_system` | One of `system_address`, `system_name`, or `provider`/`provider_key`; optional `limit` | Exact public identity resolution, ambiguous alternatives, bounded bodies and source evidence |
 | `get_body` | `system_address`, `game_body_id` | Public retained attributes, materials, unknowns or an unavailable identity stub |
@@ -253,9 +254,58 @@ Events without confirmations can leave a page with fewer rows while
 `next_after` still advances. The bridge's 256 KiB result cap can apply when
 a single sequence group exceeds the requested page limit.
 
+### Nearby EDDN events
+
+`nearby_eddn_events` reads the reader-authenticated dashboard inspector,
+`GET /v1/dashboard/eddn`, described in the
+[event dashboard](EVENT-DASHBOARD.md#eddn-inspector). It opens no stream and
+changes nothing. Rows are public EDDN observations the galaxy worker has
+acknowledged, not database insertions and not the commander's own actions.
+
+`scope` is `nearby` (default) or `all`; `radius_ly` is 1–500 and defaults to
+50. Nearby distances are measured from the commander's last confirmed
+position, which the result names in `filter`. Without `after`, a local
+spool starts at its current acknowledgment and returns no rows, while a
+database copy published by a worker on another host returns up to its 128
+most recent retained rows. Pass both `next.after` and `next.source` to page
+forward: the tool refuses `after` without `source`, because the route
+starts a different source afresh instead of applying a foreign cursor. When
+that happens the result sets `source_changed` and `gap`. `gap` also reports
+a cursor reset and acknowledged records that could not be read, with the
+route's reasons. Filtered rows still advance the cursor, so a page can be
+empty while `has_more` is true.
+
+Each row keeps the sequence and game identifiers as decimal strings, kind,
+the message's own timestamp as `observed_at`, system, station, market and
+body identity, distance, position basis and the worker's classification.
+`gateway_received_at` is when the EDDN gateway received the message, taken
+from the envelope header when it is a valid RFC 3339 time of at most 40
+bytes; otherwise it is absent. Public rows have no commander-side receipt
+time. The system name comes from `StarSystem`, `SystemName`, `systemName`
+or `System`, whichever the schema uses. Message bodies, uploader envelopes, worker
+outcome reports and the worker's host and spool path are not returned. Text
+fields are cut to 96 serialized bytes and end in `…` when shortened. The
+route can return up to 4 MiB for one page, because it carries the message
+and envelope; the tool reads up to that and returns a page of at most 128
+rows in well under 256 KiB. The route's 128-row page always fits, so the
+next rule is a defense against a future route change: if a page exceeds
+the row budget, the tool
+returns the rows that fit, sets `compacted_page`, and stops `next.after` at
+the last returned row so the next call rereads the rest. Skip counts in
+`gap` then describe the whole scanned range and can be reported again.
+
+`state` is `available`, `position_unknown` (no confirmed position in nearby
+scope), `not_configured` (no spool or worker status, or a pending
+migration, with the route's `code`), `busy` (HTTP 429, a full store or
+commander read pool, or a full bridge slot; retry later) or `unavailable`
+(the inspector, store, commander reader or transport failed or timed out,
+or a successful response could not be read). Only known machine codes are
+relayed; others become `http_429` or `http_503`. A refused credential, an
+invalid request and other HTTP statuses are tool errors, not states.
+
 ## Bounds and privacy
 
-The bridge allows two concurrent tool executions, uses eight-second ordinary HTTP deadlines, caps ordinary HTTP JSON bodies and SSE frames at 1 MiB, permits up to 4 MiB for companion-file envelopes before paging, caps cumulative event-wait input at 4 MiB, and caps each compact MCP result payload at 256 KiB. Cancellation drops in-flight HTTP/SSE work. Oversized results fail clearly rather than returning falsely complete data.
+The bridge allows two concurrent tool executions, uses eight-second ordinary HTTP deadlines, caps ordinary HTTP JSON bodies and SSE frames at 1 MiB, permits up to 4 MiB for companion-file envelopes before paging and for one EDDN inspector page, caps cumulative event-wait input at 4 MiB, and caps each compact MCP result payload at 256 KiB. Cancellation drops in-flight HTTP/SSE work. Oversized results fail clearly rather than returning falsely complete data.
 
 API outputs are projected to tool-specific fields. Both `wait_for_events` and `recent_commander_events` return IDs, sequence, kind, bounded formatter summaries, and observation/receipt metadata. Chat, friends, and unknown events get kind-level confirmations. Raw journal payloads stay in the reader-scoped API and never enter either tool result. Error response bodies are withheld. Planetary composition, biological candidates and reported footfall remain evidence rather than guaranteed sites, yields or bonuses.
 

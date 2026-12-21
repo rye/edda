@@ -170,6 +170,30 @@ pub(crate) async fn find_ordered(
 	.await
 }
 
+/// Finds bodies with a ring hotspot of the first signal, the body with the best
+/// matching ring first. A ring is better with more hotspots of the signal, then
+/// with more hotspots of others on the same ring; nearer breaks ties. Because a
+/// body ranks as its best ring, the best `limit` rings are on the best `limit`
+/// bodies.
+pub(crate) async fn find_by_best_ring(
+	db: &mut PgConnection,
+	search: &BodySearch,
+	near: &Near,
+	time: Duration,
+) -> Result<Found> {
+	let filter = Filter::new(db, search).await?;
+	let rank = filter.ring_rank()?;
+	let limit = i64::try_from(near.limit)?;
+	walk(db, near, Best::Ranked, time, |shell| {
+		filter.statement(&rank, limit, shell)
+	})
+	.await
+}
+
+/// How much more one hotspot of the signal counts than one of another mineral on
+/// the same ring. Others count at most one less, so they only break ties.
+pub(crate) const RING_KEY: i64 = 1000;
+
 /// Refuses what cannot be answered, before anything is read.
 fn check(search: &BodySearch) -> Result<()> {
 	ensure!(
@@ -246,6 +270,37 @@ impl Filter {
 				)
 			}
 		})
+	}
+
+	/// SQL for the key of the best ring of a body `b` with the first signal, as in
+	/// [`find_by_best_ring`]. Only rings that the filters accept count.
+	fn ring_rank(&self) -> Result<String> {
+		let (signal, filter) = self
+			.signals
+			.first()
+			.ok_or_else(|| refuse("name a mineral to rank rings by"))?;
+		let most_others = RING_KEY - 1;
+		let mut rank = format!(
+			"(SELECT coalesce(max(coalesce(g.count, 0)::float8 * {RING_KEY} + least((SELECT coalesce(sum(o.count), 0)
+					FROM galaxy.body_signal AS o WHERE o.system_address = g.system_address
+						AND o.body_id = g.body_id AND o.ring = g.ring AND o.signal <> g.signal), {most_others})), 0)
+				FROM galaxy.body_signal AS g WHERE g.system_address = b.system_address
+					AND g.body_id = b.body_id AND g.ring > 0 AND g.signal = {signal}"
+		);
+		if let Some(least) = filter.min_count {
+			let _ = write!(rank, " AND g.count >= {least}");
+		}
+		if !self.rings.is_empty() {
+			let classes: Vec<_> = self.rings.iter().map(ToString::to_string).collect();
+			let _ = write!(
+				rank,
+				" AND EXISTS (SELECT FROM galaxy.ring AS r WHERE r.system_address = g.system_address
+					AND r.body_id = g.body_id AND r.ordinal = g.ring AND r.class = ANY('{{{}}}'::smallint[]))",
+				classes.join(",")
+			);
+		}
+		rank.push(')');
+		Ok(rank)
 	}
 
 	fn statement(&self, rank: &str, limit: i64, shell: &Shell) -> QueryBuilder<Postgres> {
@@ -508,7 +563,7 @@ pub(crate) fn answer(f: &str) -> String {
 			'materials_percent', nullif(jsonb_strip_nulls(jsonb_build_object({materials})), '{{}}'),
 			'rings', (SELECT jsonb_agg(jsonb_build_object('ordinal', r.ordinal, 'name', r.name,
 					'class', {ring_class}, 'mass_mt', r.mass_mt, 'inner_radius_km', r.inner_radius_km,
-					'outer_radius_km', r.outer_radius_km) ORDER BY r.ordinal)
+					'outer_radius_km', r.outer_radius_km, 'signals_at', r.signals_at) ORDER BY r.ordinal)
 				FROM galaxy.ring AS r WHERE r.system_address = b.system_address AND r.body_id = b.body_id),
 			'signals', (SELECT jsonb_agg(jsonb_build_object('name', {signal}, 'count', g.count,
 					'ring', nullif(g.ring, 0)) ORDER BY g.ring, g.signal)
@@ -592,6 +647,49 @@ mod tests {
 		})
 		.unwrap();
 		check(&BodySearch::default()).unwrap();
+	}
+
+	fn ring_filter(min_count: Option<i16>, rings: Vec<i16>) -> Filter {
+		let signal = SignalFilter {
+			name: "platinum".into(),
+			min_count,
+			include_unconfirmed: false,
+		};
+		Filter {
+			search: BodySearch::default(),
+			codes: [
+				("class", vec![]),
+				("atmosphere", vec![]),
+				("volcanism", vec![]),
+				("terraforming", vec![]),
+				("reserve", vec![]),
+			],
+			rings,
+			materials: vec![],
+			signals: vec![(42, signal)],
+		}
+	}
+
+	#[test]
+	fn a_body_ranks_as_its_best_matching_ring() {
+		let rank = ring_filter(None, vec![]).ring_rank().unwrap();
+		assert!(rank.contains("g.ring > 0 AND g.signal = 42"), "{rank}");
+		assert!(rank.contains(&format!("* {RING_KEY} + least(")), "{rank}");
+		assert!(
+			rank.contains("o.ring = g.ring AND o.signal <> g.signal"),
+			"{rank}"
+		);
+		assert!(!rank.contains("g.count >="), "{rank}");
+		assert!(!rank.contains("r.class"), "{rank}");
+		let rank = ring_filter(Some(2), vec![1, 3]).ring_rank().unwrap();
+		assert!(rank.contains("g.count >= 2"), "{rank}");
+		assert!(
+			rank.contains("r.class = ANY('{1,3}'::smallint[])"),
+			"{rank}"
+		);
+		let mut none = ring_filter(None, vec![]);
+		none.signals.clear();
+		assert!(none.ring_rank().is_err());
 	}
 
 	#[test]

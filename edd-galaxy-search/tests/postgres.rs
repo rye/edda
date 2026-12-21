@@ -8,11 +8,12 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_search::{
 	BatchRead, BodyCount, BodyOrder, BodySearch, ChangeSearch, DEFAULT_TIME, FarmingOrder,
-	HistorySearch, HotspotSearch, MarketOrder, MarketSearch, MaterialFilter, MaterialSearch,
-	ModuleFilter, Near, Pad, Refused, Side, SignalFilter, StationRead, StationSearch, SystemRead,
-	SystemSearch, TradeSearch, Trader, find_bodies, find_changes, find_hotspots, find_markets,
-	find_material_farms, find_materials, find_stations, find_systems, find_trades, list_terms,
-	positions, read_batch, read_history, read_station, read_system, read_systems,
+	HistorySearch, HotspotAnswer, HotspotSearch, MarketOrder, MarketSearch, MaterialFilter,
+	MaterialSearch, ModuleFilter, Near, Pad, Refused, Side, SignalFilter, StationRead,
+	StationSearch, SystemRead, SystemSearch, TradeSearch, Trader, find_bodies, find_changes,
+	find_hotspot_rings, find_hotspots, find_markets, find_material_farms, find_materials,
+	find_stations, find_systems, find_trades, list_terms, positions, read_batch, read_history,
+	read_station, read_system, read_systems, search_hotspots,
 };
 use edd_galaxy_store::{Writer, install};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -656,6 +657,67 @@ async fn markets_pair_and_rank() -> Result<()> {
 			.await
 			.is_err()
 	);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn hotspot_rings_carry_the_best_sell_nearby() -> Result<()> {
+	let mut galaxy = Galaxy::new(&example()).await?;
+	let db = &mut galaxy.db;
+	let hotspots = HotspotSearch {
+		mineral: "platinum".into(),
+		..HotspotSearch::default()
+	};
+	let lists = search_hotspots(db, &hotspots, &near(100.0), DEFAULT_TIME).await?;
+	assert!(matches!(lists, HotspotAnswer::Lists(_)));
+	let with_radius = HotspotSearch {
+		sell_radius_ly: Some(30.0),
+		..hotspots.clone()
+	};
+	assert!(
+		find_hotspots(db, &with_radius, &near(100.0), DEFAULT_TIME)
+			.await
+			.is_err()
+	);
+	// Beta is 22 ly from Sol and 24.2 from Alpha, whose Port buys platinum. Its
+	// B ring has only alexandrite and is left out.
+	let rings = find_hotspot_rings(db, &with_radius, &near(100.0), DEFAULT_TIME).await?;
+	assert!(rings.search_complete);
+	let [ring] = rings.rings.as_slice() else {
+		panic!("one ring: {:?}", rings.rings);
+	};
+	assert_eq!(ring["body_name"], "Beta 2");
+	assert_eq!(ring["ring"]["ordinal"], 1);
+	assert_eq!(ring["ring"]["class"], "Metallic");
+	assert!(ring["ring"]["signals_at"].is_string());
+	assert_eq!(ring["reserve"], "Pristine");
+	assert_eq!(ring["hotspot_count"], 2);
+	assert_eq!(ring["other_hotspot_count"], 0);
+	assert_eq!(ring["sell"]["status"], "found");
+	assert_eq!(ring["sell"]["best"]["station"]["name"], "Port");
+	assert_eq!(ring["sell"]["best"]["sell_price"], 900);
+	assert_eq!(ring["sell"]["best"]["demand"], 50);
+	assert!(ring["sell"]["best"]["age_hours"].as_f64().is_some());
+	assert_eq!(rings.sell_coverage.found, 1);
+	assert!(rings.sell_coverage.complete);
+	// Within 10 ly of Beta nobody buys it, and the search said so completely.
+	let near_only = HotspotSearch {
+		sell_radius_ly: Some(10.0),
+		..hotspots.clone()
+	};
+	let rings = find_hotspot_rings(db, &near_only, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(rings.rings[0]["sell"]["status"], "no_sell_in_range");
+	assert!(rings.rings[0]["sell"]["best"].is_null());
+	assert_eq!(rings.sell_coverage.no_sell_in_range, 1);
+	// Rings without the mineral are excluded.
+	let painite = HotspotSearch {
+		mineral: "painite".into(),
+		sell_radius_ly: Some(30.0),
+		..HotspotSearch::default()
+	};
+	let rings = find_hotspot_rings(db, &painite, &near(100.0), DEFAULT_TIME).await?;
+	assert_eq!(rings.rings, Vec::<Value>::new());
 	Ok(())
 }
 

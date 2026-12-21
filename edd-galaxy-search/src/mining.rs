@@ -1,8 +1,12 @@
 //! Searches that pair a place to collect something with a place to bring it.
 use crate::{
 	BodyOrder, BodySearch, Found, MarketSearch, MaterialFilter, Near, Side, SignalFilter,
-	StationSearch, Trader, body::material, farming, find_bodies, find_markets, find_stations,
-	place::locate, refuse,
+	StationSearch, Trader,
+	body::material,
+	farming, find_bodies, find_markets, find_stations,
+	place::locate,
+	refuse,
+	rings::{self, SellCoverage},
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -34,6 +38,12 @@ pub struct HotspotSearch {
 	pub max_market_age_hours: Option<i32>,
 	/// What the station that buys it must be like.
 	pub station: StationSearch,
+	/// Light-years, 0 to 1000. With it the answer lists rings instead of two
+	/// lists: each ring with hotspots of the mineral, ranked by their count, then
+	/// by hotspots of other minerals on the same ring, then by distance, and with
+	/// the best place to sell it within this distance of the ring's system.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub sell_radius_ly: Option<f64>,
 }
 
 /// The nearest hotspots, and the best prices within the same radius.
@@ -41,6 +51,73 @@ pub struct HotspotSearch {
 pub struct Hotspots {
 	pub hotspots: Found,
 	pub markets: Found,
+}
+
+/// Rings with hotspots of a mineral, each with the best sell near it.
+#[derive(Clone, Debug, Serialize)]
+pub struct HotspotRings {
+	/// At most `limit` rings, in the order of `ranking`.
+	pub rings: Vec<Value>,
+	/// Whether the rings are the best within the radius.
+	pub search_complete: bool,
+	/// No better ring is missing that is nearer than this.
+	pub searched_radius_ly: f64,
+	pub ranking: &'static str,
+	pub sell_radius_ly: f64,
+	pub sell_coverage: SellCoverage,
+}
+
+/// Either answer of the `hotspots` search.
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub enum HotspotAnswer {
+	Lists(Hotspots),
+	Rings(HotspotRings),
+}
+
+/// Answers the `hotspots` search: with `sell_radius_ly` by ring, otherwise with
+/// the two lists of [`find_hotspots`].
+///
+/// # Errors
+/// As [`find_hotspots`] and [`find_hotspot_rings`].
+pub async fn search_hotspots(
+	db: &mut PgConnection,
+	search: &HotspotSearch,
+	near: &Near,
+	time: Duration,
+) -> Result<HotspotAnswer> {
+	Ok(if search.sell_radius_ly.is_some() {
+		HotspotAnswer::Rings(find_hotspot_rings(db, search, near, time).await?)
+	} else {
+		HotspotAnswer::Lists(find_hotspots(db, search, near, time).await?)
+	})
+}
+
+/// The body search of both ways to answer hotspots.
+fn hotspot_bodies(search: &HotspotSearch) -> BodySearch {
+	BodySearch {
+		signals: vec![SignalFilter {
+			name: search.mineral.clone(),
+			min_count: search.min_count,
+			include_unconfirmed: false,
+		}],
+		ring_classes: search.ring_classes.clone(),
+		reserves: search.reserves.clone(),
+		max_arrival_ls: search.max_arrival_ls,
+		..BodySearch::default()
+	}
+}
+
+/// The sell-side market search of both ways to answer hotspots.
+fn hotspot_markets(search: &HotspotSearch) -> MarketSearch {
+	MarketSearch {
+		commodity: Some(search.mineral.clone()),
+		side: Side::Sell,
+		min_quantity: Some(search.min_demand.max(1)),
+		max_market_age_hours: search.max_market_age_hours,
+		station: search.station.clone(),
+		..MarketSearch::default()
+	}
 }
 
 /// Finds hotspots of a mineral and the best places to sell it.
@@ -54,30 +131,89 @@ pub async fn find_hotspots(
 	near: &Near,
 	time: Duration,
 ) -> Result<Hotspots> {
+	ensure!(
+		search.sell_radius_ly.is_none(),
+		refuse("sell_radius_ly asks for rings, which search_hotspots answers")
+	);
 	let start = Instant::now();
-	let bodies = BodySearch {
-		signals: vec![SignalFilter {
-			name: search.mineral.clone(),
-			min_count: search.min_count,
-			include_unconfirmed: false,
-		}],
-		ring_classes: search.ring_classes.clone(),
-		reserves: search.reserves.clone(),
-		max_arrival_ls: search.max_arrival_ls,
-		..BodySearch::default()
-	};
-	let markets = MarketSearch {
-		commodity: Some(search.mineral.clone()),
-		side: Side::Sell,
-		min_quantity: Some(search.min_demand.max(1)),
-		max_market_age_hours: search.max_market_age_hours,
-		station: search.station.clone(),
-		..MarketSearch::default()
-	};
+	let bodies = hotspot_bodies(search);
+	let markets = hotspot_markets(search);
 	let hotspots = find_bodies(db, &bodies, near, time / 2).await?;
 	let left = time.saturating_sub(start.elapsed());
 	let markets = find_markets(db, &markets, near, left).await?;
 	Ok(Hotspots { hotspots, markets })
+}
+
+/// Finds at most `limit` rings with hotspots of a mineral, ranked as
+/// [`rings::RANKING`] says, and for each the best price for it within
+/// `sell_radius_ly` of the ring's system. The limit counts rings after ranking.
+/// Each system is searched for a buyer once, with an equal share of the time
+/// that is left; `sell.status` says whether that search was complete.
+///
+/// # Errors
+/// Returns [`crate::Refused`] if the request makes no sense, and other errors if
+/// the database fails.
+pub async fn find_hotspot_rings(
+	db: &mut PgConnection,
+	search: &HotspotSearch,
+	near: &Near,
+	time: Duration,
+) -> Result<HotspotRings> {
+	let sell_radius = search
+		.sell_radius_ly
+		.ok_or_else(|| refuse("rings need sell_radius_ly"))?;
+	ensure!(
+		(0.0..=1000.0).contains(&sell_radius),
+		refuse("sell_radius_ly must be 0 to 1000 light-years")
+	);
+	let start = Instant::now();
+	let bodies = hotspot_bodies(search);
+	let found = crate::body::find_by_best_ring(db, &bodies, near, time / 2).await?;
+	let wanted = rings::Wanted {
+		mineral: &search.mineral,
+		min_count: search.min_count,
+		ring_classes: &search.ring_classes,
+	};
+	let mut found_rings = rings::rings(&found.rows, &wanted, near.limit);
+	let markets = hotspot_markets(search);
+	// One search for a buyer for each system, in the order of its best ring.
+	let mut systems: Vec<(&str, [f64; 3])> = Vec::new();
+	for ring in &found_rings {
+		if !systems.iter().any(|(address, _)| *address == ring.address) {
+			systems.push((&ring.address, ring.position_ly));
+		}
+	}
+	let mut sells: HashMap<String, Value> = HashMap::new();
+	let mut coverage = SellCoverage::new();
+	let now = chrono::Utc::now();
+	for (done, (address, center)) in systems.iter().enumerate() {
+		let left = time.saturating_sub(start.elapsed());
+		let share = left / u32::try_from(systems.len() - done).unwrap_or(u32::MAX);
+		let markets = if share.is_zero() {
+			None
+		} else {
+			let around = Near {
+				center: *center,
+				radius_ly: sell_radius,
+				limit: 1,
+			};
+			Some(find_markets(db, &markets, &around, share).await?)
+		};
+		let (status, sell) = rings::best_sell(markets.as_ref(), now);
+		coverage.count(status);
+		sells.insert((*address).to_owned(), sell);
+	}
+	for ring in &mut found_rings {
+		ring.row["sell"] = sells.get(&ring.address).cloned().unwrap_or(Value::Null);
+	}
+	Ok(HotspotRings {
+		rings: found_rings.into_iter().map(|ring| ring.row).collect(),
+		search_complete: found.search_complete,
+		searched_radius_ly: found.searched_radius_ly,
+		ranking: rings::RANKING,
+		sell_radius_ly: sell_radius,
+		sell_coverage: coverage,
+	})
 }
 
 /// Bodies to collect raw materials on, each with the nearest trader for them.
@@ -356,6 +492,26 @@ mod tests {
 		let again: crate::Around<MaterialSearch> =
 			serde_json::from_value(serde_json::to_value(&read).expect("json")).expect("again");
 		assert_eq!(again, read);
+	}
+
+	#[test]
+	fn hotspots_ask_for_rings_only_with_a_sell_radius() {
+		let plain = serde_json::to_value(HotspotSearch::default()).expect("json");
+		assert!(plain.get("sell_radius_ly").is_none());
+		let sent = json!({"filter": {"mineral": "platinum", "min_count": 2,
+			"ring_classes": ["metallic"], "reserves": ["pristine"], "max_arrival_ls": 5000,
+			"min_demand": 100, "sell_radius_ly": 40}});
+		let read: crate::Around<HotspotSearch> =
+			serde_json::from_value(sent).expect("a ring search");
+		assert_eq!(read.filter.sell_radius_ly, Some(40.0));
+		let again: crate::Around<HotspotSearch> =
+			serde_json::from_value(serde_json::to_value(&read).expect("json")).expect("again");
+		assert_eq!(again, read);
+		// The sell search is the sell side of the markets search.
+		let markets = hotspot_markets(&read.filter);
+		assert_eq!(markets.side, Side::Sell);
+		assert_eq!(markets.min_quantity, Some(100));
+		assert_eq!(markets.commodity.as_deref(), Some("platinum"));
 	}
 
 	#[test]

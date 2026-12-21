@@ -41,6 +41,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   with a place, loadout or transfer price.
 - Missions: `get_missions`. `accepted: null` means unknown details. Report an
   expired mission as expired, not failed, and no kill progress.
+- Current system survey: `get_system_survey`. A `null` body count is unknown;
+  report the navigation beacon apart from the commander's own scans.
 - Eddington's own speed: `get_query_performance` for costly SQL and findings, then
   again with a `query_id` for its plan; `get_write_timing` for write phases.
   Check `collector.last_window_age_seconds` first.

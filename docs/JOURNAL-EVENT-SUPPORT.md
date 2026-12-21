@@ -30,6 +30,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | body context | Current body, last scanned body and signals in the current system | `GET /v1/commander/body-context` | any |
 | construction | Construction depot requirements and the docked depot | `GET /v1/commander/construction` | any |
 | body scans | Which bodies have a `Scan` | `GET /v1/commander/body-scans` | any |
+| system survey | Bodies found and mapped in the current system, and whether its survey is complete ([rules](SYSTEM-SURVEY.md)) | `GET /v1/commander/system-survey` | any |
 | routes | When routes were plotted and cleared; `NavRoute.json` has the waypoints | `GET /v1/commander/routes` | any |
 | unsold data | Scans and samples that are unsold, sold or lost ([rules](UNSOLD-DATA.md)) | `GET /v1/commander/unsold-data` | any |
 | owned ships | Ships, their places and modules, and stored modules ([rules](OWNED-SHIPS.md)) | `GET /v1/commander/ships` | any |
@@ -77,11 +78,11 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `BuyMicroResources` | raw only | | | | 5 | On-foot gear; no read covers on-foot play. |
 | `Cargo` | raw only | | | | 3 | The collector captures the current hold from Cargo.json. |
 | `CargoDepot` | modeled | missions | | | 3 | |
-| `CarrierJump` | modeled | location, exploration, body context, construction, unsold data, owned ships | alerts | `journal/1` | 1 | |
+| `CarrierJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships | alerts | `journal/1` | 1 | |
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
-| `ClearSavedGame` | modeled | unsold data, owned ships, missions, technology brokers | | | none | |
+| `ClearSavedGame` | modeled | system survey, unsold data, owned ships, missions, technology brokers | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -119,11 +120,11 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
 | `EscapeInterdiction` | raw only | | | | 3 | Momentary ship or combat state. |
 | `FCMaterials` | raw only | | | `fcmaterials_capi/1`, `fcmaterials_journal/1` | none | Announces FCMaterials.json, which holds the offers of a carrier's bartender. |
-| `FSDJump` | modeled | location, exploration, body context, construction, unsold data, owned ships | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `FSDJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSDTarget` | unsupported | | | | 1 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
-| `FSSAllBodiesFound` | unsupported | | alerts, narrated | `fssallbodiesfound/1` | 3 | How much of this system have I scanned? |
+| `FSSAllBodiesFound` | modeled | system survey | alerts, narrated | `fssallbodiesfound/1` | 3 | |
 | `FSSBodySignals` | modeled | exploration, body context | alerts, narrated | `fssbodysignals/1` | 1 | |
-| `FSSDiscoveryScan` | modeled | unsold data | narrated | `fssdiscoveryscan/1` | 3 | Not read yet: How much of this system have I scanned? |
+| `FSSDiscoveryScan` | modeled | system survey, unsold data | narrated | `fssdiscoveryscan/1` | 3 | |
 | `FSSSignalDiscovered` | unsupported | | | `fsssignaldiscovered/1` | 3 | Which stations, sites and signal sources have I seen in this system? |
 | `FactionKillBond` | unsupported | | | | 3 | Which bounty vouchers and combat bonds are not redeemed yet? |
 | `FetchRemoteModule` | modeled | owned ships | | | 3 | |
@@ -148,7 +149,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `Liftoff` | modeled | body context, unsold data, owned ships | | | 1 | |
 | `LoadGame` | raw only | | | | 1 | Can name an SRV or a suit; Loadout follows with the ship. |
 | `Loadout` | modeled | owned ships | load size | | 3 | |
-| `Location` | modeled | location, exploration, body context, construction, unsold data, owned ships | alerts | `journal/1` | 1 | |
+| `Location` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships | alerts | `journal/1` | 1 | |
 | `Market` | raw only | | | | 3 | Announces Market.json, which holds the prices. |
 | `MarketBuy` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
 | `MarketSell` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
@@ -174,10 +175,10 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `ModuleSwap` | modeled | owned ships | load size | | 3 | |
 | `MultiSellExplorationData` | modeled | unsold data | | | 3 | |
 | `Music` | raw only | | | | 3 | Soundtrack cue. |
-| `NavBeaconScan` | unsupported | | | `navbeaconscan/1` | 3 | How much of this system have I scanned? |
+| `NavBeaconScan` | modeled | system survey | | `navbeaconscan/1` | 3 | |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
-| `NewCommander` | modeled | unsold data, owned ships, missions, technology brokers | | | none | |
+| `NewCommander` | modeled | system survey, unsold data, owned ships, missions, technology brokers | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | raw only | | | | 3 | Passengers aboard at startup; MissionAccepted has the count. |
@@ -204,10 +205,10 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `ReservoirReplenished` | unsupported | | | | 3 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `RestockVehicle` | raw only | | | | 3 | Service cost; only a full credit ledger would need it. |
 | `Resurrect` | modeled | unsold data, owned ships | | | 3 | |
-| `SAAScanComplete` | modeled | exploration, unsold data | alerts, narrated | | 1 | |
+| `SAAScanComplete` | modeled | exploration, system survey, unsold data | alerts, narrated | | 1 | |
 | `SAASignalsFound` | modeled | exploration, body context | alerts, narrated | `journal/1` | 1 | Not read yet: Which genera on this body are still unsampled? [#205](https://github.com/rye/edda/issues/205) |
 | `SRVDestroyed` | modeled | unsold data, owned ships | | | 4 | |
-| `Scan` | modeled | exploration, body context, body scans, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: Which of my chosen scan targets are done? [#200](https://github.com/rye/edda/issues/200) |
+| `Scan` | modeled | exploration, body context, body scans, system survey, unsold data | alerts, narrated | `journal/1` | 1 | Not read yet: Which of my chosen scan targets are done? [#200](https://github.com/rye/edda/issues/200) |
 | `ScanBaryCentre` | raw only | | | `scanbarycentre/1` | 3 | Orbit of a barycenter; body reads have no use for it. |
 | `ScanOrganic` | modeled | unsold data | alerts, narrated | `scanorganic/1` | 3 | Not read yet: How many samples of each species on this body are done? [#205](https://github.com/rye/edda/issues/205) |
 | `Scanned` | raw only | | | | 3 | Momentary ship or combat state. |

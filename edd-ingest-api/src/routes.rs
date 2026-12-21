@@ -5,7 +5,7 @@ use crate::{
 use anyhow::Result;
 use axum::{
 	Extension, Json, Router,
-	extract::{DefaultBodyLimit, Query, State, rejection::QueryRejection},
+	extract::{DefaultBodyLimit, Query, RawQuery, State, rejection::QueryRejection},
 	http::{HeaderMap, StatusCode},
 	response::sse::{Event, KeepAlive, Sse},
 	routing::get,
@@ -137,6 +137,26 @@ async fn missions(
 	Ok((
 		[(axum::http::header::CACHE_CONTROL, "no-store")],
 		Json(app.missions(query).await?),
+	))
+}
+/// The current system only, so a query is refused.
+async fn system_survey(
+	State(app): State<App>,
+	headers: HeaderMap,
+	RawQuery(query): RawQuery,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	if query.is_some() {
+		return Err(error(
+			StatusCode::BAD_REQUEST,
+			"invalid_system_survey_query",
+		));
+	}
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(app.system_survey().await?),
 	))
 }
 pub(crate) async fn coarse_interest(
@@ -343,6 +363,7 @@ pub(crate) fn router(app: App) -> Router {
 		.route("/v1/commander/unsold-data", get(unsold_data))
 		.route("/v1/commander/ships", get(owned_ships))
 		.route("/v1/commander/missions", get(missions))
+		.route("/v1/commander/system-survey", get(system_survey))
 		.route("/internal/v1/commander-interest", get(coarse_interest))
 		.route("/v1/commander/body-context", get(body_context))
 		.route("/v1/commander/inventory", get(inventory))

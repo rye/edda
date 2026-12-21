@@ -9,6 +9,7 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use std::{fmt, time::Duration};
 
+mod analyzed;
 mod batch;
 mod body;
 mod broker;
@@ -24,6 +25,7 @@ mod station;
 mod system;
 mod terms;
 
+pub use analyzed::{AnalyzedGenera, MAX_ANALYZED_BODIES};
 pub use batch::{BatchRead, read_batch};
 pub use body::{
 	BodySearch, MaterialFilter, Order as BodyOrder, SignalFilter, find_bodies, footfall_reports,

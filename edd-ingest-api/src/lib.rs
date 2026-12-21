@@ -1,4 +1,5 @@
 //! Private journal service composition. The binary only owns the Tokio runtime.
+mod analyzed_organics;
 mod announcements;
 mod application;
 mod companion;

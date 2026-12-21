@@ -226,6 +226,105 @@ async fn requests_cannot_carry_broker_evidence() {
 	}
 }
 
+fn organic(kind: &str, address: u64, body: u64, genus: &str) -> Value {
+	json!({"timestamp": "2026-05-10T00:00:00Z", "event": "ScanOrganic", "ScanType": kind,
+		"Genus": genus, "Species": "$Synthetic_Name;", "SystemAddress": address, "Body": body})
+}
+
+const STRATUM: &str = "$Codex_Ent_Stratum_Genus_Name;";
+const BACTERIUM: &str = "$Codex_Ent_Bacterial_Genus_Name;";
+
+/// Body 2:5 has two analyses, one of them sold; 2:6 only a sample in progress.
+fn organics_app(temp: &Temp) -> App {
+	let app = query_test_app(temp);
+	record_journal(
+		&app,
+		&[
+			organic("Analyse", 2, 5, STRATUM),
+			json!({"timestamp": "2026-05-10T01:00:00Z", "event": "SellOrganicData", "MarketID": 1,
+				"BioData": [{"Genus": STRATUM, "Species": "$Synthetic_Name;", "Value": 1, "Bonus": 0}]}),
+			organic("Analyse", 2, 5, BACTERIUM),
+			organic("Sample", 2, 6, STRATUM),
+		],
+	)
+	.unwrap();
+	app
+}
+
+#[tokio::test]
+async fn only_a_search_that_hides_finished_bodies_reads_the_analyses() {
+	let temp = Temp::new();
+	let state = Galaxy {
+		app: organics_app(&temp),
+		pool: None,
+	};
+	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
+	// Whatever a caller could have set is replaced.
+	hide.analyzed_genera = Some(Arc::new(search::AnalyzedGenera {
+		bodies: [((2, 6), [120].into())].into(),
+		coverage: json!({}),
+	}));
+	let coverage = add_analyses(&state, &mut hide).await.unwrap().unwrap();
+	let analyzed = hide.analyzed_genera.as_ref().unwrap();
+	assert_eq!(
+		analyzed.bodies,
+		[((2, 5), [104, 120].into())].into(),
+		"analyses count after a sale; samples do not"
+	);
+	assert_eq!(coverage["bodies"], 1);
+	assert_eq!(coverage["analyses_may_be_missing"], false);
+
+	let mut plain = BodySearch {
+		analyzed_genera: hide.analyzed_genera.clone(),
+		..BodySearch::default()
+	};
+	assert_eq!(add_analyses(&state, &mut plain).await.unwrap(), None);
+	assert!(plain.analyzed_genera.is_none(), "nothing private to read");
+}
+
+#[tokio::test]
+async fn a_reset_journal_hides_nothing() {
+	let temp = Temp::new();
+	let app = query_test_app(&temp);
+	record_journal(
+		&app,
+		&[
+			organic("Analyse", 2, 5, STRATUM),
+			json!({"timestamp": "2026-05-11T00:00:00Z", "event": "NewCommander", "Name": "Synthetic"}),
+		],
+	)
+	.unwrap();
+	let state = Galaxy { app, pool: None };
+	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
+	add_analyses(&state, &mut hide).await.unwrap();
+	assert!(hide.analyzed_genera.unwrap().bodies.is_empty());
+}
+
+#[tokio::test]
+async fn requests_cannot_carry_analyses() {
+	let temp = Temp::new();
+	let router = routes(&organics_app(&temp), None);
+	for path in [API, DASHBOARD] {
+		let query = json!({"center": [0, 0, 0], "filter": {"hide_completed": true,
+			"analyzed_genera": {"bodies": {"2:6": [120]}}}});
+		let response = call(&router, &format!("{path}/bodies"), &query).await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+		let value = json_body(response).await;
+		assert!(
+			value["detail"].as_str().unwrap().contains("unknown field"),
+			"{value}"
+		);
+		let query = json!({"center": [0, 0, 0], "filter": {"hide_completed": true,
+			"signals": [{"name": "stratum"}]}});
+		let response = call(&router, &format!("{path}/bodies"), &query).await;
+		assert_eq!(
+			response.status(),
+			StatusCode::SERVICE_UNAVAILABLE,
+			"valid, and needs the galaxy tables"
+		);
+	}
+}
+
 #[tokio::test]
 async fn trusted_devices_search_only_from_the_dashboard_origin() {
 	let temp = Temp::new();

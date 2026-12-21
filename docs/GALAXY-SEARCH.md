@@ -53,7 +53,7 @@ lists those that do.
 | Search | Filters |
 | --- | --- |
 | `systems` | `name_prefix`, `min_population`, `max_population`, `allegiances`, `governments`, `economies`, `securities`, `powers`, `power_states`, `star_classes`, `min_bodies`, `max_bodies`, `max_age_hours`, `min_age_hours`, `faction` with `min_influence_percent`, `faction_states`, `conflicts`, `signals` (*every*), `colonizable`, `survey`, `departure_faction`, `departure_power`, `claim_faction`, `claim_allegiance`, `acquisition_power`, `bodies` (*every*: `like` with the filters of `bodies`, and `min_count`) |
-| `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`) |
+| `bodies` | `classes`, `landable`, `atmospheres`, `volcanic`, `volcanism`, `terraforming`, least and most of `gravity_g`, `temperature_k`, `mass_earths` and `radius_km`, `max_arrival_ls`, `materials` (*every*: `name`, `min_percent`), `signals` (*every*: `name`, `min_count`, `include_unconfirmed`), `ring_classes`, `reserves`, `no_footfall`, `min_value_cr`, `max_age_hours`, `order` (`distance`, `material`, `signal`, `gravity`, `value`), `hide_completed` (see below) |
 | `stations` | `name`, `types`, `include_carriers`, `surface`, `services` (*every*), `material_trader` (`raw`, `manufactured`, `encoded`), `technology_broker_type` (`guardian`, `human`; see below), `max_broker_evidence_age_hours`, `modules` (*every*: `name`, `class`, `rating`), `ships` (*every*), `min_pad`, `allegiances`, `governments`, `economies`, `faction`, `max_arrival_ls`, `max_age_hours` |
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
@@ -185,6 +185,57 @@ Brokers where the commander unlocked nothing stay `unknown`. A strict search
 with no rows says only that no broker is verified within the radius, not that
 none exists. For those, search `services: ["technology_broker"]`, compare the
 `docked_at` times, and check the catalog in the game.
+
+### Bodies the commander has finished
+
+`bodies` with `"hide_completed": true` leaves out bodies where the commander has
+analyzed every genus that public surface scans list for the body:
+
+```json
+{"signals": [{"name": "stratum"}], "landable": true, "hide_completed": true}
+```
+
+It's off by default, and only a request that sets it reads anything private.
+The analyses come from the commander's own `ScanOrganic` journal events with
+`ScanType` `Analyse`. The API keeps them in a private index in memory, beside
+its other journal read models. The [event table](JOURNAL-EVENT-SUPPORT.md) lists
+it as the `analyzed organics` reader.
+
+- An analysis counts on the body that the event names, by system address and
+  body ID. `Log` and `Sample` don't count, so a body sampled once or twice stays
+  in.
+- An analysis counts whether its data was later sold or lost. Selling data, or
+  dying with it, doesn't undo an analysis.
+- A body is left out only when it lists at least one genus and every listed
+  genus was analyzed there. A body without a reported genus, such as one with
+  only a biological signal count from a scan of the whole system, always stays
+  in. So does a body that lists one more genus than the commander analyzed.
+- A genus nobody has reported can still be on a body that is left out. The list
+  comes from other players' surface scans.
+- The index forgets everything at `ClearSavedGame` or `NewCommander`. It keeps
+  50,000 bodies.
+- Nothing from it is written to any table. The search sends the analyzed bodies
+  and genus codes to PostgreSQL as bound arrays. They show where the commander
+  analyzed organisms, and appear in server logs only if the database logs
+  statement parameters.
+- A request can't give analyses of its own. `analyzed_genera` and any other
+  unknown field are refused. The `systems` search refuses `hide_completed` in
+  `bodies.like`, because only the `bodies` search reads the index.
+- The condition is part of the query before the nearest or best are taken. A
+  finished body never pushes another out of the `limit`.
+- If the index isn't current, the search fails with 503 and can be retried. It
+  never answers as if nothing had been analyzed.
+
+The answer's `analyzed_genera_reports` gives the coverage of the index:
+
+- `bodies`, the number of bodies with an analysis
+- `processed_through`, `received_through` and `transport_gap`
+- `analyses_may_be_missing`, after a gap, an unreadable or invalid line, an
+  unknown genus, or a body the bound left out
+- omitted counts and limits
+
+When analyses may be missing, some finished bodies may still be in the rows. A
+missing analysis never leaves a body out.
 
 ## Material farming
 
@@ -359,7 +410,9 @@ system or Stronghold and try a smaller radius.
   reported it. With `include_unconfirmed` it also finds bodies with biological
   signals whose genera nobody has reported, which may not have it. In the answer
   a genus has no `count`, and `genera_at` says when the genera were reported,
-  which can be long before `signals_at`.
+  which can be long before `signals_at`. `hide_completed` leaves out bodies
+  that the commander has finished; see
+  [bodies the commander has finished](#bodies-the-commander-has-finished).
 - **`max_age_hours`** of `bodies` is about what the search asks for: the report of
   no footfall with `no_footfall`, the signals with `signals`, and otherwise the
   scan.

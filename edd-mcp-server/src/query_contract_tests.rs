@@ -52,3 +52,19 @@ fn market_search_says_what_nested_brokers_carry() {
 	assert!(station["technology_broker_type"].is_object(), "{schema}");
 	assert!(station.get("broker_reports").is_none(), "{schema}");
 }
+
+#[test]
+fn body_search_offers_hiding_finished_bodies_but_takes_no_analyses() {
+	let router = Bridge::galaxy_router();
+	let tool = router.get("galaxy_bodies").unwrap();
+	let schema = to_value(&tool.input_schema).unwrap();
+	let properties = &schema["$defs"]["BodySearch"]["properties"];
+	assert_eq!(properties["hide_completed"]["type"], "boolean", "{schema}");
+	assert!(properties.get("analyzed_genera").is_none(), "{schema}");
+	let description = tool.description.as_deref().unwrap_or_default();
+	assert!(description.contains("hide_completed"), "{description}");
+	assert!(
+		description.contains("analyzed_genera_reports"),
+		"{description}"
+	);
+}

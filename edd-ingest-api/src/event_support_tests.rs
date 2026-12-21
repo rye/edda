@@ -18,6 +18,7 @@ fn payload(kind: &str) -> Value {
 		"event":kind, "timestamp":"2026-01-01T00:00:00Z",
 		"StarSystem":"Synthetic", "SystemAddress":2, "StarPos":[0.0,0.0,0.0], "BodyID":5,
 		"BodyName":"Synthetic 5", "ScanType":"Analyse", "Body":5, "Species":"$Synthetic_Name;",
+		"Genus":"$Codex_Ent_Stratum_Genus_Name;",
 		"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 		"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 		"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
@@ -41,21 +42,27 @@ fn payload(kind: &str) -> Value {
 }
 
 fn apply(indexes: &mut Indexes, kind: &str) {
+	apply_value(indexes, &payload(kind));
+}
+
+fn apply_value(indexes: &mut Indexes, value: &Value) {
 	let sequence = indexes.through() + 1;
-	let value = payload(kind);
 	let stored: StoredRecord = serde_json::from_value(json!({"record":{
 		"sequence":sequence, "file_id":"synthetic", "byte_offset":sequence * 100,
 		"raw_line":format!("{value}\n"), "event_id":"0".repeat(64)},
 		"received_at_unix":100 + sequence}))
 	.unwrap();
-	indexes.apply(Some(&value), &stored).unwrap();
+	indexes.apply(Some(value), &stored).unwrap();
 }
 
 /// Docked at a construction depot that has already reported, with a ship, a
-/// list of stored modules, an open mission and a broker unlock, after a death
-/// that `Resurrect` can explain.
+/// list of stored modules, an open mission, a broker unlock and an analysis on
+/// another body, after a death that `Resurrect` can explain.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
+	let mut analysis = payload("ScanOrganic");
+	analysis["Body"] = json!(6);
+	apply_value(&mut indexes, &analysis);
 	for kind in [
 		"Docked",
 		"ColonisationConstructionDepot",
@@ -90,6 +97,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		ships,
 		missions,
 		brokers,
+		organics,
 		scans,
 		..
 	} = docked_at_depot();
@@ -104,6 +112,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 			(Reader::OwnedShips, indexes.ships != ships),
 			(Reader::Missions, indexes.missions != missions),
 			(Reader::TechnologyBrokers, indexes.brokers != brokers),
+			(Reader::AnalyzedOrganics, indexes.organics != organics),
 			(Reader::Routes, indexes.routes.signals().next().is_some()),
 		] {
 			assert_eq!(

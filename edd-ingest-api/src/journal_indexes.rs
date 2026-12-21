@@ -48,6 +48,7 @@ pub(crate) struct Indexes {
 	pub missions: edd_commander::missions::Missions,
 	pub ranks: edd_commander::ranks::Ranks,
 	pub goals: edd_commander::community_goals::CommunityGoals,
+	pub powerplay: edd_commander::powerplay::Powerplay,
 	/// Private: never written to the public galaxy tables.
 	pub brokers: crate::technology_brokers::Brokers,
 	/// Private: genera analyzed on bodies, for searches that hide finished ones.
@@ -74,6 +75,7 @@ impl Indexes {
 			self.missions.apply(event, stored.record.sequence);
 			self.ranks.apply(event, stored.record.sequence);
 			self.goals.apply(event, stored.record.sequence);
+			self.powerplay.apply(event, stored.record.sequence);
 			self.brokers.apply(event, stored.record.sequence);
 			self.organics.apply(event, stored.record.sequence);
 			self.scans.apply(event, stored.record.sequence);
@@ -83,6 +85,7 @@ impl Indexes {
 			self.missions.unreadable_line(stored.record.sequence);
 			self.ranks.unreadable_line(stored.record.sequence);
 			self.goals.unreadable_line(stored.record.sequence);
+			self.powerplay.unreadable_line(stored.record.sequence);
 			self.brokers.unreadable_line(stored.record.sequence);
 			self.organics.unreadable_line(stored.record.sequence);
 			self.scans.unreadable_line(stored.record.sequence);
@@ -145,6 +148,7 @@ mod tests {
 			missions: _,
 			ranks: _,
 			goals: _,
+			powerplay: _,
 			brokers: _,
 			organics: _,
 			scans: _,

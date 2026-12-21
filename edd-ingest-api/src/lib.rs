@@ -28,6 +28,7 @@ mod missions;
 mod owned_ships;
 mod plotted_routes;
 mod postgres_options;
+mod powerplay;
 mod private_views;
 mod ranks;
 mod read_models;
@@ -88,6 +89,9 @@ mod ranks_tests;
 
 #[cfg(test)]
 mod community_goals_tests;
+
+#[cfg(test)]
+mod powerplay_tests;
 
 #[cfg(test)]
 mod market_context_candidate;

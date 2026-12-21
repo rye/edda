@@ -276,6 +276,10 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"joined":[{"cgid":"726","status":"joined","player_contribution":null,"expiry":"2099-01-20T06:00:00Z"}],"ended":[{"cgid":"800","status":"rewarded","reward":5_000_000,"end_may_be_missed":false},{"cgid":"900","status":"not_listed","reward":null,"end_may_be_missed":true}]})
 		}
+		"/v1/commander/powerplay" => {
+			ensure!(url.query().is_none());
+			json!({"schema_version":1,"status":"pledged","pledge":{"power":"Synthetic Power","rank":{"value":4},"merits":null},"gains":[{"merits_gained":100,"total_merits":1150,"difference":-10,"system":{"system_address":u64::MAX.to_string()}}]})
+		}
 		"/v1/commander/ranks" => {
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"ranks":[{"kind":"Combat","rank":4,"name":"Expert","progress_percent":null}],"reputation":[{"superpower":"Empire","reputation":-35.25}]})
@@ -497,6 +501,14 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 			&& goals["ended"][0]["reward"] == 5_000_000
 			&& goals["ended"][1]["end_may_be_missed"] == true
 			&& goals["ended"][1]["reward"].is_null()
+	);
+	let powerplay = call(&mut client, "get_powerplay", json!({})).await?;
+	ensure!(
+		powerplay["status"] == "pledged"
+			&& powerplay["pledge"]["rank"]["value"] == 4
+			&& powerplay["pledge"]["merits"].is_null()
+			&& powerplay["gains"][0]["difference"] == -10
+			&& powerplay["gains"][0]["system"]["system_address"] == "18446744073709551615"
 	);
 	let listed = call(
 		&mut client,

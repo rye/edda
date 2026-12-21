@@ -156,6 +156,25 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Report the commander's Powerplay pledge and recent merit gains, rebuilt from their own journal since the last commander reset. status is pledged, not_pledged (after PowerplayLeave, with departure) or unknown: the read never infers a pledge from a missing statement. pledge gives power, rank, merits and time_pledged_seconds, each with the event, sequence and game time that stated it, so each value is as old as its source; time_pledged_seconds is written only at game start. null means unknown, not zero: a PowerplayJoin or PowerplayDefect starts anew, so rank, merits and time stay null until stated. gains lists recent PowerplayMerits, the latest first, with merits_gained, total_merits and the system the commander was in when it was recorded. PowerplayMerits names no activity, so the activity that earned merits is unknown and is never guessed from nearby events. Each stated total is checked against the previous total plus every gain since, including gains no longer listed: difference is stated minus expected, null when it can't be known. last_check is the latest check and discrepancies the latest totals that disagreed. Read coverage first: pledge_may_be_outdated, rank_may_be_outdated and merits_may_be_outdated mean that a lost, unreadable or malformed record may have changed that part, until the next event that states it; they are also true before the first one.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_powerplay(
+		&self,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.get("/v1/commander/powerplay") => result,
+		})
+	}
+
+	#[tool(
 		description = "Report the community goals the commander joined, and the ones that ended with the reward paid, rebuilt from their own journal since the last commander reset. joined is ordered by deadline (expiry), soonest first, with each goal's title, system, market, current_total, player_contribution, contributors, percentile_band, tier_reached, bonus, top_tier and top_rank_size. The numbers are as old as listed.observed_at, the CommunityGoal list that gave them, because other players keep contributing. null means unknown, not zero: a goal joined since the last list has null numbers, and tier_reached and bonus are null in a listed goal that reached no tier. past_deadline compares expiry with as_of, the server's clock. ended keeps each goal's final numbers; status is discarded, rewarded or not_listed (a later list left it out without a captured discard or reward), and reward is the credits paid or null if no reward was captured. cgid is a decimal string. For not_listed goals, end_may_be_missed warns of a possible lost payout or discard even after membership is current. Read coverage first: may_be_outdated means that a lost, unreadable or malformed record may have changed a goal, until the next readable CommunityGoal list; it is also true before the first one.",
 		annotations(
 			read_only_hint = true,
@@ -812,3 +831,7 @@ mod ranks_query_contract_tests;
 #[cfg(test)]
 #[path = "goals_query_contract_tests.rs"]
 mod goals_query_contract_tests;
+
+#[cfg(test)]
+#[path = "powerplay_query_contract_tests.rs"]
+mod powerplay_query_contract_tests;

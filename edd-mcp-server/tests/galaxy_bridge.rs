@@ -119,6 +119,7 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 			ensure!(matches, "{tool} sent {answer}");
 		}
 	}
+	farming(&mut client).await?;
 	refusals(&mut client).await?;
 	client.close().await?;
 	let wrong = support::TemporaryToken::new("synthetic-wrong-reader-credential")?;
@@ -128,6 +129,28 @@ async fn typed_searches_reach_their_routes_and_pass_on_refusals() -> Result<()> 
 	ensure!(result["isError"] == true && result.to_string().contains("401"));
 	client.close().await?;
 	task.abort();
+	Ok(())
+}
+
+async fn farming(client: &mut support::Client) -> Result<()> {
+	let answer = client
+		.call(
+			"galaxy_materials",
+			json!({
+				"center": [1.0, 2.0, 3.0], "radius_ly": 60, "limit": 20,
+				"filter": {"materials": [{"name": "selenium"}], "farming": true, "farming_order": "distance"}
+			}),
+		)
+		.await?;
+	let query = &answer["query"];
+	ensure!(answer["kind"] == "materials");
+	ensure!(
+		query["center"] == json!([1.0, 2.0, 3.0])
+			&& query["radius_ly"] == 60.0
+			&& query["limit"] == 20
+	);
+	ensure!(query["filter"]["materials"][0]["name"] == "selenium");
+	ensure!(query["filter"]["farming"] == true && query["filter"]["farming_order"] == "distance");
 	Ok(())
 }
 

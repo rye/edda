@@ -78,7 +78,7 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 			false
 		),
 		"materials" => around!(
-			search::find_materials,
+			search::search_materials,
 			MaterialSearch,
 			|f| &mut f.station,
 			false

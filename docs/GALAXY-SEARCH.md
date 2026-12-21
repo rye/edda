@@ -58,7 +58,7 @@ lists those that do.
 | `markets` | `commodity` or `rare`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_market_age_hours`, `order` (`price`, `distance`), `station` with the filters of `stations` |
 | `trades` | `max_hop_ly` (40), `cargo` (100), `max_market_age_hours` (48), `station` |
 | `hotspots` | `mineral`, `min_count`, `ring_classes`, `reserves`, `max_arrival_ls`, `min_demand`, `max_market_age_hours`, `station` |
-| `materials` | `materials` (*every*; the first decides the order), `max_gravity_g`, `max_arrival_ls`, `volcanic`, `max_trader_ly` (100), `station` |
+| `materials` | `materials` (*every*; the first decides the order), `max_gravity_g`, `max_arrival_ls`, `volcanic`, `max_trader_ly` (100), `station`, `farming`, `farming_order` (`rank`, `distance`; see [material farming](#material-farming)) |
 | `carrier-materials` | `material`, `side` (`buy`, `sell`), `min_quantity`, `price_limit`, `max_age_hours`, `order` (`price`, `distance`) |
 | `changes` | `hours` (168), `min_influence_points` (5), `min_price_percent` (20) |
 
@@ -185,6 +185,56 @@ Brokers where the commander unlocked nothing stay `unknown`. A strict search
 with no rows says only that no broker is verified within the radius, not that
 none exists. For those, search `services: ["technology_broker"]`, compare the
 `docked_at` times, and check the catalog in the game.
+
+## Material farming
+
+`materials` with `"farming": true` ranks bodies for farming the first material.
+The dashboard's **Search → Material farming** and the MCP tool
+`galaxy_materials` send the same search parameters to the same API route.
+The API supplies the order and explanations. Omitting `farming` preserves the
+original search and response.
+
+```json
+{"near_system": "Sol", "radius_ly": 200,
+	"filter": {"materials": [{"name": "selenium"}], "farming": true}}
+```
+
+The answer keeps two kinds of evidence apart:
+
+- `documented_farms` are places that players reported: body, latitude and
+  longitude, landmark and headings where given, what to shoot, the reported
+  yield, and the source with its date and game version.
+  Eddington has not checked them (`verified_by_eddington: false`). A farm whose
+  system the catalog doesn't know has `distance_ly: null` and is listed anyway;
+  others outside `radius_ly` are left out. The list is in
+  [`farming.rs`](../edd-galaxy-search/src/farming.rs) and starts with selenium
+  brain-tree patches. If the time budget runs out, `farm_lookup_complete: false`
+  means some reports may be missing.
+- `rows` are catalog candidates: landable bodies whose public scans report the
+  material. Each has `farming` with the collection `method`, `geological_sites`
+  (`reported`, `unknown` or `none_reported`) and their count, `surface_percent`,
+  `pool_share_percent`, `competing_materials` and `reasons`.
+
+The default `farming_order: "rank"` ranks selenium candidates **before** the
+result limit. Reported geological signals come first, followed by unknown
+geology and scans with no geological signals. Within each group, higher
+estimated pool shares come first, unknown shares last. Distance breaks ties.
+Other materials use surface abundance until a collection method is documented.
+Use `farming_order: "distance"` for the nearest bodies instead. The dashboard
+shows the ages of the composition and signal scans separately.
+
+For selenium, the [historical Selenium Finder model](https://www.reddit.com/r/EliteMiners/comments/gkye2i)
+divides selenium abundance by the sum of the reported abundances of arsenic,
+chromium, germanium, manganese, selenium, vanadium, zinc and zirconium.
+For example, a body with 1.5% selenium and 1.5% zinc in this pool scores 50%.
+One with 4% selenium, 6% zinc and 6% chromium scores 25%. Missing competitors
+can inflate this estimate. With no reported competitor the estimate is unknown.
+Only bodies with reported geological signals show a collection method.
+
+[EDTools](https://www.edtools.cc/) marks its geological selenium tool obsolete
+in Odyssey. Treat the share as a historical comparison of reported composition.
+It cannot establish node density, current drop probability, drops per hour or
+guaranteed yield. The brain-tree reports have their own coordinates and sources.
 
 ## Exploration pockets and potential colonies
 

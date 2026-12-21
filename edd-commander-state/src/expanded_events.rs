@@ -68,14 +68,20 @@ impl Projection {
 	) -> Option<&'static str> {
 		match event {
 			// One material per event: `Material` and `Quantity`, without a
-			// category. Other contribution types name no material.
+			// category. The other documented types name no material; an
+			// unknown type is not assumed to be neutral.
 			"EngineerContribution" => {
-				let Some(kind) = v.get("Type").and_then(Value::as_str) else {
+				let kind = v.get("Type").and_then(Value::as_str);
+				if kind.is_some_and(|kind| {
+					NON_MATERIAL_CONTRIBUTIONS
+						.iter()
+						.any(|known| known.eq_ignore_ascii_case(kind))
+				}) {
+					return Some("ignored_known_event");
+				}
+				if !kind.is_some_and(|kind| kind.eq_ignore_ascii_case("Materials")) {
 					self.invalidate_inventory("INVALID_MATERIAL_TRANSACTION");
 					return Some("invalid_inventory_transaction");
-				};
-				if !kind.eq_ignore_ascii_case("Materials") {
-					return Some("ignored_known_event");
 				}
 				let item = single_item(v, "Material", "Quantity");
 				Some(self.apply_material_list(
@@ -226,6 +232,10 @@ fn single_item(v: &Value, name: &str, count: &str) -> Value {
 	}
 	Value::Object(item)
 }
+
+/// `EngineerContribution` types that the EDCD documentation lists besides
+/// `Materials`.
+const NON_MATERIAL_CONTRIBUTIONS: &[&str] = &["Bond", "Bounty", "Commodity", "Credits"];
 
 /// Odyssey microresource categories that `BuyMicroResources` documents
 /// besides Raw, Manufactured and Encoded.

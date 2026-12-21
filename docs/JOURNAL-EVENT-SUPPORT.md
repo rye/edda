@@ -311,7 +311,9 @@ pages of the EDCD journal documentation:
 - `EngineerContribution` with `Type` `Materials` subtracts `Quantity` of the
   named `Material`. The event carries no category, so the name must belong to
   exactly one category already observed in inventory, as for other costs.
-  Contributions of commodities, credits, bonds and bounties change no material.
+  Contributions of the documented types `Commodity`, `Credits`, `Bond` and
+  `Bounty` change no material. Any other or missing `Type` marks the inventory
+  incomplete.
 - `ScientificResearch` subtracts `Count` of the material in `Name` and
   `Category`.
 - `TechnologyBroker` subtracts each entry of `Materials`. A missing `Materials`

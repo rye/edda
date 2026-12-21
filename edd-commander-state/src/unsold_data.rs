@@ -251,6 +251,8 @@ pub struct UnsoldData {
 	current: Option<(u64, String)>,
 	species_values: BTreeMap<String, u64>,
 	sales: VecDeque<Sale>,
+	// None if no sale was evicted or any evicted sale had no usable time.
+	latest_omitted_sale: Option<DateTime<chrono::FixedOffset>>,
 	losses: VecDeque<Loss>,
 	vehicle: Vehicle,
 	/// Whether the last event read here was `Died`.
@@ -281,6 +283,7 @@ impl UnsoldData {
 			current: None,
 			species_values: BTreeMap::new(),
 			sales: VecDeque::new(),
+			latest_omitted_sale: None,
 			losses: VecDeque::new(),
 			vehicle: Vehicle::default(),
 			awaiting_resurrect: false,
@@ -629,14 +632,12 @@ impl UnsoldData {
 		self.record_sale(
 			evidence(event, sequence),
 			reported(
-				listed
-					.iter()
-					.map(|(_, _, row)| credits(&row["Value"]))
-					.sum(),
-				listed
-					.iter()
-					.map(|(_, _, row)| credits(&row["Bonus"]))
-					.sum(),
+				listed.iter().try_fold(0_u64, |total, (_, _, row)| {
+					total.checked_add(credits(&row["Value"])?)
+				}),
+				listed.iter().try_fold(0_u64, |total, (_, _, row)| {
+					total.checked_add(credits(&row["Bonus"])?)
+				}),
 				None,
 			),
 			held.estimated_credits,
@@ -672,7 +673,19 @@ impl UnsoldData {
 		detail: SaleDetail,
 	) {
 		if self.sales.len() == self.limits.sales {
-			self.sales.pop_front();
+			// Retention follows journal sequence. Game timestamps can tie or go backwards.
+			let at = self
+				.sales
+				.pop_front()
+				.and_then(|sale| sale.evidence.observed_at)
+				.and_then(|text| DateTime::parse_from_rfc3339(&text).ok());
+			self.latest_omitted_sale = if self.omissions.sales == 0 {
+				at
+			} else {
+				self.latest_omitted_sale
+					.zip(at)
+					.map(|(latest, at)| latest.max(at))
+			};
 			self.omissions.sales += 1;
 		}
 		self.sales.push_back(Sale {
@@ -808,6 +821,13 @@ impl UnsoldData {
 	#[must_use]
 	pub fn organisms(&self) -> Vec<OrganismRow> {
 		held::organism_rows(&self.organisms, &self.species_values)
+	}
+
+	/// Latest game time of the sales evicted by the bound. None if no sales
+	/// were evicted or any evicted sale had an unknown time.
+	#[must_use]
+	pub fn latest_omitted_sale(&self) -> Option<DateTime<chrono::FixedOffset>> {
+		self.latest_omitted_sale
 	}
 
 	/// Retained sales, newest first.

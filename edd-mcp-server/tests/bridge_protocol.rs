@@ -226,7 +226,18 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 					&& params.get("offset").map(String::as_str) == Some("20")
 					&& !params.contains_key("limit")
 			);
-			json!({"schema_version":1,"page":{"view":"lost_systems","offset":20,"total":21,"rows":[{"system_address":u64::MAX.to_string()}]}})
+			let mut reply = json!({"schema_version":1,"page":{"view":"lost_systems","offset":20,"total":21,"rows":[{"system_address":u64::MAX.to_string()}]}});
+			if params.len() > 2 {
+				ensure!(
+					params.get("earnings_from").map(String::as_str)
+						== Some("2026-12-01T11:00:00+01:00")
+				);
+				ensure!(
+					params.get("earnings_to").map(String::as_str) == Some("2026-12-01T12:00:00Z")
+				);
+				reply["realized_earnings"] = json!({"credits":800_000,"credits_per_hour":400_000});
+			}
+			reply
 		}
 		"/v1/commander/ships" => {
 			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -413,6 +424,15 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 	)
 	.await?;
 	ensure!(unsold["page"]["rows"][0]["system_address"] == u64::MAX.to_string());
+	ensure!(unsold.get("realized_earnings").is_none());
+	let windowed = call(
+		&mut client,
+		"get_unsold_data",
+		json!({"view":"lost_systems","offset":20,
+			"earnings_from":"2026-12-01T11:00:00+01:00","earnings_to":"2026-12-01T12:00:00Z"}),
+	)
+	.await?;
+	ensure!(windowed["realized_earnings"]["credits_per_hour"] == 400_000);
 	let fitted = call(
 		&mut client,
 		"get_owned_ships",

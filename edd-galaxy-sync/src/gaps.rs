@@ -196,15 +196,30 @@ pub async fn status(root: &Path, connection: Option<&mut PgConnection>) -> Resul
 		(Some(connection), Some(scope)) => receipts(connection, &scope.intake()).await?,
 		_ => None,
 	};
+	let (filled_days, pending) = day_status(gap_days(&history.gaps, now), filled.as_ref(), now);
+	Ok(Some(json!({"archive_gaps":{
+		"interruptions": history.gaps,
+		"invalid_capture_event_lines": history.invalid_lines,
+		"has_receipt_history": history.has_receipt_history,
+		"receipt_ledger_available": filled.is_some(),
+		"filled_days": filled_days,
+		"pending_days": pending,
+		"coverage": "processed archive files represent partial published observations"
+	}})))
+}
+
+/// The days whose every family has a receipt, and the families that the other
+/// days miss. A family added later is missing from days filled before it.
+fn day_status(
+	days: BTreeSet<NaiveDate>,
+	filled: Option<&Receipts>,
+	now: DateTime<Utc>,
+) -> (Vec<NaiveDate>, Vec<Value>) {
 	let mut filled_days = Vec::new();
 	let mut pending = Vec::new();
-	for day in gap_days(&history.gaps, now) {
+	for day in days {
 		let missing: Vec<_> = edd_galaxy::projected_archive_families()
-			.filter(|family| {
-				!filled
-					.as_ref()
-					.is_some_and(|rows| rows.contains(&(day, (*family).into())))
-			})
+			.filter(|family| !filled.is_some_and(|rows| rows.contains(&(day, (*family).into()))))
 			.collect();
 		if missing.is_empty() {
 			filled_days.push(day);
@@ -217,15 +232,7 @@ pub async fn status(root: &Path, connection: Option<&mut PgConnection>) -> Resul
 			pending.push(json!({"day":day,"families":missing,"state":state}));
 		}
 	}
-	Ok(Some(json!({"archive_gaps":{
-		"interruptions": history.gaps,
-		"invalid_capture_event_lines": history.invalid_lines,
-		"has_receipt_history": history.has_receipt_history,
-		"receipt_ledger_available": filled.is_some(),
-		"filled_days": filled_days,
-		"pending_days": pending,
-		"coverage": "processed archive files represent partial published observations"
-	}})))
+	(filled_days, pending)
 }
 
 pub struct FillOptions {

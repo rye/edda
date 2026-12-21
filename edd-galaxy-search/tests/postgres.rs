@@ -689,9 +689,9 @@ async fn hotspot_rings_carry_the_best_sell_nearby() -> Result<()> {
 	};
 	assert_eq!(ring["body_name"], "Beta 2");
 	assert_eq!(ring["ring"]["ordinal"], 1);
-	assert_eq!(ring["ring"]["class"], "Metallic");
+	assert_eq!(ring["ring"]["class"], "metallic");
 	assert!(ring["ring"]["signals_at"].is_string());
-	assert_eq!(ring["reserve"], "Pristine");
+	assert_eq!(ring["reserve"], "pristine");
 	assert_eq!(ring["hotspot_count"], 2);
 	assert_eq!(ring["other_hotspot_count"], 0);
 	assert_eq!(ring["sell"]["status"], "found");
@@ -718,6 +718,58 @@ async fn hotspot_rings_carry_the_best_sell_nearby() -> Result<()> {
 	};
 	let rings = find_hotspot_rings(db, &painite, &near(100.0), DEFAULT_TIME).await?;
 	assert_eq!(rings.rings, Vec::<Value>::new());
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn rings_rank_before_the_limit_and_share_a_sell_search() -> Result<()> {
+	let mut systems = example();
+	let rings = &mut systems[1]["bodies"][1]["rings"];
+	rings[0]["signals"]["signals"]["Painite"] = json!(2);
+	rings[1]["signals"]["signals"]["Platinum"] = json!(2);
+	let mut far = rings[0].clone();
+	far["name"] = json!("Gamma 2 A Ring");
+	far["signals"]["signals"] = json!({"Platinum": 3});
+	systems[2] = system(
+		"Gamma",
+		3,
+		[0.0, 0.0, -60.0],
+		&json!({
+			"population": 0, "bodies": [planet("Gamma", 2, &json!({"rings": [far]}))]
+		}),
+	);
+	let mut galaxy = Galaxy::new(&systems).await?;
+	let db = &mut galaxy.db;
+	let mut search = HotspotSearch {
+		mineral: "platinum".into(),
+		sell_radius_ly: Some(30.0),
+		..HotspotSearch::default()
+	};
+	let mut area = Near {
+		limit: 1,
+		..near(100.0)
+	};
+	let best = find_hotspot_rings(db, &search, &area, DEFAULT_TIME).await?;
+	assert_eq!(best.rings.len(), 1);
+	assert_eq!(best.rings[0]["body_name"], "Gamma 2");
+	area.limit = 3;
+	let all = find_hotspot_rings(db, &search, &area, DEFAULT_TIME).await?;
+	assert_eq!(all.rings.len(), 3);
+	assert_eq!(all.rings[1]["ring"]["ordinal"], 1);
+	assert_eq!(all.rings[1]["other_hotspot_count"], 2);
+	assert_eq!(all.rings[2]["other_hotspot_count"], 1);
+	assert_eq!(all.rings[1]["sell"], all.rings[2]["sell"]);
+	assert_eq!(all.sell_coverage.found, 1);
+	assert_eq!(all.sell_coverage.no_sell_in_range, 1);
+	search.ring_classes = texts(&["metallic"]);
+	let filtered = find_hotspot_rings(db, &search, &area, DEFAULT_TIME).await?;
+	assert_eq!(filtered.rings.len(), 2);
+	assert_eq!(filtered.rings[1]["ring"]["ordinal"], 1);
+	search.min_count = Some(3);
+	let rich = find_hotspot_rings(db, &search, &area, DEFAULT_TIME).await?;
+	assert_eq!(rich.rings.len(), 1);
+	assert_eq!(rich.rings[0]["hotspot_count"], 3);
 	Ok(())
 }
 

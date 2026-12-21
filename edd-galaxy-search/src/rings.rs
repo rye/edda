@@ -32,19 +32,12 @@ impl Wanted<'_> {
 }
 
 /// Whether two spellings name the same value: by the model's code, or for a
-/// value only the store knows, by the letters and digits.
+/// value only the store knows, by case-insensitive name as in `terms::codes`.
 fn same(vocabulary: &Vocabulary, one: &str, other: &str) -> bool {
 	match (vocabulary.code(one), vocabulary.code(other)) {
 		(Some(one), Some(other)) => one == other,
-		_ => key(one) == key(other),
+		_ => one.to_lowercase() == other.trim().to_lowercase(),
 	}
-}
-
-fn key(text: &str) -> String {
-	text.chars()
-		.filter(|c| c.is_alphanumeric())
-		.flat_map(char::to_lowercase)
-		.collect()
 }
 
 /// One ring with hotspots of the mineral, and its place in the order.
@@ -157,7 +150,7 @@ pub(crate) fn rings(bodies: &[Value], wanted: &Wanted<'_>, limit: usize) -> Vec<
 				position_ly: [at(0), at(1), at(2)],
 				count: count.unwrap_or(0),
 				others: other_count,
-				distance: body["distance_ly"].as_f64().unwrap_or(f64::INFINITY),
+				distance: body["exact_distance_ly"].as_f64().unwrap_or(f64::INFINITY),
 				body: place,
 				ordinal,
 			});
@@ -185,7 +178,7 @@ pub(crate) enum SellStatus {
 	/// Time ran out within the sell radius. A buyer, if any, is the best one
 	/// within `searched_radius_ly`, and a better one may be farther.
 	Partial,
-	/// Time ran out before the search for this system started.
+	/// Time ran out before any of the sell radius could be covered.
 	Timeout,
 }
 
@@ -224,6 +217,7 @@ pub(crate) fn best_sell(markets: Option<&Found>, now: DateTime<Utc>) -> (SellSta
 		})
 	});
 	let status = match (markets.search_complete, best.is_some()) {
+		(false, false) if markets.searched_radius_ly == 0.0 => SellStatus::Timeout,
 		(false, _) => SellStatus::Partial,
 		(true, true) => SellStatus::Found,
 		(true, false) => SellStatus::NoSellInRange,
@@ -276,7 +270,7 @@ mod tests {
 	fn body(address: &str, distance: f64, body_id: i64, rings: &Value, signals: &Value) -> Value {
 		json!({
 			"system": {"address": address, "name": format!("S{address}"), "position_ly": [distance, 0.0, 0.0]},
-			"distance_ly": distance, "body_id": body_id, "name": format!("S{address} {body_id}"),
+			"distance_ly": distance, "exact_distance_ly": distance, "body_id": body_id, "name": format!("S{address} {body_id}"),
 			"arrival_ls": null, "reserve": null, "rings": rings, "signals": signals,
 			"signals_at": "2026-01-02T00:00:00Z", "scanned_at": null,
 		})
@@ -329,6 +323,12 @@ mod tests {
 	}
 
 	#[test]
+	fn store_only_names_keep_their_punctuation() {
+		assert!(same(&BODY_SIGNAL, "New-Ice", " new-ice "));
+		assert!(!same(&BODY_SIGNAL, "New-Ice", "New Ice"));
+	}
+
+	#[test]
 	fn rings_rank_by_count_then_others_then_distance() {
 		let found = rings(&bodies(), &wanted(&[], None), 10);
 		let labels: Vec<_> = found.iter().map(label).collect();
@@ -374,6 +374,53 @@ mod tests {
 		assert_eq!(labels, ["S20 2:1"]);
 	}
 
+	#[test]
+	fn tied_secondary_rings_use_exact_distance_before_the_limit() {
+		// The farther body came first because of a better primary ring.
+		let mut far = body(
+			"1",
+			1.0,
+			1,
+			&json!([]),
+			&json!([
+				{"name":"platinum","count":3,"ring":1},
+				{"name":"platinum","count":2,"ring":2}
+			]),
+		);
+		let mut near = body(
+			"2",
+			1.0,
+			1,
+			&json!([]),
+			&json!([
+				{"name":"platinum","count":2,"ring":1}
+			]),
+		);
+		far["exact_distance_ly"] = json!(1.004);
+		near["exact_distance_ly"] = json!(1.001);
+		let found = rings(&[far, near], &wanted(&[], None), 2);
+		assert_eq!(found[1].address, "2");
+		assert!(found[1].row.get("exact_distance_ly").is_none());
+	}
+
+	#[test]
+	fn large_secondary_counts_still_break_ties() {
+		let candidate = |id: &str, distance, others: i64| {
+			body(
+				id,
+				distance,
+				1,
+				&json!([]),
+				&json!([
+					{"name":"platinum","count":2,"ring":1},
+					{"name":"painite","count":others,"ring":1}
+				]),
+			)
+		};
+		let rows = [candidate("1", 2.0, 1001), candidate("2", 1.0, 1000)];
+		assert_eq!(rings(&rows, &wanted(&[], None), 1)[0].address, "1");
+	}
+
 	fn markets(rows: Vec<Value>, complete: bool) -> Found {
 		Found {
 			rows,
@@ -399,6 +446,15 @@ mod tests {
 		assert_eq!(sell["best"]["distance_ly"], 4.5);
 		assert_eq!(sell["best"]["age_hours"], 36.0);
 		assert_eq!(sell["best"]["station"]["name"], "Port");
+	}
+
+	#[test]
+	fn a_zero_radius_only_rules_out_buyers_when_complete() {
+		let mut result = markets(vec![], false);
+		result.searched_radius_ly = 0.0;
+		assert_eq!(best_sell(Some(&result), now()).0, SellStatus::Timeout);
+		result.search_complete = true;
+		assert_eq!(best_sell(Some(&result), now()).0, SellStatus::NoSellInRange);
 	}
 
 	#[test]

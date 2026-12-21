@@ -116,7 +116,7 @@ says what each one found:
   enough.
 - `partial`: time ran out after `searched_radius_ly`. `best`, if any, is the best
   within it, and a better one may be farther.
-- `timeout`: no time was left to search.
+- `timeout`: time ran out before the search covered any of the sell radius.
 
 `sell_coverage` counts the systems by status, and `complete` says whether every
 system was searched completely. `search_complete` and `searched_radius_ly` at

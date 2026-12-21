@@ -147,8 +147,8 @@ pub async fn find_hotspots(
 /// Finds at most `limit` rings with hotspots of a mineral, ranked as
 /// [`rings::RANKING`] says, and for each the best price for it within
 /// `sell_radius_ly` of the ring's system. The limit counts rings after ranking.
-/// Each system is searched for a buyer once, with an equal share of the time
-/// that is left; `sell.status` says whether that search was complete.
+/// Each system is searched for a buyer at most once, in rank order.
+/// `sell.status` says whether that search was complete.
 ///
 /// # Errors
 /// Returns [`crate::Refused`] if the request makes no sense, and other errors if
@@ -188,10 +188,13 @@ pub async fn find_hotspot_rings(
 	let now = chrono::Utc::now();
 	for (done, (address, center)) in systems.iter().enumerate() {
 		let left = time.saturating_sub(start.elapsed());
-		let share = left / u32::try_from(systems.len() - done).unwrap_or(u32::MAX);
-		let markets = if share.is_zero() {
+		let markets = if left < crate::near::MIN_SHELL_TIME {
 			None
 		} else {
+			// A market search can split its time between two strategies.
+			// Give the best remaining system a chance to finish a shell.
+			let share = left / u32::try_from(systems.len() - done).unwrap_or(u32::MAX);
+			let share = share.max(2 * crate::near::MIN_SHELL_TIME).min(left);
 			let around = Near {
 				center: *center,
 				radius_ly: sell_radius,

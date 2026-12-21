@@ -8,6 +8,9 @@ pub const CORRECTED_PARSER_VERSION: u32 = 2;
 pub const EXPANDED_PARSER_VERSION: u32 = 3;
 /// Recognizes more material-neutral journal events without changing parser 3.
 pub const MATERIAL_NEUTRAL_PARSER_VERSION: u32 = 4;
+/// Applies material spending at engineers, research goals and technology
+/// brokers, and recognizes two more kinds, without changing parser 4.
+pub const MATERIAL_SPEND_PARSER_VERSION: u32 = 5;
 pub const REDUCER_VERSION: u32 = 1;
 /// Versions understood by this binary. SQL authorities additionally require
 /// explicit versioned migration/setup before admitting new parser generations.
@@ -23,6 +26,7 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 				| CORRECTED_PARSER_VERSION
 				| EXPANDED_PARSER_VERSION
 				| MATERIAL_NEUTRAL_PARSER_VERSION
+				| MATERIAL_SPEND_PARSER_VERSION
 		) && reducer == REDUCER_VERSION,
 		"unsupported commander parser/reducer version; explicit compatible rebuild required"
 	);

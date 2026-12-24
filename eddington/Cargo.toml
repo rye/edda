@@ -34,6 +34,8 @@ serde_json = {workspace=true,optional=true}
 reqwest = {workspace=true,optional=true}
 edd-reader-client = {path="../edd-reader-client",optional=true}
 edd-galaxy-search = {path="../edd-galaxy-search",optional=true}
+tempfile = {version="3",optional=true}
+libc = {version="0.2",optional=true}
 
 [features]
 default = ["services","collector"]
@@ -49,6 +51,8 @@ services = [
 	"dep:edd-galaxy-search",
 	"clients",
 	"dep:edd-ui",
+	"dep:tempfile",
+	"dep:libc",
 	"dep:edd-ingest-api",
 	"dep:edd-eddn",
 	"dep:edd-catalog-cli",

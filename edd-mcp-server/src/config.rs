@@ -51,6 +51,13 @@ pub(crate) struct Args {
 	pub(crate) demand_namespace: String,
 	#[arg(long)]
 	pub(crate) allow_demand_loopback_http: bool,
+	/// Deliver subscribed journal events to webhooks and keep their state here.
+	/// Stdio only. One process can own a directory; a role's tunnel sets this.
+	#[arg(long, conflicts_with = "http_bind")]
+	pub(crate) event_state_dir: Option<PathBuf>,
+	/// File in which a supervising role reads the event stream's state.
+	#[arg(long, requires = "event_state_dir", hide = true)]
+	pub(crate) event_status_file: Option<PathBuf>,
 }
 
 #[cfg(test)]

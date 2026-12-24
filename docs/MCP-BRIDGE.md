@@ -4,7 +4,8 @@
 
 The bridge uses the [official Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk), pinned to [`rmcp` 3.7.0](https://docs.rs/rmcp/3.7.0/rmcp/) with server, schema/macros and stdio transport support. The dependency version was verified against primary SDK documentation on 25 October 2026. The proof exercises the legacy initialize lifecycle with protocol `2025-11-25`; the SDK performs version negotiation.
 
-For remote access to the same tools, see [private stdio tunnel](PRIVATE-MCP-TUNNEL.md).
+For remote access to the same tools, see [private access through a tunnel](PRIVATE-MCP-TUNNEL.md). To push
+journal events to a chat, see [event delivery](EVENT-DELIVERY.md).
 
 ## Configure a local stdio client
 
@@ -233,7 +234,7 @@ Example wait arguments:
 
 `types` contains 1–16 ASCII alphanumeric/underscore event names of at most 64 bytes. Wait duration is 1–20 seconds, with a default of 10; result count is 1–20, also defaulting to 10. A fresh SSE subscription begins after the server's current sequence watermark. Replayed/older events and repeated IDs within that wait are excluded. Responses distinguish deadline, event limit, disconnection and stream lag. Each wait closes its subscription when complete or cancelled; no background subscriber persists between calls.
 
-`wait_for_events` **does not provide autonomous push into a conversation**. It returns only after an MCP client invokes it. This proof does not implement hosted plugin events, webhooks or any assumption that local voice conversations support external proactive delivery. A future hosted event integration needs an explicitly supported client/runtime contract and a separate design.
+`wait_for_events` **does not provide autonomous push into a conversation**. It returns only after an MCP client invokes it. To push events to a chat, use [event delivery](EVENT-DELIVERY.md).
 
 ### Recent commander events
 

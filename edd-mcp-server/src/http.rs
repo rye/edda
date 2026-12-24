@@ -699,6 +699,7 @@ mod tests {
 			slots: Arc::new(Semaphore::new(2)),
 			catalog: None,
 			hydration: None,
+			push: None,
 		}
 	}
 	fn request(body: &str) -> HttpRequest<Body> {

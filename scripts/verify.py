@@ -94,7 +94,7 @@ def main():
     elif lane in ('process', 'postgres'):
         if lane == 'process':
             run('python3', 'scripts/check-roles.py', os.environ['EDDINGTON_TEST_BINARY'])
-            run('python3', 'scripts/check-cloud-role.py', os.environ['EDDINGTON_TEST_BINARY'])
+            run('python3', 'scripts/check-tunnel-role.py', os.environ['EDDINGTON_TEST_BINARY'])
             tests('edd-ingest-api', 'credential_audiences', 'ingress', 'journal_process', 'sql_process', 'tls_transport')
             tests('edd-mcp-server', 'bridge_protocol', 'http_transport')
             tests('edd-reader-client')

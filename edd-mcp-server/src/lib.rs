@@ -14,6 +14,7 @@ mod performance;
 mod preflight;
 mod private_api;
 mod private_views;
+mod push;
 mod route_neutron_stars;
 mod search;
 mod sse;
@@ -34,4 +35,6 @@ struct Bridge {
 	slots: Arc<Semaphore>,
 	catalog: Option<catalog::Catalog>,
 	hydration: Option<Arc<hydration::Hydration>>,
+	/// Set in the one process that delivers subscribed events.
+	push: Option<Arc<push::Push>>,
 }

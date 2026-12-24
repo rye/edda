@@ -9,7 +9,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 use tokio::sync::{oneshot, watch};
-mod cloud;
+mod tunnel;
 
 #[derive(Parser)]
 #[command(
@@ -61,7 +61,10 @@ struct Role {
 	api_bind: Option<SocketAddr>,
 	ui_bind: Option<SocketAddr>,
 	galaxy_profile: Option<String>,
-	cloud_events: Option<cloud::Config>,
+	tunnel: Option<tunnel::Config>,
+	/// Accepted only so that an older role reaches the hint in `prepare`.
+	#[serde(rename = "cloud_events")]
+	_cloud_events: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -111,7 +114,7 @@ fn arguments(path: &Path, component: &str, bind: Option<SocketAddr>) -> Vec<OsSt
 struct Stack {
 	api: Option<edd_ingest_api::Settings>,
 	ui: Option<edd_ui::Settings>,
-	cloud: Option<cloud::Bridge>,
+	tunnel: Option<tunnel::Tunnel>,
 }
 
 impl Role {
@@ -124,13 +127,16 @@ impl Role {
 			!self.components.is_empty(),
 			"a role must select at least one component"
 		);
-		let (mut api, mut ui, mut cloud) = (false, false, false);
+		let (mut api, mut ui, mut tunnel) = (false, false, false);
 		for component in &self.components {
 			let selected = match component.as_str() {
 				"ingest-api" => &mut api,
 				"ui" => &mut ui,
-				"cloud-events" => &mut cloud,
-				_ => bail!("unknown role component; choose ingest-api, ui or cloud-events"),
+				"tunnel" => &mut tunnel,
+				"cloud-events" => bail!(
+					"cloud-events is now part of tunnel; select tunnel and rename the role's cloud_events settings to tunnel"
+				),
+				_ => bail!("unknown role component; choose ingest-api, ui or tunnel"),
 			};
 			ensure!(!*selected, "duplicate component in role");
 			*selected = true;
@@ -185,19 +191,17 @@ impl Role {
 			);
 		}
 		ensure!(
-			cloud == self.cloud_events.is_some(),
-			"select cloud-events and supply its [roles.NAME.cloud_events] settings together"
+			tunnel == self.tunnel.is_some(),
+			"select tunnel and supply its [roles.NAME.tunnel] settings together"
 		);
-		let cloud = if let Some(config) = &self.cloud_events {
-			ensure!(ui.is_some(), "cloud-events requires ui and ingest-api");
-			Some(config.prepare(
-				path,
-				api.as_ref().context("cloud-events requires ingest-api")?,
-			)?)
+		let tunnel = if let Some(config) = &self.tunnel {
+			ensure!(ui.is_some(), "tunnel requires ui and ingest-api");
+			let api = api.as_ref().context("tunnel requires ingest-api")?;
+			Some(config.prepare(path, api)?)
 		} else {
 			None
 		};
-		Ok(Stack { api, ui, cloud })
+		Ok(Stack { api, ui, tunnel })
 	}
 }
 
@@ -268,7 +272,7 @@ pub async fn run_api(api: edd_ingest_api::Settings) -> Result<()> {
 	Stack {
 		api: Some(api),
 		ui: None,
-		cloud: None,
+		tunnel: None,
 	}
 	.serve()
 	.await
@@ -297,17 +301,17 @@ impl Stack {
 				.await
 				.context("ui stopped")
 		}));
-		let cloud = stop.component(self.cloud, async |c| {
+		let tunnel = Box::pin(stop.component(self.tunnel, async |tunnel| {
 			if ui_started.await.is_err() || *stop.stopping.borrow() {
 				return Ok(());
 			}
-			eprintln!("ui ready; starting cloud-events");
-			c.run(stop.stopping.subscribe()).await
-		});
+			eprintln!("ui ready; starting tunnel");
+			tunnel.run(stop.stopping.subscribe()).await
+		}));
 		stop.drive(
 			async {
-				let (api, ui, cloud) = tokio::join!(api, ui, cloud);
-				api.and(ui).and(cloud)
+				let (api, ui, tunnel) = tokio::join!(api, ui, tunnel);
+				api.and(ui).and(tunnel)
 			},
 			async || signals.recv().await,
 		)

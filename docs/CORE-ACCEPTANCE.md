@@ -123,11 +123,10 @@ and explicit optional live commands. Remaining compatibility scripts:
   behavior is Rust-owned; existing host paths remain usable. SQL reader setup is
   retired in favor of checked Rust `configure-reader`.
 
-The separate cloud/voice prototype retains `configure-cloud-tunnel.py`,
-`edd-cloud-events.py`, `check-cloud-events.py`, `start-cloud-events.sh` and
-`start-cloud-tunnel.sh`. They are outside this core implementation loop; their
-eventual Rust migration is not authorization to resume voice experiments,
-rotate live secrets, publish integrations or change external access.
+[Event delivery](EVENT-DELIVERY.md) is part of the Rust MCP server.
+`configure-cloud-tunnel.py` remains for entering the tunnel runtime key. Neither
+is authorization to resume voice experiments, rotate live secrets, publish
+integrations or change external access.
 
 ## Explicitly excluded or design-only scope
 

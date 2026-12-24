@@ -7,6 +7,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 
 
 def names(values):
@@ -68,6 +69,7 @@ def timeout(*_):
 
 def main():
 	parser = argparse.ArgumentParser(description=__doc__)
+	parser.add_argument("--eddington", default="eddington", help="executable to start")
 	source = parser.add_mutually_exclusive_group()
 	source.add_argument("--compare", type=Path, help="JSON array of remote tool names")
 	source.add_argument("--health", action="store_true", help="read detailed tunnel health from stdin")
@@ -75,8 +77,10 @@ def main():
 	signal.signal(signal.SIGALRM, timeout)
 	signal.alarm(30)
 	try:
-		with subprocess.Popen(
-			["sh", str(Path(__file__).with_name("full-mcp-tunnel.sh")), "stdio"],
+		# A temporary state directory lists the event tools without touching subscriptions.
+		with tempfile.TemporaryDirectory() as state, subprocess.Popen(
+			[args.eddington, "--workspace", str(Path(__file__).resolve().parent.parent),
+				"mcp", "--", "--event-state-dir", state],
 			stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
 			text=True,
 		) as child:

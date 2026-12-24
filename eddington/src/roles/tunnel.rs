@@ -1,5 +1,6 @@
-//! Private tunnels owned by a role. Each runs one `tunnel-client` child in its
-//! own process group; only paths and the tunnel identifier cross argv.
+//! The private tunnel owned by a role. It runs `tunnel-client` in its own process
+//! group with the MCP server as the stdio child. Only paths and the tunnel
+//! identifier cross argv.
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
@@ -21,33 +22,13 @@ const GRACE: Duration = Duration::from_secs(45);
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
-	pub(super) tunnel_id: String,
+	tunnel_id: String,
 	tunnel_client: PathBuf,
 	runtime_key_file: PathBuf,
 	reader_token_file: Option<PathBuf>,
-	/// `full-mcp` only: the MCP server executable. Defaults to this CLI.
-	mcp_executable: Option<PathBuf>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
-	/// The journal-event bridge, `scripts/edd-cloud-events.py`.
-	Events,
-	/// The configured stdio MCP server with its whole tool catalog.
-	Mcp,
-}
-
-impl Kind {
-	pub(super) fn name(self) -> &'static str {
-		match self {
-			Self::Events => "cloud-events",
-			Self::Mcp => "full-mcp",
-		}
-	}
 }
 
 pub(super) struct Tunnel {
-	kind: Kind,
 	id: String,
 	client: PathBuf,
 	runtime: PathBuf,
@@ -69,26 +50,10 @@ fn valid_id(id: &str) -> bool {
 	})
 }
 
-fn find_on_path(program: &str) -> Option<PathBuf> {
-	std::env::split_paths(&std::env::var_os("PATH")?)
-		.map(|dir| dir.join(program))
-		.find(|path| path.is_file())
-}
-
 impl Config {
-	pub(super) fn prepare(
-		&self,
-		kind: Kind,
-		path: &Path,
-		api: &edd_ingest_api::Settings,
-	) -> Result<Tunnel> {
-		let name = kind.name();
-		ensure!(cfg!(unix), "{name} supervision requires Unix");
-		ensure!(valid_id(&self.tunnel_id), "invalid {name} tunnel_id");
-		ensure!(
-			kind == Kind::Mcp || self.mcp_executable.is_none(),
-			"mcp_executable applies only to full-mcp"
-		);
+	pub(super) fn prepare(&self, path: &Path, api: &edd_ingest_api::Settings) -> Result<Tunnel> {
+		ensure!(cfg!(unix), "tunnel supervision requires Unix");
+		ensure!(valid_id(&self.tunnel_id), "invalid tunnel_id");
 		let root = path
 			.canonicalize()?
 			.parent()
@@ -96,75 +61,58 @@ impl Config {
 			.to_owned();
 		let (address, reader) = api
 			.local_event_feed()
-			.with_context(|| format!("{name} needs the local reader API"))?;
+			.context("tunnel needs the local reader API")?;
 		let reader = self
 			.reader_token_file
 			.as_ref()
 			.map_or_else(|| std::path::absolute(reader), |file| Ok(root.join(file)))?;
 		let runtime = root.join(&self.runtime_key_file);
 		let client = root.join(&self.tunnel_client);
-		ensure!(client.is_file(), "missing {name} tunnel_client executable");
+		ensure!(client.is_file(), "missing tunnel_client executable");
 		for (file, what) in [(&reader, "private reader"), (&runtime, "tunnel runtime")] {
 			ensure!(
 				file.metadata()
 					.is_ok_and(|m| m.is_file() && (1..=4097).contains(&m.len())),
-				"missing or invalid {what} credential file for {name}"
+				"missing or invalid {what} credential file"
 			);
 		}
 		ensure!(
 			!runtime
 				.with_file_name("rotate-required.sha256")
 				.try_exists()?,
-			"{name} tunnel runtime key was revoked; configure a replacement before starting"
+			"tunnel runtime key was revoked; configure a replacement before starting"
 		);
-		api.check_event_credentials(&reader, &runtime)
-			.with_context(|| format!("{name} credentials"))?;
+		api.check_event_credentials(&reader, &runtime)?;
 		let server = format!("http://{address}");
-		let mut exports = Vec::new();
-		let command: Vec<OsString> = match kind {
-			Kind::Events => {
-				let script = root.join("scripts/edd-cloud-events.py");
-				ensure!(
-					script.is_file(),
-					"missing scripts/edd-cloud-events.py beside role configuration"
-				);
-				let python =
-					find_on_path("python3").context("cloud-events needs python3 on PATH")?;
-				vec![
-					python.into(),
-					"-u".into(),
-					script.into(),
-					"--server".into(),
-					server.clone().into(),
-					"--token-file".into(),
-					reader.clone().into(),
-				]
-			}
-			Kind::Mcp => {
-				let executable = match &self.mcp_executable {
-					Some(file) => root.join(file),
-					None => std::env::current_exe().context("cannot locate this executable")?,
-				};
-				ensure!(executable.is_file(), "missing full-mcp mcp_executable");
-				// The catalog login may read ~/.pgpass or PG* settings.
-				exports.extend(
-					std::env::vars_os()
-						.filter_map(|(key, value)| Some((key.into_string().ok()?, value)))
-						.filter(|(key, _)| key == "HOME" || key.starts_with("PG")),
-				);
-				vec![
-					executable.into(),
-					"--workspace".into(),
-					root.clone().into(),
-					"mcp".into(),
-					"--".into(),
-					"--token-file".into(),
-					reader.clone().into(),
-				]
-			}
-		};
+		let state = root
+			.join(edd_config::state_root(&root))
+			.join("cloud-events");
+		let command: Vec<OsString> = vec![
+			std::env::current_exe()
+				.context("cannot locate this executable")?
+				.into(),
+			"--workspace".into(),
+			root.clone().into(),
+			"mcp".into(),
+			"--".into(),
+			// Follow this role's listener, not a configured remote reader.
+			"--server".into(),
+			server.clone().into(),
+			"--allow-insecure-http".into(),
+			"--token-file".into(),
+			reader.clone().into(),
+			"--event-state-dir".into(),
+			state.into(),
+		];
+		// The catalog login may read ~/.pgpass or PG* settings.
+		let exports = std::env::vars_os()
+			.filter_map(|(key, value)| Some((key.into_string().ok()?, value)))
+			.filter(|(key, _)| {
+				key == "HOME"
+					|| (key.starts_with("PG") && key.bytes().all(|b| b.is_ascii_uppercase()))
+			})
+			.collect();
 		Ok(Tunnel {
-			kind,
 			id: self.tunnel_id.clone(),
 			client,
 			runtime,
@@ -278,11 +226,9 @@ async fn health(http: &reqwest::Client, file: &Path) -> Upstream {
 }
 
 impl Tunnel {
-	/// Check that the API is ready and accepts this tunnel's reader.
+	/// Check that the API is ready and accepts the reader.
 	async fn ready(&self, http: &reqwest::Client) -> Result<()> {
-		let name = self.kind.name();
-		let unreachable =
-			|| anyhow::anyhow!("{name}: cannot reach local ingest-api readiness checks");
+		let unreachable = || anyhow::anyhow!("cannot reach local ingest-api readiness checks");
 		let response = http
 			.get(format!("{}/health/ready", self.server))
 			.send()
@@ -293,10 +239,7 @@ impl Tunnel {
 				.json::<serde_json::Value>()
 				.await
 				.is_ok_and(|body| body["status"] == "ready");
-		ensure!(
-			ready,
-			"{name}: ingest-api is not ready; check the journal writer"
-		);
+		ensure!(ready, "ingest-api is not ready; check the journal writer");
 		let token = std::fs::read_to_string(&self.reader).context("cannot read private reader")?;
 		let status = http
 			.head(format!("{}/health/reader", self.server))
@@ -307,9 +250,9 @@ impl Tunnel {
 			.status();
 		ensure!(
 			status == reqwest::StatusCode::OK || status == reqwest::StatusCode::NO_CONTENT,
-			"{name}: reader rejected; check the private reader credential"
+			"reader rejected; check the private reader credential"
 		);
-		eprintln!("{name}: ingest-api ready, reader verified");
+		eprintln!("ingest-api ready, reader verified");
 		Ok(())
 	}
 
@@ -325,9 +268,7 @@ impl Tunnel {
 			writeln!(script, "export {key}={}", quote(value)?)?;
 		}
 		let mut command = self.command.clone();
-		if self.kind == Kind::Events {
-			command.extend(["--role-status".into(), dir.join("stream").into()]);
-		}
+		command.extend(["--event-status-file".into(), dir.join("stream").into()]);
 		script.push_str("exec");
 		for arg in &command {
 			script.push(' ');
@@ -345,7 +286,6 @@ impl Tunnel {
 	}
 
 	pub(super) async fn run(self, mut stop: watch::Receiver<bool>) -> Result<()> {
-		let name = self.kind.name();
 		let http = reqwest::Client::builder()
 			.no_proxy()
 			.redirect(reqwest::redirect::Policy::none())
@@ -368,10 +308,8 @@ impl Tunnel {
 			.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
 			.env("HOME", dir.path())
 			.env("LOG_HTTP_RAW_UNSAFE", "false")
-			.env("TRACING_ENABLED", "false");
-		if self.kind == Kind::Mcp {
-			command.env("MCP_STDIO_SEND_INITIALIZED_NOTIFICATION", "true");
-		}
+			.env("TRACING_ENABLED", "false")
+			.env("MCP_STDIO_SEND_INITIALIZED_NOTIFICATION", "true");
 		command
 			.arg("run")
 			.arg("--control-plane.tunnel-id")
@@ -388,9 +326,7 @@ impl Tunnel {
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
 			.stderr(Stdio::null());
-		let child = command
-			.spawn()
-			.with_context(|| format!("cannot launch {name} tunnel_client"))?;
+		let child = command.spawn().context("cannot launch tunnel_client")?;
 		let mut group = Group(Some(child));
 		let result = tokio::select! {
 			biased;
@@ -403,67 +339,54 @@ impl Tunnel {
 	}
 
 	async fn watch(&self, http: &reqwest::Client, group: &mut Group, dir: &Path) -> Result<()> {
-		let name = self.kind.name();
 		let mut last = None;
 		let mut deadline = Instant::now() + GRACE;
 		loop {
 			let upstream = health(http, &dir.join("health.url")).await;
 			ensure!(
 				!upstream.rejected,
-				"{name} tunnel upstream rejected runtime key (401/403); check expiry and tunnel permissions"
+				"tunnel upstream rejected runtime key (401/403); check expiry and tunnel permissions"
 			);
 			if let Some(status) = group.exited()? {
 				bail!(
-					"{name} tunnel exited ({status}); check tunnel_client, tunnel_id and the stdio server"
+					"tunnel exited ({status}); check tunnel_client, tunnel_id and the MCP server"
 				);
 			}
 			let connected = upstream.ok && upstream.succeeded;
-			let (active, receiving) = match self.kind {
-				Kind::Events => {
-					let stream = tokio::fs::read_to_string(dir.join("stream"))
-						.await
-						.unwrap_or_else(|_| "pending".into());
-					ensure!(
-						stream != "unauthorized",
-						"{name} bridge stream unauthorized; check private reader credential and audience"
-					);
-					(
-						matches!(stream.as_str(), "waiting" | "receiving"),
-						stream == "receiving",
-					)
-				}
-				Kind::Mcp => (true, false),
-			};
+			let stream = tokio::fs::read_to_string(dir.join("stream"))
+				.await
+				.unwrap_or_else(|_| "pending".into());
+			ensure!(
+				stream != "unauthorized",
+				"event stream unauthorized; check private reader credential and audience"
+			);
+			let receiving = stream == "receiving";
+			let active = receiving || stream == "waiting";
 			let current = (active, receiving, connected);
 			if last != Some(current) {
-				let poll = if connected {
-					"connected"
-				} else {
-					"unconfirmed"
-				};
-				match self.kind {
-					Kind::Events => eprintln!(
-						"{name}: bridge stream {}, collector: {}, tunnel upstream {poll}, delivery unverified",
-						if active { "authorized" } else { "unavailable" },
-						if receiving {
-							"recent events"
-						} else {
-							"no recent events"
-						},
-					),
-					Kind::Mcp => {
-						eprintln!("{name}: tunnel upstream {poll}, tool discovery unverified");
-					}
-				}
+				eprintln!(
+					"event stream {}, collector: {}, tunnel upstream {}, delivery unverified",
+					if active { "authorized" } else { "unavailable" },
+					if receiving {
+						"recent events"
+					} else {
+						"no recent events"
+					},
+					if connected {
+						"connected"
+					} else {
+						"unconfirmed"
+					},
+				);
 				last = Some(current);
 			}
 			if active && connected {
 				deadline = Instant::now() + GRACE;
 			} else if Instant::now() > deadline {
 				if active {
-					bail!("{name} tunnel upstream unavailable");
+					bail!("tunnel upstream unavailable");
 				}
-				bail!("{name} event stream unavailable; check the API and bridge");
+				bail!("event stream unavailable; check the API and the MCP server");
 			}
 			tokio::time::sleep(Duration::from_millis(300)).await;
 		}
@@ -476,10 +399,10 @@ mod tests {
 
 	#[test]
 	fn tunnel_ids_are_checked() {
-		assert!(valid_id("tunnel_6add9e3621bc819182f7f746f5a00467"));
-		assert!(!valid_id("tunnel_6ADD9E3621BC819182F7F746F5A00467"));
-		assert!(!valid_id("tunnel_6add"));
-		assert!(!valid_id("6add9e3621bc819182f7f746f5a00467"));
+		assert!(valid_id("tunnel_0123456789abcdef0123456789abcdef"));
+		assert!(!valid_id("tunnel_0123456789ABCDEF0123456789ABCDEF"));
+		assert!(!valid_id("tunnel_0123"));
+		assert!(!valid_id("0123456789abcdef0123456789abcdef"));
 	}
 
 	#[test]

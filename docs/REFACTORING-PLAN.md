@@ -257,9 +257,9 @@ Collector configuration now supports an explicit CA bundle. Preserve bounded cer
 
 Keep the event client focused on subscription, suppression and presentation; speech remains a client adapter. Reuse SSE framing across clients only after comparing current frame limits, filtering, reconnect and lag semantics. Similar parsers do not necessarily have identical contracts.
 
-For `scripts/edd-cloud-events.py`, separate companion state, subscription policy, RPC dispatch and delivery/network adapters if the prototype becomes maintained product code. Retain the synthetic Python tests. Decide whether to keep Python or port to Rust based on packaging/maintenance needs, not language uniformity. Persistent objectives are user intent; do not fold them into authoritative game state or let journal text act as instructions.
+Event delivery lives in `edd-mcp-server/src/push`, with companion state, subscription storage, protocol and network code in separate modules. Persistent objectives are user intent; do not fold them into authoritative game state or let journal text act as instructions.
 
-Validation: collector outage/rejection and TLS transport process proofs; shared HTTP/TLS tests; event-client audio cancellation and feed tests; cloud synthetic tests. Windows crash/power-loss and actual audio/cloud delivery remain separate acceptance work.
+Validation: collector outage/rejection and TLS transport process proofs; shared HTTP/TLS tests; event-client audio cancellation and feed tests; event delivery tests. Windows crash/power-loss and actual audio/cloud delivery remain separate acceptance work.
 
 Exit condition: each edge application has clear state and I/O owners without enlarging its privileges or activating new integrations.
 

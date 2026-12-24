@@ -61,8 +61,10 @@ struct Role {
 	api_bind: Option<SocketAddr>,
 	ui_bind: Option<SocketAddr>,
 	galaxy_profile: Option<String>,
-	cloud_events: Option<tunnel::Config>,
-	full_mcp: Option<tunnel::Config>,
+	tunnel: Option<tunnel::Config>,
+	/// Accepted only so that an older role reaches the hint in `prepare`.
+	#[serde(rename = "cloud_events")]
+	_cloud_events: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -112,7 +114,7 @@ fn arguments(path: &Path, component: &str, bind: Option<SocketAddr>) -> Vec<OsSt
 struct Stack {
 	api: Option<edd_ingest_api::Settings>,
 	ui: Option<edd_ui::Settings>,
-	tunnels: Vec<tunnel::Tunnel>,
+	tunnel: Option<tunnel::Tunnel>,
 }
 
 impl Role {
@@ -125,16 +127,16 @@ impl Role {
 			!self.components.is_empty(),
 			"a role must select at least one component"
 		);
-		let (mut api, mut ui, mut cloud, mut full) = (false, false, false, false);
+		let (mut api, mut ui, mut tunnel) = (false, false, false);
 		for component in &self.components {
 			let selected = match component.as_str() {
 				"ingest-api" => &mut api,
 				"ui" => &mut ui,
-				"cloud-events" => &mut cloud,
-				"full-mcp" => &mut full,
-				_ => {
-					bail!("unknown role component; choose ingest-api, ui, cloud-events or full-mcp")
-				}
+				"tunnel" => &mut tunnel,
+				"cloud-events" => bail!(
+					"cloud-events is now part of tunnel; select tunnel and rename the role's cloud_events settings to tunnel"
+				),
+				_ => bail!("unknown role component; choose ingest-api, ui or tunnel"),
 			};
 			ensure!(!*selected, "duplicate component in role");
 			*selected = true;
@@ -189,34 +191,17 @@ impl Role {
 			);
 		}
 		ensure!(
-			cloud == self.cloud_events.is_some(),
-			"select cloud-events and supply its [roles.NAME.cloud_events] settings together"
+			tunnel == self.tunnel.is_some(),
+			"select tunnel and supply its [roles.NAME.tunnel] settings together"
 		);
-		ensure!(
-			full == self.full_mcp.is_some(),
-			"select full-mcp and supply its [roles.NAME.full_mcp] settings together"
-		);
-		if let (Some(events), Some(mcp)) = (&self.cloud_events, &self.full_mcp) {
-			ensure!(
-				events.tunnel_id != mcp.tunnel_id,
-				"cloud-events and full-mcp need separate tunnel IDs"
-			);
-		}
-		let mut tunnels = Vec::new();
-		for (kind, config) in [
-			(tunnel::Kind::Events, &self.cloud_events),
-			(tunnel::Kind::Mcp, &self.full_mcp),
-		] {
-			if let Some(config) = config {
-				let name = kind.name();
-				ensure!(ui.is_some(), "{name} requires ui and ingest-api");
-				let api = api
-					.as_ref()
-					.with_context(|| format!("{name} requires ingest-api"))?;
-				tunnels.push(config.prepare(kind, path, api)?);
-			}
-		}
-		Ok(Stack { api, ui, tunnels })
+		let tunnel = if let Some(config) = &self.tunnel {
+			ensure!(ui.is_some(), "tunnel requires ui and ingest-api");
+			let api = api.as_ref().context("tunnel requires ingest-api")?;
+			Some(config.prepare(path, api)?)
+		} else {
+			None
+		};
+		Ok(Stack { api, ui, tunnel })
 	}
 }
 
@@ -287,7 +272,7 @@ pub async fn run_api(api: edd_ingest_api::Settings) -> Result<()> {
 	Stack {
 		api: Some(api),
 		ui: None,
-		tunnels: Vec::new(),
+		tunnel: None,
 	}
 	.serve()
 	.await
@@ -316,31 +301,17 @@ impl Stack {
 				.await
 				.context("ui stopped")
 		}));
-		let tunnels = (!self.tunnels.is_empty()).then_some(self.tunnels);
-		let tunnels = Box::pin(stop.component(tunnels, async |tunnels| {
+		let tunnel = Box::pin(stop.component(self.tunnel, async |tunnel| {
 			if ui_started.await.is_err() || *stop.stopping.borrow() {
 				return Ok(());
 			}
-			eprintln!("ui ready; starting tunnels");
-			// One failed tunnel stops the role, which lets the other drain.
-			let run = async |tunnel: Option<tunnel::Tunnel>| {
-				let Some(tunnel) = tunnel else {
-					return Ok(());
-				};
-				let result = tunnel.run(stop.stopping.subscribe()).await;
-				if result.is_err() {
-					stop.request(false);
-				}
-				result
-			};
-			let mut tunnels = tunnels.into_iter();
-			let (first, second) = tokio::join!(run(tunnels.next()), run(tunnels.next()));
-			first.and(second)
+			eprintln!("ui ready; starting tunnel");
+			tunnel.run(stop.stopping.subscribe()).await
 		}));
 		stop.drive(
 			async {
-				let (api, ui, tunnels) = tokio::join!(api, ui, tunnels);
-				api.and(ui).and(tunnels)
+				let (api, ui, tunnel) = tokio::join!(api, ui, tunnel);
+				api.and(ui).and(tunnel)
 			},
 			async || signals.recv().await,
 		)

@@ -30,6 +30,10 @@ edd-domain = { path = "../edd-domain", features = ["schemars"] }
 edd-galaxy-search = { path = "../edd-galaxy-search", features = ["schemars"] }
 edd-cache-client = { path = "../edd-cache-client" }
 edd-reader-client = { path = "../edd-reader-client" }
+base64 = "0.22"
+hmac = "0.12"
+rusqlite = "0.32.1"
+thiserror = "2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 

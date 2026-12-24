@@ -2,6 +2,7 @@ use crate::{
 	Bridge, catalog,
 	config::{Args, CONNECTION},
 	http, hydration,
+	push::{self, EventServer, Push},
 };
 use anyhow::{Context, Result, ensure};
 use edd_reader_client::{ReaderToken, ServerUrlError, TokenFileError};
@@ -59,13 +60,24 @@ pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 			error
 		}
 	})?;
-	let (bridge, inbound) = configure(args, base, &token).map_err(config_error)?;
+	let events = args
+		.event_state_dir
+		.clone()
+		.map(|directory| (directory, args.event_status_file.clone()));
+	let (mut bridge, inbound) = configure(args, base, &token).map_err(config_error)?;
 	if preflight {
 		return crate::preflight::run(&bridge).await;
 	}
 	// Stdout is exclusively MCP JSON-RPC; credentials and raw payloads are never logged.
 	if let Some(config) = inbound {
 		http::serve(bridge, config).await?;
+	} else if let Some((directory, status_file)) = events {
+		let push = Arc::new(Push::open(&directory, status_file)?);
+		bridge.push = Some(push.clone());
+		let delivery = tokio::spawn(push::run(bridge.clone(), push.clone()));
+		let server = EventServer { bridge, push }.serve(stdio()).await?;
+		server.waiting().await?;
+		delivery.abort();
 	} else {
 		let server = bridge.serve(stdio()).await?;
 		server.waiting().await?;
@@ -159,6 +171,7 @@ fn configure(
 		http_client = http_client.no_proxy();
 	}
 	let bridge = Bridge {
+		push: None,
 		hydration,
 		base,
 		token: Arc::new(token.expose_secret().into()),

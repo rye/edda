@@ -4,8 +4,13 @@ use anyhow::{Context, Result, ensure};
 use edd_events::{JournalEvent, RecentPage, STREAM_SCHEMA_VERSION, StreamMessage};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, time::Duration};
+/// A refused event stream. The response body is withheld.
+#[derive(Debug, thiserror::Error)]
+#[error("event stream returned HTTP {0}; response body withheld")]
+pub(crate) struct UpstreamStatus(pub(crate) u16);
+
 impl Bridge {
-	async fn connect_events(
+	pub(crate) async fn connect_events(
 		&self,
 		url: reqwest::Url,
 		deadline: tokio::time::Instant,
@@ -23,8 +28,7 @@ impl Bridge {
 		.context("event stream request failed")?;
 		ensure!(
 			response.status().is_success(),
-			"event stream returned HTTP {}; response body withheld",
-			response.status()
+			UpstreamStatus(response.status().as_u16())
 		);
 		ensure!(
 			response

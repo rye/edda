@@ -38,13 +38,13 @@ impl Settings {
 			});
 		}
 		if !address.ip().is_loopback() || address.port() == 0 || self.0.tls_cert_file.is_some() {
-			bail!("cloud-events needs local HTTP on a fixed loopback or wildcard API port");
+			bail!("tunnel needs local HTTP on a fixed loopback or wildcard API port");
 		}
 		if self.0.allow_shared_credentials_for_development {
-			bail!("cloud-events requires a separate private reader credential");
+			bail!("tunnel requires a separate private reader credential");
 		}
 		let Some(reader) = &self.0.reader_token_file else {
-			bail!("cloud-events requires reader_token_file");
+			bail!("tunnel requires reader_token_file");
 		};
 		Ok((address, reader))
 	}
@@ -73,7 +73,7 @@ impl Settings {
 		let credentials = Credentials::load(&self.0)?;
 		if !credentials.reader.authorizes(&bearer(reader)?) {
 			bail!(
-				"bridge authorization failed: select the private reader credential, never the collector credential"
+				"tunnel reader rejected: select the private reader credential, never the collector credential"
 			);
 		}
 		let key = bearer(runtime)?;

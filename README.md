@@ -166,7 +166,7 @@ terminal or spoken confirmations for scans, bounties, landing and other selected
 events. [Biology/DSS suggestions](docs/EXPLORATION-ALERTS.md) are a separate rule,
 using the same journal stream while keeping private scans out of the public catalog.
 
-The [Work Cloud companion](docs/CLOUD-EVENTS-PROTOTYPE.md) delivers live game
-events through a private Secure MCP Tunnel and persists the user's current
-objective and requested notes across event runs. Ongoing monitoring has no
+[Event delivery](docs/EVENT-DELIVERY.md) pushes live game events to a chat
+through a [private tunnel](docs/PRIVATE-MCP-TUNNEL.md) that also carries every MCP
+tool. It keeps the user's current objective and requested notes across event runs. Ongoing monitoring has no
 event-count cutoff. Automatic spoken reactions have not worked in the voice trials.

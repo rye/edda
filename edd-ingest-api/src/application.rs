@@ -113,6 +113,18 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn powerplay(&self) -> Result<Value, Failure> {
+		self.read_journal_indexes(move |indexes, received, gap| {
+			let through = indexes.through();
+			Ok(crate::powerplay::view(
+				&indexes.powerplay,
+				through,
+				received,
+				gap,
+			))
+		})
+		.await
+	}
 	pub(crate) async fn community_goals(&self) -> Result<Value, Failure> {
 		let now = std::time::SystemTime::now().into();
 		self.read_journal_indexes(move |indexes, received, gap| {

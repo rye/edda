@@ -35,6 +35,8 @@ pub enum Reader {
 	Ranks,
 	/// [`crate::community_goals::CommunityGoals`].
 	CommunityGoals,
+	/// [`crate::powerplay::Powerplay`].
+	Powerplay,
 	/// The broker kinds and unlocks index in `edd-ingest-api`, read by station
 	/// searches.
 	TechnologyBrokers,
@@ -60,6 +62,7 @@ impl Reader {
 			Self::Missions => "missions",
 			Self::Ranks => "ranks",
 			Self::CommunityGoals => "community goals",
+			Self::Powerplay => "powerplay",
 			Self::TechnologyBrokers => "technology brokers",
 			Self::AnalyzedOrganics => "analyzed organics",
 		}
@@ -174,8 +177,8 @@ const VOUCHERS: Gap = gap(
 	&[],
 );
 const CRIME: Gap = gap("Which fines and bounties do I owe, and to whom?", &[]);
-const POWERPLAY: Gap = gap(
-	"What is my Powerplay rank, and which activity earned my merits?",
+const POWERPLAY_GOODS: Gap = gap(
+	"Which Powerplay goods did I collect and deliver, and where?",
 	&[],
 );
 const COMMUNITY_GOALS: Gap = gap(
@@ -264,7 +267,8 @@ impl JournalEvent {
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
 	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, Exploration, Location,
-	Materials, Missions, OwnedShips, Ranks, Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
+	Materials, Missions, OwnedShips, Powerplay, Ranks, Routes, SystemSurvey, TechnologyBrokers,
+	UnsoldData,
 };
 
 /// Sorted by kind.
@@ -305,6 +309,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			Powerplay,
 		],
 		&[Alerts],
 		None,
@@ -325,6 +330,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			Missions,
 			Ranks,
 			CommunityGoals,
+			Powerplay,
 			TechnologyBrokers,
 			AnalyzedOrganics,
 		],
@@ -442,6 +448,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			Powerplay,
 		],
 		&[Alerts, Narrated],
 		Some(ROUTE),
@@ -525,6 +532,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			Powerplay,
 		],
 		&[Alerts],
 		None,
@@ -584,6 +592,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			Missions,
 			Ranks,
 			CommunityGoals,
+			Powerplay,
 			TechnologyBrokers,
 			AnalyzedOrganics,
 		],
@@ -601,11 +610,14 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	),
 	open("PayBounties", 3, CRIME),
 	open("PayFines", 3, CRIME),
-	open("Powerplay", 3, POWERPLAY),
-	open("PowerplayCollect", 3, POWERPLAY),
-	open("PowerplayDeliver", 3, POWERPLAY),
-	open("PowerplayMerits", 3, POWERPLAY),
-	open("PowerplayRank", 3, POWERPLAY),
+	modeled("Powerplay", 3, &[Powerplay], &[], None),
+	open("PowerplayCollect", 3, POWERPLAY_GOODS),
+	index_only("PowerplayDefect", &[Powerplay]),
+	open("PowerplayDeliver", 3, POWERPLAY_GOODS),
+	index_only("PowerplayJoin", &[Powerplay]),
+	index_only("PowerplayLeave", &[Powerplay]),
+	modeled("PowerplayMerits", 3, &[Powerplay], &[], None),
+	modeled("PowerplayRank", 3, &[Powerplay], &[], None),
 	modeled("Progress", 3, &[Ranks], &[], None),
 	modeled("Promotion", 3, &[Ranks], &[], None),
 	open("ProspectedAsteroid", 3, MINING),
@@ -762,6 +774,7 @@ mod tests {
 	use crate::community_goals::CommunityGoals as Goals;
 	use crate::missions::Missions as Contracts;
 	use crate::owned_ships::OwnedShips as Ships;
+	use crate::powerplay::Powerplay as Pledge;
 	use crate::ranks::Ranks as Standing;
 	use crate::route_journal::RouteJournal;
 	use crate::unsold_data::UnsoldData as Ledger;
@@ -801,8 +814,13 @@ mod tests {
 			"MissionID":1, "Active":[], "Complete":[], "Failed":[], "NewDestinationSystem":"Synthetic",
 			"ItemsDelivered":1, "TotalItemsToDeliver":2,
 		});
-		let [ship, mission] = [&ship, &mission].map(|value| value.as_object().unwrap());
-		for (key, value) in ship.iter().chain(mission) {
+		let pledge = json!({
+			"Power":"Synthetic Power", "FromPower":"Synthetic Power", "ToPower":"Synthetic Rival",
+			"Rank":2, "Merits":20, "TimePledged":60, "MeritsGained":5, "TotalMerits":25,
+		});
+		let [ship, mission, pledge] =
+			[&ship, &mission, &pledge].map(|value| value.as_object().unwrap());
+		for (key, value) in ship.iter().chain(mission).chain(pledge) {
 			payload[key] = value.clone();
 		}
 		payload
@@ -882,6 +900,16 @@ mod tests {
 		goals
 	}
 
+	/// Pledged at game start.
+	fn pledge() -> Pledge {
+		let mut pledge = Pledge::default();
+		pledge.apply(
+			&json!({"event":"Powerplay","Power":"Synthetic Power","Rank":1,"Merits":10,"TimePledged":1}),
+			1,
+		);
+		pledge
+	}
+
 	/// The commander has arrived in a system.
 	fn survey() -> Survey {
 		let mut survey = Survey::default();
@@ -946,6 +974,15 @@ mod tests {
 			let mut after = goals();
 			after.apply(&payload(word), 2);
 			after != goals()
+		});
+	}
+
+	#[test]
+	fn every_kind_the_powerplay_index_reads_is_registered() {
+		assert_registered(Powerplay, include_str!("powerplay.rs"), |word| {
+			let mut after = pledge();
+			after.apply(&payload(word), 2);
+			after != pledge()
 		});
 	}
 
@@ -1058,6 +1095,8 @@ mod tests {
 			ranks.apply(&payload(event.kind), 2);
 			let mut joined = goals();
 			joined.apply(&payload(event.kind), 2);
+			let mut pledged = pledge();
+			pledged.apply(&payload(event.kind), 2);
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
@@ -1084,6 +1123,7 @@ mod tests {
 				(Reader::SystemSurvey, scans != survey()),
 				(Reader::Ranks, ranks != standing()),
 				(Reader::CommunityGoals, joined != goals()),
+				(Reader::Powerplay, pledged != pledge()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

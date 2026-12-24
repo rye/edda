@@ -37,6 +37,7 @@ table is unknown to every parser version and marks the inventory incomplete.
 | missions | Open missions with what they need, and recently ended ones ([rules](MISSIONS.md)) | `GET /v1/commander/missions` | any |
 | ranks | Ranks, progress toward each next rank, and reputation with each superpower ([rules](RANKS.md)) | `GET /v1/commander/ranks` | any |
 | community goals | Joined community goals with place, contribution, tier and bonus, and ended ones with the reward paid ([rules](COMMUNITY-GOALS.md)) | `GET /v1/commander/community-goals` | any |
+| powerplay | The pledged power, rank, merits and time pledged, and recent merit gains by time and system ([rules](POWERPLAY.md)) | `GET /v1/commander/powerplay` | any |
 | technology brokers | The kind of broker (Guardian or Human) and what was unlocked, at stations where the commander unlocked something ([rules](GALAXY-SEARCH.md#guardian-and-human-technology-brokers)) | `POST /v1/galaxy/search/stations` and the `station` filter of other galaxy searches | any |
 | analyzed organics | Genera the commander analyzed on each body, sold or not ([rules](GALAXY-SEARCH.md#bodies-the-commander-has-finished)) | `hide_completed` of `POST /v1/galaxy/search/bodies` | any |
 
@@ -81,11 +82,11 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `BuyMicroResources` | raw only | | | | 5 | On-foot gear; no read covers on-foot play. |
 | `Cargo` | raw only | | | | 3 | The collector captures the current hold from Cargo.json. |
 | `CargoDepot` | modeled | missions | | | 3 | |
-| `CarrierJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships | alerts | `journal/1` | 1 | |
+| `CarrierJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, powerplay | alerts | `journal/1` | 1 | |
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
-| `ClearSavedGame` | modeled | system survey, unsold data, owned ships, missions, ranks, community goals, technology brokers, analyzed organics | | | none | |
+| `ClearSavedGame` | modeled | system survey, unsold data, owned ships, missions, ranks, community goals, powerplay, technology brokers, analyzed organics | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
@@ -123,7 +124,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
 | `EscapeInterdiction` | raw only | | | | 3 | Momentary ship or combat state. |
 | `FCMaterials` | raw only | | | `fcmaterials_capi/1`, `fcmaterials_journal/1` | none | Announces FCMaterials.json, which holds the offers of a carrier's bartender. |
-| `FSDJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `FSDJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, powerplay | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSDTarget` | unsupported | | | | 1 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSSAllBodiesFound` | modeled | system survey | alerts, narrated | `fssallbodiesfound/1` | 3 | |
 | `FSSBodySignals` | modeled | exploration, body context | alerts, narrated | `fssbodysignals/1` | 1 | |
@@ -152,7 +153,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `Liftoff` | modeled | body context, unsold data, owned ships | | | 1 | |
 | `LoadGame` | raw only | | | | 1 | Can name an SRV or a suit; Loadout follows with the ship. |
 | `Loadout` | modeled | owned ships | load size | | 3 | |
-| `Location` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships | alerts | `journal/1` | 1 | |
+| `Location` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, powerplay | alerts | `journal/1` | 1 | |
 | `Market` | raw only | | | | 3 | Announces Market.json, which holds the prices. |
 | `MarketBuy` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
 | `MarketSell` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
@@ -181,17 +182,20 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `NavBeaconScan` | modeled | system survey | | `navbeaconscan/1` | 3 | |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
-| `NewCommander` | modeled | system survey, unsold data, owned ships, missions, ranks, community goals, technology brokers, analyzed organics | | | none | |
+| `NewCommander` | modeled | system survey, unsold data, owned ships, missions, ranks, community goals, powerplay, technology brokers, analyzed organics | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | raw only | | | | 3 | Passengers aboard at startup; MissionAccepted has the count. |
 | `PayBounties` | unsupported | | | | 3 | Which fines and bounties do I owe, and to whom? |
 | `PayFines` | unsupported | | | | 3 | Which fines and bounties do I owe, and to whom? |
-| `Powerplay` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
-| `PowerplayCollect` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
-| `PowerplayDeliver` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
-| `PowerplayMerits` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
-| `PowerplayRank` | unsupported | | | | 3 | What is my Powerplay rank, and which activity earned my merits? |
+| `Powerplay` | modeled | powerplay | | | 3 | |
+| `PowerplayCollect` | unsupported | | | | 3 | Which Powerplay goods did I collect and deliver, and where? |
+| `PowerplayDefect` | modeled | powerplay | | | none | |
+| `PowerplayDeliver` | unsupported | | | | 3 | Which Powerplay goods did I collect and deliver, and where? |
+| `PowerplayJoin` | modeled | powerplay | | | none | |
+| `PowerplayLeave` | modeled | powerplay | | | none | |
+| `PowerplayMerits` | modeled | powerplay | | | 3 | |
+| `PowerplayRank` | modeled | powerplay | | | 3 | |
 | `Progress` | modeled | ranks | | | 3 | |
 | `Promotion` | modeled | ranks | | | 3 | |
 | `ProspectedAsteroid` | unsupported | | | | 3 | What did I mine, where, and at what rate? [#203](https://github.com/rye/edda/issues/203) |

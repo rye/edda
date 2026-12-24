@@ -45,6 +45,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   promotion; ranks are numbers, not names.
 - Community goals: `get_community_goals`. Numbers are as old as `listed`; a
   `null` contribution or reward is unknown, not zero.
+- Powerplay: `get_powerplay`. Gains have a time and system but no activity;
+  don't attribute merits to nearby events. Report a `difference` as stated.
 - Current system survey: `get_system_survey`. A `null` body count is unknown;
   report the navigation beacon apart from the commander's own scans.
 - Eddington's own speed: `get_query_performance` for costly SQL and findings, then

@@ -40,6 +40,7 @@ mod expanded_events;
 mod inventory;
 pub mod missions;
 pub mod owned_ships;
+pub mod powerplay;
 pub mod ranks;
 mod reconciliation;
 mod reducer;

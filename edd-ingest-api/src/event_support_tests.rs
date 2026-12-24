@@ -30,6 +30,13 @@ fn payload(kind: &str) -> Value {
 		"BrokerType":"guardian", "ItemsUnlocked":[{"Name":"Synthetic_Item"}],
 		"CGID":9, "CurrentGoals":[], "Reward":1,
 	});
+	let pledge = json!({
+		"Power":"Synthetic Power", "FromPower":"Synthetic Power", "ToPower":"Synthetic Rival",
+		"Rank":2, "Merits":20, "TimePledged":60, "MeritsGained":5, "TotalMerits":25,
+	});
+	for (key, value) in pledge.as_object().unwrap() {
+		payload[key] = value.clone();
+	}
 	payload["Count"] = json!(3);
 	payload["NumBodies"] = json!(3);
 	let mission = json!({
@@ -58,11 +65,15 @@ fn apply_value(indexes: &mut Indexes, value: &Value) {
 
 /// Docked at a construction depot that has already reported, with a ship, a
 /// list of stored modules, an open mission, a broker unlock and an analysis on
-/// another body, after a death that `Resurrect` can explain, with a rank and
-/// a joined community goal.
+/// another body, after a death that `Resurrect` can explain, with a rank, a
+/// joined community goal and a Powerplay pledge.
 fn docked_at_depot() -> Indexes {
 	let mut indexes = Indexes::default();
 	apply_value(&mut indexes, &json!({"event":"Rank","Combat":1}));
+	apply_value(
+		&mut indexes,
+		&json!({"event":"Powerplay","Power":"Synthetic Power","Rank":1,"Merits":10,"TimePledged":1}),
+	);
 	apply_value(
 		&mut indexes,
 		&json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":9,"PlayerContribution":0}]}),
@@ -105,6 +116,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		missions,
 		ranks,
 		goals,
+		powerplay,
 		brokers,
 		organics,
 		scans,
@@ -122,6 +134,7 @@ fn index_readers_are_the_ones_whose_state_changes() {
 			(Reader::Missions, indexes.missions != missions),
 			(Reader::Ranks, indexes.ranks != ranks),
 			(Reader::CommunityGoals, indexes.goals != goals),
+			(Reader::Powerplay, indexes.powerplay != powerplay),
 			(Reader::TechnologyBrokers, indexes.brokers != brokers),
 			(Reader::AnalyzedOrganics, indexes.organics != organics),
 			(Reader::Routes, indexes.routes.signals().next().is_some()),

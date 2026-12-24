@@ -112,12 +112,12 @@ tunnel_client="runtime"
 		result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=20)
 		check_output(result.stderr)
 		assert result.returncode and reason in result.stderr, reason
-	reject(settings.replace('"tunnel"', '"missing"'), "missing or invalid tunnel runtime")
+	reject(settings.replace('key_file="tunnel"', 'key_file="missing"'), "missing or invalid tunnel runtime")
 	for name in ("wrong", "collector"):
 		reject(settings + f'reader_token_file="{name}"\n', "tunnel reader rejected")
 	reject(settings.replace('"ui","tunnel"', '"ui","cloud-events"').replace("mac.tunnel", "mac.cloud_events"), "now part of tunnel")
 	reject(settings.replace('"ui","tunnel"', '"ui"'), "select tunnel and supply")
-	reject(settings.replace('"tunnel"', '"reader"'), "must be independent")
+	reject(settings.replace('key_file="tunnel"', 'key_file="reader"'), "must be independent")
 	marker = root / "rotate-required.sha256"
 	marker.write_text("synthetic")
 	reject(settings, "runtime key was revoked")
@@ -130,7 +130,7 @@ tunnel_client="runtime"
 		assert result.returncode and b"ui stopped" in result.stderr
 		roles.closed(api)
 		assert busy.getsockname()[1] == ui and not (root / "started").exists()
-	reject(settings.replace('"tunnel"', '"revoked"'), "upstream rejected runtime key")
+	reject(settings.replace('key_file="tunnel"', 'key_file="revoked"'), "upstream rejected runtime key")
 	stopped(root)
 	(root / "started").unlink()
 	path.write_text(settings)

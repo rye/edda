@@ -3,8 +3,14 @@
 Use a second [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 for the [normal MCP server](MCP-BRIDGE.md). The managed client starts the
 same stdio command used by the local catalog check. It polls outbound over
-HTTPS. Only its health UI listens on loopback. Leave the journal tunnel,
-subscriptions and ingest API running independently.
+HTTPS. Only its health UI listens on loopback. Leave the journal tunnel and its
+subscriptions on their own tunnel ID.
+
+The [Mac role](NAMED-ROLES.md#mac-companion-with-private-tunnels) can run this
+tunnel as its `full-mcp` component, next to the API, the UI and the journal
+tunnel, with one foreground command. Use that, or the managed runtime below,
+but never both on the same tunnel ID. The setup steps and checks below apply
+to either way of running it.
 
 ## Prepare the Mac
 
@@ -124,4 +130,6 @@ and reader setup. Fix that layer and repeat the checks.
 
 To disconnect only the full runtime, use
 `.eddington/bin/tunnel-client runtimes stop edd-full`. Reconnect with the same
-`connect` command. Avoid concurrent clients on one tunnel ID.
+`connect` command. Avoid concurrent clients on one tunnel ID. Stop that runtime
+before moving the tunnel into a role, and press Ctrl+C in the role's terminal
+to stop a role-owned tunnel.

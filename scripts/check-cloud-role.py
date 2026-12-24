@@ -1,4 +1,4 @@
-"""Exercise the Mac role against its real API, dashboard and bridge with an inert tunnel."""
+"""Exercise the Mac role against its real API, dashboard and bridge with inert tunnels."""
 import importlib.util
 import os
 from pathlib import Path
@@ -44,13 +44,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 with http.server.HTTPServer(("127.0.0.1",0), Handler) as server:
 	command = option("--mcp.command").removeprefix("command=")
 	bridge = subprocess.Popen([command],stdin=subprocess.PIPE)
-	(root/"started").write_text(str(os.getpid())+" "+str(bridge.pid))
+	tunnel = option("--control-plane.tunnel-id")
+	(root/("started-"+tunnel)).write_text(str(os.getpid())+" "+str(bridge.pid))
 	Path(option("--health.url-file")).write_text("http://127.0.0.1:"+str(server.server_port))
 	server.serve_forever()
 '''
 
+# Stands in for the MCP server: it holds stdin like a stdio server would.
+INERT_MCP = "#!/bin/sh\nexec cat >/dev/null\n"
+
+def started(root):
+	return sorted(root.glob("started-*"))
+
 def stopped(root):
-	for pid in map(int, (root / "started").read_text().split()):
+	pids = [int(pid) for file in started(root) for pid in file.read_text().split()]
+	assert pids, "no tunnel started"
+	for pid in pids:
 		for _ in range(60):
 			try:
 				os.kill(pid, 0)
@@ -70,6 +79,9 @@ def check(root, command):
 	runtime = root / "runtime"
 	runtime.write_text(FAKE.replace("#!/usr/bin/env python3", "#!" + sys.executable))
 	runtime.chmod(0o700)
+	mcp = root / "mcp"
+	mcp.write_text(INERT_MCP)
+	mcp.chmod(0o700)
 	secrets = [name * 8 for name in ("reader", "collector", "tunnel", "revoked", "wrong")]
 	for name in ("reader", "collector", "tunnel", "revoked", "wrong"):
 		(root / name).write_text(name * 8)
@@ -84,7 +96,12 @@ data_dir="data"
 bind="127.0.0.1:{ui}"
 upstream="http://127.0.0.1:{api}"
 [roles.mac]
-components=["ingest-api","ui","cloud-events"]
+components=["ingest-api","ui","cloud-events","full-mcp"]
+[roles.mac.full_mcp]
+tunnel_id="tunnel_22222222222222222222222222222222"
+runtime_key_file="tunnel"
+tunnel_client="runtime"
+mcp_executable="mcp"
 [roles.mac.cloud_events]
 tunnel_id="tunnel_11111111111111111111111111111111"
 runtime_key_file="tunnel"
@@ -107,6 +124,8 @@ tunnel_client="runtime"
 		check_output(result.stderr)
 		assert result.returncode and reason in result.stderr, reason
 	reject(settings.replace('"tunnel"', '"missing"'), "missing or invalid tunnel runtime")
+	reject(settings.replace("2" * 32, "1" * 32), "need separate tunnel IDs")
+	reject(settings.replace('"cloud-events","full-mcp"', '"cloud-events"'), "select full-mcp and supply")
 	for name in ("wrong", "collector"):
 		reject(settings + f'reader_token_file="{name}"\n', "bridge authorization failed")
 	reject(settings.replace('"tunnel"', '"reader"'), "must be independent")
@@ -121,10 +140,19 @@ tunnel_client="runtime"
 		result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=12)
 		assert result.returncode and b"ui stopped" in result.stderr
 		roles.closed(api)
-		assert busy.getsockname()[1] == ui and not (root / "started").exists()
+		assert busy.getsockname()[1] == ui and not started(root)
 	reject(settings.replace('"tunnel"', '"revoked"'), "upstream rejected runtime key")
 	stopped(root)
-	(root / "started").unlink()
+	for file in started(root):
+		file.unlink()
+	# Only the full tunnel is rejected; the role stops the journal tunnel too.
+	full_revoked = settings.replace('runtime_key_file="tunnel"\ntunnel_client="runtime"\nmcp_executable',
+		'runtime_key_file="revoked"\ntunnel_client="runtime"\nmcp_executable')
+	assert full_revoked != settings
+	reject(full_revoked, "full-mcp tunnel upstream rejected runtime key")
+	stopped(root)
+	for file in started(root):
+		file.unlink()
 	path.write_text(settings)
 	log = root / "log"
 	with log.open("w") as output, subprocess.Popen(command, cwd=cwd, env=env, stderr=output, start_new_session=True) as child:
@@ -135,6 +163,11 @@ tunnel_client="runtime"
 					break
 				time.sleep(.05)
 			assert "bridge stream authorized, collector: no recent events, tunnel upstream connected" in log.read_text()
+			for _ in range(100):
+				if "full-mcp: tunnel upstream connected" in log.read_text():
+					break
+				time.sleep(.05)
+			assert "full-mcp: tunnel upstream connected" in log.read_text()
 			journals = root / "journals"
 			journals.mkdir()
 			(journals / "Journal.2026-10-24T230000.01.log").write_text(
@@ -156,6 +189,7 @@ tunnel_client="runtime"
 			if child.poll() is None:
 				child.kill()
 	check_output(log.read_text())
+	assert len(started(root)) == 2
 	stopped(root)
 	print("Cloud role checks passed")
 

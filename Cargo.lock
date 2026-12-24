@@ -1322,6 +1322,7 @@ dependencies = [
  "edd-reader-client",
  "edd-test-support",
  "edd-ui",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",

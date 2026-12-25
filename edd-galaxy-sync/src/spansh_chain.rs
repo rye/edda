@@ -77,7 +77,8 @@ impl Generation {
 			.or_else(|| (!self.observation_scan_complete).then_some(self.cutoff))
 	}
 
-	fn window(&self) -> Option<(Instant, Instant)> {
+	/// The times that a complete generation covers.
+	pub fn window(&self) -> Option<(Instant, Instant)> {
 		let end = self.covered_end()?;
 		let start = if let Some(month) = &self.month_observations {
 			month.start?

@@ -1,4 +1,5 @@
 use crate::{
+	contribution::{Contribution, Measure, create_copies},
 	held::Trim,
 	merge::{STATEMENTS, create_stages},
 	names::Names,
@@ -78,6 +79,9 @@ pub struct Writer {
 	pub(crate) db: PgConnection,
 	pub(crate) names: Names,
 	pub(crate) trim: Trim,
+	/// Counts what merges do, while somebody wants to know.
+	measure: Option<Measure>,
+	has_copies: bool,
 }
 
 /// A station and facts without a place in the model, as a message reports them.
@@ -102,6 +106,8 @@ impl Writer {
 			db,
 			names: Names::default(),
 			trim: Trim::default(),
+			measure: None,
+			has_copies: false,
 		})
 	}
 
@@ -133,12 +139,50 @@ impl Writer {
 		self.unlock(merged).await
 	}
 
+	/// Like [`Writer::each`], and also says what the lines added to the store. Held
+	/// messages whose place came with the lines are merged, but not counted.
+	///
+	/// # Errors
+	/// As for [`Writer::lines`]. What the lines had added before is not known then.
+	pub async fn each_measured(
+		&mut self,
+		lines: &[impl AsRef<[u8]>],
+		read: impl Fn(&[u8]) -> Result<Message>,
+	) -> Result<(Written, Vec<Outcome>, Contribution)> {
+		if !self.has_copies {
+			self.db
+				.execute(sqlx::AssertSqlSafe(create_copies()))
+				.await
+				.context("failed to prepare measuring")?;
+			self.has_copies = true;
+		}
+		self.lock().await?;
+		self.measure = Some(Measure::default());
+		let merged = self.halves(lines, read).await;
+		let measured = self.measure.take().unwrap_or_default().total;
+		let merged = match merged {
+			Ok((written, outcomes)) => self.settle(written, outcomes).await,
+			Err(error) => Err(error),
+		};
+		let (written, outcomes) = self.unlock(merged).await?;
+		Ok((written, outcomes, measured))
+	}
+
 	async fn each_in_turn(
 		&mut self,
 		lines: &[impl AsRef<[u8]>],
 		read: impl Fn(&[u8]) -> Result<Message>,
 	) -> Result<(Written, Vec<Outcome>)> {
-		let (mut written, outcomes) = self.halves(lines, read).await?;
+		let (written, outcomes) = self.halves(lines, read).await?;
+		self.settle(written, outcomes).await
+	}
+
+	/// Merges and trims the held messages after some lines.
+	async fn settle(
+		&mut self,
+		mut written: Written,
+		outcomes: Vec<Outcome>,
+	) -> Result<(Written, Vec<Outcome>)> {
 		written += self.merge_held().await?;
 		written += self.trim_held(written.held).await?;
 		Ok((written, outcomes))
@@ -152,9 +196,10 @@ impl Writer {
 	) -> Result<(Written, Vec<Outcome>)> {
 		let mut written = Written::default();
 		let mut outcomes = Vec::with_capacity(lines.len());
-		let mut open = vec![lines];
-		while let Some(lines) = open.pop() {
-			match self.merge_lines(lines, &read).await {
+		// The parts that are left, each with the number of its first line.
+		let mut open = vec![(0, lines)];
+		while let Some((start, lines)) = open.pop() {
+			match self.merge_lines(start, lines, &read).await {
 				Ok((merged, mut each)) => {
 					written += merged;
 					outcomes.append(&mut each);
@@ -171,7 +216,7 @@ impl Writer {
 					} else {
 						// Merging twice does no harm, so halves find the one at fault.
 						let (first, second) = lines.split_at(lines.len() / 2);
-						open.extend([second, first]);
+						open.extend([(start + first.len(), second), (start, first)]);
 					}
 				}
 			}
@@ -181,16 +226,24 @@ impl Writer {
 
 	async fn merge_lines(
 		&mut self,
+		start: usize,
 		lines: &[impl AsRef<[u8]>],
 		read: &impl Fn(&[u8]) -> Result<Message>,
 	) -> Result<(Written, Vec<Outcome>)> {
 		let mut messages = Vec::with_capacity(lines.len());
+		let mut numbers = Vec::with_capacity(lines.len());
 		let mut unreadable = Vec::new();
 		for (at, line) in lines.iter().enumerate() {
 			match read(line.as_ref()) {
-				Ok(message) => messages.push(message),
+				Ok(message) => {
+					messages.push(message);
+					numbers.push(start + at);
+				}
 				Err(error) => unreadable.push((at, format!("{error:#}"))),
 			}
+		}
+		if let Some(measure) = &mut self.measure {
+			measure.lines = numbers;
 		}
 		let (mut written, mut outcomes) = self.messages_in_turn(messages).await?;
 		written.rejected += unreadable.len() as u64;
@@ -314,8 +367,14 @@ impl Writer {
 			});
 		}
 		let hearsay = self.check_hearsay(&reports).await?;
-		let mut checks = hearsay.iter();
-		reports.retain(|_| checks.next() == Some(&Outcome::Merged));
+		let mut reports: Vec<_> = senders
+			.iter()
+			.copied()
+			.zip(reports)
+			.zip(&hearsay)
+			.filter(|(_, outcome)| **outcome == Outcome::Merged)
+			.map(|(report, _)| report)
+			.collect();
 		for (sender, outcome) in senders.into_iter().zip(hearsay) {
 			written.unplaced += u64::from(outcome == Outcome::Unplaced);
 			written.misplaced += u64::from(outcome == Outcome::Misplaced);
@@ -324,21 +383,21 @@ impl Writer {
 			}
 		}
 		// A report can bring the system that hearsay in the same batch is about.
-		reports.sort_by_key(|report| report.place_is_hearsay);
+		reports.sort_by_key(|(_, report)| report.place_is_hearsay);
 		// The systems of stations can be among the other reports.
-		written.reports += self.reports(reports).await?;
+		written.reports += self.numbered(reports).await?;
 		let mut stations = Vec::with_capacity(named.len());
 		for (sender, station) in named_senders.into_iter().zip(self.place(named).await?) {
 			if let Some(station) = station {
 				outcomes[sender] = Outcome::Merged;
-				stations.push(station);
+				stations.push((sender, station));
 			} else {
 				written.unplaced += 1;
 			}
 		}
 		// Those without a place can only add to a station that is there.
-		stations.sort_by_key(|report| report.position.is_none());
-		written.reports += self.reports(stations).await?;
+		stations.sort_by_key(|(_, report)| report.position.is_none());
+		written.reports += self.numbered(stations).await?;
 		Ok((written, outcomes))
 	}
 
@@ -346,11 +405,19 @@ impl Writer {
 	///
 	/// # Errors
 	/// As for [`Writer::messages`].
-	pub async fn reports(&mut self, mut reports: Vec<SystemReport>) -> Result<u64> {
+	pub async fn reports(&mut self, reports: Vec<SystemReport>) -> Result<u64> {
+		self.numbered(reports.into_iter().enumerate().collect())
+			.await
+	}
+
+	/// Merges reports, each with the number of its message.
+	async fn numbered(&mut self, reports: Vec<(usize, SystemReport)>) -> Result<u64> {
 		let count = reports.len() as u64;
+		let (numbers, mut reports): (Vec<_>, Vec<_>) = reports.into_iter().unzip();
 		self.place_rings(&mut reports).await?;
-		for mut round in rounds(reports) {
-			if let Err(error) = self.merge(&mut round).await {
+		for round in rounds(numbers.into_iter().zip(reports)) {
+			let (numbers, mut round): (Vec<_>, Vec<_>) = round.into_iter().unzip();
+			if let Err(error) = self.merge(&numbers, &mut round).await {
 				// The database has forgotten the IDs of this round.
 				self.names = Names::default();
 				return Err(error);
@@ -359,8 +426,13 @@ impl Writer {
 		Ok(count)
 	}
 
-	/// Merges reports of which no two are about the same thing.
-	async fn merge(&mut self, reports: &mut [SystemReport]) -> Result<()> {
+	/// Merges reports of which no two are about the same thing. `numbers` are those
+	/// of their messages.
+	async fn merge(&mut self, numbers: &[usize], reports: &mut [SystemReport]) -> Result<()> {
+		let measured = self
+			.measure
+			.as_ref()
+			.map(|measure| measure.select(numbers, reports));
 		let mut tx = self.db.begin().await?;
 		sqlx::query("SELECT pg_advisory_xact_lock($1)")
 			.bind(LOCK)
@@ -377,7 +449,13 @@ impl Writer {
 			let stage = format!("stage_{} ({columns})", table.name());
 			send(&mut tx, &stage, batch.rows(table)).await?;
 		}
-		for (table, statement) in &*STATEMENTS {
+		for (step, (table, statement)) in STATEMENTS.iter().enumerate() {
+			// The first one leaves only the groups that the others replace.
+			if step == 1
+				&& let Some(selection) = &measured
+			{
+				selection.copy(&mut tx).await?;
+			}
 			if filled[*table as usize] {
 				sqlx::raw_sql(statement.as_str())
 					.execute(&mut *tx)
@@ -388,7 +466,14 @@ impl Writer {
 		merge_values(&mut tx)
 			.await
 			.context("failed to merge the values of bodies")?;
+		let contribution = match &measured {
+			Some(selection) => selection.compare(&mut tx).await?,
+			None => Contribution::default(),
+		};
 		tx.commit().await?;
+		if let Some((measure, selection)) = self.measure.as_mut().zip(measured) {
+			measure.add(selection, contribution);
+		}
 		Ok(())
 	}
 
@@ -696,11 +781,14 @@ fn data_fault(error: &anyhow::Error) -> Option<String> {
 		.map(Into::into)
 }
 
-/// Splits reports so that no two in a round are about the same system or station,
+/// Splits numbered reports so that no two in a round are about the same system or station,
 /// and reports about the same one stay in order.
-fn rounds(reports: Vec<SystemReport>) -> Vec<Vec<SystemReport>> {
-	let mut rounds: Vec<(Vec<SystemReport>, HashSet<i64>, HashSet<i64>)> = Vec::new();
-	for report in reports {
+fn rounds(
+	reports: impl IntoIterator<Item = (usize, SystemReport)>,
+) -> Vec<Vec<(usize, SystemReport)>> {
+	type Round = (Vec<(usize, SystemReport)>, HashSet<i64>, HashSet<i64>);
+	let mut rounds: Vec<Round> = Vec::new();
+	for (number, report) in reports {
 		let address = report.address.to_i64();
 		let after = rounds.iter().rposition(|(_, systems, stations)| {
 			systems.contains(&address)
@@ -716,7 +804,7 @@ fn rounds(reports: Vec<SystemReport>) -> Vec<Vec<SystemReport>> {
 		let (list, systems, stations) = &mut rounds[round];
 		systems.insert(address);
 		stations.extend(report.stations.iter().map(|station| station.id));
-		list.push(report);
+		list.push((number, report));
 	}
 	rounds.into_iter().map(|(list, ..)| list).collect()
 }

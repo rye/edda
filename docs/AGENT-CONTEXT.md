@@ -28,7 +28,7 @@ ignored `.eddington/plans/`.
 | Colony build order, links, outfitting, self-supply | [colonisation mechanics](COLONISATION.md), [planning skill](../.agents/skills/edd-colonisation/SKILL.md); personal state in ignored `.eddington/plans/` | Research plus Eddington observations; no exact production simulator |
 | Local PvE, rings and colony security | [bounty hunting](BOUNTY-HUNTING.md), [HIP 76875 objectives](plans/HIP-76875.md) | Distinguish observed RES, system security and market-link effects |
 | System/body/material catalog | [catalog sample](CATALOG-SAMPLE.md), [material queries](MATERIAL-QUERY.md), [body reconciliation](BODY-RECONCILIATION.md) | `edd-catalog`, `edd-search`, `edd-sources` |
-| Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edd-galaxy-sync`, `edd-galaxy-store` |
+| Full dumps, EDDN, spool/replay | [galaxy sync](GALAXY-SYNC.md), [what rolling dumps add](SPANSH-CONTRIBUTIONS.md), [galaxy storage](design/GALAXY-STORAGE.md) | `edd-galaxy-sync`, `edd-galaxy-store` |
 | Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edd-galaxy-sync` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edd-importer`, `edd-ingestion`, `edd-cache` |
 | API/MCP behavior and authorization | [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |

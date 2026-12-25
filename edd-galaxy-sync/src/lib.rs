@@ -7,6 +7,7 @@ pub use cli::run as run_cli;
 mod budget;
 mod capture_history;
 mod checkpoint;
+mod contribution;
 mod coverage;
 mod download;
 mod eddn_outcomes;
@@ -107,6 +108,9 @@ struct Progress {
 	/// Another program merged the dump, so its observations are not measured.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	merged_elsewhere: bool,
+	/// What a rolling dump has added up to `ordinal`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	contribution: Option<contribution::Measurement>,
 }
 impl Progress {
 	fn load(path: &Path, scope_hash: &str) -> Result<Self> {

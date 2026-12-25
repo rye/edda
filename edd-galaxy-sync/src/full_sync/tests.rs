@@ -171,3 +171,105 @@ async fn handoff_then_maintenance_preserves_capture_and_advances_the_chain() -> 
 	pg.stop().await?;
 	Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit loopback EDDN, HTTP and isolated PostgreSQL fixture"]
+async fn full_sync_captures_loads_replays_and_reuses_the_sealed_snapshot() -> Result<()> {
+	use std::time::Duration;
+	use zeromq::{PubSocket, Socket, SocketSend};
+
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let url = format!(
+		"postgresql:///{}?host={}&port={}&user={}",
+		database.name(),
+		pg.socket_dir().to_str().context("socket path")?,
+		database.options().get_port(),
+		database.options().get_username()
+	);
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	init(root)?;
+	configure_scope(root)?;
+	let guard = guard(root);
+	// A test HTTP URL cannot be a production budget anchor.
+	budget::configure(root, &manifest(), vec![], 0, None, check_budget(&guard)?)?;
+	let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+	write!(gzip, "[{}]", record(9, "2026-12-10T21:59:00Z", 1000))?;
+	let server = serve(gzip.finish()?)?;
+	let settings = maintenance::Settings {
+		root: root.into(),
+		full_url: format!("{server}/full"),
+		day_url: format!("{server}/day"),
+		week_url: format!("{server}/week"),
+		month_url: format!("{server}/month"),
+		reserve_bytes: 1,
+		allow_loopback_http: true,
+		..Default::default()
+	};
+	let mut publisher = PubSocket::new();
+	let endpoint = publisher.bind("tcp://127.0.0.1:0").await?;
+	let listener = edd_eddn::Config {
+		spool_root: root.into(),
+		endpoint: endpoint.to_string(),
+		reserve_bytes: 1,
+		..Default::default()
+	};
+	let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+	serde_json::to_writer(&mut encoder, &jump(9, "2026-12-10T23:00:00Z", 3000))?;
+	let frame = encoder.finish()?;
+	let mut db = database.connect().await?;
+	let (done, shutdown) = tokio::sync::oneshot::channel();
+	let running = automatic::supervise(
+		guard.clone(),
+		url.clone(),
+		settings.clone(),
+		listener,
+		async { shutdown.await.map_err(std::io::Error::other) },
+	);
+	let observe = async {
+		loop {
+			publisher.send(frame.clone().into()).await?;
+			tokio::time::sleep(Duration::from_millis(100)).await;
+			if storage::ack(root)? > 0 {
+				break;
+			}
+		}
+		let population: i64 =
+			sqlx::query_scalar("SELECT population FROM galaxy.system WHERE address=$1")
+				.bind(address(9).cast_signed())
+				.fetch_one(&mut db)
+				.await?;
+		assert_eq!(population, 3000);
+		done.send(())
+			.map_err(|()| anyhow::anyhow!("supervisor exited early"))?;
+		anyhow::Ok(())
+	};
+	tokio::time::timeout(Duration::from_secs(80), async {
+		tokio::try_join!(Box::pin(running), observe)
+	})
+	.await??;
+	let receipt = root.join("verified-stream.json");
+	let first = fs::read(&receipt)?;
+	prepare(&guard, &url, Input::Stream(&settings)).await?;
+	assert_eq!(first, fs::read(&receipt)?);
+	assert!(lock(root, "capture.lock").is_ok());
+	let mut changed = settings.clone();
+	changed.full_url.push_str("-different");
+	assert!(
+		prepare(&guard, &url, Input::Stream(&changed))
+			.await
+			.is_err()
+	);
+	let mut damaged: serde_json::Value = serde_json::from_slice(&first)?;
+	damaged["batches"] = serde_json::json!(99);
+	atomic(&receipt, &damaged)?;
+	assert!(
+		prepare(&guard, &url, Input::Stream(&settings))
+			.await
+			.is_err()
+	);
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}

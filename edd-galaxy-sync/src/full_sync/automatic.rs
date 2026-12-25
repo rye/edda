@@ -108,6 +108,7 @@ impl Drop for Cancel {
 }
 
 async fn stream(
+	db: &mut PgConnection,
 	pin: &Pin,
 	guard: &ResourceGuard,
 	url: &str,
@@ -133,7 +134,7 @@ async fn stream(
 		"Streaming {} compressed bytes. Replaying committed batches is safe.",
 		pin.manifest.bytes
 	);
-	let (loaded, receipt) = tokio::task::spawn_blocking(move || {
+	let mut work = tokio::task::spawn_blocking(move || {
 		let loaded = handle.block_on(edd_galaxy_store::load(
 			&options,
 			&mut source,
@@ -142,8 +143,17 @@ async fn stream(
 			Some(&disk),
 		))?;
 		anyhow::Ok((loaded, source.finish()?))
-	})
-	.await??;
+	});
+	let (loaded, receipt) = loop {
+		tokio::select! {
+			result = &mut work => break result??,
+			() = tokio::time::sleep(Duration::from_secs(30)) => {
+				let batches: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.progress WHERE task = 'load'")
+					.fetch_one(&mut *db).await?;
+				eprintln!("Full sync: {batches} batches committed");
+			}
+		}
+	};
 	ensure!(
 		receipt.systems > 0 && loaded.rejected == 0,
 		"full stream had {} rejected systems or no data; refusing to finish",
@@ -186,7 +196,7 @@ pub(super) async fn baseline(
 		);
 		receipt
 	} else {
-		let receipt = stream(&pin, guard, url, settings).await?;
+		let receipt = stream(db, &pin, guard, url, settings).await?;
 		store::check_stdin(db, receipt.batches).await?;
 		atomic(&path, &receipt)?;
 		store::seal(db, &receipt.task()?, receipt.batches).await?;
@@ -231,16 +241,27 @@ pub(crate) async fn run(mut guard: ResourceGuard, url: Option<String>) -> Result
 		reserve_bytes: guard.reserve,
 		..Default::default()
 	};
+	supervise(guard, url, settings, config, crate::import_signals()?).await
+}
+
+pub(super) async fn supervise(
+	guard: ResourceGuard,
+	url: String,
+	settings: maintenance::Settings,
+	config: edd_eddn::Config,
+	shutdown: impl Future<Output = io::Result<()>>,
+) -> Result<()> {
 	let (max, reserve) = (config.queue_bytes, config.reserve_bytes);
 	let listener = edd_eddn::Listener::new(config)?;
 	let status = listener.status();
 	let (tx, rx) = watch::channel(false);
-	let mut shutdown = std::pin::pin!(crate::import_signals()?);
+	let mut shutdown = std::pin::pin!(shutdown);
 	let mut capture = std::pin::pin!(listener.run(
 		move |l| spool::Queue::open_locked(l, max, reserve),
 		async move || stopped(rx.clone()).await,
 	));
 	let start = async {
+		eprintln!("Waiting for the EDDN subscription before starting full sync");
 		while !status.snapshot().connected {
 			tokio::time::sleep(Duration::from_millis(100)).await;
 		}

@@ -531,10 +531,7 @@ async fn worker(
 		let mut db = pool.acquire().await?;
 		let archive = OnlineArchive::open(&mut db, &path, &authority).await?;
 		archive.recover(&mut db).await?;
-		let cutoff = receipt_status(&mut db).await?["highest_sequence"]
-			.as_str()
-			.context("receipt watermark missing")?
-			.parse::<u64>()?;
+		let cutoff = receipt_status(&mut db).await?.highest_sequence;
 		let hub = Hub::new(cutoff);
 		let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 			.await?
@@ -618,10 +615,6 @@ async fn worker(
 		}
 	}
 }
-#[expect(
-	clippy::too_many_lines,
-	reason = "receipt preparation, commit, and acknowledgement share one ordered SQL protocol"
-)]
 async fn receive(
 	archive: &OnlineArchive,
 	db: &mut PgConnection,
@@ -662,10 +655,7 @@ async fn receive(
 			.fetch_one(&mut *db)
 			.await?
 	};
-	let through = receipt_status(db).await?["receipt_through"]
-		.as_str()
-		.context("receipt extent missing")?
-		.parse::<u64>()?;
+	let through = receipt_status(db).await?.receipt_through;
 	let mut pending: Vec<StoredRecord> = vec![];
 	let mut sequences = HashMap::<u64, usize>::new();
 	let mut event_ids = HashMap::new();
@@ -722,14 +712,8 @@ async fn receive(
 		archive.append(db, &pending).await?;
 	}
 	let status = receipt_status(db).await?;
-	receipt.received_through = status["receipt_through"]
-		.as_str()
-		.context("receipt extent missing")?
-		.parse()?;
-	receipt.processed_through = status["processed_through"]
-		.as_str()
-		.context("applied receipt cursor missing")?
-		.parse()?;
+	receipt.received_through = status.receipt_through;
+	receipt.processed_through = status.processed_through;
 	Ok(receipt)
 }
 async fn reconcile_journal_indexes(
@@ -774,13 +758,11 @@ fn snapshot(hub: &Hub, projection: &Projection, incomplete: bool) {
 fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
 	let mut projection = tick.before;
 	for stored in tick.records {
-		let Ok(value) = serde_json::from_str::<Value>(&stored.record.raw_line) else {
-			projection.malformed_record();
-			projection.processed_through = stored.record.sequence;
+		let value = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
+		projection.advance(value.as_ref(), &stored);
+		let Some(value) = value else {
 			continue;
 		};
-		projection.apply_parsed(&value, &stored);
-		projection.processed_through = stored.record.sequence;
 		let Some(kind) = value.get("event").and_then(Value::as_str) else {
 			continue;
 		};

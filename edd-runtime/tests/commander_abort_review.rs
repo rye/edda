@@ -126,11 +126,8 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		parser_version: 1,
 		..Projection::default()
 	};
-	projection.apply_parsed(
-		&serde_json::from_str::<Value>(&first.record.raw_line)?,
-		&first,
-	);
-	projection.processed_through = 1;
+	let event: Value = serde_json::from_str(&first.record.raw_line)?;
+	projection.advance(Some(&event), &first);
 	let prefix: String = sqlx::query_scalar(
 		"SELECT prefix_sha256 FROM edda_commander.raw_index WHERE source_sequence=1",
 	)
@@ -250,8 +247,19 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		.write(true)
 		.open(raw.path.join("store.lock"))?;
 	held.try_lock()?;
-	let snapshot =
-		verify_backup_archive(&mut db, &raw.path, &held, 100, 100, 2_097_152, 60, None).await?;
+	let snapshot = verify_backup_archive(
+		&mut db,
+		&raw.path,
+		&held,
+		&RebindLimits {
+			max_files: 100,
+			max_records: 100,
+			max_archive_bytes: 2_097_152,
+			max_seconds: 60,
+		},
+		None,
+	)
+	.await?;
 	ensure!(snapshot.version == 3 && snapshot.aborted_generation_count == Some(2));
 	for (key, value) in [
 		("version", json!(1)),

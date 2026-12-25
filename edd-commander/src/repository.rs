@@ -107,7 +107,7 @@ pub async fn read_profile(db: &mut PgConnection) -> Result<CommanderProfile> {
 	Ok(profile)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactDescriptor {
 	pub kind: String,
@@ -116,7 +116,7 @@ pub struct ArtifactDescriptor {
 	pub bytes: u64,
 	pub records: u32,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordMetadata {
 	pub sequence: String,
@@ -229,19 +229,108 @@ pub async fn advance_receipt(db: &mut PgConnection, max_records: u32) -> Result<
 		}
 	}
 }
+/// Where one record is stored, with the digests that prove its content and its
+/// place in the received sequence. A row of `edda_commander.raw_page`.
+#[derive(Debug, Deserialize)]
+pub struct Locator {
+	pub sequence: String,
+	pub event_id: String,
+	pub file_id_hex: String,
+	pub byte_offset: String,
+	pub received_at_unix: String,
+	pub raw_bytes: u32,
+	pub record_sha256: String,
+	pub record_index: u32,
+	pub artifact_kind: String,
+	pub artifact_key: String,
+	pub prefix_sha256: String,
+	pub artifact_sha256: String,
+	pub artifact_bytes: u64,
+	pub artifact_records: u32,
+}
+impl Locator {
+	/// Whether `record` is the record this locator was indexed for.
+	#[must_use]
+	pub fn matches(&self, record: &RecordMetadata) -> bool {
+		// Naming every field makes a new one a compile error here.
+		let RecordMetadata {
+			sequence,
+			event_id,
+			file_id_hex,
+			byte_offset,
+			received_at_unix,
+			raw_bytes,
+			record_sha256,
+			record_index,
+		} = record;
+		self.sequence == *sequence
+			&& self.event_id == *event_id
+			&& self.file_id_hex == *file_id_hex
+			&& self.byte_offset == *byte_offset
+			&& self.received_at_unix == *received_at_unix
+			&& self.raw_bytes == *raw_bytes
+			&& self.record_sha256 == *record_sha256
+			&& self.record_index == *record_index
+	}
+}
+/// Locators of the records that follow `after`, in sequence order.
+///
 /// # Errors
 ///
-/// Returns an error if the requested bound is invalid or the database operation fails.
-pub async fn raw_page(db: &mut PgConnection, after: u64, max_records: u32) -> Result<Value> {
+/// Returns an error if the requested bound is invalid, the database operation fails, or a row
+/// does not have the expected keys and types.
+pub async fn raw_page(db: &mut PgConnection, after: u64, max_records: u32) -> Result<Vec<Locator>> {
 	ensure!(
 		(1..=256).contains(&max_records),
 		"bounded replay page required"
 	);
-	Ok(sqlx::query_scalar(
+	let page: Value = sqlx::query_scalar(
 		"SELECT edda_commander.raw_page($1::pg_catalog.text::pg_catalog.numeric,$2)",
 	)
 	.bind(after.to_string())
 	.bind(i32::try_from(max_records)?)
 	.fetch_one(db)
-	.await?)
+	.await?;
+	let page: Vec<Locator> = serde_json::from_value(page)?;
+	ensure!(
+		page.len() <= max_records as usize,
+		"raw page exceeds the requested bound"
+	);
+	Ok(page)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_locator_matches_only_metadata_equal_in_every_field() {
+		let metadata = json!({"sequence":"1","event_id":"a","file_id_hex":"62","byte_offset":"0",
+			"received_at_unix":"100","raw_bytes":5,"record_sha256":"c","record_index":0});
+		let mut row = metadata.clone();
+		for (key, value) in [
+			("artifact_kind", json!("batch")),
+			("artifact_key", json!("a.json")),
+			("prefix_sha256", json!("d")),
+			("artifact_sha256", json!("e")),
+			("artifact_bytes", json!(10)),
+			("artifact_records", json!(1)),
+		] {
+			row[key] = value;
+		}
+		let locator: Locator = serde_json::from_value(row).unwrap();
+		assert!(locator.matches(&serde_json::from_value(metadata.clone()).unwrap()));
+		for (key, value) in metadata.as_object().unwrap() {
+			let mut other = metadata.clone();
+			other[key] = if value.is_string() {
+				json!("9")
+			} else {
+				json!(9)
+			};
+			assert!(
+				!locator.matches(&serde_json::from_value(other).unwrap()),
+				"{key}"
+			);
+		}
+	}
 }

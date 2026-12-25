@@ -181,7 +181,7 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 			ReceiptStage::Prepared | ReceiptStage::IntentSynced | ReceiptStage::RawSynced
 		);
 		ensure!(
-			status["pending"].is_null() != pending,
+			status.pending.is_some() == pending,
 			"pending state differs at {stage:?}"
 		);
 		if pending {
@@ -219,7 +219,7 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 			"wrong recovery result {recovered}"
 		);
 		ensure!(
-			receipt_status(&mut writer).await?["pending"].is_null()
+			receipt_status(&mut writer).await?.pending.is_none()
 				&& !root.join(".commander-receipt-intent").exists(),
 			"recovery left pending uncertainty"
 		);
@@ -237,13 +237,13 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 		archive.append(&mut writer, chunk).await?;
 	}
 	ensure!(
-		receipt_status(&mut writer).await?["receipt_through"] == "3",
+		receipt_status(&mut writer).await?.receipt_through == 3,
 		"sparse receipt falsely closed gap"
 	);
 	archive.append(&mut writer, &[record(4)]).await?;
 	let status = receipt_status(&mut writer).await?;
 	ensure!(
-		status["receipt_through"] == "600" && status["hashed_through"] == "0",
+		status.receipt_through == 600 && status.hashed_through == 0,
 		"exact receipt waited for unbounded hash/reducer work"
 	);
 	ensure!(
@@ -350,7 +350,7 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 	ensure!(
 		archive.recover(&mut writer).await.is_err()
 			&& fs::read(&pending_path)? == b"corrupt immutable raw"
-			&& receipt_status(&mut writer).await?["pending"].is_object(),
+			&& receipt_status(&mut writer).await?.pending.is_some(),
 		"corrupt raw was silently certified or discarded"
 	);
 	fs::write(&pending_path, &original)?;
@@ -388,16 +388,18 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 			.await
 			.is_err()
 	);
-	let status = receipt_status(&mut writer).await?;
-	let key = status["pending"]["artifact"]["key"]
-		.as_str()
-		.context("pending key missing")?;
+	let key = receipt_status(&mut writer)
+		.await?
+		.pending
+		.context("pending receipt missing")?
+		.artifact
+		.key;
 	let scratch = root.join("batches").join(format!(".{key}.pending"));
 	write(&scratch, b"owned partial raw bytes")?;
 	ensure!(
 		archive.recover(&mut writer).await.is_err()
 			&& fs::read(&scratch)? == b"owned partial raw bytes"
-			&& receipt_status(&mut writer).await?["pending"].is_object(),
+			&& receipt_status(&mut writer).await?.pending.is_some(),
 		"unfinished raw scratch discarded or permitted new acquisition"
 	);
 	archive.close(&mut writer).await?;
@@ -474,7 +476,7 @@ async fn failed_authority_binding_leaves_an_immutable_legacy_refusal_marker() ->
 	let bytes = fs::read(&path)?;
 	let marker: ApiAuthority = serde_json::from_slice(&bytes)?;
 	ensure!(
-		receipt_status(&mut admin).await?["authority_id"].is_null(),
+		receipt_status(&mut admin).await?.authority_id.is_none(),
 		"failed binding committed SQL authority"
 	);
 	ensure!(

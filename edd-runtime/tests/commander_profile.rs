@@ -123,14 +123,7 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 	};
 	index_artifact(&mut writer, &artifact, &[record_metadata(&stored, 0)?]).await?;
 	advance_receipt(&mut writer, 256).await?;
-	ensure!(
-		raw_page(&mut writer, 0, 256)
-			.await?
-			.as_array()
-			.unwrap()
-			.len()
-			== 1
-	);
+	ensure!(raw_page(&mut writer, 0, 256).await?.len() == 1);
 	bootstrap_archive(&mut admin, &root, 60).await?;
 	let generation = new_generation(&mut admin, 1, 1).await?;
 	replay_generation(&mut admin, &root, generation, 60).await?;

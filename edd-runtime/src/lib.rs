@@ -1,5 +1,5 @@
 //! Shared migration/credential boundaries. No source, journal or policy SQL.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -117,11 +117,7 @@ fn quote(name: &str) -> Result<String> {
 pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 	edd_pg_session::ensure_typed_or_idle_connection(db)
 		.await
-		.map_err(|_| {
-			anyhow::anyhow!(
-				"runtime migration requires an idle connection or SQLx-owned transaction"
-			)
-		})?;
+		.context("runtime migration requires an idle connection or SQLx-owned transaction")?;
 	edd_cache::migrate(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")

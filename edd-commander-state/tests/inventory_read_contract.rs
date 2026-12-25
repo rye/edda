@@ -13,8 +13,7 @@ fn apply(p: &mut Projection, sequence: u64, received: u64, value: &Value) -> Res
 			"raw_line":format!("{value}\n")},
 		"received_at_unix":received,
 	}))?;
-	p.apply_parsed(value, &stored);
-	p.processed_through = sequence;
+	p.advance(Some(value), &stored);
 	Ok(())
 }
 

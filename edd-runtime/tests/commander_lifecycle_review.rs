@@ -196,10 +196,12 @@ impl Fixture {
 			&mut self.db,
 			&self.root,
 			&lock,
-			100,
-			1000,
-			16_777_216,
-			60,
+			&RebindLimits {
+				max_files: 100,
+				max_records: 1000,
+				max_archive_bytes: 16_777_216,
+				max_seconds: 60,
+			},
 			None,
 		)
 		.await

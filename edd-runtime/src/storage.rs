@@ -1,5 +1,5 @@
 //! Operator-only PostgreSQL measurements. No acquisition, policy or cleanup.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 
@@ -8,7 +8,7 @@ use sqlx::{Connection, PgConnection, Row};
 pub async fn storage(db: &mut PgConnection, exact_catalog_counts: bool) -> Result<Value> {
 	edd_pg_session::ensure_idle_connection(db)
 		.await
-		.map_err(|_| anyhow::anyhow!("storage report requires its own idle SQL connection"))?;
+		.context("storage report requires its own idle SQL connection")?;
 	let mut tx = db.begin().await?;
 	sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ,READ ONLY;SET LOCAL statement_timeout='5s';SET LOCAL lock_timeout='500ms';").execute(&mut *tx).await?;
 	let database_bytes: i64 =

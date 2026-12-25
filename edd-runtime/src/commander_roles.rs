@@ -87,6 +87,24 @@ async fn binding(db: &mut PgConnection) -> Result<(CommanderRoles, Value)> {
 	roles.validate()?;
 	Ok((roles, value))
 }
+/// Whether `configuration_status()` reports an unfinished change under `key`.
+/// The migration that adds `table` also adds the key.
+async fn unfinished(db: &mut PgConnection, status: &Value, key: &str, table: &str) -> Result<bool> {
+	let installed: bool = sqlx::query_scalar("SELECT pg_catalog.to_regclass($1) IS NOT NULL")
+		.bind(format!("edda_commander.{table}"))
+		.fetch_one(db)
+		.await?;
+	reported(status, key, installed)
+}
+/// An absent key is an error once the change is installed. Otherwise a renamed
+/// key would read as "nothing pending".
+fn reported(status: &Value, key: &str, installed: bool) -> Result<bool> {
+	match status.get(key) {
+		Some(Value::Bool(pending)) => Ok(*pending),
+		None if !installed => Ok(false),
+		_ => anyhow::bail!("commander status lacks a valid {key}"),
+	}
+}
 async fn audit_capability(
 	db: &mut PgConnection,
 	role: &str,
@@ -280,7 +298,7 @@ async fn login_context(
 		"commander enrollment profile changed"
 	);
 	ensure!(
-		value["physical_rebind_pending"] != true,
+		!unfinished(db, &value, "physical_rebind_pending", "physical_rebind").await?,
 		"commander enrollment refuses unfinished physical rebind"
 	);
 	ensure!(
@@ -475,13 +493,23 @@ pub async fn verify_commander_service(
 		);
 		let (roles, value) = binding(&mut tx).await?;
 		ensure!(
-			value["physical_rebind_pending"] != true,
+			!unfinished(
+				&mut tx,
+				&value,
+				"physical_rebind_pending",
+				"physical_rebind"
+			)
+			.await?,
 			"physical authority rebind must finish before service startup"
 		);
 		ensure!(
-			value
-				.get("authority_upgrade_pending")
-				.is_none_or(|v| v == false),
+			!unfinished(
+				&mut tx,
+				&value,
+				"authority_upgrade_pending",
+				"parser_upgrade"
+			)
+			.await?,
 			"parser authority transition must finish before service startup"
 		);
 		owners(&mut tx, &roles).await?;
@@ -540,5 +568,21 @@ pub async fn verify_commander_service(
 			tx.rollback().await?;
 			Err(error)
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn an_unreported_change_passes_only_before_its_migration() {
+		let status = json!({"rebind": true, "upgrade": false, "text": "true"});
+		assert!(reported(&status, "rebind", true).unwrap());
+		assert!(!reported(&status, "upgrade", true).unwrap());
+		assert!(!reported(&status, "renamed", false).unwrap());
+		assert!(reported(&status, "renamed", true).is_err());
+		assert!(reported(&status, "text", true).is_err());
+		assert!(reported(&status, "text", false).is_err());
 	}
 }

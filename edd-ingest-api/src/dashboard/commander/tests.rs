@@ -41,8 +41,8 @@ fn app(scratch: &Scratch) -> App {
 	.enumerate()
 	{
 		let sequence = index as u64 + 1;
-		store.projection.apply_parsed(
-			&value,
+		store.projection.advance(
+			Some(&value),
 			&StoredRecord {
 				record: JournalRecord {
 					sequence,
@@ -55,7 +55,6 @@ fn app(scratch: &Scratch) -> App {
 				received_at_unix: u64::MAX,
 			},
 		);
-		store.projection.processed_through = sequence;
 		store.received_through = sequence;
 	}
 	with_store(store)

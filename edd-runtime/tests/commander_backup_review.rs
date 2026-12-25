@@ -136,10 +136,12 @@ impl Fixture {
 			&mut self.db,
 			&self.root,
 			&self.lock,
-			100,
-			1000,
-			16_777_216,
-			60,
+			&RebindLimits {
+				max_files: 100,
+				max_records: 1000,
+				max_archive_bytes: 16_777_216,
+				max_seconds: 60,
+			},
 			None,
 		)
 		.await
@@ -233,7 +235,19 @@ async fn duplicate_records_need_one_exact_canonical_locator_without_mutating_sql
 		.execute(&mut *tx)
 		.await?;
 	ensure!(
-		verify_backup_archive(&mut tx, &f.root, &f.lock, 100, 1000, 16_777_216, 60, None).await?
+		verify_backup_archive(
+			&mut tx,
+			&f.root,
+			&f.lock,
+			&RebindLimits {
+				max_files: 100,
+				max_records: 1000,
+				max_archive_bytes: 16_777_216,
+				max_seconds: 60
+			},
+			None
+		)
+		.await?
 			== original
 	);
 	tx.rollback().await?;
@@ -279,9 +293,20 @@ async fn corrupted_checkpoint_and_capacity_refusals_preserve_exact_input() -> Re
 	let before = f.body().await?;
 	for (files, records, bytes) in [(1, 1000, 16_777_216), (100, 2, 16_777_216), (100, 1000, 1)] {
 		ensure!(
-			verify_backup_archive(&mut f.db, &f.root, &f.lock, files, records, bytes, 60, None)
-				.await
-				.is_err(),
+			verify_backup_archive(
+				&mut f.db,
+				&f.root,
+				&f.lock,
+				&RebindLimits {
+					max_files: files,
+					max_records: records,
+					max_archive_bytes: bytes,
+					max_seconds: 60
+				},
+				None
+			)
+			.await
+			.is_err(),
 			"explicit bounded audit capacity was ignored"
 		);
 		ensure!(f.body().await? == before);
@@ -289,9 +314,20 @@ async fn corrupted_checkpoint_and_capacity_refusals_preserve_exact_input() -> Re
 	// Three unique records inhabit five physical record visits. A finite
 	// traversal budget is conservative even when the public receipt count fits.
 	ensure!(
-		verify_backup_archive(&mut f.db, &f.root, &f.lock, 100, 3, 16_777_216, 60, None)
-			.await
-			.is_err()
+		verify_backup_archive(
+			&mut f.db,
+			&f.root,
+			&f.lock,
+			&RebindLimits {
+				max_files: 100,
+				max_records: 3,
+				max_archive_bytes: 16_777_216,
+				max_seconds: 60
+			},
+			None
+		)
+		.await
+		.is_err()
 	);
 	ensure!(f.body().await? == before);
 	f.cluster.assert_storage_bound()?;
@@ -406,7 +442,18 @@ async fn one_second_backup_budget_does_not_wait_two_seconds_for_writer_fence() -
 	let started = Instant::now();
 	let outcome = tokio::time::timeout(
 		Duration::from_secs(3),
-		verify_backup_archive(&mut f.db, &f.root, &f.lock, 100, 1000, 16_777_216, 1, None),
+		verify_backup_archive(
+			&mut f.db,
+			&f.root,
+			&f.lock,
+			&RebindLimits {
+				max_files: 100,
+				max_records: 1000,
+				max_archive_bytes: 16_777_216,
+				max_seconds: 1,
+			},
+			None,
+		),
 	)
 	.await?;
 	let elapsed = started.elapsed();

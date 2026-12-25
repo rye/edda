@@ -160,15 +160,8 @@ async fn run(with_recovery: bool) -> Result<()> {
 			record,
 			received_at_unix: 0,
 		};
-		match serde_json::from_str::<Value>(&stored.record.raw_line) {
-			Ok(value) => {
-				baseline.apply_parsed(&value, &stored);
-			}
-			Err(_) => {
-				baseline.malformed_record();
-			}
-		}
-		baseline.processed_through = stored.record.sequence;
+		let event = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
+		baseline.advance(event.as_ref(), &stored);
 		if baseline.processed_through.is_multiple_of(256) {
 			encode_checkpoint(&baseline, &profile.checkpoint)?;
 		}

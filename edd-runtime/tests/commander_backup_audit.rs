@@ -49,7 +49,19 @@ async fn audit(
 	lock: &File,
 	marker: Option<&[u8]>,
 ) -> Result<BackupSnapshot> {
-	verify_backup_archive(db, path, lock, 100, 1000, 16_777_216, 60, marker).await
+	verify_backup_archive(
+		db,
+		path,
+		lock,
+		&RebindLimits {
+			max_files: 100,
+			max_records: 1000,
+			max_archive_bytes: 16_777_216,
+			max_seconds: 60,
+		},
+		marker,
+	)
+	.await
 }
 #[tokio::test]
 #[ignore = "explicit owned PostgreSQL prepared commander streaming backup audit"]
@@ -219,9 +231,20 @@ async fn exact_locked_snapshot_accepts_only_consistent_raw_and_explicitly_marked
 		.await?;
 	ensure!(audit(&mut db, &root, &lock, None).await? == before);
 	ensure!(
-		verify_backup_archive(&mut db, &root, &lock, 2, 1000, 16_777_216, 60, None)
-			.await
-			.is_err(),
+		verify_backup_archive(
+			&mut db,
+			&root,
+			&lock,
+			&RebindLimits {
+				max_files: 2,
+				max_records: 1000,
+				max_archive_bytes: 16_777_216,
+				max_seconds: 60
+			},
+			None
+		)
+		.await
+		.is_err(),
 		"file capacity ignored"
 	);
 	let mut tx = db.begin().await?;

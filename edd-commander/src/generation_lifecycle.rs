@@ -325,7 +325,7 @@ pub(crate) async fn lifecycle(
 		"another writer session prevents checkpoint lifecycle work"
 	);
 	let result=async {
-        let before=crate::verify_backup_archive(db,&root,&held,limits.max_files,limits.max_records,limits.max_archive_bytes,limits.max_seconds,None).await?;
+        let before=crate::verify_backup_archive(db,&root,&held,limits,None).await?;
         before.authority.verify_archive(&root,&held)?;
         if matches!(&action,Action::Setup){crate::rebind::install_rebind_migration(db).await?;install(db).await?;return Ok(serde_json::to_value(generation_policy(db).await?)?)}
         ensure!(installed(db).await?,"explicit generation lifecycle setup is required");

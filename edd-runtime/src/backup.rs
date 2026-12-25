@@ -1,7 +1,7 @@
 //! Explicit quiesced backups. This never stops services or activates a restore.
 use crate::RoleSet;
 use anyhow::{Context, Result, ensure};
-use edd_commander::BackupSnapshot;
+use edd_commander::{BackupSnapshot, RebindLimits};
 use edd_private_journal::ArchiveIndex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,9 +20,7 @@ pub use service_connect::{CommanderServiceConnect, ServiceConnectLogin};
 async fn metadata_scope(db: &mut PgConnection) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
 	edd_pg_session::ensure_typed_or_idle_connection(db)
 		.await
-		.map_err(|_| {
-			anyhow::anyhow!("backup metadata requires an idle connection or SQLx-owned transaction")
-		})?;
+		.context("backup metadata requires an idle connection or SQLx-owned transaction")?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp")
 		.execute(&mut *tx)
@@ -219,10 +217,12 @@ async fn commander_snapshot(
 		db,
 		path,
 		lock,
-		limits.max_files,
-		limits.max_records,
-		limits.max_archive_bytes,
-		limits.tool_seconds,
+		&RebindLimits {
+			max_files: limits.max_files,
+			max_records: limits.max_records,
+			max_archive_bytes: limits.max_archive_bytes,
+			max_seconds: limits.tool_seconds,
+		},
 		marker,
 	)
 	.await
@@ -321,7 +321,7 @@ async fn capture(
 	options.limits.validate()?;
 	edd_pg_session::ensure_idle_connection(db)
 		.await
-		.map_err(|_| anyhow::anyhow!("backup requires its own idle SQL connection"))?;
+		.context("backup requires its own idle SQL connection")?;
 	ensure!(
 		files::absent(&options.output_dir)?,
 		"backup output already exists; never replaced"
@@ -333,11 +333,7 @@ async fn capture(
 		"service-CONNECT capture requires a prepared commander authority"
 	);
 	let archive_lock = archive_lock(&options.archive_dir)?;
-	if has_commander {
-		files::paths_with_authority(&options.archive_dir, &options.limits, true)?;
-	} else {
-		files::paths(&options.archive_dir, &options.limits)?;
-	}
+	files::paths(&options.archive_dir, &options.limits, has_commander)?;
 	files::space_preflight(parent(&options.output_dir)?, None, &options.limits)?;
 	let temp = files::Temp::new(parent(&options.output_dir)?)?;
 	tools::versions(&endpoint, &temp.path).await?;
@@ -399,17 +395,13 @@ async fn capture(
 		} else {
 			Vec::new()
 		};
-		let (roles, reader_login) = if let Some(commander) = &commander {
-			roles::read_scoped_for_capture(
-				&mut snapshot,
-				&endpoint,
-				Some(&commander.roles),
-				&services,
-			)
-			.await?
-		} else {
-			roles::read(&mut snapshot, &endpoint).await?
-		};
+		let (roles, reader_login) = roles::read(
+			&mut snapshot,
+			&endpoint,
+			commander.as_ref().map(|snapshot| &snapshot.roles),
+			&services,
+		)
+		.await?;
 		let audit = crate::verify_bound_configuration(&mut snapshot, &roles).await?;
 		ensure!(
 			audit["reader_login"] == reader_login,
@@ -463,20 +455,12 @@ async fn capture(
 			"invalid exported snapshot identity"
 		);
 		files::private_dir(&bundle)?;
-		let entries = if has_commander {
-			files::copy_archive_with_authority(
-				&options.archive_dir,
-				&bundle.join("archive"),
-				&options.limits,
-				true,
-			)?
-		} else {
-			files::copy_archive(
-				&options.archive_dir,
-				&bundle.join("archive"),
-				&options.limits,
-			)?
-		};
+		let entries = files::copy_archive(
+			&options.archive_dir,
+			&bundle.join("archive"),
+			&options.limits,
+			has_commander,
+		)?;
 		ensure!(
 			companion::snapshot(
 				&bundle.join("archive"),
@@ -528,16 +512,12 @@ async fn capture(
 			u64::from(options.limits.tool_seconds),
 		)
 		.await?;
-		if has_commander {
-			files::verify_archive_with_authority(
-				&options.archive_dir,
-				&entries,
-				&options.limits,
-				true,
-			)?;
-		} else {
-			files::verify_archive(&options.archive_dir, &entries, &options.limits)?;
-		}
+		files::verify_archive(
+			&options.archive_dir,
+			&entries,
+			&options.limits,
+			has_commander,
+		)?;
 		let (bytes, sha256) = files::hash(&dump, options.limits.max_dump_bytes)?;
 		ensure!(bytes > 0, "empty database backup refused");
 		ensure!(
@@ -650,8 +630,13 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 		bytes == m.database.bytes && sha == m.database.sha256,
 		"database backup checksum mismatch"
 	);
+	files::verify_archive(
+		&root.join("archive"),
+		&m.archive,
+		limits,
+		m.commander.is_some(),
+	)?;
 	if let Some(commander) = &m.commander {
-		files::verify_archive_with_authority(&root.join("archive"), &m.archive, limits, true)?;
 		let path = root.join("archive/.commander-authority");
 		files::regular(&path, 4096)?;
 		let marker: edd_commander::ApiAuthority = serde_json::from_slice(&fs::read(path)?)?;
@@ -659,8 +644,6 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 			marker == commander.authority,
 			"commander manifest/marker authority differs"
 		);
-	} else {
-		files::verify_archive(&root.join("archive"), &m.archive, limits)?;
 	}
 	ensure!(
 		companion::snapshot(
@@ -757,7 +740,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	options.limits.validate()?;
 	edd_pg_session::ensure_idle_connection(db)
 		.await
-		.map_err(|_| anyhow::anyhow!("restore requires its own idle SQL connection"))?;
+		.context("restore requires its own idle SQL connection")?;
 	ensure!(
 		files::absent(&options.archive_dir)?,
 		"restore raw directory already exists; never replaced"
@@ -790,16 +773,12 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		"backup changed while preparing restore"
 	);
 	let raw = temp.path.join("archive");
-	let copied = if manifest.commander.is_some() {
-		files::copy_archive_with_authority(
-			&options.bundle_dir.join("archive"),
-			&raw,
-			&options.limits,
-			true,
-		)?
-	} else {
-		files::copy_archive(&options.bundle_dir.join("archive"), &raw, &options.limits)?
-	};
+	let copied = files::copy_archive(
+		&options.bundle_dir.join("archive"),
+		&raw,
+		&options.limits,
+		manifest.commander.is_some(),
+	)?;
 	ensure!(
 		serde_json::to_vec(&copied)? == serde_json::to_vec(&manifest.archive)?,
 		"raw backup changed while preparing restore"
@@ -836,23 +815,18 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	marker_file.write_all(marker.as_bytes())?;
 	marker_file.sync_all()?;
 	let list = tools::restore_list(&endpoint, &dump, &temp.path).await?;
+	let commander_roles = manifest.commander.as_ref().map(|snapshot| &snapshot.roles);
 	let mut preparation = metadata_scope(db).await?;
 	let prepared = async {
 		roles::empty_target(&mut preparation, &endpoint).await?;
-		if let Some(commander) = &manifest.commander {
-			roles::prepare_scoped(&mut preparation, &manifest.roles, Some(&commander.roles))
-				.await?;
-			roles::close_connect_scoped(
-				&mut preparation,
-				&endpoint,
-				&manifest.roles,
-				Some(&commander.roles),
-			)
-			.await?;
-		} else {
-			roles::prepare(&mut preparation, &manifest.roles).await?;
-			roles::close_connect(&mut preparation, &endpoint, &manifest.roles).await?;
-		}
+		roles::prepare(&mut preparation, &manifest.roles, commander_roles).await?;
+		roles::close_connect(
+			&mut preparation,
+			&endpoint,
+			&manifest.roles,
+			commander_roles,
+		)
+		.await?;
 		alone(&mut preparation).await?;
 		Ok::<(), anyhow::Error>(())
 	}
@@ -895,33 +869,20 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	// any operator inspection; no service enrollment/activation is performed.
 	let mut postflight = metadata_scope(db).await?;
 	let checked = async {
-		if let Some(commander) = &manifest.commander {
-			roles::close_connect_scoped(
-				&mut postflight,
-				&endpoint,
-				&manifest.roles,
-				Some(&commander.roles),
-			)
-			.await?;
-		} else {
-			roles::close_connect(&mut postflight, &endpoint, &manifest.roles).await?;
-		}
+		roles::close_connect(&mut postflight, &endpoint, &manifest.roles, commander_roles).await?;
 		let audit = crate::verify_bound_configuration(&mut postflight, &manifest.roles).await?;
 		ensure!(
 			audit["reader_login"] == false,
 			"restored reader unexpectedly permits direct login"
 		);
-		if let Some(commander) = &manifest.commander {
-			roles::audit_scoped(
-				&mut postflight,
-				&manifest.roles,
-				&endpoint,
-				Some(&commander.roles),
-			)
-			.await?;
-		} else {
-			roles::audit_objects(&mut postflight, &manifest.roles, &endpoint).await?;
-		}
+		roles::audit(
+			&mut postflight,
+			&manifest.roles,
+			&endpoint,
+			commander_roles,
+			&[],
+		)
+		.await?;
 		ensure!(
 			commander_present(&mut postflight).await? == manifest.commander.is_some(),
 			"restored commander profile differs from explicit manifest"
@@ -971,16 +932,12 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		);
 		let readiness = edd_ingestion::quiesce_restored_sources(&mut postflight).await?;
 		let broad_recovery = edd_ingestion::broad_restore::quiesce(&mut postflight).await?;
-		if manifest.commander.is_some() {
-			files::verify_marked_archive_with_authority(
-				&options.archive_dir,
-				&manifest.archive,
-				&options.limits,
-				true,
-			)?;
-		} else {
-			files::verify_marked_archive(&options.archive_dir, &manifest.archive, &options.limits)?;
-		}
+		files::verify_marked_archive(
+			&options.archive_dir,
+			&manifest.archive,
+			&options.limits,
+			manifest.commander.is_some(),
+		)?;
 		ensure!(
 			companion::snapshot(
 				&options.archive_dir,

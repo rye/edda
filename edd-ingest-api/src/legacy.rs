@@ -1,6 +1,6 @@
 //! Filesystem authority: immutable acceptance, indexing and ordered replay.
 use crate::{now, valid_event_type};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use edd_commander::{Projection, StoredRecord};
 use edd_events::Hub;
 use edd_journal_archive::ArchiveBatch as StoredBatch;
@@ -108,7 +108,7 @@ impl Store {
 		anyhow::ensure!(
 			matches!(
 				parser,
-				edd_commander::PARSER_VERSION..=edd_commander::MATERIAL_SPEND_PARSER_VERSION
+				edd_commander::LEGACY_PARSER_VERSION..=edd_commander::MATERIAL_SPEND_PARSER_VERSION
 			),
 			"unsupported filesystem replay parser"
 		);
@@ -488,15 +488,15 @@ impl Store {
 		while self.projection.processed_through < self.received_through {
 			let sequence = self.projection.processed_through + 1;
 			let stored = self.read_record(sequence)?;
+			ensure!(
+				stored.record.sequence == sequence,
+				"durable record differs from its index"
+			);
 			// Parse once. Unknown valid event fields remain available to the private
 			// feed even when the current state reducer does not understand them.
 			let parsed = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
 			self.journal_indexes.apply(parsed.as_ref(), &stored)?;
-			let disposition = match parsed.as_ref() {
-				Some(value) => self.projection.apply_parsed(value, &stored),
-				None => self.projection.malformed_record(),
-			};
-			self.projection.processed_through = sequence;
+			let disposition = self.projection.advance(parsed.as_ref(), &stored);
 			if let Some(value) = parsed.as_ref() {
 				self.publish_processed(&stored, value);
 			}

@@ -170,12 +170,10 @@ async fn online_authority_cannot_be_staled_by_offline_generation_activation() ->
 		switched.is_err(),
 		"offline generation activation staled a bound live filesystem/SQL authority"
 	);
-	ensure!(
-		receipt_status(&mut writer).await?["generation_id"] == authority.generation_id.to_string()
-	);
+	ensure!(receipt_status(&mut writer).await?.generation_id == Some(authority.generation_id));
 	archive.append(&mut writer, &[record(1)]).await?;
 	let status = receipt_status(&mut writer).await?;
-	ensure!(status["receipt_through"] == "1" && status["hashed_through"] == "0");
+	ensure!(status.receipt_through == 1 && status.hashed_through == 0);
 	ensure!(
 		activate_runtime_generation(&mut admin, candidate, Some(authority.generation_id))
 			.await
@@ -258,21 +256,12 @@ async fn exact_receipt_extents_match_sparse_set_across_unsigned_boundaries() -> 
 		}
 		let status = receipt_status(&mut writer).await?;
 		ensure!(
-			status["receipt_through"]
-				.as_str()
-				.and_then(|s| s.parse::<u64>().ok())
-				== Some(through),
+			status.receipt_through == through,
 			"sparse receipt falsely advanced a gap"
 		);
 	}
 	let status = receipt_status(&mut writer).await?;
-	ensure!(
-		status["receipt_through"] == "33"
-			&& status["highest_sequence"]
-				.as_str()
-				.and_then(|s| s.parse::<u64>().ok())
-				== Some(u64::MAX)
-	);
+	ensure!(status.receipt_through == 33 && status.highest_sequence == u64::MAX);
 	archive.tick(&mut writer).await?;
 	let context = read_runtime_context(&mut writer, &profile.checkpoint)
 		.await?
@@ -452,7 +441,14 @@ async fn prepared_intent_contains_no_raw_content_and_validation_has_no_receipt_s
 	ensure!(stopped.is_err());
 	let bytes = fs::read(root.join(".commander-receipt-intent"))?;
 	ensure!(bytes.len() <= 270_336);
-	let sql = receipt_status(&mut writer).await?;
+	let status = receipt_status(&mut writer).await?;
+	let sql: Value = sqlx::query_scalar("SELECT edda_commander.receipt_status()")
+		.fetch_one(&mut writer)
+		.await?;
+	ensure!(
+		serde_json::to_value(&status)? == sql,
+		"typed receipt status is not written as it was read"
+	);
 	for value in [
 		std::str::from_utf8(&bytes)?.to_owned(),
 		serde_json::to_string(&sql)?,
@@ -471,17 +467,17 @@ async fn prepared_intent_contains_no_raw_content_and_validation_has_no_receipt_s
 	}
 	let rows:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM edda_commander.raw_index),(SELECT count(*) FROM edda_commander.artifact),(SELECT count(*) FROM edda_commander.receipt_extent)").fetch_one(&mut admin).await?;
 	ensure!(
-		rows == (0, 0, 0) && sql["receipt_through"] == "0" && sql["pending"].is_object(),
+		rows == (0, 0, 0) && status.receipt_through == 0 && status.pending.is_some(),
 		"validation-only preparation published receipt facts"
 	);
 	ensure!(fs::read_dir(root.join("batches"))?.next().is_none());
 	ensure!(archive.recover(&mut writer).await?["status"] == "aborted_unpublished");
 	ensure!(
-		receipt_status(&mut writer).await?["pending"].is_null()
+		receipt_status(&mut writer).await?.pending.is_none()
 			&& !root.join(".commander-receipt-intent").exists()
 	);
 	archive.append(&mut writer, &[secret]).await?;
-	ensure!(receipt_status(&mut writer).await?["receipt_through"] == "1");
+	ensure!(receipt_status(&mut writer).await?.receipt_through == 1);
 	Ok(())
 }
 
@@ -515,7 +511,7 @@ async fn online_receipt_capacity_failure_preserves_prior_raw_and_leaves_no_new_i
 		let after = receipt_status(&mut writer).await?;
 		ensure!(
 			after == before
-				&& after["pending"].is_null()
+				&& after.pending.is_none()
 				&& !root.join(".commander-receipt-intent").exists(),
 			"capacity failure changed receipt progress or left new acquisition intent"
 		);

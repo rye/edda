@@ -1,6 +1,8 @@
 //! Pure private journal reduction and checkpoint encoding. No SQL, filesystem
 //! authority, runtime, HTTP or presentation policy belongs here.
-pub const PARSER_VERSION: u32 = 1;
+/// The first parser, and the default where no version is chosen.
+/// [`MATERIAL_SPEND_PARSER_VERSION`] is the latest.
+pub const LEGACY_PARSER_VERSION: u32 = 1;
 /// Existing authorities remain on their declared legacy parser until an
 /// operator explicitly activates a rebuilt corrected generation.
 pub const CORRECTED_PARSER_VERSION: u32 = 2;
@@ -22,7 +24,7 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 	anyhow::ensure!(
 		matches!(
 			parser,
-			PARSER_VERSION
+			LEGACY_PARSER_VERSION
 				| CORRECTED_PARSER_VERSION
 				| EXPANDED_PARSER_VERSION
 				| MATERIAL_NEUTRAL_PARSER_VERSION

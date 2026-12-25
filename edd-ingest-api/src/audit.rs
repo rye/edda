@@ -248,13 +248,9 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 				},
 				received_at_unix: 0,
 			};
-			let disposition = match parsed {
-				Some(value) => projection.apply_parsed(&value, &stored),
-				None => projection.malformed_record(),
-			};
+			let disposition = projection.advance(parsed.as_ref(), &stored);
 			*dispositions.entry(disposition).or_default() += 1;
 			audit.after_record(&projection, sequence)?;
-			projection.processed_through = sequence;
 			// This audit needs materials only. Drop unrelated dossiers and
 			// enforce the existing checkpoint envelope after every record.
 			drop(std::mem::take(&mut projection.exploration));

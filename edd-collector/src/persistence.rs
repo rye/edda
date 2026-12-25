@@ -110,15 +110,20 @@ impl Store {
 				&& self.state.pending.is_empty(),
 			"state directory belongs to another collector ID"
 		);
-		collector_id.clone_into(&mut self.state.collector_id);
-		self.persist()
+		let before = std::mem::replace(&mut self.state.collector_id, collector_id.into());
+		if let Err(error) = self.persist() {
+			self.state.collector_id = before;
+			return Err(error);
+		}
+		Ok(())
 	}
 
-	/// # Errors
-	///
-	/// Returns an error if the snapshot generation is exhausted or writing, publishing, syncing,
-	/// or pruning snapshots fails.
-	pub fn persist(&mut self) -> Result<()> {
+	#[must_use]
+	pub fn state(&self) -> &State {
+		&self.state
+	}
+
+	pub(super) fn persist(&mut self) -> Result<()> {
 		let next = self
 			.generation
 			.checked_add(1)

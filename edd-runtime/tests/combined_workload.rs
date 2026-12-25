@@ -97,7 +97,7 @@ async fn prepare_sql(
 	let stream = {
 		let mut collector = edd_collector::Store::open(&root.join("collector"))?;
 		collector.enroll("combined")?;
-		collector.state.stream_id.clone()
+		collector.state().stream_id.clone()
 	};
 	let profile = CommanderProfile {
 		profile_id: uuid::Uuid::new_v4(),

@@ -216,9 +216,9 @@ async fn run(with_recovery: bool) -> Result<()> {
 	);
 	let before = {
 		let store = edd_collector::Store::open_existing(&f.root.join("collector"))?;
-		ensure!(store.state.pending.is_empty() && store.state.stream_id == profile.stream_id);
+		ensure!(store.state().pending.is_empty() && store.state().stream_id == profile.stream_id);
 		ensure!(store.status()["next_sequence"] == expected.len() as u64 + 1);
-		serde_json::to_value(&store.state)?
+		serde_json::to_value(store.state())?
 	};
 	f.stop(false).await?;
 	f.start().await?;
@@ -233,7 +233,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 	);
 	let store = edd_collector::Store::open_existing(&f.root.join("collector"))?;
 	ensure!(
-		serde_json::to_value(&store.state)? == before,
+		serde_json::to_value(store.state())? == before,
 		"collector restart changed its acknowledged checkpoint"
 	);
 	drop(store);

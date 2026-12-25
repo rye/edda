@@ -186,7 +186,7 @@ impl Fixture {
 		let stream = if collector {
 			let mut store = edd_collector::Store::open(&root.join("collector"))?;
 			store.enroll(COLLECTOR)?;
-			store.state.stream_id.clone()
+			store.state().stream_id.clone()
 		} else {
 			STREAM.into()
 		};

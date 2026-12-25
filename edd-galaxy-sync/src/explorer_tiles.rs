@@ -1071,8 +1071,8 @@ impl Builder<'_> {
 		}
 		let count = |f: fn(&PartitionState) -> u64| state.partitions.values().map(f).sum::<u64>();
 		ensure!(
-			cells.values().map(|s| s.systems).sum::<u64>() == state.systems()
-				&& cells.values().map(|s| s.populated).sum::<u64>() == count(|p| p.populated),
+			cells.values().map(CellSum::systems).sum::<u64>() == state.systems()
+				&& cells.values().map(CellSum::populated).sum::<u64>() == count(|p| p.populated),
 			"coverage totals mismatch"
 		);
 		explorer_coverage::snapshot(

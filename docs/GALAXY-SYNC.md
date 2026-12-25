@@ -761,7 +761,9 @@ conflicting storage budget stops the handoff.
 to stay in the foreground and keep both running. A successful baseline can
 still have a gap until a newer rolling snapshot overlaps the start of capture.
 Check `galaxy --root "$ROOT" status --spansh-coverage` and the listener's
-capture log. After interruption, wait for the old `edd-spansh-maintain`
+capture log. Add `--fill-gaps` to
+[fill recorded capture gaps](#fill-gaps-during-maintenance) as well. After
+interruption, wait for the old `edd-spansh-maintain`
 session to disappear from `pg_stat_activity` and repeat the same command
 with the same build. Keep the pin, manifest,
 queue and database together. Once handed off, ordinary `galaxy maintain` also
@@ -1146,8 +1148,8 @@ Check the month `window_start` against the completed import receipt.
 ```
 
 Run `fill-gaps` in the capture root that contains `capture-events.jsonl`.
-Use a configured projection scope and storage budget. Schedule `fill-gaps`
-as a separate job. `maintain` and `run-maintain.sh` do not call it.
+Use a configured projection scope and storage budget. Maintenance can also
+[do this by itself](#fill-gaps-during-maintenance).
 
 An interruption stays open until the next durable `capture_receipt`. After
 an unclean exit, the next start uses the latest durable spool timestamp, the
@@ -1204,6 +1206,67 @@ A `catch-up` list made by an earlier
 `discover-archives --families Outfitting3` for the same range, add its files to
 that list and run `catch-up` again with the same range. A pinned range accepts
 added files.
+
+### Fill gaps during maintenance
+
+Add `--fill-gaps` once to the command that keeps running:
+
+```sh
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$VOLUME" maintain --fill-gaps
+"$EDDINGTON" galaxy --root "$ROOT" --database-volume "$VOLUME" \
+  handoff --verified-batches "$BATCHES" --fill-gaps
+```
+
+`full-sync --fill-gaps` does the same. Set `fill_gaps = true` for
+[maintenance in the API](../ops/galaxy-import/README.md#maintenance-in-the-api)
+and `MAINTAIN_FILL_GAPS=1` for `run-maintain.sh`. It is off by default, and
+maintenance then never contacts the archive. The root must be the one that the
+listener captures into, since the gaps come from its `capture-events.jsonl`.
+
+After each dump cycle, also a failed one, maintenance runs one pass with the
+rules of `fill-gaps`:
+
+- It imports the available files of at most one finalized UTC day, starting with
+  the oldest. The next pass goes on with the day after it, and with the oldest
+  one again after the last. Days without a file to import are passed over. A
+  longer outage takes one pass per day, so raise the pace with a shorter
+  `--interval-seconds` or run `fill-gaps` by hand.
+- Even a gap of a minute costs the whole day: every projected file of that UTC
+  day without a receipt is downloaded and read, since the archive has no smaller
+  unit. Gaps are widened by three minutes, so one close to midnight costs two
+  days.
+- It asks the archive for metadata of files without a receipt only. With no
+  finalized gap or nothing left to fill, it sends no request. A file that was
+  never published stays pending, and each pass that gets to its day asks for it
+  again.
+- A failed request, download or import ends the pass. Files that are done keep
+  their receipts. The day gives way to the later ones, however often it fails,
+  and is tried again when its turn comes round. A partial download goes on only
+  if no other file was downloaded in between.
+- A signal, a lost lease, an import hold, a storage limit or a lost connection to
+  the archive or the database does not cost a day its turn.
+- Live messages are merged meanwhile. The next dump cycle starts one interval
+  after the pass ends.
+- The lease, the disk reserve and the storage budget apply as they do to dumps.
+  An [import hold](#hold-an-import) keeps a pass from starting and stops a
+  running one before its next import. The pass does not wait for the hold to
+  end. A signal stops it as it stops a dump. A restart, like each run with
+  `--once`, begins with the oldest day that misses a receipt.
+- Only one pass or `fill-gaps` runs at a time for a root and scope. The other
+  fails, and maintenance tries again in its next cycle.
+
+`archive_recovery` in `maintenance.json`, which `status` also prints, tells what
+the last pass did: `completed_artifacts`, the files that it could not get in
+`pending_archives`, every day with a gap and families without a receipt in
+`pending_days`, the `import_hold` that stopped it, and `error`. `failed_days`
+has the last error of each day that failed and was not filled since, also after a
+pass that filled another day. The status row shows `error`, or else the first of
+`failed_days`, as `archive recovery: ...`, and the tier `archive` while a file is
+read. With `--once`, the command also fails on an error of its pass.
+
+The archive has gaps of its own, and a file has only the messages that its
+listener received. A filled day therefore does not prove that every missed
+message was recovered.
 
 ### Logs of an earlier listener
 

@@ -233,7 +233,11 @@ pub(super) fn setup_failure(error: anyhow::Error, drain: Result<()>) -> anyhow::
 	error
 }
 
-pub(crate) async fn run(mut guard: ResourceGuard, url: Option<String>) -> Result<()> {
+pub(crate) async fn run(
+	mut guard: ResourceGuard,
+	url: Option<String>,
+	fill_gaps: bool,
+) -> Result<()> {
 	let url = url.context("--database-url or DATABASE_URL required")?;
 	let volume = guard
 		.database_volume
@@ -244,6 +248,7 @@ pub(crate) async fn run(mut guard: ResourceGuard, url: Option<String>) -> Result
 	let settings = maintenance::Settings {
 		root: guard.root.clone(),
 		reserve_bytes: guard.reserve,
+		fill_gaps,
 		..Default::default()
 	};
 	let config = edd_eddn::Config {

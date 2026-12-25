@@ -14,6 +14,18 @@ use std::{
 
 pub(crate) mod stream;
 
+/// The disk has no room for more of a download.
+#[derive(Debug)]
+pub(crate) struct NoRoom(pub(crate) &'static str);
+
+impl fmt::Display for NoRoom {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(self.0)
+	}
+}
+
+impl std::error::Error for NoRoom {}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Artifact {
 	pub url: String,
@@ -162,7 +174,7 @@ async fn download_part(
 	let mut offset = partial_offset(dir, part, synced, a.bytes)?;
 	ensure!(
 		fs2::available_space(dir)? >= (a.bytes - offset).saturating_add(reserve),
-		"insufficient measured free space for artifact + reserve"
+		NoRoom("insufficient measured free space for artifact + reserve")
 	);
 	if offset == a.bytes {
 		return Ok(());
@@ -183,7 +195,7 @@ async fn download_part(
 			);
 			ensure!(
 				fs2::available_space(dir)? >= reserve.saturating_add(chunk.len() as u64),
-				"disk reserve reached"
+				NoRoom("disk reserve reached")
 			);
 			f.write_all(&chunk)?;
 			offset += chunk.len() as u64;

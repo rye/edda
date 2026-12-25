@@ -1180,11 +1180,13 @@ fn order_archives(list: &mut [Artifact]) -> Result<()> {
 	Ok(())
 }
 
+const ARCHIVES: &str = "https://edgalaxydata.space/EDDN";
+
 fn archive_url(day: chrono::NaiveDate, family: &str) -> String {
-	format!(
-		"https://edgalaxydata.space/EDDN/{}/{family}-{day}.jsonl.bz2",
-		day.format("%Y-%m")
-	)
+	archive_url_in(ARCHIVES, day, family)
+}
+fn archive_url_in(base: &str, day: chrono::NaiveDate, family: &str) -> String {
+	format!("{base}/{}/{family}-{day}.jsonl.bz2", day.format("%Y-%m"))
 }
 fn archive_probe(day: chrono::NaiveDate, url: String) -> Artifact {
 	let start = day.and_hms_opt(0, 0, 0).unwrap().and_utc();

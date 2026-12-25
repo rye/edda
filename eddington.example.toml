@@ -77,6 +77,8 @@ token_file = "path/to/collector.token"
 # root = ".eddington/galaxy-sync"
 # interval_seconds = 21600
 # bootstrap_month = false
+# Fill recorded EDDN capture gaps from public archives after each dump cycle.
+# fill_gaps = false
 
 # Optional named roles. The dashboard uses [reader].server above.
 # [roles]

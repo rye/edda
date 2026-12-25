@@ -484,7 +484,7 @@ pub(crate) fn serve(body: Vec<u8>) -> Result<String> {
 	Ok(address)
 }
 
-async fn until(db: &mut PgConnection, condition: &str) -> Result<()> {
+pub(crate) async fn until(db: &mut PgConnection, condition: &str) -> Result<()> {
 	for _ in 0..300 {
 		if sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 			"SELECT coalesce(({condition}), false)"

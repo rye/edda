@@ -309,6 +309,8 @@ gzip -dc galaxy_7days.json.gz | "$RUN_ROOT/bin/eddington" galaxy-store merge spa
    while the root has no coverage chain, so it can stay set across restarts.
    Keep the root and its coverage history across upgrades. A build without
    `maintain --bootstrap` refuses to start while the variable is set.
+   Set `MAINTAIN_FILL_GAPS=1` to [fill capture gaps](../../docs/GALAXY-SYNC.md#fill-gaps-during-maintenance)
+   too, if the listener captures into the same `RUN_ROOT/root`.
 4. Run `"$RUN_ROOT/bin/run-maintain.sh"` as the host account. For an SSH
    launch, use the same workstation settings as the full importer, with
    the maintenance `RUN_ROOT` and `EDDINGTON_IMPORT_REMOTE_ENV` set to the absolute
@@ -435,7 +437,9 @@ The API can host the same loop. Set `[edd-ingest-api.maintenance]` with
 `root` pointing to the initialized root and give the API process the
 writer `DATABASE_URL`. The API refuses to start if the table is invalid or
 `DATABASE_URL` is unset. Paths are relative to the config file. Set
-`bootstrap_month = true` to opt into a fresh month bootstrap. The API does not
+`bootstrap_month = true` to opt into a fresh month bootstrap, and
+`fill_gaps = true` to [fill capture gaps](../../docs/GALAXY-SYNC.md#fill-gaps-during-maintenance)
+if the listener captures into the same root. The API does not
 apply schema migrations or configure scope. Stop the old runner before
 transferring responsibility. The lease records ownership across hosts, while
 files and checkpoints remain in the configured root. Prepare a valid root and

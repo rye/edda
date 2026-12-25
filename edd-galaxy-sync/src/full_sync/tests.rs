@@ -47,6 +47,29 @@ fn handoff_requires_an_explicit_positive_count() {
 }
 
 #[test]
+fn archive_recovery_is_off_unless_it_is_asked_for() {
+	use crate::cli::Command;
+	assert!(!maintenance::Settings::default().fill_gaps);
+	let parse = |arguments: &[&str]| -> bool {
+		let input = ["galaxy"].iter().chain(arguments);
+		match crate::Cli::try_parse_from(input).unwrap().command {
+			Command::Maintain { fill_gaps, .. }
+			| Command::Handoff { fill_gaps, .. }
+			| Command::FullSync { fill_gaps } => fill_gaps,
+			_ => unreachable!("only commands that run maintenance"),
+		}
+	};
+	for command in [
+		&["maintain"][..],
+		&["handoff", "--verified-batches", "1"],
+		&["full-sync"],
+	] {
+		assert!(!parse(command));
+		assert!(parse(&[command, &["--fill-gaps"]].concat()));
+	}
+}
+
+#[test]
 fn changing_a_pin_does_not_reuse_progress() -> Result<()> {
 	let mut source = manifest();
 	validate_source(&source)?;

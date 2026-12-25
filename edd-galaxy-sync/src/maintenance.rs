@@ -3,11 +3,11 @@
 pub(crate) mod cycle;
 mod lease;
 
-pub(crate) use lease::Fence;
+pub(crate) use lease::{Fence, Fenced};
 
 use crate::{
-	MonthMode, ResourceGuard, atomic, db, is_clean_import_stop, live, lock, performance, reporting,
-	scope, spansh_chain, spool,
+	MonthMode, ResourceGuard, atomic, db, gaps, is_clean_import_stop, live, lock, performance,
+	reporting, scope, spansh_chain, spool,
 };
 use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
@@ -21,6 +21,7 @@ use std::{
 	path::{Path, PathBuf},
 	time::Duration,
 };
+use tokio::runtime::Handle;
 
 const RETRY: Duration = Duration::from_secs(5);
 const RENEW: Duration = Duration::from_secs(lease::TTL.unsigned_abs() / 3);
@@ -28,6 +29,10 @@ const RENEW: Duration = Duration::from_secs(lease::TTL.unsigned_abs() / 3);
 /// Opt-in maintenance settings. The root holds local artifacts and checkpoints.
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is an independent switch of the settings file"
+)]
 pub struct Settings {
 	pub root: PathBuf,
 	pub full_url: String,
@@ -39,6 +44,8 @@ pub struct Settings {
 	pub max_record_bytes: usize,
 	pub allow_full: bool,
 	pub bootstrap_month: bool,
+	/// Fill recorded capture gaps from public EDDN archives after each dump cycle.
+	pub fill_gaps: bool,
 	pub retain_completed_per_tier: usize,
 	pub allow_loopback_http: bool,
 }
@@ -56,6 +63,7 @@ impl Default for Settings {
 			max_record_bytes: 16_777_216,
 			allow_full: false,
 			bootstrap_month: false,
+			fill_gaps: false,
 			retain_completed_per_tier: 1,
 			allow_loopback_http: false,
 		}
@@ -101,6 +109,7 @@ pub struct Config {
 	database_url: Option<String>,
 	guard: ResourceGuard,
 	invocation: Invocation,
+	archives: gaps::Source,
 }
 
 impl Config {
@@ -116,6 +125,7 @@ impl Config {
 			hosted: true,
 		};
 		Self {
+			archives: gaps::Source::default(),
 			settings,
 			database_url: Some(database_url),
 			guard,
@@ -131,6 +141,7 @@ impl Config {
 		rebootstrap: bool,
 	) -> Self {
 		Self {
+			archives: gaps::Source::default(),
 			settings,
 			database_url,
 			guard,
@@ -148,6 +159,15 @@ enum Invocation {
 impl Invocation {
 	fn once(self) -> bool {
 		matches!(self, Self::Cli { once: true, .. })
+	}
+
+	fn policy(self, config: &Settings) -> MaintenancePolicy {
+		MaintenancePolicy {
+			allow_full: config.allow_full,
+			month_mode: self.mode(config),
+			retain_completed_per_tier: config.retain_completed_per_tier,
+			loopback: config.allow_loopback_http,
+		}
 	}
 
 	fn mode(self, config: &Settings) -> MonthMode {
@@ -180,6 +200,7 @@ pub async fn run(
 		database_url,
 		mut guard,
 		invocation,
+		archives,
 	} = config;
 	let url = database_url.as_deref();
 	config.validate()?;
@@ -234,6 +255,7 @@ pub async fn run(
 			url,
 			&guard,
 			invocation,
+			&archives,
 			&mut status_db,
 			shutdown,
 		))
@@ -337,6 +359,7 @@ async fn run_with_messages(
 	url: Option<&str>,
 	guard: &ResourceGuard,
 	invocation: Invocation,
+	archives: &gaps::Source,
 	status_db: &mut PgConnection,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
@@ -355,7 +378,10 @@ async fn run_with_messages(
 			}
 			result = live.ended() => result?,
 		}
-		return run_owned(config, url, guard, invocation, status_db, shutdown).await;
+		return run_owned(
+			config, url, guard, invocation, archives, status_db, shutdown,
+		)
+		.await;
 	}
 	let ends = async {
 		let result = tokio::select! {
@@ -367,7 +393,7 @@ async fn run_with_messages(
 		stopper.send_replace(true);
 		result
 	};
-	let result = run_owned(config, url, guard, invocation, status_db, ends).await;
+	let result = run_owned(config, url, guard, invocation, archives, status_db, ends).await;
 	let ended = live.stop().await;
 	result.and(ended)
 }
@@ -377,6 +403,7 @@ async fn run_owned(
 	url: Option<&str>,
 	guard: &ResourceGuard,
 	invocation: Invocation,
+	archives: &gaps::Source,
 	status_db: &mut PgConnection,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
@@ -388,6 +415,7 @@ async fn run_owned(
 		.as_ref()
 		.expect("owned maintenance requires fencing");
 	tokio::pin!(shutdown);
+	let mut turn = gaps::Turn::default();
 	loop {
 		let chain = spansh_chain::State::load(root, &intake)?.status();
 		tokio::time::timeout(RETRY, begin_status(status_db, fence, &chain)).await??;
@@ -417,12 +445,7 @@ async fn run_owned(
 							&config.month_url,
 						],
 						config.reserve_bytes,
-						MaintenancePolicy {
-							allow_full: config.allow_full,
-							month_mode: invocation.mode(config),
-							retain_completed_per_tier: config.retain_completed_per_tier,
-							loopback: config.allow_loopback_http,
-						},
+						invocation.policy(config),
 						retirements,
 					)
 					.await
@@ -433,22 +456,29 @@ async fn run_owned(
 		if signaled && cycle.is_err() && !invocation.once() && retirements.is_empty() {
 			return cycle.map(|_| ());
 		}
-		let (mut state, stopped, error) = match cycle {
+		let (mut state, stopped, mut error) = match cycle {
 			Ok((state, stopped)) => (state, stopped, None),
 			Err(error) => (maintenance_error(root, &error)?, false, Some(error)),
 		};
 		state["retirements"] = serde_json::to_value(retirements)?;
+		if config.fill_gaps && !stopped && !signaled {
+			// Filling a day can take hours, so the dump cycle is reported first.
+			record_cycle(status_db, fence, root, &intake, &state, None).await?;
+			let (report, result, signal) =
+				recover_gaps(config, url, guard, archives, &mut turn, &mut shutdown).await;
+			state["archive_recovery"] = report;
+			if let Some(signal) = signal {
+				atomic(&root.join("maintenance.json"), &state)?;
+				signal?;
+				return result;
+			}
+			// The next cycle looks for dumps as usual and tries the archives again.
+			error = error.or(result.err());
+		}
 		let next_poll = (!invocation.once() && !stopped && !signaled).then(|| {
 			Utc::now() + chrono::TimeDelta::seconds(config.interval_seconds.cast_signed())
 		});
-		// Record the local outcome even if the database status cannot be written.
-		atomic(&root.join("maintenance.json"), &state)?;
-		let chain = spansh_chain::State::load(root, &intake)?.status();
-		tokio::time::timeout(
-			RETRY,
-			finish_status(status_db, fence, &state, chain, next_poll),
-		)
-		.await??;
+		record_cycle(status_db, fence, root, &intake, &state, next_poll).await?;
 		if (invocation.once() || signaled)
 			&& let Some(error) = error
 		{
@@ -462,6 +492,90 @@ async fn run_owned(
 			signal = &mut shutdown => return Ok(signal?),
 			() = tokio::time::sleep(interval) => {}
 		}
+	}
+}
+
+/// Runs one pass of archive recovery on a thread of its own, since it reads and
+/// deletes files. `shutdown` also renews the lease, so it is polled all the
+/// while. Its result comes last if it ended.
+async fn recover_gaps(
+	config: &Settings,
+	url: Option<&str>,
+	guard: &ResourceGuard,
+	archives: &gaps::Source,
+	turn: &mut gaps::Turn,
+	mut shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
+) -> (Value, Result<()>, Option<std::io::Result<()>>) {
+	let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
+	let limits = (config.reserve_bytes, config.max_record_bytes);
+	let (archives, guard, handle) = (archives.clone(), guard.clone(), Handle::current());
+	let url = url.map(str::to_owned);
+	let mut next = turn.clone();
+	let mut pass = tokio::task::spawn_blocking(move || {
+		let stopping = std::pin::pin!(async {
+			// The sender goes away on a signal, and also if nobody waits any more.
+			let _ = stopping.await;
+			Ok(())
+		});
+		let url = url.as_deref();
+		let recovery = gaps::recover(&archives, &guard, url, limits, &mut next, stopping);
+		(handle.block_on(recovery), next)
+	});
+	let mut stop = Some(stop);
+	let mut signal = None;
+	loop {
+		tokio::select! {
+			biased;
+			ended = &mut shutdown, if signal.is_none() => {
+				signal = Some(ended);
+				stop.take();
+			}
+			finished = &mut pass => {
+				let (report, result) = match finished {
+					Ok((outcome, next)) => {
+						*turn = next;
+						outcome
+					}
+					Err(error) => {
+						(serde_json::json!({"error":error.to_string()}), Err(error.into()))
+					}
+				};
+				return (report, result, signal);
+			}
+		}
+	}
+}
+
+async fn record_cycle(
+	status_db: &mut PgConnection,
+	fence: &Fence,
+	root: &Path,
+	intake: &str,
+	state: &Value,
+	next_poll: Option<DateTime<Utc>>,
+) -> Result<()> {
+	// Record the local outcome even if the database status cannot be written.
+	atomic(&root.join("maintenance.json"), state)?;
+	let chain = spansh_chain::State::load(root, intake)?.status();
+	tokio::time::timeout(
+		RETRY,
+		finish_status(status_db, fence, state, chain, next_poll),
+	)
+	.await?
+}
+
+/// The errors of the dump cycle and of the archive recovery after it. A day that
+/// failed in an earlier pass still counts until it is filled.
+fn cycle_error(state: &Value) -> Option<String> {
+	let dump = state["error"].as_str().map(str::to_owned);
+	let recovery = &state["archive_recovery"];
+	let archives = recovery["error"]
+		.as_str()
+		.or_else(|| recovery["failed_days"][0]["error"].as_str())
+		.map(|error| format!("archive recovery: {error}"));
+	match (dump, archives) {
+		(Some(dump), Some(archives)) => Some(format!("{dump}; {archives}")),
+		(dump, archives) => dump.or(archives),
 	}
 }
 
@@ -493,17 +607,18 @@ async fn finish_status(
 	if let Some(broken) = state.get("broken_chain") {
 		chain["broken_chain"] = broken.clone();
 	}
+	let error = cycle_error(state);
 	sqlx::query("UPDATE edda_galaxy.maintenance_status SET phase = $1, next_poll = $2, last_error = $3, chain_state = $4 WHERE singleton")
-		.bind(if state["error"].is_null() { "idle" } else { "error" })
+		.bind(if error.is_none() { "idle" } else { "error" })
 		.bind(next_poll)
-		.bind(state["error"].as_str())
+		.bind(error)
 		.bind(chain)
 		.execute(&mut *tx).await?;
 	tx.commit().await?;
 	Ok(())
 }
 
-async fn artifact_status(
+pub(crate) async fn artifact_status(
 	url: Option<&str>,
 	fence: Option<&Fence>,
 	artifact: &crate::Artifact,
@@ -532,3 +647,6 @@ async fn artifact_status(
 	})
 	.await?
 }
+
+#[cfg(test)]
+mod tests;

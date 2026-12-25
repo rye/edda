@@ -267,6 +267,7 @@ pub(super) async fn handoff(
 	url: Option<String>,
 	batches: i64,
 	once: bool,
+	fill_gaps: bool,
 ) -> Result<()> {
 	let url = url.context("--database-url or DATABASE_URL required")?;
 	let root = &guard.root;
@@ -294,6 +295,7 @@ pub(super) async fn handoff(
 	let settings = maintenance::Settings {
 		root: root.clone(),
 		reserve_bytes: guard.reserve,
+		fill_gaps,
 		..Default::default()
 	};
 	let config = maintenance::Config::cli(settings, Some(url), guard, once, false);

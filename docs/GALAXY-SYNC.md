@@ -661,6 +661,43 @@ A first load of a complete dump into empty tables is much faster with
 `eddington galaxy-store load`. See [galaxy import
 operations](../ops/galaxy-import/README.md#load-a-complete-dump-into-empty-tables).
 
+## Hand off an existing full stdin load
+
+Use `galaxy handoff` only for a full, unsampled `galaxy-store load` against a
+fresh database. Keep the original listener running. Its initialized, galaxy-wide
+root must contain the pinned full gzip manifest as `baseline-manifest.json`.
+Use the same database owner and local PostgreSQL volume throughout.
+
+**Check the original pipeline first.** Verify the strong ETag, compressed length,
+gzip integrity and successful exit of every stage. Check the final `Loaded` line.
+For an uninterrupted run, use its `batches` count and require `skipped: 0` and
+`rejected: 0`. For a resumed run, include skipped batches only if every run used
+the identical source, with no rejects. A sequence of committed batches cannot
+prove EOF or source identity. If any of that evidence is missing, stop before
+building indexes. An indexed store can no longer resume stdin loading.
+
+With `DATABASE_URL` set and `BATCHES` equal to that verified total, run
+
+```sh
+cargo run --release -- galaxy --root "$ROOT" --database-volume "$VOLUME" \
+  handoff --verified-batches "$BATCHES" --once
+```
+
+The command pins the operator's assertion in the root and database, verifies
+batch continuity, runs the finish step, measures the newest stored system time
+at or before publication, and anchors the existing maintenance chain. It keeps
+50 GiB free by default on the spool and database volumes. Set
+`--disk-reserve-bytes` before `handoff` to choose another floor. An existing
+conflicting storage budget stops the handoff.
+
+`--once` drains the queue and requests one rolling maintenance cycle. Omit it
+to stay in the foreground and keep both running. A successful baseline can
+still have a gap until a newer rolling snapshot overlaps the start of capture.
+Check `galaxy --root "$ROOT" status --spansh-coverage` and the listener's
+capture log. Repeat the same command after interruption. Keep the pin, manifest,
+queue and database together. Once handed off, ordinary `galaxy maintain` also
+works with this root. Run only one maintenance process.
+
 ## PostgreSQL import progress and coverage
 
 Run `migrate` before the import, with the initialized sync root and the target

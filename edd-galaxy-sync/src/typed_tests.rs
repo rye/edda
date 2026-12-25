@@ -455,7 +455,7 @@ async fn a_root_goes_on_where_the_tables_are() -> Result<()> {
 }
 
 /// Serves one dump for every tier until it is dropped.
-fn serve(body: Vec<u8>) -> Result<String> {
+pub(crate) fn serve(body: Vec<u8>) -> Result<String> {
 	use std::io::{BufRead, BufReader};
 	let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
 	let address = format!("http://{}", listener.local_addr()?);

@@ -3,6 +3,7 @@
 //! docs/design/GALAXY-STORAGE.md describes the tables. [`Writer`] merges reports
 //! from any source and in any order. [`load`] fills an empty store many times
 //! faster.
+pub mod baseline;
 mod cli;
 mod compare;
 mod copy;

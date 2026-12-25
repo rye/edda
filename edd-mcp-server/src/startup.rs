@@ -64,7 +64,7 @@ pub async fn run_cli(mut input: Vec<std::ffi::OsString>) -> Result<()> {
 		.event_state_dir
 		.clone()
 		.map(|directory| (directory, args.event_status_file.clone()));
-	let (mut bridge, inbound) = configure(args, base, &token).map_err(config_error)?;
+	let (mut bridge, inbound) = configure(args, base, token).map_err(config_error)?;
 	if preflight {
 		return crate::preflight::run(&bridge).await;
 	}
@@ -115,7 +115,7 @@ fn server_url(args: &Args) -> Result<reqwest::Url> {
 fn configure(
 	args: Args,
 	base: reqwest::Url,
-	token: &ReaderToken,
+	token: ReaderToken,
 ) -> Result<(Bridge, Option<http::Config>)> {
 	let inbound = http::Config::load(&args.http_transport, token.expose_secret())?;
 	if inbound.is_some() {
@@ -174,7 +174,7 @@ fn configure(
 		push: None,
 		hydration,
 		base,
-		token: Arc::new(token.expose_secret().into()),
+		token: Arc::new(token),
 		http: http_client.build()?,
 		slots: Arc::new(Semaphore::new(2)),
 		catalog: args

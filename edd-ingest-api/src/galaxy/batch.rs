@@ -72,7 +72,7 @@ async fn read(db: &mut PgConnection, request: Request) -> Result<Value, Error> {
 	};
 	let mut found = read_batch(db, &batch, RESPONSE_BYTES)
 		.await
-		.map_err(|_| directory_unavailable())?
+		.map_err(directory_unavailable)?
 		.ok_or_else(response_too_large)?;
 	let systems: Vec<_> = request
 		.addresses
@@ -97,15 +97,15 @@ pub(super) async fn batch(State(state): State<Galaxy>, body: Bytes) -> Result<Re
 	let mut tx = db
 		.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
 		.await
-		.map_err(|_| directory_unavailable())?;
+		.map_err(directory_unavailable)?;
 	sqlx::query("SELECT set_config('statement_timeout', $1, true)")
 		.bind(DEFAULT_TIME.as_millis().to_string())
 		.execute(&mut *tx)
 		.await
-		.map_err(|_| directory_unavailable())?;
+		.map_err(directory_unavailable)?;
 	let result = read(&mut tx, request).await?;
-	tx.commit().await.map_err(|_| directory_unavailable())?;
-	let body = serde_json::to_vec(&result).map_err(|_| directory_unavailable())?;
+	tx.commit().await.map_err(directory_unavailable)?;
+	let body = serde_json::to_vec(&result).map_err(directory_unavailable)?;
 	if body.len() > RESPONSE_BYTES {
 		return Err(response_too_large());
 	}

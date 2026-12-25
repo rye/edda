@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_cache::http::InterestClient;
+use edd_pg_session::CauseLog;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{fs::File, io::Read, net::SocketAddr, path::PathBuf, time::Duration};
 
@@ -94,19 +95,23 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let background = tokio::spawn(async move {
 		let mut interval = tokio::time::interval(Duration::from_secs(u64::from(args.tick_seconds)));
 		interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+		let (polls, passes) = (CauseLog::default(), CauseLog::default());
 		loop {
 			tokio::select! {
 				_=background_stop.changed()=>break,
 				_=interval.tick()=>{
 					let pass=async {
 						if let Some(client)=&client {match client.read().await {
-							Ok(interest)=>{edd_cache::update_interest(&mut *background_pool.acquire().await?,&interest).await?;},
-							Err(_)=>eprintln!("cache_interest_poll_unavailable"),
+							Ok(interest)=>{polls.succeeded();edd_cache::update_interest(&mut *background_pool.acquire().await?,&interest).await?;},
+							Err(error)=>if let Some(cause)=polls.failed(&error) {eprintln!("cache_interest_poll_unavailable: {cause}");},
 						}}
 						let result=edd_cache::tick(&mut *background_pool.acquire().await?).await?;
 						eprintln!("{}",serde_json::to_string(&result)?);Ok::<_,anyhow::Error>(())
 					};
-					tokio::select! {_=background_stop.changed()=>break,result=pass=>if result.is_err(){eprintln!("cache_policy_pass_unavailable");}}
+					tokio::select! {_=background_stop.changed()=>break,result=pass=>match result {
+						Ok(())=>{passes.succeeded();}
+						Err(error)=>if let Some(cause)=passes.failed(&error) {eprintln!("cache_policy_pass_unavailable: {cause}");}
+					}}
 				}
 			}
 		}

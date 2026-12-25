@@ -16,6 +16,15 @@ pub(crate) struct Failure {
 pub(crate) fn fail(kind: FailureKind, code: &'static str) -> Failure {
 	Failure { kind, code }
 }
+/// Prints the cause that a fixed code hides from the client.
+pub(crate) fn log_cause(code: &str, error: impl Into<anyhow::Error>) {
+	eprintln!("{code}: {}", edd_pg_session::safe_cause(&error.into()));
+}
+/// The service is unavailable because of an error whose cause only the log gets.
+pub(crate) fn unavailable(code: &'static str, error: impl Into<anyhow::Error>) -> Failure {
+	log_cause(code, error);
+	fail(FailureKind::Unavailable, code)
+}
 #[derive(Debug)]
 pub(crate) enum StoreFailure {
 	StreamConflict,

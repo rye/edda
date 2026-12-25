@@ -107,7 +107,7 @@ impl Bridge {
 		let response = self
 			.http
 			.get(self.base.join(&path)?)
-			.bearer_auth(self.token.as_str())
+			.bearer_auth(self.token.expose_secret())
 			.timeout(Duration::from_secs(8))
 			.send()
 			.await;

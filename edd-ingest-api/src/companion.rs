@@ -289,11 +289,16 @@ async fn construction_sources(
 }
 
 type Error = (StatusCode, &'static str);
-fn internal(_: impl std::fmt::Debug) -> Error {
+fn unavailable() -> Error {
 	(
 		StatusCode::INTERNAL_SERVER_ERROR,
 		"companion storage unavailable",
 	)
+}
+fn internal(error: impl Into<anyhow::Error>) -> Error {
+	let answer = unavailable();
+	crate::failure::log_cause(answer.1, error);
+	answer
 }
 
 async fn upload(
@@ -310,7 +315,7 @@ async fn upload(
 	}
 	tokio::task::spawn_blocking(move || {
 		let _permit = permit;
-		let _lock = files.lock.lock().map_err(internal)?;
+		let _lock = files.lock.lock().map_err(|_| unavailable())?;
 		let path = files.root.join(&snapshot.name);
 		if path.exists() {
 			let old = load(&path).map_err(internal)?;
@@ -341,7 +346,7 @@ async fn upload(
 		files
 			.history
 			.lock()
-			.map_err(internal)?
+			.map_err(|_| unavailable())?
 			.capture(&value)
 			.map_err(internal)?;
 		if snapshot.name == "NavRoute.json" {
@@ -357,7 +362,7 @@ async fn upload(
 		Ok(Json(json!({"name":snapshot.name,"sha256":snapshot.sha256})))
 	})
 	.await
-	.map_err(internal)?
+	.map_err(|_| unavailable())?
 }
 
 pub(crate) fn publish(
@@ -423,8 +428,9 @@ async fn read_routes(
 					.lock
 					.lock()
 					.map_err(|_| fail(FailureKind::Unavailable, "route_history_unavailable"))?;
-				plotted_routes::load(&files.root, &files.collector)
-					.map_err(|_| fail(FailureKind::Unavailable, "route_history_unavailable"))?
+				plotted_routes::load(&files.root, &files.collector).map_err(|error| {
+					crate::failure::unavailable("route_history_unavailable", error)
+				})?
 			};
 			Ok(plotted_routes::view(
 				&indexes.routes,
@@ -460,14 +466,14 @@ async fn market_read<E: From<Error> + Send + 'static>(
 		.map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "market reads busy"))?;
 	tokio::task::spawn_blocking(move || {
 		let _permit = permit;
-		let history = files.history.lock().map_err(internal)?;
+		let history = files.history.lock().map_err(|_| unavailable())?;
 		Ok((
 			[(axum::http::header::CACHE_CONTROL, "no-store")],
 			Json(operation(&history)?),
 		))
 	})
 	.await
-	.map_err(internal)?
+	.map_err(|_| unavailable())?
 }
 
 async fn list_markets(
@@ -611,7 +617,7 @@ async fn read(
 		.map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "companion reads busy"))?;
 	tokio::task::spawn_blocking(move || {
 		let _permit = permit;
-		let _lock = files.lock.lock().map_err(internal)?;
+		let _lock = files.lock.lock().map_err(|_| unavailable())?;
 		let path = files.root.join(name);
 		if !path.exists() {
 			return Err((StatusCode::NOT_FOUND, "no observed companion snapshot"));
@@ -622,7 +628,7 @@ async fn read(
 		))
 	})
 	.await
-	.map_err(internal)?
+	.map_err(|_| unavailable())?
 }
 
 #[cfg(test)]

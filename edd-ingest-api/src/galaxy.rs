@@ -1,5 +1,5 @@
 //! Galaxy searches and reads through a dedicated pool.
-use crate::App;
+use crate::{App, failure::log_cause};
 use axum::{
 	Json, Router,
 	extract::DefaultBodyLimit,
@@ -100,15 +100,11 @@ pub(crate) fn pool_with_options(options: PgConnectOptions, allow_privileged_logi
 	)
 }
 
-async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> Result<(), sqlx::Error> {
+async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> anyhow::Result<()> {
 	let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))")
 		.fetch_one(db)
 		.await?;
-	if unsafe_function {
-		return Err(sqlx::Error::Protocol(
-			"galaxy reader definer capability refused".into(),
-		));
-	}
+	anyhow::ensure!(!unsafe_function, "galaxy reader definer capability refused");
 	Ok(())
 }
 
@@ -162,32 +158,31 @@ fn error(status: StatusCode, code: &str) -> Error {
 	(status, Json(json!({"error": code})))
 }
 
-fn directory_unavailable() -> Error {
-	error(
-		StatusCode::SERVICE_UNAVAILABLE,
-		"galaxy_directory_unavailable",
-	)
+fn directory_unavailable(cause: impl Into<anyhow::Error>) -> Error {
+	let code = "galaxy_directory_unavailable";
+	log_cause(code, cause);
+	error(StatusCode::SERVICE_UNAVAILABLE, code)
 }
 
 /// `PostgreSQL` cancels a search at the pool's statement timeout, usually before
 /// the request deadline. Report both as a timeout: a smaller search can succeed.
 /// Waiting too long for a pool connection means other searches hold them all.
 fn query_failure(failure: &anyhow::Error) -> Error {
-	let failure = failure.downcast_ref::<sqlx::Error>();
-	let canceled = failure
+	let database = failure.downcast_ref::<sqlx::Error>();
+	let canceled = database
 		.and_then(sqlx::Error::as_database_error)
 		.and_then(sqlx::error::DatabaseError::code)
 		.is_some_and(|code| code == "57014");
-	error(
-		StatusCode::SERVICE_UNAVAILABLE,
-		if canceled {
-			"galaxy_query_timeout"
-		} else if matches!(failure, Some(sqlx::Error::PoolTimedOut)) {
-			"galaxy_query_busy"
-		} else {
-			"galaxy_query_unavailable"
-		},
-	)
+	let code = if canceled {
+		"galaxy_query_timeout"
+	} else if matches!(database, Some(sqlx::Error::PoolTimedOut)) {
+		"galaxy_query_busy"
+	} else {
+		let cause = edd_pg_session::safe_cause(failure);
+		eprintln!("galaxy_query_unavailable: {cause}");
+		"galaxy_query_unavailable"
+	};
+	error(StatusCode::SERVICE_UNAVAILABLE, code)
 }
 async fn resolve_center(
 	state: &Galaxy,

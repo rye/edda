@@ -201,7 +201,7 @@ pub struct Store {
 	last_unavailable_count: Option<usize>,
 	// Advisory lock is released by the OS even after a crash.
 	_lock: File,
-	pub state: State,
+	state: State,
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -397,6 +397,22 @@ mod tests {
 		store.retry_rejections(id).unwrap();
 		assert!(store.is_paused());
 		assert!(store.next_batch().is_err());
+	}
+
+	#[test]
+	fn failed_enrollment_keeps_the_previous_collector_id() {
+		let f = Fixture::new();
+		let mut store = f.store();
+		let before = store.state.collector_id.clone();
+		let generation = std::mem::replace(&mut store.generation, u64::MAX);
+		assert!(store.enroll("fixture").is_err());
+		assert_eq!(store.state.collector_id, before);
+		// Another try has to fail as well while nothing can be stored.
+		assert!(store.enroll("fixture").is_err());
+		store.generation = generation;
+		store.enroll("fixture").unwrap();
+		drop(store);
+		assert_eq!(f.store().state.collector_id, "fixture");
 	}
 
 	#[test]

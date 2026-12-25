@@ -45,8 +45,8 @@ async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_
 		let mut store = edd_collector::Store::open(&f.0.join("state"))?;
 		store.enroll("synthetic-game-pc")?;
 		store.capture(&f.0.join("journals"), 4 * 1024 * 1024)?;
-		original = store.state.pending.clone();
-		before = serde_json::to_value(&store.state)?;
+		original = store.state().pending.clone();
+		before = serde_json::to_value(store.state())?;
 		ensure!(
 			!f.admin().arg("pause").output()?.status.success(),
 			"pause bypassed active state lock"
@@ -97,7 +97,7 @@ async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_
 	{
 		let store = edd_collector::Store::open_existing(&f.0.join("state"))?;
 		ensure!(store.is_paused());
-		let mut paused = serde_json::to_value(&store.state)?;
+		let mut paused = serde_json::to_value(store.state())?;
 		paused.as_object_mut().unwrap().remove("paused");
 		ensure!(
 			paused == before,

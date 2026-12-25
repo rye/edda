@@ -471,7 +471,10 @@ async fn search_near(
 			Ok(Err(error)) if error.downcast_ref::<Refused>().is_some() => {
 				"unknown_public_commodity"
 			}
-			Ok(Err(_)) => "public_search_failed",
+			Ok(Err(error)) => {
+				crate::failure::log_cause("public_search_failed", error);
+				"public_search_failed"
+			}
 			Err(_) => "public_search_timeout",
 		};
 		context.coverage.insert(requirement.name.clone(), state);

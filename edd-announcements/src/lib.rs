@@ -290,7 +290,7 @@ pub struct Policy {
 	cutoff: Option<u64>,
 	activation: u64,
 	seen: Box<dyn Seen>,
-	pub cargo_capacity: Option<u64>,
+	cargo_capacity: Option<u64>,
 	system_address: Option<String>,
 	system_name: Option<String>,
 	scans: VecDeque<String>,
@@ -470,10 +470,6 @@ impl Policy {
 		Ok(update)
 	}
 
-	#[expect(
-		clippy::too_many_lines,
-		reason = "each frame applies one ordered policy transition"
-	)]
 	fn base_update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {
 		let mut update = Update::default();
 		match message {
@@ -496,224 +492,236 @@ impl Policy {
 				update.snapshot_keys = Some(BTreeSet::new());
 				update.scoring_keys = Some(BTreeSet::new());
 			}
-			StreamMessage::Event { event } => {
-				let cutoff = self.cutoff.context("event received before stream ready")?;
-				if event.replay
-					|| event.sequence <= cutoff
-					|| event
-						.payload
-						.get("event")
-						.and_then(serde_json::Value::as_str)
-						!= Some(event.kind.as_str())
-					|| event.id.is_empty()
-					|| event.id.len() > 256
-				{
-					return Ok(update);
-				}
-				if !self.seen.remember(&event.id) {
-					return Ok(update);
-				}
-				self.observe_cargo(&event.kind, &event.payload);
-				let previous_system = self.system_address.clone();
-				let mut payload = self.contextual_payload(event);
-				if previous_system != self.system_address
-					|| SYSTEM_CONTEXT_EVENTS.contains(&event.kind.as_str())
-				{
-					self.scoring.clear();
-					update.reset_continuation = true;
-					update.snapshot_keys = Some(BTreeSet::new());
-				}
-				self.scoring
-					.set_material_target(self.args.material.as_deref());
-				let observation = self.scoring.observe(&payload);
-				update.scoring_keys = Some(if self.args.no_exploration {
-					BTreeSet::new()
-				} else {
-					self.scoring.eligible_keys().into_iter().collect()
-				});
-				if let Some(observation) = &observation
-					&& payload.get("BodyName").is_none()
-					&& let Some(name) = self
-						.scoring
-						.evidence(observation.body_id)
-						.and_then(|e| e.name.as_ref())
-				{
-					payload["BodyName"] = serde_json::json!(name);
-				}
-				if !self.args.events.contains(&event.kind) {
-					return Ok(update);
-				}
-				let Some(mut narration) = edd_event_narration::narrate_with_options(
-					&payload,
-					self.cargo_capacity
-						.unwrap_or(self.args.construction_load_tonnes),
-					self.args.material.is_some(),
-				) else {
-					return Ok(update);
-				};
-				if event.kind == "Scan"
-					&& !self.new_scan(&narration.text)
-					&& observation.as_ref().is_none_or(|o| o.alerts.is_empty())
-				{
-					return Ok(update);
-				}
-				let mut body = body_message(
-					&payload,
-					self.system_address.as_deref(),
-					&safe_text(&narration.text),
-				);
-				let mut priority = false;
-				let mut scoring_key = None;
-				let mut scoring_expiry = u64::MAX;
-				if let Some(observation) = observation {
-					if self.args.score_details {
-						update.assessment = Some((
-							observation.body_id,
-							serde_json::to_string(&observation.assessment)?,
-						));
-					}
-					let fresh = observation.required_times.iter().all(|time| {
-						timestamp(time.as_deref()).is_some_and(|at| {
-							at >= self.activation.saturating_sub(5)
-								&& component_fresh(at, now, self.args.max_age_seconds)
-						})
-					});
-					if !self.args.no_exploration && fresh && !observation.alerts.is_empty() {
-						priority = true;
-						scoring_expiry = observation
-							.required_times
-							.iter()
-							.filter_map(|time| timestamp(time.as_deref()))
-							.min()
-							.unwrap_or(u64::MAX)
-							.saturating_add(self.args.max_age_seconds);
-						scoring_key = Some(observation.eligibility_key.clone());
-						decorate_score_alerts(
-							&payload,
-							&mut narration,
-							&mut body,
-							&observation.alerts,
-							self.system_address.as_deref(),
-						);
-						self.scoring
-							.acknowledge(observation.body_id, &observation.alerts);
-					}
-				}
-				let (speech, suppression) = match timestamp(event.observed_at.as_deref()) {
-					Some(observed)
-						if observed >= self.activation.saturating_sub(5)
-							&& component_fresh(observed, now, self.args.max_age_seconds) =>
-					{
-						(
-							Some(Utterance {
-								id: event.id.clone(),
-								text: safe_text(&edd_event_narration::speech_text(
-									&payload, &narration,
-								)),
-								observed_at_unix: observed,
-								expires_at: observed
-									.saturating_add(self.args.max_age_seconds)
-									.min(scoring_expiry),
-								eligibility_key: scoring_key,
-								priority,
-								body: body.clone().map(|mut body| {
-									body.followup = safe_text(&edd_event_narration::speech_text(
-										&payload,
-										&edd_event_narration::Narration {
-											kind: narration.kind.clone(),
-											text: body.followup,
-										},
-									));
-									body
-								}),
-							}),
-							None,
-						)
-					}
-					Some(_) => (None, Some("historical_stale_or_future_timestamp")),
-					None => (None, Some("missing_or_invalid_timestamp")),
-				};
-				update.observations.push(Observation {
-					kind: narration.kind,
-					display: safe_text(&narration.text),
-					body,
-					speech,
-					suppression,
-				});
-			}
-			StreamMessage::Snapshot { snapshot } => {
-				let cutoff = self
-					.cutoff
-					.context("snapshot received before stream ready")?;
-				if snapshot.topic != "exploration" {
-					return Ok(update);
-				}
-				let values = snapshot
-					.payload
-					.get("opportunities")
-					.and_then(serde_json::Value::as_array)
-					.context("invalid exploration snapshot")?;
-				ensure!(
-					values.len() <= 128,
-					"exploration snapshot exceeds candidate limit"
-				);
-				let mut opportunities = Vec::new();
-				for value in values {
-					let opportunity: Opportunity = serde_json::from_value(value.clone())?;
-					if snapshot.system_address.as_deref()
-						== Some(opportunity.system_address.as_str())
-					{
-						opportunities.push(opportunity);
-					}
-				}
-				let keys = if self.args.no_exploration {
-					BTreeSet::new()
-				} else {
-					opportunities
-						.iter()
-						.map(|o| format!("{}:{}", o.id, o.evidence_key))
-						.collect()
-				};
-				update.snapshot_keys = Some(keys);
-				if self.args.no_exploration {
-					return Ok(update);
-				}
-				for mut opportunity in opportunities {
-					// New servers batch footfall separately, including during FSS.
-					if self.args.no_footfall || snapshot.payload.get("footfall").is_some() {
-						opportunity.footfall_observed_at = None;
-					}
-					if self
-						.scoring
-						.has_biology(&opportunity.system_address, opportunity.body_id)
-					{
-						continue;
-					}
-					if let Some(item) = derived(
-						&opportunity,
-						cutoff,
-						self.activation,
-						now,
-						self.args.max_age_seconds,
-						self.system_address
-							.as_deref()
-							.zip(self.system_name.as_deref()),
-					) && self.seen.remember(&item.id)
-					{
-						update.observations.push(Observation {
-							kind: "Exploration".into(),
-							display: item.text.clone(),
-							body: item.body.clone(),
-							speech: Some(item),
-							suppression: None,
-						});
-					}
-				}
-			}
+			StreamMessage::Event { event } => return self.event_update(event, now),
+			StreamMessage::Snapshot { snapshot } => return self.snapshot_update(snapshot, now),
 			StreamMessage::Lagged { .. } => {
 				update.reset_continuation = true;
 				update.snapshot_keys = Some(BTreeSet::new());
 				update.scoring_keys = Some(BTreeSet::new());
+			}
+		}
+		Ok(update)
+	}
+
+	#[expect(
+		clippy::too_many_lines,
+		reason = "each event applies one ordered policy transition"
+	)]
+	fn event_update(&mut self, event: &edd_events::JournalEvent, now: u64) -> Result<Update> {
+		let mut update = Update::default();
+		let cutoff = self.cutoff.context("event received before stream ready")?;
+		if event.replay
+			|| event.sequence <= cutoff
+			|| event
+				.payload
+				.get("event")
+				.and_then(serde_json::Value::as_str)
+				!= Some(event.kind.as_str())
+			|| event.id.is_empty()
+			|| event.id.len() > 256
+		{
+			return Ok(update);
+		}
+		if !self.seen.remember(&event.id) {
+			return Ok(update);
+		}
+		self.observe_cargo(&event.kind, &event.payload);
+		let previous_system = self.system_address.clone();
+		let mut payload = self.contextual_payload(event);
+		if previous_system != self.system_address
+			|| SYSTEM_CONTEXT_EVENTS.contains(&event.kind.as_str())
+		{
+			self.scoring.clear();
+			update.reset_continuation = true;
+			update.snapshot_keys = Some(BTreeSet::new());
+		}
+		self.scoring
+			.set_material_target(self.args.material.as_deref());
+		let observation = self.scoring.observe(&payload);
+		update.scoring_keys = Some(if self.args.no_exploration {
+			BTreeSet::new()
+		} else {
+			self.scoring.eligible_keys().into_iter().collect()
+		});
+		if let Some(observation) = &observation
+			&& payload.get("BodyName").is_none()
+			&& let Some(name) = self
+				.scoring
+				.evidence(observation.body_id)
+				.and_then(|e| e.name.as_ref())
+		{
+			payload["BodyName"] = serde_json::json!(name);
+		}
+		if !self.args.events.contains(&event.kind) {
+			return Ok(update);
+		}
+		let Some(mut narration) = edd_event_narration::narrate_with_options(
+			&payload,
+			self.cargo_capacity
+				.unwrap_or(self.args.construction_load_tonnes),
+			self.args.material.is_some(),
+		) else {
+			return Ok(update);
+		};
+		if event.kind == "Scan"
+			&& !self.new_scan(&narration.text)
+			&& observation.as_ref().is_none_or(|o| o.alerts.is_empty())
+		{
+			return Ok(update);
+		}
+		let mut body = body_message(
+			&payload,
+			self.system_address.as_deref(),
+			&safe_text(&narration.text),
+		);
+		let mut priority = false;
+		let mut scoring_key = None;
+		let mut scoring_expiry = u64::MAX;
+		if let Some(observation) = observation {
+			if self.args.score_details {
+				update.assessment = Some((
+					observation.body_id,
+					serde_json::to_string(&observation.assessment)?,
+				));
+			}
+			let fresh = observation.required_times.iter().all(|time| {
+				timestamp(time.as_deref()).is_some_and(|at| {
+					at >= self.activation.saturating_sub(5)
+						&& component_fresh(at, now, self.args.max_age_seconds)
+				})
+			});
+			if !self.args.no_exploration && fresh && !observation.alerts.is_empty() {
+				priority = true;
+				scoring_expiry = observation
+					.required_times
+					.iter()
+					.filter_map(|time| timestamp(time.as_deref()))
+					.min()
+					.unwrap_or(u64::MAX)
+					.saturating_add(self.args.max_age_seconds);
+				scoring_key = Some(observation.eligibility_key.clone());
+				decorate_score_alerts(
+					&payload,
+					&mut narration,
+					&mut body,
+					&observation.alerts,
+					self.system_address.as_deref(),
+				);
+				self.scoring
+					.acknowledge(observation.body_id, &observation.alerts);
+			}
+		}
+		let (speech, suppression) = match timestamp(event.observed_at.as_deref()) {
+			Some(observed)
+				if observed >= self.activation.saturating_sub(5)
+					&& component_fresh(observed, now, self.args.max_age_seconds) =>
+			{
+				(
+					Some(Utterance {
+						id: event.id.clone(),
+						text: safe_text(&edd_event_narration::speech_text(&payload, &narration)),
+						observed_at_unix: observed,
+						expires_at: observed
+							.saturating_add(self.args.max_age_seconds)
+							.min(scoring_expiry),
+						eligibility_key: scoring_key,
+						priority,
+						body: body.clone().map(|mut body| {
+							body.followup = safe_text(&edd_event_narration::speech_text(
+								&payload,
+								&edd_event_narration::Narration {
+									kind: narration.kind.clone(),
+									text: body.followup,
+								},
+							));
+							body
+						}),
+					}),
+					None,
+				)
+			}
+			Some(_) => (None, Some("historical_stale_or_future_timestamp")),
+			None => (None, Some("missing_or_invalid_timestamp")),
+		};
+		update.observations.push(Observation {
+			kind: narration.kind,
+			display: safe_text(&narration.text),
+			body,
+			speech,
+			suppression,
+		});
+		Ok(update)
+	}
+
+	fn snapshot_update(
+		&mut self,
+		snapshot: &edd_events::StateSnapshot,
+		now: u64,
+	) -> Result<Update> {
+		let mut update = Update::default();
+		let cutoff = self
+			.cutoff
+			.context("snapshot received before stream ready")?;
+		if snapshot.topic != "exploration" {
+			return Ok(update);
+		}
+		let values = snapshot
+			.payload
+			.get("opportunities")
+			.and_then(serde_json::Value::as_array)
+			.context("invalid exploration snapshot")?;
+		ensure!(
+			values.len() <= 128,
+			"exploration snapshot exceeds candidate limit"
+		);
+		let mut opportunities = Vec::new();
+		for value in values {
+			let opportunity: Opportunity = serde_json::from_value(value.clone())?;
+			if snapshot.system_address.as_deref() == Some(opportunity.system_address.as_str()) {
+				opportunities.push(opportunity);
+			}
+		}
+		let keys = if self.args.no_exploration {
+			BTreeSet::new()
+		} else {
+			opportunities
+				.iter()
+				.map(|o| format!("{}:{}", o.id, o.evidence_key))
+				.collect()
+		};
+		update.snapshot_keys = Some(keys);
+		if self.args.no_exploration {
+			return Ok(update);
+		}
+		for mut opportunity in opportunities {
+			// New servers batch footfall separately, including during FSS.
+			if self.args.no_footfall || snapshot.payload.get("footfall").is_some() {
+				opportunity.footfall_observed_at = None;
+			}
+			if self
+				.scoring
+				.has_biology(&opportunity.system_address, opportunity.body_id)
+			{
+				continue;
+			}
+			if let Some(item) = derived(
+				&opportunity,
+				cutoff,
+				self.activation,
+				now,
+				self.args.max_age_seconds,
+				self.system_address
+					.as_deref()
+					.zip(self.system_name.as_deref()),
+			) && self.seen.remember(&item.id)
+			{
+				update.observations.push(Observation {
+					kind: "Exploration".into(),
+					display: item.text.clone(),
+					body: item.body.clone(),
+					speech: Some(item),
+					suppression: None,
+				});
 			}
 		}
 		Ok(update)
@@ -921,6 +929,40 @@ mod tests {
 		assert_eq!(session.cargo_capacity, Some(0));
 		session.observe_cargo("Loadout", &serde_json::json!({"CargoCapacity":-1}));
 		assert_eq!(session.cargo_capacity, None);
+	}
+
+	#[test]
+	fn only_a_new_live_loadout_event_sets_the_cargo_capacity() {
+		let mut session = Session::new();
+		let ready = StreamMessage::Ready {
+			schema_version: STREAM_SCHEMA_VERSION,
+			live_only: true,
+			latest_sequence: 10,
+		};
+		session.update(&ready, 100).unwrap();
+		let mut loadout = edd_events::JournalEvent {
+			id: "loadout-11".into(),
+			sequence: 11,
+			kind: "Loadout".into(),
+			observed_at: None,
+			received_at_unix: 0,
+			system_address: None,
+			payload: serde_json::json!({"event":"Loadout", "CargoCapacity":784}),
+			replay: true,
+		};
+		let mut capacity_after = |event: &edd_events::JournalEvent| {
+			let event = event.clone();
+			session
+				.update(&StreamMessage::Event { event }, 100)
+				.unwrap();
+			session.cargo_capacity
+		};
+		assert_eq!(capacity_after(&loadout), None);
+		loadout.replay = false;
+		assert_eq!(capacity_after(&loadout), Some(784));
+		loadout.payload["CargoCapacity"] = serde_json::json!(64);
+		// A repeated ID cannot replace the capacity.
+		assert_eq!(capacity_after(&loadout), Some(784));
 	}
 
 	#[test]

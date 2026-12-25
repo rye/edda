@@ -328,3 +328,40 @@ async fn check_claim_restart(
 	atomic(&root.join("baseline-manifest.json"), manifest)?;
 	Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "isolated PostgreSQL fixture"]
+async fn a_replayed_download_must_match_every_saved_batch() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	edd_galaxy_store::create_tables(&mut db).await?;
+	baseline::bind(&mut db, "fixture", true).await?;
+	let dir = tempfile::tempdir()?;
+	let disk = Disk::new(dir.path().to_owned(), 1);
+	let options = database.options();
+	let first = record(1, "2026-12-10T21:59:00Z", 100).to_string();
+	let changed = record(1, "2026-12-10T21:59:00Z", 101).to_string();
+	let load = |bytes| edd_galaxy_store::load_pinned(&options, bytes, &disk, "fixture");
+	assert_eq!(load(first.as_bytes()).await?.systems, 1);
+	assert_eq!(load(first.as_bytes()).await?.skipped, 1);
+	assert!(
+		load(changed.as_bytes())
+			.await
+			.unwrap_err()
+			.to_string()
+			.contains("differs")
+	);
+	assert!(
+		edd_galaxy_store::load(&options, first.as_bytes(), 1, 1, None)
+			.await
+			.is_err()
+	);
+	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
+		.fetch_one(&mut db)
+		.await?;
+	assert_eq!(count, 1);
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}

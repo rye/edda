@@ -1,9 +1,10 @@
 use crate::storage::{atomic, load, lock, sync_dir};
 use anyhow::{Context, Result, bail, ensure};
-use reqwest::{Client, header};
+use reqwest::{Client, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+	fmt,
 	fs::{self, File, Metadata, OpenOptions},
 	io::{self, Read, Seek, Write},
 	path::{Path, PathBuf},
@@ -282,6 +283,22 @@ fn partial_offset(dir: &Path, part: &Path, synced: &Path, size: u64) -> Result<u
 	}
 }
 
+/// An answer that says nothing about the artifact. The same request may succeed later.
+#[derive(Debug)]
+struct Unavailable {
+	status: StatusCode,
+	/// How long the server asked to be left alone.
+	retry_after: Option<Duration>,
+}
+
+impl fmt::Display for Unavailable {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "download HTTP {}", self.status)
+	}
+}
+
+impl std::error::Error for Unavailable {}
+
 async fn request_range(
 	c: &reqwest::Client,
 	a: &Artifact,
@@ -297,46 +314,70 @@ async fn request_range(
 			.header(header::IF_RANGE, &a.etag);
 	}
 	let response = request.send().await?;
+	check_range(
+		response.status(),
+		response.headers(),
+		response.content_length(),
+		a,
+		offset,
+	)?;
+	Ok(response)
+}
+
+/// Accepts only an answer that has exactly the bytes of `a` from `offset` on.
+fn check_range(
+	status: StatusCode,
+	headers: &header::HeaderMap,
+	length: Option<u64>,
+	a: &Artifact,
+	offset: u64,
+) -> Result<()> {
+	// Such an answer often comes from a proxy, which does not know the validator.
+	if status.is_server_error()
+		|| matches!(
+			status,
+			StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+		) {
+		let retry_after = headers
+			.get(header::RETRY_AFTER)
+			.and_then(|value| value.to_str().ok()?.parse().ok())
+			.map(Duration::from_secs);
+		return Err(Unavailable {
+			status,
+			retry_after,
+		}
+		.into());
+	}
 	ensure!(
-		response
-			.headers()
-			.get(header::ETAG)
-			.and_then(|h| h.to_str().ok())
-			== Some(&a.etag),
+		headers.get(header::ETAG).and_then(|h| h.to_str().ok()) == Some(&a.etag),
 		"validator changed/missing; refusing mixed artifact"
 	);
 	ensure!(
-		response
-			.headers()
+		headers
 			.get(header::CONTENT_ENCODING)
 			.is_none_or(|v| v == "identity"),
 		"encoded HTTP body refused"
 	);
 	if offset > 0 {
 		ensure!(
-			response.status() == reqwest::StatusCode::PARTIAL_CONTENT,
+			status == StatusCode::PARTIAL_CONTENT,
 			"server refused resume; partial retained"
 		);
 		let expected = format!("bytes {offset}-{}/{}", a.bytes - 1, a.bytes);
 		ensure!(
-			response
-				.headers()
+			headers
 				.get(header::CONTENT_RANGE)
 				.and_then(|v| v.to_str().ok())
 				== Some(&expected),
 			"invalid Content-Range"
 		);
 	} else {
-		ensure!(
-			response.status() == reqwest::StatusCode::OK,
-			"download HTTP {}",
-			response.status()
-		);
+		ensure!(status == StatusCode::OK, "download HTTP {status}");
 	}
-	if let Some(len) = response.content_length() {
+	if let Some(len) = length {
 		ensure!(len == a.bytes - offset, "length mismatch");
 	}
-	Ok(response)
+	Ok(())
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -3,9 +3,12 @@
 //! A task downloads, and a thread decompresses and checks the records. The reader
 //! gets them one per line. It sees the end of the input only after the whole dump
 //! has been verified, so a dump that breaks off cannot look like a complete one.
-use super::{Artifact, check_digest, client, request_range};
+//!
+//! A connection that breaks off is replaced by one that continues at the next byte.
+//! The parser does not notice, and what it verifies is still the whole dump.
+use super::{Artifact, Unavailable, check_digest, client, request_range};
 use crate::{parser, spansh_chain::newest_observation};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use chrono::{DateTime, Utc};
 use edd_galaxy_model::spansh;
 use flate2::bufread::MultiGzDecoder;
@@ -16,6 +19,7 @@ use std::{
 	io::{self, BufRead, BufReader, Read},
 	sync::{Arc, mpsc},
 	thread,
+	time::Duration,
 };
 use tokio::{
 	sync::{OwnedSemaphorePermit, Semaphore},
@@ -26,6 +30,15 @@ use tokio::{
 const WAITING: usize = 8 << 20;
 /// Bytes of records that the parser hands over at once, if none is larger.
 const PART: usize = 1 << 20;
+/// Reconnects in a row before a download is given up, which takes about ten
+/// minutes if each of them fails at once.
+const RECONNECTS: u32 = 16;
+/// Compressed bytes after which an earlier interruption no longer counts. A server
+/// that sends a little each time must not keep a download alive forever.
+const PROGRESS: u64 = 1 << 20;
+/// The longest wait that is chosen here, and the longest that a server may ask for.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+const LONGEST_REQUESTED_WAIT: Duration = Duration::from_secs(300);
 
 /// What a dump turned out to be, once all of it has been read and verified.
 #[derive(Debug)]
@@ -63,7 +76,8 @@ enum State {
 	Failed(String),
 }
 
-/// Requests a dump, and starts to read it.
+/// Requests a dump, and starts to read it. The first request is not repeated, but
+/// a download that has started reconnects after a temporary failure.
 ///
 /// # Errors
 /// Returns an error if the artifact is not a valid gzip source, if the record
@@ -75,11 +89,18 @@ pub(crate) async fn open(a: &Artifact, loopback: bool, max_record_bytes: usize) 
 		(1..=256 * 1024 * 1024).contains(&max_record_bytes),
 		"invalid record bound"
 	);
-	let response = request_range(&client(loopback)?, a, 0).await?;
-	Stream::start(a, max_record_bytes, response.bytes_stream())
+	let client = client(loopback)?;
+	let body = request_range(&client, a, 0).await?.bytes_stream();
+	let source = a.clone();
+	Stream::resumable(a, max_record_bytes, body, move |offset| {
+		let (client, a) = (client.clone(), source.clone());
+		async move { Ok(request_range(&client, &a, offset).await?.bytes_stream()) }
+	})
 }
 
 impl Stream {
+	/// Reads a body that cannot be requested again.
+	#[cfg(test)]
 	fn start<B, E>(
 		a: &Artifact,
 		max_record_bytes: usize,
@@ -89,10 +110,29 @@ impl Stream {
 		B: Into<Vec<u8>> + Send + 'static,
 		E: Into<Box<dyn Error + Send + Sync>> + Send + 'static,
 	{
+		Self::resumable(a, max_record_bytes, body, |_| {
+			std::future::ready(Err(anyhow!("there is only one body")))
+		})
+	}
+
+	/// Reads `body`, and after an interruption the body that `resume` returns for
+	/// the offset of the next byte.
+	fn resumable<B, E, S, F>(
+		a: &Artifact,
+		max_record_bytes: usize,
+		body: S,
+		resume: impl FnMut(u64) -> F + Send + 'static,
+	) -> Result<Self>
+	where
+		B: Into<Vec<u8>> + Send + 'static,
+		E: Into<Box<dyn Error + Send + Sync>> + Send + 'static,
+		S: futures_util::Stream<Item = Result<B, E>> + Send + 'static,
+		F: Future<Output = Result<S>> + Send + 'static,
+	{
 		let (chunk_sender, chunks) = mpsc::channel();
 		let (sender, messages) = mpsc::sync_channel(1);
 		let mut download = JoinSet::new();
-		let canceller = download.spawn(feed(body, chunk_sender));
+		let canceller = download.spawn(feed(a.bytes, body, resume, chunk_sender));
 		let input = Compressed {
 			chunks,
 			chunk: None,
@@ -187,34 +227,131 @@ struct Chunk {
 	_room: OwnedSemaphorePermit,
 }
 
-/// Passes on the body until it ends or nobody reads it any more. The channel has
-/// no bound of its own, because waiting for one would block the runtime.
-async fn feed<B, E>(
-	body: impl futures_util::Stream<Item = Result<B, E>>,
+/// Passes on the `size` bytes of the artifact until nobody reads them any more. The
+/// channel has no bound of its own, because waiting for one would block the runtime.
+async fn feed<B, E, S, F>(
+	size: u64,
+	mut body: S,
+	mut resume: impl FnMut(u64) -> F,
 	chunks: mpsc::Sender<io::Result<Chunk>>,
 ) where
 	B: Into<Vec<u8>>,
 	E: Into<Box<dyn Error + Send + Sync>>,
+	S: futures_util::Stream<Item = Result<B, E>>,
+	F: Future<Output = Result<S>>,
 {
 	let room = Arc::new(Semaphore::new(WAITING));
-	let mut body = std::pin::pin!(body);
-	while let Some(next) = body.next().await {
-		let chunk = match next {
-			Ok(bytes) => {
-				let bytes = bytes.into();
-				let size = u32::try_from(bytes.len().min(WAITING)).unwrap_or(u32::MAX);
-				let Ok(room) = Arc::clone(&room).acquire_many_owned(size).await else {
-					return;
-				};
-				Ok(Chunk { bytes, _room: room })
+	let mut received = 0;
+	let mut reconnects = Reconnects::default();
+	loop {
+		let interruption = {
+			// This block drops the broken connection before the next one is made.
+			let mut body = std::pin::pin!(body);
+			loop {
+				match body.next().await {
+					Some(Ok(bytes)) => {
+						let bytes = bytes.into();
+						let count = bytes.len();
+						let weight = u32::try_from(count.min(WAITING)).unwrap_or(u32::MAX);
+						let Ok(room) = Arc::clone(&room).acquire_many_owned(weight).await else {
+							return;
+						};
+						if chunks.send(Ok(Chunk { bytes, _room: room })).is_err() {
+							return;
+						}
+						received += count as u64;
+					}
+					// Nothing is missing, whatever happened to the connection.
+					_ if received >= size => return,
+					Some(Err(error)) => break io::Error::other(error).into(),
+					None => break anyhow!("the server closed the connection"),
+				}
 			}
-			Err(error) => Err(io::Error::other(error)),
 		};
-		let failed = chunk.is_err();
-		if chunks.send(chunk).is_err() || failed {
-			return;
-		}
+		body = match reconnects
+			.next(&interruption, received, size, &mut resume)
+			.await
+		{
+			Ok(body) => body,
+			Err(error) => {
+				chunks.send(Err(io::Error::other(error))).ok();
+				return;
+			}
+		};
 	}
+}
+
+/// Limits how often and how fast a download reconnects.
+#[derive(Default)]
+struct Reconnects {
+	/// Since the download was at `since`.
+	count: u32,
+	since: u64,
+}
+
+impl Reconnects {
+	/// Asks for the rest of the artifact until the server sends it, refuses it for
+	/// good, or was asked too often.
+	async fn next<S, F: Future<Output = Result<S>>>(
+		&mut self,
+		interruption: &anyhow::Error,
+		received: u64,
+		size: u64,
+		resume: &mut impl FnMut(u64) -> F,
+	) -> Result<S> {
+		if received - self.since >= PROGRESS {
+			*self = Self {
+				count: 0,
+				since: received,
+			};
+		}
+		eprintln!("Download interrupted after {received} of {size} bytes: {interruption:#}");
+		let mut reason = anyhow!("too many interruptions");
+		while self.count < RECONNECTS {
+			let wait = wait(self.count, &reason);
+			self.count += 1;
+			tokio::time::sleep(wait).await;
+			match resume(received).await {
+				Ok(body) => {
+					eprintln!("Download resumed at byte {received}");
+					return Ok(body);
+				}
+				Err(error) => {
+					let again = is_temporary(&error);
+					reason = error;
+					if !again {
+						break;
+					}
+				}
+			}
+		}
+		Err(reason.context(format!(
+			"{interruption:#}; cannot resume the download after {received} of {size} bytes"
+		)))
+	}
+}
+
+/// How long to wait before the next request, after `count` others and the last error.
+fn wait(count: u32, error: &anyhow::Error) -> Duration {
+	let chosen = match count {
+		// Most often only the connection was lost, for example while the reader was busy.
+		0 => Duration::ZERO,
+		_ => Duration::from_secs(1 << (count - 1).min(6)).min(LONGEST_WAIT),
+	};
+	let requested = error
+		.downcast_ref::<Unavailable>()
+		.and_then(|error| error.retry_after)
+		.unwrap_or_default();
+	chosen.max(requested.min(LONGEST_REQUESTED_WAIT))
+}
+
+/// Tells failures of the connection or the server from answers that refuse the
+/// artifact, which would be the same next time.
+fn is_temporary(error: &anyhow::Error) -> bool {
+	error.is::<Unavailable>()
+		|| error
+			.downcast_ref::<reqwest::Error>()
+			.is_some_and(|error| !error.is_builder())
 }
 
 /// The downloaded bytes. They end only where the artifact does.
@@ -341,11 +478,19 @@ fn check_loadable(record: &[u8]) -> Result<()> {
 mod tests {
 	use super::*;
 	use flate2::{Compression, write::GzEncoder};
+	use reqwest::{
+		StatusCode,
+		header::{HeaderMap, HeaderName},
+	};
 	use std::{
 		io::Write,
-		sync::atomic::{AtomicUsize, Ordering},
-		time::Duration,
+		net::TcpListener,
+		sync::{
+			Mutex,
+			atomic::{AtomicUsize, Ordering},
+		},
 	};
+	use tokio::time::Instant;
 
 	const BOUND: usize = 4096;
 	/// No test needs this long, unless something waits forever.
@@ -710,6 +855,373 @@ mod tests {
 		refused(&valid, false, BOUND, "HTTPS required").await;
 		for bound in [0, (256 << 20) + 1] {
 			refused(&valid, true, bound, "invalid record bound").await;
+		}
+	}
+
+	fn unavailable(retry_after: Option<u64>) -> anyhow::Error {
+		Unavailable {
+			status: StatusCode::SERVICE_UNAVAILABLE,
+			retry_after: retry_after.map(Duration::from_secs),
+		}
+		.into()
+	}
+
+	fn chunks(body: Body) -> futures_util::stream::Iter<std::vec::IntoIter<io::Result<Vec<u8>>>> {
+		futures_util::stream::iter(body)
+	}
+
+	/// What [`feed`] passes on, without a parser, so that a paused clock can be used.
+	async fn fed<F: Future<Output = Result<Body>>>(
+		size: usize,
+		body: Body,
+		mut resume: impl FnMut(u64) -> F,
+	) -> (Vec<u8>, Option<String>) {
+		let (sender, receiver) = mpsc::channel();
+		let resume = |offset| {
+			let body = resume(offset);
+			async move { Ok(chunks(body.await?)) }
+		};
+		feed(size as u64, chunks(body), resume, sender).await;
+		let (mut bytes, mut failure) = (Vec::new(), None);
+		for chunk in receiver {
+			assert!(failure.is_none(), "nothing may follow a failure");
+			match chunk {
+				Ok(chunk) => bytes.extend(chunk.bytes),
+				Err(error) => failure = Some(format!("{:#}", anyhow::Error::from(error))),
+			}
+		}
+		(bytes, failure)
+	}
+
+	#[tokio::test]
+	async fn an_interrupted_download_continues_at_the_next_byte() {
+		let records = [1, 2, 3].map(|address| system(address, "2026-12-10T00:00:00Z"));
+		let text = format!("[{}]", records.join(","));
+		let (first, second) = text.as_bytes().split_at(70);
+		let dump = [gzip(first), gzip(second)].concat();
+		let digest = format!("{:x}", Sha256::digest(&dump));
+		let mut a = artifact(dump.len());
+		a.sha256 = Some(digest.clone());
+		for cut in 0..dump.len() {
+			// The connection may end with an error, or as if the body were complete.
+			for broken in [true, false] {
+				let offsets = Arc::new(Mutex::new(Vec::new()));
+				let asked = Arc::clone(&offsets);
+				let whole = dump.clone();
+				let resume = move |offset: u64| {
+					asked.lock().unwrap().push(offset);
+					let from = usize::try_from(offset).unwrap();
+					std::future::ready(Ok(chunks(body(&whole[from..], 11))))
+				};
+				let mut start = body(&dump[..cut], 7);
+				if broken {
+					start.push(Err(io::Error::other("connection reset")));
+				}
+				let stream = Stream::resumable(&a, BOUND, chunks(start), resume).unwrap();
+				let (text, read, receipt) = read_all(stream).await;
+				read.unwrap();
+				assert_eq!(String::from_utf8(text).unwrap(), records.join("\n") + "\n");
+				let receipt = receipt.unwrap();
+				assert_eq!((receipt.systems, &receipt.sha256), (3, &digest));
+				assert_eq!(*offsets.lock().unwrap(), [cut as u64]);
+			}
+		}
+	}
+
+	#[tokio::test]
+	async fn wrong_bytes_after_a_reconnect_are_refused() {
+		let dump = gzip(format!("[{}]", system(1, "2026-12-10T00:00:00Z")).as_bytes());
+		let a = artifact(dump.len());
+		let start = chunks(body(&dump[..30], 7));
+		let resume = move |_| std::future::ready(Ok(chunks(body(&dump[29..], 7))));
+		let stream = Stream::resumable(&a, BOUND, start, resume).unwrap();
+		let (_, read, receipt) = read_all(stream).await;
+		assert!(read.is_err() && receipt.is_err());
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn temporary_failures_are_retried_with_growing_waits() {
+		let begin = Instant::now();
+		let mut waits = Vec::new();
+		let (bytes, failure) = fed(6, vec![Ok(b"abc".to_vec())], |offset| {
+			assert_eq!(offset, 3);
+			waits.push(begin.elapsed().as_secs());
+			std::future::ready(match waits.len() {
+				// The server asks for more, for less, and for too much.
+				2 => Err(unavailable(Some(30))),
+				3 => Err(unavailable(Some(1))),
+				4 => Err(unavailable(Some(86_400))),
+				5 => Ok(vec![Ok(b"def".to_vec())]),
+				_ => Err(unavailable(None)),
+			})
+		})
+		.await;
+		assert_eq!((bytes.as_slice(), failure), (b"abcdef".as_slice(), None));
+		assert_eq!(waits, [0, 1, 31, 35, 335]);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn reconnects_are_limited() {
+		let begin = Instant::now();
+		let mut count = 0;
+		let (bytes, failure) = fed(6, vec![Ok(b"abc".to_vec())], |_| {
+			count += 1;
+			std::future::ready(Err(unavailable(None)))
+		})
+		.await;
+		let failure = failure.unwrap();
+		assert_eq!((bytes.as_slice(), count), (b"abc".as_slice(), RECONNECTS));
+		assert_eq!(begin.elapsed().as_secs(), 63 + 9 * 60);
+		for part in [
+			"the server closed the connection",
+			"after 3 of 6 bytes",
+			"503",
+		] {
+			assert!(failure.contains(part), "{failure}");
+		}
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn only_real_progress_allows_more_reconnects() {
+		// Each connection gives one byte and breaks off.
+		let mut offsets = Vec::new();
+		let (bytes, failure) = fed(1000, Vec::new(), |offset| {
+			offsets.push(offset);
+			std::future::ready(Ok(vec![Ok(vec![u8::try_from(offset).unwrap()])]))
+		})
+		.await;
+		assert!(offsets.iter().copied().eq(0..u64::from(RECONNECTS)));
+		assert!(bytes.into_iter().map(u64::from).eq(offsets));
+		assert!(failure.unwrap().contains("too many interruptions"));
+
+		let part = usize::try_from(PROGRESS).unwrap();
+		let parts = 3 * RECONNECTS as usize;
+		let begin = Instant::now();
+		// No more than this may wait for a reader, and nobody reads before the end.
+		assert!(WAITING / part < parts);
+		let (sender, receiver) = mpsc::channel();
+		let reader = thread::spawn(move || {
+			receiver
+				.into_iter()
+				.map(|chunk: io::Result<Chunk>| chunk.unwrap().bytes.len())
+				.sum::<usize>()
+		});
+		let body = move || chunks(vec![Ok(vec![0; part])]);
+		feed(
+			(parts * part) as u64,
+			body(),
+			|_| std::future::ready(Ok(body())),
+			sender,
+		)
+		.await;
+		assert_eq!(reader.join().unwrap(), parts * part);
+		assert_eq!(begin.elapsed(), Duration::ZERO);
+	}
+
+	#[tokio::test]
+	async fn a_refusal_is_final() {
+		let mut count = 0;
+		let start = vec![
+			Ok(b"abc".to_vec()),
+			Err(io::Error::other("connection reset")),
+		];
+		let (bytes, failure) = fed(6, start, |_| {
+			count += 1;
+			std::future::ready(Err(anyhow!("validator changed")))
+		})
+		.await;
+		let failure = failure.unwrap();
+		assert_eq!((bytes.as_slice(), count), (b"abc".as_slice(), 1));
+		for part in [
+			"connection reset",
+			"after 3 of 6 bytes",
+			"validator changed",
+		] {
+			assert!(failure.contains(part), "{failure}");
+		}
+	}
+
+	#[tokio::test]
+	async fn an_error_after_the_last_byte_needs_no_reconnect() {
+		let start = vec![
+			Ok(b"abcdef".to_vec()),
+			Err(io::Error::other("connection reset")),
+		];
+		let (bytes, failure) = fed(6, start, |_| {
+			std::future::ready(Err(anyhow!("nothing is missing")))
+		})
+		.await;
+		assert_eq!((bytes.as_slice(), failure), (b"abcdef".as_slice(), None));
+	}
+
+	#[tokio::test]
+	async fn cancelling_ends_a_wait_for_the_next_request() {
+		let dump = gzip(format!("[{}]", system(1, "2026-12-10T00:00:00Z")).as_bytes());
+		let start = chunks(body(&dump[..20], 20));
+		let resume = |_| std::future::ready(Err(unavailable(Some(300))));
+		let stream = Stream::resumable(&artifact(dump.len()), BOUND, start, resume).unwrap();
+		let canceller = stream.canceller();
+		let reading = tokio::spawn(read_all(stream));
+		tokio::time::sleep(Duration::from_millis(50)).await;
+		assert!(!reading.is_finished());
+		canceller.abort();
+		let (_, read, receipt) = reading.await.unwrap();
+		assert!(read.is_err() && receipt.is_err());
+	}
+
+	#[test]
+	fn only_answers_that_do_not_concern_the_artifact_are_temporary() {
+		let a = artifact(6);
+		let check = |status: u16, offset, length, headers: &[(HeaderName, &str)]| {
+			let headers: HeaderMap = headers
+				.iter()
+				.map(|(name, value)| (name.clone(), value.parse().unwrap()))
+				.collect();
+			let status = StatusCode::from_u16(status).unwrap();
+			super::super::check_range(status, &headers, length, &a, offset)
+		};
+		let etag = |value| (reqwest::header::ETAG, value);
+		let range = |value| (reqwest::header::CONTENT_RANGE, value);
+		let good = [etag("\"v1\""), range("bytes 3-5/6")];
+		check(200, 0, Some(6), &good[..1]).unwrap();
+		check(206, 3, Some(3), &good).unwrap();
+		check(206, 3, None, &good).unwrap();
+
+		for status in [408, 429, 500, 502, 503, 504, 520] {
+			// With and without the validator, and with one of an error page.
+			for headers in [&good[..1], &[], &[etag("\"error\"")]] {
+				for offset in [0, 3] {
+					let error = check(status, offset, Some(9), headers).unwrap_err();
+					assert!(is_temporary(&error), "{status}: {error}");
+					assert!(error.to_string().contains(&status.to_string()), "{error}");
+				}
+			}
+		}
+		for (value, wait) in [("7", Some(7)), ("Fri, 25 Dec 2026 00:00:00 GMT", None)] {
+			let headers = [(reqwest::header::RETRY_AFTER, value)];
+			let error = check(429, 3, None, &headers).unwrap_err();
+			let error = error.downcast_ref::<Unavailable>().unwrap();
+			assert_eq!(error.retry_after, wait.map(Duration::from_secs));
+		}
+
+		let encoded = (reqwest::header::CONTENT_ENCODING, "gzip");
+		for (status, length, headers) in [
+			(206, 3, &[etag("\"v2\""), range("bytes 3-5/6")][..]),
+			(206, 3, &[etag("W/\"v1\""), range("bytes 3-5/6")]),
+			(206, 3, &[range("bytes 3-5/6")]),
+			(206, 3, &[etag("\"v1\"")]),
+			(206, 3, &[etag("\"v1\""), range("bytes 2-5/6")]),
+			(206, 3, &[etag("\"v1\""), range("bytes 3-5/7")]),
+			(206, 3, &[etag("\"v1\""), range("bytes 3-5/*")]),
+			(206, 2, &good),
+			(
+				206,
+				3,
+				&[etag("\"v1\""), range("bytes 3-5/6"), encoded.clone()],
+			),
+			(200, 6, &good[..1]),
+			(301, 0, &good[..1]),
+			(403, 0, &good[..1]),
+			(404, 0, &good[..1]),
+			(412, 0, &good[..1]),
+			(412, 0, &[]),
+			(416, 0, &good[..1]),
+		] {
+			let error = check(status, 3, Some(length), headers).unwrap_err();
+			assert!(!is_temporary(&error), "{status}: {error}");
+		}
+		let invalid = reqwest::Client::new().get("no url").build().unwrap_err();
+		assert!(!is_temporary(&invalid.into()));
+	}
+
+	/// Gives one connection each of `answers`, and returns the requests it got.
+	fn serve(answers: Vec<Vec<u8>>) -> (String, thread::JoinHandle<Vec<String>>) {
+		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+		let url = format!("http://{}/galaxy.json.gz", listener.local_addr().unwrap());
+		let server = thread::spawn(move || {
+			let answer = |answer: Vec<u8>| {
+				let (mut connection, _) = listener.accept().unwrap();
+				connection
+					.set_read_timeout(Some(Duration::from_secs(5)))
+					.unwrap();
+				let mut request = Vec::new();
+				while !request.ends_with(b"\r\n\r\n") {
+					let mut byte = [0];
+					connection.read_exact(&mut byte).unwrap();
+					request.extend(byte);
+				}
+				connection.write_all(&answer).unwrap();
+				String::from_utf8(request).unwrap().to_lowercase()
+			};
+			answers.into_iter().map(answer).collect()
+		});
+		(url, server)
+	}
+
+	#[tokio::test]
+	#[ignore = "explicit loopback HTTP fixture"]
+	async fn a_loopback_download_reconnects_to_the_same_artifact_only() {
+		const CUT: usize = 40;
+		let record = system(1, "2026-12-10T00:00:00Z");
+		let dump = gzip(format!("[{record}]").as_bytes());
+		let size = dump.len();
+		let answer = |head: String, body: &[u8]| {
+			[
+				format!("HTTP/1.1 {head}\r\nConnection: close\r\n\r\n").as_bytes(),
+				body,
+			]
+			.concat()
+		};
+		// It promises the whole dump, and closes the connection early.
+		let cut = answer(
+			format!("200 OK\r\nETag: \"v1\"\r\nContent-Length: {size}"),
+			&dump[..CUT],
+		);
+		let rest = |etag: &str| {
+			answer(
+				format!(
+					"206 Partial Content\r\nETag: {etag}\r\nContent-Length: {}\r\nContent-Range: bytes {CUT}-{}/{size}",
+					size - CUT,
+					size - 1
+				),
+				&dump[CUT..],
+			)
+		};
+		let busy = answer("503 Service Unavailable\r\nContent-Length: 0".into(), b"");
+		let gone = answer("412 Precondition Failed\r\nContent-Length: 0".into(), b"");
+		for (answers, refusal) in [
+			// One connection closes without any answer.
+			(vec![cut.clone(), Vec::new(), busy, rest("\"v1\"")], None),
+			(vec![cut.clone(), rest("\"v2\"")], Some("validator changed")),
+			(vec![cut, gone], Some("validator changed")),
+		] {
+			let count = answers.len();
+			let (url, server) = serve(answers);
+			let mut a = artifact(size);
+			a.url = url;
+			a.sha256 = Some(format!("{:x}", Sha256::digest(&dump)));
+			let stream = open(&a, true, BOUND).await.unwrap();
+			let (text, read, receipt) = read_all(stream).await;
+			if let Some(refusal) = refusal {
+				let error = format!("{:#}", receipt.unwrap_err());
+				assert!(read.is_err() && error.contains(refusal), "{error}");
+			} else {
+				read.unwrap();
+				assert_eq!(text, format!("{record}\n").as_bytes());
+				assert_eq!(receipt.unwrap().systems, 1);
+			}
+			let requests = server.join().unwrap();
+			assert_eq!(requests.len(), count);
+			assert!(!requests[0].contains("range:"), "{}", requests[0]);
+			for request in &requests[1..] {
+				for header in [
+					&format!("range: bytes={CUT}-\r\n"),
+					"if-range: \"v1\"\r\n",
+					"if-match: \"v1\"\r\n",
+				] {
+					assert!(request.contains(header), "{request}");
+				}
+			}
 		}
 	}
 }

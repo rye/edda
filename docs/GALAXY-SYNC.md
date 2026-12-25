@@ -707,7 +707,10 @@ a long load.
    A full snapshot can predate the start of capture. A subsequent rolling dump
    must cover that interval before it can be considered reconciled.
 
-Restart with the same command after interruption. An incomplete download starts
+While running, the downloader retries a dropped connection at the next compressed
+byte. It requires the same strong validator and exact HTTP range. Repeated
+failures without progress stop the command. Restart with the same command after
+interruption. After a process restart, an incomplete download starts
 at byte zero, verifies the pinned input and skips committed batches. Never
 substitute another snapshot for the pin. If the source changed, preserve the
 database and queue until the original input can be recovered or a fresh rebuild

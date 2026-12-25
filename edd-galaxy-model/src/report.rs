@@ -4,9 +4,9 @@
 //! facts that a source always states together has its own time, and `None`
 //! always means that the source said nothing.
 //!
-//! `complete` tells whether a group has the facts that define it. Only a
-//! complete group may replace an older one. An incomplete group fills in what
-//! is missing.
+//! A group is complete if it has the facts that define it. Only a complete
+//! group may replace an older one. An incomplete group fills in what is
+//! missing.
 mod codes;
 use crate::{
 	address::SystemAddress,
@@ -89,8 +89,12 @@ pub struct SystemReport {
 	/// Light-years from Sol. The game places systems on a grid of 1/32
 	/// light-year, so these are exact.
 	pub position: Option<[f32; 3]>,
-	/// A program that relayed the report added the name and the position, and
-	/// sometimes those are of another system. They cannot introduce a system.
+	/// The name and the position did not come from the one who made the report.
+	/// They cannot introduce a system, and its row does not get them.
+	///
+	/// A program that relayed the report can have added them, and sometimes those
+	/// are of another system. A store also sets this if it looked up the system
+	/// itself, for a message that has only a station.
 	pub place_is_hearsay: bool,
 	pub society: Option<Society>,
 	pub factions: Option<Factions>,
@@ -498,8 +502,6 @@ pub struct StationReport {
 	/// The game's market ID, which carriers keep when they move.
 	pub id: i64,
 	pub observed_at: Time,
-	/// Whether this is everything that docking at the station tells.
-	pub complete: bool,
 	pub name: Option<Box<str>>,
 	/// The name of a colonization ship or carrier, if `name` is a symbol or
 	/// call sign.
@@ -535,7 +537,6 @@ impl StationReport {
 		Self {
 			id,
 			observed_at,
-			complete: false,
 			name: None,
 			given_name: None,
 			kind: None,
@@ -558,6 +559,12 @@ impl StationReport {
 			material_sales: None,
 			material_purchases: None,
 		}
+	}
+
+	/// Whether this is everything that docking at the station tells.
+	#[must_use]
+	pub fn is_complete(&self) -> bool {
+		self.name.is_some() && self.kind.is_some() && self.services.is_some() && self.pads.is_some()
 	}
 }
 

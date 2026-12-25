@@ -134,7 +134,7 @@ impl Survey {
 			}
 		}
 		for station in &report.stations {
-			self.count("complete stations", usize::from(station.complete));
+			self.count("complete stations", usize::from(station.is_complete()));
 			self.count("markets", usize::from(station.market.is_some()));
 			self.count(
 				"market items",

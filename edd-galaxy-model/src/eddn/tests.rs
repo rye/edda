@@ -72,7 +72,7 @@ fn an_answer_to_a_docking_request_names_the_station() {
 		assert_eq!(station.name.as_deref(), Some("Example Port"));
 		assert_eq!(station.kind, STATION_TYPE.read("coriolis"));
 		// The ship was too large, or got one of the pads. Neither counts them.
-		assert_eq!((station.pads, station.complete), (None, false));
+		assert_eq!((station.pads, station.is_complete()), (None, false));
 		assert_eq!(answer("Unknown").kind, None);
 		assert_eq!(answer("").kind, None);
 	}

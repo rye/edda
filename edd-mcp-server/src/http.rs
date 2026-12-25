@@ -694,7 +694,7 @@ mod tests {
 	fn bridge(base: &str) -> Bridge {
 		Bridge {
 			base: reqwest::Url::parse(base).unwrap(),
-			token: Arc::new(READER.into()),
+			token: crate::test_token(READER),
 			http: reqwest::Client::builder().no_proxy().build().unwrap(),
 			slots: Arc::new(Semaphore::new(2)),
 			catalog: None,

@@ -4,7 +4,9 @@ use edd_domain::{DetailTier, HydrationSuggestion, PositionLy};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 mod status;
+mod token;
 pub use status::DemandStatus;
+use token::Token;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,11 +176,11 @@ async fn bounded_json(mut response: reqwest::Response) -> Result<serde_json::Val
 	}
 	Ok(serde_json::from_slice(&bytes)?)
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct DemandClient {
 	client: reqwest::Client,
 	endpoint: reqwest::Url,
-	token: String,
+	token: Token,
 }
 impl DemandClient {
 	/// # Errors
@@ -201,10 +203,7 @@ impl DemandClient {
 		allow_loopback_http: bool,
 		direct: bool,
 	) -> Result<Self> {
-		ensure!(
-			(24..=4096).contains(&token.len()) && !token.chars().any(char::is_control),
-			"invalid demand credential"
-		);
+		let token = Token::new(token, "invalid demand credential")?;
 		Ok(Self {
 			client: routed_client(direct)?,
 			endpoint: endpoint(base, "/internal/v1/hydration-demands", allow_loopback_http)?,
@@ -218,7 +217,7 @@ impl DemandClient {
 			let response = self
 				.client
 				.post(self.endpoint.clone())
-				.bearer_auth(&self.token)
+				.bearer_auth(self.token.expose_secret())
 				.json(request)
 				.send()
 				.await?;
@@ -243,7 +242,7 @@ impl DemandClient {
 			let response = self
 				.client
 				.get(endpoint)
-				.bearer_auth(&self.token)
+				.bearer_auth(self.token.expose_secret())
 				.send()
 				.await?;
 			let status: DemandStatus = serde_json::from_value(bounded_json(response).await?)?;
@@ -261,20 +260,18 @@ impl DemandClient {
 		.unwrap_or_else(|_: anyhow::Error| DemandStatus::unavailable("demand_store_unavailable"))
 	}
 }
+#[derive(Debug)]
 pub struct InterestClient {
 	client: reqwest::Client,
 	endpoint: reqwest::Url,
-	token: String,
+	token: Token,
 }
 impl InterestClient {
 	/// # Errors
 	/// Returns an error for an invalid service URL, a malformed bearer token, or a client
 	/// setup failure.
 	pub fn new(base: &str, token: String, allow_loopback_http: bool) -> Result<Self> {
-		ensure!(
-			(24..=4096).contains(&token.len()) && !token.chars().any(char::is_control),
-			"invalid interest credential"
-		);
+		let token = Token::new(token, "invalid interest credential")?;
 		Ok(Self {
 			client: client()?,
 			endpoint: endpoint(base, "/internal/v1/commander-interest", allow_loopback_http)?,
@@ -288,7 +285,7 @@ impl InterestClient {
 		let response = self
 			.client
 			.get(self.endpoint.clone())
-			.bearer_auth(&self.token)
+			.bearer_auth(self.token.expose_secret())
 			.send()
 			.await
 			.map_err(|_| anyhow::anyhow!("interest service unavailable"))?;

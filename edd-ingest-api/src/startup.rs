@@ -134,7 +134,7 @@ impl Settings {
 				args.data_dir,
 				args.collector_id.clone(),
 				args.journal_parser_version
-					.unwrap_or(edd_commander::PARSER_VERSION),
+					.unwrap_or(edd_commander::LEGACY_PARSER_VERSION),
 			)?;
 			let hub = Hub::new(store.highest_stored_sequence());
 			store.attach_hub(hub.clone());

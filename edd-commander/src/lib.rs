@@ -1,8 +1,8 @@
 //! Private commander reduction and bounded replay metadata. Raw content stays
 //! in the immutable filesystem archive; no public-catalog promotion occurs here.
 pub use edd_commander_state::{
-	CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION, Location,
-	MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION, PARSER_VERSION, Projection,
+	CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION, LEGACY_PARSER_VERSION,
+	Location, MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION, Projection,
 	REDUCER_VERSION, decode_checkpoint, encode_checkpoint, require_supported_versions,
 };
 pub use edd_journal_archive::StoredRecord;

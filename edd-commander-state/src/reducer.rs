@@ -66,7 +66,8 @@ impl Projection {
 	/// record could not be read as JSON.
 	///
 	/// The caller checks that `stored` is the next record in sequence. The
-	/// returned code names how the event was handled.
+	/// returned code says how the event was handled. It is for logs and counts,
+	/// and is not part of the projection.
 	pub fn advance(&mut self, event: Option<&Value>, stored: &StoredRecord) -> &'static str {
 		let disposition = match event {
 			Some(event) => self.apply_parsed(event, stored),

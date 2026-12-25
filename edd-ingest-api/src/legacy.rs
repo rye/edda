@@ -108,7 +108,7 @@ impl Store {
 		anyhow::ensure!(
 			matches!(
 				parser,
-				edd_commander::PARSER_VERSION..=edd_commander::MATERIAL_SPEND_PARSER_VERSION
+				edd_commander::LEGACY_PARSER_VERSION..=edd_commander::MATERIAL_SPEND_PARSER_VERSION
 			),
 			"unsupported filesystem replay parser"
 		);

@@ -693,6 +693,10 @@ a long load.
 1. Capture starts first. The supervisor waits for its EDDN subscription, pins
    the dump's strong validator and size, and binds a fresh database to this root
    and source. It checks each record before handing it to the fast loader.
+   A batch ends at 5,000 systems or after the record that takes it to 16 MiB,
+   whichever comes first. Each transaction stores a digest alongside its rows.
+   On restart, every skipped batch must match its original digest. A mismatch
+   requires investigation and a fresh store if the input cannot be recovered.
 2. Logs report committed batches, then index, valuation and vacuum progress.
    An invalid record, damaged gzip or changed snapshot stops startup. A verified
    receipt in the database and state directory allows finishing without another

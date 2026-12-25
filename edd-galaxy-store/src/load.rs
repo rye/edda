@@ -8,9 +8,10 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use edd_galaxy_model::spansh;
+use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
-	collections::HashSet,
+	collections::{HashMap, HashSet},
 	io::BufRead,
 	path::PathBuf,
 	sync::{Arc, Mutex, mpsc},
@@ -75,6 +76,39 @@ pub async fn load_pinned(
 	load_inner(options, input, 2, 1, Some(disk), Some(identity)).await
 }
 
+fn fingerprint(lines: &[u8]) -> String {
+	format!("stream-batch {:x}", Sha256::digest(lines))
+}
+
+async fn replay(db: &mut PgConnection, identity: Option<&str>) -> Result<HashMap<i64, String>> {
+	if let Some(identity) = identity {
+		crate::baseline::bind(&mut *db, identity, false).await?;
+		let rows: Vec<(i64, String)> = sqlx::query_as(
+			"SELECT step, task FROM galaxy.progress WHERE task LIKE 'stream-batch %'",
+		)
+		.fetch_all(db)
+		.await?;
+		let mut saved = HashMap::new();
+		for (number, digest) in rows {
+			ensure!(
+				saved.insert(number, digest).is_none(),
+				"ambiguous stream batch {number}"
+			);
+		}
+		return Ok(saved);
+	}
+	ensure!(
+		!sqlx::query_scalar::<_, bool>(
+			"SELECT EXISTS (SELECT FROM galaxy.progress WHERE task LIKE 'full-sync %')"
+		)
+		.fetch_one(&mut *db)
+		.await?,
+		"the store belongs to a pinned sync; resume it with the original command"
+	);
+
+	Ok(HashMap::new())
+}
+
 async fn load_inner(
 	options: &PgConnectOptions,
 	input: impl BufRead + Send,
@@ -93,18 +127,8 @@ async fn load_inner(
 	.await?;
 	ensure!(installed, "create the tables first");
 	ensure!(!indexed, "the store is already in use");
-	if let Some(identity) = identity {
-		crate::baseline::bind(&mut db, identity, false).await?;
-	} else {
-		ensure!(
-			!sqlx::query_scalar::<_, bool>(
-				"SELECT EXISTS (SELECT FROM galaxy.progress WHERE task LIKE 'full-sync %')"
-			)
-			.fetch_one(&mut db)
-			.await?,
-			"the store belongs to a pinned sync; resume it with the original command"
-		);
-	}
+	let hashes = replay(&mut db, identity).await?;
+	let pinned = identity.is_some();
 	during_load(&mut db).await?;
 	let done: Vec<i64> = sqlx::query_scalar("SELECT step FROM galaxy.progress WHERE task = $1")
 		.bind(TASK)
@@ -121,12 +145,13 @@ async fn load_inner(
 			.map(|_| {
 				let giver = giver.clone();
 				let receiver = Arc::clone(&receiver);
-				scope.spawn(move || work(options, &receiver, &giver, disk))
+				scope.spawn(move || work(options, &receiver, &giver, disk, pinned))
 			})
 			.collect();
 		// Sending fails when the last worker stops, and does not wait forever.
 		drop(receiver);
 		let mut dump = Dump::new(input);
+		dump.pinned = pinned;
 		let mut lines = Vec::new();
 		let mut total = Loaded::default();
 		let mut end = Ok(());
@@ -143,6 +168,12 @@ async fn load_inner(
 				continue;
 			}
 			if done.contains(&number) {
+				if pinned && hashes.get(&number) != Some(&fingerprint(&lines)) {
+					end = Err(anyhow!(
+						"stream batch {number} differs from the committed input. Refusing to verify this store"
+					));
+					break;
+				}
 				total.skipped += 1;
 			} else {
 				let next = returned.try_recv().unwrap_or_default();
@@ -175,6 +206,7 @@ struct Dump<R> {
 	/// brackets, so nothing tells whether they are complete.
 	is_array: Option<bool>,
 	is_closed: bool,
+	pinned: bool,
 }
 
 impl<R: BufRead> Dump<R> {
@@ -183,6 +215,7 @@ impl<R: BufRead> Dump<R> {
 			input,
 			is_array: None,
 			is_closed: false,
+			pinned: false,
 		}
 	}
 
@@ -194,6 +227,11 @@ impl<R: BufRead> Dump<R> {
 		let mut found = 0;
 		while found < BATCH && self.input.read_until(b'\n', lines)? > 0 {
 			found += 1;
+			// Only pinned input has its own framing and bounded records.
+			// Split deterministically at a record boundary on large systems.
+			if self.pinned && lines.len() >= 16 << 20 {
+				break;
+			}
 		}
 		let text = lines.trim_ascii();
 		let is_array = *self.is_array.get_or_insert_with(|| {
@@ -328,6 +366,7 @@ fn work(
 	batches: &Work,
 	giver: &mpsc::Sender<Vec<u8>>,
 	disk: Option<&Disk>,
+	pinned: bool,
 ) -> Result<Loaded> {
 	let runtime = tokio::runtime::Builder::new_current_thread()
 		.enable_all()
@@ -370,6 +409,11 @@ fn work(
 				}
 			}
 		}
+		ensure!(
+			!pinned || loaded.rejected == 0,
+			"refusing rejected rows in pinned batch {number}"
+		);
+		let hash = pinned.then(|| fingerprint(&lines));
 		// The reader may be done already.
 		giver.send(lines).ok();
 		runtime
@@ -388,6 +432,13 @@ fn work(
 					let name = format!("galaxy.{} ({columns})", table.name());
 					send(&mut tx, &name, batch.rows(table)).await?;
 				}
+				if let Some(hash) = hash {
+					sqlx::query("INSERT INTO galaxy.progress (task, step) VALUES ($1, $2)")
+						.bind(hash)
+						.bind(number)
+						.execute(&mut *tx)
+						.await?;
+				}
 				sqlx::query("INSERT INTO galaxy.progress (task, step) VALUES ($1, $2)")
 					.bind(TASK)
 					.bind(number)
@@ -405,6 +456,22 @@ fn work(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn pinned_batches_split_only_between_records_and_replay_exact_bytes() -> Result<()> {
+		let mut input = vec![b'x'; 16 << 20];
+		input.extend_from_slice(b"end\nsecond\n");
+		let mut source = Dump::new(&input[..]);
+		source.pinned = true;
+		let mut lines = Vec::new();
+		assert!(source.batch(&mut lines)?);
+		assert!(lines.ends_with(b"end\n"));
+		assert!(source.batch(&mut lines)?);
+		assert_eq!(lines, b"second\n");
+		assert_ne!(fingerprint(&lines), fingerprint(b"Second\n"));
+		assert!(!source.batch(&mut lines)?);
+		Ok(())
+	}
 
 	/// The number of lines in each batch, and whether the input was accepted.
 	fn batches(input: &[u8]) -> (Vec<usize>, bool) {

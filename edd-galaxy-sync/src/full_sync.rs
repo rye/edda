@@ -188,6 +188,14 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 	let limit = check_budget(guard)?;
 	let mut db = db(Some(url)).await?;
 	baseline::lock(&mut db).await?;
+	// Notice a disconnected client during a long index build.
+	sqlx::query("SET client_connection_check_interval = '5s'")
+		.execute(&mut db)
+		.await?;
+	// Check the operations schema before committing to hours of indexing.
+	let mut trial = db.begin().await?;
+	edd_galaxy::migrate(&mut trial).await?;
+	trial.rollback().await?;
 	let intake = Scope::load(root)?.intake();
 	let (pin, batches, measured) = match input {
 		Input::Stdin(batches) => (
@@ -205,15 +213,20 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 			.bind(spansh_chain::source(&pin.manifest.id()))
 			.fetch_optional(&mut db)
 			.await?;
-	if !root.join(CONFIG_FILE).try_exists()? {
-		budget::configure(root, &pin.manifest, vec![], 0, None, limit)?;
-	}
+	let configure = || -> Result<()> {
+		guard.check(&limit)?;
+		if !root.join(CONFIG_FILE).try_exists()? {
+			budget::configure(root, &pin.manifest, vec![], 0, None, limit)?;
+		}
+		Ok(())
+	};
 	if chain.generation(&pin.manifest).is_some_and(|g| g.complete) {
 		ensure!(
 			merged == Some(1) && edd_galaxy_store::is_ready(&mut db).await?,
 			"completed baseline is missing from the database"
 		);
 		edd_galaxy::migrate(&mut db).await?;
+		configure()?;
 		return db.close().await.map_err(Into::into);
 	}
 	ensure!(
@@ -230,6 +243,7 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 	// Legacy stdin has no measurement receipt. The newest stored system time
 	// is a conservative lower bound on the source's newest observation.
 	if let Some(observed) = measured {
+		configure()?;
 		return publish(db, root, &pin, observed).await;
 	}
 	eprintln!("Measuring the baseline cutoff from stored systems");
@@ -238,6 +252,7 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 			.bind(pin.manifest.coverage_end)
 			.fetch_one(&mut db)
 			.await?;
+	configure()?;
 	publish(
 		db,
 		root,

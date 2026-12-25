@@ -6,7 +6,7 @@ use crate::{
 	schema::LOAD_LOCK,
 	send,
 };
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use edd_galaxy_model::spansh;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
@@ -48,8 +48,9 @@ impl std::ops::AddAssign for Loaded {
 ///
 /// # Errors
 /// Returns an error if the tables already have indexes, if the store is being
-/// finished, if the input cannot be read, if the disk gets full, or if a statement
-/// fails. Records that cannot be read are counted and printed to standard error.
+/// finished, if a dump ends without the bracket that closes it, if the input
+/// cannot be read, if the disk gets full, or if a statement fails. Records that
+/// cannot be read are counted and printed to standard error.
 pub async fn load(
 	options: &PgConnectOptions,
 	input: impl BufRead + Send,
@@ -76,7 +77,7 @@ pub async fn load_pinned(
 
 async fn load_inner(
 	options: &PgConnectOptions,
-	mut input: impl BufRead + Send,
+	input: impl BufRead + Send,
 	workers: usize,
 	every: usize,
 	disk: Option<&Disk>,
@@ -125,26 +126,18 @@ async fn load_inner(
 			.collect();
 		// Sending fails when the last worker stops, and does not wait forever.
 		drop(receiver);
+		let mut dump = Dump::new(input);
 		let mut lines = Vec::new();
 		let mut total = Loaded::default();
+		let mut end = Ok(());
 		for number in 0.. {
-			lines.clear();
-			let found = (0..BATCH)
-				.map(|_| {
-					let read = input.read_until(b'\n', &mut lines)?;
-					// A record bound alone still allows thousands of large systems
-					// to be buffered by each worker on a small host. Never split
-					// a batch here, as that would change all subsequent step IDs.
-					if identity.is_some() && lines.len() > 96 << 20 {
-						return Err(std::io::Error::other("stream batch exceeds 96 MiB"));
-					}
-					Ok(read)
-				})
-				.take_while(|read| !matches!(read, Ok(0)))
-				.collect::<Result<Vec<_>, _>>()?
-				.len();
-			if found == 0 {
-				break;
+			match dump.batch(&mut lines) {
+				Ok(true) => {}
+				Ok(false) => break,
+				Err(error) => {
+					end = Err(error);
+					break;
+				}
 			}
 			if usize::try_from(number)? % every.max(1) != 0 {
 				continue;
@@ -166,12 +159,66 @@ async fn load_inner(
 		for thread in threads {
 			total += thread.join().map_err(|_| anyhow!("a worker panicked"))??;
 		}
-		Ok(total)
+		// Only now it is known that the batches before the end are stored.
+		end.map(|()| total)
 	});
 	// The workers had the lock too, so it does not matter if this one was lost.
 	unlock(&mut db).await.ok();
 	db.close().await.ok();
 	result
+}
+
+/// Reads the lines of a dump in batches, and notices if the dump was cut off.
+struct Dump<R> {
+	input: R,
+	/// Whether the first line opened an array. Files with only the records have no
+	/// brackets, so nothing tells whether they are complete.
+	is_array: Option<bool>,
+	is_closed: bool,
+}
+
+impl<R: BufRead> Dump<R> {
+	fn new(input: R) -> Self {
+		Self {
+			input,
+			is_array: None,
+			is_closed: false,
+		}
+	}
+
+	/// Puts the next batch into `lines`, or returns false at the end. The last batch
+	/// of a dump that was cut off is an error, because if it were stored, the next
+	/// run would pass over the rest of it.
+	fn batch(&mut self, lines: &mut Vec<u8>) -> Result<bool> {
+		lines.clear();
+		let mut found = 0;
+		while found < BATCH && self.input.read_until(b'\n', lines)? > 0 {
+			found += 1;
+		}
+		let text = lines.trim_ascii();
+		let is_array = *self.is_array.get_or_insert_with(|| {
+			text.split(|&byte| byte == b'\n')
+				.next()
+				.is_some_and(is_open)
+		});
+		if let Some(last) = text.rsplit(|&byte| byte == b'\n').next()
+			&& !text.is_empty()
+		{
+			self.is_closed = last.trim_ascii() == b"]";
+		}
+		let is_last = found < BATCH || !lines.ends_with(b"\n");
+		if is_array && is_last && !self.is_closed {
+			bail!(
+				"the dump was cut off: it ends without the bracket that closes it. The batches \
+				before its end are stored. Run the load again with the complete dump"
+			);
+		}
+		Ok(found > 0)
+	}
+}
+
+fn is_open(line: &[u8]) -> bool {
+	line.trim_ascii() == b"["
 }
 
 /// Keeps [`finish_load`](crate::finish_load) out while the session loads. Every
@@ -181,7 +228,10 @@ async fn lock(db: &mut PgConnection) -> Result<()> {
 		.bind(LOAD_LOCK)
 		.fetch_one(db)
 		.await?;
-	ensure!(locked, "the store is being finished after a load");
+	ensure!(
+		locked,
+		"the store is being finished after a load, or being installed"
+	);
 	Ok(())
 }
 
@@ -355,6 +405,55 @@ fn work(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// The number of lines in each batch, and whether the input was accepted.
+	fn batches(input: &[u8]) -> (Vec<usize>, bool) {
+		let (mut dump, mut lines, mut sizes) = (Dump::new(input), Vec::new(), Vec::new());
+		loop {
+			match dump.batch(&mut lines) {
+				Ok(true) => sizes.push(lines.split_inclusive(|&byte| byte == b'\n').count()),
+				Ok(false) => return (sizes, true),
+				Err(error) => {
+					assert!(error.to_string().contains("cut off"));
+					return (sizes, false);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn the_end_of_a_dump_that_was_cut_off_is_not_a_batch() {
+		let records = |count| "{},\n".repeat(count);
+		for (input, sizes, is_accepted) in [
+			(String::new(), vec![], true),
+			("[\n]\n".into(), vec![2], true),
+			("[\n{}\n]".into(), vec![3], true),
+			(format!("[\n{}]\n\n", records(10)), vec![13], true),
+			(format!("[\n{}]\n", records(BATCH)), vec![BATCH, 2], true),
+			(format!("[\n{}]\n", records(BATCH - 2)), vec![BATCH], true),
+			(format!("[\r\n{}]\r\n", records(1)), vec![3], true),
+			// Cut between two records, in one, and at the end of a batch.
+			("[\n".into(), vec![], false),
+			(format!("[\n{}", records(10)), vec![], false),
+			(format!("[\n{}{{\"a\"", records(10)), vec![], false),
+			(format!("[\n{}", records(BATCH)), vec![BATCH], false),
+			(format!("[\n{}", records(BATCH - 1)), vec![BATCH], false),
+			(format!("[\n{}{{", records(BATCH - 2)), vec![], false),
+			// Only records, without the brackets.
+			(records(10), vec![10], true),
+			(records(BATCH + 1), vec![BATCH, 1], true),
+			("{}".into(), vec![1], true),
+		] {
+			let start = &input[..input.len().min(20)];
+			let found = batches(input.as_bytes());
+			assert_eq!(
+				found,
+				(sizes, is_accepted),
+				"{} bytes: {start:?}",
+				input.len()
+			);
+		}
+	}
 
 	#[test]
 	fn a_disk_is_checked_without_a_server() {

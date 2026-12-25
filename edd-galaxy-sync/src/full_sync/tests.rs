@@ -126,10 +126,23 @@ async fn handoff_then_maintenance_preserves_capture_and_advances_the_chain() -> 
 		SystemTime::now(),
 	)?])?;
 	drop(queue);
-	assert!(prepare(&guard, &url, Input::Stdin(2)).await.is_err());
+	assert!(
+		prepare(&guard, &url, Input::Stdin(2))
+			.await
+			.unwrap_err()
+			.to_string()
+			.contains("contiguous")
+	);
 	assert!(!root.join(PIN).exists());
 	baseline::lock(&mut db).await?;
-	assert!(prepare(&guard, &url, Input::Stdin(1)).await.is_err());
+	assert!(
+		prepare(&guard, &url, Input::Stdin(1))
+			.await
+			.unwrap_err()
+			.to_string()
+			.contains("another full sync")
+	);
+	check_claim_restart(&mut db, root, &manifest, &intake).await?;
 	db.close().await?;
 	prepare(&guard, &url, Input::Stdin(1)).await?;
 	assert_eq!(storage::ack(root)?, 0);
@@ -271,5 +284,47 @@ async fn full_sync_captures_loads_replays_and_reuses_the_sealed_snapshot() -> Re
 	);
 	db.close().await?;
 	pg.stop().await?;
+	Ok(())
+}
+
+async fn check_claim_restart(
+	db: &mut PgConnection,
+	root: &Path,
+	manifest: &Artifact,
+	intake: &str,
+) -> Result<()> {
+	// Simulate interruptions on either side of the database claim.
+	let mut trial = db.begin().await?;
+	let pin = prepare_stdin(root, &mut trial, intake.to_owned(), 1).await?;
+	trial.rollback().await?;
+	assert_eq!(
+		pin.identity()?,
+		prepare_stdin(root, db, intake.to_owned(), 1)
+			.await?
+			.identity()?
+	);
+	assert!(!root.join(CONFIG_FILE).exists());
+	let other = tempfile::tempdir()?;
+	atomic(&other.path().join("baseline-manifest.json"), manifest)?;
+	assert!(
+		prepare_stdin(other.path(), db, intake.to_owned(), 1)
+			.await
+			.err()
+			.unwrap()
+			.to_string()
+			.contains("another root")
+	);
+	let mut changed = manifest.clone();
+	changed.etag = "\"another\"".into();
+	atomic(&root.join("baseline-manifest.json"), &changed)?;
+	assert!(
+		prepare_stdin(root, db, intake.to_owned(), 1)
+			.await
+			.err()
+			.unwrap()
+			.to_string()
+			.contains("manifest")
+	);
+	atomic(&root.join("baseline-manifest.json"), manifest)?;
 	Ok(())
 }

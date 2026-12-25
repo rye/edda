@@ -86,8 +86,11 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			println!("{loaded:?}");
 			if every <= 1 && loaded.rejected == 0 {
 				eprintln!(
-					"If the dump was complete and no earlier run rejected a record, go on with:\n  \
-					eddington galaxy-store finish --expect-batches {}",
+					"Go on with this, if no run of this load rejected a record or had an input that \
+					failed, such as a gzip that did not exit with 0:\n  \
+					eddington galaxy-store finish --expect-batches {}\n\
+					If one did, records can be missing that another run does not add. Drop the \
+					schema and load the dump again; ops/galaxy-import/README.md explains it.",
 					loaded.skipped + loaded.batches
 				);
 			}
@@ -155,6 +158,11 @@ impl Finish {
 			"cannot find the disk of the server; give a path on it with --database-volume",
 		)?;
 		if disk.is_none() {
+			ensure!(
+				self.batches.is_none(),
+				"this machine does not have the data_directory of the server, so its free space \
+				cannot be checked; give a path on its disk with --database-volume"
+			);
 			eprintln!("The server is on another machine, so its free space is not checked.");
 		}
 		Ok(disk)

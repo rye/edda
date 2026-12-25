@@ -172,8 +172,7 @@ one. A first load goes directly into empty tables and builds the indexes
 afterward. It needs about 170 GiB, and it stops when less than 50 GiB is free.
 The commands need `DATABASE_URL` with the owner of the database.
 
-1. Check the dump. The loader only sees the end of its input, so it cannot tell a
-   complete dump from one that was cut off.
+1. Check that the dump is complete.
 
    ```sh
    gzip -t galaxy.json.gz
@@ -187,20 +186,38 @@ The commands need `DATABASE_URL` with the owner of the database.
    gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/eddington" galaxy-store load 6
    ```
 
-   At the end it prints a summary such as this one, and the pipeline must exit
-   with status 0:
+   At the end it prints a summary such as this one, and the pipeline exits with
+   status 0:
 
    ```text
    Loaded { skipped: 0, batches: 37000, systems: 184990000, rejected: 0 }
    ```
 
    If the load is interrupted, run it again with the same file. It passes over the
-   batches that are stored and counts them as `skipped`. `rejected` counts only the
-   records of this run, and the store does not remember the rejects of earlier
-   runs. Check that every run printed no rejected record, also those that were
-   interrupted. Each is a line on standard error that starts with `batch`.
+   batches that are stored and counts them as `skipped`, without comparing them
+   with the file. So a clean last run does not repair what an earlier one stored.
+   Check **every** run, also those that were interrupted:
 
-3. When the load has ended and nothing was rejected, finish the store.
+   - It rejected no record. `rejected` counts only the records of one run. Each
+     rejected record is also a line on standard error that starts with `batch`.
+   - Its input did not end early. The load refuses a dump that ends without its
+     closing `]` and does not store the incomplete last batch, so it can go on
+     with the complete file. It cannot notice this for a file with only the
+     records, and loaders from before this check did not notice it at all. For
+     those, every run whose `gzip` or other source failed or was stopped can have
+     stored an incomplete batch, even if nothing was rejected.
+
+   If a run did not pass, or you are not sure, the store can lack systems that
+   another run does not add. Rebuild it. This deletes everything in the `galaxy`
+   schema, so do it only for a store that you are loading for the first time:
+
+   ```sql
+   DROP SCHEMA galaxy CASCADE;
+   ```
+
+   Then load the whole dump again.
+
+3. When the load has ended and every run passed, finish the store.
    `--expect-batches` is `skipped` + `batches` from the last summary:
 
    ```sh
@@ -235,7 +252,8 @@ FROM pg_stat_progress_create_index;
   find the session with
   `SELECT pid, state, query FROM pg_stat_activity WHERE application_name = 'edd-galaxy-store'`
   and use `pg_terminate_backend(pid)`.
-- **A load that is running:** a load and a finish refuse to run at the same time.
+- **A load that is running:** a load refuses to run at the same time as a finish or
+  the first `install`, and the other way around.
   Loaders from before this check don't hold the lock. `finish --expect-batches`
   recognizes them by the name of their sessions or by what they write, and checks
   the batches again at the end. Let such a load end before you finish the store
@@ -245,7 +263,14 @@ FROM pg_stat_progress_create_index;
   vacuum. It does not check during a step, so watch the disk if little more than
   that is free. `--database-volume` is any existing path on the disk of the
   server, for example a mount point. Without it the command asks the server for
-  `data_directory`, which needs a superuser or `pg_read_all_settings`.
+  `data_directory`, which needs a superuser or `pg_read_all_settings`. With
+  `--expect-batches` it refuses to start if it cannot measure the free space.
+- **Another version:** it changes nothing if the program that loaded the tables
+  lacked a change to them that this one needs. Finish the store with the program
+  that loaded it, or load the original dump into a fresh database. Running a
+  new loader over old batches would skip them.
+- **Between attempts:** leave `install`, `migrate` and index creation until the
+  load is complete. Building indexes between attempts prevents resuming.
 - **Memory:** with `--expect-batches` an index build uses up to 256 MiB and two
   extra processes, which suits a host with 4 GiB.
 

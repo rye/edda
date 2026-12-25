@@ -55,7 +55,7 @@ pub(super) enum Command {
 	FullSync,
 	/// Finish an externally verified full load, then run maintenance alongside an existing listener.
 	Handoff {
-		/// Affirm verified EOF, zero rejects and this total count of unsampled batches.
+		/// Affirm verified EOF, no failed upstream pipes or rejects on any run, and this total count of unsampled batches.
 		#[arg(long, value_parser = clap::value_parser!(i64).range(1..))]
 		verified_batches: i64,
 		/// Drain queued messages and perform just one maintenance cycle.

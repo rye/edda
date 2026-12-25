@@ -63,7 +63,7 @@ def performance_tests():
     # server. Nextest reuses the build of the test lane.
     selected = ['package(edd-galaxy-sync) and (test(/^performance::tests::/) or test(/^full_sync::tests::/) or binary(performance_cli))',
                 'package(edd-runtime) and binary(backup_review)',
-                'package(edd-galaxy-store) and binary(postgres) and test(/finish/)']
+                'package(edd-galaxy-store) and binary(postgres) and (test(/finish/) or test(=a_load_goes_on_where_it_stopped))']
     run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast',
         '--run-ignored', 'only', '--test-threads', '2',
         '-E', ' or '.join(f'({part})' for part in selected))

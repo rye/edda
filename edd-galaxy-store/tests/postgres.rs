@@ -1298,6 +1298,12 @@ async fn only_a_complete_load_is_finished() -> Result<()> {
 	assert!(refusal(&mut db, 3, None).await.contains("no batch"));
 	assert!(refusal(&mut db, 0, None).await.contains("at least 1"));
 
+	// The end of a dump that was cut off is not stored, so another run can add it.
+	let cut = &dump[..dump.len() / 20];
+	let cut = load(&database.options(), cut, 1, 1, None).await;
+	assert!(cut.unwrap_err().to_string().contains("cut off"));
+	assert!(refusal(&mut db, 1, None).await.contains("no batch"));
+
 	// A sample has the first and the third batch.
 	let sample = load(&database.options(), &dump[..], 2, 2, None).await?;
 	assert_eq!(sample.batches, 2);
@@ -1309,6 +1315,16 @@ async fn only_a_complete_load_is_finished() -> Result<()> {
 	let full = Disk::new(std::env::temp_dir(), u64::MAX);
 	let refused = refusal(&mut db, 3, Some(&full)).await;
 	assert!(refused.contains("have to stay free"), "{refused}");
+	assert!(!has_keys(&mut db).await?, "nothing was built");
+
+	// An older program would have loaded tables without the last change.
+	sqlx::raw_sql("DELETE FROM galaxy.migration WHERE version = 78")
+		.execute(&mut db)
+		.await?;
+	assert!(refusal(&mut db, 3, None).await.contains("[78]"));
+	sqlx::raw_sql("INSERT INTO galaxy.migration (version) VALUES (78)")
+		.execute(&mut db)
+		.await?;
 	assert!(!has_keys(&mut db).await?, "nothing was built");
 
 	// A step fails, and the next time goes on with it.
@@ -1390,8 +1406,12 @@ async fn a_load_and_its_finish_keep_each_other_out() -> Result<()> {
 	assert!(
 		refusal(&mut db, 1, None)
 			.await
-			.contains("a load or another")
+			.contains("a load, an install")
 	);
+	for refused in [install(&mut db).await, create_indexes(&mut db).await] {
+		let refused = refused.unwrap_err().to_string();
+		assert!(refused.contains("a load, an install"), "{refused}");
+	}
 	assert!(!has_keys(&mut db).await?);
 	drop(output);
 	let loaded = loading.join().unwrap()?;

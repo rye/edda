@@ -1,0 +1,85 @@
+//! Checks of a prepared extract that need no database.
+use crate::{BroadChunkKind, import::ExtractSelection, projection};
+use anyhow::{Context, Result, ensure};
+use edd_prepared_source::{QuarantineSummary, read_manifest};
+use serde_json::Value;
+use std::path::Path;
+
+/// The manifest and the values that identify its artifact in the catalog. The
+/// records themselves are checked while they are merged.
+pub(crate) struct PreparedExtract {
+	pub(crate) manifest: Value,
+	pub(crate) quarantine: Option<QuarantineSummary>,
+	pub(crate) provider: String,
+	/// SHA-256 of the upstream source.
+	pub(crate) source: String,
+	/// SHA-256 of `systems.jsonl`.
+	pub(crate) output: String,
+	pub(crate) revision: i32,
+	pub(crate) families: Value,
+	pub(crate) snapshot: String,
+}
+impl PreparedExtract {
+	pub(crate) fn read(
+		directory: &Path,
+		selection: Option<&ExtractSelection>,
+		broad: Option<BroadChunkKind>,
+	) -> Result<Self> {
+		let metadata = read_manifest(directory)?;
+		if let Some(selection) = selection {
+			ensure!(
+				metadata.sha256() == selection.manifest_sha256,
+				"prepared source manifest changed"
+			);
+		}
+		let manifest = metadata.into_value();
+		let quarantine = if broad.is_none() {
+			edd_prepared_source::manifest_quarantine(&manifest)?
+		} else {
+			None
+		};
+		if let Some(summary) = &quarantine {
+			edd_prepared_source::verify_quarantine(directory, summary, &|| Ok(()))?;
+		}
+		ensure!(
+			(manifest["format_version"] == 1
+				|| manifest["format_version"] == 2
+				|| quarantine.is_some())
+				&& (quarantine.is_some() || manifest["source_scan_complete"] == broad.is_none()),
+			"unsupported or unfinished extract"
+		);
+		ensure!(
+			manifest["coverage"]["status"] == "partial",
+			"prototype accepts explicitly partial extracts only"
+		);
+		let provider = manifest["source"]
+			.as_str()
+			.context("missing provider")?
+			.to_owned();
+		ensure!(
+			matches!(provider.as_str(), "edsm" | "spansh"),
+			"unsupported provider"
+		);
+		let source = digest(&manifest, "source_sha256").context("missing source digest")?;
+		let output = digest(&manifest, "output_sha256").context("missing output digest")?;
+		for digest in [&source, &output] {
+			ensure!(
+				digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
+				"invalid artifact digest"
+			);
+		}
+		Ok(Self {
+			quarantine,
+			revision: projection::revision(&manifest)?,
+			families: projection::families(&manifest)?,
+			snapshot: projection::snapshot_key(&source, &manifest)?,
+			provider,
+			source,
+			output,
+			manifest,
+		})
+	}
+}
+fn digest(manifest: &Value, key: &str) -> Option<String> {
+	manifest[key].as_str().map(str::to_owned)
+}

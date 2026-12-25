@@ -1,8 +1,76 @@
+use crate::import::DetailTier;
 use anyhow::{Result, ensure};
 use edd_domain::{SystemAddress, SystemObservation};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
-pub(crate) type CoverageDraft = (&'static str, &'static str, Value, Value);
+
+/// What one import can say about one tier of one system.
+#[derive(Debug, PartialEq)]
+pub(crate) struct CoverageDraft {
+	tier: &'static str,
+	/// `complete`, `partial` or `unhydrated`.
+	status: &'static str,
+	fields: Value,
+	reasons: Vec<&'static str>,
+}
+impl CoverageDraft {
+	fn degrade(&mut self, reason: &'static str) {
+		if self.status == "complete" {
+			self.status = "partial";
+		}
+		self.reasons.push(reason);
+	}
+	fn is_system(&self) -> bool {
+		self.tier == "system_coordinates"
+	}
+}
+
+/// The properties of an import that limit the coverage of all its systems.
+pub(crate) struct ImportScope<'a> {
+	pub(crate) tier: DetailTier,
+	/// Sorted JSON list with `system`, `body` or both.
+	pub(crate) families: &'a Value,
+	/// The source had records that could not be normalized.
+	pub(crate) quarantined: bool,
+	/// The input is one part of a source that has not been read to its end.
+	pub(crate) chunk: bool,
+}
+impl ImportScope<'_> {
+	/// `unresolved_bodies` says that bodies without a game identity were left out of
+	/// `system`.
+	pub(crate) fn drafts(
+		&self,
+		system: &SystemObservation,
+		unresolved_bodies: bool,
+	) -> Result<Vec<CoverageDraft>> {
+		let mut drafts = classify(system)?;
+		drafts.retain(|draft| self.covers(draft));
+		for draft in &mut drafts {
+			if self.quarantined {
+				draft.degrade("source_records_quarantined");
+			}
+			if self.chunk {
+				draft.degrade("bounded_source_chunk");
+			}
+			if unresolved_bodies && !draft.is_system() {
+				draft.degrade("unresolved_body_identity");
+			}
+		}
+		Ok(drafts)
+	}
+	fn covers(&self, draft: &CoverageDraft) -> bool {
+		let tier = match self.tier {
+			DetailTier::SystemCoordinates => draft.is_system(),
+			DetailTier::BodyDetails => draft.tier != "body_materials",
+			DetailTier::BodyMaterials => true,
+		};
+		let family = if draft.is_system() { "system" } else { "body" };
+		tier && self
+			.families
+			.as_array()
+			.is_some_and(|families| families.iter().any(|f| f == family))
+	}
+}
 
 /// # Errors
 ///
@@ -15,29 +83,26 @@ pub async fn catalog_generation(db: &mut PgConnection) -> Result<i64> {
 	)
 }
 
-pub(crate) fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>> {
-	let mut drafts = vec![(
-		"system_coordinates",
-		if system.position_ly.is_some() {
-			"complete"
+fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>> {
+	let located = system.position_ly.is_some();
+	let mut drafts = vec![CoverageDraft {
+		tier: "system_coordinates",
+		status: if located { "complete" } else { "unhydrated" },
+		fields: json!(["public_identity", "coordinates"]),
+		reasons: if located {
+			vec![]
 		} else {
-			"unhydrated"
+			vec!["source_coordinates_unknown"]
 		},
-		json!(["public_identity", "coordinates"]),
-		if system.position_ly.is_some() {
-			json!([])
-		} else {
-			json!(["source_coordinates_unknown"])
-		},
-	)];
+	}];
 	let Some(bodies) = &system.bodies else {
 		for tier in ["body_details", "body_materials"] {
-			drafts.push((
+			drafts.push(CoverageDraft {
 				tier,
-				"unhydrated",
-				json!([]),
-				json!(["source_body_list_unknown"]),
-			));
+				status: "unhydrated",
+				fields: json!([]),
+				reasons: vec!["source_body_list_unknown"],
+			});
 		}
 		return Ok(drafts);
 	};
@@ -70,14 +135,14 @@ pub(crate) fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>>
 	{
 		materials.push("unresolved_material_keys");
 	}
-	drafts.push((
-		"body_details",
-		if details.is_empty() {
+	drafts.push(CoverageDraft {
+		tier: "body_details",
+		status: if details.is_empty() {
 			"complete"
 		} else {
 			"partial"
 		},
-		json!([
+		fields: json!([
 			"body_identity",
 			"name",
 			"body_type",
@@ -87,18 +152,18 @@ pub(crate) fn classify(system: &SystemObservation) -> Result<Vec<CoverageDraft>>
 			"temperature_k",
 			"parent_chain"
 		]),
-		json!(details),
-	));
-	drafts.push((
-		"body_materials",
-		if materials.is_empty() {
+		reasons: details,
+	});
+	drafts.push(CoverageDraft {
+		tier: "body_materials",
+		status: if materials.is_empty() {
 			"complete"
 		} else {
 			"partial"
 		},
-		json!(["raw_material_composition"]),
-		json!(materials),
-	));
+		fields: json!(["raw_material_composition"]),
+		reasons: materials,
+	});
 	Ok(drafts)
 }
 
@@ -111,7 +176,13 @@ pub(crate) async fn record(
 	drafts: Vec<CoverageDraft>,
 	source_quarantined: bool,
 ) -> Result<()> {
-	for (tier, status, fields, reasons) in drafts {
+	for CoverageDraft {
+		tier,
+		status,
+		fields,
+		reasons,
+	} in drafts
+	{
 		sqlx::query("INSERT INTO edda_catalog.source_system_coverage(artifact_key,system_id,tier,status,fields,reasons,selection_policy,completed_at,retained_generation,earliest_observed_at,latest_observed_at,unknown_observation_times) SELECT $1,$2,$3,$4,$5,$6,'exact-source-system-fields-v1',clock_timestamp(),$7,CASE WHEN $3='system_coordinates' THEN ($8::text)::timestamptz ELSE min(o.observed_at) END,CASE WHEN $3='system_coordinates' THEN ($8::text)::timestamptz ELSE max(o.observed_at) END,CASE WHEN $3='system_coordinates' THEN CASE WHEN $8::text IS NULL THEN 1 ELSE 0 END ELSE count(*) FILTER(WHERE o.observed_at IS NULL) END FROM edda_catalog.body_catalog b JOIN edda_catalog.body_observation o ON o.body_id=b.id WHERE b.system_id=$2 AND o.artifact_key=$1 ON CONFLICT(artifact_key,system_id,tier) DO UPDATE SET status=EXCLUDED.status,fields=EXCLUDED.fields,reasons=EXCLUDED.reasons,selection_policy=EXCLUDED.selection_policy,completed_at=EXCLUDED.completed_at,retained_generation=EXCLUDED.retained_generation,earliest_observed_at=EXCLUDED.earliest_observed_at,latest_observed_at=EXCLUDED.latest_observed_at,unknown_observation_times=EXCLUDED.unknown_observation_times")
             .bind(artifact).bind(system).bind(tier).bind(status).bind(sqlx::types::Json(fields)).bind(sqlx::types::Json(reasons)).bind(generation).bind(position_observed_at).execute(&mut *db).await?;
 		if source_quarantined {
@@ -161,4 +232,139 @@ pub async fn coverage_for_system(
 		json!({"system_address":address,"catalog_generation":generation,"status":if entries.is_empty(){"unhydrated"}else{"partial"},"source_tiers":entries,"has_more":truncated,
         "interpretation":"complete applies only to declared fields from this source's explicit system scope; no regional completeness or game-wide absence claim"}),
 	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn system(bodies: &Value) -> SystemObservation {
+		serde_json::from_value(json!({
+			"provider": "spansh",
+			"system_address": "42",
+			"name": "Synthetic",
+			"position_ly": {"x": 0.0, "y": 0.0, "z": 0.0},
+			"bodies": bodies,
+		}))
+		.unwrap()
+	}
+	fn complete_body() -> Value {
+		json!([{
+			"game_body_id": 1,
+			"name": "Synthetic 1",
+			"body_type": "Planet",
+			"sub_type": "Rocky body",
+			"landable": true,
+			"arrival_distance_ls": 10.0,
+			"surface_temperature_k": 200.0,
+			"parents": [],
+			"material_percent": {"iron": 20.0},
+		}])
+	}
+	fn summary(
+		scope: &ImportScope,
+		system: &SystemObservation,
+		unresolved_bodies: bool,
+	) -> Vec<(&'static str, &'static str, Vec<&'static str>)> {
+		scope
+			.drafts(system, unresolved_bodies)
+			.unwrap()
+			.into_iter()
+			.map(|draft| (draft.tier, draft.status, draft.reasons))
+			.collect()
+	}
+
+	#[test]
+	fn a_whole_source_leaves_complete_tiers_complete() {
+		let scope = ImportScope {
+			tier: DetailTier::BodyMaterials,
+			families: &json!(["body", "system"]),
+			quarantined: false,
+			chunk: false,
+		};
+		assert_eq!(
+			summary(&scope, &system(&complete_body()), false),
+			[
+				("system_coordinates", "complete", vec![]),
+				("body_details", "complete", vec![]),
+				("body_materials", "complete", vec![]),
+			]
+		);
+		assert_eq!(
+			summary(&scope, &system(&complete_body()), true),
+			[
+				("system_coordinates", "complete", vec![]),
+				("body_details", "partial", vec!["unresolved_body_identity"]),
+				(
+					"body_materials",
+					"partial",
+					vec!["unresolved_body_identity"]
+				),
+			]
+		);
+	}
+
+	#[test]
+	fn reasons_add_up_and_never_raise_an_unhydrated_tier() {
+		let scope = ImportScope {
+			tier: DetailTier::BodyDetails,
+			families: &json!(["body", "system"]),
+			quarantined: true,
+			chunk: true,
+		};
+		assert_eq!(
+			summary(&scope, &system(&Value::Null), false),
+			[
+				(
+					"system_coordinates",
+					"partial",
+					vec!["source_records_quarantined", "bounded_source_chunk"]
+				),
+				(
+					"body_details",
+					"unhydrated",
+					vec![
+						"source_body_list_unknown",
+						"source_records_quarantined",
+						"bounded_source_chunk"
+					]
+				),
+			]
+		);
+	}
+
+	#[test]
+	fn tier_and_families_select_the_drafts() {
+		let system = system(&complete_body());
+		for (tier, families, expected) in [
+			(
+				DetailTier::SystemCoordinates,
+				json!(["body", "system"]),
+				vec!["system_coordinates"],
+			),
+			(
+				DetailTier::BodyMaterials,
+				json!(["system"]),
+				vec!["system_coordinates"],
+			),
+			(
+				DetailTier::BodyDetails,
+				json!(["body"]),
+				vec!["body_details"],
+			),
+			(DetailTier::SystemCoordinates, json!(["body"]), vec![]),
+		] {
+			let scope = ImportScope {
+				tier,
+				families: &families,
+				quarantined: false,
+				chunk: false,
+			};
+			let tiers = summary(&scope, &system, false)
+				.into_iter()
+				.map(|(tier, ..)| tier)
+				.collect::<Vec<_>>();
+			assert_eq!(tiers, expected);
+		}
+	}
 }

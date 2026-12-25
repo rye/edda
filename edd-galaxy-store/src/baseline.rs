@@ -8,12 +8,17 @@ use sqlx::PgConnection;
 /// # Errors
 /// Returns an error if another bootstrap is running or the database is unavailable.
 pub async fn lock(db: &mut PgConnection) -> Result<()> {
-	ensure!(
-		sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock(3671360037)")
-			.fetch_one(db)
-			.await?,
-		"another full sync is preparing this database"
-	);
+	let start = std::time::Instant::now();
+	while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock(3671360037)")
+		.fetch_one(&mut *db)
+		.await?
+	{
+		ensure!(
+			start.elapsed() < crate::schema::PATIENCE,
+			"another full sync is preparing this database. Check pg_stat_activity for edd-spansh-maintain and wait for the previous session to exit"
+		);
+		tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+	}
 	Ok(())
 }
 

@@ -666,6 +666,8 @@ operations](../ops/galaxy-import/README.md#load-a-complete-dump-into-empty-table
 Use `galaxy handoff` only for a full, unsampled `galaxy-store load` against a
 fresh database. Keep the original listener running. Its initialized, galaxy-wide
 root must contain the pinned full gzip manifest as `baseline-manifest.json`.
+Use the metadata pinned for the actual download. A newer budget anchor or
+fresh inspection of a rotating URL cannot identify an older download.
 Use the same database owner and local PostgreSQL volume throughout.
 
 **Check the original pipeline first.** Verify the strong ETag, compressed length,
@@ -688,8 +690,11 @@ cargo run --release -- galaxy --root "$ROOT" --database-volume "$VOLUME" \
 
 The command pins the operator's assertion in the root and database, verifies
 batch continuity, runs the finish step, measures the newest stored system time
-at or before publication, and anchors the existing maintenance chain. It keeps
-50 GiB free by default on the spool and database volumes. Set
+at or before publication, and anchors the existing maintenance chain. It checks for
+50 GiB free by default on the spool and database volumes before setup and
+publication, and on the database volume between large finishing steps. A
+single step can cross the floor. A restarted listener inherits the budget
+once it has been saved for publication. Set
 `--disk-reserve-bytes` before `handoff` to choose another floor. An existing
 conflicting storage budget stops the handoff.
 
@@ -697,7 +702,9 @@ conflicting storage budget stops the handoff.
 to stay in the foreground and keep both running. A successful baseline can
 still have a gap until a newer rolling snapshot overlaps the start of capture.
 Check `galaxy --root "$ROOT" status --spansh-coverage` and the listener's
-capture log. Repeat the same command after interruption. Keep the pin, manifest,
+capture log. After interruption, wait for the old `edd-spansh-maintain`
+session to disappear from `pg_stat_activity` and repeat the same command
+with the same build. Keep the pin, manifest,
 queue and database together. Once handed off, ordinary `galaxy maintain` also
 works with this root. Run only one maintenance process.
 

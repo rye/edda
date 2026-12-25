@@ -85,10 +85,7 @@ enum State {
 pub(crate) async fn open(a: &Artifact, loopback: bool, max_record_bytes: usize) -> Result<Stream> {
 	a.validate(loopback)?;
 	ensure!(a.encoding == "gzip", "only a gzip dump can be streamed");
-	ensure!(
-		(1..=256 * 1024 * 1024).contains(&max_record_bytes),
-		"invalid record bound"
-	);
+	parser::check_record_bound(max_record_bytes)?;
 	let client = client(loopback)?;
 	let body = request_range(&client, a, 0).await?.bytes_stream();
 	let source = a.clone();

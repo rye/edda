@@ -48,6 +48,22 @@ pub(super) struct Cli {
 	#[command(subcommand)]
 	pub(super) command: Command,
 }
+
+impl Cli {
+	fn coverage_detail(&self) -> Result<Option<coverage::Detail>> {
+		// Clap counts the values of each occurrence, and collects those of all.
+		let values = self.coverage_detail.as_deref().map(<[f64; 3]>::try_from);
+		let values = values
+			.transpose()
+			.context("--coverage-detail needs three values and can be given only once")?;
+		Ok(values.map(|[x, z, half_extent_ly]| coverage::Detail {
+			x,
+			z,
+			half_extent_ly,
+		}))
+	}
+}
+
 #[derive(Subcommand)]
 pub(super) enum Command {
 	/// Capture EDDN, stream a full baseline into a fresh database and maintain it.
@@ -490,7 +506,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		storage_retry_seconds,
 	} = c.command
 	{
-		let (mut config, directory) = if c.no_config {
+		let (config, directory) = if c.no_config {
 			None
 		} else {
 			edd_config::shared_application_table::<edd_eddn::Config>(
@@ -500,7 +516,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			)?
 		}
 		.unwrap_or_default();
-		config.rebase(&directory);
+		let mut config = config.rebased(&directory);
 		let listen = matches
 			.subcommand_matches("listen")
 			.expect("listen subcommand");
@@ -529,15 +545,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			.await
 			.context(CaptureStopped);
 	}
-	let coverage_detail = c.coverage_detail.as_deref().map(|values| {
-		let [x, z, half_extent_ly] =
-			<[f64; 3]>::try_from(values).expect("clap requires three values");
-		coverage::Detail {
-			x,
-			z,
-			half_extent_ly,
-		}
-	});
+	let coverage_detail = c.coverage_detail()?;
 	let report_config = reporting::Config::new(
 		c.database_volume_path
 			.clone()
@@ -683,10 +691,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			input,
 			max_record_bytes,
 		} => {
-			ensure!(
-				(1..=256 * 1024 * 1024).contains(&max_record_bytes),
-				"invalid record bound"
-			);
+			parser::check_record_bound(max_record_bytes)?;
 			let mut systems = 0u64;
 			let mut bodies = 0u64;
 			let mut stations = 0u64;
@@ -1112,4 +1117,23 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		}
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn coverage_detail_takes_three_values_once() -> Result<()> {
+		let parse = |occurrences: usize| {
+			let detail = ["--coverage-detail", "-1", "2", "3"].repeat(occurrences);
+			Cli::try_parse_from([&["sync"], &*detail, &["init"]].concat())
+		};
+		assert!(parse(0)?.coverage_detail()?.is_none());
+		let detail = parse(1)?.coverage_detail()?.context("a detail")?;
+		assert_eq!((detail.x, detail.z, detail.half_extent_ly), (-1., 2., 3.));
+		let error = parse(2)?.coverage_detail().unwrap_err();
+		assert!(error.to_string().contains("only once"));
+		Ok(())
+	}
 }

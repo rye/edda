@@ -962,10 +962,7 @@ async fn retry_rejected(
 	guard: &ResourceGuard,
 ) -> Result<()> {
 	let limit = StorageLimit::load(root)?;
-	ensure!(
-		(1..=256 * 1024 * 1024).contains(&max),
-		"invalid record bound"
-	);
+	parser::check_record_bound(max)?;
 	let _guard = lock(root, "worker.lock")?;
 	let mut writer = projection::writer(db(url).await?).await?;
 	for e in fs::read_dir(root.join("rejected"))? {

@@ -6,10 +6,10 @@ mod lease;
 pub(crate) use lease::{Fence, Fenced};
 
 use crate::{
-	MonthMode, ResourceGuard, atomic, db, gaps, is_clean_import_stop, live, lock, performance,
-	reporting, scope, spansh_chain, spool,
+	MonthMode, ResourceGuard, atomic, db, gaps, is_clean_import_stop, live, lock, parser,
+	performance, reporting, scope, spansh_chain, spool,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use cycle::{MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_snapshot};
 use futures_util::FutureExt;
@@ -72,16 +72,19 @@ impl Default for Settings {
 
 impl Settings {
 	/// Resolve a configured root relative to its TOML file.
-	pub fn rebase(&mut self, directory: &Path) {
+	#[must_use]
+	pub fn rebased(mut self, directory: &Path) -> Self {
 		if !self.root.as_os_str().is_empty() {
 			self.root = directory.join(&self.root);
 		}
+		self
 	}
 
 	/// Check settings that do not depend on the root or database.
 	///
 	/// # Errors
-	/// Returns an error if the interval, retention, root or tier policy is invalid.
+	/// Returns an error if the interval, retention, root, tier policy or record bound is
+	/// invalid.
 	pub fn validate(&self) -> Result<()> {
 		ensure!(
 			(3600..=604_800).contains(&self.interval_seconds),
@@ -99,7 +102,7 @@ impl Settings {
 			!self.bootstrap_month || !self.allow_full,
 			"month bootstrap and full snapshot download are mutually exclusive"
 		);
-		Ok(())
+		parser::check_record_bound(self.max_record_bytes).context("max_record_bytes")
 	}
 }
 

@@ -19,7 +19,7 @@ pub use listener::{CaptureStatus, Listener, Sink, Snapshot};
 pub use wire::decompress;
 pub use writer::Quarantine;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_ENDPOINT: &str = "tcp://eddn.edcd.io:9500";
 pub const DEFAULT_QUEUE_BYTES: u64 = 10_737_418_240;
@@ -57,10 +57,14 @@ impl Config {
 	pub fn storage_patience(&self) -> std::time::Duration {
 		std::time::Duration::from_secs(self.storage_retry_seconds)
 	}
-	pub fn rebase(&mut self, directory: &std::path::Path) {
+
+	/// Resolve a configured spool root relative to its TOML file.
+	#[must_use]
+	pub fn rebased(mut self, directory: &Path) -> Self {
 		if !self.spool_root.as_os_str().is_empty() {
 			self.spool_root = directory.join(&self.spool_root);
 		}
+		self
 	}
 }
 

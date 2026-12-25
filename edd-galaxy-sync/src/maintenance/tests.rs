@@ -24,6 +24,25 @@ fn the_status_names_the_errors_of_both_parts() {
 	);
 }
 
+#[test]
+fn the_record_bound_is_checked_before_any_work() {
+	let validate = |max_record_bytes| {
+		let settings = Settings {
+			root: "sync".into(),
+			max_record_bytes,
+			..Settings::default()
+		};
+		settings.validate()
+	};
+	for allowed in [1, 256 * 1024 * 1024] {
+		assert!(validate(allowed).is_ok(), "{allowed}");
+	}
+	for refused in [0, 256 * 1024 * 1024 + 1] {
+		let error = format!("{:#}", validate(refused).unwrap_err());
+		assert_eq!(error, "max_record_bytes: invalid record bound", "{refused}");
+	}
+}
+
 #[tokio::test]
 async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	let directory = tempfile::tempdir()?;

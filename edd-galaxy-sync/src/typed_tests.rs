@@ -127,7 +127,7 @@ impl Fixture {
 		.await
 	}
 
-	fn artifact(&self, kind: &str, records: &[Value]) -> Result<Artifact> {
+	pub(crate) fn artifact(&self, kind: &str, records: &[Value]) -> Result<Artifact> {
 		let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
 		if kind == "archive" {
 			for record in records {
@@ -158,7 +158,7 @@ impl Fixture {
 		Ok(artifact)
 	}
 
-	async fn import(&self, artifact: &Artifact) -> Result<()> {
+	pub(crate) async fn import(&self, artifact: &Artifact) -> Result<()> {
 		import_with_shutdown(
 			self.root(),
 			Some(&self.url),
@@ -174,7 +174,7 @@ impl Fixture {
 		.map(|_| ())
 	}
 
-	fn progress(&self, artifact: &Artifact) -> Result<Progress> {
+	pub(crate) fn progress(&self, artifact: &Artifact) -> Result<Progress> {
 		let intake = Scope::ALL.intake();
 		let path = format!("imports/{}-{intake}.json", artifact.id());
 		Progress::load(&self.root().join(path), &intake)
@@ -296,7 +296,7 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 }
 
 /// Lets the database fail, as it would if it were stopped, at one system.
-async fn fail_at(db: &mut PgConnection, number: u64) -> Result<()> {
+pub(crate) async fn fail_at(db: &mut PgConnection, number: u64) -> Result<()> {
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
 		"CREATE FUNCTION public.fail() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'fixture stops here' USING ERRCODE = '57P01'; END $$;
@@ -309,7 +309,7 @@ async fn fail_at(db: &mut PgConnection, number: u64) -> Result<()> {
 	Ok(())
 }
 
-async fn recover(db: &mut PgConnection) -> Result<()> {
+pub(crate) async fn recover(db: &mut PgConnection) -> Result<()> {
 	sqlx::raw_sql("DROP FUNCTION public.fail() CASCADE")
 		.execute(db)
 		.await?;

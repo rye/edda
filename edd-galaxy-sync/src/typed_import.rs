@@ -2,9 +2,16 @@
 //! messages go first between two parts.
 use crate::{
 	ArchiveImport, Artifact, CountedInput, InterruptibleInput, Progress, ResourceGuard,
-	archive_family, budget, check_import_interrupt, checkpoint, decode, download::VerifiedArtifact,
-	observations::Observations, parser, projection::classify, reporting, spansh_chain,
-	storage::atomic, timed_checkpoint,
+	archive_family, budget, check_import_interrupt, checkpoint,
+	contribution::{self, Mark, Measurement},
+	decode,
+	download::VerifiedArtifact,
+	observations::Observations,
+	parser,
+	projection::classify,
+	reporting, spansh_chain,
+	storage::atomic,
+	timed_checkpoint,
 };
 use anyhow::{Result, ensure};
 use edd_eddn::outcomes::Classification;
@@ -54,9 +61,38 @@ pub(crate) struct Import<'a> {
 /// Records that are read and not yet merged.
 #[derive(Default)]
 struct Part {
+	/// The place of the first one in the file.
+	first: u64,
 	lines: Vec<Vec<u8>>,
 	values: Vec<Value>,
 	bytes: usize,
+}
+
+/// How an attempt measures what a rolling dump adds.
+struct Work {
+	/// The time until here is counted.
+	since: Instant,
+	/// Only for rolling dumps.
+	mark: Option<Mark>,
+}
+
+impl Default for Work {
+	fn default() -> Self {
+		Self {
+			since: Instant::now(),
+			mark: None,
+		}
+	}
+}
+
+impl Work {
+	fn spend(&mut self, progress: &mut Progress) {
+		let now = Instant::now();
+		if let Some(measurement) = &mut progress.contribution {
+			measurement.processing += now - self.since;
+		}
+		self.since = now;
+	}
 }
 
 impl Import<'_> {
@@ -78,6 +114,14 @@ impl Import<'_> {
 		let mut progress = merged.clone();
 		let (skip, mut published) = (merged.ordinal, merged.ordinal);
 		let mut cadence = checkpoint::Cadence::time_only(checkpoint::INTERVAL);
+		let mut work = Work::default();
+		if contribution::is_rolling(&self.artifact.kind) {
+			let mark = Mark::load(&mut self.writer, self.artifact);
+			work.mark = Some(self.handle.block_on(mark)?);
+			progress
+				.contribution
+				.get_or_insert_with(|| Measurement::new(self.artifact, skip));
+		}
 		let mut part = Part::default();
 		let accept = |n: u64, value: Value, raw: &[u8]| -> Result<()> {
 			if n <= progress.ordinal {
@@ -87,13 +131,16 @@ impl Import<'_> {
 				observations.note(&mut progress, n, &value);
 			}
 			progress.ordinal = n;
+			if part.lines.is_empty() {
+				part.first = n;
+			}
 			part.bytes += raw.len();
 			part.lines.push(raw.to_vec());
 			part.values.push(value);
 			if part.lines.len() < RECORDS && part.bytes < BYTES {
 				return Ok(());
 			}
-			self.merge(&std::mem::take(&mut part), &mut progress)?;
+			self.merge(&std::mem::take(&mut part), &mut progress, &mut work)?;
 			merged.clone_from(&progress);
 			cadence.completed();
 			if cadence.due() {
@@ -110,8 +157,10 @@ impl Import<'_> {
 		};
 		drop(input);
 		let finished = read.and_then(|_| {
-			self.merge(&part, &mut progress)?;
-			reader.finish(stop)
+			self.merge(&part, &mut progress, &mut work)?;
+			reader.finish(stop)?;
+			work.spend(&mut progress);
+			Ok(())
 		});
 		if let Err(error) = finished {
 			if merged.ordinal > published {
@@ -125,22 +174,27 @@ impl Import<'_> {
 			self.handle
 				.block_on(set_merged(&mut self.writer, self.artifact))?;
 		}
+		if let Some(mark) = work.mark {
+			self.handle.block_on(mark.remove(&mut self.writer))?;
+		}
 		Ok(ArchiveImport {
 			duplicates: 0,
 			deferred: progress.deferred,
 		})
 	}
 
-	fn merge(&mut self, part: &Part, progress: &mut Progress) -> Result<()> {
+	fn merge(&mut self, part: &Part, progress: &mut Progress, work: &mut Work) -> Result<()> {
 		if part.lines.is_empty() {
 			return Ok(());
 		}
 		check_import_interrupt(self.stop)?;
 		self.guard.check(self.limit)?;
+		work.spend(progress);
 		self.handle.block_on(async {
 			self.budget.check(self.writer.connection()).await?;
 			wait_for_messages(self.writer.connection(), self.stop).await
 		})?;
+		work.since = Instant::now();
 		let archive = self.artifact.kind == "archive";
 		let family = archive.then(|| archive_family(self.artifact)).transpose()?;
 		let read = |line: &[u8]| {
@@ -150,10 +204,28 @@ impl Import<'_> {
 				Ok(Message::Systems(vec![spansh::read(line)?]))
 			}
 		};
+		let is_new = work
+			.mark
+			.as_ref()
+			.is_some_and(|mark| mark.is_new(part.first));
+		if let Some(mark) = &mut work.mark {
+			let advance = mark.advance(&mut self.writer, progress.ordinal);
+			self.handle.block_on(advance)?;
+		}
 		let start = Instant::now();
-		let merged = self.handle.block_on(self.writer.each(&part.lines, read));
-		record(Phase::Apply, start, &merged, |(written, _)| written.reports);
-		let outcomes = merged?.1;
+		let merged = self.handle.block_on(async {
+			if is_new {
+				let (written, outcomes, added) =
+					self.writer.each_measured(&part.lines, read).await?;
+				return Ok((written, outcomes, Some(added)));
+			}
+			let (written, outcomes) = self.writer.each(&part.lines, read).await?;
+			anyhow::Ok((written, outcomes, None))
+		});
+		record(Phase::Apply, start, &merged, |(written, ..)| {
+			written.reports
+		});
+		let (_, outcomes, added) = merged?;
 		let refused = |outcome: &Outcome| matches!(outcome, Outcome::Refused { .. });
 		ensure!(
 			outcomes.len() < RECORDS || !outcomes.iter().all(refused),
@@ -190,6 +262,10 @@ impl Import<'_> {
 		if !archive {
 			self.reporting.spansh(&part.values);
 		}
+		if let Some(measurement) = &mut progress.contribution {
+			measurement.add(&outcomes, added);
+		}
+		work.spend(progress);
 		Ok(())
 	}
 

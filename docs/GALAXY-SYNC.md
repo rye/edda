@@ -1226,33 +1226,43 @@ listener captures into, since the gaps come from its `capture-events.jsonl`.
 After each dump cycle, also a failed one, maintenance runs one pass with the
 rules of `fill-gaps`:
 
-- It starts with the oldest finalized day and imports the available files of at
-  most one UTC day. A longer outage takes one pass per day, so raise the pace
-  with a shorter `--interval-seconds` or run `fill-gaps` by hand.
+- It imports the available files of at most one finalized UTC day, starting with
+  the oldest. The next pass goes on with the day after it, and with the oldest
+  one again after the last. Days without a file to import are passed over. A
+  longer outage takes one pass per day, so raise the pace with a shorter
+  `--interval-seconds` or run `fill-gaps` by hand.
+- Even a gap of a minute costs the whole day: every projected file of that UTC
+  day without a receipt is downloaded and read, since the archive has no smaller
+  unit. Gaps are widened by three minutes, so one close to midnight costs two
+  days.
 - It asks the archive for metadata of files without a receipt only. With no
   finalized gap or nothing left to fill, it sends no request. A file that was
   never published stays pending, and each pass that gets to its day asks for it
   again.
 - A failed request, download or import ends the pass. Files that are done keep
-  their receipts, and the next cycle tries again. Until it succeeds, later days
-  wait. To pass over a file that keeps failing, run `fill-gaps --from` with a
-  later day.
+  their receipts. The day gives way to the later ones, however often it fails,
+  and is tried again when its turn comes round. A partial download goes on only
+  if no other file was downloaded in between.
+- A signal, a lost lease, an import hold, a storage limit or a lost connection to
+  the archive or the database does not cost a day its turn.
 - Live messages are merged meanwhile. The next dump cycle starts one interval
   after the pass ends.
 - The lease, the disk reserve and the storage budget apply as they do to dumps.
   An [import hold](#hold-an-import) keeps a pass from starting and stops a
   running one before its next import. The pass does not wait for the hold to
-  end. A signal stops it as it stops a dump, and a restart goes on with the
-  files that have no receipt.
+  end. A signal stops it as it stops a dump. A restart, like each run with
+  `--once`, begins with the oldest day that misses a receipt.
 - Only one pass or `fill-gaps` runs at a time for a root and scope. The other
   fails, and maintenance tries again in its next cycle.
 
 `archive_recovery` in `maintenance.json`, which `status` also prints, tells what
 the last pass did: `completed_artifacts`, the files that it could not get in
 `pending_archives`, every day with a gap and families without a receipt in
-`pending_days`, the `import_hold` that stopped it, and `error`. The status row
-shows an error as `archive recovery: ...`, and the tier `archive` while a file is
-read. With `--once`, the command also fails on such an error.
+`pending_days`, the `import_hold` that stopped it, and `error`. `failed_days`
+has the last error of each day that failed and was not filled since, also after a
+pass that filled another day. The status row shows `error`, or else the first of
+`failed_days`, as `archive recovery: ...`, and the tier `archive` while a file is
+read. With `--once`, the command also fails on an error of its pass.
 
 The archive has gaps of its own, and a file has only the messages that its
 listener received. A filled day therefore does not prove that every missed

@@ -20,6 +20,18 @@ impl fmt::Display for Lost {
 
 impl std::error::Error for Lost {}
 
+/// A transaction of this holder came after it lost the lease.
+#[derive(Debug)]
+pub(crate) struct Fenced;
+
+impl fmt::Display for Fenced {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("Spansh maintenance fencing check failed")
+	}
+}
+
+impl std::error::Error for Fenced {}
+
 #[derive(Clone)]
 pub(crate) struct Fence {
 	holder: Uuid,
@@ -111,7 +123,7 @@ impl Fence {
 		.bind(self.token)
 		.fetch_one(&mut **tx)
 		.await?;
-		ensure!(current, "Spansh maintenance fencing check failed");
+		ensure!(current, Fenced);
 		Ok(())
 	}
 

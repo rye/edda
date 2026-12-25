@@ -1,5 +1,5 @@
 use super::*;
-use std::io::Write;
+use std::io::{Read, Write};
 
 fn instant(value: &str) -> DateTime<Utc> {
 	value.parse().unwrap()
@@ -22,6 +22,7 @@ fn options() -> FillOptions {
 		now: instant("2024-05-02T03:00:00Z"),
 		max_days: 7,
 		from: None,
+		after: None,
 		reserve_bytes: 0,
 		max_record_bytes: 4096,
 	}
@@ -32,6 +33,16 @@ fn probe(day: NaiveDate, family: &str) -> download::Artifact {
 		day,
 		format!("https://example.invalid/{family}-{day}.jsonl.bz2"),
 	)
+}
+
+async fn discover_work(
+	days: BTreeSet<NaiveDate>,
+	before: NaiveDate,
+	filled: &Receipts,
+	options: &FillOptions,
+	probe: impl AsyncFnMut(NaiveDate, &'static str) -> Result<Option<download::Artifact>>,
+) -> Result<ArchiveWork> {
+	super::discover_work(days, before, filled, options, model_reads, probe).await
 }
 
 #[tokio::test]
@@ -409,7 +420,8 @@ fn bounds_gap_download_retention_without_touching_manual_archives() -> Result<()
 	Ok(())
 }
 
-/// Whatever asks for an archive or the database in these passes fails.
+/// Whatever asks for an archive or the database in these passes fails. None of
+/// these failures is about an archive, so the day keeps its turn.
 async fn recover_offline(
 	root: &Path,
 	now: fn() -> DateTime<Utc>,
@@ -431,7 +443,14 @@ async fn recover_offline(
 	};
 	let url = Some("not a database");
 	let shutdown = std::pin::pin!(shutdown);
-	recover(&source, &guard, url, (0, 4096), shutdown).await
+	let turn = Turn {
+		after: Some(day("2024-04-30")),
+		..Turn::default()
+	};
+	let mut next = turn.clone();
+	let outcome = recover(&source, &guard, url, (0, 4096), &mut next, shutdown).await;
+	assert_eq!(next, turn);
+	outcome
 }
 
 #[tokio::test]
@@ -537,6 +556,206 @@ async fn a_scheduled_pass_takes_the_oldest_importable_day() -> Result<()> {
 	.await?;
 	assert!(work.archives.is_empty());
 	Ok(())
+}
+
+/// Scheduled passes over days whose archives are all there. An import succeeds
+/// unless `broken` says otherwise.
+struct Passes {
+	days: BTreeSet<NaiveDate>,
+	turn: Turn,
+	filled: Receipts,
+	imported: Vec<NaiveDate>,
+}
+
+impl Passes {
+	fn over(days: impl IntoIterator<Item = NaiveDate>) -> Self {
+		Self {
+			days: days.into_iter().collect(),
+			turn: Turn::default(),
+			filled: Receipts::new(),
+			imported: Vec::new(),
+		}
+	}
+
+	async fn run(
+		&mut self,
+		reads: impl Fn(&str) -> bool,
+		probe: impl AsyncFnMut(NaiveDate, &'static str) -> Result<Option<download::Artifact>>,
+		broken: impl Fn(NaiveDate, &str) -> bool,
+	) -> Result<()> {
+		let mut report = Report::default();
+		let options = FillOptions {
+			max_days: 1,
+			after: self.turn.after,
+			..options()
+		};
+		let result = async {
+			let (days, before) = (self.days.clone(), day("2024-05-31"));
+			let work =
+				super::discover_work(days, before, &self.filled, &options, reads, probe).await?;
+			let selected: BTreeSet<_> = work.archives.iter().map(|&(day, ..)| day).collect();
+			assert!(selected.len() <= 1, "more than one day");
+			report.visited = work.visited;
+			for (day, family, _) in work.archives {
+				if broken(day, family) {
+					let mut text = String::new();
+					crate::decode(&b"no archive"[..], "bzip2")?
+						.read_to_string(&mut text)
+						.with_context(|| ArchiveFailure {
+							action: "import",
+							day,
+							family,
+						})?;
+				}
+				assert!(self.filled.insert((day, family.into())), "imported twice");
+				report.imported = Some(day);
+			}
+			Ok(())
+		}
+		.await;
+		self.imported.extend(report.imported);
+		let filled = day_status(self.days.clone(), Some(&self.filled), options.now).0;
+		let pending = &self.days - &filled.into_iter().collect();
+		self.turn.finish(&report, &result, &pending);
+		result
+	}
+}
+
+#[tokio::test]
+async fn a_day_that_keeps_failing_gives_way_and_is_tried_again() -> Result<()> {
+	let [first, second, third] = ["2024-05-01", "2024-05-02", "2024-05-03"].map(day);
+	let available = async |day, family| Ok(Some(probe(day, family)));
+	let broken = |day, family: &str| day == first && family == "Journal.FSDJump";
+	let mut passes = Passes::over([first, second, third]);
+
+	let error = passes
+		.run(model_reads, available, broken)
+		.await
+		.unwrap_err();
+	assert_eq!(turn::failed_day(&error), Some(first));
+	passes.run(model_reads, available, broken).await?;
+	assert_eq!(passes.imported.last(), Some(&second));
+	assert_eq!(passes.turn.failed_days()[0]["day"], "2024-05-01");
+	passes.run(model_reads, available, broken).await?;
+	assert_eq!(passes.imported.last(), Some(&third));
+
+	// Its turn comes round again, and again while nothing else is left. The
+	// archives that it already has are not imported twice.
+	for _ in 0..2 {
+		assert!(passes.run(model_reads, available, broken).await.is_err());
+		let failed = passes.turn.failed_days();
+		assert_eq!(failed.as_array().unwrap().len(), 1);
+		let error = failed[0]["error"].as_str().unwrap();
+		assert!(error.starts_with("import 2024-05-01 Journal.FSDJump archive: "));
+	}
+	passes.run(model_reads, available, |_, _| false).await?;
+	assert_eq!(passes.imported.last(), Some(&first));
+	assert_eq!(passes.turn.failed_days(), json!([]));
+	let families = edd_galaxy::projected_archive_families().count();
+	assert_eq!(passes.filled.len(), 3 * families);
+	let nothing = async |_, _| anyhow::bail!("nothing is left to ask for");
+	passes.run(model_reads, nothing, broken).await
+}
+
+#[tokio::test]
+async fn failing_metadata_and_days_without_importable_files_give_way() -> Result<()> {
+	let [first, second, third] = ["2024-05-01", "2024-05-02", "2024-05-03"].map(day);
+	let mut passes = Passes::over([first, second, third]);
+	// The site fails for the first day and never had the second.
+	let site = async |day, family| {
+		anyhow::ensure!(day != first, "metadata HTTP 503");
+		Ok((day == third).then(|| probe(day, family)))
+	};
+	assert!(passes.run(model_reads, site, |_, _| false).await.is_err());
+	passes.run(model_reads, site, |_, _| false).await?;
+	assert_eq!(passes.imported, [third]);
+	let failed = passes.turn.failed_days();
+	assert_eq!(failed.as_array().unwrap().len(), 1);
+	let error = failed[0]["error"].as_str().unwrap();
+	assert!(error.starts_with("discover 2024-05-01 "), "{error}");
+	assert!(error.ends_with(" archive: metadata HTTP 503"), "{error}");
+
+	// A day with nothing but files that the tables have no place for.
+	let mut passes = Passes::over([first, second]);
+	passes.filled = filled_except(first, &["Outfitting3"]).collect();
+	let available = async |day, family| Ok(Some(probe(day, family)));
+	let reads = |family: &str| family != "Outfitting3";
+	passes.run(reads, available, |_, _| false).await?;
+	assert_eq!(passes.imported, [second]);
+	let work = super::discover_work(
+		[first].into(),
+		third,
+		&passes.filled,
+		&options(),
+		reads,
+		available,
+	)
+	.await?;
+	assert!(work.archives.is_empty());
+	assert_eq!(
+		work.pending,
+		[json!({"day":first,"family":"Outfitting3",
+			"state":"the galaxy tables have no place for these messages"})]
+	);
+	Ok(())
+}
+
+#[tokio::test]
+async fn only_a_failure_of_an_archive_costs_a_day_its_turn() {
+	let blamed = |error: anyhow::Error| {
+		let failure = ArchiveFailure {
+			action: "download",
+			day: day("2024-05-01"),
+			family: "Commodity",
+		};
+		turn::failed_day(&error.context(failure)).is_some()
+	};
+	assert!(blamed(anyhow::anyhow!("metadata HTTP 503")));
+	assert!(!blamed(ImportInterrupted.into()));
+	assert!(!blamed(maintenance::Fenced.into()));
+	assert!(!blamed(download::NoRoom("disk reserve reached").into()));
+	assert!(!blamed(
+		anyhow::anyhow!("no room").context("RESOURCE STOP: storage budget")
+	));
+	assert!(!blamed(std::io::Error::from_raw_os_error(28).into()));
+	let refused = std::io::Error::from(ErrorKind::ConnectionRefused);
+	assert!(!blamed(sqlx::Error::Io(refused).into()));
+
+	// Nothing listens on this port, as if the whole site were out of reach.
+	let mut unreachable = probe(day("2024-05-01"), "Commodity");
+	unreachable.url = "http://127.0.0.1:1/".into();
+	let error = download::discover_if_present(unreachable, true).await;
+	assert!(!blamed(error.unwrap_err()));
+
+	// A request that takes too long can be the fault of its file.
+	let slow = reqwest::Client::new()
+		.get("http://127.0.0.1:1/")
+		.timeout(std::time::Duration::ZERO)
+		.send()
+		.await
+		.unwrap_err();
+	assert!(slow.is_timeout() && !slow.is_connect());
+	assert!(blamed(slow.into()));
+
+	// Without an archive to blame, any other error keeps the turn as well.
+	assert_eq!(turn::failed_day(&anyhow::anyhow!("no ledger")), None);
+}
+
+#[test]
+fn a_hold_keeps_the_turn() {
+	let first = day("2024-05-01");
+	let mut turn = Turn::default();
+	let report = Report {
+		imported: Some(first),
+		hold: Some(Hold {
+			reason: "compare first".into(),
+			since: Utc::now(),
+			until: Utc::now(),
+		}),
+		..Report::default()
+	};
+	turn.finish(&report, &Ok(()), &[first].into());
+	assert_eq!(turn, Turn::default());
 }
 
 #[test]
@@ -709,6 +928,66 @@ mod postgres {
 			.await?
 			.context("status")?;
 		assert_eq!(status["archive_gaps"]["pending_days"], json!([]));
+		drop(galaxy);
+		pg.stop().await
+	}
+
+	#[tokio::test(flavor = "multi_thread")]
+	#[ignore = "explicit owned PostgreSQL fixture proof"]
+	async fn a_malformed_archive_does_not_keep_the_next_day_waiting() -> Result<()> {
+		let mut pg = IsolatedPostgres::start().await?;
+		let mut galaxy = crate::typed_tests::Fixture::start(&pg).await?;
+		let root = galaxy.root().to_owned();
+		let (first, second) = (day("2024-05-01"), day("2024-05-02"));
+		for (event, at) in [
+			("capture_receipt", "2024-05-01T02:00:00Z"),
+			("capture_stop", "2024-05-01T03:00:00Z"),
+			("capture_receipt", "2024-05-02T09:00:00Z"),
+		] {
+			capture(&root, event, at)?;
+		}
+		let jump = crate::typed_tests::jump(9, "2024-05-02T06:00:00Z", 60);
+		let fixture = Fixture::new(HashMap::from([
+			((first, "Journal.FSDJump"), b"no archive".to_vec()),
+			((second, "Journal.FSDJump"), archive(&[jump])?),
+		]))?;
+		let (guard, url) = (galaxy.guard.clone(), galaxy.url.clone());
+		let mut turn = Turn::default();
+		let mut run = async || {
+			let mut report = Report::default();
+			let result = fill_at(
+				&guard,
+				Some(&url),
+				FillOptions {
+					now: instant("2024-05-03T03:00:00Z"),
+					max_days: 1,
+					after: turn.after,
+					..options()
+				},
+				async |date, family| Ok(fixture.probe(date, family)),
+				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
+				std::pin::pin!(std::future::pending()),
+				&mut report,
+			)
+			.await;
+			turn.finish(&report, &result, &report.days);
+			(report, result)
+		};
+		let families = edd_galaxy::projected_archive_families().count();
+
+		let (before, result) = run().await;
+		assert_eq!(turn::failed_day(&result.unwrap_err()), Some(first));
+		let (report, result) = run().await;
+		result?;
+		assert_eq!(report.imported, Some(second));
+		assert_eq!(report.completed, families);
+		assert_eq!(galaxy.population(9).await?, 60);
+
+		// Only the first day is left, and only what follows the malformed file.
+		let (report, result) = run().await;
+		assert_eq!(turn::failed_day(&result.unwrap_err()), Some(first));
+		assert_eq!(report.completed, 0);
+		assert_eq!(report.probed, families - before.completed);
 		drop(galaxy);
 		pg.stop().await
 	}

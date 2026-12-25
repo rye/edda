@@ -7,6 +7,8 @@ fn the_status_names_the_errors_of_both_parts() {
 	let dump = json!({"error":"no dump"});
 	let neither = json!({"archive_recovery":{"error":null}});
 	let archive = json!({"archive_recovery":{"error":"no archive"}});
+	let earlier = json!({"archive_recovery":{"error":null,
+		"failed_days":[{"day":"2024-05-01","error":"no archive"}]}});
 	let both = json!({"error":"no dump","archive_recovery":{"error":"no archive"}});
 	assert_eq!(cycle_error(&json!({})), None);
 	assert_eq!(cycle_error(&neither), None);
@@ -15,6 +17,7 @@ fn the_status_names_the_errors_of_both_parts() {
 		cycle_error(&archive).unwrap(),
 		"archive recovery: no archive"
 	);
+	assert_eq!(cycle_error(&earlier), cycle_error(&archive));
 	assert_eq!(
 		cycle_error(&both).unwrap(),
 		"no dump; archive recovery: no archive"
@@ -47,7 +50,10 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	};
 	let pass = async |shutdown| {
 		let url = Some("not a database");
-		recover_gaps(&settings, url, &guard, &archives, shutdown).await
+		let mut turn = gaps::Turn::default();
+		let outcome = recover_gaps(&settings, url, &guard, &archives, &mut turn, shutdown).await;
+		assert_eq!(turn, gaps::Turn::default());
+		outcome
 	};
 	let (report, result, signal) = pass(std::future::ready(Ok(()))).await;
 	assert!(matches!(signal, Some(Ok(()))));
@@ -209,20 +215,28 @@ mod postgres {
 		.with_context(|| format!("not reached: {what}"))
 	}
 
-	#[tokio::test(flavor = "multi_thread")]
+	#[test]
 	#[ignore = "explicit loopback HTTP and isolated PostgreSQL fixture"]
+	fn a_gap_is_recovered_once_despite_failures_and_a_restart() -> Result<()> {
+		let runtime = tokio::runtime::Runtime::new()?;
+		let result = runtime.block_on(recovers_a_gap());
+		// A pass that ignores its signal must not keep a failed test from ending.
+		runtime.shutdown_timeout(WAIT);
+		result
+	}
+
 	#[expect(
 		clippy::too_many_lines,
 		reason = "one gap goes through every state of its recovery in order"
 	)]
-	async fn a_gap_is_recovered_once_despite_failures_and_a_restart() -> Result<()> {
+	async fn recovers_a_gap() -> Result<()> {
 		let mut pg = IsolatedPostgres::start().await?;
 		let mut fixture = Fixture::start(&pg).await?;
 		let root = fixture.root().to_owned();
 		for (kind, at) in [
 			("capture_receipt", "2026-12-08T02:00:00Z"),
 			("capture_stop", "2026-12-08T03:00:00Z"),
-			("capture_receipt", "2026-12-08T09:00:00Z"),
+			("capture_receipt", "2026-12-09T09:00:00Z"),
 		] {
 			spool::CaptureLock::acquire(&root)?.record_event(kind, "fixture", at.parse()?, None)?;
 		}
@@ -262,7 +276,7 @@ mod postgres {
 				false,
 			);
 			config.archives = archives.clone();
-			Box::pin(run(config, std::future::pending())).await?;
+			tokio::time::timeout(WAIT, Box::pin(run(config, std::future::pending()))).await??;
 			state(&root)
 		};
 		let requests = || site.lock().unwrap().requests.len();
@@ -277,8 +291,9 @@ mod postgres {
 		assert_eq!(report["pending_days"][0]["day"], "2026-12-08");
 		assert_eq!(requests(), 0);
 
-		// A download fails in one cycle after another, beside dumps and messages.
-		set_clock("2026-12-09T02:00:00Z")?;
+		// A download of the first day fails whenever the day has its turn, beside
+		// the next day, dumps and messages.
+		set_clock("2026-12-10T02:00:00Z")?;
 		settings.interval_seconds = 1;
 		let fence = Fence::acquire(&mut fixture.db, "fixture")
 			.await?
@@ -294,6 +309,7 @@ mod postgres {
 		};
 		let mut status_db = db(Some(&url)).await?;
 		let (stop, mut stopping) = tokio::sync::watch::channel(false);
+		let mut stopped = stop.subscribe();
 		let running = run_with_messages(
 			&settings,
 			Some(&url),
@@ -309,21 +325,38 @@ mod postgres {
 				Ok(())
 			},
 		);
+		// A failed check also ends maintenance, and never waits long for it.
+		let ending = async {
+			tokio::select! {
+				result = Box::pin(running) => Ok(result),
+				() = async {
+					let _ = stopped.wait_for(|stopped| *stopped).await;
+					tokio::time::sleep(WAIT).await;
+				} => Err(anyhow::anyhow!("maintenance did not stop")),
+			}
+		};
+		let families = edd_galaxy::projected_archive_families().count();
 		let download = format!("GET {JUMPS}");
-		let watching = async {
+		let checks = async {
 			let failed = "SELECT phase = 'error' AND next_poll IS NOT NULL
 				AND last_error LIKE 'archive recovery: download 2026-12-08 Journal.FSDJump%'
 				FROM edda_galaxy.maintenance_status";
 			until(&mut fixture.db, failed).await?;
+			let next = format!(
+				"SELECT count(*) = {families} FROM edda_galaxy.archive_receipt
+				WHERE day = '2026-12-09'"
+			);
+			until(&mut fixture.db, &next).await?;
 			let checks = site.lock().unwrap().dump_checks;
 			let tries = count(&site, &download);
 			fixture.push(&jump(21, "2026-12-10T12:00:00Z", 2_100))?;
-			reached("another try, after another dump cycle", || {
+			reached("another turn, after another dump cycle", || {
 				count(&site, &download) > tries && site.lock().unwrap().dump_checks > checks
 			})
 			.await?;
 			let merged = "SELECT ack = 1 FROM edda_galaxy.eddn_worker_status";
 			until(&mut fixture.db, merged).await?;
+			until(&mut fixture.db, failed).await?;
 
 			// Shutdown comes in the middle of the next download.
 			let tries = {
@@ -333,18 +366,25 @@ mod postgres {
 				let seen = site.requests.iter();
 				seen.filter(|request| **request == download).count()
 			};
-			reached("a stalled download", || count(&site, &download) > tries).await?;
-			stop.send_replace(true);
-			anyhow::Ok(())
+			reached("a stalled download", || count(&site, &download) > tries).await
 		};
-		let (stopped, watched) = tokio::join!(Box::pin(running), watching);
-		watched?;
-		assert!(import_interrupted(&stopped.unwrap_err()));
+		let watching = async {
+			let checked = checks.await;
+			stop.send_replace(true);
+			checked
+		};
+		let (ended, checked) = tokio::join!(ending, watching);
+		checked.with_context(|| format!("maintenance ended with {ended:?}"))?;
+		assert!(import_interrupted(&ended?.unwrap_err()));
 		fence.release(&mut fixture.db).await?;
 		assert_eq!(fixture.population(21).await?, 2_100);
 		let received = "SELECT count(*) FROM edda_galaxy.archive_receipt";
 		let before = fixture.count(received).await?;
-		assert!(before > 0, "archives before the failing one are done");
+		let next_day = i64::try_from(families)?;
+		assert!(
+			before > next_day,
+			"archives before the failing one are done"
+		);
 
 		// A new process goes on, and only a file that is not there stays pending.
 		site.lock().unwrap().stalled.clear();
@@ -368,8 +408,7 @@ mod postgres {
 		site.lock().unwrap().missing.clear();
 		let report = once(&settings).await?["archive_recovery"].clone();
 		assert_eq!(report["pending_days"], json!([]));
-		let families = edd_galaxy::projected_archive_families().count();
-		assert_eq!(fixture.count(received).await?, i64::try_from(families)?);
+		assert_eq!(fixture.count(received).await?, 2 * next_day);
 		{
 			let site = site.lock().unwrap();
 			let mut read = HashSet::new();
@@ -378,7 +417,7 @@ mod postgres {
 					assert!(read.insert(request), "{request} twice");
 				}
 			}
-			assert_eq!(read.len(), families - 1);
+			assert_eq!(read.len(), 2 * families - 1);
 		}
 
 		let done = requests();

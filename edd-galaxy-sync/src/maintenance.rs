@@ -3,7 +3,7 @@
 pub(crate) mod cycle;
 mod lease;
 
-pub(crate) use lease::Fence;
+pub(crate) use lease::{Fence, Fenced};
 
 use crate::{
 	MonthMode, ResourceGuard, atomic, db, gaps, is_clean_import_stop, live, lock, performance,
@@ -415,6 +415,7 @@ async fn run_owned(
 		.as_ref()
 		.expect("owned maintenance requires fencing");
 	tokio::pin!(shutdown);
+	let mut turn = gaps::Turn::default();
 	loop {
 		let chain = spansh_chain::State::load(root, &intake)?.status();
 		tokio::time::timeout(RETRY, begin_status(status_db, fence, &chain)).await??;
@@ -464,7 +465,7 @@ async fn run_owned(
 			// Filling a day can take hours, so the dump cycle is reported first.
 			record_cycle(status_db, fence, root, &intake, &state, None).await?;
 			let (report, result, signal) =
-				recover_gaps(config, url, guard, archives, &mut shutdown).await;
+				recover_gaps(config, url, guard, archives, &mut turn, &mut shutdown).await;
 			state["archive_recovery"] = report;
 			if let Some(signal) = signal {
 				atomic(&root.join("maintenance.json"), &state)?;
@@ -502,12 +503,14 @@ async fn recover_gaps(
 	url: Option<&str>,
 	guard: &ResourceGuard,
 	archives: &gaps::Source,
+	turn: &mut gaps::Turn,
 	mut shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
 ) -> (Value, Result<()>, Option<std::io::Result<()>>) {
 	let (stop, stopping) = tokio::sync::oneshot::channel::<()>();
 	let limits = (config.reserve_bytes, config.max_record_bytes);
 	let (archives, guard, handle) = (archives.clone(), guard.clone(), Handle::current());
 	let url = url.map(str::to_owned);
+	let mut next = turn.clone();
 	let mut pass = tokio::task::spawn_blocking(move || {
 		let stopping = std::pin::pin!(async {
 			// The sender goes away on a signal, and also if nobody waits any more.
@@ -515,7 +518,8 @@ async fn recover_gaps(
 			Ok(())
 		});
 		let url = url.as_deref();
-		handle.block_on(gaps::recover(&archives, &guard, url, limits, stopping))
+		let recovery = gaps::recover(&archives, &guard, url, limits, &mut next, stopping);
+		(handle.block_on(recovery), next)
 	});
 	let mut stop = Some(stop);
 	let mut signal = None;
@@ -527,9 +531,15 @@ async fn recover_gaps(
 				stop.take();
 			}
 			finished = &mut pass => {
-				let (report, result) = finished.unwrap_or_else(|error| {
-					(serde_json::json!({"error":error.to_string()}), Err(error.into()))
-				});
+				let (report, result) = match finished {
+					Ok((outcome, next)) => {
+						*turn = next;
+						outcome
+					}
+					Err(error) => {
+						(serde_json::json!({"error":error.to_string()}), Err(error.into()))
+					}
+				};
 				return (report, result, signal);
 			}
 		}
@@ -554,11 +564,14 @@ async fn record_cycle(
 	.await?
 }
 
-/// The errors of the dump cycle and of the archive recovery after it.
+/// The errors of the dump cycle and of the archive recovery after it. A day that
+/// failed in an earlier pass still counts until it is filled.
 fn cycle_error(state: &Value) -> Option<String> {
 	let dump = state["error"].as_str().map(str::to_owned);
-	let archives = state["archive_recovery"]["error"]
+	let recovery = &state["archive_recovery"];
+	let archives = recovery["error"]
 		.as_str()
+		.or_else(|| recovery["failed_days"][0]["error"].as_str())
 		.map(|error| format!("archive recovery: {error}"));
 	match (dump, archives) {
 		(Some(dump), Some(archives)) => Some(format!("{dump}; {archives}")),

@@ -21,6 +21,10 @@ use std::{
 	pin::Pin,
 };
 
+mod turn;
+use turn::ArchiveFailure;
+pub(crate) use turn::Turn;
+
 #[derive(Deserialize)]
 pub(crate) struct CaptureEvent {
 	at: DateTime<Utc>,
@@ -245,6 +249,8 @@ pub struct FillOptions {
 	pub now: DateTime<Utc>,
 	pub max_days: u8,
 	pub from: Option<NaiveDate>,
+	/// Days up to this one come after the later ones.
+	pub after: Option<NaiveDate>,
 	pub reserve_bytes: u64,
 	pub max_record_bytes: usize,
 }
@@ -278,25 +284,26 @@ fn model_reads(family: &str) -> bool {
 struct ArchiveWork {
 	archives: Vec<(NaiveDate, &'static str, download::Artifact)>,
 	pending: Vec<Value>,
+	visited: BTreeSet<NaiveDate>,
 	probed: usize,
 }
 
+/// Finds the archives of the next `max_days` days that have any to import.
 async fn discover_work(
 	days: BTreeSet<NaiveDate>,
 	before: NaiveDate,
 	filled: &Receipts,
 	options: &FillOptions,
+	reads: impl Fn(&str) -> bool,
 	mut probe: impl AsyncFnMut(NaiveDate, &'static str) -> Result<Option<download::Artifact>>,
 ) -> Result<ArchiveWork> {
 	let mut work = ArchiveWork::default();
 	let mut selected_days = 0;
-	for day in days {
-		if day >= before {
-			break;
-		}
-		if options.from.is_some_and(|from| day < from) {
-			continue;
-		}
+	let eligible = days
+		.into_iter()
+		.filter(|&day| day < before && options.from.is_none_or(|from| day >= from));
+	for day in Turn::order(options.after, eligible) {
+		work.visited.insert(day);
 		let first = work.archives.len();
 		let mut missing_location = false;
 		let (unlocated, located): (Vec<_>, Vec<_>) = edd_galaxy::projected_archive_families()
@@ -312,11 +319,17 @@ async fn discover_work(
 				continue;
 			}
 			work.probed += 1;
-			if let Some(artifact) = probe(day, family)
-				.await
-				.with_context(|| format!("discover {day} {family} archive"))?
-			{
-				work.archives.push((day, family, artifact));
+			if let Some(artifact) = probe(day, family).await.with_context(|| ArchiveFailure {
+				action: "discover",
+				day,
+				family,
+			})? {
+				if reads(family) {
+					work.archives.push((day, family, artifact));
+				} else {
+					work.pending.push(json!({"day":day,"family":family,
+						"state":"the galaxy tables have no place for these messages"}));
+				}
 			} else {
 				missing_location |= LOCATION_FAMILIES.contains(&family);
 				work.pending
@@ -391,6 +404,10 @@ struct Report {
 	days: BTreeSet<NaiveDate>,
 	/// The receipts, once they are read.
 	filled: Option<Receipts>,
+	/// Days whose archives were looked for.
+	visited: BTreeSet<NaiveDate>,
+	/// The day of the last import.
+	imported: Option<NaiveDate>,
 	/// What kept the remaining archives from being imported.
 	hold: Option<Hold>,
 }
@@ -434,12 +451,13 @@ pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions
 
 /// One pass of scheduled maintenance, which fills at most one importable day
 /// under the lease and the import hold. The report also tells what a failed
-/// pass did, and the next pass takes up what is left.
+/// pass did, and `turn` lets the next one go on with another day.
 pub(crate) async fn recover(
 	source: &Source,
 	guard: &ResourceGuard,
 	url: Option<&str>,
 	(reserve_bytes, max_record_bytes): (u64, usize),
+	turn: &mut Turn,
 	shutdown: Shutdown<'_>,
 ) -> (Value, Result<()>) {
 	let now = (source.now)();
@@ -460,6 +478,7 @@ pub(crate) async fn recover(
 			now,
 			max_days: 1,
 			from: None,
+			after: turn.after,
 			reserve_bytes,
 			max_record_bytes,
 		};
@@ -467,8 +486,13 @@ pub(crate) async fn recover(
 	}
 	.await;
 	let mut value = report.value();
+	let days = std::mem::take(&mut report.days);
+	let (filled, pending) = day_status(days.clone(), report.filled.as_ref(), now);
+	let filled = filled.into_iter().collect();
+	turn.finish(&report, &result, &(&days - &filled));
 	value["at"] = json!(now);
-	value["pending_days"] = json!(day_status(report.days, report.filled.as_ref(), now).1);
+	value["pending_days"] = json!(pending);
+	value["failed_days"] = turn.failed_days();
 	value["import_hold"] = json!(report.hold);
 	value["error"] = json!(result.as_ref().err().map(|error| format!("{error:#}")));
 	(value, result)
@@ -500,19 +524,6 @@ async fn fill_from(
 		report,
 	)
 	.await
-}
-
-/// Moves the archives that the tables have no place for to the pending ones.
-fn leave_unstorable(work: &mut ArchiveWork) {
-	let pending = &mut work.pending;
-	work.archives.retain(|&(day, family, _)| {
-		let reads = model_reads(family);
-		if !reads {
-			pending.push(json!({"day":day,"family":family,
-				"state":"the galaxy tables have no place for these messages"}));
-		}
-		reads
-	});
 }
 
 pub(crate) type Shutdown<'a> = Pin<&'a mut dyn Future<Output = std::io::Result<()>>>;
@@ -562,21 +573,22 @@ async fn fill_at(
 	let (mut connection, filled) =
 		unless_stopped(shutdown.as_mut(), claim(url, &scope_hash)).await?;
 	let filled = report.filled.insert(filled);
-	let mut work = unless_stopped(
+	let work = unless_stopped(
 		shutdown.as_mut(),
 		discover_work(
 			report.days.clone(),
 			finalized_before(options.now),
 			filled,
 			&options,
+			model_reads,
 			probe,
 		),
 	)
 	.await?;
 	let cache = root.join("gap-archives");
-	leave_unstorable(&mut work);
 	report.probed = work.probed;
 	report.pending = work.pending;
+	report.visited = work.visited;
 	// Only scheduled maintenance has a lease, a status row and an import hold.
 	let fence = guard.fence.as_ref();
 	for (day, family, artifact) in work.archives {
@@ -595,7 +607,11 @@ async fn fill_at(
 		fs::create_dir_all(slot.join("artifacts"))?;
 		fetch(&slot, &artifact, options.reserve_bytes, shutdown.as_mut())
 			.await
-			.with_context(|| format!("download {day} {family} archive"))?;
+			.with_context(|| ArchiveFailure {
+				action: "download",
+				day,
+				family,
+			})?;
 		if fence.is_some() {
 			report.hold = import_hold::current(root, Utc::now())?;
 			if report.hold.is_some() {
@@ -617,7 +633,11 @@ async fn fill_at(
 			shutdown.as_mut(),
 		)
 		.await
-		.with_context(|| format!("import {day} {family} archive"))?;
+		.with_context(|| ArchiveFailure {
+			action: "import",
+			day,
+			family,
+		})?;
 		if interrupted {
 			return Err(ImportInterrupted.into());
 		}
@@ -635,6 +655,7 @@ async fn fill_at(
 			.await?;
 		receipt.commit().await?;
 		report.completed += 1;
+		report.imported = Some(day);
 		filled.insert((day, family.into()));
 		if archive_family_needs(family) != ArchiveNeeds::Nothing && outcome.deferred > 0 {
 			report

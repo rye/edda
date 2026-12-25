@@ -1071,6 +1071,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 					now: chrono::Utc::now(),
 					max_days,
 					from,
+					after: None,
 					reserve_bytes,
 					max_record_bytes,
 				},

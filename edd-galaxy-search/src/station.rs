@@ -237,7 +237,7 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-	pub async fn new(db: &mut PgConnection, search: &StationSearch) -> Result<Self> {
+	pub(crate) async fn new(db: &mut PgConnection, search: &StationSearch) -> Result<Self> {
 		check(search)?;
 		let now = chrono::Utc::now();
 		let mut services = codes(db, &STATION_SERVICE, &search.services).await?;
@@ -362,7 +362,7 @@ impl Filter {
 	}
 
 	/// Adds the conditions for a row `t` of `galaxy.station`.
-	pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
+	pub(crate) fn push(&self, query: &mut QueryBuilder<Postgres>) {
 		let search = &self.search;
 		// A carrier that was asked for by type or name counts too. Only carriers
 		// report who may dock, which tells them apart when the type is unknown.

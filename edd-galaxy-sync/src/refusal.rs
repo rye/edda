@@ -10,19 +10,19 @@ use serde_json::Value;
 /// Nothing of the run is recorded by then, so a larger bound costs only reading
 /// the run again, while a small one lets a burst from one faulty sender stop
 /// projection. At a feed rate of 25 messages a second this is four seconds.
-pub const MAX_RUN: u32 = 100;
+pub(crate) const MAX_RUN: u32 = 100;
 /// Outcomes held back for an undecided run. A narrow scope can go without an
 /// accepted message for hours, and the ACK must not wait that long.
-pub const MAX_HELD_BACK: usize = 10_000;
+pub(crate) const MAX_HELD_BACK: usize = 10_000;
 
 /// Whether a worker report says that the database refused the message.
-pub fn is_refused(report: &Value) -> bool {
+pub(crate) fn is_refused(report: &Value) -> bool {
 	report["sqlstate"].is_string()
 }
 
 /// Whether a worker report says that the database accepted the data of the
 /// message. Messages that are not merged say nothing about the database.
-pub fn is_accepted(report: &Value) -> bool {
+pub(crate) fn is_accepted(report: &Value) -> bool {
 	report["report"]["report"]["ignored"] == false
 }
 

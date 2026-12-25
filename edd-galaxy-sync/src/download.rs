@@ -27,7 +27,7 @@ impl fmt::Display for NoRoom {
 impl std::error::Error for NoRoom {}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Artifact {
+pub(crate) struct Artifact {
 	pub url: String,
 	pub bytes: u64,
 	pub sha256: Option<String>,
@@ -43,10 +43,10 @@ fn gzip() -> String {
 	"gzip".into()
 }
 impl Artifact {
-	pub fn id(&self) -> String {
+	pub(crate) fn id(&self) -> String {
 		format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
 	}
-	pub fn validate(&self, loopback: bool) -> Result<()> {
+	pub(crate) fn validate(&self, loopback: bool) -> Result<()> {
 		ensure!(
 			matches!(self.encoding.as_str(), "gzip" | "raw" | "bzip2"),
 			"encoding must be gzip, bzip2 or raw"
@@ -90,7 +90,7 @@ fn client(loopback: bool) -> Result<Client> {
 }
 const SYNC_BYTES: u64 = 64 * 1024 * 1024;
 
-pub async fn fetch(
+pub(crate) async fn fetch(
 	root: &Path,
 	a: &Artifact,
 	reserve: u64,
@@ -100,7 +100,7 @@ pub async fn fetch(
 	fetch_with_policy(root, a, reserve, (loopback, false), shutdown).await
 }
 
-pub async fn fetch_with_policy(
+pub(crate) async fn fetch_with_policy(
 	root: &Path,
 	a: &Artifact,
 	reserve: u64,
@@ -573,7 +573,7 @@ fn verified(root: &Path, a: &Artifact, force: bool) -> Result<VerifiedArtifact> 
 	verified_with_check(root, a, force, || Ok(()))
 }
 
-pub fn verified_with_check(
+pub(crate) fn verified_with_check(
 	root: &Path,
 	a: &Artifact,
 	force: bool,
@@ -583,7 +583,7 @@ pub fn verified_with_check(
 	check_receipt(&path, a, force, check)
 }
 
-pub struct VerifiedArtifact {
+pub(crate) struct VerifiedArtifact {
 	file: File,
 	expected: String,
 	/// The metadata receipt that let this open skip hashing, if any.
@@ -591,7 +591,7 @@ pub struct VerifiedArtifact {
 }
 
 impl VerifiedArtifact {
-	pub fn reader(&self) -> Result<ArtifactReader> {
+	pub(crate) fn reader(&self) -> Result<ArtifactReader> {
 		// Imports use one reader at a time. Cloned file handles share an offset.
 		let mut file = self.file.try_clone()?;
 		file.rewind()?;
@@ -604,7 +604,7 @@ impl VerifiedArtifact {
 	}
 }
 
-pub struct ArtifactReader {
+pub(crate) struct ArtifactReader {
 	file: File,
 	expected: String,
 	receipt: Option<PathBuf>,
@@ -612,7 +612,7 @@ pub struct ArtifactReader {
 }
 
 impl ArtifactReader {
-	pub fn finish(self, stop: &AtomicBool) -> Result<()> {
+	pub(crate) fn finish(self, stop: &AtomicBool) -> Result<()> {
 		self.finish_with_check(|| crate::check_import_interrupt(stop))
 	}
 
@@ -658,21 +658,21 @@ impl Read for ArtifactReader {
 /// Refresh artifact identity with HEAD. Preserve the historical publication-based
 /// manifest fields for artifact IDs and resumable downloads. The Spansh chain
 /// derives its window separately; archive bounds remain operator supplied.
-pub async fn discover(a: Artifact) -> Result<Artifact> {
+pub(crate) async fn discover(a: Artifact) -> Result<Artifact> {
 	discover_with_loopback(a, false).await
 }
 
-pub async fn discover_with_loopback(a: Artifact, loopback: bool) -> Result<Artifact> {
+pub(crate) async fn discover_with_loopback(a: Artifact, loopback: bool) -> Result<Artifact> {
 	discover_if_present(a, loopback)
 		.await?
 		.context("metadata HTTP 404 Not Found")
 }
 
-pub async fn discover_if_present(a: Artifact, loopback: bool) -> Result<Option<Artifact>> {
+pub(crate) async fn discover_if_present(a: Artifact, loopback: bool) -> Result<Option<Artifact>> {
 	discover_metadata(a, loopback, None, None, true).await
 }
 
-pub async fn discover_changed(
+pub(crate) async fn discover_changed(
 	a: Artifact,
 	loopback: bool,
 	etag: Option<&str>,
@@ -1116,11 +1116,11 @@ mod tests {
 }
 
 #[cfg(test)]
-pub fn adopt(root: &Path, a: &Artifact, input: &Path) -> Result<PathBuf> {
+pub(crate) fn adopt(root: &Path, a: &Artifact, input: &Path) -> Result<PathBuf> {
 	adopt_with_check(root, a, input, || Ok(()))
 }
 
-pub fn adopt_with_check(
+pub(crate) fn adopt_with_check(
 	root: &Path,
 	a: &Artifact,
 	input: &Path,

@@ -12,8 +12,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 
-pub const DEFAULT_SAMPLES: i32 = 120;
-pub const DEFAULT_LIMIT: i64 = 100_000;
+pub(crate) const DEFAULT_SAMPLES: i32 = 120;
+pub(crate) const DEFAULT_LIMIT: i64 = 100_000;
 const CLASSIFY: &str = include_str!("import_progress.sql");
 const VICTIMS: &str = "WITH ranked AS (
 	SELECT observed_at, row_number() OVER (
@@ -103,7 +103,12 @@ async fn classify(db: &mut PgConnection) -> Result<Vec<Row>> {
 ///
 /// # Errors
 /// Returns an error if the arguments are out of range or a query fails.
-pub async fn prune(db: &mut PgConnection, samples: i32, limit: i64, apply: bool) -> Result<Value> {
+pub(crate) async fn prune(
+	db: &mut PgConnection,
+	samples: i32,
+	limit: i64,
+	apply: bool,
+) -> Result<Value> {
 	ensure!((1..=10_000).contains(&samples), "samples must be 1..10000");
 	ensure!((1..=1_000_000).contains(&limit), "limit must be 1..1000000");
 	let mut remaining = limit;

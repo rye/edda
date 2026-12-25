@@ -14,7 +14,7 @@ use std::{
 	time::Instant,
 };
 use uuid::Uuid;
-pub const AUTHORITY_MARKER: &str = ".commander-authority";
+pub(crate) const AUTHORITY_MARKER: &str = ".commander-authority";
 const INTENT: &str = ".commander-receipt-intent";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

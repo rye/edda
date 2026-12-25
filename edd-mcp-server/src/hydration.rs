@@ -3,7 +3,7 @@ use edd_cache_client::{DemandClient, DemandReceipt, DemandStatus, request_for};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub struct Hydration {
+pub(crate) struct Hydration {
 	pub client: DemandClient,
 	pub namespace: String,
 }
@@ -24,7 +24,7 @@ impl Hydration {
 		}
 	}
 }
-pub async fn finish(mut value: Value, enabled: bool, service: Option<&Hydration>) -> Value {
+pub(crate) async fn finish(mut value: Value, enabled: bool, service: Option<&Hydration>) -> Value {
 	let receipt = if !enabled {
 		DemandReceipt::rejected("unavailable", "not_requested")
 	} else if value["query_executed"] == false {
@@ -39,7 +39,7 @@ pub async fn finish(mut value: Value, enabled: bool, service: Option<&Hydration>
 	value
 }
 
-pub async fn status(
+pub(crate) async fn status(
 	mut coverage: Value,
 	demand_id: Option<&str>,
 	service: Option<&Hydration>,

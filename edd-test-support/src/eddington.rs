@@ -39,7 +39,7 @@ fn binary() -> PathBuf {
 /// Started in the checkout, a test would use the developer's own servers and
 /// databases, so it starts in the temporary directory instead. A test that wants
 /// a configuration names it or sets the directory itself.
-pub fn command(subcommand: &str) -> Command {
+pub(crate) fn command(subcommand: &str) -> Command {
 	let mut command = Command::new(binary());
 	command.arg(subcommand).current_dir(env::temp_dir());
 	for prefix in ["EDDINGTON", "EDD", "EDDA"] {

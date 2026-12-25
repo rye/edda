@@ -174,7 +174,11 @@ pub(crate) struct Cursor {
 	pub game_body_id: i64,
 }
 impl Cursor {
-	pub fn new(query_sha256: String, catalog_generation: i64, body: &crate::MaterialBody) -> Self {
+	pub(crate) fn new(
+		query_sha256: String,
+		catalog_generation: i64,
+		body: &crate::MaterialBody,
+	) -> Self {
 		Self {
 			version: 1,
 			query_sha256,
@@ -185,13 +189,13 @@ impl Cursor {
 			game_body_id: body.game_body_id,
 		}
 	}
-	pub fn distance(&self) -> f64 {
+	pub(crate) fn distance(&self) -> f64 {
 		f64::from_bits(self.distance_bits)
 	}
-	pub fn percent(&self) -> f64 {
+	pub(crate) fn percent(&self) -> f64 {
 		f64::from_bits(self.percent_bits)
 	}
-	pub fn encode(&self) -> Result<String> {
+	pub(crate) fn encode(&self) -> Result<String> {
 		use std::fmt::Write;
 		let raw = serde_json::to_vec(self)?;
 		let mut encoded = String::with_capacity(raw.len() * 2 + 6);
@@ -205,7 +209,7 @@ impl Cursor {
 		);
 		Ok(encoded)
 	}
-	pub fn decode(encoded: &str, query: &MaterialQuery, fingerprint: &str) -> Result<Self> {
+	pub(crate) fn decode(encoded: &str, query: &MaterialQuery, fingerprint: &str) -> Result<Self> {
 		ensure!(
 			encoded.len() <= MAX_CURSOR_BYTES,
 			"search cursor exceeds bound"

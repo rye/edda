@@ -15,14 +15,14 @@ pub(crate) struct Sources {
 }
 
 impl Sources {
-	pub fn new(pool: Option<PgPool>) -> Self {
+	pub(crate) fn new(pool: Option<PgPool>) -> Self {
 		Self {
 			pool,
 			focus: watch::channel(None).0,
 		}
 	}
 
-	pub fn observe(&self, content: &str) {
+	pub(crate) fn observe(&self, content: &str) {
 		let Ok(status) = serde_json::from_str::<Value>(content) else {
 			return;
 		};
@@ -65,7 +65,7 @@ struct Voice {
 }
 
 impl Stream {
-	pub fn new(events: Subscription, sources: Option<Sources>) -> Self {
+	pub(crate) fn new(events: Subscription, sources: Option<Sources>) -> Self {
 		Self {
 			events,
 			voice: sources.map(|sources| Voice {
@@ -79,7 +79,7 @@ impl Stream {
 		}
 	}
 
-	pub async fn recv(&mut self) -> Option<StreamMessage> {
+	pub(crate) async fn recv(&mut self) -> Option<StreamMessage> {
 		let Some(voice) = &mut self.voice else {
 			return self.events.recv().await;
 		};

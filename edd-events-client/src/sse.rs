@@ -4,14 +4,14 @@ use anyhow::{Result, bail};
 const MAX_FRAME_BYTES: usize = edd_events::MAX_FRAME_BYTES;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Frame {
+pub(crate) struct Frame {
 	pub event: String,
 	pub id: Option<String>,
 	pub data: String,
 }
 
 #[derive(Default)]
-pub struct Decoder {
+pub(crate) struct Decoder {
 	line: Vec<u8>,
 	frame: Frame,
 	frame_bytes: usize,
@@ -21,14 +21,14 @@ pub struct Decoder {
 }
 
 impl Decoder {
-	pub fn new() -> Self {
+	pub(crate) fn new() -> Self {
 		Self {
 			first_line: true,
 			..Self::default()
 		}
 	}
 
-	pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<Frame>> {
+	pub(crate) fn feed(&mut self, bytes: &[u8]) -> Result<Vec<Frame>> {
 		let mut output = Vec::new();
 		for &byte in bytes {
 			if self.skip_lf {

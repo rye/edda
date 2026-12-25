@@ -436,7 +436,7 @@ pub(super) struct Temp {
 	pub keep: bool,
 }
 impl Temp {
-	pub fn new(parent: &Path) -> Result<Self> {
+	pub(super) fn new(parent: &Path) -> Result<Self> {
 		directory(parent)?;
 		let path = parent.join(format!(".edd-backup-{}.tmp", uuid::Uuid::new_v4()));
 		private_dir(&path)?;

@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Serialize)]
-pub struct Retirement {
+pub(crate) struct Retirement {
 	artifact: String,
 	kind: String,
 	reason: &'static str,
@@ -103,7 +103,7 @@ fn covered_superseded_bootstraps(state: &spansh_chain::State) -> HashSet<&str> {
 
 /// Retire rolling bytes that are no longer needed. The newest `keep` completed
 /// generations of each tier are always kept, and `keep` is at least one.
-pub fn prune(
+pub(crate) fn prune(
 	root: &Path,
 	scope: &str,
 	keep: usize,

@@ -14,9 +14,9 @@ use std::{
 };
 use tokio::process::Command;
 
-pub struct Temp(pub PathBuf);
+pub(crate) struct Temp(pub PathBuf);
 impl Temp {
-	pub fn new(label: &str) -> Result<Self> {
+	pub(crate) fn new(label: &str) -> Result<Self> {
 		let path = std::env::temp_dir().join(format!("edd-{label}-{}", uuid::Uuid::new_v4()));
 		let mut directory = fs::DirBuilder::new();
 		#[cfg(unix)]
@@ -33,7 +33,7 @@ impl Drop for Temp {
 		let _ = fs::remove_dir_all(&self.0);
 	}
 }
-pub fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
 	use std::io::Write;
 	let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
 	let mut options = fs::OpenOptions::new();
@@ -50,7 +50,7 @@ pub fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
 	fs::rename(temporary, path)?;
 	Ok(())
 }
-pub fn now() -> u64 {
+pub(crate) fn now() -> u64 {
 	SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.unwrap()
@@ -60,13 +60,13 @@ pub fn now() -> u64 {
 	clippy::needless_pass_by_value,
 	reason = "Public fixture API used by edd-runtime tests with owned JSON events"
 )]
-pub fn record(sequence: u64, event: Value) -> StoredRecord {
+pub(crate) fn record(sequence: u64, event: Value) -> StoredRecord {
 	raw_record(
 		sequence,
 		format!("{}\n", serde_json::to_string(&event).unwrap()),
 	)
 }
-pub fn raw_record(sequence: u64, raw_line: String) -> StoredRecord {
+pub(crate) fn raw_record(sequence: u64, raw_line: String) -> StoredRecord {
 	let file_id = "synthetic-private-journal".to_owned();
 	let byte_offset = sequence * 4096;
 	StoredRecord {
@@ -80,13 +80,13 @@ pub fn raw_record(sequence: u64, raw_line: String) -> StoredRecord {
 		received_at_unix: now(),
 	}
 }
-pub struct Archive {
+pub(crate) struct Archive {
 	pub path: PathBuf,
 	pub collector: String,
 	pub stream: String,
 }
 impl Archive {
-	pub fn new(root: &Path, name: &str, collector: &str, stream: &str) -> Result<Self> {
+	pub(crate) fn new(root: &Path, name: &str, collector: &str, stream: &str) -> Result<Self> {
 		let path = root.join(name);
 		fs::create_dir(&path)?;
 		fs::create_dir(path.join("records"))?;
@@ -104,18 +104,18 @@ impl Archive {
 			stream: stream.into(),
 		})
 	}
-	pub fn legacy_path(&self, sequence: u64) -> PathBuf {
+	pub(crate) fn legacy_path(&self, sequence: u64) -> PathBuf {
 		self.path
 			.join("records")
 			.join(format!("{sequence:020}.json"))
 	}
-	pub fn legacy(&self, value: &StoredRecord) -> Result<()> {
+	pub(crate) fn legacy(&self, value: &StoredRecord) -> Result<()> {
 		private_write(
 			&self.legacy_path(value.record.sequence),
 			&serde_json::to_vec(value)?,
 		)
 	}
-	pub fn batch(&self, records: &[StoredRecord]) -> Result<PathBuf> {
+	pub(crate) fn batch(&self, records: &[StoredRecord]) -> Result<PathBuf> {
 		let path = self
 			.path
 			.join("batches")
@@ -126,7 +126,7 @@ impl Archive {
 		)?;
 		Ok(path)
 	}
-	pub fn hashes(&self) -> Result<BTreeMap<String, String>> {
+	pub(crate) fn hashes(&self) -> Result<BTreeMap<String, String>> {
 		let mut paths = vec![self.path.join("enrollment.json")];
 		for folder in ["records", "batches"] {
 			for entry in fs::read_dir(self.path.join(folder))? {
@@ -149,7 +149,7 @@ impl Archive {
 			.collect()
 	}
 }
-pub async fn run(mut command: Command, success: bool) -> Result<std::process::Output> {
+pub(crate) async fn run(mut command: Command, success: bool) -> Result<std::process::Output> {
 	command
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())

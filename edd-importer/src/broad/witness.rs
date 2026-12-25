@@ -8,13 +8,13 @@ use std::{
 	path::Path,
 	sync::Arc,
 };
-pub const BLOCK: usize = 64 * 1024;
-pub struct Witness {
+pub(super) const BLOCK: usize = 64 * 1024;
+pub(super) struct Witness {
 	file: File,
 	hashes: Vec<[u8; 32]>,
 	pub bytes: u64,
 }
-pub fn build(
+pub(super) fn build(
 	input: &Path,
 	target: &Path,
 	expected: &str,
@@ -76,7 +76,7 @@ pub fn build(
 		bytes,
 	})
 }
-pub struct VerifiedReader {
+pub(super) struct VerifiedReader {
 	witness: Witness,
 	guard: Arc<AcquisitionReservation>,
 	block: Vec<u8>,
@@ -85,7 +85,7 @@ pub struct VerifiedReader {
 	eof: bool,
 }
 impl Witness {
-	pub fn reader(self, guard: Arc<AcquisitionReservation>) -> VerifiedReader {
+	pub(super) fn reader(self, guard: Arc<AcquisitionReservation>) -> VerifiedReader {
 		VerifiedReader {
 			witness: self,
 			guard,
@@ -97,7 +97,7 @@ impl Witness {
 	}
 }
 impl VerifiedReader {
-	pub fn verified_eof(&self) -> Result<()> {
+	pub(super) fn verified_eof(&self) -> Result<()> {
 		ensure!(
 			self.eof && self.index == self.witness.hashes.len(),
 			"source EOF did not consume the complete authenticated witness"

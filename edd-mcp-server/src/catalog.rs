@@ -8,12 +8,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) use crate::catalog_args::*;
 #[derive(Clone)]
-pub struct Catalog {
+pub(crate) struct Catalog {
 	pool: PgPool,
 }
 impl Catalog {
 	/// Fixed bounded dependency probe; never imports, scans or admits demand.
-	pub async fn ready(&self) -> Result<()> {
+	pub(crate) async fn ready(&self) -> Result<()> {
 		tokio::time::timeout(Duration::from_millis(750), async {
 			let mut db = self
 				.pool
@@ -45,7 +45,7 @@ impl Catalog {
 		.await
 		.context("catalog readiness deadline exceeded")?
 	}
-	pub async fn resolve_center(
+	pub(crate) async fn resolve_center(
 		&self,
 		selector: &edd_search::PublicCenterSelector,
 	) -> Result<edd_search::PublicCenterResolution> {
@@ -74,7 +74,7 @@ impl Catalog {
 		.context("public center lookup failed")?;
 		edd_search::resolve_public_center(selector, &lookup)
 	}
-	pub async fn system(&self, args: &LookupArgs) -> Result<Value> {
+	pub(crate) async fn system(&self, args: &LookupArgs) -> Result<Value> {
 		let selector = args.selector()?;
 		let mut db = self
 			.pool
@@ -96,7 +96,7 @@ impl Catalog {
 			.context("catalog reader unavailable")?;
 		edd_catalog::read::read_route_body_lists(&mut db, addresses).await
 	}
-	pub async fn body(&self, args: &BodyArgs) -> Result<Value> {
+	pub(crate) async fn body(&self, args: &BodyArgs) -> Result<Value> {
 		let selector = edd_catalog::read::SystemSelector::Address {
 			system_address: args.system_address.parse()?,
 		};
@@ -112,7 +112,7 @@ impl Catalog {
 		)
 		.await
 	}
-	pub async fn coverage(&self, args: &CoverageArgs) -> Result<Value> {
+	pub(crate) async fn coverage(&self, args: &CoverageArgs) -> Result<Value> {
 		let address = args.system_address.parse()?;
 		let mut db = self
 			.pool
@@ -121,7 +121,7 @@ impl Catalog {
 			.context("catalog reader unavailable")?;
 		edd_catalog::coverage_for_system(&mut db, address, args.limit).await
 	}
-	pub fn new(database: &str, user: &str) -> Result<Self> {
+	pub(crate) fn new(database: &str, user: &str) -> Result<Self> {
 		ensure!(
 			!database.is_empty() && !["postgres", "template0", "template1"].contains(&database),
 			"use a dedicated Eddington catalog database"
@@ -139,7 +139,7 @@ impl Catalog {
 		Ok(Self { pool })
 	}
 
-	pub async fn search(
+	pub(crate) async fn search(
 		&self,
 		args: &SearchArgs,
 		center: PositionLy,
@@ -148,7 +148,7 @@ impl Catalog {
 		self.search_at_generation(args, center, metadata, None)
 			.await
 	}
-	pub async fn search_at_generation(
+	pub(crate) async fn search_at_generation(
 		&self,
 		args: &SearchArgs,
 		center: PositionLy,
@@ -181,7 +181,7 @@ impl Catalog {
 	}
 }
 
-pub fn confirmed_center(value: &Value) -> Result<(PositionLy, Value)> {
+pub(crate) fn confirmed_center(value: &Value) -> Result<(PositionLy, Value)> {
 	let now = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
 		.unwrap_or_default()

@@ -11,7 +11,7 @@ use std::time::Instant;
 ///
 /// # Errors
 /// Returns an error for malformed or oversized input, a read failure, or a callback failure.
-pub fn scan_array_from(
+pub(crate) fn scan_array_from(
 	r: &mut impl BufRead,
 	max: usize,
 	skip: u64,
@@ -287,7 +287,7 @@ fn read_object(r: &mut impl BufRead, max: usize, buf: &mut Vec<u8>) -> Result<()
 
 /// # Errors
 /// Returns an error for malformed or oversized JSON lines, a read failure, or a callback failure.
-pub fn lines(
+pub(crate) fn lines(
 	r: &mut impl BufRead,
 	max: usize,
 	mut accept: impl FnMut(u64, Value) -> Result<()>,
@@ -299,7 +299,7 @@ pub fn lines(
 ///
 /// # Errors
 /// As for [`lines`].
-pub fn raw_lines(
+pub(crate) fn raw_lines(
 	r: &mut impl BufRead,
 	max: usize,
 	mut accept: impl FnMut(u64, Value, &[u8]) -> Result<()>,

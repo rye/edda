@@ -130,7 +130,7 @@ const SHARED: &[&str] = &["--config", "--profile"];
 /// Whether the launcher handles these arguments, rather than a component's own
 /// parser. Only the first argument that is not a launcher option can name the
 /// client, so `--config FILE run mcp` is not a launch.
-pub fn requested(args: &[OsString]) -> bool {
+pub(crate) fn requested(args: &[OsString]) -> bool {
 	let (leading, rest) = split_options(args);
 	let is_client = rest
 		.first()
@@ -150,7 +150,7 @@ pub fn requested(args: &[OsString]) -> bool {
 			.any(|arg| arg == "--" || launcher_option(arg, LAUNCHER_ONLY).is_some())
 }
 
-pub fn translate(input: Vec<OsString>) -> Result<Vec<OsString>> {
+pub(crate) fn translate(input: Vec<OsString>) -> Result<Vec<OsString>> {
 	let (workspace, mut args) = command(Args::parse_from(input), |key| std::env::var_os(key))?;
 	std::env::set_current_dir(workspace)?;
 	args[0] = if args[0] == "edd-events-client" {

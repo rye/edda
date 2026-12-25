@@ -40,7 +40,7 @@ struct QueueReport {
 	loss: &'static str,
 }
 
-pub fn print_local(root: &Path) -> Result<()> {
+pub(crate) fn print_local(root: &Path) -> Result<()> {
 	// Emit each line as its evidence is read so a later error preserves prior output.
 	for state_file in [
 		"worker-state.json",

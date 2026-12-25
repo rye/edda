@@ -3,12 +3,12 @@ use anyhow::{Result, ensure};
 use edd_ingestion::ResourcePolicy;
 use sqlx::PgConnection;
 use std::path::PathBuf;
-pub struct ResourceFixture {
+pub(crate) struct ResourceFixture {
 	pub root: PathBuf,
 	pub policy: ResourcePolicy,
 }
 impl ResourceFixture {
-	pub async fn install(db: &mut PgConnection) -> Result<Self> {
+	pub(crate) async fn install(db: &mut PgConnection) -> Result<Self> {
 		let name: String = sqlx::query_scalar("SELECT current_database()")
 			.fetch_one(&mut *db)
 			.await?;

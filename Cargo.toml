@@ -10,6 +10,7 @@ publish = false
 
 [workspace.lints.rust]
 redundant_imports = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }

@@ -90,7 +90,7 @@ impl BrokerVerdict {
 /// Adds up the reports of one broker. A report older than `max_age` before `now`
 /// does not verify anything.
 #[must_use]
-pub fn judge(
+pub(crate) fn judge(
 	evidence: &[BrokerEvidence],
 	now: DateTime<Utc>,
 	max_age: Option<Duration>,
@@ -206,9 +206,9 @@ pub(crate) mod fixtures {
 	use BrokerSource::JournalUnlock;
 	use BrokerType::{Guardian, Human};
 
-	pub const NOW: &str = "2026-06-01T00:00:00Z";
+	pub(crate) const NOW: &str = "2026-06-01T00:00:00Z";
 
-	pub fn report(kind: BrokerType, source: BrokerSource, time: &str) -> BrokerEvidence {
+	pub(crate) fn report(kind: BrokerType, source: BrokerSource, time: &str) -> BrokerEvidence {
 		BrokerEvidence {
 			broker_type: kind,
 			source,
@@ -219,7 +219,7 @@ pub(crate) mod fixtures {
 	/// By station ID, nearest first: an old Guardian report contradicted by a
 	/// newer Human one, a broker of unknown kind, a known Human and a known
 	/// Guardian broker.
-	pub fn brokers() -> Vec<(i64, &'static str, Vec<BrokerEvidence>)> {
+	pub(crate) fn brokers() -> Vec<(i64, &'static str, Vec<BrokerEvidence>)> {
 		vec![
 			(
 				1,
@@ -243,7 +243,7 @@ pub(crate) mod fixtures {
 		]
 	}
 
-	pub fn reports() -> BrokerReports {
+	pub(crate) fn reports() -> BrokerReports {
 		let mut stations: BTreeMap<_, _> = brokers()
 			.into_iter()
 			.filter(|(_, _, evidence)| !evidence.is_empty())

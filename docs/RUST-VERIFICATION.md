@@ -35,9 +35,12 @@ python3 scripts/verify.py fast
 ```
 
 All workspace packages inherit Clippy's pedantic lints, and the fast lane
-treats those warnings as errors. The [cognitive-complexity
-report](CLIPPY-COMPLEXITY-REPORT.md) records a report-only pass with
-`clippy::cognitive_complexity`, which is not part of the gate.
+treats those warnings as errors. `clippy::cognitive_complexity` is not part of
+the gate. To list the functions above its threshold, run:
+
+```sh
+cargo clippy --workspace --all-targets --locked -- -W clippy::cognitive_complexity
+```
 
 Process tests invoke the unified CLI. The harness builds it and sets
 `EDDINGTON_TEST_BINARY` for split Cargo build directories. For individual

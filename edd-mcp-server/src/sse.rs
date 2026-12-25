@@ -2,7 +2,7 @@
 use anyhow::{Result, ensure};
 
 #[derive(Default)]
-pub struct Decoder {
+pub(crate) struct Decoder {
 	line: Vec<u8>,
 	data: String,
 	kind: String,
@@ -11,7 +11,7 @@ pub struct Decoder {
 }
 
 impl Decoder {
-	pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>> {
+	pub(crate) fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>> {
 		let mut messages = Vec::new();
 		for &byte in bytes {
 			if self.skip_lf {

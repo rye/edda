@@ -30,7 +30,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const MAX_REQUEST: usize = 16384;
 const MAX_RESPONSE: usize = 1024 * 1024;
 #[derive(Debug, Default, clap::Args)]
-pub struct Options {
+pub(crate) struct Options {
 	/// Opt-in HTTP backend; non-loopback requires explicit direct TLS.
 	#[arg(long,requires_all=["http_token_file","http_principal_id","http_public_url"])]
 	pub http_bind: Option<SocketAddr>,
@@ -98,7 +98,7 @@ impl Origin {
 	}
 }
 #[derive(Clone)]
-pub struct Config {
+pub(crate) struct Config {
 	bind: SocketAddr,
 	_principal: String,
 	credential: [u8; 32],
@@ -121,7 +121,7 @@ fn loopback(url: &reqwest::Url) -> bool {
 				.is_ok_and(|ip| ip.is_loopback())
 	})
 }
-pub fn validate_secret_file(path: &std::path::Path) -> Result<()> {
+pub(crate) fn validate_secret_file(path: &std::path::Path) -> Result<()> {
 	let meta = std::fs::symlink_metadata(path)?;
 	ensure!(
 		meta.file_type().is_file() && meta.len() <= 4096,
@@ -145,7 +145,7 @@ pub fn validate_secret_file(path: &std::path::Path) -> Result<()> {
 	}
 }
 impl Config {
-	pub fn load(options: &Options, reader: &str) -> Result<Option<Self>> {
+	pub(crate) fn load(options: &Options, reader: &str) -> Result<Option<Self>> {
 		let Some(bind) = options.http_bind else {
 			return Ok(None);
 		};
@@ -272,7 +272,7 @@ impl Config {
 		Ok((hosts, origins))
 	}
 
-	pub fn distinct_from(&self, secret: &str) -> Result<()> {
+	pub(crate) fn distinct_from(&self, secret: &str) -> Result<()> {
 		ensure!(
 			!equal(&self.credential, &hash(secret)),
 			"inbound MCP and upstream credentials must be independent"
@@ -587,7 +587,7 @@ impl Readiness {
 		}
 	}
 }
-pub async fn serve(bridge: Bridge, config: Config) -> Result<()> {
+pub(crate) async fn serve(bridge: Bridge, config: Config) -> Result<()> {
 	ensure!(
 		config.bind.ip().is_loopback() || config.tls.is_some(),
 		"MCP HTTP backend must remain on loopback"

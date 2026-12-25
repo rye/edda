@@ -5,7 +5,7 @@ use rmcp::schemars;
 use serde::Deserialize;
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Center {
+pub(crate) struct Center {
 	pub x: f64,
 	pub y: f64,
 	pub z: f64,
@@ -13,7 +13,7 @@ pub struct Center {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SearchArgs {
+pub(crate) struct SearchArgs {
 	/// Raw-material key, for example polonium. Composition is not harvesting yield.
 	#[schemars(length(min = 1, max = 64))]
 	pub material: String,
@@ -73,7 +73,7 @@ fn default_limit() -> u32 {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct LookupArgs {
+pub(crate) struct LookupArgs {
 	/// Choose one selector: unsigned decimal system address, exact name, or provider/key pair.
 	pub system_address: Option<String>,
 	pub system_name: Option<String>,
@@ -85,7 +85,7 @@ pub struct LookupArgs {
 	pub limit: u32,
 }
 impl LookupArgs {
-	pub fn selector(&self) -> Result<edd_catalog::read::SystemSelector> {
+	pub(crate) fn selector(&self) -> Result<edd_catalog::read::SystemSelector> {
 		ensure!((1..=100).contains(&self.limit), "limit must be 1..100");
 		let count = usize::from(self.system_address.is_some())
 			+ usize::from(self.system_name.is_some())
@@ -110,13 +110,13 @@ impl LookupArgs {
 }
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BodyArgs {
+pub(crate) struct BodyArgs {
 	pub system_address: String,
 	pub game_body_id: u64,
 }
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CoverageArgs {
+pub(crate) struct CoverageArgs {
 	pub system_address: String,
 	/// Optional receipt UUID from search; reads only the authenticated principal's demand.
 	#[schemars(length(min = 36, max = 36))]
@@ -127,7 +127,9 @@ pub struct CoverageArgs {
 }
 
 impl SearchArgs {
-	pub fn public_center_selector(&self) -> Result<Option<edd_search::PublicCenterSelector>> {
+	pub(crate) fn public_center_selector(
+		&self,
+	) -> Result<Option<edd_search::PublicCenterSelector>> {
 		let selector = if let Some(address) = &self.center_system_address {
 			ensure!(
 				!address.is_empty() && address.len() <= 20,
@@ -156,7 +158,7 @@ impl SearchArgs {
 			max_arrival_distance_ls: self.max_arrival_distance_ls,
 		}
 	}
-	pub fn validate(&self) -> Result<()> {
+	pub(crate) fn validate(&self) -> Result<()> {
 		ensure!(
 			usize::from(self.center_ly.is_some())
 				+ usize::from(self.center_system_address.is_some())

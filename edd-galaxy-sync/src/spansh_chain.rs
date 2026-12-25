@@ -12,10 +12,10 @@ type Instant = DateTime<Utc>;
 const TOLERANCE: TimeDelta = TimeDelta::minutes(15);
 /// Status lists at most this many generations, newest cutoffs first, so the
 /// maintenance status row and dashboard feeds stay bounded.
-pub const STATUS_GENERATIONS: usize = 256;
+pub(crate) const STATUS_GENERATIONS: usize = 256;
 
 /// The latest scheduled 22:00 UTC cutoff at or before publication.
-pub fn cutoff(published: Instant) -> Instant {
+pub(crate) fn cutoff(published: Instant) -> Instant {
 	let scheduled = published
 		.date_naive()
 		.and_time(NaiveTime::from_hms_opt(22, 0, 0).unwrap())
@@ -28,7 +28,7 @@ pub fn cutoff(published: Instant) -> Instant {
 	scheduled
 }
 
-pub fn window_start(kind: &str, cutoff: Instant) -> Option<Instant> {
+pub(crate) fn window_start(kind: &str, cutoff: Instant) -> Option<Instant> {
 	let days = match kind {
 		"full" => 0,
 		"day" => 1,
@@ -39,12 +39,12 @@ pub fn window_start(kind: &str, cutoff: Instant) -> Option<Instant> {
 	cutoff.checked_sub_days(Days::new(days))
 }
 
-pub fn joins(start: Instant, end: Instant) -> bool {
+pub(crate) fn joins(start: Instant, end: Instant) -> bool {
 	start - end <= TOLERANCE
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct Generation {
+pub(crate) struct Generation {
 	pub kind: String,
 	pub source_url: String,
 	pub etag: String,
@@ -59,7 +59,7 @@ pub struct Generation {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct MonthObservations {
+pub(crate) struct MonthObservations {
 	pub start: Option<Instant>,
 }
 
@@ -68,7 +68,7 @@ impl Generation {
 		self.kind == a.kind && self.source_url == a.url && self.etag == a.etag
 	}
 
-	pub fn covered_end(&self) -> Option<Instant> {
+	pub(crate) fn covered_end(&self) -> Option<Instant> {
 		if !self.complete {
 			return None;
 		}
@@ -78,7 +78,7 @@ impl Generation {
 	}
 
 	/// The times that a complete generation covers.
-	pub fn window(&self) -> Option<(Instant, Instant)> {
+	pub(crate) fn window(&self) -> Option<(Instant, Instant)> {
 		let end = self.covered_end()?;
 		let start = if let Some(month) = &self.month_observations {
 			month.start?
@@ -93,7 +93,7 @@ impl Generation {
 		(start <= end).then_some((start, end))
 	}
 
-	pub fn bounds(&self) -> Value {
+	pub(crate) fn bounds(&self) -> Value {
 		json!({
 			"artifact": self.artifact,
 			"kind": self.kind,
@@ -111,7 +111,7 @@ impl Generation {
 }
 
 #[derive(Default, Serialize)]
-pub struct Chain<'a> {
+pub(crate) struct Chain<'a> {
 	pub anchor: Option<&'a Generation>,
 	pub baseline_status: &'static str,
 	pub incomplete_baseline: Option<&'a Generation>,
@@ -121,13 +121,13 @@ pub struct Chain<'a> {
 }
 
 #[derive(Serialize)]
-pub struct Gap {
+pub(crate) struct Gap {
 	pub from: Instant,
 	pub until: Instant,
 }
 
 impl<'a> Chain<'a> {
-	pub fn from_generations(generations: &'a [Generation]) -> Self {
+	pub(crate) fn from_generations(generations: &'a [Generation]) -> Self {
 		let mut chain = Self::default();
 		let latest = |kind: &str, complete| {
 			generations
@@ -175,7 +175,7 @@ impl<'a> Chain<'a> {
 }
 
 /// The newest timestamp in one record, ignoring timestamps after `ceiling`.
-pub fn newest_observation(value: &Value, ceiling: Option<Instant>) -> Option<Instant> {
+pub(crate) fn newest_observation(value: &Value, ceiling: Option<Instant>) -> Option<Instant> {
 	match value {
 		Value::Object(fields) => fields
 			.iter()
@@ -207,7 +207,7 @@ pub fn newest_observation(value: &Value, ceiling: Option<Instant>) -> Option<Ins
 const FILE: &str = "typed-coverage.json";
 
 #[derive(Default, Serialize, Deserialize)]
-pub struct State {
+pub(crate) struct State {
 	scope_hash: String,
 	pub generations: Vec<Generation>,
 	#[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -227,11 +227,11 @@ struct AcceptedGap {
 }
 
 impl State {
-	pub fn exists(root: &Path) -> Result<bool> {
+	pub(crate) fn exists(root: &Path) -> Result<bool> {
 		Ok(root.join(FILE).try_exists()?)
 	}
 
-	pub fn load(root: &Path, scope: &str) -> Result<Self> {
+	pub(crate) fn load(root: &Path, scope: &str) -> Result<Self> {
 		let path = root.join(FILE);
 		if path.try_exists()? {
 			let mut state: Self = load(&path)?;
@@ -248,11 +248,11 @@ impl State {
 		})
 	}
 
-	pub fn generation(&self, artifact: &Artifact) -> Option<&Generation> {
+	pub(crate) fn generation(&self, artifact: &Artifact) -> Option<&Generation> {
 		self.generations.iter().find(|g| g.matches(artifact))
 	}
 
-	pub fn status(&self) -> Value {
+	pub(crate) fn status(&self) -> Value {
 		let latest: Vec<_> = ["full", "day", "week", "month"]
 			.into_iter()
 			.filter_map(|kind| {
@@ -288,7 +288,7 @@ impl State {
 			"superseded_bootstraps":self.superseded_bootstraps})
 	}
 
-	pub fn local_status(&self, root: &Path) -> Result<Value> {
+	pub(crate) fn local_status(&self, root: &Path) -> Result<Value> {
 		let mut status = self.status();
 		let path = root.join("maintenance.json");
 		if path.try_exists()? {
@@ -307,14 +307,19 @@ impl State {
 }
 
 #[derive(Clone, Copy)]
-pub enum MonthMode {
+pub(crate) enum MonthMode {
 	Normal,
 	Bootstrap,
 	Rebootstrap,
 }
 
 /// Called under import.lock, with completion only after the last commit and EOF.
-pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -> Result<()> {
+pub(crate) fn record(
+	root: &Path,
+	a: &Artifact,
+	progress: &Progress,
+	mode: MonthMode,
+) -> Result<()> {
 	let mut state = State::load(root, &progress.scope_hash)?;
 	if progress.complete {
 		state.superseded_bootstraps.remove(&a.id());
@@ -395,13 +400,13 @@ pub fn record(root: &Path, a: &Artifact, progress: &Progress, mode: MonthMode) -
 }
 
 /// What the typed tables' position says about a dump.
-pub fn source(artifact: &str) -> String {
+pub(crate) fn source(artifact: &str) -> String {
 	format!("{SOURCE}{artifact}")
 }
 const SOURCE: &str = "spansh ";
 
 #[derive(Debug, Serialize)]
-pub struct BrokenChain {
+pub(crate) struct BrokenChain {
 	previous_end: Option<Instant>,
 	month_start: Option<Instant>,
 	gap_seconds: Option<i64>,
@@ -420,7 +425,7 @@ impl std::fmt::Display for BrokenChain {
 
 impl std::error::Error for BrokenChain {}
 
-pub fn select<'a>(
+pub(crate) fn select<'a>(
 	artifacts: &'a [Artifact],
 	generations: &[Generation],
 	allow_full: bool,

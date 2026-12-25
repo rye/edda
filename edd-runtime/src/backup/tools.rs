@@ -31,7 +31,7 @@ pub(super) fn quote(value: &str) -> Result<String> {
 	Ok(format!("\"{value}\""))
 }
 impl Endpoint {
-	pub async fn read(db: &mut PgConnection, local: &LocalTools) -> Result<Self> {
+	pub(super) async fn read(db: &mut PgConnection, local: &LocalTools) -> Result<Self> {
 		let mut tx = super::metadata_scope(db).await?;
 		let result = Self::read_inner(&mut tx, local).await;
 		match result {
@@ -130,7 +130,7 @@ impl Endpoint {
 		check.close().await?;
 		Ok(endpoint)
 	}
-	pub fn command(&self, tool: &str) -> Result<Command> {
+	pub(super) fn command(&self, tool: &str) -> Result<Command> {
 		ensure!(
 			["pg_dump", "pg_restore"].contains(&tool),
 			"unsupported backup tool"

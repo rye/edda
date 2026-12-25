@@ -104,7 +104,7 @@ impl Shell {
 
 	/// The whole radius, for a statement that finds its rows by something else than
 	/// their place.
-	pub fn whole(near: &Near) -> Self {
+	pub(crate) fn whole(near: &Near) -> Self {
 		Self {
 			cells: Vec::new(),
 			stations: None,
@@ -115,7 +115,7 @@ impl Shell {
 	}
 
 	/// Adds the conditions for the position in a table with `x`, `y` and `z`.
-	pub fn bound(&self, query: &mut QueryBuilder<Postgres>, table: &str) {
+	pub(crate) fn bound(&self, query: &mut QueryBuilder<Postgres>, table: &str) {
 		if let Some(stations) = &self.stations {
 			query.push(format!("{table}.id = ANY("));
 			query.push_bind(stations.clone()).push(") AND ");
@@ -135,7 +135,7 @@ impl Shell {
 	}
 
 	/// Adds the distance in light-years of a row in such a table.
-	pub fn distance(&self, query: &mut QueryBuilder<Postgres>, table: &str) {
+	pub(crate) fn distance(&self, query: &mut QueryBuilder<Postgres>, table: &str) {
 		query.push("sqrt(");
 		for (axis, at) in ["x", "y", "z"].into_iter().zip(self.center) {
 			if axis != "x" {

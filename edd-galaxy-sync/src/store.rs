@@ -6,13 +6,13 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 
 /// Creates both schemas, or brings them up to date with this program.
-pub async fn migrate(db: &mut PgConnection) -> Result<()> {
+pub(crate) async fn migrate(db: &mut PgConnection) -> Result<()> {
 	edd_galaxy::migrate(db).await?;
 	install(db).await
 }
 
 /// How far the tables are, if they exist.
-pub async fn status(db: &mut PgConnection) -> Result<Value> {
+pub(crate) async fn status(db: &mut PgConnection) -> Result<Value> {
 	let exists: bool =
 		sqlx::query_scalar("SELECT to_regclass('galaxy.source_position') IS NOT NULL")
 			.fetch_one(&mut *db)

@@ -6,9 +6,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use std::{fs, path::PathBuf};
 
-pub struct Extract(pub PathBuf);
+pub(crate) struct Extract(pub PathBuf);
 impl Extract {
-	pub fn new(bodies: Value, label: &str) -> Result<Self> {
+	pub(crate) fn new(bodies: Value, label: &str) -> Result<Self> {
 		Self::for_system(
 			u64::MAX,
 			"Synthetic Public",
@@ -21,7 +21,7 @@ impl Extract {
 			label,
 		)
 	}
-	pub fn for_system(
+	pub(crate) fn for_system(
 		address: u64,
 		name: &str,
 		position: PositionLy,
@@ -32,10 +32,10 @@ impl Extract {
 		system["bodies"] = bodies;
 		Self::from_system(system, label)
 	}
-	pub fn from_system(system: Value, label: &str) -> Result<Self> {
+	pub(crate) fn from_system(system: Value, label: &str) -> Result<Self> {
 		Self::from_systems(&[system], label)
 	}
-	pub fn from_systems(systems: &[Value], label: &str) -> Result<Self> {
+	pub(crate) fn from_systems(systems: &[Value], label: &str) -> Result<Self> {
 		let path =
 			std::env::temp_dir().join(format!("edd-catalog-fixture-{}", uuid::Uuid::new_v4()));
 		fs::create_dir(&path)?;
@@ -58,13 +58,13 @@ impl Drop for Extract {
 		let _ = fs::remove_dir_all(&self.0);
 	}
 }
-pub fn body(id: u64, name: &str, parents: Value, materials: Value) -> Value {
+pub(crate) fn body(id: u64, name: &str, parents: Value, materials: Value) -> Value {
 	let mut body = json!({"game_body_id":id,"body_address":null,"name":name,"body_type":"Planet","sub_type":"Rocky body","landable":true,"arrival_distance_ls":1,"surface_temperature_k":100,"parents":null,"material_percent":null,"observed_at":"2026-01-01T00:00:00Z"});
 	body["parents"] = parents;
 	body["material_percent"] = materials;
 	body
 }
-pub async fn counts(db: &mut PgConnection) -> Result<(i64, i64)> {
+pub(crate) async fn counts(db: &mut PgConnection) -> Result<(i64, i64)> {
 	let row=sqlx::query("SELECT (SELECT count(*) FROM edda_catalog.source_artifact) AS artifacts,(SELECT count(*) FROM edda_catalog.body_observation) AS observations").fetch_one(db).await?;
 	Ok((
 		row.try_get("artifacts").context("artifact count missing")?,

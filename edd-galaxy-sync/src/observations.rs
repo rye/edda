@@ -5,7 +5,7 @@ use serde_json::Value;
 type Instant = chrono::DateTime<chrono::Utc>;
 
 #[derive(Default)]
-pub struct Observations {
+pub(crate) struct Observations {
 	ceiling: Option<Instant>,
 	month_window: Option<(Instant, Instant)>,
 }
@@ -14,7 +14,7 @@ impl Observations {
 	/// Measure coverage bounds for a published artifact. A record cannot have
 	/// been observed after publication, so later timestamps are upstream errors
 	/// and are ignored rather than hiding a short data window.
-	pub fn of(artifact: &Artifact, progress: &mut Progress) -> Self {
+	pub(crate) fn of(artifact: &Artifact, progress: &mut Progress) -> Self {
 		let mut observations = Self {
 			ceiling: Some(artifact.coverage_end),
 			month_window: None,
@@ -29,7 +29,7 @@ impl Observations {
 		}
 		observations
 	}
-	pub fn note(&self, progress: &mut Progress, n: u64, value: &Value) {
+	pub(crate) fn note(&self, progress: &mut Progress, n: u64, value: &Value) {
 		progress.observation_scan_start.get_or_insert(n);
 		let newest = spansh_chain::newest_observation(value, self.ceiling);
 		progress.observed_data_cutoff = progress.observed_data_cutoff.max(newest);

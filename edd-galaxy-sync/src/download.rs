@@ -10,6 +10,13 @@ use std::{
 	sync::atomic::AtomicBool,
 	time::{Duration, SystemTime},
 };
+
+#[cfg_attr(
+	not(test),
+	expect(dead_code, reason = "the bootstrap of an empty database will use it")
+)]
+pub(crate) mod stream;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Artifact {
 	pub url: String,

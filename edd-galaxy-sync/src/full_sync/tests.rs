@@ -126,12 +126,12 @@ async fn handoff_then_maintenance_preserves_capture_and_advances_the_chain() -> 
 		SystemTime::now(),
 	)?])?;
 	drop(queue);
-	assert!(prepare(&guard, &url, 2).await.is_err());
+	assert!(prepare(&guard, &url, Input::Stdin(2)).await.is_err());
 	assert!(!root.join(PIN).exists());
 	baseline::lock(&mut db).await?;
-	assert!(prepare(&guard, &url, 1).await.is_err());
+	assert!(prepare(&guard, &url, Input::Stdin(1)).await.is_err());
 	db.close().await?;
-	prepare(&guard, &url, 1).await?;
+	prepare(&guard, &url, Input::Stdin(1)).await?;
 	assert_eq!(storage::ack(root)?, 0);
 	let chain = spansh_chain::State::load(root, &intake)?;
 	assert_eq!(
@@ -166,8 +166,8 @@ async fn handoff_then_maintenance_preserves_capture_and_advances_the_chain() -> 
 			.iter()
 			.any(|g| g.complete && g.kind == "day")
 	);
-	prepare(&guard, &url, 1).await?;
-	assert!(prepare(&guard, &url, 2).await.is_err());
+	prepare(&guard, &url, Input::Stdin(1)).await?;
+	assert!(prepare(&guard, &url, Input::Stdin(2)).await.is_err());
 	pg.stop().await?;
 	Ok(())
 }

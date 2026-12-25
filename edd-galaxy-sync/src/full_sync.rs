@@ -13,6 +13,9 @@ use sqlx::{Connection, PgConnection};
 use std::{fs, path::Path};
 use uuid::Uuid;
 
+mod automatic;
+pub(super) use automatic::run;
+
 const PIN: &str = "full-sync.json";
 
 #[derive(Serialize, Deserialize)]
@@ -93,6 +96,10 @@ async fn prepare_stdin(
 	intake: String,
 	batches: i64,
 ) -> Result<Pin> {
+	ensure!(
+		!root.join(automatic::STREAM_PIN).try_exists()?,
+		"this root belongs to automatic full sync"
+	);
 	let manifest: Artifact = load(&root.join("baseline-manifest.json"))
 		.context("provide the verified full dump's baseline-manifest.json in the sync root")?;
 	validate_source(&manifest)?;
@@ -162,7 +169,12 @@ async fn publish(
 	Ok(())
 }
 
-async fn prepare(guard: &ResourceGuard, url: &str, batches: i64) -> Result<()> {
+enum Input<'a> {
+	Stdin(i64),
+	Stream(&'a maintenance::Settings),
+}
+
+async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<()> {
 	let root = &guard.root;
 	let _locks = [
 		"maintain.lock",
@@ -176,7 +188,17 @@ async fn prepare(guard: &ResourceGuard, url: &str, batches: i64) -> Result<()> {
 	let limit = check_budget(guard)?;
 	let mut db = db(Some(url)).await?;
 	baseline::lock(&mut db).await?;
-	let pin = prepare_stdin(root, &mut db, Scope::load(root)?.intake(), batches).await?;
+	let intake = Scope::load(root)?.intake();
+	let (pin, batches, measured) = match input {
+		Input::Stdin(batches) => (
+			prepare_stdin(root, &mut db, intake, batches).await?,
+			batches,
+			None,
+		),
+		Input::Stream(settings) => {
+			automatic::baseline(&mut db, guard, url, settings, intake).await?
+		}
+	};
 	let chain = spansh_chain::State::load(root, &pin.intake)?;
 	let merged: Option<i64> =
 		sqlx::query_scalar("SELECT position FROM galaxy.source_position WHERE source = $1")
@@ -207,6 +229,9 @@ async fn prepare(guard: &ResourceGuard, url: &str, batches: i64) -> Result<()> {
 	finish_load(&mut db, batches, Some(&disk)).await?;
 	// Legacy stdin has no measurement receipt. The newest stored system time
 	// is a conservative lower bound on the source's newest observation.
+	if let Some(observed) = measured {
+		return publish(db, root, &pin, observed).await;
+	}
 	eprintln!("Measuring the baseline cutoff from stored systems");
 	let observed: Option<DateTime<Utc>> =
 		sqlx::query_scalar("SELECT max(updated_at) FROM galaxy.system WHERE updated_at <= $1")
@@ -245,7 +270,7 @@ pub(super) async fn handoff(
 	tokio::select! {
 		biased;
 		signal = &mut shutdown => { signal?; return Err(crate::ImportInterrupted.into()); },
-		result = Box::pin(prepare(&guard, &url, batches)) => result?,
+		result = Box::pin(prepare(&guard, &url, Input::Stdin(batches))) => result?,
 	}
 	require_listener(root)?;
 	eprintln!(

@@ -1,7 +1,7 @@
 //! Bounded controller ticks and operator status.
 use super::{
-	BTreeMap, Connection, Context, DetailTier, PgConnection, Priority, Result, Row, SystemAddress,
-	SystemId, Value, cache_data, ensure, expire, interest, json, lock, priority, read_policy,
+	BTreeMap, Connection, Context, DetailTier, PIN_SCORE, PgConnection, Result, Row, SystemAddress,
+	SystemId, Value, cache_data, ensure, expire, interest, interest_score, json, lock, read_policy,
 	reconcile_demand, refresh_protection, stale,
 };
 /// # Errors
@@ -50,7 +50,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	}
 	// Background work has its own fixed reservation inside the global budget.
 	// No new public identity is inferred from a private center.
-	let mut ranked: BTreeMap<SystemAddress, Priority> = BTreeMap::new();
+	let mut ranked: BTreeMap<SystemAddress, u32> = BTreeMap::new();
 	let mut protected_gap_count = 0;
 	let mut interest_stale = None;
 	let pins: Vec<i64> =
@@ -70,10 +70,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	)
 	.await?
 	{
-		ranked.insert(
-			address,
-			priority(true, false, None, false, policy.protected_radius_ly),
-		);
+		ranked.insert(address, PIN_SCORE);
 	}
 	if let Some(value) = interest(&mut tx, &policy).await? {
 		let is_stale = stale(&value, &policy);
@@ -92,9 +89,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 			protected_gap_count = systems.iter().filter(|s| s.needs_work).count();
 			for s in systems.into_iter().filter(|s| s.needs_work) {
 				ranked.entry(s.address).or_insert_with(|| {
-					priority(
-						false,
-						false,
+					interest_score(
 						s.position.map(|p| p.distance_ly(center)),
 						is_stale,
 						policy.protected_radius_ly,
@@ -107,7 +102,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 		}
 	}
 	let mut ranked = ranked.into_iter().collect::<Vec<_>>();
-	ranked.sort_by(|a, b| b.1.score.cmp(&a.1.score).then(a.0.cmp(&b.0)));
+	ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 	ranked.truncate(policy.background_job_slots as usize);
 	let background: Value =
 		sqlx::query_scalar("SELECT edda_cache.set_background_work(($1::text[])::numeric[])")

@@ -1,5 +1,7 @@
 //! Component-owned durable workflows. Each operation retains its original transaction.
-use crate::{AuthScope, DemandReceipt, DemandRequest, Policy, Priority, digest, lock, priority};
+use crate::{
+	AuthScope, DemandReceipt, DemandRequest, PIN_SCORE, Policy, digest, interest_score, lock,
+};
 use anyhow::{Context, Result, ensure};
 use edd_catalog::{
 	cache_data,

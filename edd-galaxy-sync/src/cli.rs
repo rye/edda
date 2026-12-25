@@ -1,24 +1,22 @@
+mod catch_up;
+mod discover_archives;
+mod listen;
+mod preflight;
+mod reconcile;
+mod size_sample;
+mod status;
+mod worker;
+
 use crate::{
-	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Patience, REBOOTSTRAP_PIN,
-	ResourceGuard, archive_probe, archive_url, atomic, budget, catch_up_artifacts,
-	check_import_interrupt, checkpoint, configure_scope, coverage, db, download, explorer_tiles,
-	gaps, guarded_listen, import, import_hold, import_interrupted, import_signals,
-	import_with_shutdown, init, interruptible_blocking, load, lock, maintenance,
-	maintenance_coverage_status, order_archives, parser, performance, replay, reporting, retention,
-	retry_rejected, scope, spansh_chain, spool, status, store, worker, write_timing,
+	Artifact, ImportInterrupted, ResourceGuard, atomic, budget, check_import_interrupt,
+	configure_scope, coverage, db, download, explorer_tiles, gaps, import, import_hold,
+	import_interrupted, import_signals, init, interruptible_blocking, load, maintenance,
+	performance, replay, reporting, retention, retry_rejected, scope, spool, store,
 };
 use anyhow::{Context, Result, ensure};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
-use edd_eddn::retry;
-use edd_galaxy::storage_limit::StorageLimit;
-use edd_galaxy::write_timing::observe;
-use serde_json::{Value, json};
-use std::{
-	fs::{self, File},
-	io::BufReader,
-	path::PathBuf,
-	time::Duration,
-};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use serde_json::json;
+use std::{path::PathBuf, time::Duration};
 
 #[derive(Parser)]
 #[command(about = "Durable EDDN capture and independent complete-galaxy projection")]
@@ -129,20 +127,7 @@ pub(super) enum Command {
 		input: PathBuf,
 	},
 	/// HEAD-only finalized `EDGalaxyData` daily archive discovery, no repeated polling.
-	DiscoverArchives {
-		#[arg(long)]
-		from: chrono::NaiveDate,
-		#[arg(long)]
-		until: chrono::NaiveDate,
-		#[arg(
-			long,
-			value_delimiter = ',',
-			default_values = edd_galaxy::projected_archive_families()
-		)]
-		families: Vec<String>,
-		#[arg(long)]
-		output: PathBuf,
-	},
+	DiscoverArchives(discover_archives::Args),
 	/// Let `maintain` keep running, but delay the import of its next dump.
 	#[command(subcommand)]
 	ImportHold(import_hold::Command),
@@ -197,12 +182,7 @@ pub(super) enum Command {
 		once: bool,
 	},
 	/// Read a bounded raw system JSONL sample and report sizing observations.
-	SizeSample {
-		#[arg(long)]
-		input: PathBuf,
-		#[arg(long, default_value_t = 16_777_216)]
-		max_record_bytes: usize,
-	},
+	SizeSample(size_sample::Args),
 	RetryRejected {
 		#[arg(long, default_value_t = 16_777_216)]
 		max_record_bytes: usize,
@@ -222,81 +202,10 @@ pub(super) enum Command {
 		#[arg(long)]
 		output: PathBuf,
 	},
-	Status {
-		/// Print only the Spansh chain for the configured scope.
-		#[arg(long)]
-		spansh_coverage: bool,
-	},
-	Preflight {
-		#[arg(long)]
-		required_bytes: u64,
-		#[arg(long, default_value_t = 10_737_418_240)]
-		reserve_bytes: u64,
-	},
-	Listen {
-		#[arg(long, default_value = edd_eddn::DEFAULT_ENDPOINT)]
-		endpoint: String,
-		#[arg(long, default_value_t = edd_eddn::DEFAULT_QUEUE_BYTES)]
-		queue_bytes: u64,
-		#[arg(long, default_value_t = edd_eddn::DEFAULT_RESERVE_BYTES)]
-		reserve_bytes: u64,
-		#[arg(long, default_value_t = edd_eddn::DEFAULT_MAX_RECORD_BYTES)]
-		max_record_bytes: usize,
-		/// Stop once storage has refused every attempt for this many seconds.
-		/// Messages wait in memory meanwhile, and a crash loses them.
-		#[arg(
-			long,
-			default_value_t = retry::DEFAULT_PATIENCE_SECONDS,
-			value_parser = clap::value_parser!(u64).range(..=retry::MAX_PATIENCE_SECONDS)
-		)]
-		storage_retry_seconds: u64,
-	},
-	Worker {
-		#[arg(long)]
-		once: bool,
-		#[arg(long)]
-		replay_from: Option<u64>,
-		/// Publish the ACK after this many completed records.
-		#[arg(
-			long,
-			default_value_t = checkpoint::Policy::DEFAULT_RECORDS,
-			value_parser = clap::value_parser!(u64).range(1..)
-		)]
-		checkpoint_records: u64,
-		/// Publish the ACK after this many seconds of processing.
-		#[arg(
-			long,
-			default_value_t = checkpoint::Policy::DEFAULT_INTERVAL_SECONDS,
-			value_parser = clap::value_parser!(u64).range(1..)
-		)]
-		checkpoint_seconds: u64,
-		/// Delete handled messages from the spool once they are this old (at least 3600).
-		/// Above half the quota the oldest ones go earlier.
-		#[arg(
-			long,
-			default_value_t = retention::DEFAULT_AGE_SECONDS,
-			value_parser = clap::value_parser!(u64).range(retention::MIN_AGE_SECONDS..)
-		)]
-		retention_age_seconds: u64,
-		/// The spool quota capture enforces; must match `listen --queue-bytes`.
-		#[arg(
-			long,
-			default_value_t = edd_eddn::DEFAULT_QUEUE_BYTES,
-			value_parser = clap::value_parser!(u64).range(1..)
-		)]
-		queue_bytes: u64,
-		/// Never delete handled messages automatically.
-		#[arg(long)]
-		no_retention: bool,
-		/// Stop once spool storage has refused every attempt for this many
-		/// seconds. Nothing is acknowledged meanwhile.
-		#[arg(
-			long,
-			default_value_t = retry::DEFAULT_PATIENCE_SECONDS,
-			value_parser = clap::value_parser!(u64).range(..=retry::MAX_PATIENCE_SECONDS)
-		)]
-		storage_retry_seconds: u64,
-	},
+	Status(status::Args),
+	Preflight(preflight::Args),
+	Listen(listen::Args),
+	Worker(worker::Args),
 	Download {
 		#[arg(long)]
 		manifest: PathBuf,
@@ -310,27 +219,9 @@ pub(super) enum Command {
 		max_record_bytes: usize,
 	},
 	/// Select the smallest newer rolling dump that extends continuous coverage.
-	Reconcile {
-		#[arg(long)]
-		manifests: PathBuf,
-		#[arg(long, default_value_t = 10_737_418_240)]
-		reserve_bytes: u64,
-		#[arg(long, default_value_t = 16_777_216)]
-		max_record_bytes: usize,
-	},
+	Reconcile(reconcile::Args),
 	/// Explicit finite one-shot archive manifest list; never polls archives.
-	CatchUp {
-		#[arg(long)]
-		manifests: PathBuf,
-		#[arg(long)]
-		from: chrono::DateTime<chrono::Utc>,
-		#[arg(long)]
-		until: chrono::DateTime<chrono::Utc>,
-		#[arg(long, default_value_t = 10_737_418_240)]
-		reserve_bytes: u64,
-		#[arg(long, default_value_t = 16_777_216)]
-		max_record_bytes: usize,
-	},
+	CatchUp(catch_up::Args),
 	/// Fill a bounded batch of recorded capture gaps from finalized daily archives.
 	FillGaps {
 		#[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u8).range(1..=31))]
@@ -414,17 +305,6 @@ pub(super) enum Bootstrap {
 	Month,
 }
 
-/// Why `listen` ended. Supervisors read the end of its log, and look there for
-/// SQLite's "database is locked" to learn that another process blocks the queue.
-#[derive(Debug)]
-struct CaptureStopped;
-
-impl std::fmt::Display for CaptureStopped {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("EDDN capture stopped")
-	}
-}
-
 /// Runs the galaxy sync command-line application.
 /// `input` is the whole command line, including the program name.
 ///
@@ -433,7 +313,7 @@ impl std::fmt::Display for CaptureStopped {
 pub async fn run(input: Vec<std::ffi::OsString>) -> Result<std::process::ExitCode> {
 	match dispatch(input).await {
 		Ok(()) => Ok(std::process::ExitCode::SUCCESS),
-		Err(error) if error.is::<CaptureStopped>() => {
+		Err(error) if error.is::<listen::CaptureStopped>() => {
 			// One last line, which a backtrace or list of causes is not.
 			eprintln!("Error: {}", format!("{error:#}").replace('\n', " "));
 			Ok(std::process::ExitCode::FAILURE)
@@ -457,21 +337,19 @@ impl Command {
 	/// to the command that ran it.
 	fn component(&self) -> &'static str {
 		match self {
-			Self::Worker { .. } => "edd-eddn-worker",
-			Self::Listen { .. } => "edd-eddn-listen",
+			Self::Worker(_) => "edd-eddn-worker",
+			Self::Listen(_) => "edd-eddn-listen",
 			Self::RetryRejected { .. } => "edd-eddn-retry",
 			Self::Maintain { .. } | Self::Handoff { .. } | Self::FullSync { .. } => {
 				"edd-spansh-maintain"
 			}
-			Self::Import { .. } | Self::Reconcile { .. } => "edd-spansh-import",
-			Self::CatchUp { .. } => "edd-archive-catch-up",
+			Self::Import { .. } | Self::Reconcile(_) => "edd-spansh-import",
+			Self::CatchUp(_) => "edd-archive-catch-up",
 			Self::FillGaps { .. } => "edd-archive-fill-gaps",
 			Self::ExplorerTiles(_) => "edd-explorer-tiles",
 			Self::Replay(_) => "edd-eddn-replay",
 			Self::Migrate => "edd-galaxy-migrate",
-			Self::StorageReport | Self::Status { .. } | Self::Preflight { .. } => {
-				"edd-galaxy-status"
-			}
+			Self::StorageReport | Self::Status(_) | Self::Preflight(_) => "edd-galaxy-status",
 			Self::ImportProgress(_) => "edd-galaxy-cleanup",
 			Self::Performance(_) => "edd-performance",
 			// These do not connect today.
@@ -481,8 +359,8 @@ impl Command {
 			| Self::ConfigureScope { .. }
 			| Self::Verify { .. }
 			| Self::Adopt { .. }
-			| Self::DiscoverArchives { .. }
-			| Self::SizeSample { .. }
+			| Self::DiscoverArchives(_)
+			| Self::SizeSample(_)
 			| Self::Inspect { .. }
 			| Self::Download { .. }
 			| Self::Cleanup { .. } => "edd-galaxy-sync",
@@ -498,52 +376,17 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let matches = Cli::command().get_matches_from(input);
 	let c = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 	edd_pg_session::set_default_application_name(c.command.component());
-	if let Command::Listen {
-		endpoint,
-		queue_bytes,
-		reserve_bytes,
-		max_record_bytes,
-		storage_retry_seconds,
-	} = c.command
-	{
-		let (config, directory) = if c.no_config {
-			None
-		} else {
-			edd_config::shared_application_table::<edd_eddn::Config>(
-				"edd-galaxy-sync",
-				"eddn",
-				c.config.as_deref(),
-			)?
-		}
-		.unwrap_or_default();
-		let mut config = config.rebased(&directory);
-		let listen = matches
-			.subcommand_matches("listen")
-			.expect("listen subcommand");
-		let explicit = |name| listen.value_source(name) == Some(ValueSource::CommandLine);
-		if matches.value_source("root") == Some(ValueSource::CommandLine)
-			|| config.spool_root.as_os_str().is_empty()
-		{
-			config.spool_root = c.root;
-		}
-		if explicit("endpoint") {
-			config.endpoint = endpoint;
-		}
-		if explicit("queue_bytes") {
-			config.queue_bytes = queue_bytes;
-		}
-		if explicit("reserve_bytes") {
-			config.reserve_bytes = reserve_bytes;
-		}
-		if explicit("max_record_bytes") {
-			config.max_record_bytes = max_record_bytes;
-		}
-		if explicit("storage_retry_seconds") {
-			config.storage_retry_seconds = storage_retry_seconds;
-		}
-		return guarded_listen(c.database_url, config)
-			.await
-			.context(CaptureStopped);
+	if let Command::Listen(args) = c.command {
+		let config_file = c.config.as_deref();
+		return listen::run(
+			args,
+			&matches,
+			c.root,
+			c.database_url,
+			config_file,
+			c.no_config,
+		)
+		.await;
 	}
 	let coverage_detail = c.coverage_detail()?;
 	let report_config = reporting::Config::new(
@@ -630,14 +473,14 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 	}
 	// The worker looks for itself, and again if storage refuses at first.
 	ensure!(
-		matches!(c.command, Command::Worker { .. }) || spool::exists(&c.root)?,
+		matches!(c.command, Command::Worker(_)) || spool::exists(&c.root)?,
 		"run init first"
 	);
 	match c.command {
 		Command::Init
 		| Command::ImportProgress(_)
 		| Command::Performance(_)
-		| Command::Listen { .. }
+		| Command::Listen(_)
 		| Command::Handoff { .. }
 		| Command::FullSync { .. } => {}
 		Command::ImportHold(command) => import_hold::run(&c.root, command)?,
@@ -687,32 +530,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		Command::RetryRejected { max_record_bytes } => {
 			retry_rejected(&c.root, c.database_url.as_deref(), max_record_bytes, &guard).await?;
 		}
-		Command::SizeSample {
-			input,
-			max_record_bytes,
-		} => {
-			parser::check_record_bound(max_record_bytes)?;
-			let mut systems = 0u64;
-			let mut bodies = 0u64;
-			let mut stations = 0u64;
-			let mut largest = 0usize;
-			let bytes = input.metadata()?.len();
-			parser::lines(
-				&mut BufReader::new(File::open(input)?),
-				max_record_bytes,
-				|_, v| {
-					systems += 1;
-					bodies += v["bodies"].as_array().map_or(0, |a| a.len() as u64);
-					stations += v["stations"].as_array().map_or(0, |a| a.len() as u64);
-					largest = largest.max(serde_json::to_vec(&v)?.len());
-					Ok(())
-				},
-			)?;
-			println!(
-				"{}",
-				json!({"systems":systems,"bodies":bodies,"stations":stations,"raw_bytes":bytes,"largest_record_bytes":largest,"database_expansion":"not inferred: measure a representative isolated import including indexes/WAL"})
-			);
-		}
+		Command::SizeSample(args) => size_sample::run(&args)?,
 		Command::Maintain {
 			full_url,
 			day_url,
@@ -755,44 +573,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			)
 			.await?;
 		}
-		Command::DiscoverArchives {
-			from,
-			until,
-			families,
-			output,
-		} => {
-			ensure!(
-				from < until && until - from <= chrono::Duration::days(31),
-				"range must be 1..31 days (until exclusive)"
-			);
-			ensure!(
-				until <= chrono::Utc::now().date_naive(),
-				"only finalized dates before today; current-day gap remains partial"
-			);
-			ensure!(!output.exists(), "output already exists");
-			let mut list = Vec::new();
-			let mut day = from;
-			while day < until {
-				for family in &families {
-					ensure!(
-						family
-							.bytes()
-							.all(|b| b.is_ascii_alphanumeric() || b == b'.'),
-						"invalid archive family"
-					);
-					let a =
-						download::discover(archive_probe(day, archive_url(day, family))).await?;
-					list.push(a);
-				}
-				day = day.succ_opt().context("date overflow")?;
-			}
-			order_archives(&mut list)?;
-			atomic(&output, &list)?;
-			println!(
-				"{}",
-				json!({"artifacts":list.len(),"from":from,"until":until,"coverage":"partial: selected families only; current day excluded; archive availability is not delivery completeness"})
-			);
-		}
+		Command::DiscoverArchives(args) => discover_archives::run(&args).await?,
 		Command::ConfigureScope { all: _ } => {
 			let scope = configure_scope(&c.root)?;
 			println!("{}", json!({"scope":scope,"scope_hash":scope.intake()}));
@@ -821,112 +602,12 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			let mut db = db(c.database_url.as_deref()).await?;
 			store::migrate(&mut db).await?;
 		}
-		Command::Status {
-			spansh_coverage: true,
-		} => {
-			let scope = scope::Scope::load(&c.root)?;
-			println!("{}", maintenance_coverage_status(&c.root, &scope.intake())?);
+		Command::Status(args) => status::run(&args, &c.root, c.database_url.as_deref()).await?,
+		Command::Preflight(args) => {
+			preflight::run(&args, &c.root, c.database_url.as_deref()).await?;
 		}
-		Command::Status {
-			spansh_coverage: false,
-		} => {
-			status::print_local(&c.root)?;
-			if (spansh_chain::State::exists(&c.root)?
-				|| c.root.join(BOOTSTRAP_PIN).try_exists()?
-				|| c.root.join(REBOOTSTRAP_PIN).try_exists()?)
-				&& let Some(scope) = scope::Scope::load_optional(&c.root)?
-			{
-				let coverage = maintenance_coverage_status(&c.root, &scope.intake())?;
-				println!("{}", json!({"spansh_coverage":coverage}));
-			}
-			let mut connection = if c.database_url.is_some() {
-				Some(db(c.database_url.as_deref()).await?)
-			} else {
-				None
-			};
-			if let Some(report) = gaps::status(&c.root, connection.as_mut()).await? {
-				println!("{report}");
-			}
-			if let Some(connection) = connection.as_mut() {
-				println!("{}", store::status(connection).await?);
-			}
-		}
-		Command::Preflight {
-			required_bytes,
-			reserve_bytes,
-		} => {
-			let scope = scope::Scope::load_optional(&c.root)?;
-			let limit = StorageLimit::load(&c.root)?;
-			let free = fs2::available_space(&c.root)?;
-			let memory = std::process::Command::new("sysctl")
-				.args(["-n", "hw.memsize"])
-				.output()
-				.ok()
-				.filter(|o| o.status.success())
-				.and_then(|o| String::from_utf8(o.stdout).ok())
-				.and_then(|s| s.trim().parse::<u64>().ok());
-			println!(
-				"{}",
-				json!({"physical_memory_bytes":memory,"linux_meminfo":fs::read_to_string("/proc/meminfo").ok(),"measured_at":chrono::Utc::now()})
-			);
-			if c.database_url.is_some() {
-				let mut connection = db(c.database_url.as_deref()).await?;
-				let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
-					.fetch_one(&mut connection)
-					.await?;
-				println!("{}", json!({"postgres_database_bytes":bytes}));
-			}
-
-			let floor = limit.check_floor(&c.root);
-			println!(
-				"{}",
-				json!({"scoped":scope.is_some(),"free_bytes":free,"required_bytes":required_bytes,"reserve_bytes":reserve_bytes,"admitted":free>=required_bytes.saturating_add(reserve_bytes)&&floor.is_ok(),"budget_mode":limit.mode(),"hard_budget_bytes":limit.ceiling_bytes,"database_capacity":"measure PostgreSQL volume separately; expansion depends on data/indexes"})
-			);
-			floor?;
-			ensure!(
-				free >= required_bytes.saturating_add(reserve_bytes),
-				"resource admission failed"
-			);
-		}
-		Command::Worker {
-			once,
-			replay_from,
-			checkpoint_records,
-			checkpoint_seconds,
-			retention_age_seconds,
-			queue_bytes,
-			no_retention,
-			storage_retry_seconds,
-		} => {
-			// A finite drain leaves deletion to the long-running worker.
-			let retention = (!once && !no_retention).then_some(retention::Policy {
-				age_seconds: retention_age_seconds,
-				quota_bytes: queue_bytes,
-			});
-			let (observer, publisher) =
-				write_timing::start(&c.root, c.database_url.as_deref(), "eddn", None);
-			let result = observe(
-				observer,
-				worker(
-					&c.root,
-					c.database_url.as_deref(),
-					once,
-					replay_from,
-					checkpoint::Policy {
-						records: checkpoint_records,
-						interval: Duration::from_secs(checkpoint_seconds),
-					},
-					retention,
-					&guard,
-					Patience::new(
-						Duration::from_secs(storage_retry_seconds),
-						tokio::signal::ctrl_c(),
-					),
-				),
-			)
-			.await;
-			publisher.finish().await;
-			result?;
+		Command::Worker(args) => {
+			worker::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
 		Command::Download {
 			manifest,
@@ -953,115 +634,11 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			)
 			.await?;
 		}
-		Command::Reconcile {
-			manifests,
-			reserve_bytes,
-			max_record_bytes,
-		} => {
-			let _guard = lock(&c.root, "reconcile.lock")?;
-			let templates: Vec<Artifact> = load(&manifests)?;
-			let mut list = Vec::new();
-			for a in templates {
-				let a = download::discover(a).await?;
-				atomic(
-					&c.root
-						.join("artifacts")
-						.join(format!("{}.discovered.json", a.id())),
-					&a,
-				)?;
-				list.push(a);
-			}
-			let scope = scope::Scope::load(&c.root)?;
-			let state = spansh_chain::State::load(&c.root, &scope.intake())?;
-			if let Some(a) =
-				spansh_chain::select(&list, &state.generations, false, MonthMode::Normal)?
-			{
-				let shutdown = import_signals()?;
-				tokio::pin!(shutdown);
-				download::fetch(&c.root, a, reserve_bytes, false, &mut shutdown).await?;
-				import_with_shutdown(
-					&c.root,
-					c.database_url.as_deref(),
-					a,
-					max_record_bytes,
-					&guard,
-					ImportMode::Local {
-						month_mode: MonthMode::Normal,
-					},
-					&mut shutdown,
-				)
-				.await?;
-			} else {
-				println!("no newer snapshot");
-			}
+		Command::Reconcile(args) => {
+			reconcile::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
-		Command::CatchUp {
-			manifests,
-			from,
-			until,
-			reserve_bytes,
-			max_record_bytes,
-		} => {
-			ensure!(
-				from < until && until - from <= chrono::Duration::days(31),
-				"explicit archive range must be 1..31 days"
-			);
-			// Exclusive lock proves a capture process currently owns the queue.
-			ensure!(
-				lock(&c.root, "capture.lock").is_err() && c.root.join("listener.json").exists(),
-				"start listener before archive catch-up"
-			);
-			let mut list: Vec<Artifact> = load(&manifests)?;
-			order_archives(&mut list)?;
-			ensure!(!list.is_empty(), "empty archive list");
-			for a in &list {
-				ensure!(
-					a.kind == "archive" && a.coverage_start >= from && a.coverage_end <= until,
-					"archive outside selected range"
-				);
-				a.validate(false)?;
-			}
-			let plan = json!({"from":from,"until":until,"artifacts":list});
-			let ledger = c.root.join("catch-up-plan.json");
-			if ledger.exists() {
-				ensure!(
-					{
-						let old = load::<Value>(&ledger)?;
-						old["from"] == plan["from"]
-							&& old["until"] == plan["until"]
-							&& old["artifacts"].as_array().is_some_and(|rows| {
-								rows.iter()
-									.all(|a| plan["artifacts"].as_array().unwrap().contains(a))
-							})
-					},
-					"one-time catch-up already pinned to another range/list"
-				);
-			}
-			atomic(&ledger, &plan)?;
-			let shutdown = import_signals()?;
-			tokio::pin!(shutdown);
-			catch_up_artifacts(&list, async |a| {
-				download::fetch(&c.root, a, reserve_bytes, false, &mut shutdown).await?;
-				import_with_shutdown(
-					&c.root,
-					c.database_url.as_deref(),
-					a,
-					max_record_bytes,
-					&guard,
-					ImportMode::Local {
-						month_mode: MonthMode::Normal,
-					},
-					&mut shutdown,
-				)
-				.await
-				.map(|(interrupted, _)| interrupted)
-			})
-			.await?;
-			let available_until = list.iter().map(|a| a.coverage_end).max();
-			let listener: Value = load(&c.root.join("listener.json"))?;
-			let state = json!({"requested_from":from,"requested_until":until,"processed_artifacts":list.len(),"available_until":available_until,"listener":listener,"coverage":"partial selected finalized archives; unfilled range after available_until to listener start/current day; source delivery and family completeness not guaranteed"});
-			atomic(&c.root.join("catch-up-state.json"), &state)?;
-			println!("{state}");
+		Command::CatchUp(args) => {
+			catch_up::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
 		Command::FillGaps {
 			max_days,

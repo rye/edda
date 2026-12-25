@@ -1989,9 +1989,10 @@ fn archive_family_defaults_match_projector() {
 		"archives.json",
 	])
 	.unwrap();
-	let Command::DiscoverArchives { families, .. } = cli.command else {
+	let Command::DiscoverArchives(args) = cli.command else {
 		panic!("expected archive discovery");
 	};
+	let families = args.families;
 	assert_eq!(
 		families,
 		edd_galaxy::projected_archive_families().collect::<Vec<_>>()
@@ -2052,15 +2053,10 @@ fn a_replay_never_moves_the_ack_forward() -> Result<()> {
 fn worker_checkpoint_flags_default_to_the_policy_and_override_it() {
 	let parse = |extra: &[&str]| {
 		let cli = Cli::try_parse_from(["edd-galaxy-sync", "worker"].iter().chain(extra))?;
-		let Command::Worker {
-			checkpoint_records,
-			checkpoint_seconds,
-			..
-		} = cli.command
-		else {
+		let Command::Worker(args) = cli.command else {
 			panic!("expected worker");
 		};
-		Ok::<_, clap::Error>((checkpoint_records, checkpoint_seconds))
+		Ok::<_, clap::Error>((args.checkpoint_records, args.checkpoint_seconds))
 	};
 	let defaults = checkpoint::Policy::default();
 	assert_eq!(

@@ -218,6 +218,20 @@ fn generations(root: &Path) -> Result<Vec<Value>> {
 }
 
 #[test]
+fn a_new_import_has_no_checkpoint_yet() -> Result<()> {
+	let root = root()?;
+	let progress = Progress {
+		scope_hash: Scope::ALL.intake(),
+		..Progress::default()
+	};
+	spansh_chain::record(root.path(), &dump("day", 3), &progress, MonthMode::Normal)?;
+	let list = generations(root.path())?;
+	assert_eq!(list[0]["measurement"], "unavailable");
+	assert_eq!(list[0]["reasons"], json!(["no checkpoint yet"]));
+	Ok(())
+}
+
+#[test]
 fn the_report_says_what_is_not_known() -> Result<()> {
 	let root = root()?;
 	let root = root.path();

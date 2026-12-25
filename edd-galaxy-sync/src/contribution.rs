@@ -323,7 +323,14 @@ pub(crate) fn report(root: &Path, now: Time) -> Result<Option<Value>> {
 		.into_iter()
 		.map(|generation| {
 			let checkpoint = format!("imports/{}-{scope}.json", generation.artifact);
-			let progress = load::<Progress>(&root.join(checkpoint)).ok();
+			let path = root.join(checkpoint);
+			// The chain records a new import before its first checkpoint.
+			let progress = if generation.complete {
+				load::<Progress>(&path)
+			} else {
+				Progress::load(&path, &scope)
+			}
+			.ok();
 			describe(generation, progress.as_ref(), capture.as_ref())
 		})
 		.collect();

@@ -64,8 +64,9 @@ it, in the same transaction. That gives these rules:
 A system counts with its factions and powers, a body with its rings and signals,
 and a station with its market. These are the tables `system`, `system_faction`,
 `system_power`, `body`, `ring`, `body_signal`, `station` and `market`. The counts
-leave out history, values derived for bodies, names in dictionaries, and fields
-without a place in the model (`unmapped_fact`).
+leave out history, values derived for bodies, dictionary entries, faction allegiance
+and government in `galaxy.faction`, and fields without a place in the model
+(`unmapped_fact`).
 
 ## What the counts do not say
 
@@ -111,7 +112,13 @@ that stops cleanly goes on without a loss. After a crash the merges since the la
 checkpoint are repeated, and would seem to add nothing. So the import first writes
 how far it is about to merge into `galaxy.source_position`, with the source
 `measured spansh <artifact>`. The next attempt does not measure records up to
-there. The row is deleted when the import is complete.
+there. Normally the importer deletes this row after saving the completed
+checkpoint. A crash between these steps can leave a row behind. It does not
+change the completed report.
+
+If an older version crashed after merging records but before saving its first
+checkpoint, there is no evidence of that work. On upgrade, a repeated import
+can report complete measurements and count those records as unchanged.
 
 Importing a complete generation again changes nothing in the report. If its
 checkpoint is lost, the numbers are too.

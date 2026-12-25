@@ -13,6 +13,7 @@ mod eddn_outcomes;
 pub mod eddn_status;
 mod explorer_coverage;
 mod explorer_tiles;
+mod full_sync;
 mod gaps;
 mod import_hold;
 mod import_progress;

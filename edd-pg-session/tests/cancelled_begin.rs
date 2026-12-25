@@ -3,7 +3,6 @@ use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;
 use sqlx::{Connection, postgres::PgPoolOptions};
 use std::{
-	future::Future,
 	pin::pin,
 	task::{self, Poll},
 };

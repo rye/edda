@@ -4,7 +4,6 @@ mod profile;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Arg, ArgAction, Parser};
-use profile::Setting;
 pub use profile::*;
 use std::{
 	ffi::OsString,

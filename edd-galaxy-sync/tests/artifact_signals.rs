@@ -69,12 +69,7 @@ async fn interrupt_hash(command: &mut Command, part: &Path) -> Result<()> {
 	.await
 	.context("waiting for the downloaded artifact hash to start")??;
 
-	// SAFETY: the PID belongs to the test's child, which has reached its hash worker.
-	let pid = libc::pid_t::try_from(child.id().context("child PID")?)?;
-	ensure!(
-		unsafe { libc::kill(pid, libc::SIGTERM) } == 0,
-		"send SIGTERM"
-	);
+	edd_test_support::signal(child.id(), libc::SIGTERM)?;
 	let status = timeout(WAIT, child.wait())
 		.await
 		.context("waiting for exit after SIGTERM")??;

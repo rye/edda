@@ -265,8 +265,7 @@ async fn run() -> Result<()> {
 		.fetch_one(&mut admin)
 		.await?;
 	ensure!(indexed == 12);
-	let pid = i32::try_from(worker.id().context("owned worker exited")?)?;
-	ensure!(unsafe { libc::kill(pid, libc::SIGINT) } == 0);
+	edd_test_support::signal(worker.id(), libc::SIGINT)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(5), worker.wait())
 			.await??

@@ -5,7 +5,11 @@ use std::time::Duration;
 #[cfg(unix)]
 mod isolated_postgres;
 #[cfg(unix)]
+mod signal;
+#[cfg(unix)]
 pub use isolated_postgres::{IsolatedDatabase, IsolatedPostgres};
+#[cfg(unix)]
+pub use signal::signal;
 
 pub struct TestDatabase {
 	name: String,

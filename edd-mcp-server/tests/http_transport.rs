@@ -244,7 +244,7 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 			.await
 			.is_err()
 	);
-	ensure!(unsafe { libc::kill(i32::try_from(child.id().unwrap())?, libc::SIGINT) } == 0);
+	edd_test_support::signal(child.id(), libc::SIGINT)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(3), child.wait())
 			.await??

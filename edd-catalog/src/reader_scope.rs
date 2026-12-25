@@ -6,7 +6,7 @@ use sqlx::{
 	Connection, PgConnection, PgPool, Row,
 	postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{pin::Pin, time::Duration};
 
 pub const MAX_READER_ROLES: usize = 64;
 

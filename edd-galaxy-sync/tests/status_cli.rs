@@ -200,9 +200,7 @@ async fn listen_drains_on_sigint_and_sigterm() -> Result<()> {
 			Ok::<_, anyhow::Error>(())
 		})
 		.await??;
-		let pid = i32::try_from(listener.id().unwrap())?;
-		// Signal only the child created above.
-		assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+		edd_test_support::signal(listener.id(), signal)?;
 		assert!(
 			time::timeout(Duration::from_secs(15), listener.wait())
 				.await??

@@ -90,10 +90,9 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 		}
 	})
 	.await??;
-	let pid = i32::try_from(child.id().context("fixture API already exited")?)?;
-	// Signal only the child created by this test. Transport shutdown confirms
-	// that the first signal was observed while the spool writer is blocked.
-	assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+	// Transport shutdown confirms that the first signal was observed while the
+	// spool writer is blocked.
+	edd_test_support::signal(child.id(), libc::SIGTERM)?;
 	time::timeout(Duration::from_secs(5), async {
 		while tokio::net::TcpStream::connect(address).await.is_ok() {
 			time::sleep(Duration::from_millis(10)).await;
@@ -104,7 +103,7 @@ async fn second_signal_abandons_api_capture_backlog() -> Result<()> {
 		child.try_wait()?.is_none(),
 		"fixture API exited during the drain"
 	);
-	assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+	edd_test_support::signal(child.id(), libc::SIGINT)?;
 	// Keep SQLite locked until capture has applied cancellation. Signal
 	// delivery alone leaves the writer free to drain once the lock is released.
 	time::timeout(Duration::from_secs(5), async {

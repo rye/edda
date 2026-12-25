@@ -2,7 +2,7 @@
 use crate::Bridge;
 use anyhow::{Result, anyhow, bail};
 use reqwest::{StatusCode, header::HeaderValue};
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 
 pub(super) async fn run(bridge: &Bridge) -> Result<()> {
 	let mut authorization = HeaderValue::from_str(&format!("Bearer {}", bridge.token))

@@ -756,10 +756,7 @@ async fn discover_metadata(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use std::{
-		io::{Read, Write},
-		net::TcpListener,
-	};
+	use std::net::TcpListener;
 	fn fixture(
 		status: &str,
 		headers: &str,

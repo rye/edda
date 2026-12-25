@@ -415,11 +415,7 @@ impl Running {
 		})
 	}
 	async fn stop(mut self) -> Result<()> {
-		let pid = i32::try_from(self.child.id().context("test child already exited")?)?;
-		ensure!(
-			unsafe { libc::kill(pid, libc::SIGINT) } == 0,
-			"failed to stop test-owned service"
-		);
+		edd_test_support::signal(self.child.id(), libc::SIGINT)?;
 		ensure!(
 			tokio::time::timeout(Duration::from_secs(8), self.child.wait())
 				.await??

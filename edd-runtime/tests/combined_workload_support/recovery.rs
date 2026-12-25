@@ -449,8 +449,7 @@ async fn run(fault: Fault) -> Result<()> {
 		indexed == 22,
 		"private raw acceptance duplicated or lost records"
 	);
-	let pid = i32::try_from(restarted.id().context("recovery worker exited")?)?;
-	ensure!(unsafe { libc::kill(pid, libc::SIGINT) } == 0);
+	edd_test_support::signal(restarted.id(), libc::SIGINT)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(5), restarted.wait())
 			.await??

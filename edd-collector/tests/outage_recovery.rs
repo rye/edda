@@ -269,6 +269,7 @@ async fn stop(child: Child, graceful: bool) -> Result<Output> {
 	let mut child = child;
 	if graceful {
 		ensure!(
+			// SAFETY: kill reads no memory, and the child has not been waited for.
 			unsafe {
 				libc::kill(
 					i32::try_from(child.id().context("owned collector PID missing")?)?,

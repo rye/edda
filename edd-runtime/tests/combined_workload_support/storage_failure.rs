@@ -51,7 +51,7 @@ fn extract(
 		.stderr(log)
 		.kill_on_drop(true);
 	if limited {
-		// Only async-signal-safe syscalls run between fork and exec. Ignoring
+		// SAFETY: only async-signal-safe syscalls run between fork and exec. Ignoring
 		// SIGXFSZ lets the extractor receive an actual EFBIG write error and
 		// exercise its ordinary error/owned-staging cleanup path.
 		unsafe {
@@ -163,6 +163,7 @@ async fn run() -> Result<()> {
 	let fifo = root.join("gated-input.json");
 	let fifo_name = CString::new(fifo.as_os_str().as_bytes())?;
 	ensure!(
+		// SAFETY: the NUL-terminated name lives through the call.
 		unsafe { libc::mkfifo(fifo_name.as_ptr(), 0o600) } == 0,
 		"create owned gated input"
 	);
@@ -295,8 +296,7 @@ async fn run() -> Result<()> {
 		.fetch_one(&mut admin)
 		.await?;
 	ensure!(indexed == 22);
-	let pid = i32::try_from(worker.id().context("worker exited")?)?;
-	ensure!(unsafe { libc::kill(pid, libc::SIGINT) } == 0);
+	edd_test_support::signal(worker.id(), libc::SIGINT)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(5), worker.wait())
 			.await??

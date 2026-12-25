@@ -1,5 +1,4 @@
 use super::*;
-use crate::vocabulary::{ECONOMY, STATION_TYPE};
 use serde_json::{Value, json};
 
 const ADDRESS: u64 = 2_557_351_138_058;

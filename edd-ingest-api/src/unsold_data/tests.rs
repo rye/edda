@@ -1,7 +1,7 @@
 //! Synthetic sales only, read through the query string, the window and the view.
 use super::*;
 use axum::extract::Query as UriQuery;
-use edd_commander::unsold_data::{LIMITS, Limits};
+use edd_commander::unsold_data::Limits;
 
 const NOW_MS: i64 = 1_798_761_600_000; // 2027-01-01T00:00:00Z
 

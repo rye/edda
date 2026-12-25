@@ -111,7 +111,7 @@ impl LoggedChild {
 			return Ok(());
 		}
 		if graceful {
-			ensure!(unsafe { libc::kill(i32::try_from(self.child.id())?, libc::SIGINT) } == 0);
+			edd_test_support::signal(Some(self.child.id()), libc::SIGINT)?;
 		} else {
 			self.child.kill()?;
 		}

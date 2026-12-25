@@ -178,7 +178,7 @@ impl Children {
 			if child.child.try_wait()?.is_some() {
 				continue;
 			}
-			ensure!(unsafe { libc::kill(i32::try_from(child.child.id())?, libc::SIGINT) } == 0);
+			edd_test_support::signal(Some(child.child.id()), libc::SIGINT)?;
 			let deadline = Instant::now() + Duration::from_secs(5);
 			loop {
 				if let Some(status) = child.child.try_wait()? {

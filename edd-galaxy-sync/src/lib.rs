@@ -1565,12 +1565,8 @@ mod postgres_tests {
 				}
 				tokio::time::sleep(Duration::from_millis(50)).await;
 			}
-			// SAFETY: the subprocess owns this PID and its signal handlers.
-			ensure!(
-				unsafe { libc::kill(std::process::id() as libc::pid_t, libc::SIGTERM) } == 0,
-				"send SIGTERM: {}",
-				std::io::Error::last_os_error()
-			);
+			// This test runs in a process of its own, with its own signal handlers.
+			edd_test_support::signal(Some(std::process::id()), libc::SIGTERM)?;
 			acknowledged.notified().await;
 			sqlx::query("SELECT pg_advisory_unlock(144)")
 				.execute(&mut db)

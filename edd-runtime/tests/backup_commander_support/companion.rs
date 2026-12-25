@@ -1,9 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
-use std::{
-	collections::BTreeMap,
-	os::unix::fs::{PermissionsExt, symlink},
-};
+use std::{collections::BTreeMap, os::unix::fs::symlink};
 
 fn directory(path: &Path) -> Result<()> {
 	fs::create_dir(path)?;

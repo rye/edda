@@ -294,7 +294,10 @@ mod postgres {
 		// A download of the first day fails whenever the day has its turn, beside
 		// the next day, dumps and messages.
 		set_clock("2026-12-10T02:00:00Z")?;
-		settings.interval_seconds = 1;
+		let loop_settings = Settings {
+			interval_seconds: 1,
+			..settings.clone()
+		};
 		let fence = Fence::acquire(&mut fixture.db, "fixture")
 			.await?
 			.context("lease")?;
@@ -311,7 +314,7 @@ mod postgres {
 		let (stop, mut stopping) = tokio::sync::watch::channel(false);
 		let mut stopped = stop.subscribe();
 		let running = run_with_messages(
-			&settings,
+			&loop_settings,
 			Some(&url),
 			&owner,
 			Invocation::Cli {

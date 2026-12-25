@@ -390,8 +390,7 @@ where
 		edd_files::entry_absent(&args.output_dir)?,
 		"output appeared during preparation; refusing overwrite"
 	);
-	crate::publish_new(&stage.path, &args.output_dir)?;
-	stage.published = true;
+	stage.publish(&args.output_dir)?;
 	#[cfg(unix)]
 	fs::File::open(parent)?.sync_all()?;
 	Ok(report)

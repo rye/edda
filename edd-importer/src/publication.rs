@@ -16,9 +16,10 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 		fs::create_dir(path)
 	}
 }
+/// A directory that is removed on drop unless it was published.
 pub(crate) struct Staging {
 	pub(crate) path: PathBuf,
-	pub(crate) published: bool,
+	published: bool,
 }
 impl Staging {
 	pub(crate) fn create(path: PathBuf) -> Result<Self> {
@@ -29,6 +30,12 @@ impl Staging {
 			path,
 			published: false,
 		})
+	}
+	/// Moves the directory to `target`, which must not exist.
+	pub(crate) fn publish(&mut self, target: &Path) -> std::io::Result<()> {
+		publish_new(&self.path, target)?;
+		self.published = true;
+		Ok(())
 	}
 }
 impl Drop for Staging {
@@ -57,8 +64,7 @@ impl PreparedExtract {
 			edd_files::entry_absent(&self.output)?,
 			"output appeared during extraction; refusing overwrite"
 		);
-		publish_new(&self.stage.path, &self.output)?;
-		self.stage.published = true;
+		self.stage.publish(&self.output)?;
 		#[cfg(unix)]
 		File::open(&self.parent)?.sync_all()?;
 		eprintln!(
@@ -71,7 +77,7 @@ impl PreparedExtract {
 		Ok(())
 	}
 }
-pub(crate) fn publish_new(source: &Path, target: &Path) -> std::io::Result<()> {
+fn publish_new(source: &Path, target: &Path) -> std::io::Result<()> {
 	#[cfg(unix)]
 	{
 		edd_files::publish_new(source, target)
@@ -79,5 +85,41 @@ pub(crate) fn publish_new(source: &Path, target: &Path) -> std::io::Result<()> {
 	#[cfg(not(unix))]
 	{
 		fs::rename(source, target)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn only_an_unpublished_staging_directory_is_removed() {
+		let root = std::env::temp_dir().join(format!("edd-staging-{}", uuid::Uuid::new_v4()));
+		fs::create_dir(&root).unwrap();
+		let (path, target) = (root.join("stage"), root.join("output"));
+
+		let abandoned = Staging::create(path.clone()).unwrap();
+		fs::write(path.join("partial"), b"1").unwrap();
+		drop(abandoned);
+		assert!(!path.exists());
+
+		let mut refused = Staging::create(path.clone()).unwrap();
+		fs::create_dir(&target).unwrap();
+		fs::write(target.join("other"), b"2").unwrap();
+		assert!(refused.publish(&target).is_err());
+		drop(refused);
+		assert!(!path.exists());
+		assert_eq!(fs::read(target.join("other")).unwrap(), b"2");
+		fs::remove_dir_all(&target).unwrap();
+
+		let mut published = Staging::create(path.clone()).unwrap();
+		fs::write(path.join("whole"), b"3").unwrap();
+		published.publish(&target).unwrap();
+		// A new directory at the old path belongs to someone else.
+		fs::create_dir(&path).unwrap();
+		drop(published);
+		assert!(path.exists());
+		assert_eq!(fs::read(target.join("whole")).unwrap(), b"3");
+		fs::remove_dir_all(root).unwrap();
 	}
 }

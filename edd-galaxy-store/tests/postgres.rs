@@ -10,11 +10,15 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_store::{
 	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, description,
-	fill_values, install, is_ready, load, thin_history,
+	fill_values, finish_load, install, is_ready, load, thin_history,
 };
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
+use std::{
+	io::{BufReader, Write},
+	time::{Duration, Instant},
+};
 
 const NAME: &str = "Col 359 Sector IL-V c3-9";
 const ADDRESS: u64 = 2_557_351_138_058;
@@ -1170,15 +1174,10 @@ async fn the_schema_comes_and_goes_alone() -> Result<()> {
 	Ok(())
 }
 
-#[tokio::test]
-#[ignore = "starts an isolated PostgreSQL server"]
-async fn a_load_goes_on_where_it_stopped() -> Result<()> {
-	let pg = IsolatedPostgres::start().await?;
-	let database = pg.create_database().await?;
-	let mut db = database.connect().await?;
-	let place = address_of(NAME).context("a name")?;
-	let (cube, _) = place.parts();
-	let lines: Vec<_> = (0..12_000)
+/// Records of a dump: systems with a star each.
+fn stars(count: u64) -> Result<Vec<String>> {
+	let (cube, _) = address_of(NAME).context("a name")?.parts();
+	Ok((0..count)
 		.map(|number| {
 			let address = SystemAddress::from_parts(cube, number).unwrap();
 			json!({
@@ -1189,8 +1188,20 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 			})
 			.to_string()
 		})
-		.collect();
-	let dump = |lines: &[String]| format!("[\n{}\n]\n", lines.join(",\n")).into_bytes();
+		.collect())
+}
+
+fn dump(lines: &[String]) -> Vec<u8> {
+	format!("[\n{}\n]\n", lines.join(",\n")).into_bytes()
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_load_goes_on_where_it_stopped() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	let lines = stars(12_000)?;
 	create_tables(&mut db).await?;
 	// Nothing is stored when the disk is too full, and the load ends.
 	let full = Disk::find(&mut db, u64::MAX).await?;
@@ -1258,6 +1269,181 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	assert_eq!(contents(&mut db).await?, contents(&mut merged).await?);
+	Ok(())
+}
+
+/// Fails to finish, and returns why.
+async fn refusal(db: &mut PgConnection, batches: i64, disk: Option<&Disk>) -> String {
+	let error = finish_load(db, batches, disk).await.unwrap_err();
+	format!("{error:#}")
+}
+
+async fn has_keys(db: &mut PgConnection) -> Result<bool> {
+	Ok(
+		sqlx::query_scalar("SELECT to_regclass('galaxy.system_pkey') IS NOT NULL")
+			.fetch_one(db)
+			.await?,
+	)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn only_a_complete_load_is_finished() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	let dump = dump(&stars(12_000)?);
+	assert!(refusal(&mut db, 3, None).await.contains("no galaxy store"));
+	create_tables(&mut db).await?;
+	assert!(refusal(&mut db, 3, None).await.contains("no batch"));
+	assert!(refusal(&mut db, 0, None).await.contains("at least 1"));
+
+	// A sample has the first and the third batch.
+	let sample = load(&database.options(), &dump[..], 2, 2, None).await?;
+	assert_eq!(sample.batches, 2);
+	assert!(refusal(&mut db, 2, None).await.contains("some are missing"));
+	let rest = load(&database.options(), &dump[..], 2, 1, None).await?;
+	assert_eq!((rest.skipped, rest.batches, rest.rejected), (2, 1, 0));
+	assert!(refusal(&mut db, 2, None).await.contains("and not 2"));
+	assert!(refusal(&mut db, 4, None).await.contains("only 3 of 4"));
+	let full = Disk::new(std::env::temp_dir(), u64::MAX);
+	let refused = refusal(&mut db, 3, Some(&full)).await;
+	assert!(refused.contains("have to stay free"), "{refused}");
+	assert!(!has_keys(&mut db).await?, "nothing was built");
+
+	// A step fails, and the next time goes on with it.
+	sqlx::raw_sql("CREATE TABLE galaxy.system_cell ()")
+		.execute(&mut db)
+		.await?;
+	assert!(refusal(&mut db, 3, None).await.contains("system_cell"));
+	assert!(has_keys(&mut db).await?);
+	assert!(!is_ready(&mut db).await?);
+	sqlx::raw_sql("DROP TABLE galaxy.system_cell")
+		.execute(&mut db)
+		.await?;
+	let room = Disk::new(std::env::temp_dir(), 0);
+	finish_load(&mut db, 3, Some(&room)).await?;
+	assert!(is_ready(&mut db).await?);
+	// Again, because the end of the first time may not have been seen.
+	finish_load(&mut db, 3, None).await?;
+
+	let (memory, locks, everyday): (String, i64, bool) = sqlx::query_as(
+		"SELECT current_setting('maintenance_work_mem'),
+			(SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'),
+			(SELECT reloptions::text NOT LIKE '%analyze_threshold%' FROM pg_class
+				WHERE oid = 'galaxy.body'::regclass)",
+	)
+	.fetch_one(&mut db)
+	.await?;
+	assert_eq!((memory.as_str(), locks, everyday), ("4MB", 0, true));
+
+	// A loader that did not know of the lock could still add a batch.
+	sqlx::raw_sql("INSERT INTO galaxy.progress (task, step) VALUES ('load', 3)")
+		.execute(&mut db)
+		.await?;
+	assert!(refusal(&mut db, 3, None).await.contains("and not 3"));
+	sqlx::raw_sql("DELETE FROM galaxy.progress WHERE task = 'load' AND step = 3")
+		.execute(&mut db)
+		.await?;
+	sqlx::raw_sql(
+		"UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'galaxy.system_name'::regclass",
+	)
+	.execute(&mut db)
+	.await?;
+	let refused = refusal(&mut db, 3, None).await;
+	assert!(refused.contains("invalid: system_name"), "{refused}");
+	Ok(())
+}
+
+/// The key that a load shares and that finishing takes alone.
+const LOAD_LOCK: i64 = 0x6761_6c61_787b;
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_load_and_its_finish_keep_each_other_out() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	create_tables(&mut db).await?;
+	let (input, mut output) = std::io::pipe()?;
+	let options = database.options();
+	let loading = std::thread::spawn(move || {
+		tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()?
+			.block_on(load(&options, BufReader::new(input), 1, 1, None))
+	});
+	// The first batch is stored, and the load waits for more.
+	let dump = dump(&stars(5_100)?);
+	let writing = std::thread::spawn(move || output.write_all(&dump).map(|()| output));
+	let output = writing.join().unwrap()?;
+	let stored = "SELECT count(*) FROM galaxy.progress WHERE task = 'load'";
+	let deadline = Instant::now() + Duration::from_secs(30);
+	while sqlx::query_scalar::<_, i64>(stored)
+		.fetch_one(&mut db)
+		.await?
+		== 0
+	{
+		assert!(Instant::now() < deadline && !loading.is_finished());
+		tokio::time::sleep(Duration::from_millis(20)).await;
+	}
+	assert!(
+		refusal(&mut db, 1, None)
+			.await
+			.contains("a load or another")
+	);
+	assert!(!has_keys(&mut db).await?);
+	drop(output);
+	let loaded = loading.join().unwrap()?;
+	assert_eq!((loaded.batches, loaded.systems), (2, 5_100));
+
+	// Loaders from before the lock are known by their name or by what they write.
+	let older = database.options().application_name("edd-galaxy-store");
+	let older = PgConnection::connect_with(&older).await?;
+	assert!(refusal(&mut db, 2, None).await.contains("another program"));
+	older.close().await?;
+	let mut other = database.connect().await?;
+	let mut tx = other.begin().await?;
+	sqlx::raw_sql("INSERT INTO galaxy.progress (task, step) VALUES ('load', 2)")
+		.execute(&mut *tx)
+		.await?;
+	assert!(refusal(&mut db, 2, None).await.contains("another program"));
+	tx.rollback().await?;
+
+	// The other way around.
+	sqlx::query("SELECT pg_advisory_lock($1)")
+		.bind(LOAD_LOCK)
+		.execute(&mut other)
+		.await?;
+	let refused = load(&database.options(), &b""[..], 1, 1, None).await;
+	assert!(refused.unwrap_err().to_string().contains("being finished"));
+	other.close().await?;
+	finish_load(&mut db, 2, None).await?;
+	assert!(is_ready(&mut db).await?);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_plain_owner_can_finish_a_load() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"CREATE ROLE plain LOGIN; ALTER DATABASE {} OWNER TO plain",
+		database.name()
+	)))
+	.execute(&mut database.connect().await?)
+	.await?;
+	let options = database.options().username("plain");
+	let mut db = PgConnection::connect_with(&options).await?;
+	create_tables(&mut db).await?;
+	let loaded = load(&options, &dump(&stars(100)?)[..], 2, 1, None).await?;
+	assert_eq!((loaded.batches, loaded.rejected), (1, 0));
+	// It may not know where the server has its data.
+	assert!(Disk::find(&mut db, 0).await.is_err());
+	let volume = Disk::new(pg.data_dir(), 0);
+	finish_load(&mut db, 1, Some(&volume)).await?;
+	assert!(is_ready(&mut db).await?);
 	Ok(())
 }
 

@@ -172,17 +172,91 @@ one. A first load goes directly into empty tables and builds the indexes
 afterward. It needs about 170 GiB, and it stops when less than 50 GiB is free.
 The commands need `DATABASE_URL` with the owner of the database.
 
-```sh
-gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/eddington" galaxy-store load 6
-"$RUN_ROOT/bin/eddington" galaxy-store finish
+1. Check the dump. The loader only sees the end of its input, so it cannot tell a
+   complete dump from one that was cut off.
+
+   ```sh
+   gzip -t galaxy.json.gz
+   ```
+
+2. Load it. The number is how many transactions write at the same time. On a slow
+   disk more of them don't load faster.
+
+   ```sh
+   set -o pipefail
+   gzip -dc galaxy.json.gz | "$RUN_ROOT/bin/eddington" galaxy-store load 6
+   ```
+
+   At the end it prints a summary such as this one, and the pipeline must exit
+   with status 0:
+
+   ```text
+   Loaded { skipped: 0, batches: 37000, systems: 184990000, rejected: 0 }
+   ```
+
+   If the load is interrupted, run it again with the same file. It passes over the
+   batches that are stored and counts them as `skipped`. `rejected` counts only the
+   records of this run, and the store does not remember the rejects of earlier
+   runs. Check that every run printed no rejected record, also those that were
+   interrupted. Each is a line on standard error that starts with `batch`.
+
+3. When the load has ended and nothing was rejected, finish the store.
+   `--expect-batches` is `skipped` + `batches` from the last summary:
+
+   ```sh
+   "$RUN_ROOT/bin/eddington" galaxy-store finish \
+     --expect-batches 37000 --database-volume /path/on/the/database/volume
+   ```
+
+   The store is ready when this prints `The galaxy store is ready.` and exits with
+   status 0.
+
+### What finishing does
+
+It checks that all the batches are stored, builds the keys and indexes, restores
+the everyday settings of the tables, stores the values of the bodies, vacuums and
+analyzes the tables, checks that every index is valid, and reads one system back.
+It says on standard error which step it is at. For the progress of a large index,
+use another session:
+
+```sql
+SELECT phase, blocks_done, blocks_total, tuples_done, tuples_total
+FROM pg_stat_progress_create_index;
 ```
 
-The number is how many transactions write at the same time. On a slow disk more of
-them don't load faster. If the load is interrupted, run it again with the same
-file. `finish` also stores the values of the bodies; `values` does only that, and
-goes on where it stopped.
+- **Wrong or missing batches:** it changes nothing if the number is 0, if no batch
+  is stored, if there is a gap from an interrupted load or a sample, or if the
+  number is not the stored one. A sample of a dump that fits in one batch looks
+  complete, so use only the summary of a load without `every`.
+- **Interruption or an error:** run the same command again. It goes on with the
+  first index and the first part of the values that are missing, and vacuums again.
+  If only the client was interrupted, the server can go on with an index for a
+  while, and the command refuses to start until that has ended. To end it sooner,
+  find the session with
+  `SELECT pid, state, query FROM pg_stat_activity WHERE application_name = 'edd-galaxy-store'`
+  and use `pg_terminate_backend(pid)`.
+- **A load that is running:** a load and a finish refuse to run at the same time.
+  Loaders from before this check don't hold the lock. `finish --expect-batches`
+  recognizes them by the name of their sessions or by what they write, and checks
+  the batches again at the end. Let such a load end before you finish the store
+  with a newer binary, and don't start one meanwhile. A session that sets its own
+  `application_name` or `PGAPPNAME` may not be recognized.
+- **Disk:** at least 50 GiB must be free before each index, the values and each
+  vacuum. It does not check during a step, so watch the disk if little more than
+  that is free. `--database-volume` is any existing path on the disk of the
+  server, for example a mount point. Without it the command asks the server for
+  `data_directory`, which needs a superuser or `pg_read_all_settings`.
+- **Memory:** with `--expect-batches` an index build uses up to 256 MiB and two
+  extra processes, which suits a host with 4 GiB.
 
-Start the capture of messages before the dump is made, or merge a rolling dump
+`finish` without options still works. It finishes whatever is stored without
+checking the batches, and uses up to 1 GiB and four extra processes.
+`galaxy-store values` only stores the values of the bodies, and goes on where it
+stopped.
+
+### The time between the dump and the capture
+
+A finished store has what the dump had. Start the capture of messages before the dump is made, or merge a rolling dump
 that covers the time between:
 
 ```sh

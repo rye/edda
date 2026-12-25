@@ -61,6 +61,9 @@ const LATER_INDEXES: [(i32, &[&str], &str); 2] = [
 const LOCK: i64 = 0x6761_6c61_7879;
 /// The lock of building [`LATER_INDEXES`].
 const INDEX_LOCK: i64 = LOCK + 1;
+/// The lock that every session of a load shares, and that finishing it takes
+/// alone.
+pub(crate) const LOAD_LOCK: i64 = LOCK + 2;
 
 /// Creates what is missing of the schema and adds the model's new terms.
 ///
@@ -92,7 +95,10 @@ async fn change(db: &mut PgConnection) -> Result<()> {
 }
 
 /// Builds the later indexes that are missing while others read and write.
-async fn create_later_indexes(db: &mut PgConnection) -> Result<()> {
+async fn create_later_indexes(
+	db: &mut PgConnection,
+	before: impl Fn(&str) -> Result<()> + Send + Sync,
+) -> Result<()> {
 	// The build waits for every older transaction. One that waits for a lock of
 	// this session would never end, so nobody may wait for this one.
 	while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)")
@@ -102,7 +108,7 @@ async fn create_later_indexes(db: &mut PgConnection) -> Result<()> {
 	{
 		tokio::time::sleep(Duration::from_secs(1)).await;
 	}
-	let result = create_locked(db).await;
+	let result = create_locked(db, before).await;
 	sqlx::query("SELECT pg_advisory_unlock($1)")
 		.bind(INDEX_LOCK)
 		.execute(db)
@@ -110,7 +116,10 @@ async fn create_later_indexes(db: &mut PgConnection) -> Result<()> {
 	result
 }
 
-async fn create_locked(db: &mut PgConnection) -> Result<()> {
+async fn create_locked(
+	db: &mut PgConnection,
+	before: impl Fn(&str) -> Result<()> + Send + Sync,
+) -> Result<()> {
 	for (version, names, script) in LATER_INDEXES {
 		if is_applied(db, version).await? {
 			continue;
@@ -132,6 +141,7 @@ async fn create_locked(db: &mut PgConnection) -> Result<()> {
 			.await?;
 		}
 		for statement in statements(script) {
+			before(statement)?;
 			sqlx::raw_sql(statement)
 				.execute(&mut *db)
 				.await
@@ -187,6 +197,15 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 /// # Errors
 /// As for [`install`].
 pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
+	build_indexes(db, |_| Ok(())).await
+}
+
+/// Like [`create_indexes`]. `before` is called with each statement that is about
+/// to run, and an error from it ends the building.
+pub(crate) async fn build_indexes(
+	db: &mut PgConnection,
+	before: impl Fn(&str) -> Result<()> + Send + Sync,
+) -> Result<()> {
 	for (step, statement) in (0_i64..).zip(statements(FIRST_INDEXES)) {
 		let mut tx = db.begin().await?;
 		sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -201,6 +220,7 @@ pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 		.await?
 		.rows_affected();
 		if is_new == 1 {
+			before(statement)?;
 			sqlx::raw_sql(statement)
 				.execute(&mut *tx)
 				.await
@@ -212,7 +232,59 @@ pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
 		.bind(INDEXES)
 		.execute(&mut *db)
 		.await?;
-	create_later_indexes(db).await
+	create_later_indexes(db, before).await
+}
+
+/// The keys and indexes that a finished store has besides those that come with
+/// the tables: what the scripts create and don't drop again.
+fn index_names() -> Vec<String> {
+	let mut names = Vec::new();
+	let scripts = LATER_INDEXES.map(|(_, _, script)| script);
+	for statement in [FIRST_INDEXES]
+		.into_iter()
+		.chain(scripts)
+		.flat_map(statements)
+	{
+		let words: Vec<_> = statement
+			.lines()
+			.filter(|line| !line.starts_with("--"))
+			.flat_map(str::split_whitespace)
+			.collect();
+		match words[..] {
+			["ALTER", "TABLE", table, "ADD", "PRIMARY", "KEY", ..] => {
+				names.push(format!("{}_pkey", table.trim_start_matches("galaxy.")));
+			}
+			[
+				"CREATE",
+				"INDEX",
+				"CONCURRENTLY",
+				"IF",
+				"NOT",
+				"EXISTS",
+				name,
+				..,
+			]
+			| ["CREATE", "INDEX", name, ..] => names.push(name.to_owned()),
+			["DROP", "INDEX", .., name] => {
+				let name = name.trim_start_matches("galaxy.").trim_end_matches(';');
+				names.retain(|one| one != name);
+			}
+			_ => {}
+		}
+	}
+	names
+}
+
+/// The names of the indexes that are missing or that queries cannot use.
+pub(crate) async fn unusable_indexes(db: &mut PgConnection) -> Result<Vec<String>> {
+	Ok(sqlx::query_scalar(
+		"SELECT name FROM unnest($1::text[]) AS name
+		WHERE NOT EXISTS (SELECT FROM pg_index
+			WHERE indexrelid = to_regclass('galaxy.' || name) AND indisvalid AND indisready)",
+	)
+	.bind(index_names())
+	.fetch_all(db)
+	.await?)
 }
 
 fn statements(script: &str) -> impl Iterator<Item = &str> {
@@ -418,4 +490,43 @@ async fn grant_reader(db: &mut PgConnection) -> Result<()> {
 	.execute(db)
 	.await?;
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn every_index_script_says_what_a_finished_store_has() {
+		let names = index_names();
+		assert_eq!(
+			names,
+			[
+				"system_pkey",
+				"body_pkey",
+				"ring_pkey",
+				"body_signal_pkey",
+				"market_pkey",
+				"system_cell",
+				"system_populated_cell",
+				"system_name",
+				"system_faction_faction",
+				"system_signal_kind",
+				"body_signal_signal",
+				"body_name",
+				"station_system",
+				"station_cell",
+				"station_name",
+				"station_services",
+				"station_modules",
+				"station_ships",
+				"system_region",
+				"market_wanted",
+				"market_in_stock",
+			]
+		);
+		for (_, later, _) in LATER_INDEXES {
+			assert!(later.iter().all(|one| names.iter().any(|name| name == one)));
+		}
+	}
 }

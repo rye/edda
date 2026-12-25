@@ -3,6 +3,7 @@ use crate::{
 	names::Names,
 	record,
 	rows::{Batch, Table},
+	schema::LOAD_LOCK,
 	send,
 };
 use anyhow::{Context, Result, anyhow, ensure};
@@ -46,9 +47,9 @@ impl std::ops::AddAssign for Loaded {
 /// it again with the same dump, and it goes on where it stopped.
 ///
 /// # Errors
-/// Returns an error if the tables already have indexes, if the input cannot be
-/// read, if the disk gets full, or if a statement fails. Records that cannot be read are counted and
-/// printed to standard error.
+/// Returns an error if the tables already have indexes, if the store is being
+/// finished, if the input cannot be read, if the disk gets full, or if a statement
+/// fails. Records that cannot be read are counted and printed to standard error.
 pub async fn load(
 	options: &PgConnectOptions,
 	mut input: impl BufRead + Send,
@@ -57,6 +58,7 @@ pub async fn load(
 	disk: Option<&Disk>,
 ) -> Result<Loaded> {
 	let mut db = PgConnection::connect_with(options).await?;
+	lock(&mut db).await?;
 	let (installed, indexed): (bool, bool) = sqlx::query_as(
 		"SELECT to_regclass('galaxy.progress') IS NOT NULL,
 			to_regclass('galaxy.system_cell') IS NOT NULL",
@@ -70,14 +72,13 @@ pub async fn load(
 		.bind(TASK)
 		.fetch_all(&mut db)
 		.await?;
-	db.close().await?;
 	let done: HashSet<i64> = done.into_iter().collect();
 
 	let (sender, receiver) = mpsc::sync_channel::<(i64, Vec<u8>)>(workers);
 	let receiver = Arc::new(Mutex::new(receiver));
 	// Buffers go back and forth. New ones would cost more than reading does.
 	let (giver, returned) = mpsc::channel::<Vec<u8>>();
-	thread::scope(|scope| {
+	let result = thread::scope(|scope| {
 		let threads: Vec<_> = (0..workers.max(1))
 			.map(|_| {
 				let giver = giver.clone();
@@ -120,7 +121,31 @@ pub async fn load(
 			total += thread.join().map_err(|_| anyhow!("a worker panicked"))??;
 		}
 		Ok(total)
-	})
+	});
+	// The workers had the lock too, so it does not matter if this one was lost.
+	unlock(&mut db).await.ok();
+	db.close().await.ok();
+	result
+}
+
+/// Keeps [`finish_load`](crate::finish_load) out while the session loads. Every
+/// worker holds the lock as well, so it lasts as long as any of them.
+async fn lock(db: &mut PgConnection) -> Result<()> {
+	let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock_shared($1)")
+		.bind(LOAD_LOCK)
+		.fetch_one(db)
+		.await?;
+	ensure!(locked, "the store is being finished after a load");
+	Ok(())
+}
+
+/// Lets go of the lock before the server has noticed the end of the session.
+async fn unlock(db: &mut PgConnection) -> Result<()> {
+	sqlx::query("SELECT pg_advisory_unlock_shared($1)")
+		.bind(LOAD_LOCK)
+		.execute(db)
+		.await?;
+	Ok(())
 }
 
 /// The tables that get nearly all rows of a dump.
@@ -166,6 +191,13 @@ pub struct Disk {
 }
 
 impl Disk {
+	/// The disk that a path on this machine is on. Unlike [`Disk::find`] this asks
+	/// the server nothing, so the login needs no special rights.
+	#[must_use]
+	pub fn new(path: PathBuf, reserve: u64) -> Self {
+		Self { path, reserve }
+	}
+
 	/// Finds the disk, or nothing if the server is on another machine.
 	///
 	/// # Errors
@@ -179,9 +211,11 @@ impl Disk {
 	}
 
 	/// # Errors
-	/// Returns an error if less than the reserve is free.
+	/// Returns an error if less than the reserve is free, or if the disk cannot be
+	/// read.
 	pub fn check(&self) -> Result<()> {
-		let free = fs2::available_space(&self.path)?;
+		let free = fs2::available_space(&self.path)
+			.with_context(|| format!("cannot read the free space of {}", self.path.display()))?;
 		ensure!(
 			free >= self.reserve,
 			"only {free} bytes are free, and {} have to stay free",
@@ -206,6 +240,7 @@ fn work(
 	// commit need not wait for it. Other programs then wait less for the log.
 	let options = options.clone().options([("synchronous_commit", "off")]);
 	let mut db = runtime.block_on(PgConnection::connect_with(&options))?;
+	runtime.block_on(lock(&mut db))?;
 	let mut names = Names::default();
 	let mut loaded = Loaded::default();
 	loop {
@@ -214,6 +249,8 @@ fn work(
 			.map_err(|_| anyhow!("another worker panicked"))?
 			.recv();
 		let Ok((number, lines)) = next else {
+			// Every batch is stored, also if this fails.
+			runtime.block_on(unlock(&mut db)).ok();
 			return Ok(loaded);
 		};
 		if let Some(disk) = disk {
@@ -266,5 +303,20 @@ fn work(
 			.with_context(|| format!("failed to load batch {number}"))?;
 		loaded.batches += 1;
 		loaded.systems += reports.len() as u64;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_disk_is_checked_without_a_server() {
+		let here = std::env::temp_dir();
+		assert!(Disk::new(here.clone(), 0).check().is_ok());
+		let full = Disk::new(here.clone(), u64::MAX).check().unwrap_err();
+		assert!(full.to_string().contains("have to stay free"), "{full}");
+		let missing = Disk::new(here.join("eddington/no/such/place"), 0).check();
+		assert!(missing.unwrap_err().to_string().contains("no/such/place"));
 	}
 }

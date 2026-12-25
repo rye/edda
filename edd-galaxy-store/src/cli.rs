@@ -1,17 +1,18 @@
 //! Sets up and fills the `galaxy` schema. docs/design/GALAXY-STORAGE.md explains
 //! it, and `DATABASE_URL` says which database it is in.
 use crate::{
-	DAYS_KEPT, Disk, Writer, Written, after_load, create_indexes, create_tables, dump_lines,
-	fill_values, install, load, tables, thin_history,
+	DAYS_KEPT, Disk, Writer, Written, create_tables, dump_lines, fill_values,
+	finish::{APPLICATION, finish},
+	install, load, thin_history,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use edd_galaxy_model::{
 	eddn::{self, Message},
 	spansh,
 };
 use edd_pg_session::{connect_options, set_default_application_name};
 use sqlx::{Connection, PgConnection};
-use std::{io::BufReader, time::Instant};
+use std::{io::BufReader, path::PathBuf, time::Instant};
 
 const USAGE: &str = "\
 usage: eddington galaxy-store <command>
@@ -19,7 +20,13 @@ usage: eddington galaxy-store <command>
   install                   create the schema with its indexes, ready to merge into
   load [workers] [every]    create the tables and fill them from a Spansh dump on
                             standard input; `every` 100 takes a hundredth of it
-  finish                    build the indexes after a load, and value the bodies
+  finish [--expect-batches N] [--database-volume PATH]
+                            build the indexes after a load, and value the bodies.
+                            With N, the sum of `skipped` and `batches` that the load
+                            printed, it first checks that the load is complete, uses
+                            little memory, and checks the result. PATH is on the disk
+                            of the server; without it the login must be allowed to
+                            read data_directory. Run it again if it is interrupted
   merge spansh|eddn         merge records or messages from standard input
   thin [days]               of days that are over for so long, 30 if left out, keep
                             one price and influence each
@@ -55,11 +62,15 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		println!("{USAGE}");
 		return Ok(());
 	}
-	set_default_application_name("edd-galaxy-store");
+	set_default_application_name(APPLICATION);
 	let url = std::env::var("DATABASE_URL").ok();
 	if arguments.is_empty() {
 		bail!("{USAGE}");
 	}
+	let finishing = match arguments[..] {
+		["finish", ref rest @ ..] => Finish::read(rest)?,
+		_ => Finish::default(),
+	};
 	let options = connect_options(Some(url.as_deref().context("DATABASE_URL is not set")?))?;
 	let mut db = PgConnection::connect_with(&options).await?;
 	let start = Instant::now();
@@ -73,27 +84,18 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			let disk = Disk::find(&mut db, RESERVE).await?;
 			let loaded = load(&options, input, workers, every, disk.as_ref()).await?;
 			println!("{loaded:?}");
+			if every <= 1 && loaded.rejected == 0 {
+				eprintln!(
+					"If the dump was complete and no earlier run rejected a record, go on with:\n  \
+					eddington galaxy-store finish --expect-batches {}",
+					loaded.skipped + loaded.batches
+				);
+			}
 		}
-		["finish"] => {
-			if let Some(disk) = Disk::find(&mut db, RESERVE).await? {
-				disk.check()?;
-			}
-			for setting in [
-				"SET maintenance_work_mem = '1GB'",
-				"SET max_parallel_maintenance_workers = 4",
-			] {
-				sqlx::raw_sql(setting).execute(&mut db).await?;
-			}
-			create_indexes(&mut db).await?;
-			after_load(&mut db).await?;
-			fill_values(&mut db).await?;
-			for table in tables() {
-				sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-					"VACUUM (FREEZE, ANALYZE) galaxy.{table}"
-				)))
-				.execute(&mut db)
-				.await?;
-			}
+		["finish", ..] => {
+			let disk = finishing.disk(&mut db).await?;
+			finish(&mut db, finishing.batches, disk.as_ref()).await?;
+			println!("The galaxy store is ready.");
 		}
 		["merge", "spansh"] => {
 			merge(Writer::new(db).await?, |line| {
@@ -112,6 +114,51 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	}
 	eprintln!("{:.1} s", start.elapsed().as_secs_f64());
 	Ok(())
+}
+
+/// What follows `finish` on the command line.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Finish {
+	batches: Option<i64>,
+	volume: Option<PathBuf>,
+}
+
+impl Finish {
+	fn read(arguments: &[&str]) -> Result<Self> {
+		let mut read = Self::default();
+		for option in arguments.chunks(2) {
+			match *option {
+				["--expect-batches", number] if read.batches.is_none() => {
+					let number = number.parse().ok().filter(|&number| number > 0);
+					read.batches = Some(number.context("--expect-batches takes a number above 0")?);
+				}
+				["--database-volume", path] if read.volume.is_none() => {
+					let path = PathBuf::from(path);
+					ensure!(
+						path.exists(),
+						"--database-volume: {} does not exist on this machine",
+						path.display()
+					);
+					read.volume = Some(path);
+				}
+				_ => bail!("cannot read `finish {}`\n\n{USAGE}", arguments.join(" ")),
+			}
+		}
+		Ok(read)
+	}
+
+	async fn disk(&self, db: &mut PgConnection) -> Result<Option<Disk>> {
+		if let Some(path) = &self.volume {
+			return Ok(Some(Disk::new(path.clone(), RESERVE)));
+		}
+		let disk = Disk::find(db, RESERVE).await.context(
+			"cannot find the disk of the server; give a path on it with --database-volume",
+		)?;
+		if disk.is_none() {
+			eprintln!("The server is on another machine, so its free space is not checked.");
+		}
+		Ok(disk)
+	}
 }
 
 async fn merge(mut writer: Writer, read: impl Fn(&[u8]) -> Result<Message>) -> Result<()> {
@@ -143,4 +190,42 @@ async fn size(db: &mut PgConnection) -> Result<()> {
 		println!("{table:<22}{rows:>14}{data:>18}{indexes:>18}");
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn finish_takes_its_options_in_any_order() {
+		let here = std::env::temp_dir();
+		let path = here.to_str().unwrap();
+		let both = Finish {
+			batches: Some(37_000),
+			volume: Some(here.clone()),
+		};
+		let read = |arguments: &[&str]| Finish::read(arguments);
+		assert_eq!(read(&[]).unwrap(), Finish::default());
+		let options = ["--expect-batches", "37000", "--database-volume", path];
+		assert_eq!(read(&options).unwrap(), both);
+		let options = ["--database-volume", path, "--expect-batches", "37000"];
+		assert_eq!(read(&options).unwrap(), both);
+	}
+
+	#[test]
+	fn finish_refuses_what_it_cannot_read() {
+		for arguments in [
+			&["--expect-batches"][..],
+			&["--expect-batches", "0"],
+			&["--expect-batches", "-3"],
+			&["--expect-batches", "many"],
+			&["--expect-batches", "3", "--expect-batches", "4"],
+			&["--database-volume"],
+			&["--database-volume", "/no/such/eddington/volume"],
+			&["3"],
+			&["--batches", "3"],
+		] {
+			assert!(Finish::read(arguments).is_err(), "{arguments:?}");
+		}
+	}
 }

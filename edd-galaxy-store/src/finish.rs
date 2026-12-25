@@ -12,6 +12,9 @@ use std::time::Duration;
 
 /// The name that the sessions of the command line have on the server.
 pub(crate) const APPLICATION: &str = "edd-galaxy-store";
+/// The names that loaders from before [`LOAD_LOCK`] can have, also from before
+/// the program was renamed.
+const OLD_LOADERS: [&str; 2] = [APPLICATION, "edda-galaxy-store"];
 /// How long to wait for the sessions of a program that has just ended.
 const PATIENCE: u32 = 12;
 const PAUSE: Duration = Duration::from_millis(250);
@@ -194,22 +197,22 @@ fn first_line(statement: &str) -> &str {
 #[derive(Clone, Copy, Debug)]
 struct Batches {
 	count: i64,
-	/// The highest number. The first batch has 0.
-	last: Option<i64>,
+	/// The lowest number and the highest one. The first batch has 0.
+	ends: Option<(i64, i64)>,
 }
 
 impl Batches {
-	/// The numbers are not negative and all different, so the count and the
-	/// highest one tell whether any is missing.
+	/// The numbers are all different, so together with the lowest and the highest
+	/// one the count tells whether any is missing.
 	fn check(self, expected: i64) -> Result<()> {
-		let Self { count, last } = self;
+		let Self { count, ends } = self;
 		ensure!(expected > 0, "a load has at least 1 batch");
-		let Some(last) = last else {
+		let Some((first, last)) = ends else {
 			bail!("no batch of a load is stored");
 		};
 		ensure!(
-			last < count,
-			"{count} batches are stored, but their numbers go up to {last}, so some are missing: \
+			first == 0 && last == count - 1,
+			"{count} batches are stored, but their numbers go from {first} to {last}, so some are missing: \
 			the load was interrupted or took a sample. Run it again with the same dump and without \
 			a sample"
 		);
@@ -227,11 +230,15 @@ impl Batches {
 }
 
 async fn stored_batches(db: &mut PgConnection) -> Result<Batches> {
-	let (count, last) =
-		sqlx::query_as("SELECT count(*), max(step) FROM galaxy.progress WHERE task = 'load'")
-			.fetch_one(db)
-			.await?;
-	Ok(Batches { count, last })
+	let (count, first, last): (i64, Option<i64>, Option<i64>) = sqlx::query_as(
+		"SELECT count(*), min(step), max(step) FROM galaxy.progress WHERE task = 'load'",
+	)
+	.fetch_one(db)
+	.await?;
+	Ok(Batches {
+		count,
+		ends: first.zip(last),
+	})
 }
 
 /// Refuses while a loader runs that is too old to hold the lock. It is known by
@@ -241,7 +248,7 @@ async fn no_old_loader(db: &mut PgConnection) -> Result<()> {
 	for _ in 0..PATIENCE {
 		sessions = sqlx::query_scalar(
 			"SELECT pid FROM pg_stat_activity
-			WHERE datname = current_database() AND pid <> pg_backend_pid() AND application_name = $1
+			WHERE datname = current_database() AND pid <> pg_backend_pid() AND application_name = ANY($1)
 			UNION
 			SELECT l.pid FROM pg_locks AS l JOIN pg_class AS c ON c.oid = l.relation
 			WHERE l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
@@ -249,7 +256,7 @@ async fn no_old_loader(db: &mut PgConnection) -> Result<()> {
 				AND l.pid <> pg_backend_pid()
 				AND c.relnamespace = 'galaxy'::regnamespace AND c.relkind = 'r'",
 		)
-		.bind(APPLICATION)
+		.bind(OLD_LOADERS)
 		.fetch_all(&mut *db)
 		.await?;
 		if sessions.is_empty() {
@@ -311,7 +318,7 @@ mod tests {
 	fn check(steps: &[i64], expected: i64) -> Result<(), String> {
 		let batches = Batches {
 			count: i64::try_from(steps.len()).unwrap(),
-			last: steps.iter().max().copied(),
+			ends: steps.iter().copied().min().zip(steps.iter().copied().max()),
 		};
 		batches.check(expected).map_err(|error| error.to_string())
 	}
@@ -329,6 +336,8 @@ mod tests {
 			(&[0, 1], 3, "only 2 of 3"),
 			(&[0, 2], 3, "some are missing"),
 			(&[1, 2], 2, "some are missing"),
+			(&[-1, 0, 1], 3, "some are missing"),
+			(&[-1, 1, 2], 3, "some are missing"),
 			// A sample has as many batches as it says, but not the first ones.
 			(&[0, 100, 200], 3, "some are missing"),
 			(&[0, 1, 2], 2, "and not 2"),

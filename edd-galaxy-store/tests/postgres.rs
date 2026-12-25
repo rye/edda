@@ -1398,10 +1398,13 @@ async fn a_load_and_its_finish_keep_each_other_out() -> Result<()> {
 	assert_eq!((loaded.batches, loaded.systems), (2, 5_100));
 
 	// Loaders from before the lock are known by their name or by what they write.
-	let older = database.options().application_name("edd-galaxy-store");
-	let older = PgConnection::connect_with(&older).await?;
-	assert!(refusal(&mut db, 2, None).await.contains("another program"));
-	older.close().await?;
+	for name in ["edd-galaxy-store", "edda-galaxy-store"] {
+		let older = database.options().application_name(name);
+		let older = PgConnection::connect_with(&older).await?;
+		let refused = refusal(&mut db, 2, None).await;
+		assert!(refused.contains("another program"), "{name}: {refused}");
+		older.close().await?;
+	}
 	let mut other = database.connect().await?;
 	let mut tx = other.begin().await?;
 	sqlx::raw_sql("INSERT INTO galaxy.progress (task, step) VALUES ('load', 2)")

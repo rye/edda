@@ -168,7 +168,7 @@ jobs:
         run: python3 scripts/verify.py test
 
       # The runner image has PostgreSQL 16. Query performance needs 17 or later.
-      - name: Install PostgreSQL 18 for the query performance fixtures
+      - name: Install PostgreSQL 18 for the database fixtures
         run: |
           sudo install -d /etc/postgresql-common
           echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf
@@ -181,7 +181,7 @@ jobs:
           test -f /usr/lib/postgresql/18/lib/pg_stat_statements.so
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
 
-      - name: Query performance fixtures
+      - name: Query performance and galaxy load fixtures
         env:
           CARGO_NET_OFFLINE: "true"
         run: python3 scripts/verify.py performance

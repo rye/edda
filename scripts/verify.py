@@ -58,10 +58,12 @@ def workspace_tests():
     suite.check_returncode()
 
 def performance_tests():
-    # These fixtures preload pg_stat_statements, which the installed PostgreSQL
-    # must provide. Nextest reuses the build of the test lane.
+    # The query performance fixtures preload pg_stat_statements, which the installed
+    # PostgreSQL must provide. The tests of finishing a galaxy load only need a
+    # server. Nextest reuses the build of the test lane.
     selected = ['package(edd-galaxy-sync) and (test(/^performance::tests::/) or binary(performance_cli))',
-                'package(edd-runtime) and binary(backup_review)']
+                'package(edd-runtime) and binary(backup_review)',
+                'package(edd-galaxy-store) and binary(postgres) and test(/finish/)']
     run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast',
         '--run-ignored', 'only', '--test-threads', '2',
         '-E', ' or '.join(f'({part})' for part in selected))

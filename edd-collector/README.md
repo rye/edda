@@ -29,19 +29,28 @@ Run the commands in one PowerShell window, in the extracted folder.
 ### 1. Check the package
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+$Files = @('eddington.exe', 'COLLECTOR.md', 'COLLECTOR-RECOVERY.md', 'DIRECT-TLS.md', 'build.json')
 Get-Content .\SHA256SUMS | ForEach-Object {
   $Expected, $Name = $_ -split '  ', 2
+  if ($Name -notin $Files) { throw "Unexpected or duplicate file $Name" }
   $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Name).Hash
-  [pscustomobject]@{ File = $Name; Match = $Actual -eq $Expected }
+  if ($Actual -ne $Expected) { throw "Hash mismatch for $Name" }
+  $Files = @($Files | Where-Object { $_ -ne $Name })
 }
+if ($Files.Count) { throw "Missing hashes for $Files" }
+```
+
+Only after the check succeeds, try both commands. The hashes detect damage.
+They come with the package, so obtain it from a trusted source.
+
+```powershell
 .\eddington.exe collector --help
 .\eddington.exe collector-admin --help
 ```
 
-Every row must show `True`, including `eddington.exe`. This detects a damaged or
-changed file. It does not prove who built the package, because `SHA256SUMS`
-comes with it. Get the package from a source you trust. The help commands
-contact no server and read no collector state.
+These commands contact no server and read no collector state. If Windows reports
+a missing `VCRUNTIME140.dll`, check for the x64 Microsoft Visual C++ Redistributable.
 
 ### 2. Find the settings and stop the old collector
 
@@ -50,7 +59,8 @@ Note its `--config` path, any other options, and its **Start in** folder. The
 settings are in that file or in those options.
 
 Press Ctrl+C in the old collector's window and wait for it to exit. Disable
-anything that starts it automatically. Then check that none is left:
+anything that starts it automatically. For a background task, use End in Task
+Scheduler and wait for it to exit. Check that no collector remains.
 
 ```powershell
 Get-Process edda-collector, edd-collector, eddington -ErrorAction SilentlyContinue |
@@ -83,7 +93,9 @@ file where it is.
 
 Save this as a new file, for example
 `C:\Users\YOUR_USER\AppData\Local\Eddington\collector.toml`, in UTF-8. Replace
-every value with your existing one:
+every value with your existing one. Carry over other options too, including
+companion file settings, polling interval and spool limit. Use absolute paths
+when moving the file so it still points to the same data.
 
 ```toml
 server = 'https://eddington.example:8733'
@@ -211,17 +223,28 @@ state and the game's journal files, and investigate before trying again.
 
 ## Change the server address
 
-A new address must lead to the same server data. The server remembers one stream
-and its sequence numbers. An empty or different server cannot continue them.
+**Verify the destination before sending anything.** An empty filesystem-backed
+API can enroll the first stream it receives and acknowledge new lines despite
+missing earlier ones. Those lines then leave the local queue. An empty queue
+and the local `next_sequence` counter alone cannot prove server continuity.
 
-1. Stop the collector and save the `collector-admin status` output.
-2. Ask the server operator to confirm that the new address serves the existing
-   journal data, enrolled with that `collector_id` and `stream_id`.
-3. Change `server`. For HTTPS, the host name must match the certificate. Add
-   `ca_file` if a private authority issued it, and remove `allow_insecure_http`.
-   No command-line option turns that setting off.
-4. Start the collector and [check the acknowledgements](#check-acknowledgements).
-   The next sequence must continue from the saved one.
+1. Stop automatic collection. With the old address still configured, run the
+   collector with `--once` to drain pending lines. Save `collector-admin status`.
+   If delivery fails, the queue is nonempty or the stream is blocked, stop here
+   and reconcile with the operator before switching.
+2. Keep the collector stopped. Have the operator verify the destination has
+   the same journal archive, `collector_id` and `stream_id`. The authenticated
+   `GET /v1/commander/context` must show `transport_gap` false and
+   `received_through` equal to the saved `next_sequence` minus one. For example,
+   if the next line is 5,001, the destination must hold through 5,000.
+3. Change `server` and check shortcut overrides. For HTTPS the host name must
+   match the certificate. Add `ca_file` if a private authority issued it.
+   Remove `allow_insecure_http` and any `--allow-insecure-http` flag.
+4. [Check acknowledgements](#check-acknowledgements) after a new journal line.
+   The first new `delivery durable through sequence N` must show at least the
+   saved `next_sequence`. If it falls short, stop immediately. Preserve both
+   server archives and current collector state for reconciliation. Do not
+   switch back to a stale server or restore an earlier collector snapshot.
 
 ## Configuration
 

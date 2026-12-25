@@ -209,15 +209,37 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Build and exercise the minimal collector
+      - name: Test package verification
+        shell: pwsh
+        run: ./scripts/test-windows-collector-package.ps1
+
+      - name: Build the minimal collector package
+        shell: pwsh
+        run: ./scripts/package-windows-collector.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'collector')
+
+      # The published files are the ones extracted and exercised here.
+      - name: Verify and exercise the extracted package
         shell: pwsh
         run: |
-          $out = Join-Path $env:RUNNER_TEMP 'collector'
-          ./scripts/package-windows-collector.ps1 -OutputDirectory $out
-          & "$out/eddington.exe" collector --help
+          $package = Join-Path $env:RUNNER_TEMP 'collector-verified'
+          ./scripts/verify-windows-collector-package.ps1 `
+            -Archive (Join-Path $env:RUNNER_TEMP 'collector.zip') `
+            -ExtractTo $package `
+            -ExpectedRevision $env:GITHUB_SHA
+          & "$package/eddington.exe" collector --help
           if ($LASTEXITCODE) { throw 'collector help failed' }
-          & "$out/eddington.exe" collector-admin --help
+          & "$package/eddington.exe" collector-admin --help
           if ($LASTEXITCODE) { throw 'collector admin help failed' }
+
+      # Only merged code is published. Pull requests and the merge queue stop above.
+      - name: Publish the verified package
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eddington-collector-windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/collector-verified/
+          if-no-files-found: error
+          retention-days: 90
 
   # The "protect main" ruleset requires a check named `verify`. It passes only
   # when every job above passed, so the ruleset needs no update when jobs change.

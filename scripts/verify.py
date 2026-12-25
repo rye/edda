@@ -61,7 +61,7 @@ def performance_tests():
     # The query performance fixtures preload pg_stat_statements, which the installed
     # PostgreSQL must provide. The tests of finishing a galaxy load only need a
     # server. Nextest reuses the build of the test lane.
-    selected = ['package(edd-galaxy-sync) and (test(/^performance::tests::/) or binary(performance_cli))',
+    selected = ['package(edd-galaxy-sync) and (test(/^performance::tests::/) or test(/^full_sync::tests::/) or binary(performance_cli))',
                 'package(edd-runtime) and binary(backup_review)',
                 'package(edd-galaxy-store) and binary(postgres) and test(/finish/)']
     run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast',

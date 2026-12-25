@@ -243,7 +243,7 @@ async fn stored_batches(db: &mut PgConnection) -> Result<Batches> {
 
 /// Refuses while a loader runs that is too old to hold the lock. It is known by
 /// the name of its sessions, or by what it is writing.
-async fn no_old_loader(db: &mut PgConnection) -> Result<()> {
+pub(crate) async fn no_old_loader(db: &mut PgConnection) -> Result<()> {
 	let mut sessions: Vec<i32> = Vec::new();
 	for _ in 0..PATIENCE {
 		sessions = sqlx::query_scalar(

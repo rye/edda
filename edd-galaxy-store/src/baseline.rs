@@ -24,6 +24,7 @@ pub async fn lock(db: &mut PgConnection) -> Result<()> {
 /// Returns an error if the count differs or any source has already been merged.
 pub async fn check_stdin(db: &mut PgConnection, batches: i64) -> Result<()> {
 	ensure!(batches > 0, "expected a positive batch count");
+	crate::finish::no_old_loader(db).await?;
 	ensure!(
 		sqlx::query_scalar::<_, bool>(
 			"SELECT count(*) = $1 AND min(step) = 0 AND max(step) = $1 - 1

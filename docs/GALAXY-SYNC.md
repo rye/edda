@@ -671,8 +671,11 @@ Use the same database owner and local PostgreSQL volume throughout.
 **Check the original pipeline first.** Verify the strong ETag, compressed length,
 gzip integrity and successful exit of every stage. Check the final `Loaded` line.
 For an uninterrupted run, use its `batches` count and require `skipped: 0` and
-`rejected: 0`. For a resumed run, include skipped batches only if every run used
-the identical source, with no rejects. A sequence of committed batches cannot
+`rejected: 0`. For a resumed run, add skipped batches only if every run used
+the identical source, with no rejects and no failed upstream pipe. A broken
+producer can leave a short batch committed under its usual number. A later
+clean run then skips the missing tail. If that could have happened, keep the
+original database for investigation and reload into a fresh one. A sequence of committed batches cannot
 prove EOF or source identity. If any of that evidence is missing, stop before
 building indexes. An indexed store can no longer resume stdin loading.
 

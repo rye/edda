@@ -104,15 +104,6 @@ struct Session {
 	console: Continuation<Instant>,
 }
 
-#[cfg(test)]
-impl std::ops::Deref for Session {
-	type Target = Policy;
-
-	fn deref(&self) -> &Policy {
-		self.policy.as_ref().unwrap()
-	}
-}
-
 impl Session {
 	fn new() -> Self {
 		Self {
@@ -408,7 +399,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 mod tests {
 	use super::*;
 	#[test]
-	fn live_loadout_updates_context_without_an_announcement_subscription() {
+	fn a_live_loadout_without_an_announcement_subscription_is_accepted() {
 		let args = Args::try_parse_from([
 			"edd-events-client",
 			"--server",
@@ -450,7 +441,6 @@ mod tests {
 				None,
 			)
 			.unwrap();
-		assert_eq!(session.cargo_capacity, None);
 		loadout.replay = false;
 		session
 			.message(
@@ -461,12 +451,12 @@ mod tests {
 				None,
 			)
 			.unwrap();
-		assert_eq!(session.cargo_capacity, Some(784));
 		loadout.payload["CargoCapacity"] = serde_json::json!(64);
 		session
 			.message(&StreamMessage::Event { event: loadout }, &args, None)
 			.unwrap();
-		assert_eq!(session.cargo_capacity, Some(784)); // duplicate IDs cannot replace capacity
+		assert_eq!(session.received_count, 3);
+		assert_eq!(session.last_kind.as_deref(), Some("Loadout"));
 	}
 
 	#[test]

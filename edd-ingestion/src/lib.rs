@@ -11,15 +11,16 @@ mod interest;
 mod resources;
 mod restore;
 pub use resources::{
-	AcquisitionReservation, ResourcePolicy, begin_acquisition, begin_renewable_acquisition,
-	configure_resource_policy, finish_acquisition, local_resource_identity, observe_resources,
-	registered_resource_summary, release_resources, renew_acquisition, require_measured_source,
-	require_measured_source_file, reserve_resources, resource_admission, resource_reservations,
-	validate_acquisition,
+	AcquisitionReservation, HostIdentity, Measured, Renewal, ResourceAdmission, ResourcePolicy,
+	begin_acquisition, begin_renewable_acquisition, configure_resource_policy, finish_acquisition,
+	local_resource_identity, observe_resources, registered_resource_summary, release_resources,
+	renew_acquisition, require_measured_source, require_measured_source_file, reserve_resources,
+	resource_admission, resource_reservations, validate_acquisition,
 };
 pub use restore::{quiesce_restored_sources, restore_source_readiness};
 pub mod operator;
 mod work;
+mod work_outcome;
 pub use edd_catalog::import::DetailTier;
 pub use interest::{
 	active_lease_systems, enqueue_interest, retain_interest_jobs, withdraw_interest,
@@ -28,6 +29,7 @@ pub use interest::{
 pub use work::{
 	Lease, Request, claim, enqueue, finish, retry, run_one, run_one_with_lease, status,
 };
+pub use work_outcome::WorkOutcome;
 
 const MIGRATION: &str = include_str!("../../migrations/0008_public_ingestion.sql");
 const INTEREST_MIGRATION: &str = include_str!("../../migrations/0009_ingestion_interests.sql");

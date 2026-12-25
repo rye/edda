@@ -20,7 +20,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.interest WHERE commander_id=$1 AND pending_generation IS NOT NULL)")
         .bind(policy.commander_id.as_str()).fetch_one(&mut *tx).await?;
 	let resources = crate::resources::gate(&mut tx, 0).await?;
-	if !crate::resources::allowed(&resources)? {
+	if !resources.allowed {
 		let deferred=sqlx::query("UPDATE edda_cache.demand SET phase='budget_deferred',checked_at=clock_timestamp() WHERE state='active' AND expires_at>clock_timestamp()")
             .execute(&mut *tx).await?.rows_affected();
 		sqlx::query("SELECT edda_cache.set_background_work('{}'::numeric[])")
@@ -159,7 +159,7 @@ pub async fn status(db: &mut PgConnection) -> Result<Value> {
 			.await?;
 	let pending: Option<Value> = sqlx::query_scalar("SELECT CASE WHEN pending_generation IS NOT NULL THEN jsonb_build_object('source_generation',pending_generation,'source_revision',pending_source_revision::text,'detected_at',pending_detected_at::text) ELSE NULL END FROM edda_cache.interest WHERE commander_id=$1")
         .bind(policy.commander_id.as_str()).fetch_optional(&mut *tx).await?.flatten();
-	let result = json!({"status":if pending.is_some(){"reconciliation_required"}else{"configured"},"resources":resources,"admission_ready":crate::resources::allowed(&resources)?,"reconciliation_required":pending.is_some(),"pending_generation":pending,"policy_version":policy.version,"policy_revision":revision,"active_demands":totals.get::<i64,_>("active"),"demand_history":totals.get::<i64,_>("history"),"reserved_demand_bytes":totals.get::<i64,_>("reserved"),"reserved_background_bytes":policy.max_job_bytes*u64::from(policy.background_job_slots),"pins":pins,"interest_known":value.as_ref().is_some_and(|v|v.confirmed_position.is_some()),"interest_stale":value.as_ref().map(|v|stale(v,&policy)),"interest_revision":interest_revision,"interest_source_generation":value.as_ref().map(|v|&v.source_generation),"interest_source_revision":value.as_ref().map(|v|v.source_revision),"eviction_enabled":policy.allow_eviction,"privacy":"operator status excludes private centers and raw event payloads"});
+	let result = json!({"status":if pending.is_some(){"reconciliation_required"}else{"configured"},"resources":resources,"admission_ready":resources.allowed,"reconciliation_required":pending.is_some(),"pending_generation":pending,"policy_version":policy.version,"policy_revision":revision,"active_demands":totals.get::<i64,_>("active"),"demand_history":totals.get::<i64,_>("history"),"reserved_demand_bytes":totals.get::<i64,_>("reserved"),"reserved_background_bytes":policy.max_job_bytes*u64::from(policy.background_job_slots),"pins":pins,"interest_known":value.as_ref().is_some_and(|v|v.confirmed_position.is_some()),"interest_stale":value.as_ref().map(|v|stale(v,&policy)),"interest_revision":interest_revision,"interest_source_generation":value.as_ref().map(|v|&v.source_generation),"interest_source_revision":value.as_ref().map(|v|v.source_revision),"eviction_enabled":policy.allow_eviction,"privacy":"operator status excludes private centers and raw event payloads"});
 	tx.commit().await?;
 	Ok(result)
 }

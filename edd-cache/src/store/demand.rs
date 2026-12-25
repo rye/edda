@@ -192,10 +192,10 @@ async fn decide(
 		));
 	}
 	let resources = crate::resources::gate(db, reserved).await?;
-	if !crate::resources::allowed(&resources)? {
+	if !resources.allowed {
 		return Ok(DemandReceipt::rejected(
 			"rejected_budget",
-			crate::resources::reason(&resources)?,
+			&resources.reason,
 		));
 	}
 	let id = uuid::Uuid::new_v4().to_string();

@@ -122,7 +122,7 @@ async fn recover(db: &mut PgConnection) -> Result<()> {
 	for token in tokens {
 		edd_ingestion::release_resources(db, token.parse()?).await?;
 	}
-	ensure!(edd_ingestion::observe_resources(db).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(db).await?.allowed);
 	Ok(())
 }
 async fn body_addresses(db: &mut PgConnection) -> Result<Vec<String>> {

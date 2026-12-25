@@ -38,17 +38,17 @@ impl ResourceFixture {
 			max_tree_entries: 1_000,
 			source_root: root.join("sources"),
 			staging_root: root.join("staging"),
-			pg_data_directory: serde_json::from_value(identity["pg_data_directory"].clone())?,
-			pg_system_identifier: identity["pg_system_identifier"].as_str().unwrap().into(),
-			volume_device: identity["volume_device"].as_str().unwrap().into(),
+			pg_data_directory: identity.pg_data_directory,
+			pg_system_identifier: identity.pg_system_identifier,
+			volume_device: identity.volume_device,
 			same_host_untunneled_unix_socket: true,
 		};
 		let fixture = Self { root, policy };
 		edd_ingestion::configure_resource_policy(db, &fixture.policy).await?;
 		let result = edd_ingestion::observe_resources(db).await?;
 		ensure!(
-			result["allowed"] == true,
-			"fixture resource measurement refused: {result}"
+			result.allowed,
+			"fixture resource measurement refused: {result:?}"
 		);
 		Ok(fixture)
 	}

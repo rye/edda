@@ -1,4 +1,5 @@
 //! Operator-only command composition shared by the importer and maintenance CLI.
+use crate::WorkOutcome;
 use anyhow::{Result, ensure};
 use clap::Subcommand;
 use serde_json::{Value, json};
@@ -84,17 +85,18 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			let mut completed = 0;
 			let mut stopped = "job_budget";
 			for _ in 0..max_jobs {
-				let result = tokio::select! {
+				let outcome = tokio::select! {
 					_=tokio::signal::ctrl_c()=>{stopped="shutdown";break;},
 					()=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
 					result=crate::run_one_with_lease(db,&worker_id,lease_seconds)=>result?,
 				};
-				if result["state"] == "complete" {
+				if matches!(outcome, WorkOutcome::Complete(_)) {
 					completed += 1;
 				}
+				let idle = matches!(outcome, WorkOutcome::Idle | WorkOutcome::ResourcePaused(_));
 				// Emit compact progress, never exception bodies, paths or secrets.
-				println!("{}", serde_json::to_string(&result)?);
-				if result["state"] == "idle" {
+				println!("{}", serde_json::to_string(&outcome.into_report())?);
+				if idle {
 					if max_jobs == 1 {
 						stopped = "idle";
 						break;

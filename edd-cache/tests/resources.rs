@@ -105,8 +105,8 @@ async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> R
 	edd_ingestion::configure_resource_policy(&mut db, &pressure).await?;
 	let observed = edd_ingestion::observe_resources(&mut db).await?;
 	ensure!(
-		observed["allowed"] == false && observed["pressure_latched"] == true,
-		"measured staging pressure was not durably latched: {observed}"
+		!observed.allowed && observed.pressure_latched.known() == Some(&true),
+		"measured staging pressure was not durably latched: {observed:?}"
 	);
 	let denied = admit(
 		&mut db,
@@ -206,10 +206,14 @@ async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guar
 	tight.database_growth_factor = 128;
 	edd_ingestion::configure_resource_policy(&mut db, &tight).await?;
 	ensure!(
-		edd_ingestion::observe_resources(&mut db).await?["allowed"] == true,
+		edd_ingestion::observe_resources(&mut db).await?.allowed,
 		"control live database was already high"
 	);
-	ensure!(edd_ingestion::resource_admission(&mut db, 0, 0, 0).await?["allowed"] == true);
+	ensure!(
+		edd_ingestion::resource_admission(&mut db, 0, 0, 0)
+			.await?
+			.allowed
+	);
 	let denied = admit(
 		&mut db,
 		&scope(),
@@ -250,7 +254,7 @@ async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guar
 	high.max_database_bytes = 1_048_576;
 	edd_ingestion::configure_resource_policy(&mut db, &high).await?;
 	let observation = edd_ingestion::observe_resources(&mut db).await?;
-	ensure!(observation["pressure_latched"] == true);
+	ensure!(observation.pressure_latched.known() == Some(&true));
 	let ids = identities(&mut db).await?;
 	let generation = edd_catalog::catalog_generation(&mut db).await?;
 	let before: i64 =
@@ -288,7 +292,13 @@ async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guar
 			.is_err()
 	);
 	edd_ingestion::configure_resource_policy(&mut db, &fixture.policy).await?;
-	ensure!(edd_ingestion::observe_resources(&mut db).await?["pressure_latched"] == false);
+	ensure!(
+		edd_ingestion::observe_resources(&mut db)
+			.await?
+			.pressure_latched
+			.known()
+			== Some(&false)
+	);
 	ensure!(
 		plan_watermark(&mut db, &ids, EvictionTier::BodyMaterials, 100).await?["status"]
 			== "no_database_reclaim_target"

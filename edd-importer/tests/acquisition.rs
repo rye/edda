@@ -91,7 +91,7 @@ async fn recover(db: &mut PgConnection) -> Result<()> {
 	for id in ids {
 		edd_ingestion::release_resources(db, id.parse()?).await?;
 	}
-	ensure!(edd_ingestion::observe_resources(db).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(db).await?.allowed);
 	Ok(())
 }
 fn extract_command(

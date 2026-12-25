@@ -115,10 +115,10 @@ impl Drop for CancelOnDrop {
 }
 async fn maintain(db: &mut PgConnection, guard: &AcquisitionReservation) -> Result<()> {
 	if guard.renewal_due()? {
-		let receipt = edd_ingestion::renew_acquisition(db, guard).await?;
+		let renewal = edd_ingestion::renew_acquisition(db, guard).await?;
 		eprintln!(
 			"resource_renewal fence={} extended={} overall_budget_unchanged=true",
-			receipt["renewal_fence"], receipt["extended"]
+			renewal.fence, renewal.extended
 		);
 	}
 	guard.check_live()
@@ -482,7 +482,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	}
 	let observed = edd_ingestion::observe_resources(db).await?;
 	ensure!(
-		observed["allowed"] == true,
+		observed.allowed,
 		"broad source/staging physical preflight refused"
 	);
 	let plan = if let Some(id) = args.resume_run {

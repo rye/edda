@@ -67,7 +67,13 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 	let mut pressure = resource.policy.clone();
 	pressure.max_database_bytes = 1_048_576;
 	edd_ingestion::configure_resource_policy(&mut admin, &pressure).await?;
-	ensure!(edd_ingestion::observe_resources(&mut admin).await?["pressure_latched"] == true);
+	ensure!(
+		edd_ingestion::observe_resources(&mut admin)
+			.await?
+			.pressure_latched
+			.known()
+			== Some(&true)
+	);
 	let login = format!("{}_retry_cache", database.name());
 	edd_runtime::authorize_login(&mut admin, &login, "cache").await?;
 	let mut cache = PgConnection::connect_with(&database.options().username(&login)).await?;

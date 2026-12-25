@@ -73,7 +73,7 @@ impl Fixture {
 		for id in ids {
 			release_resources(&mut self.db, id.parse()?).await?;
 		}
-		ensure!(observe_resources(&mut self.db).await?["allowed"] == true);
+		ensure!(observe_resources(&mut self.db).await?.allowed);
 		Ok(())
 	}
 }
@@ -82,7 +82,7 @@ impl Fixture {
 async fn renewable_lease_never_resurrects_after_stale_cas_expiry_or_late_ack() -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(25),async {
         let mut f=Fixture::new().await?;let guard=f.guard(2,8).await?;let id=guard.id();
-        let receipt=renew_acquisition(&mut f.db,&guard).await?;ensure!(receipt["renewal_fence"]==1);
+        let renewal=renew_acquisition(&mut f.db,&guard).await?;ensure!(renewal.fence==1);
         let before=f.row(id).await?;
         observe_resources(&mut f.db).await?;
         let stale:Value=sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::text::uuid,0,$2)").bind(id.to_string()).bind(guard.policy_revision()).fetch_one(&mut f.db).await?;

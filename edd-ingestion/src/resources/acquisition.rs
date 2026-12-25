@@ -1,7 +1,7 @@
 //! Bounded acquisition and renewal, preserving owner-specific deadlines.
 use super::{
-	AtomicBool, Connection, Context, Duration, Instant, Mutex, Ordering, Path, PathBuf,
-	PgConnection, ResourcePolicy, Result, Row, Value, device, ensure, json,
+	AtomicBool, Connection, Context, Duration, Instant, Json, Mutex, Ordering, Path, PathBuf,
+	PgConnection, ResourceAdmission, ResourcePolicy, Result, Row, Value, device, ensure, json,
 	local_resource_identity, observe_resources, release_resources, reserve_resources,
 	resource_admission, tree_bytes,
 };
@@ -164,10 +164,7 @@ pub(super) async fn checked_policy_host(db: &mut PgConnection) -> Result<(i64, R
 	policy.validate()?;
 	let identity = local_resource_identity(db).await?;
 	ensure!(
-		identity["pg_system_identifier"] == policy.pg_system_identifier
-			&& identity["volume_device"] == policy.volume_device
-			&& identity["pg_data_directory"]
-				== serde_json::to_value(std::fs::canonicalize(&policy.pg_data_directory)?)?,
+		identity.matches(&policy)?,
 		"acquisition PostgreSQL host identity does not match operator attestation"
 	);
 	Ok((revision, policy))
@@ -238,7 +235,7 @@ pub(super) async fn begin_acquisition_mode(
 	let receipt = if let Some(overall) = overall_seconds {
 		let mut tx = db.begin().await?;
 		crate::lock(&mut tx).await?;
-		let value =
+		let Json(value) =
 			sqlx::query_scalar("SELECT edda_ingestion.reserve_renewable_resources($1,$2,$3,$4)")
 				.bind(i64::try_from(max_bytes)?)
 				.bind(i32::try_from(seconds)?)
@@ -252,19 +249,18 @@ pub(super) async fn begin_acquisition_mode(
 		reserve_resources(db, max_bytes, seconds).await?
 	};
 	ensure!(
-		receipt["allowed"] == true,
-		"acquisition resource admission refused: {}",
-		receipt["reason"]
+		receipt.allowed,
+		"acquisition resource admission refused: {:?}",
+		receipt.reason
 	);
+	let id = receipt
+		.reservation_id
+		.context("resource reservation token missing")?;
 	ensure!(
-		receipt["policy_revision"] == revision,
-		"acquisition policy changed before reservation; release token {} explicitly",
-		receipt["reservation_id"]
+		receipt.policy_revision == Some(revision),
+		"acquisition policy changed before reservation; release token {id:?} explicitly"
 	);
-	let id = receipt["reservation_id"]
-		.as_str()
-		.context("resource reservation token missing")?
-		.parse()?;
+	let id = id.parse()?;
 	let guard = AcquisitionReservation {
 		id,
 		lease: Mutex::new(AcquisitionLease {
@@ -283,6 +279,15 @@ pub(super) async fn begin_acquisition_mode(
 	guard.check_live()?;
 	Ok(guard)
 }
+/// A renewal that this reservation accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Renewal {
+	/// Counts the extensions of this reservation. A renewal must name the current
+	/// one, so a late or repeated request cannot extend it again.
+	pub fence: i64,
+	/// False if the lease already runs to the overall deadline.
+	pub extended: bool,
+}
 /// The single async operator calls this between filesystem/SQL phases, never
 /// inside a merge transaction. Observation invalidation commits independently.
 ///
@@ -291,7 +296,7 @@ pub(super) async fn begin_acquisition_mode(
 pub async fn renew_acquisition(
 	db: &mut PgConnection,
 	guard: &AcquisitionReservation,
-) -> Result<Value> {
+) -> Result<Renewal> {
 	struct Attempt<'a> {
 		guard: &'a AcquisitionReservation,
 		succeeded: bool,
@@ -321,10 +326,7 @@ pub async fn renew_acquisition(
 			.map_err(|_| anyhow::anyhow!("acquisition lease lock failed"))?
 			.fence;
 		let observed = observe_resources(db).await?;
-		ensure!(
-			observed["allowed"] == true,
-			"renewal resource observation refused"
-		);
+		ensure!(observed.allowed, "renewal resource observation refused");
 		guard.check_live()?;
 		// Includes host/target identity and each commitment's actual byte cap.
 		// The observation above has already committed independently.
@@ -332,17 +334,20 @@ pub async fn renew_acquisition(
 		let revision = guard.policy_revision;
 		let mut tx = db.begin().await?;
 		crate::lock(&mut tx).await?;
-		let receipt: Value =
+		let Json(receipt): Json<ResourceAdmission> =
 			sqlx::query_scalar("SELECT edda_ingestion.renew_resources($1::text::uuid,$2,$3)")
 				.bind(guard.id.to_string())
 				.bind(fence)
 				.bind(revision)
 				.fetch_one(&mut *tx)
 				.await?;
-		ensure!(receipt["allowed"] == true, "resource renewal refused");
-		let next = receipt["renewal_fence"]
-			.as_i64()
+		ensure!(receipt.allowed, "resource renewal refused");
+		let next = receipt
+			.renewal_fence
 			.context("resource renewal fence missing")?;
+		let extended = receipt
+			.extended
+			.context("resource renewal extension missing")?;
 		ensure!(
 			next == fence || fence.checked_add(1) == Some(next),
 			"resource renewal fence mismatch"
@@ -368,7 +373,10 @@ pub async fn renew_acquisition(
 		lease.deadline =
 			(started + Duration::from_secs(u64::from(seconds))).min(guard.overall_deadline);
 		lease.fence = next;
-		Ok::<_, anyhow::Error>(receipt)
+		Ok::<_, anyhow::Error>(Renewal {
+			fence: next,
+			extended,
+		})
 	}
 	.await;
 	if operation.is_err() {
@@ -406,7 +414,7 @@ pub(super) async fn ensure_renewal_operator(db: &mut PgConnection) -> Result<()>
 pub async fn validate_acquisition(
 	db: &mut PgConnection,
 	guard: &AcquisitionReservation,
-) -> Result<Value> {
+) -> Result<()> {
 	guard.check_live()?;
 	let (revision, policy) = checked_policy_host(db).await?;
 	ensure!(
@@ -437,26 +445,26 @@ pub async fn validate_acquisition(
 		0
 	};
 	guard.check_progress(source, staging)?;
-	let receipt: Value =
+	let Json(receipt): Json<ResourceAdmission> =
 		sqlx::query_scalar("SELECT edda_ingestion.validate_resource_reservation($1::text::uuid)")
 			.bind(guard.id.to_string())
 			.fetch_one(db)
 			.await?;
 	ensure!(
-		receipt["allowed"] == true,
-		"acquisition postflight refused: {}",
-		receipt["reason"]
+		receipt.allowed,
+		"acquisition postflight refused: {:?}",
+		receipt.reason
 	);
-	guard.check_live()?;
-	Ok(receipt)
+	guard.check_live()
 }
 /// # Errors
 /// Returns an error if the reservation cannot be released.
 pub async fn finish_acquisition(
 	db: &mut PgConnection,
 	guard: AcquisitionReservation,
-) -> Result<Value> {
-	release_resources(db, guard.id).await
+) -> Result<()> {
+	release_resources(db, guard.id).await?;
+	Ok(())
 }
 /// New measured registration must live under the attested source root. External
 /// historical files need deliberate operator legacy handling outside this API.
@@ -473,9 +481,9 @@ pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) ->
 	);
 	let status = resource_admission(db, 0, 0, 0).await?;
 	ensure!(
-		status["allowed"] == true,
-		"source resource admission refused: {}",
-		status["reason"]
+		status.allowed,
+		"source resource admission refused: {:?}",
+		status.reason
 	);
 	Ok(())
 }
@@ -496,10 +504,7 @@ pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) ->
 		"broad source is outside measured source root/volume"
 	);
 	let status = resource_admission(db, 0, 0, 0).await?;
-	ensure!(
-		status["allowed"] == true,
-		"broad source resource admission refused"
-	);
+	ensure!(status.allowed, "broad source resource admission refused");
 	Ok(path)
 }
 /// # Errors

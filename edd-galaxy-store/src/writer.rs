@@ -1,6 +1,8 @@
+mod compare;
+mod held;
+
 use crate::{
 	contribution::{Contribution, Measure, create_copies},
-	held::Trim,
 	merge::{STATEMENTS, create_stages},
 	names::Names,
 	rows::{Batch, Table},
@@ -8,6 +10,7 @@ use crate::{
 	values::merge_values,
 };
 use anyhow::{Context, Result};
+pub use compare::Difference;
 use edd_galaxy_model::{
 	address::SystemAddress,
 	eddn::{MISPLACED, Message, UNKNOWN_SCHEMA},
@@ -15,6 +18,7 @@ use edd_galaxy_model::{
 	report::{BodyName, Ring, Source, StationReport, SystemReport, Unmapped, Witness, can_move},
 	vocabulary::Code,
 };
+use held::Trim;
 use sqlx::{Connection, Executor as _, PgConnection};
 use std::collections::{HashMap, HashSet};
 
@@ -76,9 +80,9 @@ impl std::ops::AddAssign for Written {
 /// Reports may come in any order and more than once. Only one writer at a time
 /// merges; others wait for it.
 pub struct Writer {
-	pub(crate) db: PgConnection,
-	pub(crate) names: Names,
-	pub(crate) trim: Trim,
+	db: PgConnection,
+	names: Names,
+	trim: Trim,
 	/// Counts what merges do, while somebody wants to know.
 	measure: Option<Measure>,
 	has_copies: bool,
@@ -189,7 +193,7 @@ impl Writer {
 	}
 
 	/// Merges lines, all of them at once if there is no fault in them.
-	pub(crate) async fn halves(
+	async fn halves(
 		&mut self,
 		lines: &[impl AsRef<[u8]>],
 		read: impl Fn(&[u8]) -> Result<Message>,
@@ -687,7 +691,7 @@ impl Writer {
 
 	/// Moves signals of rings to the bodies that the rings belong to. Where the
 	/// body is unknown, the signals stay behind as an unmapped fact.
-	pub(crate) async fn place_rings(&mut self, reports: &mut [SystemReport]) -> Result<()> {
+	async fn place_rings(&mut self, reports: &mut [SystemReport]) -> Result<()> {
 		let mut addresses = Vec::new();
 		let (mut designations, mut own_names) = (Vec::new(), Vec::new());
 		for report in &*reports {

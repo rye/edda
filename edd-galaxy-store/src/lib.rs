@@ -5,12 +5,10 @@
 //! faster.
 pub mod baseline;
 mod cli;
-mod compare;
 mod contribution;
 mod copy;
 mod descriptions;
 mod finish;
-mod held;
 mod load;
 mod merge;
 mod names;
@@ -22,7 +20,6 @@ mod writer;
 
 use anyhow::{Context, Result};
 pub use cli::run_cli;
-pub use compare::Difference;
 pub use contribution::{Changes, Contribution};
 pub use descriptions::description;
 pub use finish::finish_load;
@@ -32,7 +29,7 @@ use sqlx::PgConnection;
 use std::io::BufRead;
 pub use thin::{DAYS_KEPT, thin_history};
 pub use values::fill_values;
-pub use writer::{Outcome, Writer, Written};
+pub use writer::{Difference, Outcome, Writer, Written};
 
 /// The tables that reports are written to.
 pub fn tables() -> impl Iterator<Item = &'static str> {

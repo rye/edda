@@ -115,7 +115,8 @@ API. It lists each match with its source line, under three rules from the
 A match is a question for a reviewer, not a defect. Matches do not fail the
 command, and CI does not run it. The rules see only what a
 crate exports, on this platform with default features. They do not see
-`pub(crate)` items, trait methods, or JSON inside a returned struct.
+`pub(crate)` items, `#[doc(hidden)]` items, trait methods, or JSON inside a
+returned struct.
 
 [`edd-api-review`](../edd-api-review/src/main.rs) has one module for each rule. Its
 tests run with the workspace tests, against a small sample crate.

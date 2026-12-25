@@ -87,7 +87,7 @@ impl Workspace {
 		// then replace these files without Cargo noticing.
 		let target = self.root.join("target/api-review");
 		let status = Command::new("cargo")
-			.args(["doc", "--lib", "--no-deps", "--locked", "--offline"])
+			.args(["doc", "--lib", "--no-deps", "--locked"])
 			.args(selected.keys().flat_map(|package| ["-p", *package]))
 			.current_dir(&self.root)
 			.env("CARGO_TARGET_DIR", &target)

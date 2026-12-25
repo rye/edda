@@ -495,10 +495,7 @@ async fn worker(
 		let mut db = pool.acquire().await?;
 		let archive = OnlineArchive::open(&mut db, &path, &authority).await?;
 		archive.recover(&mut db).await?;
-		let cutoff = receipt_status(&mut db).await?["highest_sequence"]
-			.as_str()
-			.context("receipt watermark missing")?
-			.parse::<u64>()?;
+		let cutoff = receipt_status(&mut db).await?.highest_sequence;
 		let hub = Hub::new(cutoff);
 		let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 			.await?
@@ -625,10 +622,7 @@ async fn receive(
 			.fetch_one(&mut *db)
 			.await?
 	};
-	let through = receipt_status(db).await?["receipt_through"]
-		.as_str()
-		.context("receipt extent missing")?
-		.parse::<u64>()?;
+	let through = receipt_status(db).await?.receipt_through;
 	let mut pending: Vec<StoredRecord> = vec![];
 	let mut sequences = HashMap::<u64, usize>::new();
 	let mut event_ids = HashMap::new();
@@ -685,14 +679,8 @@ async fn receive(
 		archive.append(db, &pending).await?;
 	}
 	let status = receipt_status(db).await?;
-	receipt.received_through = status["receipt_through"]
-		.as_str()
-		.context("receipt extent missing")?
-		.parse()?;
-	receipt.processed_through = status["processed_through"]
-		.as_str()
-		.context("applied receipt cursor missing")?
-		.parse()?;
+	receipt.received_through = status.receipt_through;
+	receipt.processed_through = status.processed_through;
 	Ok(receipt)
 }
 async fn reconcile_journal_indexes(

@@ -1,6 +1,6 @@
 //! Filesystem authority: immutable acceptance, indexing and ordered replay.
 use crate::{now, valid_event_type};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use edd_commander::{Projection, StoredRecord};
 use edd_events::Hub;
 use edd_journal_archive::ArchiveBatch as StoredBatch;
@@ -488,6 +488,10 @@ impl Store {
 		while self.projection.processed_through < self.received_through {
 			let sequence = self.projection.processed_through + 1;
 			let stored = self.read_record(sequence)?;
+			ensure!(
+				stored.record.sequence == sequence,
+				"durable record differs from its index"
+			);
 			// Parse once. Unknown valid event fields remain available to the private
 			// feed even when the current state reducer does not understand them.
 			let parsed = serde_json::from_str::<Value>(&stored.record.raw_line).ok();

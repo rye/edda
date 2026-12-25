@@ -36,23 +36,25 @@ pub use parser_upgrade::{
 };
 mod profile;
 mod rebind;
+mod receipt_status;
 mod repository;
 pub use edd_pg_session::ensure_idle_connection as ensure_idle_rebind_connection;
 pub use generation::{
 	GenerationCheckpoint, activate_generation, new_generation, read_generation, save_projection,
 };
 pub use online::{
-	ApiAuthority, ArchiveIdentity, OnlineArchive, ReceiptStage, TickOutput, attach_writer_session,
-	lookup_receipts, prepare_api, receipt_status,
+	ApiAuthority, ArchiveIdentity, OnlineArchive, ReceiptIntent, ReceiptStage, TickOutput,
+	attach_writer_session, lookup_receipts, prepare_api,
 };
 pub use profile::{CommanderProfile, CommanderRoles};
 pub use rebind::{
 	RebindLimits, RebindOutcome, RebindStage, perform_physical_rebind,
 	perform_physical_rebind_with_hook,
 };
+pub use receipt_status::{ReceiptStatus, receipt_status};
 pub use repository::{
-	ArtifactDescriptor, RecordMetadata, advance_receipt, configure_profile, index_artifact,
-	migrate, raw_page, read_profile, record_metadata,
+	ArtifactDescriptor, Locator, RecordMetadata, advance_receipt, configure_profile,
+	index_artifact, migrate, raw_page, read_profile, record_metadata,
 };
 
 pub use edd_commander_state::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};

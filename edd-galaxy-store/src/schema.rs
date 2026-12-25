@@ -7,7 +7,7 @@ use edd_galaxy_model::{
 	vocabulary::{ALL, FIRST_NEW_CODE},
 };
 use sqlx::{Connection, PgConnection};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TABLES: i32 = 69;
 const INDEXES: i32 = 70;
@@ -61,18 +61,82 @@ const LATER_INDEXES: [(i32, &[&str], &str); 2] = [
 const LOCK: i64 = 0x6761_6c61_7879;
 /// The lock of building [`LATER_INDEXES`].
 const INDEX_LOCK: i64 = LOCK + 1;
-/// The lock that every session of a load shares, and that finishing it takes
-/// alone.
+/// The lock that every session of a load shares, and that whoever builds the
+/// first indexes takes alone.
 pub(crate) const LOAD_LOCK: i64 = LOCK + 2;
+/// How long to wait for the sessions of a program that has just ended.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(3);
+/// How long to wait for another program that installs an empty schema.
+const INSTALL_PATIENCE: Duration = Duration::from_secs(30);
 
 /// Creates what is missing of the schema and adds the model's new terms.
 ///
 /// # Errors
-/// Returns an error if a statement fails, or if the database was set up by a
-/// newer program. Nothing is changed then.
+/// Returns an error if a statement fails, if the database was set up by a newer
+/// program, or if the store is being loaded. Nothing is changed then.
 pub async fn install(db: &mut PgConnection) -> Result<()> {
-	create_tables(db).await?;
-	create_indexes(db).await
+	set_up(db, true).await
+}
+
+/// Builds the indexes, after the tables if they are wanted, while no load can run.
+async fn set_up(db: &mut PgConnection, with_tables: bool) -> Result<()> {
+	// A load refuses a store with its first indexes, which can stay in use.
+	let is_locked = !is_applied(db, INDEXES).await?;
+	if is_locked {
+		lock_out_loads(db, INSTALL_PATIENCE).await?;
+	}
+	let result = async {
+		if with_tables {
+			create_tables(db).await?;
+		}
+		build_indexes(db, |_| Ok(())).await
+	}
+	.await;
+	if is_locked {
+		let unlocked = unlock_loads(db).await;
+		result?;
+		return unlocked;
+	}
+	result
+}
+
+/// Takes [`LOAD_LOCK`] alone. It waits only as long as `patience` for another
+/// program that has it so, and at most [`PATIENCE`] for a load.
+pub(crate) async fn lock_out_loads(db: &mut PgConnection, patience: Duration) -> Result<()> {
+	let start = Instant::now();
+	loop {
+		let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+			.bind(LOAD_LOCK)
+			.fetch_one(&mut *db)
+			.await?;
+		if locked {
+			return Ok(());
+		}
+		let is_loading: bool = sqlx::query_scalar(
+			"SELECT EXISTS (SELECT FROM pg_locks
+				WHERE locktype = 'advisory' AND mode = 'ShareLock' AND granted AND objsubid = 1
+					AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+					AND (classid::bigint << 32 | objid::bigint) = $1)",
+		)
+		.bind(LOAD_LOCK)
+		.fetch_one(&mut *db)
+		.await?;
+		let waited = start.elapsed();
+		ensure!(
+			waited < patience && !(is_loading && waited >= PATIENCE),
+			"a load, an install or another finish is running, or the server has not noticed yet \
+			that one was interrupted; pg_stat_activity shows its sessions"
+		);
+		tokio::time::sleep(Duration::from_millis(250)).await;
+	}
+}
+
+pub(crate) async fn unlock_loads(db: &mut PgConnection) -> Result<()> {
+	sqlx::query("SELECT pg_advisory_unlock($1)")
+		.bind(LOAD_LOCK)
+		.execute(db)
+		.await?;
+	Ok(())
 }
 
 /// Applies the changes that the schema does not have yet.
@@ -172,8 +236,17 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 		record(&mut tx, TABLES).await?;
 		grant_reader(&mut tx).await?;
 	}
+	refuse_newer(&mut tx).await?;
+	// The first load fills columns that these add.
+	change(&mut tx).await?;
+	add_terms(&mut tx).await?;
+	tx.commit().await?;
+	Ok(())
+}
+
+async fn refuse_newer(db: &mut PgConnection) -> Result<()> {
 	let newest: i32 = sqlx::query_scalar("SELECT max(version) FROM galaxy.migration")
-		.fetch_one(&mut *tx)
+		.fetch_one(db)
 		.await?;
 	let known = CHANGES
 		.map(|(version, _)| version)
@@ -184,10 +257,24 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 		Some(newest) <= known,
 		"a newer program set up the galaxy schema (version {newest})"
 	);
-	// The first load fills columns that these add.
-	change(&mut tx).await?;
-	add_terms(&mut tx).await?;
-	tx.commit().await?;
+	Ok(())
+}
+
+/// Refuses tables that another version of the program loaded. The load fills
+/// columns that the changes add, so adding them afterward would leave them empty.
+pub(crate) async fn check_tables(db: &mut PgConnection) -> Result<()> {
+	refuse_newer(db).await?;
+	let mut missing = Vec::new();
+	for (version, _) in CHANGES {
+		if !is_applied(db, version).await? {
+			missing.push(version);
+		}
+	}
+	ensure!(
+		missing.is_empty(),
+		"an older program loaded the store, without the galaxy migrations {missing:?}. Finish it \
+		with that program, or load the dump into a new store with this one"
+	);
 	Ok(())
 }
 
@@ -197,11 +284,12 @@ pub async fn create_tables(db: &mut PgConnection) -> Result<()> {
 /// # Errors
 /// As for [`install`].
 pub async fn create_indexes(db: &mut PgConnection) -> Result<()> {
-	build_indexes(db, |_| Ok(())).await
+	set_up(db, false).await
 }
 
-/// Like [`create_indexes`]. `before` is called with each statement that is about
-/// to run, and an error from it ends the building.
+/// Like [`create_indexes`], for a caller that keeps loads out. `before` is called
+/// with each statement that is about to run, and an error from it ends the
+/// building.
 pub(crate) async fn build_indexes(
 	db: &mut PgConnection,
 	before: impl Fn(&str) -> Result<()> + Send + Sync,

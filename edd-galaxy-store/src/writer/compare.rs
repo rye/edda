@@ -1,6 +1,6 @@
 //! Finding what another store knows that this one does not.
+use super::Writer;
 use crate::{
-	Writer,
 	names::Names,
 	rows::{Batch, Table},
 	send,

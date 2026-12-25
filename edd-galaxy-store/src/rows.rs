@@ -647,7 +647,7 @@ impl Batch {
 			.put(station.id)
 			.put(place.map(|_| system.address.to_i64()))
 			.put(station.observed_at)
-			.put(station.complete.then_some(station.observed_at))
+			.put(station.is_complete().then_some(station.observed_at))
 			.put(market.map(|market| market.observed_at))
 			.put(station.modules.as_ref().map(|modules| modules.observed_at))
 			.put(station.ships.as_ref().map(|ships| ships.observed_at))

@@ -104,14 +104,8 @@ pub(crate) fn parse_from(
 	Ok((
 		args,
 		Services {
-			eddn: eddn.map(|(mut config, directory)| {
-				config.rebase(&directory);
-				config
-			}),
-			maintenance: maintenance.map(|(mut config, directory)| {
-				config.rebase(&directory);
-				config
-			}),
+			eddn: eddn.map(|(config, directory)| config.rebased(&directory)),
+			maintenance: maintenance.map(|(settings, directory)| settings.rebased(&directory)),
 		},
 	))
 }

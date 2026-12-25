@@ -1,0 +1,89 @@
+use crate::{Patience, ResourceGuard, checkpoint, retention, worker, write_timing};
+use anyhow::Result;
+use edd_eddn::retry;
+use edd_galaxy::write_timing::observe;
+use std::{path::Path, time::Duration};
+
+#[derive(clap::Args)]
+pub(crate) struct Args {
+	#[arg(long)]
+	once: bool,
+	#[arg(long)]
+	replay_from: Option<u64>,
+	/// Publish the ACK after this many completed records.
+	#[arg(
+		long,
+		default_value_t = checkpoint::Policy::DEFAULT_RECORDS,
+		value_parser = clap::value_parser!(u64).range(1..)
+	)]
+	pub(crate) checkpoint_records: u64,
+	/// Publish the ACK after this many seconds of processing.
+	#[arg(
+		long,
+		default_value_t = checkpoint::Policy::DEFAULT_INTERVAL_SECONDS,
+		value_parser = clap::value_parser!(u64).range(1..)
+	)]
+	pub(crate) checkpoint_seconds: u64,
+	/// Delete handled messages from the spool once they are this old (at least 3600).
+	/// Above half the quota the oldest ones go earlier.
+	#[arg(
+		long,
+		default_value_t = retention::DEFAULT_AGE_SECONDS,
+		value_parser = clap::value_parser!(u64).range(retention::MIN_AGE_SECONDS..)
+	)]
+	retention_age_seconds: u64,
+	/// The spool quota capture enforces; must match `listen --queue-bytes`.
+	#[arg(
+		long,
+		default_value_t = edd_eddn::DEFAULT_QUEUE_BYTES,
+		value_parser = clap::value_parser!(u64).range(1..)
+	)]
+	queue_bytes: u64,
+	/// Never delete handled messages automatically.
+	#[arg(long)]
+	no_retention: bool,
+	/// Stop once spool storage has refused every attempt for this many
+	/// seconds. Nothing is acknowledged meanwhile.
+	#[arg(
+		long,
+		default_value_t = retry::DEFAULT_PATIENCE_SECONDS,
+		value_parser = clap::value_parser!(u64).range(..=retry::MAX_PATIENCE_SECONDS)
+	)]
+	storage_retry_seconds: u64,
+}
+
+pub(super) async fn run(
+	args: &Args,
+	root: &Path,
+	database_url: Option<&str>,
+	guard: &ResourceGuard,
+) -> Result<()> {
+	// A finite drain leaves deletion to the long-running worker.
+	let retention = (!args.once && !args.no_retention).then_some(retention::Policy {
+		age_seconds: args.retention_age_seconds,
+		quota_bytes: args.queue_bytes,
+	});
+	let (observer, publisher) = write_timing::start(root, database_url, "eddn", None);
+	let result = observe(
+		observer,
+		worker(
+			root,
+			database_url,
+			args.once,
+			args.replay_from,
+			checkpoint::Policy {
+				records: args.checkpoint_records,
+				interval: Duration::from_secs(args.checkpoint_seconds),
+			},
+			retention,
+			guard,
+			Patience::new(
+				Duration::from_secs(args.storage_retry_seconds),
+				tokio::signal::ctrl_c(),
+			),
+		),
+	)
+	.await;
+	publisher.finish().await;
+	result
+}

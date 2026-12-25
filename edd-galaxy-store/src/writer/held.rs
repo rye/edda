@@ -3,7 +3,7 @@
 //! A merge that stores the place marks them in the same transaction, and the next
 //! turn of any writer takes the marked ones. So none is forgotten if a program
 //! stops in between, or if a dump brings the place.
-use crate::{Outcome, Writer, Written};
+use super::{Outcome, Writer, Written};
 use anyhow::Result;
 use edd_galaxy_model::{
 	eddn::{self, Message},
@@ -21,7 +21,7 @@ const ROWS: i64 = 100_000;
 /// When old messages were last deleted. Looking for them every time would be
 /// a waste.
 #[derive(Debug, Default)]
-pub(crate) struct Trim {
+pub(super) struct Trim {
 	last: Option<Instant>,
 	held: u64,
 }
@@ -83,7 +83,7 @@ impl Wait {
 impl Writer {
 	/// Stores the messages of EDDN that have no place yet, and says so in their
 	/// outcomes. Returns how many there were.
-	pub(crate) async fn hold(
+	pub(super) async fn hold(
 		&mut self,
 		lines: &[impl AsRef<[u8]>],
 		read: &impl Fn(&[u8]) -> Result<Message>,
@@ -133,7 +133,7 @@ impl Writer {
 
 	/// Merges the held messages whose place is stored by now. The caller has the
 	/// lock.
-	pub(crate) async fn merge_held(&mut self) -> Result<Written> {
+	pub(super) async fn merge_held(&mut self) -> Result<Written> {
 		let mut written = Written::default();
 		loop {
 			let (ids, messages): (Vec<String>, Vec<String>) = sqlx::query_as(
@@ -169,7 +169,7 @@ impl Writer {
 
 	/// Deletes messages that were held for too long, or that are too many. `held`
 	/// is how many came since the last time.
-	pub(crate) async fn trim_held(&mut self, held: u64) -> Result<Written> {
+	pub(super) async fn trim_held(&mut self, held: u64) -> Result<Written> {
 		self.trim.held += held;
 		let is_due = self
 			.trim

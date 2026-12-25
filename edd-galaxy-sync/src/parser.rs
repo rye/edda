@@ -20,7 +20,7 @@ pub fn scan_array_from(
 	if skip == 0 {
 		return scan_array(r, max, accept);
 	}
-	check_array_bound(max)?;
+	check_record_bound(max)?;
 	let mut offset = 0;
 	let opener = token(r, &mut offset)?;
 	ensure!(
@@ -171,8 +171,12 @@ fn skip_object(r: &mut impl BufRead, max: usize, offset: &mut u64) -> Result<()>
 	Ok(())
 }
 
-fn check_array_bound(max: usize) -> Result<()> {
-	ensure!(max > 0 && max <= 256 * 1024 * 1024, "invalid record bound");
+/// Checks a limit for the size of one record.
+pub(crate) fn check_record_bound(max: usize) -> Result<()> {
+	ensure!(
+		(1..=256 * 1024 * 1024).contains(&max),
+		"invalid record bound"
+	);
 	Ok(())
 }
 
@@ -181,7 +185,7 @@ fn scan_array(
 	max: usize,
 	accept: impl FnMut(u64, Value, &[u8]) -> Result<()>,
 ) -> Result<u64> {
-	check_array_bound(max)?;
+	check_record_bound(max)?;
 	let mut offset = 0;
 	ensure!(token(r, &mut offset)? == Some(b'['), "expected array");
 	let next = token(r, &mut offset)?;

@@ -1,0 +1,54 @@
+use crate::{archive_probe, archive_url, atomic, download, order_archives};
+use anyhow::{Context, Result, ensure};
+use serde_json::json;
+use std::path::PathBuf;
+
+#[derive(clap::Args)]
+pub(crate) struct Args {
+	#[arg(long)]
+	from: chrono::NaiveDate,
+	#[arg(long)]
+	until: chrono::NaiveDate,
+	#[arg(
+		long,
+		value_delimiter = ',',
+		default_values = edd_galaxy::projected_archive_families()
+	)]
+	pub(crate) families: Vec<String>,
+	#[arg(long)]
+	output: PathBuf,
+}
+
+pub(super) async fn run(args: &Args) -> Result<()> {
+	ensure!(
+		args.from < args.until && args.until - args.from <= chrono::Duration::days(31),
+		"range must be 1..31 days (until exclusive)"
+	);
+	ensure!(
+		args.until <= chrono::Utc::now().date_naive(),
+		"only finalized dates before today; current-day gap remains partial"
+	);
+	ensure!(!args.output.exists(), "output already exists");
+	let mut list = Vec::new();
+	let mut day = args.from;
+	while day < args.until {
+		for family in &args.families {
+			ensure!(
+				family
+					.bytes()
+					.all(|b| b.is_ascii_alphanumeric() || b == b'.'),
+				"invalid archive family"
+			);
+			let a = download::discover(archive_probe(day, archive_url(day, family))).await?;
+			list.push(a);
+		}
+		day = day.succ_opt().context("date overflow")?;
+	}
+	order_archives(&mut list)?;
+	atomic(&args.output, &list)?;
+	println!(
+		"{}",
+		json!({"artifacts":list.len(),"from":args.from,"until":args.until,"coverage":"partial: selected families only; current day excluded; archive availability is not delivery completeness"})
+	);
+	Ok(())
+}

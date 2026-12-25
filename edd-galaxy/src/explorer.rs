@@ -18,7 +18,10 @@ pub const BUCKETS: usize = 13;
 pub const UNKNOWN_BUCKET: usize = 12;
 pub const UNKNOWN_DAY: u16 = u16::MAX;
 pub const MAX_LEVEL: u8 = 13;
+/// A node with more systems than this is split, unless it is at [`MAX_LEVEL`].
 pub const LEAF_CAP: usize = 4096;
+/// The most records that the format allows in a leaf. A leaf at [`MAX_LEVEL`]
+/// with more systems counts them all, but keeps only the lowest addresses.
 pub const MAX_LEAF_RECORDS: usize = 262_144;
 pub const LEAF_RECORD_BYTES: usize = 23;
 pub const AGGREGATE_RECORD_BYTES: usize = 16 + 4 * BUCKETS;
@@ -217,17 +220,33 @@ pub struct Cell {
 /// deviations of Y (Chan et al.), so parents can be summed from children.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CellSum {
-	pub systems: u64,
-	pub populated: u64,
-	pub ages: [u64; BUCKETS],
-	pub mean: f64,
-	pub m2: f64,
+	systems: u64,
+	populated: u64,
+	ages: [u64; BUCKETS],
+	mean: f64,
+	m2: f64,
 }
 
 /// Serialized `CellSum` with global cell coordinates, as kept in summaries.
 pub const SUMMARY_RECORD_BYTES: usize = 8 + 8 + 8 + 8 * BUCKETS + 8 + 8;
 
 impl CellSum {
+	#[must_use]
+	pub fn systems(&self) -> u64 {
+		self.systems
+	}
+
+	#[must_use]
+	pub fn populated(&self) -> u64 {
+		self.populated
+	}
+
+	/// Systems in each age bucket.
+	#[must_use]
+	pub fn ages(&self) -> &[u64; BUCKETS] {
+		&self.ages
+	}
+
 	pub fn add(&mut self, y: f32, populated: bool, bucket: usize) {
 		self.systems += 1;
 		self.populated += u64::from(populated);

@@ -1,0 +1,59 @@
+use crate::{
+	Artifact, ImportMode, MonthMode, ResourceGuard, atomic, download, import_signals,
+	import_with_shutdown, load, lock, scope, spansh_chain,
+};
+use anyhow::Result;
+use std::path::{Path, PathBuf};
+
+#[derive(clap::Args)]
+pub(crate) struct Args {
+	#[arg(long)]
+	manifests: PathBuf,
+	#[arg(long, default_value_t = 10_737_418_240)]
+	reserve_bytes: u64,
+	#[arg(long, default_value_t = 16_777_216)]
+	max_record_bytes: usize,
+}
+
+pub(super) async fn run(
+	args: &Args,
+	root: &Path,
+	database_url: Option<&str>,
+	guard: &ResourceGuard,
+) -> Result<()> {
+	let _guard = lock(root, "reconcile.lock")?;
+	let templates: Vec<Artifact> = load(&args.manifests)?;
+	let mut list = Vec::new();
+	for a in templates {
+		let a = download::discover(a).await?;
+		atomic(
+			&root
+				.join("artifacts")
+				.join(format!("{}.discovered.json", a.id())),
+			&a,
+		)?;
+		list.push(a);
+	}
+	let scope = scope::Scope::load(root)?;
+	let state = spansh_chain::State::load(root, &scope.intake())?;
+	if let Some(a) = spansh_chain::select(&list, &state.generations, false, MonthMode::Normal)? {
+		let shutdown = import_signals()?;
+		tokio::pin!(shutdown);
+		download::fetch(root, a, args.reserve_bytes, false, &mut shutdown).await?;
+		import_with_shutdown(
+			root,
+			database_url,
+			a,
+			args.max_record_bytes,
+			guard,
+			ImportMode::Local {
+				month_mode: MonthMode::Normal,
+			},
+			&mut shutdown,
+		)
+		.await?;
+	} else {
+		println!("no newer snapshot");
+	}
+	Ok(())
+}

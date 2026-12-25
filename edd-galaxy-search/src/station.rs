@@ -25,13 +25,14 @@ pub(crate) const LARGEST_PAD: &str = "CASE WHEN t.large_pads IS NULL
 		THEN CASE WHEN t.kind IN (1, 2, 3, 4, 5, 8, 9, 10) THEN 3 WHEN t.kind = 6 THEN 2 END
 	WHEN t.large_pads > 0 THEN 3 WHEN t.medium_pads > 0 THEN 2 WHEN t.small_pads > 0 THEN 1 END";
 
+// The numbers are those of `LARGEST_PAD`. A doc comment would get into the schema.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Pad {
-	Small,
-	Medium,
-	Large,
+	Small = 1,
+	Medium = 2,
+	Large = 3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -393,7 +394,7 @@ impl Filter {
 		}
 		self.push_goods(query);
 		if let Some(pad) = search.min_pad {
-			query.push(format!(" AND {LARGEST_PAD} >= {}", pad as i16 + 1));
+			query.push(format!(" AND {LARGEST_PAD} >= {}", pad as i16));
 		}
 		if let Some(faction) = self.faction {
 			query.push(" AND t.faction_id = ").push_bind(faction);

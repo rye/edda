@@ -1,23 +1,22 @@
 //! Making a store ready for use after [`load`](crate::load).
 use crate::{
 	Disk, after_load, fill_values, is_ready,
-	schema::{LOAD_LOCK, build_indexes, unusable_indexes},
+	schema::{
+		PATIENCE, build_indexes, check_tables, lock_out_loads, unlock_loads, unusable_indexes,
+	},
 	tables,
 };
 use anyhow::{Result, bail, ensure};
 use edd_galaxy_model::address::SystemAddress;
 use edd_pg_session::ensure_idle_connection;
 use sqlx::{Executor, PgConnection};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The name that the sessions of the command line have on the server.
 pub(crate) const APPLICATION: &str = "edd-galaxy-store";
-/// The names that loaders from before [`LOAD_LOCK`] can have, also from before
+/// The names that loaders from before the lock can have, also from before
 /// the program was renamed.
 const OLD_LOADERS: [&str; 2] = [APPLICATION, "edda-galaxy-store"];
-/// How long to wait for the sessions of a program that has just ended.
-const PATIENCE: u32 = 12;
-const PAUSE: Duration = Duration::from_millis(250);
 
 /// Makes the store ready after a complete [`load`](crate::load): checks that
 /// every batch is stored, builds the keys and indexes, gives the tables their
@@ -26,8 +25,8 @@ const PAUSE: Duration = Duration::from_millis(250);
 ///
 /// `expected_batches` is `skipped + batches` of the [`Loaded`](crate::Loaded)
 /// that the load returned for the whole dump with `every` 1. The caller has to
-/// know that the dump was complete and that no run of the load rejected a
-/// record, because the store cannot tell.
+/// know that the dump was complete in every run of the load and that none rejected
+/// a record, because the store cannot tell.
 ///
 /// The disk is checked before each large step, if there is one. Progress goes
 /// to standard error. If this is interrupted, call it again with the same
@@ -41,7 +40,8 @@ const PAUSE: Duration = Duration::from_millis(250);
 /// # Errors
 /// Returns an error if batches are missing or are not the expected ones, if a
 /// load or another finish is running, if the disk gets full, or if a statement
-/// fails. Nothing is changed if the batches are wrong at the start.
+/// fails. Nothing is changed if the batches are wrong at the start, or if another
+/// version of the program loaded the tables.
 pub async fn finish_load(
 	db: &mut PgConnection,
 	expected_batches: i64,
@@ -65,33 +65,11 @@ pub(crate) async fn finish(
 		.fetch_one(&mut *db)
 		.await?;
 	ensure!(installed, "there is no galaxy store in this database");
-	lock(db).await?;
+	lock_out_loads(db, PATIENCE).await?;
 	let result = with_settings(db, expected, disk).await;
-	let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)")
-		.bind(LOAD_LOCK)
-		.execute(db)
-		.await;
+	let unlocked = unlock_loads(db).await;
 	result?;
-	unlocked?;
-	Ok(())
-}
-
-/// Keeps loads out. They hold the same lock, shared, in every session.
-async fn lock(db: &mut PgConnection) -> Result<()> {
-	for _ in 0..PATIENCE {
-		let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
-			.bind(LOAD_LOCK)
-			.fetch_one(&mut *db)
-			.await?;
-		if locked {
-			return Ok(());
-		}
-		tokio::time::sleep(PAUSE).await;
-	}
-	bail!(
-		"a load or another finish is running, or the server has not noticed yet that one was \
-		interrupted; pg_stat_activity shows its sessions"
-	);
+	unlocked
 }
 
 async fn with_settings(
@@ -133,6 +111,7 @@ async fn set(db: &mut PgConnection, memory: &str, workers: &str) -> Result<()> {
 async fn steps(db: &mut PgConnection, expected: Option<i64>, disk: Option<&Disk>) -> Result<()> {
 	let has_room = || disk.map_or(Ok(()), Disk::check);
 	has_room()?;
+	check_tables(db).await?;
 	if let Some(expected) = expected {
 		eprintln!("[1/6] checking that all {expected} batches are stored");
 		if !is_ready(db).await? {
@@ -244,9 +223,9 @@ async fn stored_batches(db: &mut PgConnection) -> Result<Batches> {
 /// Refuses while a loader runs that is too old to hold the lock. It is known by
 /// the name of its sessions, or by what it is writing.
 pub(crate) async fn no_old_loader(db: &mut PgConnection) -> Result<()> {
-	let mut sessions: Vec<i32> = Vec::new();
-	for _ in 0..PATIENCE {
-		sessions = sqlx::query_scalar(
+	let start = Instant::now();
+	loop {
+		let sessions: Vec<i32> = sqlx::query_scalar(
 			"SELECT pid FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid() AND application_name = ANY($1)
 			UNION
@@ -262,12 +241,13 @@ pub(crate) async fn no_old_loader(db: &mut PgConnection) -> Result<()> {
 		if sessions.is_empty() {
 			return Ok(());
 		}
-		tokio::time::sleep(PAUSE).await;
+		ensure!(
+			start.elapsed() < PATIENCE,
+			"another program is loading or using the store. Wait until it has ended. Its sessions \
+			in pg_stat_activity: {sessions:?}"
+		);
+		tokio::time::sleep(Duration::from_millis(250)).await;
 	}
-	bail!(
-		"another program is loading or using the store. Wait until it has ended. Its sessions in \
-		pg_stat_activity: {sessions:?}"
-	);
 }
 
 /// A system with its place, and a body in it with its class.

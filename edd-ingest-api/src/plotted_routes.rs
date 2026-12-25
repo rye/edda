@@ -319,7 +319,7 @@ pub(crate) fn view(
 		"processed_through": processed.to_string(),
 		"received_through": received.to_string(),
 		"transport_gap": gap,
-		"history_truncated": journal.truncated || history.truncated || routes.len() > HISTORY_LIMIT,
+		"history_truncated": journal.truncated() || history.truncated || routes.len() > HISTORY_LIMIT,
 	});
 	if let Some(page) = page {
 		let current = routes.last().filter(|route| route.end.is_none());

@@ -460,12 +460,7 @@ where
 					&& record.record.sequence == projection.processed_through + 1,
 				"immutable raw locator/content/prefix proof differs"
 			);
-			if let Some(parsed) = parse(record)? {
-				projection.apply_parsed(&parsed, record);
-			} else {
-				projection.malformed_record();
-			}
-			projection.processed_through = record.record.sequence;
+			projection.advance(parse(record)?.as_ref(), record);
 			prefix = locator.prefix_sha256;
 			replayed += 1;
 		}

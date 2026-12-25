@@ -765,12 +765,8 @@ impl OnlineArchive {
 					&& projection.processed_through.checked_add(1) == Some(record.record.sequence),
 				"raw locator/prefix differs"
 			);
-			if let Ok(parsed) = serde_json::from_str::<Value>(&record.record.raw_line) {
-				projection.apply_parsed(&parsed, record);
-			} else {
-				projection.malformed_record();
-			}
-			projection.processed_through = record.record.sequence;
+			let event = serde_json::from_str::<Value>(&record.record.raw_line).ok();
+			projection.advance(event.as_ref(), record);
 			processed_records.push(record.clone());
 			prefix = locator["prefix_sha256"]
 				.as_str()

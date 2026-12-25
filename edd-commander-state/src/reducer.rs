@@ -62,13 +62,26 @@ impl Projection {
 		}
 		self.warn(code);
 	}
-	pub fn malformed_record(&mut self) -> &'static str {
+	/// Applies one journal event and moves past its record. `None` means the
+	/// record could not be read as JSON.
+	///
+	/// The caller checks that `stored` is the next record in sequence. The
+	/// returned code names how the event was handled.
+	pub fn advance(&mut self, event: Option<&Value>, stored: &StoredRecord) -> &'static str {
+		let disposition = match event {
+			Some(event) => self.apply_parsed(event, stored),
+			None => self.malformed_record(),
+		};
+		self.processed_through = stored.record.sequence;
+		disposition
+	}
+	fn malformed_record(&mut self) -> &'static str {
 		self.malformed_events += 1;
 		self.invalidate_inventory("MALFORMED_JOURNAL_RECORD");
 		"malformed_json"
 	}
 
-	pub fn apply_parsed(&mut self, v: &Value, stored: &StoredRecord) -> &'static str {
+	fn apply_parsed(&mut self, v: &Value, stored: &StoredRecord) -> &'static str {
 		if self.parser_version >= crate::CORRECTED_PARSER_VERSION
 			&& v.get("timestamp").is_some_and(|time| {
 				!time

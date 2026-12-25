@@ -24,9 +24,7 @@ fn apply(p: &mut Projection, mut value: Value) -> &'static str {
 	let stored: StoredRecord = serde_json::from_value(json!({"record":{
         "sequence":sequence,"file_id":"synthetic","byte_offset":sequence*100,
         "raw_line":format!("{value}\n"),"event_id":"0".repeat(64)},"received_at_unix":100+sequence})).unwrap();
-	let result = p.apply_parsed(&value, &stored);
-	p.processed_through = sequence;
-	result
+	p.advance(Some(&value), &stored)
 }
 #[test]
 fn consumption_and_rewards_update_counts_and_category_provenance() {

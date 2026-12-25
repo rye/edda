@@ -492,11 +492,7 @@ impl Store {
 			// feed even when the current state reducer does not understand them.
 			let parsed = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
 			self.journal_indexes.apply(parsed.as_ref(), &stored)?;
-			let disposition = match parsed.as_ref() {
-				Some(value) => self.projection.apply_parsed(value, &stored),
-				None => self.projection.malformed_record(),
-			};
-			self.projection.processed_through = sequence;
+			let disposition = self.projection.advance(parsed.as_ref(), &stored);
 			if let Some(value) = parsed.as_ref() {
 				self.publish_processed(&stored, value);
 			}

@@ -126,11 +126,8 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		parser_version: 1,
 		..Projection::default()
 	};
-	projection.apply_parsed(
-		&serde_json::from_str::<Value>(&first.record.raw_line)?,
-		&first,
-	);
-	projection.processed_through = 1;
+	let event: Value = serde_json::from_str(&first.record.raw_line)?;
+	projection.advance(Some(&event), &first);
 	let prefix: String = sqlx::query_scalar(
 		"SELECT prefix_sha256 FROM edda_commander.raw_index WHERE source_sequence=1",
 	)

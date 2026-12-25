@@ -737,13 +737,11 @@ fn snapshot(hub: &Hub, projection: &Projection, incomplete: bool) {
 fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
 	let mut projection = tick.before;
 	for stored in tick.records {
-		let Ok(value) = serde_json::from_str::<Value>(&stored.record.raw_line) else {
-			projection.malformed_record();
-			projection.processed_through = stored.record.sequence;
+		let value = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
+		projection.advance(value.as_ref(), &stored);
+		let Some(value) = value else {
 			continue;
 		};
-		projection.apply_parsed(&value, &stored);
-		projection.processed_through = stored.record.sequence;
 		let Some(kind) = value.get("event").and_then(Value::as_str) else {
 			continue;
 		};

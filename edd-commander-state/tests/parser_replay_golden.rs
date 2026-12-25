@@ -90,8 +90,7 @@ fn replay_stream(parser_version: u32, events: Vec<Value>) -> String {
 			"sequence":sequence,"file_id":"synthetic","byte_offset":sequence*100,
 			"raw_line":format!("{value}\n"),"event_id":"0".repeat(64)},"received_at_unix":100+sequence}))
 		.unwrap();
-		projection.apply_parsed(&value, &stored);
-		projection.processed_through = sequence;
+		projection.advance(Some(&value), &stored);
 	}
 	let bytes = encode_checkpoint(
 		&projection,

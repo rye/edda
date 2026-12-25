@@ -134,13 +134,13 @@ async fn stream(
 		"Streaming {} compressed bytes. Replaying committed batches is safe.",
 		pin.manifest.bytes
 	);
+	let identity = pin.identity()?;
 	let mut work = tokio::task::spawn_blocking(move || {
-		let loaded = handle.block_on(edd_galaxy_store::load(
+		let loaded = handle.block_on(edd_galaxy_store::load_pinned(
 			&options,
 			&mut source,
-			2,
-			1,
-			Some(&disk),
+			&disk,
+			&identity,
 		))?;
 		anyhow::Ok((loaded, source.finish()?))
 	});

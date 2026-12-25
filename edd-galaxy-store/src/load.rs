@@ -52,10 +52,35 @@ impl std::ops::AddAssign for Loaded {
 /// fails. Records that cannot be read are counted and printed to standard error.
 pub async fn load(
 	options: &PgConnectOptions,
+	input: impl BufRead + Send,
+	workers: usize,
+	every: usize,
+	disk: Option<&Disk>,
+) -> Result<Loaded> {
+	load_inner(options, input, workers, every, disk, None).await
+}
+
+/// Load canonical one-system-per-line input, with no framing lines or sampling.
+/// Batch numbers refer only to this pinned stream.
+///
+/// # Errors
+/// As for [`load`]. Also refuses to mix in progress from a different stream.
+pub async fn load_pinned(
+	options: &PgConnectOptions,
+	input: impl BufRead + Send,
+	disk: &Disk,
+	identity: &str,
+) -> Result<Loaded> {
+	load_inner(options, input, 2, 1, Some(disk), Some(identity)).await
+}
+
+async fn load_inner(
+	options: &PgConnectOptions,
 	mut input: impl BufRead + Send,
 	workers: usize,
 	every: usize,
 	disk: Option<&Disk>,
+	identity: Option<&str>,
 ) -> Result<Loaded> {
 	let mut db = PgConnection::connect_with(options).await?;
 	lock(&mut db).await?;
@@ -67,6 +92,18 @@ pub async fn load(
 	.await?;
 	ensure!(installed, "create the tables first");
 	ensure!(!indexed, "the store is already in use");
+	if let Some(identity) = identity {
+		crate::baseline::bind(&mut db, identity, false).await?;
+	} else {
+		ensure!(
+			!sqlx::query_scalar::<_, bool>(
+				"SELECT EXISTS (SELECT FROM galaxy.progress WHERE task LIKE 'full-sync %')"
+			)
+			.fetch_one(&mut db)
+			.await?,
+			"the store belongs to a pinned sync; resume it with the original command"
+		);
+	}
 	during_load(&mut db).await?;
 	let done: Vec<i64> = sqlx::query_scalar("SELECT step FROM galaxy.progress WHERE task = $1")
 		.bind(TASK)
@@ -93,7 +130,16 @@ pub async fn load(
 		for number in 0.. {
 			lines.clear();
 			let found = (0..BATCH)
-				.map(|_| input.read_until(b'\n', &mut lines))
+				.map(|_| {
+					let read = input.read_until(b'\n', &mut lines)?;
+					// A record bound alone still allows thousands of large systems
+					// to be buffered by each worker on a small host. Never split
+					// a batch here, as that would change all subsequent step IDs.
+					if identity.is_some() && lines.len() > 96 << 20 {
+						return Err(std::io::Error::other("stream batch exceeds 96 MiB"));
+					}
+					Ok(read)
+				})
 				.take_while(|read| !matches!(read, Ok(0)))
 				.collect::<Result<Vec<_>, _>>()?
 				.len();

@@ -24,7 +24,7 @@ pub use cli::run_cli;
 pub use compare::Difference;
 pub use descriptions::description;
 pub use finish::finish_load;
-pub use load::{Disk, Loaded, after_load, load};
+pub use load::{Disk, Loaded, after_load, load, load_pinned};
 pub use schema::{create_indexes, create_tables, install, is_ready};
 use sqlx::PgConnection;
 use std::io::BufRead;

@@ -661,6 +661,55 @@ A first load of a complete dump into empty tables is much faster with
 `eddington galaxy-store load`. See [galaxy import
 operations](../ops/galaxy-import/README.md#load-a-complete-dump-into-empty-tables).
 
+## Run a full mirror from an empty database
+
+Enable this only on a host intended to download and maintain the whole galaxy.
+Supply a dedicated empty PostgreSQL database, a login that can create schemas,
+a persistent writable state directory and the local filesystem that holds
+PostgreSQL. Mount both volumes before startup. Set `DATABASE_URL` through the
+service environment. For a manual run from the workspace, use
+
+```sh
+cargo run --release -- galaxy --root "$ROOT" --database-volume "$VOLUME" full-sync
+```
+
+Use the same arguments with the installed `eddington` executable under a
+service manager. The foreground command requires no terminal and needs no
+separate listener or migration command. It owns capture, initial load, finishing,
+live replay and rolling maintenance. Only `full-sync` opts into this first load.
+The default root is the usual galaxy sync directory. Provide an explicit root
+to keep it separate from other deployments. `--database-volume` must be a
+path on the actual database filesystem, accessible to the service user. No
+permission to inspect PostgreSQL's data directory is needed.
+
+Before enabling, size the host for the indexed store, WAL, index build scratch
+space, queued events and rolling downloads. The first load streams one gzip
+snapshot without staging it. The 50 GiB default free-space floor is checked at
+batch and maintenance boundaries. An individual operation can use additional
+space between checks. Put `--disk-reserve-bytes` before `full-sync` to change
+the floor. The default listener queue can hold 10 GiB. Watch queue growth during
+a long load.
+
+1. Capture starts first. The supervisor waits for its EDDN subscription, pins
+   the dump's strong validator and size, and binds a fresh database to this root
+   and source. It checks each record before handing it to the fast loader.
+2. Logs report committed batches, then index, valuation and vacuum progress.
+   An invalid record, damaged gzip or changed snapshot stops startup. A verified
+   receipt in the database and state directory allows finishing without another
+   download. Keep both together. Do not move progress files between roots.
+3. After the typed read-back check, the observed baseline anchors the chain.
+   The existing maintenance loop applies live messages and rolling dumps.
+   Inspect `galaxy --root "$ROOT" status` and `status --spansh-coverage`.
+   A full snapshot can predate the start of capture. A subsequent rolling dump
+   must cover that interval before it can be considered reconciled.
+
+Restart with the same command after interruption. An incomplete download starts
+at byte zero, verifies the pinned input and skips committed batches. Never
+substitute another snapshot for the pin. If the source changed, preserve the
+database and queue until the original input can be recovered or a fresh rebuild
+has been arranged. A completed mirror resumes normal maintenance without
+fetching the full snapshot. A pre-existing manual load needs the handoff below.
+
 ## Hand off an existing full stdin load
 
 Use `galaxy handoff` only for a full, unsampled `galaxy-store load` against a

@@ -3,7 +3,7 @@ use crate::archive::{OfflineArchive, read_file, valid_key};
 use crate::repository::sha;
 use crate::{
 	ApiAuthority, ArtifactDescriptor, CommanderProfile, CommanderRoles, GenerationPolicy,
-	RecordMetadata, decode_checkpoint, record_metadata,
+	RebindLimits, RecordMetadata, decode_checkpoint, record_metadata,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,8 @@ use std::{
 	path::Path,
 	time::{Duration, Instant},
 };
+mod mode;
+pub(crate) use mode::AuditMode;
 const MIGRATIONS: [(i32, &str); 10] = [
 	(
 		23,
@@ -247,117 +249,35 @@ fn absorb(hash: &mut Sha256, value: &Value) -> Result<()> {
 ///
 /// Returns an error if the backup inventory, checksum, or replay evidence differs from the
 /// archive, or the verification budget is exhausted.
-#[allow(clippy::too_many_arguments)]
 pub async fn verify_backup_archive(
 	db: &mut PgConnection,
 	path: &Path,
 	held_lock: &File,
-	max_files: u32,
-	max_records: u32,
-	max_archive_bytes: u64,
-	max_seconds: u32,
+	limits: &RebindLimits,
 	expected_restore_marker: Option<&[u8]>,
 ) -> Result<BackupSnapshot> {
-	verify_mode(
-		db,
-		path,
-		held_lock,
-		max_files,
-		max_records,
-		max_archive_bytes,
-		max_seconds,
-		expected_restore_marker,
-		None,
-		None,
-	)
-	.await
+	let mode = match expected_restore_marker {
+		Some(marker) => AuditMode::Quarantined { marker },
+		None => AuditMode::Current,
+	};
+	verify_archive(db, path, held_lock, limits, mode).await
 }
-/// Only the owning rebind protocol can inspect its exact frozen intent while
-/// ordinary capture/restore audits continue to refuse unfinished work.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn verify_rebind_archive(
+/// [`verify_backup_archive`] for the rebind and parser upgrade protocols, which
+/// can also inspect their own unfinished work.
+pub(crate) async fn verify_archive(
 	db: &mut PgConnection,
 	path: &Path,
 	held_lock: &File,
-	max_files: u32,
-	max_records: u32,
-	max_archive_bytes: u64,
-	max_seconds: u32,
-	expected_restore_marker: &[u8],
-	expected_intent: &[u8],
+	limits: &RebindLimits,
+	mode: AuditMode<'_>,
 ) -> Result<BackupSnapshot> {
-	ensure!(
-		!expected_intent.is_empty() && expected_intent.len() <= 16384,
-		"invalid rebind audit intent bound"
-	);
-	verify_mode(
-		db,
-		path,
-		held_lock,
-		max_files,
-		max_records,
-		max_archive_bytes,
-		max_seconds,
-		Some(expected_restore_marker),
-		Some(expected_intent),
-		None,
-	)
-	.await
-}
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn verify_upgrade_archive(
-	db: &mut PgConnection,
-	path: &Path,
-	held_lock: &File,
-	max_files: u32,
-	max_records: u32,
-	max_archive_bytes: u64,
-	max_seconds: u32,
-	expected_intent: &[u8],
-) -> Result<BackupSnapshot> {
-	ensure!(
-		!expected_intent.is_empty() && expected_intent.len() <= 16384,
-		"invalid parser upgrade audit intent bound"
-	);
-	verify_mode(
-		db,
-		path,
-		held_lock,
-		max_files,
-		max_records,
-		max_archive_bytes,
-		max_seconds,
-		None,
-		None,
-		Some(expected_intent),
-	)
-	.await
-}
-#[allow(clippy::too_many_arguments)]
-async fn verify_mode(
-	db: &mut PgConnection,
-	path: &Path,
-	held_lock: &File,
-	max_files: u32,
-	max_records: u32,
-	max_archive_bytes: u64,
-	max_seconds: u32,
-	expected_restore_marker: Option<&[u8]>,
-	expected_intent: Option<&[u8]>,
-	expected_upgrade: Option<&[u8]>,
-) -> Result<BackupSnapshot> {
-	ensure!(
-		(1..=32768).contains(&max_files)
-			&& (1..=1_000_000).contains(&max_records)
-			&& (1..=137_438_953_472).contains(&max_archive_bytes)
-			&& (1..=60).contains(&max_seconds),
-		"invalid finite commander backup limits"
-	);
+	mode.validate()?;
+	limits
+		.validate()
+		.context("invalid finite commander backup limits")?;
 	edd_pg_session::ensure_typed_or_idle_connection(db)
 		.await
-		.map_err(|_| {
-			anyhow::anyhow!("commander audit requires an idle connection or SQLx-owned transaction")
-		})?;
+		.context("commander audit requires an idle connection or SQLx-owned transaction")?;
 	let started = Instant::now();
 	private_entry(path, true, 0)?;
 	let root = fs::canonicalize(path)?;
@@ -371,7 +291,7 @@ async fn verify_mode(
 		root,
 		lock: held_lock.try_clone()?,
 	};
-	budget(started, max_seconds)?;
+	budget(started, limits.max_seconds)?;
 	let mut tx = db.begin().await?;
 	let prior=sqlx::query("SELECT pg_catalog.current_setting('search_path') AS path,pg_catalog.current_setting('statement_timeout') AS statement,pg_catalog.current_setting('lock_timeout') AS lock,pg_catalog.current_setting('TimeZone') AS zone,pg_catalog.current_setting('bytea_output') AS bytea,pg_catalog.current_setting('extra_float_digits') AS digits").fetch_one(&mut *tx).await?;
 	let result=async {
@@ -379,7 +299,7 @@ async fn verify_mode(
         sqlx::query("SET LOCAL TimeZone='UTC'").execute(&mut *tx).await?;
         sqlx::query("SET LOCAL bytea_output='hex'").execute(&mut *tx).await?;
         sqlx::query("SET LOCAL extra_float_digits=3").execute(&mut *tx).await?;
-        let remaining=Duration::from_secs(u64::from(max_seconds)).saturating_sub(started.elapsed()).as_millis();
+        let remaining=Duration::from_secs(u64::from(limits.max_seconds)).saturating_sub(started.elapsed()).as_millis();
         ensure!(remaining>0,"commander backup deadline exceeded before SQL audit");
         sqlx::query("SELECT pg_catalog.set_config('statement_timeout',$1,true),pg_catalog.set_config('lock_timeout',$2,true)")
             .bind(format!("{}ms",remaining.min(5000))).bind(format!("{}ms",remaining.min(2000))).execute(&mut *tx).await?;
@@ -388,7 +308,7 @@ async fn verify_mode(
         sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)").execute(&mut *tx).await?;
         let other_writer:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND classid=0 AND objid=734781944 AND objsubid=1 AND granted AND pid<>pg_catalog.pg_backend_pid())").fetch_one(&mut *tx).await?;
         ensure!(!other_writer,"commander backup refuses another online writer session");
-        audit(&mut tx,&archive,held_lock,max_files,max_records,max_archive_bytes,max_seconds,started,expected_restore_marker,expected_intent,expected_upgrade).await
+        audit(&mut tx,&archive,held_lock,limits,started,mode).await
     }.await;
 	if let Ok(snapshot) = result {
 		sqlx::query("SELECT pg_catalog.set_config('search_path',$1,true),pg_catalog.set_config('statement_timeout',$2,true),pg_catalog.set_config('lock_timeout',$3,true),pg_catalog.set_config('TimeZone',$4,true),pg_catalog.set_config('bytea_output',$5,true),pg_catalog.set_config('extra_float_digits',$6,true)")
@@ -405,7 +325,6 @@ async fn verify_mode(
 	}
 }
 
-#[allow(clippy::too_many_arguments)]
 #[expect(
 	clippy::too_many_lines,
 	reason = "The ordered backup audit reconciles SQL metadata with immutable archive evidence in one snapshot"
@@ -414,15 +333,16 @@ async fn audit(
 	db: &mut PgConnection,
 	archive: &OfflineArchive,
 	held_lock: &File,
-	max_files: u32,
-	max_records: u32,
-	max_archive_bytes: u64,
-	max_seconds: u32,
+	limits: &RebindLimits,
 	started: Instant,
-	expected_restore_marker: Option<&[u8]>,
-	expected_intent: Option<&[u8]>,
-	expected_upgrade: Option<&[u8]>,
+	mode: AuditMode<'_>,
 ) -> Result<BackupSnapshot> {
+	let RebindLimits {
+		max_files,
+		max_records,
+		max_archive_bytes,
+		max_seconds,
+	} = *limits;
 	let mut metadata = Sha256::new();
 	metadata.update(crate::identity::BACKUP_DOMAIN);
 	let migrations: Vec<BackupMigration> = sqlx::query(
@@ -520,7 +440,7 @@ async fn audit(
 		"commander SQL/marker authority differs"
 	);
 	let marker = archive.root.join(".restore-incomplete");
-	if let Some(expected) = expected_restore_marker {
+	if let Some(expected) = mode.restore_marker() {
 		ensure!(
 			!expected.is_empty() && expected.len() <= 4096 && read_file(&marker, 4096)? == expected,
 			"restore quarantine marker differs"
@@ -584,11 +504,9 @@ async fn audit(
 	);
 	let fs_intent = archive.root.join(".commander-rebind-intent");
 	let mut permitted_tip: Option<ApiAuthority> = None;
-	if let Some(expected) = expected_intent {
+	if let Some(expected) = mode.rebind_intent() {
 		ensure!(
-			expected_restore_marker.is_some()
-				&& rebind_table
-				&& read_file(&fs_intent, 16384)? == expected,
+			rebind_table && read_file(&fs_intent, 16384)? == expected,
 			"rebind filesystem intent differs"
 		);
 	} else {
@@ -613,7 +531,8 @@ async fn audit(
 				);
 			} else if state != "verified" {
 				let expected: Value = serde_json::from_slice(
-					expected_intent.context("commander backup refuses unfinished SQL rebind")?,
+					mode.rebind_intent()
+						.context("commander backup refuses unfinished SQL rebind")?,
 				)?;
 				ensure!(
 					matches!(state, "prepared" | "applied") && row["intent"] == expected,
@@ -645,12 +564,9 @@ async fn audit(
 		"parser upgrade schema/migration inventory differs"
 	);
 	let upgrade_file = archive.root.join(".commander-upgrade-intent");
-	if let Some(expected) = expected_upgrade {
+	if let Some(expected) = mode.upgrade_intent() {
 		ensure!(
-			upgrades
-				&& expected_restore_marker.is_none()
-				&& expected_intent.is_none()
-				&& read_file(&upgrade_file, 16384)? == expected,
+			upgrades && read_file(&upgrade_file, 16384)? == expected,
 			"parser upgrade filesystem intent differs"
 		);
 		let expected: Value = serde_json::from_slice(expected)?;
@@ -677,7 +593,7 @@ async fn audit(
 				.context("parser upgrade state missing")?;
 			if state != "verified" {
 				let expected: Value = serde_json::from_slice(
-					expected_upgrade
+					mode.upgrade_intent()
 						.context("commander backup refuses unfinished SQL parser upgrade")?,
 				)?;
 				ensure!(
@@ -760,9 +676,9 @@ async fn audit(
 				".commander-authority"
 			]
 			.contains(&name.as_str())
-				|| (name == ".restore-incomplete" && expected_restore_marker.is_some())
-				|| (name == ".commander-rebind-intent" && expected_intent.is_some())
-				|| (name == ".commander-upgrade-intent" && expected_upgrade.is_some()),
+				|| (name == ".restore-incomplete" && mode.restore_marker().is_some())
+				|| (name == ".commander-rebind-intent" && mode.rebind_intent().is_some())
+				|| (name == ".commander-upgrade-intent" && mode.upgrade_intent().is_some()),
 			"unexpected commander archive file or unfinished receipt scratch"
 		);
 		let m = private_entry(&entry.path(), false, max_archive_bytes)?;

@@ -2,6 +2,7 @@
 //! the immutable-role/ACL audit before invoking this data-only operator port.
 use crate::GenerationPolicyFence;
 use crate::archive::read_file;
+use crate::backup::AuditMode;
 use crate::online::{bounded_json, publish};
 use crate::repository::{lock, sha};
 use crate::{ApiAuthority, ArchiveIdentity, BackupSnapshot};
@@ -489,36 +490,15 @@ async fn audit(
 	q: &[u8],
 	intent: Option<&[u8]>,
 ) -> Result<BackupSnapshot> {
-	let seconds = budget(started, limits)?;
-	match intent {
-		None => {
-			crate::verify_backup_archive(
-				db,
-				root,
-				held,
-				limits.max_files,
-				limits.max_records,
-				limits.max_archive_bytes,
-				seconds,
-				Some(q),
-			)
-			.await
-		}
-		Some(intent) => {
-			crate::backup::verify_rebind_archive(
-				db,
-				root,
-				held,
-				limits.max_files,
-				limits.max_records,
-				limits.max_archive_bytes,
-				seconds,
-				q,
-				intent,
-			)
-			.await
-		}
-	}
+	let limits = RebindLimits {
+		max_seconds: budget(started, limits)?,
+		..limits.clone()
+	};
+	let mode = match intent {
+		Some(intent) => AuditMode::Rebinding { marker: q, intent },
+		None => AuditMode::Quarantined { marker: q },
+	};
+	crate::backup::verify_archive(db, root, held, &limits, mode).await
 }
 /// Data-owning port; use the runtime wrapper for the required role/ACL preaudit.
 ///
@@ -526,23 +506,6 @@ async fn audit(
 ///
 /// Returns an error if the rebind intent or authority evidence fails validation, or a
 /// filesystem, database, or hook operation fails.
-pub async fn perform_physical_rebind(
-	db: &mut PgConnection,
-	path: &Path,
-	expected: &ApiAuthority,
-	expected_restore_marker: &[u8],
-	limits: &RebindLimits,
-) -> Result<RebindOutcome> {
-	perform_physical_rebind_with_hook(db, path, expected, expected_restore_marker, limits, |_| {
-		Ok(())
-	})
-	.await
-}
-/// # Errors
-///
-/// Returns an error if the rebind intent or authority evidence fails validation, or a
-/// filesystem, database, or hook operation fails.
-#[allow(clippy::too_many_arguments)]
 pub async fn perform_physical_rebind_with_hook<F>(
 	db: &mut PgConnection,
 	path: &Path,

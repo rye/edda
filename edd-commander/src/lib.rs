@@ -47,17 +47,14 @@ pub use online::{
 	attach_writer_session, lookup_receipts, prepare_api,
 };
 pub use profile::{CommanderProfile, CommanderRoles};
-pub use rebind::{
-	RebindLimits, RebindOutcome, RebindStage, perform_physical_rebind,
-	perform_physical_rebind_with_hook,
-};
+pub use rebind::{RebindLimits, RebindOutcome, RebindStage, perform_physical_rebind_with_hook};
 pub use receipt_status::{ReceiptStatus, receipt_status};
 pub use repository::{
 	ArtifactDescriptor, Locator, RecordMetadata, advance_receipt, configure_profile,
 	index_artifact, migrate, raw_page, read_profile, record_metadata,
 };
 
-pub use edd_commander_state::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};
+pub use edd_commander_state::ReconciliationStatus;
 
 pub use edd_commander_state::{
 	body_scans, community_goals, event_support, missions, owned_ships, powerplay, ranks,

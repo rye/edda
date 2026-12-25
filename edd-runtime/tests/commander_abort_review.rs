@@ -247,8 +247,19 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		.write(true)
 		.open(raw.path.join("store.lock"))?;
 	held.try_lock()?;
-	let snapshot =
-		verify_backup_archive(&mut db, &raw.path, &held, 100, 100, 2_097_152, 60, None).await?;
+	let snapshot = verify_backup_archive(
+		&mut db,
+		&raw.path,
+		&held,
+		&RebindLimits {
+			max_files: 100,
+			max_records: 100,
+			max_archive_bytes: 2_097_152,
+			max_seconds: 60,
+		},
+		None,
+	)
+	.await?;
 	ensure!(snapshot.version == 3 && snapshot.aborted_generation_count == Some(2));
 	for (key, value) in [
 		("version", json!(1)),

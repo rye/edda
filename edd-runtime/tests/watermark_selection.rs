@@ -69,7 +69,9 @@ impl Fixture {
 		let database = cluster.create_database().await?;
 		let mut admin = database.connect().await?;
 		edd_runtime::migrate(&mut admin).await?;
-		let roles = edd_runtime::RoleSet::with_prefix(database.name());
+		// Profiles as old as these migrations have owners with this prefix.
+		let roles =
+			edd_runtime::RoleSet::with_prefix(&database.name().replacen("edd_", "edda_", 1));
 		edd_runtime::configure_roles(&mut admin, &roles).await?;
 		let resource = resources::ResourceFixture::install(&mut admin).await?;
 		let mut policy = cache_support::policy();

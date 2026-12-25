@@ -861,25 +861,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "edd-galaxy-contract",
  "edd-test-support",
  "flate2",
  "fs2",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sqlx",
- "tokio",
-]
-
-[[package]]
-name = "edd-galaxy-contract"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "edd-domain",
- "edd-test-support",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -944,7 +928,6 @@ dependencies = [
  "edd-domain",
  "edd-eddn",
  "edd-galaxy",
- "edd-galaxy-contract",
  "edd-galaxy-model",
  "edd-galaxy-store",
  "edd-pg-session",
@@ -1030,7 +1013,6 @@ dependencies = [
  "edd-exploration",
  "edd-files",
  "edd-galaxy",
- "edd-galaxy-contract",
  "edd-galaxy-model",
  "edd-galaxy-search",
  "edd-galaxy-store",

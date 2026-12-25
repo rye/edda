@@ -93,21 +93,6 @@ mod community_goals_tests;
 #[cfg(test)]
 mod powerplay_tests;
 
-#[cfg(test)]
-mod market_context_candidate;
-
-#[cfg(test)]
-mod market_context_keys;
-
-#[cfg(test)]
-mod market_context_index;
-
-#[cfg(test)]
-mod market_context_agreement;
-
-#[cfg(test)]
-mod market_context_work;
-
 mod admin;
 pub use admin::run_admin;
 

@@ -54,27 +54,6 @@ pub fn try_parse_from<T: Parser>(
 	})
 }
 
-/// Parse an application's CLI and one explicitly recognized nested TOML table.
-///
-/// # Errors
-/// Returns an error if the command line or configuration is invalid.
-pub fn try_parse_with_table_from<T: Parser, C: serde::de::DeserializeOwned>(
-	application: &str,
-	table: &str,
-	input: impl IntoIterator<Item = OsString>,
-) -> Result<(T, Option<(C, PathBuf)>)> {
-	let mut nested = None;
-	let args = parse_settings(
-		application,
-		Path::new(""),
-		input,
-		None,
-		&mut [(table, &mut nested)],
-		|key| std::env::var_os(key),
-	)?;
-	Ok((args, decode_table(table, nested)?))
-}
-
 /// Two decoded application tables and their configuration directories.
 pub type ApplicationTables<A, B> = (Option<(A, PathBuf)>, Option<(B, PathBuf)>);
 

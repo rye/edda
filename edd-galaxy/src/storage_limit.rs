@@ -1,5 +1,4 @@
 use anyhow::{Context, Result, ensure};
-use edd_galaxy_contract::OVERALL_CEILING_BYTES;
 use serde::{Deserialize, Serialize};
 use std::{
 	fs,
@@ -7,6 +6,9 @@ use std::{
 };
 
 pub const CONFIG_FILE: &str = "storage-budget.json";
+/// The ceiling where a budget file names none. Files leave it out when it is this
+/// number, so another number would change what stored files mean.
+pub const OVERALL_CEILING_BYTES: u64 = 236_990_713_146;
 
 #[expect(
 	clippy::unnecessary_wraps,

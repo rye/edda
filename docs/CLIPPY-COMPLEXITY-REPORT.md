@@ -94,11 +94,7 @@ The other panic sites depend on local invariants and SQL result shapes.
 
 ## Test-only findings
 
-Eighteen functions are integration tests, test support modules, or
-`#[cfg(test)]` modules included by path such as
-`edd-ingest-api/src/market_context_index_tests.rs`. Their complexity
-comes from long end-to-end proofs with intermediate assertions. The largest are
-`edd-commander/tests/processed_read.rs` (81),
-`market_context_index_tests.rs` (80) and
-`edd-galaxy-contract/tests/market_sql.rs` (73). They need no lint-driven
-refactoring; split them only when a failing proof becomes hard to diagnose.
+The other findings are in integration tests and test support modules. Their
+complexity comes from long end-to-end proofs with intermediate assertions. They
+need no lint-driven refactoring; split them only when a failing proof becomes
+hard to diagnose.

@@ -16,14 +16,6 @@ use std::{
 use uuid::Uuid;
 pub const AUTHORITY_MARKER: &str = ".commander-authority";
 const INTENT: &str = ".commander-receipt-intent";
-#[path = "processed_read.rs"]
-mod processed_read;
-pub use processed_read::{PROCESSED_READ_CONTRACT, ProcessedReadFence, ProcessedReadPage};
-#[path = "processed_read_work.rs"]
-mod processed_read_work;
-pub use processed_read_work::{
-	PROCESSED_READ_WORK_CONTRACT, ProcessedReadBudget, ProcessedReadLimit, ProcessedReadUsage,
-};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiAuthority {
@@ -371,7 +363,6 @@ pub struct OnlineArchive {
 	archive: OfflineArchive,
 	profile: CommanderProfile,
 	authority: ApiAuthority,
-	read_incarnation: processed_read::OpenIncarnation,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiptStage {
@@ -439,7 +430,6 @@ impl OnlineArchive {
 			archive,
 			profile,
 			authority: marker,
-			read_incarnation: processed_read::OpenIncarnation::new(),
 		})
 	}
 	#[must_use]
@@ -616,18 +606,6 @@ impl OnlineArchive {
 		db: &mut PgConnection,
 		after: u64,
 	) -> Result<(u64, Vec<StoredRecord>)> {
-		self.read_processed_records_inner(db, after, None).await
-	}
-	#[expect(
-		clippy::too_many_lines,
-		reason = "Historical replay preserves the checkpoint, artifact verification and prefix fence ordering"
-	)]
-	async fn read_processed_records_inner(
-		&self,
-		db: &mut PgConnection,
-		after: u64,
-		mut budget: Option<&mut ProcessedReadBudget>,
-	) -> Result<(u64, Vec<StoredRecord>)> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
 		let status = receipt_status(db).await?;
@@ -673,17 +651,9 @@ impl OnlineArchive {
 				.as_ref()
 				.is_none_or(|(a, _)| a.kind != kind || a.key != key)
 			{
-				cache = Some(if let Some(work) = budget.as_deref_mut() {
-					let expected = locator["artifact_bytes"]
-						.as_u64()
-						.context("processed artifact length missing")?;
-					work.artifact(expected)?;
-					self.archive.artifact_at_most(kind, key, expected)?
-				} else {
-					self.archive.artifact(kind, key)?
-				});
+				cache = Some(self.archive.artifact(kind, key)?);
 			}
-			let (artifact, values) = cache.as_ref().unwrap();
+			let (artifact, values) = cache.as_ref().context("raw artifact was not read")?;
 			ensure!(
 				locator["artifact_sha256"].as_str() == Some(&artifact.sha256)
 					&& locator["artifact_bytes"].as_u64() == Some(artifact.bytes)
@@ -702,9 +672,7 @@ impl OnlineArchive {
 			ensure!(
 				expected
 					.as_object()
-					.unwrap()
-					.iter()
-					.all(|(k, v)| locator.get(k) == Some(v))
+					.is_some_and(|fields| fields.iter().all(|(k, v)| locator.get(k) == Some(v)))
 					&& cursor.checked_add(1) == Some(record.record.sequence)
 					&& seq == record.record.sequence,
 				"secondary read prefix/metadata differs"

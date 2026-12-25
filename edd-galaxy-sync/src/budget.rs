@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 #[cfg(test)]
-use edd_galaxy_contract::OVERALL_CEILING_BYTES;
+use edd_galaxy::storage_limit::OVERALL_CEILING_BYTES;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

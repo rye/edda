@@ -92,18 +92,6 @@ impl OfflineArchive {
 		kind: &str,
 		key: &str,
 	) -> Result<(ArtifactDescriptor, Vec<StoredRecord>)> {
-		self.artifact_at_most(kind, key, MAX_ARTIFACT_BYTES)
-	}
-	pub(crate) fn artifact_at_most(
-		&self,
-		kind: &str,
-		key: &str,
-		max_bytes: u64,
-	) -> Result<(ArtifactDescriptor, Vec<StoredRecord>)> {
-		ensure!(
-			(1..=MAX_ARTIFACT_BYTES).contains(&max_bytes),
-			"invalid raw artifact read bound"
-		);
 		let folder = match kind {
 			"legacy" => "records",
 			"batch" => "batches",
@@ -126,7 +114,7 @@ impl OfflineArchive {
 			);
 		}
 		let path = directory.join(key);
-		let bytes = read_file(&path, max_bytes)?;
+		let bytes = read_file(&path, MAX_ARTIFACT_BYTES)?;
 		let records = if kind == "legacy" {
 			vec![edd_journal_archive::decode_record(&bytes)?]
 		} else {

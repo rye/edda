@@ -46,7 +46,6 @@ libc = "0.2"
 [dev-dependencies]
 flate2 = "1"
 zeromq = "0.6"
-edd-galaxy-contract = { path = "../edd-galaxy-contract" }
 edd-collector = { path = "../edd-collector" }
 edd-test-support = { path = "../edd-test-support" }
 tempfile = "3"

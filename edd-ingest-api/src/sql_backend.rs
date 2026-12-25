@@ -578,10 +578,6 @@ async fn worker(
 		}
 	}
 }
-#[expect(
-	clippy::too_many_lines,
-	reason = "receipt preparation, commit, and acknowledgement share one ordered SQL protocol"
-)]
 async fn receive(
 	archive: &OnlineArchive,
 	db: &mut PgConnection,

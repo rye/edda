@@ -267,7 +267,10 @@ FROM pg_stat_progress_create_index;
   `--expect-batches` it refuses to start if it cannot measure the free space.
 - **Another version:** it changes nothing if the program that loaded the tables
   lacked a change to them that this one needs. Finish the store with the program
-  that loaded it, or load it again.
+  that loaded it, or load the original dump into a fresh database. Running a
+  new loader over old batches would skip them.
+- **Between attempts:** leave `install`, `migrate` and index creation until the
+  load is complete. Building indexes between attempts prevents resuming.
 - **Memory:** with `--expect-batches` an index build uses up to 256 MiB and two
   extra processes, which suits a host with 4 GiB.
 

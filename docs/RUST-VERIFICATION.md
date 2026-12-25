@@ -62,7 +62,7 @@ or choose one of these explicit offline lanes:
   be installed; a missing prerequisite fails the lane rather than skipping it.
 - `performance`: runs the query performance collector, its report, the reader
   audit and the backup against owned clusters that preload
-  `pg_stat_statements`, and the tests of finishing a galaxy load. It needs
+  `pg_stat_statements`, and the tests of resuming and finishing a galaxy load. It needs
   PostgreSQL 17 or later with that library (the `contrib` package on some
   systems). CI runs this lane with PostgreSQL 18 after the workspace tests.
 - `platform`: reports the separate manual Windows/TLS acceptance guides and exits

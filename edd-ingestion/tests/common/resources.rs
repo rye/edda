@@ -13,7 +13,8 @@ impl ResourceFixture {
 			.fetch_one(&mut *db)
 			.await?;
 		ensure!(
-			name.starts_with("edd_test_") && name.len() == 42,
+			name.strip_prefix("edd_test_")
+				.is_some_and(|id| id.len() == 32),
 			"resource fixture requires UUID disposable database"
 		);
 		let root =

@@ -50,6 +50,9 @@ pub(super) struct Cli {
 }
 #[derive(Subcommand)]
 pub(super) enum Command {
+	/// Capture EDDN, stream a full baseline into a fresh database and maintain it.
+	/// Requires --database-volume. The first run downloads the entire Spansh galaxy.
+	FullSync,
 	/// Finish an externally verified full load, then run maintenance alongside an existing listener.
 	Handoff {
 		/// Affirm verified EOF, no failed upstream pipes or rejects on any run, and this total count of unsampled batches.
@@ -428,7 +431,7 @@ impl Command {
 			Self::Worker { .. } => "edd-eddn-worker",
 			Self::Listen { .. } => "edd-eddn-listen",
 			Self::RetryRejected { .. } => "edd-eddn-retry",
-			Self::Maintain { .. } | Self::Handoff { .. } => "edd-spansh-maintain",
+			Self::Maintain { .. } | Self::Handoff { .. } | Self::FullSync => "edd-spansh-maintain",
 			Self::Import { .. } | Self::Reconcile { .. } => "edd-spansh-import",
 			Self::CatchUp { .. } => "edd-archive-catch-up",
 			Self::FillGaps { .. } => "edd-archive-fill-gaps",
@@ -575,6 +578,11 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		fence: None,
 		hosted: false,
 	};
+	if matches!(c.command, Command::FullSync) {
+		let mut guard = guard;
+		guard.reserve = c.disk_reserve_bytes.unwrap_or(50 << 30);
+		return Box::pin(crate::full_sync::run(guard, c.database_url)).await;
+	}
 	if let Command::Handoff {
 		verified_batches,
 		once,
@@ -605,7 +613,8 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		| Command::ImportProgress(_)
 		| Command::Performance(_)
 		| Command::Listen { .. }
-		| Command::Handoff { .. } => {}
+		| Command::Handoff { .. }
+		| Command::FullSync => {}
 		Command::ImportHold(command) => import_hold::run(&c.root, command)?,
 		Command::ConfigureBudget {
 			manifest,

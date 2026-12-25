@@ -42,13 +42,9 @@ fn binary() -> PathBuf {
 pub fn command(subcommand: &str) -> Command {
 	let mut command = Command::new(binary());
 	command.arg(subcommand).current_dir(env::temp_dir());
-	for key in [
-		"EDDINGTON_CONFIG",
-		"EDDINGTON_PROFILE",
-		"EDDA_CONFIG",
-		"EDDA_PROFILE",
-	] {
-		command.env_remove(key);
+	for prefix in ["EDDINGTON", "EDD", "EDDA"] {
+		command.env_remove(format!("{prefix}_CONFIG"));
+		command.env_remove(format!("{prefix}_PROFILE"));
 	}
 	command
 }

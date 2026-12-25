@@ -1,9 +1,9 @@
 //! Read-only, operator-owned consistency audit for an already locked raw archive.
-use crate::archive::{OfflineArchive, read_file, valid_key};
+use crate::archive::{OfflineArchive, read_file};
 use crate::repository::sha;
 use crate::{
-	ApiAuthority, ArtifactDescriptor, CommanderProfile, CommanderRoles, GenerationPolicy,
-	RebindLimits, RecordMetadata, decode_checkpoint, record_metadata,
+	ApiAuthority, CommanderProfile, CommanderRoles, GenerationPolicy, RebindLimits,
+	decode_checkpoint,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -11,12 +11,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
 use std::{
-	collections::BTreeMap,
 	fs::{self, File},
 	path::Path,
 	time::{Duration, Instant},
 };
+mod inventory;
 mod mode;
+mod receipts;
+mod transition;
 pub(crate) use mode::AuditMode;
 const MIGRATIONS: [(i32, &str); 10] = [
 	(
@@ -502,19 +504,12 @@ async fn audit(
 		rebind_table == migrations.iter().any(|migration| migration.version == 28),
 		"commander rebind table/migration inventory differs"
 	);
-	let fs_intent = archive.root.join(".commander-rebind-intent");
+	transition::check_intent_file(
+		&archive.root.join(".commander-rebind-intent"),
+		mode.rebind_intent(),
+		rebind_table,
+	)?;
 	let mut permitted_tip: Option<ApiAuthority> = None;
-	if let Some(expected) = mode.rebind_intent() {
-		ensure!(
-			rebind_table && read_file(&fs_intent, 16384)? == expected,
-			"rebind filesystem intent differs"
-		);
-	} else {
-		ensure!(
-			edd_files::entry_absent(&fs_intent)?,
-			"commander backup refuses a rebind filesystem intent"
-		);
-	}
 	if rebind_table {
 		let rebind: Option<Value> = sqlx::query_scalar(
 			"SELECT pg_catalog.to_jsonb(r) FROM edda_commander.physical_rebind r WHERE singleton",
@@ -522,34 +517,14 @@ async fn audit(
 		.fetch_optional(&mut *db)
 		.await?;
 		if let Some(row) = &rebind {
-			let state = row["state"].as_str().context("rebind state missing")?;
-			if state == "verified" && !upgrades {
+			permitted_tip = transition::unfinished(row, mode.rebind_intent(), &authority)?;
+			// With parser upgrades installed, the authority history proves this.
+			if permitted_tip.is_none() && !upgrades {
 				let next: ApiAuthority = serde_json::from_value(row["intent"]["next"].clone())?;
 				ensure!(
 					next == authority,
 					"completed rebind authority differs from current marker"
 				);
-			} else if state != "verified" {
-				let expected: Value = serde_json::from_slice(
-					mode.rebind_intent()
-						.context("commander backup refuses unfinished SQL rebind")?,
-				)?;
-				ensure!(
-					matches!(state, "prepared" | "applied") && row["intent"] == expected,
-					"rebind SQL intent differs"
-				);
-				let previous: ApiAuthority = serde_json::from_value(expected["previous"].clone())?;
-				let next: ApiAuthority = serde_json::from_value(expected["next"].clone())?;
-				ensure!(
-					authority
-						== if state == "prepared" {
-							previous.clone()
-						} else {
-							next
-						},
-					"rebind phase/current authority differs"
-				);
-				permitted_tip = Some(previous);
 			}
 		}
 		absorb(&mut metadata, &rebind.unwrap_or(Value::Null))?;
@@ -563,23 +538,18 @@ async fn audit(
 		upgrade_table == upgrades,
 		"parser upgrade schema/migration inventory differs"
 	);
-	let upgrade_file = archive.root.join(".commander-upgrade-intent");
+	transition::check_intent_file(
+		&archive.root.join(".commander-upgrade-intent"),
+		mode.upgrade_intent(),
+		upgrades,
+	)?;
 	if let Some(expected) = mode.upgrade_intent() {
-		ensure!(
-			upgrades && read_file(&upgrade_file, 16384)? == expected,
-			"parser upgrade filesystem intent differs"
-		);
 		let expected: Value = serde_json::from_slice(expected)?;
 		let valid: bool = sqlx::query_scalar("SELECT edda_commander.valid_upgrade_intent($1)")
 			.bind(&expected)
 			.fetch_one(&mut *db)
 			.await?;
 		ensure!(valid, "invalid frozen parser upgrade audit intent");
-	} else {
-		ensure!(
-			edd_files::entry_absent(&upgrade_file)?,
-			"commander backup refuses parser upgrade filesystem intent"
-		);
 	}
 	if upgrades {
 		let upgrade: Option<Value> = sqlx::query_scalar(
@@ -587,32 +557,10 @@ async fn audit(
 		)
 		.fetch_optional(&mut *db)
 		.await?;
-		if let Some(row) = &upgrade {
-			let state = row["state"]
-				.as_str()
-				.context("parser upgrade state missing")?;
-			if state != "verified" {
-				let expected: Value = serde_json::from_slice(
-					mode.upgrade_intent()
-						.context("commander backup refuses unfinished SQL parser upgrade")?,
-				)?;
-				ensure!(
-					matches!(state, "prepared" | "applied") && row["intent"] == expected,
-					"parser upgrade SQL intent differs"
-				);
-				let previous: ApiAuthority = serde_json::from_value(expected["previous"].clone())?;
-				let next: ApiAuthority = serde_json::from_value(expected["next"].clone())?;
-				ensure!(
-					authority
-						== if state == "prepared" {
-							previous.clone()
-						} else {
-							next
-						},
-					"parser upgrade phase/authority differs"
-				);
-				permitted_tip = Some(previous);
-			}
+		if let Some(row) = &upgrade
+			&& let Some(previous) = transition::unfinished(row, mode.upgrade_intent(), &authority)?
+		{
+			permitted_tip = Some(previous);
 		}
 		absorb(&mut metadata, &upgrade.unwrap_or(Value::Null))?;
 	}
@@ -639,215 +587,17 @@ async fn audit(
 			&json!({"authority_transition_count":count,"authority_transitions_sha256":hash}),
 		)?;
 	}
-	let mut files = 0u64;
-	let mut file_bytes = 0u64;
-	let mut fs_artifacts = 0u64;
-	for entry in fs::read_dir(&archive.root)? {
-		budget(started, max_seconds)?;
-		let entry = entry?;
-		let name = entry
-			.file_name()
-			.into_string()
-			.map_err(|_| anyhow::anyhow!("invalid commander archive entry name"))?;
-		// Companion latest-file state is a separate authority. Its private
-		// namespace is preserved but not interpreted/counted as journal facts.
-		// The runtime bundle verifies its own bounded snapshot separately.
-		if name == "records" || name == "batches" || name == "companion" {
-			let parent = private_entry(&entry.path(), true, 0)?;
-			#[cfg(unix)]
-			{
-				use std::os::unix::fs::MetadataExt;
-				ensure!(
-					parent.dev() == fs::symlink_metadata(&archive.root)?.dev(),
-					"commander raw parents span unmeasured filesystems"
-				);
-			}
-			#[cfg(not(unix))]
-			{
-				let _ = parent;
-			}
-			continue;
-		}
-		ensure!(
-			[
-				"store.lock",
-				"enrollment.json",
-				"processing.jsonl",
-				".commander-authority"
-			]
-			.contains(&name.as_str())
-				|| (name == ".restore-incomplete" && mode.restore_marker().is_some())
-				|| (name == ".commander-rebind-intent" && mode.rebind_intent().is_some())
-				|| (name == ".commander-upgrade-intent" && mode.upgrade_intent().is_some()),
-			"unexpected commander archive file or unfinished receipt scratch"
-		);
-		let m = private_entry(&entry.path(), false, max_archive_bytes)?;
-		files += 1;
-		file_bytes = file_bytes
-			.checked_add(m.len())
-			.context("commander archive size overflow")?;
-	}
-	for (folder, kind) in [("records", "legacy"), ("batches", "batch")] {
-		let parent = archive.root.join(folder);
-		private_entry(&parent, true, 0)?;
-		for entry in fs::read_dir(parent)? {
-			budget(started, max_seconds)?;
-			let entry = entry?;
-			let name = entry
-				.file_name()
-				.into_string()
-				.map_err(|_| anyhow::anyhow!("invalid commander artifact name"))?;
-			ensure!(
-				valid_key(kind, &name),
-				"unexpected commander artifact or unfinished scratch"
-			);
-			let m = private_entry(&entry.path(), false, 8_388_608)?;
-			files += 1;
-			fs_artifacts += 1;
-			file_bytes = file_bytes
-				.checked_add(m.len())
-				.context("commander archive size overflow")?;
-			ensure!(
-				files <= u64::from(max_files) && file_bytes <= max_archive_bytes,
-				"commander filesystem inventory exceeds backup limits"
-			);
-		}
-	}
+	inventory::check_files(&archive.root, artifacts, limits, started, mode)?;
+	let totals = receipts::Totals {
+		records: indexed,
+		raw_bytes,
+		artifacts,
+		archive_bytes,
+	};
+	receipts::reconcile_artifacts(db, archive, &mut metadata, &totals, limits, started).await?;
+	let prefix = receipts::check_prefix(db, &mut metadata, indexed, started, max_seconds).await?;
 	ensure!(
-		files <= u64::from(max_files)
-			&& file_bytes <= max_archive_bytes
-			&& fs_artifacts == artifacts,
-		"commander artifact/filesystem inventory differs"
-	);
-	let mut last_kind = String::new();
-	let mut last_key = String::new();
-	let mut seen_artifacts = 0u64;
-	let mut seen_bytes = 0u64;
-	let mut visits = 0u64;
-	let mut canonical_records = 0u64;
-	let mut canonical_bytes = 0u64;
-	loop {
-		budget(started, max_seconds)?;
-		let row=sqlx::query("SELECT kind,key,sha256,bytes,records,pg_catalog.to_jsonb(a) AS body FROM edda_commander.artifact a WHERE (kind,key)>($1,$2) ORDER BY kind,key LIMIT 1").bind(&last_kind).bind(&last_key).fetch_optional(&mut *db).await?;
-		let Some(row) = row else { break };
-		last_kind = row.get("kind");
-		last_key = row.get("key");
-		let declared = ArtifactDescriptor {
-			kind: last_kind.clone(),
-			key: last_key.clone(),
-			sha256: row.get("sha256"),
-			bytes: u64::try_from(row.get::<i64, _>("bytes"))?,
-			records: u32::try_from(row.get::<i32, _>("records"))?,
-		};
-		let (actual, records) = archive.artifact(&last_kind, &last_key)?;
-		ensure!(
-			serde_json::to_value(&declared)? == serde_json::to_value(&actual)?,
-			"commander artifact checksum/count differs from SQL"
-		);
-		seen_artifacts += 1;
-		seen_bytes = seen_bytes
-			.checked_add(actual.bytes)
-			.context("artifact byte overflow")?;
-		visits += records.len() as u64;
-		ensure!(
-			seen_artifacts <= artifacts
-				&& seen_bytes <= archive_bytes
-				&& visits <= u64::from(max_records),
-			"commander artifact traversal capacity exceeded"
-		);
-		absorb(&mut metadata, &row.get::<Value, _>("body"))?;
-		let sequences: Vec<String> = records
-			.iter()
-			.map(|r| r.record.sequence.to_string())
-			.collect();
-		let rows=sqlx::query("SELECT source_sequence::pg_catalog.text AS sequence,event_id,pg_catalog.encode(file_id,'hex') AS file_id_hex,byte_offset::pg_catalog.text,received_at_unix::pg_catalog.text,raw_bytes,record_sha256,record_index,artifact_kind,artifact_key FROM edda_commander.raw_index WHERE source_sequence IN(SELECT n::pg_catalog.numeric FROM pg_catalog.unnest($1::pg_catalog.text[]) n)").bind(&sequences).fetch_all(&mut *db).await?;
-		let mut index = BTreeMap::new();
-		for row in rows {
-			let meta = RecordMetadata {
-				sequence: row.get("sequence"),
-				event_id: row.get("event_id"),
-				file_id_hex: row.get("file_id_hex"),
-				byte_offset: row.get("byte_offset"),
-				received_at_unix: row.get("received_at_unix"),
-				raw_bytes: u32::try_from(row.get::<i32, _>("raw_bytes"))?,
-				record_sha256: row.get("record_sha256"),
-				record_index: u32::try_from(row.get::<i32, _>("record_index"))?,
-			};
-			index.insert(
-				meta.sequence.clone(),
-				(
-					meta,
-					row.get::<String, _>("artifact_kind"),
-					row.get::<String, _>("artifact_key"),
-				),
-			);
-		}
-		for (slot, record) in records.iter().enumerate() {
-			let expected = record_metadata(record, u32::try_from(slot)?)?;
-			let (stored, kind, key) = index
-				.get(&expected.sequence)
-				.context("raw artifact has no SQL receipt metadata")?;
-			let mut expected_value = serde_json::to_value(&expected)?;
-			let mut stored_value = serde_json::to_value(stored)?;
-			expected_value
-				.as_object_mut()
-				.unwrap()
-				.remove("record_index");
-			stored_value.as_object_mut().unwrap().remove("record_index");
-			ensure!(
-				expected_value == stored_value,
-				"raw record differs from SQL receipt metadata"
-			);
-			if kind == &last_kind && key == &last_key && stored.record_index == u32::try_from(slot)?
-			{
-				canonical_records += 1;
-				canonical_bytes += record.record.raw_line.len() as u64;
-			}
-		}
-	}
-	ensure!(
-		seen_artifacts == artifacts
-			&& seen_bytes == archive_bytes
-			&& canonical_records == indexed
-			&& canonical_bytes == raw_bytes,
-		"commander SQL/artifact canonical inventory differs"
-	);
-	// A second bounded metadata-only traversal verifies every canonical locator
-	// was seen, all hashes are contiguous, and every persisted prefix is exact.
-	let mut after = 0u64;
-	let mut prefix = "0".repeat(64);
-	let mut checked = 0u64;
-	loop {
-		budget(started, max_seconds)?;
-		let rows=sqlx::query("SELECT source_sequence::pg_catalog.text AS sequence,record_sha256,prefix_sha256,pg_catalog.to_jsonb(r) AS body FROM edda_commander.raw_index r WHERE source_sequence>$1::pg_catalog.text::pg_catalog.numeric ORDER BY source_sequence LIMIT 256").bind(after.to_string()).fetch_all(&mut *db).await?;
-		if rows.is_empty() {
-			break;
-		}
-		for row in rows {
-			let n: u64 = row.get::<String, _>("sequence").parse()?;
-			ensure!(
-				after.checked_add(1) == Some(n),
-				"commander receipt has an unprocessed gap"
-			);
-			prefix = sha(format!(
-				"{prefix}:{n}:{}",
-				row.get::<String, _>("record_sha256")
-			));
-			ensure!(
-				row.get::<Option<String>, _>("prefix_sha256").as_deref() == Some(prefix.as_str()),
-				"commander raw prefix hash differs"
-			);
-			absorb(&mut metadata, &row.get::<Value, _>("body"))?;
-			after = n;
-			checked += 1;
-			ensure!(
-				checked <= indexed,
-				"commander index contains unexpected records"
-			);
-		}
-	}
-	ensure!(
-		checked == indexed && after == through && progress["prefix_sha256"] == prefix,
+		progress["prefix_sha256"] == prefix,
 		"commander progress differs from exact raw prefix"
 	);
 	let extents=sqlx::query("SELECT first_sequence::pg_catalog.text AS first,last_sequence::pg_catalog.text AS last FROM edda_commander.receipt_extent ORDER BY first_sequence LIMIT 2").fetch_all(&mut *db).await?;

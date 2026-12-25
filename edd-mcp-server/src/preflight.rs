@@ -5,8 +5,9 @@ use reqwest::{StatusCode, header::HeaderValue};
 use std::time::Duration;
 
 pub(super) async fn run(bridge: &Bridge) -> Result<()> {
-	let mut authorization = HeaderValue::from_str(&format!("Bearer {}", bridge.token))
-		.map_err(|_| anyhow!("invalid reader credential: check token file contents"))?;
+	let mut authorization =
+		HeaderValue::from_str(&format!("Bearer {}", bridge.token.expose_secret()))
+			.map_err(|_| anyhow!("invalid reader credential: check token file contents"))?;
 	authorization.set_sensitive(true);
 	let response = bridge
 		.http

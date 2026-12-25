@@ -6,6 +6,7 @@
 pub mod baseline;
 mod cli;
 mod compare;
+mod contribution;
 mod copy;
 mod descriptions;
 mod finish;
@@ -22,6 +23,7 @@ mod writer;
 use anyhow::{Context, Result};
 pub use cli::run_cli;
 pub use compare::Difference;
+pub use contribution::{Changes, Contribution};
 pub use descriptions::description;
 pub use finish::finish_load;
 pub use load::{Disk, Loaded, after_load, load, load_pinned};

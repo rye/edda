@@ -1,4 +1,5 @@
 use crate::{
+	contribution,
 	scope::Scope,
 	spool::{QueueSummary, Reader},
 	storage::{self, load},
@@ -88,6 +89,10 @@ pub fn print_local(root: &Path) -> Result<()> {
 		loss: "PUB/SUB delivery is unacknowledged; see capture-events.jsonl",
 	};
 	println!("{}", json!(report));
+
+	if let Some(report) = contribution::report(root, chrono::Utc::now())? {
+		println!("{report}");
+	}
 	Ok(())
 }
 

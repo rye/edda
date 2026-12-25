@@ -14,6 +14,7 @@ edd-exploration-scoring = { path = "../edd-exploration-scoring" }
 edd-galaxy-model = { path = "../edd-galaxy-model" }
 edd-pg-session = { path = "../edd-pg-session" }
 fs2 = "0.4"
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }

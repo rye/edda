@@ -20,6 +20,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
+#[path = "postgres/contribution.rs"]
+mod contribution;
+
 const NAME: &str = "Col 359 Sector IL-V c3-9";
 const ADDRESS: u64 = 2_557_351_138_058;
 const POSITION: [f64; 3] = [-251.25, 130.75, 294.6875];

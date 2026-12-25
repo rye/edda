@@ -9,7 +9,7 @@ use edd_galaxy_search::{
 use edd_galaxy_store::install;
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{Connection as _, PgConnection};
 use std::{collections::BTreeSet, sync::Arc};
 
 const DAY: i32 = 24;
@@ -570,19 +570,20 @@ async fn survey_matches_one_controlled_departure_and_a_separate_support_system()
 			0,
 		),
 	] {
-		sqlx::query("BEGIN").execute(&mut db).await?;
-		sqlx::query(sql).execute(&mut db).await?;
+		// The search commits its own transaction, which only a typed one can contain.
+		let mut change = db.begin().await?;
+		sqlx::query(sql).execute(&mut *change).await?;
 		for (survey, count) in [
 			(edd_galaxy_search::Survey::ScannedOnly, strict),
 			(edd_galaxy_search::Survey::NoActivityReported, partial),
 			(edd_galaxy_search::Survey::Footfall, leads),
 		] {
 			search.survey = Some(survey);
-			let found = find_systems(&mut db, &search, &near, DEFAULT_TIME).await?;
+			let found = find_systems(&mut change, &search, &near, DEFAULT_TIME).await?;
 			assert!(found.search_complete);
 			assert_eq!(found.rows.len(), count, "{survey:?} {sql}");
 		}
-		sqlx::query("ROLLBACK").execute(&mut db).await?;
+		change.rollback().await?;
 	}
 	Ok(())
 }

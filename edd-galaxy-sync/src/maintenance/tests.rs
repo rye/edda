@@ -96,7 +96,6 @@ mod postgres {
 		import_interrupted, storage,
 		typed_tests::{Fixture, jump, record, until},
 	};
-	use anyhow::Context;
 	use bzip2::write::BzEncoder;
 	use edd_test_support::IsolatedPostgres;
 	use std::{

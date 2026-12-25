@@ -308,7 +308,10 @@ pub(crate) fn diff(history: &History, query: &Query) -> Result<Value, Refusal> {
 	let load = |snapshot: &Value| {
 		history
 			.content(id_of(snapshot).ok_or(Refusal::Unreadable)?)
-			.map_err(|_| Refusal::Unreadable)
+			.map_err(|error| {
+				crate::failure::log_cause(Refusal::Unreadable.code(), error);
+				Refusal::Unreadable
+			})
 	};
 	let (old, new) = (load(from)?, load(to)?);
 	let (counts, total, page) = compare_rows(

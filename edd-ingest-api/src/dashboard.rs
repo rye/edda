@@ -396,7 +396,9 @@ async fn read_source(
 		eddn_status::Choice::Spool => {
 			let root = state.root.clone().ok_or_else(unavailable)?;
 			let mut batch = store_reads::offload(&state.app, move || {
-				read_batch(&root, after).map_err(|_| unavailable())
+				read_batch(&root, after).map_err(|error| {
+					crate::failure::unavailable("eddn_inspector_unavailable", error)
+				})
 			})
 			.await?;
 			batch["source"] = json!("spool");

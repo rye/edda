@@ -60,7 +60,7 @@ pub(super) async fn systems(
 		Wanted::Area(area) => find_in_area(&mut db, area, limit, DIRECTORY_TIME).await,
 	}
 	.map(Json)
-	.map_err(|_| directory_unavailable())
+	.map_err(directory_unavailable)
 }
 
 /// One system with all its bodies and stations.
@@ -74,7 +74,7 @@ pub(super) async fn system(
 	let mut db = connect(&state).await?;
 	read_system(&mut db, address)
 		.await
-		.map_err(|_| directory_unavailable())?
+		.map_err(directory_unavailable)?
 		.map(Json)
 		.ok_or_else(not_found)
 }

@@ -1,7 +1,7 @@
 //! Bounded controller ticks and operator status.
 use super::{
-	BTreeMap, Connection, Context, DetailTier, PgConnection, Priority, Result, Row, SystemAddress,
-	SystemId, Value, cache_data, ensure, expire, interest, json, lock, priority, read_policy,
+	BTreeMap, Connection, Context, DetailTier, PIN_SCORE, PgConnection, Result, Row, SystemAddress,
+	SystemId, Value, cache_data, ensure, expire, interest, interest_score, json, lock, read_policy,
 	reconcile_demand, refresh_protection, stale,
 };
 /// # Errors
@@ -20,7 +20,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.interest WHERE commander_id=$1 AND pending_generation IS NOT NULL)")
         .bind(policy.commander_id.as_str()).fetch_one(&mut *tx).await?;
 	let resources = crate::resources::gate(&mut tx, 0).await?;
-	if !crate::resources::allowed(&resources)? {
+	if !resources.allowed {
 		let deferred=sqlx::query("UPDATE edda_cache.demand SET phase='budget_deferred',checked_at=clock_timestamp() WHERE state='active' AND expires_at>clock_timestamp()")
             .execute(&mut *tx).await?.rows_affected();
 		sqlx::query("SELECT edda_cache.set_background_work('{}'::numeric[])")
@@ -50,7 +50,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	}
 	// Background work has its own fixed reservation inside the global budget.
 	// No new public identity is inferred from a private center.
-	let mut ranked: BTreeMap<SystemAddress, Priority> = BTreeMap::new();
+	let mut ranked: BTreeMap<SystemAddress, u32> = BTreeMap::new();
 	let mut protected_gap_count = 0;
 	let mut interest_stale = None;
 	let pins: Vec<i64> =
@@ -70,10 +70,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	)
 	.await?
 	{
-		ranked.insert(
-			address,
-			priority(true, false, None, false, policy.protected_radius_ly),
-		);
+		ranked.insert(address, PIN_SCORE);
 	}
 	if let Some(value) = interest(&mut tx, &policy).await? {
 		let is_stale = stale(&value, &policy);
@@ -92,9 +89,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 			protected_gap_count = systems.iter().filter(|s| s.needs_work).count();
 			for s in systems.into_iter().filter(|s| s.needs_work) {
 				ranked.entry(s.address).or_insert_with(|| {
-					priority(
-						false,
-						false,
+					interest_score(
 						s.position.map(|p| p.distance_ly(center)),
 						is_stale,
 						policy.protected_radius_ly,
@@ -107,7 +102,7 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 		}
 	}
 	let mut ranked = ranked.into_iter().collect::<Vec<_>>();
-	ranked.sort_by(|a, b| b.1.score.cmp(&a.1.score).then(a.0.cmp(&b.0)));
+	ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 	ranked.truncate(policy.background_job_slots as usize);
 	let background: Value =
 		sqlx::query_scalar("SELECT edda_cache.set_background_work(($1::text[])::numeric[])")
@@ -164,7 +159,7 @@ pub async fn status(db: &mut PgConnection) -> Result<Value> {
 			.await?;
 	let pending: Option<Value> = sqlx::query_scalar("SELECT CASE WHEN pending_generation IS NOT NULL THEN jsonb_build_object('source_generation',pending_generation,'source_revision',pending_source_revision::text,'detected_at',pending_detected_at::text) ELSE NULL END FROM edda_cache.interest WHERE commander_id=$1")
         .bind(policy.commander_id.as_str()).fetch_optional(&mut *tx).await?.flatten();
-	let result = json!({"status":if pending.is_some(){"reconciliation_required"}else{"configured"},"resources":resources,"admission_ready":crate::resources::allowed(&resources)?,"reconciliation_required":pending.is_some(),"pending_generation":pending,"policy_version":policy.version,"policy_revision":revision,"active_demands":totals.get::<i64,_>("active"),"demand_history":totals.get::<i64,_>("history"),"reserved_demand_bytes":totals.get::<i64,_>("reserved"),"reserved_background_bytes":policy.max_job_bytes*u64::from(policy.background_job_slots),"pins":pins,"interest_known":value.as_ref().is_some_and(|v|v.confirmed_position.is_some()),"interest_stale":value.as_ref().map(|v|stale(v,&policy)),"interest_revision":interest_revision,"interest_source_generation":value.as_ref().map(|v|&v.source_generation),"interest_source_revision":value.as_ref().map(|v|v.source_revision),"eviction_enabled":policy.allow_eviction,"privacy":"operator status excludes private centers and raw event payloads"});
+	let result = json!({"status":if pending.is_some(){"reconciliation_required"}else{"configured"},"resources":resources,"admission_ready":resources.allowed,"reconciliation_required":pending.is_some(),"pending_generation":pending,"policy_version":policy.version,"policy_revision":revision,"active_demands":totals.get::<i64,_>("active"),"demand_history":totals.get::<i64,_>("history"),"reserved_demand_bytes":totals.get::<i64,_>("reserved"),"reserved_background_bytes":policy.max_job_bytes*u64::from(policy.background_job_slots),"pins":pins,"interest_known":value.as_ref().is_some_and(|v|v.confirmed_position.is_some()),"interest_stale":value.as_ref().map(|v|stale(v,&policy)),"interest_revision":interest_revision,"interest_source_generation":value.as_ref().map(|v|&v.source_generation),"interest_source_revision":value.as_ref().map(|v|v.source_revision),"eviction_enabled":policy.allow_eviction,"privacy":"operator status excludes private centers and raw event payloads"});
 	tx.commit().await?;
 	Ok(result)
 }

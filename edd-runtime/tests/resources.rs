@@ -17,7 +17,7 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
 	let unconfigured = edd_ingestion::resource_admission(&mut admin, 0, 0, 0).await?;
-	ensure!(unconfigured["reason"] == "resource_policy_unconfigured");
+	ensure!(unconfigured.reason == "resource_policy_unconfigured");
 	let roles = RoleSet::with_prefix(database.name());
 	let login = format!("{}_login", database.name());
 	let mut names = roles.names();
@@ -27,7 +27,9 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edd_runtime::verify_importer_service(&mut runtime).await?;
-	let paused = edd_ingestion::run_one(&mut runtime, "unconfigured-worker").await?;
+	let paused = edd_ingestion::run_one(&mut runtime, "unconfigured-worker")
+		.await?
+		.into_report();
 	ensure!(
 		paused["resource_paused"] == true
 			&& paused["reason"] == "resource_policy_unconfigured"
@@ -39,7 +41,9 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 			.is_err()
 	);
 	ensure!(
-		edd_ingestion::reserve_resources(&mut runtime, 1024, 30).await?["reason"]
+		edd_ingestion::reserve_resources(&mut runtime, 1024, 30)
+			.await?
+			.reason
 			== "resource_policy_unconfigured"
 	);
 	let mut fixture = resources::ResourceFixture::install(&mut admin).await?;
@@ -47,12 +51,13 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	std::fs::write(fixture.policy.staging_root.join("stage"), vec![0u8; 4321])?;
 	let actual = edd_ingestion::observe_resources(&mut admin).await?;
 	ensure!(
-		actual["source_used_bytes"] == 1234
-			&& actual["staging_used_bytes"] == 4321
-			&& actual["filesystem_available_bytes"]
-				.as_i64()
-				.is_some_and(|n| n > 0)
-			&& actual["database_bytes"].as_i64().is_some_and(|n| n > 0)
+		actual.source_used_bytes.known() == Some(&1234)
+			&& actual.staging_used_bytes.known() == Some(&4321)
+			&& actual
+				.filesystem_available_bytes
+				.known()
+				.is_some_and(|n| *n > 0)
+			&& actual.database_bytes.is_some_and(|n| n > 0)
 	);
 	let raw = serde_json::to_string(&actual)?;
 	ensure!(
@@ -115,27 +120,24 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 			.is_err()
 	);
 	let token = edd_ingestion::reserve_resources(&mut runtime, 1024, 30).await?;
-	ensure!(token["allowed"] == true);
+	ensure!(token.allowed);
 	let second = edd_ingestion::reserve_resources(&mut runtime, 1024, 30).await?;
-	ensure!(second["allowed"] == true);
+	ensure!(second.allowed);
 	ensure!(
-		edd_ingestion::reserve_resources(&mut runtime, 1024, 30).await?["reason"]
+		edd_ingestion::reserve_resources(&mut runtime, 1024, 30)
+			.await?
+			.reason
 			== "resource_reservation_cap"
 	);
-	let id = token["reservation_id"]
-		.as_str()
-		.context("token missing")?
-		.parse()?;
+	let id = token.reservation_id.context("token missing")?.parse()?;
 	edd_ingestion::release_resources(&mut runtime, id).await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_observation_unknown"
 	);
-	edd_ingestion::release_resources(
-		&mut runtime,
-		second["reservation_id"].as_str().unwrap().parse()?,
-	)
-	.await?;
+	edd_ingestion::release_resources(&mut runtime, second.reservation_id.unwrap().parse()?).await?;
 	edd_ingestion::observe_resources(&mut admin).await?;
 	let source_target = fixture.policy.source_root.join("acquired");
 	let stage_target = fixture.policy.staging_root.join("acquired");
@@ -160,7 +162,9 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	edd_ingestion::validate_acquisition(&mut admin, &guard).await?;
 	edd_ingestion::finish_acquisition(&mut admin, guard).await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_observation_unknown"
 	);
 	edd_ingestion::observe_resources(&mut admin).await?;
@@ -187,17 +191,23 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	drop(expiring);
 	tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_reservation_expired"
 	);
 	edd_ingestion::release_resources(&mut runtime, expired_id).await?;
 	edd_ingestion::observe_resources(&mut admin).await?;
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET observed_at=clock_timestamp()-interval '301 seconds'").execute(&mut admin).await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_observation_stale"
 	);
-	let paused = edd_ingestion::run_one(&mut runtime, "stale-worker").await?;
+	let paused = edd_ingestion::run_one(&mut runtime, "stale-worker")
+		.await?
+		.into_report();
 	ensure!(
 		paused["state"] == "idle"
 			&& paused["resource_paused"] == true
@@ -210,7 +220,9 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	.execute(&mut admin)
 	.await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_database_host_unverified"
 	);
 	// Failure invalidates before IO, so a formerly fresh observation cannot pass.
@@ -218,14 +230,14 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	ensure!(edd_ingestion::observe_resources(&mut admin).await.is_err());
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_observation_unknown"
 	);
 	fixture.policy.pg_system_identifier = edd_ingestion::local_resource_identity(&mut admin)
-		.await?["pg_system_identifier"]
-		.as_str()
-		.unwrap()
-		.into();
+		.await?
+		.pg_system_identifier;
 	fixture.policy.max_tree_entries = 1;
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	std::fs::write(fixture.policy.source_root.join("second"), b"two")?;
@@ -274,15 +286,15 @@ async fn pressure_is_committed_by_observation_and_hard_runtime_gates_cannot_be_b
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	let high = edd_ingestion::observe_resources(&mut admin).await?;
 	ensure!(
-		high["pressure_latched"] == true
-			&& high["allowed"] == false
-			&& high["target_to_low_bytes"].as_i64().unwrap() > 0
+		high.pressure_latched.known() == Some(&true)
+			&& !high.allowed
+			&& high.target_to_low_bytes.unwrap() > 0
 	);
 	// Moving usage into the middle through fixture operator tuning does not clear.
 	fixture.policy.max_database_bytes = (u64::try_from(size)?) * 100 / 70;
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	let middle = edd_ingestion::observe_resources(&mut admin).await?;
-	ensure!(middle["reason"] == "resource_pressure_latched");
+	ensure!(middle.reason == "resource_pressure_latched");
 	let before: Value =
 		sqlx::query_scalar("SELECT to_jsonb(o) FROM edda_ingestion.resource_observation o")
 			.fetch_one(&mut admin)
@@ -306,20 +318,23 @@ async fn pressure_is_committed_by_observation_and_hard_runtime_gates_cannot_be_b
 	);
 	fixture.policy.max_database_bytes = (u64::try_from(size)?) * 100 / 50;
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
-	ensure!(edd_ingestion::observe_resources(&mut admin).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(&mut admin).await?.allowed);
 	// Logical source/staging limits and real disk headroom each independently stop.
 	fixture.policy.max_source_bytes = 1;
 	std::fs::write(fixture.policy.source_root.join("source"), b"full")?;
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	let source = edd_ingestion::observe_resources(&mut admin).await?;
-	ensure!(source["allowed"] == false);
+	ensure!(!source.allowed);
 	fixture.policy.max_source_bytes = 1_048_576;
 	fixture.policy.min_free_bytes = 1_099_511_627_776;
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	let disk = edd_ingestion::observe_resources(&mut admin).await?;
 	ensure!(
-		disk["allowed"] == false
-			&& disk["filesystem_available_bytes"].as_i64().unwrap() < 1_099_511_627_776
+		!disk.allowed
+			&& disk
+				.filesystem_available_bytes
+				.known()
+				.is_some_and(|n| *n < 1_099_511_627_776)
 	);
 	ensure!(edd_catalog::catalog_generation(&mut admin).await? == 0);
 	Ok(())

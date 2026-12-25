@@ -314,7 +314,7 @@ async fn backup_never_treats_cancelled_or_expired_renewed_tokens_as_free_capacit
 	let mut f = Fixture::new().await?;
 	let guard = f.guard(1, 3).await?;
 	let id = guard.id();
-	ensure!(renew_acquisition(&mut f.db, &guard).await?["renewal_fence"] == 1);
+	ensure!(renew_acquisition(&mut f.db, &guard).await?.fence == 1);
 	let archive = private::Archive::new(
 		f.cluster.root(),
 		"backup-raw",

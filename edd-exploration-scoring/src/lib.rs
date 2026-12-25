@@ -32,7 +32,9 @@ pub struct BodyEvidence {
 	pub atmosphere_type: Option<String>,
 	pub temperature_k: Option<f64>,
 	pub gravity_ms2: Option<f64>,
+	/// Fractions from 0 to 1 of `Ice`, `Rock` and `Metal`.
 	pub composition: Option<BTreeMap<String, f64>>,
+	/// Percentages from 0 to 100 by lowercase material name.
 	pub materials: Option<BTreeMap<String, f64>>,
 	pub biological_signals: Option<u64>,
 	pub mining_locations: Option<u64>,
@@ -72,7 +74,8 @@ pub enum Action {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CategoryScore {
 	pub category: Category,
-	/// None means insufficient evidence, not zero value.
+	/// From 0 to 100; a higher score is a better reason to act. None means
+	/// insufficient evidence, not zero value.
 	pub score: Option<u8>,
 	pub tier: Tier,
 	pub action: Action,
@@ -115,6 +118,8 @@ impl CategoryScore {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Assessment {
 	pub rule_version: u32,
+	/// The highest score of the categories that suggest an action, from 0 to 100.
+	/// None if no category suggests one.
 	pub priority: Option<u8>,
 	pub cartography: CategoryScore,
 	pub biology: CategoryScore,
@@ -124,6 +129,7 @@ pub struct Assessment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Alert {
 	pub category: Category,
+	/// From 70 to 100. Alerts are sorted with the highest score first.
 	pub score: u8,
 	pub action: Action,
 	pub text: String,

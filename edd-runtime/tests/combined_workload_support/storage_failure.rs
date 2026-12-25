@@ -231,7 +231,7 @@ async fn run() -> Result<()> {
 	// Recovery is explicit: inspect absent owned output/scratch, release only
 	// this exact commitment, observe capacity, then retry without the fault.
 	edd_ingestion::release_resources(&mut admin, ids[0].parse()?).await?;
-	ensure!(edd_ingestion::observe_resources(&mut admin).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(&mut admin).await?.allowed);
 	let input = root.join("retry-input.json");
 	fs::write(&input, format!("[\n{payload}"))?;
 	let mut retry = extract(&cluster, database.name(), &root, &input, false)?;
@@ -248,7 +248,7 @@ async fn run() -> Result<()> {
 			.fetch_one(&mut admin)
 			.await?;
 	ensure!(reservations == 0 && edd_catalog::catalog_generation(&mut admin).await? == generation);
-	ensure!(edd_ingestion::observe_resources(&mut admin).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(&mut admin).await?.allowed);
 	edd_ingestion::register_prepared_source(&mut admin, &prepared).await?;
 	let mut req = request(0);
 	req.systems = [SystemAddress::new(42)].into_iter().collect();

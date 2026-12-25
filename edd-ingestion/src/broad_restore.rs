@@ -233,7 +233,7 @@ pub async fn review_restored(
         let held:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_ingestion.resource_reservation WHERE id=$1::pg_catalog.text::pg_catalog.uuid)").bind(run.execution_token.to_string()).fetch_one(&mut *tx).await?;
         ensure!(!held,"Broad restore review refuses an outstanding execution commitment");
         let admission=crate::resource_admission(&mut tx,0,0,0).await?;
-        ensure!(admission["allowed"]==true,"Broad restore review requires fresh target-host resource admission");
+        ensure!(admission.allowed,"Broad restore review requires fresh target-host resource admission");
         let revision:i64=sqlx::query_scalar("SELECT revision FROM edda_ingestion.resource_policy WHERE singleton").fetch_one(&mut *tx).await?;
         let changed=sqlx::query("UPDATE edda_ingestion.broad_scan_run SET restore_review_required=false,resume_resource_policy_revision=$4,fence=fence+1,execution_token=pg_catalog.gen_random_uuid(),reason='restored_resource_reviewed',updated_at=pg_catalog.clock_timestamp() WHERE id=$1::pg_catalog.text::pg_catalog.uuid AND fence=$2 AND plan_sha256=$3 AND restore_review_required AND state='failed'").bind(id.to_string()).bind(expected_fence).bind(expected_plan_sha256).bind(revision).execute(&mut *tx).await?.rows_affected();
         ensure!(changed==1,"Broad restore review lost its compare-and-swap");

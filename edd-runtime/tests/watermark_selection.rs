@@ -146,7 +146,11 @@ impl Fixture {
 		p.max_database_bytes = 1_048_576;
 		edd_ingestion::configure_resource_policy(&mut self.admin, &p).await?;
 		ensure!(
-			edd_ingestion::observe_resources(&mut self.admin).await?["pressure_latched"] == true
+			edd_ingestion::observe_resources(&mut self.admin)
+				.await?
+				.pressure_latched
+				.known()
+				== Some(&true)
 		);
 		Ok(())
 	}

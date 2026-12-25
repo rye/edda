@@ -1,7 +1,7 @@
 //! Resource policy, host measurements and reservation admission.
 use super::{
-	Connection, Context, Deserialize, Path, PathBuf, PgConnection, Result, Row, Serialize, Value,
-	ensure, json,
+	Connection, Context, Deserialize, HostIdentity, Json, Path, PathBuf, PgConnection,
+	ResourceAdmission, Result, Row, Serialize, Value, ensure, json,
 };
 /// Explicit operator policy. No production defaults or inferred host locality.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,7 +76,7 @@ impl ResourcePolicy {
 /// # Errors
 /// Returns an error if the connection cannot establish the required local database
 /// identity.
-pub async fn local_resource_identity(db: &mut PgConnection) -> Result<Value> {
+pub async fn local_resource_identity(db: &mut PgConnection) -> Result<HostIdentity> {
 	let row=sqlx::query("SELECT inet_server_addr() IS NULL AS unix_socket,current_setting('data_directory') AS data_directory,(SELECT system_identifier::text FROM pg_catalog.pg_control_system()) AS system_identifier").fetch_one(&mut *db).await?;
 	ensure!(
 		row.get::<bool, _>("unix_socket"),
@@ -91,9 +91,12 @@ pub async fn local_resource_identity(db: &mut PgConnection) -> Result<Value> {
 			"database tablespace is on an unmeasured volume"
 		);
 	}
-	Ok(
-		json!({"pg_data_directory":directory,"pg_system_identifier":row.get::<String,_>("system_identifier"),"volume_device":device,"requires_operator_same_host_untunneled_socket_attestation":true}),
-	)
+	Ok(HostIdentity {
+		pg_data_directory: directory,
+		pg_system_identifier: row.get("system_identifier"),
+		volume_device: device,
+		requires_operator_same_host_untunneled_socket_attestation: true,
+	})
 }
 
 /// # Errors
@@ -139,7 +142,7 @@ pub async fn configure_resource_policy(
 /// # Errors
 /// Returns an error if the measurement workflow fails; resource refusal can be returned in
 /// the receipt.
-pub async fn observe_resources(db: &mut PgConnection) -> Result<Value> {
+pub async fn observe_resources(db: &mut PgConnection) -> Result<ResourceAdmission> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton")
@@ -183,15 +186,14 @@ pub(super) fn device(path: &Path) -> Result<String> {
 pub(super) fn device(_path: &Path) -> Result<String> {
 	anyhow::bail!("filesystem admission measurement is not verified on this platform")
 }
-pub(super) fn measure(policy: &ResourcePolicy, identity: &Value) -> Result<(u64, u64, u64)> {
+pub(super) fn measure(policy: &ResourcePolicy, identity: &HostIdentity) -> Result<(u64, u64, u64)> {
 	ensure!(
-		identity["pg_system_identifier"] == policy.pg_system_identifier
-			&& identity["volume_device"] == policy.volume_device,
+		identity.matches_volume(policy),
 		"PostgreSQL host/volume identity does not match attested resource policy"
 	);
 	let pg = std::fs::canonicalize(&policy.pg_data_directory)?;
 	ensure!(
-		identity["pg_data_directory"] == serde_json::to_value(&pg)?,
+		identity.pg_data_directory == pg,
 		"PostgreSQL data directory does not match attested resource policy"
 	);
 	let source = std::fs::canonicalize(&policy.source_root)?;
@@ -277,10 +279,10 @@ pub async fn resource_admission(
 	database_growth: u64,
 	source_growth: u64,
 	staging_growth: u64,
-) -> Result<Value> {
+) -> Result<ResourceAdmission> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
-	let value = sqlx::query_scalar("SELECT edda_ingestion.resource_admission($1,$2,$3)")
+	let Json(value) = sqlx::query_scalar("SELECT edda_ingestion.resource_admission($1,$2,$3)")
 		.bind(i64::try_from(database_growth)?)
 		.bind(i64::try_from(source_growth)?)
 		.bind(i64::try_from(staging_growth)?)
@@ -296,10 +298,10 @@ pub async fn reserve_resources(
 	db: &mut PgConnection,
 	max_bytes: u64,
 	seconds: u32,
-) -> Result<Value> {
+) -> Result<ResourceAdmission> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
-	let value = sqlx::query_scalar("SELECT edda_ingestion.reserve_resources($1,$2)")
+	let Json(value) = sqlx::query_scalar("SELECT edda_ingestion.reserve_resources($1,$2)")
 		.bind(i64::try_from(max_bytes)?)
 		.bind(i32::try_from(seconds)?)
 		.fetch_one(&mut *tx)

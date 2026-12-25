@@ -10,6 +10,8 @@ use std::{collections::BTreeSet, fs::File, path::Path};
 #[derive(Debug, Clone)]
 pub struct ImportLease {
 	pub job_id: String,
+	/// Must equal the current fence of the job, so a worker that lost its lease
+	/// cannot publish.
 	pub fence: i64,
 	pub worker_id: String,
 	pub source_id: String,

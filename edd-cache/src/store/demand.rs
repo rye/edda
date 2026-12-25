@@ -65,12 +65,11 @@ pub(super) async fn bind_key(
 		.await?;
 	Ok(())
 }
+/// Commits for every receipt, also a refusal, so that rate accounting and expiry
+/// persist. An error rolls everything back.
+///
 /// # Errors
 /// Returns an error for invalid requests or scope, or if the admission transaction fails.
-#[expect(
-	clippy::too_many_lines,
-	reason = "the demand transaction keeps rate accounting, idempotency, reservations, and publication together"
-)]
 pub async fn admit(
 	db: &mut PgConnection,
 	scope: &AuthScope,
@@ -80,22 +79,34 @@ pub async fn admit(
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
-	let (policy, revision) = read_policy(&mut tx).await?;
+	let receipt = decide(&mut tx, scope, request).await?;
+	tx.commit().await?;
+	Ok(receipt)
+}
+/// Runs in the caller's open transaction, which holds the lock.
+#[expect(
+	clippy::too_many_lines,
+	reason = "the demand transaction keeps rate accounting, idempotency, reservations, and publication together"
+)]
+async fn decide(
+	db: &mut PgConnection,
+	scope: &AuthScope,
+	request: &DemandRequest,
+) -> Result<DemandReceipt> {
+	let (policy, revision) = read_policy(db).await?;
 	ensure!(
 		scope.commander() == &policy.commander_id,
 		"authenticated scope is not configured commander"
 	);
 	if request.radius_ly > policy.max_radius_ly {
-		tx.commit().await?;
 		return Ok(DemandReceipt::rejected("rejected_budget", "radius_cap"));
 	}
-	expire(&mut tx).await?;
+	expire(db).await?;
 	let requests: i32 = sqlx::query_scalar("SELECT edda_cache.consume_rate($1)")
 		.bind(scope.principal())
-		.fetch_one(&mut *tx)
+		.fetch_one(&mut *db)
 		.await?;
 	if i64::from(requests) > i64::from(policy.requests_per_minute) {
-		tx.commit().await?;
 		return Ok(DemandReceipt::rejected(
 			"rate_limited",
 			"principal_rate_cap",
@@ -103,16 +114,15 @@ pub async fn admit(
 	}
 	let key = digest(request.idempotency_key.as_bytes());
 	let hash = request_hash(request)?;
-	let prior=sqlx::query("SELECT d.*,d.expires_at::text AS expiry,cardinality(d.systems) AS system_count,k.request_hash AS key_hash FROM edda_cache.demand_key k JOIN edda_cache.demand d ON d.id=k.demand_id WHERE k.principal_id=$1 AND k.idempotency_hash=$2").bind(scope.principal()).bind(&key).fetch_optional(&mut *tx).await?;
+	let prior=sqlx::query("SELECT d.*,d.expires_at::text AS expiry,cardinality(d.systems) AS system_count,k.request_hash AS key_hash FROM edda_cache.demand_key k JOIN edda_cache.demand d ON d.id=k.demand_id WHERE k.principal_id=$1 AND k.idempotency_hash=$2").bind(scope.principal()).bind(&key).fetch_optional(&mut *db).await?;
 	if let Some(row) = prior {
 		if row.get::<String, _>("key_hash") != hash {
-			tx.commit().await?;
 			return Ok(DemandReceipt::rejected(
 				"rejected_budget",
 				"idempotency_conflict",
 			));
 		}
-		let value = receipt(
+		return Ok(receipt(
 			&row,
 			"coalesced",
 			if row.get::<String, _>("state") == "active" {
@@ -120,37 +130,31 @@ pub async fn admit(
 			} else {
 				"intent_expired"
 			},
-		);
-		tx.commit().await?;
-		return Ok(value);
+		));
 	}
-	let scopes=sqlx::query("SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count FROM edda_cache.demand WHERE principal_id=$1 AND state='active' AND expires_at>clock_timestamp() ORDER BY created_at LIMIT 65").bind(scope.principal()).fetch_all(&mut *tx).await?;
+	let scopes=sqlx::query("SELECT *,expires_at::text AS expiry,cardinality(systems) AS system_count FROM edda_cache.demand WHERE principal_id=$1 AND state='active' AND expires_at>clock_timestamp() ORDER BY created_at LIMIT 65").bind(scope.principal()).fetch_all(&mut *db).await?;
 	for row in &scopes {
 		let existing: DemandRequest = serde_json::from_value(row.get("request"))?;
 		if existing.tier == request.tier
 			&& existing.center.distance_ly(request.center) + request.radius_ly <= existing.radius_ly
 		{
 			let id: String = row.get("id");
-			bind_key(&mut tx, scope, &key, &hash, &id).await?;
-			let value = receipt(row, "coalesced", "contained_scope");
-			tx.commit().await?;
-			return Ok(value);
+			bind_key(db, scope, &key, &hash, &id).await?;
+			return Ok(receipt(row, "coalesced", "contained_scope"));
 		}
 	}
 	if scopes.len() >= policy.max_active_per_principal as usize {
-		tx.commit().await?;
 		return Ok(DemandReceipt::rejected(
 			"rejected_budget",
 			"principal_scope_cap",
 		));
 	}
-	let cooldown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.demand WHERE principal_id=$1 AND request_hash=$2 AND state='expired' AND expires_at>clock_timestamp()-($3::double precision*interval '1 second'))").bind(scope.principal()).bind(&hash).bind(f64::from(policy.cooldown_seconds)).fetch_one(&mut *tx).await?;
+	let cooldown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.demand WHERE principal_id=$1 AND request_hash=$2 AND state='expired' AND expires_at>clock_timestamp()-($3::double precision*interval '1 second'))").bind(scope.principal()).bind(&hash).bind(f64::from(policy.cooldown_seconds)).fetch_one(&mut *db).await?;
 	if cooldown {
-		tx.commit().await?;
 		return Ok(DemandReceipt::rejected("rate_limited", "scope_cooldown"));
 	}
 	let (systems, truncated) = cache_data::systems_within(
-		&mut tx,
+		db,
 		request.center,
 		request.radius_ly,
 		request.tier,
@@ -159,7 +163,6 @@ pub async fn admit(
 	)
 	.await?;
 	if truncated {
-		tx.commit().await?;
 		return Ok(DemandReceipt::rejected("rejected_budget", "system_cap"));
 	}
 	let reserved = policy.max_job_bytes
@@ -168,51 +171,48 @@ pub async fn admit(
 		} else {
 			systems.len() as u64
 		};
-	let totals=sqlx::query("SELECT count(*) AS count,coalesce(sum(reserved_bytes),0)::bigint AS bytes FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp()").fetch_one(&mut *tx).await?;
+	let totals=sqlx::query("SELECT count(*) AS count,coalesce(sum(reserved_bytes),0)::bigint AS bytes FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp()").fetch_one(&mut *db).await?;
 	let background = policy.max_job_bytes * u64::from(policy.background_job_slots);
 	if totals.get::<i64, _>("count") >= i64::from(policy.max_active_global)
 		|| u64::try_from(totals.get::<i64, _>("bytes"))? + reserved + background
 			> policy.max_reserved_bytes
 	{
-		tx.commit().await?;
 		return Ok(DemandReceipt::rejected(
 			"rejected_budget",
 			"global_work_budget",
 		));
 	}
 	let history: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_cache.demand")
-		.fetch_one(&mut *tx)
+		.fetch_one(&mut *db)
 		.await?;
 	if history >= 8192 {
-		tx.commit().await?;
 		return Ok(DemandReceipt::rejected(
 			"rejected_budget",
 			"demand_history_capacity",
 		));
 	}
-	let resources = crate::resources::gate(&mut tx, reserved).await?;
-	if !crate::resources::allowed(&resources)? {
-		let reason = crate::resources::reason(&resources)?.to_owned();
-		tx.commit().await?;
-		return Ok(DemandReceipt::rejected("rejected_budget", &reason));
+	let resources = crate::resources::gate(db, reserved).await?;
+	if !resources.allowed {
+		return Ok(DemandReceipt::rejected(
+			"rejected_budget",
+			&resources.reason,
+		));
 	}
 	let id = uuid::Uuid::new_v4().to_string();
-	let generation = edd_catalog::catalog_generation(&mut tx).await?;
+	let generation = edd_catalog::catalog_generation(db).await?;
 	let addresses = systems
 		.iter()
 		.map(|s| s.address.to_string())
 		.collect::<Vec<_>>();
 	sqlx::query("INSERT INTO edda_cache.demand(id,principal_id,request,request_hash,policy_revision,required_generation,frozen_policy,systems,reserved_bytes,expires_at,state,phase) VALUES($1,$2,$3,$4,$5,$6,$7,($8::text[])::numeric[],$9,clock_timestamp()+($10::double precision*interval '1 second'),'active',$11)")
-        .bind(&id).bind(scope.principal()).bind(serde_json::to_value(request)?).bind(&hash).bind(revision).bind(generation).bind(serde_json::to_value(&policy)?).bind(addresses).bind(i64::try_from(reserved)?).bind(f64::from(policy.demand_ttl_seconds)).bind(if systems.is_empty(){"waiting_for_source"}else{"queued"}).execute(&mut *tx).await?;
-	bind_key(&mut tx, scope, &key, &hash, &id).await?;
-	reconcile_demand(&mut tx, &id).await?;
-	let value = receipt(
-		&demand_row(&mut tx, &id).await?,
+        .bind(&id).bind(scope.principal()).bind(serde_json::to_value(request)?).bind(&hash).bind(revision).bind(generation).bind(serde_json::to_value(&policy)?).bind(addresses).bind(i64::try_from(reserved)?).bind(f64::from(policy.demand_ttl_seconds)).bind(if systems.is_empty(){"waiting_for_source"}else{"queued"}).execute(&mut *db).await?;
+	bind_key(db, scope, &key, &hash, &id).await?;
+	reconcile_demand(db, &id).await?;
+	Ok(receipt(
+		&demand_row(db, &id).await?,
 		"accepted",
 		"bounded_intent_admitted",
-	);
-	tx.commit().await?;
-	Ok(value)
+	))
 }
 pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<()> {
 	let row = demand_row(db, id).await?;

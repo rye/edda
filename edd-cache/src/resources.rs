@@ -2,19 +2,9 @@
 use anyhow::{Context, Result, ensure};
 use edd_catalog::retention::EvictionTier;
 use edd_domain::SystemId;
+use edd_ingestion::ResourceAdmission;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
-
-pub(crate) fn allowed(receipt: &Value) -> Result<bool> {
-	receipt["allowed"]
-		.as_bool()
-		.context("invalid resource admission receipt")
-}
-pub(crate) fn reason(receipt: &Value) -> Result<&str> {
-	receipt["reason"]
-		.as_str()
-		.context("invalid resource admission reason")
-}
 
 /// Safe aggregate readiness; includes conservative already admitted cache intent
 /// commitments and never installs policy or filesystem observations.
@@ -22,14 +12,14 @@ pub(crate) fn reason(receipt: &Value) -> Result<&str> {
 /// # Errors
 /// Returns an error if resource admission cannot be measured or the reservation totals are
 /// invalid.
-pub async fn resource_readiness(db: &mut PgConnection) -> Result<Value> {
+pub async fn resource_readiness(db: &mut PgConnection) -> Result<ResourceAdmission> {
 	gate(db, 0).await
 }
 
 /// Intent commitments deliberately remain in addition to pending ingestion work.
 /// This can count a bound job twice; it is a conservative admission bound rather
 /// than a physical storage measurement. Never trust a supplied free-space value.
-pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<Value> {
+pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<ResourceAdmission> {
 	ensure!(
 		additional <= 4 * 1024 * 1024 * 1024,
 		"additional cache reservation exceeds finite bound"
@@ -47,22 +37,21 @@ pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<Value
 		.and_then(|v| v.checked_add(additional))
 		.context("cache resource reservation overflow")?;
 	let total = u64::try_from(total).context("invalid cache resource reservation")?;
-	let initial = edd_ingestion::resource_admission(&mut tx, 0, 0, 0).await?;
-	let factor = initial["database_growth_factor"].as_u64().unwrap_or(1);
-	ensure!(
-		(1..=128).contains(&factor),
-		"invalid resource database growth factor"
-	);
+	let factor = edd_ingestion::resource_admission(&mut tx, 0, 0, 0)
+		.await?
+		.growth_factor()?;
 	let growth = total
 		.checked_mul(factor)
 		.filter(|v| *v <= 1_099_511_627_776)
 		.context("projected cache resource requirement exceeds finite bound")?;
 	let mut receipt = edd_ingestion::resource_admission(&mut tx, growth, 0, total).await?;
-	allowed(&receipt)?;
-	reason(&receipt)?;
-	receipt["cache_reserved_intent_bytes"] = json!(total);
-	receipt["cache_intent_reservation_accounting"] =
-		json!("conservative_in_addition_to_pending_work");
+	receipt
+		.details
+		.insert("cache_reserved_intent_bytes".into(), json!(total));
+	receipt.details.insert(
+		"cache_intent_reservation_accounting".into(),
+		json!("conservative_in_addition_to_pending_work"),
+	);
 	tx.commit().await?;
 	Ok(receipt)
 }
@@ -83,12 +72,13 @@ pub async fn plan_watermark(
 		"invalid bounded watermark plan"
 	);
 	let resources = gate(db, 0).await?;
-	let target = resources["target_to_low_bytes"].as_u64();
-	let high = resources["high_database_bytes"].as_u64();
-	let bytes = resources["database_bytes"].as_u64();
-	let latched = resources["pressure_latched"].as_bool().unwrap_or(false);
-	let high_reached = bytes.zip(high).is_some_and(|(bytes, high)| bytes >= high);
-	let Some(target) = target
+	let latched = resources.pressure_latched.known() == Some(&true);
+	let high_reached = resources
+		.database_bytes
+		.zip(resources.high_database_bytes)
+		.is_some_and(|(bytes, high)| bytes >= high);
+	let Some(target) = resources
+		.target_to_low_bytes
 		.filter(|v| *v > 0)
 		.filter(|_| latched || high_reached)
 	else {

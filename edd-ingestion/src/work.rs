@@ -1,16 +1,17 @@
-use crate::{DetailTier, code, lock};
+use crate::{DetailTier, code, lock, work_outcome::WorkOutcome};
 use anyhow::{Context, Result, ensure};
 use edd_catalog::import::ExtractSelection;
 use edd_domain::SystemAddress;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{Connection, PgConnection, Row, types::Json};
 use std::{collections::BTreeSet, path::Path};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
 	pub systems: BTreeSet<SystemAddress>,
 	pub tier: DetailTier,
+	/// From 0 to 100. Ready work with a higher priority is claimed first.
 	pub priority: u32,
 	pub reasons: BTreeSet<String>,
 	pub policy_version: String,
@@ -62,6 +63,8 @@ impl Request {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Lease {
 	pub job_id: String,
+	/// Every claim, expiry and reopening of the job raises this number, so `finish`
+	/// and `retry` refuse a worker that holds an older lease.
 	pub fence: i64,
 	pub worker_id: String,
 	pub source_id: String,
@@ -140,6 +143,13 @@ pub(crate) async fn enqueue_inner(
 	Ok(json!({"job_id":id,"status":"accepted"}))
 }
 
+/// The part of an admission receipt that a claim needs. An operator session is
+/// admitted without a reason.
+#[derive(Deserialize)]
+struct ClaimAdmission {
+	allowed: bool,
+	reason: Option<String>,
+}
 enum ClaimOutcome {
 	Leased(Lease),
 	Idle,
@@ -216,11 +226,12 @@ async fn claim_outcome(
 	// Expiry/interest maintenance remains available under pressure. Only new
 	// leases pause. Match the trigger's existing operator/development exception;
 	// a restricted service cannot obtain it through SET ROLE.
-	let admission: Value = sqlx::query_scalar("SELECT CASE WHEN pg_catalog.pg_has_role(session_user,'pg_database_owner','MEMBER') OR coalesce((SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=session_user),false) THEN pg_catalog.jsonb_build_object('allowed',true) ELSE edda_ingestion.resource_admission(0,0,0) END")
+	let Json(admission): Json<ClaimAdmission> = sqlx::query_scalar("SELECT CASE WHEN pg_catalog.pg_has_role(session_user,'pg_database_owner','MEMBER') OR coalesce((SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=session_user),false) THEN pg_catalog.jsonb_build_object('allowed',true) ELSE edda_ingestion.resource_admission(0,0,0) END")
         .fetch_one(&mut *tx).await?;
-	if admission["allowed"] != true {
-		let reason = admission["reason"]
-			.as_str()
+	if !admission.allowed {
+		let reason = admission
+			.reason
+			.as_deref()
 			.and_then(resource_reason)
 			.unwrap_or("resource_unavailable");
 		tx.commit().await?;
@@ -408,7 +419,7 @@ pub async fn status(db: &mut PgConnection, limit: u32) -> Result<Value> {
 ///
 /// # Errors
 /// Returns an error if a job cannot be claimed or its outcome cannot be recorded.
-pub async fn run_one(db: &mut PgConnection, worker: &str) -> Result<Value> {
+pub async fn run_one(db: &mut PgConnection, worker: &str) -> Result<WorkOutcome> {
 	run_one_with_lease(db, worker, 120).await
 }
 /// Operator-configured finite lease; useful for short recovery trials as well
@@ -420,15 +431,11 @@ pub async fn run_one_with_lease(
 	db: &mut PgConnection,
 	worker: &str,
 	lease_seconds: u32,
-) -> Result<Value> {
+) -> Result<WorkOutcome> {
 	let lease = match claim_outcome(db, worker, lease_seconds).await? {
 		ClaimOutcome::Leased(lease) => lease,
-		ClaimOutcome::Idle => return Ok(json!({"state":"idle"})),
-		ClaimOutcome::ResourcePaused(reason) => {
-			return Ok(
-				json!({"state":"idle","reason":reason,"resource_paused":true,"lease_acquired":false}),
-			);
-		}
+		ClaimOutcome::Idle => return Ok(WorkOutcome::Idle),
+		ClaimOutcome::ResourcePaused(reason) => return Ok(WorkOutcome::ResourcePaused(reason)),
 	};
 	let directory: String = sqlx::query_scalar(
 		"SELECT directory FROM edda_ingestion.source_access WHERE source_id=$1 AND state='available'",
@@ -441,15 +448,18 @@ pub async fn run_one_with_lease(
 		crate::PreparedSource::inspect(Path::new(&directory)).is_ok_and(|s| s.id() == expected)
 	})
 	.await?;
-	if !verified {
-		return retry(db, &lease, "source_missing", false).await;
-	}
-	let result = tokio::time::timeout(std::time::Duration::from_secs(30), finish(db, &lease)).await;
-	match result {
-		Ok(Ok(receipt)) => Ok(receipt),
-		Ok(Err(_)) => retry(db, &lease, "merge_or_source_verification_failed", false).await,
-		Err(_) => retry(db, &lease, "merge_deadline_exceeded", false).await,
-	}
+	let error = if verified {
+		match tokio::time::timeout(std::time::Duration::from_secs(30), finish(db, &lease)).await {
+			Ok(Ok(receipt)) => return Ok(WorkOutcome::Complete(receipt)),
+			Ok(Err(_)) => "merge_or_source_verification_failed",
+			Err(_) => "merge_deadline_exceeded",
+		}
+	} else {
+		"source_missing"
+	};
+	Ok(WorkOutcome::NotComplete(
+		retry(db, &lease, error, false).await?,
+	))
 }
 
 pub(crate) async fn choose_source(db: &mut PgConnection, id: &str) -> Result<Option<String>> {

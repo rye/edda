@@ -118,48 +118,24 @@ impl AuthScope {
 		&self.commander_id
 	}
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Priority {
-	pub score: u32,
-	pub reasons: Vec<&'static str>,
-}
+/// Score of an operator pin. Scores rank background work: a higher score goes
+/// first and 100 is the highest. The SQL function `set_background_work` computes
+/// the same numbers.
+pub const PIN_SCORE: u32 = 100;
+
+/// Score of a system near the commander's confirmed position. It falls by up to 10
+/// with distance: from 75 to 65, or from 35 to 25 if the position is stale. A system
+/// outside `radius` light years, or at an unknown distance, scores 0.
 #[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,
 	reason = "the distance filter keeps the deliberately truncated penalty between 0 and 10"
 )]
 #[must_use]
-pub fn priority(
-	pinned: bool,
-	demanded: bool,
-	distance: Option<f64>,
-	stale: bool,
-	radius: f64,
-) -> Priority {
-	if pinned {
-		return Priority {
-			score: 100,
-			reasons: vec!["operator_pin"],
-		};
-	}
-	if demanded {
-		return Priority {
-			score: 90,
-			reasons: vec!["explicit_demand"],
-		};
-	}
-	match distance.filter(|d| d.is_finite() && *d >= 0.0 && *d <= radius) {
-		Some(d) => Priority {
-			score: (if stale { 35 } else { 75 }) - ((d / radius.max(1.0)) * 10.0) as u32,
-			reasons: vec![if stale {
-				"stale_confirmed_interest"
-			} else {
-				"confirmed_interest"
-			}],
-		},
-		None => Priority {
-			score: 0,
-			reasons: vec!["outside_interest"],
-		},
-	}
+pub fn interest_score(distance: Option<f64>, stale: bool, radius: f64) -> u32 {
+	distance
+		.filter(|d| d.is_finite() && *d >= 0.0 && *d <= radius)
+		.map_or(0, |d| {
+			(if stale { 35 } else { 75 }) - ((d / radius.max(1.0)) * 10.0) as u32
+		})
 }

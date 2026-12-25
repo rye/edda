@@ -4,15 +4,25 @@ mod common;
 mod policy;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use common::{Extract, body};
 use edd_cache::{
 	AuthScope, admit, configure, refresh_protection, set_pin, status, tick, update_interest,
 };
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
+use edd_ingestion::WorkOutcome;
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::Connection;
+
+async fn complete_work(db: &mut sqlx::PgConnection, worker: &str) -> Result<()> {
+	let outcome = edd_ingestion::run_one(db, worker).await?;
+	ensure!(
+		matches!(outcome, WorkOutcome::Complete(_)),
+		"work did not complete"
+	);
+	Ok(())
+}
 
 fn system(id: u64, x: f64, y: f64, bodies: &Value) -> Value {
 	json!({"system_address":id.to_string(),"name":format!("Synthetic {id}"),"position_ly":{"x":x,"y":y,"z":0},"bodies":bodies,"observed_at":"2026-01-01T00:00:00Z","provider":"edsm"})
@@ -313,7 +323,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	)
 	.await?;
 	ensure!(admitted.status == "accepted");
-	ensure!(edd_ingestion::run_one(&mut db, "rehydrate-worker").await?["state"] == "complete");
+	complete_work(&mut db, "rehydrate-worker").await?;
 	ensure!(
 		count(
 			&mut db,
@@ -386,8 +396,7 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 			&edd_ingestion::PreparedSource::inspect(&full.0)?,
 		)
 		.await?;
-		let processed = edd_ingestion::run_one(&mut db, "pipeline-worker").await?;
-		ensure!(processed["state"] == "complete");
+		complete_work(&mut db, "pipeline-worker").await?;
 		tick(&mut db).await?;
 		if id == 42 {
 			ensure!(
@@ -427,10 +436,9 @@ async fn independently_prepared_systems_progress_without_full_region_source() ->
 		&edd_ingestion::PreparedSource::inspect(&updated.0)?,
 	)
 	.await?;
-	ensure!(
-		edd_ingestion::run_one(&mut db, "pipeline-worker").await?["state"] == "complete",
-		"new prepared source did not reopen active demand"
-	);
+	complete_work(&mut db, "pipeline-worker")
+		.await
+		.context("new prepared source did not reopen active demand")?;
 	let body = edd_catalog::read::read_body(
 		&mut db,
 		&edd_catalog::read::SystemSelector::Address {

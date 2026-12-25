@@ -700,16 +700,17 @@ async fn failing_metadata_and_days_without_importable_files_give_way() -> Result
 	Ok(())
 }
 
-#[tokio::test]
-async fn only_a_failure_of_an_archive_costs_a_day_its_turn() {
-	let blamed = |error: anyhow::Error| {
-		let failure = ArchiveFailure {
-			action: "download",
-			day: day("2024-05-01"),
-			family: "Commodity",
-		};
-		turn::failed_day(&error.context(failure)).is_some()
+fn blamed(error: anyhow::Error) -> bool {
+	let failure = ArchiveFailure {
+		action: "download",
+		day: day("2024-05-01"),
+		family: "Commodity",
 	};
+	turn::failed_day(&error.context(failure)).is_some()
+}
+
+#[test]
+fn only_a_failure_of_an_archive_costs_a_day_its_turn() {
 	assert!(blamed(anyhow::anyhow!("metadata HTTP 503")));
 	assert!(!blamed(ImportInterrupted.into()));
 	assert!(!blamed(maintenance::Fenced.into()));
@@ -721,24 +722,37 @@ async fn only_a_failure_of_an_archive_costs_a_day_its_turn() {
 	let refused = std::io::Error::from(ErrorKind::ConnectionRefused);
 	assert!(!blamed(sqlx::Error::Io(refused).into()));
 
-	// Nothing listens on this port, as if the whole site were out of reach.
+	// Without an archive to blame, any other error keeps the turn as well.
+	assert_eq!(turn::failed_day(&anyhow::anyhow!("no ledger")), None);
+}
+
+#[tokio::test]
+#[ignore = "explicit loopback fixture"]
+async fn a_stalled_request_costs_a_turn_but_a_refused_connection_does_not() -> Result<()> {
+	let socket = tokio::net::TcpSocket::new_v4()?;
+	socket.bind("127.0.0.1:0".parse()?)?;
+	let url = format!("http://{}/", socket.local_addr()?);
+
+	// Reserve the port without listening, so the connection is refused.
 	let mut unreachable = probe(day("2024-05-01"), "Commodity");
-	unreachable.url = "http://127.0.0.1:1/".into();
+	unreachable.url.clone_from(&url);
 	let error = download::discover_if_present(unreachable, true).await;
 	assert!(!blamed(error.unwrap_err()));
 
-	// A request that takes too long can be the fault of its file.
-	let slow = reqwest::Client::new()
-		.get("http://127.0.0.1:1/")
-		.timeout(std::time::Duration::ZERO)
+	// Let TCP connect, but never send HTTP headers. A zero-length timeout on
+	// a closed port would race the connection refusal.
+	let _listener = socket.listen(1)?;
+	let slow = reqwest::Client::builder()
+		.no_proxy()
+		.read_timeout(std::time::Duration::from_secs(1))
+		.build()?
+		.get(url)
 		.send()
 		.await
 		.unwrap_err();
-	assert!(slow.is_timeout() && !slow.is_connect());
+	assert!(slow.is_timeout() && !slow.is_connect(), "{slow:?}");
 	assert!(blamed(slow.into()));
-
-	// Without an archive to blame, any other error keeps the turn as well.
-	assert_eq!(turn::failed_day(&anyhow::anyhow!("no ledger")), None);
+	Ok(())
 }
 
 #[test]

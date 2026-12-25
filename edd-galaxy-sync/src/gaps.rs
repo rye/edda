@@ -1,6 +1,10 @@
 use crate::{
-	ImportInterrupted, ImportMode, ResourceGuard, archive_probe, archive_url, db, download,
-	import_signals, import_with_shutdown, scope::Scope, storage::lock,
+	ARCHIVES, ImportInterrupted, ImportMode, ResourceGuard, StorageLimit, archive_probe,
+	archive_url_in, db, download,
+	import_hold::{self, Hold},
+	import_signals, import_with_shutdown, maintenance,
+	scope::Scope,
+	storage::lock,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -8,12 +12,13 @@ use edd_galaxy::{ArchiveNeeds, archive_family_needs};
 use edd_galaxy_model::eddn::{self, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 use std::{
 	collections::{BTreeSet, HashSet},
 	fs::{self, File},
 	io::{BufRead, BufReader, ErrorKind},
 	path::Path,
+	pin::Pin,
 };
 
 #[derive(Deserialize)]
@@ -236,6 +241,8 @@ fn day_status(
 }
 
 pub struct FillOptions {
+	/// Decides which days are over and finalized.
+	pub now: DateTime<Utc>,
 	pub max_days: u8,
 	pub from: Option<NaiveDate>,
 	pub reserve_bytes: u64,
@@ -353,24 +360,146 @@ fn retain_download(cache: &Path, keep: Option<&str>) -> Result<()> {
 	Ok(())
 }
 
+/// Where archives come from, and the clock that makes them eligible.
+#[derive(Clone)]
+pub(crate) struct Source {
+	pub(crate) base: String,
+	pub(crate) loopback: bool,
+	pub(crate) now: fn() -> DateTime<Utc>,
+}
+
+impl Default for Source {
+	fn default() -> Self {
+		Self {
+			base: ARCHIVES.into(),
+			loopback: false,
+			now: Utc::now,
+		}
+	}
+}
+
+/// What a run did so far. A failure keeps it.
+#[derive(Default)]
+struct Report {
+	completed: usize,
+	probed: usize,
+	pending: Vec<Value>,
+	deferred: Vec<Value>,
+	invalid_lines: u64,
+	has_receipt_history: bool,
+	/// Days with a gap.
+	days: BTreeSet<NaiveDate>,
+	/// The receipts, once they are read.
+	filled: Option<Receipts>,
+	/// What kept the remaining archives from being imported.
+	hold: Option<Hold>,
+}
+
+impl Report {
+	fn read_history(&mut self, root: &Path, now: DateTime<Utc>) -> Result<()> {
+		let history = read_gaps(root, now)?.unwrap_or_default();
+		self.days = gap_days(&history.gaps, now);
+		self.invalid_lines = history.invalid_lines;
+		self.has_receipt_history = history.has_receipt_history;
+		Ok(())
+	}
+
+	fn value(&self) -> Value {
+		json!({
+			"completed_artifacts":self.completed,
+			"pending_archives":self.pending,
+			"probed_archives":self.probed,
+			"invalid_capture_event_lines":self.invalid_lines,
+			"has_receipt_history":self.has_receipt_history,
+			"deferred_archives":self.deferred,
+		})
+	}
+}
+
 pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions) -> Result<()> {
-	let report = fill_at(
+	let shutdown = std::pin::pin!(import_signals()?);
+	let mut report = Report::default();
+	fill_from(
+		&Source::default(),
 		guard,
 		url,
 		options,
-		Utc::now(),
+		shutdown,
+		&mut report,
+	)
+	.await?;
+	println!("{}", json!({"archive_gap_fill":report.value()}));
+	Ok(())
+}
+
+/// One pass of scheduled maintenance, which fills at most one importable day
+/// under the lease and the import hold. The report also tells what a failed
+/// pass did, and the next pass takes up what is left.
+pub(crate) async fn recover(
+	source: &Source,
+	guard: &ResourceGuard,
+	url: Option<&str>,
+	(reserve_bytes, max_record_bytes): (u64, usize),
+	shutdown: Shutdown<'_>,
+) -> (Value, Result<()>) {
+	let now = (source.now)();
+	let mut report = Report::default();
+	let result = async {
+		let root = &guard.root;
+		report.read_history(root, now)?;
+		if report.days.range(..finalized_before(now)).next().is_none() {
+			return Ok(());
+		}
+		report.hold = import_hold::current(root, Utc::now())?;
+		if report.hold.is_some() {
+			return Ok(());
+		}
+		// Without room for an import there is no reason to ask for archives.
+		guard.check(&StorageLimit::load(root)?)?;
+		let options = FillOptions {
+			now,
+			max_days: 1,
+			from: None,
+			reserve_bytes,
+			max_record_bytes,
+		};
+		fill_from(source, guard, url, options, shutdown, &mut report).await
+	}
+	.await;
+	let mut value = report.value();
+	value["at"] = json!(now);
+	value["pending_days"] = json!(day_status(report.days, report.filled.as_ref(), now).1);
+	value["import_hold"] = json!(report.hold);
+	value["error"] = json!(result.as_ref().err().map(|error| format!("{error:#}")));
+	(value, result)
+}
+
+async fn fill_from(
+	source: &Source,
+	guard: &ResourceGuard,
+	url: Option<&str>,
+	options: FillOptions,
+	shutdown: Shutdown<'_>,
+	report: &mut Report,
+) -> Result<()> {
+	fill_at(
+		guard,
+		url,
+		options,
 		async |day, family| {
-			download::discover_if_present(archive_probe(day, archive_url(day, family)), false).await
+			let probe = archive_probe(day, archive_url_in(&source.base, day, family));
+			download::discover_if_present(probe, source.loopback).await
 		},
 		async |cache, artifact, reserve, shutdown| {
-			download::fetch(cache, artifact, reserve, false, shutdown)
+			let policy = (source.loopback, guard.hosted);
+			download::fetch_with_policy(cache, artifact, reserve, policy, shutdown)
 				.await
 				.map(|_| ())
 		},
+		shutdown,
+		report,
 	)
-	.await?;
-	println!("{report}");
-	Ok(())
+	.await
 }
 
 /// Moves the archives that the tables have no place for to the pending ones.
@@ -386,57 +515,96 @@ fn leave_unstorable(work: &mut ArchiveWork) {
 	});
 }
 
-type Shutdown<'a> = std::pin::Pin<&'a mut dyn Future<Output = std::io::Result<()>>>;
+pub(crate) type Shutdown<'a> = Pin<&'a mut dyn Future<Output = std::io::Result<()>>>;
 
-async fn fill_at(
-	guard: &ResourceGuard,
-	url: Option<&str>,
-	options: FillOptions,
-	now: DateTime<Utc>,
-	probe: impl AsyncFnMut(NaiveDate, &'static str) -> Result<Option<download::Artifact>>,
-	mut fetch: impl AsyncFnMut(&Path, &download::Artifact, u64, Shutdown<'_>) -> Result<()>,
-) -> Result<Value> {
-	let root = &guard.root;
-	let _local_lock = lock(root, "gap-fill.lock")?;
-	let shutdown = import_signals()?;
-	tokio::pin!(shutdown);
-	let scope_hash = Scope::load(root)?.intake();
-	let history = read_gaps(root, now)?.unwrap_or_default();
-	let days = gap_days(&history.gaps, now);
+/// Does `work` unless a signal, or the loss of the lease, comes first.
+async fn unless_stopped<T>(
+	mut shutdown: Shutdown<'_>,
+	work: impl Future<Output = Result<T>>,
+) -> Result<T> {
+	tokio::select! {
+		biased;
+		signal = &mut shutdown => {
+			signal?;
+			Err(ImportInterrupted.into())
+		}
+		result = work => result,
+	}
+}
+
+/// Connects, and keeps other runs for the same scope out until it disconnects.
+async fn claim(url: Option<&str>, scope_hash: &str) -> Result<(PgConnection, Receipts)> {
 	let mut connection = db(url).await?;
 	let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
 		.bind(format!("edda archive gaps:{scope_hash}"))
 		.fetch_one(&mut connection)
 		.await?;
 	ensure!(locked, "another archive gap fill is running for this scope");
-	let filled = receipts(&mut connection, &scope_hash)
+	let filled = receipts(&mut connection, scope_hash)
 		.await?
 		.context("archive receipt ledger missing; apply the galaxy migration")?;
-	let mut work = tokio::select! {
-		biased;
-		signal = &mut shutdown => {
-			signal?;
-			return Err(ImportInterrupted.into());
-		}
-		work = discover_work(days, finalized_before(now), &filled, &options, probe) => work?,
-	};
+	Ok((connection, filled))
+}
+
+async fn fill_at(
+	guard: &ResourceGuard,
+	url: Option<&str>,
+	options: FillOptions,
+	probe: impl AsyncFnMut(NaiveDate, &'static str) -> Result<Option<download::Artifact>>,
+	mut fetch: impl AsyncFnMut(&Path, &download::Artifact, u64, Shutdown<'_>) -> Result<()>,
+	mut shutdown: Shutdown<'_>,
+	report: &mut Report,
+) -> Result<()> {
+	let root = &guard.root;
+	let _local_lock = lock(root, "gap-fill.lock")?;
+	let scope_hash = Scope::load(root)?.intake();
+	report.read_history(root, options.now)?;
+	let (mut connection, filled) =
+		unless_stopped(shutdown.as_mut(), claim(url, &scope_hash)).await?;
+	let filled = report.filled.insert(filled);
+	let mut work = unless_stopped(
+		shutdown.as_mut(),
+		discover_work(
+			report.days.clone(),
+			finalized_before(options.now),
+			filled,
+			&options,
+			probe,
+		),
+	)
+	.await?;
 	let cache = root.join("gap-archives");
 	leave_unstorable(&mut work);
-	let count = work.archives.len();
-	let mut deferred = Vec::new();
+	report.probed = work.probed;
+	report.pending = work.pending;
+	// Only scheduled maintenance has a lease, a status row and an import hold.
+	let fence = guard.fence.as_ref();
 	for (day, family, artifact) in work.archives {
 		let id = artifact.id();
 		retain_download(&cache, Some(&id))?;
-		guard.check(&crate::StorageLimit::load(root)?)?;
+		guard.check(&StorageLimit::load(root)?)?;
 		crate::budget::ensure_import(root, &artifact)?;
-		crate::budget::Monitor::load(root)?
-			.check(&mut connection)
-			.await?;
+		unless_stopped(shutdown.as_mut(), async {
+			crate::budget::Monitor::load(root)?
+				.check(&mut connection)
+				.await?;
+			maintenance::artifact_status(url, fence, &artifact, "downloading", None).await
+		})
+		.await?;
 		let slot = cache.join(&id);
 		fs::create_dir_all(slot.join("artifacts"))?;
 		fetch(&slot, &artifact, options.reserve_bytes, shutdown.as_mut())
 			.await
 			.with_context(|| format!("download {day} {family} archive"))?;
+		if fence.is_some() {
+			report.hold = import_hold::current(root, Utc::now())?;
+			if report.hold.is_some() {
+				// The next pass goes on with this download.
+				return Ok(());
+			}
+			let status = maintenance::artifact_status(url, fence, &artifact, "importing", None);
+			unless_stopped(shutdown.as_mut(), status).await?;
+		}
 		let (interrupted, outcome) = import_with_shutdown(
 			root,
 			url,
@@ -446,12 +614,16 @@ async fn fill_at(
 			ImportMode::Gap {
 				artifact_root: &slot,
 			},
-			&mut shutdown,
+			shutdown.as_mut(),
 		)
 		.await
 		.with_context(|| format!("import {day} {family} archive"))?;
 		if interrupted {
 			return Err(ImportInterrupted.into());
+		}
+		let mut receipt = connection.begin().await?;
+		if let Some(fence) = fence {
+			fence.check(&mut receipt).await?;
 		}
 		sqlx::query("INSERT INTO edda_galaxy.archive_receipt (scope_hash,day,family,artifact_id,duplicate_messages) VALUES ($1,$2,$3,$4,$5)")
 			.bind(&scope_hash)
@@ -459,22 +631,19 @@ async fn fill_at(
 			.bind(family)
 			.bind(id)
 			.bind(i64::try_from(outcome.duplicates)?)
-			.execute(&mut connection)
+			.execute(&mut *receipt)
 			.await?;
+		receipt.commit().await?;
+		report.completed += 1;
+		filled.insert((day, family.into()));
 		if archive_family_needs(family) != ArchiveNeeds::Nothing && outcome.deferred > 0 {
-			deferred.push(json!({"day":day,"family":family,"deferred_messages":outcome.deferred}));
+			report
+				.deferred
+				.push(json!({"day":day,"family":family,"deferred_messages":outcome.deferred}));
 		}
 		fs::remove_dir_all(slot)?;
 	}
-	retain_download(&cache, None)?;
-	Ok(json!({"archive_gap_fill":{
-		"completed_artifacts":count,
-		"pending_archives":work.pending,
-		"probed_archives":work.probed,
-		"invalid_capture_event_lines":history.invalid_lines,
-		"has_receipt_history":history.has_receipt_history,
-		"deferred_archives":deferred,
-	}}))
+	retain_download(&cache, None)
 }
 
 #[cfg(test)]

@@ -37,7 +37,7 @@ pub(crate) struct Hold {
 
 /// The hold in force at `now`. An unreadable file is an error, so it cannot let
 /// an import start.
-fn current(root: &Path, now: DateTime<Utc>) -> Result<Option<Hold>> {
+pub(crate) fn current(root: &Path, now: DateTime<Utc>) -> Result<Option<Hold>> {
 	let path = root.join(FILE);
 	if !path.try_exists()? {
 		return Ok(None);

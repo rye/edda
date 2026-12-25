@@ -138,8 +138,13 @@ if [ -n "${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
 		die "MAINTAIN_RETAIN_COMPLETED_PER_TIER must be at least 1"
 	set -- "$@" --retain-completed-per-tier "$MAINTAIN_RETAIN_COMPLETED_PER_TIER"
 fi
+case "${MAINTAIN_FILL_GAPS:-0}" in
+	0) MAINTAIN_FILL_GAPS=;;
+	1) set -- "$@" --fill-gaps;;
+	*) die "MAINTAIN_FILL_GAPS must be 0 or 1";;
+esac
 [ -r "${MAINTAIN_BUDGET_MANIFEST:-$MANIFEST}" ] || die "A full compressed dump manifest is required for configure-budget"
-if [ -n "${MAINTAIN_BOOTSTRAP:-}${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
+if [ -n "${MAINTAIN_BOOTSTRAP:-}${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}$MAINTAIN_FILL_GAPS" ]; then
 	help=$("$EDDINGTON" galaxy maintain --help) || die "Cannot read maintain help from $EDDINGTON"
 fi
 if [ -n "${MAINTAIN_BOOTSTRAP:-}" ]; then
@@ -149,6 +154,10 @@ fi
 if [ -n "${MAINTAIN_RETAIN_COMPLETED_PER_TIER:-}" ]; then
 	printf '%s\n' "$help" | grep -Eq '(^|[[:space:]])--retain-completed-per-tier([[:space:]=]|$)' ||
 		die "MAINTAIN_RETAIN_COMPLETED_PER_TIER requires a binary supporting maintain --retain-completed-per-tier"
+fi
+if [ -n "$MAINTAIN_FILL_GAPS" ]; then
+	printf '%s\n' "$help" | grep -Eq '(^|[[:space:]])--fill-gaps([[:space:]=]|$)' ||
+		die "MAINTAIN_FILL_GAPS requires a binary supporting maintain --fill-gaps"
 fi
 mkdir -p tmp
 export TMPDIR="$RUN_ROOT/tmp"

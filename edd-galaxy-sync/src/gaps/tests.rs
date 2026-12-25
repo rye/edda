@@ -19,6 +19,7 @@ fn capture_at(root: &Path, kind: &str, at: DateTime<Utc>) -> Result<()> {
 
 fn options() -> FillOptions {
 	FillOptions {
+		now: instant("2024-05-02T03:00:00Z"),
 		max_days: 7,
 		from: None,
 		reserve_bytes: 0,
@@ -408,6 +409,146 @@ fn bounds_gap_download_retention_without_touching_manual_archives() -> Result<()
 	Ok(())
 }
 
+/// Whatever asks for an archive or the database in these passes fails.
+async fn recover_offline(
+	root: &Path,
+	now: fn() -> DateTime<Utc>,
+	reserve: u64,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+) -> (Value, Result<()>) {
+	let source = Source {
+		base: "not a URL".into(),
+		loopback: false,
+		now,
+	};
+	let guard = ResourceGuard {
+		root: root.into(),
+		database_volume: None,
+		reserve,
+		reporting: crate::reporting::Config::default(),
+		fence: None,
+		hosted: true,
+	};
+	let url = Some("not a database");
+	let shutdown = std::pin::pin!(shutdown);
+	recover(&source, &guard, url, (0, 4096), shutdown).await
+}
+
+#[tokio::test]
+async fn a_scheduled_pass_asks_for_nothing_until_a_gap_is_finalized() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let root = directory.path();
+	crate::init(root)?;
+	crate::configure_scope(root)?;
+	let early = || instant("2024-05-02T01:59:59Z");
+	let ready = || instant("2024-05-02T02:00:00Z");
+
+	let (report, result) = recover_offline(root, ready, 0, std::future::pending()).await;
+	result?;
+	assert_eq!(report["pending_days"], json!([]), "no capture log");
+	capture(root, "capture_receipt", "2024-05-01T02:00:00Z")?;
+	let (report, result) = recover_offline(root, ready, 0, std::future::pending()).await;
+	result?;
+	assert_eq!(report["pending_days"], json!([]), "no interruption");
+
+	capture(root, "capture_stop", "2024-05-01T03:00:00Z")?;
+	capture(root, "capture_receipt", "2024-05-01T09:00:00Z")?;
+	let (report, result) = recover_offline(root, early, 0, std::future::pending()).await;
+	result?;
+	assert_eq!(report["pending_days"][0]["day"], "2024-05-01");
+	assert_eq!(report["probed_archives"], 0);
+	assert_eq!(report["error"], Value::Null);
+
+	// The same gap is picked up once its day is finalized.
+	let (report, result) = recover_offline(root, ready, 0, std::future::pending()).await;
+	assert!(result.is_err());
+	assert!(report["error"].is_string());
+	assert_eq!(report["pending_days"][0]["day"], "2024-05-01");
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_scheduled_pass_honors_the_hold_the_storage_guard_and_shutdown() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let root = directory.path();
+	crate::init(root)?;
+	crate::configure_scope(root)?;
+	for (kind, at) in [
+		("capture_receipt", "2024-05-01T02:00:00Z"),
+		("capture_stop", "2024-05-01T03:00:00Z"),
+		("capture_receipt", "2024-05-01T09:00:00Z"),
+	] {
+		capture(root, kind, at)?;
+	}
+	let now = || instant("2024-05-02T03:00:00Z");
+
+	let (report, result) = recover_offline(root, now, u64::MAX, std::future::pending()).await;
+	assert!(crate::is_clean_import_stop(&result.unwrap_err()));
+	assert_eq!(report["probed_archives"], 0);
+
+	let (_, result) = recover_offline(root, now, 0, std::future::ready(Ok(()))).await;
+	assert!(crate::import_interrupted(&result.unwrap_err()));
+	let lost = std::future::ready(Err(std::io::Error::other("lease lost")));
+	let (report, result) = recover_offline(root, now, 0, lost).await;
+	assert!(!crate::import_interrupted(&result.unwrap_err()));
+	assert_eq!(report["error"], "lease lost");
+
+	let hold = Hold {
+		reason: "compare first".into(),
+		since: Utc::now(),
+		until: Utc::now() + Duration::hours(1),
+	};
+	crate::atomic(&root.join("import-hold.json"), &hold)?;
+	let (report, result) = recover_offline(root, now, 0, std::future::pending()).await;
+	result?;
+	assert_eq!(report["import_hold"]["reason"], "compare first");
+	assert_eq!(report["pending_days"][0]["day"], "2024-05-01");
+	Ok(())
+}
+
+#[tokio::test]
+async fn a_scheduled_pass_takes_the_oldest_importable_day() -> Result<()> {
+	let days = ["2024-05-01", "2024-05-02", "2024-05-03"].map(day);
+	let one_day = FillOptions {
+		max_days: 1,
+		..options()
+	};
+	let mut filled = Receipts::new();
+	for expected in days {
+		let work = discover_work(
+			days.into(),
+			day("2024-05-04"),
+			&filled,
+			&one_day,
+			async |day, family| Ok(Some(probe(day, family))),
+		)
+		.await?;
+		assert!(work.archives.iter().all(|&(day, _, _)| day == expected));
+		assert_eq!(work.probed, work.archives.len());
+		filled.extend(work.archives.iter().map(|&(d, f, _)| (d, f.to_owned())));
+	}
+	let work = discover_work(
+		days.into(),
+		day("2024-05-04"),
+		&filled,
+		&one_day,
+		async |_, _| anyhow::bail!("nothing is left to ask for"),
+	)
+	.await?;
+	assert!(work.archives.is_empty());
+	Ok(())
+}
+
+#[test]
+fn archives_come_from_the_public_site_unless_a_test_replaces_it() {
+	let source = Source::default();
+	assert!(!source.loopback);
+	assert_eq!(
+		archive_url_in(&source.base, day("2024-05-01"), "Commodity"),
+		"https://edgalaxydata.space/EDDN/2024-05/Commodity-2024-05-01.jsonl.bz2"
+	);
+}
+
 #[cfg(unix)]
 mod postgres {
 	use super::*;
@@ -512,16 +653,18 @@ mod postgres {
 		let guard = galaxy.guard.clone();
 		let url = galaxy.url.clone();
 		let run = async || -> Result<Value> {
-			let report = fill_at(
+			let mut report = Report::default();
+			fill_at(
 				&guard,
 				Some(&url),
 				options(),
-				instant("2024-05-02T03:00:00Z"),
 				async |date, family| Ok(fixture.probe(date, family)),
 				async |cache, artifact, _, _| fixture.fetch(cache, artifact),
+				std::pin::pin!(std::future::pending()),
+				&mut report,
 			)
 			.await?;
-			Ok(report["archive_gap_fill"].clone())
+			Ok(report.value())
 		};
 		let is_location = |pending: &&Value| pending["family"] == "Journal.Location";
 		let report = run().await?;

@@ -19,20 +19,20 @@ use std::{
 };
 use uuid::Uuid;
 pub(crate) struct Store {
-	pub(crate) dir: PathBuf,
-	pub(crate) _lock: File,
-	pub(crate) collector_id: String,
+	dir: PathBuf,
+	_lock: File,
+	collector_id: String,
 	pub(crate) stream_id: Option<String>,
-	pub(crate) sequences: BTreeMap<u64, RecordIndex>,
-	pub(crate) cached_batch: Option<(PathBuf, Vec<StoredRecord>)>,
+	sequences: BTreeMap<u64, RecordIndex>,
+	cached_batch: Option<(PathBuf, Vec<StoredRecord>)>,
 	pub(crate) failed: bool,
 	#[cfg(test)]
 	pub(crate) fail_after_commit: bool,
-	pub(crate) events: HashMap<String, u64>,
+	events: HashMap<String, u64>,
 	pub(crate) received_through: u64,
 	pub(crate) projection: Projection,
 	pub(crate) journal_indexes: crate::journal_indexes::Indexes,
-	pub(crate) event_hub: Option<Hub>,
+	event_hub: Option<Hub>,
 	pub(crate) event_startup_sequence: u64,
 }
 

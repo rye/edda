@@ -608,7 +608,7 @@ async fn invalid_subscriptions_are_refused() {
 		request[key] = value;
 		assert_eq!(code(fixture.push().subscribe(request).await), -32602);
 	}
-	fixture.push().store().connected = false;
+	fixture.push().store().disconnected(false);
 	assert_eq!(code(fixture.push().subscribe(once()).await), -32000);
 	assert!(fixture.sent.lock().unwrap().is_empty());
 }
@@ -700,7 +700,7 @@ async fn one_server_lists_tools_and_events() {
 	let push = Arc::new(fixture.push.take().unwrap());
 	let bridge = Bridge {
 		base: "http://127.0.0.1:1".parse().unwrap(),
-		token: Arc::new("reader".into()),
+		token: crate::test_token("reader"),
 		http: reqwest::Client::new(),
 		slots: Arc::new(tokio::sync::Semaphore::new(1)),
 		catalog: None,

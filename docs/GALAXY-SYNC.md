@@ -715,7 +715,10 @@ at byte zero, verifies the pinned input and skips committed batches. Never
 substitute another snapshot for the pin. If the source changed, preserve the
 database and queue until the original input can be recovered or a fresh rebuild
 has been arranged. A completed mirror resumes normal maintenance without
-fetching the full snapshot. A pre-existing manual load needs the handoff below.
+fetching the full snapshot. Once the queue is open, a finished mirror can
+resume maintenance while EDDN reconnects. A first load waits for a live
+subscription. On shutdown the listener drains accepted messages before exit.
+A pre-existing manual load needs the handoff below.
 
 ## Hand off an existing full stdin load
 

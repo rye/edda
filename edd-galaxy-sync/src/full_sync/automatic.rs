@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 pub(super) const STREAM_PIN: &str = "full-stream.json";
+const PENDING: &str = "full-stream.pending.json";
 const RECEIPT: &str = "verified-stream.json";
 
 #[derive(Serialize, Deserialize)]
@@ -33,18 +34,22 @@ impl Verified {
 	}
 }
 
-async fn pin_source(
+pub(super) async fn pin_source(
 	db: &mut PgConnection,
 	root: &Path,
 	settings: &maintenance::Settings,
 	intake: String,
 ) -> Result<Pin> {
 	let path = root.join(STREAM_PIN);
+	let pending = root.join(PENDING);
 	let schema: bool = sqlx::query_scalar("SELECT to_regnamespace('galaxy') IS NOT NULL")
 		.fetch_one(&mut *db)
 		.await?;
-	if path.try_exists()? {
-		let pin: Pin = load(&path)?;
+	// Streaming starts only after the claim commits and the pin is promoted.
+	// A pending pin without a schema therefore has no batches to recover.
+	let committed = path.try_exists()?;
+	if committed || (schema && pending.try_exists()?) {
+		let pin: Pin = load(if committed { &path } else { &pending })?;
 		ensure!(
 			pin.intake == intake
 				&& pin.manifest.url == settings.full_url
@@ -56,6 +61,10 @@ async fn pin_source(
 			"pinned database is missing; restore its database and state directory together"
 		);
 		store::bind(db, &pin.identity()?, false).await?;
+		if !committed {
+			fs::rename(pending, path)?;
+			storage::sync_dir(root)?;
+		}
 		return Ok(pin);
 	}
 	ensure!(
@@ -94,8 +103,10 @@ async fn pin_source(
 		created_at,
 	};
 	store::bind(&mut tx, &pin.identity()?, true).await?;
-	atomic(&path, &pin)?;
+	atomic(&pending, &pin)?;
 	tx.commit().await?;
+	fs::rename(pending, path)?;
+	storage::sync_dir(root)?;
 	Ok(pin)
 }
 
@@ -196,6 +207,10 @@ pub(super) async fn baseline(
 		);
 		receipt
 	} else {
+		ensure!(
+			!spansh_chain::State::exists(root)? && storage::ack(root)? == 0,
+			"missing stream seal for an active mirror. Restore the matching database and state directory"
+		);
 		let receipt = stream(db, &pin, guard, url, settings).await?;
 		store::check_stdin(db, receipt.batches).await?;
 		atomic(&path, &receipt)?;
@@ -205,9 +220,17 @@ pub(super) async fn baseline(
 	Ok((pin, verified.batches, Some(verified.observed)))
 }
 
-async fn stopped(mut rx: watch::Receiver<bool>) -> io::Result<()> {
-	let _ = rx.wait_for(|v| *v).await;
-	Ok(())
+// The listener calls this again during drain. Consume each notification
+// exactly once, or a graceful stop would also act as a forced interrupt.
+pub(super) async fn stopped(rx: &mut watch::Receiver<bool>) -> io::Result<()> {
+	rx.changed().await.map_err(io::Error::other)
+}
+
+pub(super) fn setup_failure(error: anyhow::Error, drain: Result<()>) -> anyhow::Error {
+	if let Err(failure) = drain {
+		eprintln!("EDDN capture also failed while draining: {failure:#}");
+	}
+	error
 }
 
 pub(crate) async fn run(mut guard: ResourceGuard, url: Option<String>) -> Result<()> {
@@ -217,31 +240,37 @@ pub(crate) async fn run(mut guard: ResourceGuard, url: Option<String>) -> Result
 		.as_ref()
 		.context("specify --database-volume for the PostgreSQL filesystem")?;
 	guard.database_volume = Some(fs::canonicalize(volume)?);
+	let _owner = initialize(&guard)?;
+	let settings = maintenance::Settings {
+		root: guard.root.clone(),
+		reserve_bytes: guard.reserve,
+		..Default::default()
+	};
+	let config = edd_eddn::Config {
+		spool_root: guard.root.clone(),
+		reserve_bytes: guard.reserve,
+		..Default::default()
+	};
+	supervise(guard, url, settings, config, crate::import_signals()?).await
+}
+
+pub(super) fn initialize(guard: &ResourceGuard) -> Result<fs::File> {
 	let root = &guard.root;
 	fs::create_dir_all(root)?;
-	let _owner = lock(root, "full-sync.lock").context("another full sync owns the root")?;
-	check_budget(&guard)?;
+	let owner = lock(root, "full-sync.lock").context("another full sync owns the root")?;
+	check_budget(guard)?;
 	ensure!(
 		!root.join(PIN).try_exists()? && !root.join("baseline-manifest.json").try_exists()?,
 		"existing stdin setup; use handoff after verifying the load"
 	);
 	ensure!(
-		!root.join(STREAM_PIN).try_exists()? || spool::exists(root)?,
+		!(root.join(STREAM_PIN).try_exists()? || root.join(PENDING).try_exists()?)
+			|| spool::exists(root)?,
 		"restore the missing full-sync queue"
 	);
 	init(root)?;
 	configure_scope(root)?;
-	let settings = maintenance::Settings {
-		root: root.clone(),
-		reserve_bytes: guard.reserve,
-		..Default::default()
-	};
-	let config = edd_eddn::Config {
-		spool_root: root.clone(),
-		reserve_bytes: guard.reserve,
-		..Default::default()
-	};
-	supervise(guard, url, settings, config, crate::import_signals()?).await
+	Ok(owner)
 }
 
 pub(super) async fn supervise(
@@ -254,16 +283,29 @@ pub(super) async fn supervise(
 	let (max, reserve) = (config.queue_bytes, config.reserve_bytes);
 	let listener = edd_eddn::Listener::new(config)?;
 	let status = listener.status();
-	let (tx, rx) = watch::channel(false);
+	let (tx, mut rx) = watch::channel(false);
+	let (opened, ready) = tokio::sync::oneshot::channel();
+	let mut opened = Some(opened);
 	let mut shutdown = std::pin::pin!(shutdown);
 	let mut capture = std::pin::pin!(listener.run(
-		move |l| spool::Queue::open_locked(l, max, reserve),
-		async move || stopped(rx.clone()).await,
+		move |l| {
+			let queue = spool::Queue::open_locked(l, max, reserve)?;
+			if let Some(signal) = opened.take() {
+				let _ = signal.send(());
+			}
+			Ok(queue)
+		},
+		async move || stopped(&mut rx).await,
 	));
 	let start = async {
-		eprintln!("Waiting for the EDDN subscription before starting full sync");
-		while !status.snapshot().connected {
-			tokio::time::sleep(Duration::from_millis(100)).await;
+		ready.await.context("EDDN capture did not open its queue")?;
+		// A finished mirror can drain the queue and reconcile rolling dumps
+		// during a network outage. A first load must wait for live capture.
+		if !guard.root.join(RECEIPT).try_exists()? || !spansh_chain::State::exists(&guard.root)? {
+			eprintln!("Waiting for the EDDN subscription before starting full sync");
+			while !status.snapshot().connected {
+				tokio::time::sleep(Duration::from_millis(100)).await;
+			}
 		}
 		prepare(&guard, &url, Input::Stream(&settings)).await
 	};
@@ -275,15 +317,14 @@ pub(super) async fn supervise(
 	};
 	if let Err(error) = result {
 		tx.send_replace(true);
-		capture.await?;
-		return Err(error);
+		return Err(setup_failure(error, capture.await));
 	}
 	eprintln!(
 		"Baseline finished. Starting live replay and rolling maintenance. Check status for gaps."
 	);
 	let config = maintenance::Config::cli(settings, Some(url), guard, false, false);
-	let stop = tx.subscribe();
-	let mut maintain = Box::pin(maintenance::run(config, stopped(stop)));
+	let mut stop = tx.subscribe();
+	let mut maintain = Box::pin(maintenance::run(config, stopped(&mut stop)));
 	tokio::select! {
 		signal = &mut shutdown => {
 			tx.send_replace(true);

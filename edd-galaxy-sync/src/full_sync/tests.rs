@@ -202,9 +202,8 @@ async fn full_sync_captures_loads_replays_and_reuses_the_sealed_snapshot() -> Re
 	);
 	let dir = tempfile::tempdir()?;
 	let root = dir.path();
-	init(root)?;
-	configure_scope(root)?;
 	let guard = guard(root);
+	let _owner = automatic::initialize(&guard)?;
 	// A test HTTP URL cannot be a production budget anchor.
 	budget::configure(root, &manifest(), vec![], 0, None, check_budget(&guard)?)?;
 	let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -244,7 +243,7 @@ async fn full_sync_captures_loads_replays_and_reuses_the_sealed_snapshot() -> Re
 		loop {
 			publisher.send(frame.clone().into()).await?;
 			tokio::time::sleep(Duration::from_millis(100)).await;
-			if storage::ack(root)? > 0 {
+			if storage::ack(root)? > 0 && root.join("maintenance.json").exists() {
 				break;
 			}
 		}
@@ -262,6 +261,9 @@ async fn full_sync_captures_loads_replays_and_reuses_the_sealed_snapshot() -> Re
 		tokio::try_join!(Box::pin(running), observe)
 	})
 	.await??;
+	let events = fs::read_to_string(root.join("capture-events.jsonl"))?;
+	assert!(events.contains("capture_stop"), "{events}");
+	assert!(!events.contains("capture_failed"), "{events}");
 	let receipt = root.join("verified-stream.json");
 	let first = fs::read(&receipt)?;
 	prepare(&guard, &url, Input::Stream(&settings)).await?;
@@ -340,27 +342,111 @@ async fn a_replayed_download_must_match_every_saved_batch() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let disk = Disk::new(dir.path().to_owned(), 1);
 	let options = database.options();
-	let first = record(1, "2026-12-10T21:59:00Z", 100).to_string();
-	let changed = record(1, "2026-12-10T21:59:00Z", 101).to_string();
+	let mut first = Vec::new();
+	for n in 1..=5000 {
+		writeln!(first, "{}", record(n, "2026-12-10T21:59:00Z", 100))?;
+	}
+	let mut whole = first.clone();
+	writeln!(whole, "{}", record(5001, "2026-12-10T21:59:00Z", 100))?;
+	let mut changed = whole.clone();
+	changed[0] = b' ';
 	let load = |bytes| edd_galaxy_store::load_pinned(&options, bytes, &disk, "fixture");
-	assert_eq!(load(first.as_bytes()).await?.systems, 1);
-	assert_eq!(load(first.as_bytes()).await?.skipped, 1);
+	assert_eq!(load(&first[..]).await?.systems, 5000);
+	let resumed = load(&whole[..]).await?;
+	assert_eq!(
+		(resumed.skipped, resumed.batches, resumed.systems),
+		(1, 1, 1)
+	);
 	assert!(
-		load(changed.as_bytes())
+		load(&changed[..])
 			.await
 			.unwrap_err()
 			.to_string()
 			.contains("differs")
 	);
 	assert!(
-		edd_galaxy_store::load(&options, first.as_bytes(), 1, 1, None)
+		edd_galaxy_store::load(&options, &first[..], 1, 1, None)
 			.await
 			.is_err()
 	);
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
 		.fetch_one(&mut db)
 		.await?;
-	assert_eq!(count, 1);
+	assert_eq!(count, 5001);
+	db.close().await?;
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+async fn stopping_capture_preserves_drain_and_the_original_error() -> Result<()> {
+	use futures_util::FutureExt;
+	let (tx, mut rx) = tokio::sync::watch::channel(false);
+	assert!(automatic::stopped(&mut rx).now_or_never().is_none());
+	tx.send_replace(true);
+	automatic::stopped(&mut rx).await?;
+	assert!(automatic::stopped(&mut rx).now_or_never().is_none());
+	let error = automatic::setup_failure(
+		crate::ImportInterrupted.into(),
+		Err(anyhow::anyhow!("secondary drain failure")),
+	);
+	assert!(error.is::<crate::ImportInterrupted>());
+	Ok(())
+}
+
+#[test]
+fn only_one_full_sync_can_initialize_a_root_with_enough_space() -> Result<()> {
+	let dir = tempfile::tempdir()?;
+	let mut guard = guard(dir.path());
+	guard.reserve = u64::MAX;
+	assert!(automatic::initialize(&guard).is_err());
+	assert!(!spool::exists(dir.path())?);
+	guard.reserve = 1;
+	let owner = automatic::initialize(&guard)?;
+	assert!(spool::exists(dir.path())?);
+	assert_eq!(Scope::load(dir.path())?, Scope::ALL);
+	assert!(
+		automatic::initialize(&guard)
+			.unwrap_err()
+			.to_string()
+			.contains("another full sync")
+	);
+	drop(owner);
+	automatic::initialize(&guard)?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "isolated PostgreSQL and loopback HTTP fixture"]
+async fn stream_claim_recovers_on_both_sides_of_commit() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	let _owner = automatic::initialize(&guard(root))?;
+	let intake = Scope::load(root)?.intake();
+	let settings = maintenance::Settings {
+		root: root.to_owned(),
+		full_url: format!("{}/full", serve(vec![1])?),
+		allow_loopback_http: true,
+		..Default::default()
+	};
+	let pending = root.join("full-stream.pending.json");
+	let path = root.join(automatic::STREAM_PIN);
+	// An interrupted claim can leave only a pending file. No load has started.
+	let mut trial = db.begin().await?;
+	let first = automatic::pin_source(&mut trial, root, &settings, intake.clone()).await?;
+	fs::rename(&path, &pending)?;
+	trial.rollback().await?;
+	let pin = automatic::pin_source(&mut db, root, &settings, intake.clone()).await?;
+	assert_ne!(first.id, pin.id);
+	assert!(!pending.exists());
+	// With a committed claim the same identity must be recovered.
+	fs::rename(&path, &pending)?;
+	let resumed = automatic::pin_source(&mut db, root, &settings, intake).await?;
+	assert_eq!(resumed.identity()?, pin.identity()?);
+	assert!(path.exists() && !pending.exists());
 	db.close().await?;
 	pg.stop().await?;
 	Ok(())

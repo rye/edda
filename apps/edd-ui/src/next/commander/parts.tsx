@@ -45,9 +45,12 @@ export function Trust({ of, dated, about }: { of: Named; dated?: boolean; about?
 export const Loaded = <Data, >({ read, lines, children }: { read: Read<Data>; lines?: number; children: (data: Data) => ReactNode }) =>
 	read.data ? <Fragment>{children(read.data)}</Fragment> : read.error ? <p className={styles.quiet}>Not available right now.</p> : <Loading lines={lines} />;
 
+/** An address that leads to a system, or undefined. */
+export const usable = (address: string | null | undefined) => address && validAddress(address) ? address : undefined;
+
 /** Ways from a system to the map and to the stations around it. An unknown address leads nowhere. */
 export function SystemLinks({ address, primary }: { address?: string | null; primary?: boolean }) {
-	if (!address || !validAddress(address)) return null;
+	if (!usable(address)) return null;
 	return <>
 		<ButtonLink look={primary ? "primary" : "plain"} icon="orbit" to="/explorer" search={{ system: address } as never}>Show on the map</ButtonLink>
 		<ButtonLink icon="store" to="/search" search={{ mode: "stations", system: address } as never}>Stations nearby</ButtonLink>

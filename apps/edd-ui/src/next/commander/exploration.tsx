@@ -4,13 +4,13 @@ import { Ago, Badge, ButtonLink, Empty, Facts, Hero, Icon, Panel, Planet, Stat, 
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { Survey, useSystemArt } from "./overview";
-import { Loaded, serviceSearch, SystemLinks, Trust } from "./parts";
+import { Loaded, serviceSearch, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
 import { amount, count, credits, plural, sentence, short, span } from "./words";
 
 export function Exploration() {
 	const unsold = useRead("unsold"), survey = useRead("survey"), targets = useRead("opportunities"), bodies = useRead("bodyContext");
-	const system = survey.data?.current_system, address = system?.system_address;
+	const system = survey.data?.current_system, address = usable(system?.system_address);
 	const art = useSystemArt(address, system?.name);
 	const held = unsold.data?.unsold, now = useNow();
 	const nothing = held && !Number(held.exploration.systems) && !Number(held.exobiology.organisms);

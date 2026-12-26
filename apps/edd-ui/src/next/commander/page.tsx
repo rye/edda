@@ -1,7 +1,8 @@
+import { CatchBoundary } from "@tanstack/react-router";
 import { useContext, type ComponentType } from "react";
 import { sessionContext } from "../access";
 import { SharedVoice } from "../events";
-import { Rank, Tabs, useTab, type Tab } from "../ui";
+import { Button, Empty, Rank, Tabs, useTab, type Tab } from "../ui";
 import styles from "./commander.module.css";
 import { Exploration } from "./exploration";
 import { Inventory } from "./inventory";
@@ -37,6 +38,9 @@ export function CommanderView() {
 			<SharedVoice />
 		</div></div>
 		{/* Another commander starts with nothing from the one before. */}
-		<div className={styles.frame} key={revision}><Page /></div>
+		<div className={styles.frame} key={revision}>
+			{/* One section that breaks leaves the others and the voice usable. */}
+			<CatchBoundary getResetKey={() => section} errorComponent={({ reset }) => <div role="alert"><Empty title="This section cannot be shown" icon="warning" action={<Button icon="refresh-cw" onClick={reset}>Try again</Button>}>The others still work.</Empty></div>}><Page /></CatchBoundary>
+		</div>
 	</>;
 }

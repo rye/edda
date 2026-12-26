@@ -1,4 +1,4 @@
-import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { act } from "react";
 import type { CommanderReads, FittedModule } from "../src/next/commander-api";
 import { nextTasks } from "../src/next/commander/overview";
@@ -127,9 +127,27 @@ test("the system leads to the map and to the stations around it from every secti
 		await page.close();
 	}
 	page = undefined;
-	// An address that nobody knows leads nowhere.
-	const unknown = await open("", reads => { reads.context.confirmed_location!.system_address = null; reads.survey.current_system = null; });
-	expect(unknown.all("main a").some(({ textContent }) => /Show on the map|Stations nearby/.test(textContent!))).toBe(false);
+});
+
+test("large addresses stay exact, and one that cannot be right leads nowhere", async () => {
+	for (const address of ["9007199254740993", "18446744073709551615", null, "0", "-5", "18446744073709551616"]) {
+		const page = await open("", reads => { reads.context.confirmed_location!.system_address = address; reads.survey.current_system!.name = "The system before"; });
+		const links = page.all('header a[href*="system="]').map(link => link.getAttribute("href"));
+		expect(links, String(address)).toEqual(address === null || address.length < 3 || address.endsWith("616") ? []
+			: [`/explorer?system=${address}`, `/explorer?system=${address}`, `/search?mode=stations&system=${address}`]);
+		await page.close();
+	}
+	page = undefined;
+}, 20_000);
+
+test("a section that breaks leaves the others usable", async () => {
+	const silent = spyOn(console, "error").mockImplementation(() => {}), quiet = spyOn(console, "warn").mockImplementation(() => {});
+	const page = await open("?tab=missions", reads => { reads.openMissions.page.rows = [null] as never; });
+	expect(page.text()).toContain("This section cannot be shown");
+	await page.click(page.find('nav[aria-label="Commander"] a', "Ships"));
+	expect(page.text()).toContain("Fixture Runner");
+	silent.mockRestore();
+	quiet.mockRestore();
 });
 
 test("a ship opens from its card, and going back returns to the card", async () => {

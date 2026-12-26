@@ -14,6 +14,14 @@ type Rows = { page?: { rows: unknown[]; next_offset: number | string | null } };
 const key = (url: URL) => `${url.pathname}?${url.searchParams.get("view") ?? ""}`;
 const names = new Map(Object.entries(commanderPaths).map(([name, path]) => [key(new URL(path, "http://fixture.test")), name as Name]));
 
+/** The answer to a private read, one page of it if it is a list. Undefined for another path. */
+export function commanderReply(reads: CommanderReads, path: string) {
+	const url = new URL(path, "http://fixture.test"), name = names.get(key(url));
+	if (!name) return undefined;
+	const read = reads[name] as Rows, offset = Number(url.searchParams.get("offset") ?? 0), end = offset + Number(url.searchParams.get("limit") ?? 100);
+	return { name, body: read.page ? { ...read, page: { ...read.page, rows: read.page.rows.slice(offset, end), next_offset: end < read.page.rows.length ? end : null } } : read };
+}
+
 export async function openCommander(address = "/commander", change: (reads: CommanderReads) => void = () => {}, broken = new Map<Name | "all", number | [number, string]>()) {
 	const window = new Window({ url: `http://fixture.test${address}` });
 	const page = {
@@ -25,15 +33,13 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 	const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
 	const line = (message: object) => new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`);
 	const answer = (path: string, init?: RequestInit) => {
-		const url = new URL(path, "http://fixture.test"), name = names.get(key(url));
+		const url = new URL(path, "http://fixture.test"), reply = commanderReply(page.reads, path);
 		if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true, accounts: false });
-		if (name) {
-			const failure = page.broken.get(name) ?? page.broken.get("all");
+		if (reply) {
+			const failure = page.broken.get(reply.name) ?? page.broken.get("all");
 			if (failure) return Response.json({ error: typeof failure === "number" ? "unavailable" : failure[1] }, { status: typeof failure === "number" ? failure : failure[0] });
-			const read = page.reads[name] as Rows, offset = Number(url.searchParams.get("offset") ?? 0), limit = Number(url.searchParams.get("limit") ?? 100);
-			if (!read.page) return Response.json(read);
-			const end = offset + limit;
-			return Response.json({ ...read, page: { ...read.page, rows: read.page.rows.slice(offset, end), next_offset: end < read.page.rows.length ? end : null } });
+			// The API writes identifiers as numbers of any size.
+			return new Response(JSON.stringify(reply.body).replace(/"(system_address)":"(-?\d+)"/g, '"$1":$2'));
 		}
 		if (url.pathname === "/v1/dashboard/events" || url.pathname === "/v1/dashboard/announcements") return new Response(new ReadableStream<Uint8Array>({
 			start(controller) {

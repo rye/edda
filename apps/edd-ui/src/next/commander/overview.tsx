@@ -9,7 +9,7 @@ import {
 import { LineChart, type Series } from "../ui/chart";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
-import { Loaded, serviceSearch, SystemLinks, Trust } from "./parts";
+import { Loaded, serviceSearch, SystemLinks, Trust, usable } from "./parts";
 import { closest, highest } from "./ranks";
 import { useRead } from "./reads";
 import { amount, count, credits, destination, exactCredits, missionsNow, newest, percent, plural, shipTitle, short, span } from "./words";
@@ -103,7 +103,10 @@ export function Overview() {
 		"your missions": missions, "your community goals": goals, "bodies worth a visit": targets, "your materials": inventory, "your balance": wealth,
 	};
 	const location = context.data?.confirmed_location;
-	const system = location?.system_name ?? survey.data?.current_system?.name, address = location?.system_address ?? survey.data?.current_system?.system_address;
+	const surveyed = survey.data?.current_system;
+	const system = location?.system_name ?? surveyed?.name;
+	// The survey may still be about the system before, so its address only counts for the same name.
+	const address = usable(location?.system_address ?? (surveyed?.name === system ? surveyed?.system_address : null));
 	const ship = ships.data?.page.rows.find(({ active }) => active);
 	const best = highest(ranks.data?.ranks);
 	const art = useSystemArt(address, system);

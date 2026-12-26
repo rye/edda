@@ -4,7 +4,7 @@ import { Ago, Empty, Hero, Icon, Panel, Stat, StatStrip, Tabs, useTab, type Icon
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { LiveJournal } from "./journal";
-import { Loaded, SystemLinks, Trust } from "./parts";
+import { Loaded, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
 import { count, credits, place, shipTitle, short } from "./words";
 
@@ -44,7 +44,7 @@ export function moments(of: { context?: CommanderReads["context"]; survey?: Comm
 function Recent({ profile, context }: { profile: ReturnType<typeof useRead<"profile">>; context: ReturnType<typeof useRead<"context">> }) {
 	const survey = useRead("survey"), ended = useRead("endedMissions"), powerplay = useRead("powerplay"), goals = useRead("communityGoals"), ships = useRead("ships"), wealth = useRead("wealth");
 	const list = moments({ context: context.data, survey: survey.data, ended: ended.data, powerplay: powerplay.data, goals: goals.data, ships: ships.data, wealth: wealth.data });
-	const address = context.data?.confirmed_location?.system_address;
+	const address = usable(context.data?.confirmed_location?.system_address);
 	return <>
 		<Trust of={{ "your lifetime totals": profile, "your location": context, "your last arrival": survey, "your past missions": ended, "your power": powerplay, "your community goals": goals, "your ships": ships, "your game starts": wealth }} />
 		<Panel title="Recent" actions={address && <span className={styles.tags}><SystemLinks address={address} /></span>}>

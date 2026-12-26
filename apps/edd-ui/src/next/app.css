@@ -583,6 +583,7 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .search-center .system-search-popover { inset-inline: 0 auto; width: min(29rem, calc(100vw - 4rem)); }
 .search-submit { padding: .45rem 1.4rem; border-color: var(--accent); cursor: pointer; }
 .search-outdated { color: var(--marker); }
+.search-form .controls button[aria-pressed="true"] { background: var(--line); color: #fff; }
 .search-form > [role=alert] { color: var(--marker); }
 .search-results th[scope=row] { font-weight: 620; }
 .search-results td { vertical-align: top; }

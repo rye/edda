@@ -29,6 +29,8 @@ let window: Window;
 let root: Root | undefined;
 let client: QueryClient;
 let mount: HTMLDivElement;
+/** The commander context feed's body, as text so that addresses keep every digit. */
+let context: string | undefined;
 let reads: Set<string>;
 let commands: unknown[];
 /** What the imports feed says about manual requests, if the dashboard has them. */
@@ -39,6 +41,7 @@ let previous: Record<string, PropertyDescriptor | undefined>;
 beforeEach(() => {
 	window = new Window({ url: "http://fixture.test" });
 	window.HTMLCanvasElement.prototype.getContext = () => null;
+	context = undefined;
 	reads = new Set();
 	commands = [];
 	manual = undefined;
@@ -60,6 +63,7 @@ beforeEach(() => {
 				return answer() ?? Response.json({ status: "queued", tier: body.spansh }, { status: 202 });
 			}
 			if (pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
+			if (pathname === "/v1/dashboard/commander/context" && context) return new Response(context);
 			const feed = fixture[pathname.split("/").at(-1) as keyof typeof fixture];
 			return feed ? Response.json(feed) : new Response(null, { status: 404 });
 		},
@@ -99,6 +103,57 @@ async function open(path: string) {
 	await settle();
 	return router;
 }
+
+const located = (address: string) => `{
+	"confirmed_location": { "system_name": "Fixture Reach", "system_address": ${address}, "observation": {
+		"source_age_seconds": 183600, "source_age_status": "known", "receipt_age_seconds": 7200, "receipt_age_status": "known", "stale": true
+	} },
+	"freshness_policy": { "version": 1, "basis": "source_observation_age", "max_age_seconds": 3600 },
+	"location_confidence": "incomplete_prefix", "transport_gap": true
+}`;
+const locationCard = () => mount.querySelector('[aria-labelledby="commander-context"]')!;
+function expectUncertainty() {
+	const freshness = locationCard().querySelector('[data-freshness="location"]')!;
+	expect(freshness.textContent).toContain("observed 2 d 3 h ago · received 2 h 0 min ago · stale under source-age policy · journal gap detected");
+	expect(freshness.closest("details")).toBeNull();
+	expect(locationCard().querySelector(".metrics")?.textContent).toContain("Location confidenceIncomplete");
+}
+
+test("Commander opens the explorer and a station search at the exact confirmed system", async () => {
+	for (const address of ["9007199254740993", "18446744073709551615"]) {
+		for (const [index, href] of [`/explorer?system=${address}`, `/search?mode=stations&system=${address}`].entries()) {
+			context = located(address);
+			const router = await open("/commander");
+			expectUncertainty();
+			const links = [...locationCard().querySelectorAll("a")];
+			expect(links.map(link => [link.textContent, link.getAttribute("href")])[index]).toEqual([["Explore system", "Find nearby stations"][index], href]);
+			expect(links).toHaveLength(2);
+			await act(async () => links[index].click());
+			await settle();
+			expect(router.state.location.pathname).toBe(href.split("?")[0]);
+			expect(new URLSearchParams(router.state.location.searchStr).get("system")).toBe(address);
+			await act(async () => root!.unmount());
+			root = undefined;
+			mount.remove();
+		}
+	}
+});
+
+test("Commander offers no shortcut without a valid system address", async () => {
+	for (const address of ["null", "0", "-5", '""', '"007"', '"Fixture"', "18446744073709551616"]) {
+		context = located(address);
+		await open("/commander");
+		expectUncertainty();
+		expect([address, locationCard().querySelectorAll("a").length]).toEqual([address, 0]);
+		await act(async () => root!.unmount());
+		root = undefined;
+		mount.remove();
+	}
+	context = '{ "confirmed_location": null, "location_confidence": "unknown" }';
+	await open("/commander");
+	expect(locationCard().textContent).toContain("No confirmed location");
+	expect(locationCard().querySelectorAll("a")).toHaveLength(0);
+});
 
 test("section ids are unique slugs in the documented order", async () => {
 	const ids = sections.map(section => section.id);

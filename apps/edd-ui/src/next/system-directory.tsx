@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRouter, useRouterState } from "@tanstack/react-router";
+import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	createContext, useContext, useEffect, useId, useRef, useState, type ReactNode,
 } from "react";
 import { sessionContext } from "./access";
+import { validAddress as validSearchCenter } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
 import { words } from "./words";
 
@@ -292,6 +293,10 @@ export function SystemInspector({ address, summary, record, close }: {
 		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
+			{validSearchCenter(address) && <p className="controls">
+				<Link to="/search" search={{ mode: "stations", system: address }}>Find stations nearby</Link>
+				<Link to="/search" search={{ system: address }}>Search markets nearby</Link>
+			</p>}
 			<dl className="system-facts">
 				<div><dt>Address</dt><dd>{address}</dd></div>
 				<div><dt>Coordinates</dt><dd>{coordinates(systemPosition(data, summary))}</dd></div>

@@ -13,6 +13,17 @@ import { words } from "./words";
 
 type Problems = Readonly<Record<string, string>>;
 
+/** Service choices for common errands. Each replaces the chosen services and nothing else. */
+const stationPresets = [
+	["Repair and refuel", "Refuel,Repair"],
+	["Sell exploration data", "Universal Cartographics"],
+	["Sell biological samples", "Vista Genomics"],
+	["Trade materials", "Material Trader"],
+	["Find Interstellar Factors", "Interstellar Factors"],
+] as const;
+
+const sameChoices = (a: string, b: string) => listed(a).sort().join() === listed(b).sort().join();
+
 const emperor = "arissa_lavigny_duval";
 const company = "East India Company";
 const colony = { survey: "overview", colonizable: "true", max_population: "0", rocky: "true" };
@@ -312,6 +323,11 @@ export function SearchView() {
 			}}>{item.label}</a>;
 		})}</nav>
 		<form className="panel search-form" noValidate onSubmit={submit} aria-label={`Search ${mode.label.toLowerCase()}`}>
+			{mode.id === "stations" && <div className="controls">
+				<span>Set services</span>
+				{stationPresets.map(([label, services]) => <button key={label} type="button"
+					aria-pressed={sameChoices(form.services, services)} onClick={() => edit("services", services)}>{label}</button>)}
+			</div>}
 			{mode.id === "systems" && <div className="controls">
 				<span>Fill search</span>
 				{systemPresets.map(([label, fields]) => <button key={label} type="button" onClick={() => {

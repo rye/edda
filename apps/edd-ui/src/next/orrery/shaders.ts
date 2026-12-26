@@ -1,0 +1,611 @@
+/**
+ * The shaders of the orrery, for WebGL2. Lengths are in units of the distance from the
+ * eye to the middle of the view, so that they stay small numbers at any zoom.
+ */
+import { surface } from "./looks";
+
+const header = `#version 300 es
+precision highp float;
+precision highp int;
+`;
+
+/** Puts points relative to the middle of the view on the screen. */
+const camera = `
+uniform vec3 right, up, forward;
+uniform vec4 lens; // focal lengths and the middle of the view, in clip coordinates
+uniform vec2 screen; // CSS pixels
+vec3 toView(vec3 p) { return vec3(dot(p, right), dot(p, up), dot(p, forward) + 1.); }
+vec4 toClip(vec3 v) { return vec4(v.x * lens.x + v.z * lens.z, v.y * lens.y + v.z * lens.w, 0., v.z); }
+`;
+/** Depth on a logarithmic scale, because a moon can be a billion times closer than another star. */
+const depth = `
+float depthOf(float z) { return clamp(log2(max(z, 1e-4) * 1e4) / 32., 0., 1.); }
+`;
+
+const noise = `
+uint mixBits(uvec3 p) {
+	p *= uvec3(1597334673u, 3812015801u, 2798796415u);
+	uint h = (p.x ^ p.y ^ p.z) * 1597334673u;
+	h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+	return h ^ (h >> 13);
+}
+vec3 random3(ivec3 cell) {
+	uint h = mixBits(uvec3(cell + 32768));
+	return vec3(h & 1023u, (h >> 10) & 1023u, (h >> 20) & 1023u) / 1023.;
+}
+float corner(ivec3 cell, vec3 to) { return dot(random3(cell) * 2. - 1., to); }
+float noise(vec3 x) {
+	ivec3 i = ivec3(floor(x));
+	vec3 f = fract(x), u = f*f*f*(f*(f*6. - 15.) + 10.);
+	return mix(mix(mix(corner(i, f), corner(i + ivec3(1,0,0), f - vec3(1,0,0)), u.x),
+			mix(corner(i + ivec3(0,1,0), f - vec3(0,1,0)), corner(i + ivec3(1,1,0), f - vec3(1,1,0)), u.x), u.y),
+		mix(mix(corner(i + ivec3(0,0,1), f - vec3(0,0,1)), corner(i + ivec3(1,0,1), f - vec3(1,0,1)), u.x),
+			mix(corner(i + ivec3(0,1,1), f - vec3(0,1,1)), corner(i + ivec3(1,1,1), f - vec3(1,1,1)), u.x), u.y), u.z);
+}
+float clouds(vec3 x, int octaves) {
+	float sum = 0., size = 0.62;
+	for (int i = 0; i < octaves; i++) {
+		sum += size * noise(x);
+		x = x.yzx * 2.03 + 17.3;
+		size *= 0.52;
+	}
+	return sum;
+}
+`;
+
+/** How much of a ring there is at a part of its width. */
+const ringBands = `
+float ringBands(float at, float seed) {
+	float wide = noise(vec3(at * 7., seed * 91., 3.)), fine = noise(vec3(at * 38., seed * 57., 9.));
+	float hair = noise(vec3(at * 130., seed * 23., 5.));
+	float gap = smoothstep(0.012, 0.03, abs(at - 0.58 - 0.2 * (seed - 0.5)));
+	return clamp(0.66 + 0.7 * wide + 0.45 * fine + 0.22 * hair, 0.08, 1.) * mix(0.25, 1., gap);
+}
+`;
+
+export const screenVertex = header + `
+out vec2 at;
+void main() {
+	at = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+	gl_Position = vec4(at * 2. - 1., 0., 1.);
+}`;
+
+/** One side of the sky: a faint haze, computed once. */
+export const hazeFragment = header + noise + `
+in vec2 at;
+uniform int side;
+out vec4 color;
+void main() {
+	vec2 p = at * 2. - 1.;
+	vec3 ray = normalize(side == 0 ? vec3(1., -p.y, -p.x) : side == 1 ? vec3(-1., -p.y, p.x) : side == 2 ? vec3(p.x, 1., p.y)
+		: side == 3 ? vec3(p.x, -1., -p.y) : side == 4 ? vec3(p.x, -p.y, 1.) : vec3(-p.x, -p.y, -1.));
+	// A band across the sky, torn by dark lanes.
+	vec3 axis = normalize(vec3(0.32, -0.55, 0.77));
+	float latitude = dot(ray, axis) + 0.22 * clouds(ray * 1.7 + 4., 3);
+	float band = exp(-9. * latitude * latitude);
+	float cloud = 0.5 + 0.9 * clouds(ray * 2.6 + 11., 5);
+	float lane = smoothstep(-0.12, 0.3, clouds(ray * 3.4 + 40., 5));
+	float ember = pow(clamp(0.5 + clouds(ray * 1.3 + 70., 4), 0., 1.), 3.);
+	vec3 haze = vec3(0.19, 0.125, 0.085) * band * cloud * mix(0.25, 1., lane)
+		+ vec3(0.15, 0.045, 0.02) * ember * (0.25 + band) + vec3(0.02, 0.038, 0.062) * smoothstep(0.1, 0.8, cloud) * (1.1 - band);
+	color = vec4(max(haze, 0.), 1.);
+}`;
+
+export const skyVertex = header + camera + `
+out vec3 ray;
+void main() {
+	vec2 at = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2. - 1.;
+	ray = forward + right * (at.x - lens.z) / lens.x + up * (at.y - lens.w) / lens.y;
+	gl_Position = vec4(at, 0., 1.);
+}`;
+export const skyFragment = header + `
+in vec3 ray;
+uniform samplerCube haze;
+uniform float share;
+out vec4 color;
+void main() {
+	vec3 ground = vec3(0.022, 0.019, 0.019);
+	color = vec4(ground + texture(haze, ray).rgb, 1.) * share;
+}`;
+
+/** Far stars. They stand still, whatever the camera does but turn. */
+export const farStarVertex = header + camera + `
+layout(location=0) in vec4 star; // direction and brightness
+uniform float share, ratio;
+flat out vec3 light;
+void main() {
+	vec3 v = vec3(dot(star.xyz, right), dot(star.xyz, up), dot(star.xyz, forward));
+	gl_Position = v.z > 0.01 ? toClip(v) : vec4(2., 2., 2., 1.);
+	float warm = fract(star.w * 977.);
+	gl_PointSize = (1.9 + 2.2 * star.w * star.w * star.w) * ratio;
+	light = mix(vec3(0.72, 0.84, 1.), vec3(1., 0.83, 0.66), warm) * (0.16 + 0.8 * star.w * star.w) * share;
+}`;
+export const pointFragment = header + `
+flat in vec3 light;
+out vec4 color;
+void main() {
+	vec2 p = gl_PointCoord * 2. - 1.;
+	color = vec4(light * exp(-3. * dot(p, p)), 0.);
+}`;
+
+/** The plane of reference, as a grid. */
+export const gridFragment = header + depth + `
+in vec3 ray;
+uniform vec3 forward, tint;
+uniform float height; // of the plane over the middle of the view
+uniform vec2 origin[2]; // of both grids, in their cells
+uniform vec2 cell; // sizes
+uniform vec2 weight;
+uniform float reach, share;
+out vec4 color;
+float lines(vec2 p, float width) {
+	vec2 w = fwidth(p) * width, d = abs(fract(p - 0.5) - 0.5);
+	vec2 line = (1. - smoothstep(w * 0.25, w * 1.25, d)) * clamp(1. - 2.5 * w, 0., 1.);
+	return max(line.x, line.y);
+}
+void main() {
+	float along = (height + forward.z) / ray.z;
+	vec3 hit = ray * along - forward;
+	float far = length(hit.xy) / reach;
+	float shine = lines(hit.xy / cell.x + origin[0], 1.) * weight.x + lines(hit.xy / cell.y + origin[1], 1.) * weight.y;
+	// Edge-on the lines run together.
+	shine *= exp(-3. * far) * smoothstep(0., 0.12, abs(normalize(ray).z)) * share;
+	if (!(along > 0.) || shine < 0.002) discard;
+	gl_FragDepth = depthOf(along);
+	color = vec4(tint * shine, 0.);
+}`;
+
+/** The square that a sphere is drawn in. */
+export const bodyVertex = header + camera + `
+uniform vec3 center;
+uniform float size, margin;
+out vec2 at;
+flat out vec3 toward, across, over;
+flat out float away; // to the center, in radii
+void main() {
+	vec3 eye = center + forward;
+	float d = length(eye);
+	toward = eye / d;
+	across = normalize(cross(toward, abs(toward.z) > 0.98 ? vec3(0., 1., 0.) : vec3(0., 0., 1.)));
+	over = cross(across, toward);
+	away = max(d / size, 1.0005);
+	float edge = away / sqrt(away * away - 1.) * margin;
+	at = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * edge;
+	gl_Position = toClip(toView(center + (across * at.x + over * at.y) * size));
+}`;
+
+/**
+ * A sphere with a surface that is computed from its look. The point of the sphere is
+ * found from the way the view passes its center, which is exact both for one that
+ * fills the view and for a speck.
+ */
+export const bodyFragment = header + depth + noise + ringBands + `
+in vec2 at;
+flat in vec3 toward, across, over;
+flat in float away;
+uniform vec3 forward, center, light, shine, pole;
+uniform vec3 base, second, detail, air;
+uniform float size, pixels, seed, rough, bands, glow, share;
+uniform int kind;
+uniform vec4 rings[4]; // from, to, how dense, seed
+uniform int ringCount;
+out vec4 color;
+
+vec3 bumped(vec3 n, vec3 p, float h, float by) {
+	vec3 px = dFdx(p), py = dFdy(p), a = cross(py, n), b = cross(n, px);
+	float det = dot(px, a);
+	return normalize(abs(det) * n - by * sign(det) * (dFdx(h) * a + dFdy(h) * b));
+}
+// Bowls with a rim, of which each cell of a lattice has at most one.
+float craters(vec3 x) {
+	ivec3 i = ivec3(floor(x - 0.5));
+	float h = 0.;
+	for (int n = 0; n < 8; n++) {
+		ivec3 cell = i + ivec3(n & 1, (n >> 1) & 1, n >> 2);
+		vec3 r = random3(cell);
+		float wide = 0.14 + 0.3 * r.x * r.x;
+		float d = length(x - vec3(cell) - 0.5 - (r.yzx - 0.5) * 0.4) / wide;
+		if (r.z < 0.35 || d > 1.7) continue;
+		h += wide * (d < 1. ? 1.15 * d*d - 0.85 : 0.3 * exp(-9. * (d - 1.) * (d - 1.)) * (1.7 - d) / 0.7);
+	}
+	return h;
+}
+vec3 toLinear(vec3 c) { return c * c * (0.305306011 * c + 0.682171111) + 0.012522878 * c; }
+
+void main() {
+	float a2 = away * away, w2 = dot(at, at);
+	float h2 = w2 * a2 / (a2 + w2); // how far the ray passes the center, squared
+	float h = sqrt(h2);
+	float aa = 1. / max(pixels, 0.5);
+	vec3 w = across * at.x + over * at.y;
+	vec3 ray = normalize(toward * away + w);
+	vec3 closest = (w * a2 - toward * away * w2) / (a2 + w2);
+	float cover = clamp((1. - h) / aa + 0.5, 0., 1.);
+	if (kind == ${surface.hole}) {
+		// Nothing but the light that is bent around it.
+		float ring = exp(-pow((h - 1.09) / 0.05, 2.)) * 1.7 + exp(-pow((h - 1.) / 0.35, 2.)) * step(1., h) * 0.5;
+		float inside = 1. - smoothstep(1. - aa, 1. + aa, h);
+		gl_FragDepth = depthOf(dot(center, forward) + 1. - size * inside);
+		color = vec4(second * ring * (1. - inside) + mix(second, vec3(1.), 0.6) * exp(-pow((h - 1.09) / 0.03, 2.)) * (1. - inside), inside) * share;
+		if (h > 2.6 && color.r < 0.004) discard;
+		return;
+	}
+	bool halo = dot(air, air) > 0. && kind != ${surface.star};
+	if (cover <= 0. && !halo) discard;
+	vec3 n = normalize(closest - ray * sqrt(max(0., 1. - h2)));
+	float facing = clamp(dot(n, -ray), 0., 1.);
+	float z = dot(center + n * size, forward) + 1.;
+	// The edge of a star lets its glow through, or it would be a dark line.
+	gl_FragDepth = cover > 0. ? depthOf(kind == ${surface.star} && cover < 1. ? dot(center, forward) + 1. + size : z) : 1.;
+
+	// The surface turns with the axis of the body.
+	vec3 prime = normalize(cross(pole, abs(pole.x) < 0.9 ? vec3(1., 0., 0.) : vec3(0., 1., 0.)));
+	vec3 s = vec3(dot(n, prime), dot(n, cross(pole, prime)), dot(n, pole));
+	vec3 q = s + seed * 31.7;
+	int octaves = pixels > 220. ? 7 : pixels > 70. ? 6 : pixels > 24. ? 4 : 2;
+
+	if (kind == ${surface.star}) {
+		// Boiling cells, threads between them, and a few dark spots. The edge is redder.
+		float near = smoothstep(14., 90., pixels);
+		vec3 stir = q + 0.16 * vec3(clouds(q * 4., 3), clouds(q * 4. + 9., 3), clouds(q * 4. + 5., 3));
+		float cells = noise(stir * 11.) + 0.6 * noise(stir * 27.) + (pixels > 160. ? 0.4 * noise(stir * 61.) : 0.);
+		float threads = pow(1. - abs(clouds(stir * 3.4 + 2., 5)) * 1.6, 5.);
+		float spots = smoothstep(0.3, 0.52, clouds(q * 2.6 + 9., 4));
+		vec3 hot = mix(base, vec3(1.), 0.28), limb = base * base * vec3(1., 0.72, 0.5);
+		float heat = 0.84 + near * (0.34 * cells + 0.26 * threads - 0.12) - 0.4 * spots * near;
+		vec3 c = mix(limb, hot, pow(facing, 0.5)) * pow(vec3(max(heat, 0.1)), vec3(0.75, 1.15, 1.9));
+		c = mix(mix(base, vec3(1.), 0.5) * 1.5, c, near);
+		color = vec4(c * (0.62 + 0.42 * glow), 1.) * cover * share;
+		return;
+	}
+
+	vec3 normal = n, ground;
+	float gloss = 0., veil = 0., ember = 0.;
+	if (pixels < 5.) ground = mix(base, second, 0.4);
+	else if (kind == ${surface.gas}) {
+		float torn = rough * 0.11;
+		vec3 pull = vec3(clouds(q * vec3(2.2, 2.2, 5.), octaves), clouds(q.yzx * vec3(2.6, 6., 2.6) + 5., octaves), 0.);
+		float latitude = s.z + torn * pull.x + 0.35 * torn * noise(q * vec3(7., 7., 26.) + 3. * pull.y);
+		float wave = noise(vec3(latitude * bands * 0.55, seed * 71., 1.5)) + 0.55 * noise(vec3(latitude * bands * 1.7, seed * 37., 7.));
+		float thin = noise(vec3(latitude * bands * 6., seed * 13., 4.));
+		ground = mix(base, second, smoothstep(-0.28, 0.36, wave + 0.18 * thin));
+		ground = mix(ground, detail, smoothstep(0.16, 0.6, noise(vec3(latitude * bands * 0.9, seed * 97., 11.)) + 0.12 * thin) * 0.85);
+		// One or two storms, somewhere near the equator.
+		for (int i = 0; i < 2; i++) {
+			float longitude = 6.2832 * fract(seed * (7.3 + 5.1 * float(i))), wide = (0.09 + 0.1 * fract(seed * 17.)) * (1. - 0.5 * float(i));
+			float level = (0.25 + 0.3 * fract(seed * 3.7)) * (i == 0 ? -1. : 1.);
+			vec3 eye = vec3(cos(longitude) * sqrt(1. - level * level), sin(longitude) * sqrt(1. - level * level), level);
+			vec3 d = s - eye;
+			float r = length(vec2(length(d.xy) * 0.55, d.z)) / wide;
+			if (rough > 0.4 && r < 1.6) {
+				float swirl = noise(vec3(r * 5., atan(d.z, dot(d.xy, vec2(-eye.y, eye.x))) * 0.6 + r * 2., seed * 9.));
+				ground = mix(ground, mix(second, detail, 0.35 + 0.4 * swirl), (1. - smoothstep(0.55, 1.25, r)) * 0.8);
+			}
+		}
+		ground = ground * ground * (0.6 + 0.5 * ground) * (1. - 0.3 * s.z * s.z);
+		ground = sqrt(max(ground, 0.)) * 0.98;
+		ember = glow * smoothstep(-0.05, 0.4, noise(q * vec3(3., 3., 9.) + pull));
+	} else if (kind == ${surface.land} || kind == ${surface.water}) {
+		float high = clouds(q * 1.55, octaves) + 0.05;
+		float shore = kind == ${surface.land} ? 0.04 : 0.46;
+		float land = smoothstep(shore, shore + 0.02 + aa, high);
+		float dry = clouds(q * 3.1 + 21., octaves) + 0.35 - abs(abs(s.z) - 0.35);
+		ground = mix(base * mix(0.6, 1.25, smoothstep(shore - 0.22, shore, high)), mix(second, detail, smoothstep(0.1, 0.5, dry)), land);
+		ground *= 1. - land * (0.18 + 0.4 * smoothstep(shore + 0.1, shore + 0.5, high)) + 0.35 * land * noise(q * 17.);
+		float ice = smoothstep(0.8, 0.86, abs(s.z) + 0.13 * noise(q * 5.));
+		ground = mix(ground, vec3(0.93, 0.96, 1.), ice);
+		normal = bumped(n, n, high * land, 0.12);
+		vec3 drift = q * vec3(2., 2., 3.4) + 1.1 * vec3(noise(q * 2.1), noise(q * 2.3 + 7.), 0.);
+		drift += 0.35 * vec3(noise(drift * 2.7 + 3.), noise(drift * 2.9 + 8.), 0.);
+		veil = smoothstep(-0.02, 0.5, clouds(drift * 1.35, octaves) + (kind == ${surface.water} ? 0.12 : 0.05)) * 0.94;
+		gloss = (1. - land) * (1. - ice);
+	} else if (kind == ${surface.cloud}) {
+		vec3 pull = vec3(noise(q * 1.7), noise(q * 1.9 + 9.), noise(q * 1.8 + 5.));
+		float a = clouds(q * vec3(2., 2., 3.) + 1.4 * pull, octaves);
+		ground = mix(mix(detail, base, smoothstep(-0.45, 0.05, a)), second, smoothstep(0., 0.45, a));
+		normal = bumped(n, n, a, 0.05);
+	} else {
+		float wide = clouds(q * 1.7, octaves), small = clouds(q * 5.3 + 30., octaves);
+		ground = mix(base, second, smoothstep(-0.22, 0.34, wide + 0.4 * small));
+		ground = mix(ground, detail, smoothstep(0.06, 0.42, small - 0.35 * wide) * 0.75);
+		float height = 0.35 * wide + 0.22 * small;
+		if (kind == ${surface.ice}) {
+			float crack = 1. - abs(clouds(q * 2.6 + 3. + 0.5 * wide, octaves)) * 3.4;
+			float hair = 1. - abs(noise(q * 9. + small)) * 5.;
+			ground = mix(ground, detail, clamp(max(pow(max(crack, 0.), 6.), 0.6 * pow(max(hair, 0.), 5.)), 0., 1.) * 0.75);
+			gloss = 0.25;
+		}
+		if (pixels > 14.) {
+			float pits = craters(q * 2.3);
+			if (pixels > 36.) pits += 0.8 * craters(q * 5.1 + 7.);
+			if (pixels > 90.) pits += 0.7 * craters(q * 11.7 + 3.);
+			if (pixels > 260.) pits += 0.6 * craters(q * 27. + 1.);
+			height += pits * rough;
+			ground *= 1. + 0.5 * clamp(pits * rough, -0.35, 0.4);
+		}
+		normal = bumped(n, n, height, 0.22 * smoothstep(8., 60., pixels) * smoothstep(0.02, 0.25, facing));
+	}
+
+	float sun = dot(normal, light), day = smoothstep(-0.06, 0.1, dot(n, light));
+	float lit = max(sun, 0.) * day;
+	if (dot(air, air) > 0.) lit = mix(lit, smoothstep(-0.22, 1.05, dot(n, light)), 0.5);
+	for (int i = 0; i < ringCount; i++) {
+		float slope = dot(light, pole), t = -dot(n, pole) / slope;
+		float r = (length(n + light * t) - rings[i].x) / (rings[i].y - rings[i].x);
+		if (t > 0. && r > 0. && r < 1.) lit *= 1. - 0.85 * rings[i].z * ringBands(r, rings[i].w);
+	}
+	vec3 c = toLinear(ground);
+	c = mix(c, vec3(0.86, 0.89, 0.93), veil);
+	// A small one gets some light from the front too, or its dark side would be a hole in the picture.
+	c *= shine * 1.2 * lit + mix(0.1, 0.008, smoothstep(16., 130., pixels)) * (0.35 + 0.65 * facing);
+	if (gloss > 0.) {
+		vec3 half_ = normalize(light - ray);
+		c += shine * gloss * (1. - veil) * day * (0.55 * pow(max(dot(n, half_), 0.), 90.) + 0.08 * pow(max(dot(n, half_), 0.), 9.));
+	}
+	float rim = pow(1. - facing, 3.2);
+	float dusk = smoothstep(-0.28, 0.5, dot(n, light));
+	c += toLinear(air) * rim * dusk * 0.8;
+	c += ember * toLinear(vec3(1., 0.36, 0.12)) * (0.5 + 0.5 * facing) * (1. - 0.7 * lit);
+	c = pow(max(c, 0.), vec3(1. / 2.2));
+	// A speck is a mark on the map and shows its color from any side.
+	c = mix(c, mix(base, second, 0.55) * 1.15, 0.8 * (1. - smoothstep(3.5, 13., pixels)));
+	vec4 surfaceColor = vec4(c, 1.) * cover;
+	if (halo && h > 1. - aa) {
+		float out_ = (h - 1.) / 0.05;
+		float side = smoothstep(-0.35, 0.6, dot(normalize(closest), light));
+		surfaceColor += vec4(air * exp(-2.6 * max(out_, 0.)) * side * 0.75 * smoothstep(10., 40., pixels), 0.) * (1. - cover);
+	}
+	color = surfaceColor * share;
+	if (cover <= 0. && color.r + color.g + color.b < 0.003) discard;
+}`;
+
+/** Soft light around a star. */
+export const glowVertex = header + camera + `
+uniform vec3 center;
+uniform float size; // pixels
+out vec2 at;
+flat out float z;
+void main() {
+	at = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
+	vec3 v = toView(center);
+	z = v.z;
+	gl_Position = toClip(v);
+	gl_Position.xy += at * size * 2. / screen * v.z;
+}`;
+export const glowFragment = header + depth + `
+in vec2 at;
+flat in float z;
+uniform vec3 tint;
+uniform float inner; // the star itself, as a part of the size
+out vec4 color;
+void main() {
+	float r = length(at);
+	if (r >= 1.) discard;
+	float fall = 1. - max(r - inner * 0.86, 0.) / (1. - inner * 0.86);
+	float shine = 0.8 * pow(fall, 10.) + 0.24 * pow(fall, 3.);
+	gl_FragDepth = depthOf(z);
+	color = vec4(tint * shine * fall, 0.);
+}`;
+
+/**
+ * An orbit, as a band along the ellipse. Points are measured from where the body is,
+ * so they are exact there at any zoom, and there are more of them near it.
+ */
+export const orbitSegments = 384;
+export const orbitVertex = header + camera + `
+layout(location=0) in vec3 start; // the body, or periapsis if its place is unknown
+layout(location=1) in vec3 toPeriapsis;
+layout(location=2) in vec3 toSide;
+layout(location=3) in vec4 phase; // cosine and sine of its anomaly, its direction, and 1 if it is there
+layout(location=4) in vec4 tint;
+out float across;
+out float wide, bright;
+out float angle, z;
+flat out vec4 light;
+flat out float place;
+void main() {
+	float t = float(gl_VertexID >> 1) / ${orbitSegments / 2}. - 1.;
+	float d = 3.14159265 * sign(t) * mix(abs(t), pow(abs(t), 2.4), phase.w);
+	float s = sin(0.5 * d), less = -2. * s * s, side = sin(d);
+	vec2 e = phase.xy;
+	vec3 p = start + toPeriapsis * (e.x * less - e.y * side) + toSide * (e.y * less + e.x * side);
+	float cd = 1. + less;
+	vec2 now = vec2(e.x * cd - e.y * side, e.y * cd + e.x * side);
+	vec3 along = toSide * now.x - toPeriapsis * now.y;
+	vec3 v = toView(p), dv = vec3(dot(along, right), dot(along, up), dot(along, forward));
+	vec4 clip = toClip(v);
+	vec4 dc = toClip(dv);
+	vec2 way = (dc.xy * clip.w - clip.xy * dc.w) * screen;
+	float len = length(way);
+	vec2 normal = len > 0. ? vec2(-way.y, way.x) / len : vec2(0.);
+	float near = 1. / max(v.z, 0.02);
+	wide = clamp(1.05 * sqrt(near), 0.62, 2.6) * (0.75 + 0.5 * tint.a);
+	bright = clamp(pow(near, 1.25), 0.16, 1.55);
+	// Brightest right behind the body, and faint ahead of it.
+	float behind = fract(-phase.z * d / 6.2831853);
+	bright *= mix(1., mix(1.25, 0.36, pow(behind, 0.55)), phase.w);
+	light = tint;
+	place = phase.w;
+	angle = d;
+	z = v.z;
+	across = (float(gl_VertexID & 1) * 2. - 1.) * (wide * 5. + 1.);
+	clip.xy += normal * across * 2. / screen * max(v.z, 0.);
+	gl_Position = clip;
+}`;
+export const orbitFragment = header + depth + `
+in float across;
+in float wide, bright;
+in float angle, z;
+flat in vec4 light;
+flat in float place;
+out vec4 color;
+void main() {
+	float x = abs(across) / wide;
+	float core = exp(-x * x * 1.6), halo = exp(-x * 1.05) * 0.17;
+	// Dashes for an orbit on which nobody knows the place of the body.
+	float dash = mix(smoothstep(0.42, 0.5, abs(fract(angle * 11.4591559) - 0.5) + 0.2), 1., place);
+	gl_FragDepth = depthOf(z);
+	color = vec4((light.rgb * (core * 0.8 + halo) + vec3(0.16, 0.13, 0.08) * core * bright) * bright * light.a * dash, 0.);
+}`;
+
+export const ringSegments = 192;
+export const ringVertex = header + camera + `
+uniform vec3 center, prime, side;
+uniform vec2 span; // of the ring, in radii of the body
+uniform float size;
+out vec3 from; // the body, in radii of it
+out float at, z;
+void main() {
+	float angle = 6.2831853 * float(gl_VertexID >> 1) / ${ringSegments}.;
+	// The middles of the edges must reach the circle too.
+	float r = (gl_VertexID & 1) == 0 ? span.x : span.y / cos(3.14159265 / ${ringSegments}.);
+	from = (prime * cos(angle) + side * sin(angle)) * r;
+	at = (r - span.x) / (span.y - span.x);
+	vec3 v = toView(center + from * size);
+	z = v.z;
+	gl_Position = toClip(v);
+}`;
+export const ringFragment = header + depth + noise + ringBands + `
+in vec3 from;
+in float at, z;
+uniform vec3 light, pole, shine, base, second;
+uniform vec2 span;
+uniform float seed, dense, share;
+out vec4 color;
+void main() {
+	float r = (length(from) - span.x) / (span.y - span.x), aa = fwidth(r);
+	float there = smoothstep(0., aa * 1.5, r) * (1. - smoothstep(1. - aa * 1.5, 1., r));
+	if (there <= 0.) discard;
+	// Too fine to see, bands run together.
+	float bands = mix(ringBands(r, seed), 0.62, smoothstep(0.02, 0.09, aa));
+	float along = dot(from, light), miss = sqrt(max(dot(from, from) - along * along, 0.));
+	float sun = along > 0. ? 1. : smoothstep(0.97, 1.04, miss);
+	float tilt = abs(dot(light, pole));
+	vec3 c = mix(base, second, bands) * shine * (0.5 + 0.42 * sqrt(tilt)) * mix(0.07, 1., sun);
+	float alpha = clamp(bands * dense * 1.1, 0., 0.94) * there;
+	gl_FragDepth = depthOf(z);
+	color = vec4(c * alpha * 1.1, alpha) * share;
+}`;
+
+/** A belt of rocks around a star. */
+export const beltRocks = 1_400;
+export const beltVertex = header + camera + noise + `
+uniform vec3 center, prime, side, pole, tint;
+uniform vec2 span;
+uniform float seed, ratio, share;
+flat out vec3 light;
+out float z;
+void main() {
+	vec3 r = random3(ivec3(gl_VertexID, int(seed * 1e4), 5)), more = random3(ivec3(gl_VertexID, 77, int(seed * 1e4)));
+	float angle = 6.2831853 * (float(gl_VertexID) + r.x) / ${beltRocks}.;
+	float spread = (r.y + r.z + more.x) / 3.;
+	float wide = mix(span.x, span.y, spread);
+	vec3 v = toView(center + (prime * cos(angle) + side * sin(angle)) * wide + pole * (more.y - 0.5) * (span.y - span.x) * 0.16);
+	z = v.z;
+	gl_Position = v.z > 1e-3 ? toClip(v) : vec4(2., 2., 2., 1.);
+	float near = clamp(1. / v.z, 0.25, 2.);
+	gl_PointSize = (1.3 + 1.5 * more.z * more.z) * sqrt(near) * ratio;
+	light = tint * (0.16 + 0.5 * more.z) * near * share;
+}`;
+export const beltFragment = header + depth + `
+flat in vec3 light;
+in float z;
+out vec4 color;
+void main() {
+	vec2 p = gl_PointCoord * 2. - 1.;
+	gl_FragDepth = depthOf(z);
+	color = vec4(light * exp(-2. * dot(p, p)), 0.);
+}`;
+
+/** Straight lines from bodies to the plane of reference, and the discs where they end. */
+export const stalkVertex = header + camera + `
+layout(location=0) in vec3 top;
+layout(location=1) in vec4 foot; // and how much of it shows
+out vec2 at;
+out float z, share;
+flat out float disc;
+uniform float ratio;
+void main() {
+	disc = float(gl_InstanceID & 1);
+	share = foot.w;
+	vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+	vec3 a = toView(top), b = toView(foot.xyz);
+	if (min(a.z, b.z) < 0.01) { gl_Position = vec4(2., 2., 2., 1.); return; }
+	vec4 clip;
+	if (disc > 0.5) {
+		at = corner * 2. - 1.;
+		// A disc of an even size on the screen that lies in the plane.
+		vec3 p = foot.xyz + vec3(at, 0.) * 4.5 * b.z / (lens.y * screen.y * 0.5);
+		vec3 v = toView(p);
+		z = v.z;
+		clip = toClip(v);
+	} else {
+		at = vec2(corner.x * 2. - 1., corner.y);
+		vec4 from = toClip(a), to = toClip(b);
+		clip = mix(from, to, corner.y);
+		z = clip.w;
+		vec2 way = (to.xy / to.w - from.xy / from.w) * screen;
+		vec2 normal = length(way) > 0. ? normalize(vec2(-way.y, way.x)) : vec2(0.);
+		clip.xy += normal * at.x * 2. * 2. / screen * clip.w;
+	}
+	gl_Position = clip;
+}`;
+export const stalkFragment = header + depth + `
+in vec2 at;
+in float z, share;
+flat in float disc;
+uniform vec3 tint;
+out vec4 color;
+void main() {
+	float shine = disc > 0.5 ? (1. - smoothstep(0.75, 1., length(at))) * 0.75 : exp(-at.x * at.x * 7.) * 0.5;
+	gl_FragDepth = depthOf(z);
+	color = vec4(tint * shine * share, 0.);
+}`;
+
+/** Halves a picture. The first time it keeps only what is bright. */
+export const downFragment = header + `
+in vec2 at;
+uniform sampler2D picture;
+uniform vec2 texel;
+uniform bool first;
+out vec4 color;
+void main() {
+	vec3 sum = texture(picture, at).rgb * 4.;
+	for (int i = 0; i < 4; i++) sum += texture(picture, at + texel * (vec2(i & 1, i >> 1) * 2. - 1.)).rgb;
+	sum /= 8.;
+	if (first) {
+		float most = max(sum.r, max(sum.g, sum.b));
+		sum *= smoothstep(0.35, 1.3, most);
+		sum = min(sum, vec3(6.));
+	}
+	color = vec4(sum, 1.);
+}`;
+export const upFragment = header + `
+in vec2 at;
+uniform sampler2D picture;
+uniform vec2 texel;
+uniform float gain;
+out vec4 color;
+void main() {
+	vec3 sum = vec3(0.);
+	for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+		sum += texture(picture, at + texel * vec2(x, y)).rgb * float((2 - abs(x)) * (2 - abs(y)));
+	color = vec4(sum / 16. * gain, 1.);
+}`;
+export const finalFragment = header + `
+in vec2 at;
+uniform sampler2D picture, bloom;
+uniform float glare;
+out vec4 color;
+void main() {
+	vec4 c = texture(picture, at);
+	vec3 light = c.rgb + texture(bloom, at).rgb * glare;
+	// Colors stay as they are up to a shoulder, and only the brightest are bent.
+	light = mix(light, 0.72 + 0.28 * (1. - exp(-(light - 0.72) / 0.28)), step(0.72, light));
+	vec2 from = at - 0.5;
+	light *= 1. - 0.5 * dot(from, from) * c.a;
+	// The haze is too faint for 8 bits without some noise.
+	float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	light += (grain - 0.5) / 255. * c.a;
+	color = vec4(light, clamp(c.a, 0., 1.));
+}`;

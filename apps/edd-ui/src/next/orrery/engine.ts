@@ -1,0 +1,584 @@
+/**
+ * Runs the orrery on two canvases: time, camera, pointers and keys, and what is drawn
+ * when. React only hears about what changes seldom, such as the selected body.
+ *
+ * Nothing is drawn while nothing moves, except for a picture a few times a second to
+ * keep up with the real time.
+ */
+import { clamp, clampPitch, panStep, pitchStep, yawStep, zoomStep, type ScreenPoint, type Viewport } from "../explorer/camera";
+import { flight, none, pan, pointAt, refocus, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
+import { leaveFactor, mixAt } from "./handoff";
+import { placeLabels, type Label, type LabelRequest } from "./labels";
+import { pick, type Target } from "./pick";
+import { createRenderer, gridCell, type Renderer } from "./renderer";
+import { Scene } from "./scene";
+import { hostOf, type SystemModel } from "./system";
+
+export type Options = { compressed: boolean; grid: boolean; stalks: boolean; names: boolean };
+export const usualOptions: Options = { compressed: true, grid: true, stalks: false, names: true };
+
+/** Simulated seconds in a second. 1 is the real time. */
+export const speeds = [
+	{ rate: 1, name: "Real time" }, { rate: 3_600, name: "1 hour a second" }, { rate: 21_600, name: "6 hours a second" }, { rate: 86_400, name: "1 day a second" },
+	{ rate: 604_800, name: "1 week a second" }, { rate: 2_592_000, name: "30 days a second" }, { rate: 31_536_000, name: "1 year a second" },
+] as const;
+
+/** Part of the canvas that panels cover, in CSS pixels. */
+export type Insets = { left: number; top: number; right: number; bottom: number };
+export type Clock = { time: number; rate: number; playing: boolean };
+/** The way from or to the galaxy map: how far along, and where that map shows the star. */
+export type Approach = { share: number; star?: ScreenPoint };
+export type Report = {
+	/** The size of a cell of the grid, in light-seconds. */
+	cell: number;
+	clock: Clock;
+};
+export type Events = {
+	select: (index: number) => void;
+	hover: (index: number) => void;
+	report: (report: Report) => void;
+	/** Somebody zooms out of the system: the logarithm of the factor. */
+	leave: (amount: number) => void;
+	/** The browser took the graphics away. */
+	lost: () => void;
+};
+
+const clickReach = 5;
+const morphMs = 900;
+const appearMs = 700;
+const idleMs = 400;
+const reportMs = 200;
+const labelFade = 8;
+const doubleClickMs = 350;
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
+/** Light-seconds in a few digits. */
+export const lightSeconds = (value: number) => `${value >= 10 ? number.format(value) : small.format(value)} ls`;
+
+const stillMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+export class Engine {
+	private renderer: Renderer | undefined;
+	private readonly ink: CanvasRenderingContext2D | null;
+	private scene: Scene | undefined;
+	private camera: OrreryCamera = { focus: 0, offset: none, distance: 1, yaw: 0, pitch: 35 };
+	private view: Lens | undefined;
+	private viewport: Viewport = { width: 1, height: 1 };
+	private ratio = 1;
+	private insets: Insets = { left: 0, top: 0, right: 0, bottom: 0 };
+	private options = usualOptions;
+	private selected = -1;
+	private hovered = -1;
+	private approach: Approach = { share: 1 };
+	private flight: { path: Flight; start: number } | undefined;
+	private morph = { from: 1, to: 1, start: 0 };
+	private squeeze = 1;
+	private appeared = 0;
+	/** From 0 for the flat map, which hides everything, to 1. */
+	private open = { now: 1, to: 1 };
+	private clock: Clock = { time: Date.now(), rate: 1, playing: true };
+	private frame = 0;
+	private timer = 0;
+	private last = 0;
+	private reported = 0;
+	private labels: Label[] = [];
+	private readonly slots = new Map<number, number>();
+	private readonly fades = new Map<number, number>();
+	private readonly widths = new Map<string, number>();
+	private readonly pointers = new Map<number, ScreenPoint>();
+	private gesture: { start: ScreenPoint; moved: boolean; pan: boolean } | undefined;
+	private clicked = { index: -1, at: 0 };
+	private disposed = false;
+	private colors = { accent: "#ff9a3c", text: "#f4ece4", muted: "#b3a498", ground: "#0b0908" };
+	private font = "system-ui, sans-serif";
+
+	constructor(private readonly canvas: HTMLCanvasElement, private readonly overlay: HTMLCanvasElement, private readonly events: Events) {
+		this.ink = overlay.getContext("2d");
+		this.renderer = createRenderer(canvas);
+		canvas.addEventListener("webglcontextlost", this.lost);
+		canvas.addEventListener("webglcontextrestored", this.restored);
+	}
+
+	get working() {
+		return this.renderer !== undefined;
+	}
+
+	dispose() {
+		this.disposed = true;
+		window.cancelAnimationFrame(this.frame);
+		window.clearTimeout(this.timer);
+		this.canvas.removeEventListener("webglcontextlost", this.lost);
+		this.canvas.removeEventListener("webglcontextrestored", this.restored);
+		this.renderer?.dispose();
+		this.renderer = undefined;
+	}
+
+	private readonly lost = (event: Event) => {
+		event.preventDefault();
+		this.renderer = undefined;
+		this.events.lost();
+	};
+	private readonly restored = () => {
+		this.renderer = createRenderer(this.canvas);
+		this.draw();
+	};
+
+	// What to show.
+
+	setSystem(model: SystemModel) {
+		this.scene = new Scene(model);
+		this.squeeze = this.options.compressed ? 1 : 0;
+		this.morph = { from: this.squeeze, to: this.squeeze, start: 0 };
+		this.scene.compress(this.squeeze);
+		this.scene.move(this.clock.time);
+		this.selected = this.hovered = -1;
+		this.flight = undefined;
+		this.labels = [];
+		this.slots.clear();
+		this.fades.clear();
+		this.widths.clear();
+		this.appeared = stillMotion() ? appearMs : 0;
+		this.camera = { ...this.camera, focus: this.home, offset: none, distance: this.whole };
+		this.draw();
+	}
+
+	setOptions(options: Options) {
+		const before = this.options;
+		this.options = options;
+		if (options.compressed !== before.compressed) {
+			this.morph = { from: this.squeeze, to: options.compressed ? 1 : 0, start: performance.now() };
+			if (this.scene) {
+				// Look at the same thing in the other scale.
+				const to = options.compressed ? this.scene.compressed : this.scene.real;
+				const by = to.extent[this.camera.focus]! / Math.max(1e-30, this.scene.layout.extent[this.camera.focus]!);
+				if (this.camera.focus !== this.home) this.fly({ ...this.camera, offset: none, distance: this.camera.distance * by }, morphMs);
+			}
+		}
+		this.draw();
+	}
+
+	setStyle(colors: Engine["colors"], font: string) {
+		[this.colors, this.font] = [colors, font];
+		this.widths.clear();
+		this.draw();
+	}
+
+	resize(viewport: Viewport, ratio: number) {
+		const fitted = this.scene && !this.flight && this.camera.focus === this.home && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
+		[this.viewport, this.ratio] = [viewport, ratio];
+		if (fitted) this.camera = { ...this.camera, distance: this.whole };
+		this.draw();
+	}
+
+	/** Moves what is in the middle out from under the panels. */
+	setInsets(insets: Insets) {
+		this.insets = insets;
+		this.draw();
+	}
+
+	/** Hides the orrery behind the flat map, or shows it again. */
+	setOpen(open: boolean) {
+		this.open.to = open ? 1 : 0;
+		if (stillMotion()) this.open.now = this.open.to;
+		this.draw();
+	}
+
+	setApproach(approach: Approach, direction?: { yaw: number; pitch: number }) {
+		this.approach = approach;
+		if (direction) this.camera = { ...this.camera, ...direction };
+		if (approach.share < 1) {
+			this.flight = undefined;
+			// On the way out, the middle of the system is in the middle by the time it is a star.
+			this.camera = { ...this.camera, focus: this.home, offset: none };
+		}
+		this.draw();
+	}
+
+	/** The direction in which the galaxy map goes on. */
+	get direction() {
+		return { yaw: this.camera.yaw, pitch: clampPitch(this.camera.pitch) };
+	}
+
+	setClock(change: Partial<Clock>) {
+		this.clock = { ...this.clock, ...change };
+		this.last = 0;
+		this.reported = 0;
+		this.draw();
+	}
+
+	/** Selects a body, and flies to it unless it already is in the middle. */
+	select(index: number, travel = true) {
+		const again = index === this.selected;
+		this.selected = index;
+		if (travel) this.visit(index, again);
+		this.draw();
+	}
+
+	/** Flies to a body and what orbits it, or to the body alone. */
+	visit(index: number, near = false) {
+		const { scene } = this;
+		if (!scene) return;
+		if (index < 0) return this.fly({ ...this.camera, focus: this.home, offset: none, distance: this.whole });
+		const anchor = scene.anchorOf(index);
+		// Nobody knows where it is: show all of its orbit.
+		const node = scene.model.orrery.nodes[index]!;
+		const distance = anchor === index ? scene.fit(index, this.free, near)
+			: scene.fit(anchor, this.free) * Math.max(0.2, node.semiMajorAxis * scene.layout.orbit[index]! * 1.4 / scene.reach(anchor) || 1);
+		this.fly({ ...this.camera, focus: anchor, offset: none, distance });
+	}
+
+	private get home() {
+		return Math.max(0, this.scene?.model.orrery.root ?? 0);
+	}
+
+	/** The part of the canvas that no panel covers. */
+	private get free(): Viewport {
+		const { left, right, top, bottom } = this.insets;
+		return { width: Math.max(80, this.viewport.width - left - right), height: Math.max(80, this.viewport.height - top - bottom) };
+	}
+
+	private get center(): ScreenPoint {
+		const { left, top } = this.insets;
+		const free = this.free;
+		return { x: left + free.width / 2, y: top + free.height / 2 };
+	}
+
+	/** The distance of a view of the whole system. */
+	private get whole() {
+		// The focal length belongs to the whole canvas, so a covered part of it needs a larger distance.
+		return this.scene ? this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height : 1;
+	}
+
+	private fly(to: OrreryCamera, duration?: number) {
+		const { scene } = this;
+		if (!scene) return;
+		const from = refocus(this.camera, to.focus, scene.placeOf(this.camera.focus) ?? none, scene.placeOf(to.focus) ?? none);
+		to = { ...to, distance: Math.max(to.distance * (to.focus === this.home && to.distance === this.whole ? 1 : this.viewport.height / this.free.height), scene.nearest(to.focus)) };
+		if (stillMotion()) this.camera = to;
+		else {
+			const path = flight(from, to);
+			this.flight = { path: duration ? { duration, at: elapsed => path.at(elapsed / duration * path.duration) } : path, start: performance.now() };
+			this.camera = from;
+		}
+		this.draw();
+	}
+
+	// Pointers and keys. `at` is in CSS pixels of the canvas.
+
+	private stop() {
+		this.flight = undefined;
+	}
+
+	/** Zooms by a factor of `exp(amount)`. */
+	zoomBy(amount: number, pixel?: ScreenPoint) {
+		const { scene, view } = this;
+		if (this.approach.share < 1 || !scene || !view) return this.events.leave(amount);
+		this.stop();
+		const farthest = this.whole * leaveFactor;
+		let under: Triple = none;
+		if (amount > 0) {
+			const near = pixel ? this.at(pixel, 44) : -1;
+			if (near >= 0 && scene.placeOf(near)) {
+				this.focusOn(near);
+				const at = near * 3;
+				under = [scene.shown.place[at]!, scene.shown.place[at + 1]!, scene.shown.place[at + 2]!];
+			} else if (pixel) under = pointAt(view, pixel);
+		} else {
+			if (this.camera.focus === this.home && this.camera.distance >= farthest * 0.999) return this.events.leave(amount);
+			// Out of sight of the moons, the view belongs to what the planet orbits.
+			while (this.camera.focus !== this.home && this.camera.distance > scene.fit(this.camera.focus, this.viewport) * 1.6) this.focusOn(scene.parentView(this.camera.focus));
+		}
+		const nearest = this.camera.focus === this.home && under !== none ? Math.min(scene.nearest(this.home), scene.extent * 1e-4) : scene.nearest(this.camera.focus);
+		this.camera = zoom(this.camera, Math.exp(amount), { nearest, farthest }, under);
+		this.draw();
+	}
+
+	private focusOn(index: number) {
+		const { scene } = this;
+		if (scene) this.camera = refocus(this.camera, index, scene.placeOf(this.camera.focus) ?? none, scene.placeOf(index) ?? none);
+	}
+
+	/** The body at a pixel, or -1. */
+	private at(pixel: ScreenPoint, slack: number) {
+		const { scene } = this;
+		if (!scene) return -1;
+		const { screen, pixels, visible } = scene.shown;
+		const targets: Target[] = [];
+		for (const index of scene.model.order) {
+			if (pixels[index]! > 0 && visible[index]! > 0.4) targets.push({ id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]!, depth: screen[index * 3 + 2]! });
+		}
+		return pick(targets, this.labels, pixel, slack);
+	}
+
+	pointerDown(id: number, pixel: ScreenPoint, shifted: boolean) {
+		this.pointers.set(id, pixel);
+		this.stop();
+		if (this.pointers.size === 1) this.gesture = { start: pixel, moved: false, pan: shifted };
+		else if (this.gesture) this.gesture.moved = true;
+	}
+
+	pointerMove(id: number, pixel: ScreenPoint, mouse: boolean) {
+		const before = this.pointers.get(id);
+		if (!before) {
+			if (mouse) this.hover(this.at(pixel, 10));
+			return;
+		}
+		const { gesture, view } = this;
+		if (!gesture || !view) return;
+		if (!gesture.moved && Math.hypot(pixel.x - gesture.start.x, pixel.y - gesture.start.y) <= clickReach) return;
+		gesture.moved = true;
+		if (this.pointers.size === 1) {
+			this.pointers.set(id, pixel);
+			const [dx, dy] = [pixel.x - before.x, pixel.y - before.y];
+			this.camera = gesture.pan ? pan(this.camera, view, dx, dy) : turn(this.camera, -dx * 0.25, dy * 0.25);
+			return this.draw();
+		}
+		// Two fingers zoom, move and turn at once.
+		const [one, two] = [...this.pointers.keys()];
+		const pair = () => [this.pointers.get(one!)!, this.pointers.get(two!)!] as const;
+		const [a, b] = pair();
+		this.pointers.set(id, pixel);
+		const [c, d] = pair();
+		const apart = (p: ScreenPoint, q: ScreenPoint) => Math.hypot(p.x - q.x, p.y - q.y);
+		const angle = (p: ScreenPoint, q: ScreenPoint) => Math.atan2(q.y - p.y, q.x - p.x);
+		const middle = { x: (c.x + d.x) / 2, y: (c.y + d.y) / 2 };
+		if (this.approach.share === 1) {
+			this.camera = pan(this.camera, view, middle.x - (a.x + b.x) / 2, middle.y - (a.y + b.y) / 2);
+			this.camera = turn(this.camera, (angle(c, d) - angle(a, b)) * 180 / Math.PI, 0);
+		}
+		if (apart(a, b) > 0 && apart(c, d) > 0) this.zoomBy(Math.log(apart(c, d) / apart(a, b)), middle);
+	}
+
+	pointerUp(id: number, pixel: ScreenPoint, click: boolean) {
+		const known = this.pointers.delete(id);
+		const { gesture } = this;
+		if (!known || !gesture || this.pointers.size) return;
+		this.gesture = undefined;
+		if (gesture.moved || !click) return;
+		const index = this.at(pixel, 14);
+		const twice = this.clicked.index === index && performance.now() - this.clicked.at < doubleClickMs;
+		this.clicked = { index, at: performance.now() };
+		if (index >= 0) this.events.select(index);
+		else if (twice) this.visit(-1);
+	}
+
+	hover(index: number) {
+		if (index === this.hovered) return;
+		this.hovered = index;
+		this.events.hover(index);
+		this.draw();
+	}
+
+	/** Whether the key means something here. */
+	key(name: string): boolean {
+		const { view } = this;
+		if (!view) return false;
+		const move = (camera: OrreryCamera) => {
+			this.stop();
+			this.camera = camera;
+			this.draw();
+			return true;
+		};
+		switch (name) {
+			case "ArrowLeft": return move(pan(this.camera, view, panStep, 0));
+			case "ArrowRight": return move(pan(this.camera, view, -panStep, 0));
+			case "ArrowUp": return move(pan(this.camera, view, 0, panStep));
+			case "ArrowDown": return move(pan(this.camera, view, 0, -panStep));
+			case "+": case "=": this.zoomBy(Math.log(zoomStep) * 1.6); return true;
+			case "-": case "−": case "_": this.zoomBy(-Math.log(zoomStep) * 1.6); return true;
+			case "q": case "Q": return move(turn(this.camera, -yawStep, 0));
+			case "e": case "E": return move(turn(this.camera, yawStep, 0));
+			case "r": case "R": return move(turn(this.camera, 0, pitchStep));
+			case "v": case "V": return move(turn(this.camera, 0, -pitchStep));
+			case "0": this.visit(-1); return true;
+			default: return false;
+		}
+	}
+
+	// Drawing.
+
+	draw() {
+		if (this.disposed || this.frame) return;
+		this.frame = window.requestAnimationFrame(now => {
+			this.frame = 0;
+			this.paint(now);
+		});
+	}
+
+	private paint(now: number) {
+		const { scene, renderer } = this;
+		window.clearTimeout(this.timer);
+		if (!renderer || this.disposed) return;
+		const elapsed = this.last ? now - this.last : 0;
+		this.last = now;
+		let moving = false;
+		const { clock } = this;
+		if (clock.playing) {
+			clock.time = clock.rate === 1 ? clock.time + elapsed : clock.time + Math.min(elapsed, 100) * clock.rate;
+			moving = clock.rate > 1;
+		}
+		if (!scene) return;
+		if (this.squeeze !== this.morph.to) {
+			const share = stillMotion() ? 1 : clamp((performance.now() - this.morph.start) / morphMs, 0, 1);
+			const eased = share * share * (3 - 2 * share);
+			this.squeeze = share >= 1 ? this.morph.to : this.morph.from + (this.morph.to - this.morph.from) * eased;
+			scene.compress(this.squeeze);
+			moving = true;
+		}
+		scene.move(clock.time);
+		if (this.flight) {
+			const since = performance.now() - this.flight.start;
+			this.camera = this.flight.path.at(since);
+			if (since >= this.flight.path.duration) this.flight = undefined;
+			moving = true;
+		}
+		if (this.open.now !== this.open.to) {
+			this.open.now = clamp(this.open.now + Math.sign(this.open.to - this.open.now) * Math.max(elapsed, 8) / 320, 0, 1);
+			moving = true;
+		}
+		if (this.appeared < appearMs) {
+			this.appeared += Math.max(8, Math.min(elapsed, 50));
+			moving = true;
+		}
+		const { share, star } = this.approach;
+		const mix = mixAt(share, this.whole);
+		const camera = share < 1 ? { ...this.camera, distance: mix.distance } : this.camera;
+		let middle = this.center;
+		if (share < 1 && star) {
+			const by = clamp((share - 0.3) / 0.7, 0, 1) ** 2;
+			middle = { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
+		}
+		const view = scene.view(camera, this.viewport, middle);
+		this.view = view;
+		const appear = Math.min(1, this.appeared / appearMs);
+		const detail = mix.detail * this.open.now * appear;
+		const host = hostOf(scene.model, camera.focus);
+		const ground = scene.placeOf(host) ?? none;
+		const drawn = renderer.draw({
+			scene, camera, view, viewport: this.viewport, ratio: this.ratio, time: clock.time,
+			backdrop: mix.backdrop, star: mix.star * this.open.now, detail,
+			grid: this.options.grid, measured: this.squeeze < 0.02, stalks: this.options.stalks,
+			plane: ground[2] - scene.middle(camera)[2], selected: this.selected, hovered: this.hovered,
+		});
+		if (!drawn) {
+			this.renderer = undefined;
+			this.events.lost();
+			return;
+		}
+		if (this.write(scene, view, detail, elapsed)) moving = true;
+		if (now - this.reported > reportMs || !moving) {
+			this.reported = now;
+			this.events.report({ cell: gridCell(view.distance).ls * 10, clock: { ...clock } });
+		}
+		if (moving) this.draw();
+		else if (clock.playing) this.timer = window.setTimeout(() => this.draw(), idleMs);
+	}
+
+	/** Writes names next to their bodies. True while some of them fade. */
+	private write(scene: Scene, view: Lens, detail: number, elapsed: number): boolean {
+		const { ink, overlay, viewport, colors, options } = this;
+		if (!ink) return false;
+		const [width, height] = [Math.round(viewport.width * this.ratio), Math.round(viewport.height * this.ratio)];
+		if (overlay.width !== width || overlay.height !== height) [overlay.width, overlay.height] = [width, height];
+		ink.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+		ink.clearRect(0, 0, viewport.width, viewport.height);
+		if (detail <= 0.01) {
+			this.labels = [];
+			return false;
+		}
+		const { entries, order, orrery: { nodes } } = scene.model;
+		const { screen, pixels, visible } = scene.shown;
+		const fonts = { name: `600 12px ${this.font}`, note: `11px ${this.font}` };
+		const measure = (text: string, font: keyof typeof fonts) => {
+			const key = `${font}${text}`;
+			let known = this.widths.get(key);
+			if (known === undefined) {
+				ink.font = fonts[font];
+				this.widths.set(key, known = ink.measureText(text).width);
+			}
+			return known;
+		};
+		const texts = new Map<number, { name: string; notes: string[] }>();
+		const requests: LabelRequest[] = [];
+		for (const index of order) {
+			const chosen = index === this.selected || index === this.hovered;
+			if (!(pixels[index]! > 0) || visible[index]! < 0.45 || !options.names && !chosen) continue;
+			const { body, kind, name, moon, children, stations } = entries[index]!;
+			const notes: string[] = [];
+			if (body.arrival_ls != null && body.arrival_ls > 0 && (!moon || chosen || pixels[index]! > 9)) notes.push(lightSeconds(body.arrival_ls));
+			const hidden = children.filter(child => visible[child]! < 0.45 && entries[child]!.kind !== "barycenter").length;
+			if (kind !== "star" && hidden) notes.push(`+${hidden} ${hidden === 1 ? "moon" : "moons"}`);
+			if (stations.length && pixels[index]! <= 26 && !chosen) notes.push(`${stations.length} ${stations.length === 1 ? "station" : "stations"}`);
+			const lines = notes.length ? [notes.join("  ")] : [];
+			if (pixels[index]! > 26 || chosen) lines.push(...stations.slice(0, 4).map(({ name }) => `◆ ${name ?? "Unnamed station"}`), ...(stations.length > 4 ? [`and ${stations.length - 4} more`] : []));
+			const shown = nodes[index]!.place === "approximate" ? `${name} ≈` : name;
+			texts.set(index, { name: shown, notes: lines });
+			requests.push({
+				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]!,
+				width: Math.max(measure(shown, "name"), ...lines.map(line => measure(line, "note"))) + 4, height: 17,
+				below: lines.length * 14,
+				weight: (kind === "star" ? 200 : moon ? 0 : 100) + Math.min(90, pixels[index]!) + (index === this.hovered ? 500 : 0), always: index === this.selected,
+			});
+		}
+		const { left, top, right, bottom } = this.insets;
+		const bounds = { left: left + 6, top: top + 6, right: viewport.width - right - 6, bottom: viewport.height - bottom - 6 };
+		this.labels = placeLabels(requests, bounds, this.slots);
+		this.slots.clear();
+		let fading = false;
+		const now = new Set<number>();
+		for (const { id, slot } of this.labels) {
+			this.slots.set(id, slot);
+			now.add(id);
+		}
+		for (const id of this.fades.keys()) if (!now.has(id)) this.fades.delete(id);
+		ink.lineJoin = "round";
+		ink.textBaseline = "alphabetic";
+		for (const { id, line: [x0, y0, x1, y1, x2], box } of this.labels) {
+			const before = this.fades.get(id) ?? 0;
+			const fade = stillMotion() ? 1 : Math.min(1, before + Math.max(elapsed, 8) / 1000 * labelFade);
+			this.fades.set(id, fade);
+			if (fade < 1) fading = true;
+			const chosen = id === this.selected || id === this.hovered;
+			ink.globalAlpha = fade * detail * Math.min(1, visible[id]! * 1.4 - 0.4) * (entries[id]!.moon && !chosen ? 0.85 : 1);
+			ink.beginPath();
+			ink.moveTo(x0, y0);
+			ink.lineTo(x1, y1);
+			ink.lineTo(x2, y1);
+			ink.strokeStyle = chosen ? colors.accent : colors.muted;
+			const alpha = ink.globalAlpha;
+			ink.globalAlpha = alpha * (chosen ? 1 : 0.5);
+			ink.lineWidth = 1;
+			ink.stroke();
+			ink.globalAlpha = alpha;
+			const text = texts.get(id)!;
+			const write = (words: string, y: number, font: keyof typeof fonts, color: string) => {
+				ink.font = fonts[font];
+				ink.lineWidth = 3;
+				ink.strokeStyle = colors.ground;
+				const x = x2 >= x1 ? box.left + 3 : box.right - 3 - measure(words, font);
+				ink.strokeText(words, x, y);
+				ink.fillStyle = color;
+				ink.fillText(words, x, y);
+			};
+			write(text.name, y1 - 5, "name", chosen ? colors.accent : colors.text);
+			text.notes.forEach((note, place) => write(note, y1 + 12 + place * 14, "note", colors.muted));
+		}
+		ink.globalAlpha = detail;
+		for (const index of [this.hovered, this.selected]) {
+			if (index < 0 || !(pixels[index]! > 0)) continue;
+			const [x, y] = [screen[index * 3]!, screen[index * 3 + 1]!];
+			const radius = pixels[index]! + 7;
+			ink.strokeStyle = colors.accent;
+			ink.lineWidth = index === this.selected ? 1.6 : 1;
+			ink.beginPath();
+			for (let quarter = 0; quarter < 4; quarter++) {
+				const from = quarter * Math.PI / 2 + 0.35;
+				ink.moveTo(x + radius * Math.cos(from), y + radius * Math.sin(from));
+				ink.arc(x, y, radius, from, from + Math.PI / 2 - 0.7);
+			}
+			ink.stroke();
+		}
+		ink.globalAlpha = 1;
+		return fading;
+	}
+}

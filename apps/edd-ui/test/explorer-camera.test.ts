@@ -140,3 +140,20 @@ test("fly-to eases between cameras", () => {
 	close(middle.yaw, 12.5);
 	close(middle.target.x, (25 - 9530) / 2);
 });
+
+test("switching projection eases through an overhead pose and keeps the saved orbit", () => {
+	const flat = toggleMode(sol);
+	const overhead = flyTo(flat, sol, 0);
+	expect(overhead.mode).toBe("3d");
+	expect(overhead.pitch).toBe(89.9);
+	expect(overhead.yaw).toBe(0);
+	for (const t of [0.1, 0.5, 0.9]) {
+		const out = flyTo(flat, sol, t), back = flyTo(sol, flat, 1 - t);
+		close(out.pitch, back.pitch);
+		close(out.yaw, back.yaw);
+		close(out.distance, sol.distance);
+		expect(out.target).toEqual(sol.target);
+	}
+	expect(flyTo(sol, flat, 1)).toEqual(flat);
+	expect(flyTo(flat, sol, 1)).toEqual(sol);
+});

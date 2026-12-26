@@ -18,8 +18,19 @@ pub struct Config {
 	pub(crate) domain: String,
 	/// The exact origin of the sign-in page, on `domain` or below it.
 	pub(crate) origin: String,
+	/// Addresses whose passkeys still work while people move to `domain`.
+	#[serde(default)]
+	pub(crate) earlier: Vec<Site>,
 	/// Lets administrators send links by email.
 	pub(crate) mail: Option<MailConfig>,
+}
+
+/// A sign-in domain and the exact origin of its page.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Site {
+	pub(crate) domain: String,
+	pub(crate) origin: String,
 }
 
 impl Config {
@@ -36,7 +47,17 @@ impl Config {
 	/// Returns an error if a name could change the connection, or if browsers
 	/// would refuse passkeys for the domain and origin.
 	pub fn validate(&self) -> Result<()> {
-		self.sign_in_origin()?;
+		let mut sites = vec![(self.domain.as_str(), self.sign_in_origin()?)];
+		for site in &self.earlier {
+			let origin = sign_in_origin(&site.domain, &site.origin)?;
+			ensure!(
+				sites
+					.iter()
+					.all(|(domain, other)| *domain != site.domain && *other != origin),
+				"every accounts domain and origin must be a different one"
+			);
+			sites.push((&site.domain, origin));
+		}
 		if let Some(mail) = &self.mail {
 			mail.validate()?;
 		}
@@ -64,30 +85,35 @@ impl Config {
 		Ok(())
 	}
 
-	/// Browsers allow passkeys only over HTTPS, or on `localhost` for development.
+	/// The address where people sign in.
 	pub(crate) fn sign_in_origin(&self) -> Result<Url> {
-		let origin = Url::parse(&self.origin).context("invalid accounts origin")?;
-		ensure!(
-			origin.origin().ascii_serialization() == self.origin,
-			"the accounts origin must be a scheme and host without a path, such as https://app.example.com"
-		);
-		let host = origin.domain().context(
-			"the accounts origin needs a host name, because passkeys do not work on IP addresses",
-		)?;
-		let local = host == "localhost" || host.ends_with(".localhost");
-		ensure!(
-			origin.scheme() == "https" || (origin.scheme() == "http" && local),
-			"the accounts origin must use https"
-		);
-		ensure!(
-			host == self.domain
-				|| host
-					.strip_suffix(&self.domain)
-					.is_some_and(|rest| !self.domain.is_empty() && rest.ends_with('.')),
-			"the accounts origin must be on the accounts domain"
-		);
-		Ok(origin)
+		sign_in_origin(&self.domain, &self.origin)
 	}
+}
+
+/// Browsers allow passkeys only over HTTPS, or on `localhost` for development.
+pub(crate) fn sign_in_origin(domain: &str, text: &str) -> Result<Url> {
+	let origin = Url::parse(text).context("invalid accounts origin")?;
+	ensure!(
+		origin.origin().ascii_serialization() == text,
+		"the accounts origin must be a scheme and host without a path, such as https://app.example.com"
+	);
+	let host = origin.domain().context(
+		"the accounts origin needs a host name, because passkeys do not work on IP addresses",
+	)?;
+	let local = host == "localhost" || host.ends_with(".localhost");
+	ensure!(
+		origin.scheme() == "https" || (origin.scheme() == "http" && local),
+		"the accounts origin must use https"
+	);
+	ensure!(
+		host == domain
+			|| host
+				.strip_suffix(domain)
+				.is_some_and(|rest| !domain.is_empty() && rest.ends_with('.')),
+		"the accounts origin must be on the accounts domain"
+	);
+	Ok(origin)
 }
 
 #[cfg(test)]
@@ -102,6 +128,7 @@ mod tests {
 			port: None,
 			domain: domain.into(),
 			origin: origin.into(),
+			earlier: Vec::new(),
 			mail: None,
 		}
 	}
@@ -130,6 +157,32 @@ mod tests {
 			("example.com", "app.example.com"),
 		] {
 			assert!(config(domain, origin).validate().is_err(), "{origin}");
+		}
+	}
+
+	#[test]
+	fn earlier_domains_are_different_ones() {
+		let with = |sites: &[(&str, &str)]| {
+			let mut config = config("example.com", "https://app.example.com");
+			config.earlier = sites
+				.iter()
+				.map(|(domain, origin)| Site {
+					domain: (*domain).into(),
+					origin: (*origin).into(),
+				})
+				.collect();
+			config.validate()
+		};
+		let old = ("old.example.net", "https://old.example.net");
+		with(&[old, ("example.org", "https://www.example.org")]).unwrap();
+		for bad in [
+			&[old, old][..],
+			&[("example.com", "https://old.example.com")],
+			&[("app.example.com", "https://app.example.com")],
+			&[("example.net", "http://example.net")],
+			&[("example.net", "https://example.org")],
+		] {
+			with(bad).unwrap_err();
 		}
 	}
 

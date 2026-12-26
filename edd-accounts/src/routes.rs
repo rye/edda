@@ -33,6 +33,7 @@ impl Accounts {
 			.route("/v1/account/sign-in/start", post(start_sign_in))
 			.route("/v1/account/sign-in/finish", post(finish_sign_in))
 			.route("/v1/account/link", post(link))
+			.route("/v1/account/move", post(start_move))
 			.route("/v1/account/email", post(ask_email))
 			.route("/v1/account/email/confirm", post(change_email))
 			.route("/v1/account/people", get(people).post(invite))
@@ -54,8 +55,8 @@ impl Accounts {
 
 /// Refuses other sites before anything else happens, also for routes that need no session.
 async fn guard(State(accounts): State<Accounts>, request: Request, next: Next) -> Response {
-	if !accounts.permits(request.method(), request.headers()) {
-		return Failure::WrongOrigin.into_response();
+	if let Err(refused) = accounts.permits(request.method(), request.headers()) {
+		return refused.into_response();
 	}
 	let mut response = next.run(request).await;
 	response
@@ -184,6 +185,7 @@ async fn overview(
 		"session": overview.session.id,
 		"recently_verified": overview.session.is_recent,
 		"sends_mail": accounts.has_mail(),
+		"moved": overview.moved,
 		"passkeys": overview.passkeys,
 		"sessions": overview.sessions,
 	})))
@@ -199,8 +201,13 @@ async fn session(
 	Ok(StatusCode::NO_CONTENT)
 }
 
-async fn start_sign_in(State(accounts): State<Accounts>) -> Result<Json<Value>, Failure> {
-	accounts.start_sign_in().map(|asked| question(&asked))
+async fn start_sign_in(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+) -> Result<Json<Value>, Failure> {
+	accounts
+		.start_sign_in(&headers)
+		.map(|asked| question(&asked))
 }
 
 async fn finish_sign_in(
@@ -216,10 +223,11 @@ async fn finish_sign_in(
 
 async fn start_enrollment(
 	State(accounts): State<Accounts>,
+	headers: HeaderMap,
 	Body(body): Body<Enrollment>,
 ) -> Result<Json<Value>, Failure> {
 	let asked = accounts
-		.start_enrollment(&body.link, name(&body.name)?)
+		.start_enrollment(&body.link, name(&body.name)?, &headers)
 		.await?;
 	Ok(question(&asked))
 }
@@ -234,6 +242,15 @@ async fn link(
 		"purpose": link.purpose, "name": link.account.name, "email": link.account.email,
 		"sent_to": link.sent_to,
 	})))
+}
+
+/// Where to go on. The address comes from the settings alone.
+async fn start_move(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+) -> Result<Json<Value>, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	Ok(Json(json!({ "url": accounts.start_move(&session).await? })))
 }
 
 async fn ask_email(
@@ -260,7 +277,10 @@ async fn people(
 	headers: HeaderMap,
 ) -> Result<Json<Value>, Failure> {
 	let session = accounts.session(&Method::GET, &headers).await?;
-	Ok(Json(json!({ "people": accounts.people(&session).await? })))
+	let people = accounts.people(&session).await?;
+	Ok(Json(
+		json!({ "people": people, "moving_to": accounts.moving_to() }),
+	))
 }
 
 async fn invite(
@@ -293,7 +313,10 @@ async fn finish_enrollment(
 	let token = accounts
 		.finish_enrollment(answer.ceremony, &answer.credential, &headers)
 		.await?;
-	Ok(signed_in(&token))
+	Ok(token.map_or_else(
+		|| StatusCode::NO_CONTENT.into_response(),
+		|token| signed_in(&token).into_response(),
+	))
 }
 
 async fn start_check(

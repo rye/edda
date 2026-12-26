@@ -104,8 +104,9 @@ certificate has to come from a public authority.
 | Confirm a new address | Someone changes their own address | 1 day |
 
 Every link works once, only for its own purpose, and only until a newer one replaces
-it. Using a link to join or to recover the account ends the others too. Opening a link doesn't use it: the page asks first. Administrators never see the
-links. If the message can't be sent, nothing changes.
+it. Using a link to join or to recover the account ends the others too, and signing
+out ends a link to confirm a new address. Opening a link doesn't use it: the page
+asks first. Administrators never see the links. If the message can't be sent, nothing changes.
 
 Send a recovery link only after you have made sure who asks for it. Using it signs
 out the person's other browsers, and the page then asks them to remove the passkeys
@@ -118,6 +119,41 @@ People get a message when a passkey of theirs is added or removed, or when their
 account is recovered. After a change of address, the old address gets one.
 A message that can't be sent is only noted in the API's log. `eddington accounts history`
 shows every change.
+
+## Move to another domain
+
+Passkeys belong to a domain, so a new sign-in domain needs new passkeys. While both
+are configured, each person adds a passkey for the new one to their own account.
+Only a change of `domain` needs this. A new `origin` on the same `domain` doesn't.
+
+1. Make the new address reach the same `eddington ui`, with its own certificate. Keep
+   the old one running.
+2. Make the new domain the main one, and list the old one as `earlier`:
+
+   ```toml
+   [edd-ingest-api.accounts]
+   domain = "example.com"
+   origin = "https://app.example.com"
+   earlier = [{ domain = "old.example.net", origin = "https://old.example.net" }]
+   ```
+
+3. Restart the API and the dashboard. New links lead to the new address from now on.
+   Links that were sent before stop working, so send unused ones again.
+4. People who open the old address see **Move my account**. It asks for their passkey,
+   takes them to the new address with a code that starts within one minute, and
+   creates a passkey there. Then they sign in with it. Everything else about the
+   account stays the same.
+5. **People** on the **Account** page shows administrators who has not moved yet.
+6. Remove the `earlier` line and restart. The old passkeys and their sessions stop
+   working. Whoever did not move needs a recovery link.
+
+Keep the old domain registered and under your control until you have finished step 6.
+Whoever holds a domain that is still listed as `earlier` can take over the accounts
+that have passkeys for it. If you lose the domain early, remove the `earlier` line at
+once, restart, and ask people to check their passkeys for unknown ones.
+
+Every domain and origin in the settings must be a different one. To rehearse a move,
+do these steps with only your own account before you invite anyone.
 
 ## Manage accounts
 

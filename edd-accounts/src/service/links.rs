@@ -20,7 +20,37 @@ impl Accounts {
 
 	pub(crate) async fn people(&self, session: &Session) -> Result<Vec<Person>, Failure> {
 		require_admin(session)?;
-		self.0.database.people().await
+		let inner = &self.0;
+		inner.database.people(inner.sites.main.domain()).await
+	}
+
+	/// The domain that people are moving to, if they are.
+	pub(crate) fn moving_to(&self) -> Option<&str> {
+		let sites = &self.0.sites;
+		(!sites.earlier.is_empty()).then(|| sites.main.domain())
+	}
+
+	/// The address where a user of an earlier domain adds a passkey for the main
+	/// one. Its code must be opened within one minute, and signs
+	/// nobody in.
+	pub(crate) async fn start_move(&self, session: &Session) -> Result<String, Failure> {
+		require_recent(session)?;
+		let inner = &self.0;
+		if session.row.domain == inner.sites.main.domain() {
+			return Err(Failure::NotFound);
+		}
+		let token = new_token()?;
+		let link = NewLink {
+			purpose: Purpose::Move,
+			token: token.hash(),
+			email: None,
+		};
+		let account = session.row.account.id;
+		inner
+			.database
+			.add_link(account, &link, &session.row)
+			.await?;
+		Ok(link_url(inner.sites.main.origin(), "/enroll", &token))
 	}
 
 	/// Creates an account and sends its invite. The message goes first, so that a
@@ -57,7 +87,7 @@ impl Accounts {
 		let inner = &self.0;
 		let person = inner
 			.database
-			.person(id)
+			.person(id, inner.sites.main.domain())
 			.await?
 			.filter(|person| !person.is_disabled)
 			.ok_or(Failure::NotFound)?;
@@ -126,7 +156,8 @@ impl Accounts {
 
 	fn message(&self, purpose: Purpose, name: &str, token: &Token) -> Text {
 		let (subject, page, text, end) = match purpose {
-			Purpose::Enroll | Purpose::Invite => (
+			// Only an invite is ever sent. The others are shown at once.
+			Purpose::Enroll | Purpose::Move | Purpose::Invite => (
 				"Join Eddington",
 				"/enroll",
 				"You have been invited to Eddington. Open this link to create your passkey:",
@@ -145,7 +176,7 @@ impl Accounts {
 				"It works once, for one day. If it wasn't you, ignore this message.",
 			),
 		};
-		let link = link_url(&self.0.origin, page, token);
+		let link = link_url(self.0.sites.main.origin(), page, token);
 		Text {
 			subject,
 			body: format!(
@@ -166,7 +197,7 @@ impl Accounts {
 			let Some(mailer) = &accounts.0.mailer else {
 				return;
 			};
-			let page = accounts.0.origin.join("/account");
+			let page = accounts.0.sites.main.origin().join("/account");
 			let page = page.map_or_else(|_| String::new(), String::from);
 			let text = Text {
 				subject: "Your Eddington account has changed",

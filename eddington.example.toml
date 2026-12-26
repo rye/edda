@@ -35,6 +35,8 @@ collector_id = "example-collector"
 # user = "example_accounts_api"
 # domain = "example.com"
 # origin = "https://app.example.com"
+# While people move from another domain:
+# earlier = [{ domain = "old.example.net", origin = "https://old.example.net" }]
 # Lets administrators send links by email.
 # [edd-ingest-api.accounts.mail]
 # server = "smtp.example.com"

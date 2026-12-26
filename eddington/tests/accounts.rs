@@ -25,7 +25,17 @@ struct Setup {
 	mail: MailServer,
 	directory: tempfile::TempDir,
 	config: PathBuf,
-	origin: String,
+	login: String,
+	/// Of the API and the dashboard.
+	ports: (u16, u16),
+}
+
+/// Stops servers that `serve` started, so that others can take their ports.
+async fn stop(servers: [Child; 2]) -> Result<()> {
+	for mut server in servers {
+		server.kill().await?;
+	}
+	Ok(())
 }
 
 /// A port that was free a moment ago.
@@ -48,32 +58,50 @@ impl Setup {
 			let token = format!("synthetic-{name}-token-0123456789");
 			std::fs::write(directory.path().join(format!("{name}.token")), token)?;
 		}
-		let (api, ui) = (free_port()?, free_port()?);
-		let origin = format!("http://localhost:{ui}");
-		let config = directory.path().join("eddington.toml");
+		let setup = Self {
+			config: directory.path().join("eddington.toml"),
+			ports: (free_port()?, free_port()?),
+			database,
+			mail,
+			directory,
+			login,
+		};
+		setup.configure("localhost", None)?;
+		Ok(setup)
+	}
+
+	fn origin(&self, domain: &str) -> String {
+		format!("http://{domain}:{}", self.ports.1)
+	}
+
+	/// Writes the settings for a sign-in domain, and the one it replaces.
+	fn configure(&self, domain: &str, earlier: Option<&str>) -> Result<()> {
+		let (api, ui) = self.ports;
+		let earlier = earlier.map_or_else(String::new, |earlier| {
+			format!(
+				"earlier = [{{ domain = '{earlier}', origin = '{}' }}]\n",
+				self.origin(earlier)
+			)
+		});
 		std::fs::write(
-			&config,
+			&self.config,
 			format!(
 				"[reader]\nserver = 'http://127.0.0.1:{api}'\ntoken_file = 'reader.token'\n\
 				[edd-ingest-api]\nbind = '127.0.0.1:{api}'\ndata_dir = 'data'\n\
 				token_file = 'collector.token'\nreader_token_file = 'reader.token'\n\
 				collector_id = 'synthetic'\n\
-				[edd-ingest-api.accounts]\ndatabase = '{}'\nuser = '{login}'\n\
-				domain = 'localhost'\norigin = '{origin}'\n\
+				[edd-ingest-api.accounts]\ndatabase = '{}'\nuser = '{}'\n\
+				domain = '{domain}'\norigin = '{}'\n{earlier}\
 				[edd-ingest-api.accounts.mail]\nserver = '127.0.0.1'\nport = {}\n\
 				security = 'none'\nfrom = 'Eddington <no-reply@example.com>'\n\
 				[edd-ui]\nbind = '127.0.0.1:{ui}'\n",
-				database.name(),
-				mail.port()
+				self.database.name(),
+				self.login,
+				self.origin(domain),
+				self.mail.port()
 			),
 		)?;
-		Ok(Self {
-			database,
-			mail,
-			directory,
-			config,
-			origin,
-		})
+		Ok(())
 	}
 
 	fn command(&self, component: &str) -> Command {
@@ -352,13 +380,13 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 	let link = setup
 		.accounts(&["add", "pilot@example.com", "Test pilot"])
 		.await?;
-	assert!(link.starts_with(&format!("{}/enroll#", setup.origin)));
+	assert!(link.starts_with(&format!("{}/enroll#", setup.origin("localhost"))));
 	let _servers = setup.serve().await?;
 
 	let mut page = Page::open(&setup.directory.path().join("chrome")).await?;
 	page.call("WebAuthn.enable", json!({})).await?;
 	let authenticator = page.add_authenticator().await?;
-	page.go(&setup.origin).await?;
+	page.go(&setup.origin("localhost")).await?;
 	page.shows("Sign in with a passkey").await?;
 	for path in [NATIVE, PROXIED] {
 		assert_eq!(page.status(path).await?, 401, "{path}");
@@ -382,7 +410,8 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 	page.go(&link).await?;
 	page.shows("This link has been used").await?;
 
-	page.go(&format!("{}/account", setup.origin)).await?;
+	page.go(&format!("{}/account", setup.origin("localhost")))
+		.await?;
 	page.click("Sign out").await?;
 	page.shows("Sign in with a passkey").await?;
 	assert_eq!(page.status(PROXIED).await?, 401);
@@ -403,7 +432,7 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 
 	setup.accounts(&["disable", "pilot@example.com"]).await?;
 	assert_eq!(page.status(PROXIED).await?, 401);
-	page.go(&setup.origin).await?;
+	page.go(&setup.origin("localhost")).await?;
 	page.click("Sign in with a passkey").await?;
 	page.shows("This passkey was not accepted").await?;
 	Ok(())
@@ -435,7 +464,7 @@ async fn links_by_email_invite_recover_and_confirm_an_address() -> Result<()> {
 	admin.click("Send invite").await?;
 	admin.shows("Invited pilot@example.com").await?;
 	let mail = setup.mail.next().await?;
-	let page = format!("{}/enroll#", setup.origin);
+	let page = format!("{}/enroll#", setup.origin("localhost"));
 	let invite = mail.word(&page).context("an invite")?.to_owned();
 	let lost = user.add_authenticator().await?;
 	user.go(&invite).await?;
@@ -450,7 +479,9 @@ async fn links_by_email_invite_recover_and_confirm_an_address() -> Result<()> {
 	)
 	.await?;
 	user.add_authenticator().await?;
-	admin.go(&format!("{}/account", setup.origin)).await?;
+	admin
+		.go(&format!("{}/account", setup.origin("localhost")))
+		.await?;
 	admin.shows("pilot@example.com").await?;
 	admin.run("window.confirm = () => true").await?;
 	admin
@@ -470,7 +501,7 @@ async fn links_by_email_invite_recover_and_confirm_an_address() -> Result<()> {
 	user.click("Change address").await?;
 	let mail = setup.mail.next().await?;
 	assert_eq!(mail.to, "moved@example.com");
-	let page = format!("{}/confirm#", setup.origin);
+	let page = format!("{}/confirm#", setup.origin("localhost"));
 	let confirm = mail.word(&page).context("a link to confirm")?.to_owned();
 	user.go(&confirm).await?;
 	user.click("Use this address").await?;
@@ -489,5 +520,74 @@ async fn links_by_email_invite_recover_and_confirm_an_address() -> Result<()> {
 			assert!(!log.contains(token), "{component} logged a token");
 		}
 	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database and Chrome"]
+async fn an_account_moves_to_a_new_domain() -> Result<()> {
+	const OLD: &str = "old.localhost";
+	const NEW: &str = "new.localhost";
+	let setup = Setup::new().await?;
+	let [old, new] = [OLD, NEW].map(|domain| format!("{}/account", setup.origin(domain)));
+	setup.configure(OLD, None)?;
+	setup.accounts(&["install"]).await?;
+	let servers = setup.serve().await?;
+	let mut pages = Vec::new();
+	for (email, name) in [("one@example.com", "One"), ("two@example.com", "Two")] {
+		let link = setup.accounts(&["add", email, name]).await?;
+		let mut page = Page::open(&setup.directory.path().join(name)).await?;
+		page.call("WebAuthn.enable", json!({})).await?;
+		page.add_authenticator().await?;
+		page.go(&link).await?;
+		page.click("Create passkey").await?;
+		page.shows("Where you're signed in").await?;
+		pages.push(page);
+	}
+	let [mut moves, mut stays]: [Page; 2] = pages.try_into().ok().context("two browsers")?;
+	stop(servers).await?;
+
+	setup.configure(NEW, Some(OLD))?;
+	let servers = setup.serve().await?;
+	moves.go(&old).await?;
+	moves.click("Move my account").await?;
+	moves.shows("Move your account here").await?;
+	moves.shows("This is for One, one@example.com").await?;
+	assert_eq!(moves.run("location.origin").await?, setup.origin(NEW));
+	moves.click("Create passkey").await?;
+	moves.click("Sign in with a passkey").await?;
+	moves.shows("Where you're signed in").await?;
+	assert!(!moves.text().await?.contains("Eddington has moved"));
+	assert_eq!(setup.mail.next().await?.to, "one@example.com");
+
+	// Until the earlier domain is gone, its passkey still opens the same account.
+	moves.go(&old).await?;
+	moves.shows("Open the new address").await?;
+	moves.click("Sign out").await?;
+	moves.click("Sign in with a passkey").await?;
+	moves.shows("one@example.com").await?;
+	let listed = setup.accounts(&["list"]).await?;
+	assert!(
+		listed.contains("one@example.com\tOne\tuser\t2 passkeys"),
+		"{listed}"
+	);
+	stop(servers).await?;
+
+	setup.configure(NEW, None)?;
+	let _servers = setup.serve().await?;
+	moves.go(&new).await?;
+	moves.shows("Where you're signed in").await?;
+	for page in [&mut moves, &mut stays] {
+		page.go(&old).await?;
+		page.click("Sign in with a passkey").await?;
+		page.shows("Open the dashboard at its sign-in address")
+			.await?;
+	}
+	let link = setup.accounts(&["link", "two@example.com"]).await?;
+	assert!(link.starts_with(&setup.origin(NEW)));
+	stays.go(&link).await?;
+	stays.click("Create passkey").await?;
+	stays.shows("two@example.com").await?;
+	stays.shows("Where you're signed in").await?;
 	Ok(())
 }

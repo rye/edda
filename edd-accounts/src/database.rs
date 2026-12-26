@@ -36,6 +36,8 @@ pub(crate) struct Account {
 pub(crate) struct SessionRow {
 	#[sqlx(rename = "session_id")]
 	pub(crate) id: Uuid,
+	/// The domain of its passkey.
+	pub(crate) domain: String,
 	/// A passkey was checked within the last few minutes.
 	pub(crate) is_recent: bool,
 	is_stale: bool,
@@ -47,7 +49,7 @@ pub(crate) struct SessionRow {
 pub(crate) struct PasskeyRow {
 	id: Uuid,
 	name: String,
-	domain: String,
+	pub(crate) domain: String,
 	created_at_unix: i64,
 	last_used_at_unix: Option<i64>,
 }
@@ -80,6 +82,8 @@ pub(crate) enum Purpose {
 	Invite,
 	Recover,
 	ChangeEmail,
+	/// Takes a signed-in user from an earlier domain to the main one.
+	Move,
 }
 
 impl Purpose {
@@ -88,6 +92,7 @@ impl Purpose {
 			Self::Invite => "3 days",
 			Self::Enroll | Self::ChangeEmail => "1 day",
 			Self::Recover => "15 minutes",
+			Self::Move => "1 minute",
 		}
 	}
 
@@ -119,12 +124,18 @@ pub(crate) struct Enrolled {
 	pub(crate) account: Account,
 	/// The account had no passkey before.
 	pub(crate) is_first: bool,
+	/// A new session has started. A move doesn't start one.
+	pub(crate) signed_in: bool,
 	/// Sessions that ended.
 	pub(crate) ended: Vec<Uuid>,
 }
 
 /// An account, as administrators see it.
 #[derive(Debug, Serialize, FromRow)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a column of the list"
+)]
 pub(crate) struct Person {
 	pub(crate) id: Uuid,
 	pub(crate) email: String,
@@ -133,6 +144,8 @@ pub(crate) struct Person {
 	pub(crate) is_disabled: bool,
 	is_verified: bool,
 	pub(crate) passkeys: i64,
+	/// Some passkey is for the main domain.
+	is_ready: bool,
 	/// When an unused link to join or to recover the account expires.
 	link_expires_at_unix: Option<i64>,
 }
@@ -141,8 +154,9 @@ const PERSON: &str =
 	"SELECT a.id, a.email, a.name, a.is_admin, a.disabled_at IS NOT NULL AS is_disabled,
 		a.email_verified_at IS NOT NULL AS is_verified,
 		(SELECT count(*) FROM edd_account.passkey p WHERE p.account_id = a.id) AS passkeys,
+		EXISTS(SELECT FROM edd_account.passkey p WHERE p.account_id = a.id AND p.domain = $1) AS is_ready,
 		(SELECT max(extract(epoch FROM l.expires_at)::bigint) FROM edd_account.link l
-			WHERE l.account_id = a.id AND l.purpose <> 'change_email' AND l.expires_at > now())
+			WHERE l.account_id = a.id AND l.purpose IN ('enroll', 'invite', 'recover') AND l.expires_at > now())
 			AS link_expires_at_unix
 	FROM edd_account.account a";
 
@@ -224,7 +238,7 @@ impl Database {
 		let row: Option<SessionRow> = sqlx::query_as(
 			"SELECT s.id AS session_id, s.verified_at > now() - $3::text::interval AS is_recent,
 				s.last_seen_at < now() - interval '1 minute' AS is_stale,
-				a.id, a.email, a.name, a.is_admin
+				p.domain, a.id, a.email, a.name, a.is_admin
 			FROM edd_account.session s
 			JOIN edd_account.account a ON a.id = s.account_id
 			JOIN edd_account.passkey p ON p.id = s.passkey_id
@@ -329,7 +343,7 @@ async fn drop_links(tx: &mut Transaction<'_, Postgres>, account: Uuid) -> Result
 		.map_err(unavailable)
 }
 
-/// Sending a message takes a while, in which the session may have ended.
+/// The session may have ended while a message was sent or the account was locked.
 async fn check_session(
 	tx: &mut Transaction<'_, Postgres>,
 	session: &SessionRow,
@@ -373,6 +387,7 @@ async fn put_link(
 		Purpose::Recover => "recovery_sent",
 		// Recorded before the message went out.
 		Purpose::ChangeEmail => return Ok(()),
+		Purpose::Move => "move_started",
 	};
 	record(tx, account, actor, kind, link.email).await
 }
@@ -486,6 +501,24 @@ impl Database {
 		let account = link.account;
 		let is_first = !has_passkey(&mut tx, account.id).await?;
 		let passkey = insert_passkey(&mut tx, account.id, new).await?;
+		if link.purpose == Purpose::Move {
+			record(
+				&mut tx,
+				account.id,
+				Some(account.id),
+				"moved",
+				Some(new.name),
+			)
+			.await
+			.map_err(unavailable)?;
+			tx.commit().await.map_err(unavailable)?;
+			return Ok(Enrolled {
+				account,
+				is_first,
+				signed_in: false,
+				ended: Vec::new(),
+			});
+		}
 		let ended = sqlx::query_scalar(
 			"DELETE FROM edd_account.session WHERE account_id = $1 RETURNING id",
 		)
@@ -516,21 +549,42 @@ impl Database {
 		Ok(Enrolled {
 			account,
 			is_first,
+			signed_in: true,
 			ended,
 		})
 	}
 
-	pub(crate) async fn people(&self) -> Result<Vec<Person>, Failure> {
+	/// Once the user has confirmed a move, the passkey prompt gets the usual time.
+	/// This can't be repeated to keep the code alive.
+	pub(crate) async fn start_move(&self, link: TokenHash) -> Result<(), Failure> {
+		let started = sqlx::query(
+			"UPDATE edd_account.link SET expires_at = created_at + interval '6 minutes'
+			WHERE token_hash = $1 AND purpose = 'move' AND expires_at > now()",
+		)
+		.bind(link.as_bytes())
+		.execute(&self.0)
+		.await
+		.map_err(unavailable)?;
+		if started.rows_affected() == 1 {
+			Ok(())
+		} else {
+			Err(Failure::LinkInvalid)
+		}
+	}
+
+	pub(crate) async fn people(&self, domain: &str) -> Result<Vec<Person>, Failure> {
 		sqlx::query_as(sqlx::AssertSqlSafe(format!(
 			"{PERSON} ORDER BY lower(a.name), a.id"
 		)))
+		.bind(domain)
 		.fetch_all(&self.0)
 		.await
 		.map_err(unavailable)
 	}
 
-	pub(crate) async fn person(&self, id: Uuid) -> Result<Option<Person>, Failure> {
-		sqlx::query_as(sqlx::AssertSqlSafe(format!("{PERSON} WHERE a.id = $1")))
+	pub(crate) async fn person(&self, id: Uuid, domain: &str) -> Result<Option<Person>, Failure> {
+		sqlx::query_as(sqlx::AssertSqlSafe(format!("{PERSON} WHERE a.id = $2")))
+			.bind(domain)
 			.bind(id)
 			.fetch_optional(&self.0)
 			.await
@@ -592,7 +646,9 @@ impl Database {
 			.ok_or(Failure::NotFound)?;
 		check_session(&mut tx, session).await?;
 		// The address may have changed since the message was written.
-		if link.purpose.enrolls() && link.email != Some(current.email.as_str()) {
+		if matches!(link.purpose, Purpose::Invite | Purpose::Recover)
+			&& link.email != Some(current.email.as_str())
+		{
 			return Err(Failure::NotFound);
 		}
 		// The person may have joined meanwhile, and an invite works for too long
@@ -774,14 +830,16 @@ impl Database {
 
 	pub(crate) async fn add_passkey(
 		&self,
-		account: Uuid,
+		session: &SessionRow,
 		new: &NewPasskey<'_>,
 	) -> Result<Uuid, Failure> {
+		let account = session.account.id;
 		let mut tx = self.begin().await?;
 		lock_account(&mut tx, account)
 			.await
 			.map_err(unavailable)?
 			.ok_or(Failure::SignedOut)?;
+		check_session(&mut tx, session).await?;
 		let id = insert_passkey(&mut tx, account, new).await?;
 		record(
 			&mut tx,
@@ -799,15 +857,17 @@ impl Database {
 	/// Removes a passkey and the sessions it started. Returns its name and those sessions.
 	pub(crate) async fn remove_passkey(
 		&self,
-		account: Uuid,
+		session: &SessionRow,
 		passkey: Uuid,
 		domains: &[String],
 	) -> Result<(String, Vec<Uuid>), Failure> {
+		let account = session.account.id;
 		let mut tx = self.begin().await?;
 		lock_account(&mut tx, account)
 			.await
 			.map_err(unavailable)?
 			.ok_or(Failure::SignedOut)?;
+		check_session(&mut tx, session).await?;
 		let ended = sqlx::query_scalar(
 			"SELECT id FROM edd_account.session WHERE passkey_id = $1 AND account_id = $2",
 		)
@@ -864,30 +924,53 @@ impl Database {
 		.map_err(unavailable)
 	}
 
-	pub(crate) async fn session_list(&self, account: Uuid) -> Result<Vec<SessionInfo>, Failure> {
+	pub(crate) async fn session_list(
+		&self,
+		account: Uuid,
+		domains: &[String],
+	) -> Result<Vec<SessionInfo>, Failure> {
 		sqlx::query_as(
-			"SELECT id, device, extract(epoch FROM created_at)::bigint AS created_at_unix,
-				extract(epoch FROM last_seen_at)::bigint AS last_seen_at_unix
-			FROM edd_account.session WHERE account_id = $1 AND expires_at > now()
-				AND last_seen_at > now() - $2::text::interval
-			ORDER BY last_seen_at DESC, id",
+			"SELECT s.id, s.device, extract(epoch FROM s.created_at)::bigint AS created_at_unix,
+				extract(epoch FROM s.last_seen_at)::bigint AS last_seen_at_unix
+			FROM edd_account.session s JOIN edd_account.passkey p ON p.id = s.passkey_id
+			WHERE s.account_id = $1 AND s.expires_at > now()
+				AND s.last_seen_at > now() - $2::text::interval AND p.domain = ANY($3)
+			ORDER BY s.last_seen_at DESC, s.id",
 		)
 		.bind(account)
 		.bind(IDLE)
+		.bind(domains)
 		.fetch_all(&self.0)
 		.await
 		.map_err(unavailable)
 	}
 
-	/// Ends one session of the account. False if it has no such session.
+	/// Ends one session of the account, and the links that it may have asked for.
+	/// False if the account has no such session.
 	pub(crate) async fn end_session(&self, account: Uuid, session: Uuid) -> Result<bool, Failure> {
-		sqlx::query("DELETE FROM edd_account.session WHERE id = $1 AND account_id = $2")
-			.bind(session)
-			.bind(account)
-			.execute(&self.0)
+		let mut tx = self.begin().await?;
+		lock_account(&mut tx, account)
 			.await
-			.map(|result| result.rows_affected() == 1)
-			.map_err(unavailable)
+			.map_err(unavailable)?
+			.ok_or(Failure::SignedOut)?;
+		let ended =
+			sqlx::query("DELETE FROM edd_account.session WHERE id = $1 AND account_id = $2")
+				.bind(session)
+				.bind(account)
+				.execute(&mut *tx)
+				.await
+				.map_err(unavailable)?
+				.rows_affected();
+		sqlx::query(
+			"DELETE FROM edd_account.link
+			WHERE account_id = $1 AND purpose IN ('move', 'change_email')",
+		)
+		.bind(account)
+		.execute(&mut *tx)
+		.await
+		.map_err(unavailable)?;
+		tx.commit().await.map_err(unavailable)?;
+		Ok(ended == 1)
 	}
 
 	/// Which of these sessions no longer count.
@@ -1045,6 +1128,8 @@ pub(crate) mod operator {
 	/// Ends the sessions and whatever links they asked for.
 	pub(crate) async fn end_sessions(db: &mut PgConnection, account: Uuid) -> Result<u64> {
 		let mut tx = sqlx::Connection::begin(db).await?;
+		// A disabled account can't ask for links, so it needs no lock.
+		lock_account(&mut tx, account).await?;
 		sqlx::query("DELETE FROM edd_account.link WHERE account_id = $1")
 			.bind(account)
 			.execute(&mut *tx)

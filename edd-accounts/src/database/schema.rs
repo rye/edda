@@ -4,11 +4,15 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
 /// In order. An applied file is never edited.
-const MIGRATIONS: [(i32, &str); 2] = [
+const MIGRATIONS: [(i32, &str); 3] = [
 	(87, include_str!("../../../migrations/0087_accounts.sql")),
 	(
 		88,
 		include_str!("../../../migrations/0088_account_mail.sql"),
+	),
+	(
+		89,
+		include_str!("../../../migrations/0089_account_move.sql"),
 	),
 ];
 const LOCK: i64 = 0x0061_6363_6f75_6e74;

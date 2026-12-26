@@ -3,13 +3,13 @@ use crate::{
 	ceremony::{Ceremonies, Ceremony},
 	config::Config,
 	database::{
-		Database, Link, NewPasskey, NewSession, PasskeyRow, SESSION_SECONDS, SessionInfo,
+		Database, Link, NewPasskey, NewSession, PasskeyRow, Purpose, SESSION_SECONDS, SessionInfo,
 		SessionRow,
 	},
 	failure::Failure,
 	live::{Guard, Live},
 	mail::Mailer,
-	relying_party::RelyingParty,
+	relying_party::{RelyingParty, Sites},
 	secret::{Token, TokenHash},
 };
 use anyhow::Result;
@@ -20,7 +20,6 @@ use axum::{
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::watch;
-use url::Url;
 use uuid::Uuid;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
@@ -37,12 +36,8 @@ pub struct Accounts(Arc<Inner>);
 
 struct Inner {
 	database: Database,
-	party: RelyingParty,
-	/// The sign-in page, for links.
-	origin: Url,
+	sites: Sites,
 	mailer: Option<Mailer>,
-	/// Every domain whose passkeys count.
-	domains: Vec<String>,
 	ceremonies: Ceremonies,
 	live: Live,
 }
@@ -50,7 +45,7 @@ struct Inner {
 impl std::fmt::Debug for Accounts {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Accounts")
-			.field("domains", &self.0.domains)
+			.field("domains", &self.0.sites.domains)
 			.finish_non_exhaustive()
 	}
 }
@@ -81,8 +76,17 @@ pub(crate) struct Question {
 	pub(crate) options: Value,
 }
 
+/// The main site, for a user who is on an earlier one.
+#[derive(serde::Serialize)]
+pub(crate) struct Moved {
+	origin: String,
+	/// The user already has a passkey there.
+	is_ready: bool,
+}
+
 /// What the account page shows.
 pub(crate) struct Overview {
+	pub(crate) moved: Option<Moved>,
 	pub(crate) session: SessionRow,
 	pub(crate) passkeys: Vec<PasskeyRow>,
 	pub(crate) sessions: Vec<SessionInfo>,
@@ -101,19 +105,16 @@ impl Accounts {
 	/// Without asking the database whether it has the right schema.
 	pub(crate) fn unchecked(config: &Config) -> Result<Self> {
 		config.validate()?;
-		let origin = config.sign_in_origin()?;
-		let party = RelyingParty::new(&config.domain, origin.clone())?;
+		let sites = Sites::new(config)?;
 		let mailer = config
 			.mail
 			.as_ref()
-			.map(|mail| Mailer::new(mail, origin.host_str().unwrap_or_default()))
+			.map(|mail| Mailer::new(mail, sites.main.origin().host_str().unwrap_or_default()))
 			.transpose()?;
 		let database = Database::new(config)?;
 		Ok(Self(Arc::new(Inner {
-			domains: vec![party.domain().to_owned()],
 			database,
-			party,
-			origin,
+			sites,
 			mailer,
 			ceremonies: Ceremonies::default(),
 			live: Live::default(),
@@ -125,7 +126,7 @@ impl Accounts {
 		let inner = &self.0;
 		inner
 			.live
-			.watch(&inner.database, &inner.domains, shutdown)
+			.watch(&inner.database, &inner.sites.domains, shutdown)
 			.await;
 	}
 
@@ -153,26 +154,27 @@ impl Accounts {
 		method: &Method,
 		headers: &HeaderMap,
 	) -> Result<Session, Failure> {
-		if !self.permits(method, headers) {
-			return Err(Failure::WrongOrigin);
-		}
-		let token = cookie(headers).ok_or(Failure::SignedOut)?;
 		let inner = &self.0;
+		let site = inner.sites.asking(method, headers)?;
+		let token = cookie(headers).ok_or(Failure::SignedOut)?;
 		let row = inner
 			.database
-			.session(token, &inner.domains)
+			.session(token, &inner.sites.domains)
 			.await?
+			// A session belongs to the site of its passkey.
+			.filter(|row| site.is_none_or(|site| site.domain() == row.domain))
 			.ok_or(Failure::SignedOut)?;
 		let guard = inner.live.guard(row.id);
 		Ok(Session { row, guard })
 	}
 
-	pub(crate) fn permits(&self, method: &Method, headers: &HeaderMap) -> bool {
-		self.0.party.permits(method, headers)
+	/// Refuses requests from other sites.
+	pub(crate) fn permits(&self, method: &Method, headers: &HeaderMap) -> Result<(), Failure> {
+		self.0.sites.asking(method, headers).map(|_site| ())
 	}
 
-	pub(crate) fn start_sign_in(&self) -> Result<Question, Failure> {
-		let (options, state) = self.0.party.start_sign_in()?;
+	pub(crate) fn start_sign_in(&self, headers: &HeaderMap) -> Result<Question, Failure> {
+		let (options, state) = self.0.sites.changing(headers)?.start_sign_in()?;
 		Ok(self.ask(options, Ceremony::SignIn(state)))
 	}
 
@@ -187,14 +189,15 @@ impl Accounts {
 		let Some(Ceremony::SignIn(state)) = inner.ceremonies.take(ceremony) else {
 			return Err(Failure::Refused);
 		};
-		let (account, id) = inner.party.identify(credential)?;
+		let site = inner.sites.changing(headers)?;
+		let (account, id) = site.identify(credential)?;
 		// An unknown passkey gets the same answer as a wrong signature.
 		let passkey = inner
 			.database
-			.passkey(account, id, inner.party.domain())
+			.passkey(account, id, site.domain())
 			.await?
 			.ok_or(Failure::Refused)?;
-		let result = inner.party.finish_sign_in(credential, state, &passkey)?;
+		let result = site.finish_sign_in(credential, state, &passkey)?;
 		let token = new_token()?;
 		inner
 			.database
@@ -215,8 +218,9 @@ impl Accounts {
 		&self,
 		link: &str,
 		name: String,
+		headers: &HeaderMap,
 	) -> Result<Question, Failure> {
-		let inner = &self.0;
+		let site = self.main_site(headers)?;
 		let Link {
 			purpose, account, ..
 		} = self.link(link).await?;
@@ -224,32 +228,46 @@ impl Accounts {
 			return Err(Failure::LinkInvalid);
 		}
 		let link = TokenHash::of(link).ok_or(Failure::LinkInvalid)?;
-		let known = self.known(account.id).await?;
+		if purpose == Purpose::Move {
+			self.0.database.start_move(link).await?;
+		}
+		let known = self.known(account.id, site).await?;
 		let (options, state) =
-			inner
-				.party
-				.start_registration(account.id, &account.email, &account.name, known)?;
+			site.start_registration(account.id, &account.email, &account.name, known)?;
 		Ok(self.ask(options, Ceremony::Enroll { link, name, state }))
 	}
 
+	/// New passkeys from links are for the main domain only.
+	fn main_site(&self, headers: &HeaderMap) -> Result<&RelyingParty, Failure> {
+		let sites = &self.0.sites;
+		let site = sites.changing(headers)?;
+		if site.domain() == sites.main.domain() {
+			Ok(site)
+		} else {
+			Err(Failure::WrongOrigin)
+		}
+	}
+
+	/// The new session's token, except after a move.
 	pub(crate) async fn finish_enrollment(
 		&self,
 		ceremony: Uuid,
 		credential: &RegisterPublicKeyCredential,
 		headers: &HeaderMap,
-	) -> Result<Token, Failure> {
+	) -> Result<Option<Token>, Failure> {
 		let inner = &self.0;
+		let site = self.main_site(headers)?;
 		let Some(Ceremony::Enroll { link, name, state }) = inner.ceremonies.take(ceremony) else {
 			return Err(Failure::Refused);
 		};
-		let passkey = inner.party.finish_registration(credential, &state)?;
+		let passkey = site.finish_registration(credential, &state)?;
 		let token = new_token()?;
 		let enrolled = inner
 			.database
 			.enroll(
 				link,
 				&NewPasskey {
-					domain: inner.party.domain(),
+					domain: site.domain(),
 					name: &name,
 					passkey: &passkey,
 				},
@@ -260,6 +278,16 @@ impl Accounts {
 			)
 			.await?;
 		inner.live.end(enrolled.ended);
+		if !enrolled.signed_in {
+			self.notify(
+				&enrolled.account,
+				format!(
+					"The passkey \"{name}\" was added for the new sign-in address, {}.",
+					site.origin()
+				),
+			);
+			return Ok(None);
+		}
 		if !enrolled.is_first {
 			self.notify(
 				&enrolled.account,
@@ -268,16 +296,17 @@ impl Accounts {
 				),
 			);
 		}
-		Ok(token)
+		Ok(Some(token))
 	}
 
 	pub(crate) async fn start_check(&self, session: &Session) -> Result<Question, Failure> {
 		let inner = &self.0;
+		let site = inner.sites.of(&session.row.domain)?;
 		let passkeys = inner
 			.database
-			.passkeys(session.row.account.id, inner.party.domain())
+			.passkeys(session.row.account.id, site.domain())
 			.await?;
-		let (options, state) = inner.party.start_check(&passkeys)?;
+		let (options, state) = site.start_check(&passkeys)?;
 		Ok(self.ask(
 			options,
 			Ceremony::Verify {
@@ -298,7 +327,10 @@ impl Accounts {
 			Some(Ceremony::Verify { session: id, state }) if id == session.row.id => state,
 			_ => return Err(Failure::Refused),
 		};
-		let result = inner.party.finish_check(credential, &state)?;
+		let result = inner
+			.sites
+			.of(&session.row.domain)?
+			.finish_check(credential, &state)?;
 		inner.database.verified(&session.row, &result).await
 	}
 
@@ -309,11 +341,10 @@ impl Accounts {
 	) -> Result<Question, Failure> {
 		require_recent(session)?;
 		let account = &session.row.account;
-		let known = self.known(account.id).await?;
+		let site = self.0.sites.of(&session.row.domain)?;
+		let known = self.known(account.id, site).await?;
 		let (options, state) =
-			self.0
-				.party
-				.start_registration(account.id, &account.email, &account.name, known)?;
+			site.start_registration(account.id, &account.email, &account.name, known)?;
 		Ok(self.ask(
 			options,
 			Ceremony::AddPasskey {
@@ -339,13 +370,14 @@ impl Accounts {
 			}) if id == session.row.id => (name, state),
 			_ => return Err(Failure::Refused),
 		};
-		let passkey = inner.party.finish_registration(credential, &state)?;
+		let site = inner.sites.of(&session.row.domain)?;
+		let passkey = site.finish_registration(credential, &state)?;
 		let id = inner
 			.database
 			.add_passkey(
-				session.row.account.id,
+				&session.row,
 				&NewPasskey {
-					domain: inner.party.domain(),
+					domain: site.domain(),
 					name: &name,
 					passkey: &passkey,
 				},
@@ -367,7 +399,7 @@ impl Accounts {
 		let inner = &self.0;
 		let (name, ended) = inner
 			.database
-			.remove_passkey(session.row.account.id, passkey, &inner.domains)
+			.remove_passkey(&session.row, passkey, &inner.sites.domains)
 			.await?;
 		inner.live.end(ended);
 		self.notify(
@@ -379,9 +411,20 @@ impl Accounts {
 
 	pub(crate) async fn overview(&self, session: Session) -> Result<Overview, Failure> {
 		let account = session.row.account.id;
+		let main = &self.0.sites.main;
+		let passkeys = self.0.database.passkey_list(account).await?;
+		let moved = (session.row.domain != main.domain()).then(|| Moved {
+			origin: main.origin().origin().ascii_serialization(),
+			is_ready: passkeys.iter().any(|key| key.domain == main.domain()),
+		});
 		Ok(Overview {
-			passkeys: self.0.database.passkey_list(account).await?,
-			sessions: self.0.database.session_list(account).await?,
+			passkeys,
+			moved,
+			sessions: self
+				.0
+				.database
+				.session_list(account, &self.0.sites.domains)
+				.await?,
 			session: session.row,
 		})
 	}
@@ -416,12 +459,9 @@ impl Accounts {
 	async fn known(
 		&self,
 		account: Uuid,
+		site: &RelyingParty,
 	) -> Result<Vec<webauthn_rs::prelude::CredentialID>, Failure> {
-		let passkeys = self
-			.0
-			.database
-			.passkeys(account, self.0.party.domain())
-			.await?;
+		let passkeys = self.0.database.passkeys(account, site.domain()).await?;
 		Ok(passkeys.iter().map(|key| key.cred_id().clone()).collect())
 	}
 }

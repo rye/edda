@@ -110,6 +110,8 @@ test("builds lanes, gaps, the covered band and the next cutoff from a synthetic 
 	expect(timeline.extent!.map(iso)).toEqual(["2026-10-21T22:00:00Z", "2026-12-13T22:00:00Z"]);
 });
 
+const fullDump = { artifact: "full-a", cutoff: "2026-12-11T22:00:00Z", observed_data_cutoff: "2026-12-11T21:59:00Z" };
+
 test("a full dump and a later day cover everything before the day's end", () => {
 	const { chain_state } = imports.maintenance!;
 	const generations = [
@@ -119,10 +121,11 @@ test("a full dump and a later day cover everything before the day's end", () => 
 	// Earlier workers still report the gaps from before the full dump.
 	for (const gaps of [[], chain_state!.chain!.gaps]) {
 		const anchored: ImportFeed = { ...imports, maintenance: { ...imports.maintenance!, chain_state: {
-			...chain_state!, generations, chain: { ...chain_state!.chain!, baseline_status: "anchored", gaps },
+			...chain_state!, generations, chain: { ...chain_state!.chain!, anchor: fullDump, baseline_status: "anchored", gaps },
 		} } };
 		const { covered, gaps: shown, extent } = buildTimeline(anchored, coverage);
-		expect(covered).toEqual({ start: undefined, end: Date.parse("2026-12-12T21:59:00Z") });
+		const end = Date.parse("2026-12-12T21:59:00Z");
+		expect(covered).toEqual({ start: undefined, end, pieces: [[-Infinity, end]] });
 		expect(shown).toEqual([]);
 		expect(extent![1]).toBe(Date.parse("2026-12-13T22:00:00Z"));
 		const html = renderToStaticMarkup(<CoverageTimeline imports={anchored} coverage={coverage} />);
@@ -130,6 +133,45 @@ test("a full dump and a later day cover everything before the day's end", () => 
 		// The band begins where the plot does.
 		expect(html).toMatch(/class="timeline-covered"[^>]*><rect x="96"/);
 	}
+});
+
+test("gaps after a full dump are all that is missing before the covered end", () => {
+	const at = (day: number) => `2026-12-${day}T21:59:00Z`;
+	const until = at(25);
+	const show = (anchor: number | undefined, since: number, ...gaps: [number, number][]) => {
+		const { chain_state } = imports.maintenance!;
+		const chain = {
+			anchor: anchor === undefined ? null : { artifact: "full-a", cutoff: `2026-12-${anchor}T22:00:00Z`, observed_data_cutoff: at(anchor) },
+			// What the worker reports with a gap after the full dump.
+			baseline_status: "unanchored", continuous_since: at(since), covered_until: until,
+			gaps: gaps.map(([from, until]) => ({ from: at(from), until: at(until) })),
+		};
+		const feed: ImportFeed = { ...imports, maintenance: { ...imports.maintenance!, chain_state: {
+			...chain_state!, generations: [], accepted_gaps: [{ start: at(11), end: at(12), accepted_by_operator: true }], chain,
+		} } };
+		const { covered, gaps: shown } = buildTimeline(feed);
+		const day = (at: number) => at === -Infinity ? null : new Date(at).getUTCDate();
+		return {
+			start: covered!.start === undefined ? null : day(covered!.start), pieces: covered!.pieces.map(piece => piece.map(day)),
+			gaps: shown.map(gap => [day(gap.start), day(gap.end)]), html: renderToStaticMarkup(<CoverageTimeline imports={feed} />),
+		};
+	};
+	// The gap begins where the full dump ends.
+	const one = show(20, 22, [20, 22]);
+	expect(one).toMatchObject({ start: null, pieces: [[null, 20], [22, 25]], gaps: [[20, 22]] });
+	expect(one.html).toContain('aria-label="Covered through 2026-12-25T21:59:00Z but the gaps"');
+	expect(one.html.match(/class="timeline-covered".*?<\/g>/)![0].match(/<rect/g)).toHaveLength(2);
+	// A dated dump lies between the full dump and the gap.
+	expect(show(18, 22, [20, 22])).toMatchObject({ start: null, pieces: [[null, 20], [22, 25]], gaps: [[20, 22]] });
+	expect(show(15, 24, [15, 17], [18, 19], [21, 24])).toMatchObject({
+		start: null, pieces: [[null, 15], [17, 18], [19, 21], [24, 25]], gaps: [[15, 17], [18, 19], [21, 24]],
+	});
+	// An earlier worker lists a gap that the full dump fills in part.
+	expect(show(20, 22, [10, 14], [19, 22])).toMatchObject({ start: null, pieces: [[null, 20], [22, 25]], gaps: [[20, 22]] });
+	// Without a full dump, nothing is known from before the last gap.
+	const none = show(undefined, 22, [20, 22]);
+	expect(none).toMatchObject({ start: 22, pieces: [[22, 25]], gaps: [[20, 22], [11, 12]] });
+	expect(none.html).toContain('aria-label="Covered 2026-12-22T21:59:00Z to 2026-12-25T21:59:00Z"');
 });
 
 test("falls back to the store snapshot chain and to the latest generations", () => {

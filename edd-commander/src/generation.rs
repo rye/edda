@@ -1,5 +1,5 @@
 use crate::repository::lock;
-use crate::{CheckpointBounds, Projection, decode_checkpoint, encode_checkpoint, read_profile};
+use crate::{Checkpoint, CheckpointBounds, read_profile};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -7,20 +7,20 @@ use sqlx::{Connection, PgConnection, Row};
 ///
 /// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
 /// its generation or prefix.
-pub async fn save_runtime_projection(
+pub async fn save_runtime_checkpoint(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
 	previous: u64,
 	prefix_sha256: &str,
-	projection: &Projection,
+	checkpoint: &Checkpoint,
 	bounds: &CheckpointBounds,
 ) -> Result<Value> {
-	crate::require_supported_versions(projection.parser_version, crate::REDUCER_VERSION)?;
-	save_projection(db, generation, previous, prefix_sha256, projection, bounds).await
+	crate::require_supported_versions(checkpoint.parser_version(), crate::REDUCER_VERSION)?;
+	save_checkpoint(db, generation, previous, prefix_sha256, checkpoint, bounds).await
 }
 #[derive(Debug)]
 pub struct RuntimeContext {
-	pub projection: Projection,
+	pub checkpoint: Checkpoint,
 	pub received_through: u64,
 	pub transport_gap: bool,
 }
@@ -40,15 +40,15 @@ pub async fn read_runtime_context(
 	let bytes = row
 		.try_get::<Option<Vec<u8>>, _>("state_bytes")?
 		.context("active checkpoint is missing or exceeds configured byte bound")?;
-	let projection = decode_checkpoint(&bytes, &row.get::<String, _>("state_sha256"), bounds)?;
+	let checkpoint = Checkpoint::decode(&bytes, &row.get::<String, _>("state_sha256"), bounds)?;
 	ensure!(
-		projection.parser_version == u32::try_from(row.get::<i32, _>("parser_version"))?
-			&& projection.processed_through
+		checkpoint.parser_version() == u32::try_from(row.get::<i32, _>("parser_version"))?
+			&& checkpoint.processed_through()
 				== row.get::<String, _>("processed_through").parse::<u64>()?,
 		"active runtime checkpoint metadata differs from supported state"
 	);
 	Ok(Some(RuntimeContext {
-		projection,
+		checkpoint,
 		received_through: row.get::<String, _>("received_through").parse()?,
 		transport_gap: row.get("transport_gap"),
 	}))
@@ -90,16 +90,16 @@ pub async fn new_generation(
 ///
 /// Returns an error if the checkpoint cannot be encoded or stored, or the database rejects
 /// its generation or prefix.
-pub async fn save_projection(
+pub async fn save_checkpoint(
 	db: &mut PgConnection,
 	generation: uuid::Uuid,
 	previous: u64,
 	prefix_sha256: &str,
-	projection: &Projection,
+	checkpoint: &Checkpoint,
 	bounds: &CheckpointBounds,
 ) -> Result<Value> {
-	let bytes = encode_checkpoint(projection, bounds)?;
-	let interest = match &projection.confirmed_location {
+	let bytes = checkpoint.encode(bounds)?;
+	let interest = match checkpoint.situation().location() {
 		None => json!({"confirmed_position":null,"observed_at":null,"received_at_unix":null}),
 		Some(location) => {
 			json!({"confirmed_position":{"x":location.star_pos_ly[0],"y":location.star_pos_ly[1],"z":location.star_pos_ly[2]},"observed_at":location.observed_at,"received_at_unix":location.received_at_unix.to_string()})
@@ -109,7 +109,7 @@ pub async fn save_projection(
 	lock(&mut tx).await?;
 	// Bind the declared parser version as well as the applied-prefix CAS. SQL
 	// protects scope/bounds; trusted Rust remains the checkpoint semantics authority.
-	let result=sqlx::query_scalar("SELECT edda_commander.save_checkpoint($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.numeric,$3::pg_catalog.text::pg_catalog.numeric,$4,$5,$6,$7,$8)").bind(generation.to_string()).bind(previous.to_string()).bind(projection.processed_through.to_string()).bind(prefix_sha256).bind(bytes).bind(interest).bind(i32::try_from(projection.parser_version)?).bind(i32::try_from(crate::REDUCER_VERSION)?).fetch_one(&mut *tx).await;
+	let result=sqlx::query_scalar("SELECT edda_commander.save_checkpoint($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.numeric,$3::pg_catalog.text::pg_catalog.numeric,$4,$5,$6,$7,$8)").bind(generation.to_string()).bind(previous.to_string()).bind(checkpoint.processed_through().to_string()).bind(prefix_sha256).bind(bytes).bind(interest).bind(i32::try_from(checkpoint.parser_version())?).bind(i32::try_from(crate::REDUCER_VERSION)?).fetch_one(&mut *tx).await;
 	match result {
 		Ok(value) => {
 			tx.commit().await?;
@@ -128,7 +128,7 @@ pub struct GenerationCheckpoint {
 	pub reducer_version: u32,
 	pub state: String,
 	pub prefix_sha256: String,
-	pub projection: Projection,
+	pub checkpoint: Checkpoint,
 }
 /// Offline operator/rebuild port; service readers receive only the active view.
 ///
@@ -164,11 +164,11 @@ pub async fn read_generation(
 		return Ok(None);
 	};
 	let hash: String = row.get("state_sha256");
-	let projection = decode_checkpoint(&bytes, &hash, &profile.checkpoint)?;
+	let checkpoint = Checkpoint::decode(&bytes, &hash, &profile.checkpoint)?;
 	let parser = u32::try_from(row.get::<i32, _>("parser_version"))?;
 	ensure!(
-		projection.parser_version == parser
-			&& projection.processed_through
+		checkpoint.parser_version() == parser
+			&& checkpoint.processed_through()
 				== row.get::<String, _>("processed_through").parse::<u64>()?,
 		"checkpoint normalized metadata differs from its declared prefix/version"
 	);
@@ -178,7 +178,7 @@ pub async fn read_generation(
 		reducer_version: u32::try_from(row.get::<i32, _>("reducer_version"))?,
 		state: row.get("state"),
 		prefix_sha256: row.get("prefix_sha256"),
-		projection,
+		checkpoint,
 	}))
 }
 async fn activate_inner(

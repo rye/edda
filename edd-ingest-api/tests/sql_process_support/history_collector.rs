@@ -144,10 +144,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 		None => synthetic_sources(&f.root)?,
 	};
 	let mut history = History::open(&source)?;
-	let mut baseline = Projection {
-		parser_version: 3,
-		..Default::default()
-	};
+	let mut baseline = Checkpoint::new(3);
 	let mut expected = Vec::new();
 	let profile = read_profile(&mut f.admin).await?;
 	while let Some(record) = history.next_record()? {
@@ -162,8 +159,8 @@ async fn run(with_recovery: bool) -> Result<()> {
 		};
 		let event = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
 		baseline.advance(event.as_ref(), &stored);
-		if baseline.processed_through.is_multiple_of(256) {
-			encode_checkpoint(&baseline, &profile.checkpoint)?;
+		if baseline.processed_through().is_multiple_of(256) {
+			baseline.encode(&profile.checkpoint)?;
 		}
 	}
 	ensure!(!expected.is_empty());
@@ -171,7 +168,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 		!with_recovery || expected.len() < RECORDS as usize,
 		"recovery proof requires capacity for one generated record"
 	);
-	encode_checkpoint(&baseline, &profile.checkpoint)?;
+	baseline.encode(&profile.checkpoint)?;
 	println!(
 		"actual collector preflight: {} complete records",
 		expected.len()
@@ -195,10 +192,10 @@ async fn run(with_recovery: bool) -> Result<()> {
 	ensure!(
 		context.received_through == expected.len() as u64
 			&& !context.transport_gap
-			&& comparable(&context.projection)? == comparable(&baseline)?,
+			&& comparable(&context.checkpoint)? == comparable(&baseline)?,
 		"actual collector SQL projection differs from ordered source replay"
 	);
-	let checkpoint = encode_checkpoint(&context.projection, &profile.checkpoint)?;
+	let checkpoint = context.checkpoint.encode(&profile.checkpoint)?;
 	let (artifacts, transport) = archive(&f, &expected)?;
 	let indexed: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_commander.raw_index")
 		.fetch_one(&mut f.admin)
@@ -234,7 +231,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 		.await?
 		.context("restarted checkpoint absent")?;
 	ensure!(
-		encode_checkpoint(&context.projection, &profile.checkpoint)? == checkpoint,
+		context.checkpoint.encode(&profile.checkpoint)? == checkpoint,
 		"API/collector restart changed durable checkpoint bytes"
 	);
 	let mut after = History::open(&source)?;
@@ -248,7 +245,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 	}
 	f.stop(true).await?;
 	let recovered = if with_recovery {
-		Some(recovery::verify(&mut f, &profile, &transport, &context.projection).await?)
+		Some(recovery::verify(&mut f, &profile, &transport, &context.checkpoint).await?)
 	} else {
 		None
 	};
@@ -257,7 +254,7 @@ async fn run(with_recovery: bool) -> Result<()> {
         "source_bytes":history.source_bytes,"partial_tail_bytes":history.partial_tail_bytes,"archive_artifacts":artifacts.len(),
         "checkpoint_bytes":checkpoint.len(),"raw_source_fidelity_verified":true,"collector_restart_reupload":false,
         "sql_api_crash_restart_verified":true,"collector_stream_initialized_once":true,"max_spool_bytes":2_097_152,
-        "parser_version":3,"malformed_events":baseline.malformed_events,"unknown_events":baseline.unknown_events,
+        "parser_version":3,"malformed_events":baseline.progress().malformed_events(),"unknown_events":baseline.progress().unknown_events(),
         "elapsed_seconds":started.elapsed().as_secs_f64(),
         "scope":"Actual collector capture/delivery and isolated SQL API. No live service, independent game count validation, handover, backup, throughput or Windows claim."});
 	if let Some(recovered) = recovered {

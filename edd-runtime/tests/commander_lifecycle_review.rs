@@ -602,8 +602,8 @@ async fn actual_retired_reclamation_preserves_identity_receipts_metadata_and_sou
 		read_runtime_context(&mut f.db, &f.profile.checkpoint)
 			.await?
 			.unwrap()
-			.projection
-			.processed_through
+			.checkpoint
+			.processed_through()
 			== 3
 	);
 	let snapshot = f.snapshot().await?;

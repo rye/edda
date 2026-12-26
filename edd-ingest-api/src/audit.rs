@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_commander::{
-	CheckpointBounds, MATERIAL_NEUTRAL_PARSER_VERSION, Projection, ReconciliationStatus,
-	StoredRecord, encode_checkpoint,
+	Checkpoint, CheckpointBounds, Disposition, MATERIAL_NEUTRAL_PARSER_VERSION, MaterialCategory,
+	MaterialEventKind, Materials, ReconciliationStatus, StoredRecord,
 };
 use edd_journal_protocol::{JournalRecord, MAX_RECORD_BYTES};
 use serde_json::{Value, json};
@@ -59,15 +59,15 @@ struct MaterialAudit {
 	summary: BTreeMap<&'static str, u64>,
 	samples: Vec<Value>,
 	latest_session_start: Option<u64>,
-	previous_snapshots: BTreeMap<&'static str, (u64, usize)>,
-	interval_events: BTreeMap<&'static str, BTreeMap<String, u64>>,
+	previous_snapshots: BTreeMap<MaterialCategory, (u64, usize)>,
+	interval_events: BTreeMap<MaterialCategory, BTreeMap<MaterialEventKind, u64>>,
 	boundary_summary: BTreeMap<&'static str, BTreeMap<&'static str, u64>>,
 }
 
 impl MaterialAudit {
 	fn before_record(
 		&mut self,
-		projection: &Projection,
+		materials: &Materials,
 		value: &Value,
 		sequence: u64,
 		file_index: usize,
@@ -76,7 +76,7 @@ impl MaterialAudit {
 		if value.get("event").and_then(Value::as_str) == Some("Commander") {
 			self.latest_session_start = Some(sequence);
 		}
-		for result in projection.reconcile_materials(value) {
+		for result in materials.reconcile(value) {
 			let label = match result.status {
 				ReconciliationStatus::Match => "matched",
 				ReconciliationStatus::Mismatch => "mismatched",
@@ -84,7 +84,7 @@ impl MaterialAudit {
 				ReconciliationStatus::InvalidSnapshot => "invalid_snapshot",
 			};
 			*self.summary.entry(label).or_default() += 1;
-			let previous = self.previous_snapshots.get(result.category).copied();
+			let previous = self.previous_snapshots.get(&result.category).copied();
 			let session_started = previous
 				.map(|(prior, _)| self.latest_session_start.is_some_and(|start| start > prior));
 			let boundary = match session_started {
@@ -107,65 +107,57 @@ impl MaterialAudit {
 					"latest_session_start_sequence":self.latest_session_start,
 					"session_start_since_prior_snapshot":session_started,
 					"file_changed_since_prior_snapshot":previous.map(|(_,file)|file != file_index),
-					"material_event_counts":self.interval_events.get(result.category).cloned().unwrap_or_default(),
-					"last_inventory_event":projection.inventory_evidence.as_ref()
-						.and_then(|evidence|evidence.categories.get(result.category))
+					"material_event_counts":self.interval_events.get(&result.category).cloned().unwrap_or_default(),
+					"last_inventory_event":materials.evidence(result.category)
 						.map(|evidence|json!({"sequence":evidence.sequence,"event_kind":evidence.event_kind}))
 				}}));
 			}
 			self.previous_snapshots
 				.insert(result.category, (sequence, file_index));
-			self.interval_events.remove(result.category);
+			self.interval_events.remove(&result.category);
 		}
 	}
 
-	fn after_record(&mut self, projection: &Projection, sequence: u64) -> Result<()> {
+	fn after_record(&mut self, materials: &Materials, sequence: u64) {
 		// Evidence identifies interpreted category transactions. Count only
 		// this record, once per affected category, excluding snapshots.
-		// Enum-derived keys keep this diagnostic state finite even when
-		// source event names are arbitrary or malformed.
-		if let Some(evidence) = &projection.inventory_evidence {
-			for category in ["Raw", "Manufactured", "Encoded"] {
-				if let Some(event) = evidence.categories.get(category)
-					&& event.sequence == sequence
-				{
-					let kind = serde_json::to_value(event.event_kind)?;
-					let kind = kind
-						.as_str()
-						.expect("inventory event kind is an enum string");
-					if kind != "Materials" {
-						*self
-							.interval_events
-							.entry(category)
-							.or_default()
-							.entry(kind.to_owned())
-							.or_default() += 1;
-					}
-				}
+		// The event kinds are an enum, so this stays finite even when source
+		// event names are arbitrary or malformed.
+		for category in MaterialCategory::ALL {
+			if let Some(event) = materials.evidence(category)
+				&& event.sequence == sequence
+				&& event.event_kind != MaterialEventKind::Materials
+			{
+				*self
+					.interval_events
+					.entry(category)
+					.or_default()
+					.entry(event.event_kind)
+					.or_default() += 1;
 			}
 		}
-		Ok(())
 	}
 	fn report(
 		&self,
 		files: usize,
 		source_bytes: u64,
 		partial_tail_bytes: u64,
-		projection: &Projection,
-		dispositions: &BTreeMap<&str, u64>,
+		checkpoint: &Checkpoint,
+		dispositions: &BTreeMap<Disposition, u64>,
 	) -> Result<()> {
+		let progress = checkpoint.progress();
 		let mismatched = self.summary.get("mismatched").copied().unwrap_or(0);
 		println!(
 			"{}",
 			serde_json::to_string_pretty(&json!({
 				"schema_version":2,"parser_version":MATERIAL_NEUTRAL_PARSER_VERSION,"status":"completed",
-				"files":files,"source_bytes":source_bytes,"complete_records":projection.processed_through,
+				"files":files,"source_bytes":source_bytes,"complete_records":checkpoint.processed_through(),
 				"partial_tail_bytes":partial_tail_bytes,"snapshot_categories":self.summary,
 				"snapshot_categories_by_session_boundary":self.boundary_summary,
 				"mismatch_samples":self.samples,"mismatch_samples_omitted":mismatched.saturating_sub(self.samples.len() as u64),
-				"disposition_counts":dispositions,"unknown_events":projection.unknown_events,
-				"malformed_events":projection.malformed_events,"warnings":projection.warnings,
-				"final_category_complete":projection.inventory_complete,
+				"disposition_counts":dispositions,"unknown_events":progress.unknown_events(),
+				"malformed_events":progress.malformed_events(),"warnings":progress.warnings(),
+				"final_category_complete":checkpoint.materials().completeness(),
 				"scope":"Local copied history only. Differences may reflect missing sessions or game activity outside the supplied files; matches are not live server confirmation."
 			}))?
 		);
@@ -178,10 +170,7 @@ impl MaterialAudit {
 pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let args = Args::parse_from(input);
 	let files = journal_files(&args.journal_dir)?;
-	let mut projection = Projection {
-		parser_version: MATERIAL_NEUTRAL_PARSER_VERSION,
-		..Default::default()
-	};
+	let mut checkpoint = Checkpoint::new(MATERIAL_NEUTRAL_PARSER_VERSION);
 	let bounds = CheckpointBounds {
 		max_bytes: 1_048_576,
 		max_material_items_per_category: 1024,
@@ -193,7 +182,7 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 	let mut source_bytes = 0u64;
 	let mut partial_tail_bytes = 0u64;
 	let mut audit = MaterialAudit::default();
-	let mut dispositions = BTreeMap::<&str, u64>::new();
+	let mut dispositions = BTreeMap::<Disposition, u64>::new();
 	for (file_index, path) in files.iter().enumerate() {
 		let mut input = BufReader::new(File::open(path)?);
 		let mut offset = 0u64;
@@ -222,14 +211,14 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 				break;
 			}
 			ensure!(
-				projection.processed_through < args.max_records,
+				checkpoint.processed_through() < args.max_records,
 				"records exceed audit bound"
 			);
-			let sequence = projection.processed_through + 1;
+			let sequence = checkpoint.processed_through() + 1;
 			let parsed = serde_json::from_slice::<Value>(&raw).ok();
 			if let Some(value) = &parsed {
 				audit.before_record(
-					&projection,
+					checkpoint.materials(),
 					value,
 					sequence,
 					file_index,
@@ -248,16 +237,15 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 				},
 				received_at_unix: 0,
 			};
-			let disposition = projection.advance(parsed.as_ref(), &stored);
+			let disposition = checkpoint.advance(parsed.as_ref(), &stored);
 			*dispositions.entry(disposition).or_default() += 1;
-			audit.after_record(&projection, sequence)?;
+			audit.after_record(checkpoint.materials(), sequence);
 			// This audit needs materials only. Drop unrelated dossiers and
 			// enforce the existing checkpoint envelope after every record.
-			drop(std::mem::take(&mut projection.exploration));
-			drop(std::mem::take(&mut projection.body_context));
-			projection.confirmed_location = None;
-			encode_checkpoint(&projection, &bounds)
-				.context("material projection exceeds audit bounds")?;
+			checkpoint.keep_only_materials();
+			checkpoint
+				.encode(&bounds)
+				.context("materials exceed audit bounds")?;
 			offset += size as u64;
 		}
 	}
@@ -265,7 +253,7 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 		files.len(),
 		source_bytes,
 		partial_tail_bytes,
-		&projection,
+		&checkpoint,
 		&dispositions,
 	)
 }

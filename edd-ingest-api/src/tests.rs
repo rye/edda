@@ -8,6 +8,7 @@ use axum::{
 	extract::{Query, State},
 	http::{HeaderMap, StatusCode},
 };
+use edd_commander::MaterialCategory::{Encoded, Raw};
 use edd_commander::StoredRecord;
 use edd_domain::CommanderId;
 use edd_domain::PositionLy;
@@ -678,10 +679,13 @@ async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
                 rec(3, r#"{"event":"ApproachBody","SystemAddress":10,"BodyID":15,"Body":"Synthetic c"}"#),
                 rec(4, r#"{"event":"SAASignalsFound","SystemAddress":10,"BodyID":15,"Signals":[{"Type":"$SAA_SignalType_Human;","Count":1}]}"#),
             ])).unwrap();
-		store.projection.body_context.snapshot()
+		store.checkpoint.situation().body_context().snapshot()
 	};
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(store.projection.body_context.snapshot(), before);
+	assert_eq!(
+		store.checkpoint.situation().body_context().snapshot(),
+		before
+	);
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	let app = App {
 		store: Arc::new(Mutex::new(store)).into(),
@@ -939,7 +943,7 @@ async fn live_feed_is_ordered_preserves_unknown_fields_and_skips_malformed_json(
 			.await
 			.is_err()
 	);
-	assert_eq!(store.projection.malformed_events, 1);
+	assert_eq!(store.checkpoint.progress().malformed_events(), 1);
 }
 
 #[tokio::test]
@@ -1097,9 +1101,9 @@ fn raw_receipt_survives_restart_and_replay_deduplicates() {
 		);
 		assert_eq!(
 			store
-				.projection
-				.confirmed_location
-				.as_ref()
+				.checkpoint
+				.situation()
+				.location()
 				.unwrap()
 				.system_address
 				.as_deref(),
@@ -1112,12 +1116,7 @@ fn raw_receipt_survives_restart_and_replay_deduplicates() {
 		1
 	);
 	assert_eq!(
-		store
-			.projection
-			.confirmed_location
-			.as_ref()
-			.unwrap()
-			.star_pos_ly,
+		store.checkpoint.situation().location().unwrap().star_pos_ly,
 		[-1., 2., 3.]
 	);
 }
@@ -1134,12 +1133,7 @@ fn gaps_delay_reduction_and_targets_never_replace_confirmed() {
 	assert_eq!(receipt.processed_through, 2);
 	assert!(!store.has_gaps());
 	assert_eq!(
-		store
-			.projection
-			.confirmed_location
-			.as_ref()
-			.unwrap()
-			.star_pos_ly,
+		store.checkpoint.situation().location().unwrap().star_pos_ly,
 		[1., 2., 3.]
 	);
 }
@@ -1163,17 +1157,23 @@ fn material_snapshots_and_deltas_are_ordered_and_exactly_once() {
 		.ingest(batch(vec![collected.clone(), snapshot, trade]))
 		.unwrap();
 	store.ingest(batch(vec![collected])).unwrap();
-	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 11);
-	assert_eq!(store.projection.material_inventory["Raw"]["iron"], 12);
-	assert!(store.projection.inventory_complete["Raw"]);
+	assert_eq!(
+		store.checkpoint.materials().count(Raw, "polonium"),
+		Some(11)
+	);
+	assert_eq!(store.checkpoint.materials().count(Raw, "iron"), Some(12));
+	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
 	store
 		.ingest(batch(vec![rec(
 			4,
 			r#"{"event":"MaterialDiscarded","Category":"Raw","Name":"polonium","Count":99}"#,
 		)]))
 		.unwrap();
-	assert!(!store.projection.inventory_complete["Raw"]);
-	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 11);
+	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(false));
+	assert_eq!(
+		store.checkpoint.materials().count(Raw, "polonium"),
+		Some(11)
+	);
 }
 #[test]
 fn unknown_malformed_and_sequence_conflicts_are_visible() {
@@ -1185,14 +1185,14 @@ fn unknown_malformed_and_sequence_conflicts_are_visible() {
 			rec(2, r#"{"event":"FutureEvent","unknown":true}"#),
 		]))
 		.unwrap();
-	assert_eq!(store.projection.malformed_events, 1);
-	assert_eq!(store.projection.unknown_events, 1);
-	assert_eq!(store.projection.processed_through, 2);
+	assert_eq!(store.checkpoint.progress().malformed_events(), 1);
+	assert_eq!(store.checkpoint.progress().unknown_events(), 1);
+	assert_eq!(store.checkpoint.processed_through(), 2);
 	let receipt = store
 		.ingest(batch(vec![rec(1, r#"{"event":"Other"}"#)]))
 		.unwrap();
 	assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
-	assert!(!store.projection.inventory_complete["Raw"]);
+	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(false));
 }
 #[test]
 fn hash_and_line_validation_prevent_corrupt_records() {
@@ -1230,23 +1230,23 @@ fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evid
 		store
 			.ingest(batch(vec![rec(2, &events[0].to_string())]))
 			.unwrap();
-		assert!(store.projection.opportunities().is_empty());
+		assert!(store.checkpoint.situation().opportunities().is_empty());
 		store
 			.ingest(batch(vec![rec(3, &events[1].to_string())]))
 			.unwrap();
-		let opportunity = store.projection.opportunities().remove(0);
+		let opportunity = store.checkpoint.situation().opportunities().remove(0);
 		assert_eq!(
 			opportunity.footfall_status,
 			edd_exploration::FootfallStatus::ReportedAbsent
 		);
 		assert_eq!(
-			store.projection.opportunities()[0].evidence_change_sequence,
+			store.checkpoint.situation().opportunities()[0].evidence_change_sequence,
 			3
 		);
 		store
 			.ingest(batch(vec![rec(4, &scan.to_string())]))
 			.unwrap();
-		let repeated = store.projection.opportunities().remove(0);
+		let repeated = store.checkpoint.situation().opportunities().remove(0);
 		assert_eq!(opportunity.evidence_key, repeated.evidence_key);
 		assert_eq!(repeated.evidence_change_sequence, 3);
 		let mut jump = location.clone();
@@ -1255,16 +1255,16 @@ fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evid
 		store
 			.ingest(batch(vec![rec(5, &jump.to_string())]))
 			.unwrap();
-		assert!(store.projection.opportunities().is_empty());
+		assert!(store.checkpoint.situation().opportunities().is_empty());
 		store
 			.ingest(batch(vec![rec(6, &location.to_string())]))
 			.unwrap();
-		assert_eq!(store.projection.opportunities().len(), 1);
+		assert_eq!(store.checkpoint.situation().opportunities().len(), 1);
 		drop(store);
 		let mut recovered = Store::open(temp.0.clone(), "collector".into()).unwrap();
-		let replayed = recovered.projection.opportunities().remove(0);
+		let replayed = recovered.checkpoint.situation().opportunities().remove(0);
 		assert_eq!(replayed.evidence_change_sequence, 3);
-		assert!(replayed.evidence_change_sequence <= recovered.projection.processed_through);
+		assert!(replayed.evidence_change_sequence <= recovered.checkpoint.processed_through());
 		recovered
 			.ingest(batch(vec![rec(
 				7,
@@ -1273,7 +1273,7 @@ fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evid
 				.to_string(),
 			)]))
 			.unwrap();
-		assert!(recovered.projection.opportunities().is_empty());
+		assert!(recovered.checkpoint.situation().opportunities().is_empty());
 	}
 }
 
@@ -1286,9 +1286,9 @@ fn timestamp_less_opportunities_preserve_unknown_evidence_time() {
             rec(2, r#"{"event":"Scan","SystemAddress":42,"BodyID":7,"Landable":true}"#),
             rec(3, r#"{"event":"FSSBodySignals","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]}"#),
         ])).unwrap();
-	assert_eq!(store.projection.opportunities().len(), 1);
+	assert_eq!(store.checkpoint.situation().opportunities().len(), 1);
 	assert!(
-		store.projection.opportunities()[0]
+		store.checkpoint.situation().opportunities()[0]
 			.evidence_change_observed_at
 			.is_none()
 	);
@@ -1318,12 +1318,12 @@ fn pre_start_buffered_records_are_below_the_event_startup_cutoff() {
 				),
 			]))
 			.unwrap();
-		assert_eq!(store.projection.processed_through, 0);
+		assert_eq!(store.checkpoint.processed_through(), 0);
 	}
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let activation = store.event_startup_sequence;
 	assert_eq!(activation, 3);
-	assert_eq!(store.projection.processed_through, 0);
+	assert_eq!(store.checkpoint.processed_through(), 0);
 	store
 		.ingest(batch(vec![rec(
 			1,
@@ -1332,7 +1332,7 @@ fn pre_start_buffered_records_are_below_the_event_startup_cutoff() {
 			.to_string(),
 		)]))
 		.unwrap();
-	let candidate = store.projection.opportunities().remove(0);
+	let candidate = store.checkpoint.situation().opportunities().remove(0);
 	assert!(candidate.evidence_change_sequence <= activation);
 }
 
@@ -1370,8 +1370,8 @@ fn fresh_combined_evidence_preserves_individual_old_fact_timestamps() {
 				rec(3, &events[1].to_string()),
 			]))
 			.unwrap();
-		assert_eq!(store.projection.opportunities().len(), 1); // old facts stay readable
-		let candidate = store.projection.opportunities().remove(0);
+		assert_eq!(store.checkpoint.situation().opportunities().len(), 1); // old facts stay readable
+		let candidate = store.checkpoint.situation().opportunities().remove(0);
 		assert_eq!(
 			event_unix(candidate.evidence_change_observed_at.as_deref()),
 			Some(current)
@@ -1405,7 +1405,10 @@ fn mixed_legacy_and_batch_archives_replay_without_migration() {
 		atomic_write(&store.record_path(2), &serde_json::to_vec(&legacy).unwrap()).unwrap();
 	}
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
+	assert_eq!(
+		store.checkpoint.materials().count(Raw, "polonium"),
+		Some(12)
+	);
 	let legacy_path = store.record_path(2);
 	let legacy_before = fs::read(&legacy_path).unwrap();
 	store
@@ -1416,7 +1419,10 @@ fn mixed_legacy_and_batch_archives_replay_without_migration() {
 		.unwrap();
 	drop(store);
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 15);
+	assert_eq!(
+		store.checkpoint.materials().count(Raw, "polonium"),
+		Some(15)
+	);
 	assert_eq!(fs::read(legacy_path).unwrap(), legacy_before);
 }
 
@@ -1438,7 +1444,7 @@ fn pending_conflicts_and_batch_retries_commit_only_new_records() {
 	assert_eq!(receipt.accepted, [] as [String; 0]);
 	assert_eq!(receipt.duplicates.len(), 3);
 	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
-	assert_eq!(store.projection.processed_through, 2);
+	assert_eq!(store.checkpoint.processed_through(), 2);
 	drop(store);
 	assert_eq!(
 		Store::open(temp.0.clone(), "collector".into())
@@ -1476,12 +1482,18 @@ fn uncertain_commit_stops_writes_then_recovers_without_double_delta() {
 		assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 2);
 	}
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
+	assert_eq!(
+		store.checkpoint.materials().count(Raw, "polonium"),
+		Some(12)
+	);
 	assert_eq!(
 		store.ingest(batch(vec![delta])).unwrap().duplicates.len(),
 		1
 	);
-	assert_eq!(store.projection.material_inventory["Raw"]["polonium"], 12);
+	assert_eq!(
+		store.checkpoint.materials().count(Raw, "polonium"),
+		Some(12)
+	);
 }
 
 #[test]
@@ -1546,14 +1558,14 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	];
 	let mut store = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
 	store.ingest(batch(records.clone())).unwrap();
-	assert_eq!(store.projection.material_inventory["Raw"]["iron"], 10);
-	assert!(store.projection.inventory_complete["Raw"]);
-	let before = serde_json::to_value(&store.projection).unwrap();
+	assert_eq!(store.checkpoint.materials().count(Raw, "iron"), Some(10));
+	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
+	let before = serde_json::to_value(&store.checkpoint).unwrap();
 	drop(store);
 	let mut recovered = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
-	assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
+	assert_eq!(serde_json::to_value(&recovered.checkpoint).unwrap(), before);
 	recovered.ingest(batch(records)).unwrap();
-	assert_eq!(serde_json::to_value(&recovered.projection).unwrap(), before);
+	assert_eq!(serde_json::to_value(&recovered.checkpoint).unwrap(), before);
 	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
 		.unwrap()
 		.lines()
@@ -1564,8 +1576,8 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	drop(recovered);
 	// Explicit legacy replay retains its old interpretation of exactly the same bytes.
 	let legacy = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(legacy.projection.material_inventory["Raw"]["iron"], 20);
-	assert_eq!(legacy.projection.unknown_events, 2);
+	assert_eq!(legacy.checkpoint.materials().count(Raw, "iron"), Some(20));
+	assert_eq!(legacy.checkpoint.progress().unknown_events(), 2);
 }
 
 #[test]
@@ -1589,8 +1601,8 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 	)
 	.unwrap();
 	store.ingest(batch(records)).unwrap();
-	assert_eq!(store.projection.unknown_events, 0);
-	assert!(store.projection.inventory_complete["Raw"]);
+	assert_eq!(store.checkpoint.progress().unknown_events(), 0);
+	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
 	drop(store);
 	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
 		.unwrap()
@@ -1600,8 +1612,11 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 		assert_eq!(disposition["parser_version"], 4);
 	}
 	let expanded = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
-	assert_eq!(expanded.projection.unknown_events, 2);
-	assert!(!expanded.projection.inventory_complete["Raw"]);
+	assert_eq!(expanded.checkpoint.progress().unknown_events(), 2);
+	assert_eq!(
+		expanded.checkpoint.materials().is_complete(Raw),
+		Some(false)
+	);
 	drop(expanded);
 	assert!(Store::open_with_parser(temp.0.clone(), "collector".into(), 6).is_err());
 }
@@ -1642,13 +1657,19 @@ fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete(
 	)
 	.unwrap();
 	store.ingest(batch(records)).unwrap();
-	assert_eq!(store.projection.unknown_events, 0);
-	assert!(store.projection.inventory_complete["Raw"]);
-	assert!(store.projection.inventory_complete["Encoded"]);
-	assert_eq!(store.projection.material_inventory["Raw"]["iron"], 13);
+	assert_eq!(store.checkpoint.progress().unknown_events(), 0);
+	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
 	assert_eq!(
-		store.projection.material_inventory["Encoded"]["legacyfirmware"],
-		3
+		store.checkpoint.materials().is_complete(Encoded),
+		Some(true)
+	);
+	assert_eq!(store.checkpoint.materials().count(Raw, "iron"), Some(13));
+	assert_eq!(
+		store
+			.checkpoint
+			.materials()
+			.count(Encoded, "legacyfirmware"),
+		Some(3)
 	);
 	drop(store);
 	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
@@ -1665,9 +1686,9 @@ fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete(
 		edd_commander::MATERIAL_NEUTRAL_PARSER_VERSION,
 	)
 	.unwrap();
-	assert_eq!(neutral.projection.unknown_events, 5);
-	assert!(!neutral.projection.inventory_complete["Raw"]);
-	assert_eq!(neutral.projection.material_inventory["Raw"]["iron"], 20);
+	assert_eq!(neutral.checkpoint.progress().unknown_events(), 5);
+	assert_eq!(neutral.checkpoint.materials().is_complete(Raw), Some(false));
+	assert_eq!(neutral.checkpoint.materials().count(Raw, "iron"), Some(20));
 }
 
 /// Confirms a commander position the way a journal upload does.

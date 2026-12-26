@@ -1,22 +1,23 @@
 //! Pure live-feed presentation. Callers retain replay cutoffs and commit ordering.
 use crate::{decimal_address, timestamp};
-use edd_commander::{Projection, StoredRecord};
+use edd_commander::{Checkpoint, StoredRecord};
 use edd_events::{JournalEvent, StateSnapshot};
 use serde_json::{Value, json};
-pub(crate) fn snapshot(projection: &Projection, incomplete: Option<bool>) -> StateSnapshot {
+pub(crate) fn snapshot(checkpoint: &Checkpoint, incomplete: Option<bool>) -> StateSnapshot {
+	let situation = checkpoint.situation();
 	let mut opportunities = if incomplete == Some(true) {
 		vec![]
 	} else {
-		projection.opportunities()
+		situation.opportunities()
 	};
 	let truncated = opportunities.len() > 128;
 	opportunities.truncate(128);
 	let mut payload = json!({"opportunities":opportunities,"truncated":truncated});
 	if incomplete != Some(true)
-		&& let Some(location) = &projection.confirmed_location
+		&& let Some(location) = situation.location()
 		&& let Some(address) = &location.system_address
 	{
-		payload["footfall"] = json!(projection.exploration.footfalls(
+		payload["footfall"] = json!(situation.exploration().footfalls(
 			address,
 			location.sequence,
 			location.system_name.clone()
@@ -28,17 +29,18 @@ pub(crate) fn snapshot(projection: &Projection, incomplete: Option<bool>) -> Sta
 	}
 	StateSnapshot {
 		topic: "exploration".into(),
-		sequence: projection.processed_through,
-		system_address: projection.current_system_address().map(str::to_owned),
+		sequence: checkpoint.processed_through(),
+		system_address: situation.system_address().map(str::to_owned),
 		payload,
 	}
 }
 pub(crate) fn events(
-	projection: &Projection,
+	checkpoint: &Checkpoint,
 	stored: &StoredRecord,
 	value: &Value,
 	kind: &str,
 ) -> Vec<JournalEvent> {
+	let situation = checkpoint.situation();
 	let mut events = vec![JournalEvent {
 		id: stored.record.event_id.clone(),
 		sequence: stored.record.sequence,
@@ -46,11 +48,11 @@ pub(crate) fn events(
 		observed_at: timestamp(value),
 		received_at_unix: stored.received_at_unix,
 		system_address: decimal_address(value.get("SystemAddress"))
-			.or_else(|| projection.current_system_address().map(str::to_owned)),
+			.or_else(|| situation.system_address().map(str::to_owned)),
 		payload: value.clone(),
 		replay: false,
 	}];
-	for opportunity in projection
+	for opportunity in situation
 		.opportunities()
 		.into_iter()
 		.filter(|o| o.evidence_change_sequence == stored.record.sequence)

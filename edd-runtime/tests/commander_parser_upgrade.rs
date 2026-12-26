@@ -6,6 +6,7 @@ mod independent_review;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
+use edd_commander::MaterialCategory::{Encoded, Manufactured, Raw};
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::{
@@ -276,9 +277,9 @@ async fn corrected_parser_rebuilds_inactive_state_and_rotates_only_reviewed_auth
 		.await?
 		.context("legacy absent")?;
 	ensure!(
-		old.projection.parser_version == 1
-			&& old.projection.inventory_complete["Raw"]
-			&& old.projection.material_inventory["Raw"]["polonium"] == 15
+		old.checkpoint.parser_version() == 1
+			&& old.checkpoint.materials().is_complete(Raw) == Some(true)
+			&& old.checkpoint.materials().count(Raw, "polonium") == Some(15)
 	);
 	sqlx::query("SET TimeZone='Pacific/Honolulu'")
 		.execute(&mut f.db)
@@ -288,14 +289,14 @@ async fn corrected_parser_rebuilds_inactive_state_and_rotates_only_reviewed_auth
 		.await?
 		.context("target absent")?;
 	ensure!(
-		target.projection.parser_version == 2
-			&& !target.projection.inventory_complete["Raw"]
-			&& target.projection.material_inventory["Raw"]["polonium"] == 15
+		target.checkpoint.parser_version() == 2
+			&& target.checkpoint.materials().is_complete(Raw) == Some(false)
+			&& target.checkpoint.materials().count(Raw, "polonium") == Some(15)
 	);
 	let legacy = read_runtime_context(&mut f.db, &f.profile.checkpoint)
 		.await?
 		.context("legacy disappeared")?;
-	ensure!(legacy.projection.inventory_complete["Raw"]);
+	ensure!(legacy.checkpoint.materials().is_complete(Raw) == Some(true));
 	let outcome = commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan).await?;
 	ensure!(
 		outcome.authority == plan.next
@@ -306,11 +307,11 @@ async fn corrected_parser_rebuilds_inactive_state_and_rotates_only_reviewed_auth
 		.await?
 		.context("corrected absent")?;
 	ensure!(
-		current.projection.parser_version == 2
-			&& !current.projection.inventory_complete["Raw"]
-			&& current.projection.material_inventory["Raw"]["polonium"] == 15
+		current.checkpoint.parser_version() == 2
+			&& current.checkpoint.materials().is_complete(Raw) == Some(false)
+			&& current.checkpoint.materials().count(Raw, "polonium") == Some(15)
 	);
-	let body = current.projection.body_context.snapshot();
+	let body = current.checkpoint.situation().body_context().snapshot();
 	ensure!(
 		body["last_scanned_body"]["dossier"]["scan"]["evidence"]["observed_at"].is_null()
 			&& body["last_scanned_body"]["dossier"]["scan"]["landable"] == false
@@ -455,8 +456,8 @@ async fn parser_upgrade_recovers_each_real_process_exit_with_the_same_reviewed_t
 		.await?
 		.context("active absent")?;
 	ensure!(
-		context.projection.material_inventory["Raw"]["polonium"] == 15
-			&& !context.projection.inventory_complete["Raw"]
+		context.checkpoint.materials().count(Raw, "polonium") == Some(15)
+			&& context.checkpoint.materials().is_complete(Raw) == Some(false)
 	);
 	f.cluster.assert_storage_bound()?;
 	Ok(())
@@ -679,7 +680,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 	let old_context = read_runtime_context(&mut f.db, &f.profile.checkpoint)
 		.await?
 		.context("old context absent")?;
-	let location = old_context.projection.confirmed_location.as_ref().unwrap();
+	let location = old_context.checkpoint.situation().location().unwrap();
 	let old_interest = CoarseInterest {
 		schema_version: 1,
 		commander_id: f.profile.commander_id.clone(),
@@ -711,8 +712,10 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		let before = read_runtime_context(&mut f.db, &f.profile.checkpoint)
 			.await?
 			.unwrap()
-			.projection
-			.material_inventory["Raw"]["polonium"];
+			.checkpoint
+			.materials()
+			.count(Raw, "polonium")
+			.context("no polonium counted")?;
 		authority = commander_upgrade_parser(&mut f.db, &f.root, &limits(), &plan)
 			.await?
 			.authority;
@@ -721,9 +724,10 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 			read_runtime_context(&mut f.db, &f.profile.checkpoint)
 				.await?
 				.unwrap()
-				.projection
-				.material_inventory["Raw"]["polonium"]
-				== before,
+				.checkpoint
+				.materials()
+				.count(Raw, "polonium")
+				== Some(before),
 			"upgrade reapplied retained deltas"
 		);
 		let online = OnlineArchive::open(&mut f.db, &f.root, &authority).await?;
@@ -847,8 +851,8 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		.await?
 		.context("restored corrected context absent")?;
 	ensure!(
-		context.projection.material_inventory["Raw"]["polonium"] == 24
-			&& !context.projection.inventory_complete["Raw"]
+		context.checkpoint.materials().count(Raw, "polonium") == Some(24)
+			&& context.checkpoint.materials().is_complete(Raw) == Some(false)
 	);
 	let final_bundle = target.root().join("bundle-after-upgrade");
 	backup(
@@ -927,8 +931,8 @@ async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Resu
 		.await?
 		.unwrap();
 	ensure!(
-		legacy.projection.material_inventory["Raw"]["polonium"] == 30
-			&& legacy.projection.unknown_events == 4
+		legacy.checkpoint.materials().count(Raw, "polonium") == Some(30)
+			&& legacy.checkpoint.progress().unknown_events() == 4
 	);
 	let generation = new_generation(&mut f.db, 3, 1).await?;
 	replay_generation(&mut f.db, &f.root, generation, 60).await?;
@@ -952,14 +956,16 @@ async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Resu
 	let p = read_runtime_context(&mut f.db, &f.profile.checkpoint)
 		.await?
 		.unwrap()
-		.projection;
+		.checkpoint;
 	ensure!(
-		p.parser_version == 3 && p.unknown_events == 0 && p.inventory_complete.values().all(|v| *v)
+		p.parser_version() == 3
+			&& p.progress().unknown_events() == 0
+			&& p.materials().completeness().values().all(|v| *v)
 	);
 	ensure!(
-		p.material_inventory["Raw"]["polonium"] == 25
-			&& p.material_inventory["Encoded"]["legacyfirmware"] == 6
-			&& p.material_inventory["Manufactured"]["chemicalprocessors"] == 8
+		p.materials().count(Raw, "polonium") == Some(25)
+			&& p.materials().count(Encoded, "legacyfirmware") == Some(6)
+			&& p.materials().count(Manufactured, "chemicalprocessors") == Some(8)
 	);
 	ensure!(f.raw_hashes()? == raw);
 	let target = new_generation(&mut f.db, 2, 1).await?;
@@ -984,7 +990,7 @@ async fn expanded_parser_upgrades_existing32_without_rewriting_history() -> Resu
 	let after = read_runtime_context(&mut restarted, &f.profile.checkpoint)
 		.await?
 		.unwrap()
-		.projection;
+		.checkpoint;
 	ensure!(serde_json::to_value(after)? == serde_json::to_value(p)? && f.raw_hashes()? == raw);
 	f.cluster.assert_storage_bound()?;
 	Ok(())
@@ -1020,8 +1026,13 @@ async fn data_sales_become_neutral_only_after_parser_four_activation() -> Result
 		.await?
 		.context("parser 3 checkpoint absent")?;
 	ensure!(
-		old.projection.unknown_events == 2
-			&& old.projection.inventory_complete.values().all(|v| !*v)
+		old.checkpoint.progress().unknown_events() == 2
+			&& old
+				.checkpoint
+				.materials()
+				.completeness()
+				.values()
+				.all(|v| !*v)
 	);
 	let plan = f.plan_version(MATERIAL_NEUTRAL_PARSER_VERSION).await?;
 	ensure!(plan.previous_parser == EXPANDED_PARSER_VERSION);
@@ -1030,16 +1041,16 @@ async fn data_sales_become_neutral_only_after_parser_four_activation() -> Result
 	let active = read_runtime_context(&mut f.db, &f.profile.checkpoint)
 		.await?
 		.context("parser 4 context absent")?
-		.projection;
+		.checkpoint;
 	ensure!(
-		active.unknown_events == 0
-			&& active.inventory_complete.values().all(|v| *v)
-			&& active.material_inventory == old.projection.material_inventory
+		active.progress().unknown_events() == 0
+			&& active.materials().completeness().values().all(|v| *v)
+			&& active.materials().counts() == old.checkpoint.materials().counts()
 	);
 	let retired = read_generation(&mut f.db, old.id)
 		.await?
 		.context("retired parser 3 checkpoint absent")?;
-	ensure!(serde_json::to_vec(&retired.projection)? == serde_json::to_vec(&old.projection)?);
+	ensure!(serde_json::to_vec(&retired.checkpoint)? == serde_json::to_vec(&old.checkpoint)?);
 	ensure!(f.raw_hashes()? == raw);
 	f.cluster.assert_storage_bound()?;
 	Ok(())
@@ -1125,9 +1136,14 @@ async fn material_spending_applies_only_after_migration_86_and_parser_five_activ
 		.await?
 		.context("parser 4 checkpoint absent")?;
 	ensure!(
-		old.projection.unknown_events == 6
-			&& old.projection.inventory_complete.values().all(|v| !*v)
-			&& old.projection.material_inventory["Raw"]["polonium"] == 30
+		old.checkpoint.progress().unknown_events() == 6
+			&& old
+				.checkpoint
+				.materials()
+				.completeness()
+				.values()
+				.all(|v| !*v)
+			&& old.checkpoint.materials().count(Raw, "polonium") == Some(30)
 	);
 
 	// Parser 5 is refused until migration 86 widens the guards.
@@ -1167,17 +1183,17 @@ async fn material_spending_applies_only_after_migration_86_and_parser_five_activ
 	let p = read_runtime_context(&mut f.db, &f.profile.checkpoint)
 		.await?
 		.context("parser 5 context absent")?
-		.projection;
+		.checkpoint;
 	ensure!(
-		p.parser_version == MATERIAL_SPEND_PARSER_VERSION
-			&& p.unknown_events == 0
-			&& p.inventory_complete.values().all(|v| *v)
+		p.parser_version() == MATERIAL_SPEND_PARSER_VERSION
+			&& p.progress().unknown_events() == 0
+			&& p.materials().completeness().values().all(|v| *v)
 	);
 	ensure!(
-		p.material_inventory["Raw"]["polonium"] == 27
-			&& p.material_inventory["Raw"]["vanadium"] == 10
-			&& p.material_inventory["Manufactured"]["chemicalprocessors"] == 6
-			&& p.material_inventory["Encoded"]["legacyfirmware"] == 3
+		p.materials().count(Raw, "polonium") == Some(27)
+			&& p.materials().count(Raw, "vanadium") == Some(10)
+			&& p.materials().count(Manufactured, "chemicalprocessors") == Some(6)
+			&& p.materials().count(Encoded, "legacyfirmware") == Some(3)
 	);
 	let edges: i64 = sqlx::query_scalar(
 		"SELECT count(*) FROM edda_commander.authority_transition WHERE previous_parser=4 AND target_parser=5",
@@ -1188,7 +1204,7 @@ async fn material_spending_applies_only_after_migration_86_and_parser_five_activ
 	let retired = read_generation(&mut f.db, old.id)
 		.await?
 		.context("retired parser 4 checkpoint absent")?;
-	ensure!(serde_json::to_vec(&retired.projection)? == serde_json::to_vec(&old.projection)?);
+	ensure!(serde_json::to_vec(&retired.checkpoint)? == serde_json::to_vec(&old.checkpoint)?);
 	ensure!(f.raw_hashes()? == raw);
 
 	let lower = new_generation(&mut f.db, MATERIAL_NEUTRAL_PARSER_VERSION, 1).await?;
@@ -1208,7 +1224,7 @@ async fn material_spending_applies_only_after_migration_86_and_parser_five_activ
 	let after = read_runtime_context(&mut restarted, &f.profile.checkpoint)
 		.await?
 		.context("restarted context absent")?
-		.projection;
+		.checkpoint;
 	ensure!(serde_json::to_value(after)? == serde_json::to_value(p)? && f.raw_hashes()? == raw);
 	f.cluster.assert_storage_bound()?;
 	Ok(())

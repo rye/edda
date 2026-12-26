@@ -5,7 +5,7 @@ use crate::database::{CommanderDatabase, Connection, FenceRow, InterestRow, Scop
 use crate::failure::{Failure, FailureKind, fail, unavailable};
 use crate::interest_view::InterestProjection;
 use anyhow::{Context, Result, ensure};
-use edd_commander::{Projection, StoredRecord};
+use edd_commander::{Checkpoint, StoredRecord};
 
 use edd_commander::{
 	ApiAuthority, CheckpointBounds, OnlineArchive, RuntimeContext, TickOutput, lookup_receipts,
@@ -337,15 +337,10 @@ async fn worker(
 		let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 			.await?
 			.context("active checkpoint missing")?;
-		reconcile_journal_indexes(
-			&archive,
-			&mut db,
-			&journal_indexes,
-			context.projection.processed_through,
-		)
-		.await?;
-		snapshot(&hub, &context.projection, context.transport_gap);
-		let state = (context.projection.processed_through, context.transport_gap);
+		let processed = context.checkpoint.processed_through();
+		reconcile_journal_indexes(&archive, &mut db, &journal_indexes, processed).await?;
+		snapshot(&hub, &context.checkpoint, context.transport_gap);
+		let state = (processed, context.transport_gap);
 		Ok::<_, anyhow::Error>((archive, hub, cutoff, state))
 	}
 	.await;
@@ -383,19 +378,16 @@ async fn worker(
 			let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 				.await?
 				.context("active checkpoint missing")?;
-			reconcile_journal_indexes(
-				&archive,
-				&mut db,
-				&journal_indexes,
-				context.projection.processed_through,
-			)
-			.await?;
-			let state = (context.projection.processed_through, context.transport_gap);
+			let processed = context.checkpoint.processed_through();
+			reconcile_journal_indexes(&archive, &mut db, &journal_indexes, processed).await?;
+			let state = (processed, context.transport_gap);
 			if state != snapshot_state {
-				snapshot(&hub, &context.projection, context.transport_gap);
+				snapshot(&hub, &context.checkpoint, context.transport_gap);
 				snapshot_state = state;
 			}
-			Ok::<_, anyhow::Error>(context.projection.processed_through < context.received_through)
+			Ok::<_, anyhow::Error>(
+				context.checkpoint.processed_through() < context.received_through,
+			)
 		}
 		.await;
 		available.store(result.is_ok(), Ordering::Release);
@@ -548,17 +540,17 @@ async fn reconcile_journal_indexes(
 	}
 }
 
-fn snapshot(hub: &Hub, projection: &Projection, incomplete: bool) {
+fn snapshot(hub: &Hub, checkpoint: &Checkpoint, incomplete: bool) {
 	hub.snapshot(crate::event_presentation::snapshot(
-		projection,
+		checkpoint,
 		Some(incomplete),
 	));
 }
 fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
-	let mut projection = tick.before;
+	let mut checkpoint = tick.before;
 	for stored in tick.records {
 		let value = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
-		projection.advance(value.as_ref(), &stored);
+		checkpoint.advance(value.as_ref(), &stored);
 		let Some(value) = value else {
 			continue;
 		};
@@ -569,7 +561,7 @@ fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
 			continue;
 		}
 		hub.publish_record(crate::event_presentation::events(
-			&projection,
+			&checkpoint,
 			&stored,
 			&value,
 			kind,

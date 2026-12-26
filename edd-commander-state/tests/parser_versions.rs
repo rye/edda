@@ -1,8 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
-use edd_commander_state::{Projection, StoredRecord};
+use edd_commander_state::MaterialCategory::{Encoded, Raw};
+use edd_commander_state::{Checkpoint, StoredRecord};
 use serde_json::json;
 
-fn apply(state: &mut Projection, sequence: u64, value: &serde_json::Value) {
+fn apply(state: &mut Checkpoint, sequence: u64, value: &serde_json::Value) {
 	let mut record:StoredRecord=serde_json::from_value(json!({"record":{"sequence":sequence,"file_id":"fixture","byte_offset":sequence*4096,"raw_line":format!("{value}\n"),"event_id":"fixture"},"received_at_unix":100+sequence})).unwrap();
 	// Reduction has no transport-authentication responsibility; this fixture
 	// keeps the opaque record exact and supplies already parsed game JSON.
@@ -11,10 +12,7 @@ fn apply(state: &mut Projection, sequence: u64, value: &serde_json::Value) {
 }
 #[test]
 fn legacy_parser_fixture_records_the_existing_materials_type_bug() {
-	let mut state = Projection {
-		parser_version: 1,
-		..Default::default()
-	};
+	let mut state = Checkpoint::new(1);
 	apply(
 		&mut state,
 		1,
@@ -22,17 +20,14 @@ fn legacy_parser_fixture_records_the_existing_materials_type_bug() {
 	);
 	apply(&mut state, 2, &json!({"event":"Materials","Raw":false}));
 	assert!(
-		state.inventory_complete["Raw"],
+		state.materials().is_complete(Raw) == Some(true),
 		"legacy semantics changed without a versioned rebuild"
 	);
-	assert_eq!(state.material_inventory["Raw"]["polonium"], 13);
+	assert_eq!(state.materials().count(Raw, "polonium"), Some(13));
 }
 #[test]
 fn corrected_parser_refuses_completeness_for_present_malformed_materials_categories() {
-	let mut state = Projection {
-		parser_version: 2,
-		..Default::default()
-	};
+	let mut state = Checkpoint::new(2);
 	apply(
 		&mut state,
 		1,
@@ -40,22 +35,19 @@ fn corrected_parser_refuses_completeness_for_present_malformed_materials_categor
 	);
 	apply(&mut state, 2, &json!({"event":"Materials","Raw":false}));
 	assert!(
-		!state.inventory_complete["Raw"],
+		state.materials().is_complete(Raw) == Some(false),
 		"present malformed Raw retained a false completeness claim"
 	);
 	assert!(
-		state.inventory_complete["Encoded"],
+		state.materials().is_complete(Encoded) == Some(true),
 		"absent category was invalidated"
 	);
-	assert_eq!(state.material_inventory["Raw"]["polonium"], 13);
+	assert_eq!(state.materials().count(Raw, "polonium"), Some(13));
 }
 #[test]
 fn corrected_parser_validates_raw_source_time_before_body_text_sanitization() {
 	for invalid in ["2000-01-01T00:00:00Z\0".to_owned(), "x".repeat(129)] {
-		let mut corrected = Projection {
-			parser_version: 2,
-			..Default::default()
-		};
+		let mut corrected = Checkpoint::new(2);
 		apply(
 			&mut corrected,
 			1,
@@ -73,13 +65,13 @@ fn corrected_parser_validates_raw_source_time_before_body_text_sanitization() {
 		);
 		assert!(
 			corrected
-				.confirmed_location
-				.as_ref()
+				.situation()
+				.location()
 				.unwrap()
 				.observed_at
 				.is_none()
 		);
-		let body = corrected.body_context.snapshot();
+		let body = corrected.situation().body_context().snapshot();
 		assert_eq!(
 			body["current_body"]["body_id"].as_u64(),
 			Some(9_007_199_254_740_993)
@@ -93,7 +85,8 @@ fn corrected_parser_validates_raw_source_time_before_body_text_sanitization() {
 		);
 		assert!(
 			corrected
-				.warnings
+				.progress()
+				.warnings()
 				.iter()
 				.any(|code| code == "INVALID_SOURCE_TIMESTAMP")
 		);

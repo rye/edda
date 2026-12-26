@@ -3,7 +3,9 @@ use crate::{
 	Credentials, Store,
 	failure::{Failure, FailureKind, fail, unavailable},
 	interest_view::InterestProjection,
-	inventory_view, now, private_views, sql_backend, store_reads,
+	inventory_view, now, private_views,
+	read_models::PrivateState,
+	sql_backend, store_reads,
 	work::UploadPermit,
 };
 use edd_domain::{CoarseInterest, CommanderId};
@@ -201,7 +203,7 @@ impl App {
 		}
 		store_reads::store(self, FailureKind::Unavailable, move |store| {
 			let indexes = &store.journal_indexes;
-			if indexes.through() != store.projection.processed_through
+			if indexes.through() != store.checkpoint.processed_through()
 				|| indexes.through() != store.received_through
 			{
 				return Err(fail(FailureKind::Unavailable, "journal_index_rebuilding"));
@@ -274,7 +276,7 @@ impl App {
 		})?
 	}
 	pub(crate) async fn context(&self) -> Result<Value, Failure> {
-		let mut view = self.read_projection(private_views::context).await?;
+		let mut view = self.read_private(private_views::context).await?;
 		if let Some(policy) = self.freshness {
 			policy.context(&mut view);
 		}
@@ -288,7 +290,7 @@ impl App {
 		}
 		let commander_id = app.commander_id.clone();
 		store_reads::store(&app, FailureKind::Internal, move |store| {
-			let location = store.projection.confirmed_location.as_ref();
+			let location = store.checkpoint.situation().location();
 			// The private projection and this interest view share the same applied raw
 			// prefix and mutex. No network/controller work enters journal acceptance.
 			let generation = format!(
@@ -297,14 +299,14 @@ impl App {
 					serde_json::to_vec(&(
 						commander_id.as_str(),
 						store.stream_id.as_deref(),
-						store.projection.parser_version
+						store.checkpoint.parser_version()
 					))
 					.expect("text and a number always serialize")
 				)
 			);
 			InterestProjection {
 				source_generation: generation,
-				source_revision: store.projection.processed_through,
+				source_revision: store.checkpoint.processed_through(),
 				confirmed_position: location.map(|l| l.star_pos_ly),
 				observed_at: location.and_then(|l| l.observed_at.clone()),
 				received_at_unix: location.map(|l| l.received_at_unix),
@@ -316,7 +318,7 @@ impl App {
 		.await
 	}
 	pub(crate) async fn body_context(&self) -> Result<Value, Failure> {
-		let mut view = self.read_projection(private_views::body_context).await?;
+		let mut view = self.read_private(private_views::body_context).await?;
 		if let Some(policy) = self.freshness {
 			policy.body_context(&mut view);
 		}
@@ -324,7 +326,7 @@ impl App {
 	}
 
 	pub(crate) async fn inventory(&self) -> Result<Value, Failure> {
-		let mut view = self.read_projection(inventory_view::read).await?;
+		let mut view = self.read_private(inventory_view::read).await?;
 		if let Some(policy) = self.freshness {
 			policy.inventory(&mut view);
 		}
@@ -332,29 +334,28 @@ impl App {
 	}
 
 	pub(crate) async fn opportunities(&self) -> Result<Value, Failure> {
-		self.read_projection(opportunities_view).await
+		self.read_private(opportunities_view).await
 	}
 
-	async fn read_projection(
-		&self,
-		render: fn(&edd_commander::Projection, u64, bool, u64) -> Value,
-	) -> Result<Value, Failure> {
+	async fn read_private(&self, render: fn(&PrivateState<'_>) -> Value) -> Result<Value, Failure> {
 		if let Some(sql) = self.store.sql() {
 			let context = sql.context().await?;
-			return Ok(render(
-				&context.projection,
-				context.received_through,
-				context.transport_gap,
-				now(),
-			));
+			return Ok(render(&PrivateState {
+				progress: context.checkpoint.progress(),
+				situation: context.checkpoint.situation(),
+				received_through: context.received_through,
+				transport_gap: context.transport_gap,
+				now: now(),
+			}));
 		}
 		store_reads::store(self, FailureKind::Internal, move |store| {
-			Ok(render(
-				&store.projection,
-				store.received_through,
-				store.has_gaps(),
-				now(),
-			))
+			Ok(render(&PrivateState {
+				progress: store.checkpoint.progress(),
+				situation: store.checkpoint.situation(),
+				received_through: store.received_through,
+				transport_gap: store.has_gaps(),
+				now: now(),
+			}))
 		})
 		.await
 	}
@@ -377,11 +378,6 @@ impl App {
 	}
 }
 
-fn opportunities_view(
-	p: &edd_commander::Projection,
-	_received: u64,
-	gap: bool,
-	_now: u64,
-) -> Value {
-	json!({"system_address":p.current_system_address(),"opportunities":p.opportunities(),"rule_version":RULE_VERSION,"processed_through":p.processed_through,"transport_gap":gap,"speech_enabled":false,"speech_delivery":"external_client","caveat":"Private journal-derived suggestions, not guaranteed species, yields, bonuses or first footfall. Missing footfall flags remain unknown; reported absence is unreliable in populated systems."})
+fn opportunities_view(state: &PrivateState<'_>) -> Value {
+	json!({"system_address":state.situation.system_address(),"opportunities":state.situation.opportunities(),"rule_version":RULE_VERSION,"processed_through":state.progress.processed_through(),"transport_gap":state.transport_gap,"speech_enabled":false,"speech_delivery":"external_client","caveat":"Private journal-derived suggestions, not guaranteed species, yields, bonuses or first footfall. Missing footfall flags remain unknown; reported absence is unreliable in populated systems."})
 }

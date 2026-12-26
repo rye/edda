@@ -1,16 +1,14 @@
 //! Synthetic fixtures: never commit private commander journal payloads.
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
+use edd_commander_state::MaterialCategory::{Encoded, Manufactured, Raw};
 use edd_commander_state::{
-	EXPANDED_PARSER_VERSION, MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION,
-	Projection, StoredRecord,
+	Checkpoint, Disposition, EXPANDED_PARSER_VERSION, MATERIAL_NEUTRAL_PARSER_VERSION,
+	MATERIAL_SPEND_PARSER_VERSION, MaterialEventKind, StoredRecord,
 };
 use serde_json::{Value, json};
 
-fn state(version: u32) -> Projection {
-	let mut p = Projection {
-		parser_version: version,
-		..Default::default()
-	};
+fn state(version: u32) -> Checkpoint {
+	let mut p = Checkpoint::new(version);
 	apply(
 		&mut p,
 		json!({"event":"Materials", "Raw":[{"Name":"iron","Count":20}],
@@ -19,8 +17,8 @@ fn state(version: u32) -> Projection {
 	);
 	p
 }
-fn apply(p: &mut Projection, mut value: Value) -> &'static str {
-	let sequence = p.processed_through + 1;
+fn apply(p: &mut Checkpoint, mut value: Value) -> Disposition {
+	let sequence = p.processed_through() + 1;
 	value["timestamp"] = json!("2026-01-01T00:00:00Z");
 	let stored: StoredRecord = serde_json::from_value(json!({"record":{
         "sequence":sequence,"file_id":"synthetic","byte_offset":sequence*100,
@@ -36,7 +34,7 @@ fn consumption_and_rewards_update_counts_and_category_provenance() {
 			json!({"event":"EngineerCraft","Ingredients":[
         {"Name":"LEGACYFIRMWARE","Count":2},{"Name":"chemicalprocessors","Count":3}]})
 		),
-		"inventory_consumption"
+		Disposition::InventoryConsumption
 	);
 	apply(
 		&mut p,
@@ -47,27 +45,26 @@ fn consumption_and_rewards_update_counts_and_category_provenance() {
 		json!({"event":"MissionCompleted","MaterialsReward":[
         {"Name":"polonium","Category":"Raw","Count":4}]}),
 	);
-	assert_eq!(p.material_inventory["Raw"]["iron"], 10);
-	assert_eq!(p.material_inventory["Raw"]["polonium"], 4);
+	assert_eq!(p.materials().count(Raw, "iron"), Some(10));
+	assert_eq!(p.materials().count(Raw, "polonium"), Some(4));
 	assert_eq!(
-		p.material_inventory["Manufactured"]["chemicalprocessors"],
-		5
+		p.materials().count(Manufactured, "chemicalprocessors"),
+		Some(5)
 	);
-	assert_eq!(p.material_inventory["Encoded"]["legacyfirmware"], 3);
-	assert!(p.inventory_complete.values().all(|v| *v));
-	let evidence = serde_json::to_value(&p.inventory_evidence).unwrap();
+	assert_eq!(p.materials().count(Encoded, "legacyfirmware"), Some(3));
+	assert!(p.materials().completeness().values().all(|v| *v));
 	assert_eq!(
-		evidence["categories"]["Raw"]["event_kind"],
-		"MissionCompleted"
+		p.materials().evidence(Raw).unwrap().event_kind,
+		MaterialEventKind::MissionCompleted
 	);
 	assert_eq!(
-		evidence["categories"]["Encoded"]["event_kind"],
-		"EngineerCraft"
+		p.materials().evidence(Encoded).unwrap().event_kind,
+		MaterialEventKind::EngineerCraft
 	);
-	assert_eq!(evidence["categories"]["Encoded"]["sequence"], 2);
-	let before = serde_json::to_value(&p.inventory_evidence).unwrap();
+	assert_eq!(p.materials().evidence(Encoded).unwrap().sequence, 2);
+	let before = p.materials().clone();
 	apply(&mut p, json!({"event":"MissionCompleted"}));
-	assert_eq!(serde_json::to_value(&p.inventory_evidence).unwrap(), before);
+	assert_eq!(p.materials(), &before);
 }
 #[test]
 fn neutral_events_preserve_counts_completeness_and_observation_times() {
@@ -89,7 +86,10 @@ fn neutral_events_preserve_counts_completeness_and_observation_times() {
 		"DataScanned",
 		"Died",
 	] {
-		assert_eq!(apply(&mut p, json!({"event":event})), "ignored_known_event");
+		assert_eq!(
+			apply(&mut p, json!({"event":event})),
+			Disposition::IgnoredKnownEvent
+		);
 	}
 	let after = serde_json::to_value(&p).unwrap();
 	for field in [
@@ -100,10 +100,10 @@ fn neutral_events_preserve_counts_completeness_and_observation_times() {
 	] {
 		assert_eq!(before[field], after[field], "{field}");
 	}
-	assert_eq!(p.unknown_events, 0);
+	assert_eq!(p.progress().unknown_events(), 0);
 	apply(&mut p, json!({"event":"FutureMaterialMechanic"}));
-	assert_eq!(p.unknown_events, 1);
-	assert!(p.inventory_complete.values().all(|v| !*v));
+	assert_eq!(p.progress().unknown_events(), 1);
+	assert!(p.materials().completeness().values().all(|v| !*v));
 }
 #[test]
 fn parser_four_preserves_inventory_after_data_sales_and_other_neutral_events() {
@@ -134,19 +134,19 @@ fn parser_four_preserves_inventory_after_data_sales_and_other_neutral_events() {
 		json!({"event":"WingLeave"}),
 	] {
 		let mut legacy = state(EXPANDED_PARSER_VERSION);
-		assert_eq!(apply(&mut legacy, event.clone()), "unsupported_event");
-		assert_eq!(legacy.unknown_events, 1);
-		assert!(legacy.inventory_complete.values().all(|v| !*v));
+		assert_eq!(
+			apply(&mut legacy, event.clone()),
+			Disposition::UnsupportedEvent
+		);
+		assert_eq!(legacy.progress().unknown_events(), 1);
+		assert!(legacy.materials().completeness().values().all(|v| !*v));
 
 		let mut current = state(MATERIAL_NEUTRAL_PARSER_VERSION);
-		let mut expected = current.clone();
-		expected.processed_through += 1;
-		assert_eq!(apply(&mut current, event), "ignored_known_event");
-		assert!(current.inventory_complete.values().all(|v| *v));
-		assert_eq!(
-			serde_json::to_value(&current).unwrap(),
-			serde_json::to_value(expected).unwrap()
-		);
+		let mut expected = serde_json::to_value(&current).unwrap();
+		expected["processed_through"] = json!(2);
+		assert_eq!(apply(&mut current, event), Disposition::IgnoredKnownEvent);
+		assert!(current.materials().completeness().values().all(|v| *v));
+		assert_eq!(serde_json::to_value(&current).unwrap(), expected);
 	}
 }
 
@@ -166,9 +166,9 @@ fn parser_four_does_not_assume_microresource_trades_or_material_spending_are_neu
 				&mut p,
 				json!({"event":event,"MicroResources":[{"Category":"Raw","Name":"iron","Count":2}]})
 			),
-			"unsupported_event"
+			Disposition::UnsupportedEvent
 		);
-		assert!(p.inventory_complete.values().all(|v| !*v));
+		assert!(p.materials().completeness().values().all(|v| !*v));
 	}
 }
 
@@ -177,9 +177,12 @@ fn legacy_versions_keep_their_original_unsupported_semantics() {
 	for version in [1, 2] {
 		for event in ["Music", "EngineerCraft", "Synthesis", "MissionCompleted"] {
 			let mut p = state(version);
-			assert_eq!(apply(&mut p, json!({"event":event})), "unsupported_event");
-			assert_eq!(p.unknown_events, 1);
-			assert!(p.inventory_complete.values().all(|v| !*v));
+			assert_eq!(
+				apply(&mut p, json!({"event":event})),
+				Disposition::UnsupportedEvent
+			);
+			assert_eq!(p.progress().unknown_events(), 1);
+			assert!(p.materials().completeness().values().all(|v| !*v));
 		}
 	}
 }
@@ -195,23 +198,26 @@ fn malformed_or_unresolved_transactions_never_partially_apply() {
 		json!({"event":"MissionCompleted","MaterialsReward":[{"Name":"iron","Category":"Other","Count":1}]}),
 	] {
 		let mut p = state(3);
-		let before = p.material_inventory.clone();
-		assert_eq!(apply(&mut p, transaction), "invalid_inventory_transaction");
-		assert_eq!(p.material_inventory, before);
-		assert!(p.inventory_complete.values().all(|v| !*v));
-		assert_eq!(p.unknown_events, 0);
+		let before = p.materials().counts().clone();
+		assert_eq!(
+			apply(&mut p, transaction),
+			Disposition::InvalidInventoryTransaction
+		);
+		assert_eq!(p.materials().counts(), &before);
+		assert!(p.materials().completeness().values().all(|v| !*v));
+		assert_eq!(p.progress().unknown_events(), 0);
 	}
 	let mut p = state(3);
-	p.material_inventory
-		.get_mut("Encoded")
-		.unwrap()
-		.insert("iron".into(), 2);
+	apply(
+		&mut p,
+		json!({"event":"MaterialCollected","Category":"Encoded","Name":"iron","Count":2}),
+	);
 	assert_eq!(
 		apply(
 			&mut p,
 			json!({"event":"Synthesis","Materials":[{"Name":"iron","Count":1}]})
 		),
-		"invalid_inventory_transaction"
+		Disposition::InvalidInventoryTransaction
 	);
 }
 #[test]
@@ -221,28 +227,26 @@ fn out_of_range_consumption_is_scoped_and_deltas_cannot_establish_completeness()
 		&mut p,
 		json!({"event":"Synthesis","Materials":[{"Name":"iron","Count":21}]}),
 	);
-	assert_eq!(p.material_inventory["Raw"]["iron"], 20);
-	assert!(!p.inventory_complete["Raw"]);
-	assert!(p.inventory_complete["Encoded"]);
+	assert_eq!(p.materials().count(Raw, "iron"), Some(20));
+	assert_eq!(p.materials().is_complete(Raw), Some(false));
+	assert_eq!(p.materials().is_complete(Encoded), Some(true));
 	assert!(
-		p.warnings
+		p.progress()
+			.warnings()
 			.iter()
 			.any(|w| w == "INVENTORY_DELTA_OUT_OF_RANGE")
 	);
-	let mut p = Projection {
-		parser_version: 3,
-		..Default::default()
-	};
+	let mut p = Checkpoint::new(3);
 	apply(
 		&mut p,
 		json!({"event":"MissionCompleted","MaterialsReward":[{"Name":"iron","Category":"Raw","Count":1}]}),
 	);
-	assert!(!p.inventory_complete["Raw"]);
+	assert_eq!(p.materials().is_complete(Raw), Some(false));
 }
 
 #[test]
 fn expanded_checkpoint_retains_new_evidence_and_inherits_corrected_validation() {
-	use edd_commander_state::{CheckpointBounds, decode_checkpoint, encode_checkpoint};
+	use edd_commander_state::CheckpointBounds;
 	use sha2::{Digest, Sha256};
 	let mut p = state(3);
 	apply(
@@ -257,22 +261,22 @@ fn expanded_checkpoint_retains_new_evidence_and_inherits_corrected_validation() 
 		max_exploration_bodies_per_system: 32,
 		max_warning_codes: 32,
 	};
-	let bytes = encode_checkpoint(&p, &bounds).unwrap();
+	let bytes = p.encode(&bounds).unwrap();
 	let decoded =
-		decode_checkpoint(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).unwrap();
+		Checkpoint::decode(&bytes, &format!("{:x}", Sha256::digest(&bytes)), &bounds).unwrap();
 	assert_eq!(
 		serde_json::to_value(&p).unwrap(),
 		serde_json::to_value(decoded).unwrap()
 	);
 	apply(&mut p, json!({"event":"Materials","Raw":false}));
-	assert!(!p.inventory_complete["Raw"]);
-	assert!(p.inventory_complete["Encoded"]);
+	assert_eq!(p.materials().is_complete(Raw), Some(false));
+	assert_eq!(p.materials().is_complete(Encoded), Some(true));
 	apply(
 		&mut p,
 		json!({"event":"MissionCompleted","MaterialsReward":[{"Name":"legacyfirmware","Category":"Encoded","Count":u64::MAX}]}),
 	);
-	assert!(!p.inventory_complete["Encoded"]);
-	assert_eq!(p.material_inventory["Encoded"]["legacyfirmware"], 5);
+	assert_eq!(p.materials().is_complete(Encoded), Some(false));
+	assert_eq!(p.materials().count(Encoded, "legacyfirmware"), Some(5));
 }
 
 /// Field layouts from the EDCD journal documentation, with synthetic values.
@@ -293,7 +297,7 @@ fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
 	let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
 	assert_eq!(
 		apply(&mut p, contribution("Materials", &json!(3))),
-		"inventory_consumption"
+		Disposition::InventoryConsumption
 	);
 	assert_eq!(
 		apply(
@@ -301,7 +305,7 @@ fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
 			json!({"event":"ScientificResearch","MarketID":7,"Name":"legacyfirmware",
 				"Category":"Encoded","Count":2})
 		),
-		"inventory_consumption"
+		Disposition::InventoryConsumption
 	);
 	assert_eq!(
 		apply(
@@ -312,7 +316,7 @@ fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
 				"Materials":[{"Name":"iron","Count":4,"Category":"Raw"},
 					{"Name":"chemicalprocessors","Count":5,"Category":"Manufactured"}]})
 		),
-		"inventory_consumption"
+		Disposition::InventoryConsumption
 	);
 	assert_eq!(
 		apply(
@@ -321,7 +325,7 @@ fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
 				"MicroResources":[{"Name":"healthpack","Category":"Consumable","Count":2},
 					{"Name":"circuitboard","Category":"Component","Count":1}]})
 		),
-		"ignored_known_event"
+		Disposition::IgnoredKnownEvent
 	);
 	assert_eq!(
 		apply(
@@ -329,7 +333,7 @@ fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
 			json!({"event":"BuyMicroResources","Name":"healthpack","Category":"Consumable",
 				"Count":4,"Price":2000,"MarketID":7})
 		),
-		"ignored_known_event"
+		Disposition::IgnoredKnownEvent
 	);
 	assert_eq!(
 		apply(
@@ -338,32 +342,30 @@ fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
 				"Jurisdictions":[{"Type":"Faction","Name":"Synthetic","FactionID":1,
 					"CrimeTier":1,"Bounty":0,"Fine":10}]})
 		),
-		"ignored_known_event"
+		Disposition::IgnoredKnownEvent
 	);
-	assert_eq!(p.material_inventory["Raw"]["iron"], 13);
+	assert_eq!(p.materials().count(Raw, "iron"), Some(13));
 	assert_eq!(
-		p.material_inventory["Manufactured"]["chemicalprocessors"],
-		3
+		p.materials().count(Manufactured, "chemicalprocessors"),
+		Some(3)
 	);
-	assert_eq!(p.material_inventory["Encoded"]["legacyfirmware"], 3);
-	assert!(p.inventory_complete.values().all(|v| *v));
-	assert_eq!(p.unknown_events, 0);
-	assert_eq!(p.warnings, Vec::<String>::new());
-	let evidence = serde_json::to_value(&p.inventory_evidence).unwrap();
+	assert_eq!(p.materials().count(Encoded, "legacyfirmware"), Some(3));
+	assert!(p.materials().completeness().values().all(|v| *v));
+	assert_eq!(p.progress().unknown_events(), 0);
+	assert_eq!(p.progress().warnings(), Vec::<String>::new());
 	assert_eq!(
-		evidence["categories"]["Raw"]["event_kind"],
-		"TechnologyBroker"
+		p.materials().evidence(Raw).unwrap().event_kind,
+		MaterialEventKind::TechnologyBroker
 	);
 	assert_eq!(
-		evidence["categories"]["Encoded"]["event_kind"],
-		"ScientificResearch"
+		p.materials().evidence(Encoded).unwrap().event_kind,
+		MaterialEventKind::ScientificResearch
 	);
 	let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
 	apply(&mut p, contribution("Materials", &json!(1)));
-	let evidence = serde_json::to_value(&p.inventory_evidence).unwrap();
 	assert_eq!(
-		evidence["categories"]["Raw"]["event_kind"],
-		"EngineerContribution"
+		p.materials().evidence(Raw).unwrap().event_kind,
+		MaterialEventKind::EngineerContribution
 	);
 }
 
@@ -371,18 +373,14 @@ fn parser_five_applies_material_spending_and_keeps_inventory_complete() {
 fn contributions_of_credits_or_commodities_change_no_material() {
 	for kind in ["Commodity", "Credits", "Bond", "Bounty"] {
 		let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
-		let mut expected = p.clone();
-		expected.processed_through += 1;
+		let mut expected = serde_json::to_value(&p).unwrap();
+		expected["processed_through"] = json!(2);
 		assert_eq!(
 			apply(&mut p, contribution(kind, &json!(5))),
-			"ignored_known_event",
+			Disposition::IgnoredKnownEvent,
 			"{kind}"
 		);
-		assert_eq!(
-			serde_json::to_value(&p).unwrap(),
-			serde_json::to_value(expected).unwrap(),
-			"{kind}"
-		);
+		assert_eq!(serde_json::to_value(&p).unwrap(), expected, "{kind}");
 	}
 	// Broker commodities are cargo, even when a name matches a material.
 	let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
@@ -392,8 +390,8 @@ fn contributions_of_credits_or_commodities_change_no_material() {
 			"ItemsUnlocked":[{"Name":"synthetic_module"}],
 			"Commodities":[{"Name":"iron","Count":6}],"Materials":[]}),
 	);
-	assert_eq!(p.material_inventory["Raw"]["iron"], 20);
-	assert!(p.inventory_complete.values().all(|v| *v));
+	assert_eq!(p.materials().count(Raw, "iron"), Some(20));
+	assert!(p.materials().completeness().values().all(|v| *v));
 }
 
 #[test]
@@ -421,15 +419,18 @@ fn parser_five_malformed_spending_marks_inventory_incomplete_without_partial_cha
 		json!({"event":"BuyMicroResources","MicroResources":[]}),
 	] {
 		let mut p = state(MATERIAL_SPEND_PARSER_VERSION);
-		let before = p.material_inventory.clone();
+		let before = p.materials().counts().clone();
 		assert_eq!(
 			apply(&mut p, transaction.clone()),
-			"invalid_inventory_transaction",
+			Disposition::InvalidInventoryTransaction,
 			"{transaction}"
 		);
-		assert_eq!(p.material_inventory, before, "{transaction}");
-		assert!(p.inventory_complete.values().all(|v| !*v), "{transaction}");
-		assert_eq!(p.unknown_events, 0, "{transaction}");
+		assert_eq!(p.materials().counts(), &before, "{transaction}");
+		assert!(
+			p.materials().completeness().values().all(|v| !*v),
+			"{transaction}"
+		);
+		assert_eq!(p.progress().unknown_events(), 0, "{transaction}");
 	}
 }
 
@@ -450,10 +451,14 @@ fn earlier_parsers_keep_material_spending_unsupported() {
 			json!({"event":"CrimeBountyPayoff","WasGlobalPayoff":0}),
 		] {
 			let mut p = state(version);
-			assert_eq!(apply(&mut p, event), "unsupported_event", "{version}");
-			assert_eq!(p.unknown_events, 1);
-			assert_eq!(p.material_inventory["Raw"]["iron"], 20);
-			assert!(p.inventory_complete.values().all(|v| !*v));
+			assert_eq!(
+				apply(&mut p, event),
+				Disposition::UnsupportedEvent,
+				"{version}"
+			);
+			assert_eq!(p.progress().unknown_events(), 1);
+			assert_eq!(p.materials().count(Raw, "iron"), Some(20));
+			assert!(p.materials().completeness().values().all(|v| !*v));
 		}
 	}
 }

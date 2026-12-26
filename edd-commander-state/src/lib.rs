@@ -37,20 +37,26 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 pub mod body_scans;
 mod checkpoint;
 pub mod community_goals;
+mod disposition;
+mod event;
 pub mod event_support;
-mod expanded_events;
-mod inventory;
+mod location;
+mod materials;
 pub mod missions;
 pub mod owned_ships;
 pub mod powerplay;
+mod progress;
 pub mod ranks;
-mod reconciliation;
-mod reducer;
 pub mod route_journal;
+mod situation;
 pub mod unsold_data;
-pub use checkpoint::{CheckpointBounds, decode_checkpoint, encode_checkpoint};
+pub use checkpoint::{Checkpoint, CheckpointBounds};
+pub use disposition::Disposition;
 pub use edd_journal_archive::StoredRecord;
-pub use inventory::{InventoryCategoryEvidence, InventoryEventKind, InventoryEvidence};
-pub use reducer::{Location, Projection};
-
-pub use reconciliation::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};
+pub use location::Location;
+pub use materials::{
+	MaterialCategory, MaterialDifference, MaterialEventKind, MaterialEvidence,
+	MaterialReconciliation, Materials, ReconciliationStatus,
+};
+pub use progress::Progress;
+pub use situation::Situation;

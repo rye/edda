@@ -1,5 +1,6 @@
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
+use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_journal_protocol::{JournalRecord, event_id};
@@ -111,12 +112,14 @@ async fn material(db: &mut sqlx::PgConnection, bounds: &CheckpointBounds) -> Res
 	let r = sqlx::query("SELECT state_bytes,state_sha256 FROM edda_commander.active_context")
 		.fetch_one(db)
 		.await?;
-	let p = decode_checkpoint(
+	let p = Checkpoint::decode(
 		&r.get::<Vec<u8>, _>("state_bytes"),
 		&r.get::<String, _>("state_sha256"),
 		bounds,
 	)?;
-	Ok(p.material_inventory["Raw"]["polonium"])
+	p.materials()
+		.count(Raw, "polonium")
+		.context("no polonium counted")
 }
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL offline commander index/checkpoint/replay-generation proof"]
@@ -157,14 +160,18 @@ async fn bounded_offline_replay_preserves_raw_and_activates_corrected_state_atom
 		.await?
 		.context("missing initial checkpoint")?;
 	ensure!(
-		checkpoint.projection.material_inventory["Raw"]["polonium"] == 310
-			&& checkpoint.projection.material_inventory["Raw"].contains_key("opaque\u{0}key")
-			&& checkpoint.projection.malformed_events == 1
-			&& checkpoint.projection.unknown_events == 1
+		checkpoint.checkpoint.materials().count(Raw, "polonium") == Some(310)
 			&& checkpoint
-				.projection
-				.confirmed_location
-				.as_ref()
+				.checkpoint
+				.materials()
+				.count(Raw, "opaque\u{0}key")
+				.is_some()
+			&& checkpoint.checkpoint.progress().malformed_events() == 1
+			&& checkpoint.checkpoint.progress().unknown_events() == 1
+			&& checkpoint
+				.checkpoint
+				.situation()
+				.location()
 				.unwrap()
 				.system_address
 				.as_deref()
@@ -218,8 +225,8 @@ async fn bounded_offline_replay_preserves_raw_and_activates_corrected_state_atom
 		read_generation(&mut db, restart)
 			.await?
 			.unwrap()
-			.projection
-			.processed_through
+			.checkpoint
+			.processed_through()
 			== 256
 	);
 	ensure!(material(&mut db, &profile.checkpoint).await? == 320);
@@ -228,9 +235,10 @@ async fn bounded_offline_replay_preserves_raw_and_activates_corrected_state_atom
 		read_generation(&mut db, restart)
 			.await?
 			.unwrap()
-			.projection
-			.material_inventory["Raw"]["polonium"]
-			== 310,
+			.checkpoint
+			.materials()
+			.count(Raw, "polonium")
+			== Some(310),
 		"resumed replay applied a delta twice"
 	);
 	for (file, bytes) in files.iter().zip(&original) {

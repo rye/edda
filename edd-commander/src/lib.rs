@@ -1,9 +1,11 @@
 //! Private commander reduction and bounded replay metadata. Raw content stays
 //! in the immutable filesystem archive; no public-catalog promotion occurs here.
 pub use edd_commander_state::{
-	CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION, LEGACY_PARSER_VERSION,
-	Location, MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION, Projection,
-	REDUCER_VERSION, decode_checkpoint, encode_checkpoint, require_supported_versions,
+	CORRECTED_PARSER_VERSION, Checkpoint, CheckpointBounds, Disposition, EXPANDED_PARSER_VERSION,
+	LEGACY_PARSER_VERSION, Location, MATERIAL_NEUTRAL_PARSER_VERSION,
+	MATERIAL_SPEND_PARSER_VERSION, MaterialCategory, MaterialEventKind, MaterialEvidence,
+	Materials, Progress, REDUCER_VERSION, ReconciliationStatus, Situation,
+	require_supported_versions,
 };
 pub use edd_journal_archive::StoredRecord;
 mod archive;
@@ -16,7 +18,7 @@ mod generation_lifecycle;
 mod identity;
 pub use archive::{bootstrap_archive, replay_generation, replay_generation_with};
 pub use generation::activate_runtime_generation;
-pub use generation::{RuntimeContext, read_runtime_context, save_runtime_projection};
+pub use generation::{RuntimeContext, read_runtime_context, save_runtime_checkpoint};
 pub use generation_abort::{
 	GenerationAbortCandidate, GenerationAbortCheckpoint, GenerationAbortPlan,
 	abort_building_generations, plan_generation_abort, setup_generation_abort,
@@ -40,7 +42,7 @@ mod receipt_status;
 mod repository;
 pub use edd_pg_session::ensure_idle_connection as ensure_idle_rebind_connection;
 pub use generation::{
-	GenerationCheckpoint, activate_generation, new_generation, read_generation, save_projection,
+	GenerationCheckpoint, activate_generation, new_generation, read_generation, save_checkpoint,
 };
 pub use online::{
 	ApiAuthority, ArchiveIdentity, OnlineArchive, ReceiptIntent, ReceiptStage, TickOutput,
@@ -53,8 +55,6 @@ pub use repository::{
 	ArtifactDescriptor, Locator, RecordMetadata, advance_receipt, configure_profile,
 	index_artifact, migrate, raw_page, read_profile, record_metadata,
 };
-
-pub use edd_commander_state::ReconciliationStatus;
 
 pub use edd_commander_state::{
 	body_scans, community_goals, event_support, missions, owned_ships, powerplay, ranks,

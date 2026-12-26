@@ -123,7 +123,7 @@ async fn explicit_connect_capture_preserves_source_and_never_restores_service_ac
 	let context = edd_commander::read_runtime_context(&mut f.db, &f.profile.checkpoint)
 		.await?
 		.context("source checkpoint absent")?;
-	let expected = edd_commander::encode_checkpoint(&context.projection, &f.profile.checkpoint)?;
+	let expected = context.checkpoint.encode(&f.profile.checkpoint)?;
 	let hashes = f.archive.hashes()?;
 	let default = BackupOptions {
 		service_connect: None,
@@ -181,9 +181,7 @@ async fn explicit_connect_capture_preserves_source_and_never_restores_service_ac
 	let actual = edd_commander::read_runtime_context(&mut db, &f.profile.checkpoint)
 		.await?
 		.context("restored checkpoint absent")?;
-	ensure!(
-		edd_commander::encode_checkpoint(&actual.projection, &f.profile.checkpoint)? == expected
-	);
+	ensure!(actual.checkpoint.encode(&f.profile.checkpoint)? == expected);
 	let restored_archive = private::Archive {
 		path: restored,
 		collector: f.profile.collector_id.as_str().into(),

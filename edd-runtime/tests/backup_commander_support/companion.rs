@@ -1,4 +1,5 @@
 use super::*;
+use edd_commander::MaterialCategory::Raw;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, os::unix::fs::symlink};
 
@@ -123,7 +124,7 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 	let context = edd_commander::read_runtime_context(&mut f.db, &f.profile.checkpoint)
 		.await?
 		.context("source checkpoint absent")?;
-	let checkpoint = edd_commander::encode_checkpoint(&context.projection, &f.profile.checkpoint)?;
+	let checkpoint = context.checkpoint.encode(&f.profile.checkpoint)?;
 	let options = f.options("companion-bundle");
 	let report = backup(&mut f.db, &options).await?;
 	ensure!(
@@ -163,8 +164,8 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 		.await?
 		.context("target checkpoint absent")?;
 	ensure!(
-		edd_commander::encode_checkpoint(&actual.projection, &f.profile.checkpoint)? == checkpoint
-			&& actual.projection.material_inventory["Raw"]["polonium"] == 13,
+		actual.checkpoint.encode(&f.profile.checkpoint)? == checkpoint
+			&& actual.checkpoint.materials().count(Raw, "polonium") == Some(13),
 		"companion content changed journal projection"
 	);
 	let archive = private::Archive {

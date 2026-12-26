@@ -265,12 +265,12 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 		.await?
 		.context("checkpoint missing")?;
 	ensure!(
-		context.projection.processed_through == 600
+		context.checkpoint.processed_through() == 600
 			&& !context.transport_gap
 			&& context
-				.projection
-				.confirmed_location
-				.as_ref()
+				.checkpoint
+				.situation()
+				.location()
 				.context("location missing")?
 				.system_address
 				.as_deref()

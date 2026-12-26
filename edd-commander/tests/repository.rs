@@ -4,6 +4,7 @@ use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_test_support::IsolatedPostgres;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 fn profile() -> Result<CommanderProfile> {
 	Ok(CommanderProfile {
@@ -104,15 +105,17 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 	);
 	ensure!(advance_receipt(&mut db, 257).await.is_err());
 	let generation = new_generation(&mut db, 1, 1).await?;
-	let state = Projection {
-		parser_version: 1,
-		processed_through: 2,
-		unknown_events: 2,
-		..Default::default()
+	let unknown = |parser_version| {
+		let mut checkpoint = Checkpoint::new(parser_version);
+		for record in [&one, &two] {
+			checkpoint.advance(Some(&json!({"event":"SyntheticFutureEvent"})), record);
+		}
+		checkpoint
 	};
+	let state = unknown(1);
 	let prefix = page[1].prefix_sha256.as_str();
 	ensure!(
-		save_projection(
+		save_checkpoint(
 			&mut db,
 			generation,
 			0,
@@ -124,7 +127,7 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 		.is_err()
 	);
 	ensure!(
-		save_projection(
+		save_checkpoint(
 			&mut db,
 			generation,
 			0,
@@ -136,7 +139,7 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 			== "checkpointed"
 	);
 	ensure!(
-		save_projection(
+		save_checkpoint(
 			&mut db,
 			generation,
 			0,
@@ -162,11 +165,8 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 		.await?;
 	let first = activate_generation(&mut db, generation, None).await?;
 	let corrected = new_generation(&mut db, u32::from(u16::MAX), 1).await?;
-	let corrected_state = Projection {
-		parser_version: u32::from(u16::MAX),
-		..state
-	};
-	save_projection(
+	let corrected_state = unknown(u32::from(u16::MAX));
+	save_checkpoint(
 		&mut db,
 		corrected,
 		0,

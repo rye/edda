@@ -1,5 +1,6 @@
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
+use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_journal_protocol::{JournalRecord, event_id};
@@ -169,7 +170,7 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 		.await?
 		.context("initial checkpoint missing")?;
 	ensure!(
-		initial.projection.material_inventory["Raw"]["polonium"] == 13,
+		initial.checkpoint.materials().count(Raw, "polonium") == Some(13),
 		"seed delta failed"
 	);
 	let old_bytes: Vec<u8> = sqlx::query_scalar(
@@ -285,8 +286,8 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 			.await?
 			.context("checkpoint disappeared")?;
 		ensure!(
-			context.projection.material_inventory["Raw"]["polonium"] == 13
-				&& context.projection.processed_through == 3,
+			context.checkpoint.materials().count(Raw, "polonium") == Some(13)
+				&& context.checkpoint.processed_through() == 3,
 			"epoch rotation reapplied raw deltas"
 		);
 	}
@@ -330,9 +331,10 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 		read_runtime_context(&mut db, &profile.checkpoint)
 			.await?
 			.context("resumed checkpoint missing")?
-			.projection
-			.material_inventory["Raw"]["polonium"]
-			== 15,
+			.checkpoint
+			.materials()
+			.count(Raw, "polonium")
+			== Some(15),
 		"post-rebind receipt replayed old delta or lost new delta"
 	);
 	archive.close(&mut db).await?;

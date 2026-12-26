@@ -937,50 +937,38 @@ mod tests {
 		.collect()
 	}
 
+	/// Tries every registered kind, and every quoted word in the source of each
+	/// part, so a newly read kind can't be left out of the registry.
 	#[test]
 	fn readers_are_the_ones_whose_state_changes() {
+		let kinds: BTreeSet<&str> = [
+			include_str!("analyzed_organics.rs"),
+			include_str!("body_scans.rs"),
+			include_str!("community_goals.rs"),
+			include_str!("construction.rs"),
+			include_str!("event.rs"),
+			include_str!("missions.rs"),
+			include_str!("owned_ships.rs"),
+			include_str!("powerplay.rs"),
+			include_str!("ranks.rs"),
+			include_str!("route_journal.rs"),
+			include_str!("technology_brokers.rs"),
+			include_str!("unsold_data.rs"),
+			include_str!("vehicle.rs"),
+		]
+		.into_iter()
+		.flat_map(words)
+		.chain(JOURNAL_EVENTS.iter().map(|event| event.kind))
+		.collect();
 		let before = commander();
-		for event in JOURNAL_EVENTS {
-			let changed = changed(&before, &payload(event.kind));
+		for kind in kinds {
+			let changed = changed(&before, &payload(kind));
+			let readers = find(kind).map_or(&[][..], |event| event.readers);
 			assert!(
-				changed.iter().all(|reader| event.readers.contains(reader))
-					&& event.readers.iter().all(|reader| changed.contains(reader)),
-				"{} changed {changed:?}, but names {:?}",
-				event.kind,
-				event.readers
+				changed.len() == readers.len()
+					&& changed.iter().all(|reader| readers.contains(reader)),
+				"{kind} changed {changed:?}, but the registry names {readers:?}"
 			);
-		}
-	}
-
-	/// Tries every quoted word in the source of each part as an event kind, so a
-	/// newly read kind can't be left out of the registry.
-	#[test]
-	fn every_kind_that_a_part_reads_is_registered() {
-		let before = commander();
-		for (readers, source) in [
-			(&[Construction][..], include_str!("construction.rs")),
-			(&[BodyScans, SystemSurvey], include_str!("body_scans.rs")),
-			(&[Routes], include_str!("route_journal.rs")),
-			(&[UnsoldData], include_str!("unsold_data.rs")),
-			(&[OwnedShips], include_str!("owned_ships.rs")),
-			(&[Missions], include_str!("missions.rs")),
-			(&[Ranks], include_str!("ranks.rs")),
-			(&[CommunityGoals], include_str!("community_goals.rs")),
-			(&[Powerplay], include_str!("powerplay.rs")),
-			(&[TechnologyBrokers], include_str!("technology_brokers.rs")),
-			(&[AnalyzedOrganics], include_str!("analyzed_organics.rs")),
-		] {
-			for kind in words(source) {
-				let changed = changed(&before, &payload(kind));
-				let registered = find(kind).map_or(&[][..], |event| event.readers);
-				for reader in readers {
-					assert_eq!(
-						changed.contains(reader),
-						registered.contains(reader),
-						"{kind} {reader:?}"
-					);
-				}
-			}
 		}
 	}
 

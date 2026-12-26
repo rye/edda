@@ -1,6 +1,7 @@
 //! Rows of the full lists in the journal, and the rows that a read returns.
-use super::{Ship, Source};
-use crate::unsold_data::{decimal, label, optional_decimal};
+use super::Ship;
+use crate::Source;
+use crate::fields::{decimal, label, optional_decimal};
 use serde::Serialize;
 use serde_json::Value;
 

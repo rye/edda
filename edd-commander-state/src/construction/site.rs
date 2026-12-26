@@ -1,5 +1,5 @@
 use super::{Evidence, Status, decimal, label};
-use crate::unsold_data::{decimal as as_text, optional_decimal};
+use crate::fields::{decimal as as_text, optional_decimal};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, ops::Bound, sync::Arc};

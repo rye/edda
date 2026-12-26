@@ -27,6 +27,12 @@ impl<'a> Event<'a> {
 	}
 }
 
+/// Whether the events after this one are about another commander, or the same
+/// one from the beginning.
+pub(crate) fn starts_over(kind: &str) -> bool {
+	matches!(kind, "ClearSavedGame" | "NewCommander")
+}
+
 pub(crate) fn is_rfc3339(time: &str) -> bool {
 	!time.is_empty() && time.len() <= 128 && chrono::DateTime::parse_from_rfc3339(time).is_ok()
 }

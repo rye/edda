@@ -12,8 +12,9 @@
 #[cfg(test)]
 mod tests;
 
-use crate::owned_ships::Source;
-use crate::unsold_data::{credits, evidence, optional_decimal};
+use crate::Source;
+use crate::event::starts_over;
+use crate::fields::{credits, optional_decimal};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -245,10 +246,7 @@ impl Powerplay {
 			self.unreadable_line(sequence);
 			return;
 		};
-		let source = || Source {
-			event: kind.to_owned(),
-			evidence: evidence(event, sequence),
-		};
+		let source = || Source::new(kind, event, sequence);
 		let applied = match kind {
 			"Powerplay" => self.statement(event, source()),
 			"PowerplayJoin" => self.join(event, source()),
@@ -261,7 +259,7 @@ impl Powerplay {
 				Some(())
 			}
 			// Another commander has another pledge.
-			"ClearSavedGame" | "NewCommander" => {
+			kind if starts_over(kind) => {
 				*self = Self::with_limits(self.limits);
 				Some(())
 			}

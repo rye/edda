@@ -9,8 +9,9 @@
 #[cfg(test)]
 mod tests;
 
-use crate::owned_ships::Source;
-use crate::unsold_data::{credits, decimal, evidence};
+use crate::Source;
+use crate::event::starts_over;
+use crate::fields::{credits, decimal};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -226,17 +227,14 @@ impl CommunityGoals {
 			self.unreadable_line(sequence);
 			return;
 		};
-		let source = || Source {
-			event: kind.to_owned(),
-			evidence: evidence(event, sequence),
-		};
+		let source = || Source::new(kind, event, sequence);
 		let applied = match kind {
 			"CommunityGoal" => self.list(event, source()),
 			"CommunityGoalJoin" => self.join(event, source()),
 			"CommunityGoalDiscard" => self.end(event, source(), Status::Discarded),
 			"CommunityGoalReward" => self.end(event, source(), Status::Rewarded),
 			// Another commander has other goals.
-			"ClearSavedGame" | "NewCommander" => {
+			kind if starts_over(kind) => {
 				*self = Self::with_limits(self.limits);
 				Some(())
 			}

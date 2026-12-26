@@ -28,17 +28,20 @@ a chosen number of months.
   Leaf days give exact results. The tiles are the staleness index; no index on
   the table of systems is added.
 
-## Current page and its limits
+## The earlier page and its limits
 
-`/galaxy` renders the coverage snapshot's X/Z grid and, after zooming, finer cells
-of the stored tiles. A cell lists up to 50 systems through
-`GET /v1/galaxy/systems` ([reader](../../edd-galaxy-search/src/directory.rs)).
-The [coverage section](../GALAXY-SYNC.md#postgresql-import-progress-and-coverage)
-documents the snapshot. The rest of this section and the next one describe the
-page and the store before the explorer, when the grid had 371 ly cells and eight
-age buckets, and a feed aggregated entity rows for the finer cells.
+The dashboard had a separate page at `/galaxy` before the explorer. The address
+now redirects to `/explorer` and keeps the selected system. The snapshot that the
+page drew is still documented in the
+[coverage section](../GALAXY-SYNC.md#postgresql-import-progress-and-coverage).
 
-What limits it:
+This section and the next one describe that page and the store as they were when
+the explorer was designed. The page drew the snapshot's X/Z grid with 371 ly cells
+and eight age buckets, and a feed aggregated entity rows for finer cells. A cell
+listed up to 50 systems through `GET /v1/galaxy/systems`
+([reader](../../edd-galaxy-search/src/directory.rs)).
+
+What limited it:
 
 - Individual systems come from `edda_galaxy.entity`, one JSONB row per entity.
   A box read through `galaxy_system_xz` costs one random heap read per system,
@@ -598,8 +601,8 @@ states when the scan started and completed, and the explorer shows it.
 - **Route and chrome.** `/explorer` is a React route in the existing shell. The
   canvas fills the viewport below a one-line toolbar; panels float over it.
   **Full screen** uses the Fullscreen API on the explorer element and falls
-  back to the filled viewport where the API is unavailable. `/galaxy` links to
-  the explorer at the same center.
+  back to the filled viewport where the API is unavailable. `/galaxy` redirects
+  here and keeps the selected system.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
 - **Pointer.** Drag pans in 2D and orbits in 3D. Shift-drag or secondary-button
   drag pans in 3D. The wheel zooms about the cursor. In 3D, if the cursor

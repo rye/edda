@@ -130,12 +130,13 @@ export interface Pyramid {
 /**
  * Builds a consistent pyramid: a node with at most `leafCap` systems or at
  * `maxLevel` is a leaf (truncated to the lowest `maxLeafRecords` addresses),
- * otherwise an aggregate whose cells summarize every system below it.
+ * otherwise an aggregate whose cells summarize every system below it. With a
+ * `weight`, every system counts that many times, so that few can stand for many.
  */
-export function buildPyramid(systems: readonly SyntheticSystem[], options: { format?: TileFormat; leafCap?: number; maxLevel?: number; maxLeafRecords?: number; y?: { min: number; max: number } } = {}): Pyramid {
+export function buildPyramid(systems: readonly SyntheticSystem[], options: { format?: TileFormat; leafCap?: number; maxLevel?: number; maxLeafRecords?: number; y?: { min: number; max: number }; weight?: number } = {}): Pyramid {
 	const format = options.format ?? 1;
 	const leafCap = options.leafCap ?? 4096;
-	const maxLevel = options.maxLevel ?? maxTileLevel;
+	const maxLevel = options.maxLevel ?? maxTileLevel, weight = options.weight ?? 1;
 	const leafLimit = options.maxLeafRecords ?? maxLeafRecords;
 	const json = manifestJson({ ...format === 2 && { height_edges_ly: heightEdges }, leaf_cap: leafCap, max_level: maxLevel, ...options.y && { y: options.y } });
 	const manifest = parseManifest(json, format);
@@ -150,7 +151,7 @@ export function buildPyramid(systems: readonly SyntheticSystem[], options: { for
 		const minZ = z0 + tile.z * edge;
 		if (members.length <= leafCap || tile.level === maxLevel) {
 			const kept = members.slice(0, leafLimit);
-			bytes.set(tileKey(tile), encodeLeaf(tile, kept, { format, systems: BigInt(members.length) }));
+			bytes.set(tileKey(tile), encodeLeaf(tile, kept, { format, systems: BigInt(members.length * weight) }));
 			counts.leaf++;
 			return;
 		}
@@ -174,8 +175,8 @@ export function buildPyramid(systems: readonly SyntheticSystem[], options: { for
 			const mean = entry.sum / entry.n;
 			const variance = entry.ys.reduce((total, y) => total + (y - mean) ** 2, 0) / entry.n;
 			const heights = format === 2 ? Array(heightEdges.length + 1).fill(0) : undefined;
-			if (heights) for (const y of entry.ys) heights[heightEdges.filter(edge => edge <= y).length]++;
-			return { index, heights, meanY: mean, stdY: Math.sqrt(variance), systems: entry.n, populated: entry.populated, ages: entry.ages };
+			if (heights) for (const y of entry.ys) heights[heightEdges.filter(edge => edge <= y).length] += weight;
+			return { index, heights, meanY: mean, stdY: Math.sqrt(variance), systems: entry.n * weight, populated: entry.populated * weight, ages: entry.ages.map(count => count * weight) };
 		});
 		let mask = 0;
 		children.forEach((child, i) => { if (child.length) mask |= 1 << i; });
@@ -186,7 +187,7 @@ export function buildPyramid(systems: readonly SyntheticSystem[], options: { for
 		});
 	};
 	visit({ level: 0, x: 0, z: 0 }, placed);
-	json.systems = String(placed.length);
+	json.systems = String(placed.length * weight);
 	json.outside = String(systems.length - placed.length);
 	json.tiles = counts;
 	const tiles = new Map<string, Tile>();

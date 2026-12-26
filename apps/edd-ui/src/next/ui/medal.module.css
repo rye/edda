@@ -1,0 +1,13 @@
+.medal { display: grid; justify-items: center; align-content: start; gap: .2rem; text-align: center; min-width: 0; }
+.medal > svg { width: 6.5rem; height: 6.5rem; margin-bottom: .35rem; color: var(--metal); }
+.medal strong { font: 700 1.0625rem/1.2 var(--display); }
+.medal > span { color: var(--soft); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
+.bar { width: 100%; max-width: 9rem; height: .3rem; margin-top: .3rem; background: var(--line); }
+.bar[hidden] { display: block; visibility: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.tier0 { --metal: var(--line-strong); }
+.tier0 strong { color: var(--muted); }
+.tier1 { --metal: #d08a4e; }
+.tier2 { --metal: #ccd3da; }
+.tier3 { --metal: #ffc23d; }
+.tier4 { --metal: #8fd6ff; }

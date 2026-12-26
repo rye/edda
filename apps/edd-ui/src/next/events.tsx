@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { sessionContext } from "./access";
 import { reconnect, readStream } from "./stream";
 import { useVoice, VoiceControls } from "./voice";
@@ -105,6 +106,15 @@ export function EventsSession({ children }: { children: ReactNode }) {
 	}}>{children}</eventsContext.Provider></journalContext.Provider>;
 }
 
+/** The session's one voice player, for pages other than Live events. Renders nothing outside a session. */
+export function SharedVoice() {
+	const voice = useContext(eventsContext)?.voice;
+	return voice && <section className="panel" aria-labelledby="shared-voice">
+		<h2 id="shared-voice">Voice</h2>
+		<VoiceControls voice={voice} />
+	</section>;
+}
+
 function summary({ payload, source }: Envelope) {
 	const p = (payload ?? {}) as Record<string, unknown>;
 	return [p.StarSystem || p.SystemName || p.systemName || p.system, p.StationName || p.stationName,
@@ -125,7 +135,9 @@ function fields(value: unknown, depth = 0, budget = { remaining: 1000 }): ReactN
 	return rows;
 }
 
-function Detail({ row }: { row: Row | null }) {
+function Detail({ row, heading, listed, back }: {
+	row: Row | null; heading: RefObject<HTMLHeadingElement | null>; listed: boolean; back: () => void;
+}) {
 	const [view, setView] = useState("Fields");
 	const [notice, setNotice] = useState("");
 	if (!row) return <section className="panel"><h2>Event details</h2><p>Select an event to inspect it.</p></section>;
@@ -133,7 +145,8 @@ function Detail({ row }: { row: Row | null }) {
 	const received = event.received_at_unix == null ? null : new Date(Number(event.received_at_unix) * 1000);
 	const json = JSON.stringify(view === "Envelope" ? event : event.payload, null, 2);
 	return <section className="panel event-detail">
-		<h2>{event.kind} · {sources[event.source]}</h2>
+		<h2 ref={heading} tabIndex={-1}>{event.kind} · {sources[event.source]}</h2>
+		<button onClick={back}>{listed ? "Back to selected event" : "Back to event list"}</button>
 		<p>{summary(event)}</p>
 		<dl className="metrics">
 			<div><dt>Sequence</dt><dd>{event.sequence ?? "—"}</dd></div>
@@ -204,14 +217,28 @@ export function EventsView() {
 export function EventWorkspace({ rows, selected, select, emptyMessage }: {
 	rows: Row[]; selected: Row | null; select: (row: Row) => void; emptyMessage: string;
 }) {
+	const heading = useRef<HTMLHeadingElement>(null);
+	const list = useRef<HTMLElement>(null);
+	const selectedButton = useRef<HTMLButtonElement>(null);
+	// Focus moves only here, in response to a click or key press, so arriving events cannot take it.
+	function open(row: Row) {
+		flushSync(() => select(row));
+		const target = heading.current;
+		if (!target) return;
+		target.focus({ preventScroll: true });
+		const { top, bottom } = target.getBoundingClientRect();
+		if (top < 0 || bottom > document.documentElement.clientHeight) target.scrollIntoView({ block: "start" });
+	}
 	return <div className="event-grid">
-		<section className="panel event-list" aria-label="Event list">
+		<section className="panel event-list" aria-label="Event list" ref={list} tabIndex={-1}>
 			{rows.length === 0 && <p>{emptyMessage}</p>}
-			{rows.map(row => <button key={row.key} aria-pressed={row === selected} onClick={() => select(row)}>
+			{rows.map(row => <button key={row.key} aria-pressed={row === selected}
+				ref={row === selected ? selectedButton : undefined} onClick={() => open(row)}>
 				<strong>{row.envelope.kind}</strong> · {sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}
 				<span>{summary(row.envelope)}</span>
 			</button>)}
 		</section>
-		<Detail key={selected?.key} row={selected} />
+		<Detail key={selected?.key} row={selected} heading={heading} listed={selected !== null && rows.includes(selected)}
+			back={() => (selectedButton.current ?? list.current)?.focus()} />
 	</div>;
 }

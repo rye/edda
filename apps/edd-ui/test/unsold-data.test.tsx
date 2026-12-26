@@ -176,7 +176,7 @@ test("Commander reads the unsold-data totals, keeps the last data on failure and
 		expect(requests).toContain("/v1/dashboard/commander/unsold-data");
 		expect(requests.filter(path => !path.startsWith("/v1/dashboard/commander/"))).toEqual([]);
 		expect(card()?.querySelector("h2")?.textContent).toBe("Unsold data");
-		expect(card()?.querySelector('[role="status"]')?.textContent).toBe("Current");
+		expect(card()?.querySelector('[role="status"]')?.textContent).toBe("Last refresh succeeded");
 		expect(card()?.textContent).toContain("1,234,567 Cr");
 		expect(mount.querySelector('section[aria-labelledby="commander-context"] [role="status"]')?.textContent)
 			.toBe("Unavailable. Retrying automatically.");

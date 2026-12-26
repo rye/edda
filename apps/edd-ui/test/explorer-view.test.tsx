@@ -1194,7 +1194,7 @@ for (const mode of ["2d", "3d"]) test(`Map buttons toggles repeatable on-map con
 			expect(window.localStorage.getItem("eddington.explorer.mapButtons")).toBe("true");
 			const buttons = all('.explorer-stage [aria-label="Move the map"] button');
 			for (const b of buttons) expect(b.getAttribute("title")).toBe(b.getAttribute("aria-label"));
-			expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Zoom in", "Zoom out", "Turn left", "Turn right", "Tilt up", "Tilt down"].slice(0, mode === "3d" ? 6 : 2));
+			expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Zoom in", "Zoom out", "Turn left", "Turn right", "Toward overhead", "Toward horizon"].slice(0, mode === "3d" ? 6 : 2));
 			const press = (type: string) => act(async () => {
 				buttons[0].dispatchEvent(new window.PointerEvent(type, { isPrimary: true, bubbles: true, pointerId: 3, button: 0 }) as unknown as Event);
 			});
@@ -1203,10 +1203,44 @@ for (const mode of ["2d", "3d"]) test(`Map buttons toggles repeatable on-map con
 			await press("pointerup");
 			await waitFor(() => Number(search().d) < 7200);
 			expect(options.getAttribute("aria-expanded")).toBe("false");
+			const distance = Number(search().d);
+			await act(async () => {
+				buttons[0].dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event);
+			});
+			await waitFor(() => Number(search().d) < distance);
 			await click(buttons[1]);
 			await click(options);
 			await click(toggle);
 			expect(window.localStorage.getItem("eddington.explorer.mapButtons")).toBe("false");
 			expect(all('[aria-label="Move the map"]')).toHaveLength(0);
 		});
+});
+
+for (const sign of [-1, 1]) test(`map buttons describe their destination and disable at limits on side ${sign}`, async () => {
+	await explorer(`/explorer?m=3d&t=0,0,0&d=2&pitch=${5 * sign}&yaw=30`, { explorer: notBuilt }, async ({ all, waitFor, click, search, window }) => {
+		await waitFor(() => all(".explorer-notice").length);
+		for (const label of ["Options", "Map buttons"]) await click(all(".explorer-toolbar button").find(b => b.textContent === label)!);
+		const [zoom, , left, , overhead, horizon] = all('.explorer-stage [aria-label="Move the map"] button') as HTMLButtonElement[];
+		expect(zoom.disabled).toBe(true);
+		expect(horizon.disabled).toBe(true);
+		await click(overhead);
+		await waitFor(() => search().pitch === 15 * sign);
+		await click(horizon);
+		await waitFor(() => search().pitch === 5 * sign);
+		for (let i = 0; i < 9; i++) await click(overhead);
+		expect(overhead.disabled).toBe(true);
+		// Capture delivers moves and the click even outside the button.
+		for (const type of ["pointerdown", "pointermove", "pointerup", "click"]) {
+			await act(async () => {
+				left.dispatchEvent(new window.PointerEvent(type, { clientX: type === "pointerdown" ? 1 : 300,
+					bubbles: true, isPrimary: true, button: 0, buttons: type === "pointermove" ? 1 : 0, pointerId: 7, detail: 1 }) as unknown as Event);
+			});
+		}
+		await act(async () => { await Bun.sleep(300); });
+		expect(search().yaw).toBe(30);
+		await act(async () => {
+			left.dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event);
+		});
+		await waitFor(() => search().yaw === 15);
+	});
 });

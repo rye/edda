@@ -947,7 +947,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			<div className="explorer-legend" aria-label="Legend" role="group">
 				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
-			{mapButtons && <MapButtons mode={camera.mode} step={key => {
+			{mapButtons && <MapButtons camera={camera} step={key => {
 				const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
 				if (next) moveCamera(next, true);
 			}} />}

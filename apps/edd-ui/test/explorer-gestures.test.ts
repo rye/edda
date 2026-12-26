@@ -143,3 +143,61 @@ test("a three or four pixel lead does not turn a tilt into a pan", () => {
 		expect(pose.target).toEqual(camera.target);
 	}
 });
+
+test("a turn around a still thumb never replays the wait for a second finger", () => {
+	for (const hz of [60, 120]) for (const speed of [0.25, 0.5, 1, 2]) {
+		const input = new MapTouch();
+		input.down(0, point(-65, 0), 0);
+		input.down(1, point(65, 0), 0);
+		let pose = camera;
+		for (let n = 1; n * speed * 1000 / hz <= 145; n++) {
+			const time = n * 1000 / hz;
+			const angle = time * speed / 130;
+			input.move(1, point(-65 + 130 * Math.cos(angle), 130 * Math.sin(angle)), time);
+			const next = input.frame(pose, view) ?? pose;
+			const yaw = (next.yaw - pose.yaw + 540) % 360 - 180;
+			expect(Math.abs(yaw)).toBeLessThan(1.6 * speed * 1000 / hz / 130 * 180 / Math.PI);
+			pose = next;
+		}
+		expect(pose.pitch).toBe(camera.pitch);
+		expect((pose.yaw - camera.yaw + 540) % 360 - 180).toBeLessThan(-25);
+	}
+});
+
+test("rest before a staggered tilt does not cause a pan", () => {
+	for (const hold of [0, 150, 300]) for (const lag of [16, 32, 50]) {
+		const input = new MapTouch();
+		input.down(0, point(-65, 0), 0);
+		input.down(1, point(65, 0), 0);
+		let pose = camera;
+		for (let t = 8; t <= 200; t += 8) {
+			input.move(0, point(-65, -t / 2), hold + t);
+			input.move(1, point(65, -Math.max(0, t - lag) / 2), hold + t);
+			pose = input.frame(pose, view) ?? pose;
+			expect(pose.target).toEqual(camera.target);
+		}
+		expect(pose.pitch).toBeCloseTo(45 - (100 - lag / 4) / 4);
+	}
+});
+
+test("a steep pinch wins over tilt, even at low speed", () => {
+	for (const hz of [60, 120]) {
+		const move = pair();
+		let pose = move(0, 0, 0, 0);
+		for (let n = 1; n <= hz; n++) pose = move(n * 1000 / hz, 0, -100 * n / hz, 0, 70 + 50 * n / hz);
+		expect(pose.pitch).toBe(45);
+		expect(pose.distance).toBeLessThan(650);
+	}
+});
+
+test("slow transitions use travel distance at both frame rates", () => {
+	for (const hz of [60, 120]) {
+		const move = pair();
+		move(20, 0, -12, 0);
+		for (let n = 1; n <= hz; n++) move(20 + n * 1000 / hz, 0, -12, 0, 70 + 50 * n / hz);
+		const zoomed = move(1020, 0, -12, 0, 120);
+		expect(zoomed.distance).toBeLessThan(800);
+		for (let n = 1; n <= hz; n++) move(1020 + n * 1000 / hz, 0, -12 + 50 * n / hz, 0, 120);
+		expect(move(2030, 0, 38, 0, 120).pitch).toBeGreaterThan(zoomed.pitch + 5);
+	}
+});

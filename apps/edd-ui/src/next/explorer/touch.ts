@@ -48,6 +48,12 @@ function bearing(camera: Camera, viewport: Viewport, points: ScreenPoint[]) {
 	return Math.atan2(b.z - a.z, b.x - a.x);
 }
 
+// Negative when the two fingers travel in opposing directions.
+function alignment(from: ScreenPoint[], to: ScreenPoint[]) {
+	return (to[0].x - from[0].x) * (to[1].x - from[1].x)
+		+ (to[0].y - from[0].y) * (to[1].y - from[1].y);
+}
+
 type Sample = { point: ScreenPoint; time: number };
 
 export class MapTouch {
@@ -60,18 +66,20 @@ export class MapTouch {
 	private tap?: ScreenPoint;
 	private samples: Sample[] = [];
 	private time = 0;
-	private began = 0;
+	private began?: number;
 	private glideAfter = 0;
 	private transition: ScreenPoint[] = [];
-	private votes = 0;
+	private transitionTime = 0;
 
 	has(id: number) { return this.points.has(id); }
 
 	private rebase(time: number) {
 		this.start = this.previous = [...this.points.values()];
 		this.mode = undefined;
-		this.began = this.time = time;
-		this.votes = 0;
+		this.time = time;
+		this.began = undefined;
+		this.transition = this.start;
+		this.transitionTime = time;
 		this.turning = this.scaling = false;
 		this.samples = this.start.length === 1 ? [{ point: this.start[0], time }] : [];
 	}
@@ -105,42 +113,58 @@ export class MapTouch {
 		}
 		if (points.length !== 2) return;
 		let first = pair(this.start);
-		const prev = pair(before), now = pair(points);
+		let prev = pair(before);
+		const now = pair(points);
 		const flat = camera.mode === "2d";
-		const sideBySide = Math.abs(points[0].y - points[1].y) < now.span * 0.5;
+		const travel = points.map((p, i) => gap(p, this.start[i]));
+		if (Math.max(...travel) > 2) this.began ??= this.time;
+		// A rest before the first significant movement consumes none of the grace period.
+		const waiting = this.time - (this.began ?? this.time) < 65 && Math.min(...travel) < 3;
+		const thumb = Math.min(...travel) < 3 && Math.abs(now.span - first.span) < slop;
 		if (!this.mode) {
 			const [a, b] = this.start;
 			const dy = now.mid.y - first.mid.y;
-			const dx = now.mid.x - first.mid.x;
 			const left = points[0].y - a.y, right = points[1].y - b.y;
-			const vertical = !flat && sideBySide && Math.abs(dx) < Math.abs(dy) * 0.65
-				&& Math.abs(now.span - first.span) < Math.max(5, Math.abs(dy) * 0.4);
-			// A leading finger can look like a twist for several frames.
-			if (vertical && left * right > 0 && Math.min(Math.abs(left), Math.abs(right)) >= 2 && Math.abs(dy) >= slop) {
-				this.mode = "tilt";
-			} else if (vertical && this.time - this.began < 80 && Math.min(Math.abs(left), Math.abs(right)) < 3) {
+			const sideways = Math.max(Math.abs(points[0].x - a.x), Math.abs(points[1].x - b.x));
+			const across = Math.abs((points[1].x - b.x) - (points[0].x - a.x));
+			const level = Math.abs(a.y - b.y) < first.span * 0.5;
+			// A vertical lead can be either a tilt or a turn about a thumb.
+			// Wait for the other contact unless the path already bends away.
+			if (!flat && level && waiting && sideways < Math.max(3, Math.abs(dy) * (thumb ? 0.22 : 0.45))) {
+				this.previous = points;
 				return;
-			} else if (flat || Math.abs(left - right) >= slop || Math.abs(now.span - first.span) >= slop
-				|| Math.max(gap(a, points[0]), gap(b, points[1])) >= 6) this.mode = "transform";
-			else return;
+			}
+			const spread = Math.abs(now.span - first.span);
+			if (!flat && level && left * right > 0 && Math.min(Math.abs(left), Math.abs(right)) >= 2
+				&& Math.abs(dy) >= slop && sideways < Math.abs(dy) * 0.45 && across < Math.max(2, Math.abs(dy) * 0.55)) {
+				this.mode = "tilt";
+				prev = first;
+			} else if (flat || Math.abs(left - right) >= slop || spread >= slop || Math.max(...travel) >= 6) {
+				this.mode = "transform";
+			} else return;
+			this.transition = points;
+			this.transitionTime = this.time;
 		} else if (!flat) {
-			// Require sustained agreement before switching, so a single
-			// uneven sample can't change the meaning of a gesture.
-			const dy = now.mid.y - prev.mid.y;
-			const skew = (points[1].y - before[1].y) - (points[0].y - before[0].y);
-			const spread = Math.abs(now.span - prev.span);
-			const tilt = sideBySide && Math.abs(dy) > 1 && Math.abs(now.mid.x - prev.mid.x) < Math.abs(dy) * 0.5
-				&& Math.abs(skew) < Math.abs(dy) && spread < Math.max(2, Math.abs(dy) * 0.4);
-			const transform = Math.max(spread, Math.abs(skew)) > Math.max(2, Math.abs(dy) * 1.5);
-			const change = this.mode === "tilt" ? transform : tilt;
-			if (!this.votes) this.transition = before;
-			this.votes = change ? this.votes + 1 : 0;
-			if (this.votes >= 3 && gap(this.transition[0], points[0]) + gap(this.transition[1], points[1]) > 24) {
-				this.mode = tilt ? "tilt" : "transform";
-				this.start = before;
-				first = prev;
-				this.turning = this.scaling = false;
-				this.votes = 0;
+			// Compare displacements over a short path, independent of frame rate.
+			const [a, b] = this.transition;
+			const segment = pair(this.transition);
+			const dy = now.mid.y - segment.mid.y;
+			const skew = (points[1].y - b.y) - (points[0].y - a.y);
+			const across = Math.abs((points[1].x - b.x) - (points[0].x - a.x));
+			const distance = gap(a, points[0]) + gap(b, points[1]);
+			if (distance >= 24 && this.time - this.transitionTime >= 24) {
+				const tilt = Math.abs(a.y - b.y) < segment.span * 0.5 && Math.abs(dy) > 6
+					&& Math.abs(now.mid.x - segment.mid.x) < Math.abs(dy) * 0.5
+					&& Math.abs(skew) < Math.abs(dy) && across < Math.abs(dy) * 0.45;
+				const transform = across > Math.max(6, Math.abs(dy) * 0.65) || Math.abs(skew) > Math.max(8, Math.abs(dy) * 2.2);
+				if (this.mode === "tilt" ? transform : tilt) {
+					this.mode = tilt ? "tilt" : "transform";
+					this.start = before;
+					first = prev;
+					this.turning = this.scaling = false;
+				}
+				this.transition = points;
+				this.transitionTime = this.time;
 			}
 		}
 		this.previous = points;
@@ -159,8 +183,13 @@ export class MapTouch {
 		// Compare relative motion with translation over the same frame.
 		const rotation = Math.abs(Math.sin(now.angle - prev.angle)) * now.span;
 		const pan = gap(now.mid, prev.mid);
-		const ready = this.time - this.began >= 80 || points.every((p, i) => gap(p, this.start[i]) > 2);
-		if (ready && separated && angle > 0.07 && angle * now.span > slop && (pan < 2 || rotation > 3 * pan || angle > 0.25)) {
+		const pivot = thumb && (!waiting || Math.abs(now.mid.x - first.mid.x) > 1.5 && Math.abs(now.mid.y - first.mid.y) > 2);
+		const opposed = alignment(this.start, points) < 0 || alignment(before, points) <= 0 && rotation > Math.max(slop, 3 * pan);
+		// Small angular errors accumulate on an uneven pinch. A clear new
+		// turn can still take over even after a large change of scale.
+		const twisting = rotation > slop && rotation > 2 * Math.abs(now.span - prev.span)
+			|| angle * now.span > Math.abs(now.span - first.span) * 0.4;
+		if (twisting && separated && angle > 0.07 && angle * now.span > slop && (pivot || !waiting && opposed)) {
 			this.turning = true;
 		}
 		if (Math.abs(now.span - first.span) >= slop) this.scaling = true;

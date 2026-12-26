@@ -3,7 +3,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { SystemSearch } from "../system-directory";
 import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
-import type { Mode, Vec3 } from "./camera";
+import { minPitch, maxPitch, minDistance, maxDistance, type Camera, type Mode, type Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
@@ -23,19 +23,26 @@ interface Toggle { on: boolean; toggle: () => void }
 const stepsByKey = [
 	["+", "Zoom in", "plus"], ["-", "Zoom out", "minus"],
 	["q", "Turn left", "left"], ["e", "Turn right", "right"],
-	["r", "Tilt up", "chevron-up"], ["v", "Tilt down", "chevron-down"],
+	["r", "Toward overhead", "chevron-up"], ["v", "Toward horizon", "chevron-down"],
 ] as const;
 
-export function MapButtons({ mode, step }: { mode: Mode; step: (key: string) => void }) {
+export function MapButtons({ camera, step }: { camera: Camera; step: (key: string) => void }) {
+	const pitch = Math.abs(camera.pitch);
+	const limits = { "+": camera.distance <= minDistance, "-": camera.distance >= maxDistance,
+		r: pitch >= maxPitch, v: pitch <= minPitch, q: false, e: false };
 	return <div className={styles.camera} role="group" aria-label="Move the map">
-		{stepsByKey.slice(0, mode === "3d" ? 6 : 2).map(([key, label, icon]) =>
-			<CameraButton key={key} label={label} icon={icon} step={() => step(key)} />)}
+		{stepsByKey.slice(0, camera.mode === "3d" ? 6 : 2).map(([key, label, icon]) => {
+			const action = camera.pitch < 0 && key === "r" ? "v" : camera.pitch < 0 && key === "v" ? "r" : key;
+			return <CameraButton key={key} label={label} icon={icon} disabled={limits[key]} step={() => step(action)} />;
+		})}
 	</div>;
 }
 
-function CameraButton({ label, icon, step }: { label: string; icon: IconName | "left" | "right"; step: () => void }) {
+function CameraButton({ label, icon, step, disabled }: {
+	label: string; icon: IconName | "left" | "right"; step: () => void; disabled: boolean;
+}) {
 	const timer = useRef(0);
-	const repeated = useRef(false);
+	const suppress = useRef<number | null>(null);
 	const stop = () => window.clearTimeout(timer.current);
 	useEffect(() => {
 		window.addEventListener("blur", stop);
@@ -44,22 +51,32 @@ function CameraButton({ label, icon, step }: { label: string; icon: IconName | "
 			window.removeEventListener("blur", stop);
 		};
 	}, []);
-	return <Button aria-label={label} title={label} onPointerDown={event => {
+	return <Button disabled={disabled} aria-label={label} title={label} onPointerDown={event => {
 		if (event.button !== 0 || !event.isPrimary) return;
 		stop();
-		repeated.current = false;
+		suppress.current = null;
 		const button = event.currentTarget;
 		button.setPointerCapture?.(event.pointerId);
 		const repeat = () => {
-			if (!button.isConnected) return;
-			repeated.current = true;
+			if (!button.isConnected || button.disabled) return;
+			suppress.current = event.pointerId;
 			step();
 			timer.current = window.setTimeout(repeat, 160);
 		};
 		timer.current = window.setTimeout(repeat, 380);
+	}} onPointerMove={event => {
+		if (!event.buttons) return;
+		const rect = event.currentTarget.getBoundingClientRect();
+		if (event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) {
+			stop();
+			suppress.current = event.pointerId;
+		}
 	}} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onBlur={stop}
 		onContextMenu={event => event.preventDefault()} onClick={event => {
-			if (!event.detail || !repeated.current) step();
+			// A keyboard or assistive click may have detail 1 without a pointer.
+			const id = suppress.current;
+			suppress.current = null;
+			if (id === null || (event.nativeEvent as PointerEvent).pointerId !== id) step();
 		}}>
 		{icon === "left" || icon === "right"
 			? <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"

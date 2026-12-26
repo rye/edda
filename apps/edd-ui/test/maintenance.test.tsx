@@ -176,12 +176,12 @@ describe("review", () => {
 });
 
 test("manual requests wait for a fresh imports response even if the worker looked ready", () => {
-	const imports = feed(status(), { spansh_worker_ready: true, spansh_requests: [{ tier: "day", state: "ready", requested_at: null }] });
+	const imports = feed(status(), { spansh_worker_ready: true, spansh_dumps: [{ tier: "day", state: "ready", can_request: true, requested_at: null }] });
 	const show = (age: number) => linked(<RequestImports imports={imports} now={now + age} />);
-	expect(show(0)).toContain("Request daily sync");
+	expect(show(0)).toContain("Import latest 1-day dump");
 	expect(show(0)).not.toContain("Requests need a current imports feed");
 	expect(show(31_000)).toContain("Requests need a current imports feed");
-	expect(show(31_000)).toMatch(/<button[^>]*disabled[^>]*>Request daily sync/);
+	expect(show(31_000)).toMatch(/<button[^>]*disabled[^>]*>Import latest 1-day dump/);
 });
 
 describe("Spansh alerts", () => {
@@ -255,7 +255,7 @@ describe("Spansh alerts", () => {
 	test("a broken chain hides neither a stopped schedule nor gaps nobody accepted", () => {
 		const gap = { from: "2025-10-01T00:00:00Z", until: "2025-10-03T00:00:00Z" };
 		const found = alerts(broken(rebootstrap, { lease_holder: null, next_poll: null, last_error: brokenError(), chain_state: {
-			chain: { baseline_status: "anchored", covered_until: "2025-11-20T00:00:00Z", gaps: [gap] },
+			chain: { baseline_status: "unanchored", covered_until: "2025-11-20T00:00:00Z", gaps: [gap] },
 			broken_chain: { previous_end: "2025-11-20T00:00:00Z", month_start: "2025-11-23T00:00:00Z", recovery_command: rebootstrap },
 		} }));
 		expect(ids(found)).toEqual(["urgent chain", "warning gaps", "warning stopped"]);

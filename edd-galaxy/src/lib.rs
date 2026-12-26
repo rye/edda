@@ -69,7 +69,7 @@ pub async fn grant_dashboard(db: &mut PgConnection, role: &str) -> Result<()> {
 			edda_galaxy.query_window, edda_galaxy.query_window_summary,
 			edda_galaxy.spansh_request, edda_galaxy.write_timing TO {role};
 		GRANT SELECT (holder, expires_at) ON edda_galaxy.maintenance_lease TO {role};
-		GRANT UPDATE (requested_at) ON edda_galaxy.spansh_request TO {role};"
+		GRANT INSERT (tier), UPDATE (requested_at) ON edda_galaxy.spansh_request TO {role};"
 	)))
 	.execute(db)
 	.await?;

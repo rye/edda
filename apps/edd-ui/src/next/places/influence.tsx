@@ -1,15 +1,14 @@
+import { useRouterState } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Ago, Badge, Choices, Empty, ErrorNotice, Icon, Loading, Panel, Table, useChoice, type Choice, type Column } from "../ui";
+import { Ago, Badge, Choices, Empty, ErrorNotice, Icon, Loading, Panel, Table, useChoice, type Column } from "../ui";
 import { LineChart, seriesStyle } from "../ui/chart";
-import { exactTime, relativeTime, useNow } from "../ui/time";
+import { exactTime, milliseconds, relativeTime, useNow } from "../ui/time";
 import { words } from "../words";
 import { explain, useHistory, type Conflict, type SystemRecord } from "./api";
 import styles from "./influence.module.css";
-import { influenceOf, type FactionRow } from "./influence-data";
+import { influenceOf, spans, type FactionRow } from "./influence-data";
 import { stateTone } from "./names";
 
-/** Days back from now. */
-const windows: Choice<number>[] = [{ id: 30, label: "30 days" }, { id: 90, label: "90 days" }, { id: 365, label: "1 year" }];
 const percent = (value: number) => `${value.toFixed(1)}%`;
 
 function States({ faction }: { faction: FactionRow }) {
@@ -24,9 +23,16 @@ function States({ faction }: { faction: FactionRow }) {
 
 /** How influence moved, the list of factions that is also the chart's legend, and who fights whom. */
 export function InfluencePanel({ record }: { record: SystemRecord }) {
-	const days = useChoice(windows, "days");
-	const history = useHistory(record.address, days);
 	const now = useNow();
+	const { days: asked } = useRouterState({ select: state => state.location.search }) as { days?: unknown };
+	// A year has the shorter spans too. Only "all" can need more.
+	const history = useHistory(record.address, asked === "all" ? 3650 : 365);
+	const first = milliseconds(history.data?.influence_since);
+	const choices = useMemo(() => spans(first, now), [first, now]);
+	// The longest span up to a year.
+	const initial = choices.findLast(({ id }) => id === 365)?.id ?? "all";
+	const chosen = useChoice(choices, "days", initial);
+	const days = chosen === "all" ? undefined : Number(chosen);
 	const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
 	const [active, setActive] = useState<string>();
 	const factions = record.factions ?? [];
@@ -52,10 +58,10 @@ export function InfluencePanel({ record }: { record: SystemRecord }) {
 	], [hidden, drawn, record.controlling_faction]);
 	if (!factions.length && !rows.length) return <Panel title="Minor factions"><Empty title={record.population === 0 ? "Nobody lives here" : "No factions reported"} icon="flag">
 		{record.population === 0 ? "Systems without people have no factions." : "They appear here as soon as somebody jumps into the system."}</Empty></Panel>;
-	const started = since !== undefined && since > from ? since : undefined;
-	return <Panel title="Minor faction influence" className={styles.panel} actions={<Choices choices={windows} label="Time to show" name="days" />}>
+	return <Panel title="Minor faction influence" className={styles.panel} actions={choices.length > 1 && <Choices choices={choices} label="Time to show" name="days" initial={initial} />}
+		note={first !== undefined && <span title={exactTime(first)}>Changes here have been stored for {relativeTime(first, now).replace(" ago", "")}. Change is in percentage points over the time shown.</span>}>
 		{series.length > 0 && since !== undefined ? <LineChart label={`Influence of the factions in ${record.name}`} series={series} format={percent} height={420} steps zero named
-			from={from} until={until} since={since} sinceLabel="No influence was stored back then" hidden={hidden} emphasis={active} />
+			from={from} until={until} hidden={hidden} emphasis={active} />
 			: history.isPending ? <Loading label="Loading the influence history" lines={7} />
 				: history.error ? null : <p className={styles.note}>No change of influence is stored for this system yet, so there is no line to draw. The table has what was reported last.</p>}
 		{history.error && <ErrorNotice retry={() => void history.refetch()}>The influence history could not be {history.data ? "refreshed" : "loaded"}. {explain(history.error)}{" "}
@@ -63,7 +69,6 @@ export function InfluencePanel({ record }: { record: SystemRecord }) {
 		<Table label="Minor factions" columns={columns} rows={rows} rowKey={row => row.name} sort={["influence", true]} onActive={row => setActive(row && !hidden.has(row.name) ? row.name : undefined)} />
 		<p className={styles.note}>
 			{until !== undefined ? <>Factions last reported <Ago time={new Date(until)} />{series.length > 0 && now - until > 86_400_000 && ", and the dots after that assume nothing changed"}. </> : <>Factions last reported <Ago time={record.factions_at} unknown="at an unknown time" />. </>}
-			{started !== undefined && <span title={exactTime(started)}>Changes are counted from the first stored one, {relativeTime(started, now)}. </span>}
 		</p>
 	</Panel>;
 }

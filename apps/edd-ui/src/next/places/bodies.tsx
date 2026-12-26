@@ -42,7 +42,7 @@ function Details({ body }: { body: Body }) {
 			<strong>{ring.name?.replace(`${body.name} `, "") ?? `Ring ${ring.ordinal}`}</strong>{ring.class && <span>{words(ring.class)}</span>}
 			{hotspots(ring.ordinal).map(({ name, count }) => <Badge key={name} tone="info">{words(name)}{count ? ` ×${count}` : ""}</Badge>)}
 		</li>)}</ul>{body.reserve && <p className={styles.quiet}>{words(body.reserve)} reserves</p>}</div>}
-		<p className={styles.quiet}>{body.scanned_at ? <>Scanned <Ago time={body.scanned_at} />.</> : "Nobody has scanned it."}
+		<p className={styles.quiet}>{body.scanned_at ? <>Scanned <Ago time={body.scanned_at} />.</> : "Eddington has no scan of it."}
 			{body.claims?.mapped === false && " Not mapped yet at the last look."}</p>
 	</div>;
 }
@@ -85,9 +85,9 @@ export function BodiesPanel({ record }: { record: SystemRecord }) {
 		for (const station of record.stations ?? []) if (station.body_id != null) byBody.set(station.body_id, [...byBody.get(station.body_id) ?? [], station]);
 		return byBody;
 	}, [record.stations]);
-	if (!bodies.length) return <Panel title="Bodies"><Empty title="Nobody has scanned this system" icon="orbit">Its stars, planets and moons appear here once somebody does.</Empty></Panel>;
+	if (!bodies.length) return <Panel title="Bodies"><Empty title="No bodies reported" icon="orbit">Its stars, planets and moons appear here once somebody does.</Empty></Panel>;
 	const missing = record.body_count == null ? undefined : record.body_count - bodies.length;
-	return <Panel title="Bodies" note={<>{count(bodies.length, "body is", "bodies are")} known{missing === undefined ? ", and nobody has counted how many there are" : missing > 0 ? ` of ${record.body_count}. ${missing === 1 ? "One is" : `${missing} are`} still to be found` : ", which is all of them"}.</>}>
+	return <Panel title="Bodies" note={missing === undefined ? `${count(bodies.length, "body", "bodies")} reported. Nobody has reported how many there are.` : missing > 0 ? `${bodies.length} of ${count(record.body_count!, "body", "bodies")}. Eddington has no report about the other ${missing === 1 ? "one" : missing}.` : `All ${bodies.length} have been reported.`}>
 		<div className={styles.filters}><Choices choices={choices} label="Bodies to bring out" name="show" /></div>
 		<ul className={styles.tree}>{tree.map(node => <Row key={node.body.body_id} node={node} system={record.name} stations={stations} matches={filter === "all" ? () => true : filters[filter].test} />)}</ul>
 	</Panel>;

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Ago, Badge, Empty, Icon, Meter, Panel, StationIcon, Table, type Column } from "../ui";
 import { classes } from "../ui/classes";
 import { words } from "../words";
@@ -15,13 +15,18 @@ const padNames = { small: "Small pads", medium: "Medium pads", large: "Large pad
 export const PadBadge = ({ station }: { station: Pick<Station, "largest_pad"> }) => station.largest_pad ? <Badge icon="layout-grid">{padNames[station.largest_pad]}</Badge> : null;
 
 const keyServices = services.filter(({ key }) => key);
-/** What pilots look for, as a row of icons. Missing ones stay as faint outlines, so that the rows line up. */
-export function ServiceIcons({ offered }: { offered?: readonly string[] | null }) {
+/** What pilots look for, as a row of icons. Missing ones stay as faint outlines, so that the rows line up. It opens into the names. */
+export function ServiceIcons({ station }: { station: Station }) {
+	const [open, setOpen] = useState(false);
+	const id = useId();
+	const offered = station.services;
 	if (!offered) return <span className={styles.quiet}>Services unknown</span>;
-	return <span className={styles.services}>{keyServices.map(({ id, label, icon }) => {
-		const has = offered.includes(id);
-		return <span key={id} data-off={!has || undefined} title={has ? label : `No ${label.charAt(0).toLowerCase()}${label.slice(1)}`}><Icon name={icon} label={has ? label : undefined} /></span>;
-	})}</span>;
+	const [has, lacks] = [true, false].map(wanted => keyServices.filter(({ id }) => offered.includes(id) === wanted).map(({ label }) => label));
+	return <div className={styles.offer}>
+		<button type="button" className={styles.services} aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`Services of ${stationName(station)}`} onClick={() => setOpen(!open)}>
+			{keyServices.map(({ id, label, icon }) => <span key={id} data-off={!offered.includes(id) || undefined} title={offered.includes(id) ? label : `Not here: ${label}`}><Icon name={icon} /></span>)}</button>
+		{open && <p id={id}>{has.length ? has.join(", ") : "None of the usual services"}.{lacks.length > 0 && <span> Not here: {lacks.join(", ")}.</span>}</p>}
+	</div>;
 }
 
 export function StationCard({ station, site }: { station: Station; site?: Site }) {
@@ -34,7 +39,7 @@ export function StationCard({ station, site }: { station: Station; site?: Site }
 			<span className={styles.far}>{arrival(station.arrival_ls) ?? <span className={styles.quiet}>Distance unknown</span>}</span>
 		</header>
 		{build && <Meter label={build.stage === "building" ? "Built when you last docked" : "Construction"} value={build.progress} max={1} text={build.text} tone={build.stage === "complete" ? "ok" : build.stage === "failed" ? "danger" : "info"} />}
-		{!isDepot(station.type) && <ServiceIcons offered={station.services} />}
+		{!isDepot(station.type) && <ServiceIcons station={station} />}
 		<footer>
 			<PadBadge station={station} />
 			{station.faction && <span className={styles.faction} title={station.faction}>{station.faction}</span>}
@@ -55,7 +60,7 @@ const compact: Column<Station>[] = [
 	{ id: "type", label: "Kind", value: ({ type }) => stationType(type) },
 	{ id: "arrival", label: "Distance", end: true, value: station => station.arrival_ls, cell: station => arrival(station.arrival_ls) },
 	{ id: "pads", label: "Largest pad", value: ({ largest_pad }) => largest_pad && ["small", "medium", "large"].indexOf(largest_pad), cell: ({ largest_pad }) => largest_pad ? words(largest_pad) : undefined },
-	{ id: "services", label: "Services", cell: station => <ServiceIcons offered={station.services} /> },
+	{ id: "services", label: "Services", cell: station => <ServiceIcons station={station} /> },
 	{ id: "seen", label: "Reported", end: true, descending: true, value: station => station.updated_at, cell: station => <Ago time={station.updated_at} /> },
 ];
 

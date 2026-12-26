@@ -1,12 +1,13 @@
 // The stored changes of influence, as lines to draw and rows to read.
 import { milliseconds } from "../ui/time";
+import type { Choice } from "../ui";
 import type { Series } from "../ui/chart";
 import type { Faction, History } from "./api";
 
 export interface FactionRow extends Faction {
 	/** Its place among the lines, from 1, by today's influence. Factions that left come last. */
 	color: number;
-	/** Points of a percent since the start of the window, or since the first stored change if that is later. */
+	/** Percentage points since the start of the window. */
 	change?: number;
 	/** When it left the system. */
 	left?: number;
@@ -21,7 +22,16 @@ export interface Influence {
 	from: number;
 }
 
+const day = 86_400_000;
 const round = (value: number) => Math.round(value * 100) / 100;
+
+/** Time spans that have something to show. "all" is there as soon as it is not one of the others. */
+export function spans(since: number | undefined, now: number): Choice<Span>[] {
+	if (since === undefined) return [];
+	const stored = (now - since) / day;
+	return [...([[30, "30 days"], [90, "90 days"], [365, "1 year"]] as const).filter(([days]) => days < stored).map(([id, label]) => ({ id, label })), { id: "all", label: "All" }];
+}
+export type Span = number | "all";
 
 /**
  * Only changes are stored, and each value holds until the next one. So:
@@ -30,13 +40,13 @@ const round = (value: number) => Math.round(value * 100) / 100;
  * - Influence 0 means that the faction left, and its line ends there.
  * - After the last report the value is only assumed, which the chart draws with dots.
  */
-export function influenceOf(factions: readonly Faction[], history: History | null | undefined, now: number, days: number): Influence {
-	const from = now - days * 86_400_000;
+export function influenceOf(factions: readonly Faction[], history: History | null | undefined, now: number, days?: number): Influence {
 	const changes = new Map((history?.influence ?? []).map(({ faction, changes }) => [faction, changes.flatMap(({ at, influence_percent }) => {
 		const time = milliseconds(at);
 		return time === undefined ? [] : [[time, influence_percent] as const];
 	})]));
 	const since = milliseconds(history?.influence_since);
+	const from = Math.max(since ?? -Infinity, now - (days ?? 3650) * day);
 	const latest = Math.max(...[...changes.values()].flat().map(([time]) => time), milliseconds(history?.factions_at) ?? -Infinity);
 	const until = Number.isFinite(latest) ? Math.min(latest, now) : undefined;
 

@@ -32,7 +32,6 @@ export interface Series {
 }
 interface Point { time: Date; value: number | null; series: string }
 interface Tag { id: string; y: number; text: string }
-interface Box { x: number; y: number; width: number; height: number }
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const colors = 8;
@@ -71,7 +70,7 @@ export function spread(tags: Tag[], bottom: number) {
  */
 export function LineChart({
 	label, series, format = value => compact.format(value), height = 300, area = false, zero = false, steps = false,
-	named = false, from, until, since, sinceLabel, hidden: chosen, emphasis,
+	named = false, from, until, hidden: chosen, emphasis,
 }: {
 	label: string; series: readonly Series[]; format?: (value: number) => string; height?: number;
 	/** Fills below the line. Only for a single series. */
@@ -86,8 +85,6 @@ export function LineChart({
 	from?: number;
 	/** Nobody has reported anything after this. The lines go on with dots, up to their last points. */
 	until?: number;
-	/** Nothing is known before this. With `from`, the empty part says so in the words of `sinceLabel`. */
-	since?: number; sinceLabel?: string;
 	/** The series that are off, if a legend elsewhere decides that. The chart then has none. */
 	hidden?: ReadonlySet<string>;
 	/** The series to bring out. */
@@ -95,7 +92,8 @@ export function LineChart({
 }) {
 	const [own, setHidden] = useState<ReadonlySet<string>>(new Set());
 	const [tags, setTags] = useState<Tag[]>([]);
-	const [box, setBox] = useState<Box>();
+	/** Where the lines end. */
+	const [edge, setEdge] = useState(0);
 	const names = !usePhone() && named;
 	const hidden = chosen ?? own;
 	const drawn = useMemo(() => series.filter(({ id }) => !hidden.has(id)), [series, hidden]);
@@ -129,10 +127,8 @@ export function LineChart({
 		// A line that ends before the others has no last value to name.
 		const next = spread([...last].filter(([id]) => byId.get(id)?.points.at(-1)?.[1] != null).map(([id, { y, datum }]) => ({ id, y, text: format(datum.value!) })), scene.chart.y + scene.chart.height);
 		setTags(before => JSON.stringify(before) === JSON.stringify(next) ? before : next);
-		const { x, y, width, height } = scene.chart;
-		setBox(before => before && before.x === x && before.width === width && before.height === height ? before : { x, y, width, height });
+		setEdge(scene.chart.x + scene.chart.width);
 	}, [format, byId]);
-	const blank = box && from !== undefined && since !== undefined && to > from ? Math.min(1, (since - from) / (to - from)) : 0;
 	return <div className={styles.chart}>
 		{series.length > 1 && !chosen && <div className={styles.legend} role="group" aria-label={`Lines of ${label}`}>
 			{series.map(one => <button key={one.id} type="button" style={tinted(one)} aria-pressed={!hidden.has(one.id)} onClick={() => setHidden(before => {
@@ -149,9 +145,8 @@ export function LineChart({
 						{rows.sort((a, b) => (b.value ?? -1) - (a.value ?? -1)).map(row => <span key={row.series} style={tinted(byId.get(row.series))}><i />{byId.get(row.series)?.label}
 							<b>{row.value === null ? "Unknown" : format(row.value)}</b></span>)}</div>;
 				}} />
-			{box && blank > .02 && <span className={styles.blank} style={{ left: box.x, top: box.y, width: blank * box.width, height: box.height }}>{blank > .18 && <span>{sinceLabel}</span>}</span>}
 			{tags.map(({ id, y, text }) => <span key={id} className={classes(styles.tag, emphasis !== undefined && emphasis !== id && styles.dim)} aria-hidden="true"
-				style={{ top: y, ...names && box ? { left: box.x + box.width + 8 } : { right: 0 }, ...tinted(byId.get(id)) }}>{names && <span>{byId.get(id)?.label}</span>}{text}</span>)}
+				style={{ top: y, ...names ? { left: edge + 8 } : { right: 0 }, ...tinted(byId.get(id)) }}>{names && <span>{byId.get(id)?.label}</span>}{text}</span>)}
 		</div>
 		<Values label={label} series={series} format={format} />
 	</div>;

@@ -75,7 +75,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	const stations = record.stations ?? [];
 	const tabs: Tab<Part>[] = [
 		{ id: "overview", label: "Overview", icon: "layout-grid" },
-		...SystemMap ? [{ id: "map", label: "Map", icon: "orbit" } as const] : [],
+		...SystemMap ? [{ id: "map", label: "System view", icon: "orbit" } as const] : [],
 		{ id: "bodies", label: "Bodies", icon: "globe", count: bodies.length || undefined },
 		{ id: "stations", label: "Stations", icon: "warehouse", count: stations.length || undefined },
 	];

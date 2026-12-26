@@ -164,7 +164,7 @@ export function answerPlace(pathname: string, search: URLSearchParams, body: Rec
 
 export const placePages = [
 	{ name: "system", path: `/system/${address}` },
-	{ name: "system-year", path: `/system/${address}?days=365` },
+	{ name: "system-month", path: `/system/${address}?days=30` },
 	{ name: "system-bodies", path: `/system/${address}?tab=bodies` },
 	{ name: "system-stations", path: `/system/${address}?tab=stations` },
 	{ name: "system-empty", path: "/system/7207301546800" },

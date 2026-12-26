@@ -80,7 +80,7 @@ export function StationArt({ type, built = 1 }: { type?: string | null; built?: 
 		}
 		return { depths, missing };
 	}, [type, built]);
-	return <svg viewBox="-460 -320 920 640" preserveAspectRatio="xMidYMid meet" aria-hidden="true" fill="none" strokeLinecap="round">
+	return <svg viewBox="-560 -320 920 640" preserveAspectRatio="xMidYMid meet" aria-hidden="true" fill="none" strokeLinecap="round">
 		<defs><radialGradient id="station-art-glow"><stop offset="0" stopColor="var(--accent)" stopOpacity=".2" /><stop offset="1" stopColor="var(--accent)" stopOpacity="0" /></radialGradient></defs>
 		<circle r="330" fill="url(#station-art-glow)" />
 		{paths.missing && <path d={paths.missing} stroke="var(--line-strong)" strokeWidth="1.1" strokeDasharray=".1 6" />}

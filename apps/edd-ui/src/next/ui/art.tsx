@@ -146,7 +146,7 @@ export function SystemArt({ name, star = "G", planets, children }: { name: strin
 		{star ? <Star type={star} x={x} y={y} r={r} /> : <Planet kind={kind} x={x} y={y} r={r} ring={ring} sun={Math.atan2(-y, -x) * 180 / Math.PI} />}
 		{label && <text x={x} y={y + r + 20} transform={`rotate(12 ${x} ${y})`} textAnchor="middle" fill="var(--soft)" fontSize="15" fontFamily="var(--font)">{label}</text>}
 	</g>);
-	return <svg viewBox="-520 -300 1040 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+	return <svg viewBox="-590 -300 1040 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 		<g transform="rotate(-12)">
 			<g fill="none" stroke="var(--accent-strong)" strokeWidth="1.2">{orbits(false)}</g>
 			{bodies(false)}

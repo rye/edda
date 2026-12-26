@@ -13,7 +13,12 @@
 .cover:focus-visible { outline: none; }
 .cover:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
 .far { color: var(--text); font: 700 1.125rem/1.4 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.services { display: grid; grid-template-columns: repeat(12, minmax(0, 1.85rem)); gap: .25rem; min-width: 12.5rem; }
+.services { display: grid; grid-template-columns: repeat(12, minmax(0, 1.85rem)); gap: .25rem; width: 100%; min-width: 12.5rem; min-height: 0; padding: 0; border: 0; background: none; }
+.services:hover:not(:disabled) { background: none; }
+/* Above the link that covers the card. */
+.offer { position: relative; z-index: 1; display: grid; gap: .5rem; }
+.offer p { color: var(--soft); font-size: .875rem; white-space: normal; }
+.offer p span { color: var(--muted); }
 .services > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--accent-strong); font-size: .9rem; }
 .services > [data-off] { border-color: transparent; color: var(--line-strong); opacity: .7; }
 .card footer { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; padding-top: .7rem; border-top: 1px solid var(--line); font-size: .875rem; }

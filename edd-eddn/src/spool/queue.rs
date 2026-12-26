@@ -43,7 +43,7 @@ struct Doubt {
 /// How much capture may store, in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-	/// The most that waiting messages take.
+	/// The most that the payloads take, with the handled ones that are kept.
 	pub quota: u64,
 	/// What must stay free on the disk.
 	pub reserve: u64,

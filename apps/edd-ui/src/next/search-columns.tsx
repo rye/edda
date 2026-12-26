@@ -176,7 +176,7 @@ const station: Column = {
 };
 const body: Column = {
 	id: "body", label: "Body", value: row => row.body_name ?? null,
-	cell: row => named(<BodyArt body={{ body_id: Number(row.body_id), kind: "planet", class: row.sub_type }} />,
+	cell: row => named(<BodyArt body={{ body_id: Number(row.body_id), kind: "planet", class: row.sub_type }} size="2rem" tight />,
 		<Link to="/system/$address" params={{ address: row.system_address }} search={{ tab: "bodies" } as never}>{row.body_name ?? "Unnamed body"}</Link>, classWords({ class: row.sub_type })),
 };
 
@@ -273,7 +273,7 @@ const surveyColumns = [pocket, ...inGroup("Survey", [
 
 const star: Column = {
 	...text("star", "Main star", row => row.star_class && classWords({ kind: "star", class: row.star_class })),
-	cell: row => row.star_class && <span className="search-star"><BodyArt body={{ body_id: 0, kind: "star", class: row.star_class }} size="1.75rem" />{classWords({ kind: "star", class: row.star_class })}</span>,
+	cell: row => row.star_class && <span className="search-star"><BodyArt body={{ body_id: 0, kind: "star", class: row.star_class }} size="1.5rem" tight />{classWords({ kind: "star", class: row.star_class })}</span>,
 };
 export const systemColumns = (values: Values): Column[] => [
 	system, { ...distance, big: true },
@@ -296,6 +296,7 @@ const landable: Column = {
 	cell: row => row.landable == null ? undefined : row.landable ? <Badge tone="ok">Yes</Badge> : "No",
 };
 const gravity = amount("gravity", "Gravity", row => row.gravity_g, { unit: " g", most: 2, descending: false });
+const life = (row: Row) => row.genera?.map(words).join(", ") || "Not reported yet";
 export const bodyColumns = (values: Values): Column[] => [
 	body, system,
 	...(values.kind === "value" ? [
@@ -303,7 +304,7 @@ export const bodyColumns = (values: Values): Column[] => [
 		text("terraform", "Terraforming", row => row.terraforming), landable,
 	] : []),
 	...(values.kind === "biology" ? [
-		{ ...text("genera", "Life", row => row.genera?.map(words).join(", ") || "Not reported yet"), cell: row => <span className="search-genera">{row.genera?.map(words).join(", ") || "Not reported yet"}</span> },
+		{ ...text("genera", "Life", life), cell: (row: Row) => <span className="search-genera">{life(row)}</span> },
 		amount("signals", "Signals", row => row.biological_count),
 		gravity, text("atmosphere", "Atmosphere", row => row.atmosphere), landable,
 	] : []),

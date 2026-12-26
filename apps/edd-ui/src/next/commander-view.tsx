@@ -159,6 +159,7 @@ function LocationFreshness({ view }: { view: Location }) {
 function LocationShortcuts({ system }: { system?: string | null }) {
 	if (!system || !validAddress(system)) return null;
 	return <p className="controls">
+		<Link to="/system/$address" params={{ address: system }}>Open system page</Link>
 		<Link to="/explorer" search={{ system }}>Explore system</Link>
 		<Link to="/search" search={{ mode: "stations", system }}>Find nearby stations</Link>
 	</p>;

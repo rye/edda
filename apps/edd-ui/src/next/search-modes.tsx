@@ -156,10 +156,10 @@ const orders = [["distance", "Nearest first"], ["price", "Best price first"]] as
 const commodities: Mode = {
 	id: "commodities", label: "Commodities", icon: "store", near: true, noun: ["market", "markets"],
 	about: "Find where to buy or sell a commodity.",
-	presets: { label: "Often looked for", items: commodityPresets },
+	presets: { label: "Quick picks", items: commodityPresets },
 	fields: [
 		{ key: "side", label: "I want to", main: true, kind: "choice", initial: "buy", options: [["buy", "Buy"], ["sell", "Sell"]] },
-		{ key: "commodity", label: "Commodity", hint: "The full name, for example Gold.", main: true, kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "commodity", required: true, initial: "" },
+		{ key: "commodity", label: "Commodity", hint: "Start typing, then choose a name.", main: true, kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "commodity", required: true, initial: "" },
 		{ key: "min_stock", label: "Minimum stock", kind: "number", min: 0, max: most, integer: true, initial: "1", active: buying },
 		{ key: "min_demand", label: "Minimum demand", kind: "number", min: 0, max: most, integer: true, initial: "1", active: draft => !buying(draft) },
 		{ key: "quantity", label: "Units to sell", hint: "Shows whether demand covers your cargo.", kind: "number", min: 0, integer: true, initial: "", active: draft => !buying(draft) },
@@ -192,7 +192,7 @@ const stations: Mode = {
 		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },
 		{ key: "module_class", label: "Module class", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...Array.from({ length: 9 }, (_, size) => [String(size), String(size)] as const)] },
 		{ key: "module_rating", label: "Module rating", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...[..."ABCDEFGHI"].map(rating => [rating, rating] as const)] },
-		{ key: "ship", label: "Sells ship", hint: "The full name, for example Anaconda.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "ship", initial: "" },
+		{ key: "ship", label: "Sells ship", hint: "Start typing, then choose a name.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "ship", initial: "" },
 		radius, minPad, maxArrival,
 		{ ...maxAge, hint: "Of the lists of what you search for." },
 		carriers("false"), limit,

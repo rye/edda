@@ -11,12 +11,12 @@ import { StationLink } from "./stations";
 const digits = (value: number, most = 2) => value.toLocaleString("en", { maximumFractionDigits: most });
 
 /** The body as it would look, by its class. */
-export function BodyArt({ body, size = "2.75rem" }: { body: Body; size?: string }) {
+export function BodyArt({ body, size = "2.75rem", tight }: { body: Body; size?: string; /** Without room for rings and a glow, which then reach out of it. */ tight?: boolean }) {
 	const star = body.kind === "star";
 	const rings = realRings(body).length > 0;
 	// Giants are larger, and rings need room.
 	const r = star ? 19 : /giant/.test(body.class ?? "") ? rings ? 17 : 24 : rings ? 14 : body.kind === "planet" && (body.radius_km ?? 3000) < 1500 ? 11 : 16;
-	return <svg className={styles.art} viewBox="-36 -36 72 72" width={size} height={size} aria-hidden="true">
+	return <svg className={styles.art} viewBox={tight ? "-19 -19 38 38" : "-36 -36 72 72"} width={size} height={size} aria-hidden="true">
 		{star ? <Star type={body.class ?? "D"} r={r} glow={1.85} /> : body.class ? <Planet kind={body.class} r={r} ring={rings} /> : <circle r={14} fill="none" stroke="var(--line-strong)" strokeWidth="2" strokeDasharray="4 4" />}
 	</svg>;
 }

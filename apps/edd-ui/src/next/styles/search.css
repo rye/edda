@@ -65,7 +65,7 @@
 .search-outdated > p { flex: 1 1 14rem; }
 .search-results { padding: .3rem clamp(.4rem, 1.2vw, 1rem) .6rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large); transition: opacity .2s; }
 .search-results:has(.search-card) { padding: 0; border: 0; background: none; }
-.search-results[data-outdated] { opacity: .45; }
+.search-results[data-outdated] { opacity: .6; }
 .search-results small { display: block; color: var(--muted); font-weight: 400; font-size: .8125rem; }
 .search-name { display: flex; align-items: center; gap: .75rem; }
 .search-name > div { flex: 1 1 8.5rem; }
@@ -76,7 +76,8 @@
 .search-place > a { color: var(--muted); font-size: .8125rem; font-weight: 400; }
 .search-price { white-space: nowrap; }
 .search-price strong { color: var(--accent-strong); font: 700 1.25rem/1.2 var(--display); margin-inline-start: .5rem; }
-.search-genera { display: block; min-width: 9rem; max-width: 16rem; white-space: normal; }
+.search-genera { display: block; max-width: 16rem; white-space: normal; }
+@media (width >= 48rem) { .search-genera { min-width: 9rem; } }
 .search-star { display: inline-flex; align-items: center; gap: .5rem; }
 .search-reasons { margin: 0; padding-inline-start: 1.1em; }
 

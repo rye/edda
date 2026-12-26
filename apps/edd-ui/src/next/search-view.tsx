@@ -142,10 +142,10 @@ export function SearchView() {
 			{request && query.isFetching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
 			{rows.length > 0 && <div className="search-results" data-outdated={outdated || undefined}><Results key={name} mode={mode} values={values} rows={rows} name={name} /></div>}
 			{answered && mode.extra?.(query.data)}
-			{!request && missing && <Empty icon={mode.icon} title={`Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or pick one that others often look for." : "Fill in the form above."}</Empty>}
+			{!request && missing && <Empty icon={mode.icon} title={`Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or choose a quick pick." : "Fill in the form above."}</Empty>}
 		</section>
 		<div className="search-coverage">
-			<p>Coverage is partial: this is only what players have reported, and some of it may be out of date.</p>
+			<p>Based on what players have reported. Prices, services and people may have changed since.</p>
 			{answered && <Limitations answer={query.data as Answer} />}
 		</div>
 	</>;

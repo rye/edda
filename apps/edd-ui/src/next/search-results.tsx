@@ -89,5 +89,5 @@ export function QueryStatus({ mode, values, center, query }: { mode: Mode; value
 
 export function Limitations({ answer }: { answer: Answer }) {
 	const items = Array.isArray(answer.limitations) ? answer.limitations.filter(item => typeof item === "string") : [];
-	return items.length > 0 && <details><summary>Limits of this data</summary><ul>{items.map(item => <li key={item}>{item}</li>)}</ul></details>;
+	return items.length > 0 && <details><summary>About this data</summary><ul>{items.map(item => <li key={item}>{item}</li>)}</ul></details>;
 }

@@ -90,14 +90,11 @@ export function useSystemSelection() {
 	const raw = new URLSearchParams(location.searchStr).get("system");
 	const address = validAddress(raw);
 	const { available, selection, remember } = useContext(DirectoryContext);
-	// The map keeps its own view and selects in place. Elsewhere a selection opens the map.
-	const to = "/explorer";
+	// The map keeps its own view and selects in place. Elsewhere a selection opens the system's page.
 	function select(row?: DirectorySystem) {
 		if (row) remember(row);
-		void router.navigate({
-			to,
-			search: { ...(location.pathname === to ? location.search : {}), system: row?.address },
-		});
+		if (row && location.pathname !== "/explorer") void router.navigate({ to: "/system/$address", params: { address: row.address } });
+		else void router.navigate({ to: "/explorer", search: { ...location.search, system: row?.address } });
 	}
 	const selected = selection?.row.address === address ? selection : undefined;
 	return { available, address, invalid: raw !== null && !address, summary: selected?.row, revision: selected?.revision, select };
@@ -239,7 +236,7 @@ function Stations({ stations }: { stations?: Station[] | null }) {
 	return <details>
 		<summary>Stations · {stations?.length ? number(stations.length) : "Unknown"}</summary>
 		{stations?.length ? <ul className="system-parts">{stations.map(station => <li key={station.id}>
-			{station.name ?? "Unnamed"}<small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
+			<Link to="/station/$id" params={{ id: station.id }}>{station.name ?? "Unnamed"}</Link><small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
 		</li>)}</ul> : <p className="caption">Nobody has reported a station.</p>}
 	</details>;
 }
@@ -274,6 +271,7 @@ export function SystemInspector({ address, summary, record, close }: {
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
 			{validSearchCenter(address) && <p className="controls">
+				<Link to="/system/$address" params={{ address }}>Open system page</Link>
 				<Link to="/search" search={{ mode: "stations", system: address }}>Find stations nearby</Link>
 				<Link to="/search" search={{ system: address }}>Search markets nearby</Link>
 			</p>}

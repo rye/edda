@@ -24,6 +24,12 @@ pub const SECTOR_LY: f64 = 1_280.0;
 const SYSTEM_BITS: u32 = 55;
 /// The largest body ID that fits in a body address.
 pub const MAX_BODY_ID: u16 = 511;
+
+/// Whether a body, barycenter or ring can have this ID.
+#[must_use]
+pub fn is_body_id(id: i16) -> bool {
+	u16::try_from(id).is_ok_and(|id| id <= MAX_BODY_ID)
+}
 /// Bits of the sector number along x, y and z.
 const SECTOR_BITS: [u32; 3] = [7, 6, 7];
 

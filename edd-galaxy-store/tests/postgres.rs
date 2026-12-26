@@ -368,6 +368,105 @@ fn planet(at: &str, class: &str, state: Option<&str>, mass: f64) -> Message {
 	)
 }
 
+/// Messages about one planet on its orbit, with or without its place.
+fn on_orbit(at: &str, mass: Option<f64>, mean_anomaly: Option<f64>) -> Message {
+	eddn(
+		"journal/1",
+		at,
+		&json!({
+			"event": "Scan", "BodyID": 2, "BodyName": format!("{NAME} 1"), "Parents": [{"Star": 0}],
+			"PlanetClass": "Rocky body", "MassEM": mass, "OrbitalPeriod": 86_400.0,
+			"SemiMajorAxis": 1.0e9, "MeanAnomaly": mean_anomaly,
+		}),
+	)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_mean_anomaly_keeps_the_time_of_its_scan() -> Result<()> {
+	const EARLY: &str = "2026-01-01T00:00:00Z";
+	const LATE: &str = "2026-01-02T00:00:00Z";
+	let pg = IsolatedPostgres::start().await?;
+	let place = |at, mean_anomaly| on_orbit(at, Some(0.5), mean_anomaly);
+	let partial = |at, mean_anomaly| on_orbit(at, None, mean_anomaly);
+	let dumped = |at, mean_anomaly: Option<f64>| {
+		record(
+			at,
+			&json!({"parents": [{"Star": 0}], "orbitalPeriod": 1.0, "meanAnomaly": mean_anomaly}),
+		)
+	};
+	for (reports, expected) in [
+		(
+			vec![place(EARLY, Some(10.0)), place(LATE, Some(20.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		// Nobody knows where it was at the later time, or at the earlier one.
+		(
+			vec![place(EARLY, Some(10.0)), place(LATE, None)],
+			(Some(LATE), None),
+		),
+		(
+			vec![place(LATE, Some(20.0)), partial(EARLY, Some(10.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		(
+			vec![place(LATE, None), partial(EARLY, Some(10.0))],
+			(Some(LATE), None),
+		),
+		// The same between a message and a dump, which wrote down its own time.
+		(
+			vec![place(EARLY, Some(10.0)), dumped(LATE, Some(20.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		(
+			vec![dumped(EARLY, Some(10.0)), place(LATE, Some(20.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		(
+			vec![dumped(EARLY, Some(10.0)), place(LATE, None)],
+			(Some(LATE), None),
+		),
+		(
+			vec![place(EARLY, Some(10.0)), dumped(LATE, None)],
+			(Some(LATE), None),
+		),
+		// At the same time the message counts.
+		(
+			vec![dumped(LATE, Some(10.0)), place(LATE, Some(20.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		(
+			vec![dumped(LATE, Some(10.0)), place(LATE, None)],
+			(Some(LATE), None),
+		),
+		// A partial report has a place without a time.
+		(
+			vec![partial(EARLY, Some(10.0)), partial(LATE, None)],
+			(None, Some(10.0)),
+		),
+	] {
+		for reversed in [false, true] {
+			let (_database, mut db, mut writer) = store(&pg).await?;
+			let mut reports = reports.clone();
+			if reversed {
+				reports.reverse();
+			}
+			for report in reports {
+				writer.messages(vec![report]).await?;
+			}
+			let (at, anomaly, period): (Option<String>, Option<f32>, Option<f32>) = sqlx::query_as(
+				"SELECT to_char(scanned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'),
+					mean_anomaly_deg, orbital_period_days FROM galaxy.body WHERE body_id = 2",
+			)
+			.fetch_one(&mut db)
+			.await?;
+			assert_eq!((at.as_deref(), anomaly), expected);
+			assert_eq!(period, Some(1.0));
+		}
+	}
+	Ok(())
+}
+
 async fn values(db: &mut PgConnection) -> Result<Vec<(i64, i16, i32, f32)>> {
 	Ok(
 		sqlx::query_as("SELECT system_address, body_id, value_cr, x FROM galaxy.body_value")

@@ -87,3 +87,82 @@ pub(crate) async fn set_artifact(
 	tx.commit().await?;
 	Ok(())
 }
+
+/// PostgreSQL ends a statement before its client gives up, so an abandoned claim cannot
+/// take a request after the next poll.
+pub(crate) async fn connect_for_requests(url: Option<&str>) -> Result<Connection> {
+	let mut db = super::connect(url).await?;
+	sqlx::query("SELECT pg_catalog.set_config('statement_timeout', '2s', false)")
+		.execute(&mut db)
+		.await?;
+	Ok(db)
+}
+
+/// The request table is an optional operator installation. A worker that does not own it
+/// needs both privileges, since it reads the rows that it changes.
+pub(crate) async fn accepts_requests(db: &mut Connection) -> Result<bool> {
+	Ok(sqlx::query_scalar(
+		"SELECT coalesce(has_table_privilege(request, 'SELECT')
+			AND has_table_privilege(request, 'UPDATE'), false)
+		FROM (SELECT to_regclass('edda_galaxy.spansh_request') AS request) AS relation",
+	)
+	.fetch_one(db)
+	.await?)
+}
+
+/// For a new holder of the lease, before it does anything that can take long.
+pub(crate) async fn interrupt_requests(db: &mut Connection, fence: &Fence) -> Result<()> {
+	let mut tx = db.begin().await?;
+	fence.check(&mut tx).await?;
+	interrupt_running(&mut tx).await?;
+	tx.commit().await?;
+	Ok(())
+}
+
+async fn interrupt_running(db: &mut Connection) -> Result<()> {
+	sqlx::query(
+		"UPDATE edda_galaxy.spansh_request SET outcome='interrupted' WHERE outcome='running'",
+	)
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
+/// Only called while the lease owner is idle. A previous running entry means
+/// the process lost its lease or stopped before recording an outcome.
+pub(crate) async fn take_request(db: &mut Connection, fence: &Fence) -> Result<Option<String>> {
+	let mut tx = db.begin().await?;
+	fence.check(&mut tx).await?;
+	interrupt_running(&mut tx).await?;
+	let tier = sqlx::query_scalar(
+		"UPDATE edda_galaxy.spansh_request SET started_at=clock_timestamp(), outcome='running'
+		WHERE tier = (SELECT tier FROM edda_galaxy.spansh_request
+			WHERE requested_at > clock_timestamp() - interval '15 minutes'
+			AND (started_at IS NULL OR requested_at > started_at)
+			ORDER BY requested_at, tier LIMIT 1 FOR UPDATE SKIP LOCKED)
+		RETURNING tier",
+	)
+	.fetch_optional(&mut *tx)
+	.await?;
+	tx.commit().await?;
+	Ok(tier)
+}
+
+pub(crate) async fn finish_request(
+	db: &mut Connection,
+	fence: &Fence,
+	tier: &str,
+	outcome: &str,
+) -> Result<()> {
+	let mut tx = db.begin().await?;
+	fence.check(&mut tx).await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.spansh_request SET outcome=$2 WHERE tier=$1 AND outcome='running'",
+	)
+	.bind(tier)
+	.bind(outcome)
+	.execute(&mut *tx)
+	.await?;
+	tx.commit().await?;
+	Ok(())
+}

@@ -16,8 +16,10 @@ def check(tmp):
 	repo = tmp / "repo"
 	package = repo / "eddington"
 	package.mkdir(parents=True)
-	for name in (".gitattributes", "SOURCE-REVISION.txt", "eddington/build.rs"):
+	for name in (".gitattributes", "eddington/build.rs"):
 		shutil.copy(ROOT / name, repo / name)
+	# The suite may itself be running from an expanded source archive.
+	(repo / "SOURCE-REVISION.txt").write_text("$Format:%H$\n")
 	(package / "Cargo.toml").write_text(
 		'[package]\nname="revision-check"\nversion="0.1.0"\nedition="2024"\n'
 		'[[bin]]\nname="revision-check"\npath="main.rs"\n'
@@ -31,8 +33,11 @@ def check(tmp):
 		).strip()
 
 	def build(root, expected=None, error=None):
-		result = subprocess.run(["cargo", "run", "--offline"],
-			cwd=root / "eddington", env=env, capture_output=True, text=True)
+		# Resolve the toolchain from the project's mise configuration.
+		result = subprocess.run(
+			["cargo", "run", "--offline", "--manifest-path", root / "eddington/Cargo.toml"],
+			cwd=ROOT, env=env, capture_output=True, text=True
+		)
 		if error:
 			assert result.returncode and error in result.stderr, result
 		else:

@@ -148,3 +148,9 @@ export function gaps(model: SystemModel, { body_count: bodyCount, stations, know
 		...model.drawable && withoutPlace ? [`${count(withoutPlace, "orbit")} shown without the body, whose place is unknown`] : [],
 	];
 }
+
+/** Whether ships can land here, as far as anybody has reported. */
+export const landable = ({ body }: Entry) => body.landable === true;
+/** Whether anybody has reported biological signals, or life itself. */
+export const lifeSigns = ({ body }: Entry) => body.kind !== "star" && surfaceSignals(body).signals.concat(surfaceSignals(body).genera).length > 0
+	&& (body.signals ?? []).some(signal => signal.ring == null && (/^bio/i.test(signal.name) || signal.count == null));

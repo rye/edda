@@ -31,6 +31,17 @@ export type Shown = {
 	readonly visible: Float64Array;
 };
 
+/** Where the flat map has the bodies: across the screen, down it, and their radius in pixels, or NaN if it has none. */
+export type Spots = {
+	readonly at: Float64Array;
+	/** The star that lights each body, or -1. */
+	readonly star: Int32Array;
+	/** Whether the lines of the stars run down the screen. */
+	readonly down: boolean;
+};
+/** How much longer the lens of the flat map is, so that nothing at its edges is seen from the side. */
+const mapLens = 24;
+
 export class Scene {
 	readonly count: number;
 	readonly real: Layout;
@@ -141,6 +152,41 @@ export class Scene {
 			visible[index] = Math.min(this.appears(index, view, real), parent < 0 ? 1 : visible[parent]!);
 		}
 		return view;
+	}
+
+	/**
+	 * Moves what `view` put on the screen toward the places on the flat map. The new
+	 * lens shows everything where it now is, for the same direction of view.
+	 */
+	flatten(view: Lens, { at: spots }: Spots, share: number): Lens {
+		const by = mapLens ** share;
+		const flat = { ...view, distance: view.distance * by, focal: view.focal * by };
+		const { place, screen, size, pixels, visible } = this.shown;
+		for (let index = 0; index < this.count; index++) {
+			const at = index * 3;
+			const [x, y, radius] = [spots[at]!, spots[at + 1]!, spots[at + 2]!];
+			const placed = pixels[index]! > 0;
+			if (!(radius > 0)) {
+				visible[index] = visible[index]! * (1 - share);
+				if (!placed) continue;
+			} else if (placed) {
+				screen[at] = screen[at]! + (x - screen[at]!) * share;
+				screen[at + 1] = screen[at + 1]! + (y - screen[at + 1]!) * share;
+				pixels[index] = pixels[index]! ** (1 - share) * radius ** share;
+				visible[index] = visible[index]! + (1 - visible[index]!) * share;
+			} else {
+				// Nobody knows where it is, but the map has a place for it.
+				[screen[at], screen[at + 1], screen[at + 2]] = [x, y, view.distance];
+				pixels[index] = radius;
+				visible[index] = share;
+			}
+			const depth = flat.distance + (screen[at + 2]! - view.distance) * (1 - share);
+			const [across, high] = [(screen[at]! - flat.cx) * depth / flat.focal, (flat.cy - screen[at + 1]!) * depth / flat.focal];
+			for (let axis = 0; axis < 3; axis++) place[at + axis] = flat.right[axis]! * across + flat.up[axis]! * high + flat.forward[axis]! * (depth - flat.distance);
+			screen[at + 2] = depth;
+			size[index] = pixels[index]! * depth / flat.focal;
+		}
+		return flat;
 	}
 
 	/** How much of a body shows that has this size on the screen. */

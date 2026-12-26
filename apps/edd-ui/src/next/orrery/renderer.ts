@@ -11,7 +11,7 @@ import { cross, length, times, type Lens, type OrreryCamera, type Triple } from 
 import { radiusKm } from "./layout";
 import { lightOf, lookOf, ringLook, starLook, surface, type Color } from "./looks";
 import { eccentricAnomaly } from "./orbits";
-import type { Scene } from "./scene";
+import type { Scene, Spots } from "./scene";
 import {
 	beltFragment, beltRocks, beltVertex, bodyFragment, bodyVertex, downFragment, farStarVertex, finalFragment, glowFragment, glowVertex, gridFragment, hazeFragment,
 	orbitFragment, orbitSegments, orbitVertex, pointFragment, ringFragment, ringSegments, ringVertex, screenVertex, skyFragment, skyVertex, stalkFragment, stalkVertex, upFragment,
@@ -38,6 +38,8 @@ export type Picture = {
 	plane: number;
 	selected: number;
 	hovered: number;
+	/** How far along the way to the flat map, where all light comes from the side of the star and rings show the same tilt. */
+	flat: { share: number; spots?: Spots };
 };
 
 /** At most this many pixels are computed. A larger canvas gets a coarser picture. */
@@ -196,16 +198,12 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			const looks = entries.map(entry => lookOf(entry.body));
 			return {
 				scene, looks, lights: entries.map(entry => entry.kind === "star" ? lightOf(entry.body) : undefined),
-				turned: scene.poles.map(pole => {
-					const flat = cross(pole, Math.abs(pole[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
-					const prime = times(flat, 1 / length(flat));
-					return { prime, side: cross(pole, prime) };
-				}),
+				turned: scene.poles.map(aroundPole),
 				rings: entries.map(({ rings }, index) => new Float32Array(rings.length * 4).fill(looks[index]!.seed)),
 			};
 		};
 
-		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, detail, plane, selected, hovered, ...options }: Picture) => {
+		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, detail, plane, selected, hovered, flat, ...options }: Picture) => {
 			if (gl.isContextLost()) return false;
 			const { width, height, ratio } = drawnPixels(viewport, wanted);
 			if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
@@ -218,7 +216,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			}
 			if (dressed?.scene !== scene) dressed = dress(scene);
 			const { looks, lights, turned, rings } = dressed;
-			const { model, layout, shown: { place, screen, size: sizes, pixels, visible }, poles } = scene;
+			const { model, layout, shown: { place, screen, size: sizes, pixels, visible } } = scene;
+			// Orbits and all that belongs to them are gone before the bodies have moved far.
+			const lines = detail * Math.max(0, 1 - 3.5 * flat.share);
+			const seen = (x: number, y: number, z: number): Triple => [0, 1, 2].map(axis => view.right[axis]! * x + view.up[axis]! * y - view.forward[axis]! * z) as unknown as Triple;
+			const toward = (from: Triple, to: Triple): Triple => {
+				const way = [0, 1, 2].map(axis => from[axis]! + (to[axis]! - from[axis]!) * flat.share) as unknown as Triple;
+				return times(way, 1 / Math.max(length(way), 1e-9));
+			};
+			const side = flat.spots?.down ? seen(-0.3, 0.72, 0.62) : seen(-0.7, 0.34, 0.62);
+			const poleOf = (index: number): Triple => {
+				if (!flat.share) return scene.poles[index]!;
+				const roll = (looks[index]!.seed * 7.7 % 1 - 0.5) * 0.62;
+				const up: Triple = scene.poles[index]!;
+				// Whichever side is nearer to being up, so that nothing turns over on the way.
+				return toward(up[0] * view.up[0] + up[1] * view.up[1] + up[2] * view.up[2] < 0 ? times(up, -1) : up, seen(Math.sin(roll) * 0.96, Math.cos(roll) * 0.96, 0.27));
+			};
 			const { nodes } = model.orrery;
 			const unit = 1 / view.distance;
 			const at = (index: number): Triple => [place[index * 3]! * unit, place[index * 3 + 1]! * unit, place[index * 3 + 2]! * unit];
@@ -267,6 +280,11 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				&& screen[index * 3]! > -reach && screen[index * 3]! < viewport.width + reach && screen[index * 3 + 1]! > -reach && screen[index * 3 + 1]! < viewport.height + reach;
 			const lightOn = (index: number): { light: Triple; shine: Color } => {
 				const source = scene.lightFor(index);
+				if (flat.share > 0) {
+					const star = flat.spots!.star[index]!;
+					const way: Triple = source < 0 || flat.share >= 1 ? side : [0, 1, 2].map(axis => place[source * 3 + axis]! - place[index * 3 + axis]!) as unknown as Triple;
+					return { light: toward(times(way, 1 / Math.max(length(way), 1e-30)), side), shine: lights[star] ?? lights[source] ?? [1, 1, 1] };
+				}
 				if (source < 0) return { light: times(view.forward, -1), shine: [1, 1, 1] };
 				const way = [0, 1, 2].map(axis => place[source * 3 + axis]! - place[index * 3 + axis]!) as unknown as Triple;
 				return { light: times(way, 1 / Math.max(length(way), 1e-30)), shine: lights[source]! };
@@ -274,7 +292,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			const nearest = Array.from({ length: scene.count }, (_, index) => index).filter(index => pixels[index]! > 0 && shareOf(index) > 0.004 && onScreen(index, pixels[index]! * 3 + 40));
 			for (const index of nearest) {
 				const look = looks[index]!;
-				const { light, shine } = lights[index] ? { light: poles[index]!, shine: [1, 1, 1] as Color } : lightOn(index);
+				const { light, shine } = lights[index] ? { light: poleOf(index), shine: [1, 1, 1] as Color } : lightOn(index);
 				gl.uniform3f(body.at("center"), ...at(index));
 				gl.uniform1f(body.at("size"), sizes[index]! * unit);
 				gl.uniform1f(body.at("pixels"), pixels[index]!);
@@ -286,7 +304,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform3f(body.at("air"), ...look.air);
 				gl.uniform3f(body.at("light"), ...light);
 				gl.uniform3f(body.at("shine"), ...shine);
-				gl.uniform3f(body.at("pole"), ...poles[index]!);
+				gl.uniform3f(body.at("pole"), ...poleOf(index));
 				gl.uniform1f(body.at("seed"), look.seed);
 				gl.uniform1f(body.at("rough"), look.rough);
 				gl.uniform1f(body.at("bands"), look.bands);
@@ -305,7 +323,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			}
 			gl.depthMask(false);
 
-			if (options.grid && detail > 0) {
+			if (options.grid && lines > 0) {
 				// The derivative of a point on the plane is exact in the shader, but its place in a cell only here.
 				const { ls, fine } = gridCell(view.distance);
 				const middle = scene.middle(options.camera);
@@ -319,7 +337,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform2f(grid.at("weight"), 0.75 * fine, 1);
 				gl.uniform2fv(grid.at("origin[0]"), cells.flatMap(cell => [middle[0] / cell % 1, middle[1] / cell % 1]));
 				gl.uniform1f(grid.at("reach"), 3);
-				gl.uniform1f(grid.at("share"), detail);
+				gl.uniform1f(grid.at("share"), lines);
 				gl.drawArrays(gl.TRIANGLES, 0, 3);
 			}
 
@@ -328,7 +346,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			let count = 0;
 			for (let index = 0; index < nodes.length; index++) {
 				const node = nodes[index]!;
-				const shows = scene.orbitShows(index, view) * detail;
+				const shows = lines && scene.orbitShows(index, view) * lines;
 				if (shows <= 0.004) continue;
 				const entry = model.entries[index]!;
 				const { axes, eccentricity, parent } = node;
@@ -354,7 +372,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.bindVertexArray(empty);
 			}
 
-			if (options.stalks && detail > 0) {
+			if (options.stalks && lines > 0) {
 				if (stalkData.length < scene.count * stalkFloats) stalkData = new Float32Array(scene.count * stalkFloats);
 				let standing = 0;
 				for (const index of nearest) {
@@ -376,7 +394,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 
 			// Belts and rings, the farthest first.
 			for (const { index, belts } of model.entries) {
-				if (!belts.length || Number.isNaN(place[index * 3]) || detail <= 0) continue;
+				if (!belts.length || Number.isNaN(place[index * 3]) || lines <= 0) continue;
 				belts.forEach((one, number) => {
 					const by = layout.belt[index]![number]! * unit / kmPerAu;
 					const outer = one.outer_radius_km! * by;
@@ -387,14 +405,14 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 					begin(belt);
 					add();
 					gl.uniform3f(belt.at("center"), ...at(index));
-					gl.uniform3f(belt.at("pole"), ...poles[index]!);
+					gl.uniform3f(belt.at("pole"), ...scene.poles[index]!);
 					gl.uniform3f(belt.at("prime"), ...turned[index]!.prime);
 					gl.uniform3f(belt.at("side"), ...turned[index]!.side);
 					gl.uniform3f(belt.at("tint"), ...ringLook(one.class)[1]);
 					gl.uniform2f(belt.at("span"), inner, outer);
 					gl.uniform1f(belt.at("seed"), looks[index]!.seed * 0.5 + number * 0.1);
 					gl.uniform1f(belt.at("ratio"), ratio);
-					gl.uniform1f(belt.at("share"), detail * Math.min(1, reach / 60 - 0.2));
+					gl.uniform1f(belt.at("share"), lines * Math.min(1, reach / 60 - 0.2));
 					gl.drawArrays(gl.POINTS, 0, beltRocks);
 				});
 			}
@@ -405,12 +423,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				cover();
 				for (const index of ringed) {
 					const { light, shine } = lightOn(index);
-					const { prime, side } = turned[index]!;
+					const pole = poleOf(index);
+					const { prime, side } = flat.share ? aroundPole(pole) : turned[index]!;
 					gl.uniform3f(ring.at("center"), ...at(index));
 					gl.uniform1f(ring.at("size"), sizes[index]! * unit);
 					gl.uniform3f(ring.at("prime"), ...prime);
 					gl.uniform3f(ring.at("side"), ...side);
-					gl.uniform3f(ring.at("pole"), ...poles[index]!);
+					gl.uniform3f(ring.at("pole"), ...pole);
 					gl.uniform3f(ring.at("light"), ...light);
 					gl.uniform3f(ring.at("shine"), ...shine);
 					gl.uniform1f(ring.at("share"), shareOf(index));
@@ -489,6 +508,13 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 	}
 }
 export type Renderer = NonNullable<ReturnType<typeof createRenderer>>;
+
+/** Two directions in the plane that a body turns in. */
+function aroundPole(pole: Triple) {
+	const flat = cross(pole, Math.abs(pole[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
+	const prime = times(flat, 1 / length(flat));
+	return { prime, side: cross(pole, prime) };
+}
 
 /** From where to where a ring reaches, in drawn radii of its body. */
 function ringSpan(scene: Scene, index: number, inner: number, outer: number): [number, number] {

@@ -11,7 +11,8 @@ import { approachFactor, leaveFactor, mixAt } from "./handoff";
 import { placeLabels, type Label, type LabelRequest } from "./labels";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
-import { Scene } from "./scene";
+import type { Chart } from "./map-layout";
+import { Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, stillMotion, usualOptions, type Clock, type Options } from "./settings";
 import { hostOf, type SystemModel } from "./system";
 
@@ -19,6 +20,8 @@ import { hostOf, type SystemModel } from "./system";
 export type Insets = { left: number; top: number; right: number; bottom: number };
 /** The way from or to the galaxy map: how far along, and where that map shows the star. */
 export type Approach = { share: number; star?: ScreenPoint };
+/** What to multiply places on the flat map by, and then to move them by, for their pixels on the canvas. */
+export type MapView = { x: number; y: number; zoom: number };
 export type Report = {
 	/** The size of a cell of the grid, in light-seconds. */
 	cell: number;
@@ -37,6 +40,7 @@ export type Events = {
 const clickReach = 5;
 const morphMs = 900;
 const appearMs = 700;
+const flattenMs = 850;
 const idleMs = 400;
 const reportMs = 200;
 const labelFade = 8;
@@ -61,8 +65,10 @@ export class Engine {
 	private morph = { from: 1, to: 1, start: 0 };
 	private squeeze = 1;
 	private appeared = 0;
-	/** From 0 for the flat map, which hides everything, to 1. */
+	/** From 0 for the flat map to 1 for the orrery. */
 	private open = { now: 1, to: 1 };
+	private map: { chart: Chart; view: MapView } | undefined;
+	private spots: Spots | undefined;
 	private clock: Clock = { time: Date.now(), rate: 1, playing: true };
 	private frame = 0;
 	private timer = 0;
@@ -175,11 +181,34 @@ export class Engine {
 		this.draw();
 	}
 
-	/** Hides the orrery behind the flat map, or shows it again. */
+	/** Moves the bodies to their places on the flat map, or back onto their orbits. */
 	setOpen(open: boolean) {
 		this.open.to = open ? 1 : 0;
-		if (stillMotion()) this.open.now = this.open.to;
+		// Nothing moves that nobody has seen yet.
+		if (stillMotion() || !this.view) this.open.now = this.open.to;
 		this.draw();
+	}
+
+	/** Where the flat map is, for the pictures of the bodies on it. `now` is for a picture that belongs to this frame. */
+	setMap(chart: Chart, view: MapView, now?: number) {
+		this.map = { chart, view };
+		if (now === undefined || !this.scene) return this.draw();
+		window.cancelAnimationFrame(this.frame);
+		this.frame = 0;
+		this.paint(now);
+	}
+
+	private spotsOf(scene: Scene): Spots | undefined {
+		if (!this.map) return undefined;
+		const { chart: { bodies, down }, view: { x, y, zoom: by } } = this.map;
+		if (this.spots?.star.length !== scene.count) this.spots = undefined;
+		const { at, star } = this.spots ?? { at: new Float64Array(scene.count * 3), star: new Int32Array(scene.count) };
+		at.fill(NaN);
+		for (const body of bodies.values()) {
+			at.set([body.x * by + x, body.y * by + y, body.r * by], body.index * 3);
+			star[body.index] = body.star;
+		}
+		return this.spots = { at, star, down };
 	}
 
 	setApproach(approach: Approach, direction?: { yaw: number; pitch: number }) {
@@ -459,7 +488,7 @@ export class Engine {
 			moving = true;
 		}
 		if (this.open.now !== this.open.to) {
-			this.open.now = clamp(this.open.now + Math.sign(this.open.to - this.open.now) * Math.max(elapsed, 8) / 320, 0, 1);
+			this.open.now = clamp(this.open.now + Math.sign(this.open.to - this.open.now) * clamp(elapsed, 8, 50) / flattenMs, 0, 1);
 			moving = true;
 		}
 		if (this.appeared < appearMs) {
@@ -481,15 +510,20 @@ export class Engine {
 			const by = clamp((share - 0.3) / 0.7, 0, 1) ** 2;
 			middle = { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
 		}
-		const view = scene.view(camera, this.viewport, middle);
+		let view = scene.view(camera, this.viewport, middle);
+		// On the way to the galaxy the bodies leave the map for their orbits.
+		const spots = this.open.now < 1 ? this.spotsOf(scene) : undefined;
+		const eased = this.open.now * this.open.now * (3 - 2 * this.open.now);
+		const flat = spots ? (1 - eased) * clamp((share - 0.45) / 0.55, 0, 1) ** 2 : 0;
+		if (flat > 0) view = scene.flatten(view, spots!, flat);
 		this.view = view;
 		const appear = Math.min(1, this.appeared / appearMs);
-		const detail = mix.detail * this.open.now * appear;
+		const detail = mix.detail * appear;
 		const host = hostOf(scene.model, camera.focus);
 		const ground = scene.placeOf(host) ?? none;
 		const drawn = renderer.draw({
 			scene, camera, view, viewport: this.viewport, ratio: this.ratio, time: clock.time,
-			backdrop: mix.backdrop, star: mix.star * this.open.now, detail,
+			backdrop: mix.backdrop * (1 - flat), star: mix.star, detail, flat: { share: flat, spots },
 			grid: this.options.grid, measured: this.squeeze < 0.02, stalks: this.options.stalks,
 			plane: ground[2] - scene.middle(camera)[2], selected: this.selected, hovered: this.hovered,
 		});
@@ -498,13 +532,13 @@ export class Engine {
 			this.events.lost();
 			return;
 		}
-		if (this.write(scene, view, detail, elapsed)) moving = true;
+		if (this.write(scene, view, detail * Math.max(0, 1 - 4 * flat), elapsed)) moving = true;
 		if (now - this.reported > reportMs || !moving) {
 			this.reported = now;
 			this.events.report({ cell: gridCell(view.distance).ls * 10, clock: { ...clock } });
 		}
 		if (moving) this.draw();
-		else if (clock.playing) this.timer = window.setTimeout(() => this.draw(), idleMs);
+		else if (clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
 	}
 
 	/** Gets the graphics card ready while nobody sees it, so that the way into the system doesn't start with a pause. */
@@ -515,7 +549,7 @@ export class Engine {
 		const camera = { ...this.camera, focus: this.home, offset: none, distance: this.whole };
 		renderer.draw({
 			scene, camera, view: scene.view(camera, this.viewport, this.center), viewport: this.viewport, ratio: this.ratio, time: this.clock.time,
-			backdrop: 1, star: 1, detail: 1, grid: true, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1,
+			backdrop: 1, star: 1, detail: 1, grid: true, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
 		});
 	}
 

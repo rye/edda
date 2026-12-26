@@ -8,7 +8,7 @@ use crate::{
 		Stock, SystemReport, Time, Unmapped, is_plausible_time, parse_time, ring_ordinal,
 	},
 	source::{Pairs, Text, source},
-	units::{METERS_PER_SUN_RADIUS, on_grid, real},
+	units::{METERS_PER_SUN_RADIUS, SECONDS_PER_DAY, on_grid, real},
 	vocabulary::{
 		ALLEGIANCE, ATMOSPHERE, BODY_CLASS, BODY_SIGNAL, COMMODITY, Code, DOCKING_ACCESS, ECONOMY,
 		FACTION_STATE, GAS, GOVERNMENT, LUMINOSITY, MATERIAL, MODULE, POWER, POWER_STATE, RESERVE,
@@ -467,7 +467,7 @@ fn body(
 		.map(|signals| read_signals(signals, "signals.", observed_at, left))
 		.transpose()
 		.with_context(context)?;
-	let scan = scan(raw, kind, observed_at, left);
+	let scan = scan(raw, kind, observed_at, left).with_context(context)?;
 	let found = report.bodies.entry(id).or_default();
 	*found = BodyReport {
 		kind: kind.or(found.kind),
@@ -489,8 +489,9 @@ fn scan(
 	kind: Option<BodyKind>,
 	observed_at: Time,
 	left: &mut Leftovers<'_>,
-) -> Scan {
+) -> Result<Scan> {
 	let mut scan = Scan::new(observed_at);
+	let mean_anomaly = mean_anomaly(&raw, observed_at)?;
 	// Spansh writes `null` both for no atmosphere and for one whose name it does
 	// not know, and then it still lists the gases.
 	let airless = raw.gases.is_none() && raw.nulls.contains(&"atmosphereType");
@@ -521,7 +522,7 @@ fn scan(
 		inclination_deg: raw.inclination.map(real),
 		periapsis_deg: raw.periapsis.map(real),
 		ascending_node_deg: raw.ascending_node.map(real),
-		mean_anomaly_deg: raw.mean_anomaly.map(real),
+		mean_anomaly_deg: mean_anomaly.map(real),
 	};
 	scan.rotation_days = raw.rotation.map(real);
 	scan.axial_tilt_deg = raw.axial_tilt.map(|tilt| real(tilt.to_degrees()));
@@ -564,7 +565,24 @@ fn scan(
 	if scan.complete && kind == Some(BodyKind::Planet) {
 		scan.volcanism.get_or_insert(Code::Known(0));
 	}
-	scan
+	Ok(scan)
+}
+
+/// The mean anomaly at the time of the scan. Spansh can know it from an earlier
+/// time than the other facts, and the body has moved on since then.
+fn mean_anomaly(raw: &Body<'_>, observed_at: Time) -> Result<Option<f64>> {
+	let Some(then) = raw.mean_anomaly else {
+		return Ok(None);
+	};
+	let known_at = field_time(raw.times.as_ref(), &["meanAnomaly"], observed_at)?;
+	if known_at == observed_at {
+		return Ok(Some(then));
+	}
+	// Without a period nobody can say where the body went.
+	Ok(raw.period.filter(|&period| period != 0.0).map(|period| {
+		let days = (observed_at - known_at).as_seconds_f64() / SECONDS_PER_DAY;
+		(then + 360.0 * (days / period).fract()).rem_euclid(360.0)
+	}))
 }
 
 /// Sorts percentages by name into their columns.

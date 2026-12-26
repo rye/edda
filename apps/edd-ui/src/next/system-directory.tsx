@@ -33,6 +33,8 @@ type SystemRecord = DirectorySystem & {
 	allegiance?: string | null;
 	/** How many stars, planets and moons the game counts. */
 	body_count?: number | null;
+	/** How many stations there are. The list ends after the first 1,000. */
+	known_stations?: number | null;
 	stations?: Station[] | null;
 	bodies?: Body[] | null;
 };
@@ -247,9 +249,10 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 	</div>;
 }
 
-function Stations({ stations }: { stations?: Station[] | null }) {
+function Stations({ stations, total }: { stations?: Station[] | null; total?: number | null }) {
 	return <details>
-		<summary>Stations · {stations?.length ? number(stations.length) : "Unknown"}</summary>
+		<summary>Stations · {!stations?.length ? "Unknown" : total != null && stations.length < total ?
+			`${number(stations.length)} of ${number(total)}` : number(stations.length)}</summary>
 		{stations?.length ? <ul className="system-parts">{stations.map(station => <li key={station.id}>
 			{station.name ?? "Unnamed"}<small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
 		</li>)}</ul> : <p className="caption">Nobody has reported a station.</p>}
@@ -299,7 +302,7 @@ export function SystemInspector({ address, summary, record, close }: {
 			{record.isPending && <p role="status">Loading system details…</p>}
 			{record.error && <p role="status">{failure(record.error)} <button type="button" onClick={() => void record.refetch()}>Retry</button></p>}
 			{data && <div className="system-sections">
-				<Stations stations={data.stations} />
+				<Stations stations={data.stations} total={data.known_stations} />
 				<Bodies bodies={data.bodies ?? []} total={data.body_count} />
 			</div>}
 		</> : <p role="status">Invalid system address.</p>}

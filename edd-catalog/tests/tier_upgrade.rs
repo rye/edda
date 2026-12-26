@@ -12,6 +12,7 @@ use edd_search::{MaterialQuery, search_material, search_material_query};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
+use std::time::Duration;
 
 /// Reproduce the old read-view shape on generated data, without modifying any
 /// checked-in migration or touching an external database. Unknown legacy hashes
@@ -119,7 +120,7 @@ async fn upgrade_fences_old_queries_and_guards_without_guessing_legacy_equivalen
 		&[SystemId::new(id)?],
 		retention::EvictionTier::BodyMaterials,
 		100,
-		60,
+		Duration::from_mins(1),
 	)
 	.await?;
 	edd_catalog::migrate(&mut db).await?;

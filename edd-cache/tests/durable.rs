@@ -15,6 +15,7 @@ use edd_ingestion::WorkOutcome;
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::Connection;
+use std::time::Duration;
 
 async fn complete_work(db: &mut sqlx::PgConnection, worker: &str) -> Result<()> {
 	let outcome = edd_ingestion::run_one(db, worker).await?;
@@ -170,10 +171,10 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 		"admission launched public merges or source preparation"
 	);
 	sqlx::query("UPDATE edda_cache.demand SET expires_at=clock_timestamp()-interval '2 hours' WHERE state='expired'").execute(&mut db).await?;
-	let dry = edd_cache::prune_demands(&mut db, 3600, 100, true).await?;
-	ensure!(dry["removed"] == 0 && dry["candidate_demand_ids"].as_array().unwrap().len() == 1);
+	let dry = edd_cache::prune_demands(&mut db, Duration::from_hours(1), 100, true).await?;
+	ensure!(dry.len() == 1);
 	let history = count(&mut db, "SELECT count(*) FROM edda_ingestion.work").await?;
-	ensure!(edd_cache::prune_demands(&mut db, 3600, 100, false).await?["removed"] == 1);
+	ensure!(edd_cache::prune_demands(&mut db, Duration::from_hours(1), 100, false).await? == dry);
 	ensure!(
 		count(&mut db, "SELECT count(*) FROM edda_ingestion.work").await? == history
 			&& status(&mut db).await?["active_demands"] == 1,

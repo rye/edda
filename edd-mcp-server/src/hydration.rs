@@ -1,5 +1,5 @@
 //! Optional post-query intent. Its short deadline never discards a usable result.
-use edd_cache_client::{DemandClient, DemandReceipt, DemandStatus, request_for};
+use edd_cache_client::{DemandClient, DemandReceipt, DemandStatus, Refusal, request_for};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,19 +20,19 @@ impl Hydration {
 					.await
 					.unwrap_or_else(|_| DemandReceipt::unavailable())
 			}
-			Err(_) => DemandReceipt::rejected("unavailable", "invalid_hydration_suggestion"),
+			Err(_) => DemandReceipt::refused(Refusal::Unavailable, "invalid_hydration_suggestion"),
 		}
 	}
 }
 pub(crate) async fn finish(mut value: Value, enabled: bool, service: Option<&Hydration>) -> Value {
 	let receipt = if !enabled {
-		DemandReceipt::rejected("unavailable", "not_requested")
+		DemandReceipt::refused(Refusal::Unavailable, "not_requested")
 	} else if value["query_executed"] == false {
-		DemandReceipt::rejected("unavailable", "center_unresolved")
+		DemandReceipt::refused(Refusal::Unavailable, "center_unresolved")
 	} else if let Some(service) = service {
 		service.submit(&value).await
 	} else {
-		DemandReceipt::rejected("unavailable", "controller_not_configured")
+		DemandReceipt::refused(Refusal::Unavailable, "controller_not_configured")
 	};
 	// The result/coverage was fixed before admission; intent is not data availability.
 	value["hydration"] = serde_json::to_value(receipt).expect("wire receipt serialization");

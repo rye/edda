@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-pub use edd_cache_client::{DemandReceipt, DemandRequest};
+pub use edd_cache_client::{DemandReceipt, DemandRequest, Refusal};
 use edd_domain::CommanderId;
 use serde::{Deserialize, Serialize};
 

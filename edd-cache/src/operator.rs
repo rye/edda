@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{fs::File, io::Read, path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone, ValueEnum)]
 pub enum Tier {
@@ -121,7 +121,18 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			older_than_seconds,
 			limit,
 			execute,
-		} => crate::prune_demands(db, older_than_seconds, limit, !execute).await,
+		} => {
+			let older_than = Duration::from_secs(older_than_seconds.into());
+			let ids = crate::prune_demands(db, older_than, limit, !execute).await?;
+			Ok(json!({
+				"dry_run": !execute,
+				"candidate_demand_ids": ids,
+				"removed": if execute { ids.len() } else { 0 },
+				"minimum_age_seconds": older_than_seconds,
+				"limit": limit,
+				"job_and_catalog_history_preserved": true,
+			}))
+		}
 		Command::Interest { projection_file } => {
 			crate::update_interest(db, &serde_json::from_value(read_json(projection_file)?)?).await
 		}
@@ -132,7 +143,9 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			crate::interest_reconciliations(db, limit).await
 		}
 		Command::Pin { system_id, remove } => {
-			crate::set_pin(db, edd_domain::SystemId::new(system_id)?, !remove).await
+			let changed =
+				crate::set_pin(db, edd_domain::SystemId::new(system_id)?, !remove).await?;
+			Ok(json!({"system_id": system_id, "pinned": !remove, "changed": changed}))
 		}
 		Command::Tick => crate::tick(db).await,
 		Command::Plan {

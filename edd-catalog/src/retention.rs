@@ -4,6 +4,7 @@ use anyhow::{Result, ensure};
 use edd_domain::SystemId;
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, PgConnection, Postgres, Transaction, types::Json};
+use std::time::Duration;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,14 +172,15 @@ pub async fn plan_eviction(
 	systems: &[SystemId],
 	tier: EvictionTier,
 	max_rows: u32,
-	valid_seconds: u32,
+	valid_for: Duration,
 ) -> Result<EvictionPlan> {
 	ensure!(
 		!systems.is_empty() && systems.len() <= 100,
 		"eviction plan requires 1..100 systems"
 	);
 	ensure!(
-		(1..=250_000).contains(&max_rows) && (1..=300).contains(&valid_seconds),
+		(1..=250_000).contains(&max_rows)
+			&& (Duration::from_secs(1)..=Duration::from_mins(5)).contains(&valid_for),
 		"invalid bounded eviction plan"
 	);
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
@@ -188,7 +190,7 @@ pub async fn plan_eviction(
 		.bind(systems.iter().map(|s| s.get()).collect::<Vec<_>>())
 		.bind(tier.as_str())
 		.bind(i32::try_from(max_rows)?)
-		.bind(i32::try_from(valid_seconds)?)
+		.bind(i32::try_from(valid_for.as_secs())?)
 		.fetch_one(&mut *tx)
 		.await?;
 	tx.commit().await?;
@@ -219,12 +221,13 @@ pub async fn execute_eviction(
 /// Returns an error if the age or row limit is out of range, or the database query fails.
 pub async fn prune_plan_history(
 	db: &mut PgConnection,
-	min_age_seconds: u32,
+	min_age: Duration,
 	limit: u32,
 	dry_run: bool,
 ) -> Result<PlanPrune> {
 	ensure!(
-		(3600..=30 * 86400).contains(&min_age_seconds) && (1..=256).contains(&limit),
+		(Duration::from_hours(1)..=Duration::from_hours(30 * 24)).contains(&min_age)
+			&& (1..=256).contains(&limit),
 		"invalid bounded plan-history prune"
 	);
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
@@ -236,7 +239,7 @@ pub async fn prune_plan_history(
 	}
 	bounded(&mut tx).await?;
 	let Json(prune) = sqlx::query_scalar("SELECT edda_retention.prune_plan_history($1,$2,$3)")
-		.bind(i32::try_from(min_age_seconds)?)
+		.bind(i32::try_from(min_age.as_secs())?)
 		.bind(i32::try_from(limit)?)
 		.bind(dry_run)
 		.fetch_one(&mut *tx)

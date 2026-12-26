@@ -109,24 +109,36 @@ impl DemandReceipt {
 	}
 	#[must_use]
 	pub fn unavailable() -> Self {
-		Self {
-			status: "unavailable".into(),
-			demand_id: None,
-			expires_at: None,
-			reason: "demand_store_unavailable".into(),
-			phase: None,
-			admitted_systems: 0,
-		}
+		Self::refused(Refusal::Unavailable, "demand_store_unavailable")
 	}
 	#[must_use]
-	pub fn rejected(status: &str, reason: &str) -> Self {
+	pub fn refused(refusal: Refusal, reason: &str) -> Self {
 		Self {
-			status: status.into(),
+			status: refusal.status().into(),
 			demand_id: None,
 			expires_at: None,
 			reason: reason.into(),
 			phase: None,
 			admitted_systems: 0,
+		}
+	}
+}
+
+/// Why a demand was not admitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+	/// The policy has no room for it, or it contradicts an earlier demand.
+	Budget,
+	RateLimited,
+	/// Nobody could decide about it.
+	Unavailable,
+}
+impl Refusal {
+	fn status(self) -> &'static str {
+		match self {
+			Self::Budget => "rejected_budget",
+			Self::RateLimited => "rate_limited",
+			Self::Unavailable => "unavailable",
 		}
 	}
 }

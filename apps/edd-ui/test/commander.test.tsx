@@ -114,6 +114,25 @@ test("missing journal entries are said once, in one line", async () => {
 	expect(page.text().match(/Some entries are missing, so a few facts may be out of date\./g)).toHaveLength(1);
 });
 
+test("lists that were cleared for another commander are unknown, not empty", async () => {
+	const cleared = (reads: CommanderReads) => {
+		reads.factions.page.rows = []; reads.factions.coverage.reports_may_be_missing = true;
+		reads.engineers.engineers = []; reads.engineers.last_listed = null; reads.engineers.coverage.may_be_outdated = true;
+		reads.wealth.page.rows = reads.wealth.page.rows.slice(0, 1).map(row => ({ ...row, credits: null, credits_source: null }));
+	};
+	for (const [view, known, unknown] of [["reputation", "No factions yet", "Your factions are not known"], ["engineers", "No engineers yet", "Your engineers are not known"]] as const) {
+		const page = await open(`?tab=ranks&view=${view}`, cleared);
+		expect(page.text()).toContain(unknown);
+		expect(page.text()).not.toContain(known);
+		await page.close();
+	}
+	page = undefined;
+	// A game start that did not say the credits draws none, and keeps the rest of the page.
+	const overview = await open("", cleared);
+	expect(overview.text()).toContain("Balance");
+	expect(overview.text()).not.toMatch(/(?<![\d.,])0 Cr/);
+});
+
 test("the system leads to the map and to the stations around it from every section that names it", async () => {
 	const { system_address: address } = richCommander.context.confirmed_location!;
 	for (const search of ["", "?tab=exploration", "?tab=travel"]) {

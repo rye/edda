@@ -7,7 +7,7 @@ import {
 import styles from "./commander.module.css";
 import { Loaded, Trust } from "./parts";
 import { useRead } from "./reads";
-import { careerOf, careerShare, count, plural, sentence, short, span } from "./words";
+import { careerOf, careerShare, count, mayBeIncomplete, plural, sentence, short, span } from "./words";
 
 export interface CareerRank { career: Career; label: string; rank: number; name: string; progress: number | null }
 const known = (ranks: readonly RankRow[] = []) => ranks.flatMap(({ kind, rank, name, progress_percent }): CareerRank[] => {
@@ -95,7 +95,7 @@ function Reputation({ ranks }: { ranks: ReturnType<typeof useRead<"ranks">> }) {
 				{rows.length > 8 && <div className={styles.find}><Field label="Find a faction" hint={query ? `${found.length} of ${plural(rows.length, "faction")}` : `${plural(rows.length, "faction")}`}>
 					<input type="search" value={find} onChange={event => setFind(event.target.value)} /></Field></div>}
 				<Table label="Minor factions" columns={factionColumns} rows={found} rowKey={row => row.faction} limit={25}
-					empty={<Empty title={query ? "No faction has that in its name" : "No factions yet"} icon="users">{!query && "They appear when you arrive in a system with people."}</Empty>} />
+					empty={<Empty title={query ? "No faction has that in its name" : mayBeIncomplete(factions.data) ? "Your factions are not known" : "No factions yet"} icon="users">{!query && "They appear when you arrive in a system with people."}</Empty>} />
 			</>}</Loaded>
 		</Panel>
 	</>;
@@ -109,8 +109,8 @@ function EngineerList() {
 	const read = useRead("engineers");
 	return <>
 		<Trust of={{ "your engineers": read }} />
-		<Loaded read={read} lines={8}>{({ engineers }) => engineers.length ? <Grid min="15rem">
-			{engineers.toSorted((a, b) => stepOf(a) - stepOf(b) || Number(b.grade ?? 0) - Number(a.grade ?? 0) || a.name.localeCompare(b.name)).map(engineer => {
+		<Loaded read={read} lines={8}>{data => data.engineers.length ? <Grid min="15rem">
+			{data.engineers.toSorted((a, b) => stepOf(a) - stepOf(b) || Number(b.grade ?? 0) - Number(a.grade ?? 0) || a.name.localeCompare(b.name)).map(engineer => {
 				const grade = Number(engineer.grade ?? 0);
 				return <Panel key={engineer.name} className={styles.engineer}>
 					<header><h2>{engineer.name}</h2><Badge tone={stepTones[stepOf(engineer)]}>{engineer.progress ?? "Unknown"}</Badge></header>
@@ -118,7 +118,7 @@ function EngineerList() {
 					{grade > 0 && grade < 5 && engineer.next_grade_percent !== null && <Meter label={`To grade ${grade + 1}`} value={Number(engineer.next_grade_percent)} />}
 				</Panel>;
 			})}
-		</Grid> : <Empty title="No engineers yet" icon="wrench">The game lists them when it starts. One that it never named does not show here.</Empty>}</Loaded>
+		</Grid> : <Empty title={mayBeIncomplete(data) ? "Your engineers are not known" : "No engineers yet"} icon="wrench">The game lists them when it starts. One that it never named does not show here.</Empty>}</Loaded>
 	</>;
 }
 

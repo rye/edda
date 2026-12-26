@@ -12,6 +12,7 @@
 .frame time { white-space: nowrap; }
 
 .trust { color: var(--muted); font-size: var(--text-small); }
+header .trust { font-size: inherit; }
 .quiet { color: var(--muted); }
 .best { display: inline-flex; align-items: center; gap: .8rem; font: 700 1.375rem/1.1 var(--display); --icon-gap: #0f0803; }
 .best small { display: block; margin-top: .25rem; color: var(--soft); font: 500 .9375rem/1.2 var(--font); }

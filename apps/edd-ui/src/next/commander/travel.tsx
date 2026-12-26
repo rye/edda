@@ -48,7 +48,7 @@ function Recent({ profile, context }: { profile: ReturnType<typeof useRead<"prof
 	const address = usable(context.data?.confirmed_location?.system_address);
 	return <>
 		<Trust of={{ "your lifetime totals": profile, "your location": context, "your last arrival": survey, "your past missions": ended, "your power": powerplay, "your community goals": goals, "your ships": ships, "your game starts": wealth }} />
-		<Dated of={profile.data?.totals_source} says="The totals above are from the game's start" />
+		<Dated of={profile.data?.totals_source} says="The totals above are from your last game start," />
 		<Panel title="Recent" actions={address && <span className={styles.tags}><SystemLinks address={address} /></span>}>
 			{list.length ? <><ol className={styles.timeline}>{list.slice(0, 15).map(({ at, icon, title, detail }, index) => <li key={`${at} ${index}`}><Icon name={icon} /><div><strong>{title}</strong>{detail && <span>{detail}</span>}</div><Ago time={new Date(at)} /></li>)}</ol>
 				{failed && <p className={styles.quiet}>This is not all of it, because a part could not be loaded.</p>}</>

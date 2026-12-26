@@ -6,6 +6,7 @@ import {
 import { sessionContext } from "./access";
 import { validAddress as validSearchCenter } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
+import type { Body, Station, SystemRecord } from "./places/api";
 import { observedTime } from "./ui/time";
 import { words } from "./words";
 
@@ -22,19 +23,6 @@ type DirectoryAnswer = {
 	systems: DirectorySystem[];
 	/** False if more systems match, or the server ran out of time before it had looked everywhere. */
 	search_complete: boolean;
-};
-
-type Station = { id: string; name?: string | null; type?: string | null; updated_at?: string | null };
-/** A star, planet or moon. Barycenters are in the list too, because other bodies orbit them. */
-type Body = { body_id: number; name?: string; kind?: string; class?: string; scanned_at?: string };
-/** A system with everything that was reported about it. Null is what nobody reported. */
-type SystemRecord = DirectorySystem & {
-	population?: number | null;
-	allegiance?: string | null;
-	/** How many stars, planets and moons the game counts. */
-	body_count?: number | null;
-	stations?: Station[] | null;
-	bodies?: Body[] | null;
 };
 
 export type MapCell = {

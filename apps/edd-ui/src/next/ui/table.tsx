@@ -30,12 +30,14 @@ export interface Column<Row> {
  * Rows to read and to sort. The first column names the row. Keep `columns` outside the
  * component or memoize them. On a phone, `narrow="cards"` stacks the cells of each row.
  */
-export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort, narrow = "cards", limit = 100, empty }: {
+export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort, narrow = "cards", limit = 100, empty, onActive }: {
 	label: string; columns: readonly Column<Row>[]; rows: readonly Row[]; rowKey: (row: Row) => string;
 	/** The first sort: a column's ID, and `true` for high to low. Without it, rows keep their order. */
 	sort?: [id: string, descending?: boolean]; narrow?: "cards" | "scroll";
 	/** Rows to show before someone asks for more. */
 	limit?: number; empty?: ReactNode;
+	/** The row under the pointer or with the focus, and undefined once there is none. It must not matter to those who have no pointer. */
+	onActive?: (row?: Row) => void;
 }) {
 	const [shown, setShown] = useState(limit);
 	const definitions = useMemo(() => columns.map(({ id, value, descending }): ColumnDef<typeof features, Row> => ({
@@ -61,7 +63,9 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 							{label}<Icon name={direction ? "chevron-up" : "sort"} size="1em" /></button> : label}
 					</th>;
 				})}</tr></thead>
-				<tbody>{sorted.slice(0, shown).map(row => <tr key={row.id}>{columns.map((column, index) => {
+				<tbody>{sorted.slice(0, shown).map(row => <tr key={row.id} {...onActive && {
+					onPointerEnter: () => onActive(row.original), onPointerLeave: () => onActive(), onFocus: () => onActive(row.original), onBlur: () => onActive(),
+				}}>{columns.map((column, index) => {
 					const content = column.cell ? column.cell(row.original) : column.value?.(row.original);
 					const Cell = index ? "td" : "th";
 					return <Cell key={column.id} scope={index ? undefined : "row"} data-label={column.label}

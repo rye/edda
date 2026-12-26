@@ -1,0 +1,30 @@
+.cards { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr)); }
+.card {
+	position: relative; display: grid; align-content: start; gap: .9rem; min-width: 0; padding: 1.1rem 1.15rem .9rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large);
+	transition: background-color .15s, border-color .15s;
+}
+.card:hover { background: var(--raised); border-color: var(--accent); }
+.card header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .8rem; color: var(--accent); }
+.card h3 { font: 700 1.25rem/1.2 var(--display); color: var(--text); overflow-wrap: anywhere; }
+.card header small { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; color: var(--soft); font-size: .875rem; }
+/* The link covers the card. */
+.cover { text-decoration: none; }
+.cover::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-large); }
+.cover:focus-visible { outline: none; }
+.cover:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+.far { color: var(--text); font: 700 1.125rem/1.4 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.services { display: grid; grid-template-columns: repeat(12, minmax(0, 1.85rem)); gap: .25rem; min-width: 12.5rem; }
+.services > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--accent-strong); font-size: .9rem; }
+.services > [data-off] { border-color: transparent; color: var(--line-strong); opacity: .7; }
+.card footer { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; padding-top: .7rem; border-top: 1px solid var(--line); font-size: .875rem; }
+.faction { flex: 1; min-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+.age { margin-inline-start: auto; color: var(--muted); }
+.quiet { color: var(--muted); font-size: .875rem; font-weight: 400; font-family: var(--font); }
+.group { display: grid; gap: .8rem; }
+.group + .group { margin-top: 1.2rem; }
+.group h2 small { margin-inline-start: .3rem; color: var(--muted); font: 500 1rem/1 var(--font); }
+.table { padding: .3rem .9rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large); }
+.named { display: inline-flex; align-items: center; gap: .6rem; color: var(--accent); }
+.named a { color: var(--text); text-decoration-color: transparent; }
+.named a:hover { text-decoration-color: currentColor; }
+@media (width < 48rem) { .table .services { grid-template-columns: repeat(6, minmax(0, 1.6rem)); min-width: 0; } }

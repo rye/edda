@@ -3,6 +3,7 @@ import { json } from "../src/http";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
 import { buildPyramid, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
+import { answerPlace, placePages } from "./places";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or a server without accounts. */
 export type Persona = "admin" | "user" | "signed-out" | "open";
@@ -120,7 +121,7 @@ const galaxy = () => {
 };
 
 /** The answer to a request, or undefined if the server has none. */
-export function answer(request: Request, persona: Persona, commanders: number): Response | undefined {
+export async function answer(request: Request, persona: Persona, commanders: number): Promise<Response | undefined> {
 	const { pathname, searchParams } = new URL(request.url);
 	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
 	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" });
@@ -132,19 +133,13 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
+	const place = answerPlace(pathname, searchParams, request.method === "POST" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {});
+	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
 		const view = commander[pathname.slice("/v1/dashboard/commander/".length)];
 		return view ? reply(view) : undefined;
 	}
 	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system], search_complete: true }) : reply({ error: "missing_query" }, 400);
-	if (pathname.startsWith("/v1/galaxy/system/")) return reply({
-		...system, population: 1_840_000, allegiance: "alliance", body_count: 22,
-		stations: [{ id: "1", name: "Calloway Dock", type: "orbis", updated_at: ago(1) }, { id: "2", name: "Sable Terminal", type: "planetary_port", updated_at: ago(6) }],
-		bodies: [
-			{ body_id: 0, name: "Velloran Reach A", kind: "star", class: "K", scanned_at: ago(5) }, { body_id: 1, name: "Velloran Reach 1", kind: "planet", class: "metal_rich_body" },
-			{ body_id: 2, name: "Velloran Reach 2", kind: "planet", class: "earthlike_world" }, { body_id: 3, name: "Velloran Reach 3", kind: "planet", class: "class_i_gas_giant" },
-		],
-	});
 	if (pathname === "/v1/dashboard/galaxy/explorer") return reply({
 		status: "available", generation: "7", format: 1, started_at: ago(.6), completed_at: ago(.5), manifest: galaxy().manifestJson,
 	});
@@ -185,6 +180,7 @@ export const pages: Page[] = [
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	{ name: "search", path: "/search" },
 	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },
+	...placePages,
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-user", path: "/commander", as: "user", commanders: 2 },
 	{ name: "account", path: "/account" },

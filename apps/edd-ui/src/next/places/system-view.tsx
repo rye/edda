@@ -1,0 +1,126 @@
+import { useParams } from "@tanstack/react-router";
+import { useMemo } from "react";
+import { useSystemRecord } from "../system-directory";
+import {
+	Ago, ButtonLink, CopyButton, Empty, ErrorNotice, Facts, Grid, Hero, Loading, Notice, Panel, planetKind, Stat, StatStrip, starType, SystemArt, Tabs, useNow, useTab,
+	type ArtPlanet, type Tab,
+} from "../ui";
+import { milliseconds } from "../ui/time";
+import { words } from "../words";
+import { distance, explain, useCommanderPlace, useSites, validId, type SystemRecord } from "./api";
+import { BodiesPanel } from "./bodies";
+import { isBody, realRings } from "./body-tree";
+import { Conflicts, InfluencePanel } from "./influence";
+import { classWords, count, people } from "./names";
+import { mainStations, StationCard, StationCards, StationsPanel } from "./stations";
+import styles from "./system-view.module.css";
+import { systemMap as SystemMap } from "./system-map-slot";
+import { FeedHttpError } from "../feeds";
+
+type Part = "overview" | "map" | "bodies" | "stations";
+const light = (ly: number) => `${ly.toLocaleString("en", { maximumFractionDigits: ly < 100 ? 1 : 0 })} ly`;
+
+/** The planets and other stars in the order in which a ship would pass them. */
+function artwork(record?: SystemRecord): { star?: ReturnType<typeof starType>; planets: ArtPlanet[] } {
+	const bodies = record?.bodies ?? [];
+	const byId = new Map(bodies.map(body => [body.body_id, body]));
+	const moon = (id?: number | null): boolean => {
+		const parent = id == null ? undefined : byId.get(id);
+		return parent?.kind === "planet" || parent?.kind === "barycenter" && moon(parent.parent_id);
+	};
+	const near = bodies.toSorted((a, b) => (a.arrival_ls ?? Infinity) - (b.arrival_ls ?? Infinity) || a.body_id - b.body_id);
+	const stars = near.filter(({ kind }) => kind === "star");
+	return {
+		star: starType(stars[0]?.class ?? record?.star_class),
+		planets: near.flatMap((body): ArtPlanet[] => {
+			if (body === stars[0] || !isBody(body) || moon(body.parent_id)) return [];
+			if (body.kind === "star") return [{ star: starType(body.class) ?? "M" }];
+			const kind = planetKind(body.class);
+			return kind ? [{ kind, ring: realRings(body).length > 0 }] : [];
+		}),
+	};
+}
+
+const governed: Record<string, string> = {
+	anarchy: "an anarchy", communism: "a communist state", confederacy: "a confederacy", cooperative: "a cooperative", corporate: "a corporate state", democracy: "a democracy", dictatorship: "a dictatorship",
+	feudal: "a feudal state", patronage: "a patronage", prison_colony: "a prison colony", theocracy: "a theocracy",
+};
+/** What someone would say about the system in one or two sentences. */
+function introduction(record: SystemRecord) {
+	if (record.population == null) return "Nobody has reported whether people live here.";
+	if (record.population === 0) return "Nobody lives here. There are no factions, and any station is a visitor.";
+	const held = record.controlling_faction && `${record.controlling_faction} ${governed[record.government ?? ""] ? `runs it as ${governed[record.government!]}` : "is in charge"}`;
+	return `Home to ${people(record.population)} people.${held ? ` ${held}.` : ""}`;
+}
+
+export function SystemView() {
+	const { address: raw } = useParams({ strict: false }) as { address?: string };
+	const address = validId(raw);
+	const query = useSystemRecord(address);
+	if (!address) return <Unknown title="That is not a system" text="The address of this page should end in a system's number. Search for the system by its name instead." />;
+	if (query.data) return <System record={query.data} error={query.error} retry={() => void query.refetch()} />;
+	if (query.error instanceof FeedHttpError && query.error.status === 404) return <Unknown title="Nobody has reported this system" text="It may be new to everybody. It gets a page as soon as somebody plots a route through it or jumps there." />;
+	if (query.error) return <><Hero size="small" title="System" /><ErrorNotice retry={() => void query.refetch()}>The system could not be loaded. {explain(query.error)}</ErrorNotice></>;
+	return <><Hero title="Loading…" seed={address} art={<SystemArt name={address} star="D" planets={[]} />} /><Loading label="Loading the system" lines={6} /></>;
+}
+
+const Unknown = ({ title, text }: { title: string; text: string }) => <><Hero size="small" title="System" /><Empty title={title} icon="telescope" action={<ButtonLink to="/search" search={{ mode: "systems" } as never} icon="search">Search for a system</ButtonLink>}>{text}</Empty></>;
+
+function System({ record, error, retry }: { record: SystemRecord; error: unknown; retry: () => void }) {
+	const bodies = useMemo(() => (record.bodies ?? []).filter(isBody), [record.bodies]);
+	const art = useMemo(() => artwork(record), [record]);
+	const here = useCommanderPlace();
+	const sites = useSites();
+	const now = useNow();
+	const stations = record.stations ?? [];
+	const tabs: Tab<Part>[] = [
+		{ id: "overview", label: "Overview", icon: "layout-grid" },
+		...SystemMap ? [{ id: "map", label: "Map", icon: "orbit" } as const] : [],
+		{ id: "bodies", label: "Bodies", icon: "globe", count: bodies.length || undefined },
+		{ id: "stations", label: "Stations", icon: "warehouse", count: stations.length || undefined },
+	];
+	const tab = useTab(tabs);
+	const away = here && distance(here.position, record.position_ly);
+	const reported = milliseconds(record.updated_at);
+	const main = mainStations(stations);
+	const security = record.security && words(record.security);
+	return <>
+		<Hero seed={record.name} title={<span className={styles.title}>{record.name}<CopyButton text={record.name} /></span>} art={<SystemArt name={record.name} star={art.star ?? "D"} planets={art.planets} />}
+			eyebrow={<>{here && (here.address === record.address ? <span>You are here</span> : <span>{light(away!)} from you</span>)}<span>{light(Math.hypot(...record.position_ly))} from Sol</span></>}
+			lede={introduction(record)}
+			actions={<>
+				<ButtonLink look="primary" icon="orbit" to="/explorer" search={{ system: record.address } as never}>Show on the galaxy map</ButtonLink>
+				<ButtonLink icon="store" to="/search" search={{ system: record.address } as never}>Search markets nearby</ButtonLink>
+				<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find stations nearby</ButtonLink>
+			</>}
+			strip={<StatStrip>
+				<Stat label="Population" value={record.population == null ? undefined : record.population === 0 ? "None" : people(record.population)} />
+				<Stat label="Economy" value={record.economy && words(record.economy)} note={record.second_economy && record.second_economy !== "none" ? `and ${words(record.second_economy).toLowerCase()}` : undefined} />
+				<Stat label="Security" value={security} />
+				<Stat label="Bodies" value={bodies.length || (record.body_count === 0 ? 0 : undefined)} note={record.body_count != null && record.body_count > bodies.length ? `of ${record.body_count}` : undefined} />
+				<Stat label="Last report" value={reported === undefined ? undefined : <Ago time={record.updated_at} />} />
+			</StatStrip>}
+			tabs={<Tabs tabs={tabs} label="Parts of the system" />} />
+		{Boolean(error) && <ErrorNotice retry={retry}>The system could not be refreshed. {explain(error)} This is what was loaded before.</ErrorNotice>}
+		{reported !== undefined && now - reported > 90 * 86_400_000 && <Notice tone="quiet">The last report from here was made <Ago time={record.updated_at} />, so much of this may have changed.</Notice>}
+		{tab === "map" && SystemMap && <SystemMap record={record} />}
+		{tab === "bodies" && <BodiesPanel record={record} />}
+		{tab === "stations" && <StationsPanel record={record} sites={sites.data ?? []} />}
+		{tab === "overview" && <>
+			<InfluencePanel record={record} />
+			<Grid min="24rem">
+				{record.conflicts?.length ? <Conflicts conflicts={record.conflicts} controlling={record.controlling_faction} /> : null}
+				<Panel title="About the system"><Facts facts={[
+					["Allegiance", record.allegiance && words(record.allegiance)], ["Government", record.government && words(record.government)], ["In charge", record.controlling_faction],
+					["Main star", classWords({ kind: "star", class: record.star_class ?? bodies.find(({ kind }) => kind === "star")?.class })],
+					["Power", record.power ? `${words(record.power).replace(/ [a-z]/g, letter => letter.toUpperCase())}${record.power_state ? `, ${words(record.power_state).toLowerCase()}` : ""}` : record.powers?.length ? `Contested by ${count(record.powers.length, "power")}` : undefined],
+					["Position", <span className={styles.position} title="Light-years from Sol">{record.position_ly.map((value, axis) => <span key={axis}><small>{"xyz"[axis]}</small> {value.toLocaleString("en", { maximumFractionDigits: 2 })}</span>)}</span>],
+				]} /></Panel>
+			</Grid>
+			{main.length > 0 && <section className={styles.section}>
+				<header><h2>Main stations</h2>{stations.length > main.length && <ButtonLink look="quiet" to="." resetScroll={false} search={((search: object) => ({ ...search, tab: "stations" })) as never}>All {stations.length} stations</ButtonLink>}</header>
+				<StationCards>{main.map(station => <StationCard key={station.id} station={station} />)}</StationCards>
+			</section>}
+		</>}
+	</>;
+}

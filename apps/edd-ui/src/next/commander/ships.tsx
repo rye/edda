@@ -5,7 +5,7 @@ import { blueprintName, moduleClass, moduleName } from "../names/modules";
 import { shipName } from "../names/ships";
 import { Ago, Badge, Empty, Field, Hero, Icon, ShipArt, Stat, StatStrip, Table, Tabs, useTab, type Column } from "../ui";
 import styles from "./commander.module.css";
-import { Loaded, Trust } from "./parts";
+import { Loaded, PlaceLink, StationLink, Trust } from "./parts";
 import { useRead } from "./reads";
 import { Ship } from "./ship";
 import { count, credits, place, plural, shipTitle, short, span } from "./words";
@@ -69,7 +69,7 @@ function FleetGrid({ read }: { read: ReturnType<typeof useRead<"ships">> }) {
 			</div>}
 			{shown!.length ? <ul className={styles.fleet}>{shown!.map(ship => <li key={ship.ship_id}><ShipCard ship={ship} /></li>)}</ul>
 				: <Empty title="No ship matches" icon="search">Try a part of its name, its type or where it is.</Empty>}
-			{data.ships.last_listed && <p className={styles.quiet}>The game last listed your stored ships <Ago time={data.ships.last_listed.source.observed_at} />, at {data.ships.last_listed.station_name}.</p>}
+			{data.ships.last_listed && <p className={styles.quiet}>The game last listed your stored ships <Ago time={data.ships.last_listed.source.observed_at} />, at <StationLink name={data.ships.last_listed.station_name} id={data.ships.last_listed.market_id} />.</p>}
 		</>}</Loaded>
 	</>;
 }
@@ -100,7 +100,7 @@ const storedColumns: readonly Column<StoredModule>[] = [
 	{ id: "name", label: "Module", value: row => moduleName(row.module, row.item, row.item_name), cell: row => <>{moduleName(row.module, row.item, row.item_name)}{row.hot && <> <Badge tone="danger">Hot</Badge></>}</> },
 	{ id: "class", label: "Class", value: row => moduleClass(row.module), cell: row => moduleClass(row.module) || null },
 	{ id: "engineering", label: "Engineering", value: row => row.engineering && blueprintName(row.engineering.blueprint_name), cell: row => row.engineering ? `${blueprintName(row.engineering.blueprint_name)}${row.engineering.level === null ? "" : `, grade ${row.engineering.level}`}` : "–" },
-	{ id: "place", label: "Where", value: row => place(row), cell: row => row.in_transit ? "On its way" : place(row) },
+	{ id: "place", label: "Where", value: row => place(row), cell: row => row.in_transit ? "On its way" : place(row) && <PlaceLink at={row} /> },
 	{ id: "price", label: "Price", value: row => row.buy_price === null ? null : Number(row.buy_price), cell: row => credits(row.buy_price), end: true, descending: true },
 	{ id: "transfer", label: "Transfer", value: row => row.transfer_cost === null ? null : Number(row.transfer_cost), end: true,
 		cell: row => row.transfer_cost === null ? null : Number(row.transfer_cost) === 0 && !Number(row.transfer_time_seconds) ? "Here" : `${credits(row.transfer_cost)} · ${span(row.transfer_time_seconds) ?? "time unknown"}` },
@@ -120,7 +120,7 @@ function Storage() {
 			<Table label="Stored modules" columns={storedColumns} rows={found} rowKey={row => `${row.storage_slot} ${row.item} ${rows.indexOf(row)}`} sort={["name"]} limit={50}
 				empty={query ? <Empty title="No module matches" icon="search" /> : <Empty title={listed ? "Nothing in storage" : "No stored modules yet"} icon="warehouse">{!listed && "Open outfitting in the game, and they show up here."}</Empty>} />
 			{rows.some(({ hot }) => hot) && <p className={styles.quiet}>Hot modules were on a ship with a bounty.</p>}
-			{listed && <p className={styles.quiet}>Transfers are to {listed.station_name}, where the game last listed them <Ago time={listed.source.observed_at} />.</p>}
+			{listed && <p className={styles.quiet}>Transfers are to <StationLink name={listed.station_name} id={listed.market_id} />, where the game last listed them <Ago time={listed.source.observed_at} />.</p>}
 		</>}</Loaded>
 	</>;
 }

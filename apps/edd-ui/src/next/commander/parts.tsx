@@ -1,6 +1,7 @@
 /** What every section of the Commander page has in common. */
+import { Link } from "@tanstack/react-router";
 import { Fragment, type ReactNode } from "react";
-import type { CommanderReads, LoadoutSummary, Source } from "../commander-api";
+import type { CommanderReads, LoadoutSummary, ShipPlace, Source } from "../commander-api";
 import { validAddress } from "../explorer/url-state";
 import { Button, ButtonLink, Loading, Notice, relativeTime, useNow, Ago } from "../ui";
 import styles from "./commander.module.css";
@@ -75,6 +76,13 @@ export function maybeChanged(value: string | null, loadout: LoadoutSummary | nul
 
 /** An address that leads to a system, or undefined. */
 export const usable = (address: string | null | undefined) => address && validAddress(address) ? address : undefined;
+
+/** Names that open the page of the system or the station, if the game said which one it is. */
+export const SystemLink = ({ name, address }: { name: string; address?: string | null }) => usable(address) ? <Link to="/system/$address" params={{ address: address! }}>{name}</Link> : <>{name}</>;
+export const StationLink = ({ name, id }: { name: string; id?: string | null }) => usable(id) ? <Link to="/station/$id" params={{ id: id! }}>{name}</Link> : <>{name}</>;
+/** What `place` says, with a link on the station. The game does not say the address of the system here. */
+export const PlaceLink = ({ at: { station_name, star_system, market_id } }: { at: Pick<ShipPlace, "star_system" | "station_name" | "market_id"> }) =>
+	<>{station_name && <StationLink name={station_name} id={market_id} />}{station_name && star_system && ", "}{star_system}</>;
 
 /** Ways from a system to the map and to the stations around it. An unknown address leads nowhere. */
 export function SystemLinks({ address, primary }: { address?: string | null; primary?: boolean }) {

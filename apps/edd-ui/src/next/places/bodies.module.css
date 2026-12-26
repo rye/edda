@@ -1,0 +1,57 @@
+.filters { margin-bottom: 1rem; }
+.tree, .tree ul { margin: 0; padding: 0; list-style: none; }
+.tree { --step: clamp(1rem, 3vw, 2.25rem); }
+/* A line down from each body to what orbits it. */
+.tree ul { margin-inline-start: calc(var(--step) * .62); padding-inline-start: calc(var(--step) * .62); border-inline-start: 1px solid var(--line-strong); }
+.tree li { position: relative; }
+.tree ul > li::before { content: ""; position: absolute; inset-inline-start: calc(var(--step) * -.62); top: 1.9rem; width: calc(var(--step) * .5); border-top: 1px solid var(--line-strong); }
+.tree ul > li:last-child::after { content: ""; position: absolute; inset-inline-start: calc(var(--step) * -.62 - 1px); top: calc(1.9rem + 1px); bottom: 0; width: 1px; background: var(--panel); }
+.pair > span { display: flex; align-items: center; gap: .45rem; min-height: 2rem; padding-inline-start: .25rem; color: var(--muted); font-size: .875rem; }
+.tree .pair::before { top: 1rem !important; }
+.tree ul > .pair:last-child::after { top: calc(1rem + 1px); }
+.body { border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.body summary {
+	display: grid; grid-template-columns: 2.75rem minmax(9rem, 15rem) minmax(0, 1fr) auto 1.2rem; align-items: center; gap: .3rem .9rem; width: auto; min-height: 3.75rem; padding: .35rem .5rem;
+	color: inherit; list-style: none; border-radius: var(--radius);
+}
+.body summary::-webkit-details-marker { display: none; }
+.body summary:hover { background: var(--raised); }
+.body[open] > summary { background: var(--raised); }
+.art { overflow: visible; }
+.title { display: grid; min-width: 0; }
+.title strong { font: 700 1.125rem/1.25 var(--display); overflow-wrap: anywhere; }
+.title small { color: var(--soft); font-size: .875rem; }
+.marks { display: flex; flex-wrap: wrap; gap: .3rem; }
+.far { font-variant-numeric: tabular-nums; color: var(--soft); white-space: nowrap; }
+.arrow { color: var(--muted); transition: transform .15s; }
+.body[open] > summary .arrow { transform: rotate(180deg); }
+.faded { opacity: .34; }
+.faded:is(:hover, :focus-within, [open]) { opacity: 1; }
+.details { display: grid; gap: 1.1rem; padding: 1rem clamp(.5rem, 4.3vw, 4.1rem) 1.4rem; border-inline-start: 2px solid var(--accent); background: var(--sunken); }
+.details h4 { margin-bottom: .4rem; color: var(--muted); font: 400 var(--text-small)/1.4 var(--font); }
+.materials { display: flex; flex-wrap: wrap; gap: .35rem; }
+.tree .materials, .tree .rings, .tree .ports { border: 0; padding: 0; margin: 0; }
+.tree .materials li { display: flex; gap: .5rem; padding: .15rem .6rem; border: 1px solid var(--line); border-radius: var(--radius); font-size: .875rem; }
+.materials b { color: var(--accent-strong); font-variant-numeric: tabular-nums; }
+.tree :is(.materials, .rings, .ports) li::before, .tree :is(.materials, .rings, .ports) li::after { content: none; }
+.rings { display: grid; gap: .4rem; }
+.rings li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
+.quiet { color: var(--muted); font-size: .875rem; }
+.tree .ports { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; padding: .35rem .5rem .5rem 4.15rem; font-size: .9375rem; }
+.ports li { max-width: 100%; display: inline-flex; align-items: center; gap: .4rem; color: var(--info); }
+.ports a { min-width: 0; overflow-wrap: anywhere; color: var(--info); text-decoration-color: transparent; }
+
+@media (width < 60rem) {
+	.body summary { grid-template-columns: 2.75rem minmax(0, 1fr) auto 1.2rem; }
+	.marks { grid-column: 2 / -1; grid-row: 2; }
+	.marks:empty { display: none; }
+}
+@media (width < 48rem) {
+	.tree { --step: min(.9rem, 4vw); }
+	/* The drawing and the distance make room when the text is very large. */
+	.body summary { grid-template-columns: min(2.75rem, 12vw) minmax(0, 1fr) auto min(1.2rem, 5vw); gap: .3rem min(.6rem, 2.5vw); padding-inline: .15rem; }
+	.body .art { max-width: 100%; }
+	.body .far { white-space: normal; text-align: end; }
+	.tree .ports { padding-inline-start: min(3.5rem, 15vw); }
+	.ports a { padding-block: .3rem; }
+}

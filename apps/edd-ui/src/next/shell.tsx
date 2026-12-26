@@ -12,6 +12,8 @@ import { CommanderView } from "./commander/page";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
+import { StationView } from "./places/station-view";
+import { SystemView } from "./places/system-view";
 import { SearchView } from "./search-view";
 import styles from "./shell.module.css";
 import { SystemDirectory, SystemSearch } from "./system-directory";
@@ -82,6 +84,8 @@ export function dashboardRouter(history?: RouterHistory) {
 	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: BackendView });
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
 	const search = createRoute({ getParentRoute: () => root, path: "/search", component: SearchView });
+	const system = createRoute({ getParentRoute: () => root, path: "/system/$address", component: SystemView });
+	const station = createRoute({ getParentRoute: () => root, path: "/station/$id", component: StationView });
 	const account = createRoute({ getParentRoute: () => root, path: "/account", component: AccountView });
 	const pair = createRoute({ getParentRoute: () => root, path: "/pair", component: PairView });
 	const enroll = createRoute({ getParentRoute: () => root, path: "/enroll", component: EnrollView });
@@ -91,7 +95,7 @@ export function dashboardRouter(history?: RouterHistory) {
 		// Going back returns to the same place in a list. A given history is not the browser's, and has no window that scrolls.
 		scrollRestoration: !history,
 		routeTree: root.addChildren([
-			commander, explorer, search, backend, account, pair, enroll, confirm,
+			commander, explorer, search, system, station, backend, account, pair, enroll, confirm,
 			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),

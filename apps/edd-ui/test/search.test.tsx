@@ -1,15 +1,18 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
-import { ageText, atmospheres, genera, modes, rawMaterials, sortRows, starClasses, stationServices, type Row } from "../src/next/search-modes";
-import { explorerSearch } from "../src/next/search-view";
+import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
+import { patience } from "../src/next/private-reads";
+import { atmospheres, genera, modes, rawMaterials, starClasses, stationServices } from "../src/next/search-modes";
 import { dashboardRouter } from "../src/next/shell";
+import { ageText } from "../src/next/ui/time";
 import { postOrigin } from "./next-fixtures";
 import { words } from "../src/next/words";
 
+patience.wait = 1;
 const address = "18446744073709551615";
 const market = "9007199254740993";
 const commodityPath = "/v1/dashboard/search/galaxy/markets";
@@ -43,7 +46,10 @@ interface Page {
 	get: <T extends Element = HTMLElement>(selector: string) => T;
 	text: (selector: string) => string;
 	waitFor: (condition: () => unknown) => Promise<void>;
+	/** Fills in a field, or chooses one of its options. */
 	set: (name: string, value: string) => Promise<void>;
+	/** What a field holds, or which of its options is chosen. */
+	value: (name: string) => string;
 	type: (selector: string, value: string) => Promise<void>;
 	click: (selector: string, text?: string) => Promise<void>;
 	submit: () => Promise<void>;
@@ -110,7 +116,11 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 		await scenario({
 			calls, terms, client, router, all, get, waitFor, type,
 			text: selector => get(selector).textContent!.replace(/\s+/g, " ").trim(),
-			set: (name, value) => type(`.search-form [name="${name}"]`, value),
+			set: (name, value) => {
+				const option = all<HTMLInputElement>(`.search-form [type=radio][name="${name}"]`).find(radio => radio.value === value);
+				return option ? act(async () => option.click()) : type(`.search-form [name="${name}"]`, value);
+			},
+			value: name => get<HTMLInputElement>(`.search-form :is([type=radio]:checked, :not([type=radio]))[name="${name}"]`).value,
 			click: (selector, text) => act(async () => {
 				const target = all(selector).find(element => text === undefined || element.textContent!.includes(text));
 				if (!target) throw new Error(`Nothing to click at ${selector} ${text}`);
@@ -134,7 +144,12 @@ async function page(path: string, reply: Reply, scenario: (page: Page) => Promis
 }
 
 const status = ".search-status";
-const firstCells = ({ all }: Page) => all("tbody tr").map(row => row.querySelector("th")!.firstChild!.textContent);
+/** The names of the results, which are the links to them, whether they are in a table or on cards. */
+const names = ({ all }: Page) => all("tbody th, .search-card h3").map(title => title.querySelector("a")!.textContent);
+/** The text of a part of the page by its title. */
+const panel = ({ all }: Page, title: string) => all("section").find(section => section.querySelector("h2")?.textContent === title)?.textContent!.replace(/\s+/g, " ") ?? "";
+/** The facts on the first card by their labels. */
+const facts = ({ all }: Page, card = 0) => Object.fromEntries([...all(".search-card")[card].querySelectorAll("dl > div")].map(fact => [...fact.children].map(part => part.textContent!)) as [string, string][]);
 
 test("option lists match the Rust lists", async () => {
 	const source = await Bun.file(`${import.meta.dir}/../../../edd-domain/src/query.rs`).text();
@@ -168,7 +183,7 @@ test("a search survives the URL in every mode, and defaults and hidden fields st
 	for (const [mode, fields, url] of [
 		[commodities, { commodity: "Low Temperature Diamonds", side: "sell", quantity: "512", min_demand: "20", min_pad: "large", sell_order: "distance",
 			max_arrival_ls: "1000.5", max_age_days: "0.5", include_carriers: "false", radius_ly: "50", limit: "100", system: address },
-		`?mode=commodities&commodity=Low+Temperature+Diamonds&side=sell&min_demand=20&quantity=512&sell_order=distance&radius_ly=50&min_pad=large&max_arrival_ls=1000.5&max_age_days=0.5&include_carriers=false&limit=100&system=${address}`],
+		`?mode=commodities&side=sell&commodity=Low+Temperature+Diamonds&min_demand=20&quantity=512&sell_order=distance&radius_ly=50&min_pad=large&max_arrival_ls=1000.5&max_age_days=0.5&include_carriers=false&limit=100&system=${address}`],
 		[commodities, { commodity: "true", min_stock: "0" }, "?mode=commodities&commodity=%22true%22&min_stock=0"],
 		[stations, { services: "Refuel,Search and Rescue", include_carriers: "true" }, "?mode=stations&services=Refuel%2CSearch+and+Rescue&include_carriers=true"],
 		[stations, { module: "Frame Shift Drive", module_class: "5", module_rating: "A", ship: "Anaconda", max_age_days: "7" },
@@ -291,7 +306,7 @@ test("switching modes keeps the center and the fields both modes declare", () =>
 });
 
 test("sorting keeps ties in the API's order and unknown values last both ways", () => {
-	const column = (key: string) => stations.columns({}).find(candidate => candidate.key === key)!;
+	const column = (key: string) => stations.columns({}).find(candidate => candidate.id === key)!;
 	const rows: Row[] = [
 		{ system_address: "1", station_name: "Port 10", distance_to_arrival_ls: null },
 		{ system_address: "2", station_name: "port 9", distance_to_arrival_ls: 30, largest_pad: "small" },
@@ -320,25 +335,24 @@ test("a complete link searches near the commander, shows every fact and sorts on
 		expect(calls[0]).toMatchObject({ path: commodityPath, method: "POST", body: { filter: { commodity: "Gold", side: "buy" } } });
 		expect(calls[0].body).not.toHaveProperty("center");
 		expect(text(status)).toBe("3 markets found. Nearest first.Centered on your last confirmed position, Fixture Reach (seen 2 days ago). Some journal data is missing, so you may have moved since.");
-		expect(text(".search-coverage")).toContain("Coverage is partial");
+		expect(text(".search-coverage")).toContain("Based on what players have reported.");
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
-		expect(cells[0]).toEqual(["Near PortOrbis", "Near SystemOn the map", "1", "9,000", "500", "Large", "320", "3 days ago"]);
-		expect(cells[1]).toEqual(["Cheap PortOrbis", "Cheap SystemOn the map", "5", "100", "1,200,000", "MediumInferred", "320", "Unknown"]);
-		expect(cells[2]).toEqual(["Bare Port", "Bare SystemOn the map", "9", "9,000", "3", "Unknown", "Unknown", "3 days ago"]);
+		expect(cells[0]).toEqual(["Near PortOrbis starport", "Near SystemOn the map", "9,000 Cr", "500 t", "1 ly", "Large", "320 ls", "3 days ago"]);
+		expect(cells[1]).toEqual(["Cheap PortOrbis starport", "Cheap SystemOn the map", "Lowest100 Cr", "1,200,000 t", "5 ly", "MediumBy its type", "320 ls", "Unknown"]);
+		expect(cells[2]).toEqual(["Bare PortStation", "Bare SystemOn the map", "9,000 Cr", "3 t", "9 ly", "Unknown", "Unknown", "3 days ago"]);
 		expect(all("tbody tr:first-child a").map(link => [link.getAttribute("href"), link.getAttribute("aria-label")])).toEqual([
-			[`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System on the galaxy map"],
+			[`/station/${market}`, null], [`/system/${address}`, null], [`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System on the galaxy map"],
 		]);
 		const sorted = () => all("th[aria-sort]").map(cell => [cell.textContent, cell.getAttribute("aria-sort")]);
-		expect(sorted()).toEqual([["Distance (ly) ↑", "ascending"]]);
+		expect(sorted()).toEqual([["Distance", "ascending"]]);
 		await click("thead button", "Buy price");
-		expect(firstCells(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
-		expect(sorted()).toEqual([["Buy price (Cr) ↑", "ascending"]]);
+		expect(names(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
+		expect(sorted()).toEqual([["Buy price", "ascending"]]);
 		await click("thead button", "Buy price");
-		expect(firstCells(fixture)).toEqual(["Near Port", "Bare Port", "Cheap Port"]);
-		expect(sorted()).toEqual([["Buy price (Cr) ↓", "descending"]]);
+		expect(names(fixture)).toEqual(["Near Port", "Bare Port", "Cheap Port"]);
+		expect(sorted()).toEqual([["Buy price", "descending"]]);
 		await click("thead button", "Stock");
-		expect(firstCells(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
-		expect(get(".search-results").getAttribute("tabindex")).toBe("0");
+		expect(names(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
 		expect(get('nav[aria-label="Dashboard"] a[href="/search"]').getAttribute("aria-current")).toBe("page");
 		expect(calls).toHaveLength(1);
 	});
@@ -346,7 +360,7 @@ test("a complete link searches near the commander, shows every fact and sorts on
 
 test("typing does not search; submitting does, and back, forward and links restore each search", async () => {
 	const empty = () => Response.json({ rows: [], center_context: confirmed });
-	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, waitFor }) => {
+	await page("/search", empty, async ({ all, get, calls, click, router, set, submit, text, value, waitFor }) => {
 		expect(text(status)).toBe("");
 		expect(all(".search-modes a").map(tab => [tab.textContent, tab.getAttribute("aria-current")]))
 			.toEqual([["Commodities", "page"], ["Stations", null], ["Systems", null], ["Exploration", null], ["Material farming", null]]);
@@ -377,10 +391,10 @@ test("typing does not search; submitting does, and back, forward and links resto
 		await waitFor(() => calls.length === 3);
 		expect(calls[2].body).toMatchObject({ radius_ly: 25, filter: { side: "sell", min_quantity: 1 } });
 		await act(async () => router.history.back());
-		await waitFor(() => get<HTMLSelectElement>('[name="side"]').value === "buy");
+		await waitFor(() => value("side") === "buy");
 		await waitFor(() => text(status).startsWith("No matches."));
 		await act(async () => router.history.forward());
-		await waitFor(() => get<HTMLSelectElement>('[name="side"]').value === "sell");
+		await waitFor(() => value("side") === "sell");
 		expect(get<HTMLInputElement>('[name="quantity"]').value).toBe("64");
 		expect(calls).toHaveLength(3);
 
@@ -395,6 +409,27 @@ test("typing does not search; submitting does, and back, forward and links resto
 		expect(calls[4]).toMatchObject({ path: stationPath, body: { radius_ly: 25, filter: { services: ["Refuel", "Repair"], include_carriers: false } } });
 		expect(router.history.location.href).toBe("/search?mode=stations&services=Refuel%2CRepair&radius_ly=25");
 	});
+});
+
+test("a search that is to be repeated waits until someone looks at the window", async () => {
+	let asked = 0;
+	try {
+		await page("/search?mode=commodities&commodity=Gold", () => {
+			// The window goes to the background while the server is still thinking.
+			if (asked++) return Response.json({ rows: [], center_context: confirmed });
+			focusManager.setFocused(false);
+			return new Response(JSON.stringify({ error: "galaxy_query_busy" }), { status: 503 });
+		}, async ({ text, waitFor }) => {
+			await waitFor(() => asked === 1);
+			await act(async () => { await Bun.sleep(30); });
+			expect(text(status)).toBe("Searching…");
+			expect(asked).toBe(1);
+			await act(async () => focusManager.setFocused(true));
+			await waitFor(() => text(status).startsWith("No matches."));
+		});
+	} finally {
+		focusManager.setFocused(undefined);
+	}
 });
 
 test("an unusable link explains itself and waits for a corrected search", async () => {
@@ -427,7 +462,7 @@ test("a linked center is looked up by its full address before the search runs", 
 		expect(text(status)).toBe("1 station found. Nearest first.Centered on Far Reach.");
 		expect(text(".search-center")).toContain("Far Reach");
 		// The age is the service list's, not another fact's.
-		expect(text("tbody tr td:last-child")).toBe("24 hours ago");
+		expect(text("tbody tr td:last-child")).toBe("1 day ago");
 		expect(router.history.location.href).toBe(`/search?mode=stations&services=Repair&system=${address}`);
 	});
 });
@@ -469,14 +504,14 @@ test("an unknown position asks for a center, and a chosen system supplies it", a
 
 test("each failure has its own message and next step", async () => {
 	for (const [code, error, message, retry] of [
-		[400, "invalid_system_query", "The API refused this search. Check the values", false],
-		[403, "dashboard_origin_refused", "Not authorized from this address. Open the dashboard at its own address", false],
-		[404, undefined, "The API does not have this search yet. Restart the API", false],
+		[400, "invalid_system_query", "This search did not work. Check the values", false],
+		[403, "dashboard_origin_refused", "You may not search from here. Open Eddington at its usual address", false],
+		[404, undefined, "This search is not available yet. The server needs an update", false],
 		[429, undefined, "Search is busy. Other searches are still running.", true],
 		[503, "galaxy_query_busy", "Search is busy. Other searches are still running.", true],
 		[503, "galaxy_query_timeout", "The search timed out. Try a smaller radius", true],
-		[503, "galaxy_query_unavailable", "Search is unavailable. Check that the API", true],
-		[503, "typed_galaxy_unavailable", "The galaxy tables are not ready.", true],
+		[503, "galaxy_query_unavailable", "Search is unavailable. The server did not answer", true],
+		[503, "typed_galaxy_unavailable", "The galaxy is not ready yet.", true],
 		[502, "upstream_unavailable", "Search is unavailable.", true],
 	] as const) {
 		let fail = true;
@@ -485,13 +520,16 @@ test("each failure has its own message and next step", async () => {
 				await waitFor(() => text(status) && text(status) !== "Searching…");
 				expect(text(status)).toStartWith(message);
 				expect(all("table")).toHaveLength(0);
-				expect(text(".search-coverage")).toContain("partial");
+				expect(text(".search-coverage")).toContain("players have reported");
 				expect(all(`${status} button`)).toHaveLength(retry ? 1 : 0);
+				// A busy server is asked again before the page says so. Anything else is asked once.
+				const asked = message.startsWith("Search is busy") ? 4 : 1;
+				expect(calls).toHaveLength(asked);
 				if (!retry) return;
 				fail = false;
 				await click(`${status} button`);
 				await waitFor(() => text(status).startsWith("No matches."));
-				expect(calls).toHaveLength(2);
+				expect(calls).toHaveLength(asked + 1);
 			});
 	}
 	await page("/search?commodity=Gold", () => { throw new TypeError("network"); }, async ({ text, waitFor }) => {
@@ -501,8 +539,8 @@ test("each failure has its own message and next step", async () => {
 
 test("a name that the API does not know is explained in its words", async () => {
 	await page("/search?commodity=Golld", () => Response.json({ error: "refused", detail: 'unknown commodity "Golld"' }, { status: 400 }), async ({ all, text, waitFor }) => {
-		await waitFor(() => text(status).startsWith("The API refused"));
-		expect(text(status)).toBe('The API refused this search. Unknown commodity "Golld".');
+		await waitFor(() => text(status).startsWith("This search did not work"));
+		expect(text(status)).toBe('This search did not work. Unknown commodity "Golld".');
 		expect(all(`${status} button`)).toHaveLength(0);
 	});
 });
@@ -515,10 +553,10 @@ test("a module or ship shows when its list was seen, and the form suggests names
 	await page("/search?mode=stations&module=Fuel+Scoop&module_class=5&ship=Python", () => Response.json({ rows, search_complete: true, center_context: confirmed }), async ({ all, calls, get, set, submit, terms, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
 		expect(calls[0].body!.filter).toMatchObject({ modules: [{ name: "Fuel Scoop", class: 5 }], ships: ["Python"] });
-		expect(all("thead th").map(cell => cell.textContent).slice(-2)).toEqual(["Outfitting seen", "Shipyard seen"]);
+		expect(all("thead th").map(cell => cell.textContent).slice(-2)).toEqual(["Outfitting reported", "Shipyard reported"]);
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
-			["Near PortOrbis", "Near SystemOn the map", "12.3", "Large", "320", "4 days ago", "9 days ago"],
-			["Moving PortFleet carrier", "Moving SystemOn the map", "12.3", "LargeInferred", "320", "5 days ago", "Unknown"],
+			["Near PortOrbis starport", "Near SystemOn the map", "12.3 ly", "Large", "320 ls", "4 days ago", "9 days ago"],
+			["Moving PortFleet carrier", "Moving SystemOn the map", "12.3 ly", "LargeBy its type", "320 ls", "5 days ago", "Unknown"],
 		]);
 		expect([...terms].sort()).toEqual(["module", "ship"]);
 		const names = get('[name="module"]').getAttribute("list")!;
@@ -530,7 +568,7 @@ test("a module or ship shows when its list was seen, and the form suggests names
 		await submit();
 		await waitFor(() => calls.length === 2 && text(status).startsWith("2 stations"));
 		expect(calls[1].body!.filter).toEqual({ include_carriers: false });
-		expect(all("thead th").at(-1)!.textContent).toBe("Observed");
+		expect(all("thead th").at(-1)!.textContent).toBe("Reported");
 	});
 });
 
@@ -541,7 +579,7 @@ test("a sale in order of price shows whether demand covers the cargo", async () 
 	}), async ({ all, text, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 2);
 		expect(text(status)).toStartWith("2 markets found. Highest price first.The search ran out of time. Only results within 130 ly are complete.");
-		expect(all("tbody tr").map(row => [...row.children].slice(3, 6).map(cell => cell.textContent))).toEqual([["60,000", "700", "Yes"], ["50,000", "100", "No"]]);
+		expect(all("tbody tr").map(row => [...row.children].slice(2, 5).map(cell => cell.textContent))).toEqual([["Highest60,000 Cr", "700 t", "Yes"], ["50,000 Cr", "100 t", "No"]]);
 	});
 	expect(commodities.order({ side: "buy", buy_order: "price" }).text).toBe("Lowest price first.");
 	expect(words("settlement")).toBe("Settlement");
@@ -568,8 +606,8 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 		expect(calls[0]).toMatchObject({ path: systemPath, body: { filter: { star_classes: ["K"], min_population: 1 } } });
 		expect(text(status)).toStartWith("2 systems found. Nearest first.The search ran out of time. Only results within 41.3 ly are complete.Centered on your last");
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
-			["AsterOn the map", "3.7", "K", "12", "45,000", "Pilots federation", "400 days ago"],
-			["System 6On the map", "9", "K giant", "Unknown", "1", "Unknown", "Unknown"],
+			["AsterOn the map", "3.7 ly", "K star", "12", "45,000", "Pilots federation", "1 year ago"],
+			["Unnamed systemOn the map", "9 ly", "K giant", "Unknown", "1", "Unknown", "Unknown"],
 		]);
 	});
 	await page("/search?mode=systems&q=Nowhere", reply({ search_complete: true, searched_radius_ly: 100_000, rows: [] }), async ({ text, waitFor }) => {
@@ -583,7 +621,7 @@ test("service choices change only the services, wait for a submit and mark the e
 	const place = { address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null };
 	await page(`/search?mode=stations&services=Shipyard&radius_ly=25&min_pad=large&max_arrival_ls=1000&include_carriers=true&system=${address}`, call =>
 		call.path === `/v1/galaxy/system/${address}` ? Response.json(place) : Response.json({ search_complete: true, rows: [stationRow("Near")] }),
-	async ({ all, calls, click, get, router, submit, text, waitFor }) => {
+	async ({ all, calls, click, router, submit, text, value, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 1);
 		const first = calls[0].body as { filter: object };
 		expect(first).toMatchObject({ center: place.position_ly, radius_ly: 25, filter: { services: ["Shipyard"], min_pad: "large", max_arrival_ls: 1000 } });
@@ -601,7 +639,7 @@ test("service choices change only the services, wait for a submit and mark the e
 			expect([calls.length, router.history.location.href]).toEqual([before, href]);
 			expect([all(`${status} .search-outdated`).length, all("tbody tr").length]).toEqual([1, 1]);
 			expect(pressed()).toEqual([label]);
-			expect(get<HTMLSelectElement>('[name="min_pad"]').value).toBe("large");
+			expect(value("min_pad")).toBe("large");
 			expect(text(".search-center")).toContain("Far Reach");
 			await submit();
 			await waitFor(() => calls.length === before + 1 && all("tbody tr").length === 1);
@@ -639,14 +677,14 @@ test("expansion presets separate claim ownership, Imperial allegiance and popula
 				await click("button", label);
 				expect(calls).toHaveLength(before);
 				await submit();
-				await waitFor(() => calls.length > before && text("tbody").includes(reported));
+				await waitFor(() => calls.length > before && text(".search-results").includes(reported));
 				expect(calls[before].body).toEqual({ filter, radius_ly: 125, limit: 100 });
-				if ("faction" in filter) expect(text("tbody")).toContain("22.1");
+				if ("faction" in filter) expect(text(".search-results")).toContain("22.1");
 				if ("claim_faction" in filter) {
-					expect(text("tbody")).toContain("Claim Port");
-					expect(text("tbody")).toContain("East India Company");
+					expect(text(".search-results")).toContain("Claim Port");
+					expect(text(".search-results")).toContain("East India Company");
 				}
-				if ("power_states" in filter) expect(text("tbody")).not.toContain("Claim Port");
+				if ("power_states" in filter) expect(text(".search-results")).not.toContain("Claim Port");
 			}
 		});
 });
@@ -674,8 +712,8 @@ test("the colony preset waits for submission and ranks matching pockets", async 
 			departure_power: "arissa_lavigny_duval", acquisition_power: "arissa_lavigny_duval",
 			bodies: [{ like: { classes: ["rocky"], landable: true } }, { like: { no_footfall: true }, min_count: 3 }],
 		} } });
-		expect(firstCells(fixture)).toEqual(["Cluster", "Near"]);
-		for (const label of ["B 4", "Source", "14.20", "Stronghold", "25.00"]) expect(text("tbody")).toContain(label);
+		expect(names(fixture)).toEqual(["Cluster", "Near"]);
+		for (const label of ["B 4", "Source", "14.2 ly", "Stronghold", "25 ly"]) expect(text(".search-results")).toContain(label);
 	});
 });
 
@@ -697,9 +735,9 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 		const { all, calls, set, submit, text, waitFor } = page;
 		const cells = () => all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
 		await waitFor(() => all("tbody tr").length === 2);
-		expect(text(status)).toContain("2 bodies found. Nearest first. A public scan reported no footfall at the time shown; someone may have landed since.");
-		expect(text(".search-view")).not.toMatch(/unvisited|never visited|undiscovered/i);
-		expect(firstCells(page)).toEqual(["Aster 3", "Body 4"]);
+		expect(text(status)).toContain("2 bodies found. Nearest first.A public scan reported no footfall at the time shown; someone may have landed since.");
+		expect(text("main")).not.toMatch(/unvisited|never visited|undiscovered/i);
+		expect(names(page)).toEqual(["Aster 3", "Unnamed body"]);
 		expect(cells()[0].at(-1)).toBe("2 days ago");
 		expect(all('[name="min_value"], [name="genus"], [name="landable_only"]')).toHaveLength(0);
 
@@ -708,7 +746,7 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 		await submit();
 		await waitFor(() => calls.length === 2 && all("tbody tr").length === 1);
 		expect(calls[1].body).toEqual({ filter: { min_value_cr: 0, order: "value" }, radius_ly: 50, limit: 20 });
-		expect(cells()).toEqual([["Aster 3Rocky body", "AsterOn the map", "3.7", "500", "1,200,000", "Terraformable", "Unknown", "24 hours ago"]]);
+		expect(cells()).toEqual([["Aster 3Rocky body", "AsterOn the map", "1,200,000 Cr", "Terraformable", "Unknown", "3.7 ly", "500 ls", "1 day ago"]]);
 		expect(text(status)).toContain("1 body found. Highest value first.");
 
 		await set("kind", "biology");
@@ -718,8 +756,8 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 		await submit();
 		await waitFor(() => calls.length === 3 && all("tbody tr").length === 2);
 		expect(calls[2].body).toEqual({ filter: { signals: [{ name: "Stratum" }] }, radius_ly: 50, limit: 20 });
-		expect(cells().map(row => row.slice(4))).toEqual([
-			["Stratum, Brain trees", "2", "0.12", "Thin ammonia", "Yes", "3 days ago"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes", "5 days ago"],
+		expect(cells().map(row => row.slice(2))).toEqual([
+			["Stratum, Brain trees", "2", "0.12 g", "Thin ammonia", "Yes", "3.7 ly", "500 ls", "3 days ago"], ["Not reported yet", "1", "Unknown", "Unknown", "Yes", "3.7 ly", "500 ls", "5 days ago"],
 		]);
 	});
 });
@@ -742,9 +780,9 @@ test("explorer links aim the camera at the system only when all coordinates are 
 	for (const coords of [undefined, [1, null, 3], [1, 2]]) expect(explorerSearch(row(coords))).toEqual({ system: address });
 	await page("/search?mode=commodities&commodity=Gold", () => Response.json({
 		rows: [marketRow("Near", { system: { address, name: null, position_ly: [1.25, -2, 3] } })],
-	}), async ({ all, waitFor }) => {
+	}), async ({ all, get, waitFor }) => {
 		await waitFor(() => all("tbody tr").length === 1);
-		const href = all('tbody a')[0].getAttribute("href")!;
+		const href = get('tbody a[href^="/explorer"]').getAttribute("href")!;
 		const params = new URL(href, "http://fixture.test").searchParams;
 		expect(Object.fromEntries(params)).toEqual({ system: address, t: "1.3,-2,3", d: "60" });
 	});
@@ -753,9 +791,9 @@ test("explorer links aim the camera at the system only when all coordinates are 
 test("an observation dated in the future has an unknown age and sorts last", () => {
 	const now = Date.parse("2026-01-02T00:00:00Z");
 	expect(ageText("2198-09-24T02:41:44.000000000Z", now)).toBeUndefined();
-	expect(ageText("2026-01-02T00:01:00Z", now)).toBe("Just now");
-	expect(ageText("2026-01-01T00:00:00Z", now)).toBe("24 hours ago");
-	const observed = commodities.columns({}).find(column => column.key === "observed")!;
+	expect(ageText("2026-01-02T00:01:00Z", now)).toBe("just now");
+	expect(ageText("2026-01-01T00:00:00Z", now)).toBe("1 day ago");
+	const observed = commodities.columns({}).find(column => column.id === "observed")!;
 	const row = (system_address: string, observed: string): Row => ({ system_address, observed });
 	const rows = [row("1", "2198-09-24T02:41:44Z"), row("2", days(3)), row("3", days(1))];
 	expect(sortRows(rows, observed, false).map(item => item.system_address)).toEqual(["3", "2", "1"]);
@@ -914,39 +952,90 @@ test("material farming keeps documented farms apart from ranked catalog candidat
 	};
 	await page("/search?mode=farming&radius_ly=60", () => Response.json(answer), async page => {
 		const { all, calls, text, waitFor } = page;
-		await waitFor(() => all("tbody tr").length === 3);
+		await waitFor(() => all(".search-card").length === 3);
 		expect(calls[0].body).toEqual({ radius_ly: 60, limit: 20, filter: { materials: [{ name: "selenium" }], farming: true } });
 		// The API's ranking stays: less selenium with fewer competitors comes first.
-		expect(firstCells(page)).toEqual(["Lean 1", "Rich 2", "Quiet 3"]);
-		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
-		expect(cells[0].slice(4, 10)).toEqual(["Crystalline Fragmentsat geological sites", "Reported3 signals", "50%", "Zinc", "1.5%", "0.2"]);
-		expect(cells[1].slice(6, 8)).toEqual(["25%", "Zinc, Chromium"]);
-		expect(cells[2].slice(4, 8)).toEqual(["Unknown", "No signal scan", "Unknown", "Unknown"]);
-		expect(cells[0][10]).toContain("does not set the drop rate");
+		expect(names(page)).toEqual(["Lean 1", "Rich 2", "Quiet 3"]);
+		expect(facts(page)).toMatchObject({
+			Collect: "Crystalline Fragmentsat geological sites", "Geological sites": "Reported3 signals", "Share of drops": "50%", "Drops with it": "Zinc", "On the surface": "1.5%", Gravity: "0.2 g",
+		});
+		expect(facts(page, 1)).toMatchObject({ "Share of drops": "25%", "Drops with it": "Zinc, Chromium" });
+		expect(facts(page, 2)).toMatchObject({ "Geological sites": "Nobody has looked" });
+		expect(facts(page, 2)).not.toHaveProperty("Share of drops");
+		expect(all(".search-card > p").map(line => line.textContent)).toEqual(["Unknown: share of drops, collect, drops with it."]);
+		expect(all(".search-card details")[0].textContent).toContain("does not set the drop rate");
 		expect(text(status)).toContain("3 candidates found.");
 
-		const farms = text('[aria-label="Documented farms"]');
+		const farms = panel(page, "Documented farms");
 		expect(farms).toContain("Farm System 3 a");
 		expect(farms).toContain("Brain tree patches (3) at -51.48, 63.9, near the landmark Snake Wizard");
 		expect(farms).toContain("A logbook, 2025-04-18");
 		expect(farms).toContain("Eddington has not checked them");
 		expect(farms).toContain("Not in Eddington’s catalog, so its distance is unknown");
 		// Documented farms never appear among the catalog candidates.
-		expect(all("tbody tr").some(row => row.textContent!.includes("Farm System"))).toBe(false);
-		const ranked = text('[aria-label="How candidates are ranked"]');
+		expect(all(".search-card").some(row => row.textContent!.includes("Farm System"))).toBe(false);
+		const ranked = panel(page, "How these are ranked");
 		expect(ranked).toContain("Missing competitors can inflate the estimated share.");
 		expect(ranked).toContain("game version 3.3");
-		expect(text(".search-view")).not.toMatch(/per hour:|guaranteed (?!yield)|verified farm/i);
+		expect(text("main")).not.toMatch(/per hour:|guaranteed (?!yield)|verified farm/i);
 	});
 });
 
 test("timed-out farm lookup never reports that there are no farms", async () => {
 	await page("/search?mode=farming", () => Response.json({
 		center_context: confirmed, search_complete: true, rows: [], documented_farms: [], farm_lookup_complete: false,
-	}), async ({ text, waitFor, all }) => {
-		await waitFor(() => all('[aria-label="Documented farms"]').length === 1);
-		const farms = text('[aria-label="Documented farms"]');
+	}), async page => {
+		await page.waitFor(() => panel(page, "Documented farms"));
+		const farms = panel(page, "Documented farms");
 		expect(farms).toContain("Farm lookup timed out");
 		expect(farms).not.toContain("No documented farm");
+	});
+});
+
+test("filters behind the fold are listed while they are set, and a problem opens the fold", async () => {
+	await page("/search?commodity=Gold&min_pad=large&max_age_days=30", () => Response.json({ rows: [marketRow("Near")] }), async ({ all, calls, click, get, set, submit, text, value, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		const chips = () => all('[aria-label="Filters that are set"] button').map(chip => chip.textContent);
+		const fold = () => get<HTMLDetailsElement>(".search-more > details");
+		expect(chips()).toEqual(["Remove Smallest pad that will do: Large", "Remove Oldest report (days): 30"]);
+		expect(fold().open).toBe(false);
+		await click('[aria-label="Filters that are set"] button', "Smallest pad");
+		expect([value("min_pad"), calls.length, all(".search-outdated").length]).toEqual(["", 1, 1]);
+		await set("include_carriers", "true");
+		await set("max_age_days", "soon");
+		expect(fold().open).toBe(false);
+		await submit();
+		expect(fold().open).toBe(true);
+		expect(document.activeElement).toBe(get('[name="max_age_days"]'));
+		expect(text(".search-problem")).toBe("Enter a number from 0 to 36,500.");
+		expect(calls).toHaveLength(1);
+	});
+});
+
+test("a search that fails when it is repeated keeps the earlier results and says so", async () => {
+	let fail = false;
+	await page("/search?commodity=Gold", () => fail ? new Response(null, { status: 503 }) : Response.json({ rows: [marketRow("Near")] }), async ({ all, calls, submit, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		fail = true;
+		await submit();
+		await waitFor(() => calls.length === 2 && text(status).startsWith("Search is unavailable."));
+		expect(text(status)).toContain("These are the results from just now.");
+		expect(all("tbody tr")).toHaveLength(1);
+	});
+});
+
+test("a chosen sort is still there after a result was opened", async () => {
+	const rows = [marketRow("Near", { distance_ly: 1 }), marketRow("Cheap", { id: "8", distance_ly: 5, buy_price: 100 })];
+	await page("/search?commodity=Gold&radius_ly=77", call => call.path.endsWith("/read-station") ? new Response(null, { status: 404 }) : Response.json({ rows }), async fixture => {
+		const { all, click, router, waitFor } = fixture;
+		await waitFor(() => all("tbody tr").length === 2);
+		await click("thead button", "Buy price");
+		expect(names(fixture)).toEqual(["Cheap Port", "Near Port"]);
+		await click("tbody a", "Cheap Port");
+		await waitFor(() => all(".search-form").length === 0);
+		expect(router.state.location.pathname).toBe("/station/8");
+		await act(async () => router.history.back());
+		await waitFor(() => all("tbody tr").length === 2);
+		expect(names(fixture)).toEqual(["Cheap Port", "Near Port"]);
 	});
 });

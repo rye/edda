@@ -1,0 +1,15 @@
+.panel { display: grid; gap: 1.1rem; }
+.top { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: clamp(1.25rem, 4vw, 3rem); }
+.center { display: grid; justify-items: center; gap: .1rem; }
+.center strong { font: 700 2.6rem/1 var(--display); }
+.center small { color: var(--soft); font-size: .9375rem; }
+.words { display: grid; gap: .6rem; }
+.words h2 { font-size: var(--text-title); }
+.words p { max-width: 56ch; color: var(--soft); }
+.words dl { display: flex; flex-wrap: wrap; gap: .8rem 2.5rem; margin-top: .6rem; }
+.words dt { color: var(--muted); font-size: .875rem; }
+.words dd { font: 700 1.6rem/1.15 var(--display); font-variant-numeric: tabular-nums; }
+.words dd small { color: var(--muted); font: 400 1rem/1 var(--font); }
+.needed { font: 700 1.125rem/1 var(--display); color: var(--accent-strong); }
+.quiet { color: var(--muted); }
+@media (width < 48rem) { .top { grid-template-columns: minmax(0, 1fr); justify-items: center; } .words { justify-self: stretch; } }

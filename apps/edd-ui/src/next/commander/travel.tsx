@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import type { CommanderReads } from "../commander-api";
-import { Ago, Empty, Hero, Icon, Loading, Panel, Stat, StatStrip, Tabs, useTab, type IconName } from "../ui";
+import { Ago, Empty, Hero, Icon, Loading, Panel, Stat, StatStrip, SystemName, Tabs, useTab, type IconName } from "../ui";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { LiveJournal } from "./journal";
-import { Dated, SystemLinks, Trust, usable } from "./parts";
+import { Dated, PlaceLink, SystemLink, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
 import { count, credits, place, shipTitle, short } from "./words";
 
@@ -15,7 +15,7 @@ export function Travel() {
 	const profile = useRead("profile"), context = useRead("context");
 	const totals = profile.data?.totals, location = context.data?.confirmed_location;
 	return <>
-		<Hero size="small" seed="travel" title="Travel" lede={location?.system_name ? <>You are in <b>{location.system_name}</b>.</> : "Where you have been."}
+		<Hero size="small" seed="travel" title="Travel" lede={location?.system_name ? <>You are in <SystemName name={location.system_name} address={usable(location.system_address)} /></> : "Where you have been."}
 			strip={profile.data && <StatStrip>
 				<Stat label="Systems visited" value={count(totals?.exploration.systems_visited)} /><Stat label="Distance jumped" value={short(totals?.exploration.hyperspace_distance_ly)} unit="ly" />
 				<Stat label="Farthest from the start" value={short(totals?.exploration.greatest_distance_from_start_ly)} unit="ly" /><Stat label="Time played" value={totals?.time.played_seconds == null ? null : count(Number(totals.time.played_seconds) / 3600)} unit="hours" />
@@ -31,12 +31,12 @@ export function moments(of: { context?: CommanderReads["context"]; survey?: Comm
 	const list: Moment[] = [];
 	const add = (time: string | null | undefined, icon: IconName, title: ReactNode, detail?: ReactNode) => { const at = milliseconds(time); if (at !== undefined) list.push({ at, icon, title, detail }); };
 	const system = of.survey?.current_system;
-	if (system) add(system.arrived.observed_at, "route", `Arrived in ${system.name ?? "a system without a name"}`);
+	if (system) add(system.arrived.observed_at, "route", <>Arrived in {system.name ? <SystemLink name={system.name} address={system.system_address} /> : "a system without a name"}</>);
 	for (const mission of of.ended?.page.rows ?? []) if (mission.outcome !== "not_listed") add(mission.ended.observed_at, mission.outcome === "completed" ? "check" : "x", mission.title ?? "A mission",
 		mission.outcome === "completed" ? mission.reward_paid === null ? "Mission done" : `Mission done, ${credits(mission.reward_paid)}` : `Mission ${mission.outcome}`);
-	for (const gain of of.powerplay?.gains ?? []) add(gain.source.observed_at, "flag", gain.merits_gained === null ? `Merits for ${gain.power}` : `${count(gain.merits_gained)} merits for ${gain.power}`, gain.system?.name && `In ${gain.system.name}`);
+	for (const gain of of.powerplay?.gains ?? []) add(gain.source.observed_at, "flag", gain.merits_gained === null ? `Merits for ${gain.power}` : `${count(gain.merits_gained)} merits for ${gain.power}`, gain.system?.name && <>In <SystemLink name={gain.system.name} address={gain.system.system_address} /></>);
 	for (const goal of of.goals?.ended ?? []) if (goal.reward !== null) add(goal.ended?.observed_at, "users", goal.title ?? "A community goal", `Reward of ${credits(goal.reward)}`);
-	for (const ship of of.ships?.page.rows ?? []) if (ship.place.kind === "in_transit") add(ship.place.source.observed_at, "rocket", `Sent for ${shipTitle(ship)}`, place(ship.place) && `To ${place(ship.place)}`);
+	for (const ship of of.ships?.page.rows ?? []) if (ship.place.kind === "in_transit") add(ship.place.source.observed_at, "rocket", `Sent for ${shipTitle(ship)}`, place(ship.place) && <>To <PlaceLink at={ship.place} /></>);
 	for (const start of of.wealth?.page.rows.slice(0, 2) ?? []) add(start.credits_source?.observed_at, "play", "Started the game", start.credits !== null && `With ${credits(start.credits)}`);
 	return list.sort((a, b) => b.at - a.at);
 }

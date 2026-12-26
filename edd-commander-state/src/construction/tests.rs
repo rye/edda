@@ -65,6 +65,23 @@ fn equal_reports_share_a_status_and_contributions_subtract_nothing() {
 }
 
 #[test]
+fn a_report_without_requirements_does_not_say_that_nothing_is_left() {
+	let mut empty = report(DEPOT, "2026-01-01T00:01:00Z", 4);
+	empty["ResourcesRequired"] = json!([]);
+	let time = "2026-01-01T00:02:00Z";
+	let construction = reduce(
+		LIMITS,
+		&[empty, report(DEPOT, time, 4), report(DEPOT, time, 10)],
+	);
+	let site = construction.site(DEPOT).unwrap();
+	let remaining: Vec<_> = site
+		.observations()
+		.map(|seen| seen.status().total_remaining)
+		.collect();
+	assert_eq!(remaining, [None, Some(6), Some(0)]);
+}
+
+#[test]
 fn as_of_reads_follow_sequence_or_game_time() {
 	let construction = reduce(
 		LIMITS,

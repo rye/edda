@@ -163,6 +163,41 @@ test("the overview names the ship and its station only where the commander is", 
 	page = undefined;
 });
 
+test("systems and stations open their own pages, if the game said which ones they are", async () => {
+	setSystemTime(now);
+	const large = "18446744073709551615", system = `/system/${large}`, station = "/station/5001";
+	const change = (reads: CommanderReads) => {
+		reads.context.confirmed_location!.system_address = reads.survey.current_system!.system_address = large;
+		const gain = reads.powerplay.gains[0], [ship] = reads.ships.page.rows;
+		reads.powerplay.gains = [{ ...gain, system: { ...gain.system!, name: "Synthetic Verge", system_address: large } }];
+		const place = { star_system: "Synthetic Verge", station_name: "Sample Port", market_id: "5001" };
+		Object.assign(ship.place, place);
+		Object.assign(reads.fittedModules.ship!.place, place);
+		reads.ships.page.rows.push({ ...ship, ship_id: "77", active: false, place: { ...ship.place, kind: "in_transit" } });
+		Object.assign(reads.storedModules.page.rows[0], place, { in_transit: false });
+	};
+	const links = async (path: string, change: (reads: CommanderReads) => void) => {
+		const page = await open(path, change), found = page.all<HTMLAnchorElement>('main a[href^="/system/"], main a[href^="/station/"]').map(link => `${link.textContent} ${link.getAttribute("href")}`);
+		await page.close();
+		return found;
+	};
+	const [here, port] = [`Synthetic Verge ${system}`, `Sample Port ${station}`];
+	expect(await links("", change)).toEqual([here, port]);
+	expect((await links("?tab=travel", change)).toSorted()).toEqual([port, here, here, here]);
+	expect(await links("?tab=exploration", change)).toEqual([here]);
+	expect(await links("?tab=ranks", change)).toEqual([here]);
+	expect(await links("?tab=ships", change)).toEqual([port]);
+	expect(await links(`?tab=ships&ship=${richCommander.ships.page.rows[0].ship_id}`, change)).toEqual([port]);
+	expect(await links("?tab=ships&view=modules", change)).toContain(port);
+	// Without an address that leads somewhere, a name is only a name.
+	for (const address of [null, "0", "-5"]) for (const path of ["", "?tab=travel"]) expect(await links(path, reads => {
+		change(reads);
+		reads.context.confirmed_location!.system_address = reads.survey.current_system!.system_address = reads.powerplay.gains[0].system!.system_address = address as string;
+		for (const { place } of reads.ships.page.rows) place.market_id = null;
+	})).toEqual([]);
+	page = undefined;
+});
+
 test("recent things are there without the part that failed, which is said", async () => {
 	setSystemTime(now);
 	const some = page = await openCommander("/commander?tab=travel", undefined, new Map([["endedMissions", 503]]) as never);
@@ -282,9 +317,9 @@ test("the system leads to the map and to the stations around it from every secti
 test("large addresses stay exact, and one that cannot be right leads nowhere", async () => {
 	for (const address of ["9007199254740993", "18446744073709551615", null, "0", "-5", "18446744073709551616"]) {
 		const page = await open("", reads => { reads.context.confirmed_location!.system_address = address; reads.survey.current_system!.name = "The system before"; });
-		const links = page.all('header a[href*="system="]').map(link => link.getAttribute("href"));
+		const links = page.all('header a[href*="system"]').map(link => link.getAttribute("href"));
 		expect(links, String(address)).toEqual(address === null || address.length < 3 || address.endsWith("616") ? []
-			: [`/explorer?system=${address}`, `/explorer?system=${address}`, `/search?mode=stations&system=${address}`]);
+			: [`/system/${address}`, `/explorer?system=${address}`, `/search?mode=stations&system=${address}`]);
 		await page.close();
 	}
 	page = undefined;

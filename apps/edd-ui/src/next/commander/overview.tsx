@@ -9,7 +9,7 @@ import {
 import { LineChart, type Series } from "../ui/chart";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
-import { Dated, Loaded, maybeChanged, serviceSearch, SystemLinks, Trust, usable } from "./parts";
+import { Dated, Loaded, maybeChanged, serviceSearch, StationLink, SystemLinks, Trust, usable } from "./parts";
 import { closest, highest } from "./ranks";
 import { useRead } from "./reads";
 import { amount, count, credits, destination, exactCredits, missionsNow, newest, percent, plural, shipTitle, short, span } from "./words";
@@ -95,7 +95,7 @@ function Whereabouts({ ship: own, system, address }: { ship?: ShipRow; system?: 
 	const type = ship && shipName(ship.ship_type, ship.ship_type_name);
 	if (!ship && !system) return <>Your ship and where it is show up here.</>;
 	return <>{ship && <>{system ? "Flying" : "Your ship is"} {ship.name ? <><b>{ship.name}</b>, {/^[aeio]/i.test(type!) ? "an" : "a"} {type}{system && ","}</> : <b>{type}</b>} </>}
-		{system && <>{ship ? "in " : "In "}<SystemName name={system} address={address} />{station && <> at <b>{station}</b></>}</>}</>;
+		{system && <>{ship ? "in " : "In "}<SystemName name={system} address={address} />{station && <> at <b><StationLink name={station} id={ship.place.market_id} /></b></>}</>}</>;
 }
 
 export function Overview() {

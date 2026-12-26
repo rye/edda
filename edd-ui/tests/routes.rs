@@ -48,6 +48,8 @@ async fn serves_the_react_pages_and_their_assets() {
 		"/confirm",
 		"/pair",
 		"/backend/query-performance",
+		"/system/18446744073709551615",
+		"/station/128000001",
 	] {
 		let response = send(&app, "GET", path, &[]).await;
 		assert_eq!(response.status(), 200, "{path}");
@@ -73,7 +75,13 @@ async fn serves_the_react_pages_and_their_assets() {
 	let moved = send(&app, "GET", "/ingest?a=1", &[]).await;
 	assert_eq!(moved.status(), 302);
 	assert_eq!(moved.headers()["location"], "/backend/ingest?a=1");
-	for (method, path) in [("GET", "/missing"), ("GET", "/backend/Bad"), ("POST", "/")] {
+	for (method, path) in [
+		("GET", "/missing"),
+		("GET", "/backend/Bad"),
+		("GET", "/system/Sol"),
+		("GET", "/station/"),
+		("POST", "/"),
+	] {
 		assert_eq!(send(&app, method, path, &[]).await.status(), 404, "{path}");
 	}
 }

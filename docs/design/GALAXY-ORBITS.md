@@ -27,8 +27,10 @@ A field that nobody reported is left out. It is never zero instead.
 
 `class`, `subclass`, `luminosity`, `landable`, `rings` and `signals` are as in the other
 reads. The answer has at most 1000 bodies and 1000 stations, and `known_bodies` and
-`known_stations` say how many there are. Addresses have room for 512 bodies, so a
-system is never cut there.
+`known_stations` say how many there are. Stations come in the order of their distance to
+the arrival star, and those without one are cut first. Addresses have room for 512 bodies,
+barycenters and rings, so the list of bodies is complete. Neither source can add an ID
+above 511 or below 0: such a body is refused, and a chain of parents with one is left out.
 
 Spansh and the journal, which EDDN passes on, agree on all of these. They differ only in
 units, which the [model](../../edd-galaxy-model/src/units.rs) converts: the journal has
@@ -51,6 +53,10 @@ Rows from before the importer did this kept the older mean anomaly with the late
 and nothing in a row tells them apart. So a mean anomaly from Spansh has
 `mean_anomaly_by` instead of `mean_anomaly_at`. A body gets the exact time with the next
 scan that EDDN reports. Without either time there is an orbit, but no place on it.
+
+`mean_anomaly_at` can be too late in one case. When a newer EDDN scan had no mean anomaly,
+older imports kept the last one and moved the time. Such rows look like any other, so they
+can't be found or marked. They too are right after the next scan with a mean anomaly.
 
 A [merge](GALAXY-STORAGE.md) replaces the mean anomaly together with the time of the
 scan. A newer scan without one leaves it unknown.
@@ -94,11 +100,22 @@ multiple systems.
 | Without the axial tilt | 0.08 | 144 | 237 |
 | With all orbits in the plane of the system | 28 | 13,905 | 508 |
 
+In these records a distance is from the same scan as the mean anomaly. So the table proves
+the geometry, and says little about motion over a long time.
+
+For motion, two public records of the same systems were compared, with scans 32 to 48 days
+apart: 289 bodies in 5 systems, with up to 170 orbits in between. The period leads from the
+first mean anomaly to the second one with an error of at most 0.006°.
+
 That orbits inherit the frame of their parent, and those around a pair the frame of the
 pair, was described before by an [orrery for the game](https://github.com/sdangit/orrery).
 
 ### What is not known
 
+- **Places after more than 48 days.** Nobody has compared scans that are further apart. The
+  error of the period adds up with every orbit. In the comparison that was at most 0.0001°
+  per orbit, and it could be more if the game ever resets its clock.
+  `orbits.ts` calls a place known for 45 days from a scan, and approximate after that.
 - **Mirror image.** Distances are the same if up and down are swapped. The signs above
   follow that orrery, and were not compared with the game itself.
 - **Direction in the galaxy.** Nothing says how a system's axes lie among the stars. Do
@@ -114,13 +131,22 @@ pair, was described before by an [orrery for the game](https://github.com/sdangi
 
 `buildOrrery` works out everything that stays the same, once per system. `positionsAt`
 then fills one array for any time without allocating, in about 13 µs for 183 bodies on a
-laptop. Each body has two answers:
+laptop. The middle is the main star, or the barycenter that it orbits. Without a main star
+it is the star or barycenter with the most bodies around it. It is never a planet: one
+without a parent orbits something that nobody reported, so its place is unknown.
+
+Each body has two answers:
 
 | | `orbit` | `place` |
 | --- | --- | --- |
 | `known` | All elements of the ellipse, and the frame, are reported | So is the exact time, for it and all that it orbits |
 | `approximate` | An angle, the eccentricity or something about the frame was missing and taken as 0 | Some time is only `mean_anomaly_by`, or an orbit on the way is approximate |
 | `unknown` | No size, or no ellipse | No time, no period or no mean anomaly, or the parent has no place |
+
+`place` is about the times of the scans, and `placeAt` about any other time. It turns
+`known` into `approximate` if the time is more than 45 days (`KNOWN_DAYS`) before or after
+the scan of the body or of anything that it orbits. `ageAt` says how many days that is.
+Show it with the place, and don't call an approximate place exact.
 
 - A body with an unknown place has no position (NaN), and neither has what orbits it. Its
   orbit can still be drawn around the parent, and a moon still has its place relative to

@@ -20,6 +20,8 @@ export type OrbitBody = {
 	/** The body or barycenter that it orbits. */
 	parent_id?: number | null;
 	kind?: string | null;
+	/** Ships arrive at this star. */
+	main_star?: boolean | null;
 	/** Negative if the body moves backwards. */
 	orbital_period_days?: number | null;
 	semi_major_axis_au?: number | null;
@@ -51,8 +53,14 @@ export type OrbitNode<B extends OrbitBody = OrbitBody> = {
 	readonly depth: number;
 	/** Size, shape and direction of the orbit about the parent. `unknown` for the root, which has none. */
 	readonly orbit: Certainty;
-	/** Where the body is in the system. If unknown, its position is NaN, but the orbit can still be drawn. */
+	/**
+	 * Where the body was in the system at the time of the scans. If unknown, its position
+	 * is NaN, but the orbit can still be drawn. For any other time use `placeAt`.
+	 */
 	readonly place: Certainty;
+	/** The first and last epoch of this node and all that it orbits. Infinity and -Infinity if the place needs none. */
+	readonly earliest: number;
+	readonly latest: number;
 	/** The place of the other one of a pair in `nodes`, or -1. */
 	readonly partner: number;
 	readonly semiMajorAxis: number;
@@ -72,11 +80,19 @@ export type Orrery<B extends OrbitBody = OrbitBody> = {
 	readonly nodes: readonly OrbitNode<B>[];
 	/** The place in `nodes` by body ID. */
 	readonly indexOf: ReadonlyMap<number, number>;
-	/** The body in the middle, or -1 if there are no bodies. */
+	/** The star or barycenter in the middle, or -1 if there is none. Then no body has a place. */
 	readonly root: number;
 };
 
 const DAY = 86_400_000;
+
+/**
+ * For how many days from a scan `placeAt` calls a place known.
+ *
+ * Scans of the same bodies are up to 48 days apart in the records that were compared,
+ * and the period leads from one to the other. Nobody has compared longer times.
+ */
+export const KNOWN_DAYS = 45;
 const TURN = 2 * Math.PI;
 
 /**
@@ -190,7 +206,8 @@ export function buildOrrery<B extends OrbitBody>(bodies: readonly B[]): Orrery<B
 		const frames: { frame: Frame; certainty: Certainty }[] = [];
 		indexOf.set(top.body_id, first);
 		nodes.push({
-			body: top, parent: -1, depth: 0, orbit: "unknown", place: isRoot ? "known" : "unknown", partner: -1,
+			body: top, parent: -1, depth: 0, orbit: "unknown", place: isRoot ? "known" : "unknown",
+			earliest: Infinity, latest: -Infinity, partner: -1,
 			semiMajorAxis: NaN, eccentricity: NaN, axes: new Float64Array(6), period: NaN, phase: NaN, epoch: NaN,
 		});
 		// Turning the whole system by the tilt of the body in the middle would change nothing
@@ -222,6 +239,7 @@ export function buildOrrery<B extends OrbitBody>(bodies: readonly B[]): Orrery<B
 				nodes.push({
 					body, parent: at, depth: parent.depth + 1, orbit,
 					place: worst(parent.place, orbit, phase.certainty),
+					earliest: Math.min(parent.earliest, phase.epoch), latest: Math.max(parent.latest, phase.epoch),
 					partner: -1, semiMajorAxis, eccentricity,
 					axes: Float64Array.of(
 						own[0]! * semiMajorAxis, own[3]! * semiMajorAxis, own[6]! * semiMajorAxis,
@@ -244,7 +262,7 @@ export function buildOrrery<B extends OrbitBody>(bodies: readonly B[]): Orrery<B
 		}
 	}
 
-	const root = largest(parentless, children);
+	const root = middle(parentless, children);
 	if (root) add(root, true);
 	for (const body of parentless) if (body !== root) add(body, false);
 	// What is left goes around in circles.
@@ -261,17 +279,37 @@ function findPair<B extends OrbitBody>(around: readonly B[]): [B, B] | undefined
 	return undefined;
 }
 
-/** The body with the most others around it, or the first one of them. */
-function largest<B extends OrbitBody>(tops: readonly B[], children: ReadonlyMap<number, readonly B[]>): B | undefined {
+/**
+ * The star or barycenter that the main star is or orbits. Without a main star it is the
+ * one with the most bodies around it, or the first one of these. A planet is never in
+ * the middle: it orbits something that nobody reported.
+ */
+function middle<B extends OrbitBody>(tops: readonly B[], children: ReadonlyMap<number, readonly B[]>): B | undefined {
 	let best: B | undefined;
 	let most = -1;
 	for (const top of tops) {
+		if (top.kind !== "star" && top.kind !== "barycenter") continue;
 		const all: B[] = [top];
 		// Nothing that hangs on a body without a parent can go around in circles.
 		for (let at = 0; at < all.length; at++) all.push(...children.get(all[at]!.body_id) ?? []);
-		if (all.length > most) [best, most] = [top, all.length];
+		const count = all.some(body => body.main_star) ? Infinity : all.length;
+		if (count > most) [best, most] = [top, count];
 	}
 	return best;
+}
+
+/**
+ * How many days a time is from the scans that the place depends on, before or after.
+ * It takes the furthest scan of the body and all that it orbits. 0 for the root, and
+ * NaN if the place is unknown.
+ */
+export function ageAt(node: OrbitNode, time: number): number {
+	return node.place === "unknown" ? NaN : Math.max(0, time - node.earliest, node.latest - time) / DAY;
+}
+
+/** How much is known of where a body is at a time. More than `KNOWN_DAYS` from a scan, a place is only approximate. */
+export function placeAt(node: OrbitNode, time: number): Certainty {
+	return node.place === "known" && !(ageAt(node, time) <= KNOWN_DAYS) ? "approximate" : node.place;
 }
 
 /**

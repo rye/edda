@@ -389,6 +389,12 @@ async fn a_mean_anomaly_keeps_the_time_of_its_scan() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let place = |at, mean_anomaly| on_orbit(at, Some(0.5), mean_anomaly);
 	let partial = |at, mean_anomaly| on_orbit(at, None, mean_anomaly);
+	let dumped = |at, mean_anomaly: Option<f64>| {
+		record(
+			at,
+			&json!({"parents": [{"Star": 0}], "orbitalPeriod": 1.0, "meanAnomaly": mean_anomaly}),
+		)
+	};
 	for (reports, expected) in [
 		(
 			vec![place(EARLY, Some(10.0)), place(LATE, Some(20.0))],
@@ -405,6 +411,32 @@ async fn a_mean_anomaly_keeps_the_time_of_its_scan() -> Result<()> {
 		),
 		(
 			vec![place(LATE, None), partial(EARLY, Some(10.0))],
+			(Some(LATE), None),
+		),
+		// The same between a message and a dump, which wrote down its own time.
+		(
+			vec![place(EARLY, Some(10.0)), dumped(LATE, Some(20.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		(
+			vec![dumped(EARLY, Some(10.0)), place(LATE, Some(20.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		(
+			vec![dumped(EARLY, Some(10.0)), place(LATE, None)],
+			(Some(LATE), None),
+		),
+		(
+			vec![place(EARLY, Some(10.0)), dumped(LATE, None)],
+			(Some(LATE), None),
+		),
+		// At the same time the message counts.
+		(
+			vec![dumped(LATE, Some(10.0)), place(LATE, Some(20.0))],
+			(Some(LATE), Some(20.0)),
+		),
+		(
+			vec![dumped(LATE, Some(10.0)), place(LATE, None)],
 			(Some(LATE), None),
 		),
 		// A partial report has a place without a time.

@@ -244,8 +244,11 @@ test("several imports go out with one button, once each, and count as queued bef
 	// The order of the clicks does not matter: the longest goes first.
 	for (const index of [2, 0, 1]) await click(choices()[index]);
 	expect(choices().map(({ checked }) => checked)).toEqual([true, true, true]);
+	await act(async () => button("Import selected").focus());
 	await click(button("Import selected"), button("Import selected"));
 	await settle();
+	// The button is disabled now, so the keyboard goes on from the answer.
+	expect(document.activeElement?.textContent).toContain("in the queue");
 	expect(commands).toEqual(["month", "week", "day"].map(spansh => ({ spansh, apply: true })));
 	await refetch();
 	expect(choices().map(({ disabled, checked }) => [disabled, checked])).toEqual(Array(3).fill([true, false]));
@@ -361,7 +364,9 @@ test("a download shows how much has arrived, and no made-up percentage", async (
 	}
 	expect(await show({ bytes_received: 1 * GiB, bytes_total: 4 * GiB })).toContain("1 GiB of 4 GiB, 25%");
 	expect(mount.querySelector('[data-import="month"] [role="meter"]')!.getAttribute("aria-valuenow")).toBe("25");
-	expect(await show({ bytes_received: 4 * GiB, bytes_total: 4 * GiB })).toContain("Checking the file");
+	expect(cards()[0]).toContain("Downloading, 1 GiB of 4 GiB");
+	expect(await show({ bytes_received: 4 * GiB, bytes_total: 4 * GiB })).toContain("The worker verifies the download");
+	expect(cards()[0]).toContain("Verifying the download");
 	expect(activity("month")).not.toContain("%");
 });
 

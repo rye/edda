@@ -326,7 +326,7 @@ test("Backfill uses readable units, times and durations", () => {
 		root: "/synthetic", scope_hash: "scope", source: "dump", classification: "active", first_observed_at: "2025-12-31T00:00:00+00:00",
 		latest: { observed_at: "2026-01-01T00:00:00+00:00", ordinal: 10, complete: false, eta_seconds: 7200 },
 	}] })} />));
-	for (const part of ["1.5 MiB", "The database had 1 GiB", "About 2 hours left", "2025-12-31 00:00:00 UTC → 2026-01-01 00:00:00 UTC",
+	for (const part of ["1.5 MiB", "The database had 1 GiB", "About 2 hours left", "First report", "latest",
 		"Recently active", "Records read", "Complete since the full import"]) expect(shown).toContain(part);
 	expect(shown).not.toMatch(/Ordinal|\d{4}-\d\d-\d\dT/);
 });

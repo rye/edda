@@ -46,6 +46,12 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 	// A click between the answer and the next render must not send a second request.
 	useEffect(() => { if (!busy) pending.current = false; }, [busy]);
 
+	// The button that had the focus can be gone or disabled now, and the keyboard would start again at the top.
+	const answered = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (answer && !busy && (document.activeElement === document.body || document.activeElement?.matches(":disabled"))) answered.current?.focus({ preventScroll: true });
+	}, [answer, busy]);
+
 	const activity = reports(dumps, now, ready, effectsOf(dumps, coverage));
 	const [spoken, setSpoken] = useState("");
 	const words = JSON.stringify(activity.map(({ tier, word, text, part }) => [tier, word, part === undefined ? text : ""]));
@@ -142,7 +148,7 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 						{busy ? "Requesting…" : "Import selected"}</Button>
 					<span>{hint}</span>
 				</div>
-				<div role="status">{answer && <Notice tone={answer.tone}>{answer.text}</Notice>}</div>
+				<div ref={answered} role="status" tabIndex={-1}>{answer && <Notice tone={answer.tone}>{answer.text}</Notice>}</div>
 				{activity.length > 0 && <section className={styles.activity} aria-labelledby="import-activity">
 					<h3 id="import-activity">Latest requests</h3>
 					<ol>{activity.map(report => <Activity key={report.tier} report={report} disabled={unavailable || busy || !ready} request={tier => void request([tier])}

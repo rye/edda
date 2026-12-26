@@ -207,7 +207,7 @@ for (const [what, record, summary] of [
 test("an absent directory hides search and the inspector while the page still renders", async () => {
 	const reads: string[] = [];
 	await dashboard(`/backend/snapshots?system=${address}`, async ({ get, waitFor, key }) => {
-		await waitFor(() => reads.length && get(".snapshots canvas"));
+		await waitFor(() => reads.length && get("main canvas"));
 		await key("k", undefined, { metaKey: true });
 		expect(reads).toEqual([systems]);
 		expect(get('[role="combobox"]')).toBeNull();

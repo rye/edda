@@ -8,7 +8,7 @@
 .legend h3 { margin: 0; }
 .legend table { font-size: inherit; }
 .legend td, .legend th { padding: .3rem; }
-.legend tbody th { white-space: normal; overflow-wrap: anywhere; width: 100%; }
+.legend tbody th { white-space: normal; overflow-wrap: break-word; width: 100%; }
 .legend th:not(:first-child), .legend td { text-align: center; }
 .legend table button { min-height: 2rem; padding: .2rem .7rem; background: none; border-color: transparent; font-weight: 600; }
 .legend table button:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
@@ -19,6 +19,12 @@
 .legend button.series[aria-pressed="true"] { background: var(--hover); border-color: var(--line-strong); }
 .legend button.series[aria-pressed="false"] svg { opacity: .4; }
 .legend svg { display: block; width: 24px; height: 8px; }
+/* The names of the phases need the room on a phone. */
+@media (max-width: 40rem) {
+	.legend td, .legend th { padding: .25rem .1rem; }
+	.legend table button { padding-inline: .4rem; }
+	.legend tbody th button { padding-inline-start: 0; }
+}
 .map-frame, .plot-frame { position: relative; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--radius); }
 .plot-frame > svg { display: block; width: 100%; height: 170px; }
 .plot-frame text { fill: var(--muted); font: .75rem var(--font); }

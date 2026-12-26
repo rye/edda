@@ -25,11 +25,23 @@ const isOld = ({ latest }: SpanshDump, now: number) => now >= (parse(latest?.pub
 /** Only the very dump that was imported before is not worth another request. */
 export const isImported = (dump: SpanshDump, now: number) => Boolean(dump.latest?.imported) && !isOld(dump, now);
 
+/** How much of a download is there. Undefined before the first report, and with a worker that does not report it. */
+function arrived({ latest, progress }: SpanshDump) {
+	if (progress?.phase !== "downloading") return;
+	const { bytes_received: received, bytes_total: size = latest?.bytes } = progress;
+	return received == null || !(Number(size) > 0) ? undefined : { received: Number(received), size: Number(size), all: Number(received) >= Number(size) };
+}
+
+function arriving(dump: SpanshDump) {
+	const download = arrived(dump);
+	return download && (download.all ? "Verifying the download" : `Downloading, ${bytes(download.received)} of ${bytes(download.size)}`);
+}
+
 /** What the card of a dump says about it. */
 export function noteOf(dump: SpanshDump, now: number): { text: string; tone: Tone; icon?: IconName } {
 	const { latest, state } = dump;
 	if (state === "queued") return { text: "Waits in the queue", tone: "accent", icon: "clock" };
-	if (isActive(dump)) return { text: "Is being imported now", tone: "accent", icon: "download" };
+	if (isActive(dump)) return { text: arriving(dump) ?? "Is being imported now", tone: "accent", icon: "download" };
 	if (!latest) return { text: "The newest one is looked up when the import starts", tone: "quiet" };
 	const at = parse(latest.imported_at);
 	const imported = `Already imported${at === undefined ? "" : ` ${relativeTime(at, now)}`}`;
@@ -114,17 +126,18 @@ function failure(tier: Tier, reason?: string | null, effect?: Effect): Pick<Repo
 	return reason === "no_baseline" ? { text: cause } : { text: cause + text, next };
 }
 
-function running({ tier, latest, progress, started_at }: SpanshDump, now: number): Report {
+function running(dump: SpanshDump, now: number): Report {
+	const { tier, latest, progress, started_at } = dump;
 	const report = { tier, word: "Importing", tone: "accent", icon: "download", at: started_at } as const;
-	const dates = datesOf({ latest } as SpanshDump);
+	const dates = datesOf(dump);
 	switch (progress?.phase) {
 		case "downloading": {
-			const { bytes_received: received, bytes_total: size = latest?.bytes } = progress;
-			// Nothing is known yet, or the worker is from before it reported this.
-			if (received == null || !(Number(size) > 0)) return { ...report, word: "Downloading", text: `Downloading ${size == null ? "the dump" : bytes(size)}.` };
-			if (Number(received) >= Number(size)) return { ...report, word: "Checking the file", text: `All ${bytes(size!)} have arrived. The worker is checking the file.` };
-			const part = Number(received) / Number(size);
-			return { ...report, word: "Downloading", part, text: dates ? `Downloading ${dates}.` : "Downloading.", meter: `${bytes(received)} of ${bytes(size!)}, ${Math.floor(part * 100)}%` };
+			const download = arrived(dump);
+			const expected = progress.bytes_total ?? latest?.bytes;
+			if (!download) return { ...report, word: "Downloading", text: `Downloading ${expected == null ? "the dump" : bytes(expected)}.` };
+			const { received, size, all } = download;
+			if (all) return { ...report, word: "Verifying", text: `All ${bytes(size)} have arrived. The worker verifies the download before it imports it.` };
+			return { ...report, word: "Downloading", part: received / size, text: dates ? `Downloading ${dates}.` : "Downloading.", meter: `${bytes(received)} of ${bytes(size)}, ${Math.floor(received / size * 100)}%` };
 		}
 		case "held": return { ...report, word: "On hold", tone: "warn", icon: "pause", text: "Imports are on hold on the server. It goes on by itself when the hold ends." };
 		case "importing": {

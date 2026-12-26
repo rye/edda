@@ -79,8 +79,8 @@ export function barsOf(timeline: Timeline, live: EddnLane, [from, until]: [numbe
 }
 
 /** What the chart shows, for someone who does not want to read it. */
-export function summary({ covered, gaps }: Timeline) {
-	if (!covered?.pieces.length) return "No coverage has been reported yet.";
+export function summary({ covered, gaps, chainSource }: Timeline) {
+	if (!covered?.pieces.length) return chainSource ? "Nothing has been imported yet." : "What is covered is unknown.";
 	const until = dayName(covered.end), days = (gone: Timeline["gaps"]) => daysIn(gone.map(({ start, end }) => [start, end]));
 	const [{ start }] = covered.pieces;
 	const from = start === undefined ? "from the very beginning" : `from ${dayName(start + day)}`;
@@ -165,7 +165,7 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError, clock }: 
 							rect(of("break", id), { ...options, id: `${id}-break`, fill: fills.break, stroke: "var(--panel)" }),
 						]),
 						text(words, { id: "words", x: bar => new Date(bar.start), y: "row", text: "words", key: "id", anchor: "start", dx: 10, fontSize: 13, fontWeight: 700, fill: bar => bar.dark ? "var(--background)" : bar.look === "unknown" ? "var(--muted)" : "var(--text)" }),
-						text(empty, { id: "empty", x: () => new Date(range[0]), y: "id", text: ({ id }) => timeline.segments.some(({ lane }) => lane === id) ? "None in this time" : "None yet", key: "id", anchor: "start", dx: 8, fontSize: 12, fill: "var(--muted)" }),
+						text(empty, { id: "empty", x: () => new Date(range[0]), y: "id", text: ({ id }) => timeline.segments.some(({ lane }) => lane === id) ? "None in this time" : timeline.chainSource ? "None yet" : "Unknown", key: "id", anchor: "start", dx: 8, fontSize: 12, fill: "var(--muted)" }),
 						ruleX(marks.filter(({ next }) => next), { id: "next", x: ({ at }) => new Date(at), stroke: "var(--muted)", strokeDasharray: "4 4" }),
 						ruleX(marks.filter(({ next }) => !next), { id: "now", x: ({ at }) => new Date(at), stroke: "var(--text)", strokeWidth: 2 }),
 						text(labels, { id: "marks", x: ({ at }) => new Date(at), y: () => "covered", text: "words", key: "words", dy: -height / 2 - 8, fontSize: 12, fontWeight: 600,

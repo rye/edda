@@ -14,7 +14,7 @@ import { TimingLink } from "./timing";
 const byName = (a: string, b: string) => a.localeCompare(b);
 const count = (value: Parameters<typeof number>[0]) => value == null ? undefined : number(value);
 
-const ImportFacts = ({ sample }: { sample: Checkpoint }) => <Facts min="8rem" facts={[
+const ImportFacts = ({ sample }: { sample: Checkpoint }) => <Facts min="7rem" facts={[
 	["Records read", count(sample.ordinal)], ["Records per second", count(sample.items_per_second)], ["In scope", count(sample.selected)],
 	["Outside scope", count(sample.outside)], ["Deferred", count(sample.deferred)], ["Future patches skipped", count(sample.skipped_future_patches)],
 ]} />;
@@ -40,7 +40,7 @@ function DatabaseImport({ item }: { item: ImportProgress }) {
 	return <article className={styles.item} data-import data-classification={classification}>
 		<header>
 			<h3>{item.source}</h3><Badge tone={classification ? tones[classification] : "quiet"}>{state}</Badge>
-			<p>{moment(item.first_observed_at)} → {moment(latest.observed_at)}</p>
+			<p>First report <Ago time={item.first_observed_at} />, latest <Ago time={latest.observed_at} /></p>
 		</header>
 		<Meter label="Read so far" value={progress} text={progress === undefined ? undefined : `${progress.toFixed(1)}%`} />
 		{remaining !== undefined && <p className={reports.note}>About {duration(remaining)} left at the last sample's speed.</p>}

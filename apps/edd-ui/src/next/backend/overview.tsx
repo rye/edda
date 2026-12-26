@@ -1,12 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import { useContext } from "react";
 import { sessionContext } from "../access";
-import { FEED_STALE_SECONDS, verdictLabels, type Assessment } from "../eddn-health";
+import { verdictLabels, type Assessment } from "../eddn-health";
 import { readOutcomes } from "../eddn-outcomes";
 import { bytes, number, statusLabel, useFeed, type ImportFeed } from "../feeds";
 import { FeedStatus } from "../shared";
 import { Alerts } from "./alerts";
-import { SpanshControls } from "./spansh-requests";
 import { moment, useEddnHealth } from "./eddn-health";
 import { busyNote, isBusy, isHandling, review, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
 
@@ -41,7 +40,6 @@ export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: st
 export function OverviewView({ result, ...spansh }: { result: Assessment } & SpanshInput) {
 	const { headline, pending, alerts } = review({ result, ...spansh });
 	const { imports, importStatus } = spansh;
-	const current = imports?.received_at_ms != null && spansh.now - imports.received_at_ms <= FEED_STALE_SECONDS * 1000;
 	const { backlog, checking, stale } = result;
 	const held = readOutcomes(result.worker?.outcomes).outcomes?.held;
 	return <div className="maintenance-grid">
@@ -58,9 +56,8 @@ export function OverviewView({ result, ...spansh }: { result: Assessment } & Spa
 		</section>
 		<section className="panel">
 			<SpanshSummary data={imports} status={importStatus} />
-			{imports && <SpanshControls feed={imports} unavailable={!current || !!importStatus || imports.status !== "available"} />}
 			<Link to="/backend/backfill">View imports and schedule</Link>
-			<Link to="/galaxy">Inspect the coverage timeline</Link>
+			<Link to="/backend/coverage">Inspect coverage and request imports</Link>
 		</section>
 		<section className="panel">
 			<h2>Database</h2>

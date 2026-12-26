@@ -1,0 +1,15 @@
+.field { display: grid; align-content: start; gap: .4rem; min-width: 0; }
+.field > label, .group { font: 700 1rem/1.3 var(--display); color: var(--text); }
+.field small { color: var(--muted); font-size: var(--text-small); }
+.field :is(input, select, textarea):not([type=checkbox], [type=radio]) { width: 100%; max-width: none; min-height: 3rem; padding: .6rem .9rem; font-size: 1.0625rem; }
+.field .problem { color: var(--danger); }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.chips > span { color: var(--muted); font-size: .875rem; margin-inline-end: .25rem; }
+.chip {
+	display: inline-flex; align-items: center; gap: .4rem; min-height: 2.1rem; padding: .3rem .9rem; border-radius: 99rem; border: 1px solid var(--line-strong);
+	background: none; color: var(--soft); font: 600 .875rem/1.2 var(--font); text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s;
+}
+.chip[data-off] { border-style: dashed; border-color: var(--line); color: var(--muted); text-decoration: line-through; text-decoration-color: var(--line-strong); }
+span.chip { cursor: default; }
+:is(button, a).chip:hover { color: var(--text); background: var(--hover); border-color: var(--accent); }
+.chip:is([aria-pressed=true], [aria-current]) { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-strong); }

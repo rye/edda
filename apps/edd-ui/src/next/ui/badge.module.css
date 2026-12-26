@@ -1,0 +1,9 @@
+.badge {
+	display: inline-flex; align-items: center; gap: .35em; padding: .15rem .55rem; border-radius: 99rem; vertical-align: middle;
+	font: 600 var(--text-small)/1.35 var(--font); white-space: nowrap; color: var(--soft); background: var(--raised);
+}
+.ok { color: var(--ok); background: var(--ok-wash); }
+.warn { color: var(--warn); background: var(--warn-wash); }
+.danger { color: var(--danger); background: var(--danger-wash); }
+.info { color: var(--info); background: var(--info-wash); }
+.accent { color: var(--accent-strong); background: var(--accent-wash); }

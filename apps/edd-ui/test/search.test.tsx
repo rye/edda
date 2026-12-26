@@ -322,11 +322,11 @@ test("a complete link searches near the commander, shows every fact and sorts on
 		expect(text(status)).toBe("3 markets found. Nearest first.Centered on your last confirmed position, Fixture Reach (seen 2 days ago). Some journal data is missing, so you may have moved since.");
 		expect(text(".search-coverage")).toContain("Coverage is partial");
 		const cells = all("tbody tr").map(row => [...row.children].map(cell => cell.textContent));
-		expect(cells[0]).toEqual(["Near PortOrbis", "Near SystemExplorer · Galaxy", "1", "9,000", "500", "Large", "320", "3 days ago"]);
-		expect(cells[1]).toEqual(["Cheap PortOrbis", "Cheap SystemExplorer · Galaxy", "5", "100", "1,200,000", "MediumInferred", "320", "Unknown"]);
-		expect(cells[2]).toEqual(["Bare Port", "Bare SystemExplorer · Galaxy", "9", "9,000", "3", "Unknown", "Unknown", "3 days ago"]);
+		expect(cells[0]).toEqual(["Near PortOrbis", "Near SystemOn the map", "1", "9,000", "500", "Large", "320", "3 days ago"]);
+		expect(cells[1]).toEqual(["Cheap PortOrbis", "Cheap SystemOn the map", "5", "100", "1,200,000", "MediumInferred", "320", "Unknown"]);
+		expect(cells[2]).toEqual(["Bare Port", "Bare SystemOn the map", "9", "9,000", "3", "Unknown", "Unknown", "3 days ago"]);
 		expect(all("tbody tr:first-child a").map(link => [link.getAttribute("href"), link.getAttribute("aria-label")])).toEqual([
-			[`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System in the explorer"], [`/galaxy?system=${address}`, "Show Near System on the galaxy page"],
+			[`/explorer?t=1.3%2C-2%2C3&d=60&system=${address}`, "Show Near System on the galaxy map"],
 		]);
 		const sorted = () => all("th[aria-sort]").map(cell => [cell.textContent, cell.getAttribute("aria-sort")]);
 		expect(sorted()).toEqual([["Distance (ly) ↑", "ascending"]]);
@@ -339,7 +339,7 @@ test("a complete link searches near the commander, shows every fact and sorts on
 		await click("thead button", "Stock");
 		expect(firstCells(fixture)).toEqual(["Cheap Port", "Near Port", "Bare Port"]);
 		expect(get(".search-results").getAttribute("tabindex")).toBe("0");
-		expect(get('.site-header a[href="/search"]').getAttribute("aria-current")).toBe("page");
+		expect(get('nav[aria-label="Dashboard"] a[href="/search"]').getAttribute("aria-current")).toBe("page");
 		expect(calls).toHaveLength(1);
 	});
 });
@@ -517,8 +517,8 @@ test("a module or ship shows when its list was seen, and the form suggests names
 		expect(calls[0].body!.filter).toMatchObject({ modules: [{ name: "Fuel Scoop", class: 5 }], ships: ["Python"] });
 		expect(all("thead th").map(cell => cell.textContent).slice(-2)).toEqual(["Outfitting seen", "Shipyard seen"]);
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
-			["Near PortOrbis", "Near SystemExplorer · Galaxy", "12.3", "Large", "320", "4 days ago", "9 days ago"],
-			["Moving PortFleet carrier", "Moving SystemExplorer · Galaxy", "12.3", "LargeInferred", "320", "5 days ago", "Unknown"],
+			["Near PortOrbis", "Near SystemOn the map", "12.3", "Large", "320", "4 days ago", "9 days ago"],
+			["Moving PortFleet carrier", "Moving SystemOn the map", "12.3", "LargeInferred", "320", "5 days ago", "Unknown"],
 		]);
 		expect([...terms].sort()).toEqual(["module", "ship"]);
 		const names = get('[name="module"]').getAttribute("list")!;
@@ -568,8 +568,8 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 		expect(calls[0]).toMatchObject({ path: systemPath, body: { filter: { star_classes: ["K"], min_population: 1 } } });
 		expect(text(status)).toStartWith("2 systems found. Nearest first.The search ran out of time. Only results within 41.3 ly are complete.Centered on your last");
 		expect(all("tbody tr").map(row => [...row.children].map(cell => cell.textContent))).toEqual([
-			["AsterExplorer · Galaxy", "3.7", "K", "12", "45,000", "Pilots federation", "400 days ago"],
-			["System 6Explorer · Galaxy", "9", "K giant", "Unknown", "1", "Unknown", "Unknown"],
+			["AsterOn the map", "3.7", "K", "12", "45,000", "Pilots federation", "400 days ago"],
+			["System 6On the map", "9", "K giant", "Unknown", "1", "Unknown", "Unknown"],
 		]);
 	});
 	await page("/search?mode=systems&q=Nowhere", reply({ search_complete: true, searched_radius_ly: 100_000, rows: [] }), async ({ text, waitFor }) => {
@@ -708,7 +708,7 @@ test("exploration shows what each kind ranks by and never claims an unvisited bo
 		await submit();
 		await waitFor(() => calls.length === 2 && all("tbody tr").length === 1);
 		expect(calls[1].body).toEqual({ filter: { min_value_cr: 0, order: "value" }, radius_ly: 50, limit: 20 });
-		expect(cells()).toEqual([["Aster 3Rocky body", "AsterExplorer · Galaxy", "3.7", "500", "1,200,000", "Terraformable", "Unknown", "24 hours ago"]]);
+		expect(cells()).toEqual([["Aster 3Rocky body", "AsterOn the map", "3.7", "500", "1,200,000", "Terraformable", "Unknown", "24 hours ago"]]);
 		expect(text(status)).toContain("1 body found. Highest value first.");
 
 		await set("kind", "biology");

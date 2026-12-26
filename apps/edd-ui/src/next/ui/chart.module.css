@@ -1,0 +1,25 @@
+.chart { display: grid; gap: .75rem; min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: .4rem; }
+.legend button {
+	display: inline-flex; align-items: center; gap: .5rem; min-height: 2rem; padding: .25rem .75rem; border-radius: 99rem;
+	background: none; border-color: var(--line); color: var(--soft); font-size: .875rem;
+}
+.legend button::before { content: ""; width: .9rem; height: .2rem; border-radius: 1px; background: var(--series); }
+.legend button[aria-pressed=false] { color: var(--muted); border-style: dashed; }
+.legend button[aria-pressed=false]::before { background: var(--line-strong); }
+.legend button[aria-pressed=true] { background: none; border-color: var(--line-strong); color: var(--text); }
+.plot { position: relative; min-width: 0; }
+/* The library sets these with an inline style, which the content security policy blocks. */
+.plot svg { display: block; overflow: visible; }
+.plot text { font-family: var(--font); font-variant-numeric: tabular-nums; }
+.tag {
+	position: absolute; right: 0; transform: translateY(-50%); display: flex; align-items: center; gap: .35rem; padding: .1rem .45rem; pointer-events: none;
+	background: var(--raised); border: 1px solid var(--line); border-inline-start: 3px solid var(--series); border-radius: .2rem;
+	font: 600 .75rem/1.35 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.tip { display: grid; gap: .3rem; min-width: 9rem; font: 500 .8125rem/1.4 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
+.tip strong { color: var(--soft); font-weight: 600; }
+.tip span { display: grid; grid-template-columns: .7rem 1fr auto; align-items: center; gap: .45rem; }
+.tip i { height: .2rem; background: var(--series); }
+.values { max-height: 20rem; overflow: auto; margin-top: .6rem; }
+.chart summary { font-size: .875rem; }

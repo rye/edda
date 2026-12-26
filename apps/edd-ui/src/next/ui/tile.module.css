@@ -1,0 +1,11 @@
+.tile {
+	position: relative; display: grid; align-content: space-between; gap: 1.1rem; min-height: 10rem; padding: 1.25rem; overflow: hidden; isolation: isolate;
+	background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large); color: inherit; text-decoration: none;
+	transition: background-color .15s, border-color .15s;
+}
+.tile:hover { background: var(--raised); border-color: var(--accent); }
+.tile header { display: flex; align-items: center; gap: .65rem; color: var(--accent); font: 700 1.25rem/1.2 var(--display); }
+.tile header span { color: var(--text); }
+.tile header > svg:last-child { margin-inline-start: auto; color: var(--muted); transition: transform .15s, color .15s; }
+.tile:hover header > svg:last-child { transform: translateX(3px); color: var(--accent); }
+.body { color: var(--soft); font-size: .9375rem; }

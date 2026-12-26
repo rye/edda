@@ -1,0 +1,203 @@
+// Made-up answers for every feed that a page reads. No name, number or place in here is from a real journal.
+import { json } from "../src/http";
+import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
+import { buildPyramid, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
+import { feedFixtures } from "../test/next-fixtures";
+
+/** Who opens the page: an administrator, a normal user, nobody yet, or a server without accounts. */
+export type Persona = "admin" | "user" | "signed-out" | "open";
+
+const now = Date.now();
+const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+const seconds = (days: number) => Math.floor((now - days * 86_400_000) / 1000);
+const system = { address: "7207301546731", name: "Velloran Reach", position_ly: [412.5, -38.25, 1907.75], updated_at: ago(5) };
+
+const age = (days: number) => ({ source_age_seconds: Math.round(days * 86400), source_age_status: "known", receipt_age_seconds: Math.round(days * 86400), receipt_age_status: "known", stale: days > 1 });
+const evidence = (days: number) => ({ observation: { ...age(days), observed_at: ago(days) }, sequence: "4812", observed_at: ago(days), event_kind: "Scan" });
+const policy = { version: 1, basis: "source_observation_age", max_age_seconds: 86400 };
+
+const commander: Record<string, unknown> = {
+	context: {
+		confirmed_location: { system_name: system.name, system_address: system.address, star_pos_ly: system.position_ly, observation: { ...age(.12), observed_at: ago(.12), source: "journal" } },
+		location_confidence: "confirmed", transport_gap: false, freshness_policy: policy, parser_version: "5",
+	},
+	inventory: {
+		materials: {
+			Raw: { carbon: 212, iron: 300, nickel: 148, sulphur: 95, vanadium: 61, germanium: 40, selenium: 12, polonium: 3, yttrium: 0 },
+			Manufactured: { chemicalstorageunits: 88, heatconductionwiring: 143, shieldemitters: 72, focuscrystals: 31, exquisitefocuscrystals: 6 },
+			Encoded: { shieldcyclerecordings: 254, legacyfirmware: 118, scandatabanks: 40, embeddedfirmware: 9 },
+		},
+		category_status: { Raw: { ...age(.12), complete: true }, Manufactured: { ...age(.12), complete: true }, Encoded: { ...age(3), complete: true } },
+		category_complete: { Raw: true, Manufactured: true, Encoded: true }, freshness_policy: policy, transport_gap: false,
+	},
+	opportunities: { system_address: system.address, transport_gap: false, opportunities: [
+		{ body_name: "Velloran Reach B 4 a", body_id: "14", biological_signals: 5, was_mapped: false, footfall_status: "not_reported", observed_at: ago(.12), explanation: "Five biological signals and no reported footfall." },
+		{ body_name: "Velloran Reach 7", body_id: "9", biological_signals: 3, was_mapped: true, footfall_status: "not_reported", observed_at: ago(.12), explanation: "Three biological signals." },
+	] },
+	"body-context": {
+		system: { system_name: system.name, system_address: system.address }, journal_coverage: { complete: true }, transport_gap: false,
+		current_body: { body_name: "Velloran Reach B 4", body_id: "13", evidence: evidence(.12), dossier: { body_name: "Velloran Reach B 4", scan: {
+			planet_class: "High metal content body", landable: true, atmosphere_type: "ThinCarbonDioxide", temperature_k: 187.4, distance_from_arrival_ls: 1840.2,
+			was_discovered: true, was_mapped: false, was_footfalled: false, evidence: evidence(.12),
+		}, signal_reports: [{ evidence: evidence(.12), signals: [{ display_name: "Biological", category: "biological", count: 5 }, { display_name: "Geological", category: "geological", count: 2 }] }] } },
+	},
+	"unsold-data": {
+		schema_version: 1, unsold: {
+			estimated_credits: 38_400_000, oldest: evidence(9), last_death: null, discovery_scan_only_systems: 4,
+			exploration: { systems: 31, bodies: 214, estimated_credits: 11_400_000, oldest: evidence(9) },
+			exobiology: { organisms: 7, estimated_credits: 27_000_000, oldest: evidence(4) },
+		},
+		coverage: { processed_through: "4812", received_through: "4812", transport_gap: false }, caveat: "Estimates. The game decides the price when you sell.",
+	},
+};
+
+const person = (admin: boolean) => ({
+	account: { id: "p1", name: admin ? "Maren Holt" : "Tobin Ames", email: admin ? "maren@example.test" : "tobin@example.test", is_admin: admin },
+	can: { manage_people: admin, maintain: admin }, session: "s1", recently_verified: admin, sends_mail: false, moved: null,
+	passkeys: [
+		{ id: "k1", name: "Laptop", domain: "edd.example.test", created_at_unix: seconds(40), last_used_at_unix: seconds(.02) },
+		{ id: "k2", name: "Phone", domain: "edd.example.test", created_at_unix: seconds(12), last_used_at_unix: null },
+	],
+	sessions: [
+		{ id: "s1", device: "Firefox on Linux", created_at_unix: seconds(6), last_seen_at_unix: seconds(0) },
+		{ id: "s2", device: "Safari on iPhone", created_at_unix: seconds(20), last_seen_at_unix: seconds(2) },
+	],
+});
+const people = { moving_to: null, people: [
+	{ id: "p1", name: "Maren Holt", email: "maren@example.test", is_admin: true, is_disabled: false, is_verified: true, passkeys: 2, is_ready: true, link_expires_at_unix: null },
+	{ id: "p2", name: "Tobin Ames", email: "tobin@example.test", is_admin: false, is_disabled: false, is_verified: true, passkeys: 1, is_ready: true, link_expires_at_unix: null },
+] };
+const collectors = { collectors: [{ id: "c1", name: "Gaming PC", approved_by: "Maren Holt", approved_at_unix: seconds(30), last_used_at_unix: seconds(.01), is_revoked: false,
+	commanders: [{ frontier_id: "F0000001", name: "Vesper Lane", commander: "vesper", is_accepted: true }] }] };
+
+const place = (index: number, ly: number) => ({ address: String(7207301546731n + BigInt(index)), name: ["Velloran Reach", "Osk Tarrin", "Hiluwa", "Praxis 41", "Nemora", "Tau Serrat"][index % 6], position_ly: [ly, 2, 3] });
+const market = (index: number) => ({
+	id: String(3_700_000_000 + index), name: ["Calloway Dock", "Merrin Hub", "Ostrava Gate", "Sable Terminal", "Pike's Rest", "Nyx Anchorage"][index % 6],
+	type: ["orbis", "coriolis", "outpost", "planetary_port", "ocellus", "fleet_carrier"][index % 6], system: place(index, 4.2 * index), distance_ly: 4.21 * (index + 1), arrival_ls: 180 + index * 733,
+	pads: { small: 4, medium: 6, large: index % 3 === 2 ? 0 : 8 }, largest_pad: index % 3 === 2 ? "medium" : "large",
+	updated_at: ago(index / 3), docked_at: ago(index / 2), market_at: ago(index / 2), modules_at: null, ships_at: null,
+	commodity: "Gold", buy_price: 9200 + index * 317, sell_price: 0, supply: 41_000 - index * 5200, demand: 0,
+});
+const center_context = { kind: "last_confirmed_commander", transport_gap: false, location: { system_name: system.name, observation: { observed_at: ago(.12) } } };
+
+const tables = ["system", "body", "station", "market_offer"].map((name, index) => ({
+	schema: "galaxy", name, total_bytes: 8.4e10 / (index + 1), table_bytes: 6e10 / (index + 1), index_bytes: 2.4e10 / (index + 1),
+	live_rows_estimate: 1.6e8 / (index + 1), dead_rows_estimate: Math.round(1.1e6 / (index + 1)), last_vacuum: null, last_autovacuum: ago(index), last_analyze: null, last_autoanalyze: ago(.4 * index), can_maintain: true,
+}));
+
+const feeds = feedFixtures();
+Object.assign(feeds.imports, {
+	maintenance: {
+		phase: "idle", tier: "day", lease_holder: "worker", next_poll: new Date(now + 9 * 3_600_000).toISOString(), last_error: null,
+		chain_state: {
+			chain: { anchor: null, baseline_status: "anchored", continuous_since: ago(31), covered_until: ago(.4), gaps: [{ from: ago(12), until: ago(10.5) }] },
+			latest_generations: [
+				{ kind: "full", complete: true, artifact: "full", window_start: null, nominal_cutoff: ago(33), effective_cutoff: ago(33) },
+				{ kind: "month", complete: true, artifact: "month", window_start: ago(38), nominal_cutoff: ago(8), effective_cutoff: ago(8) },
+				{ kind: "week", complete: true, artifact: "week", window_start: ago(9), nominal_cutoff: ago(2), effective_cutoff: ago(2) },
+				{ kind: "day", complete: true, artifact: "day", window_start: ago(1.4), nominal_cutoff: ago(.4), effective_cutoff: ago(.4) },
+			],
+		},
+	},
+	spansh_requests: [{ tier: "day", state: "ready", requested_at: null }, { tier: "week", state: "completed", requested_at: ago(2) }], spansh_worker_ready: true,
+	database_bytes: 1.9e11,
+});
+const workers = liveFeed([liveWorker({ at: now, capture: capture(-60 + (now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000, [gap((now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000 - 20, 5400, "disconnected")]) })], now);
+
+let pyramid: Pyramid | undefined;
+/** A disc that is bright in the middle, with a bar and two arms. Each system stands for 400, which gives the map its usual brightness. */
+const galaxy = () => {
+	if (pyramid) return pyramid;
+	const next = random(4), spread = () => (next() + next() + next() - 1.5) / 1.5;
+	const systems = syntheticGalaxy(150_000).map((entry, index) => {
+		if (index % 12 === 0) return entry;
+		const kind = next(), radius = kind < .2 ? 5500 * Math.sqrt(next()) : Math.min(44_000, -10_500 * Math.log(1 - next() * .985));
+		const turn = kind < .2 ? .6 + spread() * .5 : kind < .72 ? .6 + 2.6 * Math.log(Math.max(1, radius / 4500)) + spread() * .55 : next() * 2 * Math.PI;
+		const angle = turn + (index % 2 ? Math.PI : 0);
+		return { ...entry, x: Math.fround(25 + radius * Math.cos(angle)), y: Math.fround(spread() * (700 + 2600 * Math.exp(-radius / 4000))), z: Math.fround(25_900 + radius * Math.sin(angle)) };
+	});
+	return pyramid = buildPyramid(systems, { leafCap: 512, weight: 400 });
+};
+
+/** The answer to a request, or undefined if the server has none. */
+export function answer(request: Request, persona: Persona, commanders: number): Response | undefined {
+	const { pathname, searchParams } = new URL(request.url);
+	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
+	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" });
+	if (persona === "signed-out") return reply({ error: "signed_out" }, 401);
+	if (pathname === "/v1/account") return reply(person(persona === "admin"));
+	if (pathname === "/v1/account/people") return reply(people);
+	if (pathname === "/v1/account/collectors") return reply(collectors);
+	if (persona === "user" && /^\/v1\/dashboard\/(?:eddn|database|maintenance|galaxy\/(?!explorer))/.test(pathname)) return reply({ error: "administrators_only" }, 403);
+	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
+		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
+	].slice(0, commanders) });
+	if (pathname.startsWith("/v1/dashboard/commander/")) {
+		const view = commander[pathname.slice("/v1/dashboard/commander/".length)];
+		return view ? reply(view) : undefined;
+	}
+	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system], search_complete: true }) : reply({ error: "missing_query" }, 400);
+	if (pathname.startsWith("/v1/galaxy/system/")) return reply({
+		...system, population: 1_840_000, allegiance: "alliance", body_count: 22,
+		stations: [{ id: "1", name: "Calloway Dock", type: "orbis", updated_at: ago(1) }, { id: "2", name: "Sable Terminal", type: "planetary_port", updated_at: ago(6) }],
+		bodies: [
+			{ body_id: 0, name: "Velloran Reach A", kind: "star", class: "K", scanned_at: ago(5) }, { body_id: 1, name: "Velloran Reach 1", kind: "planet", class: "metal_rich_body" },
+			{ body_id: 2, name: "Velloran Reach 2", kind: "planet", class: "earthlike_world" }, { body_id: 3, name: "Velloran Reach 3", kind: "planet", class: "class_i_gas_giant" },
+		],
+	});
+	if (pathname === "/v1/dashboard/galaxy/explorer") return reply({
+		status: "available", generation: "7", format: 1, started_at: ago(.6), completed_at: ago(.5), manifest: galaxy().manifestJson,
+	});
+	const tile = pathname.match(/^\/v1\/dashboard\/galaxy\/explorer\/tiles\/\d+\/(\d+\/\d+\/\d+)$/);
+	if (tile) {
+		const bytes = galaxy().bytes.get(tile[1]);
+		return bytes && new Response(bytes.slice(0));
+	}
+	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers);
+	if (pathname.startsWith("/v1/dashboard/galaxy/")) {
+		const feed = feeds[pathname.slice("/v1/dashboard/galaxy/".length) as keyof typeof feeds];
+		return feed && reply(feed);
+	}
+	if (pathname === "/v1/dashboard/search/galaxy/terms") return reply({ terms: ["Gold", "Palladium", "Silver"] });
+	if (pathname === "/v1/dashboard/search/galaxy/markets") return reply({ rows: Array.from({ length: 6 }, (_, index) => market(index)), search_complete: true, searched_radius_ly: 40, center_context });
+	if (pathname.startsWith("/v1/dashboard/search/")) return reply({ rows: [], search_complete: true, searched_radius_ly: 40, center_context });
+	if (pathname === "/v1/dashboard/database") return reply({
+		status: "available", sampled_at_unix: seconds(0), tables, indexes: [],
+		database: { name: "example", size_bytes: 1.9e11, maintenance_user: "maintainer", connections: 9, cache_hit_ratio: .984, deadlocks: 0 },
+		activity: { active: 2, waiting: 0, idle_in_transaction: 0, autovacuum: 1 },
+	});
+	if (pathname === "/v1/dashboard/eddn/capture") return reply({ running: true, connected: true, failed: false, last_frame_at: new Date().toISOString(), channel_depth_bytes: 0 });
+	if (pathname === "/v1/dashboard/eddn") return reply({ status: "available", source_id: "a", through: "12", pending: "0", filter: { scope: "nearby", location: { system_name: system.name } }, events: [
+		{ source: "eddn", sequence: "12", id: "eddn:12", kind: "FSDJump", payload: { StarSystem: "Osk Tarrin" }, observed_at: ago(0) },
+	] });
+	if (pathname === "/v1/dashboard/events") return new Response(new ReadableStream({
+		start: controller => controller.enqueue(new TextEncoder().encode('data: {"type":"ready","latest_sequence":4812}\n\n'
+			+ 'data: {"type":"event","event":{"kind":"FSDJump","payload":{"StarSystem":"Velloran Reach","JumpDist":38.2}}}\n\n')),
+	}), { headers: { "content-type": "text/event-stream" } });
+}
+
+export interface Page { name: string; path: string; as?: Persona; commanders?: number }
+
+/** Every page, and the states that look different. */
+export const pages: Page[] = [
+	{ name: "components", path: "/components" },
+	{ name: "galaxy", path: "/explorer" },
+	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
+	{ name: "search", path: "/search" },
+	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },
+	{ name: "commander", path: "/commander" },
+	{ name: "commander-user", path: "/commander", as: "user", commanders: 2 },
+	{ name: "account", path: "/account" },
+	{ name: "account-user", path: "/account", as: "user" },
+	{ name: "sign-in", path: "/", as: "signed-out" },
+	{ name: "administrators-only", path: "/backend", as: "user" },
+	{ name: "maintenance-coverage", path: "/backend/coverage" },
+	{ name: "maintenance-status", path: "/backend/status", as: "open" },
+	{ name: "maintenance-ingest", path: "/backend/ingest" },
+	{ name: "maintenance-events", path: "/backend/events" },
+	{ name: "maintenance-backfill", path: "/backend/backfill" },
+	{ name: "maintenance-timing", path: "/backend/timing" },
+	{ name: "maintenance-queries", path: "/backend/query-performance" },
+	{ name: "maintenance-snapshots", path: "/backend/snapshots" },
+	{ name: "maintenance-storage", path: "/backend/storage" },
+];

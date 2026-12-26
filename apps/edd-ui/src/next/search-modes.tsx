@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import type { SearchRequest } from "./search-api";
 import type { Field, FieldSet, Values } from "./search-fields";
-import { observedTime } from "./system-directory";
+import { observedTime } from "./ui/time";
 import { words } from "./words";
 
 export type Position = readonly [x: number, y: number, z: number];
@@ -705,7 +705,7 @@ function FarmingNotes({ payload }: { payload: unknown }) {
 			{farms.length === 0 && farm_lookup_complete !== false && <p>No documented farm of this material within the radius.</p>}
 			{farms.length > 0 && <ul>{farms.map(({ farm, distance_ly, system_address }) => <li key={farm.body}>
 				<strong>{farm.body}</strong>{" "}
-				{system_address ? <Link to="/galaxy" search={{ system: system_address }}>{farm.system}</Link> : farm.system}
+				{system_address ? <Link to="/explorer" search={{ system: system_address }}>{farm.system}</Link> : farm.system}
 				{" · "}{distance_ly == null ? "Not in Eddington’s catalog, so its distance is unknown" : `${decimal(distance_ly)} ly`}
 				<br />{farm.method}
 				{farm.coordinates && ` at ${farm.coordinates[0]}, ${farm.coordinates[1]}`}

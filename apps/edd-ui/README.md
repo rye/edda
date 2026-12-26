@@ -1,18 +1,24 @@
 # Eddington UI
 
-The dashboard has five pages. `/` opens the first.
+The dashboard has these pages. `/` opens the first.
 
 | Page | Shows |
 | --- | --- |
-| `/galaxy` | Coverage timeline and the system density map |
-| `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
+| `/explorer` | Galaxy: the full-screen [galaxy explorer](#galaxy-explorer) |
 | `/search` | [Searches](#search) for markets, stations and systems |
 | `/commander` | The commander's journal-derived state, material filter and shared voice controls |
-| `/backend` | Maintenance overview and operational reports |
+| `/backend` | Maintenance: coverage, imports and operational reports |
+| `/account` | The signed-in person's [account](../../docs/ACCOUNTS.md), if the server has accounts |
 
-The system inspector on Coverage and Explorer opens nearby station and market
-searches at that system. Commander links its last confirmed location to Explorer
-and nearby stations, when its address is known. Service choices on the station
+With accounts, only administrators see Maintenance. Anyone else who opens one of its
+addresses reads that it is for administrators, and the page requests none of its feeds.
+Without accounts, everyone may open it.
+
+`/galaxy` was an earlier page. It redirects to `/explorer` and keeps the selected system.
+
+The system inspector on the galaxy map opens nearby station and market
+searches at that system. Commander links its last confirmed location to the
+map and nearby stations, when its address is known. Service choices on the station
 search replace only the selected services. Adjust pad size, carrier access and
 arrival distance, then submit the search.
 
@@ -21,6 +27,7 @@ shows a message with the section links.
 
 | Section | Path | Shows |
 | --- | --- | --- |
+| Coverage & imports | `/backend/coverage` | [Which periods the galaxy data covers](#coverage-timeline), its gaps, and buttons that request an import |
 | Status | `/backend/status` | [What needs attention](#maintenance-status) in live capture and Spansh updates, and links to the detailed reports |
 | EDDN ingest | `/backend/ingest` | [Whether capture is healthy](#eddn-health), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
@@ -64,9 +71,47 @@ and token mode uses authenticated announcement SSE.
 Bun injects an external bridge into the legacy HTML so its tabs and old
 hashes open their React routes.
 
+### Components
+
+`src/next/ui` has the parts that pages are built from. Import them from `../ui`, and charts from
+`../ui/chart`, because only some pages need the chart library.
+
+| Part | For |
+| --- | --- |
+| `Hero`, `SystemArt`, `StarField`, `Star`, `Planet` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
+| `Banner` | The top of a page about a person: an insignia, a name and a few facts |
+| `Panel`, `Grid`, `Facts` | One subject on its own surface. `look="solid"` is for pages with many numbers, and `look="blue"` for shields |
+| `Stat`, `StatStrip`, `Ring`, `Meter`, `FillBox` | Single numbers, shares and counts |
+| `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=` |
+| `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
+| `Table` | Rows that sort. On a phone each row becomes a card |
+| `LineChart`, `Chart` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look |
+| `Slot`, `Slots` | Modules on a ship, and empty places |
+| `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
+| `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
+| `Ago`, `CopyButton`, `SystemName` | "5 days ago" with the exact time on hover, and names that people paste into the game |
+
+A missing value is unknown. Pass `null` or `undefined` and the part says so; do not pass zero.
+
+Colors, type and spacing are in `src/next/styles/tokens.css`, and component styles use only those. Each
+component has a CSS module beside it. Bun bundles them all into the one style sheet that the content
+security policy allows, so set no `style` attribute in HTML text. React's `style` property is fine.
+
+General icons are from [Lucide](src/next/ui/icons/LICENSE-LUCIDE), and Eddington's own drawings are
+in `src/next/ui/icons/game.tsx`.
+
+### Preview
+
+`bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
+database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
+shows them all, and fails if a page logs an error, breaks the content security policy or is wider
+than the window. Name pages to draw only those, such as `bun run preview components search`.
+The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
+The data and the list of pages are in `preview/fixtures.ts`.
+
 ### Manual Spansh requests
 
-Where the imports feed of the Rust API reports request slots, Maintenance → Status
+Where the imports feed of the Rust API reports request slots, Maintenance → Coverage & imports
 offers **Request daily sync** and **Request weekly sync**. They send `{"spansh":"day","apply":true}`, or
 `week`, to the authenticated `POST /v1/dashboard/maintenance` of the Rust API.
 
@@ -161,7 +206,7 @@ needs no migration. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile`, which `migrate` grants to
 nobody. The EDDN health and outcomes cards and the
-Galaxy page's coverage timeline also need `SELECT` on
+coverage timeline also need `SELECT` on
 `edda_galaxy.eddn_worker_status`. Without it the timeline still opens, and shows live EDDN as unknown.
 
 For `/backend/query-performance` the dashboard login needs `SELECT` on the report's
@@ -436,7 +481,7 @@ a classification stay visible. See
 
 ### Coverage timeline
 
-The Galaxy page opens with one coverage timeline. It reads the imports feed for
+**Coverage & imports** has one coverage timeline. It reads the imports feed for
 the live Spansh chain from the maintenance status. When that is unavailable, it
 uses the `spansh_coverage` recorded in the latest coverage snapshot. Live EDDN
 capture comes from the `eddn-status` feed, and other EDDN spans from the store
@@ -991,7 +1036,6 @@ a public asset but cannot read files outside the allowed directories and types.
 
 ### Galaxy density maps
 
-`/galaxy` shows the store's density with the selected system, and
 `/backend/snapshots` shows the store and import maps side by side. Select the detail or galaxy-wide grid and choose all systems or
 populated systems. Scroll or pinch to zoom around a point, drag to pan, and
 Shift-drag to fit a box of cells. Focus the map and press **+**, **−**, or an

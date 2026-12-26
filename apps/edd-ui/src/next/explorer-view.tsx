@@ -63,7 +63,9 @@ export function ExplorerRoute() {
 	const explorer = useExplorerFeed(credentials);
 	// The coverage snapshot is only the stand-in for tiles. It is megabytes of JSON, and reading it every few
 	// seconds stalls the map for tens of milliseconds, so it is polled only while no tile generation is published.
-	const coverage = useFeed<CoverageFeed>("coverage", credentials, explorer.feed ? explorer.feed.status !== "available" : explorer.failed);
+	// Only administrators may read it.
+	const coverage = useFeed<CoverageFeed>("coverage", credentials, credentials.canMaintain !== false
+		&& (explorer.feed ? explorer.feed.status !== "available" : explorer.failed));
 	return <Explorer coverage={coverage.data} explorer={explorer} credentials={credentials} />;
 }
 
@@ -577,8 +579,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			drawOverlay(context, {
 				camera, viewport, dpr, landmarks: marks, targets: targetMarks, selected: marker, box: draft ?? (region === "box" ? box : undefined),
 				colors: {
-					text: token("color", "#e3edf4"), halo: token("--background", "#0c1622"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
-					marker: token("--marker", "#ffc857"), box: token("--accent", "#5fddc7"),
+					text: token("color", "#f6eee4"), halo: token("--background", "#050403"), grid: token("--explorer-grid", "rgb(48 71 90 / 60%)"),
+					marker: token("--marker", "#ffc857"), box: token("--accent", "#ff9a2e"),
 				},
 			});
 		}
@@ -829,42 +831,44 @@ function Explorer({ coverage, explorer, credentials }: {
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
 		<div className="explorer-toolbar" role="toolbar" aria-label="Explorer controls">
-			<div className="explorer-segments" role="group" aria-label="Projection">
-				{(["2d", "3d"] as const).map(mode => <button key={mode} type="button" aria-pressed={camera.mode === mode}
-					onClick={() => setMode(mode)}>{mode.toUpperCase()}</button>)}
+			<div className="explorer-controls">
+				<div className="explorer-segments" role="group" aria-label="Projection">
+					{(["2d", "3d"] as const).map(mode => <button key={mode} type="button" aria-pressed={camera.mode === mode}
+						onClick={() => setMode(mode)}>{mode.toUpperCase()}</button>)}
+				</div>
+				<div className="explorer-segments" role="group" aria-label="Color by">
+					{colorModes.map(([mode, label, title]) => <button key={mode} type="button" aria-pressed={colorMode === mode} title={title}
+						disabled={(mode === "age" || mode === "stale") && !steps.length} onClick={() => chooseColor(mode)}>{label}</button>)}
+				</div>
+				<label className="explorer-age">Not seen in
+					<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
+						aria-valuetext={step ? step.label : "Off"}
+						onChange={event => {
+							const index = Number(event.target.value);
+							setAge(index > 0 ? steps[index - 1].months : null);
+						}} />
+					<output>{steps.length ? step?.label ?? "Off" : "No ages"}</output>
+				</label>
+				<label>Fly to <select value="" onChange={event => {
+					const mark = landmarks.find(candidate => candidate.name === event.target.value);
+					if (mark) fly(cameraAt(cameraRef.current, mark.position, 400));
+				}}>
+					<option value="">Landmark…</option>
+					{landmarks.map(mark => <option key={mark.name} value={mark.name}>{mark.name}</option>)}
+				</select></label>
+				<button type="button" disabled={!commander.location} onClick={() => void flyToCommander()}
+					title={commander.location ? `Fly to the commander's last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
+						: unavailableText(commander.error)}>Commander</button>
+				<button type="button" aria-pressed={targetsOpen} onClick={() => setTargetsOpen(open => !open)}
+					title="Find the nearest exploration targets">Targets</button>
+				<button type="button" aria-pressed={orbitEnabled} disabled={camera.mode !== "3d"} onClick={toggleOrbit}
+					title="Zoom in and slowly orbit each selected system in 3D. Move the camera to stop.">Orbit selection</button>
+				<button type="button" onClick={() => fly(home)}>Reset view</button>
+				<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
+				<button type="button" aria-pressed={profile.open} disabled={!!profile.active} onClick={() => profile.setOpen(!profile.open)}>Profile</button>
+				<button ref={helpButton} type="button" aria-pressed={helpOpen} onClick={() => setHelpOpen(open => !open)}
+					title="Show the map's controls and legend">Help</button>
 			</div>
-			<div className="explorer-segments" role="group" aria-label="Color by">
-				{colorModes.map(([mode, label, title]) => <button key={mode} type="button" aria-pressed={colorMode === mode} title={title}
-					disabled={(mode === "age" || mode === "stale") && !steps.length} onClick={() => chooseColor(mode)}>{label}</button>)}
-			</div>
-			<label className="explorer-age">Not seen in
-				<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
-					aria-valuetext={step ? step.label : "Off"}
-					onChange={event => {
-						const index = Number(event.target.value);
-						setAge(index > 0 ? steps[index - 1].months : null);
-					}} />
-				<output>{steps.length ? step?.label ?? "Off" : "No ages"}</output>
-			</label>
-			<label>Fly to <select value="" onChange={event => {
-				const mark = landmarks.find(candidate => candidate.name === event.target.value);
-				if (mark) fly(cameraAt(cameraRef.current, mark.position, 400));
-			}}>
-				<option value="">Landmark…</option>
-				{landmarks.map(mark => <option key={mark.name} value={mark.name}>{mark.name}</option>)}
-			</select></label>
-			<button type="button" disabled={!commander.location} onClick={() => void flyToCommander()}
-				title={commander.location ? `Fly to the commander's last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
-					: unavailableText(commander.error)}>Commander</button>
-			<button type="button" aria-pressed={targetsOpen} onClick={() => setTargetsOpen(open => !open)}
-				title="Find the nearest exploration targets">Targets</button>
-			<button type="button" aria-pressed={orbitEnabled} disabled={camera.mode !== "3d"} onClick={toggleOrbit}
-				title="Zoom in and slowly orbit each selected system in 3D. Move the camera to stop.">Orbit selection</button>
-			<button type="button" onClick={() => fly(home)}>Reset view</button>
-			<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
-			<button type="button" aria-pressed={profile.open} disabled={!!profile.active} onClick={() => profile.setOpen(!profile.open)}>Profile</button>
-			<button ref={helpButton} type="button" aria-pressed={helpOpen} onClick={() => setHelpOpen(open => !open)}
-				title="Show the map's controls and legend">Help</button>
 			<SystemSearch />
 		</div>
 		<div ref={stageRef} className="explorer-stage">

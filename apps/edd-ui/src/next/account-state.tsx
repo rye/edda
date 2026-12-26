@@ -5,8 +5,9 @@ import { FeedHttpError } from "./feeds";
 
 export const refusedRetryMs = 5000;
 
-export const useAccount = () => useQuery({
+export const useAccount = (enabled = true) => useQuery({
 	queryKey: ["account"],
+	enabled,
 	queryFn: ({ signal }) => account<Account>("", "GET", undefined, signal),
 	staleTime: Infinity,
 	refetchInterval: query => query.state.status === "error" && !signedOut(query.state.error) ? refusedRetryMs : false,

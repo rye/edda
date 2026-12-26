@@ -4,13 +4,12 @@ import { act, useState } from "react";
 import {
 	boxZoom, cellAt, colorScale, defaultColors, fullView, geometry, indexGrid, keyboardView, pan, ramp, readColors, zoomAt,
 } from "../src/next/density-map";
-import { expandCoverageGrids, type CoverageFeed, type DensityGrid } from "../src/next/feeds";
+import { expandCoverageGrids, supportedData, type CoverageFeed, type DensityGrid } from "../src/next/feeds";
 import { TileCache } from "../src/next/explorer/tile-cache";
 import { explorerFeedPath } from "../src/next/explorer/tile-fetch";
 import { cellEdge, unknownDay } from "../src/next/explorer/tile-format";
 import { loadGrid } from "../src/next/explorer/tile-grid";
-import { GalaxyView } from "../src/next/galaxy-view";
-
+import { Density, useDensityColors } from "../src/next/density-figure";
 import { useDensityView } from "../src/next/use-density-view";
 import { fineBox, maxFineCells, minFineCellLy, tileBox } from "../src/next/use-fine-density";
 import { bucketOf, buildPyramid, dayOf, type SyntheticSystem } from "./explorer-fixtures";
@@ -20,6 +19,7 @@ const galaxy: DensityGrid = {
 	cells: [[100, 155, "19", "4"], [101, 155, "0", "0"], [120, 135, "99", "9"], [200, 55, "9999", "111"]],
 };
 const size = 560;
+const Maps = ({ data }: { data: CoverageFeed }) => <Density data={supportedData(data.snapshots?.store)} {...useDensityColors()} />;
 const initial = geometry(galaxy, size, fullView(galaxy));
 const point = (x: number, y: number) => ({ x: initial.left + x * initial.step, y: initial.top + y * initial.step });
 
@@ -65,10 +65,10 @@ test("a smaller comparison map keeps the main map's geographic extent at maximum
 test("the live galaxy view can zoom into a 2,000 ly region on a wide canvas", () => {
 	const map = { ...galaxy, cell_ly: 95_000 / 256 };
 	const view = fullView(map);
-	const full = geometry(map, 800, view, undefined, undefined, 256);
+	const full = geometry(map, 800, view, undefined, 256);
 	const zoomed = zoomAt(full, { x: 400, y: 400 }, 800 / full.pixelsPerLy / 2000);
-	const primary = geometry(map, 800, zoomed, undefined, undefined, 256);
-	const comparison = geometry(map, 400, zoomed, 800, undefined, 256);
+	const primary = geometry(map, 800, zoomed, undefined, 256);
+	const comparison = geometry(map, 400, zoomed, 800, 256);
 	expect(primary.size / primary.pixelsPerLy).toBeCloseTo(2000);
 	expect(comparison.size / comparison.pixelsPerLy).toBeCloseTo(2000);
 });
@@ -78,11 +78,11 @@ const stored: DensityGrid = { width: 160, height: 150, cell_ly: 512, origin_x: -
 
 test("fine boxes nest in snapshot cells, cover the view and are cells of the tiles", () => {
 	const { manifest } = buildPyramid([]);
-	const full = geometry(stored, 800, fullView(stored), undefined, undefined, 256);
+	const full = geometry(stored, 800, fullView(stored), undefined, 256);
 	let finest = Infinity;
 	for (const span of [60_000, 12_000, 8_000, 2_000, 500, 256]) {
 		const view = zoomAt(full, full.toPixel({ x: 25, z: 25_000 }), 800 / full.pixelsPerLy / span, { x: 400, y: 400 });
-		const g = geometry(stored, 800, view, undefined, undefined, 256);
+		const g = geometry(stored, 800, view, undefined, 256);
 		const fine = fineBox(g, stored)!;
 		expect(fine.cell).toBeGreaterThanOrEqual(minFineCellLy);
 		expect(fine.cell).toBeLessThan(finest);
@@ -271,7 +271,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 		const mount = document.createElement("div");
 		document.body.append(mount);
 		let root = createRoot(mount);
-		const render = () => act(() => root.render(<GalaxyView data={data} />));
+		const render = () => act(() => root.render(<Maps data={data} />));
 		const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
 		const key = (value: string, modifiers = {}) => {
 			const event = new window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: value, ...modifiers });

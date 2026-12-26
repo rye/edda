@@ -1,0 +1,10 @@
+.copy {
+	display: inline-grid; place-items: center; min-height: 0; width: 1.75rem; height: 1.75rem; padding: 0; border: 0; background: none; color: var(--muted);
+	border-radius: .3rem; vertical-align: middle;
+}
+.copy:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
+.done { color: var(--ok); }
+.system { display: inline-flex; align-items: center; gap: .2rem; }
+.system a { color: var(--accent-strong); font-weight: 600; text-decoration: none; }
+.system a:hover { text-decoration: underline; }
+@media (pointer: coarse) { .copy { width: 2.5rem; height: 2.5rem; } }

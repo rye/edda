@@ -1,0 +1,33 @@
+/* Classes that pages outside the component kit share. New pages use src/next/ui instead. */
+.panel, .card { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large); padding: clamp(1rem, 2.5vw, 1.5rem); }
+.card { background: var(--raised); padding: 1rem; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-block: .6rem; }
+.controls label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .45rem; min-width: 0; font-size: .875rem; color: var(--soft); }
+.auth { margin-bottom: 1rem; }
+.account { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.account .panel { width: 100%; }
+.account table { margin-block: .6rem; }
+.account ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.account .device { font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
+.caption, .feed-status, .readout { font-size: var(--text-small); color: var(--muted); }
+.caption, .feed-status span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account .caption { white-space: normal; }
+.caption { min-height: 1.3rem; }
+/* Captions clip overflow, so their links keep the focus ring inside. */
+.caption a:focus-visible { outline-offset: -2px; }
+.feed-status {
+	display: flex; justify-content: space-between; gap: .4rem 1rem; align-items: center;
+	min-height: 1.75rem; font-variant-numeric: tabular-nums;
+}
+.feed-status span:last-child { flex-shrink: 0; }
+.metrics {
+	display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+	gap: .9rem 1.25rem; margin: .8rem 0;
+}
+.metrics dt { color: var(--muted); font-size: var(--text-small); }
+.metrics dd { font-variant-numeric: tabular-nums; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.map-frame, .plot-frame, .import-list { position: relative; }
+.map-frame, .plot-frame { background: var(--background); border: 1px solid var(--line); border-radius: var(--radius); }
+.empty { position: absolute; inset: 0; display: grid; place-content: center; color: var(--muted); pointer-events: none; }
+.table-frame { max-height: 14rem; overflow: auto; margin-top: .4rem; }
+.visually-hidden, .chart-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -8,6 +8,7 @@ import { Alerts } from "../src/next/backend/alerts";
 import { BackfillView } from "../src/next/backend/backfill";
 import { HealthCard } from "../src/next/backend/eddn-health";
 import { OtherOutcomesCards, OutcomesCard } from "../src/next/backend/eddn-outcomes";
+import { RequestImports } from "../src/next/backend/coverage";
 import { OverviewView, SpanshSummary } from "../src/next/backend/overview";
 import { review, spanshAlerts, stateLabel, type Alert } from "../src/next/backend/maintenance";
 import { sections } from "../src/next/backend/sections";
@@ -176,7 +177,7 @@ describe("review", () => {
 
 test("manual requests wait for a fresh imports response even if the worker looked ready", () => {
 	const imports = feed(status(), { spansh_worker_ready: true, spansh_requests: [{ tier: "day", state: "ready", requested_at: null }] });
-	const show = (age: number) => linked(<OverviewView result={healthy} imports={imports} now={now + age} />);
+	const show = (age: number) => linked(<RequestImports imports={imports} now={now + age} />);
 	expect(show(0)).toContain("Request daily sync");
 	expect(show(0)).not.toContain("Requests need a current imports feed");
 	expect(show(31_000)).toContain("Requests need a current imports feed");
@@ -197,7 +198,7 @@ describe("Spansh alerts", () => {
 		expect(alert.command?.after?.[0]).toContain("records the gap as accepted");
 		expect(archives).toMatchObject({ id: "archives", level: "warning", details: [expect.any(String), "Last reported error: synthetic"] });
 		const html = linked(<Alerts alerts={[alert]} linked />);
-		expect(html).toContain('href="/galaxy"');
+		expect(html).toContain('href="/backend/coverage"');
 		expect(html.indexOf("Estimated gap")).toBeLessThan(html.indexOf('class="command"'));
 	});
 
@@ -326,7 +327,7 @@ test("Backfill says when the report is missing, old or still on its way", () => 
 	expect(shown({ imports: old })).not.toContain("SYNC_ROOT");
 	expect(shown({ imports: old, resumed: true })).toContain("Checking…");
 	const html = linked(<BackfillView now={now} imports={feed(broken(rebootstrap))} linked />);
-	expect(html).toContain('href="/galaxy"');
+	expect(html).toContain('href="/backend/coverage"');
 	expect(html).not.toContain('href="/backend/backfill"');
 });
 

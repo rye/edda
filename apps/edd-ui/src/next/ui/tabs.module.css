@@ -1,0 +1,24 @@
+.tabs { display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+.tabs a {
+	position: relative; display: inline-flex; align-items: center; gap: .5rem; padding: .85rem clamp(.8rem, 1.6vw, 1.25rem);
+	color: var(--soft); text-decoration: none; font: 700 1.0625rem/1.2 var(--display); white-space: nowrap; transition: color .12s, background-color .12s;
+}
+.tabs a:hover { color: var(--text); background: var(--raised); }
+.tabs a:focus-visible { outline-offset: -4px; }
+.tabs a[aria-current] { color: var(--accent-strong); }
+.tabs a[aria-current]::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; background: var(--accent); }
+.count { color: var(--muted); font: 600 var(--text-small)/1 var(--font); font-variant-numeric: tabular-nums; }
+
+.buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .5rem; }
+.buttons a {
+	display: flex; align-items: center; justify-content: center; gap: .6rem; min-height: 3.25rem; padding: .6rem 1rem; text-align: center;
+	background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--soft); text-decoration: none;
+	font: 700 1.0625rem/1.15 var(--display); transition: background-color .12s, border-color .12s, color .12s;
+}
+.buttons a:hover { background: var(--hover); color: var(--text); border-color: var(--line-strong); }
+.buttons a[aria-current] { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-strong); }
+.buttons svg { flex: none; }
+@media (width < 48rem) {
+	.buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.buttons a { font-size: 1rem; }
+}

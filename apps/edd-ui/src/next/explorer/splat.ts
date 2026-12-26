@@ -427,7 +427,7 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 
 // Colors.
 
-export const background = "#0c1622";
+export const background = "#050403";
 /** Ground of the realistic view, and its haze from thin to dense: warm grays, never bright. */
 export const nightColor = "#07090d";
 // Illustrative light as the density haze recedes in Realistic 3D. The

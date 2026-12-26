@@ -171,9 +171,8 @@ const tileRequests = (fetched: Fetched[]) => fetched.filter(entry => entry.path.
 test("the explorer route fills the page below the header and draws the snapshot grid when tiles are not built", async () => {
 	await explorer("/explorer", { explorer: notBuilt }, async ({ get, all, text, waitFor, search, fetched }) => {
 		await waitFor(() => text().includes("Tiles not built."));
-		expect(get("main")!.className).toBe("explorer-main");
 		expect(get("canvas.explorer-map")!.getAttribute("role")).toBe("application");
-		expect(get('nav a[href="/explorer"]')!.getAttribute("aria-current")).toBe("page");
+		expect(get('nav[aria-label="Dashboard"] a[href="/explorer"]')!.getAttribute("aria-current")).toBe("page");
 		// One search box, in the explorer toolbar rather than the header.
 		await waitFor(() => all('[role="combobox"]').length === 1);
 		expect(get('.explorer-toolbar [role="combobox"]')).not.toBeNull();
@@ -741,7 +740,7 @@ test("map help lists touch and keyboard controls with the legend, and the map ke
 });
 
 test("the center reticle shows only while the map has keyboard focus", async () => {
-	const css = await Bun.file(`${import.meta.dir}/../src/next/app.css`).text();
+	const css = await Bun.file(`${import.meta.dir}/../src/next/styles/explorer.css`).text();
 	await explorer("/explorer", { explorer: notBuilt }, async ({ get, waitFor }) => {
 		await waitFor(() => get(".explorer-reticle"));
 		// happy-dom caches computed styles across focus changes, so match the style sheet's own selector.

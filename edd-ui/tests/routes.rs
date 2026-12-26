@@ -46,6 +46,7 @@ async fn serves_the_react_pages_and_their_assets() {
 		"/account",
 		"/enroll",
 		"/confirm",
+		"/pair",
 		"/backend/query-performance",
 	] {
 		let response = send(&app, "GET", path, &[]).await;

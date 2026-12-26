@@ -286,5 +286,7 @@ fn new_id(name: &str) -> CommanderId {
 	CommanderId::new(format!("{start}-{}", &unique[..8])).expect("only letters, digits and hyphens")
 }
 
+#[cfg(all(test, unix))]
+mod collector_tests;
 #[cfg(test)]
 mod tests;

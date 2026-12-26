@@ -12,20 +12,20 @@ use edd_test_support::TestDatabase;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-const READER: &str = "synthetic-reader-audience-token";
-const TOKEN_FILE: &str = "synthetic-collector-token-file";
+pub(super) const READER: &str = "synthetic-reader-audience-token";
+pub(super) const TOKEN_FILE: &str = "synthetic-collector-token-file";
 
-struct Setup {
+pub(super) struct Setup {
 	database: TestDatabase,
 	accounts: Accounts,
-	directory: Temp,
+	pub(super) directory: Temp,
 	cookie: String,
-	router: Router,
+	pub(super) router: Router,
 	/// The API runs until this is dropped.
 	running: tokio::sync::watch::Sender<bool>,
 }
 
-struct Answer(StatusCode, Value);
+pub(super) struct Answer(pub(super) StatusCode, pub(super) Value);
 
 impl Answer {
 	fn is(&self, status: u16, code: &str) -> bool {
@@ -43,7 +43,7 @@ impl Answer {
 }
 
 impl Setup {
-	async fn new() -> Result<Self> {
+	pub(super) async fn new() -> Result<Self> {
 		let (database, accounts) = accounts().await?;
 		let cookie = signed_in(&database, "user@example.com", false).await?;
 		let mut setup = Self {
@@ -109,13 +109,13 @@ impl Setup {
 		self.send(request.body(body.to_string().into())?).await
 	}
 
-	async fn read(&self, path: &str, token: &str) -> Result<Answer> {
+	pub(super) async fn read(&self, path: &str, token: &str) -> Result<Answer> {
 		let request = Request::get(path).header("authorization", format!("Bearer {token}"));
 		self.send(request.body(Body::empty())?).await
 	}
 
 	/// What the signed-in user does.
-	async fn user(&self, method: &str, path: &str, body: &Value) -> Result<Answer> {
+	pub(super) async fn user(&self, method: &str, path: &str, body: &Value) -> Result<Answer> {
 		let request = Request::builder()
 			.method(method)
 			.uri(path)
@@ -164,7 +164,7 @@ impl Setup {
 	}
 
 	/// Accepts the only commander that waits.
-	async fn accept(&self) -> Result<()> {
+	pub(super) async fn accept(&self) -> Result<()> {
 		let path = "/v1/account/collectors";
 		let Answer(_, list) = self.user("GET", path, &Value::Null).await?;
 		for collector in list["collectors"].as_array().context("a list")? {
@@ -180,6 +180,23 @@ impl Setup {
 			}
 		}
 		anyhow::bail!("nobody waits")
+	}
+
+	/// Revokes the first collector that can still upload.
+	pub(super) async fn revoke(&self) -> Result<()> {
+		let path = "/v1/account/collectors";
+		let Answer(_, list) = self.user("GET", path, &Value::Null).await?;
+		let list = list["collectors"].as_array().context("a list")?;
+		let first = list
+			.iter()
+			.find(|collector| collector["is_revoked"] == false);
+		let id = first.context("a collector")?["id"]
+			.as_str()
+			.context("an ID")?;
+		let path = format!("{path}/{id}");
+		let answer = self.user("DELETE", &path, &Value::Null);
+		ensure!(answer.await?.0 == 204, "not revoked");
+		Ok(())
 	}
 
 	/// Uploads a visit to a system as one record.
@@ -199,7 +216,7 @@ impl Setup {
 			.await
 	}
 
-	async fn system(&self, commander: &str) -> Result<String> {
+	pub(super) async fn system(&self, commander: &str) -> Result<String> {
 		let path = format!("/v1/commander/context?commander={commander}");
 		let Answer(status, context) = self.read(&path, READER).await?;
 		ensure!(status == 200, "{commander}: {context}");

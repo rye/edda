@@ -1,0 +1,147 @@
+import { environmentManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { dashboardRouter } from "../src/next/shell";
+
+interface Call { path: string; method: string; body: Record<string, unknown> | undefined }
+
+const waiting = { name: "game-pc", is_known: false };
+const collector = {
+	id: "c1", name: "game-pc", approved_by: "One", approved_at_unix: 1, last_used_at_unix: null, is_revoked: false,
+	commanders: [
+		{ frontier_id: "F1", name: "Jameson", commander: "local", is_accepted: null },
+		{ frontier_id: "F2", name: "Second", commander: null, is_accepted: null },
+	],
+};
+
+/** Opens a page of the dashboard for a signed-in user whose passkey was just checked. */
+async function open(path: string, run: (page: {
+	mount: HTMLElement; calls: Call[]; click: (label: string) => Promise<void>; type: (text: string) => Promise<void>;
+	follow: (hash: string) => Promise<void>;
+}) => Promise<void>, answer: (call: Call) => Response | undefined = () => undefined) {
+	const window = new Window({ url: `https://app.example.com${path}` });
+	const calls: Call[] = [];
+	const globals = {
+		window, document: window.document, localStorage: window.localStorage, location: window.location, history: window.history,
+		addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
+		IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {}, confirm: () => true,
+		fetch: async (path: string, init: RequestInit = {}) => {
+			const call = { path: String(path), method: init.method ?? "GET", body: init.body ? JSON.parse(String(init.body)) : undefined };
+			if (call.path === "/dashboard/session") return Response.json({ trusted_devices: false, accounts: true });
+			if (call.path === "/v1/account") {
+				return Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: false },
+					session: "1", recently_verified: true, sends_mail: false, passkeys: [], sessions: [] });
+			}
+			if (!call.path.startsWith("/v1/account/")) return new Response(null, { status: 404 });
+			calls.push(call);
+			const answered = answer(call);
+			if (answered) return answered;
+			if (call.path === "/v1/account/collectors") return Response.json({ collectors: [collector] });
+			if (call.path === "/v1/account/pairing") {
+				return call.body?.code === "BCDF-GHJK" ? Response.json(waiting) : Response.json({ error: "code_invalid" }, { status: 404 });
+			}
+			return new Response(null, { status: 204 });
+		},
+	};
+	const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) {
+		Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
+	}
+	notifyManager.setScheduler(queueMicrotask);
+	const wasServer = environmentManager.isServer();
+	environmentManager.setIsServer(() => false);
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const { createRoot } = await import("react-dom/client");
+	const mount = document.createElement("div");
+	document.body.append(mount);
+	const root = createRoot(mount);
+	const settle = () => act(async () => { await Bun.sleep(30); });
+	try {
+		const router = dashboardRouter(createMemoryHistory({ initialEntries: [path.split("#")[0]] }));
+		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
+		await settle();
+		await run({
+			mount, calls,
+			async click(label) {
+				const button = [...mount.querySelectorAll("button")].find(each => (each.getAttribute("aria-label") ?? each.textContent) === label);
+				expect(button, label).toBeDefined();
+				await act(async () => button!.click());
+				await settle();
+			},
+			async type(text) {
+				const input = mount.querySelector<HTMLInputElement>("form input[maxlength='16']")!;
+				await act(async () => {
+					Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, text);
+					input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+				});
+			},
+			async follow(hash) {
+				await act(async () => { window.location.hash = hash; window.dispatchEvent(new window.Event("hashchange")); });
+				await settle();
+			},
+		});
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		environmentManager.setIsServer(() => wasServer);
+		notifyManager.setScheduler(callback => setTimeout(callback, 0));
+		for (const [key, descriptor] of Object.entries(previous)) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+		await window.happyDOM.close();
+	}
+}
+
+test("the collector's link names it, and nothing is approved before the user does", async () => {
+	await open("/pair#BCDF-GHJK", async ({ mount, calls, click }) => {
+		expect(mount.textContent).toContain("Let game-pc upload game events?");
+		expect(location.hash).toBe("");
+		expect(calls.map(call => call.path)).toEqual(["/v1/account/pairing"]);
+		await click("Pair game-pc");
+		expect(calls.find(call => call.path.endsWith("/answer"))?.body).toEqual({ code: "BCDF-GHJK", approve: true });
+		expect(mount.querySelector('[role="status"]')?.textContent).toContain("game-pc is paired");
+		expect(mount.querySelector("form")).toBeNull();
+	});
+});
+
+test("a wrong code is explained, a typed one works, and the user can refuse", async () => {
+	await open("/pair", async ({ mount, calls, click, type }) => {
+		expect(calls).toEqual([]);
+		await type("XXXX-XXXX");
+		await click("Find");
+		expect(mount.querySelector('[role="alert"]')?.textContent).toContain("No collector is waiting");
+		await type("BCDF-GHJK");
+		await click("Find");
+		expect(mount.querySelector('[role="alert"]')).toBeNull();
+		await click("Refuse");
+		expect(calls.at(-1)?.body ?? calls.at(-2)?.body).toEqual({ code: "BCDF-GHJK", approve: false });
+		expect(mount.querySelector('[role="status"]')?.textContent).toContain("was not paired");
+	});
+});
+
+test("another link starts over after an answer", async () => {
+	await open("/pair#BCDF-GHJK", async ({ mount, click, follow }) => {
+		await click("Refuse");
+		await follow("#QQQQ-QQQQ");
+		expect(mount.querySelector('[role="alert"]')?.textContent).toContain("No collector is waiting");
+	});
+});
+
+test("the account page adds new commanders and revokes a collector", async () => {
+	await open("/account", async ({ mount, calls, click }) => {
+		expect(mount.textContent).toContain("Second (F2) is new.");
+		expect(mount.textContent).not.toContain("Jameson (F1) is new.");
+		await click("Add Second");
+		await click("Decline Second");
+		await click("Revoke game-pc");
+		const changes = calls.filter(call => call.method !== "GET");
+		expect(changes).toEqual([
+			{ path: "/v1/account/collectors/c1/commanders", method: "POST", body: { frontier_id: "F2", accept: true } },
+			{ path: "/v1/account/collectors/c1/commanders", method: "POST", body: { frontier_id: "F2", accept: false } },
+			{ path: "/v1/account/collectors/c1", method: "DELETE", body: undefined },
+		]);
+	});
+});

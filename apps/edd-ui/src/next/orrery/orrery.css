@@ -18,6 +18,8 @@
 .orr :focus-visible { outline-color: var(--orr-accent); }
 .orr-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .orr-ground { position: absolute; inset: 0; background: var(--orr-ground); opacity: var(--orr-backdrop); }
+/* The canvas has a sky of its own, which is dark in finer steps. */
+.orr[data-phase=between][data-view=orrery][data-drawn] .orr-ground { opacity: 0; }
 .orr-canvas[aria-hidden] { pointer-events: none; }
 .orr-ink { touch-action: none; cursor: grab; }
 .orr[data-view=map] .orr-ink { pointer-events: none; }
@@ -29,7 +31,7 @@
 }
 .orr button:hover:not(:disabled) { border-color: var(--orr-accent); }
 .orr button:disabled { opacity: .45; cursor: default; }
-.orr button[aria-pressed=true] { background: rgb(255 154 46 / 16%); border-color: rgb(255 154 46 / 65%); color: var(--orr-accent); }
+.orr button[aria-pressed=true] { background: color-mix(in srgb, var(--orr-accent) 16%, var(--orr-ground)); border-color: rgb(255 154 46 / 65%); color: var(--orr-accent); }
 .orr small { color: var(--orr-muted); font-size: .78rem; }
 
 /* Everything but the pictures comes last and goes first. */
@@ -62,7 +64,16 @@
 .orr-play svg { width: 100%; fill: var(--orr-accent); }
 .orr-date { margin-inline-start: .35rem; font-size: .86rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orr-scale { color: var(--orr-muted); font-size: .8rem; }
-.orr-strip { display: block; }
+.orr-strip { display: block; position: relative; }
+/* The list goes on past this edge. */
+.orr .orr-strip-on {
+	position: absolute; inset-block: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .1rem; width: 3.4rem; min-width: 0; height: auto; padding: 0; border: 0; border-radius: 0; color: var(--orr-muted); font-size: .78rem; cursor: pointer;
+}
+.orr .orr-strip-on:hover:not(:disabled) { color: var(--orr-accent); }
+.orr .orr-strip-on[data-side=left] { left: 0; background: linear-gradient(90deg, var(--orr-ground) 55%, transparent); }
+.orr .orr-strip-on[data-side=right] { right: 0; background: linear-gradient(-90deg, var(--orr-ground) 55%, transparent); }
+.orr-strip-on svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: var(--orr-accent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.orr-strip-on[data-side=left] svg { rotate: 180deg; }
 .orr-strip ol {
 	display: flex; align-items: stretch; margin: 0; padding: .1rem .8rem .55rem; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
 	scrollbar-color: var(--orr-line) transparent;
@@ -91,12 +102,14 @@
 	pointer-events: auto; max-height: calc(100dvh - 21rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
 	background: var(--orr-panel); border: 1px solid var(--orr-line); border-radius: var(--radius); backdrop-filter: blur(10px);
 }
+.orr[data-view=map] .orr-facts { max-height: calc(100dvh - 11.5rem); }
 .orr-facts header { display: flex; align-items: center; gap: .9rem; }
 .orr-facts header > .orr-disc:first-child { margin-inline: .2rem; }
 .orr-facts header > .orr-disc[data-ringed]:first-child { margin-inline: 1.2rem; }
 .orr-facts header div { flex: 1; min-width: 0; }
 .orr-facts h3 { font-size: 1.2rem; line-height: 1.2; overflow-wrap: anywhere; }
-.orr-facts::after { content: ""; display: block; height: .3rem; }
+/* More to scroll to fades out at the edge. */
+.orr-facts::after { content: ""; position: sticky; bottom: -.9rem; display: block; height: 1.5rem; margin: -.4rem -1rem -.9rem; background: linear-gradient(transparent, var(--orr-ground)); pointer-events: none; }
 .orr-facts header p { color: var(--orr-muted); font-size: .84rem; }
 .orr-facts h4 { margin: .85rem 0 .2rem; color: var(--orr-accent); font-size: .8rem; font-weight: 600; }
 .orr .orr-close { align-self: flex-start; padding: 0 .5rem; background: none; border-color: transparent; font-size: 1.2rem; }
@@ -116,7 +129,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-stations li small { display: block; }
 
 /* The flat map: lines and marks below the bodies, which are on the canvas, and buttons and names above. */
-.orr-map-ground, .orr-map { position: absolute; inset: 0; overflow: hidden; animation: orr-appear .5s .25s backwards; opacity: var(--orr-detail); }
+.orr-map-ground, .orr-map { position: absolute; inset: 0; overflow: hidden; animation: orr-appear .5s .45s backwards; opacity: var(--orr-detail); }
 @keyframes orr-appear { from { opacity: 0; } }
 .orr-map-ground {
 	--cell: 3.5rem;
@@ -163,12 +176,12 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr .orr-map-more {
 	position: absolute; z-index: 1; display: grid; place-items: center; align-content: center; gap: .15rem; min-height: 0; padding: .5rem; background: none; border: 0; color: var(--orr-muted); font-size: 12px; white-space: nowrap;
 }
-.orr .orr-map-more:hover { background: none; color: var(--orr-accent); }
+.orr .orr-map-more:hover { color: var(--orr-accent); }
 .orr-map-more svg { width: 1.3rem; height: 1.3rem; fill: none; stroke: var(--orr-accent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .orr-map-more[data-side=right] { inset: 20% 0 20% auto; align-content: end; background: linear-gradient(90deg, transparent, rgb(5 4 3 / 85%) 60%) !important; padding-inline-start: 2.5rem !important; }
 .orr-map-more[data-side=left] { inset: 20% auto 20% 0; align-content: end; background: linear-gradient(-90deg, transparent, rgb(5 4 3 / 85%) 60%) !important; padding-inline-end: 2.5rem !important; }
 .orr-map-more[data-side=left] svg { rotate: 180deg; }
-.orr-map-more:is([data-side=top], [data-side=bottom]) { left: 50%; translate: -50%; display: flex; }
+.orr-map-more:is([data-side=top], [data-side=bottom]) { left: 50%; translate: -50%; display: flex; margin-block: .35rem; padding: .3rem .7rem .3rem .5rem; background: rgb(5 4 3 / 88%); border: 1px solid var(--orr-line); border-radius: 999px; }
 .orr-map-more[data-side=top] svg { rotate: -90deg; }
 .orr-map-more[data-side=bottom] svg { rotate: 90deg; }
 .orr-card {
@@ -188,26 +201,27 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 
 /* What belongs to the galaxy map makes room. */
 .explorer:has(> .orr) { position: relative; }
-.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar, .explorer-panels, .explorer-legend, .explorer-status, .explorer-notices) { opacity: calc(1 - var(--orr-away, 1)); pointer-events: none; }
-/* Without the toolbar over it, the edge of the galaxy map must not show. */
-.explorer[data-orrery=between] .explorer-stage { mask: linear-gradient(rgb(0 0 0 / calc(1 - var(--orr-away, 1))), #000 9rem); }
+.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-controls > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-notices) { opacity: calc(1 - var(--orr-away, 1)); pointer-events: none; }
 .system-open { margin-top: .6rem; width: 100%; border-color: var(--accent); color: var(--accent); }
 .explorer[data-fullscreen=filled]:has(> .orr) { position: fixed; }
 
 @media (max-width: 760px) {
 	.orr-head { flex-wrap: wrap; gap: .45rem .7rem; padding: .6rem .7rem .3rem; }
+	.orr[data-view=map] .orr-head { padding-block-end: 1.6rem; background: linear-gradient(var(--orr-ground) 70%, transparent); }
 	.orr-title { flex: 1; }
 	.orr-tools { flex: 1 0 100%; justify-content: flex-start; }
 	.orr button.orr-more { display: block; margin-inline-start: auto; }
 	.orr-options { display: none; flex-basis: 100%; justify-content: flex-start; }
 	.orr[data-more] .orr-options { display: flex; }
 	.orr button, .orr select { min-height: 2.3rem; }
+	.orr .orr-play { width: 2.3rem; height: 2.3rem; padding: .62rem; }
+	.orr[data-view=map] .orr-side { bottom: .5rem; }
 	.orr-bar { padding-inline: .7rem; }
 	.orr-scale { order: -1; flex-basis: 100%; }
 	.orr-date small, .orr-date[data-live] { display: none; }
 	.orr-time select { max-width: 9.5rem; }
 	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: 6.6rem; width: auto; }
-	.orr-facts { max-height: 38dvh; padding: .7rem .8rem; }
+	.orr-facts, .orr[data-view=map] .orr-facts { max-height: 38dvh; padding: .7rem .8rem; }
 	.orr-facts dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.orr-facts dd { font-size: .88rem; }
 	/* The panel takes the place of the time bar. */

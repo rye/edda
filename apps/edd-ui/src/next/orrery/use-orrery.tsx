@@ -81,18 +81,21 @@ export function useOrrery(props: Props) {
 		const { star } = current;
 		let at: ScreenPoint | undefined;
 		if (star) {
-			const next = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share);
+			const [outer, inner] = [root.current?.getBoundingClientRect(), stage.current?.getBoundingClientRect()];
+			const [left, top] = outer && inner ? [inner.left - outer.left, inner.top - outer.top] : [0, 0];
+			const center = engine.current?.center;
+			const rest = center && { x: center.x - left, y: center.y - top };
+			const next = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, viewport, rest);
 			if (share < 1) setCamera(next);
 			at = starOnScreen(next, viewport, star);
-			const [outer, inner] = [root.current?.getBoundingClientRect(), stage.current?.getBoundingClientRect()];
-			if (at && outer && inner) at = { x: at.x + inner.left - outer.left, y: at.y + inner.top - outer.top };
+			if (at) at = { x: at.x + left, y: at.y + top };
 		}
 		const { mode, yaw, pitch } = current.base;
 		engine.current?.setApproach({ share, star: at }, share < 1 ? { yaw: mode === "2d" ? 0 : yaw, pitch: mode === "2d" ? 89.9 : pitch } : undefined);
 		const { backdrop, detail, away } = mixAt(share, 1);
 		root.current?.parentElement?.style.setProperty("--orr-away", away.toFixed(3));
 		root.current?.style.setProperty("--orr-detail", detail.toFixed(3));
-		root.current?.style.setProperty("--orr-backdrop", backdrop.toFixed(3));
+		root.current?.style.setProperty("--orr-backdrop", backdrop.toFixed(4));
 	}, []);
 
 	const apply = useCallback((next: Handoff) => {
@@ -106,7 +109,9 @@ export function useOrrery(props: Props) {
 		const { commit, focusMap, search, stage } = latest.current;
 		if (next.share === 1 && current.star) {
 			current.forced = undefined;
-			if (!isView(search.view)) commit({ view: current.view }, { camera: besideStar(current.base, current.star) });
+			const beside = besideStar(current.base, current.star);
+			if (isView(search.view)) latest.current.setCamera(beside);
+			else commit({ view: current.view }, { camera: beside });
 			// The keyboard goes along, but only if the map had it.
 			if (stage.current?.contains(document.activeElement)) root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
 		} else if (next.share === 0) {
@@ -142,15 +147,15 @@ export function useOrrery(props: Props) {
 	};
 	useEffect(() => () => window.cancelAnimationFrame(way.current.frame), []);
 
-	/** Leaves an end of the way. */
-	const begin = (star: Vec3) => {
+	/** Leaves an end of the way. `there` is for a galaxy camera that already is where it has to end. */
+	const begin = (star: Vec3, there = false) => {
 		const { current } = way;
 		current.star = star;
 		current.opening = 0;
 		if (current.at.share === 1) {
 			const { yaw, pitch } = engine.current?.direction ?? latest.current.cameraRef.current;
 			const from = latest.current.cameraRef.current;
-			current.base = besideStar(from.mode === "3d" ? { ...from, yaw, pitch } : from, star);
+			current.base = there ? from : besideStar(from.mode === "3d" ? { ...from, yaw, pitch } : from, star);
 		} else {
 			current.base = latest.current.cameraRef.current;
 			current.view = "orrery";
@@ -175,7 +180,7 @@ export function useOrrery(props: Props) {
 			apply(share <= 0 ? inGalaxy : share >= 1 ? inSystem : { share, from: current.at.from });
 		};
 	}, [apply]);
-	const go = (end: 0 | 1) => {
+	const go = (end: 0 | 1, there = false) => {
 		const { current } = way;
 		const { star } = latest.current;
 		if (current.at.share === end) return;
@@ -183,7 +188,7 @@ export function useOrrery(props: Props) {
 			current.star = undefined;
 			return apply(end ? inSystem : inGalaxy);
 		}
-		if (current.at.share === 0 || current.at.share === 1) begin(star);
+		if (current.at.share === 0 || current.at.share === 1) begin(star, there);
 		current.forced = end;
 		run();
 	};
@@ -206,7 +211,8 @@ export function useOrrery(props: Props) {
 			}
 			// Only into the selected system, whose record is on its way. Others would need a request each.
 			if (!at || !star) {
-				setHint(true);
+				// The place of a selected one can still be on its way.
+				setHint(!address || !!star);
 				return false;
 			}
 			begin(star);
@@ -249,7 +255,8 @@ export function useOrrery(props: Props) {
 			current.view = view;
 			if (opened || !props.star) apply(inSystem);
 			else go(1);
-		} else if (!wanted && current.at.share === 1) go(0);
+			// Back has put the galaxy map where it was.
+		} else if (!wanted && current.at.share === 1) go(0, true);
 	}, [wanted, address]);
 	// Another system without leaving, or one whose place was still unknown.
 	useEffect(() => {
@@ -297,5 +304,7 @@ export function useOrrery(props: Props) {
 		moving: phase === "between",
 		/** The system covers the galaxy map. */
 		covered: phase === "system",
+		/** Goes back to the galaxy map from anywhere on the way. */
+		leave,
 	};
 }

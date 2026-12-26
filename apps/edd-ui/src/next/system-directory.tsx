@@ -285,7 +285,7 @@ export function SystemInspector({ address, summary, record, close, open }: {
 	const data = record.data;
 	const observed = data?.updated_at ?? summary?.updated_at;
 	const panel = useRef<HTMLElement>(null);
-	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [address]);
+	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [address]);
 	return <section ref={panel} className="panel system-panel" aria-label="System inspector">
 		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
@@ -322,7 +322,7 @@ export function CellSystems({ cell, select, close }: {
 	})}`;
 	const results = useDirectoryQuery(path, (signal, token) => readJson<DirectoryAnswer>(path, signal, token));
 	const panel = useRef<HTMLElement>(null);
-	useEffect(() => panel.current?.scrollIntoView?.({ block: "nearest" }), [path]);
+	useEffect(() => { void panel.current?.scrollIntoView?.({ block: "nearest" }); }, [path]);
 	return <section ref={panel} className="panel system-panel" aria-label="Systems in cell">
 		<div className="system-panel-header"><h2>Systems in cell</h2>
 			<button type="button" onClick={close} aria-label="Close cell results">×</button></div>

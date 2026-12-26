@@ -6,10 +6,10 @@
  * keep up with the real time.
  */
 import { clamp, clampPitch, normalizeYaw, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
-import { flight, none, pan, pointAt, refocus, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
+import { add, flight, minus, none, pan, pointAt, refocus, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { held } from "./held";
 import { approachFactor, leaveFactor, mixAt } from "./handoff";
-import { placeLabels, type Label, type LabelRequest } from "./labels";
+import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
 import type { Chart } from "./map-layout";
@@ -46,7 +46,9 @@ const flattenMs = 850;
 const arriveMs = 1_300;
 const idleMs = 400;
 const reportMs = 200;
-const labelFade = 8;
+const labelFade = 4;
+/** As long as the system grows, only this many of the largest have names. */
+const earlyLabels = 4;
 const doubleClickMs = 350;
 
 export class Engine {
@@ -83,6 +85,9 @@ export class Engine {
 	private reported = 0;
 	private labels: Label[] = [];
 	private readonly slots = new Map<number, number>();
+	/** How much of what is below the names shows, which waits for the system to settle. */
+	private notes = 0;
+	private traces: Traces | undefined;
 	private readonly fades = new Map<number, number>();
 	private readonly widths = new Map<string, number>();
 	private readonly pointers = new Map<number, ScreenPoint>();
@@ -316,7 +321,8 @@ export class Engine {
 		return { width: Math.max(80, this.viewport.width - left - right), height: Math.max(80, this.viewport.height - top - bottom) };
 	}
 
-	private get center(): ScreenPoint {
+	/** The middle of that part, where a view of the whole system is. */
+	get center(): ScreenPoint {
 		const { left, top } = this.insets;
 		const free = this.free;
 		return { x: left + free.width / 2, y: top + free.height / 2 };
@@ -528,7 +534,12 @@ export class Engine {
 		const { share, star } = this.approach;
 		const { whole } = this;
 		const mix = mixAt(share, this.leaving?.distance ?? whole, whole * approachFactor);
-		const camera = share < 1 ? { ...this.camera, distance: mix.distance, offset: times(this.leaving?.offset ?? none, mix.aside) } : this.camera;
+		let { camera } = this;
+		if (share < 1) {
+			// The main star stays on that of the galaxy map as long as one can see it, even if the middle is next to it.
+			const main = scene.placeOf(scene.model.order[0] ?? this.home) ?? none, home = scene.placeOf(this.home) ?? none;
+			camera = { ...camera, distance: mix.distance, offset: add(times(this.leaving?.offset ?? none, mix.aside), times(minus(main, home), 1 - mix.aside)) };
+		}
 		const center = this.center;
 		const settling = share < 1 || stillMotion() ? 1 : 1 - Math.exp(-Math.min(elapsed, 50) / 110);
 		let middle = this.middle ?? center;
@@ -537,7 +548,8 @@ export class Engine {
 		else moving = true;
 		this.middle = middle;
 		if (share < 1 && star) {
-			const by = clamp((share - 0.3) / 0.7, 0, 1) ** 2;
+			// The galaxy map takes the star to the same place. This is only for panels that changed since.
+			const by = clamp((share - 0.85) / 0.15, 0, 1) ** 2;
 			middle = { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
 		}
 		let view = scene.view(camera, this.viewport, middle, mix.grown);
@@ -570,7 +582,7 @@ export class Engine {
 			this.events.lost();
 			return;
 		}
-		if (this.write(scene, view, detail * Math.max(0, 1 - 4 * flat), elapsed)) moving = true;
+		if (this.write(scene, view, detail * Math.max(0, 1 - 4 * flat), elapsed, share === 1 && arrived === 1)) moving = true;
 		if (now - this.reported > reportMs || !moving) {
 			this.reported = now;
 			this.events.report({ cell: gridCell(view.distance).ls * 10, clock: { ...clock } });
@@ -592,7 +604,7 @@ export class Engine {
 	}
 
 	/** Writes names next to their bodies. True while some of them fade. */
-	private write(scene: Scene, view: Lens, detail: number, elapsed: number): boolean {
+	private write(scene: Scene, view: Lens, detail: number, elapsed: number, settled: boolean): boolean {
 		const { ink, overlay, viewport, colors, options } = this;
 		if (!ink) return false;
 		const [width, height] = [Math.round(viewport.width * this.ratio), Math.round(viewport.height * this.ratio)];
@@ -619,7 +631,7 @@ export class Engine {
 		const requests: LabelRequest[] = [];
 		for (const index of order) {
 			const chosen = index === this.selected || index === this.hovered;
-			if (!(pixels[index]! > 0) || visible[index]! < 0.45 || !options.names && !chosen) continue;
+			if (!entries[index]!.name || !(pixels[index]! > 0) || visible[index]! < 0.45 || !options.names && !chosen) continue;
 			const { body, kind, name, moon, children, stations } = entries[index]!;
 			const notes: string[] = [];
 			if (body.arrival_ls != null && body.arrival_ls > 0 && (!moon || chosen || pixels[index]! > 9)) notes.push(lightSeconds(body.arrival_ls));
@@ -631,18 +643,24 @@ export class Engine {
 			const shown = nodes[index]!.place === "approximate" ? `${name} ≈` : name;
 			texts.set(index, { name: shown, notes: lines });
 			requests.push({
-				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]!,
+				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]! * (pixels[index]! > 3 ? scene.ringed(index) : 1),
 				width: Math.max(measure(shown, "name"), ...lines.map(line => measure(line, "note"))) + 4, height: 17,
-				below: lines.length * 14,
+				below: lines.length * 14, nameWidth: measure(shown, "name") + 4,
 				weight: (kind === "star" ? 200 : moon ? 0 : 100) + Math.min(90, pixels[index]!) + (index === this.hovered ? 500 : 0), always: index === this.selected,
 			});
 		}
 		const { left, top, right, bottom } = this.insets;
 		const bounds = { left: left + 6, top: top + 6, right: viewport.width - right - 6, bottom: viewport.height - bottom - 6 };
-		this.labels = placeLabels(requests, bounds, this.slots);
+		if (this.traces?.width !== viewport.width || this.traces.height !== viewport.height) this.traces = new Traces(viewport.width, viewport.height);
+		this.traces.clear();
+		scene.trace(view, (x0, y0, x1, y1) => this.traces!.add(x0, y0, x1, y1));
+		this.labels = placeLabels(requests, bounds, { previous: this.slots, traces: this.traces, most: settled ? undefined : earlyLabels });
 		this.slots.clear();
 		let fading = false;
 		const now = new Set<number>();
+		const notes = this.notes;
+		this.notes = !settled ? 0 : stillMotion() ? 1 : Math.min(1, notes + Math.max(elapsed, 8) / 1000 * labelFade / 2);
+		if (this.notes < 1 && settled) fading = true;
 		for (const { id, slot } of this.labels) {
 			this.slots.set(id, slot);
 			now.add(id);
@@ -650,7 +668,7 @@ export class Engine {
 		for (const id of this.fades.keys()) if (!now.has(id)) this.fades.delete(id);
 		ink.lineJoin = "round";
 		ink.textBaseline = "alphabetic";
-		for (const { id, line: [x0, y0, x1, y1, x2], box } of this.labels) {
+		for (const { id, line: [x0, y0, x1, y1, x2], box, full } of this.labels) {
 			const before = this.fades.get(id) ?? 0;
 			const fade = stillMotion() ? 1 : Math.min(1, before + Math.max(elapsed, 8) / 1000 * labelFade);
 			this.fades.set(id, fade);
@@ -678,6 +696,8 @@ export class Engine {
 				ink.fillText(words, x, y);
 			};
 			write(text.name, y1 - 5, "name", chosen ? colors.accent : colors.text);
+			if (!full) continue;
+			ink.globalAlpha = alpha * this.notes;
 			text.notes.forEach((note, place) => write(note, y1 + 12 + place * 14, "note", colors.muted));
 		}
 		ink.globalAlpha = detail;

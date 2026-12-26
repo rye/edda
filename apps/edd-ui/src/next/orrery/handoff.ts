@@ -30,7 +30,7 @@ export const handoffMs = 1_150;
 /** How much farther than a view of the whole system the camera can go before it leaves. */
 export const leaveFactor = 1.2;
 /** How much farther than that a system looks like a star among others. */
-export const approachFactor = 420;
+export const approachFactor = 60;
 
 /** The way after zooming by a factor of `exp(amount)`: more than 0 is in. */
 export function zoomed(at: Handoff, amount: number): Handoff {
@@ -60,10 +60,10 @@ const smooth = (from: number, to: number, value: number) => {
 /** How the two pictures mix at a part of the way. */
 export function mixAt(share: number, end: number, start = end * approachFactor) {
 	return {
-		/** How far away the system is, from `start` to `end`. */
-		distance: end * (start / end) ** (1 - smooth(0, 1, share) * 0.65 - share * 0.35),
+		/** How far away the system is, down to `end`. */
+		distance: end * (start / end) ** ((1 - share) ** 1.25) * apart ** (1 - smooth(0, 0.4, share)),
 		/** Of the dark sky of the system over the stars of the galaxy map. */
-		backdrop: smooth(0.3, 0.85, share),
+		backdrop: smooth(0.2, 0.8, share),
 		/** Of the star itself. The galaxy map already shows it at the start. */
 		star: smooth(0, 0.12, share),
 		/** Of the least size of a star, from a dot like the others. */
@@ -71,35 +71,42 @@ export function mixAt(share: number, end: number, start = end * approachFactor) 
 		/** Of what surrounds the galaxy map. */
 		away: smooth(0, 0.3, share),
 		/** Of orbits, planets and names. */
-		detail: smooth(0.55, 1, share),
+		detail: smooth(0.36, 0.85, share),
 		/** Of the way from the direction of the galaxy map to that of the system. */
 		turn: smooth(0.25, 1, share),
-		/** Of the way from the middle of the system to where the camera was in it. */
-		aside: smooth(0.45, 1, share),
+		/** Of the way from the main star to the middle of the system, or to where the camera was in it. */
+		aside: smooth(0.7, 1, share),
 	};
 }
+
+/** At first the system is this much farther still, so that its stars are one before they part. */
+const apart = 8;
 
 /** How close to the star the eye of the galaxy map comes, in light years. */
 const closest = 0.012;
 
 /**
  * The galaxy camera at a part of the way. The eye flies to the star, so the others
- * drift past it, and the star goes to the middle of the view. It keeps its direction.
+ * drift past it, and the star goes to `rest`, where the middle of the system will be.
+ * The camera keeps its direction.
  */
-export function approach(camera: Camera, star: Vec3, share: number): Camera {
+export function approach(camera: Camera, star: Vec3, share: number, viewport: Viewport, rest = { x: viewport.width / 2, y: viewport.height / 2 }): Camera {
+	const { right, up, forward, eye, distance, focal, scale, cx, cy } = projection(camera, viewport);
 	// From above there is no eye to move: the map scrolls to the star.
-	const { x, y, z } = camera.target;
 	if (camera.mode === "2d") {
+		const { x, y, z } = camera.target;
 		const by = smooth(0, 0.6, share);
-		return { ...camera, target: { x: x + (star.x - x) * by, y: y + (star.y - y) * by, z: z + (star.z - z) * by } };
+		const [aside, over] = [(rest.x - cx) / scale, (cy - rest.y) / scale];
+		const to = { x: star.x - right.x * aside - up.x * over, y: star.y, z: star.z - right.z * aside - up.z * over };
+		return { ...camera, target: { x: x + (to.x - x) * by, y: y + (to.y - y) * by, z: z + (to.z - z) * by } };
 	}
-	const { right, up, forward, eye, distance } = projection(camera, { width: 1, height: 1 });
 	const along = ({ x, y, z }: Vec3) => (star.x - eye.x) * x + (star.y - eye.y) * y + (star.z - eye.z) * z;
 	const depth = Math.max(closest, along(forward));
 	const next = depth * (closest / depth) ** smooth(0, 1, share);
-	// Across the view it shrinks with the distance, and to nothing on the first part of the way.
-	const across = next / depth * (1 - smooth(0, 0.75, share));
-	const [toRight, toUp, ahead] = [along(right) * across, along(up) * across, distance - next];
+	const by = smooth(0, 0.75, share);
+	const toRight = next * (along(right) / depth * (1 - by) + (rest.x - cx) / focal * by);
+	const toUp = next * (along(up) / depth * (1 - by) + (cy - rest.y) / focal * by);
+	const ahead = distance - next;
 	return {
 		...camera,
 		target: {

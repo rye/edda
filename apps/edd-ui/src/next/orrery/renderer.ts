@@ -293,6 +293,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 			const nearest = Array.from({ length: scene.count }, (_, index) => index).filter(index => pixels[index]! > 0 && shareOf(index) > 0.004 && onScreen(index, pixels[index]! * 3 + 40));
 			for (const index of nearest) {
+				// A body that is only beginning to show must not hide the light behind it.
+				gl.depthMask(shareOf(index) > 0.9);
 				const look = looks[index]!;
 				const { light, shine } = lights[index] ? { light: poleOf(index), shine: [1, 1, 1] as Color } : lightOn(index);
 				gl.uniform3f(body.at("center"), ...at(index));

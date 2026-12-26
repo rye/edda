@@ -251,13 +251,13 @@ void main() {
 		float cells = noise(stir * 11.) + 0.6 * noise(stir * 27.) + (pixels > 160. ? 0.4 * noise(stir * 61.) : 0.);
 		float threads = pow(1. - abs(clouds(stir * 3.4 + 2., 5)) * 1.6, 5.);
 		float spots = smoothstep(0.3, 0.52, clouds(q * 2.6 + 9., 4));
-		float most = max(base.r, max(base.g, base.b));
+		float most = max(base.r, max(base.g, base.b)), white = smoothstep(0.62, 0.84, min(base.r, min(base.g, base.b)) / most);
 		vec3 pure = pow(base / most, vec3(1.7)) * most, deep = pure * pure * vec3(1., 0.66, 0.42);
 		float heat = 0.62 + 0.55 * cells + 0.42 * threads - 0.75 * spots;
 		vec3 c = mix(deep * 0.75, pure * 0.92, smoothstep(0.05, 0.7, heat));
 		c = mix(c, mix(base, vec3(1.), 0.4), smoothstep(0.7, 1.35, heat));
-		c *= mix(vec3(0.95, 0.62, 0.45), vec3(1.), pow(facing, 0.55));
-		c = mix(mix(base, vec3(1.), 0.5) * 1.5, c * mix(0.95, 0.8, large), near);
+		c *= mix(mix(vec3(0.95, 0.62, 0.45), vec3(0.62, 0.78, 1.), white), vec3(1.), pow(facing, 0.55));
+		c = mix(mix(base, vec3(1.), 0.5) * 1.5, c * mix(mix(0.95, 0.8, large), 1., white) + white * 0.24 * heat, near);
 		color = vec4(c * (0.7 + 0.3 * glow), 1.) * cover * share;
 		return;
 	}
@@ -615,12 +615,14 @@ out vec4 color;
 void main() {
 	vec4 c = texture(picture, at);
 	vec3 light = c.rgb + texture(bloom, at).rgb * glare;
-	// Colors stay as they are up to a shoulder, and only the brightest are bent.
-	light = mix(light, 0.72 + 0.28 * (1. - exp(-(light - 0.72) / 0.28)), step(0.72, light));
 	vec2 from = at - 0.5;
 	light *= 1. - 0.5 * dot(from, from) * c.a;
+	// Colors stay as they are up to a shoulder, and only the brightest are bent.
+	light = mix(light, 0.72 + 0.28 * (1. - exp(-(light - 0.72) / 0.28)), step(0.72, light));
 	// The haze is too faint for 8 bits without some noise.
 	float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 	light += (grain - 0.5) / 255. * c.a;
-	color = vec4(light, clamp(c.a, 0., 1.));
+	// Nor are they enough to darken what is behind without steps, which is almost even.
+	float behind = c.a * (1. - c.a) * 4.;
+	color = vec4(light, clamp(c.a + (fract(grain * 7.31) - 0.5) * 0.05 * min(behind * 4., 1.), 0., 1.));
 }`;

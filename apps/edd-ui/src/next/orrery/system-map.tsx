@@ -20,7 +20,7 @@ import { StationIcon } from "./station-icon";
 import type { Entry, SystemModel } from "./system";
 
 /** The size of the canvas, and what panels cover of it. */
-export type Frame = { width: number; height: number; above: number; below: number; right: number };
+export type Frame = { width: number; height: number; above: number; below: number; right: number; /** The part of `below` that is there without a panel. */ low: number };
 type Props = {
 	model: SystemModel;
 	selected: number;
@@ -38,8 +38,8 @@ type Pointed = { body: number } | { station: number } | { belt: number };
 const glideMs = 420;
 const panPixels = 60;
 const margin = { side: 26, end: 18 };
-const areaOf = ({ width, height, above, below, right }: Frame, covered = true): Area => ({
-	left: margin.side, top: above + margin.end, right: width - margin.side - (covered ? right : 0), bottom: height - below - margin.end,
+const areaOf = ({ width, height, above, below, right, low }: Frame, covered = true): Area => ({
+	left: margin.side, top: above + margin.end, right: width - margin.side - (covered ? right : 0), bottom: height - (covered ? below : low) - margin.end,
 });
 
 /** Rocks in no order, but always the same ones for a belt. */
@@ -65,19 +65,19 @@ function Rocks({ belt: { ring, x, y, wide, high, star }, down }: { belt: MapBelt
 }
 
 const leaf = "M0 9C-.5 3.5 3 .3 9 0 9.5 6 6 9.5 0 9ZM0 9 5.2 3.8";
-/** The marks are drawn for a body of radius `r` and turned to its upper left, where neither its line nor its name is. */
+/** An arc over a body of radius `r`. */
 const arcOf = (r: number) => {
 	const reach = r + 3.4, [dx, dy] = [reach * Math.sin(Math.PI * 0.3), reach * Math.cos(Math.PI * 0.3)];
 	return `M${-dx} ${-dy}A${reach} ${reach} 0 0 1 ${dx} ${-dy}`;
 };
 /** Three towers with the middle one tallest. */
-const towers = "M-3.8 1.2V-3.6M0 0V-7.4M3.8 1.2V-3.6";
+const towers = "M-3.6 1V-5M0 0V-7.8M3.6 1V-3.6";
 /** A thin arc beside a body on which ships can land, with towers on it if there is a port. A leaf is for life. */
 function Marks({ entry, x, y, r }: { entry: Entry; x: number; y: number; r: number }) {
 	const lands = landable(entry), lives = lifeSigns(entry);
 	const reach = r + 3.4;
 	return <>
-		{lands && <g transform={`translate(${x} ${y}) rotate(-45)`}>
+		{lands && <g transform={`translate(${x} ${y})`}>
 			<path className="orr-lands" d={arcOf(r)} />
 			{surfacePorts(entry).length > 0 && <path className="orr-lands orr-ports" d={towers} style={{ "--at": `${-reach}px`, "--least": Math.min(3, r / 14) } as CSSProperties} />}
 		</g>}
@@ -119,8 +119,8 @@ const Buttons = memo(function Buttons({ chart, model, selected, tab, all }: { ch
 			<span className="orr-spot-name" aria-hidden="true">{model.entries[index]!.name}</span>
 		</button>;
 	})}
-		{chart.stations.map(({ station, rest, ground, x, y, r }, place) => <span key={station.id} className="orr-spot orr-spot-station" data-station={place} style={{ left: x, top: y, "--r": `${r}px`, "--hx": `${r}px`, "--hy": `${r}px` } as CSSProperties}>
-			{(all || ground) && <span className="orr-spot-name" data-side={chart.down ? "below" : "right"}>{ground ? groundText(rest.length + 1) : rest.length ? `${rest.length + 1} more stations` : station.name ?? "Unnamed station"}</span>}
+		{chart.stations.map(({ station, rest, ground, side, x, y, r }, place) => <span key={station.id} className="orr-spot orr-spot-station" data-station={place} style={{ left: x, top: y, "--r": `${r}px`, "--hx": `${r}px`, "--hy": `${r}px` } as CSSProperties}>
+			{(all || ground) && <span className="orr-spot-name" data-side={side}>{ground ? groundText(rest.length + 1) : rest.length ? `${rest.length + 1} more stations` : station.name ?? "Unnamed station"}</span>}
 		</span>)}
 		{chart.belts.map(({ x, y, wide, high }, place) => <span key={place} className="orr-spot-belt" data-belt={place} style={{ left: x, top: y, width: chart.down ? high * 2 : wide, height: chart.down ? wide : high * 2 }} />)}
 		{chart.notes.map(({ text, x, y }) => <span key={text} className="orr-map-note" style={{ left: x, top: y }}>{text}</span>)}
@@ -147,11 +147,11 @@ function Card({ model, chart, pointed }: { model: SystemModel; chart: Chart; poi
 }
 
 export function SystemMap({ model, selected, select, engine, drawn, frame, names, zoomOut }: Props) {
-	const { width, height, above, below } = frame;
+	const { width, height, above, below, low } = frame;
 	const chart = useMemo(() => {
-		const area = areaOf({ width, height, above, below, right: 0 });
+		const area = areaOf({ width, height, above, below: low, right: 0, low });
 		return chartOf(model, Math.max(200, area.right - area.left), Math.max(200, area.bottom - area.top), names);
-	}, [model, width, height, above, below, names]);
+	}, [model, width, height, above, low, names]);
 	const under = useRef<SVGGElement>(null);
 	const over = useRef<HTMLDivElement>(null);
 	const card = useRef<HTMLDivElement>(null);
@@ -222,7 +222,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		const body = chart.bodies.get(selected);
 		if (body) glide(bringIn(chart, areaOf(latest.current.frame), at.current.view, body));
 		else show(inArea(chart, areaOf(latest.current.frame), at.current.view));
-	}, [chart, selected, right, glide, show]);
+	}, [chart, selected, right, below, glide, show]);
 
 	const zoomBy = useCallback((amount: number, pixel?: { x: number; y: number }, smooth = false) => {
 		const { chart, frame, zoomOut } = latest.current;
@@ -367,8 +367,8 @@ export function MapLegend() {
 	const drawing = (content: React.ReactNode) => <svg viewBox="0 0 32 20" aria-hidden="true">{content}</svg>;
 	return <section className="orr-legend" aria-label="What the marks mean">
 		<ul>
-			<li>{drawing(<g transform="translate(18 12)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} transform="rotate(-45)" /></g>)}Ships can land</li>
-			<li>{drawing(<g transform="translate(18 13)"><circle r="4.5" className="orr-legend-body" /><g transform="rotate(-45)"><path className="orr-lands" d={arcOf(4.5)} /><path className="orr-lands" d={towers} transform="translate(0 -7.9)" /></g></g>)}Ships can land, with a port or settlement</li>
+			<li>{drawing(<g transform="translate(18 12)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /></g>)}Ships can land</li>
+			<li>{drawing(<g transform="translate(18 13)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} /><path className="orr-lands" d={towers} transform="translate(0 -7.9)" /></g>)}Ships can land, with a port or settlement</li>
 			<li>{drawing(<path className="orr-lives" d={leaf} transform="translate(11 5)" />)}Signs of life</li>
 			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle each other</li>
 			<li>{station("coriolis")}Starport</li><li>{station("outpost")}Outpost</li><li>{station("settlement")}On the surface</li><li>{station("mega_ship")}Ship or carrier</li>

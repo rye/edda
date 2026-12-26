@@ -193,6 +193,36 @@ export class Scene {
 		return flat;
 	}
 
+	/** Tells `add` about all orbits and belts that show, as short lines on the screen. */
+	trace(view: Lens, add: (x0: number, y0: number, x1: number, y1: number) => void) {
+		const { entries, orrery: { nodes } } = this.model;
+		const { place, screen } = this.shown;
+		const steps = 72;
+		const point = [0, 0, 0];
+		const ellipse = (center: number, one: ArrayLike<number>, two: ArrayLike<number>, from: number, by: number, shift: number) => {
+			const at = center * 3;
+			let [x, y, before] = [0, 0, false];
+			for (let step = 0; step <= steps; step++) {
+				const [along, across] = [(Math.cos(step / steps * 2 * Math.PI) - shift) * by, Math.sin(step / steps * 2 * Math.PI) * by];
+				const seen = projectTo(view, place[at]! + one[0]! * along + two[from]! * across, place[at + 1]! + one[1]! * along + two[from + 1]! * across, place[at + 2]! + one[2]! * along + two[from + 2]! * across, point);
+				if (seen && before) add(x, y, point[0]!, point[1]!);
+				[x, y, before] = [point[0]!, point[1]!, seen];
+			}
+		};
+		for (let index = 0; index < this.count; index++) {
+			const { axes, eccentricity, parent } = nodes[index]!;
+			if (parent >= 0 && this.orbitShows(index, view) > 0.3) ellipse(parent, axes, axes, 3, this.layout.orbit[index]!, eccentricity);
+			if (Number.isNaN(screen[index * 3 + 2]!)) continue;
+			entries[index]!.belts.forEach((belt, number) => {
+				const pole = this.poles[index]!;
+				const flat = cross(pole, Math.abs(pole[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]);
+				const one = times(flat, 1 / length(flat));
+				const scale = this.layout.belt[index]![number]! / kmPerAu;
+				for (const part of [0, 0.5, 1]) ellipse(index, one, cross(pole, one), 0, (belt.inner_radius_km! + (belt.outer_radius_km! - belt.inner_radius_km!) * part) * scale, 0);
+			});
+		}
+	}
+
 	/** How much of a body shows that has this size on the screen. */
 	private appears(index: number, view: Lens, pixels: number) {
 		const { nodes } = this.model.orrery;
@@ -214,13 +244,16 @@ export class Scene {
 		return smooth(orbitAppears[0], orbitAppears[1], across);
 	}
 
+	/** How far the rings of a body reach, in radii of it. */
+	ringed(index: number) {
+		return Math.max(1, ...this.model.entries[index]!.rings.map(ring => 1 + (ring.outer_radius_km! / kmPerAu / this.real.radius[index]! - 1) * this.layout.ring[index]!));
+	}
+
 	/** The distance of the whole system, or of one body with its rings. `near` leaves out its moons. */
 	fit(index: number, viewport: Viewport, near = false) {
-		const { entries, orrery } = this.model;
+		const { orrery } = this.model;
 		if (index === Math.max(0, orrery.root) && !near) return fitDistance(this.extent, viewport);
-		const entry = entries[index]!;
-		const rings = Math.max(1, ...entry.rings.map(ring => 1 + (ring.outer_radius_km! / kmPerAu / this.real.radius[index]! - 1) * this.layout.ring[index]!));
-		const body = this.layout.radius[index]! * rings * 1.7;
+		const body = this.layout.radius[index]! * this.ringed(index) * 1.7;
 		return fitDistance(near ? body : Math.max(body, this.reach(index)), viewport, 0.16);
 	}
 
@@ -235,16 +268,19 @@ export class Scene {
 			const depth = dot(at, view.forward) - more;
 			distance = Math.max(distance, (Math.abs(dot(at, view.right)) + more) / wide - depth, (Math.abs(dot(at, view.up)) + more) / high - depth);
 		};
-		reach(none, this.layout.radius[Math.max(0, root)]! * 2);
+		// A star alone is small, as it is among its planets.
+		reach(none, this.layout.radius[Math.max(0, root)]! * (this.count > 1 ? 2 : 14));
 		for (let index = 0; index < this.count; index++) {
 			const { parent, orbit, axes, eccentricity } = nodes[index]!;
-			const { moon } = this.model.entries[index]!;
+			const { moon, kind } = this.model.entries[index]!;
 			const middle = parent >= 0 ? this.placeOf(parent) : undefined;
 			if (moon || orbit === "unknown" || !middle) continue;
 			const by = this.layout.orbit[index]!;
+			// The orbits around a star are here themselves.
+			const more = kind === "planet" ? this.layout.extent[index]! * 0.35 : this.layout.radius[index]!;
 			for (let step = 0; step < 16; step++) {
 				const [along, across] = [Math.cos(step * Math.PI / 8) - eccentricity, Math.sin(step * Math.PI / 8)];
-				reach([0, 1, 2].map(axis => middle[axis]! + by * (axes[axis]! * along + axes[axis + 3]! * across)) as unknown as Triple, this.layout.extent[index]! * 0.35);
+				reach([0, 1, 2].map(axis => middle[axis]! + by * (axes[axis]! * along + axes[axis + 3]! * across)) as unknown as Triple, more);
 			}
 		}
 		return distance;

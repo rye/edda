@@ -711,7 +711,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			pointers.current.set(event.pointerId, pixel);
 			return;
 		}
-		if (orrery.moving && pointers.current.size === 1) return;
+		if (orrery.moving && pointers.current.size === 1) return orrery.leave();
 		if (pointers.current.size === 1) {
 			const camera = cameraRef.current;
 			moveCamera(current.pan ? panPixels(camera, viewport, previous, pixel) : orbitPixels(camera, pixel.x - previous.x, pixel.y - previous.y));
@@ -827,6 +827,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		const handled = () => event.preventDefault();
 		if (event.key === "Escape") {
+			if (orrery.moving) return handled(), orrery.leave();
 			if (profile.playing) return handled(), cancelReplay();
 			if (drawing) {
 				setDrawing(false);

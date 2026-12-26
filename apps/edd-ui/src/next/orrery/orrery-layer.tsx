@@ -45,7 +45,7 @@ const clickButton = (event: PointerEvent) => event.button === 0 || event.button 
 export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine }: LayerProps) {
 	const model = useMemo(() => record && readSystem(record), [record]);
 	// Until the record arrives, the star is all there is to show.
-	const stand = useMemo(() => readSystem({ address: "", name: name ?? "System", bodies: [{ body_id: 0, kind: "star" }] }), [name]);
+	const stand = useMemo(() => readSystem({ address: "", name: name ?? "System", bodies: [{ body_id: 0, kind: "star", name: name ?? "" }] }), [name]);
 	const gl = useRef<HTMLCanvasElement>(null);
 	const ink = useRef<HTMLCanvasElement>(null);
 	const head = useRef<HTMLElement>(null);
@@ -118,10 +118,11 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			const facts = side.current?.firstElementChild?.getBoundingClientRect();
 			const wide = !facts || facts.width < width * 0.6;
 			const above = (head.current?.getBoundingClientRect().bottom ?? top) - top;
-			const below = top + height - Math.min(foot.current?.getBoundingClientRect().top ?? top + height, facts && !wide ? facts.top : Infinity);
+			const low = top + height - (foot.current?.getBoundingClientRect().top ?? top + height);
+			const below = Math.max(low, facts && !wide ? top + height - facts.top : 0);
 			const right = facts && wide ? left + width - facts.left : 0;
 			engine.current?.setInsets({ left: 0, top: above, right, bottom: below });
-			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right) };
+			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right), low: Math.round(low) };
 			setFrame(before => before && (Object.keys(next) as (keyof Frame)[]).every(key => before[key] === next[key]) ? before : next);
 		};
 		measure();
@@ -178,6 +179,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 		if (phase !== "system") {
 			const amount = "+=".includes(event.key) ? 1 : "-−_".includes(event.key) ? -1 : 0;
 			if (amount) event.preventDefault(), zoomOut(amount * keyZoom);
+			else if (event.key === "Escape") event.preventDefault(), event.stopPropagation(), leave();
 			return;
 		}
 		const target = event.target as HTMLElement;
@@ -206,7 +208,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const missing = model ? gaps(model, record!, shown === "orrery") : [];
 	const entry = model?.entries[selected];
 	const there = phase === "system";
-	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-more={more || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
+	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-drawn={state === "ready" || undefined} data-more={more || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
 		<div className="orr-ground" />
 		{shown === "map" && model && frame && model.order.length > 0 && <SystemMap model={model} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
 			frame={frame} names={mapNames} zoomOut={zoomOut} />}

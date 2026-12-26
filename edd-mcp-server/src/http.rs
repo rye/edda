@@ -700,6 +700,7 @@ mod tests {
 			token: crate::test_token(READER),
 			http: reqwest::Client::builder().no_proxy().build().unwrap(),
 			slots: Arc::new(Semaphore::new(2)),
+			commander: crate::commander::Choice::default(),
 			catalog: None,
 			hydration: None,
 			push: None,
@@ -987,7 +988,7 @@ mod tests {
 		)?;
 		ensure!(
 			value["result"]["tools"].as_array().is_some_and(|rows| {
-				rows.len() == 40
+				rows.len() == 41
 					&& rows.iter().any(|r| r["name"] == "galaxy_stations")
 					&& rows.iter().any(|r| r["name"] == "galaxy_bodies")
 					&& rows.iter().any(|r| r["name"] == "get_current_route")

@@ -1,9 +1,12 @@
 use crate::{
-	App, Credentials, Store, StoreAuthority, config,
+	App, Credentials, Store, StoreAuthority,
+	commanders::{self, Commanders, Entry},
+	config::{self, CommanderSettings},
+	dashboard::{self, Dashboard},
 	database::{GalaxyConfig, GalaxyReader},
-	eddn_capture, http_boundary, router, sql_backend, store_reads,
+	eddn_capture, footfall, http_boundary, routes, sql_backend, store_reads,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use edd_domain::CommanderId;
 use edd_events::Hub;
 use std::{
@@ -84,11 +87,17 @@ impl Settings {
 			);
 		}
 		let key = bearer(runtime)?;
-		if credentials.reader.authorizes(&key)
-			|| credentials.collector.authorizes(&key)
-			|| credentials.interest.is_some_and(|c| c.authorizes(&key))
-		{
-			bail!("tunnel runtime key must be independent of API credentials");
+		let mut all = vec![credentials];
+		for settings in self.1.commanders.values() {
+			all.push(all[0].for_commander(settings)?);
+		}
+		for credentials in all {
+			if credentials.reader.authorizes(&key)
+				|| credentials.collector.authorizes(&key)
+				|| credentials.interest.is_some_and(|c| c.authorizes(&key))
+			{
+				bail!("tunnel runtime key must be independent of API credentials");
+			}
 		}
 		Ok(())
 	}
@@ -117,59 +126,43 @@ impl Settings {
 			port: args.galaxy_database_port,
 			allow_privileged_login: args.galaxy_allow_privileged_login,
 		})?;
-		let companion_root = args.data_dir.join("companion");
 		let tls = tls_config(args.tls_cert_file.as_deref(), args.tls_key_file.as_deref())?;
-		let commander_id = CommanderId::new(args.commander_id.clone())?;
-		if args.collector_id.is_empty() || args.collector_id.len() > 128 {
-			bail!("collector ID must contain 1–128 characters");
-		}
+		let settings = config::commanders(&args, services.commanders)?;
 		let (shutdown_sender, shutdown) = watch::channel(false);
 
 		let network_shutdown = shutdown.clone();
 		let shutdown_services = shutdown_sender.clone();
-		let (store, hub) = open_store(&args, &commander_id, shutdown.clone()).await?;
 		eprintln!(
 			"journal_credentials legacy_shared_development={}",
 			credentials.legacy_shared
 		);
-		let app = App {
-			store,
-			read_slots: store_reads::slots(),
+		let commanders = Opening {
+			credentials,
 			freshness: args
 				.private_source_max_age_seconds
 				.map(crate::freshness::SourceAgePolicy::new),
-			credentials: credentials.clone(),
-			commander_id,
-			collector_id: Arc::new(args.collector_id),
-			hub,
+			galaxy: galaxy_db.clone(),
 			shutdown,
-		};
-		let voice = crate::footfall::Sources::new(galaxy_db.clone());
-		let galaxy = crate::galaxy::api_router(app.clone(), galaxy_db.clone());
+		}
+		.open(settings)
+		.await?;
 		let listener = bind_listener(args.bind, tls.is_some())?;
-		let dashboard = crate::dashboard::router_with_options(
-			app.clone(),
+		let capture_status = capture.as_ref().map(eddn_capture::Capture::status);
+		let routes = all_routes(
+			&commanders,
 			args.dashboard_sync_dir
 				.or_else(|| capture.as_ref().map(|capture| capture.root().to_owned())),
-			galaxy_db.clone(),
-			&crate::dashboard::Options {
+			galaxy_db,
+			&dashboard::Options {
 				trusted_devices: args.dashboard_trusted_devices,
 				accounts: accounts.clone(),
 				database: args.dashboard_database,
 				database_host: args.dashboard_database_host,
 				database_port: args.dashboard_database_port,
 				maintenance_user: args.dashboard_maintenance_user,
-				capture_status: capture.as_ref().map(eddn_capture::Capture::status),
+				capture_status,
 			},
 		)?;
-		let routes = router(app.clone())
-			.merge(eddn_capture::health(
-				capture.as_ref().map(eddn_capture::Capture::status),
-			))
-			.merge(dashboard)
-			.merge(galaxy)
-			.merge(crate::companion::routes(companion_root, app, galaxy_db)?)
-			.layer(axum::Extension(voice));
 		let routes = with_accounts(routes, accounts, &network_shutdown);
 		let (capture_shutdown, _) = watch::channel(0);
 		let signal_task = watch_shutdown(shutdown_sender.clone(), capture_shutdown.clone(), stop);
@@ -185,26 +178,118 @@ impl Settings {
 	}
 }
 
+/// The whole API, except for accounts.
+pub(crate) fn all_routes(
+	commanders: &Commanders,
+	sync_dir: Option<std::path::PathBuf>,
+	galaxy: Option<GalaxyReader>,
+	options: &dashboard::Options,
+) -> Result<axum::Router> {
+	let dashboard = Dashboard::new(commanders, options)?;
+	Ok(routes::shared_router(commanders.clone())
+		.merge(eddn_capture::health(options.capture_status.clone()))
+		.merge(crate::galaxy::api_router(commanders, galaxy.clone()))
+		.merge(dashboard.shared_router(sync_dir, galaxy, options)?)
+		.merge(commanders::routes(commanders, &dashboard)))
+}
+
+/// What every commander is opened with.
+struct Opening {
+	/// Of the first commander. The others have the same readers.
+	credentials: Credentials,
+	freshness: Option<crate::freshness::SourceAgePolicy>,
+	galaxy: Option<GalaxyReader>,
+	shutdown: watch::Receiver<bool>,
+}
+
+impl Opening {
+	/// Opens each commander. One that fails doesn't stop the others.
+	async fn open(self, settings: Vec<(CommanderId, CommanderSettings)>) -> Result<Commanders> {
+		let mut entries = Vec::new();
+		let mut failure = None;
+		for (index, (id, settings)) in settings.into_iter().enumerate() {
+			let credentials = if index == 0 {
+				self.credentials.clone()
+			} else {
+				self.credentials
+					.for_commander(&settings)
+					.with_context(|| format!("commander {}", id.as_str()))?
+			};
+			let opened = self.open_one(&id, &settings, &credentials).await;
+			let (app, files) = match opened {
+				Ok((app, files)) => (Some(app), files),
+				Err(error) => {
+					eprintln!(
+						"commander {} is unavailable until the API restarts: {}",
+						id.as_str(),
+						edd_pg_session::safe_cause(&error)
+					);
+					failure.get_or_insert(error);
+					(None, axum::Router::new())
+				}
+			};
+			entries.push(Entry {
+				name: settings.name.unwrap_or_else(|| id.as_str().to_owned()),
+				id,
+				credentials,
+				app,
+				files,
+				voice: footfall::Sources::new(self.galaxy.clone()),
+			});
+		}
+		Credentials::check_independent(entries.iter().map(|entry| &entry.credentials))?;
+		if entries.iter().all(|entry| entry.app.is_none())
+			&& let Some(failure) = failure
+		{
+			return Err(failure);
+		}
+		Ok(Commanders::new(self.credentials.reader, entries))
+	}
+
+	async fn open_one(
+		&self,
+		id: &CommanderId,
+		settings: &CommanderSettings,
+		credentials: &Credentials,
+	) -> Result<(App, axum::Router)> {
+		let (store, hub) = open_store(id, settings, self.shutdown.clone()).await?;
+		let app = App {
+			store,
+			read_slots: store_reads::slots(),
+			freshness: self.freshness,
+			credentials: credentials.clone(),
+			commander_id: id.clone(),
+			collector_id: Arc::new(settings.collector_id.clone()),
+			hub,
+			shutdown: self.shutdown.clone(),
+		};
+		let files = settings.data_dir.join("companion");
+		let files = crate::companion::routes(files, &app, self.galaxy.clone())?;
+		Ok((app, files))
+	}
+}
+
 async fn open_store(
-	args: &config::Args,
 	commander_id: &CommanderId,
+	settings: &CommanderSettings,
 	shutdown: watch::Receiver<bool>,
 ) -> Result<(StoreAuthority, Hub)> {
-	if let Some(config) = &args.commander_sql_config {
+	if let Some(config) = &settings.commander_sql_config {
 		let (backend, hub) = sql_backend::Backend::start(
 			config,
-			args.data_dir.clone(),
+			settings.data_dir.clone(),
 			commander_id.clone(),
-			&args.collector_id,
+			&settings.collector_id,
 			shutdown,
 		)
 		.await?;
 		return Ok((StoreAuthority::Sql(backend), hub));
 	}
 	let mut store = Store::open_with_parser(
-		args.data_dir.clone(),
-		args.collector_id.clone(),
-		args.journal_parser_version
+		settings.data_dir.clone(),
+		settings.collector_id.clone(),
+		settings
+			.journal_parser_version
 			.unwrap_or(edd_commander::LEGACY_PARSER_VERSION),
 	)?;
 	let hub = Hub::new(store.highest_stored_sequence());

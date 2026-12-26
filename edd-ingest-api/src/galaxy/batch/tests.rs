@@ -29,7 +29,7 @@ async fn call(router: &Router, token: &str, body: Value) -> anyhow::Result<Respo
 #[tokio::test]
 async fn rejects_invalid_batches_before_opening_a_connection() -> anyhow::Result<()> {
 	let temp = Temp::new();
-	let router = super::super::api_router(query_test_app(&temp), None);
+	let router = super::super::api_router(&query_test_app(&temp).into(), None);
 	let addresses = |count| {
 		(0..count)
 			.map(|i: u64| (u64::MAX - i).to_string())
@@ -97,7 +97,7 @@ async fn a_batch_reads_only_the_typed_tables() -> anyhow::Result<()> {
 
 	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("batch_reader"));
 	let temp = Temp::new();
-	let router = super::super::api_router(query_test_app(&temp), Some(pool.into()));
+	let router = super::super::api_router(&query_test_app(&temp).into(), Some(pool.into()));
 	let largest = LARGEST.to_string();
 	let request = json!({"addresses": ["2", "1", largest, MAX_ADDRESS, "3"],
 		"include": ["body_signals", "high_value_bodies"]});

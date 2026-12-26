@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { sessionContext } from "./access";
+import { forCommander } from "./feeds";
 import { reconnect, readStream } from "./stream";
 import { useVoice, VoiceControls } from "./voice";
 
@@ -55,7 +56,7 @@ const eventsContext = createContext<{
 } | null>(null);
 
 export function EventsSession({ children }: { children: ReactNode }) {
-	const { token, revision, onRefused } = useContext(sessionContext);
+	const { token, commander, revision, onRefused } = useContext(sessionContext);
 	const [buffer, setBuffer] = useState(emptyEventBuffer);
 	const [status, setStatus] = useState("Connecting");
 	const [reconnected, setReconnected] = useState(false);
@@ -65,7 +66,9 @@ export function EventsSession({ children }: { children: ReactNode }) {
 		listeners.current.add(listener);
 		return () => { listeners.current.delete(listener); };
 	}, []);
-	const voice = useVoice({ token, revision, onRefused });
+	// Another commander's events do not belong in this list.
+	useEffect(() => setBuffer(emptyEventBuffer), [commander]);
+	const voice = useVoice({ token, commander, revision, onRefused });
 
 	useEffect(() => {
 		const controller = new AbortController();
@@ -74,7 +77,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 		setStatus("Connecting");
 		setReconnected(false);
 		setLagged(false);
-		void reconnect(signal, ready => readStream<Message>("/v1/dashboard/events", signal, token, message => {
+		void reconnect(signal, ready => readStream<Message>(forCommander("/v1/dashboard/events", commander), signal, token, message => {
 			ready();
 			if (message.type === "ready") {
 				if (connected) setReconnected(true);
@@ -99,7 +102,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 			setBuffer(previous => retainEvent(previous, envelope));
 		}), seconds => setStatus(`Reconnecting in ${seconds}s · live events are not replayed`), onRefused);
 		return () => controller.abort();
-	}, [token, revision, onRefused]);
+	}, [token, commander, revision, onRefused]);
 
 	return <journalContext.Provider value={subscribe}><eventsContext.Provider value={{
 		buffer, status, reconnected, lagged, voice, clear: () => setBuffer(previous => ({ ...previous, rows: [], bytes: 0 })),

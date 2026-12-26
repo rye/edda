@@ -26,7 +26,7 @@ struct Files {
 }
 
 #[cfg(test)]
-pub(crate) fn router(root: PathBuf, app: App) -> anyhow::Result<Router> {
+pub(crate) fn router(root: PathBuf, app: &App) -> anyhow::Result<Router> {
 	routes(root, app, None)
 }
 
@@ -34,7 +34,7 @@ pub(crate) fn router(root: PathBuf, app: App) -> anyhow::Result<Router> {
 /// explicit public construction-supply request reads.
 pub(crate) fn routes(
 	root: PathBuf,
-	app: App,
+	app: &App,
 	galaxy: Option<crate::database::GalaxyReader>,
 ) -> anyhow::Result<Router> {
 	let files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
@@ -47,7 +47,7 @@ pub(crate) fn routes(
 		.route("/v1/commander/routes", get(route_history))
 		.route("/v1/commander/routes/current", get(current_route))
 		.layer(axum::middleware::map_response(no_store))
-		.with_state((app, files.clone(), galaxy));
+		.with_state((app.clone(), files.clone(), galaxy));
 	Ok(file_routes(files).merge(haul))
 }
 

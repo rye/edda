@@ -9,12 +9,12 @@ use tokio::sync::Semaphore;
 pub(super) fn slots() -> Arc<Semaphore> {
 	Arc::new(Semaphore::new(4))
 }
-pub(super) async fn offload<T, F>(app: &App, work: F) -> Result<T, Failure>
+pub(super) async fn offload<T, F>(slots: &Arc<Semaphore>, work: F) -> Result<T, Failure>
 where
 	T: Send + 'static,
 	F: FnOnce() -> Result<T, Failure> + Send + 'static,
 {
-	let permit = Arc::clone(&app.read_slots)
+	let permit = Arc::clone(slots)
 		.try_acquire_owned()
 		.map_err(|_busy| fail(FailureKind::Unavailable, "store_read_busy"))?;
 	let worker = tokio::task::spawn_blocking(move || {
@@ -32,7 +32,7 @@ where
 	F: FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
 {
 	let store = app.store.clone();
-	offload(app, move || {
+	offload(&app.read_slots, move || {
 		let store = store
 			.lock()
 			.map_err(|()| fail(unavailable, "store_unavailable"))?;

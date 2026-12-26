@@ -399,6 +399,9 @@ input[type=search] {
 
 .system-search-slot { flex: 1 1 14rem; max-width: 24rem; margin-inline-start: auto; }
 .system-search-slot:empty { display: none; }
+.system-search-slot:has(.commander-select) { display: flex; align-items: center; gap: .6rem; max-width: 34rem; }
+.system-search-slot > .system-search { flex: 1; }
+.commander-select { display: flex; align-items: center; gap: .4rem; margin-inline-start: auto; }
 .system-search { position: relative; }
 .system-search-field { position: relative; }
 .system-search-field input {

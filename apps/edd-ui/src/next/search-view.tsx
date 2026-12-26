@@ -237,7 +237,7 @@ function differs(mode: Mode, a: Draft, b: Draft) {
 export function SearchView() {
 	const router = useRouter();
 	const client = useQueryClient();
-	const { token, revision, onRefused } = useContext(sessionContext);
+	const { token, commander, revision, onRefused } = useContext(sessionContext);
 	const url = useRouterState({ select: state => state.location }).search as Readonly<Record<string, unknown>>;
 	const address = JSON.stringify(url);
 	const { mode, draft: submitted, invalid } = decodeSearch(modes, url);
@@ -264,7 +264,7 @@ export function SearchView() {
 	const query = useQuery({
 		queryKey: ["search", revision, request],
 		enabled: request !== undefined,
-		queryFn: ({ signal }) => runSearch(request!, signal, token),
+		queryFn: ({ signal }) => runSearch(request!, signal, { token, commander }),
 		// A search runs when asked for. Back and forward show the earlier answer.
 		staleTime: Infinity, gcTime: 300_000, retry: false, networkMode: "always",
 		refetchOnWindowFocus: false, refetchOnReconnect: false,

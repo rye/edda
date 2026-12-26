@@ -9,7 +9,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
-import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
+import { FeedHttpError, forCommander, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
@@ -80,7 +80,7 @@ function useExplorerFeed({ token, revision, onRefused }: Credentials) {
 	}, [refused, onRefused]);
 	// A transient "unavailable" keeps the published generation and its tile cache;
 	// a definite state (not built, migration required, a newer generation) replaces it.
-	const last = useRef<{ revision: number; feed: Available }>(undefined);
+	const last = useRef<{ revision: Revision; feed: Available }>(undefined);
 	const data = query.data;
 	if (data?.status === "available") last.current = { revision, feed: data };
 	else if (data && data.status !== "unavailable") last.current = undefined;
@@ -95,12 +95,12 @@ const commanderAnswer = (data: CommanderContext | undefined, error: Error | null
 	({ location: error instanceof ReaderRefused ? undefined : commanderLocation(data), error });
 
 /** Polls the commander's location; `latest` re-reads it so a fly-to uses the newest position. */
-function useCommanderLocation({ token, revision }: Credentials) {
+function useCommanderLocation({ token, commander, revision }: Credentials) {
 	const query = useQuery({
 		queryKey: ["explorer-commander", revision],
 		queryFn: async ({ signal, client, queryKey }) => {
 			try {
-				return await readJson<CommanderContext>(commanderContextPath, signal, token, commanderStringKeys);
+				return await readJson<CommanderContext>(forCommander(commanderContextPath, commander), signal, token, commanderStringKeys);
 			} catch (error) {
 				// A later failed retry must never fall back to a position from before a refusal.
 				if (error instanceof ReaderRefused && !signal.aborted) client.setQueryData(queryKey, null);
@@ -371,7 +371,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		queryFn: async ({ signal }) => stellarResults(await runSearch({
 			path: "/v1/dashboard/search/galaxy/systems",
 			body: { center: [x, y, z], radius_ly: 250, limit: 100, filter: { star_classes: starClasses } },
-		}, signal, token)),
+		}, signal, credentials)),
 		staleTime: 300_000, retry: false, refetchOnWindowFocus: false,
 	});
 	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;

@@ -21,6 +21,7 @@ const CONNECTION: edd_config::Bindings<'static> = edd_config::Bindings {
 		edd_config::READER_SERVER,
 		edd_config::READER_TOKEN,
 		edd_config::READER_HTTP,
+		edd_config::READER_COMMANDER,
 	],
 	subcommand: None,
 };
@@ -36,6 +37,9 @@ struct Args {
 	server: String,
 	#[arg(long)]
 	token_file: PathBuf,
+	/// ID of the commander to follow. Needed only if the server has several.
+	#[arg(long)]
+	commander: Option<String>,
 	#[arg(
 		long,
 		default_value = edd_announcements::DEFAULT_EVENTS,
@@ -235,10 +239,15 @@ async fn connection(
 		.header("Accept", "text/event-stream")
 		.send()
 		.await?;
+	let status = response.status();
 	ensure!(
-		response.status().is_success(),
-		"event stream returned {}",
-		response.status()
+		status.is_success(),
+		"event stream returned {status}{}",
+		if matches!(status.as_u16(), 400 | 404) {
+			"; name one of the server's commanders with --commander"
+		} else {
+			""
+		}
 	);
 	let content_type = response
 		.headers()
@@ -291,6 +300,37 @@ async fn connection(
 	}
 }
 
+/// The stream of the events that the client announces.
+fn endpoint(args: &Args) -> Result<reqwest::Url> {
+	let server =
+		edd_reader_client::server_url(&args.server, args.allow_insecure_http).map_err(|error| {
+			match error {
+				ServerUrlError::Parse(error) => error.into(),
+				ServerUrlError::PrivateComponents => anyhow::Error::new(error),
+				ServerUrlError::Scheme => anyhow::anyhow!(
+					"HTTPS required; HTTP needs explicit --allow-insecure-http for development LAN"
+				),
+			}
+		})?;
+	let mut endpoint = server.join("/v1/commander/events")?;
+	let policy_config = args.policy_config();
+	let subscriptions = policy_config.subscriptions();
+	ensure!(
+		subscriptions.len() <= 64,
+		"subscriptions plus cargo context exceed 64 event kinds"
+	);
+	endpoint.query_pairs_mut().append_pair(
+		"types",
+		&subscriptions.into_iter().collect::<Vec<_>>().join(","),
+	);
+	if let Some(commander) = &args.commander {
+		endpoint
+			.query_pairs_mut()
+			.append_pair("commander", commander);
+	}
+	Ok(endpoint)
+}
+
 /// # Errors
 /// Returns configuration or operation errors from this command.
 pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
@@ -315,27 +355,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		args.max_age_seconds > 0 && args.max_age_seconds <= 3600,
 		"max age must be 1–3600 seconds"
 	);
-	let server =
-		edd_reader_client::server_url(&args.server, args.allow_insecure_http).map_err(|error| {
-			match error {
-				ServerUrlError::Parse(error) => error.into(),
-				ServerUrlError::PrivateComponents => anyhow::Error::new(error),
-				ServerUrlError::Scheme => anyhow::anyhow!(
-					"HTTPS required; HTTP needs explicit --allow-insecure-http for development LAN"
-				),
-			}
-		})?;
-	let mut endpoint = server.join("/v1/commander/events")?;
-	let policy_config = args.policy_config();
-	let subscriptions = policy_config.subscriptions();
-	ensure!(
-		subscriptions.len() <= 64,
-		"subscriptions plus cargo context exceed 64 event kinds"
-	);
-	endpoint.query_pairs_mut().append_pair(
-		"types",
-		&subscriptions.into_iter().collect::<Vec<_>>().join(","),
-	);
+	let endpoint = endpoint(&args)?;
 	let token =
 		edd_reader_client::read_token_file(&args.token_file).map_err(|error| match error {
 			TokenFileError::Open(error) | TokenFileError::Read(error) => {

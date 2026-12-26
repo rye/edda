@@ -1,4 +1,5 @@
 use super::*;
+use crate::App;
 use crate::dashboard::{Options, router_with_options, tests::Fixture};
 use axum::{
 	body::{Body, to_bytes},

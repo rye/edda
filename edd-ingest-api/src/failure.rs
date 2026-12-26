@@ -3,12 +3,13 @@
 pub(crate) enum FailureKind {
 	Invalid,
 	Forbidden,
+	NotFound,
 	Conflict,
 	Busy,
 	Unavailable,
 	Internal,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Failure {
 	pub(crate) kind: FailureKind,
 	pub(crate) code: &'static str,

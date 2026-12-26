@@ -1,7 +1,7 @@
 //! Protocol surface of event delivery: methods, capability and tools.
 use super::{NAME, NoteArgs, ObjectiveArgs, Push};
 use crate::{Bridge, tools::json_result};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rmcp::{
 	ErrorData, RoleServer, ServerHandler, Service,
 	handler::server::wrapper::Parameters,
@@ -46,6 +46,7 @@ fn events() -> Value {
 		"payloadSchema": {
 			"type": "object",
 			"properties": {
+				"commander": {"type": "string", "description": "ID of the commander whose event this is."},
 				"kind": {"type": "string"},
 				"sequence": {"type": "integer"},
 				"observed_at": {"type": "string"},
@@ -134,10 +135,26 @@ impl Service<RoleServer> for EventServer {
 }
 
 impl Bridge {
-	fn push(&self) -> Result<&Push> {
-		self.push
+	/// The event delivery, if it follows the commander that the call is about.
+	pub(super) fn push(&self) -> Result<&Push> {
+		let push = self
+			.push
 			.as_deref()
-			.context("event delivery is not enabled")
+			.context("event delivery is not enabled")?;
+		let followed = push.store().commander()?;
+		if let Some(followed) = &followed {
+			self.commander.answer(followed);
+		}
+		if let Some(asked) = &self.commander.asked {
+			ensure!(
+				followed.as_deref() == Some(asked.as_str()),
+				"this server delivers the events of commander {}, and has no objective or notes of another",
+				followed
+					.as_deref()
+					.unwrap_or("(unknown until the event stream connects)")
+			);
+		}
+		Ok(push)
 	}
 }
 

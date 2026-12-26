@@ -1,6 +1,6 @@
 use edd_config::{
 	Bindings, CATALOG_DATABASE, CATALOG_USER, DEMAND_HTTP, DEMAND_NAMESPACE, DEMAND_SERVER,
-	DEMAND_TOKEN, READER_HTTP, READER_SERVER, READER_TOKEN,
+	DEMAND_TOKEN, READER_COMMANDER, READER_HTTP, READER_SERVER, READER_TOKEN,
 };
 
 pub(crate) const CONNECTION: Bindings<'static> = Bindings {
@@ -8,6 +8,7 @@ pub(crate) const CONNECTION: Bindings<'static> = Bindings {
 		READER_SERVER,
 		READER_TOKEN,
 		READER_HTTP,
+		READER_COMMANDER,
 		CATALOG_DATABASE,
 		CATALOG_USER,
 		DEMAND_SERVER,
@@ -20,6 +21,7 @@ pub(crate) const CONNECTION: Bindings<'static> = Bindings {
 
 use crate::http;
 use clap::Parser;
+use edd_domain::CommanderId;
 use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
@@ -35,6 +37,10 @@ pub(crate) struct Args {
 	pub(crate) token_file: PathBuf,
 	#[arg(long)]
 	pub(crate) allow_insecure_http: bool,
+	/// The commander that a call without a commander argument is about. Needed for
+	/// event delivery if the API has several.
+	#[arg(long)]
+	pub(crate) commander: Option<CommanderId>,
 	/// Optional retained public catalog; search reports unavailable when omitted.
 	#[arg(long, requires = "catalog_user")]
 	pub(crate) catalog_database: Option<String>,

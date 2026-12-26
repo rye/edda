@@ -2521,7 +2521,7 @@ async fn construction_haul_reader_route_uses_captured_stock_without_changing_rep
 		shutdown,
 	};
 	let router =
-		router(app.clone()).merge(companion::router(temp.0.join("companion"), app).unwrap());
+		router(app.clone()).merge(companion::router(temp.0.join("companion"), &app).unwrap());
 	let get = |suffix: &str, token: &str| {
 		Request::get(format!("{HAUL}{suffix}"))
 			.header("authorization", format!("Bearer {token}"))
@@ -2675,7 +2675,7 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 	let galaxy = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
 	let galaxy = database::GalaxyReader::from(galaxy);
 	let temp = Temp::new();
-	let router = galaxy::directory_router(query_test_app(&temp), Some(galaxy.clone()));
+	let router = galaxy::directory_router(&query_test_app(&temp).into(), Some(galaxy.clone()));
 	for (path, status, count) in [
 		("/v1/galaxy/systems?q=fIXTure&limit=3", 200, Some(3)),
 		("/v1/galaxy/systems?q=Fixture&limit=1000", 200, Some(50)),
@@ -2823,7 +2823,7 @@ async fn plotted_routes_follow_the_processed_archive_and_survive_restart() {
 			shutdown: shutdown.clone(),
 		};
 		(
-			companion::router(temp.0.join("companion"), app).unwrap(),
+			companion::router(temp.0.join("companion"), &app).unwrap(),
 			store,
 		)
 	};

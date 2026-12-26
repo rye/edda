@@ -10,7 +10,8 @@ use tokio::{
 };
 
 pub(crate) const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub(crate) const TOOLS: [&str; 40] = [
+pub(crate) const TOOLS: [&str; 41] = [
+	"list_commanders",
 	"get_construction_depot",
 	"suggest_construction_haul",
 	"get_unsold_data",

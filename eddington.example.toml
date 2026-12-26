@@ -2,6 +2,8 @@
 server = "http://127.0.0.1:8733"
 token_file = "path/to/reader.token"
 allow_insecure_http = true
+# The commander to ask about if the API has several.
+# commander = "local"
 
 [catalog]
 database = "example_catalog_db"
@@ -27,6 +29,13 @@ collector_id = "example-collector"
 # dashboard_maintenance_user = "example_dashboard_operator"
 # galaxy_database = "example_galaxy_db"
 # galaxy_user = "example_galaxy_reader"
+
+# Further commanders, each with a collector of its own. See docs/COMMANDERS.md.
+# [edd-ingest-api.commanders.second]
+# name = "Second"
+# collector_id = "second-collector"
+# token_file = "path/to/second-collector.token"
+# data_dir = "path/to/second-server-data"
 
 # Optional accounts: people sign in to the dashboard with a passkey. See
 # docs/ACCOUNTS.md. dashboard_trusted_devices must be off.

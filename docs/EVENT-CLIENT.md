@@ -31,6 +31,8 @@ remains opt-in, and the launcher works with an already-running server.
 
 Defaults cover bounty awards, incurred crime penalties, surface landing, docking, jumps, ordinary scans, discovery/body signals, all-bodies-found, DSS completion and organic sampling. FSS and geological confirmations do not require biological signals. For planetary mining locations, specify a material target such as `--material polonium`. The existing biological-DSS suggestions run separately and carry evidence/uncertainty.
 
+If the server has [several commanders](COMMANDERS.md), name one with `--commander ID`.
+
 For a quieter selection:
 
 ```sh

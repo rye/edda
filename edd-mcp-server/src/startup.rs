@@ -1,5 +1,6 @@
 use crate::{
 	Bridge, catalog,
+	commander::Choice,
 	config::{Args, CONNECTION},
 	http, hydration,
 	push::{self, EventServer, Push},
@@ -177,6 +178,7 @@ fn configure(
 		token: Arc::new(token),
 		http: http_client.build()?,
 		slots: Arc::new(Semaphore::new(2)),
+		commander: Choice::new(args.commander),
 		catalog: args
 			.catalog_database
 			.as_deref()

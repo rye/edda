@@ -1,4 +1,4 @@
-use crate::config::Args;
+use crate::config::{Args, CommanderSettings};
 use anyhow::{Context, Result, ensure};
 use axum::http::HeaderMap;
 use sha2::{Digest, Sha256};
@@ -143,7 +143,70 @@ pub(crate) struct Credentials {
 	pub(crate) interest: Option<Credential>,
 	pub(crate) legacy_shared: bool,
 }
+/// An audience's secret, from its file.
+fn secret(path: &Path) -> Result<String> {
+	use std::io::Read;
+	let mut raw = String::new();
+	File::open(path)
+		.context("open audience credential file")?
+		.take(4097)
+		.read_to_string(&mut raw)?;
+	ensure!(
+		raw.len() <= 4096,
+		"audience credential file exceeds 4096 bytes"
+	);
+	Ok(raw.trim().to_owned())
+}
+
+fn check_secret(audience: &str, secret: &str) -> Result<()> {
+	ensure!(
+		(24..=4096).contains(&secret.len()) && secret.bytes().all(|b| b > 32 && b < 127),
+		"{audience} credential must contain 24–4096 visible ASCII bytes without whitespace"
+	);
+	Ok(())
+}
+
 impl Credentials {
+	/// The credentials of another commander. Its collector uploads only its own
+	/// journal, and the same readers read it.
+	pub(crate) fn for_commander(&self, settings: &CommanderSettings) -> Result<Self> {
+		let load = |audience, path: &Path| {
+			let secret = secret(path)?;
+			check_secret(audience, &secret)?;
+			Ok::<_, anyhow::Error>(Credential::new(&secret))
+		};
+		Ok(Self {
+			collector: load("collector", &settings.token_file)?,
+			reader: self.reader,
+			interest: settings
+				.interest_token_file
+				.as_deref()
+				.map(|path| load("interest", path))
+				.transpose()?,
+			legacy_shared: false,
+		})
+	}
+
+	/// A token that two commanders accept would not say whose journal it uploads.
+	pub(crate) fn check_independent<'a>(all: impl IntoIterator<Item = &'a Self>) -> Result<()> {
+		let mut seen = std::collections::BTreeSet::new();
+		for (index, credentials) in all.into_iter().enumerate() {
+			let own = [Some(credentials.collector), credentials.interest];
+			// Every commander has the same readers.
+			let reader = (index == 0 && !credentials.legacy_shared).then_some(credentials.reader);
+			for credential in own.into_iter().chain([reader]).flatten() {
+				let previous = credential.previous.map(|previous| previous.digest);
+				for digest in [Some(credential.digest), previous].into_iter().flatten() {
+					ensure!(
+						seen.insert(digest),
+						"every commander needs its own collector and interest credentials"
+					);
+				}
+			}
+		}
+		Ok(())
+	}
+
 	pub(crate) fn new(
 		collector: &str,
 		reader: &str,
@@ -156,11 +219,7 @@ impl Credentials {
 			("interest", interest),
 		] {
 			if let Some(secret) = secret {
-				ensure!(
-					(24..=4096).contains(&secret.len())
-						&& secret.bytes().all(|b| b > 32 && b < 127),
-					"{audience} credential must contain 24–4096 visible ASCII bytes without whitespace"
-				);
+				check_secret(audience, secret)?;
 			}
 		}
 		let legacy_shared = collector == reader;
@@ -180,19 +239,6 @@ impl Credentials {
 		})
 	}
 	pub(crate) fn load(args: &Args) -> Result<Self> {
-		fn secret(path: &Path) -> Result<String> {
-			use std::io::Read;
-			let mut raw = String::new();
-			File::open(path)
-				.context("open audience credential file")?
-				.take(4097)
-				.read_to_string(&mut raw)?;
-			ensure!(
-				raw.len() <= 4096,
-				"audience credential file exceeds 4096 bytes"
-			);
-			Ok(raw.trim().to_owned())
-		}
 		ensure!(
 			!args.allow_shared_credentials_for_development || args.bind.ip().is_loopback(),
 			"development credential sharing requires a loopback bind"

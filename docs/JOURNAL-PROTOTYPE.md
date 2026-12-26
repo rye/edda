@@ -43,8 +43,8 @@ All configured secrets must differ. Collector credentials cannot read private
 state or events; reader credentials cannot submit raw batches; neither can read
 minimum interest. The interest credential cannot perform collector or reader
 operations. Health endpoints reveal no private state and require no credential.
-Each audience remains bound to the server's single configured commander; this
-does not implement multi-user SQL scope. Explicit
+The collector and interest credentials belong to one commander, and the reader
+credential reads [every commander](COMMANDERS.md) of the installation. Explicit
 [bounded HTTP credential overlap](HTTP-CREDENTIAL-ROTATION.md) now supports
 rotation without changing enrollment or retained history.
 

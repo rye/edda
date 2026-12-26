@@ -4,7 +4,7 @@ import { EddnHealth } from "./backend/eddn-health";
 import { OtherOutcomesCards, OutcomesCard } from "./backend/eddn-outcomes";
 import { TimingLink } from "./backend/timing";
 import { emptyEventBuffer, EventWorkspace, retainEvent, type Envelope } from "./events";
-import { number, readJson, ReaderRefused, statusLabel, type Feed, type Numeric } from "./feeds";
+import { forCommander, number, readJson, ReaderRefused, statusLabel, type Feed, type Numeric } from "./feeds";
 
 type Filter = { scope: "nearby" | "all"; radius: number };
 interface Batch extends Feed {
@@ -70,7 +70,7 @@ export function IngestSection() {
 
 /** Polls the EDDN inspector while the section is mounted. */
 function useIngest() {
-	const { token, onRefused } = useContext(sessionContext);
+	const { token, commander, onRefused } = useContext(sessionContext);
 	const [filter, setFilter] = useState<Filter>({ scope: "nearby", radius: 50 });
 	const [state, setState] = useState(initial);
 	const [status, setStatus] = useState<string>();
@@ -98,7 +98,7 @@ function useIngest() {
 			if (cursor.current != null) params.set("after", String(cursor.current));
 			if (source.current != null) params.set("source", source.current);
 			try {
-				const batch = await readJson<Batch>(`/v1/dashboard/eddn?${params}`, signal, token);
+				const batch = await readJson<Batch>(forCommander(`/v1/dashboard/eddn?${params}`, commander), signal, token);
 				if (signal.aborted) return;
 				if (batch.status === "busy" || batch.status === "unavailable") {
 					setStatus(statusLabel(batch.status));
@@ -139,7 +139,7 @@ function useIngest() {
 			document.removeEventListener("visibilitychange", onVisibility);
 			pause();
 		};
-	}, [filter, token, onRefused]);
+	}, [filter, token, commander, onRefused]);
 
 	return { filter, changeFilter, state, status };
 }

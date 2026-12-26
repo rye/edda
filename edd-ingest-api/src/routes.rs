@@ -1,6 +1,9 @@
 //! HTTP and SSE adapters. No storage authority selection belongs here.
 use crate::{
-	App, Credential, credentials::Authorization, http_boundary, store_reads, valid_event_type,
+	App, Credential,
+	commanders::{self, Commanders},
+	credentials::Authorization,
+	http_boundary, store_reads, valid_event_type,
 };
 use anyhow::Result;
 use axum::{
@@ -257,21 +260,23 @@ pub(crate) async fn opportunities(
 }
 
 async fn reader_ready(
-	State(app): State<App>,
+	State(commanders): State<Commanders>,
 	headers: HeaderMap,
 ) -> Result<impl axum::response::IntoResponse, HttpError> {
-	if !authorized(&headers, &app.credentials.reader) {
+	if !authorized(&headers, &commanders.reader) {
 		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
 	}
-	app.ready().await?;
+	commanders.ready().await?;
 	Ok((
 		StatusCode::NO_CONTENT,
 		[(axum::http::header::CACHE_CONTROL, "no-store")],
 	))
 }
 
-pub(crate) async fn ready(State(app): State<App>) -> std::result::Result<Json<Value>, HttpError> {
-	Ok(Json(app.ready().await?))
+async fn ready(
+	State(commanders): State<Commanders>,
+) -> std::result::Result<Json<Value>, HttpError> {
+	Ok(Json(commanders.ready().await?))
 }
 
 #[derive(Default, Deserialize)]
@@ -319,7 +324,7 @@ pub(crate) async fn subscribe_events(
 	let types = event_filter(query.types.as_deref())
 		.map_err(|code| error(StatusCode::BAD_REQUEST, code))?;
 	let hub = app.hub.clone();
-	let subscription = store_reads::offload(app, move || {
+	let subscription = store_reads::offload(&app.read_slots, move || {
 		hub.subscribe(types, DEFAULT_QUEUE_CAPACITY)
 			.map_err(|code| {
 				let status = match code {
@@ -397,7 +402,8 @@ pub(crate) async fn receive_event(
 	}
 }
 
-pub(crate) fn router(app: App) -> Router {
+/// The routes that read no commander's data.
+pub(crate) fn shared_router(commanders: Commanders) -> Router {
 	Router::new()
 		.route(
 			"/health/live",
@@ -405,6 +411,18 @@ pub(crate) fn router(app: App) -> Router {
 		)
 		.route("/health/ready", get(ready))
 		.route("/health/reader", axum::routing::head(reader_ready))
+		.route("/v1/commanders", get(commanders::list))
+		.with_state(commanders)
+}
+
+#[cfg(test)]
+pub(crate) fn router(app: App) -> Router {
+	shared_router(app.clone().into()).merge(private_router(app))
+}
+
+/// The routes of one commander.
+pub(crate) fn private_router(app: App) -> Router {
+	Router::new()
 		.merge(http_boundary::upload_router(&app))
 		.route("/v1/commander/context", get(context))
 		.route(
@@ -439,6 +457,7 @@ impl From<crate::failure::Failure> for HttpError {
 		let status = match value.kind {
 			FailureKind::Invalid => StatusCode::BAD_REQUEST,
 			FailureKind::Forbidden => StatusCode::FORBIDDEN,
+			FailureKind::NotFound => StatusCode::NOT_FOUND,
 			FailureKind::Conflict => StatusCode::CONFLICT,
 			FailureKind::Busy => StatusCode::TOO_MANY_REQUESTS,
 			FailureKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,

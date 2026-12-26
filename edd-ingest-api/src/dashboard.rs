@@ -1,7 +1,8 @@
 //! Embedded event inspection and explicit database storage maintenance.
 //! EDDN inspection never mutates the queue or controls operational processes.
 use crate::{
-	App,
+	App, Credential,
+	commanders::{self, Commanders, Entry},
 	database::{DashboardDatabase, GalaxyReader},
 	failure::{FailureKind, fail},
 	store_reads,
@@ -25,7 +26,7 @@ use std::{
 
 #[derive(Clone)]
 struct Inspector {
-	app: App,
+	commanders: Commanders,
 	root: Option<PathBuf>,
 	galaxy: Option<GalaxyReader>,
 	/// Dashboard database: EDDN worker status published by a remote worker.
@@ -54,67 +55,118 @@ pub(crate) fn router(app: App, root: Option<PathBuf>, galaxy: Option<GalaxyReade
 	router_with_options(app, root, galaxy, &Options::default()).unwrap()
 }
 
+#[cfg(test)]
 pub(crate) fn router_with_options(
 	app: App,
 	root: Option<PathBuf>,
 	galaxy: Option<GalaxyReader>,
 	options: &Options,
 ) -> anyhow::Result<Router> {
-	let database = DashboardDatabase::new(options)?;
-	let legacy = Router::new()
-		.route("/v1/inspector/eddn", get(eddn))
-		.with_state(Inspector {
-			app: app.clone(),
-			root: root.clone(),
-			galaxy: galaxy.clone(),
-			// The legacy route is outside the trusted-device layer: spool only.
-			database: None,
-		});
-	let external_reader = app.credentials.reader;
-	let mut dashboard_app = app;
-	let mut internal_header = None;
-	if options.trusted_devices || options.accounts.is_some() {
+	let dashboard = Dashboard::new(&app.clone().into(), options)?;
+	Ok(dashboard
+		.shared_router(root, galaxy, options)?
+		.merge(dashboard.protect(dashboard.private_router(app))))
+}
+
+/// The dashboard's routes, and who may use them.
+pub(crate) struct Dashboard {
+	/// For routes outside the sign-in.
+	commanders: Commanders,
+	/// What the routes ask for. With a sign-in, no client ever has it.
+	pub(crate) reader: Credential,
+	sign_in: SignIn,
+}
+
+enum SignIn {
+	/// Clients send the reader token themselves.
+	ReaderToken,
+	TrustedDevices(axum::http::HeaderValue),
+	Accounts(AccountAccess),
+}
+
+impl Dashboard {
+	pub(crate) fn new(commanders: &Commanders, options: &Options) -> anyhow::Result<Self> {
+		if !options.trusted_devices && options.accounts.is_none() {
+			return Ok(Self {
+				commanders: commanders.clone(),
+				reader: commanders.reader,
+				sign_in: SignIn::ReaderToken,
+			});
+		}
 		let mut bytes = [0u8; 32];
 		getrandom::fill(&mut bytes).context("dashboard session initialization failed")?;
 		let secret = format!("{:x}", sha2::digest::Output::<sha2::Sha256>::from(bytes));
-		dashboard_app.credentials.reader = crate::Credential::new(&secret);
-		internal_header = Some(format!("Bearer {secret}").parse::<axum::http::HeaderValue>()?);
+		let credential = format!("Bearer {secret}").parse()?;
+		let reader = Credential::new(&secret);
+		Ok(Self {
+			commanders: commanders.clone(),
+			reader,
+			sign_in: match &options.accounts {
+				Some(accounts) => SignIn::Accounts(AccountAccess {
+					accounts: accounts.clone(),
+					credential,
+					reader: commanders.reader,
+				}),
+				None => SignIn::TrustedDevices(credential),
+			},
+		})
 	}
-	let streams = Router::new()
-		.route("/v1/dashboard/events", get(crate::routes::events))
-		.route(
-			"/v1/dashboard/events/ws",
-			get(crate::event_ws::dashboard_events),
-		)
-		.route(
-			"/v1/dashboard/announcements",
-			get(crate::announcements::sse),
-		)
-		.route(
-			"/v1/dashboard/announcements/ws",
-			get(crate::announcements::websocket),
-		)
-		.with_state(dashboard_app.clone());
-	let reader = dashboard_app.credentials.reader;
-	let mut private = eddn_router(
-		dashboard_app.clone(),
-		root.clone(),
-		galaxy.clone(),
-		database.clone(),
-	)
-	.merge(streams)
-	.merge(crate::galaxy::directory_router(
-		dashboard_app.clone(),
-		galaxy.clone(),
-	))
-	.merge(crate::galaxy::search_router(dashboard_app.clone(), galaxy))
-	.merge(commander::router(dashboard_app.clone()))
-	.merge(maintenance::router(reader, database.clone()))
-	.merge(galaxy::router(dashboard_app, root, database));
-	let capture_status = options.capture_status.clone();
-	private = private.route(
-		"/v1/dashboard/eddn/capture",
-		get(move |headers: HeaderMap| {
+
+	pub(crate) fn protect(&self, router: Router) -> Router {
+		match &self.sign_in {
+			SignIn::ReaderToken => router,
+			SignIn::TrustedDevices(credential) => router.layer(
+				axum::middleware::from_fn_with_state(credential.clone(), trusted_access),
+			),
+			SignIn::Accounts(access) => router.layer(axum::middleware::from_fn_with_state(
+				access.clone(),
+				account_access,
+			)),
+		}
+	}
+
+	/// The routes of one commander, for [`protect`](Self::protect).
+	pub(crate) fn private_router(&self, mut app: App) -> Router {
+		app.credentials.reader = self.reader;
+		let streams = Router::new()
+			.route("/v1/dashboard/events", get(crate::routes::events))
+			.route(
+				"/v1/dashboard/events/ws",
+				get(crate::event_ws::dashboard_events),
+			)
+			.route(
+				"/v1/dashboard/announcements",
+				get(crate::announcements::sse),
+			)
+			.route(
+				"/v1/dashboard/announcements/ws",
+				get(crate::announcements::websocket),
+			)
+			.with_state(app.clone());
+		streams.merge(commander::router(app))
+	}
+
+	/// The routes that need no commander.
+	pub(crate) fn shared_router(
+		&self,
+		root: Option<PathBuf>,
+		galaxy: Option<GalaxyReader>,
+		options: &Options,
+	) -> anyhow::Result<Router> {
+		let database = DashboardDatabase::new(options)?;
+		let legacy = Router::new()
+			.route("/v1/inspector/eddn", get(eddn))
+			.with_state(Inspector {
+				commanders: self.commanders.clone(),
+				root: root.clone(),
+				galaxy: galaxy.clone(),
+				// The legacy route is outside the trusted-device layer: spool only.
+				database: None,
+			});
+		let commanders = &self.commanders.with_reader(self.reader);
+		let reader = self.reader;
+		let capture_status = options.capture_status.clone();
+		let capture = move |headers: HeaderMap| {
 			let capture_status = capture_status.clone();
 			async move {
 				if !reader.authorizes(&headers) {
@@ -129,40 +181,33 @@ pub(crate) fn router_with_options(
 						.map(edd_eddn::CaptureStatus::snapshot),
 				))
 			}
-		}),
-	);
-	if let Some(credential) = internal_header {
-		private = if let Some(accounts) = &options.accounts {
-			private.layer(axum::middleware::from_fn_with_state(
-				AccountAccess {
-					accounts: accounts.clone(),
-					credential,
-					reader: external_reader,
-				},
-				account_access,
-			))
-		} else {
-			private.layer(axum::middleware::from_fn_with_state(
-				credential,
-				trusted_access,
-			))
 		};
+		let signed_in = eddn_router(commanders, root.clone(), galaxy.clone(), database.clone())
+			.merge(crate::galaxy::directory_router(commanders, galaxy.clone()))
+			.merge(crate::galaxy::search_router(commanders, galaxy))
+			.merge(maintenance::router(reader, database.clone()))
+			.merge(galaxy::router(commanders, root, database))
+			.route(
+				"/v1/dashboard/commanders",
+				get(commanders::list).with_state(commanders.clone()),
+			)
+			.route("/v1/dashboard/eddn/capture", get(capture));
+		let trusted = matches!(self.sign_in, SignIn::TrustedDevices(_));
+		let accounts = matches!(self.sign_in, SignIn::Accounts(_));
+		Ok(shell_router()
+			.route(
+				"/dashboard/session",
+				get(move || async move {
+					secured(Json(json!({"trusted_devices":trusted,"accounts":accounts})))
+				}),
+			)
+			.merge(legacy)
+			.merge(self.protect(signed_in)))
 	}
-	let trusted = options.trusted_devices && options.accounts.is_none();
-	let accounts = options.accounts.is_some();
-	Ok(shell_router()
-		.route(
-			"/dashboard/session",
-			get(move || async move {
-				secured(Json(json!({"trusted_devices":trusted,"accounts":accounts})))
-			}),
-		)
-		.merge(legacy)
-		.merge(private))
 }
 
-pub(crate) fn eddn_router(
-	app: App,
+fn eddn_router(
+	commanders: impl Into<Commanders>,
 	root: Option<PathBuf>,
 	galaxy: Option<GalaxyReader>,
 	database: Option<DashboardDatabase>,
@@ -170,7 +215,7 @@ pub(crate) fn eddn_router(
 	Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
 		.with_state(Inspector {
-			app,
+			commanders: commanders.into(),
 			root,
 			galaxy,
 			database: database
@@ -217,7 +262,7 @@ struct AccountAccess {
 	accounts: edd_accounts::Accounts,
 	/// What the routes below ask for. No client ever has it.
 	credential: axum::http::HeaderValue,
-	reader: crate::Credential,
+	reader: Credential,
 }
 
 /// What the MCP server reads with the reader token: public EDDN reports, and the
@@ -347,6 +392,8 @@ struct Cursor {
 	scope: Scope,
 	#[serde(default = "default_radius")]
 	radius_ly: f64,
+	/// Whose position `nearby` means.
+	commander: Option<String>,
 }
 fn default_radius() -> f64 {
 	50.0
@@ -357,7 +404,7 @@ async fn eddn(
 	headers: HeaderMap,
 	query: Result<Query<Cursor>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
-	if !state.app.credentials.reader.authorizes(&headers) {
+	if !state.commanders.reader.authorizes(&headers) {
 		return secured((
 			StatusCode::UNAUTHORIZED,
 			Json(json!({"error":"unauthorized"})),
@@ -378,22 +425,42 @@ async fn eddn(
 	if state.root.is_none() && state.database.is_none() {
 		return secured(Json(json!({"status":"not_configured","events":[]})));
 	}
-	match inspect(state, query).await {
+	let commander = match query.scope {
+		Scope::Nearby => state
+			.commanders
+			.choose(query.commander.as_deref())
+			.and_then(Entry::app)
+			.map(|app| Some(app.clone())),
+		Scope::All => Ok(None),
+	};
+	let commander = match commander {
+		Ok(commander) => commander,
+		Err(refused) => return secured(<(StatusCode, Json<Value>)>::from(refused)),
+	};
+	let mut response = match inspect(state, query, commander.as_ref()).await {
 		Ok(value) => secured(Json(value)),
 		Err(error) => secured(<(StatusCode, Json<Value>)>::from(error)),
+	};
+	if let Some(app) = commander {
+		commanders::name(&mut response, &app.commander_id);
 	}
+	response
 }
 
-async fn inspect(state: Inspector, query: Cursor) -> Result<Value, crate::failure::Failure> {
-	let context = if query.scope == Scope::Nearby {
-		Some(state.app.context().await?)
-	} else {
-		None
+/// The reports near `commander`, or all of them.
+async fn inspect(
+	state: Inspector,
+	query: Cursor,
+	commander: Option<&App>,
+) -> Result<Value, crate::failure::Failure> {
+	let context = match commander {
+		Some(app) => Some(app.context().await?),
+		None => None,
 	};
 	let center = context
 		.as_ref()
 		.and_then(|c| coords(&c["confirmed_location"]["star_pos_ly"]));
-	if query.scope == Scope::Nearby && center.is_none() {
+	if context.is_some() && center.is_none() {
 		return Ok(
 			json!({"status":"center_unavailable", "events":[], "radius_ly":query.radius_ly}),
 		);
@@ -441,7 +508,10 @@ async fn read_source(
 ) -> Result<Value, crate::failure::Failure> {
 	let unavailable = || fail(FailureKind::Unavailable, "eddn_inspector_unavailable");
 	let local = match state.root.clone() {
-		Some(root) => store_reads::offload(&state.app, move || Ok(local_spool(&root))).await?,
+		Some(root) => {
+			store_reads::offload(&state.commanders.read_slots, move || Ok(local_spool(&root)))
+				.await?
+		}
 		None => None,
 	};
 	// A live local spool needs no database read.
@@ -480,7 +550,7 @@ async fn read_source(
 		}
 		eddn_status::Choice::Spool => {
 			let root = state.root.clone().ok_or_else(unavailable)?;
-			let mut batch = store_reads::offload(&state.app, move || {
+			let mut batch = store_reads::offload(&state.commanders.read_slots, move || {
 				read_batch(&root, after).map_err(|error| {
 					crate::failure::unavailable("eddn_inspector_unavailable", error)
 				})

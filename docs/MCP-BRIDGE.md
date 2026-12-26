@@ -67,8 +67,12 @@ new default startup refuses shared collector/reader credentials.
 
 ## Advertised tools
 
+Every tool that reads private data also takes an optional `commander`, and its result
+names the commander ([several commanders](COMMANDERS.md)).
+
 | Tool | Inputs | Behavior |
 |---|---|---|
+| `list_commanders` | none | The commanders' IDs and names, whether each can be read, and which one a call without `commander` is about |
 | `get_construction_depot` | site selector, optional view/commodity/as-of/history filters | Indexed private depot requirements and original evidence; no raw-file scan ([query guide](CONSTRUCTION-QUERIES.md)) |
 | `suggest_construction_haul` | `cargo_capacity`, optional `market_id` or `station_name`, optional `max_market_age_seconds`; opt-in `public_supply` with optional `radius_ly`, `min_pad` and `max_arrival_ls` | One pickup suggestion based on a private depot report and captured market evidence, and with `public_supply` also public market reports near the depot. Returns per-line bounds, excluded markets and, in public mode, each candidate's source and each requirement's supply status ([haul guide](CONSTRUCTION-QUERIES.md#suggest-a-construction-haul), [public supply](CONSTRUCTION-QUERIES.md#public-supply-near-the-depot)) |
 | `get_unsold_data` | Optional `view`, `offset`, `limit` (1–50, default 20, at most 10 for `sales`), paired RFC 3339 game times `earnings_from` (inclusive) and `earnings_to` (exclusive) | Private exploration and exobiology holdings, estimates, past sales and data lost at deaths. A window of at least one second adds reported credits per hour over the whole interval, independent of paging ([rules](UNSOLD-DATA.md)) |

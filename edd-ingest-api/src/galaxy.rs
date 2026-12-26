@@ -3,8 +3,9 @@
 use crate::database::GalaxyConfig;
 use crate::{
 	App,
+	commanders::Commanders,
 	database::{Cause, GalaxyReader},
-	failure::log_cause,
+	failure::{Failure, log_cause},
 };
 use axum::{
 	Json, Router,
@@ -26,7 +27,8 @@ const DEADLINE: Duration = Duration::from_secs(7);
 
 #[derive(Clone)]
 struct Galaxy {
-	app: App,
+	/// For what a search asks of one commander's journal.
+	commanders: Commanders,
 	reader: Option<GalaxyReader>,
 }
 #[cfg(test)]
@@ -40,53 +42,62 @@ pub(crate) fn router(
 		user,
 		..GalaxyConfig::default()
 	})?;
-	Ok(api_router(app, reader))
+	Ok(api_router(&app.into(), reader))
 }
 
-pub(crate) fn api_router(app: App, reader: Option<GalaxyReader>) -> Router {
+pub(crate) fn api_router(commanders: &Commanders, reader: Option<GalaxyReader>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/search/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
-		app.credentials.reader,
+		commanders.reader,
 		4096,
 	)
 	.merge(crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/systems:batch", post(batch::batch))
 			.layer(DefaultBodyLimit::max(batch::REQUEST_BYTES)),
-		app.credentials.reader,
+		commanders.reader,
 		batch::REQUEST_BYTES,
 	))
-	.with_state(Galaxy { app, reader })
+	.with_state(Galaxy {
+		commanders: commanders.clone(),
+		reader,
+	})
 }
 
 /// Galaxy searches for the dashboard, with the API routes' handlers and bounds.
 /// The dashboard mounts these with its own reader credential, so trusted-device
 /// sessions authorize them like other feeds.
-pub(crate) fn search_router(app: App, reader: Option<GalaxyReader>) -> Router {
+pub(crate) fn search_router(commanders: &Commanders, reader: Option<GalaxyReader>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
 			.layer(DefaultBodyLimit::max(4096)),
-		app.credentials.reader,
+		commanders.reader,
 		4096,
 	)
-	.with_state(Galaxy { app, reader })
+	.with_state(Galaxy {
+		commanders: commanders.clone(),
+		reader,
+	})
 }
 
 /// System directory reads. The dashboard mounts these with its own reader
 /// credential, so trusted-device sessions authorize them like other feeds.
-pub(crate) fn directory_router(app: App, reader: Option<GalaxyReader>) -> Router {
+pub(crate) fn directory_router(commanders: &Commanders, reader: Option<GalaxyReader>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/systems", get(directory::systems))
 			.route("/v1/galaxy/system/{address}", get(directory::system))
 			.layer(DefaultBodyLimit::max(4096)),
-		app.credentials.reader,
+		commanders.reader,
 		4096,
 	)
-	.with_state(Galaxy { app, reader })
+	.with_state(Galaxy {
+		commanders: commanders.clone(),
+		reader,
+	})
 }
 type Error = (StatusCode, Json<Value>);
 fn error(status: StatusCode, code: &str) -> Error {
@@ -115,7 +126,7 @@ fn query_failure(failure: &anyhow::Error) -> Error {
 	error(StatusCode::SERVICE_UNAVAILABLE, code)
 }
 async fn resolve_center(
-	state: &Galaxy,
+	commander: Result<&App, Failure>,
 	explicit: Option<[f64; 3]>,
 ) -> Result<([f64; 3], Value), Error> {
 	let resolved = if let Some(center) = explicit {
@@ -124,7 +135,7 @@ async fn resolve_center(
 			json!({"kind":"explicit_coordinates","center_ly":center}),
 		)
 	} else {
-		let context = state.app.context().await.map_err(Error::from)?;
+		let context = commander?.context().await?;
 		let center: [f64; 3] = serde_json::from_value(
 			context["confirmed_location"]["star_pos_ly"].clone(),
 		)

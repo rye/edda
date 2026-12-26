@@ -1,10 +1,16 @@
 //! Searches in the typed `galaxy` tables, for API readers and the dashboard.
 use super::{DEADLINE, Error, Galaxy, error, query_failure, resolve_center};
-use crate::{database::Connection, failure::log_cause};
+use crate::{
+	App,
+	commanders::{self, Entry},
+	database::Connection,
+	failure::{Failure, log_cause},
+};
 use axum::{
 	Json,
-	extract::{Path, State},
+	extract::{Path, Query, State},
 	http::StatusCode,
+	response::{IntoResponse, Response},
 };
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, HotspotSearch,
@@ -21,20 +27,48 @@ struct Terms {
 	vocabulary: String,
 }
 
+#[derive(Deserialize)]
+pub(super) struct Choice {
+	commander: Option<String>,
+}
+
+/// Where a search looks, and whose journal it may ask. Most searches need none.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+	galaxy: &'a Galaxy,
+	commander: Result<&'a App, Failure>,
+}
+
 pub(super) async fn find(
 	State(state): State<Galaxy>,
 	Path(kind): Path<String>,
+	Query(choice): Query<Choice>,
 	body: axum::body::Bytes,
-) -> Result<Json<Value>, Error> {
-	tokio::time::timeout(DEADLINE, answer(state, &kind, &body))
+) -> Result<Response, Error> {
+	let entry = state.commanders.choose(choice.commander.as_deref());
+	if choice.commander.is_some()
+		&& let Err(refused) = entry
+	{
+		return Err(refused.into());
+	}
+	let asked = Asked {
+		galaxy: &state,
+		commander: entry.and_then(Entry::app),
+	};
+	let found = tokio::time::timeout(DEADLINE, answer(asked, &kind, &body))
 		.await
-		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?
+		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?;
+	let mut response = found?.into_response();
+	if let Ok(entry) = entry {
+		commanders::name(&mut response, &entry.id);
+	}
+	Ok(response)
 }
 
-async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, Error> {
+async fn answer(asked: Asked<'_>, kind: &str, body: &[u8]) -> Result<Json<Value>, Error> {
 	macro_rules! around {
 		($find:path) => {{
-			let mut start = Start::new(&state, body).await?;
+			let mut start = Start::new(asked, body).await?;
 			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
 			start.answer(found, None)
 		}};
@@ -44,9 +78,13 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 			let mut request: Around<$filter> = read(body)?;
 			check_place(&request)?;
 			let station: fn(&mut $filter) -> &mut StationSearch = $station;
-			let evidence =
-				add_brokers(&state, station(&mut request.filter), $rows_name_brokers).await?;
-			let mut start = Start::with(&state, request).await?;
+			let evidence = add_brokers(
+				asked.commander,
+				station(&mut request.filter),
+				$rows_name_brokers,
+			)
+			.await?;
+			let mut start = Start::with(asked, request).await?;
 			let found = $find(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
 			let evidence = evidence.map(|coverage| ("technology_broker_reports", coverage));
 			start.answer(found, evidence)
@@ -54,7 +92,7 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 	}
 	match kind {
 		"systems" => {
-			let mut start = Start::<SystemSearch>::new(&state, body).await?;
+			let mut start = Start::<SystemSearch>::new(asked, body).await?;
 			if start.filter.name_prefix.is_some() && !start.has_radius {
 				start.near.radius_ly = WHOLE_GALAXY;
 			}
@@ -66,8 +104,8 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 		"bodies" => {
 			let mut request: Around<BodySearch> = read(body)?;
 			check_place(&request)?;
-			let evidence = add_analyses(&state, &mut request.filter).await?;
-			let mut start = Start::with(&state, request).await?;
+			let evidence = add_analyses(asked.commander, &mut request.filter).await?;
+			let mut start = Start::with(asked, request).await?;
 			let found =
 				search::find_bodies(&mut start.db, &start.filter, &start.near, DEFAULT_TIME).await;
 			let evidence = evidence.map(|coverage| ("analyzed_genera_reports", coverage));
@@ -97,28 +135,29 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 		"changes" => around!(search::find_changes),
 		"read-systems" => {
 			let request: SystemRead = read(body)?;
-			let systems = search::read_systems(&mut *connect(&state).await?, &request).await;
+			let systems = search::read_systems(&mut *connect(asked.galaxy).await?, &request).await;
 			Ok(Json(
 				json!({"systems": systems.map_err(|error| failure(&error))?}),
 			))
 		}
 		"read-station" => {
 			let request: StationRead = read(body)?;
-			let station = search::read_station(&mut *connect(&state).await?, &request).await;
+			let station = search::read_station(&mut *connect(asked.galaxy).await?, &request).await;
 			Ok(Json(
 				json!({"station": station.map_err(|error| failure(&error))?}),
 			))
 		}
 		"history" => {
 			let request: HistorySearch = read(body)?;
-			let history = search::read_history(&mut *connect(&state).await?, &request).await;
+			let history = search::read_history(&mut *connect(asked.galaxy).await?, &request).await;
 			Ok(Json(
 				json!({"history": history.map_err(|error| failure(&error))?}),
 			))
 		}
 		"terms" => {
 			let request: Terms = read(body)?;
-			let terms = search::list_terms(&mut *connect(&state).await?, &request.vocabulary).await;
+			let terms =
+				search::list_terms(&mut *connect(asked.galaxy).await?, &request.vocabulary).await;
 			Ok(Json(
 				json!({"terms": terms.map_err(|error| failure(&error))?}),
 			))
@@ -133,7 +172,7 @@ async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, E
 /// failure to read them leaves those rows unknown. Answers the coverage of the
 /// reports.
 async fn add_brokers(
-	state: &Galaxy,
+	commander: Result<&App, Failure>,
 	station: &mut StationSearch,
 	rows_name_brokers: bool,
 ) -> Result<Option<Value>, Error> {
@@ -145,7 +184,11 @@ async fn add_brokers(
 	if !strict && !rows_name_brokers {
 		return Ok(None);
 	}
-	match state.app.broker_reports().await {
+	let reports = match commander {
+		Ok(app) => app.broker_reports().await,
+		Err(failure) => Err(failure),
+	};
+	match reports {
 		Ok(reports) => {
 			let coverage = reports.coverage.clone();
 			station.broker_reports = Some(Arc::new(reports));
@@ -162,12 +205,15 @@ async fn add_brokers(
 /// from the private journal index, never from the request. Other body searches
 /// read nothing private. Without the index the search fails rather than show
 /// finished bodies as if none were. Answers the coverage of the analyses.
-async fn add_analyses(state: &Galaxy, search: &mut BodySearch) -> Result<Option<Value>, Error> {
+async fn add_analyses(
+	commander: Result<&App, Failure>,
+	search: &mut BodySearch,
+) -> Result<Option<Value>, Error> {
 	search.analyzed_genera = None;
 	if !search.hide_completed {
 		return Ok(None);
 	}
-	let analyzed = state.app.analyzed_genera().await?;
+	let analyzed = commander?.analyzed_genera().await?;
 	let coverage = analyzed.coverage.clone();
 	search.analyzed_genera = Some(Arc::new(analyzed));
 	Ok(Some(coverage))
@@ -223,15 +269,15 @@ struct Start<T> {
 
 impl<T: DeserializeOwned + Default> Start<T> {
 	/// Finds the place that the request names.
-	async fn new(state: &Galaxy, body: &[u8]) -> Result<Self, Error> {
+	async fn new(asked: Asked<'_>, body: &[u8]) -> Result<Self, Error> {
 		let request: Around<T> = read(body)?;
 		check_place(&request)?;
-		Self::with(state, request).await
+		Self::with(asked, request).await
 	}
 
 	/// Finds the place that a request read already names.
-	async fn with(state: &Galaxy, request: Around<T>) -> Result<Self, Error> {
-		let mut db = connect(state).await?;
+	async fn with(asked: Asked<'_>, request: Around<T>) -> Result<Self, Error> {
+		let mut db = connect(asked.galaxy).await?;
 		let (center, context) = if let Some(name) = &request.near_system {
 			let place = search::locate(&mut db, name)
 				.await
@@ -242,7 +288,7 @@ impl<T: DeserializeOwned + Default> Start<T> {
 				json!({"kind": "system", "address": place.address.to_string(), "system": name}),
 			)
 		} else {
-			resolve_center(state, request.center).await?
+			resolve_center(asked.commander, request.center).await?
 		};
 		Ok(Self {
 			db,

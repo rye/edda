@@ -1,7 +1,7 @@
 //! Read-only observations published by galaxy-sync.
 use super::secured;
 use crate::{
-	App,
+	commanders::Commanders,
 	database::{Cause, DashboardDatabase, Feed},
 };
 use axum::{
@@ -30,7 +30,7 @@ type ReportCache = Arc<Mutex<Option<(Instant, QueryPerformanceQuery, Value)>>>;
 
 #[derive(Clone)]
 struct Galaxy {
-	app: App,
+	commanders: Commanders,
 	root: Option<PathBuf>,
 	database: Option<DashboardDatabase>,
 	progress: Arc<Mutex<imports::Tracker>>,
@@ -41,11 +41,12 @@ struct Galaxy {
 }
 
 pub(super) fn router(
-	app: App,
+	commanders: impl Into<Commanders>,
 	root: Option<PathBuf>,
 	database: Option<DashboardDatabase>,
 ) -> Router {
-	let credential = app.credentials.reader;
+	let commanders = commanders.into();
+	let credential = commanders.reader;
 	crate::http_boundary::protect(
 		Router::new()
 			.route("/v1/dashboard/galaxy/imports", get(progress))
@@ -58,7 +59,7 @@ pub(super) fn router(
 		credential,
 	)
 	.with_state(Galaxy {
-		app,
+		commanders,
 		root,
 		database,
 		progress: Arc::default(),
@@ -77,7 +78,7 @@ pub(super) async fn script() -> Response {
 }
 
 async fn progress(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
-	if !state.app.credentials.reader.authorizes(&headers) {
+	if !state.commanders.reader.authorizes(&headers) {
 		return secured(StatusCode::UNAUTHORIZED);
 	}
 	let mut value = snapshot(
@@ -94,7 +95,11 @@ async fn progress(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 				Some("not_configured" | "migration_required")
 			)) {
 		let local = if let Ok(mut tracker) = state.progress.try_lock() {
-			match crate::store_reads::offload(&state.app, move || Ok(imports::scan(&root))).await {
+			match crate::store_reads::offload(&state.commanders.read_slots, move || {
+				Ok(imports::scan(&root))
+			})
+			.await
+			{
 				Ok(scan) => tracker.record(scan, Instant::now()),
 				Err(_) => json!({"status":"unavailable","imports":[]}),
 			}
@@ -107,7 +112,7 @@ async fn progress(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 }
 
 async fn coverage(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
-	if !state.app.credentials.reader.authorizes(&headers) {
+	if !state.commanders.reader.authorizes(&headers) {
 		return secured(StatusCode::UNAUTHORIZED);
 	}
 	secured(Json(
@@ -126,7 +131,7 @@ async fn coverage(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 /// the observed maximum. The overflow bucket reports that maximum.
 /// Non-available reads return a status such as `not_configured` or `busy`.
 async fn write_timing(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
-	if !state.app.credentials.reader.authorizes(&headers) {
+	if !state.commanders.reader.authorizes(&headers) {
 		return secured(StatusCode::UNAUTHORIZED);
 	}
 	secured(Json(
@@ -147,7 +152,7 @@ async fn query_performance(
 	headers: HeaderMap,
 	query: Result<Query<QueryPerformanceQuery>, QueryRejection>,
 ) -> Response {
-	if !state.app.credentials.reader.authorizes(&headers) {
+	if !state.commanders.reader.authorizes(&headers) {
 		return secured(StatusCode::UNAUTHORIZED);
 	}
 	let Some((query, bounds)) = query

@@ -11,7 +11,7 @@ cargo run -- catalog --database edda-dev search \
   --radius-ly 150 --material polonium
 ```
 
-`--commander-server` and the existing `--center-file` are mutually exclusive. Use the latter for reproducible saved-reference queries. The API mode uses the server's private-reader credential, independent of the collector transport credential. HTTPS is the normal transport, and plain HTTP needs explicit trusted-LAN development opt-in. The CLI does not follow redirects with the credential, log private response payloads, or fall back to Sol/a target if confirmed coordinates are missing.
+`--commander-server` and the existing `--center-file` are mutually exclusive. `--commander ID` picks one of [several commanders](COMMANDERS.md). Use the latter for reproducible saved-reference queries. The API mode uses the server's private-reader credential, independent of the collector transport credential. HTTPS is the normal transport, and plain HTTP needs explicit trusted-LAN development opt-in. The CLI does not follow redirects with the credential, log private response payloads, or fall back to Sol/a target if confirmed coordinates are missing.
 
 The HTTP request takes a current snapshot at invocation; the query does not continually move its center while SQL executes. Source observation time, receipt time, their ages/status and the location sequence appear in `center_context`. Unknown/future timestamps are labeled rather than converted into a false fresh age. Old confirmed location is accepted by policy with its age visible.
 

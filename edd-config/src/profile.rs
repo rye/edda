@@ -47,6 +47,8 @@ pub const READER_TOKEN: Binding =
 	Binding::new("reader", "token_file", "token-file").with_env("EDDINGTON_READER_TOKEN_FILE");
 pub const READER_HTTP: Binding =
 	Binding::new("reader", "allow_insecure_http", "allow-insecure-http").boolean();
+/// The commander that a client asks about when nothing else names one.
+pub const READER_COMMANDER: Binding = Binding::new("reader", "commander", "commander");
 pub const CATALOG_DATABASE: Binding =
 	Binding::new("catalog", "database", "catalog-database").with_env("EDDINGTON_CATALOG_DATABASE");
 pub const CATALOG_USER: Binding =
@@ -67,6 +69,7 @@ const SCHEMA: &[Binding] = &[
 	READER_SERVER,
 	READER_TOKEN,
 	READER_HTTP,
+	READER_COMMANDER,
 	CATALOG_DATABASE,
 	CATALOG_USER,
 	DEMAND_SERVER,

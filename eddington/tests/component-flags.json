@@ -4,6 +4,7 @@
 		"--bind",
 		"--collector-id",
 		"--commander-id",
+		"--commander-name",
 		"--commander-sql-config",
 		"--config",
 		"--credential-overlap-file",
@@ -67,6 +68,7 @@
 		"--allow-loopback-http-for-development",
 		"--catalog-database",
 		"--catalog-user",
+		"--commander",
 		"--config",
 		"--demand-namespace",
 		"--demand-server",
@@ -89,6 +91,7 @@
 	],
 	"events": [
 		"--allow-insecure-http",
+		"--commander",
 		"--config",
 		"--construction-load-tonnes",
 		"--events",

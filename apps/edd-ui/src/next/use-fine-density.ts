@@ -5,7 +5,7 @@ import { TileCache } from "./explorer/tile-cache";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { cellEdge, parseExplorerFeed, type Manifest } from "./explorer/tile-format";
 import { loadGrid, type CellBox } from "./explorer/tile-grid";
-import { readJson, ReaderRefused, type DensityGrid } from "./feeds";
+import { readJson, ReaderRefused, type DensityGrid, type Revision } from "./feeds";
 
 export const maxFineCells = 256;
 export const minFineCellLy = 1;
@@ -54,7 +54,7 @@ export function tileBox(manifest: Manifest, { x0, z0, width, height, cell }: Fin
 	return [level, x, z].every(Number.isInteger) && level >= 0 && level <= manifest.maxLevel ? { level, x, z, width, height } : undefined;
 }
 
-type Loaded = { key: string; revision: number; token?: string; grid?: DensityGrid };
+type Loaded = { key: string; revision: Revision; token?: string; grid?: DensityGrid };
 
 /** Finer cells than the snapshot has, from the stored tiles of the explorer. */
 export function useFineDensity(g: ReturnType<typeof geometry>, map: DensityGrid, enabled: boolean) {
@@ -67,7 +67,7 @@ export function useFineDensity(g: ReturnType<typeof geometry>, map: DensityGrid,
 	const [shown, setShown] = useState<Loaded>();
 	const refused = useRef(onRefused);
 	refused.current = onRefused;
-	const tiles = useRef<{ cache: TileCache; token?: string; revision: number }>(undefined);
+	const tiles = useRef<{ cache: TileCache; token?: string; revision: Revision }>(undefined);
 	useEffect(() => () => {
 		tiles.current?.cache.dispose();
 		tiles.current = undefined;

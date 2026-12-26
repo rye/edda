@@ -14,7 +14,9 @@ event delivery. The role uses `.eddington/cloud-events/`, or the same folder und
 an existing `.edda/`. Subscriptions, pending deliveries, the objective and notes
 are in `subscriptions.sqlite3` there, readable only by its owner.
 
-Each process serves one commander. The tunnel's workspace association decides
+Each process and its directory serve one commander. If the API has
+[several](COMMANDERS.md), set `--commander` or `commander` under `[reader]`; each
+event names the commander in `commander`. The tunnel's workspace association decides
 who can reach it, so don't expose it through a public proxy.
 
 ## Subscribe

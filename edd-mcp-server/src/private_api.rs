@@ -1,5 +1,5 @@
 //! Bounded authenticated private HTTP reads.
-use crate::{Bridge, MAX_HTTP_BYTES};
+use crate::{Bridge, MAX_HTTP_BYTES, commander};
 use anyhow::{Context, Result, ensure};
 use reqwest::{Response, StatusCode};
 use serde_json::Value;
@@ -28,10 +28,7 @@ impl Bridge {
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		let url = self.base.join("/v1/galaxy/search/")?.join(kind)?;
-		let response = self
-			.send(self.http.post(url).json(body))
-			.await
-			.context("server request failed")?;
+		let response = self.send(self.http.post(url).json(body)).await?;
 		let status = response.status();
 		if status.is_success() {
 			return bounded_json(response, MAX_HTTP_BYTES).await;
@@ -49,10 +46,7 @@ impl Bridge {
 		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
-		let response = self
-			.send(self.http.get(url))
-			.await
-			.context("server request failed")?;
+		let response = self.send(self.http.get(url)).await?;
 		let status = response.status();
 		if status.is_success() {
 			return bounded_json(response, MAX_HTTP_BYTES).await;
@@ -62,21 +56,24 @@ impl Bridge {
 	}
 
 	async fn json_response(&self, request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
-		let response = self.send(request).await.context("server request failed")?;
-		ensure!(
-			response.status().is_success(),
-			"server returned HTTP {}; response body withheld",
-			response.status()
-		);
-		bounded_json(response, limit).await
+		let response = self.send(request).await?;
+		let status = response.status();
+		if status.is_success() {
+			return bounded_json(response, limit).await;
+		}
+		let body = bounded_json(response, 4096).await.ok();
+		anyhow::bail!("{}", relayed_error(status, body.as_ref(), &[]))
 	}
 
-	async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Response> {
-		request
-			.bearer_auth(self.token.expose_secret())
+	pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> Result<Response> {
+		let response = self
+			.authorize(request)
 			.timeout(Duration::from_secs(8))
 			.send()
 			.await
+			.context("server request failed")?;
+		self.commander.note(&response)?;
+		Ok(response)
 	}
 
 	pub(crate) async fn get_scan_response(
@@ -84,7 +81,7 @@ impl Bridge {
 		url: reqwest::Url,
 	) -> std::result::Result<Value, String> {
 		let response = self.send(self.http.get(url)).await.map_err(|error| {
-			if error.is_timeout() {
+			if timed_out(&error) {
 				"timeout"
 			} else {
 				"transport_error"
@@ -102,7 +99,16 @@ impl Bridge {
 	}
 }
 
+pub(crate) fn timed_out(error: &anyhow::Error) -> bool {
+	error
+		.downcast_ref::<reqwest::Error>()
+		.is_some_and(reqwest::Error::is_timeout)
+}
+
 fn relayed_error(status: StatusCode, body: Option<&Value>, codes: &[(StatusCode, &str)]) -> String {
+	if let Some(message) = commander::refusal(status, body) {
+		return message.to_owned();
+	}
 	let code = body.and_then(|body| body["error"].as_str());
 	match code {
 		Some(code) if codes.contains(&(status, code)) => code.to_owned(),
@@ -111,6 +117,9 @@ fn relayed_error(status: StatusCode, body: Option<&Value>, codes: &[(StatusCode,
 }
 
 fn search_error(status: StatusCode, body: Option<&Value>) -> String {
+	if let Some(message) = commander::refusal(status, body) {
+		return message.to_owned();
+	}
 	let field = |name: &str| body.and_then(|body| body[name].as_str());
 	match (status, field("error")) {
 		(StatusCode::BAD_REQUEST, Some("refused")) => {
@@ -160,7 +169,7 @@ fn scan_http_error(status: StatusCode, body: Option<&Value>) -> String {
 	}
 }
 
-async fn bounded_json(mut response: Response, limit: usize) -> Result<Value> {
+pub(crate) async fn bounded_json(mut response: Response, limit: usize) -> Result<Value> {
 	ensure!(
 		response.content_length().is_none_or(|n| n <= limit as u64),
 		"server response exceeds limit"

@@ -118,7 +118,7 @@ pub(crate) fn save(state_dir: &Path, token: &str) -> Result<()> {
 	sync_directory(state_dir)
 }
 
-/// Removes inherited access and gives this user full control. The file's owner may be the
+/// Removes all access and gives this user full control. The file's owner may be the
 /// group of administrators, if the program was started as one.
 #[cfg(windows)]
 fn restrict(path: &Path) -> Result<()> {
@@ -136,16 +136,17 @@ fn restrict(path: &Path) -> Result<()> {
 		user.starts_with("S-1-"),
 		"whoami did not name the user whose credential this is"
 	);
-	let output = program("icacls.exe")
-		.arg(path)
-		.args(["/inheritance:r", "/grant:r"])
-		.arg(format!("*{user}:F"))
-		.output()
-		.context("cannot run icacls to protect the credential")?;
-	anyhow::ensure!(
-		output.status.success(),
-		"icacls could not protect the credential"
-	);
+	let grant = format!("*{user}:F");
+	// A new file can have entries of its own, for the system and the administrators.
+	// Only the reset removes those, and only the second command what is inherited.
+	for change in [&["/reset"][..], &["/inheritance:r", "/grant:r", &grant]] {
+		let output = program("icacls.exe").arg(path).args(change).output();
+		let output = output.context("cannot run icacls to protect the credential")?;
+		anyhow::ensure!(
+			output.status.success(),
+			"icacls could not protect the credential"
+		);
+	}
 	Ok(())
 }
 

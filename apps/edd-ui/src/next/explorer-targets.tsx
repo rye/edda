@@ -55,7 +55,7 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	choose: (system: TargetSystem) => void;
 	close: () => void;
 }) {
-	const { token, revision, onRefused } = credentials;
+	const { token, commander, revision, onRefused } = credentials;
 	const client = useQueryClient();
 	const heading = useId();
 	const [kind, setKind] = useState<BodyKind>("first_footfall");
@@ -69,7 +69,7 @@ export function TargetsPanel({ credentials, commanderKnown, selected, viewCenter
 	const query = useQuery({
 		queryKey: ["explorer-targets", revision, submitted?.request],
 		enabled: submitted !== undefined,
-		queryFn: ({ signal }) => runSearch(submitted!.request, signal, token),
+		queryFn: ({ signal }) => runSearch(submitted!.request, signal, { token, commander }),
 		// A search runs when asked for.
 		staleTime: Infinity, gcTime: 300_000, retry: false, networkMode: "always",
 		refetchOnWindowFocus: false, refetchOnReconnect: false,

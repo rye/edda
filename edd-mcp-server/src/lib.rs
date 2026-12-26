@@ -1,6 +1,7 @@
 //! MCP service composition; transports and application operations have separate owners.
 mod catalog;
 mod catalog_args;
+mod commander;
 mod config;
 mod eddn_events;
 mod event_args;
@@ -34,6 +35,8 @@ struct Bridge {
 	token: Arc<ReaderToken>,
 	http: reqwest::Client,
 	slots: Arc<Semaphore>,
+	/// The commander that a call names, or else the configured one.
+	commander: commander::Choice,
 	catalog: Option<catalog::Catalog>,
 	hydration: Option<Arc<hydration::Hydration>>,
 	/// Set in the one process that delivers subscribed events.

@@ -1,5 +1,12 @@
+use anyhow::{Context, ensure};
 use clap::Parser;
-use std::{net::SocketAddr, path::PathBuf};
+use edd_domain::CommanderId;
+use serde::Deserialize;
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	net::SocketAddr,
+	path::{Path, PathBuf},
+};
 #[derive(Parser)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[command(
@@ -81,6 +88,9 @@ pub(crate) struct Args {
 	pub(crate) credential_overlap_file: Option<PathBuf>,
 	#[arg(long, default_value = "local")]
 	pub(crate) commander_id: String,
+	/// What the dashboard calls this commander. Without it, the ID.
+	#[arg(long)]
+	pub(crate) commander_name: Option<String>,
 	#[arg(long)]
 	pub(crate) collector_id: String,
 	/// Deprecated: speech delivery has moved to the separate edd-events-client.
@@ -88,7 +98,107 @@ pub(crate) struct Args {
 	pub(crate) speak_exploration: bool,
 }
 
+/// One table in `[edd-ingest-api.commanders]`, named by the commander's ID: a
+/// commander beside the one that the main settings describe.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CommanderSettings {
+	pub(crate) name: Option<String>,
+	pub(crate) collector_id: String,
+	/// The credential of its collector alone.
+	pub(crate) token_file: PathBuf,
+	/// Where its journal is kept. Nothing else may use this directory.
+	pub(crate) data_dir: PathBuf,
+	#[serde(default)]
+	pub(crate) interest_token_file: Option<PathBuf>,
+	#[serde(default)]
+	pub(crate) commander_sql_config: Option<PathBuf>,
+	#[serde(default)]
+	pub(crate) journal_parser_version: Option<u32>,
+}
+
+impl CommanderSettings {
+	/// The commander that the main settings describe.
+	pub(crate) fn main(args: &Args) -> anyhow::Result<(CommanderId, Self)> {
+		let settings = Self {
+			name: args.commander_name.clone(),
+			collector_id: args.collector_id.clone(),
+			token_file: args.token_file.clone(),
+			data_dir: args.data_dir.clone(),
+			interest_token_file: args.interest_token_file.clone(),
+			commander_sql_config: args.commander_sql_config.clone(),
+			journal_parser_version: args.journal_parser_version,
+		};
+		Ok((CommanderId::new(args.commander_id.clone())?, settings))
+	}
+
+	fn rebased(mut self, directory: &Path) -> Self {
+		for path in [&mut self.token_file, &mut self.data_dir]
+			.into_iter()
+			.chain(&mut self.interest_token_file)
+			.chain(&mut self.commander_sql_config)
+		{
+			*path = directory.join(&*path);
+		}
+		self
+	}
+
+	pub(crate) fn validate(&self) -> anyhow::Result<()> {
+		ensure!(
+			(1..=128).contains(&self.collector_id.len()),
+			"collector ID must contain 1–128 characters"
+		);
+		ensure!(
+			self.name.as_ref().is_none_or(|name| {
+				(1..=64).contains(&name.chars().count())
+					&& name.trim() == name
+					&& !name.chars().any(char::is_control)
+			}),
+			"a commander's name must be one line of 1–64 characters"
+		);
+		ensure!(
+			self.journal_parser_version.is_none_or(|version| {
+				self.commander_sql_config.is_none()
+					&& (1..=edd_commander::MATERIAL_SPEND_PARSER_VERSION).contains(&version)
+			}),
+			"unsupported journal_parser_version, or one beside commander_sql_config"
+		);
+		Ok(())
+	}
+}
+
+/// Checks the commanders together, before any of them is opened.
+pub(crate) fn commanders(
+	args: &Args,
+	others: BTreeMap<String, CommanderSettings>,
+) -> anyhow::Result<Vec<(CommanderId, CommanderSettings)>> {
+	ensure!(others.len() < 16, "at most 16 commanders are supported");
+	let mut all = vec![CommanderSettings::main(args)?];
+	for (id, settings) in others {
+		let id = CommanderId::new(id).context("invalid commander ID")?;
+		all.push((id, settings));
+	}
+	let mut directories = BTreeSet::new();
+	let mut ids = BTreeSet::new();
+	for (id, settings) in &all {
+		settings
+			.validate()
+			.with_context(|| format!("commander {}", id.as_str()))?;
+		ensure!(
+			ids.insert(id),
+			"commander {} is configured twice",
+			id.as_str()
+		);
+		ensure!(
+			directories.insert(std::path::absolute(&settings.data_dir)?),
+			"every commander needs its own data_dir"
+		);
+	}
+	Ok(all)
+}
+
 pub(crate) struct Services {
+	pub commanders: BTreeMap<String, CommanderSettings>,
 	pub eddn: Option<edd_eddn::Config>,
 	pub maintenance: Option<edd_galaxy_sync::maintenance::Settings>,
 	pub accounts: Option<edd_accounts::Config>,
@@ -97,17 +207,25 @@ pub(crate) struct Services {
 pub(crate) fn parse_from(
 	input: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> anyhow::Result<(Args, Services)> {
-	let (args, [eddn, maintenance, accounts]) = edd_config::try_parse_with_tables_from::<Args, 3>(
-		"edd-ingest-api",
-		["eddn", "maintenance", "accounts"],
-		input,
-	)?;
+	let (args, [commanders, eddn, maintenance, accounts]) =
+		edd_config::try_parse_with_tables_from::<Args, 4>(
+			"edd-ingest-api",
+			["commanders", "eddn", "maintenance", "accounts"],
+			input,
+		)?;
+	let commanders = commanders.decode::<BTreeMap<String, CommanderSettings>>()?;
 	let eddn = eddn.decode::<edd_eddn::Config>()?;
 	let maintenance = maintenance.decode::<edd_galaxy_sync::maintenance::Settings>()?;
 	let accounts = accounts.decode::<edd_accounts::Config>()?;
 	Ok((
 		args,
 		Services {
+			commanders: commanders.map_or_else(BTreeMap::new, |(commanders, directory)| {
+				commanders
+					.into_iter()
+					.map(|(id, settings)| (id, settings.rebased(&directory)))
+					.collect()
+			}),
 			eddn: eddn.map(|(config, directory)| config.rebased(&directory)),
 			maintenance: maintenance.map(|(settings, directory)| settings.rebased(&directory)),
 			accounts: accounts.map(|(config, directory)| config.rebased(&directory)),
@@ -119,7 +237,7 @@ pub(crate) fn parse_from(
 mod tests {
 	use super::*;
 	use crate::dashboard::tests::Fixture;
-	use std::{ffi::OsString, fs, path::Path};
+	use std::{ffi::OsString, fs};
 
 	#[test]
 	fn eddn_table_rejects_unknown_settings() -> anyhow::Result<()> {
@@ -148,6 +266,49 @@ collector_id = "fixture"
 				])
 				.is_err()
 			);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn other_commanders_have_their_own_tables() -> anyhow::Result<()> {
+		let directory = tempfile::tempdir()?;
+		let path = directory.path().join("eddington.toml");
+		let load = |tables: &str| {
+			let settings = r#"
+[edd-ingest-api]
+data_dir = "data"
+token_file = "collector.token"
+reader_token_file = "reader.token"
+collector_id = "fixture"
+"#;
+			fs::write(&path, format!("{settings}\n{tables}\n"))?;
+			let (args, services) = parse_from([
+				"edd-ingest-api".into(),
+				"--config".into(),
+				path.clone().into_os_string(),
+			])?;
+			commanders(&args, services.commanders)
+		};
+		let second = "[edd-ingest-api.commanders.second]\ncollector_id = 'laptop'\n\
+			token_file = 'second.token'\ndata_dir = 'second'";
+		let all = load(&format!("{second}\nname = 'Second One'"))?;
+		let [(main, _), (id, settings)] = all.as_slice() else {
+			anyhow::bail!("two commanders");
+		};
+		assert_eq!((main.as_str(), id.as_str()), ("local", "second"));
+		assert_eq!(settings.name.as_deref(), Some("Second One"));
+		assert_eq!(settings.token_file, directory.path().join("second.token"));
+		for refused in [
+			second.replace("commanders.second", "commanders.local"),
+			second.replace("commanders.second", "commanders.'a b'"),
+			second.replace("'second'", "'data'"),
+			second.replace("'laptop'", "''"),
+			format!("{second}\nname = ' '"),
+			format!("{second}\njournal_parser_version = 99"),
+			format!("{second}\nownner = 'x'"),
+		] {
+			assert!(load(&refused).is_err(), "{refused}");
 		}
 		Ok(())
 	}

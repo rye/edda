@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-	App, dashboard,
+	dashboard,
 	database::GalaxyReader,
 	galaxy::test_routes::{READER, call, json_body, request, routes},
 	tests::{Temp, query_test_app, record_journal, record_location},
@@ -104,15 +104,12 @@ fn verified(station: &StationSearch, kind: search::BrokerType) -> Vec<i64> {
 #[tokio::test]
 async fn station_searches_get_broker_reports_from_the_journal_only() {
 	let temp = Temp::new();
-	let state = Galaxy {
-		app: brokers_app(&temp),
-		reader: None,
-	};
+	let app = brokers_app(&temp);
 	let mut strict: StationSearch =
 		serde_json::from_value(json!({"technology_broker_type": "guardian"})).unwrap();
 	// Whatever a caller could have set is replaced.
 	strict.broker_reports = Some(Arc::new(search::BrokerReports::default()));
-	let coverage = add_brokers(&state, &mut strict, false)
+	let coverage = add_brokers(Ok(&app), &mut strict, false)
 		.await
 		.unwrap()
 		.unwrap();
@@ -131,7 +128,7 @@ async fn station_searches_get_broker_reports_from_the_journal_only() {
 		..StationSearch::default()
 	};
 	assert!(
-		add_brokers(&state, &mut generic, true)
+		add_brokers(Ok(&app), &mut generic, true)
 			.await
 			.unwrap()
 			.is_some()
@@ -139,7 +136,7 @@ async fn station_searches_get_broker_reports_from_the_journal_only() {
 	assert!(generic.broker_reports.is_some(), "rows describe brokers");
 	let mut market_station = StationSearch::default();
 	assert_eq!(
-		add_brokers(&state, &mut market_station, false)
+		add_brokers(Ok(&app), &mut market_station, false)
 			.await
 			.unwrap(),
 		None
@@ -159,10 +156,9 @@ async fn a_reset_journal_verifies_nothing() {
 		],
 	)
 	.unwrap();
-	let state = Galaxy { app, reader: None };
 	let mut strict: StationSearch =
 		serde_json::from_value(json!({"technology_broker_type": "guardian"})).unwrap();
-	add_brokers(&state, &mut strict, false).await.unwrap();
+	add_brokers(Ok(&app), &mut strict, false).await.unwrap();
 	assert_eq!(
 		verified(&strict, search::BrokerType::Guardian),
 		[] as [i64; 0]
@@ -252,17 +248,14 @@ fn organics_app(temp: &Temp) -> App {
 #[tokio::test]
 async fn only_a_search_that_hides_finished_bodies_reads_the_analyses() {
 	let temp = Temp::new();
-	let state = Galaxy {
-		app: organics_app(&temp),
-		reader: None,
-	};
+	let app = organics_app(&temp);
 	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
 	// Whatever a caller could have set is replaced.
 	hide.analyzed_genera = Some(Arc::new(search::AnalyzedGenera {
 		bodies: [((2, 6), [120].into())].into(),
 		coverage: json!({}),
 	}));
-	let coverage = add_analyses(&state, &mut hide).await.unwrap().unwrap();
+	let coverage = add_analyses(Ok(&app), &mut hide).await.unwrap().unwrap();
 	let analyzed = hide.analyzed_genera.as_ref().unwrap();
 	assert_eq!(
 		analyzed.bodies,
@@ -276,7 +269,7 @@ async fn only_a_search_that_hides_finished_bodies_reads_the_analyses() {
 		analyzed_genera: hide.analyzed_genera.clone(),
 		..BodySearch::default()
 	};
-	assert_eq!(add_analyses(&state, &mut plain).await.unwrap(), None);
+	assert_eq!(add_analyses(Ok(&app), &mut plain).await.unwrap(), None);
 	assert!(plain.analyzed_genera.is_none(), "nothing private to read");
 }
 
@@ -292,9 +285,8 @@ async fn a_reset_journal_hides_nothing() {
 		],
 	)
 	.unwrap();
-	let state = Galaxy { app, reader: None };
 	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
-	add_analyses(&state, &mut hide).await.unwrap();
+	add_analyses(Ok(&app), &mut hide).await.unwrap();
 	assert!(hide.analyzed_genera.unwrap().bodies.is_empty());
 }
 

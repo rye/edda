@@ -7,6 +7,7 @@ import { AccountView, ConfirmView, EnrollView } from "./account";
 import { BackendView } from "./backend/backend-view";
 import { sections } from "./backend/sections";
 import { CommanderView } from "./commander-view";
+import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
 import { useFeed, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "./feeds";
@@ -45,11 +46,11 @@ function Dashboard() {
 				<div className="system-search-slot" ref={setSearchSlot} />
 			</div>
 		</header>
-		<main className={explorer ? "explorer-main" : undefined}>{fromLink ? <Outlet /> : <DashboardAccess><SystemDirectory>
-			{searchSlot && !explorer && createPortal(<SystemSearch />, searchSlot)}
+		<main className={explorer ? "explorer-main" : undefined}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
+			{searchSlot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}</>, searchSlot)}
 			{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 			<EventsSession><Outlet /></EventsSession>
-		</SystemDirectory></DashboardAccess>}</main>
+		</SystemDirectory></CommanderAccess></DashboardAccess>}</main>
 	</>;
 }
 

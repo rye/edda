@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { type Credentials } from "./feeds";
+import { forCommander, type Credentials } from "./feeds";
 import { readStream, reconnect } from "./stream";
 
 const endpoint = "/v1/dashboard/announcements";
@@ -150,7 +150,7 @@ export function normalizeRate(value: string | null) {
 	return Number.isFinite(rate) && rate >= 0.5 && rate <= 2 ? rate : 1;
 }
 
-export function useVoice({ token, revision, onRefused }: Credentials) {
+export function useVoice({ token, commander, revision, onRefused }: Credentials) {
 	const supported = typeof window.speechSynthesis !== "undefined" && typeof SpeechSynthesisUtterance === "function";
 	const [enabled, enable] = useState(false);
 	const [footfall, updateFootfall] = useState(() => read(footfallKey) !== "off");
@@ -184,14 +184,14 @@ export function useVoice({ token, revision, onRefused }: Credentials) {
 					setStatus("Voice connected");
 				} else player.handleCommand(message);
 			};
-			const options = footfall ? "" : "?no_footfall=true";
+			const options = forCommander(footfall ? "" : "?no_footfall=true", commander);
 			return token ? readStream(endpoint + options, signal, token, onMessage, "announcement") : readSocket(signal, options, onMessage);
 		}, seconds => {
 			player.clear();
 			setStatus(`Reconnecting voice in ${seconds}s`);
 		}, onRefused);
 		return () => { controller.abort(); player.clear(); };
-	}, [enabled, footfall, supported, token, revision, player, onRefused]);
+	}, [enabled, footfall, supported, token, commander, revision, player, onRefused]);
 
 	return {
 		supported, enabled, rate, status, footfall,

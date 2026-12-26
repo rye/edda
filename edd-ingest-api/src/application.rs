@@ -182,7 +182,7 @@ impl App {
 				));
 			}
 			let journal = Arc::clone(&sql.journal);
-			return store_reads::offload(self, move || {
+			return store_reads::offload(&self.read_slots, move || {
 				let journal = journal.lock().map_err(|_poisoned| {
 					fail(FailureKind::Unavailable, "journal_index_unavailable")
 				})?;

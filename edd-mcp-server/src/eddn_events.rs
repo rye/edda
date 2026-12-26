@@ -10,7 +10,7 @@ use reqwest::StatusCode;
 use rmcp::schemars;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 /// The route reads up to 1 MiB of input and serializes both message and
 /// envelope, plus up to 64 KiB of worker state, so a full page can exceed the
@@ -104,13 +104,7 @@ impl Bridge {
 		let Ok(_permit) = Arc::clone(&self.slots).try_acquire_owned() else {
 			return Ok(state("busy", "bridge_calls_busy"));
 		};
-		let response = self
-			.http
-			.get(self.base.join(&path)?)
-			.bearer_auth(self.token.expose_secret())
-			.timeout(Duration::from_secs(8))
-			.send()
-			.await;
+		let response = self.send(self.http.get(self.base.join(&path)?)).await;
 		let response = match response {
 			Ok(response) => response,
 			Err(error) if error.is_timeout() => return Ok(state("unavailable", "timeout")),
@@ -156,6 +150,9 @@ fn state(state: &str, code: &str) -> Value {
 /// distinct; only known machine codes are relayed, because an upstream proxy
 /// can return arbitrary JSON.
 fn http_state(status: StatusCode, body: Option<&Value>) -> Result<Value> {
+	if let Some(message) = crate::commander::refusal(status, body) {
+		bail!(message);
+	}
 	let code = body.and_then(|body| body["error"].as_str());
 	match (status, code) {
 		// The API sends `FailureKind::Busy` as 429, and a full read pool as

@@ -107,7 +107,9 @@ impl Store {
 				attempted_at REAL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
 				http_status INTEGER, PRIMARY KEY(subscription_id,event_id));
 			CREATE TABLE IF NOT EXISTS companion_state (
-				id INTEGER PRIMARY KEY CHECK(id=1), document TEXT NOT NULL);",
+				id INTEGER PRIMARY KEY CHECK(id=1), document TEXT NOT NULL);
+			CREATE TABLE IF NOT EXISTS followed_commander (
+				id INTEGER PRIMARY KEY CHECK(id=1), commander TEXT NOT NULL);",
 		)?;
 		let has_dropped: bool = db.query_row(
 			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('subscriptions') WHERE name='backlog_dropped')",
@@ -132,6 +134,27 @@ impl Store {
 			errors: 0,
 			dropped: 0,
 		})
+	}
+
+	/// The commander whose objective, notes and events are in this file.
+	pub(super) fn commander(&self) -> Result<Option<String>> {
+		let sql = "SELECT commander FROM followed_commander WHERE id=1";
+		Ok(self.db.query_row(sql, [], |row| row.get(0)).optional()?)
+	}
+
+	/// Follow this commander, and from then on no other.
+	pub(super) fn follow(&self, commander: &str) -> Result<()> {
+		self.db.execute(
+			"INSERT OR IGNORE INTO followed_commander(id,commander) VALUES(1,?)",
+			[commander],
+		)?;
+		let followed = self.commander()?;
+		ensure!(
+			followed.as_deref() == Some(commander),
+			"this event state directory belongs to commander {}; use another --event-state-dir",
+			followed.unwrap_or_default()
+		);
+		Ok(())
 	}
 
 	/// Record that the event stream ended, with an error if it `failed`.
@@ -275,6 +298,9 @@ impl Store {
 			companion::observe(context, event);
 			Ok(())
 		})?;
+		if let Some(commander) = self.commander()? {
+			projected["data"]["commander"] = commander.into();
+		}
 		let event_id = projected["eventId"].as_str().unwrap_or_default().to_owned();
 		let body = projected.to_string();
 		let tx = write(&mut self.db)?;

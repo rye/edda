@@ -34,13 +34,17 @@ impl Bridge {
 			"hours must be 1..336, limit 1..50 and query_id a decimal 64-bit integer"
 		);
 		let path = "/v1/dashboard/galaxy/query-performance";
-		let feed = self.private_query_limit(path, &args, FEED_BYTES).await?;
+		let feed = self
+			.for_everyone()
+			.private_query_limit(path, &args, FEED_BYTES)
+			.await?;
 		Ok(query_performance_view(feed, args.query_id.is_some()))
 	}
 
 	pub(crate) async fn write_timing(&self, args: WriteTimingArgs) -> Result<Value> {
 		let path = "/v1/dashboard/galaxy/write-timing";
 		let feed = self
+			.for_everyone()
 			.private_query_limit(path, &json!({}), FEED_BYTES)
 			.await?;
 		Ok(write_timing_view(feed, &args))

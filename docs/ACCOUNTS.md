@@ -5,7 +5,7 @@ no password, and no sign-in through another company's account. Without the
 `[edd-ingest-api.accounts]` table, nothing changes.
 
 **Everyone with an account sees every commander on the installation.** Commanders
-do not belong to accounts. Give accounts only to people who may see all of it.
+do not belong to accounts ([several commanders](COMMANDERS.md)). Give accounts only to people who may see all of it.
 
 ## What an account opens
 

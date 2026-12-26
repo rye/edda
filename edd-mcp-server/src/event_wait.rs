@@ -1,5 +1,8 @@
 //! Bounded live-only event consumption; no historical replay or raw tool output.
-use crate::{Bridge, MAX_HTTP_BYTES, event_args::WaitArgs, sse};
+use crate::{
+	Bridge, MAX_HTTP_BYTES, commander::refused_stream, event_args::WaitArgs,
+	private_api::bounded_json, sse,
+};
 use anyhow::{Context, Result, ensure};
 use edd_events::{JournalEvent, RecentPage, STREAM_SCHEMA_VERSION, StreamMessage};
 use serde_json::{Value, json};
@@ -17,19 +20,20 @@ impl Bridge {
 	) -> Result<reqwest::Response> {
 		let response = tokio::time::timeout_at(
 			deadline,
-			self.http
-				.get(url)
-				.bearer_auth(self.token.expose_secret())
+			self.authorize(self.http.get(url))
 				.header("Accept", "text/event-stream")
 				.send(),
 		)
 		.await
 		.context("event stream did not connect before deadline")?
 		.context("event stream request failed")?;
-		ensure!(
-			response.status().is_success(),
-			UpstreamStatus(response.status().as_u16())
-		);
+		let status = response.status();
+		if !status.is_success() {
+			let body = tokio::time::timeout_at(deadline, bounded_json(response, 4096)).await;
+			let body = body.ok().and_then(Result::ok);
+			return Err(refused_stream(status, body.as_ref()));
+		}
+		self.commander.note(&response);
 		ensure!(
 			response
 				.headers()

@@ -1,5 +1,5 @@
 // Search requests and the reasons one can fail.
-import { parseExact } from "./feeds";
+import { forCommander, parseExact, type Credentials } from "./feeds";
 
 export interface SearchRequest {
 	path: string;
@@ -46,9 +46,10 @@ export function failureReason(status: number, code?: unknown): FailureReason {
 	return "unavailable";
 }
 
-export async function runSearch({ path, body }: SearchRequest, signal: AbortSignal, token?: string): Promise<unknown> {
+export async function runSearch({ path, body }: SearchRequest, signal: AbortSignal,
+	{ token, commander }: Pick<Credentials, "token" | "commander"> = {}): Promise<unknown> {
 	try {
-		const response = await fetch(path, {
+		const response = await fetch(forCommander(path, commander), {
 			signal,
 			method: body ? "POST" : "GET",
 			mode: "same-origin",
@@ -77,7 +78,7 @@ export async function runSearch({ path, body }: SearchRequest, signal: AbortSign
 
 /** The names that a filter of the API knows. */
 export async function listTerms(vocabulary: string, signal: AbortSignal, token?: string): Promise<readonly string[]> {
-	const payload = await runSearch({ path: "/v1/dashboard/search/galaxy/terms", body: { vocabulary } }, signal, token);
+	const payload = await runSearch({ path: "/v1/dashboard/search/galaxy/terms", body: { vocabulary } }, signal, { token });
 	const terms = (payload as { terms?: unknown } | null)?.terms;
 	return Array.isArray(terms) ? terms.filter(term => typeof term === "string") : [];
 }

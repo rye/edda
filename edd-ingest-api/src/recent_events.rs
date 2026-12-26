@@ -61,7 +61,7 @@ async fn page(
 		Err(code) => return error(StatusCode::BAD_REQUEST, code),
 	};
 	let hub = app.hub.clone();
-	match store_reads::offload(&app, move || {
+	match store_reads::offload(&app.read_slots, move || {
 		hub.recent_page(after, &types, limit)
 			.map_err(|code| failure::fail(failure::FailureKind::Unavailable, code))
 	})

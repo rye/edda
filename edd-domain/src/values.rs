@@ -145,6 +145,7 @@ macro_rules! opaque_id {
             }
             pub fn as_str(&self)->&str {&self.0}
         }
+        impl std::str::FromStr for $name {type Err=anyhow::Error; fn from_str(value:&str)->Result<Self> {Self::new(value)} }
         impl TryFrom<String> for $name {type Error=anyhow::Error; fn try_from(value:String)->Result<Self> {Self::new(value)} }
         impl From<$name> for String {fn from(value:$name)->Self {value.0} }
     )+};

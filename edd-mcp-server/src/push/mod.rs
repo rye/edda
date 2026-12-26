@@ -380,7 +380,12 @@ async fn follow(bridge: &Bridge, push: &Push) {
 async fn read_stream(bridge: &Bridge, push: &Push) -> Result<()> {
 	let connect = tokio::time::Instant::now() + Duration::from_secs(10);
 	let url = bridge.base.join("/v1/commander/events")?;
+	// One response, one commander: a restarted API may have another.
+	let bridge = bridge.anew();
 	let mut response = bridge.connect_events(url, connect).await?;
+	if let Some(commander) = bridge.commander.answered() {
+		push.store().follow(commander)?;
+	}
 	let mut decoder = sse::Decoder::default();
 	let mut last_event = None::<Instant>;
 	// The stream sends keepalives, so silence means a dead connection.

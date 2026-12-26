@@ -33,5 +33,9 @@ pub(super) async fn json_body(response: Response) -> Value {
 
 /// The routes of the API and the dashboard, with a shared-secret dashboard.
 pub(super) fn routes(app: &App, galaxy: Option<GalaxyReader>) -> Router {
-	api_router(app.clone(), galaxy.clone()).merge(dashboard::router(app.clone(), None, galaxy))
+	api_router(&app.clone().into(), galaxy.clone()).merge(dashboard::router(
+		app.clone(),
+		None,
+		galaxy,
+	))
 }

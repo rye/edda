@@ -334,6 +334,12 @@ export class FeedHttpError extends Error {
 	}
 }
 
+/** The path of a commander's data. The API answers for its only commander if none is named. */
+export function forCommander(path: string, commander?: string) {
+	return commander === undefined ? path
+		: `${path}${path.includes("?") ? "&" : "?"}commander=${encodeURIComponent(commander)}`;
+}
+
 export async function readJson<T>(path: string, signal: AbortSignal, token?: string, stringKeys?: ReadonlySet<string>): Promise<T> {
 	const response = await fetch(path, {
 		signal,
@@ -382,6 +388,8 @@ export async function expandCoverageGrids(feed: CoverageFeed) {
 
 export interface Credentials {
 	token?: string;
+	/** The chosen commander, if the API has several. */
+	commander?: string;
 	revision: number;
 	onRefused?: () => void;
 	/** False for a signed-in user who is not an administrator. */

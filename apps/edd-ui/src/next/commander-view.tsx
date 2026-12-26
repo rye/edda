@@ -3,7 +3,7 @@ import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { journalContext, SharedVoice } from "./events";
 import { validAddress } from "./explorer/url-state";
-import { FeedHttpError, ReaderRefused, readJson, time, type Numeric } from "./feeds";
+import { FeedHttpError, forCommander, ReaderRefused, readJson, time, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
 import { heldFor, UnsoldData, unsoldDataPath, unsoldStringKeys, type UnsoldDataView } from "./unsold-data";
 
@@ -330,7 +330,7 @@ function failure(name: keyof Payloads, error: unknown) {
 }
 
 function useCommander() {
-	const { token, onRefused } = useContext(sessionContext);
+	const { token, commander, onRefused } = useContext(sessionContext);
 	const subscribe = useContext(journalContext);
 	const [results, setResults] = useState<Results>({});
 	useEffect(() => {
@@ -352,7 +352,7 @@ function useCommander() {
 			const { signal } = controller;
 			await Promise.all(sections.map(async ([name]) => {
 				try {
-					const data = await readJson<Payloads[typeof name]>(paths[name], signal, token, keys(name));
+					const data = await readJson<Payloads[typeof name]>(forCommander(paths[name], commander), signal, token, keys(name));
 					if (visible() && !signal.aborted) {
 						setResults(previous => ({
 							...previous,
@@ -394,7 +394,7 @@ function useCommander() {
 			unsubscribe();
 			document.removeEventListener("visibilitychange", visibilityChanged);
 		};
-	}, [token, onRefused, subscribe]);
+	}, [token, commander, onRefused, subscribe]);
 	return results;
 }
 

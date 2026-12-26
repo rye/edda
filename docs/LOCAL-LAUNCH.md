@@ -102,7 +102,7 @@ The same file can contain connection defaults shared by the following apps.
 
 | Connection table | Fields | Consumers |
 | --- | --- | --- |
-| `[reader]` | `server`, `token_file`, `allow_insecure_http` | MCP, events, catalog CLI commander-center search, Bun UI |
+| `[reader]` | `server`, `token_file`, `allow_insecure_http`, `commander` ([which to ask about](COMMANDERS.md)) | MCP, events, catalog CLI commander-center search, Bun UI |
 | `[catalog]` | `database`, `user` | MCP's restricted public catalog login |
 | `[demand]` | `server`, `token_file`, `namespace`, `allow_loopback_http` | MCP's optional demand endpoint |
 | `[management]` | `database` | Catalog CLI's dedicated management database |

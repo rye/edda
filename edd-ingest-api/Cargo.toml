@@ -39,6 +39,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tower = { version = "0.5", features = ["util"] }
 uuid.workspace = true
 reqwest.workspace = true
 getrandom = "0.4"
@@ -50,7 +51,6 @@ zeromq = "0.6"
 edd-collector = { path = "../edd-collector" }
 edd-test-support = { path = "../edd-test-support" }
 tempfile = "3"
-tower = { version = "0.5", features = ["util"] }
 tokio-tungstenite = "0.29"
 
 [target.'cfg(unix)'.dev-dependencies]

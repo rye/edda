@@ -703,6 +703,7 @@ async fn one_server_lists_tools_and_events() {
 		token: crate::test_token("reader"),
 		http: reqwest::Client::new(),
 		slots: Arc::new(tokio::sync::Semaphore::new(1)),
+		commander: crate::commander::Choice::default(),
 		catalog: None,
 		hydration: None,
 		push: Some(Arc::clone(&push)),
@@ -784,4 +785,40 @@ async fn one_server_lists_tools_and_events() {
 	.await;
 	assert!(noted.to_string().contains("Remember this"));
 	drop(running);
+}
+
+#[test]
+fn one_directory_keeps_to_one_commander() {
+	let mut fixture = Fixture::new();
+	let directory = tempfile::tempdir().unwrap();
+	let bridge = |fixture: &Fixture, id: Option<&str>| Bridge {
+		base: "http://127.0.0.1:1".parse().unwrap(),
+		token: crate::test_token("reader"),
+		http: reqwest::Client::new(),
+		slots: Arc::new(tokio::sync::Semaphore::new(1)),
+		commander: crate::commander::Choice::new(id.map(|id| id.parse().unwrap())),
+		catalog: None,
+		hydration: None,
+		push: Some(Arc::new(
+			Push::with_sender(directory.path(), None, fixture.sender(), Duration::ZERO).unwrap(),
+		)),
+	};
+	// Nothing says yet whose objective and notes these are.
+	bridge(&fixture, None).push().unwrap();
+	assert!(bridge(&fixture, Some("one")).push().is_err());
+	let known = bridge(&fixture, Some("one"));
+	known.push.as_ref().unwrap().store().follow("one").unwrap();
+	known.push().unwrap();
+	assert_eq!(known.commander.answered(), Some("one"));
+	let other = Bridge {
+		commander: crate::commander::Choice::new(Some("two".parse().unwrap())),
+		..known
+	};
+	assert!(other.push().is_err());
+
+	fixture.push().store().follow("one").unwrap();
+	fixture.restart(10);
+	fixture.push().store().follow("one").unwrap();
+	let refused = fixture.push().store().follow("two").unwrap_err();
+	assert!(refused.to_string().contains("belongs to commander one"));
 }

@@ -35,7 +35,7 @@ fn depot_router(temp: &Temp, galaxy: Option<crate::database::GalaxyReader>) -> R
 		hub: Hub::new(2),
 		shutdown,
 	};
-	routes(temp.0.join("companion"), app, galaxy).unwrap()
+	routes(temp.0.join("companion"), &app, galaxy).unwrap()
 }
 
 async fn upload_market(router: &Router) {

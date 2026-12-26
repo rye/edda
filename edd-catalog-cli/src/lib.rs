@@ -25,6 +25,7 @@ const CONNECTION: edd_config::Bindings<'static> = edd_config::Bindings {
 			edd_config::READER_SERVER.with_flag("commander-server"),
 			edd_config::READER_TOKEN,
 			edd_config::READER_HTTP,
+			edd_config::READER_COMMANDER,
 		],
 		opt_out_flag: "center-file",
 	}),
@@ -134,6 +135,10 @@ enum Command {
 		commander_server: Option<String>,
 		#[arg(long, requires = "commander_server")]
 		token_file: Option<PathBuf>,
+		/// ID of the commander whose position is the center. Needed only if the
+		/// server has several.
+		#[arg(long, requires = "commander_server")]
+		commander: Option<String>,
 		/// Explicit trusted-LAN development opt-in; otherwise HTTPS is required.
 		#[arg(long, requires = "commander_server")]
 		allow_insecure_http: bool,
@@ -227,7 +232,11 @@ fn read_center(path: &PathBuf) -> Result<(PositionLy, Value)> {
 	center_file_value(&v, now())
 }
 
-fn commander_endpoint(server: &str, allow_http: bool) -> Result<reqwest::Url> {
+fn commander_endpoint(
+	server: &str,
+	commander: Option<&str>,
+	allow_http: bool,
+) -> Result<reqwest::Url> {
 	let server =
 		edd_reader_client::server_url(server, allow_http).map_err(|error| match error {
 			ServerUrlError::Parse(error) => {
@@ -240,17 +249,22 @@ fn commander_endpoint(server: &str, allow_http: bool) -> Result<reqwest::Url> {
 				"commander server requires HTTPS; trusted-LAN HTTP needs --allow-insecure-http"
 			),
 		})?;
-	server
+	let mut endpoint = server
 		.join("/v1/commander/context")
-		.context("invalid commander endpoint")
+		.context("invalid commander endpoint")?;
+	if let Some(id) = commander {
+		endpoint.query_pairs_mut().append_pair("commander", id);
+	}
+	Ok(endpoint)
 }
 
 async fn fetch_center(
 	server: &str,
+	commander: Option<&str>,
 	token_file: &Path,
 	allow_http: bool,
 ) -> Result<(PositionLy, Value)> {
-	let endpoint = commander_endpoint(server, allow_http)?;
+	let endpoint = commander_endpoint(server, commander, allow_http)?;
 	let token = edd_reader_client::read_token_file(token_file).map_err(|error| match error {
 		TokenFileError::Open(error) => {
 			anyhow::Error::new(error).context("cannot read commander token file")
@@ -365,9 +379,17 @@ async fn get_system(
 	edd_catalog::read::read_system(db, &selector, limit).await
 }
 
+async fn get_body(db: &mut PgConnection, system: &str, game_body_id: u64) -> Result<Value> {
+	let selector = edd_catalog::read::SystemSelector::Address {
+		system_address: system.parse()?,
+	};
+	edd_catalog::read::read_body(db, &selector, edd_domain::GameBodyId(game_body_id)).await
+}
+
 async fn search_center(
 	center_file: Option<PathBuf>,
 	commander_server: Option<&str>,
+	commander: Option<&str>,
 	token_file: Option<PathBuf>,
 	allow_insecure_http: bool,
 ) -> Result<(PositionLy, Value)> {
@@ -376,6 +398,7 @@ async fn search_center(
 	} else {
 		fetch_center(
 			commander_server.context("choose a center source")?,
+			commander,
 			&token_file.context("--commander-server requires --token-file")?,
 			allow_insecure_http,
 		)
@@ -427,16 +450,7 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		Command::GetBody {
 			system_address,
 			game_body_id,
-		} => {
-			edd_catalog::read::read_body(
-				db,
-				&edd_catalog::read::SystemSelector::Address {
-					system_address: system_address.parse()?,
-				},
-				edd_domain::GameBodyId(game_body_id),
-			)
-			.await?
-		}
+		} => get_body(db, &system_address, game_body_id).await?,
 		Command::SelectPosition {
 			system_address,
 			artifact_key,
@@ -480,6 +494,7 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		Command::Search {
 			center_file,
 			commander_server,
+			commander,
 			token_file,
 			allow_insecure_http,
 			radius_ly,
@@ -490,6 +505,7 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			let (center, context) = search_center(
 				center_file,
 				commander_server.as_deref(),
+				commander.as_deref(),
 				token_file,
 				allow_insecure_http,
 			)
@@ -606,11 +622,11 @@ mod tests {
 
 	#[test]
 	fn center_sources_and_transport_policy_are_explicit() {
-		commander_endpoint("http://127.0.0.1:8733", false).unwrap_err();
-		commander_endpoint("http://user:secret@127.0.0.1:8733", true).unwrap_err();
-		commander_endpoint("https://example.test?token=secret", false).unwrap_err();
+		commander_endpoint("http://127.0.0.1:8733", None, false).unwrap_err();
+		commander_endpoint("http://user:secret@127.0.0.1:8733", None, true).unwrap_err();
+		commander_endpoint("https://example.test?token=secret", None, false).unwrap_err();
 		assert_eq!(
-			commander_endpoint("http://127.0.0.1:8733", true)
+			commander_endpoint("http://127.0.0.1:8733", None, true)
 				.unwrap()
 				.path(),
 			"/v1/commander/context"
@@ -705,7 +721,7 @@ mod tests {
 		let token = Token::new();
 		let (server, task) =
 			mock_response(serde_json::to_vec(&location()).unwrap(), "200 OK").await;
-		let (center, metadata) = fetch_center(&server, &token.0, true).await.unwrap();
+		let (center, metadata) = fetch_center(&server, None, &token.0, true).await.unwrap();
 		task.await.unwrap();
 		assert_eq!(center.y, -2.0);
 		assert_eq!(metadata["kind"], "commander_api");
@@ -718,7 +734,7 @@ mod tests {
 		let token = Token::new();
 		let (server, task) =
 			mock_response(b"private server error body".to_vec(), "401 Unauthorized").await;
-		let error = fetch_center(&server, &token.0, true)
+		let error = fetch_center(&server, None, &token.0, true)
 			.await
 			.unwrap_err()
 			.to_string();
@@ -728,7 +744,9 @@ mod tests {
 			!error.contains("private server error body") && !error.contains("synthetic-test-token")
 		);
 		let (server, task) = mock_response(vec![b'x'; MAX_CONTEXT_BYTES + 1], "200 OK").await;
-		let error = fetch_center(&server, &token.0, true).await.unwrap_err();
+		let error = fetch_center(&server, None, &token.0, true)
+			.await
+			.unwrap_err();
 		assert!(error.to_string().contains("exceeds limit"), "{error:#}");
 		task.await.unwrap();
 	}

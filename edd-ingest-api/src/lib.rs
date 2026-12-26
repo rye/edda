@@ -2,6 +2,7 @@
 mod analyzed_organics;
 mod announcements;
 mod application;
+mod commanders;
 mod companion;
 mod construction;
 mod construction_haul;
@@ -44,7 +45,9 @@ use application::{App, StoreAuthority};
 use credentials::{Credential, Credentials};
 use edd_events::valid_event_type;
 use legacy::Store;
-use routes::{ingest, router};
+use routes::ingest;
+#[cfg(test)]
+use routes::router;
 use serde_json::Value;
 pub use startup::Settings;
 use std::time::{SystemTime, UNIX_EPOCH};

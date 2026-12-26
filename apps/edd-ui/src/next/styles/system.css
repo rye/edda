@@ -9,6 +9,11 @@
 	position: absolute; inset-inline-end: .55rem; top: 50%; transform: translateY(-50%);
 	padding: .08rem .35rem; border: 1px solid var(--line); border-radius: .25rem; pointer-events: none;
 }
+/* Without a keyboard there is nothing to press. */
+@media (hover: none) and (pointer: coarse) {
+	.system-search-field kbd { display: none; }
+	.system-search-field:has(kbd) input { padding-inline-end: .85rem; }
+}
 .system-search-popover {
 	position: absolute; z-index: 20; inset-inline-end: 0; top: calc(100% + .45rem);
 	width: min(29rem, calc(100vw - 2rem)); background: var(--panel);

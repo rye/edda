@@ -5,22 +5,6 @@
 }
 .explorer[data-fullscreen=filled] { position: fixed; inset: 0; z-index: 50; }
 .explorer:fullscreen { width: 100%; height: 100%; }
-.explorer-toolbar {
-	display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; padding: .45rem 1rem;
-	background: var(--raised); border-bottom: 1px solid var(--line); font-size: .85rem;
-}
-.explorer-controls { display: contents; }
-.explorer-toolbar label { display: inline-flex; align-items: center; gap: .4rem; }
-.explorer-toolbar button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.explorer-toolbar .system-search { flex: 1 1 13rem; max-width: 22rem; margin-inline-start: auto; }
-.explorer-toolbar .system-search-field input { padding-block: .35rem; }
-.explorer-segments { display: inline-flex; }
-.explorer-segments button { min-width: 2.6rem; }
-.explorer-segments button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
-.explorer-segments button:last-child { border-start-start-radius: 0; border-end-start-radius: 0; border-inline-start: 0; }
-.explorer-segments button:not(:first-child, :last-child) { border-radius: 0; border-inline-start: 0; }
-.explorer-age input { width: 8rem; }
-.explorer-age output { display: inline-block; min-width: 6.2rem; font-variant-numeric: tabular-nums; }
 .explorer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .explorer-stage > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .explorer-map { touch-action: none; cursor: grab; }
@@ -90,11 +74,8 @@
 	.explorer-legend { display: none; }
 	.explorer-status { flex-wrap: wrap; padding-inline: .6rem; }
 	.explorer-status .readout:first-child { display: none; }
-	/* The controls scroll sideways in one row, below the search. */
-	.explorer-toolbar { padding-inline: .6rem; }
-	.explorer-toolbar .system-search { order: -1; flex-basis: 100%; max-width: none; margin-inline-start: 0; }
-	.explorer-controls { display: flex; align-items: center; gap: .6rem; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-	.explorer-controls > * { flex: none; }
+	/* The scale beside it says how far away the camera is. */
+	.explorer-distance { display: none; }
 }
 
 .explorer-performance { display: grid; gap: .75rem; font-size: .85rem; font-variant-numeric: tabular-nums; }

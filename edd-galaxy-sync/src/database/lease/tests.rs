@@ -55,12 +55,6 @@ async fn only_the_lease_holder_takes_fresh_requests_once() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edd_galaxy::migrate(&mut db).await?;
-	assert!(!requests::accepts_requests(&mut db).await?);
-	sqlx::raw_sql(include_str!(
-		"../../../../ops/galaxy-import/spansh-requests.sql"
-	))
-	.execute(&mut db)
-	.await?;
 	assert!(requests::accepts_requests(&mut db).await?);
 	let owner = Fence::acquire(&mut db, "test-owner").await?.unwrap();
 	sqlx::query(
@@ -93,11 +87,6 @@ async fn a_second_holder_with_only_grants_ends_the_requests_of_the_first() -> Re
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edd_galaxy::migrate(&mut db).await?;
-	sqlx::raw_sql(include_str!(
-		"../../../../ops/galaxy-import/spansh-requests.sql"
-	))
-	.execute(&mut db)
-	.await?;
 	let first = Fence::acquire(&mut db, "fixture-first").await?.unwrap();
 	sqlx::query("UPDATE edda_galaxy.spansh_request SET requested_at = now() WHERE tier = 'day'")
 		.execute(&mut db)

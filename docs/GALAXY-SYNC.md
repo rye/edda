@@ -40,6 +40,11 @@ program. Run it as the owner of the schemas, after each upgrade and before the n
 programs start. It can be repeated. `run-maintain.sh` and `run-import.sh` run it at
 every start. Importers, maintenance and workers do not change a schema themselves.
 
+Programs of the installed version can keep running meanwhile, and also start again
+afterwards. `migrate` of a version that has 0093 leaves a schema alone that a newer one
+has updated. With `--dashboard-login`, it also lets a login
+[ask for Spansh dumps](../apps/edd-ui/README.md#who-can-request).
+
 Migration 0085 replaced the migrations of `edda_galaxy` before it. On a database
 that has those, `migrate` compares the schema with what 0085 creates, records
 version 85 and changes nothing else. Programs from before 0085 then refuse the
@@ -47,6 +52,16 @@ database, so update all of them. To go back to such a program, run:
 
 ```sql
 DELETE FROM edda_galaxy.migration WHERE version = 85;
+```
+
+Services from before 0093 run and start as before on a schema that has it. Their
+`migrate` refuses it, and `run-maintain.sh` runs that at every start. To go back to
+such a version there, run:
+
+```sql
+DROP TABLE edda_galaxy.spansh_request;
+DELETE FROM edda_galaxy.migration WHERE version = 93;
+ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;
 ```
 
 A database that still has the tables that `galaxy` replaced, such as

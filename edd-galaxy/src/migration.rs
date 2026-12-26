@@ -5,6 +5,13 @@ use sqlx::{Connection, PgConnection};
 
 const VERSION: i32 = 85;
 const SQL: &str = include_str!("../../migrations/0085_galaxy_operations.sql");
+/// Applied after [`SQL`], in order. An applied file is never edited. Programs from before
+/// it have to work with the schema after it: what only they use goes in a later release.
+/// If that is impossible, the migration sets its `is_breaking` in the ledger.
+const LATER: [(i32, &str); 1] = [(
+	93,
+	include_str!("../../migrations/0093_spansh_requests.sql"),
+)];
 /// The migration that dropped the tables of the earlier layout.
 const DROPPED: i32 = 82;
 const SCHEMA: &str = "edda_galaxy";
@@ -12,7 +19,8 @@ const SCHEMA: &str = "edda_galaxy";
 /// earlier build with them.
 const EXPECTED: &str = "edd_galaxy_expected";
 
-/// Creates the `edda_galaxy` schema, or checks that it is as it was created.
+/// Creates the `edda_galaxy` schema, or checks it and adds what is new. Programs that use
+/// the schema can keep running. If a newer program has updated it, nothing is changed.
 ///
 /// # Errors
 /// Returns an error if the schema is not one that this created or can take over,
@@ -42,40 +50,80 @@ pub async fn migrate(db: &mut PgConnection) -> Result<()> {
 		ledger || !schema,
 		"untracked galaxy schema; refusing to adopt existing objects"
 	);
-	if !schema {
+	// Requests of running programs would queue behind a statement that waits for a table.
+	sqlx::raw_sql("SET LOCAL lock_timeout = '5s'")
+		.execute(&mut *tx)
+		.await?;
+	if schema {
+		check(&mut tx).await?;
+	} else {
 		sqlx::raw_sql(SQL).execute(&mut *tx).await?;
 		let shape = shape(&mut tx, SCHEMA).await?;
-		record(&mut tx, &shape).await?;
-		return Ok(tx.commit().await?);
+		record(&mut tx, VERSION, SQL, &shape).await?;
 	}
-	let versions: Vec<i32> = sqlx::query_scalar("SELECT version FROM edda_galaxy.migration")
-		.fetch_all(&mut *tx)
-		.await?;
+	for (version, sql) in LATER {
+		let applied: Option<String> =
+			sqlx::query_scalar("SELECT checksum FROM edda_galaxy.migration WHERE version = $1")
+				.bind(version)
+				.fetch_optional(&mut *tx)
+				.await?;
+		if let Some(applied) = applied {
+			ensure!(applied == checksum(sql), "galaxy migration checksum drift");
+		} else {
+			sqlx::raw_sql(sql)
+				.execute(&mut *tx)
+				.await
+				.with_context(|| format!("galaxy migration {version} failed"))?;
+			record(&mut tx, version, sql, &Value::Null).await?;
+		}
+	}
+	tx.commit().await?;
+	Ok(())
+}
+
+/// Whether this program can use the schema that it found.
+async fn check(db: &mut PgConnection) -> Result<()> {
+	// The first versions of the ledger don't have the last column.
+	let applied: Vec<(i32, bool)> = sqlx::query_as(
+		"SELECT version, coalesce((to_jsonb(m)->>'is_breaking')::boolean, false)
+		FROM edda_galaxy.migration m",
+	)
+	.fetch_all(&mut *db)
+	.await?;
+	let contains = |wanted: i32| applied.iter().any(|(version, _)| *version == wanted);
+	let latest = LATER.last().map_or(VERSION, |(version, _)| *version);
+	let newer: Vec<_> = applied
+		.iter()
+		.filter(|(version, _)| *version > latest)
+		.collect();
 	ensure!(
-		versions.iter().all(|version| *version <= VERSION),
-		"a newer program set up the edda_galaxy schema"
+		newer.iter().all(|(_, is_breaking)| !is_breaking),
+		"a newer program changed the edda_galaxy schema in a way that this one can't use"
 	);
-	let found = shape(&mut tx, SCHEMA).await?;
-	if versions.contains(&VERSION) {
+	let found = shape(db, SCHEMA).await?;
+	if contains(VERSION) {
 		let (checksum, recorded): (String, Value) =
 			sqlx::query_as("SELECT checksum, shape FROM edda_galaxy.migration WHERE version = $1")
 				.bind(VERSION)
-				.fetch_one(&mut *tx)
+				.fetch_one(&mut *db)
 				.await?;
 		ensure!(
-			checksum == self::checksum(),
+			checksum == self::checksum(SQL),
 			"galaxy migration checksum drift"
 		);
-		ensure!(recorded == found, "galaxy schema drift");
-	} else {
-		ensure!(versions.contains(&DROPPED), "unknown galaxy migration");
+		// Only the newer program knows what it added.
 		ensure!(
-			expected(&mut tx).await? == found,
+			!newer.is_empty() || recorded == found,
+			"galaxy schema drift"
+		);
+	} else {
+		ensure!(contains(DROPPED), "unknown galaxy migration");
+		ensure!(
+			expected(db).await? == found,
 			"the edda_galaxy schema differs from what its migrations create"
 		);
-		record(&mut tx, &found).await?;
+		record(db, VERSION, SQL, &found).await?;
 	}
-	tx.commit().await?;
 	Ok(())
 }
 
@@ -98,16 +146,16 @@ async fn shape(db: &mut PgConnection, schema: &str) -> Result<Value> {
 		.await?)
 }
 
-async fn record(db: &mut PgConnection, shape: &Value) -> Result<()> {
+async fn record(db: &mut PgConnection, version: i32, sql: &str, shape: &Value) -> Result<()> {
 	sqlx::query("INSERT INTO edda_galaxy.migration (version, checksum, shape) VALUES ($1, $2, $3)")
-		.bind(VERSION)
-		.bind(checksum())
+		.bind(version)
+		.bind(checksum(sql))
 		.bind(shape)
 		.execute(db)
 		.await?;
 	Ok(())
 }
 
-fn checksum() -> String {
-	format!("{:x}", Sha256::digest(SQL))
+fn checksum(sql: &str) -> String {
+	format!("{:x}", Sha256::digest(sql))
 }

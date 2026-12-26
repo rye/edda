@@ -26,12 +26,7 @@ pub use storage_descriptions::{index_description, table_description};
 /// # Errors
 /// Returns an error if the role has unsafe privileges or a database command fails.
 pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
-	let safe: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))").bind(role).fetch_one(&mut *db).await?;
-	ensure!(
-		safe,
-		"reader must be an existing restricted PostgreSQL role"
-	);
-	let quoted = format!("\"{}\"", role.replace('"', "\"\""));
+	let quoted = restricted(db, role).await?;
 	// A database can have only one of the schemas.
 	let tables: Vec<String> = sqlx::query_scalar(
 		"SELECT c.oid::regclass::text FROM pg_class AS c JOIN pg_namespace AS n ON n.oid=c.relnamespace
@@ -54,4 +49,39 @@ pub async fn grant_reader(db: &mut PgConnection, role: &str) -> Result<()> {
 	.execute(db)
 	.await?;
 	Ok(())
+}
+
+/// Lets the login that serves the dashboard read the reports, and ask for a Spansh dump.
+/// It must not be the login of the galaxy search, which refuses to run with one that can
+/// write.
+///
+/// # Errors
+/// Returns an error if the role has unsafe privileges or a database command fails.
+pub async fn grant_dashboard(db: &mut PgConnection, role: &str) -> Result<()> {
+	let role = restricted(db, role).await?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+		"GRANT USAGE ON SCHEMA edda_galaxy TO {role};
+		GRANT SELECT ON edda_galaxy.coverage_snapshot, edda_galaxy.eddn_recent_outcome,
+			edda_galaxy.eddn_worker_status, edda_galaxy.explorer_generation,
+			edda_galaxy.explorer_tile, edda_galaxy.import_progress,
+			edda_galaxy.maintenance_status, edda_galaxy.query_collector_status,
+			edda_galaxy.query_component, edda_galaxy.query_finding, edda_galaxy.query_statement,
+			edda_galaxy.query_window, edda_galaxy.query_window_summary,
+			edda_galaxy.spansh_request, edda_galaxy.write_timing TO {role};
+		GRANT SELECT (holder, expires_at) ON edda_galaxy.maintenance_lease TO {role};
+		GRANT UPDATE (requested_at) ON edda_galaxy.spansh_request TO {role};"
+	)))
+	.execute(db)
+	.await?;
+	Ok(())
+}
+
+/// The quoted name of a role that has no power over the server.
+async fn restricted(db: &mut PgConnection, role: &str) -> Result<String> {
+	let safe: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$1 AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls))").bind(role).fetch_one(&mut *db).await?;
+	ensure!(
+		safe,
+		"{role} must be an existing restricted PostgreSQL role"
+	);
+	Ok(format!("\"{}\"", role.replace('"', "\"\"")))
 }

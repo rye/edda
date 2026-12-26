@@ -47,7 +47,8 @@ step 4 restarts something.
    ```
 
    Don't use the login that searches the galaxy (`galaxy_user`). That one may only
-   read, and the API refuses it once it can change accounts.
+   read, and the API refuses it once it can change accounts. The dashboard's login
+   (`dashboard_maintenance_user`) can be the same as this one.
 
    If PostgreSQL lets local users in by their system name (`peer`), let the API's
    system user be this login too. Put the first line above the other `local` lines of

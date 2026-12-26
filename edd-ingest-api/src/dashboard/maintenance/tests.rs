@@ -166,12 +166,14 @@ async fn a_request_needs_a_worker_with_a_current_lease() -> anyhow::Result<()> {
 	edd_galaxy::migrate(&mut db).await?;
 	let pool = sqlx::PgPool::connect_with(cluster_database.options()).await?;
 	let database = DashboardDatabase::from(pool.clone());
-	assert!(!database.request_spansh("week").await?, "no request table");
-	sqlx::raw_sql(include_str!(
-		"../../../../ops/galaxy-import/spansh-requests.sql"
-	))
-	.execute(&mut db)
-	.await?;
+	// A database that an older program set up.
+	for (table, name) in [("spansh_request", "hidden"), ("hidden", "spansh_request")] {
+		let rename = format!("ALTER TABLE edda_galaxy.{table} RENAME TO {name}");
+		sqlx::raw_sql(sqlx::AssertSqlSafe(rename))
+			.execute(&mut db)
+			.await?;
+		assert!(!database.request_spansh("week").await?, "{name}");
+	}
 	assert!(
 		!database.request_spansh("day").await?,
 		"no scheduled worker"
@@ -230,6 +232,13 @@ async fn a_request_needs_a_worker_with_a_current_lease() -> anyhow::Result<()> {
 			.get("spansh_requests")
 			.is_none()
 	);
+	edd_galaxy::grant_dashboard(&mut db, "sync_dashboard").await?;
+	let feed = reader.feed(Feed::Progress).await?;
+	assert!(feed.get("spansh_requests").is_some());
+	for feed in [Feed::Coverage, Feed::WriteTiming] {
+		reader.feed(feed).await?;
+	}
+	reader.storage().await?;
 	reader_pool.close().await;
 	assert!(!database.request_spansh("day").await?, "duplicate request");
 	assert!(database.request_spansh("week").await?);

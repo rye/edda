@@ -158,6 +158,16 @@ async fn galaxy_and_accounts_share_a_database_but_not_a_login() -> Result<()> {
 		refused.is_some(),
 		"a login that can write searched the galaxy"
 	);
+
+	// The dashboard asks for dumps, so it can share the login of the accounts only.
+	edd_galaxy::grant_dashboard(&mut db, accounts).await?;
+	connect(reader)?.unwrap().acquire().await?;
+	edd_galaxy::grant_dashboard(&mut db, reader).await?;
+	let refused = connect(reader)?.unwrap().acquire().await.err();
+	assert!(
+		refused.is_some(),
+		"a login that asks for dumps searched the galaxy"
+	);
 	Ok(())
 }
 

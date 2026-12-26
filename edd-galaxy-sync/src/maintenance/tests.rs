@@ -586,11 +586,6 @@ mod postgres {
 		let mut pg = IsolatedPostgres::start().await?;
 		let mut fixture = Fixture::start(&pg).await?;
 		let root = fixture.root().to_owned();
-		sqlx::raw_sql(include_str!(
-			"../../../ops/galaxy-import/spansh-requests.sql"
-		))
-		.execute(&mut fixture.db)
-		.await?;
 		// A worker died in the middle of this one.
 		sqlx::query(
 			"UPDATE edda_galaxy.spansh_request SET outcome = 'running',

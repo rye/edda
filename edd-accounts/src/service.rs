@@ -6,6 +6,7 @@ use crate::{
 		Database, Link, NewPasskey, NewSession, PasskeyRow, Purpose, SESSION_SECONDS, SessionInfo,
 		SessionRow,
 	},
+	device::Devices,
 	failure::Failure,
 	live::{Guard, Live},
 	mail::Mailer,
@@ -23,7 +24,10 @@ use tokio::sync::watch;
 use uuid::Uuid;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
+mod collectors;
 mod links;
+
+pub use collectors::{AddedCommander, Collector, Decision, Report};
 
 /// `__Host-` makes browsers refuse the cookie unless it is secure, and never
 /// send it to another host.
@@ -39,6 +43,7 @@ struct Inner {
 	sites: Sites,
 	mailer: Option<Mailer>,
 	ceremonies: Ceremonies,
+	devices: Devices,
 	live: Live,
 }
 
@@ -117,6 +122,7 @@ impl Accounts {
 			sites,
 			mailer,
 			ceremonies: Ceremonies::default(),
+			devices: Devices::default(),
 			live: Live::default(),
 		})))
 	}

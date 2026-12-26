@@ -7,6 +7,8 @@ mod construction;
 mod eddington;
 #[path = "sql_process_support/history_replay.rs"]
 mod history_replay;
+#[path = "sql_process_support/pairing.rs"]
+mod pairing;
 #[path = "sql_process_support/parser_upgrade.rs"]
 mod parser_upgrade;
 #[path = "sql_process_support/several_commanders.rs"]
@@ -295,7 +297,12 @@ impl Fixture {
 		}
 		command.env_clear();
 		if let Some(settings) = &self.settings {
-			command.arg("--config").arg(settings);
+			command
+				.arg("--config")
+				.arg(settings)
+				// For the accounts, which are in the same PostgreSQL.
+				.env("PGHOST", self.cluster.socket_dir())
+				.env("PGPORT", "55432");
 		} else {
 			command.arg("--no-config");
 		}

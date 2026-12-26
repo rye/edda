@@ -1,6 +1,6 @@
 use crate::config::{Args, CommanderSettings};
-use anyhow::{Context, Result, ensure};
-use axum::http::HeaderMap;
+use anyhow::{Context, Result, anyhow, ensure};
+use axum::http::{HeaderMap, HeaderValue};
 use sha2::{Digest, Sha256};
 use std::{fs::File, path::Path};
 mod overlap;
@@ -23,6 +23,8 @@ struct Previous {
 pub(crate) struct Credential {
 	digest: [u8; 32],
 	previous: Option<Previous>,
+	/// For uploads of a paired collector, whose own credential was checked before.
+	paired: Option<[u8; 32]>,
 }
 /// How long a stream may stay open.
 #[derive(Clone)]
@@ -100,6 +102,7 @@ impl Credential {
 		Self {
 			digest: Sha256::digest(secret.as_bytes()).into(),
 			previous: None,
+			paired: None,
 		}
 	}
 	pub(crate) fn authorizes(&self, headers: &HeaderMap) -> bool {
@@ -125,7 +128,10 @@ impl Credential {
 			return None;
 		}
 		let other = Self::new(secret);
-		let current = equal(&self.digest, &other.digest);
+		let current = equal(&self.digest, &other.digest)
+			|| self
+				.paired
+				.is_some_and(|paired| equal(&paired, &other.digest));
 		let previous = self.previous.filter(|previous| {
 			equal(&previous.digest, &other.digest) && previous.expiry.live(unix, monotonic)
 		});
@@ -167,6 +173,35 @@ fn check_secret(audience: &str, secret: &str) -> Result<()> {
 }
 
 impl Credentials {
+	/// Accepts another collector secret, which only this process knows.
+	pub(crate) fn accept_paired(&mut self) -> Result<HeaderValue> {
+		let secret = Self::random()?;
+		let mut header = HeaderValue::from_str(&format!("Bearer {secret}"))?;
+		header.set_sensitive(true);
+		self.collector.paired = Some(Credential::new(&secret).digest);
+		Ok(header)
+	}
+
+	fn random() -> Result<String> {
+		use std::fmt::Write;
+		let mut bytes = [0; 32];
+		getrandom::fill(&mut bytes).map_err(|error| anyhow!("no random numbers: {error}"))?;
+		Ok(bytes.iter().fold(String::new(), |mut text, byte| {
+			let _infallible = write!(text, "{byte:02x}");
+			text
+		}))
+	}
+
+	/// The credentials of a commander that only a paired collector uploads for.
+	pub(crate) fn for_paired(&self) -> Result<Self> {
+		Ok(Self {
+			collector: Credential::new(&Self::random()?),
+			reader: self.reader,
+			interest: None,
+			legacy_shared: false,
+		})
+	}
+
 	/// The credentials of another commander. Its collector uploads only its own
 	/// journal, and the same readers read it.
 	pub(crate) fn for_commander(&self, settings: &CommanderSettings) -> Result<Self> {

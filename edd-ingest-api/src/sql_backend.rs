@@ -101,6 +101,10 @@ impl TryFrom<FenceRow> for Committed {
 }
 
 impl Backend {
+	pub(super) fn stream(&self) -> &str {
+		&self.stream
+	}
+
 	pub(super) async fn committed(self: &Arc<Self>) -> std::result::Result<Committed, Failure> {
 		let permit = Arc::clone(&self.reader_slots)
 			.try_acquire_owned()

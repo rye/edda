@@ -1,23 +1,26 @@
-use crate::{MAX_SPOOL_BYTES, Store};
+use crate::{
+	MAX_SPOOL_BYTES, Store, pairing,
+	sending::{Access, Collector, main_commander},
+	survey::Survey,
+};
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use edd_journal_protocol::BatchReceipt;
 use std::{io::Read, path::PathBuf, time::Duration};
 
 #[cfg(unix)]
-type Interrupt = tokio::signal::unix::Signal;
+pub(crate) type Interrupt = tokio::signal::unix::Signal;
 #[cfg(windows)]
-type Interrupt = tokio::signal::windows::CtrlC;
+pub(crate) type Interrupt = tokio::signal::windows::CtrlC;
 
 #[cfg(unix)]
-fn listen_for_interrupt() -> std::io::Result<Interrupt> {
+pub(crate) fn listen_for_interrupt() -> std::io::Result<Interrupt> {
 	tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
 }
 
 #[cfg(windows)]
-use tokio::signal::windows::ctrl_c as listen_for_interrupt;
+pub(crate) use tokio::signal::windows::ctrl_c as listen_for_interrupt;
 
-fn retry_delay(base_seconds: u64) -> Result<Duration> {
+pub(crate) fn retry_delay(base_seconds: u64) -> Result<Duration> {
 	// Equal jitter avoids both synchronized retries and zero-delay retry storms.
 	let max_millis = base_seconds.clamp(1, 60) * 1000;
 	let minimum = max_millis / 2;
@@ -30,17 +33,30 @@ fn retry_delay(base_seconds: u64) -> Result<Duration> {
 
 #[derive(Parser)]
 #[command(about = "Forward opaque complete Elite Dangerous journal lines to Eddington")]
-struct Args {
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each is a switch of its own on the command line"
+)]
+pub(crate) struct Args {
 	#[arg(long)]
-	server: String,
+	pub(crate) server: String,
 	#[arg(long)]
-	collector_id: String,
+	pub(crate) collector_id: String,
 	#[arg(long)]
-	journal_dir: PathBuf,
+	pub(crate) journal_dir: PathBuf,
 	#[arg(long)]
-	state_dir: PathBuf,
+	pub(crate) state_dir: PathBuf,
+	/// The credential of a collector that isn't paired. Without it, the collector asks
+	/// for a code that a signed-in user approves.
 	#[arg(long)]
-	token_file: PathBuf,
+	pub(crate) token_file: Option<PathBuf>,
+	/// Pair this collector again, then exit. Stop the running collector first.
+	#[arg(long)]
+	pair: bool,
+	/// The Frontier ID of the commander whose journal this state directory has sent so
+	/// far. Pairing needs it only if the journal files don't tell.
+	#[arg(long, value_name = "FRONTIER_ID")]
+	pub(crate) commander: Option<String>,
 	/// Optional additional private-LAN CA certificate PEM. System roots remain enabled.
 	#[arg(long)]
 	ca_file: Option<PathBuf>,
@@ -49,18 +65,18 @@ struct Args {
 	allow_insecure_http: bool,
 	/// Backfill complete lines, drain pending batches, then exit.
 	#[arg(long)]
-	once: bool,
+	pub(crate) once: bool,
 	#[arg(long, default_value_t = 2)]
-	poll_seconds: u64,
+	pub(crate) poll_seconds: u64,
 	/// Captured snapshot budget, 2..64 MiB; one bounded rejection report has a separate allowance.
 	#[arg(long, default_value_t = 16 * 1024 * 1024)]
-	max_spool_bytes: usize,
+	pub(crate) max_spool_bytes: usize,
 	/// Additional JSON basenames in the game journal directory; no paths/globs.
 	#[arg(long, value_delimiter = ',')]
-	companion_files: Vec<String>,
+	pub(crate) companion_files: Vec<String>,
 	/// Disable companion-file sampling for compatibility with an older server.
 	#[arg(long)]
-	no_companion_files: bool,
+	pub(crate) no_companion_files: bool,
 }
 
 fn http_client(args: &Args, server: &reqwest::Url) -> Result<reqwest::Client> {
@@ -133,20 +149,22 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		server.scheme() == "https" || (server.scheme() == "http" && args.allow_insecure_http),
 		"HTTPS required; use --allow-insecure-http only for local development"
 	);
-	let endpoint = server.join("/v1/collector/events")?;
 	// Preserve credential validation before NEW state creation. Existing paused
 	// state is inspected under its lock before credentials, source files or HTTP.
 	let existing = Store::open_if_initialized(&args.state_dir)?;
 	if let Some(store) = &existing
 		&& store.is_paused()
+		&& !args.pair
 	{
-		eprintln!(
-			"collector paused; pending={}; use eddington collector-admin resume",
-			store.state.pending.len()
-		);
+		report_pause(store);
 		return Ok(());
 	}
-	let token = crate::read_credential_file(&args.token_file)?;
+	// Pairing replaces the credential, so it need not be readable.
+	let mut access = if args.pair {
+		Access::Unpaired
+	} else {
+		Access::load(&args)?
+	};
 	let client = http_client(&args, &server)?;
 	let mut store = match existing {
 		Some(store) => store,
@@ -154,306 +172,52 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	};
 	// Also honor a pause committed while credentials were being read for a new
 	// state directory. Enrollment never clears an existing pause.
-	if store.is_paused() {
-		eprintln!(
-			"collector paused; pending={}; use eddington collector-admin resume",
-			store.state.pending.len()
-		);
+	if store.is_paused() && !args.pair {
+		report_pause(&store);
 		return Ok(());
 	}
 	store.enroll(&args.collector_id)?;
 	// Keep SIGINTs received between cancellable operations pending for the next wait.
 	let mut interrupt = listen_for_interrupt().context("register collector interrupt handler")?;
+	if matches!(access, Access::Unpaired) {
+		ensure!(
+			args.pair || !args.once,
+			"the collector isn't paired: run it once with --pair, or set token_file"
+		);
+		// Ask now, and not when the collector runs unattended.
+		let mut survey = Survey::default();
+		survey.update(&args.journal_dir)?;
+		let main = main_commander(&args, &survey, &store)?;
+		let token = tokio::select! {
+			token = pairing::pair(&client, &server, &store.state) => token?,
+			_ = interrupt.recv() => return Ok(()),
+		};
+		pairing::save(&args.state_dir, &token)?;
+		if let Some(main) = main {
+			store.bind(&main)?;
+		}
+		eprintln!("paired; the credential is in the state directory");
+		if args.pair {
+			return Ok(());
+		}
+		access = Access::Paired(token);
+	}
 	eprintln!(
 		"collector ready; stream={}, pending={}",
 		store.state.stream_id,
 		store.state.pending.len()
 	);
 	eprintln!("scanning journal directory for complete lines (up to 256 per capture pass)");
-	run_delivery(
-		&args,
-		&client,
-		&server,
-		&endpoint,
-		&token,
-		&mut store,
-		&mut interrupt,
-	)
-	.await
+	Collector::new(args, client, server, access, store, interrupt)
+		.run()
+		.await
 }
 
-async fn run_delivery(
-	args: &Args,
-	client: &reqwest::Client,
-	server: &reqwest::Url,
-	endpoint: &reqwest::Url,
-	token: &str,
-	store: &mut Store,
-	interrupt: &mut Interrupt,
-) -> Result<()> {
-	let mut retry_seconds = 1;
-	loop {
-		if !args.no_companion_files {
-			match upload_companions(
-				args,
-				client,
-				server,
-				token,
-				store,
-				interrupt,
-				&mut retry_seconds,
-			)
-			.await?
-			{
-				Delivery::Complete => {}
-				Delivery::Interrupted => return Ok(()),
-				Delivery::Retry => {
-					ensure!(
-						!args.once,
-						"companion delivery unavailable; pending snapshot retained"
-					);
-					tokio::select! { () = tokio::time::sleep(retry_delay(retry_seconds)?) => {}, _ = interrupt.recv() => return Ok(()) }
-					retry_seconds = (retry_seconds * 2).min(60);
-					continue;
-				}
-			}
-		}
-		// Drain previously committed input before reading more journal history.
-		let had_pending = !store.state.pending.is_empty();
-		let captured = if had_pending {
-			0
-		} else {
-			store.capture(&args.journal_dir, args.max_spool_bytes)?
-		};
-		if captured > 0 {
-			eprintln!("captured {captured} complete journal lines");
-		}
-		let network_failed = match upload_journal(
-			client,
-			endpoint,
-			token,
-			store,
-			interrupt,
-			args.once,
-			&mut retry_seconds,
-		)
-		.await?
-		{
-			Delivery::Complete => false,
-			Delivery::Interrupted => return Ok(()),
-			Delivery::Retry => true,
-		};
-		if network_failed {
-			tokio::select! {
-				() = tokio::time::sleep(retry_delay(retry_seconds)?) => {},
-				_ = interrupt.recv() => return Ok(()),
-			}
-			retry_seconds = (retry_seconds * 2).min(60);
-			continue;
-		}
-		if captured > 0 || had_pending {
-			continue;
-		} // Continue backfill after draining a bounded spool.
-		if args.once {
-			return Ok(());
-		}
-		tokio::select! {
-			() = tokio::time::sleep(Duration::from_secs(args.poll_seconds)) => {},
-			_ = interrupt.recv() => return Ok(()),
-		}
-	}
-}
-
-enum Delivery {
-	Complete,
-	Retry,
-	Interrupted,
-}
-
-async fn upload_companions(
-	args: &Args,
-	client: &reqwest::Client,
-	server: &reqwest::Url,
-	token: &str,
-	store: &mut Store,
-	interrupt: &mut Interrupt,
-	retry_seconds: &mut u64,
-) -> Result<Delivery> {
-	store.capture_companions(
-		&args.journal_dir,
-		&args.companion_files,
-		args.max_spool_bytes,
-	)?;
-	let snapshots: Vec<_> = store.state.companion_pending.values().cloned().collect();
-	let mut failed = false;
-	for snapshot in snapshots {
-		let result = tokio::select! {
-			result = client.post(server.join("/v1/collector/files")?).bearer_auth(token).json(&snapshot).send() => result,
-			_ = interrupt.recv() => return Ok(Delivery::Interrupted),
-		};
-		match result {
-			Ok(mut response) if response.status().is_success() => {
-				let mut bytes = Vec::new();
-				loop {
-					let chunk = tokio::select! {
-						result = response.chunk() => result,
-						_ = interrupt.recv() => return Ok(Delivery::Interrupted),
-					};
-					let chunk = match chunk {
-						Ok(Some(chunk)) => chunk,
-						Ok(None) => break,
-						Err(_) if args.once => {
-							anyhow::bail!("companion receipt interrupted; snapshot retained")
-						}
-						Err(_) => {
-							failed = true;
-							break;
-						}
-					};
-					ensure!(
-						bytes.len() + chunk.len() <= 4096,
-						"companion receipt too large"
-					);
-					bytes.extend_from_slice(&chunk);
-				}
-				if failed {
-					break;
-				}
-				let receipt: serde_json::Value = serde_json::from_slice(&bytes)?;
-				ensure!(
-					receipt["name"].as_str() == Some(&snapshot.name)
-						&& receipt["sha256"].as_str() == Some(&snapshot.sha256),
-					"invalid companion receipt"
-				);
-				store.acknowledge_companion(&snapshot.name, &snapshot.sha256)?;
-				*retry_seconds = 1;
-				eprintln!("companion delivered: {}", snapshot.name);
-			}
-			Ok(response)
-				if !response.status().is_server_error()
-					&& response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS =>
-			{
-				anyhow::bail!(
-					"companion upload returned {}; pending snapshot retained; upgrade server or use --no-companion-files",
-					response.status()
-				)
-			}
-			_ => {
-				failed = true;
-				break;
-			}
-		}
-	}
-	Ok(if failed {
-		Delivery::Retry
-	} else {
-		Delivery::Complete
-	})
-}
-
-async fn upload_journal(
-	client: &reqwest::Client,
-	endpoint: &reqwest::Url,
-	token: &str,
-	store: &mut Store,
-	interrupt: &mut Interrupt,
-	once: bool,
-	retry_seconds: &mut u64,
-) -> Result<Delivery> {
-	let mut network_failed = false;
-	while let Some(batch) = store.next_batch()? {
-		let payload = serde_json::to_vec(&batch)?;
-		eprintln!(
-			"sending {} journal records; pending={}",
-			batch.records.len(),
-			store.state.pending.len()
-		);
-		let request = client
-			.post(endpoint.clone())
-			.bearer_auth(token)
-			.header(reqwest::header::CONTENT_TYPE, "application/json")
-			.body(payload);
-		let result = tokio::select! {
-			result = request.send() => result,
-			_ = interrupt.recv() => return Ok(Delivery::Interrupted),
-		};
-		let response = match result {
-			Ok(response) => response,
-			Err(error) if once => {
-				return Err(error).context("delivery failed; pending journal lines remain durable");
-			}
-			Err(error) => {
-				eprintln!("delivery unavailable; pending lines retained: {error}");
-				network_failed = true;
-				break;
-			}
-		};
-		let status = response.status();
-		if !status.is_success() {
-			if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-				ensure!(
-					!once,
-					"server returned {status}; pending journal lines remain durable"
-				);
-				eprintln!("server returned {status}; pending lines retained");
-				network_failed = true;
-				break;
-			}
-			anyhow::bail!(
-				"server returned {status}; check enrollment/token/request; pending lines remain durable"
-			);
-		}
-		// Keep response allocation bounded even for a faulty server.
-		let mut response = response;
-		let mut bytes = Vec::new();
-		loop {
-			let chunk = tokio::select! {
-				result = response.chunk() => result,
-				_ = interrupt.recv() => return Ok(Delivery::Interrupted),
-			};
-			let chunk = match chunk {
-				Ok(Some(chunk)) => chunk,
-				Ok(None) => break,
-				Err(_) if once => {
-					anyhow::bail!("receipt interrupted; pending journal lines remain durable")
-				}
-				Err(_) => {
-					eprintln!("receipt unavailable; pending lines retained");
-					network_failed = true;
-					break;
-				}
-			};
-			ensure!(
-				bytes.len() + chunk.len() <= 1024 * 1024,
-				"receipt exceeds 1 MiB; pending lines retained"
-			);
-			bytes.extend_from_slice(&chunk);
-		}
-		if network_failed {
-			break;
-		}
-		let receipt: BatchReceipt =
-			serde_json::from_slice(&bytes).context("invalid receipt; pending lines retained")?;
-		if let Err(error) = store.acknowledge(&batch, &receipt) {
-			if !once && error.is::<crate::NoProgressReceipt>() {
-				eprintln!("receipt made no progress; pending lines retained");
-				network_failed = true;
-				break;
-			}
-			return Err(error);
-		}
-		eprintln!(
-			"delivery durable through sequence {}; pending={}",
-			receipt.received_through,
-			store.state.pending.len()
-		);
-		*retry_seconds = 1;
-	}
-	Ok(if network_failed {
-		Delivery::Retry
-	} else {
-		Delivery::Complete
-	})
+fn report_pause(store: &Store) {
+	eprintln!(
+		"collector paused; pending={}; use eddington collector-admin resume",
+		store.state.pending.len()
+	);
 }
 
 #[cfg(test)]
@@ -475,7 +239,7 @@ mod tests {
 		)?;
 		assert_eq!(args.collector_id, "example-collector");
 		assert_eq!(args.journal_dir, root.join("path/to/journals"));
-		assert_eq!(args.token_file, root.join("path/to/collector.token"));
+		assert_eq!(args.token_file, Some(root.join("path/to/collector.token")));
 		Ok(())
 	}
 

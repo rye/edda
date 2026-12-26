@@ -118,6 +118,29 @@ impl Store {
 		Ok(())
 	}
 
+	/// Keeps this store for one commander from now on.
+	pub(crate) fn bind(&mut self, commander: &str) -> Result<()> {
+		if let Some(own) = &self.state.commander {
+			ensure!(
+				own == commander,
+				"state directory belongs to another commander"
+			);
+			return Ok(());
+		}
+		self.state.commander = Some(commander.into());
+		if let Err(error) = self.persist() {
+			self.state.commander = None;
+			return Err(error);
+		}
+		Ok(())
+	}
+
+	/// How far each journal file is captured.
+	pub(crate) fn captured(&self) -> impl Iterator<Item = (&str, u64)> {
+		let files = self.state.files.iter();
+		files.map(|(name, checkpoint)| (name.as_str(), checkpoint.offset))
+	}
+
 	#[must_use]
 	pub fn state(&self) -> &State {
 		&self.state

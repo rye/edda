@@ -2,8 +2,11 @@
 //! [docs/ACCOUNTS.md](../../docs/ACCOUNTS.md) explains the setup.
 mod ceremony;
 mod cli;
+#[cfg(test)]
+mod collector_tests;
 mod config;
 mod database;
+mod device;
 mod failure;
 #[cfg(test)]
 mod link_tests;
@@ -21,5 +24,6 @@ mod tests;
 pub use cli::run_cli;
 pub use config::Config;
 pub use database::install;
+pub use failure::Failure;
 pub use live::Guard;
-pub use service::{Accounts, Session};
+pub use service::{Accounts, AddedCommander, Collector, Decision, Report, Session};

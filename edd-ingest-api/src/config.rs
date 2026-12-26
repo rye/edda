@@ -98,6 +98,8 @@ pub(crate) struct Args {
 	pub(crate) speak_exploration: bool,
 }
 
+pub(crate) const MAX_COMMANDERS: usize = 16;
+
 /// One table in `[edd-ingest-api.commanders]`, named by the commander's ID: a
 /// commander beside the one that the main settings describe.
 #[derive(Deserialize)]
@@ -172,7 +174,10 @@ pub(crate) fn commanders(
 	args: &Args,
 	others: BTreeMap<String, CommanderSettings>,
 ) -> anyhow::Result<Vec<(CommanderId, CommanderSettings)>> {
-	ensure!(others.len() < 16, "at most 16 commanders are supported");
+	ensure!(
+		others.len() < MAX_COMMANDERS,
+		"at most {MAX_COMMANDERS} commanders are supported"
+	);
 	let mut all = vec![CommanderSettings::main(args)?];
 	for (id, settings) in others {
 		let id = CommanderId::new(id).context("invalid commander ID")?;
@@ -195,6 +200,37 @@ pub(crate) fn commanders(
 		);
 	}
 	Ok(all)
+}
+
+/// The directory of the commanders that paired collectors add. It is beside the first
+/// commander's `data_dir` unless the settings name another one, and never inside a
+/// `data_dir`: a backup takes that whole directory and refuses what it doesn't know.
+pub(crate) fn added_commanders(
+	named: Option<PathBuf>,
+	commanders: &[(CommanderId, CommanderSettings)],
+) -> anyhow::Result<PathBuf> {
+	let root = if let Some(root) = named {
+		root
+	} else {
+		let data = commanders
+			.first()
+			.map(|(_, first)| first.data_dir.as_path());
+		let name = data.and_then(|data| Some((data, data.file_name()?.to_owned())));
+		let (data, mut name) = name.context(
+			"data_dir has no name of its own: set commanders_dir in [edd-ingest-api.accounts]",
+		)?;
+		name.push("-commanders");
+		data.with_file_name(name)
+	};
+	let root = std::path::absolute(root)?;
+	for (id, settings) in commanders {
+		ensure!(
+			!root.starts_with(std::path::absolute(&settings.data_dir)?),
+			"commanders_dir can't be inside the data_dir of commander {}",
+			id.as_str()
+		);
+	}
+	Ok(root)
 }
 
 pub(crate) struct Services {
@@ -238,6 +274,36 @@ mod tests {
 	use super::*;
 	use crate::dashboard::tests::Fixture;
 	use std::{ffi::OsString, fs};
+
+	#[test]
+	fn added_commanders_are_never_inside_an_archive() -> anyhow::Result<()> {
+		let commander = |id: &str, data_dir: &str| {
+			let settings = CommanderSettings {
+				name: None,
+				collector_id: id.into(),
+				data_dir: data_dir.into(),
+				token_file: PathBuf::new(),
+				interest_token_file: None,
+				commander_sql_config: None,
+				journal_parser_version: None,
+			};
+			Ok::<_, anyhow::Error>((CommanderId::new(id)?, settings))
+		};
+		let all = [
+			commander("one", "/srv/one")?,
+			commander("two", "/srv/two/")?,
+		];
+		let root = |named: Option<&str>| added_commanders(named.map(PathBuf::from), &all);
+		assert_eq!(root(None)?, PathBuf::from("/srv/one-commanders"));
+		assert_eq!(root(Some("/srv/more"))?, PathBuf::from("/srv/more"));
+		for inside in ["/srv/one", "/srv/one/added", "/srv/two/added"] {
+			assert!(root(Some(inside)).is_err(), "{inside}");
+		}
+		// One that the settings describe now keeps its directory.
+		let moved = [commander("one", "/srv/one-commanders/one-1")?];
+		added_commanders(Some("/srv/one-commanders".into()), &moved)?;
+		Ok(())
+	}
 
 	#[test]
 	fn eddn_table_rejects_unknown_settings() -> anyhow::Result<()> {

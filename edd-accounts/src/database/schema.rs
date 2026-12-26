@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
 /// In order. An applied file is never edited.
-const MIGRATIONS: [(i32, &str); 3] = [
+const MIGRATIONS: [(i32, &str); 4] = [
 	(87, include_str!("../../../migrations/0087_accounts.sql")),
 	(
 		88,
@@ -13,6 +13,10 @@ const MIGRATIONS: [(i32, &str); 3] = [
 	(
 		89,
 		include_str!("../../../migrations/0089_account_move.sql"),
+	),
+	(
+		91,
+		include_str!("../../../migrations/0091_collector_pairing.sql"),
 	),
 ];
 const LOCK: i64 = 0x0061_6363_6f75_6e74;
@@ -101,6 +105,7 @@ pub async fn install(db: &mut PgConnection, login: &str) -> Result<()> {
 		GRANT SELECT ON ALL TABLES IN SCHEMA edd_account TO {role};
 		GRANT INSERT, UPDATE, DELETE ON edd_account.passkey, edd_account.session TO {role};
 		GRANT INSERT, UPDATE, DELETE ON edd_account.link TO {role};
+		GRANT INSERT, UPDATE ON edd_account.collector, edd_account.collector_commander TO {role};
 		GRANT INSERT ON edd_account.event TO {role};
 		-- Only an operator makes someone an administrator.
 		GRANT INSERT (email, name) ON edd_account.account TO {role};

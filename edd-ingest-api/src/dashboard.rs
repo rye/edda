@@ -2,7 +2,7 @@
 //! EDDN inspection never mutates the queue or controls operational processes.
 use crate::{
 	App, Credential,
-	commanders::{self, Commanders, Entry},
+	commanders::{self, Commanders},
 	database::{DashboardDatabase, GalaxyReader},
 	failure::{FailureKind, fail},
 	store_reads,
@@ -65,7 +65,7 @@ pub(crate) fn router_with_options(
 	let dashboard = Dashboard::new(&app.clone().into(), options)?;
 	Ok(dashboard
 		.shared_router(root, galaxy, options)?
-		.merge(dashboard.protect(dashboard.private_router(app))))
+		.merge(dashboard.protect(Dashboard::private_router(dashboard.reader, app))))
 }
 
 /// The dashboard's routes, and who may use them.
@@ -126,8 +126,8 @@ impl Dashboard {
 	}
 
 	/// The routes of one commander, for [`protect`](Self::protect).
-	pub(crate) fn private_router(&self, mut app: App) -> Router {
-		app.credentials.reader = self.reader;
+	pub(crate) fn private_router(reader: Credential, mut app: App) -> Router {
+		app.credentials.reader = reader;
 		let streams = Router::new()
 			.route("/v1/dashboard/events", get(crate::routes::events))
 			.route(
@@ -429,8 +429,8 @@ async fn eddn(
 		Scope::Nearby => state
 			.commanders
 			.choose(query.commander.as_deref())
-			.and_then(Entry::app)
-			.map(|app| Some(app.clone())),
+			.and_then(|entry| entry.app().cloned())
+			.map(Some),
 		Scope::All => Ok(None),
 	};
 	let commander = match commander {

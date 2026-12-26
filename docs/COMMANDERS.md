@@ -50,6 +50,40 @@ If a commander's data can't be opened, the API says so in its log and keeps serv
 the others. It refuses to start only if none can be opened. `/health/ready` succeeds
 while at least one commander is ready.
 
+## Commanders of a paired collector
+
+With [accounts](ACCOUNTS.md#pair-a-collector), a paired collector finds the
+commanders in its journal folder and says so. The API then does one of these:
+
+| What the collector reports | What happens |
+| --- | --- |
+| A journal that the API already has, by the collector's ID and stream | It goes on with that commander. Nobody has to confirm anything. |
+| A new commander | Its events stay on the PC until somebody adds it on the **Account** page |
+| The first new commander, while the settings describe one for this `collector_id` that has no journal yet | Once added, it is that commander |
+| Any other new commander | Once added, the API gives it an ID such as `jameson-1a2b3c4d` |
+
+An added commander needs no table in the settings and no restart. Its journal is a file
+store in a directory of its own, `ID`, in `commanders_dir` of
+`[edd-ingest-api.accounts]`. The default is a directory beside the first commander's
+`data_dir`: `path/to/server-data-commanders` for `path/to/server-data`.
+
+**Back up** that directory yourself, for example with a copy while the API is stopped.
+Copy the accounts database at the same time, because it says which journals to open.
+`eddington catalog runtime backup` covers only commanders in a SQL store and doesn't
+include added ones, which is why their directory can't be inside a `data_dir`.
+
+The limit of 16 commanders includes them. If a journal can't be opened, the API runs
+without that commander and tries again when its collector sends something.
+
+Each event goes to the commander who was active when the game wrote it, even if two
+play in one journal file. What a collector uploaded **before** it was paired stays
+where it is: if two people shared a journal folder until then, the first commander's
+history has events of both. That includes lines that the collector had read but not sent.
+The other one starts with a complete history of their own.
+
+To give an added commander other settings, such as a SQL store, add a table with its
+ID and its directory as `data_dir`. It then needs a `token_file` too. The settings win.
+
 ## Choose a commander
 
 `GET /v1/commanders` lists the ID, the name and whether the data can be read. It needs

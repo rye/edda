@@ -5,7 +5,7 @@ use edd_commander::MaterialCategory::Raw;
 #[path = "history_collector.rs"]
 mod collector;
 #[path = "history_recovery.rs"]
-mod recovery;
+pub(crate) mod recovery;
 use edd_journal_archive::{DecodeMode, MAX_ARTIFACT_BYTES, decode_batch, read_bytes};
 use edd_journal_protocol::{MAX_BATCH_BYTES, MAX_BATCH_RECORDS, MAX_RECORD_BYTES};
 use sha2::{Digest, Sha256};

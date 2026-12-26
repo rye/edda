@@ -197,7 +197,7 @@ async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
 			)
 		}
 		"/" | "/galaxy" | "/explorer" | "/search" | "/commander" | "/backend" | "/account"
-		| "/enroll" | "/confirm" => typed(assets::HTML, assets::PAGE),
+		| "/enroll" | "/confirm" | "/pair" => typed(assets::HTML, assets::PAGE),
 		_ if is_section(path) => typed(assets::HTML, assets::PAGE),
 		_ if path == "/dashboard" || path.starts_with("/dashboard/") => {
 			assets::legacy(app.dashboard_dir.as_deref(), path).await

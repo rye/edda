@@ -65,6 +65,7 @@ select { max-width: min(12rem, 50vw); }
 .account { display: grid; gap: 1rem; justify-items: start; }
 .account .panel { width: 100%; }
 .account table { margin-block: .6rem; }
+.account ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
 .account .device { font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
 .caption, .feed-status, .readout { font-size: .82rem; color: var(--muted); }
 .caption, .feed-status span, .metrics dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

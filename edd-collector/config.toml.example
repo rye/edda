@@ -4,6 +4,7 @@ server = "http://YOUR_MAC_IP:8733"
 collector_id = "game-pc"
 journal_dir = 'C:\Users\YOUR_USER\Saved Games\Frontier Developments\Elite Dangerous'
 state_dir = 'C:\Users\YOUR_USER\AppData\Local\Eddington\collector'
+# Not needed once the collector is paired with an account; see README.md.
 token_file = 'C:\Users\YOUR_USER\AppData\Local\Eddington\collector.token'
 allow_insecure_http = true # Existing trusted-LAN development setup; use HTTPS otherwise.
 poll_seconds = 2

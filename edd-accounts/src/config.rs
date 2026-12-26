@@ -2,7 +2,7 @@
 use crate::mail::MailConfig;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use url::Url;
 
 /// Where accounts are stored and the one address where people sign in.
@@ -23,6 +23,9 @@ pub struct Config {
 	pub(crate) earlier: Vec<Site>,
 	/// Lets administrators send links by email.
 	pub(crate) mail: Option<MailConfig>,
+	/// Where the API keeps the journals of commanders that paired collectors add.
+	/// Accounts themselves don't use it.
+	pub commanders_dir: Option<PathBuf>,
 }
 
 /// A sign-in domain and the exact origin of its page.
@@ -39,6 +42,9 @@ impl Config {
 	pub fn rebased(mut self, directory: &Path) -> Self {
 		if let Some(mail) = &mut self.mail {
 			mail.rebase(directory);
+		}
+		if let Some(path) = &mut self.commanders_dir {
+			*path = directory.join(&*path);
 		}
 		self
 	}
@@ -130,6 +136,7 @@ mod tests {
 			origin: origin.into(),
 			earlier: Vec::new(),
 			mail: None,
+			commanders_dir: None,
 		}
 	}
 

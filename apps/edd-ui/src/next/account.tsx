@@ -2,36 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account, type Link, type Person } from "./account-api";
-import { FeedHttpError, time, type Credentials } from "./feeds";
-
-const refusedRetryMs = 5000;
-
-const useAccount = () => useQuery({
-	queryKey: ["account"],
-	queryFn: ({ signal }) => account<Account>("", "GET", undefined, signal),
-	staleTime: Infinity,
-	refetchInterval: query => query.state.status === "error" && !signedOut(query.state.error) ? refusedRetryMs : false,
-});
-const signedOut = (error: unknown) => error instanceof FeedHttpError && error.status === 401;
-
-/** Runs one action at a time and says how it went. */
-function useAction() {
-	const [busy, setBusy] = useState(false);
-	const [message, setMessage] = useState<{ text: string; failed: boolean }>();
-	const run = async (action: () => Promise<unknown>, done?: string) => {
-		setBusy(true);
-		setMessage(undefined);
-		try {
-			await action();
-			if (done) setMessage({ text: done, failed: false });
-		} catch (error) {
-			setMessage({ text: failure(error), failed: true });
-		} finally {
-			setBusy(false);
-		}
-	};
-	return { busy, run, status: message && <p role={message.failed ? "alert" : "status"}>{message.text}</p> };
-}
+import { refusedRetryMs, signedOut, useAccount, useAction, useToken } from "./account-state";
+import { Collectors } from "./collectors";
+import { time, type Credentials } from "./feeds";
 
 const Unsupported = () => <p role="alert">This browser cannot use passkeys here. Open the page over HTTPS in a current browser.</p>;
 
@@ -84,26 +57,6 @@ export function AccountAccess({ children }: { children: (credentials: Credential
 }
 
 const Incomplete = () => <p role="alert">This link is incomplete. Open it exactly as you received it.</p>;
-
-/**
- * The token of the link that opened this page. Browsers send the fragment to no server.
- * The page keeps the token to itself, because a used-up address in the history helps nobody.
- */
-function useToken() {
-	const [token, setToken] = useState(() => location.hash.slice(1));
-	useEffect(() => {
-		const take = () => {
-			const next = location.hash.slice(1);
-			if (!next) return;
-			setToken(next);
-			history.replaceState(history.state, "", location.pathname);
-		};
-		take();
-		addEventListener("hashchange", take);
-		return () => removeEventListener("hashchange", take);
-	}, []);
-	return token;
-}
 
 /** Looks at a link without using it, because mail scanners open links too. */
 const useLink = (link: string) => useQuery({
@@ -302,6 +255,7 @@ export function AccountView() {
 				</tr>)}</tbody>
 			</table></div>
 		</section>
+		<Collectors locked={!data.recently_verified} />
 		{data.account.is_admin && <People locked={!data.recently_verified} sendsMail={data.sends_mail} />}
 	</div>;
 }

@@ -14,11 +14,55 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tower::ServiceExt;
 
-const ORIGIN: &str = "https://app.example.com";
+pub(crate) const ORIGIN: &str = "https://app.example.com";
 const FEED: &str = "/v1/dashboard/eddn/capture";
 const EDDN: &str = "/v1/dashboard/eddn";
 const REPORT: &str = "/v1/dashboard/galaxy/write-timing";
 const MAINTENANCE: &str = "/v1/dashboard/maintenance";
+
+/// Accounts in a database of their own.
+pub(crate) async fn accounts() -> Result<(TestDatabase, edd_accounts::Accounts)> {
+	let mut database = TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	let login = format!("{}_api", database.name());
+	database.register_role_cleanup(vec![login.clone()])?;
+	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN")))
+		.execute(&mut db)
+		.await?;
+	edd_accounts::install(&mut db, &login).await?;
+	let config = serde_json::from_value(serde_json::json!({
+		"database": database.name(), "user": login,
+		"domain": "example.com", "origin": ORIGIN,
+	}))?;
+	let accounts = edd_accounts::Accounts::open(&config).await?;
+	Ok((database, accounts))
+}
+
+/// A session's cookie, as if its user had signed in.
+pub(crate) async fn signed_in(
+	database: &TestDatabase,
+	email: &str,
+	is_admin: bool,
+) -> Result<String> {
+	// 32 zero bytes with a distinct end, in the text form of a token.
+	let token = format!("{}{}", "A".repeat(40), if is_admin { "BBA" } else { "CCA" });
+	let mut db = database.connect().await?;
+	sqlx::query(
+		"WITH a AS (INSERT INTO edd_account.account(email, name, is_admin)
+			VALUES ($1, 'Test pilot', $2) RETURNING id),
+		p AS (INSERT INTO edd_account.passkey(account_id, domain, credential_id, name, credential)
+			SELECT id, 'example.com', convert_to($1, 'UTF8'), 'Laptop', '{}' FROM a
+			RETURNING id, account_id)
+		INSERT INTO edd_account.session(token_hash, account_id, passkey_id, device, expires_at)
+		SELECT $3, account_id, id, 'Test', now() + interval '1 hour' FROM p",
+	)
+	.bind(email)
+	.bind(is_admin)
+	.bind(Sha256::digest(&token).as_slice())
+	.execute(&mut db)
+	.await?;
+	Ok(format!("__Host-eddington_session={token}"))
+}
 
 struct Setup {
 	database: TestDatabase,
@@ -28,19 +72,7 @@ struct Setup {
 
 impl Setup {
 	async fn new() -> Result<Self> {
-		let mut database = TestDatabase::create().await?;
-		let mut db = database.connect().await?;
-		let login = format!("{}_api", database.name());
-		database.register_role_cleanup(vec![login.clone()])?;
-		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN")))
-			.execute(&mut db)
-			.await?;
-		edd_accounts::install(&mut db, &login).await?;
-		let config = serde_json::from_value(serde_json::json!({
-			"database": database.name(), "user": login,
-			"domain": "example.com", "origin": ORIGIN,
-		}))?;
-		let accounts = edd_accounts::Accounts::open(&config).await?;
+		let (database, accounts) = accounts().await?;
 		let options = dashboard::Options {
 			accounts: Some(accounts.clone()),
 			..Default::default()
@@ -50,28 +82,6 @@ impl Setup {
 			accounts,
 			database,
 		})
-	}
-
-	/// A session's cookie, as if its user had signed in.
-	async fn signed_in(&self, email: &str, is_admin: bool) -> Result<String> {
-		// 32 zero bytes with a distinct end, in the text form of a token.
-		let token = format!("{}{}", "A".repeat(40), if is_admin { "BBA" } else { "CCA" });
-		let mut db = self.database.connect().await?;
-		sqlx::query(
-			"WITH a AS (INSERT INTO edd_account.account(email, name, is_admin)
-				VALUES ($1, 'Test pilot', $2) RETURNING id),
-			p AS (INSERT INTO edd_account.passkey(account_id, domain, credential_id, name, credential)
-				SELECT id, 'example.com', convert_to($1, 'UTF8'), 'Laptop', '{}' FROM a
-				RETURNING id, account_id)
-			INSERT INTO edd_account.session(token_hash, account_id, passkey_id, device, expires_at)
-			SELECT $3, account_id, id, 'Test', now() + interval '1 hour' FROM p",
-		)
-		.bind(email)
-		.bind(is_admin)
-		.bind(Sha256::digest(&token).as_slice())
-		.execute(&mut db)
-		.await?;
-		Ok(format!("__Host-eddington_session={token}"))
 	}
 
 	async fn send(
@@ -96,8 +106,8 @@ impl Setup {
 #[ignore = "disposable PostgreSQL database"]
 async fn only_a_session_opens_the_dashboard() -> Result<()> {
 	let setup = Setup::new().await?;
-	let user = setup.signed_in("user@example.com", false).await?;
-	let admin = setup.signed_in("admin@example.com", true).await?;
+	let user = signed_in(&setup.database, "user@example.com", false).await?;
+	let admin = signed_in(&setup.database, "admin@example.com", true).await?;
 	let reader = format!("Bearer {READER}");
 	let same = ("origin", ORIGIN);
 	let json = ("content-type", "application/json");
@@ -196,7 +206,7 @@ async fn only_a_session_opens_the_dashboard() -> Result<()> {
 #[ignore = "disposable PostgreSQL database"]
 async fn streams_end_with_their_session() -> Result<()> {
 	let setup = Setup::new().await?;
-	let cookie = setup.signed_in("user@example.com", false).await?;
+	let cookie = signed_in(&setup.database, "user@example.com", false).await?;
 	let signed_in = [("cookie", cookie.as_str()), ("origin", ORIGIN)];
 	let mut sockets = Vec::new();
 	let mut events = Vec::new();

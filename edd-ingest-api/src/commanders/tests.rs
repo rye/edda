@@ -120,15 +120,11 @@ impl Fixture {
 			.collect();
 		let commanders = Commanders::new(Credential::new(READER), entries);
 		let spool = Some(temps[0].0.clone());
-		let router = all_routes(&commanders, spool, None, options).unwrap();
-		let entry = &commanders.list[0];
+		let router = all_routes(&commanders, spool, None, None, options).unwrap();
+		let entry = &commanders.all()[0];
 		let app = entry.app.clone().unwrap();
 		let private = private_router(app.clone())
-			.merge(
-				Dashboard::new(&commanders, options)
-					.unwrap()
-					.private_router(app),
-			)
+			.merge(Dashboard::private_router(Credential::new(READER), app))
 			.merge(entry.files.clone());
 		Self {
 			private: paths(&private),
@@ -316,7 +312,7 @@ async fn a_scanner_holds_back_only_the_announcements_of_its_commander() {
 		.to_rfc3339();
 	let status = json!({"timestamp": at, "event": "Status", "GuiFocus": 9});
 	fixture.put_file(1, "Status.json", &status).await;
-	let list = &fixture.commanders.list;
+	let list = fixture.commanders.all();
 	assert!(!list[0].voice.is_scanning());
 	assert!(list[1].voice.is_scanning());
 }
@@ -455,11 +451,19 @@ async fn searches_need_a_commander_only_for_what_the_journal_knows() {
 #[tokio::test]
 async fn a_commander_that_cannot_be_opened_does_not_stop_the_others() {
 	let fixture = Fixture::new(2);
-	let mut entries = fixture.commanders.list.to_vec();
+	let all = fixture.commanders.all();
+	let mut entries: Vec<Entry> = all.iter().map(|entry| Entry::clone(entry)).collect();
 	(entries[0].app, entries[0].files) = (None, Router::new());
 	let commanders = Commanders::new(Credential::new(READER), entries);
 	let fixture = Fixture {
-		router: all_routes(&commanders, None, None, &dashboard::Options::default()).unwrap(),
+		router: all_routes(
+			&commanders,
+			None,
+			None,
+			None,
+			&dashboard::Options::default(),
+		)
+		.unwrap(),
 		commanders,
 		..fixture
 	};

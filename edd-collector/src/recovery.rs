@@ -58,6 +58,7 @@ impl Store {
 	pub fn status(&self) -> serde_json::Value {
 		serde_json::json!({
 			"collector_id":self.state.collector_id,"stream_id":self.state.stream_id,
+			"commander":self.state.commander,
 			"pending_records":self.state.pending.len(),"checkpoint_files":self.state.files.len(),
 			"pending_companion_files":self.state.companion_pending.len(),
 			"next_sequence":self.state.next_sequence,"blocked":self.state.rejection.is_some(),

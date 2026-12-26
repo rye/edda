@@ -114,6 +114,10 @@ impl Checkpoint {
 pub struct State {
 	pub collector_id: String,
 	pub stream_id: String,
+	/// The Frontier ID of the only commander whose lines belong here. A store from
+	/// before the collector was paired has none, and takes every line.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub commander: Option<String>,
 	next_sequence: u64,
 	files: BTreeMap<String, Checkpoint>,
 	pub pending: Vec<JournalRecord>,
@@ -183,6 +187,7 @@ impl Default for State {
 		Self {
 			collector_id: Uuid::new_v4().to_string(),
 			stream_id: Uuid::new_v4().to_string(),
+			commander: None,
 			next_sequence: 1,
 			files: BTreeMap::new(),
 			pending: Vec::new(),
@@ -229,8 +234,11 @@ mod capture;
 mod credential;
 pub use credential::read_credential_file;
 mod delivery;
+mod pairing;
 mod persistence;
 mod recovery;
+mod sending;
+mod survey;
 #[cfg(test)]
 use persistence::snapshots;
 #[cfg(test)]

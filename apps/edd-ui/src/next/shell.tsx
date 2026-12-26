@@ -6,6 +6,7 @@ import { DashboardAccess, sessionContext, useAccessMode } from "./access";
 import { AccountView, ConfirmView, EnrollView } from "./account";
 import { BackendView } from "./backend/backend-view";
 import { sections } from "./backend/sections";
+import { PairView } from "./collectors";
 import { CommanderView } from "./commander-view";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
@@ -75,12 +76,13 @@ export function dashboardRouter(history?: RouterHistory) {
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
 	const search = createRoute({ getParentRoute: () => root, path: "/search", component: SearchView });
 	const account = createRoute({ getParentRoute: () => root, path: "/account", component: AccountView });
+	const pair = createRoute({ getParentRoute: () => root, path: "/pair", component: PairView });
 	const enroll = createRoute({ getParentRoute: () => root, path: "/enroll", component: EnrollView });
 	const confirm = createRoute({ getParentRoute: () => root, path: "/confirm", component: ConfirmView });
 	return createRouter({
 		history,
 		routeTree: root.addChildren([
-			galaxy, commander, explorer, search, backend, account, enroll, confirm,
+			galaxy, commander, explorer, search, backend, account, pair, enroll, confirm,
 			moved("/", "/galaxy"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),

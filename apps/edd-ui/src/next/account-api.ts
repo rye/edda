@@ -49,6 +49,25 @@ export interface Person {
 	link_expires_at_unix: Numeric | null;
 }
 
+/** A program on a gaming PC that uploads journals. */
+export interface Collector {
+	id: string;
+	name: string;
+	approved_by: string;
+	approved_at_unix: Numeric;
+	last_used_at_unix: Numeric | null;
+	is_revoked: boolean;
+	commanders: {
+		frontier_id: string;
+		name: string;
+		/** The dashboard's ID, once events arrive. */
+		commander: string | null;
+		is_accepted: boolean | null;
+	}[];
+}
+/** A collector that shows a code. */
+export interface Pairing { name: string; is_known: boolean }
+
 /** Calls `/v1/account`. A failure has the API's status and code. */
 export async function account<T = undefined>(path: string, method = "GET", body?: object, signal?: AbortSignal): Promise<T> {
 	const response = await fetch(`/v1/account${path}`, {
@@ -94,12 +113,13 @@ const codes: Record<string, string> = {
 	link_invalid: "This link has been used, replaced or has expired. Ask an administrator for a new one.",
 	admin_required: "Only an administrator can do this.",
 	address_taken: "This address already has an account.",
-	too_soon: "Too many messages were sent. Wait a minute, or try again tomorrow.",
+	too_soon: "Too many tries. Wait a few minutes, or try again tomorrow.",
 	mail_off: "This server is not set up to send email.",
 	mail_failed: "The email could not be sent, so nothing has changed. Try again later.",
 	invalid_request: "The server did not accept this. Check what you entered.",
 	last_passkey: "You need at least one passkey to sign in. Add another one before you remove this one.",
 	already_registered: "This passkey already belongs to an account.",
+	code_invalid: "No collector is waiting with this code. Check it, or start pairing again on the PC to get a new one.",
 	not_found: "It is already gone.",
 	wrong_origin: "Open the dashboard at its sign-in address. Passkeys do not work at any other.",
 	accounts_unavailable: "Accounts are unavailable right now. Try again shortly.",

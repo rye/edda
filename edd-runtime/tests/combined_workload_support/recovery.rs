@@ -286,9 +286,9 @@ async fn run(fault: Fault) -> Result<()> {
 		);
 		let rolled_back = edd_catalog::resource_counts(&mut admin).await?;
 		ensure!(
-			rolled_back["systems"] == 0
-				&& rolled_back["body_identities"] == 0
-				&& rolled_back["body_observations"] == 0,
+			rolled_back.systems == 0
+				&& rolled_back.body_identities == 0
+				&& rolled_back.body_observations == 0,
 			"failed temporary-file checkpoint published catalog rows"
 		);
 		let no_checkpoint: bool = sqlx::query_scalar("SELECT state='retry_wait' AND checkpoint IS NULL FROM edda_ingestion.attempt WHERE job_id=$1 AND fence=$2")
@@ -417,7 +417,7 @@ async fn run(fault: Fault) -> Result<()> {
 	}
 	ensure!(edd_catalog::catalog_generation(&mut admin).await? == 1);
 	let counts = edd_catalog::resource_counts(&mut admin).await?;
-	ensure!(counts["systems"] == 4 && counts["body_observations"] == 4 * BODIES);
+	ensure!(counts.systems == 4 && counts.body_observations == i64::try_from(4 * BODIES)?);
 	let final_query = edd_search::search_material(
 		&mut reader,
 		PositionLy {

@@ -107,8 +107,8 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 			.is_err(),
 		"cache runtime received direct completed-receipt table capability"
 	);
-	let first = edd_cache::execute_eviction(&mut cache, id, generation).await?;
-	ensure!(first["already_complete"] == false && first["affected_rows"].as_i64().unwrap() > 0);
+	let first = edd_cache::execute_eviction(&mut cache, id.parse()?, generation).await?;
+	ensure!(!first.already_complete && first.affected_rows > 0);
 	let after_generation = edd_catalog::catalog_generation(&mut admin).await?;
 	let remaining: i64 =
 		sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_material_observation")
@@ -117,16 +117,16 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 	// Normal maintenance can race a lost response. It must not hide the stored
 	// result of a completed immutable operation behind obsolete admission proof.
 	edd_ingestion::observe_resources(&mut admin).await?;
-	let retry = edd_cache::execute_eviction(&mut cache, id, generation)
+	let retry = edd_cache::execute_eviction(&mut cache, id.parse()?, generation)
 		.await
 		.context("completed selector outcome became unavailable after ordinary resource refresh")?;
 	ensure!(
-		retry["already_complete"] == true
-			&& retry["affected_rows"] == first["affected_rows"]
-			&& retry["catalog_generation"] == first["catalog_generation"]
+		retry.already_complete
+			&& retry.affected_rows == first.affected_rows
+			&& retry.catalog_generation == first.catalog_generation
 	);
 	ensure!(
-		edd_cache::execute_eviction(&mut cache, id, generation + 1)
+		edd_cache::execute_eviction(&mut cache, id.parse()?, generation + 1)
 			.await
 			.is_err()
 	);
@@ -148,7 +148,7 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 	edd_ingestion::observe_resources(&mut admin).await?;
 	let error = edd_cache::execute_eviction(
 		&mut cache,
-		unfinished["plan"]["plan_id"].as_str().unwrap(),
+		unfinished["plan"]["plan_id"].as_str().unwrap().parse()?,
 		unfinished["plan"]["catalog_generation"].as_i64().unwrap(),
 	)
 	.await
@@ -160,7 +160,10 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 			.contains("frozen watermark resource evidence changed/stale")
 	);
 	ensure!(
-		edd_cache::execute_eviction(&mut cache, id, generation).await?["already_complete"] == true
+		edd_cache::execute_eviction(&mut cache, id.parse()?, generation)
+			.await?
+			.already_complete
+			== true
 	);
 	ensure!(
 		edd_catalog::catalog_generation(&mut admin).await? == after_generation

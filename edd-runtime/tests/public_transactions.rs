@@ -8,7 +8,9 @@ use sqlx::{Connection, PgConnection};
 
 async fn call(db: &mut PgConnection, operation: u8) -> Result<Value> {
 	match operation {
-		0 => edd_catalog::retention::prune_plan_history(db, 3600, 1, false).await,
+		0 => Ok(serde_json::to_value(
+			edd_catalog::retention::prune_plan_history(db, 3600, 1, false).await?,
+		)?),
 		1 => edd_cache::prune_demands(db, 3600, 1, false).await,
 		2 => {
 			edd_catalog::read::read_system(

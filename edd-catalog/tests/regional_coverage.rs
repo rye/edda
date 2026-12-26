@@ -1,6 +1,6 @@
 mod common;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use common::{Extract, body};
 use edd_catalog::{
 	CoverageSphere, catalog_generation, configure_material_reader, coverage_for_region,
@@ -76,7 +76,7 @@ async fn retained_extracts_prove_one_sphere_and_requested_tier_until_eviction() 
 	assert_eq!(
 		result["source_proof"],
 		json!({
-			"artifact_key": artifact["artifact_key"], "provider":"spansh",
+			"artifact_key": artifact.artifact_key, "provider":"spansh",
 			"snapshot":manifest["source_sha256"], "normalizer_revision":2
 		})
 	);
@@ -87,7 +87,7 @@ async fn retained_extracts_prove_one_sphere_and_requested_tier_until_eviction() 
 	let id: i64 = sqlx::query_scalar(
 		"SELECT system_id FROM edda_catalog.system_source WHERE artifact_key=$1",
 	)
-	.bind(artifact["artifact_key"].as_str())
+	.bind(artifact.artifact_key)
 	.fetch_one(&mut db)
 	.await?;
 	retention::replace_guards(&mut db, generation, 0, "test-policy-v1", 300, &[]).await?;
@@ -99,14 +99,7 @@ async fn retained_extracts_prove_one_sphere_and_requested_tier_until_eviction() 
 		60,
 	)
 	.await?;
-	retention::execute_eviction(
-		&mut db,
-		plan["plan_id"]
-			.as_str()
-			.context("missing eviction plan ID")?,
-		generation,
-	)
-	.await?;
+	retention::execute_eviction(&mut db, plan.plan_id, generation).await?;
 	let evicted = coverage_for_region(&mut db, request, materials).await?;
 	assert_eq!(evicted["status"], "partial");
 	assert!(evicted["source_proof"].is_null());

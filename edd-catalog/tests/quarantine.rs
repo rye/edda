@@ -17,7 +17,7 @@ async fn provider_only_bodies_do_not_merge_by_name_or_cross_system_scope() -> Re
 	let input = Extract::from_systems(&systems, "two-scoped-unresolved-bodies")?;
 	let loaded = edd_catalog::load_extract(&mut db, &input.0).await?;
 	ensure!(
-		loaded["unresolved_bodies"] == 2,
+		loaded.unresolved_bodies == 2,
 		"identical provider-only bodies in different systems collapsed"
 	);
 	let catalog_bodies: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_catalog")

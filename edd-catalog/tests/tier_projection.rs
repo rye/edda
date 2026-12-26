@@ -69,10 +69,7 @@ async fn check_conflict_readback(
 		let mut artifacts = [String::new(), String::new()];
 		for index in order {
 			let receipt = load_extract(&mut db, &extracts[index].0).await?;
-			receipt["artifact_key"]
-				.as_str()
-				.context("missing artifact key")?
-				.clone_into(&mut artifacts[index]);
+			receipt.artifact_key.clone_into(&mut artifacts[index]);
 		}
 		if !first_time_missing {
 			assert!(
@@ -137,7 +134,7 @@ async fn evicted_body_composition_does_not_fall_back_to_conflicting_snapshot() -
 	let before = read_body(&mut db, &CONFLICT_SYSTEM, GameBodyId(1)).await?;
 	assert_eq!(
 		before["body"]["evidence"]["artifact_key"],
-		winner["artifact_key"]
+		winner.artifact_key
 	);
 	assert_eq!(before["body"]["materials"][0]["percent"], 0.5);
 	assert_eq!(before["body"]["conflicts"]["material_values_differ"], true);
@@ -155,12 +152,7 @@ async fn evicted_body_composition_does_not_fall_back_to_conflicting_snapshot() -
 		60,
 	)
 	.await?;
-	execute_eviction(
-		&mut db,
-		plan["plan_id"].as_str().context("missing plan ID")?,
-		generation,
-	)
-	.await?;
+	execute_eviction(&mut db, plan.plan_id, generation).await?;
 
 	let after = read_body(&mut db, &CONFLICT_SYSTEM, GameBodyId(1)).await?;
 	assert_eq!(after["body"]["material_status"], "evicted");
@@ -173,7 +165,7 @@ async fn evicted_body_composition_does_not_fall_back_to_conflicting_snapshot() -
 	let retained_percent: f64 = sqlx::query_scalar(
 		"SELECT percent FROM edda_catalog.body_material_observation WHERE artifact_key=$1 AND material_key='polonium'",
 	)
-	.bind(restored["artifact_key"].as_str().context("missing restored artifact key")?)
+	.bind(restored.artifact_key)
 	.fetch_one(&mut db)
 	.await?;
 	assert_eq!(retained_percent, 9.0);
@@ -276,7 +268,7 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 			60,
 		)
 		.await?;
-		execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation).await?;
+		execute_eviction(&mut db, plan.plan_id, generation).await?;
 		let retained: i64 =
 			sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_material_observation")
 				.fetch_one(&mut db)
@@ -316,7 +308,7 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 			60,
 		)
 		.await?;
-		execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation).await?;
+		execute_eviction(&mut db, plan.plan_id, generation).await?;
 		let observation_count: i64 =
 			sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_observation")
 				.fetch_one(&mut db)
@@ -440,7 +432,7 @@ async fn retention_preference_cannot_fill_unknowns_or_different_observations() -
 				load_tier(&mut db, &materials.0, DetailTier::BodyMaterials).await?;
 			}
 			ensure!(
-				sql_winner(&mut db).await? == details_receipt["artifact_key"],
+				sql_winner(&mut db).await? == details_receipt.artifact_key,
 				"non-equivalent observation displaced deterministic winner: changed_materials={change_materials},reverse={reverse}"
 			);
 		}

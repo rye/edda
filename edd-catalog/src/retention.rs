@@ -1,12 +1,12 @@
 //! Catalog-owned bounded SQL mutation ports. Runtime callers receive EXECUTE,
 //! never direct mutation rights on permanent or retained catalog relations.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use edd_domain::SystemId;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sqlx::{Connection, PgConnection, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, Postgres, Transaction, types::Json};
+use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionTier {
 	BodyDetails,
@@ -48,6 +48,43 @@ pub struct GuardSnapshot {
 	pub policy_version: String,
 	pub valid_until: String,
 }
+/// A saved plan. Nothing is removed until it is executed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvictionPlan {
+	pub plan_id: Uuid,
+	/// The plan can only be executed while the catalog has this generation.
+	pub catalog_generation: i64,
+	pub protection_revision: i64,
+	pub policy_version: String,
+	pub tier: EvictionTier,
+	pub system_ids: Vec<SystemId>,
+	/// Requested systems that the plan leaves alone.
+	pub protected_system_ids: Vec<SystemId>,
+	pub estimated_rows: i64,
+	pub max_rows: i64,
+	pub expires_at: String,
+	pub dry_run: bool,
+}
+/// The result of an executed plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Eviction {
+	pub plan_id: Uuid,
+	/// The plan had been executed before, and this is what it did then.
+	pub already_complete: bool,
+	pub affected_rows: i64,
+	pub catalog_generation: i64,
+	/// Only given when this call executed the plan.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub permanent_identities_preserved: Option<bool>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanPrune {
+	pub dry_run: bool,
+	pub candidate_plan_ids: Vec<Uuid>,
+	pub removed_plans: u32,
+	pub minimum_age_seconds: u32,
+	pub limit: u32,
+}
 
 async fn bounded(db: &mut PgConnection) -> Result<()> {
 	sqlx::query("SET LOCAL statement_timeout='5s'")
@@ -87,7 +124,7 @@ pub async fn replace_guards(
 	bounded(&mut tx).await?;
 	let ids = guards.iter().map(|g| g.system_id.get()).collect::<Vec<_>>();
 	let reasons = guards.iter().map(|g| g.reason.as_str()).collect::<Vec<_>>();
-	let value: Value =
+	let Json(snapshot) =
 		sqlx::query_scalar("SELECT edda_retention.replace_guards($1,$2,$3,$4,$5,$6)")
 			.bind(expected_generation)
 			.bind(expected_revision)
@@ -97,7 +134,6 @@ pub async fn replace_guards(
 			.bind(reasons)
 			.fetch_one(&mut *tx)
 			.await?;
-	let snapshot = serde_json::from_value(value)?;
 	tx.commit().await?;
 	Ok(snapshot)
 }
@@ -105,12 +141,15 @@ pub async fn replace_guards(
 ///
 /// Returns an error if the guard status cannot be read or contains an invalid revision.
 pub async fn protection_revision(db: &mut PgConnection) -> Result<i64> {
-	let value: Value = sqlx::query_scalar("SELECT edda_retention.guard_status()")
-		.fetch_one(db)
-		.await?;
-	value["revision"]
-		.as_i64()
-		.context("invalid protection revision")
+	#[derive(Deserialize)]
+	struct GuardStatus {
+		revision: i64,
+	}
+	let Json(status): Json<GuardStatus> =
+		sqlx::query_scalar("SELECT edda_retention.guard_status()")
+			.fetch_one(db)
+			.await?;
+	Ok(status.revision)
 }
 /// Cross-owner invalidation remains inside the caller's transaction.
 ///
@@ -133,7 +172,7 @@ pub async fn plan_eviction(
 	tier: EvictionTier,
 	max_rows: u32,
 	valid_seconds: u32,
-) -> Result<Value> {
+) -> Result<EvictionPlan> {
 	ensure!(
 		!systems.is_empty() && systems.len() <= 100,
 		"eviction plan requires 1..100 systems"
@@ -145,7 +184,7 @@ pub async fn plan_eviction(
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	bounded(&mut tx).await?;
-	let value = sqlx::query_scalar("SELECT edda_retention.plan_eviction($1,$2,$3,$4)")
+	let Json(plan) = sqlx::query_scalar("SELECT edda_retention.plan_eviction($1,$2,$3,$4)")
 		.bind(systems.iter().map(|s| s.get()).collect::<Vec<_>>())
 		.bind(tier.as_str())
 		.bind(i32::try_from(max_rows)?)
@@ -153,28 +192,27 @@ pub async fn plan_eviction(
 		.fetch_one(&mut *tx)
 		.await?;
 	tx.commit().await?;
-	Ok(value)
+	Ok(plan)
 }
 /// # Errors
 ///
-/// Returns an error if the plan ID is invalid, the generation fence fails, or the eviction
-/// fails in the database.
+/// Returns an error if the generation fence fails, or the eviction fails in the database.
 pub async fn execute_eviction(
 	db: &mut PgConnection,
-	plan_id: &str,
+	plan_id: Uuid,
 	expected_generation: i64,
-) -> Result<Value> {
-	uuid::Uuid::parse_str(plan_id).context("invalid plan ID")?;
+) -> Result<Eviction> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	bounded(&mut tx).await?;
-	let value = sqlx::query_scalar("SELECT edda_retention.execute_eviction(($1::text)::uuid,$2)")
-		.bind(plan_id)
-		.bind(expected_generation)
-		.fetch_one(&mut *tx)
-		.await?;
+	let Json(eviction) =
+		sqlx::query_scalar("SELECT edda_retention.execute_eviction(($1::text)::uuid,$2)")
+			.bind(plan_id.to_string())
+			.bind(expected_generation)
+			.fetch_one(&mut *tx)
+			.await?;
 	tx.commit().await?;
-	Ok(value)
+	Ok(eviction)
 }
 /// # Errors
 ///
@@ -184,7 +222,7 @@ pub async fn prune_plan_history(
 	min_age_seconds: u32,
 	limit: u32,
 	dry_run: bool,
-) -> Result<Value> {
+) -> Result<PlanPrune> {
 	ensure!(
 		(3600..=30 * 86400).contains(&min_age_seconds) && (1..=256).contains(&limit),
 		"invalid bounded plan-history prune"
@@ -197,12 +235,12 @@ pub async fn prune_plan_history(
 			.await?;
 	}
 	bounded(&mut tx).await?;
-	let value = sqlx::query_scalar("SELECT edda_retention.prune_plan_history($1,$2,$3)")
+	let Json(prune) = sqlx::query_scalar("SELECT edda_retention.prune_plan_history($1,$2,$3)")
 		.bind(i32::try_from(min_age_seconds)?)
 		.bind(i32::try_from(limit)?)
 		.bind(dry_run)
 		.fetch_one(&mut *tx)
 		.await?;
 	tx.commit().await?;
-	Ok(value)
+	Ok(prune)
 }

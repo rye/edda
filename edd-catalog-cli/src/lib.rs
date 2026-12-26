@@ -410,12 +410,16 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		Command::ResumePositionPolicy {
 			system_address,
 			expected_generation,
-		} => {
-			edd_catalog::resume_position_selection(db, system_address.parse()?, expected_generation)
-				.await?
-		}
+		} => serde_json::to_value(
+			edd_catalog::resume_position_selection(
+				db,
+				system_address.parse()?,
+				expected_generation,
+			)
+			.await?,
+		)?,
 		Command::ReconcileExtract { extract_dir } => {
-			edd_catalog::reconcile_extract(db, &extract_dir).await?
+			serde_json::to_value(edd_catalog::reconcile_extract(db, &extract_dir).await?)?
 		}
 		Command::GetSystem {
 			system_address,
@@ -440,7 +444,7 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			artifact_key,
 			expected_generation,
 			reason,
-		} => {
+		} => serde_json::to_value(
 			edd_catalog::select_position(
 				db,
 				system_address.parse()?,
@@ -448,16 +452,16 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				expected_generation,
 				&reason,
 			)
-			.await?
-		}
+			.await?,
+		)?,
 		Command::PruneRetentionPlans {
 			older_than_seconds,
 			limit,
 			execute,
-		} => {
+		} => serde_json::to_value(
 			edd_catalog::retention::prune_plan_history(db, older_than_seconds, limit, !execute)
-				.await?
-		}
+				.await?,
+		)?,
 		Command::Coverage {
 			system_address,
 			limit,
@@ -470,7 +474,9 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			edd_runtime::migrate(db).await?;
 			serde_json::json!({"migrations":edd_catalog::migration_versions(db).await?,"status":"applied"})
 		}
-		Command::Load { extract_dir } => edd_catalog::load_extract(db, &extract_dir).await?,
+		Command::Load { extract_dir } => {
+			serde_json::to_value(edd_catalog::load_extract(db, &extract_dir).await?)?
+		}
 		Command::Search {
 			center_file,
 			commander_server,

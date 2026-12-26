@@ -105,8 +105,7 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		retention::replace_guards(&mut db, generation, 0, "test-policy-v1", 300, &guards).await?;
 	let plan = retention::plan_eviction(&mut db, &ids, EvictionTier::BodyDetails, 100, 60).await?;
 	ensure!(
-		plan["system_ids"] == json!([ids[3].get()])
-			&& plan["protected_system_ids"].as_array().unwrap().len() == 3,
+		plan.system_ids == [ids[3]] && plan.protected_system_ids.len() == 3,
 		"pin/region/lease protection not applied"
 	);
 	ensure!(
@@ -129,7 +128,7 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	)
 	.await?;
 	ensure!(
-		retention::execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation)
+		retention::execute_eviction(&mut db, plan.plan_id, generation)
 			.await
 			.is_err()
 			&& counts(&mut db).await? == before,
@@ -162,9 +161,9 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	);
 	let expired =
 		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyDetails, 100, 60).await?;
-	sqlx::query("UPDATE edda_retention.eviction_plan SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1").bind(expired["plan_id"].as_str()).execute(&mut db).await?;
+	sqlx::query("UPDATE edda_retention.eviction_plan SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1").bind(expired.plan_id.to_string()).execute(&mut db).await?;
 	ensure!(
-		retention::execute_eviction(&mut db, expired["plan_id"].as_str().unwrap(), generation)
+		retention::execute_eviction(&mut db, expired.plan_id, generation)
 			.await
 			.is_err(),
 		"expired plan executed"
@@ -184,7 +183,7 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	)?;
 	load_extract(&mut db, &alternative.0).await?;
 	ensure!(
-		retention::execute_eviction(&mut db, stale["plan_id"].as_str().unwrap(), generation)
+		retention::execute_eviction(&mut db, stale.plan_id, generation)
 			.await
 			.is_err(),
 		"changed catalog accepted stale eviction"
@@ -202,10 +201,8 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	.await?;
 	let material =
 		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyMaterials, 100, 60).await?;
-	let receipt =
-		retention::execute_eviction(&mut db, material["plan_id"].as_str().unwrap(), generation)
-			.await?;
-	let generation = receipt["catalog_generation"].as_i64().unwrap();
+	let receipt = retention::execute_eviction(&mut db, material.plan_id, generation).await?;
+	let generation = receipt.catalog_generation;
 	let empty = edd_search::search_material(
 		&mut db,
 		PositionLy {
@@ -248,7 +245,7 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	);
 	let replay = load_extract(&mut db, &extracts[3].0).await?;
 	ensure!(
-		replay["rehydrated_systems"] == 1 && catalog_generation(&mut db).await? > generation,
+		replay.rehydrated_systems == 1 && catalog_generation(&mut db).await? > generation,
 		"retained artifact could not rehydrate detail"
 	);
 	let statuses = coverage_for_system(&mut db, SystemAddress::new(4), 100).await?;
@@ -281,13 +278,12 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 			.fetch_one(&mut db)
 			.await?;
 	let artifacts = counts(&mut db).await?.0;
-	let result =
-		retention::execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation).await?;
-	let result_generation = result["catalog_generation"].as_i64().unwrap();
+	let result = retention::execute_eviction(&mut db, plan.plan_id, generation).await?;
+	let result_generation = result.catalog_generation;
 	ensure!(
-		retention::execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation).await?
-			["already_complete"]
-			== true
+		retention::execute_eviction(&mut db, plan.plan_id, generation)
+			.await?
+			.already_complete
 			&& catalog_generation(&mut db).await? == result_generation,
 		"eviction retry applied twice"
 	);
@@ -302,7 +298,7 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	);
 	let replay = load_extract(&mut db, &extracts[3].0).await?;
 	ensure!(
-		replay["rehydrated_systems"] == 1,
+		replay.rehydrated_systems == 1,
 		"body detail rehydration failed"
 	);
 	let restored: i64 =
@@ -366,22 +362,22 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 			.is_err(),
 		"expired protection snapshot permitted planning"
 	);
-	sqlx::query("UPDATE edda_retention.eviction_plan SET created_at=clock_timestamp()-interval '2 hours' WHERE id=$1").bind(expired["plan_id"].as_str()).execute(&mut db).await?;
+	sqlx::query("UPDATE edda_retention.eviction_plan SET created_at=clock_timestamp()-interval '2 hours' WHERE id=$1").bind(expired.plan_id.to_string()).execute(&mut db).await?;
 	let history_generation = catalog_generation(&mut db).await?;
 	let dry = retention::prune_plan_history(&mut db, 3600, 1, true).await?;
 	ensure!(
-		dry["removed_plans"] == 0 && dry["candidate_plan_ids"].as_array().unwrap().len() == 1,
+		dry.removed_plans == 0 && dry.candidate_plan_ids.len() == 1,
 		"history dry run changed state or missed old expired plan"
 	);
 	let cleaned = retention::prune_plan_history(&mut db, 3600, 1, false).await?;
 	ensure!(
-		cleaned["removed_plans"] == 1 && catalog_generation(&mut db).await? == history_generation,
+		cleaned.removed_plans == 1 && catalog_generation(&mut db).await? == history_generation,
 		"history cleanup modified catalog generation or exceeded bound"
 	);
 	let receipt_still_exists: bool = sqlx::query_scalar(
 		"SELECT EXISTS(SELECT 1 FROM edda_retention.eviction_plan WHERE id=$1 AND state='complete')",
 	)
-	.bind(plan["plan_id"].as_str())
+	.bind(plan.plan_id.to_string())
 	.fetch_one(&mut db)
 	.await?;
 	ensure!(receipt_still_exists, "recent completed receipt was pruned");

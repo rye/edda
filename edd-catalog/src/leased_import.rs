@@ -1,10 +1,9 @@
 //! Restricted streaming import composition; all catalog mutation is closed SQL.
-use crate::import::{DetailTier, ExtractSelection};
+use crate::import::{DetailTier, ExtractSelection, ImportReceipt};
 use anyhow::{Context, Result, ensure};
 use edd_domain::RegionalSystem;
 use edd_prepared_source::{JsonlReader, MAX_RECORD_BYTES, read_manifest};
-use serde_json::Value;
-use sqlx::{Connection, Postgres, Transaction};
+use sqlx::{Connection, Postgres, Transaction, types::Json};
 use std::{collections::BTreeSet, fs::File, path::Path};
 
 #[derive(Debug, Clone)]
@@ -29,7 +28,7 @@ pub async fn load_leased_extract(
 	directory: &Path,
 	selection: &ExtractSelection,
 	lease: &ImportLease,
-) -> Result<Value> {
+) -> Result<ImportReceipt> {
 	selection.validate()?;
 	let metadata = read_manifest(directory)?;
 	let manifest_bytes = metadata.bytes();
@@ -120,7 +119,7 @@ pub async fn load_leased_extract(
 			&& selected == selection.systems,
 		"prepared checksum, counts or entire frozen scope changed"
 	);
-	let receipt =
+	let Json(receipt) =
 		sqlx::query_scalar("SELECT edda_catalog.finish_leased_import(($1::text)::uuid,$2)")
 			.bind(&token)
 			.bind(output)

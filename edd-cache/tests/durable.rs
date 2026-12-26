@@ -225,7 +225,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 		1000,
 	)
 	.await?;
-	ensure!(plan["protected_system_ids"][0] == ids[0] && plan["system_ids"][0] == ids[2]);
+	ensure!(plan.protected_system_ids[0].get() == ids[0] && plan.system_ids[0].get() == ids[2]);
 	let guard_revision = edd_catalog::retention::protection_revision(&mut db).await?;
 	{
 		let mut tx = db.begin().await?;
@@ -238,13 +238,9 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	);
 	set_pin(&mut db, outside, true).await?;
 	ensure!(
-		edd_cache::execute_eviction(
-			&mut db,
-			plan["plan_id"].as_str().unwrap(),
-			plan["catalog_generation"].as_i64().unwrap()
-		)
-		.await
-		.is_err(),
+		edd_cache::execute_eviction(&mut db, plan.plan_id, plan.catalog_generation)
+			.await
+			.is_err(),
 		"old plan evicted newly pinned data"
 	);
 	let protected = refresh_protection(&mut db).await?;
@@ -278,7 +274,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	)
 	.await?;
 	ensure!(
-		leased["system_ids"].as_array().unwrap().is_empty(),
+		leased.system_ids.is_empty(),
 		"active lease was not protected"
 	);
 	edd_ingestion::finish(&mut db, &lease).await?;
@@ -297,12 +293,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 		1000,
 	)
 	.await?;
-	edd_cache::execute_eviction(
-		&mut db,
-		plan["plan_id"].as_str().unwrap(),
-		plan["catalog_generation"].as_i64().unwrap(),
-	)
-	.await?;
+	edd_cache::execute_eviction(&mut db, plan.plan_id, plan.catalog_generation).await?;
 	ensure!(
 		count(
 			&mut db,
@@ -344,13 +335,9 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	)
 	.await?;
 	ensure!(
-		edd_cache::execute_eviction(
-			&mut db,
-			plan["plan_id"].as_str().unwrap(),
-			plan["catalog_generation"].as_i64().unwrap()
-		)
-		.await
-		.is_err(),
+		edd_cache::execute_eviction(&mut db, plan.plan_id, plan.catalog_generation)
+			.await
+			.is_err(),
 		"disabled policy permitted eviction"
 	);
 	Ok(())

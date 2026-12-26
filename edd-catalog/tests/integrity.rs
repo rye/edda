@@ -79,7 +79,9 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 	let first = edd_catalog::load_extract(&mut db, &extract.0).await?;
 	let before = counts(&mut db).await?;
 	ensure!(
-		edd_catalog::load_extract(&mut db, &extract.0).await?["already_loaded"] == true
+		edd_catalog::load_extract(&mut db, &extract.0)
+			.await?
+			.already_loaded
 			&& counts(&mut db).await? == before,
 		"retry changed public facts"
 	);
@@ -142,7 +144,7 @@ async fn public_catalog_registry_aliases_parents_and_rollback() -> Result<()> {
 	.execute(&mut *tx)
 	.await?;
 	let other:i64=sqlx::query_scalar("INSERT INTO edda_catalog.body_catalog(system_id,game_body_id,canonical_name) SELECT id,1,'Other 1' FROM edda_catalog.system_catalog WHERE system_address=1 RETURNING id").fetch_one(&mut *tx).await?;
-	let result=sqlx::query("UPDATE edda_catalog.body_parent_observation SET parent_body_id=$1 WHERE artifact_key=$2 AND depth=0").bind(other).bind(first["artifact_key"].as_str()).execute(&mut *tx).await;
+	let result=sqlx::query("UPDATE edda_catalog.body_parent_observation SET parent_body_id=$1 WHERE artifact_key=$2 AND depth=0").bind(other).bind(first.artifact_key).execute(&mut *tx).await;
 	ensure!(result.is_err(), "cross-system parent FK was not enforced");
 	tx.rollback().await?;
 	println!(

@@ -323,12 +323,12 @@ pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<Value> {
 	)
 	.await?;
 	let complete=sqlx::query("UPDATE edda_ingestion.work SET state='complete',receipt=$5,worker_id=NULL,lease_until=NULL,last_error=NULL,updated_at=clock_timestamp() WHERE id=$1 AND state='leased' AND fence=$2 AND worker_id=$3 AND source_id=$4 AND lease_until>clock_timestamp() AND retry_deadline>clock_timestamp()")
-        .bind(&lease.job_id).bind(lease.fence).bind(&lease.worker_id).bind(&lease.source_id).bind(&receipt).execute(&mut *tx).await?.rows_affected();
+        .bind(&lease.job_id).bind(lease.fence).bind(&lease.worker_id).bind(&lease.source_id).bind(Json(&receipt)).execute(&mut *tx).await?.rows_affected();
 	ensure!(
 		complete == 1,
 		"lease expired during merge; catalog and checkpoint rolled back"
 	);
-	sqlx::query("UPDATE edda_ingestion.attempt SET state='complete',finished_at=clock_timestamp(),checkpoint=$3 WHERE job_id=$1 AND fence=$2 AND state='running'").bind(&lease.job_id).bind(lease.fence).bind(&receipt).execute(&mut *tx).await?;
+	sqlx::query("UPDATE edda_ingestion.attempt SET state='complete',finished_at=clock_timestamp(),checkpoint=$3 WHERE job_id=$1 AND fence=$2 AND state='running'").bind(&lease.job_id).bind(lease.fence).bind(Json(&receipt)).execute(&mut *tx).await?;
 	edd_catalog::retention::invalidate_guards_in_transaction(&mut tx).await?;
 	// Check again after checkpoint/trigger work, not just before it. Those writes
 	// can block too; an expired worker must roll back the whole publication.

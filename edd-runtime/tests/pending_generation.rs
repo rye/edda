@@ -104,7 +104,7 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 		100,
 	)
 	.await?;
-	ensure!(plan["system_ids"].as_array().unwrap().len() == 1);
+	ensure!(plan.system_ids.len() == 1);
 	let original = state(&mut admin).await?;
 	let prior_guards = guards(&mut admin).await?;
 	ensure!(prior_guards["complete"] == true);
@@ -162,13 +162,9 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 		guards(&mut admin).await? == invalidated,
 		"refresh recertified or churned pending guards"
 	);
-	let refusal = edd_cache::execute_eviction(
-		&mut cache,
-		plan["plan_id"].as_str().unwrap(),
-		plan["catalog_generation"].as_i64().unwrap(),
-	)
-	.await
-	.unwrap_err();
+	let refusal = edd_cache::execute_eviction(&mut cache, plan.plan_id, plan.catalog_generation)
+		.await
+		.unwrap_err();
 	ensure!(
 		refusal.to_string().contains("reconciliation required"),
 		"saved plan did not check pending state: {refusal}"
@@ -341,13 +337,9 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 	ensure!(edd_cache::refresh_protection(&mut cache).await?["complete"] == true);
 	ensure!(edd_cache::status(&mut cache).await?["reconciliation_required"] == false);
 	ensure!(
-		edd_cache::execute_eviction(
-			&mut cache,
-			plan["plan_id"].as_str().unwrap(),
-			plan["catalog_generation"].as_i64().unwrap()
-		)
-		.await
-		.is_err(),
+		edd_cache::execute_eviction(&mut cache, plan.plan_id, plan.catalog_generation)
+			.await
+			.is_err(),
 		"pre-mismatch plan survived adoption"
 	);
 	ensure!(

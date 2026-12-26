@@ -3,6 +3,9 @@ use super::{
 	Connection, EvictionTier, PgConnection, Result, SystemId, Value, ensure, json, lock,
 	read_policy, retention,
 };
+use edd_catalog::retention::{Eviction, EvictionPlan};
+use sqlx::types::Json;
+use uuid::Uuid;
 /// # Errors
 /// Returns an error if the pin cannot be updated, including when the pin limit is reached.
 pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> Result<Value> {
@@ -57,24 +60,28 @@ pub async fn plan_eviction(
 	systems: &[SystemId],
 	tier: EvictionTier,
 	max_rows: u32,
-) -> Result<Value> {
+) -> Result<EvictionPlan> {
 	refresh_protection(db).await?;
 	retention::plan_eviction(db, systems, tier, max_rows, 60).await
 }
 /// # Errors
 /// Returns an error if protection cannot be refreshed or the plan fails its execution
 /// checks.
-pub async fn execute_eviction(db: &mut PgConnection, plan: &str, generation: i64) -> Result<Value> {
+pub async fn execute_eviction(
+	db: &mut PgConnection,
+	plan: Uuid,
+	generation: i64,
+) -> Result<Eviction> {
 	let (policy, _) = read_policy(db).await?;
 	ensure!(
 		policy.allow_eviction,
 		"cache eviction is disabled by policy"
 	);
-	Ok(
+	let Json(eviction) =
 		sqlx::query_scalar("SELECT edda_cache.execute_saved_plan(($1::text)::uuid,$2)")
-			.bind(plan)
+			.bind(plan.to_string())
 			.bind(generation)
 			.fetch_one(db)
-			.await?,
-	)
+			.await?;
+	Ok(eviction)
 }

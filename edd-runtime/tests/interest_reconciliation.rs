@@ -126,7 +126,7 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 		100,
 	)
 	.await?;
-	ensure!(plan["system_ids"].as_array().unwrap().len() == 1);
+	ensure!(plan.system_ids.len() == 1);
 	let request = InterestReconciliation {
 		projection: adopted.clone(),
 		expected_policy_revision: 1,
@@ -239,13 +239,9 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 	);
 	ensure!(edd_catalog::retention::protection_revision(&mut admin).await? > before);
 	ensure!(
-		edd_cache::execute_eviction(
-			&mut cache,
-			plan["plan_id"].as_str().unwrap(),
-			plan["catalog_generation"].as_i64().unwrap()
-		)
-		.await
-		.is_err(),
+		edd_cache::execute_eviction(&mut cache, plan.plan_id, plan.catalog_generation)
+			.await
+			.is_err(),
 		"adoption did not fence old eviction plan"
 	);
 	let guard = edd_cache::refresh_protection(&mut cache).await?;

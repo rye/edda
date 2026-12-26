@@ -456,7 +456,10 @@ async fn sample(sql_authority: bool) -> Result<()> {
 		);
 	}
 	let counts = edd_catalog::resource_counts(&mut admin).await?;
-	ensure!(counts["systems"] == SYSTEMS && counts["body_observations"] == SYSTEMS * BODIES);
+	ensure!(
+		counts.systems == i64::try_from(SYSTEMS)?
+			&& counts.body_observations == i64::try_from(SYSTEMS * BODIES)?
+	);
 	let final_query = edd_search::search_material(
 		&mut reader,
 		PositionLy {

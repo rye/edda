@@ -68,7 +68,7 @@ async fn public_provenance_excludes_private_selection_metadata_and_legacy_rows()
 	);
 	let same = edd_catalog::load_extract(&mut db, &source.0).await?;
 	ensure!(
-		same["artifact_key"] == receipt["artifact_key"] && same["already_loaded"] == true,
+		same.artifact_key == receipt.artifact_key && same.already_loaded,
 		"redaction changed public observation identity"
 	);
 	Ok(())

@@ -1,20 +1,26 @@
 use crate::{
-	ARCHIVES, ImportInterrupted, ImportMode, ResourceGuard, StorageLimit, archive_probe,
-	archive_url_in, db, download,
+	archives::{ARCHIVES, archive_probe, archive_url_in},
+	database::{
+		self, Connection,
+		archives::{self, Receipts},
+	},
+	download,
+	guard::ResourceGuard,
+	import::{ImportMode, import_with_shutdown},
 	import_hold::{self, Hold},
-	import_signals, import_with_shutdown, maintenance,
+	interrupt::{ImportInterrupted, import_signals},
+	maintenance,
 	scope::Scope,
-	storage::lock,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use edd_galaxy::{ArchiveNeeds, archive_family_needs};
+use edd_eddn::storage::lock;
+use edd_galaxy::{ArchiveNeeds, archive_family_needs, storage_limit::StorageLimit};
 use edd_galaxy_model::eddn::{self, Message};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
 use std::{
-	collections::{BTreeSet, HashSet},
+	collections::BTreeSet,
 	fs::{self, File},
 	io::{BufRead, BufReader, ErrorKind},
 	path::Path,
@@ -178,34 +184,16 @@ fn gap_days(gaps: &[Gap], now: DateTime<Utc>) -> BTreeSet<NaiveDate> {
 	days
 }
 
-type Receipts = HashSet<(NaiveDate, String)>;
-
-async fn receipts(connection: &mut PgConnection, scope_hash: &str) -> Result<Option<Receipts>> {
-	let exists: bool =
-		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.archive_receipt') IS NOT NULL")
-			.fetch_one(&mut *connection)
-			.await?;
-	if !exists {
-		return Ok(None);
-	}
-	let rows =
-		sqlx::query_as("SELECT day, family FROM edda_galaxy.archive_receipt WHERE scope_hash = $1")
-			.bind(scope_hash)
-			.fetch_all(connection)
-			.await?;
-	Ok(Some(rows.into_iter().collect()))
-}
-
 pub(crate) async fn status(
 	root: &Path,
-	connection: Option<&mut PgConnection>,
+	connection: Option<&mut Connection>,
 ) -> Result<Option<Value>> {
 	let now = Utc::now();
 	let Some(history) = read_gaps(root, now)? else {
 		return Ok(None);
 	};
 	let filled = match (connection, Scope::load_optional(root)?) {
-		(Some(connection), Some(scope)) => receipts(connection, &scope.intake()).await?,
+		(Some(connection), Some(scope)) => archives::receipts(connection, &scope.intake()).await?,
 		_ => None,
 	};
 	let (filled_days, pending) = day_status(gap_days(&history.gaps, now), filled.as_ref(), now);
@@ -551,14 +539,13 @@ async fn unless_stopped<T>(
 }
 
 /// Connects, and keeps other runs for the same scope out until it disconnects.
-async fn claim(url: Option<&str>, scope_hash: &str) -> Result<(PgConnection, Receipts)> {
-	let mut connection = db(url).await?;
-	let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
-		.bind(format!("edda archive gaps:{scope_hash}"))
-		.fetch_one(&mut connection)
-		.await?;
-	ensure!(locked, "another archive gap fill is running for this scope");
-	let filled = receipts(&mut connection, scope_hash)
+async fn claim(url: Option<&str>, scope_hash: &str) -> Result<(Connection, Receipts)> {
+	let mut connection = database::connect(url).await?;
+	ensure!(
+		archives::lock(&mut connection, scope_hash).await?,
+		"another archive gap fill is running for this scope"
+	);
+	let filled = archives::receipts(&mut connection, scope_hash)
 		.await?
 		.context("archive receipt ledger missing; apply the galaxy migration")?;
 	Ok((connection, filled))
@@ -648,19 +635,15 @@ async fn fill_at(
 		if interrupted {
 			return Err(ImportInterrupted.into());
 		}
-		let mut receipt = connection.begin().await?;
-		if let Some(fence) = fence {
-			fence.check(&mut receipt).await?;
-		}
-		sqlx::query("INSERT INTO edda_galaxy.archive_receipt (scope_hash,day,family,artifact_id,duplicate_messages) VALUES ($1,$2,$3,$4,$5)")
-			.bind(&scope_hash)
-			.bind(day)
-			.bind(family)
-			.bind(id)
-			.bind(i64::try_from(outcome.duplicates)?)
-			.execute(&mut *receipt)
-			.await?;
-		receipt.commit().await?;
+		archives::save_receipt(
+			&mut connection,
+			fence,
+			&scope_hash,
+			(day, family),
+			&id,
+			i64::try_from(outcome.duplicates)?,
+		)
+		.await?;
 		report.completed += 1;
 		report.imported = Some(day);
 		filled.insert((day, family.into()));

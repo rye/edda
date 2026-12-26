@@ -1,8 +1,9 @@
 //! A time-limited hold that keeps maintenance running but delays its next import.
 
-use crate::{ImportInterrupted, atomic, load, storage};
+use crate::interrupt::ImportInterrupted;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
+use edd_eddn::storage::{self, atomic, load};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{fs, path::Path, time::Duration};
@@ -180,7 +181,7 @@ mod tests {
 		let root = tempfile::tempdir()?;
 		set(root.path(), 1)?;
 		let stopped = wait(root.path(), std::future::ready(Ok(())), async |_| Ok(())).await;
-		assert!(crate::import_interrupted(&stopped.unwrap_err()));
+		assert!(crate::interrupt::import_interrupted(&stopped.unwrap_err()));
 		assert!(current(root.path(), Utc::now())?.is_some());
 		Ok(())
 	}

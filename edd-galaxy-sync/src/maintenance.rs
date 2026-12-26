@@ -1,21 +1,25 @@
 //! Scheduled Spansh maintenance shared by the CLI and service hosts.
 
 pub(crate) mod cycle;
-mod lease;
-
-pub(crate) use lease::{Fence, Fenced};
 
 use crate::{
-	MonthMode, ResourceGuard, atomic, db, gaps, is_clean_import_stop, live, lock, parser,
-	performance, reporting, scope, spansh_chain, spool,
+	database::{self, Connection, Fence, Lost, TTL, maintenance as stored},
+	gaps,
+	guard::ResourceGuard,
+	interrupt::is_clean_import_stop,
+	live, parser, performance, reporting, scope,
+	spansh_chain::{self, MonthMode},
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use cycle::{MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_snapshot};
+use edd_eddn::{
+	spool,
+	storage::{atomic, lock},
+};
 use futures_util::FutureExt;
 use serde::Deserialize;
 use serde_json::Value;
-use sqlx::{Connection, PgConnection};
 use std::{
 	panic::AssertUnwindSafe,
 	path::{Path, PathBuf},
@@ -24,7 +28,7 @@ use std::{
 use tokio::runtime::Handle;
 
 const RETRY: Duration = Duration::from_secs(5);
-const RENEW: Duration = Duration::from_secs(lease::TTL.unsigned_abs() / 3);
+const RENEW: Duration = Duration::from_secs(TTL.unsigned_abs() / 3);
 
 /// Opt-in maintenance settings. The root holds local artifacts and checkpoints.
 #[derive(Clone, Deserialize)]
@@ -219,7 +223,7 @@ pub async fn run(
 	tokio::pin!(shutdown);
 	let mut connection = tokio::select! {
 		signal = &mut shutdown => return Ok(signal?),
-		result = tokio::time::timeout(RETRY, db(url)) => result??,
+		result = tokio::time::timeout(RETRY, database::connect(url)) => result??,
 	};
 	let fence = loop {
 		let attempt = tokio::select! {
@@ -246,7 +250,7 @@ pub async fn run(
 	// A panic would otherwise skip the status update and leave the lease to expire.
 	let result = AssertUnwindSafe(async {
 		let _guard = lock(&config.root, "maintain.lock")?;
-		let mut status_db = tokio::time::timeout(RETRY, db(url)).await??;
+		let mut status_db = tokio::time::timeout(RETRY, database::connect(url)).await??;
 		let shutdown = async {
 			tokio::select! {
 				signal = &mut shutdown => signal,
@@ -276,10 +280,10 @@ pub async fn run(
 	});
 	collector.stop().await;
 	let release = tokio::time::timeout(RETRY, async {
-		let mut connection = db(url).await?;
+		let mut connection = database::connect(url).await?;
 		if let Err(error) = &result
 			&& !is_clean_import_stop(error)
-			&& let Err(status) = record_failure(&mut connection, &fence, error).await
+			&& let Err(status) = stored::record_failure(&mut connection, &fence, error).await
 		{
 			eprintln!("Spansh maintenance could not record its failure: {status:#}");
 		}
@@ -305,8 +309,8 @@ fn host() -> Result<String> {
 /// Renew until the lease is lost. A transient failure retries on a new
 /// connection while the lease may still be valid; writers stay fenced by
 /// database time either way.
-async fn heartbeat(fence: &Fence, url: Option<&str>, connection: PgConnection) -> anyhow::Error {
-	let ttl = Duration::from_secs(lease::TTL.unsigned_abs());
+async fn heartbeat(fence: &Fence, url: Option<&str>, connection: Connection) -> anyhow::Error {
+	let ttl = Duration::from_secs(TTL.unsigned_abs());
 	let mut connection = Some(connection);
 	let mut renewed = tokio::time::Instant::now();
 	let mut delay = RENEW;
@@ -315,7 +319,7 @@ async fn heartbeat(fence: &Fence, url: Option<&str>, connection: PgConnection) -
 		let attempt = tokio::time::timeout(RETRY, async {
 			let lease_db = match &mut connection {
 				Some(lease_db) => lease_db,
-				None => connection.insert(db(url).await?),
+				None => connection.insert(database::connect(url).await?),
 			};
 			fence.renew(lease_db).await
 		})
@@ -326,7 +330,7 @@ async fn heartbeat(fence: &Fence, url: Option<&str>, connection: PgConnection) -
 				renewed = tokio::time::Instant::now();
 				delay = RENEW;
 			}
-			Err(error) if error.is::<lease::Lost>() => return error,
+			Err(error) if error.is::<Lost>() => return error,
 			Err(error) => {
 				// A timed-out query can leave protocol work queued on this connection.
 				connection = None;
@@ -340,21 +344,6 @@ async fn heartbeat(fence: &Fence, url: Option<&str>, connection: PgConnection) -
 	}
 }
 
-async fn record_failure(db: &mut PgConnection, fence: &Fence, error: &anyhow::Error) -> Result<()> {
-	let mut tx = db.begin().await?;
-	fence.check(&mut tx).await?;
-	sqlx::query(
-		"UPDATE edda_galaxy.maintenance_status SET phase = 'error', next_poll = NULL, last_error = $2
-		WHERE singleton AND lease_holder = $1",
-	)
-	.bind(fence.holder())
-	.bind(format!("{error:#}"))
-	.execute(&mut *tx)
-	.await?;
-	tx.commit().await?;
-	Ok(())
-}
-
 /// Maintains dumps, and for the typed tables also merges live messages. The
 /// setting cannot change while maintain.lock is held.
 async fn run_with_messages(
@@ -363,7 +352,7 @@ async fn run_with_messages(
 	guard: &ResourceGuard,
 	invocation: Invocation,
 	archives: &gaps::Source,
-	status_db: &mut PgConnection,
+	status_db: &mut Connection,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
 	let once = invocation.once();
@@ -377,7 +366,7 @@ async fn run_with_messages(
 			signal = &mut shutdown => {
 				live.stop().await?;
 				signal?;
-				return Err(crate::ImportInterrupted.into());
+				return Err(crate::interrupt::ImportInterrupted.into());
 			}
 			result = live.ended() => result?,
 		}
@@ -407,7 +396,7 @@ async fn run_owned(
 	guard: &ResourceGuard,
 	invocation: Invocation,
 	archives: &gaps::Source,
-	status_db: &mut PgConnection,
+	status_db: &mut Connection,
 	shutdown: impl Future<Output = std::io::Result<()>>,
 ) -> Result<()> {
 	let root = &config.root;
@@ -421,7 +410,7 @@ async fn run_owned(
 	let mut turn = gaps::Turn::default();
 	loop {
 		let chain = spansh_chain::State::load(root, &intake)?.status();
-		tokio::time::timeout(RETRY, begin_status(status_db, fence, &chain)).await??;
+		tokio::time::timeout(RETRY, stored::begin(status_db, fence, &chain)).await??;
 		let mut signaled = false;
 		let mut retirements = Vec::new();
 		let cycle = {
@@ -550,7 +539,7 @@ async fn recover_gaps(
 }
 
 async fn record_cycle(
-	status_db: &mut PgConnection,
+	status_db: &mut Connection,
 	fence: &Fence,
 	root: &Path,
 	intake: &str,
@@ -559,10 +548,14 @@ async fn record_cycle(
 ) -> Result<()> {
 	// Record the local outcome even if the database status cannot be written.
 	atomic(&root.join("maintenance.json"), state)?;
-	let chain = spansh_chain::State::load(root, intake)?.status();
+	let mut chain = spansh_chain::State::load(root, intake)?.status();
+	if let Some(broken) = state.get("broken_chain") {
+		chain["broken_chain"] = broken.clone();
+	}
+	let error = cycle_error(state);
 	tokio::time::timeout(
 		RETRY,
-		finish_status(status_db, fence, state, chain, next_poll),
+		stored::finish(status_db, fence, error.as_deref(), &chain, next_poll),
 	)
 	.await?
 }
@@ -582,71 +575,23 @@ fn cycle_error(state: &Value) -> Option<String> {
 	}
 }
 
-async fn begin_status(db: &mut PgConnection, fence: &Fence, chain: &Value) -> Result<()> {
-	let mut tx = db.begin().await?;
-	fence.check(&mut tx).await?;
-	sqlx::query(
-		"INSERT INTO edda_galaxy.maintenance_status (phase, lease_holder, chain_state)
-		VALUES ('polling', $1, $2)
-		ON CONFLICT (singleton) DO UPDATE SET phase = EXCLUDED.phase, lease_holder = EXCLUDED.lease_holder,
-			chain_state = EXCLUDED.chain_state, next_poll = NULL",
-	)
-	.bind(fence.holder())
-	.bind(chain)
-	.execute(&mut *tx).await?;
-	tx.commit().await?;
-	Ok(())
-}
-
-async fn finish_status(
-	db: &mut PgConnection,
-	fence: &Fence,
-	state: &Value,
-	mut chain: Value,
-	next_poll: Option<DateTime<Utc>>,
-) -> Result<()> {
-	let mut tx = db.begin().await?;
-	fence.check(&mut tx).await?;
-	if let Some(broken) = state.get("broken_chain") {
-		chain["broken_chain"] = broken.clone();
-	}
-	let error = cycle_error(state);
-	sqlx::query("UPDATE edda_galaxy.maintenance_status SET phase = $1, next_poll = $2, last_error = $3, chain_state = $4 WHERE singleton")
-		.bind(if error.is_none() { "idle" } else { "error" })
-		.bind(next_poll)
-		.bind(error)
-		.bind(chain)
-		.execute(&mut *tx).await?;
-	tx.commit().await?;
-	Ok(())
-}
-
 pub(crate) async fn artifact_status(
 	url: Option<&str>,
 	fence: Option<&Fence>,
-	artifact: &crate::Artifact,
+	artifact: &crate::download::Artifact,
 	phase: &str,
 	ordinal: Option<u64>,
 ) -> Result<()> {
 	let Some(fence) = fence else { return Ok(()) };
 	tokio::time::timeout(RETRY, async {
-		let mut db = db(url).await?;
-		let mut tx = db.begin().await?;
-		fence.check(&mut tx).await?;
-		sqlx::query(
-			"UPDATE edda_galaxy.maintenance_status SET phase = $1, tier = $2, etag = $3,
-				last_modified = $4, bytes = $5, ordinal = $6 WHERE singleton",
+		stored::set_artifact(
+			&mut database::connect(url).await?,
+			fence,
+			phase,
+			artifact,
+			ordinal.map(i64::try_from).transpose()?,
 		)
-		.bind(phase)
-		.bind(&artifact.kind)
-		.bind(&artifact.etag)
-		.bind(artifact.coverage_end)
-		.bind(i64::try_from(artifact.bytes)?)
-		.bind(ordinal.map(i64::try_from).transpose()?)
-		.execute(&mut *tx)
-		.await?;
-		tx.commit().await?;
-		Ok::<_, anyhow::Error>(())
+		.await
 	})
 	.await?
 }

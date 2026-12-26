@@ -92,9 +92,9 @@ workspace crate; the collector cannot acquire server/domain dependencies.
 This guards package dependencies, not arbitrary filesystem calls inside Rust.
 
 The lane also checks the crates listed in `DATABASE_MODULES` in
-[`scripts/verify.py`](../scripts/verify.py), now only `edd-ingest-api`. Outside
-its tests, such a crate may use `sqlx` only in `src/database.rs` and
-`src/database/`. So a change there needs the crate's database tests, and a change
+[`scripts/verify.py`](../scripts/verify.py), now
+`edd-galaxy-sync` and `edd-ingest-api`. Outside its tests, such a crate may use
+`sqlx` only in `src/database.rs` and `src/database/`. So a change there needs the crate's database tests, and a change
 elsewhere in the crate leaves its SQL as it was.
 
 ## API review

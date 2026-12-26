@@ -2,9 +2,9 @@ use super::*;
 use crate::{
 	init, reporting,
 	scope::Scope,
-	spool::{Queue, Record},
 	typed_tests::{self, Fixture, envelope, trade},
 };
+use edd_eddn::spool::{Queue, Record};
 use edd_test_support::IsolatedPostgres;
 use std::time::SystemTime;
 

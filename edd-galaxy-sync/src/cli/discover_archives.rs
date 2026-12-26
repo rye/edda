@@ -1,5 +1,9 @@
-use crate::{archive_probe, archive_url, atomic, download, order_archives};
+use crate::{
+	archives::{archive_probe, archive_url, order_archives},
+	download,
+};
 use anyhow::{Context, Result, ensure};
+use edd_eddn::storage::atomic;
 use serde_json::json;
 use std::path::PathBuf;
 

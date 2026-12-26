@@ -9,24 +9,30 @@ mod format;
 mod publication;
 mod scratch;
 use crate::{
-	ImportInterrupted, ResourceGuard, db, explorer_coverage, finish_import, import_signals,
+	database::{
+		self, Cause, Connection,
+		tiles::{self as stored, ScannedSystem},
+	},
+	explorer_coverage,
+	guard::ResourceGuard,
+	interrupt::{ImportInterrupted, finish_import, import_signals},
 };
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use clap::{Args as ClapArgs, Subcommand};
 use edd_eddn::storage::{load, lock};
-use edd_galaxy::explorer::v2;
-use edd_galaxy::explorer::{
-	self, AgeEdges, CellSum, Encoded, FORMAT, Fine, LEAF_RECORD_BYTES, Manifest, PARTITION_LEVEL,
-	PARTITIONS, Pyramid, SUMMARY_RECORD_BYTES, ScanStats, Summary, System, TileCounts, TileId,
-	UNKNOWN_DAY, YRange, coarsen, day_number,
+use edd_galaxy::{
+	explorer::{
+		self, AgeEdges, CellSum, Encoded, FORMAT, Fine, LEAF_RECORD_BYTES, Manifest,
+		PARTITION_LEVEL, PARTITIONS, Pyramid, SUMMARY_RECORD_BYTES, ScanStats, Summary, System,
+		TileCounts, TileId, UNKNOWN_DAY, YRange, coarsen, day_number, v2,
+	},
+	storage_limit::check_space,
 };
-use edd_galaxy::storage_limit::check_space;
 use format::{Cells, Format};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection, Row};
 use std::{
 	collections::{BTreeMap, HashMap},
 	fs::{self, OpenOptions},
@@ -36,7 +42,6 @@ use std::{
 	time::{Duration, Instant},
 };
 
-const SCAN: &str = include_str!("explorer_scan.sql");
 const STATE: &str = "state.json";
 const STATE_VERSION: u32 = 3;
 /// Scratch bytes buffered in memory before a checkpoint.
@@ -45,11 +50,7 @@ const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(15);
 const WRITE_BATCH_TILES: usize = 256;
 const WRITE_BATCH_BYTES: usize = 16 << 20;
-const DELETE_BATCH_TILES: i64 = 2000;
 const MAX_RETRIES: u32 = 5;
-/// Session advisory lock key; only one builder runs against a database.
-const LOCK_SQL: &str =
-	"SELECT pg_try_advisory_lock(hashtextextended('edda_galaxy.explorer_tiles', 0))";
 
 #[derive(ClapArgs)]
 pub(crate) struct Args {
@@ -195,6 +196,15 @@ struct State {
 }
 
 impl State {
+	fn stored(&self) -> stored::Generation {
+		stored::Generation {
+			number: self.generation,
+			format: self.codec.format,
+			started_at: self.started_at.clone(),
+			midnight: self.midnight,
+		}
+	}
+
 	fn tiles(&self) -> TileCounts {
 		self.partitions
 			.values()
@@ -304,18 +314,15 @@ enum Read {
 	InvalidKey,
 }
 
-fn classify(row: &sqlx::postgres::PgRow) -> Result<Read> {
-	let Ok(address) = u64::try_from(row.try_get::<i64, _>(0)?) else {
+fn classify(row: &ScannedSystem) -> Result<Read> {
+	let Ok(address) = u64::try_from(row.address) else {
 		return Ok(Read::InvalidKey);
 	};
-	let coords = [row.try_get(1)?, row.try_get(2)?, row.try_get(3)?];
-	let seen: Option<NaiveDate> = row.try_get(4)?;
-	let flags: i16 = row.try_get(5)?;
 	Ok(place_row(
 		address,
-		coords,
-		seen.map_or(UNKNOWN_DAY, day_number),
-		u8::try_from(flags)?,
+		[row.x, row.y, row.z],
+		row.seen.map_or(UNKNOWN_DAY, day_number),
+		u8::try_from(row.flags)?,
 	))
 }
 
@@ -350,68 +357,34 @@ fn dedupe(systems: &mut Vec<System>) -> usize {
 	read - systems.len()
 }
 
-fn sqlstate(error: &anyhow::Error, codes: &[&str]) -> bool {
-	error.chain().any(|cause| {
-		cause
-			.downcast_ref::<sqlx::Error>()
-			.and_then(sqlx::Error::as_database_error)
-			.and_then(sqlx::error::DatabaseError::code)
-			.is_some_and(|code| codes.contains(&code.as_ref()))
-	})
-}
-
-/// Lock and statement timeouts, deadlocks and serialization failures.
-fn transient(error: &anyhow::Error) -> bool {
-	sqlstate(error, &["55P03", "57014", "40P01", "40001"])
-}
-
-async fn read_range_once(
-	db: &mut PgConnection,
-	start: u64,
-	end: u64,
-	timeout_seconds: u64,
-) -> Result<Vec<sqlx::postgres::PgRow>> {
-	let mut tx = db.begin().await?;
-	sqlx::query("SET TRANSACTION READ ONLY")
-		.execute(&mut *tx)
-		.await?;
-	sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-		.bind(format!("{timeout_seconds}s"))
-		.execute(&mut *tx)
-		.await?;
-	let rows = sqlx::query(SCAN)
-		.bind(format!("({start},0)"))
-		.bind(format!("({end},0)"))
-		.fetch_all(&mut *tx)
-		.await?;
-	tx.commit().await?;
-	Ok(rows)
-}
-
 /// Reads `start..end`, or a shorter prefix of it: a range that hits the
 /// statement timeout, for example on a busy disk, is halved down to one block
 /// before ordinary retries. Returns the rows and the end
 /// actually read.
 async fn read_range(
-	db: &mut PgConnection,
+	db: &mut Connection,
 	start: u64,
 	mut end: u64,
 	options: &BuildOptions,
 	stop: &AtomicBool,
-) -> Result<(Vec<sqlx::postgres::PgRow>, u64)> {
+) -> Result<(Vec<ScannedSystem>, u64)> {
 	let mut retries = 0;
 	loop {
-		match read_range_once(db, start, end, options.statement_timeout_seconds).await {
-			Err(error)
+		let read = stored::scan(db, start..end, options.statement_timeout_seconds).await;
+		let cause = read.as_ref().err().and_then(Cause::of);
+		match read {
+			Err(_)
 				if end - start > 1
-					&& sqlstate(&error, &["57014"])
+					&& cause == Some(Cause::Canceled)
 					&& !stop.load(Ordering::Relaxed) =>
 			{
 				end = start + (end - start) / 2;
 				eprintln!("Explorer range read timed out; retrying blocks {start}..{end}");
 			}
 			Err(error)
-				if retries < MAX_RETRIES && transient(&error) && !stop.load(Ordering::Relaxed) =>
+				if retries < MAX_RETRIES
+					&& matches!(cause, Some(Cause::Canceled | Cause::Contended))
+					&& !stop.load(Ordering::Relaxed) =>
 			{
 				retries += 1;
 				eprintln!(
@@ -424,29 +397,13 @@ async fn read_range(
 	}
 }
 
-async fn heap_blocks(db: &mut PgConnection) -> Result<(u64, u64)> {
-	let (blocks, size): (i64, i64) = sqlx::query_as(
-		"SELECT pg_relation_size('galaxy.system') / current_setting('block_size')::int8,
-			current_setting('block_size')::int8",
-	)
-	.fetch_one(db)
-	.await?;
-	Ok((u64::try_from(blocks)?, u64::try_from(size)?))
-}
-
-async fn preflight(db: &mut PgConnection) -> Result<()> {
+async fn preflight(db: &mut Connection) -> Result<()> {
 	ensure!(
 		edd_galaxy_store::is_ready(db).await?,
 		"explorer tiles read the galaxy schema, which is missing or out of date; run edd-galaxy-store"
 	);
-	let installed: bool = sqlx::query_scalar(
-		"SELECT to_regclass('edda_galaxy.explorer_generation') IS NOT NULL
-			AND to_regclass('edda_galaxy.explorer_tile') IS NOT NULL",
-	)
-	.fetch_one(&mut *db)
-	.await?;
 	ensure!(
-		installed,
+		stored::exists(db).await?,
 		"explorer tile tables are missing; run eddington galaxy migrate"
 	);
 	Ok(())
@@ -583,7 +540,7 @@ impl Progress {
 
 /// One build invocation.
 struct Builder<'a> {
-	db: PgConnection,
+	db: Connection,
 	options: &'a BuildOptions,
 	/// Spool root whose Spansh coverage goes in the coverage snapshot.
 	root: &'a Path,
@@ -623,35 +580,15 @@ impl Builder<'_> {
 			if self.stopped() {
 				return Ok(false);
 			}
-			let deleted = sqlx::query(
-				"DELETE FROM edda_galaxy.explorer_tile WHERE (generation, level, x, z) IN (
-					SELECT generation, level, x, z FROM edda_galaxy.explorer_tile
-					WHERE generation = $1 LIMIT $2)",
-			)
-			.bind(generation)
-			.bind(DELETE_BATCH_TILES)
-			.execute(&mut self.db)
-			.await?
-			.rows_affected();
+			let deleted = stored::delete_some(&mut self.db, generation).await?;
 			if deleted == 0 {
 				break;
 			}
 			self.delay().await;
 		}
-		sqlx::query("DELETE FROM edda_galaxy.explorer_generation WHERE generation = $1")
-			.bind(generation)
-			.execute(&mut self.db)
-			.await?;
+		stored::delete_generation(&mut self.db, generation).await?;
 		eprintln!("Deleted explorer generation {generation}");
 		Ok(true)
-	}
-
-	async fn building(&mut self) -> Result<Vec<i64>> {
-		Ok(sqlx::query_scalar(
-			"SELECT generation FROM edda_galaxy.explorer_generation WHERE status = 'building' ORDER BY generation",
-		)
-		.fetch_all(&mut self.db)
-		.await?)
 	}
 
 	fn clear_scratch(&self) -> Result<()> {
@@ -671,31 +608,21 @@ impl Builder<'_> {
 				&& state.leaf_cap == self.options.leaf_cap,
 			"checkpoint format or leaf cap mismatch"
 		);
-		let (status, manifest, completed): (String, Value, Option<String>) = sqlx::query_as(
-			"SELECT status, manifest, to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
-			FROM edda_galaxy.explorer_generation WHERE generation = $1 AND format = $2
-			AND started_at = $3::text::timestamptz AND (started_at AT TIME ZONE 'UTC')::date = $4
-			AND generation = (SELECT max(generation) FROM edda_galaxy.explorer_generation)"
-		)
-		.bind(state.generation)
-		.bind(state.codec.format)
-		.bind(&state.started_at)
-		.bind(state.midnight)
-		.fetch_optional(&mut self.db)
-		.await?
-		.context("generation does not match checkpoint")?;
-		if status == "ready" {
+		let found = stored::newest(&mut self.db, &state.stored())
+			.await?
+			.context("generation does not match checkpoint")?;
+		if found.status == "ready" {
 			// COMMIT can succeed just before the process loses its scratch checkpoint.
 			ensure!(
 				matches!(state.phase, Phase::Publish | Phase::Prune)
-					&& manifest == state.codec.manifest(state.manifest()?, state.midnight)?,
+					&& found.manifest == state.codec.manifest(state.manifest()?, state.midnight)?,
 				"ready manifest does not match checkpoint"
 			);
-			state.completed_at = completed;
+			state.completed_at = found.completed_at;
 			state.phase = Phase::Prune;
 		} else {
 			ensure!(
-				state.phase < Phase::Prune && manifest == state.codec.binding(state.leaf_cap),
+				state.phase < Phase::Prune && found.manifest == state.codec.binding(state.leaf_cap),
 				"generation format or edges changed"
 			);
 		}
@@ -723,7 +650,7 @@ impl Builder<'_> {
 			);
 		}
 		if self.options.restart {
-			for generation in self.building().await? {
+			for generation in stored::unfinished(&mut self.db).await? {
 				if !self.delete_generation(generation).await? {
 					return Ok(None);
 				}
@@ -736,7 +663,7 @@ impl Builder<'_> {
 			self.verify_resume(&mut state).await?;
 			return Ok(Some(state));
 		} else {
-			let unfinished = self.building().await?;
+			let unfinished = stored::unfinished(&mut self.db).await?;
 			ensure!(
 				unfinished.is_empty(),
 				"unfinished explorer generation(s) {unfinished:?} exist; resume with their scratch directory or pass --restart to discard them"
@@ -744,20 +671,15 @@ impl Builder<'_> {
 		}
 		self.clear_scratch()?;
 		fs::create_dir_all(self.scratch.join("raw"))?;
-		let (blocks, block_size) = heap_blocks(&mut self.db).await?;
+		let (blocks, block_size) = stored::heap_blocks(&mut self.db).await?;
 		let codec = Format::new(self.options.format)?;
-		let (generation, started_at, midnight): (i64, String, NaiveDate) = sqlx::query_as(
-			"INSERT INTO edda_galaxy.explorer_generation (generation, started_at, format, status, manifest)
-			SELECT coalesce(max(generation), 0) + 1, transaction_timestamp(), $1, 'building', $2
-			FROM edda_galaxy.explorer_generation
-			RETURNING generation,
-				to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
-				(started_at AT TIME ZONE 'UTC')::date",
-		)
-		.bind(codec.format)
-		.bind(codec.binding(self.options.leaf_cap))
-		.fetch_one(&mut self.db)
-		.await?;
+		let binding = codec.binding(self.options.leaf_cap);
+		let stored::Generation {
+			number: generation,
+			started_at,
+			midnight,
+			..
+		} = stored::create(&mut self.db, codec.format, &binding).await?;
 		AgeEdges::new(midnight)?;
 		let state = State {
 			codec,
@@ -933,37 +855,7 @@ impl Builder<'_> {
 			}
 			let (batch, tail) = rest.split_at(take);
 			rest = tail;
-			let mut systems = Vec::with_capacity(take);
-			let mut xs = Vec::with_capacity(take);
-			let mut zs = Vec::with_capacity(take);
-			let mut levels = Vec::with_capacity(take);
-			let mut kinds = Vec::with_capacity(take);
-			let mut payloads = Vec::with_capacity(take);
-			for tile in batch {
-				systems.push(i64::try_from(tile.systems)?);
-				xs.push(i32::try_from(tile.id.x)?);
-				zs.push(i32::try_from(tile.id.z)?);
-				levels.push(i16::from(tile.id.level));
-				kinds.push(tile.kind.code());
-				payloads.push(tile.payload.as_slice());
-			}
-			let mut tx = self.db.begin().await?;
-			sqlx::query(
-				"INSERT INTO edda_galaxy.explorer_tile (generation, systems, x, z, level, kind, payload)
-				SELECT $1, * FROM unnest($2::int8[], $3::int4[], $4::int4[], $5::int2[], $6::int2[], $7::bytea[])
-				ON CONFLICT (generation, level, x, z) DO UPDATE
-					SET systems = EXCLUDED.systems, kind = EXCLUDED.kind, payload = EXCLUDED.payload",
-			)
-			.bind(generation)
-			.bind(&systems)
-			.bind(&xs)
-			.bind(&zs)
-			.bind(&levels)
-			.bind(&kinds)
-			.bind(&payloads)
-			.execute(&mut *tx)
-			.await?;
-			tx.commit().await?;
+			stored::save(&mut self.db, generation, batch).await?;
 			self.batches += 1;
 			if self
 				.options
@@ -1145,11 +1037,8 @@ impl Builder<'_> {
 
 	/// Reads ranges spread across the heap and builds tiles in memory.
 	async fn sample(&mut self) -> Result<Outcome> {
-		let (blocks, block_size) = heap_blocks(&mut self.db).await?;
-		let midnight: NaiveDate =
-			sqlx::query_scalar("SELECT (transaction_timestamp() AT TIME ZONE 'UTC')::date")
-				.fetch_one(&mut self.db)
-				.await?;
+		let (blocks, block_size) = stored::heap_blocks(&mut self.db).await?;
+		let midnight = stored::today(&mut self.db).await?;
 		let total_ranges = blocks.div_ceil(self.options.range_blocks);
 		let wanted = self.options.limit_ranges.unwrap_or(64).min(total_ranges);
 		let mut systems = Vec::new();
@@ -1186,10 +1075,7 @@ impl Builder<'_> {
 		pyramid.leaf_cap = self.options.leaf_cap;
 		let codec = Format::new(self.options.format)?;
 		let sample = estimate::Sample::measure(codec, &pyramid, &systems)?;
-		let existing: i64 =
-			sqlx::query_scalar("SELECT pg_total_relation_size('edda_galaxy.explorer_tile')")
-				.fetch_one(&mut self.db)
-				.await?;
+		let existing = stored::bytes(&mut self.db).await?;
 		#[expect(clippy::cast_precision_loss, reason = "approximate projections")]
 		let report = {
 			let fraction = if blocks == 0 {
@@ -1251,12 +1137,11 @@ pub(crate) async fn build(
 		"leaf cap must be 1..{}",
 		explorer::MAX_LEAF_RECORDS
 	);
-	let mut db = db(url).await?;
+	let mut db = database::connect(url).await?;
 	preflight(&mut db).await?;
 	if !options.dry_run {
-		let locked: bool = sqlx::query_scalar(LOCK_SQL).fetch_one(&mut db).await?;
 		ensure!(
-			locked,
+			stored::lock(&mut db).await?,
 			"another explorer tile build holds the database lock"
 		);
 	}
@@ -1281,7 +1166,6 @@ pub(crate) async fn build(
 }
 
 async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
-	type Generation = (i64, i16, String, String, Option<String>, i64, Value);
 	let stored = stored_state(&scratch.join(STATE))?;
 	let report = match stored {
 		Some(stored) if stored["version"] != json!(STATE_VERSION) => {
@@ -1292,27 +1176,18 @@ async fn status(scratch: &Path, url: Option<&str>) -> Result<()> {
 	};
 	println!("{}", json!({"scratch": report}));
 	if url.is_some() {
-		let mut db = db(url).await?;
+		let mut db = database::connect(url).await?;
 		preflight(&mut db).await?;
-		let rows: Vec<Generation> = sqlx::query_as(
-			"SELECT g.generation, g.format, g.status,
-				to_char(g.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
-				to_char(g.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'),
-				(SELECT count(*) FROM edda_galaxy.explorer_tile t WHERE t.generation = g.generation),
-				g.manifest
-			FROM edda_galaxy.explorer_generation g ORDER BY g.generation",
-		)
-		.fetch_all(&mut db)
-		.await?;
-		let generations: Vec<Value> = rows
+		let generations: Vec<Value> = stored::list(&mut db)
+			.await?
 			.into_iter()
-			.map(
-				|(generation, format, status, started, completed, tiles, manifest)| {
-					json!({"generation": generation.to_string(), "status": status, "format": format, "withdrawn":manifest["withdrawn"]==true, "started_at": started,
-					"completed_at": completed, "tile_rows": tiles, "systems": manifest.get("systems"),
+			.map(|row| {
+				let manifest = &row.manifest;
+				json!({"generation": row.generation.to_string(), "status": row.status, "format": row.format,
+					"withdrawn": manifest["withdrawn"] == true, "started_at": row.started_at,
+					"completed_at": row.completed_at, "tile_rows": row.tiles, "systems": manifest.get("systems"),
 					"payload_bytes": manifest.get("payload_bytes")})
-				},
-			)
+			})
 			.collect();
 		println!("{}", json!({"generations": generations}));
 	}
@@ -1331,8 +1206,8 @@ pub(crate) async fn run(
 			status(scratch.as_deref().unwrap_or(&default_scratch), url).await
 		}
 		Action::Rollback { from, to } => {
-			let mut db = db(url).await?;
-			publication::rollback(&mut db, *from, *to).await?;
+			let mut db = database::connect(url).await?;
+			stored::rollback(&mut db, *from, *to).await?;
 			println!(
 				"{}",
 				json!({"withdrawn":from.to_string(),"active":to.to_string()})

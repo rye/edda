@@ -1,8 +1,10 @@
 use crate::{
-	Artifact, Progress, download, spansh_chain,
-	storage::{load, lock, sync_dir},
+	download::{self, Artifact},
+	import::Progress,
+	spansh_chain,
 };
 use anyhow::Result;
+use edd_eddn::storage::{load, lock, sync_dir};
 use serde::Serialize;
 use std::{
 	collections::{HashMap, HashSet},
@@ -208,7 +210,8 @@ pub(crate) fn prune(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{spansh_chain::MonthMode, storage::atomic};
+	use crate::spansh_chain::MonthMode;
+	use edd_eddn::storage::atomic;
 
 	fn artifact(kind: &str, day: i64) -> Artifact {
 		Artifact {

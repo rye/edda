@@ -1,5 +1,9 @@
 use super::*;
-use std::io::{Read, Write};
+use sqlx::PgConnection;
+use std::{
+	collections::HashSet,
+	io::{Read, Write},
+};
 
 fn instant(value: &str) -> DateTime<Utc> {
 	value.parse().unwrap()
@@ -14,7 +18,7 @@ fn capture(root: &Path, kind: &str, at: &str) -> Result<()> {
 }
 
 fn capture_at(root: &Path, kind: &str, at: DateTime<Utc>) -> Result<()> {
-	crate::spool::CaptureLock::acquire(root)?.record_event(kind, "fixture", at, None)
+	edd_eddn::spool::CaptureLock::acquire(root)?.record_event(kind, "fixture", at, None)
 }
 
 fn options() -> FillOptions {
@@ -158,7 +162,7 @@ fn messages_abandoned_before_midnight_keep_their_day() -> Result<()> {
 	// loss carries the receive time of the first abandoned message.
 	capture(root, "capture_loss", "2024-05-01T23:56:00Z")?;
 	capture(root, "capture_failed", "2024-05-02T00:04:00Z")?;
-	crate::spool::CaptureLock::acquire(root)?.record_event(
+	edd_eddn::spool::CaptureLock::acquire(root)?.record_event(
 		"capture_start",
 		"fixture",
 		instant("2024-05-02T00:05:00Z"),
@@ -196,12 +200,12 @@ fn restart_without_stop_uses_durable_spool_tail_or_last_receipt() -> Result<()> 
 	capture(root, "capture_start", "2024-05-01T11:00:00Z")?;
 	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
 	let tail = instant("2024-05-05T12:00:00Z");
-	let mut queue = crate::spool::Queue::open(root, 10_000, 0)?;
-	queue.push_batch(&[crate::spool::Record::encode(&json!({}), tail.into())?])?;
+	let mut queue = edd_eddn::spool::Queue::open(root, 10_000, 0)?;
+	queue.push_batch(&[edd_eddn::spool::Record::encode(&json!({}), tail.into())?])?;
 	let stamp = queue.last_capture_before(restart)?;
 	assert_eq!(stamp, Some(tail));
 	drop(queue);
-	crate::spool::CaptureLock::acquire(root)?.record_event(
+	edd_eddn::spool::CaptureLock::acquire(root)?.record_event(
 		"capture_start",
 		"fixture",
 		restart,
@@ -458,7 +462,7 @@ async fn a_scheduled_pass_asks_for_nothing_until_a_gap_is_finalized() -> Result<
 	let directory = tempfile::tempdir()?;
 	let root = directory.path();
 	crate::init(root)?;
-	crate::configure_scope(root)?;
+	crate::scope::configure_scope(root)?;
 	let early = || instant("2024-05-02T01:59:59Z");
 	let ready = || instant("2024-05-02T02:00:00Z");
 
@@ -491,7 +495,7 @@ async fn a_scheduled_pass_honors_the_hold_the_storage_guard_and_shutdown() -> Re
 	let directory = tempfile::tempdir()?;
 	let root = directory.path();
 	crate::init(root)?;
-	crate::configure_scope(root)?;
+	crate::scope::configure_scope(root)?;
 	for (kind, at) in [
 		("capture_receipt", "2024-05-01T02:00:00Z"),
 		("capture_stop", "2024-05-01T03:00:00Z"),
@@ -502,14 +506,14 @@ async fn a_scheduled_pass_honors_the_hold_the_storage_guard_and_shutdown() -> Re
 	let now = || instant("2024-05-02T03:00:00Z");
 
 	let (report, result) = recover_offline(root, now, u64::MAX, std::future::pending()).await;
-	assert!(crate::is_clean_import_stop(&result.unwrap_err()));
+	assert!(crate::interrupt::is_clean_import_stop(&result.unwrap_err()));
 	assert_eq!(report["probed_archives"], 0);
 
 	let (_, result) = recover_offline(root, now, 0, std::future::ready(Ok(()))).await;
-	assert!(crate::import_interrupted(&result.unwrap_err()));
+	assert!(crate::interrupt::import_interrupted(&result.unwrap_err()));
 	let lost = std::future::ready(Err(std::io::Error::other("lease lost")));
 	let (report, result) = recover_offline(root, now, 0, lost).await;
-	assert!(!crate::import_interrupted(&result.unwrap_err()));
+	assert!(!crate::interrupt::import_interrupted(&result.unwrap_err()));
 	assert_eq!(report["error"], "lease lost");
 
 	let hold = Hold {
@@ -517,7 +521,7 @@ async fn a_scheduled_pass_honors_the_hold_the_storage_guard_and_shutdown() -> Re
 		since: Utc::now(),
 		until: Utc::now() + Duration::hours(1),
 	};
-	crate::atomic(&root.join("import-hold.json"), &hold)?;
+	edd_eddn::storage::atomic(&root.join("import-hold.json"), &hold)?;
 	let (report, result) = recover_offline(root, now, 0, std::future::pending()).await;
 	result?;
 	assert_eq!(report["import_hold"]["reason"], "compare first");
@@ -599,7 +603,7 @@ impl Passes {
 			for (day, family, _) in work.archives {
 				if broken(day, family) {
 					let mut text = String::new();
-					crate::decode(&b"no archive"[..], "bzip2")?
+					crate::input::decode(&b"no archive"[..], "bzip2")?
 						.read_to_string(&mut text)
 						.with_context(|| ArchiveFailure {
 							action: "import",
@@ -713,7 +717,7 @@ fn blamed(error: anyhow::Error) -> bool {
 fn only_a_failure_of_an_archive_costs_a_day_its_turn() {
 	assert!(blamed(anyhow::anyhow!("metadata HTTP 503")));
 	assert!(!blamed(ImportInterrupted.into()));
-	assert!(!blamed(maintenance::Fenced.into()));
+	assert!(!blamed(database::Fenced.into()));
 	assert!(!blamed(download::NoRoom("disk reserve reached").into()));
 	assert!(!blamed(
 		anyhow::anyhow!("no room").context("RESOURCE STOP: storage budget")

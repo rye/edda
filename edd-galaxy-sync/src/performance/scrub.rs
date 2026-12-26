@@ -8,12 +8,12 @@
 //! not end, the rest of the text is dropped instead of guessed at.
 use std::iter::Peekable;
 
-pub(super) const TEXT_BYTES: usize = 8 * 1024;
+pub(crate) const TEXT_BYTES: usize = 8 * 1024;
 const REDACTED: &str = " [rest removed]";
 
 /// How a backslash before a quote in a plain string is read.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Quoting {
+pub(crate) enum Quoting {
 	/// `standard_conforming_strings` is known to be on: it is an ordinary character.
 	Standard,
 	/// Text from a session with unknown settings: both readings are possible, so
@@ -291,7 +291,7 @@ fn is_identifier_part(byte: u8) -> bool {
 
 /// Replaces every literal with `?`, drops comments, collapses blank space and
 /// keeps at most `limit` bytes.
-pub(super) fn scrub(text: &str, quoting: Quoting, limit: usize) -> String {
+pub(crate) fn scrub(text: &str, quoting: Quoting, limit: usize) -> String {
 	let mut scanner = Scanner::new(text, quoting);
 	let mut out = String::with_capacity(text.len().min(limit));
 	while out.len() <= limit
@@ -314,7 +314,7 @@ pub(super) fn scrub(text: &str, quoting: Quoting, limit: usize) -> String {
 }
 
 /// Shortens `text` to at most `limit` bytes without splitting a character.
-pub(super) fn truncate(text: &mut String, limit: usize) {
+pub(crate) fn truncate(text: &mut String, limit: usize) {
 	if text.len() > limit {
 		let mut end = limit;
 		while !text.is_char_boundary(end) {
@@ -328,7 +328,7 @@ pub(super) fn truncate(text: &mut String, limit: usize) {
 /// requested over the simple query protocol, which would run everything after
 /// a semicolon, so this check keeps session text from executing. It holds only
 /// on a connection with `standard_conforming_strings` on.
-pub(super) fn is_single_plannable_statement(text: &str) -> bool {
+pub(crate) fn is_single_plannable_statement(text: &str) -> bool {
 	let mut scanner = Scanner::new(text, Quoting::Standard);
 	let plannable = match scanner.next() {
 		Some((_, Token::Text(word))) => ["select", "insert", "update", "delete", "merge", "with"]

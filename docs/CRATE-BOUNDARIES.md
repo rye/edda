@@ -77,6 +77,10 @@ than another layer of packages:
   `DashboardDatabase` and `CommanderDatabase`. Their functions return plain
   values, and routes turn `Cause` into an HTTP response. The queries that several
   crates share stay in `edd-galaxy-search`.
+- The galaxy sync's `database` module holds its SQL: the maintenance lease, import
+  progress, explorer tiles and what the query performance collector reads and
+  stores. Merging into the `galaxy` tables stays in `edd-galaxy-store`. Callers
+  tell database failures apart by its `Cause`.
 - `event_presentation` builds events/snapshots without publishing them. Legacy
   and SQL callers retain their existing replay cutoffs, commit ordering and
   differing incomplete-snapshot fields. Shared private read dispatch avoids

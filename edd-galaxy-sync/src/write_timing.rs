@@ -1,8 +1,10 @@
-use crate::reporting::{Retry, WRITE_DEADLINE, short_timeout};
+use crate::{
+	database::{Address, Cause, Connection, Fence, write_timing as stored},
+	reporting::{Retry, WRITE_DEADLINE},
+};
 use anyhow::Result;
 use edd_galaxy::write_timing::{Observer, Phase};
 use serde::Serialize;
-use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
 	path::Path,
 	sync::{
@@ -116,7 +118,7 @@ struct Identity {
 	process: String,
 	root: String,
 	source_kind: &'static str,
-	fence: Option<crate::maintenance::Fence>,
+	fence: Option<Fence>,
 }
 
 pub(crate) struct Publisher(Option<JoinHandle<()>>);
@@ -142,14 +144,14 @@ pub(crate) fn start(
 	root: &Path,
 	url: Option<&str>,
 	source_kind: &'static str,
-	fence: Option<crate::maintenance::Fence>,
+	fence: Option<Fence>,
 ) -> (Observer, Publisher) {
-	let Some((root, options)) = root
+	let Some((root, address)) = root
 		.canonicalize()
 		.ok()
 		.and_then(|path| path.into_os_string().into_string().ok())
 		.filter(|path| path.len() <= 4096)
-		.zip(url.and_then(|url| edd_pg_session::connect_options(Some(url)).ok()))
+		.zip(Address::new(url).ok())
 	else {
 		eprintln!("warning: galaxy write timing: invalid connection options or canonical root");
 		return (Box::new(|_| {}), Publisher(None));
@@ -164,7 +166,7 @@ pub(crate) fn start(
 	let anchor = Instant::now() - Duration::from_nanos(u64::from(now.timestamp_subsec_nanos()));
 	let (send, recv) = mpsc::channel(QUEUED_WINDOWS);
 	let dropped = Arc::new(AtomicU64::new(0));
-	let task = tokio::spawn(publish(identity, options, recv, Arc::clone(&dropped)));
+	let task = tokio::spawn(publish(identity, address, recv, Arc::clone(&dropped)));
 	let mut recorder = Recorder::new(anchor, now.timestamp());
 	let observer = Box::new(move |sample| {
 		if send.is_closed() {
@@ -186,7 +188,7 @@ pub(crate) fn start(
 
 async fn publish(
 	identity: Identity,
-	options: PgConnectOptions,
+	address: Address,
 	mut recv: mpsc::Receiver<Window>,
 	dropped: Arc<AtomicU64>,
 ) {
@@ -200,7 +202,7 @@ async fn publish(
 			match tokio::time::timeout(WRITE_DEADLINE, async {
 				let connection = match &mut db {
 					Some(connection) => connection,
-					slot => slot.insert(PgConnection::connect_with(&options).await?),
+					slot => slot.insert(address.connect().await?),
 				};
 				flush(connection, &identity, &window).await
 			})
@@ -211,7 +213,7 @@ async fn publish(
 					warned = false;
 					break;
 				}
-				Ok(Err(error)) if missing_table(&error) => {
+				Ok(Err(error)) if Cause::of(&error) == Some(Cause::MissingTable) => {
 					eprintln!(
 						"warning: galaxy write timing: table missing; run migrate before restarting"
 					);
@@ -240,15 +242,6 @@ async fn publish(
 	}
 }
 
-fn missing_table(error: &anyhow::Error) -> bool {
-	error
-		.downcast_ref::<sqlx::Error>()
-		.and_then(sqlx::Error::as_database_error)
-		.and_then(sqlx::error::DatabaseError::code)
-		.as_deref()
-		== Some("42P01")
-}
-
 #[derive(Serialize)]
 struct PhaseRow<'a> {
 	phase: &'static str,
@@ -258,7 +251,7 @@ struct PhaseRow<'a> {
 	p95_micros: i64,
 }
 
-async fn flush(db: &mut PgConnection, identity: &Identity, window: &Window) -> Result<()> {
+async fn flush(db: &mut Connection, identity: &Identity, window: &Window) -> Result<()> {
 	let rows: Vec<_> = Phase::ALL
 		.into_iter()
 		.zip(&window.phases)
@@ -270,184 +263,19 @@ async fn flush(db: &mut PgConnection, identity: &Identity, window: &Window) -> R
 			p95_micros: stats.percentile(95),
 		})
 		.collect();
-	let mut tx = db.begin().await?;
-	short_timeout(&mut tx).await?;
-	if let Some(fence) = &identity.fence {
-		fence.check(&mut tx).await?;
-	}
-	sqlx::query(include_str!("write_timing.sql"))
-		.bind(window.start)
-		.bind(&identity.process)
-		.bind(&identity.root)
-		.bind(identity.source_kind)
-		.bind(sqlx::types::Json(rows))
-		.execute(&mut *tx)
-		.await?;
-	sqlx::query(
-		"DELETE FROM edda_galaxy.write_timing WHERE ctid IN (
-			SELECT ctid FROM edda_galaxy.write_timing
-			WHERE window_end < now() - interval '7 days'
-			ORDER BY window_end LIMIT 500 FOR UPDATE SKIP LOCKED
-		)",
+	stored::save(
+		db,
+		identity.fence.as_ref(),
+		&stored::Window {
+			start: window.start,
+			process: &identity.process,
+			root: &identity.root,
+			source_kind: identity.source_kind,
+			phases: rows,
+		},
 	)
-	.execute(&mut *tx)
-	.await?;
-	tx.commit().await?;
-	Ok(())
+	.await
 }
 
 #[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn write_timing_buckets_and_percentiles() {
-		let mut histogram = Histogram::default();
-		for micros in [0, 1, 2, 3, 4, 7, 8, 900] {
-			histogram.add(Duration::from_micros(micros), 2, micros == 900);
-		}
-		assert_eq!(&histogram.histogram[..5], &[1, 1, 2, 2, 1]);
-		assert_eq!(histogram.histogram[10], 1);
-		assert_eq!(histogram.percentile(50), 3);
-		assert_eq!(histogram.percentile(95), 900);
-		assert_eq!(histogram.rows, 16);
-		assert_eq!(histogram.errors, 1);
-		histogram.add(Duration::from_secs(10_000), 0, false);
-		assert_eq!(histogram.histogram[31], 1);
-		assert_eq!(histogram.percentile(95), 10_000_000_000);
-	}
-
-	#[test]
-	fn write_timing_rollover_and_bounds() {
-		let now = Instant::now();
-		let mut recorder = Recorder::new(now, 119);
-		assert!(recorder.advance(now + Duration::from_millis(999)).is_none());
-		let phase = Phase::Apply as usize;
-		for _ in 0..100_000 {
-			recorder.active.phases[phase].add(Duration::from_micros(3), 1, false);
-		}
-		let window = recorder.advance(now + Duration::from_secs(1)).unwrap();
-		assert_eq!(window.start, 60);
-		assert_eq!(window.phases[phase].count, 100_000);
-		assert_eq!(recorder.active.start, 120);
-		assert_eq!(recorder.active.phases[phase].count, 0);
-		assert!(recorder.advance(now + Duration::from_secs(600)).is_none());
-		assert_eq!(std::mem::size_of::<Histogram>(), 168);
-		assert!(std::mem::size_of::<Window>() <= 4608);
-		let (send, _recv) = mpsc::channel(QUEUED_WINDOWS);
-		for _ in 0..QUEUED_WINDOWS {
-			send.try_send(Window::default()).ok().unwrap();
-		}
-		assert!(matches!(
-			send.try_send(window),
-			Err(mpsc::error::TrySendError::Full(_))
-		));
-	}
-
-	#[test]
-	fn write_timing_backoff_is_capped() {
-		let mut now = Instant::now();
-		let mut retry = Retry::default();
-		for seconds in [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 600, 600] {
-			let due = retry.failed(now);
-			assert_eq!(due, now + Duration::from_secs(seconds));
-			assert!(!retry.ready(due.checked_sub(Duration::from_millis(1)).unwrap()));
-			assert!(retry.ready(due));
-			now = due;
-		}
-		assert!(Retry::default().ready(now));
-	}
-
-	#[tokio::test]
-	#[ignore = "requires a disposable PostgreSQL test database"]
-	async fn write_timing_postgres_migration_retention_and_missing_table() -> Result<()> {
-		#[cfg(unix)]
-		let pg =
-			edd_test_support::IsolatedPostgres::start_loopback(Duration::from_secs(120)).await?;
-		#[cfg(unix)]
-		let database = pg.create_database().await?;
-		#[cfg(not(unix))]
-		let database = edd_test_support::TestDatabase::create().await?;
-		let mut db = database.connect().await?;
-		let identity = || Identity {
-			process: "test-process".into(),
-			root: "/synthetic".into(),
-			source_kind: "eddn",
-			fence: None,
-		};
-		let start = chrono::Utc::now().timestamp().div_euclid(60) * 60 - 60;
-		let window = || {
-			let mut window = Window {
-				start,
-				..Window::default()
-			};
-			window.phases[Phase::Apply as usize].add(Duration::from_micros(10), 1, false);
-			window
-		};
-		assert!(missing_table(
-			&flush(&mut db, &identity(), &window()).await.unwrap_err()
-		));
-		let (send, recv) = mpsc::channel(2);
-		send.try_send(window()).ok().unwrap();
-		tokio::time::timeout(
-			WRITE_DEADLINE,
-			publish(identity(), database.options(), recv, Arc::default()),
-		)
-		.await?;
-		assert!(send.is_closed());
-
-		edd_galaxy::migrate(&mut db).await?;
-		edd_galaxy::migrate(&mut db).await?;
-		let installed: bool =
-			sqlx::query_scalar("SELECT to_regclass('edda_galaxy.write_timing') IS NOT NULL")
-				.fetch_one(&mut db)
-				.await?;
-		assert!(installed);
-		let (send, recv) = mpsc::channel(2);
-		send.try_send(window()).ok().unwrap();
-		drop(send);
-		publish(identity(), database.options(), recv, Arc::default()).await;
-		let row: (i64, i64, i64, i64, i64, Vec<i64>) = sqlx::query_as(
-			"SELECT count, rows, p50_micros, p95_micros, max_micros, histogram FROM edda_galaxy.write_timing"
-		).fetch_one(&mut db).await?;
-		assert_eq!((row.0, row.1, row.2, row.3, row.4), (1, 1, 10, 10, 10));
-		assert_eq!(row.5.len(), 32);
-		assert_eq!(row.5[4], 1);
-		assert!(
-			sqlx::query("UPDATE edda_galaxy.write_timing SET histogram=ARRAY[1]")
-				.execute(&mut db)
-				.await
-				.is_err()
-		);
-		sqlx::query(
-			"INSERT INTO edda_galaxy.write_timing
-			SELECT window_start - interval '8 days', window_end - interval '8 days',
-				i::text, root, source_kind, phase, count, rows, total_micros, max_micros,
-				p50_micros, p95_micros, errors, histogram
-			FROM edda_galaxy.write_timing CROSS JOIN generate_series(1, 501) i",
-		)
-		.execute(&mut db)
-		.await?;
-		flush(&mut db, &identity(), &window()).await?;
-		let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_galaxy.write_timing")
-			.fetch_one(&mut db)
-			.await?;
-		assert_eq!(remaining, 2);
-		flush(&mut db, &identity(), &window()).await?;
-		let counts: Vec<i64> = sqlx::query_scalar("SELECT count FROM edda_galaxy.write_timing")
-			.fetch_all(&mut db)
-			.await?;
-		assert_eq!(counts, [1]);
-		sqlx::query("ALTER TABLE edda_galaxy.write_timing ADD COLUMN drift text")
-			.execute(&mut db)
-			.await?;
-		assert!(
-			edd_galaxy::migrate(&mut db)
-				.await
-				.unwrap_err()
-				.to_string()
-				.contains("schema drift")
-		);
-		Ok(())
-	}
-}
+mod tests;

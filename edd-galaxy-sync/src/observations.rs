@@ -1,5 +1,5 @@
 //! Measures the time that the records of a dump cover.
-use crate::{Artifact, Progress, spansh_chain};
+use crate::{download::Artifact, import::Progress, spansh_chain};
 use serde_json::Value;
 
 type Instant = chrono::DateTime<chrono::Utc>;

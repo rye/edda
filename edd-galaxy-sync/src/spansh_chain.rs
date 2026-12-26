@@ -1,9 +1,7 @@
-use crate::{
-	Artifact, Progress,
-	storage::{atomic, load},
-};
+use crate::{download::Artifact, import::Progress};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveTime, TimeDelta, Utc};
+use edd_eddn::storage::{atomic, load};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;

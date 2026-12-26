@@ -270,6 +270,12 @@ export const ease = (t: number) => {
 /** Interpolated camera at `t ∈ [0, 1]` with cubic easing; distance moves geometrically, yaw the short way. */
 export function flyTo(from: Camera, to: Camera, t: number): Camera {
 	if (t >= 1) return clampCamera(to);
+	// Approach the orthographic plane from above, preserving the stored
+	// orbit for the return trip. Only the endpoints switch projection.
+	if (from.mode !== to.mode) {
+		const overhead = (camera: Camera): Camera => ({ ...camera, mode: "3d", pitch: maxPitch, yaw: 0 });
+		return flyTo(from.mode === "2d" ? overhead(from) : from, to.mode === "2d" ? overhead(to) : to, t);
+	}
 	const e = ease(t);
 	const lerp = (a: number, b: number) => a + (b - a) * e;
 	const turn = ((to.yaw - from.yaw) % 360 + 540) % 360 - 180;

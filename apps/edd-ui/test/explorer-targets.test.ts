@@ -87,7 +87,7 @@ test("a body's name drops its system's name", () => {
 	expect(shortBodyName(undefined, "Fixture Reach")).toBeUndefined();
 });
 
-test("the map numbers each target in view, with the nearest drawn last", () => {
+test("the map numbers each target in view, reserving space for the nearest first", () => {
 	const labels: string[] = [];
 	const ignore = () => {};
 	const context = new Proxy({ fillText: (text: string) => labels.push(text), measureText: () => ({ width: 10 }) } as Record<string, unknown>, {
@@ -105,5 +105,44 @@ test("the map numbers each target in view, with the nearest drawn last", () => {
 		],
 		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
 	});
-	expect(labels).toEqual(["3", "1"]);
+	expect(labels).toEqual(["1", "3"]);
+});
+
+test("3D keeps every clustered target number at its original offset", () => {
+	const viewport = { width: 390, height: 500 };
+	const camera = homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, "3d");
+	const labels: [string, number, number][] = [];
+	const ctx = new Proxy({
+		fillText: (text: string, x: number, y: number) => labels.push([text, Math.round(x), Math.round(y)]),
+		measureText: () => ({ width: 12 }),
+	} as Record<string, unknown>, { get: (target, key: string) => target[key] ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+	drawOverlay(ctx, {
+		camera, viewport, dpr: 1, landmarks: [{ position: camera.target, name: "Sol" }],
+		targets: Array.from({ length: 20 }, (_, i) => ({ position: camera.target, label: String(i + 1) })),
+		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
+	});
+	expect(labels).toEqual([["Sol", 202, 244], ...Array.from({ length: 20 }, (_, i): [string, number, number] => [String(20 - i), 204, 244])]);
+});
+
+test("collocated commander and selection keep separate labels at the phone edge", () => {
+	const viewport = { width: 390, height: 500 };
+	const camera = homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport);
+	const position = { x: 194, y: 0, z: 194 };
+	const labels: { text: string; x: number; y: number }[] = [];
+	const ctx = new Proxy({
+		fillText: (text: string, x: number, y: number) => labels.push({ text, x, y }),
+		measureText: (text: string) => ({ width: 7 * text.length }),
+	} as Record<string, unknown>, { get: (target, key: string) => target[key] ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+	drawOverlay(ctx, {
+		camera, viewport, dpr: 2, selected: { position, label: "Selected" },
+		landmarks: [{ position, name: "Sol" }, { position, name: "Commander", priority: true }],
+		targets: Array.from({ length: 50 }, (_, i) => ({ position, label: String(i + 1) })),
+		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
+	});
+	for (let n = 1; n <= 50; n++) expect(labels.map(l => l.text)).toContain(String(n));
+	expect(labels.map(l => l.text)).toContain("Selected");
+	expect(labels.map(l => l.text)).toContain("Commander");
+	for (const a of labels) for (const b of labels) if (a !== b && Math.abs(a.y - b.y) < 18) {
+		expect(a.x + 7 * a.text.length < b.x || b.x + 7 * b.text.length < a.x).toBe(true);
+	}
 });

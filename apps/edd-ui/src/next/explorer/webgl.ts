@@ -7,7 +7,7 @@ import type { TileImages } from "./tile-fade";
 import { drawFadeFrom, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import {
 	ageStops, background, brightDensity, cloudFade, cloudFloor, closeness, densityStops, deviceSize,
-	diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, hazeStops, heightSpan, itemColor, maxCellStars, unknownColor,
+	flatHazeSpacing, flatHazeMax, maxCellStars, diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, heightSpan, itemColor, unknownColor,
 	closeStarGain, closeStarRadius, skyGlow, splitHeight, splitJitter, splitVariance,
 	nightColor, populatedPixel, starDepthScale, starFade, starPixel, toneGamma, toneRange, type Frame,
 } from "./splat";
@@ -51,11 +51,11 @@ void main() {
 	float k = focal / view.z;
 	vec2 center = view.xy * k;
 	float edge = item.w * k;
-	float thickness = realistic && !orthographic ? min(1., ${number(heightSpan)} * stats.y / item.w) : 0.;
+	float thickness = realistic ? min(1., ${number(heightSpan)} * stats.y / item.w) : 0.;
 	float areaScale = length(vec2(basis[1].z, thickness * basis[1].y));
 	float spacing = edge * sqrt(areaScale / stats.x);
-	vec2 transition = realistic && !orthographic ? vec2(${diskStarFade.map(number).join(", ")}) : vec2(${starFade.map(number).join(", ")});
-	float resolved = stats.z > 0. && !orthographic ? 0. : smoothstep(transition.x, transition.y, spacing);
+	vec2 transition = realistic ? vec2(${diskStarFade.map(number).join(", ")}) : vec2(${starFade.map(number).join(", ")});
+	float resolved = stats.z > 0. && (!orthographic || (realistic && stats.z > ${number(maxCellStars)})) ? 0. : smoothstep(transition.x, transition.y, spacing);
 	bool cell = stats.z > 0.;
 	float detail = cell ? 1. : visibility[int(-stats.z) - 1];
 `;
@@ -73,6 +73,10 @@ flat out vec4 weight;
 	vec3 dy = vec3(0., 1., -ratio.y) * basis;
 	// Use a common minimum width across neighboring tile levels.
 	float ground = cell ? max(1.75, 0.56 * edge * max(1., inversesqrt(stats.x))) : 0.;
+	// Use the same projected spacing across tile levels. Broaden the
+	// unresolved outskirts without blurring the core or changing mass.
+	if (orthographic && realistic && cell)
+		ground = max(ground, min(${number(flatHazeMax)}, spacing * ${number(flatHazeSpacing)}));
 	float vertical = cell && !orthographic ? stats.y * k : 0.;
 	float share = 1.;
 	if (cell && splitCells) {
@@ -142,11 +146,11 @@ const starVertex = header + `flat out vec4 light;
 	if (opacity < 0.005) return;
 	float depth = clamp(sqrt(distanceLy / view.z), ${starDepthScale.map(number).join(", ")});
 	float radius = (1. + 1.2 * smoothstep(10., 34., spacing)) * depth * stats.w;
-	if (realistic && !orthographic) {
+	if (realistic) {
 		radius *= mix(1., ${number(closeStarRadius)}, closeUp);
 		opacity *= mix(1., ${number(closeStarGain)}, closeUp);
 	}
-	gl_PointSize = (realistic && !orthographic ? 6. : 2.) * radius * dpr + 1.;
+	gl_PointSize = (realistic ? 6. : 2.) * radius * dpr + 1.;
 	gl_Position = vec4(center * 2. / viewport, 0., 1.);
 	light = vec4(tint.rgb, opacity);
 }`;
@@ -164,7 +168,8 @@ uniform float lift;
 	vec2 xz = (bin + vec2(randomUnit(h+1u), randomUnit(h+2u))) * 0.25 - 0.5;
 	float y = (randomUnit(h+3u) + randomUnit(h+4u) + randomUnit(h+5u) - 1.5) * 2. * stats.y;
 	y = clamp(item.y + y, heights.x, heights.y) - item.y;
-	view += basis * vec3(xz.x * item.w, y, xz.y * item.w);
+	if (orthographic) view.xy += xz * item.w;
+	else view += basis * vec3(xz.x * item.w, y, xz.y * item.w);
 	if (view.z <= nearLy) return;
 	float span = item.w * focal / view.z;
 	float area = span * span * areaScale / 16.;
@@ -258,7 +263,7 @@ void main() {
 
 const ramp = (stops: readonly string[]) =>
 	new Float32Array(stops.flatMap(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)));
-const disk = ramp(diskStops), haze = ramp(hazeStops), density = ramp(densityStops), age = ramp(ageStops);
+const disk = ramp(diskStops), density = ramp(densityStops), age = ramp(ageStops);
 
 // Leaf systems precede cells so the two groups can use different point counts.
 export const instanceStride = 12;
@@ -442,12 +447,13 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			const hued = frame.mode === "age" || frame.mode === "stale";
 			const targetFormat = real ? gl.R16F : gl.RGBA16F;
 			// Keep the projection, spacing and integrated weights in CSS pixels.
-			// Only rasterize the moving haze at half resolution. Stars remain sharp.
+			// Rasterize flat and moving haze at half resolution. Stars remain sharp.
 			if (canvas.width !== size.width || canvas.height !== size.height) {
 				canvas.width = size.width;
 				canvas.height = size.height;
 			}
-			if (!prepare(full, Math.ceil(viewport.width), Math.ceil(viewport.height), targetFormat)) return false;
+			const scale = flat && real ? 0.5 : 1;
+			if (!prepare(full, Math.ceil(viewport.width * scale), Math.ceil(viewport.height * scale), targetFormat)) return false;
 			if (real && !flat && !prepare(motion, Math.ceil(viewport.width / 2), Math.ceil(viewport.height / 2), gl.R16F)) return false;
 			const target = moving && real && !flat ? motion : full;
 			texture = target.texture!;
@@ -509,7 +515,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.viewport(0, 0, size.width, size.height);
 			gl.disable(gl.BLEND);
 			screen.use();
-			gl.uniform3fv(screen.uniform("ramp[0]"), real ? (flat ? haze : disk) : hued ? age : density);
+			gl.uniform3fv(screen.uniform("ramp[0]"), real ? disk : hued ? age : density);
 			gl.uniform1i(screen.uniform("realistic"), +real);
 			gl.uniform1i(screen.uniform("hued"), +hued);
 			const lift = hazeLift(camera.distance);
@@ -520,7 +526,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 			if (leaves || (flat && frame.cells)) {
 				scene(stars);
-				const luminous = real && !flat;
+				const luminous = real;
 				gl.uniform1i(stars.uniform("luminous"), +luminous);
 				if (luminous) gl.blendFunc(gl.ONE, gl.ONE);
 				else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -533,7 +539,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 					gl.drawArraysInstanced(gl.POINTS, 0, maxCellStars, frame.cells);
 				}
 			}
-			if (real && !flat && root && !root.heights && camera.distance > 3000) {
+			if (real && root && !root.heights && camera.distance > 3000) {
 				bind(dustBuffer);
 				if (root !== uploadedDust) {
 					gl.bufferData(gl.ARRAY_BUFFER, packDust(root), gl.STATIC_DRAW);

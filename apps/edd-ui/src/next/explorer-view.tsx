@@ -27,10 +27,10 @@ import { createGalaxyGL } from "./explorer/webgl";
 import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
-import { diskBudgets, diskMoving, drawSignature, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
+import { diskBudgets, diskMoving, drawSignature, flatMotionBudgets, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
-	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, hazeStops, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
+	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
 	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
@@ -207,6 +207,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
+	const projectionGoal = useRef<Camera | undefined>(undefined);
 	const [orbitEnabled, setOrbitEnabled] = useState(false);
 	const orbitAddress = useRef<string | undefined>(undefined);
 	const [orbitAnchor, setOrbitAnchor] = useState<Camera>();
@@ -234,6 +235,11 @@ function Explorer({ coverage, explorer, credentials }: {
 		setCameraState(cameraRef.current);
 	}, []);
 	const cancelFlight = useCallback(() => {
+		if (projectionGoal.current) {
+			cameraRef.current = projectionGoal.current;
+			projectionGoal.current = undefined;
+			setCameraState(cameraRef.current);
+		}
 		if (flight.current) window.cancelAnimationFrame(flight.current);
 		flight.current = 0;
 		if (orbitAddress.current) {
@@ -273,12 +279,14 @@ function Explorer({ coverage, explorer, credentials }: {
 			moveCamera(target, true);
 			return;
 		}
+		if (from.mode !== target.mode) projectionGoal.current = target;
 		orbitAddress.current = around;
 		const start = performance.now();
 		const duration = around ? orbitApproachMs : flyDurationMs;
 		let arrived = false;
 		const tick = (now: number) => {
 			const elapsed = Math.max(0, now - start);
+			if (elapsed >= duration) projectionGoal.current = undefined;
 			if (around && elapsed >= duration) {
 				if (!arrived) setOrbitAnchor(target);
 				arrived = true;
@@ -380,8 +388,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const lights = camera.mode === "3d" && camera.distance <= 250 && colorMode === "realistic" ? nearby.data : undefined;
 
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
-	const moving = colorMode === "realistic" && !orbitAnchor && diskMoving(camera, settled, format === 2);
-	const budget = colorMode !== "realistic" ? undefined : camera.mode === "2d" ? hazeBudgets
+	const moving = colorMode === "realistic" && !orbitAnchor && (!!projectionGoal.current || diskMoving(camera, settled, format === 2));
+	const budget = colorMode !== "realistic" ? undefined : camera.mode === "2d" ? (moving ? flatMotionBudgets : hazeBudgets)
 		: moving ? movingBudgets(camera.distance, format === 2) : cpuOnly || glUnavailable || orbitAnchor ? undefined : diskBudgets;
 	// A new camera always selects against the latest cache. Hold the last
 	// moving map still during the debounce, even as more tiles arrive.
@@ -425,7 +433,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	// Flying to a newly selected system rewrites the entry that selected it
 	// rather than pushing a second one, so one Back undoes both.
 	const focusSelection = useCallback((next: string, point: Vec3, travel: boolean, autoOrbit = orbitEnabled) => {
-		const from = cameraRef.current;
+		const from = projectionGoal.current ?? cameraRef.current;
 		const around = autoOrbit && from.mode === "3d";
 		if (!travel && !around) return;
 		const state = sync.current;
@@ -502,7 +510,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
 	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, label: String(index + 1) })), [targets]);
 	const commanderAt = commander.location?.position;
-	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", position: commanderAt }] : landmarks,
+	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
 	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
 	const [landing] = useState(() => new LandingTimer());
@@ -725,7 +733,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			const rect = canvas.getBoundingClientRect();
 			const pixel = { x: event.clientX - rect.left, y: event.clientY - rect.top };
 			const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-			moveCamera(zoomAt(cameraRef.current, viewport, pixel, Math.exp(-event.deltaY * scale * 0.0015)));
+			moveCamera(zoomAt(projectionGoal.current ?? cameraRef.current, viewport, pixel, Math.exp(-event.deltaY * scale * 0.0015)));
 		};
 		canvas.addEventListener("wheel", wheel, { passive: false });
 		return () => canvas.removeEventListener("wheel", wheel);
@@ -769,12 +777,12 @@ function Explorer({ coverage, explorer, credentials }: {
 			? unavailableText(error) : undefined);
 		if (!error) setCommanderNotice(flightText(location, false));
 		if (location.address && directory) selectAddress(location.address, location.position, true);
-		else fly(cameraAt(cameraRef.current, location.position));
+		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, location.position));
 	}, [commander.latest, directory, selectAddress, fly]);
 	/** Selects a target's system and flies to it; without the directory there is no inspector to open. */
 	const chooseTarget = useCallback((system: TargetSystem) => {
 		if (directory) selectAddress(system.address, system.position, true);
-		else fly(cameraAt(cameraRef.current, system.position));
+		else fly(cameraAt(projectionGoal.current ?? cameraRef.current, system.position));
 	}, [directory, selectAddress, fly]);
 	const viewCenter = useCallback(() => cameraRef.current.target, []);
 	const closeTargets = useCallback(() => setTargetsOpen(false), []);
@@ -784,7 +792,11 @@ function Explorer({ coverage, explorer, credentials }: {
 		setHelpOpen(false);
 		optionsButton.current?.focus();
 	};
-	const setMode = (mode: Mode) => moveCamera(toggleMode(cameraRef.current, mode), true);
+	const setMode = (mode: Mode) => {
+		cancelFlight();
+		const from = cameraRef.current;
+		if (mode !== from.mode) fly(toggleMode(from, mode));
+	};
 	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -802,13 +814,14 @@ function Explorer({ coverage, explorer, credentials }: {
 			else return;
 			return handled();
 		}
+		if (event.key === "2" || event.key === "3") return handled(), setMode(event.key === "2" ? "2d" : "3d");
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
 		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
 		if (event.key === "?") return handled(), setHelpOpen(open => !open);
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
-		const next = keyStep(cameraRef.current, viewport, event.key, home);
+		const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, event.key, home);
 		if (next) {
 			handled();
 			moveCamera(next, true);
@@ -821,6 +834,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
 	const loading = source.kind === "tiles" && scene.requests.length > 0;
+	const specks = !cpuOnly && !glUnavailable && !!scene.dust && !scene.dust.heights && camera.distance > 3000
+		&& (camera.mode === "3d" || scene.dust.cellLy * projection(camera, viewport).scale < 60);
 	const trouble = source.kind === "tiles" ? source.cache.trouble(scene.requests) : undefined;
 	// Time only a view that stands still. A moving one asks for new tiles all the time.
 	const slow = useOverdue(loading && viewCamera === settled, slowTileMs, settled);
@@ -833,7 +848,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
 		<ExplorerToolbar mode={camera.mode} setMode={setMode} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
-			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(cameraRef.current, position, 400))} reset={() => fly(home)}
+			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
 			performance={{ on: profile.open, toggle: () => profile.setOpen(!profile.open), busy: !!profile.active }}
@@ -866,7 +881,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			</div>
 			<div className="explorer-panels">
 				{helpOpen && <ControlsHelp close={closeHelp}>
-					<Legend camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
+					<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 				</ControlsHelp>}
 				{profile.open && <div className="panel explorer-performance">
 					<label>Renderer <select aria-label="Explorer renderer" value={cpuOnly ? "cpu" : "auto"} disabled={profile.playing}
@@ -887,12 +902,12 @@ function Explorer({ coverage, explorer, credentials }: {
 					selectRow={row => selectAddress(row.address, { x: row.x, y: row.y, z: row.z }, true)}
 					openCell={(target, index) => {
 						const point = cellCenter(target, index);
-						fly(cameraAt(cameraRef.current, point, target.cellLy * 2));
+						fly(cameraAt(projectionGoal.current ?? cameraRef.current, point, target.cellLy * 2));
 						openCell(target, index, cellSource, observedAt);
 					}} />}
 			</div>
 			<div className="explorer-legend" aria-label="Legend" role="group">
-				<Legend camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
+				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{maintains && scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}`}{trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : loading ? " · loading tiles…" : ""}{maintains && scene.selection?.limited ? " · budget reached" : ""}</p>
@@ -961,7 +976,7 @@ function useOverdue(waiting: boolean, delay: number, subject: unknown) {
 const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
 
 /** States what hue, brightness and points mean in the current reading. */
-function Legend({ mode, step, steps, classified, camera }: { camera: Camera; classified: number; mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[] }) {
+function Legend({ mode, step, steps, classified, camera, specks }: { specks: boolean; camera: Camera; classified: number; mode: FrameMode; step?: AgeStep; steps: readonly AgeStep[] }) {
 	const disk = camera.mode === "3d";
 	const haze = hazeLimit(hazeLift(camera.distance), disk ? camera.pitch : 90);
 	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
@@ -969,9 +984,9 @@ function Legend({ mode, step, steps, classified, camera }: { camera: Camera; cla
 	return <>
 		{mode === "realistic" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
-			<div className="density-ramp" style={{ ...gradient(disk ? diskStops : hazeStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
+			<div className="density-ramp" style={{ ...gradient(diskStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
 			<p className="readout explorer-legend-ends"><span>{perArea(haze / toneRange)}</span><span>{perArea(haze)} or more</span></p>
-			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.{disk && " Fine specks sample the cloud."}</p>
+			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.{specks && " Fine specks sample the cloud."}</p>
 		</> : mode === "density" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
 			<div className="density-ramp" style={gradient(densityStops)} aria-hidden="true" />

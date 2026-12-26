@@ -63,7 +63,9 @@ const chrome = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/Ma
 	Bun.which("google-chrome"), Bun.which("chromium"), Bun.which("chromium-browser")].find(path => path && existsSync(path));
 if (!chrome) throw new Error("Chrome was not found. Set CHROME to its path.");
 const profile = await mkdtemp(join(tmpdir(), "edd-preview-"));
-const browser = Bun.spawn([chrome, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+// Leave headroom for other work when SwiftShader fans out across cores.
+const priority = process.platform === "darwin" ? ["nice", "-n", "10", "taskpolicy", "-c", "utility"] : [];
+const browser = Bun.spawn([...priority, chrome, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
 	"--disable-background-networking", "--disable-component-update", "--disable-sync", "--use-mock-keychain", "--password-store=basic", "--mute-audio",
 	"--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--hide-scrollbars", "about:blank"], { stdout: "ignore", stderr: "pipe" });
 

@@ -1,9 +1,10 @@
 import { createPortal } from "react-dom";
 import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, Link, Outlet, redirect, useRouterState, type RouterHistory } from "@tanstack/react-router";
-import { useContext, useState } from "react";
+import { useState } from "react";
 import { movedSections } from "../backend-paths";
-import { DashboardAccess, sessionContext, useAccessMode } from "./access";
+import { DashboardAccess, useAccessMode } from "./access";
 import { AccountView, ConfirmView, EnrollView } from "./account";
+import { signedOut, useAccount } from "./account-state";
 import { BackendView } from "./backend/backend-view";
 import { sections } from "./backend/sections";
 import { PairView } from "./collectors";
@@ -11,57 +12,64 @@ import { CommanderView } from "./commander-view";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
-import { useFeed, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "./feeds";
-import { GalaxyDirectoryView } from "./galaxy-view";
 import { SearchView } from "./search-view";
+import styles from "./shell.module.css";
 import { SystemDirectory, SystemSearch } from "./system-directory";
+import { Icon, type IconName } from "./ui/icon";
 
-/** Top-level pages. Each needs a route below, and a path in `edd-ui/src/routes.rs` and in `reactRoutes` in `server.ts`. */
-const pages = [
-	{ to: "/galaxy", label: "Coverage" },
-	{ to: "/explorer", label: "Explorer" },
-	{ to: "/search", label: "Search" },
-	{ to: "/commander", label: "Commander" },
-	{ to: "/backend", label: "Maintenance" },
+/** Pages for everyone. Each needs a route below, and a path in `edd-ui/src/routes.rs` and in `reactRoutes` in `server.ts`. */
+const pages: { to: string; label: string; icon: IconName }[] = [
+	{ to: "/explorer", label: "Galaxy", icon: "orbit" },
+	{ to: "/search", label: "Search", icon: "search" },
+	{ to: "/commander", label: "Commander", icon: "rocket" },
 ];
+
+/** A star with a planet on a tilted orbit. */
+const Mark = () => <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+	<path d="M20.6 8.1C25.9 6 29.9 6 30.6 7.9c1.1 2.9-5.3 8.4-14.3 12.3S-.4 24.7 1.2 22.1c.6-1 2.3-2.4 4.7-3.9" />
+	<circle cx="16" cy="15" r="6.4" fill="currentColor" stroke="none" />
+	<circle cx="26.5" cy="24" r="2.3" fill="currentColor" stroke="none" />
+</svg>;
+
+function Navigation({ path, fromLink }: { path: string; fromLink: boolean }) {
+	const session = useAccessMode();
+	const accounts = session.data?.accounts;
+	const account = useAccount(Boolean(accounts) && !fromLink);
+	const user = signedOut(account.error) ? undefined : account.data;
+	// Until the session is known, nobody is shown a page that they may not open.
+	const mayMaintain = session.isSuccess && (!accounts || user?.can.maintain === true);
+	if (accounts && !user) return null;
+	// "/backend" redirects to its first section, so following it from there must not add a history entry.
+	const home = path === `/backend/${sections[0].id}`;
+	return <nav className={styles.nav} aria-label="Dashboard">
+		{pages.map(({ to, label, icon }) => <Link key={to} to={to} activeOptions={{ includeSearch: false }}>
+			<Icon name={icon} /><span>{label}</span></Link>)}
+		{mayMaintain && <Link to="/backend" replace={home} className={`${styles.side} ${styles.push}`} activeOptions={{ includeSearch: false }}>
+			<Icon name="wrench" /><span>Maintenance</span></Link>}
+		{accounts && <Link to="/account" className={mayMaintain ? styles.side : `${styles.side} ${styles.push}`}>
+			<Icon name="account" /><span>Account</span></Link>}
+	</nav>;
+}
 
 function Dashboard() {
 	const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null);
-	// The explorer fills the viewport below the header and carries its own search box.
 	const path = useRouterState({ select: state => state.location.pathname });
+	// The map fills the window below the header and has its own search box.
 	const explorer = path === "/explorer";
-	const accounts = useAccessMode().data?.accounts;
 	// Whoever opens a link may have no session.
 	const fromLink = path === "/enroll" || path === "/confirm";
-	// "/backend" redirects here, so following it from here must not add a history entry.
-	const backendHome = path === `/backend/${sections[0].id}`;
 	return <>
-		<header className="site-header">
-			<div className="header-content">
-				<span className="brand">Eddington</span>
-				<nav aria-label="Dashboard">
-					{pages.map(({ to, label }) => <Link key={to} to={to} replace={to === "/backend" && backendHome}
-						activeOptions={{ includeSearch: false }}>{label}</Link>)}
-					{accounts && <Link to="/account">Account</Link>}
-				</nav>
-				<div className="system-search-slot" ref={setSearchSlot} />
-			</div>
+		<header className={styles.bar}>
+			<Link to="/explorer" className={styles.brand} activeOptions={{ includeSearch: false }}><Mark /><span>Eddington</span></Link>
+			<Navigation path={path} fromLink={fromLink} />
+			<div className={styles.tools} ref={setSearchSlot} />
 		</header>
-		<main className={explorer ? "explorer-main" : undefined}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
+		<main className={explorer ? styles.fill : styles.main}>{fromLink ? <Outlet /> : <DashboardAccess><CommanderAccess><SystemDirectory>
 			{searchSlot && createPortal(<><CommanderSelect />{!explorer && <SystemSearch />}</>, searchSlot)}
 			{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 			<EventsSession><Outlet /></EventsSession>
 		</SystemDirectory></CommanderAccess></DashboardAccess>}</main>
 	</>;
-}
-
-function GalaxyRoute() {
-	const credentials = useContext(sessionContext);
-	const coverage = useFeed<CoverageFeed>("coverage", credentials);
-	// The timeline reads the live Spansh chain and import states from the imports feed.
-	const imports = useFeed<ImportFeed>("imports", credentials);
-	const eddn = useFeed<EddnStatusFeed>("eddn-status", credentials);
-	return <GalaxyDirectoryView {...coverage} imports={imports.data} eddn={eddn.data} eddnError={eddn.status} />;
 }
 
 export function dashboardRouter(history?: RouterHistory) {
@@ -70,7 +78,6 @@ export function dashboardRouter(history?: RouterHistory) {
 		getParentRoute: () => root, path,
 		beforeLoad: ({ search }) => { throw redirect({ to, search, replace: true }); },
 	});
-	const galaxy = createRoute({ getParentRoute: () => root, path: "/galaxy", component: GalaxyRoute });
 	const commander = createRoute({ getParentRoute: () => root, path: "/commander", component: CommanderView });
 	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: BackendView });
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
@@ -82,8 +89,8 @@ export function dashboardRouter(history?: RouterHistory) {
 	return createRouter({
 		history,
 		routeTree: root.addChildren([
-			galaxy, commander, explorer, search, backend, account, pair, enroll, confirm,
-			moved("/", "/galaxy"), moved("/backend", `/backend/${sections[0].id}`),
+			commander, explorer, search, backend, account, pair, enroll, confirm,
+			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),
 		parseSearch: value => {

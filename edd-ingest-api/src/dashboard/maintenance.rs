@@ -2,7 +2,7 @@
 use super::secured;
 use crate::{
 	Credential,
-	database::{Cause, Command, DashboardDatabase, Table},
+	database::{Cause, Command, DashboardDatabase, Requested, Table},
 };
 use axum::{
 	Json, Router,
@@ -88,6 +88,7 @@ struct Operation {
 enum Tier {
 	Day,
 	Week,
+	Month,
 }
 
 #[derive(Deserialize)]
@@ -122,15 +123,20 @@ async fn maintenance(
 		let tier = match request.spansh {
 			Tier::Day => "day",
 			Tier::Week => "week",
+			Tier::Month => "month",
 		};
 		return match tokio::time::timeout(Duration::from_secs(5), database.request_spansh(tier))
 			.await
 		{
-			Ok(Ok(true)) => secured((
+			Ok(Ok(Requested::Queued)) => secured((
 				StatusCode::ACCEPTED,
 				Json(json!({"status":"queued","tier":tier})),
 			)),
-			Ok(Ok(false)) => secured((
+			Ok(Ok(Requested::Pending)) => secured((
+				StatusCode::CONFLICT,
+				Json(json!({"error":"request_pending"})),
+			)),
+			Ok(Ok(Requested::Unavailable)) => secured((
 				StatusCode::CONFLICT,
 				Json(json!({"error":"request_unavailable"})),
 			)),

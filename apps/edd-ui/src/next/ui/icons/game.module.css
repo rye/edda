@@ -1,0 +1,20 @@
+.icon { flex: none; vertical-align: -.22em; }
+.grade { color: var(--tone); }
+.grade1 { --tone: #b9aea2; }
+.grade2 { --tone: #d9bf9d; }
+.grade3 { --tone: #f2bd78; }
+.grade4 { --tone: #ffab47; }
+.grade5 { --tone: #ff8f1f; }
+
+.rank { color: var(--tone); vertical-align: middle; }
+.tone { stop-color: var(--tone); }
+.light { stop-color: color-mix(in srgb, var(--tone) 35%, #fff); }
+.stud { fill: #fff; stroke: var(--icon-gap, var(--panel)); }
+.combat { --tone: #ff6f4d; }
+.trade { --tone: #f3bd45; }
+.explorer { --tone: #4fc3ea; }
+.mercenary { --tone: #b9cc5a; }
+.exobiologist { --tone: #56cf92; }
+.cqc { --tone: #ee74b4; }
+.empire { --tone: #a592ff; }
+.federation { --tone: #b9cbe0; }

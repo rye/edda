@@ -1,0 +1,32 @@
+.hero {
+	position: relative; isolation: isolate; overflow: hidden; grid-column: full; min-width: 0; display: grid;
+	/* A hero is the top of the page, so it covers the page's padding. */
+	margin-top: calc(-1 * var(--page-top));
+	background: radial-gradient(60rem 34rem at 78% 40%, #2b1705 0%, #130a03 45%, var(--background) 100%);
+	border-bottom: 1px solid var(--line);
+}
+.stars { position: absolute; z-index: -3; inset: 0; width: 100%; height: 100%; }
+.art { position: absolute; z-index: -2; inset: 0 0 0 auto; width: min(72%, 76rem); mask-image: linear-gradient(90deg, transparent, #000 34%); pointer-events: none; }
+.art > svg { width: 100%; height: 100%; }
+.inner { display: grid; align-content: end; gap: 1.1rem; width: min(100% - 2 * var(--gutter), var(--page)); margin-inline: auto; min-height: var(--height); padding-block: clamp(2rem, 6vw, 4.5rem) clamp(1.5rem, 3vw, 2.25rem); }
+.small { --height: 0; }
+.large { --height: clamp(20rem, 32vw, 34rem); }
+.eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .8rem; color: var(--accent-strong); font-weight: 600; }
+.hero h1 { font-size: var(--text-hero); line-height: .98; letter-spacing: -.02em; max-width: 16ch; overflow-wrap: anywhere; }
+.small h1 { font-size: clamp(2.25rem, 1.6rem + 2.6vw, 3.5rem); max-width: 24ch; }
+.lede { max-width: 52ch; font-size: clamp(1.0625rem, 1rem + .3vw, 1.25rem); line-height: 1.45; color: var(--soft); }
+.actions { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: .35rem; }
+.foot { background: rgb(0 0 0 / 66%); border-top: 1px solid var(--line); }
+.foot > div { width: min(100% - 2 * var(--gutter), var(--page)); margin-inline: auto; }
+.strip { padding-block: 1.1rem; }
+.strip > * { margin-inline: calc(-1 * clamp(1rem, 2vw, 1.75rem) - 1px) 0; }
+.foot + .foot { background: var(--sunken); }
+.tabs > nav { border: 0; }
+@media (width < 72rem) { .art { right: -18%; } }
+@media (width < 48rem) {
+	/* The art is above the text, which needs the whole width. */
+	.art { inset: 0 -8% auto; width: auto; height: 15rem; mask-image: linear-gradient(#000 72%, transparent); }
+	.hero:has(.art) .inner { padding-top: 14rem; }
+	.large { --height: 22rem; }
+	.strip > * { margin-inline: -.85rem 0; }
+}

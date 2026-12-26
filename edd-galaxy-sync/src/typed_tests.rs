@@ -313,6 +313,77 @@ async fn a_dump_messages_and_an_archive_give_the_same_rows_in_any_order() -> Res
 	Ok(())
 }
 
+/// An administrator can ask for a month although later days and messages are stored.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "explicit isolated PostgreSQL fixture"]
+async fn a_dump_with_covered_dates_adds_facts_and_replaces_none() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut fixture = Fixture::start(&pg).await?;
+	let record = |number, at: &str, population, price: i64| {
+		let mut record = record(number, at, population);
+		record["stations"] = json!([{"id": PORT, "name": "Example Port", "updateTime": at,
+			"type": "Coriolis Starport", "market": {"updateTime": at, "commodities": [
+				{"commodityId": 128_049_154, "name": "Gold", "symbol": "gold", "buyPrice": price,
+					"sellPrice": price - 1, "stock": 5, "demand": 0}]}}]);
+		record
+	};
+	let full = fixture.artifact(
+		"full",
+		&[
+			record(9, "2026-11-01T12:00:00Z", 10, 100),
+			super::typed_tests::record(13, "2026-12-09T21:59:00Z", 3_000),
+		],
+	)?;
+	let day = fixture.artifact(
+		"day",
+		&[
+			record(9, "2026-12-10T12:00:00Z", 1_100, 400),
+			super::typed_tests::record(10, "2026-12-10T21:59:00Z", 2_000),
+		],
+	)?;
+	fixture.import(&full).await?;
+	fixture.import(&day).await?;
+	fixture.push(&trade(9, "2026-12-10T15:00:00Z", 200))?;
+	fixture.push(&jump(9, "2026-12-10T22:00:00Z", 1_200))?;
+	fixture.drain().await?;
+	assert_eq!(fixture.population(9).await?, 1_200);
+	let price = "SELECT buy_price::bigint FROM galaxy.market";
+	assert_eq!(fixture.count(price).await?, 200);
+	let chain = |fixture: &Fixture| -> Result<Value> {
+		let state = spansh_chain::State::load(fixture.root(), &Scope::ALL.intake())?;
+		Ok(state.status()["chain"].clone())
+	};
+	let (before, covered) = (fixture.galaxy().await?, chain(&fixture)?);
+	assert_eq!(covered["baseline_status"], "anchored");
+	assert_eq!(covered["covered_until"], "2026-12-10T21:59:00Z");
+
+	for kind in ["month", "week"] {
+		let late = fixture.artifact(
+			kind,
+			&[
+				record(9, "2026-12-05T12:00:00Z", 1_000, 300),
+				super::typed_tests::record(10, "2026-12-06T12:00:00Z", 1_900),
+				super::typed_tests::record(12, "2026-12-07T12:00:00Z", 900),
+			],
+		)?;
+		fixture.import(&late).await?;
+		assert!(fixture.progress(&late)?.complete, "{kind}");
+		assert_eq!(fixture.population(12).await?, 900, "{kind}");
+		let mut after = fixture.galaxy().await?;
+		let systems = after["systems"].as_array_mut().context("systems")?;
+		systems.retain(|system| system["address"] != address(12));
+		assert_eq!(after, before, "{kind}");
+		// Only the start of the dated dumps moves.
+		let chain = chain(&fixture)?;
+		for field in ["baseline_status", "covered_until", "gaps"] {
+			assert_eq!(chain[field], covered[field], "{kind} {field}");
+		}
+	}
+	drop(fixture);
+	pg.stop().await?;
+	Ok(())
+}
+
 /// Lets the database fail, as it would if it were stopped, at one system.
 pub(crate) async fn fail_at(db: &mut PgConnection, number: u64) -> Result<()> {
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!(

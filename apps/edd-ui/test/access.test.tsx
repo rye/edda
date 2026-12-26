@@ -138,6 +138,18 @@ for (const refusal of [401, 403]) {
 	});
 }
 
+test("a feed for administrators neither ends the session nor hides the other feeds", async () => {
+	await fixture(async path => {
+		if (path === "/dashboard/session") return Response.json({ trusted_devices: true });
+		return path.endsWith("/write-timing") ? Response.json({ error: "admin_required" }, { status: 403 })
+			: Response.json({ status: "available" });
+	}, async (mount, poll) => {
+		await poll();
+		expect(mount.querySelector("[data-feed]")?.textContent).toBe("available");
+		expect(mount.querySelector('[role="alert"]')).toBeNull();
+	});
+});
+
 for (const admin of [true, false]) {
 	test(`accounts open the dashboard for a session, ${admin ? "with" : "without"} maintenance`, async () => {
 		let signedIn = false;

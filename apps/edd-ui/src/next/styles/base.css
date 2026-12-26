@@ -1,0 +1,50 @@
+/* Elements without a class. */
+:root {
+	color-scheme: dark;
+	font: 1rem/1.5 var(--font);
+	color: var(--text);
+	background: var(--background);
+	accent-color: var(--accent);
+	scrollbar-color: var(--line-strong) transparent;
+	/* What gets the focus stays clear of the header, the phone's bar, and what a page itself keeps in view. */
+	scroll-padding-block: calc(5rem + var(--sticky, 0px)) calc(var(--bottom-bar) + 1rem);
+}
+*, ::before, ::after { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; -webkit-text-size-adjust: 100%; }
+h1, h2, h3, h4, figure, p, dl, dd { margin: 0; }
+h1, h2, h3 { font-family: var(--display); font-weight: 700; line-height: 1.15; text-wrap: balance; }
+h1 { font-size: var(--text-title); }
+h2 { font-size: var(--text-large); }
+h3, figcaption { font-size: 1rem; }
+p { text-wrap: pretty; }
+a { color: inherit; text-underline-offset: .25em; text-decoration-color: var(--line-strong); }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+::selection { background: var(--accent); color: var(--accent-ink); }
+summary { color: var(--accent); cursor: pointer; width: fit-content; }
+hr { border: 0; border-top: 1px solid var(--line); }
+kbd { font: 600 .75rem/1.4 var(--font); }
+code, pre { font: .8125rem/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+button, input, select, textarea { font: inherit; }
+button, select, input:is([type=text], [type=password], [type=number], [type=email], [type=search]) {
+	min-height: 2.25rem; padding: .35rem .75rem;
+	border: 1px solid var(--line-strong); border-radius: var(--radius);
+	background: var(--raised); color: inherit;
+}
+input:is([type=text], [type=password], [type=number], [type=email], [type=search]) { background: var(--sunken); }
+input::placeholder { color: var(--muted); opacity: 1; }
+button { cursor: pointer; transition: background-color .12s, border-color .12s, color .12s; }
+button:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+button[aria-pressed=true] { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-strong); }
+button:disabled { cursor: default; opacity: .5; }
+select { max-width: min(14rem, 60vw); }
+
+table { width: 100%; border-collapse: collapse; font-size: var(--text-small); white-space: nowrap; }
+th, td { border-bottom: 1px solid var(--line); text-align: left; padding: .5rem .6rem; }
+thead th { color: var(--muted); font-weight: 600; }
+thead { position: sticky; top: 0; background: var(--panel); }
+
+@media (prefers-reduced-motion: reduce) {
+	*, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

@@ -8,6 +8,7 @@ config.toml
 /eddington.toml
 /apps/edd-ui/node_modules/
 /apps/edd-ui/dist/
+/apps/edd-ui/.preview/
 /.edda/
 /edda.toml
 /apps/edda-ui/node_modules/

@@ -13,7 +13,7 @@ mod feeds;
 mod storage;
 
 pub(crate) use eddn::EddnWorker;
-pub(crate) use feeds::Feed;
+pub(crate) use feeds::{Feed, Requested};
 #[cfg(test)]
 pub(crate) use storage::TABLES;
 pub(crate) use storage::{Command, Table};

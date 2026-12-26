@@ -5,18 +5,21 @@ import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, si
 import { refusedRetryMs, signedOut, useAccount, useAction, useToken } from "./account-state";
 import { Collectors } from "./collectors";
 import { time, type Credentials } from "./feeds";
+import { Button, Hero, SystemArt, type ArtPlanet } from "./ui";
 
 const Unsupported = () => <p role="alert">This browser cannot use passkeys here. Open the page over HTTPS in a current browser.</p>;
 
+const welcome: ArtPlanet[] = [{ kind: "rocky_body" }, { kind: "earthlike_world" }, { kind: "high_metal_content_world" }, { kind: "gas_giant" }, { kind: "icy_body" }];
+
 function SignIn({ onDone }: { onDone: () => Promise<unknown> }) {
 	const { busy, run, status } = useAction();
-	return <section className="panel account">
-		<h1>Sign in</h1>
-		{passkeysSupported() ? <button type="button" autoFocus disabled={busy}
-			onClick={() => void run(async () => { await signIn(); await onDone(); })}>Sign in with a passkey</button> : <Unsupported />}
-		{status}
-		<p className="caption">New here, or lost your passkeys? Ask an administrator for a link.</p>
-	</section>;
+	return <Hero title="Sign in" seed="Eddington" art={<SystemArt name="Eddington" planets={welcome} />}
+		lede={<p>New here, or lost your passkeys? Ask an administrator for a link.</p>}
+		actions={<>
+			{passkeysSupported() ? <Button look="primary" icon="key-round" autoFocus disabled={busy}
+				onClick={() => void run(async () => { await signIn(); await onDone(); })}>Sign in with a passkey</Button> : <Unsupported />}
+			{status}
+		</>} />;
 }
 
 /** Shows the dashboard to a signed-in user, and the sign-in page to everyone else. */

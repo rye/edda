@@ -7,7 +7,6 @@ import { SnapshotsView } from "../src/next/backend/snapshots";
 import { defaultSeries, phaseTone, timingPhases, WriteTiming } from "../src/next/backend/timing";
 import { axis, latency, nearest, series, windows } from "../src/next/chart-data";
 import { useFeed, type CoverageFeed, type ImportFeed, type TimingFeed } from "../src/next/feeds";
-import { GalaxyView } from "../src/next/galaxy-view";
 import { feedFixtures } from "./next-fixtures";
 
 test("Backfill renders the scheduled maintenance status", async () => {
@@ -78,7 +77,7 @@ test("phase colors follow the entity, and defaults pick the preferred phases fro
 	expect(defaults).toHaveLength(12);
 });
 
-test("Galaxy, Snapshots, Backfill and Write timing retain mounted cards, charts, focus, and the shared scale across a poll", async () => {
+test("Snapshots, Backfill and Write timing retain mounted cards, charts, focus, and the shared scale across a poll", async () => {
 	const window = new Window({ url: "http://fixture.test", settings: { disableJavaScriptEvaluation: true } });
 	let fixture = feedFixtures();
 	let timingFetches = 0;
@@ -107,7 +106,6 @@ test("Galaxy, Snapshots, Backfill and Write timing retain mounted cards, charts,
 			const imports = useFeed<ImportFeed>("imports", credentials);
 			const timing = useFeed<TimingFeed>("write-timing", credentials);
 			return <>
-				<GalaxyView {...coverage} />
 				<SnapshotsView {...coverage} />
 				<BackfillView imports={imports.data} />
 				<div data-timing><WriteTiming data={timing.data} /></div>
@@ -123,7 +121,6 @@ test("Galaxy, Snapshots, Backfill and Write timing retain mounted cards, charts,
 			const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
 			const snapshot = get('[data-snapshot="store"]');
 			const canvas = get('[data-snapshot="store"] canvas');
-			const galaxyCanvas = get(".galaxy-density canvas");
 			const checkpoint = get("[data-checkpoint]");
 			const card = get("[data-import]");
 			const scale = get<HTMLSelectElement>('[data-timing] .controls label:nth-child(2) select');
@@ -188,7 +185,6 @@ test("Galaxy, Snapshots, Backfill and Write timing retain mounted cards, charts,
 			expect(get("[data-import]").textContent).toContain("107");
 			expect(snapshot).toBe(get('[data-snapshot="store"]'));
 			expect(canvas).toBe(get('[data-snapshot="store"] canvas'));
-			expect(galaxyCanvas).toBe(get(".galaxy-density canvas"));
 			expect(canvas.getAttribute("aria-label")).toContain("Populated");
 			expect(checkpoint).toBe(get("[data-checkpoint]"));
 			expect(card).toBe(get("[data-import]"));

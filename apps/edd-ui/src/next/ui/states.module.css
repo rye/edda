@@ -1,0 +1,21 @@
+.empty { display: grid; justify-items: center; gap: .5rem; padding: clamp(1.75rem, 6vw, 3.5rem) 1rem; text-align: center; color: var(--soft); }
+.empty > svg { color: var(--line-strong); }
+.empty strong { font: 700 1.1875rem/1.25 var(--display); color: var(--text); }
+.empty p { max-width: 44ch; }
+.loading { display: grid; gap: .7rem; padding-block: .35rem; }
+.loading i { height: 1rem; border-radius: var(--radius); background: linear-gradient(90deg, var(--raised) 25%, var(--hover) 50%, var(--raised) 75%) 0 0 / 200% 100%; animation: sweep 1.6s linear infinite; }
+.loading i:nth-child(3n) { width: 62%; }
+.loading i:nth-child(3n + 1) { width: 88%; }
+@keyframes sweep { to { background-position: -200% 0; } }
+.notice {
+	display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; padding: .8rem 1.1rem; border-radius: var(--radius);
+	border: 1px solid var(--line); border-inline-start: 4px solid var(--tone); background: var(--wash);
+}
+.notice > svg { flex: none; color: var(--tone); }
+.notice > div { flex: 1 1 12rem; min-width: 0; }
+.quiet { --tone: var(--muted); --wash: var(--panel); }
+.accent { --tone: var(--accent); --wash: var(--accent-wash); }
+.ok { --tone: var(--ok); --wash: var(--ok-wash); }
+.warn { --tone: var(--warn); --wash: var(--warn-wash); }
+.danger { --tone: var(--danger); --wash: var(--danger-wash); }
+.info { --tone: var(--info); --wash: var(--info-wash); }

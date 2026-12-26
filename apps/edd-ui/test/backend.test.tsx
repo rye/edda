@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SpanshSummary } from "../src/next/backend/overview";
 import { sectionSlug } from "../src/backend-paths";
 import { sections } from "../src/next/backend/sections";
-import type { SpanshRequest } from "../src/next/feeds";
+import type { SpanshDump } from "../src/next/feeds";
 import { dashboardRouter } from "../src/next/shell";
 import { feedFixtures } from "./next-fixtures";
 
@@ -40,7 +40,7 @@ let context: string | undefined;
 let reads: Set<string>;
 let commands: unknown[];
 /** What the imports feed says about manual requests, if the dashboard has them. */
-let manual: { ready: boolean; requests: SpanshRequest[] } | undefined;
+let manual: { ready: boolean; requests: SpanshDump[] } | undefined;
 /** The signed-in person, if the server has accounts. */
 let account: ReturnType<typeof person> | "signed out" | undefined;
 let answer: () => Response | undefined;
@@ -67,7 +67,7 @@ beforeEach(() => {
 			if (manual && pathname === "/v1/dashboard/galaxy/imports") return Response.json({
 				...fixture.imports, maintenance: { phase: "idle", lease_holder: "owner", next_poll: "2027-01-01T01:00:00Z",
 					chain_state: { chain: { covered_until: "2026-12-30T22:00:00Z", gaps: [] } } },
-				spansh_requests: manual.requests, spansh_worker_ready: manual.ready,
+				spansh_dumps: manual.requests, spansh_worker_ready: manual.ready,
 			});
 			if (pathname === "/v1/dashboard/maintenance" && init.method === "POST") {
 				const body = JSON.parse(String(init.body));
@@ -77,6 +77,7 @@ beforeEach(() => {
 			if (pathname === "/dashboard/session" && session) return session();
 			if (pathname === "/dashboard/session") return Response.json({ trusted_devices: true, accounts: account !== undefined });
 			if (pathname === "/v1/account") return account === "signed out" ? new Response(null, { status: 401 }) : Response.json(account);
+			if (pathname === "/v1/dashboard/galaxy/density") return Response.json(fixture.coverage);
 			if (pathname === "/v1/dashboard/commander/context" && context) return new Response(context);
 			const feed = fixture[pathname.split("/").at(-1) as keyof typeof fixture];
 			return feed ? Response.json(feed) : new Response(null, { status: 404 });
@@ -216,8 +217,10 @@ test("status links every section and tells an unknown schedule from an idle one"
 	for (const note of ["Waiting for the next check", "08:00:00 UTC", "Offline · stale", "2026-12-25 20:00:00 UTC", "No daily import reported"]) expect(html).toContain(note);
 });
 
-const requestable = (): SpanshRequest[] => [
-	{ tier: "day", state: "ready", requested_at: null }, { tier: "week", state: "completed", requested_at: "2026-12-24T00:00:00Z" },
+const requestable = (): SpanshDump[] => [
+	{ tier: "month", state: "ready", can_request: true, requested_at: null },
+	{ tier: "week", state: "completed", can_request: true, requested_at: "2026-12-24T00:00:00Z" },
+	{ tier: "day", state: "ready", can_request: true, requested_at: null },
 ];
 const syncButtons = () => [...mount.querySelectorAll<HTMLButtonElement>(".spansh-requests button")];
 const announced = () => mount.querySelector('.spansh-requests [role="status"]')?.textContent;
@@ -231,53 +234,57 @@ test("an accepted request is pending at once although the feed repeats an older 
 	await open("/backend/coverage");
 	expect(commands).toEqual([]);
 	expect(announced()).toBe("");
-	for (const [index, name] of ["Daily", "Weekly"].entries()) {
+	for (const [index, name] of ["30-day", "7-day", "1-day"].entries()) {
 		await act(async () => { syncButtons()[index].click(); syncButtons()[index].click(); });
 		await settle();
 		expect(syncButtons()[index].disabled).toBe(true);
-		expect(announced()).toContain(`${name} sync: Queued.`);
+		expect(announced()).toContain(`${name} import: Queued.`);
 		await act(async () => syncButtons()[index].click());
 	}
 	await refetch();
-	expect(syncButtons().map(button => button.disabled)).toEqual([true, true]);
-	expect(commands).toEqual([{ spansh: "day", apply: true }, { spansh: "week", apply: true }]);
+	expect(syncButtons().map(button => button.disabled)).toEqual([true, true, true]);
+	expect(commands).toEqual(["month", "week", "day"].map(spansh => ({ spansh, apply: true })));
 });
 
-test("each transition is announced and a failed or expired request explains itself", async () => {
+test("each transition is announced and a failed, repeated or expired request explains itself", async () => {
 	manual = { ready: true, requests: requestable() };
 	await open("/backend/coverage");
 	await act(async () => syncButtons()[0].click());
 	await settle();
-	for (const [state, text, disabled] of [
-		["running", "Backfill shows", true], ["failed", "maintenance.json have the cause", false],
-		["expired", "within 15 minutes", false], ["interrupted", "worker stopped", false],
+	for (const [state, text, can_request, reason] of [
+		["running", "Backfill shows", false, null], ["failed", "would leave a gap", true, "gap"],
+		["unchanged", "already imported. Imported 2026-12-26", true, null], ["failed", "log has the cause", true, "a_later_code"],
+		["expired", "in time", true, null], ["interrupted", "worker stopped", true, null],
 	] as const) {
-		manual.requests = [{ tier: "day", state, requested_at: "2026-12-25T00:00:00Z" }, requestable()[1]];
+		const latest = { artifact: "a", published_at: "2026-12-26T04:00:00Z", window_start: "2026-11-25T22:00:00Z", window_end: "2026-12-25T22:00:00Z",
+			bytes: 1, checked_at: "2026-12-26T09:00:00Z", imported: true, imported_at: "2026-12-26T08:00:00Z" };
+		manual.requests = [{ tier: "month", state, can_request, requested_at: "2026-12-25T00:00:00Z", reason, latest }, ...requestable().slice(1)];
 		await refetch();
 		expect(announced()).toContain(text);
-		expect(mount.querySelector("#spansh-day")?.textContent).toContain(text);
-		expect(syncButtons()[0].disabled).toBe(disabled);
+		expect(mount.querySelector("#spansh-month")?.textContent).toContain(text);
+		expect(syncButtons()[0].disabled).toBe(!can_request);
 	}
 });
 
 test("a refused or unconfirmed request stays possible and says why", async () => {
 	manual = { ready: true, requests: requestable() };
 	await open("/backend/coverage");
-	for (const [status, text] of [[409, "No new request accepted"], [503, "Could not confirm"]] as const) {
-		answer = () => Response.json({ error: "fixture" }, { status });
+	for (const [status, error, text] of [[409, "request_pending", "30-day import is already pending"],
+		[409, "request_unavailable", "worker is stopped"], [503, "fixture", "Could not confirm"]] as const) {
+		answer = () => Response.json({ error }, { status });
 		await act(async () => syncButtons()[0].click());
 		await settle();
 		expect(announced()).toContain(text);
 		expect(syncButtons()[0].disabled).toBe(false);
 	}
-	expect(commands).toHaveLength(2);
+	expect(commands).toHaveLength(3);
 });
 
 test("a worker whose lease expired takes no request although its status row looks idle", async () => {
-	manual = { ready: false, requests: requestable() };
+	manual = { ready: false, requests: requestable().map(item => ({ ...item, can_request: false })) };
 	await open("/backend/coverage");
-	expect(syncButtons().map(button => button.disabled)).toEqual([true, true]);
-	expect(mount.textContent).toContain("busy or stopped");
+	expect(syncButtons().map(button => button.disabled)).toEqual([true, true, true]);
+	expect(mount.textContent).toContain("It is stopped");
 });
 
 test("switching sections unmounts the previous one and keeps the shell", async () => {
@@ -337,14 +344,16 @@ test("Coverage & imports shows the timeline and the import buttons, and opens fi
 	manual = { ready: true, requests: requestable() };
 	await open("/backend");
 	expect(heading()).toBe("Coverage & imports");
-	expect(syncButtons()).toHaveLength(2);
+	expect(syncButtons()).toHaveLength(3);
 	// The fixture has no EDDN status. The rest of the page is unaffected.
 	expect(mount.querySelector(".coverage-timeline .caption")?.textContent).toContain("EDDN worker status unavailable");
 	expect(mount.querySelector(".timeline-now")).not.toBeNull();
 });
 
 const links = () => [...mount.querySelectorAll('nav[aria-label="Dashboard"] a')].map(link => link.textContent);
-const maintenanceFeeds = () => [...reads].filter(path => /^\/v1\/dashboard\/(?:eddn|database|galaxy|maintenance)/.test(path) && path !== "/v1/dashboard/galaxy/explorer");
+const density = "/v1/dashboard/galaxy/density";
+const maintenanceFeeds = () => [...reads].filter(path => /^\/v1\/dashboard\/(?:eddn|database|galaxy|maintenance)/.test(path)
+	&& path !== "/v1/dashboard/galaxy/explorer" && path !== density);
 
 test("without accounts everyone may open Maintenance", async () => {
 	await open("/commander");
@@ -353,6 +362,12 @@ test("without accounts everyone may open Maintenance", async () => {
 
 test("an administrator gets Maintenance and Account", async () => {
 	account = person(true);
+	await open("/explorer");
+	expect(maintenanceFeeds()).toEqual(["/v1/dashboard/galaxy/coverage"]);
+	expect(reads.has(density)).toBe(false);
+	await act(async () => root!.unmount());
+	root = undefined;
+	mount.remove();
 	const router = await open("/commander");
 	expect(links()).toEqual(["Galaxy", "Search", "Commander", "Maintenance", "Account"]);
 	await act(async () => mount.querySelector<HTMLAnchorElement>('nav[aria-label="Dashboard"] a[href="/backend"]')!.click());
@@ -368,8 +383,11 @@ test("a normal user reaches no maintenance page by navigation or address, and re
 		await open(path);
 		expect([path, links()]).toEqual([path, ["Galaxy", "Search", "Commander", "Account"]]);
 		expect(mount.querySelector('nav[aria-label="Maintenance sections"], a[href^="/backend"]')).toBeNull();
-		// The map does not speak of a coverage grid that this person may not have.
-		if (path === "/explorer") expect(mount.querySelector(".explorer-notice")?.textContent).toBe("The map could not be loaded.");
+		// Without tiles, the map draws the density feed, which has nothing else about the installation.
+		if (path === "/explorer") {
+			expect(reads.has(density)).toBe(true);
+			expect(mount.querySelector(".explorer-notice")?.textContent).toBe("The detailed map could not be loaded. This is a coarser one, without heights or single systems.");
+		}
 		if (/^\/(?:backend|ingest)/.test(path)) expect([path, heading()]).toEqual([path, "Administrators only"]);
 		expect([path, maintenanceFeeds()]).toEqual([path, []]);
 		await act(async () => root!.unmount());

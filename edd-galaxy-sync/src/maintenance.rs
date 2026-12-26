@@ -1,6 +1,7 @@
 //! Scheduled Spansh maintenance shared by the CLI and service hosts.
 
 pub(crate) mod cycle;
+mod dumps;
 mod requests;
 
 use crate::{
@@ -15,7 +16,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-use cycle::{MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_snapshot};
+use cycle::{
+	MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_request, prepare_snapshot,
+};
 use edd_eddn::{
 	spool,
 	storage::{atomic, lock},
@@ -25,13 +28,22 @@ use requests::{Change, Requests};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
+	convert::Infallible,
 	panic::AssertUnwindSafe,
 	path::{Path, PathBuf},
 	time::Duration,
 };
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, time::MissedTickBehavior};
 
 const RETRY: Duration = Duration::from_secs(5);
+/// Often enough for the dashboard, whose feed repeats a sample for longer.
+const SHOW_RECEIVED: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+/// Tests never reach the real site, whatever they forget to set.
+const DUMPS: &str = if cfg!(test) {
+	"http://127.0.0.1:1"
+} else {
+	"https://downloads.spansh.co.uk"
+};
 const RENEW: Duration = Duration::from_secs(TTL.unsigned_abs() / 3);
 
 /// Opt-in maintenance settings. The root holds local artifacts and checkpoints.
@@ -62,10 +74,10 @@ impl Default for Settings {
 	fn default() -> Self {
 		Self {
 			root: PathBuf::new(),
-			full_url: "https://downloads.spansh.co.uk/galaxy.json.gz".into(),
-			day_url: "https://downloads.spansh.co.uk/galaxy_1day.json.gz".into(),
-			week_url: "https://downloads.spansh.co.uk/galaxy_7days.json.gz".into(),
-			month_url: "https://downloads.spansh.co.uk/galaxy_1month.json.gz".into(),
+			full_url: format!("{DUMPS}/galaxy.json.gz"),
+			day_url: format!("{DUMPS}/galaxy_1day.json.gz"),
+			week_url: format!("{DUMPS}/galaxy_7days.json.gz"),
+			month_url: format!("{DUMPS}/galaxy_1month.json.gz"),
 			interval_seconds: 21_600,
 			reserve_bytes: 10_737_418_240,
 			max_record_bytes: 16_777_216,
@@ -186,6 +198,7 @@ impl Invocation {
 			month_mode: self.mode(config),
 			retain_completed_per_tier: config.retain_completed_per_tier,
 			loopback: config.allow_loopback_http,
+			is_requested: false,
 		}
 	}
 
@@ -428,7 +441,7 @@ async fn run_owned(
 	let mut scheduled = Utc::now();
 	loop {
 		let manual = requested.is_some();
-		let mut chain = spansh_chain::State::load(root, &intake)?.status();
+		let mut chain = published_chain(root, &intake)?;
 		if manual {
 			keep_broken_chain(&mut chain, &standing);
 		}
@@ -477,15 +490,13 @@ async fn run_owned(
 			error = error.or(result.err());
 		}
 		let finished = requested.take().map(|tier| {
-			let outcome = requests::outcome(stopped || signaled, error.is_some(), &state);
+			let outcome = requests::outcome(stopped || signaled, error.as_ref(), &state);
 			(tier, outcome)
 		});
 		if let Some((tier, outcome)) = &finished {
-			if let Some(error) = &error {
-				eprintln!("The manual Spansh {tier} request ended as {outcome}: {error:#}");
-			}
+			outcome.log(tier, error.as_ref());
 			let coverage = spansh_chain::State::load(root, &intake)?.status();
-			state = requests::merge(&standing, tier, outcome, state, coverage);
+			state = requests::merge(&standing, tier, *outcome, state, coverage);
 		} else {
 			scheduled =
 				Utc::now() + chrono::TimeDelta::seconds(config.interval_seconds.cast_signed());
@@ -553,20 +564,18 @@ async fn check_dumps(
 			cycle_shutdown,
 			retirements,
 			async |retirements| {
-				prepare_snapshot(
-					&config.root,
-					[
-						&config.full_url,
-						&config.day_url,
-						&config.week_url,
-						&config.month_url,
-					],
-					config.reserve_bytes,
-					invocation.policy(config),
-					requested,
-					retirements,
-				)
-				.await
+				let (root, reserve) = (&config.root, config.reserve_bytes);
+				let policy = invocation.policy(config);
+				let urls: [&str; 4] = [
+					&config.full_url,
+					&config.day_url,
+					&config.week_url,
+					&config.month_url,
+				];
+				match requested {
+					Some(tier) => prepare_request(root, urls, reserve, policy, tier).await,
+					None => prepare_snapshot(root, urls, reserve, policy, retirements).await,
+				}
 			},
 		)
 		.await
@@ -625,6 +634,16 @@ async fn recover_gaps(
 	}
 }
 
+/// What the status row says about the chain, and about the latest dumps of the site.
+fn published_chain(root: &Path, intake: &str) -> Result<Value> {
+	let state = spansh_chain::State::load(root, intake)?;
+	let mut chain = state.status();
+	chain["dumps"] = dumps::report(root, &state);
+	// Earlier programs let a request expire while they were busy, and take no month.
+	chain["queues_requests"] = true.into();
+	Ok(chain)
+}
+
 /// The status row and `maintenance.json` name the same break in the chain.
 fn keep_broken_chain(chain: &mut Value, state: &Value) {
 	if let Some(broken) = state.get("broken_chain") {
@@ -643,7 +662,7 @@ async fn record_cycle(
 ) -> Result<()> {
 	// Record the local outcome even if the database status cannot be written.
 	atomic(&root.join("maintenance.json"), state)?;
-	let mut chain = spansh_chain::State::load(root, intake)?.status();
+	let mut chain = published_chain(root, intake)?;
 	keep_broken_chain(&mut chain, state);
 	let error = cycle_error(state);
 	let finish = requests::Status {
@@ -680,6 +699,7 @@ pub(crate) async fn artifact_status(
 	artifact: &crate::download::Artifact,
 	phase: &str,
 	ordinal: Option<u64>,
+	dumps: Option<&Value>,
 ) -> Result<()> {
 	let Some(fence) = fence else { return Ok(()) };
 	tokio::time::timeout(RETRY, async {
@@ -689,10 +709,53 @@ pub(crate) async fn artifact_status(
 			phase,
 			artifact,
 			ordinal.map(i64::try_from).transpose()?,
+			dumps,
 		)
 		.await
 	})
 	.await?
+}
+
+/// Shows how much of a download has arrived, until it is dropped. The download does not
+/// depend on it.
+async fn report_received(
+	root: &Path,
+	url: Option<&str>,
+	fence: &Fence,
+	artifact: &crate::download::Artifact,
+) -> Infallible {
+	let mut connection = None;
+	let mut shown = None;
+	let mut is_failing = false;
+	let mut ticks = tokio::time::interval(SHOW_RECEIVED);
+	ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+	loop {
+		ticks.tick().await;
+		let received = crate::download::received(root, artifact);
+		if shown == Some(received) {
+			continue;
+		}
+		let written = tokio::time::timeout(RETRY, async {
+			let db = match &mut connection {
+				Some(db) => db,
+				empty => empty.insert(database::connect(url).await?),
+			};
+			stored::set_received(db, fence, artifact, received).await
+		})
+		.await;
+		match written.unwrap_or_else(|elapsed| Err(elapsed.into())) {
+			Ok(()) => {
+				shown = Some(received);
+				is_failing = false;
+			}
+			Err(error) => {
+				connection = None;
+				if !std::mem::replace(&mut is_failing, true) {
+					eprintln!("Cannot show the progress of the download: {error:#}");
+				}
+			}
+		}
+	}
 }
 
 #[cfg(test)]

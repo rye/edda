@@ -23,7 +23,13 @@ pub(super) fn router(app: App) -> Router {
 			"/v1/dashboard/commander/profile",
 			get(routes::commander_profile),
 		)
+		.route("/v1/dashboard/commander/wealth", get(routes::wealth))
 		.route("/v1/dashboard/commander/ranks", get(routes::ranks))
+		.route(
+			"/v1/dashboard/commander/factions",
+			get(routes::faction_reputation),
+		)
+		.route("/v1/dashboard/commander/engineers", get(routes::engineers))
 		.route("/v1/dashboard/commander/ships", get(routes::owned_ships))
 		.route("/v1/dashboard/commander/missions", get(routes::missions))
 		.route(

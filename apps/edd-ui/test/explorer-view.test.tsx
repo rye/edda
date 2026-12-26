@@ -45,7 +45,7 @@ type Explorer = { status: "not_built" | "migration_required" | "unavailable" } |
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
-async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; exploration?: (body: Record<string, unknown>) => Response },
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; exploration?: (body: Record<string, unknown>) => Response },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -80,6 +80,7 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 				recently_verified: false, sends_mail: false, moved: null, can: { manage_people: options.maintain, maintain: options.maintain },
 			});
 			if (url.pathname === "/v1/dashboard/galaxy/coverage") return Response.json(coverage());
+			if (url.pathname === "/v1/dashboard/galaxy/density" && options.density) return Response.json(coverage());
 			if (url.pathname === commanderContextPath && options.commander) {
 				const answer = options.commander();
 				return answer instanceof Response ? answer : Response.json(answer);
@@ -485,7 +486,7 @@ test("someone who does not maintain the store reads nothing about how the map is
 	for (const [feed, tile, notice] of [
 		[{ status: "not_built" }, undefined, "The detailed map is not ready yet."],
 		[{ status: "migration_required" }, undefined, "The detailed map is not ready yet."],
-		[{ status: "unavailable" }, undefined, "The map could not be loaded."],
+		[{ status: "unavailable" }, undefined, "The detailed map could not be loaded."],
 		[{ status: "available", pyramid }, () => new Response(null, { status: 503 }), "Some of the map could not be loaded. Trying again…"],
 		[{ status: "available", pyramid }, () => new Response(new Uint8Array(8)), "Some of the map could not be loaded, so parts of it lack detail."],
 	] as [Explorer, (() => Response) | undefined, string][]) await explorer(path, { explorer: feed, tile, maintain: false }, async ({ get, waitFor }) => {
@@ -493,10 +494,16 @@ test("someone who does not maintain the store reads nothing about how the map is
 		expect(get(".explorer-notices")!.textContent).not.toMatch(technical);
 		expect(get(".explorer-status")!.textContent).not.toMatch(technical);
 	});
-	await explorer("/explorer?m=2d&t=0,0,0&d=60000&yaw=0&pitch=45&age=12", { explorer: { status: "available", pyramid: buildPyramid(syntheticGalaxy(4_000, 7), { leafCap: 200 }) }, maintain: false, directory: emptyDirectory },
+	// The map from tiles, and the coarse one that stands in for it, with the list of stale places and an open cell.
+	const tiles: Explorer = { status: "available", pyramid: buildPyramid(syntheticGalaxy(4_000, 7), { leafCap: 200 }) };
+	for (const [feed, at, caption, notice] of [
+		[tiles, "t=0,0,0&d=60000", /systems · updated 2026-12-12$/, undefined],
+		[notBuilt, "t=500,0,1500&d=3000", /^Coarse map · updated 2026-12-13$/, "The detailed map is not ready yet. This is a coarser one, without heights or single systems."],
+	] as const) await explorer(`/explorer?m=2d&${at}&yaw=0&pitch=45&age=12`, { explorer: feed, maintain: false, density: true, directory: emptyDirectory },
 		async ({ get, waitFor, pointer }) => {
 			await waitFor(() => get(".explorer-stale"));
-			await waitFor(() => /systems · updated 2026-12-12$/.test(get(".explorer-status p")!.textContent!));
+			await waitFor(() => caption.test(get(".explorer-status p")!.textContent!));
+			expect(get(".explorer-notice")?.textContent).toBe(notice);
 			await pointer(get("canvas.explorer-map")!, "pointerdown", 480, 320);
 			await pointer(get("canvas.explorer-map")!, "pointerup", 480, 320);
 			await waitFor(() => get('[aria-label="Systems in cell"]'));

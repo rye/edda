@@ -35,8 +35,10 @@ table is unknown to every parser version and marks the inventory incomplete.
 | unsold data | Scans and samples that are unsold, sold or lost ([rules](UNSOLD-DATA.md)) | `GET /v1/commander/unsold-data` | any |
 | owned ships | Ships, their places and modules, and stored modules ([rules](OWNED-SHIPS.md)) | `GET /v1/commander/ships` | any |
 | missions | Open missions with what they need, and recently ended ones ([rules](MISSIONS.md)) | `GET /v1/commander/missions` | any |
-| profile | Commander name, credits, loan and game mode at the last game start, and lifetime totals ([rules](COMMANDER-PROFILE.md)) | `GET /v1/commander/profile` | any |
+| profile | Commander name, credits, loan and game mode at the last game start, and lifetime totals; credits and wealth at each earlier one ([rules](COMMANDER-PROFILE.md)) | `GET /v1/commander/profile`, `GET /v1/commander/wealth` | any |
 | ranks | Ranks, progress toward each next rank, and reputation with each superpower ([rules](RANKS.md)) | `GET /v1/commander/ranks` | any |
+| faction reputation | Reputation with each minor faction as of the last arrival in a system with it ([rules](RANKS.md#minor-factions)) | `GET /v1/commander/factions` | any |
+| engineers | Progress and grade with each engineer the game named ([rules](ENGINEERS.md)) | `GET /v1/commander/engineers` | any |
 | community goals | Joined community goals with place, contribution, tier and bonus, and ended ones with the reward paid ([rules](COMMUNITY-GOALS.md)) | `GET /v1/commander/community-goals` | any |
 | powerplay | The pledged power, rank, merits and time pledged, and recent merit gains by time and system ([rules](POWERPLAY.md)) | `GET /v1/commander/powerplay` | any |
 | technology brokers | The kind of broker (Guardian or Human) and what was unlocked, at stations where the commander unlocked something ([rules](GALAXY-SEARCH.md#guardian-and-human-technology-brokers)) | `POST /v1/galaxy/search/stations` and the `station` filter of other galaxy searches | any |
@@ -83,18 +85,18 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `BuyMicroResources` | raw only | | | | 5 | On-foot gear; no read covers on-foot play. |
 | `Cargo` | raw only | | | | 3 | The collector captures the current hold from Cargo.json. |
 | `CargoDepot` | modeled | missions | | | 3 | |
-| `CarrierJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, powerplay | alerts | `journal/1` | 1 | |
+| `CarrierJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, faction reputation, powerplay | alerts | `journal/1` | 1 | |
 | `CarrierJumpCancelled` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `CarrierJumpRequest` | unsupported | | | | 4 | Is a fleet carrier jump pending, and to where? |
 | `ClearImpound` | raw only | | | | 4 | Releases an impounded ship; StoredShips lists the result. |
-| `ClearSavedGame` | modeled | profile, system survey, unsold data, owned ships, missions, ranks, community goals, powerplay, technology brokers, analyzed organics | | | none | |
+| `ClearSavedGame` | modeled | profile, system survey, unsold data, owned ships, missions, ranks, faction reputation, engineers, community goals, powerplay, technology brokers, analyzed organics | | | none | |
 | `CodexEntry` | unsupported | | | `codexentry/1` | 3 | Which codex entries have I logged, and where? |
 | `CollectCargo` | raw only | | | | 3 | Cargo gained in flight; Cargo.json has the resulting hold. |
 | `ColonisationBeaconDeployed` | raw only | | | | 3 | Carries no fields that identify the site. |
 | `ColonisationConstructionDepot` | modeled | construction | narrated | | 3 | |
 | `ColonisationContribution` | modeled | construction | narrated | | 3 | Not read yet: How much have I delivered to each depot? |
 | `ColonisationSystemClaim` | unsupported | | | | 3 | Which systems have I claimed for colonization? |
-| `Commander` | modeled | profile | | | 1 | |
+| `Commander` | modeled | profile, faction reputation, engineers | | | 1 | |
 | `CommitCrime` | unsupported | | narrated | | 3 | Which fines and bounties do I owe, and to whom? |
 | `CommunityGoal` | modeled | community goals | | | 3 | |
 | `CommunityGoalDiscard` | modeled | community goals | | | 3 | |
@@ -120,12 +122,12 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `DockingTimeout` | raw only | | | | 4 | Momentary clearance; Docked records an arrival. |
 | `EjectCargo` | raw only | | | | 3 | Cargo lost in flight; Cargo.json has the resulting hold. |
 | `Embark` | modeled | unsold data, owned ships | narrated | | 3 | |
-| `EngineerContribution` | modeled | materials | | | 5 | Not read yet: Which engineers are unlocked, and to what grade? |
+| `EngineerContribution` | modeled | materials | | | 5 | Not read yet: What did I give each engineer to unlock them? |
 | `EngineerCraft` | modeled | materials, owned ships | | | 3 | Not read yet: What did the engineering on each module take? |
-| `EngineerProgress` | unsupported | | | | 3 | Which engineers are unlocked, and to what grade? |
+| `EngineerProgress` | modeled | engineers | | | 3 | |
 | `EscapeInterdiction` | raw only | | | | 3 | Momentary ship or combat state. |
 | `FCMaterials` | raw only | | | `fcmaterials_capi/1`, `fcmaterials_journal/1` | none | Announces FCMaterials.json, which holds the offers of a carrier's bartender. |
-| `FSDJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, powerplay | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
+| `FSDJump` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, faction reputation, powerplay | alerts, narrated | `journal/1` | 1 | Not read yet: How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSDTarget` | unsupported | | | | 1 | How far along the plotted route am I, and will the fuel last? [#202](https://github.com/rye/edda/issues/202) |
 | `FSSAllBodiesFound` | modeled | system survey | alerts, narrated | `fssallbodiesfound/1` | 3 | |
 | `FSSBodySignals` | modeled | exploration, body context | alerts, narrated | `fssbodysignals/1` | 1 | |
@@ -152,9 +154,9 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `LaunchSRV` | modeled | unsold data, owned ships | narrated | | 3 | |
 | `LeaveBody` | modeled | body context | | | 1 | |
 | `Liftoff` | modeled | body context, unsold data, owned ships | | | 1 | |
-| `LoadGame` | modeled | profile | | | 1 | |
+| `LoadGame` | modeled | profile, faction reputation, engineers | | | 1 | |
 | `Loadout` | modeled | owned ships | load size | | 3 | |
-| `Location` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, powerplay | alerts | `journal/1` | 1 | |
+| `Location` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, faction reputation, powerplay | alerts | `journal/1` | 1 | |
 | `Market` | raw only | | | | 3 | Announces Market.json, which holds the prices. |
 | `MarketBuy` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
 | `MarketSell` | unsupported | | | | 3 | What did this cargo cost, and what did each trade earn? |
@@ -183,7 +185,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `NavBeaconScan` | modeled | system survey | | `navbeaconscan/1` | 3 | |
 | `NavRoute` | modeled | routes | | `navroute/1` | 3 | |
 | `NavRouteClear` | modeled | routes | | | 3 | |
-| `NewCommander` | modeled | profile, system survey, unsold data, owned ships, missions, ranks, community goals, powerplay, technology brokers, analyzed organics | | | none | |
+| `NewCommander` | modeled | profile, system survey, unsold data, owned ships, missions, ranks, faction reputation, engineers, community goals, powerplay, technology brokers, analyzed organics | | | none | |
 | `NpcCrewPaidWage` | raw only | | | | 3 | NPC crew; no read depends on it. |
 | `Outfitting` | raw only | | | | 3 | Announces Outfitting.json, which holds the stock. |
 | `Passengers` | raw only | | | | 3 | Passengers aboard at startup; MissionAccepted has the count. |
@@ -244,7 +246,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `SquadronCreated` | raw only | | | | 3 | Social activity involving other players. |
 | `SquadronStartup` | raw only | | | | 3 | Social activity involving other players. |
 | `StartJump` | modeled | body context, construction | | | 1 | |
-| `Statistics` | modeled | profile | | | 3 | Not read yet: What are my lifetime on-foot, smuggling, Thargoid, crime, passenger, rescue, engineering, material trading and crew totals? |
+| `Statistics` | modeled | profile | | | 3 | Not read yet: What are my lifetime crew, theft, suit and on-foot kill totals, and what did I spend on fuel and repairs? |
 | `StoredModules` | modeled | owned ships | | | 3 | |
 | `StoredShips` | modeled | owned ships | | | 3 | |
 | `SuitLoadout` | raw only | | | | 3 | On-foot gear; no read covers on-foot play. |

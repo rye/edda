@@ -42,7 +42,7 @@ function SnapshotCard({ kind, snapshot, colors, setColors }: { kind: "import" | 
 			<Metrics values={[
 				["Baseline", chain.baseline_status],
 				["Anchor artifact", chain.anchor?.artifact ?? "—"],
-				["Continuous since", chain.continuous_since ?? "—"],
+				["Continuous since", chain.baseline_status === "anchored" ? "Start (full dump)" : chain.continuous_since ?? "—"],
 				["Covered until", chain.covered_until ?? "—"],
 				...nominalEnd && nominalEnd !== chain.covered_until
 					? [["Nominal end", nominalEnd] as [string, string]] : [],

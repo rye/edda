@@ -1,5 +1,5 @@
 import { number, type CoverageFeed, type GenerationBounds, type ImportFeed, type ImportProgress,
-	type SpanshCoverage } from "./feeds";
+	type SpanshChain, type SpanshCoverage } from "./feeds";
 
 export const minute = 60_000;
 const hour = 60 * minute;
@@ -55,7 +55,8 @@ export interface Timeline {
 	gaps: Gap[];
 	/** UTC days with live EDDN observations, oldest first. `eddnLane` draws those before the live capture record. */
 	eddnDays: EddnDays;
-	covered?: { start: number; end: number };
+	/** Without a start, a full dump covers everything before the end but the gaps between the pieces. */
+	covered?: { start?: number; end: number; pieces: [number, number][] };
 	next?: number;
 	/** Earliest and latest instants the data mentions, before padding. */
 	extent?: [number, number];
@@ -161,6 +162,12 @@ export function chainOf(imports?: ImportFeed, coverage?: CoverageFeed): [SpanshC
 	return snapshot ? [snapshot, "snapshot"] : [undefined, undefined];
 }
 
+/** Where the newest complete full dump ends, which has everything before that. */
+function anchorEnd(chain?: SpanshChain) {
+	const ends = [parse(chain?.anchor?.cutoff), parse(chain?.anchor?.observed_data_cutoff)].filter(end => end !== undefined);
+	return ends.length ? Math.min(...ends) : undefined;
+}
+
 /** Everything but the live EDDN lane and the current time, which change between polls. */
 export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Timeline {
 	const [spansh, chainSource] = chainOf(imports, coverage);
@@ -178,12 +185,17 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 		const [start, end] = [parse(gap.start), parse(gap.end)];
 		return start === undefined || end === undefined ? [] : [{ start, end }];
 	});
+	const [since, until] = [parse(spansh?.chain?.continuous_since), parse(spansh?.chain?.covered_until)];
+	// `baseline_status` does not tell: a gap after the full dump changes it.
+	const anchor = anchorEnd(spansh?.chain);
 	const gaps: Gap[] = [];
 	const covers = (outer: { start: number; end: number }, start: number, end: number) =>
 		outer.start <= start + tolerance && outer.end >= end - tolerance;
 	for (const gap of spansh?.chain?.gaps ?? []) {
-		const [start, end] = [parse(gap.from), parse(gap.until)];
-		if (start === undefined || end === undefined) continue;
+		const [from, end] = [parse(gap.from), parse(gap.until)];
+		// Earlier workers still list the gaps that the full dump filled.
+		if (from === undefined || end === undefined || (anchor !== undefined && end <= anchor)) continue;
+		const start = Math.max(from, anchor ?? from);
 		const isAccepted = accepted.some(outer => covers(outer, start, end));
 		gaps.push({
 			id: `gap:${start}`, start, end, accepted: isAccepted,
@@ -192,23 +204,38 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 				["Status", isAccepted ? "Accepted by operator" : "Not accepted; the chain restarts after it"]],
 		});
 	}
-	// Accepted gaps before the chain began (a bootstrap) are not chain gaps.
+	const start = anchor === undefined ? since : undefined;
+	const covered = until !== undefined && (anchor !== undefined || start !== undefined)
+		? { start, end: until, pieces: between(start ?? -Infinity, until, gaps) } : undefined;
+	// Accepted gaps before the chain began (a bootstrap) are not chain gaps. With a full dump,
+	// the chain has every gap that is left before its end.
 	for (const outer of accepted) {
-		if (gaps.some(gap => covers(outer, gap.start, gap.end))) continue;
+		if ((anchor !== undefined && until !== undefined && outer.end <= until) || gaps.some(gap => covers(outer, gap.start, gap.end))) continue;
 		gaps.push({
 			id: `accepted:${outer.start}`, start: outer.start, end: outer.end, accepted: true, label: "Accepted gap",
 			details: [["Gap", `${outer.start <= 0 ? "Start of history" : iso(outer.start)} → ${iso(outer.end)}`],
 				["Status", "Accepted by operator"]],
 		});
 	}
-	const [since, until] = [parse(spansh?.chain?.continuous_since), parse(spansh?.chain?.covered_until)];
-	const covered = since !== undefined && until !== undefined ? { start: since, end: until } : undefined;
 	const next = until === undefined ? undefined : nextCutoff(until);
 	const extent = extentOf([...segments, ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }])]);
 	return {
 		segments, gaps, eddnDays: eddnObservations(coverage), covered, next, extent, chainSource,
 		truncated: Boolean(spansh?.generations_truncated),
 	};
+}
+
+/** The parts of a span that no gap takes. */
+function between(start: number, end: number, gaps: Gap[]): [number, number][] {
+	const pieces: [number, number][] = [];
+	let from = start;
+	for (const gap of [...gaps].sort((a, b) => a.start - b.start)) {
+		if (gap.end <= from || gap.start >= end) continue;
+		if (gap.start > from) pieces.push([from, gap.start]);
+		from = gap.end;
+	}
+	if (from < end) pieces.push([from, end]);
+	return pieces;
 }
 
 export function extentOf(spans: { start?: number; end: number }[]): [number, number] | undefined {

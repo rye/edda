@@ -93,6 +93,15 @@ fn client(loopback: bool) -> Result<Client> {
 }
 const SYNC_BYTES: u64 = 64 * 1024 * 1024;
 
+/// How much of an artifact is on disk, finished or not.
+pub(crate) fn received(root: &Path, a: &Artifact) -> u64 {
+	let path = root.join("artifacts").join(format!("{}.part", a.id()));
+	let length = |path: &Path| fs::metadata(path).map(|metadata| metadata.len()).ok();
+	length(&path)
+		.or_else(|| length(&path.with_extension("artifact")))
+		.unwrap_or(0)
+}
+
 pub(crate) async fn fetch(
 	root: &Path,
 	a: &Artifact,

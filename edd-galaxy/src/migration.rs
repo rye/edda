@@ -8,10 +8,13 @@ const SQL: &str = include_str!("../../migrations/0085_galaxy_operations.sql");
 /// Applied after [`SQL`], in order. An applied file is never edited. Programs from before
 /// it have to work with the schema after it: what only they use goes in a later release.
 /// If that is impossible, the migration sets its `is_breaking` in the ledger.
-const LATER: [(i32, &str); 1] = [(
-	93,
-	include_str!("../../migrations/0093_spansh_requests.sql"),
-)];
+const LATER: [(i32, &str); 2] = [
+	(
+		93,
+		include_str!("../../migrations/0093_spansh_requests.sql"),
+	),
+	(94, include_str!("../../migrations/0094_spansh_months.sql")),
+];
 /// The migration that dropped the tables of the earlier layout.
 const DROPPED: i32 = 82;
 const SCHEMA: &str = "edda_galaxy";

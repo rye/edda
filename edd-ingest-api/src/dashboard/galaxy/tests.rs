@@ -52,6 +52,7 @@ async fn galaxy_routes_protect_reads_and_serve_the_static_script() -> anyhow::Re
 	)?;
 	for path in [
 		"/v1/dashboard/galaxy/imports",
+		"/v1/dashboard/galaxy/density",
 		"/v1/dashboard/galaxy/coverage",
 		"/v1/dashboard/galaxy/write-timing",
 		"/v1/dashboard/galaxy/query-performance",
@@ -180,6 +181,29 @@ async fn read_feed(router: &Router, name: &str) -> anyhow::Result<Value> {
 	Ok(serde_json::from_slice(
 		&to_bytes(response.into_body(), 2 * 1024 * 1024).await?,
 	)?)
+}
+
+#[test]
+fn the_density_feed_has_the_map_and_nothing_about_the_installation() {
+	let feed = json!({"status": "available", "sampled_at_unix": 5, "snapshots": {"store": {
+		"observed_at": "2026-12-26T00:00:00Z", "complete": true, "ordinal": 4, "source": "tiles",
+		"root": "/synthetic/root", "scope_hash": "scope", "resumed_gap_ordinals": 0,
+		"data": {
+			"schema": 3, "systems": 9, "galaxy_grid": {"cells_gzip": "synthetic"}, "landmarks": [],
+			"spansh_coverage": {"chain": {}}, "evidence": {"sources": []}, "added_later": 1,
+		},
+	}}});
+	let map = json!({"status": "available", "sampled_at_unix": 5, "snapshots": {"store": {
+		"observed_at": "2026-12-26T00:00:00Z", "complete": true,
+		"data": {"schema": 3, "systems": 9, "galaxy_grid": {"cells_gzip": "synthetic"}, "landmarks": []},
+	}}});
+	assert_eq!(map_of(feed), map);
+	for without in [
+		json!({"status":"not_configured"}),
+		json!({"status":"available","snapshots":{}}),
+	] {
+		assert_eq!(map_of(without.clone()), without);
+	}
 }
 
 #[tokio::test]

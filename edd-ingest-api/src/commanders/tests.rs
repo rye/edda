@@ -27,7 +27,7 @@ const COMMANDERS: [(&str, &str); 2] = [("one", "Alpha Fixture"), ("two", "Beta F
 
 /// The routes that read no commander's data unless a request names one. Any
 /// other route has to be in a router that [`routes`] picks.
-const SHARED: [&str; 35] = [
+const SHARED: [&str; 36] = [
 	"/dashboard",
 	"/dashboard/",
 	"/dashboard/app.js",
@@ -53,6 +53,7 @@ const SHARED: [&str; 35] = [
 	"/v1/dashboard/eddn",
 	"/v1/dashboard/eddn/capture",
 	"/v1/dashboard/galaxy/coverage",
+	"/v1/dashboard/galaxy/density",
 	"/v1/dashboard/galaxy/imports",
 	"/v1/dashboard/galaxy/query-performance",
 	"/v1/dashboard/galaxy/write-timing",
@@ -111,9 +112,9 @@ impl Fixture {
 					.ingest(batch(vec![rec(1, &place.to_string())]))
 					.unwrap();
 				let root = temps[index].0.join("companion");
-				let files = companion::routes(root, &app, None).unwrap();
+				let companion = companion::routes(root, &app, None).unwrap();
 				Entry {
-					files,
+					companion: Some(companion),
 					..app.into()
 				}
 			})
@@ -123,9 +124,11 @@ impl Fixture {
 		let router = all_routes(&commanders, spool, None, None, options).unwrap();
 		let entry = &commanders.all()[0];
 		let app = entry.app.clone().unwrap();
+		let companion = entry.companion.as_ref().unwrap();
 		let private = private_router(app.clone())
 			.merge(Dashboard::private_router(Credential::new(READER), app))
-			.merge(entry.files.clone());
+			.merge(companion.dashboard(Credential::new(READER)))
+			.merge(companion.routes.clone());
 		Self {
 			private: paths(&private),
 			temps,
@@ -274,6 +277,41 @@ async fn every_route_of_a_commander_needs_and_keeps_the_choice() {
 		}
 	}
 	assert!(named >= 6, "the journals show in the answers");
+}
+
+/// The dashboard reads them with its own credential, through the same routes.
+#[tokio::test]
+async fn the_hold_and_the_locker_are_those_of_the_chosen_commander() {
+	let options = dashboard::Options {
+		trusted_devices: true,
+		..Default::default()
+	};
+	let fixture = Fixture::with_options(2, &options);
+	let cargo =
+		json!({"event":"Cargo","Vessel":"Ship","Count":3,"Inventory":[{"Name":"gold","Count":3}]});
+	let locker = json!({"event":"ShipLocker","Items":[],"Components":[{"Name":"graphene","OwnerID":0,"Count":2}],
+		"Consumables":[],"Data":[]});
+	fixture.put_file(1, "Cargo.json", &cargo).await;
+	fixture.put_file(1, "ShipLocker.json", &locker).await;
+	for (index, (id, _)) in COMMANDERS.into_iter().enumerate() {
+		for (path, rows) in [
+			("cargo", "/items"),
+			("ship-locker", "/categories/components"),
+		] {
+			let api = format!("/v1/commander/{path}?commander={id}");
+			let dashboard = format!("/v1/dashboard/commander/{path}?commander={id}");
+			let request = Request::get(&dashboard).body(Body::empty()).unwrap();
+			let answer = fixture.router.clone().oneshot(request).await.unwrap();
+			assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-store");
+			let answer = text(answer).await;
+			assert_eq!(answer, text(fixture.get(&api).await).await);
+			let answer: Value = serde_json::from_str(&answer).unwrap();
+			let rows = answer.pointer(rows).unwrap();
+			assert_eq!(rows.as_array().map(Vec::len), [None, Some(1)][index]);
+			let refused = fixture.get(&format!("{api}&limit=1")).await;
+			assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+		}
+	}
 }
 
 /// Without a token, through the same routes that the API serves.
@@ -453,7 +491,7 @@ async fn a_commander_that_cannot_be_opened_does_not_stop_the_others() {
 	let fixture = Fixture::new(2);
 	let all = fixture.commanders.all();
 	let mut entries: Vec<Entry> = all.iter().map(|entry| Entry::clone(entry)).collect();
-	(entries[0].app, entries[0].files) = (None, Router::new());
+	(entries[0].app, entries[0].companion) = (None, None);
 	let commanders = Commanders::new(Credential::new(READER), entries);
 	let fixture = Fixture {
 		router: all_routes(

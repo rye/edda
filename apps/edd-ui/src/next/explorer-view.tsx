@@ -9,7 +9,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
-import { FeedHttpError, forCommander, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
+import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
@@ -64,9 +64,8 @@ export function ExplorerRoute() {
 	const explorer = useExplorerFeed(credentials);
 	// The coverage snapshot is only the stand-in for tiles. It is megabytes of JSON, and reading it every few
 	// seconds stalls the map for tens of milliseconds, so it is polled only while no tile generation is published.
-	// Only administrators may read it.
-	const coverage = useFeed<CoverageFeed>("coverage", credentials, credentials.canMaintain !== false
-		&& (explorer.feed ? explorer.feed.status !== "available" : explorer.failed));
+	// People who are not administrators get only the map that is in it.
+	const coverage = useFeed<CoverageFeed>(mapFeed(credentials), credentials, explorer.feed ? explorer.feed.status !== "available" : explorer.failed);
 	return <Explorer coverage={coverage.data} explorer={explorer} credentials={credentials} />;
 }
 
@@ -472,7 +471,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			ages, ageLabels: layerOf.scheme.bucketLabels, source: cellSource, observed,
 		});
 	}, []);
-	const cellSource = source.kind === "tiles" ? "On the map" : "Snapshot";
+	const cellSource = source.kind === "tiles" || credentials.canMaintain === false ? "On the map" : "Snapshot";
 	const observedAt = source.kind === "tiles" ? source.feed.startedAt : source.kind === "snapshot" ? source.choice.snapshot.observed_at : undefined;
 	const openPickedCell = useCallback((hit: PickedCell) => {
 		const found = frame.sources.find(candidate => candidate.key === hit.key);
@@ -921,8 +920,8 @@ function Explorer({ coverage, explorer, credentials }: {
 }
 
 /**
- * `maintains` says whether this person may maintain the store. Only then can they read the coverage snapshot,
- * which stands in for the tiles, and only then are the tiles' own numbers of use.
+ * What the map says about itself. Only for people who maintain the store (`maintains`) does it name tiles and snapshots.
+ * A grid from the coverage snapshot, or from the density map in it, stands in for the tiles.
  */
 function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, maintains: boolean, choice?: SnapshotChoice) {
 	const grid = choice && `the ${choice.kind} snapshot's ${number(choice.layer.cellLy, 0)} ly ${choice.grid === "galaxy" ? "galaxy" : "detail"} grid`;
@@ -934,8 +933,9 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 			notice: undefined,
 		};
 	}
-	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : " No coverage snapshot grid is available yet.";
-	const failed = ["The map could not be loaded.", "The explorer feed is unavailable."] as const;
+	const showing = !maintains ? grid ? " This is a coarser one, without heights or single systems." : ""
+		: grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : " No coverage snapshot grid is available yet.";
+	const failed = ["The detailed map could not be loaded.", "The explorer feed is unavailable."] as const;
 	const [reason, detail] = explorer.failed ? failed : ({
 		not_built: ["The detailed map is not ready yet.", "Its tiles are not built."],
 		migration_required: ["The detailed map is not ready yet.", "The tables for its tiles are not installed."],
@@ -943,8 +943,8 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 		unavailable: failed,
 	} as Record<string, readonly [string, string]>)[explorer.feed?.status ?? ""] ?? [];
 	return {
-		caption: grid ? `Snapshot grid · ${choice!.snapshot.observed_at}` : "No data",
-		notice: reason ? maintains ? `${reason} ${detail}${showing}` : reason : source.kind === "none" ? "Loading galaxy data…" : undefined,
+		caption: !grid ? "No data" : maintains ? `Snapshot grid · ${choice!.snapshot.observed_at}` : `Coarse map · updated ${choice!.snapshot.observed_at.slice(0, 10)}`,
+		notice: reason ? `${reason}${maintains ? ` ${detail}` : ""}${showing}` : source.kind === "none" ? "Loading galaxy data…" : undefined,
 	};
 }
 
@@ -1067,7 +1067,7 @@ function SnapshotStaleList({ layer, step, box, center, regionText, openCell }: {
 	const result = useMemo(() => staleCells(layer, step.threshold, box, center), [layer, step, box, center]);
 	return <>
 		<p className="caption" role="status">{number(result.stale)} of {number(result.systems)} systems in {number(result.matched)} {result.matched === 1 ? "cell" : "cells"} · {regionText}</p>
-		<p className="readout">Snapshot cells, most stale first. Measured from the snapshot's age reference.</p>
+		<p className="readout">Most stale first. Ages are from when the map was updated.</p>
 		{result.cells.length ? <ul className="system-results explorer-stale-list">{result.cells.map(item => <li key={item.index}>
 			<button type="button" onClick={() => openCell(layer, item.index)}>
 				<strong>{number(item.stale)} of {number(item.systems)} systems</strong>

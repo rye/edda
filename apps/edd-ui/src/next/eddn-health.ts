@@ -92,7 +92,7 @@ export interface Assessment {
 	/** Workers with a current report, including this one. */
 	live?: number;
 	/** The remaining workers. Only live ones have a verdict. */
-	others?: { worker: EddnWorker; sampleAge?: number; verdict?: Verdict }[];
+	others?: { worker: EddnWorker; sampleAge?: number; verdict?: Verdict; reason: string; notes: string[] }[];
 }
 
 export const workerKey = ({ host, root }: Pick<EddnWorker, "host" | "root">) => JSON.stringify([host, root]);
@@ -333,8 +333,8 @@ export function assess(history: History, { feed, error, capture, captureReceived
 	const checking = !error && (feed ? Boolean(chosen && resumed) && elapsed > FEED_STALE_SECONDS : true);
 	let result: Assessment = chosen ? {
 		...chosen.result, live: live.length,
-		others: judged.filter(other => other !== chosen).map(({ result: { worker, sampleAge, stale, verdict } }) =>
-			({ worker: worker!, sampleAge, verdict: stale ? undefined : verdict })),
+		others: judged.filter(other => other !== chosen).map(({ result: { worker, sampleAge, stale, verdict, reason, notes } }) =>
+			({ worker: worker!, sampleAge, verdict: stale ? undefined : verdict, reason, notes })),
 	} : withoutWorker(feed, error);
 	if (checking) result = { ...result, verdict: "unknown", checking, reason: feed ? "Waiting for a current status report." : result.reason, notes: [] };
 

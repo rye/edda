@@ -82,6 +82,13 @@ export class TileCache {
 		if (Number.isFinite(first)) return Math.max(0, first - now);
 	}
 
+	/** Whether any of these tiles failed and has not loaded since. A tile that is
+	 * being requested again still counts, and "failed" means no retry will follow. */
+	trouble(keys: readonly string[]): "retrying" | "failed" | undefined {
+		const failed = keys.map(key => this.retryAt.get(key)).filter(time => time !== undefined);
+		return failed.some(Number.isFinite) ? "retrying" : failed.length ? "failed" : undefined;
+	}
+
 	/**
 	 * Replaces the wanted list, nearest first. Settled views cancel unwanted
 	 * work and refill the queue. Moving views start up to two concurrent

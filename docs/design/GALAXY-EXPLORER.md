@@ -620,7 +620,9 @@ states when the scan started and completed, and the explorer shows it.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
   targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the
-  age threshold, `Escape` closes the inspector.
+  age threshold, and `Escape` closes the inspector. A ring marks the point
+  selected by Enter while the canvas has keyboard focus. The **Help** button
+  and `?` toggle map controls and the current legend even on narrow screens.
 - **Fly-to.** The search box uses the existing prefix search
   (`GET /v1/galaxy/systems?q=`). Choosing a result animates the target to the
   system at a 60 ly distance and selects it. Landmark shortcuts cover Sol,
@@ -628,7 +630,10 @@ states when the scan started and completed, and the explorer shows it.
   commander's confirmed location from the private commander context feed,
   read again for each flight, and select that system when its address is
   known. The button is disabled without a location, and the map marks the
-  position. Animation eases over 600 ms and is skipped under
+  position. The flight notice reports age and journal gaps. A failed refresh
+  can reuse the last confirmed position with a warning. Transient failures
+  retry after 15 seconds. A refused read hides the location and stops polling.
+  Animation eases over 600 ms and is skipped under
   `prefers-reduced-motion`.
 - **Nearest targets.** **Targets** and the `T` key open a panel that asks
   `POST /v1/dashboard/search/galaxy/bodies` for the nearest bodies of one kind:

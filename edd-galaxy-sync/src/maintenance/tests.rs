@@ -87,6 +87,49 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	Ok(())
 }
 
+/// Neither pass gets as far as the network.
+#[tokio::test]
+async fn a_failure_beside_a_requested_pass_stays_a_failure_of_maintenance() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let root = directory.path();
+	crate::init(root)?;
+	scope::configure_scope(root)?;
+	let settings = Settings {
+		root: root.into(),
+		..Settings::default()
+	};
+	let guard = Config::new(settings.clone(), String::new()).guard;
+	let pass = async |shutdown: std::pin::Pin<Box<dyn Future<Output = std::io::Result<()>>>>| {
+		let mut retirements = Vec::new();
+		let (cycle, ended) = check_dumps(
+			&settings,
+			Some("not a database"),
+			&guard,
+			Invocation::Hosted,
+			Some("day"),
+			&mut retirements,
+			shutdown,
+		)
+		.await;
+		(
+			requests::failed_pass(true, ended, cycle.unwrap_err()),
+			ended,
+		)
+	};
+	for beside in ["live messages are not merged", "lease renewal failed"] {
+		let failed = std::future::ready(Err(std::io::Error::other(beside)));
+		let (error, ended) = pass(Box::pin(failed)).await;
+		assert_eq!(ended, Some(Ended::Failed));
+		assert!(!error.is::<requests::ManualPass>());
+		assert_eq!(error.to_string(), beside);
+	}
+	// This root has no coverage that a day could extend.
+	let (error, ended) = pass(Box::pin(std::future::pending())).await;
+	assert_eq!(ended, None);
+	assert!(error.is::<requests::ManualPass>());
+	Ok(())
+}
+
 /// The whole loop with synthetic capture events, a clock that the test sets, and
 /// a server of fixture dumps and archives. Hosted CI runs it.
 #[cfg(unix)]
@@ -134,6 +177,12 @@ mod postgres {
 		stalled: HashSet<&'static str>,
 		requests: Vec<String>,
 		dump_checks: usize,
+		/// Dumps that replace the common one, with their publication time.
+		published: HashMap<&'static str, (Vec<u8>, &'static str)>,
+		/// Dumps whose answer waits, or is an error.
+		held: HashSet<&'static str>,
+		refused: HashSet<&'static str>,
+		dump_downloads: Vec<String>,
 	}
 
 	type Shared = Arc<Mutex<Site>>;
@@ -151,6 +200,12 @@ mod postgres {
 		Ok(encoder.finish()?)
 	}
 
+	fn dump(at: &str, population: i64) -> Result<Vec<u8>> {
+		let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+		serde_json::to_writer(&mut encoder, &[record(9, at, population)])?;
+		Ok(encoder.finish()?)
+	}
+
 	fn answer(socket: TcpStream, dump: &[u8], site: &Shared) -> Result<()> {
 		let mut socket = BufReader::new(socket);
 		let mut request = String::new();
@@ -164,6 +219,7 @@ mod postgres {
 		let method = fields.next().context("method")?;
 		let path = fields.next().context("path")?;
 		let mut body = dump.to_vec();
+		let mut modified = "Fri, 11 Dec 2026 04:39:29 GMT";
 		let mut stalled = false;
 		if path.starts_with("/EDDN/") {
 			let file = path.rsplit('/').next().context("file")?;
@@ -190,10 +246,28 @@ mod postgres {
 			};
 		} else {
 			site.lock().unwrap().dump_checks += 1;
+			while site.lock().unwrap().held.contains(path) {
+				std::thread::sleep(Duration::from_millis(20));
+			}
+			let mut site = site.lock().unwrap();
+			if site.refused.contains(path) {
+				write!(
+					socket,
+					"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+				)?;
+				return Ok(());
+			}
+			if method == "GET" {
+				site.dump_downloads.push(path.to_owned());
+			}
+			if let Some((dump, at)) = site.published.get(path) {
+				body.clone_from(dump);
+				modified = at;
+			}
 		}
 		write!(
 			socket,
-			"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\nETag: \"{path}\"\r\nLast-Modified: Fri, 11 Dec 2026 04:39:29 GMT\r\n\r\n",
+			"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\nETag: \"{path} {modified}\"\r\nLast-Modified: {modified}\r\n\r\n",
 			body.len()
 		)?;
 		if method == "GET" && stalled {
@@ -234,6 +308,17 @@ mod postgres {
 		.with_context(|| format!("not reached: {what}"))
 	}
 
+	/// A lease that nothing has to renew.
+	async fn long_lease(db: &mut Connection) -> Result<Fence> {
+		let fence = Fence::acquire(db, "fixture").await?.context("lease")?;
+		sqlx::query(
+			"UPDATE edda_galaxy.maintenance_lease SET expires_at = now() + interval '1 hour'",
+		)
+		.execute(db)
+		.await?;
+		Ok(fence)
+	}
+
 	#[test]
 	#[ignore = "explicit loopback HTTP and isolated PostgreSQL fixture"]
 	fn a_gap_is_recovered_once_despite_failures_and_a_restart() -> Result<()> {
@@ -267,9 +352,7 @@ mod postgres {
 			site.missing.insert(PLACES);
 			site.failing.insert(JUMPS);
 		}
-		let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-		serde_json::to_writer(&mut encoder, &[record(9, "2026-12-10T21:59:00Z", 1_100)])?;
-		let address = serve(encoder.finish()?, &site)?;
+		let address = serve(dump("2026-12-10T21:59:00Z", 1_100)?, &site)?;
 		let mut settings = Settings {
 			root: root.clone(),
 			day_url: format!("{address}/day"),
@@ -317,14 +400,7 @@ mod postgres {
 			interval_seconds: 1,
 			..settings.clone()
 		};
-		let fence = Fence::acquire(&mut fixture.db, "fixture")
-			.await?
-			.context("lease")?;
-		sqlx::query(
-			"UPDATE edda_galaxy.maintenance_lease SET expires_at = now() + interval '1 hour'",
-		)
-		.execute(&mut fixture.db)
-		.await?;
+		let fence = long_lease(&mut fixture.db).await?;
 		let owner = ResourceGuard {
 			fence: Some(fence.clone()),
 			..guard.clone()
@@ -447,6 +523,193 @@ mod postgres {
 		assert_eq!(report["completed_artifacts"], 0);
 		assert_eq!(report["probed_archives"], 0);
 		assert_eq!(requests(), done);
+		drop(fixture);
+		pg.stop().await?;
+		Ok(())
+	}
+
+	/// Asks for a dump whose answer waits, and returns once the worker has claimed it.
+	async fn ask(db: &mut Connection, site: &Shared, path: &'static str) -> Result<()> {
+		let tier = &path[1..];
+		site.lock().unwrap().held.insert(path);
+		let queued: bool = sqlx::query_scalar(
+			"UPDATE edda_galaxy.spansh_request SET requested_at = clock_timestamp() WHERE tier = $1
+			RETURNING outcome IS DISTINCT FROM 'running'
+				AND (started_at IS NULL OR requested_at > started_at)",
+		)
+		.bind(tier)
+		.fetch_one(&mut *db)
+		.await?;
+		assert!(queued, "{tier}");
+		let running = format!(
+			"SELECT r.outcome = 'running' AND r.started_at > r.requested_at AND s.phase = 'polling'
+			FROM edda_galaxy.spansh_request r, edda_galaxy.maintenance_status s
+			WHERE r.tier = '{tier}'"
+		);
+		until(db, &running).await
+	}
+
+	async fn outcome(db: &mut Connection, tier: &str) -> Result<Option<String>> {
+		Ok(
+			sqlx::query_scalar("SELECT outcome FROM edda_galaxy.spansh_request WHERE tier = $1")
+				.bind(tier)
+				.fetch_one(db)
+				.await?,
+		)
+	}
+
+	/// The phase, the next scheduled pass and the last error.
+	async fn schedule(
+		db: &mut Connection,
+	) -> Result<(String, Option<DateTime<Utc>>, Option<String>)> {
+		Ok(sqlx::query_as(
+			"SELECT phase, next_poll, last_error FROM edda_galaxy.maintenance_status",
+		)
+		.fetch_one(db)
+		.await?)
+	}
+
+	#[test]
+	#[ignore = "explicit loopback HTTP and isolated PostgreSQL fixture"]
+	fn requests_end_in_every_state_beside_an_unchanged_schedule() -> Result<()> {
+		let runtime = tokio::runtime::Runtime::new()?;
+		let result = runtime.block_on(answers_requests());
+		runtime.shutdown_timeout(WAIT);
+		result
+	}
+
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one worker goes through every state of a request in order"
+	)]
+	async fn answers_requests() -> Result<()> {
+		let mut pg = IsolatedPostgres::start().await?;
+		let mut fixture = Fixture::start(&pg).await?;
+		let root = fixture.root().to_owned();
+		sqlx::raw_sql(include_str!(
+			"../../../ops/galaxy-import/spansh-requests.sql"
+		))
+		.execute(&mut fixture.db)
+		.await?;
+		// A worker died in the middle of this one.
+		sqlx::query(
+			"UPDATE edda_galaxy.spansh_request SET outcome = 'running',
+				requested_at = now() - interval '2 minutes', started_at = now() - interval '1 minute'
+			WHERE tier = 'week'",
+		)
+		.execute(&mut fixture.db)
+		.await?;
+		let site = Shared::default();
+		site.lock().unwrap().held.insert("/month");
+		let address = serve(dump("2026-12-10T21:59:00Z", 1_100)?, &site)?;
+		let settings = Settings {
+			root: root.clone(),
+			day_url: format!("{address}/day"),
+			week_url: format!("{address}/week"),
+			month_url: format!("{address}/month"),
+			reserve_bytes: 1,
+			bootstrap_month: true,
+			allow_loopback_http: true,
+			..Settings::default()
+		};
+		let url = fixture.url.clone();
+		let fence = long_lease(&mut fixture.db).await?;
+		let guard = ResourceGuard {
+			fence: Some(fence.clone()),
+			..fixture.guard.clone()
+		};
+		let archives = gaps::Source::default();
+		let mut status_db = database::connect(Some(&url)).await?;
+		let (fail, mut failing) = tokio::sync::watch::channel(false);
+		let running = run_with_messages(
+			&settings,
+			Some(&url),
+			&guard,
+			Invocation::Hosted,
+			&archives,
+			&mut status_db,
+			async move {
+				let _ = failing.wait_for(|failing| *failing).await;
+				Err(std::io::Error::other("synthetic failure beside the pass"))
+			},
+		);
+		let checks = async {
+			// The first pass still waits for its answer.
+			let interrupted = "SELECT s.phase = 'polling' AND r.outcome = 'interrupted'
+				FROM edda_galaxy.maintenance_status s, edda_galaxy.spansh_request r
+				WHERE r.tier = 'week'";
+			until(&mut fixture.db, interrupted).await?;
+			site.lock().unwrap().held.clear();
+			let idle = "SELECT phase = 'idle' AND next_poll IS NOT NULL
+				FROM edda_galaxy.maintenance_status";
+			until(&mut fixture.db, idle).await?;
+			assert_eq!(fixture.population(9).await?, 1_100);
+			let scheduled = schedule(&mut fixture.db).await?;
+			assert_eq!(scheduled.2, None);
+
+			for (path, expected) in [
+				("/week", "unchanged"),
+				("/day", "completed"),
+				("/day", "unchanged"),
+				("/week", "failed"),
+			] {
+				let tier = &path[1..];
+				ask(&mut fixture.db, &site, path).await?;
+				{
+					let mut site = site.lock().unwrap();
+					if expected == "completed" {
+						let next = dump("2026-12-11T21:59:00Z", 1_200)?;
+						let at = "Sat, 12 Dec 2026 04:39:29 GMT";
+						site.published.insert(path, (next, at));
+					} else if expected == "failed" {
+						site.refused.insert(path);
+					}
+					site.held.clear();
+				}
+				let ended = format!(
+					"SELECT outcome <> 'running' FROM edda_galaxy.spansh_request WHERE tier = '{tier}'"
+				);
+				until(&mut fixture.db, &ended).await?;
+				let outcome = outcome(&mut fixture.db, tier).await?;
+				assert_eq!(outcome.as_deref(), Some(expected), "{path}");
+				assert_eq!(schedule(&mut fixture.db).await?, scheduled, "{path}");
+				let manual = state(&root)?["manual_request"].clone();
+				assert_eq!(manual["tier"], tier);
+				assert_eq!(manual["outcome"], expected);
+			}
+			assert_eq!(fixture.population(9).await?, 1_200);
+			// Nothing that was already stored is read again.
+			assert_eq!(site.lock().unwrap().dump_downloads, ["/month", "/day"]);
+
+			// Something else fails while a request runs.
+			ask(&mut fixture.db, &site, "/day").await
+		};
+		let watching = async {
+			let checked = checks.await;
+			fail.send_replace(true);
+			checked
+		};
+		let ending = tokio::time::timeout(3 * WAIT, Box::pin(running));
+		let (ended, checked) = tokio::join!(ending, watching);
+		site.lock().unwrap().held.clear();
+		checked.with_context(|| format!("maintenance ended with {ended:?}"))?;
+		let error = ended?.unwrap_err();
+		assert!(!error.is::<requests::ManualPass>());
+		assert!(error.to_string().contains("synthetic failure"));
+		stored::record_failure(&mut fixture.db, &fence, &error).await?;
+		let (phase, _, last_error) = schedule(&mut fixture.db).await?;
+		assert_eq!(phase, "error");
+		assert_eq!(last_error, Some(format!("{error:#}")));
+
+		// The next holder ends what this one left.
+		let left = outcome(&mut fixture.db, "day").await?;
+		assert_eq!(left.as_deref(), Some("running"));
+		fence.release(&mut fixture.db).await?;
+		let next = long_lease(&mut fixture.db).await?;
+		let table = requests::Stored::new(Some(&url), &next);
+		Requests::new(table).start().await?;
+		let left = outcome(&mut fixture.db, "day").await?;
+		assert_eq!(left.as_deref(), Some("interrupted"));
 		drop(fixture);
 		pg.stop().await?;
 		Ok(())

@@ -1,6 +1,6 @@
-import type { Assessment } from "../eddn-health";
+import { workerKey, type Assessment } from "../eddn-health";
 import { classes, isHandled, KIND_LIMIT, OTHER, readOutcomes, share, summarize, why, type Group, type Kind, type Outcomes } from "../eddn-outcomes";
-import { bytes, number } from "../feeds";
+import { bytes, number, type EddnWorker } from "../feeds";
 import { Metrics } from "../shared";
 import { ago, moment, name } from "./eddn-health";
 
@@ -118,3 +118,18 @@ export function OutcomesCard({ result }: { result: Assessment }) {
 				: <><strong>Unavailable.</strong> There is no worker status to read. EDDN capture health, above, says why.</>}</p>}
 	</section>;
 }
+
+function OtherOutcomes({ result }: { result: Assessment & { worker: EddnWorker } }) {
+	const { outcomes, unavailable } = readOutcomes(result.worker.outcomes);
+	if (outcomes && !summarize(outcomes).attention) return null;
+	const title = `What became of messages captured by ${name(result.worker)}`;
+	return <section className="panel outcomes" aria-label={title}>
+		<h2>{title}</h2>
+		<p className="health-scope">Another live worker, shown because {outcomes ? "rejected messages are, or may be, still kept" : "its outcomes cannot be read"}.</p>
+		{outcomes ? <Figures outcomes={outcomes} result={result} /> : <p><strong>Unavailable.</strong> {unavailable}</p>}
+	</section>;
+}
+
+/** The outcomes of each further live worker that Maintenance has an alert about. */
+export const OtherOutcomesCards = ({ result: { others = [] } }: { result: Assessment }) => others.map(({ verdict, ...other }) =>
+	verdict && <OtherOutcomes key={workerKey(other.worker)} result={{ ...other, verdict }} />);

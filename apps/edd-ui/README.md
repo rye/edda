@@ -8,13 +8,14 @@ The dashboard has five pages. `/` opens the first.
 | `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
 | `/search` | [Searches](#search) for markets, stations and systems |
 | `/commander` | The commander's journal-derived state |
-| `/backend` | Operational views, one section per path |
+| `/backend` | Maintenance overview and operational reports |
 
-Backend has these sections. `/backend` opens the first, and an unknown section
+Maintenance has these sections. `/backend` opens the first, and an unknown section
 shows a message with the section links.
 
 | Section | Path | Shows |
 | --- | --- | --- |
+| Status | `/backend/status` | [What needs attention](#maintenance-status) in live capture and Spansh updates, and links to the detailed reports |
 | EDDN ingest | `/backend/ingest` | [Whether capture is healthy](#eddn-health), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
 | Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
@@ -47,7 +48,7 @@ and token mode uses authenticated announcement SSE.
 Bun injects an external bridge into the legacy HTML so its tabs and old
 hashes open their React routes.
 
-### Add a Backend section
+### Add a Maintenance section
 
 1. Add a component file under `src/next/backend/`. It takes no props and
    fetches its own feeds, for example
@@ -100,6 +101,38 @@ The React manifest keeps its app identity, `/events`, and starts at
 redirected, online and offline. The legacy worker retains its own scope and cache, so a previously
 installed app can still open a cached legacy shell while offline.
 
+### Maintenance status
+
+`/backend/status` lists what needs attention first, the most pressing at the top.
+**Urgent** is a feed that is not capturing or a broken Spansh chain. **Warning**
+covers a feed that falls behind, further warnings on a healthy feed, rejected
+messages that are still kept, coverage gaps nobody accepted, a failed check,
+failed archive recovery, and a schedule that is stopped or was more than 10
+minutes overdue when the server read its status. **Unknown** names what cannot be
+checked, so a missing or old report never reads as a clean one. A report is old
+30 seconds after this browser last received it, whatever the server's clock says.
+A page that was hidden shows **Checking…** for up to 10 seconds first.
+
+Every live EDDN worker is checked for warnings, kept rejections and outcomes that
+cannot be read. Alerts about outcomes, or about a worker other than the one the
+health card shows, name the worker. Rejected messages link to
+[EDDN ingest](#eddn-message-outcomes). A broken chain shows the estimated
+gap and links to the coverage timeline, and a chain without any
+imported data is shown as having no starting point. While the worker is in the
+middle of a cycle, the last error is from before its current step. A broken chain
+is then a warning without recovery steps, because the cycle may still change it.
+The status has no time of its own, so the page also says that it cannot confirm
+that a busy worker is still running. The same holds for a worker that was stopped
+in the middle of a cycle: its earlier error stays, without recovery steps, until a
+later cycle ends. A stopped schedule and gaps nobody accepted are listed beside a
+broken chain.
+
+Otherwise a broken chain comes with a recovery command to copy. The page never
+runs it. It is one of two fixed templates, for a first import or a
+re-bootstrap, and never text from the report. Set `SYNC_ROOT` to the worker's
+root, and add the worker's database and resource options. The report does not name
+the worker's host.
+
 ### EDDN health
 
 `/backend/ingest` opens with one verdict on EDDN capture, the reason for it, and
@@ -112,7 +145,7 @@ a failure of capture hosted by the API.
 Every worker with a current report is judged, and the card shows the one with the
 worst verdict: Not capturing, then Falling behind, Unknown and Healthy. When more
 than one is live, the card names the worker it shows. **Details** lists the
-others with their verdicts, and workers without a current report. If no worker is
+others with their verdicts and warnings, and workers without a current report. If no worker is
 live, the most recently updated one is shown.
 
 | Verdict | Means | Check |
@@ -202,7 +235,9 @@ Below EDDN health, **What became of captured messages** says what the worker did
 with them. It opens with whether any message was rejected, what is unhandled and
 how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
 describes the worker that the health card shows, reads the same response and
-gives no verdict on capture or the spool.
+gives no verdict on capture or the spool. Every other live worker that keeps
+rejected messages, or whose outcomes cannot be read, has a report of its own
+below it, headed with the worker's name.
 
 | Group | Worker's classes | Means |
 | --- | --- | --- |
@@ -290,7 +325,13 @@ phase's family.
 
 ### Backfill
 
-Backfill lists `active` imports first. Complete, superseded and stopped
+Backfill opens with the last report of scheduled Spansh maintenance and any
+[alerts](#maintenance-status) about it, also when that report is missing or old.
+Unless the worker is downloading, holding or importing a file, the update shown is
+the last one it handled. During archive recovery that is an **EDDN archive**.
+
+Below it are the `active` imports, shown as **Recently active** because the feed
+also counts one for 30 minutes after its last sample. Complete, superseded and stopped
 imports sit behind **Show finished imports (N)**, where N counts them, and the
 browser remembers the toggle. Each card shows its classification and the time
 range from its first retained sample to its latest. Imports from a feed without
@@ -548,7 +589,9 @@ Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old
 that position is. The answers and the names that the form suggests come from the
 [typed galaxy tables](../../docs/GALAXY-SEARCH.md). A search runs on submit, or
-on arrival with a complete link, and never while typing. Back and forward show
+on arrival with a complete link, and never while typing. Editing the form keeps
+the earlier results visible with a reminder to search again. Reverting the
+edits or submitting the new search clears the reminder. Back and forward show
 the earlier answer. Results start in the API's order, and each column header
 sorts the rows already loaded. Unknown values sort last.
 
@@ -572,10 +615,15 @@ in 3D. The wheel and pinch zoom about the pointer, and a two-finger twist turns
 the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
-Enter selects at the center and Escape closes the selection. `/` focuses the explorer's system search; choosing
-a result flies to the system. **Commander** and `C` fly to the commander's
-confirmed location from `/v1/dashboard/commander/context`; the button is
-disabled when that feed has no location.
+and Enter selects at the center ring shown with keyboard focus. Escape closes
+the selection. Choose **Help** or press `?` with the map focused to see the
+controls and legend. Use `/` to search for a system and fly to it.
+
+**Commander** and `C` check the commander's last confirmed location in
+`/v1/dashboard/commander/context` and fly there. The notice gives the age
+when known and flags missing journal data. If a refresh fails, it says when
+the flight used an older position. A refused read hides the position.
+The button is disabled when there is no location.
 
 Enable **Orbit selection** in 3D to zoom toward the current selection or
 the next system you pick. After a 1.2-second approach the camera turns
@@ -603,6 +651,8 @@ threshold. The legend names the current reading.
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.
+A notice warns when the view is missing detail because a tile failed or the
+map has been still for eight seconds with tiles still loading.
 The ordinary point budget is 300,000. Realistic 3D on WebGL allows
 360,000 at rest. The browser can reuse immutable tiles for a year. Each
 in-memory cache keeps up to 640 decoded tiles or 128 MiB of tile buffers,

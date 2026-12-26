@@ -742,6 +742,45 @@ test("submitting an earlier search again asks the API again", async () => {
 	});
 });
 
+test("results are marked as outdated while the form asks for something else", async () => {
+	await page(`/search?mode=stations&services=Refuel%2CRepair&radius_ly=25&system=${address}`, call => {
+		if (call.path === `/v1/galaxy/system/${address}`) return Response.json({ address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null });
+		return Response.json({ search_complete: true, rows: [stationRow("Near")] });
+	}, async ({ all, calls, click, get, set, submit, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		const marked = () => all(`${status} .search-outdated`).length === 1;
+		expect(marked()).toBe(false);
+		await set("radius_ly", "50");
+		expect([marked(), all("tbody tr").length, calls.length]).toEqual([true, 1, 1]);
+		expect(text(status)).toContain("These results are for the previous search.");
+		// The same value written another way asks for the same thing.
+		await set("radius_ly", " 25 ");
+		expect(marked()).toBe(false);
+		// A value that cannot be used differs too.
+		await set("radius_ly", "far");
+		expect(marked()).toBe(true);
+		await set("radius_ly", "25");
+		// Choices count whatever the order they were made in.
+		await click(".search-options label", "Refuel");
+		expect(marked()).toBe(true);
+		await click(".search-options label", "Refuel");
+		expect(marked()).toBe(false);
+		await click(".search-center button", "Use my position");
+		expect([marked(), all("tbody tr").length]).toEqual([true, 1]);
+		await submit();
+		await waitFor(() => calls.length === 2 && all("tbody tr").length === 1);
+		expect(calls[1].body!.center).toBeUndefined();
+		expect(marked()).toBe(false);
+		expect(get<HTMLInputElement>('[name="radius_ly"]').value).toBe("25");
+	});
+	// A preset fills the form without searching, and an empty answer is outdated too.
+	await page("/search?mode=systems&q=Nowhere", () => Response.json({ search_complete: true, rows: [] }), async ({ all, calls, click, text, waitFor }) => {
+		await waitFor(() => text(status).startsWith("No matches."));
+		await click(".search-form button", "EIC influence");
+		expect([all(".search-outdated").length, calls.length]).toEqual([1, 1]);
+	});
+});
+
 test("a failed refresh of the center keeps the results", async () => {
 	let lookups = 0;
 	await page("/search?commodity=Gold&system=42", call => {

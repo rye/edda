@@ -61,6 +61,8 @@ export function useOrrery(props: Props) {
 	const { view: asked, body } = readPlace(search);
 	const view = available ? asked : undefined;
 	const [phase, setPhase] = useState<"galaxy" | "between" | "system">(view && address ? "system" : "galaxy");
+	/** The system that zooming selected. */
+	const [aimedAt, setAimedAt] = useState<string>();
 	const latest = useRef(props);
 	latest.current = props;
 	const root = useRef<HTMLDivElement>(null);
@@ -256,7 +258,10 @@ export function useOrrery(props: Props) {
 				const { distance } = cameraRef.current;
 				const hit = distance <= aimLy ? starAt({ x, y }) : undefined;
 				aim.current = aimed(aim.current, distance, hit?.address, amount, performance.now());
-				if (hit && hit.address !== address && target(aim.current) === hit.address) choose(hit);
+				if (hit && hit.address !== address && target(aim.current) === hit.address) {
+					setAimedAt(hit.address);
+					choose(hit);
+				}
 			}
 			if (!atClosest(cameraRef.current)) {
 				// Near the selected star, the map comes closer to that and not to what is behind it.
@@ -357,6 +362,8 @@ export function useOrrery(props: Props) {
 		zoom, open, layer,
 		/** What to do to get closer, for somebody who tried. */
 		hint: hint && atClosest(camera) && phase === "galaxy" ? "Select a system here to go into it." : undefined,
+		/** Zooming selected the system, and probably goes on. What tells about it must leave room for two fingers. */
+		aimed: !!address && aimedAt === address,
 		/** On the way: the galaxy map must not write its URL, nor move on its own. */
 		moving: phase === "between",
 		/** The system covers the galaxy map. */

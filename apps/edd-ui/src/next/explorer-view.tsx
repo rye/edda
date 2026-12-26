@@ -889,7 +889,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
-		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined}>
+		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined} data-aimed={orrery.aimed || undefined}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
 		<ExplorerToolbar inert={orrery.covered} mode={camera.mode} setMode={setMode} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}

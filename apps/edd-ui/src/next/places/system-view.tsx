@@ -1,5 +1,5 @@
 import { useParams } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { gapText, seenText } from "../explorer/commander";
 import { useSystemRecord } from "../system-directory";
 import {
@@ -68,6 +68,13 @@ export function SystemView() {
 
 const Unknown = ({ title, text }: { title: string; text: string }) => <><Hero size="small" title="System" /><Empty title={title} icon="telescope" action={<ButtonLink to="/search" search={{ mode: "systems" } as never} icon="search">Search for a system</ButtonLink>}>{text}</Empty></>;
 
+/** Room at the end of the page for the tabs to stay where they are on the screen, even if the part that opens is shorter than the one before. */
+function useRoom(part: string) {
+	const last = useRef({ part, room: 0 });
+	if (last.current.part !== part) last.current = { part, room: window.scrollY + window.innerHeight };
+	return last.current.room;
+}
+
 function System({ record, error, retry }: { record: SystemRecord; error: unknown; retry: () => void }) {
 	const bodies = useMemo(() => (record.bodies ?? []).filter(isBody), [record.bodies]);
 	const art = useMemo(() => artwork(record), [record]);
@@ -81,6 +88,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 		{ id: "stations", label: "Stations", icon: "warehouse", count: record.known_stations || stations.length || undefined },
 	];
 	const tab = useTab(tabs);
+	const room = useRoom(tab);
 	const sites = useSites(tab === "stations");
 	const reported = milliseconds(record.updated_at);
 	const main = mainStations(stations);
@@ -112,6 +120,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 				<Stat label="Last report" value={reported === undefined ? undefined : <Ago time={record.updated_at} />} />
 			</StatStrip>}
 			tabs={<Tabs tabs={tabs} label="Parts of the system" />} />
+		<div className={styles.room} style={{ height: room }} />
 		{Boolean(error) && <ErrorNotice retry={retry}>The system could not be refreshed. {explain(error)} This is what was loaded before.</ErrorNotice>}
 		{reported !== undefined && now - reported > 90 * 86_400_000 && <Notice tone="quiet">The last report from here was made <Ago time={record.updated_at} />, so much of this may have changed.</Notice>}
 		{tab === "map" && (drawn ? <div ref={setControls} />

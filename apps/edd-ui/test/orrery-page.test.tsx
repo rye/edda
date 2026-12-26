@@ -143,6 +143,8 @@ test("panning, hovering and zooming past ask for nothing, and zooming on toward 
 		for (let step = 0; step < 3; step++) await turn(fixture, middle, -120);
 		await waitFor(() => asked(fetched).length);
 		expect(asked(fetched)).toEqual(["1001"]);
+		// On a phone, what tells about it leaves room for the next pinch.
+		expect(fixture.get(".explorer")!.hasAttribute("data-aimed")).toBe(true);
 		// It has not arrived yet, so the answer has the rest of the way.
 		expect(place(fixture)).toMatch(/^2D · (?!2 ly)/);
 		for (let step = 0; step < 20 && search().view !== "orrery"; step++) await turn(fixture, middle, -120);
@@ -277,6 +279,17 @@ test("the page of a system shows the view from the answer that it has, and the g
 		await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
 		await waitFor(() => get(".orr-back"));
 		expect(asked(fetched)).toEqual(["1001"]);
+	});
+}, 30_000);
+
+test("the page of a system keeps its place when a shorter part of it opens", async () => {
+	await explorer("/system/1001", { explorer: tiles, boxes, directory: answers }, async ({ all, get, click, search, waitFor, window }) => {
+		await waitFor(() => all("nav[aria-label='Parts of the system'] a").length);
+		window.scrollTo(0, 260);
+		await click(all("nav[aria-label='Parts of the system'] a")[1]!);
+		await waitFor(() => search().tab === "map" && get(".orr"));
+		const rooms = (all("main div") as HTMLElement[]).filter(({ style, textContent }) => !textContent && style.height === `${260 + window.innerHeight}px`);
+		expect(rooms.length).toBe(1);
 	});
 }, 30_000);
 

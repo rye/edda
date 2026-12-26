@@ -252,6 +252,13 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-notices) { opacity: calc(1 - var(--orr-away, 0)); pointer-events: none; }
 .system-open { margin-top: .6rem; width: 100%; border-color: var(--accent); color: var(--accent); }
 .explorer[data-fullscreen=filled]:has(> .orr) { position: fixed; }
+/* A pinch that starts on the panel must not enlarge the page, which has no way back from there. */
+.explorer-panels { touch-action: pan-y; }
+@media (width < 52rem) {
+	/* Two fingers are on their way to this star, which the whole panel would cover. */
+	.explorer[data-aimed] .system-panel > :not(.system-panel-header, .system-open, .controls) { display: none; }
+	.explorer[data-aimed] .explorer-panels { max-height: 34%; }
+}
 
 /* All of the options in a row would push each other down onto the panel. */
 @media (max-width: 1100px) {

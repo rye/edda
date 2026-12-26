@@ -65,9 +65,15 @@ export function mixAt(share: number, end: number, start = end * approachFactor) 
 		/** Of the dark sky of the system over the stars of the galaxy map. */
 		backdrop: smooth(0.3, 0.85, share),
 		/** Of the star itself. The galaxy map already shows it at the start. */
-		star: smooth(0, 0.18, share),
+		star: smooth(0, 0.12, share),
+		/** Of the least size of a star, from a dot like the others. */
+		grown: 0.28 + 0.72 * smooth(0, 0.6, share),
+		/** Of what surrounds the galaxy map. */
+		away: smooth(0, 0.3, share),
 		/** Of orbits, planets and names. */
 		detail: smooth(0.55, 1, share),
+		/** Of the way from the direction of the galaxy map to that of the system. */
+		turn: smooth(0.25, 1, share),
 		/** Of the way from the middle of the system to where the camera was in it. */
 		aside: smooth(0.45, 1, share),
 	};
@@ -106,6 +112,14 @@ export function approach(camera: Camera, star: Vec3, share: number): Camera {
 
 /** The galaxy camera that looks at a star from as close as it can. */
 export const besideStar = (camera: Camera, star: Vec3): Camera => ({ ...camera, target: { ...star }, distance: minDistance });
+
+/** The galaxy camera after zooming in by a factor, with a star in its place on the screen. */
+export function closerTo(camera: Camera, star: Vec3, factor: number): Camera {
+	const distance = Math.max(minDistance, camera.distance / factor);
+	const by = distance / camera.distance;
+	const { x, y, z } = camera.target;
+	return { ...camera, distance, target: { x: star.x + (x - star.x) * by, y: star.y + (y - star.y) * by, z: star.z + (z - star.z) * by } };
+}
 
 /** Whether zooming in at this view goes into a system rather than closer. */
 export const atClosest = (camera: Camera) => camera.distance <= minDistance * 1.02;

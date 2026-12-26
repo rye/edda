@@ -26,7 +26,8 @@ export function FactsPanel({ model, index, select, close, orrery }: {
 			<Disc entry={entry} size={entry.rings.length ? 2.3 : 3.2} />
 			<div>
 				<h3>{entry.fullName}</h3>
-				<p>{className(body)}{host && <> · orbits <button type="button" className="orr-link" onClick={() => select(host.index)}>{host.name}</button></>}</p>
+				<p>{className(body)}</p>
+				{host && <p>Orbits <button type="button" className="orr-link" onClick={() => select(host.index)}>{host.name}</button></p>}
 			</div>
 			<button type="button" className="orr-close" aria-label="Close" onClick={close}>×</button>
 		</header>

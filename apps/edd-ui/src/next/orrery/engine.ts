@@ -5,8 +5,9 @@
  * Nothing is drawn while nothing moves, except for a picture a few times a second to
  * keep up with the real time.
  */
-import { clamp, clampPitch, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
+import { clamp, clampPitch, normalizeYaw, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
 import { flight, none, pan, pointAt, refocus, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
+import { held } from "./held";
 import { approachFactor, leaveFactor, mixAt } from "./handoff";
 import { placeLabels, type Label, type LabelRequest } from "./labels";
 import { pick, type Target } from "./pick";
@@ -41,6 +42,8 @@ const clickReach = 5;
 const morphMs = 900;
 const appearMs = 700;
 const flattenMs = 850;
+/** How long it takes from the star alone to its whole system, once that is known. */
+const arriveMs = 1_300;
 const idleMs = 400;
 const reportMs = 200;
 const labelFade = 8;
@@ -67,9 +70,13 @@ export class Engine {
 	private appeared = 0;
 	/** From 0 for the flat map to 1 for the orrery. */
 	private open = { now: 1, to: 1 };
+	/** The direction at the system's end of the way from or to the galaxy map. */
+	private end = { yaw: 0, pitch: 30 };
+	/** Where the only star that was known had been drawn, before the system arrived. */
+	private arrival: { spots: Spots; start: number } | undefined;
 	private map: { chart: Chart; view: MapView } | undefined;
 	private spots: Spots | undefined;
-	private clock: Clock = { time: Date.now(), rate: 1, playing: true };
+	private clock: Clock = { time: held()?.time ?? Date.now(), rate: 1, playing: !held() };
 	private frame = 0;
 	private timer = 0;
 	private last = 0;
@@ -121,8 +128,17 @@ export class Engine {
 
 	// What to show.
 
-	setSystem(model: SystemModel) {
+	/** `more` says that this is the system whose star shows already. */
+	setSystem(model: SystemModel, more = false) {
+		const before = more && this.approach.share > 0 && this.view ? this.scene : undefined;
 		this.scene = new Scene(model);
+		const main = model.order[0];
+		if (before && main !== undefined && !stillMotion()) {
+			const { screen, pixels } = before.shown, { root } = before.model.orrery;
+			const at = new Float64Array(this.scene.count * 3).fill(NaN);
+			at.set([screen[root * 3]!, screen[root * 3 + 1]!, pixels[root]!], main * 3);
+			this.arrival = { spots: { at, star: new Int32Array(this.scene.count).fill(-1), down: false }, start: performance.now() };
+		} else this.arrival = undefined;
 		this.squeeze = this.options.compressed ? 1 : 0;
 		this.morph = { from: this.squeeze, to: this.squeeze, start: 0 };
 		this.scene.compress(this.squeeze);
@@ -213,17 +229,25 @@ export class Engine {
 
 	setApproach(approach: Approach, direction?: { yaw: number; pitch: number }) {
 		const { scene } = this;
-		if (scene && approach.share < 1 && this.approach.share === 1) {
+		if (approach.share === 0) this.leaving = undefined;
+		else if (scene && approach.share < 1 && this.approach.share === 1) {
 			// Leave from wherever the camera is.
 			const { focus, distance, offset } = this.camera;
 			this.leaving = { distance, offset: refocus({ ...this.camera, offset }, this.home, scene.placeOf(focus) ?? none, scene.placeOf(this.home) ?? none).offset };
-		} else if (approach.share === 0) this.leaving = undefined;
+		}
+		if (direction && this.approach.share === 1 && approach.share < 1) this.end = { yaw: this.camera.yaw, pitch: this.camera.pitch };
+		else if (direction && this.approach.share === 0) this.end = { yaw: direction.yaw, pitch: this.slant };
 		if (scene && approach.share === 1 && this.approach.share < 1) {
 			this.camera = { ...this.camera, focus: this.home, offset: this.leaving?.offset ?? none, distance: this.leaving?.distance ?? this.whole };
 			this.leaving = undefined;
 		}
 		this.approach = approach;
-		if (direction) this.camera = { ...this.camera, ...direction };
+		if (direction) {
+			// The galaxy map can be seen from straight above, but a system is best seen at a slant.
+			const by = mixAt(approach.share, 1).turn;
+			const yaw = ((this.end.yaw - direction.yaw) % 360 + 540) % 360 - 180;
+			this.camera = { ...this.camera, yaw: normalizeYaw(direction.yaw + yaw * by), pitch: direction.pitch + (this.end.pitch - direction.pitch) * by };
+		} else if (approach.share === 1 && this.approach.share < 1 && this.approach.share > 0) this.camera = { ...this.camera, ...this.end };
 		if (approach.share < 1) {
 			this.flight = undefined;
 			this.camera = { ...this.camera, focus: this.home, offset: none };
@@ -231,10 +255,16 @@ export class Engine {
 		this.draw();
 	}
 
+	/** The tilt at which orbits fill the view: the wider it is, the flatter. */
+	private get slant() {
+		const { width, height } = this.free;
+		return clamp(Math.asin(Math.min(1, height / width * 1.05)) * 180 / Math.PI, 20, 48);
+	}
+
 	/** Turns the view, which still shows the whole system if it did. */
-	look(direction: { yaw: number; pitch: number }) {
+	look(yaw: number) {
 		const { fitted } = this;
-		this.camera = { ...this.camera, ...direction };
+		this.camera = { ...this.camera, yaw, pitch: this.slant };
 		if (fitted) this.camera = { ...this.camera, distance: this.whole };
 		this.draw();
 	}
@@ -510,20 +540,28 @@ export class Engine {
 			const by = clamp((share - 0.3) / 0.7, 0, 1) ** 2;
 			middle = { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
 		}
-		let view = scene.view(camera, this.viewport, middle);
+		let view = scene.view(camera, this.viewport, middle, mix.grown);
 		// On the way to the galaxy the bodies leave the map for their orbits.
 		const spots = this.open.now < 1 ? this.spotsOf(scene) : undefined;
 		const eased = this.open.now * this.open.now * (3 - 2 * this.open.now);
 		const flat = spots ? (1 - eased) * clamp((share - 0.45) / 0.55, 0, 1) ** 2 : 0;
 		if (flat > 0) view = scene.flatten(view, spots!, flat);
+		let arrived = 1;
+		if (this.arrival) {
+			arrived = clamp((performance.now() - this.arrival.start) / arriveMs, 0, 1);
+			if (arrived < 1) {
+				view = scene.flatten(view, this.arrival.spots, 1 - arrived * arrived * (3 - 2 * arrived), 1);
+				moving = true;
+			} else this.arrival = undefined;
+		}
 		this.view = view;
 		const appear = Math.min(1, this.appeared / appearMs);
-		const detail = mix.detail * appear;
+		const detail = mix.detail * appear * arrived;
 		const host = hostOf(scene.model, camera.focus);
 		const ground = scene.placeOf(host) ?? none;
 		const drawn = renderer.draw({
 			scene, camera, view, viewport: this.viewport, ratio: this.ratio, time: clock.time,
-			backdrop: mix.backdrop * (1 - flat), star: mix.star, detail, flat: { share: flat, spots },
+			backdrop: mix.backdrop * (1 - flat), star: mix.star, grown: mix.grown, detail, flat: { share: flat, spots },
 			grid: this.options.grid, measured: this.squeeze < 0.02, stalks: this.options.stalks,
 			plane: ground[2] - scene.middle(camera)[2], selected: this.selected, hovered: this.hovered,
 		});
@@ -549,7 +587,7 @@ export class Engine {
 		const camera = { ...this.camera, focus: this.home, offset: none, distance: this.whole };
 		renderer.draw({
 			scene, camera, view: scene.view(camera, this.viewport, this.center), viewport: this.viewport, ratio: this.ratio, time: this.clock.time,
-			backdrop: 1, star: 1, detail: 1, grid: true, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
+			backdrop: 1, star: 1, grown: 1, detail: 1, grid: true, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
 		});
 	}
 

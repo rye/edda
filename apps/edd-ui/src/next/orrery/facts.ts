@@ -103,6 +103,8 @@ export function bodyFacts(model: SystemModel, index: number): Fact[] {
 		if (body.atmosphere) put("Atmosphere", body.atmosphere === "none" ? "None" : words(body.atmosphere));
 		if (body.volcanism && body.volcanism !== "none") put("Volcanism", words(body.volcanism));
 		if (body.landable != null) put("Landing", body.landable ? "Possible" : "Not possible");
+		const ports = surfacePorts(model.entries[index]!).length;
+		put("On the surface", ports > 0 && count(ports, "port or settlement", "ports and settlements"));
 		if (body.terraforming && body.terraforming !== "none") put("Terraforming", body.terraforming === "terraforming" ? "Under way" : words(body.terraforming));
 	}
 	if (node.orbit !== "unknown") {
@@ -151,6 +153,9 @@ export function gaps(model: SystemModel, { body_count: bodyCount, stations, know
 
 /** Whether ships can land here, as far as anybody has reported. */
 export const landable = ({ body }: Entry) => body.landable === true;
+/** The ports and settlements on a body that were reported. There can be others. */
+export const surfacePorts = ({ stations }: Entry) => stations.filter(onSurface);
+export const landingText = (entry: Entry) => !landable(entry) ? undefined : surfacePorts(entry).length ? "Ships can land, with a port or settlement" : "Ships can land";
 /** Whether anybody has reported biological signals, or life itself. */
 export const lifeSigns = ({ body }: Entry) => body.kind !== "star" && surfaceSignals(body).signals.concat(surfaceSignals(body).genera).length > 0
 	&& (body.signals ?? []).some(signal => signal.ring == null && (/^bio/i.test(signal.name) || signal.count == null));

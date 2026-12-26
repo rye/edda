@@ -1,12 +1,10 @@
 /** Moving about on the flat map. All in CSS pixels of the canvas. */
-import type { Chart } from "./map-layout";
+import { leastFirst, type Chart } from "./map-layout";
 import type { MapView } from "./engine";
 
 /** The part of the canvas that no panel covers. */
 export type Area = { left: number; top: number; right: number; bottom: number };
 
-/** Even the largest system starts no smaller than this, and goes on past the edges instead. */
-const leastFirst = 0.62;
 export const closest = 14;
 /** How far a view zooms out past the one of the whole map before it leaves the system. */
 const slack = 0.8;
@@ -29,7 +27,7 @@ export function inArea(chart: Chart, area: Area, { x, y, zoom }: MapView): MapVi
 	};
 }
 
-/** The first view: all of the map, with the line of a single star through the middle if the moons leave room for that. */
+/** The first view: all of the map in the middle, or the start of it if that would be too small. */
 export function firstView(chart: Chart, area: Area): MapView {
 	const zoom = Math.max(wholeZoom(chart, area), chart.names ? 1 : leastFirst);
 	const middle = (from: number, to: number, low: number, high: number) => {
@@ -37,9 +35,7 @@ export function firstView(chart: Chart, area: Area): MapView {
 		return start > end ? start : (start + end) / 2;
 	};
 	const x = middle(area.left, area.right, chart.left, chart.right), y = middle(area.top, area.bottom, chart.top, chart.bottom);
-	if (chart.rows.length !== 1) return { x, y, zoom };
-	const wide = (chart.right - chart.left) * zoom <= area.right - area.left, high = (chart.bottom - chart.top) * zoom <= area.bottom - area.top;
-	return inArea(chart, area, chart.down ? { x: wide ? (area.left + area.right) / 2 : x, y, zoom } : { x, y: high ? (area.top + area.bottom) / 2 : y, zoom });
+	return { x, y, zoom };
 }
 
 /** Zooms by a factor, with the point under the pointer in its place. */

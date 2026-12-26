@@ -508,8 +508,6 @@ function Explorer({ coverage, explorer, credentials }: {
 		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
 		camera, cameraRef, settled, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
 		flyTo: useCallback((star: Vec3) => fly(cameraAt(cameraRef.current, star, minDistance)), [fly]),
-		pick: useCallback((pixel: ScreenPoint) => source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, 48) : undefined, [source, frame, viewport]),
-		select: useCallback((next: string, position: Vec3) => selectAddress(next, position, false), [selectAddress]),
 		focusMap: useCallback(() => canvasRef.current?.focus({ preventScroll: true }), []),
 	});
 	const { zoom: zoomInto, open: openOrrery } = orrery;
@@ -942,6 +940,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				{status.notice && <p className="explorer-notice">{status.notice}</p>}
 				{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
 				{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
+				{orrery.hint && <p className="explorer-notice">{orrery.hint}</p>}
 				{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
 			</div>
 			<div className="explorer-panels">

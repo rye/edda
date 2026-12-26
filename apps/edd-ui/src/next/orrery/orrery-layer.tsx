@@ -44,6 +44,8 @@ const clickButton = (event: PointerEvent) => event.button === 0 || event.button 
 
 export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine }: LayerProps) {
 	const model = useMemo(() => record && readSystem(record), [record]);
+	// Until the record arrives, the star is all there is to show.
+	const stand = useMemo(() => readSystem({ address: "", name: name ?? "System", bodies: [{ body_id: 0, kind: "star" }] }), [name]);
 	const gl = useRef<HTMLCanvasElement>(null);
 	const ink = useRef<HTMLCanvasElement>(null);
 	const head = useRef<HTMLElement>(null);
@@ -135,7 +137,12 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			accent: token("--orr-accent", "#ff9a3c"), text: token("--orr-text", "#f4ece4"), muted: token("--orr-muted", "#b3a498"), ground: token("--orr-ground", "#0b0908"),
 		}, style.fontFamily || "system-ui, sans-serif");
 	}, [root, engine, state]);
-	useEffect(() => { if (model) engine.current?.setSystem(model); }, [engine, model, state]);
+	const shownModel = useRef<unknown>(undefined);
+	useEffect(() => {
+		if (!engine.current) return;
+		engine.current.setSystem(model ?? stand, !!model && shownModel.current === stand);
+		shownModel.current = model ?? stand;
+	}, [engine, model, stand, state]);
 	useEffect(() => engine.current?.setOptions(options), [engine, options, state]);
 	useEffect(() => engine.current?.setOpen(shown === "orrery"), [engine, shown, state]);
 	useEffect(() => { if (model) engine.current?.select(selected, selected >= 0); }, [engine, model, selected, state]);

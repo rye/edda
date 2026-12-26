@@ -129,8 +129,12 @@ export class Scene {
 		return add(this.placeOf(focus) ?? none, offset);
 	}
 
-	/** Puts the bodies in front of a camera. Their places are relative to the middle of the view, so nothing loses digits. */
-	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }): Lens {
+	/**
+	 * Puts the bodies in front of a camera. Their places are relative to the middle of the
+	 * view, so nothing loses digits. `grown` is the part of their least size that stars
+	 * have, which are dots among others on the galaxy map.
+	 */
+	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1): Lens {
 		const view = lens(camera, viewport, center);
 		const middle = this.middle(camera);
 		const { nodes } = this.model.orrery;
@@ -143,7 +147,7 @@ export class Scene {
 			const depth = screen[at + 2]!;
 			const known = Number.isFinite(depth) && entry.kind !== "barycenter";
 			const real = known && depth > 0 ? layout.radius[index]! * view.focal / depth : 0;
-			const least = entry.kind === "star" ? leastRadius.star : entry.moon ? leastRadius.moon : leastRadius.planet;
+			const least = entry.kind === "star" ? leastRadius.star * grown : entry.moon ? leastRadius.moon : leastRadius.planet;
 			// Smoothly from the least size to the real one.
 			pixels[index] = known && seen ? Math.hypot(real, least * Math.exp(-real / least)) : 0;
 			size[index] = seen ? pixels[index]! * depth / view.focal : 0;
@@ -158,8 +162,8 @@ export class Scene {
 	 * Moves what `view` put on the screen toward the places on the flat map. The new
 	 * lens shows everything where it now is, for the same direction of view.
 	 */
-	flatten(view: Lens, { at: spots }: Spots, share: number): Lens {
-		const by = mapLens ** share;
+	flatten(view: Lens, { at: spots }: Spots, share: number, longest = mapLens): Lens {
+		const by = longest ** share;
 		const flat = { ...view, distance: view.distance * by, focal: view.focal * by };
 		const { place, screen, size, pixels, visible } = this.shown;
 		for (let index = 0; index < this.count; index++) {

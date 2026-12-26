@@ -11,9 +11,9 @@ import { ease } from "../explorer/camera";
 import { StarField } from "../ui/art";
 import { BodyArt } from "./disc";
 import type { Engine, MapView } from "./engine";
-import { className, landable, lifeSigns, ringClass, stationType } from "./facts";
+import { className, landable, landingText, lifeSigns, ringClass, stationType, surfacePorts } from "./facts";
 import { css, ringLook } from "./looks";
-import { chartOf, namesOn, stepOn, type Chart, type MapBelt, type MapKey, type MapStation } from "./map-layout";
+import { chartOf, groundText, namesOn, stepOn, type Chart, type MapBelt, type MapKey, type MapStation, type Named } from "./map-layout";
 import { beyond, bringIn, farthest, firstView, inArea, zoomAt, type Area, type Side } from "./map-view";
 import { keyZoom, lightSeconds, stillMotion } from "./settings";
 import { StationIcon } from "./station-icon";
@@ -65,14 +65,23 @@ function Rocks({ belt: { ring, x, y, wide, high, star }, down }: { belt: MapBelt
 }
 
 const leaf = "M0 9C-.5 3.5 3 .3 9 0 9.5 6 6 9.5 0 9ZM0 9 5.2 3.8";
-/** A thin arc beside a body on which ships can land, and a leaf beside one with life. */
+/** The marks are drawn for a body of radius `r` and turned to its upper left, where neither its line nor its name is. */
+const arcOf = (r: number) => {
+	const reach = r + 3.4, [dx, dy] = [reach * Math.sin(Math.PI * 0.3), reach * Math.cos(Math.PI * 0.3)];
+	return `M${-dx} ${-dy}A${reach} ${reach} 0 0 1 ${dx} ${-dy}`;
+};
+/** Three towers with the middle one tallest. */
+const towers = "M-3.8 1.2V-3.6M0 0V-7.4M3.8 1.2V-3.6";
+/** A thin arc beside a body on which ships can land, with towers on it if there is a port. A leaf is for life. */
 function Marks({ entry, x, y, r }: { entry: Entry; x: number; y: number; r: number }) {
 	const lands = landable(entry), lives = lifeSigns(entry);
-	const reach = r + 3.2;
-	const [dx, dy] = [reach * Math.cos(Math.PI * 0.32), reach * Math.sin(Math.PI * 0.32)];
+	const reach = r + 3.4;
 	return <>
-		{lands && <path className="orr-lands" d={`M${x - dx} ${y - dy}A${reach} ${reach} 0 0 0 ${x - dx} ${y + dy}`} />}
-		{lives && <path className="orr-lives" d={leaf} transform={`translate(${x - reach * 0.62 - 9} ${y - reach * 0.78 - 8.5})`} />}
+		{lands && <g transform={`translate(${x} ${y}) rotate(-45)`}>
+			<path className="orr-lands" d={arcOf(r)} />
+			{surfacePorts(entry).length > 0 && <path className="orr-lands orr-ports" d={towers} style={{ "--at": `${-reach}px`, "--least": Math.min(3, r / 14) } as CSSProperties} />}
+		</g>}
+		{lives && <path className="orr-lives" d={leaf} transform={`translate(${x - reach * 0.72 - 9} ${y + reach * 0.66})`} />}
 	</>;
 }
 
@@ -81,7 +90,7 @@ const Under = memo(function Under({ chart, model, art }: { chart: Chart; model: 
 	return <>
 		{chart.links.map(({ kind, points }, index) => <path key={index} className={kind === "pair" ? "orr-map-pair" : "orr-map-line"} d={`M${points.map(({ x, y }) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L")}`} />)}
 		{chart.belts.map(belt => <Rocks key={`${belt.star} ${belt.ring.ordinal}`} belt={belt} down={chart.down} />)}
-		{chart.stations.map(({ station, rest, x, y, r }) => <StationIcon key={station.id} station={station} more={rest.length && rest.length + 1} x={x - r} y={y - r} width={r * 2} height={r * 2} />)}
+		{chart.stations.map(({ station, rest, ground, x, y, r }) => <StationIcon key={station.id} station={station} more={ground ? 0 : rest.length && rest.length + 1} x={x - r} y={y - r} width={r * 2} height={r * 2} />)}
 		{[...chart.bodies.values()].map(({ index, x, y, r }) => <Marks key={index} entry={model.entries[index]!} x={x} y={y} r={r} />)}
 		{art && [...chart.bodies.values()].sort((a, b) => b.r - a.r).map(({ index, x, y, r }) => <BodyArt key={index} entry={model.entries[index]!} x={x} y={y} r={r} glow={2.2} />)}
 	</>;
@@ -95,7 +104,7 @@ function described(model: SystemModel, index: number) {
 	return [
 		entry.fullName, className(entry.body),
 		host?.kind === "barycenter" ? "circles others with its partner" : host ? `orbits ${host.name}` : entry.kind === "star" ? undefined : "nobody has reported what it orbits",
-		landable(entry) && "ships can land", lifeSigns(entry) && "signs of life",
+		landingText(entry)?.toLowerCase(), lifeSigns(entry) && "signs of life",
 		entry.stations.length > 0 && `${entry.stations.length === 1 ? "station" : "stations"}: ${entry.stations.slice(0, 8).map(({ name }) => name ?? "unnamed").join(", ")}${entry.stations.length > 8 ? ` and ${entry.stations.length - 8} more` : ""}`,
 	].filter(Boolean).join(", ");
 }
@@ -110,8 +119,8 @@ const Buttons = memo(function Buttons({ chart, model, selected, tab, all }: { ch
 			<span className="orr-spot-name" aria-hidden="true">{model.entries[index]!.name}</span>
 		</button>;
 	})}
-		{chart.stations.map(({ station, rest, x, y, r }, place) => <span key={station.id} className="orr-spot orr-spot-station" data-station={place} style={{ left: x, top: y, "--r": `${r}px`, "--hx": `${r}px`, "--hy": `${r}px` } as CSSProperties}>
-			{all && <span className="orr-spot-name" data-side={chart.down ? "below" : "right"}>{rest.length ? `${rest.length + 1} more stations` : station.name ?? "Unnamed station"}</span>}
+		{chart.stations.map(({ station, rest, ground, x, y, r }, place) => <span key={station.id} className="orr-spot orr-spot-station" data-station={place} style={{ left: x, top: y, "--r": `${r}px`, "--hx": `${r}px`, "--hy": `${r}px` } as CSSProperties}>
+			{(all || ground) && <span className="orr-spot-name" data-side={chart.down ? "below" : "right"}>{ground ? groundText(rest.length + 1) : rest.length ? `${rest.length + 1} more stations` : station.name ?? "Unnamed station"}</span>}
 		</span>)}
 		{chart.belts.map(({ x, y, wide, high }, place) => <span key={place} className="orr-spot-belt" data-belt={place} style={{ left: x, top: y, width: chart.down ? high * 2 : wide, height: chart.down ? wide : high * 2 }} />)}
 		{chart.notes.map(({ text, x, y }) => <span key={text} className="orr-map-note" style={{ left: x, top: y }}>{text}</span>)}
@@ -120,7 +129,7 @@ const Buttons = memo(function Buttons({ chart, model, selected, tab, all }: { ch
 
 const quick = (entry: Entry) => [
 	entry.body.arrival_ls ? lightSeconds(entry.body.arrival_ls) : undefined, entry.body.gravity_g ? `${entry.body.gravity_g.toFixed(2)} g` : undefined,
-	landable(entry) ? "Landing possible" : undefined, lifeSigns(entry) ? "Signs of life" : undefined,
+	landingText(entry), lifeSigns(entry) ? "Signs of life" : undefined,
 ].filter(Boolean).join(" · ");
 const listed = (names: readonly string[], most = 5) => names.length > most + 1 ? [...names.slice(0, most), `and ${names.length - most} more`] : names;
 
@@ -150,7 +159,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 	const [pointed, setPointed] = useState<Pointed>();
 	const [focused, setFocused] = useState(-1);
 	const [edges, setEdges] = useState<Record<Side, number>>({ left: 0, right: 0, top: 0, bottom: 0 });
-	const at = useRef({ view: { x: 0, y: 0, zoom: 1 } as MapView, frame: 0, named: NaN, chart: undefined as Chart | undefined });
+	const at = useRef({ view: { x: 0, y: 0, zoom: 1 } as MapView, frame: 0, named: NaN, chart: undefined as Chart | undefined, names: [] as (Named & { button: HTMLElement })[] });
 	const latest = useRef({ chart, frame, zoomOut });
 	latest.current = { chart, frame, zoomOut };
 
@@ -161,20 +170,25 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 		current.view = view;
 		const { x, y, zoom } = view;
 		under.current?.setAttribute("transform", `translate(${x} ${y}) scale(${zoom})`);
+		under.current?.style.setProperty("--zoom", String(zoom));
 		const layer = over.current;
 		if (layer) {
 			layer.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
 			layer.style.setProperty("--zoom", String(zoom));
 			if (current.named !== zoom || current.chart !== chart) {
-				const sides = namesOn(chart, zoom, index => model.entries[index]!.name === model.name ? "" : model.entries[index]!.name);
+				const found = namesOn(chart, zoom, index => model.entries[index]!.name === model.name ? "" : model.entries[index]!.name);
+				current.names = [];
 				for (const button of layer.querySelectorAll<HTMLElement>("[data-index]")) {
 					const { index, level } = button.dataset;
-					const side = sides.get(Number(index));
-					button.toggleAttribute("data-named", !!side);
+					const named = found.get(Number(index)), side = named?.side;
+					button.toggleAttribute("data-named", !!named);
+					if (named) current.names.push({ ...named, button });
 					(button.firstElementChild as HTMLElement).dataset.side = side ?? ((Number(level) % 2 === 0) !== chart.down ? "above" : level === "0" ? "left" : "right");
 				}
 				[current.named, current.chart] = [zoom, chart];
 			}
+			// A name that the edge of the screen cuts could be read as another one.
+			for (const { button, from, to } of current.names) button.toggleAttribute("data-cut", from + x < 0 || to + x > frame.width);
 		}
 		engine.current?.setMap(chart, view, now);
 		const next = beyond(chart, areaOf(frame), view);
@@ -353,7 +367,8 @@ export function MapLegend() {
 	const drawing = (content: React.ReactNode) => <svg viewBox="0 0 32 20" aria-hidden="true">{content}</svg>;
 	return <section className="orr-legend" aria-label="What the marks mean">
 		<ul>
-			<li>{drawing(<><circle cx="18" cy="10" r="4.5" className="orr-legend-body" /><path className="orr-lands" d="M13 3.5A8 8 0 0 0 13 16.5" /></>)}Ships can land</li>
+			<li>{drawing(<g transform="translate(18 12)"><circle r="4.5" className="orr-legend-body" /><path className="orr-lands" d={arcOf(4.5)} transform="rotate(-45)" /></g>)}Ships can land</li>
+			<li>{drawing(<g transform="translate(18 13)"><circle r="4.5" className="orr-legend-body" /><g transform="rotate(-45)"><path className="orr-lands" d={arcOf(4.5)} /><path className="orr-lands" d={towers} transform="translate(0 -7.9)" /></g></g>)}Ships can land, with a port or settlement</li>
 			<li>{drawing(<path className="orr-lives" d={leaf} transform="translate(11 5)" />)}Signs of life</li>
 			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle each other</li>
 			<li>{station("coriolis")}Starport</li><li>{station("outpost")}Outpost</li><li>{station("settlement")}On the surface</li><li>{station("mega_ship")}Ship or carrier</li>

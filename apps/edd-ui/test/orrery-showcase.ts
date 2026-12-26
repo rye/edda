@@ -59,6 +59,9 @@ export const showcase: OrreryRecord = {
 		{ id: "2", name: "Tern Outpost", type: "outpost", arrival_ls: 524, body_id: 3 },
 		{ id: "3", name: "Quillfeather Dock", type: "coriolis", arrival_ls: 2_046, body_id: 5 },
 		{ id: "4", name: "Sable Works", type: "planetary_port", arrival_ls: 524, body_id: 4 },
+		{ id: "5", name: "Thistle Camp", type: "settlement", arrival_ls: 2_050, body_id: 9 },
+		...["Bramble", "Copper", "Dune", "Ember", "Fallow", "Gravel", "Heather", "Indigo", "Juniper", "Kestrel", "Larch", "Moss"].map((name, place) =>
+			({ id: `${20 + place}`, name: `${name} Field`, type: place ? "settlement" : "planetary_outpost", arrival_ls: 4_343, body_id: 12 })),
 	],
 };
 

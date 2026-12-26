@@ -30,6 +30,8 @@ export type Picture = {
 	/** Of the stars, and of everything else. */
 	star: number;
 	detail: number;
+	/** The part of the usual size that stars and their light have at least. */
+	grown: number;
 	grid: boolean;
 	/** Whether the grid has a size, which it only does at true scale. */
 	measured: boolean;
@@ -203,7 +205,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			};
 		};
 
-		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, detail, plane, selected, hovered, flat, ...options }: Picture) => {
+		const draw = ({ scene, view, viewport, ratio: wanted, time, backdrop, star, grown, detail, plane, selected, hovered, flat, ...options }: Picture) => {
 			if (gl.isContextLost()) return false;
 			const { width, height, ratio } = drawnPixels(viewport, wanted);
 			if (canvas.width !== width || canvas.height !== height) [canvas.width, canvas.height] = [width, height];
@@ -452,7 +454,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				const look = looks[index]!;
 				const radius = pixels[index]!;
 				if (!(radius > 0) || !look.glow) continue;
-				const wide = Math.min(radius * 6 + 46, radius * 1.4 + 0.42 * viewport.height);
+				const wide = Math.min(radius * 6 + 46 * grown, radius * 1.4 + 0.42 * viewport.height);
 				if (!onScreen(index, wide)) continue;
 				gl.uniform3f(glow.at("center"), ...at(index));
 				gl.uniform1f(glow.at("size"), wide);

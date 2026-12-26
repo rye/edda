@@ -109,10 +109,11 @@ for (const { id, label, description } of sections) {
 	});
 }
 
-test("status distinguishes unknown schedule, idle, coverage gaps and refresh failures", async () => {
+test("status links every section and tells an unknown schedule from an idle one", async () => {
 	await open("/backend");
 	expect(heading()).toBe("Status");
 	expect(mount.textContent).toContain("No maintenance report");
+	expect(mount.querySelector(".maintenance-alerts h2")?.textContent).toBe("Not everything can be checked");
 	for (const section of sections.slice(1)) {
 		expect(mount.querySelector(`.maintenance-grid a[href="/backend/${section.id}"]`)).not.toBeNull();
 	}
@@ -124,7 +125,7 @@ test("status distinguishes unknown schedule, idle, coverage gaps and refresh fai
 		}] },
 	} };
 	const html = renderToStaticMarkup(<SpanshSummary data={data} status="Offline" />);
-	for (const note of ["idle", "08:00:00 UTC", "Cannot fetch day", "Coverage gap reported", "Offline · stale", "2026-12-25 20:00:00 UTC", "No daily import reported"]) expect(html).toContain(note);
+	for (const note of ["Waiting for the next check", "08:00:00 UTC", "Offline · stale", "2026-12-25 20:00:00 UTC", "No daily import reported"]) expect(html).toContain(note);
 });
 
 test("switching sections unmounts the previous one and keeps the shell", async () => {

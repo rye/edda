@@ -1,11 +1,13 @@
 import { Link } from "@tanstack/react-router";
 import { useContext } from "react";
 import { sessionContext } from "../access";
-import { verdictLabels } from "../eddn-health";
+import { verdictLabels, type Assessment } from "../eddn-health";
 import { readOutcomes } from "../eddn-outcomes";
 import { bytes, number, statusLabel, useFeed, type ImportFeed } from "../feeds";
 import { FeedStatus } from "../shared";
+import { Alerts } from "./alerts";
 import { moment, useEddnHealth } from "./eddn-health";
+import { isHandling, review, stateLabel, tierLabel } from "./maintenance";
 
 export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: string }) {
 	const maintenance = data?.maintenance;
@@ -14,48 +16,53 @@ export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: st
 		<h2>Spansh updates</h2>
 		<FeedStatus data={data} status={status} />
 		{maintenance ? <>
-			<p><strong>{maintenance.phase}{maintenance.tier && " · " + maintenance.tier}</strong> · last reported</p>
+			<p><strong>{stateLabel(maintenance)}</strong> · as last reported</p>
+			{maintenance.tier && <p>{isHandling(maintenance) ? "Current" : "Last"} update · {tierLabel(maintenance.tier)}</p>}
 			<p>Next check · {moment(maintenance.next_poll)}</p>
-			<p>Covered through · {moment(chain?.chain?.covered_until)}</p>
-			{(chain?.broken_chain || !!chain?.chain?.gaps.length) && <p className="attention">Coverage gap reported</p>}
+			<p>Covered until · {moment(chain?.chain?.covered_until)}</p>
 			<details>
 				<summary>Daily and weekly import windows</summary>
 				{(["day", "week"] as const).map(kind => {
 					const generation = chain?.latest_generations?.find(item => item.kind === kind);
-					const label = kind === "day" ? "daily" : "weekly";
+					const label = tierLabel(kind).toLowerCase();
 					return <p key={kind}>{generation ? <>
-						Latest {label} import · {generation.complete ? "complete" : "incomplete"}<br />
+						Latest {label} import · {generation.complete ? "Complete" : "Incomplete"}<br />
 						{moment(generation.window_start)} → {moment(generation.effective_cutoff)}
 					</> : `No ${label} import reported`}</p>;
 				})}
 				<p className="caption">Reported imports only. A missing date means the worker has no verified bound.</p>
 			</details>
-			{maintenance.last_error && <p className="attention">{maintenance.last_error}</p>}
 		</> : <p>{data ? "No maintenance report" : status ? "Status unavailable" : "Checking schedule…"}</p>}
 	</>;
 }
 
-export function Overview() {
-	const { result } = useEddnHealth();
-	const imports = useFeed<ImportFeed>("imports", useContext(sessionContext));
+export function OverviewView({ result, imports, importStatus, now }: {
+	result: Assessment; imports?: ImportFeed; importStatus?: string; now: number;
+}) {
+	const { headline, pending, alerts } = review({ result, imports, importStatus, now });
+	const { backlog, checking, stale } = result;
 	const held = readOutcomes(result.worker?.outcomes).outcomes?.held;
 	return <div className="maintenance-grid">
+		<section className="panel maintenance-alerts" aria-label="What needs attention">
+			<h2><span role="status" aria-busy={pending}>{headline}</span></h2>
+			<Alerts alerts={alerts} linked />
+		</section>
 		<section className="panel">
 			<h2>Live galaxy feed</h2>
-			<p><strong>{verdictLabels[result.verdict]}</strong> · {result.reason}</p>
-			{result.backlog && <p>Pending at last report · {number(result.backlog.pending.toString())}</p>}
-			{held !== undefined && <p>Kept for replay · {number(held.toString())}</p>}
+			<p><strong>{checking ? "Checking…" : verdictLabels[result.verdict]}</strong> · {result.reason}</p>
+			{backlog && <p>Waiting to be processed{stale && " at the last report"} · {number(backlog.pending.toString())}</p>}
+			{held !== undefined && <p>Kept for replay{stale && " at the last report"} · {number(held.toString())}</p>}
 			<Link to="/backend/ingest">Inspect EDDN messages</Link>
 		</section>
 		<section className="panel">
-			<SpanshSummary {...imports} />
+			<SpanshSummary data={imports} status={importStatus} />
 			<Link to="/backend/backfill">View imports and schedule</Link>
 			<Link to="/galaxy">Inspect the coverage timeline</Link>
 		</section>
 		<section className="panel">
 			<h2>Database</h2>
-			<p>{imports.data?.database_bytes != null ? bytes(imports.data.database_bytes)
-				: imports.data ? statusLabel(imports.data.status) + " · size unknown" : "Size unknown"}</p>
+			<p>{imports?.database_bytes != null ? `Size · ${bytes(imports.database_bytes)}`
+				: imports ? statusLabel(imports.status) + " · size unknown" : "Size unknown"}</p>
 			<Link to="/backend/storage">Inspect storage and locks</Link>
 			<Link to="/backend/query-performance">Investigate slow queries</Link>
 			<Link to="/backend/timing">Check write speed</Link>
@@ -66,4 +73,10 @@ export function Overview() {
 			<Link to="/backend/snapshots">Compare store and import snapshots</Link>
 		</section>
 	</div>;
+}
+
+export function Overview() {
+	const { result } = useEddnHealth();
+	const imports = useFeed<ImportFeed>("imports", useContext(sessionContext));
+	return <OverviewView result={result} imports={imports.data} importStatus={imports.status} now={Date.now()} />;
 }

@@ -1,21 +1,26 @@
 import { useContext, useState } from "react";
 import { sessionContext } from "../access";
-import { number, statusLabel, time, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint } from "../feeds";
+import { duration } from "../eddn-health";
+import { bytes, number, statusLabel, time, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint } from "../feeds";
 import { FeedStatus, Metrics } from "../shared";
+import { Alerts } from "./alerts";
+import { moment } from "./eddn-health";
+import { isHandling, spanshAlerts, stateLabel, tierLabel } from "./maintenance";
 import { TimingLink } from "./timing";
 
 const byName = (a: string, b: string) => a.localeCompare(b);
 
 function ImportMetrics({ sample }: { sample: Checkpoint }) {
 	return <Metrics values={[
-		["Ordinal", number(sample.ordinal)], ["Selected", number(sample.selected)],
-		["Outside", number(sample.outside)], ["Deferred", number(sample.deferred)],
-		["Skipped future patches", number(sample.skipped_future_patches)], ["Records/s", number(sample.items_per_second)],
+		["Records read", number(sample.ordinal)], ["In scope", number(sample.selected)],
+		["Outside scope", number(sample.outside)], ["Deferred", number(sample.deferred)],
+		["Future patches skipped", number(sample.skipped_future_patches)], ["Records per second", number(sample.items_per_second)],
 	]} />;
 }
 
 const classificationLabels: Record<string, string> = {
-	active: "Active", complete: "Complete", superseded: "Superseded", stopped: "Stopped",
+	// The feed also calls an import active for 30 minutes after its last sample.
+	active: "Recently active", complete: "Complete", superseded: "Superseded", stopped: "Stopped",
 };
 const finishedKey = "edda-backfill-show-finished";
 
@@ -30,7 +35,8 @@ function DatabaseImport({ item }: { item: ImportProgress }) {
 	const total = latest.source_total == null ? null : BigInt(latest.source_total);
 	const progress = position != null && total != null && total > 0n && position >= 0n && position <= total
 		? Number(position * 10000n / total) / 100 : undefined;
-	const range = `${item.first_observed_at ?? "—"} → ${latest.observed_at}`;
+	const range = `${moment(item.first_observed_at)} → ${moment(latest.observed_at)}`;
+	const remaining = latest.complete || latest.eta_seconds == null ? undefined : Number(latest.eta_seconds);
 	return <article className="card" data-import data-classification={item.classification}>
 		<h3 className="caption" title={item.source}>{item.source}</h3>
 		<p className="caption" title={`${item.root} · ${item.scope_hash}`}>{item.root} · {item.scope_hash}</p>
@@ -42,7 +48,7 @@ function DatabaseImport({ item }: { item: ImportProgress }) {
 				{progress.toFixed(2)}%
 			</>}
 		</div>
-		<p className="caption">ETA at sample {latest.eta_seconds == null ? "—" : `${number(latest.eta_seconds)} s`}</p>
+		{remaining !== undefined && <p className="caption">About {duration(remaining)} left at the last sample's speed</p>}
 	</article>;
 }
 
@@ -82,7 +88,7 @@ function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 	return <section className="panel">
 		<h2>Import progress</h2>
 		<FeedStatus data={data} status={status} />
-		<p className="caption">Database size {data?.database_bytes == null ? "—" : `${number(data.database_bytes)} bytes`}</p>
+		<p className="caption">Database size · {data?.database_bytes == null ? "—" : bytes(data.database_bytes)}</p>
 		<p className="caption">{local && `Local checkpoints · ${statusLabel(local.status)}${local.truncated ? " · Listing truncated" : ""}`}</p>
 		<button type="button" className="finished-toggle" aria-pressed={showFinished} disabled={!finished.length}
 			onClick={toggleFinished}>
@@ -91,24 +97,32 @@ function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 		<div className="import-list">
 			{rows.map(item => <DatabaseImport key={key(item)} item={item} />)}
 			{local?.imports.map(item => <LocalImport key={item.name} item={item} />)}
-			{!rows.length && !local?.imports.length && <p className="empty">{finished.length ? "No active imports" : "No import samples"}</p>}
+			{!rows.length && !local?.imports.length && <p className="empty">{finished.length ? "No recently active imports" : "No import samples"}</p>}
 		</div>
 	</section>;
 }
 
-function Maintenance({ data }: { data: NonNullable<ImportFeed["maintenance"]> }) {
+const baselineLabels: Record<string, string> = {
+	anchored: "Connected to a baseline", "baseline incomplete": "Baseline incomplete", unanchored: "No baseline",
+};
+
+function Maintenance({ data, imports }: { data: NonNullable<ImportFeed["maintenance"]>; imports: ImportFeed }) {
 	const chain = data.chain_state?.chain;
-	return <section aria-labelledby="maintenance-heading">
+	const update = isHandling(data) ? "Current update" : "Last update";
+	return <section className="panel" aria-labelledby="maintenance-heading">
 		<h2 id="maintenance-heading">Spansh maintenance</h2>
+		<Alerts alerts={spanshAlerts(imports, Date.now())} />
 		<Metrics values={[
-			["Phase", data.phase], ["Tier", data.tier ?? "—"],
-			["ETag", data.etag ?? "—"], ["Last modified", data.last_modified ?? "—"],
-			["Artifact bytes", number(data.bytes)], ["Ordinal", number(data.ordinal)],
-			["Next poll", data.next_poll ?? "—"], ["Lease holder", data.lease_holder ?? "—"],
-			["Chain", data.chain_state?.broken_chain ? "Broken" : chain?.baseline_status ?? "—"],
-			["Covered until", chain?.covered_until ?? "—"],
+			["State at last report", stateLabel(data)], ["Next check", moment(data.next_poll)],
+			["Covered until", moment(chain?.covered_until)],
+			["Coverage", data.chain_state?.broken_chain ? "Broken" : chain ? baselineLabels[chain.baseline_status] ?? chain.baseline_status : "—"],
+			[update, data.tier ? tierLabel(data.tier) : "—"], [`${update} data until`, moment(data.last_modified)],
+			[`${update} size`, data.bytes == null ? "—" : bytes(data.bytes)], [`${update} records read`, number(data.ordinal)],
 		]} />
-		{data.last_error && <p>{data.last_error}</p>}
+		<details>
+			<summary>Details</summary>
+			<Metrics values={[["Version tag (ETag)", data.etag ?? "—"], ["Lease holder", data.lease_holder ?? "—"]]} />
+		</details>
 	</section>;
 }
 
@@ -121,8 +135,8 @@ export function BackfillSection() {
 }
 
 export function BackfillView({ imports, importStatus }: { imports?: ImportFeed; importStatus?: string }) {
-	return <>
-		{imports?.maintenance && <Maintenance data={imports.maintenance} />}
+	return <div className="backfill">
+		{imports?.maintenance && <Maintenance data={imports.maintenance} imports={imports} />}
 		<Imports data={imports} status={importStatus} />
-	</>;
+	</div>;
 }

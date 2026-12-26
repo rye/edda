@@ -15,7 +15,7 @@ shows a message with the section links.
 
 | Section | Path | Shows |
 | --- | --- | --- |
-| Status | `/backend/status` | Live capture, Spansh phase, next poll and links to the detailed reports |
+| Status | `/backend/status` | [What needs attention](#maintenance-status) in live capture and Spansh updates, and links to the detailed reports |
 | EDDN ingest | `/backend/ingest` | [Whether capture is healthy](#eddn-health), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
 | Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
@@ -100,6 +100,19 @@ The React manifest keeps its app identity, `/events`, and starts at
 `/backend/events`. An installed app that still starts at `/events` is
 redirected, online and offline. The legacy worker retains its own scope and cache, so a previously
 installed app can still open a cached legacy shell while offline.
+
+### Maintenance status
+
+`/backend/status` lists what needs attention first, the most pressing at the top.
+**Urgent** is a feed that is not capturing or a broken Spansh chain. **Warning**
+covers a feed that falls behind, further warnings on a healthy feed, rejected
+messages that are still kept, coverage gaps nobody accepted, a failed check, and
+a schedule that is stopped or more than 10 minutes overdue. **Unknown** names
+what cannot be checked, so a missing or old report never reads as a clean one.
+
+Where a command helps, the page shows its text with a copy button and says which
+host to run it on. It never runs one. The Spansh report does not name its
+host, so the recovery steps for a broken chain leave the host and the sync root to fill in.
 
 ### EDDN health
 
@@ -291,7 +304,12 @@ phase's family.
 
 ### Backfill
 
-Backfill lists `active` imports first. Complete, superseded and stopped
+Backfill opens with the last report of scheduled Spansh maintenance and any
+[alerts](#maintenance-status) about it. Unless the worker is downloading,
+holding or importing a dump, the dump shown is the last one it handled.
+
+Below it are the `active` imports, shown as **Recently active** because the feed
+also counts one for 30 minutes after its last sample. Complete, superseded and stopped
 imports sit behind **Show finished imports (N)**, where N counts them, and the
 browser remembers the toggle. Each card shows its classification and the time
 range from its first retained sample to its latest. Imports from a feed without

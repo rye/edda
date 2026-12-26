@@ -2,6 +2,7 @@
 //! EDDN inspection never mutates the queue or controls operational processes.
 use crate::{
 	App,
+	database::{DashboardDatabase, GalaxyReader},
 	failure::{FailureKind, fail},
 	store_reads,
 };
@@ -25,15 +26,15 @@ use std::{
 struct Inspector {
 	app: App,
 	root: Option<PathBuf>,
-	pool: Option<sqlx::PgPool>,
+	galaxy: Option<GalaxyReader>,
 	/// Dashboard database: EDDN worker status published by a remote worker.
 	database: Option<std::sync::Arc<eddn_status::Reader>>,
 }
 
 mod commander;
-mod database;
 mod eddn_status;
 mod galaxy;
+mod maintenance;
 mod pwa;
 #[derive(Clone, Default)]
 pub(crate) struct Options {
@@ -46,23 +47,23 @@ pub(crate) struct Options {
 }
 
 #[cfg(test)]
-pub(crate) fn router(app: App, root: Option<PathBuf>, pool: Option<sqlx::PgPool>) -> Router {
-	router_with_options(app, root, pool, &Options::default()).unwrap()
+pub(crate) fn router(app: App, root: Option<PathBuf>, galaxy: Option<GalaxyReader>) -> Router {
+	router_with_options(app, root, galaxy, &Options::default()).unwrap()
 }
 
 pub(crate) fn router_with_options(
 	app: App,
 	root: Option<PathBuf>,
-	pool: Option<sqlx::PgPool>,
+	galaxy: Option<GalaxyReader>,
 	options: &Options,
 ) -> anyhow::Result<Router> {
-	let database_pool = database::pool(options)?;
+	let database = DashboardDatabase::new(options)?;
 	let legacy = Router::new()
 		.route("/v1/inspector/eddn", get(eddn))
 		.with_state(Inspector {
 			app: app.clone(),
 			root: root.clone(),
-			pool: pool.clone(),
+			galaxy: galaxy.clone(),
 			// The legacy route is outside the trusted-device layer: spool only.
 			database: None,
 		});
@@ -95,18 +96,18 @@ pub(crate) fn router_with_options(
 	let mut private = eddn_router(
 		dashboard_app.clone(),
 		root.clone(),
-		pool.clone(),
-		database_pool.clone(),
+		galaxy.clone(),
+		database.clone(),
 	)
 	.merge(streams)
 	.merge(crate::galaxy::directory_router(
 		dashboard_app.clone(),
-		pool.clone(),
+		galaxy.clone(),
 	))
-	.merge(crate::galaxy::search_router(dashboard_app.clone(), pool))
+	.merge(crate::galaxy::search_router(dashboard_app.clone(), galaxy))
 	.merge(commander::router(dashboard_app.clone()))
-	.merge(database::router(reader, database_pool.clone()))
-	.merge(galaxy::router(dashboard_app, root, database_pool));
+	.merge(maintenance::router(reader, database.clone()))
+	.merge(galaxy::router(dashboard_app, root, database));
 	let capture_status = options.capture_status.clone();
 	private = private.route(
 		"/v1/dashboard/eddn/capture",
@@ -143,16 +144,17 @@ pub(crate) fn router_with_options(
 pub(crate) fn eddn_router(
 	app: App,
 	root: Option<PathBuf>,
-	pool: Option<sqlx::PgPool>,
-	database: Option<sqlx::PgPool>,
+	galaxy: Option<GalaxyReader>,
+	database: Option<DashboardDatabase>,
 ) -> Router {
 	Router::new()
 		.route("/v1/dashboard/eddn", get(eddn))
 		.with_state(Inspector {
 			app,
 			root,
-			pool,
-			database: database.map(|pool| std::sync::Arc::new(eddn_status::Reader::new(pool))),
+			galaxy,
+			database: database
+				.map(|database| std::sync::Arc::new(eddn_status::Reader::new(database))),
 		})
 }
 
@@ -323,7 +325,7 @@ async fn inspect(state: Inspector, query: Cursor) -> Result<Value, crate::failur
 	}
 	if let Some(center) = center {
 		let mut events = std::mem::take(batch["events"].as_array_mut().unwrap());
-		let resolved = resolve_positions(state.pool.as_ref(), &events).await;
+		let resolved = resolve_positions(state.galaxy.as_ref(), &events).await;
 		let mut outside = 0;
 		let mut unlocated = 0;
 		events = filter_nearby(
@@ -389,7 +391,7 @@ async fn read_source(
 	let mut batch = match choice {
 		eddn_status::Choice::Database(row) => {
 			let reader = state.database.as_ref().ok_or_else(unavailable)?;
-			eddn_status::batch(reader.pool(), row, after)
+			eddn_status::batch(reader.database(), row, after)
 				.await
 				.ok_or_else(unavailable)?
 		}
@@ -497,7 +499,7 @@ fn named_system(event: &Value) -> Option<(String, Option<SystemAddress>)> {
 	Some((name.into(), address))
 }
 
-pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Value]) -> Resolved {
+pub(super) async fn resolve_positions(galaxy: Option<&GalaxyReader>, events: &[Value]) -> Resolved {
 	let mut result = Resolved {
 		positions: std::collections::HashMap::default(),
 		status: "not_needed",
@@ -510,12 +512,15 @@ pub(super) async fn resolve_positions(pool: Option<&sqlx::PgPool>, events: &[Val
 	if systems.is_empty() {
 		return result;
 	}
-	let Some(pool) = pool else {
+	let Some(galaxy) = galaxy else {
 		result.status = "not_configured";
 		return result;
 	};
-	let work = async { edd_galaxy_search::positions(&mut *pool.acquire().await?, &systems).await };
-	let Ok(Ok(positions)) = tokio::time::timeout(std::time::Duration::from_secs(2), work).await
+	let Ok(Ok(positions)) = tokio::time::timeout(
+		std::time::Duration::from_secs(2),
+		galaxy.positions(&systems),
+	)
+	.await
 	else {
 		result.status = "unavailable";
 		return result;

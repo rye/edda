@@ -1,23 +1,23 @@
 //! Extra snapshots only for voice subscribers. Neither companion changes nor
 //! public reads enter the journal queue, advance its cursor or delay uploads.
+use crate::database::GalaxyReader;
 use edd_events::{StateSnapshot, StreamMessage, Subscription};
 use edd_galaxy_model::address::SystemAddress;
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use std::time::Duration;
 use tokio::{sync::watch, time::Instant};
 
 #[derive(Clone)]
 pub(crate) struct Sources {
-	pool: Option<PgPool>,
+	galaxy: Option<GalaxyReader>,
 	focus: watch::Sender<Option<(i64, bool)>>,
 }
 
 impl Sources {
-	pub(crate) fn new(pool: Option<PgPool>) -> Self {
+	pub(crate) fn new(galaxy: Option<GalaxyReader>) -> Self {
 		Self {
-			pool,
+			galaxy,
 			focus: watch::channel(None).0,
 		}
 	}
@@ -141,9 +141,9 @@ impl Voice {
 					self.visit.clone_from(&visit);
 					if report["uninhabited"] == true
 						&& let Some((system, seq)) = visit
-						&& let Some(pool) = self.sources.pool.clone()
+						&& let Some(galaxy) = self.sources.galaxy.clone()
 					{
-						self.lookup = Some(Box::pin(public(pool, system, seq)));
+						self.lookup = Some(Box::pin(public(galaxy, system, seq)));
 					}
 				}
 				// A database tick can publish the Scan event before the
@@ -169,13 +169,10 @@ impl Voice {
 	}
 }
 
-async fn public(pool: PgPool, system: String, visit: u64) -> Option<StateSnapshot> {
+async fn public(galaxy: GalaxyReader, system: String, visit: u64) -> Option<StateSnapshot> {
 	let address = SystemAddress::new(system.parse().ok()?)?;
 	let rows = tokio::time::timeout(Duration::from_secs(3), async {
-		let mut db = pool.acquire().await.ok()?;
-		if !edd_galaxy_search::is_ready(&mut db).await.ok()? {
-			return None;
-		}
+		let mut db = galaxy.connect().await.ok()??;
 		edd_galaxy_search::footfall_reports(&mut db, address)
 			.await
 			.ok()

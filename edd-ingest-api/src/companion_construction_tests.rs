@@ -18,7 +18,7 @@ const COLLECTOR: &str = "synthetic-collector-audience-token";
 const HAUL: &str = "/v1/commander/construction/haul";
 const SOURCES: &str = "/v1/commander/construction/sources";
 
-fn depot_router(temp: &Temp, galaxy: Option<sqlx::PgPool>) -> Router {
+fn depot_router(temp: &Temp, galaxy: Option<crate::database::GalaxyReader>) -> Router {
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	store.ingest(batch(vec![
 		rec(1, r#"{"event":"Docked","MarketID":42,"StationName":"Depot","StarSystem":"Depot System","SystemAddress":7}"#),
@@ -211,8 +211,10 @@ async fn public_markets_near_the_depot_respect_pad_and_source_labels() -> anyhow
 		.await?
 		.reports(vec![spansh::read(system.to_string().as_bytes())?])
 		.await?;
-	let pool =
-		crate::galaxy::pool_with_options(database.options().username("construction_reader"), false);
+	let pool = crate::database::GalaxyReader::with_options(
+		database.options().username("construction_reader"),
+		false,
+	);
 	let temp = Temp::new();
 	check_depot_system_fallback(&pool).await?;
 	let router = depot_router(&temp, Some(pool));
@@ -262,7 +264,7 @@ async fn public_markets_near_the_depot_respect_pad_and_source_labels() -> anyhow
 	Ok(())
 }
 
-async fn check_depot_system_fallback(pool: &sqlx::PgPool) -> anyhow::Result<()> {
+async fn check_depot_system_fallback(pool: &crate::database::GalaxyReader) -> anyhow::Result<()> {
 	// No public station for this depot. Resolve its docked system by address.
 	let depot = construction_haul::Depot::from_view(json!({
 		"site":{"market_id":"999","identity":{"system_address":"7"}},

@@ -1,4 +1,5 @@
 use super::*;
+use crate::database::TABLES;
 use axum::{
 	body::{Body, to_bytes},
 	http::Request,
@@ -80,14 +81,12 @@ async fn maintenance_takes_one_command_and_one_typed_table() {
 #[ignore = "starts an isolated PostgreSQL server"]
 async fn storage_is_reported_and_maintained() -> anyhow::Result<()> {
 	let mut pg = edd_test_support::IsolatedPostgres::start().await?;
-	let database = pg.create_database().await?;
-	let mut db = database.connect().await?;
+	let cluster_database = pg.create_database().await?;
+	let mut db = cluster_database.connect().await?;
 	edd_galaxy::migrate(&mut db).await?;
-	let pool = PgPoolOptions::new()
-		.max_connections(2)
-		.connect_with(database.options())
-		.await?;
-	let before = read_snapshot(&pool).await?;
+	let pool = sqlx::PgPool::connect_with(cluster_database.options()).await?;
+	let database = DashboardDatabase::from(pool.clone());
+	let before = database.storage().await?;
 	assert!(
 		before["tables"]
 			.as_array()
@@ -98,9 +97,9 @@ async fn storage_is_reported_and_maintained() -> anyhow::Result<()> {
 	);
 	edd_galaxy_store::install(&mut db).await?;
 
-	let snapshot = read_snapshot(&pool).await?;
+	let snapshot = database.storage().await?;
 	assert_eq!(snapshot["status"], "available");
-	assert_eq!(snapshot["database"]["name"], database.name());
+	assert_eq!(snapshot["database"]["name"], cluster_database.name());
 	assert!(snapshot["database"]["size_bytes"].as_i64().unwrap() > 0);
 	let tables = snapshot["tables"].as_array().unwrap();
 	for row in tables.iter().chain(snapshot["indexes"].as_array().unwrap()) {
@@ -128,10 +127,10 @@ async fn storage_is_reported_and_maintained() -> anyhow::Result<()> {
 	for command in [Command::Analyze, Command::Vacuum] {
 		for (apply, status) in [(false, "preview"), (true, "completed")] {
 			let result = run(
-				&pool,
+				&database,
 				&Operation {
 					command,
-					table: Table("system".into()),
+					table: Table::try_from("system".to_owned()).unwrap(),
 					apply,
 				},
 			)
@@ -148,61 +147,5 @@ async fn storage_is_reported_and_maintained() -> anyhow::Result<()> {
 	assert_eq!(counts, (1, 2), "a preview runs nothing");
 	pool.close().await;
 	pg.stop().await?;
-	Ok(())
-}
-
-#[test]
-fn dashboard_database_options_keep_local_defaults_and_encode_remote_parts() -> anyhow::Result<()> {
-	let mut options = Options {
-		database: Some("galaxy warehouse".into()),
-		maintenance_user: Some("dash@fixture".into()),
-		..Options::default()
-	};
-	let baseline = PgConnectOptions::new();
-	let local = connect_options(&options)?.unwrap();
-	assert_eq!(local.get_host(), baseline.get_host());
-	assert_eq!(local.get_port(), baseline.get_port());
-	assert_eq!(local.get_socket(), baseline.get_socket());
-
-	options.database_host = Some("db.example.invalid".into());
-	options.database_port = Some(6543);
-	let remote = connect_options(&options)?.unwrap();
-	assert_eq!(remote.get_host(), "db.example.invalid");
-	assert_eq!(remote.get_port(), 6543);
-	assert_eq!(remote.get_database(), Some("galaxy warehouse"));
-	assert_eq!(remote.get_username(), "dash@fixture");
-	assert_eq!(
-		remote.get_application_name(),
-		Some("edd-dashboard-maintenance")
-	);
-	assert_eq!(
-		remote.get_options(),
-		Some(
-			"-c statement_timeout=30000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=40000 -c search_path=pg_catalog,pg_temp"
-		)
-	);
-	assert_eq!(
-		crate::postgres_options::remote_url(
-			"dashboard",
-			"galaxy warehouse",
-			"dash@fixture",
-			Some("db.example.invalid"),
-			Some(6543)
-		)?,
-		"postgres:///?user=dash%40fixture&dbname=galaxy%20warehouse&host=db%2Eexample%2Einvalid&port=6543"
-	);
-	options.database_host = Some("2001:db8::1".into());
-	assert_eq!(
-		connect_options(&options)?.unwrap().get_host(),
-		"2001:db8::1"
-	);
-	options.database_host = Some("db.example.invalid?password=fixture".into());
-	assert!(connect_options(&options).is_err());
-	options.database_host = None;
-	options.maintenance_user = Some("dash:fixture".into());
-	assert!(connect_options(&options).is_err());
-	options.maintenance_user = Some("dash".into());
-	options.database = Some("galaxy password=fixture".into());
-	assert!(connect_options(&options).is_err());
 	Ok(())
 }

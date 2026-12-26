@@ -4,9 +4,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Crates in which only `src/database.rs` and `src/database/` may use sqlx.
+DATABASE_MODULES = ['edd-ingest-api']
 
 def run(*args, check=True):
     print('+ ' + ' '.join(args), flush=True)
@@ -37,6 +41,25 @@ def boundaries():
         visit(name, infra, [name])
     visit('edd-collector', server, ['edd-collector'])
     print('Architecture dependency checks passed (normal/build, all target conditions).', flush=True)
+    for crate in DATABASE_MODULES:
+        database_module(crate)
+
+def database_module(crate):
+    source = ROOT / crate / 'src'
+    module = source / 'database'
+    if not module.with_suffix('.rs').is_file():
+        raise SystemExit(f'{crate} has no src/database.rs')
+    outside = []
+    for path in sorted(source.rglob('*.rs')):
+        # Tests may prepare a database of their own.
+        if path == module.with_suffix('.rs') or module in path.parents or path.stem.endswith('tests'):
+            continue
+        for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if re.search(r'\bsqlx\b', line.split('//')[0]):
+                outside.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
+    if outside:
+        raise SystemExit(f'Only {crate}/src/database may use sqlx:\n' + '\n'.join(outside))
+    print(f'{crate} uses sqlx only in its database module.', flush=True)
 
 def clippy():
     run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')

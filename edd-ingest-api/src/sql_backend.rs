@@ -1,6 +1,7 @@
 //! Optional bounded SQL metadata authority. No migration, role creation, network
 //! collector/controller work or raw-content SQL storage occurs in handlers.
 use super::{Store, now, valid_event_type};
+use crate::database::{CommanderDatabase, Connection, FenceRow, InterestRow, ScopedPool};
 use crate::failure::{Failure, FailureKind, fail, unavailable};
 use crate::interest_view::InterestProjection;
 use anyhow::{Context, Result, ensure};
@@ -15,16 +16,9 @@ use edd_events::{Hub, StateSnapshot};
 use edd_journal_protocol::{BatchReceipt, JournalBatch, RecordRejection, SCHEMA_VERSION};
 use edd_pg_session::CauseLog;
 use edd_runtime::{CommanderCapability, verify_commander_service};
-use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{
-	PgConnection, PgPool, Row,
-	postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
-};
 use std::{
 	collections::HashMap,
-	fs::{self, OpenOptions},
-	io::Read,
 	path::{Path, PathBuf},
 	sync::{
 		Arc,
@@ -33,164 +27,6 @@ use std::{
 	time::Duration,
 };
 use tokio::sync::{mpsc, oneshot, watch};
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Login {
-	username: String,
-	password_file: Option<PathBuf>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Config {
-	version: u32,
-	authority: ApiAuthority,
-	socket_dir: PathBuf,
-	port: u16,
-	database: String,
-	writer: Login,
-	reader: Login,
-	interest: Login,
-}
-fn private_file(path: &Path, max: u64) -> Result<Vec<u8>> {
-	let metadata = fs::symlink_metadata(path)?;
-	ensure!(
-		metadata.file_type().is_file() && metadata.len() <= max,
-		"SQL configuration/credential must be a bounded regular private file"
-	);
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::{MetadataExt, PermissionsExt};
-		ensure!(
-			metadata.nlink() == 1 && metadata.permissions().mode().trailing_zeros() >= 6,
-			"SQL configuration/credential must be private and not hard-linked"
-		);
-	}
-	let mut options = OpenOptions::new();
-	options.read(true);
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::OpenOptionsExt;
-		options.custom_flags(libc::O_NOFOLLOW);
-	}
-	let file = options.open(path)?;
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::MetadataExt;
-		let opened = file.metadata()?;
-		ensure!(
-			opened.ino() == metadata.ino() && opened.dev() == metadata.dev() && opened.nlink() == 1,
-			"SQL private file changed during open"
-		);
-	}
-	let mut bytes = Vec::new();
-	file.take(max + 1).read_to_end(&mut bytes)?;
-	ensure!(
-		bytes.len() as u64 <= max && bytes.len() as u64 == metadata.len(),
-		"SQL private file changed during bounded read"
-	);
-	Ok(bytes)
-}
-impl Config {
-	fn options(&self, login: &Login) -> Result<PgConnectOptions> {
-		let options = PgConnectOptions::new_without_pgpass();
-		ensure!(
-			options.get_options().is_none_or(|v| v.trim().is_empty()),
-			"SQL API refuses ambient PGOPTIONS"
-		);
-		ensure!(
-			self.version == 1
-				&& self.authority.version == 1
-				&& self.port > 0
-				&& self.socket_dir.is_absolute()
-				&& fs::symlink_metadata(&self.socket_dir)?.file_type().is_dir(),
-			"SQL API requires explicit supported private Unix-socket configuration"
-		);
-		ensure!(
-			!self.database.is_empty()
-				&& self.database.len() <= 63
-				&& (login.username.starts_with("edda_") || login.username.starts_with("edd_"))
-				&& login.username.len() <= 63
-				&& login
-					.username
-					.bytes()
-					.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
-			"SQL database/login configuration is invalid"
-		);
-		let password = match &login.password_file {
-			None => String::new(),
-			Some(path) => {
-				let raw = String::from_utf8(private_file(path, 4096)?)?;
-				raw.trim_end_matches(['\r', '\n']).to_owned()
-			}
-		};
-		let socket = fs::canonicalize(&self.socket_dir)?;
-		Ok(options
-			.host(socket.to_str().context("SQL socket path must be UTF8")?)
-			.socket(&socket)
-			.port(self.port)
-			.database(&self.database)
-			.username(&login.username)
-			.password(&password)
-			.ssl_mode(PgSslMode::Disable)
-			.application_name("edd-private-commander-api")
-			.options([
-				("search_path", "pg_catalog,public"),
-				("statement_timeout", "5000"),
-				("lock_timeout", "500"),
-				("idle_in_transaction_session_timeout", "5000"),
-			]))
-	}
-}
-async fn audit(
-	db: &mut PgConnection,
-	cap: CommanderCapability,
-	expected: &ApiAuthority,
-) -> Result<()> {
-	let status = verify_commander_service(db, cap)
-		.await
-		.context("commander SQL role/profile audit refused")?;
-	ensure!(
-		status["profile_id"] == expected.profile_id.to_string()
-			&& status["active_generation"] == expected.generation_id.to_string(),
-		"commander SQL authority/profile differs"
-	);
-	Ok(())
-}
-async fn pool(
-	options: PgConnectOptions,
-	cap: CommanderCapability,
-	maximum: u32,
-	authority: &ApiAuthority,
-) -> Result<PgPool> {
-	let expected = authority.clone();
-	let log = Arc::new(CauseLog::default());
-	Ok(PgPoolOptions::new()
-		.max_connections(maximum)
-		.min_connections(0)
-		.acquire_timeout(Duration::from_millis(750))
-		.max_lifetime(Some(Duration::from_secs(300)))
-		.idle_timeout(Some(Duration::from_secs(30)))
-		.after_connect(move |db, _| {
-			let expected = expected.clone();
-			let log = log.clone();
-			Box::pin(async move {
-				// The pool keeps this error to itself and tries again until its
-				// timeout, so a refusal would look like a busy pool.
-				if let Err(error) = audit(db, cap, &expected).await {
-					if let Some(cause) = log.failed(&error) {
-						eprintln!("commander SQL {cap:?} connection refused: {cause}");
-					}
-					return Err(sqlx::Error::Protocol(
-						"commander SQL connection refused".into(),
-					));
-				}
-				log.succeeded();
-				Ok(())
-			})
-		})
-		.connect_with(options)
-		.await?)
-}
 struct Job {
 	batch: JournalBatch,
 	permit: Arc<crate::work::UploadPermit>,
@@ -200,8 +36,8 @@ pub(super) struct Backend {
 	pub(super) generation_id: uuid::Uuid,
 	pub(super) journal_indexes: Arc<std::sync::Mutex<crate::journal_indexes::Indexes>>,
 	jobs: mpsc::Sender<Job>,
-	reader: PgPool,
-	interest: PgPool,
+	reader: ScopedPool,
+	interest: ScopedPool,
 	bounds: CheckpointBounds,
 	commander: CommanderId,
 	stream: String,
@@ -214,16 +50,6 @@ pub(super) struct JournalIndexFence {
 	pub processed_through: u64,
 	pub received_through: u64,
 	pub transport_gap: bool,
-}
-
-pub(super) struct InterestRow {
-	pub(super) commander_id: String,
-	pub(super) source_generation: String,
-	pub(super) source_revision: String,
-	pub(super) confirmed_position: Option<Vec<f64>>,
-	pub(super) observed_at: Option<String>,
-	pub(super) received_at_unix: Option<String>,
-	pub(super) transport_gap: bool,
 }
 
 pub(super) fn interest_from_row(
@@ -257,6 +83,19 @@ pub(super) fn interest_from_row(
 	decode().map_err(|error| unavailable("commander_interest_invalid", error))
 }
 
+impl TryFrom<FenceRow> for JournalIndexFence {
+	type Error = anyhow::Error;
+
+	fn try_from(row: FenceRow) -> Result<Self> {
+		Ok(Self {
+			generation_id: row.generation_id.parse()?,
+			processed_through: row.processed_through.parse()?,
+			received_through: row.received_through.parse()?,
+			transport_gap: row.transport_gap,
+		})
+	}
+}
+
 impl Backend {
 	pub(super) async fn journal_index_fence(
 		self: &Arc<Self>,
@@ -274,17 +113,11 @@ impl Backend {
 				.acquire()
 				.await
 				.map_err(|error| unavailable("commander_reader_busy", error))?;
-			// Small indexed metadata only: no checkpoint blob or raw history per lookup.
-			let row=sqlx::query("SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap FROM edda_commander.active_context").fetch_one(&mut *db).await.map_err(|error| unavailable("journal_index_fence_unavailable", error))?;
-			let decode = || -> anyhow::Result<JournalIndexFence> {
-				Ok(JournalIndexFence {
-					generation_id: row.try_get::<String, _>("generation_id")?.parse()?,
-					processed_through: row.try_get::<String, _>("processed_through")?.parse()?,
-					received_through: row.try_get::<String, _>("received_through")?.parse()?,
-					transport_gap: row.try_get("transport_gap")?,
-				})
-			};
-			decode().map_err(|error| unavailable("journal_index_fence_invalid", error))
+			let row = CommanderDatabase::fence(&mut db)
+				.await
+				.map_err(|error| unavailable("journal_index_fence_unavailable", error))?;
+			JournalIndexFence::try_from(row)
+				.map_err(|error| unavailable("journal_index_fence_invalid", error))
 		});
 		tokio::time::timeout(Duration::from_secs(2), work)
 			.await
@@ -298,35 +131,13 @@ impl Backend {
 		collector: &str,
 		shutdown: watch::Receiver<bool>,
 	) -> Result<(Arc<Self>, Hub)> {
-		let config: Config = serde_json::from_slice(&private_file(path, 16384)?)?;
-		let generation_id = config.authority.generation_id;
-		ensure!(
-			config.writer.username != config.reader.username
-				&& config.writer.username != config.interest.username
-				&& config.reader.username != config.interest.username,
-			"SQL API requires three distinct scoped logins"
-		);
-		let writer = pool(
-			config.options(&config.writer)?,
-			CommanderCapability::Ingest,
-			1,
-			&config.authority,
-		)
-		.await?;
-		let reader = pool(
-			config.options(&config.reader)?,
-			CommanderCapability::Reader,
-			2,
-			&config.authority,
-		)
-		.await?;
-		let interest = pool(
-			config.options(&config.interest)?,
-			CommanderCapability::Interest,
-			1,
-			&config.authority,
-		)
-		.await?;
+		let CommanderDatabase {
+			authority,
+			writer,
+			reader,
+			interest,
+		} = CommanderDatabase::open(path).await?;
+		let generation_id = authority.generation_id;
 		let mut db = writer.acquire().await?;
 		let status = verify_commander_service(&mut db, CommanderCapability::Ingest).await?;
 		ensure!(
@@ -335,9 +146,7 @@ impl Backend {
 		);
 		let bounds: CheckpointBounds = serde_json::from_value(status["checkpoint_bounds"].clone())?;
 		bounds.validate()?;
-		let profile: Value = sqlx::query_scalar("SELECT edda_commander.ingest_profile()")
-			.fetch_one(&mut *db)
-			.await?;
+		let profile = CommanderDatabase::ingest_profile(&mut db).await?;
 		ensure!(
 			profile["collector_id"] == collector,
 			"configured collector differs from SQL profile"
@@ -360,7 +169,7 @@ impl Backend {
 			handle.block_on(worker(
 				writer,
 				data_dir,
-				config.authority,
+				authority,
 				receiver,
 				shutdown,
 				WorkerViews {
@@ -463,23 +272,9 @@ impl Backend {
 			.acquire()
 			.await
 			.map_err(|error| unavailable("commander_interest_busy", error))?;
-		let row = sqlx::query(
-			"SELECT commander_id,source_generation,source_revision::pg_catalog.text,confirmed_position,observed_at,received_at_unix::pg_catalog.text,transport_gap FROM edda_commander.active_interest",
-		)
-		.try_map(|row: sqlx::postgres::PgRow| {
-			Ok(InterestRow {
-				commander_id: row.try_get("commander_id")?,
-				source_generation: row.try_get("source_generation")?,
-				source_revision: row.try_get("source_revision")?,
-				confirmed_position: row.try_get("confirmed_position")?,
-				observed_at: row.try_get("observed_at")?,
-				received_at_unix: row.try_get("received_at_unix")?,
-				transport_gap: row.try_get("transport_gap")?,
-			})
-		})
-		.fetch_optional(&mut *db)
-		.await
-		.map_err(|error| unavailable("commander_interest_unavailable", error))?;
+		let row = CommanderDatabase::interest(&mut db)
+			.await
+			.map_err(|error| unavailable("commander_interest_unavailable", error))?;
 		interest_from_row(row, &self.commander)
 	}
 	pub(super) fn ready(&self) -> bool {
@@ -514,7 +309,7 @@ fn log_writer(log: &CauseLog, result: &Result<bool>) {
 	}
 }
 async fn worker(
-	pool: PgPool,
+	pool: ScopedPool,
 	path: PathBuf,
 	authority: ApiAuthority,
 	mut jobs: mpsc::Receiver<Job>,
@@ -617,7 +412,7 @@ async fn worker(
 }
 async fn receive(
 	archive: &OnlineArchive,
-	db: &mut PgConnection,
+	db: &mut Connection,
 	batch: JournalBatch,
 ) -> Result<BatchReceipt> {
 	ensure!(
@@ -650,10 +445,8 @@ async fn receive(
 	let events: Value = if valid.is_empty() {
 		json!({})
 	} else {
-		sqlx::query_scalar("SELECT edda_commander.lookup_event_sequences($1)")
-			.bind(json!(valid.iter().map(|r| &r.event_id).collect::<Vec<_>>()))
-			.fetch_one(&mut *db)
-			.await?
+		let ids: Vec<_> = valid.iter().map(|r| &r.event_id).collect();
+		CommanderDatabase::event_sequences(db, &ids).await?
 	};
 	let through = receipt_status(db).await?.receipt_through;
 	let mut pending: Vec<StoredRecord> = vec![];
@@ -718,7 +511,7 @@ async fn receive(
 }
 async fn reconcile_journal_indexes(
 	archive: &OnlineArchive,
-	db: &mut PgConnection,
+	db: &mut Connection,
 	cache: &std::sync::Mutex<crate::journal_indexes::Indexes>,
 	target: u64,
 ) -> Result<()> {

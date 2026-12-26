@@ -1,6 +1,6 @@
 //! Searches in the typed `galaxy` tables, for API readers and the dashboard.
 use super::{DEADLINE, Error, Galaxy, error, query_failure, resolve_center};
-use crate::failure::log_cause;
+use crate::{database::Connection, failure::log_cause};
 use axum::{
 	Json,
 	extract::{Path, State},
@@ -9,11 +9,10 @@ use axum::{
 use edd_galaxy_search::{
 	self as search, Around, BodySearch, DEFAULT_RADIUS, DEFAULT_TIME, HistorySearch, HotspotSearch,
 	MarketSearch, MaterialSearch, Near, Refused, StationRead, StationSearch, SystemRead,
-	SystemSearch, TradeSearch, WHOLE_GALAXY, is_ready,
+	SystemSearch, TradeSearch, WHOLE_GALAXY,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use sqlx::{Postgres, pool::PoolConnection};
 use std::sync::Arc;
 
 #[derive(Deserialize)]
@@ -195,18 +194,14 @@ fn failure(failure: &anyhow::Error) -> Error {
 }
 
 /// A connection to a database that has the typed tables.
-pub(super) async fn connect(state: &Galaxy) -> Result<PoolConnection<Postgres>, Error> {
+pub(super) async fn connect(state: &Galaxy) -> Result<Connection, Error> {
 	let unavailable = || error(StatusCode::SERVICE_UNAVAILABLE, "typed_galaxy_unavailable");
-	let pool = state.pool.as_ref().ok_or_else(unavailable)?;
-	let mut db = pool
-		.acquire()
+	let reader = state.reader.as_ref().ok_or_else(unavailable)?;
+	reader
+		.connect()
 		.await
-		.map_err(|error| query_failure(&error.into()))?;
-	if is_ready(&mut db).await.map_err(|error| failure(&error))? {
-		Ok(db)
-	} else {
-		Err(unavailable())
-	}
+		.map_err(|error| failure(&error))?
+		.ok_or_else(unavailable)
 }
 
 fn check_place<T>(request: &Around<T>) -> Result<(), Error> {
@@ -218,7 +213,7 @@ fn check_place<T>(request: &Around<T>) -> Result<(), Error> {
 
 /// A search near a place, ready to run.
 struct Start<T> {
-	db: PoolConnection<Postgres>,
+	db: Connection,
 	near: Near,
 	/// Whether the request says how far to look.
 	has_radius: bool,

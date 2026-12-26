@@ -1,15 +1,15 @@
 //! A few facts about many systems, for annotating routes.
 use super::{Error, Galaxy, directory_unavailable, error, typed::connect};
+use crate::database::{Connection, GalaxyReader};
 use axum::{
 	body::Bytes,
 	extract::State,
 	http::{StatusCode, header},
 	response::{IntoResponse, Response},
 };
-use edd_galaxy_search::{BatchRead, DEFAULT_TIME, read_batch};
+use edd_galaxy_search::BatchRead;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
 use std::collections::HashSet;
 
 pub(super) const REQUEST_BYTES: usize = 8192;
@@ -59,7 +59,7 @@ fn response_too_large() -> Error {
 	)
 }
 
-async fn read(db: &mut PgConnection, request: Request) -> Result<Value, Error> {
+async fn read(db: &mut Connection, request: Request) -> Result<Value, Error> {
 	let batch = BatchRead {
 		// No system has an address that the column can't hold.
 		addresses: request
@@ -70,7 +70,7 @@ async fn read(db: &mut PgConnection, request: Request) -> Result<Value, Error> {
 		body_signals: request.include.contains(&Include::BodySignals),
 		high_value_bodies: request.include.contains(&Include::HighValueBodies),
 	};
-	let mut found = read_batch(db, &batch, RESPONSE_BYTES)
+	let mut found = GalaxyReader::batch(db, &batch, RESPONSE_BYTES)
 		.await
 		.map_err(directory_unavailable)?
 		.ok_or_else(response_too_large)?;
@@ -93,18 +93,7 @@ pub(super) async fn batch(State(state): State<Galaxy>, body: Bytes) -> Result<Re
 	let request = Request::parse(&body)
 		.ok_or_else(|| error(StatusCode::BAD_REQUEST, "invalid_galaxy_batch"))?;
 	let mut db = connect(&state).await?;
-	// Every part of the answer is from one moment.
-	let mut tx = db
-		.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-		.await
-		.map_err(directory_unavailable)?;
-	sqlx::query("SELECT set_config('statement_timeout', $1, true)")
-		.bind(DEFAULT_TIME.as_millis().to_string())
-		.execute(&mut *tx)
-		.await
-		.map_err(directory_unavailable)?;
-	let result = read(&mut tx, request).await?;
-	tx.commit().await.map_err(directory_unavailable)?;
+	let result = read(&mut db, request).await?;
 	let body = serde_json::to_vec(&result).map_err(directory_unavailable)?;
 	if body.len() > RESPONSE_BYTES {
 		return Err(response_too_large());

@@ -519,12 +519,8 @@ async fn verify_bound_configuration_mode(
 	}
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "the transaction keeps capability preflight, migrations, grants, and postflight together"
-)]
-async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
-	roles.validate()?;
+/// Refuses to configure other roles than before, or roles whose rights have changed.
+async fn check_bound_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	let existing_binding: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL",
 	)
@@ -546,8 +542,10 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 			verify_bound_configuration_mode(db, roles, false).await?;
 		}
 	}
-	// Profile identity separation is independent of setup order. Run this
-	// before migrations/role/object mutations, under protected metadata lookup.
+	Ok(())
+}
+
+async fn check_commander_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
 	let commander_binding: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.to_regclass('edda_commander.role_binding') IS NOT NULL",
 	)
@@ -570,6 +568,75 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 			);
 		}
 	}
+	Ok(())
+}
+
+async fn grant(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
+	for role in [
+		&roles.public_reader,
+		&roles.cache_owner,
+		&roles.ingestion_owner,
+		&roles.cache_runtime,
+		&roles.importer_runtime,
+	] {
+		public_reads(db, role).await?;
+	}
+	let cache = quote(&roles.cache_runtime)?;
+	let importer = quote(&roles.importer_runtime)?;
+	let cache_owner = quote(&roles.cache_owner)?;
+	let catalog_owner = quote(&roles.catalog_owner)?;
+	let ingestion_owner = quote(&roles.ingestion_owner)?;
+	exec(db,format!("GRANT USAGE ON SCHEMA edda_cache TO {cache};GRANT SELECT ON {CACHE_TABLE_READS} TO {cache};GRANT INSERT ON edda_cache.demand,edda_cache.demand_key TO {cache};GRANT UPDATE(state,phase,checked_at,systems) ON edda_cache.demand TO {cache};")).await?;
+	exec(db,format!("GRANT USAGE ON SCHEMA edda_ingestion TO {catalog_owner},{cache_owner},{cache},{importer};GRANT USAGE ON SCHEMA edda_retention TO {cache_owner},{cache},{ingestion_owner},{importer};")).await?;
+	// Importer owns bounded staging, while closed leased ports alone publish
+	// public facts. No direct catalog or private session table grants exist.
+	exec(db,format!("GRANT SELECT ON edda_ingestion.source_reference,edda_ingestion.source_access,edda_ingestion.source_scope,edda_ingestion.work,edda_ingestion.attempt,edda_ingestion.work_interest TO {importer};GRANT INSERT ON edda_ingestion.source_reference,edda_ingestion.source_scope TO {importer};GRANT INSERT,UPDATE ON edda_ingestion.source_access,edda_ingestion.work,edda_ingestion.attempt TO {importer};")).await?;
+	function_grants(
+        db,
+        &roles.cache_owner,
+        &[
+            "edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])",
+            "edda_retention.guard_status()",
+            "edda_retention.execute_eviction(uuid,bigint)",
+            "edda_retention.completed_eviction(pg_catalog.uuid,pg_catalog.int8)",
+            "edda_retention.invalidate_guards()",
+            "edda_retention.select_watermark_plan(pg_catalog.text,pg_catalog.int8,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,pg_catalog.int8,pg_catalog.int8,pg_catalog.int4,pg_catalog.float8[],pg_catalog.int8,pg_catalog.int8,pg_catalog.text)",
+            "edda_ingestion.enqueue_interest(jsonb,text,integer,timestamp with time zone)",
+            "edda_ingestion.withdraw_interests(text[])",
+            "edda_ingestion.retain_interest_jobs(text,text[])",
+            "edda_ingestion.work_states(text[])",
+            "edda_ingestion.active_lease_systems()",
+            "edda_ingestion.resource_admission(pg_catalog.int8,pg_catalog.int8,pg_catalog.int8)",
+            "edda_ingestion.watermark_resource_snapshot()",
+        ],
+    )
+    .await?;
+	function_grants(db,&roles.catalog_owner,&[
+        "edda_ingestion.catalog_import_claim(pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.text)",
+        "edda_ingestion.catalog_import_commit(pg_catalog.jsonb,pg_catalog.jsonb)",
+    ]).await?;
+	function_grants(db,&roles.ingestion_owner,&[
+        "edda_catalog.import_completion_ready(pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.jsonb)",
+        "edda_catalog.prepared_manifest_usable(pg_catalog.jsonb)",
+    ]).await?;
+	function_grants(db, &roles.cache_runtime, CACHE_RUNTIME_FUNCTIONS).await?;
+	function_grants(
+		db,
+		&roles.ingestion_owner,
+		&["edda_retention.invalidate_guards()"],
+	)
+	.await?;
+	function_grants(db, &roles.importer_runtime, IMPORTER_RUNTIME_FUNCTIONS).await?;
+	exec(db,format!("GRANT USAGE ON SCHEMA edda_runtime TO {cache},{importer};GRANT SELECT ON edda_runtime.role_binding TO {cache},{importer};")).await?;
+	Ok(())
+}
+
+async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
+	roles.validate()?;
+	check_bound_roles(db, roles).await?;
+	// Profile identity separation is independent of setup order. Run this
+	// before migrations/role/object mutations, under protected metadata lookup.
+	check_commander_roles(db, roles).await?;
 	migrate(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET LOCAL lock_timeout='2s'")
@@ -631,59 +698,7 @@ async fn configure_roles_checked(db: &mut PgConnection, roles: &RoleSet) -> Resu
 	] {
 		own_schema(&mut tx, schema, owner).await?;
 	}
-	for role in [
-		&roles.public_reader,
-		&roles.cache_owner,
-		&roles.ingestion_owner,
-		&roles.cache_runtime,
-		&roles.importer_runtime,
-	] {
-		public_reads(&mut tx, role).await?;
-	}
-	let cache = quote(&roles.cache_runtime)?;
-	let importer = quote(&roles.importer_runtime)?;
-	let cache_owner = quote(&roles.cache_owner)?;
-	let catalog_owner = quote(&roles.catalog_owner)?;
-	let ingestion_owner = quote(&roles.ingestion_owner)?;
-	exec(&mut tx,format!("GRANT USAGE ON SCHEMA edda_cache TO {cache};GRANT SELECT ON {CACHE_TABLE_READS} TO {cache};GRANT INSERT ON edda_cache.demand,edda_cache.demand_key TO {cache};GRANT UPDATE(state,phase,checked_at,systems) ON edda_cache.demand TO {cache};")).await?;
-	exec(&mut tx,format!("GRANT USAGE ON SCHEMA edda_ingestion TO {catalog_owner},{cache_owner},{cache},{importer};GRANT USAGE ON SCHEMA edda_retention TO {cache_owner},{cache},{ingestion_owner},{importer};")).await?;
-	// Importer owns bounded staging, while closed leased ports alone publish
-	// public facts. No direct catalog or private session table grants exist.
-	exec(&mut tx,format!("GRANT SELECT ON edda_ingestion.source_reference,edda_ingestion.source_access,edda_ingestion.source_scope,edda_ingestion.work,edda_ingestion.attempt,edda_ingestion.work_interest TO {importer};GRANT INSERT ON edda_ingestion.source_reference,edda_ingestion.source_scope TO {importer};GRANT INSERT,UPDATE ON edda_ingestion.source_access,edda_ingestion.work,edda_ingestion.attempt TO {importer};")).await?;
-	function_grants(
-        &mut tx,
-        &roles.cache_owner,
-        &[
-            "edda_retention.replace_guards(bigint,bigint,text,integer,bigint[],text[])",
-            "edda_retention.guard_status()",
-            "edda_retention.execute_eviction(uuid,bigint)",
-            "edda_retention.completed_eviction(pg_catalog.uuid,pg_catalog.int8)",
-            "edda_retention.invalidate_guards()",
-            "edda_retention.select_watermark_plan(pg_catalog.text,pg_catalog.int8,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,pg_catalog.int4,pg_catalog.int8,pg_catalog.int8,pg_catalog.int4,pg_catalog.float8[],pg_catalog.int8,pg_catalog.int8,pg_catalog.text)",
-            "edda_ingestion.enqueue_interest(jsonb,text,integer,timestamp with time zone)",
-            "edda_ingestion.withdraw_interests(text[])",
-            "edda_ingestion.retain_interest_jobs(text,text[])",
-            "edda_ingestion.work_states(text[])",
-            "edda_ingestion.active_lease_systems()",
-            "edda_ingestion.resource_admission(pg_catalog.int8,pg_catalog.int8,pg_catalog.int8)",
-            "edda_ingestion.watermark_resource_snapshot()",
-        ],
-    )
-    .await?;
-	function_grants(&mut tx,&roles.catalog_owner,&[
-        "edda_ingestion.catalog_import_claim(pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.text)",
-        "edda_ingestion.catalog_import_commit(pg_catalog.jsonb,pg_catalog.jsonb)",
-    ]).await?;
-	function_grants(&mut tx,&roles.ingestion_owner,&[
-        "edda_catalog.import_completion_ready(pg_catalog.text,pg_catalog.int8,pg_catalog.text,pg_catalog.jsonb)",
-        "edda_catalog.prepared_manifest_usable(pg_catalog.jsonb)",
-    ]).await?;
-	function_grants(&mut tx, &roles.cache_runtime, CACHE_RUNTIME_FUNCTIONS).await?;
-	for role in [&roles.ingestion_owner] {
-		function_grants(&mut tx, role, &["edda_retention.invalidate_guards()"]).await?;
-	}
-	function_grants(&mut tx, &roles.importer_runtime, IMPORTER_RUNTIME_FUNCTIONS).await?;
-	exec(&mut tx,format!("GRANT USAGE ON SCHEMA edda_runtime TO {cache},{importer};GRANT SELECT ON edda_runtime.role_binding TO {cache},{importer};")).await?;
+	grant(&mut tx, roles).await?;
 	for capability in ServiceCapability::ALL {
 		let role = capability.role(roles);
 		verify_capability_grants(&mut tx, role, capability, role).await?;

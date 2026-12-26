@@ -3,6 +3,7 @@ import { json } from "../src/http";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
 import { buildPyramid, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
+import { importsFeed, type Scenario } from "./imports-fixtures";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or a server without accounts. */
 export type Persona = "admin" | "user" | "signed-out" | "open";
@@ -86,22 +87,6 @@ const tables = ["system", "body", "station", "market_offer"].map((name, index) =
 }));
 
 const feeds = feedFixtures();
-Object.assign(feeds.imports, {
-	maintenance: {
-		phase: "idle", tier: "day", lease_holder: "worker", next_poll: new Date(now + 9 * 3_600_000).toISOString(), last_error: null,
-		chain_state: {
-			chain: { anchor: null, baseline_status: "anchored", continuous_since: ago(31), covered_until: ago(.4), gaps: [{ from: ago(12), until: ago(10.5) }] },
-			latest_generations: [
-				{ kind: "full", complete: true, artifact: "full", window_start: null, nominal_cutoff: ago(33), effective_cutoff: ago(33) },
-				{ kind: "month", complete: true, artifact: "month", window_start: ago(38), nominal_cutoff: ago(8), effective_cutoff: ago(8) },
-				{ kind: "week", complete: true, artifact: "week", window_start: ago(9), nominal_cutoff: ago(2), effective_cutoff: ago(2) },
-				{ kind: "day", complete: true, artifact: "day", window_start: ago(1.4), nominal_cutoff: ago(.4), effective_cutoff: ago(.4) },
-			],
-		},
-	},
-	spansh_requests: [{ tier: "day", state: "ready", requested_at: null }, { tier: "week", state: "completed", requested_at: ago(2) }], spansh_worker_ready: true,
-	database_bytes: 1.9e11,
-});
 const workers = liveFeed([liveWorker({ at: now, capture: capture(-60 + (now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000, [gap((now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000 - 20, 5400, "disconnected")]) })], now);
 
 let pyramid: Pyramid | undefined;
@@ -120,7 +105,7 @@ const galaxy = () => {
 };
 
 /** The answer to a request, or undefined if the server has none. */
-export function answer(request: Request, persona: Persona, commanders: number): Response | undefined {
+export function answer(request: Request, persona: Persona, commanders: number, scenario: Scenario = "covered", asked = 0): Response | undefined {
 	const { pathname, searchParams } = new URL(request.url);
 	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
 	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" });
@@ -153,6 +138,7 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 		const bytes = galaxy().bytes.get(tile[1]);
 		return bytes && new Response(bytes.slice(0));
 	}
+	if (pathname === "/v1/dashboard/galaxy/imports") return scenario === "stale" && asked ? reply({ error: "unavailable" }, 503) : reply(importsFeed(scenario, now));
 	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers);
 	if (pathname.startsWith("/v1/dashboard/galaxy/")) {
 		const feed = feeds[pathname.slice("/v1/dashboard/galaxy/".length) as keyof typeof feeds];
@@ -176,7 +162,9 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number }
+export interface Page { name: string; path: string; as?: Persona; commanders?: number; scenario?: Scenario;
+	/** How long nothing may change before the picture, in milliseconds. */
+	quiet?: number }
 
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
@@ -192,6 +180,16 @@ export const pages: Page[] = [
 	{ name: "sign-in", path: "/", as: "signed-out" },
 	{ name: "administrators-only", path: "/backend", as: "user" },
 	{ name: "maintenance-coverage", path: "/backend/coverage" },
+	{ name: "maintenance-coverage-gap", path: "/backend/coverage", scenario: "gap" },
+	{ name: "maintenance-coverage-later-gap", path: "/backend/coverage", scenario: "later-gap" },
+	{ name: "maintenance-coverage-no-full", path: "/backend/coverage", scenario: "no-full" },
+	{ name: "maintenance-coverage-active", path: "/backend/coverage", scenario: "active" },
+	{ name: "maintenance-coverage-everything", path: "/backend/coverage", scenario: "everything" },
+	{ name: "maintenance-coverage-failed", path: "/backend/coverage", scenario: "failed" },
+	{ name: "maintenance-coverage-stale", path: "/backend/coverage", scenario: "stale", quiet: 6500 },
+	{ name: "maintenance-coverage-absent", path: "/backend/coverage", scenario: "absent" },
+	{ name: "maintenance-coverage-unknown", path: "/backend/coverage", scenario: "unknown" },
+	{ name: "maintenance-coverage-forbidden", path: "/backend/coverage", scenario: "forbidden" },
 	{ name: "maintenance-status", path: "/backend/status", as: "open" },
 	{ name: "maintenance-ingest", path: "/backend/ingest" },
 	{ name: "maintenance-events", path: "/backend/events" },

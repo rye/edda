@@ -1,0 +1,16 @@
+.choice {
+	position: relative; display: grid; align-content: start; gap: .6rem; min-width: 0; padding: 1rem 1.15rem; cursor: pointer;
+	border: 1px solid var(--line-strong); border-radius: var(--radius-large); background: var(--raised); transition: background-color .12s, border-color .12s;
+}
+.choice:hover:not(.disabled) { background: var(--hover); border-color: var(--accent); }
+.choice:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.checked { background: var(--accent-wash); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.disabled { cursor: default; background: none; border-color: var(--line); }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.head strong { font: 700 1.625rem/1.1 var(--display); }
+.box { display: grid; place-items: center; flex: none; width: 1.6rem; height: 1.6rem; border: 2px solid var(--line-strong); border-radius: var(--radius); color: var(--accent-ink); }
+.checked .box { background: var(--accent); border-color: var(--accent); }
+.disabled .box { border-style: dashed; border-color: var(--line); }
+.disabled strong { color: var(--soft); }
+.text { display: grid; justify-items: start; gap: .3rem; color: var(--soft); font-size: .9375rem; }

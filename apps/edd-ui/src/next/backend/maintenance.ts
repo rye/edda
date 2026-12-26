@@ -1,7 +1,8 @@
+import { parse } from "../coverage-days";
 import { duration, FEED_STALE_SECONDS, verdictLabels, WORKER_STALE_SECONDS, type Assessment, type Verdict } from "../eddn-health";
 import { readOutcomes, summarize } from "../eddn-outcomes";
 import { statusLabel, time, type EddnWorker, type ImportFeed, type MaintenanceStatus } from "../feeds";
-import { buildTimeline, parse } from "../timeline-data";
+import { buildTimeline } from "../timeline-data";
 
 /** A check starts as soon as it is due, so a later one means that the worker may have stopped. */
 export const OVERDUE_SECONDS = 600;

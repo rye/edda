@@ -53,6 +53,21 @@ export function spread(tags: Tag[], bottom: number) {
 	return placed;
 }
 
+/** The series of a chart, each with a switch. Changes belong to the caller, so that a page can remember them. */
+export const Legend = ({ label, series, hidden, onToggle }: {
+	label: string; series: readonly Pick<Series, "id" | "label" | "color">[]; hidden: ReadonlySet<string>; onToggle: (id: string) => void;
+}) => <div className={styles.legend} role="group" aria-label={label}>
+	{series.map(({ id, label, color }) => <button key={id} type="button" style={{ "--series": `var(--series-${color})` } as CSSProperties}
+		aria-pressed={!hidden.has(id)} onClick={() => onToggle(id)}>{label}</button>)}
+</div>;
+
+/** The same set with one more or one less. */
+export function toggled(set: ReadonlySet<string>, id: string) {
+	const next = new Set(set);
+	if (!next.delete(id)) next.add(id);
+	return next;
+}
+
 /**
  * Values over time. Each line ends in a tag with its last value, the legend turns lines off,
  * and a table below holds every value. One chart has one unit.
@@ -93,13 +108,7 @@ export function LineChart({ label, series, format = value => compact.format(valu
 	}, [format]);
 	const byId = useMemo(() => new Map(series.map(one => [one.id, one])), [series]);
 	return <div className={styles.chart}>
-		{series.length > 1 && <div className={styles.legend} role="group" aria-label={`Lines of ${label}`}>
-			{series.map(one => <button key={one.id} type="button" style={tinted(one)} aria-pressed={!hidden.has(one.id)} onClick={() => setHidden(before => {
-				const next = new Set(before);
-				if (!next.delete(one.id)) next.add(one.id);
-				return next;
-			})}>{one.label}</button>)}
-		</div>}
+		{series.length > 1 && <Legend label={`Lines of ${label}`} series={series} hidden={hidden} onToggle={id => setHidden(before => toggled(before, id))} />}
 		<div className={styles.plot}>
 			<LibraryChart definition={definition as never} renderSvg={renderSvg as never} ariaLabel={label} height={height} onRender={placeTags as never}
 				renderTooltipBody={({ points }) => {

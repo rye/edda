@@ -4,6 +4,7 @@ export { Planet, Star, StarField, SystemArt, planetLooks, starColors, type ArtPl
 export { Badge, type Tone } from "./badge";
 export { Banner } from "./banner";
 export { Button, ButtonLink } from "./button";
+export { Choice } from "./choice";
 export { CopyButton, SystemName } from "./copy";
 export { Chip, ChipLink, Chips, Field, Has } from "./field";
 export { Hero } from "./hero";

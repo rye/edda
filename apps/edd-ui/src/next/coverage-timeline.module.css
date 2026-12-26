@@ -1,0 +1,8 @@
+.timeline { display: grid; gap: .9rem; min-width: 0; }
+.zoom { display: flex; flex-wrap: wrap; gap: .4rem; }
+.tip { display: grid; gap: .4rem; max-width: 19rem; font: 500 .8125rem/1.45 var(--font); color: var(--text); }
+.tip dl { display: grid; gap: .2rem; }
+.tip dl > div { display: grid; grid-template-columns: 5.5rem 1fr; gap: .5rem; }
+.tip dt { color: var(--muted); }
+.basis { color: var(--muted); font-size: .875rem; margin-top: .6rem; }
+.timeline summary { font-size: .875rem; }

@@ -63,7 +63,7 @@
 .search-outdated > svg { color: var(--warn); }
 .search-outdated > p { flex: 1 1 14rem; }
 .search-results { padding: .3rem clamp(.4rem, 1.2vw, 1rem) .6rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large); transition: opacity .2s; }
-.search-results:has(.search-cards) { padding: 0; border: 0; background: none; }
+.search-results:has(.search-card) { padding: 0; border: 0; background: none; }
 .search-results[data-outdated] { opacity: .45; }
 .search-results small { display: block; color: var(--muted); font-weight: 400; font-size: .8125rem; }
 .search-name { display: flex; align-items: center; gap: .75rem; }
@@ -77,10 +77,6 @@
 .search-star { display: inline-flex; align-items: center; gap: .5rem; }
 .search-reasons { margin: 0; padding-inline-start: 1.1em; }
 
-.search-sort { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: .9rem; }
-.search-sort label { color: var(--muted); font-size: .9375rem; }
-.search-sort select { margin-inline-start: .4rem; min-height: 2.5rem; color: var(--text); }
-.search-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: var(--gap); align-items: start; }
 .search-card { display: grid; gap: .9rem; min-width: 0; padding: 1.1rem 1.2rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-large); }
 .search-card header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .search-card h3 { font-size: 1.25rem; min-width: 0; }

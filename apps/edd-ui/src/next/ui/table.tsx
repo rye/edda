@@ -1,7 +1,7 @@
 import { createSortedRowModel, rowSortingFeature, tableFeatures, useTable, type ColumnDef, type RowData } from "@tanstack/react-table";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "./button";
-import { classes } from "./classes";
+import { classes, isUnknown } from "./classes";
 import { Icon } from "./icon";
 import { Empty } from "./states";
 import styles from "./table.module.css";
@@ -33,7 +33,7 @@ const memory = new Map<string, { sort?: [id: string, descending: boolean]; shown
  * Rows to read and to sort. The first column names the row. Keep `columns` outside the
  * component or memoize them. On a phone, `narrow="cards"` stacks the cells of each row.
  */
-export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort, narrow = "cards", limit = 100, empty, remember, onActive }: {
+export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort, narrow = "cards", limit = 100, empty, remember, card, onActive }: {
 	label: string; columns: readonly Column<Row>[]; rows: readonly Row[]; rowKey: (row: Row) => string;
 	/** The first sort: a column's ID, and `true` for high to low. Without it, rows keep their order. */
 	sort?: [id: string, descending?: boolean]; narrow?: "cards" | "scroll";
@@ -41,6 +41,8 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 	limit?: number; empty?: ReactNode;
 	/** Its sort and its length are kept under this name, so that they are still there for those who open a row and come back. */
 	remember?: string;
+	/** Draws a row with too many facts for a line. There is then no table, but these can still be sorted. */
+	card?: (row: Row) => ReactNode;
 	/** The row under the pointer or with the focus, and undefined once there is none. It must not matter to those who have no pointer. */
 	onActive?: (row?: Row) => void;
 }) {
@@ -48,7 +50,7 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 	const [shown, setShown] = useState(kept?.shown ?? limit);
 	const first = kept?.sort ?? sort;
 	const definitions = useMemo(() => columns.map(({ id, value, descending }): ColumnDef<typeof features, Row> => ({
-		id, accessorFn: row => value?.(row) ?? undefined, enableSorting: value !== undefined, sortDescFirst: descending ?? false,
+		id, accessorFn: row => { const known = value?.(row); return isUnknown(known) ? undefined : known; }, enableSorting: value !== undefined, sortDescFirst: descending ?? false,
 		sortFn: (a, b, id) => compare(a.getValue(id), b.getValue(id)), sortUndefined: "last",
 	})), [columns]);
 	const table = useTable({
@@ -62,8 +64,18 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 	if (!rows.length) return empty ?? <Empty title="Nothing here yet" />;
 	const [headers] = table.getHeaderGroups();
 	const sorted = table.getRowModel().rows;
+	const sorting = table.state.sorting[0] as { id: string; desc: boolean } | undefined;
 	return <>
-		<div className={classes(styles.frame, narrow === "cards" && styles.cards)}>
+		{/* Cards have no header, so this sorts them. */}
+		{(card || narrow === "cards") && rows.length > 1 && columns.some(({ value }) => value) && <div className={classes(styles.order, card && styles.always)}>
+			<label>Sort by <select value={sorting?.id ?? ""} onChange={({ target }) =>
+				table.setSorting([{ id: target.value, desc: columns.find(({ id }) => id === target.value)?.descending ?? false }])}>
+				{!sorting && <option value="" disabled>Choose…</option>}
+				{columns.filter(({ value }) => value).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+			</select></label>
+			{sorting && <Button onClick={() => table.setSorting([{ ...sorting, desc: !sorting.desc }])}>{sorting.desc ? "Descending" : "Ascending"}</Button>}
+		</div>}
+		{card ? <ul className={styles.own} aria-label={label}>{sorted.slice(0, shown).map(row => <li key={row.id}>{card(row.original)}</li>)}</ul> : <div className={classes(styles.frame, narrow === "cards" && styles.cards)}>
 			<table className={styles.table} aria-label={label}>
 				<thead><tr>{headers.headers.map(({ column }, index) => {
 					const { label, end } = columns[index];
@@ -81,10 +93,10 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 					const Cell = index ? "td" : "th";
 					return <Cell key={column.id} scope={index ? undefined : "row"} data-label={column.label}
 						className={classes(column.end && styles.end, column.wrap && styles.wrap)}>
-						{content ?? <span className={styles.unknown}>Unknown</span>}</Cell>;
+						{isUnknown(content) ? <span className={styles.unknown}>Unknown</span> : content}</Cell>;
 				})}</tr>)}</tbody>
 			</table>
-		</div>
+		</div>}
 		{sorted.length > shown && <div className={styles.more}>
 			<Button onClick={() => setShown(shown + limit)}>Show {Math.min(limit, sorted.length - shown)} more of {sorted.length}</Button></div>}
 	</>;

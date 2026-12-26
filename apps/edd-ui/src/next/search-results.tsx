@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import type { Center } from "./search-form";
 import { failures, SearchFailure } from "./search-api";
-import { sortRows, type Column, type Row, type Sort } from "./search-columns";
+import type { Column, Row } from "./search-columns";
 import type { Values } from "./search-fields";
 import type { Mode } from "./search-modes";
 import { Button, Table } from "./ui";
@@ -10,9 +10,6 @@ import { ageText } from "./ui/time";
 
 const rowKey = (row: Row) => `${row.system_address}:${row.market_id ?? row.body_id ?? ""}`;
 const content = (column: Column, row: Row): ReactNode => column.cell ? column.cell(row) : column.value(row);
-
-/** The sort that was chosen for a search, for those who open a result and come back. */
-const sorts = new Map<string, Sort>();
 
 function Card({ columns: [title, place, ...facts], row }: { columns: readonly Column[]; row: Row }) {
 	const known = facts.filter(column => column.value(row) !== null);
@@ -30,29 +27,12 @@ function Card({ columns: [title, place, ...facts], row }: { columns: readonly Co
 	</article>;
 }
 
-function Cards({ columns, rows, initial, name }: { columns: readonly Column[]; rows: readonly Row[]; initial?: Sort; name: string }) {
-	const [sort, setSort] = useState(sorts.get(name) ?? initial);
-	const choose = (next?: Sort) => { if (next) sorts.set(name, next); else sorts.delete(name); setSort(next); };
-	const by = columns.find(({ id }) => id === sort?.column);
-	const sortable = columns.filter(({ wide }) => !wide);
-	return <>
-		<div className="search-sort">
-			<label>Sort by <select value={sort?.column ?? ""} onChange={({ target }) => {
-				const column = columns.find(({ id }) => id === target.value);
-				choose(column && { column: column.id, descending: column.descending ?? false });
-			}}>{!initial && <option value="">Rank</option>}{sortable.map(({ id, label, group }) => <option key={id} value={id}>{group ? `${group}: ${label.toLowerCase()}` : label}</option>)}</select></label>
-			{sort && <Button icon={sort.descending ? "chevron-down" : "chevron-up"} onClick={() => choose({ ...sort, descending: !sort.descending })}>{sort.descending ? "Highest first" : "Lowest first"}</Button>}
-		</div>
-		<div className="search-cards">{(by && sort ? sortRows(rows, by, sort.descending) : rows).map(row => <Card key={rowKey(row)} columns={columns} row={row} />)}</div>
-	</>;
-}
-
 /** Give it another key for another search. */
 export function Results({ mode, values, rows, name }: { mode: Mode; values: Values; rows: readonly Row[]; /** Which search it is. */ name: string }) {
 	const [columns] = useState(() => mode.columns(values, rows));
 	const { sort } = mode.order(values);
-	return mode.cards?.(values) ? <Cards columns={columns} rows={rows} initial={sort} name={name} /> :
-		<Table label={`${mode.label} results`} columns={columns} rows={rows} rowKey={rowKey} sort={sort && [sort.column, sort.descending]} remember={name} />;
+	return <Table label={`${mode.label} results`} columns={columns} rows={rows} rowKey={rowKey} sort={sort && [sort.column, sort.descending]} remember={name}
+		card={mode.cards?.(values) ? row => <Card columns={columns} row={row} /> : undefined} />;
 }
 
 export type Answer = {

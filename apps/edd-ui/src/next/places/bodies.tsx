@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Ago, Badge, Choices, Empty, Facts, Has, Icon, Panel, Planet, planetKind, Star, starType, StationIcon, useChoice, type Choice, type Fact } from "../ui";
+import { Ago, Badge, Choices, Empty, Facts, Has, Icon, Panel, Planet, Star, StationIcon, useChoice, type Choice, type Fact } from "../ui";
 import { classes } from "../ui/classes";
 import { words } from "../words";
 import type { Body, Station, SystemRecord } from "./api";
@@ -12,13 +12,12 @@ const digits = (value: number, most = 2) => value.toLocaleString("en", { maximum
 
 /** The body as it would look, by its class. */
 export function BodyArt({ body, size = "2.75rem" }: { body: Body; size?: string }) {
-	const star = body.kind === "star" ? starType(body.class) ?? "D" : undefined;
-	const kind = planetKind(body.class);
+	const star = body.kind === "star";
 	const rings = realRings(body).length > 0;
 	// Giants are larger, and rings need room.
 	const r = star ? 19 : /giant/.test(body.class ?? "") ? rings ? 17 : 24 : rings ? 14 : body.kind === "planet" && (body.radius_km ?? 3000) < 1500 ? 11 : 16;
 	return <svg className={styles.art} viewBox="-36 -36 72 72" width={size} height={size} aria-hidden="true">
-		{star ? <Star type={star} r={r} glow={1.85} /> : kind ? <Planet kind={kind} r={r} ring={rings} /> : <circle r={14} fill="none" stroke="var(--line-strong)" strokeWidth="2" strokeDasharray="4 4" />}
+		{star ? <Star type={body.class ?? "D"} r={r} glow={1.85} /> : body.class ? <Planet kind={body.class} r={r} ring={rings} /> : <circle r={14} fill="none" stroke="var(--line-strong)" strokeWidth="2" strokeDasharray="4 4" />}
 	</svg>;
 }
 

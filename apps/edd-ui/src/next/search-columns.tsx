@@ -223,10 +223,10 @@ export const stationColumns = ({ services, module, ship }: Values): Column[] => 
 const states = (names?: string[] | null) => names?.map(words).join(", ");
 export const pocket: Column = { ...amount("pocket", "Leads within 30 ly", row => row.survey?.footfalls_within_30_ly), big: true };
 const claimColumns = inGroup("Claim from", [
-	{ ...text("claim_port", "Station", row => row.departure?.claim_station && stationName(row.departure.claim_station)),
+	{ ...text("claim_port", "Claim station", row => row.departure?.claim_station && stationName(row.departure.claim_station)),
 		cell: row => row.departure?.claim_station && <StationLink station={row.departure.claim_station}>{stationName(row.departure.claim_station)}</StationLink> },
-	text("claim_owner", "Owner", row => row.departure?.claim_station?.faction),
-	text("claim_pad", "Largest pad", row => row.departure?.claim_station?.largest_pad && words(row.departure.claim_station.largest_pad)),
+	text("claim_owner", "Station owner", row => row.departure?.claim_station?.faction),
+	text("claim_pad", "Station’s largest pad", row => row.departure?.claim_station?.largest_pad && words(row.departure.claim_station.largest_pad)),
 	{ ...amount("claim_arrival", "Station arrival", row => row.departure?.claim_station?.arrival_ls, { descending: false }), cell: row => lightSeconds(row.departure?.claim_station?.arrival_ls) },
 	seen("claim_age", "Contact reported", row => row.departure?.claim_station?.docked_at),
 ]);
@@ -234,10 +234,10 @@ const departureColumns = inGroup("Depart from", [
 	{ ...text("departure", "Departure system", row => row.departure && (row.departure.name ?? "Unnamed system")),
 		cell: row => row.departure && <SystemName name={row.departure.name ?? "Unnamed system"} address={row.departure.address} /> },
 	amount("leg", "Jump from there", row => row.departure?.distance_ly, { unit: " ly", most: 2, descending: false }),
-	text("origin_owner", "In charge", row => row.departure?.controlling_faction),
-	seen("control", "Factions reported", row => row.departure?.factions_at),
-	text("power", "Power", row => row.departure?.power && words(row.departure.power)),
-	seen("power_age", "Power reported", row => row.departure?.power_at),
+	text("origin_owner", "In charge there", row => row.departure?.controlling_faction),
+	seen("control", "Leader reported", row => row.departure?.factions_at),
+	text("power", "Departure power", row => row.departure?.power && words(row.departure.power)),
+	seen("power_age", "Departure power reported", row => row.departure?.power_at),
 ]);
 const influenceColumns: Column[] = [
 	{ ...percent("influence", "Influence", row => row.presence?.influence_percent), big: true },
@@ -246,9 +246,9 @@ const influenceColumns: Column[] = [
 	seen("local_age", "Factions reported", row => row.factions_at),
 ];
 const powerColumns = inGroup("Powerplay", [
-	text("state", "State", row => row.power_state && words(row.power_state)),
+	text("state", "Powerplay state", row => row.power_state && words(row.power_state)),
 	text("powers", "Powers", row => states(row.powers)),
-	seen("target_power_age", "State reported", row => row.power_at),
+	seen("target_power_age", "Powers reported", row => row.power_at),
 ]);
 const supportColumns = inGroup("Powerplay", [
 	{ ...text("support", "Support", row => row.support && (row.support.name ?? "Unnamed system")),
@@ -262,7 +262,7 @@ const surveyColumns = [pocket, ...inGroup("Survey", [
 	amount("unmapped", "Unmapped", row => row.survey?.unmapped),
 	amount("rocky", "Landable rocky", row => row.survey?.rocky),
 	text("rocky_body", "Nearest rocky world", row => row.survey?.nearest_rocky),
-	{ ...amount("rocky_ls", "Its arrival", row => row.survey?.nearest_rocky_ls, { descending: false }), cell: row => lightSeconds(row.survey?.nearest_rocky_ls) },
+	{ ...amount("rocky_ls", "Rocky world arrival", row => row.survey?.nearest_rocky_ls, { descending: false }), cell: row => lightSeconds(row.survey?.nearest_rocky_ls) },
 	amount("hmc", "High metal content", row => row.survey?.high_metal_content),
 	amount("value", "Scan and map value", row => row.survey?.value_cr, { unit: " Cr" }),
 	amount("classified", "Classified", row => row.survey?.classified),

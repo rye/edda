@@ -10,6 +10,8 @@ export const useAccount = (enabled = true) => useQuery({
 	enabled,
 	queryFn: ({ signal }) => account<Account>("", "GET", undefined, signal),
 	staleTime: Infinity,
+	// Someone may have made this person an administrator, or no longer one.
+	refetchOnWindowFocus: "always",
 	refetchInterval: query => query.state.status === "error" && !signedOut(query.state.error) ? refusedRetryMs : false,
 });
 export const signedOut = (error: unknown) => error instanceof FeedHttpError && error.status === 401;

@@ -1,4 +1,4 @@
-import { areaY, defineChart, lineY, type ChartScene, type ChartTheme } from "@tanstack/charts";
+import { areaY, defineChart, dot, lineY, type ChartScene, type ChartTheme } from "@tanstack/charts";
 import { crosshair } from "@tanstack/charts/crosshair";
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { scaleUtc } from "@tanstack/charts/scales/time";
@@ -7,7 +7,8 @@ import { tooltip } from "@tanstack/charts/tooltip";
 import { Chart as LibraryChart, type ChartProps } from "@tanstack/react-charts/tooltip";
 import { useCallback, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import styles from "./chart.module.css";
-import { classes } from "./classes";
+import { classes, isUnknown } from "./classes";
+import { Empty } from "./states";
 import { exactTime } from "./time";
 
 /** Colors of the dashboard, for every chart definition. */
@@ -25,20 +26,34 @@ export const Chart = <Row, >(props: ChartProps<Row>) => <div className={styles.p
 export interface Series {
 	id: string;
 	label: string;
-	/** Milliseconds since 1970 with a value, in order. Null is unknown, and leaves a gap. */
+	/** Milliseconds since 1970 with a value, in order. Null is unknown, and leaves a gap. A time without a point has no sample. */
 	points: readonly (readonly [time: number, value: number | null])[];
-	/** Its place in the palette, from 1. It must not change when other series are hidden. After the eighth, the colors repeat with dashes. */
+	/** Its place in the palette, from 1. It must not change when other series are hidden. After 8 the colors repeat with dashed lines. */
 	color: number;
 }
-interface Point { time: Date; value: number | null; series: string }
+interface Point { key: string; time: Date; value: number | null; series: string }
 interface Tag { id: string; y: number; text: string }
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const colors = 8;
-const color = (series: Pick<Series, "color">) => `var(--series-${(series.color - 1) % colors + 1})`;
-const tinted = (series?: Pick<Series, "color">) => ({ "--series": series ? color(series) : undefined }) as CSSProperties;
+const color = (series: Series) => `var(--series-${(series.color - 1) % 8 + 1})`;
+/** The second cue for series that share a color. */
+const dashes = [undefined, "7 4", "2 4"];
+const dash = (series: Series) => dashes[Math.floor((series.color - 1) / 8) % dashes.length];
+const swatch = (series: Series) => {
+	const pattern = dash(series)?.split(" ").map(Number);
+	return pattern ? `repeating-linear-gradient(90deg, ${color(series)} 0 ${pattern[0] / 2}px, transparent 0 ${(pattern[0] + pattern[1]) / 2}px)` : color(series);
+};
+const tinted = (series?: Series) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
 /** What shows the color of a series elsewhere, such as in a table that is the legend. */
 export const seriesStyle = tinted;
+const known = (value: number | null | undefined) => isUnknown(value) ? null : value!;
+
+/** The value at a time: null if it is unknown, and undefined without a sample. With `steps`, a value holds until the next one. */
+export function valueAt({ points }: Series, time: number, steps = false) {
+	const point = steps ? points.findLast(([at]) => at <= time) : points.find(([at]) => at === time);
+	return point && known(point[1]);
+}
+const reading = (value: number | null | undefined, format: (value: number) => string) => value === undefined ? "No sample" : value === null ? "Unknown" : format(value);
 const tagHeight = 22;
 
 const phone = "(width < 48rem)";
@@ -56,8 +71,9 @@ const stepped = {
 	area: (top: Pixels, bottom: Pixels) => top.length ? `M${stairs(top)}L${bottom.toReversed().map(point => point.join(",")).join("L")}Z` : "",
 };
 
-/** Moves tags down until none covers another, and then back up into the plot. */
-export function spread(tags: Tag[], bottom: number) {
+/** Moves tags down until none covers another, and then back up into the plot. Shows none if they do not all fit. */
+export function spread(tags: Tag[], bottom: number, top = 0) {
+	if ((tags.length - 1) * tagHeight > bottom - top) return [];
 	const placed = tags.toSorted((a, b) => a.y - b.y).map(tag => ({ ...tag }));
 	placed.forEach((tag, index) => { if (index) tag.y = Math.max(tag.y, placed[index - 1].y + tagHeight); });
 	for (let index = placed.length - 1, limit = bottom; index >= 0; index--, limit -= tagHeight) placed[index].y = Math.min(placed[index].y, limit);
@@ -81,7 +97,7 @@ export function LineChart({
 	zero?: boolean;
 	/** The tags name their lines too, where there is room. */
 	named?: boolean;
-	/** Where the time axis starts and ends, in milliseconds. Without them, it fits the points. */
+	/** Where the time axis starts, in milliseconds. It then ends at the last point. Without it, the axis fits the points. */
 	from?: number;
 	/** Nobody has reported anything after this. The lines go on with dots, up to their last points. */
 	until?: number;
@@ -97,20 +113,33 @@ export function LineChart({
 	const names = !usePhone() && named;
 	const hidden = chosen ?? own;
 	const drawn = useMemo(() => series.filter(({ id }) => !hidden.has(id)), [series, hidden]);
-	const widest = Math.max(4, ...series.map(({ points }) => format(points.findLast(([, value]) => value !== null)?.[1] ?? 0).length));
+	const filled = drawn.some(({ points }) => points.some(([, value]) => known(value) !== null));
+	// A line that ends in an unknown value has no current one to show.
+	const ends = useMemo(() => new Map(drawn.flatMap(({ id, points }) => {
+		const value = known(points.at(-1)?.[1]);
+		return value === null ? [] : [[id, value] as const];
+	})), [drawn]);
+	const widest = Math.max(4, ...series.map(({ points }) => format(known(points.at(-1)?.[1]) ?? 0).length));
 	const to = Math.max(...series.map(({ points }) => points.at(-1)?.[0] ?? 0));
 	const definition = useMemo(() => {
-		const lines = drawn.map(one => ({ one, rows: one.points.map(([time, value]): Point => ({ time: new Date(time), value, series: one.id })) }));
+		const lines = drawn.map(one => ({ one, rows: one.points.flatMap(([time, value], index): Point[] => {
+			const row = { key: `${one.id} ${time}`, time: new Date(time), value: known(value), series: one.id };
+			const before = known(one.points[index - 1]?.[1]);
+			// A step holds its value until the time from which it is unknown.
+			return steps && row.value === null && before !== null ? [{ ...row, key: `${row.key} before`, value: before }, row] : [row];
+		}) }));
 		const look = (one: Series) => ({
-			x: "time", y: "value", z: "series", stroke: color(one), strokeWidth: emphasis === one.id ? 3 : 2, strokeOpacity: emphasis === undefined || emphasis === one.id ? 1 : .22,
+			key: "key", x: "time", y: "value", z: "series", stroke: color(one), strokeWidth: emphasis === one.id ? 3 : 2, strokeOpacity: emphasis === undefined || emphasis === one.id ? 1 : .22,
 			...steps && { curve: stepped },
 		} as const);
 		return defineChart({
 			marks: [
-				...area && lines.length === 1 ? lines.map(({ one, rows }) => areaY(rows, { id: "area", x: "time", y: "value", fill: color(one), fillOpacity: .14, ...steps && { curve: stepped } })) : [],
-				...lines.map(({ one, rows }) => lineY(until === undefined ? rows : rows.filter(({ time }) => time.getTime() <= until),
-					{ ...look(one), id: one.id, ...one.color > colors && { strokeDasharray: "9 4" } })),
+				...area && lines.length === 1 ? lines.map(({ one, rows }) => areaY(rows, { id: "area", key: "key", x: "time", y: "value", fill: color(one), fillOpacity: .14, ...steps && { curve: stepped } })) : [],
+				...lines.map(({ one, rows }) => lineY(until === undefined ? rows : rows.filter(({ time }) => time.getTime() <= until), { ...look(one), id: one.id, strokeDasharray: dash(one) })),
 				...until === undefined ? [] : lines.map(({ one, rows }) => lineY(rows.filter(({ time }) => time.getTime() >= until), { ...look(one), id: `${one.id} since`, strokeDasharray: "1.5 5" })),
+				// A value without neighbors makes no line.
+				...lines.map(({ one, rows }) => dot(rows.filter(({ value }, index) => value !== null && (rows[index - 1]?.value ?? null) === null && (rows[index + 1]?.value ?? null) === null),
+					{ id: `${one.id} alone`, key: "key", x: "time", y: "value", z: "series", r: 4, fill: color(one), stroke: "none" })),
 				crosshair({ x: true, y: false }),
 			],
 			scales: {
@@ -121,14 +150,13 @@ export function LineChart({
 			theme: chartTheme, focus: "group-x", maxFocusDistance: Number.POSITIVE_INFINITY, tooltip,
 		});
 	}, [drawn, area, zero, steps, widest, format, from, until, to, names, emphasis]);
-	const byId = useMemo(() => new Map(series.map(one => [one.id, one])), [series]);
 	const placeTags = useCallback(({ scene }: { scene: ChartScene<Point> }) => {
-		const last = new Map(scene.points.filter(({ datum, markId }) => datum?.value != null && markId !== "area").map(point => [point.datum.series, point]));
-		// A line that ends before the others has no last value to name.
-		const next = spread([...last].filter(([id]) => byId.get(id)?.points.at(-1)?.[1] != null).map(([id, { y, datum }]) => ({ id, y, text: format(datum.value!) })), scene.chart.y + scene.chart.height);
+		const last = new Map(scene.points.filter(({ datum, markId }) => datum?.value != null && markId !== "area" && ends.has(datum.series)).map(point => [point.datum.series, point]));
+		const next = spread([...last].map(([id, { y, datum }]) => ({ id, y, text: format(datum.value!) })), scene.chart.y + scene.chart.height, scene.chart.y);
 		setTags(before => JSON.stringify(before) === JSON.stringify(next) ? before : next);
 		setEdge(scene.chart.x + scene.chart.width);
-	}, [format, byId]);
+	}, [format, ends]);
+	const byId = useMemo(() => new Map(series.map(one => [one.id, one])), [series]);
 	return <div className={styles.chart}>
 		{series.length > 1 && !chosen && <div className={styles.legend} role="group" aria-label={`Lines of ${label}`}>
 			{series.map(one => <button key={one.id} type="button" style={tinted(one)} aria-pressed={!hidden.has(one.id)} onClick={() => setHidden(before => {
@@ -137,34 +165,32 @@ export function LineChart({
 				return next;
 			})}>{one.label}</button>)}
 		</div>}
-		<div className={styles.plot}>
+		{filled ? <div className={styles.plot}>
 			<LibraryChart definition={definition as never} renderSvg={renderSvg as never} ariaLabel={label} height={height} onRender={placeTags as never}
 				renderTooltipBody={({ points }) => {
-					const rows = [...new Map((points as readonly { datum: Point }[]).map(({ datum }) => [datum.series, datum])).values()];
-					return <div className={styles.tip}><strong>{rows[0] && exactTime(rows[0].time.getTime())}</strong>
-						{rows.sort((a, b) => (b.value ?? -1) - (a.value ?? -1)).map(row => <span key={row.series} style={tinted(byId.get(row.series))}><i />{byId.get(row.series)?.label}
-							<b>{row.value === null ? "Unknown" : format(row.value)}</b></span>)}</div>;
+					const time = (points as readonly { datum: Point }[])[0]?.datum.time.getTime();
+					if (time === undefined) return null;
+					return <div className={styles.tip}><strong>{exactTime(time)}</strong>
+						{drawn.map(one => [one, valueAt(one, time, steps)] as const).filter(([, value]) => value !== undefined).map(([one, value]) =>
+							<span key={one.id} style={tinted(one)}><i />{one.label}<b>{reading(value, format)}</b></span>)}</div>;
 				}} />
 			{tags.map(({ id, y, text }) => <span key={id} className={classes(styles.tag, emphasis !== undefined && emphasis !== id && styles.dim)} aria-hidden="true"
 				style={{ top: y, ...names ? { left: edge + 8 } : { right: 0 }, ...tinted(byId.get(id)) }}>{names && <span>{byId.get(id)?.label}</span>}{text}</span>)}
-		</div>
-		<Values label={label} series={series} format={format} />
+		</div> : <div className={styles.nothing} style={{ minHeight: height }}>{series.length > 0 && !drawn.length
+			? <Empty title="Every line is hidden" icon="activity">Choose one above to see it.</Empty> : <Empty title="No values yet" icon="activity" />}</div>}
+		{series.some(({ points }) => points.length > 0) && <Values label={label} series={series} format={format} steps={steps} />}
 	</div>;
 }
 
 /** The same values as text. */
-function Values({ label, series, format }: { label: string; series: readonly Series[]; format: (value: number) => string }) {
+function Values({ label, series, format, steps }: { label: string; series: readonly Series[]; format: (value: number) => string; steps: boolean }) {
 	const [open, setOpen] = useState(false);
 	const times = open ? [...new Set(series.flatMap(({ points }) => points.map(([time]) => time)))].sort((a, b) => b - a) : [];
-	const values = open ? series.map(({ points }) => new Map(points)) : [];
 	return <details onToggle={event => setOpen(event.currentTarget.open)}>
 		<summary>Show as a table</summary>
 		{open && <div className={styles.values}><table aria-label={label}>
 			<thead><tr><th scope="col">Time</th>{series.map(({ id, label }) => <th key={id} scope="col">{label}</th>)}</tr></thead>
-			<tbody>{times.map(time => <tr key={time}><th scope="row">{exactTime(time)}</th>{values.map((value, index) => {
-				const at = value.get(time);
-				return <td key={series[index].id}>{at == null ? "Unknown" : format(at)}</td>;
-			})}</tr>)}</tbody>
+			<tbody>{times.map(time => <tr key={time}><th scope="row">{exactTime(time)}</th>{series.map(one => <td key={one.id}>{reading(valueAt(one, time, steps), format)}</td>)}</tr>)}</tbody>
 		</table></div>}
 	</details>;
 }

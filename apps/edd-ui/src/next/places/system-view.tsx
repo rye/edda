@@ -2,7 +2,7 @@ import { useParams } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useSystemRecord } from "../system-directory";
 import {
-	Ago, ButtonLink, CopyButton, Empty, ErrorNotice, Facts, Grid, Hero, Loading, Notice, Panel, planetKind, Stat, StatStrip, starType, SystemArt, Tabs, useNow, useTab,
+	Ago, ButtonLink, CopyButton, Empty, ErrorNotice, Facts, Grid, Hero, Loading, Notice, Panel, Stat, StatStrip, SystemArt, Tabs, useNow, useTab,
 	type ArtPlanet, type Tab,
 } from "../ui";
 import { milliseconds } from "../ui/time";
@@ -21,7 +21,7 @@ type Part = "overview" | "map" | "bodies" | "stations";
 const light = (ly: number) => `${ly.toLocaleString("en", { maximumFractionDigits: ly < 100 ? 1 : 0 })} ly`;
 
 /** The planets and other stars in the order in which a ship would pass them. */
-function artwork(record?: SystemRecord): { star?: ReturnType<typeof starType>; planets: ArtPlanet[] } {
+function artwork(record?: SystemRecord): { star?: string | null; planets: ArtPlanet[] } {
 	const bodies = record?.bodies ?? [];
 	const byId = new Map(bodies.map(body => [body.body_id, body]));
 	const moon = (id?: number | null): boolean => {
@@ -31,10 +31,10 @@ function artwork(record?: SystemRecord): { star?: ReturnType<typeof starType>; p
 	const near = bodies.toSorted((a, b) => (a.arrival_ls ?? Infinity) - (b.arrival_ls ?? Infinity) || a.body_id - b.body_id);
 	const stars = near.filter(({ kind }) => kind === "star");
 	return {
-		star: starType(stars[0]?.class ?? record?.star_class),
+		star: stars[0]?.class ?? record?.star_class,
 		planets: near.flatMap((body): ArtPlanet[] => {
 			if (body === stars[0] || !isBody(body) || moon(body.parent_id)) return [];
-			if (body.kind === "star") return [{ star: starType(body.class) ?? "M" }];
+			if (body.kind === "star") return [{ star: body.class ?? "M" }];
 			const kind = planetKind(body.class);
 			return kind ? [{ kind, ring: realRings(body).length > 0 }] : [];
 		}),

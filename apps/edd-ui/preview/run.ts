@@ -1,10 +1,10 @@
 /**
  * Screenshots of every page from made-up data, without a server or a database:
  *
- *   bun run preview [part of a page's name]…
+ *   bun run preview [part of a page's name]… [--widths=320,900]
  *
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
- * logs an error, breaks the content security policy or is wider than the window. `--serve` instead keeps the
+ * logs an error, breaks the content security policy, is wider than the window or hides what has the focus. `--serve` instead keeps the
  * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
  */
 import { existsSync } from "node:fs";
@@ -15,10 +15,9 @@ import { bundle } from "../src/bundle";
 import { secured } from "../src/http";
 import { answer, pages, type Page, type Persona } from "./fixtures";
 
-/** `--width=390` takes only those, for a quick look. */
-const only = process.argv.filter(argument => argument.startsWith("--width=")).map(argument => Number(argument.slice(8)));
-const widths = [390, 768, 1440].filter(width => !only.length || only.includes(width));
-const heights: Record<number, number> = { 390: 844, 768: 1024, 1440: 900 };
+const asked = process.argv.find(argument => argument.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number);
+const widths = asked ?? [390, 768, 1440];
+const heights = Object.fromEntries(widths.map(width => [width, width < 700 ? 844 : width < 1200 ? 1024 : 900]));
 /** Pages that are longer are cut off. */
 const longest = 8000;
 const parallel = 5;
@@ -44,7 +43,7 @@ const serve = (persona: Persona, commanders: number) => Bun.serve({
 		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
 		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
 		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
-		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders).then(found => found ?? secured(null, 404));
+		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders) ?? secured(null, 404);
 		return secured(page, 200, html);
 	},
 });
@@ -102,6 +101,26 @@ async function connect() {
 	return { send, listeners };
 }
 
+/** Runs in the page: gives everything the focus in turn, there and back, and names what is then behind something else. */
+const coveredFocus = `async () => {
+	const names = new Set();
+	const all = [...document.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex='0']")].filter(element => !element.disabled && element.checkVisibility());
+	for (const element of [...all, ...all.toReversed()]) {
+		if (!element.isConnected) continue;
+		element.focus();
+		const { left, right, top, bottom } = element.getBoundingClientRect();
+		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
+		const seen = [.1, .5, .9].some(x => [.1, .5, .9].some(y => {
+			const hit = document.elementFromPoint(left + x * (right - left), top + y * (bottom - top));
+			return hit && (element.contains(hit) || hit.contains(element));
+		}));
+		if (!seen) names.add(element.tagName.toLowerCase() + " \\"" + (element.getAttribute("aria-label") ?? element.textContent).trim().slice(0, 40) + "\\"");
+	}
+	document.activeElement?.blur();
+	scrollTo(0, 0);
+	return [...names];
+}`;
+
 /** Takes one screenshot, and returns what was wrong with the page. */
 async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, width: number) {
 	const problems: string[] = [];
@@ -149,6 +168,9 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		await call("Page.captureScreenshot", { format: "png" });
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
 		await Bun.write(join(out, `${page.name}-${width}.png`), Buffer.from(data, "base64"));
+		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		const covered = await evaluate(`(${coveredFocus})()`);
+		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
 	} finally {
 		listeners.delete(sessionId);
 		await send("Target.closeTarget", { targetId });

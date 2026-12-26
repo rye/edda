@@ -82,6 +82,34 @@ function Details({ outcomes, worker }: { outcomes: Outcomes; worker: string }) {
 	</details>;
 }
 
+function Rejections({ rejections }: Pick<Outcomes, "rejections">) {
+	const hint = <p>To list the errors of rejected messages, run <code>eddington galaxy --root &lt;spool&gt; replay --errors</code> on the worker's host.</p>;
+	if (!rejections) return hint;
+	const { held, sample } = rejections;
+	const incomplete = BigInt(sample.length) < held;
+	return <>
+		<h3>Why messages were rejected</h3>
+		{incomplete && <p className="resolution">Showing {sample.length} of {count(held)} kept rejections. The worker samples up to 12 across reports.</p>}
+		{sample.length > 0 && <div className="outcome-frame" tabIndex={0} role="region" aria-label="Kept rejections">
+			<table className="outcome-kinds" role="table">
+				<thead role="rowgroup"><tr role="row">
+					{["Message", "Event", "Why", "Recorded"].map(title => <th key={title} scope="col" role="columnheader">{title}</th>)}
+				</tr></thead>
+				<tbody role="rowgroup">{sample.map(row => <tr key={row.sequence.toString()} role="row">
+					<th scope="row" role="rowheader" data-label="Message">{row.sequence.toString()}</th>
+					<td role="cell" data-label="Event">{nameOf(row.event)} · {nameOf(row.schema)}</td>
+					<td role="cell" data-label="Why" className="why">{row.explanation ?? "Unclassified error"}</td>
+					<td role="cell" data-label="Recorded" className="seen">{moment(row.recordedAt)}</td>
+				</tr>)}</tbody>
+			</table>
+		</div>}
+		{(incomplete || sample.some(row => !row.explanation)) && <details>
+			<summary>Inspect original errors on the worker</summary>
+			{hint}
+		</details>}
+	</>;
+}
+
 function Figures({ outcomes, result: { worker, stale, sampleAge } }: { outcomes: Outcomes; result: Assessment }) {
 	const { headline, rest, kept, attention, unhandled } = summarize(outcomes, stale);
 	const { untracked, kinds, truncated } = outcomes;
@@ -91,7 +119,7 @@ function Figures({ outcomes, result: { worker, stale, sampleAge } }: { outcomes:
 	return <>
 		{stale && <h3 className="health-scope">As of the last report{sampleAge !== undefined && `, ${ago(sampleAge)}`}</h3>}
 		<p className="outcome-lead">{attention && warning}<strong>{headline}</strong> {rest}</p>
-		{attention && <p>To list the errors of rejected messages, run <code>eddington galaxy --root &lt;spool&gt; replay --errors</code> on the worker's host.</p>}
+		{attention && <Rejections rejections={outcomes.rejections} />}
 		{kept && <p>{kept}</p>}
 		<Totals {...outcomes} attention={attention} />
 		{untracked > 0n && <p className="resolution">Not in these totals: {count(untracked)} {untracked === 1n ? "message" : "messages"} in the spool without a recorded outcome.</p>}

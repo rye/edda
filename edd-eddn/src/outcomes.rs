@@ -5,6 +5,9 @@
 //! be deleted? Only a sequence inside a recorded range and without a `held`
 //! row may. A sequence no ledger-aware worker processed is in no range, so it
 //! reads as untracked and is kept.
+mod rejections;
+pub use rejections::{Rejection, RejectionSample};
+
 use crate::{
 	spool::{self, Reader},
 	storage,
@@ -665,9 +668,10 @@ fn record_range(tx: &Transaction<'_>, first: i64, last: i64) -> Result<()> {
 fn kind_id(tx: &Transaction<'_>, entry: &Entry) -> Result<i64> {
 	let schema = name(entry.schema.as_deref(), NAME_BYTES).unwrap_or_default();
 	let event = name(entry.event.as_deref(), NAME_BYTES).unwrap_or_default();
-	// An error text would make every rejected message its own kind.
+	// Never publish raw errors. They can contain arbitrary message content.
+	// Only a recognized diagnostic may add a fixed category to the totals.
 	let reason = if entry.classification == Classification::Rejected {
-		None
+		rejections::category(&schema, entry.reason.as_deref()).map(str::to_owned)
 	} else {
 		name(entry.reason.as_deref(), NAME_BYTES)
 	}
@@ -908,6 +912,33 @@ pub(crate) mod tests {
 		assert_eq!(ranges(&ledger), [(1, 15), (20, 30), (32, 41)]);
 		ledger.commit_missing(&[], &[(31, 31)])?;
 		assert_eq!(ranges(&ledger), [(1, 15), (20, 41)]);
+		Ok(())
+	}
+
+	#[test]
+	fn a_known_location_error_has_a_public_category_but_the_text_stays_local() -> Result<()> {
+		let d = tempfile::tempdir()?;
+		let mut ledger = Ledger::open(d.path())?;
+		let error = "journal/1: the position is outside the cube of the system address";
+		let rejected = |sequence, reason: &str| Entry {
+			schema: Some("journal/1".into()),
+			reason: Some(reason.to_owned()),
+			..entry(sequence, Classification::Rejected)
+		};
+		ledger.commit(&[
+			rejected(1, error),
+			rejected(2, "arbitrary text"),
+			rejected(3, &format!("{error} extra")),
+		])?;
+		let kinds = ledger.kinds(10)?;
+		assert_eq!(kinds.len(), 2);
+		assert!(
+			kinds
+				.iter()
+				.any(|k| k.reason.as_deref() == Some("position_address_mismatch") && k.held == 1)
+		);
+		assert!(kinds.iter().any(|k| k.reason.is_none() && k.held == 2));
+		assert_eq!(ledger.held(1..=3, 3)?[0].reason.as_deref(), Some(error));
 		Ok(())
 	}
 

@@ -2,8 +2,8 @@
 // rest is in three menus, which a finger and the Tab key reach alike.
 import { useEffect, useRef, type RefObject } from "react";
 import { SystemSearch } from "../system-directory";
-import { Button, Menu, MenuItem } from "../ui";
-import type { Mode, Vec3 } from "./camera";
+import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
+import type { Mode, ScreenPoint, Vec3, Viewport } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
@@ -21,10 +21,32 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 interface Toggle { on: boolean; toggle: () => void }
 
 const stepsByKey = [
-	["+", "Zoom in"], ["-", "Zoom out"], ["q", "Turn left"], ["e", "Turn right"], ["r", "Tilt up"], ["v", "Tilt down"],
+	["+", "Zoom in", "plus"], ["-", "Zoom out", "minus"],
+	["q", "Turn left", "left"], ["e", "Turn right", "right"],
+	["r", "Tilt up", "chevron-up"], ["v", "Tilt down", "chevron-down"],
 ] as const;
 
-function CameraButton({ label, step }: { label: string; step: () => void }) {
+export function MapButtons({ mode, step, selected, viewport }: {
+	mode: Mode;
+	step: (key: string) => void;
+	selected?: ScreenPoint;
+	viewport: Viewport;
+}) {
+	// Keep the ring and the label to its right clear of the controls.
+	// A desktop panel shifts the controls inward by about 23rem.
+	const right = selected ? viewport.width - selected.x : Infinity;
+	const low = selected && viewport.height - selected.y < 220;
+	return <div className={styles.camera} role="group" aria-label="Move the map"
+		data-edge={right < 260 || undefined}
+		data-above={selected && selected.y < viewport.height / 2 - 12 || undefined}
+		data-panel-edge={(right > 350 && right < 650) || undefined}
+		data-low={low || undefined}>
+		{stepsByKey.slice(0, mode === "3d" ? 6 : 2).map(([key, label, icon]) =>
+			<CameraButton key={key} label={label} icon={icon} step={() => step(key)} />)}
+	</div>;
+}
+
+function CameraButton({ label, icon, step }: { label: string; icon: IconName | "left" | "right"; step: () => void }) {
 	const timer = useRef(0);
 	const repeated = useRef(false);
 	const stop = () => window.clearTimeout(timer.current);
@@ -35,14 +57,14 @@ function CameraButton({ label, step }: { label: string; step: () => void }) {
 			window.removeEventListener("blur", stop);
 		};
 	}, []);
-	return <Button onPointerDown={event => {
+	return <Button aria-label={label} title={label} onPointerDown={event => {
 		if (event.button !== 0 || !event.isPrimary) return;
 		stop();
 		repeated.current = false;
 		const button = event.currentTarget;
 		button.setPointerCapture?.(event.pointerId);
 		const repeat = () => {
-			if (button.closest("[hidden]")) return;
+			if (!button.isConnected) return;
 			repeated.current = true;
 			step();
 			timer.current = window.setTimeout(repeat, 160);
@@ -51,11 +73,19 @@ function CameraButton({ label, step }: { label: string; step: () => void }) {
 	}} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onBlur={stop}
 		onContextMenu={event => event.preventDefault()} onClick={event => {
 			if (!event.detail || !repeated.current) step();
-		}}>{label}</Button>;
+		}}>
+		{icon === "left" || icon === "right"
+			? <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+				strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+				<path transform={icon === "right" ? "translate(24 0) scale(-1 1)" : undefined}
+					d="M3 10a9 6 0 1 1 6 7.66 M3 5v5h5" />
+			</svg>
+			: <Icon name={icon} size={22} />}
+	</Button>;
 }
 
-export function ExplorerToolbar({ stepCamera, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
-	stepCamera: (key: string) => void;
+export function ExplorerToolbar({ mapButtons, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
+	mapButtons: Toggle;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
 	color: FrameMode;
@@ -108,10 +138,8 @@ export function ExplorerToolbar({ stepCamera, mode, setMode, color, setColor, st
 			{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
 		</Menu>
 		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options}>
-			<div className={styles.camera} role="group" aria-label="Move the map">
-				{stepsByKey.slice(0, mode === "3d" ? 6 : 2).map(([key, label]) =>
-					<CameraButton key={key} label={label} step={() => stepCamera(key)} />)}
-			</div>
+			<MenuItem pressed={mapButtons.on} onClick={mapButtons.toggle}
+				note="Show zoom, turn and tilt controls on the map.">Map buttons</MenuItem>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>

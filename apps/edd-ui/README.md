@@ -919,8 +919,9 @@ pans in 3D. The wheel zooms about the pointer. With a finger or pen, tap to
 select, drag to pan or flick to glide. Touch to stop. Reduced motion disables
 gliding. Pinch to zoom and twist in 3D to turn around the moving midpoint.
 Slide two fingers side by side up to tilt toward the horizon or down to look
-more directly at the plane. In 2D this pans. In **Options**, tap or hold
-the zoom buttons in either view or the turn and tilt buttons in 3D.
+more directly at the plane. In 2D this pans. Turn on **Map buttons** in
+**Options** to show zoom in either view and turn and tilt in 3D.
+Hold a button to repeat. The browser remembers this choice.
 With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,

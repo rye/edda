@@ -43,5 +43,22 @@
 	.menu:not(.options) > button > svg { display: none; }
 	.menu > button { padding-inline: .5rem; }
 }
-.camera { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; padding: .35rem .35rem .65rem; }
-.camera button { min-height: 44px; min-width: 44px; touch-action: manipulation; user-select: none; }
+.camera {
+	position: absolute; bottom: 3.25rem; right: .75rem; display: grid; grid-template-columns: repeat(2, 44px);
+	gap: 2px; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--radius-large);
+	background: var(--sunken); box-shadow: 0 .3rem 1rem var(--shadow);
+}
+.camera button { width: 44px; height: 44px; padding: 0; border: 0; color: var(--accent); touch-action: manipulation; user-select: none; }
+.camera button:focus-visible { outline-offset: -3px; }
+@media (width >= 52rem) {
+	[class~=explorer-panels]:not(:empty) ~ .camera { right: 24.5rem; }
+	[class~=explorer-panels]:empty ~ .camera[data-edge][data-low],
+	[class~=explorer-panels]:not(:empty) ~ .camera[data-panel-edge][data-low] { top: .75rem; bottom: auto; }
+}
+@media (width < 52rem) {
+	/* Leave the center ring visible above the inspector. */
+	[class~=explorer-panels]:not(:empty):has(~ .camera) { max-height: calc(50% - 4rem); }
+	[class~=explorer-panels]:not(:empty) ~ .camera { bottom: calc(50% + 2rem); }
+	[class~=explorer-panels]:not(:empty) ~ .camera[data-edge][data-above],
+	[class~=explorer-panels]:empty ~ .camera[data-edge][data-low] { left: .5rem; right: auto; }
+}

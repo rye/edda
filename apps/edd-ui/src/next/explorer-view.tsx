@@ -12,7 +12,7 @@ import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
-	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
+	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, project, projection, systemDistance, toggleMode,
 	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
 } from "./explorer/camera";
 import { runSearch } from "./search-api";
@@ -20,7 +20,7 @@ import { starClasses } from "./search-modes";
 import { spectrum, stellarResults } from "./explorer/stellar";
 import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { ControlsHelp } from "./explorer/controls-help";
-import { ExplorerToolbar } from "./explorer/toolbar";
+import { ExplorerToolbar, MapButtons } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -209,6 +209,14 @@ function Explorer({ coverage, explorer, credentials }: {
 	const flight = useRef(0);
 	const gliding = useRef(false);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
+	const buttonsKey = "eddington.explorer.mapButtons";
+	const [mapButtons, setMapButtons] = useState(() => {
+		try { return window.localStorage.getItem(buttonsKey) === "true"; } catch { return false; }
+	});
+	const toggleMapButtons = () => {
+		setMapButtons(!mapButtons);
+		try { window.localStorage.setItem(buttonsKey, String(!mapButtons)); } catch { /* Keep the in-memory choice. */ }
+	};
 	const [orbitEnabled, setOrbitEnabled] = useState(false);
 	const orbitAddress = useRef<string | undefined>(undefined);
 	const [orbitAnchor, setOrbitAnchor] = useState<Camera>();
@@ -874,10 +882,7 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<ExplorerToolbar mode={camera.mode} setMode={setMode} stepCamera={key => {
-			const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
-			if (next) moveCamera(next, true);
-		}} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+		<ExplorerToolbar mode={camera.mode} setMode={setMode} mapButtons={{ on: mapButtons, toggle: toggleMapButtons }} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
@@ -898,7 +903,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			<p id={help} className="visually-hidden">
 				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
 				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
-				Pinch to zoom. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Options has buttons for zoom, turn and tilt.
+				Pinch to zoom. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Turn on Map buttons in Options to zoom, turn and tilt with a single pointer.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
@@ -942,6 +947,11 @@ function Explorer({ coverage, explorer, credentials }: {
 			<div className="explorer-legend" aria-label="Legend" role="group">
 				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
+			{mapButtons && <MapButtons mode={camera.mode} viewport={viewport}
+				selected={marker && project(projection(camera, viewport), marker.position)} step={key => {
+					const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
+					if (next) moveCamera(next, true);
+				}} />}
 			<div className="explorer-status">
 				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
 					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>

@@ -1180,14 +1180,21 @@ test("drawing a box ignores a second contact", async () => {
 		});
 });
 
-for (const mode of ["2d", "3d"]) test(`Options offers repeatable camera buttons in ${mode}`, async () => {
+for (const mode of ["2d", "3d"]) test(`Map buttons toggles repeatable on-map controls in ${mode}`, async () => {
 	await explorer(`/explorer?m=${mode}&d=9000&yaw=30&pitch=45`, { explorer: notBuilt },
 		async ({ all, waitFor, window, click, search }) => {
 			await waitFor(() => all(".explorer-notice").length);
 			const options = all(".explorer-toolbar button").find(button => button.textContent === "Options")!;
 			await click(options);
-			const buttons = all('[aria-label="Move the map"] button');
-			expect(buttons.map(b => b.textContent)).toEqual(["Zoom in", "Zoom out", "Turn left", "Turn right", "Tilt up", "Tilt down"].slice(0, mode === "3d" ? 6 : 2));
+			const toggle = all(".explorer-toolbar button").find(button => button.textContent === "Map buttons")!;
+			expect(toggle.getAttribute("aria-pressed")).toBe("false");
+			expect(all('[aria-label="Move the map"]')).toHaveLength(0);
+			await click(toggle);
+			expect(options.getAttribute("aria-expanded")).toBe("false");
+			expect(window.localStorage.getItem("eddington.explorer.mapButtons")).toBe("true");
+			const buttons = all('.explorer-stage [aria-label="Move the map"] button');
+			for (const b of buttons) expect(b.getAttribute("title")).toBe(b.getAttribute("aria-label"));
+			expect(buttons.map(b => b.getAttribute("aria-label"))).toEqual(["Zoom in", "Zoom out", "Turn left", "Turn right", "Tilt up", "Tilt down"].slice(0, mode === "3d" ? 6 : 2));
 			const press = (type: string) => act(async () => {
 				buttons[0].dispatchEvent(new window.PointerEvent(type, { isPrimary: true, bubbles: true, pointerId: 3, button: 0 }) as unknown as Event);
 			});
@@ -1195,8 +1202,11 @@ for (const mode of ["2d", "3d"]) test(`Options offers repeatable camera buttons 
 			await act(async () => { await Bun.sleep(630); });
 			await press("pointerup");
 			await waitFor(() => Number(search().d) < 7200);
-			expect(options.getAttribute("aria-expanded")).toBe("true");
+			expect(options.getAttribute("aria-expanded")).toBe("false");
 			await click(buttons[1]);
-			expect(options.getAttribute("aria-expanded")).toBe("true");
+			await click(options);
+			await click(toggle);
+			expect(window.localStorage.getItem("eddington.explorer.mapButtons")).toBe("false");
+			expect(all('[aria-label="Move the map"]')).toHaveLength(0);
 		});
 });

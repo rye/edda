@@ -11,7 +11,7 @@ const pointer: readonly (readonly [string, string])[] = [
 const touch: readonly (readonly [string, string])[] = [
 	["Finger or pen", "Drag to pan, flick to glide, touch to stop"],
 	["Two fingers side by side", "Slide up toward the horizon or down toward overhead in 3D. In 2D, pan."],
-	["Options", "Tap or hold a button to zoom, turn or tilt."],
+	["Map buttons", "Turn on in Options. Tap or hold a button to zoom, turn or tilt."],
 	["Pinch", "Zoom around the midpoint"],
 	["Twist", "Turn around the midpoint in 3D"],
 	["Tap", "Select a system or open a cell"],

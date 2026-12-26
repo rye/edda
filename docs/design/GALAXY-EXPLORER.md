@@ -629,8 +629,9 @@ states when the scan started and completed, and the explorer shows it.
   an overhead view. In 2D this pans. Otherwise the midpoint pans, a pinch
   zooms and a twist turns in 3D, all around the same point. Near the horizon
   the map limits movement as the plane falls out of reach. Sustained changes
-  can switch between tilt and pinch or twist without lifting. In **Options**,
-  tap or hold a button to zoom in either view or to turn and tilt in 3D.
+  can switch between tilt and pinch or twist without lifting. Turn on **Map buttons**
+  in **Options** to zoom in either view or turn and tilt in 3D with a single
+  pointer. Hold a button to repeat. The browser remembers this setting.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
   targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the

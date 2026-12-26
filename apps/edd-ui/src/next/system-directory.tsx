@@ -60,13 +60,20 @@ const DirectoryContext = createContext<{
 	remember: (row: DirectorySystem) => void;
 }>({ available: false, remember: () => {} });
 
-function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>) {
+/** The server refuses at once when it already reads as much as it can, so a wait helps: 0.4 s, then twice as long each time. */
+const busyRetries = 4;
+export const busyDelay = (failures: number) => 400 * 2 ** failures;
+
+function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>, record = false) {
 	const { revision, token, onRefused } = useContext(sessionContext);
 	const query = useQuery({
 		queryKey: ["system-directory", revision, path],
 		enabled: path !== undefined,
 		queryFn: ({ signal }) => read(signal, token),
-		retry: false,
+		retry: (failures, error) => record && error instanceof FeedHttpError && error.status === 503 && failures < busyRetries,
+		retryDelay: busyDelay,
+		// Whoever goes back into a system finds it there.
+		...record && { staleTime: 300_000, gcTime: 300_000 },
 	});
 	const refused = query.error instanceof ReaderRefused;
 	useEffect(() => {
@@ -119,7 +126,7 @@ export function useSystemSelection() {
 
 export function useSystemRecord(address?: string) {
 	const path = address ? `/v1/galaxy/system/${address}` : undefined;
-	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token));
+	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token), true);
 }
 
 type Position3 = { x?: number; y?: number; z?: number };

@@ -264,7 +264,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			commit();
 		} else if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
 	}, [cancelFlight, cancelReplay, commit]);
-	const fly = useCallback((to: Camera, around?: string) => {
+	const fly = useCallback((to: Camera, around?: string, ms = flyDurationMs) => {
 		cancelReplay();
 		cancelFlight();
 		const from = cameraRef.current;
@@ -275,7 +275,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 		orbitAddress.current = around;
 		const start = performance.now();
-		const duration = around ? orbitApproachMs : flyDurationMs;
+		const duration = around ? orbitApproachMs : ms;
 		let arrived = false;
 		const tick = (now: number) => {
 			const elapsed = Math.max(0, now - start);
@@ -450,11 +450,11 @@ function Explorer({ coverage, explorer, credentials }: {
 		flown.current = address;
 		focusSelection(address, selectedPosition, true);
 	}, [address, selectedPosition?.x, selectedPosition?.y, selectedPosition?.z, focusSelection]);
-	const selectAddress = useCallback((next: string, position: Vec3, travel: boolean) => {
+	const selectAddress = useCallback((next: string, position: Vec3, travel: boolean, replace = false) => {
 		setPicked({ address: next, position });
 		flown.current = next;
 		const search = locationRef.current.search as Record<string, unknown>;
-		void router.navigate({ to: "/explorer", search: { ...search, system: next } });
+		void router.navigate({ to: "/explorer", search: { ...search, system: next }, replace });
 		focusSelection(next, position, travel);
 	}, [focusSelection, router]);
 	const openCell = useCallback((layerOf: CellLayer, index: number, cellSource: string, observed?: string) => {
@@ -505,8 +505,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [cancelReplay, cancelFlight, commit]);
 	const orrery = useOrrery({
 		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
-		camera, cameraRef, settled, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
-		flyTo: useCallback((star: Vec3) => fly(cameraAt(cameraRef.current, star, minDistance)), [fly]),
+		camera, cameraRef, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
+		flyTo: useCallback((star: Vec3, ms?: number) => fly(cameraAt(cameraRef.current, star, minDistance), undefined, ms), [fly]),
+		starAt: useCallback((pixel: ScreenPoint) => source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, 24) ?? undefined : undefined, [source, frame, viewport]),
+		choose: useCallback(({ address, position }: { address: string; position: Vec3 }) => selectAddress(address, position, false, true), [selectAddress]),
 		focusMap: useCallback(() => canvasRef.current?.focus({ preventScroll: true }), []),
 	});
 	const { zoom: zoomInto, open: openOrrery } = orrery;

@@ -65,6 +65,73 @@ export const showcase: OrreryRecord = {
 	],
 };
 
+/** Planets from very close to very far, in the proportions of such systems: the farthest is 75 times as far out as the nearest. */
+export const wide: OrreryRecord = {
+	address: "36028797018964004", name: "Larkspur Reach", body_count: 14,
+	bodies: [
+		{
+			body_id: 0, name: "Larkspur Reach", kind: "star", class: "G", subclass: 1, luminosity: "V", main_star: true, radius_km: 712_000, arrival_ls: 0,
+			temperature_k: 5_830, axial_tilt_deg: 6, scanned_at: scanned,
+		},
+		body(1, 0, "Larkspur Reach 1", "metal_rich", 2_510, 1, [0.4, 0.19, 6.5, 40, 25, 200], { landable: true, temperature_k: 452, gravity_g: 0.41 }),
+		body(2, 0, "Larkspur Reach 2", "high_metal_content", 5_900, 1, [0.74, 0.01, 3.1, 70, 50, 320], { atmosphere: "carbon_dioxide", temperature_k: 701, gravity_g: 0.88 }),
+		body(3, 0, "Larkspur Reach 3", "earth_like", 6_290, 1, [1.04, 0.02, 0, 0, 100, 95], { atmosphere: "earth_like", temperature_k: 284, gravity_g: 0.97, axial_tilt_deg: 22 }),
+		body(4, 3, "Larkspur Reach 3 a", "rocky", 1_690, 3e-6, [0.0026, 0.05, 5, 120, 310, 130], { arrival_ls: 519, landable: true, temperature_k: 252, gravity_g: 0.16 }),
+		body(5, 0, "Larkspur Reach 4", "rocky", 3_320, 1, [1.57, 0.09, 1.9, 50, 285, 20], { landable: true, temperature_k: 214, gravity_g: 0.37 }),
+		body(6, 0, "Larkspur Reach 5", "gas_giant_class_1", 70_600, 1, [5.4, 0.05, 1.3, 100, 270, 35], { temperature_k: 128, gravity_g: 2.5, axial_tilt_deg: 3 }),
+		body(7, 6, "Larkspur Reach 5 a", "rocky", 1_810, giant, [0.0028, 0.004, 0.1, 0, 0, 40], { arrival_ls: 2_694, landable: true, temperature_k: 131, gravity_g: 0.18, volcanism: "silicate_vapor_geysers" }),
+		body(8, 6, "Larkspur Reach 5 b", "icy", 1_570, giant, [0.0046, 0.01, 0.5, 10, 0, 170], { arrival_ls: 2_695, landable: true, temperature_k: 108, gravity_g: 0.13 }),
+		body(9, 6, "Larkspur Reach 5 c", "icy", 2_640, giant, [0.0073, 0.002, 0.2, 60, 0, 290], { arrival_ls: 2_695, landable: true, temperature_k: 112, gravity_g: 0.15 }),
+		body(10, 6, "Larkspur Reach 5 d", "rocky_ice", 2_390, giant, [0.0129, 0.007, 0.3, 90, 0, 235], { arrival_ls: 2_696, landable: true, temperature_k: 119, gravity_g: 0.12 }),
+		body(11, 0, "Larkspur Reach 6", "gas_giant_class_3", 57_900, 1, [9.9, 0.05, 2.4, 113, 340, 250], {
+			temperature_k: 97, gravity_g: 1.1, axial_tilt_deg: 26, rings: [ring(1, "Larkspur Reach 6 A Ring", "icy", 76_000, 117_000), ring(2, "Larkspur Reach 6 B Ring", "icy", 122_000, 138_000)],
+		}),
+		body(12, 0, "Larkspur Reach 7", "water_giant", 25_900, 1, [19.8, 0.04, 0.8, 74, 97, 140], { temperature_k: 61, gravity_g: 0.9, axial_tilt_deg: 82 }),
+		body(13, 0, "Larkspur Reach 8", "ice_giant", 24_400, 1, [30.4, 0.01, 1.8, 131, 276, 300], { temperature_k: 58, gravity_g: 1.1, axial_tilt_deg: 29 }),
+	],
+	stations: [
+		{ id: "41", name: "Wren Terminal", type: "orbis", arrival_ls: 519, body_id: 3 },
+		{ id: "42", name: "Saltmarsh Hub", type: "planetary_port", arrival_ls: 519, body_id: 4 },
+		{ id: "43", name: "Pipit Landing", type: "outpost", arrival_ls: 2_694, body_id: 6 },
+	],
+};
+
+/** Seven planets, all much closer to a small star than the nearest of a usual one. */
+export const compact: OrreryRecord = {
+	address: "36028797018964005", name: "Ember Hollow", body_count: 8,
+	bodies: [
+		{
+			body_id: 0, name: "Ember Hollow", kind: "star", class: "M", subclass: 8, luminosity: "V", main_star: true, radius_km: 84_000, arrival_ls: 0,
+			temperature_k: 2_570, axial_tilt_deg: 2, scanned_at: scanned,
+		},
+		...([[7_100, 0.0117, 210], [7_000, 0.0161, 35], [5_050, 0.0226, 120], [5_830, 0.0297, 300], [6_640, 0.0391, 170], [7_200, 0.0476, 75], [4_860, 0.0628, 250]] as const).map(([radius, axis, anomaly], place) =>
+			body(place + 1, 0, `Ember Hollow ${place + 1}`, ["metal_rich", "rocky", "high_metal_content", "water_world", "rocky", "rocky_ice", "icy"][place]!, radius, 0.09, [axis, 0.007, 0.2 * place, 30 * place, 50 * place, anomaly],
+				{ landable: ![3].includes(place), temperature_k: 395 - 37 * place, gravity_g: 0.8 })),
+	],
+};
+
+/** Two stars so far apart that the planets of each are lost beside their orbits. */
+export const apart: OrreryRecord = {
+	address: "36028797018964006", name: "Farther Shore", body_count: 8,
+	bodies: [
+		{ body_id: 0, kind: "barycenter" },
+		{
+			body_id: 1, parent_id: 0, name: "Farther Shore A", kind: "star", class: "F", subclass: 7, luminosity: "V", main_star: true, radius_km: 850_000, arrival_ls: 0,
+			temperature_k: 6_300, scanned_at: scanned, ...around(1.9, [410, 0.3, 20, 40, 110, 160]),
+		},
+		{
+			body_id: 2, parent_id: 0, name: "Farther Shore B", kind: "star", class: "K", subclass: 5, luminosity: "V", radius_km: 498_000, arrival_ls: 780_000,
+			temperature_k: 4_390, scanned_at: scanned, ...around(1.9, [640, 0.3, 20, 40, 290, 160]), orbital_period_days: 365.25 * Math.sqrt(410 ** 3 / 1.9),
+		},
+		body(3, 1, "Farther Shore A 1", "rocky", 3_900, 1.2, [0.6, 0.03, 2, 10, 60, 30], { landable: true }),
+		body(4, 1, "Farther Shore A 2", "water_world", 6_800, 1.2, [1.4, 0.05, -1, 80, 20, 150], { atmosphere: "nitrogen" }),
+		body(5, 1, "Farther Shore A 3", "gas_giant_class_2", 73_000, 1.2, [3.3, 0.08, 3, 200, 90, 260], { axial_tilt_deg: 18, rings: [ring(1, "Farther Shore A 3 A Ring", "rocky", 95_000, 150_000)] }),
+		body(6, 1, "Farther Shore A 4", "icy", 5_200, 1.2, [6.1, 0.06, 1, 300, 10, 340], { landable: true }),
+		body(7, 2, "Farther Shore B 1", "high_metal_content", 4_700, 0.7, [0.3, 0.02, 1, 30, 40, 80], { landable: true }),
+		body(8, 2, "Farther Shore B 2", "gas_giant_class_1", 66_000, 0.7, [2.2, 0.04, 2, 130, 70, 200]),
+	],
+};
+
 /** Two stars that circle each other closely, a white dwarf farther out, and planets around one, two or three of them. */
 export const binary: OrreryRecord = {
 	address: "36028797018964002", name: "Twin Lantern", body_count: 10,

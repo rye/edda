@@ -14,6 +14,8 @@ export type LabelRequest = {
 	below?: number;
 	/** How wide the name alone is, for a place without room for the rest. */
 	nameWidth?: number;
+	/** Whether what is below the name must not be left out. */
+	together?: boolean;
 	/** The highest chooses first. */
 	weight: number;
 	/** Shown even if there is no free place, such as for the selected body. */
@@ -35,6 +37,18 @@ export type Label = {
 const slots = [1, 1.9, 3.2].flatMap(reach => ([[1, -1], [1, 1], [-1, -1], [-1, 1]] as const).map(([side, rise]) => ({ side, rise, reach })));
 const arm = 11;
 const space = 3;
+
+/** A circle on the screen that a label must stay off. */
+export type Round = { id: number; x: number; y: number; radius: number };
+
+/** Whether the leader line passes over a circle, or the text is closer to that than to its own body. */
+function confusing({ line: [x0, y0, x1, y1], box }: Label, own: number, { x, y, radius }: Round) {
+	const [dx, dy] = [x1 - x0, y1 - y0];
+	const along = Math.min(1, Math.max(0, ((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy)));
+	const crossing = Math.hypot(x - x0 - dx * along, y - y0 - dy * along) < radius + 2;
+	const away = Math.hypot(Math.max(box.left - x, 0, x - box.right), Math.max(box.top - y, 0, y - box.bottom)) - radius;
+	return (crossing ? cost.crossing : 0) + (away < own ? cost.nearer * (1 - Math.max(0, away) / own) : 0);
+}
 
 const overlap = (a: Box, b: Box) => a.left < b.right + space && b.left < a.right + space && a.top < b.bottom + space && b.top < a.bottom + space;
 
@@ -87,17 +101,17 @@ function labelAt({ id, x, y, radius, width, height, below = 0, nameWidth = width
 }
 
 /** What a place costs besides the lines in it: each slot is a little worse than the one before. */
-const cost = { slot: 0.35, nameOnly: 2.5, change: 5 };
+const cost = { slot: 0.35, nameOnly: 2.5, change: 5, crossing: 9, nearer: 6 };
 
 /**
  * Places labels inside `bounds`, with as few `traces` in them as possible. A label
  * stays in the slot that it had in `previous` unless another one is much better, so
  * names don't jump about. Where the rest has no room, there is only the name.
  */
-export function placeLabels(requests: readonly LabelRequest[], bounds: Box, { previous, traces, most = 60 }: { previous?: ReadonlyMap<number, number>; traces?: Traces; most?: number } = {}): Label[] {
+export function placeLabels(requests: readonly LabelRequest[], bounds: Box, { previous, traces, most = 60, bodies: rounds = requests }: { previous?: ReadonlyMap<number, number>; traces?: Traces; most?: number; bodies?: readonly Round[] } = {}): Label[] {
 	const placed: Label[] = [];
 	const taken: Box[] = [];
-	const bodies = requests.map(({ id, x, y, radius }) => ({ id, box: { left: x - radius, right: x + radius, top: y - radius, bottom: y + radius } }));
+	const bodies = rounds.map(({ id, x, y, radius }) => ({ id, box: { left: x - radius, right: x + radius, top: y - radius, bottom: y + radius } }));
 	const inside = (box: Box) => box.left >= bounds.left && box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom;
 	const sorted = [...requests].sort((a, b) => Number(b.always ?? false) - Number(a.always ?? false) || b.weight - a.weight || a.id - b.id);
 	for (const request of sorted) {
@@ -106,12 +120,14 @@ export function placeLabels(requests: readonly LabelRequest[], bounds: Box, { pr
 		const kept = previous?.get(request.id);
 		let label: Label | undefined;
 		let least = Infinity;
-		for (const full of request.below ? [true, false] : [true]) for (let slot = 0; slot < slots.length; slot++) {
+		for (const full of request.below && !request.together ? [true, false] : [true]) for (let slot = 0; slot < slots.length; slot++) {
 			const price = slot * cost.slot + (full ? 0 : cost.nameOnly) + (kept === undefined || slot === kept ? 0 : cost.change);
 			if (price >= least) continue;
 			const next = labelAt(request, slot, full);
 			if (!inside(next.box) || taken.some(other => overlap(next.box, other)) || bodies.some(other => other.id !== request.id && overlap(next.box, other.box))) continue;
-			const sum = price + (traces?.in(next.box) ?? 0);
+			const [x0, y0, x1, y1] = next.line;
+			let sum = price + (traces?.in(next.box) ?? 0);
+			for (const other of rounds) if (other.id !== request.id && Math.abs(other.x - request.x) < 400) sum += confusing(next, Math.hypot(x1 - x0, y1 - y0), other);
 			if (sum < least) [label, least] = [next, sum];
 		}
 		if (!label && request.always) label = slots.map((_, slot) => labelAt(request, slot)).find(({ box }) => inside(box));

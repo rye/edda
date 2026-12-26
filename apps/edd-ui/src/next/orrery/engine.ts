@@ -6,26 +6,33 @@
  * keep up with the real time.
  */
 import { clamp, clampPitch, normalizeYaw, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
-import { add, flight, minus, none, pan, pointAt, refocus, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
+import { add, flight, minus, none, pan, pointAt, refocus, tanHalf, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { held } from "./held";
-import { approachFactor, leaveFactor, mixAt } from "./handoff";
+import { auPerLy, leaveFactor, mixAt } from "./handoff";
 import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
 import type { Chart } from "./map-layout";
 import { Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, stillMotion, usualOptions, type Clock, type Options } from "./settings";
-import { hostOf, type SystemModel } from "./system";
+import type { Frame } from "./sizes";
+import { hostOf, lightSecondsPerAu, type SystemModel } from "./system";
 
 /** Part of the canvas that panels cover, in CSS pixels. */
 export type Insets = { left: number; top: number; right: number; bottom: number };
-/** The way from or to the galaxy map: how far along, and where that map shows the star. */
-export type Approach = { share: number; star?: ScreenPoint };
+/** The way from or to the galaxy map: how far along, how far away the system is there in astronomical units, and where that map shows the star. */
+export type Approach = { share: number; distance?: (end: number) => number; star?: ScreenPoint };
 /** What to multiply places on the flat map by, and then to move them by, for their pixels on the canvas. */
 export type MapView = { x: number; y: number; zoom: number };
 export type Report = {
 	/** The size of a cell of the grid, in light-seconds. */
 	cell: number;
+	/** A length for the bar of the scale, if there is one: it is in light-years as long as that is a good unit. */
+	bar?: { value: number; unit: "ly" | "ls"; pixels: number };
+	/** Whether the body in the middle has its real size. */
+	real: boolean;
+	/** Stars and planets that a view of most of the system leaves out. */
+	outside: number;
 	clock: Clock;
 };
 export type Events = {
@@ -51,6 +58,19 @@ const labelFade = 4;
 const earlyLabels = 4;
 const doubleClickMs = 350;
 
+/** The pixels of a star as long as nobody knows what is around it. */
+const unknownStar = 10;
+const longestBar = 110;
+/** A round length for the bar of the scale, from the pixels of an astronomical unit. */
+export function barOf(scale: number): Report["bar"] {
+	const [ly, ls] = [longestBar / scale / auPerLy, longestBar / scale * lightSecondsPerAu];
+	const unit = ly >= 0.01 ? "ly" : "ls";
+	const most = unit === "ly" ? ly : ls;
+	const power = 10 ** Math.floor(Math.log10(most));
+	const value = [5, 2, 1].map(step => step * power).find(value => value <= most) ?? power;
+	return { value, unit, pixels: value / most * longestBar };
+}
+
 export class Engine {
 	private renderer: Renderer | undefined;
 	private readonly ink: CanvasRenderingContext2D | null;
@@ -67,13 +87,17 @@ export class Engine {
 	private hovered = -1;
 	private approach: Approach = { share: 1 };
 	private flight: { path: Flight; start: number } | undefined;
-	private morph = { from: 1, to: 1, start: 0 };
-	private squeeze = 1;
+	private morph = { from: 0, to: 0, start: 0 };
+	private squeeze = 0;
+	/** What the first view of the system is. */
+	private start: Frame = { focus: 0, limit: Infinity };
 	private appeared = 0;
 	/** From 0 for the flat map to 1 for the orrery. */
 	private open = { now: 1, to: 1 };
+	/** Whether there is more than a name. */
+	private known = false;
 	/** The direction at the system's end of the way from or to the galaxy map. */
-	private end = { yaw: 0, pitch: 30 };
+	private slope = { yaw: 0, pitch: 30 };
 	/** Where the only star that was known had been drawn, before the system arrived. */
 	private arrival: { spots: Spots; start: number } | undefined;
 	private map: { chart: Chart; view: MapView } | undefined;
@@ -133,8 +157,9 @@ export class Engine {
 
 	// What to show.
 
-	/** `more` says that this is the system whose star shows already. */
-	setSystem(model: SystemModel, more = false) {
+	/** `known` is false for a system of which only the star's name is there, and `more` says that its star shows already. */
+	setSystem(model: SystemModel, known = true, more = false) {
+		this.known = known;
 		const before = more && this.approach.share > 0 && this.view ? this.scene : undefined;
 		this.scene = new Scene(model);
 		const main = model.order[0];
@@ -148,6 +173,7 @@ export class Engine {
 		this.morph = { from: this.squeeze, to: this.squeeze, start: 0 };
 		this.scene.compress(this.squeeze);
 		this.scene.move(this.clock.time);
+		this.start = this.scene.frame(this.home, this.free);
 		this.selected = this.hovered = -1;
 		this.flight = undefined;
 		this.labels = [];
@@ -155,7 +181,7 @@ export class Engine {
 		this.fades.clear();
 		this.widths.clear();
 		this.appeared = stillMotion() ? appearMs : 0;
-		this.camera = { ...this.camera, focus: this.home, offset: none, distance: this.whole };
+		this.camera = { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole };
 		this.draw();
 	}
 
@@ -166,9 +192,16 @@ export class Engine {
 			this.morph = { from: this.squeeze, to: options.compressed ? 1 : 0, start: performance.now() };
 			if (this.scene) {
 				// Look at the same thing in the other scale.
-				const to = options.compressed ? this.scene.compressed : this.scene.real;
-				const by = to.extent[this.camera.focus]! / Math.max(1e-30, this.scene.layout.extent[this.camera.focus]!);
-				if (this.camera.focus !== this.home) this.fly({ ...this.camera, offset: none, distance: this.camera.distance * by }, morphMs);
+				const { focus, distance } = this.camera;
+				const before = focus === this.start.focus || focus === this.home;
+				const { extent } = this.scene.layout;
+				this.scene.compress(this.morph.to);
+				this.scene.move(this.clock.time);
+				this.start = this.scene.frame(this.home, this.free);
+				const to = before ? { focus: this.start.focus, distance: this.whole } : { focus, distance: distance * this.scene.layout.extent[focus]! / Math.max(1e-30, extent[focus]!) };
+				this.scene.compress(this.squeeze);
+				this.scene.move(this.clock.time);
+				this.fly({ ...this.camera, ...to, offset: none }, morphMs, true);
 			}
 		}
 		this.draw();
@@ -181,25 +214,29 @@ export class Engine {
 	}
 
 	resize(viewport: Viewport, ratio: number) {
+		this.ratio = ratio;
+		this.refit(() => { this.viewport = viewport; });
+	}
+
+	/** Changes the room for the view, which goes on showing the whole system if it did. */
+	private refit(change: () => void) {
 		const { fitted } = this;
-		[this.viewport, this.ratio] = [viewport, ratio];
-		if (fitted) this.camera = { ...this.camera, distance: this.whole };
+		change();
+		if (this.scene) this.start = this.scene.frame(this.home, this.free);
+		if (fitted) this.camera = { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole };
 		this.draw();
 	}
 
-	/** Whether the view is of the whole system, and nobody has changed it. */
+	/** Whether this is the first view of the system, and nobody has changed it. */
 	private get fitted() {
-		return !!this.scene && !this.flight && this.camera.focus === this.home && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
+		return !!this.scene && !this.flight && this.camera.focus === this.start.focus && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
 	}
 
 	/** Moves what is in the middle out from under the panels. */
 	setInsets(insets: Insets) {
 		const { left, top, right, bottom } = this.insets;
 		if (left === insets.left && top === insets.top && right === insets.right && bottom === insets.bottom) return;
-		const fitted = this.fitted;
-		this.insets = insets;
-		if (fitted) this.camera = { ...this.camera, distance: this.whole };
-		this.draw();
+		this.refit(() => { this.insets = insets; });
 	}
 
 	/** Moves the bodies to their places on the flat map, or back onto their orbits. */
@@ -238,24 +275,24 @@ export class Engine {
 		else if (scene && approach.share < 1 && this.approach.share === 1) {
 			// Leave from wherever the camera is.
 			const { focus, distance, offset } = this.camera;
-			this.leaving = { distance, offset: refocus({ ...this.camera, offset }, this.home, scene.placeOf(focus) ?? none, scene.placeOf(this.home) ?? none).offset };
+			this.leaving = { distance, offset: refocus({ ...this.camera, offset }, this.start.focus, scene.placeOf(focus) ?? none, scene.placeOf(this.start.focus) ?? none).offset };
 		}
-		if (direction && this.approach.share === 1 && approach.share < 1) this.end = { yaw: this.camera.yaw, pitch: this.camera.pitch };
-		else if (direction && this.approach.share === 0) this.end = { yaw: direction.yaw, pitch: this.slant };
+		if (direction && this.approach.share === 1 && approach.share < 1) this.slope = { yaw: this.camera.yaw, pitch: this.camera.pitch };
+		else if (direction && this.approach.share === 0) this.slope = { yaw: direction.yaw, pitch: this.slant };
 		if (scene && approach.share === 1 && this.approach.share < 1) {
-			this.camera = { ...this.camera, focus: this.home, offset: this.leaving?.offset ?? none, distance: this.leaving?.distance ?? this.whole };
+			this.camera = { ...this.camera, focus: this.start.focus, offset: this.leaving?.offset ?? none, distance: this.leaving?.distance ?? this.whole };
 			this.leaving = undefined;
 		}
 		this.approach = approach;
 		if (direction) {
 			// The galaxy map can be seen from straight above, but a system is best seen at a slant.
-			const by = mixAt(approach.share, 1).turn;
-			const yaw = ((this.end.yaw - direction.yaw) % 360 + 540) % 360 - 180;
-			this.camera = { ...this.camera, yaw: normalizeYaw(direction.yaw + yaw * by), pitch: direction.pitch + (this.end.pitch - direction.pitch) * by };
-		} else if (approach.share === 1 && this.approach.share < 1 && this.approach.share > 0) this.camera = { ...this.camera, ...this.end };
+			const by = mixAt(approach.share).turn;
+			const yaw = ((this.slope.yaw - direction.yaw) % 360 + 540) % 360 - 180;
+			this.camera = { ...this.camera, yaw: normalizeYaw(direction.yaw + yaw * by), pitch: direction.pitch + (this.slope.pitch - direction.pitch) * by };
+		} else if (approach.share === 1 && this.approach.share < 1 && this.approach.share > 0) this.camera = { ...this.camera, ...this.slope };
 		if (approach.share < 1) {
 			this.flight = undefined;
-			this.camera = { ...this.camera, focus: this.home, offset: none };
+			this.camera = { ...this.camera, focus: this.start.focus, offset: none };
 		}
 		this.draw();
 	}
@@ -302,7 +339,7 @@ export class Engine {
 	visit(index: number, near = false) {
 		const { scene } = this;
 		if (!scene) return;
-		if (index < 0) return this.fly({ ...this.camera, focus: this.home, offset: none, distance: this.whole });
+		if (index < 0) return this.fly({ ...this.camera, focus: this.home, offset: none, distance: this.everything }, undefined, true);
 		const anchor = scene.anchorOf(index);
 		// Nobody knows where it is: show all of its orbit.
 		const node = scene.model.orrery.nodes[index]!;
@@ -328,22 +365,35 @@ export class Engine {
 		return { x: left + free.width / 2, y: top + free.height / 2 };
 	}
 
-	/** The distance of a view of the whole system from the current direction. */
-	private get whole() {
+	/** The distance of a frame from the current direction. */
+	private framed(frame: Frame) {
 		// The focal length belongs to the whole canvas, so a covered part of it needs a larger distance.
-		return this.scene ? this.scene.tight(this.camera, this.free) * this.viewport.height / this.free.height : 1;
+		return this.scene ? this.scene.tight(this.camera, this.free, frame) * this.viewport.height / this.free.height : 1;
+	}
+	/** The distance of the first view of the system, and of a view of all of it. */
+	private get whole() {
+		return this.framed(this.start);
+	}
+	private get everything() {
+		return this.framed({ focus: this.home, limit: Infinity });
+	}
+
+	/** How far away the system is at its end of the way from the galaxy map, or undefined while nobody knows what is in it. */
+	get end() {
+		return this.known ? this.leaving?.distance ?? this.whole : undefined;
 	}
 
 	/** Farther than this, the system is left. The same from all directions, so that turning never leaves it. */
 	private get farthest() {
-		return this.scene ? Math.max(this.whole, this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height) * leaveFactor : 1;
+		return this.scene ? Math.max(this.everything, this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height) * leaveFactor : 1;
 	}
 
-	private fly(to: OrreryCamera, duration?: number) {
+	/** `exact` says that the distance allows for the panels already. */
+	private fly(to: OrreryCamera, duration?: number, exact = false) {
 		const { scene } = this;
 		if (!scene) return;
 		const from = refocus(this.camera, to.focus, scene.placeOf(this.camera.focus) ?? none, scene.placeOf(to.focus) ?? none);
-		to = { ...to, distance: Math.max(to.distance * (to.focus === this.home && to.distance === this.whole ? 1 : this.viewport.height / this.free.height), scene.nearest(to.focus)) };
+		to = { ...to, distance: Math.max(to.distance * (exact ? 1 : this.viewport.height / this.free.height), scene.nearest(to.focus)) };
 		if (stillMotion()) this.camera = to;
 		else {
 			const path = flight(from, to);
@@ -533,12 +583,13 @@ export class Engine {
 		}
 		const { share, star } = this.approach;
 		const { whole } = this;
-		const mix = mixAt(share, this.leaving?.distance ?? whole, whole * approachFactor);
+		const mix = mixAt(share);
 		let { camera } = this;
 		if (share < 1) {
 			// The main star stays on that of the galaxy map as long as one can see it, even if the middle is next to it.
-			const main = scene.placeOf(scene.model.order[0] ?? this.home) ?? none, home = scene.placeOf(this.home) ?? none;
-			camera = { ...camera, distance: mix.distance, offset: add(times(this.leaving?.offset ?? none, mix.aside), times(minus(main, home), 1 - mix.aside)) };
+			const main = scene.placeOf(scene.model.order[0] ?? this.home) ?? none, home = scene.placeOf(camera.focus) ?? none;
+			const end = this.leaving?.distance ?? whole;
+			camera = { ...camera, distance: this.approach.distance?.(end) ?? end, offset: add(times(this.leaving?.offset ?? none, mix.aside), times(minus(main, home), 1 - mix.aside)) };
 		}
 		const center = this.center;
 		const settling = share < 1 || stillMotion() ? 1 : 1 - Math.exp(-Math.min(elapsed, 50) / 110);
@@ -552,7 +603,10 @@ export class Engine {
 			const by = clamp((share - 0.85) / 0.15, 0, 1) ** 2;
 			middle = { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
 		}
-		let view = scene.view(camera, this.viewport, middle, mix.grown);
+		// On the way the star has the size that it ends up with, rather than one that shrinks again to make room for its planets.
+		const focal = this.viewport.height / 2 / tanHalf;
+		const most = share === 1 ? Infinity : this.known ? scene.starPixels(focal / whole, this.viewport) : unknownStar;
+		let view = scene.view(camera, this.viewport, middle, mix.grown, most);
 		// On the way to the galaxy the bodies leave the map for their orbits.
 		const spots = this.open.now < 1 ? this.spotsOf(scene) : undefined;
 		const eased = this.open.now * this.open.now * (3 - 2 * this.open.now);
@@ -574,7 +628,8 @@ export class Engine {
 		const drawn = renderer.draw({
 			scene, camera, view, viewport: this.viewport, ratio: this.ratio, time: clock.time,
 			backdrop: mix.backdrop * (1 - flat), star: mix.star, grown: mix.grown, detail, flat: { share: flat, spots },
-			grid: this.options.grid, measured: this.squeeze < 0.02, stalks: this.options.stalks,
+			// Beside a body, the grid would be in front of what somebody came for.
+			grid: this.options.grid ? 0.3 + 0.55 * clamp(1 + Math.log10(view.distance / whole) / 1.5, 0, 1) : 0, measured: this.squeeze < 0.02, stalks: this.options.stalks,
 			plane: ground[2] - scene.middle(camera)[2], selected: this.selected, hovered: this.hovered,
 		});
 		if (!drawn) {
@@ -583,12 +638,23 @@ export class Engine {
 			return;
 		}
 		if (this.write(scene, view, detail * Math.max(0, 1 - 4 * flat), elapsed, share === 1 && arrived === 1)) moving = true;
-		if (now - this.reported > reportMs || !moving) {
+		if (share < 1 || now - this.reported > reportMs || !moving) {
 			this.reported = now;
-			this.events.report({ cell: gridCell(view.distance).ls * 10, clock: { ...clock } });
+			this.events.report(this.reportOf(scene, camera, view));
 		}
 		if (moving) this.draw();
 		else if (clock.playing && flat < 1) this.timer = window.setTimeout(() => this.draw(), idleMs);
+	}
+
+	private reportOf(scene: Scene, { focus, distance }: OrreryCamera, view: Lens): Report {
+		const { left, top, right, bottom } = this.insets;
+		const wide = this.approach.share === 1 && !this.flight && (focus === this.start.focus || focus === this.home) && distance > this.whole * 0.7;
+		return {
+			cell: gridCell(distance).ls * 10, clock: { ...this.clock },
+			bar: this.squeeze < 0.001 ? barOf(view.focal / distance) : undefined,
+			real: scene.enlargement(focus) < 1.02,
+			outside: wide ? scene.outside({ left, top, right: this.viewport.width - right, bottom: this.viewport.height - bottom }) : 0,
+		};
 	}
 
 	/** Gets the graphics card ready while nobody sees it, so that the way into the system doesn't start with a pause. */
@@ -596,11 +662,19 @@ export class Engine {
 		if (this.warmed === scene) return;
 		this.warmed = scene;
 		scene.move(this.clock.time);
-		const camera = { ...this.camera, focus: this.home, offset: none, distance: this.whole };
+		const camera = { ...this.camera, focus: this.start.focus, offset: none, distance: this.whole };
 		renderer.draw({
 			scene, camera, view: scene.view(camera, this.viewport, this.center), viewport: this.viewport, ratio: this.ratio, time: this.clock.time,
-			backdrop: 1, star: 1, grown: 1, detail: 1, grid: true, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
+			backdrop: 1, star: 1, grown: 1, detail: 1, grid: 1, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
 		});
+	}
+
+	/** Where names must not be: on bodies, nor on the brightest light around a star. */
+	private drawnBodies(scene: Scene) {
+		const { screen, pixels, visible } = scene.shown;
+		return scene.model.order.filter(index => pixels[index]! > 0 && visible[index]! > 0.05).map(index => ({
+			id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: scene.model.entries[index]!.kind === "star" ? pixels[index]! * 1.7 + 4 : pixels[index]!,
+		}));
 	}
 
 	/** Writes names next to their bodies. True while some of them fade. */
@@ -631,21 +705,26 @@ export class Engine {
 		const requests: LabelRequest[] = [];
 		for (const index of order) {
 			const chosen = index === this.selected || index === this.hovered;
-			if (!entries[index]!.name || !(pixels[index]! > 0) || visible[index]! < 0.45 || !options.names && !chosen) continue;
+			if (!entries[index]!.name || !(pixels[index]! > 0) || visible[index]! < 0.9 || !options.names && !chosen) continue;
 			const { body, kind, name, moon, children, stations } = entries[index]!;
 			const notes: string[] = [];
 			if (body.arrival_ls != null && body.arrival_ls > 0 && (!moon || chosen || pixels[index]! > 9)) notes.push(lightSeconds(body.arrival_ls));
-			const hidden = children.filter(child => visible[child]! < 0.45 && entries[child]!.kind !== "barycenter").length;
-			if (kind !== "star" && hidden) notes.push(`+${hidden} ${hidden === 1 ? "moon" : "moons"}`);
+			// A star that stands for a pair also stands for what is too close to both.
+			const { parent, partner } = nodes[index]!;
+			const near = kind === "star" && partner >= 0 && visible[partner]! < 0.9 ? [...children, ...entries[partner]!.children, ...entries[parent]!.children] : children;
+			const hidden = near.filter(child => visible[child]! < 0.9 && nodes[child]!.place !== "unknown" && entries[child]!.kind !== "barycenter");
+			const stars = hidden.filter(child => entries[child]!.kind === "star").length, others = hidden.length - stars;
+			if (stars) notes.push(`+${stars} star${stars === 1 ? "" : "s"}`);
+			if (others) notes.push(`+${others} ${kind === "star" ? "planet" : "moon"}${others === 1 ? "" : "s"}`);
 			if (stations.length && pixels[index]! <= 26 && !chosen) notes.push(`${stations.length} ${stations.length === 1 ? "station" : "stations"}`);
 			const lines = notes.length ? [notes.join("  ")] : [];
 			if (pixels[index]! > 26 || chosen) lines.push(...stations.slice(0, 4).map(({ name }) => `◆ ${name ?? "Unnamed station"}`), ...(stations.length > 4 ? [`and ${stations.length - 4} more`] : []));
 			const shown = nodes[index]!.place === "approximate" ? `${name} ≈` : name;
 			texts.set(index, { name: shown, notes: lines });
 			requests.push({
-				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]! * (pixels[index]! > 3 ? scene.ringed(index) : 1),
+				id: index, x: screen[index * 3]!, y: screen[index * 3 + 1]!, radius: pixels[index]! * (kind === "star" ? 1.4 : pixels[index]! > 3 ? scene.ringed(index) : 1),
 				width: Math.max(measure(shown, "name"), ...lines.map(line => measure(line, "note"))) + 4, height: 17,
-				below: lines.length * 14, nameWidth: measure(shown, "name") + 4,
+				below: lines.length * 14, together: kind === "star" && hidden.length > 0, nameWidth: measure(shown, "name") + 4,
 				weight: (kind === "star" ? 200 : moon ? 0 : 100) + Math.min(90, pixels[index]!) + (index === this.hovered ? 500 : 0), always: index === this.selected,
 			});
 		}
@@ -654,7 +733,7 @@ export class Engine {
 		if (this.traces?.width !== viewport.width || this.traces.height !== viewport.height) this.traces = new Traces(viewport.width, viewport.height);
 		this.traces.clear();
 		scene.trace(view, (x0, y0, x1, y1) => this.traces!.add(x0, y0, x1, y1));
-		this.labels = placeLabels(requests, bounds, { previous: this.slots, traces: this.traces, most: settled ? undefined : earlyLabels });
+		this.labels = placeLabels(requests, bounds, { previous: this.slots, traces: this.traces, bodies: this.drawnBodies(scene), most: settled ? undefined : earlyLabels });
 		this.slots.clear();
 		let fading = false;
 		const now = new Set<number>();

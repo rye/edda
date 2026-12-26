@@ -32,7 +32,8 @@ export type Picture = {
 	detail: number;
 	/** The part of the usual size that stars and their light have at least. */
 	grown: number;
-	grid: boolean;
+	/** How strong its lines are, or 0 for none. */
+	grid: number;
 	/** Whether the grid has a size, which it only does at true scale. */
 	measured: boolean;
 	stalks: boolean;
@@ -327,7 +328,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			}
 			gl.depthMask(false);
 
-			if (options.grid && lines > 0) {
+			if (options.grid > 0 && lines > 0) {
 				// The derivative of a point on the plane is exact in the shader, but its place in a cell only here.
 				const { ls, fine } = gridCell(view.distance);
 				const middle = scene.middle(options.camera);
@@ -341,7 +342,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform2f(grid.at("weight"), 0.75 * fine, 1);
 				gl.uniform2fv(grid.at("origin[0]"), cells.flatMap(cell => [middle[0] / cell % 1, middle[1] / cell % 1]));
 				gl.uniform1f(grid.at("reach"), 3);
-				gl.uniform1f(grid.at("share"), lines);
+				gl.uniform1f(grid.at("share"), lines * options.grid);
 				gl.drawArrays(gl.TRIANGLES, 0, 3);
 			}
 
@@ -350,7 +351,9 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			let count = 0;
 			for (let index = 0; index < nodes.length; index++) {
 				const node = nodes[index]!;
-				const shows = lines && scene.orbitShows(index, view) * lines;
+				// The orbit of what the camera is beside is a straight line through everything, so it steps back.
+				const past = node.semiMajorAxis * layout.orbit[index]! / view.distance;
+				const shows = lines && scene.orbitShows(index, view) * lines * (0.22 + 0.78 / (1 + (past / 12) ** 2));
 				if (shows <= 0.004) continue;
 				const entry = model.entries[index]!;
 				const { axes, eccentricity, parent } = node;
@@ -455,15 +458,15 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			for (const index of scene.stars) {
 				const look = looks[index]!;
 				const radius = pixels[index]!;
-				if (!(radius > 0) || !look.glow) continue;
-				const wide = Math.min(radius * 6 + 46 * grown, radius * 1.4 + 0.42 * viewport.height);
+				if (!(radius > 0) || !look.glow || !shareOf(index)) continue;
+				const wide = Math.min(radius * 7.5 + 12 * grown, radius * 1.4 + 0.42 * viewport.height);
 				if (!onScreen(index, wide)) continue;
 				gl.uniform3f(glow.at("center"), ...at(index));
 				gl.uniform1f(glow.at("size"), wide);
 				gl.uniform1f(glow.at("inner"), Math.min(0.95, radius / wide));
 				gl.uniform1f(glow.at("pixels"), radius);
 				gl.uniform1f(glow.at("seed"), look.seed);
-				gl.uniform3f(glow.at("tint"), ...times(starLook(model.entries[index]!.body.class).air, look.glow * star * 0.95));
+				gl.uniform3f(glow.at("tint"), ...times(starLook(model.entries[index]!.body.class).air, look.glow * shareOf(index) * 0.95));
 				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 			}
 

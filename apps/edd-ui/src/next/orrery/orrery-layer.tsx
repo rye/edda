@@ -6,12 +6,12 @@ import {
 	useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
 	type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
-import { ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen, type View } from "./controls";
+import { ScaleBar, ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen, type View } from "./controls";
 import type { Engine, Report } from "./engine";
 import { census, className, gaps } from "./facts";
 import { FactsPanel } from "./facts-panel";
 import { loadEngine } from "./load";
-import { keyZoom, usualOptions } from "./settings";
+import { keyZoom, rememberedOptions, rememberOptions } from "./settings";
 import { BodyStrip } from "./strip";
 import { readSystem, type OrreryRecord } from "./system";
 import { MapLegend, SystemMap, type Frame } from "./system-map";
@@ -52,7 +52,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const foot = useRef<HTMLDivElement>(null);
 	const side = useRef<HTMLDivElement>(null);
 	const [state, setState] = useState<EngineState>("loading");
-	const [options, setOptions] = useState(usualOptions);
+	const [options, setOptions] = useState(rememberedOptions);
 	const [more, setMore] = useState(false);
 	const [mapNames, setMapNames] = useState(false);
 	const [legend, setLegend] = useState(false);
@@ -123,6 +123,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			const right = facts && wide ? left + width - facts.left : 0;
 			engine.current?.setInsets({ left: 0, top: above, right, bottom: below });
 			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right), low: Math.round(low) };
+			box.style.setProperty("--orr-low", `${Math.round(low)}px`);
 			setFrame(before => before && (Object.keys(next) as (keyof Frame)[]).every(key => before[key] === next[key]) ? before : next);
 		};
 		measure();
@@ -141,10 +142,11 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const shownModel = useRef<unknown>(undefined);
 	useEffect(() => {
 		if (!engine.current) return;
-		engine.current.setSystem(model ?? stand, !!model && shownModel.current === stand);
+		engine.current.setSystem(model ?? stand, !!model, !!model && shownModel.current === stand);
 		shownModel.current = model ?? stand;
 	}, [engine, model, stand, state]);
 	useEffect(() => engine.current?.setOptions(options), [engine, options, state]);
+	useEffect(() => rememberOptions(options), [options]);
 	useEffect(() => engine.current?.setOpen(shown === "orrery"), [engine, shown, state]);
 	useEffect(() => { if (model) engine.current?.select(selected, selected >= 0); }, [engine, model, selected, state]);
 
@@ -249,15 +251,18 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			</div>
 		</header>
 		{shown === "map" && legend && <MapLegend />}
-		{model && !model.order.length && <div className="orr-wait">Nobody has reported a star or planet here yet.</div>}
-		{!model && <div className="orr-wait" role="status">{trouble ?? "Loading the system…"}</div>}
+		<div className="orr-ring" data-on={!model && !trouble || undefined} aria-hidden="true" />
+		<div className="orr-wait" role="status">
+			{!model ? trouble ?? <span className="orr-loading">Loading the system…</span> : !model.order.length && "Nobody has reported a star or planet here yet."}
+		</div>
 		<div ref={side} className="orr-side">
 			{model && entry && <FactsPanel model={model} index={selected} select={select} close={() => setBody()} orrery={shown === "orrery"} />}
 		</div>
+		{shown === "orrery" && state === "ready" && <ScaleBar listen={listen} />}
 		<div ref={foot} className="orr-foot">
 			{shown === "orrery" && state === "ready" && engine.current && model && <div className="orr-bar">
 				<TimeBar engine={engine.current} listen={listen} />
-				<ScaleNote model={model} compressed={options.compressed} grid={options.grid} listen={listen} />
+				<ScaleNote model={model} engine={engine.current} compressed={options.compressed} grid={options.grid} listen={listen} />
 			</div>}
 			{shown === "orrery" && model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
 		</div>

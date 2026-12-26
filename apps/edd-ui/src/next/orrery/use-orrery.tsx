@@ -7,10 +7,11 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Camera, ScreenPoint, Vec3, Viewport } from "../explorer/camera";
+import { FeedHttpError } from "../feeds";
 import type { View } from "./controls";
 import type { Engine } from "./engine";
 import {
-	approach, atClosest, besideStar, closerTo, destination, inGalaxy, inSystem, mixAt, patience, settled, starOnScreen, zoomed, type Handoff,
+	aimed, aimLy, approach, atClosest, auPerLy, besideStar, closerTo, depthOf, destination, distanceAt, inGalaxy, inSystem, mixAt, noAim, patience, settled, starOnScreen, target, zoomed, type Handoff,
 } from "./handoff";
 import { held } from "./held";
 import { loadEngine } from "./load";
@@ -31,30 +32,36 @@ type Props = {
 	search: Record<string, unknown>;
 	camera: Camera;
 	cameraRef: RefObject<Camera>;
-	/** The camera when it last stood still. */
-	settled: Camera;
 	viewport: Viewport;
 	stage: RefObject<HTMLElement | null>;
 	/** Moves the galaxy map at once, wherever to. */
 	setCamera: (camera: Camera) => void;
-	flyTo: (star: Vec3) => void;
+	flyTo: (star: Vec3, ms?: number) => void;
+	/** The system at a pixel of the galaxy map, or near it. */
+	starAt: (pixel: ScreenPoint) => { address: string; position: Vec3 } | undefined;
+	/** Selects a system that somebody zooms in on, which asks for its record. */
+	choose: (star: { address: string; position: Vec3 }) => void;
 	/** Puts the way's end into the URL. `camera` is that of the galaxy map there. */
 	commit: (change: Change, how: { camera?: Camera; replace?: boolean }) => void;
 	/** Gives the galaxy map the keyboard again. */
 	focusMap: () => void;
 };
 
-/** Within this distance the next zoom may already go into the system, so get ready. */
-const nearLy = 14;
+/** Within this distance the zoom may go on into the system, so get ready. */
+const nearLy = 24;
 /** The part of the way that shows nothing yet, so that it can wait there for the data. */
 const waitShare = 0.28;
 const openWaitMs = 4_000;
+/** How long the flight to a star takes while its record is still on its way, which mostly arrives in that time. */
+const openFlightMs = 850;
+/** How far away a system is assumed to end up until its record is there, in astronomical units, and in how many seconds a known one takes over. */
+const usualEnd = 15, endSettles = 0.12;
 /** Zooming in within this many pixels of the selected star is meant for it. */
 const nearStar = 110;
 const isView = (value: unknown): value is View => value === "orrery" || value === "map";
 
 export function useOrrery(props: Props) {
-	const { available, address, record, search, camera, settled: still } = props;
+	const { available, address, record, search, camera } = props;
 	const view = isView(search.view) && available ? search.view : undefined;
 	const body = /^\d{1,6}$/.test(String(search.body ?? "")) ? Number(search.body) : undefined;
 	const [phase, setPhase] = useState<"galaxy" | "between" | "system">(view && address ? "system" : "galaxy");
@@ -65,7 +72,7 @@ export function useOrrery(props: Props) {
 	const [engineState, setEngineState] = useState<EngineState>("loading");
 	const way = useRef({
 		at: view && address ? inSystem : inGalaxy, base: camera, star: undefined as Vec3 | undefined, forced: undefined as 0 | 1 | undefined,
-		input: 0, last: 0, frame: 0, view: "orrery" as View, opening: 0,
+		input: 0, last: 0, frame: 0, end: 0, ended: 0, view: "orrery" as View, opening: 0,
 	});
 
 	const data = record.data?.address === address ? record.data : undefined;
@@ -80,19 +87,33 @@ export function useOrrery(props: Props) {
 		const { viewport, stage, setCamera } = latest.current;
 		const { star } = current;
 		let at: ScreenPoint | undefined;
+		const depth = star ? depthOf(current.base, star, viewport) : 1;
+		const distance = (end: number) => {
+			// The size of a system can become known on the way, which must not move the other stars at once.
+			const seconds = Math.min(0.1, (performance.now() - current.ended) / 1000);
+			current.ended = performance.now();
+			current.end = held() || !current.end || share === 0 ? end : end * (current.end / end) ** Math.exp(-seconds / endSettles);
+			const late = Math.max(0, share - 0.6) / 0.4;
+			return distanceAt(share, depth * auPerLy, end * (current.end / end) ** (1 - late));
+		};
+		let near = depth;
+		const center = engine.current?.center;
 		if (star) {
 			const [outer, inner] = [root.current?.getBoundingClientRect(), stage.current?.getBoundingClientRect()];
 			const [left, top] = outer && inner ? [inner.left - outer.left, inner.top - outer.top] : [0, 0];
-			const center = engine.current?.center;
 			const rest = center && { x: center.x - left, y: center.y - top };
-			const next = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, viewport, rest);
+			if (share > 0 && share < 1) near = distance(engine.current?.end ?? usualEnd) / auPerLy;
+			const next = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, near, viewport, rest);
 			if (share < 1) setCamera(next);
 			at = starOnScreen(next, viewport, star);
 			if (at) at = { x: at.x + left, y: at.y + top };
 		}
 		const { mode, yaw, pitch } = current.base;
-		engine.current?.setApproach({ share, star: at }, share < 1 ? { yaw: mode === "2d" ? 0 : yaw, pitch: mode === "2d" ? 89.9 : pitch } : undefined);
-		const { backdrop, detail, away } = mixAt(share, 1);
+		engine.current?.setApproach({ share, distance: () => near * auPerLy, star: at }, share < 1 ? { yaw: mode === "2d" ? 0 : yaw, pitch: mode === "2d" ? 89.9 : pitch } : undefined);
+		const { backdrop, detail, away } = mixAt(share);
+		const { x, y } = (share < 1 ? at : center) ?? {};
+		root.current?.style.setProperty("--orr-x", x === undefined ? "50%" : `${x.toFixed(1)}px`);
+		root.current?.style.setProperty("--orr-y", y === undefined ? "50%" : `${y.toFixed(1)}px`);
 		root.current?.parentElement?.style.setProperty("--orr-away", away.toFixed(3));
 		root.current?.style.setProperty("--orr-detail", detail.toFixed(3));
 		root.current?.style.setProperty("--orr-backdrop", backdrop.toFixed(4));
@@ -195,16 +216,27 @@ export function useOrrery(props: Props) {
 
 	/** Zooming on the galaxy map, as the logarithm of the factor. False if the map should zoom itself. */
 	const [hint, setHint] = useState(false);
+	const aim = useRef(noAim);
 	const zoom = useCallback((amount: number, pixel?: ScreenPoint): boolean => {
 		const { at } = way.current;
 		way.current.opening = 0;
 		if (at.share === 0) {
-			const { available, address, star, cameraRef, viewport } = latest.current;
-			if (amount <= 0 || !available) return false;
+			const { available, address, star, cameraRef, viewport, starAt, choose } = latest.current;
+			if (amount <= 0 || !available) {
+				aim.current = noAim;
+				return false;
+			}
 			const at = address && star ? starOnScreen(cameraRef.current, viewport, star) : undefined;
+			// Its record then has the rest of the way to arrive.
+			const { x, y } = pixel ?? { x: viewport.width / 2, y: viewport.height / 2 };
+			if (!at || Math.hypot(at.x - x, at.y - y) > nearStar) {
+				const { distance } = cameraRef.current;
+				const hit = distance <= aimLy ? starAt({ x, y }) : undefined;
+				aim.current = aimed(aim.current, distance, hit?.address, amount, performance.now());
+				if (hit && hit.address !== address && target(aim.current) === hit.address) choose(hit);
+			}
 			if (!atClosest(cameraRef.current)) {
 				// Near the selected star, the map comes closer to that and not to what is behind it.
-				const { x, y } = pixel ?? { x: viewport.width / 2, y: viewport.height / 2 };
 				if (!at || Math.hypot(at.x - x, at.y - y) > nearStar) return false;
 				latest.current.setCamera(closerTo(cameraRef.current, star!, Math.exp(amount)));
 				return true;
@@ -229,7 +261,7 @@ export function useOrrery(props: Props) {
 		if (stillMotion() || atClosest(cameraRef.current) && way.current.star === star) return enter(chosen, star);
 		way.current.view = chosen;
 		way.current.star = star;
-		flyTo(star);
+		flyTo(star, latest.current.record.data ? undefined : openFlightMs);
 	}, []);
 	const enter = (chosen: View, star: Vec3) => {
 		begin(star);
@@ -269,7 +301,7 @@ export function useOrrery(props: Props) {
 	}, [props.star?.x, props.star?.y, props.star?.z, engineState]);
 	const { error } = record;
 	useEffect(() => { setHint(false); }, [address, atClosest(camera)]);
-	const near = available && !!address && still.distance <= nearLy;
+	const near = available && !!address && camera.distance <= nearLy;
 	const chosen = available && !!address;
 	useEffect(() => { if (chosen) loadEngine().catch(() => {}); }, [chosen]);
 	const mounted = near || phase !== "galaxy" || way.current.opening > 0;
@@ -294,7 +326,8 @@ export function useOrrery(props: Props) {
 	}, []);
 
 	const layer: ReactNode = mounted && <OrreryLayer root={root} engine={engine} phase={phase} name={props.name} record={data}
-		trouble={error && <>This system can't be read right now. <button type="button" onClick={() => void record.refetch()}>Try again</button></>}
+		trouble={error && (error instanceof FeedHttpError && error.status === 404 ? "Nobody has reported this system yet."
+			: <>This system can't be read right now. <button type="button" onClick={() => void record.refetch()}>Try again</button></>)}
 		view={view ?? way.current.view} body={phase === "system" ? body : undefined} setView={setView} setBody={setBody} leave={leave} zoomOut={zoomOut} onEngine={setEngineState} />;
 	return {
 		zoom, open, layer,

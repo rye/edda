@@ -2,7 +2,7 @@
 import { zoomStep } from "../explorer/camera";
 
 export type Options = { compressed: boolean; grid: boolean; stalks: boolean; names: boolean };
-export const usualOptions: Options = { compressed: true, grid: true, stalks: false, names: true };
+export const usualOptions: Options = { compressed: false, grid: true, stalks: false, names: true };
 
 /** Simulated seconds in a second. 1 is the real time. */
 export const speeds = [
@@ -22,3 +22,15 @@ export const lightSeconds = (value: number) => `${value >= 10 ? number.format(va
 export const stillMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 /** The zoom of one press of a key, as the logarithm of its factor. */
 export const keyZoom = Math.log(zoomStep) * 1.6;
+
+const rememberedScale = "edda.orrery.compressed";
+/** The usual options, with the scale that somebody chose before. */
+export function rememberedOptions(): Options {
+	try { return { ...usualOptions, compressed: window.localStorage.getItem(rememberedScale) === "1" }; } catch { return usualOptions; }
+}
+export function rememberOptions({ compressed }: Options) {
+	try {
+		if (compressed) window.localStorage.setItem(rememberedScale, "1");
+		else window.localStorage.removeItem(rememberedScale);
+	} catch { /* The browser may disable persistence. */ }
+}

@@ -104,7 +104,7 @@ export function bodyFacts(model: SystemModel, index: number): Fact[] {
 		if (body.volcanism && body.volcanism !== "none") put("Volcanism", words(body.volcanism));
 		if (body.landable != null) put("Landing", body.landable ? "Possible" : "Not possible");
 		const ports = surfacePorts(model.entries[index]!).length;
-		put("On the surface", ports > 0 && count(ports, "port or settlement", "ports and settlements"));
+		put("On the surface", ports > 0 && count(ports, "port or settlement", "ports and settlements"), "As far as anybody has reported");
 		if (body.terraforming && body.terraforming !== "none") put("Terraforming", body.terraforming === "terraforming" ? "Under way" : words(body.terraforming));
 	}
 	if (node.orbit !== "unknown") {

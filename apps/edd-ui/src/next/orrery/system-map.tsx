@@ -373,6 +373,6 @@ export function MapLegend() {
 			<li>{drawing(<><path className="orr-map-pair" d="M8 14V5H24V14" /><circle cx="8" cy="15" r="3" className="orr-legend-body" /><circle cx="24" cy="15" r="3" className="orr-legend-body" /></>)}Circle each other</li>
 			<li>{station("coriolis")}Starport</li><li>{station("outpost")}Outpost</li><li>{station("settlement")}On the surface</li><li>{station("mega_ship")}Ship or carrier</li>
 		</ul>
-		<p>Planets are in order of distance, and larger ones are drawn larger. Nothing is to scale.</p>
+		<p>Planets are in order of distance, and larger ones are drawn larger. Nothing is to scale. Where a mark is missing, it can also be that nobody has reported it.</p>
 	</section>;
 }

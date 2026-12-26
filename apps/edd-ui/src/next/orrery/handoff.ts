@@ -29,8 +29,6 @@ export const handoffBackMs = 450;
 export const handoffMs = 1_150;
 /** How much farther than a view of the whole system the camera can go before it leaves. */
 export const leaveFactor = 1.2;
-/** How much farther than that a system looks like a star among others. */
-export const approachFactor = 60;
 
 /** The way after zooming by a factor of `exp(amount)`: more than 0 is in. */
 export function zoomed(at: Handoff, amount: number): Handoff {
@@ -57,11 +55,23 @@ const smooth = (from: number, to: number, value: number) => {
 	return share * share * (3 - 2 * share);
 };
 
+/** How much of the way both cameras have come, in the logarithm of the distance: at an even speed, but for its ends. */
+function come(share: number) {
+	const [slow, slower] = [0.15, 0.35];
+	const whole = 1 - (slow + slower) / 2;
+	const [on, left] = [clamp(share, 0, 1), 1 - clamp(share, 0, 1)];
+	return on < slow ? on * on / 2 / slow / whole : left < slower ? 1 - left * left / 2 / slower / whole : (on - slow / 2) / whole;
+}
+
+/**
+ * How far away the system is, in the unit of `start` and `end`. Both maps use the same
+ * distance, so the scale is right on all of the way from light years to the orbits.
+ */
+export const distanceAt = (share: number, start: number, end: number) => end * (start / end) ** (1 - come(share));
+
 /** How the two pictures mix at a part of the way. */
-export function mixAt(share: number, end: number, start = end * approachFactor) {
+export function mixAt(share: number) {
 	return {
-		/** How far away the system is, down to `end`. */
-		distance: end * (start / end) ** ((1 - share) ** 1.25) * apart ** (1 - smooth(0, 0.4, share)),
 		/** Of the dark sky of the system over the stars of the galaxy map. */
 		backdrop: smooth(0.2, 0.8, share),
 		/** Of the star itself. The galaxy map already shows it at the start. */
@@ -79,18 +89,23 @@ export function mixAt(share: number, end: number, start = end * approachFactor) 
 	};
 }
 
-/** At first the system is this much farther still, so that its stars are one before they part. */
-const apart = 8;
-
-/** How close to the star the eye of the galaxy map comes, in light years. */
+/** How close to the star the eye of the galaxy map comes, in light years. From there on, no other star moves visibly. */
 const closest = 0.012;
+export const auPerLy = 63_241.077;
+
+/** How far the eye of a galaxy camera is from a star along the view, in light years. */
+export function depthOf(camera: Camera, star: Vec3, viewport: Viewport) {
+	if (camera.mode === "2d") return camera.distance;
+	const { forward, eye } = projection(camera, viewport);
+	return Math.max(closest, (star.x - eye.x) * forward.x + (star.y - eye.y) * forward.y + (star.z - eye.z) * forward.z);
+}
 
 /**
  * The galaxy camera at a part of the way. The eye flies to the star, so the others
  * drift past it, and the star goes to `rest`, where the middle of the system will be.
- * The camera keeps its direction.
+ * The camera keeps its direction. `away` is how far the star is, in light years.
  */
-export function approach(camera: Camera, star: Vec3, share: number, viewport: Viewport, rest = { x: viewport.width / 2, y: viewport.height / 2 }): Camera {
+export function approach(camera: Camera, star: Vec3, share: number, away: number, viewport: Viewport, rest = { x: viewport.width / 2, y: viewport.height / 2 }): Camera {
 	const { right, up, forward, eye, distance, focal, scale, cx, cy } = projection(camera, viewport);
 	// From above there is no eye to move: the map scrolls to the star.
 	if (camera.mode === "2d") {
@@ -102,7 +117,7 @@ export function approach(camera: Camera, star: Vec3, share: number, viewport: Vi
 	}
 	const along = ({ x, y, z }: Vec3) => (star.x - eye.x) * x + (star.y - eye.y) * y + (star.z - eye.z) * z;
 	const depth = Math.max(closest, along(forward));
-	const next = depth * (closest / depth) ** smooth(0, 1, share);
+	const next = Math.max(closest, away);
 	const by = smooth(0, 0.75, share);
 	const toRight = next * (along(right) / depth * (1 - by) + (rest.x - cx) / focal * by);
 	const toUp = next * (along(up) / depth * (1 - by) + (cy - rest.y) / focal * by);
@@ -130,6 +145,24 @@ export function closerTo(camera: Camera, star: Vec3, factor: number): Camera {
 
 /** Whether zooming in at this view goes into a system rather than closer. */
 export const atClosest = (camera: Camera) => camera.distance <= minDistance * 1.02;
+
+/** Within this distance, zooming in on a star that nobody selected can be meant for it. */
+export const aimLy = 24;
+/** How much zooming, as the logarithm of its factor, has to go to the same star until it is. */
+export const aimZoom = 0.3;
+/** Milliseconds without zooming after which it starts over. */
+export const aimMs = 1_500;
+
+export type Aim = { readonly address?: string; readonly zoomed: number; readonly at: number };
+export const noAim: Aim = { zoomed: 0, at: 0 };
+
+/** What zooming by `exp(amount)` adds to the aim, with the star that is under the pointer. */
+export function aimed(before: Aim, distance: number, address: string | undefined, amount: number, now: number): Aim {
+	if (amount <= 0 || !address || distance > aimLy) return noAim;
+	return { address, zoomed: address === before.address && now - before.at < aimMs ? before.zoomed + amount : 0, at: now };
+}
+/** The star that zooming is clearly meant for. */
+export const target = ({ address, zoomed }: Aim) => zoomed >= aimZoom ? address : undefined;
 
 /** Where a star is on the screen, unless it is out of view or too far behind it to be meant. */
 export function starOnScreen(camera: Camera, viewport: Viewport, star: Vec3): ScreenPoint | undefined {

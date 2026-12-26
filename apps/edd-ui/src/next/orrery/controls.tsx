@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { Engine, Report } from "./engine";
 import { exactTime, fromNow, howLong } from "./facts";
 import { lightSeconds, speeds, type Clock, type Options } from "./settings";
@@ -19,8 +19,8 @@ export function ViewOptions({ options, setOptions }: { options: Options; setOpti
 	const set = (change: Partial<Options>) => setOptions(before => ({ ...before, ...change }));
 	return <>
 		<div className="orr-segments" role="group" aria-label="Distances">
+			<button type="button" aria-pressed={!options.compressed} title="Every orbit and place at its real distance. Bodies are drawn larger until you are close" onClick={() => set({ compressed: false })}>To scale</button>
 			<button type="button" aria-pressed={options.compressed} title="Moves everything closer together, so that you can see all of it" onClick={() => set({ compressed: true })}>Compressed</button>
-			<button type="button" aria-pressed={!options.compressed} title="Real distances and sizes" onClick={() => set({ compressed: false })}>True scale</button>
 		</div>
 		<div className="orr-toggles" role="group" aria-label="Show">
 			{([["names", "Names", "Names of the bodies"], ["grid", "Grid", "The plane of reference"], ["stalks", "Stalks", "How far above or below the plane each body is"]] as const).map(([key, label, title]) =>
@@ -56,14 +56,41 @@ export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) 
 	</div>;
 }
 
-/** What the picture leaves out: how distances are drawn, and how old the places are. */
-export function ScaleNote({ model, compressed, grid, listen }: { model: SystemModel; compressed: boolean; grid: boolean; listen: Listen }) {
+/** What the picture leaves out: how distances and sizes are drawn, and how old the places are. */
+export function ScaleNote({ model, engine, compressed, grid, listen }: { model: SystemModel; engine: Engine; compressed: boolean; grid: boolean; listen: Listen }) {
 	const [cell, setCell] = useState(0);
+	const [real, setReal] = useState(false);
+	const [outside, setOutside] = useState(0);
 	const [old, setOld] = useState<string>();
-	useEffect(() => listen(({ cell, clock }) => {
-		setCell(cell);
-		const days = oldPlaces(model, clock.time);
+	useEffect(() => listen(report => {
+		setCell(report.cell);
+		setReal(report.real);
+		setOutside(report.outside);
+		const days = oldPlaces(model, report.clock.time);
 		setOld(days === undefined ? undefined : howLong(days));
 	}), [listen, model]);
-	return <p className="orr-scale">{old && <>Places are approximate, worked out from scans up to {old} away<br /></>}{compressed ? "Distances and sizes are compressed" : `True scale${grid && cell ? ` · ${lightSeconds(cell)} between bright grid lines` : ""}`}</p>;
+	return <div className="orr-scale">
+		{outside > 0 && <button type="button" className="orr-outside" onClick={() => engine.visit(-1)}>{outside} farther out <span aria-hidden="true">·</span> Show all</button>}
+		<p>
+			{compressed ? "Distances and sizes are compressed." : real ? "To scale." : "Distances are to scale. Bodies are drawn larger."}
+			{!compressed && grid && cell > 0 && <span className="orr-cell"> Bright grid lines are {lightSeconds(cell)} apart.</span>}
+			{old && <span className="orr-old"> Places are approximate, worked out from scans up to {old} away.</span>}
+		</p>
+	</div>;
+}
+
+const lightYears = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
+/** The bar that says how long something in the middle is. It changes with every picture, so React stays out of it. */
+export function ScaleBar({ listen }: { listen: Listen }) {
+	const root = useRef<HTMLParagraphElement>(null);
+	useEffect(() => listen(({ bar }) => {
+		const { current } = root;
+		if (!current) return;
+		current.hidden = !bar;
+		if (!bar) return;
+		const words = bar.unit === "ly" ? `${lightYears.format(bar.value)} ly` : lightSeconds(bar.value);
+		if (current.lastChild!.textContent !== words) current.lastChild!.textContent = words;
+		(current.firstChild as HTMLElement).style.width = `${bar.pixels.toFixed(1)}px`;
+	}), [listen]);
+	return <p ref={root} className="orr-measure" hidden><span aria-hidden="true" /><b /></p>;
 }

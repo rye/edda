@@ -407,10 +407,11 @@ export function chartOf(model: SystemModel, width: number, height: number, names
 		return make(star, body, most(0.7, 6, value => long(make(star, body, value)) <= along));
 	};
 	let made = fitted();
-	const share = Math.min(along / long(made), across / tall(made));
-	if (share < 1) {
-		// The first view is of a smaller map, on which the names take more.
-		text = 1 / Math.max(leastFirst, share);
+	// The first view of a large map is smaller, so its names take more of it, which can make it larger still.
+	for (let tries = 0; tries < 4; tries++) {
+		const share = Math.max(leastFirst, Math.min(along / long(made), across / tall(made)));
+		if (text * share >= 0.995) break;
+		text = 1 / share;
 		made = fitted();
 	}
 	const { all, lines, rows, bounds, halves } = made;

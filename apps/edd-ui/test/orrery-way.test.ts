@@ -1,0 +1,137 @@
+import { expect, test } from "bun:test";
+import { minDistance, project, projection, type Camera } from "../src/next/explorer/camera";
+import { flight, lens, pointAt, projectTo, zoom, type OrreryCamera } from "../src/next/orrery/camera";
+import {
+	approach, atClosest, besideStar, closerTo, commitShare, destination, handoffBackMs, handoffIdleMs, handoffMs, handoffZoom, inGalaxy, inSystem,
+	mixAt, patience, settled, starOnScreen, zoomed, type Handoff,
+} from "../src/next/orrery/handoff";
+
+const viewport = { width: 1_200, height: 800 };
+const star = { x: 120, y: -14, z: 300 };
+const camera: Camera = { mode: "3d", target: { x: 121, y: -14.5, z: 299 }, distance: minDistance, yaw: 25, pitch: 35 };
+const steps = (count: number) => Array.from({ length: count + 1 }, (_, step) => step / count);
+
+test("zooming goes along the whole way and back, and stops at its ends", () => {
+	let at = inGalaxy;
+	for (let step = 0; step < 4; step++) at = zoomed(at, handoffZoom / 4);
+	expect(at).toEqual(inSystem);
+	expect(zoomed(at, 1)).toEqual(inSystem);
+	at = zoomed(at, -handoffZoom / 2);
+	expect(at).toEqual({ share: 0.5, from: "system" });
+	expect(zoomed(at, -handoffZoom)).toEqual(inGalaxy);
+	expect(zoomed(inGalaxy, -1)).toEqual(inGalaxy);
+});
+
+test("a way that nobody pushes ends where it was going, so an end never flickers", () => {
+	const there = (share: number, from: Handoff["from"]) => destination({ share, from });
+	expect(there(commitShare / 2, "galaxy")).toBe(0);
+	expect(there(commitShare, "galaxy")).toBe(1);
+	expect(there(1 - commitShare / 2, "system")).toBe(1);
+	expect(there(1 - commitShare, "system")).toBe(0);
+	// The same place goes on in the direction that led there.
+	expect([there(0.5, "galaxy"), there(0.5, "system")]).toEqual([1, 0]);
+	// Slow turns of a wheel add up before it goes back.
+	expect(patience({ share: commitShare / 2, from: "galaxy" })).toBe(handoffBackMs);
+	expect(patience({ share: 0.5, from: "galaxy" })).toBe(handoffIdleMs);
+	for (const from of ["galaxy", "system"] as const) for (const share of [0.05, 0.3, 0.7, 0.95]) {
+		let at: Handoff = { share, from };
+		const end = destination(at);
+		const seen = [share];
+		for (let spent = 0; spent < handoffMs && at.share !== end; spent += 16) seen.push((at = settled(at, 16)).share);
+		expect(at).toEqual(end ? inSystem : inGalaxy);
+		expect(seen).toEqual(seen.toSorted((a, b) => end ? a - b : b - a));
+	}
+});
+
+test("everything that mixes on the way changes in small steps", () => {
+	const mixes = steps(200).map(share => mixAt(share, 1));
+	for (const key of ["backdrop", "star", "grown", "away", "detail", "turn", "aside"] as const) {
+		const values = mixes.map(mix => mix[key]);
+		expect(values.at(-1)).toBeCloseTo(1, 9);
+		values.slice(1).forEach((value, index) => {
+			expect(value).toBeGreaterThanOrEqual(values[index]! - 1e-12);
+			expect(value - values[index]!).toBeLessThan(0.07);
+		});
+	}
+	expect(mixes[0]!).toMatchObject({ backdrop: 0, away: 0, detail: 0, turn: 0, aside: 0 });
+	// The system only ever comes closer, and at an even pace in the second half.
+	const paces = mixes.slice(1).map((mix, index) => Math.log(mixes[index]!.distance / mix.distance));
+	expect(Math.min(...paces)).toBeGreaterThanOrEqual(0);
+	expect(Math.max(...paces.slice(100)) - Math.min(...paces.slice(100, 190))).toBeLessThan(0.02);
+	expect(mixes.at(-1)!.distance).toBeCloseTo(1, 9);
+	// Orbits show before the galaxy is gone.
+	expect(steps(100).some(share => mixAt(share, 1).detail > 0.05 && mixAt(share, 1).backdrop < 0.8)).toBe(true);
+});
+
+test("the galaxy camera flies to the star without a jump and leaves it where the system will be", () => {
+	const rest = { x: 520, y: 430 };
+	for (const from of [camera, { ...camera, mode: "2d" as const, distance: 12 }, { ...camera, pitch: -50, yaw: 200 }]) {
+		const start = approach(from, star, 0, viewport, rest);
+		for (const key of ["x", "y", "z"] as const) expect(start.target[key]).toBeCloseTo(from.target[key], 6);
+		const places = steps(200).map(share => project(projection(approach(from, star, share, viewport, rest), viewport), star)!);
+		places.slice(1).forEach((place, index) => expect(Math.hypot(place.x - places[index]!.x, place.y - places[index]!.y)).toBeLessThan(18));
+		expect(places.at(-1)!.x).toBeCloseTo(rest.x, 3);
+		expect(places.at(-1)!.y).toBeCloseTo(rest.y, 3);
+	}
+});
+
+test("coming closer to a star keeps it in its place", () => {
+	const far = { ...camera, distance: 40 };
+	const before = starOnScreen(far, viewport, star)!;
+	const next = closerTo(far, star, 3);
+	const after = starOnScreen(next, viewport, star)!;
+	expect(next.distance).toBeCloseTo(40 / 3, 9);
+	expect(after.x).toBeCloseTo(before.x, 3);
+	expect(after.y).toBeCloseTo(before.y, 3);
+	expect(atClosest(far)).toBe(false);
+	expect(atClosest(closerTo(far, star, 1_000))).toBe(true);
+	expect(besideStar(far, star)).toEqual({ ...far, target: star, distance: minDistance });
+});
+
+test("a star out of view or behind the eye is not what somebody zooms into", () => {
+	const middle = starOnScreen(besideStar(camera, star), viewport, star)!;
+	expect(middle.x).toBeCloseTo(600, 6);
+	expect(middle.y).toBeCloseTo(400, 6);
+	const { eye, forward } = projection(camera, viewport);
+	expect(starOnScreen(camera, viewport, { x: eye.x - forward.x, y: eye.y - forward.y, z: eye.z - forward.z })).toBeUndefined();
+	expect(starOnScreen(camera, viewport, { x: eye.x + forward.x * 500, y: eye.y + forward.y * 500, z: eye.z + forward.z * 500 })).toBeUndefined();
+});
+
+test("both cameras see a direction alike, so the picture goes on where the other one ends", () => {
+	const galaxy = projection({ ...camera, target: { x: 0, y: 0, z: 0 }, distance: 10 }, viewport);
+	const orrery = lens({ distance: 10, yaw: camera.yaw, pitch: camera.pitch }, viewport);
+	for (const [x, y, z] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-2, 1.5, 0.7]] as const) {
+		const one = project(galaxy, { x, y: z, z: y })!;
+		const other = [0, 0, 0];
+		expect(projectTo(orrery, x, y, z, other)).toBe(true);
+		expect(other[0]).toBeCloseTo(one.x, 6);
+		expect(other[1]).toBeCloseTo(one.y, 6);
+	}
+});
+
+test("zooming in keeps what is under the pointer, and zooming out returns to the middle", () => {
+	const limits = { nearest: 0.01, farthest: 50 };
+	const from: OrreryCamera = { focus: 0, offset: [0, 0, 0], distance: 20, yaw: 10, pitch: 40 };
+	const pixel = { x: 900, y: 250 };
+	const under = pointAt(lens(from, viewport), pixel);
+	const near = zoom(from, 4, limits, under);
+	const out = [0, 0, 0];
+	projectTo(lens(near, viewport), under[0] - near.offset[0], under[1] - near.offset[1], under[2] - near.offset[2], out);
+	expect(out[0]).toBeCloseTo(pixel.x, 6);
+	expect(out[1]).toBeCloseTo(pixel.y, 6);
+	expect(zoom(near, 1e-9, limits)).toEqual({ ...from, distance: 50 });
+	expect(zoom(from, 1e9, limits).distance).toBe(0.01);
+});
+
+test("a flight starts and ends at its views, and goes out for a far one", () => {
+	const from: OrreryCamera = { focus: 1, offset: [0, 0, 0], distance: 0.01, yaw: 350, pitch: 20 };
+	const to: OrreryCamera = { focus: 1, offset: [5, 2, 0], distance: 0.02, yaw: 20, pitch: 40 };
+	const { duration, at } = flight(from, to);
+	expect(at(0).distance).toBeCloseTo(from.distance, 9);
+	expect(at(0).offset).toEqual(from.offset);
+	expect(at(duration)).toBe(to);
+	expect(Math.max(...steps(40).map(share => at(duration * share).distance))).toBeGreaterThan(1);
+	// The short way around.
+	expect(at(duration / 2).yaw < 21 || at(duration / 2).yaw > 349).toBe(true);
+	expect(flight(from, { ...from, distance: 0.03 }).at(1).distance).toBeGreaterThan(0.01);
+});

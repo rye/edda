@@ -6,12 +6,13 @@ import type { Viewport } from "../explorer/camera";
 import { add, cross, dot, fitDistance, length, lens, minus, none, projectTo, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { blankLayout, compressedLayout, mixLayouts, trueLayout, type Layout } from "./layout";
 import { offsetAt } from "./orbits";
+import { clearOf, drawnSize, enlarged, firstFrame, pixelScale, sizesOf, standsForPair, whole, type Frame, type Sizes } from "./sizes";
 import { hostOf, kmPerAu, type SystemModel } from "./system";
 
 /** Pixels that a body has at least, however far away it is. */
 const leastRadius = { star: 5, planet: 2.6, moon: 1.7 };
 /** The size of an orbit on the screen, in pixels, at which it and its body appear, and at which they are all there. */
-export const orbitAppears = [16, 38] as const;
+export const orbitAppears = [7, 22] as const;
 
 const smooth = (from: number, to: number, value: number) => {
 	const share = Math.min(1, Math.max(0, (value - from) / (to - from)));
@@ -23,12 +24,14 @@ export type Shown = {
 	readonly place: Float64Array;
 	/** Across the screen, down it, and the distance along the view. */
 	readonly screen: Float64Array;
-	/** How large the body is drawn, in units of the scene: never less than a few pixels. */
+	/** How large the body is drawn, in units of the scene: never less than a few pixels, and larger than it is from afar. */
 	readonly size: Float64Array;
 	/** The same in pixels. */
 	readonly pixels: Float64Array;
 	/** From 0 for a moon that is too close to its planet to tell apart, to 1. */
 	readonly visible: Float64Array;
+	/** From 0 for a body and orbit inside of what is drawn of the body it goes around, to 1. */
+	readonly clear: Float64Array;
 };
 
 /** Where the flat map has the bodies: across the screen, down it, and their radius in pixels, or NaN if it has none. */
@@ -54,18 +57,22 @@ export class Scene {
 	readonly stars: readonly number[];
 	private readonly mixed: Layout;
 	private readonly places: Float64Array;
+	private readonly sizes: Sizes;
+	/** From 1 for enlarged bodies to 0 for the sizes of the compressed layout. */
+	private larger = 1;
 
 	constructor(readonly model: SystemModel) {
 		const { nodes } = model.orrery;
 		this.count = nodes.length;
 		this.real = trueLayout(model);
 		this.compressed = compressedLayout(model, this.real);
-		this.layout = this.compressed;
+		this.layout = this.real;
+		this.sizes = sizesOf(model);
 		this.mixed = blankLayout(this.count);
 		this.places = new Float64Array(this.count * 3);
 		this.shown = {
 			place: new Float64Array(this.count * 3), screen: new Float64Array(this.count * 3),
-			size: new Float64Array(this.count), pixels: new Float64Array(this.count), visible: new Float64Array(this.count),
+			size: new Float64Array(this.count), pixels: new Float64Array(this.count), visible: new Float64Array(this.count), clear: new Float64Array(this.count),
 		};
 		this.stars = model.entries.filter(({ kind }) => kind === "star").map(({ index }) => index);
 		this.poles = nodes.map(({ axes, body, orbit }) => {
@@ -90,6 +97,7 @@ export class Scene {
 	/** From 0 at true scale to 1 for compressed. */
 	compress(share: number) {
 		this.layout = mixLayouts(this.real, this.compressed, share, this.mixed);
+		this.larger = 1 - share;
 	}
 
 	/** Works out where all bodies are at a time. */
@@ -132,13 +140,14 @@ export class Scene {
 	/**
 	 * Puts the bodies in front of a camera. Their places are relative to the middle of the
 	 * view, so nothing loses digits. `grown` is the part of their least size that stars
-	 * have, which are dots among others on the galaxy map.
+	 * have, which are dots among others on the galaxy map, and `most` the pixels that an enlarged one has.
 	 */
-	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1): Lens {
+	view(camera: OrreryCamera, viewport: Viewport, center?: { x: number; y: number }, grown = 1, most = Infinity): Lens {
 		const view = lens(camera, viewport, center);
 		const middle = this.middle(camera);
 		const { nodes } = this.model.orrery;
-		const { places, layout, shown: { place, screen, size, pixels, visible } } = this;
+		const { places, layout, sizes, larger, shown: { place, screen, size, pixels, visible, clear } } = this;
+		const scale = view.focal / view.distance, by = pixelScale(viewport);
 		for (let index = 0; index < this.count; index++) {
 			const at = index * 3;
 			const entry = this.model.entries[index]!;
@@ -146,14 +155,17 @@ export class Scene {
 			const seen = projectTo(view, place[at]!, place[at + 1]!, place[at + 2]!, screen, at);
 			const depth = screen[at + 2]!;
 			const known = Number.isFinite(depth) && entry.kind !== "barycenter";
-			const real = known && depth > 0 ? layout.radius[index]! * view.focal / depth : 0;
+			const share = entry.kind === "star" ? by * grown : by;
+			const drawn = drawnSize(layout.radius[index]!, larger && enlarged(this.model, sizes, index, scale, share, entry.kind === "star" ? most : undefined) * larger);
 			const least = entry.kind === "star" ? leastRadius.star * grown : entry.moon ? leastRadius.moon : leastRadius.planet;
-			// Smoothly from the least size to the real one.
-			pixels[index] = known && seen ? Math.hypot(real, least * Math.exp(-real / least)) : 0;
+			pixels[index] = known && seen ? drawnSize(drawn * view.focal / depth, least) : 0;
 			size[index] = seen ? pixels[index]! * depth / view.focal : 0;
-			// What orbits something hidden is hidden too. A barycenter has nothing to hide.
+		}
+		for (let index = 0; index < this.count; index++) {
 			const { parent } = nodes[index]!;
-			visible[index] = Math.min(this.appears(index, view, real), parent < 0 ? 1 : visible[parent]!);
+			clear[index] = this.clears(index);
+			// What orbits something hidden is hidden too. A barycenter has nothing to hide.
+			visible[index] = Math.min(whole(Math.min(this.appears(index, view), clear[index]!)), parent < 0 ? 1 : visible[parent]!);
 		}
 		return view;
 	}
@@ -223,15 +235,41 @@ export class Scene {
 		}
 	}
 
-	/** How much of a body shows that has this size on the screen. */
-	private appears(index: number, view: Lens, pixels: number) {
+	/** How much of a body and its orbit is outside of what is drawn of the bodies that it goes around. */
+	private clears(index: number) {
+		const { entries, orrery: { nodes } } = this.model;
+		const { layout, sizes, shown: { size } } = this;
+		const { parent, partner, semiMajorAxis } = nodes[index]!;
+		if (parent < 0 || Number.isNaN(sizes.nearest[index]!)) return 1;
+		if (standsForPair(this.model, layout.radius, index)) return 1;
+		const by = layout.orbit[index]!;
+		let away = sizes.nearest[index]! * by;
+		let covered = size[parent]! * this.ringed(parent), real = layout.radius[parent]! * this.ringed(parent);
+		if (partner >= 0) {
+			away += sizes.nearest[partner]! * layout.orbit[partner]!;
+			[covered, real] = [size[partner]!, layout.radius[partner]!];
+		} else if (entries[parent]!.kind === "barycenter") {
+			for (const child of entries[parent]!.children) {
+				if (nodes[child]!.partner < 0) continue;
+				const out = sizes.farthest[child]! * layout.orbit[child]!;
+				[covered, real] = [Math.max(covered, out + size[child]!), Math.max(real, out + layout.radius[child]!)];
+			}
+		}
+		// Next to a body of its real size, everything is where it is.
+		const enlarged = real > 0 ? covered / real : 1;
+		return Math.max(clearOf(away, covered + size[index]!), Math.min(1, Math.max(0, (1.25 - enlarged) / 0.2)));
+	}
+
+	/** How much of a body shows, by the size of its orbit on the screen or its own. */
+	private appears(index: number, view: Lens) {
 		const { nodes } = this.model.orrery;
-		const { parent, partner } = nodes[index]!;
+		const { parent } = nodes[index]!;
 		const { kind } = this.model.entries[index]!;
 		if (parent < 0 || kind === "star" || kind === "barycenter") return 1;
 		// From afar, the larger one of a pair stands for both.
-		if (partner >= 0 && this.layout.radius[index]! >= this.layout.radius[partner]!) return this.orbitShows(parent, view) || +(nodes[parent]!.parent < 0);
-		return Math.max(this.orbitShows(index, view), smooth(2.5, 4.5, pixels));
+		if (standsForPair(this.model, this.layout.radius, index)) return this.orbitShows(parent, view) || +(nodes[parent]!.parent < 0);
+		const depth = this.shown.screen[index * 3 + 2]!;
+		return Math.max(this.orbitShows(index, view), smooth(2.5, 4.5, depth > 0 ? this.layout.radius[index]! * view.focal / depth : 0));
 	}
 
 	/** How much of an orbit shows, even if nobody knows where on it the body is. */
@@ -241,7 +279,7 @@ export class Scene {
 		if (node.parent < 0 || node.orbit === "unknown" || Number.isNaN(screen[node.parent * 3 + 2]!)) return 0;
 		const depth = Math.max(screen[node.parent * 3 + 2]!, view.distance * 0.05);
 		const across = node.semiMajorAxis * this.layout.orbit[index]! * view.focal / depth;
-		return smooth(orbitAppears[0], orbitAppears[1], across);
+		return smooth(orbitAppears[0], orbitAppears[1], across) * this.shown.clear[index]!;
 	}
 
 	/** How far the rings of a body reach, in radii of it. */
@@ -249,41 +287,84 @@ export class Scene {
 		return Math.max(1, ...this.model.entries[index]!.rings.map(ring => 1 + (ring.outer_radius_km! / kmPerAu / this.real.radius[index]! - 1) * this.layout.ring[index]!));
 	}
 
-	/** The distance of the whole system, or of one body with its rings. `near` leaves out its moons. */
-	fit(index: number, viewport: Viewport, near = false) {
-		const { orrery } = this.model;
-		if (index === Math.max(0, orrery.root) && !near) return fitDistance(this.extent, viewport);
-		const body = this.layout.radius[index]! * this.ringed(index) * 1.7;
-		return fitDistance(near ? body : Math.max(body, this.reach(index)), viewport, 0.16);
+	/** The first view of the system, or of a planet with its moons: all of it, or most if that would be tiny. */
+	frame(within: number, { width, height }: Viewport): Frame {
+		if (!this.larger) return { focus: within, limit: Infinity };
+		// How far from the middle an orbit at the usual slant can reach.
+		return firstFrame(this.model, this.sizes, within, Math.min(width * 0.45, height * 0.68), pixelScale({ width, height }));
 	}
 
-	/** The distance from which all orbits just fit into the view when seen in this direction. */
-	tight(direction: Pick<OrreryCamera, "yaw" | "pitch">, { width, height }: Viewport) {
-		const { nodes, root } = this.model.orrery;
+	/** The distance of the whole system, or of one body with its rings. `near` leaves out its moons. */
+	fit(index: number, viewport: Viewport, near = false) {
+		if (index === Math.max(0, this.model.orrery.root) && !near) return fitDistance(this.extent, viewport);
+		const body = this.layout.radius[index]! * this.ringed(index) * 1.7;
+		return fitDistance(near ? body : Math.max(body, Math.min(this.reach(index), this.frame(index, viewport).limit)), viewport, 0.16);
+	}
+
+	/** How far each body gets from one that it orbits, directly or not. NaN if it doesn't. */
+	private reaches(focus: number) {
+		const { nodes } = this.model.orrery;
+		const reach = new Float64Array(this.count).fill(NaN);
+		reach[focus] = 0;
+		for (let index = 0; index < this.count; index++) {
+			const { parent } = nodes[index]!;
+			if (index !== focus && parent >= 0) reach[index] = reach[parent]! + this.sizes.farthest[index]!;
+		}
+		return reach;
+	}
+
+	/** The distance from which all orbits in a frame just fit into the view when seen in this direction. */
+	tight(direction: Pick<OrreryCamera, "yaw" | "pitch">, { width, height }: Viewport, { focus, limit }: Frame) {
+		const { nodes } = this.model.orrery;
 		const view = lens({ ...direction, distance: 1 }, { width, height });
-		const [wide, high] = [width / 2 / view.focal * 0.95, height / 2 / view.focal * 0.97];
+		const [wide, high] = [width / 2 / view.focal * 0.95, height / 2 / view.focal * 0.94];
 		let distance = 0;
-		// From the middle of the system to where a body can get, and room for what orbits it.
+		// From the middle of the frame to where a body can get, and room for what orbits it.
 		const reach = (at: Triple, more: number) => {
 			const depth = dot(at, view.forward) - more;
 			distance = Math.max(distance, (Math.abs(dot(at, view.right)) + more) / wide - depth, (Math.abs(dot(at, view.up)) + more) / high - depth);
 		};
 		// A star alone is small, as it is among its planets.
-		reach(none, this.layout.radius[Math.max(0, root)]! * (this.count > 1 ? 2 : 14));
+		reach(none, this.layout.radius[focus]! * (this.count > 1 ? 2 : 14));
+		const center = this.placeOf(focus) ?? none;
+		const reaches = limit < Infinity ? this.reaches(focus) : undefined;
 		for (let index = 0; index < this.count; index++) {
 			const { parent, orbit, axes, eccentricity } = nodes[index]!;
 			const { moon, kind } = this.model.entries[index]!;
 			const middle = parent >= 0 ? this.placeOf(parent) : undefined;
-			if (moon || orbit === "unknown" || !middle) continue;
+			if (moon || orbit === "unknown" || !middle || reaches && (index === focus || !(reaches[index]! <= limit * (1 + 1e-9)))) continue;
 			const by = this.layout.orbit[index]!;
 			// The orbits around a star are here themselves.
 			const more = kind === "planet" ? this.layout.extent[index]! * 0.35 : this.layout.radius[index]!;
 			for (let step = 0; step < 16; step++) {
 				const [along, across] = [Math.cos(step * Math.PI / 8) - eccentricity, Math.sin(step * Math.PI / 8)];
-				reach([0, 1, 2].map(axis => middle[axis]! + by * (axes[axis]! * along + axes[axis + 3]! * across)) as unknown as Triple, more);
+				reach([0, 1, 2].map(axis => middle[axis]! - center[axis]! + by * (axes[axis]! * along + axes[axis + 3]! * across)) as unknown as Triple, more);
 			}
 		}
 		return distance;
+	}
+
+	/** How many stars and planets with a known place are outside of a part of the screen. */
+	outside({ left, top, right, bottom }: { left: number; top: number; right: number; bottom: number }) {
+		const { screen } = this.shown;
+		return this.model.order.filter(index => {
+			const [x, y, depth] = [screen[index * 3]!, screen[index * 3 + 1]!, screen[index * 3 + 2]!];
+			return !this.model.entries[index]!.moon && !Number.isNaN(depth) && !(depth > 0 && x >= left && x <= right && y >= top && y <= bottom);
+		}).length;
+	}
+
+	/** The pixels of the enlarged main star in a view where one astronomical unit has `scale` pixels. */
+	starPixels(scale: number, viewport: Viewport) {
+		const main = this.model.order[0];
+		return main === undefined ? 0 : enlarged(this.model, this.sizes, main, scale, pixelScale(viewport)) * scale;
+	}
+
+	/** How much larger than it is a body is drawn. */
+	enlargement(index: number): number {
+		const { kind, children } = this.model.entries[index]!;
+		if (kind === "barycenter") return Math.max(1, ...children.map(child => this.enlargement(child)));
+		const real = this.layout.radius[index]!;
+		return real > 0 ? this.shown.size[index]! / real : 1;
 	}
 
 	/** How close the camera may come to a body. */

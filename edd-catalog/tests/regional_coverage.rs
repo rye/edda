@@ -12,6 +12,7 @@ use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::Connection;
 use std::fs;
+use std::time::Duration;
 
 fn sphere(x: f64, radius_ly: f64) -> CoverageSphere {
 	CoverageSphere {
@@ -96,7 +97,7 @@ async fn retained_extracts_prove_one_sphere_and_requested_tier_until_eviction() 
 		&[SystemId::new(id)?],
 		EvictionTier::BodyMaterials,
 		100,
-		60,
+		Duration::from_mins(1),
 	)
 	.await?;
 	retention::execute_eviction(&mut db, plan.plan_id, generation).await?;

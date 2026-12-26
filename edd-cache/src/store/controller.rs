@@ -104,18 +104,18 @@ impl Background {
 			let is_stale = stale(&value, policy);
 			interest_stale = Some(is_stale);
 			if let Some(center) = value.confirmed_position {
-				let (systems, truncated) = cache_data::gaps_within(
-					db,
+				let found = cache_data::Neighborhood {
 					center,
-					policy.protected_radius_ly,
-					DetailTier::BodyMaterials,
-					policy.minimum_normalizer_revision,
-					policy.max_scope_systems,
-				)
+					radius_ly: policy.protected_radius_ly,
+					tier: DetailTier::BodyMaterials,
+					minimum_normalizer_revision: policy.minimum_normalizer_revision,
+					max_systems: policy.max_scope_systems,
+				}
+				.gaps(db)
 				.await?;
 				// Priority admission may be partial; guard projection never is.
-				gaps = usize::from(truncated);
-				for system in systems.into_iter().filter(|system| system.needs_work) {
+				gaps = usize::from(found.truncated);
+				for system in found.systems.into_iter().filter(|system| system.needs_work) {
 					gaps += 1;
 					scores.entry(system.address).or_insert_with(|| {
 						interest_score(

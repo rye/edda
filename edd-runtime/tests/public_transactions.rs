@@ -5,14 +5,16 @@ use edd_domain::{PositionLy, SystemAddress};
 use edd_test_support::IsolatedPostgres;
 use serde_json::Value;
 use sqlx::{Connection, PgConnection};
+use std::time::Duration;
 
 async fn call(db: &mut PgConnection, operation: u8) -> Result<Value> {
 	match operation {
 		0 => Ok(serde_json::to_value(
-			edd_catalog::retention::prune_plan_history(db, 3600, 1, false).await?,
+			edd_catalog::retention::prune_plan_history(db, Duration::from_hours(1), 1, false)
+				.await?,
 		)?),
 		1 => Ok(serde_json::to_value(
-			edd_cache::prune_demands(db, 3600, 1, false).await?,
+			edd_cache::prune_demands(db, Duration::from_hours(1), 1, false).await?,
 		)?),
 		2 => {
 			edd_catalog::read::read_system(

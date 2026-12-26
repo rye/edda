@@ -9,6 +9,7 @@ use edd_domain::{PositionLy, SystemAddress, SystemId};
 use edd_test_support::TestDatabase;
 use serde_json::json;
 use sqlx::{Connection, Row};
+use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL coverage/retention proof"]
@@ -82,9 +83,15 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		"complete source point fields not recorded"
 	);
 	ensure!(
-		retention::plan_eviction(&mut db, &ids, EvictionTier::BodyDetails, 100, 60)
-			.await
-			.is_err(),
+		retention::plan_eviction(
+			&mut db,
+			&ids,
+			EvictionTier::BodyDetails,
+			100,
+			Duration::from_mins(1)
+		)
+		.await
+		.is_err(),
 		"missing protection snapshot permitted planning"
 	);
 	let guards = vec![
@@ -103,7 +110,14 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	];
 	let snapshot =
 		retention::replace_guards(&mut db, generation, 0, "test-policy-v1", 300, &guards).await?;
-	let plan = retention::plan_eviction(&mut db, &ids, EvictionTier::BodyDetails, 100, 60).await?;
+	let plan = retention::plan_eviction(
+		&mut db,
+		&ids,
+		EvictionTier::BodyDetails,
+		100,
+		Duration::from_mins(1),
+	)
+	.await?;
 	ensure!(
 		plan.system_ids == [ids[3]] && plan.protected_system_ids.len() == 3,
 		"pin/region/lease protection not applied"
@@ -138,9 +152,15 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	retention::invalidate_guards_in_transaction(&mut tx).await?;
 	tx.commit().await?;
 	ensure!(
-		retention::plan_eviction(&mut db, &ids, EvictionTier::BodyDetails, 100, 60)
-			.await
-			.is_err(),
+		retention::plan_eviction(
+			&mut db,
+			&ids,
+			EvictionTier::BodyDetails,
+			100,
+			Duration::from_mins(1)
+		)
+		.await
+		.is_err(),
 		"invalidated protection permitted planning"
 	);
 	let revision = retention::protection_revision(&mut db).await?;
@@ -154,13 +174,25 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	)
 	.await?;
 	ensure!(
-		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyDetails, 1, 60)
-			.await
-			.is_err(),
+		retention::plan_eviction(
+			&mut db,
+			&[ids[3]],
+			EvictionTier::BodyDetails,
+			1,
+			Duration::from_mins(1)
+		)
+		.await
+		.is_err(),
 		"row budget not enforced"
 	);
-	let expired =
-		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyDetails, 100, 60).await?;
+	let expired = retention::plan_eviction(
+		&mut db,
+		&[ids[3]],
+		EvictionTier::BodyDetails,
+		100,
+		Duration::from_mins(1),
+	)
+	.await?;
 	sqlx::query("UPDATE edda_retention.eviction_plan SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1").bind(expired.plan_id.to_string()).execute(&mut db).await?;
 	ensure!(
 		retention::execute_eviction(&mut db, expired.plan_id, generation)
@@ -168,8 +200,14 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 			.is_err(),
 		"expired plan executed"
 	);
-	let stale =
-		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyDetails, 100, 60).await?;
+	let stale = retention::plan_eviction(
+		&mut db,
+		&[ids[3]],
+		EvictionTier::BodyDetails,
+		100,
+		Duration::from_mins(1),
+	)
+	.await?;
 	let alternative = Extract::for_system(
 		4,
 		"System 4",
@@ -199,8 +237,14 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		&guards,
 	)
 	.await?;
-	let material =
-		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyMaterials, 100, 60).await?;
+	let material = retention::plan_eviction(
+		&mut db,
+		&[ids[3]],
+		EvictionTier::BodyMaterials,
+		100,
+		Duration::from_mins(1),
+	)
+	.await?;
 	let receipt = retention::execute_eviction(&mut db, material.plan_id, generation).await?;
 	let generation = receipt.catalog_generation;
 	let empty = edd_search::search_material(
@@ -270,8 +314,14 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 		&guards,
 	)
 	.await?;
-	let plan =
-		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyDetails, 100, 60).await?;
+	let plan = retention::plan_eviction(
+		&mut db,
+		&[ids[3]],
+		EvictionTier::BodyDetails,
+		100,
+		Duration::from_mins(1),
+	)
+	.await?;
 	let body_id: i64 =
 		sqlx::query_scalar("SELECT id FROM edda_catalog.body_catalog WHERE system_id=$1")
 			.bind(ids[3].get())
@@ -357,19 +407,25 @@ async fn coverage_protection_fencing_eviction_and_rehydration() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	ensure!(
-		retention::plan_eviction(&mut db, &[ids[3]], EvictionTier::BodyDetails, 100, 60)
-			.await
-			.is_err(),
+		retention::plan_eviction(
+			&mut db,
+			&[ids[3]],
+			EvictionTier::BodyDetails,
+			100,
+			Duration::from_mins(1)
+		)
+		.await
+		.is_err(),
 		"expired protection snapshot permitted planning"
 	);
 	sqlx::query("UPDATE edda_retention.eviction_plan SET created_at=clock_timestamp()-interval '2 hours' WHERE id=$1").bind(expired.plan_id.to_string()).execute(&mut db).await?;
 	let history_generation = catalog_generation(&mut db).await?;
-	let dry = retention::prune_plan_history(&mut db, 3600, 1, true).await?;
+	let dry = retention::prune_plan_history(&mut db, Duration::from_hours(1), 1, true).await?;
 	ensure!(
 		dry.removed_plans == 0 && dry.candidate_plan_ids.len() == 1,
 		"history dry run changed state or missed old expired plan"
 	);
-	let cleaned = retention::prune_plan_history(&mut db, 3600, 1, false).await?;
+	let cleaned = retention::prune_plan_history(&mut db, Duration::from_hours(1), 1, false).await?;
 	ensure!(
 		cleaned.removed_plans == 1 && catalog_generation(&mut db).await? == history_generation,
 		"history cleanup modified catalog generation or exceeded bound"

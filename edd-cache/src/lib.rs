@@ -4,7 +4,9 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 mod config;
 mod demand_status;
-pub use config::{AuthScope, DemandReceipt, DemandRequest, PIN_SCORE, Policy, interest_score};
+pub use config::{
+	AuthScope, DemandReceipt, DemandRequest, PIN_SCORE, Policy, Refusal, interest_score,
+};
 pub use demand_status::demand_status;
 mod resources;
 mod watermark;

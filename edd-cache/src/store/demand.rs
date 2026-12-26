@@ -1,8 +1,9 @@
 //! Durable admission, reconciliation and demand history.
 use super::{
-	AuthScope, Connection, DemandReceipt, DemandRequest, PgConnection, Policy, Result, Row, Value,
-	cache_data, digest, ensure, json, lock, read_policy,
+	AuthScope, Connection, DemandReceipt, DemandRequest, PgConnection, Policy, Refusal, Result,
+	Row, Value, cache_data, digest, ensure, json, lock, read_policy,
 };
+use std::time::Duration;
 pub(super) async fn withdraw_demand_interests(db: &mut PgConnection, ids: &[String]) -> Result<()> {
 	sqlx::query("SELECT edda_cache.withdraw_demand_interests($1)")
 		.bind(ids)
@@ -99,7 +100,7 @@ async fn decide(
 		"authenticated scope is not configured commander"
 	);
 	if request.radius_ly > policy.max_radius_ly {
-		return Ok(DemandReceipt::rejected("rejected_budget", "radius_cap"));
+		return Ok(DemandReceipt::refused(Refusal::Budget, "radius_cap"));
 	}
 	expire(db).await?;
 	let requests: i32 = sqlx::query_scalar("SELECT edda_cache.consume_rate($1)")
@@ -107,8 +108,8 @@ async fn decide(
 		.fetch_one(&mut *db)
 		.await?;
 	if i64::from(requests) > i64::from(policy.requests_per_minute) {
-		return Ok(DemandReceipt::rejected(
-			"rate_limited",
+		return Ok(DemandReceipt::refused(
+			Refusal::RateLimited,
 			"principal_rate_cap",
 		));
 	}
@@ -117,8 +118,8 @@ async fn decide(
 	let prior=sqlx::query("SELECT d.*,d.expires_at::text AS expiry,cardinality(d.systems) AS system_count,k.request_hash AS key_hash FROM edda_cache.demand_key k JOIN edda_cache.demand d ON d.id=k.demand_id WHERE k.principal_id=$1 AND k.idempotency_hash=$2").bind(scope.principal()).bind(&key).fetch_optional(&mut *db).await?;
 	if let Some(row) = prior {
 		if row.get::<String, _>("key_hash") != hash {
-			return Ok(DemandReceipt::rejected(
-				"rejected_budget",
+			return Ok(DemandReceipt::refused(
+				Refusal::Budget,
 				"idempotency_conflict",
 			));
 		}
@@ -144,27 +145,23 @@ async fn decide(
 		}
 	}
 	if scopes.len() >= policy.max_active_per_principal as usize {
-		return Ok(DemandReceipt::rejected(
-			"rejected_budget",
+		return Ok(DemandReceipt::refused(
+			Refusal::Budget,
 			"principal_scope_cap",
 		));
 	}
 	let cooldown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.demand WHERE principal_id=$1 AND request_hash=$2 AND state='expired' AND expires_at>clock_timestamp()-($3::double precision*interval '1 second'))").bind(scope.principal()).bind(&hash).bind(f64::from(policy.cooldown_seconds)).fetch_one(&mut *db).await?;
 	if cooldown {
-		return Ok(DemandReceipt::rejected("rate_limited", "scope_cooldown"));
+		return Ok(DemandReceipt::refused(
+			Refusal::RateLimited,
+			"scope_cooldown",
+		));
 	}
-	let (systems, truncated) = cache_data::systems_within(
-		db,
-		request.center,
-		request.radius_ly,
-		request.tier,
-		policy.minimum_normalizer_revision,
-		policy.max_scope_systems,
-	)
-	.await?;
-	if truncated {
-		return Ok(DemandReceipt::rejected("rejected_budget", "system_cap"));
+	let found = demanded_systems(db, request, &policy).await?;
+	if found.truncated {
+		return Ok(DemandReceipt::refused(Refusal::Budget, "system_cap"));
 	}
+	let systems = found.systems;
 	let reserved = policy.max_job_bytes
 		* if systems.is_empty() {
 			u64::from(policy.max_scope_systems)
@@ -177,8 +174,8 @@ async fn decide(
 		|| u64::try_from(totals.get::<i64, _>("bytes"))? + reserved + background
 			> policy.max_reserved_bytes
 	{
-		return Ok(DemandReceipt::rejected(
-			"rejected_budget",
+		return Ok(DemandReceipt::refused(
+			Refusal::Budget,
 			"global_work_budget",
 		));
 	}
@@ -186,17 +183,14 @@ async fn decide(
 		.fetch_one(&mut *db)
 		.await?;
 	if history >= 8192 {
-		return Ok(DemandReceipt::rejected(
-			"rejected_budget",
+		return Ok(DemandReceipt::refused(
+			Refusal::Budget,
 			"demand_history_capacity",
 		));
 	}
 	let resources = crate::resources::gate(db, reserved).await?;
 	if !resources.allowed {
-		return Ok(DemandReceipt::rejected(
-			"rejected_budget",
-			&resources.reason,
-		));
+		return Ok(DemandReceipt::refused(Refusal::Budget, &resources.reason));
 	}
 	let id = uuid::Uuid::new_v4().to_string();
 	let generation = edd_catalog::catalog_generation(db).await?;
@@ -214,6 +208,21 @@ async fn decide(
 		"bounded_intent_admitted",
 	))
 }
+async fn demanded_systems(
+	db: &mut PgConnection,
+	request: &DemandRequest,
+	policy: &Policy,
+) -> Result<cache_data::Neighbors> {
+	cache_data::Neighborhood {
+		center: request.center,
+		radius_ly: request.radius_ly,
+		tier: request.tier,
+		minimum_normalizer_revision: policy.minimum_normalizer_revision,
+		max_systems: policy.max_scope_systems,
+	}
+	.systems(db)
+	.await
+}
 pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<()> {
 	let row = demand_row(db, id).await?;
 	let policy: Policy = serde_json::from_value(row.get("frozen_policy"))?;
@@ -224,16 +233,8 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 			.fetch_one(&mut *db)
 			.await?;
 	if addresses.is_empty() {
-		let (systems, truncated) = cache_data::systems_within(
-			db,
-			request.center,
-			request.radius_ly,
-			request.tier,
-			policy.minimum_normalizer_revision,
-			policy.max_scope_systems,
-		)
-		.await?;
-		if truncated {
+		let found = demanded_systems(db, &request, &policy).await?;
+		if found.truncated {
 			sqlx::query(
 				"UPDATE edda_cache.demand SET phase='budget_deferred',checked_at=clock_timestamp() WHERE id=$1",
 			)
@@ -242,7 +243,11 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 			.await?;
 			return Ok(());
 		}
-		addresses = systems.iter().map(|s| s.address.to_string()).collect();
+		addresses = found
+			.systems
+			.iter()
+			.map(|s| s.address.to_string())
+			.collect();
 		sqlx::query("UPDATE edda_cache.demand SET systems=($2::text[])::numeric[] WHERE id=$1")
 			.bind(id)
 			.bind(&addresses)
@@ -295,12 +300,13 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 /// Returns an error for invalid pruning bounds or if pruning fails in the database.
 pub async fn prune_demands(
 	db: &mut PgConnection,
-	older_than_seconds: u32,
+	older_than: Duration,
 	limit: u32,
 	dry_run: bool,
 ) -> Result<Vec<String>> {
 	ensure!(
-		(3600..=30 * 86400).contains(&older_than_seconds) && (1..=256).contains(&limit),
+		(Duration::from_hours(1)..=Duration::from_hours(30 * 24)).contains(&older_than)
+			&& (1..=256).contains(&limit),
 		"invalid finite demand-history prune bounds"
 	);
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
@@ -315,7 +321,7 @@ pub async fn prune_demands(
 	} else {
 		lock(&mut tx).await?;
 	}
-	let ids:Vec<String>=sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='expired' AND expires_at<clock_timestamp()-($1::double precision*interval '1 second') ORDER BY expires_at,id LIMIT $2").bind(f64::from(older_than_seconds)).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
+	let ids:Vec<String>=sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='expired' AND expires_at<clock_timestamp()-($1::double precision*interval '1 second') ORDER BY expires_at,id LIMIT $2").bind(older_than.as_secs_f64()).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
 	if !dry_run {
 		withdraw_demand_interests(&mut tx, &ids).await?;
 		sqlx::query("DELETE FROM edda_cache.demand_key WHERE demand_id=ANY($1)")

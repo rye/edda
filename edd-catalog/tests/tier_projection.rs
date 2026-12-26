@@ -15,6 +15,7 @@ use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::time::Duration;
 use tier::{edit_body, extract, load_tier, preflight_first_wins, sql_winner};
 
 const CONFLICT_SYSTEM: SystemSelector = SystemSelector::Address {
@@ -149,7 +150,7 @@ async fn evicted_body_composition_does_not_fall_back_to_conflicting_snapshot() -
 		&[SystemId::new(id)?],
 		EvictionTier::BodyMaterials,
 		100,
-		60,
+		Duration::from_mins(1),
 	)
 	.await?;
 	execute_eviction(&mut db, plan.plan_id, generation).await?;
@@ -265,7 +266,7 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 			&[SystemId::new(id)?],
 			EvictionTier::BodyMaterials,
 			100,
-			60,
+			Duration::from_mins(1),
 		)
 		.await?;
 		execute_eviction(&mut db, plan.plan_id, generation).await?;
@@ -305,7 +306,7 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 			&[SystemId::new(id)?],
 			EvictionTier::BodyDetails,
 			100,
-			60,
+			Duration::from_mins(1),
 		)
 		.await?;
 		execute_eviction(&mut db, plan.plan_id, generation).await?;

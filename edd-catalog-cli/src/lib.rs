@@ -410,14 +410,12 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		Command::ResumePositionPolicy {
 			system_address,
 			expected_generation,
-		} => serde_json::to_value(
-			edd_catalog::resume_position_selection(
-				db,
-				system_address.parse()?,
-				expected_generation,
-			)
-			.await?,
-		)?,
+		} => {
+			let system = system_address.parse()?;
+			let resumed =
+				edd_catalog::resume_position_selection(db, system, expected_generation).await?;
+			serde_json::to_value(resumed)?
+		}
 		Command::ReconcileExtract { extract_dir } => {
 			serde_json::to_value(edd_catalog::reconcile_extract(db, &extract_dir).await?)?
 		}
@@ -458,10 +456,12 @@ async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			older_than_seconds,
 			limit,
 			execute,
-		} => serde_json::to_value(
-			edd_catalog::retention::prune_plan_history(db, older_than_seconds, limit, !execute)
-				.await?,
-		)?,
+		} => {
+			let min_age = Duration::from_secs(older_than_seconds.into());
+			let pruned =
+				edd_catalog::retention::prune_plan_history(db, min_age, limit, !execute).await?;
+			serde_json::to_value(pruned)?
+		}
 		Command::Coverage {
 			system_address,
 			limit,

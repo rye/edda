@@ -5,6 +5,7 @@ use super::{
 };
 use edd_catalog::retention::{Eviction, EvictionPlan};
 use sqlx::types::Json;
+use std::time::Duration;
 use uuid::Uuid;
 /// Returns whether that changed anything.
 ///
@@ -64,7 +65,7 @@ pub async fn plan_eviction(
 	max_rows: u32,
 ) -> Result<EvictionPlan> {
 	refresh_protection(db).await?;
-	retention::plan_eviction(db, systems, tier, max_rows, 60).await
+	retention::plan_eviction(db, systems, tier, max_rows, Duration::from_mins(1)).await
 }
 /// # Errors
 /// Returns an error if protection cannot be refreshed or the plan fails its execution

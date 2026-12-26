@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{fs::File, io::Read, path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone, ValueEnum)]
 pub enum Tier {
@@ -122,7 +122,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			limit,
 			execute,
 		} => {
-			let ids = crate::prune_demands(db, older_than_seconds, limit, !execute).await?;
+			let older_than = Duration::from_secs(older_than_seconds.into());
+			let ids = crate::prune_demands(db, older_than, limit, !execute).await?;
 			Ok(json!({
 				"dry_run": !execute,
 				"candidate_demand_ids": ids,

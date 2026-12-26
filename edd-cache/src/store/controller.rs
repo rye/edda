@@ -111,7 +111,7 @@ impl Background {
 					minimum_normalizer_revision: policy.minimum_normalizer_revision,
 					max_systems: policy.max_scope_systems,
 				}
-				.gaps(db)
+				.read_gaps(db)
 				.await?;
 				// Priority admission may be partial; guard projection never is.
 				gaps = usize::from(found.truncated);

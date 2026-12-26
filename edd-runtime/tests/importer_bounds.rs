@@ -355,13 +355,13 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 	let mut stale = a.clone();
 	stale.fence += 1;
 	ensure!(
-		edd_ingestion::retry(&mut boundary.importer, &stale, "synthetic_retry", false)
+		edd_ingestion::retry(&mut boundary.importer, &stale, "synthetic_retry")
 			.await
 			.is_err(),
 		"stale lease rewrote durable work"
 	);
-	edd_ingestion::retry(&mut boundary.importer, &a, "synthetic_retry", false).await?;
-	edd_ingestion::retry(&mut boundary.importer, &b, "synthetic_retry", false).await?;
+	edd_ingestion::retry(&mut boundary.importer, &a, "synthetic_retry").await?;
+	edd_ingestion::retry(&mut boundary.importer, &b, "synthetic_retry").await?;
 	// Prove the finite lease-duration check separately from concurrency/frozen
 	// lease checks on a new transition, with all other requirements unchanged.
 	let mut tx = boundary.importer.begin().await?;

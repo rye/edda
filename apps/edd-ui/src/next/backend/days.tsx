@@ -70,7 +70,7 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 	const focusable = Math.min(Math.max(stop, 0), days.length - 1);
 	// Thirty stops would be tedious, so the row has one, and the arrow keys move in it.
 	function move(event: KeyboardEvent, index: number) {
-		const columns = getComputedStyle(row.current!).gridTemplateColumns.split(" ").length || 1;
+		const columns = window.getComputedStyle(row.current!).gridTemplateColumns.split(" ").length || 1;
 		const to = { ArrowRight: index + 1, ArrowLeft: index - 1, ArrowDown: index + columns, ArrowUp: index - columns, Home: 0, End: days.length - 1 }[event.key];
 		if (to === undefined || !days[to]) return;
 		event.preventDefault();

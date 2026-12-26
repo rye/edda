@@ -275,7 +275,7 @@ test("each change is announced, and what went wrong comes with the next safe ste
 		expect(choices()[0].disabled).toBe(state === "running" || state === "completed");
 	}
 	// A dump that leaves a gap offers the longest one instead.
-	manual.requests = [requestable()[0], requestable()[1], { tier: "day", state: "failed", reason: "gap", can_request: true, requested_at: "2026-12-25T00:00:00Z" }];
+	manual.requests = [{ ...requestable()[0], requested_at: "2026-12-26T00:00:00Z" }, requestable()[1], { tier: "day", state: "failed", reason: "gap", can_request: true, requested_at: "2026-12-25T00:00:00Z" }];
 	await refetch();
 	await click(button("Import 30 days instead"));
 	await settle();

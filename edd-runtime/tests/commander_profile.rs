@@ -139,9 +139,9 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 		.context("private context unavailable")?;
 	ensure!(
 		context
-			.projection
-			.confirmed_location
-			.as_ref()
+			.checkpoint
+			.situation()
+			.location()
 			.unwrap()
 			.system_name
 			.as_deref()
@@ -161,12 +161,12 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 	);
 	let state = read_generation(&mut admin, generation).await?.unwrap();
 	ensure!(
-		save_runtime_projection(
+		save_runtime_checkpoint(
 			&mut writer,
 			generation,
 			0,
 			&state.prefix_sha256,
-			&state.projection,
+			&state.checkpoint,
 			&profile.checkpoint
 		)
 		.await?["status"]
@@ -191,7 +191,7 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 		)
 		.bind(generation.to_string())
 		.bind(&state.prefix_sha256)
-		.bind(encode_checkpoint(&state.projection, &profile.checkpoint)?)
+		.bind(state.checkpoint.encode(&profile.checkpoint)?)
 		.bind(bad_interest)
 		.execute(&mut writer)
 		.await

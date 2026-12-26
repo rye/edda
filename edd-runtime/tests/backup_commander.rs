@@ -220,7 +220,7 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 		let context = edd_commander::read_runtime_context(&mut db, &profile.checkpoint)
 			.await?
 			.context("source context absent")?;
-		ensure!(context.projection.processed_through == 3);
+		ensure!(context.checkpoint.processed_through() == 3);
 		let source_checkpoint = checkpoint(&mut db).await?;
 		// A source service credential is not part of the bound capability set.
 		// Even a harmless explicit database CONNECT grant is refused in this slice.
@@ -316,8 +316,8 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 				.await?
 				.context("restored context absent")?;
 		ensure!(
-			serde_json::to_value(&target_context.projection)?
-				== serde_json::to_value(&context.projection)?
+			serde_json::to_value(&target_context.checkpoint)?
+				== serde_json::to_value(&context.checkpoint)?
 		);
 		ensure!(
 			checkpoint(&mut restored).await? == source_checkpoint,

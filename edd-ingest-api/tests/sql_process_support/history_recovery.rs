@@ -102,7 +102,7 @@ pub(super) async fn verify(
 	f: &mut Fixture,
 	profile: &CommanderProfile,
 	expected: &[Proof],
-	source: &Projection,
+	source: &Checkpoint,
 ) -> Result<Value> {
 	ensure!(
 		f.child.is_none(),
@@ -165,7 +165,7 @@ pub(super) async fn verify(
 		.into_iter()
 		.chain(commander.names().map(str::to_owned))
 		.collect();
-	let original_checkpoint = encode_checkpoint(source, &profile.checkpoint)?;
+	let original_checkpoint = source.encode(&profile.checkpoint)?;
 	let original_archive = verify_archive(f, expected)?;
 	let source_authority = fs::read(f.raw.join(".commander-authority"))?;
 	let bundle = f.root.join("history-backup");
@@ -255,9 +255,9 @@ pub(super) async fn verify(
 		.await?
 		.context("restored checkpoint absent")?;
 	ensure!(
-		context.received_through == source.processed_through
+		context.received_through == source.processed_through()
 			&& !context.transport_gap
-			&& encode_checkpoint(&context.projection, &profile.checkpoint)? == original_checkpoint,
+			&& context.checkpoint.encode(&profile.checkpoint)? == original_checkpoint,
 		"restore changed complete checkpoint bytes or original receipts"
 	);
 	ensure!(
@@ -305,7 +305,7 @@ pub(super) async fn verify(
 		.await?
 		.context("rebound checkpoint absent")?;
 	ensure!(
-		encode_checkpoint(&context.projection, &profile.checkpoint)? == original_checkpoint,
+		context.checkpoint.encode(&profile.checkpoint)? == original_checkpoint,
 		"rebind replayed or changed retained evidence"
 	);
 	closed_roles(&mut db, &roles).await?;
@@ -314,14 +314,15 @@ pub(super) async fn verify(
 		"rebind changed raw artifacts"
 	);
 	let (name, before) = source
-		.material_inventory
-		.get("Raw")
+		.materials()
+		.counts()
+		.get(&Raw)
 		.and_then(|items| items.iter().find(|(_, count)| **count < u64::MAX))
 		.map_or(("sqlrecoveryproof".into(), 0), |(name, count)| {
 			(name.clone(), *count)
 		});
 	let event = json!({"event":"MaterialCollected","Category":"Raw","Name":name,"Count":1});
-	let sequence = source.processed_through + 1;
+	let sequence = source.processed_through() + 1;
 	let raw_line = format!("{event}\n");
 	let file_id = "post-restore-synthetic-proof".to_owned();
 	let stored = StoredRecord {
@@ -337,10 +338,10 @@ pub(super) async fn verify(
 	let mut after = source.clone();
 	after.advance(Some(&event), &stored);
 	ensure!(
-		after.material_inventory["Raw"][&name] == before + 1,
+		after.materials().count(Raw, &name) == Some(before + 1),
 		"post-restore proof has no spare material capacity"
 	);
-	let expected_checkpoint = encode_checkpoint(&after, &profile.checkpoint)?;
+	let expected_checkpoint = after.encode(&profile.checkpoint)?;
 	let online = OnlineArchive::open(&mut db, &restored, &rebound.authority).await?;
 	online
 		.append(&mut db, std::slice::from_ref(&stored))
@@ -357,7 +358,7 @@ pub(super) async fn verify(
 	ensure!(
 		context.received_through == sequence
 			&& !context.transport_gap
-			&& encode_checkpoint(&context.projection, &profile.checkpoint)? == expected_checkpoint,
+			&& context.checkpoint.encode(&profile.checkpoint)? == expected_checkpoint,
 		"reopen/tick lost or reapplied the new delta"
 	);
 	online.close(&mut db).await?;
@@ -395,7 +396,7 @@ pub(super) async fn verify(
 	);
 	f.cluster.assert_storage_bound()?;
 	Ok(
-		json!({"status":"verified","restored_records":source.processed_through,
+		json!({"status":"verified","restored_records":source.processed_through(),
         "checkpoint_bytes_preserved":true,"raw_artifacts_preserved":true,
         "closed_target_roles":roles.len(),"service_logins_copied":false,
         "source_service_connect_excluded":3,"source_database_acl_preserved":true,

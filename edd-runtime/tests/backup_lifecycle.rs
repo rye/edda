@@ -6,6 +6,7 @@ mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
+use edd_commander::MaterialCategory::Raw;
 use edd_commander::{
 	BackupSnapshot, CheckpointBounds, CommanderProfile, CommanderRoles, GenerationPolicyRequest,
 	OnlineArchive, RebindLimits, StoredRecord,
@@ -354,12 +355,12 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 			.await?
 			.context("active context missing")?;
 		ensure!(
-			context.projection.material_inventory["Raw"]["polonium"]
-				== match round.cmp(&3) {
+			context.checkpoint.materials().count(Raw, "polonium")
+				== Some(match round.cmp(&3) {
 					std::cmp::Ordering::Less => 13,
 					std::cmp::Ordering::Equal => 15,
 					std::cmp::Ordering::Greater => 18,
-				}
+				})
 		);
 		let usage = edd_commander::generation_usage(&mut restored).await?;
 		ensure!(

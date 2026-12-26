@@ -30,6 +30,22 @@ impl Drop for Fixture {
 	}
 }
 
+/// A commander at this position, or at none that is known.
+fn located_at(star_pos_ly: Option<[f64; 3]>) -> edd_commander::Checkpoint {
+	let mut checkpoint = edd_commander::Checkpoint::new(1);
+	if let Some(star_pos_ly) = star_pos_ly {
+		let event = json!({"event":"Location","StarSystem":"Current","StarPos":star_pos_ly});
+		let stored = serde_json::from_value(json!({
+			"record":{"sequence":1,"file_id":"synthetic","byte_offset":0,"event_id":"synthetic",
+				"raw_line":format!("{event}\n")},
+			"received_at_unix":1,
+		}))
+		.unwrap();
+		checkpoint.advance(Some(&event), &stored);
+	}
+	checkpoint
+}
+
 #[test]
 fn live_cursor_bounds_missing_records_and_backward_reset() {
 	let fixture = Fixture::new();
@@ -221,15 +237,7 @@ async fn inspector_auth_assets_and_unconfigured_state() {
 		(Some([0., 0., 0.]), 1, "available"),
 		(Some([100., 0., 0.]), 0, "available"),
 	] {
-		app.store.lock().unwrap().projection.confirmed_location =
-			center.map(|star_pos_ly| edd_commander::Location {
-				system_name: Some("Current".into()),
-				system_address: None,
-				star_pos_ly,
-				observed_at: None,
-				received_at_unix: 1,
-				sequence: 1,
-			});
+		app.store.lock().unwrap().checkpoint = located_at(center);
 		let response = configured
 			.clone()
 			.oneshot(
@@ -741,14 +749,7 @@ async fn remote_worker_status_and_outcomes_come_from_the_database() -> anyhow::R
 	assert_eq!(reset["reset"], true);
 
 	// Nearby delivery filters the excerpt's StarPos.
-	app.store.lock().unwrap().projection.confirmed_location = Some(edd_commander::Location {
-		system_name: Some("Current".into()),
-		system_address: None,
-		star_pos_ly: [0., 0., 0.],
-		observed_at: None,
-		received_at_unix: 1,
-		sequence: 1,
-	});
+	app.store.lock().unwrap().checkpoint = located_at(Some([0., 0., 0.]));
 	let nearby = read_eddn(&remote, "after=200").await?;
 	assert_eq!(nearby["events"].as_array().unwrap().len(), 50);
 	assert_eq!(nearby["filter"]["outside_radius"], 50);

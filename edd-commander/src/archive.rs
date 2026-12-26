@@ -2,8 +2,8 @@
 //! file is written, removed, renamed or imported into SQL by this workflow.
 use crate::repository::sha;
 use crate::{
-	ArtifactDescriptor, CommanderProfile, Projection, StoredRecord, advance_receipt,
-	index_artifact, raw_page, read_generation, read_profile, record_metadata, save_projection,
+	ArtifactDescriptor, Checkpoint, CommanderProfile, StoredRecord, advance_receipt,
+	index_artifact, raw_page, read_generation, read_profile, record_metadata, save_checkpoint,
 };
 use anyhow::{Context, Result, ensure};
 use edd_journal_archive::{DecodeMode, MAX_ARTIFACT_BYTES};
@@ -381,13 +381,9 @@ where
 	let profile = read_profile(db).await?;
 	let archive = OfflineArchive::open(path, &profile)?;
 	let parser_version = replay_parser_version(db, generation).await?;
-	let mut projection = read_generation(db, generation).await?.map_or_else(
-		|| Projection {
-			parser_version,
-			..Default::default()
-		},
-		|c| c.projection,
-	);
+	let mut checkpoint = read_generation(db, generation)
+		.await?
+		.map_or_else(|| Checkpoint::new(parser_version), |c| c.checkpoint);
 	let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
 	let mut replayed = 0u64;
 	loop {
@@ -395,22 +391,22 @@ where
 			started.elapsed() < Duration::from_secs(u64::from(max_seconds)),
 			"offline replay time budget exhausted; inactive checkpoint preserved"
 		);
-		let page = raw_page(db, projection.processed_through, 256).await?;
+		let page = raw_page(db, checkpoint.processed_through(), 256).await?;
 		if page.is_empty() {
-			if projection.processed_through == 0 {
-				save_projection(
+			if checkpoint.processed_through() == 0 {
+				save_checkpoint(
 					db,
 					generation,
 					0,
 					&"0".repeat(64),
-					&projection,
+					&checkpoint,
 					&profile.checkpoint,
 				)
 				.await?;
 			}
 			break;
 		}
-		let previous = projection.processed_through;
+		let previous = checkpoint.processed_through();
 		let mut prefix = String::new();
 		for locator in page {
 			let cached = cache.take().filter(|(a, _)| {
@@ -434,24 +430,24 @@ where
 			let expected = record_metadata(record, locator.record_index)?;
 			ensure!(
 				locator.matches(&expected)
-					&& record.record.sequence == projection.processed_through + 1,
+					&& record.record.sequence == checkpoint.processed_through() + 1,
 				"immutable raw locator/content/prefix proof differs"
 			);
-			projection.advance(parse(record)?.as_ref(), record);
+			checkpoint.advance(parse(record)?.as_ref(), record);
 			prefix = locator.prefix_sha256;
 			replayed += 1;
 		}
-		save_projection(
+		save_checkpoint(
 			db,
 			generation,
 			previous,
 			&prefix,
-			&projection,
+			&checkpoint,
 			&profile.checkpoint,
 		)
 		.await?;
 	}
 	Ok(
-		json!({"status":"replayed_inactive","generation_id":generation,"replayed_records":replayed,"processed_through":projection.processed_through.to_string(),"default_api_activated":false}),
+		json!({"status":"replayed_inactive","generation_id":generation,"replayed_records":replayed,"processed_through":checkpoint.processed_through().to_string(),"default_api_activated":false}),
 	)
 }

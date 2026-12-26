@@ -122,23 +122,20 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 	commander_setup_generation_abort(&mut db, &raw.path, &limits).await?;
 	let empty = new_generation(&mut db, 1, 1).await?;
 	let partial = new_generation(&mut db, 1, 1).await?;
-	let mut projection = Projection {
-		parser_version: 1,
-		..Projection::default()
-	};
+	let mut checkpoint = Checkpoint::new(1);
 	let event: Value = serde_json::from_str(&first.record.raw_line)?;
-	projection.advance(Some(&event), &first);
+	checkpoint.advance(Some(&event), &first);
 	let prefix: String = sqlx::query_scalar(
 		"SELECT prefix_sha256 FROM edda_commander.raw_index WHERE source_sequence=1",
 	)
 	.fetch_one(&mut db)
 	.await?;
-	save_projection(
+	save_checkpoint(
 		&mut db,
 		partial,
 		0,
 		&prefix,
-		&projection,
+		&checkpoint,
 		&profile.checkpoint,
 	)
 	.await?;
@@ -222,7 +219,7 @@ async fn terminal_abort_cannot_gain_a_checkpoint_or_rewrite_retained_proof() -> 
 		"generation identities and checkpoint metadata cannot be deleted",
 	)
 	.await?;
-	save_projection(&mut db, empty, 0, &prefix, &projection, &profile.checkpoint)
+	save_checkpoint(&mut db, empty, 0, &prefix, &checkpoint, &profile.checkpoint)
 		.await
 		.err()
 		.context("save port reused an empty aborted identity")?;

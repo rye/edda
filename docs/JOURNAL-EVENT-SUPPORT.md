@@ -284,7 +284,7 @@ versions do not recognize.
   fuel, docking, ranks, and Odyssey locker/backpack snapshots. Recognition does
   not imply separate models for those event families or tracking their contents.
   The reviewed list is in
-  [`expanded_events.rs`](../edd-commander-state/src/expanded_events.rs).
+  [`neutral.rs`](../edd-commander-state/src/materials/neutral.rs).
 
 Costs generally omit material categories. The reducer resolves a name only when
 it belongs to exactly one category already observed in inventory. Explicit

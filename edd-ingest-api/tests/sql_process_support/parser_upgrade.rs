@@ -1,4 +1,5 @@
 use super::*;
+use edd_commander::MaterialCategory::Raw;
 #[tokio::test]
 #[ignore = "explicit owned API parser2 rebuild/restart preserves raw and corrects category/source-time evidence"]
 #[expect(
@@ -124,9 +125,9 @@ async fn corrected_parser_rebuild_is_visible_through_actual_scoped_http_reads() 
 		.await?
 		.context("corrected checkpoint absent")?;
 	ensure!(
-		context.projection.parser_version == 2
-			&& context.projection.material_inventory["Raw"]["polonium"] == 15
-			&& !context.projection.inventory_complete["Raw"]
+		context.checkpoint.parser_version() == 2
+			&& context.checkpoint.materials().count(Raw, "polonium") == Some(15)
+			&& context.checkpoint.materials().is_complete(Raw) == Some(false)
 	);
 	f.stop(true).await?;
 	f.cluster.assert_storage_bound()?;

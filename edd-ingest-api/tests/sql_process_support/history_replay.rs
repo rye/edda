@@ -1,6 +1,7 @@
 //! Explicit copied-history acceptance. The ordinary opt-in database lane uses
 //! synthetic input; private source paths are selected only by an explicit env var.
 use super::*;
+use edd_commander::MaterialCategory::Raw;
 #[path = "history_collector.rs"]
 mod collector;
 #[path = "history_recovery.rs"]
@@ -147,7 +148,7 @@ fn without_receipt_clocks(value: &mut Value) {
 		_ => {}
 	}
 }
-fn comparable(projection: &Projection) -> Result<Value> {
+fn comparable(projection: &Checkpoint) -> Result<Value> {
 	let mut value = serde_json::to_value(projection)?;
 	without_receipt_clocks(&mut value);
 	Ok(value)
@@ -328,10 +329,7 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 		None => synthetic_sources(&f.root)?,
 	};
 	let profile = read_profile(&mut f.admin).await?;
-	let mut baseline = Projection {
-		parser_version: 3,
-		..Default::default()
-	};
+	let mut baseline = Checkpoint::new(3);
 	let mut expected = Vec::new();
 	let mut preflight = History::open(&source)?;
 	while let Some(record) = preflight.next_record()? {
@@ -347,31 +345,32 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 		};
 		baseline.advance(parsed.as_ref(), &stored);
 		if baseline
-			.processed_through
+			.processed_through()
 			.is_multiple_of(MAX_BATCH_RECORDS as u64)
 		{
-			encode_checkpoint(&baseline, &profile.checkpoint)?;
+			baseline.encode(&profile.checkpoint)?;
 		}
 	}
 	ensure!(!expected.is_empty(), "source has no complete records");
 	ensure!(
-		!with_recovery || baseline.processed_through < u64::from(RECORDS),
+		!with_recovery || baseline.processed_through() < u64::from(RECORDS),
 		"backup/recovery proof requires capacity for one post-restore record"
 	);
-	let source_replay_checkpoint_bytes = encode_checkpoint(&baseline, &profile.checkpoint)?.len();
+	let source_replay_checkpoint_bytes = baseline.encode(&profile.checkpoint)?.len();
 	if synthetic {
 		ensure!(
-			baseline.processed_through == 1033
-				&& baseline.unknown_events == 1
-				&& baseline.malformed_events == 1
-				&& baseline.material_inventory["Raw"]["iron"] == 1978
+			baseline.processed_through() == 1033
+				&& baseline.progress().unknown_events() == 1
+				&& baseline.progress().malformed_events() == 1
+				&& baseline.materials().count(Raw, "iron") == Some(1978)
 				&& baseline
-					.inventory_complete
+					.materials()
+					.completeness()
 					.values()
 					.all(|complete| *complete)
 				&& baseline
-					.confirmed_location
-					.as_ref()
+					.situation()
+					.location()
 					.is_some_and(|location| location.system_address.as_deref()
 						== Some("18446744073709551615")),
 			"synthetic independent count, missingness or unsigned identity expectation failed"
@@ -379,7 +378,9 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 	}
 	println!(
 		"SQL history preflight complete: {} records, {} source bytes, {} receipt-free checkpoint bytes",
-		baseline.processed_through, preflight.source_bytes, source_replay_checkpoint_bytes
+		baseline.processed_through(),
+		preflight.source_bytes,
+		source_replay_checkpoint_bytes
 	);
 	upgrade_empty_authority(&mut f).await?;
 	f.start().await?;
@@ -409,7 +410,7 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 			if through.is_multiple_of(4096) {
 				println!("SQL history replay committed through sequence {through}");
 			}
-			if !crashed && through >= baseline.processed_through / 2 {
+			if !crashed && through >= baseline.processed_through() / 2 {
 				f.stop(false).await?;
 				f.start().await?;
 				f.wait_through(through).await?;
@@ -436,14 +437,14 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 		history.hashes == preflight.hashes && history.sequence == preflight.sequence,
 		"source changed during replay"
 	);
-	f.wait_through(baseline.processed_through).await?;
+	f.wait_through(baseline.processed_through()).await?;
 	let actual = read_runtime_context(&mut f.admin, &profile.checkpoint)
 		.await?
 		.context("missing final checkpoint")?;
 	ensure!(
-		actual.received_through == baseline.processed_through
+		actual.received_through == baseline.processed_through()
 			&& !actual.transport_gap
-			&& comparable(&actual.projection)? == comparable(&baseline)?,
+			&& comparable(&actual.checkpoint)? == comparable(&baseline)?,
 		"SQL checkpoint differs from ordered source replay"
 	);
 	let archive = verify_archive(&f, &expected)?;
@@ -469,12 +470,12 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 		.await?
 		.context("missing restarted checkpoint")?;
 	ensure!(
-		actual.received_through == baseline.processed_through
+		actual.received_through == baseline.processed_through()
 			&& !actual.transport_gap
-			&& comparable(&actual.projection)? == comparable(&baseline)?,
+			&& comparable(&actual.checkpoint)? == comparable(&baseline)?,
 		"restart or duplicate delivery changed checkpoint"
 	);
-	let checkpoint_bytes = encode_checkpoint(&actual.projection, &profile.checkpoint)?.len();
+	let checkpoint_bytes = actual.checkpoint.encode(&profile.checkpoint)?.len();
 	ensure!(
 		verify_archive(&f, &expected)? == archive,
 		"restart or retry changed raw artifacts"
@@ -484,7 +485,7 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 	}
 	f.stop(true).await?;
 	let recovered = if with_recovery {
-		Some(recovery::verify(&mut f, &profile, &expected, &actual.projection).await?)
+		Some(recovery::verify(&mut f, &profile, &expected, &actual.checkpoint).await?)
 	} else {
 		None
 	};
@@ -496,12 +497,12 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 	);
 	f.cluster.assert_storage_bound()?;
 	let report = json!({"schema_version":2,"status":"passed","parser_version":3,
-	"files":preflight.paths.len(),"complete_records":baseline.processed_through,
+	"files":preflight.paths.len(),"complete_records":baseline.processed_through(),
 	"source_bytes":preflight.source_bytes,"partial_tail_bytes":preflight.partial_tail_bytes,
 	"checkpoint_bytes":checkpoint_bytes,"archive_artifacts":archive.len(),
 	"source_replay_checkpoint_bytes":source_replay_checkpoint_bytes,
-	"unknown_events":baseline.unknown_events,"malformed_events":baseline.malformed_events,
-	"inventory_complete":baseline.inventory_complete,"mid_replay_crash_exercised":crashed,
+	"unknown_events":baseline.progress().unknown_events(),"malformed_events":baseline.progress().malformed_events(),
+	"inventory_complete":baseline.materials().completeness(),"mid_replay_crash_exercised":crashed,
 	"backup_restore":recovered,
 	"elapsed_seconds":started.elapsed().as_secs_f64(),
 	"scope": if with_recovery {

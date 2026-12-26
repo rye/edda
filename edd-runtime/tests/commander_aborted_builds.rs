@@ -4,6 +4,7 @@ mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
+use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_runtime::backup::{
@@ -131,22 +132,25 @@ impl Fixture {
 	async fn builds(&mut self) -> Result<(Uuid, Uuid)> {
 		let empty = new_generation(&mut self.db, 1, 1).await?;
 		let partial = new_generation(&mut self.db, 1, 1).await?;
-		let projection = Projection {
-			parser_version: 1,
-			processed_through: 1,
-			..Default::default()
-		};
+		let mut checkpoint = Checkpoint::new(1);
+		checkpoint.advance(
+			Some(&json!({"event":"Location","SystemAddress":42,"StarPos":[1,2,3]})),
+			&private::record(
+				1,
+				json!({"event":"Location","SystemAddress":42,"StarPos":[1,2,3]}),
+			),
+		);
 		let prefix: String = sqlx::query_scalar(
 			"SELECT prefix_sha256 FROM edda_commander.raw_index WHERE source_sequence=1",
 		)
 		.fetch_one(&mut self.db)
 		.await?;
-		save_projection(
+		save_checkpoint(
 			&mut self.db,
 			partial,
 			0,
 			&prefix,
-			&projection,
+			&checkpoint,
 			&self.profile.checkpoint,
 		)
 		.await?;
@@ -424,12 +428,12 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 	let full = read_generation(&mut f.db, f.authority.generation_id)
 		.await?
 		.context("active absent")?;
-	save_projection(
+	save_checkpoint(
 		&mut f.db,
 		partial,
 		1,
 		&full.prefix_sha256,
-		&full.projection,
+		&full.checkpoint,
 		&f.profile.checkpoint,
 	)
 	.await?;
@@ -547,12 +551,12 @@ async fn abort_preserves_identity_checkpoint_proofs_and_raw_while_releasing_only
 		);
 	}
 	ensure!(
-		save_projection(
+		save_checkpoint(
 			&mut f.db,
 			partial,
 			2,
 			&full.prefix_sha256,
-			&full.projection,
+			&full.checkpoint,
 			&f.profile.checkpoint
 		)
 		.await
@@ -654,8 +658,8 @@ async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_pa
 		.await?
 		.context("active checkpoint missing")?;
 	ensure!(
-		context.projection.material_inventory["Raw"]["polonium"] == 13
-			&& context.projection.processed_through == 2
+		context.checkpoint.materials().count(Raw, "polonium") == Some(13)
+			&& context.checkpoint.processed_through() == 2
 	);
 	for role in [
 		&f.roles.owner,

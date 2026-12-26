@@ -1,5 +1,6 @@
 #![cfg(unix)]
 use anyhow::{Context, Result, ensure};
+use edd_commander::MaterialCategory::Raw;
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
 use edd_journal_protocol::{JournalRecord, event_id};
@@ -266,8 +267,8 @@ async fn explicit_checkpoint_reclamation_preserves_identity_and_cas_while_openin
 		.await?
 		.context("active checkpoint missing")?;
 	ensure!(
-		context.projection.material_inventory["Raw"]["polonium"] == 15
-			&& context.projection.processed_through == 3
+		context.checkpoint.materials().count(Raw, "polonium") == Some(15)
+			&& context.checkpoint.processed_through() == 3
 			&& context.received_through == 3,
 		"reclaim changed active projection or receipt progress"
 	);

@@ -267,7 +267,7 @@ async fn exact_receipt_extents_match_sparse_set_across_unsigned_boundaries() -> 
 		.await?
 		.context("active context absent")?;
 	ensure!(
-		context.projection.processed_through == 33 && context.transport_gap,
+		context.checkpoint.processed_through() == 33 && context.transport_gap,
 		"bounded reduction hid sparse unsigned tail"
 	);
 	Ok(())

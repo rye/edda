@@ -1,7 +1,20 @@
 //! Versioned private read contracts. Raw/reducer checkpoints remain independent.
+use edd_commander::{MaterialCategory, Progress, Situation};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+/// What a private read answers from: the commander's situation at one position
+/// in the journal, and how that position compares with what has arrived.
+#[derive(Clone, Copy)]
+pub(crate) struct PrivateState<'a> {
+	pub progress: &'a Progress,
+	pub situation: &'a Situation,
+	pub received_through: u64,
+	pub transport_gap: bool,
+	/// Unix time of the read.
+	pub now: u64,
+}
 
 #[derive(Serialize)]
 pub(crate) struct CommanderContext<'a> {
@@ -21,11 +34,11 @@ pub(crate) struct CommanderContext<'a> {
 #[derive(Serialize)]
 pub(crate) struct Inventory<'a> {
 	pub schema_version: u32,
-	pub materials: &'a BTreeMap<String, BTreeMap<String, u64>>,
-	pub category_complete: &'a BTreeMap<String, bool>,
-	pub observed_at: &'a Option<String>,
+	pub materials: &'a BTreeMap<MaterialCategory, BTreeMap<String, u64>>,
+	pub category_complete: &'a BTreeMap<MaterialCategory, bool>,
+	pub observed_at: Option<&'a str>,
 	pub observed_at_scope: &'static str,
-	pub category_status: BTreeMap<&'static str, CategoryStatus>,
+	pub category_status: BTreeMap<MaterialCategory, CategoryStatus>,
 	pub processed_through: String,
 	pub received_through: String,
 	pub transport_gap: bool,

@@ -1,5 +1,5 @@
 //! Additive private context/body read schema2. No replay or storage mutation.
-use edd_commander::Projection;
+use crate::read_models::PrivateState;
 use serde_json::{Value, json};
 
 fn age(now: u64, timestamp: Option<i128>) -> (Option<u64>, &'static str) {
@@ -104,16 +104,17 @@ fn body(body: &mut Value, system_address: Option<&str>, now: u64) {
 		}
 	}
 }
-pub(super) fn context(p: &Projection, received: u64, gap: bool, now: u64) -> Value {
-	let mut location =
-		serde_json::to_value(&p.confirmed_location).expect("bounded finite normalized location");
+pub(super) fn context(state: &PrivateState<'_>) -> Value {
+	let progress = state.progress;
+	let mut location = serde_json::to_value(state.situation.location())
+		.expect("bounded finite normalized location");
 	if location.is_object() {
 		let typed = observation(
 			location.get("observed_at"),
 			location.get("sequence"),
 			None,
 			location.get("received_at_unix").and_then(Value::as_u64),
-			now,
+			state.now,
 		);
 		location["observed_at"] = typed["observed_at"].clone();
 		location["source_time_status"] = typed["source_time_status"].clone();
@@ -122,16 +123,16 @@ pub(super) fn context(p: &Projection, received: u64, gap: bool, now: u64) -> Val
 	json!(crate::read_models::CommanderContext {
 		schema_version: 2,
 		confirmed_location: location,
-		received_through: received,
-		processed_through: p.processed_through,
-		transport_gap: gap,
-		parser_version: p.parser_version,
-		unknown_events: p.unknown_events,
-		malformed_events: p.malformed_events,
-		warnings: &p.warnings,
-		location_confidence: if p.confirmed_location.is_none() {
+		received_through: state.received_through,
+		processed_through: progress.processed_through(),
+		transport_gap: state.transport_gap,
+		parser_version: progress.parser_version(),
+		unknown_events: progress.unknown_events(),
+		malformed_events: progress.malformed_events(),
+		warnings: progress.warnings(),
+		location_confidence: if state.situation.location().is_none() {
 			"unknown"
-		} else if gap {
+		} else if state.transport_gap {
 			"incomplete_prefix"
 		} else {
 			"last_confirmed_observation"
@@ -140,8 +141,9 @@ pub(super) fn context(p: &Projection, received: u64, gap: bool, now: u64) -> Val
 		freshness_policy: None
 	})
 }
-pub(super) fn body_context(p: &Projection, received: u64, gap: bool, now: u64) -> Value {
-	let mut view = p.body_context.snapshot();
+pub(super) fn body_context(state: &PrivateState<'_>) -> Value {
+	let now = state.now;
+	let mut view = state.situation.body_context().snapshot();
 	let address = decimal(view.get("system").and_then(|s| s.get("system_address")));
 	if let Some(evidence) = view.get_mut("system").and_then(|s| s.get_mut("evidence")) {
 		normalize_evidence(evidence, now);
@@ -152,9 +154,9 @@ pub(super) fn body_context(p: &Projection, received: u64, gap: bool, now: u64) -
 		}
 	}
 	view["schema_version"] = json!(2);
-	view["processed_through"] = json!(p.processed_through);
-	view["received_through"] = json!(received);
-	view["transport_gap"] = json!(gap);
+	view["processed_through"] = json!(state.progress.processed_through());
+	view["received_through"] = json!(state.received_through);
+	view["transport_gap"] = json!(state.transport_gap);
 	view["freshness_policy"] = Value::Null;
 	view["stale"] = Value::Null;
 	view["identity_encoding"] = json!(
@@ -169,6 +171,35 @@ pub(super) fn body_context(p: &Projection, received: u64, gap: bool, now: u64) -
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use edd_commander::{Checkpoint, StoredRecord};
+
+	/// A checkpoint after these events, each with its receipt time. A receipt
+	/// time of 0 means that it is not known.
+	fn after(first_sequence: u64, events: &[(u64, Value)]) -> Checkpoint {
+		let mut checkpoint = Checkpoint::new(1);
+		for (offset, (received_at_unix, event)) in (0..).zip(events) {
+			let sequence: u64 = first_sequence + offset;
+			let stored: StoredRecord = serde_json::from_value(json!({
+				"record":{"sequence":sequence,"file_id":"synthetic","byte_offset":0,
+					"event_id":"0".repeat(64),"raw_line":format!("{event}\n")},
+				"received_at_unix":received_at_unix,
+			}))
+			.unwrap();
+			checkpoint.advance(Some(event), &stored);
+		}
+		checkpoint
+	}
+
+	fn state(checkpoint: &Checkpoint, transport_gap: bool) -> PrivateState<'_> {
+		PrivateState {
+			progress: checkpoint.progress(),
+			situation: checkpoint.situation(),
+			received_through: checkpoint.processed_through(),
+			transport_gap,
+			now: 100,
+		}
+	}
+
 	#[test]
 	fn source_time_validation_never_borrows_a_recent_receipt_or_clamps_the_future() {
 		for source in [
@@ -199,17 +230,20 @@ mod tests {
 	}
 	#[test]
 	fn context_retains_known_source_and_receipt_but_has_no_invented_stale_policy() {
-		let mut p = Projection::default();
-		assert_eq!(context(&p, 0, false, 100)["location_confidence"], "unknown");
-		p.confirmed_location = Some(edd_commander::Location {
-			system_name: None,
-			system_address: Some(u64::MAX.to_string()),
-			star_pos_ly: [-1.0, 2.0, 3.0],
-			observed_at: Some("1970-01-01T00:00:10+00:00".into()),
-			received_at_unix: 99,
-			sequence: u64::MAX,
-		});
-		let result = context(&p, u64::MAX, true, 100);
+		let empty = Checkpoint::new(1);
+		assert_eq!(
+			context(&state(&empty, false))["location_confidence"],
+			"unknown"
+		);
+		let located = after(
+			u64::MAX,
+			&[(
+				99,
+				json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[-1,2,3],
+					"timestamp":"1970-01-01T00:00:10+00:00"}),
+			)],
+		);
+		let result = context(&state(&located, true));
 		assert_eq!(
 			result["confirmed_location"]["observed_at"],
 			"1970-01-01T00:00:10+00:00"
@@ -227,16 +261,20 @@ mod tests {
 	}
 	#[test]
 	fn body_identity_is_scoped_and_preserves_false_vs_unknown_without_receipt_fabrication() {
-		let mut p = Projection::default();
-		p.body_context.apply(
-			&json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3]}),
+		let scanned = after(
 			1,
+			&[
+				(
+					0,
+					json!({"event":"Location","SystemAddress":u64::MAX,"StarPos":[1,2,3]}),
+				),
+				(
+					0,
+					json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"Landable":false}),
+				),
+			],
 		);
-		p.body_context.apply(
-			&json!({"event":"Scan","SystemAddress":u64::MAX,"BodyID":9_007_199_254_740_993_u64,"Landable":false}),
-			2,
-		);
-		let result = body_context(&p, 2, false, 100);
+		let result = body_context(&state(&scanned, false));
 		let scan = &result["last_scanned_body"];
 		assert_eq!(scan["identity"]["system_address"], u64::MAX.to_string());
 		assert_eq!(scan["identity"]["body_id"], "9007199254740993");
@@ -254,26 +292,25 @@ mod tests {
 
 	#[test]
 	fn body_receipts_age_independently_without_refreshing_old_scan_or_source_time() {
-		let mut p = Projection::default();
-		p.body_context.apply_with_receipt(
-			&json!({"event":"Location","SystemAddress":10,"StarPos":[0,0,0]}),
+		let checkpoint = after(
 			1,
-			Some(10),
+			&[
+				(
+					10,
+					json!({"event":"Location","SystemAddress":10,"StarPos":[0,0,0]}),
+				),
+				(
+					20,
+					json!({"event":"Scan","BodyID":1,"timestamp":"1970-01-01T00:00:05Z"}),
+				),
+				(
+					30,
+					json!({"event":"FSSBodySignals","BodyID":1,"Signals":[]}),
+				),
+				(40, json!({"event":"ApproachBody","BodyID":1})),
+			],
 		);
-		p.body_context.apply_with_receipt(
-			&json!({"event":"Scan","BodyID":1,"timestamp":"1970-01-01T00:00:05Z"}),
-			2,
-			Some(20),
-		);
-		p.body_context.apply_with_receipt(
-			&json!({"event":"FSSBodySignals","BodyID":1,"Signals":[]}),
-			3,
-			Some(30),
-		);
-		p.body_context
-			.apply_with_receipt(&json!({"event":"ApproachBody","BodyID":1}), 4, Some(40));
-		let before = serde_json::to_value(&p).unwrap();
-		let view = body_context(&p, 4, false, 100);
+		let view = body_context(&state(&checkpoint, false));
 		let scan = &view["current_body"]["dossier"]["scan"]["evidence"]["observation"];
 		assert_eq!(scan["source_age_seconds"], 95);
 		assert_eq!(scan["receipt_age_seconds"], 80);
@@ -289,7 +326,6 @@ mod tests {
 		assert!(view["current_body"]["evidence"]["observation"]["observed_at"].is_null());
 		assert!(view["current_body"]["evidence"].get("receipt").is_none());
 		assert!(view["stale"].is_null());
-		assert_eq!(serde_json::to_value(&p).unwrap(), before);
 		let mut future = json!({"receipt":{"version":1,"received_at_unix":101}});
 		normalize_evidence(&mut future, 100);
 		assert_eq!(

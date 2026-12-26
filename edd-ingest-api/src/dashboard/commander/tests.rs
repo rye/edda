@@ -41,7 +41,7 @@ fn app(scratch: &Scratch) -> App {
 	.enumerate()
 	{
 		let sequence = index as u64 + 1;
-		store.projection.advance(
+		store.checkpoint.advance(
 			Some(&value),
 			&StoredRecord {
 				record: JournalRecord {

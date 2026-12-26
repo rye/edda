@@ -1,5 +1,6 @@
 //! Private read schema2. Source time, receipt lag and completeness are distinct.
-use edd_commander::Projection;
+use crate::read_models::PrivateState;
+use edd_commander::MaterialCategory;
 use serde_json::{Value, json};
 
 fn age(now: u64, timestamp: Option<i128>) -> (Option<u64>, &'static str) {
@@ -12,13 +13,14 @@ fn age(now: u64, timestamp: Option<i128>) -> (Option<u64>, &'static str) {
 		None => (None, "unknown"),
 	}
 }
-pub(super) fn read(p: &Projection, received_through: u64, transport_gap: bool, now: u64) -> Value {
+pub(super) fn read(state: &PrivateState<'_>) -> Value {
+	let materials = state.situation.materials();
+	let PrivateState {
+		transport_gap, now, ..
+	} = *state;
 	let mut categories = std::collections::BTreeMap::new();
-	for category in ["Raw", "Manufactured", "Encoded"] {
-		let evidence = p
-			.inventory_evidence
-			.as_ref()
-			.and_then(|e| e.categories.get(category));
+	for category in MaterialCategory::ALL {
+		let evidence = materials.evidence(category);
 		let source = evidence
 			.and_then(|e| e.observed_at.as_deref())
 			.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
@@ -26,7 +28,7 @@ pub(super) fn read(p: &Projection, received_through: u64, transport_gap: bool, n
 		let (source_age, source_status) = age(now, source);
 		let (receipt_age, receipt_status) =
 			age(now, evidence.map(|e| i128::from(e.received_at_unix)));
-		let complete = p.inventory_complete.get(category).copied();
+		let complete = materials.is_complete(category);
 		let confidence = match (transport_gap, complete) {
 			(true, _) | (_, Some(false)) => "incomplete",
 			(false, Some(true)) => "complete_applied_prefix",
@@ -53,15 +55,15 @@ pub(super) fn read(p: &Projection, received_through: u64, transport_gap: bool, n
 	}
 	json!(crate::read_models::Inventory {
 		schema_version: 2,
-		materials: &p.material_inventory,
-		category_complete: &p.inventory_complete,
-		observed_at: &p.inventory_observed_at,
+		materials: materials.counts(),
+		category_complete: materials.completeness(),
+		observed_at: materials.observed_at(),
 		observed_at_scope: "latest_inventory_event_across_categories_legacy_field",
 		category_status: categories,
-		processed_through: p.processed_through.to_string(),
-		received_through: received_through.to_string(),
+		processed_through: state.progress.processed_through().to_string(),
+		received_through: state.received_through.to_string(),
 		transport_gap,
-		warnings: &p.warnings,
+		warnings: state.progress.warnings(),
 		freshness_policy: None,
 		stale: None,
 		interpretation: "Confidence describes counts in the applied journal prefix. Category evidence is its latest understood inventory event. Missing evidence/source time stays unknown; receipt time is not source freshness. No stale threshold is configured."
@@ -71,14 +73,28 @@ pub(super) fn read(p: &Projection, received_through: u64, transport_gap: bool, n
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use edd_commander::Checkpoint;
 	#[test]
 	fn legacy_counts_stay_usable_without_inventing_receipts_or_staleness() {
-		let mut p = Projection::default();
-		p.material_inventory
-			.insert("Raw".into(), [("polonium".into(), 7)].into_iter().collect());
-		p.inventory_complete.insert("Raw".into(), true);
-		p.inventory_observed_at = Some("2026-10-25T00:00:00Z".into());
-		let read = read(&p, 0, false, 1000);
+		// Saved before checkpoints kept evidence.
+		let checkpoint: Checkpoint = serde_json::from_value(json!({
+			"parser_version":1, "processed_through":1, "confirmed_location":null,
+			"material_inventory":{"Raw":{"polonium":7}}, "inventory_complete":{"Raw":true},
+			"inventory_observed_at":"2026-10-25T00:00:00Z",
+			"unknown_events":0, "malformed_events":0, "warnings":[],
+			"exploration":{"systems":{}},
+			"body_context":{"system":null,"bodies":{},"current_body":null,
+				"last_scanned_body":null,"truncated":false},
+		}))
+		.unwrap();
+		let state = PrivateState {
+			progress: checkpoint.progress(),
+			situation: checkpoint.situation(),
+			received_through: 0,
+			transport_gap: false,
+			now: 1000,
+		};
+		let read = read(&state);
 		assert_eq!(read["materials"]["Raw"]["polonium"], 7);
 		assert_eq!(
 			read["category_status"]["Raw"]["confidence"],
@@ -94,7 +110,11 @@ mod tests {
 			"unknown"
 		);
 		assert_eq!(
-			super::read(&p, 2, true, 1000)["category_status"]["Raw"]["confidence"],
+			super::read(&PrivateState {
+				received_through: 2,
+				transport_gap: true,
+				..state
+			})["category_status"]["Raw"]["confidence"],
 			"incomplete"
 		);
 	}

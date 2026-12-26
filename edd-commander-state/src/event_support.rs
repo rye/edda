@@ -7,9 +7,9 @@
 /// Private state rebuilt from the retained journal archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reader {
-	/// `Projection::confirmed_location`.
+	/// [`crate::Situation::location`].
 	Location,
-	/// `Projection::material_inventory`, the only reader whose result depends
+	/// [`crate::Materials`], the only reader whose result depends
 	/// on which kinds the parser version recognizes.
 	Materials,
 	/// `edd_exploration::ExplorationState`.
@@ -779,7 +779,7 @@ mod tests {
 	use crate::route_journal::RouteJournal;
 	use crate::unsold_data::UnsoldData as Ledger;
 	use crate::{
-		MATERIAL_SPEND_PARSER_VERSION, Projection, REDUCER_VERSION, StoredRecord,
+		Checkpoint, Disposition, MATERIAL_SPEND_PARSER_VERSION, REDUCER_VERSION, StoredRecord,
 		require_supported_versions,
 	};
 	use serde_json::{Value, json};
@@ -834,25 +834,22 @@ mod tests {
 		.unwrap()
 	}
 
-	fn apply(projection: &mut Projection, value: &Value) -> &'static str {
-		let record = stored(projection.processed_through + 1, value);
-		projection.advance(Some(value), &record)
+	fn apply(checkpoint: &mut Checkpoint, value: &Value) -> Disposition {
+		let record = stored(checkpoint.processed_through() + 1, value);
+		checkpoint.advance(Some(value), &record)
 	}
 
 	/// A commander at a body, with material counts to consume.
-	fn projection(parser_version: u32) -> Projection {
-		let mut projection = Projection {
-			parser_version,
-			..Default::default()
-		};
+	fn checkpoint(parser_version: u32) -> Checkpoint {
+		let mut checkpoint = Checkpoint::new(parser_version);
 		let mut location = payload("Location");
 		location["Population"] = json!(0);
-		apply(&mut projection, &location);
-		apply(&mut projection, &payload("ApproachBody"));
+		apply(&mut checkpoint, &location);
+		apply(&mut checkpoint, &payload("ApproachBody"));
 		let mut materials = payload("Materials");
 		materials["Raw"][0]["Count"] = json!(10);
-		apply(&mut projection, &materials);
-		projection
+		apply(&mut checkpoint, &materials);
+		checkpoint
 	}
 
 	/// A death comes first, because `Resurrect` only explains one.
@@ -1003,7 +1000,9 @@ mod tests {
 	fn recognized_since(kind: &str) -> Option<u32> {
 		(1..=u32::MAX)
 			.take_while(|version| require_supported_versions(*version, REDUCER_VERSION).is_ok())
-			.find(|version| apply(&mut projection(*version), &payload(kind)) != "unsupported_event")
+			.find(|version| {
+				apply(&mut checkpoint(*version), &payload(kind)) != Disposition::UnsupportedEvent
+			})
 	}
 
 	#[test]
@@ -1050,13 +1049,14 @@ mod tests {
 		}
 	}
 
-	/// Tries every quoted word in the reducer's sources as an event kind, so a
+	/// Tries every quoted word in the parser's sources as an event kind, so a
 	/// newly recognized kind can't be left out of the registry.
 	#[test]
 	fn every_recognized_kind_is_registered() {
 		let words: BTreeSet<&str> = [
-			include_str!("reducer.rs"),
-			include_str!("expanded_events.rs"),
+			include_str!("situation.rs"),
+			include_str!("materials/events.rs"),
+			include_str!("materials/neutral.rs"),
 		]
 		.into_iter()
 		.flat_map(|source| source.split('"'))
@@ -1077,7 +1077,7 @@ mod tests {
 	#[test]
 	fn readers_are_the_ones_whose_state_changes() {
 		for event in JOURNAL_EVENTS {
-			let before = projection(MATERIAL_SPEND_PARSER_VERSION);
+			let before = checkpoint(MATERIAL_SPEND_PARSER_VERSION);
 			let mut after = before.clone();
 			apply(&mut after, &payload(event.kind));
 			let mut routes = RouteJournal::default();

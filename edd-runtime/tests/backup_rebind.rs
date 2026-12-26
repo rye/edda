@@ -3,6 +3,7 @@
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
+use edd_commander::MaterialCategory::Raw;
 use edd_commander::{
 	BackupSnapshot, CheckpointBounds, CommanderProfile, CommanderRoles, OnlineArchive,
 	RebindLimits, StoredRecord,
@@ -210,8 +211,8 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 			.await?
 			.context("restored context missing")?;
 		ensure!(
-			serde_json::to_value(context.projection)?
-				== serde_json::to_value(expected_context.projection)?
+			serde_json::to_value(context.checkpoint)?
+				== serde_json::to_value(expected_context.checkpoint)?
 		);
 		ensure!(sqlx::query_scalar::<_,Option<String>>("SELECT datacl::pg_catalog.text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()").fetch_one(&mut restored).await?==acl);
 		for role in public
@@ -255,8 +256,8 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 		let context = edd_commander::read_runtime_context(&mut restored, &profile.checkpoint)
 			.await?
 			.context("advanced context missing")?;
-		ensure!(context.projection.material_inventory["Raw"]["polonium"] == 15);
-		ensure!(context.projection.processed_through == 3);
+		ensure!(context.checkpoint.materials().count(Raw, "polonium") == Some(15));
+		ensure!(context.checkpoint.processed_through() == 3);
 		ensure!(
 			sqlx::query_scalar::<_, i64>("SELECT count(*) FROM edda_commander.generation")
 				.fetch_one(&mut restored)

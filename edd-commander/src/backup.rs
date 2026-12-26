@@ -2,8 +2,7 @@
 use crate::archive::{OfflineArchive, read_file};
 use crate::repository::sha;
 use crate::{
-	ApiAuthority, CommanderProfile, CommanderRoles, GenerationPolicy, RebindLimits,
-	decode_checkpoint,
+	ApiAuthority, Checkpoint, CommanderProfile, CommanderRoles, GenerationPolicy, RebindLimits,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -833,17 +832,18 @@ async fn generations(
 		ensure!(payloads <= 4, "too many resident checkpoint payloads");
 		let id: String = row.get("id");
 		let bytes:Option<Vec<u8>>=sqlx::query_scalar("SELECT CASE WHEN pg_catalog.octet_length(state_bytes) BETWEEN 2 AND $2 THEN state_bytes END FROM edda_commander.checkpoint WHERE generation_id=$1::pg_catalog.text::pg_catalog.uuid").bind(&id).bind(i32::try_from(profile.checkpoint.max_bytes)?).fetch_one(&mut *db).await?;
-		let projection = decode_checkpoint(
+		let checkpoint = Checkpoint::decode(
 			&bytes.context("resident checkpoint exceeds finite byte limit")?,
 			&state_hash,
 			&profile.checkpoint,
 		)?;
 		ensure!(
-			projection.processed_through == n
-				&& projection.parser_version == u32::try_from(row.get::<i32, _>("parser_version"))?,
+			checkpoint.processed_through() == n
+				&& checkpoint.parser_version()
+					== u32::try_from(row.get::<i32, _>("parser_version"))?,
 			"commander checkpoint/parser prefix differs"
 		);
-		let location = projection.confirmed_location.as_ref();
+		let location = checkpoint.situation().location();
 		ensure!(
 			position == location.map(|l| l.star_pos_ly.to_vec())
 				&& observed == location.and_then(|l| l.observed_at.clone())

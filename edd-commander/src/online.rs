@@ -312,7 +312,7 @@ pub async fn prepare_api(
 		.context("active compatible checkpoint required")?;
 	let status = receipt_status(db).await?;
 	ensure!(
-		!context.transport_gap && context.projection.processed_through == status.receipt_through,
+		!context.transport_gap && context.checkpoint.processed_through() == status.receipt_through,
 		"active checkpoint does not cover complete raw archive"
 	);
 	let generation = status.generation_id.context("active generation missing")?;
@@ -370,7 +370,7 @@ pub enum ReceiptStage {
 pub struct TickOutput {
 	/// Verified checkpoint before this committed step, for ephemeral live-only
 	/// fanout after commit. At most256records/4MiB; never a history replay map.
-	pub before: crate::Projection,
+	pub before: crate::Checkpoint,
 	pub records: Vec<StoredRecord>,
 	pub processed_through: u64,
 }
@@ -427,7 +427,7 @@ impl OnlineArchive {
 			.await?
 			.context("compatible active checkpoint required")?;
 		crate::require_supported_versions(
-			context.projection.parser_version,
+			context.checkpoint.parser_version(),
 			crate::REDUCER_VERSION,
 		)?;
 		attach_writer_session(db).await?;
@@ -690,12 +690,12 @@ impl OnlineArchive {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
 		crate::advance_receipt(db, 256).await?;
-		let mut projection = crate::read_runtime_context(db, &self.profile.checkpoint)
+		let mut checkpoint = crate::read_runtime_context(db, &self.profile.checkpoint)
 			.await?
 			.context("active checkpoint missing")?
-			.projection;
-		let previous = projection.processed_through;
-		let before = projection.clone();
+			.checkpoint;
+		let previous = checkpoint.processed_through();
+		let before = checkpoint.clone();
 		let mut processed_records = Vec::new();
 		let page = crate::raw_page(db, previous, 256).await?;
 		let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
@@ -721,22 +721,23 @@ impl OnlineArchive {
 			let expected = crate::record_metadata(record, locator.record_index)?;
 			ensure!(
 				locator.matches(&expected)
-					&& previous <= projection.processed_through
-					&& projection.processed_through.checked_add(1) == Some(record.record.sequence),
+					&& previous <= checkpoint.processed_through()
+					&& checkpoint.processed_through().checked_add(1)
+						== Some(record.record.sequence),
 				"raw locator/prefix differs"
 			);
 			let event = serde_json::from_str::<Value>(&record.record.raw_line).ok();
-			projection.advance(event.as_ref(), record);
+			checkpoint.advance(event.as_ref(), record);
 			processed_records.push(record.clone());
 			prefix.clone_from(&locator.prefix_sha256);
 		}
 		if !page.is_empty() {
-			crate::save_runtime_projection(
+			crate::save_runtime_checkpoint(
 				db,
 				self.authority.generation_id,
 				previous,
 				&prefix,
-				&projection,
+				&checkpoint,
 				&self.profile.checkpoint,
 			)
 			.await?;
@@ -744,7 +745,7 @@ impl OnlineArchive {
 		Ok(TickOutput {
 			before,
 			records: processed_records,
-			processed_through: projection.processed_through,
+			processed_through: checkpoint.processed_through(),
 		})
 	}
 	/// Hooks report durable boundaries and may stop work. A stopped operation

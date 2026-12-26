@@ -4,7 +4,7 @@
 //! journal stream. A changed hash means an existing generation would replay to
 //! different state; add a new parser version instead of changing these values.
 #![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
-use edd_commander_state::{CheckpointBounds, Projection, StoredRecord, encode_checkpoint};
+use edd_commander_state::{Checkpoint, CheckpointBounds, StoredRecord};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -80,10 +80,7 @@ fn replay(parser_version: u32) -> String {
 }
 
 fn replay_stream(parser_version: u32, events: Vec<Value>) -> String {
-	let mut projection = Projection {
-		parser_version,
-		..Default::default()
-	};
+	let mut projection = Checkpoint::new(parser_version);
 	for (index, mut value) in events.into_iter().enumerate() {
 		let sequence = u64::try_from(index).unwrap() + 1;
 		value["timestamp"] = json!(format!("2026-01-01T00:00:{:02}Z", sequence % 60));
@@ -93,18 +90,16 @@ fn replay_stream(parser_version: u32, events: Vec<Value>) -> String {
 		.unwrap();
 		projection.advance(Some(&value), &stored);
 	}
-	let bytes = encode_checkpoint(
-		&projection,
-		&CheckpointBounds {
+	let bytes = projection
+		.encode(&CheckpointBounds {
 			max_bytes: 1_048_576,
 			max_material_items_per_category: 128,
 			max_material_name_bytes: 256,
 			max_exploration_systems: 32,
 			max_exploration_bodies_per_system: 32,
 			max_warning_codes: 32,
-		},
-	)
-	.unwrap();
+		})
+		.unwrap();
 	format!("{:x}", Sha256::digest(bytes))
 }
 

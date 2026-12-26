@@ -28,10 +28,12 @@ data_dir = "path/to/second-server-data"
 ```
 
 - The first commander's ID is `local` unless `commander_id` sets another. An ID has
-  up to 128 letters, digits, `-`, `_`, `.` or `:`. The API keeps it with the journal,
-  so do not change it later. `name` is only for people and can change.
+  up to 128 letters, digits, `-`, `_`, `.` or `:`. Clients remember it and a SQL store
+  keeps it, so do not change it later. `name` is only for people and can change.
 - `data_dir` must be a directory that no other commander uses, and every token must
   differ from every other. The API refuses to start otherwise.
+- Give every collector a `collector_id` of its own. A journal store refuses a collector
+  with another ID, so directories that were swapped by mistake are noticed.
 - `interest_token_file`, `commander_sql_config` and `journal_parser_version` mean the
   same as in the main settings.
 - An installation can have 16 commanders.
@@ -72,6 +74,7 @@ which commanders there are.
 | Dashboard | The list in the page header, shown if there are several. The browser remembers the choice |
 | MCP tools | The `commander` argument. `list_commanders` gives the IDs, and each result says whose it is |
 | Voice and event client | `--commander` |
+| The API's own pages under `/dashboard` | They can't. With several commanders their private views fail, so use `eddington ui` |
 | `eddington catalog search` | `--commander`, with `--commander-server` |
 
 `commander` in the `[reader]` table is the default for the MCP server, the event client
@@ -84,9 +87,15 @@ refuses another, so give every commander a directory and a process.
 ## Upgrade notes
 
 Settings with one commander need no change, and the journal store isn't converted.
-Before you add a second commander, stop the API and copy `data_dir`. To go back, remove
-the `commanders` table and restart. The first commander's data was never touched, and
-the second one's stays in its own directory.
 
-Update clients before adding a commander: an older dashboard, MCP server or event
-client can't name one and gets `commander_required`.
+1. Update the API and restart it, then update the dashboard, the MCP server and the
+   other clients. An older client can't name a commander and gets `commander_required`
+   once there are several. An older API ignores the name, and only the MCP server
+   notices that.
+2. If the MCP server has an `--event-state-dir`, let it connect once before you go on.
+   It then records that the objective, notes and subscriptions in that directory belong
+   to the first commander. Otherwise they go to whichever commander it follows first.
+3. Stop the API and copy `data_dir`, then add the second commander.
+
+To go back, remove the `commanders` table and restart. The first commander's data was
+never touched, and the second one's stays in its own directory.

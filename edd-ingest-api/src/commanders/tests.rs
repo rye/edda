@@ -8,7 +8,9 @@ use axum::{
 	body::{Body, to_bytes},
 	http::Method,
 };
+use edd_journal_protocol::CompanionSnapshot;
 use futures_util::StreamExt;
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, time::Duration};
 
 const READER: &str = "synthetic-reader-audience-token";
@@ -84,6 +86,10 @@ fn paths(router: &Router) -> BTreeSet<String> {
 
 impl Fixture {
 	fn new(count: usize) -> Self {
+		Self::with_options(count, &dashboard::Options::default())
+	}
+
+	fn with_options(count: usize, options: &dashboard::Options) -> Self {
 		let temps = [Temp::new(), Temp::new()];
 		let (running, shutdown) = tokio::sync::watch::channel(false);
 		let entries: Vec<_> = (0..count)
@@ -104,8 +110,8 @@ impl Fixture {
 					.unwrap()
 					.ingest(batch(vec![rec(1, &place.to_string())]))
 					.unwrap();
-				let files =
-					companion::routes(temps[index].0.join("companion"), &app, None).unwrap();
+				let root = temps[index].0.join("companion");
+				let files = companion::routes(root, &app, None).unwrap();
 				Entry {
 					files,
 					..app.into()
@@ -113,14 +119,13 @@ impl Fixture {
 			})
 			.collect();
 		let commanders = Commanders::new(Credential::new(READER), entries);
-		let options = dashboard::Options::default();
 		let spool = Some(temps[0].0.clone());
-		let router = all_routes(&commanders, spool, None, &options).unwrap();
+		let router = all_routes(&commanders, spool, None, options).unwrap();
 		let entry = &commanders.list[0];
 		let app = entry.app.clone().unwrap();
 		let private = private_router(app.clone())
 			.merge(
-				Dashboard::new(&commanders, &options)
+				Dashboard::new(&commanders, options)
 					.unwrap()
 					.private_router(app),
 			)
@@ -147,6 +152,25 @@ impl Fixture {
 
 	async fn get(&self, path: &str) -> Response {
 		self.call(Method::GET, path, READER, Body::empty()).await
+	}
+
+	/// Uploads a file that the game keeps beside the journal.
+	async fn put_file(&self, index: usize, name: &str, content: &Value) {
+		let content = content.to_string();
+		let snapshot = CompanionSnapshot {
+			schema_version: 1,
+			collector_id: "collector".into(),
+			name: name.into(),
+			captured_at_unix: 1,
+			sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+			content,
+		};
+		let body = serde_json::to_vec(&snapshot).unwrap();
+		let path = "/v1/collector/files";
+		let answer = self.call(Method::POST, path, COLLECTORS[index], body.into());
+		let answer = answer.await;
+		assert_eq!(answer.status(), StatusCode::OK);
+		assert_eq!(answer.headers()[HEADER], COMMANDERS[index].0);
 	}
 
 	async fn upload(&self, token: &str, line: &str, sequence: u64) -> Response {
@@ -190,6 +214,12 @@ fn with(path: &str, query: &str) -> String {
 #[tokio::test]
 async fn every_route_of_a_commander_needs_and_keeps_the_choice() {
 	let fixture = Fixture::new(2);
+	for (index, (_, system)) in COMMANDERS.into_iter().enumerate() {
+		let market = json!({"timestamp": "2026-05-10T00:00:00Z", "event": "Market",
+			"MarketID": index + 1, "StationName": format!("{system} Port"),
+			"StarSystem": system, "Items": []});
+		fixture.put_file(index, "Market.json", &market).await;
+	}
 	let shared: BTreeSet<_> = SHARED.into_iter().map(str::to_owned).collect();
 	assert_eq!(
 		paths(&fixture.router),
@@ -247,7 +277,48 @@ async fn every_route_of_a_commander_needs_and_keeps_the_choice() {
 			named += usize::from(body.contains(COMMANDERS[index].1));
 		}
 	}
-	assert!(named >= 4, "the journals show in the answers");
+	assert!(named >= 6, "the journals show in the answers");
+}
+
+/// Without a token, through the same routes that the API serves.
+#[tokio::test]
+async fn a_trusted_dashboard_keeps_the_choice() {
+	let options = dashboard::Options {
+		trusted_devices: true,
+		..Default::default()
+	};
+	let fixture = Fixture::with_options(2, &options);
+	let get = async |path: &str| {
+		let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+		fixture.router.clone().oneshot(request).await.unwrap()
+	};
+	for (id, system) in COMMANDERS {
+		let own = get(&format!("/v1/dashboard/commander/context?commander={id}")).await;
+		assert_eq!(own.headers()[HEADER], id);
+		assert!(text(own).await.contains(system));
+	}
+	for (query, code) in [
+		("", "commander_required"),
+		("?commander=x", "unknown_commander"),
+	] {
+		let refused = get(&format!("/v1/dashboard/events{query}")).await;
+		assert_eq!(error(refused).await.1, code);
+	}
+	let outside = get("/v1/commander/context?commander=one").await;
+	assert_eq!(outside.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_scanner_holds_back_only_the_announcements_of_its_commander() {
+	let fixture = Fixture::new(2);
+	let at = chrono::DateTime::from_timestamp(i64::try_from(crate::now()).unwrap(), 0)
+		.unwrap()
+		.to_rfc3339();
+	let status = json!({"timestamp": at, "event": "Status", "GuiFocus": 9});
+	fixture.put_file(1, "Status.json", &status).await;
+	let list = &fixture.commanders.list;
+	assert!(!list[0].voice.is_scanning());
+	assert!(list[1].voice.is_scanning());
 }
 
 #[tokio::test]
@@ -374,8 +445,10 @@ async fn searches_need_a_commander_only_for_what_the_journal_knows() {
 		);
 		let named = fixture.get(&format!("{path}?commander=one")).await;
 		assert_ne!(named.status(), StatusCode::BAD_REQUEST);
+		assert_eq!(named.headers()[HEADER], "one");
 		let all = fixture.get(&format!("{path}?scope=all")).await;
 		assert_ne!(all.status(), StatusCode::BAD_REQUEST);
+		assert!(!all.headers().contains_key(HEADER));
 	}
 }
 
@@ -405,6 +478,15 @@ async fn a_commander_that_cannot_be_opened_does_not_stop_the_others() {
 		error(fixture.upload(COLLECTORS[0], line, 2).await).await,
 		refused
 	);
+	for (filter, expected) in [
+		(json!({}), "typed_galaxy_unavailable"),
+		(json!({"hide_completed": true}), "commander_unavailable"),
+	] {
+		let body = json!({"center": [0, 0, 0], "filter": filter}).to_string();
+		let path = "/v1/galaxy/search/bodies?commander=one";
+		let response = fixture.call(Method::POST, path, READER, body.into()).await;
+		assert_eq!(error(response).await.1, expected);
+	}
 	let accepted = fixture.upload(COLLECTORS[1], line, 2).await;
 	assert_eq!(accepted.status(), StatusCode::OK);
 	assert_eq!(fixture.get("/health/ready").await.status(), StatusCode::OK);

@@ -37,6 +37,8 @@ fn answer(uri: &axum::http::Uri) -> Response {
 		}
 		(_, None) => refuse(StatusCode::BAD_REQUEST, "commander_required"),
 		(_, Some("two")) => refuse(StatusCode::SERVICE_UNAVAILABLE, "commander_unavailable"),
+		// As an API answers that ignores the choice.
+		(path, Some("ignored")) => Json(json!({"path": path, "schema_version": 2})).into_response(),
 		(path, Some(id)) if id == "one" || id == "other" => (
 			[("x-eddington-commander", id.to_owned())],
 			Json(json!({"path": path, "schema_version": 2})),
@@ -122,6 +124,8 @@ async fn a_call_names_its_commander_and_a_result_says_whose_it_is() -> Result<()
 		if tool == "recent_commander_events" || tool == "get_game_file" {
 			continue; // The synthetic answer has not the shape that they check.
 		}
+		let ignored = refusal(&mut client, tool, arguments(text, Some("ignored"))).await?;
+		assert!(ignored.contains("did not answer for"), "{tool}: {ignored}");
 		let result = client.call(tool, arguments(text, Some("one"))).await?;
 		assert_eq!(result["commander"], "one", "{tool}: {result}");
 		assert!(api.last().contains("commander=one"), "{tool}");

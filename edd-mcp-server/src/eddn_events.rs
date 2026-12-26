@@ -107,7 +107,9 @@ impl Bridge {
 		let response = self.send(self.http.get(self.base.join(&path)?)).await;
 		let response = match response {
 			Ok(response) => response,
-			Err(error) if error.is_timeout() => return Ok(state("unavailable", "timeout")),
+			Err(error) if crate::private_api::timed_out(&error) => {
+				return Ok(state("unavailable", "timeout"));
+			}
 			Err(_) => return Ok(state("unavailable", "transport_error")),
 		};
 		let status = response.status();

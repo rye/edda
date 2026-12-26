@@ -1,4 +1,4 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { environmentManager, focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
@@ -14,12 +14,18 @@ const event = (commander: string) => `event: edda\ndata: ${JSON.stringify({ type
 /** Serves `commanders`. Refuses a request for a commander's data that names none, as the API does. */
 function api(commanders: object[] | undefined) {
 	const seen: string[] = [];
+	const state = { refuse: false, down: false };
 	const server = Bun.serve({
 		hostname: "127.0.0.1", port: 0,
 		fetch(request) {
 			const { pathname, searchParams } = new URL(request.url);
+			if (state.down) return new Response(null, { status: 502 });
+			if (state.refuse) return new Response(null, { status: 403 });
 			if (pathname === "/v1/dashboard/commanders") {
 				return commanders ? Response.json({ commanders }) : new Response(null, { status: 404 });
+			}
+			if (pathname === "/v1/dashboard/search/galaxy/systems") {
+				return Response.json({ rows: [{ name: `${searchParams.get("commander")} find`, address: "1", distance_ly: 1 }] });
 			}
 			const own = pathname.startsWith("/v1/dashboard/commander/") || pathname.startsWith("/v1/dashboard/events")
 				|| pathname === "/v1/dashboard/eddn";
@@ -35,16 +41,17 @@ function api(commanders: object[] | undefined) {
 			return Response.json({});
 		},
 	});
-	return { server, seen };
+	return { server, seen, state };
 }
 
-async function open(upstream: ReturnType<typeof api>, run: (page: {
-	mount: HTMLElement; window: Window; go: (to: string) => Promise<void>; until: (check: () => boolean) => Promise<void>;
+async function open(upstream: ReturnType<typeof api>, { path = "/commander", token }: { path?: string; token?: string }, run: (page: {
+	mount: HTMLElement; window: Window; pick: (id: string) => Promise<void>; go: (to: string) => Promise<void>; until: (check: () => boolean) => Promise<void>;
 }) => Promise<void>) {
 	const ui = await start({
-		hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.server.url, trustedDevices: true,
+		hostname: "127.0.0.1", port: 0, dashboardDir: import.meta.dir, upstream: upstream.server.url, trustedDevices: token === undefined,
 	});
-	const window = new Window({ url: new URL("/commander", ui.server.url).href });
+	const window = new Window({ url: new URL(path, ui.server.url).href });
+	if (token) window.localStorage.setItem("edda.readerToken", token);
 	const httpFetch = fetch;
 	const globals = {
 		window, document: window.document, localStorage: window.localStorage, location: window.location,
@@ -56,8 +63,10 @@ async function open(upstream: ReturnType<typeof api>, run: (page: {
 		Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
 	}
 	notifyManager.setScheduler(queueMicrotask);
+	const wasServer = environmentManager.isServer();
+	environmentManager.setIsServer(() => false);
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const router = dashboardRouter(createMemoryHistory({ initialEntries: ["/commander"] }));
+	const router = dashboardRouter(createMemoryHistory({ initialEntries: [path] }));
 	const { createRoot } = await import("react-dom/client");
 	const mount = document.createElement("div");
 	document.body.append(mount);
@@ -66,15 +75,21 @@ async function open(upstream: ReturnType<typeof api>, run: (page: {
 		await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>));
 		await run({
 			mount, window,
+			pick: id => act(async () => {
+				const select = mount.querySelector<HTMLSelectElement>(".commander-select select")!;
+				select.value = id;
+				select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+			}),
 			go: to => act(async () => { await router.navigate({ to }); }),
 			async until(check) {
-				for (let attempt = 0; attempt < 200 && !check(); attempt++) await act(async () => { await Bun.sleep(10); });
+				for (let attempt = 0; attempt < 1000 && !check(); attempt++) await act(async () => { await Bun.sleep(10); });
 				expect(check()).toBe(true);
 			},
 		});
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();
+		environmentManager.setIsServer(() => wasServer);
 		notifyManager.setScheduler(callback => setTimeout(callback, 0));
 		for (const [key, descriptor] of Object.entries(previous)) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -98,7 +113,7 @@ test("the chosen commander applies to every page, and nothing of the other one s
 		{ id: "one", name: "First", is_available: true },
 		{ id: "two", name: "Second", is_available: true },
 	]);
-	await open(upstream, async ({ mount, window, go, until }) => {
+	await open(upstream, {}, async ({ mount, window, pick, go, until }) => {
 		const text = () => mount.textContent ?? "";
 		const select = () => mount.querySelector<HTMLSelectElement>(".commander-select select")!;
 		await until(() => text().includes("one home"));
@@ -106,10 +121,7 @@ test("the chosen commander applies to every page, and nothing of the other one s
 		expect([...select().options].map(option => option.textContent)).toEqual(["Broken (unavailable)", "First", "Second"]);
 		await go("/backend/events");
 		await until(() => text().includes("one jump"));
-		await act(async () => {
-			select().value = "two";
-			select().dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
-		});
+		await pick("two");
 		await until(() => text().includes("two jump"));
 		expect(text()).not.toContain("one jump");
 		upstream.seen.length = 0;
@@ -126,9 +138,62 @@ test("the chosen commander applies to every page, and nothing of the other one s
 test.each([["one commander", [{ id: "one", name: "First", is_available: true }]], ["an API without the list", undefined]])(
 	"%s needs no choice", async (_name, commanders) => {
 		const upstream = api(commanders);
-		await open(upstream, async ({ mount, until }) => {
+		await open(upstream, {}, async ({ mount, until }) => {
 			await until(() => mount.textContent!.includes("null home"));
 			expect(mount.querySelector(".commander-select")).toBeNull();
 			expect(upstream.seen.every(line => line.endsWith(" null"))).toBe(true);
 		});
 	}, 30000);
+
+const two = [{ id: "one", name: "First", is_available: true }, { id: "two", name: "Second", is_available: true }];
+
+test("a search keeps its commander after a switch and a refusal", async () => {
+	const upstream = api(two);
+	const token = "synthetic-reader-token-for-tests";
+	await open(upstream, { path: "/search?mode=systems&q=a", token }, async ({ mount, window, pick, go, until }) => {
+		const text = () => mount.textContent ?? "";
+		await until(() => text().includes("one find"));
+		await pick("two");
+		await until(() => text().includes("two find"));
+		await pick("one");
+		await until(() => text().includes("one find"));
+		upstream.state.refuse = true;
+		await go("/commander");
+		await until(() => text().includes("authentication was refused"));
+		upstream.state.refuse = false;
+		await go("/search?mode=systems&q=a");
+		await act(async () => {
+			const input = mount.querySelector<HTMLInputElement>("form.auth input[type=password]")!;
+			Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, token);
+			input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+		});
+		await act(async () => {
+			mount.querySelector("form.auth")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		await until(() => text().includes(" find"));
+		expect(mount.querySelector<HTMLSelectElement>(".commander-select select")!.value).toBe("one");
+		expect(text()).toContain("one find");
+		expect(text()).not.toContain("two find");
+	});
+}, 30000);
+
+test("pages stay while the API is down, and follow a list that changes", async () => {
+	const list = two.slice(0, 1);
+	const upstream = api(list);
+	upstream.state.down = true;
+	await open(upstream, {}, async ({ mount, window, until }) => {
+		await until(() => !!mount.querySelector("h1"));
+		expect(mount.querySelector(".commander-select")).toBeNull();
+		const look = () => act(async () => {
+			window.document.dispatchEvent(new window.Event("visibilitychange"));
+			focusManager.onFocus();
+		});
+		upstream.state.down = false;
+		await look();
+		await until(() => mount.textContent!.includes("null home"));
+		list.push(two[1]);
+		await look();
+		await until(() => mount.textContent!.includes("one home"));
+		expect(mount.querySelector<HTMLSelectElement>(".commander-select select")!.value).toBe("one");
+	});
+}, 30000);

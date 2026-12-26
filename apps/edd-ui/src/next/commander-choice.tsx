@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { FeedHttpError, ReaderRefused, readJson } from "./feeds";
@@ -23,8 +23,6 @@ export function CommanderAccess({ children }: { children: ReactNode }) {
 	const session = useContext(sessionContext);
 	const { token, revision, onRefused } = session;
 	const [saved, save] = useState(savedCommander);
-	// Whatever an earlier choice loaded has another revision, so no page can show it.
-	const [switches, setSwitches] = useState(0);
 	const query = useQuery({
 		queryKey: ["commanders", revision],
 		queryFn: async ({ signal }) => {
@@ -36,8 +34,11 @@ export function CommanderAccess({ children }: { children: ReactNode }) {
 				throw error;
 			}
 		},
-		staleTime: Infinity,
-		refetchInterval: query => query.state.status === "error" && !(query.state.error instanceof ReaderRefused) ? 5000 : false,
+		placeholderData: keepPreviousData,
+		// A restarted API can have other commanders.
+		refetchOnWindowFocus: query => !(query.state.error instanceof ReaderRefused),
+		refetchInterval: query => query.state.error instanceof ReaderRefused ? false
+			: query.state.status === "error" ? 5000 : 60000,
 	});
 	const refused = query.error instanceof ReaderRefused;
 	useEffect(() => {
@@ -52,15 +53,13 @@ export function CommanderAccess({ children }: { children: ReactNode }) {
 		choose(id) {
 			try { localStorage.setItem(rememberedCommander, id); } catch { /* The browser may disable persistence. */ }
 			save(id);
-			setSwitches(count => count + 1);
 		},
 	}), [commanders, chosen]);
-	const credentials = useMemo(() => ({ ...session, commander: chosen, revision: revision + switches }),
-		[session, chosen, revision, switches]);
-	if (!commanders) {
-		return query.isError && !refused ? <p role="alert">Commanders unavailable. Retrying automatically.</p>
-			: <p role="status">Loading commanders…</p>;
-	}
+	// Naming the commander in the revision keeps what is loaded for one from showing for another.
+	const credentials = useMemo(() => ({ ...session, commander: chosen, revision: chosen === undefined ? revision : `${revision} ${chosen}` }),
+		[session, chosen, revision]);
+	// Most pages work without the list, so its failure must not hide them. A retry resets the error, but not this count.
+	if (!commanders && !query.errorUpdateCount) return <p role="status">Loading commanders…</p>;
 	return <choiceContext.Provider value={choice}>
 		<sessionContext.Provider value={credentials}>{children}</sessionContext.Provider>
 	</choiceContext.Provider>;

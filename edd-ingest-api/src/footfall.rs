@@ -22,6 +22,11 @@ impl Sources {
 		}
 	}
 
+	#[cfg(test)]
+	pub(crate) fn is_scanning(&self) -> bool {
+		self.focus.borrow().is_some_and(|(_, scanning)| scanning)
+	}
+
 	pub(crate) fn observe(&self, content: &str) {
 		let Ok(status) = serde_json::from_str::<Value>(content) else {
 			return;

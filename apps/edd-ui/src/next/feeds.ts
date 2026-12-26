@@ -386,11 +386,13 @@ export async function expandCoverageGrids(feed: CoverageFeed) {
 	}
 }
 
+export type Revision = number | string;
 export interface Credentials {
 	token?: string;
 	/** The chosen commander, if the API has several. */
 	commander?: string;
-	revision: number;
+	/** Different for everything that a refusal or another commander makes stale. */
+	revision: Revision;
 	onRefused?: () => void;
 	/** False for a signed-in user who is not an administrator. */
 	canMaintain?: boolean;

@@ -51,14 +51,28 @@ impl Choice {
 	}
 
 	/// Remembers whom a response is about.
-	pub(crate) fn note(&self, response: &Response) {
+	///
+	/// # Errors
+	/// Returns an error if a private read doesn't say that it is about the asked
+	/// commander. An API from before there were several ignores the choice.
+	pub(crate) fn note(&self, response: &Response) -> Result<()> {
 		let id = response
 			.headers()
 			.get(HEADER)
 			.and_then(|id| CommanderId::new(id.to_str().ok()?).ok());
-		if let Some(id) = id {
+		if let Some(id) = &id {
 			self.answer(id.as_str());
 		}
+		let path = response.url().path();
+		let is_private =
+			path.starts_with("/v1/commander/") || path.starts_with("/v1/galaxy/search/");
+		if response.status().is_success() && is_private && self.asked.is_some() {
+			ensure!(
+				id == self.asked,
+				"the server did not answer for the commander that was asked for; update it"
+			);
+		}
+		Ok(())
 	}
 
 	pub(crate) fn answer(&self, id: &str) {

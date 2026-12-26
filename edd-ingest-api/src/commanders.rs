@@ -7,6 +7,7 @@ use crate::{
 	App, Credential, Credentials,
 	dashboard::Dashboard,
 	failure::{Failure, FailureKind, fail},
+	footfall,
 	routes::{HttpError, private_router},
 	store_reads,
 };
@@ -45,6 +46,8 @@ pub(crate) struct Entry {
 	pub(crate) app: Option<App>,
 	/// Its companion file routes.
 	pub(crate) files: Router,
+	/// What only its announcement streams follow.
+	pub(crate) voice: footfall::Sources,
 }
 
 #[cfg(test)]
@@ -56,6 +59,7 @@ impl From<App> for Entry {
 			credentials: app.credentials.clone(),
 			app: Some(app),
 			files: Router::new(),
+			voice: footfall::Sources::new(None),
 		}
 	}
 }
@@ -92,22 +96,20 @@ impl Commanders {
 
 	/// The place in the list of the commander with this ID, or of the only one.
 	fn find(&self, id: Option<&str>) -> Result<usize, Failure> {
-		let index = match id {
+		match id {
 			Some(id) => self
 				.list
 				.iter()
 				.position(|entry| entry.id.as_str() == id)
-				.ok_or_else(|| fail(FailureKind::NotFound, "unknown_commander"))?,
-			None if self.list.len() == 1 => 0,
-			None => return Err(fail(FailureKind::Invalid, "commander_required")),
-		};
-		self.list[index].app()?;
-		Ok(index)
+				.ok_or_else(|| fail(FailureKind::NotFound, "unknown_commander")),
+			None if self.list.len() == 1 => Ok(0),
+			None => Err(fail(FailureKind::Invalid, "commander_required")),
+		}
 	}
 
 	/// The commander with this ID, or the only one.
-	pub(crate) fn choose(&self, id: Option<&str>) -> Result<&App, Failure> {
-		self.list[self.find(id)?].app()
+	pub(crate) fn choose(&self, id: Option<&str>) -> Result<&Entry, Failure> {
+		Ok(&self.list[self.find(id)?])
 	}
 
 	/// One commander that can't be read doesn't make the others unavailable.
@@ -130,7 +132,7 @@ impl Commanders {
 }
 
 impl Entry {
-	fn app(&self) -> Result<&App, Failure> {
+	pub(crate) fn app(&self) -> Result<&App, Failure> {
 		self.app
 			.as_ref()
 			.ok_or_else(|| fail(FailureKind::Unavailable, "commander_unavailable"))
@@ -218,7 +220,6 @@ impl Routes {
 	fn new(commanders: Commanders, router: impl Fn(&Entry, App) -> Router) -> Self {
 		let router = |entry: &Entry| match &entry.app {
 			Some(app) => router(entry, app.clone()),
-			// `find` refuses the reads, so only an upload can reach this.
 			None => Router::new().fallback(|| async {
 				HttpError::from(fail(FailureKind::Unavailable, "commander_unavailable"))
 			}),
@@ -229,7 +230,9 @@ impl Routes {
 		}
 	}
 
-	async fn serve(&self, index: usize, request: Request) -> Response {
+	async fn serve(&self, index: usize, mut request: Request) -> Response {
+		let voice = self.commanders.list[index].voice.clone();
+		request.extensions_mut().insert(voice);
 		let mut response = serve(self.routers[index].clone(), request).await;
 		name(&mut response, &self.commanders.list[index].id);
 		response

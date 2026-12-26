@@ -321,7 +321,7 @@ impl Fixture {
 				let log = child.log()?;
 				ensure!(
 					child.child.try_wait()?.is_none(),
-					"owned SQL API exited before listening"
+					"owned SQL API exited before listening: {log}"
 				);
 				if let Some(address) = log
 					.split_inclusive('\n')

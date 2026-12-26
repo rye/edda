@@ -33,7 +33,7 @@ impl Bridge {
 			let body = body.ok().and_then(Result::ok);
 			return Err(refused_stream(status, body.as_ref()));
 		}
-		self.commander.note(&response);
+		self.commander.note(&response)?;
 		ensure!(
 			response
 				.headers()

@@ -2,7 +2,7 @@
 //! EDDN inspection never mutates the queue or controls operational processes.
 use crate::{
 	App, Credential,
-	commanders::{self, Commanders},
+	commanders::{self, Commanders, Entry},
 	database::{DashboardDatabase, GalaxyReader},
 	failure::{FailureKind, fail},
 	store_reads,
@@ -425,23 +425,42 @@ async fn eddn(
 	if state.root.is_none() && state.database.is_none() {
 		return secured(Json(json!({"status":"not_configured","events":[]})));
 	}
-	match inspect(state, query).await {
+	let commander = match query.scope {
+		Scope::Nearby => state
+			.commanders
+			.choose(query.commander.as_deref())
+			.and_then(Entry::app)
+			.map(|app| Some(app.clone())),
+		Scope::All => Ok(None),
+	};
+	let commander = match commander {
+		Ok(commander) => commander,
+		Err(refused) => return secured(<(StatusCode, Json<Value>)>::from(refused)),
+	};
+	let mut response = match inspect(state, query, commander.as_ref()).await {
 		Ok(value) => secured(Json(value)),
 		Err(error) => secured(<(StatusCode, Json<Value>)>::from(error)),
+	};
+	if let Some(app) = commander {
+		commanders::name(&mut response, &app.commander_id);
 	}
+	response
 }
 
-async fn inspect(state: Inspector, query: Cursor) -> Result<Value, crate::failure::Failure> {
-	let context = if query.scope == Scope::Nearby {
-		let commander = state.commanders.choose(query.commander.as_deref())?;
-		Some(commander.context().await?)
-	} else {
-		None
+/// The reports near `commander`, or all of them.
+async fn inspect(
+	state: Inspector,
+	query: Cursor,
+	commander: Option<&App>,
+) -> Result<Value, crate::failure::Failure> {
+	let context = match commander {
+		Some(app) => Some(app.context().await?),
+		None => None,
 	};
 	let center = context
 		.as_ref()
 		.and_then(|c| coords(&c["confirmed_location"]["star_pos_ly"]));
-	if query.scope == Scope::Nearby && center.is_none() {
+	if context.is_some() && center.is_none() {
 		return Ok(
 			json!({"status":"center_unavailable", "events":[], "radius_ly":query.radius_ly}),
 		);

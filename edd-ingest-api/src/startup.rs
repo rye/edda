@@ -4,7 +4,7 @@ use crate::{
 	config::{self, CommanderSettings},
 	dashboard::{self, Dashboard},
 	database::{GalaxyConfig, GalaxyReader},
-	eddn_capture, http_boundary, routes, sql_backend, store_reads,
+	eddn_capture, footfall, http_boundary, routes, sql_backend, store_reads,
 };
 use anyhow::{Context, Result, bail};
 use edd_domain::CommanderId;
@@ -185,14 +185,12 @@ pub(crate) fn all_routes(
 	galaxy: Option<GalaxyReader>,
 	options: &dashboard::Options,
 ) -> Result<axum::Router> {
-	let voice = crate::footfall::Sources::new(galaxy.clone());
 	let dashboard = Dashboard::new(commanders, options)?;
 	Ok(routes::shared_router(commanders.clone())
 		.merge(eddn_capture::health(options.capture_status.clone()))
 		.merge(crate::galaxy::api_router(commanders, galaxy.clone()))
 		.merge(dashboard.shared_router(sync_dir, galaxy, options)?)
-		.merge(commanders::routes(commanders, &dashboard))
-		.layer(axum::Extension(voice)))
+		.merge(commanders::routes(commanders, &dashboard)))
 }
 
 /// What every commander is opened with.
@@ -236,6 +234,7 @@ impl Opening {
 				credentials,
 				app,
 				files,
+				voice: footfall::Sources::new(self.galaxy.clone()),
 			});
 		}
 		Credentials::check_independent(entries.iter().map(|entry| &entry.credentials))?;

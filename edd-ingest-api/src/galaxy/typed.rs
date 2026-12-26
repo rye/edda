@@ -1,7 +1,8 @@
 //! Searches in the typed `galaxy` tables, for API readers and the dashboard.
 use super::{DEADLINE, Error, Galaxy, error, query_failure, resolve_center};
 use crate::{
-	App, commanders,
+	App,
+	commanders::{self, Entry},
 	database::Connection,
 	failure::{Failure, log_cause},
 };
@@ -44,22 +45,22 @@ pub(super) async fn find(
 	Query(choice): Query<Choice>,
 	body: axum::body::Bytes,
 ) -> Result<Response, Error> {
-	let commander = state.commanders.choose(choice.commander.as_deref());
+	let entry = state.commanders.choose(choice.commander.as_deref());
 	if choice.commander.is_some()
-		&& let Err(refused) = commander
+		&& let Err(refused) = entry
 	{
 		return Err(refused.into());
 	}
 	let asked = Asked {
 		galaxy: &state,
-		commander,
+		commander: entry.and_then(Entry::app),
 	};
 	let found = tokio::time::timeout(DEADLINE, answer(asked, &kind, &body))
 		.await
 		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?;
 	let mut response = found?.into_response();
-	if let Ok(app) = commander {
-		commanders::name(&mut response, &app.commander_id);
+	if let Ok(entry) = entry {
+		commanders::name(&mut response, &entry.id);
 	}
 	Ok(response)
 }

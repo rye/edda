@@ -28,10 +28,7 @@ impl Bridge {
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		let url = self.base.join("/v1/galaxy/search/")?.join(kind)?;
-		let response = self
-			.send(self.http.post(url).json(body))
-			.await
-			.context("server request failed")?;
+		let response = self.send(self.http.post(url).json(body)).await?;
 		let status = response.status();
 		if status.is_success() {
 			return bounded_json(response, MAX_HTTP_BYTES).await;
@@ -49,10 +46,7 @@ impl Bridge {
 		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
-		let response = self
-			.send(self.http.get(url))
-			.await
-			.context("server request failed")?;
+		let response = self.send(self.http.get(url)).await?;
 		let status = response.status();
 		if status.is_success() {
 			return bounded_json(response, MAX_HTTP_BYTES).await;
@@ -62,7 +56,7 @@ impl Bridge {
 	}
 
 	async fn json_response(&self, request: reqwest::RequestBuilder, limit: usize) -> Result<Value> {
-		let response = self.send(request).await.context("server request failed")?;
+		let response = self.send(request).await?;
 		let status = response.status();
 		if status.is_success() {
 			return bounded_json(response, limit).await;
@@ -71,13 +65,14 @@ impl Bridge {
 		anyhow::bail!("{}", relayed_error(status, body.as_ref(), &[]))
 	}
 
-	pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> reqwest::Result<Response> {
+	pub(crate) async fn send(&self, request: reqwest::RequestBuilder) -> Result<Response> {
 		let response = self
 			.authorize(request)
 			.timeout(Duration::from_secs(8))
 			.send()
-			.await?;
-		self.commander.note(&response);
+			.await
+			.context("server request failed")?;
+		self.commander.note(&response)?;
 		Ok(response)
 	}
 
@@ -86,7 +81,7 @@ impl Bridge {
 		url: reqwest::Url,
 	) -> std::result::Result<Value, String> {
 		let response = self.send(self.http.get(url)).await.map_err(|error| {
-			if error.is_timeout() {
+			if timed_out(&error) {
 				"timeout"
 			} else {
 				"transport_error"
@@ -102,6 +97,12 @@ impl Bridge {
 			.await
 			.map_err(|_withheld| "invalid_response".to_owned())
 	}
+}
+
+pub(crate) fn timed_out(error: &anyhow::Error) -> bool {
+	error
+		.downcast_ref::<reqwest::Error>()
+		.is_some_and(reqwest::Error::is_timeout)
 }
 
 fn relayed_error(status: StatusCode, body: Option<&Value>, codes: &[(StatusCode, &str)]) -> String {

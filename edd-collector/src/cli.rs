@@ -1,6 +1,7 @@
 use crate::{
 	MAX_SPOOL_BYTES, Store, pairing,
-	sending::{Access, Collector},
+	sending::{Access, Collector, main_commander},
+	survey::Survey,
 };
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -12,12 +13,12 @@ pub(crate) type Interrupt = tokio::signal::unix::Signal;
 pub(crate) type Interrupt = tokio::signal::windows::CtrlC;
 
 #[cfg(unix)]
-fn listen_for_interrupt() -> std::io::Result<Interrupt> {
+pub(crate) fn listen_for_interrupt() -> std::io::Result<Interrupt> {
 	tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
 }
 
 #[cfg(windows)]
-use tokio::signal::windows::ctrl_c as listen_for_interrupt;
+pub(crate) use tokio::signal::windows::ctrl_c as listen_for_interrupt;
 
 pub(crate) fn retry_delay(base_seconds: u64) -> Result<Duration> {
 	// Equal jitter avoids both synchronized retries and zero-delay retry storms.
@@ -38,7 +39,7 @@ pub(crate) fn retry_delay(base_seconds: u64) -> Result<Duration> {
 )]
 pub(crate) struct Args {
 	#[arg(long)]
-	server: String,
+	pub(crate) server: String,
 	#[arg(long)]
 	pub(crate) collector_id: String,
 	#[arg(long)]
@@ -52,6 +53,10 @@ pub(crate) struct Args {
 	/// Pair this collector again, then exit. Stop the running collector first.
 	#[arg(long)]
 	pair: bool,
+	/// The Frontier ID of the commander whose journal this state directory has sent so
+	/// far. Pairing needs it only if the journal files don't tell.
+	#[arg(long, value_name = "FRONTIER_ID")]
+	pub(crate) commander: Option<String>,
 	/// Optional additional private-LAN CA certificate PEM. System roots remain enabled.
 	#[arg(long)]
 	ca_file: Option<PathBuf>,
@@ -154,7 +159,12 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 		report_pause(store);
 		return Ok(());
 	}
-	let mut access = Access::load(&args)?;
+	// Pairing replaces the credential, so it need not be readable.
+	let mut access = if args.pair {
+		Access::Unpaired
+	} else {
+		Access::load(&args)?
+	};
 	let client = http_client(&args, &server)?;
 	let mut store = match existing {
 		Some(store) => store,
@@ -169,16 +179,23 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 	store.enroll(&args.collector_id)?;
 	// Keep SIGINTs received between cancellable operations pending for the next wait.
 	let mut interrupt = listen_for_interrupt().context("register collector interrupt handler")?;
-	if args.pair || matches!(access, Access::Unpaired) {
+	if matches!(access, Access::Unpaired) {
 		ensure!(
 			args.pair || !args.once,
 			"the collector isn't paired: run it once with --pair, or set token_file"
 		);
+		// Ask now, and not when the collector runs unattended.
+		let mut survey = Survey::default();
+		survey.update(&args.journal_dir)?;
+		let main = main_commander(&args, &survey, &store)?;
 		let token = tokio::select! {
 			token = pairing::pair(&client, &server, &store.state) => token?,
 			_ = interrupt.recv() => return Ok(()),
 		};
 		pairing::save(&args.state_dir, &token)?;
+		if let Some(main) = main {
+			store.bind(&main)?;
+		}
 		eprintln!("paired; the credential is in the state directory");
 		if args.pair {
 			return Ok(());

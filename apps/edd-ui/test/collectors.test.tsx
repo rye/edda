@@ -19,8 +19,7 @@ const collector = {
 /** Opens a page of the dashboard for a signed-in user whose passkey was just checked. */
 async function open(path: string, run: (page: {
 	mount: HTMLElement; calls: Call[]; click: (label: string) => Promise<void>; type: (text: string) => Promise<void>;
-	follow: (hash: string) => Promise<void>;
-}) => Promise<void>, answer: (call: Call) => Response | undefined = () => undefined) {
+}) => Promise<void>, answer: (call: Call) => Response | undefined = () => undefined, isRecent = () => true) {
 	const window = new Window({ url: `https://app.example.com${path}` });
 	const calls: Call[] = [];
 	const globals = {
@@ -32,7 +31,7 @@ async function open(path: string, run: (page: {
 			if (call.path === "/dashboard/session") return Response.json({ trusted_devices: false, accounts: true });
 			if (call.path === "/v1/account") {
 				return Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: false },
-					session: "1", recently_verified: true, sends_mail: false, passkeys: [], sessions: [] });
+					session: "1", recently_verified: isRecent(), sends_mail: false, passkeys: [], sessions: [] });
 			}
 			if (!call.path.startsWith("/v1/account/")) return new Response(null, { status: 404 });
 			calls.push(call);
@@ -77,10 +76,6 @@ async function open(path: string, run: (page: {
 					input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
 				});
 			},
-			async follow(hash) {
-				await act(async () => { window.location.hash = hash; window.dispatchEvent(new window.Event("hashchange")); });
-				await settle();
-			},
 		});
 	} finally {
 		await act(async () => root.unmount());
@@ -95,10 +90,13 @@ async function open(path: string, run: (page: {
 	}
 }
 
-test("the collector's link names it, and nothing is approved before the user does", async () => {
-	await open("/pair#BCDF-GHJK", async ({ mount, calls, click }) => {
+test("the code names the collector, and nothing is approved before the user does", async () => {
+	// Whoever approves has to type the code, whatever the link says.
+	await open("/pair#BCDF-GHJK", async ({ mount, calls, click, type }) => {
+		expect(calls).toEqual([]);
+		await type("BCDF-GHJK");
+		await click("Find");
 		expect(mount.textContent).toContain("Let game-pc upload game events?");
-		expect(location.hash).toBe("");
 		expect(calls.map(call => call.path)).toEqual(["/v1/account/pairing"]);
 		await click("Pair game-pc");
 		expect(calls.find(call => call.path.endsWith("/answer"))?.body).toEqual({ code: "BCDF-GHJK", approve: true });
@@ -122,12 +120,29 @@ test("a wrong code is explained, a typed one works, and the user can refuse", as
 	});
 });
 
-test("another link starts over after an answer", async () => {
-	await open("/pair#BCDF-GHJK", async ({ mount, click, follow }) => {
-		await click("Refuse");
-		await follow("#QQQQ-QQQQ");
-		expect(mount.querySelector('[role="alert"]')?.textContent).toContain("No collector is waiting");
-	});
+test("the same code can be looked up again after an error", async () => {
+	let isDown = true;
+	await open("/pair", async ({ mount, click, type }) => {
+		await type("BCDF-GHJK");
+		await click("Find");
+		expect(mount.querySelector('[role="alert"]')).not.toBeNull();
+		isDown = false;
+		await click("Find");
+		expect(mount.textContent).toContain("Let game-pc upload game events?");
+	}, () => isDown ? Response.json({ error: "accounts_unavailable" }, { status: 503 }) : undefined);
+});
+
+test("a passkey check that is too old by now can be repeated", async () => {
+	let isRecent = true;
+	const refuse = (call: Call) => call.method !== "GET" && !isRecent ? Response.json({ error: "verify_again" }, { status: 403 }) : undefined;
+	await open("/account", async ({ mount, click }) => {
+		const locked = () => mount.querySelector<HTMLButtonElement>('button[aria-label="Revoke game-pc"]')!.disabled;
+		expect(locked()).toBe(false);
+		isRecent = false;
+		await click("Add Second");
+		expect(mount.textContent).toContain("Confirm it's you again, then repeat this.");
+		expect(locked()).toBe(true);
+	}, refuse, () => isRecent);
 });
 
 test("the account page adds new commanders and revokes a collector", async () => {

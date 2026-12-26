@@ -6,11 +6,14 @@ use crate::{
 	pairing,
 	survey::Survey,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use edd_journal_protocol::BatchReceipt;
 use reqwest::{StatusCode, Url};
 use serde::Deserialize;
-use std::time::{Duration, Instant};
+use std::{
+	collections::BTreeSet,
+	time::{Duration, Instant},
+};
 
 /// How often to ask about a commander that nobody has accepted yet.
 const ASK_AGAIN: Duration = Duration::from_secs(30);
@@ -66,6 +69,10 @@ struct Feed {
 	/// The commander's name. Empty until one is known.
 	name: String,
 	standing: Standing,
+	/// The pause after the next failure, in seconds.
+	retry_seconds: u64,
+	/// When to try again after a failure.
+	retry_at: Option<Instant>,
 }
 
 impl Feed {
@@ -77,6 +84,8 @@ impl Feed {
 				ask: Instant::now(),
 				answer: String::new(),
 			},
+			retry_seconds: 1,
+			retry_at: None,
 		}
 	}
 
@@ -107,7 +116,10 @@ pub(crate) struct Collector {
 	feeds: Vec<Feed>,
 	/// How many files are held back, if that was said.
 	unnamed: Option<usize>,
-	retry_seconds: u64,
+	/// Commanders whose state directory can't be used, until the next start.
+	broken: BTreeSet<String>,
+	/// Why the last commander stopped.
+	failure: Option<anyhow::Error>,
 }
 
 enum Turn {
@@ -148,59 +160,77 @@ impl Collector {
 			survey: is_surveyed.then(Survey::default),
 			feeds: vec![root],
 			unnamed: None,
-			retry_seconds: 1,
+			broken: BTreeSet::new(),
+			failure: None,
 		}
 	}
 
 	pub(crate) async fn run(mut self) -> Result<()> {
-		let mut failure = None;
 		loop {
 			self.look()?;
-			let (mut is_busy, mut retries) = (false, false);
+			let mut is_busy = false;
 			for index in 0..self.feeds.len() {
-				if self.feeds[index].is_stopped() {
+				let feed = &self.feeds[index];
+				if feed.is_stopped() || feed.retry_at.is_some_and(|at| Instant::now() < at) {
 					continue;
 				}
+				self.feeds[index].retry_at = None;
 				match self.turn(index).await {
 					Ok(Turn::Busy) => is_busy = true,
 					Ok(Turn::Idle) => {}
-					Ok(Turn::Retry) => retries = true,
+					Ok(Turn::Retry) => {
+						// The others don't wait for this one.
+						let feed = &mut self.feeds[index];
+						feed.retry_at = Some(Instant::now() + retry_delay(feed.retry_seconds)?);
+						feed.retry_seconds = (feed.retry_seconds * 2).min(60);
+					}
 					Ok(Turn::Interrupted) => return Ok(()),
-					Err(error) if self.feeds.len() == 1 || error.is::<Refused>() => {
+					Err(error)
+						if self.feeds.len() + self.broken.len() == 1 || error.is::<Refused>() =>
+					{
 						return Err(error);
 					}
 					Err(error) => {
 						let feed = &mut self.feeds[index];
 						eprintln!("commander {} stopped: {error:#}", feed.name);
 						feed.standing = Standing::Stopped;
-						failure = Some(error);
+						self.failure = Some(error);
 					}
 				}
 			}
 			if self.feeds.iter().all(Feed::is_stopped)
-				&& let Some(failure) = failure
+				&& let Some(failure) = self.failure.take()
 			{
 				return Err(failure.context("every commander stopped"));
 			}
-			let pause = if retries {
-				let pause = retry_delay(self.retry_seconds)?;
-				self.retry_seconds = (self.retry_seconds * 2).min(60);
-				pause
-			} else if is_busy {
+			if is_busy {
 				// Continue backfill after draining a bounded spool.
 				continue;
-			} else if self.args.once {
-				return failure.map_or(Ok(()), |failure| {
+			}
+			if self.args.once {
+				return self.failure.take().map_or(Ok(()), |failure| {
 					Err(failure.context("a commander stopped; the others were sent"))
 				});
-			} else {
-				Duration::from_secs(self.args.poll_seconds)
-			};
+			}
+			let pause = self.pause();
 			tokio::select! {
 				() = tokio::time::sleep(pause) => {},
 				_ = self.interrupt.recv() => return Ok(()),
 			}
 		}
+	}
+
+	/// Until the next poll, or until a retry that is due earlier. If every commander
+	/// waits for a retry, until the first of them.
+	fn pause(&self) -> Duration {
+		let now = Instant::now();
+		let poll = Duration::from_secs(self.args.poll_seconds);
+		let running = self.feeds.iter().filter(|feed| !feed.is_stopped());
+		let waits = running.map(|feed| {
+			feed.retry_at
+				.map_or(poll, |at| at.saturating_duration_since(now))
+		});
+		waits.min().unwrap_or(poll)
 	}
 
 	/// Finds out who plays in this journal directory.
@@ -211,7 +241,7 @@ impl Collector {
 		survey.update(&self.args.journal_dir)?;
 		let commanders = survey.commanders();
 		if self.feeds[0].store.state.commander.is_none()
-			&& let Some(main) = survey.main_commander(self.feeds[0].store.captured())
+			&& let Some(main) = main_commander(&self.args, survey, &self.feeds[0].store)?
 		{
 			self.feeds[0].store.bind(&main)?;
 		}
@@ -231,18 +261,32 @@ impl Collector {
 				continue;
 			}
 			// The token file belongs to one commander.
-			if !self.is_paired {
+			if !self.is_paired || self.broken.contains(&id) {
 				continue;
 			}
-			ensure!(
-				self.feeds.len() < MAX_COMMANDERS,
-				"the journal directory names more than {MAX_COMMANDERS} commanders"
-			);
-			let directory = self.args.state_dir.join("commanders").join(&id);
-			let mut store = Store::open(&directory)?;
-			store.enroll(&self.args.collector_id)?;
-			store.bind(&id)?;
-			self.feeds.push(Feed::waiting(store, name));
+			let is_full = self.feeds.len() >= MAX_COMMANDERS;
+			let opened = if is_full {
+				Err(anyhow!(
+					"the collector sends at most {MAX_COMMANDERS} commanders"
+				))
+			} else {
+				own_store(&self.args, &id)
+			};
+			match opened {
+				Ok(store) => self.feeds.push(Feed::waiting(store, name)),
+				Err(error) => {
+					eprintln!("commander {name} ({id}) stopped: {error:#}");
+					self.failure = Some(error);
+					self.broken.insert(id);
+				}
+			}
+		}
+		let root = &mut self.feeds[0];
+		if let Some(id) = &root.store.state.commander
+			&& root.name.is_empty()
+		{
+			// None of the files that are left names this one.
+			root.name.clone_from(id);
 		}
 		Ok(())
 	}
@@ -271,16 +315,22 @@ impl Collector {
 			Ok::<_, anyhow::Error>(url)
 		};
 		let (events, files) = (url("/v1/collector/events")?, url("/v1/collector/files")?);
-		let store = &mut self.feeds[index].store;
+		let has_others = self.feeds.len() > 1;
+		let feed = &mut self.feeds[index];
+		let store = &mut feed.store;
 		let mut sender = Sender {
 			client: &self.client,
 			token: &self.token,
 			is_paired: self.is_paired,
 			once: self.args.once,
 			interrupt: &mut self.interrupt,
-			retry_seconds: &mut self.retry_seconds,
+			retry_seconds: &mut feed.retry_seconds,
 		};
 		if !self.args.no_companion_files {
+			if has_others && let Some(survey) = &mut self.survey {
+				// Someone else may have logged in while the others were sent.
+				survey.update(&self.args.journal_dir)?;
+			}
 			// The files say nothing about whose they are.
 			let since = match &self.survey {
 				None => Some(None),
@@ -378,7 +428,7 @@ impl Collector {
 			};
 			bail!("{reason} ({status})");
 		}
-		self.retry_seconds = 1;
+		feed.retry_seconds = 1;
 		let answer: Answer = serde_json::from_slice(&body).context("invalid answer")?;
 		let id = state.commander.as_deref().unwrap_or_default();
 		if let ("accepted", Some(commander)) = (answer.status.as_str(), answer.commander) {
@@ -404,6 +454,38 @@ impl Collector {
 		}
 		Ok(Delivery::Complete)
 	}
+}
+
+/// Whose lines the state directory itself has. `None` if no file names anyone yet.
+pub(crate) fn main_commander(
+	args: &Args,
+	survey: &Survey,
+	store: &Store,
+) -> Result<Option<String>> {
+	let named = args.commander.as_deref();
+	if let Some(own) = &store.state.commander {
+		ensure!(
+			named.is_none_or(|named| named == own),
+			"the state directory belongs to commander {own}, so --commander can't change it"
+		);
+		return Ok(Some(own.clone()));
+	}
+	let Some(named) = named else {
+		return survey.main_commander(store.captured());
+	};
+	ensure!(
+		(1..=32).contains(&named.len()) && named.bytes().all(|b| b.is_ascii_alphanumeric()),
+		"--commander takes a Frontier ID, such as F1234567"
+	);
+	Ok(Some(named.to_owned()))
+}
+
+/// The state directory of a commander beside the main one.
+fn own_store(args: &Args, id: &str) -> Result<Store> {
+	let mut store = Store::open(&args.state_dir.join("commanders").join(id))?;
+	store.enroll(&args.collector_id)?;
+	store.bind(id)?;
+	Ok(store)
 }
 
 fn is_temporary(status: StatusCode) -> bool {
@@ -600,5 +682,65 @@ impl Sender<'_> {
 		} else {
 			Delivery::Complete
 		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::cli::listen_for_interrupt;
+	use clap::Parser;
+
+	#[tokio::test]
+	async fn one_commander_that_fails_does_not_delay_the_others() -> Result<()> {
+		let folder = std::env::temp_dir().join(format!("edd-sending-{}", uuid::Uuid::new_v4()));
+		std::fs::create_dir_all(folder.join("journals"))?;
+		std::fs::create_dir_all(folder.join("state/commanders"))?;
+		for id in ["F1", "F2", "F3"] {
+			std::fs::write(
+				folder.join(format!(
+					"journals/Journal.2026-01-0{}T000000.01.log",
+					&id[1..]
+				)),
+				format!("{{\"event\":\"Commander\",\"FID\":\"{id}\",\"Name\":\"{id}\"}}\n"),
+			)?;
+		}
+		// Nothing can be stored for this one.
+		std::fs::write(folder.join("state/commanders/F2"), "not a directory")?;
+		let path = |name: &str| folder.join(name).into_os_string();
+		let args = Args::try_parse_from([
+			"collector".into(),
+			"--server=http://127.0.0.1:9".into(),
+			"--collector-id=game-pc".into(),
+			"--commander=F1".into(),
+			"--journal-dir".into(),
+			path("journals"),
+			"--state-dir".into(),
+			path("state"),
+		])?;
+		let mut store = Store::open(&args.state_dir)?;
+		store.enroll("game-pc")?;
+		let (server, access) = (args.server.parse()?, Access::Paired("token".into()));
+		let interrupt = listen_for_interrupt()?;
+		let client = reqwest::Client::new();
+		let mut collector = Collector::new(args, client, server, access, store, interrupt);
+		collector.look()?;
+		collector.look()?;
+		let names: Vec<_> = collector.feeds.iter().map(|feed| &*feed.name).collect();
+		assert_eq!(names, ["F1", "F3"]);
+		assert!(collector.failure.is_some() && collector.broken.contains("F2"));
+
+		let poll = Duration::from_secs(2);
+		assert_eq!(collector.pause(), poll);
+		let now = Instant::now();
+		collector.feeds[0].retry_at = Some(now + Duration::from_secs(60));
+		assert_eq!(collector.pause(), poll);
+		collector.feeds[1].retry_at = Some(now + Duration::from_secs(30));
+		assert!(collector.pause() > poll * 10);
+		collector.feeds[1].standing = Standing::Stopped;
+		assert!(collector.pause() > poll * 20);
+		drop(collector);
+		std::fs::remove_dir_all(folder)?;
+		Ok(())
 	}
 }

@@ -2,28 +2,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { account, failure, passkeysSupported, verify, type Collector, type Pairing } from "./account-api";
-import { useAccount, useAction, useToken } from "./account-state";
+import { useAccount, useAction } from "./account-state";
 import { time } from "./feeds";
 
 /** Approves the collector that shows a code. */
 export function PairView() {
 	const client = useQueryClient();
 	const { data: user, refetch } = useAccount();
-	const fromLink = useToken();
-	const [typed, setTyped] = useState<string>();
-	const [entered, setEntered] = useState("");
+	const [typed, setTyped] = useState("");
+	const [code, setCode] = useState("");
 	const [answered, setAnswered] = useState<{ name: string; approved: boolean }>();
 	const { busy, run, status } = useAction();
-	// A new link replaces what was typed before it.
-	const [seen, setSeen] = useState(fromLink);
-	if (seen !== fromLink) {
-		setSeen(fromLink);
-		setTyped(undefined);
-		setEntered("");
-		setAnswered(undefined);
-	}
-	const code = entered || fromLink;
-	const { data, error, isFetching } = useQuery({
+	const { data, error, isFetching, refetch: find } = useQuery({
 		queryKey: ["pairing", code],
 		queryFn: ({ signal }) => account<Pairing>("/pairing", "POST", { code }, signal),
 		enabled: code !== "" && !answered, retry: false, gcTime: 0, staleTime: Infinity, refetchOnWindowFocus: false,
@@ -46,10 +36,11 @@ export function PairView() {
 			<p>The collector on your gaming PC shows a code. Enter it here.</p>
 			<form className="controls" onSubmit={(event: FormEvent) => {
 				event.preventDefault();
-				setEntered((typed ?? code).trim());
+				const next = typed.trim();
+				if (next === code) void find(); else setCode(next);
 			}}>
 				<label>Code <input type="text" required autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={16}
-					value={typed ?? code} onChange={event => setTyped(event.target.value)} /></label>
+					value={typed} onChange={event => setTyped(event.target.value)} /></label>
 				<button type="submit" disabled={busy || isFetching}>Find</button>
 			</form>
 			{error && <p role="alert">{failure(error)}</p>}
@@ -90,7 +81,7 @@ export function Collectors({ locked }: { locked: boolean }) {
 		{status}
 		{collectors.error && <p role="alert">{failure(collectors.error)}</p>}
 		{list.length > 0 && <div className="storage-scroll"><table>
-			<thead><tr><th scope="col">Name</th><th scope="col">Commanders</th><th scope="col">Approved</th><th scope="col">Last upload</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
+			<thead><tr><th scope="col">Name</th><th scope="col">Commanders</th><th scope="col">Approved</th><th scope="col">Last used</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
 			<tbody>{list.map(collector => <tr key={collector.id}>
 				<th scope="row">{collector.name}</th>
 				<td>{collector.commanders.length ? <ul className="plain">{collector.commanders.map(({ frontier_id, name, commander, is_accepted }) => {
@@ -101,7 +92,7 @@ export function Collectors({ locked }: { locked: boolean }) {
 						{commander === null && is_accepted === null && <>is new. <button type="button" disabled={off} onClick={() => answer(true)}>Add {name}</button>{" "}
 							<button type="button" disabled={off} onClick={() => answer(false)}>Decline {name}</button></>}
 						{commander === null && is_accepted === false && <>was declined. <button type="button" disabled={off} onClick={() => answer(true)}>Add {name}</button></>}
-						{commander === null && is_accepted && "is being added."}</li>;
+						{commander === null && is_accepted && "is accepted. It is added when its collector asks again."}</li>;
 				})}</ul> : "None yet"}</td>
 				<td>{time(collector.approved_at_unix)} by {collector.approved_by}</td><td>{time(collector.last_used_at_unix)}</td>
 				<td>{collector.is_revoked ? "Revoked" : <button type="button" disabled={off} aria-label={`Revoke ${collector.name}`} onClick={() => {

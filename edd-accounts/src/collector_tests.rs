@@ -44,10 +44,8 @@ impl Fixture {
 			|key: &str| Ok::<_, anyhow::Error>(body[key].as_str().context("text")?.to_owned());
 		let code = text("user_code")?;
 		assert_eq!(body["verification_uri"], "https://app.example.com/pair");
-		assert_eq!(
-			body["verification_uri_complete"],
-			format!("https://app.example.com/pair#{code}")
-		);
+		// The code is in no address, so that nobody approves by following a link.
+		assert_eq!(body["verification_uri_complete"], Value::Null);
 		assert_eq!(body["interval"], INTERVAL.as_secs());
 		Ok(Device {
 			fixture: self,
@@ -269,5 +267,15 @@ async fn a_new_commander_waits_for_an_answer() -> Result<()> {
 	let added = accounts.added_commanders().await.unwrap();
 	assert_eq!(added.len(), 1);
 	assert_eq!(added[0].commander, "jameson-1");
+
+	// No PC has this many.
+	for number in 1..64 {
+		fixture.report(&token, &format!("G{number}")).await?;
+	}
+	let collector = fixture.collector(&token).await.unwrap();
+	let more = Report::new("H1".into(), "Jameson".into()).context("a report")?;
+	let refused = accounts.report_commander(&collector, &more).await;
+	assert_eq!(refused, Err(Failure::TooManyCommanders));
+	assert_eq!(fixture.report(&token, "G1").await?.2, Decision::Waiting);
 	Ok(())
 }

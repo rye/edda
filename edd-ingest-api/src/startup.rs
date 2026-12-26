@@ -234,6 +234,13 @@ impl Opening {
 					.with_context(|| format!("commander {}", id.as_str()))?
 			};
 			let (entry, error) = self.entry(id, settings, credentials).await?;
+			if let Some(error) = &error {
+				eprintln!(
+					"commander {} is unavailable until the API restarts: {}",
+					entry.id.as_str(),
+					edd_pg_session::safe_cause(error)
+				);
+			}
 			failure = failure.or(error);
 			entries.push(entry);
 		}
@@ -256,14 +263,7 @@ impl Opening {
 		let paired = credentials.accept_paired()?;
 		let (app, files, failure) = match self.open_one(&id, &settings, &credentials).await {
 			Ok((app, files)) => (Some(app), files, None),
-			Err(error) => {
-				eprintln!(
-					"commander {} is unavailable until the API restarts: {}",
-					id.as_str(),
-					edd_pg_session::safe_cause(&error)
-				);
-				(None, axum::Router::new(), Some(error))
-			}
+			Err(error) => (None, axum::Router::new(), Some(error)),
 		};
 		let entry = Entry {
 			name: settings.name.unwrap_or_else(|| id.as_str().to_owned()),

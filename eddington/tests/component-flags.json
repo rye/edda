@@ -45,6 +45,7 @@
 		"--allow-insecure-http",
 		"--ca-file",
 		"--collector-id",
+		"--commander",
 		"--companion-files",
 		"--config",
 		"--help",

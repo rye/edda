@@ -100,9 +100,21 @@ impl Pairing {
 			if self.0.commanders.choose(Some(id.as_str())).is_ok() {
 				continue;
 			}
-			self.0.open(id, commander).await?;
+			let name = id.as_str().to_owned();
+			if let Err(error) = self.0.open(id, commander).await {
+				// Its collector's next question tries again.
+				eprintln!(
+					"commander {name} is unavailable: {}",
+					edd_pg_session::safe_cause(&error)
+				);
+			}
 		}
 		Ok(())
+	}
+
+	/// Opens an added commander whose journal could not be opened earlier.
+	pub(crate) async fn reopen(&self, commander: &str) -> Result<(), Refused> {
+		self.0.reopen(commander).await
 	}
 
 	pub(crate) async fn collector(&self, headers: &HeaderMap) -> Result<Collector, Refused> {
@@ -159,6 +171,7 @@ impl Inner {
 		let page = self.accounts.account_page();
 		Ok(match decision {
 			Decision::Linked(id) => {
+				self.reopen(&id).await?;
 				self.commanders.choose(Some(&id))?.app()?;
 				json!({"status": "accepted", "commander": id})
 			}
@@ -167,6 +180,23 @@ impl Inner {
 				json!({"status": "waiting", "page": page})
 			}
 		})
+	}
+
+	async fn reopen(&self, id: &str) -> Result<(), Refused> {
+		if self.commanders.choose(Some(id)).is_ok() {
+			return Ok(());
+		}
+		let _adding = self.adding.lock().await;
+		let added = self.accounts.added_commanders().await?;
+		let Some(added) = added.into_iter().find(|added| added.commander == id) else {
+			return Ok(());
+		};
+		if self.commanders.choose(Some(id)).is_ok() {
+			return Ok(());
+		}
+		let refuse = |error| unavailable("commander_unavailable", error);
+		let id = CommanderId::new(id.to_owned()).map_err(refuse)?;
+		Ok(self.open(id, added).await.map_err(refuse)?)
 	}
 
 	/// Finds or adds the commander, unless a person has to answer first.
@@ -246,6 +276,8 @@ impl Inner {
 		Ok((None, empty))
 	}
 
+	/// Adds a commander to the list, but only if its journal can be opened. So a later
+	/// question of its collector can try again.
 	async fn open(&self, id: CommanderId, added: AddedCommander) -> Result<()> {
 		let is_taken = |entry: &Arc<Entry>| entry.name == added.name;
 		let name = if self.commanders.all().iter().any(is_taken) {
@@ -264,7 +296,10 @@ impl Inner {
 		};
 		let credentials = self.opening.credentials.for_paired()?;
 		std::fs::create_dir_all(&self.root).context("the directory of added commanders")?;
-		let (entry, _logged) = self.opening.entry(id, settings, credentials).await?;
+		let (entry, failure) = self.opening.entry(id, settings, credentials).await?;
+		if let Some(failure) = failure {
+			return Err(failure);
+		}
 		self.commanders.add(entry);
 		Ok(())
 	}

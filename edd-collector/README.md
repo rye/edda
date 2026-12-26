@@ -204,11 +204,16 @@ commander Jameson (F1234567) is new; its journal stays here until you accept it 
 Its lines stay in the game's journal files, so don't delete those. The state directory
 belongs to the commander with most of the lines that were sent before. Every other one
 has a state directory of its own, `commanders\FRONTIER_ID` inside it, which is what
-`collector-admin` needs for that commander. If one commander fails, the others go on.
+`collector-admin` needs for that commander. If one commander fails, the others go on without delay.
 
-Files that name no commander stay in the journal folder and are not sent. That
+If the game goes on with a session in another file, that file belongs to the same
+commander. Other files that name no commander stay in the journal folder and are not sent. That
 happens if the game closed in its main menu. Journals from before 2018 have a name but no
 Frontier ID. They are sent if a later file has the same name with an ID.
+
+If journal files that the collector sent before are gone, it may not know whose they
+were. It then asks for `--commander` with the Frontier ID of that commander, which you
+need only once. The ID starts with `F` and is in the game's journal files.
 
 An old collector program doesn't know about commanders. Do not start one again after
 pairing if several commanders share the journal folder: it would mix them.

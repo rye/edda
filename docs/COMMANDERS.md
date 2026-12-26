@@ -65,12 +65,14 @@ commanders in its journal folder and says so. The API then does one of these:
 An added commander needs no table in the settings and no restart. Its journal is a file
 store in `commanders/ID` below the first commander's `data_dir`. Back up the accounts
 database and `data_dir` together, because the first says which journals to open.
-The limit of 16 commanders includes them.
+The limit of 16 commanders includes them. If a journal can't be opened, the API runs
+without that commander and tries again when its collector sends something.
 
 Each event goes to the commander who was active when the game wrote it, even if two
 play in one journal file. What a collector uploaded **before** it was paired stays
 where it is: if two people shared a journal folder until then, the first commander's
-history has events of both. The other one starts with a complete history of their own.
+history has events of both. That includes lines that the collector had read but not sent.
+The other one starts with a complete history of their own.
 
 To give an added commander other settings, such as a SQL store, add a table with its
 ID and the same `data_dir`. It then needs a `token_file` too. The settings win.

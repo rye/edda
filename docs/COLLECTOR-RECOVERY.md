@@ -1,7 +1,8 @@
 # Collector delivery, rejection diagnostics and safe retry
 
-The thin collector still transports opaque complete lines. It does not inspect
-game events, edit raw records or decide which inventory facts are correct.
+The thin collector still transports opaque complete lines. Only a
+[paired](../edd-collector/README.md#pair-the-collector) one looks into them, to find out
+which commander is playing. No collector may edit raw records or decide which inventory facts are correct.
 Transient send/receipt interruptions and HTTP 429/5xx retain the spool and retry
 with capped exponential equal jitter (half to all of a 1–60 second base).
 `--once` instead exits on delivery failure. Ctrl-C cancels HTTP waits or idle/

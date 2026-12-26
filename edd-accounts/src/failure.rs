@@ -31,6 +31,8 @@ pub enum Failure {
 	CodeInvalid,
 	/// The credential of a collector was revoked or never existed.
 	CollectorRefused,
+	/// A collector reports more commanders than one PC has.
+	TooManyCommanders,
 	NotFound,
 	Invalid,
 	WrongOrigin,
@@ -53,6 +55,7 @@ impl Failure {
 			Self::AlreadyRegistered => (StatusCode::CONFLICT, "already_registered"),
 			Self::CodeInvalid => (StatusCode::NOT_FOUND, "code_invalid"),
 			Self::CollectorRefused => (StatusCode::UNAUTHORIZED, "collector_refused"),
+			Self::TooManyCommanders => (StatusCode::CONFLICT, "too_many_commanders"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
 			Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
 			Self::WrongOrigin => (StatusCode::FORBIDDEN, "wrong_origin"),

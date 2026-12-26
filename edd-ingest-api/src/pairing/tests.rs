@@ -344,6 +344,38 @@ async fn collectors_never_share_a_commander() -> Result<()> {
 	Ok(())
 }
 
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database"]
+async fn a_commander_that_could_not_be_opened_is_opened_later() -> Result<()> {
+	let mut setup = Setup::new().await?;
+	let deck = setup.pair("deck").await?;
+	let own = ("deck", "own");
+	assert_eq!(setup.report(&deck, "F1", "own").await?.status(), "waiting");
+	setup.accept().await?;
+	let root = setup.directory.0.join("commanders");
+	std::fs::write(&root, "not a directory")?;
+	let refused = setup.report(&deck, "F1", "own").await?;
+	assert!(refused.is(503, "commander_unavailable"), "{}", refused.1);
+	std::fs::remove_file(&root)?;
+	let id = setup.report(&deck, "F1", "own").await?.commander()?;
+	let to = format!("?commander={id}");
+	assert_eq!(setup.visit(&deck, &to, own, (1, "Beta")).await?.0, 200);
+
+	// The API starts without it, and the collector's next upload brings it back.
+	let hidden = setup.directory.0.join("hidden");
+	std::fs::rename(&root, &hidden)?;
+	std::fs::write(&root, "not a directory")?;
+	setup.start().await?;
+	let refused = setup.visit(&deck, &to, own, (2, "Beta")).await?;
+	assert!(refused.is(503, "commander_unavailable"), "{}", refused.1);
+	std::fs::remove_file(&root)?;
+	std::fs::rename(&hidden, &root)?;
+	let next = setup.visit(&deck, &to, own, (2, "Beta")).await?;
+	assert_eq!(next.1["received_through"], 2, "{}", next.1);
+	assert_eq!(setup.system(&id).await?, "Beta");
+	Ok(())
+}
+
 #[test]
 fn an_id_shows_the_name() {
 	let id = |name| new_id(name).as_str().rsplit_once('-').unwrap().0.to_owned();

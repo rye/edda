@@ -169,7 +169,7 @@ impl Database {
 			.map_err(unavailable)
 	}
 
-	/// Notes that a collector's journal names a commander.
+	/// Notes that a collector's journal names a commander. No collector has more than 64.
 	pub(crate) async fn report_commander(
 		&self,
 		collector: Uuid,
@@ -178,16 +178,18 @@ impl Database {
 	) -> Result<Reported, Failure> {
 		sqlx::query_as(
 			"INSERT INTO edd_account.collector_commander AS m (collector_id, frontier_id, name)
-			VALUES ($1, $2, $3)
+			SELECT $1, $2, $3 WHERE (SELECT count(*) FROM edd_account.collector_commander
+				WHERE collector_id = $1 AND frontier_id <> $2) < 64
 			ON CONFLICT (collector_id, frontier_id) DO UPDATE SET name = excluded.name
 			RETURNING m.commander, m.is_accepted",
 		)
 		.bind(collector)
 		.bind(frontier_id)
 		.bind(name)
-		.fetch_one(&self.0)
+		.fetch_optional(&self.0)
 		.await
-		.map_err(unavailable)
+		.map_err(unavailable)?
+		.ok_or(Failure::TooManyCommanders)
 	}
 
 	/// Says which commander of the API gets the events. Returns false if that one

@@ -126,8 +126,8 @@ async fn start(
 		"device_code": started.device.expose(),
 		"user_code": code,
 		"verification_uri": page,
-		// Browsers send the fragment to no server.
-		"verification_uri_complete": format!("{page}#{code}"),
+		// No address with the code in it: whoever approves has to type what their own
+		// collector shows, and can't just follow somebody's link.
 		"expires_in": LIFETIME.as_secs(),
 		"interval": INTERVAL.as_secs(),
 	}))))

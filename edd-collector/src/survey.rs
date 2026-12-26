@@ -2,7 +2,7 @@
 //! commander's lines to that commander only, and for this alone it reads the two
 //! events that name one. Everything else in a line stays opaque.
 use crate::{capture::journal_files, digest};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use edd_journal_protocol::MAX_RECORD_BYTES;
 use serde::Deserialize;
 use std::{
@@ -86,7 +86,13 @@ struct Surveyed {
 	/// The end of the last complete line.
 	end: u64,
 	last: Line,
+	/// Whether the last line says that another file goes on with this session.
+	continues: bool,
 	segments: Vec<Segment>,
+	/// Where the first name is, and the line in front of it.
+	named_at: Option<(u64, Option<Line>)>,
+	/// Whether it goes on with the session of an earlier file.
+	is_continued: bool,
 }
 
 /// The next lines of a commander in a file.
@@ -118,6 +124,17 @@ impl Survey {
 				self.order.push(name.clone());
 				self.files.insert(name, surveyed);
 			}
+		}
+		let mut heir = None;
+		for name in &self.order {
+			let Some(file) = self.files.get_mut(name) else {
+				continue;
+			};
+			if let Some(owner) = heir.take() {
+				file.go_on(owner);
+			}
+			let last = file.segments.last().filter(|_| file.continues);
+			heir = last.map(|segment| segment.owner.clone());
 		}
 		for segment in self.files.values().flat_map(|file| &file.segments) {
 			let Identity {
@@ -174,27 +191,53 @@ impl Survey {
 
 	/// Whose lines most of these are, given how far each file goes. Without any lines,
 	/// whoever played last.
+	///
+	/// # Errors
+	/// Returns an error if files that are gone, or that name nobody, could change the
+	/// answer. A wrong one would mix two histories for good.
 	pub(crate) fn main_commander<'a>(
 		&self,
 		captured: impl Iterator<Item = (&'a str, u64)>,
-	) -> Option<String> {
+	) -> Result<Option<String>> {
 		let mut bytes = BTreeMap::<&str, u64>::new();
+		let mut unknown = 0;
 		for (name, captured) in captured {
 			let Some(file) = self.files.get(name) else {
+				unknown += captured;
 				continue;
 			};
 			let mut end = file.end.min(captured);
 			for segment in file.segments.iter().rev() {
-				if let Some(id) = self.id(&segment.owner) {
-					*bytes.entry(id).or_default() += end.saturating_sub(segment.start);
+				let sent = end.saturating_sub(segment.start);
+				match self.id(&segment.owner) {
+					Some(id) => *bytes.entry(id).or_default() += sent,
+					None => unknown += sent,
 				}
 				end = end.min(segment.start);
 			}
+			// Without any name, all of it is left.
+			unknown += end;
 		}
-		let most = bytes.into_iter().filter(|(_, bytes)| *bytes > 0);
-		let most = most.max_by_key(|(_, bytes)| *bytes).map(|(id, _)| id);
-		let last = || self.segments().rev().find_map(|last| self.id(&last.owner));
-		most.or_else(last).map(str::to_owned)
+		let mut most: Vec<_> = bytes.into_iter().filter(|(_, bytes)| *bytes > 0).collect();
+		most.sort_unstable_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+		let second = most.get(1).map_or(0, |(_, bytes)| *bytes);
+		match most.first() {
+			None if unknown == 0 => {
+				let last = self.segments().rev().find_map(|last| self.id(&last.owner));
+				Ok(last.map(str::to_owned))
+			}
+			Some((id, bytes)) if *bytes > second + unknown => Ok(Some((*id).to_owned())),
+			_ => bail!(
+				"cannot tell whose journal this collector has sent so far, because files are gone \
+				or name no commander. Start it once with --commander and the Frontier ID. This \
+				folder names: {}",
+				self.commanders()
+					.iter()
+					.map(|(id, name)| format!("{name} ({id})"))
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
+		}
 	}
 
 	/// The next lines of a commander, at or after an offset. `first` tells whether the
@@ -263,7 +306,10 @@ impl Surveyed {
 			first,
 			end: 0,
 			last: (0, String::new()),
+			continues: false,
 			segments: Vec::new(),
+			named_at: None,
+			is_continued: false,
 		});
 		input.seek(SeekFrom::Start(surveyed.end))?;
 		let mut last: Option<(u64, Vec<u8>)> = None;
@@ -285,6 +331,7 @@ impl Surveyed {
 		}
 		if let Some((start, line)) = last {
 			surveyed.last = (start, digest(&line));
+			surveyed.continues = is_continued(&line);
 		}
 		Ok(Some(surveyed))
 	}
@@ -302,13 +349,47 @@ impl Surveyed {
 				owner,
 			}),
 			// The lines in front of the first name belong to the same session.
-			None => self.segments.push(Segment {
-				start: 0,
-				before: None,
-				owner,
-			}),
+			None => {
+				self.named_at = Some((self.end, before));
+				self.segments.push(Segment {
+					start: 0,
+					before: None,
+					owner,
+				});
+			}
 		}
 	}
+
+	/// The file starts in the middle of a session of this commander.
+	fn go_on(&mut self, owner: Identity) {
+		if std::mem::replace(&mut self.is_continued, true) {
+			return;
+		}
+		if let Some(first) = self.segments.first_mut() {
+			if first.owner.is_same(&owner) {
+				return;
+			}
+			(first.start, first.before) = self.named_at.clone().unwrap_or_default();
+			if first.start == 0 {
+				return;
+			}
+		}
+		let segment = Segment {
+			start: 0,
+			before: None,
+			owner,
+		};
+		self.segments.insert(0, segment);
+	}
+}
+
+/// Whether the game writes on in another file after this line.
+fn is_continued(line: &[u8]) -> bool {
+	#[derive(Deserialize)]
+	struct Event<'a> {
+		event: &'a str,
+	}
+	serde_json::from_slice::<Event>(line).is_ok_and(|line| line.event == "Continued")
 }
 
 /// A complete line, or nothing at the end of the file.
@@ -349,10 +430,17 @@ mod tests {
 		}
 
 		fn write(&self, name: &str, lines: &[String]) {
+			self.write_part(name, 1, lines);
+		}
+
+		fn write_part(&self, name: &str, part: u32, lines: &[String]) {
 			let mut file = fs::OpenOptions::new()
 				.create(true)
 				.append(true)
-				.open(self.journals().join(format!("Journal.{name}.01.log")))
+				.open(
+					self.journals()
+						.join(format!("Journal.{name}.{part:02}.log")),
+				)
 				.unwrap();
 			for line in lines {
 				writeln!(file, "{line}").unwrap();
@@ -498,7 +586,7 @@ mod tests {
 		);
 
 		let survey = folder.survey();
-		let main = survey.main_commander(root.captured()).unwrap();
+		let main = survey.main_commander(root.captured()).unwrap().unwrap();
 		assert_eq!(main, "F1");
 		root.bind(&main).unwrap();
 		root.bind("F2").unwrap_err();
@@ -507,7 +595,58 @@ mod tests {
 		// Two lines without a gap: the name and the note.
 		assert_eq!(root.state.next_sequence, next + 2);
 		let nothing = std::iter::empty();
-		assert_eq!(survey.main_commander(nothing).as_deref(), Some("F1"));
+		let last = survey.main_commander(nothing).unwrap();
+		assert_eq!(last.as_deref(), Some("F1"));
+	}
+
+	#[test]
+	fn nobody_guesses_whose_lines_were_sent_from_files_that_are_gone() {
+		let folder = Folder::new();
+		let notes: Vec<_> = (0..9).map(|_| note("a")).collect();
+		folder.write("2026-01-01T000000", &[load("A", "F1", 0)]);
+		folder.write("2026-01-01T000000", &notes);
+		folder.write("2026-01-02T000000", &[load("B", "F2", 1), note("b")]);
+		let mut root = Store::open(&folder.0.join("root")).unwrap();
+		root.enroll("game-pc").unwrap();
+		root.capture(&folder.journals(), CAP).unwrap();
+		let main = |survey: &Survey| survey.main_commander(root.captured());
+		assert_eq!(main(&folder.survey()).unwrap().as_deref(), Some("F1"));
+
+		fs::remove_file(folder.journals().join("Journal.2026-01-01T000000.01.log")).unwrap();
+		let error = main(&folder.survey()).unwrap_err().to_string();
+		assert!(
+			error.contains("--commander") && error.ends_with("B (F2)"),
+			"{error}"
+		);
+	}
+
+	#[test]
+	fn the_next_part_of_a_session_belongs_to_the_same_commander() {
+		let folder = Folder::new();
+		let continued = r#"{ "timestamp":"2026-01-01T01:00:00Z", "event":"Continued", "Part":2 }"#;
+		let day = "2026-01-01T000000";
+		folder.write(day, &[load("A", "F1", 0), note("a1"), continued.into()]);
+		// Nobody has to be named in a part, and a third one goes on from there.
+		folder.write_part(day, 2, &[note("a2"), continued.into()]);
+		folder.write_part(day, 3, &[note("a3")]);
+		let mut survey = folder.survey();
+		assert_eq!(survey.unnamed(), 0);
+		assert_eq!(survey.current().unwrap().0, "F1");
+		let (mut one, two) = (folder.store("F1"), folder.store("F2"));
+		assert_eq!(folder.capture(&mut one, &survey), ["a1", "a2", "a3"]);
+
+		// Another one logs in later, seen as it happens or after a restart.
+		folder.write_part(day, 3, &[note("a4"), load("B", "F2", 2), note("b1")]);
+		folder.write("2026-01-02T000000", &[note("b2"), load("B", "F2", 3)]);
+		survey.update(&folder.journals()).unwrap();
+		drop((one, two));
+		for survey in [survey, folder.survey()] {
+			assert_eq!(survey.current().unwrap().0, "F2");
+			for (id, own) in [("F1", &["a1", "a2", "a3", "a4"][..]), ("F2", &["b1", "b2"])] {
+				fs::remove_dir_all(folder.0.join(id)).unwrap();
+				assert_eq!(folder.capture(&mut folder.store(id), &survey), own);
+			}
+		}
 	}
 
 	#[test]

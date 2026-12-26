@@ -327,12 +327,22 @@ impl Routes {
 		if request.uri().path() == "/v1/collector/commanders" {
 			return pairing.report(collector, request).await;
 		}
-		let chosen = take_choice(request.uri_mut()).and_then(|id| {
+		let id = take_choice(request.uri_mut()).and_then(|id| {
 			let id = id.ok_or_else(|| fail(FailureKind::Invalid, "commander_required"))?;
-			if !collector.reports(&id) {
-				return Err(fail(FailureKind::Forbidden, "commander_not_linked"));
+			if collector.reports(&id) {
+				Ok(id)
+			} else {
+				Err(fail(FailureKind::Forbidden, "commander_not_linked"))
 			}
-			let index = self.commanders.find(Some(&id))?;
+		});
+		let id = match id {
+			Ok(id) => id,
+			Err(failure) => return HttpError::from(failure).into_response(),
+		};
+		if let Err(refused) = pairing.reopen(&id).await {
+			return refused.into_response();
+		}
+		let chosen = self.commanders.find(Some(&id)).and_then(|index| {
 			let paired = self.commanders.all()[index].paired.clone();
 			let paired =
 				paired.ok_or_else(|| fail(FailureKind::Unavailable, "commander_unavailable"))?;

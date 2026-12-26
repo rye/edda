@@ -133,12 +133,17 @@ revoked alone. Both kinds work at the same time.
    shows the address of the page `/pair` and a code.
 2. Open that page, sign in and enter the code. Check that the page names your
    collector, then approve it with your passkey. Approve only a collector that you
-   have just started yourself: whoever sends you a code gets the credential.
+   have just started yourself: if somebody sends you a code, it is their collector that you would approve.
 3. Start the collector as usual. If its journal is already on the server, it goes on
    where it stopped. Otherwise it waits until you add its commander on the **Account**
    page, under **Collectors**.
 
-A code works once, for ten minutes, and at most 64 collectors can wait at a time. An
+If an earlier version installed the accounts, stop the API and run
+`eddington accounts install` again first. It adds the tables for collectors, and the API
+doesn't start without them.
+
+A code works once, for ten minutes, and at most 64 collectors can wait at a time. Anyone who
+reaches the API can ask for codes, so limit that if the API is on the internet. An
 account that enters ten wrong codes has to wait ten minutes. The codes are kept in
 memory, so after a restart of the API a waiting collector needs a new one.
 

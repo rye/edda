@@ -118,14 +118,28 @@ pub(crate) fn save(state_dir: &Path, token: &str) -> Result<()> {
 	sync_directory(state_dir)
 }
 
-/// Removes inherited access and gives the owner, by the well-known ID of that right,
-/// full control.
+/// Removes inherited access and gives this user full control. The file's owner may be the
+/// group of administrators, if the program was started as one.
 #[cfg(windows)]
 fn restrict(path: &Path) -> Result<()> {
 	let root = std::env::var_os("SystemRoot").context("SystemRoot is not set")?;
-	let output = std::process::Command::new(Path::new(&root).join("System32").join("icacls.exe"))
+	let program = |name| std::process::Command::new(Path::new(&root).join("System32").join(name));
+	let user = program("whoami.exe")
+		.args(["/user", "/fo", "csv", "/nh"])
+		.output()
+		.context("cannot run whoami to protect the credential")?;
+	// "computer\user","S-1-5-21-…"
+	let user = String::from_utf8_lossy(&user.stdout);
+	let user = user.trim().rsplit(',').next().unwrap_or_default();
+	let user = user.trim_matches('"');
+	anyhow::ensure!(
+		user.starts_with("S-1-"),
+		"whoami did not name the user whose credential this is"
+	);
+	let output = program("icacls.exe")
 		.arg(path)
-		.args(["/inheritance:r", "/grant:r", "*S-1-3-4:F"])
+		.args(["/inheritance:r", "/grant:r"])
+		.arg(format!("*{user}:F"))
 		.output()
 		.context("cannot run icacls to protect the credential")?;
 	anyhow::ensure!(

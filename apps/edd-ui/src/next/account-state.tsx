@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { account, failure, type Account } from "./account-api";
 import { FeedHttpError } from "./feeds";
@@ -15,6 +15,7 @@ export const signedOut = (error: unknown) => error instanceof FeedHttpError && e
 
 /** Runs one action at a time and says how it went. */
 export function useAction() {
+	const client = useQueryClient();
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState<{ text: string; failed: boolean }>();
 	const run = async (action: () => Promise<unknown>, done?: string) => {
@@ -25,6 +26,10 @@ export function useAction() {
 			if (done) setMessage({ text: done, failed: false });
 		} catch (error) {
 			setMessage({ text: failure(error), failed: true });
+			// The passkey check is too old by now, which the account says after another look.
+			if (error instanceof FeedHttpError && error.code === "verify_again") {
+				await client.invalidateQueries({ queryKey: ["account"] });
+			}
 		} finally {
 			setBusy(false);
 		}
@@ -33,7 +38,7 @@ export function useAction() {
 }
 
 /**
- * The token or code in the link that opened this page. Browsers send the fragment to no server.
+ * The token in the link that opened this page. Browsers send the fragment to no server.
  * The page keeps the token to itself, because a used-up address in the history helps nobody.
  */
 export function useToken() {

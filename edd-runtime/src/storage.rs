@@ -32,7 +32,9 @@ pub async fn storage(db: &mut PgConnection, exact_catalog_counts: bool) -> Resul
 	} else {
 		None
 	};
-	let prepared = edd_ingestion::registered_resource_summary(&mut tx).await?;
+	let sources = edd_ingestion::registered_resource_summary(&mut tx).await?;
+	let mut prepared = serde_json::to_value(sources)?;
+	prepared["entry_counts_are_distinct_identities"] = false.into();
 	#[expect(
 		clippy::cast_precision_loss,
 		reason = "the existing JSON ratio is a floating-point estimate derived from exact counts"

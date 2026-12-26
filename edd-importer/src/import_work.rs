@@ -67,7 +67,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			let result =
 				edd_ingestion::register_prepared_source_guarded(&mut db, &source, &guard).await?;
 			edd_ingestion::finish_acquisition(&mut db, guard).await?;
-			result
+			serde_json::to_value(result)?
 		}
 		command => edd_ingestion::operator::execute(&mut db, command).await?,
 	};

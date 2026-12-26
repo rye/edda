@@ -258,9 +258,9 @@ async fn run() -> Result<()> {
 	edd_ingestion::register_prepared_source(&mut admin, &prepared).await?;
 	let mut req = request(0);
 	req.systems = [SystemAddress::new(42)].into_iter().collect();
-	let job = edd_ingestion::enqueue(&mut admin, &req).await?["job_id"]
-		.as_str()
-		.context("job absent")?
+	let job = edd_ingestion::enqueue(&mut admin, &req)
+		.await?
+		.job_id()
 		.to_owned();
 	let mut worker = recovery::importer(
 		&cluster,

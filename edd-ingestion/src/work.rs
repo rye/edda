@@ -1,4 +1,7 @@
-use crate::{DetailTier, code, lock, work_outcome::WorkOutcome};
+use crate::{
+	DetailTier, code, lock,
+	work_outcome::{CompletedWork, Enqueued, StoppedState, StoppedWork, WorkOutcome},
+};
 use anyhow::{Context, Result, ensure};
 use edd_catalog::import::ExtractSelection;
 use edd_domain::SystemAddress;
@@ -72,14 +75,14 @@ pub struct Lease {
 
 /// # Errors
 /// Returns an error if the request is invalid or work cannot be enqueued.
-pub async fn enqueue(db: &mut PgConnection, request: &Request) -> Result<Value> {
+pub async fn enqueue(db: &mut PgConnection, request: &Request) -> Result<Enqueued> {
 	enqueue_inner(db, request, false).await
 }
 pub(crate) async fn enqueue_inner(
 	db: &mut PgConnection,
 	request: &Request,
 	interest: bool,
-) -> Result<Value> {
+) -> Result<Enqueued> {
 	request.validate()?;
 	let priority = i32::try_from(request.priority)?;
 	let required_revision = i32::try_from(request.required_revision)?;
@@ -127,7 +130,10 @@ pub(crate) async fn enqueue_inner(
 		sqlx::query("UPDATE edda_ingestion.work SET priority=greatest(priority,$2),base_priority=CASE WHEN $13 THEN base_priority ELSE greatest(base_priority,$2) END,interest_managed=interest_managed AND $13,reasons=$3,required_generation=greatest(required_generation,$4),required_revision=greatest(required_revision,$5),required_observed_after=greatest(required_observed_after,($6::text)::timestamptz),policy_version=CASE WHEN $7 THEN $8 ELSE policy_version END,state=CASE WHEN $7 THEN 'queued' ELSE state END,attempts=CASE WHEN $7 THEN 0 ELSE attempts END,fence=fence+CASE WHEN $7 THEN 1 ELSE 0 END,worker_id=CASE WHEN $7 THEN NULL ELSE worker_id END,lease_until=CASE WHEN $7 THEN NULL ELSE lease_until END,available_at=CASE WHEN $7 THEN clock_timestamp() ELSE available_at END,retry_deadline=CASE WHEN $7 THEN clock_timestamp()+($9::double precision*interval '1 second') ELSE retry_deadline END,max_bytes=least(max_bytes,$10),max_bodies=least(max_bodies,$11),max_attempts=least(max_attempts,$12),receipt=CASE WHEN $7 THEN NULL ELSE receipt END,last_error=CASE WHEN $7 THEN NULL ELSE last_error END,updated_at=clock_timestamp() WHERE id=$1")
             .bind(&id).bind(priority).bind(reasons.into_iter().collect::<Vec<_>>()).bind(request.required_generation).bind(required_revision).bind(&request.required_observed_after).bind(stronger).bind(&request.policy_version).bind(f64::from(request.retry_seconds)).bind(max_bytes).bind(max_bodies).bind(max_attempts).bind(interest).execute(&mut *tx).await?;
 		tx.commit().await?;
-		return Ok(json!({"job_id":id,"status":"coalesced","reopened":stronger}));
+		return Ok(Enqueued::Coalesced {
+			job_id: id,
+			reopened: stronger,
+		});
 	}
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_ingestion.work")
 		.fetch_one(&mut *tx)
@@ -140,7 +146,7 @@ pub(crate) async fn enqueue_inner(
 	sqlx::query("INSERT INTO edda_ingestion.work(id,request_key,systems,tier,priority,reasons,policy_version,required_generation,required_revision,required_observed_after,state,max_attempts,retry_deadline,max_bytes,max_bodies,base_priority,interest_managed) VALUES($1,$2,($3::text[])::numeric[],$4,$5,$6,$7,$8,$9,($10::text)::timestamptz,'queued',$11,clock_timestamp()+($12::double precision*interval '1 second'),$13,$14,$5,$15)")
         .bind(&id).bind(key).bind(systems).bind(request.tier.as_str()).bind(priority).bind(request.reasons.iter().collect::<Vec<_>>()).bind(&request.policy_version).bind(request.required_generation).bind(required_revision).bind(&request.required_observed_after).bind(max_attempts).bind(f64::from(request.retry_seconds)).bind(max_bytes).bind(max_bodies).bind(interest).execute(&mut *tx).await?;
 	tx.commit().await?;
-	Ok(json!({"job_id":id,"status":"accepted"}))
+	Ok(Enqueued::Accepted { job_id: id })
 }
 
 /// The part of an admission receipt that a claim needs. An operator session is
@@ -291,7 +297,7 @@ async fn claim_outcome(
 /// # Errors
 /// Returns an error if the lease is lost, the source is unavailable or invalid, or the
 /// catalog merge or completion fails.
-pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<Value> {
+pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<CompletedWork> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	let row=sqlx::query("SELECT w.*,w.lease_until::text AS lease_deadline,w.retry_deadline::text AS retry_deadline_text,w.systems::text[] AS addresses,a.directory,s.manifest_sha256,s.bytes AS source_bytes FROM edda_ingestion.work w JOIN edda_ingestion.source_reference s ON s.id=w.source_id JOIN edda_ingestion.source_access a ON a.source_id=s.id WHERE w.id=$1 AND w.state='leased' AND w.fence=$2 AND w.worker_id=$3 AND w.source_id=$4 AND w.lease_until>clock_timestamp() AND a.state='available' FOR UPDATE OF w")
@@ -344,7 +350,11 @@ pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<Value> {
 		"lease expired during checkpoint; catalog and checkpoint rolled back"
 	);
 	tx.commit().await?;
-	Ok(json!({"job_id":lease.job_id,"fence":lease.fence,"state":"complete","checkpoint":receipt}))
+	Ok(CompletedWork {
+		job_id: lease.job_id.clone(),
+		fence: lease.fence,
+		checkpoint: receipt,
+	})
 }
 
 /// # Errors
@@ -354,7 +364,7 @@ pub async fn retry(
 	lease: &Lease,
 	error: &str,
 	permanent: bool,
-) -> Result<Value> {
+) -> Result<StoppedWork> {
 	code(error, 128)?;
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
@@ -364,26 +374,30 @@ pub async fn retry(
 		|| row.get::<bool, _>("deadline")
 		|| row.get::<i32, _>("attempts") >= row.get::<i32, _>("max_attempts");
 	let state = if failed {
-		"failed"
+		StoppedState::Failed
 	} else if error == "source_missing" {
-		"waiting_for_source"
+		StoppedState::WaitingForSource
 	} else {
-		"retry_wait"
+		StoppedState::RetryWait
 	};
 	let delay = 2i32
 		.pow(u32::try_from(row.get::<i32, _>("attempts"))?)
 		.min(60);
 	sqlx::query("UPDATE edda_ingestion.work SET state=$3,worker_id=NULL,lease_until=NULL,last_error=$4,available_at=clock_timestamp()+($5::double precision*interval '1 second'),updated_at=clock_timestamp() WHERE id=$1 AND fence=$2")
-        .bind(&lease.job_id).bind(lease.fence).bind(state).bind(error).bind(f64::from(delay)).execute(&mut *tx).await?;
-	sqlx::query("UPDATE edda_ingestion.attempt SET state=$3,error_code=$4,finished_at=clock_timestamp() WHERE job_id=$1 AND fence=$2 AND state='running'").bind(&lease.job_id).bind(lease.fence).bind(if state=="waiting_for_source"{"source_missing"}else{state}).bind(error).execute(&mut *tx).await?;
+        .bind(&lease.job_id).bind(lease.fence).bind(state.as_str()).bind(error).bind(f64::from(delay)).execute(&mut *tx).await?;
+	sqlx::query("UPDATE edda_ingestion.attempt SET state=$3,error_code=$4,finished_at=clock_timestamp() WHERE job_id=$1 AND fence=$2 AND state='running'").bind(&lease.job_id).bind(lease.fence).bind(if state==StoppedState::WaitingForSource{"source_missing"}else{state.as_str()}).bind(error).execute(&mut *tx).await?;
 	if error == "source_missing" {
 		sqlx::query("UPDATE edda_ingestion.source_access SET state='missing',checked_at=clock_timestamp() WHERE source_id=$1").bind(&lease.source_id).execute(&mut *tx).await?;
 	}
 	edd_catalog::retention::invalidate_guards_in_transaction(&mut tx).await?;
 	tx.commit().await?;
-	Ok(
-		json!({"job_id":lease.job_id,"fence":lease.fence,"state":state,"error_code":error,"backoff_seconds":delay}),
-	)
+	Ok(StoppedWork {
+		job_id: lease.job_id.clone(),
+		fence: lease.fence,
+		state,
+		error_code: error.to_owned(),
+		backoff_seconds: delay,
+	})
 }
 
 /// # Errors
@@ -457,9 +471,7 @@ pub async fn run_one_with_lease(
 	} else {
 		"source_missing"
 	};
-	Ok(WorkOutcome::NotComplete(
-		retry(db, &lease, error, false).await?,
-	))
+	Ok(WorkOutcome::Stopped(retry(db, &lease, error, false).await?))
 }
 
 pub(crate) async fn choose_source(db: &mut PgConnection, id: &str) -> Result<Option<String>> {

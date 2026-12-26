@@ -161,9 +161,9 @@ async fn run(fault: Fault) -> Result<()> {
 	source.0 = root.join("sources/prepared");
 	let original_source = PreparedSource::inspect(&source.0)?;
 	edd_ingestion::register_prepared_source(&mut admin, &original_source).await?;
-	let job = edd_ingestion::enqueue(&mut admin, &request(0)).await?["job_id"]
-		.as_str()
-		.context("job missing")?
+	let job = edd_ingestion::enqueue(&mut admin, &request(0))
+		.await?
+		.job_id()
 		.to_owned();
 	let roles = edd_runtime::RoleSet::with_prefix(database.name());
 	let login = format!("{}_worker_login", database.name());

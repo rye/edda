@@ -169,7 +169,14 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			let mut raw = vec![];
 			File::open(policy_file)?.take(16385).read_to_end(&mut raw)?;
 			ensure!(raw.len() <= 16384, "resource policy document exceeds bound");
-			edd_ingestion::configure_resource_policy(db, &serde_json::from_slice(&raw)?).await
+			let policy = serde_json::from_slice(&raw)?;
+			let revision = edd_ingestion::configure_resource_policy(db, &policy).await?;
+			Ok(json!({
+				"configured": true,
+				"revision": revision,
+				"fresh_observation_required": true,
+				"automatic_eviction": false,
+			}))
 		}
 		Command::ResourceObserve => Ok(serde_json::to_value(
 			edd_ingestion::observe_resources(db).await?,
@@ -178,9 +185,14 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			edd_ingestion::resource_admission(db, edd_ingestion::ResourceGrowth::default()).await?,
 		)?),
 		Command::ImportReadiness { growth } => import_readiness::report(db, growth).await,
-		Command::ResourceReservations => edd_ingestion::resource_reservations(db).await,
+		Command::ResourceReservations => Ok(json!({
+			"reservations": edd_ingestion::resource_reservations(db).await?,
+			"release_does_not_delete_files": true,
+			"release_requires_fresh_observation": true,
+		})),
 		Command::ResourceRelease { reservation_id } => {
-			edd_ingestion::release_resources(db, reservation_id.parse()?).await
+			let released = edd_ingestion::release_resources(db, reservation_id.parse()?).await?;
+			Ok(json!({"released": released, "fresh_observation_required": released}))
 		}
 		Command::Storage {
 			exact_catalog_counts,

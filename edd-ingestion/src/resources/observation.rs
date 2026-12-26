@@ -1,7 +1,7 @@
 //! Resource policy, host measurements and reservation admission.
 use super::{
 	Connection, Context, Deserialize, HostIdentity, Json, Path, PathBuf, PgConnection,
-	ResourceAdmission, Result, Row, Serialize, Value, ensure, json,
+	ResourceAdmission, Result, Row, Serialize, ensure,
 };
 /// Explicit operator policy. No production defaults or inferred host locality.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,12 +99,15 @@ pub async fn local_resource_identity(db: &mut PgConnection) -> Result<HostIdenti
 	})
 }
 
+/// Replaces the policy and returns its new revision. Work stays paused until the
+/// next [`observe_resources`].
+///
 /// # Errors
 /// Returns an error if policy validation, local identity, or the database update fails.
 pub async fn configure_resource_policy(
 	db: &mut PgConnection,
 	policy: &ResourcePolicy,
-) -> Result<Value> {
+) -> Result<i64> {
 	policy.validate()?;
 	for root in [
 		&policy.source_root,
@@ -131,9 +134,7 @@ pub async fn configure_resource_policy(
 		.execute(&mut *tx)
 		.await?;
 	tx.commit().await?;
-	Ok(
-		json!({"configured":true,"revision":revision,"fresh_observation_required":true,"automatic_eviction":false}),
-	)
+	Ok(revision)
 }
 
 /// Measure actual local filesystem availability and bounded source/staging trees.
@@ -317,30 +318,61 @@ pub async fn reserve_resources(
 	tx.commit().await?;
 	Ok(value)
 }
+/// Returns whether the reservation existed. If so, the next admission needs a new
+/// observation.
+///
 /// # Errors
 /// Returns an error if the database cannot release the reservation.
-pub async fn release_resources(db: &mut PgConnection, id: uuid::Uuid) -> Result<Value> {
+pub async fn release_resources(db: &mut PgConnection, id: uuid::Uuid) -> Result<bool> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
-	let value = sqlx::query_scalar("SELECT edda_ingestion.release_resources($1::text::uuid)")
-		.bind(id.to_string())
-		.fetch_one(&mut *tx)
-		.await?;
+	let released = sqlx::query_scalar(
+		"SELECT (edda_ingestion.release_resources($1::text::uuid)->>'released')::boolean",
+	)
+	.bind(id.to_string())
+	.fetch_one(&mut *tx)
+	.await?;
 	tx.commit().await?;
-	Ok(value)
+	Ok(released)
+}
+
+/// Room that one acquisition holds until it is released.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResourceReservation {
+	pub id: uuid::Uuid,
+	pub source_bytes: u64,
+	pub created_at: String,
+	pub expires_at: String,
+	pub expired: bool,
+	pub renewable: bool,
+	pub overall_deadline: Option<String>,
+	/// Counts the extensions of the reservation.
+	pub renewal_fence: i64,
+}
+impl ResourceReservation {
+	fn from_row(row: &sqlx::postgres::PgRow) -> Result<Self> {
+		Ok(Self {
+			id: row.get::<String, _>("id").parse()?,
+			source_bytes: u64::try_from(row.get::<i64, _>("source_bytes"))?,
+			created_at: row.get("created_at"),
+			expires_at: row.get("expires_at"),
+			expired: row.get("expired"),
+			renewable: row.get("renewable"),
+			overall_deadline: row.get("overall_deadline"),
+			renewal_fence: row.get("renewal_fence"),
+		})
+	}
 }
 
 /// Bounded operator recovery inventory; no source paths or manifests.
 ///
 /// # Errors
 /// Returns an error if the reservations query fails.
-pub async fn resource_reservations(db: &mut PgConnection) -> Result<Value> {
+pub async fn resource_reservations(db: &mut PgConnection) -> Result<Vec<ResourceReservation>> {
 	let rows=sqlx::query("SELECT id::text,source_bytes,created_at::text,expires_at::text,expires_at<=clock_timestamp() AS expired,pg_catalog.to_jsonb(r)->>'overall_deadline' AS overall_deadline,coalesce((pg_catalog.to_jsonb(r)->>'renewal_fence')::pg_catalog.int8,0) AS renewal_fence,coalesce(pg_catalog.to_jsonb(r)->>'renewal_policy_revision','')<>'' AS renewable FROM edda_ingestion.resource_reservation r ORDER BY created_at LIMIT 3").fetch_all(db).await?;
 	ensure!(
 		rows.len() <= 2,
 		"resource reservation inventory exceeds enforced capacity"
 	);
-	Ok(
-		json!({"reservations":rows.into_iter().map(|r|json!({"id":r.get::<String,_>("id"),"source_bytes":r.get::<i64,_>("source_bytes"),"created_at":r.get::<String,_>("created_at"),"expires_at":r.get::<String,_>("expires_at"),"expired":r.get::<bool,_>("expired"),"renewable":r.get::<bool,_>("renewable"),"overall_deadline":r.get::<Option<String>,_>("overall_deadline"),"renewal_fence":r.get::<i64,_>("renewal_fence")})).collect::<Vec<_>>(),"release_does_not_delete_files":true,"release_requires_fresh_observation":true}),
-	)
+	rows.iter().map(ResourceReservation::from_row).collect()
 }

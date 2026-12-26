@@ -176,7 +176,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 	let mut importer = restricted(&database, &login).await?;
 	let initial = extract(42, 42.0)?;
 	let lease = register(&mut importer, &initial, 42, 120).await?;
-	ensure!(edd_ingestion::finish(&mut importer, &lease).await?["state"] == "complete");
+	edd_ingestion::finish(&mut importer, &lease).await?;
 	let committed = durable_state(&mut admin).await?;
 	// A finite pool rejects overload and remains usable when a slot is released.
 	let pool = PgPoolOptions::new()
@@ -255,7 +255,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 		durable_state(&mut admin).await? == committed,
 		"cancelled import published rows/checkpoint"
 	);
-	ensure!(edd_ingestion::finish(&mut importer, &pending).await?["state"] == "complete");
+	edd_ingestion::finish(&mut importer, &pending).await?;
 	let before = durable_state(&mut admin).await?;
 	// A clean outage fails existing clients promptly and reconnects to the same DB.
 	cluster.stop().await?;
@@ -327,7 +327,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 			.is_err(),
 		"old crash fence remained authoritative"
 	);
-	ensure!(edd_ingestion::finish(&mut importer, &reclaimed).await?["state"] == "complete");
+	edd_ingestion::finish(&mut importer, &reclaimed).await?;
 	let complete = durable_state(&mut admin).await?;
 	ensure!(
 		complete["generation"] == 3

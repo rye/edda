@@ -1,8 +1,19 @@
 use crate::lock;
 use anyhow::{Context, Result, ensure};
 use edd_prepared_source::PreparedSource;
-use serde_json::{Value, json};
+use serde::Serialize;
 use sqlx::{Connection, PgConnection};
+
+/// A source that jobs can now use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceRegistration {
+	pub source_id: String,
+	pub state: &'static str,
+	pub bytes: u64,
+	pub systems: usize,
+	pub bodies: u64,
+	pub normalizer_revision: i32,
+}
 
 /// # Errors
 /// Returns an error for invalid quarantine or source metadata, exhausted registry capacity,
@@ -10,7 +21,7 @@ use sqlx::{Connection, PgConnection};
 pub async fn register_prepared_source(
 	db: &mut PgConnection,
 	source: &PreparedSource,
-) -> Result<Value> {
+) -> Result<SourceRegistration> {
 	register_source(db, source, None).await
 }
 /// Acquisition CLI publication boundary. Legacy prepared-source maintenance
@@ -23,14 +34,14 @@ pub async fn register_prepared_source_guarded(
 	db: &mut PgConnection,
 	source: &PreparedSource,
 	guard: &crate::AcquisitionReservation,
-) -> Result<Value> {
+) -> Result<SourceRegistration> {
 	register_source(db, source, Some(guard)).await
 }
 async fn register_source(
 	db: &mut PgConnection,
 	source: &PreparedSource,
 	guard: Option<&crate::AcquisitionReservation>,
-) -> Result<Value> {
+) -> Result<SourceRegistration> {
 	if let Some(summary) = edd_prepared_source::manifest_quarantine(source.manifest())? {
 		edd_prepared_source::verify_quarantine(source.directory(), &summary, &|| {
 			if let Some(guard) = guard {
@@ -102,9 +113,14 @@ async fn register_source(
 		crate::validate_acquisition(&mut tx, guard).await?;
 	}
 	tx.commit().await?;
-	Ok(
-		json!({"source_id":source.id(),"state":"available","bytes":source.bytes(),"systems":source.systems().len(),"bodies":source.bodies(),"normalizer_revision":source.normalizer_revision()}),
-	)
+	Ok(SourceRegistration {
+		source_id: source.id().to_owned(),
+		state: "available",
+		bytes: source.bytes(),
+		systems: source.systems().len(),
+		bodies: source.bodies(),
+		normalizer_revision: source.normalizer_revision(),
+	})
 }
 /// Never remove referenced source bytes here. Mark waiting before an operator
 /// removes them; an active lease refuses retirement and must finish or expire.
@@ -112,7 +128,7 @@ async fn register_source(
 /// # Errors
 /// Returns an error if the source is unknown, referenced by an active lease, or the
 /// database update fails.
-pub async fn mark_source_missing(db: &mut PgConnection, id: &str) -> Result<Value> {
+pub async fn mark_source_missing(db: &mut PgConnection, id: &str) -> Result<()> {
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_ingestion.work WHERE source_id=$1 AND state='leased' AND lease_until>clock_timestamp())").bind(id).fetch_one(&mut *tx).await?;
@@ -126,5 +142,5 @@ pub async fn mark_source_missing(db: &mut PgConnection, id: &str) -> Result<Valu
 	sqlx::query("UPDATE edda_ingestion.work SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'waiting_for_source' END,worker_id=NULL,lease_until=NULL,fence=fence+1,last_error='source_missing',available_at=clock_timestamp(),updated_at=clock_timestamp() WHERE source_id=$1 AND state IN ('queued','retry_wait','leased')").bind(id).execute(&mut *tx).await?;
 	edd_catalog::retention::invalidate_guards_in_transaction(&mut tx).await?;
 	tx.commit().await?;
-	Ok(json!({"source_id":id,"state":"missing","bytes_deleted":false}))
+	Ok(())
 }

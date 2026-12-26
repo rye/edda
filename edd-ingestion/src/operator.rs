@@ -54,7 +54,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			let source =
 				tokio::task::spawn_blocking(move || crate::PreparedSource::inspect(&extract_dir))
 					.await??;
-			crate::register_prepared_source(db, &source).await
+			let registration = crate::register_prepared_source(db, &source).await?;
+			Ok(serde_json::to_value(registration)?)
 		}
 		Command::Enqueue { request_file } => {
 			let mut raw = vec![];
@@ -62,10 +63,14 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				.take(65537)
 				.read_to_end(&mut raw)?;
 			ensure!(raw.len() <= 65536, "work request exceeds 64 KiB");
-			crate::enqueue(db, &serde_json::from_slice(&raw)?).await
+			let queued = crate::enqueue(db, &serde_json::from_slice(&raw)?).await?;
+			Ok(serde_json::to_value(queued)?)
 		}
 		Command::Status { limit } => crate::status(db, limit).await,
-		Command::SourceMissing { source_id } => crate::mark_source_missing(db, &source_id).await,
+		Command::SourceMissing { source_id } => {
+			crate::mark_source_missing(db, &source_id).await?;
+			Ok(json!({"source_id": source_id, "state": "missing", "bytes_deleted": false}))
+		}
 		Command::Work {
 			worker_id,
 			max_jobs,
@@ -99,7 +104,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				}
 				let idle = matches!(outcome, WorkOutcome::Idle | WorkOutcome::ResourcePaused(_));
 				// Emit compact progress, never exception bodies, paths or secrets.
-				println!("{}", serde_json::to_string(&outcome.into_report())?);
+				println!("{}", serde_json::to_string(&outcome.report()?)?);
 				if idle {
 					if max_jobs == 1 {
 						stopped = "idle";

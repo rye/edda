@@ -5,7 +5,7 @@ mod common;
 mod resources;
 use anyhow::{Result, ensure};
 use edd_domain::{PositionLy, RegionalSystem, SystemAddress};
-use edd_ingestion::{DetailTier, Lease, PreparedSource, Request};
+use edd_ingestion::{CompletedWork, DetailTier, Lease, PreparedSource, Request};
 use edd_runtime::{
 	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
 };
@@ -106,14 +106,14 @@ async fn run_registered(
 	db: &mut PgConnection,
 	fixture: &common::Extract,
 	request: &Request,
-) -> Result<Value> {
+) -> Result<CompletedWork> {
 	edd_ingestion::register_prepared_source(db, &PreparedSource::inspect(&fixture.0)?).await?;
 	let queued = edd_ingestion::enqueue(db, request).await?;
 	let lease = edd_ingestion::claim(db, "parity-worker", 120)
 		.await?
 		.unwrap();
 	ensure!(
-		lease.job_id == queued["job_id"],
+		lease.job_id == queued.job_id(),
 		"unrelated work selected in isolated proof"
 	);
 	edd_ingestion::finish(db, &lease).await
@@ -164,8 +164,7 @@ async fn restricted_stream_preserves_public_privacy_stable_identity_and_correcte
 		&request(42, DetailTier::BodyMaterials),
 	)
 	.await?;
-	ensure!(first["state"] == "complete");
-	let artifact = first["checkpoint"]["artifact_key"].as_str().unwrap();
+	let artifact = first.checkpoint.artifact_key.as_str();
 	let public: String = sqlx::query_scalar(
 		"SELECT manifest::text FROM edda_catalog.source_artifact WHERE artifact_key=$1",
 	)
@@ -219,7 +218,7 @@ async fn restricted_stream_preserves_public_privacy_stable_identity_and_correcte
 	let mut rehydrate = request(42, DetailTier::BodyMaterials);
 	rehydrate.required_generation = 2;
 	let restored = run_registered(&mut importer, &base, &rehydrate).await?;
-	ensure!(restored["checkpoint"]["rehydrated_systems"] == 1);
+	ensure!(restored.checkpoint.rehydrated_systems == 1);
 	let current_body: i64 =
 		sqlx::query_scalar("SELECT id FROM edda_catalog.body_catalog WHERE game_body_id=1")
 			.fetch_one(&mut importer)
@@ -248,8 +247,7 @@ async fn restricted_stream_preserves_public_privacy_stable_identity_and_correcte
 	let mut newer = request(42, DetailTier::BodyMaterials);
 	newer.required_revision = 3;
 	newer.required_generation = edd_catalog::catalog_generation(&mut admin).await?;
-	let revised = run_registered(&mut importer, &corrected, &newer).await?;
-	ensure!(revised["state"] == "complete");
+	run_registered(&mut importer, &corrected, &newer).await?;
 	let position_count: i64 =
 		sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_positions WHERE system_id=$1")
 			.bind(system_id)
@@ -553,7 +551,7 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 	let lease = edd_ingestion::claim(&mut importer, "restricted-worker", 120)
 		.await?
 		.unwrap();
-	ensure!(lease.job_id == queued["job_id"]);
+	ensure!(lease.job_id == queued.job_id());
 	let manifest = std::fs::read_to_string(fixture.0.join("manifest.json"))?;
 	let metadata: Value = serde_json::from_str(&manifest)?;
 	let raw = std::fs::read_to_string(fixture.0.join("systems.jsonl"))?;
@@ -687,10 +685,9 @@ async fn restricted_importer_publishes_only_verified_scoped_complete_transaction
 	}
 	let done = edd_ingestion::finish(&mut importer, &lease).await?;
 	ensure!(
-		done["state"] == "complete"
-			&& done["checkpoint"]["unresolved_bodies"] == 1
-			&& done["checkpoint"]["systems"] == 2
-			&& done["checkpoint"]["merged_systems"] == 1
+		done.checkpoint.unresolved_bodies == 1
+			&& done.checkpoint.systems == 2
+			&& done.checkpoint.merged_systems == 1
 	);
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_catalog")
 		.fetch_one(&mut importer)
@@ -786,9 +783,9 @@ async fn repeated_projection_family_entries_do_not_duplicate_immutable_artifacts
 	newer.required_generation = 1;
 	let second = run_registered(&mut importer, &fixture, &newer).await?;
 	ensure!(
-		first["checkpoint"]["artifact_key"] == second["checkpoint"]["artifact_key"]
-			&& second["checkpoint"]["already_loaded"] == true
-			&& second["checkpoint"]["merged_systems"] == 0
+		first.checkpoint.artifact_key == second.checkpoint.artifact_key
+			&& second.checkpoint.already_loaded
+			&& second.checkpoint.merged_systems == 0
 	);
 	ensure!(
 		edd_catalog::catalog_generation(&mut admin).await? == 1

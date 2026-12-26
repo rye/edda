@@ -144,9 +144,9 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 		"worker accepted operator credentials by default"
 	);
 	for (index, (id, graceful)) in [(42, true), (43, false)].into_iter().enumerate() {
-		let job = edd_ingestion::enqueue(&mut admin, &request(id)).await?["job_id"]
-			.as_str()
-			.unwrap()
+		let job = edd_ingestion::enqueue(&mut admin, &request(id))
+			.await?
+			.job_id()
 			.to_owned();
 		delay_checkpoint(&mut admin).await?;
 		let mut interrupted = worker(database.name(), "interrupted-worker", 3, &login)?;

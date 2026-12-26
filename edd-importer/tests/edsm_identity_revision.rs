@@ -225,7 +225,7 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		max_bodies: 100,
 	};
 	let queued = edd_ingestion::enqueue(&mut importer, &request).await?;
-	let job = queued["job_id"].as_str().context("missing job")?;
+	let job = queued.job_id();
 	ensure!(
 		edd_ingestion::claim(&mut importer, "edsm5-review", 30)
 			.await?
@@ -248,7 +248,7 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 		.await?
 		.context("valid EDSM5 did not wake source-waiting work")?;
 	ensure!(lease.source_id == prepared[modern_index].id() && lease.job_id == job);
-	ensure!(edd_ingestion::finish(&mut importer, &lease).await?["state"] == "complete");
+	edd_ingestion::finish(&mut importer, &lease).await?;
 	let after:(i64,i64)=sqlx::query_as("SELECT s.id,b.id FROM edda_catalog.system_catalog s JOIN edda_catalog.body_catalog b ON b.system_id=s.id WHERE s.system_address=18446744073709551615 AND b.game_body_id=1").fetch_one(&mut admin).await?;
 	ensure!(
 		before == after,
@@ -331,7 +331,7 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 			"fresh wrapper/body times were used to certify coordinate freshness"
 		);
 		let state: String = sqlx::query_scalar("SELECT state FROM edda_ingestion.work WHERE id=$1")
-			.bind(receipt["job_id"].as_str().unwrap())
+			.bind(receipt.job_id())
 			.fetch_one(&mut admin)
 			.await?;
 		ensure!(state == "waiting_for_source");

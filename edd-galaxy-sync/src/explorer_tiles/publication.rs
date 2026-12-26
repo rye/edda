@@ -1,12 +1,18 @@
 //! Validate the stored candidate while the builder holds its session lock.
 //! Keep the visibility change and snapshot switch in one short transaction.
 use super::{
-	BTreeMap, Builder, Context, Digest, Encoded, FORMAT, Ordering, Phase, Result, Sha256, State,
-	TileCounts, TileId, check_space, ensure, explorer, json, v2,
+	builder::Builder,
+	state::{Phase, State},
 };
-use crate::database::tiles::{self as stored, StoredTile};
-use explorer::{Decoded, Kind, decompress};
-use std::ops::ControlFlow;
+use crate::database::{tiles as stored, tiles::StoredTile};
+use anyhow::{Context, Result, ensure};
+use edd_galaxy::{
+	explorer::{self, Decoded, Encoded, FORMAT, Kind, TileCounts, TileId, decompress, v2},
+	storage_limit::check_space,
+};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, ops::ControlFlow, sync::atomic::Ordering};
 
 /// Hash the exact output in primary-key order per partition and for levels 0–5.
 /// The payload includes the key, kind and count, verified again on readback.

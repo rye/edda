@@ -85,7 +85,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 			if (message.type === "ready") {
 				if (connected) setReconnected(true);
 				connected = true;
-				setStatus(`Connected · live watermark ${message.latest_sequence}`);
+				setStatus("Connected. Events appear as they happen.");
 				return;
 			}
 			for (const listener of listeners.current) listener(message);
@@ -103,7 +103,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 					replay: null, processing: "Current state snapshot" };
 			} else return;
 			setBuffer(previous => retainEvent(previous, envelope));
-		}), seconds => setStatus(`Reconnecting in ${seconds}s · live events are not replayed`), onRefused);
+		}), seconds => setStatus(`Reconnecting in ${seconds}s. What happens until then is not shown here.`), onRefused);
 		return () => controller.abort();
 	}, [token, commander, revision, onRefused]);
 
@@ -194,8 +194,8 @@ export function EventsView() {
 			<Button onClick={() => { clear(); if (frozen) freeze([]); select(null); }}>Clear</Button>
 		</>}>
 			<div className={reports.stack}>
-				{lagged && <Notice tone="warn">Collector feed lagged. Some live events were dropped.</Notice>}
-				{reconnected && <Notice>Collector stream reconnected at a new live watermark. Offline activity is not replayed.</Notice>}
+				{lagged && <Notice tone="warn">Events came faster than this browser could take them, so some are not shown here.</Notice>}
+				{reconnected && <Notice>The connection was lost and is back. What happened in between is not shown here.</Notice>}
 				<div className={reports.filters}>
 					<Field label="Search"><input type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field>
 					<Field label="Source"><select value={source} onChange={event => setSource(event.target.value)}>

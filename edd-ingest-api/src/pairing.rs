@@ -156,13 +156,16 @@ impl Inner {
 			linked @ Decision::Linked(_) => linked,
 			_ => self.decide(collector, report, stream).await?,
 		};
+		let page = self.accounts.account_page();
 		Ok(match decision {
 			Decision::Linked(id) => {
 				self.commanders.choose(Some(&id))?.app()?;
 				json!({"status": "accepted", "commander": id})
 			}
-			Decision::Declined => json!({"status": "declined"}),
-			Decision::Accepted | Decision::Waiting => json!({"status": "waiting"}),
+			Decision::Declined => json!({"status": "declined", "page": page}),
+			Decision::Accepted | Decision::Waiting => {
+				json!({"status": "waiting", "page": page})
+			}
 		})
 	}
 

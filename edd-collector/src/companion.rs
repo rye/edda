@@ -16,9 +16,21 @@ impl Store {
 		extra: &[String],
 		cap: usize,
 	) -> Result<usize> {
+		self.capture_companions_since(directory, extra, cap, None)
+	}
+
+	/// The same, but only files written since a time. Older ones are about whoever
+	/// played before.
+	pub(crate) fn capture_companions_since(
+		&mut self,
+		directory: &Path,
+		extra: &[String],
+		cap: usize,
+		since: Option<std::time::SystemTime>,
+	) -> Result<usize> {
 		self.ensure_unblocked()?;
 		let before = self.state.clone();
-		let result = self.capture_companions_pending(directory, extra, cap);
+		let result = self.capture_companions_pending(directory, extra, cap, since);
 		if self.state.companion_pending != before.companion_pending
 			&& let Err(e) = self.persist()
 		{
@@ -33,6 +45,7 @@ impl Store {
 		directory: &Path,
 		extra: &[String],
 		cap: usize,
+		since: Option<std::time::SystemTime>,
 	) -> Result<usize> {
 		ensure!(
 			(2 * MAX_RECORD_BYTES..=MAX_SPOOL_BYTES).contains(&cap),
@@ -62,6 +75,11 @@ impl Store {
 				meta.is_file() && meta.len() <= MAX_RECORD_BYTES as u64,
 				"companion {name} must be a regular file of at most 1 MiB"
 			);
+			if let Some(since) = since
+				&& meta.modified()? < since
+			{
+				continue;
+			}
 			let mut file = crate::capture::open_journal(&path)?;
 			let mut bytes = Vec::new();
 			(&mut file)

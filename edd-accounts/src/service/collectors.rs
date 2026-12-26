@@ -147,8 +147,18 @@ impl Accounts {
 
 	/// The page where a person enters the code of a collector.
 	pub(crate) fn pairing_page(&self) -> String {
+		self.page("/pair")
+	}
+
+	/// The page where a person accepts new commanders.
+	#[must_use]
+	pub fn account_page(&self) -> String {
+		self.page("/account")
+	}
+
+	fn page(&self, path: &str) -> String {
 		let mut page = self.0.sites.main.origin().clone();
-		page.set_path("/pair");
+		page.set_path(path);
 		page.into()
 	}
 

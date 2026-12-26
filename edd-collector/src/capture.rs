@@ -2,9 +2,10 @@
 use super::{
 	BufRead, BufReader, Checkpoint, Context, Digest, File, HashSet, JournalRecord,
 	MAX_BATCH_RECORDS, MAX_DIRECTORY_ENTRIES, MAX_RECORD_BYTES, MAX_SPOOL_BYTES, OpenOptions, Path,
-	Read, Result, Seek, SeekFrom, Sha256, Store, Uuid, bail, digest, ensure, event_id, fs,
+	PathBuf, Read, Result, Seek, SeekFrom, Sha256, Store, Uuid, bail, digest, ensure, event_id, fs,
 	state_fits,
 };
+use crate::survey::Survey;
 impl Store {
 	/// Capture a bounded burst, stopping earlier if the spool is full or no complete lines remain.
 	/// Returns the number of newly captured lines. Every cursor advance is committed
@@ -15,9 +16,20 @@ impl Store {
 	/// Returns an error if the source files, spool state, or capture budgets fail validation, or
 	/// capture cannot be persisted.
 	pub fn capture(&mut self, journal_directory: &Path, max_spool_bytes: usize) -> Result<usize> {
+		self.capture_own(journal_directory, max_spool_bytes, None)
+	}
+
+	/// The same, but with a survey only the lines of the store's own commander. Each
+	/// cursor stays in front of the lines of others until an own line follows.
+	pub(crate) fn capture_own(
+		&mut self,
+		journal_directory: &Path,
+		max_spool_bytes: usize,
+		survey: Option<&Survey>,
+	) -> Result<usize> {
 		self.ensure_unblocked()?;
 		let before = self.state.clone();
-		let result = self.capture_pending(journal_directory, max_spool_bytes);
+		let result = self.capture_pending(journal_directory, max_spool_bytes, survey);
 		// One durable commit per bounded burst, including valid records before a
 		// later source error. Raw lines and their cursor updates commit together.
 		if (self.state.next_sequence != before.next_sequence || self.state.files != before.files)
@@ -33,31 +45,21 @@ impl Store {
 		&mut self,
 		journal_directory: &Path,
 		max_spool_bytes: usize,
+		survey: Option<&Survey>,
 	) -> Result<usize> {
+		let own = match survey {
+			Some(survey) => {
+				let commander = self.state.commander.clone();
+				Some((survey, commander.context("the state has no commander")?))
+			}
+			None => None,
+		};
 		ensure!(
 			(MAX_RECORD_BYTES * 2..=MAX_SPOOL_BYTES).contains(&max_spool_bytes),
 			"spool cap must be 2..64 MiB"
 		);
-		let mut paths = Vec::new();
-		for (index, entry) in fs::read_dir(journal_directory)?.enumerate() {
-			ensure!(
-				index < MAX_DIRECTORY_ENTRIES,
-				"journal directory entry capacity reached; cursors preserved"
-			);
-			let path = entry?.path();
-			if path
-				.file_name()
-				.and_then(|v| v.to_str())
-				.is_some_and(|v| v.starts_with("Journal.") && v.strip_suffix(".log").is_some())
-			{
-				paths.push(path);
-			}
-		}
-		paths.sort();
-		let present: HashSet<&str> = paths
-			.iter()
-			.filter_map(|path| path.file_name()?.to_str())
-			.collect();
+		let paths = journal_files(journal_directory)?;
+		let present: HashSet<&str> = paths.iter().map(|(name, _)| name.as_str()).collect();
 		let unavailable = self
 			.state
 			.files
@@ -77,18 +79,28 @@ impl Store {
 			checkpoint.source_unavailability_observed |= checkpoint.source_unavailable;
 		}
 		let mut captured = 0;
-		for path in paths {
-			let name = path
-				.file_name()
-				.and_then(|v| v.to_str())
-				.context("journal filename is not UTF-8")?
-				.to_owned();
+		for (name, path) in paths {
+			if own
+				.as_ref()
+				.is_some_and(|(survey, commander)| !survey.has_lines_of(commander, &name))
+			{
+				continue;
+			}
 			let mut file = open_journal(&path)?;
 			let Some(mut cp) = self.checkpoint_for(&name, &mut file)? else {
 				continue;
 			};
 			file.seek(SeekFrom::Start(cp.offset))?;
 			loop {
+				if let Some((survey, commander)) = &own {
+					let next = survey.next(commander, &name, &cp.first_line_digest, cp.offset);
+					let Some(run) = next else { break };
+					if let Some(before) = run.before {
+						(cp.last_start, cp.last_digest) = before;
+						cp.offset = run.start;
+						file.seek(SeekFrom::Start(cp.offset))?;
+					}
+				}
 				let bytes = read_line(&mut file)?;
 				if bytes.is_empty() || !bytes.ends_with(b"\n") {
 					break;
@@ -208,6 +220,37 @@ impl Store {
 				replacement_observed,
 			}
 		})))
+	}
+}
+/// The journal files with their names, from the oldest to the newest.
+pub(crate) fn journal_files(directory: &Path) -> Result<Vec<(String, PathBuf)>> {
+	let mut files = Vec::new();
+	for (index, entry) in fs::read_dir(directory)?.enumerate() {
+		ensure!(
+			index < MAX_DIRECTORY_ENTRIES,
+			"journal directory entry capacity reached; cursors preserved"
+		);
+		let path = entry?.path();
+		if let Some(name) = path.file_name().and_then(|name| name.to_str())
+			&& name.starts_with("Journal.")
+			&& name.strip_suffix(".log").is_some()
+		{
+			files.push((name.to_owned(), path));
+		}
+	}
+	files.sort_by_cached_key(|(name, _)| (written(name), name.clone()));
+	Ok(files)
+}
+
+/// The part of a journal's name that says when it was started. Until 2022 that was
+/// `Journal.210512193000.01.log`, now it is `Journal.2026-05-12T193000.01.log`.
+fn written(name: &str) -> String {
+	let time = name.split('.').nth(1).unwrap_or_default();
+	if time.len() == 12 && time.bytes().all(|b| b.is_ascii_digit()) {
+		let (year, month, day) = (&time[..2], &time[2..4], &time[4..6]);
+		format!("20{year}-{month}-{day}T{}", &time[6..])
+	} else {
+		time.to_owned()
 	}
 }
 pub(super) fn open_journal(path: &Path) -> Result<File> {

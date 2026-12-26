@@ -95,22 +95,14 @@ fn docked_at_depot() -> Indexes {
 	indexes
 }
 
-fn construction(indexes: &Indexes) -> Value {
-	let query = serde_json::from_value(json!({})).unwrap();
-	let mut value = indexes.construction.query(&query, 10, false).unwrap();
-	value.as_object_mut().unwrap().remove("processed_through");
-	value
-}
-
 fn body_scanned(indexes: &Indexes) -> bool {
 	indexes.scan_evidence(&[(2, 5)], 10, false)["bodies"][0]["status"] == "scanned"
 }
 
 #[test]
 fn index_readers_are_the_ones_whose_state_changes() {
-	let before = construction(&docked_at_depot());
-	assert_eq!(before["status"], "ok");
 	let Indexes {
+		construction,
 		unsold,
 		ships,
 		missions,
@@ -122,11 +114,12 @@ fn index_readers_are_the_ones_whose_state_changes() {
 		scans,
 		..
 	} = docked_at_depot();
+	assert!(construction.docked().is_some());
 	for event in JOURNAL_EVENTS {
 		let mut indexes = docked_at_depot();
 		apply(&mut indexes, event.kind);
 		for (reader, changed) in [
-			(Reader::Construction, construction(&indexes) != before),
+			(Reader::Construction, indexes.construction != construction),
 			(Reader::BodyScans, body_scanned(&indexes)),
 			(Reader::SystemSurvey, indexes.scans != scans),
 			(Reader::UnsoldData, indexes.unsold != unsold),

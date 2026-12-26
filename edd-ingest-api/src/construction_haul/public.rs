@@ -596,7 +596,7 @@ impl Depot {
 }
 
 fn matches(requirement: &Requirement, commodity: &str) -> bool {
-	let needle = crate::construction::key(commodity);
+	let needle = edd_commander::construction::commodity_key(commodity);
 	(!needle.is_empty() && needle == requirement.name)
 		|| commodity.eq_ignore_ascii_case(&requirement.display_name)
 }

@@ -34,9 +34,11 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 	);
 	Ok(())
 }
+pub mod analyzed_organics;
 pub mod body_scans;
 mod checkpoint;
 pub mod community_goals;
+pub mod construction;
 mod disposition;
 mod event;
 pub mod event_support;
@@ -49,6 +51,7 @@ mod progress;
 pub mod ranks;
 pub mod route_journal;
 mod situation;
+pub mod technology_brokers;
 pub mod unsold_data;
 pub use checkpoint::{Checkpoint, CheckpointBounds};
 pub use disposition::Disposition;

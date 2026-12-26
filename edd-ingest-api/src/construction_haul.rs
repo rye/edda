@@ -385,7 +385,7 @@ fn observed_stock(body: &Value, requirements: &[Requirement]) -> Option<BTreeMap
 	let names: BTreeSet<_> = requirements.iter().map(|row| row.name.as_str()).collect();
 	let mut stock = BTreeMap::new();
 	for row in body.get("Items")?.as_array()? {
-		let name = crate::construction::key(row.get("Name")?.as_str()?);
+		let name = edd_commander::construction::commodity_key(row.get("Name")?.as_str()?);
 		let units = row.get("Stock")?.as_u64()?;
 		let price = row.get("BuyPrice")?.as_u64()?;
 		if names.contains(name.as_str()) {

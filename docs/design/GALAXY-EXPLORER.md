@@ -622,8 +622,12 @@ states when the scan started and completed, and the explorer shows it.
   orbits at 3° per second. The destination settles once for URL history and
   nearby class lookup. Navigation, replay or clearing the selection stops
   the animation. Reduced motion skips both the flight and the rotation.
-- **Touch.** One finger pans (2D) or orbits (3D). Pinch zooms. Two-finger drag
-  pans in 3D, and a two-finger twist yaws.
+- **Touch.** Drag a finger or pen to pan on the target plane in either view.
+  Flick to glide unless reduced motion is on. Touch to stop. Tap to select.
+  In 3D, slide two fingers side by side up toward the horizon or down toward
+  an overhead view. In 2D this pans. Otherwise the midpoint pans, a pinch
+  zooms and a twist turns in 3D, all around the same point. Near the horizon
+  the map limits movement as the plane falls out of reach.
 - **Keyboard**, with the canvas focused: arrows pan, `+`/`−` zoom, `Q`/`E` yaw,
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
   targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the

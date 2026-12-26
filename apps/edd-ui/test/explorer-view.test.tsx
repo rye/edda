@@ -1090,3 +1090,39 @@ test("a parked camera retries a busy root and reports completion without input",
 			expect(fetched.filter(r => r.path.endsWith("/tiles/7/0/0/0"))).toHaveLength(2);
 		});
 });
+
+test("a pen flick glides until a touch interrupts it", async () => {
+	await explorer("/explorer?m=3d&t=100,10,200&d=800&yaw=30&pitch=45", { explorer: notBuilt },
+		async ({ get, waitFor, window, search }) => {
+			await waitFor(() => get(".explorer-map"));
+			const canvas = get(".explorer-map")!;
+			const frames = new Map<number, FrameRequestCallback>();
+			let id = 0;
+			Object.defineProperty(window, "requestAnimationFrame", { value: (callback: FrameRequestCallback) => {
+				frames.set(++id, callback);
+				return id;
+			}, configurable: true });
+			Object.defineProperty(window, "cancelAnimationFrame", { value: (n: number) => frames.delete(n), configurable: true });
+			const send = (type: string, x: number, time: number, pointerType = "pen") => act(async () => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId: 5, pointerType, clientX: x, clientY: 320, button: 0 });
+				Object.defineProperty(event, "timeStamp", { value: time });
+				canvas.dispatchEvent(event as unknown as Event);
+			});
+			await send("pointerdown", 480, 1);
+			await send("pointermove", 505, 20);
+			await send("pointermove", 530, 40);
+			await send("pointerup", 530, 42);
+			expect(frames.size).toBe(1);
+			await act(async () => {
+				const pending = [...frames.values()];
+				frames.clear();
+				for (const frame of pending) frame(90);
+			});
+			expect(frames.size).toBe(1);
+			await send("pointerdown", 535, 95, "touch");
+			expect(frames.size).toBe(0);
+			await send("pointercancel", 535, 110, "touch");
+			await waitFor(() => search().t !== "100,10,200");
+			expect(search()).toMatchObject({ yaw: 30, pitch: 45, d: 800 });
+		});
+});

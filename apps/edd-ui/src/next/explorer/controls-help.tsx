@@ -9,10 +9,10 @@ const pointer: readonly (readonly [string, string])[] = [
 	["Click", "Select a system or open a cell"],
 ];
 const touch: readonly (readonly [string, string])[] = [
-	["One finger", "Pan in 2D, orbit in 3D"],
-	["Two fingers", "Pan"],
-	["Pinch", "Zoom"],
-	["Twist", "Turn in 3D"],
+	["Finger or pen", "Drag to pan, flick to glide, touch to stop"],
+	["Two fingers up or down", "In 3D, tilt toward the horizon or back overhead. In 2D, pan."],
+	["Pinch", "Zoom around the midpoint"],
+	["Twist", "Turn around the midpoint in 3D"],
 	["Tap", "Select a system or open a cell"],
 ];
 const keys: readonly (readonly [string, string])[] = [

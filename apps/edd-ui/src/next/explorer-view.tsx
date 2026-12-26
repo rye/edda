@@ -39,6 +39,7 @@ import { TileCache } from "./explorer/tile-cache";
 import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
+import { MapTouch } from "./explorer/touch";
 import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
 
 export const commanderContextPath = "/v1/dashboard/commander/context";
@@ -644,6 +645,15 @@ function Explorer({ coverage, explorer, credentials }: {
 	useEffect(() => () => window.cancelAnimationFrame(hoverFrame.current), []);
 
 	// Pointer, wheel and touch input.
+	const [touch] = useState(() => new MapTouch());
+	const touchFrame = useRef(0);
+	useEffect(() => () => window.cancelAnimationFrame(touchFrame.current), []);
+	const flushTouch = () => {
+		window.cancelAnimationFrame(touchFrame.current);
+		touchFrame.current = 0;
+		const next = touch.frame(cameraRef.current, viewport);
+		if (next) moveCamera(next, true);
+	};
 	const pointers = useRef(new Map<number, ScreenPoint>());
 	const gesture = useRef<{ moved: boolean; pan: boolean; start: ScreenPoint; boxStart?: Vec3 }>(null);
 	const pixelOf = (event: { clientX: number; clientY: number }) => {
@@ -654,9 +664,14 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.button !== 0 && event.button !== 2) return;
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
-		pointers.current.set(event.pointerId, pixel);
 		cancelReplay();
 		cancelFlight();
+		if (!drawing && (event.pointerType === "touch" || event.pointerType === "pen")) {
+			flushTouch();
+			touch.down(event.pointerId, pixel, event.timeStamp);
+			return;
+		}
+		pointers.current.set(event.pointerId, pixel);
 		if (pointers.current.size === 1) {
 			const plane = drawing ? unproject(projection(cameraRef.current, viewport), pixel) : undefined;
 			gesture.current = {
@@ -667,6 +682,11 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		const pixel = pixelOf(event);
+		if (touch.has(event.pointerId)) {
+			touch.move(event.pointerId, pixel, event.timeStamp);
+			if (!touchFrame.current) touchFrame.current = window.requestAnimationFrame(flushTouch);
+			return;
+		}
 		const previous = pointers.current.get(event.pointerId);
 		if (!previous) {
 			if (event.pointerType === "mouse") queueHover(pixel);
@@ -705,6 +725,21 @@ function Explorer({ coverage, explorer, credentials }: {
 		moveCamera(next);
 	};
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+		if (touch.has(event.pointerId)) {
+			flushTouch();
+			const { tap, coast } = touch.end(event.pointerId, pixelOf(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
+			if (tap) activate(tap);
+			if (coast) {
+				const from = cameraRef.current;
+				const tick = (now: number) => {
+					const step = coast(from, viewport, now);
+					moveCamera(step.camera, true);
+					if (!step.done) flight.current = window.requestAnimationFrame(tick);
+				};
+				flight.current = window.requestAnimationFrame(tick);
+			}
+			return;
+		}
 		const known = pointers.current.delete(event.pointerId);
 		event.currentTarget.releasePointerCapture?.(event.pointerId);
 		const current = gesture.current;
@@ -857,6 +892,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
 				data-drawing={drawing || undefined}
 				onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd}
+				onLostPointerCapture={event => { if (touch.has(event.pointerId)) onPointerEnd(event); }}
 				onPointerLeave={event => {
 					if (!pointers.current.has(event.pointerId)) queueHover(null);
 				}}
@@ -864,7 +900,9 @@ function Explorer({ coverage, explorer, credentials }: {
 			<canvas ref={glRef} className="explorer-overlay" aria-hidden="true" />
 			<canvas ref={overlayRef} className="explorer-overlay" aria-hidden="true" />
 			<p id={help} className="visually-hidden">
-				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
+				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
+				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
+				Pinch to zoom. In 3D, twist to turn around the midpoint or slide two fingers up toward the horizon and down for an overhead view.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.

@@ -213,6 +213,18 @@ test("a server that is busy is asked again until it answers", async () => {
 	}).finally(() => { patience.wait = usual; });
 }, 30_000);
 
+test("a failed refresh keeps the system and says so", async () => {
+	let fail = false;
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: url => fail && /system\/\d/.test(url.pathname) ? new Response(null, { status: 404 }) : answers(url) }, async ({ all, text, waitFor, client }) => {
+		await waitFor(() => text().includes("1 star, 9 planets, 7 moons"));
+		expect(text()).not.toContain("couldn't be refreshed");
+		fail = true;
+		await act(async () => { await client.refetchQueries(); });
+		await waitFor(() => text().includes("This couldn't be refreshed. It shows what was loaded before."));
+		expect(all(".orr-spot").length).toBeGreaterThan(10);
+	});
+}, 30_000);
+
 test("a link opens the system, its map or a body, and a view without a system stays on the galaxy", async () => {
 	for (const [more, view, says] of [
 		["&view=map", "map", "1 star, 9 planets, 7 moons"], ["&view=map&body=5", "map", "Class I gas giant"], ["&view=map&body=9999", "map", "1 star, 9 planets, 7 moons"],

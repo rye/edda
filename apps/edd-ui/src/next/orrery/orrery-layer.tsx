@@ -188,7 +188,9 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 		event.currentTarget.releasePointerCapture?.(event.pointerId);
 		engine.current?.pointerUp(event.pointerId, pixelOf(event), event.type === "pointerup" && event.button === 0);
 	};
+	const showFocus = () => root.current?.removeAttribute("data-quiet");
 	const onKeyDown = (event: KeyboardEvent) => {
+		showFocus();
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		if (phase !== "system") {
 			const amount = "+=".includes(event.key) ? 1 : "-−_".includes(event.key) ? -1 : 0;
@@ -244,7 +246,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			}}
 			onPointerMove={event => engine.current?.pointerMove(event.pointerId, pixelOf(event), event.pointerType === "mouse")}
 			onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onPointerLeave={() => engine.current?.hover(-1)}
-			onContextMenu={event => event.preventDefault()} />
+			onContextMenu={event => event.preventDefault()} onBlur={showFocus} />
 		<p id="orr-help" className="visually-hidden">
 			Drag turns, shift-drag or right-drag moves, scroll or pinch zooms.{!embedded && " Zooming out of the whole system goes back to the galaxy."}
 			Keys: arrows move, plus and minus zoom, Q and E turn, R and V tilt, 0 shows the whole system, left and right brackets go through the bodies,
@@ -256,6 +258,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
 				{model && <p>{census(model)}</p>}
 				{noOrrery && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
+				{model && trouble && <p className="orr-missing">This couldn't be refreshed. It shows what was loaded before.</p>}
 				{missing.length > 0 && <p className="orr-missing">{missing.join(" · ")}</p>}
 			</div>
 			<div className="orr-tools">

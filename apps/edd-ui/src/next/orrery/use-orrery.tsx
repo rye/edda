@@ -165,8 +165,11 @@ export function useOrrery(props: Props) {
 		settledIn.current = phase;
 		const { focusMap, stage } = latest.current, has = document.activeElement;
 		if (has && has !== document.body && !stage.current?.contains(has) && !root.current?.contains(has)) return;
-		if (phase === "system") root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
-		else focusMap();
+		// A frame around everything is only for somebody who uses the keyboard. It is back with the first key.
+		if (phase === "system") {
+			root.current?.toggleAttribute("data-quiet", !has?.matches(":focus-visible"));
+			root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
+		} else focusMap();
 	}, [phase]);
 
 	const tick = useCallback((now: number) => {

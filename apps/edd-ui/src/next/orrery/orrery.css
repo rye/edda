@@ -28,6 +28,7 @@
 .orr-ink:active { cursor: grabbing; }
 .orr-ink[data-over] { cursor: pointer; }
 .orr-ink:focus-visible { outline-offset: -3px; }
+.orr[data-quiet] .orr-ink { outline: none; }
 .orr button, .orr select {
 	border: 1px solid var(--orr-line); border-radius: var(--radius, .19rem); padding: .32rem .75rem; background: var(--orr-panel); color: var(--orr-text); font-size: .86rem; cursor: pointer;
 }

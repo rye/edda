@@ -93,11 +93,14 @@ pub async fn load_broad_chunk(
 }
 
 /// Which systems of an extract to merge, and how far to trust its size.
+///
+/// Except for `Reconcile`, an import skips the systems that the same artifact already
+/// supplied, if the catalog still has them.
 #[derive(Clone, Copy)]
 enum Mode<'a> {
-	/// Every system that the catalog doesn't have yet.
+	/// Every system, from a whole source.
 	Everything,
-	/// Every system.
+	/// Every system, even if the catalog still has it from this artifact.
 	Reconcile,
 	/// Only the requested systems, within the limits of the request.
 	Selection(&'a ExtractSelection),
@@ -148,6 +151,9 @@ impl<'a> Mode<'a> {
 		}
 		Ok(())
 	}
+	fn is_chunk(self) -> bool {
+		matches!(self, Self::Chunk(_))
+	}
 	/// Whether an import covers the sphere that its manifest describes, provided that
 	/// every record had an identity.
 	fn covers_source(self) -> bool {
@@ -156,8 +162,7 @@ impl<'a> Mode<'a> {
 }
 
 async fn import(db: &mut PgConnection, directory: &Path, mode: Mode<'_>) -> Result<ImportReceipt> {
-	let extract =
-		PreparedExtract::read(directory, mode.selection(), matches!(mode, Mode::Chunk(_)))?;
+	let extract = PreparedExtract::read(directory, mode.selection(), mode.is_chunk())?;
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET LOCAL TIME ZONE 'UTC'")
@@ -180,7 +185,7 @@ async fn import(db: &mut PgConnection, directory: &Path, mode: Mode<'_>) -> Resu
 		None,
 	)?;
 	while let Some(line) = reader.read_record()? {
-		import.read(&mut tx, &line).await?;
+		import.import_record(&mut tx, &line).await?;
 	}
 	ensure!(
 		reader.finish()?.sha256 == extract.output,
@@ -217,8 +222,19 @@ struct Import<'a> {
 	counts: Counts,
 }
 
+/// What an earlier import of the same artifact left in the catalog for one system.
+enum EarlierImport {
+	/// There was none, or its result doesn't matter.
+	None,
+	Retained,
+	Evicted,
+	/// The coverage evidence is missing, or of an older kind.
+	Unaudited,
+}
+
 /// A body whose game identity is known, with its source record as JSON.
 struct IdentifiedBody {
+	id: edd_domain::GameBodyId,
 	observation: BodyObservation,
 	/// Without the fields that the import's tier leaves out.
 	admitted: Value,
@@ -280,7 +296,7 @@ impl<'a> Import<'a> {
 	}
 
 	/// Reads one line of the extract and merges its system, if it is wanted.
-	async fn read(&mut self, db: &mut PgConnection, line: &[u8]) -> Result<()> {
+	async fn import_record(&mut self, db: &mut PgConnection, line: &[u8]) -> Result<()> {
 		self.counts.scanned_bytes += line.len() as u64;
 		self.mode.check_bytes(self.counts.scanned_bytes)?;
 		let row: RegionalSystem = serde_json::from_slice(line)?;
@@ -330,31 +346,35 @@ impl<'a> Import<'a> {
 			!system.name.is_empty() && system.name.len() <= 512,
 			"invalid public system name"
 		);
-		if self.is_retained(db, address).await? {
-			return Ok(());
+		match self.earlier_import(db, address).await? {
+			EarlierImport::None => {}
+			EarlierImport::Retained => return Ok(()),
+			EarlierImport::Evicted => self.counts.rehydrated += 1,
+			EarlierImport::Unaudited => self.counts.audited += 1,
 		}
 		self.counts.merged += 1;
 		self.merge_system(db, address, system, &record, &original)
 			.await
 	}
 
-	/// Whether the catalog still has everything that this artifact says about a
-	/// system. Counts why a system has to be merged again.
-	async fn is_retained(&mut self, db: &mut PgConnection, address: SystemAddress) -> Result<bool> {
+	/// What an earlier import of this artifact left in the catalog for a system.
+	async fn earlier_import(
+		&self,
+		db: &mut PgConnection,
+		address: SystemAddress,
+	) -> Result<EarlierImport> {
 		if !self.already_loaded || matches!(self.mode, Mode::Reconcile) {
-			return Ok(false);
+			return Ok(EarlierImport::None);
 		}
 		let retained = sqlx::query("SELECT count(*) AS tiers,coalesce(bool_or(c.status='evicted'),false) AS evicted,coalesce(bool_or(c.selection_policy='legacy-exact-source-system-v1'),false) AS legacy FROM edda_catalog.source_system_coverage c JOIN edda_catalog.system_catalog s ON s.id=c.system_id WHERE c.artifact_key=$1 AND s.system_address=($2::text)::numeric AND c.tier=$3")
 			.bind(&self.key).bind(address.to_string()).bind(self.tier.as_str()).fetch_one(db).await?;
-		if retained.get("evicted") {
-			self.counts.rehydrated += 1;
-			return Ok(false);
-		}
-		if retained.get::<i64, _>("tiers") > 0 && !retained.get::<bool, _>("legacy") {
-			return Ok(true);
-		}
-		self.counts.audited += 1;
-		Ok(false)
+		Ok(if retained.get("evicted") {
+			EarlierImport::Evicted
+		} else if retained.get::<i64, _>("tiers") > 0 && !retained.get::<bool, _>("legacy") {
+			EarlierImport::Retained
+		} else {
+			EarlierImport::Unaudited
+		})
 	}
 
 	/// `record` is the system as JSON, and `original` the whole line it came from.
@@ -389,7 +409,7 @@ impl<'a> Import<'a> {
 			tier: self.tier,
 			families: &self.extract.families,
 			quarantined: self.extract.quarantine.is_some(),
-			chunk: matches!(self.mode, Mode::Chunk(_)),
+			chunk: self.mode.is_chunk(),
 		}
 		.drafts(&system, unresolved)?;
 		sqlx::query("INSERT INTO edda_catalog.system_source VALUES($1,$2) ON CONFLICT DO NOTHING")
@@ -448,7 +468,7 @@ impl<'a> Import<'a> {
 			let admitted = serde_json::to_value(&body)?;
 			body.game_body_id =
 				identity::game_body_id(db, &self.extract.provider, system, &body).await?;
-			if body.game_body_id.is_none() {
+			let Some(id) = body.game_body_id else {
 				identity::quarantine(
 					db,
 					&self.key,
@@ -460,8 +480,9 @@ impl<'a> Import<'a> {
 				)
 				.await?;
 				continue;
-			}
+			};
 			identified.push(IdentifiedBody {
+				id,
 				observation: body,
 				admitted,
 				complete,
@@ -475,17 +496,13 @@ impl<'a> Import<'a> {
 		db: &mut PgConnection,
 		system: i64,
 		IdentifiedBody {
+			id: game_id,
 			observation: body,
 			admitted,
 			complete,
 		}: &IdentifiedBody,
 	) -> Result<()> {
-		let game_id = i64::try_from(
-			body.game_body_id
-				.context("prototype requires game body ID")?
-				.0,
-		)
-		.context("game body ID outside supported range")?;
+		let game_id = i64::try_from(game_id.0).context("game body ID outside supported range")?;
 		let id: Option<i64> = sqlx::query_scalar(
 			"INSERT INTO edda_catalog.body_catalog AS existing(system_id,game_body_id,body_address,canonical_name)
 			 VALUES($1,$2,($3::text)::numeric,$4)

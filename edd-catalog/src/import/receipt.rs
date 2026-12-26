@@ -1,15 +1,18 @@
 //! What an import did.
 use serde::{Deserialize, Serialize};
 
-/// The result of one import. Ingestion saves it as the checkpoint of its job.
+/// The result of one import. Ingestion saves it as the checkpoint of its job, and the
+/// database refuses a checkpoint that differs from its own copy of the receipt. So
+/// this type must have every field that `edda_catalog.finish_leased_import` writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ImportReceipt {
 	pub artifact_key: String,
 	/// The catalog already had this artifact.
 	pub already_loaded: bool,
 	/// Systems that had been evicted.
 	pub rehydrated_systems: u64,
-	/// Systems of a loaded artifact that had no coverage evidence yet.
+	/// Systems of a loaded artifact without coverage evidence of the current kind.
 	pub audited_systems: u64,
 	/// Systems and bodies in the extract, whether they were merged or not.
 	pub systems: u64,

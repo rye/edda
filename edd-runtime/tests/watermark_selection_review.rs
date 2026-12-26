@@ -163,7 +163,6 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 		edd_cache::execute_eviction(&mut cache, id.parse()?, generation)
 			.await?
 			.already_complete
-			== true
 	);
 	ensure!(
 		edd_catalog::catalog_generation(&mut admin).await? == after_generation

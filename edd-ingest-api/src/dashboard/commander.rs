@@ -19,6 +19,10 @@ pub(super) fn router(app: App) -> Router {
 			"/v1/dashboard/commander/unsold-data",
 			get(routes::dashboard_unsold_totals),
 		)
+		.route(
+			"/v1/dashboard/commander/construction",
+			get(routes::construction),
+		)
 		.with_state(app)
 }
 

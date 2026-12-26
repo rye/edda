@@ -5,6 +5,8 @@ use std::{
 	fs::{self, File},
 	path::{Path, PathBuf},
 };
+use uuid::Uuid;
+
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
 	#[cfg(unix)]
 	{
@@ -15,6 +17,13 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 	{
 		fs::create_dir(path)
 	}
+}
+/// The directory that `output` goes into.
+pub(crate) fn parent(output: &Path) -> &Path {
+	output
+		.parent()
+		.filter(|parent| !parent.as_os_str().is_empty())
+		.unwrap_or(Path::new("."))
 }
 /// A directory that is removed on drop unless it was published.
 pub(crate) struct Staging {
@@ -30,6 +39,17 @@ impl Staging {
 			path,
 			published: false,
 		})
+	}
+	/// Creates `path`, or else a hidden directory beside `output`.
+	pub(crate) fn beside(output: &Path, path: Option<PathBuf>, kind: &str) -> Result<Self> {
+		let parent = parent(output);
+		fs::create_dir_all(parent)?;
+		let path =
+			path.unwrap_or_else(|| parent.join(format!(".edd-{kind}-{}.tmp", Uuid::new_v4())));
+		if let Some(parent) = path.parent() {
+			fs::create_dir_all(parent)?;
+		}
+		Self::create(path)
 	}
 	/// Moves the directory to `target`, which must not exist.
 	pub(crate) fn publish(&mut self, target: &Path) -> std::io::Result<()> {
@@ -49,7 +69,6 @@ impl Drop for Staging {
 pub(crate) struct PreparedExtract {
 	pub(crate) stage: Staging,
 	pub(crate) output: PathBuf,
-	pub(crate) parent: PathBuf,
 	pub(crate) scanned: u64,
 	pub(crate) selected: u64,
 	pub(crate) bodies: u64,
@@ -66,7 +85,7 @@ impl PreparedExtract {
 		);
 		self.stage.publish(&self.output)?;
 		#[cfg(unix)]
-		File::open(&self.parent)?.sync_all()?;
+		File::open(parent(&self.output))?.sync_all()?;
 		eprintln!(
 			"finished: scanned={} selected={} bodies={} coverage=partial output={}",
 			self.scanned,
@@ -94,7 +113,7 @@ mod tests {
 
 	#[test]
 	fn only_an_unpublished_staging_directory_is_removed() {
-		let root = std::env::temp_dir().join(format!("edd-staging-{}", uuid::Uuid::new_v4()));
+		let root = std::env::temp_dir().join(format!("edd-staging-{}", Uuid::new_v4()));
 		fs::create_dir(&root).unwrap();
 		let (path, target) = (root.join("stage"), root.join("output"));
 

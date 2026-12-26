@@ -1,5 +1,8 @@
 //! Bounded operator acquisition, separate from ordinary queries and DB loading.
-use super::{Staging, acquisition, extract_edsm_controlled};
+use crate::{
+	acquisition, extract_edsm_controlled,
+	publication::{Staging, parent},
+};
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_domain::PositionLy;
@@ -14,7 +17,6 @@ use std::{
 	time::Duration,
 };
 use tokio::time::Instant;
-use uuid::Uuid;
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 const MAX_TOTAL: usize = 128 * 1024 * 1024;
@@ -167,12 +169,7 @@ fn identity(v: &Value) -> Result<(u64, &str, PositionLy)> {
 	Ok((address, name, position))
 }
 
-fn select(
-	center: &Value,
-	systems: &Value,
-	radius: f64,
-	limit: usize,
-) -> Result<(Vec<Value>, usize)> {
+fn select(center: &Value, systems: &Value, radius: f64, limit: usize) -> Result<Selection> {
 	let (center_id, _, coords) = identity(center)?;
 	let mut by_id = BTreeMap::from([(center_id, center.clone())]);
 	for system in systems
@@ -199,38 +196,54 @@ fn select(
 		})
 		.collect::<Result<Vec<_>>>()?;
 	ordered.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-	let count = ordered.len();
-	Ok((
-		ordered.into_iter().take(limit).map(|(_, _, v)| v).collect(),
-		count,
-	))
+	Ok(Selection {
+		available: ordered.len(),
+		systems: ordered.into_iter().take(limit).map(|(_, _, v)| v).collect(),
+	})
 }
 
-fn write_bytes(
-	path: &Path,
-	raw: &[u8],
-	guard: Option<&edd_ingestion::AcquisitionReservation>,
-	used: &mut u64,
-) -> Result<()> {
-	acquisition::check(guard)?;
-	if let Some(guard) = guard {
-		guard.check_progress(0, *used + raw.len() as u64)?;
-	}
-	let mut file = fs::File::create(path)?;
-	file.write_all(raw)?;
-	file.sync_all()?;
-	*used += raw.len() as u64;
-	acquisition::check(guard)
+/// Written files, whose bytes count against the reservation.
+struct Written<'a> {
+	guard: Option<&'a edd_ingestion::AcquisitionReservation>,
+	bytes: u64,
 }
-fn write_json(
-	path: &Path,
-	value: &Value,
-	guard: Option<&edd_ingestion::AcquisitionReservation>,
-	used: &mut u64,
-) -> Result<()> {
-	let mut raw = serde_json::to_vec_pretty(value)?;
-	raw.push(b'\n');
-	write_bytes(path, &raw, guard, used)
+impl Written<'_> {
+	fn write(&mut self, path: &Path, raw: &[u8]) -> Result<()> {
+		acquisition::check(self.guard)?;
+		if let Some(guard) = self.guard {
+			guard.check_progress(0, self.bytes + raw.len() as u64)?;
+		}
+		let mut file = fs::File::create(path)?;
+		file.write_all(raw)?;
+		file.sync_all()?;
+		self.bytes += raw.len() as u64;
+		acquisition::check(self.guard)
+	}
+	fn write_json(&mut self, path: &Path, value: &Value) -> Result<()> {
+		let mut raw = serde_json::to_vec_pretty(value)?;
+		raw.push(b'\n');
+		self.write(path, &raw)
+	}
+}
+
+/// The systems to prepare, the nearest first.
+#[derive(Debug)]
+struct Selection {
+	systems: Vec<Value>,
+	/// How many the provider reported within the radius.
+	available: usize,
+}
+impl Selection {
+	fn is_truncated(&self) -> bool {
+		self.available > self.systems.len()
+	}
+}
+
+/// The staged directories, and the center that every extract refers to.
+struct Stage<'a> {
+	sources: &'a Path,
+	extracts: &'a Path,
+	center_file: &'a Path,
 }
 
 fn validate_args(args: &Args) -> Result<()> {
@@ -244,10 +257,101 @@ fn validate_args(args: &Args) -> Result<()> {
 	);
 	Ok(())
 }
-#[expect(
-	clippy::too_many_lines,
-	reason = "source acquisition and postflight checks share one staging and publication lifecycle"
-)]
+async fn fetch_center(api: &mut Api<'_>, name: &str) -> Result<(Value, Vec<u8>)> {
+	api.get(
+		"/api-v1/system",
+		&[
+			("systemName", name.into()),
+			("showId", "1".into()),
+			("showCoordinates", "1".into()),
+		],
+	)
+	.await
+}
+
+async fn fetch_sphere(api: &mut Api<'_>, center: &str, radius_ly: f64) -> Result<(Value, Vec<u8>)> {
+	if radius_ly == 0.0 {
+		return Ok((json!([]), b"[]".to_vec()));
+	}
+	api.get(
+		"/api-v1/sphere-systems",
+		&[
+			("systemName", center.into()),
+			("radius", radius_ly.to_string()),
+			("showId", "1".into()),
+			("showCoordinates", "1".into()),
+		],
+	)
+	.await
+}
+
+async fn fetch_bodies(api: &mut Api<'_>, address: u64, name: &str) -> Result<Vec<u8>> {
+	let (bodies, raw) = api
+		.get("/api-system-v1/bodies", &[("systemName", name.into())])
+		.await?;
+	ensure!(
+		bodies.get("name").and_then(Value::as_str) == Some(name)
+			&& bodies.get("bodies").is_some_and(Value::is_array),
+		"EDSM body response missing or mismatched"
+	);
+	ensure!(
+		bodies
+			.get("id64")
+			.and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+			== Some(address),
+		"EDSM body response identity mismatch"
+	);
+	Ok(raw)
+}
+
+/// Fetches the bodies of one selected system, and makes an extract of them. Returns how
+/// many it has.
+async fn prepare_system(
+	args: &Args,
+	api: &mut Api<'_>,
+	stage: &Stage<'_>,
+	written: &mut Written<'_>,
+	selection: &Selection,
+	index: usize,
+) -> Result<u64> {
+	acquisition::check(written.guard)?;
+	api.staged_bytes = written.bytes;
+	let system = &selection.systems[index];
+	let (address, name, _) = identity(system)?;
+	let bodies = fetch_bodies(api, address, name).await?;
+	let system_file = stage.sources.join(format!("{index:03}-system.json"));
+	let bodies_file = stage.sources.join(format!("{index:03}-bodies.json"));
+	written.write_json(&system_file, system)?;
+	written.write(&bodies_file, &bodies)?;
+	let output = stage.extracts.join(format!("{index:03}"));
+	let (selected, available) = (selection.systems.len(), selection.available);
+	extract_edsm_controlled(
+		bodies_file,
+		system_file,
+		stage.center_file.to_owned(),
+		args.radius_ly,
+		output.clone(),
+		format!(
+			"EDSM bounded API region: nearest {selected} of {available} reported systems within {} ly",
+			args.radius_ly
+		),
+		written.guard.map(|guard| (guard, written.bytes)),
+	)?;
+	let manifest_file = output.join("manifest.json");
+	written.bytes += fs::metadata(output.join("systems.jsonl"))?.len();
+	let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_file)?)?;
+	let count = manifest["bodies_selected"]
+		.as_u64()
+		.context("extract body count missing")?;
+	manifest["regional_acquisition"] = json!({"method":"edsm_public_api","reported_systems_in_radius":available,
+		"selected_systems":selected,"selection_truncated":selection.is_truncated(),
+		"retrieved_at":api.requests.last().and_then(|r|r.get("retrieved_at")),
+		"reason":"bounded provider observations; no geographic or body completeness guarantee"});
+	// This replaces the manifest of the extract, whose bytes were never counted.
+	written.write_json(&manifest_file, &manifest)?;
+	Ok(count)
+}
+
 async fn prepare_controlled<F, Fut>(
 	args: &Args,
 	api: &mut Api<'_>,
@@ -265,124 +369,40 @@ where
 		edd_files::entry_absent(&args.output_dir)?,
 		"output exists; refusing overwrite"
 	);
-	let parent = args
-		.output_dir
-		.parent()
-		.filter(|p| !p.as_os_str().is_empty())
-		.unwrap_or(Path::new("."));
-	fs::create_dir_all(parent)?;
-	let stage_path =
-		stage_path.unwrap_or_else(|| parent.join(format!(".edd-region-{}.tmp", Uuid::new_v4())));
-	if let Some(parent) = stage_path.parent() {
-		fs::create_dir_all(parent)?;
-	}
-	let mut stage = Staging::create(stage_path)?;
-	let mut used = 0;
-	let sources = stage.path.join("sources");
-	let extracts = stage.path.join("extracts");
+	let mut staging = Staging::beside(&args.output_dir, stage_path, "region")?;
+	let mut written = Written { guard, bytes: 0 };
+	let sources = staging.path.join("sources");
+	let extracts = staging.path.join("extracts");
 	fs::create_dir(&sources)?;
 	fs::create_dir(&extracts)?;
-	let (center, raw) = api
-		.get(
-			"/api-v1/system",
-			&[
-				("systemName", args.center_system.clone()),
-				("showId", "1".into()),
-				("showCoordinates", "1".into()),
-			],
-		)
-		.await?;
+	let (center, raw) = fetch_center(api, &args.center_system).await?;
 	let (_, center_name, _) = identity(&center)?;
 	let center_file = sources.join("center.json");
-	write_bytes(&center_file, &raw, guard, &mut used)?;
-	api.staged_bytes = used;
-	let (systems, raw) = if args.radius_ly == 0.0 {
-		(json!([]), b"[]".to_vec())
-	} else {
-		api.get(
-			"/api-v1/sphere-systems",
-			&[
-				("systemName", center_name.into()),
-				("radius", args.radius_ly.to_string()),
-				("showId", "1".into()),
-				("showCoordinates", "1".into()),
-			],
-		)
-		.await?
+	written.write(&center_file, &raw)?;
+	api.staged_bytes = written.bytes;
+	let (systems, raw) = fetch_sphere(api, center_name, args.radius_ly).await?;
+	written.write(&sources.join("sphere.json"), &raw)?;
+	let selection = select(&center, &systems, args.radius_ly, args.max_systems)?;
+	let stage = Stage {
+		sources: &sources,
+		extracts: &extracts,
+		center_file: &center_file,
 	};
-	write_bytes(&sources.join("sphere.json"), &raw, guard, &mut used)?;
-	let (selected, available) = select(&center, &systems, args.radius_ly, args.max_systems)?;
-	let mut body_count = 0u64;
-	for (index, system) in selected.iter().enumerate() {
-		acquisition::check(guard)?;
-		api.staged_bytes = used;
-		let (address, name, _) = identity(system)?;
-		let (bodies, raw) = api
-			.get("/api-system-v1/bodies", &[("systemName", name.into())])
-			.await?;
-		ensure!(
-			bodies.get("name").and_then(Value::as_str) == Some(name)
-				&& bodies.get("bodies").is_some_and(Value::is_array),
-			"EDSM body response missing or mismatched"
-		);
-		ensure!(
-			bodies
-				.get("id64")
-				.and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
-				== Some(address),
-			"EDSM body response identity mismatch"
-		);
-		let system_file = sources.join(format!("{index:03}-system.json"));
-		let bodies_file = sources.join(format!("{index:03}-bodies.json"));
-		write_json(&system_file, system, guard, &mut used)?;
-		write_bytes(&bodies_file, &raw, guard, &mut used)?;
-		let output = extracts.join(format!("{index:03}"));
-		extract_edsm_controlled(
-			bodies_file,
-			system_file,
-			center_file.clone(),
-			args.radius_ly,
-			output.clone(),
-			format!(
-				"EDSM bounded API region: nearest {} of {available} reported systems within {} ly",
-				selected.len(),
-				args.radius_ly
-			),
-			guard.map(|guard| (guard, used)),
-		)?;
-		used += fs::metadata(output.join("systems.jsonl"))?.len()
-			+ fs::metadata(output.join("manifest.json"))?.len();
-		let manifest_file = output.join("manifest.json");
-		let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_file)?)?;
-		body_count += manifest["bodies_selected"]
-			.as_u64()
-			.context("extract body count missing")?;
-		manifest["regional_acquisition"] = json!({"method":"edsm_public_api","reported_systems_in_radius":available,
-            "selected_systems":selected.len(),"selection_truncated":available>selected.len(),
-            "retrieved_at":api.requests.last().and_then(|r|r.get("retrieved_at")),
-            "reason":"bounded provider observations; no geographic or body completeness guarantee"});
-		// This replaces an owned staged metadata file; account for the delta.
-		used -= fs::metadata(&manifest_file)?.len();
-		write_json(&manifest_file, &manifest, guard, &mut used)?;
+	let mut bodies = 0;
+	for index in 0..selection.systems.len() {
+		bodies += prepare_system(args, api, &stage, &mut written, &selection, index).await?;
 	}
 	let report = json!({"format_version":1,"provider":"edsm","center_system":center["name"],"center_ly":center["coords"],
-        "source_capabilities":SourceCapabilities::for_adapter(AdapterKind::EdsmSystemBodyPair),
-        "radius_ly":args.radius_ly,"reported_systems_in_radius":available,"prepared_systems":selected.len(),
-        "bodies_selected":body_count,"selection_truncated":available>selected.len(),
-        "coverage":{"status":"partial","reason":"provider-reported and capped acquisition; not complete geographic/body coverage"},
-        "source_requests":api.requests,"source_bytes":api.bytes,
-        "limits":{"max_systems":args.max_systems,"max_response_bytes":MAX_RESPONSE,"max_total_bytes":MAX_TOTAL}});
-	write_json(
-		&stage.path.join("region-manifest.json"),
-		&report,
-		guard,
-		&mut used,
-	)?;
+		"source_capabilities":SourceCapabilities::for_adapter(AdapterKind::EdsmSystemBodyPair),
+		"radius_ly":args.radius_ly,"reported_systems_in_radius":selection.available,"prepared_systems":selection.systems.len(),
+		"bodies_selected":bodies,"selection_truncated":selection.is_truncated(),
+		"coverage":{"status":"partial","reason":"provider-reported and capped acquisition; not complete geographic/body coverage"},
+		"source_requests":api.requests,"source_bytes":api.bytes,
+		"limits":{"max_systems":args.max_systems,"max_response_bytes":MAX_RESPONSE,"max_total_bytes":MAX_TOTAL}});
+	written.write_json(&staging.path.join("region-manifest.json"), &report)?;
 	#[cfg(unix)]
-	{
-		fs::File::open(&sources)?.sync_all()?;
-		fs::File::open(&extracts)?.sync_all()?;
-		fs::File::open(&stage.path)?.sync_all()?;
+	for directory in [&sources, &extracts, &staging.path] {
+		fs::File::open(directory)?.sync_all()?;
 	}
 	before_publish().await?;
 	acquisition::check(guard)?;
@@ -390,9 +410,9 @@ where
 		edd_files::entry_absent(&args.output_dir)?,
 		"output appeared during preparation; refusing overwrite"
 	);
-	stage.publish(&args.output_dir)?;
+	staging.publish(&args.output_dir)?;
 	#[cfg(unix)]
-	fs::File::open(parent)?.sync_all()?;
+	fs::File::open(parent(&args.output_dir))?.sync_all()?;
 	Ok(report)
 }
 
@@ -463,6 +483,7 @@ pub async fn prepare_region_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 mod tests {
 	use super::*;
 	use tokio::io::{AsyncReadExt, AsyncWriteExt};
+	use uuid::Uuid;
 
 	#[tokio::test]
 	async fn acquisition_uses_shared_extractor_and_aborts_partial_output_on_identity_error() {
@@ -553,18 +574,20 @@ mod tests {
 	}
 	#[test]
 	fn nearest_bounded_selection_preserves_unsigned_identity_and_exact_radius() {
-		let (selected, count) = select(
+		let selection = select(
 			&system(1, 0.0),
 			&json!([system(4, 30.01), system(u64::MAX, 30.0), system(2, -1.0)]),
 			30.0,
 			2,
 		)
 		.unwrap();
-		assert_eq!(count, 3);
-		assert_eq!(selected.len(), 2);
-		assert_eq!(selected[1]["id64"], 2);
-		let (all, _) = select(&system(1, 0.0), &json!([system(u64::MAX, 30.0)]), 30.0, 64).unwrap();
-		assert_eq!(all[1]["id64"].as_u64(), Some(u64::MAX));
+		assert_eq!(selection.available, 3);
+		assert!(selection.is_truncated());
+		assert_eq!(selection.systems.len(), 2);
+		assert_eq!(selection.systems[1]["id64"], 2);
+		let all = select(&system(1, 0.0), &json!([system(u64::MAX, 30.0)]), 30.0, 64).unwrap();
+		assert!(!all.is_truncated());
+		assert_eq!(all.systems[1]["id64"].as_u64(), Some(u64::MAX));
 		select(&system(1, 0.0), &json!({}), 30.0, 2).unwrap_err();
 		select(&system(1, 0.0), &json!([system(1, 1.0)]), 30.0, 2).unwrap_err();
 	}

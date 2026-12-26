@@ -1,83 +1,51 @@
 //! Bounded source normalization and quarantine diagnostics; publication is separate.
-use super::{
-	Args, BufRead, BufReader, ContainerEvidence, Context, Digest, EdsmPairContext, File,
-	HashReader, Instant, MultiGzDecoder, OpenOptions, OutputWriter, Path, PathBuf, PreparedExtract,
-	QuarantineLimits, Read, Result, Sha256, Source, SourceCapabilities, SourceContainer,
-	SourceRecord, Staging, StreamFailure, Uuid, Write, acquisition, bounded_json, center, ensure,
-	fs, json, normalizer_revision, read_edsm_pair, stream_spansh, stream_spansh_quarantined,
+use crate::{
+	Args, HashReader, Source, acquisition, bounded_json, center,
+	output_writer::OutputWriter,
+	publication::{PreparedExtract, Staging},
 	validate_args,
 };
-#[expect(
-	clippy::too_many_lines,
-	reason = "walk, budgets and file staging share one failure fence until all output is prepared"
-)]
-pub(crate) fn prepare_extract(
+use anyhow::{Context, Result, ensure};
+use edd_domain::PositionLy;
+use edd_sources::{
+	ContainerEvidence, EdsmPairContext, QuarantineLimits, SourceCapabilities, SourceContainer,
+	SourceRecord, StreamFailure, StreamReport, normalizer_revision, read_edsm_pair, stream_spansh,
+	stream_spansh_quarantined,
+};
+use flate2::read::MultiGzDecoder;
+use serde_json::{Value, json};
+use sha2::Digest;
+use std::{
+	fs::{self, File, OpenOptions},
+	io::{BufRead, BufReader, Read, Write},
+	path::{Path, PathBuf},
+	time::Instant,
+};
+
+const DECODER_BUFFER: usize = 64 * 1024;
+
+/// What a source had besides its systems.
+struct Reading {
+	gzip: bool,
+	sha256: String,
+	bytes: u64,
+	/// Only if faulty records were allowed.
+	report: Option<StreamReport>,
+	/// Only for EDSM.
+	public_system_sha256: Option<String>,
+}
+
+/// Reads the whole source into `writer`.
+fn read_source(
 	args: &Args,
 	guard: Option<&edd_ingestion::AcquisitionReservation>,
-	stage_path: Option<PathBuf>,
-	staged_offset: u64,
 	quarantine: Option<QuarantineLimits>,
-) -> Result<PreparedExtract> {
-	validate_args(args)?;
-	if let Some(limits) = quarantine {
-		ensure!(
-			matches!(args.source, Source::Spansh)
-				&& (1..=1024).contains(&limits.max_records)
-				&& (1..=1_048_576).contains(&limits.max_diagnostic_bytes),
-			"invalid bounded Spansh quarantine policy"
-		);
-	}
-	acquisition::check(guard)?;
-	ensure!(
-		edd_files::entry_absent(&args.output_dir)?,
-		"output directory already exists; choose a new name"
-	);
-	let (center_json, center_sha) = bounded_json(&args.center_file, 1024 * 1024)?;
-	acquisition::check(guard)?;
-	let center = center(&center_json)?;
-	let parent = args
-		.output_dir
-		.parent()
-		.filter(|p| !p.as_os_str().is_empty())
-		.unwrap_or(Path::new("."));
-	fs::create_dir_all(parent)?;
-	let stage_path =
-		stage_path.unwrap_or_else(|| parent.join(format!(".edd-extract-{}.tmp", Uuid::new_v4())));
-	if let Some(parent) = stage_path.parent() {
-		fs::create_dir_all(parent)?;
-	}
-	let staging = Staging::create(stage_path)?;
-	let output_file = OpenOptions::new()
-		.create_new(true)
-		.write(true)
-		.open(staging.path.join("systems.jsonl"))?;
-	let quarantine_file = if quarantine.is_some() {
-		let mut options = OpenOptions::new();
-		options.create_new(true).write(true);
-		#[cfg(unix)]
-		{
-			use std::os::unix::fs::OpenOptionsExt;
-			options.mode(0o600);
-		}
-		Some(options.open(staging.path.join("quarantine.jsonl"))?)
-	} else {
-		None
-	};
-	let started = Instant::now();
-	let mut writer = OutputWriter::new(
-		args,
+	writer: &mut OutputWriter,
+) -> Result<Reading> {
+	let mut input = HashReader::new(
+		File::open(&args.input).context("open source artifact")?,
 		guard,
-		center,
-		staged_offset,
-		output_file,
-		quarantine_file,
 	);
-	let mut input = HashReader {
-		inner: File::open(&args.input).context("open source artifact")?,
-		hash: Sha256::new(),
-		bytes: 0,
-		guard,
-	};
 	let mut buffered = BufReader::new(&mut input);
 	let gzip = buffered.fill_buf()?.starts_with(&[0x1f, 0x8b]);
 	let decoded: Box<dyn Read + '_> = if gzip {
@@ -85,79 +53,101 @@ pub(crate) fn prepare_extract(
 	} else {
 		Box::new(buffered)
 	};
-	let mut decoded = BufReader::with_capacity(64 * 1024, decoded);
-	let mut public_system_sha = None;
-	let mut disposition = None;
-	match args.source {
-		Source::Spansh => {
-			if let Some(limits) = quarantine {
-				let mut seen = 0u64;
-				let result = stream_spansh_quarantined(
-					&mut decoded,
-					args.max_record_bytes,
-					&edd_sources::ArtifactContext::default(),
-					limits,
-					|record| -> Result<()> {
-						acquisition::check(guard)?;
-						seen += 1;
-						ensure!(
-							seen <= args.max_systems,
-							"source record budget reached; no extract published"
-						);
-						match record {
-							SourceRecord::Accepted(system) => writer.accept(system),
-							SourceRecord::Quarantined(error) => writer.quarantine(&error, limits),
-						}
-					},
-				);
-				disposition = Some(match result {
-					Ok(report) => report,
-					Err(StreamFailure::Source(error)) => return Err(error.into()),
-					Err(StreamFailure::Consumer { error, .. }) => return Err(error),
-				});
-			} else {
-				stream_spansh(&mut decoded, args.max_record_bytes, |system| {
-					writer.accept(system)
-				})?;
-			}
+	let mut decoded = BufReader::with_capacity(DECODER_BUFFER, decoded);
+	let mut report = None;
+	let mut public_system_sha256 = None;
+	match (args.source, quarantine) {
+		(Source::Spansh, Some(limits)) => {
+			report = Some(read_quarantined(args, guard, limits, &mut decoded, writer)?);
 		}
-		Source::Edsm => {
+		(Source::Spansh, None) => {
+			stream_spansh(&mut decoded, args.max_record_bytes, |system| {
+				writer.accept(system)
+			})?;
+		}
+		(Source::Edsm, _) => {
 			let path = args
 				.public_system
 				.as_ref()
 				.context("EDSM preparation needs the public system file")?;
-			let mut public_system = HashReader {
-				inner: File::open(path)?,
-				hash: Sha256::new(),
-				bytes: 0,
-				guard,
-			};
 			let pair = read_edsm_pair(
-				&mut public_system,
+				&mut HashReader::new(File::open(path)?, guard),
 				&mut decoded,
 				args.max_record_bytes,
 				&EdsmPairContext::default(),
 			)?;
-			public_system_sha = Some(pair.public_system_json_sha256.as_str().to_owned());
+			public_system_sha256 = Some(pair.public_system_json_sha256.as_str().to_owned());
 			writer.accept(pair.observation)?;
 		}
 	}
 	drop(decoded);
-	writer.sync_diagnostics()?;
-	let quarantined = disposition.map_or(0, |report| report.quarantined);
-	let scanned = disposition.map_or(writer.scanned, |report| report.seen);
-	if quarantine.is_some() && quarantined == 0 {
-		fs::remove_file(staging.path.join("quarantine.jsonl"))?;
-	}
-	acquisition::check(guard)?;
-	writer.sync_output()?;
+	Ok(Reading {
+		gzip,
+		sha256: format!("{:x}", input.hash.finalize()),
+		bytes: input.bytes,
+		report,
+		public_system_sha256,
+	})
+}
+
+/// Sets faulty records aside, up to the limits.
+fn read_quarantined(
+	args: &Args,
+	guard: Option<&edd_ingestion::AcquisitionReservation>,
+	limits: QuarantineLimits,
+	source: &mut impl BufRead,
+	writer: &mut OutputWriter,
+) -> Result<StreamReport> {
+	let mut seen = 0;
+	stream_spansh_quarantined(
+		source,
+		args.max_record_bytes,
+		&edd_sources::ArtifactContext::default(),
+		limits,
+		|record| -> Result<()> {
+			acquisition::check(guard)?;
+			seen += 1;
+			ensure!(
+				seen <= args.max_systems,
+				"source record budget reached; no extract published"
+			);
+			match record {
+				SourceRecord::Accepted(system) => writer.accept(system),
+				SourceRecord::Quarantined(error) => writer.quarantine(&error, limits),
+			}
+		},
+	)
+	.map_err(|failure| match failure {
+		StreamFailure::Source(error) => error.into(),
+		StreamFailure::Consumer { error, .. } => error,
+	})
+}
+
+/// Where the extract is centered, and the hash of the file that says so.
+struct Center {
+	position: PositionLy,
+	sha256: String,
+}
+
+fn manifest(
+	args: &Args,
+	center: &Center,
+	quarantine: Option<QuarantineLimits>,
+	reading: &Reading,
+	writer: &OutputWriter,
+	started: Instant,
+) -> Value {
+	let adapter = args.source.adapter();
+	let gzip = reading.gzip;
+	let quarantined = reading.report.map_or(0, |report| report.quarantined);
+	let scanned = reading.report.map_or(writer.scanned, |report| report.seen);
 	let mut manifest = json!({
-		"format_version":2,"normalizer_revision":normalizer_revision(args.source.adapter()),"projection_families":["system","body"],"source":format!("{:?}",args.source).to_ascii_lowercase(),
-		"source_capabilities":SourceCapabilities::for_adapter(args.source.adapter()),
-		"source_container":ContainerEvidence{container:if gzip {SourceContainer::Gzip}else{SourceContainer::PlainJson},full_decoded_eof_checked:true,gzip_trailer_checked:gzip,decoder_buffer_bytes:64*1024,max_record_bytes:args.max_record_bytes},
-		"source_label":args.source_label,"source_sha256":format!("{:x}",input.hash.finalize()),
-		"source_bytes":input.bytes,"source_scan_complete":true,"gzip_integrity_checked":gzip,
-		"center_ly":center,"center_input_sha256":center_sha,"public_system_sha256":public_system_sha,
+		"format_version":2,"normalizer_revision":normalizer_revision(adapter),"projection_families":["system","body"],"source":format!("{:?}",args.source).to_ascii_lowercase(),
+		"source_capabilities":SourceCapabilities::for_adapter(adapter),
+		"source_container":ContainerEvidence{container:if gzip {SourceContainer::Gzip}else{SourceContainer::PlainJson},full_decoded_eof_checked:true,gzip_trailer_checked:gzip,decoder_buffer_bytes:DECODER_BUFFER,max_record_bytes:args.max_record_bytes},
+		"source_label":args.source_label,"source_sha256":reading.sha256,
+		"source_bytes":reading.bytes,"source_scan_complete":true,"gzip_integrity_checked":gzip,
+		"center_ly":center.position,"center_input_sha256":center.sha256,"public_system_sha256":reading.public_system_sha256,
 		"radius_ly":args.radius_ly,"systems_scanned":scanned,"systems_located":writer.located,
 		"systems_unlocated":scanned-writer.located,"systems_selected":writer.selected,"bodies_selected":writer.bodies,
 		"output_bytes":writer.output_bytes,"output_sha256":format!("{:x}",writer.output_hash.clone().finalize()),
@@ -181,23 +171,89 @@ pub(crate) fn prepare_extract(
 		manifest["limits"]["max_quarantined_records"] = json!(limits.max_records);
 		manifest["limits"]["max_quarantine_bytes"] = json!(limits.max_diagnostic_bytes);
 	}
-	let mut metadata = OpenOptions::new()
-		.write(true)
-		.create_new(true)
-		.open(staging.path.join("manifest.json"))?;
-	let manifest_bytes = edd_prepared_source::encode_manifest(&manifest)?;
-	writer.check_reservation(manifest_bytes.len() as u64)?;
-	metadata.write_all(&manifest_bytes)?;
+	manifest
+}
+
+fn new_file(path: &Path) -> std::io::Result<File> {
+	OpenOptions::new().create_new(true).write(true).open(path)
+}
+
+/// Its diagnostics can quote the source.
+fn new_private_file(path: &Path) -> std::io::Result<File> {
+	let mut options = OpenOptions::new();
+	options.create_new(true).write(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt;
+		options.mode(0o600);
+	}
+	options.open(path)
+}
+
+pub(crate) fn prepare_extract(
+	args: &Args,
+	guard: Option<&edd_ingestion::AcquisitionReservation>,
+	stage_path: Option<PathBuf>,
+	staged_offset: u64,
+	quarantine: Option<QuarantineLimits>,
+) -> Result<PreparedExtract> {
+	validate_args(args)?;
+	if let Some(limits) = quarantine {
+		ensure!(
+			matches!(args.source, Source::Spansh)
+				&& (1..=1024).contains(&limits.max_records)
+				&& (1..=1_048_576).contains(&limits.max_diagnostic_bytes),
+			"invalid bounded Spansh quarantine policy"
+		);
+	}
+	acquisition::check(guard)?;
+	ensure!(
+		edd_files::entry_absent(&args.output_dir)?,
+		"output directory already exists; choose a new name"
+	);
+	let (json, sha256) = bounded_json(&args.center_file, 1024 * 1024)?;
+	acquisition::check(guard)?;
+	let center = Center {
+		position: center(&json)?,
+		sha256,
+	};
+	let stage = Staging::beside(&args.output_dir, stage_path, "extract")?;
+	let output_file = new_file(&stage.path.join("systems.jsonl"))?;
+	let quarantine_path = stage.path.join("quarantine.jsonl");
+	let quarantine_file = quarantine
+		.map(|_| new_private_file(&quarantine_path))
+		.transpose()?;
+	let started = Instant::now();
+	let mut writer = OutputWriter::new(
+		args,
+		guard,
+		center.position,
+		staged_offset,
+		output_file,
+		quarantine_file,
+	);
+	let reading = read_source(args, guard, quarantine, &mut writer)?;
+	writer.sync_diagnostics()?;
+	if reading.report.is_some_and(|report| report.quarantined == 0) {
+		fs::remove_file(quarantine_path)?;
+	}
+	acquisition::check(guard)?;
+	writer.sync_output()?;
+	let manifest = edd_prepared_source::encode_manifest(&manifest(
+		args, &center, quarantine, &reading, &writer, started,
+	))?;
+	let mut metadata = new_file(&stage.path.join("manifest.json"))?;
+	writer.check_reservation(manifest.len() as u64)?;
+	metadata.write_all(&manifest)?;
 	metadata.sync_all()?;
 	drop(metadata);
 	acquisition::check(guard)?;
 	#[cfg(unix)]
-	File::open(&staging.path)?.sync_all()?;
+	File::open(&stage.path)?.sync_all()?;
 	Ok(PreparedExtract {
-		stage: staging,
+		stage,
 		output: args.output_dir.clone(),
-		parent: parent.into(),
-		scanned,
+		scanned: reading.report.map_or(writer.scanned, |report| report.seen),
 		selected: writer.selected,
 		bodies: writer.bodies,
 	})

@@ -176,12 +176,17 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number }
+/** `press` is a selector of what to press first. */
+export interface Page { name: string; path: string; as?: Persona; commanders?: number; press?: string }
 
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
 	{ name: "components", path: "/components" },
 	{ name: "galaxy", path: "/explorer" },
+	{ name: "galaxy-user", path: "/explorer", as: "user" },
+	{ name: "galaxy-color", path: "/explorer", press: '[aria-label^="Color by:"]' },
+	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
+	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	{ name: "search", path: "/search" },
 	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },

@@ -149,6 +149,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 9000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
+		const press = () => page.press && evaluate(`document.querySelector(${JSON.stringify(page.press)}).click()`);
+		await press();
 		const [wide, height] = await evaluate(`[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`);
 		if (wide > width) {
 			const widest = await evaluate(`[...document.querySelectorAll("main *, header *")].filter(element => element.getBoundingClientRect().right > ${width} + 1
@@ -165,6 +167,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
 		await Bun.write(join(out, `${page.name}-${width}.png`), Buffer.from(data, "base64"));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		// An open menu covers the page until the focus leaves it.
+		await press();
 		const covered = await evaluate(`(${coveredFocus})()`);
 		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
 	} finally {

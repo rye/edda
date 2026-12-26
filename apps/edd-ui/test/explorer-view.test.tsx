@@ -45,7 +45,7 @@ type Explorer = { status: "not_built" | "migration_required" | "unavailable" } |
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
-async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; exploration?: (body: Record<string, unknown>) => Response },
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; exploration?: (body: Record<string, unknown>) => Response },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -74,7 +74,11 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 		fetch: async (input: string, init: RequestInit) => {
 			const url = new URL(input, "http://fixture.test");
 			fetched.push({ path: url.pathname + url.search, signal: init.signal! });
-			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
+			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true, accounts: options.maintain !== undefined });
+			if (url.pathname === "/v1/account" && options.maintain !== undefined) return Response.json({
+				account: { id: "1", name: "Fixture Person", email: "person@example.test", is_admin: options.maintain }, passkeys: [], sessions: [], session: "1",
+				recently_verified: false, sends_mail: false, moved: null, can: { manage_people: options.maintain, maintain: options.maintain },
+			});
 			if (url.pathname === "/v1/dashboard/galaxy/coverage") return Response.json(coverage());
 			if (url.pathname === commanderContextPath && options.commander) {
 				const answer = options.commander();
@@ -166,6 +170,8 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 }
 
 const notBuilt: Explorer = { status: "not_built" };
+/** What a choice in the toolbar's menus says below its label. */
+const noteOf = (button: Element) => document.getElementById(button.getAttribute("aria-describedby")!)!.textContent;
 const tileRequests = (fetched: Fetched[]) => fetched.filter(entry => entry.path.includes("/explorer/tiles/")).map(entry => entry.path);
 
 test("the explorer route fills the page below the header and draws the snapshot grid when tiles are not built", async () => {
@@ -419,6 +425,58 @@ test("an absent or unmigrated tile store keeps the snapshot fallback and says wh
 	});
 });
 
+test("only people who maintain the store read the numbers of its tiles below the map", async () => {
+	for (const [maintain, text] of [
+		[true, "Tiles · generation 7 · 4 systems · scan started 2026-12-12 10:00 UTC · built 2026-12-12 · 1 tile · 4 points"], [false, "4 systems · updated 2026-12-12"],
+	] as const) await explorer("/explorer?m=2d&t=100,0,200&d=2500&yaw=0&pitch=45", { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, maintain },
+		async ({ get, waitFor }) => {
+			await waitFor(() => get(".explorer-status p")?.textContent === text);
+			expect(get(".explorer-hover")!.textContent).toBe("2D · 2,500 ly from X 100 · Z 200");
+		});
+});
+
+test("the toolbar keeps its other controls in menus that close by themselves", async () => {
+	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, key, waitFor, search, window }) => {
+		await waitFor(() => get(".explorer-notice"));
+		const triggers = all(".explorer-toolbar [aria-expanded][aria-controls]").filter(node => node.tagName === "BUTTON") as HTMLButtonElement[];
+		const panel = (trigger: Element) => document.getElementById(trigger.getAttribute("aria-controls")!)!;
+		const state = () => triggers.map(trigger => [trigger.getAttribute("aria-expanded") === "true", !panel(trigger).hidden]);
+		const [color, flyTo, options] = triggers;
+		const shut = [false, false], open = [true, true];
+		expect(triggers.map(trigger => trigger.getAttribute("aria-label") ?? trigger.textContent)).toEqual(["Color by: Realistic", "Fly to", "Options"]);
+		expect(state()).toEqual([shut, shut, shut]);
+		// Escape closes the menu alone and gives its button the focus.
+		await click(flyTo);
+		expect(state()).toEqual([shut, open, shut]);
+		await key("Escape", panel(flyTo).querySelector("button")!);
+		expect(state()).toEqual([shut, shut, shut]);
+		expect(document.activeElement === flyTo).toBe(true);
+		// So does a choice, which also does what it says.
+		await click(flyTo);
+		await click([...panel(flyTo).querySelectorAll("button")].find(button => button.textContent === "Colonia")!);
+		await waitFor(() => search().t === "-9530.5,-910.3,19808.1");
+		expect(state()).toEqual([shut, shut, shut]);
+		await click(flyTo);
+		await click([...panel(flyTo).querySelectorAll("button")].find(button => button.textContent === "Whole galaxy")!);
+		await waitFor(() => search().t === "0,0,25000");
+		// A press outside or focus elsewhere closes it too.
+		await click(options);
+		await act(async () => { get(".explorer-map")!.dispatchEvent(new window.Event("pointerdown", { bubbles: true }) as unknown as Event); });
+		expect(state()).toEqual([shut, shut, shut]);
+		await click(options);
+		await act(async () => { options.focus(); color.focus(); });
+		expect(state()).toEqual([shut, shut, shut]);
+		// The stale share leaves its menu open for the age below it.
+		await click(color);
+		await click([...panel(color).querySelectorAll("button")].find(button => button.textContent === "Stale share")!);
+		expect(state()).toEqual([open, shut, shut]);
+		expect(color.getAttribute("aria-label")).toBe("Color by: Stale share");
+		// What cannot be used now says why.
+		const orbit = [...panel(options).querySelectorAll("button")].find(button => button.textContent === "Orbit selection")!;
+		expect([orbit.disabled, noteOf(orbit)]).toEqual([true, "Zoom in and slowly orbit each selected system. Only in 3D."]);
+	});
+});
+
 test("the color buttons choose what the hue shows, and the legend says what it means", async () => {
 	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, waitFor, search }) => {
 		await waitFor(() => get(".explorer-notice"));
@@ -464,7 +522,7 @@ test("the commander button flies to the confirmed location", async () => {
 		async ({ all, click, key, waitFor, search }) => {
 			const button = () => all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
 			await waitFor(() => button() && !button().disabled);
-			expect(button().title).toBe("Fly to the commander's last confirmed position: Fixture Reach (age unknown)");
+			expect(noteOf(button())).toBe("Last confirmed position: Fixture Reach (age unknown)");
 			await click(button());
 			await waitFor(() => search().t === "120.5,-4,310");
 			expect(search().system).toBe("1001");
@@ -481,7 +539,7 @@ test("the commander button flies to the confirmed location", async () => {
 	await explorer("/explorer", { explorer: notBuilt }, async ({ get, all, waitFor }) => {
 		await waitFor(() => get(".explorer-notice"));
 		const button = all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
-		expect([button.disabled, button.title]).toEqual([true, "Commander location unavailable."]);
+		expect([button.disabled, noteOf(button)]).toEqual([true, "Commander location unavailable."]);
 	});
 });
 
@@ -588,7 +646,7 @@ test("a commander flight says how old the position is, what is missing and when 
 			const button = () => all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
 			const notice = () => get(".explorer-commander-notice")?.textContent;
 			await waitFor(() => button() && !button().disabled);
-			expect(button().title).toBe("Fly to the commander's last confirmed position: Fixture Reach (seen 3 hours ago)");
+			expect(noteOf(button())).toBe("Last confirmed position: Fixture Reach (seen 3 hours ago)");
 			await key("c");
 			await waitFor(() => search().t === "100,0,0");
 			expect(notice()).toBe("Your last confirmed position, Fixture Reach (seen 3 hours ago).");
@@ -604,7 +662,7 @@ test("a commander flight says how old the position is, what is missing and when 
 			await key("c");
 			await waitFor(() => search().t === "200,0,0");
 			expect(notice()).toStartWith("Could not refresh your position. Showing the last one received, Fixture Deep (seen 5 hours ago).");
-			expect(button().title).toEndWith("The last refresh failed");
+			expect(noteOf(button())).toEndWith("The last refresh failed");
 			// A refusal shows nothing from before it and is not retried when the window regains focus.
 			context = new Response(null, { status: 403 });
 			await key("0");
@@ -728,7 +786,8 @@ test("map help lists touch and keyboard controls with the legend, and the map ke
 		for (const part of ["Touch", "Pinch", "EnterSelect at the ring in the center", "Known systems"]) expect(text).toContain(part);
 		await click(get('[aria-label="Close map help"]')!);
 		expect(get(".explorer-help")).toBeNull();
-		expect(document.activeElement === button).toBe(true);
+		// The menu that it was opened from has closed, so its button gets the focus.
+		expect(document.activeElement!.textContent).toBe("Options");
 		await key("?");
 		expect(get(".explorer-help")).not.toBeNull();
 		await key("Escape");
@@ -795,7 +854,7 @@ test("Profile records, replays and cancels without losing completed results", as
 		async ({ all, get, waitFor, click, key, search, window }) => {
 			const button = (name: string) => all(".explorer button").find(el => el.textContent!.startsWith(name))!;
 			await waitFor(() => get(".explorer-notice"));
-			await click(button("Profile"));
+			await click(button("Performance"));
 			await click(button("Record camera"));
 			await key("q");
 			await act(async () => { await Bun.sleep(80); });
@@ -890,7 +949,7 @@ test("a parked camera retries a busy root and reports completion without input",
 		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, busyOnce: true },
 		async ({ get, all, click, waitFor, fetched }) => {
 			await waitFor(() => get(".explorer-status")?.textContent?.includes("retrying"));
-			await click(all(".explorer button").find(b => b.textContent === "Profile")!);
+			await click(all(".explorer button").find(b => b.textContent === "Performance")!);
 			expect(get(".explorer-profile")!.textContent).not.toContain("Last settled");
 			await act(async () => { await Bun.sleep(1100); });
 			await waitFor(() => get(".explorer-profile")?.textContent?.includes("Last settled"));

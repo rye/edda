@@ -53,6 +53,9 @@ fn limits() -> RebindLimits {
 		max_seconds: 60,
 	}
 }
+/// Names the sessions of the worker processes that a test kills.
+const CRASH_WORKER: &str = "edd-crash-worker";
+
 #[tokio::test]
 #[ignore = "subprocess worker for owned physical rebind crash-boundary proof"]
 async fn physical_rebind_crash_worker() -> Result<()> {
@@ -69,6 +72,7 @@ async fn physical_rebind_crash_worker() -> Result<()> {
 		.password("")
 		.database(&database)
 		.ssl_mode(PgSslMode::Disable)
+		.application_name(CRASH_WORKER)
 		.options([
 			("search_path", "pg_catalog,public"),
 			("statement_timeout", "5000"),
@@ -235,6 +239,7 @@ async fn physical_rebind_survives_every_durable_boundary_without_reducing_deltas
 			"owned process failed before {stage:?}: {}",
 			String::from_utf8_lossy(&output.stderr)
 		);
+		database.wait_until_gone(CRASH_WORKER).await?;
 		if stage == RebindStage::QuarantineCleared {
 			ensure!(
 				!target.join(".restore-incomplete").exists(),

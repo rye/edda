@@ -67,6 +67,9 @@ fn record(sequence: u64) -> StoredRecord {
 		received_at_unix: 100,
 	}
 }
+/// Names the sessions of the worker processes that a test kills.
+const CRASH_WORKER: &str = "edd-crash-worker";
+
 #[tokio::test]
 #[ignore = "worker used only by owned fixture process failure proof"]
 async fn receipt_crash_worker() -> Result<()> {
@@ -84,6 +87,7 @@ async fn receipt_crash_worker() -> Result<()> {
 		.password("")
 		.database(&database)
 		.ssl_mode(PgSslMode::Disable)
+		.application_name(CRASH_WORKER)
 		.options([
 			("search_path", "pg_catalog,public"),
 			("statement_timeout", "5000"),
@@ -175,6 +179,7 @@ async fn receipt_intents_recover_without_history_scan_and_exact_extents_do_not_w
 			"owned worker failed before stage {stage:?}: {}",
 			String::from_utf8_lossy(&output.stderr)
 		);
+		database.wait_until_gone(CRASH_WORKER).await?;
 		let status = receipt_status(&mut writer).await?;
 		let pending = matches!(
 			stage,

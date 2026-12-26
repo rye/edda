@@ -73,6 +73,28 @@ impl IsolatedDatabase {
 		.await
 		.context("isolated database connection timed out")??)
 	}
+	/// Waits until no session with this application name is left. When a process dies,
+	/// its session keeps its locks until the server notices.
+	///
+	/// # Errors
+	///
+	/// Returns an error if a session is left after ten seconds.
+	pub async fn wait_until_gone(&self, application: &str) -> Result<()> {
+		let mut db = self.connect().await?;
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=pg_catalog.current_database() AND application_name=$1)")
+			.bind(application)
+			.fetch_one(&mut db)
+			.await?
+		{
+			ensure!(
+				Instant::now() < deadline,
+				"a session of {application} is still open"
+			);
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
+		Ok(())
+	}
 }
 impl IsolatedPostgres {
 	/// No installation/network fallback. The ignored test reports unavailable tools.

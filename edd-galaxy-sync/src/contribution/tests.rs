@@ -533,7 +533,7 @@ async fn an_import_that_stops_between_parts_loses_no_numbers() -> Result<()> {
 	.execute(&mut fixture.db)
 	.await?;
 	let dump = fixture.artifact("day", &records(1_500))?;
-	let mut other = crate::db(Some(&fixture.url)).await?;
+	let mut other = crate::database::connect(Some(&fixture.url)).await?;
 	let shutdown = async move {
 		let merged = async {
 			loop {

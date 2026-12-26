@@ -2,6 +2,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
 use crate::{
+	database::{self, Cause, Connection, sizes},
 	download::Artifact,
 	storage,
 	storage_limit::{CONFIG_FILE, StorageLimit},
@@ -14,7 +15,6 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{PgConnection, Row};
 use std::{
 	collections::HashSet,
 	fs,
@@ -170,23 +170,13 @@ fn check_deadline(deadline: Option<Instant>) -> Result<()> {
 /// refuses admission is final.
 pub(crate) fn unreadable_for_now(error: &anyhow::Error) -> bool {
 	edd_eddn::retry::is_transient(error)
-		|| error.chain().any(|cause| {
-			cause.is::<tokio::time::error::Elapsed>()
-				|| matches!(
-					cause.downcast_ref::<sqlx::Error>(),
-					Some(sqlx::Error::Io(_))
-				)
-				|| cause
-					.downcast_ref::<sqlx::Error>()
-					.and_then(sqlx::Error::as_database_error)
-					.and_then(sqlx::error::DatabaseError::code)
-					.is_some_and(|code| {
-						// Connection failures, too many connections, and a server
-						// that stops or starts.
-						code.starts_with("08")
-							|| matches!(&*code, "53300" | "57P01" | "57P02" | "57P03")
-					})
-		})
+		|| error
+			.chain()
+			.any(<dyn std::error::Error>::is::<tokio::time::error::Elapsed>)
+		|| matches!(
+			Cause::of(error),
+			Some(Cause::Unreachable | Cause::TooManyConnections)
+		)
 }
 fn allocated_until(
 	path: &Path,
@@ -401,7 +391,7 @@ async fn open_report(root: &Path, url: Option<&str>, deadline: Option<Instant>) 
 	}
 	report_inner(
 		root,
-		&mut crate::db(url).await?,
+		&mut database::connect(url).await?,
 		deadline.is_some(),
 		deadline,
 	)
@@ -441,7 +431,7 @@ pub(crate) async fn background_check(root: &Path, url: Option<&str>) -> Result<V
 pub(crate) async fn report(root: &Path, url: Option<&str>) -> Result<Value> {
 	open_report(root, url, None).await
 }
-async fn admission_report(root: &Path, db: &mut PgConnection) -> Result<Value> {
+async fn admission_report(root: &Path, db: &mut Connection) -> Result<Value> {
 	let deadline = Instant::now() + AUDIT_TIMEOUT;
 	tokio::time::timeout(AUDIT_TIMEOUT, report_inner(root, db, true, Some(deadline)))
 		.await
@@ -449,7 +439,7 @@ async fn admission_report(root: &Path, db: &mut PgConnection) -> Result<Value> {
 }
 async fn report_inner(
 	root: &Path,
-	db: &mut PgConnection,
+	db: &mut Connection,
 	shared: bool,
 	deadline: Option<Instant>,
 ) -> Result<Value> {
@@ -492,7 +482,7 @@ async fn report_inner(
 		// them, immediately before deciding admission, rather than admitting on
 		// relation sizes captured before concurrent replay/import grew the DB.
 		let postgres_started = Instant::now();
-		let rows = sqlx::query("SELECT c.oid::bigint AS oid,n.nspname||'.'||c.relname AS relname,pg_relation_size(c.oid)::bigint AS main,pg_table_size(c.oid)::bigint AS table_bytes,pg_indexes_size(c.oid)::bigint AS indexes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('galaxy','edda_galaxy') AND c.relkind IN ('r','m') ORDER BY n.nspname,c.relname").fetch_all(&mut *db).await?;
+		let rows = sizes::relations(db).await?;
 		let postgres_ms = postgres_started.elapsed().as_millis();
 		let sample_age = completed_at
 			.map(|at| (Utc::now() - at).to_std())
@@ -510,13 +500,13 @@ async fn report_inner(
 		let mut tables = 0u64;
 		let mut indexes = 0u64;
 		for row in rows {
-			let m = u64::try_from(row.get::<i64, _>("main"))?;
-			let t = u64::try_from(row.get::<i64, _>("table_bytes"))?;
-			let i = u64::try_from(row.get::<i64, _>("indexes"))?;
+			let m = u64::try_from(row.main)?;
+			let t = u64::try_from(row.table)?;
+			let i = u64::try_from(row.indexes)?;
 			main += m;
 			tables += t;
 			indexes += i;
-			relations.push(json!({"name":row.get::<String,_>("relname"),"main_bytes":m,"table_including_toast_bytes":t,"indexes_bytes":i,"total_bytes":t+i}));
+			relations.push(json!({"name":row.name,"main_bytes":m,"table_including_toast_bytes":t,"indexes_bytes":i,"total_bytes":t+i}));
 		}
 		let total = totals(
 			&config.limit,
@@ -554,7 +544,7 @@ impl Monitor {
 		self.limit.check_floor(&self.root)?;
 		Ok(Instant::now() >= self.next)
 	}
-	pub(crate) async fn check(&mut self, db: &mut PgConnection) -> Result<()> {
+	pub(crate) async fn check(&mut self, db: &mut Connection) -> Result<()> {
 		if !self.sample_due()? {
 			return Ok(());
 		}

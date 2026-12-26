@@ -4,6 +4,7 @@ use crate::{
 	ArchiveImport, Artifact, CountedInput, InterruptibleInput, Progress, ResourceGuard,
 	archive_family, budget, check_import_interrupt, checkpoint,
 	contribution::{self, Mark, Measurement},
+	database::{Connection, worker_status},
 	decode,
 	download::VerifiedArtifact,
 	observations::Observations,
@@ -25,7 +26,6 @@ use edd_galaxy_model::{
 };
 use edd_galaxy_store::{Outcome, Writer};
 use serde_json::Value;
-use sqlx::PgConnection;
 use std::{
 	cell::Cell,
 	io::BufReader,
@@ -310,22 +310,13 @@ pub(crate) async fn set_merged(writer: &mut Writer, artifact: &Artifact) -> Resu
 /// Waits while a running worker has more messages than it merges at once. The
 /// spool deletes messages after some time, but a dump stays. A worker that does
 /// not report does not hold anything up.
-async fn wait_for_messages(db: &mut PgConnection, stop: &AtomicBool) -> Result<()> {
-	let known: bool =
-		sqlx::query_scalar("SELECT to_regclass('edda_galaxy.eddn_worker_status') IS NOT NULL")
-			.fetch_one(&mut *db)
-			.await?;
-	if !known {
+async fn wait_for_messages(db: &mut Connection, stop: &AtomicBool) -> Result<()> {
+	if !worker_status::exists(db).await? {
 		return Ok(());
 	}
 	let mut told = false;
 	loop {
-		let behind: Option<i64> = sqlx::query_scalar(
-			"SELECT max(captured_through - ack) FROM edda_galaxy.eddn_worker_status
-			WHERE updated_at > now() - interval '1 minute'",
-		)
-		.fetch_one(&mut *db)
-		.await?;
+		let behind = worker_status::messages_behind(db).await?;
 		let Some(behind) = behind.filter(|&behind| behind >= BEHIND) else {
 			return Ok(());
 		};

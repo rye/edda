@@ -1,7 +1,10 @@
 //! Finish one full baseline and hand it to the existing leased maintenance loop.
 use crate::{
-	Artifact, MonthMode, Progress, ResourceGuard, atomic, budget, db, load, lock, maintenance,
-	scope::Scope, spansh_chain, spool, storage, typed_import,
+	Artifact, MonthMode, Progress, ResourceGuard, atomic, budget,
+	database::{self, Connection, baseline as stored, schema},
+	load, lock, maintenance,
+	scope::Scope,
+	spansh_chain, spool, storage, typed_import,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -9,7 +12,6 @@ use edd_galaxy::storage_limit::{CONFIG_FILE, StorageLimit};
 use edd_galaxy_store::{Disk, Writer, baseline, finish_load};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection};
 use std::{fs, path::Path};
 use uuid::Uuid;
 
@@ -92,7 +94,7 @@ fn check_budget(guard: &ResourceGuard) -> Result<StorageLimit> {
 
 async fn prepare_stdin(
 	root: &Path,
-	db: &mut PgConnection,
+	db: &mut Connection,
 	intake: String,
 	batches: i64,
 ) -> Result<Pin> {
@@ -103,11 +105,9 @@ async fn prepare_stdin(
 	let manifest: Artifact = load(&root.join("baseline-manifest.json"))
 		.context("provide the verified full dump's baseline-manifest.json in the sync root")?;
 	validate_source(&manifest)?;
-	let created_at: DateTime<Utc> =
-		sqlx::query_scalar("SELECT applied_at FROM galaxy.migration WHERE version = 69")
-			.fetch_one(&mut *db)
-			.await
-			.context("expected a previously loaded typed galaxy schema")?;
+	let created_at = stored::created_at(db)
+		.await
+		.context("expected a previously loaded typed galaxy schema")?;
 	let path = root.join(PIN);
 	let existing = path.try_exists()?;
 	let pin = if existing {
@@ -131,12 +131,9 @@ async fn prepare_stdin(
 			created_at,
 		}
 	};
-	let claimed = sqlx::query_scalar::<_, bool>(
-		"SELECT EXISTS (SELECT FROM galaxy.progress WHERE task LIKE 'full-sync %')",
-	)
-	.fetch_one(&mut *db)
-	.await
-	.context("load a full dump before handoff")?;
+	let claimed = stored::is_claimed(db)
+		.await
+		.context("load a full dump before handoff")?;
 	ensure!(
 		!claimed || existing,
 		"database is already bound to another root"
@@ -150,7 +147,7 @@ async fn prepare_stdin(
 }
 
 async fn publish(
-	mut db: PgConnection,
+	mut db: Connection,
 	root: &Path,
 	pin: &Pin,
 	observed: DateTime<Utc>,
@@ -186,16 +183,11 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 	.into_iter()
 	.collect::<Result<Vec<_>>>()?;
 	let limit = check_budget(guard)?;
-	let mut db = db(Some(url)).await?;
+	let mut db = database::connect(Some(url)).await?;
 	baseline::lock(&mut db).await?;
-	// Notice a disconnected client during a long index build.
-	sqlx::query("SET client_connection_check_interval = '5s'")
-		.execute(&mut db)
-		.await?;
+	stored::notice_disconnects(&mut db).await?;
 	// Check the operations schema before committing to hours of indexing.
-	let mut trial = db.begin().await?;
-	edd_galaxy::migrate(&mut trial).await?;
-	trial.rollback().await?;
+	schema::try_operations(&mut db).await?;
 	let intake = Scope::load(root)?.intake();
 	let (pin, batches, measured) = match input {
 		Input::Stdin(batches) => (
@@ -208,11 +200,8 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 		}
 	};
 	let chain = spansh_chain::State::load(root, &pin.intake)?;
-	let merged: Option<i64> =
-		sqlx::query_scalar("SELECT position FROM galaxy.source_position WHERE source = $1")
-			.bind(spansh_chain::source(&pin.manifest.id()))
-			.fetch_optional(&mut db)
-			.await?;
+	let source = spansh_chain::source(&pin.manifest.id());
+	let merged = stored::position(&mut db, &source).await?;
 	let configure = || -> Result<()> {
 		guard.check(&limit)?;
 		if !root.join(CONFIG_FILE).try_exists()? {
@@ -227,7 +216,7 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 		);
 		edd_galaxy::migrate(&mut db).await?;
 		configure()?;
-		return db.close().await.map_err(Into::into);
+		return database::close(db).await;
 	}
 	ensure!(
 		chain.generations.is_empty() && merged != Some(0),
@@ -247,11 +236,7 @@ async fn prepare(guard: &ResourceGuard, url: &str, input: Input<'_>) -> Result<(
 		return publish(db, root, &pin, observed).await;
 	}
 	eprintln!("Measuring the baseline cutoff from stored systems");
-	let observed: Option<DateTime<Utc>> =
-		sqlx::query_scalar("SELECT max(updated_at) FROM galaxy.system WHERE updated_at <= $1")
-			.bind(pin.manifest.coverage_end)
-			.fetch_one(&mut db)
-			.await?;
+	let observed = stored::newest_system(&mut db, pin.manifest.coverage_end).await?;
 	configure()?;
 	publish(
 		db,

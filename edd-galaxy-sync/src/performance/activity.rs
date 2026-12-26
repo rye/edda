@@ -4,16 +4,14 @@
 //! only evidence of cancelled statements, open transactions and lock waits.
 //! They also tie a statement to the component that ran it.
 use super::scrub::truncate;
+use crate::database::{Connection, performance::server};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, Row};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Sessions read per sample. Active sessions come first.
-const SESSIONS: i64 = 200;
 /// Distinct statements, components and waits tracked in one window.
 const QUERIES: usize = 2_000;
-pub(super) const COMPONENTS: usize = 16;
+pub(crate) const COMPONENTS: usize = 16;
 const GROUPS: usize = 100;
 /// Sessions running different statements, each for this long, that must wait on
 /// storage in one sample before the device rather than a query is suspected.
@@ -21,11 +19,9 @@ const STALLED_SESSIONS: usize = 3;
 const STALLED_MS: f64 = 1_000.;
 /// Original statement texts held in memory, never stored.
 const TEXTS: usize = 256;
-/// Longest original text taken from a session.
-const ORIGINAL_BYTES: i32 = 64 * 1024;
 
 /// A session's process and when it sent the statement it is running.
-pub(super) type CallId = (i32, Option<DateTime<Utc>>);
+pub(crate) type CallId = (i32, Option<DateTime<Utc>>);
 
 /// A running call, remembered between samples and windows.
 #[derive(Clone, Copy, Debug)]
@@ -36,47 +32,47 @@ struct Call {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct QueryActivity {
-	pub(super) components: BTreeMap<String, i64>,
-	pub(super) running_samples: i32,
-	pub(super) longest_running_ms: f64,
+pub(crate) struct QueryActivity {
+	pub(crate) components: BTreeMap<String, i64>,
+	pub(crate) running_samples: i32,
+	pub(crate) longest_running_ms: f64,
 	/// Longest a call was seen executing since it last waited for a lock, not
 	/// counting its commit. The extension may leave both out of a call's time.
-	pub(super) executing_ms: f64,
+	pub(crate) executing_ms: f64,
 	/// The call that `executing_ms` describes was running in the latest sample.
-	pub(super) still_running: bool,
-	pub(super) longest: Option<CallId>,
-	pub(super) lock_wait_samples: i32,
+	pub(crate) still_running: bool,
+	pub(crate) longest: Option<CallId>,
+	pub(crate) lock_wait_samples: i32,
 }
 
 /// Longest transaction seen for one component.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Transaction {
-	pub(super) longest_ms: f64,
+pub(crate) struct Transaction {
+	pub(crate) longest_ms: f64,
 	/// Longest time one of them sat idle while open.
-	pub(super) longest_idle_ms: f64,
-	pub(super) samples: i64,
-	pub(super) query_id: Option<i64>,
+	pub(crate) longest_idle_ms: f64,
+	pub(crate) samples: i64,
+	pub(crate) query_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct LockWait {
-	pub(super) samples: i64,
-	pub(super) longest_ms: f64,
-	pub(super) query_id: Option<i64>,
-	pub(super) blocking_query_id: Option<i64>,
+pub(crate) struct LockWait {
+	pub(crate) samples: i64,
+	pub(crate) longest_ms: f64,
+	pub(crate) query_id: Option<i64>,
+	pub(crate) blocking_query_id: Option<i64>,
 }
 
 /// Samples in which unrelated sessions waited on storage at the same time.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Stalls {
-	pub(super) samples: i32,
-	pub(super) stalled: i32,
+pub(crate) struct Stalls {
+	pub(crate) samples: i32,
+	pub(crate) stalled: i32,
 	/// Most stalled samples in a row.
-	pub(super) longest: i32,
+	pub(crate) longest: i32,
 	/// Current run of stalled samples.
-	pub(super) run: i32,
-	pub(super) components: BTreeSet<String>,
+	pub(crate) run: i32,
+	pub(crate) components: BTreeSet<String>,
 }
 
 impl Stalls {
@@ -104,12 +100,12 @@ impl Stalls {
 }
 
 #[derive(Default)]
-pub(super) struct Activity {
-	pub(super) queries: HashMap<i64, QueryActivity>,
-	pub(super) transactions: BTreeMap<String, Transaction>,
+pub(crate) struct Activity {
+	pub(crate) queries: HashMap<i64, QueryActivity>,
+	pub(crate) transactions: BTreeMap<String, Transaction>,
 	/// Keyed by the waiting and the blocking component.
-	pub(super) lock_waits: BTreeMap<(String, String), LockWait>,
-	pub(super) stalls: Stalls,
+	pub(crate) lock_waits: BTreeMap<(String, String), LockWait>,
+	pub(crate) stalls: Stalls,
 	/// Server time of the last sample.
 	sampled_at: Option<DateTime<Utc>>,
 	/// Calls running in the last sample.
@@ -117,31 +113,31 @@ pub(super) struct Activity {
 }
 
 /// A statement as its session sent it, literals included.
-pub(super) struct Original {
-	pub(super) text: String,
-	pub(super) truncated: bool,
+pub(crate) struct Original {
+	pub(crate) text: String,
+	pub(crate) truncated: bool,
 	/// Sent by an Eddington process under the collector's own login, so it may be
 	/// planned. Planning evaluates immutable functions, and SET ROLE would not
 	/// contain one written by another login, because the function can undo it.
-	pub(super) own: bool,
+	pub(crate) own: bool,
 	seen: u64,
 }
 
 impl Original {
-	pub(super) fn plannable(&self) -> bool {
+	pub(crate) fn plannable(&self) -> bool {
 		self.own && !self.truncated
 	}
 }
 
 /// Bounded in-memory texts, oldest observation dropped first.
 #[derive(Default)]
-pub(super) struct Originals {
+pub(crate) struct Originals {
 	texts: HashMap<i64, Original>,
 	clock: u64,
 }
 
 impl Originals {
-	pub(super) fn get(&self, query_id: i64) -> Option<&Original> {
+	pub(crate) fn get(&self, query_id: i64) -> Option<&Original> {
 		self.texts.get(&query_id)
 	}
 
@@ -204,7 +200,7 @@ struct Session {
 	blocked_by: Vec<i32>,
 }
 
-pub(super) fn component(application_name: Option<&str>) -> String {
+pub(crate) fn component(application_name: Option<&str>) -> String {
 	let name: String = application_name
 		.unwrap_or_default()
 		.chars()
@@ -222,53 +218,44 @@ pub(super) fn component(application_name: Option<&str>) -> String {
 impl Activity {
 	/// Reads one bounded sample. Text is fetched only for statements whose
 	/// original is not held yet.
-	pub(super) async fn sample(
+	pub(crate) async fn sample(
 		&mut self,
-		db: &mut PgConnection,
+		db: &mut Connection,
 		originals: &mut Originals,
 	) -> Result<()> {
 		let (known, plannable) = originals.known();
-		let rows = sqlx::query(include_str!("activity.sql"))
-			.bind(known)
-			.bind(plannable)
-			.bind(self.sampled_at)
-			.bind(ORIGINAL_BYTES)
-			.bind(SESSIONS)
-			.fetch_all(db)
-			.await?;
+		let rows = server::sessions(db, &known, &plannable, self.sampled_at).await?;
 		let mut sessions = Vec::with_capacity(rows.len());
 		for row in rows {
-			let application: Option<String> = row.try_get("application_name")?;
-			let query_id: Option<i64> = row.try_get("query_id")?;
-			self.sampled_at = Some(row.try_get("sampled_at")?);
-			if let Some(id) = query_id {
+			self.sampled_at = Some(row.sampled_at);
+			if let Some(id) = row.query_id {
 				originals.touch(id);
-				if let Some(text) = row.try_get::<Option<String>, _>("query")? {
+				if let Some(text) = row.query {
 					originals.insert(
 						id,
 						Original {
 							text,
-							truncated: row.try_get("truncated")?,
-							own: row.try_get::<Option<bool>, _>("own")?.unwrap_or_default(),
+							truncated: row.truncated.unwrap_or_default(),
+							own: row.own.unwrap_or_default(),
 							seen: 0,
 						},
 					);
 				}
 			}
 			sessions.push(Session {
-				pid: row.try_get("pid")?,
-				component: component(application.as_deref()),
-				query_id,
-				active: row.try_get("active")?,
-				recent: row.try_get("recent")?,
-				query_start: row.try_get("query_start")?,
-				running_ms: row.try_get("running_ms")?,
-				transaction_ms: row.try_get("transaction_ms")?,
-				idle_in_transaction_ms: row.try_get("idle_in_transaction_ms")?,
-				waiting: row.try_get("waiting")?,
-				storage_wait: row.try_get("storage_wait")?,
-				committing: row.try_get("committing")?,
-				blocked_by: row.try_get("blocked_by")?,
+				pid: row.pid,
+				component: component(row.application_name.as_deref()),
+				query_id: row.query_id,
+				active: row.active,
+				recent: row.recent,
+				query_start: row.query_start,
+				running_ms: row.running_ms,
+				transaction_ms: row.transaction_ms,
+				idle_in_transaction_ms: row.idle_in_transaction_ms,
+				waiting: row.waiting,
+				storage_wait: row.storage_wait,
+				committing: row.committing,
+				blocked_by: row.blocked_by,
 			});
 		}
 		self.record(&sessions);
@@ -376,7 +363,7 @@ impl Activity {
 
 	/// Starts the next window but keeps the sample clock, so an idle session is
 	/// not attributed again, and the running calls.
-	pub(super) fn take(&mut self) -> Self {
+	pub(crate) fn take(&mut self) -> Self {
 		let sampled_at = self.sampled_at;
 		let calls = self.calls.clone();
 		std::mem::replace(

@@ -3,6 +3,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use edd_eddn::storage::atomic;
 use edd_galaxy::explorer::{BUCKETS, GRID, MAX_LEVEL, Tile, decode, decompress};
 use edd_test_support::IsolatedPostgres;
+use sqlx::PgConnection;
 use std::collections::BTreeSet;
 
 const SIGNAL_CHILD: &str = "EDDINGTON_EXPLORER_TILES_SIGNAL_CHILD";
@@ -581,7 +582,9 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		.await?;
 	let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
 		"EXPLAIN {}",
-		SCAN.replace("$1", "'(0,0)'").replace("$2", "'(8,0)'")
+		include_str!("database/explorer_scan.sql")
+			.replace("$1", "'(0,0)'")
+			.replace("$2", "'(8,0)'")
 	)))
 	.fetch_all(&mut db)
 	.await?;
@@ -589,7 +592,7 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		plan.iter().any(|line| line.contains("Tid Range Scan")),
 		"range reads are not TID range scans: {plan:#?}"
 	);
-	let (blocks, _) = heap_blocks(&mut db).await?;
+	let (blocks, _) = stored::heap_blocks(&mut db).await?;
 	ensure!(blocks > 40, "fixture heap is only {blocks} blocks");
 
 	// A dry run reads every range here and writes nothing.
@@ -694,11 +697,7 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 
 	// A second builder is refused while another session holds the build lock.
 	let mut holder = database.connect().await?;
-	ensure!(
-		sqlx::query_scalar::<_, bool>(LOCK_SQL)
-			.fetch_one(&mut holder)
-			.await?
-	);
+	ensure!(stored::lock(&mut holder).await?);
 	let error = build(
 		Some(&url),
 		&options(),
@@ -1435,16 +1434,16 @@ async fn explorer_height_resume_publish_and_rollback() -> Result<()> {
 			.await?;
 	ensure!(count == 2);
 	let before = tiles(&mut db, 2).await?;
-	ensure!(publication::rollback(&mut db, 2, 9).await.is_err());
+	ensure!(stored::rollback(&mut db, 2, 9).await.is_err());
 	sqlx::query("UPDATE edda_galaxy.coverage_snapshot SET complete=false WHERE kind='store'")
 		.execute(&mut db)
 		.await?;
-	ensure!(publication::rollback(&mut db, 2, 1).await.is_err());
+	ensure!(stored::rollback(&mut db, 2, 1).await.is_err());
 	sqlx::query("UPDATE edda_galaxy.coverage_snapshot SET complete=true WHERE kind='store'")
 		.execute(&mut db)
 		.await?;
 	ensure!(newest_ready(&mut db).await? == Some(2));
-	publication::rollback(&mut db, 2, 1).await?;
+	stored::rollback(&mut db, 2, 1).await?;
 	ensure!(newest_ready(&mut db).await? == Some(1));
 	ensure!(visible_root(&mut db, 1).await? == Some(old_root.clone()));
 	ensure!(visible_root(&mut db, 2).await? == Some(current));
@@ -1463,7 +1462,7 @@ async fn explorer_height_resume_publish_and_rollback() -> Result<()> {
 	ensure!(visible_root(&mut db, 2).await?.is_some());
 	ensure!(visible_root(&mut db, 3).await?.is_none());
 	ensure!(visible_root(&mut db, 4).await?.is_some());
-	publication::rollback(&mut db, 5, 4).await?;
+	stored::rollback(&mut db, 5, 4).await?;
 	ensure!(newest_ready(&mut db).await? == Some(4));
 	verify_coverage(&mut db, 4, &store).await?;
 	drop(db);

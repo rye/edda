@@ -13,7 +13,7 @@
 //! database refuses good messages too, so refusals are recorded only once it
 //! accepted a message in the same run.
 use crate::{
-	Patience, Projected, ResourceGuard, budget, checkpoint,
+	Patience, Projected, ResourceGuard, budget, database,
 	patience::Queue,
 	projection::{self, Projection},
 	refusal,
@@ -539,7 +539,7 @@ impl<'a> Projector<'a> {
 	/// Make the projections durable, then record their outcomes.
 	async fn record(&mut self, ledger: &mut Ledger) -> Result<()> {
 		if std::mem::take(&mut self.dirty) {
-			let _flushed = checkpoint::flush_wal(self.projection.connection()).await?;
+			let _flushed = database::flush_wal(self.projection.connection()).await?;
 		}
 		self.recorded_at = Instant::now();
 		if self.entries.is_empty() {

@@ -3,20 +3,24 @@
 //! Every table has a fixed upper bound: rows per window, windows, statements,
 //! components per statement and findings are all capped here, and the column
 //! checks of the migration cap each row.
-use super::{
-	activity::{Activity, COMPONENTS, Original, Originals},
-	plans,
-	rules::{
-		Finding, History, Known, REGRESSION_CALLS, REGRESSION_EXCESS_MS, is_eddington, only_locks,
+use crate::{
+	database::Connection,
+	performance::{
+		activity::{Activity, COMPONENTS, Original, Originals},
+		plans,
+		rules::{
+			Finding, History, Known, REGRESSION_CALLS, REGRESSION_EXCESS_MS, is_eddington,
+			only_locks,
+		},
+		scrub::{Quoting, TEXT_BYTES, scrub},
+		statements::{Key, Statement, Window},
+		storage::Storage,
 	},
-	scrub::{Quoting, TEXT_BYTES, scrub},
-	statements::{Key, Statement, Window},
-	storage::Storage,
 };
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection, Row, types::Json};
+use sqlx::{Connection as _, Row, types::Json};
 use std::{
 	collections::{HashMap, HashSet},
 	time::{Duration, Instant},
@@ -32,7 +36,7 @@ const STATEMENTS: i64 = 5_000;
 const FINDINGS: i64 = 2_000;
 /// A finding is resolved after this many evaluated windows without it, half an
 /// hour at the default length, so a statement that skips a window does not flap.
-pub(super) const RESOLVE_AFTER: i16 = 6;
+pub(crate) const RESOLVE_AFTER: i16 = 6;
 /// Windows of history a regression is compared with.
 const HISTORY_DAYS: i32 = 7;
 /// Plans made per window, and how long one is kept before it is made again.
@@ -46,9 +50,9 @@ const NO_TEXT: &str = "(text unavailable)";
 /// Present in every statement the collector and its report send.
 const MARKER: &str = "/* edd-performance */";
 
-pub(super) struct Span {
-	pub(super) start: DateTime<Utc>,
-	pub(super) end: DateTime<Utc>,
+pub(crate) struct Span {
+	pub(crate) start: DateTime<Utc>,
+	pub(crate) end: DateTime<Utc>,
 }
 
 /// Stores one window and returns what is known about its statements.
@@ -57,8 +61,8 @@ pub(super) struct Span {
 	clippy::too_many_lines,
 	reason = "one transaction stores a window's statements, components and counters"
 )]
-pub(super) async fn window(
-	db: &mut PgConnection,
+pub(crate) async fn window(
+	db: &mut Connection,
 	span: &Span,
 	window: &Window,
 	activity: &Activity,
@@ -191,8 +195,8 @@ pub(super) async fn window(
 }
 
 /// Stores the window's totals, stalls and storage counters.
-pub(super) async fn summary(
-	db: &mut PgConnection,
+pub(crate) async fn summary(
+	db: &mut Connection,
 	span: &Span,
 	statement_ms: f64,
 	activity: &Activity,
@@ -237,7 +241,7 @@ fn window_row(statement: &Statement) -> Value {
 /// Scrubbed text of statements that have none stored. A statement that never
 /// completed is absent from the extension, so its session's text is used.
 async fn texts(
-	db: &mut PgConnection,
+	db: &mut Connection,
 	missing: &[i64],
 	originals: &Originals,
 	schema: Option<&str>,
@@ -280,8 +284,8 @@ async fn texts(
 
 /// Stores estimated plans for this window's slow statements, or why there is
 /// none.
-pub(super) async fn plans(
-	db: &mut PgConnection,
+pub(crate) async fn plans(
+	db: &mut Connection,
 	now: DateTime<Utc>,
 	window: &Window,
 	known: &HashMap<i64, Known>,
@@ -373,8 +377,8 @@ fn reason(original: Option<&Original>, known: Option<&Known>) -> &'static str {
 }
 
 /// Usual mean time per call, for statements that could have regressed.
-pub(super) async fn history(
-	db: &mut PgConnection,
+pub(crate) async fn history(
+	db: &mut Connection,
 	now: DateTime<Utc>,
 	window: &Window,
 ) -> Result<HashMap<Key, History>> {
@@ -422,8 +426,8 @@ pub(super) async fn history(
 
 /// Statements of the window ending at `now` whose stored plan has a sequential
 /// scan, by table.
-pub(super) async fn scanned_tables(
-	db: &mut PgConnection,
+pub(crate) async fn scanned_tables(
+	db: &mut Connection,
 	now: DateTime<Utc>,
 ) -> Result<HashMap<String, Vec<i64>>> {
 	let rows: Vec<(i64, Vec<String>)> = sqlx::query_as(
@@ -447,8 +451,8 @@ pub(super) async fn scanned_tables(
 
 /// Refreshes findings that hold, reopens recurring ones, and resolves those
 /// absent for several windows. Rules that could not be evaluated keep theirs.
-pub(super) async fn findings(
-	db: &mut PgConnection,
+pub(crate) async fn findings(
+	db: &mut Connection,
 	now: DateTime<Utc>,
 	findings: &[Finding],
 	evaluated: &[&str],
@@ -495,7 +499,7 @@ pub(super) async fn findings(
 /// over several windows. `full` also enforces the row limits, which needs a
 /// longer index scan. A delete the server refuses does not stop the others; the
 /// first refusal is returned at the end.
-pub(super) async fn retain(db: &mut PgConnection, now: DateTime<Utc>, full: bool) -> Result<()> {
+pub(crate) async fn retain(db: &mut Connection, now: DateTime<Utc>, full: bool) -> Result<()> {
 	let mut deletes = vec![
 		(
 			"DELETE /* edd-performance */ FROM edda_galaxy.query_window WHERE ctid = ANY(ARRAY(
@@ -591,21 +595,21 @@ pub(super) async fn retain(db: &mut PgConnection, now: DateTime<Utc>, full: bool
 	refused.map_or(Ok(()), Err)
 }
 
-pub(super) struct Status<'a> {
-	pub(super) now: DateTime<Utc>,
-	pub(super) state: &'static str,
-	pub(super) detail: Option<String>,
-	pub(super) last_error: Option<&'a str>,
-	pub(super) reference: Option<DateTime<Utc>>,
+pub(crate) struct Status<'a> {
+	pub(crate) now: DateTime<Utc>,
+	pub(crate) state: &'static str,
+	pub(crate) detail: Option<String>,
+	pub(crate) last_error: Option<&'a str>,
+	pub(crate) reference: Option<DateTime<Utc>>,
 	/// The window just stored. Earlier bounds are kept when there is none.
-	pub(super) span: Option<&'a Span>,
-	pub(super) window_seconds: i32,
-	pub(super) omitted: usize,
+	pub(crate) span: Option<&'a Span>,
+	pub(crate) window_seconds: i32,
+	pub(crate) omitted: usize,
 	/// Rules that could not be evaluated.
-	pub(super) skipped: Vec<&'static str>,
+	pub(crate) skipped: Vec<&'static str>,
 }
 
-pub(super) async fn status(db: &mut PgConnection, status: &Status<'_>) -> Result<()> {
+pub(crate) async fn status(db: &mut Connection, status: &Status<'_>) -> Result<()> {
 	sqlx::query(
 		"INSERT /* edd-performance */ INTO edda_galaxy.query_collector_status AS s
 			(updated_at, reference_started_at, last_window_start, last_window_end, window_seconds,
@@ -636,8 +640,8 @@ pub(super) async fn status(db: &mut PgConnection, status: &Status<'_>) -> Result
 }
 
 /// Reports a failed cleanup at once, because `collect` has no next window.
-pub(super) async fn cleanup_failed(
-	db: &mut PgConnection,
+pub(crate) async fn cleanup_failed(
+	db: &mut Connection,
 	now: DateTime<Utc>,
 	error: &str,
 ) -> Result<()> {

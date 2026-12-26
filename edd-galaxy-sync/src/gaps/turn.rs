@@ -2,7 +2,10 @@
 //! way to the days after it and is tried again when its turn comes round.
 use super::Report;
 use crate::{
-	budget::unreadable_for_now, download::NoRoom, import_interrupted, maintenance::Fenced,
+	budget::unreadable_for_now,
+	database::{Cause, Fenced},
+	download::NoRoom,
+	import_interrupted,
 };
 use anyhow::Result;
 use chrono::NaiveDate;
@@ -57,12 +60,10 @@ fn out_of_resources(error: &anyhow::Error) -> bool {
 			|| cause
 				.downcast_ref::<io::Error>()
 				.is_some_and(|error| error.raw_os_error().is_some())
-			|| cause
-				.downcast_ref::<sqlx::Error>()
-				.and_then(sqlx::Error::as_database_error)
-				.and_then(sqlx::error::DatabaseError::code)
-				.is_some_and(|code| code.starts_with("53"))
-	})
+	}) || matches!(
+		Cause::of(error),
+		Some(Cause::OutOfResources | Cause::TooManyConnections)
+	)
 }
 
 /// Kept by the maintenance loop from one pass to the next.

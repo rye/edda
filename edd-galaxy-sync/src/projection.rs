@@ -1,6 +1,9 @@
 //! Merges the messages of the spool.
 use crate::{
-	Projected, eddn_status, keep_rejected, ledger_entry, patience::Patience, projection_db,
+	Projected,
+	database::{self, Connection},
+	eddn_status, keep_rejected, ledger_entry,
+	patience::Patience,
 };
 use anyhow::{Context, Result, ensure};
 use edd_eddn::{Quarantine, outcomes::Classification, retry::Step, spool::Message};
@@ -8,7 +11,6 @@ use edd_galaxy::write_timing::{Phase, record};
 use edd_galaxy_model::eddn;
 use edd_galaxy_store::{Outcome, Writer, is_ready};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
 use std::time::Instant;
 
 /// Messages in one merge into the typed tables. Dumps wait for it, and so does
@@ -22,10 +24,12 @@ pub(crate) struct Projection(Box<Writer>);
 
 impl Projection {
 	pub(crate) async fn open(url: Option<&str>) -> Result<Self> {
-		Ok(Self(Box::new(writer(projection_db(url).await?).await?)))
+		Ok(Self(Box::new(
+			writer(database::connect_asynchronous(url).await?).await?,
+		)))
 	}
 
-	pub(crate) fn connection(&mut self) -> &mut PgConnection {
+	pub(crate) fn connection(&mut self) -> &mut Connection {
 		self.0.connection()
 	}
 
@@ -53,7 +57,7 @@ impl Projection {
 }
 
 /// A writer to the typed tables, which must exist.
-pub(crate) async fn writer(mut db: PgConnection) -> Result<Writer> {
+pub(crate) async fn writer(mut db: Connection) -> Result<Writer> {
 	ensure!(
 		is_ready(&mut db).await?,
 		"the galaxy schema is not ready; run migrate"

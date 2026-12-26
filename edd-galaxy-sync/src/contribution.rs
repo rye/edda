@@ -3,7 +3,9 @@
 //! The checkpoint of an import keeps the numbers, so they are as durable as its
 //! position. docs/SPANSH-CONTRIBUTIONS.md explains the report.
 use crate::{
-	Artifact, Progress, eddn_status,
+	Artifact, Progress,
+	database::baseline,
+	eddn_status,
 	gaps::{Interruption, interruptions, read_log},
 	scope::Scope,
 	spansh_chain::{self, Generation},
@@ -122,11 +124,7 @@ impl Mark {
 
 	/// The dump itself has a position now.
 	pub(crate) async fn remove(self, writer: &mut Writer) -> Result<()> {
-		sqlx::query("DELETE FROM galaxy.source_position WHERE source = $1")
-			.bind(self.source)
-			.execute(writer.connection())
-			.await?;
-		Ok(())
+		baseline::forget_position(writer.connection(), &self.source).await
 	}
 }
 

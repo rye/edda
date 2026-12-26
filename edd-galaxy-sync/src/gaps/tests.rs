@@ -1,5 +1,9 @@
 use super::*;
-use std::io::{Read, Write};
+use sqlx::PgConnection;
+use std::{
+	collections::HashSet,
+	io::{Read, Write},
+};
 
 fn instant(value: &str) -> DateTime<Utc> {
 	value.parse().unwrap()
@@ -713,7 +717,7 @@ fn blamed(error: anyhow::Error) -> bool {
 fn only_a_failure_of_an_archive_costs_a_day_its_turn() {
 	assert!(blamed(anyhow::anyhow!("metadata HTTP 503")));
 	assert!(!blamed(ImportInterrupted.into()));
-	assert!(!blamed(maintenance::Fenced.into()));
+	assert!(!blamed(database::Fenced.into()));
 	assert!(!blamed(download::NoRoom("disk reserve reached").into()));
 	assert!(!blamed(
 		anyhow::anyhow!("no room").context("RESOURCE STOP: storage budget")

@@ -1,4 +1,7 @@
-use crate::{db, scope};
+use crate::{
+	database::{self, sizes},
+	scope,
+};
 use anyhow::{Result, ensure};
 use edd_galaxy::storage_limit::StorageLimit;
 use serde_json::json;
@@ -28,10 +31,7 @@ pub(super) async fn run(args: &Args, root: &Path, database_url: Option<&str>) ->
 		json!({"physical_memory_bytes":memory,"linux_meminfo":fs::read_to_string("/proc/meminfo").ok(),"measured_at":chrono::Utc::now()})
 	);
 	if database_url.is_some() {
-		let mut connection = db(database_url).await?;
-		let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
-			.fetch_one(&mut connection)
-			.await?;
+		let bytes = sizes::database(&mut database::connect(database_url).await?).await?;
 		println!("{}", json!({"postgres_database_bytes":bytes}));
 	}
 

@@ -1,16 +1,17 @@
+use super::Connection;
 use anyhow::{Result, ensure};
-use sqlx::{Connection, PgConnection};
+use sqlx::Connection as _;
 use std::fmt;
 use uuid::Uuid;
 
 // Shared by writer transactions and acquired exclusively for takeover. Renewal
 // touches only the lease row and can proceed during a long writer transaction.
 const FENCE_LOCK: i64 = 3_671_360_052;
-pub(super) const TTL: i64 = 60;
+pub(crate) const TTL: i64 = 60;
 
 /// The lease expired or another holder replaced it. Renewal cannot recover.
 #[derive(Debug)]
-pub(super) struct Lost;
+pub(crate) struct Lost;
 
 impl fmt::Display for Lost {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -39,7 +40,7 @@ pub(crate) struct Fence {
 }
 
 impl Fence {
-	pub(crate) async fn acquire(db: &mut PgConnection, host: &str) -> Result<Option<Self>> {
+	pub(crate) async fn acquire(db: &mut Connection, host: &str) -> Result<Option<Self>> {
 		let mut tx = db.begin().await?;
 		let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
 			.bind(FENCE_LOCK)
@@ -67,7 +68,7 @@ impl Fence {
 		Ok(token.map(|token| Self { holder, token }))
 	}
 
-	pub(super) async fn renew(&self, db: &mut PgConnection) -> Result<()> {
+	pub(crate) async fn renew(&self, db: &mut Connection) -> Result<()> {
 		let changed = sqlx::query(
 			"UPDATE edda_galaxy.maintenance_lease SET expires_at = clock_timestamp() + make_interval(secs => $3::bigint::float8)
 			WHERE holder = $1 AND fencing_token = $2 AND expires_at > clock_timestamp()",
@@ -84,7 +85,7 @@ impl Fence {
 		}
 	}
 
-	pub(super) async fn release(&self, db: &mut PgConnection) -> Result<()> {
+	pub(crate) async fn release(&self, db: &mut Connection) -> Result<()> {
 		let mut tx = db.begin().await?;
 		let released = sqlx::query("UPDATE edda_galaxy.maintenance_lease SET expires_at = clock_timestamp() WHERE holder = $1 AND fencing_token = $2")
 			.bind(self.holder)
@@ -107,7 +108,7 @@ impl Fence {
 
 	/// Uses a separate read after taking the advisory lock so READ COMMITTED
 	/// sees any takeover that completed while the transaction was waiting.
-	pub(crate) async fn check(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<()> {
+	pub(super) async fn check(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<()> {
 		sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
 			.execute(&mut **tx)
 			.await?;
@@ -133,53 +134,4 @@ impl Fence {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-	use super::*;
-	use edd_test_support::IsolatedPostgres;
-
-	#[tokio::test]
-	#[ignore = "explicit isolated PostgreSQL lease fixture"]
-	async fn expiry_takeover_rejects_stale_writers() -> Result<()> {
-		let pg = IsolatedPostgres::start().await?;
-		let database = pg.create_database().await?;
-		let mut first = database.connect().await?;
-		let mut second = database.connect().await?;
-		edd_galaxy::migrate(&mut first).await?;
-		let former = Fence::acquire(&mut first, "fixture-first").await?.unwrap();
-		assert!(
-			Fence::acquire(&mut second, "fixture-second")
-				.await?
-				.is_none()
-		);
-		former.renew(&mut second).await?;
-
-		let mut writing = first.begin().await?;
-		former.check(&mut writing).await?;
-		sqlx::query(
-			"UPDATE edda_galaxy.maintenance_lease SET expires_at = clock_timestamp() - interval '1 second'",
-		)
-		.execute(&mut second)
-		.await?;
-		assert!(
-			Fence::acquire(&mut second, "fixture-second")
-				.await?
-				.is_none()
-		);
-		writing.commit().await?;
-		drop(first);
-
-		let current = Fence::acquire(&mut second, "fixture-second")
-			.await?
-			.unwrap();
-		assert!(current.token > former.token);
-		let mut stale = database.connect().await?;
-		let mut write = stale.begin().await?;
-		let error = former.check(&mut write).await.unwrap_err();
-		assert!(error.to_string().contains("fencing check failed"));
-		write.rollback().await?;
-		let mut write = second.begin().await?;
-		current.check(&mut write).await?;
-		write.commit().await?;
-		Ok(())
-	}
-}
+mod tests;

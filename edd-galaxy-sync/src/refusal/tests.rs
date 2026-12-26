@@ -1,8 +1,8 @@
 use super::*;
 use crate::{
-	Ledger, checkpoint,
+	Ledger, checkpoint, database,
 	patience::Patience,
-	projection_db, retry_rejected, spool, storage,
+	retry_rejected, spool, storage,
 	typed_tests::{Fixture, envelope, jump},
 };
 use anyhow::Result;
@@ -273,7 +273,7 @@ async fn the_ack_waits_for_the_end_of_a_run_of_refusals() -> Result<()> {
 	}
 	let mut pg = IsolatedPostgres::start().await?;
 	let fixture = Fixture::start(&pg).await?;
-	let mut db = projection_db(Some(&fixture.url)).await?;
+	let mut db = database::connect_asynchronous(Some(&fixture.url)).await?;
 	let policy = checkpoint::Policy {
 		records: 1,
 		interval: Duration::from_secs(3_600),

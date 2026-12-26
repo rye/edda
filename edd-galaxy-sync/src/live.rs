@@ -1,7 +1,7 @@
 //! The live side of `maintain` for the typed tables: it merges the messages of
 //! the spool, acknowledges them, and thins old history.
 use crate::{
-	Patience, ResourceGuard, checkpoint, is_final, projection_db, retention, worker, write_timing,
+	Patience, ResourceGuard, checkpoint, database, is_final, retention, worker, write_timing,
 };
 use anyhow::Result;
 use edd_eddn::retry::DEFAULT_PATIENCE_SECONDS;
@@ -147,7 +147,7 @@ async fn messages(
 
 /// Thins the history of days that are long over, soon after another one is.
 async fn thin(url: Option<&str>, once: bool) -> Result<()> {
-	let mut db = projection_db(url).await?;
+	let mut db = database::connect_asynchronous(url).await?;
 	loop {
 		let deleted = thin_history(&mut db, DAYS_KEPT).await?;
 		if deleted > 0 {

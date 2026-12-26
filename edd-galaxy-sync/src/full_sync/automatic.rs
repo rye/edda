@@ -2,15 +2,18 @@
 //! keep half of the binding, so an unrelated store cannot inherit batch numbers.
 use super::{Input, PIN, Pin, check_budget, prepare};
 use crate::{
-	Artifact, ImportInterrupted, ResourceGuard, atomic, configure_scope, download, init, load,
-	lock, maintenance, spansh_chain, spool, storage,
+	Artifact, ImportInterrupted, ResourceGuard, atomic, configure_scope,
+	database::{
+		Connection,
+		baseline::{self as stored, Creation},
+	},
+	download, init, load, lock, maintenance, spansh_chain, spool, storage,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use edd_galaxy_store::{Disk, baseline as store};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, PgConnection};
 use std::{fs, io, path::Path, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -35,16 +38,14 @@ impl Verified {
 }
 
 pub(super) async fn pin_source(
-	db: &mut PgConnection,
+	db: &mut Connection,
 	root: &Path,
 	settings: &maintenance::Settings,
 	intake: String,
 ) -> Result<Pin> {
 	let path = root.join(STREAM_PIN);
 	let pending = root.join(PENDING);
-	let schema: bool = sqlx::query_scalar("SELECT to_regnamespace('galaxy') IS NOT NULL")
-		.fetch_one(&mut *db)
-		.await?;
+	let schema = stored::exists(db).await?;
 	// Streaming starts only after the claim commits and the pin is promoted.
 	// A pending pin without a schema therefore has no batches to recover.
 	let committed = path.try_exists()?;
@@ -89,22 +90,17 @@ pub(super) async fn pin_source(
 		settings.allow_loopback_http,
 	)
 	.await?;
-	let mut tx = db.begin().await?;
-	edd_galaxy_store::create_tables(&mut tx).await?;
-	let created_at =
-		sqlx::query_scalar("SELECT applied_at FROM galaxy.migration WHERE version = 69")
-			.fetch_one(&mut *tx)
-			.await?;
+	let mut creation = Creation::start(db).await?;
 	let pin = Pin {
 		id: Uuid::new_v4(),
 		intake,
 		manifest,
 		verified_batches: 0,
-		created_at,
+		created_at: creation.created_at(),
 	};
-	store::bind(&mut tx, &pin.identity()?, true).await?;
+	creation.bind(&pin.identity()?).await?;
 	atomic(&pending, &pin)?;
-	tx.commit().await?;
+	creation.commit().await?;
 	fs::rename(pending, path)?;
 	storage::sync_dir(root)?;
 	Ok(pin)
@@ -119,7 +115,7 @@ impl Drop for Cancel {
 }
 
 async fn stream(
-	db: &mut PgConnection,
+	db: &mut Connection,
 	pin: &Pin,
 	guard: &ResourceGuard,
 	url: &str,
@@ -159,8 +155,7 @@ async fn stream(
 		tokio::select! {
 			result = &mut work => break result??,
 			() = tokio::time::sleep(Duration::from_secs(30)) => {
-				let batches: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.progress WHERE task = 'load'")
-					.fetch_one(&mut *db).await?;
+				let batches = stored::batches(db).await?;
 				eprintln!("Full sync: {batches} batches committed");
 			}
 		}
@@ -182,7 +177,7 @@ async fn stream(
 }
 
 pub(super) async fn baseline(
-	db: &mut PgConnection,
+	db: &mut Connection,
 	guard: &ResourceGuard,
 	url: &str,
 	settings: &maintenance::Settings,
@@ -191,11 +186,7 @@ pub(super) async fn baseline(
 	let root = &guard.root;
 	let pin = pin_source(db, root, settings, intake).await?;
 	let path = root.join(RECEIPT);
-	let sealed: Option<(String, i64)> = sqlx::query_as(
-		"SELECT task, step FROM galaxy.progress WHERE task LIKE 'verified-stream %' LIMIT 1",
-	)
-	.fetch_optional(&mut *db)
-	.await?;
+	let sealed = stored::sealed_stream(db).await?;
 	let verified = if let Some((task, step)) = sealed {
 		let receipt: Verified =
 			load(&path).context("restore the matching verified stream receipt")?;

@@ -3,14 +3,20 @@
 pub(crate) mod cycle;
 
 use crate::{
-	MonthMode, ResourceGuard, atomic,
 	database::{self, Connection, Fence, Lost, TTL, maintenance as stored},
-	gaps, is_clean_import_stop, live, lock, parser, performance, reporting, scope, spansh_chain,
-	spool,
+	gaps,
+	guard::ResourceGuard,
+	interrupt::is_clean_import_stop,
+	live, parser, performance, reporting, scope,
+	spansh_chain::{self, MonthMode},
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use cycle::{MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_snapshot};
+use edd_eddn::{
+	spool,
+	storage::{atomic, lock},
+};
 use futures_util::FutureExt;
 use serde::Deserialize;
 use serde_json::Value;
@@ -360,7 +366,7 @@ async fn run_with_messages(
 			signal = &mut shutdown => {
 				live.stop().await?;
 				signal?;
-				return Err(crate::ImportInterrupted.into());
+				return Err(crate::interrupt::ImportInterrupted.into());
 			}
 			result = live.ended() => result?,
 		}
@@ -572,7 +578,7 @@ fn cycle_error(state: &Value) -> Option<String> {
 pub(crate) async fn artifact_status(
 	url: Option<&str>,
 	fence: Option<&Fence>,
-	artifact: &crate::Artifact,
+	artifact: &crate::download::Artifact,
 	phase: &str,
 	ordinal: Option<u64>,
 ) -> Result<()> {

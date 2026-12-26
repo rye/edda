@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-	configure_scope, init, reporting,
+	init, reporting,
+	scope::configure_scope,
 	typed_tests::{address, jump, record, serve},
 };
 use clap::Parser;
@@ -39,10 +40,12 @@ fn handoff_requires_an_explicit_positive_count() {
 		vec!["--verified-batches", "0"],
 		vec!["--verified-batches", "-1"],
 	] {
-		assert!(crate::Cli::try_parse_from(["galaxy", "handoff"].into_iter().chain(args)).is_err());
+		assert!(
+			crate::cli::Cli::try_parse_from(["galaxy", "handoff"].into_iter().chain(args)).is_err()
+		);
 	}
 	assert!(
-		crate::Cli::try_parse_from(["galaxy", "handoff", "--verified-batches", "1", "--once"])
+		crate::cli::Cli::try_parse_from(["galaxy", "handoff", "--verified-batches", "1", "--once"])
 			.is_ok()
 	);
 }
@@ -53,7 +56,7 @@ fn archive_recovery_is_off_unless_it_is_asked_for() {
 	assert!(!maintenance::Settings::default().fill_gaps);
 	let parse = |arguments: &[&str]| -> bool {
 		let input = ["galaxy"].iter().chain(arguments);
-		match crate::Cli::try_parse_from(input).unwrap().command {
+		match crate::cli::Cli::try_parse_from(input).unwrap().command {
 			Command::Maintain { fill_gaps, .. }
 			| Command::Handoff { fill_gaps, .. }
 			| Command::FullSync { fill_gaps } => fill_gaps,
@@ -411,10 +414,10 @@ async fn stopping_capture_preserves_drain_and_the_original_error() -> Result<()>
 	automatic::stopped(&mut rx).await?;
 	assert!(automatic::stopped(&mut rx).now_or_never().is_none());
 	let error = automatic::setup_failure(
-		crate::ImportInterrupted.into(),
+		crate::interrupt::ImportInterrupted.into(),
 		Err(anyhow::anyhow!("secondary drain failure")),
 	);
-	assert!(error.is::<crate::ImportInterrupted>());
+	assert!(error.is::<crate::interrupt::ImportInterrupted>());
 	Ok(())
 }
 

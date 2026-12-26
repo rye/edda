@@ -1,4 +1,4 @@
-use crate::guarded_listen;
+use crate::capture::guarded_listen;
 use anyhow::{Context, Result};
 use clap::{ArgMatches, parser::ValueSource};
 use edd_eddn::retry;

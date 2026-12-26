@@ -1,21 +1,22 @@
 //! Merges dumps and archives into the typed tables, in bounded parts. Live
 //! messages go first between two parts.
 use crate::{
-	ArchiveImport, Artifact, CountedInput, InterruptibleInput, Progress, ResourceGuard,
-	archive_family, budget, check_import_interrupt, checkpoint,
+	archives::archive_family,
+	budget, checkpoint,
 	contribution::{self, Mark, Measurement},
 	database::{Connection, worker_status},
-	decode,
-	download::VerifiedArtifact,
+	download::{Artifact, VerifiedArtifact},
+	guard::ResourceGuard,
+	import::{ArchiveImport, Progress, timed_checkpoint},
+	input::{CountedInput, InterruptibleInput, decode},
+	interrupt::check_import_interrupt,
 	observations::Observations,
 	parser,
 	projection::classify,
 	reporting, spansh_chain,
-	storage::atomic,
-	timed_checkpoint,
 };
 use anyhow::{Result, ensure};
-use edd_eddn::outcomes::Classification;
+use edd_eddn::{outcomes::Classification, storage::atomic};
 use edd_galaxy::{
 	storage_limit::StorageLimit,
 	write_timing::{Phase, record},

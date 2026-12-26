@@ -9,24 +9,26 @@ mod format;
 mod publication;
 mod scratch;
 use crate::{
-	ImportInterrupted, ResourceGuard,
 	database::{
 		self, Cause, Connection,
 		tiles::{self as stored, ScannedSystem},
 	},
-	explorer_coverage, finish_import, import_signals,
+	explorer_coverage,
+	guard::ResourceGuard,
+	interrupt::{ImportInterrupted, finish_import, import_signals},
 };
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use clap::{Args as ClapArgs, Subcommand};
 use edd_eddn::storage::{load, lock};
-use edd_galaxy::explorer::v2;
-use edd_galaxy::explorer::{
-	self, AgeEdges, CellSum, Encoded, FORMAT, Fine, LEAF_RECORD_BYTES, Manifest, PARTITION_LEVEL,
-	PARTITIONS, Pyramid, SUMMARY_RECORD_BYTES, ScanStats, Summary, System, TileCounts, TileId,
-	UNKNOWN_DAY, YRange, coarsen, day_number,
+use edd_galaxy::{
+	explorer::{
+		self, AgeEdges, CellSum, Encoded, FORMAT, Fine, LEAF_RECORD_BYTES, Manifest,
+		PARTITION_LEVEL, PARTITIONS, Pyramid, SUMMARY_RECORD_BYTES, ScanStats, Summary, System,
+		TileCounts, TileId, UNKNOWN_DAY, YRange, coarsen, day_number, v2,
+	},
+	storage_limit::check_space,
 };
-use edd_galaxy::storage_limit::check_space;
 use format::{Cells, Format};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

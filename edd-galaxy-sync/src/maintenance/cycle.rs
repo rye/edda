@@ -1,11 +1,17 @@
 use crate::{
-	Artifact, BOOTSTRAP_PIN, ImportInterrupted, ImportMode, MonthMode, Progress, ResourceGuard,
-	atomic, download, import_hold, import_with_shutdown, is_clean_import_stop, load,
-	load_month_pin, lock, retirement, scope, spansh_chain, storage,
+	download::{self, Artifact},
+	guard::ResourceGuard,
+	import::{ImportMode, Progress, import_with_shutdown},
+	import_hold,
+	interrupt::{ImportInterrupted, is_clean_import_stop},
+	month_pin::{BOOTSTRAP_PIN, load_month_pin},
+	retirement, scope,
+	spansh_chain::{self, MonthMode},
 };
 #[cfg(test)]
-use crate::{configure_scope, init};
+use crate::{init, scope::configure_scope};
 use anyhow::{Result, ensure};
+use edd_eddn::storage::{self, atomic, load, lock};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 

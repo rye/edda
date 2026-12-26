@@ -532,7 +532,7 @@ async fn signal_child(url: &str, scratch: &Path) -> Result<()> {
 		action: Action::Build(build),
 	};
 	match run(&args, root, Some(url), &guard).await {
-		Err(error) if crate::import_interrupted(&error) => std::process::exit(130),
+		Err(error) if crate::interrupt::import_interrupted(&error) => std::process::exit(130),
 		Err(error) => Err(error),
 		Ok(()) => std::process::exit(0),
 	}
@@ -1473,13 +1473,13 @@ async fn explorer_height_resume_publish_and_rollback() -> Result<()> {
 fn default_format_and_explicit_release_arguments() -> Result<()> {
 	use clap::Parser;
 	let parse = |args: &[&str]| {
-		crate::Cli::try_parse_from(
+		crate::cli::Cli::try_parse_from(
 			["sync", "explorer-tiles", "build"]
 				.into_iter()
 				.chain(args.iter().copied()),
 		)
 	};
-	let crate::Command::ExplorerTiles(Args {
+	let crate::cli::Command::ExplorerTiles(Args {
 		action: Action::Build(defaults),
 	}) = parse(&[])?.command
 	else {

@@ -1,6 +1,7 @@
 //! What a root collects. The galaxy tables hold the whole galaxy, so there is
 //! one choice. The file keeps roots apart that once were limited to a region.
 use anyhow::{Context, Result};
+use edd_eddn::storage::lock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -43,7 +44,7 @@ impl Scope {
 	pub(crate) const ALL: Self = Self { all: true };
 
 	pub(crate) fn load(root: &Path) -> Result<Self> {
-		crate::storage::load(&root.join(FILE)).context("run configure-scope --all first")
+		edd_eddn::storage::load(&root.join(FILE)).context("run configure-scope --all first")
 	}
 	pub(crate) fn load_optional(root: &Path) -> Result<Option<Self>> {
 		if root.join(FILE).try_exists()? {
@@ -52,7 +53,7 @@ impl Scope {
 		Ok(None)
 	}
 	pub(crate) fn save(&self, root: &Path) -> Result<()> {
-		crate::storage::atomic(&root.join(FILE), self)
+		edd_eddn::storage::atomic(&root.join(FILE), self)
 	}
 	pub(crate) fn id(&self) -> String {
 		format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
@@ -65,9 +66,21 @@ impl Scope {
 	}
 }
 
+/// The scope of a root, which it gets now if it has none.
+pub(crate) fn configure_scope(root: &Path) -> Result<Scope> {
+	let _guard = lock(root, "scope.lock")?;
+	if let Some(stored) = Scope::load_optional(root)? {
+		return Ok(stored);
+	}
+	Scope::ALL.save(root)?;
+	Ok(Scope::ALL)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::cli::Cli;
+	use clap::Parser;
 
 	#[test]
 	fn a_root_collects_the_whole_galaxy() -> Result<()> {
@@ -100,6 +113,23 @@ mod tests {
 		assert!(error.contains("limited to a region"), "{error}");
 		std::fs::write(root.path().join(FILE), r#"{"all":false}"#)?;
 		assert!(Scope::load(root.path()).is_err());
+		Ok(())
+	}
+
+	#[test]
+	fn configure_scope_takes_only_the_whole_galaxy() -> Result<()> {
+		let parse = |arguments: &[&str]| {
+			Cli::try_parse_from([&["sync", "configure-scope"], arguments].concat())
+		};
+		assert!(parse(&[]).is_err());
+		assert!(parse(&["--all", "--half-extent-ly", "300"]).is_err());
+		parse(&["--all"])?;
+
+		let root = tempfile::tempdir()?;
+		for _ in 0..2 {
+			assert_eq!(configure_scope(root.path())?, Scope::ALL);
+			assert_eq!(Scope::load(root.path())?, Scope::ALL);
+		}
 		Ok(())
 	}
 }

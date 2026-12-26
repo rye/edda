@@ -121,7 +121,7 @@ test("3D keeps every clustered target number at its original offset", () => {
 		targets: Array.from({ length: 20 }, (_, i) => ({ position: camera.target, label: String(i + 1) })),
 		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
 	});
-	expect(labels).toEqual([["Sol", 202, 244], ...Array.from({ length: 20 }, (_, i) => [String(20 - i), 204, 244])]);
+	expect(labels).toEqual([["Sol", 202, 244], ...Array.from({ length: 20 }, (_, i): [string, number, number] => [String(20 - i), 204, 244])]);
 });
 
 test("collocated commander and selection keep separate labels at the phone edge", () => {

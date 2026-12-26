@@ -12,8 +12,16 @@ use edd_ingestion::{DetailTier, PreparedSource, Request};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
-use std::{process::Stdio, time::Duration};
-use tokio::process::{Child, Command};
+use std::{
+	io::{ErrorKind, Write},
+	os::{fd::OwnedFd, unix::net::UnixStream},
+	process::Stdio,
+	time::Duration,
+};
+use tokio::{
+	io::AsyncReadExt,
+	process::{Child, Command},
+};
 
 fn command(database: &str, name: &str, lease: u32) -> Command {
 	let mut command = Command::from(eddington::command("import-work"));
@@ -218,4 +226,74 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 		.await?;
 	ensure!(count == 2);
 	Ok(())
+}
+
+/// A socket whose peer cannot accept another byte until it is read.
+fn full_output() -> Result<(tokio::net::UnixStream, Stdio)> {
+	let (reader, mut writer) = UnixStream::pair()?;
+	writer.set_nonblocking(true)?;
+	for size in [4096, 1] {
+		loop {
+			match writer.write(&vec![b' '; size]) {
+				Ok(_) => {}
+				Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+				Err(error) => return Err(error.into()),
+			}
+		}
+	}
+	writer.set_nonblocking(false)?;
+	reader.set_nonblocking(true)?;
+	Ok((
+		tokio::net::UnixStream::from_std(reader)?,
+		OwnedFd::from(writer).into(),
+	))
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL and a real importer interrupted between two jobs"]
+async fn an_interrupt_between_two_jobs_stops_the_worker() -> Result<()> {
+	let mut database = TestDatabase::create().await?;
+	let roles = edd_runtime::RoleSet::with_prefix(database.name());
+	let login = format!("{}_importer_login", database.name());
+	let mut cleanup = roles.names();
+	cleanup.push(login.clone());
+	database.register_role_cleanup(cleanup)?;
+	let mut admin = database.connect().await?;
+	edd_runtime::migrate(&mut admin).await?;
+	let _resources = resources::ResourceFixture::install(&mut admin).await?;
+	edd_runtime::configure_roles(&mut admin, &roles).await?;
+	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
+
+	// The worker reports each outcome before it looks for the next job. Output
+	// that cannot be written holds it there.
+	let (mut output, stdout) = full_output()?;
+	let mut child = command(database.name(), "held-worker", 3)
+		.env("PGUSER", &login)
+		.stdout(stdout)
+		.spawn()?;
+	tokio::time::timeout(Duration::from_secs(10), async {
+		loop {
+			ensure!(child.try_wait()?.is_none(), "worker exited early");
+			let held: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname=current_database() AND application_name='edd-import-work' AND state='idle' AND clock_timestamp()-state_change>interval '500 milliseconds')")
+				.fetch_one(&mut admin)
+				.await?;
+			if held {
+				return Ok::<_, anyhow::Error>(());
+			}
+			tokio::time::sleep(Duration::from_millis(20)).await;
+		}
+	})
+	.await??;
+	edd_test_support::signal(child.id(), libc::SIGINT)?;
+	// The signal is delivered while the worker is still held.
+	tokio::time::sleep(Duration::from_millis(300)).await;
+	let mut report = String::new();
+	tokio::time::timeout(Duration::from_secs(8), output.read_to_string(&mut report)).await??;
+	let status = tokio::time::timeout(Duration::from_secs(8), child.wait()).await??;
+	ensure!(
+		status.success() && report.contains("shutdown"),
+		"worker did not stop for the interrupt: {}",
+		report.trim()
+	);
+	wait_backend_exit(&mut admin).await
 }

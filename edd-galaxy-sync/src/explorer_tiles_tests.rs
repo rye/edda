@@ -526,7 +526,8 @@ async fn signal_child(url: &str, scratch: &Path) -> Result<()> {
 		hosted: false,
 	};
 	let mut build = options();
-	build.delay_ms = 200;
+	// The scan reads six ranges, so these delays keep it running for ten seconds.
+	build.delay_ms = 2_000;
 	build.scratch = Some(scratch.into());
 	let args = Args {
 		action: Action::Build(build),
@@ -757,8 +758,8 @@ async fn explorer_tiles_build_resume_swap_and_prune() -> Result<()> {
 		ensure!(Instant::now() < deadline, "child build did not start");
 		tokio::time::sleep(Duration::from_millis(50)).await;
 	}
-	// A few 200 ms ranges into the scan.
-	tokio::time::sleep(Duration::from_millis(700)).await;
+	// The first range is read by now, and most of the scan's delays are left.
+	tokio::time::sleep(Duration::from_secs(2)).await;
 	ensure!(newest_ready(&mut db).await? == Some(2));
 	// SAFETY: signals a child process this test spawned and still owns.
 	ensure!(unsafe { libc::kill(i32::try_from(pid)?, libc::SIGTERM) } == 0);

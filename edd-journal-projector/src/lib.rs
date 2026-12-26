@@ -94,6 +94,10 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 				(1..=60).contains(&poll_seconds),
 				"poll interval must be 1–60 seconds"
 			);
+			// One listener for the whole loop, so that an interrupt during a pass
+			// ends the loop after it.
+			let interrupt = tokio::signal::ctrl_c();
+			tokio::pin!(interrupt);
 			loop {
 				let mut archive = ArchiveIndex::scan(&archive_dir, max_index_records)?;
 				let report =
@@ -103,7 +107,7 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 					break;
 				}
 				tokio::select! {
-					_ = tokio::signal::ctrl_c() => break,
+					_ = &mut interrupt => break,
 					() = tokio::time::sleep(Duration::from_secs(poll_seconds)) => {}
 				}
 			}

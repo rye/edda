@@ -92,6 +92,7 @@ allow_insecure_http = true
 collector_id = "example-collector"
 journal_dir = "path/to/journals"
 state_dir = "path/to/collector-state"
+# Not needed once the collector is paired with an account. See docs/ACCOUNTS.md.
 token_file = "path/to/collector.token"
 
 [edd-catalog-cli]

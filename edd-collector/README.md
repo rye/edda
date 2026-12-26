@@ -2,7 +2,9 @@
 
 The collector sends complete Elite Dangerous journal lines and the game's
 companion JSON files, such as market prices and cargo, to an Eddington server.
-It forwards journal lines unchanged and does not interpret game events.
+It forwards journal lines unchanged and does not interpret game events. A
+[paired](#pair-the-collector) collector also reads the name and the Frontier ID of the
+commander, to keep the journals of several commanders apart.
 
 The Windows package includes this file as `COLLECTOR.md`. Its upgrade steps need
 only the extracted package and an existing enrollment: no Rust, source checkout
@@ -156,6 +158,61 @@ arguments `collector --config "C:\full\path\collector.toml"`. The old
 standalone program did not take the word `collector`. Never enable both the old
 and new entries.
 
+## Pair the collector
+
+If the server has [accounts](https://github.com/rye/edda/blob/main/docs/ACCOUNTS.md),
+a signed-in user can approve the collector, which then gets a credential of its own
+instead of the shared token file.
+
+1. Stop the running collector.
+2. Ask for a code:
+
+   ```powershell
+   .\eddington.exe collector --config $Config --pair
+   ```
+
+   ```text
+   To pair this collector, open https://app.example.com/pair
+   and enter the code BCDF-GHJK
+   ```
+
+3. Open the page on any device, sign in, enter the code and approve the collector.
+   The program says `paired` and exits.
+4. Start the collector as usual, without `--pair`. You can remove `token_file` from
+   the configuration.
+
+A new collector needs no token file at all. If it has neither a token file nor a
+credential, it shows a code when it starts and goes on once it is approved.
+
+Pairing keeps the `collector_id`, the state directory, the position in every journal
+file and the lines that are not sent yet. Do the same to pair again after somebody
+has revoked the credential. Until then the collector stops with
+`the server no longer accepts this collector`, and loses nothing.
+
+**The credential** is the file `collector.credential` in the state directory, which
+only your user account can read. It is used instead of `token_file`. To go back to the
+token file, delete it. The collector then sends only the commander that the state
+directory belongs to.
+
+**Commanders.** The collector sends each commander's lines to that commander only. A
+commander that the server doesn't have yet waits:
+
+```text
+commander Jameson (F1234567) is new; its journal stays here until you accept it at https://app.example.com/account
+```
+
+Its lines stay in the game's journal files, so don't delete those. The state directory
+belongs to the commander with most of the lines that were sent before. Every other one
+has a state directory of its own, `commanders\FRONTIER_ID` inside it, which is what
+`collector-admin` needs for that commander. If one commander fails, the others go on.
+
+Files that name no commander stay in the journal folder and are not sent. That
+happens if the game closed in its main menu. Journals from before 2018 have a name but no
+Frontier ID. They are sent if a later file has the same name with an ID.
+
+An old collector program doesn't know about commanders. Do not start one again after
+pairing if several commanders share the journal folder: it would mix them.
+
 ## Check acknowledgements
 
 The collector removes a line from its queue only after the server confirms it:
@@ -185,6 +242,9 @@ server refuses, and loses the unsent lines. Do not edit snapshots or change
 | Message | What to do |
 | --- | --- |
 | `401` | The server does not accept the token. Check `token_file` with the server operator. |
+| `the server no longer accepts this collector` | It was revoked, or whoever approved it lost access. [Pair it again](#pair-the-collector). |
+| `this server has no accounts` | Only a server with accounts can pair a collector. Use `token_file`. |
+| `its journal belongs to another paired collector` | This state directory is a copy, or was paired under another ID. Ask the server operator. |
 | `403` | The server expects another collector ID. Check `server` and `collector_id` against the saved status. |
 | `409` | The server is enrolled with another stream. Check that `server` and `state_dir` are the original ones. |
 | `state directory belongs to another collector ID` | `collector_id` or `state_dir` is wrong. Use the saved values. |
@@ -313,6 +373,8 @@ files and the environment, so every required setting must be an option.
   for a rejection report. Lines are limited to 1 MiB and batches to 4 MiB. When
   the queue is full, capture waits. An oversized or non-UTF-8 line stops the
   collector with an error; nothing is skipped or cut.
+- **Order.** Journal files are read from the oldest to the newest. That includes files
+  from before 2022, whose names have another form.
 - **Credentials.** The token must be a regular file of at most 4096 bytes, not a
   symbolic link. Keep it and its folder private.
 - **Certificates.** `ca_file` adds a private authority for this program only. It

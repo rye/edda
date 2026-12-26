@@ -15,7 +15,7 @@ do not belong to accounts ([several commanders](COMMANDERS.md)). Give accounts o
 | `POST /v1/dashboard/maintenance`, and sending links to people | A session of an administrator |
 | `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session, or the reader token, which the MCP server sends |
 | `/v1/commander/…`, `/v1/galaxy/search/…` and other tool routes | The reader token, as before |
-| Collector uploads | The collector token, as before |
+| Collector uploads | The collector token, as before, or the credential of a [paired collector](#pair-a-collector) |
 
 The reader token no longer opens the dashboard. A dashboard server that was started
 without accounts asks the API whether it has them, and then refuses its dashboard
@@ -120,6 +120,44 @@ account is recovered. After a change of address, the old address gets one.
 A message that can't be sent is only noted in the API's log. `eddington accounts history`
 shows every change.
 
+## Pair a collector
+
+A collector that isn't paired uploads with a token file, whose token the API's
+settings name. A paired one has a credential of its own, which it gets when a
+signed-in user approves it. Nobody has to copy a token, and each collector can be
+revoked alone. Both kinds work at the same time.
+
+1. On the gaming PC, stop the collector and run
+   `eddington collector --pair` with its usual `--config`. The
+   [collector guide](../edd-collector/README.md#pair-the-collector) has the details. It
+   shows the address of the page `/pair` and a code.
+2. Open that page, sign in and enter the code. Check that the page names your
+   collector, then approve it with your passkey. Approve only a collector that you
+   have just started yourself: whoever sends you a code gets the credential.
+3. Start the collector as usual. If its journal is already on the server, it goes on
+   where it stopped. Otherwise it waits until you add its commander on the **Account**
+   page, under **Collectors**.
+
+A code works once, for ten minutes, and at most 64 collectors can wait at a time. An
+account that enters ten wrong codes has to wait ten minutes. The codes are kept in
+memory, so after a restart of the API a waiting collector needs a new one.
+
+| | |
+| --- | --- |
+| What the credential allows | Uploading for the collector's own commanders. It reads nothing. |
+| Who can revoke it, and add its commanders | Whoever approved it, and administrators |
+| When it ends | When it is revoked, when the collector is paired again, and while the account that approved it is disabled |
+| What revoking keeps | The commanders, their history, and everything that the collector has not sent yet |
+
+Approving a collector doesn't make anyone the owner of its commanders. The name and
+the Frontier ID come from the journal, which anyone can edit, so they prove nothing.
+The same Frontier ID from another collector is another commander with its own
+history. A collector that somebody else approved can be paired again only by that
+person or by an administrator.
+
+[Several commanders](COMMANDERS.md#commanders-of-a-paired-collector) says what the
+server does with a commander that you add.
+
 ## Move to another domain
 
 Passkeys belong to a domain, so a new sign-in domain needs new passkeys. While both
@@ -144,6 +182,7 @@ Only a change of `domain` needs this. A new `origin` on the same `domain` doesn'
    creates a passkey there. Then they sign in with it. Everything else about the
    account stays the same.
 5. **People** on the **Account** page shows administrators who has not moved yet.
+   Paired collectors need nothing, unless the address of the API changes too.
 6. Remove the `earlier` line and restart. The old passkeys and their sessions stop
    working. Whoever did not move needs a recovery link.
 
@@ -188,8 +227,9 @@ its own galaxy data.
 ## What is stored
 
 The schema `edd_account` holds names, email addresses, public keys and the browser
-name of each session, and a history of changes. Private keys never leave the user's device. Session and link
-tokens are stored as SHA-256 hashes, so a copy of the database does not let anyone
+name of each session, and a history of changes. It also has the name of each paired collector, with the names
+and Frontier IDs of its commanders. Private keys never leave the user's device. Session, link
+and collector tokens are stored as SHA-256 hashes, so a copy of the database does not let anyone
 sign in. Include this database in backups: without it, everyone needs a new link.
 
 The checks of passkey answers come from the
@@ -204,4 +244,5 @@ fingerprint or a device PIN, is always required.
 | This browser cannot use passkeys here | The page is not on HTTPS, or the browser is too old |
 | This passkey was not accepted | The passkey was removed, belongs to a disabled account or was made for another domain |
 | The email could not be sent | The API's log has a line with `account_mail_error` and the cause |
+| No collector is waiting with this code | The code is wrong, was used, or is older than ten minutes. Start pairing again on the PC. |
 | Accounts are unavailable right now | The API can't reach the accounts database. Its log has the cause. |

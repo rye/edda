@@ -2,7 +2,7 @@ import { parse } from "../coverage-days";
 import { duration, FEED_STALE_SECONDS, verdictLabels, WORKER_STALE_SECONDS, type Assessment, type Verdict } from "../eddn-health";
 import { readOutcomes, summarize } from "../eddn-outcomes";
 import { statusLabel, time, type EddnWorker, type ImportFeed, type MaintenanceStatus } from "../feeds";
-import { dayNames, daysIn, lastCutoff } from "../coverage-days";
+import { dayNames, daysIn, lastCutoff, timeName } from "../coverage-days";
 import { buildTimeline } from "../timeline-data";
 
 /** A check starts as soon as it is due, so a later one means that the worker may have stopped. */
@@ -146,8 +146,8 @@ function brokenChain(status: MaintenanceStatus, error: string | undefined, curre
 	const [from, until] = [parse(broken?.previous_end ?? status.chain_state?.chain?.covered_until), parse(broken?.month_start)];
 	const gap = empty ? "No starting point has been imported yet, so there is no gap to measure."
 		: from !== undefined && until !== undefined && until > from
-			? `Estimated gap: ${time(from / 1000)} to ${time(until / 1000)}, ${duration((until - from) / 1000)}.`
-		: from !== undefined ? `Covered until ${time(from / 1000)}. The end of the gap is not reported.` : "The bounds of the gap are not reported.";
+			? `Estimated gap: ${dayNames(daysIn([[from, until]]))}, from ${timeName(from)} to ${timeName(until)}.`
+		: from !== undefined ? `Covered until ${timeName(from)}. The end of the gap is not reported.` : "The bounds of the gap are not reported.";
 	const details = [
 		empty ? "Rolling updates need imported data to continue from."
 			: "No available update connects to the imported data, so scheduled updates cannot continue the coverage.",
@@ -189,7 +189,7 @@ export function spanshAlerts(imports: ImportFeed | undefined, current = true): A
 	if (gaps.length) {
 		const days = daysIn(gaps.map(({ start, end }) => [start, end]));
 		add("gaps", "warning", `${days.length === 1 ? "1 day is" : `${days.length} days are`} missing: ${dayNames(days)}`,
-			gaps.map(({ start, end }) => `${time(start / 1000)} to ${time(end / 1000)}, ${duration((end - start) / 1000)}`), "coverage");
+			gaps.map(({ start, end }) => `${timeName(start)} to ${timeName(end)}, ${duration((end - start) / 1000)}`), "coverage");
 	}
 	// The alert about a broken chain already gives the error.
 	const error = broken ? undefined : spansh;

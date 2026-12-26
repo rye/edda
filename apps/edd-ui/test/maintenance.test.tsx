@@ -181,7 +181,7 @@ describe("Spansh alerts", () => {
 		const [alert, archives, ...rest] = alerts(broken(rebootstrap, { last_error: `${brokenError()}; archive recovery: synthetic` }));
 		expect(rest).toEqual([]);
 		expect(alert).toMatchObject({ id: "chain", level: "urgent", title: "Spansh coverage is broken", links: ["coverage", "backfill"] });
-		expect(alert.details.at(-1)).toBe("Estimated gap: 2025-11-20 00:00:00 UTC to 2025-11-23 00:00:00 UTC, 3 days.");
+		expect(alert.details.at(-1)).toBe("Estimated gap: Nov 20 to 23, from Nov 20, 00:00 UTC to Nov 23, 00:00 UTC.");
 		expect(alert.command?.text).toBe(`eddington galaxy --root "$SYNC_ROOT" ${rebootstrap}`);
 		expect(alert.command?.steps[0]).toContain("On the host that runs the scheduled Spansh worker, stop that worker.");
 		expect(alert.command?.steps[1]).toContain("template");
@@ -218,7 +218,7 @@ describe("Spansh alerts", () => {
 				const found = alerts(status({ phase, next_poll: null, last_error: brokenError(), chain_state }));
 				expect(ids(found)).toEqual(["warning chain"]);
 				expect(found[0].title).toContain("as of the last finished check");
-				expect(found[0].details.join()).toContain("Covered until 2025-11-20 00:00:00 UTC");
+				expect(found[0].details.join()).toContain("Covered until Nov 20, 00:00 UTC");
 				expect(found[0].command).toBeUndefined();
 			}
 		}
@@ -250,7 +250,7 @@ describe("Spansh alerts", () => {
 		} }));
 		expect(ids(found)).toEqual(["urgent chain", "warning gaps", "warning stopped"]);
 		expect(found[0].command).toBeDefined();
-		expect(found[1].details).toEqual(["2025-10-01 00:00:00 UTC to 2025-10-03 00:00:00 UTC, 2 days"]);
+		expect(found[1].details).toEqual(["Oct 1, 00:00 UTC to Oct 3, 00:00 UTC, 2 days"]);
 		expect(found[2].details).toEqual(["No worker holds the schedule. Follow the recovery steps before you start it again."]);
 	});
 
@@ -275,7 +275,7 @@ describe("Spansh alerts", () => {
 		const gap = { from: "2025-12-01T00:00:00Z", until: "2025-12-03T00:00:00Z" };
 		const chain = { baseline_status: "anchored", gaps: [gap] };
 		expect(alerts(status({ chain_state: { chain } })))
-			.toMatchObject([{ id: "gaps", links: ["coverage", "backfill"], details: ["2025-12-01 00:00:00 UTC to 2025-12-03 00:00:00 UTC, 2 days"] }]);
+			.toMatchObject([{ id: "gaps", links: ["coverage", "backfill"], details: ["Dec 1, 00:00 UTC to Dec 3, 00:00 UTC, 2 days"] }]);
 		expect(alerts(status({ chain_state: { chain, accepted_gaps: [{ start: gap.from, end: gap.until }] } }))).toEqual([]);
 	});
 

@@ -9,6 +9,8 @@
 pub enum Reader {
 	/// [`crate::Situation::location`].
 	Location,
+	/// [`crate::commander_profile::Profile`].
+	Profile,
 	/// [`crate::Materials`], the only reader whose result depends
 	/// on which kinds the parser version recognizes.
 	Materials,
@@ -50,6 +52,7 @@ impl Reader {
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::Location => "location",
+			Self::Profile => "profile",
 			Self::Materials => "materials",
 			Self::Exploration => "exploration",
 			Self::BodyContext => "body context",
@@ -188,6 +191,10 @@ const COMMUNITY_GOALS: Gap = gap(
 const CLAIMS: Gap = gap("Which systems have I claimed for colonization?", &[]);
 const DELIVERIES: Gap = gap("How much have I delivered to each depot?", &[]);
 const FOOTFALL: Gap = gap("Which bodies have I walked on?", &[]);
+const STATISTICS: Gap = gap(
+	"What are my lifetime on-foot, smuggling, Thargoid, crime, passenger, rescue, engineering, material trading and crew totals?",
+	&[],
+);
 const CARRIER: Gap = gap("Is a fleet carrier jump pending, and to where?", &[]);
 
 const RUNNING_COST: &str = "Service cost; only a full credit ledger would need it.";
@@ -267,8 +274,8 @@ impl JournalEvent {
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
 	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, Exploration, Location,
-	Materials, Missions, OwnedShips, Powerplay, Ranks, Routes, SystemSurvey, TechnologyBrokers,
-	UnsoldData,
+	Materials, Missions, OwnedShips, Powerplay, Profile, Ranks, Routes, SystemSurvey,
+	TechnologyBrokers, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -324,6 +331,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	index_only(
 		"ClearSavedGame",
 		&[
+			Profile,
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
@@ -361,11 +369,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		Some(DELIVERIES),
 	),
 	open("ColonisationSystemClaim", 3, CLAIMS),
-	raw(
-		"Commander",
-		1,
-		"Commander name and ID; private identity that no read needs.",
-	),
+	modeled("Commander", 1, &[Profile], &[], None),
 	open("CommitCrime", 3, CRIME).live(&[Narrated]),
 	modeled("CommunityGoal", 3, &[CommunityGoals], &[], None),
 	modeled("CommunityGoalDiscard", 3, &[CommunityGoals], &[], None),
@@ -515,11 +519,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[],
 		None,
 	),
-	raw(
-		"LoadGame",
-		1,
-		"Can name an SRV or a suit; Loadout follows with the ship.",
-	),
+	modeled("LoadGame", 1, &[Profile], &[], None),
 	modeled("Loadout", 3, &[OwnedShips], &[LoadSize], None),
 	modeled(
 		"Location",
@@ -586,6 +586,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	index_only(
 		"NewCommander",
 		&[
+			Profile,
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
@@ -725,11 +726,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 	raw("SquadronCreated", 3, SOCIAL),
 	raw("SquadronStartup", 3, SOCIAL),
 	modeled("StartJump", 1, &[BodyContext, Construction], &[], None),
-	raw(
-		"Statistics",
-		3,
-		"Lifetime totals kept by the game, without the events behind them.",
-	),
+	modeled("Statistics", 3, &[Profile], &[], Some(STATISTICS)),
 	modeled("StoredModules", 3, &[OwnedShips], &[], None),
 	modeled("StoredShips", 3, &[OwnedShips], &[], None),
 	raw("SuitLoadout", 3, ON_FOOT),
@@ -795,6 +792,7 @@ mod tests {
 			"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 			"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
+			"Commander":"Synthetic", "Credits":1, "Bank_Account":{"Current_Wealth":1},
 			"CGID":9, "CurrentGoals":[], "Reward":1, "NumBodies":3,
 		});
 		let ship = json!({
@@ -852,7 +850,7 @@ mod tests {
 
 	/// A commander in whom every event read can change something: docked at a
 	/// construction depot that has reported, with a ship, stored modules, an open
-	/// mission, a broker unlock, an analysis on another body, a rank, a joined
+	/// mission, a broker unlock, an analysis on another body, a name, a rank, a joined
 	/// community goal and a Powerplay pledge, after a death that `Resurrect` can
 	/// explain.
 	fn commander() -> Commander {
@@ -863,6 +861,7 @@ mod tests {
 		let mut analysis = payload("ScanOrganic");
 		analysis["Body"] = json!(6);
 		let events = [
+			json!({"event":"Commander","Name":"Synthetic"}),
 			json!({"event":"Rank","Combat":1}),
 			json!({"event":"Powerplay","Power":"Synthetic Power","Rank":1,"Merits":10,"TimePledged":1}),
 			json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":9,"PlayerContribution":0}]}),
@@ -896,6 +895,7 @@ mod tests {
 		assert!(!before.body_scans().scanned(body));
 		[
 			(Location, old.location() != new.location()),
+			(Profile, before.profile() != after.profile()),
 			(
 				Materials,
 				MaterialCategory::ALL.iter().any(|&category| {
@@ -944,6 +944,7 @@ mod tests {
 		let kinds: BTreeSet<&str> = [
 			include_str!("analyzed_organics.rs"),
 			include_str!("body_scans.rs"),
+			include_str!("commander_profile.rs"),
 			include_str!("community_goals.rs"),
 			include_str!("construction.rs"),
 			include_str!("event.rs"),

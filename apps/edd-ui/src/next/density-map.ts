@@ -55,7 +55,7 @@ export function fullView(map: DensityGrid): View {
 	return { center: { x: (west + east) / 2, z: (south + north) / 2 }, zoom: 1 };
 }
 
-export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size, anchor?: Position, minSpanLy?: number) {
+export function geometry(map: DensityGrid, size: number, view: View, referenceSize = size, minSpanLy?: number) {
 	const { width, height, cell, west, south, east, north } = gridExtent(map);
 	const referenceStep = (referenceSize - 2 * Math.min(20, referenceSize / 10)) / Math.max(width, height);
 	const base = referenceStep * size / referenceSize;
@@ -64,8 +64,8 @@ export function geometry(map: DensityGrid, size: number, view: View, referenceSi
 	const maxZoom = Math.max(1, maxStep / referenceStep);
 	const clampView = ({ center, zoom }: View): View => ({
 		center: {
-			x: clamp(center.x, Math.min(west + cell / 2, anchor?.x ?? Infinity), Math.max(east - cell / 2, anchor?.x ?? -Infinity)),
-			z: clamp(center.z, Math.min(south + cell / 2, anchor?.z ?? Infinity), Math.max(north - cell / 2, anchor?.z ?? -Infinity)),
+			x: clamp(center.x, west + cell / 2, east - cell / 2),
+			z: clamp(center.z, south + cell / 2, north - cell / 2),
 		},
 		zoom: clamp(zoom, 1, maxZoom),
 	});

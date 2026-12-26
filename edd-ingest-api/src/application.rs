@@ -120,6 +120,15 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn commander_profile(&self) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			Ok(crate::commander_profile::view(
+				commander.profile(),
+				position,
+			))
+		})
+		.await
+	}
 	pub(crate) async fn ranks(&self) -> Result<Value, Failure> {
 		self.read_journal(move |commander, position| {
 			Ok(crate::ranks::view(commander.ranks(), position))
@@ -378,6 +387,6 @@ impl App {
 	}
 }
 
-fn opportunities_view(state: &PrivateState<'_>) -> Value {
+pub(crate) fn opportunities_view(state: &PrivateState<'_>) -> Value {
 	json!({"system_address":state.situation.system_address(),"opportunities":state.situation.opportunities(),"rule_version":RULE_VERSION,"processed_through":state.progress.processed_through(),"transport_gap":state.transport_gap,"speech_enabled":false,"speech_delivery":"external_client","caveat":"Private journal-derived suggestions, not guaranteed species, yields, bonuses or first footfall. Missing footfall flags remain unknown; reported absence is unreliable in populated systems."})
 }

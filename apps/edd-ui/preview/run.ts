@@ -1,0 +1,196 @@
+/**
+ * Screenshots of every page from made-up data, without a server or a database:
+ *
+ *   bun run preview [part of a page's name]… [--widths=320,900]
+ *
+ * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
+ * logs an error, breaks the content security policy, is wider than the window or hides what has the focus. `--serve` instead keeps the
+ * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
+ */
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bundle } from "../src/bundle";
+import { secured } from "../src/http";
+import { answer, pages, type Page, type Persona } from "./fixtures";
+
+const asked = process.argv.find(argument => argument.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number);
+const widths = asked ?? [390, 768, 1440];
+const heights = Object.fromEntries(widths.map(width => [width, width < 700 ? 844 : width < 1200 ? 1024 : 900]));
+/** Pages that are longer are cut off. */
+const longest = 8000;
+const parallel = 5;
+const out = join(import.meta.dir, "../.preview");
+const filters = process.argv.slice(2).filter(argument => !argument.startsWith("--"));
+const chosen = pages.filter(({ name }) => !filters.length || filters.some(filter => name.includes(filter)));
+if (!chosen.length) throw new Error(`No such page. There are: ${pages.map(({ name }) => name).join(", ")}`);
+
+const source = join(import.meta.dir, "../src/next");
+const page = await Bun.file(join(source, "page.html")).text();
+const [app, components] = [await bundle(), await bundle(join(import.meta.dir, "components.tsx"))];
+const css = { "content-type": "text/css; charset=utf-8" }, js = { "content-type": "text/javascript; charset=utf-8" }, html = { "content-type": "text/html; charset=utf-8" };
+
+/** The dashboard for one kind of person, with the headers of the real server. */
+const serve = (persona: Persona, commanders: number) => Bun.serve({
+	hostname: "127.0.0.1", port: 0, idleTimeout: 0,
+	fetch(request) {
+		const { pathname } = new URL(request.url);
+		if (pathname === "/next/app.js") return secured(app.script, 200, js);
+		if (pathname === "/next/app.css") return secured(app.styles, 200, css);
+		if (pathname === "/components/app.js") return secured(components.script, 200, js);
+		if (pathname === "/components/app.css") return secured(components.styles, 200, css);
+		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
+		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
+		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
+		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders) ?? secured(null, 404);
+		return secured(page, 200, html);
+	},
+});
+const servers = new Map<string, ReturnType<typeof serve>>();
+const address = ({ path, as = "admin", commanders = 1 }: Page) => {
+	const key = `${as} ${commanders}`;
+	if (!servers.has(key)) servers.set(key, serve(as, commanders));
+	return new URL(path, servers.get(key)!.url).href;
+};
+
+if (process.argv.includes("--serve")) {
+	for (const page of chosen) console.log(`${page.name.padEnd(24)}${address(page)}`);
+	await new Promise(() => {});
+}
+
+const chrome = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+	Bun.which("google-chrome"), Bun.which("chromium"), Bun.which("chromium-browser")].find(path => path && existsSync(path));
+if (!chrome) throw new Error("Chrome was not found. Set CHROME to its path.");
+const profile = await mkdtemp(join(tmpdir(), "edd-preview-"));
+const browser = Bun.spawn([chrome, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+	"--disable-background-networking", "--disable-component-update", "--disable-sync", "--use-mock-keychain", "--password-store=basic", "--mute-audio",
+	"--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--hide-scrollbars", "about:blank"], { stdout: "ignore", stderr: "pipe" });
+
+async function endpoint() {
+	const decoder = new TextDecoder();
+	let text = "";
+	for await (const chunk of browser.stderr) {
+		text += decoder.decode(chunk, { stream: true });
+		const url = text.match(/ws:\/\/\S+/)?.[0];
+		if (url) return url;
+	}
+	throw new Error(`Chrome did not start: ${text}`);
+}
+
+type Params = Record<string, any>;
+/** A connection to Chrome's debugger. */
+async function connect() {
+	const socket = new WebSocket(await endpoint());
+	await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+	let last = 0;
+	const waiting = new Map<number, { resolve: (value: Params) => void; reject: (error: Error) => void }>();
+	const listeners = new Map<string, (method: string, params: Params) => void>();
+	socket.onmessage = ({ data }) => {
+		const { id, result, error, sessionId, method, params } = JSON.parse(String(data));
+		if (id === undefined) return listeners.get(sessionId)?.(method, params);
+		const call = waiting.get(id);
+		waiting.delete(id);
+		if (error) call?.reject(new Error(error.message));
+		else call?.resolve(result);
+	};
+	const send = (method: string, params: Params = {}, sessionId?: string) => new Promise<Params>((resolve, reject) => {
+		waiting.set(++last, { resolve, reject });
+		socket.send(JSON.stringify({ id: last, method, params, sessionId }));
+	});
+	return { send, listeners };
+}
+
+/** Runs in the page: gives everything the focus in turn, there and back, and names what is then behind something else. */
+const coveredFocus = `async () => {
+	const names = new Set();
+	const all = [...document.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex='0']")].filter(element => !element.disabled && element.checkVisibility());
+	for (const element of [...all, ...all.toReversed()]) {
+		if (!element.isConnected) continue;
+		element.focus();
+		const { left, right, top, bottom } = element.getBoundingClientRect();
+		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
+		const seen = [.1, .5, .9].some(x => [.1, .5, .9].some(y => {
+			const hit = document.elementFromPoint(left + x * (right - left), top + y * (bottom - top));
+			return hit && (element.contains(hit) || hit.contains(element));
+		}));
+		if (!seen) names.add(element.tagName.toLowerCase() + " \\"" + (element.getAttribute("aria-label") ?? element.textContent).trim().slice(0, 40) + "\\"");
+	}
+	document.activeElement?.blur();
+	scrollTo(0, 0);
+	return [...names];
+}`;
+
+/** Takes one screenshot, and returns what was wrong with the page. */
+async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, width: number) {
+	const problems: string[] = [];
+	const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, width, height: heights[width] });
+	const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+	const call = (method: string, params?: Params) => send(method, params, sessionId);
+	const evaluate = async (expression: string) => (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+	listeners.set(sessionId, (method, params) => {
+		if (method === "Runtime.exceptionThrown") problems.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+		if (method === "Runtime.consoleAPICalled" && params.type === "error") problems.push(params.args.map((value: Params) => value.value ?? value.description).join(" "));
+		// Some feeds are missing on purpose, and a page has to say so itself.
+		if (method === "Log.entryAdded" && params.entry.level === "error" && params.entry.source !== "network") problems.push(params.entry.text);
+	});
+	try {
+		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
+		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+		await call("Page.navigate", { url: address(page) });
+		// Until nothing has been drawn for a moment. Some pages count seconds, so not for long.
+		await evaluate(`new Promise(done => {
+			const started = performance.now();
+			let changed = started, size = -1;
+			const look = setInterval(() => {
+				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
+				if (Math.abs(next - size) > 200) { size = next; changed = now; }
+				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 9000) { clearInterval(look); done(); }
+			}, 50);
+		})`);
+		const [wide, height] = await evaluate(`[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`);
+		if (wide > width) {
+			const widest = await evaluate(`[...document.querySelectorAll("main *, header *")].filter(element => element.getBoundingClientRect().right > ${width} + 1
+				&& !element.closest("svg")).slice(0, 3).map(element => element.tagName.toLowerCase() + "." + element.className).join(", ")`);
+			problems.push(`is ${wide - width} px wider than the window: ${widest}`);
+		}
+		// The window grows to the length of the page, because Chrome does not always draw correctly what is outside of it.
+		if (height > heights[width]) {
+			await call("Emulation.setDeviceMetricsOverride", { width, height: Math.min(longest, height), deviceScaleFactor: 1, mobile: width < 700 });
+			await evaluate("new Promise(done => setTimeout(done, 150))");
+		}
+		// The first picture after a change of size can still have the old one, and then repeats the page to fill the new one.
+		await call("Page.captureScreenshot", { format: "png" });
+		const { data } = await call("Page.captureScreenshot", { format: "png" });
+		await Bun.write(join(out, `${page.name}-${width}.png`), Buffer.from(data, "base64"));
+		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		const covered = await evaluate(`(${coveredFocus})()`);
+		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
+	} finally {
+		listeners.delete(sessionId);
+		await send("Target.closeTarget", { targetId });
+	}
+	return problems.map(problem => `${page.name} at ${width}: ${problem}`);
+}
+
+try {
+	await mkdir(out, { recursive: true });
+	const debuggerApi = await connect();
+	const jobs = chosen.flatMap(page => widths.map(width => [page, width] as const));
+	const problems: string[] = [];
+	await Promise.all(Array.from({ length: parallel }, async () => {
+		for (let job = jobs.shift(); job; job = jobs.shift()) problems.push(...await shoot(debuggerApi, ...job));
+	}));
+	await Bun.write(join(out, "index.html"), `<!doctype html><meta charset="utf-8"><title>Preview</title>
+<style>body{background:#222;color:#eee;font:16px system-ui;margin:2rem}div{display:flex;gap:1rem;align-items:start}img{border:1px solid #555;max-height:50rem}</style>
+${chosen.map(({ name }) => `<h2>${name}</h2><div>${widths.map(width => `<a href="${name}-${width}.png"><img src="${name}-${width}.png" alt="${name} at ${width}"></a>`).join("")}</div>`).join("\n")}`);
+	console.log(`${chosen.length * widths.length} screenshots in ${out}`);
+	for (const problem of problems) console.error(problem);
+	process.exitCode = problems.length ? 1 : 0;
+} finally {
+	browser.kill();
+	await browser.exited;
+	for (const server of servers.values()) await server.stop(true);
+	await rm(profile, { recursive: true, force: true });
+}

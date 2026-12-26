@@ -142,6 +142,25 @@ impl Bridge {
 	}
 
 	#[tool(
+		description = "Report the commander's name, the credits, loan and game mode at the last game start, and the lifetime totals that the game keeps, rebuilt from their own journal since the last commander reset. credits is what the last LoadGame stated, not the current balance: later income and spending are not added, so say when it was stated. totals come from Statistics, also written at game start, in the sections wealth, exploration, trade, mining, combat, exobiology and time: credits, distances in light-years (_ly), seconds (_seconds) and these counts: insurance_claims, owned_ship_count, systems_visited, planets_scanned_to_level_2 and _3, efficient_scans, hyperspace_jumps, planet_footfalls, first_footfalls, markets_traded_with, resources_traded, quantity_mined, materials_collected, bounties_claimed, combat_bonds, assassinations, skimmers_killed, and in exobiology all except organic_data_profits and first_logged_profits. Credits can have a fraction. combat leaves out what Statistics counts separately for on-foot combat, conflict zones and Thargoids. null means unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals, and unreadable_fields fields of that LoadGame, whose value was unusable. name_source, credits_source, game_mode_source and totals_source give the event, sequence and game time of each fact. Read coverage first: name_may_be_outdated, credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they are also true before the first one.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_commander_profile(
+		&self,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.get("/v1/commander/profile") => result,
+		})
+	}
+
+	#[tool(
 		description = "Report the commander's ranks, the progress toward each next rank, and the reputation with each superpower, rebuilt from their own journal since the last commander reset. ranks has one row per rank under the game's field name in kind (for example Combat, Trade, Explore, Empire, Federation, CQC). rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. progress_percent is the way from that rank to the next, 0 to 100. null means unknown, not zero: after a Promotion it stays null until the next Progress. reputation lists each superpower with its reputation on the game's scale of -100 to +100. rank_source, progress_source and statements give the event, sequence and game time of each fact. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: ranks_may_be_outdated, progress_may_be_outdated and reputation_may_be_outdated mean that a lost, unreadable or malformed record may have changed that part, until the next statement of its kind; they are also true before the first one.",
 		annotations(
 			read_only_hint = true,
@@ -866,6 +885,9 @@ mod tests {
 #[path = "query_contract_tests.rs"]
 mod query_contract_tests;
 
+#[cfg(test)]
+#[path = "commander_profile_query_contract_tests.rs"]
+mod commander_profile_query_contract_tests;
 #[cfg(test)]
 #[path = "ranks_query_contract_tests.rs"]
 mod ranks_query_contract_tests;

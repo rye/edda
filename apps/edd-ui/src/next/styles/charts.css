@@ -1,0 +1,39 @@
+/* The hand-drawn timing charts, their legends and readouts. */
+.legend { margin-block: .65rem; font-size: var(--text-small); }
+.legend-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .35rem; }
+.legend-frame { height: 13rem; margin-top: .35rem; overflow: auto; scrollbar-gutter: stable; }
+.legend h3, .legend table { font-size: inherit; }
+.legend td, .legend th { padding: .2rem; }
+.legend tbody th { white-space: normal; overflow-wrap: anywhere; width: 100%; }
+.legend th:not(:first-child), .legend td { text-align: center; }
+.legend button { min-height: 1.65rem; cursor: pointer; }
+.legend button:disabled { cursor: default; }
+.legend button { padding: .15rem .5rem; background: none; border-color: var(--line); }
+.legend button[aria-pressed="true"] { background: var(--hover); border-color: var(--line-strong); color: var(--text); }
+.legend button[aria-pressed="mixed"] { border-color: var(--muted); }
+.legend button.series[aria-pressed="false"] { opacity: .55; }
+.legend button.series:focus-visible { opacity: 1; }
+.legend svg { display: block; width: 24px; height: 8px; }
+.plot-frame > svg { display: block; width: 100%; height: 170px; }
+.plot-frame text { fill: var(--muted); font: .75rem var(--font); }
+.guide { fill: none; stroke: var(--line); }
+.series path { stroke: var(--series); stroke-width: var(--weight, 2); fill: none; stroke-dasharray: var(--dash); vector-effect: non-scaling-stroke; }
+.series circle { fill: var(--series); }
+.hue-0 { --series: var(--series-1); }
+.hue-1 { --series: var(--series-2); }
+.hue-2 { --series: var(--series-3); }
+.hue-3 { --series: var(--series-4); }
+.hue-4 { --series: var(--series-5); }
+.hue-5 { --series: var(--series-6); }
+.hue-6 { --series: var(--series-7); }
+.hue-7 { --series: var(--series-8); }
+.source-eddn path { stroke-opacity: .55; }
+.series .marker { stroke: var(--panel); stroke-width: 1; }
+.p50_micros { --dash: 2 4; }
+.p90_micros { --dash: 7 4; }
+.max_micros { --weight: 3.5; }
+.cursor { fill: none; stroke: var(--muted); stroke-dasharray: 3 4; }
+.readout {
+	height: 5.5rem; overflow: auto; scrollbar-gutter: stable; margin-top: .35rem; font-variant-numeric: tabular-nums;
+}
+.readout ul { list-style: none; padding: 0; margin: .2rem 0 0; }

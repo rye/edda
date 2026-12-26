@@ -1,5 +1,6 @@
 import { dashboardAccess } from "./access";
 import { movedSections, sectionSlug } from "./backend-paths";
+import { bundle } from "./bundle";
 import type { Config } from "./config";
 import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
@@ -24,14 +25,7 @@ function isSection(path: string) {
 // Tests may substitute the explorer's database reader.
 export async function start(config: Config, explorer?: ExplorerReader) {
 	const access = await dashboardAccess(config);
-	const bundle = await Bun.build({
-		entrypoints: [`${import.meta.dir}/next.tsx`],
-		target: "browser",
-		minify: true,
-		define: { "process.env.NODE_ENV": '"production"' },
-	});
-	if (!bundle.success || bundle.outputs.length !== 1) throw new Error("cannot build the /next bundle");
-	const [app] = bundle.outputs;
+	const { script, styles } = await bundle();
 	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir, config.scanTimeoutMs, explorer);
 	const server = Bun.serve<Bridge>({
 		hostname: config.hostname,
@@ -63,11 +57,10 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 				return dashboardAsset(config.dashboardDir, path, head);
 			}
 			if (read && path === "/next/app.css") {
-				return secured(head ? null : Bun.file(`${import.meta.dir}/next/app.css`), 200,
-					{ "content-type": "text/css; charset=utf-8" });
+				return secured(head ? null : styles, 200, { "content-type": "text/css; charset=utf-8" });
 			}
 			if (read && path === "/next/app.js") {
-				return secured(head ? null : app, 200, { "content-type": "text/javascript; charset=utf-8" });
+				return secured(head ? null : script, 200, { "content-type": "text/javascript; charset=utf-8" });
 			}
 			if (read && path === "/next/legacy-bridge.js") {
 				return secured(head ? null : Bun.file(`${import.meta.dir}/next/legacy-bridge.js`), 200,

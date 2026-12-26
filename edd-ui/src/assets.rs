@@ -7,7 +7,7 @@ use axum::{
 use std::path::Path;
 
 pub(crate) const APP_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js"));
-pub(crate) const APP_CSS: &str = include_str!("../../apps/edd-ui/src/next/app.css");
+pub(crate) const APP_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/app.css"));
 pub(crate) const SERVICE_WORKER: &str = include_str!("../../apps/edd-ui/src/next/sw.js");
 pub(crate) const LEGACY_BRIDGE: &str = include_str!("../../apps/edd-ui/src/next/legacy-bridge.js");
 pub(crate) const PAGE: &str = include_str!("../../apps/edd-ui/src/next/page.html");
@@ -175,6 +175,7 @@ mod tests {
 		let app = std::str::from_utf8(APP_JS).unwrap();
 		assert!(app.contains("/v1/dashboard/"));
 		assert!(!app.contains("jsxDEV"));
+		assert!(APP_CSS.contains("--background:"));
 	}
 
 	#[cfg(unix)]

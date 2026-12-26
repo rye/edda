@@ -25,7 +25,7 @@ const targets: Record<AlertLink, { to: string; label: string }> = {
 	rejections: { to: "/backend/ingest", label: "See why messages were rejected" },
 	ingest: { to: "/backend/ingest", label: "Inspect EDDN messages" },
 	backfill: { to: "/backend/backfill", label: "View imports and schedule" },
-	coverage: { to: "/galaxy", label: "Inspect the coverage timeline" },
+	coverage: { to: "/backend/coverage", label: "Inspect the coverage timeline" },
 };
 
 /** `linked` adds links to what explains each alert, except `here`, the page that shows them. It needs a router. */

@@ -1,10 +1,13 @@
 //! Rings with hotspots of a mineral, each with the best place to sell it nearby.
-use crate::{Found, body::RING_KEY};
+use crate::{
+	Found,
+	body::{RING_KEY, Signal},
+};
 use chrono::{DateTime, Utc};
 use edd_galaxy_model::vocabulary::{BODY_SIGNAL, RING_CLASS, Vocabulary};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet};
 
 /// How the rings are ordered, in words.
 pub(crate) const RANKING: &str = "most hotspots of the mineral on the ring, then most hotspots of other minerals on the same ring, then nearest";
@@ -56,6 +59,69 @@ pub(crate) struct Ring {
 }
 
 impl Ring {
+	/// The ring with that ordinal, if it matches. `place` is that of the body.
+	fn of(
+		body: &Value,
+		place: usize,
+		ordinal: i64,
+		signals: &[Signal],
+		wanted: &Wanted<'_>,
+	) -> Option<Self> {
+		let ring = body["rings"]
+			.as_array()
+			.and_then(|rings| rings.iter().find(|ring| ring["ordinal"] == ordinal))
+			.unwrap_or(&Value::Null);
+		if !wanted.has_class(ring["class"].as_str()) {
+			return None;
+		}
+		let (hotspots, others): (Vec<_>, Vec<_>) = signals
+			.iter()
+			.filter(|signal| signal.ring == Some(ordinal))
+			.partition(|signal| wanted.is_mineral(signal.name()));
+		let count = hotspots.last()?.count;
+		if wanted
+			.min_count
+			.is_some_and(|least| count.is_none_or(|count| count < i64::from(least)))
+		{
+			return None;
+		}
+		let other_count = others.iter().filter_map(|signal| signal.count).sum();
+		let others: Vec<_> = others
+			.iter()
+			.map(|signal| json!({"name": signal.name(), "count": signal.count}))
+			.collect();
+		let system = &body["system"];
+		let at = |axis: usize| system["position_ly"][axis].as_f64().unwrap_or_default();
+		Some(Self {
+			row: json!({
+				"system": system,
+				"distance_ly": body["distance_ly"],
+				"body_id": body["body_id"],
+				"body_name": body["name"],
+				"arrival_ls": body["arrival_ls"],
+				"reserve": body["reserve"],
+				"ring": {
+					"ordinal": ordinal,
+					"name": ring["name"],
+					"class": ring["class"],
+					"signals_at": ring["signals_at"],
+				},
+				"hotspot_count": count,
+				"other_hotspots": others,
+				"other_hotspot_count": other_count,
+				"body_signals_at": body["signals_at"],
+				"scanned_at": body["scanned_at"],
+			}),
+			address: system["address"].as_str().unwrap_or_default().to_owned(),
+			position_ly: [at(0), at(1), at(2)],
+			count: count.unwrap_or(0),
+			others: other_count,
+			distance: body["exact_distance_ly"].as_f64().unwrap_or(f64::INFINITY),
+			body: place,
+			ordinal,
+		})
+	}
+
 	fn order(&self) -> (Reverse<i64>, Reverse<i64>, f64, usize, i64) {
 		(
 			Reverse(self.count),
@@ -73,88 +139,17 @@ impl Ring {
 pub(crate) fn rings(bodies: &[Value], wanted: &Wanted<'_>, limit: usize) -> Vec<Ring> {
 	let mut rings = Vec::new();
 	for (place, body) in bodies.iter().enumerate() {
-		let signals = body["signals"].as_array().map_or(&[][..], Vec::as_slice);
-		let on = |ordinal: i64| {
-			signals
-				.iter()
-				.filter(move |signal| signal["ring"].as_i64() == Some(ordinal))
-		};
-		let mut ordinals: Vec<i64> = signals
+		let signals = Signal::of(body);
+		let with_mineral: BTreeSet<i64> = signals
 			.iter()
-			.filter(|signal| {
-				signal["name"]
-					.as_str()
-					.is_some_and(|name| wanted.is_mineral(name))
-			})
-			.filter_map(|signal| signal["ring"].as_i64())
+			.filter(|signal| wanted.is_mineral(signal.name()))
+			.filter_map(|signal| signal.ring)
 			.collect();
-		ordinals.sort_unstable();
-		ordinals.dedup();
-		for ordinal in ordinals {
-			let ring = body["rings"]
-				.as_array()
-				.and_then(|rings| {
-					rings
-						.iter()
-						.find(|ring| ring["ordinal"].as_i64() == Some(ordinal))
-				})
-				.cloned();
-			let class = ring.as_ref().and_then(|ring| ring["class"].as_str());
-			if !wanted.has_class(class) {
-				continue;
-			}
-			let (mut count, mut known) = (None, false);
-			let mut others = Vec::new();
-			let mut other_count = 0;
-			for signal in on(ordinal) {
-				let name = signal["name"].as_str().unwrap_or_default();
-				if wanted.is_mineral(name) {
-					known = true;
-					count = signal["count"].as_i64();
-				} else {
-					other_count += signal["count"].as_i64().unwrap_or(0);
-					others.push(json!({"name": name, "count": signal["count"]}));
-				}
-			}
-			if !known
-				|| wanted
-					.min_count
-					.is_some_and(|least| count.is_none_or(|count| count < i64::from(least)))
-			{
-				continue;
-			}
-			let system = &body["system"];
-			let at = |axis: usize| system["position_ly"][axis].as_f64().unwrap_or_default();
-			let ring = ring.unwrap_or_else(|| json!({"ordinal": ordinal}));
-			rings.push(Ring {
-				row: json!({
-					"system": system,
-					"distance_ly": body["distance_ly"],
-					"body_id": body["body_id"],
-					"body_name": body["name"],
-					"arrival_ls": body["arrival_ls"],
-					"reserve": body["reserve"],
-					"ring": {
-						"ordinal": ordinal,
-						"name": ring["name"],
-						"class": ring["class"],
-						"signals_at": ring["signals_at"],
-					},
-					"hotspot_count": count,
-					"other_hotspots": others,
-					"other_hotspot_count": other_count,
-					"body_signals_at": body["signals_at"],
-					"scanned_at": body["scanned_at"],
-				}),
-				address: system["address"].as_str().unwrap_or_default().to_owned(),
-				position_ly: [at(0), at(1), at(2)],
-				count: count.unwrap_or(0),
-				others: other_count,
-				distance: body["exact_distance_ly"].as_f64().unwrap_or(f64::INFINITY),
-				body: place,
-				ordinal,
-			});
-		}
+		rings.extend(
+			with_mineral
+				.into_iter()
+				.filter_map(|ordinal| Ring::of(body, place, ordinal, &signals, wanted)),
+		);
 	}
 	rings.sort_by(|a, b| {
 		let (a, b) = (a.order(), b.order());

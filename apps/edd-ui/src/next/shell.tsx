@@ -8,7 +8,7 @@ import { signedOut, useAccount } from "./account-state";
 import { BackendView } from "./backend/backend-view";
 import { sections } from "./backend/sections";
 import { PairView } from "./collectors";
-import { CommanderView } from "./commander-view";
+import { CommanderView } from "./commander/page";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
@@ -92,13 +92,13 @@ export function dashboardRouter(history?: RouterHistory) {
 	const confirm = createRoute({ getParentRoute: () => root, path: "/confirm", component: ConfirmView });
 	return createRouter({
 		history,
+		// Going back returns to the same place in a list. A given history is not the browser's, and has no window that scrolls.
+		scrollRestoration: !history,
 		routeTree: root.addChildren([
 			commander, explorer, search, system, station, backend, account, pair, enroll, confirm,
 			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),
-		// Going back returns to the row that somebody opened. Without the browser's own history there is nothing to go back in.
-		scrollRestoration: history === undefined,
 		parseSearch: value => {
 			const raw = new URLSearchParams(value);
 			const parsed: Record<string, unknown> = defaultParseSearch(value);

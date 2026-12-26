@@ -15,8 +15,9 @@ export { MaterialGrade, MaterialKind, Rank, careers, materialGrades, materialKin
 export { StationIcon } from "./icons/station";
 export { Medal, medalTiers, type MedalTier } from "./medal";
 export { Menu, MenuItem } from "./menu";
-export { FillBox, Meter, Ring } from "./meter";
+export { FillBox, Meter, Ring, Scale } from "./meter";
 export { Facts, Grid, Panel, type Fact } from "./panel";
+export { ShipArt } from "./ship-art";
 export { useScrollingRow } from "./row";
 export { Segments, type Segment } from "./segments";
 export { Slot, Slots } from "./slot";

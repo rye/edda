@@ -62,13 +62,39 @@ parsed payload fields, payload JSON, or the envelope. Selecting an event moves
 focus to its details. Use the back button there to return to the selected row
 or, if it has left the list, to the list itself.
 
-Commander shows when the dashboard fetched each card separately from when the
-game recorded the observation and the collector received it. Source and receipt
-ages continue to advance between refreshes. A journal gap can hide later movement.
-The material filter searches journal names across categories, including items
-whose last known quantity was zero.
+Commander has a section for each part of a player's life, in `src/next/commander`.
+The open one is in the address as `?tab=`, and what is open inside it as `view`,
+`ship`, `kind` or `look`. The names of systems and stations open their own pages, where the game says which ones they are.
 
-Commander and Live events share one voice player. Enabling voice on either page
+| Section | Address | Shows |
+| --- | --- | --- |
+| Overview | `/commander` | The commander, ship and system, what to do next, balance and the closest promotions |
+| Ships | `?tab=ships` | The fleet, stored modules (`view=modules`) and one ship with its modules (`ship=<id>`) |
+| Materials | `?tab=inventory` | Materials by grade or as a list, cargo (`view=cargo`) and the ship locker (`view=locker`) |
+| Ranks & reputation | `?tab=ranks` | Ranks, reputation, engineers and milestones from the lifetime totals |
+| Missions | `?tab=missions` | Active missions, community goals and past missions |
+| Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
+| Travel | `?tab=travel` | What happened lately, and the live journal (`view=live`) with a filter and details |
+
+A section reads only what it shows, once a minute and after the game writes something
+that can change it. `changes.ts` has the reads that each event can change, and a test
+compares it with the [event table](../../docs/JOURNAL-EVENT-SUPPORT.md). An event
+renews a read at most every 12 seconds, and an event that is not in the map renews
+nothing. A hidden page asks for nothing.
+
+The server answers only two to four private reads at once and refuses the others with
+503. So they all go through `src/next/private-reads.ts`, which has two on the way at
+most over the whole page and starts with what it still lacks. It asks again up to three
+times, after a growing, slightly random wait, while the old values stay. Factions and past missions
+are read a page at a time. The others come with a search or on request, and until then
+the page says how many are missing.
+
+Each part of a section says how old the newest journal entry behind it is. If a read
+fails, the section keeps the last answer, says how old that is, and offers another
+try. A fact that no journal entry states is unknown and never zero, and a gap in the
+journal is said once.
+
+The voice menu on Commander and the controls on Live events share one voice player. Enabling voice on either page
 opts in for the current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
@@ -85,17 +111,18 @@ hashes open their React routes.
 | `Hero`, `SystemArt`, `StarField`, `Star`, `Planet` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
 | `Banner` | The top of a page about a person: an insignia, a name and a few facts |
 | `Panel`, `Grid`, `Facts` | One subject on its own surface. `look="solid"` is for pages with many numbers, and `look="blue"` for shields |
-| `Stat`, `StatStrip`, `Ring`, `Meter`, `FillBox` | Single numbers, shares and counts |
-| `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=` |
+| `Stat`, `StatStrip`, `Ring`, `Meter`, `Scale`, `FillBox` | Single numbers, shares, values on both sides of zero, and counts |
+| `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=`. With `alone`, each part opens at its top and drops the rest of the address |
 | `Choices`, `useChoice` | What a part of the page shows, such as a time span. Also in the address |
 | `Segments` | One of a few values in a form, all in view |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
-| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does |
+| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does, or of a few settings |
 | `Table` | Rows that sort. On a phone each row becomes a card. `card` draws every row as a card at any width, and `remember` keeps the sort while people are on another page |
 | `Choice` | One of several large choices, each with a few words about it |
 | `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
 | `LineChart`, `Chart`, `Legend` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report, or fill a series' `assumed`, a time without any. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
 | `StationIcon`, `StationArt` | A station by its type, small or at the top of a page. `built` draws a part of a construction site |
+| `ShipArt` | A drawing of a ship. Related types share a hull, and an unknown type gets a plain one |
 | `Slot`, `Slots` | Modules on a ship, and empty places |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
@@ -119,13 +146,13 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
-The data and the list of pages are in `preview/fixtures.ts`, `preview/places.ts` and `preview/search.ts`,
-and for Coverage & imports in `preview/imports-fixtures.ts`.
+An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, with systems and stations in `preview/places.ts`,
+searches in `preview/search.ts`, and the commander, who can also be `empty`, `old`, `failing`, `down` or `long`, which has only names without a place to break them, in `preview/commander.ts`.
 A page can have an `act`, a script that runs before the picture is taken, for example to edit a form.
-Coverage & imports is drawn in each of its states, such as `maintenance-coverage-failed`.
+Coverage & imports is drawn in each of its states, such as `maintenance-coverage-failed`, with the answers in `preview/imports-fixtures.ts`.
 
 ### Coverage & imports
 

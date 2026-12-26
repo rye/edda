@@ -4,6 +4,7 @@ import { outcomes } from "../test/eddn-fixtures";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
+import { commanderAnswer, type State } from "./commander";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 import { answerPlace, placePages } from "./places";
 import { answerSearch, searchPages } from "./search";
@@ -15,45 +16,6 @@ const now = Date.now();
 const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
 const seconds = (days: number) => Math.floor((now - days * 86_400_000) / 1000);
 const system = { address: "7207301546731", name: "Velloran Reach", position_ly: [412.5, -38.25, 1907.75], updated_at: ago(5) };
-
-const age = (days: number) => ({ source_age_seconds: Math.round(days * 86400), source_age_status: "known", receipt_age_seconds: Math.round(days * 86400), receipt_age_status: "known", stale: days > 1 });
-const evidence = (days: number) => ({ observation: { ...age(days), observed_at: ago(days) }, sequence: "4812", observed_at: ago(days), event_kind: "Scan" });
-const policy = { version: 1, basis: "source_observation_age", max_age_seconds: 86400 };
-
-const commander: Record<string, unknown> = {
-	context: {
-		confirmed_location: { system_name: system.name, system_address: system.address, star_pos_ly: system.position_ly, observation: { ...age(.12), observed_at: ago(.12), source: "journal" } },
-		location_confidence: "confirmed", transport_gap: false, freshness_policy: policy, parser_version: "5",
-	},
-	inventory: {
-		materials: {
-			Raw: { carbon: 212, iron: 300, nickel: 148, sulphur: 95, vanadium: 61, germanium: 40, selenium: 12, polonium: 3, yttrium: 0 },
-			Manufactured: { chemicalstorageunits: 88, heatconductionwiring: 143, shieldemitters: 72, focuscrystals: 31, exquisitefocuscrystals: 6 },
-			Encoded: { shieldcyclerecordings: 254, legacyfirmware: 118, scandatabanks: 40, embeddedfirmware: 9 },
-		},
-		category_status: { Raw: { ...age(.12), complete: true }, Manufactured: { ...age(.12), complete: true }, Encoded: { ...age(3), complete: true } },
-		category_complete: { Raw: true, Manufactured: true, Encoded: true }, freshness_policy: policy, transport_gap: false,
-	},
-	opportunities: { system_address: system.address, transport_gap: false, opportunities: [
-		{ body_name: "Velloran Reach B 4 a", body_id: "14", biological_signals: 5, was_mapped: false, footfall_status: "not_reported", observed_at: ago(.12), explanation: "Five biological signals and no reported footfall." },
-		{ body_name: "Velloran Reach 7", body_id: "9", biological_signals: 3, was_mapped: true, footfall_status: "not_reported", observed_at: ago(.12), explanation: "Three biological signals." },
-	] },
-	"body-context": {
-		system: { system_name: system.name, system_address: system.address }, journal_coverage: { complete: true }, transport_gap: false,
-		current_body: { body_name: "Velloran Reach B 4", body_id: "13", evidence: evidence(.12), dossier: { body_name: "Velloran Reach B 4", scan: {
-			planet_class: "High metal content body", landable: true, atmosphere_type: "ThinCarbonDioxide", temperature_k: 187.4, distance_from_arrival_ls: 1840.2,
-			was_discovered: true, was_mapped: false, was_footfalled: false, evidence: evidence(.12),
-		}, signal_reports: [{ evidence: evidence(.12), signals: [{ display_name: "Biological", category: "biological", count: 5 }, { display_name: "Geological", category: "geological", count: 2 }] }] } },
-	},
-	"unsold-data": {
-		schema_version: 1, unsold: {
-			estimated_credits: 38_400_000, oldest: evidence(9), last_death: null, discovery_scan_only_systems: 4,
-			exploration: { systems: 31, bodies: 214, estimated_credits: 11_400_000, oldest: evidence(9) },
-			exobiology: { organisms: 7, estimated_credits: 27_000_000, oldest: evidence(4) },
-		},
-		coverage: { processed_through: "4812", received_through: "4812", transport_gap: false }, caveat: "Estimates. The game decides the price when you sell.",
-	},
-};
 
 const person = (admin: boolean) => ({
 	account: { id: "p1", name: admin ? "Maren Holt" : "Tobin Ames", email: admin ? "maren@example.test" : "tobin@example.test", is_admin: admin },
@@ -147,7 +109,7 @@ function galaxyTile(key: string) {
 };
 
 /** The answer to a request, or undefined if the server has none. */
-export async function answer(request: Request, persona: Persona, commanders: number, scenario: Scenario = "covered", asked = 0): Promise<Response | undefined> {
+export async function answer(request: Request, persona: Persona, commanders: number, state: State, scenario: Scenario = "covered", asked = 0): Promise<Response | undefined> {
 	const { pathname, searchParams } = new URL(request.url);
 	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
 	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" && persona !== "token" });
@@ -160,11 +122,12 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
 	const body = request.method === "POST" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
+	if (pathname.startsWith("/v1/galaxy/system/") && state === "down") return reply({ error: "unavailable" }, 503);
 	const place = answerPlace(pathname, searchParams, body) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
-		const view = commander[pathname.slice("/v1/dashboard/commander/".length)];
-		return view ? reply(view) : undefined;
+		const read = commanderAnswer(new URL(request.url), state);
+		return read && reply(read.body, read.status);
 	}
 	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system], search_complete: true }) : reply({ error: "missing_query" }, 400);
 	if (pathname === "/v1/dashboard/galaxy/explorer") return reply({
@@ -193,11 +156,13 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	] });
 	if (pathname === "/v1/dashboard/events") return new Response(new ReadableStream({
 		start: controller => controller.enqueue(new TextEncoder().encode('data: {"type":"ready","latest_sequence":4812}\n\n'
-			+ 'data: {"type":"event","event":{"kind":"FSDJump","payload":{"StarSystem":"Velloran Reach","JumpDist":38.2}}}\n\n')),
+			+ 'data: {"type":"event","event":{"kind":"FSDJump","payload":{"StarSystem":"Velloran Reach","JumpDist":38.2}}}\n\n'
+			+ [["Scan", { BodyName: "Velloran Reach 4" }], ["ScanOrganic", { Species_Localised: "Bacterium Aurasus" }], ["MaterialCollected", { Name: "zinc", Count: 3 }], ["Docked", { StationName: "Calloway Dock" }], ["FuelScoop", {}]]
+				.map(([kind, payload]) => `data: ${JSON.stringify({ type: "event", event: { kind, payload } })}\n\n`).join(""))),
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number; scenario?: Scenario;
+export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; scenario?: Scenario;
 	/** A selector of what to press first. */
 	press?: string;
 	/** A script that does something else on the page first. */
@@ -218,6 +183,29 @@ export const pages: Page[] = [
 	...searchPages,
 	...placePages,
 	{ name: "commander", path: "/commander" },
+	{ name: "commander-ships", path: "/commander?tab=ships" },
+	{ name: "commander-ship", path: "/commander?tab=ships&ship=21" },
+	{ name: "commander-stored-modules", path: "/commander?tab=ships&view=modules" },
+	{ name: "commander-materials", path: "/commander?tab=inventory" },
+	{ name: "commander-materials-list", path: "/commander?tab=inventory&look=list" },
+	{ name: "commander-cargo", path: "/commander?tab=inventory&view=cargo" },
+	{ name: "commander-locker", path: "/commander?tab=inventory&view=locker" },
+	{ name: "commander-ranks", path: "/commander?tab=ranks" },
+	{ name: "commander-reputation", path: "/commander?tab=ranks&view=reputation" },
+	{ name: "commander-engineers", path: "/commander?tab=ranks&view=engineers" },
+	{ name: "commander-milestones", path: "/commander?tab=ranks&view=milestones" },
+	{ name: "commander-missions", path: "/commander?tab=missions" },
+	{ name: "commander-exploration", path: "/commander?tab=exploration" },
+	{ name: "commander-goals", path: "/commander?tab=missions&view=goals" },
+	{ name: "commander-history", path: "/commander?tab=missions&view=history" },
+	{ name: "commander-travel", path: "/commander?tab=travel" },
+	{ name: "commander-voice", path: "/commander", press: "[aria-label=Commander] + div > button" },
+	{ name: "commander-journal", path: "/commander?tab=travel&view=live", as: "user" },
+	...["", "ships", "inventory", "ranks", "missions", "exploration", "travel"].flatMap(tab => (["empty", "old", "failing", "down"] as const).flatMap((state): Page[] =>
+		// A few states say the same on every section.
+		tab && (state === "down" || state === "old") ? [] : [{ name: `commander-${state}${tab && `-${tab}`}`, path: `/commander${tab && `?tab=${tab}`}`, state }])),
+	...["", "ships", "ships&ship=21", "ships&view=modules", "inventory&view=cargo", "inventory&view=locker", "ranks", "ranks&view=reputation", "ranks&view=engineers", "missions", "missions&view=goals", "missions&view=history", "exploration", "travel"]
+		.map((tab): Page => ({ name: `commander-long${tab && `-${tab.replace(/&(?:view|ship)=/, "-")}`}`, path: `/commander${tab && `?tab=${tab}`}`, state: "long" })),
 	{ name: "commander-user", path: "/commander", as: "user", commanders: 2 },
 	{ name: "account", path: "/account" },
 	{ name: "account-user", path: "/account", as: "user" },

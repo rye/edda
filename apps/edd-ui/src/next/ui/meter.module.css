@@ -27,3 +27,7 @@
 .full { border-color: var(--accent); color: var(--accent-ink); }
 .full i { background: var(--accent); }
 .none { color: var(--muted); font-weight: 500; }
+
+/* The mark in the middle. */
+.scale .track { position: relative; }
+.scale .track::after { content: ""; position: absolute; inset: 0 auto 0 calc(50% - 1px); width: 2px; background: var(--soft); }

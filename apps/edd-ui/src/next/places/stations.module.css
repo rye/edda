@@ -27,7 +27,8 @@
 .services > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--accent-strong); font-size: .9rem; }
 .services > [data-off] { border-color: transparent; color: var(--line-strong); opacity: .7; }
 .card footer { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; padding-top: .7rem; border-top: 1px solid var(--line); font-size: .875rem; }
-.faction { flex: 1; min-width: 7rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); }
+/* A long name moves the age to the next line. */
+.faction { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--soft); }
 .age { margin-inline-start: auto; color: var(--muted); }
 .quiet { color: var(--muted); font-size: .875rem; font-weight: 400; font-family: var(--font); }
 .group { display: grid; gap: .8rem; }

@@ -150,7 +150,9 @@ export function SystemArt({ name, star = "G", planets, children }: { name: strin
 			const rx = 138 + index * (560 / Math.max(5, Math.min(8, planets.length)));
 			const near = Math.sin(angle);
 			const giant = planet.star || planet.kind?.toLowerCase().includes("giant");
-			return { ...planet, rx, ry: rx * .3, x: rx * Math.cos(angle), y: rx * .3 * near, r: (giant ? 23 : 11 + roll() * 5) * (1 + .28 * near), front: near > 0 };
+			// The far left is where a hero has its title.
+			const across = rx * Math.cos(angle);
+			return { ...planet, rx, ry: rx * .3, x: across < -300 ? -across : across, y: rx * .3 * near, r: (giant ? 23 : 11 + roll() * 5) * (1 + .28 * near), front: near > 0 };
 		});
 	}, [name, planets]);
 	const orbits = (front: boolean) => placed.map(({ rx, ry }) => <path key={rx} d={`M${-rx} 0A${rx} ${ry} 0 0 ${front ? 0 : 1} ${rx} 0`} opacity={front ? .5 : .22} />);

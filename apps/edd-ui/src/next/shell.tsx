@@ -15,11 +15,11 @@ import { SystemDirectory, SystemSearch } from "./system-directory";
 
 /** Top-level pages. Each needs a route below and a path in `reactRoutes` in `server.ts`. */
 const pages = [
-	{ to: "/galaxy", label: "Galaxy" },
+	{ to: "/galaxy", label: "Coverage" },
 	{ to: "/explorer", label: "Explorer" },
 	{ to: "/search", label: "Search" },
 	{ to: "/commander", label: "Commander" },
-	{ to: "/backend", label: "Backend" },
+	{ to: "/backend", label: "Maintenance" },
 ];
 
 function Dashboard() {

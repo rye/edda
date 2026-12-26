@@ -499,8 +499,10 @@ smoothed over a 3 × 3 neighborhood. Realistic 3D includes the projected
 thickness of that neighborhood, up to its width, in the area used for
 star spacing and distant speck visibility. Systems fade in as stars from
 3 to 14 px of spacing in Realistic and 3 to 10 px elsewhere.
-Only leaves supply individual stars. Aggregate cells stay in the cloud
-until the actual positions arrive. Both Realistic projections ease in
+Only leaves supply pickable individual stars. Flat analytical views also
+show up to eight seeded samples per aggregate cell. Realistic 2D uses
+these samples only when the whole cell fits that limit. Larger cells
+and all 3D aggregates stay in the cloud until leaf positions arrive. Both Realistic projections ease in
 leaf stars near the budget cutoff, leaving the unresolved share in the haze.
 Over 3 to 20 px the cloud under them dims to 6% of its opacity and stays
 there: a resolved region is its stars on a nearly dark ground, with a trace

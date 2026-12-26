@@ -108,6 +108,22 @@ test("the map numbers each target in view, reserving space for the nearest first
 	expect(labels).toEqual(["1", "3"]);
 });
 
+test("3D keeps every clustered target number at its original offset", () => {
+	const viewport = { width: 390, height: 500 };
+	const camera = homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport, "3d");
+	const labels: [string, number, number][] = [];
+	const ctx = new Proxy({
+		fillText: (text: string, x: number, y: number) => labels.push([text, Math.round(x), Math.round(y)]),
+		measureText: () => ({ width: 12 }),
+	} as Record<string, unknown>, { get: (target, key: string) => target[key] ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+	drawOverlay(ctx, {
+		camera, viewport, dpr: 1, landmarks: [{ position: camera.target, name: "Sol" }],
+		targets: Array.from({ length: 20 }, (_, i) => ({ position: camera.target, label: String(i + 1) })),
+		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
+	});
+	expect(labels).toEqual([["Sol", 202, 244], ...Array.from({ length: 20 }, (_, i) => [String(20 - i), 204, 244])]);
+});
+
 test("collocated commander and selection keep separate labels at the phone edge", () => {
 	const viewport = { width: 390, height: 500 };
 	const camera = homeCamera({ root: { x0: -195, z0: -195, edgeLy: 390 } }, viewport);
@@ -120,9 +136,10 @@ test("collocated commander and selection keep separate labels at the phone edge"
 	drawOverlay(ctx, {
 		camera, viewport, dpr: 2, selected: { position, label: "Selected" },
 		landmarks: [{ position, name: "Sol" }, { position, name: "Commander", priority: true }],
-		targets: [{ position, label: "1" }],
+		targets: Array.from({ length: 50 }, (_, i) => ({ position, label: String(i + 1) })),
 		colors: { text: "#fff", halo: "#000", grid: "#111", marker: "#ff0", box: "#0ff" },
 	});
+	for (let n = 1; n <= 50; n++) expect(labels.map(l => l.text)).toContain(String(n));
 	expect(labels.map(l => l.text)).toContain("Selected");
 	expect(labels.map(l => l.text)).toContain("Commander");
 	for (const a of labels) for (const b of labels) if (a !== b && Math.abs(a.y - b.y) < 18) {

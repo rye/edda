@@ -31,7 +31,8 @@ export function movingBudgets(distance: number, measured: boolean) {
 /** Ignore pointer jitter and small corrections. Measure translation against
  * the scale at the target, and take the short turn across north. */
 export function diskMoving(camera: Camera, settled: Camera, measured = false) {
-	if (camera === settled || camera.mode !== settled.mode || (camera.mode === "3d" && !measured && camera.distance <= 250)) return false;
+	if (camera.mode !== settled.mode) return true;
+	if (camera === settled || (camera.mode === "3d" && !measured && camera.distance <= 250)) return false;
 	const a = camera.target, b = settled.target;
 	const yaw = Math.abs(camera.yaw - settled.yaw);
 	return Math.min(yaw, 360 - yaw) > 1 || Math.abs(camera.pitch - settled.pitch) > 1

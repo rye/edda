@@ -456,6 +456,8 @@ export const hazeCoarsen = 2;
 /** Smooth thin regions over several projected spacings, capped in CSS pixels. */
 export const flatHazeSpacing = 4;
 export const flatHazeMax = 4;
+/** Bound the number of seeded samples for an unresolved flat cell. */
+export const maxCellStars = 8;
 /** One hue for density, dark to light. Wider in lightness than the galaxy page's ramp, so dense regions stand out of the cloud. */
 export const densityStops = ["#113a38", "#1a6452", "#2a9577", "#3fd3a8", "#8df3d6"];
 /** Sequential ramp for both age readings, newest or none (violet) to oldest or all (yellow); lightness rises along it. */
@@ -903,9 +905,9 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 			const thickness = state.disk && !cells ? Math.min(1, heightSpan * spread[i] / sizeLy) : 0;
 			const area = thickness ? Math.sqrt(sink * sink + (thickness * lift) ** 2) : sink;
 			const spacing = sizeLy * k * Math.sqrt(area / crowd[i]);
-			// Aggregate cells have no individual coordinates. They
-			// contribute only to the cloud, even during a delayed tile load.
-			const resolved = cells && (!flat || hazy) ? 0 : starShare(spacing, state.disk);
+			// Only sparse flat cells can resolve entirely into bounded samples.
+			const sampled = flat && (!hazy || systems <= maxCellStars);
+			const resolved = cells && !sampled ? 0 : starShare(spacing, state.disk);
 			let star = resolved * fade;
 			if (!flat && !cells && close > 0 && resolved < 1) {
 				const threshold = 0.1 + 0.8 * unit(seed ^ Math.imul(record[i] + 1, 0x9e3779b1));
@@ -941,7 +943,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					}
 					const sides = pair ? 1 : 0;
 					for (let j = -sides; j <= sides; j++) {
-						const weight = gain * (j === 0 ? 1 - pair : pair / 2);
+						const weight = gain * (1 - resolved) * (j === 0 ? 1 - pair : pair / 2);
 						const u = px + j * ox, v = py + j * oy;
 						depositColumn(state, lower, u, v, sx, sy, weight * (1 - upperShare), systems, 0, w1, w2);
 						if (upperShare) depositColumn(state, lower + 1, u, v, sx, sy, weight * upperShare, systems, 0, w1, w2);
@@ -1016,14 +1018,28 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					if (lower > top) top = lower;
 				}
 			}
-			if (!cells && star > faintStar) {
+			if (star > faintStar) {
 				const nearness = flat ? 1 : Math.sqrt(p.distance / depth);
 				const radius = starRadius(spacing) * dpr * (nearness < starDepthScale[0] ? starDepthScale[0] : nearness > starDepthScale[1] ? starDepthScale[1] : nearness);
 				const color = itemColor(mode, w1, w2);
-				const light = frame.lights.get(i);
-				const scale = state.disk ? 1 + (closeStarRadius - 1) * close : 1;
-				pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, radius * scale * (light?.radius ?? 1),
-					light?.pixel ?? (populated && populated[record[i]] & 2 ? populatedPixel : color));
+				if (!cells) {
+					const light = frame.lights.get(i);
+					const scale = state.disk ? 1 + (closeStarRadius - 1) * close : 1;
+					pushStar(state, (cx + vx * k) * dpr, (cy - vy * k) * dpr, star, radius * scale * (light?.radius ?? 1),
+						light?.pixel ?? (populated && populated[record[i]] & 2 ? populatedPixel : color));
+					continue;
+				}
+				// A cell wholly off screen has no stars to place.
+				const around = footprint + 3 * column + 4;
+				if (px < -around || px > cloudWidth + around || py < -around || py > cloudHeight + around) continue;
+				const count = Math.min(maxCellStars, systems);
+				const cellSeed = (seed ^ Math.imul(record[i] + 1, 0x9e3779b1)) >>> 0;
+				// Only the flat map uses representative points inside cells.
+				for (let j = 0; j < count; j++) {
+					const hash = Math.imul(cellSeed + j, 0x85ebca6b);
+					const ox = (unit(hash + 1) - 0.5) * sizeLy, oz = (unit(hash + 2) - 0.5) * sizeLy;
+					pushStar(state, (cx + (vx + ox) * k) * dpr, (cy - (vy + oz) * k) * dpr, star, radius, color);
+				}
 			}
 		}
 	}

@@ -7,7 +7,7 @@ import type { TileImages } from "./tile-fade";
 import { drawFadeFrom, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import {
 	ageStops, background, brightDensity, cloudFade, cloudFloor, closeness, densityStops, deviceSize,
-	flatHazeSpacing, flatHazeMax, diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, heightSpan, itemColor, unknownColor,
+	flatHazeSpacing, flatHazeMax, maxCellStars, diskStarFade, diskStops, hazeGlow, hazeLift, hazeLimit, hazeOpacity, heightSpan, itemColor, unknownColor,
 	closeStarGain, closeStarRadius, skyGlow, splitHeight, splitJitter, splitVariance,
 	nightColor, populatedPixel, starDepthScale, starFade, starPixel, toneGamma, toneRange, type Frame,
 } from "./splat";
@@ -55,7 +55,7 @@ void main() {
 	float areaScale = length(vec2(basis[1].z, thickness * basis[1].y));
 	float spacing = edge * sqrt(areaScale / stats.x);
 	vec2 transition = realistic ? vec2(${diskStarFade.map(number).join(", ")}) : vec2(${starFade.map(number).join(", ")});
-	float resolved = stats.z > 0. && (!orthographic || realistic) ? 0. : smoothstep(transition.x, transition.y, spacing);
+	float resolved = stats.z > 0. && (!orthographic || (realistic && stats.z > ${number(maxCellStars)})) ? 0. : smoothstep(transition.x, transition.y, spacing);
 	bool cell = stats.z > 0.;
 	float detail = cell ? 1. : visibility[int(-stats.z) - 1];
 `;
@@ -134,6 +134,12 @@ void main() {
 const starVertex = header + `flat out vec4 light;
 ` + common + `
 	gl_PointSize = 1.;
+	// Only the flat map uses seeded representatives for aggregate cells.
+	if (cell) {
+		if (float(gl_VertexID) >= stats.z || resolved <= 0.) return;
+		uint h = (seed + uint(gl_VertexID)) * 0x85ebca6bu;
+		center += (vec2(randomUnit(h+1u), randomUnit(h+2u)) - 0.5) * edge;
+	}
 	float threshold = 0.1 + 0.8 * randomUnit(seed);
 	float reveal = smoothstep(threshold - 0.1, threshold + 0.1, closeUp);
 	float opacity = mix(resolved, 1., reveal) * fade * detail;
@@ -518,7 +524,7 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 			gl.uniform1f(screen.uniform("closeUp"), close);
 			if (real && close > 0) gl.uniform4f(screen.uniform("sky"), p.tanX, p.tanY, p.forward.y, p.up.y);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
-			if (leaves) {
+			if (leaves || (flat && frame.cells)) {
 				scene(stars);
 				const luminous = real;
 				gl.uniform1i(stars.uniform("luminous"), +luminous);
@@ -527,7 +533,11 @@ export function createGalaxyGL(canvas: HTMLCanvasElement) {
 				gl.uniform1f(stars.uniform("dpr"), dpr);
 				gl.uniform1f(stars.uniform("closeUp"), close);
 				gl.enable(gl.BLEND);
-				gl.drawArraysInstanced(gl.POINTS, 0, 1, leaves);
+				if (leaves) gl.drawArraysInstanced(gl.POINTS, 0, 1, leaves);
+				if (flat && frame.cells) {
+					bind(buffer, leaves);
+					gl.drawArraysInstanced(gl.POINTS, 0, maxCellStars, frame.cells);
+				}
 			}
 			if (real && root && !root.heights && camera.distance > 3000) {
 				bind(dustBuffer);

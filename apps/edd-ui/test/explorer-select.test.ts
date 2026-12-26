@@ -52,7 +52,7 @@ test("only substantial 3D moves outside the local star view lower the disk budge
 		expect(diskMoving(moved, moved)).toBe(false);
 	}
 	expect(diskMoving({ ...start, distance: 200 }, start)).toBe(false);
-	expect(diskMoving({ ...start, mode: "2d", distance: 5000 }, start)).toBe(false);
+	expect(diskMoving({ ...start, mode: "2d", distance: 5000 }, start)).toBe(true);
 });
 
 test("flat motion coarsens the disk until the camera settles", () => {
@@ -61,7 +61,10 @@ test("flat motion coarsens the disk until the camera settles", () => {
 	expect(diskMoving(moved, start)).toBe(true);
 	expect(diskMoving(moved, moved)).toBe(false);
 	expect(flatMotionBudgets.cellPx!).toBeGreaterThan(hazeBudgets.cellPx!);
-	expect(flatMotionBudgets.points!).toBeLessThanOrEqual(hazeBudgets.points!);
+	expect(flatMotionBudgets.points).toBe(120_000);
+	expect(flatMotionBudgets.cellPx).toBe(8);
+	expect(hazeBudgets.points).toBe(150_000);
+	expect(diskMoving({ ...moved, mode: "3d" }, start)).toBe(true);
 });
 
 test("never exceeds the budgets over a camera sweep", () => {

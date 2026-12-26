@@ -80,6 +80,13 @@ describe("stars", () => {
 	// Crowding cells of 20 ly at 1 px per ly: a lone system is far from the next, so it is drawn as a star.
 	const edgeLy = 20 * leafGrid;
 
+	test("3D disk pixels match the foundation renderer", () => {
+		const frame = buildFrame(createFrame(), [points(leaf(systems), edgeLy)], { layer: "realistic", threshold: null });
+		const pixels = renderFrame(createSplatState(), frame, { ...flat, mode: "3d", distance: 150, yaw: 33 }, { width: 64, height: 64 }).image;
+		// All RGBA bytes, including the near sky and star halos.
+		expect(Bun.hash.crc32(pixels)).toBe(1024176020);
+	});
+
 	test("nearby main stars keep exact identity in both renderers and don't recolor analytical layers", () => {
 		const lights = stellarResults({ rows: [
 			{ address: "18446744073709551615", star_class: "K_giant", updated_at: "2026-01-01" },
@@ -354,15 +361,19 @@ describe("stars", () => {
 		}
 	});
 
-	test("unresolved cells never invent unpickable stars", () => {
+	test("sparse aggregate cells keep samples until leaf positions arrive", () => {
 		// Root cells are 2048 ly; cell (32, 16) spans X 0–2048, Z 0–2048.
 		const cell = (count: number) => aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 0, stdY: 0, systems: count, populated: 0, ages: ages(0, count) }]);
 		const view = { width: 200, height: 200 };
 		// 100 px per cell, centered on the cell.
 		const camera = flatAt(100 / 2048, 200, { x: 1024, y: 0, z: 1024 });
 		const state = createSplatState();
-		for (const count of [1, 3, 40]) for (const style of [density, { layer: "realistic", threshold: null } as const]) {
-			renderFrame(state, buildFrame(createFrame(), [cell(count)], style), camera, view);
+		const styles: FrameStyle[] = [density, { layer: "age", threshold: null }, { ...density, threshold: staleThreshold(manifest, 12)! }, { layer: "realistic", threshold: null }];
+		for (const count of [1, 3, 40]) for (const style of styles) {
+			const frame = buildFrame(createFrame(), [cell(count)], style);
+			renderFrame(state, frame, camera, view);
+			expect(state.starCount).toBe(style.layer === "realistic" && count > 8 ? 0 : Math.min(count, 8));
+			renderFrame(state, frame, { ...camera, mode: "3d", pitch: 89.9 }, view);
 			expect(state.starCount).toBe(0);
 		}
 	});
@@ -422,7 +433,7 @@ describe("cloud", () => {
 	};
 
 	test("the realistic disk stays continuous across a half-loaded tile boundary", () => {
-		for (const footprint of [4, 8, 16]) for (const per of [4, 4000, perCell]) {
+		for (const footprint of [4, 8, 16]) for (const per of [40, 4000, perCell]) {
 			const sources = mixed.map(source => {
 				if (source.kind !== "cells") throw new Error("Expected aggregate");
 				const systems = source.layer.systems.map(n => n * per / perCell);
@@ -747,6 +758,18 @@ describe("picking", () => {
 	const frame = buildFrame(createFrame(), [points(tile, 20 * leafGrid)], density);
 	const camera = flatAt(1, 70);
 	const view = { width: 90, height: 70 };
+
+	test("flat picking follows the rendered fade threshold", () => {
+		const source = points(leaf([{ ...systems[0], x: 0, z: 0 }]), leafGrid);
+		if (source.kind !== "points") throw new Error("expected leaf");
+		for (const detail of [0.01, 0.5, 1]) for (const spacing of [3.2, 3.4, 3.6, 6, 10, 14]) {
+			const frame = buildFrame(createFrame(), [{ ...source, detail }], { layer: "realistic", threshold: null });
+			frame.crowd[0] = 1;
+			const pose = flatAt(spacing, view.height);
+			const state = renderFrame(createSplatState(), frame, pose, view);
+			expect(!!pickSystem(frame, pose, view, { x: 45, y: 35 })).toBe(state.starCount === 1);
+		}
+	});
 
 	test("a system still in the haze cannot take a visible star's click", () => {
 		const hidden = points(leaf([systems[0]]), leafGrid);

@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use edd_galaxy_model::{
 	address::SystemAddress,
 	names::address_of,
-	report::MATERIALS,
+	report::{MATERIALS, Source},
 	vocabulary::{BODY_SIGNAL, LUMINOSITY},
 };
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,9 @@ use std::fmt::Write;
 
 /// Systems that one request may name.
 const MOST_SYSTEMS: usize = 100;
+/// Bodies and stations of a system in one answer. An address has room for 512
+/// bodies, so only stations and carriers can be more.
+const MOST_PARTS: u16 = 1000;
 
 /// Which systems, and how much about them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -157,7 +160,7 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 	);
 	let limit = request.limit.unwrap_or(40);
 	ensure!(
-		(1..=1000).contains(&limit),
+		(1..=MOST_PARTS).contains(&limit),
 		refuse("the limit must be 1 to 1000")
 	);
 	let statement = whole_system(request.bodies, request.stations);
@@ -179,8 +182,9 @@ pub async fn read_systems(db: &mut PgConnection, request: &SystemRead) -> Result
 	Ok(answers)
 }
 
-/// Reads one system with all its bodies and stations, or nothing if nobody
-/// reported it.
+/// Reads one system with its bodies and stations, up to 1000 of each, or nothing
+/// if nobody reported it. `known_bodies` and `known_stations` say how many there
+/// are.
 ///
 /// # Errors
 /// Returns an error if the database fails.
@@ -189,7 +193,7 @@ pub async fn read_system(db: &mut PgConnection, address: i64) -> Result<Option<V
 		sqlx::query_scalar(sqlx::AssertSqlSafe(whole_system(true, true)))
 			.bind(address)
 			.bind(0_i64)
-			.bind(None::<i64>)
+			.bind(i64::from(MOST_PARTS))
 			.fetch_optional(db)
 			.await?,
 	)
@@ -240,6 +244,11 @@ fn whole_system(bodies: bool, stations: bool) -> String {
 
 /// SQL for every fact about a body `b` of a system `g`: the columns as they are,
 /// with names in place of codes.
+///
+/// The mean anomaly says where the body was at one instant. A message is about the
+/// time of the scan itself, which is `mean_anomaly_at`. A dump has the time of its
+/// latest change, and older imports kept that without the place's own time, so
+/// `mean_anomaly_by` only says that it was no later. Without either, nobody knows.
 fn whole_body() -> String {
 	let mut coded = String::from(
 		"'system_address', 'kind', 'class', 'luminosity', 'atmosphere', 'volcanism', 'terraforming',
@@ -253,6 +262,10 @@ fn whole_body() -> String {
 			|| jsonb_build_object(
 				'kind', CASE b.kind WHEN 1 THEN 'barycenter' WHEN 2 THEN 'star' WHEN 3 THEN 'planet' END,
 				'luminosity', {luminosity},
+				'mean_anomaly_at', CASE WHEN b.mean_anomaly_deg IS NOT NULL AND b.scan_source = {eddn}
+					THEN b.scanned_at END,
+				'mean_anomaly_by', CASE WHEN b.mean_anomaly_deg IS NOT NULL AND b.scan_source = {spansh}
+					THEN b.scanned_at END,
 				'organisms', (SELECT jsonb_agg(jsonb_build_object('genus', {genus}, 'species', o.species,
 						'variant', o.variant, 'first_observed_at', o.first_observed_at,
 						'last_observed_at', o.last_observed_at) ORDER BY o.species)
@@ -261,6 +274,8 @@ fn whole_body() -> String {
 		answer = body::answer("g"),
 		luminosity = name_of(&LUMINOSITY, "b.luminosity"),
 		genus = name_of(&BODY_SIGNAL, "o.genus"),
+		eddn = Source::Eddn as i16,
+		spansh = Source::Spansh as i16,
 	)
 }
 

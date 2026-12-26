@@ -505,11 +505,16 @@ with `offset` for the next ones, or with a higher `limit`.
 Two systems can have one name. The answer is then the one with more inhabitants, and
 `same_name` lists the others with their addresses.
 
-`GET /v1/galaxy/system/{address}` gives the same facts about one system with all its
-bodies and stations, and 404 `system_not_found` if nobody reported it. It is behind
-the system page of the dashboard and takes the same credential as the directory.
-`body_count` is how many stars, planets and moons the game counts. `bodies` also has
-barycenters, whose `kind` says so.
+`GET /v1/galaxy/system/{address}` gives the same facts about one system with its
+bodies and stations, up to 1000 of each, and 404 `system_not_found` if nobody reported
+it. It is behind the system page of the dashboard and takes the same credential as the
+directory. `body_count` is how many stars, planets and moons the game counts. `bodies`
+also has barycenters, whose `kind` says so.
+
+Bodies have their orbits: `parent_id`, the elements, and either `mean_anomaly_at` or
+`mean_anomaly_by` for the time at which they were at that place.
+[Orbits of a system](design/GALAXY-ORBITS.md) says what the numbers mean and how to get
+a position from them.
 
 `POST /v1/galaxy/systems:batch` gives a few facts about up to 256 systems, for
 example to annotate a route:

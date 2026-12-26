@@ -5,8 +5,11 @@ use crate::{
 	secret::{Token, link_url},
 };
 use anyhow::{Context, Result, bail, ensure};
-use edd_config::ConnectionSources;
-use std::{ffi::OsString, path::Path, process::Command};
+use std::{
+	ffi::OsString,
+	path::{Path, PathBuf},
+	process::Command,
+};
 
 const USAGE: &str = "\
 usage: eddington accounts [--config PATH] <command>
@@ -36,7 +39,7 @@ privately.";
 /// # Errors
 /// Returns an error if the settings are missing or a command fails.
 pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
-	let (options, words) = split(input.into_iter().skip(1))?;
+	let (path, words) = split(input.into_iter().skip(1))?;
 	let words: Vec<_> = words.iter().map(String::as_str).collect();
 	if matches!(words[..], [] | ["help" | "--help" | "-h"]) {
 		println!("{USAGE}");
@@ -45,7 +48,7 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 	let url = std::env::var("DATABASE_URL").ok();
 	if let ["install", login @ ..] = &words[..] {
 		let login = match login {
-			[] => config(&options)?.user,
+			[] => config(path.as_deref())?.1.user,
 			["--login", login] => (*login).to_owned(),
 			_ => bail!("{USAGE}"),
 		};
@@ -56,11 +59,11 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 		println!("accounts schema is ready for {login}");
 		return Ok(());
 	}
-	let config = config(&options)?;
+	let (path, config) = config(path.as_deref())?;
 	let mut db = if let Some(url) = url {
 		operator::connect(&url).await?
 	} else if config.host.is_none() && system_id(None)? == 0 {
-		return run_as(&config.user);
+		return run_as(&config.user, &path, &words);
 	} else {
 		operator::connect_as_api(&config)
 			.await
@@ -130,40 +133,40 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 }
 
 /// Separates `--config PATH` from the command.
-fn split(input: impl Iterator<Item = OsString>) -> Result<(Vec<OsString>, Vec<String>)> {
-	let mut options = Vec::new();
+fn split(mut input: impl Iterator<Item = OsString>) -> Result<(Option<PathBuf>, Vec<String>)> {
+	let mut config = None;
 	let mut words = Vec::new();
-	let mut input = input;
 	while let Some(argument) = input.next() {
 		let text = argument
 			.into_string()
 			.ok()
 			.context("arguments must be UTF-8")?;
-		if text == "--config" {
-			options.push(text.into());
-			options.push(input.next().context("--config needs a path")?);
-		} else if text.starts_with("--config=") {
-			options.push(text.into());
+		let path = if text == "--config" {
+			input.next().context("--config needs a path")?.into()
+		} else if let Some(path) = text.strip_prefix("--config=") {
+			path.into()
 		} else {
 			words.push(text);
-		}
+			continue;
+		};
+		ensure!(config.is_none(), "--config supplied twice");
+		config = Some(path);
 	}
-	Ok((options, words))
+	Ok((config, words))
 }
 
-fn config(options: &[OsString]) -> Result<Config> {
-	let sources = ConnectionSources::for_launch("edd-accounts", Path::new(""), options, &|key| {
-		std::env::var_os(key)
-	})?;
-	let config: Config = sources
-		.application_table("edd-ingest-api")
-		.and_then(|api| api.get("accounts"))
-		.context("the shared configuration has no [edd-ingest-api.accounts] table")?
-		.clone()
+/// The settings, and the absolute path of the file they came from.
+fn config(path: Option<&Path>) -> Result<(PathBuf, Config)> {
+	let missing = "the shared configuration has no [edd-ingest-api.accounts] table";
+	let (path, mut api) =
+		edd_config::shared_application("edd-ingest-api", path)?.context(missing)?;
+	let config: Config = api
+		.remove("accounts")
+		.context(missing)?
 		.try_into()
 		.context("invalid [edd-ingest-api.accounts]")?;
 	config.validate()?;
-	Ok(config)
+	Ok((std::path::absolute(path)?, config))
 }
 
 /// The ID of a system user, or of the user that runs this.
@@ -187,7 +190,7 @@ fn id(kind: &str, user: Option<&str>) -> Result<u32> {
 /// Runs the same command as the API's system user, because PostgreSQL lets local
 /// users in by their name and doesn't know `root`.
 #[cfg(unix)]
-fn run_as(user: &str) -> Result<()> {
+fn run_as(user: &str, config: &Path, words: &[&str]) -> Result<()> {
 	use std::os::unix::process::CommandExt as _;
 	let missing = || {
 		format!(
@@ -200,16 +203,28 @@ fn run_as(user: &str) -> Result<()> {
 		id("-g", Some(user)).with_context(missing)?,
 	);
 	ensure!(uid != 0, "the API's login must not be root");
-	let error = Command::new(std::env::current_exe()?)
-		.args(std::env::args_os().skip(1))
+	let error = again(&std::env::current_exe()?, config, words)
 		.uid(uid)
 		.gid(gid)
 		.exec();
 	Err(error).with_context(|| format!("cannot continue as {user}"))
 }
 
+/// The same command for another user, who may not be able to read the current folder.
+#[cfg(unix)]
+fn again(program: &Path, config: &Path, words: &[&str]) -> Command {
+	let mut command = Command::new(program);
+	command
+		.arg("accounts")
+		.arg("--config")
+		.arg(config)
+		.args(words)
+		.current_dir("/");
+	command
+}
+
 #[cfg(not(unix))]
-fn run_as(_user: &str) -> Result<()> {
+fn run_as(_user: &str, _config: &Path, _words: &[&str]) -> Result<()> {
 	bail!("set DATABASE_URL to the accounts database")
 }
 
@@ -244,4 +259,45 @@ async fn link(db: &mut Connection, config: &Config, account: uuid::Uuid) -> Resu
 	operator::create_link(db, account, token.hash()).await?;
 	println!("{}", link_url(&config.sign_in_origin()?, "/enroll", &token));
 	Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn another_user_starts_in_a_folder_that_everyone_can_read() {
+		let words = ["add", "you@example.com", "Your name", "--admin"];
+		let command = again(
+			Path::new("/opt/eddington"),
+			Path::new("/etc/e.toml"),
+			&words,
+		);
+		assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+		let arguments: Vec<_> = command.get_args().collect();
+		assert_eq!(arguments[..3], ["accounts", "--config", "/etc/e.toml"]);
+		assert_eq!(arguments[3..], words);
+	}
+
+	#[test]
+	fn the_settings_path_becomes_absolute() -> Result<()> {
+		let split = |words: &[&str]| split(words.iter().map(OsString::from));
+		let (path, words) = split(&["--config=e.toml", "list"])?;
+		assert_eq!((path, words), (Some("e.toml".into()), vec!["list".into()]));
+		split(&["--config", "a", "list", "--config=b"]).unwrap_err();
+
+		let folder = tempfile::tempdir_in(".")?;
+		let relative = Path::new(".")
+			.join(folder.path().file_name().context("no name")?)
+			.join("e.toml");
+		std::fs::write(
+			&relative,
+			"[edd-ingest-api.accounts]\ndatabase = 'd'\nuser = 'u'\n\
+			domain = 'example.com'\norigin = 'https://app.example.com'\n",
+		)?;
+		let (path, config) = config(Some(&relative))?;
+		assert!(path.is_absolute());
+		assert_eq!(config.user, "u");
+		Ok(())
+	}
 }

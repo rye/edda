@@ -31,5 +31,6 @@ webauthn-rs-proto = "0.6.3"
 edd-test-support = { path = "../edd-test-support" }
 futures-util = "0.3"
 p256 = { version = "0.14", features = ["ecdsa"] }
+tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }

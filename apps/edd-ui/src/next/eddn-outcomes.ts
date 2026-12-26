@@ -38,6 +38,7 @@ const groupLabels: [Exclude<GroupId, "unknown">, string, string][] = [
 ];
 
 const reasonLabels: ReadonlyMap<string, string> = new Map([
+	["position_address_mismatch", "the coordinates fall outside the region encoded by the system address"],
 	["older_observation", "older than what is stored"],
 	["unchanged", "nothing changed"],
 	["future_observation", "dated in the future"],

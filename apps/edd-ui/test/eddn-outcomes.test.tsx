@@ -48,6 +48,11 @@ test("system conflicts count as handled, and a worker without that class has non
 	expect(shown).not.toMatch(/outcome-warning|Unhandled kinds/);
 });
 
+test("the ingest report explains a location mismatch without displaying raw errors", () => {
+	const column = outcomes({ kinds: [{ ...rejection(1), reason: "position_address_mismatch" }] });
+	expect(text(show(column))).toContain("Rejected: the coordinates fall outside the region encoded by the system address");
+});
+
 test("only rejected messages are marked, and not by color alone", () => {
 	expect(show(outcomes())).toContain("outcome-warning");
 	expect(show(outcomes({ counts: { rejected: 0 }, kinds: without("rejected") }))).not.toContain("outcome-warning");

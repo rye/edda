@@ -59,9 +59,18 @@ Services from before 0093 run and start as before on a schema that has it. Their
 such a version there, run:
 
 ```sql
+DELETE FROM edda_galaxy.migration WHERE version = 94;
 DROP TABLE edda_galaxy.spansh_request;
 DELETE FROM edda_galaxy.migration WHERE version = 93;
 ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;
+```
+
+Migration 0094 adds columns and the 30-day dump to the requests. Services from before it
+run and start on it. A request for a 30-day dump needs the new worker and the new
+API. Before going back to an earlier API, delete the row that it does not know:
+
+```sql
+DELETE FROM edda_galaxy.spansh_request WHERE tier = 'month';
 ```
 
 A database that still has the tables that `galaxy` replaced, such as
@@ -999,6 +1008,11 @@ visible observations, not a complete record of upstream modification times.
 Abutting windows and gaps of up to 15 minutes count as continuous. A scheduled
 cutoff within that tolerance of the covered end is already current for selection.
 
+A complete full dump covers everything before the earlier of its cutoff and its newest
+observation. When it begins the chain, `baseline_status` is `anchored` and coverage has
+no lower bound. `continuous_since` is then only the start of the dated windows,
+and `gaps` has none from before the end of the full dump.
+
 The chain is written atomically to `typed-coverage.json` in the sync root.
 Use `status --spansh-coverage` to report the interval, gaps, baseline status,
 and nominal and observed ends by tier. `nominal_covered_until` is the end
@@ -1085,6 +1099,25 @@ to `https://downloads.spansh.co.uk/galaxy.json.gz`. A full baseline/fallback is
 refused unless `--allow-full` is explicitly supplied. Failed cycles record
 partial coverage and retry on the next interval (minimum one hour); previous
 coverage is retained. `maintenance.json` records the local outcome.
+
+#### Requested dumps
+
+An administrator can [ask for a dump](../apps/edd-ui/README.md#manual-spansh-requests)
+between the scheduled checks. The worker looks for requests every five seconds and runs
+them in order. A requested dump can lie wholly inside the coverage. Its import adds what
+is missing, replaces no newer fact, and never moves the end of coverage back. The next
+scheduled check stays when it was. If it falls due during a request, it runs right after.
+
+A worker that stops puts its request back in the queue. The next one continues from the
+import checkpoint. After three starts the request ends as interrupted.
+
+A request does not start while a month is pinned, and is refused if its dump starts after
+the end of coverage. The status row lists the latest known dump of each length under
+`dumps` in `chain_state`, from `ROOT/spansh-dumps.json`. `queues_requests` beside it tells
+the dashboard that the worker keeps the queue.
+
+#### Status and signals
+
 The CLI and opt-in API maintenance share a lease and a status row in PostgreSQL. The lease identifies the host that owns the local
 files. Completed generations supply validators for conditional HEAD requests.
 An HTTP 304 leaves the existing generation in place without downloading it.
@@ -1112,8 +1145,9 @@ retires older rolling bytes once this root records a complete checkpoint and
 chain entry for the artifact or marks a month bootstrap superseded. It also
 removes superseded partial downloads and their durable offsets when a probe
 reports a different ETag for the same rolling URL. Full dumps and inputs referenced by unreadable checkpoints remain protected.
-Incomplete checkpoints protect their inputs unless the completed bootstrap
-supersedes that month in the same scope. When another process holds the
+Incomplete checkpoints protect their inputs, with two exceptions in the same scope: a
+completed bootstrap supersedes that month, and a later completed dump of the same tier
+and URL supersedes a partial import, unless it is pinned. When another process holds the
 root's download, import, or verification lock, retirement waits for a later
 cycle. Retirement decisions depend only on durable state, so a rerun after a
 crash completes any remaining removals. Each cycle lists its retirements in

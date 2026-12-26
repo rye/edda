@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { BackfillView } from "../src/next/backend/backfill";
 import { CoverageTimeline } from "../src/next/coverage-timeline";
 import type { CoverageFeed, EddnStatusFeed, ImportFeed, ImportProgress } from "../src/next/feeds";
@@ -102,11 +103,33 @@ test("builds lanes, gaps, the covered band and the next cutoff from a synthetic 
 		["2026-11-26T21:59:00Z", "2026-12-11T21:59:00Z", "Unaccepted gap"],
 		["1970-01-01T00:00:00Z", "2026-10-21T22:00:00Z", "Accepted gap"],
 	]);
-	expect(timeline.covered && [iso(timeline.covered.start), iso(timeline.covered.end)])
+	expect(timeline.covered && [iso(timeline.covered.start!), iso(timeline.covered.end)])
 		.toEqual(["2026-12-11T21:59:00Z", "2026-12-12T21:59:00Z"]);
 	expect(iso(timeline.next!)).toBe("2026-12-13T22:00:00Z");
 	// The epoch sentinel of a bootstrap gap never stretches the axis.
 	expect(timeline.extent!.map(iso)).toEqual(["2026-10-21T22:00:00Z", "2026-12-13T22:00:00Z"]);
+});
+
+test("a full dump and a later day cover everything before the day's end", () => {
+	const { chain_state } = imports.maintenance!;
+	const generations = [
+		generation("full-a", "full", true, "2026-12-11T22:00:00Z", null, "2026-12-11T21:59:00Z"),
+		generation("day-2", "day", true, "2026-12-12T22:00:00Z", "2026-12-11T21:59:00Z", "2026-12-12T21:59:00Z"),
+	];
+	// Earlier workers still report the gaps from before the full dump.
+	for (const gaps of [[], chain_state!.chain!.gaps]) {
+		const anchored: ImportFeed = { ...imports, maintenance: { ...imports.maintenance!, chain_state: {
+			...chain_state!, generations, chain: { ...chain_state!.chain!, baseline_status: "anchored", gaps },
+		} } };
+		const { covered, gaps: shown, extent } = buildTimeline(anchored, coverage);
+		expect(covered).toEqual({ start: undefined, end: Date.parse("2026-12-12T21:59:00Z") });
+		expect(shown).toEqual([]);
+		expect(extent![1]).toBe(Date.parse("2026-12-13T22:00:00Z"));
+		const html = renderToStaticMarkup(<CoverageTimeline imports={anchored} coverage={coverage} />);
+		expect(html).toContain('aria-label="Covered through 2026-12-12T21:59:00Z"');
+		// The band begins where the plot does.
+		expect(html).toMatch(/class="timeline-covered"[^>]*><rect x="96"/);
+	}
 });
 
 test("falls back to the store snapshot chain and to the latest generations", () => {

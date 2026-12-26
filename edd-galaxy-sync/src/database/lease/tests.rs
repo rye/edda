@@ -47,6 +47,12 @@ async fn expiry_takeover_rejects_stale_writers() -> Result<()> {
 	Ok(())
 }
 
+/// The table as migration 0093 made it.
+const BEFORE_0094: &str =
+	"ALTER TABLE edda_galaxy.spansh_request DROP CONSTRAINT spansh_request_tier_check,
+		DROP COLUMN attempts, DROP COLUMN finished_at, DROP COLUMN reason,
+		ADD CONSTRAINT spansh_request_tier_check CHECK (tier IN ('day', 'week'))";
+
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL lease fixture"]
 async fn only_the_lease_holder_takes_fresh_requests_once() -> Result<()> {
@@ -55,6 +61,7 @@ async fn only_the_lease_holder_takes_fresh_requests_once() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edd_galaxy::migrate(&mut db).await?;
+	sqlx::raw_sql(BEFORE_0094).execute(&mut db).await?;
 	assert!(requests::accepts_requests(&mut db).await?);
 	let owner = Fence::acquire(&mut db, "test-owner").await?.unwrap();
 	sqlx::query(
@@ -67,7 +74,7 @@ async fn only_the_lease_holder_takes_fresh_requests_once() -> Result<()> {
 		requests::take_request(&mut db, &owner).await?.as_deref(),
 		Some("week")
 	);
-	requests::finish_request(&mut db, &owner, "week", "unchanged").await?;
+	requests::finish_request(&mut db, &owner, "week", "failed", Some("gap")).await?;
 	assert_eq!(requests::take_request(&mut db, &owner).await?, None);
 	owner.release(&mut db).await?;
 	assert!(
@@ -75,6 +82,96 @@ async fn only_the_lease_holder_takes_fresh_requests_once() -> Result<()> {
 			.await
 			.unwrap_err()
 			.is::<Fenced>()
+	);
+	Ok(())
+}
+
+/// Tier, outcome, reason and attempts, in the order of the queue.
+async fn queue(db: &mut Connection) -> Result<Vec<(String, Option<String>, Option<String>, i16)>> {
+	Ok(sqlx::query_as(
+		"SELECT tier, outcome, reason, attempts FROM edda_galaxy.spansh_request ORDER BY requested_at",
+	)
+	.fetch_all(db)
+	.await?)
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL lease fixture"]
+async fn a_queue_keeps_its_order_and_outlives_its_worker() -> Result<()> {
+	use crate::database::maintenance as requests;
+	let pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	sqlx::raw_sql(
+		"INSERT INTO edda_galaxy.spansh_request (tier) VALUES ('month');
+		UPDATE edda_galaxy.spansh_request SET requested_at = now() - CASE tier
+			WHEN 'month' THEN interval '9 hours' WHEN 'day' THEN interval '8 hours'
+			ELSE interval '7 hours' END",
+	)
+	.execute(&mut db)
+	.await?;
+	let row = |tier: &str, outcome: Option<&str>, reason: Option<&str>, attempts| {
+		(
+			tier.to_owned(),
+			outcome.map(str::to_owned),
+			reason.map(str::to_owned),
+			attempts,
+		)
+	};
+	// Each worker stops in the middle of the month, and the others wait.
+	for attempt in 1..=3 {
+		let owner = Fence::acquire(&mut db, "fixture").await?.unwrap();
+		requests::interrupt_requests(&mut db, &owner).await?;
+		assert_eq!(
+			requests::take_request(&mut db, &owner).await?.as_deref(),
+			Some("month")
+		);
+		assert_eq!(
+			queue(&mut db).await?,
+			[
+				row("month", Some("running"), None, attempt),
+				row("day", None, None, 0),
+				row("week", None, None, 0)
+			]
+		);
+		if attempt == 2 {
+			// This one could still say so.
+			requests::finish_request(&mut db, &owner, "month", "interrupted", None).await?;
+			assert_eq!(queue(&mut db).await?[0], row("month", None, None, 2));
+		}
+		owner.release(&mut db).await?;
+	}
+	let owner = Fence::acquire(&mut db, "fixture").await?.unwrap();
+	for (tier, outcome, reason) in [("day", "completed", None), ("week", "failed", Some("gap"))] {
+		assert_eq!(
+			requests::take_request(&mut db, &owner).await?.as_deref(),
+			Some(tier)
+		);
+		requests::finish_request(&mut db, &owner, tier, outcome, reason).await?;
+	}
+	assert_eq!(requests::take_request(&mut db, &owner).await?, None);
+	assert_eq!(
+		queue(&mut db).await?,
+		[
+			row("month", Some("interrupted"), None, 3),
+			row("day", Some("completed"), None, 1),
+			row("week", Some("failed"), Some("gap"), 1)
+		]
+	);
+	// A new request starts from the beginning.
+	sqlx::query(
+		"UPDATE edda_galaxy.spansh_request SET requested_at = clock_timestamp() WHERE tier <> 'day'",
+	)
+	.execute(&mut db)
+	.await?;
+	requests::take_request(&mut db, &owner).await?;
+	let fresh = queue(&mut db).await?;
+	let running = fresh.iter().find(|row| row.1.as_deref() == Some("running"));
+	assert_eq!(running.unwrap().3, 1);
+	assert!(
+		fresh
+			.iter()
+			.all(|row| row.1.as_deref() != Some("running") || row.2.is_none())
 	);
 	Ok(())
 }
@@ -87,6 +184,7 @@ async fn a_second_holder_with_only_grants_ends_the_requests_of_the_first() -> Re
 	let database = pg.create_database().await?;
 	let mut db = database.connect().await?;
 	edd_galaxy::migrate(&mut db).await?;
+	sqlx::raw_sql(BEFORE_0094).execute(&mut db).await?;
 	let first = Fence::acquire(&mut db, "fixture-first").await?.unwrap();
 	sqlx::query("UPDATE edda_galaxy.spansh_request SET requested_at = now() WHERE tier = 'day'")
 		.execute(&mut db)

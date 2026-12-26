@@ -55,7 +55,8 @@ export interface Timeline {
 	gaps: Gap[];
 	/** UTC days with live EDDN observations, oldest first. `eddnLane` draws those before the live capture record. */
 	eddnDays: EddnDays;
-	covered?: { start: number; end: number };
+	/** Without a start, a full dump covers everything before the end. */
+	covered?: { start?: number; end: number };
 	next?: number;
 	/** Earliest and latest instants the data mentions, before padding. */
 	extent?: [number, number];
@@ -178,12 +179,16 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 		const [start, end] = [parse(gap.start), parse(gap.end)];
 		return start === undefined || end === undefined ? [] : [{ start, end }];
 	});
+	const [since, until] = [parse(spansh?.chain?.continuous_since), parse(spansh?.chain?.covered_until)];
+	const anchored = spansh?.chain?.baseline_status === "anchored";
+	// A gap that was accepted before the full dump arrived is filled by now.
+	const filled = (end: number) => anchored && until !== undefined && end <= until;
 	const gaps: Gap[] = [];
 	const covers = (outer: { start: number; end: number }, start: number, end: number) =>
 		outer.start <= start + tolerance && outer.end >= end - tolerance;
 	for (const gap of spansh?.chain?.gaps ?? []) {
 		const [start, end] = [parse(gap.from), parse(gap.until)];
-		if (start === undefined || end === undefined) continue;
+		if (start === undefined || end === undefined || filled(end)) continue;
 		const isAccepted = accepted.some(outer => covers(outer, start, end));
 		gaps.push({
 			id: `gap:${start}`, start, end, accepted: isAccepted,
@@ -194,15 +199,15 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 	}
 	// Accepted gaps before the chain began (a bootstrap) are not chain gaps.
 	for (const outer of accepted) {
-		if (gaps.some(gap => covers(outer, gap.start, gap.end))) continue;
+		if (filled(outer.end) || gaps.some(gap => covers(outer, gap.start, gap.end))) continue;
 		gaps.push({
 			id: `accepted:${outer.start}`, start: outer.start, end: outer.end, accepted: true, label: "Accepted gap",
 			details: [["Gap", `${outer.start <= 0 ? "Start of history" : iso(outer.start)} → ${iso(outer.end)}`],
 				["Status", "Accepted by operator"]],
 		});
 	}
-	const [since, until] = [parse(spansh?.chain?.continuous_since), parse(spansh?.chain?.covered_until)];
-	const covered = since !== undefined && until !== undefined ? { start: since, end: until } : undefined;
+	const start = anchored ? undefined : since;
+	const covered = until !== undefined && (anchored || start !== undefined) ? { start, end: until } : undefined;
 	const next = until === undefined ? undefined : nextCutoff(until);
 	const extent = extentOf([...segments, ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }])]);
 	return {

@@ -25,8 +25,10 @@ export interface DensityGrid {
 	cells_gzip?: string;
 }
 export interface SpanshChain {
+	/** `anchored`: a complete full dump begins the chain, so it covers everything before `covered_until`. */
 	anchor?: { artifact: string; cutoff: string; observed_data_cutoff?: string | null } | null;
 	baseline_status: string;
+	/** Start of the dated dumps. A lower bound of coverage only without an anchor. */
 	continuous_since?: string | null;
 	covered_until?: string | null;
 	gaps: { from: string; until: string }[];
@@ -42,6 +44,8 @@ export interface GenerationBounds {
 	window_start?: string | null;
 	effective_cutoff?: string | null;
 	shortfall_seconds?: Numeric | null;
+	/** Absent for imports from before it was recorded, and for a full dump imported elsewhere. */
+	imported_at?: string | null;
 }
 export interface AcceptedGap { start: string; end: string; accepted_by_operator?: boolean }
 export interface SpanshCoverage {
@@ -139,14 +143,43 @@ export interface MaintenanceStatus {
 	lease_holder: string | null;
 	chain_state: SpanshCoverage | null;
 }
-export interface SpanshRequest {
-	tier: "day" | "week";
-	requested_at: string | null;
+/** The newest dump of one tier that the worker found. */
+export interface SpanshLatest {
+	artifact: string;
+	published_at: string;
+	window_start: string;
+	window_end: string;
+	bytes: Numeric;
+	checked_at: string;
+	/** This very dump, not just its dates. */
+	imported: boolean;
+	imported_at: string | null;
+}
+export interface SpanshProgress {
+	phase: "checking" | "downloading" | "held" | "importing";
+	ordinal?: Numeric | null;
+	source_position?: Numeric | null;
+	source_total?: Numeric | null;
+	eta_seconds?: Numeric | null;
+	observed_at?: string;
+}
+/** One dump tier that can be requested. apps/edd-ui/README.md has the contract. */
+export interface SpanshDump {
+	tier: "month" | "week" | "day";
 	state: "ready" | "queued" | "running" | "unchanged" | "completed" | "failed" | "expired" | "interrupted";
+	can_request: boolean;
+	requested_at: string | null;
+	started_at?: string | null;
+	finished_at?: string | null;
+	/** A fixed code, with `failed`. */
+	reason?: string | null;
+	latest?: SpanshLatest | null;
+	progress?: SpanshProgress | null;
 }
 export interface ImportFeed extends Feed {
-	spansh_requests?: SpanshRequest[];
-	/** The worker holds a current lease, waits for its next scheduled check and has a baseline. */
+	/** Absent if this dashboard cannot request dumps. */
+	spansh_dumps?: SpanshDump[];
+	/** The worker is alive and has a baseline. It may be busy with another import. */
 	spansh_worker_ready?: boolean;
 	database_bytes?: Numeric;
 	imports?: ImportProgress[];

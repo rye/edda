@@ -8,7 +8,7 @@ use support::{Client, TemporaryToken};
 
 #[tokio::test]
 #[ignore = "explicit read-only proof; requires retained HIP 76875 v1/v2 extracts and edda-dev reader"]
-async fn real_public_catalog_material_protocol() -> Result<()> {
+async fn manual_real_public_catalog() -> Result<()> {
 	let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
 	let extract =
 		root.join(".eddington/regions/hip76875-rust-single-system/extracts/000/systems.jsonl");

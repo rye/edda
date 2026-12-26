@@ -56,38 +56,34 @@ or choose one of these explicit offline lanes:
 
 - `fast`: architecture checks, strict workspace Clippy, and ordinary workspace
   tests. Ignored database acceptance is not implied by this lane.
-- `process`: builds the workspace binaries, then runs ingestion, MCP HTTP/protocol,
-  collector recovery and TLS process proofs, including their owned-cluster cases.
-  It also runs the private-reader redirect test against a loopback listener.
-- `postgres`: builds the workspace binaries, then runs transaction/fence, acquisition,
-  watermark, commander lifecycle/parser-upgrade, backup/rebind, source quarantine,
-  combined workload and query/reader acceptance. PostgreSQL tools must already
-  be installed; a missing prerequisite fails the lane rather than skipping it.
-- `performance`: runs the query performance collector, its report, the reader
-  audit and the backup against owned clusters that preload
-  `pg_stat_statements`, and tests of resuming a galaxy load, finishing it and
-  handing it to maintenance, and of filling capture gaps from fixture archives.
-  It needs
-  PostgreSQL 17 or later with that library (the `contrib` package on some
-  systems). CI runs this lane with PostgreSQL 18 after the workspace tests.
+- `database`: every test marked `#[ignore]`. These start PostgreSQL servers,
+  `eddington` processes or loopback listeners of their own. The lane needs
+  PostgreSQL 17 or later with `pg_stat_statements` (the `contrib` package on
+  some systems). A missing prerequisite fails the lane rather than skipping it.
+- `roles`: starts and stops the named roles, and runs the tunnel role against a
+  fake tunnel.
 - `platform`: reports the separate manual Windows/TLS acceptance guides and exits
   unsuccessfully. It never claims a platform proof or deploys a binary.
 
-The `postgres` lane runs older `TestDatabase` fixtures through the
-`edd-test-support` example `verify-postgres`, which owns a temporary cluster and
-overrides PostgreSQL connection variables for the child test process. It does not
-connect those fixtures to the host server. A focused invocation is:
+CI runs all of these lanes but `platform`. It splits the database tests over two
+jobs with `--partition`, and leaves them out when a pull request changes only
+documentation.
+
+A new test that needs PostgreSQL gets `#[ignore = "reason"]`. No list has to name
+it. Start its name with `manual_` if it measures something or needs data that only
+some computers have: [`.config/nextest.toml`](../.config/nextest.toml) keeps those
+out of the lane, and they run only when asked for by name. An example is
+`manual_real_public_catalog`, which reads a retained extract and expects `edda-dev`.
+
+Older fixtures use `TestDatabase`, which connects to the server that the `PG*`
+variables name. The lane starts a private server for them through the
+`edd-test-support` example `verify-postgres`, so they never reach the host's own.
+Use the same example for a single test:
 
 ```sh
 cargo run -p edd-test-support --example verify-postgres --offline -- \
-  -p edd-search --test material_query -- --include-ignored --test-threads=1
+  test --offline -p edd-search --test material_query -- --ignored
 ```
-
-The ignored MCP `catalog_protocol` target is deliberately excluded: it reads a
-retained local HIP 76875 extract and expects `edda-dev`, so it is a separate
-live-sample workflow, not synthetic acceptance. Do not add it to an automated
-`--include-ignored` lane. Synthetic material lookup, schema, pagination and
-private/public isolation are covered by the selected query and commander tests.
 
 The metadata check follows workspace normal/build edges, including all target
 conditions, and excludes dev dependencies used by test fixtures. Pure components
@@ -262,13 +258,13 @@ database name. The test makes no live credential or role changes.
 ## Catalog sample parity
 
 Run `mise run postgres-smoke` from the repository root with PostgreSQL tools
-installed to opt in to the catalog CLI smoke test. Routine verification and PR
-CI run without PostgreSQL. The harness provides its own disposable cluster and
+installed to opt in to the catalog CLI smoke test. Routine
+verification runs without PostgreSQL. The harness provides its own disposable cluster and
 connection settings. The equivalent command without mise is:
 
 ```sh
 cargo run --locked --offline -p edd-test-support --example verify-postgres -- \
-  -p edd-catalog-cli --test sample_proof -- \
+  test --offline -p edd-catalog-cli --test sample_proof -- \
   --ignored --exact actual_cli_sample_retry_failures_and_readonly_public_workflow
 ```
 
@@ -303,7 +299,7 @@ the exact assertions before retirement of `check-catalog-sample.py`:
 [Material query acceptance](../edd-search/tests/material_query.rs) adds
 filter/pagination/tie and generation fencing. [Spatial plan acceptance](../edd-search/tests/spatial_plan.rs)
 measures selective dense/sparse fixtures with natural plans. The earlier
-`real_public_catalog_material_protocol` MCP proof remains separate saved public
+`manual_real_public_catalog` MCP proof remains separate saved public
 evidence; it was not invoked by this migration. Existing historical artifacts
 were not overwritten or regenerated.
 

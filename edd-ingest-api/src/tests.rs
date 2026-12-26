@@ -1519,7 +1519,7 @@ fn corrupt_batches_fail_closed_and_uncommitted_temporary_files_are_ignored() {
 
 #[test]
 #[ignore = "isolated synthetic archive timing; no live data"]
-fn synthetic_ingest_timing() {
+fn manual_ingest_timing() {
 	let temp = Temp::new();
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let started = std::time::Instant::now();

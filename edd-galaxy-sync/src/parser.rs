@@ -510,7 +510,7 @@ mod tests {
 		clippy::cast_precision_loss,
 		reason = "the synthetic compression benchmark reports approximate sizes and rates"
 	)]
-	fn benchmark_gzip_resume() -> Result<()> {
+	fn manual_gzip_resume() -> Result<()> {
 		use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 		use std::io::{Seek, Write};
 

@@ -1099,7 +1099,7 @@ fn deep_columns_stop_at_the_maximum_level_and_truncate() -> Result<()> {
 	clippy::cast_precision_loss,
 	reason = "synthetic coordinates and rates"
 )]
-fn measure_synthetic_pyramid() -> Result<()> {
+fn manual_synthetic_pyramid() -> Result<()> {
 	// Runs only on request, so `--include-ignored` lanes stay fast.
 	let Some(count) = std::env::var("EDDINGTON_EXPLORER_MEASURE_SYSTEMS")
 		.ok()

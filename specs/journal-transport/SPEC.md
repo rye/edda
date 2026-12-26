@@ -45,6 +45,6 @@ The isolated SQL history suite now includes an actual thin-collector process
 variant with a newly initialized stream bound before API startup. It verifies
 opaque source fidelity, ordered parser parity and unchanged acknowledged state
 through collector/API restart. Copied history requires an explicit source path;
-the ordinary process lane remains synthetic. See [history acceptance](../../docs/JOURNAL-SQL-REPLAY.md).
+the ordinary database lane remains synthetic. See [history acceptance](../../docs/JOURNAL-SQL-REPLAY.md).
 
 Only after real commander position is received should the next slice select a 150 ly sample from a public dump. Do not acquire a full dump or settle geographic repacking as part of transport validation.

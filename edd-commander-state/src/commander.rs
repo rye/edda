@@ -1,7 +1,10 @@
 use crate::analyzed_organics::AnalyzedOrganics;
 use crate::body_scans::BodyScans;
+use crate::commander_profile::Profile;
 use crate::community_goals::CommunityGoals;
 use crate::construction::Construction;
+use crate::engineers::Engineers;
+use crate::faction_reputation::FactionReputation;
 use crate::missions::Missions;
 use crate::owned_ships::OwnedShips;
 use crate::powerplay::Powerplay;
@@ -19,12 +22,15 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default)]
 pub struct Commander {
 	situation: Situation,
+	profile: Profile,
 	construction: Construction,
 	routes: RouteJournal,
 	unsold_data: UnsoldData,
 	ships: OwnedShips,
 	missions: Missions,
 	ranks: Ranks,
+	faction_reputation: FactionReputation,
+	engineers: Engineers,
 	community_goals: CommunityGoals,
 	powerplay: Powerplay,
 	technology_brokers: TechnologyBrokers,
@@ -43,22 +49,28 @@ impl Commander {
 	) -> Disposition {
 		let sequence = stored.record.sequence;
 		if let Some(event) = event {
+			self.profile.apply(event, sequence);
 			self.construction.apply(event, stored);
 			self.routes.apply(event, sequence);
 			self.unsold_data.apply(event, sequence);
 			self.ships.apply(event, sequence);
 			self.missions.apply(event, sequence);
 			self.ranks.apply(event, sequence);
+			self.faction_reputation.apply(event, sequence);
+			self.engineers.apply(event, sequence);
 			self.community_goals.apply(event, sequence);
 			self.powerplay.apply(event, sequence);
 			self.technology_brokers.apply(event, sequence);
 			self.analyzed_organics.apply(event, sequence);
 			self.body_scans.apply(event, sequence);
 		} else {
+			self.profile.unreadable_line(sequence);
 			self.unsold_data.unreadable_line();
 			self.ships.unreadable_line(sequence);
 			self.missions.unreadable_line(sequence);
 			self.ranks.unreadable_line(sequence);
+			self.faction_reputation.unreadable_line();
+			self.engineers.unreadable_line(sequence);
 			self.community_goals.unreadable_line(sequence);
 			self.powerplay.unreadable_line(sequence);
 			self.technology_brokers.unreadable_line(sequence);
@@ -72,6 +84,12 @@ impl Commander {
 	#[must_use]
 	pub fn situation(&self) -> &Situation {
 		&self.situation
+	}
+
+	/// Their name, and their credits and lifetime totals at a game start.
+	#[must_use]
+	pub fn profile(&self) -> &Profile {
+		&self.profile
 	}
 
 	/// Construction depots they docked at.
@@ -107,6 +125,17 @@ impl Commander {
 	#[must_use]
 	pub fn ranks(&self) -> &Ranks {
 		&self.ranks
+	}
+
+	/// Their reputation with each minor faction that a system listed.
+	#[must_use]
+	pub fn faction_reputation(&self) -> &FactionReputation {
+		&self.faction_reputation
+	}
+
+	#[must_use]
+	pub fn engineers(&self) -> &Engineers {
+		&self.engineers
 	}
 
 	#[must_use]
@@ -153,12 +182,15 @@ mod tests {
 	fn every_part_is_a_registered_reader() {
 		let Commander {
 			situation: _,
+			profile: _,
 			construction: _,
 			routes: _,
 			unsold_data: _,
 			ships: _,
 			missions: _,
 			ranks: _,
+			faction_reputation: _,
+			engineers: _,
 			community_goals: _,
 			powerplay: _,
 			technology_brokers: _,

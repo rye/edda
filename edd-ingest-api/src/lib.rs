@@ -2,6 +2,13 @@
 mod analyzed_organics;
 mod announcements;
 mod application;
+#[cfg(test)]
+mod commander_details_tests;
+#[cfg(test)]
+mod commander_fixtures_tests;
+mod commander_profile;
+#[cfg(test)]
+mod commander_profile_tests;
 mod commanders;
 mod companion;
 mod construction;
@@ -13,8 +20,10 @@ mod credentials;
 mod dashboard;
 mod database;
 mod eddn_capture;
+mod engineers;
 mod event_presentation;
 mod event_ws;
+mod faction_reputation;
 mod failure;
 mod footfall;
 mod freshness;
@@ -41,6 +50,7 @@ mod store_reads;
 mod system_survey;
 mod technology_brokers;
 mod unsold_data;
+mod wealth;
 mod work;
 use application::{App, StoreAuthority};
 use credentials::{Credential, Credentials};

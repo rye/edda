@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use edd_domain::query::{
-	ConstructionHaulQuery, ConstructionQuery, MissionsQuery, OwnedShipsQuery,
-	QueryPerformanceQuery, UnsoldDataQuery,
+	ConstructionHaulQuery, ConstructionQuery, FactionReputationQuery, MissionsQuery,
+	OwnedShipsQuery, QueryPerformanceQuery, UnsoldDataQuery, WealthQuery,
 };
 use rmcp::{
 	ErrorData as McpError, RoleServer, ServerHandler,
@@ -83,7 +83,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Report the ships that the commander owns and their modules, rebuilt from their own journal. view=ships (default): every owned ship, the one flown last first, each with its place, name, and the cargo capacity, jump range, fuel and rebuy from its last Loadout. view=modules: what was fitted to one ship (ship_id, default the active ship) with blueprint, grade, quality and experimental effect. view=stored_modules: modules in storage, where, and the transfer cost and time. view=former_ships: ships sold, lost at a death, or missing from a later list. A loadout with may_be_outdated false means that no change was recorded since; a module can still be gone, and health and ammunition are not tracked. Every fact names its source event and time; none is live. Transfer prices and times apply only to the station in last_listed. A ship in_transit stays so until a later list shows it stored; compare arrival_due_at with the current time. active_ship_id is null when the ship flown last is stored elsewhere, or when no event says which ship is flown; ships_may_be_outdated is true in the second case. Read coverage first: ships_may_be_outdated and stored_modules_may_be_outdated mean that a ship or a change may be missing, also the ship flown now.",
+		description = "Report the ships that the commander owns and their modules, rebuilt from their own journal. view=ships (default): every owned ship, the one flown last first, each with its place, name, and the cargo capacity, jump range, fuel and rebuy from its last Loadout. view=modules: what was fitted to one ship (ship_id, default the active ship) with its slot, power priority, blueprint, grade, quality and experimental effect; module names it with class, rating and mount, or is null when the catalog lacks it. A Loadout lists no empty slots. view=stored_modules: modules in storage, where, and the transfer cost and time. view=former_ships: ships sold, lost at a death, or missing from a later list. A loadout with may_be_outdated false means that no change was recorded since; a module can still be gone, and health and ammunition are not tracked. Every fact names its source event and time; none is live. Transfer prices and times apply only to the station in last_listed. A ship in_transit stays so until a later list shows it stored; compare arrival_due_at with the current time. active_ship_id is null when the ship flown last is stored elsewhere, or when no event says which ship is flown; ships_may_be_outdated is true in the second case. Read coverage first: ships_may_be_outdated and stored_modules_may_be_outdated mean that a ship or a change may be missing, also the ship flown now.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -142,7 +142,85 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "Report the commander's ranks, the progress toward each next rank, and the reputation with each superpower, rebuilt from their own journal since the last commander reset. ranks has one row per rank under the game's field name in kind (for example Combat, Trade, Explore, Empire, Federation, CQC). rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. progress_percent is the way from that rank to the next, 0 to 100. null means unknown, not zero: after a Promotion it stays null until the next Progress. reputation lists each superpower with its reputation on the game's scale of -100 to +100. rank_source, progress_source and statements give the event, sequence and game time of each fact. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: ranks_may_be_outdated, progress_may_be_outdated and reputation_may_be_outdated mean that a lost, unreadable or malformed record may have changed that part, until the next statement of its kind; they are also true before the first one.",
+		description = "Report the commander's name, the credits, loan and game mode at the last game start, and the lifetime totals that the game keeps, rebuilt from their own journal since the last commander reset. credits is what the last LoadGame stated, not the current balance: later income and spending are not added, so say when it was stated. totals come from Statistics, also written at game start, in the sections wealth, exploration, trade, mining, combat, exobiology, smuggling, crime, passengers, rescue, engineering, material_trading and time: credits, distances in light-years (_ly), seconds (_seconds) and counts. In credits, which can have a fraction, are current_wealth, spent_on_*, total_fines, total_bounties, highest_bounty and every name with profit, payout, reward or transaction. Every other name without _ly or _seconds is a count, also combat_bonds, on_foot_combat_bonds, bounties_received, organic_data and first_logged; notoriety is a level. combat_bonds leaves out on_foot_combat_bonds, and on-foot kills are not read. null means unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals, and unreadable_fields fields of that LoadGame, whose value was unusable. name_source, credits_source, game_mode_source and totals_source give the event, sequence and game time of each fact. Read coverage first: name_may_be_outdated, credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they are also true before the first one.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_commander_profile(
+		&self,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.get("/v1/commander/profile") => result,
+		})
+	}
+
+	#[tool(
+		description = "List what each game start said about the commander's money, the latest first, rebuilt from their own journal since the last commander reset. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null means unknown, not zero. No event states either between game starts, and nothing is calculated from income or spending, so a change between two rows has no stated cause. credits_source and wealth_source give the event, sequence and game time. Follow page.next_offset for older rows. Read coverage first: starts_may_be_missing means that a lost, unreadable or malformed record may have held a game start.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_wealth_history(
+		&self,
+		Parameters(args): Parameters<WealthQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/wealth", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "List the commander's reputation with minor factions, the latest change first, rebuilt from their own journal since the last commander reset. The game reports it only when the commander arrives in a system, for the factions there, so each value is as old as reported.observed_at and can have changed since. A faction that is missing has an unknown reputation, not a neutral one. reputation is on the game's scale of -100 to +100, and standing is the game's word for it: hostile, unfriendly, neutral, cordial, friendly or allied. star_system is the system of the latest report, not the faction's home. changed is the first report with this value. Follow page.next_offset for more rows. Superpower reputation is in get_ranks. Read coverage first: reports_may_be_missing means that a lost, unreadable or malformed record may have held a later report.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_faction_reputation(
+		&self,
+		Parameters(args): Parameters<FactionReputationQuery>,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.private_query("/v1/commander/factions", &args) => result,
+		})
+	}
+
+	#[tool(
+		description = "Report how far the commander is with each engineer, rebuilt from their own journal since the last commander reset. progress is the game's word: Known, Invited, Acquainted, Unlocked or Barred. grade is the grade that the engineer gives access to, and next_grade_percent the way to the next one. null means unknown or not stated, not zero. An engineer that is missing was not named by the game: that is no stated progress, not a statement that the engineer is undiscovered. The game lists engineers at game start and one engineer after a change; each source gives the event, sequence and game time, and last_listed the latest full list. Read coverage first: may_be_outdated means that a lost, unreadable or malformed record may have held a later change, until the next full list; it is also true before the first one.",
+		annotations(
+			read_only_hint = true,
+			destructive_hint = false,
+			idempotent_hint = true,
+			open_world_hint = false
+		)
+	)]
+	async fn get_engineers(
+		&self,
+		ctx: RequestContext<RoleServer>,
+	) -> Result<CallToolResult, McpError> {
+		json_result(tokio::select! {
+			() = ctx.ct.cancelled() => Err(anyhow::anyhow!("request cancelled")),
+			result = self.get("/v1/commander/engineers") => result,
+		})
+	}
+
+	#[tool(
+		description = "Report the commander's ranks, the progress toward each next rank, and the reputation with each superpower, rebuilt from their own journal since the last commander reset. ranks has one row per rank under the game's field name in kind (for example Combat, Trade, Explore, Empire, Federation, CQC). rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. progress_percent is the way from that rank to the next, 0 to 100. null means unknown, not zero: after a Promotion it stays null until the next Progress. reputation lists each superpower with its reputation on the game's scale of -100 to +100 and the game's word for it in standing. rank_source, progress_source and statements give the event, sequence and game time of each fact. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: ranks_may_be_outdated, progress_may_be_outdated and reputation_may_be_outdated mean that a lost, unreadable or malformed record may have changed that part, until the next statement of its kind; they are also true before the first one.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -866,6 +944,12 @@ mod tests {
 #[path = "query_contract_tests.rs"]
 mod query_contract_tests;
 
+#[cfg(test)]
+#[path = "commander_details_query_contract_tests.rs"]
+mod commander_details_query_contract_tests;
+#[cfg(test)]
+#[path = "commander_profile_query_contract_tests.rs"]
+mod commander_profile_query_contract_tests;
 #[cfg(test)]
 #[path = "ranks_query_contract_tests.rs"]
 mod ranks_query_contract_tests;

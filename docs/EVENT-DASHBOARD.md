@@ -194,6 +194,25 @@ the existing server-side reader credential and origin checks. Other deployments
 use the dashboard's private-reader session. Large integer IDs display as exact
 decimal strings.
 
+These aliases serve the rest of what the commander API knows, with the same
+handler, query and answer as the read without `/dashboard`:
+
+| Alias | Answer |
+| --- | --- |
+| `/v1/dashboard/commander/profile` | [Name, credits at game start and lifetime totals](COMMANDER-PROFILE.md) |
+| `/v1/dashboard/commander/wealth` | [Credits and wealth at each game start](COMMANDER-PROFILE.md#credits-and-wealth-at-each-game-start) |
+| `/v1/dashboard/commander/ranks` | [Ranks and reputation](RANKS.md) |
+| `/v1/dashboard/commander/factions` | [Reputation with minor factions](RANKS.md#minor-factions) |
+| `/v1/dashboard/commander/engineers` | [Engineers](ENGINEERS.md) |
+| `/v1/dashboard/commander/cargo`, `/v1/dashboard/commander/ship-locker` | [The hold and the ship locker](COMPANION-FILES.md) |
+| `/v1/dashboard/commander/ships` | [Ships and modules](OWNED-SHIPS.md) |
+| `/v1/dashboard/commander/missions` | [Missions](MISSIONS.md) |
+| `/v1/dashboard/commander/community-goals` | [Community goals](COMMUNITY-GOALS.md) |
+| `/v1/dashboard/commander/powerplay` | [Powerplay](POWERPLAY.md) |
+| `/v1/dashboard/commander/system-survey` | [Survey of the current system](SYSTEM-SURVEY.md) |
+
+An API without one of them answers 404.
+
 The dashboard reads state on open and coalesces relevant collector events and
 stream snapshots into a refresh after one second. It polls again after 60 seconds
 without an event-triggered refresh. Refreshes run while the Commander view and

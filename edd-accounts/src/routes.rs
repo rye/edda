@@ -18,6 +18,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
+mod collectors;
+
 /// Passkey answers are a few kilobytes at most.
 const MAX_BODY: usize = 64 * 1024;
 /// Anyone can send a body, and each one holds a connection until it is complete.
@@ -47,8 +49,17 @@ impl Accounts {
 			.route("/v1/account/passkeys/{id}", delete(remove_passkey))
 			.route("/v1/account/sessions/{id}", delete(end_session))
 			.route("/v1/account/sign-out", post(sign_out))
+			.route("/v1/account/pairing", post(waiting_collector))
+			.route("/v1/account/pairing/answer", post(answer_collector))
+			.route("/v1/account/collectors", get(collectors))
+			.route("/v1/account/collectors/{id}", delete(revoke_collector))
+			.route(
+				"/v1/account/collectors/{id}/commanders",
+				post(answer_commander),
+			)
 			.layer(DefaultBodyLimit::max(MAX_BODY))
 			.layer(middleware::from_fn_with_state(self.clone(), guard))
+			.merge(collectors::routes())
 			.with_state(self.clone())
 	}
 }
@@ -116,6 +127,26 @@ struct Invite {
 #[serde(deny_unknown_fields)]
 struct Named {
 	name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Code {
+	code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodeAnswer {
+	code: String,
+	approve: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommanderAnswer {
+	frontier_id: String,
+	accept: bool,
 }
 
 /// The name of a passkey, as its owner will recognize it.
@@ -392,4 +423,60 @@ async fn sign_out(
 		StatusCode::NO_CONTENT,
 		[(header::SET_COOKIE, set_cookie(None))],
 	))
+}
+
+/// The collector that shows a code, so that the page can ask about it by name.
+async fn waiting_collector(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	Body(body): Body<Code>,
+) -> Result<Json<Value>, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	let (name, is_known) = accounts.waiting_collector(&session, &body.code).await?;
+	Ok(Json(json!({"name": name, "is_known": is_known})))
+}
+
+async fn answer_collector(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	Body(body): Body<CodeAnswer>,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	accounts
+		.answer_collector(&session, &body.code, body.approve)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn collectors(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+) -> Result<Json<Value>, Failure> {
+	let session = accounts.session(&Method::GET, &headers).await?;
+	Ok(Json(
+		json!({"collectors": accounts.collectors(&session).await?}),
+	))
+}
+
+async fn revoke_collector(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	path: Id,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::DELETE, &headers).await?;
+	accounts.revoke_collector(&session, id(&path)?).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn answer_commander(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	path: Id,
+	Body(body): Body<CommanderAnswer>,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	accounts
+		.answer_commander(&session, id(&path)?, &body.frontier_id, body.accept)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
 }

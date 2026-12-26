@@ -119,7 +119,7 @@ impl Authenticator {
 pub(crate) struct Fixture {
 	database: TestDatabase,
 	config: Config,
-	accounts: Accounts,
+	pub(crate) accounts: Accounts,
 	pub(crate) mail: MailServer,
 }
 

@@ -7,7 +7,8 @@ use axum::{
 use serde_json::json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
+#[non_exhaustive]
+pub enum Failure {
 	/// No session, or one that has ended.
 	SignedOut,
 	/// The passkey, its answer or the ceremony is not acceptable. It doesn't say why.
@@ -26,6 +27,10 @@ pub(crate) enum Failure {
 	MailFailed,
 	LastPasskey,
 	AlreadyRegistered,
+	/// The code of a collector is wrong, too old or already answered.
+	CodeInvalid,
+	/// The credential of a collector was revoked or never existed.
+	CollectorRefused,
 	NotFound,
 	Invalid,
 	WrongOrigin,
@@ -46,6 +51,8 @@ impl Failure {
 			Self::MailFailed => (StatusCode::BAD_GATEWAY, "mail_failed"),
 			Self::LastPasskey => (StatusCode::CONFLICT, "last_passkey"),
 			Self::AlreadyRegistered => (StatusCode::CONFLICT, "already_registered"),
+			Self::CodeInvalid => (StatusCode::NOT_FOUND, "code_invalid"),
+			Self::CollectorRefused => (StatusCode::UNAUTHORIZED, "collector_refused"),
 			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
 			Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
 			Self::WrongOrigin => (StatusCode::FORBIDDEN, "wrong_origin"),

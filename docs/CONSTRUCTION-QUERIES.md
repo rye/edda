@@ -77,7 +77,14 @@ newest sequences first, defaults to 25 reports and accepts `limit` 1–100. A
 `next_before_sequence` cursor pages older observations without shifting when new
 reports arrive. History includes requirement rows only when a commodity filter
 is specified, keeping broad history pages small. `view=sites` lists all retained
-sites (at most 128).
+sites (at most 128). Each has the progress, the completion and failure flags and
+`total_remaining` of its latest report, so that a list needs no read per site. They are null
+if no report said them.
+
+`GET /v1/dashboard/commander/construction` takes the same parameters and gives the same
+answers with the permission of the dashboard's other commander reads. The station and system
+pages use it. They say that a site is finished only if `construction_complete` is true, and
+then whatever the amounts are. Without it, progress is rounded down and never reads 100%.
 
 `at_sequence` selects the last retained report at or before that transport
 sequence; `at_time` selects the last retained report at or before that RFC3339

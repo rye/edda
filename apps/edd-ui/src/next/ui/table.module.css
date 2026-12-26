@@ -37,5 +37,7 @@
 	.cards tbody tr:hover { background: none; }
 	.cards .table tbody :is(th, td) { padding: 0; border: 0; text-align: start; white-space: normal; min-width: 0; overflow-wrap: anywhere; }
 	.cards tbody th { grid-column: 1 / -1; font-size: 1.0625rem; }
+	/* Tall enough for a finger. */
+	.cards :is(td, th) a { display: inline-block; padding-block: .3rem; }
 	.cards td::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--text-small); font-weight: 400; }
 }

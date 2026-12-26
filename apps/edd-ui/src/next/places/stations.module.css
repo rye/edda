@@ -32,4 +32,4 @@
 .named { display: inline-flex; align-items: center; gap: .6rem; color: var(--accent); }
 .named a { color: var(--text); text-decoration-color: transparent; }
 .named a:hover { text-decoration-color: currentColor; }
-@media (width < 48rem) { .table .services { grid-template-columns: repeat(6, minmax(0, 1.6rem)); min-width: 0; } }
+@media (width < 48rem) { .services { padding-block: .3rem; } .table .services { grid-template-columns: repeat(6, minmax(0, 1.6rem)); min-width: 0; } }

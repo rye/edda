@@ -19,7 +19,7 @@ export type StationShape = keyof typeof drawings;
 
 const shapes: Record<string, StationShape> = {
 	coriolis: "coriolis", orbis: "orbis", ocellus: "ocellus", dodec: "dodec", asteroid_base: "asteroid", outpost: "outpost", mega_ship: "ship", fleet_carrier: "carrier", squadron_carrier: "carrier",
-	planetary_port: "port", planetary_outpost: "port", dockable_planet_station: "port", settlement: "settlement", surface_settlement: "settlement", space_construction_depot: "building", planetary_construction_depot: "building",
+	planetary_port: "port", planetary_outpost: "port", dockable_planet_station: "port", settlement: "settlement", surface_settlement: "settlement", space_construction_depot: "building", planetary_construction_depot: "building", construction_depot: "building",
 };
 /** The shape of a station of this type, as the API names it. */
 export const stationShape = (type?: string | null): StationShape => shapes[type ?? ""] ?? "unknown";

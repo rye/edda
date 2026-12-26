@@ -5,6 +5,10 @@
 	position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: .45rem; min-height: calc(3rem - 2px); padding: .3rem .75rem;
 	color: var(--soft); font-weight: 600; font-size: .9375rem; line-height: 1.2; text-align: center; cursor: pointer; transition: background-color .12s, color .12s;
 }
+.segments label svg { flex: none; }
+@media (width < 48rem) {
+	.segments label { flex-direction: column; gap: .3rem; padding: .5rem .4rem; font-size: .875rem; }
+}
 .segments label + label { border-inline-start: 1px solid var(--line); }
 .segments label:hover { background: var(--hover); color: var(--text); }
 .segments label:has(:checked) { background: var(--accent); color: var(--accent-ink); }

@@ -50,4 +50,5 @@
 	.tree { --step: .9rem; }
 	.body summary { gap: .3rem .6rem; padding-inline: .15rem; }
 	.tree .ports { padding-inline-start: 3.5rem; }
+	.ports a { padding-block: .3rem; }
 }

@@ -18,15 +18,15 @@ export class SearchFailure extends Error {
 
 /** What happened and what to do next. `retry` marks failures that the same search can outlive. */
 export const failures: Record<FailureReason, { title: string; next: string; retry?: boolean }> = {
-	invalid: { title: "The API refused this search.", next: "Check the values and search again." },
-	unauthorized: { title: "Not authorized.", next: "Enter a valid reader token to search." },
-	refused: { title: "Not authorized from this address.", next: "Open the dashboard at its own address and search again." },
+	invalid: { title: "This search did not work.", next: "Check the values and search again." },
+	unauthorized: { title: "You are signed out.", next: "Sign in again, then search." },
+	refused: { title: "You may not search from here.", next: "Open Eddington at its usual address, then search again." },
 	center: { title: "Your position is unknown.", next: "Choose a center system, then search again." },
 	busy: { title: "Search is busy.", next: "Other searches are still running. Try again in a few seconds.", retry: true },
 	timeout: { title: "The search timed out.", next: "Try a smaller radius or stricter limits.", retry: true },
-	unprepared: { title: "The galaxy tables are not ready.", next: "Check that the API has a galaxy database and run edd-galaxy-store install, then search again.", retry: true },
-	missing: { title: "The API does not have this search yet.", next: "Restart the API after upgrading it." },
-	unavailable: { title: "Search is unavailable.", next: "Check that the API and its database are running, then try again.", retry: true },
+	unprepared: { title: "The galaxy is not ready yet.", next: "Its data is still being set up. Try again later.", retry: true },
+	missing: { title: "This search is not available yet.", next: "The server needs an update first." },
+	unavailable: { title: "Search is unavailable.", next: "The server did not answer. Try again in a minute.", retry: true },
 };
 
 /** Identities exceed 2^53, so they stay decimal strings even when sent as numbers. */

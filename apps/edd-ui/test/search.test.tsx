@@ -481,14 +481,14 @@ test("an unknown position asks for a center, and a chosen system supplies it", a
 
 test("each failure has its own message and next step", async () => {
 	for (const [code, error, message, retry] of [
-		[400, "invalid_system_query", "The API refused this search. Check the values", false],
-		[403, "dashboard_origin_refused", "Not authorized from this address. Open the dashboard at its own address", false],
-		[404, undefined, "The API does not have this search yet. Restart the API", false],
+		[400, "invalid_system_query", "This search did not work. Check the values", false],
+		[403, "dashboard_origin_refused", "You may not search from here. Open Eddington at its usual address", false],
+		[404, undefined, "This search is not available yet. The server needs an update", false],
 		[429, undefined, "Search is busy. Other searches are still running.", true],
 		[503, "galaxy_query_busy", "Search is busy. Other searches are still running.", true],
 		[503, "galaxy_query_timeout", "The search timed out. Try a smaller radius", true],
-		[503, "galaxy_query_unavailable", "Search is unavailable. Check that the API", true],
-		[503, "typed_galaxy_unavailable", "The galaxy tables are not ready.", true],
+		[503, "galaxy_query_unavailable", "Search is unavailable. The server did not answer", true],
+		[503, "typed_galaxy_unavailable", "The galaxy is not ready yet.", true],
 		[502, "upstream_unavailable", "Search is unavailable.", true],
 	] as const) {
 		let fail = true;
@@ -513,8 +513,8 @@ test("each failure has its own message and next step", async () => {
 
 test("a name that the API does not know is explained in its words", async () => {
 	await page("/search?commodity=Golld", () => Response.json({ error: "refused", detail: 'unknown commodity "Golld"' }, { status: 400 }), async ({ all, text, waitFor }) => {
-		await waitFor(() => text(status).startsWith("The API refused"));
-		expect(text(status)).toBe('The API refused this search. Unknown commodity "Golld".');
+		await waitFor(() => text(status).startsWith("This search did not work"));
+		expect(text(status)).toBe('This search did not work. Unknown commodity "Golld".');
 		expect(all(`${status} button`)).toHaveLength(0);
 	});
 });

@@ -11,7 +11,7 @@ import { distance, explain, useCommanderPlace, useSites, validId, type SystemRec
 import { BodiesPanel } from "./bodies";
 import { isBody, realRings } from "./body-tree";
 import { Conflicts, InfluencePanel } from "./influence";
-import { classWords, count, people, powerName } from "./names";
+import { classWords, count, isDepot, people, powerName } from "./names";
 import { mainStations, StationCard, StationCards, StationsPanel } from "./stations";
 import styles from "./system-view.module.css";
 import { systemMap as SystemMap } from "./system-map-slot";
@@ -104,7 +104,10 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 		{reported !== undefined && now - reported > 90 * 86_400_000 && <Notice tone="quiet">The last report from here was made <Ago time={record.updated_at} />, so much of this may have changed.</Notice>}
 		{tab === "map" && SystemMap && <SystemMap record={record} />}
 		{tab === "bodies" && <BodiesPanel record={record} />}
-		{tab === "stations" && <StationsPanel record={record} sites={sites.data ?? []} />}
+		{tab === "stations" && <>
+			{sites.error && stations.some(({ type }) => isDepot(type)) && <ErrorNotice retry={() => void sites.refetch()}>Your construction reports could not be {sites.data ? "refreshed" : "loaded"}. {explain(sites.error)} The stations are not affected.</ErrorNotice>}
+			<StationsPanel record={record} sites={sites.data ?? []} />
+		</>}
 		{tab === "overview" && <>
 			<InfluencePanel record={record} />
 			<Grid min="24rem">

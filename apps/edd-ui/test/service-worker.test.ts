@@ -67,7 +67,7 @@ test("installs only paths that answer without a redirect and drops earlier shell
 });
 
 test("serves the cached shell offline for every page, earlier paths and queries", async () => {
-	for (const path of ["/", "/galaxy?system=1", "/explorer", "/commander", "/backend", "/backend/", "/backend/events", "/backend/ingest/",
+	for (const path of ["/", "/galaxy?system=1", "/explorer", "/commander", "/system/1?tab=bodies", "/station/18446744073709551615", "/backend", "/backend/", "/backend/events", "/backend/ingest/",
 		"/backend/later-section?x=1", "/events", "/backfill", "/ingest?x=1", "/storage"]) {
 		expect([path, await get(path)]).toEqual([path, "cached shell"]);
 	}
@@ -77,7 +77,7 @@ test("serves the cached shell offline for every page, earlier paths and queries"
 });
 
 test("leaves private reads, the legacy dashboard and writes to the network", () => {
-	for (const path of ["/v1/dashboard/events", "/v1/dashboard/eddn?scope=all", "/v1/galaxy/systems", "/health", "/dashboard", "/dashboard/session"]) {
+	for (const path of ["/v1/dashboard/events", "/v1/dashboard/eddn?scope=all", "/v1/galaxy/systems", "/health", "/dashboard", "/dashboard/session", "/system/sol", "/station/"]) {
 		for (const mode of ["cors", "navigate"]) expect(get(path, mode)).toBeUndefined();
 	}
 	expect(get("/backend/events", "cors")).toBeUndefined();

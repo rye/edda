@@ -16,7 +16,7 @@ const wsPath = "/v1/dashboard/announcements/ws";
 const auth = { authorization: `Bearer ${token}` };
 const bridgeTag = '<script src="/next/legacy-bridge.js" defer></script>';
 const fixtureShell = "<html><head><title>Legacy fixture</title></head><body></body></html>";
-const shellPaths = ["/", "/galaxy", "/explorer", "/search", "/commander", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
+const shellPaths = ["/", "/galaxy", "/explorer", "/search", "/commander", "/system/18446744073709551615", "/station/3700000001", "/backend", ...sections.map(({ id }) => `/backend/${id}`)];
 let directory: string;
 let stub: ReturnType<typeof Bun.serve>;
 let tokenUi: Awaited<ReturnType<typeof start>>;

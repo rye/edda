@@ -158,7 +158,7 @@ export function answerPlace(pathname: string, search: URLSearchParams, body: Rec
 		const id = search.get("market_id")!;
 		if (search.get("view") !== "history") return ok(depots[id] ?? { status: "no_observed_depot" });
 		const steps = id === "3700000012" ? [.12, .3, .52, .77, 1] : [0, .004, .09, .21, .24, .38, .47, share];
-		return ok({ status: "ok", has_more: false, observations: depots[id] ? steps.map((construction_progress, index) => ({ construction_progress, construction_complete: construction_progress === 1, evidence: { observed_at: ago(1.1 + (steps.length - 1 - index) * 2.3) } })).toReversed() : [] });
+		return ok({ status: "ok", has_more: false, observations: depots[id] ? steps.map((construction_progress, index) => ({ construction_progress, construction_complete: construction_progress === 1, evidence: { observed_at: ago((id === "3700000012" ? 8 : 1.1) + (steps.length - 1 - index) * 2.3) } })).toReversed() : [] });
 	}
 }
 

@@ -186,7 +186,7 @@ const commodities: Mode = {
 const stations: Mode = {
 	id: "stations", label: "Stations", icon: "warehouse", near: true, noun: ["station", "stations"],
 	about: "Find a station by what it offers.",
-	presets: { label: "Shortcuts", items: stationPresets },
+	presets: { label: "Quick picks", items: stationPresets },
 	fields: [
 		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
 		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },

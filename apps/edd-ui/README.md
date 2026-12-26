@@ -6,6 +6,8 @@ The dashboard has these pages. `/` opens the first.
 | --- | --- |
 | `/explorer` | Galaxy: the full-screen [galaxy explorer](#galaxy-explorer) |
 | `/search` | [Searches](#search) for markets, stations and systems |
+| `/system/{address}` | [One system](#systems-and-stations): its factions and their influence, bodies and stations |
+| `/station/{id}` | [One station](#systems-and-stations): services, market, outfitting and shipyard, or the progress of a construction site |
 | `/commander` | The commander's journal-derived state, material filter and shared voice controls |
 | `/backend` | Maintenance: coverage, imports and operational reports |
 | `/account` | The signed-in person's [account](../../docs/ACCOUNTS.md), if the server has accounts |
@@ -16,9 +18,10 @@ Without accounts, everyone may open it.
 
 `/galaxy` was an earlier page. It redirects to `/explorer` and keeps the selected system.
 
-The system inspector on the galaxy map opens nearby station and market
-searches at that system. Commander links its last confirmed location to the
-map and nearby stations, when its address is known. Service choices on the station
+The system inspector on the galaxy map opens the page of the system, and nearby station and
+market searches there. Commander links its last confirmed location to the same places, when
+its address is known. The search in the header flies to a system on the map, and opens its
+page from anywhere else. Service choices on the station
 search replace only the selected services. Adjust pad size, carrier access and
 arrival distance, then submit the search.
 
@@ -83,9 +86,12 @@ hashes open their React routes.
 | `Panel`, `Grid`, `Facts` | One subject on its own surface. `look="solid"` is for pages with many numbers, and `look="blue"` for shields |
 | `Stat`, `StatStrip`, `Ring`, `Meter`, `FillBox` | Single numbers, shares and counts |
 | `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=` |
+| `Choices`, `useChoice` | What a part of the page shows, such as a time span. Also in the address |
+| `Segments` | One of a few values in a form, all in view |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
-| `Table` | Rows that sort. On a phone each row becomes a card |
-| `LineChart`, `Chart` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look |
+| `Table` | Rows that sort. On a phone each row becomes a card. `card` draws every row as a card at any width, and `remember` keeps the sort while people are on another page |
+| `LineChart`, `Chart` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
+| `StationIcon`, `StationArt` | A station by its type, small or at the top of a page. `built` draws a part of a construction site |
 | `Slot`, `Slots` | Modules on a ship, and empty places |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
@@ -111,7 +117,8 @@ database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with 
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
 than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
-The data and the list of pages are in `preview/fixtures.ts`.
+The data and the list of pages are in `preview/fixtures.ts`, `preview/places.ts` and `preview/search.ts`.
+A page can have an `act`, a script that runs before the picture is taken, for example to edit a form.
 
 ### Manual Spansh requests
 
@@ -206,7 +213,8 @@ The Bun server must be restarted to serve the new routes and bundle,
 including `/backend`, `/explorer`, the explorer feeds and `/search`. Restart the Rust API
 as well before using `/search`: it serves the two
 [dashboard search routes](../../docs/GALAXY-QUERY.md#dashboard-routes). Search
-needs no migration. The dashboard database login
+needs no migration. The system and station pages need the restarted API too: an older one has
+no construction reports for them and no start of the influence history. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile`, which `migrate` grants to
 nobody. The EDDN health and outcomes cards and the
@@ -751,10 +759,34 @@ The URL holds the whole search, with defaults left out, for example
 the center's address. A link with an unusable value shows the problem and waits
 for a corrected search.
 
+The form shows the few fields that most searches need. The rest are under "More filters",
+and those that are set stay in view as chips that remove them. If a search that worked
+before fails, the earlier results stay with their age and the reason.
+
 Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
-builder, row mapping and columns. The form, URL state, results table and error
-messages are shared. The services, genera and atmospheres there must be names
+builder, quick picks and results. `search-form.tsx` has the form, `search-columns.tsx` the
+rows and columns, `search-results.tsx` the list and messages, and `search-presets.ts` the
+quick picks. The services, genera and atmospheres there must be names
 in `edd-galaxy-model/src/vocabulary/lists.rs`; a test compares them.
+
+### Systems and stations
+
+`/system/{address}` and `/station/{id}` are in `src/next/places`. They read
+`GET /v1/galaxy/system/{address}`, and `history` and `read-station` of the
+[galaxy search](../../docs/GALAXY-SEARCH.md). `?tab=` is the open part of the page, `?days=`
+the time span of the influence chart, and `?show=` the bodies or offers to bring out.
+
+The influence chart draws stored changes as steps, because a value holds until the next one.
+A line begins where its faction's first stored value does, ends at 0 when the faction leaves,
+and goes on with dots after the last report. The list of factions is its legend.
+
+What a construction site needs comes from the commander's own journal, through
+[construction queries](../../docs/CONSTRUCTION-QUERIES.md). The page says when the commander
+saw it, and that others may have delivered more since. A site that the commander has not
+visited shows no progress. Only the game's own report makes a site finished.
+
+`system-map-slot.ts` is the place for a map of the system. The page has a "System view" tab as
+soon as it holds a component.
 
 ### Galaxy explorer
 

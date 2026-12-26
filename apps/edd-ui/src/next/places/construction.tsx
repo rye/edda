@@ -63,13 +63,13 @@ export function ConstructionPanel({ id, system, build, depot }: { id: string; sy
 			{depot.data?.transport_gap && !closed && <Notice tone="quiet">Some of your journal has not arrived yet, so a newer report may still come.</Notice>}
 		</Panel>
 		{resources.length > 0 && <Panel title={build.stage === "complete" ? "What it took" : "What it needs"} note={build.stage === "building" ? "The largest gaps first." : undefined}>
-			<Table label="Commodities for the construction" columns={columns} rows={resources} rowKey={row => row.name} sort={closed ? ["name"] : ["remaining", true]} /></Panel>}
-		<Progress id={id} />
+			<Table label="Commodities for the construction" columns={columns} rows={resources} rowKey={row => row.name} sort={closed ? ["name"] : ["remaining", true]} remember={`${id} needs`} /></Panel>}
+		<Progress id={id} closed={closed} />
 	</>;
 }
 
-/** How far each report said it was. */
-function Progress({ id }: { id: string }) {
+/** How far each report said it was. Nothing changes after the last one of a site that is `closed`. */
+function Progress({ id, closed }: { id: string; closed: boolean }) {
 	const history = useDepotHistory(id);
 	const now = useNow();
 	const series = useMemo((): Series[] => {
@@ -79,10 +79,10 @@ function Progress({ id }: { id: string }) {
 			return at === undefined || value == null ? [] : [[at, value * 100] as const];
 		}).sort((a, b) => a[0] - b[0]);
 		const last = points.at(-1);
-		return points.length > 1 && last ? [{ id: "progress", label: "Built", color: 1, points: [...points, [Math.max(now, last[0]), last[1]]] }] : [];
-	}, [history.data, now]);
+		return points.length > 1 && last ? [{ id: "progress", label: "Built", color: 1, points: closed ? points : [...points, [Math.max(now, last[0]), last[1]]] }] : [];
+	}, [history.data, now, closed]);
 	if (!series.length) return null;
-	const reports = series[0].points.length - 1;
-	return <Panel title="Progress over time" note={`From ${count(reports, "report")} that you brought back. It holds each value until the next one, and dots follow the last.`}>
-		<LineChart label="How much was built" series={series} format={percent} until={series[0].points.at(-2)![0]} area steps zero height={240} /></Panel>;
+	const reports = series[0].points.length - (closed ? 0 : 1);
+	return <Panel title="Progress over time" note={`From ${count(reports, "report")} that you brought back. Each holds until the next one${closed ? "" : ", and dots follow the last"}.`}>
+		<LineChart label="How much was built" series={series} format={percent} until={closed ? undefined : series[0].points.at(-2)![0]} area steps zero height={240} /></Panel>;
 }

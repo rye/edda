@@ -5,17 +5,20 @@ import type { Body } from "./api";
 
 const stationTypes: Record<string, string> = {
 	coriolis: "Coriolis starport", orbis: "Orbis starport", ocellus: "Ocellus starport", dodec: "Dodec starport", asteroid_base: "Asteroid base", mega_ship: "Megaship",
-	dockable_planet_station: "Surface station", space_construction_depot: "Orbital construction site", planetary_construction_depot: "Surface construction site",
+	dockable_planet_station: "Surface station", space_construction_depot: "Orbital construction site", planetary_construction_depot: "Surface construction site", construction_depot: "Construction site",
 };
 export const stationType = (type?: string | null) => type == null ? "Station" : stationTypes[type] ?? words(type);
-export const isDepot = (type?: string | null) => type === "space_construction_depot" || type === "planetary_construction_depot";
+export const isDepot = (type?: string | null) => type != null && /^(?:space_|planetary_)?construction_depot$/.test(type);
 export const isCarrier = (type?: string | null) => type === "fleet_carrier" || type === "squadron_carrier";
 
 /** The game puts these in front of the name of a site. The page says it with the type. */
 export const stationName = (station: { name?: string | null }) => station.name?.replace(/^(?:planetary|orbital) construction site:\s*/i, "") || "Unnamed station";
 
+/** What a site is by the name that the game gives it, for one that only the commander's journal knows. */
+export const siteType = (name?: string | null) => /^orbital construction site:/i.test(name ?? "") ? "space_construction_depot" : /^planetary construction site:/i.test(name ?? "") ? "planetary_construction_depot" : "construction_depot";
+
 export const stationGroups: { id: string; label: string; types: string[] }[] = [
-	{ id: "building", label: "Construction sites", types: ["space_construction_depot", "planetary_construction_depot"] },
+	{ id: "building", label: "Construction sites", types: ["space_construction_depot", "planetary_construction_depot", "construction_depot"] },
 	{ id: "orbit", label: "In orbit", types: ["coriolis", "orbis", "ocellus", "dodec", "asteroid_base", "outpost"] },
 	{ id: "surface", label: "On the surface", types: ["planetary_port", "planetary_outpost", "dockable_planet_station"] },
 	{ id: "settlements", label: "Settlements", types: ["settlement", "surface_settlement"] },

@@ -5,7 +5,7 @@ import { classes } from "../ui/classes";
 import { words } from "../words";
 import type { Site, Station, SystemRecord } from "./api";
 import { buildOf } from "./construction-data";
-import { arrival, count, isCarrier, isDepot, otherStations, services, stationGroups, stationName, stationStates, stationType } from "./names";
+import { arrival, count, isCarrier, isDepot, otherStations, services, siteType, stationGroups, stationName, stationStates, stationType } from "./names";
 import styles from "./stations.module.css";
 
 export const StationLink = ({ station, className, children }: { station: Pick<Station, "id">; className?: string; children: ReactNode }) =>
@@ -70,7 +70,7 @@ export function StationsPanel({ record, sites }: { record: SystemRecord; sites: 
 	const listed = new Set(known.map(({ id }) => id));
 	// The commander can have docked at a site that nobody else has reported.
 	const own = sites.filter(site => site.identity?.system_address === record.address && !listed.has(site.market_id))
-		.map((site): Station => ({ id: site.market_id, name: site.identity?.station_name, type: /planetary/i.test(site.identity?.station_name ?? "") ? "planetary_construction_depot" : "space_construction_depot", updated_at: site.latest_observation?.observed_at }));
+		.map((site): Station => ({ id: site.market_id, name: site.identity?.station_name, type: siteType(site.identity?.station_name), updated_at: site.latest_observation?.observed_at }));
 	const stations = [...known, ...own];
 	const progress = new Map(sites.map(site => [site.market_id, site]));
 	if (!stations.length) return <Panel title="Stations"><Empty title={record.population === 0 ? "No stations here" : "No stations reported"} icon="warehouse">
@@ -82,7 +82,7 @@ export function StationsPanel({ record, sites }: { record: SystemRecord; sites: 
 		const table = group.id === "ships" || group.id === "settlements";
 		return <section key={group.id} className={styles.group}>
 			<h2>{group.label} <small>{members.length}</small></h2>
-			{table ? <div className={classes(styles.table)}><Table label={group.label} columns={compact} rows={members} rowKey={station => station.id} sort={group.id === "ships" ? ["seen", true] : ["arrival"]} limit={25} /></div>
+			{table ? <div className={classes(styles.table)}><Table label={group.label} columns={compact} rows={members} rowKey={station => station.id} sort={group.id === "ships" ? ["seen", true] : ["arrival"]} limit={25} remember={`${record.address} ${group.id}`} /></div>
 				: <StationCards>{members.map(station => <StationCard key={station.id} station={station} site={isDepot(station.type) ? progress.get(station.id) : undefined} />)}</StationCards>}
 			{group.id === "ships" && <p className={styles.quiet}>Carriers move. One that was reported a while ago may be somewhere else by now.</p>}
 		</section>;

@@ -68,9 +68,10 @@ export const validId = (id?: string | null) => id && addressPattern.test(id) && 
 
 /** Why something could not be loaded, in a sentence. */
 export function explain(error: unknown): string {
-	if (error instanceof SearchFailure) return failures[error.reason].title;
-	if (error instanceof FeedHttpError && [429, 503, 504].includes(error.status)) return "The server is busy.";
-	if (error instanceof ReaderRefused) return "You are signed out, or may not see this.";
+	if (error instanceof SearchFailure && error.reason === "unprepared") return failures.unprepared.title;
+	if (error instanceof SearchFailure && error.reason === "timeout") return "The server took too long.";
+	if (error instanceof SearchFailure && error.reason === "busy" || error instanceof FeedHttpError && [429, 503, 504].includes(error.status)) return "The server is busy.";
+	if (error instanceof SearchFailure && ["unauthorized", "refused"].includes(error.reason) || error instanceof ReaderRefused) return "You are signed out, or may not see this.";
 	return "The server did not answer.";
 }
 

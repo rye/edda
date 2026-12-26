@@ -1,5 +1,5 @@
 .hero {
-	position: relative; isolation: isolate; overflow: hidden; grid-column: full; min-width: 0; display: grid;
+	position: relative; isolation: isolate; overflow: hidden; grid-column: full; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr);
 	/* A hero is the top of the page, so it covers the page's padding. */
 	margin-top: calc(-1 * var(--page-top));
 	background: radial-gradient(60rem 34rem at 78% 40%, #2b1705 0%, #130a03 45%, var(--background) 100%);

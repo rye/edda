@@ -1,4 +1,4 @@
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { FeedHttpError } from "../feeds";
 import { useSystemRecord } from "../system-directory";
@@ -11,7 +11,7 @@ import { explain, useDepot, useStation, validId, type Module, type Offer, type S
 import { shortName } from "./body-tree";
 import { ConstructionPanel } from "./construction";
 import { depotBuild } from "./construction-data";
-import { access, arrival, count, isCarrier, isDepot, serviceList, stationName, stationStates, stationType } from "./names";
+import { access, arrival, count, isCarrier, isDepot, serviceList, siteType, stationName, stationStates, stationType } from "./names";
 import { mainStations, StationCard, StationCards } from "./stations";
 import styles from "./station-view.module.css";
 import { SearchFailure } from "../search-api";
@@ -31,7 +31,7 @@ export function StationView() {
 	if (query.isPending || !query.error && depot.isPending) return <><Hero title="Loading…" seed={id} art={<StationArt />} /><Loading label="Loading the station" lines={6} /></>;
 	// Only the commander's journal knows this one.
 	if (seen) return <Station key={id} depot={depot} error={query.error} retry={() => void query.refetch()} record={{
-		id, name: seen.identity?.station_name, type: "space_construction_depot", updated_at: seen.latest_observation?.observed_at,
+		id, name: seen.identity?.station_name, type: siteType(seen.identity?.station_name), updated_at: seen.latest_observation?.observed_at,
 		system: seen.identity?.system_name && seen.identity.system_address ? { name: seen.identity.system_name, address: seen.identity.system_address } : null,
 	}} />;
 	if (query.error && !(query.error instanceof FeedHttpError && query.error.status === 404) && !(query.error instanceof SearchFailure && query.error.reason === "invalid"))
@@ -126,7 +126,14 @@ const amount = (value?: number | null) => value ? value.toLocaleString("en") : v
 
 const offerKinds = [{ id: "all", label: "All" }, { id: "sells", label: "Sold here" }, { id: "buys", label: "Bought here" }] as const;
 function Market({ record, now }: { record: StationRecord; now: number }) {
-	const [text, setText] = useState("");
+	const navigate = useNavigate();
+	// The address keeps it for those who come back from a search.
+	const { find } = useSearch({ strict: false }) as { find?: string | number };
+	const [text, setText] = useState(() => String(find ?? ""));
+	const look = (text: string) => {
+		setText(text);
+		void navigate({ to: ".", search: ((search: object) => ({ ...search, find: text.trim() || undefined })) as never, replace: true, resetScroll: false });
+	};
 	const show = useChoice(offerKinds, "show");
 	const offers = record.market ?? [];
 	const system = record.system?.address;
@@ -144,10 +151,10 @@ function Market({ record, now }: { record: StationRecord; now: number }) {
 	const rows = offers.filter(offer => (show === "all" || (show === "sells" ? offer.supply : offer.demand)) && (!wanted || `${offer.commodity} ${offer.category ?? ""}`.toLowerCase().includes(wanted)));
 	return <Panel title="Market" note={<><Reported what="prices" time={record.market_at} now={now} /> In credits per ton.</>}>
 		<div className={styles.tools}>
-			<Field label="Find a commodity"><input type="search" value={text} onChange={event => setText(event.target.value)} placeholder="Name or kind" /></Field>
+			<Field label="Find a commodity"><input type="search" value={text} onChange={event => look(event.target.value)} placeholder="Name or kind" /></Field>
 			<Choices choices={offerKinds} label="Offers to show" name="show" />
 		</div>
-		<Table label="Commodities" columns={columns} rows={rows} rowKey={row => row.commodity} sort={["commodity"]} empty={<Empty title="Nothing matches" icon="search">Try another name, or show all offers.</Empty>} />
+		<Table label="Commodities" columns={columns} rows={rows} rowKey={row => row.commodity} sort={["commodity"]} remember={`${record.id} market`} empty={<Empty title="Nothing matches" icon="search">Try another name, or show all offers.</Empty>} />
 		{record.prohibited?.length ? <p className={styles.quiet}>Prohibited here: {record.prohibited.join(", ")}.</p> : null}
 	</Panel>;
 }

@@ -1,5 +1,5 @@
 .ring { position: relative; display: inline-grid; place-items: center; text-align: center; flex: none; }
-.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke: var(--line); }
 .ring .arc { stroke: var(--tone); stroke-linecap: round; transition: stroke-dashoffset .5s ease-out; }
 .ring .missing { stroke-dasharray: 2 5; stroke: var(--line-strong); }

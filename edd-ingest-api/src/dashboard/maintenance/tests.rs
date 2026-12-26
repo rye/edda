@@ -385,6 +385,23 @@ async fn every_dump_is_requested_and_reported_by_itself() -> anyhow::Result<()> 
 		"2026-12-20T03:04:00Z".parse::<chrono::DateTime<chrono::Utc>>()?
 	);
 
+	// Null until the worker, or an earlier one, has said how much arrived.
+	for (status, received) in [("{}", Value::Null), (r#"{"bytes_received":30}"#, json!(30))] {
+		sqlx::query(
+			"UPDATE edda_galaxy.maintenance_status SET phase = 'downloading', bytes = 100,
+				chain_state = chain_state || $1::jsonb",
+		)
+		.bind(status)
+		.execute(&mut db)
+		.await?;
+		let feed = database.feed(Feed::Progress).await?;
+		assert_eq!(
+			feed["spansh_dumps"][1]["progress"],
+			json!({"phase":"downloading","bytes_received":received,"bytes_total":100})
+		);
+		assert_eq!(feed["spansh_dumps"][2]["progress"], Value::Null);
+	}
+
 	for tier in ["month", "week", "day"] {
 		assert_eq!(database.request_spansh(tier).await?, Queued, "{tier}");
 		assert_eq!(database.request_spansh(tier).await?, Pending, "{tier}");

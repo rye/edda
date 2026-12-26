@@ -178,6 +178,62 @@ async fn a_queue_keeps_its_order_and_outlives_its_worker() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "explicit isolated PostgreSQL lease fixture"]
+async fn what_expired_under_an_earlier_worker_stays_ended() -> Result<()> {
+	use crate::database::maintenance as requests;
+	let pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	// The status row as a worker from before migration 0094 writes it. One request never ran,
+	// one did so before, and one is still new.
+	sqlx::raw_sql(
+		"INSERT INTO edda_galaxy.maintenance_status (phase, lease_holder, chain_state)
+			VALUES ('idle', gen_random_uuid(), '{\"chain\":{}}');
+		INSERT INTO edda_galaxy.spansh_request (tier) VALUES ('month');
+		UPDATE edda_galaxy.spansh_request SET requested_at = now() - CASE tier
+			WHEN 'month' THEN interval '14 minutes' ELSE interval '16 minutes' END;
+		UPDATE edda_galaxy.spansh_request SET started_at = now() - interval '1 day',
+			outcome = 'completed' WHERE tier = 'day'",
+	)
+	.execute(&mut db)
+	.await?;
+	let owner = Fence::acquire(&mut db, "fixture").await?.unwrap();
+	requests::interrupt_requests(&mut db, &owner).await?;
+	let row = |tier: &str, outcome: Option<&str>, is_ended| {
+		(tier.to_owned(), outcome.map(str::to_owned), is_ended)
+	};
+	let rows: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+		"SELECT tier, outcome, requested_at IS NOT DISTINCT FROM started_at
+		FROM edda_galaxy.spansh_request ORDER BY tier",
+	)
+	.fetch_all(&mut db)
+	.await?;
+	let expected = [
+		row("day", Some("completed"), true),
+		row("month", None, false),
+		row("week", None, true),
+	];
+	assert_eq!(rows, expected);
+	let taken = requests::take_request(&mut db, &owner).await?;
+	assert_eq!(taken.as_deref(), Some("month"));
+	requests::finish_request(&mut db, &owner, "month", "completed", None).await?;
+	assert_eq!(requests::take_request(&mut db, &owner).await?, None);
+
+	// This worker keeps its queue, so the next one goes on with it.
+	sqlx::raw_sql(
+		"UPDATE edda_galaxy.maintenance_status SET chain_state = '{\"queues_requests\":true}';
+		UPDATE edda_galaxy.spansh_request SET requested_at = started_at + interval '1 minute'
+			WHERE tier = 'day'",
+	)
+	.execute(&mut db)
+	.await?;
+	requests::interrupt_requests(&mut db, &owner).await?;
+	let taken = requests::take_request(&mut db, &owner).await?;
+	assert_eq!(taken.as_deref(), Some("day"));
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL lease fixture"]
 async fn a_second_holder_with_only_grants_ends_the_requests_of_the_first() -> Result<()> {
 	use crate::database::maintenance as requests;
 	let pg = IsolatedPostgres::start().await?;

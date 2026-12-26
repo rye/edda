@@ -217,8 +217,16 @@ Any other class is a group of its own, under the worker's name for it.
 The warning covers only rejected messages that are still kept. It ends once they
 are replayed or discarded, although the total still includes discarded ones. If
 the list of kinds is full and omits kept messages, the warning says that there may
-be more. The worker publishes no error text. To list it, run this on the worker's
-host:
+be more. Workers with `outcomes.rejections` report the exact number still held
+independently of that list. **Why messages were rejected** shows up to 12 examples
+by descending sequence, with schema, event and the time the ledger recorded the
+rejection. This is a sample, not a history of discarded or resolved messages.
+
+The worker recognizes fixed error categories in existing and new held rows. It
+checks up to 1,024 held rows per report for additional examples, so older entries
+may appear over several reports. This needs no replay, new login or migration.
+Unrecognized errors stay unclassified. To inspect raw errors locally, run this
+on the worker's host:
 
 ```sh
 eddington galaxy --root "$ROOT" replay --errors

@@ -5,6 +5,9 @@
 //! be deleted? Only a sequence inside a recorded range and without a `held`
 //! row may. A sequence no ledger-aware worker processed is in no range, so it
 //! reads as untracked and is kept.
+mod rejections;
+pub use rejections::{Rejection, RejectionSample};
+
 use crate::{
 	spool::{self, Reader},
 	storage,
@@ -653,16 +656,7 @@ fn kind_id(tx: &Transaction<'_>, entry: &Entry) -> Result<i64> {
 	// Never publish raw errors. They can contain arbitrary message content.
 	// Only a known, exact diagnostic may add a fixed category to the totals.
 	let reason = if entry.classification == Classification::Rejected {
-		match entry
-			.reason
-			.as_deref()
-			.and_then(|error| error.strip_prefix(&schema))
-		{
-			Some(": the position is outside the cube of the system address") => {
-				Some("position_address_mismatch".to_owned())
-			}
-			_ => None,
-		}
+		rejections::category(&schema, entry.reason.as_deref()).map(str::to_owned)
 	} else {
 		name(entry.reason.as_deref(), NAME_BYTES)
 	}

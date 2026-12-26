@@ -185,7 +185,7 @@ test("fewer messages may be kept than were not handled", () => {
 	expect(none).not.toContain("not lost");
 });
 
-test("names, reasons and classes this page does not know appear verbatim", () => {
+test("unknown rejection reasons stay private while other unknown categories remain visible", () => {
 	const error = `bad <value> ${"x".repeat(244)}`;
 	const markup = show(outcomes({
 		counts: { merged: 7, retired: 0, constructor: 3 },
@@ -194,7 +194,7 @@ test("names, reasons and classes this page does not know appear verbatim", () =>
 	}));
 	const shown = text(markup);
 	expect(markup).not.toContain("<value>");
-	expect(shown).toContain(`Rejected: ${error}`);
+	expect(shown).not.toContain(error);
 	expect(shown).toContain("merged: twin_message");
 	expect(shown).toContain("Other kinds — Unsupported schema");
 	expect(shown).toContain("— — Unsupported schema");
@@ -234,4 +234,24 @@ test("health is still judged when the worker runs without a quota", () => {
 	expect(result.verdict).toBe("healthy");
 	expect(result.spool).toBeUndefined();
 	expect(text(card(feed))).toContain("990,000");
+});
+
+test("retained errors have exact message numbers and safe explanations even outside the top kinds", () => {
+	const row = {
+		sequence: "9007199254740993", schema: "journal/1", event: "ApproachSettlement",
+		recorded_at: "2026-01-02T03:04:05Z", reason: "position_address_mismatch",
+	};
+	const shown = text(show(outcomes({
+		kinds: [], counts: handledOnly, rejections: { held: 3, sample: [row, { ...row, sequence: "1", reason: "raw private error" }] },
+	})));
+	expect(shown).toContain("3 messages were rejected and need a look");
+	expect(shown).toContain("Showing 2 of 3 kept rejections");
+	expect(shown).toContain("9007199254740993 ApproachSettlement · journal/1 the coordinates fall outside the region encoded by the system address 2026-01-02 03:04:05");
+	expect(shown).toContain("Unclassified error");
+	expect(shown).not.toMatch(/raw private error|replay --errors/);
+	for (const rejections of [null, { held: 1, sample: [null] }, { held: 0, sample: [row] }]) {
+		const old = text(show({ ...outcomes(), rejections }));
+		expect(old).toContain("12 messages were rejected");
+		expect(old).not.toContain("Why messages were rejected");
+	}
 });

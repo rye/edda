@@ -37,8 +37,21 @@ const groupLabels: [Exclude<GroupId, "unknown">, string, string][] = [
 	["rejected", "Rejected", "Failed with an error, or with an outcome the worker did not know."],
 ];
 
-const reasonLabels: ReadonlyMap<string, string> = new Map([
+const rejectionLabels: ReadonlyMap<string, string> = new Map([
 	["position_address_mismatch", "the coordinates fall outside the region encoded by the system address"],
+	["name_address_mismatch", "the name belongs to a different system"],
+	["missing_position", "the system coordinates are missing"],
+	["missing_address", "the system address is missing"],
+	["invalid_address", "the system address is invalid"],
+	["missing_system_name", "the system name is missing"],
+	["missing_time", "the observation time is missing"],
+	["missing_body_id", "the body ID is missing"],
+	["missing_market_id", "the station market ID is missing"],
+	["missing_codex_id", "the Codex entry ID is missing"],
+	["conflicting_system_names", "the Codex report gives conflicting system names"],
+]);
+
+const reasonLabels: ReadonlyMap<string, string> = new Map([
 	["older_observation", "older than what is stored"],
 	["unchanged", "nothing changed"],
 	["future_observation", "dated in the future"],
@@ -57,7 +70,15 @@ export interface Kind {
 	held: bigint;
 	lastAt?: string;
 }
+interface Rejection {
+	sequence: bigint;
+	schema?: string;
+	event?: string;
+	recordedAt?: string;
+	explanation: string;
+}
 export interface Outcomes {
+	rejections?: { held: bigint; sample: Rejection[] };
 	trackedFrom?: bigint;
 	untracked: bigint;
 	held: bigint;
@@ -86,6 +107,24 @@ function readKind(value: unknown): Kind | undefined {
 	const [classification, count, held] = [text(value.classification), whole(value.messages), whole(value.held)];
 	if (!classification || count === undefined || held === undefined) return;
 	return { schema: text(value.schema), event: text(value.event), classification, reason: text(value.reason), messages: count, held, lastAt: text(value.last_at) };
+}
+
+// Keep usable totals if an older or incompatible worker omits these details.
+function readRejections(value: unknown): Outcomes["rejections"] {
+	if (!isObject(value) || !Array.isArray(value.sample) || value.sample.length > 12) return;
+	const held = whole(value.held);
+	if (held === undefined || held < BigInt(value.sample.length)) return;
+	const sample: Rejection[] = [];
+	for (const row of value.sample) {
+		if (!isObject(row)) return;
+		const sequence = whole(row.sequence);
+		if (!sequence) return;
+		sample.push({
+			sequence, schema: text(row.schema), event: text(row.event), recordedAt: text(row.recorded_at),
+			explanation: rejectionLabels.get(text(row.reason) ?? "") ?? "Unclassified error. Details are private to the worker.",
+		});
+	}
+	return { held, sample };
 }
 
 /** Reads a worker's `outcomes` column, or says why there are no totals. Never throws. */
@@ -120,13 +159,17 @@ export function readOutcomes(value: unknown): Reading {
 	}
 	return { outcomes: {
 		trackedFrom: whole(value.tracked_from), untracked, held, heldBytes, counts, total: sum(counts.values()), groups, kinds,
-		truncated: kinds.length >= KIND_LIMIT,
+		truncated: kinds.length >= KIND_LIMIT, rejections: readRejections(value.rejections),
 	} };
 }
 
-/** Why a kind has its outcome, in words. Classes and reasons this page does not know appear verbatim. */
+/** Why a kind has its outcome, in words. Never echo an unknown rejection diagnostic. */
 export function why({ classification, reason }: Pick<Kind, "classification" | "reason">) {
 	const label = classes.get(classification)?.label ?? classification;
+	if (classification === "rejected") {
+		const explanation = rejectionLabels.get(reason ?? "");
+		return explanation ? `${label}: ${explanation}` : label;
+	}
 	return reason ? `${label}: ${reasonLabels.get(reason) ?? reason}` : label;
 }
 
@@ -142,7 +185,8 @@ export function share(count: bigint, total: bigint) {
  * some. The total says neither: it keeps discarded messages, and it lacks a
  * handled message that a repeated projection rejected.
  */
-function keptRejections({ counts, kinds, held, truncated }: Outcomes) {
+function keptRejections({ counts, kinds, held, truncated, rejections }: Outcomes) {
+	if (rejections) return { listed: rejections.held, more: false };
 	const listed = sum(kinds.filter(kind => kind.classification === "rejected").map(kind => kind.held));
 	const omitted = truncated && sum(kinds.map(kind => kind.held)) !== held;
 	return { listed, more: omitted && (counts.get("rejected") ?? 0n) > listed };

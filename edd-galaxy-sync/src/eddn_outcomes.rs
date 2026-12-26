@@ -3,7 +3,7 @@ use crate::patience::Queue;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use edd_eddn::{
-	outcomes::{Classification, Ledger},
+	outcomes::{Classification, Ledger, RejectionSample},
 	retention,
 	spool::Reader,
 };
@@ -18,6 +18,7 @@ pub(crate) struct Outcomes {
 	root: PathBuf,
 	quota: Option<u64>,
 	ledger: Option<Ledger>,
+	rejections: RejectionSample,
 	warned: bool,
 }
 
@@ -28,6 +29,7 @@ impl Outcomes {
 			root: root.to_owned(),
 			quota,
 			ledger: None,
+			rejections: RejectionSample::default(),
 			warned: false,
 		}
 	}
@@ -52,7 +54,7 @@ impl Outcomes {
 		(queue.latest().unwrap_or(ack), totals)
 	}
 
-	/// Reads counters, range ends and file sizes only, never messages.
+	/// Reads counters, bounded held metadata and file sizes, never message payloads.
 	fn totals(&mut self, queue: &Queue, ack: u64) -> Result<Value> {
 		if self.ledger.is_none() {
 			self.ledger = Ledger::open_existing(&self.root)?;
@@ -78,13 +80,26 @@ impl Outcomes {
 				})
 			})
 			.collect();
+		// An unavailable diagnostic must not hide the ordinary outcome totals.
+		let rejections = self.rejections.read(ledger).ok().map(|(held, sample)| {
+			let rows: Vec<_> = sample
+				.into_iter()
+				.map(|row| {
+					json!({
+						"sequence":row.sequence.to_string(), "recorded_at":time(row.recorded_at),
+						"schema":row.schema, "event":row.event, "reason":row.reason,
+					})
+				})
+				.collect();
+			json!({"held":held, "sample":rows})
+		});
 		let usage = queue.read(Reader::usage)?;
 		let untracked = usage
 			.oldest
 			.map_or(Ok(0), |(oldest, _)| ledger.unrecorded(oldest, ack))?;
 		Ok(json!({
 			"version":1,"tracked_from":totals.tracked_from,"untracked":untracked,
-			"held":totals.held,"held_bytes":totals.held_bytes,"counts":counts,"kinds":kinds,
+			"held":totals.held,"held_bytes":totals.held_bytes,"counts":counts,"kinds":kinds,"rejections":rejections,
 			"spool":{
 				"bytes":usage.bytes,
 				"quota_bytes":self.quota.map(|quota| retention::effective_quota(&self.root, quota).0),
@@ -98,4 +113,55 @@ impl Outcomes {
 
 fn time(seconds: i64) -> Option<DateTime<Utc>> {
 	DateTime::from_timestamp(seconds, 0)
+}
+
+#[test]
+fn status_explains_pre_category_rejections_without_copying_errors() -> Result<()> {
+	use edd_eddn::{
+		Connections,
+		outcomes::{Entry, FILE},
+	};
+	let dir = tempfile::tempdir()?;
+	let root = dir.path();
+	crate::init(root)?;
+	let queue = Queue::new(&Connections::new(root), edd_eddn::retry::Gate::default());
+	let mut ledger = Ledger::open(root)?;
+	let known = "journal/1: the position is outside the cube of the system address";
+	let rejected = |sequence, reason: &str| Entry {
+		sequence,
+		schema: Some("journal/1".into()),
+		event: Some("ApproachSettlement".into()),
+		classification: Classification::Rejected,
+		reason: Some(reason.into()),
+		bytes: 1,
+		captured_at: 42,
+		checksum: [0; 32],
+	};
+	ledger.commit(&[rejected(1, known)])?;
+	// Before classification, the kind lacked a reason but the held row had it.
+	rusqlite::Connection::open(root.join(FILE))?.execute("UPDATE kind SET reason = ''", [])?;
+	let mut worker = Outcomes::new(root, None);
+	let first = worker.totals(&queue, 1)?;
+	assert!(first["kinds"][0]["reason"].is_null());
+	assert_eq!(
+		first["rejections"]["sample"][0]["reason"],
+		"position_address_mismatch"
+	);
+	assert!(!first.to_string().contains(known));
+
+	ledger.commit(&[
+		rejected(2, &format!("{known} private detail")),
+		rejected(3, "journal/1: the message has no time"),
+	])?;
+	let next = worker.totals(&queue, 3)?;
+	assert_eq!(next["rejections"]["held"], 3);
+	let rows = &next["rejections"]["sample"];
+	assert_eq!(rows[0]["reason"], "missing_time");
+	assert_eq!(rows[1]["sequence"], "2");
+	assert!(rows[1]["reason"].is_null());
+	assert_eq!(rows[2]["event"], "ApproachSettlement");
+	assert!(rows[2]["recorded_at"].is_string());
+	assert!(!next.to_string().contains("private detail"));
+	assert_eq!(ledger.held(1, 1, 1)?[0].reason.as_deref(), Some(known));
+	Ok(())
 }

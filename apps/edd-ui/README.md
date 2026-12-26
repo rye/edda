@@ -31,17 +31,17 @@ shows a message with the section links.
 
 | Section | Path | Shows |
 | --- | --- | --- |
-| Coverage & imports | `/backend/coverage` | [Which periods the galaxy data covers](#coverage-timeline), its gaps, and buttons that request an import |
+| Coverage & imports | `/backend/coverage` | [Which days are covered](#coverage--imports), the import of the latest dumps, and the [timeline](#coverage-timeline) of their sources |
 | Status | `/backend/status` | [What needs attention](#maintenance-status) in live capture and Spansh updates, and links to the detailed reports |
-| EDDN ingest | `/backend/ingest` | [Whether capture is healthy](#eddn-health), and public events near the commander |
+| Live capture | `/backend/ingest` | [Whether EDDN capture is healthy](#eddn-health), [what became of the messages](#eddn-message-outcomes), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
-| Backfill | `/backend/backfill` | Import progress and Spansh maintenance |
-| Write timing | `/backend/timing` | Write latency and throughput by phase for imports and EDDN |
-| Query performance | `/backend/query-performance` | Collector state, findings and the costliest database statements |
-| Snapshots | `/backend/snapshots` | Store and import snapshot totals, Spansh coverage, gaps and density |
-| Storage & maintenance | `/backend/storage` | Database sizes, activity and maintenance operations |
+| Import worker | `/backend/backfill` | [Import progress and Spansh maintenance](#import-worker) |
+| Write speed | `/backend/timing` | [Write latency](#write-speed) and throughput by phase for imports and EDDN |
+| Slow queries | `/backend/query-performance` | [Findings](#slow-queries), the costliest database statements and the state of the collector |
+| Snapshots | `/backend/snapshots` | Totals of the store and import snapshots, the coverage each one recorded, and density |
+| Storage | `/backend/storage` | Database sizes, activity and maintenance operations |
 
-Only the open section is mounted, so only its feeds are requested. EDDN ingest
+Only the open section is mounted, so only its feeds are requested. Live capture
 polls its feed every second while it is open, and leaving it clears its retained
 events and delivery filter. The collector stream is the exception: it stays open
 on every page because voice and Commander depend on it.
@@ -90,8 +90,11 @@ hashes open their React routes.
 | `Choices`, `useChoice` | What a part of the page shows, such as a time span. Also in the address |
 | `Segments` | One of a few values in a form, all in view |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
+| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does |
 | `Table` | Rows that sort. On a phone each row becomes a card. `card` draws every row as a card at any width, and `remember` keeps the sort while people are on another page |
-| `LineChart`, `Chart` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
+| `Choice` | One of several large choices, each with a few words about it |
+| `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
+| `LineChart`, `Chart`, `Legend` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report, or fill a series' `assumed`, a time without any. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
 | `StationIcon`, `StationArt` | A station by its type, small or at the top of a page. `built` draws a part of a construction site |
 | `Slot`, `Slots` | Modules on a ship, and empty places |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
@@ -117,13 +120,58 @@ in `src/next/ui/icons/game.tsx`.
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
 than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
-The data and the list of pages are in `preview/fixtures.ts`, `preview/places.ts` and `preview/search.ts`.
+The data and the list of pages are in `preview/fixtures.ts`, `preview/places.ts` and `preview/search.ts`,
+and for Coverage & imports in `preview/imports-fixtures.ts`.
 A page can have an `act`, a script that runs before the picture is taken, for example to edit a form.
+Coverage & imports is drawn in each of its states, such as `maintenance-coverage-failed`.
+
+### Coverage & imports
+
+`/backend/coverage` answers three questions, from top to bottom: is everything covered, what can
+be imported to change that, and where the coverage comes from.
+
+**The last 30 days.** One headline says that all of them are covered, or which are missing. If only
+older days are missing, it says that too, with a warning. Each day has a box, and one sentence says
+how the time before them is. All of them, and the chart
+below, come from `coverageAt` in `src/next/coverage-days.ts`, so they cannot disagree.
+
+- A complete full dump covers everything before its end, from the beginning. Only a gap that
+  comes after it is missing.
+- A day runs from 22:00 to 22:00 UTC, as in the dumps, and has the date on which it ends.
+- The day that ended last is not missing until the next one has ended too, because its dump
+  comes out some hours later. A line below the boxes says what is expected next.
+- A gap that was recorded as accepted is still shown as missing, whatever the state of the baseline.
+- A full dump counts only up to its measured end. Without that, it covers nothing here.
+- A day that is only partly missing is always called that, as in "part of Mar 13 and 14".
+- Without a report from the worker, the days are from the latest snapshot, and the page says so.
+
+Choose a day to read which imports cover it. The arrow keys move between the days.
+
+**Import the latest dumps.** The 30-day, 7-day and 1-day dump can be chosen in any combination and
+requested with one button. Each says its dates, its size, whether this very dump was imported, and
+which days it would fill or add. Its dates may be covered already. A dump that was
+imported is unavailable, and so is one that the worker or the database login does not support yet,
+and the page says which. If the newest dump is imported but ends early, the page says
+up to when it has reports, and that the rest of the day is not covered yet.
+
+If no import can be requested, the page says why. A worker of an earlier version takes requests only
+between its checks, so while it imports something it is called busy, not stopped.
+
+A dump that starts after the end of coverage would leave days missing, and the worker refuses it.
+Its choice then says which longer dump it needs first, and it can be chosen together with that one.
+The page sends the longest first, and sends no shorter one that depends on a refused one. If no
+dump reaches the end of coverage, [Status](#maintenance-status) has the steps.
+
+**Latest requests** shows what runs, what waits, and how the last requests ended. A failure says
+what happened, whether anything was imported, and offers the next safe step. While the server does
+not answer, or its last answer is more than 30 seconds old, the page keeps what it knew, says how
+old that is, and sends no request.
 
 ### Manual Spansh requests
 
-Maintenance → Coverage & imports offers a button for the latest 30-day, 7-day and 1-day dump. Several
+Coverage & imports offers the latest 30-day, 7-day and 1-day dump. Several
 can be requested at once. The worker runs them one after another, in the order of the
 requests, and between its scheduled checks. A request keeps its place while the worker is
 busy, and when it restarts.
@@ -263,10 +311,10 @@ Use the Rust dashboard (`eddington ui`) with an upstream `eddington api`.
 Configure the [dashboard database on the API](../../docs/UI-CLI.md#upgrade-notes)
 so the UI can read request status and submit requests through the same API.
 
-**The Bun server does not offer the buttons yet.** It passes the `POST` on to the
+**The Bun server does not offer the choices yet.** It passes the `POST` on to the
 Rust API, but always answers `/v1/dashboard/galaxy/imports` itself, with or without a
-database. That answer has no request states, so the page says that manual sync is
-unavailable. The buttons need the Rust API's answer to that path. The Rust API's own
+database. That answer has no request states, so the page says that it cannot request
+imports. The choices need the Rust API's answer to that path. The Rust API's own
 embedded page has no buttons either. The file-only imports view cannot offer them.
 
 #### What the worker does
@@ -352,7 +400,7 @@ A page that was hidden shows **Checking…** for up to 10 seconds first.
 Every live EDDN worker is checked for warnings, kept rejections and outcomes that
 cannot be read. Alerts about outcomes, or about a worker other than the one the
 health card shows, name the worker. Rejected messages link to
-[EDDN ingest](#eddn-message-outcomes). A broken chain shows the estimated
+[Live capture](#eddn-message-outcomes). A broken chain shows the estimated
 gap and links to the coverage timeline, and a chain without any
 imported data is shown as having no starting point. While the worker is in the
 middle of a cycle, the last error is from before its current step. A broken chain
@@ -445,12 +493,12 @@ When the Rust API hosts capture, **Capture on this server** shows its
 connection, restarts, next retry and last error. Those requests back off on
 errors and stop if the API returns 404.
 
-The captions under **EDDN events** describe only that list. The list can skip
+The note under **Live messages near you** describes only that list. The list can skip
 messages that are no longer kept for viewing or cannot be read by the API. The
 worker had already acknowledged each of them, so they do not mean data was lost.
 
 `GET /v1/dashboard/galaxy/eddn-status` is the feed behind the card and the
-live EDDN lane of the [coverage timeline](#live-eddn-capture). It reports
+live messages in the [coverage timeline](#live-eddn-capture). It reports
 `not_configured`, `migration_required`, `no_worker_status`, `unavailable`, or
 `available` with up to 8 `workers`, most recently updated first. Each worker is
 its `edda_galaxy.eddn_worker_status` row, with `ack`, `captured_through` and
@@ -467,7 +515,7 @@ result for 2 s with its ages advanced. The dashboard database login needs
 
 ### EDDN message outcomes
 
-Below EDDN health, **What became of captured messages** says what the worker did
+Below EDDN health, **What became of the messages** says what the worker did
 with them. It opens with whether any message was rejected, what is unhandled and
 how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
 describes the worker that the health card shows, reads the same response and
@@ -512,7 +560,7 @@ kept when a repeated projection could not use a message that was handled before;
 such a message keeps its first count. Messages in
 the spool without a recorded outcome are stated separately and are in no group.
 
-**Unhandled kinds** lists schema, event, reason, messages, kept messages and the
+**Kinds that could not be used** lists schema, event, reason, messages, kept messages and the
 last time seen, with rejected kinds first. **Details** has the handled kinds and
 the worker's own class names.
 
@@ -526,7 +574,7 @@ and a worker that publishes it. No unavailable state shows a zero.
 | No feed or no worker | Unavailable, with a pointer to the health card's reason |
 | Worker's report or this page's response too old | The figures, headed **As of the last report** |
 
-### Query performance
+### Slow queries
 
 `/backend/query-performance` reads the report that
 `edd-galaxy-sync performance report` prints: the last 24 hours, with up to 30
@@ -540,7 +588,7 @@ hold placeholders, never the values a query ran with. The feed reports
 `migration_required` when the tables are missing and `permission_required` when
 the login cannot read them.
 
-### Write timing
+### Write speed
 
 `/backend/timing` has the only write timing chart. It covers import and EDDN
 phases and polls one feed. The latency legend toggles individual series,
@@ -559,17 +607,17 @@ both sources report the phase, for example `import · commit` and
 `eddn · commit`. Their series can be toggled independently. Percentile lines
 are steps that hold each window's value back to the previous window end. Use the plot's arrow keys to inspect a time window.
 
-Use **Layout** to switch from the default **Combined** latency chart to **By
-family**. The browser remembers the layout. Family plots share the time axis
+Use **Layout** to switch from the default **Everything in one chart** to one chart
+for each family. The browser remembers the layout. Family plots share the time axis
 and inspection window, and each uses its own y-range on the selected latency
 scale. Hover or use the arrow keys in any plot to inspect that window across
 the stack. The same legend controls both layouts. A family collapses to its
 title when all of its series are hidden. The latency data table lists each
 phase's family.
 
-### Backfill
+### Import worker
 
-Backfill opens with the last report of scheduled Spansh maintenance and any
+`/backend/backfill` opens with the last report of scheduled Spansh maintenance and any
 [alerts](#maintenance-status) about it, also when that report is missing or old.
 Unless the worker is downloading, holding or importing a file, the update shown is
 the last one it handled. During archive recovery that is an **EDDN archive**.
@@ -584,77 +632,60 @@ a classification stay visible. See
 
 ### Coverage timeline
 
-**Coverage & imports** has one coverage timeline. It reads the imports feed for
-the live Spansh chain from the maintenance status. When that is unavailable, it
-uses the `spansh_coverage` recorded in the latest coverage snapshot. Live EDDN
-capture comes from the `eddn-status` feed, and other EDDN spans from the store
-snapshot's evidence section. The caption names the state of both sources. The
-chart has one horizontal UTC time axis and these lanes:
+**Where it comes from** is the chart at the end of Coverage & imports. It reads the live Spansh
+chain from the maintenance status in the imports feed. When that is unavailable, it uses the
+`spansh_coverage` recorded in the latest coverage snapshot. Live EDDN capture comes from the
+`eddn-status` feed, and other EDDN spans from the store snapshot's evidence section. A sentence
+above the chart says what it shows. The rows share one UTC time axis:
 
-- **Full dump**: from the start of the axis to the dump's cutoff, which is
-  marked with a tick. An incomplete dump is drawn dashed, and its details
-  report the source progress.
-- **1-month**, **7-day** and **1-day**: each generation's window, from
-  `window_start` (or its nominal window) to its effective cutoff. Complete
-  generations are solid. Generations that add no coverage sit on a thinner
-  track: active ones are outlined, stopped or incomplete ones are dashed, and
-  superseded ones are hatched.
-- **EDDN live**: what the [capture record](#live-eddn-capture) establishes. The
-  thinner track before it shows UTC days with live observations in the store
-  snapshot, which do not rule out gaps within a day.
-- **EDDN archives**: the first to last archive observation.
+- **Covered**: what is covered in all. Missing time is red and says **Missing**, and an accepted gap is
+  gray.
+- **Full import**: everything up to the end of the full dump.
+- **30-day**, **7-day** and **1-day imports**: each dump's time, from `window_start` (or its nominal
+  window) to its effective cutoff. Complete dumps are solid. Stopped, running and superseded ones
+  are pale.
+- **Live messages**: what the [capture record](#live-eddn-capture) establishes, and before it the UTC
+  days with live observations in the store snapshot, which do not rule out gaps within a day.
+- **EDDN archives**: from the first to the last archive observation. Only when a store snapshot reports it.
 
-The Spansh lanes and **EDDN live** always have a row. **EDDN archives** appears
-only when a store snapshot reports it. Behind the lanes, a tinted band marks the
-chain's `continuous_since` to `covered_until`. Each gap in the chain is shaded
-across the Spansh lanes and labeled beneath the plot. An accepted gap uses a gray
-hatch. An unaccepted gap uses a red fill and the label **Unaccepted gap**.
+A bar that fades out on the left goes on before the time shown. The first one that has no beginning
+says **From the beginning**.
 
-A solid line labeled **Now** crosses every lane, and the future to its right is
-lightly shaded. It follows the database's clock, carried forward from the last
-response, so a wrong clock in the browser or on the dashboard's host does not move
-it. When no worker has reported, it follows the dashboard host's clock. It advances every
-30 seconds without a request, stops while the page is hidden and catches up when
-the page is shown again.
+A solid line labeled **Now** crosses every row. It follows the database's clock, carried forward from
+the last response, so a wrong clock in the browser or on the dashboard's host does not move it. When no
+worker has reported, it follows the dashboard host's clock. It advances every 30 seconds without a
+request, stops while the page is hidden and catches up when the page is shown again.
 
-A dashed marker labeled **Next** shows the next expected cutoff, the first 22:00
-UTC after the covered end plus the 15-minute join tolerance. Its details say how
-soon it is due or how long it is overdue. When it nearly coincides with Now, it
-is drawn 5 pixels to the side. Labels beneath the plot that would overlap move a
-little sideways or are left out. **Next** is placed first, then unaccepted gaps,
-EDDN gaps and accepted gaps. A gap without a label is still drawn, focusable and
-listed in **Timeline data**.
+A dashed line labeled **Next dump** shows the next expected cutoff, the first 22:00 UTC after the
+covered end. It is left out while days are missing at the end. When it is close to Now, only Now has a
+label.
 
-Hover over or focus a segment, gap or marker to see its artifact, cutoffs,
-window, ordinal, source progress and status in the details region below the
-chart. Zoom buttons switch between all history and the last 90, 30 or 7 days
-before Now. Each range ends a little after the later of Now and Next. Layer
-toggles hide or show each lane, the covered band, gaps, Now and the next marker.
-The browser remembers both the zoom and the layers. **Timeline data** lists every
-segment, gap and marker as a table.
+Point at a bar, or use the arrow keys in the chart, to see its dates and details. The buttons above
+the chart switch between everything and the last 90, 30 or 7 days. The legend hides or shows each
+source. The browser remembers both. **Show as a table** lists every bar, also those that are too
+narrow to see.
 
 If the chain has an `anchor`, which is a complete full dump, everything before
-`covered_until` is covered except the chain's `gaps`. The covered band then begins at the
-left edge and is left out only in the gaps. `continuous_since` and `baseline_status` do not
+`covered_until` is covered except the chain's `gaps`. `continuous_since` and `baseline_status` do not
 change that: a gap after the full dump makes them name only the last part. Without an
 `anchor`, coverage begins at `continuous_since`. A gap from before the end of the full dump,
 which earlier workers still report, is not drawn.
 
 #### Live EDDN capture
 
-The lane shows one worker: the one whose listener has saved a message recently,
+The row shows one worker: the one whose listener has saved a message recently,
 else one that still reports, else the last to report. A worker without a listener
 report is shown only when there is no other. Ties go by host and spool path. The
-lane uses the thresholds and evidence of [EDDN health](#eddn-health).
+row uses the thresholds and evidence of [EDDN health](#eddn-health).
 
-| Worker status | Lane |
+| Worker status | Live messages |
 | --- | --- |
 | Reported in the last 90 seconds, last message saved in the last 120 seconds | The bar reaches Now |
 | Reported in the last 90 seconds, last message saved earlier | The bar ends at the last saved message, and an open capture gap follows |
-| Not reported for 90 seconds | The bar ends at the last saved message, and the time since is **Unknown** |
+| Not reported for 90 seconds | The bar ends at the last saved message, and there is **No record** since |
 | No response for 30 seconds | The same, with how long ago this page last received a status |
-| No usable time for the last saved message | The time after the last recorded receipt is **Unknown** |
-| No worker, no listener report, missing migration or no response yet | The time after the last snapshot day is **Unknown**, and its details give the reason |
+| No usable time for the last saved message | There is **No record** after the last recorded receipt |
+| No worker, no listener report, missing migration or no response yet | There is **No record** after the last snapshot day, and its details give the reason |
 
 When the last report is no longer current, a gap that was open in it is drawn up to
 that report. When the page is shown again after a pause, it says that it is checking
@@ -662,22 +693,18 @@ for up to 10 seconds while it waits for a current status.
 
 `listener.capture` gives the start of the record and its gaps. A worker that does
 not report it shows only the time since its listener last connected. Time before
-the record that has no snapshot day is also **Unknown**, drawn on the thinner track
-with the reason "No capture record for this time". Only one unknown span is
-labeled. **Timeline data** lists them all, including those too narrow for a
-keyboard stop.
+the record that has no snapshot day has **No record** either. The table lists every
+such span.
 
 A listener clock can differ from the database's. A last save more than 30 seconds
 ahead is not used, and nothing is drawn past Now. When the clock is behind, a
 message count that rises while the page is open still shows that capture is
-current. Until the page has seen it rise, the lane can show a gap. The times of
+current. Until the page has seen it rise, the row can show a gap. The times of
 recorded gaps are the listener's own and are not corrected.
 
-A capture gap of 60 seconds or more breaks the bar. A shorter one, such as a
-routine reconnect, is a tick beneath it. Gaps too narrow to tell apart share one
+A capture gap is a red mark in the bar. Gaps too narrow to tell apart share one
 mark that gives their count, total length and causes. These are gaps in EDDN
-capture, not in the Spansh chain, and stay in their lane. The **Gaps** toggle
-covers both.
+capture, not in the Spansh chain, so they do not make a day missing.
 
 ## Install and verify
 
@@ -889,8 +916,9 @@ not mean that everything was delivered. A site that the commander has not
 visited shows no progress. Only the game's own report makes a site finished.
 
 These private reads share a few places in the API with everything else that reads the journal, two
-with a database and four with files, and the API refuses a read at once when all are taken. So `src/next/private-reads.ts` sends one at a
-time, and only what the open tab shows. Queries with `whenBusy` ask a busy server again three
+with a database and four with files, and the API refuses a read at once when all are taken. So `src/next/private-reads.ts` sends two at a
+time over all parts of the page, and none from a window that nobody sees. A tab asks only for what
+it shows. Queries with `whenBusy` ask a busy server again three
 times, with a longer wait each time, before the page says that something failed.
 
 `system-map-slot.ts` is the place for a map of the system. The page has a "System view" tab as
@@ -907,16 +935,20 @@ the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes
-the selection. Choose **Help** or press `?` with the map focused to see the
-controls and legend. Use `/` to search for a system and fly to it.
+the selection. Use `/` to search for a system and fly to it.
 
-**Commander** and `C` check the commander's last confirmed location in
+The toolbar has the projection, the search and three menus: the color reading,
+**Fly to** and **Options**. Escape, a press outside and moving the focus away
+close a menu. Choose **Options**, **Help** or press `?` with the map focused to
+see the controls and legend.
+
+**Fly to**, **Commander** and `C` check the commander's last confirmed location in
 `/v1/dashboard/commander/context` and fly there. The notice gives the age
 when known and flags missing journal data. If a refresh fails, it says when
 the flight used an older position. A refused read hides the position.
-The button is disabled when there is no location.
+The choice is off when there is no location, and says so.
 
-Enable **Orbit selection** in 3D to zoom toward the current selection or
+Enable **Options**, **Orbit selection** in 3D to zoom toward the current selection or
 the next system you pick. After a 1.2-second approach the camera turns
 3° per second around the system. Moving the camera, clearing the selection
 or switching the option off stops the orbit. The option starts off.
@@ -924,7 +956,7 @@ With reduced motion enabled, the camera goes straight to the system and
 stays there. A click can drift up to four CSS pixels without moving the map.
 The starting position determines which system you pick.
 
-**Targets** and `T` open the nearest exploration targets: bodies with no
+**Fly to**, **Targets** and `T` open the nearest exploration targets: bodies with no
 footfall reported, with biological signals, or valuable to map. The list is
 measured from the commander's last confirmed position, the selected system or
 the view center, and groups bodies by system with the age of each report. The map
@@ -936,7 +968,7 @@ landed. The panel uses `POST /v1/dashboard/search/galaxy/bodies`, a search in th
 The map is a density cloud with individual systems drawn over it as points
 where they are far enough apart on screen to tell from one another. The
 analytical views show systems per square light year of the view on a fixed
-brightness scale. **Color by** chooses what the hue shows: one hue, how long
+brightness scale. The color menu chooses what the hue shows: one hue, how long
 ago systems were last seen, or the share not seen within the "Not seen in"
 threshold. The legend names the current reading.
 
@@ -950,7 +982,8 @@ in-memory cache keeps up to 640 decoded tiles or 128 MiB of tile buffers,
 whichever comes first, plus any tiles the current view still needs.
 Clicking a drawn system opens the inspector. Without a
 generation, it draws the coverage snapshot's galaxy grid as one flat layer of
-cells and says why tiles are absent. People who are not administrators may not read that
+cells. Everyone reads that the detailed map is not ready, and administrators also read why.
+People who are not administrators may not read that
 snapshot, so for them the map comes from `/v1/dashboard/galaxy/density`. Clicking a cell in either source lists up
 to 50 of its systems through `GET /v1/galaxy/systems`.
 
@@ -1008,7 +1041,7 @@ class colors. Hover for the reported main star class. Size and glow suggest
 relative brightness by class and distance. They are illustrative. Unknowns
 keep ordinary markers and Density retains its population colors.
 
-Open **Profile** and run **Disk sweep** to tilt from overhead through 60°
+Open **Options**, **Performance** and run **Disk sweep** to tilt from overhead through 60°
 and 45° to 12° and back in 14 seconds. **Star sweep** takes 36 seconds to
 zoom from 6,000 ly to 12 ly around Sol and another 36 seconds to retrace
 the same path. Use it to check star positions across tile changes.

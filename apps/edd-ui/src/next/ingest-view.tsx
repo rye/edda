@@ -2,9 +2,11 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "./access";
 import { EddnHealth } from "./backend/eddn-health";
 import { OtherOutcomesCards, OutcomesCard } from "./backend/eddn-outcomes";
+import styles from "./backend/report.module.css";
 import { TimingLink } from "./backend/timing";
 import { emptyEventBuffer, EventWorkspace, retainEvent, type Envelope } from "./events";
 import { forCommander, number, readJson, ReaderRefused, statusLabel, type Feed, type Numeric } from "./feeds";
+import { Button, Field, Panel } from "./ui";
 
 type Filter = { scope: "nearby" | "all"; radius: number };
 interface Batch extends Feed {
@@ -158,44 +160,43 @@ function IngestView() {
 		changeFilter(next);
 		select(null);
 	}
-	return <div className="ingest">
+	return <>
 		<EddnHealth>{result => <><OutcomesCard result={result} /><OtherOutcomesCards result={result} /></>}</EddnHealth>
-		<TimingLink />
-		<section aria-labelledby="eddn-events-heading">
-			<h2 id="eddn-events-heading">EDDN events</h2>
-			<div className="list-notes">
-				<p>Event list: <span role="status">{listState}</span> · {number(buffer.rows.length)} listed, at most 300 kept in this browser</p>
+		<Panel title="Live messages near you" note={<span data-list-state>Event list: <span role="status">{listState}</span> · {number(buffer.rows.length)} listed, at most 300 kept in this browser</span>}>
+			<div className={styles.stack}>
+				<form className={styles.filters} onSubmit={event => {
+					event.preventDefault();
+					const radius = radiusInput.current?.valueAsNumber ?? NaN;
+					if (filter.scope === "nearby" && Number.isInteger(radius) && radius >= 1 && radius <= 500) update({ ...filter, radius });
+				}}>
+					<Field label="Show"><select value={filter.scope} onChange={event =>
+						update({ ...filter, scope: event.target.value === "all" ? "all" : "nearby" })}>
+						<option value="nearby">Near my commander</option>
+						<option value="all">Every message</option>
+					</select></Field>
+					{filter.scope === "nearby" && <>
+						<Field label="Within light years"><input ref={radiusInput} key={filter.radius} name="radius" type="number" min="1" max="500" step="1"
+							required defaultValue={filter.radius} /></Field>
+						<Button type="submit">Apply</Button>
+					</>}
+				</form>
+				<p role="status">{waiting ? "Waiting for the location of your commander. Start the game and the collector, or show every message."
+					: filter.scope === "all" ? "Every message from EDDN is listed."
+					: detail ? `Within ${filter.radius} ly of ${detail.location?.system_name || "your last known position"}. ${number(outside)} were farther away, and ${number(unlocated)} had no known place.`
+					: `Within ${filter.radius} ly of your commander.`}
+					{detail?.transport_gap && " Some of your journal is missing, so your position may be old."}
+					{detail?.lookup_status === "not_configured" && " The galaxy database is not configured, so some places are unknown."}
+					{detail?.lookup_status === "unavailable" && " The galaxy database does not answer, so some places are unknown."}
+				</p>
 				{sample?.status === "not_configured" && <p>The list requires an EDDN sync directory or a dashboard database.</p>}
-				{gaps > 0 && <p>{skippedCaption(gaps, reasons)}</p>}
+				{gaps > 0 && <p className={styles.quiet}>{skippedCaption(gaps, reasons)}</p>}
 				{sample?.reset && <p role="status">The worker's sequence moved backward, so the list started over.</p>}
 				{sample?.source_changed && <p role="status">The list now follows a different worker and started over.</p>}
+				<EventWorkspace rows={buffer.rows} selected={selected} select={select}
+					emptyMessage={waiting ? "Messages appear once the location of your commander is known."
+						: !sample && !status ? "Loading messages…" : "No message has arrived for this choice yet."} />
 			</div>
-			<form className="controls" onSubmit={event => {
-				event.preventDefault();
-				const radius = radiusInput.current?.valueAsNumber ?? NaN;
-				if (filter.scope === "nearby" && Number.isInteger(radius) && radius >= 1 && radius <= 500) update({ ...filter, radius });
-			}}>
-				<label>Delivery scope <select value={filter.scope} onChange={event =>
-					update({ ...filter, scope: event.target.value === "all" ? "all" : "nearby" })}>
-					<option value="nearby">Near my commander</option>
-					<option value="all">All EDDN · firehose</option>
-				</select></label>
-				<label>Radius <input ref={radiusInput} key={filter.radius} name="radius" type="number" min="1" max="500" step="1"
-					required defaultValue={filter.radius} disabled={filter.scope === "all"} /> ly</label>
-				<button disabled={filter.scope === "all"}>Apply radius</button>
-			</form>
-			<p role="status">{waiting ? "Nearby EDDN waits for a confirmed commander location."
-				: filter.scope === "all" ? "All EDDN enabled"
-				: detail ? `Within ${filter.radius} ly of ${detail.location?.system_name || "last confirmed position"}`
-				: `Nearby delivery within ${filter.radius} ly`}
-				{detail?.transport_gap && " · journal transport gap"}
-				{detail?.lookup_status === "not_configured" && " · galaxy reader not configured"}
-				{detail?.lookup_status === "unavailable" && " · galaxy lookup unavailable"}
-			</p>
-			{filter.scope === "nearby" && <p className="caption">{number(outside)} outside radius · {number(unlocated)} unlocated · excluded before delivery</p>}
-			<EventWorkspace rows={buffer.rows} selected={selected} select={select}
-				emptyMessage={waiting ? "Events will appear once commander coordinates are confirmed."
-					: !sample && !status ? "Loading EDDN events…" : "No EDDN events received for this filter."} />
-		</section>
-	</div>;
+		</Panel>
+		<TimingLink />
+	</>;
 }

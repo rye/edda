@@ -6,7 +6,7 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-	Ago, Facts, Planet, Star, planetLook, planetLooks, starClass, SystemArt, FillBox, MaterialGrade, Medal, Meter, Rank, Ring, Slot, Stat, Segments, Choices, StationArt, StationIcon, Table, Tabs, careers, relativeTime, useChoice, useTab, type Career, type Choice, type Column, type Grade, type Segment, type Tab,
+	Ago, Facts, Planet, Star, planetLook, planetLooks, starClass, SystemArt, FillBox, MaterialGrade, Medal, Meter, Rank, Ring, Slot, Stat, Segments, Choices, StationArt, StationIcon, Table, Tabs, careers, relativeTime, useChoice, useTab, type Career, type Option, type Column, type Grade, type Segment, type Tab,
 } from "../src/next/ui";
 import { LineChart, spread, valueAt, type Series } from "../src/next/ui/chart";
 
@@ -243,7 +243,7 @@ test("an unknown value is a gap and not zero, a lone value is a dot, and a line 
 });
 
 test("a choice is in the address, except the one that needs none", async () => {
-	const choices: Choice<number | "all">[] = [{ id: 30, label: "30 days" }, { id: "all", label: "All", count: 7 }];
+	const choices: Option<number | "all">[] = [{ id: 30, label: "30 days" }, { id: "all", label: "All", count: 7 }];
 	const { mount, router, click } = await open(function Parts() {
 		return <><Choices choices={choices} label="Time" name="days" initial="all" /><p>{useChoice(choices, "days", "all")}</p></>;
 	}, "/?tab=bodies&days=30");

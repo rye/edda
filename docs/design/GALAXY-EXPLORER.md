@@ -464,9 +464,9 @@ near one of the same depth. A tilted view is brighter where the line of sight
 passes through more of the disc.
 
 **CPU rendering.** A pyramid of buffers accumulates the cloud and
-collapses coarse to fine with a bilinear upsample. In 2D a 4 px kernel
+collapses coarse to fine with a bilinear upsample. In analytical 2D a 4 px kernel
 uses a 3 × 3 quadratic B-spline. Wider cells split into a lattice of up to
-8 × 8 samples. In 3D, a continuous elliptical kernel separates horizontal
+8 × 8 samples. In Realistic 2D and all 3D views, a continuous elliptical kernel separates horizontal
 width from the projected vertical spread. Its weight is normalized by
 area. Wider cells blend between adjacent pyramid levels to avoid sharp
 transitions as the camera tilts. Leaves retain their exact positions and
@@ -480,12 +480,12 @@ band grouping, styling and origin changes, camera moves update only uniforms.
 Instanced quads project the ground and height variances through the local
 perspective transform in 3D. In 2D only X and Z affect the projection.
 The fragment shader adds each Gaussian into a floating-point texture at
-CSS resolution. Realistic uses one density channel. The other modes store
+CSS resolution (half resolution for flat and moving Realistic haze). Realistic uses one density channel. The other modes store
 total density, the share to dim under resolved stars, dated density and
 the weighted sum of ages or stale density. A full-screen pass computes
 ratios after accumulation. Undated systems contribute to brightness and
 pull the hue toward gray. Analytical markers use alpha blending to keep
-their legend colors. Realistic 3D adds bright cores and faint halos.
+their legend colors. Realistic adds bright cores and faint halos.
 Format 1 also adds fine texture on the distant disk from a
 separate buffer of root cells. Its seeded positions stay fixed as child
 tiles load and fade with distance and projected area. These samples have
@@ -498,18 +498,20 @@ systems around it, from a 32 × 32 count grid per leaf or the cell's count,
 smoothed over a 3 × 3 neighborhood. Realistic 3D includes the projected
 thickness of that neighborhood, up to its width, in the area used for
 star spacing and distant speck visibility. Systems fade in as stars from
-3 to 14 px of spacing in Realistic 3D and 3 to 10 px elsewhere.
-Leaves use measured system positions. Only
-the 2D view draws representative points inside sparse aggregate cells.
-Both 3D renderers keep aggregates in the cloud so refinement never
-moves a representative star to a different location.
+3 to 14 px of spacing in Realistic and 3 to 10 px elsewhere.
+Only leaves supply pickable individual stars. Flat analytical views also
+show up to eight seeded samples per aggregate cell. Realistic 2D uses
+these samples only when the whole cell fits that limit. Larger cells
+and all 3D aggregates stay in the cloud until leaf positions arrive. Both Realistic projections ease in
+leaf stars near the budget cutoff, leaving the unresolved share in the haze.
 Over 3 to 20 px the cloud under them dims to 6% of its opacity and stays
 there: a resolved region is its stars on a nearly dark ground, with a trace
 of the cloud where systems are dense. The default realistic view shows
-stars on a near-black ground, with haze for the unresolved share. In 2D
-it uses a warm gray ramp, 8 px cells and a 150,000-point budget. In 3D
-both renderers use the ordinary 4 px threshold at rest,
-with a cool outer haze and a warm core. A view of the whole
+stars on a near-black ground, with haze for the unresolved share. Both projections
+use a cool outer haze and a warm core. Both use a 4 px threshold at rest.
+The flat view keeps its 150,000-point budget at rest and uses 8 px cells
+and 120,000 points in motion. It spreads thin regions
+over four local spacings, capping this extra smoothing at 4 px. A view of the whole
 galaxy would leave it nearly dark, so the haze is lifted with the distance
 from the eye to the target: from 3,000 to 40,000 ly it comes to count each
 system 8 times and to be 1.4 times as opaque, and the legend's ends follow.
@@ -599,7 +601,9 @@ states when the scan started and completed, and the explorer shows it.
 ## Interaction model
 
 - **Route and chrome.** `/explorer` is a React route in the existing shell. The
-  canvas fills the viewport below a one-line toolbar; panels float over it.
+  canvas fills the viewport below a toolbar; panels float over it. The toolbar is
+  one line, or two on a phone. It shows the projection, the search and three
+  menus: the color reading with its age threshold, **Fly to** and **Options**.
   **Full screen** uses the Fullscreen API on the explorer element and falls
   back to the filled viewport where the API is unavailable. `/galaxy` redirects
   here and keeps the selected system.
@@ -624,8 +628,8 @@ states when the scan started and completed, and the explorer shows it.
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
   targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the
   age threshold, and `Escape` closes the inspector. A ring marks the point
-  selected by Enter while the canvas has keyboard focus. The **Help** button
-  and `?` toggle map controls and the current legend even on narrow screens.
+  selected by Enter while the canvas has keyboard focus. **Help** in the
+  options and `?` toggle map controls and the current legend even on narrow screens.
 - **Fly-to.** The search box uses the existing prefix search
   (`GET /v1/galaxy/systems?q=`). Choosing a result animates the target to the
   system at a 60 ly distance and selects it. Landmark shortcuts cover Sol,
@@ -703,8 +707,8 @@ it is the index.
 
 ### Color readings
 
-Brightness always shows density. The toolbar's **Color by** buttons choose
-what the hue shows:
+Brightness always shows density. The toolbar's color menu chooses what the
+hue shows:
 
 - **Density**: one hue.
 - **Last seen**: the mean age of the systems under a pixel, on a sequential

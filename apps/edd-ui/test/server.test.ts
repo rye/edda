@@ -148,7 +148,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
 		expect(await page.text()).toContain('src="/next/app.js"');
 	}
-	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write timing");
+	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write speed");
 	const css = await fetch(new URL("/next/app.css", url));
 	expect(css.headers.get("content-type")).toStartWith("text/css");
 	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");
@@ -190,8 +190,8 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	expect(manifest.start_url).toBe("/");
 	// The styles of components come last, so that they win over the ones for plain elements and shared classes.
 	const firstModule = css.search(/\.(?:badge|banner|button|chart|hero|panel|slot|table|tabs)_[\w-]{6}\b/);
-	expect(firstModule).toBeGreaterThan(Math.max(...["button:disabled", ".panel,", ".explorer-toolbar", ".search-results"].map(rule => css.lastIndexOf(rule))));
-	for (const rule of ["button:disabled", ".panel,", ".explorer-toolbar", ".search-results"]) expect(css).toContain(rule);
+	expect(firstModule).toBeGreaterThan(Math.max(...["button:disabled", ".panel,", ".explorer-stage", ".search-results"].map(rule => css.lastIndexOf(rule))));
+	for (const rule of ["button:disabled", ".panel,", ".explorer-stage", ".search-results"]) expect(css).toContain(rule);
 	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+)/)?.[1]).toBe(manifest.theme_color);
 	for (const route of shellPaths) {
 		const html = await (await fetch(new URL(route, url))).text();

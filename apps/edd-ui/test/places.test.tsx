@@ -502,7 +502,7 @@ test("a site says what is delivered and what is needed, and neither for the othe
 	}, depot({ construction_progress: null, construction_complete: null, total_remaining: null }, []));
 });
 
-test("pages ask for the commander's data one read at a time, and only for what they show", async () => {
+test("pages ask for the commander's data two reads at a time, and only for what they show", async () => {
 	for (const [path, words, most] of [[`/system/${system}`, "Factions last reported", ["context"]], [`/system/${system}?tab=stations`, "61%", ["context", "construction"]], [`/station/${building}`, "Progress over time", ["construction", "construction"]]] as const) {
 		await open(path, async ({ text, asked, waitFor }) => {
 			await waitFor(() => text().includes(words));
@@ -518,8 +518,8 @@ test("pages ask for the commander's data one read at a time, and only for what t
 		if (answer === "bad") throw new Error("failed");
 		return answer;
 	});
-	expect((await Promise.allSettled([read("a"), read("bad"), read("c")])).map(({ status }) => status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
-	expect(together).toBe(1);
+	expect((await Promise.allSettled([read("a"), read("bad"), read("c"), read("d")])).map(({ status }) => status)).toEqual(["fulfilled", "rejected", "fulfilled", "fulfilled"]);
+	expect(together).toBe(2);
 	const gone = new AbortController();
 	gone.abort();
 	expect(inTurn(gone.signal, async () => { throw new Error("must not run"); })).rejects.toThrow("abort");

@@ -37,15 +37,16 @@ interface Point { key: string; time: Date; value: number | null; series: string 
 interface Tag { id: string; y: number; text: string }
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const color = (series: Pick<Series, "color">) => `var(--series-${(series.color - 1) % 8 + 1})`;
+type Tint = Pick<Series, "color">;
+const color = (series: Tint) => `var(--series-${(series.color - 1) % 8 + 1})`;
 /** The second cue for series that share a color. */
 const dashes = [undefined, "7 4", "2 4"];
-const dash = (series: Pick<Series, "color">) => dashes[Math.floor((series.color - 1) / 8) % dashes.length];
-const swatch = (series: Pick<Series, "color">) => {
+const dash = (series: Tint) => dashes[Math.floor((series.color - 1) / 8) % dashes.length];
+const swatch = (series: Tint) => {
 	const pattern = dash(series)?.split(" ").map(Number);
 	return pattern ? `repeating-linear-gradient(90deg, ${color(series)} 0 ${pattern[0] / 2}px, transparent 0 ${(pattern[0] + pattern[1]) / 2}px)` : color(series);
 };
-const tinted = (series?: Pick<Series, "color">) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
+const tinted = (series?: Tint) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
 /** What shows the color of a series elsewhere, such as in a table that is the legend. */
 export const seriesStyle = tinted;
 const known = (value: number | string | null | undefined) => typeof value === "string" || isUnknown(value) ? null : value!;
@@ -86,6 +87,20 @@ export function spread(tags: Tag[], bottom: number, top = 0) {
 	placed.forEach((tag, index) => { if (index) tag.y = Math.max(tag.y, placed[index - 1].y + tagHeight); });
 	for (let index = placed.length - 1, limit = bottom; index >= 0; index--, limit -= tagHeight) placed[index].y = Math.min(placed[index].y, limit);
 	return placed;
+}
+
+/** The series of a chart, each with a switch. Changes belong to the caller, so that a page can remember them. */
+export const Legend = ({ label, series, hidden, onToggle }: {
+	label: string; series: readonly Pick<Series, "id" | "label" | "color">[]; hidden: ReadonlySet<string>; onToggle: (id: string) => void;
+}) => <div className={styles.legend} role="group" aria-label={label}>
+	{series.map(one => <button key={one.id} type="button" style={tinted(one)} aria-pressed={!hidden.has(one.id)} onClick={() => onToggle(one.id)}>{one.label}</button>)}
+</div>;
+
+/** The same set with one more or one less. */
+export function toggled(set: ReadonlySet<string>, id: string) {
+	const next = new Set(set);
+	if (!next.delete(id)) next.add(id);
+	return next;
 }
 
 /**
@@ -173,13 +188,7 @@ export function LineChart({
 	}, [format, ends]);
 	const byId = useMemo(() => new Map(series.map(one => [one.id, one])), [series]);
 	return <div className={styles.chart}>
-		{series.length > 1 && !chosen && <div className={styles.legend} role="group" aria-label={`Lines of ${label}`}>
-			{series.map(one => <button key={one.id} type="button" style={tinted(one)} aria-pressed={!hidden.has(one.id)} onClick={() => setHidden(before => {
-				const next = new Set(before);
-				if (!next.delete(one.id)) next.add(one.id);
-				return next;
-			})}>{one.label}</button>)}
-		</div>}
+		{series.length > 1 && !chosen && <Legend label={`Lines of ${label}`} series={series} hidden={hidden} onToggle={id => setHidden(before => toggled(before, id))} />}
 		{filled ? <div ref={plot} className={styles.plot}>
 			<LibraryChart definition={definition as never} renderSvg={renderSvg as never} ariaLabel={label} height={height} onRender={placeTags as never}
 				renderTooltipBody={({ points }) => {

@@ -1,7 +1,7 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Ago, Badge, Choices, Empty, ErrorNotice, Icon, Loading, Panel, Table, useChoice, type Column } from "../ui";
-import { LineChart, seriesStyle } from "../ui/chart";
+import { LineChart, seriesStyle, toggled } from "../ui/chart";
 import { milliseconds, useNow } from "../ui/time";
 import { words } from "../words";
 import { explain, useHistory, type Conflict, type SystemRecord } from "./api";
@@ -43,11 +43,7 @@ export function InfluencePanel({ record }: { record: SystemRecord }) {
 	const drawn = useMemo(() => new Set(since === undefined ? [] : series.map(({ id }) => id)), [series, since]);
 	const columns = useMemo((): Column<FactionRow>[] => [
 		{ id: "name", label: "Faction", value: row => row.name, cell: row => <span className={styles.name}>
-			{drawn.has(row.name) && <button type="button" className={styles.swatch} style={seriesStyle(row)} data-dashed={row.color > 8 || undefined} aria-pressed={!hidden.has(row.name)} aria-label={`Show the line of ${row.name}`} onClick={() => setHidden(before => {
-				const next = new Set(before);
-				if (!next.delete(row.name)) next.add(row.name);
-				return next;
-			})}><i /></button>}
+			{drawn.has(row.name) && <button type="button" className={styles.swatch} style={seriesStyle(row)} data-dashed={row.color > 8 || undefined} aria-pressed={!hidden.has(row.name)} aria-label={`Show the line of ${row.name}`} onClick={() => setHidden(before => toggled(before, row.name))}><i /></button>}
 			<span><strong>{row.name}</strong>{row.name === record.controlling_faction && <Badge tone="accent" icon="crown">In charge</Badge>}
 				<small>{row.left !== undefined ? <>Left <Ago time={new Date(row.left)} /></> : [row.government, row.allegiance].filter(Boolean).map(name => words(name!)).join(", ") || "Government unknown"}</small></span>
 		</span> },

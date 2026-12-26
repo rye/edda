@@ -20,7 +20,7 @@ test("Backfill renders the scheduled maintenance status", async () => {
 			chain_state: { broken_chain: { recovery_command: "maintain --rebootstrap month --once" } },
 		},
 	}} />);
-	for (const field of ["Spansh maintenance", "Monthly", "fixture-holder", "Broken", "Fixture error", "132 B", "2020-12-12 10:39:29 UTC",
+	for (const field of ["Scheduled updates", "Monthly", "fixture-holder", "Broken", "Fixture error", "132 B", "2020-12-12 10:39:29 UTC",
 		"eddington galaxy --root &quot;$SYNC_ROOT&quot; maintain --rebootstrap month --once"]) {
 		expect(html).toContain(field);
 	}
@@ -123,7 +123,7 @@ test("Snapshots, Backfill and Write timing retain mounted cards, charts, focus, 
 			const canvas = get('[data-snapshot="store"] canvas');
 			const checkpoint = get("[data-checkpoint]");
 			const card = get("[data-import]");
-			const scale = get<HTMLSelectElement>('[data-timing] .controls label:nth-child(2) select');
+			const scale = mount.querySelectorAll<HTMLSelectElement>('[data-timing-options] select')[1];
 			const plot = '[data-metric="latency"]';
 			const chart = get<SVGSVGElement>(`${plot} .plot-frame svg`);
 			const throughput = get('[data-metric="throughput"] .plot-frame svg');
@@ -148,9 +148,9 @@ test("Snapshots, Backfill and Write timing retain mounted cards, charts, focus, 
 			expect(window.localStorage.getItem("edda-ingest-latency-series")).toContain("p50_micros");
 			expect(timingFetches).toBe(1);
 			expect(snapshot.textContent).toContain("142");
-			expect(snapshot.textContent).toContain("Covered until2026-12-11T21:59:00Z");
-			expect(snapshot.textContent).toContain("Nominal end2026-12-12T22:00:00Z");
-			expect(snapshot.textContent).toContain("Gaps (1)");
+			expect(snapshot.textContent).toContain("Covered until2026-12-11 21:59:00 UTC");
+			expect(snapshot.textContent).toContain("Nominal end2026-12-12 22:00:00 UTC");
+			expect(snapshot.textContent).toContain("1 gap2026-11-30 21:59:00 UTC to 2026-12-05 21:59:00 UTC");
 			expect(checkpoint.textContent).toContain("Restarted");
 			expect(card.textContent).toContain("100");
 			const change = async (select: HTMLSelectElement, value: string) => act(async () => {

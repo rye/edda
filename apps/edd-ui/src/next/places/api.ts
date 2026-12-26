@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo } from "react";
 import { sessionContext } from "../access";
 import { commanderLocation, type CommanderContext, type CommanderLocation } from "../explorer/commander";
 import { FeedHttpError, forCommander, ReaderRefused, readJson, type Credentials } from "../feeds";
-import { inTurn, whenBusy } from "../private-reads";
+import { inTurn, urgency, whenBusy } from "../private-reads";
 import { failures, runSearch, SearchFailure } from "../search-api";
 
 type Text = string | null;
@@ -104,9 +104,9 @@ export const useStation = (id?: string) => usePlaceQuery(["station", id], id ===
 
 const construction = "/v1/dashboard/commander/construction";
 /** What the commander's own journal says about a construction site. Null if it says nothing. */
-async function readConstruction<T>(query: string, signal: AbortSignal, { token, commander }: Credentials): Promise<T | null> {
+async function readConstruction<T>(query: string, signal: AbortSignal, { token, commander }: Credentials, urgent?: number): Promise<T | null> {
 	try {
-		return await inTurn(signal, signal => readJson<T>(forCommander(`${construction}?${query}`, commander), signal, token));
+		return await inTurn(signal, signal => readJson<T>(forCommander(`${construction}?${query}`, commander), signal, token), urgent);
 	} catch (error) {
 		// An older API has no such answer, and one without commanders has nobody to ask.
 		if (error instanceof FeedHttpError && error.status === 404) return null;
@@ -116,7 +116,7 @@ async function readConstruction<T>(query: string, signal: AbortSignal, { token, 
 const minute = 60_000;
 export const useDepot = (id?: string) => usePlaceQuery(["depot", id], id === undefined ? undefined : (signal, credentials) => readConstruction<Depot>(`market_id=${id}`, signal, credentials), { every: minute });
 export const useDepotHistory = (id?: string) => usePlaceQuery(["depot-history", id], id === undefined ? undefined : (signal, credentials) =>
-	readConstruction<DepotHistory>(`market_id=${id}&view=history&changes_only=true&limit=100`, signal, credentials), { every: minute });
+	readConstruction<DepotHistory>(`market_id=${id}&view=history&changes_only=true&limit=100`, signal, credentials, urgency.more), { every: minute });
 /** Every construction site that the commander has docked at, for a part of the page that shows them. */
 export const useSites = (shown: boolean) => usePlaceQuery(["depots"], !shown ? undefined : async (signal, credentials) => (await readConstruction<{ sites: Site[] }>("view=sites", signal, credentials))?.sites ?? [], { every: minute });
 

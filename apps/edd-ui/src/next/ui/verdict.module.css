@@ -1,0 +1,11 @@
+.verdict { --tone: var(--muted); min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(1rem, 2vw, 1.5rem); padding: clamp(1.1rem, 2.6vw, 2rem); background: var(--panel); border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--panel)); border-radius: var(--radius-large); }
+.ok { --tone: var(--ok); }
+.warn { --tone: var(--warn); }
+.danger { --tone: var(--danger); }
+.info { --tone: var(--info); }
+.accent { --tone: var(--accent); }
+.headline { display: flex; align-items: center; gap: clamp(.9rem, 2vw, 1.4rem); }
+.headline > div { min-width: 0; }
+.headline h2 { font-size: clamp(1.5rem, 1.1rem + 1.9vw, 2.5rem); line-height: 1.1; }
+.headline p { margin-top: .35rem; color: var(--soft); font-size: 1.0625rem; }
+.sign { display: grid; place-items: center; flex: none; align-self: start; width: clamp(2.75rem, 5vw, 4rem); aspect-ratio: 1; padding: .7rem; border-radius: 50%; background: var(--tone); color: var(--background); }

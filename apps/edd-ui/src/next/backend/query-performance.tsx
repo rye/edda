@@ -4,7 +4,10 @@ import {
 	bytes, number, time, useFeed, type Numeric, type QueryFinding, type QueryPerformanceFeed, type QueryPlan, type QueryReport,
 	type QueryStatement, type Severity,
 } from "../feeds";
-import { FeedStatus, Metrics } from "../shared";
+import { Badge, Chip, Empty, Facts, Notice, Panel, Table, Verdict, type Column, type Fact, type Tone } from "../ui";
+import { FeedNotice, Updated } from "./freshness";
+import styles from "./query-performance.module.css";
+import reports from "./report.module.css";
 
 /** What to do when the feed has no report at all. */
 const feedRemedies: Record<string, string> = {
@@ -65,82 +68,81 @@ export function QueryPerformanceSection() {
 
 export function QueryPerformance({ data, status }: { data?: QueryPerformanceFeed; status?: string }) {
 	const report = data?.report;
-	const remedy = data && feedRemedies[data.status];
 	return <>
-		<section className="panel">
-			<h2>Collector</h2>
-			<FeedStatus data={data} status={status} />
-			{remedy && <p role="note" className="query-remedy">{remedy}</p>}
-			{report && <Collector report={report} />}
-		</section>
+		<FeedNotice data={data} status={status} subject="The query report" remedy={data && feedRemedies[data.status]} lines={6} />
 		{report && <>
+			<Problems report={report} />
 			<Findings report={report} />
 			<Statements report={report} />
+			<Measurement data={data} report={report} />
 		</>}
 	</>;
 }
 
-function Collector({ report: { collector, storage, finding_counts: counts, hours, windows } }: { report: QueryReport }) {
+/** Why there may be fewer findings than there should be. */
+function Problems({ report: { collector } }: { report: QueryReport }) {
 	const notes = [
 		// An old state says nothing about what the collector is doing now.
 		stopped(collector) ? `The collector last reported ${ago(collector.age_seconds)}. Check that eddington galaxy maintain is running.`
 			: stateRemedies[collector.state],
 		collector.detail,
-		Number(collector.omitted_statements) > 0
-			&& `The last window left out ${number(collector.omitted_statements)} smaller statements.`,
 	].filter(Boolean);
-	return <>
-		{notes.map(note => <p key={String(note)} role="note" className="query-remedy">{note}</p>)}
-		{collector.last_error && <p className="query-remedy">Last error, {at(collector.last_error_at)}: {collector.last_error}</p>}
-		<Metrics values={[
-			["Last window ended", ago(collector.last_window_age_seconds)],
-			[`Windows in ${number(hours)} h`, number(windows)],
-			["Open findings", number(severities.reduce((sum, severity) => sum + Number(counts[severity]), 0))],
-			["Storage stall samples", `${number(storage.stalled_samples)} of ${number(storage.samples)}`],
-			["Longest stall", `${number(storage.longest_stall_samples)} samples`],
-			["Mean WAL write", duration(storage.wal_write_mean_ms)],
-			["Checkpoints", number(storage.checkpoints)],
-		]} />
-	</>;
+	return notes.length > 0 && <Notice tone={collector.state === "starting" ? "info" : "warn"}>{notes.map(note => <p key={String(note)} role="note">{note}</p>)}</Notice>;
 }
+
+function Measurement({ data, report: { collector, storage, hours, windows } }: { data?: QueryPerformanceFeed; report: QueryReport }) {
+	return <Panel title="How it is measured" note={<Updated data={data} />}>
+		<div className={reports.stack}>
+			{Number(collector.omitted_statements) > 0 && <p className={reports.note}>The last window left out {number(collector.omitted_statements)} smaller statements.</p>}
+			{collector.last_error && <p className={reports.note}>Last error, {at(collector.last_error_at)}: {collector.last_error}</p>}
+			<Facts facts={[
+				["Last window ended", ago(collector.last_window_age_seconds)],
+				[`Windows in ${number(hours)} hours`, number(windows)],
+				["Samples with stalled storage", `${number(storage.stalled_samples)} of ${number(storage.samples)}`],
+				["Longest stall", `${number(storage.longest_stall_samples)} samples`],
+				["Mean WAL write", duration(storage.wal_write_mean_ms)],
+				["Checkpoints", number(storage.checkpoints)],
+			]} />
+		</div>
+	</Panel>;
+}
+
+const tones: Record<Severity, Tone> = { critical: "danger", warning: "warn", info: "info" };
 
 function Findings({ report }: { report: QueryReport }) {
 	const [severity, setSeverity] = useState<Severity>();
 	const shown = report.findings.filter(finding => !severity || finding.severity === severity);
 	const total = severities.reduce((sum, name) => sum + Number(report.finding_counts[name]), 0);
-	const empty = severity && total > 0 ? `No ${severityLabels[severity].toLowerCase()} findings listed.` : nothingFound(report);
-	return <section className="panel">
-		<h2>Findings</h2>
-		<div className="controls query-severities" role="group" aria-label="Finding severity">
-			{severities.map(name => <button key={name} type="button" aria-pressed={severity === name}
-				onClick={() => setSeverity(severity === name ? undefined : name)}>
-				{severityLabels[name]} {number(report.finding_counts[name])}
-			</button>)}
-			{total > report.findings.length && <span className="caption">Listing the {number(report.findings.length)} most important</span>}
-		</div>
-		{shown.length === 0 ? <p>{empty}</p> : <ul className="query-findings">{shown.map(finding =>
-			<Finding key={`${finding.rule}:${finding.subject}`} finding={finding} />)}</ul>}
-	</section>;
+	const worst = severities.find(name => Number(report.finding_counts[name]) > 0);
+	const clean = nothingFound(report);
+	return <Verdict tone={worst ? tones[worst] : clean === "No open findings." ? "ok" : "quiet"}
+		title={worst ? `${number(total)} ${total === 1 ? "query problem is" : "query problems are"} open` : clean}
+		note={worst && total > report.findings.length ? `Listing the ${number(report.findings.length)} most important.` : undefined}>
+		{total > 0 && <div className={styles.severities} role="group" aria-label="Finding severity">
+			{severities.map(name => <Chip key={name} pressed={severity === name} onClick={() => setSeverity(severity === name ? undefined : name)}>
+				{severityLabels[name]} {number(report.finding_counts[name])}</Chip>)}
+		</div>}
+		{shown.length > 0 ? <ul className={styles.findings}>{shown.map(finding => <Finding key={`${finding.rule}:${finding.subject}`} finding={finding} />)}</ul>
+			: total > 0 && <p>{severity ? `No ${severityLabels[severity].toLowerCase()} findings listed.` : clean}</p>}
+	</Verdict>;
 }
 
 function Finding({ finding }: { finding: QueryFinding }) {
 	const id = /^-?\d+$/.test(finding.subject);
-	return <li className={`card query-finding ${finding.severity}`}>
-		<h3><span className="query-severity">{severityLabels[finding.severity]}</span> {ruleLabel(finding.rule)}</h3>
-		<p className="query-subject"><code>{id ? finding.statement ?? `Statement ${finding.subject}` : finding.subject}</code></p>
+	return <li data-severity={finding.severity}>
+		<h3><Badge tone={tones[finding.severity]}>{severityLabels[finding.severity]}</Badge> {ruleLabel(finding.rule)}</h3>
+		<p className={styles.subject}><code>{id ? finding.statement ?? `Statement ${finding.subject}` : finding.subject}</code></p>
 		<p>{finding.explanation}</p>
 		<p><strong>Next:</strong> {finding.suggestion}</p>
 		<details>
 			<summary>Evidence</summary>
-			{finding.statement && <pre className="storage-result">{finding.statement}</pre>}
-			<dl className="query-evidence">
-				{id && <div><dt>statement id</dt><dd>{finding.subject}</dd></div>}
-				<div><dt>first seen</dt><dd>{at(finding.first_seen)}</dd></div>
-				<div><dt>last seen</dt><dd>{at(finding.last_seen)}</dd></div>
-				<div><dt>times opened</dt><dd>{number(finding.occurrences)}</dd></div>
-				{Object.entries(finding.evidence).map(([name, value]) =>
-					<div key={name}><dt>{name.replace(/_ms(?=_|$)/, "").replace(/_bytes$/, "_size").replaceAll("_", " ")}</dt><dd>{evidence(name, value)}</dd></div>)}
-			</dl>
+			{finding.statement && <pre className={reports.code}>{finding.statement}</pre>}
+			<Facts min="12rem" facts={[
+				...id ? [["statement id", finding.subject]] satisfies Fact[] : [],
+				["first seen", at(finding.first_seen)], ["last seen", at(finding.last_seen)], ["times opened", number(finding.occurrences)],
+				...Object.entries(finding.evidence).map(([name, value]): Fact =>
+					[name.replace(/_ms(?=_|$)/, "").replace(/_bytes$/, "_size").replaceAll("_", " "), evidence(name, value)]),
+			]} />
 		</details>
 	</li>;
 }
@@ -157,31 +159,25 @@ function evidence(name: string, value: unknown) {
 	return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
-function Statements({ report }: { report: QueryReport }) {
-	return <section className="panel">
-		<h2>Top statements</h2>
-		<p className="resolution">By total time over {number(report.hours)} hours. Select a statement for its full text and plan.
-			Values are never recorded: placeholders stand in for them.</p>
-		{report.statements.length === 0 ? <p>No statements recorded.</p> :
-			<div className="storage-scroll" tabIndex={0} role="region" aria-label="Top statements table">
-				<table className="storage-table query-statements">
-					<thead><tr>
-						<th scope="col">Statement</th><th scope="col" className="num">Share</th><th scope="col" className="num">Total</th>
-						<th scope="col" className="num">Calls</th><th scope="col" className="num">Mean</th><th scope="col" className="num">Max</th>
-						<th scope="col" className="num">Reading storage</th><th scope="col" className="num">Temporary files</th>
-					</tr></thead>
-					<tbody>{report.statements.map(row => <tr key={`${row.query_id}:${row.toplevel}`}>
-						{/* Screen readers repeat a row header for its cells, so it has a short name. */}
-						<th scope="row" aria-label={row.text.replace(/\s+/g, " ").slice(0, 60)}><Statement row={row} /></th>
-						<td className="num">{row.toplevel ? share(row.share) : "nested"}</td><td className="num">{duration(row.total_ms)}</td>
-						<td className="num">{number(row.calls)}</td><td className="num">{duration(row.mean_ms)}</td>
-						<td className="num">{duration(row.max_ms)}</td><td className="num">{duration(row.read_ms)}</td>
-						<td className="num">{bytes(row.temp_written_bytes)}</td>
-					</tr>)}</tbody>
-				</table>
-			</div>}
-	</section>;
-}
+const milliseconds = (id: string, label: string, value: (row: QueryStatement) => Numeric | null | undefined): Column<QueryStatement> =>
+	({ id, label, end: true, descending: true, value: row => value(row) == null ? undefined : Number(value(row)), cell: row => duration(value(row)) });
+
+const statementColumns: Column<QueryStatement>[] = [
+	{ id: "statement", label: "Statement", cell: row => <Statement row={row} />, name: row => row.text.replace(/\s+/g, " ").slice(0, 60) },
+	{ id: "share", label: "Share", end: true, descending: true, value: row => row.toplevel && row.share != null ? Number(row.share) : undefined, cell: row => row.toplevel ? share(row.share) : "nested" },
+	milliseconds("total", "Total", row => row.total_ms),
+	{ id: "calls", label: "Calls", end: true, descending: true, value: row => String(row.calls), cell: row => number(row.calls) },
+	milliseconds("mean", "Mean", row => row.mean_ms), milliseconds("max", "Max", row => row.max_ms), milliseconds("read", "Reading storage", row => row.read_ms),
+	{ id: "temp", label: "Temporary files", end: true, descending: true, value: row => row.temp_written_bytes == null ? undefined : String(row.temp_written_bytes), cell: row => row.temp_written_bytes == null ? undefined : bytes(row.temp_written_bytes) },
+];
+
+const Statements = ({ report }: { report: QueryReport }) => <Panel title="What takes the most time"
+	note={`Over the last ${number(report.hours)} hours. Open a statement for its full text and plan. Values are never recorded: placeholders stand in for them.`}>
+	<div className={styles.statements}>
+		<Table label="Top statements" columns={statementColumns} rows={report.statements} rowKey={row => `${row.query_id}:${row.toplevel}`} limit={10}
+			empty={<Empty title="No statements recorded" icon="clock">They appear when the first window ends.</Empty>} />
+	</div>
+</Panel>;
 
 function Statement({ row }: { row: QueryStatement }) {
 	const origin = [
@@ -192,12 +188,12 @@ function Statement({ row }: { row: QueryStatement }) {
 		Number(row.lock_wait_samples) > 0 && "waited for locks",
 	].filter(Boolean).join(" · ");
 	return <details>
-		<summary><code>{row.text.replace(/\s+/g, " ")}</code><span className="caption">{origin}</span></summary>
-		<pre className="storage-result">{row.text}</pre>
+		<summary><code>{row.text.replace(/\s+/g, " ")}</code><small>{origin}</small></summary>
+		<pre className={reports.code}>{row.text}</pre>
 		{row.plan ? <>
-			<p className="resolution">Estimated plan from {at(row.plan_at)}. PostgreSQL chose it without running the statement, so its row counts are not measurements.</p>
-			<ul className="query-plan"><PlanNode plan={row.plan} /></ul>
-		</> : <p className="resolution">{row.plan_note ?? "No plan captured yet."}</p>}
+			<p className={reports.quiet}>Estimated plan from {at(row.plan_at)}. PostgreSQL chose it without running the statement, so its row counts are not measurements.</p>
+			<ul className={styles.plan}><PlanNode plan={row.plan} /></ul>
+		</> : <p className={reports.quiet}>{row.plan_note ?? "No plan captured yet."}</p>}
 	</details>;
 }
 
@@ -208,7 +204,7 @@ function PlanNode({ plan }: { plan: QueryPlan }) {
 	return <li>
 		<strong>{plan.node}</strong>{plan.index && <> using <code>{plan.index}</code></>}{plan.relation && <> on <code>{plan.relation}</code></>}
 		{plan.rows != null && ` · about ${number(plan.rows)} rows`}
-		{details.map(([name, value]) => <div key={name} className="resolution">{name.replaceAll("_", " ")}: <code>{String(value)}</code></div>)}
-		{plan.plans && plan.plans.length > 0 && <ul className="query-plan">{plan.plans.map((child, index) => <PlanNode key={index} plan={child} />)}</ul>}
+		{details.map(([name, value]) => <div key={name} className={reports.quiet}>{name.replaceAll("_", " ")}: <code>{String(value)}</code></div>)}
+		{plan.plans && plan.plans.length > 0 && <ul className={styles.plan}>{plan.plans.map((child, index) => <PlanNode key={index} plan={child} />)}</ul>}
 	</li>;
 }

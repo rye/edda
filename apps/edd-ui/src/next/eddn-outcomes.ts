@@ -79,7 +79,7 @@ export interface Kind {
 	held: bigint;
 	lastAt?: string;
 }
-interface Rejection {
+export interface Rejection {
 	sequence: bigint;
 	schema?: string;
 	event?: string;

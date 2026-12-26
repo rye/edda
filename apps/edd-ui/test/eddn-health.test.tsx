@@ -325,8 +325,8 @@ describe("card", () => {
 			["Unknown", "The worker last reported 12 minutes ago", render([{ sampleAge: 720, savedAge: 721 }])],
 		];
 		const shapes = cases.map(([label, reason, markup]) => {
-			const live = markup.match(/role="status".*?<\/p>/)![0];
-			expect(text(`<p ${live}`).trim()).toBe(`EDDN capture: ${label}`);
+			const live = markup.match(/<span role="status".*?<\/span>.*?<\/span>/)![0];
+			expect(text(live).trim()).toBe(`EDDN capture: ${label}`);
 			expect(text(markup)).toContain(reason);
 			for (const [other] of cases) if (other !== label) expect(text(markup)).not.toContain(other);
 			return markup.match(/<svg.*?<\/svg>/)![0];
@@ -336,9 +336,13 @@ describe("card", () => {
 
 	test("explains each number in visible text", () => {
 		const shown = text(render([{ drops: 500, pending: 40 }, { at: 60, ack: 1_001_500, pending: 12, drops: 500, spool: { bytes: 450, quota_bytes: 1000, file_bytes: 4096 } }]));
-		expect(shown).toContain("Last saved message 6 seconds ago When EDDN last delivered a message that was saved.");
-		expect(shown).toContain("Waiting to be processed 12 Saved messages the worker has not stored in the database yet. Under a second of traffic. Steady: 25 arriving and 25 processed per second.");
-		expect(shown).toContain("Lost on receive 500 Messages dropped because the receive buffer was full, since the listener started. 0 is expected. Messages missed while disconnected are not counted. None in the last 60 seconds.");
+		expect(shown).toContain("Last saved message 6 seconds ago Under a minute is normal.");
+		expect(shown).toContain("Waiting to be processed 12 Under a second of traffic. Steady: 25 arriving and 25 processed per second.");
+		expect(shown).toContain("Lost on receive 500 None in the last 60 seconds.");
+		// What each number counts is one click away, and needs no hover.
+		const meanings = shown.slice(shown.indexOf("What the numbers count"));
+		for (const meaning of ["When EDDN last delivered a message that was saved.", "Saved messages the worker has not stored in the database yet.",
+			"Messages dropped because the receive buffer was full, since the listener started. Messages missed while disconnected are not counted."]) expect(meanings).toContain(meaning);
 		expect(shown).toContain("Worker reported 5 seconds ago");
 		expect(shown).toContain("Spool usage 45%");
 		expect(shown).not.toMatch(/stale/i);

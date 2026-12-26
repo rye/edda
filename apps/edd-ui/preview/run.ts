@@ -17,7 +17,11 @@ import { answer, pages, type Page, type Persona } from "./fixtures";
 
 const asked = process.argv.find(argument => argument.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number);
 const widths = asked ?? [390, 768, 1440];
-const heights = Object.fromEntries(widths.map(width => [width, width < 700 ? 844 : width < 1200 ? 1024 : 900]));
+interface Size { width: number; height: number; name: string }
+const sizes: Size[] = widths.map(width => ({ width, height: width < 700 ? 844 : width < 1200 ? 1024 : 900, name: `${width}` }));
+/** Small phones, whose browser takes some of the height too. An open menu has to fit there. */
+const small: Size[] = asked ? [] : [[320, 568], [375, 667], [390, 664]].map(([width, height]) => ({ width, height, name: `${width}x${height}` }));
+const sizesOf = (page: Page) => page.press ? [...sizes, ...small] : sizes;
 /** Pages that are longer are cut off. */
 const longest = 8000;
 const parallel = 5;
@@ -32,7 +36,7 @@ const [app, components] = [await bundle(), await bundle(join(import.meta.dir, "c
 const css = { "content-type": "text/css; charset=utf-8" }, js = { "content-type": "text/javascript; charset=utf-8" }, html = { "content-type": "text/html; charset=utf-8" };
 
 /** The dashboard for one kind of person, with the headers of the real server. */
-const serve = (persona: Persona, commanders: number) => Bun.serve({
+const serve = (persona: Persona, commanders: number, scenario?: Page["scenario"], asked = 0) => Bun.serve({
 	hostname: "127.0.0.1", port: 0, idleTimeout: 0,
 	fetch(request) {
 		const { pathname } = new URL(request.url);
@@ -43,14 +47,15 @@ const serve = (persona: Persona, commanders: number) => Bun.serve({
 		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
 		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
 		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
-		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders).then(found => found ?? secured(null, 404));
+		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders, scenario, pathname.endsWith("/imports") ? asked++ : 0).then(found => found ?? secured(null, 404));
 		return secured(page, 200, html);
 	},
 });
 const servers = new Map<string, ReturnType<typeof serve>>();
-const address = ({ path, as = "admin", commanders = 1 }: Page) => {
-	const key = `${as} ${commanders}`;
-	if (!servers.has(key)) servers.set(key, serve(as, commanders));
+const address = ({ path, as = "admin", commanders = 1, scenario }: Page, width?: number) => {
+	// The answers of this scenario get worse with time, so each window needs its own.
+	const key = `${as} ${commanders} ${scenario} ${scenario === "stale" ? width : ""}`;
+	if (!servers.has(key)) servers.set(key, serve(as, commanders, scenario));
 	return new URL(path, servers.get(key)!.url).href;
 };
 
@@ -63,7 +68,9 @@ const chrome = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/Ma
 	Bun.which("google-chrome"), Bun.which("chromium"), Bun.which("chromium-browser")].find(path => path && existsSync(path));
 if (!chrome) throw new Error("Chrome was not found. Set CHROME to its path.");
 const profile = await mkdtemp(join(tmpdir(), "edd-preview-"));
-const browser = Bun.spawn([chrome, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+// Leave headroom for other work when SwiftShader fans out across cores.
+const priority = process.platform === "darwin" ? ["nice", "-n", "10", "taskpolicy", "-c", "utility"] : [];
+const browser = Bun.spawn([...priority, chrome, "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
 	"--disable-background-networking", "--disable-component-update", "--disable-sync", "--use-mock-keychain", "--password-store=basic", "--mute-audio",
 	"--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--hide-scrollbars", "about:blank"], { stdout: "ignore", stderr: "pipe" });
 
@@ -112,7 +119,8 @@ const coveredFocus = `async () => {
 		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
 		const seen = [.1, .5, .9].some(x => [.1, .5, .9].some(y => {
 			const hit = document.elementFromPoint(left + x * (right - left), top + y * (bottom - top));
-			return hit && (element.contains(hit) || hit.contains(element));
+			// Marks of one drawing may lie over each other.
+			return hit && (element.contains(hit) || hit.contains(element) || element.ownerSVGElement?.contains(hit));
 		}));
 		if (!seen) names.add(element.tagName.toLowerCase() + " \\"" + (element.getAttribute("aria-label") ?? element.textContent).trim().slice(0, 40) + "\\"");
 	}
@@ -121,10 +129,22 @@ const coveredFocus = `async () => {
 	return [...names];
 }`;
 
+/** Runs in the page: whether a finger reaches the last control of the menu that is open, after scrolling to it. */
+const coveredChoice = `() => {
+	const panel = document.getElementById(document.querySelector("[aria-expanded=true][aria-controls]")?.getAttribute("aria-controls"));
+	const last = [...panel?.querySelectorAll("button, input") ?? []].at(-1);
+	if (!last) return ["opened no menu"];
+	last.scrollIntoView({ block: "nearest" });
+	const { left, right, top, bottom } = last.getBoundingClientRect();
+	const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+	panel.scrollTop = 0;
+	return hit === last ? [] : ["covers the last choice of its menu: " + (last.textContent || last.type)];
+}`;
+
 /** Takes one screenshot, and returns what was wrong with the page. */
-async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, width: number) {
+async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, { width, height: visible, name }: Size) {
 	const problems: string[] = [];
-	const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, width, height: heights[width] });
+	const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, width, height: visible });
 	const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 	const call = (method: string, params?: Params) => send(method, params, sessionId);
 	const evaluate = async (expression: string) => (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
@@ -136,9 +156,9 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 	});
 	try {
 		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
-		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
 		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-		await call("Page.navigate", { url: address(page) });
+		await call("Page.navigate", { url: address(page, width) });
 		// Until nothing has been drawn for a moment. Some pages count seconds, so not for long.
 		await evaluate(`new Promise(done => {
 			const started = performance.now();
@@ -146,13 +166,16 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			const look = setInterval(() => {
 				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
 				if (Math.abs(next - size) > 200) { size = next; changed = now; }
-				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 9000) { clearInterval(look); done(); }
+				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 12000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
 		if (page.act) {
 			await evaluate(page.act);
 			await evaluate("new Promise(done => setTimeout(done, 300))");
 		}
+		const press = () => page.press && evaluate(`document.querySelector(${JSON.stringify(page.press)}).click()`);
+		await press();
+		if (page.press) problems.push(...await evaluate(`(${coveredChoice})()`));
 		const [wide, height] = await evaluate(`[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`);
 		if (wide > width) {
 			const widest = await evaluate(`[...document.querySelectorAll("main *, header *")].filter(element => element.getBoundingClientRect().right > ${width} + 1
@@ -160,36 +183,44 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			problems.push(`is ${wide - width} px wider than the window: ${widest}`);
 		}
 		// The window grows to the length of the page, because Chrome does not always draw correctly what is outside of it.
-		if (height > heights[width]) {
+		if (height > visible) {
 			await call("Emulation.setDeviceMetricsOverride", { width, height: Math.min(longest, height), deviceScaleFactor: 1, mobile: width < 700 });
 			await evaluate("new Promise(done => setTimeout(done, 150))");
 		}
 		// The first picture after a change of size can still have the old one, and then repeats the page to fill the new one.
 		await call("Page.captureScreenshot", { format: "png" });
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
-		await Bun.write(join(out, `${page.name}-${width}.png`), Buffer.from(data, "base64"));
-		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		await Bun.write(join(out, `${page.name}-${name}.png`), Buffer.from(data, "base64"));
+		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
+		// Maintenance has many of these lines, and each has to work with a finger. Names within an event are a dense list.
+		if (page.path.startsWith("/backend")) {
+			const low = await evaluate(`[...document.querySelectorAll("main summary")].filter(line => line.checkVisibility() && !line.closest("details details")
+				&& line.getBoundingClientRect().height < 40).map(line => line.textContent).join(", ")`);
+			if (low) problems.push(`has lines to open that are too low for a finger: ${low}`);
+		}
+		// An open menu covers the page until the focus leaves it.
+		await press();
 		const covered = await evaluate(`(${coveredFocus})()`);
 		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
 	} finally {
 		listeners.delete(sessionId);
 		await send("Target.closeTarget", { targetId });
 	}
-	return problems.map(problem => `${page.name} at ${width}: ${problem}`);
+	return problems.map(problem => `${page.name} at ${name}: ${problem}`);
 }
 
 try {
 	await mkdir(out, { recursive: true });
 	const debuggerApi = await connect();
-	const jobs = chosen.flatMap(page => widths.map(width => [page, width] as const));
-	const problems: string[] = [];
+	const jobs = chosen.flatMap(page => sizesOf(page).map(size => [page, size] as const));
+	const problems: string[] = [], count = jobs.length;
 	await Promise.all(Array.from({ length: parallel }, async () => {
 		for (let job = jobs.shift(); job; job = jobs.shift()) problems.push(...await shoot(debuggerApi, ...job));
 	}));
 	await Bun.write(join(out, "index.html"), `<!doctype html><meta charset="utf-8"><title>Preview</title>
 <style>body{background:#222;color:#eee;font:16px system-ui;margin:2rem}div{display:flex;gap:1rem;align-items:start}img{border:1px solid #555;max-height:50rem}</style>
-${chosen.map(({ name }) => `<h2>${name}</h2><div>${widths.map(width => `<a href="${name}-${width}.png"><img src="${name}-${width}.png" alt="${name} at ${width}"></a>`).join("")}</div>`).join("\n")}`);
-	console.log(`${chosen.length * widths.length} screenshots in ${out}`);
+${chosen.map(page => `<h2>${page.name}</h2><div>${sizesOf(page).map(({ name }) => `<a href="${page.name}-${name}.png"><img src="${page.name}-${name}.png" alt="${page.name} at ${name}"></a>`).join("")}</div>`).join("\n")}`);
+	console.log(`${count} screenshots in ${out}`);
 	for (const problem of problems) console.error(problem);
 	process.exitCode = problems.length ? 1 : 0;
 } finally {

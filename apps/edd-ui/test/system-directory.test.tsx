@@ -100,6 +100,14 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		await key("k", undefined, { metaKey: true });
 		expect(window.document.activeElement as unknown).toBe(input);
 		await act(async () => input.blur());
+		// In any field, a slash is a character.
+		for (const tag of ["input", "textarea", "select"]) {
+			const field = document.body.appendChild(document.createElement(tag));
+			await act(async () => field.focus());
+			await key("/", field);
+			expect(document.activeElement === field).toBe(true);
+			field.remove();
+		}
 		await key("/");
 		expect(window.document.activeElement as unknown).toBe(input);
 		await type("As");
@@ -221,7 +229,7 @@ for (const [what, record, summary] of [
 test("an absent directory hides search and the inspector while the page still renders", async () => {
 	const reads: string[] = [];
 	await dashboard(`/backend/snapshots?system=${address}`, async ({ get, waitFor, key }) => {
-		await waitFor(() => reads.length && get(".snapshots canvas"));
+		await waitFor(() => reads.length && get("main canvas"));
 		await key("k", undefined, { metaKey: true });
 		expect(reads).toEqual([systems]);
 		expect(get('[role="combobox"]')).toBeNull();

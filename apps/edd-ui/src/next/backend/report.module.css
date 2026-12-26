@@ -1,0 +1,24 @@
+/* What the maintenance reports share beyond the component kit. */
+.lead { font-size: 1.0625rem; font-weight: 600; overflow-wrap: anywhere; }
+.quiet { color: var(--muted); font-size: .875rem; }
+.note { color: var(--soft); }
+
+/* Panels of a row have the same height, with their links at the bottom. */
+.equal { align-items: stretch; }
+.equal > section { display: flex; flex-direction: column; gap: .9rem; }
+.equal > section > header { margin-bottom: 0; }
+.equal nav { display: flex; flex-wrap: wrap; gap: .3rem 1.5rem; margin-top: auto; padding-top: .35rem; }
+.equal nav a { display: inline-flex; align-items: center; gap: .15rem; min-height: 2rem; color: var(--accent); font-weight: 600; text-decoration: none; }
+.equal nav a:hover { text-decoration: underline; }
+
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.stack h3 { margin-top: .5rem; font-size: 1.0625rem; }
+.stack details > * + * { margin-top: .75rem; }
+
+.code { margin: 0; padding: .7rem .85rem; max-height: 22rem; overflow: auto; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Choices above a list, with their buttons at the same height. */
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: .9rem 1rem; }
+.filters > div { flex: 0 1 15rem; }
+.filters > button { min-height: 3rem; padding-inline: 1.4rem; }
+@media (width < 36rem) { .filters > div { flex: 1 1 100%; } }

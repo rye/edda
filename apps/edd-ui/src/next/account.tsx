@@ -5,6 +5,7 @@ import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, si
 import { refusedRetryMs, signedOut, useAccount, useAction, useToken } from "./account-state";
 import { Collectors } from "./collectors";
 import { time, type Credentials } from "./feeds";
+import { useRefusalNote } from "./refusal";
 import { Button, Hero, SystemArt, type ArtPlanet } from "./ui";
 
 const Unsupported = () => <p role="alert">This browser cannot use passkeys here. Open the page over HTTPS in a current browser.</p>;
@@ -29,11 +30,13 @@ export function AccountAccess({ children }: { children: (credentials: Credential
 	const [revision, refresh] = useState(0);
 	const [refused, setRefused] = useState(false);
 	const { refetch } = user;
-	const onRefused = useCallback(() => {
+	const { keep, clear, note } = useRefusalNote();
+	const onRefused = useCallback((note?: string) => {
+		keep(note);
 		// The session may have ended, which the account answers.
 		void refetch();
 		setRefused(true);
-	}, [refetch]);
+	}, [refetch, keep]);
 	const reconnect = useCallback(() => {
 		setRefused(false);
 		refresh(value => value + 1);
@@ -45,18 +48,19 @@ export function AccountAccess({ children }: { children: (credentials: Credential
 	}, [refused, reconnect]);
 	if (user.isPending) return <p role="status">Loading account…</p>;
 	if (signedOut(user.error)) {
-		return <SignIn onDone={async () => {
+		return <>{note}<SignIn onDone={async () => {
+			clear();
 			// Nothing that an earlier user loaded may stay.
 			client.removeQueries({ predicate: query => query.queryKey[0] !== "session" && query.queryKey[0] !== "account" });
 			await refetch();
 			reconnect();
-		}} />;
+		}} /></>;
 	}
 	if (!user.data) return <p role="alert">{failure(user.error)}</p>;
 	if (refused) {
-		return <p role="alert">The Eddington API refused a request from this dashboard. Retrying shortly. <button type="button" onClick={reconnect}>Retry now</button></p>;
+		return <>{note}<p role="alert">The Eddington API refused a request from this dashboard. Retrying shortly. <button type="button" onClick={reconnect}>Retry now</button></p></>;
 	}
-	return <><MoveNotice user={user.data} refetch={refetch} />{children({ revision, onRefused, canMaintain: user.data.can.maintain })}</>;
+	return <>{note}<MoveNotice user={user.data} refetch={refetch} />{children({ revision, onRefused, canMaintain: user.data.can.maintain })}</>;
 }
 
 const Incomplete = () => <p role="alert">This link is incomplete. Open it exactly as you received it.</p>;

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Ago, Badge, Choices, Empty, Facts, Has, Icon, Panel, Planet, Star, StationIcon, useChoice, type Choice, type Fact } from "../ui";
+import { Ago, Badge, Choices, Empty, Facts, Has, Icon, Panel, Planet, Star, StationIcon, useChoice, type Fact, type Option } from "../ui";
 import { classes } from "../ui/classes";
 import { words } from "../words";
 import type { Body, Station, SystemRecord } from "./api";
@@ -75,7 +75,7 @@ function Row({ node, system, matches, stations }: { node: Orbiting; system: stri
 
 export function BodiesPanel({ record }: { record: SystemRecord }) {
 	const bodies = useMemo(() => (record.bodies ?? []).filter(isBody), [record.bodies]);
-	const choices = useMemo((): Choice<BodyFilter | "all">[] => [{ id: "all", label: "All", count: bodies.length },
+	const choices = useMemo((): Option<BodyFilter | "all">[] => [{ id: "all", label: "All", count: bodies.length },
 		...(Object.keys(filters) as BodyFilter[]).map(id => ({ id, label: filters[id].label, count: bodies.filter(filters[id].test).length }))], [bodies]);
 	const filter = useChoice(choices, "show");
 	const tree = useMemo(() => bodyTree(record.bodies ?? []), [record.bodies]);

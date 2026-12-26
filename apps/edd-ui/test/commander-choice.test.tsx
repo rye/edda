@@ -130,7 +130,8 @@ test("the chosen commander applies to every page, and nothing of the other one s
 		await until(() => text().includes("two home"));
 		expect(text()).not.toContain("one home");
 		expect(window.localStorage.getItem("eddington.commander")).toBe("two");
-		expect(upstream.seen.length).toBeGreaterThan(4);
+		// The page shows its first feed before it has asked for the others.
+		await until(() => upstream.seen.length > 4);
 		expect(upstream.seen.filter(line => !line.endsWith(" two"))).toEqual([]);
 	});
 }, 30000);

@@ -1,6 +1,6 @@
 // The stored changes of influence, as lines to draw and rows to read.
 import { milliseconds } from "../ui/time";
-import type { Choice } from "../ui";
+import type { Option } from "../ui";
 import type { Series } from "../ui/chart";
 import type { Faction, History } from "./api";
 
@@ -30,7 +30,7 @@ const day = 86_400_000;
 const round = (value: number) => Math.round(value * 100) / 100;
 
 /** Time spans that have something to show. "all" is there as soon as it is not one of the others. */
-export function spans(since: number | undefined, now: number): Choice<Span>[] {
+export function spans(since: number | undefined, now: number): Option<Span>[] {
 	if (since === undefined) return [];
 	const stored = (now - since) / day;
 	return [...([[30, "30 days"], [90, "90 days"], [365, "1 year"]] as const).filter(([days]) => days < stored).map(([id, label]) => ({ id, label })), { id: "all", label: "All" }];

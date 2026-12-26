@@ -4,12 +4,13 @@ import { useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import shell from "../src/next/shell.module.css";
 import {
-	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Choice, Chips, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Meter,
-	Notice, Panel, Planet, Rank, Ring, Slot, Slots, Star, Stat, StatStrip, SystemArt, SystemName, Table, Tabs, Tile, careers, materialGrades, materialKinds, planetLooks, starColors, useTab, Verdict,
+	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Choice, Chips, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu, MenuItem, Meter,
+	Notice, Panel, Planet, Rank, Ring, Scale, ShipArt, Slot, Slots, Star, Stat, StatStrip, SystemArt, SystemName, Table, Tabs, Tile, careers, materialGrades, materialKinds, planetLooks, starColors, useTab, Verdict,
 	type Career, type Column, type Grade, type IconName, type Kind, type PlanetKind, type StarClass, type Tab,
 } from "../src/next/ui";
 import { LineChart, toggled, type Series } from "../src/next/ui/chart";
 import { lucide } from "../src/next/ui/icons/lucide";
+import { shipName, shipSymbols } from "../src/next/names/ships";
 
 const day = 86_400_000, now = Date.now();
 const parts: Tab[] = [{ id: "overview", label: "Overview" }, { id: "bodies", label: "Bodies", count: 22 }, { id: "stations", label: "Stations", count: 4 }, { id: "materials", label: "Materials" }];
@@ -117,7 +118,7 @@ function Components() {
 				<div style={{ display: "flex", flexWrap: "wrap", gap: "1rem", marginBottom: "1.25rem" }}>
 					<Ring label="Combat rank" value={41} /><Ring label="Hull" value={92} tone="ok" /><Ring label="Exploration" value={100} tone="info"><strong>Elite</strong><small>done</small></Ring><Ring label="CQC rank" value={null} />
 				</div>
-				<div style={{ display: "grid", gap: "1rem" }}><Meter label="Cargo" value={118} max={256} text="118 of 256 t" /><Meter label="Fuel" value={14} max={100} tone="danger" /><Meter label="Tritium" value={null} /></div>
+				<div style={{ display: "grid", gap: "1rem" }}><Meter label="Cargo" value={118} max={256} text="118 of 256 t" /><Meter label="Fuel" value={14} max={100} tone="danger" /><Meter label="Tritium" value={null} /><Scale label="Empire" value={64} text="Friendly · +64" /><Scale label="Federation" value={-38} text="Unfriendly · -38" /></div>
 			</Panel>
 			<Panel title="Materials">
 				<div style={{ display: "grid", gap: ".6rem" }}>{([["Carbon", 1, 212, 300], ["Vanadium", 2, 61, 250], ["Selenium", 4, 150, 150], ["Polonium", 4, 0, 150], ["Core Dynamics Composites", 5, null, 100]] as const).map(([name, grade, count, max]) =>
@@ -134,7 +135,8 @@ function Components() {
 					<Field label="Landing pad"><select><option>Large</option><option>Any</option></select></Field>
 				</Grid>
 				<Chips label="I want to">{["buy", "sell"].map(value => <Chip key={value} pressed={side === value} onClick={() => setSide(value)}>{value}</Chip>)}</Chips>
-				<div style={{ display: "flex", flexWrap: "wrap", gap: ".6rem" }}><Button look="primary" icon="search">Search</Button><ButtonLink to="/" icon="map-pin">A link</ButtonLink><Button disabled>Not now</Button><Button icon="x" aria-label="Clear" /><CopyButton text="Velloran Reach" /></div>
+				<div style={{ display: "flex", flexWrap: "wrap", gap: ".6rem" }}><Button look="primary" icon="search">Search</Button><ButtonLink to="/" icon="map-pin">A link</ButtonLink><Button disabled>Not now</Button><Button icon="x" aria-label="Clear" /><CopyButton text="Velloran Reach" />
+					<Menu icon="sliders-horizontal" label="A menu"><MenuItem icon="info" note="What it does." onClick={() => {}}>A choice</MenuItem></Menu></div>
 			</div>
 		</Panel>
 		<Grid min="22rem">
@@ -170,6 +172,9 @@ function Components() {
 				{(Object.keys(starColors) as StarClass[]).map(type => <Sheet key={type} label={`Class ${type}`}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Star type={type} r={18} glow={2.7} /></svg></Sheet>)}
 				{(Object.keys(planetLooks) as PlanetKind[]).map(kind => <Sheet key={kind} label={kind.replaceAll("_", " ")}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Planet kind={kind} r={"ring" in planetLooks[kind] ? 23 : 38} /></svg></Sheet>)}
 			</Row>
+		</Panel>
+		<Panel title="Ships" note="Types that are built alike share a hull. The last one is for a type that nobody has drawn yet.">
+			<Row min="10rem" align="start">{[...shipSymbols, "a_new_ship"].map(type => <Sheet key={type} label={shipName(type)}><ShipArt type={type} /></Sheet>)}</Row>
 		</Panel>
 		<Panel title="General icons" note="From Lucide.">
 			<Row min="6.5rem" align="start">{(Object.keys(lucide) as IconName[]).map(name => <Sheet key={name} label={name}><Icon name={name} size="1.75rem" /></Sheet>)}</Row>

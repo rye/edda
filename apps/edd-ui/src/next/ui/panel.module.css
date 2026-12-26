@@ -9,6 +9,7 @@
 .head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .35rem 1rem; margin-bottom: 1rem; }
 .head > div { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .head p { color: var(--muted); font-size: .875rem; flex-basis: 100%; }
+.head p:empty { display: none; }
 .grid { display: grid; gap: var(--gap); align-items: start; }
 .facts { display: grid; gap: .9rem 1.75rem; }
 .facts dt { color: var(--muted); font-size: var(--text-small); }

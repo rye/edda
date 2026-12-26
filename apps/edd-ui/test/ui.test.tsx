@@ -6,9 +6,11 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-	Ago, Facts, Planet, Star, planetLook, planetLooks, starClass, SystemArt, FillBox, MaterialGrade, Medal, Meter, Rank, Ring, Slot, Stat, Table, Tabs, careers, relativeTime, useTab, type Career, type Column, type Grade, type Tab,
+	Ago, Facts, Planet, Star, planetLook, planetLooks, starClass, SystemArt, FillBox, MaterialGrade, Medal, Menu, Meter, Rank, Ring, Scale, ShipArt, Slot, Stat, Table, Tabs, careers, relativeTime, useTab, type Career, type Column, type Grade, type Tab,
 } from "../src/next/ui";
 import { LineChart, spread, valueAt, type Series } from "../src/next/ui/chart";
+import { shipSymbols } from "../src/next/names/ships";
+import { drawnShips } from "../src/next/ui/ship-art";
 
 let cleanUp = () => {};
 afterEach(() => cleanUp());
@@ -154,6 +156,45 @@ test("the open tab is in the address, and the first needs none", async () => {
 	expect(state()).toEqual(["overview", "Overview", { system: 1 }]);
 	await act(async () => router.navigate({ to: ".", search: { tab: "no such tab" } as never }));
 	expect(state().slice(0, 2)).toEqual(["overview", "Overview"]);
+});
+
+test("a tab that is a page of its own leaves behind what the address says about the one before", async () => {
+	const tabs: Tab[] = [{ id: "ships", label: "Ships" }, { id: "missions", label: "Missions" }];
+	const { mount, router, click } = await open(() => <Tabs tabs={tabs} label="Parts" alone />, "/?ship=7");
+	await click(mount.querySelectorAll("a")[1]);
+	expect(router.state.location.search as unknown).toEqual({ tab: "missions" });
+	await click(mount.querySelectorAll("a")[0]);
+	expect(router.state.location.search as unknown).toEqual({});
+});
+
+test("a menu opens on its button and closes on Escape or a click elsewhere", async () => {
+	const { mount, click } = await open(() => <><Menu icon="volume-2" label="Voice">Settings</Menu><p>Elsewhere</p></>);
+	const button = mount.querySelector("button")!;
+	const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
+	const events = window as unknown as { KeyboardEvent: typeof KeyboardEvent; Event: typeof Event };
+	expect([button.getAttribute("aria-expanded"), button.getAttribute("aria-controls"), panel.hasAttribute("hidden")]).toEqual(["false", panel.id, true]);
+	await click(button);
+	expect([button.getAttribute("aria-expanded"), panel.hasAttribute("hidden")]).toEqual(["true", false]);
+	await act(async () => document.dispatchEvent(new events.KeyboardEvent("keydown", { key: "Escape" })));
+	expect(panel.hasAttribute("hidden")).toBe(true);
+	expect(document.activeElement).toBe(button);
+	await click(button);
+	await act(async () => { mount.querySelector("p")!.dispatchEvent(new events.Event("pointerdown", { bubbles: true })); });
+	expect(panel.hasAttribute("hidden")).toBe(true);
+});
+
+test("a scale goes both ways from its middle, and an unknown value has no bar", () => {
+	const bar = (value: number | null) => renderToStaticMarkup(<Scale label="Empire" value={value} text={`Reputation ${value}`} />);
+	expect(bar(-40)).toContain('aria-valuenow="-40"');
+	expect(bar(-40)).not.toBe(bar(40));
+	expect(bar(null)).toContain('aria-label="Empire: unknown"');
+});
+
+test("every ship has a drawing, and one that nobody knows gets a plain one", () => {
+	const drawing = (type: string) => renderToStaticMarkup(<ShipArt type={type} />);
+	expect(shipSymbols.filter(symbol => !drawnShips.includes(symbol))).toEqual([]);
+	expect(drawing("a_ship_of_tomorrow")).toContain("<path");
+	expect(new Set(["sidewinder", "type9", "anaconda", "mandalay"].map(drawing)).size).toBe(4);
 });
 
 test("tags at the ends of lines never cover each other", () => {

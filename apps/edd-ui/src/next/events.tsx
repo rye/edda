@@ -5,7 +5,7 @@ import reports from "./backend/report.module.css";
 import styles from "./events.module.css";
 import { forCommander, time } from "./feeds";
 import { reconnect, readStream } from "./stream";
-import { Ago, Button, Chip, Empty, Facts, Field, Notice, Panel } from "./ui";
+import { Ago, Button, Chip, Empty, Facts, Field, Menu, Notice, Panel } from "./ui";
 import { useVoice, VoiceControls } from "./voice";
 
 const sources = { collector: "Collector", derived: "Derived", snapshot: "State", eddn: "EDDN" };
@@ -26,19 +26,19 @@ type Message =
 	| { type: "event"; event: Omit<Envelope, "source"> }
 	| { type: "snapshot"; snapshot: Omit<Envelope, "kind" | "source"> & { topic: string } }
 	| { type: "lagged"; dropped: number };
-type Row = { envelope: Envelope; arrived: Date; key: number; search: string; bytes: number };
+export type Row = { envelope: Envelope; arrived: Date; key: number; search: string; bytes: number };
 
 type JournalListener = (message: Message) => void;
 export const journalContext = createContext<(listener: JournalListener) => () => void>(() => () => {});
 
-export const emptyEventBuffer = { rows: [] as Row[], total: 0, gaps: 0, evicted: 0, bytes: 0, last: null as Date | null };
+export const emptyEventBuffer = { rows: [] as Row[], total: 0, /** Without the snapshots, which are no events of the game. */ written: 0, gaps: 0, evicted: 0, bytes: 0, last: null as Date | null };
 
 export function retainEvent(previous: typeof emptyEventBuffer, envelope: Envelope) {
 	const raw = JSON.stringify(envelope);
 	const size = new TextEncoder().encode(raw).length;
 	const last = new Date();
-	const total = previous.total + 1;
-	if (size > 2 * 1024 * 1024) return { ...previous, total, last, gaps: previous.gaps + 1 };
+	const total = previous.total + 1, written = previous.written + Number(envelope.source !== "snapshot");
+	if (size > 2 * 1024 * 1024) return { ...previous, total, written, last, gaps: previous.gaps + 1 };
 	const rows = [{ envelope, arrived: last, key: total, search: raw.toLowerCase(), bytes: size }, ...previous.rows];
 	let bytes = previous.bytes + size;
 	let evicted = previous.evicted;
@@ -46,7 +46,7 @@ export function retainEvent(previous: typeof emptyEventBuffer, envelope: Envelop
 		bytes -= rows.pop()!.bytes;
 		evicted++;
 	}
-	return { ...previous, rows, total, last, bytes, evicted };
+	return { ...previous, rows, total, written, last, bytes, evicted };
 }
 
 const eventsContext = createContext<{
@@ -112,13 +112,14 @@ export function EventsSession({ children }: { children: ReactNode }) {
 	}}>{children}</eventsContext.Provider></journalContext.Provider>;
 }
 
+/** The journal events that came in while the page was open. Null outside a session. */
+export const useLiveEvents = () => useContext(eventsContext);
+
 /** The session's one voice player, for pages other than Live events. Renders nothing outside a session. */
-export function SharedVoice() {
+export function SharedVoice({ className }: { className?: string }) {
 	const voice = useContext(eventsContext)?.voice;
-	return voice && <section className="panel" aria-labelledby="shared-voice">
-		<h2 id="shared-voice">Voice</h2>
-		<VoiceControls voice={voice} />
-	</section>;
+	return voice && <Menu icon="volume-2" className={className} label={<>Voice <small>{voice.enabled ? "on" : "off"}</small></>}>
+		<div role="group" aria-label="Voice"><VoiceControls voice={voice} /></div></Menu>;
 }
 
 function summary({ payload, source }: Envelope) {
@@ -143,36 +144,40 @@ function fields(value: unknown, depth = 0, budget = { remaining: 1000 }): ReactN
 
 const views = ["Fields", "Payload JSON", "Envelope"];
 
-function Detail({ row, heading, listed, back }: {
-	row: Row | null; heading: RefObject<HTMLHeadingElement | null>; listed: boolean; back: () => void;
+function Detail({ row, heading, listed, back, title }: {
+	row: Row | null; heading: RefObject<HTMLHeadingElement | null>; listed: boolean; back: () => void; title?: (row: Row) => string;
 }) {
+	const administrator = useContext(sessionContext).canMaintain !== false;
 	const [view, setView] = useState(views[0]);
 	const [notice, setNotice] = useState("");
 	if (!row) return <section className={styles.detail} aria-label="Event details"><Empty title="Choose an event" icon="info">Its contents appear here.</Empty></section>;
 	const event = row.envelope;
 	const received = event.received_at_unix == null ? undefined : time(event.received_at_unix);
 	const json = JSON.stringify(view === "Envelope" ? event : event.payload, null, 2);
+	const record = <Facts facts={[
+		["Observed", event.observed_at ? <Ago time={event.observed_at} /> : undefined], ["Received", received],
+		["Arrived here", row.arrived.toLocaleTimeString()], ["Replay", event.replay == null ? undefined : event.replay ? "Yes" : "No"],
+		["Sequence", event.sequence], ["Event ID", event.id],
+	]} />;
+	// The heading of a player's event has its name and its time already.
+	const shown = title && event.payload !== null && typeof event.payload === "object" ? Object.fromEntries(Object.entries(event.payload).filter(([key]) => key !== "event" && key !== "timestamp")) : event.payload;
 	return <section className={styles.detail} aria-label="Event details" data-event-detail>
 		<header>
-			<h3 ref={heading} tabIndex={-1}>{event.kind}</h3>
+			<h3 ref={heading} tabIndex={-1}>{title ? title(row) : event.kind}</h3>
 			<Button look="quiet" onClick={back}>{listed ? "Back to selected event" : "Back to event list"}</Button>
-			<p>{sources[event.source]} · {summary(event)}</p>
+			<p>{title ? <Ago time={event.observed_at ?? row.arrived} /> : <>{sources[event.source]} · {summary(event)}</>}</p>
 		</header>
-		<Facts facts={[
-			["Observed", event.observed_at ? <Ago time={event.observed_at} /> : undefined], ["Received", received],
-			["Arrived here", row.arrived.toLocaleTimeString()], ["Replay", event.replay == null ? undefined : event.replay ? "Yes" : "No"],
-			["Sequence", event.sequence], ["Event ID", event.id],
-		]} />
-		{event.processing && <p className={reports.quiet}>{event.processing}</p>}
+		{!title ? record : administrator && <details><summary>Details</summary>{record}</details>}
+		{!title && event.processing && <p className={reports.quiet}>{event.processing}</p>}
 		<div className={styles.views}>
-			{views.map(value => <Chip key={value} pressed={view === value} onClick={() => { setView(value); setNotice(""); }}>{value}</Chip>)}
+			{views.filter(value => value !== "Envelope" || !title || administrator).map(value => <Chip key={value} pressed={view === value} onClick={() => { setView(value); setNotice(""); }}>{value}</Chip>)}
 			<Button icon="copy" look="quiet" onClick={async () => {
 				try { await navigator.clipboard.writeText(json); setNotice("JSON copied"); }
 				catch { setNotice("Clipboard unavailable. Copy from the JSON view."); }
 			}}>Copy JSON</Button>
 			<span role="status">{notice}</span>
 		</div>
-		{view === views[0] ? <div className={styles.fields}>{fields(event.payload)}</div> : <pre className={reports.code}>{json}</pre>}
+		{view === views[0] ? <div className={styles.fields}>{fields(shown)}</div> : <pre className={reports.code}>{json}</pre>}
 	</section>;
 }
 
@@ -220,8 +225,12 @@ export function EventsView() {
 	</>;
 }
 
-export function EventWorkspace({ rows, selected, select, emptyMessage }: {
+export function EventWorkspace({ rows, selected, select, emptyMessage, describe, title }: {
 	rows: Row[]; selected: Row | null; select: (row: Row) => void; emptyMessage: string;
+	/** What a row says, instead of the event's own name and source. */
+	describe?: (row: Row) => ReactNode;
+	/** For players: heads the details with this, and leaves what only programs need to administrators. */
+	title?: (row: Row) => string;
 }) {
 	const heading = useRef<HTMLHeadingElement>(null);
 	const list = useRef<HTMLElement>(null);
@@ -240,11 +249,11 @@ export function EventWorkspace({ rows, selected, select, emptyMessage }: {
 			{rows.length === 0 && <p>{emptyMessage}</p>}
 			{rows.map(row => <button key={row.key} type="button" aria-pressed={row === selected}
 				ref={row === selected ? selectedButton : undefined} onClick={() => open(row)}>
-				<strong>{row.envelope.kind}</strong> <small>{sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}</small>
-				<span>{summary(row.envelope)}</span>
+				{describe ? describe(row) : <><strong>{row.envelope.kind}</strong> <small>{sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}</small>
+					<span>{summary(row.envelope)}</span></>}
 			</button>)}
 		</section>
-		{(rows.length > 0 || selected) && <Detail key={selected?.key} row={selected} heading={heading} listed={selected !== null && rows.includes(selected)}
+		{(rows.length > 0 || selected) && <Detail key={selected?.key} row={selected} title={title} heading={heading} listed={selected !== null && rows.includes(selected)}
 			back={() => (selectedButton.current ?? list.current)?.focus()} />}
 	</div>;
 }

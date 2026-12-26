@@ -184,6 +184,7 @@ export const pages: Page[] = [
 	{ name: "maintenance-coverage-later-gap", path: "/backend/coverage", scenario: "later-gap" },
 	{ name: "maintenance-coverage-no-full", path: "/backend/coverage", scenario: "no-full" },
 	{ name: "maintenance-coverage-active", path: "/backend/coverage", scenario: "active" },
+	{ name: "maintenance-coverage-downloading", path: "/backend/coverage", scenario: "downloading" },
 	{ name: "maintenance-coverage-everything", path: "/backend/coverage", scenario: "everything" },
 	{ name: "maintenance-coverage-failed", path: "/backend/coverage", scenario: "failed" },
 	{ name: "maintenance-coverage-stale", path: "/backend/coverage", scenario: "stale", quiet: 6500 },

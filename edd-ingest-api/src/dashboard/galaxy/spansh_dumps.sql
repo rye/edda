@@ -40,6 +40,9 @@ SELECT jsonb_build_object(
 	'progress', CASE
 		WHEN $1 AND status->>'tier' = tier AND status->>'phase' IN ('downloading', 'held', 'importing')
 			THEN jsonb_build_object('phase', status->>'phase')
+				|| CASE status->>'phase' WHEN 'downloading' THEN jsonb_build_object(
+					'bytes_received', status #> '{chain_state,bytes_received}',
+					'bytes_total', status->'bytes') ELSE '{}' END
 		WHEN state = 'running' THEN jsonb_build_object('phase', 'checking') END
 )
 FROM judged CROSS JOIN LATERAL (SELECT (request->>'finished_at')::timestamptz AS finished_at) AS f

@@ -26,7 +26,7 @@ const dump = (tier: Tier, end: number, extra: Partial<SpanshDump> = {}, imported
 	...extra,
 });
 
-export type Scenario = "covered" | "gap" | "later-gap" | "no-full" | "active" | "everything" | "failed" | "stale" | "absent" | "unknown" | "forbidden";
+export type Scenario = "covered" | "gap" | "later-gap" | "no-full" | "active" | "downloading" | "everything" | "failed" | "stale" | "absent" | "unknown" | "forbidden";
 
 /** The imports feed in one state, or an answer without a feed. */
 export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed {
@@ -68,6 +68,13 @@ export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed 
 				dump("week", end, { state: "queued", can_request: false, requested_at: iso(now - .9 * hour + 1000) }),
 				dump("day", end, { state: "failed", requested_at: iso(now - 3 * hour), started_at: iso(now - 3 * hour), finished_at: iso(now - 2.9 * hour), reason: "download_failed" }),
 			];
+			return feed;
+		case "downloading":
+			maintenance.phase = "downloading";
+			maintenance.tier = "month";
+			maintenance.next_poll = null;
+			feed.spansh_dumps = feed.spansh_dumps!.map(({ tier }, index) => dump(tier, end, { state: index ? "queued" : "running", can_request: false, requested_at: iso(now - hour / 15 + index * 1000),
+				...!index && { started_at: iso(now - hour / 15), progress: { phase: "downloading", bytes_received: 2_770_000_000, bytes_total: 7_340_000_000 } } }));
 			return feed;
 		case "everything":
 			maintenance.chain_state = chain([full, ...older, generation("month", end, 0), generation("week", end, 0), ...days(2, 1, 0)], [], full);

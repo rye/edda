@@ -28,13 +28,22 @@ use requests::{Change, Requests};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
+	convert::Infallible,
 	panic::AssertUnwindSafe,
 	path::{Path, PathBuf},
 	time::Duration,
 };
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, time::MissedTickBehavior};
 
 const RETRY: Duration = Duration::from_secs(5);
+/// Often enough for the dashboard, whose feed repeats a sample for longer.
+const SHOW_RECEIVED: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+/// Tests never reach the real site, whatever they forget to set.
+const DUMPS: &str = if cfg!(test) {
+	"http://127.0.0.1:1"
+} else {
+	"https://downloads.spansh.co.uk"
+};
 const RENEW: Duration = Duration::from_secs(TTL.unsigned_abs() / 3);
 
 /// Opt-in maintenance settings. The root holds local artifacts and checkpoints.
@@ -65,10 +74,10 @@ impl Default for Settings {
 	fn default() -> Self {
 		Self {
 			root: PathBuf::new(),
-			full_url: "https://downloads.spansh.co.uk/galaxy.json.gz".into(),
-			day_url: "https://downloads.spansh.co.uk/galaxy_1day.json.gz".into(),
-			week_url: "https://downloads.spansh.co.uk/galaxy_7days.json.gz".into(),
-			month_url: "https://downloads.spansh.co.uk/galaxy_1month.json.gz".into(),
+			full_url: format!("{DUMPS}/galaxy.json.gz"),
+			day_url: format!("{DUMPS}/galaxy_1day.json.gz"),
+			week_url: format!("{DUMPS}/galaxy_7days.json.gz"),
+			month_url: format!("{DUMPS}/galaxy_1month.json.gz"),
 			interval_seconds: 21_600,
 			reserve_bytes: 10_737_418_240,
 			max_record_bytes: 16_777_216,
@@ -705,6 +714,48 @@ pub(crate) async fn artifact_status(
 		.await
 	})
 	.await?
+}
+
+/// Shows how much of a download has arrived, until it is dropped. The download does not
+/// depend on it.
+async fn report_received(
+	root: &Path,
+	url: Option<&str>,
+	fence: &Fence,
+	artifact: &crate::download::Artifact,
+) -> Infallible {
+	let mut connection = None;
+	let mut shown = None;
+	let mut is_failing = false;
+	let mut ticks = tokio::time::interval(SHOW_RECEIVED);
+	ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+	loop {
+		ticks.tick().await;
+		let received = crate::download::received(root, artifact);
+		if shown == Some(received) {
+			continue;
+		}
+		let written = tokio::time::timeout(RETRY, async {
+			let db = match &mut connection {
+				Some(db) => db,
+				empty => empty.insert(database::connect(url).await?),
+			};
+			stored::set_received(db, fence, artifact, received).await
+		})
+		.await;
+		match written.unwrap_or_else(|elapsed| Err(elapsed.into())) {
+			Ok(()) => {
+				shown = Some(received);
+				is_failing = false;
+			}
+			Err(error) => {
+				connection = None;
+				if !std::mem::replace(&mut is_failing, true) {
+					eprintln!("Cannot show the progress of the download: {error:#}");
+				}
+			}
+		}
+	}
 }
 
 #[cfg(test)]

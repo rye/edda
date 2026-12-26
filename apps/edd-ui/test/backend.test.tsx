@@ -282,6 +282,28 @@ test("each change is announced, and what went wrong comes with the next safe ste
 	expect(commands.at(-1)).toEqual({ spansh: "month", apply: true });
 });
 
+test("a download shows how much has arrived, and no made-up percentage", async () => {
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/coverage");
+	const [GiB, latest] = [1024 ** 3, found({ bytes: 4 * 1024 ** 3 })];
+	const show = async (sizes: object) => {
+		manual!.requests = [{ ...requestable()[0], state: "running", can_request: false, requested_at: "2026-12-25T00:00:00Z", latest, progress: { phase: "downloading", ...sizes } }, ...requestable().slice(1)];
+		await refetch();
+		return activity("month");
+	};
+	// Before the first update, and with a worker that does not report it.
+	for (const sizes of [{}, { bytes_received: null, bytes_total: 4 * GiB }]) {
+		const text = await show(sizes);
+		expect(text).toContain("Downloading 4 GiB.");
+		expect(text).not.toContain("%");
+		expect(mount.querySelector('[data-import="month"] [role="meter"]')).toBeNull();
+	}
+	expect(await show({ bytes_received: 1 * GiB, bytes_total: 4 * GiB })).toContain("1 GiB of 4 GiB, 25%");
+	expect(mount.querySelector('[data-import="month"] [role="meter"]')!.getAttribute("aria-valuenow")).toBe("25");
+	expect(await show({ bytes_received: 4 * GiB, bytes_total: 4 * GiB })).toContain("Checking the file");
+	expect(activity("month")).not.toContain("%");
+});
+
 test("only the very dump that was imported before is unavailable, and it says so", async () => {
 	const imported_at = new Date(Date.now() - 5.1 * 3_600_000).toISOString();
 	const latest = found({ imported: true, imported_at });

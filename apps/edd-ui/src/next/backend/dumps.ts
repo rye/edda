@@ -82,7 +82,14 @@ function running({ tier, latest, progress, started_at }: SpanshDump, now: number
 	const report = { tier, word: "Importing", tone: "accent", icon: "download", at: started_at } as const;
 	const dates = datesOf({ latest } as SpanshDump);
 	switch (progress?.phase) {
-		case "downloading": return { ...report, word: "Downloading", text: `Downloading ${latest ? bytes(latest.bytes) : "the dump"}.` };
+		case "downloading": {
+			const { bytes_received: received, bytes_total: size = latest?.bytes } = progress;
+			// Nothing is known yet, or the worker is from before it reported this.
+			if (received == null || !(Number(size) > 0)) return { ...report, word: "Downloading", text: `Downloading ${size == null ? "the dump" : bytes(size)}.` };
+			if (Number(received) >= Number(size)) return { ...report, word: "Checking the file", text: `All ${bytes(size!)} have arrived. The worker is checking the file.` };
+			const part = Number(received) / Number(size);
+			return { ...report, word: "Downloading", part, text: dates ? `Downloading ${dates}.` : "Downloading.", meter: `${bytes(received)} of ${bytes(size!)}, ${Math.floor(part * 100)}%` };
+		}
 		case "held": return { ...report, word: "On hold", tone: "warn", icon: "pause", text: "Imports are on hold on the server. It goes on by itself when the hold ends." };
 		case "importing": {
 			const { source_position: position, source_total: total, eta_seconds: eta, observed_at } = progress;

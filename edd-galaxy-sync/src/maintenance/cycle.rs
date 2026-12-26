@@ -14,7 +14,10 @@ use crate::{init, scope::configure_scope};
 use anyhow::{Result, ensure};
 use edd_eddn::storage::{self, atomic, load, lock};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{
+	fs,
+	path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy)]
 pub(crate) struct MaintenancePolicy {
@@ -109,14 +112,7 @@ pub(crate) async fn maintain_snapshot(
 		dumps::report(root, &spansh_chain::State::load(root, &intake)?)
 	};
 	super::artifact_status(url, fence, &a, "downloading", None, Some(&known)).await?;
-	let fetched = download::fetch_with_policy(
-		root,
-		&a,
-		reserve,
-		(policy.loopback, guard.hosted),
-		&mut shutdown,
-	)
-	.await;
+	let fetched = fetch_shown(root, url, guard, &a, policy, reserve, &mut shutdown).await;
 	if resumed {
 		fetched.map_err(pinned)?;
 	} else if let Some(file) = month_mode.pin_file() {
@@ -170,6 +166,29 @@ pub(crate) async fn maintain_snapshot(
 		"spansh_coverage":state.status()}),
 		stopped,
 	))
+}
+
+/// Downloads a dump, and shows on the way how much has arrived.
+async fn fetch_shown(
+	root: &Path,
+	url: Option<&str>,
+	guard: &ResourceGuard,
+	a: &Artifact,
+	policy: MaintenancePolicy,
+	reserve: u64,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+) -> Result<PathBuf> {
+	let showing = async {
+		match &guard.fence {
+			Some(fence) => super::report_received(root, url, fence, a).await,
+			None => std::future::pending().await,
+		}
+	};
+	let modes = (policy.loopback, guard.hosted);
+	tokio::select! {
+		fetched = download::fetch_with_policy(root, a, reserve, modes, shutdown) => fetched,
+		never = showing => match never {},
+	}
 }
 
 async fn hold(

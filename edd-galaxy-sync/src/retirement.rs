@@ -1,6 +1,7 @@
 use crate::{
 	download::{self, Artifact},
 	import::Progress,
+	import_hold,
 	month_pin::load_month_pin,
 	spansh_chain,
 };
@@ -48,15 +49,22 @@ fn try_lock(acquire: impl FnOnce() -> Result<File>) -> Result<Option<File>> {
 	}
 }
 
-/// Artifact IDs with an incomplete or unreadable checkpoint in any scope, and
-/// those with a complete checkpoint in `scope`.
+/// Artifact IDs by what their checkpoints say.
+#[derive(Default)]
+struct Checkpoints {
+	/// Any at all, in any scope: an import has begun.
+	begun: HashSet<String>,
+	/// Incomplete or unreadable, in any scope.
+	incomplete: HashSet<String>,
+	complete_in_scope: HashSet<String>,
+}
+
 fn checkpoints(
 	root: &Path,
 	scope: &str,
 	superseded: &HashMap<&str, &'static str>,
-) -> Result<(HashSet<String>, HashSet<String>)> {
-	let mut incomplete = HashSet::new();
-	let mut complete_in_scope = HashSet::new();
+) -> Result<Checkpoints> {
+	let mut found = Checkpoints::default();
 	for entry in fs::read_dir(root.join("imports"))? {
 		let entry = entry?;
 		let name = entry.file_name();
@@ -70,11 +78,12 @@ fn checkpoints(
 		if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
 			continue;
 		}
+		found.begun.insert(id.to_owned());
 		// An unreadable checkpoint protects its artifact instead of stopping maintenance.
 		match load::<Progress>(&entry.path()) {
 			Ok(progress) if progress.complete => {
 				if checkpoint_scope == scope {
-					complete_in_scope.insert(id.to_owned());
+					found.complete_in_scope.insert(id.to_owned());
 				}
 			}
 			Ok(progress)
@@ -82,11 +91,11 @@ fn checkpoints(
 					&& progress.scope_hash == scope
 					&& superseded.contains_key(id) => {}
 			_ => {
-				incomplete.insert(id.to_owned());
+				found.incomplete.insert(id.to_owned());
 			}
 		}
 	}
-	Ok((incomplete, complete_in_scope))
+	Ok(found)
 }
 
 fn covered_superseded_bootstraps(state: &spansh_chain::State) -> HashSet<&str> {
@@ -124,6 +133,48 @@ fn overtaken<'a>(state: &'a spansh_chain::State, pinned: Option<&str>) -> HashSe
 	generations.map(|g| g.artifact.as_str()).collect()
 }
 
+/// Completed generations beyond the newest `keep` of each tier.
+fn obsolete(state: &spansh_chain::State, keep: usize) -> HashSet<&str> {
+	let mut completed: Vec<_> = state
+		.generations
+		.iter()
+		.filter(|generation| generation.complete && rolling(&generation.kind))
+		.collect();
+	completed.sort_unstable_by_key(|g| std::cmp::Reverse((g.cutoff, g.artifact.as_str())));
+	let mut counts = HashMap::new();
+	let mut obsolete = HashSet::new();
+	for generation in completed {
+		let count = counts.entry(&generation.kind).or_insert(0);
+		if *count >= keep {
+			obsolete.insert(generation.artifact.as_str());
+		}
+		*count += 1;
+	}
+	obsolete
+}
+
+/// Removes a download that the site no longer offers. `is_unused` says that nothing needs
+/// the bytes of a finished one.
+fn retire_download(dir: &Path, id: &str, is_unused: bool) -> Result<Option<&'static str>> {
+	if is_unused {
+		let artifact = dir.join(format!("{id}.artifact"));
+		let Some(_verify) = try_lock(|| download::receipt_lock(&artifact))? else {
+			eprintln!("Retirement of {id} deferred: verification in progress");
+			return Ok(None);
+		};
+		// Without its receipt, it can be downloaded again if the site returns to it.
+		remove_file(&dir.join(format!("{id}.complete.json")))?;
+		remove_file(&artifact)?;
+	}
+	let removed_part = remove_file(&dir.join(format!("{id}.part")))?;
+	let removed_offset = remove_file(&dir.join(format!("{id}.part.synced")))?;
+	Ok(if is_unused {
+		Some("superseded download")
+	} else {
+		(removed_part || removed_offset).then_some("superseded partial download")
+	})
+}
+
 /// Retire rolling bytes that are no longer needed. The newest `keep` completed
 /// generations of each tier are always kept, and `keep` is at least one.
 pub(crate) fn prune(
@@ -153,24 +204,17 @@ pub(crate) fn prune(
 	for id in covered_superseded_bootstraps(&state) {
 		superseded.insert(id, "superseded month bootstrap");
 	}
-	let (incomplete, complete_in_scope) = checkpoints(root, scope, &superseded)?;
+	let Checkpoints {
+		begun,
+		incomplete,
+		complete_in_scope,
+	} = checkpoints(root, scope, &superseded)?;
+	// Someone may be reading a finished download while its import is held. A hold that
+	// cannot be read is one.
+	let is_held =
+		import_hold::current(root, chrono::Utc::now()).map_or(true, |hold| hold.is_some());
 
-	let mut completed: Vec<_> = state
-		.generations
-		.iter()
-		.filter(|generation| generation.complete && rolling(&generation.kind))
-		.collect();
-	completed.sort_unstable_by_key(|g| std::cmp::Reverse((g.cutoff, g.artifact.as_str())));
-	let mut counts = HashMap::new();
-	let mut obsolete = HashSet::new();
-	for generation in completed {
-		let count = counts.entry(&generation.kind).or_insert(0);
-		if *count >= keep {
-			obsolete.insert(generation.artifact.as_str());
-		}
-		*count += 1;
-	}
-
+	let obsolete = obsolete(&state, keep);
 	for entry in fs::read_dir(&dir)? {
 		let entry = entry?;
 		let name = entry.file_name();
@@ -195,12 +239,13 @@ pub(crate) fn prune(
 			continue;
 		}
 		let superseded = superseded.get(id).copied();
+		let has_artifact = artifact_path
+			.symlink_metadata()
+			.is_ok_and(|metadata| metadata.is_file());
 		let reason = if (superseded.is_some()
 			|| (complete_in_scope.contains(id) && obsolete.contains(id)))
 			&& dir.join(format!("{id}.complete.json")).is_file()
-			&& artifact_path
-				.symlink_metadata()
-				.is_ok_and(|metadata| metadata.is_file())
+			&& has_artifact
 		{
 			// The coverage chain records completed and superseded generations.
 			let Some(_verify) = try_lock(|| download::receipt_lock(&artifact_path))? else {
@@ -213,9 +258,13 @@ pub(crate) fn prune(
 			.iter()
 			.any(|latest| latest.kind == a.kind && latest.url == a.url && latest.etag != a.etag)
 		{
-			let removed_part = remove_file(&part)?;
-			let removed_offset = remove_file(&offset)?;
-			(removed_part || removed_offset).then_some("superseded partial download")
+			// The site no longer has it, and its import never began, for example for lack of space.
+			let is_unused = has_artifact
+				&& !is_held
+				&& pin.as_deref() != Some(id)
+				&& !begun.contains(id)
+				&& state.generations.iter().all(|g| g.artifact != id);
+			retire_download(&dir, id, is_unused)?
 		} else {
 			None
 		};
@@ -410,6 +459,60 @@ mod tests {
 		fs::remove_file(root.join(crate::month_pin::BOOTSTRAP_PIN))?;
 		prune(root, "scope", 1, &[], &mut events)?;
 		assert!(!bytes(&month).exists());
+		Ok(())
+	}
+
+	#[test]
+	fn a_download_that_never_began_to_import_goes_when_the_site_has_another() -> Result<()> {
+		let test = tempfile::tempdir()?;
+		let root = test.path();
+		crate::init(root)?;
+		let dir = root.join("artifacts");
+		let bytes = |a: &Artifact| dir.join(format!("{}.artifact", a.id()));
+		let receipt = |a: &Artifact| dir.join(format!("{}.complete.json", a.id()));
+		let refused = artifact("month", 1);
+		let pinned = artifact("month", 2);
+		let begun = artifact("month", 3);
+		let elsewhere = artifact("month", 4);
+		let latest = artifact("month", 5);
+		let week = artifact("week", 1);
+		for item in [&refused, &pinned, &begun, &elsewhere, &latest, &week] {
+			pin(root, item, "artifact")?;
+			atomic(&receipt(item), &"digest")?;
+		}
+		atomic(&root.join(crate::month_pin::BOOTSTRAP_PIN), &pinned)?;
+		checkpoint(root, &begun, "scope", false)?;
+		checkpoint(root, &elsewhere, "other-scope", true)?;
+		let mut events = Vec::new();
+		let mut check = |offered: &[Artifact]| -> Result<Vec<(String, &'static str)>> {
+			events.clear();
+			prune(root, "scope", 1, offered, &mut events)?;
+			Ok(events
+				.iter()
+				.map(|e| (e.artifact.clone(), e.reason))
+				.collect())
+		};
+		// The next check can still import what the site offers.
+		assert_eq!(check(&[])?, []);
+		assert_eq!(check(std::slice::from_ref(&week))?, []);
+		let offered = [latest.clone(), week.clone()];
+		let hold = import_hold::Hold {
+			reason: "a reader".into(),
+			since: chrono::Utc::now(),
+			until: chrono::Utc::now() + chrono::TimeDelta::hours(1),
+		};
+		atomic(&root.join("import-hold.json"), &hold)?;
+		assert_eq!(check(&offered)?, []);
+		fs::remove_file(root.join("import-hold.json"))?;
+		let verifying = download::receipt_lock(&bytes(&refused))?;
+		assert_eq!(check(&offered)?, []);
+		drop(verifying);
+		assert_eq!(check(&offered)?, [(refused.id(), "superseded download")]);
+		assert!(!bytes(&refused).exists() && !receipt(&refused).exists());
+		for kept in [&pinned, &begun, &elsewhere, &latest, &week] {
+			assert!(bytes(kept).exists() && receipt(kept).exists());
+		}
+		assert_eq!(check(&offered)?, []);
 		Ok(())
 	}
 

@@ -142,6 +142,28 @@ test("a full dump and a later day cover everything before the day's end", () => 
 	}
 });
 
+test("gaps after a full dump are all that is missing before the covered end", () => {
+	const at = (day: number) => `2026-12-${day}T21:59:00Z`;
+	const show = (anchor: number | undefined, since: number, ...gaps: [number, number][]) => {
+		const { chain_state } = imports.maintenance!;
+		const chain = {
+			anchor: anchor === undefined ? null : { artifact: "full-a", cutoff: `2026-12-${anchor}T22:00:00Z`, observed_data_cutoff: at(anchor) },
+			// What the worker reports with a gap after the full dump.
+			baseline_status: "unanchored", continuous_since: at(since), covered_until: at(25), gaps: gaps.map(([from, until]) => ({ from: at(from), until: at(until) })),
+		};
+		const { covered, gaps: shown } = buildTimeline({ ...imports, maintenance: { ...imports.maintenance!, chain_state: { ...chain_state!, generations: [], accepted_gaps: [], chain } } });
+		const day = (at?: number) => at === undefined ? null : new Date(at).getUTCDate();
+		return { pieces: covered!.pieces.map(({ start, end }) => [day(start), day(end)]), gaps: shown.map(gap => [day(gap.start), day(gap.end)]) };
+	};
+	// The gap begins where the full dump ends, or after a dated dump.
+	for (const full of [20, 18]) expect(show(full, 22, [20, 22])).toEqual({ pieces: [[null, 20], [22, 25]], gaps: [[20, 22]] });
+	expect(show(15, 24, [15, 17], [18, 19], [21, 24])).toEqual({ pieces: [[null, 15], [17, 18], [19, 21], [24, 25]], gaps: [[15, 17], [18, 19], [21, 24]] });
+	// An earlier worker lists a gap that the full dump fills in part.
+	expect(show(20, 22, [10, 14], [19, 22])).toEqual({ pieces: [[null, 20], [22, 25]], gaps: [[20, 22]] });
+	// Without a full dump, nothing is known from before the last gap.
+	expect(show(undefined, 22, [20, 22])).toEqual({ pieces: [[22, 25]], gaps: [[20, 22]] });
+});
+
 test("falls back to the store snapshot chain and to the latest generations", () => {
 	const { chain_state } = imports.maintenance!;
 	const snapshot: CoverageFeed = { ...coverage, snapshots: { store: { ...coverage.snapshots!.store!, data: {

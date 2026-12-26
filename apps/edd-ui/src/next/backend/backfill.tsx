@@ -1,7 +1,7 @@
 import { memo, useContext, useState } from "react";
 import { sessionContext } from "../access";
 import { duration, RESUME_WAIT_MS } from "../eddn-health";
-import { bytes, number, statusLabel, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint } from "../feeds";
+import { bytes, number, statusLabel, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint, type SpanshChain } from "../feeds";
 import { Ago, Badge, Chip, Empty, Facts, Meter, Panel, type Tone } from "../ui";
 import { Alerts } from "./alerts";
 import styles from "./backfill.module.css";
@@ -102,6 +102,9 @@ const baselineLabels: Record<string, string> = {
 	anchored: "Connected to a baseline", "baseline incomplete": "Baseline incomplete", unanchored: "No baseline",
 };
 
+const baselineLabel = ({ anchor, baseline_status }: SpanshChain) =>
+	anchor && baseline_status !== "anchored" ? "Gaps after the full dump" : baselineLabels[baseline_status] ?? baseline_status;
+
 function Maintenance({ linked, ...input }: SpanshInput & { linked?: boolean }) {
 	const { checking, alerts } = reviewSpansh(input);
 	const data = input.imports?.maintenance;
@@ -123,7 +126,7 @@ function Report({ data }: { data: NonNullable<ImportFeed["maintenance"]> }) {
 		<Facts facts={[
 			["Next check", <Ago time={data.next_poll} unknown="Not planned" />],
 			["Covered until", <Ago time={chain?.covered_until} />],
-			["Coverage", data.chain_state?.broken_chain ? "Broken" : chain ? baselineLabels[chain.baseline_status] ?? chain.baseline_status : undefined],
+			["Coverage", data.chain_state?.broken_chain ? "Broken" : chain ? baselineLabel(chain) : undefined],
 			[update, data.tier ? tierLabel(data.tier) : "None"], [`${update} has data until`, <Ago time={data.last_modified} />],
 			[`${update} size`, data.bytes == null ? undefined : bytes(data.bytes)], [`${update} records read`, count(data.ordinal)],
 		]} />

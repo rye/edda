@@ -84,9 +84,13 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			let deadline = started + Duration::from_secs(u64::from(max_seconds));
 			let mut completed = 0;
 			let mut stopped = "job_budget";
+			// One listener for the whole loop: a new one for each wait would miss an
+			// interrupt that arrives between two waits.
+			let interrupt = tokio::signal::ctrl_c();
+			tokio::pin!(interrupt);
 			for _ in 0..max_jobs {
 				let outcome = tokio::select! {
-					_=tokio::signal::ctrl_c()=>{stopped="shutdown";break;},
+					_=&mut interrupt=>{stopped="shutdown";break;},
 					()=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
 					result=crate::run_one_with_lease(db,&worker_id,lease_seconds)=>result?,
 				};
@@ -102,7 +106,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 						break;
 					}
 					tokio::select! {
-						_=tokio::signal::ctrl_c()=>{stopped="shutdown";break;},
+						_=&mut interrupt=>{stopped="shutdown";break;},
 						()=tokio::time::sleep_until(deadline)=>{stopped="time_budget";break;},
 						()=tokio::time::sleep(Duration::from_secs(u64::from(idle_seconds)))=>{},
 					}

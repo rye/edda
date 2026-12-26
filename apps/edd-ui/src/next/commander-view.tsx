@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
-import { journalContext } from "./events";
+import { journalContext, SharedVoice } from "./events";
 import { FeedHttpError, ReaderRefused, readJson, time, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
 import { heldFor, UnsoldData, unsoldDataPath, unsoldStringKeys, type UnsoldDataView } from "./unsold-data";
@@ -427,6 +427,7 @@ export function CommanderView() {
 	const { revision } = useContext(sessionContext);
 	return <>
 		<h1>Commander</h1>
+		<SharedVoice />
 		<CommanderSections key={revision} />
 	</>;
 }

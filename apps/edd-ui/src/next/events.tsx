@@ -1,5 +1,5 @@
-import { flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { sessionContext } from "./access";
 import { reconnect, readStream } from "./stream";
 import { useVoice, VoiceControls } from "./voice";
@@ -104,6 +104,15 @@ export function EventsSession({ children }: { children: ReactNode }) {
 	return <journalContext.Provider value={subscribe}><eventsContext.Provider value={{
 		buffer, status, reconnected, lagged, voice, clear: () => setBuffer(previous => ({ ...previous, rows: [], bytes: 0 })),
 	}}>{children}</eventsContext.Provider></journalContext.Provider>;
+}
+
+/** The session's one voice player, for pages other than Live events. Renders nothing outside a session. */
+export function SharedVoice() {
+	const voice = useContext(eventsContext)?.voice;
+	return voice && <section className="panel" aria-labelledby="shared-voice">
+		<h2 id="shared-voice">Voice</h2>
+		<VoiceControls voice={voice} />
+	</section>;
 }
 
 function summary({ payload, source }: Envelope) {

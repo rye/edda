@@ -225,6 +225,6 @@ export function VoiceControls({ voice }: { voice: ReturnType<typeof useVoice> })
 		<label>Speech rate <input type="range" min="0.5" max="2" step="0.1" value={voice.rate} disabled={!voice.supported}
 			onChange={event => voice.setRate(event.target.value)} /> {voice.rate}×</label>
 		<button disabled={!voice.supported} onClick={voice.test}>Test voice</button>
-		<span role="status">{voice.supported ? voice.status : "Speech unavailable in this browser"}</span>
+		<span role="status">{voice.supported ? voice.status || (voice.enabled ? "" : "Voice off") : "Speech unavailable in this browser"}</span>
 	</div>;
 }

@@ -34,7 +34,7 @@ export type Label = {
 };
 
 /** Right or left, up or down, and how far. The first free one is taken. */
-const slots = [1, 1.9, 3.2].flatMap(reach => ([[1, -1], [1, 1], [-1, -1], [-1, 1]] as const).map(([side, rise]) => ({ side, rise, reach })));
+const slots = [1, 1.9, 3.2, 4.8].flatMap(reach => ([[1, -1], [1, 1], [-1, -1], [-1, 1]] as const).map(([side, rise]) => ({ side, rise, reach })));
 const arm = 11;
 const space = 3;
 
@@ -101,7 +101,7 @@ function labelAt({ id, x, y, radius, width, height, below = 0, nameWidth = width
 }
 
 /** What a place costs besides the lines in it: each slot is a little worse than the one before. */
-const cost = { slot: 0.35, nameOnly: 2.5, change: 5, crossing: 9, nearer: 6 };
+const cost = { slot: 0.35, nameOnly: 2.5, change: 5, crossing: 9, nearer: 6, line: 3 };
 
 /**
  * Places labels inside `bounds`, with as few `traces` in them as possible. A label
@@ -126,7 +126,8 @@ export function placeLabels(requests: readonly LabelRequest[], bounds: Box, { pr
 			const next = labelAt(request, slot, full);
 			if (!inside(next.box) || taken.some(other => overlap(next.box, other)) || bodies.some(other => other.id !== request.id && overlap(next.box, other.box))) continue;
 			const [x0, y0, x1, y1] = next.line;
-			let sum = price + (traces?.in(next.box) ?? 0);
+			const lines = traces?.in(next.box) ?? 0;
+			let sum = price + lines + (lines ? cost.line : 0);
 			for (const other of rounds) if (other.id !== request.id && Math.abs(other.x - request.x) < 400) sum += confusing(next, Math.hypot(x1 - x0, y1 - y0), other);
 			if (sum < least) [label, least] = [next, sum];
 		}

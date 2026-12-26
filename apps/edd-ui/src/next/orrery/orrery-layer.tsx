@@ -53,7 +53,6 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const side = useRef<HTMLDivElement>(null);
 	const [state, setState] = useState<EngineState>("loading");
 	const [options, setOptions] = useState(rememberedOptions);
-	const [more, setMore] = useState(false);
 	const [mapNames, setMapNames] = useState(false);
 	const [legend, setLegend] = useState(false);
 	const [frame, setFrame] = useState<Frame>();
@@ -210,7 +209,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const missing = model ? gaps(model, record!, shown === "orrery") : [];
 	const entry = model?.entries[selected];
 	const there = phase === "system";
-	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-drawn={state === "ready" || undefined} data-more={more || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
+	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-drawn={state === "ready" || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
 		<div className="orr-ground" />
 		{shown === "map" && model && frame && model.order.length > 0 && <SystemMap model={model} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
 			frame={frame} names={mapNames} zoomOut={zoomOut} />}
@@ -240,10 +239,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			</div>
 			<div className="orr-tools">
 				<ViewSwitch view={shown} setView={setView} noOrrery={noOrrery} />
-				{shown === "orrery" && <>
-					<button type="button" className="orr-more" aria-expanded={more} onClick={() => setMore(!more)}>Options</button>
-					<div className="orr-options"><ViewOptions options={options} setOptions={setOptions} /></div>
-				</>}
+				{shown === "orrery" && <ViewOptions options={options} setOptions={setOptions} />}
 				{shown === "map" && <div className="orr-toggles" role="group" aria-label="Show">
 					<button type="button" aria-pressed={mapNames} title="The names of everything, with more room for them" onClick={() => setMapNames(!mapNames)}>Names</button>
 					<button type="button" aria-pressed={legend} title="What the marks mean" onClick={() => setLegend(!legend)}>Legend</button>

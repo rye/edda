@@ -21,8 +21,8 @@ const smooth = (from: number, to: number, value: number) => {
 /** The radius in pixels that a body is drawn with if there is room. Larger ones are larger, but by much less than they are. */
 export function wishedPixels(kind: "star" | "planet" | "moon", km: number) {
 	if (kind === "star") return clamp(27 * (km / 695_700) ** 0.14, 22, 34);
-	const size = clamp(22 * (km / 70_000) ** 0.3, 6, 24);
-	return kind === "moon" ? size * 0.6 : size;
+	const size = clamp(22 * (km / 70_000) ** 0.4, 5.5, 24);
+	return kind === "moon" ? size * 0.66 : size;
 }
 /** A star makes room for its innermost planet down to this many pixels. Planets that would need it smaller wait until the camera is closer. */
 const leastStar = 5.5;
@@ -98,8 +98,8 @@ export function enlarged(model: SystemModel, { wished, room, nearest, farthest }
 		for (const child of [...entry.children, ...around]) {
 			const away = (nearest[child]! - (around.includes(child) ? farthest[index]! : 0)) * scale;
 			const least = Math.min(leastStar * by, wish);
-			// One that has no room anyway takes none from the star.
-			if (away > 0) pixels = Math.min(pixels, wish + (clamp(away * ofInnermost.star, least, wish) - wish) * smooth(1.15 * least, 1.7 * least, away));
+			// One that has no room anyway takes none from the star, which gives way over a good part of the zoom.
+			if (away > 0) pixels = Math.min(pixels, wish * (clamp(away * ofInnermost.star, least, wish) / wish) ** smooth(Math.log(0.5 * least), Math.log(2 * least), Math.log(away)));
 		}
 	}
 	return pixels / scale;

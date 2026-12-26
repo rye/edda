@@ -52,7 +52,7 @@
 .orr-segments button:first-child { border-start-start-radius: var(--radius); border-end-start-radius: var(--radius); margin: 0; }
 .orr-segments button:last-child { border-start-end-radius: var(--radius); border-end-end-radius: var(--radius); }
 .orr-segments button[aria-pressed=true] { position: relative; }
-.orr button.orr-more { display: none; }
+.orr .orr-more { display: none; }
 /* What shows until the system arrives: first only its star, then a ring around it, and words after a second. */
 .orr-ring {
 	position: absolute; left: var(--orr-x, 50%); top: var(--orr-y, 50%); width: 7rem; aspect-ratio: 1; margin: -3.5rem; border: 1px solid var(--orr-accent); border-radius: 50%; opacity: 0; transition: opacity .35s; pointer-events: none;
@@ -70,6 +70,7 @@
 .orr .orr-play { flex: none; width: 2.1rem; height: 2.1rem; padding: .55rem; display: grid; place-items: center; border-radius: 50%; }
 .orr-play svg { width: 100%; fill: var(--orr-accent); }
 .orr-date { margin-inline-start: .35rem; font-size: .86rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.orr-estimated { color: var(--orr-muted); font-size: .8rem; }
 .orr-scale { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .8rem; color: var(--orr-muted); font-size: .8rem; }
 .orr-scale p { margin: 0; padding: .15rem .55rem; border-radius: var(--radius); background: rgb(8 6 5 / 78%); }
 .orr button.orr-outside { min-height: 0; padding: .2rem .7rem; pointer-events: auto; border-radius: 1rem; font-size: .8rem; color: var(--orr-accent); }
@@ -215,7 +216,7 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 
 /* What belongs to the galaxy map makes room. */
 .explorer:has(> .orr) { position: relative; }
-.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-controls > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-notices) { opacity: calc(1 - var(--orr-away, 1)); pointer-events: none; }
+.explorer[data-orrery] :is(.explorer-overlay + .explorer-overlay, .explorer-toolbar > *, .explorer-status > *, .explorer-panels, .explorer-legend, .explorer-notices) { opacity: calc(1 - var(--orr-away, 1)); pointer-events: none; }
 .system-open { margin-top: .6rem; width: 100%; border-color: var(--accent); color: var(--accent); }
 .explorer[data-fullscreen=filled]:has(> .orr) { position: fixed; }
 
@@ -224,9 +225,12 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr[data-view=map] .orr-head { padding-block-end: 1.6rem; background: linear-gradient(var(--orr-ground) 70%, transparent); }
 	.orr-title { flex: 1; }
 	.orr-tools { flex: 1 0 100%; justify-content: flex-start; }
-	.orr button.orr-more { display: block; margin-inline-start: auto; }
-	.orr-options { display: none; flex-basis: 100%; justify-content: flex-start; }
-	.orr[data-more] .orr-options { display: flex; }
+	.orr .orr-more { display: block; margin-inline-start: auto; }
+	.orr-options { display: none; }
+	/* The menu opens over the time bar. */
+	.orr-head:has([aria-expanded=true]) { z-index: 5; }
+	.orr .orr-more > div button { min-height: 0; padding: 0; border: 0; background: none; }
+	.orr-more > div { right: 0; left: auto; width: min(20rem, calc(100vw - 1.4rem)); }
 	.orr button, .orr select { min-height: 2.3rem; }
 	.orr .orr-play { width: 2.3rem; height: 2.3rem; padding: .62rem; }
 	.orr[data-view=map] .orr-side { bottom: .5rem; }

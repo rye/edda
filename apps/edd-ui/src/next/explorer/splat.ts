@@ -98,7 +98,7 @@ export interface Frame {
 	/** Item range `[start[s], end[s])` of source `s`. */
 	start: Int32Array;
 	end: Int32Array;
-	/** Per-source seed for 2D samples and the 3D star crossfade. */
+	/** Per-source seed for the star crossfade and height samples. */
 	seeds: Uint32Array;
 	minY: number;
 	maxY: number;
@@ -428,7 +428,7 @@ export function buildFrame(frame: Frame, sources: readonly FrameSource[], style:
 // Colors.
 
 export const background = "#050403";
-/** Ground of the realistic view, and its haze from thin to dense: warm grays, never bright. */
+/** Ground of the realistic view. */
 export const nightColor = "#07090d";
 // Illustrative light as the density haze recedes in Realistic 3D. The
 // background depends only on the viewing ray, so tile arrivals cannot
@@ -436,8 +436,7 @@ export const nightColor = "#07090d";
 export const skyGlow = [22, 25, 38] as const;
 export const closeStarRadius = 1.18;
 export const closeStarGain = 1.32;
-export const hazeStops = ["#1b1714", "#3a2f27", "#5c4a3c", "#8a7260", "#b9a48f"];
-/** In 3D, cooler thin regions give way to a warm core. This is a
+/** Cooler thin regions give way to a warm core. This is a
  * density ramp, independent of the spectral colors of resolved stars. */
 export const diskStops = ["#13162a", "#36436a", "#958598", "#efbd95", "#fff1d0"];
 /** Opacity of the densest haze. */
@@ -454,6 +453,11 @@ export const hazeGlow = [8, 1.4] as const;
 export const hazeLift = (distance: number) => smooth(Math.log(distance / hazeGlowRange[0]) / Math.log(hazeGlowRange[1] / hazeGlowRange[0]));
 /** CSS pixels per pixel of the haze, each way. */
 export const hazeCoarsen = 2;
+/** Smooth thin regions over several projected spacings, capped in CSS pixels. */
+export const flatHazeSpacing = 4;
+export const flatHazeMax = 4;
+/** Bound the number of seeded samples for an unresolved flat cell. */
+export const maxCellStars = 8;
 /** One hue for density, dark to light. Wider in lightness than the galaxy page's ramp, so dense regions stand out of the cloud. */
 export const densityStops = ["#113a38", "#1a6452", "#2a9577", "#3fd3a8", "#8df3d6"];
 /** Sequential ramp for both age readings, newest or none (violet) to oldest or all (yellow); lightness rises along it. */
@@ -515,13 +519,11 @@ function toneRamp(stops: readonly string[]) {
 	const ramp = lookupTable(stops);
 	return new Uint32Array(256).map((_, i) => ramp[Math.round(255 * tonePosition(i / 255))]);
 }
-export const hazeRamp = toneRamp(hazeStops);
 const diskRamp = toneRamp(diskStops);
 export const hazeAlphas = new Float32Array(256).map((_, i) => hazeOpacity * smooth(tonePosition(i / 255) / 0.15));
 const over = (color: number, alpha: number, r: number, g: number, b: number) => pack(
 	Math.round(r + ((color & 0xff) - r) * alpha), Math.round(g + ((color >> 8 & 0xff) - g) * alpha), Math.round(b + ((color >> 16 & 0xff) - b) * alpha));
-export const hazeTable = new Uint32Array(256).map((_, i) => over(hazeRamp[i], hazeAlphas[i], nightR, nightG, nightB));
-const diskTable = new Uint32Array(256).map((_, i) => over(diskRamp[i], hazeAlphas[i], nightR, nightG, nightB));
+export const diskTable = new Uint32Array(256).map((_, i) => over(diskRamp[i], hazeAlphas[i], nightR, nightG, nightB));
 export const ageTable = lookupTable(ageStops);
 export const backgroundPixel = pack(bgR, bgG, bgB);
 export const starPixel = pack(...channelsOf(starColor) as [number, number, number]);
@@ -586,9 +588,6 @@ export const splitHeight = [1.15, 1.8] as const;
 // At most 0.15 cells per axis so the pair doesn't blur thin lanes.
 export const splitJitter = 0.3;
 export const toneRange = 20_000;
-/** Maximum number of representative stars in a 2D aggregate cell. */
-export const maxCellStars = 8;
-
 export interface SplatState {
 	/** Device pixels. */
 	width: number;
@@ -865,7 +864,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 	const close = flat ? 0 : closeness(p.distance);
 	const clouded = close < 1;
 	state.cloudOpacity = 1 - close;
-	state.disk = hazy && !flat;
+	state.disk = hazy;
 	state.sky = state.disk && close > 0 ? p : undefined;
 	state.pitch = flat ? 90 : camera.pitch;
 	state.lift = mode === "realistic" ? hazeLift(p.distance) : 0;
@@ -875,7 +874,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 	for (let s = 0; s < frame.sources.length; s++) {
 		const source = frame.sources[s];
 		const cells = source.kind === "cells";
-		const detail = cells || flat ? 1 : source.detail ?? 1;
+		const detail = cells ? 1 : source.detail ?? 1;
 		const populated = !cells && plain(mode) ? source.tile.systemFlags : undefined;
 		const seed = frame.seeds[s];
 		for (let i = frame.start[s], end = frame.end[s]; i < end; i++) {
@@ -906,9 +905,9 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 			const thickness = state.disk && !cells ? Math.min(1, heightSpan * spread[i] / sizeLy) : 0;
 			const area = thickness ? Math.sqrt(sink * sink + (thickness * lift) ** 2) : sink;
 			const spacing = sizeLy * k * Math.sqrt(area / crowd[i]);
-			// Aggregate cells have no individual coordinates. In perspective they
-			// contribute only to the cloud, even during a delayed tile load.
-			const resolved = cells && !flat ? 0 : starShare(spacing, state.disk);
+			// Only sparse flat cells can resolve entirely into bounded samples.
+			const sampled = flat && (!hazy || systems <= maxCellStars);
+			const resolved = cells && !sampled ? 0 : starShare(spacing, state.disk);
 			let star = resolved * fade;
 			if (!flat && !cells && close > 0 && resolved < 1) {
 				const threshold = 0.1 + 0.8 * unit(seed ^ Math.imul(record[i] + 1, 0x9e3779b1));
@@ -919,10 +918,11 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 			const px = (cx + vx * k) * cs, py = (cy - vy * k) * cs;
 			let size = basePx, split = 1;
 			let lower = base, upperShare = 0, gain = kc * kc * fade;
-			if (cells && !flat) {
+			if (cells && (!flat || hazy)) {
 				if (clouded) {
 					const ground = 0.56 * footprint / Math.sqrt(Math.min(1, crowd[i]));
-					const floor = Math.max(0.65, 2.1 * cs);
+					const outer = flat ? cs * Math.min(flatHazeMax, spacing * flatHazeSpacing) : 0;
+					const floor = Math.max(0.65, 2.1 * cs, outer);
 					const sx = Math.max(floor, ground);
 					const variance = state.disk && !frame.measured ? splitVariance * smooth((column / sx - 0.5) / 1.5) : 0;
 					const sy = Math.sqrt(Math.max(floor * floor, ground * ground * sink * sink) + column * column * (1 - variance));
@@ -943,7 +943,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					}
 					const sides = pair ? 1 : 0;
 					for (let j = -sides; j <= sides; j++) {
-						const weight = gain * (j === 0 ? 1 - pair : pair / 2);
+						const weight = gain * (1 - resolved) * (j === 0 ? 1 - pair : pair / 2);
 						const u = px + j * ox, v = py + j * oy;
 						depositColumn(state, lower, u, v, sx, sy, weight * (1 - upperShare), systems, 0, w1, w2);
 						if (upperShare) depositColumn(state, lower + 1, u, v, sx, sy, weight * upperShare, systems, 0, w1, w2);
@@ -985,7 +985,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 				}
 			}
 			const reach = levelPixels[upperShare > 0 ? lower + 1 : lower] * 2 + (split > 1 ? footprint : 0);
-			if ((!cells || flat) && clouded && px >= -reach && px <= cloudWidth + reach && py >= -reach - 2 * column && py <= cloudHeight + reach + 2 * column) {
+			if ((!cells || (flat && !hazy)) && clouded && px >= -reach && px <= cloudWidth + reach && py >= -reach - 2 * column && py <= cloudHeight + reach + 2 * column) {
 				// A deposit of weight w at a level adds w per level pixel; dividing by the pixel's area makes it a density.
 				gain /= levelPixels[lower] * levelPixels[lower] * split * split;
 				// The haze holds only the systems that are not stars: it does not dim under them, which would leave a
@@ -1018,7 +1018,7 @@ export function accumulate(state: SplatState, frame: Frame, camera: Camera, view
 					if (lower > top) top = lower;
 				}
 			}
-			if (star > (flat ? 0 : faintStar)) {
+			if (star > faintStar) {
 				const nearness = flat ? 1 : Math.sqrt(p.distance / depth);
 				const radius = starRadius(spacing) * dpr * (nearness < starDepthScale[0] ? starDepthScale[0] : nearness > starDepthScale[1] ? starDepthScale[1] : nearness);
 				const color = itemColor(mode, w1, w2);
@@ -1099,8 +1099,8 @@ export function toneMap(state: SplatState, mode: FrameMode) {
 		drawStars(state);
 		return state;
 	}
-	const whole = state.disk ? diskTable : real ? hazeTable : densityTable;
-	const ramp = state.disk ? diskRamp : real ? hazeRamp : rampTable;
+	const whole = real ? diskTable : densityTable;
+	const ramp = real ? diskRamp : rampTable;
 	const alphas = real ? hazeAlphas : cloudAlphas;
 	let groundR = real ? nightR : bgR, groundG = real ? nightG : bgG, groundB = real ? nightB : bgB;
 	// The cloud row is tone-mapped once and repeated over `cloudScale` device rows.
@@ -1223,6 +1223,10 @@ export function pickSystem(frame: Frame, camera: Camera, viewport: Viewport, pix
 			}
 			const distance = Math.hypot(sx - pixel.x, sy - pixel.y);
 			if (distance > radius) continue;
+			if (p.mode === "2d") {
+				const spacing = frame.size[i] * p.scale / Math.sqrt(frame.crowd[i]);
+				if (starShare(spacing, frame.mode === "realistic") * (source.detail ?? 1) <= faintStar) continue;
+			}
 			if (best) {
 				const other = (frame.sources[best.s] as Extract<FrameSource, { kind: "points" }>).tile.addresses[frame.record[best.i]];
 				const mine = source.tile.addresses[frame.record[i]];

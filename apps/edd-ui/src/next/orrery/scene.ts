@@ -156,7 +156,9 @@ export class Scene {
 			const depth = screen[at + 2]!;
 			const known = Number.isFinite(depth) && entry.kind !== "barycenter";
 			const share = entry.kind === "star" ? by * grown : by;
-			const drawn = drawnSize(layout.radius[index]!, larger && enlarged(this.model, sizes, index, scale, share, entry.kind === "star" ? most : undefined) * larger);
+			// What is in front would be enlarged twice, by this and by being near.
+			const near = depth > 0 && depth < view.distance ? Math.sqrt(Math.max(0.2, depth / view.distance)) : 1;
+			const drawn = drawnSize(layout.radius[index]!, larger && enlarged(this.model, sizes, index, scale, share, entry.kind === "star" ? most : undefined) * larger * near);
 			const least = entry.kind === "star" ? leastRadius.star * grown : entry.moon ? leastRadius.moon : leastRadius.planet;
 			pixels[index] = known && seen ? drawnSize(drawn * view.focal / depth, least) : 0;
 			size[index] = seen ? pixels[index]! * depth / view.focal : 0;

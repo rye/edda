@@ -5,7 +5,7 @@
 import { project, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import type { Box } from "./stale";
 
-export interface OverlayLandmark { name: string; position: Vec3 }
+export interface OverlayLandmark { priority?: boolean; name: string; position: Vec3 }
 export interface OverlayInput {
 	camera: Camera;
 	viewport: Viewport;
@@ -95,13 +95,17 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 		ctx.fillStyle = colors.text;
 		ctx.fillText(text, left, top);
 	};
+	// Lay text out after the markers. Reserve the selection and commander
+	// first, then fit the nearest target numbers and ordinary landmarks.
+	const labels: { text: string; x: number; y: number; priority: number }[] = [];
 	const inside = (point: { x: number; y: number }) => point.x >= -20 && point.y >= -20 && point.x <= viewport.width + 20 && point.y <= viewport.height + 20;
 	for (const mark of input.landmarks) {
 		const point = at(mark.position);
 		if (!point || !inside(point)) continue;
 		ctx.fillStyle = colors.text;
 		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
-		label(mark.name, point.x, point.y);
+		if (camera.mode === "3d") label(mark.name, point.x, point.y);
+		else labels.push({ text: mark.name, ...point, priority: mark.priority ? 2 : 0 });
 	}
 	// Later targets are drawn first, so the nearest stay on top where they overlap.
 	for (const target of [...input.targets ?? []].reverse()) {
@@ -119,7 +123,8 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 		ctx.lineWidth = 1.5;
 		ctx.strokeStyle = colors.box;
 		ctx.stroke();
-		label(target.label, point.x + 2, point.y);
+		if (camera.mode === "3d") label(target.label, point.x + 2, point.y);
+		else labels.push({ text: target.label, x: point.x + 2, y: point.y, priority: 1 });
 	}
 	if (input.selected) {
 		const { position } = input.selected;
@@ -140,7 +145,37 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 			ctx.lineWidth = 2;
 			ctx.strokeStyle = colors.marker;
 			ctx.stroke();
-			label(input.selected.label, point.x + 6, point.y - 4);
+			if (camera.mode === "3d") label(input.selected.label, point.x + 6, point.y - 4);
+			else labels.push({ text: input.selected.label, x: point.x + 6, y: point.y - 4, priority: 3 });
+		}
+	}
+	const occupied: { left: number; right: number; baseline: number }[] = [];
+	const maxWidth = Math.max(1, viewport.width - 8);
+	for (const { text, x, y, priority } of labels.reverse().sort((a, b) => b.priority - a.priority)) {
+		const width = Math.min(maxWidth, ctx.measureText(text).width);
+		const above = Math.max(14, Math.min(viewport.height - 5, y < 18 ? y + 16 : y - 6));
+		// Try adjacent columns for clustered numbers before moving farther away.
+		const numbered = priority === 1;
+		const rows = numbered ? 2 * Math.ceil(viewport.height / 19) + 1 : 3;
+		place: for (let row = 0; row < rows; row++) {
+			const step = row % 2 ? (row + 1) / 2 : -row / 2;
+			const baseline = above + step * 19;
+			if (baseline < 14 || baseline > viewport.height - 5) continue;
+			for (let column = 0; column < (numbered ? 5 : 1); column++) {
+				const shift = column * (width + 7);
+				for (const start of [x + 7 + shift, x - width - 7 - shift]) {
+					const left = Math.max(4, Math.min(start, viewport.width - width - 4));
+					const right = left + width;
+					if (occupied.some(box => Math.abs(box.baseline - baseline) < 18 && left < box.right + 6 && right + 6 > box.left)) continue;
+					occupied.push({ left, right, baseline });
+					ctx.lineWidth = 3;
+					ctx.strokeStyle = colors.halo;
+					ctx.strokeText(text, left, baseline, maxWidth);
+					ctx.fillStyle = colors.text;
+					ctx.fillText(text, left, baseline, maxWidth);
+					break place;
+				}
+			}
 		}
 	}
 }

@@ -29,6 +29,8 @@ export type Report = {
 	cell: number;
 	/** A length for the bar of the scale, if there is one: it is in light-years as long as that is a good unit. */
 	bar?: { value: number; unit: "ly" | "ls"; pixels: number };
+	/** Whether a body on the screen has a place that is only estimated. */
+	estimated: boolean;
 	/** Whether the body in the middle has its real size. */
 	real: boolean;
 	/** Stars and planets that a view of most of the system leaves out. */
@@ -652,6 +654,7 @@ export class Engine {
 		return {
 			cell: gridCell(distance).ls * 10, clock: { ...this.clock },
 			bar: this.squeeze < 0.001 ? barOf(view.focal / distance) : undefined,
+			estimated: scene.model.order.some(index => scene.model.orrery.nodes[index]!.place === "approximate" && scene.shown.visible[index]! > 0.9),
 			real: scene.enlargement(focus) < 1.02,
 			outside: wide ? scene.outside({ left, top, right: this.viewport.width - right, bottom: this.viewport.height - bottom }) : 0,
 		};

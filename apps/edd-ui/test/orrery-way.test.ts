@@ -3,7 +3,7 @@ import { minDistance, project, projection, type Camera } from "../src/next/explo
 import { flight, lens, pointAt, projectTo, zoom, type OrreryCamera } from "../src/next/orrery/camera";
 import {
 	approach, atClosest, besideStar, closerTo, commitShare, destination, handoffBackMs, handoffIdleMs, handoffMs, handoffZoom, inGalaxy, inSystem,
-	mixAt, patience, settled, starOnScreen, zoomed, type Handoff,
+	depthOf, distanceAt, mixAt, patience, settled, starOnScreen, zoomed, type Handoff,
 } from "../src/next/orrery/handoff";
 
 const viewport = { width: 1_200, height: 800 };
@@ -44,7 +44,7 @@ test("a way that nobody pushes ends where it was going, so an end never flickers
 });
 
 test("everything that mixes on the way changes in small steps", () => {
-	const mixes = steps(200).map(share => mixAt(share, 1));
+	const mixes = steps(200).map(share => mixAt(share));
 	for (const key of ["backdrop", "star", "grown", "away", "detail", "turn", "aside"] as const) {
 		const values = mixes.map(mix => mix[key]);
 		expect(values.at(-1)).toBeCloseTo(1, 9);
@@ -54,21 +54,36 @@ test("everything that mixes on the way changes in small steps", () => {
 		});
 	}
 	expect(mixes[0]!).toMatchObject({ backdrop: 0, away: 0, detail: 0, turn: 0, aside: 0 });
-	// The system only ever comes closer, and at an even pace in the second half.
-	const paces = mixes.slice(1).map((mix, index) => Math.log(mixes[index]!.distance / mix.distance));
-	expect(Math.min(...paces)).toBeGreaterThanOrEqual(0);
-	expect(Math.max(...paces.slice(100)) - Math.min(...paces.slice(100, 190))).toBeLessThan(0.02);
-	expect(mixes.at(-1)!.distance).toBeCloseTo(1, 9);
 	// Orbits show before the galaxy is gone.
-	expect(steps(100).some(share => mixAt(share, 1).detail > 0.05 && mixAt(share, 1).backdrop < 0.8)).toBe(true);
+	expect(steps(100).some(share => mixAt(share).detail > 0.05 && mixAt(share).backdrop < 0.8)).toBe(true);
+});
+
+test("the distance falls from light-years to the orbits at an even pace, with one scale for both maps", () => {
+	// 2 light-years and 14 astronomical units.
+	const [start, end] = [126_482, 14];
+	expect(distanceAt(0, start, end)).toBeCloseTo(start, 6);
+	expect(distanceAt(1, start, end)).toBeCloseTo(end, 9);
+	const distances = steps(200).map(share => distanceAt(share, start, end));
+	const paces = distances.slice(1).map((distance, index) => Math.log(distances[index]! / distance));
+	expect(Math.min(...paces)).toBeGreaterThan(0);
+	// Three quarters of the speed is there for all of the way between its ends.
+	const even = Math.log(start / end) / 200;
+	for (const pace of paces.slice(30, 130)) expect(pace / even).toBeCloseTo(4 / 3, 6);
+	expect(paces[0]! / even).toBeLessThan(0.05);
+	expect(paces.at(-1)! / even).toBeLessThan(0.05);
+	// The galaxy camera is just as far from the star.
+	for (const share of [0.2, 0.4, 0.6]) {
+		const away = distanceAt(share, depthOf(camera, star, viewport), 14 / 63_241.077);
+		expect(depthOf(approach(camera, star, share, away, viewport), star, viewport)).toBeCloseTo(Math.max(0.012, away), 9);
+	}
 });
 
 test("the galaxy camera flies to the star without a jump and leaves it where the system will be", () => {
 	const rest = { x: 520, y: 430 };
 	for (const from of [camera, { ...camera, mode: "2d" as const, distance: 12 }, { ...camera, pitch: -50, yaw: 200 }]) {
-		const start = approach(from, star, 0, viewport, rest);
+		const start = approach(from, star, 0, depthOf(from, star, viewport), viewport, rest);
 		for (const key of ["x", "y", "z"] as const) expect(start.target[key]).toBeCloseTo(from.target[key], 6);
-		const places = steps(200).map(share => project(projection(approach(from, star, share, viewport, rest), viewport), star)!);
+		const places = steps(200).map(share => project(projection(approach(from, star, share, distanceAt(share, depthOf(from, star, viewport), 0.0002), viewport, rest), viewport), star)!);
 		places.slice(1).forEach((place, index) => expect(Math.hypot(place.x - places[index]!.x, place.y - places[index]!.y)).toBeLessThan(18));
 		expect(places.at(-1)!.x).toBeCloseTo(rest.x, 3);
 		expect(places.at(-1)!.y).toBeCloseTo(rest.y, 3);

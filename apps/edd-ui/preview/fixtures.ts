@@ -1,7 +1,7 @@
 // Made-up answers for every feed that a page reads. No name, number or place in here is from a real journal.
 import { json } from "../src/http";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
-import { buildPyramid, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
+import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or someone at a server without accounts, which may ask for its token. */
@@ -109,18 +109,47 @@ Object.assign(feeds.imports, {
 const workers = liveFeed([liveWorker({ at: now, capture: capture(-60 + (now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000, [gap((now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000 - 20, 5400, "disconnected")]) })], now);
 
 let pyramid: Pyramid | undefined;
-/** A disc that is bright in the middle, with a bar and two arms. Each system stands for 400, which gives the map its usual brightness. */
+const clusterSize = 128;
+/** A diffuse disk, compact bulge and uneven arms exercise crowded and sparse tiles. */
 const galaxy = () => {
 	if (pyramid) return pyramid;
-	const next = random(4), spread = () => (next() + next() + next() - 1.5) / 1.5;
-	const systems = syntheticGalaxy(150_000).map((entry, index) => {
-		if (index % 12 === 0) return entry;
-		const kind = next(), radius = kind < .2 ? 5500 * Math.sqrt(next()) : Math.min(44_000, -10_500 * Math.log(1 - next() * .985));
-		const turn = kind < .2 ? .6 + spread() * .5 : kind < .72 ? .6 + 2.6 * Math.log(Math.max(1, radius / 4500)) + spread() * .55 : next() * 2 * Math.PI;
-		const angle = turn + (index % 2 ? Math.PI : 0);
-		return { ...entry, x: Math.fround(25 + radius * Math.cos(angle)), y: Math.fround(spread() * (700 + 2600 * Math.exp(-radius / 4000))), z: Math.fround(25_900 + radius * Math.sin(angle)) };
+	const next = random(4);
+	const normal = () => Math.sqrt(-2 * Math.log(1 - next())) * Math.cos(2 * Math.PI * next());
+	const systems = syntheticGalaxy(320_000).map((entry, index) => {
+		if (index % 45 === 0) return entry;
+		const kind = next();
+		const radius = kind < .24 ? Math.abs(normal()) * 2800 : -6500 * Math.log((1 - next()) * (1 - next()));
+		const arm = index % 4;
+		const angle = kind < .54 ? next() * 2 * Math.PI
+			: arm * Math.PI / 2 + 2.9 * Math.log1p(radius / 4800) + .28 * Math.sin(radius / 3000 + arm)
+				+ normal() * (.14 + 1700 / (radius + 1000));
+		return {
+			...entry, x: Math.fround(25 + radius * Math.cos(angle)),
+			y: Math.fround(normal() * (250 + 1100 * Math.exp(-radius / 4000))),
+			z: Math.fround(25_900 + radius * Math.sin(angle)),
+		};
 	});
-	return pyramid = buildPyramid(systems, { leafCap: 512, weight: 400 });
+	pyramid = buildPyramid(systems, { leafCap: 128, weight: clusterSize });
+	pyramid.manifestJson.leaf_cap = 128 * clusterSize;
+	return pyramid;
+};
+
+/** Expand weighted samples only for requested leaves. Every record stays
+ * inside the same parent cell so refinement conserves density and ages. */
+function galaxyTile(key: string) {
+	const data = galaxy(), tile = data.tiles.get(key);
+	if (tile?.kind !== "leaf") return data.bytes.get(key);
+	const next = random(tile.level + tile.x * 101 + tile.z * 10007);
+	const edge = data.manifest.root.edgeLy / 2 ** tile.level / 32;
+	const scatter = (value: number) => (Math.floor(value / edge) + .01 + .98 * next()) * edge;
+	return encodeLeaf(tile, Array.from({ length: tile.count * clusterSize }, (_, n) => {
+		const i = Math.floor(n / clusterSize);
+		return {
+			address: (tile.addresses[i] / BigInt(clusterSize)) * BigInt(clusterSize) + BigInt(n % clusterSize),
+			x: scatter(tile.positions[i * 3]), y: tile.positions[i * 3 + 1], z: scatter(tile.positions[i * 3 + 2]),
+			seenDay: tile.seenDays[i], flags: tile.systemFlags[i],
+		};
+	}));
 };
 
 /** The answer to a request, or undefined if the server has none. */
@@ -154,7 +183,7 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 	});
 	const tile = pathname.match(/^\/v1\/dashboard\/galaxy\/explorer\/tiles\/\d+\/(\d+\/\d+\/\d+)$/);
 	if (tile) {
-		const bytes = galaxy().bytes.get(tile[1]);
+		const bytes = galaxyTile(tile[1]);
 		return bytes && new Response(bytes.slice(0));
 	}
 	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers);
@@ -181,12 +210,18 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number }
+/** `press` is a selector of what to press first. */
+export interface Page { name: string; path: string; as?: Persona; commanders?: number; press?: string }
 
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
 	{ name: "components", path: "/components" },
 	{ name: "galaxy", path: "/explorer" },
+	{ name: "galaxy-3d", path: "/explorer?m=3d" },
+	{ name: "galaxy-user", path: "/explorer", as: "user" },
+	{ name: "galaxy-color", path: "/explorer", press: '[aria-label^="Color by:"]' },
+	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
+	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	{ name: "search", path: "/search" },
 	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },

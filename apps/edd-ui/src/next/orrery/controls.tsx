@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { Menu, MenuItem } from "../ui";
 import type { Engine, Report } from "./engine";
 import { exactTime, fromNow, howLong } from "./facts";
 import { lightSeconds, speeds, type Clock, type Options } from "./settings";
@@ -15,17 +16,34 @@ export function ViewSwitch({ view, setView, noOrrery }: { view: View; setView: (
 	</div>;
 }
 
+const scales = [
+	[false, "To scale", "Every orbit and place at its real distance. Bodies are drawn larger until you are close."],
+	[true, "Compressed", "Moves everything closer together, so that you can see all of it."],
+] as const;
+const marks = [
+	["names", "Names", "Names of the bodies."], ["grid", "Grid", "The plane of reference."], ["stalks", "Stalks", "How far above or below the plane each body is."],
+] as const;
+
+/** The options in a line, and in a menu where there is no room for that. */
 export function ViewOptions({ options, setOptions }: { options: Options; setOptions: Dispatch<SetStateAction<Options>> }) {
 	const set = (change: Partial<Options>) => setOptions(before => ({ ...before, ...change }));
 	return <>
-		<div className="orr-segments" role="group" aria-label="Distances">
-			<button type="button" aria-pressed={!options.compressed} title="Every orbit and place at its real distance. Bodies are drawn larger until you are close" onClick={() => set({ compressed: false })}>To scale</button>
-			<button type="button" aria-pressed={options.compressed} title="Moves everything closer together, so that you can see all of it" onClick={() => set({ compressed: true })}>Compressed</button>
+		<div className="orr-options">
+			<div className="orr-segments" role="group" aria-label="Distances">
+				{scales.map(([compressed, label, title]) =>
+					<button key={label} type="button" aria-pressed={options.compressed === compressed} title={title} onClick={() => set({ compressed })}>{label}</button>)}
+			</div>
+			<div className="orr-toggles" role="group" aria-label="Show">
+				{marks.map(([key, label, title]) => <button key={key} type="button" aria-pressed={options[key]} title={title} onClick={() => set({ [key]: !options[key] })}>{label}</button>)}
+			</div>
 		</div>
-		<div className="orr-toggles" role="group" aria-label="Show">
-			{([["names", "Names", "Names of the bodies"], ["grid", "Grid", "The plane of reference"], ["stalks", "Stalks", "How far above or below the plane each body is"]] as const).map(([key, label, title]) =>
-				<button key={key} type="button" aria-pressed={options[key]} title={title} onClick={() => set({ [key]: !options[key] })}>{label}</button>)}
-		</div>
+		<Menu className="orr-more" icon="sliders-horizontal" label="Options">
+			<div role="group" aria-label="Distances">
+				{scales.map(([compressed, label, note]) => <MenuItem key={label} pressed={options.compressed === compressed} note={note} onClick={() => set({ compressed })}>{label}</MenuItem>)}
+			</div>
+			<h3>Show</h3>
+			{marks.map(([key, label, note]) => <MenuItem key={key} pressed={options[key]} note={key === "names" ? undefined : note} stay onClick={() => set({ [key]: !options[key] })}>{label}</MenuItem>)}
+		</Menu>
 	</>;
 }
 
@@ -35,8 +53,11 @@ const nowMs = 3_000;
 
 export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) {
 	const [clock, setClock] = useState<Clock>(() => ({ time: Date.now(), rate: 1, playing: true }));
-	useEffect(() => listen(({ clock: next }) => setClock(before =>
-		before.playing === next.playing && before.rate === next.rate && Math.abs(before.time - next.time) < 500 ? before : next)), [listen]);
+	const [estimated, setEstimated] = useState(false);
+	useEffect(() => listen(({ clock: next, estimated }) => {
+		setEstimated(estimated);
+		setClock(before => before.playing === next.playing && before.rate === next.rate && Math.abs(before.time - next.time) < 500 ? before : next);
+	}), [listen]);
 	const live = clock.playing && clock.rate === 1 && Math.abs(clock.time - Date.now()) < nowMs;
 	const change = (next: Partial<Clock>) => {
 		engine.setClock(next);
@@ -53,6 +74,7 @@ export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) 
 		<span className="orr-date" data-live={live || undefined} title={exactTime(clock.time)}>
 			{live ? "Where everything is now" : <>{dated.format(clock.time)} <small>{fromNow(clock.time)}</small></>}
 		</span>
+		{estimated && <span className="orr-estimated"><span aria-hidden="true">≈</span><span className="visually-hidden">The sign for approximately</span> marks places estimated from older scans</span>}
 	</div>;
 }
 
@@ -74,7 +96,7 @@ export function ScaleNote({ model, engine, compressed, grid, listen }: { model: 
 		<p>
 			{compressed ? "Distances and sizes are compressed." : real ? "To scale." : "Distances are to scale. Bodies are drawn larger."}
 			{!compressed && grid && cell > 0 && <span className="orr-cell"> Bright grid lines are {lightSeconds(cell)} apart.</span>}
-			{old && <span className="orr-old"> Places are approximate, worked out from scans up to {old} away.</span>}
+			{old && <span className="orr-old"> The scans are up to {old} away from this time.</span>}
 		</p>
 	</div>;
 }

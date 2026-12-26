@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { coverageOf, day, dayNames, daysIn, earlier, headline, lastCutoff, lastDays, piecesOf, windowName } from "../src/next/coverage-days";
+import { coverageAt, coverageOf, day, dayNames, daysIn, earlier, headline, lastCutoff, lastDays, piecesOf, windowName } from "../src/next/coverage-days";
 import type { GenerationBounds, SpanshCoverage } from "../src/next/feeds";
 
 const at = (text: string) => Date.parse(text);
@@ -14,7 +14,7 @@ const chain = (until: string, generations: GenerationBounds[], extra: Partial<No
 });
 const gap = (from: string, until: string) => ({ from: `2026-${from}T21:59:00Z`, until: cutoff(until) });
 const states = (coverage: SpanshCoverage, time = now) => lastDays(coverage, time).map(({ state }) => state);
-const before = (coverage: SpanshCoverage, time = now) => earlier(coverageOf(coverage)!, lastDays(coverage, time)[0].end - day);
+const before = (coverage: SpanshCoverage, time = now) => earlier(coverageAt(coverage, time)!, lastDays(coverage, time)[0].end - day);
 
 test("a full dump covers every day before its end, and later dumps the rest", () => {
 	const coverage = chain("03-19", [dump("full", "03-12"), dump("week", "03-19", "03-12")], { baseline_status: "anchored", continuous_since: cutoff("03-12") });
@@ -53,7 +53,7 @@ test("without a full dump nobody claims the time before the first import", () =>
 	expect(headline(lastDays(month, now))).toBe("The last 30 days are fully covered");
 	expect(before(month)).toEqual({ state: "open", text: "Nothing before Feb 18 is covered. No full import is complete." });
 	const longer = chain("03-19", [dump("month", "03-18", "02-16"), dump("day", "03-19", "03-18")], { continuous_since: cutoff("02-16") });
-	expect(before(longer).text).toBe("Feb 17 is covered too. Nothing before that is covered. No full import is complete.");
+	expect(before(longer).text).toBe("Feb 17 is covered. Nothing before Feb 17 is covered. No full import is complete.");
 	const week = chain("03-19", [dump("full", "02-01", undefined, false), dump("week", "03-19", "03-12")], { continuous_since: cutoff("03-12") });
 	expect(headline(lastDays(week, now))).toBe("23 days are missing: Feb 18 to Mar 12");
 });
@@ -90,4 +90,11 @@ test("days are named by the date on which they end", () => {
 	expect(dayNames(ends("03-03", "03-09", "03-14", "03-15", "03-16"))).toBe("Mar 3, 9 and 14 to 16");
 	expect(dayNames(ends("02-28", "03-01", "03-02"))).toBe("Feb 28 to Mar 2");
 	expect(dayNames(daysIn([[at("2026-03-14T21:59:00Z"), at(cutoff("03-16"))]]))).toBe("Mar 15 and 16");
+});
+
+test("the time before the 30 days does not count as covered up to them when coverage ended earlier", () => {
+	const month = chain("02-10", [dump("month", "02-10", "01-11")]);
+	expect(before(month).text).toBe("Jan 12 to Feb 10 are covered. Feb 11 to Feb 16 are missing. Nothing before Jan 12 is covered. No full import is complete.");
+	const full = chain("02-10", [dump("full", "02-10")], { baseline_status: "anchored" });
+	expect(before(full)).toEqual({ state: "missing", text: "Before Feb 17, 6 days are missing: Feb 11 to 16. The full import covers everything up to Feb 10." });
 });

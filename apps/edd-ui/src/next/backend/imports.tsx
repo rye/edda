@@ -115,7 +115,7 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 	}
 	const hint = unavailable ? "Imports can be requested when the server answers again."
 		: !ready ? "Imports can be requested when the import worker is back."
-		: !dumps.some(may) ? dumps.every(dump => isImported(dump, now)) ? "All three are imported. New dumps come out every day." : "Nothing more can be requested now."
+		: !dumps.some(may) ? dumps.every(dump => isImported(dump, now)) ? "All three are imported. New dumps come out every day." : dumps.every(({ tier }) => effects[tier]?.refused) ? "None of these can continue the coverage. Status has the steps." : "Nothing more can be requested now."
 		: chosen.length ? `${chosen.map(({ tier }) => tierNames[tier]).join(" and ")}${Number.isFinite(size) ? `, ${bytes(size)} to download` : ""}`
 		: "Choose one or more.";
 	return <Panel title="Import the latest dumps" note="Days that are covered already can be imported again. Older data never replaces newer data.">

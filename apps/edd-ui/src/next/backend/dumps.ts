@@ -107,7 +107,7 @@ function failure(tier: Tier, reason?: string | null, effect?: Effect): Pick<Repo
 	if (reason === "gap") {
 		// Without the dates of the dump, a longer one is the best guess.
 		const guess = tier === "month" ? undefined : "month";
-		const now = !effect ? guess ? " Import a longer one." : "" : effect.refused ? text : " It would not now. Try again.";
+		const now = !effect ? guess ? " Import a longer one." : "" : effect.refused ? effect.needs ? text : " Status has the steps for a new start." : " It would not now. Try again.";
 		return { text: `Days between the end of coverage and this dump would have stayed missing, so nothing was imported.${now}`, next: effect ? next : guess };
 	}
 	const cause = failures[reason ?? ""] ?? "It failed, and the cause is not known here. The worker's log has it.";

@@ -221,7 +221,8 @@ export interface Earlier { state: "covered" | "missing" | "open"; text: string }
 /** One sentence for everything before the 30 days. */
 export function earlier(coverage: Coverage, first: number): Earlier {
 	const date = dayName(first + day), { full, start, gaps } = coverage;
-	const days = daysIn(gaps.flatMap(([from, until]): Span[] => from < first - tolerance ? [[from, Math.min(until, first)]] : []));
+	const before = gaps.flatMap(([from, until]): Span[] => from < first - tolerance ? [[from, Math.min(until, first)]] : []);
+	const days = daysIn(before);
 	const lost = days.length ? `${count(days.length)} missing: ${dayNames(days)}` : "";
 	if (full !== undefined) {
 		if (lost) return { state: "missing", text: `Before ${date}, ${lost}. The full import covers everything up to ${dayName(full)}.` };
@@ -229,5 +230,10 @@ export function earlier(coverage: Coverage, first: number): Earlier {
 	}
 	const none = "No full import is complete.";
 	if (start === undefined || start >= first - tolerance) return { state: "open", text: `Nothing before ${start === undefined ? date : dayName(start + day)} is covered. ${none}` };
-	return { state: "open", text: `${windowName(start, first)} is covered too${lost && `, but ${lost}`}. Nothing before that is covered. ${none}` };
+	const last = before.at(-1);
+	// Coverage that ended before the 30 days is not covered up to them.
+	const end = last && last[1] >= first - tolerance ? last[0] : first;
+	const between = daysIn(before.filter(([from]) => from < end));
+	return { state: "open", text: [`${windowName(start, end)} ${end - start > day * 1.5 ? "are" : "is"} covered${between.length ? `, except ${dayNames(between)}` : ""}.`,
+		...end < first ? [`${windowName(end, first)} ${first - end > day * 1.5 ? "are" : "is"} missing.`] : [], `Nothing before ${dayName(start + day)} is covered.`, none].join(" ") };
 }

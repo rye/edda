@@ -104,7 +104,10 @@ const feeds = () => {
 const workers = (scenario: Scenario) => {
 	const at = Date.now(), since = (at - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000;
 	const worker = liveWorker({ at, capture: capture(-60 + since, [gap(since - 20, 5400, "disconnected")]) });
-	return liveFeed([{ ...worker, outcomes: outcomes({ counts: { rejected: scenario === "broken" ? 12 : 0 }, ...scenario !== "broken" && { kinds: outcomes().kinds!.filter(({ classification }) => classification !== "rejected") } }) }], at);
+	const kinds = outcomes().kinds!.filter(({ classification }) => scenario === "broken" || classification !== "rejected").map((kind, index) => ({ ...kind, last_at: new Date(at - index * 3_900_000).toISOString() }));
+	const listener = { ...worker.listener!, endpoint: "tcp://eddn.example:9500", channel_depth_bytes: 2048, channel_byte_limit: 67_108_864, channel_high_water_bytes: 1_048_576, channel_dropped_messages: 0, max_receive_to_durable_ms: 640, last_batch_records: 12 };
+	return liveFeed([{ ...worker, listener, outcomes: outcomes({ counts: { rejected: scenario === "broken" ? 12 : 0 }, kinds,
+		spool: { bytes: 4_300_000_000, quota_bytes: 10_000_000_000, file_bytes: 4_600_000_000, oldest_sequence: 900_000, oldest_at: ago(3) } }) }], at);
 };
 
 let pyramid: Pyramid | undefined;

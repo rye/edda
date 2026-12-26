@@ -57,7 +57,7 @@ test("only rejected messages are marked, and not by color alone", () => {
 	expect(show(outcomes())).toContain("data-warning");
 	expect(show(outcomes({ counts: { rejected: 0 }, kinds: without("rejected") }))).not.toContain("data-warning");
 	// The kinds that need a look come first, and the rest keep the worker's order.
-	const rows = text(show(outcomes())).split("Kept Last seen")[1];
+	const rows = text(show(outcomes()).split("<tbody>")[1]);
 	expect(["Scan", "Not given codexentry/1", "CodexEntry", "Not given commodity/3"].map(name => rows.indexOf(name)).every((at, index, all) => at > (all[index - 1] ?? 0))).toBe(true);
 });
 

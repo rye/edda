@@ -2,7 +2,7 @@ use super::*;
 use crate::{
 	outcomes::{Classification, Entry, tests::entry},
 	reservation::Reservation,
-	spool::{Queue, QueueSummary, Record, initialize},
+	spool::{Limits, Queue, QueueSummary, Record, initialize},
 };
 use serde_json::json;
 
@@ -34,7 +34,7 @@ impl Spool {
 		let dir = tempfile::tempdir().unwrap();
 		initialize(dir.path()).unwrap();
 		Self {
-			queue: Queue::open(dir.path(), quota, 0).unwrap(),
+			queue: Queue::open(dir.path(), Limits::quota(quota)).unwrap(),
 			ledger: Ledger::open(dir.path()).unwrap(),
 			dir,
 		}

@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Crates in which only `src/database.rs` and `src/database/` may use sqlx.
 DATABASE_MODULES = ['edd-accounts', 'edd-galaxy-sync', 'edd-ingest-api']
 
-def run(*args, check=True):
+def run(*args, check=True, env=None):
     print('+ ' + ' '.join(args), flush=True)
-    return subprocess.run(args, cwd=ROOT, check=check)
+    return subprocess.run(args, cwd=ROOT, check=check, env=env)
 
 def boundaries():
     metadata = json.loads(subprocess.check_output(
@@ -63,6 +63,9 @@ def database_module(crate):
 
 def clippy():
     run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
+    # Finds links in documentation that lead nowhere.
+    run('cargo', 'doc', '--workspace', '--no-deps', '--offline',
+        env={**os.environ, 'RUSTDOCFLAGS': '-D warnings'})
 
 def require_nextest():
     version = '0.9.152'

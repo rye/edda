@@ -52,6 +52,15 @@ impl Default for Config {
 }
 
 impl Config {
+	/// What capture may store.
+	#[must_use]
+	pub fn limits(&self) -> spool::Limits {
+		spool::Limits {
+			quota: self.queue_bytes,
+			reserve: self.reserve_bytes,
+		}
+	}
+
 	/// How long to repeat storage operations that fail before giving up.
 	#[must_use]
 	pub fn storage_patience(&self) -> std::time::Duration {

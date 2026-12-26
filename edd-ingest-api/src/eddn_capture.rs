@@ -69,12 +69,8 @@ async fn run_attempt(
 	// that was read and refuses capture ends it.
 	const READING: &str = "reading the capture budget";
 	let mut outage = Outage::new("EDDN capture budget", config.storage_patience());
-	let Config {
-		spool_root,
-		queue_bytes,
-		reserve_bytes,
-		..
-	} = config;
+	let limits = config.limits();
+	let spool_root = config.spool_root;
 	let budget_root = spool_root.clone();
 	let mut seen = 0;
 	listener
@@ -101,7 +97,7 @@ async fn run_attempt(
 					spool_root.join("queue.sqlite").try_exists()?,
 					"initialize the EDDN spool with eddington galaxy init"
 				);
-				Queue::open_locked(lock, queue_bytes, reserve_bytes)
+				Queue::open_locked(lock, limits)
 			},
 			async move || {
 				shutdown
@@ -401,7 +397,7 @@ max_record_bytes = 1024
 		assert!(!status.snapshot().running);
 		assert!(!status.snapshot().connected);
 		assert_eq!(status.snapshot().channel_depth_bytes, 0);
-		Queue::open(&root, 1_048_576, 0)?;
+		Queue::open(&root, edd_eddn::spool::Limits::quota(1_048_576))?;
 		Ok(())
 	}
 

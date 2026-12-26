@@ -254,15 +254,17 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 	let error = worker::run(
 		&root,
 		Some(&fixture.url),
-		false,
-		None,
-		checkpoint::Policy::default(),
-		Some(retention::Policy {
-			age_seconds: retention::DEFAULT_AGE_SECONDS,
-			quota_bytes: 1_000_000,
-		}),
+		worker::Options {
+			once: false,
+			replay_from: None,
+			checkpoints: checkpoint::Policy::default(),
+			retention: Some(retention::Policy {
+				age_seconds: retention::DEFAULT_AGE_SECONDS,
+				quota_bytes: 1_000_000,
+			}),
+			patience: Patience::new(Duration::from_hours(1), std::future::pending()),
+		},
 		&fixture.guard,
-		Patience::new(Duration::from_hours(1), std::future::pending()),
 	)
 	.await
 	.unwrap_err();

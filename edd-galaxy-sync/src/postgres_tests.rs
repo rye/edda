@@ -405,7 +405,7 @@ async fn a_full_budget_stops_capture_and_merging() -> Result<()> {
 	// The budget fills up while capture runs.
 	configure(0)?;
 	let reader = async {
-		let _owned_queue = spool::Queue::open(&root, u64::MAX, 0)?;
+		let _owned_queue = spool::Queue::open(&root, spool::Limits::quota(u64::MAX))?;
 		configure(u64::MAX / 2)?;
 		std::future::pending::<Result<()>>().await
 	};
@@ -457,7 +457,7 @@ async fn every_message_gets_an_outcome_while_others_arrive() -> Result<()> {
 
 	let capture_root = root.clone();
 	let publisher = tokio::task::spawn_blocking(move || -> Result<()> {
-		let mut queue = spool::Queue::open(&capture_root, u64::MAX, 0)?;
+		let mut queue = spool::Queue::open(&capture_root, spool::Limits::quota(u64::MAX))?;
 		for _ in 0..750 {
 			queue.push_batch(&[spool::Record::encode(
 				&typed_tests::envelope("fixture/1", &json!({"StarPos":[0,0,0]})),

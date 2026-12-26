@@ -5,6 +5,7 @@ use crate::{
 	typed_tests::{address, jump, record, serve},
 };
 use clap::Parser;
+use edd_galaxy_store::LoadOptions;
 use edd_test_support::IsolatedPostgres;
 use sqlx::{Connection as _, PgConnection};
 use std::{io::Write, time::SystemTime};
@@ -142,10 +143,12 @@ async fn handoff_then_maintenance_preserves_capture_and_advances_the_chain() -> 
 	let mut db = database.connect().await?;
 	edd_galaxy_store::create_tables(&mut db).await?;
 	let line = record(9, "2026-12-09T21:59:00Z", 1000).to_string();
-	let loaded = edd_galaxy_store::load(&database.options(), line.as_bytes(), 1, 1, None).await?;
+	let loaded =
+		edd_galaxy_store::load(&database.options(), line.as_bytes(), LoadOptions::default())
+			.await?;
 	assert_eq!((loaded.batches, loaded.systems, loaded.rejected), (1, 1, 0));
 	let capture = spool::CaptureLock::acquire(root)?;
-	let mut queue = spool::Queue::open_locked(&capture, u64::MAX, 0)?;
+	let mut queue = spool::Queue::open_locked(&capture, spool::Limits::quota(u64::MAX))?;
 	queue.push_batch(&[spool::Record::encode(
 		&jump(9, "2026-12-10T23:00:00Z", 3000),
 		SystemTime::now(),
@@ -389,7 +392,7 @@ async fn a_replayed_download_must_match_every_saved_batch() -> Result<()> {
 			.to_string()
 			.contains("differs")
 	);
-	edd_galaxy_store::load(&options, &first[..], 1, 1, None)
+	edd_galaxy_store::load(&options, &first[..], LoadOptions::default())
 		.await
 		.unwrap_err();
 	let count: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")

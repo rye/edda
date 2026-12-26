@@ -5,7 +5,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use edd_domain::{DetailTier, HydrationSuggestion, PositionLy};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection, Row};
+use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 pub const MATERIAL_SEARCH_SQL: &str = r"
 WITH near AS MATERIALIZED (
  SELECT system_id,
@@ -82,20 +82,13 @@ pub async fn search_material_query(
 ///
 /// Returns an error if the query or continuation cursor is invalid, the catalog generation
 /// differs from the cursor, or the database read fails.
-#[expect(
-	clippy::too_many_lines,
-	reason = "Generation, result page, coverage and optional plan share the same read snapshot"
-)]
 pub async fn search_material_page(
 	db: &mut PgConnection,
 	request: &MaterialQuery,
 	explain: bool,
 ) -> Result<MaterialPage> {
 	let request = request.normalized()?;
-	let center = request.center;
-	let radius = request.radius_ly;
-	let material = &request.material;
-	let limit = request.limit;
+	let limit = request.limit as usize;
 	let fingerprint = request.fingerprint()?;
 	let cursor = request
 		.cursor
@@ -103,22 +96,13 @@ pub async fn search_material_page(
 		.map(|c| Cursor::decode(c, &request, &fingerprint))
 		.transpose()?;
 	let suggestion = HydrationSuggestion {
-		center,
-		radius_ly: radius,
+		center: request.center,
+		radius_ly: request.radius_ly,
 		tier: DetailTier::BodyMaterials,
 		query_fingerprint: fingerprint.clone(),
 	};
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
-	let mut tx = db.begin().await?;
-	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-		.execute(&mut *tx)
-		.await?;
-	sqlx::query("SET LOCAL statement_timeout='5s'")
-		.execute(&mut *tx)
-		.await?;
-	sqlx::query("SET LOCAL TIME ZONE 'UTC'")
-		.execute(&mut *tx)
-		.await?;
+	let mut tx = begin_read(db).await?;
 	let generation: i64 =
 		sqlx::query_scalar("SELECT generation FROM edda_catalog.catalog_state WHERE singleton")
 			.fetch_one(&mut *tx)
@@ -155,8 +139,8 @@ pub async fn search_material_page(
 			source_sha256: r.get("source_sha256"),
 		})
 		.collect::<Vec<_>>();
-	let has_more = results.len() > limit as usize;
-	results.truncate(limit as usize);
+	let has_more = results.len() > limit;
+	results.truncate(limit);
 	let next_cursor = if has_more {
 		results
 			.last()
@@ -165,13 +149,68 @@ pub async fn search_material_page(
 	} else {
 		None
 	};
-	let systems: i64 =
-		sqlx::query_scalar("SELECT count(DISTINCT system_id) FROM edda_catalog.system_source")
+	let coverage = coverage(&mut tx, &request, results.is_empty()).await?;
+	let mut output = MaterialPage {
+		center_ly: request.center,
+		radius_ly: request.radius_ly,
+		material: request.material.clone(),
+		filters: request.filters.clone(),
+		catalog_generation: generation,
+		results,
+		limit: request.limit,
+		has_more,
+		next_cursor,
+		sort: [
+			"distance_ly ascending",
+			"material_percent descending",
+			"system_address ascending",
+			"game_body_id ascending",
+		]
+		.map(str::to_owned)
+		.to_vec(),
+		hydration_suggestion: suggestion,
+		coverage,
+		interpretation:
+			"planetary composition candidates; no confirmed farming-site or yield claim".into(),
+		query_plan: None,
+	};
+	if explain {
+		let explain_sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {MATERIAL_SEARCH_SQL}");
+		let row = bind_material_query(sqlx::AssertSqlSafe(explain_sql), &request, cursor.as_ref())
 			.fetch_one(&mut *tx)
 			.await?;
-	let artifacts: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.source_artifact")
-		.fetch_one(&mut *tx)
+		let plan: sqlx::types::Json<Value> = row.get(0);
+		output.query_plan = Some(plan.0);
+	}
+	tx.commit().await?;
+	Ok(output)
+}
+
+/// Every read of a page sees the same catalog.
+async fn begin_read(db: &mut PgConnection) -> Result<Transaction<'_, Postgres>> {
+	let mut tx = db.begin().await?;
+	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+		.execute(&mut *tx)
 		.await?;
+	sqlx::query("SET LOCAL statement_timeout='5s'")
+		.execute(&mut *tx)
+		.await?;
+	sqlx::query("SET LOCAL TIME ZONE 'UTC'")
+		.execute(&mut *tx)
+		.await?;
+	Ok(tx)
+}
+
+/// Retained systems within the radius.
+struct Nearby {
+	systems: i64,
+	with_bodies: i64,
+	/// How many of them each source covers, by detail tier.
+	tiers: Vec<Value>,
+	has_evicted_materials: bool,
+}
+
+async fn nearby(db: &mut PgConnection, request: &MaterialQuery) -> Result<Nearby> {
 	let retained = sqlx::query(r"
 SELECT count(*) AS systems,
        count(*) FILTER (WHERE EXISTS(
@@ -184,15 +223,22 @@ SELECT count(*) AS systems,
 FROM edda_catalog.system_positions p
 WHERE public.cube(ARRAY[x_ly,y_ly,z_ly]) <@ public.cube_enlarge(public.cube(ARRAY[$1::float8,$2::float8,$3::float8]),$4::float8,3)
   AND public.cube(ARRAY[x_ly,y_ly,z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) <= $4::float8
-").bind(center.x).bind(center.y).bind(center.z).bind(radius).fetch_one(&mut *tx).await?;
-	let nearby_systems: i64 = retained.get("systems");
-	let nearby_body_systems: i64 = retained.get("systems_with_body_observations");
+").bind(request.center.x).bind(request.center.y).bind(request.center.z).bind(request.radius_ly).fetch_one(&mut *db).await?;
 	let tier_rows=sqlx::query("SELECT a.provider,c.tier,c.status,count(*) AS source_systems FROM edda_catalog.source_system_coverage c JOIN edda_catalog.source_artifact a USING(artifact_key) JOIN edda_catalog.system_positions p ON p.system_id=c.system_id WHERE public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <@ public.cube_enlarge(public.cube(ARRAY[$1::float8,$2::float8,$3::float8]),$4::float8,3) AND public.cube(ARRAY[p.x_ly,p.y_ly,p.z_ly]) <-> public.cube(ARRAY[$1::float8,$2::float8,$3::float8]) <= $4::float8 GROUP BY a.provider,c.tier,c.status ORDER BY a.provider,c.tier,c.status")
-        .bind(center.x).bind(center.y).bind(center.z).bind(radius).fetch_all(&mut *tx).await?;
-	let material_evicted = tier_rows.iter().any(|r| {
+        .bind(request.center.x).bind(request.center.y).bind(request.center.z).bind(request.radius_ly).fetch_all(&mut *db).await?;
+	let has_evicted_materials = tier_rows.iter().any(|r| {
 		r.get::<String, _>("tier") == "body_materials" && r.get::<String, _>("status") == "evicted"
 	});
-	let tier_statuses=tier_rows.into_iter().map(|r|json!({"provider":r.get::<String,_>("provider"),"tier":r.get::<String,_>("tier"),"status":r.get::<String,_>("status"),"source_systems":r.get::<i64,_>("source_systems")})).collect::<Vec<_>>();
+	let tiers = tier_rows.into_iter().map(|r|json!({"provider":r.get::<String,_>("provider"),"tier":r.get::<String,_>("tier"),"status":r.get::<String,_>("status"),"source_systems":r.get::<i64,_>("source_systems")})).collect::<Vec<_>>();
+	Ok(Nearby {
+		systems: retained.get("systems"),
+		with_bodies: retained.get("systems_with_body_observations"),
+		tiers,
+		has_evicted_materials,
+	})
+}
+
+async fn source_artifacts(db: &mut PgConnection) -> Result<Vec<Value>> {
 	// Report declared extraction scopes alongside actually retained rows. These
 	// small samples never establish complete geographic/body coverage.
 	let source_rows = sqlx::query(r"
@@ -205,8 +251,8 @@ SELECT a.artifact_key,a.provider,a.source_sha256,a.imported_at::text AS imported
        (SELECT min(observed_at)::text FROM edda_catalog.body_observation o WHERE o.artifact_key=a.artifact_key) AS earliest_body_observed_at,
        (SELECT max(observed_at)::text FROM edda_catalog.body_observation o WHERE o.artifact_key=a.artifact_key) AS latest_body_observed_at
 FROM edda_catalog.source_artifact a ORDER BY a.imported_at DESC,a.artifact_key LIMIT 50
-").fetch_all(&mut *tx).await?;
-	let sources = source_rows
+").fetch_all(&mut *db).await?;
+	Ok(source_rows
 		.into_iter()
 		.map(|row| {
 			json!({
@@ -224,44 +270,54 @@ FROM edda_catalog.source_artifact a ORDER BY a.imported_at DESC,a.artifact_key L
 				"latest_body_observed_at":row.get::<Option<String>,_>("latest_body_observed_at"),
 			})
 		})
-		.collect::<Vec<_>>();
-	let empty_reason = if !results.is_empty() {
+		.collect())
+}
+
+async fn coverage(
+	db: &mut PgConnection,
+	request: &MaterialQuery,
+	is_empty: bool,
+) -> Result<MaterialCoverage> {
+	let systems: i64 =
+		sqlx::query_scalar("SELECT count(DISTINCT system_id) FROM edda_catalog.system_source")
+			.fetch_one(&mut *db)
+			.await?;
+	let artifacts: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.source_artifact")
+		.fetch_one(&mut *db)
+		.await?;
+	let nearby = nearby(db, request).await?;
+	let empty_result_reason = if !is_empty {
 		None
-	} else if cursor.is_some() {
+	} else if request.cursor.is_some() {
 		Some("no_more_retained_matches")
-	} else if nearby_systems == 0 {
+	} else if nearby.systems == 0 {
 		Some("no_retained_systems_in_radius")
-	} else if nearby_body_systems == 0 {
+	} else if nearby.with_bodies == 0 {
 		Some("no_retained_body_observations_in_radius")
-	} else if material_evicted {
+	} else if nearby.has_evicted_materials {
 		Some("no_retained_match_with_evicted_material_detail")
 	} else {
 		Some("no_matching_retained_material_bodies")
 	};
-	let mut output = MaterialPage {
- center_ly:center,radius_ly:radius,material:material.clone(),filters:request.filters.clone(),catalog_generation:generation,results,limit,has_more,next_cursor,
- sort:["distance_ly ascending","material_percent descending","system_address ascending","game_body_id ascending"].map(str::to_owned).to_vec(),
- hydration_suggestion:suggestion,
- coverage:MaterialCoverage {status:"partial".into(),catalog_systems_with_source_data:systems,catalog_source_artifacts:artifacts,source_tier_statuses:tier_statuses,nearby_retained_systems:nearby_systems,nearby_systems_with_body_observations:nearby_body_systems,source_artifacts:sources,source_artifacts_truncated:artifacts>50,empty_result_reason:empty_reason.map(str::to_owned),reason:"partial retained public catalog; retained rows and declared source extraction scopes do not establish complete geographic coverage; empty results do not establish absence".into()},
- interpretation:"planetary composition candidates; no confirmed farming-site or yield claim".into(),query_plan:None
- };
-	if explain {
-		let explain_sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {MATERIAL_SEARCH_SQL}");
-		let row = bind_material_query(sqlx::AssertSqlSafe(explain_sql), &request, cursor.as_ref())
-			.fetch_one(&mut *tx)
-			.await?;
-		let plan: sqlx::types::Json<Value> = row.get(0);
-		output.query_plan = Some(plan.0);
-	}
-	tx.commit().await?;
-	Ok(output)
+	Ok(MaterialCoverage {
+		status: "partial".into(),
+		catalog_systems_with_source_data: systems,
+		catalog_source_artifacts: artifacts,
+		source_tier_statuses: nearby.tiers,
+		nearby_retained_systems: nearby.systems,
+		nearby_systems_with_body_observations: nearby.with_bodies,
+		source_artifacts: source_artifacts(db).await?,
+		source_artifacts_truncated: artifacts > 50,
+		empty_result_reason: empty_result_reason.map(str::to_owned),
+		reason: "partial retained public catalog; retained rows and declared source extraction scopes do not establish complete geographic coverage; empty results do not establish absence".into(),
+	})
 }
 
 fn bind_material_query<'q>(
 	sql: impl sqlx::SqlSafeStr,
 	request: &'q MaterialQuery,
 	cursor: Option<&'q Cursor>,
-) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
+) -> sqlx::query::Query<'q, Postgres, sqlx::postgres::PgArguments> {
 	sqlx::query(sql)
 		.bind(request.center.x)
 		.bind(request.center.y)

@@ -5,7 +5,7 @@
 //! may be deleted only if it is acknowledged, old enough, inside a recorded
 //! ledger range and not held. Anything that cannot be proven handled stays.
 //!
-//! Every deletion goes through [`crate::writer`], which keeps storage syncs out
+//! Every deletion goes through the `writer` module, which keeps storage syncs out
 //! of the write lock that capture needs. Rows are selected, and their pages
 //! read, before a transaction starts; the transaction only deletes by primary key, in batches sized by how
 //! long the last one held the lock.
@@ -32,7 +32,7 @@ use std::{
 pub const LOCK: &str = "retention.lock";
 /// Handled messages older than this are deleted whatever the usage.
 pub const DEFAULT_AGE_SECONDS: u64 = 86_400;
-/// Younger handled messages are kept unless usage passes [`EMERGENCY`].
+/// Younger handled messages are kept unless usage passes `EMERGENCY`.
 pub const MIN_AGE_SECONDS: u64 = 3_600;
 
 // Percentages of the capture quota.
@@ -45,7 +45,7 @@ const LOW: u64 = 40;
 const EMERGENCY: u64 = 85;
 /// Handled history kept on top of messages that cannot be deleted.
 const MARGIN: u64 = 10;
-/// The raised low mark never exceeds this, leaving room below [`EMERGENCY`].
+/// The raised low mark never exceeds this, leaving room below `EMERGENCY`.
 const MAX_LOW: u64 = 75;
 
 /// How long one deletion may hold the write lock before its batch shrinks.

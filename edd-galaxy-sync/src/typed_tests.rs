@@ -119,7 +119,7 @@ impl Fixture {
 	}
 
 	pub(crate) fn push(&self, message: &Value) -> Result<()> {
-		let mut queue = spool::Queue::open(self.root(), u64::MAX, 0)?;
+		let mut queue = spool::Queue::open(self.root(), spool::Limits::quota(u64::MAX))?;
 		queue.push_batch(&[spool::Record::encode(message, SystemTime::now())?])?;
 		Ok(())
 	}
@@ -133,12 +133,14 @@ impl Fixture {
 		Box::pin(worker::run(
 			self.root(),
 			Some(&self.url),
-			true,
-			replay,
-			checkpoint::Policy::default(),
-			None,
+			worker::Options {
+				once: true,
+				replay_from: replay,
+				checkpoints: checkpoint::Policy::default(),
+				retention: None,
+				patience,
+			},
 			&self.guard,
-			patience,
 		))
 		.await
 	}
@@ -210,7 +212,7 @@ impl Fixture {
 			&self.guard,
 			std::future::pending(),
 		);
-		Ok(run.await?.0)
+		Ok(run.await?.report())
 	}
 
 	pub(crate) async fn population(&mut self, number: u64) -> Result<i64> {

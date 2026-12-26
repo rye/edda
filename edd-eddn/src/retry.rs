@@ -4,7 +4,7 @@
 //! and a file operation can be interrupted, time out or hit a busy device. A
 //! refused permission may pass too, for example on a network volume or after
 //! someone corrects it, but not if this process lost its own executable
-//! ([`crate::executable`]).
+//! (the `executable` module).
 //!
 //! Callers decide what to repeat: each operation must be safe to repeat after a
 //! failure whose effect is unknown, so shared helpers never retry.

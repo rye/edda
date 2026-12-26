@@ -222,7 +222,7 @@ impl Connections {
 	}
 
 	/// Check once a second. Completes when a lock cannot be released or
-	/// [`Self::end_if_refused_for_good`] found that only a restart helps, so that
+	/// `end_if_refused_for_good` found that only a restart helps, so that
 	/// the process can exit whatever its other threads are doing.
 	///
 	/// The caller must not be in the middle of [`Self::read`].
@@ -259,7 +259,7 @@ mod tests {
 		locks::tests::{Other, refuse_unlocks},
 		outcomes::{Classification, tests::entry},
 		retention::{Policy, Retention},
-		spool::{self, Queue, Record},
+		spool::{self, Limits, Queue, Record},
 		storage,
 	};
 	use serde_json::json;
@@ -272,7 +272,7 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let root = d.path();
 		spool::initialize(root)?;
-		let mut queue = Queue::open(root, u64::MAX, 0)?;
+		let mut queue = Queue::open(root, Limits::quota(u64::MAX))?;
 		let old = SystemTime::now() - Duration::from_secs(2 * DAY);
 		let records = (1..=10)
 			.map(|n| Record::encode(&json!({"n": n}), old))

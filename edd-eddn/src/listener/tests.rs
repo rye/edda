@@ -1,7 +1,7 @@
 use super::{handoff::Input, processor::BATCH_RECORDS, receiver::receive_one, *};
 use crate::{
 	retry::Gate,
-	spool::{self, Queue, Record},
+	spool::{self, Limits, Queue, Record},
 	storage::atomic,
 };
 use flate2::{Compression, write::ZlibEncoder};
@@ -117,7 +117,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			} else {
 				1_000_000
 			};
-			Queue::open_locked(lock, max, 0)
+			Queue::open_locked(lock, Limits::quota(max))
 		},
 		move |mut inbox| async move {
 			let _ = online.send(Arc::clone(&inbox.shared));
@@ -276,7 +276,7 @@ fn restart_after_queue_cleanup_uses_reported_durable_time() -> Result<()> {
 		&root.join("listener.json"),
 		&json!({"last_durable_at": durable}),
 	)?;
-	let queue = Queue::open(root, 10_000, 0)?;
+	let queue = Queue::open(root, Limits::quota(10_000))?;
 	let mut processor = Processor::new(root, "synthetic", 0, 64, 1024);
 	processor.record_start(&queue)?;
 	let event: serde_json::Value = serde_json::from_str(
@@ -358,13 +358,13 @@ async fn lock_contender_leaves_owner_events_unchanged() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let root = dir.path();
 	spool::initialize(root)?;
-	let _owner = Queue::open(root, 1_000_000, 0)?;
+	let _owner = Queue::open(root, Limits::quota(1_000_000))?;
 	EventLog::new(root, Gate::default()).record("capture_start", "fixture owner");
 	let path = root.join("capture-events.jsonl");
 	let before = std::fs::read(&path)?;
 	let error = capture(
 		Processor::new(root, "synthetic", 0, 1024, 8192),
-		|lock| Queue::open_locked(lock, 1_000_000, 0),
+		|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
 		|_| async { unreachable!("a contender must not connect") },
 		std::future::pending,
 		|_| async { unreachable!("a contender must not reach admission") },
@@ -405,7 +405,7 @@ async fn host_monitor_panic_stops_the_processor_and_releases_the_spool() -> Resu
 			monitor()
 		})
 		.run(
-			|lock| Queue::open_locked(lock, 1_000_000, 0),
+			|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
 			async || std::future::pending().await,
 		);
 	let error = tokio::time::timeout(Duration::from_secs(15), run)
@@ -441,7 +441,7 @@ async fn capture_records_frame_arriving_after_input_closes() -> Result<()> {
 	};
 	let _ = capture(
 		Processor::new(root, "synthetic", 0, 1024, 8192),
-		|lock| Queue::open_locked(lock, 1_000_000, 0),
+		|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
 		|mut inbox| async move {
 			inbox.shared.close(None);
 			inbox.enqueue(wire(1)?.into(), SystemTime::now(), Instant::now())
@@ -453,7 +453,7 @@ async fn capture_records_frame_arriving_after_input_closes() -> Result<()> {
 	.await;
 	capture(
 		Processor::new(root, "synthetic", 0, 1024, 8192),
-		|lock| Queue::open_locked(lock, 1_000_000, 0),
+		|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
 		|_| async { Ok(()) },
 		std::future::pending,
 		admit_capture,
@@ -592,7 +592,7 @@ async fn oversized_input_preserves_the_rejected_prefix() -> Result<()> {
 	let reconnect_at = connected_at + chrono::Duration::seconds(5);
 	capture(
 		Processor::new(root, "synthetic", 0, 64, 1024),
-		|lock| Queue::open_locked(lock, 1_000_000, 0),
+		|lock| Queue::open_locked(lock, Limits::quota(1_000_000)),
 		move |mut inbox| async move {
 			inbox.transition(connected_at, None)?;
 			inbox.enqueue(vec![42u8; 2048].into(), connected_at.into(), Instant::now())?;
@@ -640,7 +640,7 @@ async fn pub_burst_is_durable_and_ordered() -> Result<()> {
 	let worker_shared = Arc::clone(&shared);
 	let path = root.to_owned();
 	let worker = tokio::task::spawn_blocking(move || {
-		let queue = Queue::open(&path, 1_000_000, 0)?;
+		let queue = Queue::open(&path, Limits::quota(1_000_000))?;
 		Processor::new(&path, "loopback", 0, 1024, 8 * 1024 * 1024).run(
 			queue,
 			incoming,
@@ -677,7 +677,7 @@ async fn blocked_sqlite_sink_reports_receive_overflow() -> Result<()> {
 	let root = dir.path();
 	spool::initialize(root)?;
 	let (mut pub_socket, mut sub_socket) = connected_pair().await?;
-	let queue = Queue::open(root, 1_000_000, 0)?;
+	let queue = Queue::open(root, Limits::quota(1_000_000))?;
 	queue.set_busy_handler(|_| {
 		BUSY.store(true, Relaxed);
 		while !RELEASE.load(Relaxed) {

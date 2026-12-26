@@ -217,7 +217,7 @@ impl Index {
 #[cfg(test)]
 pub(crate) mod tests {
 	use super::*;
-	use crate::spool::{self, Queue, Record};
+	use crate::spool::{self, Limits, Queue, Record};
 	use rusqlite::{Connection, ffi};
 	use std::{
 		ffi::{c_int, c_void},
@@ -355,7 +355,7 @@ pub(crate) mod tests {
 		for command in std::io::stdin().lines() {
 			let result = match command?.as_str() {
 				"insert" => (|| {
-					let mut queue = Queue::open(&root, u64::MAX / 2, 0)?
+					let mut queue = Queue::open(&root, Limits::quota(u64::MAX / 2))?
 						.with_faults(crate::retry::Gate::default(), Duration::from_millis(100))?;
 					let record =
 						Record::encode(&serde_json::json!({}), std::time::SystemTime::now())?;

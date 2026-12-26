@@ -1,4 +1,4 @@
-use super::{Doubt, Queue};
+use super::{Doubt, Limits, Queue};
 use crate::{
 	locks::tests::{Other, refuse_unlocks},
 	retry::{self, Gate, QuotaReached, Step},
@@ -21,7 +21,7 @@ use std::{
 fn retained_pages_skip_deleted_sequences_and_stay_in_range() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	initialize(dir.path())?;
-	let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+	let mut queue = Queue::open(dir.path(), Limits::quota(1_000_000))?;
 	for n in 1..=6 {
 		queue.push(&json!({ "n": n }))?;
 	}
@@ -51,7 +51,7 @@ fn rejected_batch_leaves_sequence_and_quota_unchanged() -> Result<()> {
 		Record::encode(&json!({"n": 1}), UNIX_EPOCH)?,
 		Record::encode(&json!({"n": 2}), UNIX_EPOCH)?,
 	];
-	let mut queue = Queue::open(root, records[0].payload_len() as u64, 0)?;
+	let mut queue = Queue::open(root, Limits::quota(records[0].payload_len() as u64))?;
 	let reader = Reader::open(root)?;
 	queue.push_batch(&records).unwrap_err();
 	assert_eq!(reader.latest()?, 0);
@@ -77,8 +77,8 @@ fn doubtful(root: &Path, records: &[Record]) -> Result<Queue> {
 		}
 		Ok(())
 	});
-	let mut queue =
-		Queue::open(root, 1_000_000, 0)?.with_faults(gate, Duration::from_millis(50))?;
+	let mut queue = Queue::open(root, Limits::quota(1_000_000))?
+		.with_faults(gate, Duration::from_millis(50))?;
 	let error = queue.push_batch(records).unwrap_err();
 	assert!(retry::is_transient(&error), "{error:#}");
 	Ok(queue)
@@ -168,8 +168,8 @@ fn a_failed_commit_that_returns_with_the_wal_is_not_repeated() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let root = dir.path();
 	initialize(root)?;
-	let mut queue =
-		Queue::open(root, 1_000_000, 0)?.with_faults(Gate::default(), Duration::from_millis(50))?;
+	let mut queue = Queue::open(root, Limits::quota(1_000_000))?
+		.with_faults(Gate::default(), Duration::from_millis(50))?;
 	queue.push_batch(&batch(1..=2)?)?;
 	// A worker that has the queue open keeps the WAL from being recovered.
 	let mut worker = Other::start(root);
@@ -197,7 +197,7 @@ fn a_lock_sqlite_failed_to_release_ends_with_the_write() -> Result<()> {
 	let d = tempfile::tempdir()?;
 	let root = d.path();
 	initialize(root)?;
-	let mut queue = Queue::open(root, 100, 0)?;
+	let mut queue = Queue::open(root, Limits::quota(100))?;
 	let mut other = Other::start(root);
 	let mut worker_can_write = || {
 		other.begin();
@@ -224,8 +224,8 @@ fn capture_recovers_once_no_other_connection_keeps_a_lock_alive() -> Result<()> 
 	let d = tempfile::tempdir()?;
 	let root = d.path();
 	initialize(root)?;
-	let mut queue =
-		Queue::open(root, 100, 0)?.with_faults(Gate::default(), Duration::from_millis(50))?;
+	let mut queue = Queue::open(root, Limits::quota(100))?
+		.with_faults(Gate::default(), Duration::from_millis(50))?;
 	queue.push(&json!(1))?;
 	let reader = Reader::open(root)?;
 	reader.latest()?;
@@ -245,7 +245,7 @@ fn a_failure_after_confirming_a_commit_leaves_it_in_doubt() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	initialize(dir.path())?;
 	let records = batch(1..=3)?;
-	let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+	let mut queue = Queue::open(dir.path(), Limits::quota(1_000_000))?;
 	queue.push_batch(&records)?;
 	queue.doubt = Some(Doubt {
 		first: 1,
@@ -267,7 +267,7 @@ fn a_failure_after_confirming_a_commit_leaves_it_in_doubt() -> Result<()> {
 fn confirming_a_commit_always_writes_and_syncs_the_wal() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	initialize(dir.path())?;
-	let mut queue = Queue::open(dir.path(), 1_000_000, 0)?;
+	let mut queue = Queue::open(dir.path(), Limits::quota(1_000_000))?;
 	queue.push_batch(&batch(1..=1)?)?;
 	let wal = || Ok::<_, anyhow::Error>(dir.path().join("queue.sqlite-wal").metadata()?.len());
 	for _ in 0..3 {

@@ -23,8 +23,8 @@ pub(crate) async fn guarded_listen(url: Option<String>, config: edd_eddn::Config
 		)
 		.await?;
 	let open = {
-		let (max, reserve) = (config.queue_bytes, config.reserve_bytes);
-		move |lock: &spool::CaptureLock| spool::Queue::open_locked(lock, max, reserve)
+		let limits = config.limits();
+		move |lock: &spool::CaptureLock| spool::Queue::open_locked(lock, limits)
 	};
 	edd_eddn::Listener::new(config)?
 		.with_admission(move |admit| async move {

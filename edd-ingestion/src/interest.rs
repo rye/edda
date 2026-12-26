@@ -10,7 +10,7 @@ use sqlx::{Connection, PgConnection, Row, types::Json};
 pub struct InterestReceipt {
 	pub job_id: String,
 	pub work_state: String,
-	/// The highest priority of all current demand for the job.
+	/// The highest priority that anyone asked for. It no longer changes once the job runs.
 	pub priority: u32,
 }
 

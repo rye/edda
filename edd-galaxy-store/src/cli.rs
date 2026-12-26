@@ -1,7 +1,7 @@
 //! Sets up and fills the `galaxy` schema. docs/design/GALAXY-STORAGE.md explains
 //! it, and `DATABASE_URL` says which database it is in.
 use crate::{
-	DAYS_KEPT, Disk, Writer, Written, create_tables, dump_lines, fill_values,
+	DAYS_KEPT, Disk, LoadOptions, Writer, Written, create_tables, dump_lines, fill_values,
 	finish::{APPLICATION, finish},
 	install, load, thin_history,
 };
@@ -82,7 +82,12 @@ pub async fn run_cli(input: Vec<std::ffi::OsString>) -> Result<()> {
 			create_tables(&mut db).await?;
 			let input = BufReader::with_capacity(1 << 20, std::io::stdin());
 			let disk = Disk::find(&mut db, RESERVE).await?;
-			let loaded = load(&options, input, workers, every, disk.as_ref()).await?;
+			let how = LoadOptions {
+				workers,
+				every,
+				disk: disk.as_ref(),
+			};
+			let loaded = load(&options, input, how).await?;
 			println!("{loaded:?}");
 			if every <= 1 && loaded.rejected == 0 {
 				eprintln!(

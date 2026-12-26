@@ -1,6 +1,6 @@
 //! The EDDN worker: projects the messages of the spool and acknowledges them.
 use crate::{
-	budget, checkpoint, database, eddn_outcomes, eddn_status,
+	budget, checkpoint, eddn_outcomes, eddn_status,
 	guard::ResourceGuard,
 	patience::{self, Patience},
 	projection::{self, Projected, Projection},
@@ -66,77 +66,267 @@ const READING: &str = "reading the spool";
 
 const BUDGET: &str = "checking the storage budget";
 
-/// Everything a worker holds once it may project.
-struct Started {
+/// The pause before a look for new messages.
+const IDLE: Duration = Duration::from_secs(1);
+
+/// How one worker run starts, saves its progress and ends.
+pub(crate) struct Options {
+	/// End once everything captured so far is merged.
+	pub(crate) once: bool,
+	/// Go back to this message first.
+	pub(crate) replay_from: Option<u64>,
+	pub(crate) checkpoints: checkpoint::Policy,
+	/// Delete handled messages meanwhile.
+	pub(crate) retention: Option<retention::Policy>,
+	pub(crate) patience: Patience,
+}
+
+/// A worker that holds the lock on the spool.
+struct Worker<'a> {
+	guard: &'a ResourceGuard,
 	limit: StorageLimit,
-	intake: String,
+	queue: patience::Queue,
+	patience: Patience,
 	projection: Projection,
 	budget: budget::Monitor,
-	ack: u64,
+	quarantine: edd_eddn::Quarantine,
+	/// Every message up to here is merged, although a crash can repeat those
+	/// after the last checkpoint.
+	merged: u64,
 	checkpoint: checkpoint::Worker,
+	status: eddn_status::Publisher,
+	outcomes: eddn_outcomes::Outcomes,
+	retention: Option<retention::Running>,
 	_lock: fs::File,
 }
 
-async fn start_worker(
-	url: Option<&str>,
-	replay: Option<u64>,
-	policy: checkpoint::Policy,
-	connections: &edd_eddn::Connections,
-	guard: &ResourceGuard,
+#[derive(PartialEq, Eq)]
+enum Merge {
+	Complete,
+	Interrupted,
+}
+
+impl<'a> Worker<'a> {
+	async fn start(
+		connections: &edd_eddn::Connections,
+		url: Option<&str>,
+		options: Options,
+		guard: &'a ResourceGuard,
+	) -> Result<Self> {
+		let Options {
+			replay_from,
+			checkpoints,
+			retention,
+			mut patience,
+			..
+		} = options;
+		let root = connections.root();
+		let queue = patience::Queue::new(connections, patience.gate.clone());
+		let (limit, scope, held_lock) = patience
+			.run("starting on the spool", async || {
+				ensure!(spool::exists(root)?, "run init first");
+				let limit = StorageLimit::load(root)?;
+				guard.check(&limit)?;
+				let scope = scope::Scope::load(root)?;
+				let locked = lock(root, "worker.lock").map_err(held)?;
+				queue.read(|_| Ok(()))?;
+				Ok((limit, scope, locked))
+			})
+			.await?;
+		let intake = scope.intake();
+		let mut projection = Projection::open(url).await?;
+		let position = projection.position().await?;
+		let mut budget = patience
+			.run(BUDGET, async || budget::Monitor::load(root))
+			.await?;
+		patience
+			.run(BUDGET, async || budget.check(projection.connection()).await)
+			.await?;
+		let (merged, checkpoint) = patience
+			.run("reading the ACK", async || {
+				let ack = starting_ack(root, &queue, position, replay_from)?;
+				let checkpoint = checkpoint::Worker::open(root, intake.clone(), ack, checkpoints)?;
+				Ok((ack, checkpoint))
+			})
+			.await?;
+		let quota = retention.map(|policy| policy.quota_bytes);
+		// The worker lock is held and the ACK is where projection starts.
+		let retention = retention
+			.map(|policy| retention::Retention::sharing(connections, policy).spawn())
+			.transpose()?;
+		Ok(Self {
+			guard,
+			limit,
+			queue,
+			projection,
+			budget,
+			quarantine: edd_eddn::Quarantine::sharing(connections),
+			merged,
+			checkpoint: checkpoint
+				.with_gate(patience.gate.clone())
+				.closing(connections),
+			patience,
+			status: eddn_status::Publisher::new(root, intake),
+			outcomes: eddn_outcomes::Outcomes::new(root, quota),
+			retention,
+			_lock: held_lock,
+		})
+	}
+
+	/// The last captured message.
+	async fn latest(&mut self) -> Result<u64> {
+		self.patience
+			.run(READING, async || {
+				self.guard.check(&self.limit)?;
+				self.queue.latest()
+			})
+			.await
+	}
+
+	async fn merge_through(&mut self, through: u64) -> Result<Merge> {
+		while self.merged < through {
+			self.revive_retention()?;
+			tokio::select! {
+				biased;
+				() = self.patience.interrupted() => return Ok(Merge::Interrupted),
+				() = std::future::ready(()) => {}
+			}
+			let next = self
+				.merged
+				.checked_add(1)
+				.context("queue sequence overflow")?;
+			let page = self
+				.patience
+				.run(READING, async || {
+					self.queue.read(|queue| next_page(queue, next, through))
+				})
+				.await?;
+			if page.is_empty() {
+				self.skip_deleted(next, through).await?;
+				self.save_if_due().await?;
+			} else {
+				self.merge_page(&page).await?;
+				self.save_if_due().await?;
+				self.show_status().await;
+			}
+		}
+		Ok(Merge::Complete)
+	}
+
+	/// Pass over handled messages that were deleted, from `next` on.
+	async fn skip_deleted(&mut self, next: u64, through: u64) -> Result<()> {
+		self.merged = self
+			.patience
+			.run(READING, async || {
+				let retained = self
+					.queue
+					.read(|queue| queue.next_retained(next..=through))?;
+				self.checkpoint.skip_deleted(next, retained, through)
+			})
+			.await?
+			.with_context(|| format!("queue sequence gap at {next}"))?;
+		self.projection.set_position(self.merged).await
+	}
+
+	/// Merges the messages after `merged`. Fewer than all of them can fit.
+	///
+	/// Commits (asynchronous) and quarantine precede publication, which flushes
+	/// WAL synchronously before the ACK rename. A crash replays at most the
+	/// unpublished batch through canonical deduplication; raw capture is
+	/// unchanged. No ACK can cover an unprocessed, failed or not-yet-durable
+	/// record.
+	async fn merge_page(&mut self, page: &[spool::Message]) -> Result<()> {
+		self.patience
+			.run(BUDGET, async || {
+				self.guard.check(&self.limit)?;
+				self.budget.check(self.projection.connection()).await
+			})
+			.await?;
+		let messages: Vec<_> = page.iter().collect();
+		let projected = self
+			.projection
+			.project(&mut self.quarantine, &messages, &mut self.patience)
+			.await?;
+		self.merged += projected.len() as u64;
+		self.projection.set_position(self.merged).await?;
+		for Projected {
+			report,
+			observed,
+			entry,
+		} in projected
+		{
+			self.checkpoint
+				.watch_refusals(self.projection.connection(), &mut self.patience, &report)
+				.await?;
+			self.status.observe(entry.sequence, observed, &report);
+			self.checkpoint.completed(entry, report)?;
+		}
+		Ok(())
+	}
+
+	/// Makes the merged messages durable and acknowledges them, if it is time.
+	async fn save_if_due(&mut self) -> Result<()> {
+		self.checkpoint
+			.publish_if_due(self.projection.connection(), &mut self.patience)
+			.await
+	}
+
+	/// The database status copies the ACK file only after its publication.
+	async fn show_status(&mut self) {
+		self.status
+			.publish(
+				self.projection.connection(),
+				self.checkpoint.durable(),
+				|ack| self.outcomes.sample(&self.queue, ack),
+			)
+			.await;
+	}
+
+	/// Start the retention thread again if it ended.
+	fn revive_retention(&mut self) -> Result<()> {
+		self.retention
+			.as_mut()
+			.map_or(Ok(()), retention::Running::revive)
+	}
+
+	/// Publish the completed work. An error if the worker ends because only a
+	/// restart helps.
+	async fn finish(mut self) -> Result<()> {
+		self.checkpoint
+			.publish(self.projection.connection(), &mut self.patience)
+			.await?;
+		self.status
+			.publish_final(
+				self.projection.connection(),
+				self.checkpoint.durable(),
+				|ack| self.outcomes.sample(&self.queue, ack),
+			)
+			.await;
+		self.patience.check_executable()
+	}
+}
+
+/// Moves the ACK to where projection starts: `position`, up to which the
+/// database has the messages, or an earlier message to replay from.
+fn starting_ack(
+	root: &Path,
 	queue: &patience::Queue,
-	patience: &mut Patience,
-) -> Result<Started> {
-	let root = connections.root();
-	let (limit, scope, held_lock) = patience
-		.run("starting on the spool", async || {
-			ensure!(spool::exists(root)?, "run init first");
-			let limit = StorageLimit::load(root)?;
-			guard.check(&limit)?;
-			let scope = scope::Scope::load(root)?;
-			let locked = lock(root, "worker.lock").map_err(held)?;
-			queue.read(|_| Ok(()))?;
-			Ok((limit, scope, locked))
-		})
-		.await?;
-	let intake = scope.intake();
-	let mut projection = Projection::open(url).await?;
-	let position = projection.position().await?;
-	let mut budget = patience
-		.run(BUDGET, async || budget::Monitor::load(root))
-		.await?;
-	patience
-		.run(BUDGET, async || budget.check(projection.connection()).await)
-		.await?;
-	let (ack, checkpoint) = patience
-		.run("reading the ACK", async || {
-			let ledger = Ledger::open(root)?;
-			let ack = storage::ack(root)?;
-			queue.read(|queue| ledger.check_queue(queue, ack))?;
-			let deleted = queue.read(|queue| resume_after(root, queue, position))?;
-			if deleted > 0 {
-				eprintln!(
-					"EDDN worker: {deleted} messages after {position} are no longer in the spool; fill-gaps or the next dumps have to replace them"
-				);
-			}
-			let mut ack = storage::ack(root)?;
-			if let Some(n) = replay {
-				ack = queue.read(|queue| rewind(root, queue, n))?;
-			}
-			let checkpoint = checkpoint::Worker::open(root, intake.clone(), ack, policy)?;
-			Ok((ack, checkpoint))
-		})
-		.await?;
-	Ok(Started {
-		limit,
-		intake,
-		projection,
-		budget,
-		ack,
-		checkpoint: checkpoint
-			.with_gate(patience.gate.clone())
-			.closing(connections),
-		_lock: held_lock,
-	})
+	position: u64,
+	replay_from: Option<u64>,
+) -> Result<u64> {
+	let ledger = Ledger::open(root)?;
+	let ack = storage::ack(root)?;
+	queue.read(|queue| ledger.check_queue(queue, ack))?;
+	let deleted = queue.read(|queue| resume_after(root, queue, position))?;
+	if deleted > 0 {
+		eprintln!(
+			"EDDN worker: {deleted} messages after {position} are no longer in the spool; fill-gaps or the next dumps have to replace them"
+		);
+	}
+	match replay_from {
+		Some(sequence) => queue.read(|queue| rewind(root, queue, sequence)),
+		None => storage::ack(root),
+	}
 }
 
 /// The messages from `from` on, without a gap between them.
@@ -154,61 +344,18 @@ fn next_page(queue: &spool::Reader, from: u64, through: u64) -> Result<Vec<spool
 	Ok(page)
 }
 
-/// Start the retention thread again if it ended.
-fn revive(retention: &mut Option<retention::Running>) -> Result<()> {
-	retention
-		.as_mut()
-		.map_or(Ok(()), retention::Running::revive)
-}
-
-/// Pass over handled messages that were deleted, from `n` on. Returns the last
-/// one.
-async fn skip_deleted(
-	n: u64,
-	through: u64,
-	queue: &patience::Queue,
-	checkpoint: &mut checkpoint::Worker,
-	patience: &mut Patience,
-) -> Result<u64> {
-	patience
-		.run(READING, async || {
-			let next = queue.read(|queue| queue.next_retained(n..=through))?;
-			checkpoint.skip_deleted(n, next, through)
-		})
-		.await?
-		.with_context(|| format!("queue sequence gap at {n}"))
-}
-
-#[expect(
-	clippy::too_many_arguments,
-	reason = "the CLI and the tests choose every part of one worker run"
-)]
 pub(crate) async fn run(
 	root: &Path,
 	url: Option<&str>,
-	once: bool,
-	replay: Option<u64>,
-	policy: checkpoint::Policy,
-	retention: Option<retention::Policy>,
+	options: Options,
 	guard: &ResourceGuard,
-	patience: Patience,
 ) -> Result<()> {
 	let connections = edd_eddn::Connections::new(root);
-	let run = project_spool(
-		&connections,
-		url,
-		once,
-		replay,
-		policy,
-		retention,
-		guard,
-		patience,
-	);
 	// A lock this process cannot release would stop capture. Everything that is
 	// not acknowledged yet is projected again after a restart.
 	tokio::select! {
 		biased;
-		result = run => result,
+		result = work(&connections, url, options, guard) => result,
 		error = connections.watch() => Err(error.context(LockKept)),
 	}
 }
@@ -228,179 +375,52 @@ pub(crate) fn is_final(error: &anyhow::Error) -> bool {
 	error.is::<LockKept>() || error.is::<edd_eddn::retry::ExecutableGone>()
 }
 
-#[expect(
-	clippy::too_many_arguments,
-	clippy::too_many_lines,
-	reason = "one loop keeps projection, durability and the ACK in their required order"
-)]
-async fn project_spool(
+async fn work(
 	connections: &edd_eddn::Connections,
 	url: Option<&str>,
-	once: bool,
-	replay: Option<u64>,
-	policy: checkpoint::Policy,
-	retention: Option<retention::Policy>,
+	options: Options,
 	guard: &ResourceGuard,
-	mut patience: Patience,
 ) -> Result<()> {
-	let root = connections.root();
-	let queue = patience::Queue::new(connections, patience.gate.clone());
-	let Started {
-		limit,
-		intake,
-		mut projection,
-		mut budget,
-		mut ack,
-		mut checkpoint,
-		_lock,
-	} = start_worker(
-		url,
-		replay,
-		policy,
-		connections,
-		guard,
-		&queue,
-		&mut patience,
-	)
-	.await?;
-	let quota = retention.map(|policy| policy.quota_bytes);
-	// The worker lock is held and the ACK is where projection starts.
-	let mut retention = retention
-		.map(|policy| retention::Retention::sharing(connections, policy).spawn())
-		.transpose()?;
-	let mut quarantine = edd_eddn::Quarantine::sharing(connections);
-	let mut status = eddn_status::Publisher::new(root, intake);
-	let mut outcomes = eddn_outcomes::Outcomes::new(root, quota);
+	let once = options.once;
+	let mut worker = Worker::start(connections, url, options, guard).await?;
 	let mut retry = replay::Retry::new();
 	loop {
-		let latest = patience
-			.run(READING, async || {
-				guard.check(&limit)?;
-				queue.latest()
-			})
-			.await?;
-		let through = latest.max(ack);
-		while ack < through {
-			revive(&mut retention)?;
-			tokio::select! {
-				biased;
-				() = patience.interrupted() => {
-					finish(projection.connection(), &mut checkpoint, &mut status, &mut outcomes, &queue, &mut patience).await?;
-					ensure!(!once, "finite replay interrupted before its watermark; durable checkpoint retained");
-					return Ok(());
-				},
-				() = std::future::ready(()) => {}
-			}
-			let n = ack.checked_add(1).context("queue sequence overflow")?;
-			let page = patience
-				.run(READING, async || {
-					queue.read(|queue| next_page(queue, n, through))
-				})
-				.await?;
-			if page.is_empty() {
-				ack = skip_deleted(n, through, &queue, &mut checkpoint, &mut patience).await?;
-				projection.set_position(ack).await?;
-				checkpoint
-					.publish_if_due(projection.connection(), &mut patience)
-					.await?;
-				continue;
-			}
-			patience
-				.run(BUDGET, async || {
-					guard.check(&limit)?;
-					budget.check(projection.connection()).await
-				})
-				.await?;
-			let messages: Vec<_> = page.iter().collect();
-			let projected = projection
-				.project(&mut quarantine, &messages, &mut patience)
-				.await?;
-			ack += projected.len() as u64;
-			projection.set_position(ack).await?;
-			for Projected {
-				report,
-				observed,
-				entry,
-			} in projected
-			{
-				checkpoint
-					.watch_refusals(projection.connection(), &mut patience, &report)
-					.await?;
-				// Commits (asynchronous) and quarantine precede publication, which
-				// flushes WAL synchronously before the ACK rename. A crash replays at
-				// most the unpublished batch through canonical deduplication; raw
-				// capture is unchanged. No ACK can cover an unprocessed, failed or
-				// not-yet-durable record.
-				status.observe(entry.sequence, observed, &report);
-				checkpoint.completed(entry, report)?;
-			}
-			checkpoint
-				.publish_if_due(projection.connection(), &mut patience)
-				.await?;
-			// The database status copies the ACK file only after its publication.
-			status
-				.publish(projection.connection(), checkpoint.durable(), |ack| {
-					outcomes.sample(&queue, ack)
-				})
-				.await;
+		let latest = worker.latest().await?;
+		if worker.merge_through(latest).await? == Merge::Interrupted {
+			worker.finish().await?;
+			ensure!(
+				!once,
+				"finite replay interrupted before its watermark; durable checkpoint retained"
+			);
+			return Ok(());
 		}
 		tick();
-		revive(&mut retention)?;
+		worker.revive_retention()?;
 		if once {
 			// A worker that must restart leaves an open run undecided.
-			if patience.check_executable().is_ok() {
-				checkpoint.settle();
+			if worker.patience.check_executable().is_ok() {
+				worker.checkpoint.settle();
 			}
 			break;
 		}
-		checkpoint
-			.publish_if_due(projection.connection(), &mut patience)
-			.await?;
-		status
-			.publish(projection.connection(), checkpoint.durable(), |ack| {
-				outcomes.sample(&queue, ack)
-			})
-			.await;
+		worker.save_if_due().await?;
+		worker.show_status().await;
 		if retry.due() {
 			let shutdown = async {
-				patience.interrupted().await;
+				worker.patience.interrupted().await;
 				Ok(())
 			};
 			if retry.run(connections, url, guard, shutdown).await {
 				break;
 			}
 		}
-		tokio::select! { ()=patience.interrupted()=>break, ()=tokio::time::sleep(Duration::from_secs(1))=>{} }
+		tokio::select! {
+			() = worker.patience.interrupted() => break,
+			() = tokio::time::sleep(IDLE) => {}
+		}
 	}
 	// A finite drain and a graceful interrupt both publish the completed tail.
-	finish(
-		projection.connection(),
-		&mut checkpoint,
-		&mut status,
-		&mut outcomes,
-		&queue,
-		&mut patience,
-	)
-	.await
-}
-
-/// Publish the completed work. An error if the worker ends because only a
-/// restart helps.
-async fn finish(
-	connection: &mut database::Connection,
-	checkpoint: &mut checkpoint::Worker,
-	status: &mut eddn_status::Publisher,
-	outcomes: &mut eddn_outcomes::Outcomes,
-	queue: &patience::Queue,
-	patience: &mut Patience,
-) -> Result<()> {
-	checkpoint.publish(connection, patience).await?;
-	status
-		.publish_final(connection, checkpoint.durable(), |ack| {
-			outcomes.sample(queue, ack)
-		})
-		.await;
-	patience.check_executable()
+	worker.finish().await
 }
 
 #[cfg(test)]
@@ -414,7 +434,7 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let root = d.path();
 		init(root)?;
-		let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
+		let mut queue = spool::Queue::open(root, spool::Limits::quota(u64::MAX))?;
 		for _ in 0..5 {
 			queue.push_batch(&[spool::Record::encode(
 				&json!({}),

@@ -693,7 +693,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			println!("{}", serde_json::to_string(&report)?);
 		}
 		Command::Replay(options) => {
-			let (report, interrupted) = Box::pin(replay::run(
+			let summary = Box::pin(replay::run(
 				&c.root,
 				c.database_url.as_deref(),
 				&options,
@@ -701,8 +701,8 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 				import_signals()?,
 			))
 			.await?;
-			println!("{report}");
-			if interrupted {
+			println!("{}", summary.report());
+			if summary.interrupted {
 				return Err(ImportInterrupted.into());
 			}
 		}

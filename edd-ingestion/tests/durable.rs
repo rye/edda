@@ -132,13 +132,13 @@ async fn source_wait_coalescing_concurrent_claims_and_bounded_retries() -> Resul
 		"source retired while leased"
 	);
 	let revision = edd_catalog::retention::protection_revision(&mut db).await?;
-	retry(&mut db, &a, "temporary_io", false).await?;
+	retry(&mut db, &a, "temporary_io").await?;
 	ensure!(
 		edd_catalog::retention::protection_revision(&mut db).await? > revision,
 		"lease release did not invalidate retention protection"
 	);
 	ensure!(
-		retry(&mut db, &a, "duplicate", false).await.is_err(),
+		retry(&mut db, &a, "duplicate").await.is_err(),
 		"stale retry overwrote job"
 	);
 	sqlx::query("UPDATE edda_ingestion.work SET available_at=clock_timestamp()-interval '1 second',priority=100 WHERE id=$1").bind(&a.job_id).execute(&mut db).await?;
@@ -149,7 +149,7 @@ async fn source_wait_coalescing_concurrent_claims_and_bounded_retries() -> Resul
 		"stale lease published catalog"
 	);
 	ensure!(
-		retry(&mut db, &next, "temporary_io", false).await?.state == StoppedState::Failed,
+		retry(&mut db, &next, "temporary_io").await?.state == StoppedState::Failed,
 		"attempt cap not enforced"
 	);
 	finish(&mut db, &b).await?;

@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use edd_eddn::{
 	outcomes::{Classification, Entry, Ledger},
 	retention::{Cleanup, Next, Policy, Retention, cleanup},
-	spool::{self, Queue, QueueSummary, Reader, Record},
+	spool::{self, Limits, Queue, QueueSummary, Reader, Record},
 	storage,
 };
 use serde_json::{Value, json};
@@ -47,7 +47,7 @@ fn capture_process() -> Result<()> {
 	let number = |name| -> Result<u64> { Ok(std::env::var(name)?.parse()?) };
 	let seconds = Duration::from_secs(number(SECONDS)?);
 	let pause = Duration::from_millis(number(PAUSE_MS)?);
-	let mut queue = Queue::open(root, 64 * 1024 * 1024 * 1024, 0)?;
+	let mut queue = Queue::open(root, Limits::quota(64 * 1024 * 1024 * 1024))?;
 	let started = Instant::now();
 	let mut published = None::<Instant>;
 	let (mut messages, mut longest) = (0, Duration::ZERO);
@@ -113,7 +113,7 @@ fn handled(sequence: u64, classification: Classification, checksum: [u8; 32]) ->
 fn prefill(root: &Path, messages: u64) -> Result<()> {
 	spool::initialize(root)?;
 	storage::atomic(&root.join("scope.json"), &Scope::ALL)?;
-	let mut queue = Queue::open(root, u64::MAX, 0)?;
+	let mut queue = Queue::open(root, Limits::quota(u64::MAX))?;
 	for from in (1..=messages).step_by(1_000) {
 		let count = 1_000.min(messages + 1 - from);
 		queue.push_batch(&records(count, from, Duration::from_hours(48))?)?;

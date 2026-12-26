@@ -292,7 +292,7 @@ pub(super) async fn supervise(
 	config: edd_eddn::Config,
 	shutdown: impl Future<Output = io::Result<()>>,
 ) -> Result<()> {
-	let (max, reserve) = (config.queue_bytes, config.reserve_bytes);
+	let limits = config.limits();
 	let listener = edd_eddn::Listener::new(config)?;
 	let status = listener.status();
 	let (tx, mut rx) = watch::channel(false);
@@ -301,7 +301,7 @@ pub(super) async fn supervise(
 	let mut shutdown = std::pin::pin!(shutdown);
 	let mut capture = std::pin::pin!(listener.run(
 		move |l| {
-			let queue = spool::Queue::open_locked(l, max, reserve)?;
+			let queue = spool::Queue::open_locked(l, limits)?;
 			if let Some(signal) = opened.take() {
 				let _ = signal.send(());
 			}

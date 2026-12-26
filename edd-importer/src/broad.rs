@@ -1,6 +1,6 @@
 //! Real bounded operator scan. No downloads, query linkage or retained source copy.
 mod witness;
-use crate::{Staging, acquisition};
+use crate::{acquisition, publication::Staging};
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use edd_cache::FrozenScanSelection;
@@ -437,10 +437,99 @@ async fn consume(
 	);
 	flush(db, run, guard, stage, witness_bytes, &mut batch).await
 }
-#[expect(
-	clippy::too_many_lines,
-	reason = "the reservation, renewable worker, publication and terminal cleanup share one lifecycle"
-)]
+/// The frozen plan of the run to resume, or a new one.
+async fn plan(
+	db: &mut PgConnection,
+	resume: Option<Uuid>,
+	limits: Limits,
+	policy_revision: i64,
+) -> Result<Plan> {
+	if let Some(id) = resume {
+		let previous = broad::read(db, id).await?;
+		ensure!(
+			previous.plan.limits == limits,
+			"resume must keep frozen input/chunk/detail limits"
+		);
+		return Ok(previous.plan);
+	}
+	Ok(Plan {
+		schema_version: 1,
+		selection: serde_json::to_value(edd_cache::freeze_scan_selection(db).await?)?,
+		limits,
+		resource_policy_revision: policy_revision,
+	})
+}
+
+struct Scanned {
+	source_bytes: u64,
+	gzip: bool,
+}
+
+/// Reads the whole source, and commits what the plan selects from it.
+async fn scan(
+	db: &mut PgConnection,
+	run: &mut Run,
+	guard: &Arc<AcquisitionReservation>,
+	stage: &Path,
+	input: PathBuf,
+	artifact: &str,
+) -> Result<Scanned> {
+	let limits = run.plan.limits.clone();
+	let witness_path = stage.join("byte-witness.bin");
+	let worker = tokio::task::spawn_blocking({
+		let (path, artifact) = (witness_path.clone(), artifact.to_owned());
+		let guard = Arc::clone(guard);
+		move || witness::build(&input, &path, &artifact, limits.max_input_bytes, &guard)
+	});
+	let witness = wait_worker(db, guard, worker).await?;
+	let source_bytes = witness.bytes;
+	let witness_bytes = source_bytes.div_ceil(witness::BLOCK as u64) * 32;
+	let (sender, receiver) = mpsc::channel(1);
+	let producer = tokio::task::spawn_blocking({
+		let (guard, artifact) = (Arc::clone(guard), artifact.to_owned());
+		move || produce(witness, &guard, &limits, &artifact, &sender)
+	});
+	let consumed = consume(db, run, guard, stage, witness_bytes, receiver).await;
+	if consumed.is_err() {
+		guard.cancel();
+	}
+	let gzip = producer.await?;
+	consumed?;
+	let gzip = gzip?;
+	maintain(db, guard).await?;
+	broad::complete(db, run, guard, source_bytes).await?;
+	fs::remove_file(witness_path)?;
+	Ok(Scanned { source_bytes, gzip })
+}
+
+async fn publish(
+	db: &mut PgConnection,
+	guard: &AcquisitionReservation,
+	stage: &mut Staging,
+	report: &Value,
+) -> Result<()> {
+	write_file(
+		&stage.path.join("scan-report.json"),
+		&serde_json::to_vec_pretty(report)?,
+	)?;
+	edd_ingestion::validate_acquisition(db, guard).await?;
+	guard.check_live()?;
+	let target = guard.source_target();
+	ensure!(
+		edd_files::entry_absent(target)?,
+		"broad report output already exists"
+	);
+	File::open(&stage.path)?.sync_all()?;
+	// A blocked fsync may consume the lease. Check again after it returns,
+	// immediately before the no-replace publication boundary.
+	guard.check_live()?;
+	stage.publish(target)?;
+	if let Some(parent) = target.parent() {
+		File::open(parent)?.sync_all()?;
+	}
+	Ok(())
+}
+
 async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	let limits = args.limits();
 	limits.validate()?;
@@ -448,10 +537,8 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		!args.resources.allow_unmeasured_resources_for_development,
 		"broad scans require measured resources; isolated extraction has a separate development path"
 	);
-	let artifact = SourceDigest::parse(&args.artifact_sha256)
-		.map_err(anyhow::Error::msg)?
-		.as_str()
-		.to_owned();
+	let artifact = SourceDigest::parse(&args.artifact_sha256).map_err(anyhow::Error::msg)?;
+	let artifact = artifact.as_str();
 	let required = limits.chunk_bytes
 		+ limits.max_input_bytes.div_ceil(witness::BLOCK as u64) * 32
 		+ 2_097_152;
@@ -485,24 +572,10 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		observed.allowed,
 		"broad source/staging physical preflight refused"
 	);
-	let plan = if let Some(id) = args.resume_run {
-		let previous = broad::read(db, id).await?;
-		ensure!(
-			previous.plan.limits == limits,
-			"resume must keep frozen input/chunk/detail limits"
-		);
-		previous.plan
-	} else {
-		Plan {
-			schema_version: 1,
-			selection: serde_json::to_value(edd_cache::freeze_scan_selection(db).await?)?,
-			limits: limits.clone(),
-			resource_policy_revision: guard.policy_revision(),
-		}
-	};
+	let plan = plan(db, args.resume_run, limits, guard.policy_revision()).await?;
 	let mut run = broad::begin(
 		db,
-		&artifact,
+		artifact,
 		normalizer_revision(AdapterKind::SpanshSystemArray)
 			.context("supported broad adapter revision missing")?,
 		Some(&plan),
@@ -515,67 +588,13 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		run.id, run.progress.committed_records
 	);
 	let operation = async {
-		let witness_path = stage.path.join("byte-witness.bin");
-		let input_guard = Arc::clone(&guard);
-		let expected = artifact.clone();
-		let worker = tokio::task::spawn_blocking(move || {
-			witness::build(
-				&input,
-				&witness_path,
-				&expected,
-				limits.max_input_bytes,
-				&input_guard,
-			)
-		});
-		let witness = wait_worker(db, &guard, worker).await?;
-		let source_bytes = witness.bytes;
-		let witness_bytes = source_bytes.div_ceil(witness::BLOCK as u64) * 32;
-		let (sender, receiver) = mpsc::channel(1);
-		let source_guard = Arc::clone(&guard);
-		let source_limits = run.plan.limits.clone();
-		let source_artifact = artifact.clone();
-		let producer = tokio::task::spawn_blocking(move || {
-			produce(
-				witness,
-				&source_guard,
-				&source_limits,
-				&source_artifact,
-				&sender,
-			)
-		});
-		let consumed = consume(db, &mut run, &guard, &stage.path, witness_bytes, receiver).await;
-		if consumed.is_err() {
-			guard.cancel();
-		}
-		let producer_result = producer.await?;
-		consumed?;
-		let gzip = producer_result?;
-		maintain(db, &guard).await?;
-		broad::complete(db, &mut run, &guard, source_bytes).await?;
-		fs::remove_file(stage.path.join("byte-witness.bin"))?;
+		let scanned = scan(db, &mut run, &guard, &stage.path, input, artifact).await?;
 		let mut report = broad::report(&run);
-		report["source_bytes"] = json!(source_bytes);
-		report["gzip_integrity_checked"] = json!(gzip);
+		report["source_bytes"] = json!(scanned.source_bytes);
+		report["gzip_integrity_checked"] = json!(scanned.gzip);
 		report["overall_resource_seconds"] = json!(args.overall_resource_seconds);
-		write_file(
-			&stage.path.join("scan-report.json"),
-			&serde_json::to_vec_pretty(&report)?,
-		)?;
-		edd_ingestion::validate_acquisition(db, &guard).await?;
-		guard.check_live()?;
-		ensure!(
-			edd_files::entry_absent(guard.source_target())?,
-			"broad report output already exists"
-		);
-		File::open(&stage.path)?.sync_all()?;
-		// A blocked fsync may consume the lease. Check again after it returns,
-		// immediately before the no-replace publication boundary.
-		guard.check_live()?;
-		stage.publish(guard.source_target())?;
-		if let Some(parent) = guard.source_target().parent() {
-			File::open(parent)?.sync_all()?;
-		}
-		Ok::<_, anyhow::Error>(report)
+		publish(db, &guard, &mut stage, &report).await?;
+		Ok(report)
 	}
 	.await;
 	match operation {
@@ -586,21 +605,24 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 			edd_ingestion::finish_acquisition(db, guard).await?;
 			Ok(report)
 		}
-		Err(error) => {
-			let _ = broad::fail(db, &run, "scan_failed_partial_progress").await;
-			if let Ok(current) = broad::read(db, run.id).await {
-				run = current;
-			}
-			if let Some(safe) = error.downcast_ref::<edd_sources::SourceFailure>() {
-				eprintln!("source_failure={safe}");
-			}
-			eprintln!("{}", broad::report(&run));
-			anyhow::bail!(
-				"broad scan stopped; inspect durable status for run_id={}; resource reservation retained",
-				run.id
-			)
-		}
+		Err(error) => Err(stopped(db, run, &error).await),
 	}
+}
+
+/// Records and prints how far a failed run came.
+async fn stopped(db: &mut PgConnection, mut run: Run, error: &anyhow::Error) -> anyhow::Error {
+	let _ = broad::fail(db, &run, "scan_failed_partial_progress").await;
+	if let Ok(current) = broad::read(db, run.id).await {
+		run = current;
+	}
+	if let Some(safe) = error.downcast_ref::<edd_sources::SourceFailure>() {
+		eprintln!("source_failure={safe}");
+	}
+	eprintln!("{}", broad::report(&run));
+	anyhow::anyhow!(
+		"broad scan stopped; inspect durable status for run_id={}; resource reservation retained",
+		run.id
+	)
 }
 /// # Errors
 /// Returns an error if setup, source verification, normalization, or publication fails.

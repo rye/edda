@@ -27,7 +27,7 @@ impl Enqueued {
 }
 
 /// A job whose source is now in the catalog.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletedWork {
 	pub job_id: String,
 	pub fence: i64,
@@ -67,7 +67,7 @@ impl StoppedState {
 }
 
 /// What one worker step did.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkOutcome {
 	/// No job was ready.
 	Idle,

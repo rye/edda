@@ -10,8 +10,8 @@ use edd_galaxy_model::{
 	spansh,
 };
 use edd_galaxy_store::{
-	Disk, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables, description,
-	fill_values, finish_load, install, is_ready, load, thin_history,
+	Disk, LoadOptions, Loaded, Outcome, Writer, Written, after_load, create_indexes, create_tables,
+	description, fill_values, finish_load, install, is_ready, load, thin_history,
 };
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
@@ -1230,10 +1230,26 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 	// Nothing is stored when the disk is too full, and the load ends.
 	let full = Disk::find(&mut db, u64::MAX).await?;
 	assert!(full.is_some());
-	let refused = load(&database.options(), &dump(&lines)[..], 1, 1, full.as_ref()).await;
+	let refused = load(
+		&database.options(),
+		&dump(&lines)[..],
+		LoadOptions {
+			disk: full.as_ref(),
+			..LoadOptions::default()
+		},
+	)
+	.await;
 	refused.unwrap_err();
 	// The first run ends early, after two whole batches.
-	let first = load(&database.options(), &dump(&lines)[..], 2, 1, None).await;
+	let first = load(
+		&database.options(),
+		&dump(&lines)[..],
+		LoadOptions {
+			workers: 2,
+			..LoadOptions::default()
+		},
+	)
+	.await;
 	assert_eq!(first?.systems, 12_000);
 	sqlx::raw_sql(
 		"DELETE FROM galaxy.progress WHERE task = 'load' AND step = 2;
@@ -1242,7 +1258,15 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 	)
 	.execute(&mut db)
 	.await?;
-	let second = load(&database.options(), &dump(&lines)[..], 3, 1, None).await?;
+	let second = load(
+		&database.options(),
+		&dump(&lines)[..],
+		LoadOptions {
+			workers: 3,
+			..LoadOptions::default()
+		},
+	)
+	.await?;
 	assert_eq!(
 		second,
 		Loaded {
@@ -1273,7 +1297,7 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	assert_eq!(counts, (12_000, 12_000));
-	load(&database.options(), &b""[..], 1, 1, None)
+	load(&database.options(), &b""[..], LoadOptions::default())
 		.await
 		.unwrap_err();
 
@@ -1322,15 +1346,32 @@ async fn only_a_complete_load_is_finished() -> Result<()> {
 
 	// The end of a dump that was cut off is not stored, so another run can add it.
 	let cut = &dump[..dump.len() / 20];
-	let cut = load(&database.options(), cut, 1, 1, None).await;
+	let cut = load(&database.options(), cut, LoadOptions::default()).await;
 	assert!(cut.unwrap_err().to_string().contains("cut off"));
 	assert!(refusal(&mut db, 1, None).await.contains("no batch"));
 
 	// A sample has the first and the third batch.
-	let sample = load(&database.options(), &dump[..], 2, 2, None).await?;
+	let sample = load(
+		&database.options(),
+		&dump[..],
+		LoadOptions {
+			workers: 2,
+			every: 2,
+			..LoadOptions::default()
+		},
+	)
+	.await?;
 	assert_eq!(sample.batches, 2);
 	assert!(refusal(&mut db, 2, None).await.contains("some are missing"));
-	let rest = load(&database.options(), &dump[..], 2, 1, None).await?;
+	let rest = load(
+		&database.options(),
+		&dump[..],
+		LoadOptions {
+			workers: 2,
+			..LoadOptions::default()
+		},
+	)
+	.await?;
 	assert_eq!((rest.skipped, rest.batches, rest.rejected), (2, 1, 0));
 	assert!(refusal(&mut db, 2, None).await.contains("and not 2"));
 	assert!(refusal(&mut db, 4, None).await.contains("only 3 of 4"));
@@ -1409,7 +1450,11 @@ async fn a_load_and_its_finish_keep_each_other_out() -> Result<()> {
 		tokio::runtime::Builder::new_current_thread()
 			.enable_all()
 			.build()?
-			.block_on(load(&options, BufReader::new(input), 1, 1, None))
+			.block_on(load(
+				&options,
+				BufReader::new(input),
+				LoadOptions::default(),
+			))
 	});
 	// The first batch is stored, and the load waits for more.
 	let dump = dump(&stars(5_100)?);
@@ -1460,7 +1505,7 @@ async fn a_load_and_its_finish_keep_each_other_out() -> Result<()> {
 		.bind(LOAD_LOCK)
 		.execute(&mut other)
 		.await?;
-	let refused = load(&database.options(), &b""[..], 1, 1, None).await;
+	let refused = load(&database.options(), &b""[..], LoadOptions::default()).await;
 	assert!(refused.unwrap_err().to_string().contains("being finished"));
 	other.close().await?;
 	finish_load(&mut db, 2, None).await?;
@@ -1482,7 +1527,15 @@ async fn a_plain_owner_can_finish_a_load() -> Result<()> {
 	let options = database.options().username("plain");
 	let mut db = PgConnection::connect_with(&options).await?;
 	create_tables(&mut db).await?;
-	let loaded = load(&options, &dump(&stars(100)?)[..], 2, 1, None).await?;
+	let loaded = load(
+		&options,
+		&dump(&stars(100)?)[..],
+		LoadOptions {
+			workers: 2,
+			..LoadOptions::default()
+		},
+	)
+	.await?;
 	assert_eq!((loaded.batches, loaded.rejected), (1, 0));
 	// It may not know where the server has its data.
 	Disk::find(&mut db, 0).await.unwrap_err();

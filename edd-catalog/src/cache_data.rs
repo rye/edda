@@ -35,14 +35,14 @@ impl Neighborhood {
 	///
 	/// # Errors
 	/// Returns an error if a limit is out of range, or the database read fails.
-	pub async fn systems(self, db: &mut PgConnection) -> Result<Neighbors> {
+	pub async fn read_systems(self, db: &mut PgConnection) -> Result<Neighbors> {
 		self.read(db, false).await
 	}
 	/// Only the systems that miss details.
 	///
 	/// # Errors
 	/// Returns an error if a limit is out of range, or the database read fails.
-	pub async fn gaps(self, db: &mut PgConnection) -> Result<Neighbors> {
+	pub async fn read_gaps(self, db: &mut PgConnection) -> Result<Neighbors> {
 		self.read(db, true).await
 	}
 	async fn read(self, db: &mut PgConnection, only_gaps: bool) -> Result<Neighbors> {

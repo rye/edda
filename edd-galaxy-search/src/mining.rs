@@ -145,7 +145,7 @@ pub async fn find_hotspots(
 }
 
 /// Finds at most `limit` rings with hotspots of a mineral, ranked as
-/// [`rings::RANKING`] says, and for each the best price for it within
+/// `rings::RANKING` says, and for each the best price for it within
 /// `sell_radius_ly` of the ring's system. The limit counts rings after ranking.
 /// Each system is searched for a buyer at most once, in rank order.
 /// `sell.status` says whether that search was complete.

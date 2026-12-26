@@ -200,7 +200,7 @@ fn restart_without_stop_uses_durable_spool_tail_or_last_receipt() -> Result<()> 
 	capture(root, "capture_start", "2024-05-01T11:00:00Z")?;
 	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
 	let tail = instant("2024-05-05T12:00:00Z");
-	let mut queue = edd_eddn::spool::Queue::open(root, 10_000, 0)?;
+	let mut queue = edd_eddn::spool::Queue::open(root, edd_eddn::spool::Limits::quota(10_000))?;
 	queue.push_batch(&[edd_eddn::spool::Record::encode(&json!({}), tail.into())?])?;
 	let stamp = queue.last_capture_before(restart)?;
 	assert_eq!(stamp, Some(tail));

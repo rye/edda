@@ -157,7 +157,7 @@ fn found(p: &Path) -> std::io::Result<Option<fs::Metadata>> {
 	}
 }
 #[cfg(test)]
-use crate::spool::Queue;
+use crate::spool::{Limits, Queue};
 
 #[cfg(test)]
 mod tests {
@@ -223,9 +223,9 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		crate::spool::initialize(d.path())?;
 		{
-			let mut q = Queue::open(d.path(), 100, 0)?;
+			let mut q = Queue::open(d.path(), Limits::quota(100))?;
 			assert_eq!(q.push(&serde_json::json!({"x":1}))?, 1);
-			Queue::open(d.path(), 100, 0).unwrap_err();
+			Queue::open(d.path(), Limits::quota(100)).unwrap_err();
 		}
 		atomic(&d.path().join("ack.json"), &1u64)?;
 		let mut entry = crate::outcomes::tests::entry(1, crate::outcomes::Classification::Applied);
@@ -244,7 +244,7 @@ mod tests {
 			},
 		)?;
 		assert_eq!(removed.deleted, 1);
-		let mut q = Queue::open(d.path(), 10, 0)?;
+		let mut q = Queue::open(d.path(), Limits::quota(10))?;
 		assert_eq!(q.push(&serde_json::json!({"x":2}))?, 2);
 		q.push(&serde_json::json!({"x":3})).unwrap_err();
 		Ok(())

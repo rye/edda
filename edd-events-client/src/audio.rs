@@ -178,12 +178,6 @@ impl Drop for MacJob {
 }
 
 #[cfg(any(test, target_os = "macos"))]
-fn fresh(observed: u64, activation: u64, now: u64, max_age: u64) -> bool {
-	observed >= activation.saturating_sub(5)
-		&& edd_announcements::component_fresh(observed, now, max_age)
-}
-
-#[cfg(any(test, target_os = "macos"))]
 fn eligible(item: &Utterance, state: &Pending) -> bool {
 	!state.stopped
 		&& item
@@ -237,6 +231,27 @@ fn persist(path: &std::path::Path, ledger: &Ledger) -> Result<()> {
 	Ok(())
 }
 
+#[cfg(any(test, target_os = "macos"))]
+impl Ledger {
+	fn load(path: &std::path::Path) -> Result<Self> {
+		if !path.exists() {
+			return Ok(Self::default());
+		}
+		if fs::metadata(path)?.len() > 1024 * 1024 {
+			bail!("audio ledger exceeds limit");
+		}
+		let mut ledger: Self = serde_json::from_slice(&fs::read(path)?)?;
+		ledger.trim();
+		Ok(ledger)
+	}
+
+	fn trim(&mut self) {
+		while self.attempted.len() > MAX_LEDGER {
+			self.attempted.pop_front();
+		}
+	}
+}
+
 impl Audio {
 	pub(crate) fn mac(
 		ledger_path: PathBuf,
@@ -267,17 +282,7 @@ impl Audio {
 		min_seconds: u64,
 		mut sink: Box<dyn Sink>,
 	) -> Result<Self> {
-		let mut ledger: Ledger = if path.exists() {
-			if fs::metadata(&path)?.len() > 1024 * 1024 {
-				bail!("audio ledger exceeds limit");
-			}
-			serde_json::from_slice(&fs::read(&path)?)?
-		} else {
-			Ledger::default()
-		};
-		while ledger.attempted.len() > MAX_LEDGER {
-			ledger.attempted.pop_front();
-		}
+		let mut ledger = Ledger::load(&path)?;
 		let shared = Arc::new(Shared::default());
 		let worker = Arc::clone(&shared);
 		let activation = super::now();
@@ -317,16 +322,19 @@ impl Audio {
 					};
 					let allowed = eligible(&item, &state);
 					drop(state);
+					let freshness = edd_announcements::Freshness {
+						now: super::now(),
+						activation,
+						max_age,
+					};
 					if !allowed
-						|| !fresh(item.observed_at_unix, activation, super::now(), max_age)
+						|| !freshness.is_news(item.observed_at_unix)
 						|| ledger.attempted.contains(&item.id)
 					{
 						continue;
 					}
 					ledger.attempted.push_back(item.id.clone());
-					while ledger.attempted.len() > MAX_LEDGER {
-						ledger.attempted.pop_front();
-					}
+					ledger.trim();
 					if persist(&path, &ledger).is_err() {
 						eprintln!("event audio disabled: ledger unavailable");
 						break;
@@ -534,14 +542,6 @@ mod tests {
 				.iter()
 				.all(|item| item.eligibility_key.is_some())
 		);
-	}
-
-	#[test]
-	fn replay_stale_and_future_events_fail_freshness() {
-		assert!(fresh(100, 100, 101, 30));
-		assert!(!fresh(90, 100, 101, 30));
-		assert!(!fresh(100, 100, 140, 30));
-		assert!(!fresh(110, 100, 100, 30));
 	}
 
 	#[test]

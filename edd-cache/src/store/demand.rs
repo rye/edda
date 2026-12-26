@@ -220,7 +220,7 @@ async fn demanded_systems(
 		minimum_normalizer_revision: policy.minimum_normalizer_revision,
 		max_systems: policy.max_scope_systems,
 	}
-	.systems(db)
+	.read_systems(db)
 	.await
 }
 pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<()> {

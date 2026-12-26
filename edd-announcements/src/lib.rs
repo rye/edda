@@ -152,9 +152,36 @@ fn timestamp(value: Option<&str>) -> Option<u64> {
 	u64::try_from(date.timestamp()).ok()
 }
 
-#[must_use]
-pub fn component_fresh(observed: u64, time: u64, max_age: u64) -> bool {
-	observed <= time.saturating_add(5) && time.saturating_sub(observed) <= max_age
+/// Decides which observations are recent enough to announce. Times are in Unix
+/// seconds, and clocks may differ by a few of them.
+#[derive(Clone, Copy, Debug)]
+pub struct Freshness {
+	pub now: u64,
+	/// When announcements started. What happened before stays silent.
+	pub activation: u64,
+	pub max_age: u64,
+}
+impl Freshness {
+	const CLOCK_SKEW: u64 = 5;
+
+	/// Whether something observed at that time still holds.
+	#[must_use]
+	pub fn is_recent(self, observed: u64) -> bool {
+		observed <= self.now.saturating_add(Self::CLOCK_SKEW)
+			&& self.now.saturating_sub(observed) <= self.max_age
+	}
+
+	/// Whether it is recent, and happened since the activation.
+	#[must_use]
+	pub fn is_news(self, observed: u64) -> bool {
+		observed >= self.activation.saturating_sub(Self::CLOCK_SKEW) && self.is_recent(observed)
+	}
+
+	/// When a message about it must have been spoken.
+	#[must_use]
+	pub fn expiry(self, observed: u64) -> u64 {
+		observed.saturating_add(self.max_age)
+	}
 }
 
 #[must_use]
@@ -240,19 +267,16 @@ fn decorate_score_alerts(
 fn derived(
 	opportunity: &Opportunity,
 	cutoff: u64,
-	activation: u64,
-	time: u64,
-	max_age: u64,
+	freshness: Freshness,
 	system: Option<(&str, &str)>,
 ) -> Option<Utterance> {
 	let observed = timestamp(opportunity.evidence_change_observed_at.as_deref())?;
 	let landable = timestamp(opportunity.landable_observed_at.as_deref())?;
 	let biology = timestamp(opportunity.biology_observed_at.as_deref())?;
 	if opportunity.evidence_change_sequence <= cutoff
-		|| observed < activation.saturating_sub(5)
-		|| !component_fresh(observed, time, max_age)
-		|| !component_fresh(landable, time, max_age)
-		|| !component_fresh(biology, time, max_age)
+		|| !freshness.is_news(observed)
+		|| !freshness.is_recent(landable)
+		|| !freshness.is_recent(biology)
 	{
 		return None;
 	}
@@ -271,7 +295,7 @@ fn derived(
 		.iter()
 		.any(|code| code == "FOOTFALL_REPORTED_ABSENT")
 		&& timestamp(opportunity.footfall_observed_at.as_deref())
-			.is_some_and(|at| component_fresh(at, time, max_age))
+			.is_some_and(|at| freshness.is_recent(at))
 	{
 		text.push_str(FOOTFALL_PHRASE);
 	}
@@ -282,7 +306,7 @@ fn derived(
 		id,
 		text: safe_text(&text.replace(&label, &edd_event_narration::spoken_label(&label))),
 		observed_at_unix: observed,
-		expires_at: observed.min(landable).min(biology).saturating_add(max_age),
+		expires_at: freshness.expiry(observed.min(landable).min(biology)),
 		body: Some(BodyMessage {
 			system: opportunity.system_address.clone(),
 			name: opportunity.body_name.clone(),
@@ -455,26 +479,22 @@ impl Policy {
 		if self.args.no_exploration || self.args.no_footfall {
 			return Ok(update);
 		}
-		let age = self.args.max_age_seconds;
+		let freshness = self.freshness(now);
 		match message {
 			StreamMessage::Ready { .. } | StreamMessage::Lagged { .. } => {
 				self.footfalls = footfall::Footfalls::default();
 			}
 			StreamMessage::Snapshot { snapshot } => {
-				if let Some(item) = self.footfalls.snapshot(
-					snapshot,
-					self.cutoff.unwrap_or_default(),
-					self.activation,
-					now,
-					age,
-				) {
+				if let Some(item) =
+					self.footfalls
+						.snapshot(snapshot, self.cutoff.unwrap_or_default(), freshness)
+				{
 					update.observations.push(item);
 				}
 			}
 			StreamMessage::Event { event } if update.scoring_keys.is_some() => {
-				let fresh = timestamp(event.observed_at.as_deref()).filter(|at| {
-					*at >= self.activation.saturating_sub(5) && component_fresh(*at, now, age)
-				});
+				let fresh =
+					timestamp(event.observed_at.as_deref()).filter(|at| freshness.is_news(*at));
 				self.footfalls.event(event, &mut update, fresh);
 			}
 			StreamMessage::Event { .. } => return Ok(update),
@@ -484,6 +504,14 @@ impl Policy {
 			.get_or_insert_with(|| self.scoring.eligible_keys().into_iter().collect());
 		keys.extend(self.footfalls.keys());
 		Ok(update)
+	}
+
+	fn freshness(&self, now: u64) -> Freshness {
+		Freshness {
+			now,
+			activation: self.activation,
+			max_age: self.args.max_age_seconds,
+		}
 	}
 
 	fn base_update(&mut self, message: &StreamMessage, now: u64) -> Result<Update> {
@@ -594,6 +622,7 @@ impl Policy {
 			self.system_address.as_deref(),
 			&safe_text(&narration.text),
 		);
+		let freshness = self.freshness(now);
 		let mut priority = false;
 		let mut scoring_key = None;
 		let mut scoring_expiry = u64::MAX;
@@ -604,12 +633,10 @@ impl Policy {
 					serde_json::to_string(&observation.assessment)?,
 				));
 			}
-			let fresh = observation.required_times.iter().all(|time| {
-				timestamp(time.as_deref()).is_some_and(|at| {
-					at >= self.activation.saturating_sub(5)
-						&& component_fresh(at, now, self.args.max_age_seconds)
-				})
-			});
+			let fresh = observation
+				.required_times
+				.iter()
+				.all(|time| timestamp(time.as_deref()).is_some_and(|at| freshness.is_news(at)));
 			if !self.args.no_exploration && fresh && !observation.alerts.is_empty() {
 				priority = true;
 				scoring_expiry = observation
@@ -617,8 +644,7 @@ impl Policy {
 					.iter()
 					.filter_map(|time| timestamp(time.as_deref()))
 					.min()
-					.unwrap_or(u64::MAX)
-					.saturating_add(self.args.max_age_seconds);
+					.map_or(u64::MAX, |oldest| freshness.expiry(oldest));
 				scoring_key = Some(observation.eligibility_key.clone());
 				decorate_score_alerts(
 					&payload,
@@ -632,34 +658,27 @@ impl Policy {
 			}
 		}
 		let (speech, suppression) = match timestamp(event.observed_at.as_deref()) {
-			Some(observed)
-				if observed >= self.activation.saturating_sub(5)
-					&& component_fresh(observed, now, self.args.max_age_seconds) =>
-			{
-				(
-					Some(Utterance {
-						id: event.id.clone(),
-						text: safe_text(&edd_event_narration::speech_text(&payload, &narration)),
-						observed_at_unix: observed,
-						expires_at: observed
-							.saturating_add(self.args.max_age_seconds)
-							.min(scoring_expiry),
-						eligibility_key: scoring_key,
-						priority,
-						body: body.clone().map(|mut body| {
-							body.followup = safe_text(&edd_event_narration::speech_text(
-								&payload,
-								&edd_event_narration::Narration {
-									kind: narration.kind.clone(),
-									text: body.followup,
-								},
-							));
-							body
-						}),
+			Some(observed) if freshness.is_news(observed) => (
+				Some(Utterance {
+					id: event.id.clone(),
+					text: safe_text(&edd_event_narration::speech_text(&payload, &narration)),
+					observed_at_unix: observed,
+					expires_at: freshness.expiry(observed).min(scoring_expiry),
+					eligibility_key: scoring_key,
+					priority,
+					body: body.clone().map(|mut body| {
+						body.followup = safe_text(&edd_event_narration::speech_text(
+							&payload,
+							&edd_event_narration::Narration {
+								kind: narration.kind.clone(),
+								text: body.followup,
+							},
+						));
+						body
 					}),
-					None,
-				)
-			}
+				}),
+				None,
+			),
 			Some(_) => (None, Some("historical_stale_or_future_timestamp")),
 			None => (None, Some("missing_or_invalid_timestamp")),
 		};
@@ -727,9 +746,7 @@ impl Policy {
 			if let Some(item) = derived(
 				&opportunity,
 				cutoff,
-				self.activation,
-				now,
-				self.args.max_age_seconds,
+				self.freshness(now),
 				self.system_address
 					.as_deref()
 					.zip(self.system_name.as_deref()),
@@ -763,6 +780,23 @@ mod tests {
 	fn opportunity() -> Opportunity {
 		serde_json::from_value(serde_json::json!({"id":"bio:1", "evidence_key":"facts", "rule_version":1, "system_address":"42", "body_id":7, "body_name":"Example", "biological_signals":2, "was_mapped":false, "footfall_status":"reported_absent", "reason_codes":["FOOTFALL_REPORTED_ABSENT"], "observed_at":"1970-01-01T00:01:40Z", "source_sequence":11, "evidence_change_sequence":11, "evidence_change_observed_at":"1970-01-01T00:01:40Z", "landable_observed_at":"1970-01-01T00:01:39Z", "biology_observed_at":"1970-01-01T00:01:38Z", "footfall_observed_at":"1970-01-01T00:01:37Z", "explanation":"", "speech_text":format!("Consider a detailed surface scan.{FOOTFALL_PHRASE}")})).unwrap()
 	}
+
+	const FRESHNESS: Freshness = Freshness {
+		now: 101,
+		activation: 100,
+		max_age: 30,
+	};
+
+	#[test]
+	fn old_and_future_observations_are_no_news() {
+		let freshness = |now| Freshness { now, ..FRESHNESS };
+		assert!(freshness(101).is_news(100));
+		assert!(!freshness(101).is_news(90), "before the activation");
+		assert!(freshness(101).is_recent(90));
+		assert!(!freshness(140).is_recent(100), "too old");
+		assert!(!freshness(100).is_recent(110), "from the future");
+	}
+
 	/// The registry in `edd-commander-state` is the published list of live uses.
 	#[test]
 	fn event_registry_names_the_live_uses() {
@@ -844,7 +878,7 @@ mod tests {
 		assert_eq!(signal.followup, "Biological signals: 6.");
 		let mut opportunity = opportunity();
 		opportunity.body_name = "Example A 5 a".into();
-		let alert = derived(&opportunity, 10, 100, 101, 30, Some(("42", "Example"))).unwrap();
+		let alert = derived(&opportunity, 10, FRESHNESS, Some(("42", "Example"))).unwrap();
 		let at = std::time::Instant::now();
 		let mut context = Continuation::default();
 		context.record(Some(&scan), at);
@@ -905,9 +939,7 @@ mod tests {
 		let item = derived(
 			&opportunity,
 			10,
-			100,
-			101,
-			30,
+			FRESHNESS,
 			Some(("42", "Antliae Sector RD-T b3-3")),
 		)
 		.unwrap();
@@ -919,9 +951,7 @@ mod tests {
 		let item = derived(
 			&opportunity,
 			10,
-			100,
-			101,
-			30,
+			FRESHNESS,
 			Some(("43", "Antliae Sector RD-T b3-3")),
 		)
 		.unwrap();
@@ -988,19 +1018,19 @@ mod tests {
 	#[test]
 	fn derived_requires_live_meaningful_change_and_independent_fresh_components() {
 		let mut opportunity = opportunity();
-		assert!(derived(&opportunity, 10, 100, 101, 30, None).is_some());
-		assert!(derived(&opportunity, 11, 100, 101, 30, None).is_none());
+		assert!(derived(&opportunity, 10, FRESHNESS, None).is_some());
+		assert!(derived(&opportunity, 11, FRESHNESS, None).is_none());
 		opportunity.biology_observed_at = Some("1970-01-01T00:00:01Z".into());
-		assert!(derived(&opportunity, 10, 100, 101, 30, None).is_none());
+		assert!(derived(&opportunity, 10, FRESHNESS, None).is_none());
 		opportunity.biology_observed_at = None;
-		assert!(derived(&opportunity, 10, 100, 101, 30, None).is_none());
+		assert!(derived(&opportunity, 10, FRESHNESS, None).is_none());
 	}
 
 	#[test]
 	fn stale_footfall_phrase_is_omitted_without_losing_fresh_biology_suggestion() {
 		let mut opportunity = opportunity();
 		opportunity.footfall_observed_at = Some("1970-01-01T00:00:01Z".into());
-		let speech = derived(&opportunity, 10, 100, 101, 30, None).unwrap();
+		let speech = derived(&opportunity, 10, FRESHNESS, None).unwrap();
 		assert!(!speech.text.contains("footfall"));
 	}
 

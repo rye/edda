@@ -4,7 +4,7 @@ use crate::{
 	scope::Scope,
 	typed_tests::{self, Fixture, envelope, trade},
 };
-use edd_eddn::spool::{Queue, Record};
+use edd_eddn::spool::{Limits, Queue, Record};
 use edd_test_support::IsolatedPostgres;
 use std::time::SystemTime;
 
@@ -21,7 +21,7 @@ fn push(root: &Path, messages: &[Value]) -> Result<u64> {
 		.iter()
 		.map(|value| Record::encode(value, SystemTime::now()))
 		.collect::<Result<Vec<_>>>()?;
-	Queue::open(root, u64::MAX, 0)?.push_batch(&records)
+	Queue::open(root, Limits::quota(u64::MAX))?.push_batch(&records)
 }
 
 fn spool_root() -> Result<tempfile::TempDir> {
@@ -106,7 +106,7 @@ async fn merge(fixture: &Fixture, messages: &[Value]) -> Result<()> {
 }
 
 async fn replay(fixture: &Fixture, arguments: &[&str]) -> Result<Value> {
-	let (report, interrupted) = Box::pin(run(
+	let summary = Box::pin(run(
 		fixture.root(),
 		Some(&fixture.url),
 		&options(arguments)?,
@@ -114,8 +114,8 @@ async fn replay(fixture: &Fixture, arguments: &[&str]) -> Result<Value> {
 		std::future::pending(),
 	))
 	.await?;
-	assert!(!interrupted);
-	Ok(report)
+	assert!(!summary.interrupted);
+	Ok(summary.report())
 }
 
 /// Records a message as an older program did that could not merge it.
@@ -236,7 +236,7 @@ async fn dry_runs_are_bounded_and_resumable_without_a_database() -> Result<()> {
 			std::future::pending(),
 		)
 		.await?
-		.0)
+		.report())
 	};
 	let all = dry(&[]).await?;
 	assert_eq!(
@@ -275,7 +275,7 @@ async fn dry_runs_are_bounded_and_resumable_without_a_database() -> Result<()> {
 	);
 	// Counting changes nothing, and an interruption reports where it stopped.
 	assert_eq!(ledger.totals()?, totals);
-	let (report, interrupted) = run(
+	let summary = run(
 		root,
 		None,
 		&options(&[])?,
@@ -283,7 +283,8 @@ async fn dry_runs_are_bounded_and_resumable_without_a_database() -> Result<()> {
 		std::future::ready(Ok(())),
 	)
 	.await?;
-	assert!(interrupted);
+	assert!(summary.interrupted);
+	let report = summary.report();
 	assert_eq!(
 		(&report["selected"], &report["next_sequence"]),
 		(&json!(0), &json!(2))
@@ -427,7 +428,7 @@ async fn a_held_message_never_replaces_newer_prices() -> Result<()> {
 	.iter()
 	.map(|value| Record::encode(value, old))
 	.collect::<Result<Vec<_>>>()?;
-	Queue::open(&root, u64::MAX, 0)?.push_batch(&records)?;
+	Queue::open(&root, Limits::quota(u64::MAX))?.push_batch(&records)?;
 	fixture.drain().await?;
 	for sequence in [2, 4] {
 		hold(
@@ -510,7 +511,7 @@ async fn an_interrupted_replay_records_its_progress_and_continues() -> Result<()
 	let first = replay(&fixture, &["--apply", "--limit", "2"]).await?;
 	assert_eq!(results(&first), counts([("applied", 2)]));
 	assert_eq!(first["next_sequence"], 3);
-	let (report, interrupted) = Box::pin(run(
+	let summary = Box::pin(run(
 		&root,
 		Some(&fixture.url),
 		&options(&["--apply", "--from", "3"])?,
@@ -518,7 +519,8 @@ async fn an_interrupted_replay_records_its_progress_and_continues() -> Result<()
 		std::future::ready(Ok(())),
 	))
 	.await?;
-	assert!(interrupted);
+	assert!(summary.interrupted);
+	let report = summary.report();
 	assert_eq!(report["next_sequence"], 3);
 	assert_eq!(held(&root)?.into_keys().collect::<Vec<_>>(), [3, 4]);
 
@@ -601,7 +603,7 @@ async fn stored_errors_are_listed_safely_without_a_database() -> Result<()> {
 		let options = options(&[&["--errors"], arguments].concat())?;
 		let guard = unlimited(root);
 		let run = run(root, None, &options, &guard, std::future::pending());
-		Ok(run.await?.0)
+		Ok(run.await?.report())
 	};
 	let all = list(&[]).await?;
 	let errors = all["errors"].as_array().unwrap();

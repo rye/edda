@@ -1,7 +1,7 @@
 //! Footfall is independent of biology, mapping and the scoring thresholds.
 //! A scan must be live when admitted. A long FSS session can outlast the
 //! normal speech TTL, so the batch gets a new playback deadline on release.
-use super::{Observation, Update, Utterance, component_fresh, safe_text, timestamp};
+use super::{Freshness, Observation, Update, Utterance, safe_text, timestamp};
 use edd_events::{JournalEvent, StateSnapshot};
 use edd_exploration::FootfallReport;
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,10 +35,9 @@ impl Footfalls {
 		&mut self,
 		snapshot: &StateSnapshot,
 		cutoff: u64,
-		activation: u64,
-		now: u64,
-		age: u64,
+		freshness: Freshness,
 	) -> Option<Observation> {
+		let now = freshness.now;
 		let system = snapshot.system_address.as_deref().unwrap_or_default();
 		if snapshot.topic == "exploration" {
 			let Ok(report) =
@@ -83,8 +82,7 @@ impl Footfalls {
 					self.announced.insert(body.body_id);
 				}
 				if body.sequence > cutoff
-					&& at >= activation.saturating_sub(5)
-					&& component_fresh(at, now, age)
+					&& freshness.is_news(at)
 					&& !self.announced.contains(&body.body_id)
 				{
 					self.pending.insert(body.body_id);
@@ -104,7 +102,7 @@ impl Footfalls {
 			return None;
 		}
 		match snapshot.topic.as_str() {
-			"footfall_public" => self.public(snapshot, now, age),
+			"footfall_public" => self.public(snapshot, freshness),
 			"footfall_flush" if !self.pending.is_empty() => {
 				let ids = std::mem::take(&mut self.pending);
 				let mut names = ids
@@ -120,14 +118,14 @@ impl Footfalls {
 					summary(&names, false),
 					summary(&names, true),
 					now,
-					age,
+					freshness.max_age,
 				))
 			}
 			_ => None,
 		}
 	}
 
-	fn public(&mut self, snapshot: &StateSnapshot, now: u64, age: u64) -> Option<Observation> {
+	fn public(&mut self, snapshot: &StateSnapshot, freshness: Freshness) -> Option<Observation> {
 		let rows = serde_json::from_value::<Vec<(u64, bool)>>(snapshot.payload.clone()).ok()?;
 		let mut leads = BTreeSet::new();
 		for (id, available) in rows {
@@ -139,7 +137,7 @@ impl Footfalls {
 			}
 		}
 		let (seq, at) = self.arrival.take()?;
-		if seq != self.visit || !component_fresh(at, now, age) || leads.is_empty() {
+		if seq != self.visit || !freshness.is_recent(at) || leads.is_empty() {
 			return None;
 		}
 		let text = format!(
@@ -148,7 +146,7 @@ impl Footfalls {
 		);
 		let key = format!("footfall:{}:{}:arrival", self.system, self.visit);
 		self.active.insert(key.clone(), leads);
-		Some(alert(key, text.clone(), text, at, age))
+		Some(alert(key, text.clone(), text, at, freshness.max_age))
 	}
 
 	pub(crate) fn event(&mut self, event: &JournalEvent, update: &mut Update, fresh: Option<u64>) {

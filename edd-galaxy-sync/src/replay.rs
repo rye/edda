@@ -194,15 +194,6 @@ impl Selection<'_> {
 		Ok(page)
 	}
 
-	fn describe(&self, report: &mut Value, oldest: Option<(u64, i64)>) {
-		let oldest_at = oldest.and_then(|(_, at)| DateTime::<Utc>::from_timestamp(at, 0));
-		report["oldest_sequence"] = json!(oldest.map(|(sequence, _)| sequence));
-		report["oldest_at"] = json!(oldest_at);
-		report["through"] = json!(self.through);
-		report["next_sequence"] = json!((self.next <= self.through).then_some(self.next));
-		report["missing"] = json!(self.missing.len());
-	}
-
 	fn held(&mut self, ledger: &Ledger) -> Result<Vec<Selected>> {
 		let rows = ledger.held(self.next..=self.through, PAGE_MESSAGES)?;
 		let end = rows
@@ -390,6 +381,49 @@ impl Totals {
 	}
 }
 
+/// What one run did.
+pub(crate) struct Summary {
+	applied: bool,
+	totals: Totals,
+	/// The rejected messages, if they were asked for.
+	errors: Option<Vec<Value>>,
+	/// The oldest message in the spool, and when it was captured.
+	oldest: Option<(u64, i64)>,
+	through: u64,
+	/// Where another run continues, unless this one saw everything.
+	next: Option<u64>,
+	/// Held rows whose message is gone.
+	missing: usize,
+	/// Refusals that stay as they were, because the database accepted nothing.
+	undecided: u32,
+	held_in_spool: u64,
+	pub(crate) interrupted: bool,
+	elapsed: Duration,
+}
+
+impl Summary {
+	pub(crate) fn report(&self) -> Value {
+		let oldest_at = self
+			.oldest
+			.and_then(|(_, at)| DateTime::<Utc>::from_timestamp(at, 0));
+		let mut report = self.totals.report();
+		if let Some(errors) = &self.errors {
+			report["errors"] = json!(errors);
+		}
+		report["oldest_sequence"] = json!(self.oldest.map(|(sequence, _)| sequence));
+		report["oldest_at"] = json!(oldest_at);
+		report["through"] = json!(self.through);
+		report["next_sequence"] = json!(self.next);
+		report["missing"] = json!(self.missing);
+		report["undecided_refusals"] = json!(self.undecided);
+		report["applied"] = json!(self.applied);
+		report["held_in_spool"] = json!(self.held_in_spool);
+		report["interrupted"] = json!(self.interrupted);
+		report["seconds"] = json!(self.elapsed.as_secs_f64());
+		report
+	}
+}
+
 /// The connections and pending outcomes of an applied replay.
 struct Projector<'a> {
 	root: &'a Path,
@@ -571,15 +605,15 @@ impl<'a> Projector<'a> {
 	}
 }
 
-/// Replay, or without `apply` only count, the selected messages. Returns the
-/// summary and whether `shutdown` ended the run early.
+/// Replay, or without `apply` only count, the selected messages. `shutdown` ends
+/// the run early.
 pub(crate) async fn run(
 	root: &Path,
 	url: Option<&str>,
 	options: &Options,
 	guard: &ResourceGuard,
 	shutdown: impl Future<Output = std::io::Result<()>>,
-) -> Result<(Value, bool)> {
+) -> Result<Summary> {
 	let connections = edd_eddn::Connections::new(root);
 	// A lock this process cannot release would stop capture. Everything that is
 	// not recorded yet can be projected again.
@@ -639,17 +673,17 @@ impl Retry {
 		};
 		let run = run_on(connections, url, &options, guard, shutdown);
 		let interrupted = match Box::pin(run).await {
-			Ok((report, interrupted)) => {
-				self.from = report["next_sequence"].as_u64().unwrap_or(1);
-				let count = |name: &str| report[name].as_u64().unwrap_or_default();
-				let settled = count("projected").saturating_sub(count("still_held"));
+			Ok(summary) => {
+				self.from = summary.next.unwrap_or(1);
+				let totals = &summary.totals;
+				let settled = totals.projected.saturating_sub(totals.held);
 				if settled > 0 {
 					eprintln!(
 						"deferred messages: settled {settled} of {}",
-						count("selected")
+						totals.selected
 					);
 				}
-				interrupted
+				summary.interrupted
 			}
 			Err(error) => {
 				self.from = 1;
@@ -662,17 +696,80 @@ impl Retry {
 	}
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "one loop keeps selection, projection and its record in their required order"
-)]
+/// A run in progress.
+struct Run<'a> {
+	ledger: Ledger,
+	/// `None` if the run only counts.
+	projector: Option<Projector<'a>>,
+	totals: Totals,
+	errors: Option<Vec<Value>>,
+	pause: Duration,
+	started: Instant,
+}
+
+impl Run<'_> {
+	/// Messages projected together.
+	fn batch_size(&self) -> usize {
+		if self.projector.is_some() {
+			projection::PAGE
+		} else {
+			1
+		}
+	}
+
+	/// Counts the messages, and projects them if the run applies.
+	async fn step(&mut self, batch: &[Selected]) -> Result<()> {
+		for selected in batch {
+			self.totals.select(selected);
+			if let Some(errors) = &mut self.errors {
+				errors.push(rejection(selected));
+			}
+		}
+		let Some(projector) = &mut self.projector else {
+			return Ok(());
+		};
+		if let Err(error) = projector.project(batch, &mut self.totals).await {
+			return Err(projector.stop(&mut self.ledger, error).await);
+		}
+		if projector.recorded_at.elapsed() >= RECORD_INTERVAL {
+			projector.record(&mut self.ledger).await?;
+			if let Some(last) = batch.last() {
+				progress(&self.totals, self.started, last.message.sequence);
+			}
+		}
+		if !self.pause.is_zero() {
+			tokio::time::sleep(self.pause).await;
+		}
+		Ok(())
+	}
+
+	/// Makes everything so far durable.
+	async fn record(&mut self) -> Result<()> {
+		match &mut self.projector {
+			Some(projector) => projector.record(&mut self.ledger).await,
+			None => Ok(()),
+		}
+	}
+
+	/// Records what is left. Returns the refusals that stay undecided.
+	async fn finish(&mut self, missing: &[u64]) -> Result<u32> {
+		let Some(projector) = &mut self.projector else {
+			return Ok(0);
+		};
+		let undecided = projector.finish(&mut self.ledger).await?;
+		// Deleted messages never return, so these rows would be held forever.
+		self.ledger.release(missing)?;
+		Ok(undecided)
+	}
+}
+
 async fn run_on(
 	connections: &edd_eddn::Connections,
 	url: Option<&str>,
 	options: &Options,
 	guard: &ResourceGuard,
 	shutdown: impl Future<Output = std::io::Result<()>>,
-) -> Result<(Value, bool)> {
+) -> Result<Summary> {
 	let root = connections.root();
 	let started = Instant::now();
 	let queue = Queue::new(connections, edd_eddn::retry::Gate::default());
@@ -681,7 +778,7 @@ async fn run_on(
 		"replay requires a SQLite queue; run scripts/galaxy-queue-migrate.py"
 	);
 	let ack = storage::ack(root)?;
-	let mut ledger = if options.apply {
+	let ledger = if options.apply {
 		Ledger::open(root)?
 	} else {
 		Ledger::open_existing(root)?.map_or_else(Ledger::empty, Ok)?
@@ -698,23 +795,28 @@ async fn run_on(
 		reservation.keep_from(from)?;
 	}
 	let oldest = queue.read(Reader::oldest)?;
-	let filter = Filter::new(options);
-	let mut projector = if options.apply {
-		Some(Projector::open(root, url, &queue, connections, guard).await?)
-	} else {
-		None
-	};
 	let mut selection = Selection {
 		queue: &queue,
-		filter,
+		filter: Filter::new(options),
 		include_projected: options.include_projected,
 		next: from.max(oldest.map_or(1, |(sequence, _)| sequence)),
 		through: options.through.unwrap_or(u64::MAX).min(ack),
 		left: usize::try_from(options.limit)?,
 		missing: Vec::new(),
 	};
-	let mut totals = Totals::default();
-	let mut errors = Vec::new();
+	let projector = if options.apply {
+		Some(Projector::open(root, url, &queue, connections, guard).await?)
+	} else {
+		None
+	};
+	let mut run = Run {
+		ledger,
+		projector,
+		totals: Totals::default(),
+		errors: options.errors.then(Vec::new),
+		pause: Duration::from_millis(options.delay_ms),
+		started,
+	};
 	let mut interrupted = false;
 	tokio::pin!(shutdown);
 	'pages: while !selection.done() {
@@ -723,64 +825,35 @@ async fn run_on(
 		}
 		// A worker that rewinds meanwhile projects what is now above its ACK.
 		selection.through = selection.through.min(storage::ack(root)?);
-		let page = selection.page(&mut ledger)?;
-		let at_once = if projector.is_some() {
-			projection::PAGE
-		} else {
-			1
-		};
-		for selected in page.chunks(at_once) {
+		let page = selection.page(&mut run.ledger)?;
+		for batch in page.chunks(run.batch_size()) {
 			tokio::select! {
 				biased;
 				_ = &mut shutdown => {
 					interrupted = true;
-					selection.next = selected[0].message.sequence;
+					selection.next = batch[0].message.sequence;
 					break 'pages;
 				},
 				() = std::future::ready(()) => {}
 			}
-			for selected in selected {
-				totals.select(selected);
-				if options.errors {
-					errors.push(rejection(selected));
-				}
-			}
-			let Some(projector) = &mut projector else {
-				continue;
-			};
-			if let Err(error) = projector.project(selected, &mut totals).await {
-				return Err(projector.stop(&mut ledger, error).await);
-			}
-			if projector.recorded_at.elapsed() >= RECORD_INTERVAL {
-				projector.record(&mut ledger).await?;
-				let last = selected[selected.len() - 1].message.sequence;
-				progress(&totals, started, last);
-			}
-			if options.delay_ms > 0 {
-				tokio::time::sleep(Duration::from_millis(options.delay_ms)).await;
-			}
+			run.step(batch).await?;
 		}
-		if let Some(projector) = &mut projector {
-			projector.record(&mut ledger).await?;
-		}
+		run.record().await?;
 	}
-	let mut undecided = 0;
-	if let Some(projector) = &mut projector {
-		undecided = projector.finish(&mut ledger).await?;
-		// Deleted messages never return, so these rows would be held forever.
-		ledger.release(&selection.missing)?;
-	}
-	let mut report = totals.report();
-	selection.describe(&mut report, oldest);
-	if options.errors {
-		report["errors"] = json!(errors);
-	}
-	report["undecided_refusals"] = json!(undecided);
-	report["applied"] = json!(options.apply);
-	report["held_in_spool"] = json!(ledger.totals()?.held);
-	report["interrupted"] = json!(interrupted);
-	report["seconds"] = json!(started.elapsed().as_secs_f64());
-	Ok((report, interrupted))
+	let undecided = run.finish(&selection.missing).await?;
+	Ok(Summary {
+		applied: options.apply,
+		oldest,
+		through: selection.through,
+		next: (selection.next <= selection.through).then_some(selection.next),
+		missing: selection.missing.len(),
+		undecided,
+		held_in_spool: run.ledger.totals()?.held,
+		interrupted,
+		elapsed: started.elapsed(),
+		totals: run.totals,
+		errors: run.errors,
+	})
 }
 
 fn progress(totals: &Totals, started: Instant, sequence: u64) {

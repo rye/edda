@@ -130,7 +130,7 @@ pub enum Refusal {
 	/// The policy has no room for it, or it contradicts an earlier demand.
 	Budget,
 	RateLimited,
-	/// Nobody could decide about it.
+	/// Nobody could decide about it, or nobody asked.
 	Unavailable,
 }
 impl Refusal {

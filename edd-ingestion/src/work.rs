@@ -359,19 +359,13 @@ pub async fn finish(db: &mut PgConnection, lease: &Lease) -> Result<CompletedWor
 
 /// # Errors
 /// Returns an error if the reason is invalid, the lease is stale, or retry recording fails.
-pub async fn retry(
-	db: &mut PgConnection,
-	lease: &Lease,
-	error: &str,
-	permanent: bool,
-) -> Result<StoppedWork> {
+pub async fn retry(db: &mut PgConnection, lease: &Lease, error: &str) -> Result<StoppedWork> {
 	code(error, 128)?;
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	let row=sqlx::query("SELECT attempts,max_attempts,retry_deadline<=clock_timestamp() AS deadline FROM edda_ingestion.work WHERE id=$1 AND state='leased' AND fence=$2 AND worker_id=$3 AND source_id=$4 AND lease_until>clock_timestamp() FOR UPDATE")
         .bind(&lease.job_id).bind(lease.fence).bind(&lease.worker_id).bind(&lease.source_id).fetch_optional(&mut *tx).await?.context("lease lost or expired; stale worker cannot record retry")?;
-	let failed = permanent
-		|| row.get::<bool, _>("deadline")
+	let failed = row.get::<bool, _>("deadline")
 		|| row.get::<i32, _>("attempts") >= row.get::<i32, _>("max_attempts");
 	let state = if failed {
 		StoppedState::Failed
@@ -471,7 +465,7 @@ pub async fn run_one_with_lease(
 	} else {
 		"source_missing"
 	};
-	Ok(WorkOutcome::Stopped(retry(db, &lease, error, false).await?))
+	Ok(WorkOutcome::Stopped(retry(db, &lease, error).await?))
 }
 
 pub(crate) async fn choose_source(db: &mut PgConnection, id: &str) -> Result<Option<String>> {

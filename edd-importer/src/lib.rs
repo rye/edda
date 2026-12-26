@@ -4,24 +4,15 @@ mod publication;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
 use edd_domain::PositionLy;
-use edd_sources::{
-	AdapterKind, ContainerEvidence, DEFAULT_MAX_RECORD_BYTES, EdsmPairContext, QuarantineLimits,
-	SourceCapabilities, SourceContainer, SourceRecord, StreamFailure, normalizer_revision,
-	read_edsm_pair, stream_spansh, stream_spansh_quarantined,
-};
-use flate2::read::MultiGzDecoder;
-use output_writer::OutputWriter;
+use edd_sources::{AdapterKind, DEFAULT_MAX_RECORD_BYTES, QuarantineLimits};
 use preparation::prepare_extract;
-use publication::{PreparedExtract, Staging};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-	fs::{self, File, OpenOptions},
-	io::{BufRead, BufReader, Read, Write},
+	fs::File,
+	io::Read,
 	path::{Path, PathBuf},
-	time::Instant,
 };
-use uuid::Uuid;
 
 pub mod acquisition;
 pub mod broad;
@@ -96,6 +87,16 @@ struct HashReader<'a, R> {
 	hash: Sha256,
 	bytes: u64,
 	guard: Option<&'a edd_ingestion::AcquisitionReservation>,
+}
+impl<'a, R> HashReader<'a, R> {
+	fn new(inner: R, guard: Option<&'a edd_ingestion::AcquisitionReservation>) -> Self {
+		Self {
+			inner,
+			hash: Sha256::new(),
+			bytes: 0,
+			guard,
+		}
+	}
 }
 impl<R: Read> Read for HashReader<'_, R> {
 	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -268,6 +269,9 @@ fn extract_edsm_controlled(
 mod tests {
 	use super::*;
 	use flate2::{Compression, write::GzEncoder};
+	use serde_json::json;
+	use std::{fs, io::Write};
+	use uuid::Uuid;
 	struct Temp(PathBuf);
 	impl Temp {
 		fn new() -> Self {

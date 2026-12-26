@@ -2,7 +2,7 @@
 use crate::{
 	archives::archive_needs,
 	budget, coverage, database,
-	download::{self, Artifact},
+	download::{self, Artifact, VerifiedArtifact},
 	guard::ResourceGuard,
 	interrupt::{check_import_interrupt, finish_work, import_signals},
 	projection, reporting, scope,
@@ -16,8 +16,9 @@ use edd_galaxy::{
 	storage_limit::StorageLimit,
 	write_timing::{Phase, observe_blocking, record},
 };
+use edd_galaxy_store::Writer;
 use std::{
-	path::Path,
+	path::{Path, PathBuf},
 	sync::{Arc, atomic::AtomicBool},
 	time::Instant,
 };
@@ -82,12 +83,105 @@ pub(crate) struct ArchiveImport {
 	pub(crate) deferred: u64,
 }
 
+/// One file, and where a sync root keeps its progress.
+struct Import<'a> {
+	root: &'a Path,
+	artifact: &'a Artifact,
+	scope_hash: String,
+	month_mode: MonthMode,
+	progress_path: PathBuf,
+}
+
+impl Import<'_> {
+	fn is_archive(&self) -> bool {
+		self.artifact.kind == "archive"
+	}
+
+	fn start(&self) -> Progress {
+		Progress {
+			scope_hash: self.scope_hash.clone(),
+			..Progress::default()
+		}
+	}
+
+	/// A month that replaces the chain must be allowed to start one.
+	fn check_rebootstrap(&self) -> Result<()> {
+		if !matches!(self.month_mode, MonthMode::Rebootstrap) {
+			return Ok(());
+		}
+		let state = spansh_chain::State::load(self.root, &self.scope_hash)?;
+		let id = self.artifact.id();
+		let is_complete = state
+			.generations
+			.iter()
+			.any(|generation| generation.complete && generation.artifact == id);
+		if !is_complete {
+			spansh_chain::select(
+				std::slice::from_ref(self.artifact),
+				&state.generations,
+				false,
+				self.month_mode,
+			)?;
+		}
+		Ok(())
+	}
+
+	/// Keeps the progress of a dump in the chain of dumps. Archives have none.
+	fn record(&self, progress: &Progress) -> Result<()> {
+		if self.is_archive() {
+			return Ok(());
+		}
+		spansh_chain::record(self.root, self.artifact, progress, self.month_mode)
+	}
+
+	/// Where to go on after `progress`, or `None` if nothing is left to do.
+	async fn resume(
+		&self,
+		mut progress: Progress,
+		writer: &mut Writer,
+	) -> Result<Option<Progress>> {
+		if self.is_archive() {
+			if !progress.complete {
+				return Ok(Some(progress));
+			}
+			// Other files may now have stored what was unknown on an earlier pass.
+			let again =
+				progress.deferred > 0 && archive_needs(self.artifact)? != ArchiveNeeds::Nothing;
+			return Ok(again.then(|| self.start()));
+		}
+		if progress.complete {
+			self.record(&progress)?;
+			typed_import::set_merged(writer, self.artifact).await?;
+			return Ok(None);
+		}
+		if typed_import::is_merged(writer, self.artifact).await? {
+			eprintln!("{} is already in the galaxy tables", self.artifact.url);
+			progress.merged_elsewhere = true;
+			progress.complete = true;
+			atomic(&self.progress_path, &progress)?;
+			self.record(&progress)?;
+			return Ok(None);
+		}
+		Ok(Some(progress))
+	}
+}
+
+/// Reads the whole file once, to check that it is the one that was published.
+async fn verified(
+	directory: PathBuf,
+	artifact: Artifact,
+	stop: Arc<AtomicBool>,
+) -> Result<VerifiedArtifact> {
+	tokio::task::spawn_blocking(move || {
+		download::verified_with_check(&directory, &artifact, false, || {
+			check_import_interrupt(&stop)
+		})
+	})
+	.await?
+}
+
 // Gap imports rely on the database receipt and replay at most the unreceipted
 // daily file. A checkpoint in a sync root is not evidence about another database.
-#[expect(
-	clippy::too_many_lines,
-	reason = "the same import lock spans parser checkpoints and coverage publication"
-)]
 async fn import_verified(
 	root: &Path,
 	url: Option<&str>,
@@ -97,10 +191,9 @@ async fn import_verified(
 	mode: ImportMode<'_>,
 	stop: Arc<AtomicBool>,
 ) -> Result<ArchiveImport> {
-	let local_checkpoint = matches!(mode, ImportMode::Local { .. });
-	let month_mode = match mode {
-		ImportMode::Local { month_mode } => month_mode,
-		ImportMode::Gap { .. } => MonthMode::Normal,
+	let (local_checkpoint, month_mode, directory) = match mode {
+		ImportMode::Local { month_mode } => (true, month_mode, root),
+		ImportMode::Gap { artifact_root } => (false, MonthMode::Normal, artifact_root),
 	};
 	let limit = StorageLimit::load(root)?;
 	guard.check(&limit)?;
@@ -112,125 +205,73 @@ async fn import_verified(
 		),
 		"unsupported artifact kind"
 	);
+	// Held until the coverage is published.
 	let _guard = lock(root, "import.lock")?;
-	let scope = scope::Scope::load(root)?;
-	let scope_hash = scope.intake();
-	if matches!(month_mode, MonthMode::Rebootstrap) {
-		let state = spansh_chain::State::load(root, &scope_hash)?;
-		if !state
-			.generations
-			.iter()
-			.any(|generation| generation.complete && generation.artifact == a.id())
-		{
-			spansh_chain::select(
-				std::slice::from_ref(a),
-				&state.generations,
-				false,
-				month_mode,
-			)?;
-		}
-	}
-	let artifact_root = match mode {
-		ImportMode::Local { .. } => root,
-		ImportMode::Gap { artifact_root } => artifact_root,
-	}
-	.to_path_buf();
-	let candidate = a.clone();
-	let hash_stop = Arc::clone(&stop);
-	let artifact = tokio::task::spawn_blocking(move || {
-		download::verified_with_check(&artifact_root, &candidate, false, || {
-			check_import_interrupt(&hash_stop)
-		})
-	})
-	.await??;
+	let scope_hash = scope::Scope::load(root)?.intake();
+	let import = Import {
+		root,
+		artifact: a,
+		progress_path: root
+			.join("imports")
+			.join(format!("{}-{scope_hash}.json", a.id())),
+		scope_hash,
+		month_mode,
+	};
+	import.check_rebootstrap()?;
+	let data = verified(directory.to_owned(), a.clone(), Arc::clone(&stop)).await?;
 	check_import_interrupt(&stop)?;
 	let mut writer = projection::writer(database::connect(url).await?).await?;
-	let progress_path = root
-		.join("imports")
-		.join(format!("{}-{scope_hash}.json", a.id()));
-	let mut progress = if local_checkpoint {
-		Progress::load(&progress_path, &scope_hash)?
+	let progress = if local_checkpoint {
+		Progress::load(&import.progress_path, &import.scope_hash)?
 	} else {
-		Progress {
-			scope_hash: scope_hash.clone(),
-			..Progress::default()
-		}
+		import.start()
 	};
-	if progress.complete {
-		if a.kind == "archive"
-			&& archive_needs(a)? != ArchiveNeeds::Nothing
-			&& progress.deferred > 0
-		{
-			// Other files may now have stored what was unknown on an earlier pass.
-			progress = Progress {
-				scope_hash: scope_hash.clone(),
-				..Progress::default()
-			};
-		} else {
-			if a.kind != "archive" {
-				spansh_chain::record(root, a, &progress, month_mode)?;
-				typed_import::set_merged(&mut writer, a).await?;
-			}
-			return Ok(ArchiveImport::default());
-		}
-	}
-	if a.kind != "archive" && typed_import::is_merged(&mut writer, a).await? {
-		eprintln!("{} is already in the galaxy tables", a.url);
-		progress.merged_elsewhere = true;
-		progress.complete = true;
-		atomic(&progress_path, &progress)?;
-		spansh_chain::record(root, a, &progress, month_mode)?;
+	let Some(progress) = import.resume(progress, &mut writer).await? else {
 		return Ok(ArchiveImport::default());
-	}
+	};
 	budget::ensure_import(root, a)?;
 	let mut budget = budget::Monitor::load(root)?;
 	budget.check(writer.connection()).await?;
-	if a.kind != "archive" {
-		spansh_chain::record(root, a, &progress, month_mode)?;
-	}
-	let handle = tokio::runtime::Handle::current();
-	let coverage_source = a.clone();
-	let guard = guard.clone();
-	let detail = coverage::detail(guard.reporting.coverage_detail)?;
+	import.record(&progress)?;
 	let reporting = reporting::Import::open(
 		root,
 		url,
 		guard.reporting.clone(),
 		a.id(),
 		a.bytes,
-		detail,
+		coverage::detail(guard.reporting.coverage_detail)?,
 		&progress,
 	)
 	.await;
 	check_import_interrupt(&stop)?;
 	let (observer, publisher) = write_timing::start(root, url, "import", guard.fence.clone());
-	let work = move || -> Result<ArchiveImport> {
-		let checkpoint = local_checkpoint.then_some(&*progress_path);
-		let outcome = typed_import::Import {
-			artifact: &coverage_source,
-			data: &artifact,
+	let handle = tokio::runtime::Handle::current();
+	let source = a.clone();
+	let guard = guard.clone();
+	let checkpoint = local_checkpoint.then(|| import.progress_path.clone());
+	let work = move || {
+		typed_import::Import {
+			artifact: &source,
+			data: &data,
 			bound,
 			stop: &stop,
 			guard: &guard,
 			limit: &limit,
-			checkpoint,
+			checkpoint: checkpoint.as_deref(),
 			handle: &handle,
 			writer,
 			budget,
 			reporting,
 		}
-		.run(progress)?;
-		if let Some(path) = checkpoint
-			&& coverage_source.kind != "archive"
-		{
-			let progress = Progress::load(path, &scope_hash)?;
-			spansh_chain::record(&guard.root, &coverage_source, &progress, month_mode)?;
-		}
-		Ok(outcome)
+		.run(progress)
 	};
 	let result = tokio::task::spawn_blocking(move || observe_blocking(observer, work)).await;
 	publisher.finish().await;
-	result?
+	let outcome = result??;
+	if local_checkpoint && !import.is_archive() {
+		import.record(&Progress::load(&import.progress_path, &import.scope_hash)?)?;
+	}
+	Ok(outcome)
 }
 
 pub(crate) fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {

@@ -133,12 +133,14 @@ impl Fixture {
 		Box::pin(worker::run(
 			self.root(),
 			Some(&self.url),
-			true,
-			replay,
-			checkpoint::Policy::default(),
-			None,
+			worker::Options {
+				once: true,
+				replay_from: replay,
+				checkpoints: checkpoint::Policy::default(),
+				retention: None,
+				patience,
+			},
 			&self.guard,
-			patience,
 		))
 		.await
 	}
@@ -210,7 +212,7 @@ impl Fixture {
 			&self.guard,
 			std::future::pending(),
 		);
-		Ok(run.await?.0)
+		Ok(run.await?.report())
 	}
 
 	pub(crate) async fn population(&mut self, number: u64) -> Result<i64> {

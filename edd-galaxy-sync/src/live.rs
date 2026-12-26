@@ -120,14 +120,17 @@ async fn messages(
 				// Capture reports its own, and the smaller one applies.
 				quota_bytes: edd_eddn::DEFAULT_QUEUE_BYTES,
 			});
-			let patience = Patience::new(
-				Duration::from_secs(DEFAULT_PATIENCE_SECONDS),
-				stopped(stopping.clone()),
-			);
-			let policy = checkpoint::Policy::default();
-			let run = Box::pin(worker::run(
-				root, url, once, None, policy, retention, guard, patience,
-			));
+			let options = worker::Options {
+				once,
+				replay_from: None,
+				checkpoints: checkpoint::Policy::default(),
+				retention,
+				patience: Patience::new(
+					Duration::from_secs(DEFAULT_PATIENCE_SECONDS),
+					stopped(stopping.clone()),
+				),
+			};
+			let run = Box::pin(worker::run(root, url, options, guard));
 			let Err(error) = run.await else {
 				return Ok(());
 			};

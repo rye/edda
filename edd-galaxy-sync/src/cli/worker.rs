@@ -69,18 +69,20 @@ pub(super) async fn run(
 		worker::run(
 			root,
 			database_url,
-			args.once,
-			args.replay_from,
-			checkpoint::Policy {
-				records: args.checkpoint_records,
-				interval: Duration::from_secs(args.checkpoint_seconds),
+			worker::Options {
+				once: args.once,
+				replay_from: args.replay_from,
+				checkpoints: checkpoint::Policy {
+					records: args.checkpoint_records,
+					interval: Duration::from_secs(args.checkpoint_seconds),
+				},
+				retention,
+				patience: Patience::new(
+					Duration::from_secs(args.storage_retry_seconds),
+					tokio::signal::ctrl_c(),
+				),
 			},
-			retention,
 			guard,
-			Patience::new(
-				Duration::from_secs(args.storage_retry_seconds),
-				tokio::signal::ctrl_c(),
-			),
 		),
 	)
 	.await;

@@ -188,7 +188,9 @@ async fn load_inner(
 		}
 		drop(sender);
 		for thread in threads {
-			total += thread.join().map_err(|_| anyhow!("a worker panicked"))??;
+			total += thread
+				.join()
+				.map_err(|_panic| anyhow!("a worker panicked"))??;
 		}
 		// Only now it is known that the batches before the end are stored.
 		end.map(|()| total)
@@ -382,7 +384,7 @@ fn work(
 	loop {
 		let next = batches
 			.lock()
-			.map_err(|_| anyhow!("another worker panicked"))?
+			.map_err(|_poisoned| anyhow!("another worker panicked"))?
 			.recv();
 		let Ok((number, lines)) = next else {
 			// Every batch is stored, also if this fails.

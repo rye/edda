@@ -233,7 +233,7 @@ fn pool(database: &Database) -> Result<PgPool> {
 		}
 	}
 	let options = edd_pg_session::connect_options(Some(url.as_str()))
-		.map_err(|_| anyhow::anyhow!("invalid dashboard database connection options"))?
+		.map_err(|_withheld| anyhow::anyhow!("invalid dashboard database connection options"))?
 		.application_name("edd-ui-dashboard")
 		.options([
 			("default_transaction_read_only", "on"),

@@ -2,7 +2,7 @@
 //! ownership/object-ACL allowlist or restored role manifest.
 use super::{
 	BackupSnapshot, Deserialize, OpenOptions, Path, PgConnection, Read, Result, RoleSet, Serialize,
-	ensure, fs, roles, tools::Endpoint,
+	ensure, fs, malformed, roles, tools::Endpoint,
 };
 use crate::CommanderCapability;
 use std::collections::BTreeSet;
@@ -97,7 +97,7 @@ pub(super) fn read(path: &Path) -> Result<CommanderServiceConnect> {
 		"service-CONNECT authorization changed during bounded read"
 	);
 	let authorization: CommanderServiceConnect = serde_json::from_slice(&bytes)
-		.map_err(|_| anyhow::anyhow!("invalid service-CONNECT authorization document"))?;
+		.map_err(|error| malformed("invalid service-CONNECT authorization document", error))?;
 	authorization.validate()?;
 	Ok(authorization)
 }

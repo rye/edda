@@ -18,15 +18,15 @@ where
 		.read_slots
 		.clone()
 		.try_acquire_owned()
-		.map_err(|_| fail(FailureKind::Unavailable, "store_read_busy"))?;
+		.map_err(|_busy| fail(FailureKind::Unavailable, "store_read_busy"))?;
 	let worker = tokio::task::spawn_blocking(move || {
 		let _permit = permit;
 		work()
 	});
 	tokio::time::timeout(Duration::from_secs(2), worker)
 		.await
-		.map_err(|_| fail(FailureKind::Unavailable, "store_read_timeout"))?
-		.map_err(|_| fail(FailureKind::Unavailable, "store_read_worker_unavailable"))?
+		.map_err(|_elapsed| fail(FailureKind::Unavailable, "store_read_timeout"))?
+		.map_err(|error| crate::failure::unavailable("store_read_worker_unavailable", error))?
 }
 pub(super) async fn store<T, F>(app: &App, unavailable: FailureKind, read: F) -> Result<T, Failure>
 where

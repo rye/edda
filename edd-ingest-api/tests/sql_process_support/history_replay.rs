@@ -223,7 +223,7 @@ fn verify_archive_at(root: &Path, expected: &[Proof]) -> Result<BTreeMap<String,
 		let key = entry
 			.file_name()
 			.into_string()
-			.map_err(|_| anyhow::anyhow!("invalid artifact key"))?;
+			.map_err(|_not_utf8| anyhow::anyhow!("invalid artifact key"))?;
 		ensure!(
 			edd_journal_archive::valid_artifact_key("batch", &key),
 			"invalid raw artifact key"

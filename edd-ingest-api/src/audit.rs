@@ -1,6 +1,6 @@
 //! Bounded, local-only diagnostics over copied source journals. No transport,
 //! SQL connection, archive writes, receipt claims or checkpoint changes.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use edd_commander::{
 	CheckpointBounds, MATERIAL_NEUTRAL_PARSER_VERSION, Projection, ReconciliationStatus,
@@ -257,7 +257,7 @@ pub fn run_audit(input: Vec<std::ffi::OsString>) -> Result<()> {
 			drop(std::mem::take(&mut projection.body_context));
 			projection.confirmed_location = None;
 			encode_checkpoint(&projection, &bounds)
-				.map_err(|_| anyhow::anyhow!("material projection exceeds audit bounds"))?;
+				.context("material projection exceeds audit bounds")?;
 			offset += size as u64;
 		}
 	}

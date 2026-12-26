@@ -288,7 +288,8 @@ impl InterestClient {
 			.bearer_auth(self.token.expose_secret())
 			.send()
 			.await
-			.map_err(|_| anyhow::anyhow!("interest service unavailable"))?;
+			.map_err(reqwest::Error::without_url)
+			.context("interest service unavailable")?;
 		let value: edd_domain::CoarseInterest =
 			serde_json::from_value(bounded_json(response).await?)?;
 		value.validate()?;

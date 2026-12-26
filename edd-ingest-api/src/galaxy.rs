@@ -128,7 +128,7 @@ async fn resolve_center(
 		let center: [f64; 3] = serde_json::from_value(
 			context["confirmed_location"]["star_pos_ly"].clone(),
 		)
-		.map_err(|_| {
+		.map_err(|_missing| {
 			error(
 				StatusCode::CONFLICT,
 				"center_unavailable: no confirmed commander coordinates; supply center",

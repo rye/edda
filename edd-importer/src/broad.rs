@@ -190,7 +190,7 @@ fn produce(
 					ordinal,
 					prefix: format!("{:x}", prefix.clone().finalize()),
 				})
-				.map_err(|_| anyhow::anyhow!("broad consumer stopped"))?;
+				.map_err(|_closed| anyhow::anyhow!("broad consumer stopped"))?;
 			Ok(())
 		},
 	);
@@ -582,7 +582,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		Ok(report) => {
 			drop(cancellation);
 			let guard = Arc::try_unwrap(guard)
-				.map_err(|_| anyhow::anyhow!("broad producer still owns reservation"))?;
+				.map_err(|_shared| anyhow::anyhow!("broad producer still owns reservation"))?;
 			edd_ingestion::finish_acquisition(db, guard).await?;
 			Ok(report)
 		}

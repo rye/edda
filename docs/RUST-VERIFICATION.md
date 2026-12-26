@@ -36,7 +36,7 @@ python3 scripts/verify.py fast
 
 All workspace packages inherit Clippy's pedantic lints and the lints that
 [`Cargo.toml`](../Cargo.toml) names, and the fast lane treats those warnings as
-errors. Two of them need a choice:
+errors. Three of them need a choice:
 
 - Every public type needs `Debug`. Derive it for plain values. For a type that
   holds a connection, a credential, a message payload or journal data, write it by hand,
@@ -45,6 +45,10 @@ errors. Two of them need a choice:
 - An exception to a lint uses `#[expect(..., reason = "...")]`, which reports when
   it is no longer needed. Test modules that several tests share use
   `#![allow(..., reason = "...")]`, because each test needs a different part.
+- `map_err(|_| ...)` is refused, because it hides why something failed. Keep the
+  cause with `context`, or log it with `edd_pg_session::safe_cause` if the client
+  gets a fixed code. If the cause says nothing, or can quote private text, give the
+  parameter a name that says so, such as `_elapsed`, `_poisoned` or `_withheld`.
 
 `clippy::cognitive_complexity` is not part of the gate. To list the functions above its threshold, run:
 

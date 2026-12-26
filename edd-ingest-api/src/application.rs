@@ -40,7 +40,7 @@ impl From<Arc<Mutex<Store>>> for StoreAuthority {
 impl StoreAuthority {
 	pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, Store>, ()> {
 		match self {
-			Self::Legacy(store) => store.lock().map_err(|_| ()),
+			Self::Legacy(store) => store.lock().map_err(|_poisoned| ()),
 			Self::Sql(_) => Err(()),
 		}
 	}
@@ -61,7 +61,7 @@ impl App {
 			indexes
 				.construction
 				.query(&query, received, gap)
-				.map_err(|_| fail(FailureKind::Invalid, "invalid_construction_query"))
+				.map_err(|_invalid| fail(FailureKind::Invalid, "invalid_construction_query"))
 		})
 		.await
 	}
@@ -189,9 +189,9 @@ impl App {
 			}
 			let cache = sql.journal_indexes.clone();
 			return store_reads::offload(self, move || {
-				let indexes = cache
-					.lock()
-					.map_err(|_| fail(FailureKind::Unavailable, "journal_index_unavailable"))?;
+				let indexes = cache.lock().map_err(|_poisoned| {
+					fail(FailureKind::Unavailable, "journal_index_unavailable")
+				})?;
 				if indexes.through() != context.processed_through {
 					return Err(fail(FailureKind::Unavailable, "journal_index_rebuilding"));
 				}
@@ -267,7 +267,11 @@ impl App {
 			result
 		})
 		.await
-		.map_err(|_| fail(FailureKind::Internal, "store_worker_unavailable"))?
+		.map_err(|error| {
+			let code = "store_worker_unavailable";
+			crate::failure::log_cause(code, error);
+			fail(FailureKind::Internal, code)
+		})?
 	}
 	pub(crate) async fn context(&self) -> Result<Value, Failure> {
 		let mut view = self.read_projection(private_views::context).await?;

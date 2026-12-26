@@ -28,7 +28,7 @@ pub(super) async fn find(
 ) -> Result<Json<Value>, Error> {
 	tokio::time::timeout(DEADLINE, answer(state, &kind, &body))
 		.await
-		.map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?
+		.map_err(|_elapsed| error(StatusCode::SERVICE_UNAVAILABLE, "galaxy_query_timeout"))?
 }
 
 async fn answer(state: Galaxy, kind: &str, body: &[u8]) -> Result<Json<Value>, Error> {

@@ -71,7 +71,7 @@ pub(super) fn interest_from_row(
 				.map(|position| {
 					position
 						.try_into()
-						.map_err(|_| anyhow::anyhow!("interest position shape differs"))
+						.map_err(|_wrong_length| anyhow::anyhow!("interest position shape differs"))
 				})
 				.transpose()?,
 			observed_at: row.observed_at,
@@ -104,7 +104,7 @@ impl Backend {
 			.reader_slots
 			.clone()
 			.try_acquire_owned()
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
+			.map_err(|_busy| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
 		let backend = self.clone();
 		let work = tokio::spawn(async move {
 			let _permit = permit;
@@ -121,8 +121,8 @@ impl Backend {
 		});
 		tokio::time::timeout(Duration::from_secs(2), work)
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "journal_index_fence_timeout"))?
-			.map_err(|_| fail(FailureKind::Unavailable, "journal_index_fence_unavailable"))?
+			.map_err(|_elapsed| fail(FailureKind::Unavailable, "journal_index_fence_timeout"))?
+			.map_err(|error| unavailable("journal_index_fence_unavailable", error))?
 	}
 	pub(super) async fn start(
 		path: &Path,
@@ -215,12 +215,12 @@ impl Backend {
 				permit,
 				reply,
 			})
-			.map_err(|_| fail(FailureKind::Busy, "commander_writer_busy"))?;
+			.map_err(|error| not_queued(&error))?;
 		// Dropping this receiver never cancels the queued persistence job or
 		// releases its upload permit. It finishes/reconciles before new work.
 		result
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_writer_unavailable"))?
+			.map_err(|error| unavailable("commander_writer_unavailable", error))?
 			.map_err(|error| unavailable("commander_receipt_unavailable", error))
 	}
 	pub(super) async fn context(self: &Arc<Self>) -> std::result::Result<RuntimeContext, Failure> {
@@ -228,7 +228,7 @@ impl Backend {
 			.reader_slots
 			.clone()
 			.try_acquire_owned()
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
+			.map_err(|_busy| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
 		let backend = self.clone();
 		let work = tokio::spawn(async move {
 			let _permit = permit;
@@ -236,8 +236,8 @@ impl Backend {
 		});
 		tokio::time::timeout(Duration::from_secs(2), work)
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_reader_timeout"))?
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_reader_unavailable"))?
+			.map_err(|_elapsed| fail(FailureKind::Unavailable, "commander_reader_timeout"))?
+			.map_err(|error| unavailable("commander_reader_unavailable", error))?
 	}
 	async fn context_query(&self) -> std::result::Result<RuntimeContext, Failure> {
 		let mut db = self
@@ -255,7 +255,7 @@ impl Backend {
 			.interest_slots
 			.clone()
 			.try_acquire_owned()
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_interest_busy"))?;
+			.map_err(|_busy| fail(FailureKind::Unavailable, "commander_interest_busy"))?;
 		let backend = self.clone();
 		let work = tokio::spawn(async move {
 			let _permit = permit;
@@ -263,8 +263,8 @@ impl Backend {
 		});
 		tokio::time::timeout(Duration::from_secs(2), work)
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_interest_timeout"))?
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_interest_unavailable"))?
+			.map_err(|_elapsed| fail(FailureKind::Unavailable, "commander_interest_timeout"))?
+			.map_err(|error| unavailable("commander_interest_unavailable", error))?
 	}
 	async fn interest_query(&self) -> std::result::Result<CoarseInterest, Failure> {
 		let mut db = self
@@ -305,6 +305,15 @@ fn log_writer(log: &CauseLog, result: &Result<bool>) {
 					"commander_writer unavailable=true; retained input/intent requires recovery: {cause}"
 				);
 			}
+		}
+	}
+}
+fn not_queued<T>(error: &mpsc::error::TrySendError<T>) -> Failure {
+	match error {
+		mpsc::error::TrySendError::Full(_) => fail(FailureKind::Busy, "commander_writer_busy"),
+		// The writer has stopped, so a retry can't succeed.
+		mpsc::error::TrySendError::Closed(_) => {
+			fail(FailureKind::Unavailable, "commander_writer_unavailable")
 		}
 	}
 }
@@ -518,7 +527,7 @@ async fn reconcile_journal_indexes(
 	loop {
 		let after = cache
 			.lock()
-			.map_err(|_| anyhow::anyhow!("journal index unavailable"))?
+			.map_err(|_poisoned| anyhow::anyhow!("journal index unavailable"))?
 			.through();
 		ensure!(
 			after <= target,
@@ -534,7 +543,7 @@ async fn reconcile_journal_indexes(
 		);
 		let mut index = cache
 			.lock()
-			.map_err(|_| anyhow::anyhow!("journal index unavailable"))?;
+			.map_err(|_poisoned| anyhow::anyhow!("journal index unavailable"))?;
 		for stored in records {
 			let parsed = serde_json::from_str(&stored.record.raw_line).ok();
 			index.apply(parsed.as_ref(), &stored)?;
@@ -568,5 +577,23 @@ fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
 			&value,
 			kind,
 		));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_stopped_writer_is_unavailable_and_not_busy() {
+		let (jobs, queue) = mpsc::channel(1);
+		jobs.try_send(()).unwrap();
+		let full = not_queued(&jobs.try_send(()).unwrap_err());
+		assert!(matches!(full.kind, FailureKind::Busy));
+		assert_eq!(full.code, "commander_writer_busy");
+		drop(queue);
+		let stopped = not_queued(&jobs.try_send(()).unwrap_err());
+		assert!(matches!(stopped.kind, FailureKind::Unavailable));
+		assert_eq!(stopped.code, "commander_writer_unavailable");
 	}
 }

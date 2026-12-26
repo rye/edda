@@ -24,7 +24,7 @@ pub(crate) fn json_result(result: Result<Value>) -> Result<CallToolResult, McpEr
 	match result {
 		Ok(value) => {
 			let text = serde_json::to_string(&value)
-				.map_err(|_| McpError::internal_error("result encoding failed", None))?;
+				.map_err(|_withheld| McpError::internal_error("result encoding failed", None))?;
 			if text.len() > MAX_OUTPUT_BYTES {
 				return Ok(CallToolResult::error(vec![ContentBlock::text(
 					"Eddington response exceeds the bounded MCP result limit; narrow the request.",

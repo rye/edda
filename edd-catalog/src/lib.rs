@@ -10,6 +10,7 @@ mod coverage;
 pub use coverage::{catalog_generation, coverage_for_system};
 mod identity;
 mod measurements;
+mod prepared_extract;
 mod projection;
 pub use measurements::resource_counts;
 mod leased_import;
@@ -22,6 +23,7 @@ pub mod read;
 pub mod reader_scope;
 mod regional_coverage;
 use import::{DetailTier, ExtractSelection};
+use prepared_extract::PreparedExtract;
 pub use regional_coverage::{CoverageSphere, coverage_for_region};
 
 const MIGRATION: &str = include_str!("../../migrations/0001_sample_catalog.sql");
@@ -197,6 +199,12 @@ pub async fn load_broad_chunk(
 	);
 	load_extract_inner(db, directory, false, None, Some(kind)).await
 }
+/// The source record of one body, as JSON.
+struct BodyRecords {
+	/// Without the fields that the import's tier leaves out.
+	admitted: Value,
+	complete: Value,
+}
 #[expect(
 	clippy::too_many_lines,
 	reason = "Import validation, catalog mutation, reconciliation and generation publication form one ordered transaction"
@@ -208,53 +216,16 @@ async fn load_extract_inner(
 	selection: Option<&ExtractSelection>,
 	broad: Option<BroadChunkKind>,
 ) -> Result<Value> {
-	let metadata = read_manifest(directory)?;
-	if let Some(selection) = selection {
-		ensure!(
-			metadata.sha256() == selection.manifest_sha256,
-			"prepared source manifest changed"
-		);
-	}
-	let m = metadata.into_value();
-	let quarantine = if broad.is_none() {
-		edd_prepared_source::manifest_quarantine(&m)?
-	} else {
-		None
-	};
-	if let Some(summary) = &quarantine {
-		edd_prepared_source::verify_quarantine(directory, summary, &|| Ok(()))?;
-	}
-	ensure!(
-		(m["format_version"] == 1
-			|| m["format_version"] == 2
-			|| (quarantine.is_some() && broad.is_none()))
-			&& (quarantine.is_some() || m["source_scan_complete"] == broad.is_none()),
-		"unsupported or unfinished extract"
-	);
-	ensure!(
-		m["coverage"]["status"] == "partial",
-		"prototype accepts explicitly partial extracts only"
-	);
-	let provider = m["source"].as_str().context("missing provider")?;
-	ensure!(
-		matches!(provider, "edsm" | "spansh"),
-		"unsupported provider"
-	);
-	let source = m["source_sha256"]
-		.as_str()
-		.context("missing source digest")?;
-	let output = m["output_sha256"]
-		.as_str()
-		.context("missing output digest")?;
-	for digest in [source, output] {
-		ensure!(
-			digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()),
-			"invalid artifact digest"
-		);
-	}
-	let revision = projection::revision(&m)?;
-	let families = projection::families(&m)?;
-	let snapshot = projection::snapshot_key(source, &m)?;
+	let PreparedExtract {
+		manifest: m,
+		quarantine,
+		provider,
+		source,
+		output,
+		revision,
+		families,
+		snapshot,
+	} = PreparedExtract::read(directory, selection, broad)?;
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET LOCAL TIME ZONE 'UTC'")
@@ -282,7 +253,7 @@ async fn load_extract_inner(
 	}
 	// Preserve pre-revision artifact references while separating future parser runs.
 	let prior: Option<String> = sqlx::query_scalar("SELECT artifact_key FROM edda_catalog.source_artifact WHERE provider=$1 AND source_sha256=$2 AND output_sha256=$3 AND normalizer_revision=$4 AND source_snapshot_key=$5 AND (SELECT jsonb_agg(v ORDER BY v) FROM (SELECT DISTINCT v FROM jsonb_array_elements(coalesce(manifest->'projection_families','[\"system\",\"body\"]'::jsonb)) v) family_set)=$6 ORDER BY artifact_key LIMIT 1")
-        .bind(provider).bind(source).bind(output).bind(revision).bind(&snapshot).bind(&families).fetch_optional(&mut *tx).await?;
+        .bind(&provider).bind(&source).bind(&output).bind(revision).bind(&snapshot).bind(&families).fetch_optional(&mut *tx).await?;
 	let existing = prior.is_some();
 	let key = prior.unwrap_or_else(|| {
 		format!(
@@ -294,7 +265,7 @@ async fn load_extract_inner(
 	});
 	let next_generation = increment_catalog_generation(catalog_generation(&mut tx).await?)?;
 	if !existing {
-		sqlx::query("INSERT INTO edda_catalog.source_artifact(artifact_key,provider,source_sha256,output_sha256,manifest,coverage_status,normalizer_revision,source_snapshot_key) VALUES($1,$2,$3,$4,edda_catalog.public_source_manifest($5),'partial',$6,$7)").bind(&key).bind(provider).bind(source).bind(output).bind(sqlx::types::Json(m.clone())).bind(revision).bind(&snapshot).execute(&mut *tx).await?;
+		sqlx::query("INSERT INTO edda_catalog.source_artifact(artifact_key,provider,source_sha256,output_sha256,manifest,coverage_status,normalizer_revision,source_snapshot_key) VALUES($1,$2,$3,$4,edda_catalog.public_source_manifest($5),'partial',$6,$7)").bind(&key).bind(&provider).bind(&source).bind(&output).bind(sqlx::types::Json(m.clone())).bind(revision).bind(&snapshot).execute(&mut *tx).await?;
 	}
 	let mut reader = JsonlReader::new(
 		File::open(directory.join("systems.jsonl"))?,
@@ -313,6 +284,12 @@ async fn load_extract_inner(
 		DetailTier::SystemCoordinates
 	} else {
 		selection.map_or(DetailTier::BodyMaterials, |s| s.tier)
+	};
+	let scope = coverage::ImportScope {
+		tier,
+		families: &families,
+		quarantined: quarantine.is_some(),
+		chunk: broad.is_some(),
 	};
 	while let Some(line) = reader.read_record()? {
 		scanned_bytes += line.len() as u64;
@@ -410,9 +387,8 @@ async fn load_extract_inner(
 		}
 		let original_bodies = s.bodies.take();
 		let mut known_bodies = Vec::new();
-		let mut body_records = std::collections::BTreeMap::new();
-		let mut complete_body_records = std::collections::BTreeMap::new();
-		let mut missing_body_ids = 0;
+		let mut body_records = Vec::new();
+		let mut unresolved_body = false;
 		if let Some(bodies) = original_bodies {
 			for (ordinal, mut body) in bodies.into_iter().enumerate() {
 				// Prove the complete original normalization before admission
@@ -427,11 +403,13 @@ async fn load_extract_inner(
 				}
 				let record = serde_json::to_value(&body)?;
 				body.game_body_id =
-					identity::game_body_id(&mut tx, provider, system_id, &body).await?;
-				if let Some(game_id) = body.game_body_id {
-					body_records.insert(game_id, record);
-					complete_body_records.insert(game_id, complete_record);
+					identity::game_body_id(&mut tx, &provider, system_id, &body).await?;
+				if body.game_body_id.is_some() {
 					known_bodies.push(body);
+					body_records.push(BodyRecords {
+						admitted: record,
+						complete: complete_record,
+					});
 				} else {
 					identity::quarantine(
 						&mut tx,
@@ -443,69 +421,18 @@ async fn load_extract_inner(
 						"unresolved_provider_body_identity",
 					)
 					.await?;
-					missing_body_ids += 1;
+					unresolved_body = true;
 				}
 			}
 			s.bodies = Some(known_bodies);
 		}
-		let mut coverage_drafts = coverage::classify(&s)?;
-		if quarantine.is_some() {
-			for draft in &mut coverage_drafts {
-				if draft.1 == "complete" {
-					draft.1 = "partial";
-				}
-				draft
-					.3
-					.as_array_mut()
-					.unwrap()
-					.push(json!("source_records_quarantined"));
-			}
-		}
-		if broad.is_some() {
-			for draft in &mut coverage_drafts {
-				if draft.1 == "complete" {
-					draft.1 = "partial";
-				}
-				draft
-					.3
-					.as_array_mut()
-					.unwrap()
-					.push(json!("bounded_source_chunk"));
-			}
-		}
-		coverage_drafts.retain(|d| match tier {
-			DetailTier::SystemCoordinates => d.0 == "system_coordinates",
-			DetailTier::BodyDetails => d.0 != "body_materials",
-			DetailTier::BodyMaterials => true,
-		});
-		coverage_drafts.retain(|d| {
-			families.as_array().unwrap().iter().any(|f| {
-				f == if d.0 == "system_coordinates" {
-					"system"
-				} else {
-					"body"
-				}
-			})
-		});
-		if missing_body_ids > 0 {
-			for draft in coverage_drafts
-				.iter_mut()
-				.filter(|d| d.0 != "system_coordinates")
-			{
-				draft.1 = "partial";
-				draft
-					.3
-					.as_array_mut()
-					.unwrap()
-					.push(json!("unresolved_body_identity"));
-			}
-		}
+		let coverage_drafts = scope.drafts(&s, unresolved_body)?;
 		sqlx::query("INSERT INTO edda_catalog.system_source VALUES($1,$2) ON CONFLICT DO NOTHING")
 			.bind(&key)
 			.bind(system_id)
 			.execute(&mut *tx)
 			.await?;
-		for b in s.bodies.unwrap_or_default() {
+		for (b, records) in s.bodies.unwrap_or_default().into_iter().zip(body_records) {
 			let game_id =
 				i64::try_from(b.game_body_id.context("prototype requires game body ID")?.0)
 					.context("game body ID outside supported range")?;
@@ -534,11 +461,11 @@ async fn load_extract_inner(
 				!b.name.is_empty() && b.name.len() <= 512,
 				"invalid public body name"
 			);
-			identity::record_body(&mut tx, &key, system_id, body_id, provider, &b).await?;
+			identity::record_body(&mut tx, &key, system_id, body_id, &provider, &b).await?;
 			identity::resolve_quarantine(
 				&mut tx,
 				&key,
-				body_records.get(&b.game_body_id.unwrap()).unwrap(),
+				&records.admitted,
 				system_id,
 				Some(body_id),
 			)
@@ -549,7 +476,7 @@ async fn load_extract_inner(
 				.map(serde_json::to_value)
 				.transpose()?
 				.map(sqlx::types::Json);
-			sqlx::query("INSERT INTO edda_catalog.body_observation(artifact_key,body_id,observed_name,landable,arrival_distance_ls,temperature_k,observed_at,source_parent_chain,materials_supplied,body_type,sub_type,materials_retained,normalized_body_sha256) VALUES($1,$2,$3,$4,$5,$6,($7::text)::timestamptz,$8,$9,$10,$11,$12,encode(sha256(convert_to('normalized-body-v1:'||edda_retention.import_body_shape($13::jsonb,'body_materials')::text,'UTF8')),'hex')) ON CONFLICT(artifact_key,body_id) DO UPDATE SET normalized_body_sha256=COALESCE(edda_catalog.body_observation.normalized_body_sha256,EXCLUDED.normalized_body_sha256),materials_retained=edda_catalog.body_observation.materials_retained OR EXCLUDED.materials_retained,materials_supplied=CASE WHEN EXCLUDED.materials_retained THEN EXCLUDED.materials_supplied ELSE edda_catalog.body_observation.materials_supplied END,body_type=COALESCE(edda_catalog.body_observation.body_type,EXCLUDED.body_type),sub_type=COALESCE(edda_catalog.body_observation.sub_type,EXCLUDED.sub_type) WHERE edda_catalog.body_observation.normalized_body_sha256 IS NULL OR NOT edda_catalog.body_observation.materials_retained OR edda_catalog.body_observation.body_type IS NULL OR edda_catalog.body_observation.sub_type IS NULL").bind(&key).bind(body_id).bind(&b.name).bind(b.landable).bind(b.arrival_distance_ls.map(edd_domain::ArrivalDistanceLs::get)).bind(b.surface_temperature_k.map(edd_domain::TemperatureK::get)).bind(&b.observed_at).bind(parents).bind(b.material_percent.is_some()).bind(&b.body_type).bind(&b.sub_type).bind(tier==DetailTier::BodyMaterials).bind(complete_body_records.get(&b.game_body_id.unwrap()).unwrap()).execute(&mut *tx).await?;
+			sqlx::query("INSERT INTO edda_catalog.body_observation(artifact_key,body_id,observed_name,landable,arrival_distance_ls,temperature_k,observed_at,source_parent_chain,materials_supplied,body_type,sub_type,materials_retained,normalized_body_sha256) VALUES($1,$2,$3,$4,$5,$6,($7::text)::timestamptz,$8,$9,$10,$11,$12,encode(sha256(convert_to('normalized-body-v1:'||edda_retention.import_body_shape($13::jsonb,'body_materials')::text,'UTF8')),'hex')) ON CONFLICT(artifact_key,body_id) DO UPDATE SET normalized_body_sha256=COALESCE(edda_catalog.body_observation.normalized_body_sha256,EXCLUDED.normalized_body_sha256),materials_retained=edda_catalog.body_observation.materials_retained OR EXCLUDED.materials_retained,materials_supplied=CASE WHEN EXCLUDED.materials_retained THEN EXCLUDED.materials_supplied ELSE edda_catalog.body_observation.materials_supplied END,body_type=COALESCE(edda_catalog.body_observation.body_type,EXCLUDED.body_type),sub_type=COALESCE(edda_catalog.body_observation.sub_type,EXCLUDED.sub_type) WHERE edda_catalog.body_observation.normalized_body_sha256 IS NULL OR NOT edda_catalog.body_observation.materials_retained OR edda_catalog.body_observation.body_type IS NULL OR edda_catalog.body_observation.sub_type IS NULL").bind(&key).bind(body_id).bind(&b.name).bind(b.landable).bind(b.arrival_distance_ls.map(edd_domain::ArrivalDistanceLs::get)).bind(b.surface_temperature_k.map(edd_domain::TemperatureK::get)).bind(&b.observed_at).bind(parents).bind(b.material_percent.is_some()).bind(&b.body_type).bind(&b.sub_type).bind(tier==DetailTier::BodyMaterials).bind(&records.complete).execute(&mut *tx).await?;
 			for (material, percent) in b.material_percent.unwrap_or_default() {
 				let canonical = edd_domain::MaterialKey::new(&material)?;
 				if canonical.raw_grade().is_none() {

@@ -293,6 +293,7 @@ pub(super) async fn batch(pool: &PgPool, row: &Row, after: Option<u64>) -> Optio
 	let rows = tokio::time::timeout(BATCH_DEADLINE, work)
 		.await
 		.ok()?
+		.map_err(|error| crate::failure::log_cause("eddn_inspector_unavailable", error))
 		.ok()?;
 	// Bounded by PAGE.
 	let returned = i64::try_from(rows.len()).unwrap_or(PAGE);

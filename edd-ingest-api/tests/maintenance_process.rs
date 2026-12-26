@@ -163,12 +163,7 @@ async fn api(dir: &Path, url: &str, table: &str) -> Result<Child> {
 }
 
 async fn stop(child: &mut Child) -> Result<()> {
-	let pid = i32::try_from(child.id().context("fixture API already exited")?)?;
-	// The fixture owns this child.
-	ensure!(
-		unsafe { libc::kill(pid, libc::SIGTERM) } == 0,
-		"fixture SIGTERM failed"
-	);
+	edd_test_support::signal(child.id(), libc::SIGTERM)?;
 	ensure!(
 		tokio::time::timeout(WAIT, child.wait()).await??.success(),
 		"fixture API failed"

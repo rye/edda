@@ -163,8 +163,7 @@ async fn restricted_controller_restarts_and_rolls_back_inflight_admission_after_
 		"restricted HTTP admission failed: {}",
 		accepted.reason
 	);
-	let pid = i32::try_from(first.id().context("child already exited")?)?;
-	ensure!(unsafe { libc::kill(pid, libc::SIGINT) } == 0);
+	edd_test_support::signal(first.id(), libc::SIGINT)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(8), first.wait())
 			.await??

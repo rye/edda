@@ -835,8 +835,8 @@ mod tests {
 	}
 
 	fn apply(projection: &mut Projection, value: &Value) -> &'static str {
-		projection.processed_through += 1;
-		projection.apply_parsed(value, &stored(projection.processed_through, value))
+		let record = stored(projection.processed_through + 1, value);
+		projection.advance(Some(value), &record)
 	}
 
 	/// A commander at a body, with material counts to consume.

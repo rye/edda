@@ -107,7 +107,7 @@ pub(crate) fn load_candidate(root: &Path, id: &str) -> Result<Value> {
 }
 
 impl History {
-	pub fn open(root: PathBuf) -> Result<Self> {
+	pub(crate) fn open(root: PathBuf) -> Result<Self> {
 		fs::create_dir_all(&root)?;
 		if let Some(parent) = root.parent() {
 			sync_directory(parent)?;
@@ -155,7 +155,7 @@ impl History {
 		Ok(history)
 	}
 
-	pub fn capture(&mut self, source: &Value) -> Result<()> {
+	pub(crate) fn capture(&mut self, source: &Value) -> Result<()> {
 		let Some(metadata) = summary(source)? else {
 			return Ok(());
 		};
@@ -205,7 +205,7 @@ impl History {
 		Ok(())
 	}
 
-	pub fn list(&self, query: &Query) -> Result<Value> {
+	pub(crate) fn list(&self, query: &Query) -> Result<Value> {
 		let limit = query.limit.unwrap_or(25);
 		let offset = query.offset.unwrap_or(0);
 		ensure!((1..=100).contains(&limit), "limit must be 1..100");
@@ -266,7 +266,7 @@ impl History {
 		load_candidate(&self.root, id)
 	}
 
-	pub fn read(&self, id: &str) -> Result<Option<Value>> {
+	pub(crate) fn read(&self, id: &str) -> Result<Option<Value>> {
 		ensure!(valid_id(id), "invalid snapshot id");
 		if !self.entries.contains_key(id) {
 			return Ok(None);

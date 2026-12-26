@@ -2,7 +2,7 @@
 //! bounded intent; immutable filesystem artifacts remain the content authority.
 use crate::archive::{OfflineArchive, bootstrap_locked, read_file};
 use crate::repository::{lock, sha};
-use crate::{ArtifactDescriptor, CommanderProfile, RecordMetadata, StoredRecord};
+use crate::{ArtifactDescriptor, CommanderProfile, RecordMetadata, StoredRecord, receipt_status};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,16 +14,8 @@ use std::{
 	time::Instant,
 };
 use uuid::Uuid;
-pub const AUTHORITY_MARKER: &str = ".commander-authority";
+pub(crate) const AUTHORITY_MARKER: &str = ".commander-authority";
 const INTENT: &str = ".commander-receipt-intent";
-#[path = "processed_read.rs"]
-mod processed_read;
-pub use processed_read::{PROCESSED_READ_CONTRACT, ProcessedReadFence, ProcessedReadPage};
-#[path = "processed_read_work.rs"]
-mod processed_read_work;
-pub use processed_read_work::{
-	PROCESSED_READ_WORK_CONTRACT, ProcessedReadBudget, ProcessedReadLimit, ProcessedReadUsage,
-};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApiAuthority {
@@ -90,14 +82,16 @@ impl ApiAuthority {
 		Ok(())
 	}
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One batch that is about to be received. It is recorded in SQL and beside the
+/// archive before the batch is written, so that a restart can finish or undo it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Intent {
-	token: Uuid,
-	artifact: ArtifactDescriptor,
-	records: Vec<RecordMetadata>,
+pub struct ReceiptIntent {
+	pub token: Uuid,
+	pub artifact: ArtifactDescriptor,
+	pub records: Vec<RecordMetadata>,
 }
-impl Intent {
+impl ReceiptIntent {
 	fn validate(&self) -> Result<()> {
 		ensure!(
 			!self.token.is_nil()
@@ -247,15 +241,6 @@ async fn write_port(
 ///
 /// Returns an error if the receipt read fails or the requested receipt scope is outside
 /// allowed bounds.
-pub async fn receipt_status(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT edda_commander.receipt_status()")
-		.fetch_one(db)
-		.await?)
-}
-/// # Errors
-///
-/// Returns an error if the receipt read fails or the requested receipt scope is outside
-/// allowed bounds.
 pub async fn lookup_receipts(
 	db: &mut PgConnection,
 	sequences: &[u64],
@@ -302,11 +287,13 @@ pub async fn prepare_api(
 		ensure!(
 			marker.version == 1
 				&& marker.profile_id == profile.profile_id
-				&& status["generation_id"] == marker.generation_id.to_string()
-				&& (status["authority_id"].is_null()
-					|| status["authority_id"] == marker.authority_id.to_string())
-				&& (status["filesystem"].is_null()
-					|| status["filesystem"] == serde_json::to_value(&marker.filesystem)?),
+				&& status.generation_id == Some(marker.generation_id)
+				&& status
+					.authority_id
+					.is_none_or(|id| id == marker.authority_id)
+				&& status
+					.filesystem
+					.is_none_or(|identity| identity == marker.filesystem),
 			"existing authority differs before offline preparation"
 		);
 	}
@@ -316,7 +303,7 @@ pub async fn prepare_api(
 		"active database writer session prevents offline preparation"
 	);
 	ensure!(
-		status["pending"].is_null() && absent(&archive.root.join(INTENT))?,
+		status.pending.is_none() && absent(&archive.root.join(INTENT))?,
 		"pending receipt must recover before offline preparation"
 	);
 	bootstrap_locked(db, &archive, &profile, max_seconds, Instant::now(), false).await?;
@@ -325,17 +312,10 @@ pub async fn prepare_api(
 		.context("active compatible checkpoint required")?;
 	let status = receipt_status(db).await?;
 	ensure!(
-		!context.transport_gap
-			&& context.projection.processed_through.to_string()
-				== status["receipt_through"]
-					.as_str()
-					.context("missing receipt extent")?,
+		!context.transport_gap && context.projection.processed_through == status.receipt_through,
 		"active checkpoint does not cover complete raw archive"
 	);
-	let generation: Uuid = status["generation_id"]
-		.as_str()
-		.context("active generation missing")?
-		.parse()?;
+	let generation = status.generation_id.context("active generation missing")?;
 	let marker = prior_marker;
 	let expected = ApiAuthority {
 		version: 1,
@@ -350,12 +330,12 @@ pub async fn prepare_api(
 		marker.as_ref().is_none_or(|m| m == &expected) && !expected.authority_id.is_nil(),
 		"existing API authority marker conflicts; explicit recovery required"
 	);
-	if !status["authority_id"].is_null() {
-		ensure!(
-			status["authority_id"] == expected.authority_id.to_string(),
-			"SQL/FS API authority differs"
-		);
-	}
+	ensure!(
+		status
+			.authority_id
+			.is_none_or(|id| id == expected.authority_id),
+		"SQL/FS API authority differs"
+	);
 	if marker.is_none() {
 		publish(
 			&archive.root.join(AUTHORITY_MARKER),
@@ -371,7 +351,6 @@ pub struct OnlineArchive {
 	archive: OfflineArchive,
 	profile: CommanderProfile,
 	authority: ApiAuthority,
-	read_incarnation: processed_read::OpenIncarnation,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiptStage {
@@ -418,13 +397,13 @@ impl OnlineArchive {
 		marker.verify_archive(&archive.root, &archive.lock)?;
 		let status = receipt_status(db).await?;
 		ensure!(
-			status["authority_id"] == marker.authority_id.to_string()
-				&& status["profile_id"] == marker.profile_id.to_string()
-				&& status["generation_id"] == marker.generation_id.to_string(),
+			status.authority_id == Some(marker.authority_id)
+				&& status.profile_id == marker.profile_id
+				&& status.generation_id == Some(marker.generation_id),
 			"SQL/FS authority binding differs"
 		);
 		ensure!(
-			status["filesystem"] == serde_json::to_value(&marker.filesystem)?,
+			status.filesystem.as_ref() == Some(&marker.filesystem),
 			"SQL/FS physical authority differs"
 		);
 		let context = crate::read_runtime_context(db, &profile.checkpoint)
@@ -439,7 +418,6 @@ impl OnlineArchive {
 			archive,
 			profile,
 			authority: marker,
-			read_incarnation: processed_read::OpenIncarnation::new(),
 		})
 	}
 	#[must_use]
@@ -491,11 +469,11 @@ impl OnlineArchive {
 	fn intent_path(&self) -> PathBuf {
 		self.archive.root.join(INTENT)
 	}
-	fn artifact_path(&self, intent: &Intent) -> PathBuf {
+	fn artifact_path(&self, intent: &ReceiptIntent) -> PathBuf {
 		self.archive.root.join("batches").join(&intent.artifact.key)
 	}
-	fn clear(&self, intent: &Intent) -> Result<()> {
-		let actual: Intent =
+	fn clear(&self, intent: &ReceiptIntent) -> Result<()> {
+		let actual: ReceiptIntent =
 			read_optional(&self.intent_path(), 270_336)?.context("recovery intent disappeared")?;
 		ensure!(
 			serde_json::to_value(&actual)? == serde_json::to_value(intent)?,
@@ -505,10 +483,10 @@ impl OnlineArchive {
 		File::open(&self.archive.root)?.sync_all()?;
 		Ok(())
 	}
-	async fn commit(&self, db: &mut PgConnection, intent: &Intent) -> Result<Value> {
+	async fn commit(&self, db: &mut PgConnection, intent: &ReceiptIntent) -> Result<Value> {
 		write_port(db,"SELECT edda_commander.commit_receipt($1::pg_catalog.text::pg_catalog.uuid,$2::pg_catalog.text::pg_catalog.uuid)",&[self.authority.authority_id.to_string(),intent.token.to_string()],&[]).await
 	}
-	fn validate_raw(&self, intent: &Intent) -> Result<()> {
+	fn validate_raw(&self, intent: &ReceiptIntent) -> Result<()> {
 		intent.validate()?;
 		let (artifact, records) = self.archive.artifact("batch", &intent.artifact.key)?;
 		let metadata = records
@@ -533,9 +511,8 @@ impl OnlineArchive {
 	pub async fn recover(&self, db: &mut PgConnection) -> Result<Value> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
-		let status = receipt_status(db).await?;
-		let disk: Option<Intent> = read_optional(&self.intent_path(), 270_336)?;
-		let pending: Option<Intent> = serde_json::from_value(status["pending"].clone())?;
+		let pending = receipt_status(db).await?.pending;
+		let disk: Option<ReceiptIntent> = read_optional(&self.intent_path(), 270_336)?;
 		ensure!(
 			absent(&scratch_path(&self.intent_path())?)?,
 			"unfinished metadata intent publication retained; explicit recovery required"
@@ -616,32 +593,16 @@ impl OnlineArchive {
 		db: &mut PgConnection,
 		after: u64,
 	) -> Result<(u64, Vec<StoredRecord>)> {
-		self.read_processed_records_inner(db, after, None).await
-	}
-	#[expect(
-		clippy::too_many_lines,
-		reason = "Historical replay preserves the checkpoint, artifact verification and prefix fence ordering"
-	)]
-	async fn read_processed_records_inner(
-		&self,
-		db: &mut PgConnection,
-		after: u64,
-		mut budget: Option<&mut ProcessedReadBudget>,
-	) -> Result<(u64, Vec<StoredRecord>)> {
 		self.verify_local()?;
 		attach_writer_session(db).await?;
 		let status = receipt_status(db).await?;
 		ensure!(
-			status["generation_id"].as_str() == Some(&self.authority.generation_id.to_string())
-				&& status["profile_id"].as_str() == Some(&self.authority.profile_id.to_string())
-				&& status["authority_id"].as_str()
-					== Some(&self.authority.authority_id.to_string()),
+			status.generation_id == Some(self.authority.generation_id)
+				&& status.profile_id == self.authority.profile_id
+				&& status.authority_id == Some(self.authority.authority_id),
 			"secondary read model authority changed; restart/rebuild required"
 		);
-		let through: u64 = status["processed_through"]
-			.as_str()
-			.context("processed checkpoint missing")?
-			.parse()?;
+		let through = status.processed_through;
 		ensure!(
 			after <= through,
 			"secondary index is ahead of active checkpoint"
@@ -650,61 +611,34 @@ impl OnlineArchive {
 			return Ok((through, Vec::new()));
 		}
 		let page = crate::raw_page(db, after, 256).await?;
-		let rows = page.as_array().context("raw page must be an array")?;
-		ensure!(rows.len() <= 256, "raw page capacity differs");
 		let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
 		let mut records = Vec::new();
 		let mut cursor = after;
-		for locator in rows {
-			let seq: u64 = locator["sequence"]
-				.as_str()
-				.context("raw sequence missing")?
-				.parse()?;
+		for locator in &page {
+			let seq: u64 = locator.sequence.parse()?;
 			if seq > through {
 				break;
 			}
-			let kind = locator["artifact_kind"]
-				.as_str()
-				.context("raw artifact kind missing")?;
-			let key = locator["artifact_key"]
-				.as_str()
-				.context("raw artifact key missing")?;
+			let (kind, key) = (&locator.artifact_kind, &locator.artifact_key);
 			if cache
 				.as_ref()
-				.is_none_or(|(a, _)| a.kind != kind || a.key != key)
+				.is_none_or(|(a, _)| a.kind != *kind || a.key != *key)
 			{
-				cache = Some(if let Some(work) = budget.as_deref_mut() {
-					let expected = locator["artifact_bytes"]
-						.as_u64()
-						.context("processed artifact length missing")?;
-					work.artifact(expected)?;
-					self.archive.artifact_at_most(kind, key, expected)?
-				} else {
-					self.archive.artifact(kind, key)?
-				});
+				cache = Some(self.archive.artifact(kind, key)?);
 			}
-			let (artifact, values) = cache.as_ref().unwrap();
+			let (artifact, values) = cache.as_ref().context("raw artifact was not read")?;
 			ensure!(
-				locator["artifact_sha256"].as_str() == Some(&artifact.sha256)
-					&& locator["artifact_bytes"].as_u64() == Some(artifact.bytes)
-					&& locator["artifact_records"].as_u64() == Some(u64::from(artifact.records)),
+				artifact.sha256 == locator.artifact_sha256
+					&& artifact.bytes == locator.artifact_bytes
+					&& artifact.records == locator.artifact_records,
 				"secondary read artifact differs"
 			);
-			let slot = u32::try_from(
-				locator["record_index"]
-					.as_u64()
-					.context("raw slot missing")?,
-			)?;
 			let record = values
-				.get(slot as usize)
+				.get(locator.record_index as usize)
 				.context("raw slot outside artifact")?;
-			let expected = serde_json::to_value(crate::record_metadata(record, slot)?)?;
+			let expected = crate::record_metadata(record, locator.record_index)?;
 			ensure!(
-				expected
-					.as_object()
-					.unwrap()
-					.iter()
-					.all(|(k, v)| locator.get(k) == Some(v))
+				locator.matches(&expected)
 					&& cursor.checked_add(1) == Some(record.record.sequence)
 					&& seq == record.record.sequence,
 				"secondary read prefix/metadata differs"
@@ -717,17 +651,13 @@ impl OnlineArchive {
 			"processed prefix cannot be resolved from canonical raw records"
 		);
 		let recheck = receipt_status(db).await?;
-		for key in [
-			"authority_id",
-			"profile_id",
-			"generation_id",
-			"processed_through",
-		] {
-			ensure!(
-				recheck.get(key) == status.get(key),
-				"secondary read fence changed during page verification"
-			);
-		}
+		ensure!(
+			recheck.authority_id == status.authority_id
+				&& recheck.profile_id == status.profile_id
+				&& recheck.generation_id == status.generation_id
+				&& recheck.processed_through == status.processed_through,
+			"secondary read fence changed during page verification"
+		);
 		self.verify_local()?;
 		Ok((through, records))
 	}
@@ -751,63 +681,37 @@ impl OnlineArchive {
 		let before = projection.clone();
 		let mut processed_records = Vec::new();
 		let page = crate::raw_page(db, previous, 256).await?;
-		let page = page.as_array().context("bounded raw page must be array")?;
-		ensure!(page.len() <= 256, "raw page row capacity differs");
 		let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
 		let mut prefix = String::new();
-		for locator in page {
-			let kind = locator["artifact_kind"]
-				.as_str()
-				.context("raw artifact kind missing")?;
-			let key = locator["artifact_key"]
-				.as_str()
-				.context("raw artifact key missing")?;
+		for locator in &page {
+			let (kind, key) = (&locator.artifact_kind, &locator.artifact_key);
 			if cache
 				.as_ref()
-				.is_none_or(|(a, _)| a.kind != kind || a.key != key)
+				.is_none_or(|(a, _)| a.kind != *kind || a.key != *key)
 			{
 				cache = Some(self.archive.artifact(kind, key)?);
 			}
 			let (artifact, records) = cache.as_ref().unwrap();
 			ensure!(
-				artifact.sha256
-					== locator["artifact_sha256"]
-						.as_str()
-						.context("artifact checksum missing")?
-					&& Some(artifact.bytes) == locator["artifact_bytes"].as_u64()
-					&& Some(u64::from(artifact.records)) == locator["artifact_records"].as_u64(),
+				artifact.sha256 == locator.artifact_sha256
+					&& artifact.bytes == locator.artifact_bytes
+					&& artifact.records == locator.artifact_records,
 				"immutable artifact checksum/count differs"
 			);
-			let slot = u32::try_from(
-				locator["record_index"]
-					.as_u64()
-					.context("raw locator slot missing")?,
-			)?;
 			let record = records
-				.get(slot as usize)
+				.get(locator.record_index as usize)
 				.context("raw locator outside artifact")?;
-			let expected = serde_json::to_value(crate::record_metadata(record, slot)?)?;
+			let expected = crate::record_metadata(record, locator.record_index)?;
 			ensure!(
-				expected
-					.as_object()
-					.unwrap()
-					.iter()
-					.all(|(k, v)| locator.get(k) == Some(v))
+				locator.matches(&expected)
 					&& previous <= projection.processed_through
 					&& projection.processed_through.checked_add(1) == Some(record.record.sequence),
 				"raw locator/prefix differs"
 			);
-			if let Ok(parsed) = serde_json::from_str::<Value>(&record.record.raw_line) {
-				projection.apply_parsed(&parsed, record);
-			} else {
-				projection.malformed_record();
-			}
-			projection.processed_through = record.record.sequence;
+			let event = serde_json::from_str::<Value>(&record.record.raw_line).ok();
+			projection.advance(event.as_ref(), record);
 			processed_records.push(record.clone());
-			prefix = locator["prefix_sha256"]
-				.as_str()
-				.context("raw prefix missing")?
-				.into();
+			prefix.clone_from(&locator.prefix_sha256);
 		}
 		if !page.is_empty() {
 			crate::save_runtime_projection(
@@ -849,7 +753,7 @@ impl OnlineArchive {
 			"online receipt requires1..256 records"
 		);
 		ensure!(
-			absent(&self.intent_path())? && receipt_status(db).await?["pending"].is_null(),
+			absent(&self.intent_path())? && receipt_status(db).await?.pending.is_none(),
 			"recover outstanding receipt before append"
 		);
 		let metadata = records
@@ -869,7 +773,7 @@ impl OnlineArchive {
 			&edd_journal_archive::batch_value(records)?,
 			edd_journal_archive::MAX_ARTIFACT_BYTES.try_into()?,
 		)?;
-		let intent = Intent {
+		let intent = ReceiptIntent {
 			token: Uuid::new_v4(),
 			artifact: ArtifactDescriptor {
 				kind: "batch".into(),

@@ -6,8 +6,7 @@ fn apply(state: &mut Projection, sequence: u64, value: &serde_json::Value) {
 	// Reduction has no transport-authentication responsibility; this fixture
 	// keeps the opaque record exact and supplies already parsed game JSON.
 	record.record.sequence = sequence;
-	state.apply_parsed(value, &record);
-	state.processed_through = sequence;
+	state.advance(Some(value), &record);
 }
 #[test]
 fn legacy_parser_fixture_records_the_existing_materials_type_bug() {

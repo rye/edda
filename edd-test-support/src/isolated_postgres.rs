@@ -503,24 +503,25 @@ async fn wait_exit(child: &mut Child, duration: Duration) -> Result<()> {
 	}
 }
 fn signal_child(child: &Child, signal: i32) -> Result<()> {
-	let pid = i32::try_from(child.id())?;
-	// Child was spawned into its own process group. A PID check prevents a
-	// broad negative-PID signal if process-group creation ever changes.
 	ensure!(
-		unsafe { libc::getpgid(pid) } == pid,
+		leads_group(i32::try_from(child.id())?),
 		"refusing signal to unowned process group"
 	);
-	ensure!(
-		unsafe { libc::kill(pid, signal) } == 0,
-		"owned child signal failed"
-	);
-	Ok(())
+	crate::signal(Some(child.id()), signal)
+}
+/// Whether the child still leads the process group that it was started in.
+fn leads_group(pid: i32) -> bool {
+	// SAFETY: getpgid takes a number and reads no memory of this process.
+	unsafe { libc::getpgid(pid) == pid }
 }
 fn kill_group(child: &mut Child) {
-	let Ok(pid) = i32::try_from(child.id()) else {
-		return;
-	};
-	if unsafe { libc::getpgid(pid) } == pid {
+	// Once the child has been waited for, its PID can belong to someone else.
+	if matches!(child.try_wait(), Ok(None))
+		&& let Ok(pid) = i32::try_from(child.id())
+		&& leads_group(pid)
+	{
+		// SAFETY: kill reads no memory. The child has not been waited for, so the
+		// group is still its own.
 		unsafe { libc::kill(-pid, libc::SIGKILL) };
 	}
 	let _ = child.kill();

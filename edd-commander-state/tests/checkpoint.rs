@@ -15,7 +15,7 @@ fn bounds() -> CheckpointBounds {
 fn checkpoint_roundtrip_preserves_unsigned_counts_and_escaped_nul_and_rejects_corruption()
 -> Result<()> {
 	let mut state = Projection {
-		parser_version: PARSER_VERSION,
+		parser_version: LEGACY_PARSER_VERSION,
 		processed_through: 1,
 		..Default::default()
 	};
@@ -39,7 +39,7 @@ fn checkpoint_roundtrip_preserves_unsigned_counts_and_escaped_nul_and_rejects_co
 #[test]
 fn encoder_stops_at_its_byte_envelope_before_building_a_larger_json_buffer() -> Result<()> {
 	let mut state = Projection {
-		parser_version: PARSER_VERSION,
+		parser_version: LEGACY_PARSER_VERSION,
 		processed_through: 1,
 		..Default::default()
 	};

@@ -160,15 +160,8 @@ async fn run(with_recovery: bool) -> Result<()> {
 			record,
 			received_at_unix: 0,
 		};
-		match serde_json::from_str::<Value>(&stored.record.raw_line) {
-			Ok(value) => {
-				baseline.apply_parsed(&value, &stored);
-			}
-			Err(_) => {
-				baseline.malformed_record();
-			}
-		}
-		baseline.processed_through = stored.record.sequence;
+		let event = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
+		baseline.advance(event.as_ref(), &stored);
 		if baseline.processed_through.is_multiple_of(256) {
 			encode_checkpoint(&baseline, &profile.checkpoint)?;
 		}
@@ -216,9 +209,9 @@ async fn run(with_recovery: bool) -> Result<()> {
 	);
 	let before = {
 		let store = edd_collector::Store::open_existing(&f.root.join("collector"))?;
-		ensure!(store.state.pending.is_empty() && store.state.stream_id == profile.stream_id);
+		ensure!(store.state().pending.is_empty() && store.state().stream_id == profile.stream_id);
 		ensure!(store.status()["next_sequence"] == expected.len() as u64 + 1);
-		serde_json::to_value(&store.state)?
+		serde_json::to_value(store.state())?
 	};
 	f.stop(false).await?;
 	f.start().await?;
@@ -233,7 +226,7 @@ async fn run(with_recovery: bool) -> Result<()> {
 	);
 	let store = edd_collector::Store::open_existing(&f.root.join("collector"))?;
 	ensure!(
-		serde_json::to_value(&store.state)? == before,
+		serde_json::to_value(store.state())? == before,
 		"collector restart changed its acknowledged checkpoint"
 	);
 	drop(store);

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 use std::{fs, path::Path};
-pub fn extract(distance: u32) -> Result<Extract> {
+pub(crate) fn extract(distance: u32) -> Result<Extract> {
 	let extract = Extract::for_system(
 		42,
 		"Synthetic Public",
@@ -39,7 +39,11 @@ pub fn extract(distance: u32) -> Result<Extract> {
 	fs::write(path, serde_json::to_vec(&manifest)?)?;
 	Ok(extract)
 }
-pub async fn load_tier(db: &mut PgConnection, directory: &Path, tier: DetailTier) -> Result<Value> {
+pub(crate) async fn load_tier(
+	db: &mut PgConnection,
+	directory: &Path,
+	tier: DetailTier,
+) -> Result<Value> {
 	load_scoped_extract(
 		db,
 		directory,
@@ -56,14 +60,14 @@ pub async fn load_tier(db: &mut PgConnection, directory: &Path, tier: DetailTier
 	)
 	.await
 }
-pub async fn sql_winner(db: &mut PgConnection) -> Result<String> {
+pub(crate) async fn sql_winner(db: &mut PgConnection) -> Result<String> {
 	Ok(
 		sqlx::query_scalar("SELECT artifact_key FROM edda_read.latest_body_observation")
 			.fetch_one(db)
 			.await?,
 	)
 }
-pub fn edit_body(extract: &Extract, edit: impl FnOnce(&mut Value)) -> Result<()> {
+pub(crate) fn edit_body(extract: &Extract, edit: impl FnOnce(&mut Value)) -> Result<()> {
 	let path = extract.0.join("systems.jsonl");
 	let mut row: Value = serde_json::from_slice(&fs::read(&path)?)?;
 	edit(&mut row["system"]["bodies"][0]);
@@ -76,7 +80,7 @@ pub fn edit_body(extract: &Extract, edit: impl FnOnce(&mut Value)) -> Result<()>
 	fs::write(path, serde_json::to_vec(&manifest)?)?;
 	Ok(())
 }
-pub async fn preflight_first_wins(
+pub(crate) async fn preflight_first_wins(
 	db: &mut PgConnection,
 	first: &Extract,
 	second: &Extract,

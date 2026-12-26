@@ -112,6 +112,8 @@ pub struct Run {
 	pub restore_review_required: bool,
 	pub resume_resource_policy_revision: Option<i64>,
 	pub execution_token: Uuid,
+	/// Every resume and restore of the run raises this number, so an older process
+	/// can no longer commit chunks.
 	pub fence: i64,
 	pub state: String,
 	pub progress: Progress,
@@ -318,10 +320,7 @@ pub async fn commit_chunk(
 	// This committed invalidation/measurement MUST be outside merge/checkpoint
 	// TX. A failed observation cannot roll back into an older usable sample.
 	let observation = crate::observe_resources(db).await?;
-	ensure!(
-		observation["allowed"] == true,
-		"broad resource observation refused"
-	);
+	ensure!(observation.allowed, "broad resource observation refused");
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	let current = from_row(
@@ -375,7 +374,7 @@ pub async fn complete(
 	);
 	let observed = crate::observe_resources(db).await?;
 	ensure!(
-		observed["allowed"] == true,
+		observed.allowed,
 		"broad completion resource observation refused"
 	);
 	let mut tx = db.begin().await?;

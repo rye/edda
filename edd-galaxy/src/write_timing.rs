@@ -1,7 +1,6 @@
 //! Optional per-task write observer. Callers own collection and publication.
 use std::{
 	cell::RefCell,
-	future::Future,
 	time::{Duration, Instant},
 };
 

@@ -217,8 +217,19 @@ async fn optional_setup_and_abort_refuse_unverified_builds_and_pending_or_untrus
 		.write(true)
 		.open(f.root.join("store.lock"))?;
 	held.try_lock()?;
-	let snap =
-		verify_backup_archive(&mut f.db, &f.root, &held, 100, 100, 2_097_152, 60, None).await?;
+	let snap = verify_backup_archive(
+		&mut f.db,
+		&f.root,
+		&held,
+		&RebindLimits {
+			max_files: 100,
+			max_records: 100,
+			max_archive_bytes: 2_097_152,
+			max_seconds: 60,
+		},
+		None,
+	)
+	.await?;
 	drop(held);
 	ensure!(
 		snap.version == 2

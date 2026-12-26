@@ -30,7 +30,7 @@ pub(super) struct MarketHistory {
 	pub sha256: String,
 }
 impl Snapshot {
-	pub fn validate(&self, limits: &BackupLimits) -> Result<()> {
+	pub(super) fn validate(&self, limits: &BackupLimits) -> Result<()> {
 		ensure!(
 			self.version == 1
 				&& (1..=128).contains(&self.collector_id.len())

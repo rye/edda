@@ -275,7 +275,9 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 		"clean restart changed permanent IDs/checkpoints"
 	);
 	ensure!(
-		edd_ingestion::resource_admission(&mut importer, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut importer, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_database_host_unverified"
 	);
 	edd_ingestion::observe_resources(&mut admin).await?;

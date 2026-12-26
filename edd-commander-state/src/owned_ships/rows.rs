@@ -147,6 +147,7 @@ pub struct LoadoutSummary {
 	pub fuel_capacity_main: Option<f64>,
 	pub fuel_capacity_reserve: Option<f64>,
 	pub unladen_mass: Option<f64>,
+	/// From 0 to 1, where 1 is undamaged.
 	pub hull_health: Option<f64>,
 	pub hull_value: Option<u64>,
 	pub modules_value: Option<u64>,
@@ -163,6 +164,7 @@ pub struct LoadoutSummary {
 pub struct Engineering {
 	pub blueprint_name: String,
 	pub level: Option<u64>,
+	/// From 0 to 1.
 	pub quality: Option<f64>,
 	pub experimental_effect: Option<String>,
 	pub experimental_effect_name: Option<String>,
@@ -175,6 +177,7 @@ pub struct FittedModule {
 	pub item: String,
 	pub on: Option<bool>,
 	pub priority: Option<u64>,
+	/// From 0 to 1, where 1 is undamaged.
 	pub health: Option<f64>,
 	pub ammo_in_clip: Option<u64>,
 	pub ammo_in_hopper: Option<u64>,
@@ -188,6 +191,7 @@ pub struct FittedModule {
 pub struct StoredEngineering {
 	pub blueprint_name: String,
 	pub level: Option<u64>,
+	/// From 0 to 1.
 	pub quality: Option<f64>,
 }
 

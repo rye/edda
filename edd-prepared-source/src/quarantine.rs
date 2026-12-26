@@ -9,7 +9,7 @@ use std::{
 };
 pub const MAX_QUARANTINE_RECORDS: u64 = 1024;
 pub const MAX_QUARANTINE_BYTES: u64 = 1_048_576;
-pub const MAX_QUARANTINE_RECORD_BYTES: usize = 2048;
+pub(crate) const MAX_QUARANTINE_RECORD_BYTES: usize = 2048;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum QuarantineReason {

@@ -45,8 +45,8 @@ async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_
 		let mut store = edd_collector::Store::open(&f.0.join("state"))?;
 		store.enroll("synthetic-game-pc")?;
 		store.capture(&f.0.join("journals"), 4 * 1024 * 1024)?;
-		original = store.state.pending.clone();
-		before = serde_json::to_value(&store.state)?;
+		original = store.state().pending.clone();
+		before = serde_json::to_value(store.state())?;
 		ensure!(
 			!f.admin().arg("pause").output()?.status.success(),
 			"pause bypassed active state lock"
@@ -97,7 +97,7 @@ async fn offline_pause_survives_startup_without_credentials_and_resume_delivers_
 	{
 		let store = edd_collector::Store::open_existing(&f.0.join("state"))?;
 		ensure!(store.is_paused());
-		let mut paused = serde_json::to_value(&store.state)?;
+		let mut paused = serde_json::to_value(store.state())?;
 		paused.as_object_mut().unwrap().remove("paused");
 		ensure!(
 			paused == before,
@@ -267,6 +267,7 @@ async fn transient_retry_keeps_identity_and_sigint_stops_a_long_poll() -> Result
 	}
 	let pid = i32::try_from(child.id().context("owned child missing")?)?;
 	ensure!(
+		// SAFETY: kill reads no memory, and the child has not been waited for.
 		unsafe { libc::kill(pid, libc::SIGINT) } == 0,
 		"signal owned collector"
 	);
@@ -452,6 +453,7 @@ async fn credential_special_files_are_refused_before_state_or_network_without_bl
 			2 => {
 				let name = CString::new(token.as_os_str().as_bytes())?;
 				ensure!(
+					// SAFETY: the NUL-terminated name lives through the call.
 					unsafe { libc::mkfifo(name.as_ptr(), 0o600) } == 0,
 					"create owned credential FIFO"
 				);
@@ -552,6 +554,7 @@ async fn interrupted_receipt_retries_and_sigint_cancels_an_active_request_withou
 		.await
 		.context("collector did not retry interrupted receipt")?;
 	let pid = i32::try_from(child.id().context("owned child missing")?)?;
+	// SAFETY: kill reads no memory, and the child has not been waited for.
 	ensure!(unsafe { libc::kill(pid, libc::SIGINT) } == 0);
 	let output = tokio::time::timeout(std::time::Duration::from_secs(3), child.wait_with_output())
 		.await

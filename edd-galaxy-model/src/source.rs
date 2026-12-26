@@ -4,7 +4,7 @@ use std::{borrow::Cow, fmt};
 
 /// A string that borrows from the input if it has no escapes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Text<'a>(pub Cow<'a, str>);
+pub(crate) struct Text<'a>(pub Cow<'a, str>);
 
 impl std::ops::Deref for Text<'_> {
 	type Target = str;
@@ -38,7 +38,7 @@ impl<'de: 'a, 'a> Deserialize<'de> for Text<'a> {
 
 /// Pairs of an object whose keys are data, such as the shares of materials.
 #[derive(Clone, Debug)]
-pub struct Pairs<'a, T>(pub Vec<(Text<'a>, T)>);
+pub(crate) struct Pairs<'a, T>(pub Vec<(Text<'a>, T)>);
 
 impl<'de: 'a, 'a, T: Deserialize<'de>> Deserialize<'de> for Pairs<'a, T> {
 	fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

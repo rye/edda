@@ -282,6 +282,7 @@ pub async fn find_trades(
 
 impl Market {
 	fn new(mut row: Value) -> Self {
+		// Every stored station has a position, so none is ever set to 0 here.
 		#[expect(
 			clippy::cast_possible_truncation,
 			reason = "it was an f32 in the table"

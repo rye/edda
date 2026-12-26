@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Read};
 
-pub const LANDMARKS: [&str; 8] = [
+pub(crate) const LANDMARKS: [&str; 8] = [
 	"Sol",
 	"HIP 76875",
 	"Shinrarta Dezhra",
@@ -24,7 +24,7 @@ const HEIGHT_CELL: f64 = 25.;
 const HEIGHT_BINS: u16 = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct GridSpec {
+pub(crate) struct GridSpec {
 	cell_ly: f64,
 	origin_x: f64,
 	origin_z: f64,
@@ -34,7 +34,7 @@ pub struct GridSpec {
 	pub max: Option<[f64; 2]>,
 }
 
-pub const GALAXY: GridSpec = GridSpec {
+pub(crate) const GALAXY: GridSpec = GridSpec {
 	cell_ly: 95_000. / 256.,
 	origin_x: -45_000.,
 	origin_z: -25_000.,
@@ -44,7 +44,7 @@ pub const GALAXY: GridSpec = GridSpec {
 };
 
 #[derive(Clone, Copy, Debug, Deserialize)]
-pub struct Detail {
+pub(crate) struct Detail {
 	pub x: f64,
 	pub z: f64,
 	pub half_extent_ly: f64,
@@ -55,7 +55,7 @@ impl Detail {
 		clippy::cast_sign_loss,
 		reason = "the validated extent and ceiling bound the grid dimension"
 	)]
-	pub fn grid(self) -> Result<GridSpec> {
+	pub(crate) fn grid(self) -> Result<GridSpec> {
 		ensure!(
 			self.x.is_finite()
 				&& self.z.is_finite()
@@ -77,7 +77,7 @@ impl Detail {
 	}
 }
 
-pub fn detail(configured: Option<Detail>) -> Result<Option<GridSpec>> {
+pub(crate) fn detail(configured: Option<Detail>) -> Result<Option<GridSpec>> {
 	configured.map(Detail::grid).transpose()
 }
 
@@ -117,7 +117,7 @@ fn jsonb_size_upper_bound(data: &Value) -> Result<usize> {
 	Ok(wire.len() + wire.iter().filter(|&&c| matches!(c, b',' | b':')).count())
 }
 
-pub fn fit_snapshot(data: &mut Value) -> Result<()> {
+pub(crate) fn fit_snapshot(data: &mut Value) -> Result<()> {
 	if jsonb_size_upper_bound(data)? <= SNAPSHOT_LIMIT {
 		return Ok(());
 	}
@@ -239,10 +239,12 @@ struct Category {
 }
 mod decimal {
 	use serde::{Deserialize, Deserializer, Serializer, de::Error};
-	pub fn serialize<S: Serializer>(n: &u128, serializer: S) -> Result<S::Ok, S::Error> {
+	pub(super) fn serialize<S: Serializer>(n: &u128, serializer: S) -> Result<S::Ok, S::Error> {
 		serializer.collect_str(n)
 	}
-	pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u128, D::Error> {
+	pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<u128, D::Error> {
 		String::deserialize(deserializer)?
 			.parse()
 			.map_err(D::Error::custom)
@@ -283,7 +285,7 @@ impl Categories {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-pub struct Continuation {
+pub(crate) struct Continuation {
 	detail_max: Option<[f64; 2]>,
 	allegiance: Categories,
 	economy: Categories,
@@ -303,7 +305,7 @@ struct Landmark {
 	z: f64,
 }
 
-pub struct Tallies {
+pub(crate) struct Tallies {
 	/// Instant that age buckets are measured from. It is fixed when the tally
 	/// starts and kept across resume, while snapshot rows record publication time.
 	pub age_reference: DateTime<Utc>,
@@ -366,14 +368,14 @@ fn bucket_label(index: usize) -> String {
 }
 
 impl Tallies {
-	pub fn new(spec: Option<GridSpec>) -> Self {
+	pub(crate) fn new(spec: Option<GridSpec>) -> Self {
 		let now = Utc::now();
 		Self::at(
 			spec,
 			DateTime::from_timestamp_micros(now.timestamp_micros()).expect("current time"),
 		)
 	}
-	pub fn at(spec: Option<GridSpec>, age_reference: DateTime<Utc>) -> Self {
+	pub(crate) fn at(spec: Option<GridSpec>, age_reference: DateTime<Utc>) -> Self {
 		Self {
 			age_reference,
 			systems: 0,
@@ -457,7 +459,7 @@ impl Tallies {
 			}
 		}
 	}
-	pub fn spansh(&mut self, system: &Value) {
+	pub(crate) fn spansh(&mut self, system: &Value) {
 		self.system(
 			&system["coords"],
 			&system["population"],
@@ -477,7 +479,7 @@ impl Tallies {
 			}
 		}
 	}
-	pub fn archive(&mut self, record: &Value) {
+	pub(crate) fn archive(&mut self, record: &Value) {
 		// Other families mostly count the stations that these messages name.
 		if edd_galaxy::is_without_system(record) {
 			return;
@@ -503,7 +505,7 @@ impl Tallies {
 			}
 		}
 	}
-	pub fn snapshot(&self) -> (Value, &Continuation) {
+	pub(crate) fn snapshot(&self) -> (Value, &Continuation) {
 		let (allegiance, other_allegiance) = self.categories.allegiance.top(
 			|label, c| json!({"label":label,"systems":c.count,"population":c.population.to_string()}),
 		);
@@ -549,7 +551,7 @@ impl Tallies {
 		clippy::float_cmp,
 		reason = "the snapshot schema requires an exact ten light-year cell size"
 	)]
-	pub fn restore(
+	pub(crate) fn restore(
 		data: &Value,
 		categories: Continuation,
 		published_at: DateTime<Utc>,

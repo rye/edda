@@ -1,5 +1,6 @@
 //! Searches in the typed `galaxy` tables, for API readers and the dashboard.
 use super::{DEADLINE, Error, Galaxy, error, query_failure, resolve_center};
+use crate::failure::log_cause;
 use axum::{
 	Json,
 	extract::{Path, State},
@@ -267,8 +268,10 @@ impl<T: DeserializeOwned + Default> Start<T> {
 		evidence: Option<(&str, Value)>,
 	) -> Result<Json<Value>, Error> {
 		let found = found.map_err(|error| failure(&error))?;
-		let mut answer = serde_json::to_value(found)
-			.map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed"))?;
+		let mut answer = serde_json::to_value(found).map_err(|cause| {
+			log_cause("encoding_failed", cause);
+			error(StatusCode::INTERNAL_SERVER_ERROR, "encoding_failed")
+		})?;
 		answer["center_ly"] = json!(self.near.center);
 		answer["center_context"] = self.context;
 		if let Some((key, evidence)) = evidence {

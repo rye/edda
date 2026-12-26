@@ -3,7 +3,9 @@
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Result, ensure};
-use edd_commander::{CheckpointBounds, CommanderProfile, CommanderRoles, StoredRecord};
+use edd_commander::{
+	CheckpointBounds, CommanderProfile, CommanderRoles, RebindLimits, StoredRecord,
+};
 use edd_domain::{CollectorId, CommanderId};
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_runtime::RoleSet;
@@ -113,8 +115,19 @@ async fn action(
 ) -> Result<()> {
 	match action {
 		Action::CommanderBackupAudit => {
-			edd_commander::verify_backup_archive(db, root, lock, 100, 100, 2_097_152, 60, None)
-				.await?;
+			edd_commander::verify_backup_archive(
+				db,
+				root,
+				lock,
+				&RebindLimits {
+					max_files: 100,
+					max_records: 100,
+					max_archive_bytes: 2_097_152,
+					max_seconds: 60,
+				},
+				None,
+			)
+			.await?;
 		}
 		Action::RuntimeRoleAudit => {
 			edd_runtime::verify_bound_configuration(db, roles).await?;

@@ -1,0 +1,74 @@
+//! Matches and near misses for every rule. `src/tests.rs` lists the matches.
+#![allow(unused, dead_code)]
+
+mod hidden {
+	pub struct Leaky {
+		pub count: u64,
+		private: u64,
+	}
+	impl Leaky {
+		pub fn add(&mut self) {}
+	}
+	pub struct Unreachable {
+		pub count: u64,
+	}
+	impl Unreachable {
+		pub fn add(&mut self) {}
+	}
+	pub fn reexported(left: u8, right: u8) {}
+}
+pub use hidden::Leaky as Renamed;
+pub mod facade {
+	pub use crate::hidden::reexported;
+}
+pub mod glob {
+	mod inner {
+		// Reexports in a circle must not hang the report.
+		pub use super::*;
+		pub fn swapped(a: &str, b: &str) {}
+	}
+	pub use inner::*;
+}
+
+pub struct ReadOnly {
+	pub count: u64,
+}
+impl ReadOnly {
+	pub fn read(&self) {}
+	fn add(&mut self) {}
+	pub fn json(&self) -> Option<serde_json::Value> {
+		None
+	}
+}
+pub struct Closed {
+	count: u64,
+}
+impl Closed {
+	pub fn add(&mut self) {}
+}
+pub struct Tuple(pub u64, u64);
+impl Tuple {
+	pub fn add(&mut self) {}
+}
+
+pub fn direct() -> serde_json::Value {
+	serde_json::Value
+}
+pub fn nested() -> Result<Vec<serde_json::Map>, ()> {
+	Err(())
+}
+pub fn iterator() -> impl Iterator<Item = serde_json::Value> {
+	std::iter::empty()
+}
+pub fn callback() -> Box<dyn Fn() -> serde_json::Value> {
+	Box::new(direct)
+}
+pub fn accepts(value: &serde_json::Value) {}
+fn private() -> serde_json::Value {
+	serde_json::Value
+}
+
+pub fn strings(a: String, b: String, c: u8) {}
+pub fn apart(a: u64, b: &str, c: u64) {}
+pub fn different(a: u32, b: u64, c: &str, d: String, e: &mut u64, f: &u64) {}
+pub fn named(a: &Closed, b: &Closed) {}

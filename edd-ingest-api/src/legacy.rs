@@ -1,6 +1,6 @@
 //! Filesystem authority: immutable acceptance, indexing and ordered replay.
 use crate::{now, valid_event_type};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use edd_commander::{Projection, StoredRecord};
 use edd_events::Hub;
 use edd_journal_archive::ArchiveBatch as StoredBatch;
@@ -19,20 +19,20 @@ use std::{
 };
 use uuid::Uuid;
 pub(crate) struct Store {
-	pub(crate) dir: PathBuf,
-	pub(crate) _lock: File,
-	pub(crate) collector_id: String,
+	dir: PathBuf,
+	_lock: File,
+	collector_id: String,
 	pub(crate) stream_id: Option<String>,
-	pub(crate) sequences: BTreeMap<u64, RecordIndex>,
-	pub(crate) cached_batch: Option<(PathBuf, Vec<StoredRecord>)>,
+	sequences: BTreeMap<u64, RecordIndex>,
+	cached_batch: Option<(PathBuf, Vec<StoredRecord>)>,
 	pub(crate) failed: bool,
 	#[cfg(test)]
 	pub(crate) fail_after_commit: bool,
-	pub(crate) events: HashMap<String, u64>,
+	events: HashMap<String, u64>,
 	pub(crate) received_through: u64,
 	pub(crate) projection: Projection,
 	pub(crate) journal_indexes: crate::journal_indexes::Indexes,
-	pub(crate) event_hub: Option<Hub>,
+	event_hub: Option<Hub>,
 	pub(crate) event_startup_sequence: u64,
 }
 
@@ -108,7 +108,7 @@ impl Store {
 		anyhow::ensure!(
 			matches!(
 				parser,
-				edd_commander::PARSER_VERSION..=edd_commander::MATERIAL_SPEND_PARSER_VERSION
+				edd_commander::LEGACY_PARSER_VERSION..=edd_commander::MATERIAL_SPEND_PARSER_VERSION
 			),
 			"unsupported filesystem replay parser"
 		);
@@ -488,15 +488,15 @@ impl Store {
 		while self.projection.processed_through < self.received_through {
 			let sequence = self.projection.processed_through + 1;
 			let stored = self.read_record(sequence)?;
+			ensure!(
+				stored.record.sequence == sequence,
+				"durable record differs from its index"
+			);
 			// Parse once. Unknown valid event fields remain available to the private
 			// feed even when the current state reducer does not understand them.
 			let parsed = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
 			self.journal_indexes.apply(parsed.as_ref(), &stored)?;
-			let disposition = match parsed.as_ref() {
-				Some(value) => self.projection.apply_parsed(value, &stored),
-				None => self.projection.malformed_record(),
-			};
-			self.projection.processed_through = sequence;
+			let disposition = self.projection.advance(parsed.as_ref(), &stored);
 			if let Some(value) = parsed.as_ref() {
 				self.publish_processed(&stored, value);
 			}

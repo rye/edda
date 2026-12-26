@@ -119,10 +119,10 @@ struct Identity {
 	fence: Option<crate::maintenance::Fence>,
 }
 
-pub struct Publisher(Option<JoinHandle<()>>);
+pub(crate) struct Publisher(Option<JoinHandle<()>>);
 
 impl Publisher {
-	pub async fn finish(self) {
+	pub(crate) async fn finish(self) {
 		if let Some(mut task) = self.0
 			&& tokio::time::timeout(WRITE_DEADLINE, &mut task)
 				.await
@@ -138,7 +138,7 @@ impl Publisher {
 	clippy::unchecked_time_subtraction,
 	reason = "the subsecond wall-clock offset aligns the current monotonic instant to a second boundary"
 )]
-pub fn start(
+pub(crate) fn start(
 	root: &Path,
 	url: Option<&str>,
 	source_kind: &'static str,

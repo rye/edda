@@ -115,10 +115,10 @@ impl Drop for CancelOnDrop {
 }
 async fn maintain(db: &mut PgConnection, guard: &AcquisitionReservation) -> Result<()> {
 	if guard.renewal_due()? {
-		let receipt = edd_ingestion::renew_acquisition(db, guard).await?;
+		let renewal = edd_ingestion::renew_acquisition(db, guard).await?;
 		eprintln!(
 			"resource_renewal fence={} extended={} overall_budget_unchanged=true",
-			receipt["renewal_fence"], receipt["extended"]
+			renewal.fence, renewal.extended
 		);
 	}
 	guard.check_live()
@@ -473,7 +473,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		)
 		.await?,
 	);
-	let stage = Staging::create(guard.staging_target().into())?;
+	let mut stage = Staging::create(guard.staging_target().into())?;
 	// Drops before the staging owner, so cancelled async work terminalizes every
 	// cloned producer guard before cleaning only its unpublished temporary tree.
 	let cancellation = CancelOnDrop(guard.clone());
@@ -482,7 +482,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	}
 	let observed = edd_ingestion::observe_resources(db).await?;
 	ensure!(
-		observed["allowed"] == true,
+		observed.allowed,
 		"broad source/staging physical preflight refused"
 	);
 	let plan = if let Some(id) = args.resume_run {
@@ -571,7 +571,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		// A blocked fsync may consume the lease. Check again after it returns,
 		// immediately before the no-replace publication boundary.
 		guard.check_live()?;
-		edd_files::publish_new(&stage.path, guard.source_target())?;
+		stage.publish(guard.source_target())?;
 		if let Some(parent) = guard.source_target().parent() {
 			File::open(parent)?.sync_all()?;
 		}
@@ -580,8 +580,6 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	.await;
 	match operation {
 		Ok(report) => {
-			let mut stage = stage;
-			stage.published = true;
 			drop(cancellation);
 			let guard = Arc::try_unwrap(guard)
 				.map_err(|_| anyhow::anyhow!("broad producer still owns reservation"))?;

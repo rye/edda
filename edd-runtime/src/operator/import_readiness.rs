@@ -1,6 +1,7 @@
 use anyhow::Result;
+use edd_ingestion::ResourceAdmission;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Number, Value, json};
 use sqlx::{Connection, PgConnection};
 
 // The ingestion SQL port accepts byte growth in [0, 1 TiB] for each resource.
@@ -37,50 +38,48 @@ pub(super) async fn report(db: &mut PgConnection, growth: ImportGrowth) -> Resul
 	Ok(from_admission(&admission, &growth))
 }
 
-fn from_admission(admission: &Value, growth: &ImportGrowth) -> Value {
-	let revision = admission["policy_revision"].as_u64().filter(|&n| n > 0);
-	let age = admission["observation_age_seconds"].as_f64();
-	let max_age = admission["observation_max_age_seconds"]
-		.as_u64()
-		.filter(|n| (1..=300).contains(n))
-		.and_then(|n| u32::try_from(n).ok());
+fn from_admission(admission: &ResourceAdmission, growth: &ImportGrowth) -> Value {
+	let revision = admission.policy_revision.filter(|&n| n > 0);
+	let age = admission
+		.observation_age_seconds
+		.known()
+		.and_then(Number::as_f64);
+	let max_age = admission
+		.observation_max_age_seconds
+		.filter(|n| (1..=300).contains(n));
 	// Admission exposes a fractional age in seconds. The bounded integer limit
 	// converts exactly to f64, and the SQL comparison also accepts equality.
 	// An attested scope additionally requires the exact SQL age check to pass.
-	let fresh = admission["measurement_scope"] == "same_host_attested_single_volume"
+	let fresh = admission.measurement_scope.as_deref() == Some("same_host_attested_single_volume")
 		&& revision.is_some()
 		&& age
 			.zip(max_age)
 			.is_some_and(|(age, max)| (0.0..=f64::from(max)).contains(&age))
+		&& admission.database_bytes.is_some()
 		&& [
-			"database_bytes",
-			"filesystem_available_bytes",
-			"source_used_bytes",
-			"staging_used_bytes",
+			&admission.filesystem_available_bytes,
+			&admission.source_used_bytes,
+			&admission.staging_used_bytes,
 		]
 		.iter()
-		.all(|&field| admission[field].as_u64().is_some());
-	let (status, reason) = match (admission["allowed"].as_bool(), admission["reason"].as_str()) {
-		(Some(true), Some("resource_available")) if fresh => ("ready", "resource_available"),
+		.all(|bytes| bytes.known().is_some());
+	let (status, reason) = match (admission.allowed, admission.reason.as_str()) {
+		(true, "resource_available") if fresh => ("ready", "resource_available"),
 		(
-			Some(false),
-			Some(
-				reason @ ("resource_database_high"
-				| "resource_pressure_latched"
-				| "resource_source_cap"
-				| "resource_staging_cap"
-				| "resource_disk_headroom"),
-			),
+			false,
+			reason @ ("resource_database_high"
+			| "resource_pressure_latched"
+			| "resource_source_cap"
+			| "resource_staging_cap"
+			| "resource_disk_headroom"),
 		) if fresh => ("over_budget", reason),
 		(
-			Some(false),
-			Some(
-				reason @ ("resource_policy_unconfigured"
-				| "resource_observation_unknown"
-				| "resource_database_host_unverified"
-				| "resource_observation_stale"
-				| "resource_reservation_expired"),
-			),
+			false,
+			reason @ ("resource_policy_unconfigured"
+			| "resource_observation_unknown"
+			| "resource_database_host_unverified"
+			| "resource_observation_stale"
+			| "resource_reservation_expired"),
 		) => ("insufficient_evidence", reason),
 		_ => ("insufficient_evidence", "resource_evidence_unverified"),
 	};
@@ -109,6 +108,10 @@ mod tests {
 		staging_growth_bytes: 30,
 	};
 
+	fn report(admission: &Value) -> Value {
+		from_admission(&serde_json::from_value(admission.clone()).unwrap(), &GROWTH)
+	}
+
 	fn fresh_admission() -> Value {
 		json!({
 			"allowed": true,
@@ -127,9 +130,9 @@ mod tests {
 	#[test]
 	fn fresh_evidence_reports_ready_and_pressure_reports_over_budget() {
 		let mut admission = fresh_admission();
-		let report = from_admission(&admission, &GROWTH);
+		let output = report(&admission);
 		assert_eq!(
-			report,
+			output,
 			json!({
 				"version": "import-readiness-v1",
 				"status": "ready",
@@ -155,9 +158,9 @@ mod tests {
 			"resource_disk_headroom",
 		] {
 			admission["reason"] = json!(reason);
-			let report = from_admission(&admission, &GROWTH);
-			assert_eq!(report["status"], "over_budget");
-			assert_eq!(report["reason"], reason);
+			let output = report(&admission);
+			assert_eq!(output["status"], "over_budget");
+			assert_eq!(output["reason"], reason);
 		}
 	}
 
@@ -170,9 +173,9 @@ mod tests {
 			"resource_observation_stale",
 			"resource_reservation_expired",
 		] {
-			let report = from_admission(&json!({"allowed": false, "reason": reason}), &GROWTH);
-			assert_eq!(report["status"], "insufficient_evidence");
-			assert_eq!(report["reason"], reason);
+			let output = report(&json!({"allowed": false, "reason": reason}));
+			assert_eq!(output["status"], "insufficient_evidence");
+			assert_eq!(output["reason"], reason);
 		}
 		for field in [
 			"database_bytes",
@@ -187,20 +190,18 @@ mod tests {
 			let mut admission = fresh_admission();
 			admission.as_object_mut().unwrap().remove(field);
 			assert_eq!(
-				from_admission(&admission, &GROWTH)["status"],
+				report(&admission)["status"],
 				"insufficient_evidence",
 				"{field}"
 			);
 			admission[field] = Value::Null;
 			assert_eq!(
-				from_admission(&admission, &GROWTH)["status"],
+				report(&admission)["status"],
 				"insufficient_evidence",
 				"{field}"
 			);
 		}
 		for (field, value) in [
-			("database_bytes", json!(-1)),
-			("source_used_bytes", json!(0.0)),
 			("policy_revision", json!(0)),
 			("observation_age_seconds", json!(-0.01)),
 			("observation_max_age_seconds", json!(0)),
@@ -210,8 +211,19 @@ mod tests {
 			let mut admission = fresh_admission();
 			admission[field] = value;
 			assert_eq!(
-				from_admission(&admission, &GROWTH)["status"],
+				report(&admission)["status"],
 				"insufficient_evidence",
+				"{field}"
+			);
+		}
+		for (field, value) in [
+			("database_bytes", json!(-1)),
+			("source_used_bytes", json!(0.0)),
+		] {
+			let mut admission = fresh_admission();
+			admission[field] = value;
+			assert!(
+				serde_json::from_value::<ResourceAdmission>(admission).is_err(),
 				"{field}"
 			);
 		}
@@ -221,12 +233,9 @@ mod tests {
 	fn observation_age_limit_is_inclusive() {
 		let mut admission = fresh_admission();
 		admission["observation_age_seconds"] = json!(60.0);
-		assert_eq!(from_admission(&admission, &GROWTH)["status"], "ready");
+		assert_eq!(report(&admission)["status"], "ready");
 		admission["observation_age_seconds"] = json!(60.000_001);
-		assert_eq!(
-			from_admission(&admission, &GROWTH)["status"],
-			"insufficient_evidence"
-		);
+		assert_eq!(report(&admission)["status"], "insufficient_evidence");
 	}
 
 	#[test]
@@ -242,10 +251,10 @@ mod tests {
 		] {
 			admission["allowed"] = json!(allowed);
 			admission["reason"] = json!(reason);
-			let report = from_admission(&admission, &GROWTH);
-			assert_eq!(report["status"], "insufficient_evidence");
-			assert_eq!(report["reason"], "resource_evidence_unverified");
-			assert!(!report.to_string().contains("private"));
+			let output = report(&admission);
+			assert_eq!(output["status"], "insufficient_evidence");
+			assert_eq!(output["reason"], "resource_evidence_unverified");
+			assert!(!output.to_string().contains("private"));
 		}
 	}
 

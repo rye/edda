@@ -215,7 +215,7 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-	pub async fn new(db: &mut PgConnection, search: &BodySearch) -> Result<Self> {
+	pub(crate) async fn new(db: &mut PgConnection, search: &BodySearch) -> Result<Self> {
 		check(search)?;
 		let mut materials = Vec::new();
 		for filter in &search.materials {
@@ -362,7 +362,7 @@ impl Filter {
 	}
 
 	/// Adds the conditions for a row `b` of `galaxy.body` in the system `s`.
-	pub fn push(&self, query: &mut QueryBuilder<Postgres>) {
+	pub(crate) fn push(&self, query: &mut QueryBuilder<Postgres>) {
 		if let Some(least) = self.search.min_value_cr {
 			query.push(
 				" AND EXISTS (SELECT FROM galaxy.body_value AS v

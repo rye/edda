@@ -293,7 +293,7 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 		DetailTier::BodyMaterials,
 	] {
 		enqueue(&mut db, &request(&[42], tier)).await?;
-		let result = run_one(&mut db, "worker-a").await?;
+		let result = run_one(&mut db, "worker-a").await?.into_report();
 		ensure!(
 			result["state"] == "complete",
 			"scoped worker failed: {result}"
@@ -356,7 +356,7 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 	let file = fixture.0.join("systems.jsonl");
 	let original = std::fs::read(&file)?;
 	std::fs::write(&file, b"replaced source bytes\n")?;
-	let result = run_one(&mut db, "worker-a").await?;
+	let result = run_one(&mut db, "worker-a").await?.into_report();
 	ensure!(
 		result["state"] == "waiting_for_source" && result["error_code"] == "source_missing",
 		"replacement not recorded as source wait: {result}"
@@ -373,7 +373,7 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	ensure!(
-		run_one(&mut db, "worker-a").await?["state"] == "complete",
+		run_one(&mut db, "worker-a").await?.into_report()["state"] == "complete",
 		"source repair did not recover waiting work"
 	);
 	mark_source_missing(&mut db, source.id()).await?;

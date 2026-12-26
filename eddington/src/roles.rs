@@ -268,7 +268,7 @@ impl Shutdown {
 	}
 }
 
-pub async fn run_api(api: edd_ingest_api::Settings) -> Result<()> {
+pub(crate) async fn run_api(api: edd_ingest_api::Settings) -> Result<()> {
 	Stack {
 		api: Some(api),
 		ui: None,
@@ -356,7 +356,7 @@ async fn ui_drains_while_api_waits_for_second_signal() {
 	assert_eq!(*stop.count.borrow(), 2);
 }
 
-pub async fn execute(input: Vec<OsString>) -> Result<()> {
+pub(crate) async fn execute(input: Vec<OsString>) -> Result<()> {
 	let options = Options::parse_from(input);
 	let path = match options
 		.config

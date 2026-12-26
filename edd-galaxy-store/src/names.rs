@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 /// The IDs that the database has given out, as far as they are known here.
 #[derive(Debug, Default)]
-pub struct Names {
+pub(crate) struct Names {
 	codes: HashMap<(&'static str, Box<str>), i16>,
 	factions: HashMap<Box<str>, i32>,
 }

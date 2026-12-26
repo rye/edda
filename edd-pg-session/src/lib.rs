@@ -1,10 +1,15 @@
-//! Generic PostgreSQL session boundaries. No component locks, role policy,
-//! application schemas, GUC changes, migration or transaction mutation.
+//! Generic PostgreSQL session boundaries, and descriptions of errors that are
+//! safe to print. No component locks, role policy, application schemas, GUC
+//! changes, migration or transaction mutation.
 use anyhow::{Context, Result, ensure};
 use sqlx::{Connection, PgConnection, Postgres, Row, Transaction};
 
+mod cause_log;
 mod connect;
+mod safe_cause;
+pub use cause_log::CauseLog;
 pub use connect::{connect_options, set_default_application_name};
+pub use safe_cause::safe_cause;
 
 fn idle_samples(first: (i32, &str), second: (i32, &str)) -> Result<()> {
 	ensure!(

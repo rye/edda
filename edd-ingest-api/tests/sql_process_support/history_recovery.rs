@@ -335,8 +335,7 @@ pub(super) async fn verify(
 		received_at_unix: 123,
 	};
 	let mut after = source.clone();
-	after.apply_parsed(&event, &stored);
-	after.processed_through = sequence;
+	after.advance(Some(&event), &stored);
 	ensure!(
 		after.material_inventory["Raw"][&name] == before + 1,
 		"post-restore proof has no spare material capacity"

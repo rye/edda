@@ -585,10 +585,6 @@ fn jump(mut raw: Jump<'_>) -> Result<Message> {
 			medium: pads.medium.unwrap_or_default(),
 			large: pads.large.unwrap_or_default(),
 		});
-		station.complete = station.name.is_some()
-			&& station.kind.is_some()
-			&& station.services.is_some()
-			&& station.pads.is_some();
 		report.stations.push(station);
 	}
 	report.unmapped = unmapped;

@@ -107,7 +107,7 @@ fn visit_signals(signals: &mut Signals, visit: &mut impl Visit) {
 }
 
 impl StationReport {
-	pub fn visit_codes(&mut self, visit: &mut impl Visit) {
+	fn visit_codes(&mut self, visit: &mut impl Visit) {
 		each(visit, &STATION_TYPE, &mut self.kind);
 		each(visit, &ALLEGIANCE, &mut self.allegiance);
 		each(visit, &GOVERNMENT, &mut self.government);

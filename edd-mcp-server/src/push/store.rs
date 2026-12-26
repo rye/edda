@@ -13,11 +13,11 @@ const MAX_ATTEMPTS: i64 = 4;
 
 pub(super) struct Store {
 	db: Connection,
-	pub(super) connected: bool,
-	pub(super) latest: Option<u64>,
+	connected: bool,
+	latest: Option<u64>,
 	last_kind: Option<String>,
 	last_observed_at: Option<String>,
-	pub(super) errors: u64,
+	errors: u64,
 	dropped: u64,
 }
 
@@ -132,6 +132,12 @@ impl Store {
 			errors: 0,
 			dropped: 0,
 		})
+	}
+
+	/// Record that the event stream ended, with an error if it `failed`.
+	pub(super) fn disconnected(&mut self, failed: bool) {
+		self.connected = false;
+		self.errors += u64::from(failed);
 	}
 
 	/// Check that a subscription may start and return its current secret.

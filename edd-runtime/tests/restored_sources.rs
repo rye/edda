@@ -101,18 +101,15 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 	);
 	tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 	let reservation = edd_ingestion::reserve_resources(&mut runtime, 1024, 30).await?;
-	ensure!(reservation["allowed"] == true);
+	ensure!(reservation.allowed);
 	ensure!(
 		edd_ingestion::quiesce_restored_sources(&mut admin)
 			.await
 			.is_err(),
 		"outstanding acquisition accepted as quiescent"
 	);
-	edd_ingestion::release_resources(
-		&mut runtime,
-		reservation["reservation_id"].as_str().unwrap().parse()?,
-	)
-	.await?;
+	edd_ingestion::release_resources(&mut runtime, reservation.reservation_id.unwrap().parse()?)
+		.await?;
 	edd_ingestion::observe_resources(&mut admin).await?;
 	let restored = edd_ingestion::quiesce_restored_sources(&mut admin).await?;
 	ensure!(
@@ -159,7 +156,9 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 		"restore removed prepared files"
 	);
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0).await?["reason"]
+		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+			.await?
+			.reason
 			== "resource_observation_unknown"
 	);
 	cluster.assert_storage_bound()?;

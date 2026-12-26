@@ -6,7 +6,7 @@ mod common;
 mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use edd_domain::{PositionLy, SystemAddress};
 use edd_ingestion::{DetailTier, PreparedSource, Request};
 use edd_test_support::TestDatabase;
@@ -83,8 +83,7 @@ async fn wait_backend_exit(admin: &mut PgConnection) -> Result<()> {
 }
 async fn stop(child: &mut Child, admin: &mut PgConnection, graceful: bool) -> Result<()> {
 	if graceful {
-		let pid = i32::try_from(child.id().context("test child exited")?)?;
-		ensure!(unsafe { libc::kill(pid, libc::SIGINT) } == 0);
+		edd_test_support::signal(child.id(), libc::SIGINT)?;
 	} else {
 		child.start_kill()?;
 	}

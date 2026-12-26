@@ -240,12 +240,7 @@ async fn import_signals_checkpoint_and_resume() -> Result<()> {
 				sleep(Duration::from_millis(50)).await;
 			}
 		}).await.context("waiting for the import transaction gate")??;
-		// SAFETY: the child is still alive, blocked at the gate, and owned by this test.
-		ensure!(
-			unsafe { libc::kill(child.id().context("import PID")? as libc::pid_t, signal) } == 0,
-			"send signal: {}",
-			std::io::Error::last_os_error()
-		);
+		edd_test_support::signal(child.id(), signal)?;
 		timeout(WAIT, async {
 			loop {
 				if fs::read_to_string(&stderr)?.contains("Import shutdown requested") {

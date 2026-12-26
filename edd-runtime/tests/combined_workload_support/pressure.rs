@@ -41,8 +41,10 @@ async fn expired_lease_maintenance_remains_available_under_resource_pressure() -
 	tokio::time::sleep(Duration::from_millis(1100)).await;
 	resource.policy.max_source_bytes = 1;
 	edd_ingestion::configure_resource_policy(&mut admin, &resource.policy).await?;
-	ensure!(edd_ingestion::observe_resources(&mut admin).await?["allowed"] == false);
-	let paused = edd_ingestion::run_one(&mut runtime, "paused-replacement").await?;
+	ensure!(!edd_ingestion::observe_resources(&mut admin).await?.allowed);
+	let paused = edd_ingestion::run_one(&mut runtime, "paused-replacement")
+		.await?
+		.into_report();
 	ensure!(paused["resource_paused"] == true && paused["lease_acquired"] == false);
 	let state = work(&mut admin, &job).await?;
 	ensure!(
@@ -131,7 +133,9 @@ async fn run() -> Result<()> {
 	// after preflight. Its refusal must roll back both invalidation and claim.
 	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.pressure_race() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ BEGIN UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton; RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.pressure_race() FROM PUBLIC; CREATE TRIGGER a_pressure_race BEFORE UPDATE ON edda_ingestion.work FOR EACH ROW WHEN (NEW.state='leased') EXECUTE FUNCTION edda_ingestion.pressure_race();")
         .execute(&mut admin).await?;
-	let raced = edd_ingestion::run_one(&mut runtime, "race-worker").await?;
+	let raced = edd_ingestion::run_one(&mut runtime, "race-worker")
+		.await?
+		.into_report();
 	ensure!(
 		raced["state"] == "idle"
 			&& raced["reason"] == "resource_observation_unknown"
@@ -162,7 +166,7 @@ async fn run() -> Result<()> {
 	let used = tree_bytes(&root.join("sources"))?;
 	resource.policy.max_source_bytes = used + 16 * 1024 * 1024;
 	edd_ingestion::configure_resource_policy(&mut admin, &resource.policy).await?;
-	ensure!(edd_ingestion::observe_resources(&mut admin).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(&mut admin).await?.allowed);
 	let filler = root.join("sources/owned-pressure-padding");
 	let mut padding = OpenOptions::new()
 		.create_new(true)
@@ -175,7 +179,7 @@ async fn run() -> Result<()> {
 	padding.sync_all()?;
 	drop(padding);
 	let high = edd_ingestion::observe_resources(&mut admin).await?;
-	ensure!(high["allowed"] == false && high["pressure_latched"] == true);
+	ensure!(!high.allowed && high.pressure_latched.known() == Some(&true));
 	ensure!(
 		edd_ingestion::claim(&mut runtime, "paused-direct-claim", 10)
 			.await?
@@ -225,7 +229,7 @@ async fn run() -> Result<()> {
 		"pressure changed the protected source"
 	);
 	fs::remove_file(&filler)?;
-	ensure!(edd_ingestion::observe_resources(&mut admin).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(&mut admin).await?.allowed);
 	tokio::time::timeout(Duration::from_secs(10), async {
 		loop {
 			ensure!(
@@ -265,8 +269,7 @@ async fn run() -> Result<()> {
 		.fetch_one(&mut admin)
 		.await?;
 	ensure!(indexed == 12);
-	let pid = i32::try_from(worker.id().context("owned worker exited")?)?;
-	ensure!(unsafe { libc::kill(pid, libc::SIGINT) } == 0);
+	edd_test_support::signal(worker.id(), libc::SIGINT)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(5), worker.wait())
 			.await??

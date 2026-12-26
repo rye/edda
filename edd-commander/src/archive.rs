@@ -92,18 +92,6 @@ impl OfflineArchive {
 		kind: &str,
 		key: &str,
 	) -> Result<(ArtifactDescriptor, Vec<StoredRecord>)> {
-		self.artifact_at_most(kind, key, MAX_ARTIFACT_BYTES)
-	}
-	pub(crate) fn artifact_at_most(
-		&self,
-		kind: &str,
-		key: &str,
-		max_bytes: u64,
-	) -> Result<(ArtifactDescriptor, Vec<StoredRecord>)> {
-		ensure!(
-			(1..=MAX_ARTIFACT_BYTES).contains(&max_bytes),
-			"invalid raw artifact read bound"
-		);
 		let folder = match kind {
 			"legacy" => "records",
 			"batch" => "batches",
@@ -126,7 +114,7 @@ impl OfflineArchive {
 			);
 		}
 		let path = directory.join(key);
-		let bytes = read_file(&path, max_bytes)?;
+		let bytes = read_file(&path, MAX_ARTIFACT_BYTES)?;
 		let records = if kind == "legacy" {
 			vec![edd_journal_archive::decode_record(&bytes)?]
 		} else {
@@ -344,23 +332,6 @@ pub(crate) async fn bootstrap_locked(
 		json!({"status":"indexed_offline","artifacts":files,"archive_bytes":bytes,"new_indexed_records":indexed,"raw_content_copied":false,"default_api_activated":false}),
 	)
 }
-#[derive(Deserialize)]
-struct Locator {
-	sequence: String,
-	event_id: String,
-	file_id_hex: String,
-	byte_offset: String,
-	received_at_unix: String,
-	raw_bytes: u32,
-	record_sha256: String,
-	record_index: u32,
-	artifact_kind: String,
-	artifact_key: String,
-	prefix_sha256: String,
-	artifact_sha256: String,
-	artifact_bytes: u64,
-	artifact_records: u32,
-}
 /// Build/restart an inactive generation. The supplied trusted parser callback
 /// enables corrected-parser tests without mutating the active state or raw facts.
 ///
@@ -424,8 +395,7 @@ where
 			started.elapsed() < Duration::from_secs(u64::from(max_seconds)),
 			"offline replay time budget exhausted; inactive checkpoint preserved"
 		);
-		let page: Vec<Locator> =
-			serde_json::from_value(raw_page(db, projection.processed_through, 256).await?)?;
+		let page = raw_page(db, projection.processed_through, 256).await?;
 		if page.is_empty() {
 			if projection.processed_through == 0 {
 				save_projection(
@@ -462,22 +432,11 @@ where
 				.context("raw record locator is outside artifact")?;
 			let expected = record_metadata(record, locator.record_index)?;
 			ensure!(
-				expected.sequence == locator.sequence
-					&& expected.event_id == locator.event_id
-					&& expected.file_id_hex == locator.file_id_hex
-					&& expected.byte_offset == locator.byte_offset
-					&& expected.received_at_unix == locator.received_at_unix
-					&& expected.raw_bytes == locator.raw_bytes
-					&& expected.record_sha256 == locator.record_sha256
+				locator.matches(&expected)
 					&& record.record.sequence == projection.processed_through + 1,
 				"immutable raw locator/content/prefix proof differs"
 			);
-			if let Some(parsed) = parse(record)? {
-				projection.apply_parsed(&parsed, record);
-			} else {
-				projection.malformed_record();
-			}
-			projection.processed_through = record.record.sequence;
+			projection.advance(parse(record)?.as_ref(), record);
 			prefix = locator.prefix_sha256;
 			replayed += 1;
 		}

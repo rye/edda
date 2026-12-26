@@ -45,6 +45,8 @@ pub enum TokenFileError {
 	Empty,
 }
 
+/// A bearer token that debug output does not show. It has no `Display`, which
+/// would let a request header be built from the placeholder.
 pub struct ReaderToken(String);
 
 impl ReaderToken {
@@ -57,12 +59,6 @@ impl ReaderToken {
 impl fmt::Debug for ReaderToken {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.write_str("[redacted]")
-	}
-}
-
-impl fmt::Display for ReaderToken {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		fmt::Debug::fmt(self, f)
 	}
 }
 
@@ -160,7 +156,6 @@ mod tests {
 		let token = read_token_file(&path)?;
 		assert!(token.expose_secret() == PLACEHOLDER);
 		assert!(!format!("{token:?}").contains(PLACEHOLDER));
-		assert!(!format!("{token}").contains(PLACEHOLDER));
 
 		std::fs::write(&path, format!("{at_limit}\n"))?;
 		let error = read_token_file(&path).unwrap_err();

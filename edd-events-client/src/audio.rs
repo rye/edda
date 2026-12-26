@@ -29,7 +29,7 @@ const MAX_LEDGER: usize = 4096;
 const AUDIO_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
-pub struct Utterance {
+pub(crate) struct Utterance {
 	#[cfg(any(test, target_os = "macos"))]
 	pub id: String,
 	#[cfg(any(test, target_os = "macos"))]
@@ -110,7 +110,7 @@ struct Shared {
 	changed: Condvar,
 }
 
-pub struct Audio {
+pub(crate) struct Audio {
 	shared: Arc<Shared>,
 	thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -238,7 +238,7 @@ fn persist(path: &std::path::Path, ledger: &Ledger) -> Result<()> {
 }
 
 impl Audio {
-	pub fn mac(
+	pub(crate) fn mac(
 		ledger_path: PathBuf,
 		max_age: u64,
 		min_seconds: u64,
@@ -369,7 +369,7 @@ impl Audio {
 		})
 	}
 
-	pub fn offer(&self, item: Utterance) {
+	pub(crate) fn offer(&self, item: Utterance) {
 		if let Ok(mut state) = self.shared.pending.lock() {
 			if state.stopped {
 				return;
@@ -379,20 +379,20 @@ impl Audio {
 		}
 	}
 
-	pub fn update_eligibility(&self, keys: BTreeSet<String>) {
+	pub(crate) fn update_eligibility(&self, keys: BTreeSet<String>) {
 		if let Ok(mut state) = self.shared.pending.lock() {
 			state.eligible = keys;
 			self.shared.changed.notify_one();
 		}
 	}
 
-	pub fn reset_continuation(&self) {
+	pub(crate) fn reset_continuation(&self) {
 		if let Ok(mut state) = self.shared.pending.lock() {
 			state.continuation_epoch = state.continuation_epoch.wrapping_add(1);
 		}
 	}
 
-	pub fn update_scoring_eligibility(&self, keys: BTreeSet<String>) {
+	pub(crate) fn update_scoring_eligibility(&self, keys: BTreeSet<String>) {
 		if let Ok(mut state) = self.shared.pending.lock() {
 			state.scoring_eligible = keys;
 			self.shared.changed.notify_one();

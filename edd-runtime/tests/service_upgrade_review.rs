@@ -189,7 +189,8 @@ impl Fixture {
 				.execute(&mut db)
 				.await?;
 		}
-		let roles = RoleSet::with_prefix(database.name());
+		// Profiles as old as these migrations have owners with this prefix.
+		let roles = RoleSet::with_prefix(&database.name().replacen("edd_", "edda_", 1));
 		for role in roles.names() {
 			execute(
 				&mut db,

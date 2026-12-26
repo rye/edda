@@ -441,23 +441,6 @@ impl Ledger {
 			.map(|range| range.1.unsigned_abs()))
 	}
 
-	/// The first run of unrecorded sequences in `from..=through`.
-	///
-	/// # Errors
-	/// Returns an error if the ledger cannot be read.
-	pub fn next_gap(&self, from: u64, through: u64) -> Result<Option<(u64, u64)>> {
-		let start = self.recorded_through(from)?.map_or(from, |last| last + 1);
-		if start > through {
-			return Ok(None);
-		}
-		let next: Option<u64> = self.db.query_row(
-			"SELECT min(first) FROM recorded WHERE first > ?1",
-			[signed(start)?],
-			|r| Ok(r.get::<_, Option<i64>>(0)?.map(i64::unsigned_abs)),
-		)?;
-		Ok(Some((start, next.map_or(through, |n| through.min(n - 1)))))
-	}
-
 	/// How many sequences in `from..=through` have no recorded outcome.
 	///
 	/// # Errors
@@ -793,10 +776,6 @@ pub(crate) mod tests {
 			ledger.commit(&[entry(sequence, Classification::Applied)])?;
 		}
 		assert_eq!(ranges(&ledger), [(1, 1), (3, 5), (9, 10)]);
-		assert_eq!(ledger.next_gap(1, 20)?, Some((2, 2)));
-		assert_eq!(ledger.next_gap(3, 20)?, Some((6, 8)));
-		assert_eq!(ledger.next_gap(9, 20)?, Some((11, 20)));
-		assert_eq!(ledger.next_gap(3, 5)?, None);
 		assert_eq!(ledger.unrecorded(1, 10)?, 4);
 		assert_eq!(ledger.unrecorded(4, 9)?, 3);
 		assert_eq!(ledger.unrecorded(7, 6)?, 0);

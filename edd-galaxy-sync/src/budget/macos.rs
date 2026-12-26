@@ -211,7 +211,7 @@ pub(super) fn directory_allocated(
 mod tests {
 	use super::*;
 	use crate::budget::allocated;
-	use std::{fs, os::unix::fs::MetadataExt, time::Instant};
+	use std::{fs, os::unix::fs::MetadataExt};
 
 	// Independent reference using stat for every inode, as before the bulk path.
 	fn stat_allocated(path: &Path, seen: &mut HashSet<(u64, u64)>) -> Result<u64> {

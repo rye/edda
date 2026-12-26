@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 #[path = "../../../edd-test-support/src/eddington.rs"]
-pub mod eddington;
+pub(crate) mod eddington;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Stdio, time::Duration};
@@ -8,14 +8,14 @@ use tokio::{
 	io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
 	process::{Child, ChildStdin, ChildStdout, Command},
 };
-pub struct Client {
+pub(crate) struct Client {
 	child: Child,
 	input: ChildStdin,
 	output: Lines<BufReader<ChildStdout>>,
 	id: u64,
 }
 impl Client {
-	pub async fn start(
+	pub(crate) async fn start(
 		token: &std::path::Path,
 		database: &str,
 		user: &str,
@@ -23,7 +23,7 @@ impl Client {
 	) -> Result<Self> {
 		Self::start_at(token, "http://127.0.0.1:9", Some((database, user)), extra).await
 	}
-	pub async fn start_at(
+	pub(crate) async fn start_at(
 		token: &std::path::Path,
 		server: &str,
 		catalog: Option<(&str, &str)>,
@@ -57,14 +57,14 @@ impl Client {
 			.await?;
 		Ok(client)
 	}
-	pub async fn send(&mut self, value: Value) -> Result<()> {
+	pub(crate) async fn send(&mut self, value: Value) -> Result<()> {
 		let mut raw = serde_json::to_vec(&value)?;
 		raw.push(b'\n');
 		self.input.write_all(&raw).await?;
 		self.input.flush().await?;
 		Ok(())
 	}
-	pub async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+	pub(crate) async fn request(&mut self, method: &str, params: Value) -> Result<Value> {
 		self.id += 1;
 		let id = self.id;
 		self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
@@ -90,7 +90,7 @@ impl Client {
 		.await
 		.context("MCP deadline exceeded")?
 	}
-	pub async fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
+	pub(crate) async fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
 		let response = self
 			.request("tools/call", json!({"name":name,"arguments":arguments}))
 			.await?;
@@ -101,7 +101,7 @@ impl Client {
 				.context("MCP text missing")?,
 		)?)
 	}
-	pub async fn close(mut self) -> Result<()> {
+	pub(crate) async fn close(mut self) -> Result<()> {
 		self.input.shutdown().await?;
 		drop(self.input);
 		if tokio::time::timeout(Duration::from_secs(3), self.child.wait())
@@ -114,9 +114,9 @@ impl Client {
 	}
 }
 
-pub struct TemporaryToken(pub PathBuf);
+pub(crate) struct TemporaryToken(pub PathBuf);
 impl TemporaryToken {
-	pub fn new(value: &str) -> Result<Self> {
+	pub(crate) fn new(value: &str) -> Result<Self> {
 		use std::io::Write;
 		let token =
 			Self(std::env::temp_dir().join(format!("edd-mcp-{}.token", uuid::Uuid::new_v4())));

@@ -8,13 +8,13 @@ use std::{
 	process::{Command, Stdio},
 	time::{Duration, Instant},
 };
-pub struct Certificates {
+pub(crate) struct Certificates {
 	pub root: PathBuf,
 	pub ca: PathBuf,
 	pub cert: PathBuf,
 	pub key: PathBuf,
 }
-pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 	use std::os::unix::fs::OpenOptionsExt;
 	fs::OpenOptions::new()
 		.create_new(true)
@@ -48,7 +48,7 @@ fn run_openssl(openssl: &Path, root: &Path, args: &[&str]) -> Result<()> {
 	}
 }
 impl Certificates {
-	pub fn new() -> Result<Self> {
+	pub(crate) fn new() -> Result<Self> {
 		use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 		let root = std::env::temp_dir().join(format!("edd-synthetic-tls-{}", uuid::Uuid::new_v4()));
 		fs::DirBuilder::new().mode(0o700).create(&root)?;
@@ -132,7 +132,7 @@ impl Certificates {
 		}
 		Ok(result)
 	}
-	pub fn client(&self) -> Result<reqwest::Client> {
+	pub(crate) fn client(&self) -> Result<reqwest::Client> {
 		Ok(reqwest::Client::builder()
 			.no_proxy()
 			.redirect(reqwest::redirect::Policy::none())

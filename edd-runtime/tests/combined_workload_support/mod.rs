@@ -17,12 +17,12 @@ struct LoggedChild {
 	log: PathBuf,
 	allow_success_exit: bool,
 }
-pub struct Children {
+pub(crate) struct Children {
 	children: Vec<LoggedChild>,
 	root: PathBuf,
 }
 impl Children {
-	pub fn new(root: PathBuf) -> Self {
+	pub(crate) fn new(root: PathBuf) -> Self {
 		Self {
 			children: vec![],
 			root,
@@ -46,7 +46,7 @@ impl Children {
 		});
 		Ok(())
 	}
-	pub async fn start_api(&mut self, sql_config: Option<&Path>) -> Result<String> {
+	pub(crate) async fn start_api(&mut self, sql_config: Option<&Path>) -> Result<String> {
 		let mut command = eddington::command("ingest-api");
 		command
 			.env_clear()
@@ -93,7 +93,7 @@ impl Children {
 		})
 		.await?
 	}
-	pub fn start_collector(&mut self, base: &str) -> Result<()> {
+	pub(crate) fn start_collector(&mut self, base: &str) -> Result<()> {
 		let mut command = eddington::command("collector");
 		command
 			.env_clear()
@@ -114,7 +114,7 @@ impl Children {
 			.arg(self.root.join("collector.token"));
 		self.spawn(command, "collector", false)
 	}
-	pub fn start_importer(
+	pub(crate) fn start_importer(
 		&mut self,
 		cluster: &IsolatedPostgres,
 		database: &str,
@@ -146,7 +146,7 @@ impl Children {
 			]);
 		self.spawn(command, "importer", true)
 	}
-	pub fn pids(&mut self) -> Vec<u32> {
+	pub(crate) fn pids(&mut self) -> Vec<u32> {
 		self.children
 			.iter_mut()
 			.filter_map(|c| {
@@ -158,7 +158,7 @@ impl Children {
 			})
 			.collect()
 	}
-	pub fn check(&mut self) -> Result<()> {
+	pub(crate) fn check(&mut self) -> Result<()> {
 		for child in &mut self.children {
 			ensure!(
 				fs::metadata(&child.log)?.len() <= 1_048_576,
@@ -173,12 +173,12 @@ impl Children {
 		}
 		Ok(())
 	}
-	pub async fn stop_all(&mut self) -> Result<()> {
+	pub(crate) async fn stop_all(&mut self) -> Result<()> {
 		for child in self.children.iter_mut().rev() {
 			if child.child.try_wait()?.is_some() {
 				continue;
 			}
-			ensure!(unsafe { libc::kill(i32::try_from(child.child.id())?, libc::SIGINT) } == 0);
+			edd_test_support::signal(Some(child.child.id()), libc::SIGINT)?;
 			let deadline = Instant::now() + Duration::from_secs(5);
 			loop {
 				if let Some(status) = child.child.try_wait()? {
@@ -191,7 +191,7 @@ impl Children {
 		}
 		Ok(())
 	}
-	pub fn assert_sanitized(&self, collector: &str, reader: &str) -> Result<()> {
+	pub(crate) fn assert_sanitized(&self, collector: &str, reader: &str) -> Result<()> {
 		for child in &self.children {
 			let log = fs::read_to_string(&child.log)?;
 			ensure!(
@@ -212,7 +212,7 @@ impl Drop for Children {
 		}
 	}
 }
-pub fn tree_bytes(root: &Path) -> Result<u64> {
+pub(crate) fn tree_bytes(root: &Path) -> Result<u64> {
 	if !root.exists() {
 		return Ok(0);
 	}
@@ -239,7 +239,7 @@ pub fn tree_bytes(root: &Path) -> Result<u64> {
 	}
 	Ok(bytes)
 }
-pub struct Snapshot {
+pub(crate) struct Snapshot {
 	pub heap_bytes: i64,
 	pub index_bytes: i64,
 	pub database_bytes: i64,
@@ -254,7 +254,7 @@ pub struct Snapshot {
 	cluster_bytes: u64,
 }
 impl Snapshot {
-	pub async fn read(
+	pub(crate) async fn read(
 		db: &mut PgConnection,
 		root: &Path,
 		cluster: &IsolatedPostgres,
@@ -287,12 +287,12 @@ impl Snapshot {
 			cluster_bytes: cluster.footprint_bytes()?,
 		})
 	}
-	pub fn report(&self) -> Value {
+	pub(crate) fn report(&self) -> Value {
 		json!({"managed_table_bytes_including_toast_and_forks":self.heap_bytes,"managed_index_bytes":self.index_bytes,"database_bytes":self.database_bytes,"prepared_source_bytes":self.public_source_bytes,"staging_bytes":self.staging_bytes,"raw_archive_bytes":self.raw_archive_bytes,"api_state_bytes_including_raw":self.api_state_bytes,"journal_input_bytes":self.journal_input_bytes,"collector_state_bytes":self.collector_state_bytes,"filesystem_available_bytes":self.available_bytes,"owned_cluster_tree_bytes":self.cluster_bytes})
 	}
 }
 #[derive(Default)]
-pub struct CpuSamples {
+pub(crate) struct CpuSamples {
 	first_cpu: BTreeMap<u32, f64>,
 	last_cpu: BTreeMap<u32, f64>,
 	samples: u32,
@@ -321,7 +321,7 @@ fn cpu_seconds(value: &str) -> Result<f64> {
 	Ok(seconds)
 }
 impl CpuSamples {
-	pub async fn sample(
+	pub(crate) async fn sample(
 		&mut self,
 		db: &mut PgConnection,
 		cluster: &IsolatedPostgres,
@@ -392,7 +392,7 @@ impl CpuSamples {
 		self.max_pids = self.max_pids.max(seen.len());
 		Ok(())
 	}
-	pub fn report(&self, elapsed: f64) -> Value {
+	pub(crate) fn report(&self, elapsed: f64) -> Value {
 		let seconds: f64 = self
 			.last_cpu
 			.iter()

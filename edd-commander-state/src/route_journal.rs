@@ -22,7 +22,7 @@ pub struct RouteSignal {
 #[derive(Default)]
 pub struct RouteJournal {
 	signals: VecDeque<RouteSignal>,
-	pub truncated: bool,
+	truncated: bool,
 }
 
 impl RouteJournal {
@@ -52,5 +52,36 @@ impl RouteJournal {
 
 	pub fn signals(&self) -> impl Iterator<Item = &RouteSignal> {
 		self.signals.iter()
+	}
+
+	/// Whether older signals were dropped to stay within [`ROUTE_SIGNAL_LIMIT`].
+	#[must_use]
+	pub fn truncated(&self) -> bool {
+		self.truncated
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use serde_json::json;
+
+	#[test]
+	fn the_oldest_signal_is_dropped_only_past_the_limit() {
+		let mut journal = RouteJournal::default();
+		let plot = json!({"event":"NavRoute","timestamp":"2026-01-01T00:00:00Z"});
+		let limit = ROUTE_SIGNAL_LIMIT as u64;
+		for sequence in 1..=limit {
+			journal.apply(&plot, sequence);
+		}
+		assert_eq!(limit, 128);
+		assert!(!journal.truncated());
+		assert_eq!(journal.signals().next().unwrap().sequence, 1);
+
+		journal.apply(&plot, limit + 1);
+		assert!(journal.truncated());
+		assert_eq!(journal.signals().count(), ROUTE_SIGNAL_LIMIT);
+		assert_eq!(journal.signals().next().unwrap().sequence, 2);
+		assert_eq!(journal.signals().last().unwrap().sequence, limit + 1);
 	}
 }

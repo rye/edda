@@ -134,7 +134,7 @@ async fn release(db: &mut PgConnection) -> Result<()> {
 	for id in ids {
 		edd_ingestion::release_resources(db, id.parse()?).await?;
 	}
-	ensure!(edd_ingestion::observe_resources(db).await?["allowed"] == true);
+	ensure!(edd_ingestion::observe_resources(db).await?.allowed);
 	Ok(())
 }
 async fn row(db: &mut PgConnection, id: Uuid) -> Result<Value> {
@@ -364,7 +364,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	.execute(&mut restored)
 	.await?;
 	let unknown = edd_ingestion::resource_admission(&mut restored, 0, 0, 0).await?;
-	ensure!(unknown["allowed"] == false && unknown["reason"] == "resource_observation_unknown");
+	ensure!(!unknown.allowed && unknown.reason == "resource_observation_unknown");
 	ensure!(
 		broad_restore::review_restored(
 			&mut restored,
@@ -389,7 +389,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	] {
 		sqlx::query(mutation).execute(&mut restored).await?;
 		let admission = edd_ingestion::resource_admission(&mut restored, 0, 0, 0).await?;
-		ensure!(admission["allowed"] == false && admission["reason"] == reason);
+		ensure!(!admission.allowed && admission.reason == reason);
 		ensure!(
 			broad_restore::review_restored(
 				&mut restored,
@@ -401,7 +401,11 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 			.is_err(),
 			"stale/pressured resource observation passed review"
 		);
-		ensure!(edd_ingestion::observe_resources(&mut restored).await?["allowed"] == true);
+		ensure!(
+			edd_ingestion::observe_resources(&mut restored)
+				.await?
+				.allowed
+		);
 	}
 	let guard = edd_ingestion::begin_acquisition(
 		&mut restored,
@@ -425,7 +429,11 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		"restored run started before explicit review"
 	);
 	edd_ingestion::finish_acquisition(&mut restored, guard).await?;
-	ensure!(edd_ingestion::observe_resources(&mut restored).await?["allowed"] == true);
+	ensure!(
+		edd_ingestion::observe_resources(&mut restored)
+			.await?
+			.allowed
+	);
 	for (fence, hash) in [
 		(pending.fence + 1, pending.plan_sha256.clone()),
 		(pending.fence, "f".repeat(64)),

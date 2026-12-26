@@ -31,17 +31,7 @@ pub(super) fn names(roles: &RoleSet, commander: Option<&CommanderRoles>) -> Resu
 	);
 	Ok(names)
 }
-pub(super) async fn read(db: &mut PgConnection, endpoint: &Endpoint) -> Result<(RoleSet, bool)> {
-	read_scoped(db, endpoint, None).await
-}
-pub(super) async fn read_scoped(
-	db: &mut PgConnection,
-	endpoint: &Endpoint,
-	commander: Option<&CommanderRoles>,
-) -> Result<(RoleSet, bool)> {
-	read_scoped_for_capture(db, endpoint, commander, &[]).await
-}
-pub(super) async fn read_scoped_for_capture(
+pub(super) async fn read(
 	db: &mut PgConnection,
 	endpoint: &Endpoint,
 	commander: Option<&CommanderRoles>,
@@ -85,23 +75,8 @@ pub(super) async fn read_scoped_for_capture(
 		owner == endpoint.operator,
 		"database owner must match the existing backup operator"
 	);
-	audit_scoped_for_capture(db, &roles, endpoint, commander, services).await?;
+	audit(db, &roles, endpoint, commander, services).await?;
 	Ok((roles, reader_login))
-}
-pub(super) async fn audit_objects(
-	db: &mut PgConnection,
-	roles: &RoleSet,
-	endpoint: &Endpoint,
-) -> Result<()> {
-	audit_scoped(db, roles, endpoint, None).await
-}
-pub(super) async fn audit_scoped(
-	db: &mut PgConnection,
-	roles: &RoleSet,
-	endpoint: &Endpoint,
-	commander: Option<&CommanderRoles>,
-) -> Result<()> {
-	audit_scoped_for_capture(db, roles, endpoint, commander, &[]).await
 }
 /// Left out of the dump: its views hold only the server's counters, and a
 /// restore must not need the library. `pg_dump` can exclude an extension since
@@ -112,7 +87,7 @@ pub(super) const UNDUMPED_EXTENSION: &str = "pg_stat_statements";
 /// whose owners and grants never reach the target. The row types of its views
 /// are not recorded as members.
 const UNDUMPED_MEMBERS: &str = "extension(oid) AS(SELECT oid FROM pg_catalog.pg_extension WHERE extname=$3),member AS(SELECT classid,objid FROM pg_catalog.pg_depend WHERE refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND refobjid IN(SELECT oid FROM extension) AND deptype='e'),relation AS(SELECT * FROM pg_catalog.pg_class c WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_class'::pg_catalog.regclass AND objid=c.oid)),routine AS(SELECT * FROM pg_catalog.pg_proc p WHERE NOT EXISTS(SELECT 1 FROM member WHERE classid='pg_catalog.pg_proc'::pg_catalog.regclass AND objid=p.oid)),kind AS(SELECT t.* FROM pg_catalog.pg_type t LEFT JOIN pg_catalog.pg_type e ON e.oid=t.typelem AND e.typarray=t.oid WHERE coalesce(nullif(t.typrelid,0),e.typrelid,0)=0 OR coalesce(nullif(t.typrelid,0),e.typrelid) IN(SELECT oid FROM relation))";
-async fn audit_scoped_for_capture(
+pub(super) async fn audit(
 	db: &mut PgConnection,
 	roles: &RoleSet,
 	endpoint: &Endpoint,
@@ -216,10 +191,7 @@ pub(super) async fn empty_target(db: &mut PgConnection, endpoint: &Endpoint) -> 
 	);
 	Ok(())
 }
-pub(super) async fn prepare(db: &mut PgConnection, roles: &RoleSet) -> Result<()> {
-	prepare_scoped(db, roles, None).await
-}
-pub(super) async fn prepare_scoped(
+pub(super) async fn prepare(
 	db: &mut PgConnection,
 	roles: &RoleSet,
 	commander: Option<&CommanderRoles>,
@@ -263,13 +235,6 @@ pub(super) async fn prepare_scoped(
 	Ok(())
 }
 pub(super) async fn close_connect(
-	db: &mut PgConnection,
-	endpoint: &Endpoint,
-	roles: &RoleSet,
-) -> Result<()> {
-	close_connect_scoped(db, endpoint, roles, None).await
-}
-pub(super) async fn close_connect_scoped(
 	db: &mut PgConnection,
 	endpoint: &Endpoint,
 	roles: &RoleSet,

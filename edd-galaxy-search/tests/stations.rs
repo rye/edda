@@ -239,7 +239,7 @@ impl Station {
 			&& search.ships.iter().all(|ship| has(&self.ships, ship))
 			&& search
 				.min_pad
-				.is_none_or(|pad| self.largest_pad().is_some_and(|size| size > pad as usize))
+				.is_none_or(|pad| self.largest_pad().is_some_and(|size| size >= pad as usize))
 			&& search.max_arrival_ls.is_none_or(|most| {
 				self.arrival_ls
 					.is_some_and(|arrival| arrival <= f64::from(most))

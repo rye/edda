@@ -8,7 +8,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-edd-galaxy-contract = { path = "../edd-galaxy-contract" }
 flate2 = "1"
 fs2 = "0.4"
 anyhow.workspace = true

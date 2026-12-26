@@ -113,10 +113,7 @@ async fn ready(State(app): State<App>) -> StatusCode {
 	match tokio::time::timeout(Duration::from_millis(500), async {
 		let mut db = app.pool.acquire().await?;
 		let resources = crate::resource_readiness(&mut db).await?;
-		ensure!(
-			resources["allowed"] == true,
-			"resource admission is unavailable"
-		);
+		ensure!(resources.allowed, "resource admission is unavailable");
 		Ok::<_, anyhow::Error>(())
 	})
 	.await

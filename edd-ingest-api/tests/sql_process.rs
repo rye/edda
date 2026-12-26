@@ -111,7 +111,7 @@ impl LoggedChild {
 			return Ok(());
 		}
 		if graceful {
-			ensure!(unsafe { libc::kill(i32::try_from(self.child.id())?, libc::SIGINT) } == 0);
+			edd_test_support::signal(Some(self.child.id()), libc::SIGINT)?;
 		} else {
 			self.child.kill()?;
 		}
@@ -186,7 +186,7 @@ impl Fixture {
 		let stream = if collector {
 			let mut store = edd_collector::Store::open(&root.join("collector"))?;
 			store.enroll(COLLECTOR)?;
-			store.state.stream_id.clone()
+			store.state().stream_id.clone()
 		} else {
 			STREAM.into()
 		};

@@ -242,10 +242,12 @@ async fn upgrade_setup_preserves_a_preexisting_physical_receipt_as_exact_history
 		&mut f.db,
 		&archive.path,
 		&held,
-		100,
-		100,
-		2_097_152,
-		60,
+		&RebindLimits {
+			max_files: 100,
+			max_records: 100,
+			max_archive_bytes: 2_097_152,
+			max_seconds: 60,
+		},
 		None,
 	)
 	.await?;
@@ -330,8 +332,19 @@ async fn corrected_parser_rebuilds_inactive_state_and_rotates_only_reviewed_auth
 		.write(true)
 		.open(f.root.join("store.lock"))?;
 	held.try_lock()?;
-	let snapshot =
-		verify_backup_archive(&mut f.db, &f.root, &held, 100, 100, 2_097_152, 60, None).await?;
+	let snapshot = verify_backup_archive(
+		&mut f.db,
+		&f.root,
+		&held,
+		&RebindLimits {
+			max_files: 100,
+			max_records: 100,
+			max_archive_bytes: 2_097_152,
+			max_seconds: 60,
+		},
+		None,
+	)
+	.await?;
 	ensure!(snapshot.version == 4 && snapshot.authority_transition_count == Some(1));
 	drop(held);
 	f.cluster.assert_storage_bound()?;

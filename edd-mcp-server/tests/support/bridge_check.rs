@@ -9,8 +9,8 @@ use tokio::{
 	process::{Child, ChildStdin, ChildStdout, Command},
 };
 
-pub const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub const TOOLS: [&str; 40] = [
+pub(crate) const MAX_LINE_BYTES: usize = 1024 * 1024;
+pub(crate) const TOOLS: [&str; 40] = [
 	"get_construction_depot",
 	"suggest_construction_haul",
 	"get_unsold_data",
@@ -52,7 +52,7 @@ pub const TOOLS: [&str; 40] = [
 	"galaxy_history",
 	"galaxy_terms",
 ];
-pub const LIVE_TYPES: [&str; 6] = [
+pub(crate) const LIVE_TYPES: [&str; 6] = [
 	"Disembark",
 	"Embark",
 	"Scan",
@@ -61,7 +61,7 @@ pub const LIVE_TYPES: [&str; 6] = [
 	"Touchdown",
 ];
 
-pub fn validate_config(
+pub(crate) fn validate_config(
 	server: &str,
 	reader_token_file: &Path,
 	allow_insecure_http: bool,
@@ -123,14 +123,14 @@ async fn line<R: AsyncBufRead + Unpin>(input: &mut R) -> Result<Vec<u8>> {
 	}
 }
 
-pub struct Client {
+pub(crate) struct Client {
 	child: Child,
 	input: ChildStdin,
 	output: BufReader<ChildStdout>,
 	id: u64,
 }
 impl Client {
-	pub async fn start(
+	pub(crate) async fn start(
 		mut command: Command,
 		server: &str,
 		reader_token_file: &Path,
@@ -187,7 +187,7 @@ impl Client {
 			.context("MCP request flush failed")?;
 		Ok(())
 	}
-	pub async fn request(
+	pub(crate) async fn request(
 		&mut self,
 		method: &str,
 		params: Value,
@@ -219,7 +219,7 @@ impl Client {
 		.await
 		.context("MCP response deadline exceeded")?
 	}
-	pub async fn result(
+	pub(crate) async fn result(
 		&mut self,
 		method: &str,
 		params: Value,
@@ -232,7 +232,7 @@ impl Client {
 		);
 		Ok(response["result"].clone())
 	}
-	pub async fn call(
+	pub(crate) async fn call(
 		&mut self,
 		name: &str,
 		arguments: Value,
@@ -254,7 +254,7 @@ impl Client {
 			.context("MCP result text missing")?;
 		serde_json::from_str(text).context("MCP tool result is not JSON")
 	}
-	pub async fn close(mut self) -> Result<()> {
+	pub(crate) async fn close(mut self) -> Result<()> {
 		self.input
 			.shutdown()
 			.await
@@ -277,7 +277,7 @@ impl Client {
 	}
 }
 
-pub fn validate_discovery(value: &Value) -> Result<()> {
+pub(crate) fn validate_discovery(value: &Value) -> Result<()> {
 	let tools = value["tools"].as_array().context("MCP tool list missing")?;
 	let mut names = tools
 		.iter()
@@ -341,7 +341,7 @@ fn address(value: &Value) -> Value {
 		})
 		.map_or(Value::Null, |v| json!(v))
 }
-pub fn summary(context: &Value, wait: &Value) -> Result<Value> {
+pub(crate) fn summary(context: &Value, wait: &Value) -> Result<Value> {
 	let location = &context["confirmed_location"];
 	let events = wait["events"]
 		.as_array()
@@ -362,7 +362,7 @@ pub fn summary(context: &Value, wait: &Value) -> Result<Value> {
 	Ok(result)
 }
 
-pub async fn read_once(
+pub(crate) async fn read_once(
 	command: Command,
 	server: &str,
 	token_file: &Path,

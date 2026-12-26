@@ -2,7 +2,7 @@ use edd_cache::{DemandRequest, Policy};
 use edd_domain::{CommanderId, PositionLy};
 use edd_ingestion::DetailTier;
 
-pub fn policy() -> Policy {
+pub(crate) fn policy() -> Policy {
 	Policy {
 		version: "cache-test-v1".into(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
@@ -25,7 +25,7 @@ pub fn policy() -> Policy {
 		allow_eviction: false,
 	}
 }
-pub fn request(x: f64, radius: f64, key: &str) -> DemandRequest {
+pub(crate) fn request(x: f64, radius: f64, key: &str) -> DemandRequest {
 	DemandRequest {
 		center: PositionLy { x, y: 0.0, z: 0.0 },
 		radius_ly: radius,

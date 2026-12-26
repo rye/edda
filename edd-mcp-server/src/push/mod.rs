@@ -40,7 +40,10 @@ struct Filter {
 	types: Vec<String>,
 }
 
-#[allow(clippy::unnecessary_wraps)]
+#[allow(
+	clippy::unnecessary_wraps,
+	reason = "serde needs the default to have the type of the field"
+)]
 fn one_event() -> Option<u64> {
 	Some(1)
 }
@@ -83,7 +86,10 @@ fn unix_now() -> f64 {
 }
 
 fn iso(unix: f64) -> String {
-	#[allow(clippy::cast_possible_truncation)]
+	#[allow(
+		clippy::cast_possible_truncation,
+		reason = "microseconds of any real date fit, and a cast of others saturates"
+	)]
 	chrono::DateTime::from_timestamp_micros((unix * 1e6).round() as i64)
 		.unwrap_or_default()
 		.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
@@ -354,11 +360,7 @@ async fn deliver(push: &Push) {
 async fn follow(bridge: &Bridge, push: &Push) {
 	loop {
 		let error = read_stream(bridge, push).await.err();
-		{
-			let mut store = push.store();
-			store.connected = false;
-			store.errors += u64::from(error.is_some());
-		}
+		push.store().disconnected(error.is_some());
 		let unauthorized = error
 			.as_ref()
 			.and_then(|error| error.downcast_ref::<UpstreamStatus>())

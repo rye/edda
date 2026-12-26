@@ -82,13 +82,14 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 	ensure!(advanced["received_through"] == "1" && advanced["transport_gap"] == true);
 	ensure!(advance_receipt(&mut db, 256).await?["received_through"] == "2");
 	let page = raw_page(&mut db, 0, 256).await?;
-	let rows = page.as_array().unwrap();
 	ensure!(
-		rows.len() == 2
-			&& rows[0]["file_id_hex"].as_str().unwrap().contains("00")
-			&& rows[0]["prefix_sha256"] != rows[1]["prefix_sha256"]
+		page.len() == 2
+			&& page[0].file_id_hex.contains("00")
+			&& page[0].prefix_sha256 != page[1].prefix_sha256
 	);
-	let text = serde_json::to_string(&page)?;
+	let text: String = sqlx::query_scalar("SELECT edda_commander.raw_page(0,256)::text")
+		.fetch_one(&mut db)
+		.await?;
 	ensure!(
 		!text.contains("FutureOpaque") && !text.contains("literal_nul") && !text.contains("huge")
 	);
@@ -109,7 +110,7 @@ async fn metadata_is_private_bounded_immutable_and_never_a_raw_content_copy() ->
 		unknown_events: 2,
 		..Default::default()
 	};
-	let prefix = rows[1]["prefix_sha256"].as_str().unwrap();
+	let prefix = page[1].prefix_sha256.as_str();
 	ensure!(
 		save_projection(
 			&mut db,

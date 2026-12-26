@@ -69,7 +69,9 @@ impl Fixture {
 		let database = cluster.create_database().await?;
 		let mut admin = database.connect().await?;
 		edd_runtime::migrate(&mut admin).await?;
-		let roles = edd_runtime::RoleSet::with_prefix(database.name());
+		// Profiles as old as these migrations have owners with this prefix.
+		let roles =
+			edd_runtime::RoleSet::with_prefix(&database.name().replacen("edd_", "edda_", 1));
 		edd_runtime::configure_roles(&mut admin, &roles).await?;
 		let resource = resources::ResourceFixture::install(&mut admin).await?;
 		let mut policy = cache_support::policy();
@@ -146,7 +148,11 @@ impl Fixture {
 		p.max_database_bytes = 1_048_576;
 		edd_ingestion::configure_resource_policy(&mut self.admin, &p).await?;
 		ensure!(
-			edd_ingestion::observe_resources(&mut self.admin).await?["pressure_latched"] == true
+			edd_ingestion::observe_resources(&mut self.admin)
+				.await?
+				.pressure_latched
+				.known()
+				== Some(&true)
 		);
 		Ok(())
 	}

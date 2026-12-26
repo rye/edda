@@ -196,7 +196,10 @@ async fn receipts(connection: &mut PgConnection, scope_hash: &str) -> Result<Opt
 	Ok(Some(rows.into_iter().collect()))
 }
 
-pub async fn status(root: &Path, connection: Option<&mut PgConnection>) -> Result<Option<Value>> {
+pub(crate) async fn status(
+	root: &Path,
+	connection: Option<&mut PgConnection>,
+) -> Result<Option<Value>> {
 	let now = Utc::now();
 	let Some(history) = read_gaps(root, now)? else {
 		return Ok(None);
@@ -244,7 +247,7 @@ fn day_status(
 	(filled_days, pending)
 }
 
-pub struct FillOptions {
+pub(crate) struct FillOptions {
 	/// Decides which days are over and finalized.
 	pub now: DateTime<Utc>,
 	pub max_days: u8,
@@ -433,7 +436,11 @@ impl Report {
 	}
 }
 
-pub async fn fill(guard: &ResourceGuard, url: Option<&str>, options: FillOptions) -> Result<()> {
+pub(crate) async fn fill(
+	guard: &ResourceGuard,
+	url: Option<&str>,
+	options: FillOptions,
+) -> Result<()> {
 	let shutdown = std::pin::pin!(import_signals()?);
 	let mut report = Report::default();
 	fill_from(

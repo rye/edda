@@ -23,14 +23,17 @@ const SIZE_INTERVAL: Duration = Duration::from_secs(300);
 const SIZE_DEADLINE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Default)]
-pub struct Config {
+pub(crate) struct Config {
 	pub database_volume_path: Option<PathBuf>,
 	pub coverage_detail: Option<Detail>,
 	pub fence: Option<crate::maintenance::Fence>,
 	missing: Arc<AtomicBool>,
 }
 impl Config {
-	pub fn new(database_volume_path: Option<PathBuf>, coverage_detail: Option<Detail>) -> Self {
+	pub(crate) fn new(
+		database_volume_path: Option<PathBuf>,
+		coverage_detail: Option<Detail>,
+	) -> Self {
 		Self {
 			database_volume_path,
 			coverage_detail,
@@ -98,7 +101,7 @@ impl ImportKey {
 	}
 }
 
-pub struct Import {
+pub(crate) struct Import {
 	key: ImportKey,
 	config: Config,
 	total: u64,
@@ -112,7 +115,7 @@ pub struct Import {
 }
 
 impl Import {
-	pub async fn open(
+	pub(crate) async fn open(
 		root: &Path,
 		url: Option<&str>,
 		config: Config,
@@ -213,20 +216,20 @@ impl Import {
 		}
 	}
 
-	pub fn spansh(&mut self, values: &[Value]) {
+	pub(crate) fn spansh(&mut self, values: &[Value]) {
 		if let Some(tallies) = &mut self.tallies {
 			for value in values {
 				tallies.spansh(value);
 			}
 		}
 	}
-	pub fn archive(&mut self, record: &Value) {
+	pub(crate) fn archive(&mut self, record: &Value) {
 		if let Some(tallies) = &mut self.tallies {
 			tallies.archive(record);
 		}
 	}
 
-	pub async fn publish(&mut self, p: &Progress, position: Option<u64>, stopping: bool) {
+	pub(crate) async fn publish(&mut self, p: &Progress, position: Option<u64>, stopping: bool) {
 		self.publish_at(p, position, stopping, Instant::now()).await;
 	}
 

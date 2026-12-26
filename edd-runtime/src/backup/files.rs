@@ -230,14 +230,9 @@ pub(super) fn valid_path(value: &str) -> bool {
 		_ => false,
 	}
 }
-pub(super) fn paths(root: &Path, limits: &BackupLimits) -> Result<Vec<String>> {
-	paths_with_authority(root, limits, false)
-}
-pub(super) fn paths_with_authority(
-	root: &Path,
-	limits: &BackupLimits,
-	authority: bool,
-) -> Result<Vec<String>> {
+/// `authority` states whether the archive has a commander authority file; every
+/// function that takes it refuses an archive that differs.
+pub(super) fn paths(root: &Path, limits: &BackupLimits, authority: bool) -> Result<Vec<String>> {
 	paths_inner(root, limits, false, authority)
 }
 fn paths_inner(
@@ -348,13 +343,6 @@ pub(super) fn copy_archive(
 	root: &Path,
 	target: &Path,
 	limits: &BackupLimits,
-) -> Result<Vec<Entry>> {
-	copy_archive_with_authority(root, target, limits, false)
-}
-pub(super) fn copy_archive_with_authority(
-	root: &Path,
-	target: &Path,
-	limits: &BackupLimits,
 	authority: bool,
 ) -> Result<Vec<Entry>> {
 	private_dir(target)?;
@@ -370,7 +358,7 @@ pub(super) fn copy_archive_with_authority(
 	}
 	let mut entries = vec![];
 	let mut total = 0u64;
-	for path in paths_with_authority(root, limits, authority)? {
+	for path in paths(root, limits, authority)? {
 		let mut entry = copy(
 			&root.join(&path),
 			&target.join(&path),
@@ -395,10 +383,7 @@ pub(super) fn copy_archive_with_authority(
 	sync(target)?;
 	Ok(entries)
 }
-pub(super) fn verify_archive(root: &Path, entries: &[Entry], limits: &BackupLimits) -> Result<()> {
-	verify_archive_with_authority(root, entries, limits, false)
-}
-pub(super) fn verify_archive_with_authority(
+pub(super) fn verify_archive(
 	root: &Path,
 	entries: &[Entry],
 	limits: &BackupLimits,
@@ -407,13 +392,6 @@ pub(super) fn verify_archive_with_authority(
 	verify_archive_inner(root, entries, limits, false, authority)
 }
 pub(super) fn verify_marked_archive(
-	root: &Path,
-	entries: &[Entry],
-	limits: &BackupLimits,
-) -> Result<()> {
-	verify_marked_archive_with_authority(root, entries, limits, false)
-}
-pub(super) fn verify_marked_archive_with_authority(
 	root: &Path,
 	entries: &[Entry],
 	limits: &BackupLimits,
@@ -458,7 +436,7 @@ pub(super) struct Temp {
 	pub keep: bool,
 }
 impl Temp {
-	pub fn new(parent: &Path) -> Result<Self> {
+	pub(super) fn new(parent: &Path) -> Result<Self> {
 		directory(parent)?;
 		let path = parent.join(format!(".edd-backup-{}.tmp", uuid::Uuid::new_v4()));
 		private_dir(&path)?;

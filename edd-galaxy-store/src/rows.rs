@@ -40,7 +40,7 @@ pub(crate) enum Table {
 }
 
 impl Table {
-	pub const ALL: [Self; 18] = [
+	pub(crate) const ALL: [Self; 18] = [
 		Self::System,
 		Self::SystemFaction,
 		Self::SystemConflict,
@@ -61,7 +61,7 @@ impl Table {
 		Self::Sighting,
 	];
 
-	pub fn name(self) -> &'static str {
+	pub(crate) fn name(self) -> &'static str {
 		match self {
 			Self::System => "system",
 			Self::SystemFaction => "system_faction",
@@ -85,12 +85,12 @@ impl Table {
 	}
 
 	/// Whether the schema has the table, and not only a merge.
-	pub fn is_stored(self) -> bool {
+	pub(crate) fn is_stored(self) -> bool {
 		!matches!(self, Self::Group | Self::Sighting)
 	}
 
 	#[expect(clippy::too_many_lines, reason = "a list")]
-	pub fn columns(self) -> &'static [&'static str] {
+	pub(crate) fn columns(self) -> &'static [&'static str] {
 		match self {
 			Self::System => &[
 				"address",
@@ -315,22 +315,22 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
-	pub fn new() -> Self {
+	pub(crate) fn new() -> Self {
 		Self {
 			tables: Table::ALL.map(|table| Rows::new(table.columns().len())),
 		}
 	}
 
-	pub fn rows(&mut self, table: Table) -> &mut Rows {
+	pub(crate) fn rows(&mut self, table: Table) -> &mut Rows {
 		&mut self.tables[table as usize]
 	}
 
-	pub fn count(&self, table: Table) -> u64 {
+	pub(crate) fn count(&self, table: Table) -> u64 {
 		self.tables[table as usize].count
 	}
 
 	/// Adds a report in which `names` has resolved every new value.
-	pub fn add(&mut self, report: &SystemReport, names: &Names) {
+	pub(crate) fn add(&mut self, report: &SystemReport, names: &Names) {
 		let address = report.address.to_i64();
 		self.system(report, names);
 		self.factions(report, names);
@@ -647,7 +647,7 @@ impl Batch {
 			.put(station.id)
 			.put(place.map(|_| system.address.to_i64()))
 			.put(station.observed_at)
-			.put(station.complete.then_some(station.observed_at))
+			.put(station.is_complete().then_some(station.observed_at))
 			.put(market.map(|market| market.observed_at))
 			.put(station.modules.as_ref().map(|modules| modules.observed_at))
 			.put(station.ships.as_ref().map(|ships| ships.observed_at))

@@ -978,7 +978,12 @@ async fn explorer_scan_halves_a_range_that_times_out() -> Result<()> {
 		.execute(&mut locker)
 		.await?;
 	let release = tokio::spawn(async move {
-		tokio::time::sleep(Duration::from_millis(2500)).await;
+		// Counts from when the build starts to wait, which on a busy computer is late.
+		let waiting = "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted)";
+		while !sqlx::query_scalar(waiting).fetch_one(&mut locker).await? {
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		}
+		tokio::time::sleep(Duration::from_millis(1500)).await;
 		sqlx::query("COMMIT").execute(&mut locker).await
 	});
 	let mut slow = options();

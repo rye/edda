@@ -267,7 +267,11 @@ async fn maintenance(
 			*state.cached.lock().await = None;
 			secured(Json(result))
 		}
-		Ok(Err(error)) => failure(failure_code(&error)),
+		Ok(Err(error)) => {
+			let code = failure_code(&error);
+			crate::failure::log_cause(code, error);
+			failure(code)
+		}
 		Err(_) => failure("maintenance_failed_or_timed_out_refresh_before_retry"),
 	}
 }

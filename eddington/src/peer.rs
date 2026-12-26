@@ -407,7 +407,7 @@ impl std::error::Error for Failure {}
 ///
 /// # Errors
 /// Returns an error if the configuration is invalid or the peer gives no result.
-pub async fn run(input: Vec<OsString>) -> Result<()> {
+pub(crate) async fn run(input: Vec<OsString>) -> Result<()> {
 	let args = edd_config::parse_or_exit(Args::try_parse_from(input).map_err(Into::into))?;
 	let config = match args
 		.config

@@ -28,13 +28,13 @@ pub(crate) const INTERVAL: Duration = Duration::from_secs(1);
 
 /// EDDN worker ACK publication thresholds: whichever is reached first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Policy {
+pub(crate) struct Policy {
 	pub records: u64,
 	pub interval: Duration,
 }
 impl Policy {
-	pub const DEFAULT_RECORDS: u64 = 2_000;
-	pub const DEFAULT_INTERVAL_SECONDS: u64 = 10;
+	pub(crate) const DEFAULT_RECORDS: u64 = 2_000;
+	pub(crate) const DEFAULT_INTERVAL_SECONDS: u64 = 10;
 	fn describe(self) -> String {
 		format!(
 			"after {} completed records or {} seconds of processing; projection commits are asynchronous and one synchronous commit flushes WAL before each ACK; uncheckpointed commits replay safely",
@@ -56,7 +56,7 @@ impl Default for Policy {
 /// after every commit issued earlier on the same connection. Only
 /// [`flush_wal`] constructs it, so an ACK cannot be published without it.
 #[must_use]
-pub struct WalFlushed {
+pub(crate) struct WalFlushed {
 	lsn: String,
 }
 
@@ -65,7 +65,7 @@ pub struct WalFlushed {
 /// so the transaction emits one transactional logical message: its commit
 /// record then waits until WAL is flushed through it, which covers every
 /// earlier asynchronous commit on the server.
-pub async fn flush_wal(db: &mut PgConnection) -> Result<WalFlushed> {
+pub(crate) async fn flush_wal(db: &mut PgConnection) -> Result<WalFlushed> {
 	let start = Instant::now();
 	let result = async {
 		let mut tx = db.begin().await?;
@@ -87,7 +87,7 @@ pub async fn flush_wal(db: &mut PgConnection) -> Result<WalFlushed> {
 	result
 }
 
-pub struct Cadence {
+pub(crate) struct Cadence {
 	pending: u64,
 	limit: Option<u64>,
 	interval: Duration,
@@ -97,7 +97,7 @@ impl Cadence {
 	fn policy(policy: Policy) -> Self {
 		Self::with_limit(Some(policy.records), policy.interval)
 	}
-	pub fn time_only(interval: Duration) -> Self {
+	pub(crate) fn time_only(interval: Duration) -> Self {
 		Self::with_limit(None, interval)
 	}
 	fn with_limit(limit: Option<u64>, interval: Duration) -> Self {
@@ -108,14 +108,14 @@ impl Cadence {
 			published_at: Instant::now(),
 		}
 	}
-	pub fn completed(&mut self) {
+	pub(crate) fn completed(&mut self) {
 		self.pending += 1;
 	}
-	pub fn due(&self) -> bool {
+	pub(crate) fn due(&self) -> bool {
 		self.remaining()
 			.is_some_and(|remaining| remaining.is_zero())
 	}
-	pub fn remaining(&self) -> Option<Duration> {
+	pub(crate) fn remaining(&self) -> Option<Duration> {
 		self.remaining_at(Instant::now())
 	}
 	fn remaining_at(&self, now: Instant) -> Option<Duration> {
@@ -128,13 +128,13 @@ impl Cadence {
 			}
 		})
 	}
-	pub fn published(&mut self) {
+	pub(crate) fn published(&mut self) {
 		self.pending = 0;
 		self.published_at = Instant::now();
 	}
 }
 
-pub struct Worker {
+pub(crate) struct Worker {
 	root: PathBuf,
 	scope_hash: String,
 	durable: u64,
@@ -153,7 +153,12 @@ pub struct Worker {
 	connections: Option<Connections>,
 }
 impl Worker {
-	pub fn open(root: &Path, scope_hash: String, durable: u64, policy: Policy) -> Result<Self> {
+	pub(crate) fn open(
+		root: &Path,
+		scope_hash: String,
+		durable: u64,
+		policy: Policy,
+	) -> Result<Self> {
 		Ok(Self {
 			root: root.into(),
 			scope_hash,
@@ -169,13 +174,13 @@ impl Worker {
 			connections: None,
 		})
 	}
-	pub fn with_gate(mut self, gate: Gate) -> Self {
+	pub(crate) fn with_gate(mut self, gate: Gate) -> Self {
 		self.gate = gate;
 		self
 	}
 	/// Close `connections` together with the ledger after a failure. One of them
 	/// is another connection to the ledger.
-	pub fn closing(mut self, connections: &Connections) -> Self {
+	pub(crate) fn closing(mut self, connections: &Connections) -> Self {
 		self.connections = Some(connections.clone());
 		self
 	}
@@ -201,13 +206,13 @@ impl Worker {
 		result
 	}
 	/// The sequence covered by the last published ACK.
-	pub fn durable(&self) -> u64 {
+	pub(crate) fn durable(&self) -> u64 {
 		self.durable
 	}
 	/// Call only after a database commit, a durable quarantine publication, or
 	/// completion of an outside/deferred/unsupported classification. The commit
 	/// may be asynchronous: publication flushes WAL first.
-	pub fn completed(&mut self, entry: Entry, report: Value) -> Result<()> {
+	pub(crate) fn completed(&mut self, entry: Entry, report: Value) -> Result<()> {
 		let sequence = entry.sequence;
 		let previous = self.latest.as_ref().map_or(self.durable, |(n, _)| *n);
 		ensure!(
@@ -226,7 +231,7 @@ impl Worker {
 	/// publishes everything before it. From there on the ACK waits until the
 	/// database accepts a message, so a database that refuses everything stops
 	/// the worker with the whole run unrecorded.
-	pub async fn watch_refusals(
+	pub(crate) async fn watch_refusals(
 		&mut self,
 		db: &mut PgConnection,
 		patience: &mut Patience,
@@ -262,7 +267,7 @@ impl Worker {
 		Ok(())
 	}
 	/// A finite run ends here, so an open run of refusals is recorded as it is.
-	pub fn settle(&mut self) {
+	pub(crate) fn settle(&mut self) {
 		self.refusals = 0;
 	}
 	fn held_back(&self) -> bool {
@@ -273,7 +278,7 @@ impl Worker {
 	/// outcome needs no work. Returns the last sequence of the hole starting at
 	/// `sequence`, or `None` if the ledger does not explain it. May be repeated
 	/// after an error.
-	pub fn skip_deleted(
+	pub(crate) fn skip_deleted(
 		&mut self,
 		sequence: u64,
 		next_retained: Option<u64>,
@@ -293,7 +298,7 @@ impl Worker {
 		self.cadence.completed();
 		Ok(Some(last))
 	}
-	pub async fn publish_if_due(
+	pub(crate) async fn publish_if_due(
 		&mut self,
 		db: &mut PgConnection,
 		patience: &mut Patience,
@@ -306,7 +311,11 @@ impl Worker {
 	/// Flush WAL on the projection connection, then publish any completed tail,
 	/// unless it is part of an undecided run of refusals. The flush commits its
 	/// transaction first, so none is open while storage refuses the publication.
-	pub async fn publish(&mut self, db: &mut PgConnection, patience: &mut Patience) -> Result<()> {
+	pub(crate) async fn publish(
+		&mut self,
+		db: &mut PgConnection,
+		patience: &mut Patience,
+	) -> Result<()> {
 		if self.latest.is_some() && !self.held_back() {
 			let wal = flush_wal(db).await?;
 			patience

@@ -21,7 +21,7 @@ pub(super) struct Footfalls {
 }
 
 impl Footfalls {
-	pub fn keys(&self) -> impl Iterator<Item = String> + '_ {
+	pub(crate) fn keys(&self) -> impl Iterator<Item = String> + '_ {
 		self.active.keys().cloned()
 	}
 
@@ -31,7 +31,7 @@ impl Footfalls {
 		self.active.retain(|_, members| !members.contains(&id));
 	}
 
-	pub fn snapshot(
+	pub(crate) fn snapshot(
 		&mut self,
 		snapshot: &StateSnapshot,
 		cutoff: u64,
@@ -151,7 +151,7 @@ impl Footfalls {
 		Some(alert(key, text.clone(), text, at, age))
 	}
 
-	pub fn event(&mut self, event: &JournalEvent, update: &mut Update, fresh: Option<u64>) {
+	pub(crate) fn event(&mut self, event: &JournalEvent, update: &mut Update, fresh: Option<u64>) {
 		if matches!(event.kind.as_str(), "Location" | "FSDJump" | "CarrierJump") {
 			if self.visit > event.sequence {
 				return;

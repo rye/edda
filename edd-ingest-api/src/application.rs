@@ -1,7 +1,7 @@
 //! Private application operations. Transports authorize audiences before calling these methods.
 use crate::{
 	Credentials, Store,
-	failure::{Failure, FailureKind, fail},
+	failure::{Failure, FailureKind, fail, unavailable},
 	interest_view::InterestProjection,
 	inventory_view, now, private_views, sql_backend, store_reads,
 	work::UploadPermit,
@@ -254,7 +254,8 @@ impl App {
 					fail(FailureKind::Unavailable, "store_restart_required")
 				} else {
 					eprintln!(
-						"journal persistence failed; no successful acknowledgment issued; restart required"
+						"journal persistence failed; no successful acknowledgment issued; restart required: {}",
+						edd_pg_session::safe_cause(&e)
 					);
 					fail(FailureKind::Internal, "persistence_failed")
 				}
@@ -306,7 +307,7 @@ impl App {
 				transport_gap: store.has_gaps(),
 			}
 			.into_interest(commander_id)
-			.map_err(|_| fail(FailureKind::Unavailable, "interest_projection_unavailable"))
+			.map_err(|error| unavailable("interest_projection_unavailable", error))
 		})
 		.await
 	}

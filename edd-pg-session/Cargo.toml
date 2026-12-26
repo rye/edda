@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 home = "0.5"
+serde_json.workspace = true
 url = "2"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres"] }
 

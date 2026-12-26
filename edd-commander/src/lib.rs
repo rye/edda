@@ -1,8 +1,8 @@
 //! Private commander reduction and bounded replay metadata. Raw content stays
 //! in the immutable filesystem archive; no public-catalog promotion occurs here.
 pub use edd_commander_state::{
-	CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION, Location,
-	MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION, PARSER_VERSION, Projection,
+	CORRECTED_PARSER_VERSION, CheckpointBounds, EXPANDED_PARSER_VERSION, LEGACY_PARSER_VERSION,
+	Location, MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION, Projection,
 	REDUCER_VERSION, decode_checkpoint, encode_checkpoint, require_supported_versions,
 };
 pub use edd_journal_archive::StoredRecord;
@@ -36,30 +36,25 @@ pub use parser_upgrade::{
 };
 mod profile;
 mod rebind;
+mod receipt_status;
 mod repository;
 pub use edd_pg_session::ensure_idle_connection as ensure_idle_rebind_connection;
 pub use generation::{
 	GenerationCheckpoint, activate_generation, new_generation, read_generation, save_projection,
 };
 pub use online::{
-	ApiAuthority, ArchiveIdentity, OnlineArchive, PROCESSED_READ_CONTRACT, ProcessedReadFence,
-	ProcessedReadPage, ReceiptStage, TickOutput, attach_writer_session, lookup_receipts,
-	prepare_api, receipt_status,
-};
-pub use online::{
-	PROCESSED_READ_WORK_CONTRACT, ProcessedReadBudget, ProcessedReadLimit, ProcessedReadUsage,
+	ApiAuthority, ArchiveIdentity, OnlineArchive, ReceiptIntent, ReceiptStage, TickOutput,
+	attach_writer_session, lookup_receipts, prepare_api,
 };
 pub use profile::{CommanderProfile, CommanderRoles};
-pub use rebind::{
-	RebindLimits, RebindOutcome, RebindStage, perform_physical_rebind,
-	perform_physical_rebind_with_hook,
-};
+pub use rebind::{RebindLimits, RebindOutcome, RebindStage, perform_physical_rebind_with_hook};
+pub use receipt_status::{ReceiptStatus, receipt_status};
 pub use repository::{
-	ArtifactDescriptor, RecordMetadata, advance_receipt, configure_profile, index_artifact,
-	migrate, raw_page, read_profile, record_metadata,
+	ArtifactDescriptor, Locator, RecordMetadata, advance_receipt, configure_profile,
+	index_artifact, migrate, raw_page, read_profile, record_metadata,
 };
 
-pub use edd_commander_state::{InventoryReconciliation, MaterialDifference, ReconciliationStatus};
+pub use edd_commander_state::ReconciliationStatus;
 
 pub use edd_commander_state::{
 	body_scans, community_goals, event_support, missions, owned_ships, powerplay, ranks,

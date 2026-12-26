@@ -19,7 +19,7 @@ impl Bridge {
 			deadline,
 			self.http
 				.get(url)
-				.bearer_auth(self.token.as_str())
+				.bearer_auth(self.token.expose_secret())
 				.header("Accept", "text/event-stream")
 				.send(),
 		)

@@ -1,5 +1,5 @@
 use crate::{RoleSet, identifier, migrate, quote};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 
@@ -407,11 +407,7 @@ pub(crate) async fn metadata_scope(
 ) -> Result<sqlx::Transaction<'_, sqlx::Postgres>> {
 	edd_pg_session::ensure_typed_or_idle_connection(db)
 		.await
-		.map_err(|_| {
-			anyhow::anyhow!(
-				"metadata operation requires an idle connection or SQLx-owned transaction"
-			)
-		})?;
+		.context("metadata operation requires an idle connection or SQLx-owned transaction")?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET LOCAL search_path=pg_catalog,pg_temp")
 		.execute(&mut *tx)

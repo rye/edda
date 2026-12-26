@@ -123,7 +123,7 @@ async fn https_api_preserves_audience_checks_and_durable_idempotent_receipts() -
 		.json()
 		.await?;
 	ensure!(context["confirmed_location"]["system_address"] == u64::MAX.to_string());
-	ensure!(unsafe { libc::kill(i32::try_from(child.id().unwrap())?, libc::SIGINT) } == 0);
+	edd_test_support::signal(child.id(), libc::SIGINT)?;
 	ensure!(
 		tokio::time::timeout(Duration::from_secs(3), child.wait())
 			.await??

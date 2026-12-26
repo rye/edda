@@ -20,7 +20,7 @@ pub(crate) struct Rows {
 }
 
 impl Rows {
-	pub fn new(columns: usize) -> Self {
+	pub(crate) fn new(columns: usize) -> Self {
 		Self {
 			data: HEADER.to_vec(),
 			columns: i16::try_from(columns).unwrap_or(i16::MAX),
@@ -30,7 +30,7 @@ impl Rows {
 	}
 
 	/// Starts a row. Each of its columns needs one [`Rows::put`].
-	pub fn row(&mut self) -> &mut Self {
+	pub(crate) fn row(&mut self) -> &mut Self {
 		self.assert_full();
 		self.data.extend(self.columns.to_be_bytes());
 		self.filled = 0;
@@ -38,7 +38,7 @@ impl Rows {
 		self
 	}
 
-	pub fn put(&mut self, value: impl Field) -> &mut Self {
+	pub(crate) fn put(&mut self, value: impl Field) -> &mut Self {
 		self.filled += 1;
 		let start = self.data.len();
 		self.data.extend([0; 4]);
@@ -52,7 +52,7 @@ impl Rows {
 	}
 
 	/// The data to send. The rows are empty afterward.
-	pub fn take(&mut self) -> Vec<u8> {
+	pub(crate) fn take(&mut self) -> Vec<u8> {
 		self.assert_full();
 		self.data.extend((-1_i16).to_be_bytes());
 		self.count = 0;

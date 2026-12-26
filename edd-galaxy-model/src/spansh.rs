@@ -684,10 +684,6 @@ fn station(
 	}
 	station.docking_access = code(&DOCKING_ACCESS, raw.docking_access.as_ref());
 	station.state = code(&STATION_STATE, raw.state.as_ref());
-	station.complete = station.name.is_some()
-		&& station.kind.is_some()
-		&& station.services.is_some()
-		&& station.pads.is_some();
 	station.market = raw
 		.market
 		.map(|market| read_market(market, observed_at, left))

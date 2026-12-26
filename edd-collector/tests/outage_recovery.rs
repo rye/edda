@@ -82,7 +82,7 @@ impl Fixture {
 	}
 	fn pending(&self) -> Result<(String, Vec<JournalRecord>, serde_json::Value)> {
 		let store = Store::open_existing(&self.state())?;
-		ensure!(serde_json::to_vec(&store.state)?.len() <= SPOOL);
+		ensure!(serde_json::to_vec(store.state())?.len() <= SPOOL);
 		let mut snapshots = 0;
 		for entry in fs::read_dir(self.state())? {
 			let entry = entry?;
@@ -96,8 +96,8 @@ impl Fixture {
 			"collector retained unbounded committed snapshots"
 		);
 		Ok((
-			store.state.stream_id.clone(),
-			store.state.pending.clone(),
+			store.state().stream_id.clone(),
+			store.state().pending.clone(),
 			store.status(),
 		))
 	}
@@ -269,6 +269,7 @@ async fn stop(child: Child, graceful: bool) -> Result<Output> {
 	let mut child = child;
 	if graceful {
 		ensure!(
+			// SAFETY: kill reads no memory, and the child has not been waited for.
 			unsafe {
 				libc::kill(
 					i32::try_from(child.id().context("owned collector PID missing")?)?,
@@ -372,13 +373,13 @@ async fn full_spool() -> Result<()> {
 	ensure!(original[0].raw_line == expected[0] && original[1].raw_line == expected[1]);
 	{
 		let mut store = Store::open_existing(&fixture.state())?;
-		let before = serde_json::to_vec(&store.state)?;
+		let before = serde_json::to_vec(store.state())?;
 		ensure!(
 			store.capture(&fixture.0.join("journals"), SPOOL)? == 0,
 			"saturated spool accepted an oversized next record"
 		);
 		ensure!(
-			serde_json::to_vec(&store.state)? == before,
+			serde_json::to_vec(store.state())? == before,
 			"full spool advanced an uncaptured cursor or record sequence"
 		);
 	}

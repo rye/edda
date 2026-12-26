@@ -2,6 +2,7 @@
 //! Its reviewed metadata intent quarantines normal opens until SQL, immutable
 //! history and the authority marker agree durably. Raw records never move.
 use crate::archive::read_file;
+use crate::backup::AuditMode;
 use crate::online::{bounded_json, publish};
 use crate::{ApiAuthority, BackupSnapshot, GenerationPolicyFence, RebindLimits};
 use anyhow::{Result, ensure};
@@ -250,32 +251,15 @@ async fn audit(
 	start: Instant,
 	intent: Option<&[u8]>,
 ) -> Result<BackupSnapshot> {
-	let seconds = remaining(start, limits)?;
-	if let Some(intent) = intent {
-		crate::backup::verify_upgrade_archive(
-			db,
-			root,
-			held,
-			limits.max_files,
-			limits.max_records,
-			limits.max_archive_bytes,
-			seconds,
-			intent,
-		)
-		.await
-	} else {
-		crate::verify_backup_archive(
-			db,
-			root,
-			held,
-			limits.max_files,
-			limits.max_records,
-			limits.max_archive_bytes,
-			seconds,
-			None,
-		)
-		.await
-	}
+	let limits = RebindLimits {
+		max_seconds: remaining(start, limits)?,
+		..limits.clone()
+	};
+	let mode = match intent {
+		Some(intent) => AuditMode::Upgrading { intent },
+		None => AuditMode::Current,
+	};
+	crate::backup::verify_archive(db, root, held, &limits, mode).await
 }
 /// # Errors
 ///

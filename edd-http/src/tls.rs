@@ -36,9 +36,11 @@ fn read(path: &Path, max: usize, secret: bool) -> Result<Vec<u8>> {
 	#[cfg(unix)]
 	{
 		use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+		// SAFETY: geteuid takes nothing, reads no memory and always succeeds.
+		let owner = unsafe { libc::geteuid() };
 		ensure!(
 			before.nlink() == 1
-				&& before.uid() == unsafe { libc::geteuid() }
+				&& before.uid() == owner
 				&& before.permissions().mode() & if secret { 0o077 } else { 0o022 } == 0,
 			"TLS files require owned non-linked permissions; server key must be private"
 		);

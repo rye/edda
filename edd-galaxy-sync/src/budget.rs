@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 #[cfg(test)]
-use edd_galaxy_contract::OVERALL_CEILING_BYTES;
+use edd_galaxy::storage_limit::OVERALL_CEILING_BYTES;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,7 +40,7 @@ fn totals(limit: &StorageLimit, anchor_bytes: u64, charges: [u64; 5]) -> Result<
 		.try_fold(0u64, |sum, n| sum.checked_add(n).context("budget overflow"))
 }
 
-pub fn next_delay(report: &Value, interval: Duration) -> Duration {
+pub(crate) fn next_delay(report: &Value, interval: Duration) -> Duration {
 	interval.saturating_sub(Duration::from_millis(
 		report["filesystem_sample_age_ms"].as_u64().unwrap_or(0),
 	))
@@ -62,7 +62,7 @@ struct Source {
 	dev: u64,
 	ino: u64,
 }
-pub fn configure(
+pub(crate) fn configure(
 	root: &Path,
 	a: &Artifact,
 	paths: Vec<PathBuf>,
@@ -121,7 +121,7 @@ pub fn configure(
 		},
 	)
 }
-pub fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
+pub(crate) fn ensure_import(root: &Path, a: &Artifact) -> Result<()> {
 	let config_path = root.join(CONFIG_FILE);
 	if config_path.try_exists()? {
 		if a.kind == "full" {
@@ -168,7 +168,7 @@ fn check_deadline(deadline: Option<Instant>) -> Result<()> {
 }
 /// Whether reading the budget may work again soon. A budget that was read and
 /// refuses admission is final.
-pub fn unreadable_for_now(error: &anyhow::Error) -> bool {
+pub(crate) fn unreadable_for_now(error: &anyhow::Error) -> bool {
 	edd_eddn::retry::is_transient(error)
 		|| error.chain().any(|cause| {
 			cause.is::<tokio::time::error::Elapsed>()
@@ -409,7 +409,7 @@ async fn open_report(root: &Path, url: Option<&str>, deadline: Option<Instant>) 
 }
 
 // The filesystem walk and PostgreSQL query run off the capture reader's executor.
-pub async fn background_check(root: &Path, url: Option<&str>) -> Result<Value> {
+pub(crate) async fn background_check(root: &Path, url: Option<&str>) -> Result<Value> {
 	let root = root.to_path_buf();
 	let url = url.map(str::to_owned);
 	let handle = tokio::runtime::Handle::current();
@@ -438,7 +438,7 @@ pub async fn background_check(root: &Path, url: Option<&str>) -> Result<Value> {
 	);
 	Ok(r)
 }
-pub async fn report(root: &Path, url: Option<&str>) -> Result<Value> {
+pub(crate) async fn report(root: &Path, url: Option<&str>) -> Result<Value> {
 	open_report(root, url, None).await
 }
 async fn admission_report(root: &Path, db: &mut PgConnection) -> Result<Value> {
@@ -528,7 +528,7 @@ async fn report_inner(
 		);
 	}
 }
-pub struct Monitor {
+pub(crate) struct Monitor {
 	root: PathBuf,
 	next: Instant,
 	#[cfg(test)]
@@ -536,7 +536,7 @@ pub struct Monitor {
 	limit: StorageLimit,
 }
 impl Monitor {
-	pub fn load(root: &Path) -> Result<Self> {
+	pub(crate) fn load(root: &Path) -> Result<Self> {
 		let config: Config =
 			storage::load(&root.join(CONFIG_FILE)).context("configure-budget required")?;
 		let limit = config.limit;
@@ -550,11 +550,11 @@ impl Monitor {
 		})
 	}
 	/// Only checks the disk space floor and deadline. Safe between chunks under database locks.
-	pub fn sample_due(&self) -> Result<bool> {
+	pub(crate) fn sample_due(&self) -> Result<bool> {
 		self.limit.check_floor(&self.root)?;
 		Ok(Instant::now() >= self.next)
 	}
-	pub async fn check(&mut self, db: &mut PgConnection) -> Result<()> {
+	pub(crate) async fn check(&mut self, db: &mut PgConnection) -> Result<()> {
 		if !self.sample_due()? {
 			return Ok(());
 		}

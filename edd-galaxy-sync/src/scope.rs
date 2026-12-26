@@ -10,7 +10,7 @@ const FILE: &str = "scope.json";
 // Keep the fields for existing files and checkpoint hashes.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(try_from = "Fields")]
-pub struct Scope {
+pub(crate) struct Scope {
 	all: bool,
 }
 
@@ -40,27 +40,27 @@ impl TryFrom<Fields> for Scope {
 }
 
 impl Scope {
-	pub const ALL: Self = Self { all: true };
+	pub(crate) const ALL: Self = Self { all: true };
 
-	pub fn load(root: &Path) -> Result<Self> {
+	pub(crate) fn load(root: &Path) -> Result<Self> {
 		crate::storage::load(&root.join(FILE)).context("run configure-scope --all first")
 	}
-	pub fn load_optional(root: &Path) -> Result<Option<Self>> {
+	pub(crate) fn load_optional(root: &Path) -> Result<Option<Self>> {
 		if root.join(FILE).try_exists()? {
 			return Self::load(root).map(Some);
 		}
 		Ok(None)
 	}
-	pub fn save(&self, root: &Path) -> Result<()> {
+	pub(crate) fn save(&self, root: &Path) -> Result<()> {
 		crate::storage::atomic(&root.join(FILE), self)
 	}
-	pub fn id(&self) -> String {
+	pub(crate) fn id(&self) -> String {
 		format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
 	}
 	/// Names what this scope has imported into the galaxy tables: the
 	/// checkpoints, receipts and chain of dumps. A root that was used with the
 	/// older tables has others under [`Self::id`].
-	pub fn intake(&self) -> String {
+	pub(crate) fn intake(&self) -> String {
 		format!("{:x}", Sha256::digest(format!("typed {}", self.id())))
 	}
 }

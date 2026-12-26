@@ -1,22 +1,23 @@
+mod output_writer;
 mod preparation;
 mod publication;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
-use edd_domain::{PositionLy, RegionalSystem, SystemObservation};
+use edd_domain::PositionLy;
 use edd_sources::{
 	AdapterKind, ContainerEvidence, DEFAULT_MAX_RECORD_BYTES, EdsmPairContext, QuarantineLimits,
 	SourceCapabilities, SourceContainer, SourceRecord, StreamFailure, normalizer_revision,
 	read_edsm_pair, stream_spansh, stream_spansh_quarantined,
 };
 use flate2::read::MultiGzDecoder;
+use output_writer::OutputWriter;
 use preparation::prepare_extract;
-use publication::{PreparedExtract, Staging, publish_new};
+use publication::{PreparedExtract, Staging};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-	cell::Cell,
 	fs::{self, File, OpenOptions},
-	io::{BufRead, BufReader, BufWriter, Read, Write},
+	io::{BufRead, BufReader, Read, Write},
 	path::{Path, PathBuf},
 	time::Instant,
 };
@@ -355,6 +356,41 @@ mod tests {
 			results[0]["system"]["bodies"][0]["material_percent"]["polonium"],
 			1.1
 		);
+	}
+	#[test]
+	fn a_quarantined_record_is_counted_and_hashed_apart_from_the_output() {
+		let t = Temp::new();
+		let args = args(&t);
+		let mut records: Vec<Value> = serde_json::from_slice(&fixture()).unwrap();
+		records.insert(1, json!({"id64": 9, "name": 7}));
+		gzip_file(&args.input, &serde_json::to_vec(&records).unwrap());
+		let limits = QuarantineLimits {
+			max_records: 1,
+			max_diagnostic_bytes: 4096,
+		};
+		prepare_extract(&args, None, None, 0, Some(limits))
+			.unwrap()
+			.publish(None)
+			.unwrap();
+		let read = |name: &str| fs::read(t.0.join("extract").join(name)).unwrap();
+		let manifest: Value = serde_json::from_slice(&read("manifest.json")).unwrap();
+		for (field, expected) in [
+			("systems_scanned", 5),
+			("systems_accepted", 4),
+			("quarantined_records", 1),
+			("systems_located", 3),
+			("systems_unlocated", 2),
+			("systems_selected", 2),
+			("bodies_selected", 1),
+		] {
+			assert_eq!(manifest[field], expected, "{field}");
+		}
+		let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+		let (output, diagnostics) = (read("systems.jsonl"), read("quarantine.jsonl"));
+		assert_eq!(manifest["output_bytes"], output.len());
+		assert_eq!(manifest["output_sha256"], digest(&output));
+		assert_eq!(manifest["quarantine"]["bytes"], diagnostics.len());
+		assert_eq!(manifest["quarantine"]["sha256"], digest(&diagnostics));
 	}
 	#[test]
 	fn truncated_gzip_and_output_budget_never_publish_an_extract() {

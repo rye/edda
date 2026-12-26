@@ -490,6 +490,7 @@ mod tests {
 			() = std::future::ready(()) => {}
 		}
 		// Signal this test process while the collector has no receive future.
+		// SAFETY: raise takes a number, and Tokio handles SIGINT in this process.
 		assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
 		assert_eq!(
 			tokio::time::timeout(Duration::from_secs(3), witness.recv()).await?,

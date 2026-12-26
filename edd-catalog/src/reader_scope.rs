@@ -2,11 +2,12 @@
 //! migrations, SET ROLE or mutation. Membership is checked conservatively even
 //! where NOINHERIT/SET options would currently hide a capability.
 use anyhow::{Context, Result, ensure};
+use edd_pg_session::CauseLog;
 use sqlx::{
 	Connection, PgConnection, PgPool, Row,
 	postgres::{PgConnectOptions, PgPoolOptions},
 };
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{pin::Pin, sync::Arc, time::Duration};
 
 pub const MAX_READER_ROLES: usize = 64;
 
@@ -17,40 +18,36 @@ pub const MAX_READER_ROLES: usize = 64;
 pub const IDLE_TRANSACTION_TIMEOUT: (&str, &str) = ("idle_in_transaction_session_timeout", "10000");
 
 pub type AdditionalReaderAudit =
-	for<'a> fn(
-		&'a mut PgConnection,
-	) -> Pin<Box<dyn Future<Output = Result<(), sqlx::Error>> + Send + 'a>>;
+	for<'a> fn(&'a mut PgConnection) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
 #[derive(Clone, Copy)]
 enum ReaderCheck {
-	Public(&'static str),
+	Public,
 	Additional(AdditionalReaderAudit),
 }
 
 impl ReaderCheck {
-	async fn verify(self, db: &mut PgConnection) -> Result<(), sqlx::Error> {
+	async fn verify(self, db: &mut PgConnection) -> Result<()> {
 		match self {
 			// READ ONLY does not constrain later SET ROLE capabilities.
-			Self::Public(error) => verify_public_reader(db)
-				.await
-				.map_err(|_| sqlx::Error::Protocol(error.into())),
+			Self::Public => verify_public_reader(db).await,
 			Self::Additional(audit) => audit(db).await,
 		}
 	}
 }
 
 fn public_reader_checks(
-	audit_error: &'static str,
 	additional_audit: Option<AdditionalReaderAudit>,
 ) -> [Option<ReaderCheck>; 2] {
 	[
-		Some(ReaderCheck::Public(audit_error)),
+		Some(ReaderCheck::Public),
 		additional_audit.map(ReaderCheck::Additional),
 	]
 }
 
 /// Connect lazily with the public-reader limits and mandatory capability audit.
 /// An adapter may add a narrower audit after the shared check succeeds.
+/// `audit_error` starts the log line about a connection that an audit refuses.
 #[must_use]
 pub fn public_reader_pool(
 	options: PgConnectOptions,
@@ -63,15 +60,25 @@ pub fn public_reader_pool(
 		IDLE_TRANSACTION_TIMEOUT,
 		("search_path", "pg_catalog,public"),
 	]);
-	let checks = public_reader_checks(audit_error, additional_audit);
+	let checks = public_reader_checks(additional_audit);
+	let log = Arc::new(CauseLog::default());
 	PgPoolOptions::new()
 		.max_connections(2)
 		.acquire_timeout(Duration::from_secs(3))
 		.after_connect(move |db, _| {
+			let log = log.clone();
 			Box::pin(async move {
 				for check in checks.into_iter().flatten() {
-					check.verify(db).await?;
+					// The pool keeps this error to itself and tries again until its
+					// timeout, so a refusal would look like a busy pool.
+					if let Err(error) = check.verify(db).await {
+						if let Some(cause) = log.failed(&error) {
+							eprintln!("{audit_error}: {cause}");
+						}
+						return Err(sqlx::Error::Protocol(audit_error.into()));
+					}
 				}
+				log.succeeded();
 				Ok(())
 			})
 		})
@@ -254,16 +261,13 @@ mod tests {
 	#[test]
 	fn public_reader_after_connect_checks_always_start_with_public_audit() {
 		assert!(matches!(
-			public_reader_checks("catalog audit refused", None),
-			[Some(ReaderCheck::Public("catalog audit refused")), None]
+			public_reader_checks(None),
+			[Some(ReaderCheck::Public), None]
 		));
 		let additional: AdditionalReaderAudit = |_| Box::pin(async { Ok(()) });
 		assert!(matches!(
-			public_reader_checks("galaxy audit refused", Some(additional)),
-			[
-				Some(ReaderCheck::Public("galaxy audit refused")),
-				Some(ReaderCheck::Additional(_))
-			]
+			public_reader_checks(Some(additional)),
+			[Some(ReaderCheck::Public), Some(ReaderCheck::Additional(_))]
 		));
 	}
 }

@@ -66,11 +66,7 @@ impl LoggedChild {
 			return Ok(());
 		}
 		if graceful {
-			let pid = i32::try_from(self.child.id())?;
-			ensure!(
-				unsafe { libc::kill(pid, libc::SIGINT) } == 0,
-				"failed to signal test-owned child"
-			);
+			edd_test_support::signal(Some(self.child.id()), libc::SIGINT)?;
 		} else {
 			self.child.kill()?;
 		}

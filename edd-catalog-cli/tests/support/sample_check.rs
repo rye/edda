@@ -31,18 +31,18 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
 	);
 	Ok(bytes)
 }
-pub fn center(path: &Path) -> Result<PositionLy> {
+pub(crate) fn center(path: &Path) -> Result<PositionLy> {
 	let value = bounded_json(path, 1024 * 1024)?;
 	serde_json::from_value::<PositionLy>(value.get("coords").unwrap_or(&value).clone())?.validate()
 }
 #[derive(Debug)]
-pub struct Expected {
+pub(crate) struct Expected {
 	pub center: PositionLy,
 	pub material: String,
 	pub radius: f64,
 	pub bodies: BTreeMap<(String, i64), (String, f64, f64)>,
 }
-pub fn expected(
+pub(crate) fn expected(
 	extract: &Path,
 	center: PositionLy,
 	radius: f64,
@@ -132,7 +132,7 @@ pub fn expected(
 		bodies,
 	})
 }
-pub fn compare(expected: &Expected, result: &Value) -> Result<()> {
+pub(crate) fn compare(expected: &Expected, result: &Value) -> Result<()> {
 	ensure!(
 		result["coverage"]["status"] == "partial" && result["has_more"] == false,
 		"sample must remain partial and fit the bounded result window"
@@ -189,10 +189,10 @@ pub fn compare(expected: &Expected, result: &Value) -> Result<()> {
 	}
 	Ok(())
 }
-pub async fn counts(db: &mut PgConnection) -> Result<Value> {
+pub(crate) async fn counts(db: &mut PgConnection) -> Result<Value> {
 	Ok(sqlx::query_scalar("SELECT jsonb_build_object('artifacts',(SELECT count(*) FROM edda_catalog.source_artifact),'bodies',(SELECT count(*) FROM edda_catalog.body_catalog),'materials',(SELECT count(*) FROM edda_catalog.body_material_observation),'observations',(SELECT count(*) FROM edda_catalog.body_observation),'generation',(SELECT generation FROM edda_catalog.catalog_state WHERE singleton))").fetch_one(db).await?)
 }
-pub async fn public_reader(database: &str, user: &str) -> Result<PgConnection> {
+pub(crate) async fn public_reader(database: &str, user: &str) -> Result<PgConnection> {
 	ensure!(
 		!database.is_empty() && !["postgres", "template0", "template1"].contains(&database),
 		"use an explicit dedicated Eddington catalog database"
@@ -225,7 +225,7 @@ pub async fn public_reader(database: &str, user: &str) -> Result<PgConnection> {
 	);
 	Ok(db)
 }
-pub async fn read_check(database: &str, user: &str, expected: &Expected) -> Result<Value> {
+pub(crate) async fn read_check(database: &str, user: &str, expected: &Expected) -> Result<Value> {
 	let mut db = public_reader(database, user).await?;
 	let before = counts(&mut db).await?;
 	let result = edd_search::search_material(
@@ -248,7 +248,7 @@ pub async fn read_check(database: &str, user: &str, expected: &Expected) -> Resu
 	);
 	Ok(result)
 }
-pub fn save_new(path: &Path, result: &Value) -> Result<()> {
+pub(crate) fn save_new(path: &Path, result: &Value) -> Result<()> {
 	let mut bytes = serde_json::to_vec_pretty(result)?;
 	bytes.push(b'\n');
 	ensure!(
@@ -268,7 +268,7 @@ pub fn save_new(path: &Path, result: &Value) -> Result<()> {
 		.write_all(&bytes)?;
 	Ok(())
 }
-pub fn summary(result: &Value, saved: bool) -> Result<Value> {
+pub(crate) fn summary(result: &Value, saved: bool) -> Result<Value> {
 	let rows = result["results"]
 		.as_array()
 		.context("material result list missing")?;

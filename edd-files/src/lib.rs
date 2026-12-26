@@ -41,12 +41,13 @@ pub fn publish_new(source: &Path, target: &Path) -> io::Result<()> {
 				"publication target contains NUL",
 			)
 		})?;
+		#[cfg(target_os = "macos")]
 		// SAFETY: Both NUL-terminated strings remain alive for this call. The
 		// kernel retains neither pointer. Exclusive flags forbid replacement.
-		#[cfg(target_os = "macos")]
 		let result =
 			unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) };
 		#[cfg(target_os = "linux")]
+		// SAFETY: as above.
 		let result = unsafe {
 			libc::syscall(
 				libc::SYS_renameat2,

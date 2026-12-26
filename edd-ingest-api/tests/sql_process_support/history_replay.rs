@@ -345,15 +345,7 @@ async fn history_replay(with_recovery: bool) -> Result<()> {
 			record,
 			received_at_unix: 0,
 		};
-		match parsed {
-			Some(value) => {
-				baseline.apply_parsed(&value, &stored);
-			}
-			None => {
-				baseline.malformed_record();
-			}
-		}
-		baseline.processed_through = stored.record.sequence;
+		baseline.advance(parsed.as_ref(), &stored);
 		if baseline
 			.processed_through
 			.is_multiple_of(MAX_BATCH_RECORDS as u64)

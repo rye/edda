@@ -46,7 +46,15 @@ fn grid(cells: &Summary) -> Value {
 	sorted.sort_by_key(|&(&(x, z), _)| (z, x));
 	let cells: Vec<Value> = sorted
 		.into_iter()
-		.map(|(&(x, z), sum)| json!([x - west, z - south, sum.systems, sum.populated, sum.ages]))
+		.map(|(&(x, z), sum)| {
+			json!([
+				x - west,
+				z - south,
+				sum.systems(),
+				sum.populated(),
+				sum.ages()
+			])
+		})
 		.collect();
 	json!({
 		"cell_ly": cell_ly,

@@ -34,8 +34,17 @@ fn binary() -> PathBuf {
 }
 
 /// Starts building an invocation of one real `eddington` subcommand.
-pub fn command(subcommand: &str) -> Command {
+///
+/// `eddington` reads the nearest `eddington.toml` above its working directory.
+/// Started in the checkout, a test would use the developer's own servers and
+/// databases, so it starts in the temporary directory instead. A test that wants
+/// a configuration names it or sets the directory itself.
+pub(crate) fn command(subcommand: &str) -> Command {
 	let mut command = Command::new(binary());
-	command.arg(subcommand);
+	command.arg(subcommand).current_dir(env::temp_dir());
+	for prefix in ["EDDINGTON", "EDD", "EDDA"] {
+		command.env_remove(format!("{prefix}_CONFIG"));
+		command.env_remove(format!("{prefix}_PROFILE"));
+	}
 	command
 }

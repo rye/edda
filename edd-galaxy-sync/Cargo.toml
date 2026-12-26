@@ -29,7 +29,6 @@ chrono = { version = "0.4", features = ["serde"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "chrono", "uuid"] }
 edd-pg-session = { path = "../edd-pg-session" }
 edd-galaxy = { path = "../edd-galaxy" }
-edd-galaxy-contract = { path = "../edd-galaxy-contract" }
 edd-galaxy-model = { path = "../edd-galaxy-model" }
 edd-galaxy-store = { path = "../edd-galaxy-store" }
 edd-sources = { path = "../edd-sources" }

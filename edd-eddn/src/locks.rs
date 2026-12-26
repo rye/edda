@@ -25,7 +25,7 @@ const MOMENT: Duration = Duration::from_millis(250);
 
 /// The operation is over, but this process still holds one of its locks.
 #[derive(Debug)]
-pub struct Leaked;
+pub(crate) struct Leaked;
 
 impl std::fmt::Display for Leaked {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

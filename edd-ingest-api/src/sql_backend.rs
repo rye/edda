@@ -1,7 +1,7 @@
 //! Optional bounded SQL metadata authority. No migration, role creation, network
 //! collector/controller work or raw-content SQL storage occurs in handlers.
 use super::{Store, now, valid_event_type};
-use crate::failure::{Failure, FailureKind, fail};
+use crate::failure::{Failure, FailureKind, fail, unavailable};
 use crate::interest_view::InterestProjection;
 use anyhow::{Context, Result, ensure};
 use edd_commander::{Projection, StoredRecord};
@@ -13,6 +13,7 @@ use edd_commander::{
 use edd_domain::{CoarseInterest, CommanderId};
 use edd_events::{Hub, StateSnapshot};
 use edd_journal_protocol::{BatchReceipt, JournalBatch, RecordRejection, SCHEMA_VERSION};
+use edd_pg_session::CauseLog;
 use edd_runtime::{CommanderCapability, verify_commander_service};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -140,6 +141,21 @@ impl Config {
 			]))
 	}
 }
+async fn audit(
+	db: &mut PgConnection,
+	cap: CommanderCapability,
+	expected: &ApiAuthority,
+) -> Result<()> {
+	let status = verify_commander_service(db, cap)
+		.await
+		.context("commander SQL role/profile audit refused")?;
+	ensure!(
+		status["profile_id"] == expected.profile_id.to_string()
+			&& status["active_generation"] == expected.generation_id.to_string(),
+		"commander SQL authority/profile differs"
+	);
+	Ok(())
+}
 async fn pool(
 	options: PgConnectOptions,
 	cap: CommanderCapability,
@@ -147,6 +163,7 @@ async fn pool(
 	authority: &ApiAuthority,
 ) -> Result<PgPool> {
 	let expected = authority.clone();
+	let log = Arc::new(CauseLog::default());
 	Ok(PgPoolOptions::new()
 		.max_connections(maximum)
 		.min_connections(0)
@@ -155,17 +172,19 @@ async fn pool(
 		.idle_timeout(Some(Duration::from_secs(30)))
 		.after_connect(move |db, _| {
 			let expected = expected.clone();
+			let log = log.clone();
 			Box::pin(async move {
-				let status = verify_commander_service(db, cap).await.map_err(|_| {
-					sqlx::Error::Protocol("commander SQL role/profile audit refused".into())
-				})?;
-				if status["profile_id"] != expected.profile_id.to_string()
-					|| status["active_generation"] != expected.generation_id.to_string()
-				{
+				// The pool keeps this error to itself and tries again until its
+				// timeout, so a refusal would look like a busy pool.
+				if let Err(error) = audit(db, cap, &expected).await {
+					if let Some(cause) = log.failed(&error) {
+						eprintln!("commander SQL {cap:?} connection refused: {cause}");
+					}
 					return Err(sqlx::Error::Protocol(
-						"commander SQL authority/profile differs".into(),
+						"commander SQL connection refused".into(),
 					));
 				}
+				log.succeeded();
 				Ok(())
 			})
 		})
@@ -235,7 +254,7 @@ pub(super) fn interest_from_row(
 		}
 		.into_interest(commander.clone())
 	};
-	decode().map_err(|_| fail(FailureKind::Unavailable, "commander_interest_invalid"))
+	decode().map_err(|error| unavailable("commander_interest_invalid", error))
 }
 
 impl Backend {
@@ -254,9 +273,9 @@ impl Backend {
 				.reader
 				.acquire()
 				.await
-				.map_err(|_| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
+				.map_err(|error| unavailable("commander_reader_busy", error))?;
 			// Small indexed metadata only: no checkpoint blob or raw history per lookup.
-			let row=sqlx::query("SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap FROM edda_commander.active_context").fetch_one(&mut *db).await.map_err(|_|fail(FailureKind::Unavailable,"journal_index_fence_unavailable"))?;
+			let row=sqlx::query("SELECT generation_id::pg_catalog.text,processed_through::pg_catalog.text,received_through::pg_catalog.text,transport_gap FROM edda_commander.active_context").fetch_one(&mut *db).await.map_err(|error| unavailable("journal_index_fence_unavailable", error))?;
 			let decode = || -> anyhow::Result<JournalIndexFence> {
 				Ok(JournalIndexFence {
 					generation_id: row.try_get::<String, _>("generation_id")?.parse()?,
@@ -265,7 +284,7 @@ impl Backend {
 					transport_gap: row.try_get("transport_gap")?,
 				})
 			};
-			decode().map_err(|_| fail(FailureKind::Unavailable, "journal_index_fence_invalid"))
+			decode().map_err(|error| unavailable("journal_index_fence_invalid", error))
 		});
 		tokio::time::timeout(Duration::from_secs(2), work)
 			.await
@@ -393,7 +412,7 @@ impl Backend {
 		result
 			.await
 			.map_err(|_| fail(FailureKind::Unavailable, "commander_writer_unavailable"))?
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_receipt_unavailable"))
+			.map_err(|error| unavailable("commander_receipt_unavailable", error))
 	}
 	pub(super) async fn context(self: &Arc<Self>) -> std::result::Result<RuntimeContext, Failure> {
 		let permit = self
@@ -416,10 +435,10 @@ impl Backend {
 			.reader
 			.acquire()
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
+			.map_err(|error| unavailable("commander_reader_busy", error))?;
 		read_runtime_context(&mut db, &self.bounds)
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_checkpoint_unavailable"))?
+			.map_err(|error| unavailable("commander_checkpoint_unavailable", error))?
 			.ok_or_else(|| fail(FailureKind::Unavailable, "commander_checkpoint_missing"))
 	}
 	pub(super) async fn interest(self: &Arc<Self>) -> std::result::Result<CoarseInterest, Failure> {
@@ -443,7 +462,7 @@ impl Backend {
 			.interest
 			.acquire()
 			.await
-			.map_err(|_| fail(FailureKind::Unavailable, "commander_interest_busy"))?;
+			.map_err(|error| unavailable("commander_interest_busy", error))?;
 		let row = sqlx::query(
 			"SELECT commander_id,source_generation,source_revision::pg_catalog.text,confirmed_position,observed_at,received_at_unix::pg_catalog.text,transport_gap FROM edda_commander.active_interest",
 		)
@@ -460,7 +479,7 @@ impl Backend {
 		})
 		.fetch_optional(&mut *db)
 		.await
-		.map_err(|_| fail(FailureKind::Unavailable, "commander_interest_unavailable"))?;
+		.map_err(|error| unavailable("commander_interest_unavailable", error))?;
 		interest_from_row(row, &self.commander)
 	}
 	pub(super) fn ready(&self) -> bool {
@@ -476,6 +495,23 @@ impl Drop for Availability {
 struct WorkerViews {
 	available: Arc<AtomicBool>,
 	journal_indexes: Arc<std::sync::Mutex<crate::journal_indexes::Indexes>>,
+}
+/// The writer runs every second, so it prints only a change.
+fn log_writer(log: &CauseLog, result: &Result<bool>) {
+	match result {
+		Ok(_) => {
+			if log.succeeded() {
+				eprintln!("commander_writer unavailable=false");
+			}
+		}
+		Err(error) => {
+			if let Some(cause) = log.failed(error) {
+				eprintln!(
+					"commander_writer unavailable=true; retained input/intent requires recovery: {cause}"
+				);
+			}
+		}
+	}
 }
 async fn worker(
 	pool: PgPool,
@@ -495,10 +531,7 @@ async fn worker(
 		let mut db = pool.acquire().await?;
 		let archive = OnlineArchive::open(&mut db, &path, &authority).await?;
 		archive.recover(&mut db).await?;
-		let cutoff = receipt_status(&mut db).await?["highest_sequence"]
-			.as_str()
-			.context("receipt watermark missing")?
-			.parse::<u64>()?;
+		let cutoff = receipt_status(&mut db).await?.highest_sequence;
 		let hub = Hub::new(cutoff);
 		let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 			.await?
@@ -525,6 +558,7 @@ async fn worker(
 	available.store(true, Ordering::Release);
 	let _ = started.send(Ok(hub.clone()));
 	let mut delay = Duration::ZERO;
+	let log = CauseLog::default();
 	loop {
 		if *shutdown.borrow() {
 			break;
@@ -564,6 +598,7 @@ async fn worker(
 		}
 		.await;
 		available.store(result.is_ok(), Ordering::Release);
+		log_writer(&log, &result);
 		delay = if matches!(result, Ok(true)) {
 			Duration::from_millis(1)
 		} else {
@@ -577,14 +612,9 @@ async fn worker(
 				payload: json!({"opportunities":[],"truncated":false,"incomplete":true}),
 			});
 			snapshot_state.1 = true;
-			eprintln!("commander_writer unavailable=true; retained input/intent requires recovery");
 		}
 	}
 }
-#[expect(
-	clippy::too_many_lines,
-	reason = "receipt preparation, commit, and acknowledgement share one ordered SQL protocol"
-)]
 async fn receive(
 	archive: &OnlineArchive,
 	db: &mut PgConnection,
@@ -625,10 +655,7 @@ async fn receive(
 			.fetch_one(&mut *db)
 			.await?
 	};
-	let through = receipt_status(db).await?["receipt_through"]
-		.as_str()
-		.context("receipt extent missing")?
-		.parse::<u64>()?;
+	let through = receipt_status(db).await?.receipt_through;
 	let mut pending: Vec<StoredRecord> = vec![];
 	let mut sequences = HashMap::<u64, usize>::new();
 	let mut event_ids = HashMap::new();
@@ -685,14 +712,8 @@ async fn receive(
 		archive.append(db, &pending).await?;
 	}
 	let status = receipt_status(db).await?;
-	receipt.received_through = status["receipt_through"]
-		.as_str()
-		.context("receipt extent missing")?
-		.parse()?;
-	receipt.processed_through = status["processed_through"]
-		.as_str()
-		.context("applied receipt cursor missing")?
-		.parse()?;
+	receipt.received_through = status.receipt_through;
+	receipt.processed_through = status.processed_through;
 	Ok(receipt)
 }
 async fn reconcile_journal_indexes(
@@ -737,13 +758,11 @@ fn snapshot(hub: &Hub, projection: &Projection, incomplete: bool) {
 fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
 	let mut projection = tick.before;
 	for stored in tick.records {
-		let Ok(value) = serde_json::from_str::<Value>(&stored.record.raw_line) else {
-			projection.malformed_record();
-			projection.processed_through = stored.record.sequence;
+		let value = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
+		projection.advance(value.as_ref(), &stored);
+		let Some(value) = value else {
 			continue;
 		};
-		projection.apply_parsed(&value, &stored);
-		projection.processed_through = stored.record.sequence;
 		let Some(kind) = value.get("event").and_then(Value::as_str) else {
 			continue;
 		};

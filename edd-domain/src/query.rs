@@ -483,21 +483,6 @@ impl CommoditySide {
 	}
 }
 
-/// Whether stock, demand and quantity options all apply to the requested side,
-/// so neither side silently ignores an option meant for the other.
-#[must_use]
-pub fn side_options_match(
-	side: CommoditySide,
-	min_stock: u64,
-	min_demand: u64,
-	quantity: Option<u64>,
-) -> bool {
-	match side {
-		CommoditySide::Buy => is_default_min_demand(&min_demand) && quantity.is_none(),
-		CommoditySide::Sell => min_stock == stock(),
-	}
-}
-
 /// Canonical station service names. Every name that the source mapping in
 /// [`station_service`] produces appears here exactly once.
 pub const STATION_SERVICES: &[&str] = &[
@@ -620,10 +605,6 @@ pub const fn default_min_demand() -> u64 {
 #[must_use]
 pub const fn is_default_min_demand(value: &u64) -> bool {
 	*value == default_min_demand()
-}
-
-fn stock() -> u64 {
-	1
 }
 
 #[cfg(test)]

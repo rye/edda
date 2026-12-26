@@ -167,15 +167,21 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			)
 			.await
 		}
-		Command::ResourceHost => edd_ingestion::local_resource_identity(db).await,
+		Command::ResourceHost => Ok(serde_json::to_value(
+			edd_ingestion::local_resource_identity(db).await?,
+		)?),
 		Command::ResourceConfigure { policy_file } => {
 			let mut raw = vec![];
 			File::open(policy_file)?.take(16385).read_to_end(&mut raw)?;
 			ensure!(raw.len() <= 16384, "resource policy document exceeds bound");
 			edd_ingestion::configure_resource_policy(db, &serde_json::from_slice(&raw)?).await
 		}
-		Command::ResourceObserve => edd_ingestion::observe_resources(db).await,
-		Command::ResourceStatus => edd_ingestion::resource_admission(db, 0, 0, 0).await,
+		Command::ResourceObserve => Ok(serde_json::to_value(
+			edd_ingestion::observe_resources(db).await?,
+		)?),
+		Command::ResourceStatus => Ok(serde_json::to_value(
+			edd_ingestion::resource_admission(db, 0, 0, 0).await?,
+		)?),
 		Command::ImportReadiness { growth } => import_readiness::report(db, growth).await,
 		Command::ResourceReservations => edd_ingestion::resource_reservations(db).await,
 		Command::ResourceRelease { reservation_id } => {

@@ -45,6 +45,7 @@ pub mod analyzed_organics;
 pub mod body_scans;
 mod checkpoint;
 mod commander;
+pub mod commander_profile;
 pub mod community_goals;
 pub mod construction;
 mod disposition;

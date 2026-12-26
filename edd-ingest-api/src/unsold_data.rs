@@ -79,6 +79,17 @@ fn view_at(data: &UnsoldData, query: &Query, position: Position, now_ms: i64) ->
 	Some(view)
 }
 
+/// The totals of [`view`] alone.
+pub(crate) fn without_page(mut view: Value) -> Value {
+	if let Some(fields) = view.as_object_mut() {
+		fields.remove("page");
+		if let Some(Value::Object(limits)) = fields.get_mut("limits") {
+			limits.remove("page_rows");
+		}
+	}
+	view
+}
+
 fn page(data: &UnsoldData, query: &Query, limit: usize) -> Value {
 	let offset = query.offset;
 	let rows = match query.view {

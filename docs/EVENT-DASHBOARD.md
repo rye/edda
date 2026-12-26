@@ -213,7 +213,8 @@ Table size already includes TOAST; ordinary indexes are added once. Dead-row
 estimates are not an exact bloat or reclaimable-byte measurement.
 
 The database and existing maintenance login are configured independently of the
-restricted galaxy search reader. Monitoring runs in read-only transactions. To use a remote PostgreSQL database
+restricted galaxy search reader. [Requests for Spansh
+dumps](../apps/edd-ui/README.md#who-can-request) need a login other than the reader's. Monitoring runs in read-only transactions. To use a remote PostgreSQL database
 for the Storage, Ingest, Backfill and Galaxy tabs, set the optional host and port alongside
 the database and maintenance login:
 

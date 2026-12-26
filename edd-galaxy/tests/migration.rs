@@ -12,7 +12,10 @@ async fn versions(db: &mut PgConnection) -> Result<Vec<i32>> {
 /// Makes the schema look like one that an earlier build created.
 async fn forget(db: &mut PgConnection) -> Result<()> {
 	raw_sql(
-		"UPDATE edda_galaxy.migration SET version = 82, checksum = 'old', shape = '{}';
+		"DELETE FROM edda_galaxy.migration WHERE version > 85;
+		ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;
+		DROP TABLE edda_galaxy.spansh_request;
+		UPDATE edda_galaxy.migration SET version = 82, checksum = 'old', shape = '{}';
 		INSERT INTO edda_galaxy.migration VALUES (36, 'old', '{}'), (67, 'old', '{}');
 		CREATE TABLE edda_galaxy.shard_import (shard integer)",
 	)
@@ -34,7 +37,7 @@ async fn the_schema_is_created_once_and_checked_afterwards() -> Result<()> {
 	let (first, second) = tokio::join!(migrate(&mut one), migrate(&mut two));
 	first?;
 	second?;
-	assert_eq!(versions(&mut one).await?, [85]);
+	assert_eq!(versions(&mut one).await?, [85, 93]);
 
 	let mut tx = one.begin().await?;
 	raw_sql("ALTER TABLE edda_galaxy.write_timing SET (autovacuum_vacuum_scale_factor = 0.01)")
@@ -48,7 +51,15 @@ async fn the_schema_is_created_once_and_checked_afterwards() -> Result<()> {
 	tx.rollback().await?;
 
 	let mut tx = one.begin().await?;
-	raw_sql("INSERT INTO edda_galaxy.migration VALUES (1000, '', '{}')")
+	// A newer program added something, and this one is started again before it is replaced.
+	raw_sql(
+		"INSERT INTO edda_galaxy.migration VALUES (1000, '', '{}');
+		ALTER TABLE edda_galaxy.write_timing ADD COLUMN extra integer",
+	)
+	.execute(&mut *tx)
+	.await?;
+	migrate(&mut tx).await?;
+	raw_sql("UPDATE edda_galaxy.migration SET is_breaking = true WHERE version = 1000")
 		.execute(&mut *tx)
 		.await?;
 	assert!(refusal(&mut tx).await.contains("newer program"));
@@ -90,7 +101,7 @@ async fn a_schema_without_the_replaced_tables_is_taken_over() -> Result<()> {
 
 	for _ in 0..2 {
 		migrate(&mut db).await?;
-		assert_eq!(versions(&mut db).await?, [36, 67, 82, 85]);
+		assert_eq!(versions(&mut db).await?, [36, 67, 82, 85, 93]);
 	}
 	let (phase, trial): (String, bool) = sqlx::query_as(
 		"SELECT phase, to_regnamespace('edd_galaxy_expected') IS NOT NULL
@@ -99,6 +110,43 @@ async fn a_schema_without_the_replaced_tables_is_taken_over() -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	assert_eq!((&*phase, trial), ("idle", false));
+	pg.stop().await
+}
+
+/// Earlier versions had the table of requests as a script that an operator could run.
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL galaxy migration"]
+async fn requests_are_added_beside_a_program_that_reads_the_schema() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut db = database.connect().await?;
+	migrate(&mut db).await?;
+	let requests = "SELECT array_agg(tier || coalesce(outcome, '') ORDER BY tier)
+		FROM edda_galaxy.spansh_request";
+	let older = "DELETE FROM edda_galaxy.migration WHERE version = 93;
+		ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;";
+	for (change, expected) in [
+		("DROP TABLE edda_galaxy.spansh_request", ["day", "week"]),
+		(
+			"UPDATE edda_galaxy.spansh_request SET outcome = 'failed' WHERE tier = 'day'",
+			["dayfailed", "week"],
+		),
+	] {
+		raw_sql(older).execute(&mut db).await?;
+		raw_sql(change).execute(&mut db).await?;
+		let mut running = database.connect().await?;
+		let mut reading = running.begin().await?;
+		raw_sql(
+			"SELECT * FROM edda_galaxy.maintenance_status, edda_galaxy.maintenance_lease,
+				edda_galaxy.eddn_worker_status",
+		)
+		.execute(&mut *reading)
+		.await?;
+		migrate(&mut db).await?;
+		reading.rollback().await?;
+		let found: Vec<String> = sqlx::query_scalar(requests).fetch_one(&mut db).await?;
+		assert_eq!(found, expected);
+	}
 	pg.stop().await
 }
 

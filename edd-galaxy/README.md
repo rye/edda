@@ -23,7 +23,8 @@ which also installs the typed schema. A database that still has the tables which
 the typed schema replaced is refused, and the message says how to drop them.
 
 `grant_reader` lets a login read the typed tables and the map tiles, and refuses a
-login that has power over the database. The [search
+login that has power over the database. `grant_dashboard` lets another login read the
+reports and ask for Spansh dumps. The [search
 guide](../docs/GALAXY-SEARCH.md#a-login-of-its-own) has the SQL for it.
 
 The sizes of the tables are explained in `storage_descriptions.json`, which the

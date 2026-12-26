@@ -9,6 +9,7 @@
 		"archive_receipt": "EDDN archive files replayed to fill capture gaps, by day and message family.",
 		"maintenance_lease": "The last host allowed to run scheduled dump maintenance, and when its permission expires.",
 		"maintenance_status": "Current phase and next check of scheduled dump maintenance.",
+		"spansh_request": "The latest request from the dashboard for each kind of Spansh dump, and how it ended.",
 		"eddn_worker_status": "Latest progress reported by each EDDN worker.",
 		"eddn_recent_outcome": "Newest messages each EDDN worker handled, and what happened to them.",
 		"query_statement": "Text of each recorded SQL statement, with its literal values removed, and an estimated plan for slow ones.",
@@ -17,7 +18,7 @@
 		"query_window_summary": "Total statement time, storage stalls and server storage work per five-minute window. Kept for 14 days.",
 		"query_finding": "Performance problems found, with evidence and a next step. Deleted 30 days after they resolve.",
 		"query_collector_status": "Current state of the query performance collector.",
-		"migration": "The applied schema migration, with a checksum and the expected table layout."
+		"migration": "The applied schema migrations, with checksums and the table layout of the first one."
 	},
 	"indexes": {
 		"explorer_tile_pkey": "Finds one map tile by build, zoom level and position.",
@@ -31,6 +32,7 @@
 		"archive_receipt_pkey": "Finds whether a gap fill has replayed an archive day and message family.",
 		"maintenance_lease_pkey": "Allows only one lease row.",
 		"maintenance_status_pkey": "Allows only one status row.",
+		"spansh_request_pkey": "Finds the request for one kind of dump.",
 		"eddn_worker_status_pkey": "Finds one worker's status.",
 		"galaxy_eddn_worker_status_updated": "Finds the worker that reported most recently.",
 		"eddn_recent_outcome_pkey": "Finds a worker's newest messages.",

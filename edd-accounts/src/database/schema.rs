@@ -3,20 +3,40 @@ use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 
+struct Migration {
+	version: i32,
+	sql: &'static str,
+	/// The program before this migration can't use the schema after it. To avoid that,
+	/// add what the new program needs, and remove the old part in a later release.
+	is_breaking: bool,
+}
+
+const fn compatible(version: i32, sql: &'static str) -> Migration {
+	Migration {
+		version,
+		sql,
+		is_breaking: false,
+	}
+}
+
 /// In order. An applied file is never edited.
-const MIGRATIONS: [(i32, &str); 4] = [
-	(87, include_str!("../../../migrations/0087_accounts.sql")),
-	(
+const MIGRATIONS: [Migration; 5] = [
+	compatible(87, include_str!("../../../migrations/0087_accounts.sql")),
+	compatible(
 		88,
 		include_str!("../../../migrations/0088_account_mail.sql"),
 	),
-	(
+	compatible(
 		89,
 		include_str!("../../../migrations/0089_account_move.sql"),
 	),
-	(
+	compatible(
 		91,
 		include_str!("../../../migrations/0091_collector_pairing.sql"),
+	),
+	compatible(
+		92,
+		include_str!("../../../migrations/0092_account_migrations.sql"),
 	),
 ];
 const LOCK: i64 = 0x0061_6363_6f75_6e74;
@@ -31,7 +51,14 @@ fn digest(sql: &str) -> String {
 		})
 }
 
-async fn applied(db: &mut PgConnection) -> Result<Vec<(i32, String)>, sqlx::Error> {
+#[derive(sqlx::FromRow)]
+struct Applied {
+	version: i32,
+	sha256: String,
+	is_breaking: bool,
+}
+
+async fn applied(db: &mut PgConnection) -> Result<Vec<Applied>, sqlx::Error> {
 	let exists: bool =
 		sqlx::query_scalar("SELECT to_regclass('edd_account.migration') IS NOT NULL")
 			.fetch_one(&mut *db)
@@ -39,26 +66,37 @@ async fn applied(db: &mut PgConnection) -> Result<Vec<(i32, String)>, sqlx::Erro
 	if !exists {
 		return Ok(Vec::new());
 	}
-	sqlx::query_as("SELECT version, sha256 FROM edd_account.migration ORDER BY version")
-		.fetch_all(db)
-		.await
+	// The first versions of the table have no such column.
+	sqlx::query_as(
+		"SELECT version, sha256,
+			coalesce((to_jsonb(m)->>'is_breaking')::boolean, false) AS is_breaking
+		FROM edd_account.migration m ORDER BY version",
+	)
+	.fetch_all(db)
+	.await
 }
 
-fn matches(applied: &[(i32, String)]) -> bool {
+/// Whether both lists agree as far as the shorter one goes.
+fn matches(applied: &[Applied]) -> bool {
 	applied
 		.iter()
-		.zip(MIGRATIONS)
-		.all(|((version, sha256), (expected, sql))| *version == expected && *sha256 == digest(sql))
+		.zip(&MIGRATIONS)
+		.all(|(row, known)| row.version == known.version && row.sha256 == digest(known.sql))
 }
 
-/// Whether the database has exactly the schema that this program uses.
+/// Whether this program can use the schema: it has every migration that the program
+/// knows, and none of the newer ones is breaking.
 pub(crate) async fn is_installed(db: &mut PgConnection) -> Result<bool, sqlx::Error> {
 	let applied = applied(db).await?;
-	Ok(applied.len() == MIGRATIONS.len() && matches(&applied))
+	Ok(matches(&applied)
+		&& applied
+			.get(MIGRATIONS.len()..)
+			.is_some_and(|newer| newer.iter().all(|row| !row.is_breaking)))
 }
 
 /// Creates or updates the schema, and lets the API's login use it. The caller
 /// owns the schema. The login can't create administrators or change the tables.
+/// An API that uses the schema can keep running, unless a migration is breaking.
 ///
 /// # Errors
 /// Returns an error and changes nothing if the login doesn't exist, or if the
@@ -69,12 +107,17 @@ pub async fn install(db: &mut PgConnection, login: &str) -> Result<()> {
 		.bind(LOCK)
 		.execute(&mut *tx)
 		.await?;
+	// Requests to a running API would queue behind a statement that waits for a table.
+	sqlx::raw_sql("SET LOCAL lock_timeout = '2s'")
+		.execute(&mut *tx)
+		.await?;
 	let done = applied(&mut tx).await?;
 	ensure!(
 		done.len() <= MIGRATIONS.len() && matches(&done),
-		"the accounts schema was set up by a different version of this program"
+		"the accounts schema was set up by a newer or different version of this program"
 	);
-	for (version, sql) in &MIGRATIONS[done.len()..] {
+	let new = &MIGRATIONS[done.len()..];
+	for Migration { version, sql, .. } in new {
 		sqlx::raw_sql(*sql)
 			.execute(&mut *tx)
 			.await
@@ -85,6 +128,16 @@ pub async fn install(db: &mut PgConnection, login: &str) -> Result<()> {
 			.execute(&mut *tx)
 			.await?;
 	}
+	// Afterwards, because the column came with one of them.
+	sqlx::query("UPDATE edd_account.migration SET is_breaking = true WHERE version = ANY($1)")
+		.bind(
+			new.iter()
+				.filter(|migration| migration.is_breaking)
+				.map(|migration| migration.version)
+				.collect::<Vec<_>>(),
+		)
+		.execute(&mut *tx)
+		.await?;
 	// PostgreSQL quotes the name, which can't be a bound parameter in a grant.
 	let role: Option<(String, bool)> = sqlx::query_as(
 		"SELECT quote_ident(r.rolname), pg_has_role(r.oid, n.nspowner, 'MEMBER')

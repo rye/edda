@@ -100,7 +100,13 @@ pub(super) enum Command {
 		fill_gaps: bool,
 	},
 	Init,
-	Migrate,
+	/// Create the galaxy schemas, or add what is new. Services can keep running.
+	Migrate {
+		/// Also let this PostgreSQL login serve the dashboard's reports and ask for Spansh
+		/// dumps. The login of the galaxy search can't be used: it must not write anything.
+		#[arg(long)]
+		dashboard_login: Option<String>,
+	},
 	/// Build and publish galaxy explorer tile generations.
 	ExplorerTiles(explorer_tiles::Args),
 	/// Persist the full compressed source anchor and additional retained filesystem paths.
@@ -362,7 +368,7 @@ impl Command {
 			Self::FillGaps { .. } => "edd-archive-fill-gaps",
 			Self::ExplorerTiles(_) => "edd-explorer-tiles",
 			Self::Replay(_) => "edd-eddn-replay",
-			Self::Migrate => "edd-galaxy-migrate",
+			Self::Migrate { .. } => "edd-galaxy-migrate",
 			Self::StorageReport | Self::Status(_) | Self::Preflight(_) => "edd-galaxy-status",
 			Self::ImportProgress(_) => "edd-galaxy-cleanup",
 			Self::Performance(_) => "edd-performance",
@@ -612,9 +618,12 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		Command::ExplorerTiles(args) => {
 			explorer_tiles::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
-		Command::Migrate => {
+		Command::Migrate { dashboard_login } => {
 			let mut db = database::connect(c.database_url.as_deref()).await?;
 			schema::migrate(&mut db).await?;
+			if let Some(login) = dashboard_login {
+				edd_galaxy::grant_dashboard(&mut db, &login).await?;
+			}
 		}
 		Command::Status(args) => status::run(&args, &c.root, c.database_url.as_deref()).await?,
 		Command::Preflight(args) => {

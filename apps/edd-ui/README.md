@@ -85,31 +85,29 @@ minutes. **Interrupted** means that the worker stopped or lost its lease.
 The buttons work only while the worker holds a lease that has not expired, waits
 for its next scheduled check and has a baseline. The database's clock decides that.
 
-#### Enable requests
+#### Who can request
 
-**Everyone with access to the dashboard, including trusted devices, can request
-imports when this is on.** Keep it off on shared reader deployments. Automatic
-maintenance needs no change without it.
+With [accounts](../../docs/ACCOUNTS.md), only administrators can request imports.
+Without them, everyone with access to the dashboard can, trusted devices included.
 
-1. As the owner of the galaxy maintenance tables, run
-   [spansh-requests.sql](../../ops/galaxy-import/spansh-requests.sql) once. It creates
-   two request slots and grants no access. If the worker uses a different login,
-   grant that login `SELECT, UPDATE` on `edda_galaxy.spansh_request`. The worker
-   checks for a missing table or privileges again every minute. Its scheduled
-   checks continue while manual requests are unavailable.
-2. Give the Rust API a dashboard login that does not own these tables. An owner has
-   every privilege without a grant, so a dashboard that connects as the owner offers
-   requests as soon as the table exists.
-3. Beside its usual reads, the login needs these grants (`dashboard_login` is an
-   example):
+The dashboard's login (`dashboard_maintenance_user`) needs the permission to ask.
+`migrate` creates the request slots, and gives the permission with this option:
 
-   ```sql
-   GRANT SELECT ON edda_galaxy.maintenance_status TO dashboard_login;
-   GRANT SELECT (holder, expires_at) ON edda_galaxy.maintenance_lease TO dashboard_login;
-   GRANT SELECT, UPDATE (requested_at) ON edda_galaxy.spansh_request TO dashboard_login;
-   ```
+```sh
+eddington galaxy migrate --dashboard-login dashboard_login
+```
 
-To stop new requests, revoke `UPDATE (requested_at)`. Queued requests stay. The
+Run it with the root and the database of the maintenance worker, as the owner of its
+tables. Nothing has to stop or restart: the worker looks for requests again within a
+minute. A worker that uses another login than the owner needs `SELECT, UPDATE` on
+`edda_galaxy.spansh_request`.
+
+**Don't use the login of the galaxy search (`galaxy_user`).** The search refuses a login
+that can write anything, so it would stop. The login of the accounts can be used for the
+dashboard too.
+
+To stop new requests, revoke `UPDATE (requested_at)` on `edda_galaxy.spansh_request`.
+Queued requests stay. The
 storage page's `ANALYZE` and `VACUUM` need the owner of the `galaxy` tables, so a
 login for requests alone cannot run them.
 

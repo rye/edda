@@ -226,7 +226,8 @@ impl Database {
 			is_installed(&mut db)
 				.await
 				.context("cannot read the accounts schema")?,
-			"the accounts schema is missing or out of date: run `eddington accounts install`"
+			"the accounts schema is missing or out of date: run `eddington accounts install`. \
+			If a newer version made a breaking change to it, update this program"
 		);
 		Ok(())
 	}

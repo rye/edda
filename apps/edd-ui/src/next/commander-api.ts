@@ -90,6 +90,8 @@ export interface CommanderProfile {
 	credits_source: Source | null;
 	game_mode: string | null;
 	game_mode_source: Source | null;
+	/** Of that game start: `Loan` or `GameMode`, when it was there but unusable. */
+	unreadable_fields: string[];
 	totals: LifetimeTotals | null;
 	totals_source: Source | null;
 	/** Totals that were there but unusable, such as `trade.market_profits`. */
@@ -104,6 +106,7 @@ export interface CommanderProfile {
 	caveat: string;
 }
 type Totals<Name extends string> = Record<Name, Numeric | null>;
+/** Counts, seconds, light-years or credits. Credits can have a fraction. */
 export interface LifetimeTotals {
 	wealth: Totals<"current_wealth" | "spent_on_ships" | "spent_on_outfitting" | "spent_on_insurance"
 		| "insurance_claims" | "owned_ship_count">;

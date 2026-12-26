@@ -146,7 +146,7 @@ fn game_start() -> Vec<Value> {
 		json!({"event":"Statistics",
 			"Bank_Account":{"Current_Wealth":987_654_321, "Spent_On_Ships":400_000_000, "Spent_On_Outfitting":210_000_000,
 				"Spent_On_Insurance":9_500_000, "Insurance_Claims":6, "Owned_Ship_Count":3},
-			"Combat":{"Bounties_Claimed":120, "Bounty_Hunting_Profit":14_000_000.0, "Combat_Bonds":35, "Combat_Bond_Profits":2_100_000,
+			"Combat":{"Bounties_Claimed":120, "Bounty_Hunting_Profit":14_000_000.5, "Combat_Bonds":35, "Combat_Bond_Profits":2_100_000,
 				"Assassinations":8, "Assassination_Profits":5_000_000, "Highest_Single_Reward":900_000, "Skimmers_Killed":0},
 			"Trading":{"Markets_Traded_With":75, "Market_Profits":310_000_000, "Resources_Traded":48_000, "Average_Profit":1_250_000.5,
 				"Highest_Single_Transaction":21_000_000},

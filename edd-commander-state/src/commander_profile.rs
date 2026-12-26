@@ -6,7 +6,7 @@
 //! so each is as old as that start. Later events are never added to the credits:
 //! the journal doesn't state every payment.
 //!
-//! The player ID in these events is never kept.
+//! This state never keeps the player ID in these events. The stored journal has it.
 #[cfg(test)]
 mod tests;
 
@@ -38,19 +38,22 @@ pub struct Credits {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Total {
-	/// A count, credits or seconds.
 	Whole(u64),
-	/// A distance or an average.
+	/// An amount with a fraction. The game writes some credits this way, such as
+	/// `Bounty_Hunting_Profit`.
 	Decimal(f64),
 }
 
 /// How a total is written in `Statistics`.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
-	Whole,
-	Decimal,
+	/// How many, or whole seconds. A fraction is unusable.
+	Count,
+	/// Credits or a distance. The journal documentation doesn't say which of
+	/// them can have a fraction, so each can.
+	Amount,
 }
-use Kind::{Decimal, Whole};
+use Kind::{Amount, Count};
 
 /// A total: its name here, its section and name in `Statistics`, and its kind.
 type Field = (&'static str, &'static str, &'static str, Kind);
@@ -60,78 +63,78 @@ const TOTALS: &[(&str, &[Field])] = &[
 	(
 		"wealth",
 		&[
-			("current_wealth", "Bank_Account", "Current_Wealth", Whole),
-			("spent_on_ships", "Bank_Account", "Spent_On_Ships", Whole),
+			("current_wealth", "Bank_Account", "Current_Wealth", Amount),
+			("spent_on_ships", "Bank_Account", "Spent_On_Ships", Amount),
 			(
 				"spent_on_outfitting",
 				"Bank_Account",
 				"Spent_On_Outfitting",
-				Whole,
+				Amount,
 			),
 			(
 				"spent_on_insurance",
 				"Bank_Account",
 				"Spent_On_Insurance",
-				Whole,
+				Amount,
 			),
 			(
 				"insurance_claims",
 				"Bank_Account",
 				"Insurance_Claims",
-				Whole,
+				Count,
 			),
 			(
 				"owned_ship_count",
 				"Bank_Account",
 				"Owned_Ship_Count",
-				Whole,
+				Count,
 			),
 		],
 	),
 	(
 		"exploration",
 		&[
-			("systems_visited", "Exploration", "Systems_Visited", Whole),
+			("systems_visited", "Exploration", "Systems_Visited", Count),
 			(
 				"exploration_profits",
 				"Exploration",
 				"Exploration_Profits",
-				Whole,
+				Amount,
 			),
 			(
 				"planets_scanned_to_level_2",
 				"Exploration",
 				"Planets_Scanned_To_Level_2",
-				Whole,
+				Count,
 			),
 			(
 				"planets_scanned_to_level_3",
 				"Exploration",
 				"Planets_Scanned_To_Level_3",
-				Whole,
+				Count,
 			),
-			("efficient_scans", "Exploration", "Efficient_Scans", Whole),
-			("highest_payout", "Exploration", "Highest_Payout", Whole),
+			("efficient_scans", "Exploration", "Efficient_Scans", Count),
+			("highest_payout", "Exploration", "Highest_Payout", Amount),
 			(
 				"hyperspace_distance_ly",
 				"Exploration",
 				"Total_Hyperspace_Distance",
-				Decimal,
+				Amount,
 			),
 			(
 				"hyperspace_jumps",
 				"Exploration",
 				"Total_Hyperspace_Jumps",
-				Whole,
+				Count,
 			),
 			(
 				"greatest_distance_from_start_ly",
 				"Exploration",
 				"Greatest_Distance_From_Start",
-				Decimal,
+				Amount,
 			),
-			("planet_footfalls", "Exploration", "Planet_Footfalls", Whole),
-			("first_footfalls", "Exploration", "First_Footfalls", Whole),
+			("planet_footfalls", "Exploration", "Planet_Footfalls", Count),
+			("first_footfalls", "Exploration", "First_Footfalls", Count),
 		],
 	),
 	(
@@ -141,63 +144,63 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"markets_traded_with",
 				"Trading",
 				"Markets_Traded_With",
-				Whole,
+				Count,
 			),
-			("market_profits", "Trading", "Market_Profits", Whole),
-			("resources_traded", "Trading", "Resources_Traded", Whole),
-			("average_profit", "Trading", "Average_Profit", Decimal),
+			("market_profits", "Trading", "Market_Profits", Amount),
+			("resources_traded", "Trading", "Resources_Traded", Count),
+			("average_profit", "Trading", "Average_Profit", Amount),
 			(
 				"highest_single_transaction",
 				"Trading",
 				"Highest_Single_Transaction",
-				Whole,
+				Amount,
 			),
 		],
 	),
 	(
 		"mining",
 		&[
-			("mining_profits", "Mining", "Mining_Profits", Whole),
-			("quantity_mined", "Mining", "Quantity_Mined", Whole),
+			("mining_profits", "Mining", "Mining_Profits", Amount),
+			("quantity_mined", "Mining", "Quantity_Mined", Count),
 			(
 				"materials_collected",
 				"Mining",
 				"Materials_Collected",
-				Whole,
+				Count,
 			),
 		],
 	),
 	(
 		"combat",
 		&[
-			("bounties_claimed", "Combat", "Bounties_Claimed", Whole),
+			("bounties_claimed", "Combat", "Bounties_Claimed", Count),
 			(
 				"bounty_hunting_profit",
 				"Combat",
 				"Bounty_Hunting_Profit",
-				Whole,
+				Amount,
 			),
-			("combat_bonds", "Combat", "Combat_Bonds", Whole),
+			("combat_bonds", "Combat", "Combat_Bonds", Count),
 			(
 				"combat_bond_profits",
 				"Combat",
 				"Combat_Bond_Profits",
-				Whole,
+				Amount,
 			),
-			("assassinations", "Combat", "Assassinations", Whole),
+			("assassinations", "Combat", "Assassinations", Count),
 			(
 				"assassination_profits",
 				"Combat",
 				"Assassination_Profits",
-				Whole,
+				Amount,
 			),
 			(
 				"highest_single_reward",
 				"Combat",
 				"Highest_Single_Reward",
-				Whole,
+				Amount,
 			),
-			("skimmers_killed", "Combat", "Skimmers_Killed", Whole),
+			("skimmers_killed", "Combat", "Skimmers_Killed", Count),
 		],
 	),
 	(
@@ -207,41 +210,41 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"organic_genus_encountered",
 				"Exobiology",
 				"Organic_Genus_Encountered",
-				Whole,
+				Count,
 			),
 			(
 				"organic_species_encountered",
 				"Exobiology",
 				"Organic_Species_Encountered",
-				Whole,
+				Count,
 			),
 			(
 				"organic_variant_encountered",
 				"Exobiology",
 				"Organic_Variant_Encountered",
-				Whole,
+				Count,
 			),
-			("organic_data", "Exobiology", "Organic_Data", Whole),
+			("organic_data", "Exobiology", "Organic_Data", Count),
 			(
 				"organic_data_profits",
 				"Exobiology",
 				"Organic_Data_Profits",
-				Whole,
+				Amount,
 			),
-			("first_logged", "Exobiology", "First_Logged", Whole),
+			("first_logged", "Exobiology", "First_Logged", Count),
 			(
 				"first_logged_profits",
 				"Exobiology",
 				"First_Logged_Profits",
-				Whole,
+				Amount,
 			),
-			("organic_systems", "Exobiology", "Organic_Systems", Whole),
-			("organic_planets", "Exobiology", "Organic_Planets", Whole),
+			("organic_systems", "Exobiology", "Organic_Systems", Count),
+			("organic_planets", "Exobiology", "Organic_Planets", Count),
 		],
 	),
 	(
 		"time",
-		&[("played_seconds", "Exploration", "Time_Played", Whole)],
+		&[("played_seconds", "Exploration", "Time_Played", Count)],
 	),
 ];
 
@@ -283,12 +286,15 @@ impl Statistics {
 
 impl Kind {
 	fn read(self, value: &Value) -> Option<Total> {
+		let whole = credits(value).map(Total::Whole);
 		match self {
-			Whole => credits(value).map(Total::Whole),
-			Decimal => value
-				.as_f64()
-				.filter(|total| total.is_finite() && *total >= 0.0)
-				.map(Total::Decimal),
+			Count => whole,
+			Amount => whole.or_else(|| {
+				value
+					.as_f64()
+					.filter(|total| total.is_finite() && *total >= 0.0)
+					.map(Total::Decimal)
+			}),
 		}
 	}
 }
@@ -303,6 +309,8 @@ pub struct Profile {
 	credits: Stated<Credits>,
 	/// The value is `None` when the last `LoadGame` left it out.
 	mode: Stated<Option<String>>,
+	/// The optional fields of the last `LoadGame` whose value was unusable.
+	unreadable_fields: Vec<&'static str>,
 	statistics: Stated<Statistics>,
 	/// The latest record that may have held a fact which is missing here.
 	missed: Option<u64>,
@@ -350,17 +358,17 @@ impl Profile {
 	fn load(&mut self, event: &Value, source: &Source) -> Option<()> {
 		let name = label(event, "Commander")?;
 		let balance = credits(&event["Credits"])?;
-		// Absent is unknown. Present and unusable is malformed.
-		let loan = match &event["Loan"] {
-			Value::Null => None,
-			loan => Some(credits(loan)?),
-		};
-		let mode = match &event["GameMode"] {
-			Value::Null => None,
-			_ => Some(label(event, "GameMode")?),
-		};
+		let loan = credits(&event["Loan"]);
+		let mode = label(event, "GameMode");
+		let unusable = |key: &str, known: bool| !known && !event[key].is_null();
 		self.set_name(name, source.clone());
 		self.credits = Some((Credits { balance, loan }, source.clone()));
+		// One unusable optional field leaves the others good.
+		self.unreadable_fields = [("Loan", loan.is_some()), ("GameMode", mode.is_some())]
+			.into_iter()
+			.filter(|&(key, known)| unusable(key, known))
+			.map(|(key, _)| key)
+			.collect();
 		self.mode = Some((mode, source.clone()));
 		Some(())
 	}
@@ -374,6 +382,7 @@ impl Profile {
 		{
 			self.credits = None;
 			self.mode = None;
+			self.unreadable_fields.clear();
 			self.statistics = None;
 		}
 		self.name = Some((name, source));
@@ -409,6 +418,13 @@ impl Profile {
 	#[must_use]
 	pub fn game_mode_source(&self) -> Option<&Source> {
 		source(&self.mode)
+	}
+
+	/// Fields of the last `LoadGame`, by the game's name, whose value was there
+	/// but unusable. They are `None`.
+	#[must_use]
+	pub fn unreadable_fields(&self) -> &[&'static str] {
+		&self.unreadable_fields
 	}
 
 	#[must_use]

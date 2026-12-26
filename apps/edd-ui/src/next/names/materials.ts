@@ -16,12 +16,26 @@
  *   https://github.com/taleden/EDSY/blob/master/eddb.js
  *   https://github.com/msarilar/EDEngineer/blob/master/EDEngineer/Resources/Data/entryData.json
  *
- * Where they disagree:
+ * Where they disagree on a grade or category:
  * - `tg_shipflightdata` is grade 3 in FDevIDs, EDSY and EDEngineer, 4 in EDDI.
+ * - `tg_interdictiondata` is grade 3 in the wiki and EDDI. EDEngineer calls it
+ *   very rare, grade 5, but gives the cap of grade 3.
  * - `tg_shutdowndata` is encoded in the wiki and EDEngineer, manufactured in
- *   EDDI. It is grade 3 in the wiki and EDDI; EDEngineer gives a cap of 300,
- *   which would be grade 1.
+ *   EDDI. It is grade 3 in the wiki and EDDI. EDEngineer calls it rare, grade 4,
+ *   and gives a cap of 300, which would be grade 1.
  * - `tg_structuraldata02` is only in EDDI, so its grade is left unknown.
+ * - EDEngineer gives most Guardian data and blueprints another rarity than
+ *   FDevIDs and EDDI, which agree: the obelisk data except
+ *   `ancientlanguagedata`, `guardian_moduleblueprint` and
+ *   `guardian_weaponblueprint`.
+ *
+ * Where they disagree on a name, FDevIDs is used:
+ * - EDDI adds a word in brackets to the obelisk data and "Thargoid" to
+ *   `tg_biomechanicalconduits`, `tg_propulsionelement`, `tg_weaponparts` and
+ *   `tg_wreckagecomponents`, leaves "Segment" out of the Guardian blueprints and
+ *   says "Technology" in `unknowntechnologycomponents`.
+ * - EDEngineer says "Guardian Wreckage Components" and "Ship System Data".
+ * - Both say "Emission" in `compactemissionsdata`.
  *
  * The names are the game's own, including its British spelling.
  */

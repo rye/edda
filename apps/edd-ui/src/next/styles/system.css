@@ -3,7 +3,7 @@
 .system-search-field { position: relative; }
 .system-search-field input {
 	width: 100%; padding: .55rem 2.35rem .55rem .85rem; border-radius: .6rem;
-	background: var(--panel); border-color: var(--line); color: inherit;
+	background: var(--panel); border-color: var(--line-strong); color: inherit;
 }
 .system-search-field kbd {
 	position: absolute; inset-inline-end: .55rem; top: 50%; transform: translateY(-50%);

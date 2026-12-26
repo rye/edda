@@ -1,12 +1,17 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect } from "react";
 import { sessionContext } from "../access";
 import { Icon } from "../ui/icon";
+import { useScrollingRow } from "../ui/row";
 import styles from "./backend-view.module.css";
 import { sections } from "./sections";
 
 export function BackendView() {
 	const { canMaintain } = useContext(sessionContext);
+	const client = useQueryClient();
+	// Whoever comes here may have been made an administrator since the page loaded, or no longer be one.
+	useEffect(() => void client.refetchQueries({ queryKey: ["account"], type: "active" }), [client]);
 	// The server refuses these reports to others, so nothing below may ask for them.
 	return canMaintain === false ? <AdministratorsOnly /> : <Maintenance />;
 }
@@ -22,15 +27,9 @@ function Maintenance() {
 	const { section: id } = useParams({ strict: false }) as { section?: string };
 	const section = sections.find(section => section.id === id);
 	const Component = section?.component;
-	const nav = useRef<HTMLElement>(null);
-	// On a phone the sections are one row that scrolls, and the open one may be past its end.
-	useEffect(() => {
-		const row = nav.current;
-		const open = row?.querySelector<HTMLElement>("[aria-current=page]");
-		if (row && open) row.scrollLeft = open.offsetLeft - row.offsetLeft - 16;
-	}, [id]);
+	const row = useScrollingRow(id);
 	return <div className={styles.layout}>
-		<nav ref={nav} className={styles.nav} aria-label="Maintenance sections">
+		<nav {...row} className={styles.nav} aria-label="Maintenance sections">
 			{sections.map(({ id, label }) => <Link key={id} to="/backend/$section" params={{ section: id }}
 				activeOptions={{ includeSearch: false }}>{label}</Link>)}
 		</nav>

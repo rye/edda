@@ -4,9 +4,10 @@
 	display: inline-flex; align-items: center; gap: .5rem; min-height: 2rem; padding: .25rem .75rem; border-radius: 99rem;
 	background: none; border-color: var(--line); color: var(--soft); font-size: .875rem;
 }
-.legend button::before { content: ""; width: .9rem; height: .2rem; border-radius: 1px; background: var(--series); }
+.legend button::before { content: ""; width: .9rem; height: .2rem; border-radius: 1px; background: var(--swatch); }
 .legend button[aria-pressed=false] { color: var(--muted); border-style: dashed; }
 .legend button[aria-pressed=false]::before { background: var(--line-strong); }
+.nothing { display: grid; align-content: center; background: var(--sunken); border: 1px dashed var(--line); border-radius: var(--radius); }
 .legend button[aria-pressed=true] { background: none; border-color: var(--line-strong); color: var(--text); }
 .plot { position: relative; min-width: 0; }
 /* The library sets these with an inline style, which the content security policy blocks. */
@@ -20,6 +21,6 @@
 .tip { display: grid; gap: .3rem; min-width: 9rem; font: 500 .8125rem/1.4 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
 .tip strong { color: var(--soft); font-weight: 600; }
 .tip span { display: grid; grid-template-columns: .7rem 1fr auto; align-items: center; gap: .45rem; }
-.tip i { height: .2rem; background: var(--series); }
+.tip i { height: .2rem; background: var(--swatch); }
 .values { max-height: 20rem; overflow: auto; margin-top: .6rem; }
 .chart summary { font-size: .875rem; }

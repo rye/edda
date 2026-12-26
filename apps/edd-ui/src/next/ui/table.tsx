@@ -1,7 +1,7 @@
 import { createSortedRowModel, rowSortingFeature, tableFeatures, useTable, type ColumnDef, type RowData } from "@tanstack/react-table";
 import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "./button";
-import { classes } from "./classes";
+import { classes, isUnknown } from "./classes";
 import { Icon } from "./icon";
 import { Empty } from "./states";
 import styles from "./table.module.css";
@@ -41,7 +41,7 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 }) {
 	const [shown, setShown] = useState(limit);
 	const definitions = useMemo(() => columns.map(({ id, value, descending }): ColumnDef<typeof features, Row> => ({
-		id, accessorFn: row => value?.(row) ?? undefined, enableSorting: value !== undefined, sortDescFirst: descending ?? false,
+		id, accessorFn: row => { const known = value?.(row); return isUnknown(known) ? undefined : known; }, enableSorting: value !== undefined, sortDescFirst: descending ?? false,
 		sortFn: (a, b, id) => compare(a.getValue(id), b.getValue(id)), sortUndefined: "last",
 	})), [columns]);
 	const table = useTable({
@@ -51,7 +51,17 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 	if (!rows.length) return empty ?? <Empty title="Nothing here yet" />;
 	const [headers] = table.getHeaderGroups();
 	const sorted = table.getRowModel().rows;
+	const sorting = table.state.sorting[0] as { id: string; desc: boolean } | undefined;
 	return <>
+		{/* Cards have no header, so this sorts them. */}
+		{narrow === "cards" && rows.length > 1 && columns.some(({ value }) => value) && <div className={styles.order}>
+			<label>Sort by <select value={sorting?.id ?? ""} onChange={({ target }) =>
+				table.setSorting([{ id: target.value, desc: columns.find(({ id }) => id === target.value)?.descending ?? false }])}>
+				{!sorting && <option value="" disabled>Choose…</option>}
+				{columns.filter(({ value }) => value).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+			</select></label>
+			{sorting && <Button onClick={() => table.setSorting([{ ...sorting, desc: !sorting.desc }])}>{sorting.desc ? "Descending" : "Ascending"}</Button>}
+		</div>}
 		<div className={classes(styles.frame, narrow === "cards" && styles.cards)}>
 			<table className={styles.table} aria-label={label}>
 				<thead><tr>{headers.headers.map(({ column }, index) => {
@@ -68,7 +78,7 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 					const Cell = index ? "td" : "th";
 					return <Cell key={column.id} scope={index ? undefined : "row"} aria-label={index ? undefined : column.name?.(row.original)} data-label={column.label}
 						className={classes(column.end && styles.end, column.wrap && styles.wrap)}>
-						{content ?? <span className={styles.unknown}>Unknown</span>}</Cell>;
+						{isUnknown(content) ? <span className={styles.unknown}>Unknown</span> : content}</Cell>;
 				})}</tr>)}</tbody>
 			</table>
 		</div>

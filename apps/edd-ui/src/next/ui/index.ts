@@ -1,6 +1,6 @@
 /** The dashboard's components. Every page is built from these; see "Components" in the README. */
 export { Ago } from "./ago";
-export { Planet, Star, StarField, SystemArt, planetLooks, starColors, type ArtPlanet, type PlanetKind, type StarClass } from "./art";
+export { Planet, Star, StarField, SystemArt, planetLook, planetLooks, starClass, starColors, type ArtPlanet, type PlanetKind, type StarClass } from "./art";
 export { Badge, type Tone } from "./badge";
 export { Banner } from "./banner";
 export { Button, ButtonLink } from "./button";
@@ -14,6 +14,7 @@ export { MaterialGrade, MaterialKind, Rank, careers, materialGrades, materialKin
 export { Medal, medalTiers, type MedalTier } from "./medal";
 export { FillBox, Meter, Ring } from "./meter";
 export { Facts, Grid, Panel, type Fact } from "./panel";
+export { useScrollingRow } from "./row";
 export { Slot, Slots } from "./slot";
 export { Stat, StatStrip } from "./stat";
 export { Empty, ErrorNotice, Loading, Notice } from "./states";

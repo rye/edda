@@ -1,8 +1,20 @@
 //! Capture while storage refuses operations, with injected failures.
-use super::{tests::wire, *};
-use crate::spool::{self, Reader};
-use serde_json::Value;
-use std::collections::HashMap;
+use super::{
+	processor::{DRAIN_LIMIT, FULL_PERCENT},
+	tests::wire,
+	*,
+};
+use crate::{
+	retry::{Gate, Step},
+	spool::{self, Queue, Reader, Record, Usage},
+};
+use serde_json::{Value, json};
+use std::{
+	collections::HashMap,
+	path::{Path, PathBuf},
+	sync::{Arc, Mutex, atomic::AtomicUsize},
+	time::{Instant, SystemTime},
+};
 use tempfile::TempDir;
 
 const TIMEOUT: Duration = Duration::from_secs(60);

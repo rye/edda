@@ -163,6 +163,13 @@ test("debounces system search, drops late replies and selects a keyboard result 
 	});
 });
 
+test("zero cannot be used as a nearby search center", async () => {
+	await dashboard("/galaxy?system=0", async ({ get, waitFor }) => {
+		await waitFor(() => get('[aria-label="System inspector"] .system-facts'));
+		expect(get('[aria-label="System inspector"] a')).toBeNull();
+	}, () => Response.json({ error: "invalid_system_query" }, { status: 400 }));
+});
+
 test("an invalid selected address offers no searches", async () => {
 	await dashboard("/galaxy?system=18446744073709551616", async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"]')?.textContent?.includes("Invalid system address."));

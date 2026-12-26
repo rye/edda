@@ -28,16 +28,16 @@ let window: Window;
 let root: Root | undefined;
 let client: QueryClient;
 let mount: HTMLDivElement;
-let reads: Set<string>;
 /** The commander context feed's body, as text so that addresses keep every digit. */
 let context: string | undefined;
+let reads: Set<string>;
 let previous: Record<string, PropertyDescriptor | undefined>;
 
 beforeEach(() => {
 	window = new Window({ url: "http://fixture.test" });
 	window.HTMLCanvasElement.prototype.getContext = () => null;
-	reads = new Set();
 	context = undefined;
+	reads = new Set();
 	const fixture = feedFixtures();
 	const globals = {
 		window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {},

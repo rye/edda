@@ -1,11 +1,11 @@
-import { useContext, useState } from "react";
+import { memo, useContext, useState } from "react";
 import { sessionContext } from "../access";
-import { duration } from "../eddn-health";
+import { duration, RESUME_WAIT_MS } from "../eddn-health";
 import { bytes, number, statusLabel, time, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint } from "../feeds";
 import { FeedStatus, Metrics } from "../shared";
 import { Alerts } from "./alerts";
-import { moment } from "./eddn-health";
-import { isHandling, spanshAlerts, stateLabel, tierLabel } from "./maintenance";
+import { moment, useClock } from "./eddn-health";
+import { busyNote, isBusy, isHandling, reviewSpansh, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
 import { TimingLink } from "./timing";
 
 const byName = (a: string, b: string) => a.localeCompare(b);
@@ -70,7 +70,8 @@ function savedFinished() {
 	}
 }
 
-function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
+/** Kept from rendering at each tick of the clock that the report above it needs. */
+const Imports = memo(function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 	const key = (item: ImportProgress) => JSON.stringify([item.root, item.scope_hash, item.source]);
 	const all = [...(data?.imports ?? [])].sort((a, b) => byName(key(a), key(b)));
 	const finished = all.filter(item => !isActive(item));
@@ -100,18 +101,28 @@ function Imports({ data, status }: { data?: ImportFeed; status?: string }) {
 			{!rows.length && !local?.imports.length && <p className="empty">{finished.length ? "No recently active imports" : "No import samples"}</p>}
 		</div>
 	</section>;
-}
+});
 
 const baselineLabels: Record<string, string> = {
 	anchored: "Connected to a baseline", "baseline incomplete": "Baseline incomplete", unanchored: "No baseline",
 };
 
-function Maintenance({ data, imports }: { data: NonNullable<ImportFeed["maintenance"]>; imports: ImportFeed }) {
-	const chain = data.chain_state?.chain;
-	const update = isHandling(data) ? "Current update" : "Last update";
+function Maintenance({ linked, ...input }: SpanshInput & { linked?: boolean }) {
+	const { checking, alerts } = reviewSpansh(input);
+	const data = input.imports?.maintenance;
 	return <section className="panel" aria-labelledby="maintenance-heading">
 		<h2 id="maintenance-heading">Spansh maintenance</h2>
-		<Alerts alerts={spanshAlerts(imports, Date.now())} />
+		{checking && <p role="status">Checking…</p>}
+		<Alerts alerts={alerts} linked={linked} here="backfill" />
+		{data && <Report data={data} />}
+	</section>;
+}
+
+function Report({ data }: { data: NonNullable<ImportFeed["maintenance"]> }) {
+	const chain = data.chain_state?.chain;
+	const update = isHandling(data) ? "Current update" : "Last update";
+	return <>
+		{isBusy(data) && <p className="caption">{busyNote}</p>}
 		<Metrics values={[
 			["State at last report", stateLabel(data)], ["Next check", moment(data.next_poll)],
 			["Covered until", moment(chain?.covered_until)],
@@ -123,20 +134,22 @@ function Maintenance({ data, imports }: { data: NonNullable<ImportFeed["maintena
 			<summary>Details</summary>
 			<Metrics values={[["Version tag (ETag)", data.etag ?? "—"], ["Lease holder", data.lease_holder ?? "—"]]} />
 		</details>
-	</section>;
+	</>;
 }
 
 export function BackfillSection() {
 	const imports = useFeed<ImportFeed>("imports", useContext(sessionContext));
+	const { now, resumed } = useClock();
 	return <>
 		<TimingLink />
-		<BackfillView imports={imports.data} importStatus={imports.status} />
+		<BackfillView imports={imports.data} importStatus={imports.status} now={now} resumed={now - resumed < RESUME_WAIT_MS} linked />
 	</>;
 }
 
-export function BackfillView({ imports, importStatus }: { imports?: ImportFeed; importStatus?: string }) {
+/** `linked` needs a router. */
+export function BackfillView({ now = Date.now(), ...input }: Partial<SpanshInput> & { linked?: boolean }) {
 	return <div className="backfill">
-		{imports?.maintenance && <Maintenance data={imports.maintenance} imports={imports} />}
-		<Imports data={imports} status={importStatus} />
+		<Maintenance {...input} now={now} />
+		<Imports data={input.imports} status={input.importStatus} />
 	</div>;
 }

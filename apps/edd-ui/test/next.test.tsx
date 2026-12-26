@@ -22,7 +22,7 @@ test("Backfill renders the scheduled maintenance status", async () => {
 		},
 	}} />);
 	for (const field of ["Spansh maintenance", "Monthly", "fixture-holder", "Broken", "Fixture error", "132 B", "2020-12-12 10:39:29 UTC",
-		"eddington galaxy --root &lt;sync-root&gt; maintain --rebootstrap month --once"]) {
+		"eddington galaxy --root &quot;$SYNC_ROOT&quot; maintain --rebootstrap month --once"]) {
 		expect(html).toContain(field);
 	}
 });

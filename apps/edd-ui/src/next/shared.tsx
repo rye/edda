@@ -3,7 +3,9 @@ import { statusLabel, time, type Feed } from "./feeds";
 
 export function FeedStatus({ data, status }: { data?: Feed; status?: string }) {
 	const sampled = data?.sampled_at_unix;
-	const stale = sampled != null && (Date.now() / 1000 - Number(sampled) > 30
+	// When the response arrived is on this browser's clock. The sample time may be on another.
+	const since = data?.received_at_ms ?? Number(sampled) * 1000;
+	const stale = sampled != null && (Date.now() - since > 30_000
 		|| (Boolean(status) && data?.status === "available"));
 	const state = status ?? (data ? statusLabel(data.status) : "Loading…");
 	const note = stale ? `${state} · stale` : state;

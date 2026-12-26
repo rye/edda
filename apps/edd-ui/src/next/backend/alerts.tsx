@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { levelLabels, type Alert, type Command } from "./maintenance";
+import { levelLabels, type Alert, type AlertLink, type Command } from "./maintenance";
 
 /** A command to run elsewhere. This page only copies it. */
 function CommandText({ command: { steps, text, after = [] } }: { command: Command }) {
@@ -21,15 +21,20 @@ function CommandText({ command: { steps, text, after = [] } }: { command: Comman
 	</>;
 }
 
-const sectionLinks = { ingest: "Inspect EDDN messages", backfill: "View imports and schedule" };
+const targets: Record<AlertLink, { to: string; label: string }> = {
+	rejections: { to: "/backend/ingest", label: "See why messages were rejected" },
+	ingest: { to: "/backend/ingest", label: "Inspect EDDN messages" },
+	backfill: { to: "/backend/backfill", label: "View imports and schedule" },
+	coverage: { to: "/galaxy", label: "Inspect the coverage timeline" },
+};
 
-/** `linked` adds a link to the section that explains each alert. */
-export function Alerts({ alerts, linked }: { alerts: Alert[]; linked?: boolean }) {
+/** `linked` adds links to what explains each alert, except `here`, the page that shows them. It needs a router. */
+export function Alerts({ alerts, linked, here }: { alerts: Alert[]; linked?: boolean; here?: AlertLink }) {
 	if (!alerts.length) return null;
-	return <ul className="alerts">{alerts.map(({ id, level, title, details, command, section }) => <li key={id} data-level={level}>
+	return <ul className="alerts">{alerts.map(({ id, level, title, details, command, links }) => <li key={id} data-level={level}>
 		<h3><span className="alert-level">{levelLabels[level]}</span> {title}</h3>
 		{details.map(detail => <p key={detail}>{detail}</p>)}
 		{command && <CommandText command={command} />}
-		{linked && <Link to="/backend/$section" params={{ section }}>{sectionLinks[section]}</Link>}
+		{linked && links.filter(id => id !== here).map(id => <Link key={id} to={targets[id].to}>{targets[id].label}</Link>)}
 	</li>)}</ul>;
 }

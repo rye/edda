@@ -106,13 +106,26 @@ installed app can still open a cached legacy shell while offline.
 `/backend/status` lists what needs attention first, the most pressing at the top.
 **Urgent** is a feed that is not capturing or a broken Spansh chain. **Warning**
 covers a feed that falls behind, further warnings on a healthy feed, rejected
-messages that are still kept, coverage gaps nobody accepted, a failed check, and
-a schedule that is stopped or more than 10 minutes overdue. **Unknown** names
-what cannot be checked, so a missing or old report never reads as a clean one.
+messages that are still kept, coverage gaps nobody accepted, a failed check,
+failed archive recovery, and a schedule that is stopped or was more than 10
+minutes overdue when the server read its status. **Unknown** names what cannot be
+checked, so a missing or old report never reads as a clean one. A report is old
+30 seconds after this browser last received it, whatever the server's clock says.
+A page that was hidden shows **Checking…** for up to 10 seconds first.
 
-Where a command helps, the page shows its text with a copy button and says which
-host to run it on. It never runs one. The Spansh report does not name its
-host, so the recovery steps for a broken chain leave the host and the sync root to fill in.
+Rejected messages link to [EDDN ingest](#eddn-health). A broken chain shows the
+estimated gap and links to the coverage timeline, and a chain without any
+imported data is shown as having no starting point. While the worker is in the
+middle of a cycle, the last error is from before its current step. A broken chain
+is then a warning without recovery steps, because the cycle may still change it.
+The status has no time of its own, so the page also says that it cannot confirm
+that a busy worker is still running.
+
+Otherwise a broken chain comes with a recovery command to copy. The page never
+runs it. It is one of two fixed templates, for a first import or a
+re-bootstrap, and never text from the report. Set `SYNC_ROOT` to the worker's
+root, and add the worker's database and resource options. The report does not name
+the worker's host.
 
 ### EDDN health
 
@@ -305,8 +318,9 @@ phase's family.
 ### Backfill
 
 Backfill opens with the last report of scheduled Spansh maintenance and any
-[alerts](#maintenance-status) about it. Unless the worker is downloading,
-holding or importing a dump, the dump shown is the last one it handled.
+[alerts](#maintenance-status) about it, also when that report is missing or old.
+Unless the worker is downloading, holding or importing a file, the update shown is
+the last one it handled. During archive recovery that is an **EDDN archive**.
 
 Below it are the `active` imports, shown as **Recently active** because the feed
 also counts one for 30 minutes after its last sample. Complete, superseded and stopped

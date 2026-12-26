@@ -7,7 +7,7 @@ import { bytes, number, statusLabel, useFeed, type ImportFeed } from "../feeds";
 import { FeedStatus } from "../shared";
 import { Alerts } from "./alerts";
 import { moment, useEddnHealth } from "./eddn-health";
-import { isHandling, review, stateLabel, tierLabel } from "./maintenance";
+import { busyNote, isBusy, isHandling, review, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
 
 export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: string }) {
 	const maintenance = data?.maintenance;
@@ -17,6 +17,7 @@ export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: st
 		<FeedStatus data={data} status={status} />
 		{maintenance ? <>
 			<p><strong>{stateLabel(maintenance)}</strong> · as last reported</p>
+			{isBusy(maintenance) && <p className="caption">{busyNote}</p>}
 			{maintenance.tier && <p>{isHandling(maintenance) ? "Current" : "Last"} update · {tierLabel(maintenance.tier)}</p>}
 			<p>Next check · {moment(maintenance.next_poll)}</p>
 			<p>Covered until · {moment(chain?.chain?.covered_until)}</p>
@@ -36,10 +37,9 @@ export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: st
 	</>;
 }
 
-export function OverviewView({ result, imports, importStatus, now }: {
-	result: Assessment; imports?: ImportFeed; importStatus?: string; now: number;
-}) {
-	const { headline, pending, alerts } = review({ result, imports, importStatus, now });
+export function OverviewView({ result, ...spansh }: { result: Assessment } & SpanshInput) {
+	const { headline, pending, alerts } = review({ result, ...spansh });
+	const { imports, importStatus } = spansh;
 	const { backlog, checking, stale } = result;
 	const held = readOutcomes(result.worker?.outcomes).outcomes?.held;
 	return <div className="maintenance-grid">
@@ -76,7 +76,7 @@ export function OverviewView({ result, imports, importStatus, now }: {
 }
 
 export function Overview() {
-	const { result } = useEddnHealth();
+	const { result, now, resumed } = useEddnHealth();
 	const imports = useFeed<ImportFeed>("imports", useContext(sessionContext));
-	return <OverviewView result={result} imports={imports.data} importStatus={imports.status} now={Date.now()} />;
+	return <OverviewView result={result} imports={imports.data} importStatus={imports.status} now={now} resumed={resumed} />;
 }

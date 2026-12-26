@@ -156,7 +156,7 @@ export function HealthCard({ result, capture, retrying, captureAge }: {
  * The browser clock, each second while the page is visible. `resumed` is when it
  * last started again after a pause, such as a hidden tab or a sleeping computer.
  */
-function useClock() {
+export function useClock() {
 	const [clock, setClock] = useState(() => ({ now: Date.now(), resumed: 0 }));
 	useEffect(() => {
 		const tick = () => {
@@ -184,10 +184,11 @@ export function useEddnHealth() {
 	const credentials = useContext(sessionContext);
 	const { data, status } = useFeed<EddnStatusFeed>("eddn-status", credentials);
 	const { capture, receivedAt, retrying } = useCaptureStatus(credentials);
-	const { now, resumed } = useClock();
+	const { now, resumed: resumedAt } = useClock();
+	const resumed = now - resumedAt < RESUME_WAIT_MS;
 	// Safe during render: repeating a sample changes nothing.
-	const result = assess(observe(data?.workers), { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed: now - resumed < RESUME_WAIT_MS, now });
-	return { result, capture, captureAge: (now - receivedAt) / 1000, retrying };
+	const result = assess(observe(data?.workers), { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed, now });
+	return { result, capture, captureAge: (now - receivedAt) / 1000, retrying, now, resumed };
 }
 
 export function EddnHealth({ children }: { children?: (result: Assessment) => ReactNode }) {

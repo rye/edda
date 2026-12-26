@@ -106,7 +106,7 @@ async fn restricted_importer_and_owner_compute_the_same_pre_tier_proofs() -> Res
 					lease.source_id == source.id(),
 					"fixture selected different source bytes"
 				);
-				ensure!(edd_ingestion::finish(&mut importer, &lease).await?["state"] == "complete");
+				edd_ingestion::finish(&mut importer, &lease).await?;
 				edd_ingestion::mark_source_missing(&mut admin, source.id()).await?;
 			}
 			ensure!(

@@ -515,8 +515,9 @@ async fn bound_pre29_profile_migrates_new_operator_ports_without_breaking_servic
 	let before:Vec<Value>=sqlx::query_scalar("SELECT pg_catalog.jsonb_build_object('oid',p.oid,'owner',p.proowner,'acl',p.proacl) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN('edda_catalog','edda_read','edda_retention','edda_ingestion','edda_cache') ORDER BY p.oid").fetch_all(&mut f.db).await?;
 	verify_bound_configuration(&mut f.db, &f.roles).await?;
 	ensure!(
-		edd_ingestion::resource_reservations(&mut f.db).await?["reservations"]
-			== serde_json::json!([]),
+		edd_ingestion::resource_reservations(&mut f.db)
+			.await?
+			.is_empty(),
 		"pre29 reservation recovery inventory required a new migration"
 	);
 	edd_runtime::migrate(&mut f.db).await?;

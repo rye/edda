@@ -30,14 +30,11 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 		.await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edd_runtime::verify_importer_service(&mut runtime).await?;
-	let paused = edd_ingestion::run_one(&mut runtime, "unconfigured-worker")
-		.await?
-		.into_report();
-	ensure!(
-		paused["resource_paused"] == true
-			&& paused["reason"] == "resource_policy_unconfigured"
-			&& paused["lease_acquired"] == false
-	);
+	let paused = edd_ingestion::run_one(&mut runtime, "unconfigured-worker").await?;
+	ensure!(matches!(
+		paused,
+		edd_ingestion::WorkOutcome::ResourcePaused("resource_policy_unconfigured")
+	));
 	ensure!(
 		edd_ingestion::run_one(&mut runtime, "invalid worker")
 			.await
@@ -208,14 +205,11 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 			.reason
 			== "resource_observation_stale"
 	);
-	let paused = edd_ingestion::run_one(&mut runtime, "stale-worker")
-		.await?
-		.into_report();
-	ensure!(
-		paused["state"] == "idle"
-			&& paused["resource_paused"] == true
-			&& paused["reason"] == "resource_observation_stale"
-	);
+	let paused = edd_ingestion::run_one(&mut runtime, "stale-worker").await?;
+	ensure!(matches!(
+		paused,
+		edd_ingestion::WorkOutcome::ResourcePaused("resource_observation_stale")
+	));
 	edd_ingestion::observe_resources(&mut admin).await?;
 	sqlx::query(
 		"UPDATE edda_ingestion.resource_observation SET pg_started_at=pg_started_at-interval '1 second'",

@@ -1,8 +1,8 @@
 //! Bounded acquisition and renewal, preserving owner-specific deadlines.
 use super::{
 	AtomicBool, Connection, Context, Duration, Instant, Json, Mutex, MutexGuard, Ordering, Path,
-	PathBuf, PgConnection, ResourceAdmission, ResourceGrowth, ResourcePolicy, Result, Row, Value,
-	device, ensure, json, local_resource_identity, observe_resources, release_resources,
+	PathBuf, PgConnection, ResourceAdmission, ResourceGrowth, ResourcePolicy, Result, Row,
+	Serialize, device, ensure, local_resource_identity, observe_resources, release_resources,
 	reserve_resources, resource_admission, tree_bytes,
 };
 /// Acquisition commitment. Dropping/cancellation deliberately keeps the SQL
@@ -506,11 +506,23 @@ pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) ->
 	ensure!(status.allowed, "broad source resource admission refused");
 	Ok(path)
 }
+/// Totals of the registered sources. A system or body counts once for each source
+/// that has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RegisteredSources {
+	pub references: i64,
+	pub declared_stream_bytes: i64,
+	pub source_system_entries: i64,
+	pub source_body_entries: i64,
+}
 /// # Errors
 /// Returns an error if the database cannot report registered source usage.
-pub async fn registered_resource_summary(db: &mut PgConnection) -> Result<Value> {
+pub async fn registered_resource_summary(db: &mut PgConnection) -> Result<RegisteredSources> {
 	let row=sqlx::query("SELECT count(*) AS references,coalesce(sum(bytes),0)::bigint AS stream_bytes,coalesce(sum(cardinality(systems)),0)::bigint AS source_system_entries,coalesce(sum(bodies),0)::bigint AS source_body_entries FROM edda_ingestion.source_reference").fetch_one(db).await?;
-	Ok(
-		json!({"references":row.get::<i64,_>("references"),"declared_stream_bytes":row.get::<i64,_>("stream_bytes"),"source_system_entries":row.get::<i64,_>("source_system_entries"),"source_body_entries":row.get::<i64,_>("source_body_entries"),"entry_counts_are_distinct_identities":false}),
-	)
+	Ok(RegisteredSources {
+		references: row.get("references"),
+		declared_stream_bytes: row.get("stream_bytes"),
+		source_system_entries: row.get("source_system_entries"),
+		source_body_entries: row.get("source_body_entries"),
+	})
 }

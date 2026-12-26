@@ -4,8 +4,8 @@ use anyhow::{Result, ensure};
 use common::{Extract, body};
 use edd_domain::{GameBodyId, SystemAddress};
 use edd_ingestion::{
-	DetailTier, PreparedSource, Request, claim, enqueue, finish, mark_source_missing, migrate,
-	register_prepared_source, retry, run_one, status,
+	DetailTier, Enqueued, PreparedSource, Request, StoppedState, WorkOutcome, claim, enqueue,
+	finish, mark_source_missing, migrate, register_prepared_source, retry, run_one, status,
 };
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
@@ -105,7 +105,7 @@ async fn source_wait_coalescing_concurrent_claims_and_bounded_retries() -> Resul
 	let r = request(&[42], DetailTier::BodyMaterials);
 	let first = enqueue(&mut db, &r).await?;
 	let repeated = enqueue(&mut db, &r).await?;
-	ensure!(first["job_id"] == repeated["job_id"] && repeated["status"] == "coalesced");
+	ensure!(matches!(&repeated, Enqueued::Coalesced { job_id, .. } if job_id == first.job_id()));
 	ensure!(claim(&mut db, "worker-a", 60).await?.is_none());
 	ensure!(
 		status(&mut db, 10).await?["counts"]["waiting_for_source"] == 1,
@@ -149,14 +149,17 @@ async fn source_wait_coalescing_concurrent_claims_and_bounded_retries() -> Resul
 		"stale lease published catalog"
 	);
 	ensure!(
-		retry(&mut db, &next, "temporary_io", false).await?["state"] == "failed",
+		retry(&mut db, &next, "temporary_io", false).await?.state == StoppedState::Failed,
 		"attempt cap not enforced"
 	);
 	finish(&mut db, &b).await?;
 	let mut fresh = request(&[42], DetailTier::BodyMaterials);
 	fresh.required_generation = 1;
 	ensure!(
-		enqueue(&mut db, &fresh).await?["reopened"] == true,
+		matches!(
+			enqueue(&mut db, &fresh).await?,
+			Enqueued::Coalesced { reopened: true, .. }
+		),
 		"new hydration generation did not reopen work"
 	);
 	let leased = claim(&mut db, "worker-d", 60).await?.unwrap();
@@ -193,7 +196,7 @@ async fn transient_interest_does_not_become_permanent_priority() -> Result<()> {
 	let r = request(&[42], DetailTier::BodyMaterials);
 	let a = edd_ingestion::enqueue_interest(&mut db, &r, &key_a, 90, &expiry).await?;
 	let b = edd_ingestion::enqueue_interest(&mut db, &r, &key_b, 30, &expiry).await?;
-	ensure!(a["job_id"] == b["job_id"] && b["priority"] == 90);
+	ensure!(a.job_id == b.job_id && b.priority == 90);
 	edd_ingestion::withdraw_interest(&mut db, &key_a).await?;
 	ensure!(scalar(&mut db, "SELECT priority::bigint FROM edda_ingestion.work").await? == 30);
 	edd_ingestion::withdraw_interest(&mut db, &key_b).await?;
@@ -254,10 +257,7 @@ async fn merge_checkpoint_and_lease_expiry_are_atomic() -> Result<()> {
 	);
 	sqlx::raw_sql("DROP TRIGGER fail_checkpoint ON edda_ingestion.attempt; DROP FUNCTION edda_ingestion.fail_checkpoint();").execute(&mut db).await?;
 	let result = finish(&mut db, &recovered).await?;
-	ensure!(
-		result["state"] == "complete"
-			&& result["checkpoint"]["scanned_bytes"].as_u64().unwrap() > 0
-	);
+	ensure!(result.checkpoint.scanned_bytes > 0);
 	ensure!(scalar(&mut db, "SELECT count(*) FROM edda_catalog.system_catalog").await? == 1);
 	ensure!(
 		finish(&mut db, &recovered).await.is_err(),
@@ -293,10 +293,10 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 		DetailTier::BodyMaterials,
 	] {
 		enqueue(&mut db, &request(&[42], tier)).await?;
-		let result = run_one(&mut db, "worker-a").await?.into_report();
+		let result = run_one(&mut db, "worker-a").await?;
 		ensure!(
-			result["state"] == "complete",
-			"scoped worker failed: {result}"
+			matches!(result, WorkOutcome::Complete(_)),
+			"scoped worker failed: {result:?}"
 		);
 		ensure!(
 			scalar(&mut db, "SELECT count(*) FROM edda_catalog.system_catalog").await? == 1,
@@ -356,10 +356,15 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 	let file = fixture.0.join("systems.jsonl");
 	let original = std::fs::read(&file)?;
 	std::fs::write(&file, b"replaced source bytes\n")?;
-	let result = run_one(&mut db, "worker-a").await?.into_report();
+	let result = run_one(&mut db, "worker-a").await?;
 	ensure!(
-		result["state"] == "waiting_for_source" && result["error_code"] == "source_missing",
-		"replacement not recorded as source wait: {result}"
+		matches!(
+			&result,
+			WorkOutcome::Stopped(work)
+				if work.state == StoppedState::WaitingForSource
+					&& work.error_code == "source_missing"
+		),
+		"replacement not recorded as source wait: {result:?}"
 	);
 	ensure!(
 		scalar(&mut db, "SELECT count(*) FROM edda_catalog.system_catalog").await? == 1,
@@ -373,7 +378,10 @@ async fn scoped_tiers_unknown_freshness_and_replaced_sources() -> Result<()> {
 	.execute(&mut db)
 	.await?;
 	ensure!(
-		run_one(&mut db, "worker-a").await?.into_report()["state"] == "complete",
+		matches!(
+			run_one(&mut db, "worker-a").await?,
+			WorkOutcome::Complete(_)
+		),
 		"source repair did not recover waiting work"
 	);
 	mark_source_missing(&mut db, source.id()).await?;

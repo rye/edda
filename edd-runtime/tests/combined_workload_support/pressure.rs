@@ -26,9 +26,9 @@ async fn expired_lease_maintenance_remains_available_under_resource_pressure() -
 		.await?;
 	let mut req = request(0);
 	req.systems = [SystemAddress::new(100)].into_iter().collect();
-	let job = edd_ingestion::enqueue(&mut admin, &req).await?["job_id"]
-		.as_str()
-		.context("job absent")?
+	let job = edd_ingestion::enqueue(&mut admin, &req)
+		.await?
+		.job_id()
 		.to_owned();
 	let roles = edd_runtime::RoleSet::with_prefix(database.name());
 	let login = format!("{}_expiry_worker", database.name());
@@ -43,10 +43,11 @@ async fn expired_lease_maintenance_remains_available_under_resource_pressure() -
 	resource.policy.max_source_bytes = 1;
 	edd_ingestion::configure_resource_policy(&mut admin, &resource.policy).await?;
 	ensure!(!edd_ingestion::observe_resources(&mut admin).await?.allowed);
-	let paused = edd_ingestion::run_one(&mut runtime, "paused-replacement")
-		.await?
-		.into_report();
-	ensure!(paused["resource_paused"] == true && paused["lease_acquired"] == false);
+	let paused = edd_ingestion::run_one(&mut runtime, "paused-replacement").await?;
+	ensure!(matches!(
+		paused,
+		edd_ingestion::WorkOutcome::ResourcePaused(_)
+	));
 	let state = work(&mut admin, &job).await?;
 	ensure!(
 		state["state"] == "retry_wait"
@@ -111,9 +112,9 @@ async fn run() -> Result<()> {
 	let prepared = PreparedSource::inspect(&source.0)?;
 	let source_id = prepared.id().to_owned();
 	edd_ingestion::register_prepared_source(&mut admin, &prepared).await?;
-	let job = edd_ingestion::enqueue(&mut admin, &request(0)).await?["job_id"]
-		.as_str()
-		.context("job absent")?
+	let job = edd_ingestion::enqueue(&mut admin, &request(0))
+		.await?
+		.job_id()
 		.to_owned();
 	let roles = edd_runtime::RoleSet::with_prefix(database.name());
 	let login = format!("{}_pressure_worker", database.name());
@@ -140,14 +141,11 @@ async fn run() -> Result<()> {
 	// after preflight. Its refusal must roll back both invalidation and claim.
 	sqlx::raw_sql("CREATE FUNCTION edda_ingestion.pressure_race() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ BEGIN UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton; RETURN NEW; END $$; REVOKE ALL ON FUNCTION edda_ingestion.pressure_race() FROM PUBLIC; CREATE TRIGGER a_pressure_race BEFORE UPDATE ON edda_ingestion.work FOR EACH ROW WHEN (NEW.state='leased') EXECUTE FUNCTION edda_ingestion.pressure_race();")
         .execute(&mut admin).await?;
-	let raced = edd_ingestion::run_one(&mut runtime, "race-worker")
-		.await?
-		.into_report();
-	ensure!(
-		raced["state"] == "idle"
-			&& raced["reason"] == "resource_observation_unknown"
-			&& raced["lease_acquired"] == false
-	);
+	let raced = edd_ingestion::run_one(&mut runtime, "race-worker").await?;
+	ensure!(matches!(
+		raced,
+		edd_ingestion::WorkOutcome::ResourcePaused("resource_observation_unknown")
+	));
 	let after: Value = sqlx::query_scalar(
 		"SELECT pg_catalog.to_jsonb(o) FROM edda_ingestion.resource_observation o",
 	)

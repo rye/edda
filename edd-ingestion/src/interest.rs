@@ -2,8 +2,17 @@
 use crate::{Request, lock};
 use anyhow::{Result, ensure};
 use edd_domain::SystemId;
-use serde_json::Value;
-use sqlx::{Connection, PgConnection, Row};
+use serde::Deserialize;
+use sqlx::{Connection, PgConnection, Row, types::Json};
+
+/// The job that an interest was attached to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InterestReceipt {
+	pub job_id: String,
+	pub work_state: String,
+	/// The highest priority of all current demand for the job.
+	pub priority: u32,
+}
 
 /// # Errors
 /// Returns an error if the work request or interest is invalid, or the database refuses the
@@ -14,7 +23,7 @@ pub async fn enqueue_interest(
 	key: &str,
 	priority: u32,
 	valid_until: &str,
-) -> Result<Value> {
+) -> Result<InterestReceipt> {
 	request.validate()?;
 	ensure!(
 		key.len() == 64
@@ -25,7 +34,7 @@ pub async fn enqueue_interest(
 	);
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
-	let result = sqlx::query_scalar(
+	let Json(receipt) = sqlx::query_scalar(
 		"SELECT edda_ingestion.enqueue_interest($1,$2,$3,($4::text)::timestamptz)",
 	)
 	.bind(serde_json::to_value(request)?)
@@ -35,7 +44,7 @@ pub async fn enqueue_interest(
 	.fetch_one(&mut *tx)
 	.await?;
 	tx.commit().await?;
-	Ok(result)
+	Ok(receipt)
 }
 /// # Errors
 /// Returns an error if the database cannot withdraw the interest.

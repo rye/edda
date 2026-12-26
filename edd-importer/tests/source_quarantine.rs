@@ -201,7 +201,7 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 	);
 	let work_status: String =
 		sqlx::query_scalar("SELECT state FROM edda_ingestion.work WHERE id=$1")
-			.bind(fresh["job_id"].as_str().unwrap())
+			.bind(fresh.job_id())
 			.fetch_one(&mut admin)
 			.await?;
 	ensure!(work_status == "waiting_for_source");
@@ -209,8 +209,7 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 	let lease = edd_ingestion::claim(&mut importer, "quarantine-partial", 30)
 		.await?
 		.context("usable partial source did not lease")?;
-	let receipt = edd_ingestion::finish(&mut importer, &lease).await?;
-	ensure!(receipt["state"] == "complete");
+	edd_ingestion::finish(&mut importer, &lease).await?;
 	let checkpoint: Value =
 		sqlx::query_scalar("SELECT receipt FROM edda_ingestion.work WHERE id=$1")
 			.bind(&lease.job_id)

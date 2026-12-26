@@ -234,10 +234,7 @@ async fn source_registry_row_and_byte_caps_reject_new_identity_but_preserve_retr
 async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -> Result<()> {
 	let mut boundary = Boundary::new().await?;
 	let first = edd_ingestion::enqueue(&mut boundary.importer, &request(&[42])).await?;
-	let first_id = first["job_id"]
-		.as_str()
-		.context("job identity missing")?
-		.to_owned();
+	let first_id = first.job_id().to_owned();
 	ensure!(
 		direct_work_insert(&mut boundary.importer, &first_id)
 			.await?
@@ -270,8 +267,10 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 		"wrong work-cap denial: {error:#}"
 	);
 	ensure!(
-		edd_ingestion::enqueue(&mut boundary.importer, &request(&[42])).await?["status"]
-			== "coalesced",
+		matches!(
+			edd_ingestion::enqueue(&mut boundary.importer, &request(&[42])).await?,
+			edd_ingestion::Enqueued::Coalesced { .. }
+		),
 		"at-capacity retry lost existing identity"
 	);
 	sqlx::query("DELETE FROM edda_ingestion.work WHERE id<>$1")
@@ -280,7 +279,7 @@ async fn work_capacity_and_lease_transitions_remain_bounded_under_direct_sql() -
 		.await?;
 	edd_ingestion::enqueue(&mut boundary.importer, &request(&[43])).await?;
 	let third = edd_ingestion::enqueue(&mut boundary.importer, &request(&[44])).await?;
-	let third_id = third["job_id"].as_str().unwrap();
+	let third_id = third.job_id();
 	let a = edd_ingestion::claim(&mut boundary.importer, "bounds-worker-a", 120)
 		.await?
 		.context("first bounded lease missing")?;

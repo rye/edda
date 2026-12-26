@@ -254,7 +254,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		.await?
 		.unwrap();
 	edd_ingestion::finish(&mut db, &lease).await?;
-	let complete_before:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) FROM edda_ingestion.work WHERE id=$1").bind(complete["job_id"].as_str().unwrap()).fetch_one(&mut db).await?;
+	let complete_before:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) FROM edda_ingestion.work WHERE id=$1").bind(complete.job_id()).fetch_one(&mut db).await?;
 	let mut expired_request = request("backup-expired-v1");
 	expired_request.tier = DetailTier::BodyDetails;
 	let expired = edd_ingestion::enqueue(&mut db, &expired_request).await?;
@@ -365,13 +365,13 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 			&& raw_rows(&mut destination).await? == expected_raw
 	);
 	ensure!(raw_rows(&mut destination).await?[4].1 == b"malformed\0journal\n");
-	let complete_after:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) FROM edda_ingestion.work WHERE id=$1").bind(complete["job_id"].as_str().unwrap()).fetch_one(&mut destination).await?;
+	let complete_after:Value=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'state',state,'fence',fence,'receipt',receipt) FROM edda_ingestion.work WHERE id=$1").bind(complete.job_id()).fetch_one(&mut destination).await?;
 	ensure!(
 		complete_after == complete_before,
 		"completed receipt/fence was not preserved"
 	);
 	let recovered = sqlx::query("SELECT state,fence FROM edda_ingestion.work WHERE id=$1")
-		.bind(expired["job_id"].as_str().unwrap())
+		.bind(expired.job_id())
 		.fetch_one(&mut destination)
 		.await?;
 	ensure!(

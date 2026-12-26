@@ -4,18 +4,22 @@ use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection};
 mod source;
 pub use edd_prepared_source::PreparedSource;
-pub use source::{mark_source_missing, register_prepared_source, register_prepared_source_guarded};
+pub use source::{
+	SourceRegistration, mark_source_missing, register_prepared_source,
+	register_prepared_source_guarded,
+};
 pub mod broad;
 pub mod broad_restore;
 mod interest;
 mod resources;
 mod restore;
 pub use resources::{
-	AcquisitionReservation, HostIdentity, Measured, Renewal, ResourceAdmission, ResourceGrowth,
-	ResourcePolicy, begin_acquisition, begin_renewable_acquisition, configure_resource_policy,
-	finish_acquisition, local_resource_identity, observe_resources, registered_resource_summary,
-	release_resources, renew_acquisition, require_measured_source, require_measured_source_file,
-	reserve_resources, resource_admission, resource_reservations, validate_acquisition,
+	AcquisitionReservation, HostIdentity, Measured, RegisteredSources, Renewal, ResourceAdmission,
+	ResourceGrowth, ResourcePolicy, ResourceReservation, begin_acquisition,
+	begin_renewable_acquisition, configure_resource_policy, finish_acquisition,
+	local_resource_identity, observe_resources, registered_resource_summary, release_resources,
+	renew_acquisition, require_measured_source, require_measured_source_file, reserve_resources,
+	resource_admission, resource_reservations, validate_acquisition,
 };
 pub use restore::{SourceReadiness, quiesce_restored_sources, restore_source_readiness};
 pub mod operator;
@@ -23,13 +27,13 @@ mod work;
 mod work_outcome;
 pub use edd_catalog::import::DetailTier;
 pub use interest::{
-	active_lease_systems, enqueue_interest, retain_interest_jobs, withdraw_interest,
-	withdraw_interests, work_states,
+	InterestReceipt, active_lease_systems, enqueue_interest, retain_interest_jobs,
+	withdraw_interest, withdraw_interests, work_states,
 };
 pub use work::{
 	Lease, Request, claim, enqueue, finish, retry, run_one, run_one_with_lease, status,
 };
-pub use work_outcome::WorkOutcome;
+pub use work_outcome::{CompletedWork, Enqueued, StoppedState, StoppedWork, WorkOutcome};
 
 const MIGRATION: &str = include_str!("../../migrations/0008_public_ingestion.sql");
 const INTEREST_MIGRATION: &str = include_str!("../../migrations/0009_ingestion_interests.sql");

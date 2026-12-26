@@ -29,6 +29,9 @@ and `CrimeBountyPayoff` ([details](JOURNAL-EVENT-SUPPORT.md#parser-versions)).
 It needs migration 86 and the same steps. Parser 1 stays the default for new
 generations and filesystem stores.
 
+With [several commanders](COMMANDER-DATABASE.md) in the database, `parser setup` is done
+once and every other step for each commander. They may use different parsers.
+
 ### What a change of parser rebuilds
 
 A generation records one parser version, and its checkpoint holds the state

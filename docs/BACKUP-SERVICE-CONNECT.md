@@ -36,9 +36,12 @@ Add this flag to the existing quiesced `runtime backup` invocation:
 --commander-service-connect-file /private/operator/service-connect.json
 ```
 
+With [several commanders](COMMANDER-DATABASE.md), repeat the flag with one document for
+each commander that needs one. Two documents for one commander are refused.
+
 The CLI verifies operator authority before opening the selected document.
-Library callers set `BackupOptions::service_connect` to a `CommanderServiceConnect`,
-which `CommanderServiceConnect::read` loads from such a file. They must verify
+Library callers put one `CommanderServiceConnect` for each document into
+`BackupOptions::service_connect`; `CommanderServiceConnect::read` loads it from such a file. They must verify
 operator authority before reading it. Without the option, `backup` stays strict.
 
 Opted-in bundles without companion files use manifest format 4 and record `source_service_connect` with

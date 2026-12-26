@@ -12,8 +12,15 @@ use anyhow::{Result, ensure};
 use edd_commander::{CommanderProfile, CommanderRoles};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, Row, types::Json};
+/// They exist only once the database can hold several commanders.
+const SEVERAL: &[&str] = &[
+	"edda_commander.current_commander()",
+	"edda_commander.lock_key(pg_catalog.int4)",
+];
 const INGEST: &[&str] = &[
+	"edda_commander.current_commander()",
+	"edda_commander.lock_key(pg_catalog.int4)",
 	"edda_commander.configuration_status()",
 	"edda_commander.ingest_profile()",
 	"edda_commander.index_artifact(pg_catalog.jsonb,pg_catalog.jsonb)",
@@ -28,7 +35,10 @@ const INGEST: &[&str] = &[
 	"edda_commander.lookup_event_sequences(pg_catalog.jsonb)",
 	"edda_commander.save_checkpoint(pg_catalog.uuid,pg_catalog.numeric,pg_catalog.numeric,pg_catalog.text,pg_catalog.bytea,pg_catalog.jsonb,pg_catalog.int4,pg_catalog.int4)",
 ];
-const READ: &[&str] = &["edda_commander.configuration_status()"];
+const READ: &[&str] = &[
+	"edda_commander.configuration_status()",
+	"edda_commander.current_commander()",
+];
 const LEGACY_INGEST: &[&str] = &[
 	"edda_commander.configuration_status()",
 	"edda_commander.ingest_profile()",
@@ -59,6 +69,16 @@ impl CommanderCapability {
 			READ
 		}
 	}
+	/// The functions of this capability in the present schema.
+	async fn installed_functions(self, db: &mut PgConnection) -> Result<Vec<&'static str>> {
+		let several = edd_commander::several_commanders(db).await?;
+		Ok(self
+			.functions()
+			.iter()
+			.copied()
+			.filter(|function| several || !SEVERAL.contains(function))
+			.collect())
+	}
 	fn view(self) -> &'static str {
 		if matches!(self, Self::Interest) {
 			"active_interest"
@@ -67,7 +87,7 @@ impl CommanderCapability {
 		}
 	}
 }
-async fn operator(db: &mut PgConnection) -> Result<()> {
+pub(crate) async fn operator(db: &mut PgConnection) -> Result<()> {
 	let allowed:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r WHERE r.rolname IN (current_user,session_user)").fetch_one(db).await?;
 	ensure!(
 		allowed,
@@ -127,9 +147,9 @@ async fn audit_capability(
 	.fetch_one(&mut *db)
 	.await?;
 	let required = if matches!(cap, CommanderCapability::Ingest) && !online {
-		LEGACY_INGEST
+		LEGACY_INGEST.to_vec()
 	} else {
-		cap.functions()
+		cap.installed_functions(&mut *db).await?
 	};
 	for function in required {
 		let granted: bool =
@@ -158,6 +178,73 @@ async fn owners(db: &mut PgConnection, roles: &CommanderRoles) -> Result<()> {
 	);
 	Ok(())
 }
+/// The roles that are bound to this profile. Before the database can hold several
+/// commanders, the roles that are bound to its only one.
+async fn bound_roles(
+	db: &mut PgConnection,
+	profile_id: uuid::Uuid,
+) -> Result<Option<CommanderRoles>> {
+	let sql = if edd_commander::several_commanders(&mut *db).await? {
+		"SELECT roles FROM edda_commander.role_binding_all WHERE profile_id=$1::text::uuid"
+	} else if sqlx::query_scalar(
+		"SELECT pg_catalog.to_regclass('edda_commander.role_binding') IS NOT NULL",
+	)
+	.fetch_one(&mut *db)
+	.await?
+	{
+		"SELECT roles FROM edda_commander.role_binding WHERE singleton AND $1::text IS NOT NULL"
+	} else {
+		return Ok(None);
+	};
+	let roles: Option<Json<CommanderRoles>> = sqlx::query_scalar(sql)
+		.bind(profile_id.to_string())
+		.fetch_optional(db)
+		.await?;
+	Ok(roles.map(|Json(roles)| roles))
+}
+/// The roles that are bound to any commander.
+pub(crate) async fn all_bound_roles(db: &mut PgConnection) -> Result<Vec<CommanderRoles>> {
+	let sql = if edd_commander::several_commanders(&mut *db).await? {
+		"SELECT roles FROM edda_commander.role_binding_all"
+	} else {
+		"SELECT roles FROM edda_commander.role_binding"
+	};
+	let roles: Vec<Json<CommanderRoles>> = sqlx::query_scalar(sql).fetch_all(db).await?;
+	Ok(roles.into_iter().map(|Json(roles)| roles).collect())
+}
+/// The owner role that the commanders beside this profile use.
+async fn schema_owner_of_others(
+	db: &mut PgConnection,
+	profile_id: uuid::Uuid,
+) -> Result<Option<String>> {
+	if !edd_commander::several_commanders(&mut *db).await? {
+		return Ok(None);
+	}
+	Ok(sqlx::query_scalar("SELECT roles->>'owner' FROM edda_commander.role_binding_all WHERE profile_id<>$1::text::uuid LIMIT 1")
+		.bind(profile_id.to_string())
+		.fetch_optional(db)
+		.await?)
+}
+/// The roles for this profile when the operator names none: the bound ones, the
+/// standard ones for the first commander, or names made from the first commander's.
+///
+/// # Errors
+/// Returns an error if the database cannot be queried.
+pub async fn default_commander_roles(
+	db: &mut PgConnection,
+	profile_id: uuid::Uuid,
+) -> Result<CommanderRoles> {
+	if !edd_commander::several_commanders(&mut *db).await? {
+		return Ok(CommanderRoles::default());
+	}
+	if let Some(bound) = bound_roles(&mut *db, profile_id).await? {
+		return Ok(bound);
+	}
+	let Json(first): Json<CommanderRoles> = sqlx::query_scalar("SELECT b.roles FROM edda_commander.role_binding_all b JOIN edda_commander.profile_all p ON p.id=b.profile_id ORDER BY p.number LIMIT 1")
+		.fetch_one(db)
+		.await?;
+	Ok(first.for_another(profile_id))
+}
 /// Explicit optional setup. Creates only inert NOLOGIN identities and never
 /// repairs unrelated grants on an existing bound profile.
 ///
@@ -174,28 +261,28 @@ pub async fn configure_commander_profile(
 	let mut tx = metadata_scope(db).await?;
 	let result=async {
   operator(&mut tx).await?;let name:String=sqlx::query_scalar("SELECT current_database()").fetch_one(&mut *tx).await?;ensure!((name.starts_with("edda_") || name.starts_with("edd_"))||(name.starts_with("edda-") || name.starts_with("edd-")),"commander profile requires dedicated Eddington database");
-  let existing_binding:bool=sqlx::query_scalar("SELECT pg_catalog.to_regclass('edda_commander.role_binding') IS NOT NULL").fetch_one(&mut *tx).await?;
-  if existing_binding {
-   let existing:Option<Value>=sqlx::query_scalar("SELECT roles FROM edda_commander.role_binding WHERE singleton").fetch_optional(&mut *tx).await?;
-   if let Some(existing)=existing {
-    ensure!(serde_json::from_value::<CommanderRoles>(existing)?==*roles,"commander capability identities are immutable");
+  edd_commander::ensure_enrollable(&mut tx,profile.profile_id).await?;
+  if let Some(existing)=bound_roles(&mut tx,profile.profile_id).await? {
+    ensure!(existing==*roles,"commander capability identities are immutable");
     owners(&mut tx,roles).await?;
     for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{ensure!(safe_role(&mut tx,cap.role(roles),false,false).await?,"existing commander capability missing");audit_capability(&mut tx,cap.role(roles),cap,roles).await?;}
-   }
   }
   edd_commander::migrate(&mut tx).await?;
-  let old:Option<Value>=sqlx::query_scalar("SELECT roles FROM edda_commander.role_binding WHERE singleton").fetch_optional(&mut *tx).await?;
-  if let Some(old)=old {ensure!(serde_json::from_value::<CommanderRoles>(old)?==*roles,"commander capability identities are immutable");owners(&mut tx,roles).await?;for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{audit_capability(&mut tx,cap.role(roles),cap,roles).await?;}}
+  let shared_owner=schema_owner_of_others(&mut tx,profile.profile_id).await?;
+  ensure!(shared_owner.as_ref().is_none_or(|owner|*owner==roles.owner),"commanders in one database share their owner role; use the owner of the first commander");
+  let old=bound_roles(&mut tx,profile.profile_id).await?;
+  if let Some(old)=old {ensure!(old==*roles,"commander capability identities are immutable");owners(&mut tx,roles).await?;for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{audit_capability(&mut tx,cap.role(roles),cap,roles).await?;}}
   else {
    let old_binding:bool=sqlx::query_scalar("SELECT pg_catalog.to_regclass('edda_runtime.role_binding') IS NOT NULL").fetch_one(&mut *tx).await?;
    if old_binding {let bound:Option<Value>=sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton").fetch_optional(&mut *tx).await?;if let Some(bound)=bound{let prior:crate::RoleSet=serde_json::from_value(bound)?;ensure!(roles.names().iter().all(|name|!prior.names().iter().any(|old|old==name)),"commander roles must not reuse existing public service identities");}}
-   for name in roles.names(){if safe_role(&mut tx,name,name==roles.owner,false).await? {
+   for name in roles.names(){if shared_owner.as_deref()==Some(name) {continue;}
+   if safe_role(&mut tx,name,name==roles.owner,false).await? {
     let inert:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT 1 FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r ON r.oid=d.refobjid WHERE d.refclassid='pg_catalog.pg_authid'::pg_catalog.regclass AND r.rolname=$1) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.roleid OR r.oid=m.member WHERE r.rolname=$1)").bind(name).fetch_one(&mut *tx).await?;ensure!(inert,"new commander binding refuses preexisting effective role capabilities/dependencies");
    }else{sqlx::query(sqlx::AssertSqlSafe(format!("CREATE ROLE {} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",quote(name)?))).execute(&mut *tx).await?;}}
   }
-  edd_commander::configure_profile(&mut tx,profile).await?;own_schema(&mut tx,"edda_commander",&roles.owner).await?;
-  for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{let role=quote(cap.role(roles))?;sqlx::query(sqlx::AssertSqlSafe(format!("GRANT USAGE ON SCHEMA edda_commander TO {role}"))).execute(&mut *tx).await?;sqlx::query(sqlx::AssertSqlSafe(format!("GRANT SELECT ON edda_commander.{} TO {role}",cap.view()))).execute(&mut *tx).await?;function_grants(&mut tx,cap.role(roles),cap.functions()).await?;}
-  sqlx::query("INSERT INTO edda_commander.role_binding(singleton,version,profile_id,roles) VALUES(true,1,$1::text::uuid,$2) ON CONFLICT(singleton) DO NOTHING").bind(profile.profile_id.to_string()).bind(serde_json::to_value(roles)?).execute(&mut *tx).await?;
+  edd_commander::configure_profile(&mut tx,profile).await?;if shared_owner.is_none() {own_schema(&mut tx,"edda_commander",&roles.owner).await?;}
+  for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{let role=quote(cap.role(roles))?;sqlx::query(sqlx::AssertSqlSafe(format!("GRANT USAGE ON SCHEMA edda_commander TO {role}"))).execute(&mut *tx).await?;sqlx::query(sqlx::AssertSqlSafe(format!("GRANT SELECT ON edda_commander.{} TO {role}",cap.view()))).execute(&mut *tx).await?;let functions=cap.installed_functions(&mut tx).await?;function_grants(&mut tx,cap.role(roles),&functions).await?;}
+  sqlx::query("INSERT INTO edda_commander.role_binding(singleton,version,profile_id,roles) VALUES(true,1,$1::text::uuid,$2) ON CONFLICT DO NOTHING").bind(profile.profile_id.to_string()).bind(serde_json::to_value(roles)?).execute(&mut *tx).await?;
   owners(&mut tx,roles).await?;for cap in [CommanderCapability::Ingest,CommanderCapability::Reader,CommanderCapability::Interest]{audit_capability(&mut tx,cap.role(roles),cap,roles).await?;}
   Ok::<_,anyhow::Error>(json!({"status":"commander_profile_configured","profile_id":profile.profile_id,"roles":roles,"login_created":false,"default_api_activated":false}))
  }.await;
@@ -260,9 +347,7 @@ async fn login_context(
 	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781940::pg_catalog.int8)")
 		.execute(&mut *db)
 		.await?;
-	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)")
-		.execute(&mut *db)
-		.await?;
+	edd_commander::lock_commander_metadata(&mut *db).await?;
 	let status = CommanderStatus::read(db).await?;
 	let roles = &status.roles;
 	ensure!(

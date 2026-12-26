@@ -185,6 +185,10 @@ private context mark either pending receipt or reduction lag incomplete. Logical
 record/artifact/byte counters remain finite; these are not physical filesystem
 quotas, free-space/RSS measurements or an adjustable live capacity policy.
 
+[Several commanders](COMMANDER-DATABASE.md) can share the database after an explicit
+upgrade. Both advisory locks are then separate for each commander, and everything above
+applies to each commander alone.
+
 ## Explicit SQL API branch
 
 `eddington ingest-api --commander-sql-config /private/sql-api.json` selects the optional

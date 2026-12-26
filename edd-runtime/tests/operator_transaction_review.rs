@@ -258,6 +258,7 @@ async fn workflow(db: &mut PgConnection, root: &Path, restoring: bool) -> Result
 		restore(
 			db,
 			&RestoreOptions {
+				further: Vec::new(),
 				local,
 				bundle_dir: root.join("absent-bundle"),
 				archive_dir: root.join("restored-output"),
@@ -269,11 +270,12 @@ async fn workflow(db: &mut PgConnection, root: &Path, restoring: bool) -> Result
 		backup(
 			db,
 			&BackupOptions {
+				further: Vec::new(),
 				local,
 				archive_dir: root.join("absent-archive"),
 				output_dir: root.join("backup-output"),
 				limits: BackupLimits::default(),
-				service_connect: None,
+				service_connect: Vec::new(),
 			},
 		)
 		.await?;

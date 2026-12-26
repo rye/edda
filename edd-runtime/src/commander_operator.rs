@@ -5,7 +5,11 @@ use edd_commander::{CommanderProfile, CommanderRoles};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{
+	fs::File,
+	io::Read,
+	path::{Path, PathBuf},
+};
 #[derive(Debug, Subcommand)]
 pub enum Command {
 	Parser {
@@ -22,6 +26,16 @@ pub enum Command {
 		profile_file: PathBuf,
 		#[arg(long)]
 		role_file: Option<PathBuf>,
+	},
+	/// List the commanders in this database.
+	List,
+	/// Let this database hold several commanders. Stop the API and take a verified
+	/// backup first.
+	SetupSeveral {
+		#[arg(long)]
+		archive_dir: PathBuf,
+		#[arg(long)]
+		limits_file: PathBuf,
 	},
 	Audit,
 	/// Enroll one SQL login; authentication and CONNECT remain separately managed.
@@ -96,24 +110,93 @@ fn read<T: DeserializeOwned>(path: PathBuf) -> Result<T> {
 	);
 	Ok(serde_json::from_slice(&bytes)?)
 }
+/// Makes the connection work with the commander that the operator named. A
+/// command that expects a profile or an authority names the commander too.
+async fn choose(db: &mut PgConnection, named: Option<&str>, command: &Command) -> Result<()> {
+	// Authorize before opening any operator document.
+	crate::commander_roles::operator(db).await?;
+	let expected = match command {
+		// It names the commander in its profile.
+		Command::Configure { .. } | Command::List => return Ok(()),
+		Command::AuthorizeLogin {
+			expected_profile_id,
+			..
+		}
+		| Command::AuditLogin {
+			expected_profile_id,
+			..
+		} => Some(uuid::Uuid::parse_str(expected_profile_id)?),
+		Command::RebindPhysical {
+			expected_authority_file,
+			..
+		} => Some(read::<edd_commander::ApiAuthority>(expected_authority_file.clone())?.profile_id),
+		_ => None,
+	};
+	if let (None, Some(profile_id)) = (named, expected) {
+		return edd_commander::use_commander(db, profile_id).await;
+	}
+	edd_commander::choose_commander(db, named).await?;
+	Ok(())
+}
+async fn list(db: &mut PgConnection) -> Result<Value> {
+	Ok(json!({
+		"commanders": edd_commander::enrolled_commanders(db).await?,
+		"several_supported": edd_commander::several_commanders(db).await?,
+	}))
+}
+async fn setup_several(
+	db: &mut PgConnection,
+	archive_dir: &Path,
+	limits_file: PathBuf,
+) -> Result<Value> {
+	crate::audit_commander_profile(db).await?;
+	let limits = read(limits_file)?;
+	let outcome = edd_commander::setup_several_commanders(db, archive_dir, &limits).await?;
+	crate::audit_commander_profile(db).await?;
+	Ok(outcome)
+}
+async fn configure(
+	db: &mut PgConnection,
+	named: Option<&str>,
+	profile_file: PathBuf,
+	role_file: Option<PathBuf>,
+) -> Result<Value> {
+	let profile: CommanderProfile = read(profile_file)?;
+	ensure!(
+		named.is_none_or(|named| named == profile.commander_id.as_str()),
+		"--commander differs from the commander in the profile file"
+	);
+	let roles: CommanderRoles = if let Some(file) = role_file {
+		read(file)?
+	} else {
+		crate::default_commander_roles(db, profile.profile_id).await?
+	};
+	crate::configure_commander_profile(db, &profile, &roles).await
+}
+/// Runs one operation for the commander with the ID `named`. The name can be
+/// left out if the database holds one commander.
+///
 /// # Errors
-/// Returns an error if the selected commander operation rejects its arguments or fails.
-pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
+/// Returns an error if the commander is not clear, or if the selected operation
+/// rejects its arguments or fails.
+pub async fn execute(
+	db: &mut PgConnection,
+	named: Option<&str>,
+	command: Command,
+) -> Result<Value> {
+	choose(db, named, &command).await?;
 	match command {
+		Command::List => list(db).await,
+		Command::SetupSeveral {
+			archive_dir,
+			limits_file,
+		} => setup_several(db, &archive_dir, limits_file).await,
 		Command::Parser { command } => crate::commander_parser::execute(db, command).await,
 		Command::Lifecycle { command } => crate::commander_lifecycle::execute(db, command).await,
 		Command::Configure {
 			profile_file,
 			role_file,
-		} => {
-			let profile: CommanderProfile = read(profile_file)?;
-			let roles: CommanderRoles = if let Some(file) = role_file {
-				read(file)?
-			} else {
-				CommanderRoles::default()
-			};
-			crate::configure_commander_profile(db, &profile, &roles).await
-		}
+		} => configure(db, named, profile_file, role_file).await,
 		Command::Audit => Ok(serde_json::to_value(
 			crate::audit_commander_profile(db).await?,
 		)?),
@@ -202,7 +285,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 /// Returns an error if rebind evidence, authority checks, or the database transaction fail.
 pub async fn rebind_commander_physical(
 	db: &mut PgConnection,
-	path: &std::path::Path,
+	path: &Path,
 	expected: &edd_commander::ApiAuthority,
 	marker: &[u8],
 	limits: &edd_commander::RebindLimits,
@@ -214,7 +297,7 @@ pub async fn rebind_commander_physical(
 /// transaction fail.
 pub async fn rebind_commander_physical_with_hook<F>(
 	db: &mut PgConnection,
-	path: &std::path::Path,
+	path: &Path,
 	expected: &edd_commander::ApiAuthority,
 	marker: &[u8],
 	limits: &edd_commander::RebindLimits,

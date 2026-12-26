@@ -93,7 +93,7 @@ impl CommanderServiceConnect {
 		operator: &str,
 	) -> Result<()> {
 		self.validate()?;
-		let bound = roles::names(public, Some(&commander.roles))?;
+		let bound = roles::names(public, &[&commander.roles])?;
 		ensure!(
 			self.profile_id == commander.profile.profile_id
 				&& self
@@ -116,6 +116,7 @@ pub(super) async fn audit(
 		authorization.profile_id == commander.profile.profile_id,
 		"service-CONNECT authorization profile changed"
 	);
+	edd_commander::use_commander(&mut *db, authorization.profile_id).await?;
 	let mut names = Vec::new();
 	for login in &authorization.logins {
 		crate::audit_commander_login(db, &login.login, login.capability, authorization.profile_id)

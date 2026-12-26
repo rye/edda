@@ -32,6 +32,9 @@ The audit-limits JSON uses the same required fields as
 `max_archive_bytes`, `max_seconds`. Status returns the current authority,
 checkpoint and policy fence plus resident/metadata usage.
 
+The limits and usage are those of one commander. With
+[several commanders](COMMANDER-DATABASE.md), name one with `--commander`.
+
 To configure capacity, prepare a JSON request with `version:1`, the exact `fence`
 from status, and explicit `resident_limit`/`metadata_limit` values. No example value
 is an approved production tuning choice. Configuration refuses limits below

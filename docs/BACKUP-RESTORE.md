@@ -53,6 +53,8 @@ The server can reconstruct acknowledged journal state from the restored raw auth
 
 Use the existing `eddington catalog --database <dedicated-name> runtime backup` or `runtime restore` subcommand. Both require `--pg-bin-dir`, `--pg-socket-dir` and `--same-host-untunneled-unix-socket`. Backup additionally requires `--archive-dir` and a new `--output-dir`; restore requires `--bundle-dir` and a new `--archive-dir`. Optional `--limits-file` is a bounded `BackupLimits` JSON document. Output parents must already be private directories. Never pass a password in these arguments.
 
+If the database holds [several commanders](COMMANDER-DATABASE.md#back-up-and-restore), both take `--commander-archive ID=DIRECTORY` for each commander instead of `--archive-dir`.
+
 ## Evidence
 
 Tests use only self-owned isolated PostgreSQL clusters, generated databases, private synthetic archives and owned loopback API children. They never back up live user data or stop user services. Coverage includes:

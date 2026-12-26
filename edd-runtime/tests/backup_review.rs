@@ -117,11 +117,12 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	let refused = backup::backup(
 		&mut db,
 		&BackupOptions {
+			further: Vec::new(),
 			local: local(&source),
 			archive_dir: archive.clone(),
 			output_dir: source.root().join("refused"),
 			limits: BackupLimits::default(),
-			service_connect: None,
+			service_connect: Vec::new(),
 		},
 	)
 	.await
@@ -141,11 +142,12 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	let result = backup::backup(
 		&mut db,
 		&BackupOptions {
+			further: Vec::new(),
 			local: local(&source),
 			archive_dir: archive,
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
-			service_connect: None,
+			service_connect: Vec::new(),
 		},
 	)
 	.await?;
@@ -157,6 +159,7 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	let result = backup::restore(
 		&mut restored,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(&target),
 			bundle_dir: bundle.clone(),
 			archive_dir: raw.clone(),
@@ -197,6 +200,7 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	let error = backup::restore(
 		&mut failed,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(&target),
 			bundle_dir: bad,
 			archive_dir: failed_raw.clone(),

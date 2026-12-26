@@ -19,7 +19,7 @@ mod mode;
 mod receipts;
 mod transition;
 pub(crate) use mode::AuditMode;
-const MIGRATIONS: [(i32, &str); 10] = [
+const MIGRATIONS: [(i32, &str); 11] = [
 	(
 		23,
 		include_str!("../../migrations/0023_commander_metadata.sql"),
@@ -59,6 +59,10 @@ const MIGRATIONS: [(i32, &str); 10] = [
 	(
 		86,
 		include_str!("../../migrations/0086_commander_material_spend_parser.sql"),
+	),
+	(
+		90,
+		include_str!("../../migrations/0090_several_commanders.sql"),
 	),
 ];
 fn valid_migrations(migrations: &[BackupMigration]) -> bool {
@@ -306,9 +310,8 @@ pub(crate) async fn verify_archive(
             .bind(format!("{}ms",remaining.min(5000))).bind(format!("{}ms",remaining.min(2000))).execute(&mut *tx).await?;
         let operator:bool=sqlx::query_scalar("SELECT pg_catalog.bool_and(r.rolsuper OR pg_catalog.pg_has_role(r.oid,'pg_database_owner','MEMBER')) FROM pg_catalog.pg_roles r WHERE r.rolname IN(current_user,session_user)").fetch_one(&mut *tx).await?;
         ensure!(operator,"commander backup requires current and session operator authority");
-        sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)").execute(&mut *tx).await?;
-        let other_writer:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks WHERE locktype='advisory' AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND classid=0 AND objid=734781944 AND objsubid=1 AND granted AND pid<>pg_catalog.pg_backend_pid())").fetch_one(&mut *tx).await?;
-        ensure!(!other_writer,"commander backup refuses another online writer session");
+        crate::lock_commander_metadata(&mut tx).await?;
+        ensure!(!crate::commanders::writer_lock_held(&mut tx,true).await?,"commander backup refuses another online writer session");
         audit(&mut tx,&archive,held_lock,limits,started,mode).await
     }.await;
 	if let Ok(snapshot) = result {
@@ -365,6 +368,10 @@ async fn audit(
 	let lifecycle = migrations.iter().any(|m| m.version == 30);
 	let aborts = migrations.iter().any(|m| m.version == 31);
 	let upgrades = migrations.iter().any(|m| m.version == 32);
+	ensure!(
+		crate::several_commanders(&mut *db).await? == migrations.iter().any(|m| m.version == 90),
+		"several-commanders schema/migration inventory differs"
+	);
 	let policy_present: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.to_regclass('edda_commander.generation_policy') IS NOT NULL",
 	)

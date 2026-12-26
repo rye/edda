@@ -174,11 +174,12 @@ pub(super) async fn verify(
 	let captured = edd_runtime::backup::backup(
 		&mut f.admin,
 		&BackupOptions {
+			further: Vec::new(),
 			local: tools(&f.cluster),
 			archive_dir: f.raw.clone(),
 			output_dir: bundle.clone(),
 			limits: limits.clone(),
-			service_connect: Some(authorization.clone()),
+			service_connect: vec![authorization.clone()],
 		},
 	)
 	.await?;
@@ -218,6 +219,7 @@ pub(super) async fn verify(
 	let result = edd_runtime::backup::restore(
 		&mut db,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: tools(&target),
 			bundle_dir: bundle,
 			archive_dir: restored.clone(),

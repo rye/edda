@@ -14,12 +14,24 @@ const SCHEMAS: &[&str] = &[
 	"edda_runtime",
 	"edda_private",
 ];
-pub(super) fn names(roles: &RoleSet, commander: Option<&CommanderRoles>) -> Result<Vec<String>> {
+/// The names of all bound roles. Commanders share their owner and nothing else.
+pub(super) fn names(roles: &RoleSet, commanders: &[&CommanderRoles]) -> Result<Vec<String>> {
 	roles.validate()?;
 	let mut names = roles.names();
-	if let Some(commander) = commander {
+	for (index, commander) in commanders.iter().enumerate() {
 		commander.validate()?;
-		names.extend(commander.names().into_iter().map(str::to_owned));
+		ensure!(
+			commander.owner == commanders[0].owner,
+			"commanders in one database must share their owner role"
+		);
+		let shared = usize::from(index > 0);
+		names.extend(
+			commander
+				.names()
+				.into_iter()
+				.skip(shared)
+				.map(str::to_owned),
+		);
 	}
 	ensure!(
 		names
@@ -34,14 +46,14 @@ pub(super) fn names(roles: &RoleSet, commander: Option<&CommanderRoles>) -> Resu
 pub(super) async fn read(
 	db: &mut PgConnection,
 	endpoint: &Endpoint,
-	commander: Option<&CommanderRoles>,
+	commanders: &[&CommanderRoles],
 	services: &[String],
 ) -> Result<(RoleSet, bool)> {
 	let raw = sqlx::query_scalar("SELECT roles FROM edda_runtime.role_binding WHERE singleton")
 		.fetch_one(&mut *db)
 		.await?;
 	let roles: RoleSet = serde_json::from_value(raw)?;
-	let bound = names(&roles, commander)?;
+	let bound = names(&roles, commanders)?;
 	let rows=sqlx::query("SELECT rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig FROM pg_catalog.pg_roles WHERE rolname=ANY($1)").bind(&bound).fetch_all(&mut *db).await?;
 	ensure!(
 		rows.len() == bound.len(),
@@ -75,7 +87,7 @@ pub(super) async fn read(
 		owner == endpoint.operator,
 		"database owner must match the existing backup operator"
 	);
-	audit(db, &roles, endpoint, commander, services).await?;
+	audit(db, &roles, endpoint, commanders, services).await?;
 	Ok((roles, reader_login))
 }
 /// Left out of the dump: its views hold only the server's counters, and a
@@ -91,11 +103,11 @@ pub(super) async fn audit(
 	db: &mut PgConnection,
 	roles: &RoleSet,
 	endpoint: &Endpoint,
-	commander: Option<&CommanderRoles>,
+	commanders: &[&CommanderRoles],
 	services: &[String],
 ) -> Result<()> {
 	let mut schemas = SCHEMAS.to_vec();
-	if commander.is_some() {
+	if !commanders.is_empty() {
 		schemas.push("edda_commander");
 	}
 	let unknown:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast') AND nspname!~'^pg_(temp|toast_temp)_[0-9]+$' AND NOT(nspname=ANY($1))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_extension WHERE extname NOT IN ('plpgsql','cube') AND NOT(extname=$2 AND pg_catalog.current_setting('server_version_num')::integer>=170000)) OR EXISTS(SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_extension e ON e.oid=d.refobjid WHERE d.refclassid='pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype='e' AND e.extname=$2 AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c WHERE d.classid='pg_catalog.pg_class'::pg_catalog.regclass AND c.oid=d.objid AND c.relkind='v' AND c.relname IN('pg_stat_statements','pg_stat_statements_info')) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p WHERE d.classid='pg_catalog.pg_proc'::pg_catalog.regclass AND p.oid=d.objid AND p.proname IN('pg_stat_statements','pg_stat_statements_info','pg_stat_statements_reset')) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_type t WHERE d.classid='pg_catalog.pg_type'::pg_catalog.regclass AND t.oid=d.objid AND pg_catalog.ltrim(t.typname::text,'_') IN('pg_stat_statements','pg_stat_statements_info'))) OR EXISTS(SELECT 1 FROM pg_catalog.pg_largeobject_metadata) OR EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server) OR EXISTS(SELECT 1 FROM pg_catalog.pg_user_mapping) OR EXISTS(SELECT 1 FROM pg_catalog.pg_publication) OR EXISTS(SELECT 1 FROM pg_catalog.pg_subscription) OR EXISTS(SELECT 1 FROM pg_catalog.pg_event_trigger) OR EXISTS(SELECT 1 FROM pg_catalog.pg_language WHERE lanname NOT IN ('internal','c','sql','plpgsql'))")
@@ -132,7 +144,7 @@ pub(super) async fn audit(
 				== "(commander_id = ( SELECT (policy.config ->> 'commander_id'::text) FROM edda_cache.policy WHERE policy.singleton))",
 		"managed cache policy definition changed"
 	);
-	let mut allowed = names(roles, commander)?;
+	let mut allowed = names(roles, commanders)?;
 	allowed.push(endpoint.operator.clone());
 	allowed.push("pg_database_owner".into());
 	let unsafe_owner:bool=sqlx::query_scalar(sqlx::AssertSqlSafe(format!("WITH {UNDUMPED_MEMBERS},owners AS(SELECT nspowner AS owner FROM pg_catalog.pg_namespace WHERE nspname=ANY($1) UNION ALL SELECT c.relowner FROM relation c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1) UNION ALL SELECT p.proowner FROM routine p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=ANY($1) UNION ALL SELECT t.typowner FROM kind t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname=ANY($1)) SELECT EXISTS(SELECT 1 FROM owners o WHERE NOT(pg_catalog.pg_get_userbyid(o.owner)=ANY($2)))")))
@@ -157,7 +169,7 @@ pub(super) async fn audit(
 		roles.ingestion_owner.clone(),
 		roles.cache_owner.clone(),
 	];
-	if let Some(commander) = commander {
+	if let Some(commander) = commanders.first() {
 		definer_owners.push(commander.owner.clone());
 	}
 	let unsafe_definer:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace JOIN pg_catalog.pg_roles r ON r.oid=p.proowner WHERE n.nspname=ANY($2) AND p.prosecdef AND (NOT(r.rolname=ANY($1)) OR r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication OR NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) v WHERE v~'^search_path=pg_catalog, ?pg_temp$') OR EXISTS(SELECT 1 FROM pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')))")
@@ -194,9 +206,9 @@ pub(super) async fn empty_target(db: &mut PgConnection, endpoint: &Endpoint) -> 
 pub(super) async fn prepare(
 	db: &mut PgConnection,
 	roles: &RoleSet,
-	commander: Option<&CommanderRoles>,
+	commanders: &[&CommanderRoles],
 ) -> Result<()> {
-	let bound = names(roles, commander)?;
+	let bound = names(roles, commanders)?;
 	for name in &bound {
 		let row=sqlx::query("SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls,rolconfig FROM pg_catalog.pg_roles WHERE rolname=$1").bind(name).fetch_optional(&mut *db).await?;
 		if let Some(row) = row {
@@ -224,7 +236,7 @@ pub(super) async fn prepare(
 		roles.ingestion_owner.clone(),
 		roles.cache_owner.clone(),
 	];
-	if let Some(commander) = commander {
+	if let Some(commander) = commanders.first() {
 		owners.push(commander.owner.clone());
 	}
 	let parent:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON (r.oid=m.member AND r.rolname=ANY($1)) OR(r.oid=m.roleid AND r.rolname=ANY($2)))").bind(&bound).bind(&owners).fetch_one(&mut *db).await?;
@@ -238,7 +250,7 @@ pub(super) async fn close_connect(
 	db: &mut PgConnection,
 	endpoint: &Endpoint,
 	roles: &RoleSet,
-	commander: Option<&CommanderRoles>,
+	commanders: &[&CommanderRoles],
 ) -> Result<()> {
 	sqlx::query(sqlx::AssertSqlSafe(format!(
 		"REVOKE CONNECT ON DATABASE {} FROM PUBLIC",
@@ -246,7 +258,7 @@ pub(super) async fn close_connect(
 	)))
 	.execute(&mut *db)
 	.await?;
-	for name in names(roles, commander)? {
+	for name in names(roles, commanders)? {
 		sqlx::query(sqlx::AssertSqlSafe(format!(
 			"REVOKE CONNECT ON DATABASE {} FROM {}",
 			quote(&endpoint.database)?,

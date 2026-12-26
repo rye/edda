@@ -464,11 +464,12 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 		backup::backup(
 			&mut f.admin,
 			&BackupOptions {
+				further: Vec::new(),
 				local: local(&f.cluster),
 				archive_dir: archive,
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
-				service_connect: None,
+				service_connect: Vec::new(),
 			}
 		)
 		.await?["status"]
@@ -480,6 +481,7 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 	let result = backup::restore(
 		&mut restored,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(&target),
 			bundle_dir: bundle,
 			archive_dir: target.root().join("restored-watermark-archive"),

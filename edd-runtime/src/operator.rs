@@ -1,6 +1,9 @@
+use crate::backup::{CommanderArchive, CommanderServiceConnect};
 use crate::{RoleSet, ServiceCapability, authorize_login, configure_roles, role_status};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
+use edd_commander::EnrolledCommander;
+use edd_domain::CommanderId;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::{fs::File, io::Read, path::PathBuf};
@@ -40,10 +43,62 @@ impl BackupConnection {
 		))
 	}
 }
+/// The raw archives of a backup or a restore.
+#[derive(Debug, clap::Args)]
+#[group(required = true, multiple = false)]
+pub struct Archives {
+	/// The archive, if the database holds one commander or none.
+	#[arg(long)]
+	archive_dir: Option<PathBuf>,
+	/// The archive of one commander, as ID=DIRECTORY. Repeat it for each of several.
+	#[arg(long, value_parser = commander_archive)]
+	commander_archive: Vec<CommanderArchive>,
+}
+fn commander_archive(value: &str) -> Result<CommanderArchive> {
+	let (id, path) = value
+		.split_once('=')
+		.context("expected COMMANDER_ID=DIRECTORY")?;
+	ensure!(!path.is_empty(), "expected COMMANDER_ID=DIRECTORY");
+	Ok(CommanderArchive {
+		commander_id: id.parse()?,
+		archive_dir: path.into(),
+	})
+}
+impl Archives {
+	/// The archive of the first commander, and those of the others.
+	fn resolve(self, commanders: &[&CommanderId]) -> Result<(PathBuf, Vec<CommanderArchive>)> {
+		if let Some(path) = self.archive_dir {
+			let ids: Vec<_> = commanders.iter().map(|id| id.as_str()).collect();
+			ensure!(
+				commanders.len() <= 1,
+				"several commanders need one --commander-archive ID=DIRECTORY each: {}",
+				ids.join(", ")
+			);
+			return Ok((path, Vec::new()));
+		}
+		let first = commanders
+			.first()
+			.context("without a commander, use --archive-dir")?;
+		let mut further = self.commander_archive;
+		let position = further
+			.iter()
+			.position(|archive| archive.commander_id == **first)
+			.with_context(|| {
+				let first = first.as_str();
+				format!(
+					"name the archive of commander {first} with --commander-archive {first}=DIRECTORY"
+				)
+			})?;
+		Ok((further.remove(position).archive_dir, further))
+	}
+}
 #[derive(Debug, Subcommand)]
 pub enum Command {
 	/// Optional private checkpoint profile; explicit offline actions only.
 	Commander {
+		/// The commander ID. Needed once the database holds several commanders.
+		#[arg(long, global = true)]
+		commander: Option<String>,
 		#[command(subcommand)]
 		command: crate::commander_operator::Command,
 	},
@@ -58,13 +113,14 @@ pub enum Command {
 	Backup {
 		#[command(flatten)]
 		connection: BackupConnection,
-		#[arg(long)]
-		archive_dir: PathBuf,
+		#[command(flatten)]
+		archives: Archives,
 		#[arg(long)]
 		output_dir: PathBuf,
 		/// Explicit version1 commander login/profile authorization; source CONNECT only, never restored access.
+		/// Repeat it for each commander that needs one.
 		#[arg(long)]
-		commander_service_connect_file: Option<PathBuf>,
+		commander_service_connect_file: Vec<PathBuf>,
 	},
 	/// Restore a trusted bundle into an empty generated target; never activates it.
 	Restore {
@@ -72,8 +128,8 @@ pub enum Command {
 		connection: BackupConnection,
 		#[arg(long)]
 		bundle_dir: PathBuf,
-		#[arg(long)]
-		archive_dir: PathBuf,
+		#[command(flatten)]
+		archives: Archives,
 	},
 	/// Measure retained PostgreSQL heap/index costs; never downloads or deletes data.
 	Storage {
@@ -111,11 +167,57 @@ pub enum Command {
 		capability: ServiceCapability,
 	},
 }
+/// The commanders in the database, and the documents that authorize their logins.
+async fn authorized_service_connect(
+	db: &mut PgConnection,
+	files: &[PathBuf],
+) -> Result<(Vec<EnrolledCommander>, Vec<CommanderServiceConnect>)> {
+	if !files.is_empty() {
+		// Authorize before opening any newly selected operator document.
+		edd_pg_session::ensure_idle_connection(db).await?;
+		crate::commander_roles::operator(db).await?;
+	}
+	let enrolled = edd_commander::enrolled_commanders(db).await?;
+	if !files.is_empty() {
+		for commander in &enrolled {
+			edd_commander::use_commander(db, commander.profile_id).await?;
+			crate::audit_commander_profile(db).await?;
+		}
+	}
+	let documents = files
+		.iter()
+		.map(|file| CommanderServiceConnect::read(file))
+		.collect::<Result<_>>()?;
+	Ok((enrolled, documents))
+}
+async fn restore(
+	db: &mut PgConnection,
+	connection: BackupConnection,
+	bundle_dir: PathBuf,
+	archives: Archives,
+) -> Result<Value> {
+	let (local, limits) = connection.options()?;
+	let commanders = crate::backup::bundled_commanders(&bundle_dir, &limits)?;
+	let (archive_dir, further) = archives.resolve(&commanders.iter().collect::<Vec<_>>())?;
+	crate::backup::restore(
+		db,
+		&crate::backup::RestoreOptions {
+			local,
+			bundle_dir,
+			archive_dir,
+			further,
+			limits,
+		},
+	)
+	.await
+}
 /// # Errors
 /// Returns an error if the selected operator command rejects its arguments or fails.
 pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 	match command {
-		Command::Commander { command } => crate::commander_operator::execute(db, command).await,
+		Command::Commander { commander, command } => {
+			crate::commander_operator::execute(db, commander.as_deref(), command).await
+		}
 		Command::Migrate => {
 			crate::migrate(db).await?;
 			Ok(json!({"migrations":edd_catalog::migration_versions(db).await?,"status":"applied"}))
@@ -123,22 +225,19 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		Command::RoleStatus => role_status(db).await,
 		Command::Backup {
 			connection,
-			archive_dir,
+			archives,
 			output_dir,
 			commander_service_connect_file,
 		} => {
-			let service_connect = if let Some(file) = commander_service_connect_file {
-				// Authorize before opening any newly selected operator document.
-				edd_pg_session::ensure_idle_connection(db).await?;
-				crate::audit_commander_profile(db).await?;
-				Some(crate::backup::CommanderServiceConnect::read(&file)?)
-			} else {
-				None
-			};
+			let (enrolled, service_connect) =
+				authorized_service_connect(db, &commander_service_connect_file).await?;
+			let ids: Vec<_> = enrolled.iter().map(|c| &c.commander_id).collect();
+			let (archive_dir, further) = archives.resolve(&ids)?;
 			let (local, limits) = connection.options()?;
 			let options = crate::backup::BackupOptions {
 				local,
 				archive_dir,
+				further,
 				output_dir,
 				limits,
 				service_connect,
@@ -148,20 +247,8 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 		Command::Restore {
 			connection,
 			bundle_dir,
-			archive_dir,
-		} => {
-			let (local, limits) = connection.options()?;
-			crate::backup::restore(
-				db,
-				&crate::backup::RestoreOptions {
-					local,
-					bundle_dir,
-					archive_dir,
-					limits,
-				},
-			)
-			.await
-		}
+			archives,
+		} => restore(db, connection, bundle_dir, archives).await,
 		Command::ResourceHost => Ok(serde_json::to_value(
 			edd_ingestion::local_resource_identity(db).await?,
 		)?),

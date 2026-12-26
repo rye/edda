@@ -108,11 +108,12 @@ async fn refused(
 		backup(
 			db,
 			&BackupOptions {
+				further: Vec::new(),
 				local: local(cluster),
 				archive_dir: archive.to_owned(),
 				output_dir: output.clone(),
 				limits: BackupLimits::default(),
-				service_connect: None,
+				service_connect: Vec::new(),
 			}
 		)
 		.await
@@ -241,11 +242,12 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 		backup(
 			&mut db,
 			&BackupOptions {
+				further: Vec::new(),
 				local: local(&source),
 				archive_dir: archive.path.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
-				service_connect: None,
+				service_connect: Vec::new(),
 			},
 		)
 		.await?;
@@ -278,6 +280,7 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 		let report = restore(
 			&mut restored,
 			&RestoreOptions {
+				further: Vec::new(),
 				local: local(&target),
 				bundle_dir: bundle.clone(),
 				archive_dir: restored_path.clone(),
@@ -360,6 +363,7 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 				restore(
 					&mut alias,
 					&RestoreOptions {
+						further: Vec::new(),
 						local: local(&target),
 						bundle_dir: bundle.clone(),
 						archive_dir: alias_path.clone(),
@@ -394,6 +398,7 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 			let failure = restore(
 				&mut failed,
 				&RestoreOptions {
+					further: Vec::new(),
 					local: local(&target),
 					bundle_dir: bundle.clone(),
 					archive_dir: failed_path.clone(),

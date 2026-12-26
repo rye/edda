@@ -139,11 +139,12 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 		backup(
 			&mut current.db,
 			&BackupOptions {
+				further: Vec::new(),
 				local: local(&current.cluster),
 				archive_dir: current.root.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
-				service_connect: None,
+				service_connect: Vec::new(),
 			},
 		)
 		.await?;
@@ -158,6 +159,7 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 		let report = restore(
 			&mut restored,
 			&RestoreOptions {
+				further: Vec::new(),
 				local: local(&target),
 				bundle_dir: bundle,
 				archive_dir: root.clone(),

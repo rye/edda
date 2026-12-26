@@ -1,7 +1,8 @@
 //! Explicit opt-in receipt protocol. SQL has only locators/checksums and one
 //! bounded intent; immutable filesystem artifacts remain the content authority.
 use crate::archive::{OfflineArchive, bootstrap_locked, read_file};
-use crate::repository::{lock, sha};
+use crate::commanders::{WriterLock, lock_key, writer_lock_held};
+use crate::repository::{WRITER_LOCK, lock, sha};
 use crate::{ArtifactDescriptor, CommanderProfile, RecordMetadata, StoredRecord, receipt_status};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -190,14 +191,9 @@ async fn durable(db: &mut PgConnection) -> Result<()> {
 /// Returns an error if the database session cannot be attached to the required writer
 /// authority.
 pub async fn attach_writer_session(db: &mut PgConnection) -> Result<()> {
-	let owns:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype='advisory' AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND l.classid=0 AND l.objid=734781944 AND l.objsubid=1 AND l.mode='ExclusiveLock' AND l.granted AND l.pid=pg_catalog.pg_backend_pid())").fetch_one(&mut *db).await?;
-	if !owns {
-		let acquired: bool = sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_lock($1)")
-			.bind(734_781_944_i64)
-			.fetch_one(db)
-			.await?;
+	if !writer_lock_held(&mut *db, false).await? {
 		ensure!(
-			acquired,
+			WriterLock::try_acquire(db).await?.is_some(),
 			"another database writer session owns this commander authority"
 		);
 	}
@@ -297,9 +293,8 @@ pub async fn prepare_api(
 			"existing authority differs before offline preparation"
 		);
 	}
-	let other_writer:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.locktype='advisory' AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()) AND l.classid=0 AND l.objid=734781944 AND l.objsubid=1 AND l.mode='ExclusiveLock' AND l.granted AND l.pid<>pg_catalog.pg_backend_pid())").fetch_one(&mut *db).await?;
 	ensure!(
-		!other_writer,
+		!writer_lock_held(&mut *db, true).await?,
 		"active database writer session prevents offline preparation"
 	);
 	ensure!(
@@ -472,8 +467,9 @@ impl OnlineArchive {
 	///
 	/// Returns an error if the session or its lock cannot be released cleanly.
 	pub async fn close(self, db: &mut PgConnection) -> Result<()> {
+		let key = lock_key(&mut *db, WRITER_LOCK).await?;
 		let released: bool = sqlx::query_scalar("SELECT pg_catalog.pg_advisory_unlock($1)")
-			.bind(734_781_944_i64)
+			.bind(key)
 			.fetch_one(db)
 			.await?;
 		ensure!(

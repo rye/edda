@@ -16,6 +16,10 @@ the exact immutable profile ID returned by `runtime commander audit`; a stale
 or different ID is refused. Commands here illustrate a separately authorized
 deployment operation. They have not been run against the live installation.
 
+With [several commanders in the database](COMMANDER-DATABASE.md) the profile ID also
+chooses the commander. A login that is enrolled for one commander is refused for
+another.
+
 Both current and session identities must have database-operator authority.
 Enrollment audits every bound private owner/capability before creating or
 granting anything. It refuses unfinished SQL physical rebind, public/private

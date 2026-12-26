@@ -1,7 +1,8 @@
 //! Explicit operator lifecycle for derived checkpoints. Raw receipt facts and
 //! generation identities are never removed by these ports.
+use crate::commanders::WriterLock;
 use crate::{ApiAuthority, RebindLimits};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -316,14 +317,9 @@ pub(crate) async fn lifecycle(
 	limits.validate()?;
 	crate::rebind::operator(db).await?;
 	let (root, held) = crate::rebind::root_lock(path)?;
-	let acquired: bool = sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_lock($1)")
-		.bind(734_781_944_i64)
-		.fetch_one(&mut *db)
-		.await?;
-	ensure!(
-		acquired,
-		"another writer session prevents checkpoint lifecycle work"
-	);
+	let lock = WriterLock::try_acquire(db)
+		.await?
+		.context("another writer session prevents checkpoint lifecycle work")?;
 	let result=async {
         let before=crate::verify_backup_archive(db,&root,&held,limits,None).await?;
         before.authority.verify_archive(&root,&held)?;
@@ -341,20 +337,7 @@ pub(crate) async fn lifecycle(
             Action::Abort(plan)=>sql_port(db,"SELECT edda_commander.generation_abort($1)",serde_json::to_value(plan)?).await,
         }
     }.await;
-	let released = sqlx::query_scalar::<_, bool>("SELECT pg_catalog.pg_advisory_unlock($1)")
-		.bind(734_781_944_i64)
-		.fetch_one(db)
-		.await;
-	match result {
-		Ok(value) => {
-			ensure!(released?, "checkpoint lifecycle session lock was not owned");
-			Ok(value)
-		}
-		Err(error) => {
-			let _ = released;
-			Err(error)
-		}
-	}
+	lock.release(db, result).await
 }
 /// Data-owning ports. Runtime wrappers perform the required role/ACL preaudit.
 ///

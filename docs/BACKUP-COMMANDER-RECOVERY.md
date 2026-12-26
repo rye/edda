@@ -7,6 +7,10 @@ profile, four private role bindings and `.commander-authority` marker. It does
 not activate a restored API. The normal
 [trusted-bundle and offline boundary](BACKUP-RESTORE.md) applies.
 
+With [several commanders](COMMANDER-DATABASE.md#back-up-and-restore) all of this applies
+to each one, and every one must be prepared before a capture. The bundle then has format 6
+and one archive for each commander.
+
 Capture refuses a Commander schema without the complete prepared marker/SQL
 binding. There is no fallback to the legacy filesystem profile. It requires the
 existing raw `store.lock`, the Commander transaction fence, no other database

@@ -68,6 +68,7 @@ async fn restore_into(
 	let report = restore(
 		&mut db,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(target),
 			bundle_dir: bundle.into(),
 			archive_dir: path.clone(),
@@ -321,6 +322,7 @@ async fn companion_manifest_and_market_identity_are_verified_before_restore_publ
 			restore(
 				&mut db,
 				&RestoreOptions {
+					further: Vec::new(),
 					local: local(&target),
 					bundle_dir: options.output_dir.clone(),
 					archive_dir: raw.clone(),

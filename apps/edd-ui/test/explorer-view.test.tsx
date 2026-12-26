@@ -652,6 +652,25 @@ test("background location failures appear on the map and refusal clears the last
 	});
 });
 
+test("a missing optional location feed explains a requested flight with or without a cached position", async () => {
+	let known = false;
+	const commander = () => known ? { confirmed_location: { system_name: "Old Reach", star_pos_ly: [100, 0, 0] } }
+		: new Response(null, { status: 404 });
+	await explorer("/explorer", { explorer: notBuilt, commander }, async ({ get, key, waitFor }) => {
+		const notice = () => get(".explorer-commander-notice")?.textContent;
+		await waitFor(() => get(".explorer-map"));
+		expect(notice()).toBeUndefined();
+		await key("c");
+		await waitFor(() => notice() === "Commander location unavailable.");
+		known = true;
+		await key("c");
+		await waitFor(() => notice()?.includes("Old Reach"));
+		known = false;
+		await key("c");
+		await waitFor(() => notice()?.includes("Showing the last one received, Old Reach"));
+	});
+});
+
 test("commander reads retry after a transient failure but not after a refusal", () => {
 	expect(commanderRefetchMs(null)).toBe(commanderPollMs);
 	expect(commanderRefetchMs(new FeedHttpError(503))).toBe(commanderRetryMs);

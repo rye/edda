@@ -745,13 +745,15 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	const [commanderNotice, setCommanderNotice] = useState<string>();
 	const refreshError = commander.error;
-	const failedPoll = refreshError && !(refreshError instanceof FeedHttpError && refreshError.status === 404);
+	// A missing optional feed stays quiet until asked for, unless a cached marker remains visible.
+	const missingFeed = refreshError instanceof FeedHttpError && refreshError.status === 404;
+	const failedPoll = refreshError && (!missingFeed || commander.location);
 	const positionNotice = failedPoll
 		? commander.location ? flightText(commander.location, true) : unavailableText(refreshError)
 		: commanderNotice;
 	useEffect(() => {
-		if (refreshError) setCommanderNotice(undefined);
-	}, [refreshError]);
+		if (refreshError && !missingFeed) setCommanderNotice(undefined);
+	}, [refreshError, missingFeed]);
 	useEffect(() => {
 		if (!commanderNotice) return;
 		const timer = window.setTimeout(() => setCommanderNotice(undefined), 10_000);
@@ -760,7 +762,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	/** Flies to the commander's newest confirmed position and selects that system when its address is known. */
 	const flyToCommander = useCallback(async () => {
 		const { location, error } = await commander.latest();
-		if (!location) return setCommanderNotice(error ? undefined : unavailableText(error));
+		if (!location) return setCommanderNotice(!error || error instanceof FeedHttpError && error.status === 404
+			? unavailableText(error) : undefined);
 		if (!error) setCommanderNotice(flightText(location, false));
 		if (location.address && directory) selectAddress(location.address, location.position, true);
 		else fly(cameraAt(cameraRef.current, location.position));

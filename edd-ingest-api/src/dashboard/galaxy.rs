@@ -149,8 +149,9 @@ async fn density(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 }
 
 fn map_of(mut feed: Value) -> Value {
-	for snapshot in feed["snapshots"]
-		.as_object_mut()
+	for snapshot in feed
+		.get_mut("snapshots")
+		.and_then(Value::as_object_mut)
 		.into_iter()
 		.flat_map(serde_json::Map::values_mut)
 	{

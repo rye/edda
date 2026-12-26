@@ -103,7 +103,7 @@ async function connect() {
 /** Takes one screenshot, and returns what was wrong with the page. */
 async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, width: number) {
 	const problems: string[] = [];
-	const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+	const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, width, height: heights[width] });
 	const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 	const call = (method: string, params?: Params) => send(method, params, sessionId);
 	const evaluate = async (expression: string) => (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
@@ -139,6 +139,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			await call("Emulation.setDeviceMetricsOverride", { width, height: Math.min(longest, height), deviceScaleFactor: 1, mobile: width < 700 });
 			await evaluate("new Promise(done => setTimeout(done, 150))");
 		}
+		// The first picture after a change of size can still have the old one, and then repeats the page to fill the new one.
+		await call("Page.captureScreenshot", { format: "png" });
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
 		await Bun.write(join(out, `${page.name}-${width}.png`), Buffer.from(data, "base64"));
 	} finally {

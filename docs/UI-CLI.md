@@ -29,7 +29,8 @@ Options come from the command line, then `[edd-ui]` in `eddington.toml`.
 | `--upstream` | `[reader].server`. The API's HTTP(S) origin. Without one, proxied routes return 502. |
 | `--allow-insecure-http` | `[reader].allow_insecure_http`. Needed for plain HTTP to another machine. |
 | `--reader-token-file` | `EDDINGTON_READER_TOKEN_FILE`, then `[edd-ui]`, then `[reader].token_file`. |
-| `--dashboard-trusted-devices[=BOOL]` | On when `--bind` is a loopback address. `--no-dashboard-trusted-devices` is the same as `=false`. |
+| `--dashboard-trusted-devices[=BOOL]` | On when `--bind` is a loopback address, unless accounts are on. `--no-dashboard-trusted-devices` is the same as `=false`. |
+| `--accounts` | On when the selected file has `[edd-ingest-api.accounts]`. People [sign in with a passkey](ACCOUNTS.md). |
 | `--dashboard-dir` | The built-in legacy dashboard. A directory replaces it, for development. |
 | `--dashboard-database`, `--dashboard-maintenance-user`, `--dashboard-database-host`, `--dashboard-database-port` | The same keys in `[edd-ingest-api]`, when none is set here. |
 
@@ -39,7 +40,8 @@ file, the server uses `config.toml` or `edd-ui/config.toml`.
 
 [Access modes](../apps/edd-ui/README.md#auth-and-route-ownership) work as in the Bun
 server: trusted mode sends the server's own reader token on dashboard routes, and
-token mode requires the caller's. Put TLS in front of the server for access from
+token mode requires the caller's. With [accounts](ACCOUNTS.md), the browser's
+session cookie goes to the API, which decides. Put TLS in front of the server for access from
 other machines.
 
 ## Differences from the Bun server
@@ -49,6 +51,7 @@ other machines.
   `query-performance`, so it needs its own dashboard database settings.
 - `dashboard_sync_dir` is accepted and ignored with a warning. The API scans the
   directory in its own configuration.
+- It supports [accounts](ACCOUNTS.md). The Bun server refuses to start with them.
 - A `/v1` path with dot segments returns 400.
 - It ignores proxy settings in the environment, so that a proxy never sees the
   reader token.

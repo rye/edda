@@ -40,6 +40,8 @@ mod pwa;
 #[derive(Clone, Default)]
 pub(crate) struct Options {
 	pub trusted_devices: bool,
+	/// Users sign in, and the reader token no longer opens the dashboard.
+	pub accounts: Option<edd_accounts::Accounts>,
 	pub database: Option<String>,
 	pub database_host: Option<String>,
 	pub database_port: Option<u16>,
@@ -68,14 +70,15 @@ pub(crate) fn router_with_options(
 			// The legacy route is outside the trusted-device layer: spool only.
 			database: None,
 		});
+	let external_reader = app.credentials.reader;
 	let mut dashboard_app = app;
-	let mut trusted_header = None;
-	if options.trusted_devices {
+	let mut internal_header = None;
+	if options.trusted_devices || options.accounts.is_some() {
 		let mut bytes = [0u8; 32];
 		getrandom::fill(&mut bytes).context("dashboard session initialization failed")?;
 		let secret = format!("{:x}", sha2::digest::Output::<sha2::Sha256>::from(bytes));
 		dashboard_app.credentials.reader = crate::Credential::new(&secret);
-		trusted_header = Some(format!("Bearer {secret}").parse::<axum::http::HeaderValue>()?);
+		internal_header = Some(format!("Bearer {secret}").parse::<axum::http::HeaderValue>()?);
 	}
 	let streams = Router::new()
 		.route("/v1/dashboard/events", get(crate::routes::events))
@@ -128,14 +131,31 @@ pub(crate) fn router_with_options(
 			}
 		}),
 	);
-	if let Some(header) = trusted_header {
-		private = private.layer(axum::middleware::from_fn_with_state(header, trusted_access));
+	if let Some(credential) = internal_header {
+		private = if let Some(accounts) = &options.accounts {
+			private.layer(axum::middleware::from_fn_with_state(
+				AccountAccess {
+					accounts: accounts.clone(),
+					credential,
+					reader: external_reader,
+				},
+				account_access,
+			))
+		} else {
+			private.layer(axum::middleware::from_fn_with_state(
+				credential,
+				trusted_access,
+			))
+		};
 	}
-	let trusted = options.trusted_devices;
+	let trusted = options.trusted_devices && options.accounts.is_none();
+	let accounts = options.accounts.is_some();
 	Ok(shell_router()
 		.route(
 			"/dashboard/session",
-			get(move || async move { secured(Json(json!({"trusted_devices":trusted}))) }),
+			get(move || async move {
+				secured(Json(json!({"trusted_devices":trusted,"accounts":accounts})))
+			}),
 		)
 		.merge(legacy)
 		.merge(private))
@@ -189,6 +209,56 @@ async fn trusted_access(
 	request
 		.headers_mut()
 		.insert(header::AUTHORIZATION, credential);
+	next.run(request).await
+}
+
+#[derive(Clone)]
+struct AccountAccess {
+	accounts: edd_accounts::Accounts,
+	/// What the routes below ask for. No client ever has it.
+	credential: axum::http::HeaderValue,
+	reader: crate::Credential,
+}
+
+/// What the MCP server reads with the reader token: public EDDN reports, and the
+/// database's own speed. Every other dashboard route needs a session.
+const READER_REPORTS: [&str; 3] = [
+	"/v1/dashboard/eddn",
+	"/v1/dashboard/galaxy/query-performance",
+	"/v1/dashboard/galaxy/write-timing",
+];
+
+async fn account_access(
+	State(access): State<AccountAccess>,
+	mut request: axum::extract::Request,
+	next: axum::middleware::Next,
+) -> Response {
+	let path = request.uri().path();
+	let headers = request.headers();
+	if !(READER_REPORTS.contains(&path) && access.reader.authorizes(headers)) {
+		let session = match access.accounts.authorize(request.method(), headers).await {
+			Ok(session) => session,
+			Err(refused) => return secured(refused),
+		};
+		if path == "/v1/dashboard/maintenance" && !session.is_admin() {
+			return secured((
+				StatusCode::FORBIDDEN,
+				Json(json!({"error":"admin_required"})),
+			));
+		}
+		request.extensions_mut().insert(session.guard());
+	}
+	let headers = request.headers_mut();
+	// The sign-in page's exact origin was checked above. The routes compare the
+	// origin with this server's own name, which a proxy can change.
+	if headers.contains_key(header::ORIGIN)
+		&& let Some(origin) = headers
+			.get(header::HOST)
+			.and_then(|host| format!("https://{}", host.to_str().ok()?).parse().ok())
+	{
+		headers.insert(header::ORIGIN, origin);
+	}
+	headers.insert(header::AUTHORIZATION, access.credential);
 	next.run(request).await
 }
 

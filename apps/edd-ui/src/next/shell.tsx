@@ -2,7 +2,8 @@ import { createPortal } from "react-dom";
 import { createRootRoute, createRoute, createRouter, defaultParseSearch, defaultStringifySearch, Link, Outlet, redirect, useRouterState, type RouterHistory } from "@tanstack/react-router";
 import { useContext, useState } from "react";
 import { movedSections } from "../backend-paths";
-import { DashboardAccess, sessionContext } from "./access";
+import { DashboardAccess, sessionContext, useAccessMode } from "./access";
+import { AccountView, EnrollView } from "./account";
 import { BackendView } from "./backend/backend-view";
 import { sections } from "./backend/sections";
 import { CommanderView } from "./commander-view";
@@ -13,7 +14,7 @@ import { GalaxyDirectoryView } from "./galaxy-view";
 import { SearchView } from "./search-view";
 import { SystemDirectory, SystemSearch } from "./system-directory";
 
-/** Top-level pages. Each needs a route below and a path in `reactRoutes` in `server.ts`. */
+/** Top-level pages. Each needs a route below, and a path in `edd-ui/src/routes.rs` and in `reactRoutes` in `server.ts`. */
 const pages = [
 	{ to: "/galaxy", label: "Coverage" },
 	{ to: "/explorer", label: "Explorer" },
@@ -27,6 +28,9 @@ function Dashboard() {
 	// The explorer fills the viewport below the header and carries its own search box.
 	const path = useRouterState({ select: state => state.location.pathname });
 	const explorer = path === "/explorer";
+	const accounts = useAccessMode().data?.accounts;
+	// A new user has no session yet.
+	const enrolling = path === "/enroll";
 	// "/backend" redirects here, so following it from here must not add a history entry.
 	const backendHome = path === `/backend/${sections[0].id}`;
 	return <>
@@ -36,15 +40,16 @@ function Dashboard() {
 				<nav aria-label="Dashboard">
 					{pages.map(({ to, label }) => <Link key={to} to={to} replace={to === "/backend" && backendHome}
 						activeOptions={{ includeSearch: false }}>{label}</Link>)}
+					{accounts && <Link to="/account">Account</Link>}
 				</nav>
 				<div className="system-search-slot" ref={setSearchSlot} />
 			</div>
 		</header>
-		<main className={explorer ? "explorer-main" : undefined}><DashboardAccess><SystemDirectory>
+		<main className={explorer ? "explorer-main" : undefined}>{enrolling ? <Outlet /> : <DashboardAccess><SystemDirectory>
 			{searchSlot && !explorer && createPortal(<SystemSearch />, searchSlot)}
 			{/* The collector stream stays open on every page: voice and Commander depend on it. */}
 			<EventsSession><Outlet /></EventsSession>
-		</SystemDirectory></DashboardAccess></main>
+		</SystemDirectory></DashboardAccess>}</main>
 	</>;
 }
 
@@ -68,10 +73,12 @@ export function dashboardRouter(history?: RouterHistory) {
 	const backend = createRoute({ getParentRoute: () => root, path: "/backend/$section", component: BackendView });
 	const explorer = createRoute({ getParentRoute: () => root, path: "/explorer", component: ExplorerRoute });
 	const search = createRoute({ getParentRoute: () => root, path: "/search", component: SearchView });
+	const account = createRoute({ getParentRoute: () => root, path: "/account", component: AccountView });
+	const enroll = createRoute({ getParentRoute: () => root, path: "/enroll", component: EnrollView });
 	return createRouter({
 		history,
 		routeTree: root.addChildren([
-			galaxy, commander, explorer, search, backend,
+			galaxy, commander, explorer, search, backend, account, enroll,
 			moved("/", "/galaxy"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),

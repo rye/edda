@@ -55,13 +55,17 @@ h3, figcaption { font-size: 1rem; font-weight: 650; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-block: .5rem; }
 .controls label { display: inline-flex; align-items: center; gap: .45rem; min-width: 0; font-size: .85rem; }
 select, button, input { font: inherit; accent-color: var(--accent); }
-select, button, input[type=password], input[type=number] {
+select, button, input[type=text], input[type=password], input[type=number] {
 	border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
 	background: var(--background); color: inherit;
 }
 select { max-width: min(12rem, 50vw); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .auth { margin-bottom: 1rem; }
+.account { display: grid; gap: 1rem; justify-items: start; }
+.account .panel { width: 100%; }
+.account table { margin-block: .6rem; }
+.account .device { font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
 .caption, .feed-status, .readout { font-size: .82rem; color: var(--muted); }
 .caption, .feed-status span, .metrics dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .caption { min-height: 1.3rem; }

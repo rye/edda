@@ -63,7 +63,7 @@ test("installs only paths that answer without a redirect and drops earlier shell
 	expect(added).toContain("/next/app.js");
 	for (const path of ["/backfill", "/events", "/ingest", "/storage", "/backend"]) expect(added).not.toContain(path);
 	await lifecycle("activate");
-	expect(deleted).toEqual(["edd-react-shell-v2"]);
+	expect(deleted).toEqual(["edd-react-shell-v2", "edd-react-shell-v3"]);
 });
 
 test("serves the cached shell offline for every page, earlier paths and queries", async () => {

@@ -764,24 +764,21 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	let hub = Hub::new(0);
 	store.attach_hub(hub.clone());
 	let (_shutdown_sender, shutdown) = tokio::sync::watch::channel(false);
+	let reader = "synthetic-private-test-token";
+	let credentials = Credentials::new("synthetic-transport-test-token", reader, None, false);
 	let app = App {
 		store: Arc::new(Mutex::new(store)).into(),
 		read_slots: store_reads::slots(),
 		freshness: None,
 		hub: hub.clone(),
 		shutdown,
-		credentials: Credentials::new(
-			"synthetic-transport-test-token",
-			"synthetic-private-test-token",
-			None,
-			false,
-		)
-		.unwrap(),
+		credentials: credentials.unwrap(),
 		commander_id: CommanderId::new("synthetic").unwrap(),
 		collector_id: Arc::new("collector".into()),
 	};
 	assert_eq!(
 		events(
+			None,
 			None,
 			State(app.clone()),
 			HeaderMap::new(),
@@ -794,13 +791,12 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 		StatusCode::UNAUTHORIZED
 	);
 	let mut headers = HeaderMap::new();
-	headers.insert(
-		"authorization",
-		"Bearer synthetic-private-test-token".parse().unwrap(),
-	);
+	let bearer = format!("Bearer {reader}");
+	headers.insert("authorization", bearer.parse().unwrap());
 	let mut resume_headers = headers.clone();
 	resume_headers.insert("last-event-id", "10".parse().unwrap());
 	let replay = events(
+		None,
 		None,
 		State(app.clone()),
 		resume_headers,
@@ -813,6 +809,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	assert_eq!(replay.1.0["error"], json!("replay_not_supported"));
 	assert_eq!(
 		events(
+			None,
 			None,
 			State(app.clone()),
 			headers.clone(),
@@ -832,6 +829,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	assert_eq!(
 		events(
 			None,
+			None,
 			State(app.clone()),
 			headers.clone(),
 			Query(EventQuery::default())
@@ -845,6 +843,7 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 	drop(subscriptions);
 	assert!(
 		events(
+			None,
 			None,
 			State(app),
 			headers,

@@ -13,6 +13,7 @@ clap.workspace = true
 edd-config = { path = "../edd-config" }
 
 tokio.workspace = true
+edd-accounts = { path = "../edd-accounts", optional = true }
 edd-ingest-api = { path = "../edd-ingest-api", optional = true }
 edd-eddn = { path = "../edd-eddn", optional = true }
 edd-mcp-server = { path = "../edd-mcp-server", optional = true }
@@ -53,6 +54,7 @@ services = [
 	"dep:edd-ui",
 	"dep:tempfile",
 	"dep:libc",
+	"dep:edd-accounts",
 	"dep:edd-ingest-api",
 	"dep:edd-eddn",
 	"dep:edd-catalog-cli",
@@ -65,6 +67,8 @@ services = [
 ]
 
 [dev-dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+tokio-tungstenite = "0.29"
 uuid.workspace = true
 serde_json.workspace = true
 tempfile = "3"

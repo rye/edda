@@ -10,7 +10,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 # Crates in which only `src/database.rs` and `src/database/` may use sqlx.
-DATABASE_MODULES = ['edd-galaxy-sync', 'edd-ingest-api']
+DATABASE_MODULES = ['edd-accounts', 'edd-galaxy-sync', 'edd-ingest-api']
 
 def run(*args, check=True):
     print('+ ' + ' '.join(args), flush=True)

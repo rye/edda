@@ -40,7 +40,13 @@ fn token_file(directory: &Path) -> String {
 #[tokio::test]
 async fn serves_the_react_pages_and_their_assets() {
 	let app = router(&[]);
-	for path in ["/", "/explorer", "/backend/query-performance"] {
+	for path in [
+		"/",
+		"/explorer",
+		"/account",
+		"/enroll",
+		"/backend/query-performance",
+	] {
 		let response = send(&app, "GET", path, &[]).await;
 		assert_eq!(response.status(), 200, "{path}");
 		assert_eq!(response.headers()["cache-control"], "no-store");
@@ -130,7 +136,7 @@ async fn token_mode_requires_the_reader_token_once() {
 		401
 	);
 	let session = text(send(&app, "GET", "/dashboard/session", &[]).await).await;
-	assert_eq!(session, r#"{"trusted_devices":false}"#);
+	assert_eq!(session, r#"{"trusted_devices":false,"accounts":false}"#);
 }
 
 #[tokio::test]

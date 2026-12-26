@@ -1,0 +1,34 @@
+[package]
+name = "edd-accounts"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64 = "0.22"
+edd-config = { path = "../edd-config" }
+edd-pg-session = { path = "../edd-pg-session" }
+getrandom = "0.4"
+percent-encoding = "2"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "uuid", "derive"] }
+tokio.workspace = true
+toml = "0.9"
+url = "2"
+uuid.workspace = true
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-credential-internals"] }
+webauthn-rs-proto = "0.6.3"
+
+[dev-dependencies]
+edd-test-support = { path = "../edd-test-support" }
+futures-util = "0.3"
+p256 = { version = "0.14", features = ["ecdsa"] }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }

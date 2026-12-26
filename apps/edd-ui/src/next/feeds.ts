@@ -337,7 +337,7 @@ export class FeedHttpError extends Error {
 export async function readJson<T>(path: string, signal: AbortSignal, token?: string, stringKeys?: ReadonlySet<string>): Promise<T> {
 	const response = await fetch(path, {
 		signal,
-		credentials: "omit",
+		credentials: "same-origin",
 		cache: "no-store",
 		redirect: "error",
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,
@@ -380,7 +380,13 @@ export async function expandCoverageGrids(feed: CoverageFeed) {
 	}
 }
 
-export interface Credentials { token?: string; revision: number; onRefused?: () => void }
+export interface Credentials {
+	token?: string;
+	revision: number;
+	onRefused?: () => void;
+	/** False for a signed-in user who is not an administrator. */
+	canMaintain?: boolean;
+}
 
 class TemporaryFeedError extends Error {
 	constructor(readonly feed: Feed) {

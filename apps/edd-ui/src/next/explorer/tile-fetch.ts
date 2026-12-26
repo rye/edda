@@ -8,7 +8,7 @@ export function tileFetcher(token: string | undefined, onRefused: () => void): T
 	return async (path, signal) => {
 		// Tiles are immutable within a generation, so the browser cache may keep them.
 		const response = await fetch(path, {
-			signal, credentials: "omit", redirect: "error",
+			signal, credentials: "same-origin", redirect: "error",
 			headers: token ? { authorization: `Bearer ${token}` } : undefined,
 		});
 		if (response.status === 404) return "absent";

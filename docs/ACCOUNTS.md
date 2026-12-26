@@ -1,0 +1,126 @@
+# Accounts
+
+With accounts on, people open the dashboard by signing in with a passkey. There is
+no password, and no sign-in through another company's account. Without the
+`[edd-ingest-api.accounts]` table, nothing changes.
+
+**Everyone with an account sees every commander on the installation.** Commanders
+do not belong to accounts. Give accounts only to people who may see all of it.
+
+## What an account opens
+
+| Request | Needs |
+| --- | --- |
+| Dashboard pages and their data, event streams included | A signed-in session |
+| `POST /v1/dashboard/maintenance` | A session of an administrator |
+| `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session, or the reader token, which the MCP server sends |
+| `/v1/commander/…`, `/v1/galaxy/search/…` and other tool routes | The reader token, as before |
+| Collector uploads | The collector token, as before |
+
+The reader token no longer opens the dashboard. A dashboard server that was started
+without accounts asks the API whether it has them, and then refuses its dashboard
+data instead of letting everyone in. That is only a safeguard, because the server
+can't tell while the API is unreachable, so set up both programs as described below.
+
+## Choose the domain first
+
+A passkey works only for the domain it was made for. The `domain` setting is that
+name, and `origin` is the exact address of the sign-in page, on the domain or on a
+name below it. With `domain = "example.com"`, the page can later move from
+`https://app.example.com` to `https://dash.example.com` and every passkey still
+works. With `domain = "app.example.com"` it can't.
+
+Browsers require HTTPS, except on `localhost`. Put a proxy with a certificate in
+front of `eddington ui`, and let it keep the `Host` header.
+
+## Set up
+
+1. Create a database for the accounts, or choose one, and a login for the API. The
+   login needs no privileges of its own:
+
+   ```sql
+   CREATE DATABASE example_accounts;
+   CREATE ROLE example_accounts_api LOGIN;
+   ```
+
+2. Add the table to the shared `eddington.toml` and remove
+   `dashboard_trusted_devices` from `[edd-ingest-api]` and `[edd-ui]`. Both
+   programs refuse to start with accounts and trusted devices together.
+
+   ```toml
+   [edd-ingest-api.accounts]
+   database = "example_accounts"
+   user = "example_accounts_api"
+   # host = "127.0.0.1"
+   # port = 5432
+   domain = "example.com"
+   origin = "https://app.example.com"
+   ```
+
+   If `eddington ui` reads another file or none, it must have `accounts = true` in
+   its `[edd-ui]` table, or start with `--accounts`.
+
+3. Create the schema with a login that can create one in that database, then the
+   first account. The login of step 3 owns the accounts. It must not be the API's
+   login, which can't create accounts or change the schema.
+
+   ```sh
+   export DATABASE_URL=postgres:///example_accounts
+   eddington accounts install
+   eddington accounts add you@example.com "Your name" --admin
+   ```
+
+   The last command prints an enrollment link. It works once, for one day.
+
+4. Restart the API and the dashboard. Open the link, create a passkey, and add a
+   second one on another device from the **Account** page.
+
+`eddington ui` is the only dashboard server with accounts. The Bun server refuses
+to start when they are configured.
+
+## Manage accounts
+
+Run `eddington accounts` with `DATABASE_URL` as in the setup.
+
+| Command | Effect |
+| --- | --- |
+| `add EMAIL NAME [--admin]` | Creates an account and prints its enrollment link |
+| `link EMAIL` | Prints a new enrollment link, for someone who has lost every passkey. It replaces an unused one. Using it ends the account's other sessions, and keeps its passkeys until they are removed. |
+| `list` | Shows the accounts |
+| `disable EMAIL`, `enable EMAIL` | Refuses or allows sign-in. Disabling ends sessions and open event streams within ten seconds. |
+| `sign-out EMAIL` | Ends the account's sessions |
+
+Whoever has an enrollment link can sign in as that person. Send it privately.
+
+On the **Account** page, people add and remove their own passkeys and end their
+other sessions. Changing passkeys needs a passkey check from the last five minutes.
+A new passkey then has five more minutes to be created.
+The last passkey can't be removed.
+
+## How long a session lasts
+
+A session ends 14 days after its last use, 90 days after it started, or when its
+user signs out, removes the passkey that started it, or is disabled. The API ends
+the session's event streams with it, within ten seconds. After `eddington accounts`
+has ended a session, the dashboard server may still answer it for two seconds from
+its own galaxy data.
+
+## What is stored
+
+The schema `edd_account` holds names, email addresses, public keys and the browser
+name of each session. Private keys never leave the user's device. Session and link
+tokens are stored as SHA-256 hashes, so a copy of the database does not let anyone
+sign in. Include this database in backups: without it, everyone needs a new link.
+
+The checks of passkey answers come from the
+[webauthn-rs](https://docs.rs/webauthn-rs) library. User verification, such as a
+fingerprint or a device PIN, is always required.
+
+## When sign-in fails
+
+| Message | Cause |
+| --- | --- |
+| Open the dashboard at its sign-in address | The page's address is not exactly `origin` |
+| This browser cannot use passkeys here | The page is not on HTTPS, or the browser is too old |
+| This passkey was not accepted | The passkey was removed, belongs to a disabled account or was made for another domain |
+| Accounts are unavailable right now | The API can't reach the accounts database. Its log has the cause. |

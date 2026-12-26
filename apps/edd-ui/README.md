@@ -639,6 +639,12 @@ header. Commas are refused on native token auth because Bun can combine repeated
 headers into a single comma-separated value. Restart the UI to reload its token
 file. For access beyond loopback, put TLS in front of the UI.
 
+**Accounts** replace both modes in the Rust server: people
+[sign in with a passkey](../../docs/ACCOUNTS.md). The page asks
+`/dashboard/session` for the mode, shows `/account` in the navigation, and
+serves enrollment links at `/enroll`. This server refuses to start when accounts
+are configured.
+
 In both modes, requests from other sites are refused, so that a page open in the
 same browser cannot run maintenance. Trusted mode checks `Sec-Fetch-Site` and
 Origin against Host; maintenance and WebSockets require a matching Origin. Bun

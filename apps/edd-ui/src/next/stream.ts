@@ -5,7 +5,7 @@ const frameLimit = 2 * 1024 * 1024;
 export async function readStream<T>(path: string, signal: AbortSignal, token: string | undefined,
 	onMessage: (message: T) => void, filter?: string) {
 	const response = await fetch(path, {
-		signal, cache: "no-store", credentials: "omit", redirect: "error",
+		signal, cache: "no-store", credentials: "same-origin", redirect: "error",
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,
 	});
 	if (response.status === 401 || response.status === 403) {

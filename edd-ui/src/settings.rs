@@ -13,6 +13,10 @@ const UNTRUSTED: &str = "--no-dashboard-trusted-devices";
 
 #[derive(Parser)]
 #[command(name = "edd-ui", about = "Serve the Eddington dashboard")]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each switch is one command-line flag"
+)]
 struct Args {
 	/// IP address and port to listen on
 	#[arg(long, default_value = "127.0.0.1:8740")]
@@ -29,6 +33,10 @@ struct Args {
 	/// Allow every dashboard action without a token; the default on a loopback address
 	#[arg(long, overrides_with = "no_dashboard_trusted_devices")]
 	dashboard_trusted_devices: bool,
+	/// Let people sign in with a passkey; the default when `[edd-ingest-api.accounts]`
+	/// is in the same configuration
+	#[arg(long)]
+	accounts: bool,
 	/// Require the reader token, also on a loopback address
 	#[arg(long, overrides_with = "dashboard_trusted_devices")]
 	no_dashboard_trusted_devices: bool,
@@ -57,6 +65,7 @@ pub struct Settings {
 	pub(crate) upstream: Option<Url>,
 	pub(crate) reader_token_file: Option<PathBuf>,
 	pub(crate) trusted_devices: bool,
+	pub(crate) accounts: bool,
 	pub(crate) dashboard_dir: Option<PathBuf>,
 	pub(crate) database: Option<Database>,
 }
@@ -106,8 +115,15 @@ impl Settings {
 				"warning: dashboard_sync_dir has no effect in edd-ui; set it in [edd-ingest-api]"
 			);
 		}
+		let accounts = args.accounts || files.api_accounts;
 		// The shared parser cannot pass on a `false`, so look for one in the file it used.
-		let trusted_devices = if args.dashboard_trusted_devices {
+		let trusted_devices = if accounts {
+			ensure!(
+				!args.dashboard_trusted_devices,
+				"dashboard_trusted_devices lets everyone in without an account: turn it off, or remove the accounts"
+			);
+			false
+		} else if args.dashboard_trusted_devices {
 			!files.distrusted || input.iter().any(|arg| arg == TRUSTED)
 		} else {
 			!args.no_dashboard_trusted_devices && !files.distrusted && args.bind.ip().is_loopback()
@@ -131,6 +147,7 @@ impl Settings {
 				.transpose()?,
 			reader_token_file: args.reader_token_file,
 			trusted_devices,
+			accounts,
 			dashboard_dir: args.dashboard_dir,
 			database: database.checked()?,
 		})
@@ -217,6 +234,8 @@ struct Files {
 	distrusted: bool,
 	/// `[edd-ingest-api]`'s database, used when the dashboard names none.
 	api_database: Database,
+	/// `[edd-ingest-api.accounts]` is there.
+	api_accounts: bool,
 }
 
 impl Files {
@@ -236,6 +255,7 @@ impl Files {
 			..Self::default()
 		};
 		if let Some(api) = sources.application_table("edd-ingest-api") {
+			files.api_accounts = api.contains_key("accounts");
 			let text = |key: &str| api.get(key).and_then(|v| v.as_str()).map(str::to_owned);
 			files.api_database = Database {
 				name: text("dashboard_database"),
@@ -290,6 +310,18 @@ mod tests {
 			let args: Vec<_> = ["--no-config"].iter().chain(args).copied().collect();
 			assert_eq!(parse(&args).unwrap().trusted_devices, trusted, "{args:?}");
 		}
+	}
+
+	#[test]
+	fn accounts_replace_trusted_devices() {
+		let api = "[edd-ingest-api.accounts]\ndatabase = 'accounts'\n";
+		for config in [api, "[edd-ui]\naccounts = true"] {
+			let settings = with_config(config, &[]).unwrap();
+			assert!(settings.accounts && !settings.trusted_devices, "{config}");
+			assert!(with_config(config, &["--dashboard-trusted-devices"]).is_err());
+		}
+		let settings = with_config("[edd-ui]\naccounts = false", &[]).unwrap();
+		assert!(!settings.accounts && settings.trusted_devices);
 	}
 
 	#[test]

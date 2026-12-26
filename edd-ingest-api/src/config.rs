@@ -91,21 +91,26 @@ pub(crate) struct Args {
 pub(crate) struct Services {
 	pub eddn: Option<edd_eddn::Config>,
 	pub maintenance: Option<edd_galaxy_sync::maintenance::Settings>,
+	pub accounts: Option<edd_accounts::Config>,
 }
 
 pub(crate) fn parse_from(
 	input: impl IntoIterator<Item = std::ffi::OsString>,
 ) -> anyhow::Result<(Args, Services)> {
-	let (args, (eddn, maintenance)) = edd_config::try_parse_with_tables_from::<
-		Args,
-		edd_eddn::Config,
-		edd_galaxy_sync::maintenance::Settings,
-	>("edd-ingest-api", ("eddn", "maintenance"), input)?;
+	let (args, [eddn, maintenance, accounts]) = edd_config::try_parse_with_tables_from::<Args, 3>(
+		"edd-ingest-api",
+		["eddn", "maintenance", "accounts"],
+		input,
+	)?;
+	let eddn = eddn.decode::<edd_eddn::Config>()?;
+	let maintenance = maintenance.decode::<edd_galaxy_sync::maintenance::Settings>()?;
+	let accounts = accounts.decode::<edd_accounts::Config>()?;
 	Ok((
 		args,
 		Services {
 			eddn: eddn.map(|(config, directory)| config.rebased(&directory)),
 			maintenance: maintenance.map(|(settings, directory)| settings.rebased(&directory)),
+			accounts: accounts.map(|(config, _)| config),
 		},
 	))
 }
@@ -130,6 +135,8 @@ collector_id = "fixture"
 		for table in [
 			"[edd-ingest-api.eddn]\nspool_rooot = 'spool'",
 			"[edd-ingest-api.eddnn]\nspool_root = 'spool'",
+			"[edd-ingest-api.accounts]\ndatabase = 'accounts'\nuser = 'api'\n\
+				domain = 'example.com'\norigin = 'https://example.com'\npasword = 'x'",
 			"[edd-ingest-api-typo]",
 		] {
 			fs::write(&path, format!("{settings}\n{table}\n"))?;

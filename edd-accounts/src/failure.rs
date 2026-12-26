@@ -1,0 +1,53 @@
+//! What a request is told when it fails. Causes go to the log without secrets.
+use axum::{
+	Json,
+	http::{HeaderValue, StatusCode, header},
+	response::{IntoResponse, Response},
+};
+use serde_json::json;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+	/// No session, or one that has ended.
+	SignedOut,
+	/// The passkey, its answer or the ceremony is not acceptable. It doesn't say why.
+	Refused,
+	/// The change needs a passkey check in the last few minutes.
+	VerifyAgain,
+	/// The link is unknown, used, replaced or too old.
+	LinkInvalid,
+	LastPasskey,
+	AlreadyRegistered,
+	NotFound,
+	Invalid,
+	WrongOrigin,
+	Unavailable,
+}
+
+impl Failure {
+	fn parts(self) -> (StatusCode, &'static str) {
+		match self {
+			Self::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
+			Self::Refused => (StatusCode::FORBIDDEN, "passkey_refused"),
+			Self::VerifyAgain => (StatusCode::FORBIDDEN, "verify_again"),
+			Self::LinkInvalid => (StatusCode::GONE, "link_invalid"),
+			Self::LastPasskey => (StatusCode::CONFLICT, "last_passkey"),
+			Self::AlreadyRegistered => (StatusCode::CONFLICT, "already_registered"),
+			Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+			Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
+			Self::WrongOrigin => (StatusCode::FORBIDDEN, "wrong_origin"),
+			Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "accounts_unavailable"),
+		}
+	}
+}
+
+impl IntoResponse for Failure {
+	fn into_response(self) -> Response {
+		let (status, code) = self.parts();
+		let mut response = (status, Json(json!({ "error": code }))).into_response();
+		response
+			.headers_mut()
+			.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+		response
+	}
+}

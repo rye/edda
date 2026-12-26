@@ -28,6 +28,14 @@ collector_id = "example-collector"
 # galaxy_database = "example_galaxy_db"
 # galaxy_user = "example_galaxy_reader"
 
+# Optional accounts: people sign in to the dashboard with a passkey. See
+# docs/ACCOUNTS.md. dashboard_trusted_devices must be off.
+# [edd-ingest-api.accounts]
+# database = "example_accounts"
+# user = "example_accounts_api"
+# domain = "example.com"
+# origin = "https://app.example.com"
+
 # Optional embedded capture. Initialize the spool before enabling the table.
 # The same keys work under [edd-galaxy-sync.eddn] for standalone listen.
 # [edd-ingest-api.eddn]
@@ -46,6 +54,8 @@ collector_id = "example-collector"
 # reader_token_file = "path/to/reader.token"
 # Default: true when bind is a loopback address, otherwise false.
 # dashboard_trusted_devices = true
+# Default: true when this file has [edd-ingest-api.accounts].
+# accounts = true
 # dashboard_database = "example_dashboard_db"
 # dashboard_maintenance_user = "example_dashboard_operator"
 # dashboard_database_host = "127.0.0.1"

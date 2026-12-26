@@ -78,6 +78,9 @@ fn decimal_address(v: Option<&Value>) -> Option<String> {
 mod tests;
 
 #[cfg(test)]
+mod accounts_tests;
+
+#[cfg(test)]
 mod event_support_tests;
 
 #[cfg(test)]

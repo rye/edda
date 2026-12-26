@@ -6,6 +6,7 @@ use crate::{
 	routes::{EVENT_KEEPALIVE, EventQuery, encode_event, subscribe_events},
 };
 use axum::{
+	Extension,
 	body::Bytes,
 	extract::{
 		Query, State, WebSocketUpgrade,
@@ -17,7 +18,7 @@ use axum::{
 use edd_events::{Hub, Subscription};
 use futures_util::SinkExt;
 use serde::Deserialize;
-use std::{future, time::Duration};
+use std::time::Duration;
 use tokio::time::{self, Instant, MissedTickBehavior};
 
 const MAX_CLIENT_BYTES: usize = 4096;
@@ -31,15 +32,17 @@ enum Command {
 
 pub(crate) async fn commander_events(
 	State(app): State<App>,
+	session: Option<Extension<edd_accounts::Guard>>,
 	headers: HeaderMap,
 	Query(query): Query<EventQuery>,
 	upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-	upgrade_events(app, &headers, query, upgrade).await
+	upgrade_events(app, &headers, session, query, upgrade).await
 }
 
 pub(crate) async fn dashboard_events(
 	State(app): State<App>,
+	session: Option<Extension<edd_accounts::Guard>>,
 	headers: HeaderMap,
 	Query(query): Query<EventQuery>,
 	upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
@@ -47,7 +50,7 @@ pub(crate) async fn dashboard_events(
 	if !dashboard_origin_allowed(&headers) {
 		return dashboard::origin_refused();
 	}
-	upgrade_events(app, &headers, query, upgrade).await
+	upgrade_events(app, &headers, session, query, upgrade).await
 }
 
 pub(crate) fn dashboard_origin_allowed(headers: &HeaderMap) -> bool {
@@ -59,10 +62,12 @@ pub(crate) fn dashboard_origin_allowed(headers: &HeaderMap) -> bool {
 async fn upgrade_events(
 	app: App,
 	headers: &HeaderMap,
+	session: Option<Extension<edd_accounts::Guard>>,
 	query: EventQuery,
 	upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
-	let (subscription, authorization) = match subscribe_events(&app, headers, query).await {
+	let (subscription, authorization) = match subscribe_events(&app, headers, session, query).await
+	{
 		Ok(stream) => stream,
 		Err(error) => return error.into_response(),
 	};
@@ -88,20 +93,11 @@ async fn serve(
 		_ = shutdown.wait_for(|stopping| *stopping) => {
 			Some(close_frame(close_code::AWAY, "server shutting down"))
 		}
-		() = wait_for_reader_expiry(authorization) => Some(expired()),
-		close = forward(&mut socket, &app.hub, &mut subscription, authorization) => close,
+		() = authorization.ended() => Some(expired()),
+		close = forward(&mut socket, &app.hub, &mut subscription, &authorization) => close,
 	};
 	drop(subscription);
 	close_socket(&mut socket, close).await;
-}
-
-pub(crate) async fn wait_for_reader_expiry(authorization: Authorization) {
-	if authorization.valid() {
-		match authorization.deadline() {
-			Some(deadline) => time::sleep_until(Instant::from_std(deadline)).await,
-			None => future::pending().await,
-		}
-	}
 }
 
 pub(crate) async fn close_socket(socket: &mut WebSocket, close: Option<CloseFrame>) {
@@ -123,7 +119,7 @@ async fn forward(
 	socket: &mut WebSocket,
 	hub: &Hub,
 	subscription: &mut Subscription,
-	authorization: Authorization,
+	authorization: &Authorization,
 ) -> Option<CloseFrame> {
 	let ready = encode_event(&subscription.recv().await?)?;
 	socket.send(Message::Text(ready.into())).await.ok()?;

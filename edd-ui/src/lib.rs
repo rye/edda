@@ -4,6 +4,7 @@ mod assets;
 mod native;
 mod proxy;
 mod routes;
+mod sessions;
 mod settings;
 
 use anyhow::{Context, Result};

@@ -1,0 +1,97 @@
+import { FeedHttpError, type Numeric } from "./feeds";
+
+export interface Passkey {
+	id: string;
+	name: string;
+	domain: string;
+	created_at_unix: Numeric;
+	last_used_at_unix: Numeric | null;
+}
+export interface Session {
+	id: string;
+	device: string;
+	created_at_unix: Numeric;
+	last_seen_at_unix: Numeric;
+}
+export interface Account {
+	account: { id: string; email: string; name: string; is_admin: boolean };
+	/** The session of this browser. */
+	session: string;
+	/** A passkey was checked in the last few minutes, which adding and removing passkeys needs. */
+	recently_verified: boolean;
+	passkeys: Passkey[];
+	sessions: Session[];
+}
+
+/** Calls `/v1/account`. A failure has the API's status and code. */
+export async function account<T = undefined>(path: string, method = "GET", body?: object, signal?: AbortSignal): Promise<T> {
+	const response = await fetch(`/v1/account${path}`, {
+		method, signal, mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error",
+		// The page's no-referrer policy would make this send `Origin: null`, which the API refuses.
+		referrerPolicy: "same-origin",
+		headers: body && { "content-type": "application/json" },
+		body: body && JSON.stringify(body),
+	});
+	const text = await response.text();
+	const answer = text && (() => { try { return JSON.parse(text); } catch { return undefined; } })();
+	if (!response.ok) throw new FeedHttpError(response.status, answer?.error);
+	return (answer || undefined) as T;
+}
+
+interface Question<Options> { ceremony: string; options: Options; email?: string }
+
+async function answer(path: string, question: Question<PublicKeyCredentialRequestOptionsJSON>) {
+	const credential = await navigator.credentials.get({
+		publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(question.options),
+	}) as PublicKeyCredential;
+	await account(path, "POST", { ceremony: question.ceremony, credential: credential.toJSON() });
+}
+
+async function register(path: string, question: Question<PublicKeyCredentialCreationOptionsJSON>) {
+	const credential = await navigator.credentials.create({
+		publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(question.options),
+	}) as PublicKeyCredential;
+	await account(path, "POST", { ceremony: question.ceremony, credential: credential.toJSON() });
+}
+
+export const signIn = async () => answer("/sign-in/finish", await account("/sign-in/start", "POST"));
+export const verify = async () => answer("/verify/finish", await account("/verify/start", "POST"));
+export const enroll = async (link: string, name: string) =>
+	register("/enroll/finish", await account("/enroll/start", "POST", { link, name }));
+export const addPasskey = async (name: string) =>
+	register("/passkeys/finish", await account("/passkeys/start", "POST", { name }));
+
+const codes: Record<string, string> = {
+	signed_out: "You are signed out. Reload the page to sign in.",
+	passkey_refused: "This passkey was not accepted. Try again, or use another one.",
+	verify_again: "Confirm it's you again, then repeat this.",
+	link_invalid: "This link has been used, replaced or has expired. Ask an administrator for a new one.",
+	last_passkey: "You need at least one passkey to sign in. Add another one before you remove this one.",
+	already_registered: "This passkey already belongs to an account.",
+	not_found: "It is already gone.",
+	wrong_origin: "Open the dashboard at its sign-in address. Passkeys do not work at any other.",
+	accounts_unavailable: "Accounts are unavailable right now. Try again shortly.",
+};
+
+/** What to tell the user about a failed account request or passkey prompt. */
+export function failure(error: unknown): string {
+	if (error instanceof FeedHttpError) return codes[error.code ?? ""] ?? "The request failed. Try again.";
+	switch (error instanceof Error ? error.name : "") {
+		case "NotAllowedError": case "AbortError": return "The passkey prompt was canceled or timed out.";
+		case "InvalidStateError": return "This device already has a passkey for your account.";
+		case "SecurityError": return codes.wrong_origin;
+		default: return "The server or the passkey could not be reached. Try again.";
+	}
+}
+
+/** Browsers offer passkeys only on HTTPS pages, and on this machine. */
+export const passkeysSupported = () =>
+	typeof PublicKeyCredential === "function" && "parseCreationOptionsFromJSON" in PublicKeyCredential;
+
+/** A first name for a new passkey, which its owner can change. */
+export function deviceName(agent = navigator.userAgent) {
+	const known: [RegExp, string][] = [
+		[/iPhone/, "iPhone"], [/iPad/, "iPad"], [/Android/, "Android"], [/Macintosh/, "Mac"], [/Windows/, "Windows PC"], [/Linux/, "Linux PC"],
+	];
+	return known.find(([pattern]) => pattern.test(agent))?.[1] ?? "This device";
+}

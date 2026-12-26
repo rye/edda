@@ -4,7 +4,7 @@ use crate::{
 	App,
 	credentials::Authorization,
 	dashboard,
-	event_ws::{close_frame, close_socket, dashboard_origin_allowed, wait_for_reader_expiry},
+	event_ws::{close_frame, close_socket, dashboard_origin_allowed},
 	routes::{
 		EVENT_KEEPALIVE, EventQuery, HttpError, encode_event, receive_event, subscribe_events,
 	},
@@ -75,6 +75,7 @@ async fn subscribe(
 	voice: Option<Extension<Sources>>,
 	options: Options,
 	app: &App,
+	session: Option<Extension<edd_accounts::Guard>>,
 	headers: &HeaderMap,
 ) -> Result<(Subscription, Authorization, Feed), HttpError> {
 	let config = Config {
@@ -90,7 +91,7 @@ async fn subscribe(
 				.join(","),
 		),
 	};
-	let (subscription, authorization) = subscribe_events(app, headers, query).await?;
+	let (subscription, authorization) = subscribe_events(app, headers, session, query).await?;
 	Ok((
 		Subscription::new(
 			subscription,
@@ -105,17 +106,25 @@ pub(crate) async fn sse(
 	voice: Option<Extension<Sources>>,
 	Query(options): Query<Options>,
 	State(app): State<App>,
+	session: Option<Extension<edd_accounts::Guard>>,
 	headers: HeaderMap,
 ) -> Result<Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>>, HttpError> {
-	let (subscription, authorization, feed) = subscribe(voice, options, &app, &headers).await?;
+	let (subscription, authorization, feed) =
+		subscribe(voice, options, &app, session, &headers).await?;
 	let stream = futures_util::stream::unfold(
-		(subscription, app.shutdown.clone(), feed, VecDeque::new()),
-		move |(mut subscription, mut shutdown, mut feed, mut pending)| async move {
+		(
+			subscription,
+			app.shutdown.clone(),
+			authorization,
+			feed,
+			VecDeque::new(),
+		),
+		|(mut subscription, mut shutdown, authorization, mut feed, mut pending)| async move {
 			let mut stop = shutdown.clone();
 			tokio::select! {
 				biased;
 				_ = stop.wait_for(|stopping| *stopping) => None,
-				() = wait_for_reader_expiry(authorization) => None,
+				() = authorization.ended() => None,
 				result = async {
 					loop {
 						if !authorization.valid() || *shutdown.borrow() {
@@ -130,7 +139,7 @@ pub(crate) async fn sse(
 						let frame = receive_event(&mut subscription, &mut shutdown).await?;
 						pending = feed.encode(&frame).ok()?;
 					}
-				} => result.map(|event| (Ok(event), (subscription, shutdown, feed, pending))),
+				} => result.map(|event| (Ok(event), (subscription, shutdown, authorization, feed, pending))),
 			}
 		},
 	);
@@ -141,17 +150,18 @@ pub(crate) async fn websocket(
 	voice: Option<Extension<Sources>>,
 	Query(options): Query<Options>,
 	State(app): State<App>,
+	session: Option<Extension<edd_accounts::Guard>>,
 	headers: HeaderMap,
 	upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
 	if !dashboard_origin_allowed(&headers) {
 		return dashboard::origin_refused();
 	}
-	let (subscription, authorization, feed) = match subscribe(voice, options, &app, &headers).await
-	{
-		Ok(stream) => stream,
-		Err(error) => return error.into_response(),
-	};
+	let (subscription, authorization, feed) =
+		match subscribe(voice, options, &app, session, &headers).await {
+			Ok(stream) => stream,
+			Err(error) => return error.into_response(),
+		};
 	let upgrade = match upgrade {
 		Ok(upgrade) => upgrade,
 		Err(error) => return error.into_response(),
@@ -175,7 +185,7 @@ async fn serve(
 		_ = shutdown.wait_for(|stopping| *stopping) => {
 			Some(close_frame(close_code::AWAY, "server shutting down"))
 		}
-		() = wait_for_reader_expiry(authorization) => {
+		() = authorization.ended() => {
 			Some(close_frame(close_code::POLICY, "reader credential expired"))
 		}
 		close = forward(&mut socket, &mut subscription, &mut feed) => close,

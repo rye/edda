@@ -3,14 +3,22 @@
 use axum::{
 	Router,
 	body::{Body, Bytes},
-	extract::Request,
+	extract::{Request, State},
 	http::{HeaderMap, StatusCode, header},
 	response::{IntoResponse, Response},
 	routing::{any, get, post},
 };
 use futures_util::{StreamExt, stream};
 use hyper_util::rt::TokioIo;
-use std::{convert::Infallible, net::SocketAddr, time::Duration};
+use std::{
+	convert::Infallible,
+	net::SocketAddr,
+	sync::{
+		Arc,
+		atomic::{AtomicUsize, Ordering},
+	},
+	time::Duration,
+};
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
 	net::{TcpListener, TcpStream},
@@ -20,6 +28,7 @@ use tokio::{
 };
 
 const TOKEN: &str = "synthetic-reader-token-0123456789";
+const COOKIE: &str = "__Host-eddington_session=synthetic";
 const SOON: Duration = Duration::from_secs(4);
 
 /// Reports the headers that the access rules depend on.
@@ -67,14 +76,34 @@ async fn upgrade(mut request: Request) -> Response {
 struct Fixture {
 	ui: SocketAddr,
 	api: SocketAddr,
+	asked: Arc<AtomicUsize>,
 	stop: watch::Sender<bool>,
 	server: JoinHandle<anyhow::Result<()>>,
 	_directory: tempfile::TempDir,
 }
 
+/// The API's answer about a session, which counts the questions.
+async fn session(State(asked): State<Arc<AtomicUsize>>, headers: HeaderMap) -> StatusCode {
+	asked.fetch_add(1, Ordering::Relaxed);
+	let good = headers.get("cookie").is_some_and(|value| value == COOKIE)
+		&& headers
+			.get("sec-fetch-site")
+			.is_none_or(|site| site == "same-origin");
+	if good {
+		StatusCode::NO_CONTENT
+	} else {
+		StatusCode::UNAUTHORIZED
+	}
+}
+
 async fn fixture() -> Fixture {
+	with_options(&[], false).await
+}
+
+async fn with_options(options: &[&str], api_has_accounts: bool) -> Fixture {
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let api = listener.local_addr().unwrap();
+	let asked = Arc::new(AtomicUsize::new(0));
 	let routes = Router::new()
 		.route("/v1/dashboard/eddn", get(echo))
 		.route("/v1/commander/context", get(echo))
@@ -82,7 +111,16 @@ async fn fixture() -> Fixture {
 		.route("/v1/commander/unsold-data", get(echo))
 		.route("/v1/collector/events", post(|body: Bytes| async { body }))
 		.route("/v1/dashboard/events", get(events))
-		.route("/v1/dashboard/events/ws", any(upgrade));
+		.route("/v1/dashboard/events/ws", any(upgrade))
+		.route(
+			"/dashboard/session",
+			get(move || async move { format!(r#"{{"accounts":{api_has_accounts}}}"#) }),
+		)
+		.route("/v1/account/sign-out", post(|body: Bytes| async { body }))
+		.route(
+			"/v1/account/session",
+			get(session).with_state(asked.clone()),
+		);
 	tokio::spawn(async move { axum::serve(listener, routes).await });
 
 	let directory = tempfile::tempdir().unwrap();
@@ -95,8 +133,10 @@ async fn fixture() -> Fixture {
 			&format!("--upstream=http://{api}"),
 			&format!("--reader-token-file={}", token.display()),
 		]
+		.into_iter()
+		.chain(options.iter().copied())
 		.map(Into::into)
-		.to_vec(),
+		.collect(),
 	)
 	.unwrap();
 	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -105,6 +145,7 @@ async fn fixture() -> Fixture {
 	Fixture {
 		ui,
 		api,
+		asked,
 		stop,
 		server: tokio::spawn(settings.serve(listener, stopping)),
 		_directory: directory,
@@ -168,6 +209,80 @@ async fn proxies_under_the_right_identity() {
 	assert_eq!(echoed.bytes().await.unwrap(), upload);
 	fixture.stop.send(true).unwrap();
 	fixture.ends().await;
+}
+
+#[tokio::test]
+async fn accounts_need_a_session_that_the_api_confirms() {
+	let fixture = with_options(&["--accounts"], true).await;
+	let native = "/v1/dashboard/galaxy/explorer";
+	let proxied = "/v1/dashboard/eddn";
+	for path in [native, proxied] {
+		for request in [
+			fixture.get(path),
+			fixture.get(path).bearer_auth(TOKEN),
+			fixture.get(path).header("cookie", "other=1"),
+			fixture
+				.get(path)
+				.header("cookie", COOKIE)
+				.header("sec-fetch-site", "cross-site"),
+		] {
+			assert_eq!(request.send().await.unwrap().status(), 401, "{path}");
+		}
+	}
+	let asked = fixture.asked.load(Ordering::Relaxed);
+	for path in [native, native, proxied] {
+		let answer = fixture.get(path).header("cookie", COOKIE).send().await;
+		assert_eq!(answer.unwrap().status(), 200, "{path}");
+	}
+	// One page's requests share an answer.
+	assert_eq!(fixture.asked.load(Ordering::Relaxed), asked + 1);
+	// The API judges the browser's own origin, and never sees the server's token.
+	let request = fixture
+		.get(proxied)
+		.header("cookie", COOKIE)
+		.header("origin", "https://ui.example.test");
+	assert_eq!(
+		text(request).await,
+		format!("-|https://ui.example.test|{}", fixture.api)
+	);
+	assert_eq!(
+		text(fixture.get("/dashboard/session")).await,
+		r#"{"trusted_devices":false,"accounts":true}"#
+	);
+	// After a change, the API is asked again.
+	let asked = fixture.asked.load(Ordering::Relaxed);
+	let sign_out = |body: Vec<u8>| {
+		client()
+			.post(format!("http://{}/v1/account/sign-out", fixture.ui))
+			.body(body)
+			.send()
+	};
+	let echoed = sign_out(b"{}".to_vec()).await.unwrap();
+	assert_eq!(echoed.bytes().await.unwrap(), "{}");
+	let answer = fixture.get(native).header("cookie", COOKIE).send().await;
+	assert_eq!(answer.unwrap().status(), 200);
+	assert_eq!(fixture.asked.load(Ordering::Relaxed), asked + 1);
+	// A body that the API would refuse doesn't reach it.
+	let large = sign_out(vec![b'x'; 65 * 1024]).await.unwrap();
+	assert_eq!(large.status(), 400);
+	fixture.stop.send(true).unwrap();
+	fixture.ends().await;
+}
+
+#[tokio::test]
+async fn a_dashboard_without_accounts_is_closed_when_the_api_has_them() {
+	for options in [&[][..], &["--no-dashboard-trusted-devices"]] {
+		let fixture = with_options(options, true).await;
+		for path in ["/v1/dashboard/galaxy/explorer", "/v1/dashboard/eddn"] {
+			let answer = fixture.get(path).bearer_auth(TOKEN).send().await.unwrap();
+			assert_eq!(answer.status(), 403, "{path} {options:?}");
+		}
+		// Tools hold the reader token themselves, and the API checks it.
+		let tool = fixture.get("/v1/commander/context").bearer_auth("tool");
+		assert_eq!(text(tool).await, format!("Bearer tool|-|{}", fixture.api));
+		fixture.stop.send(true).unwrap();
+		fixture.ends().await;
+	}
 }
 
 #[tokio::test]

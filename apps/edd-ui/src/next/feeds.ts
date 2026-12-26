@@ -25,8 +25,11 @@ export interface DensityGrid {
 	cells_gzip?: string;
 }
 export interface SpanshChain {
+	/** The newest complete full dump. With one, everything before `covered_until` is covered except `gaps`. */
 	anchor?: { artifact: string; cutoff: string; observed_data_cutoff?: string | null } | null;
+	/** `anchored`: no gap after the full dump. It says nothing else about coverage. */
 	baseline_status: string;
+	/** Start of the dated dumps. A lower bound of coverage only without an anchor. */
 	continuous_since?: string | null;
 	covered_until?: string | null;
 	gaps: { from: string; until: string }[];
@@ -42,6 +45,8 @@ export interface GenerationBounds {
 	window_start?: string | null;
 	effective_cutoff?: string | null;
 	shortfall_seconds?: Numeric | null;
+	/** Absent for imports from before it was recorded, and for a full dump imported elsewhere. */
+	imported_at?: string | null;
 }
 export interface AcceptedGap { start: string; end: string; accepted_by_operator?: boolean }
 export interface SpanshCoverage {
@@ -139,14 +144,46 @@ export interface MaintenanceStatus {
 	lease_holder: string | null;
 	chain_state: SpanshCoverage | null;
 }
-export interface SpanshRequest {
-	tier: "day" | "week";
-	requested_at: string | null;
+/** The newest dump of one tier that the worker found. */
+export interface SpanshLatest {
+	artifact: string;
+	published_at: string;
+	window_start: string;
+	window_end: string;
+	bytes: Numeric;
+	checked_at: string;
+	/** This very dump, not just its dates. */
+	imported: boolean;
+	imported_at: string | null;
+}
+export interface SpanshProgress {
+	phase: "checking" | "downloading" | "held" | "importing";
+	/** With `downloading`. */
+	bytes_received?: Numeric | null;
+	bytes_total?: Numeric | null;
+	ordinal?: Numeric | null;
+	source_position?: Numeric | null;
+	source_total?: Numeric | null;
+	eta_seconds?: Numeric | null;
+	observed_at?: string;
+}
+/** One dump tier that can be requested. apps/edd-ui/README.md has the contract. */
+export interface SpanshDump {
+	tier: "month" | "week" | "day";
 	state: "ready" | "queued" | "running" | "unchanged" | "completed" | "failed" | "expired" | "interrupted";
+	can_request: boolean;
+	requested_at: string | null;
+	started_at?: string | null;
+	finished_at?: string | null;
+	/** A fixed code, with `failed`. */
+	reason?: string | null;
+	latest?: SpanshLatest | null;
+	progress?: SpanshProgress | null;
 }
 export interface ImportFeed extends Feed {
-	spansh_requests?: SpanshRequest[];
-	/** The worker holds a current lease, waits for its next scheduled check and has a baseline. */
+	/** Absent if this dashboard cannot request dumps. */
+	spansh_dumps?: SpanshDump[];
+	/** The worker is alive and has a baseline. It may be busy with another import. */
 	spansh_worker_ready?: boolean;
 	database_bytes?: Numeric;
 	imports?: ImportProgress[];
@@ -348,9 +385,10 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 		redirect: "error",
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,
 	});
-	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
-	if (!response.ok) throw new FeedHttpError(response.status,
-		await response.json().then(body => body?.error, () => undefined));
+	const code = response.ok ? undefined : await response.json().then(body => body?.error, () => undefined);
+	// The session is good, and only this feed is for administrators.
+	if ((response.status === 401 || response.status === 403) && code !== "admin_required") throw new ReaderRefused();
+	if (!response.ok) throw new FeedHttpError(response.status, code);
 	return parseExact<T>(await response.text(), stringKeys);
 }
 
@@ -404,6 +442,9 @@ class TemporaryFeedError extends Error {
 	}
 }
 
+/** The feed with the density map. Users who may not read the coverage report get only its map. */
+export const mapFeed = ({ canMaintain }: Credentials) => canMaintain === false ? "density" : "coverage";
+
 /** Polls a dashboard feed while `enabled`; a disabled feed keeps the data it has. */
 export function useFeed<T extends Feed>(path: string, { token, revision, onRefused }: Credentials, enabled = true) {
 	const query = useQuery({
@@ -415,7 +456,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 			if (feed.status === "busy" || feed.status === "unavailable") throw new TemporaryFeedError(feed);
 			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
 			if (path === "eddn-status" || path === "imports") feed.received_at_ms = Date.now();
-			if (path === "coverage") await expandCoverageGrids(feed as CoverageFeed);
+			if (path === "coverage" || path === "density") await expandCoverageGrids(feed as CoverageFeed);
 			return feed;
 		},
 		refetchInterval: query => query.state.error instanceof ReaderRefused ? false : 5000,

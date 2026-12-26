@@ -107,6 +107,24 @@ any journal event. Module health, hull health and ammunition are as old as the
 `ship.loadout` is `null` when no `Loadout` of that ship was captured. `ship` is
 `null` when the ID is not an owned ship or no ship is active.
 
+### Slots and names
+
+The read adds these to what the event states:
+
+| Field | Meaning |
+| --- | --- |
+| `slot_kind` | `core`, `optional`, `military`, `hardpoint`, `utility` or `other`, from the slot name. `other` holds paint, decals and the parts every ship has. |
+| `slot_size` | From the slot name: the number after `_Size`, 1 to 4 for a small to huge hardpoint, 0 for a utility mount. `null` where the name leaves it out, as for core and military slots. |
+| `module` | `name`, `category`, `class`, `rating` and `mount` (`fixed`, `gimballed`, `turreted`) from the module catalog, or `null` for a symbol it lacks. Stored modules have it too. |
+
+- `Loadout` lists fitted modules only. An empty slot is not in the list, and
+  nothing says how many slots a ship has.
+- `module.class` is the size of the module, which can be smaller than its slot.
+- Some modules have a special version with the same symbol. `module.name` is the
+  ordinary name, or `null` when the catalog knows only the special one.
+- Speed, shields, damage and power draw are not in the journal, so the read
+  doesn't give them.
+
 ## Request and response
 
 ```text

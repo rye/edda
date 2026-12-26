@@ -13,9 +13,10 @@ pub enum Operation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Resource {
-	/// What the dashboard shows: every commander, the galaxy and the reports.
+	/// What the dashboard shows players: every commander, and the galaxy.
 	Dashboard,
-	/// The database's maintenance, and imports.
+	/// How the installation runs: imports and coverage, live capture, and the database's
+	/// maintenance and speed.
 	Maintenance,
 	/// Everyone's accounts, and their history.
 	People,

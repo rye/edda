@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { FEED_STALE_SECONDS, observe, RESUME_WAIT_MS } from "./eddn-health";
 import type { CoverageFeed, EddnStatusFeed, ImportFeed } from "./feeds";
 import {
@@ -149,8 +149,10 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 	const items = new Map<string, Item>([...segments, ...timeline.gaps, ...captureMarks].map(item => [item.id, item]));
 	if (timeline.covered) items.set("covered", {
 		label: "Covered band",
-		details: [["Continuous since", iso(timeline.covered.start)], ["Covered until", iso(timeline.covered.end)],
-			["Length", duration(timeline.covered.end - timeline.covered.start)]],
+		details: timeline.covered.start === undefined
+			? [["Covers", `Everything before the end${timeline.covered.pieces.length > 1 ? " but the gaps" : ""}`], ["Covered until", iso(timeline.covered.end)], ["Basis", "Complete full dump"]]
+			: [["Continuous since", iso(timeline.covered.start)], ["Covered until", iso(timeline.covered.end)],
+				["Length", duration(timeline.covered.end - timeline.covered.start)]],
 	});
 	if (now !== undefined) items.set("now", {
 		label: "Now",
@@ -187,6 +189,7 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 	const tickLabels = placeLabels(ticks.map(tick => ({ id: String(tick.at), text: tick.label, x: x(tick.at), priority: 0 })), 2, width - 2);
 	const visibleGaps = shown("gaps") && spanshBottom > axisTop ? timeline.gaps.filter(gap => visible(gap.start, gap.end)) : [];
 	const showNext = shown("next") && timeline.next !== undefined && visible(timeline.next, timeline.next);
+	const coveredStart = timeline.covered?.start ?? -Infinity;
 	const nowX = now === undefined ? 0 : x(now);
 	// Close to Now, the next marker is drawn just beside its line.
 	const nextAt = x(timeline.next ?? 0);
@@ -196,7 +199,7 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 	// Now and the covered band are labeled above the lanes, and Now keeps its place.
 	const topLabels = placeLabels([
 		...(shown("now") ? [{ id: "now", text: "Now", x: nowX, priority: 0 }] : []),
-		...(shown("covered") && timeline.covered && visible(timeline.covered.start, timeline.covered.end)
+		...(shown("covered") && timeline.covered && visible(coveredStart, timeline.covered.end)
 			? [{ id: "covered", text: "Covered", x: clamp(timeline.covered.end) - half("Covered"), priority: 1, slide: 2 * half("Covered") }] : []),
 	], 2, width - 2);
 	// One unknown span is labeled: the widest current one, else the widest without a record.
@@ -251,12 +254,13 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError }: {
 					<path className="guide" d={`M ${x(tick.at)} ${axisTop - 4} V ${plotBottom}`} />
 					{tickLabels.has(String(tick.at)) && <text x={tickLabels.get(String(tick.at))} y={height - 5} textAnchor="middle">{tick.label}</text>}
 				</g>)}
-				{shown("covered") && timeline.covered && visible(timeline.covered.start, timeline.covered.end) && <g
-					className="timeline-covered" data-start={iso(timeline.covered.start)} data-end={iso(timeline.covered.end)}
-					aria-label={`Covered ${iso(timeline.covered.start)} to ${iso(timeline.covered.end)}`} {...inspect("covered")}>
-					<rect x={clamp(timeline.covered.start)} y={axisTop - 4}
-						width={Math.max(2, clamp(timeline.covered.end) - clamp(timeline.covered.start))} height={plotBottom - axisTop + 4} />
-					<path d={`M ${clamp(timeline.covered.start)} ${axisTop - 6} H ${clamp(timeline.covered.end)}`} />
+				{shown("covered") && timeline.covered && visible(coveredStart, timeline.covered.end) && <g
+					className="timeline-covered" data-start={timeline.covered.start === undefined ? "" : iso(timeline.covered.start)} data-end={iso(timeline.covered.end)}
+					aria-label={`Covered ${timeline.covered.start === undefined ? "through" : `${iso(timeline.covered.start)} to`} ${iso(timeline.covered.end)}${timeline.covered.pieces.length > 1 ? " but the gaps" : ""}`} {...inspect("covered")}>
+					{timeline.covered.pieces.filter(piece => visible(...piece)).map(([start, end]) => <Fragment key={start}>
+						<rect x={clamp(start)} y={axisTop - 4} width={Math.max(2, clamp(end) - clamp(start))} height={plotBottom - axisTop + 4} />
+						<path d={`M ${clamp(start)} ${axisTop - 6} H ${clamp(end)}`} />
+					</Fragment>)}
 					{topLabels.has("covered") && <text x={topLabels.get("covered")} y={axisTop - 9} textAnchor="middle">Covered</text>}
 				</g>}
 				{rows.map(lane => <g key={lane.id} className="timeline-lane" data-lane={lane.id}>

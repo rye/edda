@@ -170,7 +170,7 @@ test("a search keeps its commander after a switch and a refusal", async () => {
 		await act(async () => {
 			mount.querySelector("form.auth")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
 		});
-		await until(() => text().includes(" find"));
+		await until(() => /(one|two|null) find/.test(text()));
 		expect(mount.querySelector<HTMLSelectElement>(".commander-select select")!.value).toBe("one");
 		expect(text()).toContain("one find");
 		expect(text()).not.toContain("two find");

@@ -314,13 +314,19 @@ jobs:
 
   # The "protect main" ruleset requires a check named `verify`. It passes only
   # when every job above passed, so the ruleset needs no update when jobs change.
+  #
+  # GitHub accepts a skipped check as passed, and keeps it for the commit when a
+  # draft becomes ready. So this job always runs, and a draft, which skips the
+  # jobs above, reports under another name and leaves `verify` missing.
   verify:
-    if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'draft, not verified' || 'verify' }}
+    if: ${{ always() }}
     needs: [lint, clippy, test, changes, database, windows-collector]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require every job to pass
+        if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
         env:
           LINT: ${{ needs.lint.result }}
           CLIPPY: ${{ needs.clippy.result }}

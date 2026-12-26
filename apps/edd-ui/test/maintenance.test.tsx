@@ -8,7 +8,6 @@ import { Alerts } from "../src/next/backend/alerts";
 import { BackfillView } from "../src/next/backend/backfill";
 import { HealthCard } from "../src/next/backend/eddn-health";
 import { OtherOutcomesCards, OutcomesCard } from "../src/next/backend/eddn-outcomes";
-import { RequestImports } from "../src/next/backend/coverage";
 import { OverviewView, SpanshSummary } from "../src/next/backend/overview";
 import { review, spanshAlerts, stateLabel, type Alert } from "../src/next/backend/maintenance";
 import { sections } from "../src/next/backend/sections";
@@ -173,15 +172,6 @@ describe("review", () => {
 		expect(ids(alerts)).toEqual(["urgent chain", "warning rejected:worker-a:/spool", "unknown spansh-unknown"]);
 		expect(headline).toBe("2 items need attention");
 	});
-});
-
-test("manual requests wait for a fresh imports response even if the worker looked ready", () => {
-	const imports = feed(status(), { spansh_worker_ready: true, spansh_dumps: [{ tier: "day", state: "ready", can_request: true, requested_at: null }] });
-	const show = (age: number) => linked(<RequestImports imports={imports} now={now + age} />);
-	expect(show(0)).toContain("Import latest 1-day dump");
-	expect(show(0)).not.toContain("Requests need a current imports feed");
-	expect(show(31_000)).toContain("Requests need a current imports feed");
-	expect(show(31_000)).toMatch(/<button[^>]*disabled[^>]*>Import latest 1-day dump/);
 });
 
 describe("Spansh alerts", () => {

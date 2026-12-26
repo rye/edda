@@ -5,10 +5,11 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { CoverageView } from "../src/next/backend/coverage";
 import { SpanshSummary } from "../src/next/backend/overview";
 import { sectionSlug } from "../src/backend-paths";
 import { sections } from "../src/next/backend/sections";
-import type { SpanshDump } from "../src/next/feeds";
+import type { ImportFeed, SpanshDump } from "../src/next/feeds";
 import { dashboardRouter } from "../src/next/shell";
 import { feedFixtures } from "./next-fixtures";
 
@@ -63,7 +64,7 @@ beforeEach(() => {
 			reads.add(pathname);
 			if (manual && pathname === "/v1/dashboard/galaxy/imports") return Response.json({
 				...fixture.imports, maintenance: { phase: "idle", lease_holder: "owner", next_poll: "2027-01-01T01:00:00Z",
-					chain_state: { chain: { covered_until: "2026-12-30T22:00:00Z", gaps: [] } } },
+					chain_state: { chain: { baseline_status: "anchored", covered_until: new Date().toISOString(), gaps: [] } } },
 				spansh_dumps: manual.requests, spansh_worker_ready: manual.ready,
 			});
 			if (pathname === "/v1/dashboard/maintenance" && init.method === "POST") {
@@ -217,69 +218,140 @@ const requestable = (): SpanshDump[] => [
 	{ tier: "week", state: "completed", can_request: true, requested_at: "2026-12-24T00:00:00Z" },
 	{ tier: "day", state: "ready", can_request: true, requested_at: null },
 ];
-const syncButtons = () => [...mount.querySelectorAll<HTMLButtonElement>(".spansh-requests button")];
-const announced = () => mount.querySelector('.spansh-requests [role="status"]')?.textContent;
+const choices = () => [...mount.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+const button = (name: string) => [...mount.querySelectorAll<HTMLButtonElement>("main button")].find(({ textContent }) => textContent === name)!;
+const click = (...elements: HTMLElement[]) => act(async () => { for (const element of elements) element.click(); });
+const activity = (tier: string) => mount.querySelector(`[data-import="${tier}"]`)?.textContent ?? "";
+const announced = () => [...mount.querySelectorAll('main [role="status"]')].map(({ textContent }) => textContent).join(" ");
 const refetch = async () => {
 	await act(async () => { await client.invalidateQueries({ queryKey: ["imports"] }); });
 	await settle();
 };
 
-test("an accepted request is pending at once although the feed repeats an older sample", async () => {
+test("several imports go out with one button, once each, and count as queued before the feed shows them", async () => {
 	manual = { ready: true, requests: requestable() };
 	await open("/backend/coverage");
 	expect(commands).toEqual([]);
-	expect(announced()).toBe("");
-	for (const [index, name] of ["30-day", "7-day", "1-day"].entries()) {
-		await act(async () => { syncButtons()[index].click(); syncButtons()[index].click(); });
-		await settle();
-		expect(syncButtons()[index].disabled).toBe(true);
-		expect(announced()).toContain(`${name} import: Queued.`);
-		await act(async () => syncButtons()[index].click());
-	}
-	await refetch();
-	expect(syncButtons().map(button => button.disabled)).toEqual([true, true, true]);
-	expect(commands).toEqual(["month", "week", "day"].map(spansh => ({ spansh, apply: true })));
-});
-
-test("each transition is announced and a failed, repeated or expired request explains itself", async () => {
-	manual = { ready: true, requests: requestable() };
-	await open("/backend/coverage");
-	await act(async () => syncButtons()[0].click());
+	expect(button("Import selected").disabled).toBe(true);
+	// The order of the clicks does not matter: the longest goes first.
+	for (const index of [2, 0, 1]) await click(choices()[index]);
+	expect(choices().map(({ checked }) => checked)).toEqual([true, true, true]);
+	await click(button("Import selected"), button("Import selected"));
 	await settle();
-	for (const [state, text, can_request, reason] of [
-		["running", "Backfill shows", false, null], ["failed", "would leave a gap", true, "gap"],
-		["unchanged", "already imported. Imported 2026-12-26", true, null], ["failed", "log has the cause", true, "a_later_code"],
-		["expired", "in time", true, null], ["interrupted", "worker stopped", true, null],
-	] as const) {
-		const latest = { artifact: "a", published_at: "2026-12-26T04:00:00Z", window_start: "2026-11-25T22:00:00Z", window_end: "2026-12-25T22:00:00Z",
-			bytes: 1, checked_at: "2026-12-26T09:00:00Z", imported: true, imported_at: "2026-12-26T08:00:00Z" };
-		manual.requests = [{ tier: "month", state, can_request, requested_at: "2026-12-25T00:00:00Z", reason, latest }, ...requestable().slice(1)];
-		await refetch();
-		expect(announced()).toContain(text);
-		expect(mount.querySelector("#spansh-month")?.textContent).toContain(text);
-		expect(syncButtons()[0].disabled).toBe(!can_request);
-	}
+	expect(commands).toEqual(["month", "week", "day"].map(spansh => ({ spansh, apply: true })));
+	await refetch();
+	expect(choices().map(({ disabled, checked }) => [disabled, checked])).toEqual(Array(3).fill([true, false]));
+	expect(announced()).toContain("The 30-day import and the 7-day import and the 1-day import are in the queue.");
+	expect([activity("month"), activity("week")]).toEqual([expect.stringContaining("Starts as soon as the worker is free"), expect.stringContaining("Starts after the 30-day import")]);
+	await click(...choices());
+	expect(button("Import selected").disabled).toBe(true);
+	expect(commands).toHaveLength(3);
 });
 
-test("a refused or unconfirmed request stays possible and says why", async () => {
+const found = (extra: Partial<NonNullable<SpanshDump["latest"]>> = {}): NonNullable<SpanshDump["latest"]> => {
+	const cutoff = Math.floor((Date.now() - 8 * 3_600_000) / 86_400_000) * 86_400_000;
+	const iso = (at: number) => new Date(at).toISOString();
+	return { artifact: "a", published_at: iso(Date.now() - 3_600_000), window_start: iso(cutoff - 30 * 86_400_000), window_end: iso(cutoff), bytes: 1, checked_at: iso(Date.now()), imported: false, imported_at: null, ...extra };
+};
+
+test("each change is announced, and what went wrong comes with the next safe step", async () => {
 	manual = { ready: true, requests: requestable() };
 	await open("/backend/coverage");
-	for (const [status, error, text] of [[409, "request_pending", "30-day import is already pending"],
-		[409, "request_unavailable", "worker is stopped"], [503, "fixture", "Could not confirm"]] as const) {
-		answer = () => Response.json({ error }, { status });
-		await act(async () => syncButtons()[0].click());
+	await click(choices()[0]);
+	await click(button("Import selected"));
+	await settle();
+	const progress = { phase: "importing", source_position: 400, source_total: 1000, eta_seconds: 5400, observed_at: new Date().toISOString() } as const;
+	for (const [state, reason, text, next] of [
+		["running", null, "40%, about 90 minutes left", undefined], ["failed", "gap", "Even this dump starts after the end of coverage", undefined],
+		["completed", null, "is imported", undefined], ["failed", "download_failed", "nothing was imported", "Try again"], ["failed", "a_later_code", "the cause is not known here", "Try again"],
+		["failed", "no_baseline", "The first import runs on the server", undefined], ["expired", null, "did not take it in time", "Try again"], ["interrupted", null, "goes on where it was", "Try again"],
+	] as const) {
+		manual.requests = [{ tier: "month", state, can_request: state !== "running", requested_at: "2026-12-25T00:00:00Z", reason, latest: found({ imported: state === "completed" }), progress: state === "running" ? progress : null }, ...requestable().slice(1)];
+		await refetch();
+		expect([state, reason, activity("month")]).toEqual([state, reason, expect.stringContaining(text)]);
+		expect(announced()).toContain({ running: "Importing", completed: "Imported", failed: "Failed", expired: "Not started", interrupted: "Stopped" }[state]);
+		expect([...mount.querySelectorAll('[data-import="month"] button')].map(({ textContent }) => textContent)).toEqual(next ? [next] : []);
+		expect(activity("month")).not.toContain(reason ?? "—");
+		expect(choices()[0].disabled).toBe(state === "running" || state === "completed");
+	}
+	// A dump that leaves a gap offers the longest one instead.
+	manual.requests = [requestable()[0], requestable()[1], { tier: "day", state: "failed", reason: "gap", can_request: true, requested_at: "2026-12-25T00:00:00Z" }];
+	await refetch();
+	await click(button("Import 30 days instead"));
+	await settle();
+	expect(commands.at(-1)).toEqual({ spansh: "month", apply: true });
+});
+
+test("only the very dump that was imported before is unavailable, and it says so", async () => {
+	const imported_at = new Date(Date.now() - 5.1 * 3_600_000).toISOString();
+	const latest = found({ imported: true, imported_at });
+	const old = { ...latest, published_at: new Date(Date.now() - 30 * 3_600_000).toISOString() };
+	manual = { ready: true, requests: requestable().map((dump, index) => ({ ...dump, latest: [latest, old, found()][index] })) };
+	await open("/backend/coverage");
+	expect(choices().map(({ disabled }) => disabled)).toEqual([true, false, false]);
+	const cards = choices().map(choice => choice.closest("label")!.textContent!);
+	expect(cards[0]).toContain("Already imported 5 hours ago");
+	// Dumps come out every day, so one that was found longer ago may have a successor.
+	expect(cards[1]).toContain("A newer one may be out");
+	expect(cards[2]).toContain("Not imported yet");
+});
+
+test("a refused or unconfirmed request stays possible, says why, and stops the rest", async () => {
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/coverage");
+	for (const [status, error, text, sent] of [[409, "request_pending", "30-day import was already in the queue", 2],
+		[409, "request_unavailable", "worker is stopped", 2], [503, "fixture", "Nobody knows whether the 30-day import was requested", 1]] as const) {
+		commands.length = 0;
+		answer = () => (commands.at(-1) as { spansh: string }).spansh === "month" ? Response.json({ error }, { status }) : Response.json({ error: "request_unavailable" }, { status: 409 });
+		for (const choice of choices().slice(0, 2)) if (!choice.checked) await click(choice);
+		await click(button("Import selected"));
 		await settle();
 		expect(announced()).toContain(text);
-		expect(syncButtons()[0].disabled).toBe(false);
+		expect(commands).toHaveLength(sent);
+		expect(choices()[0].disabled).toBe(false);
 	}
-	expect(commands).toHaveLength(3);
+	expect(announced()).toContain("The 7-day import was not requested.");
 });
 
 test("a worker whose lease expired takes no request although its status row looks idle", async () => {
 	manual = { ready: false, requests: requestable().map(item => ({ ...item, can_request: false })) };
 	await open("/backend/coverage");
-	expect(syncButtons().map(button => button.disabled)).toEqual([true, true, true]);
-	expect(mount.textContent).toContain("It is stopped");
+	expect(choices().map(({ disabled }) => disabled)).toEqual([true, true, true]);
+	expect(mount.textContent).toContain("The import worker is not running");
+});
+
+test("nothing can be requested while the last answer is old or the server does not answer", async () => {
+	const feed = (age: number): ImportFeed => ({ ...feedFixtures().imports, spansh_dumps: requestable(), spansh_worker_ready: true, received_at_ms: Date.now() - age,
+		maintenance: { phase: "idle", chain_state: { chain: { baseline_status: "anchored", covered_until: "2026-12-30T22:00:00Z", gaps: [] } } } as never });
+	const show = (age: number, error?: string) => {
+		const html = renderToStaticMarkup(<QueryClientProvider client={client}><CoverageView imports={feed(age)} importError={error} /></QueryClientProvider>);
+		return [html.match(/<input[^>]*disabled/g)?.length ?? 0, html] as const;
+	};
+	expect(show(0)[0]).toBe(0);
+	for (const [disabled, html] of [show(180_000), show(0, "Feed unavailable.")]) {
+		expect(disabled).toBe(3);
+		expect(html).toContain("nothing can be imported");
+		// What was known stays.
+		expect(html).toContain("covered");
+	}
+	expect(show(180_000)[1]).toContain("The server last answered 3 minutes ago");
+});
+
+test("the days can be read one by one with the arrow keys, and each says what covers it", async () => {
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/coverage");
+	const row = [...mount.querySelectorAll<HTMLButtonElement>('[aria-label^="The last 30 days"] button')];
+	expect(row).toHaveLength(30);
+	expect(row.filter(({ tabIndex }) => tabIndex === 0)).toHaveLength(1);
+	await act(async () => row[29].focus());
+	const text = () => mount.querySelector("#coverage-day")!.textContent!;
+	const last = text();
+	await act(async () => row[29].dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }) as unknown as Event));
+	expect(document.activeElement).toBe(row[28]);
+	expect(text()).not.toBe(last);
+	// New data must not move the focus.
+	await refetch();
+	expect(document.activeElement).toBe(row[28]);
 });
 
 test("switching sections unmounts the previous one and keeps the shell", async () => {
@@ -339,10 +411,11 @@ test("Coverage & imports shows the timeline and the import buttons, and opens fi
 	manual = { ready: true, requests: requestable() };
 	await open("/backend");
 	expect(heading()).toBe("Coverage & imports");
-	expect(syncButtons()).toHaveLength(3);
+	expect(choices()).toHaveLength(3);
+	// The headline, the choices and the chart, in this order.
+	expect([...mount.querySelectorAll("main h2")].map(({ textContent }) => textContent)).toEqual([expect.stringMatching(/covered|missing/), "Import the latest dumps", "Where it comes from"]);
 	// The fixture has no EDDN status. The rest of the page is unaffected.
-	expect(mount.querySelector(".coverage-timeline .caption")?.textContent).toContain("EDDN worker status unavailable");
-	expect(mount.querySelector(".timeline-now")).not.toBeNull();
+	expect(mount.querySelector("main")!.textContent).toContain("The live feed is unknown.");
 });
 
 const links = () => [...mount.querySelectorAll('nav[aria-label="Dashboard"] a')].map(link => link.textContent);

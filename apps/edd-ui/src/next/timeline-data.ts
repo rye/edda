@@ -1,4 +1,4 @@
-import { coverageOf, day, generationsOf, minute, parse, piecesOf, timeName, tolerance, windowOf } from "./coverage-days";
+import { coverageOf, day, generationsOf, minute, parse, piecesOf, timeName, tolerance, windowOf, type Span } from "./coverage-days";
 import { number, type CoverageFeed, type GenerationBounds, type ImportFeed, type ImportProgress,
 	type SpanshCoverage } from "./feeds";
 
@@ -151,7 +151,12 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 	const gaps: Gap[] = [];
 	const covers = (outer: { start: number; end: number }, start: number, end: number) =>
 		outer.start <= start + tolerance && outer.end >= end - tolerance;
-	for (const [start, end] of chain?.gaps ?? []) {
+	const reported = (spansh?.chain?.gaps ?? []).flatMap(({ from, until }): Span[] => {
+		const [start, end] = [parse(from), parse(until)];
+		return start === undefined || end === undefined ? [] : [[start, end]];
+	});
+	// A chain without bounds can still have gaps, and someone should know.
+	for (const [start, end] of chain?.gaps ?? reported) {
 		const isAccepted = accepted.some(outer => covers(outer, start, end));
 		gaps.push({
 			id: `gap:${start}`, start, end, accepted: isAccepted,
@@ -169,7 +174,7 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 				["Note", "Recorded as accepted"]],
 		});
 	}
-	const until = chain?.end;
+	const until = parse(spansh?.chain?.covered_until);
 	const covered = chain && { start: chain.start, end: chain.end, pieces: piecesOf(chain) };
 	const next = until === undefined ? undefined : nextCutoff(until);
 	const extent = extentOf([...segments, ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }])]);

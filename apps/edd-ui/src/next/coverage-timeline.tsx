@@ -78,7 +78,7 @@ export function barsOf(timeline: Timeline, live: EddnLane, [from, until]: [numbe
 
 /** What the chart shows, for someone who does not want to read it. */
 export function summary({ covered }: Timeline, gaps: Timeline["gaps"]) {
-	if (!covered) return "No coverage has been reported yet.";
+	if (!covered?.pieces.length) return "No coverage has been reported yet.";
 	const until = dayName(covered.end);
 	const [{ start }] = covered.pieces;
 	const reach = start === undefined ? "from the very beginning" : `from ${dayName(start + day)}`;
@@ -180,11 +180,12 @@ const Tip = ({ bar: { title, details } }: { bar: Bar }) => <div className={style
 	<dl>{details.filter(([label]) => label !== "File").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div>;
 
 interface Row { id: string; what: string; from?: number; until: number | string; state: string; detail?: string }
-const year = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "UTC" });
+/** "Dec 13, 2026, 22:00". Browsers do not agree on a format with a time. */
+const exact = (at: number) => `${dayName(at)}, ${new Date(at).getUTCFullYear()}, ${new Date(at).toISOString().slice(11, 16)}`;
 const columns: Column<Row>[] = [
 	{ id: "what", label: "What", value: row => row.what },
-	{ id: "from", label: "From (UTC)", value: row => row.from ?? 0, cell: row => row.from === undefined ? "The beginning" : year.format(row.from) },
-	{ id: "until", label: "Until (UTC)", value: row => row.until, cell: row => typeof row.until === "string" ? row.until : year.format(row.until) },
+	{ id: "from", label: "From (UTC)", value: row => row.from ?? 0, cell: row => row.from === undefined ? "The beginning" : exact(row.from) },
+	{ id: "until", label: "Until (UTC)", value: row => row.until, cell: row => typeof row.until === "string" ? row.until : exact(row.until) },
 	{ id: "state", label: "State", value: row => row.state },
 	{ id: "detail", label: "More", cell: row => row.detail ?? "–", wrap: true },
 ];
@@ -206,7 +207,7 @@ function Data({ timeline, live, clock }: { timeline: Timeline; live: EddnLane; c
 		<summary>Show as a table</summary>
 		{open && <>
 			<Table label="Coverage timeline" columns={columns} rows={rows()} rowKey={row => row.id} />
-			<p className={styles.basis}>{clock && `Now is ${year.format(clock.now)} UTC, by the ${clock.basis.toLowerCase()}. `}
+			<p className={styles.basis}>{clock && `Now is ${exact(clock.now)} UTC, by the ${clock.basis.toLowerCase()}. `}
 				{timeline.chainSource === "snapshot" && "The imports are from the latest snapshot, because the worker has not reported. "}{timeline.truncated && "Older imports are left out."}</p>
 		</>}
 	</details>;

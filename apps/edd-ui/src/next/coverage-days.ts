@@ -69,6 +69,8 @@ export function coverageOf(spansh?: SpanshCoverage): Coverage | undefined {
 		return [[Math.max(start, full ?? start), stop]];
 	}).sort((a, b) => a[0] - b[0]);
 	const starts = [since, gaps[0]?.[0], ...complete.map(generation => windowOf(generation)?.start)].filter(start => start !== undefined);
+	// Without any beginning, the end alone does not say what is covered.
+	if (full === undefined && !starts.length) return;
 	return { start: full === undefined ? Math.min(...starts, end) : undefined, end, gaps, full };
 }
 
@@ -141,9 +143,8 @@ export function lastDays(spansh: SpanshCoverage, now: number): Day[] {
 const short = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
 /** "Dec 13" for the day that ends at this time. */
 export const dayName = (end: number) => short.format(end);
-const clockTime = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
 /** "Dec 13, 22:00 UTC". */
-export const timeName = (at: number) => `${clockTime.format(at)} UTC`;
+export const timeName = (at: number) => `${dayName(at)}, ${new Date(at).toISOString().slice(11, 16)} UTC`;
 
 /** The first and the last day of a window: "Nov 26 to Dec 25", or "Dec 25" for one day. */
 export function windowName(start: number, end: number) {

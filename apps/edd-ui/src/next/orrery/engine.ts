@@ -330,7 +330,8 @@ export class Engine {
 		}
 		if (direction && this.approach.share === 1 && approach.share < 1) this.slope = { yaw: this.camera.yaw, pitch: this.camera.pitch };
 		else if (direction && this.approach.share === 0) this.slope = { yaw: direction.yaw, pitch: this.slant };
-		if (scene && approach.share === 1 && this.approach.share < 1) {
+		const arrived = scene && approach.share === 1 && this.approach.share < 1, returned = !!this.leaving;
+		if (arrived) {
 			this.camera = { ...this.camera, focus: this.start.focus, offset: this.leaving?.offset ?? none, distance: this.leaving?.distance ?? this.whole };
 			this.leaving = undefined;
 		}
@@ -341,11 +342,13 @@ export class Engine {
 			const by = mixAt(approach.share).turn;
 			const yaw = ((this.slope.yaw - direction.yaw) % 360 + 540) % 360 - 180;
 			this.camera = { ...this.camera, yaw: normalizeYaw(direction.yaw + yaw * by), pitch: direction.pitch + (this.slope.pitch - direction.pitch) * by };
-		} else if (approach.share === 1 && this.approach.share < 1 && this.approach.share > 0) this.camera = { ...this.camera, ...this.slope };
+		}
 		if (approach.share < 1) {
 			this.flight = undefined;
 			this.camera = { ...this.camera, focus: this.start.focus, offset: none };
 		}
+		// A link can lead to a body, which was selected before there was a view to fly from.
+		if (arrived && this.selected >= 0 && !returned) this.visit(this.selected);
 		// The galaxy map draws right now, too. A picture later in the frame would show a frame apart from it.
 		if (approach.share > 0 && approach.share < 1) this.paint(performance.now());
 		else this.draw();

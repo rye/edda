@@ -22,6 +22,11 @@
 .strip > * { margin-inline: calc(-1 * clamp(1rem, 2vw, 1.75rem) - 1px) 0; }
 .foot + .foot { background: var(--sunken); }
 .tabs > nav { border: 0; }
+/* What is replaced still says how high all of it is. */
+.replaced > :is(.art, .stars, [inert]) { visibility: hidden; }
+.replaced > .inner { grid-area: 1 / 1; }
+.replaced > .foot[inert] { grid-area: 2 / 1; }
+.instead { position: relative; grid-area: 1 / 1 / 3 / 1; min-width: 0; }
 @media (width < 72rem) { .art { right: -18%; } }
 @media (width < 48rem) {
 	/* The art is above the text, which needs the whole width. */

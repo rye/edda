@@ -264,6 +264,12 @@ test("the page of a system shows the view from the answer that it has, and the g
 		// The page says which system it is, and there is no galaxy map to go back to.
 		expect([get(".orr h2"), get(".orr-back")]).toEqual([null, null]);
 		expect(text()).toContain("1 star, 9 planets, 7 moons");
+		// The view stands where the page usually begins, whose title nobody can reach or hear then. The list of bodies is below the tabs.
+		const titles = all("h1");
+		expect(titles.map(title => [!!title.closest(".orr"), !!title.closest("[inert][aria-hidden=true]")])).toEqual([[false, true], [true, false]]);
+		const tabs = get("nav[aria-label='Parts of the system']")!;
+		const after = (other: Element) => !!(tabs.compareDocumentPosition(other) & 4);
+		expect([after(get(".orr-map")!), after(get(".orr-strip")!), all(".orr-strip").length]).toEqual([false, true, 1]);
 		const steps = window.history.length;
 		await click(all(".orr-spot").find(spot => /^\S+ \S+ 4, /.test(spot.getAttribute("aria-label")!))!);
 		await waitFor(() => search().body !== undefined);

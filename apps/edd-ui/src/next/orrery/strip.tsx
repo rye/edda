@@ -32,7 +32,10 @@ export const BodyStrip = memo(function BodyStrip({ model, selected, select }: { 
 		if (!box) return;
 		const [from, to] = [box.scrollLeft, box.scrollLeft + box.clientWidth];
 		const stars = [...box.querySelectorAll<HTMLElement>("[data-kind=star]")];
-		const past = (star?: HTMLElement): Beyond | undefined => star && { name: star.querySelector(".orr-strip-name")?.textContent ?? "", at: star.offsetLeft - edge };
+		// A star that is half in view already has its name there.
+		const past = (star?: HTMLElement): Beyond | undefined => star && {
+			name: star.offsetLeft + star.offsetWidth < from + edge || star.offsetLeft > to - edge ? star.querySelector(".orr-strip-name")?.textContent ?? "" : undefined, at: star.offsetLeft - edge,
+		};
 		const next: { left?: Beyond; right?: Beyond } = {
 			left: from > 4 ? past(stars.findLast(star => star.offsetLeft < from)) ?? { at: from - box.clientWidth * 0.8 } : undefined,
 			right: to < box.scrollWidth - 4 ? past(stars.find(star => star.offsetLeft + star.offsetWidth > to)) ?? { at: from + box.clientWidth * 0.8 } : undefined,
@@ -52,7 +55,8 @@ export const BodyStrip = memo(function BodyStrip({ model, selected, select }: { 
 			<svg viewBox="0 0 10 10"><path d="M3 1l4 4-4 4" /></svg>{beyond[side]!.name && <span>{beyond[side]!.name}</span>}
 		</button>)}
 		<ol ref={list} onScroll={look} onWheel={event => {
-			if (!event.deltaX && list.current) list.current.scrollLeft += event.deltaY;
+			// Where the page scrolls, the wheel is for that.
+			if (!event.deltaX && list.current && !event.currentTarget.closest("[data-embedded]")) list.current.scrollLeft += event.deltaY;
 		}}>
 			{shown.map(index => {
 				const entry = entries[index]!;

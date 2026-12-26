@@ -7,6 +7,7 @@ import {
 	type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
 import { Link } from "@tanstack/react-router";
+import { createPortal } from "react-dom";
 import { ScaleBar, ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen } from "./controls";
 import type { Engine, Report } from "./engine";
 import { census, className, gaps } from "./facts";
@@ -38,14 +39,14 @@ export type LayerProps = {
 	/** Zooming out of the system, as the logarithm of the factor. */
 	zoomOut: (amount: number) => void;
 	onEngine: (state: EngineState) => void;
-	/** A part of a page that already says which system this is. There is nothing to go back to. */
-	embedded?: boolean;
+	/** As a part of a page, with a title from there. There is nothing to go back to, and the time and the list of bodies are in an element outside. */
+	embedded?: { title: ReactNode; controls: HTMLElement | null };
 };
 
 const maxPixelRatio = 2;
 const clickButton = (event: PointerEvent) => event.button === 0 || event.button === 2;
 
-export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded = false }: LayerProps) {
+export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded }: LayerProps) {
 	const model = useMemo(() => record && readSystem(record), [record]);
 	// Until the record arrives, the star is all there is to show.
 	const stand = useMemo(() => readSystem({ address: "", name: name ?? "System", bodies: [{ body_id: 0, kind: "star", name: name ?? "" }] }), [name]);
@@ -128,19 +129,20 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			const facts = side.current?.firstElementChild?.getBoundingClientRect();
 			const wide = !facts || facts.width < width * 0.6;
 			const above = (head.current?.getBoundingClientRect().bottom ?? top) - top;
-			const low = top + height - (foot.current?.getBoundingClientRect().top ?? top + height);
+			const low = embedded ? 0 : top + height - (foot.current?.getBoundingClientRect().top ?? top + height);
 			const below = Math.max(low, facts && !wide ? top + height - facts.top : 0);
 			const right = facts && wide ? left + width - facts.left : 0;
 			engine.current?.setInsets({ left: 0, top: above, right, bottom: below });
 			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right), low: Math.round(low) };
 			box.style.setProperty("--orr-low", `${Math.round(low)}px`);
+			box.style.setProperty("--orr-high", `${Math.round(above)}px`);
 			setFrame(before => before && (Object.keys(next) as (keyof Frame)[]).every(key => before[key] === next[key]) ? before : next);
 		};
 		measure();
 		const observer = new window.ResizeObserver(measure);
 		for (const element of [box, head.current, foot.current, side.current]) if (element) observer.observe(element);
 		return () => observer.disconnect();
-	}, [root, engine, state, selected, shown]);
+	}, [root, engine, state, selected, shown, !embedded]);
 	useEffect(() => {
 		const style = root.current && window.getComputedStyle(root.current);
 		if (!style || state !== "ready") return;
@@ -221,6 +223,13 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const missing = model ? gaps(model, record!, shown === "orrery") : [];
 	const entry = model?.entries[selected];
 	const there = phase === "system";
+	const controls = <div ref={foot} className="orr-foot">
+		{shown === "orrery" && state === "ready" && engine.current && model && <div className="orr-bar">
+			<TimeBar engine={engine.current} listen={listen} />
+			<ScaleNote model={model} engine={engine.current} compressed={options.compressed} grid={options.grid} listen={listen} />
+		</div>}
+		{(shown === "orrery" || embedded) && model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
+	</div>;
 	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-embedded={embedded || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
 		<div className="orr-ground" />
 		{shown === "map" && model && frame && model.order.length > 0 && <SystemMap model={model} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
@@ -244,7 +253,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 		<header ref={head} className="orr-head">
 			{!embedded && <button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>}
 			<div className="orr-title">
-				{!embedded && <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
+				{embedded ? embedded.title : <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
 				{model && <p>{census(model)}</p>}
 				{noOrrery && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
 				{missing.length > 0 && <p className="orr-missing">{missing.join(" · ")}</p>}
@@ -267,13 +276,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			{model && entry && <FactsPanel model={model} index={selected} select={select} close={() => setBody()} orrery={shown === "orrery"} />}
 		</div>
 		{shown === "orrery" && state === "ready" && <ScaleBar listen={listen} />}
-		<div ref={foot} className="orr-foot">
-			{shown === "orrery" && state === "ready" && engine.current && model && <div className="orr-bar">
-				<TimeBar engine={engine.current} listen={listen} />
-				<ScaleNote model={model} engine={engine.current} compressed={options.compressed} grid={options.grid} listen={listen} />
-			</div>}
-			{shown === "orrery" && model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
-		</div>
+		{embedded ? embedded.controls && createPortal(<div className="orr orr-below" data-embedded>{controls}</div>, embedded.controls) : controls}
 		<p className="visually-hidden" aria-live="polite">{there && model && (entry ? `${entry.fullName}, ${className(entry.body)}` : `${model.name}: ${census(model)}`)}</p>
 	</div>;
 }

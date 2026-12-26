@@ -1,5 +1,5 @@
 import { useParams } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { gapText, seenText } from "../explorer/commander";
 import { useSystemRecord } from "../system-directory";
 import {
@@ -47,7 +47,8 @@ const governed: Record<string, string> = {
 };
 /** What someone would say about the system in one or two sentences. */
 function introduction(record: SystemRecord) {
-	if (record.population == null) return "Nobody has reported whether people live here.";
+	const stations = record.known_stations || record.stations?.length || 0;
+	if (record.population == null) return stations ? `${count(stations, "station")}, and nobody has reported how many people live here.` : "Nobody has reported whether people live here.";
 	if (record.population === 0) return "Nobody lives here.";
 	const held = record.controlling_faction && `${record.controlling_faction} ${governed[record.government ?? ""] ? `runs it as ${governed[record.government!]}` : "is in charge"}`;
 	return `Home to ${people(record.population)} people.${held ? ` ${held}.` : ""}`;
@@ -84,15 +85,25 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	const reported = milliseconds(record.updated_at);
 	const main = mainStations(stations);
 	const security = record.security && words(record.security);
+	const eyebrow = <>{here && <span>{here.address === record.address ? "Your" : `${light(distance(here.position, record.position_ly))} from your`} last confirmed position, {seenText(here, now)}{here.gap && `.${gapText}`}</span>}<span>{light(Math.hypot(...record.position_ly))} from Sol</span></>;
+	const actions = <>
+		<ButtonLink look="primary" icon="orbit" to="/explorer" search={{ system: record.address } as never}>Show on the galaxy map</ButtonLink>
+		<ButtonLink icon="store" to="/search" search={{ system: record.address } as never}>Search markets nearby</ButtonLink>
+		<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find stations nearby</ButtonLink>
+	</>;
+	const title = <span className={styles.title}>{record.name}<CopyButton text={record.name} /></span>;
+	const [controls, setControls] = useState<HTMLElement | null>(null);
+	const drawn = tab === "map" && bodies.length > 0;
 	return <>
-		<Hero seed={record.name} title={<span className={styles.title}>{record.name}<CopyButton text={record.name} /></span>} art={<SystemArt name={record.name} star={art.star ?? "D"} planets={art.planets} />}
-			eyebrow={<>{here && <span>{here.address === record.address ? "Your" : `${light(distance(here.position, record.position_ly))} from your`} last confirmed position, {seenText(here, now)}{here.gap && `.${gapText}`}</span>}<span>{light(Math.hypot(...record.position_ly))} from Sol</span></>}
+		<Hero seed={record.name} title={title} art={<SystemArt name={record.name} star={art.star ?? "D"} planets={art.planets} />}
+			eyebrow={eyebrow}
 			lede={introduction(record)}
-			actions={<>
-				<ButtonLink look="primary" icon="orbit" to="/explorer" search={{ system: record.address } as never}>Show on the galaxy map</ButtonLink>
-				<ButtonLink icon="store" to="/search" search={{ system: record.address } as never}>Search markets nearby</ButtonLink>
-				<ButtonLink icon="warehouse" to="/search" search={{ mode: "stations", system: record.address } as never}>Find stations nearby</ButtonLink>
-			</>}
+			actions={actions}
+			instead={drawn && <SystemMap record={record} controls={controls} title={<>
+				<h1>{title}</h1>
+				<div className={styles.eyebrow}>{eyebrow}</div>
+				<div className={styles.actions}>{actions}</div>
+			</>} />}
 			strip={<StatStrip>
 				<Stat label="Population" value={record.population == null ? undefined : record.population === 0 ? "None" : people(record.population)} />
 				<Stat label="Economy" value={record.economy && words(record.economy)} note={record.second_economy && record.second_economy !== "none" ? `and ${words(record.second_economy).toLowerCase()}` : undefined} />
@@ -103,7 +114,8 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 			tabs={<Tabs tabs={tabs} label="Parts of the system" />} />
 		{Boolean(error) && <ErrorNotice retry={retry}>The system could not be refreshed. {explain(error)} This is what was loaded before.</ErrorNotice>}
 		{reported !== undefined && now - reported > 90 * 86_400_000 && <Notice tone="quiet">The last report from here was made <Ago time={record.updated_at} />, so much of this may have changed.</Notice>}
-		{tab === "map" && <SystemMap record={record} />}
+		{tab === "map" && (drawn ? <div ref={setControls} />
+			: <Empty title="Nothing to draw yet" icon="telescope">Nobody has reported a star or planet here. The first scan puts them on this map.</Empty>)}
 		{tab === "bodies" && <BodiesPanel record={record} />}
 		{tab === "stations" && <>
 			{Boolean(sites.error) && <ErrorNotice retry={() => void sites.refetch()}>Your construction reports could not be {sites.data ? "refreshed" : "loaded"}. {explain(sites.error)} Sites that only you have seen may be missing here.</ErrorNotice>}

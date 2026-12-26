@@ -10,7 +10,7 @@
  */
 import type { Viewport } from "../explorer/camera";
 import { radiusKm, ringReach } from "./layout";
-import type { SystemModel } from "./system";
+import { hasStar, type SystemModel } from "./system";
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 const smooth = (from: number, to: number, value: number) => {
@@ -128,7 +128,8 @@ export function firstFrame(model: SystemModel, sizes: Sizes, within: number, pix
 	const { orrery: { nodes }, entries } = model;
 	const radius = Float64Array.from(entries, radiusKm);
 	const deep = entries[within]!.kind === "planet";
-	const middles = deep ? [within] : entries.filter(({ kind, children }) => kind !== "planet" && children.length).map(({ index }) => index);
+	// Two planets around each other are no first view of a system, however little room there is.
+	const middles = deep ? [within] : entries.filter(({ index, kind, children }) => kind !== "planet" && children.length && hasStar(model, index)).map(({ index }) => index);
 	let best: Frame = { focus: within, limit: Infinity }, most = -Infinity;
 	for (const focus of middles.length ? middles : [within]) {
 		const reach = new Float64Array(nodes.length).fill(NaN);

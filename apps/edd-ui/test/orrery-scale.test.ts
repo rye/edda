@@ -3,7 +3,7 @@ import { lens, projectTo, type OrreryCamera } from "../src/next/orrery/camera";
 import { barOf } from "../src/next/orrery/engine";
 import { Scene } from "../src/next/orrery/scene";
 import { wishedPixels } from "../src/next/orrery/sizes";
-import { readSystem, type OrreryRecord } from "../src/next/orrery/system";
+import { hasStar, readSystem, type OrreryRecord } from "../src/next/orrery/system";
 import { largeSystem } from "./orrery-fixtures";
 import { apart, binary, compact, scanned, showcase, wide } from "./orrery-showcase";
 
@@ -176,6 +176,16 @@ test("the middle of a large system holds still while one zooms by a factor of a 
 		scene.view(camera(focus, distance), viewport);
 		expect(scene.shown.screen[focus * 3]!).toBeCloseTo(720, 6);
 		expect(scene.shown.screen[focus * 3 + 1]!).toBeCloseTo(260, 6);
+	}
+});
+
+test("the first view has a star in the middle, however little room there is", () => {
+	for (const record of [wide, binary, compact, apart, showcase]) {
+		const { scene } = made(record);
+		for (const height of [80, 120, 180, 300]) for (const width of [80, 200, 390, 1_440]) {
+			const { focus } = scene.frame(Math.max(0, scene.model.orrery.root), { width, height });
+			expect(hasStar(scene.model, focus)).toBe(true);
+		}
 	}
 });
 

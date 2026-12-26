@@ -161,3 +161,9 @@ export function oldPlaces({ orrery: { nodes } }: SystemModel, time: number): num
 
 export const kmPerAu = 149_597_870.7;
 export const lightSecondsPerAu = 499.004_784;
+
+/** Whether a star is among what orbits here, however far down. */
+export const hasStar = (model: SystemModel, index: number): boolean => {
+	const entry = model.entries[index]!;
+	return entry.kind === "star" || entry.kind === "barycenter" && entry.children.some(child => hasStar(model, child));
+};

@@ -209,7 +209,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		const spilled = await evaluate(`(${spilledText})()`);
 		if (spilled.length) problems.push(`has text outside of its box: ${spilled.join(", ")}`);
 		// The window grows to the length of the page, because Chrome does not always draw correctly what is outside of it.
-		if (height > visible) {
+		if (height > visible && !page.fold) {
 			await call("Emulation.setDeviceMetricsOverride", { width, height: Math.min(longest, height), deviceScaleFactor: 1, mobile: width < 700 });
 			await evaluate("new Promise(done => setTimeout(done, 150))");
 		}

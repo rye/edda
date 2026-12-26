@@ -181,6 +181,8 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 	quiet?: number;
 	/** Wider windows have no such state. */
 	widest?: number;
+	/** Shows only what is in the window without scrolling, and not the whole page. */
+	fold?: boolean;
 	/** Stops at this part of the way from the galaxy map, 0, into the selected system, 1. */
 	share?: number }
 
@@ -208,6 +210,7 @@ export const pages: Page[] = [
 	{ name: "orrery-map-unplaced", path: inside(missingElements.address, "orrery") },
 	...[["", showcase.address], ["-body", `${showcase.address}?body=5`], ["-map", `${showcase.address}?view=map`], ["-one-star", lone.address], ["-large", largeSystem.address], ["-unplaced", unplaced.address], ["-none", "7207301546800"]]
 		.map(([more, where]): Page => ({ name: `system-view${more}`, path: `/system/${where}${where.includes("?") ? "&" : "?"}tab=map`, quiet: 2000 })),
+	{ name: "system-view-fold", path: `/system/${showcase.address}?tab=map`, quiet: 2000, fold: true }, { name: "system-view-body-fold", path: `/system/${showcase.address}?body=5&tab=map`, quiet: 2000, fold: true },
 	...searchPages,
 	...placePages,
 	{ name: "commander", path: "/commander" },

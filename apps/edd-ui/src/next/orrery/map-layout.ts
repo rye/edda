@@ -9,7 +9,7 @@
  */
 import { landable, onSurface, surfacePorts } from "./facts";
 import { radiusKm, ringReach } from "./layout";
-import { kmPerAu, type Entry, type Ring, type SystemModel, type SystemStation } from "./system";
+import { hasStar, kmPerAu, type Entry, type Ring, type SystemModel, type SystemStation } from "./system";
 
 export type MapBody = {
 	readonly index: number;
@@ -104,11 +104,6 @@ export function mapRadius(entry: Entry) {
 	return entry.kind === "star" ? 0.145 * clamp((km / solarRadius) ** 0.24, 0.42, 1.18) : clamp(0.0112 * (km / earthRadius) ** 0.68, 0.0036, 0.07);
 }
 
-/** Whether a star is among what orbits here, however far down. */
-export const hasStar = (model: SystemModel, index: number): boolean => {
-	const entry = model.entries[index]!;
-	return entry.kind === "star" || entry.kind === "barycenter" && entry.children.some(child => hasStar(model, child));
-};
 
 const move = (block: Block, a: number, c: number): Block => {
 	for (const part of block.parts) {
@@ -131,6 +126,8 @@ function past(before: readonly Box[], next: readonly Box[], gap: number, way: "a
 	}
 	return by;
 }
+/** Where the map goes down the screen, such a text stands in three lines above what it is about. */
+const noteAbove = 58;
 
 function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: gapSize, text: textSize }: Sizes, down: boolean, names: boolean) {
 	const { entries, orrery: { nodes } } = model;
@@ -350,7 +347,7 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 	/** Things that belong to no line. */
 	const loose = (text: string, items: Block[], bodies: readonly number[]) => {
 		if (!items.length) return;
-		const block: Block = { parts: [{ kind: "note", a: -widest, c: 0, text }], boxes: [{ a0: -widest, a1: 0, c0: -8, c1: 8 }], end: 0 };
+		const block: Block = { parts: [{ kind: "note", a: -widest, c: 0, text }], boxes: [{ a0: -widest - (down ? noteAbove * textSize : 0), a1: 0, c0: -8, c1: 8 }], end: 0 };
 		const line: Block = { parts: [], boxes: [], end: 0 };
 		for (const item of items) {
 			const at = line.boxes.length ? past(line.boxes, item.boxes, unit * 0.022, "a", unit) : -widest - Math.min(...item.boxes.map(box => box.a0));

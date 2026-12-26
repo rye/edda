@@ -177,9 +177,10 @@ Zooming in on a star of the galaxy map goes on into its system, and zooming out 
   which loads when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
-
 - `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody
-  presses the view, and on a phone so does a finger that goes up or down.
+  presses the view, and on a phone so does a finger that goes up or down. The view takes the place of everything above the
+  tabs (`instead` of the `Hero`) and exactly as much room, so the tabs stay where they are when somebody changes between
+  them. The time and the list of bodies are below the tabs.
 
 The address has the view and the body: `view=orrery` or `view=map`, and `body=` with its number in the system.
 

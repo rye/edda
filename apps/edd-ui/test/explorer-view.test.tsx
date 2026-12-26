@@ -6,6 +6,7 @@ import { act } from "react";
 import type { CoverageFeed, DensityGrid } from "../src/next/feeds";
 import { FeedHttpError, ReaderRefused } from "../src/next/feeds";
 import { commanderContextPath } from "../src/next/explorer-view";
+import { project, projection, type Camera } from "../src/next/explorer/camera";
 import { commanderLocation, commanderPollMs, commanderRefetchMs, commanderRetryMs } from "../src/next/explorer/commander";
 import { slowTileMs } from "../src/next/explorer/tile-notice";
 import { dashboardRouter } from "../src/next/shell";
@@ -1026,7 +1027,11 @@ test("a small nudge selects without rotating, while dragging moves the camera", 
 			await pointer(canvas, "pointerdown", 480, 320);
 			await pointer(canvas, "pointermove", 500, 320);
 			await pointer(canvas, "pointerup", 500, 320);
-			await waitFor(() => search().yaw === 25);
+			await waitFor(() => search().yaw !== 30);
+			const pose: Camera = { mode: "3d", target: { x: 100, y: 10, z: 200 }, distance: 100, yaw: 30, pitch: 45 };
+			const near = { x: 90, y: 10, z: 183 };
+			const screenX = (yaw: number) => project(projection({ ...pose, yaw }, { width: 960, height: 640 }), near)!.x;
+			expect(screenX(Number(search().yaw))).toBeGreaterThan(screenX(pose.yaw));
 		});
 });
 

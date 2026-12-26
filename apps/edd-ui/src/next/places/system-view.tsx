@@ -76,7 +76,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 		{ id: "overview", label: "Overview", icon: "layout-grid" },
 		...SystemMap ? [{ id: "map", label: "System view", icon: "orbit" } as const] : [],
 		{ id: "bodies", label: "Bodies", icon: "globe", count: bodies.length || undefined },
-		{ id: "stations", label: "Stations", icon: "warehouse", count: stations.length || undefined },
+		{ id: "stations", label: "Stations", icon: "warehouse", count: record.known_stations || stations.length || undefined },
 	];
 	const tab = useTab(tabs);
 	const away = here && distance(here.position, record.position_ly);
@@ -117,7 +117,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 				]} /></Panel>
 			</Grid>
 			{main.length > 0 && <section className={styles.section}>
-				<header><h2>Main stations</h2>{stations.length > main.length && <ButtonLink look="quiet" to="." resetScroll={false} search={((search: object) => ({ ...search, tab: "stations" })) as never}>All {stations.length} stations</ButtonLink>}</header>
+				<header><h2>Main stations</h2>{stations.length > main.length && <ButtonLink look="quiet" to="." resetScroll={false} search={((search: object) => ({ ...search, tab: "stations" })) as never}>All {(record.known_stations ?? stations.length).toLocaleString("en")} stations</ButtonLink>}</header>
 				<StationCards>{main.map(station => <StationCard key={station.id} station={station} />)}</StationCards>
 			</section>}
 		</>}

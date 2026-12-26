@@ -76,7 +76,7 @@ export function StationsPanel({ record, sites }: { record: SystemRecord; sites: 
 	if (!stations.length) return <Panel title="Stations"><Empty title={record.population === 0 ? "No stations here" : "No stations reported"} icon="warehouse">
 		{record.population === 0 ? "Nobody lives here, and nobody has seen a carrier either." : "They appear here once somebody sees or docks at one."}</Empty></Panel>;
 	const named = new Set(stationGroups.flatMap(({ types }) => types));
-	return <>{[...stationGroups, otherStations].map(group => {
+	return <>{(record.known_stations ?? 0) > known.length && <p className={styles.quiet}>These are {known.length.toLocaleString("en")} of the {record.known_stations!.toLocaleString("en")} stations here. Search finds the others by their services.</p>}{[...stationGroups, otherStations].map(group => {
 		const members = stations.filter(({ type }) => group === otherStations ? !type || !named.has(type) : type != null && group.types.includes(type)).sort((a, b) => far(a) - far(b));
 		if (!members.length) return null;
 		const table = group.id === "ships" || group.id === "settlements";

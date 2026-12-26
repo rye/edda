@@ -89,6 +89,28 @@ async fn send(router: &Router, request: axum::http::request::Builder) -> Respons
 		.unwrap()
 }
 
+/// The reads that the regular commander API answers with the same handler.
+const ALIASES: [(&str, &str); 8] = [
+	("profile", "/coverage/processed_through"),
+	("ranks", "/coverage/processed_through"),
+	("ships?view=ships&limit=50", "/coverage/processed_through"),
+	("ships?view=stored_modules", "/coverage/processed_through"),
+	("missions?view=ended", "/coverage/processed_through"),
+	("community-goals", "/coverage/processed_through"),
+	("powerplay", "/coverage/processed_through"),
+	("system-survey", "/coverage/processed_through"),
+];
+
+/// Without the server's clock, which can move between two reads.
+fn timeless(mut body: Value) -> Value {
+	for owner in ["", "/missions"] {
+		if let Some(Value::Object(fields)) = body.pointer_mut(owner) {
+			fields.remove("as_of");
+		}
+	}
+	body
+}
+
 async fn body(response: Response) -> Value {
 	serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
 }
@@ -134,7 +156,10 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 			"/snapshot/resources/0/remaining",
 			json!(5),
 		),
-	] {
+	]
+	.into_iter()
+	.chain(ALIASES.map(|(route, pointer)| (route, pointer, json!("7"))))
+	{
 		let reader_path = format!("/v1/commander/{route}");
 		let dashboard_path = format!("/v1/dashboard/commander/{route}");
 		assert_eq!(
@@ -153,7 +178,7 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 		)
 		.await;
 		assert_eq!(reader.status(), StatusCode::OK, "{route}");
-		let expected = body(reader).await;
+		let expected = timeless(body(reader).await);
 		assert_eq!(expected.pointer(pointer), Some(&value), "{route}");
 		let bearer = send(
 			&legacy,
@@ -161,7 +186,7 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 		)
 		.await;
 		assert_eq!(bearer.status(), StatusCode::OK, "{route}");
-		assert_eq!(body(bearer).await, expected, "{route}");
+		assert_eq!(timeless(body(bearer).await), expected, "{route}");
 		let same_origin = send(
 			&trusted,
 			Request::get(&dashboard_path)
@@ -171,7 +196,7 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 		)
 		.await;
 		assert_eq!(same_origin.status(), StatusCode::OK, "{route}");
-		assert_eq!(body(same_origin).await, expected, "{route}");
+		assert_eq!(timeless(body(same_origin).await), expected, "{route}");
 
 		let wrong_origin = Request::get(&dashboard_path)
 			.header(header::HOST, HOST)
@@ -185,6 +210,32 @@ async fn commander_wrappers_share_reader_responses_and_enforce_dashboard_origin(
 			assert_eq!(response.status(), StatusCode::FORBIDDEN, "{route}");
 			assert_eq!(body(response).await["error"], "dashboard_origin_refused");
 		}
+	}
+}
+
+/// An alias refuses the same queries as the read behind it.
+#[tokio::test]
+async fn aliases_refuse_unusable_queries() {
+	let scratch =
+		Scratch(std::env::temp_dir().join(format!("edd-commander-{}", uuid::Uuid::new_v4())));
+	let router = router(app(&scratch), None, None);
+	for route in [
+		"profile?limit=1",
+		"ranks?limit=1",
+		"ships?limit=51",
+		"ships?unknown=1",
+		"missions?limit=51",
+		"community-goals?limit=1",
+		"powerplay?limit=1",
+		"system-survey?limit=1",
+	] {
+		let path = format!("/v1/dashboard/commander/{route}");
+		let response = send(
+			&router,
+			Request::get(&path).header(header::AUTHORIZATION, READER),
+		)
+		.await;
+		assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
 	}
 }
 

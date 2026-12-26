@@ -135,17 +135,17 @@ function expectUncertainty() {
 
 test("Commander opens the explorer and a station search at the exact confirmed system", async () => {
 	for (const address of ["9007199254740993", "18446744073709551615"]) {
-		for (const [index, href] of [`/explorer?system=${address}`, `/search?mode=stations&system=${address}`].entries()) {
+		for (const [index, href] of [`/system/${address}`, `/explorer?system=${address}`, `/search?mode=stations&system=${address}`].entries()) {
 			context = located(address);
 			const router = await open("/commander");
 			expectUncertainty();
 			const links = [...locationCard().querySelectorAll("a")];
-			expect(links.map(link => [link.textContent, link.getAttribute("href")])[index]).toEqual([["Explore system", "Find nearby stations"][index], href]);
-			expect(links).toHaveLength(2);
+			expect(links.map(link => [link.textContent, link.getAttribute("href")])[index]).toEqual([["Open system page", "Explore system", "Find nearby stations"][index], href]);
+			expect(links).toHaveLength(3);
 			await act(async () => links[index].click());
 			await settle();
 			expect(router.state.location.pathname).toBe(href.split("?")[0]);
-			expect(new URLSearchParams(router.state.location.searchStr).get("system")).toBe(address);
+			if (index) expect(new URLSearchParams(router.state.location.searchStr).get("system")).toBe(address);
 			await act(async () => root!.unmount());
 			root = undefined;
 			mount.remove();

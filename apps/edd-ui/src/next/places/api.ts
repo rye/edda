@@ -38,6 +38,8 @@ export interface SystemRecord extends Place {
 	power?: Text; powers?: string[] | null; power_state?: Text; star_class?: Text;
 	/** How many stars, planets and moons the game counts. */
 	body_count?: Amount;
+	/** How many stations there are. The list ends after the first 1,000. */
+	known_stations?: Amount;
 	factions?: Faction[] | null; factions_at?: Text; conflicts?: Conflict[] | null; stations?: Station[] | null; bodies?: Body[] | null;
 }
 

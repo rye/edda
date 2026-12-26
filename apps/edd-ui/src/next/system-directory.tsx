@@ -232,9 +232,10 @@ export function SystemSearch({ label = "Search systems", onSelect }: {
 	</div>;
 }
 
-function Stations({ stations }: { stations?: Station[] | null }) {
+function Stations({ stations, total }: { stations?: Station[] | null; total?: number | null }) {
 	return <details>
-		<summary>Stations · {stations?.length ? number(stations.length) : "Unknown"}</summary>
+		<summary>Stations · {!stations?.length ? "Unknown" : total != null && stations.length < total ?
+			`${number(stations.length)} of ${number(total)}` : number(stations.length)}</summary>
 		{stations?.length ? <ul className="system-parts">{stations.map(station => <li key={station.id}>
 			<Link to="/station/$id" params={{ id: station.id }}>{station.name ?? "Unnamed"}</Link><small>{station.type && `${words(station.type)} · `}{age(station.updated_at)}</small>
 		</li>)}</ul> : <p className="caption">Nobody has reported a station.</p>}
@@ -285,7 +286,7 @@ export function SystemInspector({ address, summary, record, close }: {
 			{record.isPending && <p role="status">Loading system details…</p>}
 			{record.error && <p role="status">{failure(record.error)} <button type="button" onClick={() => void record.refetch()}>Retry</button></p>}
 			{data && <div className="system-sections">
-				<Stations stations={data.stations} />
+				<Stations stations={data.stations} total={data.known_stations} />
 				<Bodies bodies={data.bodies ?? []} total={data.body_count} />
 			</div>}
 		</> : <p role="status">Invalid system address.</p>}

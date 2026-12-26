@@ -94,7 +94,7 @@ function detail(more?: object) {
 
 test("debounces system search, drops late replies and selects a keyboard result on the map", async () => {
 	const queries: { q: string; signal: AbortSignal; reply: (response: Response) => void }[] = [];
-	await dashboard("/backend/backfill", async ({ get, key, type, waitFor, window, router }) => {
+	await dashboard("/explorer", async ({ get, key, type, waitFor, window, router }) => {
 		await waitFor(() => get('[role="combobox"]'));
 		const input = get<HTMLInputElement>('[role="combobox"]')!;
 		await key("k", undefined, { metaKey: true });
@@ -154,6 +154,20 @@ test("debounces system search, drops late replies and selects a keyboard result 
 	});
 });
 
+test("away from the map, the header search opens the page of the system", async () => {
+	await dashboard("/backend/backfill", async ({ get, key, type, waitFor, router }) => {
+		await waitFor(() => get('[role="combobox"]'));
+		const input = get<HTMLInputElement>('[role="combobox"]')!;
+		await type("Aster");
+		await waitFor(() => get('[role="option"]'));
+		await key("ArrowDown", input);
+		await key("Enter", input);
+		await waitFor(() => get("h1")?.textContent === second.name);
+		expect(router.history.location.pathname).toBe(`/system/${address}`);
+	}, url => url.pathname === "/v1/galaxy/systems" ? answer([second])
+		: url.pathname === `/v1/galaxy/system/${address}` ? detail() : new Response(null, { status: 404 }));
+});
+
 test("zero cannot be used as a nearby search center", async () => {
 	await dashboard("/explorer?system=0", async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"] .system-facts'));
@@ -175,6 +189,17 @@ test("a system deep link restores the full address and details", async () => {
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Water world");
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Aster Reach 0Barycenter");
 	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail() : new Response(null, { status: 400 }));
+});
+
+for (const [what, record, summary] of [
+	["all stations", { known_stations: 2 }, "2"],
+	["the stations that didn't fit in the answer", { known_stations: 1590 }, "2 of 1,590"],
+	["no stations", { known_stations: 0, stations: null }, "Unknown"],
+] as const) test(`the inspector counts ${what}`, async () => {
+	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor }) => {
+		await waitFor(() => get('[aria-label="System inspector"] details'));
+		expect(get('[aria-label="System inspector"] summary')!.textContent).toBe(`Stations · ${summary}`);
+	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail(record) : new Response(null, { status: 400 }));
 });
 
 for (const [what, record, summary] of [

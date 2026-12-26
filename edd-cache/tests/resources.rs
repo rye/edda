@@ -211,7 +211,7 @@ async fn frozen_commitments_gate_sql_and_watermark_plans_remain_bounded_and_guar
 		"control live database was already high"
 	);
 	ensure!(
-		edd_ingestion::resource_admission(&mut db, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut db, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.allowed
 	);

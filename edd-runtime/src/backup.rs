@@ -105,6 +105,10 @@ pub struct BackupOptions {
 	pub archive_dir: PathBuf,
 	pub output_dir: PathBuf,
 	pub limits: BackupLimits,
+	/// Commander service logins that may keep CONNECT on the source database.
+	/// The backup leaves those grants out, and a restore does not recreate them.
+	/// Without this, such a grant makes the backup fail.
+	pub service_connect: Option<CommanderServiceConnect>,
 }
 #[derive(Debug)]
 pub struct RestoreOptions {
@@ -283,46 +287,20 @@ async fn verify_copied_commander(
 	Ok(())
 }
 
-/// # Errors
-/// Returns an error if backup preflight, snapshot reads, tool execution, or artifact
-/// publication fails.
-pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
-	capture(db, options, None).await
-}
-/// Explicit source-only permission to exclude audited service CONNECT grants.
-/// Restored role identities, memberships and database access remain closed.
+/// Writes a bundle of the quiesced database and raw archive to a new directory.
 ///
 /// # Errors
-/// Returns an error if companion metadata is invalid or the backup fails.
-pub async fn backup_with_commander_service_connect(
-	db: &mut PgConnection,
-	options: &BackupOptions,
-	authorization: &CommanderServiceConnect,
-) -> Result<Value> {
-	authorization.validate()?;
-	capture(db, options, Some(authorization)).await
-}
-/// # Errors
-/// Returns an error if the service-connect file is unsafe or invalid, or the backup fails.
-pub async fn backup_with_commander_service_connect_file(
-	db: &mut PgConnection,
-	options: &BackupOptions,
-	path: &Path,
-) -> Result<Value> {
-	edd_pg_session::ensure_idle_connection(db).await?;
-	crate::audit_commander_profile(db).await?;
-	let authorization = service_connect::read(path)?;
-	backup_with_commander_service_connect(db, options, &authorization).await
-}
+/// Returns an error if the service-CONNECT authorization is invalid, or if backup
+/// preflight, snapshot reads, tool execution, or artifact publication fails.
 #[expect(
 	clippy::too_many_lines,
 	reason = "locks, one exported snapshot, artifact checks, and durable publication share a single backup workflow"
 )]
-async fn capture(
-	db: &mut PgConnection,
-	options: &BackupOptions,
-	service_connect: Option<&CommanderServiceConnect>,
-) -> Result<Value> {
+pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
+	let service_connect = options.service_connect.as_ref();
+	if let Some(authorization) = service_connect {
+		authorization.validate()?;
+	}
 	options.limits.validate()?;
 	edd_pg_session::ensure_idle_connection(db)
 		.await

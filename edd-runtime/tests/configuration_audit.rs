@@ -1,6 +1,8 @@
 #![cfg(unix)]
 use anyhow::{Result, ensure};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_bound_configuration};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_bound_configuration,
+};
 use edd_test_support::IsolatedPostgres;
 use serde_json::Value;
 use sqlx::{Connection, PgConnection};
@@ -113,7 +115,7 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 			.is_err()
 	);
 	let login = format!("{}_login", database.name());
-	authorize_login(&mut admin, &login, "importer").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	ensure!(
 		verify_bound_configuration(&mut runtime, &roles)

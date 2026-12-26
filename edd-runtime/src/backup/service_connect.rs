@@ -21,6 +21,54 @@ pub struct ServiceConnectLogin {
 	pub capability: CommanderCapability,
 }
 impl CommanderServiceConnect {
+	/// Reads the authorization from a small file that only its owner can access.
+	///
+	/// # Errors
+	/// Returns an error if the file is unsafe to use or its content is invalid.
+	pub fn read(path: &Path) -> Result<Self> {
+		let before = fs::symlink_metadata(path)?;
+		ensure!(
+			before.is_file() && before.len() <= 16384,
+			"service-CONNECT authorization must be a bounded regular private file"
+		);
+		let mut options = OpenOptions::new();
+		options.read(true);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+			ensure!(
+				before.nlink() == 1 && before.permissions().mode().trailing_zeros() >= 6,
+				"service-CONNECT authorization must be private and not hard-linked"
+			);
+			options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+		}
+		let mut file = options.open(path)?;
+		let opened = file.metadata()?;
+		ensure!(
+			opened.is_file() && opened.len() == before.len(),
+			"service-CONNECT authorization changed during open"
+		);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::MetadataExt;
+			ensure!(
+				opened.dev() == before.dev() && opened.ino() == before.ino() && opened.nlink() == 1,
+				"service-CONNECT authorization identity changed"
+			);
+		}
+		let mut bytes = Vec::new();
+		(&mut file).take(16385).read_to_end(&mut bytes)?;
+		ensure!(
+			bytes.len() <= 16384
+				&& bytes.len() as u64 == before.len()
+				&& file.metadata()?.modified().ok() == before.modified().ok(),
+			"service-CONNECT authorization changed during bounded read"
+		);
+		let authorization: Self = serde_json::from_slice(&bytes)
+			.map_err(|error| malformed("invalid service-CONNECT authorization document", error))?;
+		authorization.validate()?;
+		Ok(authorization)
+	}
 	/// # Errors
 	/// Returns an error if the restore service connection metadata is invalid.
 	pub fn validate(&self) -> Result<()> {
@@ -56,50 +104,6 @@ impl CommanderServiceConnect {
 		);
 		Ok(())
 	}
-}
-pub(super) fn read(path: &Path) -> Result<CommanderServiceConnect> {
-	let before = fs::symlink_metadata(path)?;
-	ensure!(
-		before.is_file() && before.len() <= 16384,
-		"service-CONNECT authorization must be a bounded regular private file"
-	);
-	let mut options = OpenOptions::new();
-	options.read(true);
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-		ensure!(
-			before.nlink() == 1 && before.permissions().mode().trailing_zeros() >= 6,
-			"service-CONNECT authorization must be private and not hard-linked"
-		);
-		options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-	}
-	let mut file = options.open(path)?;
-	let opened = file.metadata()?;
-	ensure!(
-		opened.is_file() && opened.len() == before.len(),
-		"service-CONNECT authorization changed during open"
-	);
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::MetadataExt;
-		ensure!(
-			opened.dev() == before.dev() && opened.ino() == before.ino() && opened.nlink() == 1,
-			"service-CONNECT authorization identity changed"
-		);
-	}
-	let mut bytes = Vec::new();
-	(&mut file).take(16385).read_to_end(&mut bytes)?;
-	ensure!(
-		bytes.len() <= 16384
-			&& bytes.len() as u64 == before.len()
-			&& file.metadata()?.modified().ok() == before.modified().ok(),
-		"service-CONNECT authorization changed during bounded read"
-	);
-	let authorization: CommanderServiceConnect = serde_json::from_slice(&bytes)
-		.map_err(|error| malformed("invalid service-CONNECT authorization document", error))?;
-	authorization.validate()?;
-	Ok(authorization)
 }
 pub(super) async fn audit(
 	db: &mut PgConnection,
@@ -163,21 +167,21 @@ mod tests {
 			.mode(0o600)
 			.open(&path)?;
 		file.write_all(&serde_json::to_vec(&valid)?)?;
-		assert_eq!(read(&path)?, valid);
+		assert_eq!(CommanderServiceConnect::read(&path)?, valid);
 		fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
-		assert!(read(&path).is_err());
+		assert!(CommanderServiceConnect::read(&path).is_err());
 		fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
 		let link = root.join("linked.json");
 		fs::hard_link(&path, &link)?;
-		assert!(read(&path).is_err());
+		assert!(CommanderServiceConnect::read(&path).is_err());
 		fs::remove_file(&link)?;
 		symlink(&path, &link)?;
-		assert!(read(&link).is_err());
-		assert!(read(&root).is_err());
+		assert!(CommanderServiceConnect::read(&link).is_err());
+		assert!(CommanderServiceConnect::read(&root).is_err());
 		file.set_len(16385)?;
-		assert!(read(&path).is_err());
+		assert!(CommanderServiceConnect::read(&path).is_err());
 		file.set_len(0)?;
-		assert!(read(&path).is_err());
+		assert!(CommanderServiceConnect::read(&path).is_err());
 		Ok(())
 	}
 	#[test]

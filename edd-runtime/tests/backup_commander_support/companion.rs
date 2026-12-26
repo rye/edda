@@ -125,8 +125,7 @@ async fn latest_and_immutable_companions_roundtrip_exactly_without_becoming_jour
 		.context("source checkpoint absent")?;
 	let checkpoint = edd_commander::encode_checkpoint(&context.projection, &f.profile.checkpoint)?;
 	let options = f.options("companion-bundle");
-	let report =
-		backup_with_commander_service_connect(&mut f.db, &options, &f.authorization).await?;
+	let report = backup(&mut f.db, &options).await?;
 	ensure!(
 		report["companion_files"] == 2
 			&& report["market_history_files"] == 2
@@ -185,13 +184,13 @@ async fn empty_companion_directories_are_preserved_and_absent_layout_keeps_legac
 -> Result<()> {
 	let mut f = Fixture::new().await?;
 	let old = f.options("old-layout");
-	backup_with_commander_service_connect(&mut f.db, &old, &f.authorization).await?;
+	backup(&mut f.db, &old).await?;
 	let old: Value = serde_json::from_slice(&fs::read(old.output_dir.join("manifest.json"))?)?;
 	ensure!(old["format_version"] == 4 && old.get("companion").is_none());
 	directory(&f.archive.path.join("companion"))?;
 	directory(&f.archive.path.join("companion/market-history"))?;
 	let options = f.options("empty-companion");
-	backup_with_commander_service_connect(&mut f.db, &options, &f.authorization).await?;
+	backup(&mut f.db, &options).await?;
 	let target = IsolatedPostgres::start().await?;
 	let (_database, _db, path, report) = restore_into(&f, &options.output_dir, &target).await?;
 	ensure!(
@@ -282,12 +281,7 @@ async fn invalid_companions_are_refused_without_discarding_source_data() -> Resu
 	}
 	options.limits.max_archive_bytes =
 		raw_bytes + fs::metadata(f.archive.path.join("companion/Status.json"))?.len() - 1;
-	ensure!(
-		backup_with_commander_service_connect(&mut f.db, &options, &authorization)
-			.await
-			.is_err()
-			&& !options.output_dir.exists()
-	);
+	ensure!(backup(&mut f.db, &options).await.is_err() && !options.output_dir.exists());
 	f.cluster.assert_storage_bound()?;
 	Ok(())
 }
@@ -299,7 +293,7 @@ async fn companion_manifest_and_market_identity_are_verified_before_restore_publ
 	let mut f = Fixture::new().await?;
 	let expected = populated(&f)?;
 	let options = f.options("verified-companion");
-	backup_with_commander_service_connect(&mut f.db, &options, &f.authorization).await?;
+	backup(&mut f.db, &options).await?;
 	let path = options.output_dir.join("manifest.json");
 	let original = fs::read(&path)?;
 	let manifest: Value = serde_json::from_slice(&original)?;

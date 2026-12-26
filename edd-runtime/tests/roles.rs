@@ -9,7 +9,9 @@ use anyhow::{Result, ensure};
 use common::{Extract, body};
 use edd_cache::AuthScope;
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_cache_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_cache_service,
+};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -102,9 +104,9 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	)))
 	.execute(&mut admin)
 	.await?;
-	authorize_login(&mut admin, &login, "cache").await?;
-	authorize_login(&mut admin, &importer_login, "importer").await?;
-	authorize_login(&mut admin, &reader_login, "reader").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Cache).await?;
+	authorize_login(&mut admin, &importer_login, ServiceCapability::Importer).await?;
+	authorize_login(&mut admin, &reader_login, ServiceCapability::Reader).await?;
 	// Even a temporary metadata spoof plus SET ROLE cannot turn the migration
 	// login into an authenticated restricted service session.
 	sqlx::query(sqlx::AssertSqlSafe(format!(

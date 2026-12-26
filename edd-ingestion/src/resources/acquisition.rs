@@ -1,9 +1,9 @@
 //! Bounded acquisition and renewal, preserving owner-specific deadlines.
 use super::{
 	AtomicBool, Connection, Context, Duration, Instant, Json, Mutex, MutexGuard, Ordering, Path,
-	PathBuf, PgConnection, ResourceAdmission, ResourcePolicy, Result, Row, Value, device, ensure,
-	json, local_resource_identity, observe_resources, release_resources, reserve_resources,
-	resource_admission, tree_bytes,
+	PathBuf, PgConnection, ResourceAdmission, ResourceGrowth, ResourcePolicy, Result, Row, Value,
+	device, ensure, json, local_resource_identity, observe_resources, release_resources,
+	reserve_resources, resource_admission, tree_bytes,
 };
 /// Acquisition commitment. Dropping/cancellation deliberately keeps the SQL
 /// reservation: partially written bytes must not silently regain free headroom.
@@ -478,7 +478,7 @@ pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) ->
 		checked_target(&canonical, &policy.source_root, &policy.volume_device)? == canonical,
 		"source is outside measured resource root"
 	);
-	let status = resource_admission(db, 0, 0, 0).await?;
+	let status = resource_admission(db, ResourceGrowth::default()).await?;
 	ensure!(
 		status.allowed,
 		"source resource admission refused: {:?}",
@@ -502,7 +502,7 @@ pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) ->
 		path.starts_with(root) && device(&path)? == policy.volume_device,
 		"broad source is outside measured source root/volume"
 	);
-	let status = resource_admission(db, 0, 0, 0).await?;
+	let status = resource_admission(db, ResourceGrowth::default()).await?;
 	ensure!(status.allowed, "broad source resource admission refused");
 	Ok(path)
 }

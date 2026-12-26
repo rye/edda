@@ -142,6 +142,7 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 				archive_dir: current.root.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
+				service_connect: None,
 			},
 		)
 		.await?;

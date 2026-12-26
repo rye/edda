@@ -18,7 +18,8 @@ async fn mcp_refuses_column_mutation_and_private_column_read_credentials() -> Re
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Reader)
+		.await?;
 	let token = TemporaryToken::new("synthetic-reader-scope-credential")?;
 	let mut normal = Client::start(&token.0, database.name(), &login, &[]).await?;
 	ensure!(
@@ -74,7 +75,8 @@ async fn mcp_refuses_dormant_mutation_reachable_through_noinherit() -> Result<()
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Reader)
+		.await?;
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {dangerous} NOLOGIN;GRANT UPDATE(x_ly) ON edda_catalog.system_positions TO {dangerous};GRANT {dangerous} TO {bridge};GRANT {bridge} TO {login};"))).execute(&mut admin).await?;
 	let inherited: bool = sqlx::query_scalar(
 		"SELECT pg_catalog.has_any_column_privilege($1,'edda_catalog.system_positions','UPDATE')",
@@ -121,7 +123,8 @@ async fn reader_audits_each_dormant_ancestor_without_changing_session_scope() ->
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Reader)
+		.await?;
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {bridge} NOLOGIN NOINHERIT;CREATE ROLE {parent} NOLOGIN;CREATE ROLE {extra} NOLOGIN;GRANT {parent} TO {bridge};GRANT {bridge} TO {login};CREATE SEQUENCE edda_runtime.reader_scope_sequence;"))).execute(&mut admin).await?;
 	let mut reader = PgConnection::connect_with(&database.options().username(&login)).await?;
 	sqlx::query("SET search_path=pg_temp,public")

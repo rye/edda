@@ -600,6 +600,7 @@ async fn backup_v3_restores_aborted_metadata_and_rebinds_without_resurrecting_pa
 			archive_dir: f.root.clone(),
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await?;

@@ -121,6 +121,7 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 			archive_dir: archive.clone(),
 			output_dir: source.root().join("refused"),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await
@@ -144,6 +145,7 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 			archive_dir: archive,
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await?;

@@ -175,7 +175,7 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 	let systems = "SELECT count(*) FROM galaxy.system";
 	assert_eq!(fixture.count(systems).await?, 5);
 	let ledger = edd_eddn::outcomes::Ledger::open(&root)?;
-	assert_eq!(ledger.unrecorded(1, 6)?, 0);
+	assert_eq!(ledger.unrecorded(1..=6)?, 0);
 	assert_eq!(ledger.totals()?.counts["rejected"], 1);
 	assert!(matches!(
 		spool::Reader::open(&root)?.summary(6)?,
@@ -220,7 +220,7 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 	drop(watcher);
 	fixture.drain().await?;
 	assert_eq!(storage::ack(&root)?, 9);
-	assert_eq!(ledger.unrecorded(1, 9)?, 0);
+	assert_eq!(ledger.unrecorded(1..=9)?, 0);
 
 	// Without its executable, a refused worker finishes or drops the work at
 	// hand and ends, however long it may wait otherwise.
@@ -233,7 +233,7 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 		assert!(format!("{error:#}").contains("running executable was removed"));
 		assert!(started.elapsed() < Duration::from_secs(10));
 		assert_eq!(storage::ack(&root)?, ack);
-		assert_eq!(ledger.unrecorded(1, ack)?, 0);
+		assert_eq!(ledger.unrecorded(1..=ack)?, 0);
 		assert_eq!(left.lock().unwrap()[&Step::Ack] == 0, refusals == 2);
 	}
 

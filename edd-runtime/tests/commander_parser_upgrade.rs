@@ -766,6 +766,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		archive_dir: f.root.clone(),
 		output_dir: bundle.clone(),
 		limits: BackupLimits::default(),
+		service_connect: None,
 	};
 	backup(&mut f.db, &options).await?;
 	let manifest: serde_json::Value =
@@ -857,6 +858,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 			archive_dir: root.clone(),
 			output_dir: final_bundle.clone(),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await?;

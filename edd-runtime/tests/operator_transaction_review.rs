@@ -273,6 +273,7 @@ async fn workflow(db: &mut PgConnection, root: &Path, restoring: bool) -> Result
 				archive_dir: root.join("absent-archive"),
 				output_dir: root.join("backup-output"),
 				limits: BackupLimits::default(),
+				service_connect: None,
 			},
 		)
 		.await?;

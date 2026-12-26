@@ -348,6 +348,7 @@ async fn backup_never_treats_cancelled_or_expired_renewed_tokens_as_free_capacit
 		archive_dir: archive.path,
 		output_dir: output.clone(),
 		limits: BackupLimits::default(),
+		service_connect: None,
 	};
 	ensure!(backup(&mut f.db, &options).await.is_err() && !output.exists());
 	ensure!(

@@ -8,7 +8,9 @@ mod resources;
 use anyhow::{Context, Result, ensure};
 use edd_domain::{GameBodyId, RegionalSystem, SystemAddress};
 use edd_ingestion::{DetailTier, PreparedSource, Request};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_importer_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
+};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -200,7 +202,7 @@ async fn prove_revision(required_revision: u32) -> Result<()> {
 	}
 	let before:(i64,i64)=sqlx::query_as("SELECT s.id,b.id FROM edda_catalog.system_catalog s JOIN edda_catalog.body_catalog b ON b.system_id=s.id WHERE s.system_address=18446744073709551615 AND b.game_body_id=1").fetch_one(&mut admin).await?;
 	let login = format!("{}_edsm5", database.name());
-	authorize_login(&mut admin, &login, "importer").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_importer_service(&mut importer).await?;
 	for source in &prepared[..modern_index] {

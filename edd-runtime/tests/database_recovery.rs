@@ -6,7 +6,9 @@ mod resources;
 use anyhow::{Context, Result, ensure};
 use edd_domain::{PositionLy, RegionalSystem, SystemAddress};
 use edd_ingestion::{DetailTier, PreparedSource, Request};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_importer_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
+};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row, postgres::PgPoolOptions};
@@ -170,7 +172,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 	let roles = RoleSet::with_prefix(database.name());
 	let login = format!("{}_login", database.name());
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "importer").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut importer = restricted(&database, &login).await?;
 	let initial = extract(42, 42.0)?;
 	let lease = register(&mut importer, &initial, 42, 120).await?;
@@ -275,7 +277,7 @@ async fn own_cluster_recovers_durable_state_and_rejects_partial_imports() -> Res
 		"clean restart changed permanent IDs/checkpoints"
 	);
 	ensure!(
-		edd_ingestion::resource_admission(&mut importer, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut importer, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_database_host_unverified"

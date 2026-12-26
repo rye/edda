@@ -53,7 +53,7 @@ async fn material_query_schema_defaults_filters_and_stale_cursor_are_honest() ->
 	)?;
 	edd_catalog::load_extract(&mut db, &fixture.0).await?;
 	edd_runtime::configure_roles(&mut db, &roles).await?;
-	edd_runtime::authorize_login(&mut db, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut db, &login, edd_runtime::ServiceCapability::Reader).await?;
 	let token = TemporaryToken::new("synthetic-mcp-query-filter-credential")?;
 	let mut client = Client::start(&token.0, database.name(), &login, &[]).await?;
 	let tools = client.request("tools/list", json!({})).await?;

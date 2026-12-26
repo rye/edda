@@ -1,15 +1,15 @@
 //! Startup must audit the bound role even when membership is not inherited.
 #![cfg(unix)]
 use anyhow::{Result, ensure};
-use edd_runtime::{RoleSet, authorize_login, configure_roles};
+use edd_runtime::{RoleSet, ServiceCapability, authorize_login, configure_roles};
 use edd_test_support::IsolatedPostgres;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
-async fn verify(db: &mut PgConnection, capability: &str) -> Result<()> {
+async fn verify(db: &mut PgConnection, capability: ServiceCapability) -> Result<()> {
 	match capability {
-		"cache" => edd_runtime::verify_cache_service(db).await,
-		"importer" => edd_runtime::verify_importer_service(db).await,
-		_ => unreachable!(),
+		ServiceCapability::Cache => edd_runtime::verify_cache_service(db).await,
+		ServiceCapability::Importer => edd_runtime::verify_importer_service(db).await,
+		ServiceCapability::Reader => unreachable!(),
 	}
 }
 
@@ -22,8 +22,8 @@ async fn startup_rejects_elevated_bound_roles_and_restores_metadata_scope() -> R
 	let roles = RoleSet::with_prefix(database.name());
 	configure_roles(&mut admin, &roles).await?;
 	for (capability, target) in [
-		("cache", &roles.cache_runtime),
-		("importer", &roles.importer_runtime),
+		(ServiceCapability::Cache, &roles.cache_runtime),
+		(ServiceCapability::Importer, &roles.importer_runtime),
 	] {
 		let login = format!("{}_{}_svc", database.name(), capability);
 		authorize_login(&mut admin, &login, capability).await?;
@@ -129,8 +129,8 @@ async fn startup_rejects_private_columns_hidden_by_noninheriting_membership() ->
 			.fetch_one(&mut admin)
 			.await?;
 	for (capability, target) in [
-		("cache", &roles.cache_runtime),
-		("importer", &roles.importer_runtime),
+		(ServiceCapability::Cache, &roles.cache_runtime),
+		(ServiceCapability::Importer, &roles.importer_runtime),
 	] {
 		let login = format!("{}_{}_svc", database.name(), capability);
 		authorize_login(&mut admin, &login, capability).await?;

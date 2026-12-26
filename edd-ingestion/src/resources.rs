@@ -24,7 +24,8 @@ pub use admission::ResourceAdmission;
 pub use host_identity::HostIdentity;
 pub use measured::Measured;
 pub use observation::{
-	ResourcePolicy, configure_resource_policy, local_resource_identity, observe_resources,
-	release_resources, reserve_resources, resource_admission, resource_reservations,
+	ResourceGrowth, ResourcePolicy, configure_resource_policy, local_resource_identity,
+	observe_resources, release_resources, reserve_resources, resource_admission,
+	resource_reservations,
 };
 use observation::{device, tree_bytes};

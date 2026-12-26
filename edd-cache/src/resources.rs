@@ -37,14 +37,23 @@ pub(crate) async fn gate(db: &mut PgConnection, additional: u64) -> Result<Resou
 		.and_then(|v| v.checked_add(additional))
 		.context("cache resource reservation overflow")?;
 	let total = u64::try_from(total).context("invalid cache resource reservation")?;
-	let factor = edd_ingestion::resource_admission(&mut tx, 0, 0, 0)
-		.await?
-		.growth_factor()?;
+	let factor =
+		edd_ingestion::resource_admission(&mut tx, edd_ingestion::ResourceGrowth::default())
+			.await?
+			.growth_factor()?;
 	let growth = total
 		.checked_mul(factor)
 		.filter(|v| *v <= 1_099_511_627_776)
 		.context("projected cache resource requirement exceeds finite bound")?;
-	let mut receipt = edd_ingestion::resource_admission(&mut tx, growth, 0, total).await?;
+	let mut receipt = edd_ingestion::resource_admission(
+		&mut tx,
+		edd_ingestion::ResourceGrowth {
+			database_bytes: growth,
+			staging_bytes: total,
+			..Default::default()
+		},
+	)
+	.await?;
 	receipt
 		.details
 		.insert("cache_reserved_intent_bytes".into(), json!(total));

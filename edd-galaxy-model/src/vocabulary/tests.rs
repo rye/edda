@@ -58,6 +58,13 @@ fn both_sources_spell_the_same_value() {
 		(&RING_CLASS, "eRingClass_Metalic", "Metallic"),
 		(&BODY_SIGNAL, "tritium", "Tritium"),
 		(&STATION_TYPE, "CraterOutpost", "Planetary Outpost"),
+		// A colonization ship has this type too. Only its services say what it is.
+		(&STATION_TYPE, "SurfaceStation", "Planetary Outpost"),
+		(
+			&STATION_SERVICE,
+			"colonisationcontribution",
+			"Construction Services",
+		),
 		(
 			&STATION_SERVICE,
 			"registeringcolonisation",

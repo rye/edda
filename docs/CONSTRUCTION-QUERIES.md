@@ -79,12 +79,18 @@ reports arrive. History includes requirement rows only when a commodity filter
 is specified, keeping broad history pages small. `view=sites` lists all retained
 sites (at most 128). Each has the progress, the completion and failure flags and
 `total_remaining` of its latest report, so that a list needs no read per site. They are null
-if no report said them.
+if the report did not say them. A report without any requirements says nothing about what is
+left, so its `total_remaining` is null and not 0.
 
 `GET /v1/dashboard/commander/construction` takes the same parameters and gives the same
 answers with the permission of the dashboard's other commander reads. The station and system
 pages use it. They say that a site is finished only if `construction_complete` is true, and
 then whatever the amounts are. Without it, progress is rounded down and never reads 100%.
+
+A finished site can come back as an ordinary station with the same market ID. The pages stop
+calling it a site only if somebody docked there after the commander (`docked_at`) and found
+services without `construction`. A colonization ship has the type `planetary_outpost`, because
+the game gives it the type `SurfaceStation`, so only its services tell that it is one.
 
 `at_sequence` selects the last retained report at or before that transport
 sequence; `at_time` selects the last retained report at or before that RFC3339

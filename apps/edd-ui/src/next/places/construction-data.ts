@@ -1,6 +1,7 @@
 // What the commander's own reports say about a construction site, without saying more than they do.
 import { milliseconds } from "../ui/time";
-import type { Depot, Requirement, Site } from "./api";
+import type { Depot, Requirement, Site, Station } from "./api";
+import { isBuilding } from "./names";
 
 export type Stage = "complete" | "failed" | "delivered" | "building" | "unknown";
 export interface Build {
@@ -11,6 +12,7 @@ export interface Build {
 	text: string;
 	/** When the report was made. */
 	at?: number;
+	/** In tons. Undefined if no report listed what the site needs. */
 	remaining?: number;
 	/** The commander delivered something after the last report, so more has arrived than it says. */
 	outdated: boolean;
@@ -42,7 +44,27 @@ export function buildOf(report: Report | null | undefined, site?: Site | null, o
 }
 
 /** The state of the depot that the page is about. Undefined if the commander never saw one. */
-export const depotBuild = (depot: Depot | null | undefined) => depot?.snapshot ? buildOf(depot.snapshot, depot.site, depot.snapshot.evidence?.observed_at) : undefined;
+export function depotBuild(depot: Depot | null | undefined) {
+	if (!depot?.snapshot) return;
+	const { snapshot, site } = depot;
+	// Without a list of requirements nobody knows whether anything is left.
+	return buildOf(snapshot.resources?.length ? snapshot : { ...snapshot, total_remaining: null }, site, snapshot.evidence?.observed_at);
+}
+
+/**
+ * Whether a station is a construction site, by the public report and what the commander saw.
+ * A finished site can come back as another station with the same number. Then somebody docked there after
+ * the commander, and found services without construction. Anything less proves nothing: `updated_at` is
+ * no such time, because it is also that of reports from a distance, which know no services.
+ */
+export function isSite(station: Pick<Station, "type" | "services" | "docked_at">, build?: Build) {
+	if (isBuilding(station)) return true;
+	if (!build) return false;
+	if (station.type == null) return true;
+	if (build.stage === "complete") return false;
+	const docked = milliseconds(station.docked_at);
+	return !(station.services && docked !== undefined && build.at !== undefined && docked > build.at);
+}
 
 export interface Totals { required: number; provided: number; remaining: number; done: number; kinds: number }
 /** Counts at most what is required, so that too much of one thing does not hide what another lacks. */

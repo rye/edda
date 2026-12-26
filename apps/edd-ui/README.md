@@ -875,16 +875,21 @@ in `edd-galaxy-model/src/vocabulary/lists.rs`; a test compares them.
 the time span of the influence chart, and `?show=` the bodies or offers to bring out.
 
 The influence chart draws stored changes as steps, because a value holds until the next one.
-A line begins where its faction's first stored value does, ends at 0 when the faction leaves,
-and goes on with dots after the last report. The list of factions is its legend.
+Eddington stores changes and not every report, so a steady line can also be a time without any,
+and the chart says so. The first change of a faction stores the value before it as well, with
+the time of the report that had it. A line begins at that value, and one of a faction that never
+changed at the first change stored for the system. It has dots until the next known report, which
+can be years later, and again after the last one. It stops when the faction leaves and goes on if
+it comes back. The list of factions is the legend.
 
 What a construction site needs comes from the commander's own journal, through
 [construction queries](../../docs/CONSTRUCTION-QUERIES.md). The page says when the commander
-saw it, and that others may have delivered more since. A site that the commander has not
+saw it, and that others may have delivered more since. A report that lists no requirements does
+not mean that everything was delivered. A site that the commander has not
 visited shows no progress. Only the game's own report makes a site finished.
 
-These private reads share two places in the API with everything else that reads the journal, and
-the API refuses a read at once when both are taken. So `src/next/private-reads.ts` sends one at a
+These private reads share a few places in the API with everything else that reads the journal, two
+with a database and four with files, and the API refuses a read at once when all are taken. So `src/next/private-reads.ts` sends one at a
 time, and only what the open tab shows. Queries with `whenBusy` ask a busy server again three
 times, with a longer wait each time, before the page says that something failed.
 

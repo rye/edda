@@ -1,7 +1,8 @@
 // What the pages about a system and a station read. In these answers null is what nobody reported.
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useContext, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useContext, useEffect, useMemo } from "react";
 import { sessionContext } from "../access";
+import { commanderLocation, type CommanderContext, type CommanderLocation } from "../explorer/commander";
 import { FeedHttpError, forCommander, ReaderRefused, readJson, type Credentials } from "../feeds";
 import { inTurn, whenBusy } from "../private-reads";
 import { failures, runSearch, SearchFailure } from "../search-api";
@@ -77,12 +78,15 @@ export function explain(error: unknown): string {
 }
 
 /** Reads once and keeps what it has when a later read fails. */
-function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, credentials: Credentials) => Promise<T>) | undefined, options?: { keep?: boolean; every?: number }) {
+function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, credentials: Credentials) => Promise<T>) | undefined, options?: { /** How many parts of `key` have to stay the same to show the previous answer until the next one arrives. */ keep?: number; every?: number }) {
 	const credentials = useContext(sessionContext);
+	const queryKey = ["place", credentials.revision, ...key];
+	const same = JSON.stringify(queryKey.slice(0, 2 + (options?.keep ?? 0)));
 	const query = useQuery({
-		queryKey: ["place", credentials.revision, ...key], enabled: read !== undefined, ...whenBusy,
+		queryKey, enabled: read !== undefined, ...whenBusy,
 		queryFn: ({ signal }) => read!(signal, credentials),
-		placeholderData: options?.keep ? keepPreviousData : undefined, refetchInterval: options?.every,
+		placeholderData: options?.keep ? (previous, before) => JSON.stringify(before?.queryKey.slice(0, 2 + options.keep!)) === same ? previous : undefined : undefined,
+		refetchInterval: options?.every,
 	});
 	const refused = query.error instanceof ReaderRefused || query.error instanceof SearchFailure && query.error.reason === "unauthorized";
 	const { onRefused } = credentials;
@@ -92,7 +96,7 @@ function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, 
 
 /** How influence changed in the last `days`, and the value before that. */
 export const useHistory = (address?: string, days = 30) => usePlaceQuery(["history", address, days], address === undefined ? undefined : async (signal, credentials) =>
-	(await runSearch({ path: "/v1/dashboard/search/galaxy/history", body: { system: address, days } }, signal, credentials) as { history: History | null }).history, { keep: true });
+	(await runSearch({ path: "/v1/dashboard/search/galaxy/history", body: { system: address, days } }, signal, credentials) as { history: History | null }).history, { keep: 2 });
 
 /** A station with its market, modules and ships. Null if nobody reported it. */
 export const useStation = (id?: string) => usePlaceQuery(["station", id], id === undefined ? undefined : async (signal, credentials) =>
@@ -116,13 +120,10 @@ export const useDepotHistory = (id?: string) => usePlaceQuery(["depot-history", 
 /** Every construction site that the commander has docked at, for a part of the page that shows them. */
 export const useSites = (shown: boolean) => usePlaceQuery(["depots"], !shown ? undefined : async (signal, credentials) => (await readConstruction<{ sites: Site[] }>("view=sites", signal, credentials))?.sites ?? [], { every: minute });
 
-/** Where the commander was last. Undefined if nobody knows, which is no reason to say anything. */
-export function useCommanderPlace() {
-	const { data } = usePlaceQuery(["position"], (signal, { token, commander }) => inTurn(signal, signal => readJson<{
-		confirmed_location?: { system_address?: string | number; star_pos_ly?: (number | string)[] } | null;
-	}>(forCommander("/v1/dashboard/commander/context", commander), signal, token, new Set(["system_address"]))), { every: minute });
-	const place = data?.confirmed_location;
-	const position = place?.star_pos_ly?.map(Number);
-	return position?.length === 3 && position.every(Number.isFinite) ? { address: place?.system_address == null ? undefined : String(place.system_address), position: position as Place["position_ly"] } : undefined;
+/** Where the commander was last confirmed. Undefined if nobody knows, which is no reason to say anything. */
+export function useCommanderPlace(): CommanderLocation | undefined {
+	const { data } = usePlaceQuery(["position"], (signal, { token, commander }) => inTurn(signal, signal =>
+		readJson<CommanderContext>(forCommander("/v1/dashboard/commander/context", commander), signal, token, new Set(["system_address"]))), { every: minute });
+	return useMemo(() => commanderLocation(data), [data]);
 }
-export const distance = (a: Place["position_ly"], b: Place["position_ly"]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+export const distance = ({ x, y, z }: CommanderLocation["position"], place: Place["position_ly"]) => Math.hypot(x - place[0], y - place[1], z - place[2]);

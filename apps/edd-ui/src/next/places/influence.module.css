@@ -13,6 +13,9 @@
 .swatch:hover:not(:disabled) { border-color: var(--line-strong); }
 .states { display: flex; flex-wrap: wrap; gap: .3rem; }
 .quiet { color: var(--muted); }
+/* Two lines in a cell that is as high as its neighbors. */
+.change { display: inline-grid; justify-items: end; gap: .1rem; }
+.change small { color: var(--muted); font-size: .8125rem; font-weight: 400; }
 .up { color: var(--ok); }
 .down { color: var(--danger); }
 .up, .down { display: inline-flex; align-items: center; gap: .3rem; font-weight: 600; }

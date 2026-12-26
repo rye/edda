@@ -10,8 +10,8 @@ import { words } from "../words";
 import { explain, useDepot, useStation, validId, type Module, type Offer, type StationRecord } from "./api";
 import { shortName } from "./body-tree";
 import { ConstructionPanel } from "./construction";
-import { depotBuild } from "./construction-data";
-import { access, arrival, count, isCarrier, isDepot, serviceList, siteType, stationName, stationStates, stationType } from "./names";
+import { depotBuild, isSite } from "./construction-data";
+import { access, arrival, count, isCarrier, serviceList, siteLook, siteType, stationName, stationStates, stationType } from "./names";
 import { mainStations, StationCard, StationCards } from "./stations";
 import styles from "./station-view.module.css";
 import { SearchFailure } from "../search-api";
@@ -26,42 +26,43 @@ export function StationView() {
 	const query = useStation(id);
 	const depot = useDepot(id);
 	const seen = depot.data?.site;
+	const missing = query.error instanceof FeedHttpError && query.error.status === 404 || query.error instanceof SearchFailure && query.error.reason === "invalid";
 	if (!id) return <Unknown title="That is not a station" text="The address of this page should end in a station's number. Search for the station by its name instead." />;
 	if (query.data) return <Station key={id} record={query.data} depot={depot} error={query.error} retry={() => void query.refetch()} />;
-	if (query.isPending || !query.error && depot.isPending) return <><Hero title="Loading…" seed={id} art={<StationArt />} /><Loading label="Loading the station" lines={6} /></>;
+	if (query.isPending || (!query.error || missing) && depot.isPending) return <><Hero title="Loading…" seed={id} art={<StationArt />} /><Loading label="Loading the station" lines={6} /></>;
 	// Only the commander's journal knows this one.
 	if (seen) return <Station key={id} depot={depot} error={query.error} retry={() => void query.refetch()} record={{
 		id, name: seen.identity?.station_name, type: siteType(seen.identity?.station_name), updated_at: seen.latest_observation?.observed_at,
 		system: seen.identity?.system_name && seen.identity.system_address ? { name: seen.identity.system_name, address: seen.identity.system_address } : null,
 	}} />;
-	if (query.error && !(query.error instanceof FeedHttpError && query.error.status === 404) && !(query.error instanceof SearchFailure && query.error.reason === "invalid"))
-		return <><Hero size="small" title="Station" /><ErrorNotice retry={() => void query.refetch()}>The station could not be loaded. {explain(query.error)}</ErrorNotice></>;
+	if (query.error && !missing)
+		return <><Hero size="small" title="Station" /><ErrorNotice retry={() => { void query.refetch(); if (depot.error) void depot.refetch(); }}>The station could not be loaded. {explain(query.error)}</ErrorNotice></>;
+	// The commander may have been there, so nobody can say that it is unknown.
+	if (depot.error) return <><Hero size="small" title="Station" /><ErrorNotice retry={() => void depot.refetch()}>Nobody else has reported this station, and your own construction reports could not be loaded. {explain(depot.error)}</ErrorNotice></>;
 	return <Unknown title="Nobody has reported this station" text="It gets a page as soon as somebody docks there or sees it." />;
 }
 
 const Unknown = ({ title, text }: { title: string; text: string }) => <><Hero size="small" title="Station" /><Empty title={title} icon="telescope" action={<ButtonLink to="/search" search={{ mode: "stations" } as never} icon="search">Search for a station</ButtonLink>}>{text}</Empty></>;
 
-function Station({ record, depot, error, retry }: { record: StationRecord; depot: ReturnType<typeof useDepot>; error: unknown; retry: () => void }) {
+function Station({ record: reportedAs, depot, error, retry }: { record: StationRecord; depot: ReturnType<typeof useDepot>; error: unknown; retry: () => void }) {
+	const build = depotBuild(depot.data);
+	const site = isSite(reportedAs, build);
+	const record = siteLook(reportedAs, site);
 	const system = record.system ?? undefined;
 	const around = useSystemRecord(system?.address);
 	const now = useNow();
-	const build = depotBuild(depot.data);
 	const reported = milliseconds(record.updated_at);
-	const typed = isDepot(record.type);
-	// A finished site can come back as a normal station with the same number. Then the public report is newer than the last visit to the site.
-	const replaced = !typed && record.type != null && build !== undefined && build.stage !== "complete";
-	const depotKnown = typed || build !== undefined && !replaced;
-	const site = typed || record.type == null && build !== undefined;
 	const body = around.data?.bodies?.find(({ body_id }) => body_id === record.body_id);
 	const tabs: Tab<Part>[] = [
 		...site ? [{ id: "construction", label: "Construction", icon: "hard-hat" } as const] : [],
 		{ id: "overview", label: "Overview", icon: "layout-grid" },
 		{ id: "market", label: "Market", icon: "store", count: record.market?.length || undefined },
-		...site ? [] : [{ id: "outfitting", label: "Outfitting", icon: "wrench", count: record.modules?.length || undefined }, { id: "shipyard", label: "Shipyard", icon: "rocket", count: record.ships?.length || undefined }] as const,
-		...!site && depotKnown ? [{ id: "construction", label: "Construction", icon: "hard-hat" } as const] : [],
+		...site && !record.modules?.length ? [] : [{ id: "outfitting", label: "Outfitting", icon: "wrench", count: record.modules?.length || undefined } as const],
+		...site && !record.ships?.length ? [] : [{ id: "shipyard", label: "Shipyard", icon: "rocket", count: record.ships?.length || undefined } as const],
+		...!site && build?.stage === "complete" ? [{ id: "construction", label: "Construction", icon: "hard-hat" } as const] : [],
 	];
 	const tab = useTab(tabs);
-	const state = record.state && !typed ? stationStates[record.state] ?? [words(record.state), "quiet" as const] : undefined;
+	const state = record.state && !site ? stationStates[record.state] ?? [words(record.state), "quiet" as const] : undefined;
 	const others = around.data?.stations?.filter(({ id }) => id !== record.id) ?? [];
 	const name = stationName(record);
 	return <>
@@ -82,8 +83,9 @@ function Station({ record, depot, error, retry }: { record: StationRecord; depot
 			</StatStrip>}
 			tabs={<Tabs tabs={tabs} label="Parts of the station" />} />
 		{Boolean(error) && <ErrorNotice retry={retry}>The station could not be refreshed. {explain(error)} {record.system ? "This is what was loaded before." : "This is only what you saw yourself."}</ErrorNotice>}
-		{site && build?.stage === "complete" && typed && <Notice tone="ok">This site is finished. The new station has its own page once somebody docks there.{" "}
+		{site && build?.stage === "complete" && <Notice tone="ok">This site is finished. The new station has its own page once somebody docks there.{" "}
 			{system && <Link to="/system/$address" params={{ address: system.address }} search={{ tab: "stations" } as never}>See all stations in {system.name}</Link>}</Notice>}
+		{!site && !depot.data && Boolean(depot.error) && !isCarrier(record.type) && <ErrorNotice retry={() => void depot.refetch()}>Your construction reports could not be loaded, so this page cannot tell whether you saw this station being built. {explain(depot.error)}</ErrorNotice>}
 		{tab === "construction" && <ConstructionPanel id={record.id} system={system?.address} build={build} depot={depot} />}
 		{tab === "overview" && <>
 			{isCarrier(record.type) && <Notice tone="quiet">Carriers move. It was here <Ago time={record.updated_at} unknown="at an unknown time" />.</Notice>}

@@ -4,8 +4,8 @@ import { Ago, Badge, Empty, Icon, Meter, Panel, StationIcon, Table, type Column 
 import { classes } from "../ui/classes";
 import { words } from "../words";
 import type { Site, Station, SystemRecord } from "./api";
-import { buildOf } from "./construction-data";
-import { arrival, count, isCarrier, isDepot, otherStations, services, siteType, stationGroups, stationName, stationStates, stationType } from "./names";
+import { buildOf, isSite, type Build } from "./construction-data";
+import { arrival, count, isBuilding, isCarrier, isDepot, otherStations, services, siteLook, siteType, stationGroups, stationName, stationStates, stationType } from "./names";
 import styles from "./stations.module.css";
 
 export const StationLink = ({ station, className, children }: { station: Pick<Station, "id">; className?: string; children: ReactNode }) =>
@@ -29,21 +29,33 @@ export function ServiceIcons({ station }: { station: Station }) {
 	</div>;
 }
 
+const ownBuild = (site?: Site) => site && buildOf(site, site);
+
+/** What the commander saw at a site, and when. The public report below it has a time of its own. */
+function OwnReport({ build }: { build: Build }) {
+	const ended = build.stage === "complete" || build.stage === "failed";
+	return <div className={styles.build}>
+		<Meter label={ended ? "Construction" : "Built when you last docked"} value={build.progress} max={1} text={build.text} tone={build.stage === "complete" ? "ok" : build.stage === "failed" ? "danger" : "info"} />
+		<small>You docked here {build.at === undefined ? "at an unknown time" : <Ago time={new Date(build.at)} />}.{build.outdated && " You have delivered more since."}{build.unread && " A newer report could not be read."}</small>
+	</div>;
+}
+
 export function StationCard({ station, site }: { station: Station; site?: Site }) {
 	const state = station.state ? stationStates[station.state] ?? [words(station.state), "quiet" as const] : undefined;
-	const build = site && buildOf(site, site);
+	const seen = ownBuild(site);
+	const build = isSite(station, seen) ? seen : undefined;
 	return <article className={styles.card}>
 		<header>
 			<StationIcon type={station.type} size="2.1rem" />
 			<div><h3><StationLink station={station} className={styles.cover}>{stationName(station)}</StationLink></h3><small>{stationType(station.type)}{state && !isDepot(station.type) && <Badge tone={state[1]}>{state[0]}</Badge>}</small></div>
 			<span className={styles.far}>{arrival(station.arrival_ls) ?? <span className={styles.quiet}>Distance unknown</span>}</span>
 		</header>
-		{build && <Meter label={build.stage === "building" ? "Built when you last docked" : "Construction"} value={build.progress} max={1} text={build.text} tone={build.stage === "complete" ? "ok" : build.stage === "failed" ? "danger" : "info"} />}
+		{build && <OwnReport build={build} />}
 		{!isDepot(station.type) && <ServiceIcons station={station} />}
 		<footer>
 			<PadBadge station={station} />
 			{station.faction && <span className={styles.faction} title={station.faction}>{station.faction}</span>}
-			<Ago time={station.updated_at} unknown="Never reported" className={styles.age} />
+			<span className={styles.age}>{station.updated_at ? <>Reported <Ago time={station.updated_at} /></> : site ? "Nobody else reported it" : "Never reported"}</span>
 		</footer>
 	</article>;
 }
@@ -52,7 +64,7 @@ export const StationCards = ({ children }: { children: ReactNode }) => <div clas
 const far = (station: Station) => station.arrival_ls ?? Infinity;
 const usefulness = (station: Station) => (station.services ?? []).filter(id => keyServices.some(service => service.id === id)).length;
 /** Those that most pilots look for: large pads and many services first, then the nearest. */
-export const mainStations = (stations: readonly Station[], most = 3) => stations.filter(({ type }) => !isCarrier(type) && !isDepot(type) && type !== "mega_ship" && type !== "settlement")
+export const mainStations = (stations: readonly Station[], most = 3) => stations.filter(station => !isBuilding(station)).filter(({ type }) => !isCarrier(type) && type !== "mega_ship" && type !== "settlement")
 	.toSorted((a, b) => Number(b.largest_pad === "large") - Number(a.largest_pad === "large") || usefulness(b) - usefulness(a) || far(a) - far(b)).slice(0, most);
 
 const compact: Column<Station>[] = [
@@ -70,9 +82,9 @@ export function StationsPanel({ record, sites }: { record: SystemRecord; sites: 
 	const listed = new Set(known.map(({ id }) => id));
 	// The commander can have docked at a site that nobody else has reported.
 	const own = sites.filter(site => site.identity?.system_address === record.address && !listed.has(site.market_id))
-		.map((site): Station => ({ id: site.market_id, name: site.identity?.station_name, type: siteType(site.identity?.station_name), updated_at: site.latest_observation?.observed_at }));
-	const stations = [...known, ...own];
+		.map((site): Station => ({ id: site.market_id, name: site.identity?.station_name, type: siteType(site.identity?.station_name) }));
 	const progress = new Map(sites.map(site => [site.market_id, site]));
+	const stations = [...known.map(station => siteLook(station, isSite(station, ownBuild(progress.get(station.id))))), ...own];
 	if (!stations.length) return <Panel title="Stations"><Empty title={record.population === 0 ? "No stations here" : "No stations reported"} icon="warehouse">
 		{record.population === 0 ? "Nobody lives here, and nobody has seen a carrier either." : "They appear here once somebody sees or docks at one."}</Empty></Panel>;
 	const named = new Set(stationGroups.flatMap(({ types }) => types));
@@ -83,7 +95,7 @@ export function StationsPanel({ record, sites }: { record: SystemRecord; sites: 
 		return <section key={group.id} className={styles.group}>
 			<h2>{group.label} <small>{members.length}</small></h2>
 			{table ? <div className={classes(styles.table)}><Table label={group.label} columns={compact} rows={members} rowKey={station => station.id} sort={group.id === "ships" ? ["seen", true] : ["arrival"]} limit={25} remember={`${record.address} ${group.id}`} /></div>
-				: <StationCards>{members.map(station => <StationCard key={station.id} station={station} site={isDepot(station.type) ? progress.get(station.id) : undefined} />)}</StationCards>}
+				: <StationCards>{members.map(station => <StationCard key={station.id} station={station} site={progress.get(station.id)} />)}</StationCards>}
 			{group.id === "ships" && <p className={styles.quiet}>Carriers move. One that was reported a while ago may be somewhere else by now.</p>}
 		</section>;
 	})}<p className="visually-hidden">{count(stations.length, "station")}</p></>;

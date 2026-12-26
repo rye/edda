@@ -1,7 +1,7 @@
 // The API's names in the words that people use.
 import type { IconName, Tone } from "../ui";
 import { words } from "../words";
-import type { Body } from "./api";
+import type { Body, Station } from "./api";
 
 const stationTypes: Record<string, string> = {
 	coriolis: "Coriolis starport", orbis: "Orbis starport", ocellus: "Ocellus starport", dodec: "Dodec starport", asteroid_base: "Asteroid base", mega_ship: "Megaship",
@@ -9,6 +9,10 @@ const stationTypes: Record<string, string> = {
 };
 export const stationType = (type?: string | null) => type == null ? "Station" : stationTypes[type] ?? words(type);
 export const isDepot = (type?: string | null) => type != null && /^(?:space_|planetary_)?construction_depot$/.test(type);
+/** Whether the public report is about a construction site. A colonization ship has the type of a surface port, and only its services say what it is. */
+export const isBuilding = ({ type, services }: Pick<Station, "type" | "services">) => isDepot(type) || services?.includes("construction") === true;
+/** Calls a station a construction site if it is one but has the type of something else. */
+export const siteLook = <Kind extends Pick<Station, "type">>(station: Kind, site: boolean): Kind => site && !isDepot(station.type) ? { ...station, type: "construction_depot" } : station;
 export const isCarrier = (type?: string | null) => type === "fleet_carrier" || type === "squadron_carrier";
 
 /** The game puts these in front of the name of a site. The page says it with the type. */

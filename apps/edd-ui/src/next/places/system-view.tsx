@@ -1,5 +1,6 @@
 import { useParams } from "@tanstack/react-router";
 import { useMemo } from "react";
+import { gapText, seenText } from "../explorer/commander";
 import { useSystemRecord } from "../system-directory";
 import {
 	Ago, ButtonLink, CopyButton, Empty, ErrorNotice, Facts, Grid, Hero, Loading, Notice, Panel, Stat, StatStrip, SystemArt, Tabs, useNow, useTab,
@@ -11,7 +12,7 @@ import { distance, explain, useCommanderPlace, useSites, validId, type SystemRec
 import { BodiesPanel } from "./bodies";
 import { isBody, realRings } from "./body-tree";
 import { Conflicts, InfluencePanel } from "./influence";
-import { classWords, count, isDepot, people, powerName } from "./names";
+import { classWords, count, people, powerName } from "./names";
 import { mainStations, StationCard, StationCards, StationsPanel } from "./stations";
 import styles from "./system-view.module.css";
 import { systemMap as SystemMap } from "./system-map-slot";
@@ -47,7 +48,7 @@ const governed: Record<string, string> = {
 /** What someone would say about the system in one or two sentences. */
 function introduction(record: SystemRecord) {
 	if (record.population == null) return "Nobody has reported whether people live here.";
-	if (record.population === 0) return "Nobody lives here. There are no factions, and any station is a visitor.";
+	if (record.population === 0) return "Nobody lives here.";
 	const held = record.controlling_faction && `${record.controlling_faction} ${governed[record.government ?? ""] ? `runs it as ${governed[record.government!]}` : "is in charge"}`;
 	return `Home to ${people(record.population)} people.${held ? ` ${held}.` : ""}`;
 }
@@ -57,7 +58,8 @@ export function SystemView() {
 	const address = validId(raw);
 	const query = useSystemRecord(address);
 	if (!address) return <Unknown title="That is not a system" text="The address of this page should end in a system's number. Search for the system by its name instead." />;
-	if (query.data) return <System record={query.data} error={query.error} retry={() => void query.refetch()} />;
+	// Whatever was chosen for one system must not carry over to the next.
+	if (query.data) return <System key={address} record={query.data} error={query.error} retry={() => void query.refetch()} />;
 	if (query.error instanceof FeedHttpError && query.error.status === 404) return <Unknown title="Nobody has reported this system" text="It may be new to everybody. It gets a page as soon as somebody plots a route through it or jumps there." />;
 	if (query.error) return <><Hero size="small" title="System" /><ErrorNotice retry={() => void query.refetch()}>The system could not be loaded. {explain(query.error)}</ErrorNotice></>;
 	return <><Hero title="Loading…" seed={address} art={<SystemArt name={address} star="D" planets={[]} />} /><Loading label="Loading the system" lines={6} /></>;
@@ -79,13 +81,12 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	];
 	const tab = useTab(tabs);
 	const sites = useSites(tab === "stations");
-	const away = here && distance(here.position, record.position_ly);
 	const reported = milliseconds(record.updated_at);
 	const main = mainStations(stations);
 	const security = record.security && words(record.security);
 	return <>
 		<Hero seed={record.name} title={<span className={styles.title}>{record.name}<CopyButton text={record.name} /></span>} art={<SystemArt name={record.name} star={art.star ?? "D"} planets={art.planets} />}
-			eyebrow={<>{here && (here.address === record.address ? <span>You are here</span> : <span>{light(away!)} from you</span>)}<span>{light(Math.hypot(...record.position_ly))} from Sol</span></>}
+			eyebrow={<>{here && <span>{here.address === record.address ? "Your" : `${light(distance(here.position, record.position_ly))} from your`} last confirmed position, {seenText(here, now)}{here.gap && `.${gapText}`}</span>}<span>{light(Math.hypot(...record.position_ly))} from Sol</span></>}
 			lede={introduction(record)}
 			actions={<>
 				<ButtonLink look="primary" icon="orbit" to="/explorer" search={{ system: record.address } as never}>Show on the galaxy map</ButtonLink>
@@ -105,7 +106,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 		{tab === "map" && SystemMap && <SystemMap record={record} />}
 		{tab === "bodies" && <BodiesPanel record={record} />}
 		{tab === "stations" && <>
-			{sites.error && (!stations.length || stations.some(({ type }) => isDepot(type))) && <ErrorNotice retry={() => void sites.refetch()}>Your construction reports could not be {sites.data ? "refreshed" : "loaded"}. {explain(sites.error)} Sites that only you have seen may be missing here.</ErrorNotice>}
+			{Boolean(sites.error) && <ErrorNotice retry={() => void sites.refetch()}>Your construction reports could not be {sites.data ? "refreshed" : "loaded"}. {explain(sites.error)} Sites that only you have seen may be missing here.</ErrorNotice>}
 			<StationsPanel record={record} sites={sites.data ?? []} />
 		</>}
 		{tab === "overview" && <>

@@ -6,7 +6,6 @@ import { milliseconds, useNow } from "../ui/time";
 import { explain, useDepotHistory, type Depot, type Requirement } from "./api";
 import styles from "./construction.module.css";
 import { percentText, totals, type Build } from "./construction-data";
-import { count } from "./names";
 
 const tons = (amount: number) => `${amount.toLocaleString("en")} t`;
 const percent = (value: number) => value >= 100 ? "100%" : value > 0 ? percentText(value / 100) : "0%";
@@ -29,6 +28,7 @@ export function ConstructionPanel({ id, system, build, depot }: { id: string; sy
 	if (!build) return <>{failure}{!depot.error && <Panel title="Construction"><Empty title="Progress unknown" icon="hard-hat">
 		Only the site itself says how far it is, to those who dock there. Dock there once with your collector running, and its needs appear here.</Empty></Panel>}</>;
 	const resources = depot.data?.snapshot?.resources ?? [];
+	const listed = resources.length > 0;
 	const sum = totals(resources);
 	const closed = build.stage === "complete" || build.stage === "failed";
 	const columns: Column<Requirement>[] = [
@@ -51,18 +51,19 @@ export function ConstructionPanel({ id, system, build, depot }: { id: string; sy
 				<div className={styles.words}>
 					<h2>{build.stage === "complete" ? "Finished" : build.stage === "failed" ? "Construction failed" : build.stage === "delivered" ? "Everything is delivered" : "Under construction"}</h2>
 					<p>{meaning(build)}</p>
-					{resources.length > 0 && build.stage !== "complete" && <dl>
+					{listed && build.stage !== "complete" && <dl>
 						<div><dt>Delivered</dt><dd>{tons(sum.provided)}<small> of {tons(sum.required)}</small></dd></div>
 						<div><dt>Still needed</dt><dd>{tons(sum.remaining)}</dd></div>
 						<div><dt>Commodities done</dt><dd>{sum.done}<small> of {sum.kinds}</small></dd></div>
 					</dl>}
 				</div>
 			</div>
+			{!listed && !closed && <Notice tone="quiet">The report did not list what the site needs, so nobody can tell what is missing.</Notice>}
 			{build.outdated && <Notice tone="info">You delivered something after this report. It counts here once you dock again.</Notice>}
 			{build.unread && <Notice tone="warn">A newer report from this site could not be read, so this may be out of date.</Notice>}
 			{depot.data?.transport_gap && !closed && <Notice tone="quiet">Some of your journal has not arrived yet, so a newer report may still come.</Notice>}
 		</Panel>
-		{resources.length > 0 && <Panel title={build.stage === "complete" ? "What it took" : "What it needs"} note={build.stage === "building" ? "The largest gaps first." : undefined}>
+		{listed && <Panel title={build.stage === "complete" ? "What it took" : "What it needs"} note={build.stage === "building" ? "The largest gaps first." : undefined}>
 			<Table label="Commodities for the construction" columns={columns} rows={resources} rowKey={row => row.name} sort={closed ? ["name"] : ["remaining", true]} remember={`${id} needs`} /></Panel>}
 		<Progress id={id} closed={closed} />
 	</>;
@@ -79,10 +80,13 @@ function Progress({ id, closed }: { id: string; closed: boolean }) {
 			return at === undefined || value == null ? [] : [[at, value * 100] as const];
 		}).sort((a, b) => a[0] - b[0]);
 		const last = points.at(-1);
-		return points.length > 1 && last ? [{ id: "progress", label: "Built", color: 1, points: closed ? points : [...points, [Math.max(now, last[0]), last[1]]] }] : [];
+		return last ? [{ id: "progress", label: "Built", color: 1, points: closed ? points : [...points, [Math.max(now, last[0]), last[1]]] }] : [];
 	}, [history.data, now, closed]);
-	if (!series.length) return null;
-	const reports = series[0].points.length - (closed ? 0 : 1);
-	return <Panel title="Progress over time" note={`From ${count(reports, "report")} that you brought back. Each holds until the next one${closed ? "" : ", and dots follow the last"}.`}>
+	const failure = Boolean(history.error) && <ErrorNotice retry={() => void history.refetch()}>Your earlier reports from this site could not be {history.data ? "refreshed" : "loaded"}. {explain(history.error)}</ErrorNotice>;
+	const steps = series.length ? series[0].points.length - (closed ? 0 : 1) : 0;
+	// One report is no progress. The panel above has it.
+	if (steps < 2) return failure || null;
+	return <Panel title="Progress over time" note={<>{history.data?.has_more ? `The last ${steps.toLocaleString("en")} times` : `All ${steps.toLocaleString("en")} times`} that your reports said something new.{history.data?.has_more && " Earlier ones are not shown."} Each holds until the next one{closed ? "" : ", and dots follow the last"}.</>}>
+		{failure}
 		<LineChart label="How much was built" series={series} format={percent} until={closed ? undefined : series[0].points.at(-2)![0]} area steps zero height={240} /></Panel>;
 }

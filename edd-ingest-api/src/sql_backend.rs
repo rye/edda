@@ -141,20 +141,17 @@ impl Backend {
 		let mut db = writer.acquire().await?;
 		let status = verify_commander_service(&mut db, CommanderCapability::Ingest).await?;
 		ensure!(
-			status["commander_id"] == commander.as_str(),
+			status.commander_id == commander,
 			"configured HTTP commander differs from immutable SQL profile"
 		);
-		let bounds: CheckpointBounds = serde_json::from_value(status["checkpoint_bounds"].clone())?;
+		let bounds = status.checkpoint_bounds;
 		bounds.validate()?;
 		let profile = CommanderDatabase::ingest_profile(&mut db).await?;
 		ensure!(
-			profile["collector_id"] == collector,
+			profile.collector_id.as_str() == collector,
 			"configured collector differs from SQL profile"
 		);
-		let stream = profile["stream_id"]
-			.as_str()
-			.context("immutable stream missing")?
-			.to_owned();
+		let stream = profile.stream_id;
 		drop(db);
 		let (jobs, receiver) = mpsc::channel(2);
 		let (started, ready) = oneshot::channel();

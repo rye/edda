@@ -85,7 +85,11 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 		sqlx::query_scalar("SELECT to_jsonb(o) FROM edda_ingestion.resource_observation o")
 			.fetch_one(&mut admin)
 			.await?;
-	ensure!(edd_ingestion::restore_source_readiness(&mut admin).await?["quiescent"] == false);
+	ensure!(
+		!edd_ingestion::restore_source_readiness(&mut admin)
+			.await?
+			.is_quiescent()
+	);
 	ensure!(
 		edd_ingestion::quiesce_restored_sources(&mut admin)
 			.await
@@ -149,7 +153,9 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 	let again = edd_ingestion::quiesce_restored_sources(&mut admin).await?;
 	ensure!(
 		again["sources_marked_missing"] == 0
-			&& edd_ingestion::restore_source_readiness(&mut admin).await?["quiescent"] == true
+			&& edd_ingestion::restore_source_readiness(&mut admin)
+				.await?
+				.is_quiescent()
 	);
 	ensure!(
 		complete.0.join("systems.jsonl").is_file() && pending.0.join("systems.jsonl").is_file(),

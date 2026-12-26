@@ -237,9 +237,7 @@ async fn commander_snapshot(
 async fn commander_role_audit(db: &mut PgConnection, expected: &BackupSnapshot) -> Result<()> {
 	let status = crate::audit_commander_profile(db).await?;
 	ensure!(
-		serde_json::from_value::<edd_commander::CommanderRoles>(status["roles"].clone())?
-			== expected.roles
-			&& status["profile_id"] == expected.profile.profile_id.to_string(),
+		status.roles == expected.roles && status.profile_id == expected.profile.profile_id,
 		"commander role binding differs from backup authority"
 	);
 	Ok(())
@@ -388,7 +386,7 @@ async fn capture(
 				.map(|snapshot| snapshot.profile.collector_id.as_str()),
 		)?;
 		ensure!(
-			readiness["quiescent"] == true,
+			readiness.is_quiescent(),
 			"backup has active leases/attempts/acquisition commitments"
 		);
 		let services = if let Some(authorization) = service_connect {
@@ -413,7 +411,7 @@ async fn capture(
 		.await?;
 		let audit = crate::verify_bound_configuration(&mut snapshot, &roles).await?;
 		ensure!(
-			audit["reader_login"] == reader_login,
+			audit.reader_can_log_in == reader_login,
 			"backup role audit changed"
 		);
 		if let Some(commander) = &commander {
@@ -884,7 +882,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		roles::close_connect(&mut postflight, &endpoint, &manifest.roles, commander_roles).await?;
 		let audit = crate::verify_bound_configuration(&mut postflight, &manifest.roles).await?;
 		ensure!(
-			audit["reader_login"] == false,
+			!audit.reader_can_log_in,
 			"restored reader unexpectedly permits direct login"
 		);
 		roles::audit(

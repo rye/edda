@@ -89,7 +89,13 @@ async fn commander_scopes_are_separate_narrow_immutable_and_version_fenced() -> 
 		(&mut reader, Capability::Reader),
 		(&mut interest, Capability::Interest),
 	] {
-		ensure!(verify_commander_service(db, cap).await?["commander_id"] == "synthetic");
+		ensure!(
+			verify_commander_service(db, cap)
+				.await?
+				.commander_id
+				.as_str()
+				== "synthetic"
+		);
 	}
 	let root = cluster.root().join("commander-raw");
 	directory(&root)?;

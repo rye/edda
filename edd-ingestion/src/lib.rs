@@ -17,7 +17,7 @@ pub use resources::{
 	renew_acquisition, require_measured_source, require_measured_source_file, reserve_resources,
 	resource_admission, resource_reservations, validate_acquisition,
 };
-pub use restore::{quiesce_restored_sources, restore_source_readiness};
+pub use restore::{SourceReadiness, quiesce_restored_sources, restore_source_readiness};
 pub mod operator;
 mod work;
 mod work_outcome;

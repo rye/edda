@@ -1,7 +1,7 @@
 //! The commander's private tables, through one login for each task.
 use super::Connection;
 use anyhow::{Context, Result, ensure};
-use edd_commander::ApiAuthority;
+use edd_commander::{ApiAuthority, CommanderProfile};
 use edd_pg_session::CauseLog;
 use edd_runtime::{CommanderCapability, verify_commander_service};
 use serde::Deserialize;
@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use sqlx::{
 	PgConnection, PgPool, Row,
 	postgres::{PgConnectOptions, PgPoolOptions, PgRow, PgSslMode},
+	types::Json,
 };
 use std::{
 	fs::{self, OpenOptions},
@@ -59,10 +60,11 @@ impl CommanderDatabase {
 	}
 
 	/// The fixed profile of the login that writes.
-	pub(crate) async fn ingest_profile(db: &mut Connection) -> Result<Value> {
-		Ok(sqlx::query_scalar("SELECT edda_commander.ingest_profile()")
+	pub(crate) async fn ingest_profile(db: &mut Connection) -> Result<CommanderProfile> {
+		let Json(profile) = sqlx::query_scalar("SELECT edda_commander.ingest_profile()")
 			.fetch_one(&mut **db)
-			.await?)
+			.await?;
+		Ok(profile)
 	}
 
 	/// How far the journal is processed. It reads small indexed metadata only: no
@@ -284,8 +286,8 @@ async fn audit(
 		.await
 		.context("commander SQL role/profile audit refused")?;
 	ensure!(
-		status["profile_id"] == expected.profile_id.to_string()
-			&& status["active_generation"] == expected.generation_id.to_string(),
+		status.profile_id == expected.profile_id
+			&& status.active_generation == Some(expected.generation_id),
 		"commander SQL authority/profile differs"
 	);
 	Ok(())

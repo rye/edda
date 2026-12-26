@@ -100,6 +100,14 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		await key("k", undefined, { metaKey: true });
 		expect(window.document.activeElement as unknown).toBe(input);
 		await act(async () => input.blur());
+		// In any field, a slash is a character.
+		for (const tag of ["input", "textarea", "select"]) {
+			const field = document.body.appendChild(document.createElement(tag));
+			await act(async () => field.focus());
+			await key("/", field);
+			expect(document.activeElement === field).toBe(true);
+			field.remove();
+		}
 		await key("/");
 		expect(window.document.activeElement as unknown).toBe(input);
 		await type("As");

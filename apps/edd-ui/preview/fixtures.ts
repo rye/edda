@@ -214,6 +214,8 @@ export function answer(request: Request, persona: Persona, commanders: number, s
 }
 
 export interface Page { name: string; path: string; as?: Persona; commanders?: number; scenario?: Scenario;
+	/** A selector of what to press first. */
+	press?: string;
 	/** How long nothing may change before the picture, in milliseconds. */
 	quiet?: number }
 
@@ -222,6 +224,10 @@ export const pages: Page[] = [
 	{ name: "components", path: "/components" },
 	{ name: "galaxy", path: "/explorer" },
 	{ name: "galaxy-3d", path: "/explorer?m=3d" },
+	{ name: "galaxy-user", path: "/explorer", as: "user" },
+	{ name: "galaxy-color", path: "/explorer", press: '[aria-label^="Color by:"]' },
+	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
+	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	{ name: "search", path: "/search" },
 	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },

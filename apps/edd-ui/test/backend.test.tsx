@@ -653,7 +653,7 @@ test("a normal user reaches no maintenance page by navigation or address, and re
 		// Without tiles, the map draws the density feed, which has nothing else about the installation.
 		if (path === "/explorer") {
 			expect(reads.has(density)).toBe(true);
-			expect(mount.querySelector(".explorer-notice")?.textContent).toMatch(/^Explorer feed unavailable\. Showing the store snapshot's .* galaxy grid/);
+			expect(mount.querySelector(".explorer-notice")?.textContent).toBe("The detailed map could not be loaded. This is a coarser one, without heights or single systems.");
 		}
 		if (/^\/(?:backend|ingest)/.test(path)) expect([path, heading()]).toEqual([path, "Administrators only"]);
 		expect([path, maintenanceFeeds()]).toEqual([path, []]);

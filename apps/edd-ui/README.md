@@ -85,6 +85,7 @@ hashes open their React routes.
 | `Stat`, `StatStrip`, `Ring`, `Meter`, `FillBox` | Single numbers, shares and counts |
 | `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=` |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
+| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does |
 | `Table` | Rows that sort. On a phone each row becomes a card |
 | `Choice` | One of several large choices, each with a few words about it |
 | `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
@@ -113,6 +114,7 @@ in `src/next/ui/icons/game.tsx`.
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
 than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 The data and the list of pages are in `preview/fixtures.ts`. Coverage & imports is drawn in each of its
 states, such as `maintenance-coverage-failed`, with the answers in `preview/imports-fixtures.ts`.
@@ -889,16 +891,20 @@ the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes
-the selection. Choose **Help** or press `?` with the map focused to see the
-controls and legend. Use `/` to search for a system and fly to it.
+the selection. Use `/` to search for a system and fly to it.
 
-**Commander** and `C` check the commander's last confirmed location in
+The toolbar has the projection, the search and three menus: the color reading,
+**Fly to** and **Options**. Escape, a press outside and moving the focus away
+close a menu. Choose **Options**, **Help** or press `?` with the map focused to
+see the controls and legend.
+
+**Fly to**, **Commander** and `C` check the commander's last confirmed location in
 `/v1/dashboard/commander/context` and fly there. The notice gives the age
 when known and flags missing journal data. If a refresh fails, it says when
 the flight used an older position. A refused read hides the position.
-The button is disabled when there is no location.
+The choice is off when there is no location, and says so.
 
-Enable **Orbit selection** in 3D to zoom toward the current selection or
+Enable **Options**, **Orbit selection** in 3D to zoom toward the current selection or
 the next system you pick. After a 1.2-second approach the camera turns
 3° per second around the system. Moving the camera, clearing the selection
 or switching the option off stops the orbit. The option starts off.
@@ -906,7 +912,7 @@ With reduced motion enabled, the camera goes straight to the system and
 stays there. A click can drift up to four CSS pixels without moving the map.
 The starting position determines which system you pick.
 
-**Targets** and `T` open the nearest exploration targets: bodies with no
+**Fly to**, **Targets** and `T` open the nearest exploration targets: bodies with no
 footfall reported, with biological signals, or valuable to map. The list is
 measured from the commander's last confirmed position, the selected system or
 the view center, and groups bodies by system with the age of each report. The map
@@ -918,7 +924,7 @@ landed. The panel uses `POST /v1/dashboard/search/galaxy/bodies`, a search in th
 The map is a density cloud with individual systems drawn over it as points
 where they are far enough apart on screen to tell from one another. The
 analytical views show systems per square light year of the view on a fixed
-brightness scale. **Color by** chooses what the hue shows: one hue, how long
+brightness scale. The color menu chooses what the hue shows: one hue, how long
 ago systems were last seen, or the share not seen within the "Not seen in"
 threshold. The legend names the current reading.
 
@@ -932,7 +938,8 @@ in-memory cache keeps up to 640 decoded tiles or 128 MiB of tile buffers,
 whichever comes first, plus any tiles the current view still needs.
 Clicking a drawn system opens the inspector. Without a
 generation, it draws the coverage snapshot's galaxy grid as one flat layer of
-cells and says why tiles are absent. People who are not administrators may not read that
+cells. Everyone reads that the detailed map is not ready, and administrators also read why.
+People who are not administrators may not read that
 snapshot, so for them the map comes from `/v1/dashboard/galaxy/density`. Clicking a cell in either source lists up
 to 50 of its systems through `GET /v1/galaxy/systems`.
 
@@ -990,7 +997,7 @@ class colors. Hover for the reported main star class. Size and glow suggest
 relative brightness by class and distance. They are illustrative. Unknowns
 keep ordinary markers and Density retains its population colors.
 
-Open **Profile** and run **Disk sweep** to tilt from overhead through 60°
+Open **Options**, **Performance** and run **Disk sweep** to tilt from overhead through 60°
 and 45° to 12° and back in 14 seconds. **Star sweep** takes 36 seconds to
 zoom from 6,000 ly to 12 ly around Sol and another 36 seconds to retrace
 the same path. Use it to check star positions across tile changes.

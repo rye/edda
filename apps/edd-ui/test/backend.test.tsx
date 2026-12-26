@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { SpanshSummary } from "../src/next/backend/overview";
 import { sectionSlug } from "../src/backend-paths";
 import { sections } from "../src/next/backend/sections";
 import { dashboardRouter } from "../src/next/shell";
@@ -12,6 +14,7 @@ import { feedFixtures } from "./next-fixtures";
 // Every page opens these: the session, the directory probe and the collector stream.
 const shared = ["/dashboard/session", "/v1/dashboard/events", "/v1/galaxy/systems"];
 const feeds: Record<string, string[]> = {
+	status: ["/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status", "/v1/dashboard/galaxy/imports"],
 	ingest: ["/v1/dashboard/eddn", "/v1/dashboard/eddn/capture", "/v1/dashboard/galaxy/eddn-status"],
 	events: [],
 	backfill: ["/v1/dashboard/galaxy/imports"],
@@ -81,7 +84,7 @@ async function open(path: string) {
 
 test("section ids are unique slugs in the documented order", async () => {
 	const ids = sections.map(section => section.id);
-	expect(ids).toEqual(["ingest", "events", "backfill", "timing", "query-performance", "snapshots", "storage"]);
+	expect(ids).toEqual(["status", "ingest", "events", "backfill", "timing", "query-performance", "snapshots", "storage"]);
 	expect(new Set(ids).size).toBe(ids.length);
 	for (const { id, label, description } of sections) {
 		expect(id).toMatch(sectionSlug);
@@ -97,8 +100,8 @@ for (const { id, label, description } of sections) {
 		await open(`/backend/${id}`);
 		expect([...mount.querySelectorAll("h1")].map(h1 => h1.textContent)).toEqual([label]);
 		expect(mount.textContent).toContain(description);
-		expect(current("Dashboard")).toEqual(["Backend"]);
-		expect(current("Backend sections")).toEqual([label]);
+		expect(current("Dashboard")).toEqual(["Maintenance"]);
+		expect(current("Maintenance sections")).toEqual([label]);
 		expect([...reads].sort()).toEqual([...shared, ...feeds[id]].sort());
 		expect(mount.querySelectorAll('[data-metric="latency"]')).toHaveLength(id === "timing" ? 1 : 0);
 		const link = mount.querySelector(".backend-section .caption a");
@@ -106,9 +109,28 @@ for (const { id, label, description } of sections) {
 	});
 }
 
+test("status links every section and tells an unknown schedule from an idle one", async () => {
+	await open("/backend");
+	expect(heading()).toBe("Status");
+	expect(mount.textContent).toContain("No maintenance report");
+	expect(mount.querySelector(".maintenance-alerts h2")?.textContent).toBe("Not everything can be checked");
+	for (const section of sections.slice(1)) {
+		expect(mount.querySelector(`.maintenance-grid a[href="/backend/${section.id}"]`)).not.toBeNull();
+	}
+	const data = { ...feedFixtures().imports, maintenance: {
+		phase: "idle", tier: null, etag: null, last_modified: null, bytes: null, ordinal: null, lease_holder: null,
+		next_poll: "2026-12-26T08:00:00Z", last_error: "Cannot fetch day", chain_state: { broken_chain: {}, latest_generations: [{
+			kind: "week", complete: true, artifact: "test", nominal_cutoff: "2026-12-25T22:00:00Z",
+			window_start: "2026-12-18T22:00:00Z", effective_cutoff: "2026-12-25T20:00:00Z",
+		}] },
+	} };
+	const html = renderToStaticMarkup(<SpanshSummary data={data} status="Offline" />);
+	for (const note of ["Waiting for the next check", "08:00:00 UTC", "Offline · stale", "2026-12-25 20:00:00 UTC", "No daily import reported"]) expect(html).toContain(note);
+});
+
 test("switching sections unmounts the previous one and keeps the shell", async () => {
 	const router = await open("/backend/backfill?note=kept");
-	expect(current("Backend sections")).toEqual(["Backfill"]);
+	expect(current("Maintenance sections")).toEqual(["Backfill"]);
 	const header = mount.querySelector("header");
 	reads.clear();
 	await act(async () => { await router.navigate({ to: "/backend/timing" }); });
@@ -122,30 +144,30 @@ test("switching sections unmounts the previous one and keeps the shell", async (
 	expect(mount.querySelector('[aria-label="eddn · write p99"]')?.getAttribute("aria-pressed")).toBe("true");
 });
 
-test("following Backend from its first section adds no history entry", async () => {
-	const router = await open("/backend/ingest");
+test("following Maintenance from its first section adds no history entry", async () => {
+	const router = await open("/backend/status");
 	for (let i = 0; i < 2; i++) {
 		await act(async () => {
 			mount.querySelector<HTMLAnchorElement>('nav[aria-label="Dashboard"] a[href="/backend"]')!.click();
 		});
 		await settle();
 	}
-	expect(heading()).toBe("EDDN ingest");
+	expect(heading()).toBe("Status");
 	expect(router.history.length).toBe(2);
 });
 
 test("an unknown section names the problem and keeps both navigations", async () => {
 	await open("/backend/not-a-section");
 	expect(heading()).toBe("No such section");
-	expect(current("Dashboard")).toEqual(["Backend"]);
-	expect(current("Backend sections")).toEqual([]);
-	expect(mount.querySelectorAll('nav[aria-label="Backend sections"] a')).toHaveLength(sections.length);
+	expect(current("Dashboard")).toEqual(["Maintenance"]);
+	expect(current("Maintenance sections")).toEqual([]);
+	expect(mount.querySelectorAll('nav[aria-label="Maintenance sections"] a')).toHaveLength(sections.length);
 	expect([...reads].sort()).toEqual(shared);
 });
 
 test("the client router replaces earlier paths and keeps their query", async () => {
 	const system = "18446744073709551615";
-	for (const [from, to] of [["/", "/galaxy"], ["/backend", "/backend/ingest"], ["/backend/", "/backend/ingest"], ["/backfill", "/backend/backfill"],
+	for (const [from, to] of [["/", "/galaxy"], ["/backend", "/backend/status"], ["/backend/", "/backend/status"], ["/backfill", "/backend/backfill"],
 		["/events", "/backend/events"], ["/ingest", "/backend/ingest"], ["/storage", "/backend/storage"]]) {
 		const router = await open(`${from}?system=${system}&note=a`);
 		const { pathname, search } = new URL(router.history.location.href, "http://fixture.test");
@@ -162,8 +184,8 @@ test("the client router replaces earlier paths and keeps their query", async () 
 test("Galaxy shows the timeline and one live density map without snapshot bookkeeping", async () => {
 	await open("/galaxy");
 	expect([...mount.querySelectorAll('nav[aria-label="Dashboard"] a')].map(link => link.textContent))
-		.toEqual(["Galaxy", "Explorer", "Search", "Commander", "Backend"]);
-	expect(current("Dashboard")).toEqual(["Galaxy"]);
+		.toEqual(["Coverage", "Explorer", "Search", "Commander", "Maintenance"]);
+	expect(current("Dashboard")).toEqual(["Coverage"]);
 	// The fixture has no EDDN status. The rest of the page is unaffected.
 	expect(mount.querySelector(".coverage-timeline .caption")?.textContent).toContain("EDDN worker status unavailable");
 	expect(mount.querySelector(".timeline-now")).not.toBeNull();

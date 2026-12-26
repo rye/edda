@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { Overview } from "./overview";
 import { EventsView } from "../events";
 import { IngestSection } from "../ingest-view";
 import { StorageView } from "../storage-view";
@@ -19,9 +20,10 @@ export interface Section {
 
 /** Sections in navigation order. `/backend` opens the first. */
 export const sections: Section[] = [
+	{ id: "status", label: "Status", description: "What needs attention in live capture and scheduled updates, with links to the detailed reports.", component: Overview },
 	{ id: "ingest", label: "EDDN ingest", description: "Whether capture is healthy, what became of its messages, and public events near your commander.", component: IngestSection },
-	{ id: "events", label: "Live events", description: "Your collector's journal, derived and state events as they arrive.", component: EventsView },
-	{ id: "backfill", label: "Backfill", description: "Import progress and scheduled Spansh maintenance.", component: BackfillSection },
+	{ id: "events", label: "Live events", description: "Your collector's journal, derived and state events as they arrive, and voice announcement controls.", component: EventsView },
+	{ id: "backfill", label: "Backfill", description: "Scheduled Spansh maintenance, how to recover it, and import progress.", component: BackfillSection },
 	{ id: "timing", label: "Write timing", description: "Latency and throughput by write phase for imports and EDDN.", component: TimingSection },
 	{ id: "query-performance", label: "Query performance", description: "Slow and costly database queries, what is likely behind them and what to try next.", component: QueryPerformanceSection },
 	{ id: "snapshots", label: "Snapshots", description: "Store and import snapshot totals, Spansh coverage and density.", component: SnapshotsSection },

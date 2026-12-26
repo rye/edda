@@ -466,7 +466,7 @@ test("Backfill shows active imports and puts finished ones behind a counted togg
 	expect(window.localStorage.getItem("edda-backfill-show-finished")).toBe("true");
 	const superseded = mount.querySelector('[data-classification="superseded"]')!;
 	expect(superseded.textContent).toContain("Superseded");
-	expect(superseded.textContent).toContain("2026-11-01T00:00:00+00:00 → 2026-11-22T03:00:00+00:00");
+	expect(superseded.textContent).toContain("2026-11-01 00:00:00 UTC → 2026-11-22 03:00:00 UTC");
 	// The toggle survives a remount.
 	await act(async () => root.render(<BackfillView key="again" imports={imports} />));
 	expect(cards()).toHaveLength(5);

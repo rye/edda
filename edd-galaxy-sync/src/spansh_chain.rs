@@ -403,6 +403,9 @@ pub(crate) fn source(artifact: &str) -> String {
 }
 const SOURCE: &str = "spansh ";
 
+/// How the text of a [`BrokenChain`] starts.
+pub(crate) const BROKEN: &str = "broken Spansh coverage chain";
+
 #[derive(Debug, Serialize)]
 pub(crate) struct BrokenChain {
 	previous_end: Option<Instant>,
@@ -415,7 +418,7 @@ impl std::fmt::Display for BrokenChain {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		write!(
 			f,
-			"broken Spansh coverage chain; no rolling tier bridges it. Run {}",
+			"{BROKEN}; no rolling tier bridges it. Run {}",
 			self.recovery_command
 		)
 	}

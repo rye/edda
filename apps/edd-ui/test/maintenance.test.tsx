@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { Window } from "happy-dom";
@@ -36,7 +37,9 @@ const broken = (recovery_command?: string, extra: Partial<MaintenanceStatus> = {
 /** Rendered with a router, so links work. Nothing is fetched. */
 const linked = (view: ReactNode) => {
 	const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
-	return renderToStaticMarkup(<RouterContextProvider router={router}>{view}</RouterContextProvider>);
+	return renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}>
+		<RouterContextProvider router={router}>{view}</RouterContextProvider>
+	</QueryClientProvider>);
 };
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
@@ -169,6 +172,15 @@ describe("review", () => {
 		expect(ids(alerts)).toEqual(["urgent chain", "warning rejected:worker-a:/spool", "unknown spansh-unknown"]);
 		expect(headline).toBe("2 items need attention");
 	});
+});
+
+test("manual requests wait for a fresh imports response even if the worker looked ready", () => {
+	const imports = feed(status(), { spansh_worker_ready: true, spansh_requests: [{ tier: "day", state: "ready", requested_at: null }] });
+	const show = (age: number) => linked(<OverviewView result={healthy} imports={imports} now={now + age} />);
+	expect(show(0)).toContain("Request daily sync");
+	expect(show(0)).not.toContain("Requests need a current imports feed");
+	expect(show(31_000)).toContain("Requests need a current imports feed");
+	expect(show(31_000)).toMatch(/<button[^>]*disabled[^>]*>Request daily sync/);
 });
 
 describe("Spansh alerts", () => {

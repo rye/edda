@@ -35,7 +35,7 @@ export function CommanderView() {
 		<div className={styles.bar}><div>
 			{name && <span className={styles.who}>{best && <Rank career={best.career} rank={best.rank} label={best.name} size="2.1rem" />}<strong>{name}</strong></span>}
 			<Tabs tabs={sections} label="Commander" alone />
-			<SharedVoice />
+			<SharedVoice className={styles.voice} />
 		</div></div>
 		{/* Another commander starts with nothing from the one before. */}
 		<div className={styles.frame} key={revision}>

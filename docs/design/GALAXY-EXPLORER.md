@@ -601,7 +601,9 @@ states when the scan started and completed, and the explorer shows it.
 ## Interaction model
 
 - **Route and chrome.** `/explorer` is a React route in the existing shell. The
-  canvas fills the viewport below a one-line toolbar; panels float over it.
+  canvas fills the viewport below a toolbar; panels float over it. The toolbar is
+  one line, or two on a phone. It shows the projection, the search and three
+  menus: the color reading with its age threshold, **Fly to** and **Options**.
   **Full screen** uses the Fullscreen API on the explorer element and falls
   back to the filled viewport where the API is unavailable. `/galaxy` redirects
   here and keeps the selected system.
@@ -626,8 +628,8 @@ states when the scan started and completed, and the explorer shows it.
   `R`/`V` pitch, `0` resets, `C` flies to the commander, `T` opens the nearest
   targets, `F` toggles full screen, `/` focuses search, `[` and `]` step the
   age threshold, and `Escape` closes the inspector. A ring marks the point
-  selected by Enter while the canvas has keyboard focus. The **Help** button
-  and `?` toggle map controls and the current legend even on narrow screens.
+  selected by Enter while the canvas has keyboard focus. **Help** in the
+  options and `?` toggle map controls and the current legend even on narrow screens.
 - **Fly-to.** The search box uses the existing prefix search
   (`GET /v1/galaxy/systems?q=`). Choosing a result animates the target to the
   system at a 60 ly distance and selects it. Landmark shortcuts cover Sol,
@@ -705,8 +707,8 @@ it is the index.
 
 ### Color readings
 
-Brightness always shows density. The toolbar's **Color by** buttons choose
-what the hue shows:
+Brightness always shows density. The toolbar's color menu chooses what the
+hue shows:
 
 - **Density**: one hue.
 - **Last seen**: the mean age of the systems under a pixel, on a sequential

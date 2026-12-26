@@ -5,11 +5,16 @@
 .bar nav { flex: 1; min-width: 0; border: 0; }
 .who { display: flex; align-items: center; gap: .6rem; padding-inline-end: 1rem; border-inline-end: 1px solid var(--line); --icon-gap: var(--sunken); }
 .who strong { font: 700 1.0625rem/1.1 var(--display); max-width: 9rem; overflow-wrap: anywhere; }
+.voice { display: grid; align-items: center; }
+.voice small { margin-inline-start: .2rem; color: var(--muted); font-size: var(--text-small); font-weight: 400; }
+.voice > button > svg:last-child { display: none; }
+.voice > div { left: auto; right: 0; width: max-content; max-width: min(24rem, 100vw - 2rem); padding: 1.1rem; }
 .frame { display: contents; --page-top: var(--gap); }
 :where(.frame > *) { grid-column: page; min-width: 0; }
 /* The game and its players make up names of any length. */
 .frame { overflow-wrap: anywhere; }
 .frame time { white-space: nowrap; }
+@media (width < 24rem) { .frame time { white-space: normal; } }
 
 .trust { color: var(--muted); font-size: var(--text-small); }
 header .trust { font-size: inherit; }
@@ -70,6 +75,8 @@ header .trust { font-size: inherit; }
 	.bar { top: 3.5rem; }
 	.bar > div { width: auto; margin-inline: 0 .5rem; gap: .25rem; }
 	.who { display: none; }
+	.voice > button { width: 2.75rem; min-height: 2.75rem; padding: 0; justify-content: center; }
+	.voice > button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 	.tasks li { grid-template-columns: auto minmax(0, 1fr); }
 	.tasks li > a { grid-column: 2; justify-self: start; margin-top: .4rem; }
 	.medals { grid-template-columns: repeat(2, minmax(0, 1fr)); }

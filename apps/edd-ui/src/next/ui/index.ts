@@ -10,7 +10,7 @@ export { Hero } from "./hero";
 export { Icon, type IconName } from "./icon";
 export { MaterialGrade, MaterialKind, Rank, careers, materialGrades, materialKinds, type Career, type Grade, type Kind } from "./icons/game";
 export { Medal, medalTiers, type MedalTier } from "./medal";
-export { Menu } from "./menu";
+export { Menu, MenuItem } from "./menu";
 export { FillBox, Meter, Ring, Scale } from "./meter";
 export { Facts, Grid, Panel, type Fact } from "./panel";
 export { ShipArt } from "./ship-art";

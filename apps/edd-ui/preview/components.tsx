@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import shell from "../src/next/shell.module.css";
 import {
-	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Chips, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu, Meter,
+	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Chips, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu, MenuItem, Meter,
 	Notice, Panel, Planet, Rank, Ring, Scale, ShipArt, Slot, Slots, Star, Stat, StatStrip, SystemArt, SystemName, Table, Tabs, Tile, careers, materialGrades, materialKinds, planetLooks, starColors, useTab,
 	type Career, type Column, type Grade, type IconName, type Kind, type PlanetKind, type StarClass, type Tab,
 } from "../src/next/ui";
@@ -128,7 +128,8 @@ function Components() {
 					<Field label="Landing pad"><select><option>Large</option><option>Any</option></select></Field>
 				</Grid>
 				<Chips label="I want to">{["buy", "sell"].map(value => <Chip key={value} pressed={side === value} onClick={() => setSide(value)}>{value}</Chip>)}</Chips>
-				<div style={{ display: "flex", flexWrap: "wrap", gap: ".6rem" }}><Button look="primary" icon="search">Search</Button><ButtonLink to="/" icon="map-pin">A link</ButtonLink><Button disabled>Not now</Button><Button icon="x" aria-label="Clear" /><CopyButton text="Velloran Reach" /></div>
+				<div style={{ display: "flex", flexWrap: "wrap", gap: ".6rem" }}><Button look="primary" icon="search">Search</Button><ButtonLink to="/" icon="map-pin">A link</ButtonLink><Button disabled>Not now</Button><Button icon="x" aria-label="Clear" /><CopyButton text="Velloran Reach" />
+					<Menu icon="sliders-horizontal" label="A menu"><MenuItem icon="info" note="What it does." onClick={() => {}}>A choice</MenuItem></Menu></div>
 			</div>
 		</Panel>
 		<Grid min="22rem">
@@ -165,7 +166,7 @@ function Components() {
 				{(Object.keys(planetLooks) as PlanetKind[]).map(kind => <Sheet key={kind} label={kind.replaceAll("_", " ")}><svg viewBox="-50 -50 100 100" width="90" height="90" aria-hidden="true"><Planet kind={kind} r={"ring" in planetLooks[kind] ? 23 : 38} /></svg></Sheet>)}
 			</Row>
 		</Panel>
-		<Panel title="Ships" note="Types that are built alike share a hull. The last one is for a type that nobody has drawn yet." actions={<Menu icon="volume-2" label="Menu" state="off">Settings go here.</Menu>}>
+		<Panel title="Ships" note="Types that are built alike share a hull. The last one is for a type that nobody has drawn yet.">
 			<Row min="10rem" align="start">{[...shipSymbols, "a_new_ship"].map(type => <Sheet key={type} label={shipName(type)}><ShipArt type={type} /></Sheet>)}</Row>
 		</Panel>
 		<Panel title="General icons" note="From Lucide.">

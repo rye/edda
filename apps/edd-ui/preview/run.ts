@@ -18,7 +18,11 @@ import { answer, pages, type Page, type Persona } from "./fixtures";
 
 const asked = process.argv.find(argument => argument.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number);
 const widths = asked ?? [390, 768, 1440];
-const heights = Object.fromEntries(widths.map(width => [width, width < 700 ? 844 : width < 1200 ? 1024 : 900]));
+interface Size { width: number; height: number; name: string }
+const sizes: Size[] = widths.map(width => ({ width, height: width < 700 ? 844 : width < 1200 ? 1024 : 900, name: `${width}` }));
+/** Small phones, whose browser takes some of the height too. An open menu has to fit there. */
+const small: Size[] = asked ? [] : [[320, 568], [375, 667], [390, 664]].map(([width, height]) => ({ width, height, name: `${width}x${height}` }));
+const sizesOf = (page: Page) => page.press ? [...sizes, ...small] : sizes;
 /** Pages that are longer are cut off. */
 const longest = 8000;
 const parallel = 5;
@@ -115,7 +119,8 @@ const coveredFocus = `async () => {
 		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
 		const seen = [.1, .5, .9].some(x => [.1, .5, .9].some(y => {
 			const hit = document.elementFromPoint(left + x * (right - left), top + y * (bottom - top));
-			return hit && (element.contains(hit) || hit.contains(element));
+			// Marks of one drawing may lie over each other.
+			return hit && (element.contains(hit) || hit.contains(element) || element.ownerSVGElement?.contains(hit));
 		}));
 		if (!seen) names.add(element.tagName.toLowerCase() + " \\"" + (element.getAttribute("aria-label") ?? element.textContent).trim().slice(0, 40) + "\\"");
 	}
@@ -129,18 +134,34 @@ const spilledText = `() => {
 	const names = new Set();
 	const text = document.createTreeWalker(document.querySelector("main") ?? document.body, NodeFilter.SHOW_TEXT);
 	for (const range = document.createRange(); text.nextNode();) {
-		const box = text.currentNode.parentElement;
-		if (!text.currentNode.data.trim() || box.closest("svg, option, select, .visually-hidden, pre") || !box.checkVisibility() || getComputedStyle(box).display === "inline") continue;
+		let box = text.currentNode.parentElement;
+		if (!text.currentNode.data.trim() || box.closest("svg, option, select, .visually-hidden, pre") || !box.checkVisibility()) continue;
+		while (["inline", "contents"].includes(getComputedStyle(box).display)) box = box.parentElement;
 		range.selectNodeContents(text.currentNode);
-		if (range.getBoundingClientRect().right > box.getBoundingClientRect().right + 1 && getComputedStyle(box).overflowX === "visible") names.add(box.tagName.toLowerCase() + " \\"" + box.textContent.trim().slice(0, 40) + "\\"");
+		const { right } = range.getBoundingClientRect();
+		let scrolls = false;
+		for (let parent = box; parent; parent = parent.parentElement) scrolls ||= ["auto", "scroll"].includes(getComputedStyle(parent).overflowX) || getComputedStyle(parent).textOverflow === "ellipsis";
+		if (right > box.getBoundingClientRect().right + 1 && getComputedStyle(box).overflowX === "visible" || right > innerWidth && !scrolls) names.add(box.tagName.toLowerCase() + " \\"" + box.textContent.trim().slice(0, 40) + "\\"");
 	}
 	return [...names];
 }`;
 
+/** Runs in the page: whether a finger reaches the last control of the menu that is open, after scrolling to it. */
+const coveredChoice = `() => {
+	const panel = document.getElementById(document.querySelector("[aria-expanded=true][aria-controls]")?.getAttribute("aria-controls"));
+	const last = [...panel?.querySelectorAll("button, input") ?? []].at(-1);
+	if (!last) return ["opened no menu"];
+	last.scrollIntoView({ block: "nearest" });
+	const { left, right, top, bottom } = last.getBoundingClientRect();
+	const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+	panel.scrollTop = 0;
+	return hit === last ? [] : ["covers the last choice of its menu: " + (last.textContent || last.type)];
+}`;
+
 /** Takes one screenshot, and returns what was wrong with the page. */
-async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, width: number) {
+async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, { width, height: visible, name }: Size) {
 	const problems: string[] = [];
-	const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, width, height: heights[width] });
+	const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true, width, height: visible });
 	const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 	const call = (method: string, params?: Params) => send(method, params, sessionId);
 	const evaluate = async (expression: string) => (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
@@ -152,7 +173,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 	});
 	try {
 		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
-		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
 		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 		await call("Page.navigate", { url: address(page) });
 		// Until nothing has been drawn for a moment. Some pages count seconds, so not for long.
@@ -165,6 +186,9 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 15_000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
+		const press = () => page.press && evaluate(`document.querySelector(${JSON.stringify(page.press)}).click()`);
+		await press();
+		if (page.press) problems.push(...await evaluate(`(${coveredChoice})()`));
 		const [wide, height] = await evaluate(`[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`);
 		if (wide > width) {
 			const widest = await evaluate(`[...document.querySelectorAll("main *, header *")].filter(element => element.getBoundingClientRect().right > ${width} + 1
@@ -174,36 +198,38 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		const spilled = await evaluate(`(${spilledText})()`);
 		if (spilled.length) problems.push(`has text outside of its box: ${spilled.join(", ")}`);
 		// The window grows to the length of the page, because Chrome does not always draw correctly what is outside of it.
-		if (height > heights[width]) {
+		if (height > visible) {
 			await call("Emulation.setDeviceMetricsOverride", { width, height: Math.min(longest, height), deviceScaleFactor: 1, mobile: width < 700 });
 			await evaluate("new Promise(done => setTimeout(done, 150))");
 		}
 		// The first picture after a change of size can still have the old one, and then repeats the page to fill the new one.
 		await call("Page.captureScreenshot", { format: "png" });
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
-		await Bun.write(join(out, `${page.name}-${width}.png`), Buffer.from(data, "base64"));
-		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		await Bun.write(join(out, `${page.name}-${name}.png`), Buffer.from(data, "base64"));
+		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
+		// An open menu covers the page until the focus leaves it.
+		await press();
 		const covered = await evaluate(`(${coveredFocus})()`);
 		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
 	} finally {
 		listeners.delete(sessionId);
 		await send("Target.closeTarget", { targetId });
 	}
-	return problems.map(problem => `${page.name} at ${width}: ${problem}`);
+	return problems.map(problem => `${page.name} at ${name}: ${problem}`);
 }
 
 try {
 	await mkdir(out, { recursive: true });
 	const debuggerApi = await connect();
-	const jobs = chosen.flatMap(page => widths.map(width => [page, width] as const));
-	const problems: string[] = [];
+	const jobs = chosen.flatMap(page => sizesOf(page).map(size => [page, size] as const));
+	const problems: string[] = [], count = jobs.length;
 	await Promise.all(Array.from({ length: parallel }, async () => {
 		for (let job = jobs.shift(); job; job = jobs.shift()) problems.push(...await shoot(debuggerApi, ...job));
 	}));
 	await Bun.write(join(out, "index.html"), `<!doctype html><meta charset="utf-8"><title>Preview</title>
 <style>body{background:#222;color:#eee;font:16px system-ui;margin:2rem}div{display:flex;gap:1rem;align-items:start}img{border:1px solid #555;max-height:50rem}</style>
-${chosen.map(({ name }) => `<h2>${name}</h2><div>${widths.map(width => `<a href="${name}-${width}.png"><img src="${name}-${width}.png" alt="${name} at ${width}"></a>`).join("")}</div>`).join("\n")}`);
-	console.log(`${chosen.length * widths.length} screenshots in ${out}`);
+${chosen.map(page => `<h2>${page.name}</h2><div>${sizesOf(page).map(({ name }) => `<a href="${page.name}-${name}.png"><img src="${page.name}-${name}.png" alt="${page.name} at ${name}"></a>`).join("")}</div>`).join("\n")}`);
+	console.log(`${count} screenshots in ${out}`);
 	for (const problem of problems) console.error(problem);
 	process.exitCode = problems.length ? 1 : 0;
 } finally {

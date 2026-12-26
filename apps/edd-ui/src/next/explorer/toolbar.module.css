@@ -1,0 +1,45 @@
+.toolbar {
+	position: relative; z-index: 2; display: flex; align-items: center; gap: .4rem .5rem; padding: .45rem 1rem;
+	background: var(--sunken); border-bottom: 1px solid var(--line);
+}
+/* One line at any width. If it has to, the color reading gets shorter, so that the map stays where it is when the reading changes. */
+.color { flex: 0 1 auto; }
+.toolbar > [class~=system-search] { flex: 1 1 10rem; min-width: 8rem; max-width: 22rem; margin-inline-start: auto; }
+.projection { flex: none; display: flex; margin-inline-end: .4rem; border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
+.projection button { min-width: 2.75rem; min-height: 2.375rem; padding: 0 .7rem; border: 0; border-radius: 0; background: none; color: var(--soft); font: 700 .9375rem/1 var(--display); }
+.projection button:hover { background: var(--hover); }
+.projection button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+.projection button:focus-visible { outline-offset: -3px; }
+.group { display: grid; gap: .15rem; }
+.age {
+	display: grid; grid-template-columns: 1fr auto; gap: .5rem .75rem; margin-top: .4rem; padding: .8rem .7rem .6rem;
+	border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem;
+}
+.age input { grid-area: 2 / 1 / auto / -1; width: 100%; min-height: 1.75rem; }
+.age output { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .projection button { min-height: 2.625rem; } }
+@media (width < 52rem) {
+	/* The search, and the controls in a line below it. */
+	.toolbar { flex-wrap: wrap; gap: .4rem; padding: .45rem .6rem; }
+	.toolbar > [class~=system-search] { order: -1; flex-basis: 100%; max-width: none; margin-inline-start: 0; }
+	/* It counts as narrow when the lines are filled, so that a long reading makes no third line. */
+	.color { flex: 1 1 4rem; max-width: max-content; }
+	.projection { margin-inline-end: 0; }
+	/* The panels are as wide as the toolbar, wherever their button is. */
+	.menu { position: static; }
+	.menu > div { left: .6rem; right: .6rem; top: 100%; width: auto; }
+	.menu > button { padding-inline: .6rem; }
+	.options { margin-inline-start: auto; }
+	.options > button { justify-content: center; min-width: 2.75rem; }
+	.options > button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.options > button > svg:last-child { display: none; }
+}
+/* Phones have room for the words, and narrow ones for nothing else. */
+@media (width < 27rem) {
+	.menu:not(.options) > button > svg:first-child { display: none; }
+}
+@media (width < 24rem) {
+	.projection button { min-width: 2.25rem; padding-inline: .3rem; }
+	.menu:not(.options) > button > svg { display: none; }
+	.menu > button { padding-inline: .5rem; }
+}

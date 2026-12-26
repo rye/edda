@@ -9,7 +9,7 @@ import { commanderContextPath } from "../src/next/explorer-view";
 import { commanderLocation, commanderPollMs, commanderRefetchMs, commanderRetryMs } from "../src/next/explorer/commander";
 import { slowTileMs } from "../src/next/explorer/tile-notice";
 import { dashboardRouter } from "../src/next/shell";
-import { buildPyramid, dayOf, fixtureMidnight, type Pyramid } from "./explorer-fixtures";
+import { buildPyramid, dayOf, fixtureMidnight, type Pyramid, syntheticGalaxy } from "./explorer-fixtures";
 
 const ageReference = "2026-12-13T00:00:00Z";
 // Snapshot buckets: <1 day, 1–7 days, 7–30 days, 30–90 days, 90 days–1 year, 1–3 years, 3+ years, unknown.
@@ -45,7 +45,7 @@ type Explorer = { status: "not_built" | "migration_required" | "unavailable" } |
 type Fetched = { path: string; signal: AbortSignal };
 type TileTraffic = { inflight: number; max: number };
 
-async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; exploration?: (body: Record<string, unknown>) => Response },
+async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; exploration?: (body: Record<string, unknown>) => Response },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -74,8 +74,13 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 		fetch: async (input: string, init: RequestInit) => {
 			const url = new URL(input, "http://fixture.test");
 			fetched.push({ path: url.pathname + url.search, signal: init.signal! });
-			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
+			if (url.pathname === "/dashboard/session") return Response.json({ trusted_devices: true, accounts: options.maintain !== undefined });
+			if (url.pathname === "/v1/account" && options.maintain !== undefined) return Response.json({
+				account: { id: "1", name: "Fixture Person", email: "person@example.test", is_admin: options.maintain }, passkeys: [], sessions: [], session: "1",
+				recently_verified: false, sends_mail: false, moved: null, can: { manage_people: options.maintain, maintain: options.maintain },
+			});
 			if (url.pathname === "/v1/dashboard/galaxy/coverage") return Response.json(coverage());
+			if (url.pathname === "/v1/dashboard/galaxy/density" && options.density) return Response.json(coverage());
 			if (url.pathname === commanderContextPath && options.commander) {
 				const answer = options.commander();
 				return answer instanceof Response ? answer : Response.json(answer);
@@ -166,11 +171,16 @@ async function explorer(path: string, options: { explorer: Explorer; directory?:
 }
 
 const notBuilt: Explorer = { status: "not_built" };
+/** A directory that knows no system. */
+const emptyDirectory = (url: URL) => url.searchParams.size ? Response.json({ systems: [], search_complete: true }) : Response.json({ error: "missing_query" }, { status: 400 });
+/** What a choice in the toolbar's menus says below its label. */
+const isOff = (button: Element) => button.getAttribute("aria-disabled") === "true";
+const noteOf = (button: Element) => document.getElementById(button.getAttribute("aria-describedby")!)!.textContent;
 const tileRequests = (fetched: Fetched[]) => fetched.filter(entry => entry.path.includes("/explorer/tiles/")).map(entry => entry.path);
 
 test("the explorer route fills the page below the header and draws the snapshot grid when tiles are not built", async () => {
 	await explorer("/explorer", { explorer: notBuilt }, async ({ get, all, text, waitFor, search, fetched }) => {
-		await waitFor(() => text().includes("Map tiles are not built yet."));
+		await waitFor(() => text().includes("The detailed map is not ready yet. Its tiles are not built. Showing the store snapshot's"));
 		expect(get("canvas.explorer-map")!.getAttribute("role")).toBe("application");
 		expect(get('nav[aria-label="Dashboard"] a[href="/explorer"]')!.getAttribute("aria-current")).toBe("page");
 		// One search box, in the explorer toolbar rather than the header.
@@ -331,7 +341,7 @@ test("tiles are drawn by level of detail and stay within the request budget", as
 	await explorer("/explorer?m=2d&t=0,0,8000&d=60000&yaw=0&pitch=45&layer=density", { explorer: { status: "available", pyramid }, tileDelayMs: 20 },
 		async ({ get, waitFor, fetched, tiles }) => {
 			await waitFor(() => tileRequests(fetched).length > 1);
-			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-status")!.textContent!) && !get(".explorer-status")!.textContent!.includes("loading tiles"));
+			await waitFor(() => /\d+ tiles ·/.test(get(".explorer-status")!.textContent!) && !get(".explorer-status")!.textContent!.includes("Loading more detail…"));
 			const levels = tileRequests(fetched).map(path => Number(path.split("/").at(-3)));
 			expect(tileRequests(fetched)[0]).toBe("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0");
 			// At 60,000 ly a level-3 cell (256 ly) is under 4 px, so nothing finer is requested.
@@ -447,16 +457,151 @@ test("a transient unavailable manifest keeps the drawn generation, and a definit
 		expect(get(".explorer-notice")).toBeNull();
 		options.explorer = { status: "not_built" };
 		await refetch();
-		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("Map tiles are not built yet."));
+		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("The detailed map is not ready yet. Its tiles are not built."));
 		expect(tileRequests(fetched).length).toBe(requests);
 	});
 });
 
 test("an absent or unmigrated tile store keeps the snapshot fallback and says why", async () => {
 	await explorer("/explorer", { explorer: { status: "migration_required" } }, async ({ get, waitFor, fetched }) => {
-		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("Explorer tile tables are not installed."));
+		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("The detailed map is not ready yet. The tables for its tiles are not installed."));
 		expect(tileRequests(fetched)).toEqual([]);
 		expect(get(".explorer-legend")!.textContent).toContain("Known systems");
+	});
+});
+
+test("only people who maintain the store read the numbers of its tiles below the map", async () => {
+	for (const [maintain, text] of [
+		[true, "Tiles · generation 7 · 4 systems · scan started 2026-12-12 10:00 UTC · built 2026-12-12 · 1 tile · 4 points"], [false, "4 systems · updated 2026-12-12"],
+	] as const) await explorer("/explorer?m=2d&t=100,0,200&d=2500&yaw=0&pitch=45", { explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, maintain },
+		async ({ get, waitFor }) => {
+			await waitFor(() => get(".explorer-status p")?.textContent === text);
+			expect(get(".explorer-hover")!.textContent).toBe("2D · 2,500 ly from X 100 · Z 200");
+		});
+});
+
+test("someone who does not maintain the store reads nothing about how the map is stored", async () => {
+	const technical = /tile|snapshot|generation|table|feed|database/i;
+	const pyramid = buildPyramid(fixtureSystems), path = "/explorer?m=2d&t=100,0,200&d=2500&yaw=0&pitch=45";
+	for (const [feed, tile, notice] of [
+		[{ status: "not_built" }, undefined, "The detailed map is not ready yet."],
+		[{ status: "migration_required" }, undefined, "The detailed map is not ready yet."],
+		[{ status: "unavailable" }, undefined, "The detailed map could not be loaded."],
+		[{ status: "available", pyramid }, () => new Response(null, { status: 503 }), "Some of the map could not be loaded. Trying again…"],
+		[{ status: "available", pyramid }, () => new Response(new Uint8Array(8)), "Some of the map could not be loaded, so parts of it lack detail."],
+	] as [Explorer, (() => Response) | undefined, string][]) await explorer(path, { explorer: feed, tile, maintain: false }, async ({ get, waitFor }) => {
+		await waitFor(() => get(".explorer-notice")?.textContent === notice);
+		expect(get(".explorer-notices")!.textContent).not.toMatch(technical);
+		expect(get(".explorer-status")!.textContent).not.toMatch(technical);
+	});
+	// The map from tiles, and the coarse one that stands in for it, with the list of stale places and an open cell.
+	const tiles: Explorer = { status: "available", pyramid: buildPyramid(syntheticGalaxy(4_000, 7), { leafCap: 200 }) };
+	for (const [feed, at, caption, notice] of [
+		[tiles, "t=0,0,0&d=60000", /systems · updated 2026-12-12$/, undefined],
+		[notBuilt, "t=500,0,1500&d=3000", /^Coarse map · updated 2026-12-13$/, "The detailed map is not ready yet. This is a coarser one, without heights or single systems."],
+	] as const) await explorer(`/explorer?m=2d&${at}&yaw=0&pitch=45&age=12`, { explorer: feed, maintain: false, density: true, directory: emptyDirectory },
+		async ({ get, waitFor, pointer }) => {
+			await waitFor(() => get(".explorer-stale"));
+			await waitFor(() => caption.test(get(".explorer-status p")!.textContent!));
+			expect(get(".explorer-notice")?.textContent).toBe(notice);
+			await pointer(get("canvas.explorer-map")!, "pointerdown", 480, 320);
+			await pointer(get("canvas.explorer-map")!, "pointerup", 480, 320);
+			await waitFor(() => get('[aria-label="Systems in cell"]'));
+			for (const panel of [".explorer-panels", ".explorer-legend", ".explorer-status"]) expect(get(panel)!.textContent).not.toMatch(technical);
+		});
+});
+
+test("without a map there are no ages to color by", async () => {
+	await explorer("/explorer", { explorer: notBuilt, maintain: false }, async ({ get, all, click, waitFor, search }) => {
+		await waitFor(() => get(".explorer-notice"));
+		const modes = all('[aria-label="Color by"] button');
+		expect(modes.map(isOff)).toEqual([false, false, true, true]);
+		expect([get<HTMLInputElement>(".explorer-age input")!.disabled, get(".explorer-age output")!.textContent]).toEqual([true, "No ages"]);
+		for (const mode of modes.slice(2)) await click(mode);
+		expect(modes.map(mode => mode.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false"]);
+		expect([search().layer, search().age]).toEqual([undefined, undefined]);
+	});
+});
+
+test("an open menu keeps Escape and the press that closes it from the map", async () => {
+	await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory }, async ({ get, all, click, key, pointer, waitFor }) => {
+		await waitFor(() => get(".explorer-notice"));
+		const canvas = get("canvas.explorer-map")!, cell = () => get('[aria-label="Systems in cell"]') !== null;
+		const options = all(".explorer-toolbar button").find(button => button.textContent === "Options")!;
+		const choice = (name: string) => all(".explorer-toolbar button").find(button => button.textContent === name)!;
+		const open = () => options.getAttribute("aria-expanded") === "true";
+		const press = async () => {
+			await pointer(canvas, "pointerdown", 480, 320);
+			await pointer(canvas, "pointerup", 480, 320);
+		};
+		await click(options);
+		await press();
+		expect([open(), cell()]).toEqual([false, false]);
+		await press();
+		expect(cell()).toBe(true);
+		// Wherever the focus is, Escape closes the menu before anything else.
+		for (const target of [canvas, document.body]) {
+			await click(options);
+			await key("Escape", target);
+			expect([open(), cell()]).toEqual([false, true]);
+		}
+		await key("Escape");
+		expect(cell()).toBe(false);
+		// Full screen fills the window where the browser has none of its own.
+		await click(choice("Full screen"));
+		expect([get(".explorer")!.getAttribute("data-fullscreen"), choice("Full screen").getAttribute("aria-pressed")]).toEqual(["filled", "true"]);
+		await click(options);
+		await key("Escape");
+		expect(get(".explorer")!.getAttribute("data-fullscreen")).toBe("filled");
+		await click(choice("Full screen"));
+		expect(get(".explorer")!.getAttribute("data-fullscreen")).toBe("none");
+	});
+});
+
+test("the toolbar keeps its other controls in menus that close by themselves", async () => {
+	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt }, async ({ get, all, click, key, waitFor, search, window }) => {
+		await waitFor(() => get(".explorer-notice"));
+		const triggers = all(".explorer-toolbar [aria-expanded][aria-controls]").filter(node => node.tagName === "BUTTON") as HTMLButtonElement[];
+		const panel = (trigger: Element) => document.getElementById(trigger.getAttribute("aria-controls")!)!;
+		const state = () => triggers.map(trigger => [trigger.getAttribute("aria-expanded") === "true", !panel(trigger).hidden]);
+		const [color, flyTo, options] = triggers;
+		const shut = [false, false], open = [true, true];
+		expect(triggers.map(trigger => trigger.getAttribute("aria-label") ?? trigger.textContent)).toEqual(["Color by: Realistic", "Fly to", "Options"]);
+		expect(state()).toEqual([shut, shut, shut]);
+		// Escape closes the menu alone and gives its button the focus.
+		await click(flyTo);
+		expect(state()).toEqual([shut, open, shut]);
+		await key("Escape", panel(flyTo).querySelector("button")!);
+		expect(state()).toEqual([shut, shut, shut]);
+		expect(document.activeElement === flyTo).toBe(true);
+		// So does a choice, which also does what it says.
+		await click(flyTo);
+		await click([...panel(flyTo).querySelectorAll("button")].find(button => button.textContent === "Colonia")!);
+		await waitFor(() => search().t === "-9530.5,-910.3,19808.1");
+		expect(state()).toEqual([shut, shut, shut]);
+		await click(flyTo);
+		await click([...panel(flyTo).querySelectorAll("button")].find(button => button.textContent === "Whole galaxy")!);
+		await waitFor(() => search().t === "0,0,25000");
+		// A press outside or focus elsewhere closes it too.
+		await click(options);
+		await act(async () => { get(".explorer-map")!.dispatchEvent(new window.Event("pointerdown", { bubbles: true }) as unknown as Event); });
+		expect(state()).toEqual([shut, shut, shut]);
+		await click(options);
+		await act(async () => { options.focus(); color.focus(); });
+		expect(state()).toEqual([shut, shut, shut]);
+		// The stale share leaves its menu open for the age below it.
+		await click(color);
+		await click([...panel(color).querySelectorAll("button")].find(button => button.textContent === "Stale share")!);
+		expect(state()).toEqual([open, shut, shut]);
+		expect(color.getAttribute("aria-label")).toBe("Color by: Stale share");
+		// What cannot be used now says why.
+		const orbit = [...panel(options).querySelectorAll("button")].find(button => button.textContent === "Orbit selection")!;
+		expect([isOff(orbit), noteOf(orbit)]).toEqual([true, "Zoom in and slowly orbit each selected system. Only in 3D."]);
+		await click(options);
+		await act(async () => orbit.focus());
+		expect(document.activeElement === orbit).toBe(true);
+		await click(orbit);
+		expect([orbit.getAttribute("aria-pressed"), state()]).toEqual(["false", [shut, shut, open]]);
 	});
 });
 
@@ -504,8 +649,8 @@ test("the commander button flies to the confirmed location", async () => {
 	await explorer("/explorer?m=2d&t=0,0,0&d=9000&yaw=0&pitch=45", { explorer: notBuilt, commander: () => context },
 		async ({ all, click, key, waitFor, search }) => {
 			const button = () => all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
-			await waitFor(() => button() && !button().disabled);
-			expect(button().title).toBe("Fly to the commander's last confirmed position: Fixture Reach (age unknown)");
+			await waitFor(() => button() && !isOff(button()));
+			expect(noteOf(button())).toBe("Last confirmed position: Fixture Reach (age unknown)");
 			await click(button());
 			await waitFor(() => search().t === "120.5,-4,310");
 			expect(search().system).toBe("1001");
@@ -522,7 +667,7 @@ test("the commander button flies to the confirmed location", async () => {
 	await explorer("/explorer", { explorer: notBuilt }, async ({ get, all, waitFor }) => {
 		await waitFor(() => get(".explorer-notice"));
 		const button = all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
-		expect([button.disabled, button.title]).toEqual([true, "Commander location unavailable."]);
+		expect([isOff(button), noteOf(button)]).toEqual([true, "Commander location unavailable."]);
 	});
 });
 
@@ -549,7 +694,7 @@ test("the targets panel lists the nearest exploration targets by system and a ro
 		const panel = () => get(".explorer-targets");
 		const button = (name: string) => all(".explorer-targets button").find(candidate => candidate.textContent === name) as HTMLButtonElement;
 		const selects = () => all(".explorer-targets select") as HTMLSelectElement[];
-		await waitFor(() => (all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement)?.disabled === false);
+		await waitFor(() => all(".explorer-toolbar button").some(candidate => candidate.textContent === "Commander" && !isOff(candidate)));
 		expect(panel()).toBeNull();
 		await click(toolbar());
 		expect(toolbar().getAttribute("aria-pressed")).toBe("true");
@@ -628,8 +773,8 @@ test("a commander flight says how old the position is, what is missing and when 
 		async ({ get, all, key, waitFor, search, fetched }) => {
 			const button = () => all(".explorer-toolbar button").find(candidate => candidate.textContent === "Commander") as HTMLButtonElement;
 			const notice = () => get(".explorer-commander-notice")?.textContent;
-			await waitFor(() => button() && !button().disabled);
-			expect(button().title).toBe("Fly to the commander's last confirmed position: Fixture Reach (seen 3 hours ago)");
+			await waitFor(() => button() && !isOff(button()));
+			expect(noteOf(button())).toBe("Last confirmed position: Fixture Reach (seen 3 hours ago)");
 			await key("c");
 			await waitFor(() => search().t === "100,0,0");
 			expect(notice()).toBe("Your last confirmed position, Fixture Reach (seen 3 hours ago).");
@@ -645,7 +790,7 @@ test("a commander flight says how old the position is, what is missing and when 
 			await key("c");
 			await waitFor(() => search().t === "200,0,0");
 			expect(notice()).toStartWith("Could not refresh your position. Showing the last one received, Fixture Deep (seen 5 hours ago).");
-			expect(button().title).toEndWith("The last refresh failed");
+			expect(noteOf(button())).toEndWith("The last refresh failed");
 			// A refusal shows nothing from before it and is not retried when the window regains focus.
 			context = new Response(null, { status: 403 });
 			await key("0");
@@ -653,7 +798,7 @@ test("a commander flight says how old the position is, what is missing and when 
 			const home = search().t;
 			await key("c");
 			await waitFor(() => notice() === "Commander location refused. Check this dashboard's access.");
-			expect([button().disabled, search().t]).toEqual([true, home]);
+			expect([isOff(button()), search().t]).toEqual([true, home]);
 			const reads = () => fetched.filter(entry => entry.path === commanderContextPath).length;
 			const before = reads();
 			await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); await Bun.sleep(30); });
@@ -662,7 +807,7 @@ test("a commander flight says how old the position is, what is missing and when 
 			context = new Response(null, { status: 503 });
 			await key("c");
 			await waitFor(() => notice()?.includes("Retrying shortly"));
-			expect([button().disabled, search().t]).toEqual([true, home]);
+			expect([isOff(button()), search().t]).toEqual([true, home]);
 			expect(button().title).not.toContain("Fixture Deep");
 			context = at("New Lookout", 300, 1);
 			await key("c");
@@ -724,7 +869,7 @@ test("failed tiles raise a notice that clears once they load", async () => {
 		explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, tile: () => busy ? new Response(null, { status: 503 }) : undefined,
 	}, async ({ get, waitFor }) => {
 		const notice = () => get(".explorer-tile-notice")?.textContent;
-		await waitFor(() => notice()?.startsWith("Some map tiles failed to load. Retrying."));
+		await waitFor(() => notice()?.startsWith("Some of the map could not be loaded. Trying again…"));
 		expect(get(".explorer-notices")!.getAttribute("role")).toBe("status");
 		busy = false;
 		await act(async () => { await Bun.sleep(1500); });
@@ -735,8 +880,8 @@ test("failed tiles raise a notice that clears once they load", async () => {
 	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", {
 		explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, tile: () => new Response(new Uint8Array(8)),
 	}, async ({ get, waitFor }) => {
-		await waitFor(() => get(".explorer-tile-notice")?.textContent === "Some map tiles could not be read. Parts of the map lack detail.");
-		expect(get(".explorer-status")!.textContent).not.toContain("loading tiles");
+		await waitFor(() => get(".explorer-tile-notice")?.textContent === "Some of the map could not be loaded, so parts of it lack detail.");
+		expect(get(".explorer-status")!.textContent).not.toContain("Loading more detail");
 	});
 });
 
@@ -745,13 +890,13 @@ test("tiles that take long to arrive raise a notice until they do", async () => 
 	const pyramid = buildPyramid(fixtureSystems);
 	await explorer("/explorer?m=2d&t=100,10,200&d=100&yaw=0&pitch=45", { explorer: { status: "available", pyramid }, tile: () => held.promise },
 		async ({ get, key, waitFor, window }) => {
-			await waitFor(() => get(".explorer-status")?.textContent?.includes("loading tiles"));
+			await waitFor(() => get(".explorer-status")?.textContent?.includes("Loading more detail…"));
 			expect(get(".explorer-tile-notice")).toBeNull();
 			// Shorten only the wait under test, then move the view so that it starts again.
 			const timeout = window.setTimeout.bind(window);
 			window.setTimeout = ((callback: () => void, delay?: number) => timeout(callback, delay === slowTileMs ? 50 : delay)) as typeof window.setTimeout;
 			await key("+");
-			await waitFor(() => get(".explorer-tile-notice")?.textContent?.startsWith("Map tiles are still loading."));
+			await waitFor(() => get(".explorer-tile-notice")?.textContent?.startsWith("Still loading."));
 			await act(async () => held.resolve(new Response(pyramid.bytes.get("0/0/0")!.slice(0))));
 			await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
 			expect(get(".explorer-tile-notice")).toBeNull();
@@ -769,7 +914,8 @@ test("map help lists touch and keyboard controls with the legend, and the map ke
 		for (const part of ["Touch", "Pinch", "EnterSelect at the ring in the center", "Known systems"]) expect(text).toContain(part);
 		await click(get('[aria-label="Close map help"]')!);
 		expect(get(".explorer-help")).toBeNull();
-		expect(document.activeElement === button).toBe(true);
+		// The menu that it was opened from has closed, so its button gets the focus.
+		expect(document.activeElement!.textContent).toBe("Options");
 		await key("?");
 		expect(get(".explorer-help")).not.toBeNull();
 		await key("Escape");
@@ -836,7 +982,7 @@ test("Profile records, replays and cancels without losing completed results", as
 		async ({ all, get, waitFor, click, key, search, window }) => {
 			const button = (name: string) => all(".explorer button").find(el => el.textContent!.startsWith(name))!;
 			await waitFor(() => get(".explorer-notice"));
-			await click(button("Profile"));
+			await click(button("Performance"));
 			await click(button("Record camera"));
 			await key("q");
 			await act(async () => { await Bun.sleep(80); });
@@ -851,7 +997,12 @@ test("Profile records, replays and cancels without losing completed results", as
 			const raf = window.requestAnimationFrame;
 			window.requestAnimationFrame = () => raf.call(window, () => {});
 			await click(button("Star sweep"));
+			// The panel with the measurement stays open until it ends.
+			expect(isOff(button("Performance"))).toBe(true);
+			await click(button("Performance"));
+			expect(get(".explorer-profile")).not.toBeNull();
 			await key("Escape");
+			expect(isOff(button("Performance"))).toBe(false);
 			await click(button("Disk sweep"));
 			window.requestAnimationFrame = raf;
 			await key("Escape");
@@ -931,7 +1082,7 @@ test("a parked camera retries a busy root and reports completion without input",
 		{ explorer: { status: "available", pyramid: buildPyramid(fixtureSystems) }, busyOnce: true },
 		async ({ get, all, click, waitFor, fetched }) => {
 			await waitFor(() => get(".explorer-status")?.textContent?.includes("retrying"));
-			await click(all(".explorer button").find(b => b.textContent === "Profile")!);
+			await click(all(".explorer button").find(b => b.textContent === "Performance")!);
 			expect(get(".explorer-profile")!.textContent).not.toContain("Last settled");
 			await act(async () => { await Bun.sleep(1100); });
 			await waitFor(() => get(".explorer-profile")?.textContent?.includes("Last settled"));

@@ -176,13 +176,18 @@ export function answer(request: Request, persona: Persona, commanders: number, s
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State }
+/** `press` is a selector of what to press first. */
+export interface Page { name: string; path: string; as?: Persona; commanders?: number; state?: State; press?: string }
 
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
 	{ name: "components", path: "/components" },
 	{ name: "galaxy", path: "/explorer" },
 	{ name: "galaxy-3d", path: "/explorer?m=3d" },
+	{ name: "galaxy-user", path: "/explorer", as: "user" },
+	{ name: "galaxy-color", path: "/explorer", press: '[aria-label^="Color by:"]' },
+	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
+	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
 	{ name: "search", path: "/search" },
 	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },
@@ -203,6 +208,7 @@ export const pages: Page[] = [
 	{ name: "commander-goals", path: "/commander?tab=missions&view=goals" },
 	{ name: "commander-history", path: "/commander?tab=missions&view=history" },
 	{ name: "commander-travel", path: "/commander?tab=travel" },
+	{ name: "commander-voice", path: "/commander", press: "[aria-label=Commander] + div > button" },
 	{ name: "commander-journal", path: "/commander?tab=travel&view=live", as: "user" },
 	...["", "ships", "inventory", "ranks", "missions", "exploration", "travel"].flatMap(tab => (["empty", "old", "failing", "down"] as const).flatMap((state): Page[] =>
 		// A few states say the same on every section.

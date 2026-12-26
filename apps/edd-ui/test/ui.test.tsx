@@ -168,8 +168,9 @@ test("a tab that is a page of its own leaves behind what the address says about 
 });
 
 test("a menu opens on its button and closes on Escape or a click elsewhere", async () => {
-	const { mount, click } = await open(() => <><Menu icon="volume-2" label="Voice" state="off">Settings</Menu><p>Elsewhere</p></>);
-	const button = mount.querySelector("button")!, panel = mount.querySelector('[role="group"]')!;
+	const { mount, click } = await open(() => <><Menu icon="volume-2" label="Voice">Settings</Menu><p>Elsewhere</p></>);
+	const button = mount.querySelector("button")!;
+	const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
 	const events = window as unknown as { KeyboardEvent: typeof KeyboardEvent; Event: typeof Event };
 	expect([button.getAttribute("aria-expanded"), button.getAttribute("aria-controls"), panel.hasAttribute("hidden")]).toEqual(["false", panel.id, true]);
 	await click(button);

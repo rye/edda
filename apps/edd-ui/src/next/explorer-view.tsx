@@ -10,7 +10,7 @@ import {
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
-import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
+import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
 	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
@@ -18,8 +18,9 @@ import {
 import { runSearch } from "./search-api";
 import { starClasses } from "./search-modes";
 import { spectrum, stellarResults } from "./explorer/stellar";
-import { commanderLocation, commanderPlace, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
+import { commanderLocation, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
 import { ControlsHelp } from "./explorer/controls-help";
+import { ExplorerToolbar } from "./explorer/toolbar";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -470,7 +471,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			ages, ageLabels: layerOf.scheme.bucketLabels, source: cellSource, observed,
 		});
 	}, []);
-	const cellSource = source.kind === "tiles" ? "Tile cell" : "Snapshot";
+	const cellSource = source.kind === "tiles" || credentials.canMaintain === false ? "On the map" : "Snapshot";
 	const observedAt = source.kind === "tiles" ? source.feed.startedAt : source.kind === "snapshot" ? source.choice.snapshot.observed_at : undefined;
 	const openPickedCell = useCallback((hit: PickedCell) => {
 		const found = frame.sources.find(candidate => candidate.key === hit.key);
@@ -785,10 +786,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	const viewCenter = useCallback(() => cameraRef.current.target, []);
 	const closeTargets = useCallback(() => setTargetsOpen(false), []);
 	const [helpOpen, setHelpOpen] = useState(false);
-	const helpButton = useRef<HTMLButtonElement>(null);
+	const optionsButton = useRef<HTMLButtonElement>(null);
 	const closeHelp = () => {
 		setHelpOpen(false);
-		helpButton.current?.focus();
+		optionsButton.current?.focus();
 	};
 	const setMode = (mode: Mode) => {
 		cancelFlight();
@@ -826,7 +827,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 	};
 
-	const status = sourceStatus(source, explorer, credentials.canMaintain !== false, choice);
+	const maintains = credentials.canMaintain !== false;
+	const status = sourceStatus(source, explorer, maintains, choice);
 	const pxPerLy = projection(camera, viewport).scale;
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
@@ -844,47 +846,12 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<div className="explorer-toolbar" role="toolbar" aria-label="Explorer controls">
-			<div className="explorer-controls">
-				<div className="explorer-segments" role="group" aria-label="Projection">
-					{(["2d", "3d"] as const).map(mode => <button key={mode} type="button" aria-pressed={camera.mode === mode}
-						onClick={() => setMode(mode)}>{mode.toUpperCase()}</button>)}
-				</div>
-				<div className="explorer-segments" role="group" aria-label="Color by">
-					{colorModes.map(([mode, label, title]) => <button key={mode} type="button" aria-pressed={colorMode === mode} title={title}
-						disabled={(mode === "age" || mode === "stale") && !steps.length} onClick={() => chooseColor(mode)}>{label}</button>)}
-				</div>
-				<label className="explorer-age">Not seen in
-					<input type="range" min={0} max={steps.length} step={1} value={step ? steps.indexOf(step) + 1 : 0} disabled={!steps.length}
-						aria-valuetext={step ? step.label : "Off"}
-						onChange={event => {
-							const index = Number(event.target.value);
-							setAge(index > 0 ? steps[index - 1].months : null);
-						}} />
-					<output>{steps.length ? step?.label ?? "Off" : "No ages"}</output>
-				</label>
-				<label>Fly to <select value="" onChange={event => {
-					const mark = landmarks.find(candidate => candidate.name === event.target.value);
-					if (mark) fly(cameraAt(projectionGoal.current ?? cameraRef.current, mark.position, 400));
-				}}>
-					<option value="">Landmark…</option>
-					{landmarks.map(mark => <option key={mark.name} value={mark.name}>{mark.name}</option>)}
-				</select></label>
-				<button type="button" disabled={!commander.location} onClick={() => void flyToCommander()}
-					title={commander.location ? `Fly to the commander's last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
-						: unavailableText(commander.error)}>Commander</button>
-				<button type="button" aria-pressed={targetsOpen} onClick={() => setTargetsOpen(open => !open)}
-					title="Find the nearest exploration targets">Targets</button>
-				<button type="button" aria-pressed={orbitEnabled} disabled={camera.mode !== "3d"} onClick={toggleOrbit}
-					title="Zoom in and slowly orbit each selected system in 3D. Move the camera to stop.">Orbit selection</button>
-				<button type="button" onClick={() => fly(home)}>Reset view</button>
-				<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
-				<button type="button" aria-pressed={profile.open} disabled={!!profile.active} onClick={() => profile.setOpen(!profile.open)}>Profile</button>
-				<button ref={helpButton} type="button" aria-pressed={helpOpen} onClick={() => setHelpOpen(open => !open)}
-					title="Show the map's controls and legend">Help</button>
-			</div>
-			<SystemSearch />
-		</div>
+		<ExplorerToolbar mode={camera.mode} setMode={setMode} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
+			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
+			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
+			performance={{ on: profile.open, toggle: () => profile.setOpen(!profile.open), busy: !!profile.active }}
+			help={{ on: helpOpen, toggle: () => setHelpOpen(open => !open) }} options={optionsButton} />
 		<div ref={stageRef} className="explorer-stage">
 			<canvas ref={canvasRef} className="explorer-map" tabIndex={0} role="application" aria-roledescription="galaxy map"
 				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
@@ -942,8 +909,9 @@ function Explorer({ coverage, explorer, credentials }: {
 				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
 			<div className="explorer-status">
-				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}`}{trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
-				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
+				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
+					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>
+				<p className="readout explorer-hover">{hover ?? <><span className="explorer-distance">{camera.mode.toUpperCase()} · {ly(camera.distance)} from </span>{`X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</>}</p>
 				{bar && <p className="readout explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</p>}
 			</div>
 			<p className="visually-hidden" aria-live="polite">{announce}</p>
@@ -951,27 +919,32 @@ function Explorer({ coverage, explorer, credentials }: {
 	</section>;
 }
 
-/** `mayRead` says whether this person may read the coverage snapshot, or only the density map in it. Either stands in for the tiles. */
-function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, mayRead: boolean, choice?: SnapshotChoice) {
+/**
+ * What the map says about itself. Only for people who maintain the store (`maintains`) does it name tiles and snapshots.
+ * A grid from the coverage snapshot, or from the density map in it, stands in for the tiles.
+ */
+function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, maintains: boolean, choice?: SnapshotChoice) {
 	const grid = choice && `the ${choice.kind} snapshot's ${number(choice.layer.cellLy, 0)} ly ${choice.grid === "galaxy" ? "galaxy" : "detail"} grid`;
 	if (source.kind === "tiles") {
 		const { feed, manifest } = source;
 		const built = (feed.completedAt ?? feed.startedAt).slice(0, 10);
 		return {
-			caption: `Tiles · generation ${feed.generation} · ${number(manifest.systems)} systems · scan started ${feed.startedAt.slice(0, 16).replace("T", " ")} UTC · built ${built}`,
+			caption: !maintains ? `${number(manifest.systems)} systems · updated ${built}` : `Tiles · generation ${feed.generation} · ${number(manifest.systems)} systems · scan started ${feed.startedAt.slice(0, 16).replace("T", " ")} UTC · built ${built}`,
 			notice: undefined,
 		};
 	}
-	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : mayRead ? " No coverage snapshot grid is available yet." : " No density map is available yet.";
-	const reason = explorer.failed ? "Explorer feed unavailable." : ({
-		not_built: "Map tiles are not built yet.",
-		migration_required: "Explorer tile tables are not installed.",
-		not_configured: "Explorer database not configured.",
-		unavailable: "Explorer feed unavailable.",
-	} as Record<string, string>)[explorer.feed?.status ?? ""];
+	const showing = !maintains ? grid ? " This is a coarser one, without heights or single systems." : ""
+		: grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : " No coverage snapshot grid is available yet.";
+	const failed = ["The detailed map could not be loaded.", "The explorer feed is unavailable."] as const;
+	const [reason, detail] = explorer.failed ? failed : ({
+		not_built: ["The detailed map is not ready yet.", "Its tiles are not built."],
+		migration_required: ["The detailed map is not ready yet.", "The tables for its tiles are not installed."],
+		not_configured: ["The detailed map is not available.", "No explorer database is configured."],
+		unavailable: failed,
+	} as Record<string, readonly [string, string]>)[explorer.feed?.status ?? ""] ?? [];
 	return {
-		caption: grid ? `Snapshot grid · ${choice!.snapshot.observed_at}` : "No data",
-		notice: reason ? reason + showing : source.kind === "none" ? "Loading galaxy data…" : undefined,
+		caption: !grid ? "No data" : maintains ? `Snapshot grid · ${choice!.snapshot.observed_at}` : `Coarse map · updated ${choice!.snapshot.observed_at.slice(0, 10)}`,
+		notice: reason ? `${reason}${maintains ? ` ${detail}` : ""}${showing}` : source.kind === "none" ? "Loading galaxy data…" : undefined,
 	};
 }
 
@@ -1000,14 +973,6 @@ function useOverdue(waiting: boolean, delay: number, subject: unknown) {
 	}, [waiting, delay, subject]);
 	return waiting && overdue;
 }
-
-/** Hue readings offered by the toolbar, with what each one shows. */
-const colorModes: readonly (readonly [FrameMode, string, string])[] = [
-	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
-	["density", "Density", "One hue. Brightness shows how many systems are known per square light year."],
-	["age", "Last seen", "Hue shows how long ago systems were last seen. Brightness shows how many there are."],
-	["stale", "Stale share", "Hue shows the share of systems not seen within the chosen time. Brightness shows how many there are."],
-];
 
 /** A density in systems per square light year, as a count per whole area. */
 const perArea = (density: number) => density >= 1 ? `${number(Math.round(density))} per ly²` : `1 per ${number(Math.round(1 / density))} ly²`;
@@ -1102,7 +1067,7 @@ function SnapshotStaleList({ layer, step, box, center, regionText, openCell }: {
 	const result = useMemo(() => staleCells(layer, step.threshold, box, center), [layer, step, box, center]);
 	return <>
 		<p className="caption" role="status">{number(result.stale)} of {number(result.systems)} systems in {number(result.matched)} {result.matched === 1 ? "cell" : "cells"} · {regionText}</p>
-		<p className="readout">Snapshot cells, most stale first. Measured from the snapshot's age reference.</p>
+		<p className="readout">Most stale first. Ages are from when the map was updated.</p>
 		{result.cells.length ? <ul className="system-results explorer-stale-list">{result.cells.map(item => <li key={item.index}>
 			<button type="button" onClick={() => openCell(layer, item.index)}>
 				<strong>{number(item.stale)} of {number(item.systems)} systems</strong>
@@ -1135,7 +1100,7 @@ function TileStaleList({ manifest, cache, step, box, center, centerLabel, region
 		} catch (error) {
 			if (id === request.current) setState({
 				key, running: false, rows: previous?.rows ?? [],
-				error: error instanceof ReaderRefused ? error.message : "Tiles unavailable. Try again.",
+				error: error instanceof ReaderRefused ? error.message : "The search could not read the map. Try again.",
 			});
 		}
 	};
@@ -1143,14 +1108,14 @@ function TileStaleList({ manifest, cache, step, box, center, centerLabel, region
 	const result = state?.result;
 	const now = Date.now();
 	return <>
-		<p className="readout">Nearest to {centerLabel} in {regionText}. Last seen as of the tile scan.</p>
+		<p className="readout">Nearest to {centerLabel} in {regionText}. Last seen when the map was updated.</p>
 		<div className="controls">
 			<button type="button" disabled={state?.running} onClick={() => void run(false)}>{state ? "Search again" : "Find systems"}</button>
 			{result?.frontier && !outdated && <button type="button" disabled={state?.running} onClick={() => void run(true)}>Continue search</button>}
 		</div>
-		<p className="caption" role="status">{state?.running ? "Searching tiles…" : state?.error ? state.error : !state ? "Search the loaded region for stale systems."
+		<p className="caption" role="status">{state?.running ? "Searching…" : state?.error ? state.error : !state ? "Search the loaded region for stale systems."
 			: `${number(state.rows.length)} ${state.rows.length === 1 ? "system" : "systems"}${result && Number.isFinite(result.coveredRadiusLy) ? ` · complete within ${ly(result.coveredRadiusLy)}` : ""}${outdated ? " · region or threshold changed" : ""}`}</p>
-		{result && (result.truncated || result.absent.length > 0) && <p className="readout">Some tiles were truncated or missing; results may omit systems.</p>}
+		{result && (result.truncated || result.absent.length > 0) && <p className="readout">Some of the map could not be read, so systems may be missing here.</p>}
 		{state && state.rows.length > 0 && <ul className="system-results explorer-stale-list">{state.rows.map(row => <li key={row.address}>
 			<button type="button" onClick={() => selectRow(row)}>
 				<strong>System {row.address}</strong>

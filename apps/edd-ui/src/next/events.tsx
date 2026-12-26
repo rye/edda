@@ -115,9 +115,10 @@ export function EventsSession({ children }: { children: ReactNode }) {
 export const useLiveEvents = () => useContext(eventsContext);
 
 /** The session's one voice player, for pages other than Live events. Renders nothing outside a session. */
-export function SharedVoice() {
+export function SharedVoice({ className }: { className?: string }) {
 	const voice = useContext(eventsContext)?.voice;
-	return voice && <Menu icon="volume-2" label="Voice" state={voice.enabled ? "on" : "off"} on={voice.enabled}><VoiceControls voice={voice} /></Menu>;
+	return voice && <Menu icon="volume-2" className={className} label={<>Voice <small>{voice.enabled ? "on" : "off"}</small></>}>
+		<div role="group" aria-label="Voice"><VoiceControls voice={voice} /></div></Menu>;
 }
 
 function summary({ payload, source }: Envelope) {

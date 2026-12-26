@@ -3,6 +3,7 @@
 //!
 //! Nothing of it is written to the public galaxy tables; only body keys and
 //! genus codes reach a galaxy query, as bound parameters.
+use crate::read_models::Position;
 use edd_commander::analyzed_organics::{AnalyzedOrganics, LIMITS};
 use edd_galaxy_search::{AnalyzedGenera, MAX_ANALYZED_BODIES};
 use serde_json::json;
@@ -11,23 +12,16 @@ use serde_json::json;
 const _: () = assert!(LIMITS.bodies <= MAX_ANALYZED_BODIES);
 
 /// The analyses, for a body search, with how far they go.
-pub(crate) fn genera(
-	data: &AnalyzedOrganics,
-	processed: u64,
-	received: u64,
-	gap: bool,
-) -> AnalyzedGenera {
+pub(crate) fn genera(data: &AnalyzedOrganics, position: Position) -> AnalyzedGenera {
 	let bodies = data.bodies().clone();
 	AnalyzedGenera {
 		coverage: json!({
 			"source": "this commander's ScanOrganic Analyse journal events since the last reset",
 			"bodies": bodies.len(),
-			"processed_through": processed.to_string(),
-			"received_through": received.to_string(),
-			"transport_gap": gap,
-			"analyses_may_be_missing": gap
-				|| processed < received
-				|| data.analyses_may_be_missing(),
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
+			"analyses_may_be_missing": position.is_behind() || data.analyses_may_be_missing(),
 			"omitted": data.omissions(),
 			"limits": {"bodies": data.limits().bodies},
 			"caveat": "A body is left out only when this commander analyzed every genus that public surface scans list for it. Bodies that list no genus stay in, and so do bodies whose analyses are missing here. A genus the scans have not reported can still be there.",
@@ -45,6 +39,10 @@ mod tests {
 
 	const STRATUM: &str = "$Codex_Ent_Stratum_Genus_Name;";
 	const BACTERIUM: &str = "$Codex_Ent_Bacterial_Genus_Name;";
+
+	fn read(index: &AnalyzedOrganics, processed: u64, received: u64, gap: bool) -> AnalyzedGenera {
+		genera(index, Position::at(processed, received, gap))
+	}
 
 	fn scan(kind: &str, address: u64, body: u64, genus: &str) -> Value {
 		json!({"timestamp": "2026-05-10T00:00:00Z", "event": "ScanOrganic", "ScanType": kind,
@@ -77,7 +75,7 @@ mod tests {
 				json!({"event": "Died"}),
 			],
 		);
-		let analyzed = genera(&index, 7, 7, false);
+		let analyzed = read(&index, 7, 7, false);
 		assert_eq!(
 			analyzed.bodies,
 			BTreeMap::from([((2, 5), BTreeSet::from([code(STRATUM)]))])
@@ -103,7 +101,7 @@ mod tests {
 				scan("Analyse", u64::MAX, 5, STRATUM),
 			],
 		);
-		let analyzed = genera(&index, 7, 7, false);
+		let analyzed = read(&index, 7, 7, false);
 		assert!(analyzed.bodies.is_empty());
 		let omitted = &analyzed.coverage["omitted"];
 		assert_eq!(omitted["invalid_events"], 3);
@@ -124,18 +122,18 @@ mod tests {
 		);
 		assert_eq!(index, AnalyzedOrganics::default(), "nothing of before");
 		index.apply(&scan("Analyse", 2, 5, STRATUM), 3);
-		let pending = genera(&index, 3, 5, false);
+		let pending = read(&index, 3, 5, false);
 		assert_eq!(pending.coverage["analyses_may_be_missing"], true);
-		let gap = genera(&index, 3, 5, true);
+		let gap = read(&index, 3, 5, true);
 		assert_eq!(gap.bodies.len(), 1);
 		assert_eq!(gap.coverage["transport_gap"], true);
 		assert_eq!(gap.coverage["analyses_may_be_missing"], true);
 		index.unreadable_line(6);
-		let unreadable = genera(&index, 6, 6, false);
+		let unreadable = read(&index, 6, 6, false);
 		assert_eq!(unreadable.coverage["omitted"]["unreadable_lines"], 1);
 		assert_eq!(unreadable.coverage["analyses_may_be_missing"], true);
 		index.apply(&json!({"event": "NewCommander", "Name": "Other"}), 7);
-		assert!(genera(&index, 7, 7, false).bodies.is_empty());
+		assert!(read(&index, 7, 7, false).bodies.is_empty());
 	}
 
 	#[test]
@@ -147,7 +145,7 @@ mod tests {
 		apply(&mut index, &events);
 		// A known body still takes another genus.
 		index.apply(&scan("Analyse", 1, 1, BACTERIUM), u64::MAX);
-		let analyzed = genera(&index, 1, 1, false);
+		let analyzed = read(&index, 1, 1, false);
 		assert_eq!(analyzed.bodies.len(), LIMITS.bodies);
 		assert_eq!(analyzed.bodies[&(1, 1)].len(), 2);
 		assert_eq!(analyzed.coverage["omitted"]["bodies"], 1);

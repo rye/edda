@@ -164,13 +164,14 @@ fn scan_index_tracks_processed_prefix_and_rebuilds_after_reopening_archive() {
 		2,
 		r#"{"event":"Scan","SystemAddress":18446744073709551615,"BodyID":1}"#,
 	);
-	let keys = [(u64::MAX, 1), (10, 1)];
+	let scans = |store: &Store| {
+		let keys = [(u64::MAX, 1), (10, 1)];
+		let commander = store.journal.commander();
+		body_scans::view(commander.body_scans(), &keys, store.position())
+	};
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	store.ingest(batch(vec![scan])).unwrap();
-	let behind_gap =
-		store
-			.journal_indexes
-			.scan_evidence(&keys, store.received_through, store.has_gaps());
+	let behind_gap = scans(&store);
 	assert_eq!(behind_gap["coverage"]["processed_through"], "0");
 	assert_eq!(behind_gap["coverage"]["transport_gap"], true);
 	assert_eq!(behind_gap["bodies"][0]["status"], "unknown");
@@ -181,10 +182,7 @@ fn scan_index_tracks_processed_prefix_and_rebuilds_after_reopening_archive() {
 			r#"{"event":"Location","SystemAddress":10}"#,
 		)]))
 		.unwrap();
-	let processed =
-		store
-			.journal_indexes
-			.scan_evidence(&keys, store.received_through, store.has_gaps());
+	let processed = scans(&store);
 	assert_eq!(processed["coverage"]["processed_through"], "2");
 	assert_eq!(processed["bodies"][0]["status"], "scanned");
 	assert_eq!(
@@ -194,14 +192,7 @@ fn scan_index_tracks_processed_prefix_and_rebuilds_after_reopening_archive() {
 
 	drop(store);
 	let reopened = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(
-		reopened.journal_indexes.scan_evidence(
-			&keys,
-			reopened.received_through,
-			reopened.has_gaps()
-		),
-		processed
-	);
+	assert_eq!(scans(&reopened), processed);
 }
 
 #[tokio::test]
@@ -679,13 +670,10 @@ async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
                 rec(3, r#"{"event":"ApproachBody","SystemAddress":10,"BodyID":15,"Body":"Synthetic c"}"#),
                 rec(4, r#"{"event":"SAASignalsFound","SystemAddress":10,"BodyID":15,"Signals":[{"Type":"$SAA_SignalType_Human;","Count":1}]}"#),
             ])).unwrap();
-		store.checkpoint.situation().body_context().snapshot()
+		store.situation().body_context().snapshot()
 	};
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(
-		store.checkpoint.situation().body_context().snapshot(),
-		before
-	);
+	assert_eq!(store.situation().body_context().snapshot(), before);
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	let app = App {
 		store: Arc::new(Mutex::new(store)).into(),
@@ -943,7 +931,7 @@ async fn live_feed_is_ordered_preserves_unknown_fields_and_skips_malformed_json(
 			.await
 			.is_err()
 	);
-	assert_eq!(store.checkpoint.progress().malformed_events(), 1);
+	assert_eq!(store.journal.progress().malformed_events(), 1);
 }
 
 #[tokio::test]
@@ -1101,7 +1089,6 @@ fn raw_receipt_survives_restart_and_replay_deduplicates() {
 		);
 		assert_eq!(
 			store
-				.checkpoint
 				.situation()
 				.location()
 				.unwrap()
@@ -1116,7 +1103,7 @@ fn raw_receipt_survives_restart_and_replay_deduplicates() {
 		1
 	);
 	assert_eq!(
-		store.checkpoint.situation().location().unwrap().star_pos_ly,
+		store.situation().location().unwrap().star_pos_ly,
 		[-1., 2., 3.]
 	);
 }
@@ -1133,7 +1120,7 @@ fn gaps_delay_reduction_and_targets_never_replace_confirmed() {
 	assert_eq!(receipt.processed_through, 2);
 	assert!(!store.has_gaps());
 	assert_eq!(
-		store.checkpoint.situation().location().unwrap().star_pos_ly,
+		store.situation().location().unwrap().star_pos_ly,
 		[1., 2., 3.]
 	);
 }
@@ -1158,20 +1145,20 @@ fn material_snapshots_and_deltas_are_ordered_and_exactly_once() {
 		.unwrap();
 	store.ingest(batch(vec![collected])).unwrap();
 	assert_eq!(
-		store.checkpoint.materials().count(Raw, "polonium"),
+		store.situation().materials().count(Raw, "polonium"),
 		Some(11)
 	);
-	assert_eq!(store.checkpoint.materials().count(Raw, "iron"), Some(12));
-	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
+	assert_eq!(store.situation().materials().count(Raw, "iron"), Some(12));
+	assert_eq!(store.situation().materials().is_complete(Raw), Some(true));
 	store
 		.ingest(batch(vec![rec(
 			4,
 			r#"{"event":"MaterialDiscarded","Category":"Raw","Name":"polonium","Count":99}"#,
 		)]))
 		.unwrap();
-	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(false));
+	assert_eq!(store.situation().materials().is_complete(Raw), Some(false));
 	assert_eq!(
-		store.checkpoint.materials().count(Raw, "polonium"),
+		store.situation().materials().count(Raw, "polonium"),
 		Some(11)
 	);
 }
@@ -1185,14 +1172,14 @@ fn unknown_malformed_and_sequence_conflicts_are_visible() {
 			rec(2, r#"{"event":"FutureEvent","unknown":true}"#),
 		]))
 		.unwrap();
-	assert_eq!(store.checkpoint.progress().malformed_events(), 1);
-	assert_eq!(store.checkpoint.progress().unknown_events(), 1);
-	assert_eq!(store.checkpoint.processed_through(), 2);
+	assert_eq!(store.journal.progress().malformed_events(), 1);
+	assert_eq!(store.journal.progress().unknown_events(), 1);
+	assert_eq!(store.journal.processed_through(), 2);
 	let receipt = store
 		.ingest(batch(vec![rec(1, r#"{"event":"Other"}"#)]))
 		.unwrap();
 	assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
-	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(false));
+	assert_eq!(store.situation().materials().is_complete(Raw), Some(false));
 }
 #[test]
 fn hash_and_line_validation_prevent_corrupt_records() {
@@ -1230,23 +1217,23 @@ fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evid
 		store
 			.ingest(batch(vec![rec(2, &events[0].to_string())]))
 			.unwrap();
-		assert!(store.checkpoint.situation().opportunities().is_empty());
+		assert!(store.situation().opportunities().is_empty());
 		store
 			.ingest(batch(vec![rec(3, &events[1].to_string())]))
 			.unwrap();
-		let opportunity = store.checkpoint.situation().opportunities().remove(0);
+		let opportunity = store.situation().opportunities().remove(0);
 		assert_eq!(
 			opportunity.footfall_status,
 			edd_exploration::FootfallStatus::ReportedAbsent
 		);
 		assert_eq!(
-			store.checkpoint.situation().opportunities()[0].evidence_change_sequence,
+			store.situation().opportunities()[0].evidence_change_sequence,
 			3
 		);
 		store
 			.ingest(batch(vec![rec(4, &scan.to_string())]))
 			.unwrap();
-		let repeated = store.checkpoint.situation().opportunities().remove(0);
+		let repeated = store.situation().opportunities().remove(0);
 		assert_eq!(opportunity.evidence_key, repeated.evidence_key);
 		assert_eq!(repeated.evidence_change_sequence, 3);
 		let mut jump = location.clone();
@@ -1255,16 +1242,16 @@ fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evid
 		store
 			.ingest(batch(vec![rec(5, &jump.to_string())]))
 			.unwrap();
-		assert!(store.checkpoint.situation().opportunities().is_empty());
+		assert!(store.situation().opportunities().is_empty());
 		store
 			.ingest(batch(vec![rec(6, &location.to_string())]))
 			.unwrap();
-		assert_eq!(store.checkpoint.situation().opportunities().len(), 1);
+		assert_eq!(store.situation().opportunities().len(), 1);
 		drop(store);
 		let mut recovered = Store::open(temp.0.clone(), "collector".into()).unwrap();
-		let replayed = recovered.checkpoint.situation().opportunities().remove(0);
+		let replayed = recovered.situation().opportunities().remove(0);
 		assert_eq!(replayed.evidence_change_sequence, 3);
-		assert!(replayed.evidence_change_sequence <= recovered.checkpoint.processed_through());
+		assert!(replayed.evidence_change_sequence <= recovered.journal.processed_through());
 		recovered
 			.ingest(batch(vec![rec(
 				7,
@@ -1273,7 +1260,7 @@ fn exploration_joins_orders_filters_systems_and_preserves_meaningful_replay_evid
 				.to_string(),
 			)]))
 			.unwrap();
-		assert!(recovered.checkpoint.situation().opportunities().is_empty());
+		assert!(recovered.situation().opportunities().is_empty());
 	}
 }
 
@@ -1286,9 +1273,9 @@ fn timestamp_less_opportunities_preserve_unknown_evidence_time() {
             rec(2, r#"{"event":"Scan","SystemAddress":42,"BodyID":7,"Landable":true}"#),
             rec(3, r#"{"event":"FSSBodySignals","SystemAddress":42,"BodyID":7,"Signals":[{"Type":"$SAA_SignalType_Biological;","Count":3}]}"#),
         ])).unwrap();
-	assert_eq!(store.checkpoint.situation().opportunities().len(), 1);
+	assert_eq!(store.situation().opportunities().len(), 1);
 	assert!(
-		store.checkpoint.situation().opportunities()[0]
+		store.situation().opportunities()[0]
 			.evidence_change_observed_at
 			.is_none()
 	);
@@ -1318,12 +1305,12 @@ fn pre_start_buffered_records_are_below_the_event_startup_cutoff() {
 				),
 			]))
 			.unwrap();
-		assert_eq!(store.checkpoint.processed_through(), 0);
+		assert_eq!(store.journal.processed_through(), 0);
 	}
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	let activation = store.event_startup_sequence;
 	assert_eq!(activation, 3);
-	assert_eq!(store.checkpoint.processed_through(), 0);
+	assert_eq!(store.journal.processed_through(), 0);
 	store
 		.ingest(batch(vec![rec(
 			1,
@@ -1332,7 +1319,7 @@ fn pre_start_buffered_records_are_below_the_event_startup_cutoff() {
 			.to_string(),
 		)]))
 		.unwrap();
-	let candidate = store.checkpoint.situation().opportunities().remove(0);
+	let candidate = store.situation().opportunities().remove(0);
 	assert!(candidate.evidence_change_sequence <= activation);
 }
 
@@ -1370,8 +1357,8 @@ fn fresh_combined_evidence_preserves_individual_old_fact_timestamps() {
 				rec(3, &events[1].to_string()),
 			]))
 			.unwrap();
-		assert_eq!(store.checkpoint.situation().opportunities().len(), 1); // old facts stay readable
-		let candidate = store.checkpoint.situation().opportunities().remove(0);
+		assert_eq!(store.situation().opportunities().len(), 1); // old facts stay readable
+		let candidate = store.situation().opportunities().remove(0);
 		assert_eq!(
 			event_unix(candidate.evidence_change_observed_at.as_deref()),
 			Some(current)
@@ -1406,7 +1393,7 @@ fn mixed_legacy_and_batch_archives_replay_without_migration() {
 	}
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	assert_eq!(
-		store.checkpoint.materials().count(Raw, "polonium"),
+		store.situation().materials().count(Raw, "polonium"),
 		Some(12)
 	);
 	let legacy_path = store.record_path(2);
@@ -1420,7 +1407,7 @@ fn mixed_legacy_and_batch_archives_replay_without_migration() {
 	drop(store);
 	let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	assert_eq!(
-		store.checkpoint.materials().count(Raw, "polonium"),
+		store.situation().materials().count(Raw, "polonium"),
 		Some(15)
 	);
 	assert_eq!(fs::read(legacy_path).unwrap(), legacy_before);
@@ -1444,7 +1431,7 @@ fn pending_conflicts_and_batch_retries_commit_only_new_records() {
 	assert_eq!(receipt.accepted, [] as [String; 0]);
 	assert_eq!(receipt.duplicates.len(), 3);
 	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
-	assert_eq!(store.checkpoint.processed_through(), 2);
+	assert_eq!(store.journal.processed_through(), 2);
 	drop(store);
 	assert_eq!(
 		Store::open(temp.0.clone(), "collector".into())
@@ -1483,7 +1470,7 @@ fn uncertain_commit_stops_writes_then_recovers_without_double_delta() {
 	}
 	let mut store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 	assert_eq!(
-		store.checkpoint.materials().count(Raw, "polonium"),
+		store.situation().materials().count(Raw, "polonium"),
 		Some(12)
 	);
 	assert_eq!(
@@ -1491,7 +1478,7 @@ fn uncertain_commit_stops_writes_then_recovers_without_double_delta() {
 		1
 	);
 	assert_eq!(
-		store.checkpoint.materials().count(Raw, "polonium"),
+		store.situation().materials().count(Raw, "polonium"),
 		Some(12)
 	);
 }
@@ -1558,14 +1545,14 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	];
 	let mut store = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
 	store.ingest(batch(records.clone())).unwrap();
-	assert_eq!(store.checkpoint.materials().count(Raw, "iron"), Some(10));
-	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
-	let before = serde_json::to_value(&store.checkpoint).unwrap();
+	assert_eq!(store.situation().materials().count(Raw, "iron"), Some(10));
+	assert_eq!(store.situation().materials().is_complete(Raw), Some(true));
+	let before = format!("{:?}", store.journal);
 	drop(store);
 	let mut recovered = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
-	assert_eq!(serde_json::to_value(&recovered.checkpoint).unwrap(), before);
+	assert_eq!(format!("{:?}", recovered.journal), before);
 	recovered.ingest(batch(records)).unwrap();
-	assert_eq!(serde_json::to_value(&recovered.checkpoint).unwrap(), before);
+	assert_eq!(format!("{:?}", recovered.journal), before);
 	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
 		.unwrap()
 		.lines()
@@ -1576,8 +1563,16 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 	drop(recovered);
 	// Explicit legacy replay retains its old interpretation of exactly the same bytes.
 	let legacy = Store::open(temp.0.clone(), "collector".into()).unwrap();
-	assert_eq!(legacy.checkpoint.materials().count(Raw, "iron"), Some(20));
-	assert_eq!(legacy.checkpoint.progress().unknown_events(), 2);
+	assert_eq!(
+		legacy
+			.journal
+			.commander()
+			.situation()
+			.materials()
+			.count(Raw, "iron"),
+		Some(20)
+	);
+	assert_eq!(legacy.journal.progress().unknown_events(), 2);
 }
 
 #[test]
@@ -1601,8 +1596,8 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 	)
 	.unwrap();
 	store.ingest(batch(records)).unwrap();
-	assert_eq!(store.checkpoint.progress().unknown_events(), 0);
-	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
+	assert_eq!(store.journal.progress().unknown_events(), 0);
+	assert_eq!(store.situation().materials().is_complete(Raw), Some(true));
 	drop(store);
 	for line in fs::read_to_string(temp.0.join("processing.jsonl"))
 		.unwrap()
@@ -1612,9 +1607,9 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 		assert_eq!(disposition["parser_version"], 4);
 	}
 	let expanded = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
-	assert_eq!(expanded.checkpoint.progress().unknown_events(), 2);
+	assert_eq!(expanded.journal.progress().unknown_events(), 2);
 	assert_eq!(
-		expanded.checkpoint.materials().is_complete(Raw),
+		expanded.situation().materials().is_complete(Raw),
 		Some(false)
 	);
 	drop(expanded);
@@ -1657,16 +1652,16 @@ fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete(
 	)
 	.unwrap();
 	store.ingest(batch(records)).unwrap();
-	assert_eq!(store.checkpoint.progress().unknown_events(), 0);
-	assert_eq!(store.checkpoint.materials().is_complete(Raw), Some(true));
+	assert_eq!(store.journal.progress().unknown_events(), 0);
+	assert_eq!(store.situation().materials().is_complete(Raw), Some(true));
 	assert_eq!(
-		store.checkpoint.materials().is_complete(Encoded),
+		store.situation().materials().is_complete(Encoded),
 		Some(true)
 	);
-	assert_eq!(store.checkpoint.materials().count(Raw, "iron"), Some(13));
+	assert_eq!(store.situation().materials().count(Raw, "iron"), Some(13));
 	assert_eq!(
 		store
-			.checkpoint
+			.situation()
 			.materials()
 			.count(Encoded, "legacyfirmware"),
 		Some(3)
@@ -1686,9 +1681,25 @@ fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete(
 		edd_commander::MATERIAL_NEUTRAL_PARSER_VERSION,
 	)
 	.unwrap();
-	assert_eq!(neutral.checkpoint.progress().unknown_events(), 5);
-	assert_eq!(neutral.checkpoint.materials().is_complete(Raw), Some(false));
-	assert_eq!(neutral.checkpoint.materials().count(Raw, "iron"), Some(20));
+	assert_eq!(neutral.journal.progress().unknown_events(), 5);
+	assert_eq!(
+		neutral
+			.journal
+			.commander()
+			.situation()
+			.materials()
+			.is_complete(Raw),
+		Some(false)
+	);
+	assert_eq!(
+		neutral
+			.journal
+			.commander()
+			.situation()
+			.materials()
+			.count(Raw, "iron"),
+		Some(20)
+	);
 }
 
 /// Confirms a commander position the way a journal upload does.

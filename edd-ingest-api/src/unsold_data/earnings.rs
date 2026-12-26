@@ -1,4 +1,5 @@
 //! Realized credits from the commander's own retained sales over a window.
+use crate::read_models::Position;
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use edd_commander::unsold_data::{Sale, SaleDetail, UnsoldData};
 use edd_domain::query::EarningsWindow;
@@ -63,8 +64,7 @@ fn utc(time: &DateTime<FixedOffset>) -> String {
 pub(super) fn realized(
 	data: &UnsoldData,
 	window: &EarningsWindow,
-	gap: bool,
-	processing_lag: bool,
+	position: Position,
 	now_ms: i64,
 ) -> Value {
 	let mut total = Kind::default();
@@ -93,10 +93,10 @@ pub(super) fn realized(
 
 	let omissions = data.omissions();
 	let mut reasons = Vec::new();
-	if gap {
+	if position.transport_gap {
 		reasons.push("transport_gap");
 	}
-	if processing_lag {
+	if position.processed_through < position.received_through {
 		reasons.push("events_not_yet_processed");
 	}
 	if omissions.sales > 0

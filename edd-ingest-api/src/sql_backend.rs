@@ -4,11 +4,12 @@ use super::{Store, now, valid_event_type};
 use crate::database::{CommanderDatabase, Connection, FenceRow, InterestRow, ScopedPool};
 use crate::failure::{Failure, FailureKind, fail, unavailable};
 use crate::interest_view::InterestProjection;
+use crate::read_models::Position;
 use anyhow::{Context, Result, ensure};
-use edd_commander::{Checkpoint, StoredRecord};
+use edd_commander::{Journal, Reading, StoredRecord};
 
 use edd_commander::{
-	ApiAuthority, CheckpointBounds, OnlineArchive, RuntimeContext, TickOutput, lookup_receipts,
+	ApiAuthority, CheckpointBounds, OnlineArchive, RuntimeContext, lookup_receipts,
 	read_runtime_context, receipt_status, record_metadata,
 };
 use edd_domain::{CoarseInterest, CommanderId};
@@ -32,9 +33,11 @@ struct Job {
 	permit: Arc<crate::work::UploadPermit>,
 	reply: oneshot::Sender<Result<BatchReceipt>>,
 }
+type SharedJournal = Arc<std::sync::Mutex<Journal>>;
 pub(super) struct Backend {
 	pub(super) generation_id: uuid::Uuid,
-	pub(super) journal_indexes: Arc<std::sync::Mutex<crate::journal_indexes::Indexes>>,
+	/// Every committed record, read by this process.
+	pub(super) journal: SharedJournal,
 	jobs: mpsc::Sender<Job>,
 	reader: ScopedPool,
 	interest: ScopedPool,
@@ -45,11 +48,10 @@ pub(super) struct Backend {
 	reader_slots: Arc<tokio::sync::Semaphore>,
 	interest_slots: Arc<tokio::sync::Semaphore>,
 }
-pub(super) struct JournalIndexFence {
+/// What the database has committed.
+pub(super) struct Committed {
 	pub generation_id: uuid::Uuid,
-	pub processed_through: u64,
-	pub received_through: u64,
-	pub transport_gap: bool,
+	pub position: Position,
 }
 
 pub(super) fn interest_from_row(
@@ -83,23 +85,23 @@ pub(super) fn interest_from_row(
 	decode().map_err(|error| unavailable("commander_interest_invalid", error))
 }
 
-impl TryFrom<FenceRow> for JournalIndexFence {
+impl TryFrom<FenceRow> for Committed {
 	type Error = anyhow::Error;
 
 	fn try_from(row: FenceRow) -> Result<Self> {
 		Ok(Self {
 			generation_id: row.generation_id.parse()?,
-			processed_through: row.processed_through.parse()?,
-			received_through: row.received_through.parse()?,
-			transport_gap: row.transport_gap,
+			position: Position {
+				processed_through: row.processed_through.parse()?,
+				received_through: row.received_through.parse()?,
+				transport_gap: row.transport_gap,
+			},
 		})
 	}
 }
 
 impl Backend {
-	pub(super) async fn journal_index_fence(
-		self: &Arc<Self>,
-	) -> std::result::Result<JournalIndexFence, Failure> {
+	pub(super) async fn committed(self: &Arc<Self>) -> std::result::Result<Committed, Failure> {
 		let permit = self
 			.reader_slots
 			.clone()
@@ -116,7 +118,7 @@ impl Backend {
 			let row = CommanderDatabase::fence(&mut db)
 				.await
 				.map_err(|error| unavailable("journal_index_fence_unavailable", error))?;
-			JournalIndexFence::try_from(row)
+			Committed::try_from(row)
 				.map_err(|error| unavailable("journal_index_fence_invalid", error))
 		});
 		tokio::time::timeout(Duration::from_secs(2), work)
@@ -156,34 +158,21 @@ impl Backend {
 		let (jobs, receiver) = mpsc::channel(2);
 		let (started, ready) = oneshot::channel();
 		let available = Arc::new(AtomicBool::new(false));
-		let journal_indexes = Arc::new(std::sync::Mutex::new(
-			crate::journal_indexes::Indexes::default(),
-		));
-		let worker_indexes = journal_indexes.clone();
 		let flag = available.clone();
 		let handle = tokio::runtime::Handle::current();
 		tokio::task::spawn_blocking(move || {
 			handle.block_on(worker(
-				writer,
-				data_dir,
-				authority,
-				receiver,
-				shutdown,
-				WorkerViews {
-					available: flag,
-					journal_indexes: worker_indexes,
-				},
-				started,
+				writer, data_dir, authority, receiver, shutdown, flag, started,
 			));
 		});
-		let hub = tokio::time::timeout(Duration::from_secs(10), ready)
+		let (hub, journal) = tokio::time::timeout(Duration::from_secs(10), ready)
 			.await
 			.context("SQL commander writer startup timed out")??
 			.context("SQL commander writer startup refused")?;
 		Ok((
 			Arc::new(Self {
 				generation_id,
-				journal_indexes,
+				journal,
 				jobs,
 				reader,
 				interest,
@@ -284,10 +273,6 @@ impl Drop for Availability {
 		self.0.store(false, Ordering::Release);
 	}
 }
-struct WorkerViews {
-	available: Arc<AtomicBool>,
-	journal_indexes: Arc<std::sync::Mutex<crate::journal_indexes::Indexes>>,
-}
 /// The writer runs every second, so it prints only a change.
 fn log_writer(log: &CauseLog, result: &Result<bool>) {
 	match result {
@@ -320,31 +305,32 @@ async fn worker(
 	authority: ApiAuthority,
 	mut jobs: mpsc::Receiver<Job>,
 	mut shutdown: watch::Receiver<bool>,
-	views: WorkerViews,
-	started: oneshot::Sender<Result<Hub>>,
+	available: Arc<AtomicBool>,
+	started: oneshot::Sender<Result<(Hub, SharedJournal)>>,
 ) {
-	let WorkerViews {
-		available,
-		journal_indexes,
-	} = views;
 	let _guard = Availability(available.clone());
 	let initialize = async {
 		let mut db = pool.acquire().await?;
 		let archive = OnlineArchive::open(&mut db, &path, &authority).await?;
 		archive.recover(&mut db).await?;
 		let cutoff = receipt_status(&mut db).await?.highest_sequence;
-		let hub = Hub::new(cutoff);
 		let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
 			.await?
 			.context("active checkpoint missing")?;
 		let processed = context.checkpoint.processed_through();
-		reconcile_journal_indexes(&archive, &mut db, &journal_indexes, processed).await?;
-		snapshot(&hub, &context.checkpoint, context.transport_gap);
+		let journal = Journal::new(context.checkpoint.parser_version());
+		let feed = Feed {
+			hub: Hub::new(cutoff),
+			journal: Arc::new(std::sync::Mutex::new(journal)),
+			cutoff,
+		};
+		feed.catch_up(&archive, &mut db, processed).await?;
+		feed.snapshot(context.transport_gap)?;
 		let state = (processed, context.transport_gap);
-		Ok::<_, anyhow::Error>((archive, hub, cutoff, state))
+		Ok::<_, anyhow::Error>((archive, feed, state))
 	}
 	.await;
-	let (archive, hub, cutoff, mut snapshot_state) = match initialize {
+	let (archive, feed, mut snapshot_state) = match initialize {
 		Ok(value) => value,
 		Err(error) => {
 			let _ = started.send(Err(error));
@@ -352,7 +338,7 @@ async fn worker(
 		}
 	};
 	available.store(true, Ordering::Release);
-	let _ = started.send(Ok(hub.clone()));
+	let _ = started.send(Ok((feed.hub.clone(), feed.journal.clone())));
 	let mut delay = Duration::ZERO;
 	let log = CauseLog::default();
 	loop {
@@ -374,20 +360,30 @@ async fn worker(
 				);
 			}
 			let tick = archive.tick_with_records(&mut db).await?;
-			publish(&hub, cutoff, tick);
-			let context = read_runtime_context(&mut db, &archive.profile().checkpoint)
-				.await?
-				.context("active checkpoint missing")?;
-			let processed = context.checkpoint.processed_through();
-			reconcile_journal_indexes(&archive, &mut db, &journal_indexes, processed).await?;
-			let state = (processed, context.transport_gap);
+			// An earlier step can have been committed even though it reported an
+			// error. Read its records before the ones of this step.
+			let before = tick
+				.records
+				.first()
+				.map_or(tick.processed_through, |first| first.record.sequence - 1);
+			feed.catch_up(&archive, &mut db, before).await?;
+			feed.read(&tick.records)?;
+			let committed = Committed::try_from(CommanderDatabase::fence(&mut db).await?)?;
+			let Position {
+				processed_through,
+				received_through,
+				transport_gap,
+			} = committed.position;
+			ensure!(
+				processed_through == tick.processed_through,
+				"journal checkpoint changed while its records were read"
+			);
+			let state = (processed_through, transport_gap);
 			if state != snapshot_state {
-				snapshot(&hub, &context.checkpoint, context.transport_gap);
+				feed.snapshot(transport_gap)?;
 				snapshot_state = state;
 			}
-			Ok::<_, anyhow::Error>(
-				context.checkpoint.processed_through() < context.received_through,
-			)
+			Ok::<_, anyhow::Error>(processed_through < received_through)
 		}
 		.await;
 		available.store(result.is_ok(), Ordering::Release);
@@ -398,7 +394,7 @@ async fn worker(
 			Duration::from_secs(1)
 		};
 		if result.is_err() {
-			hub.snapshot(StateSnapshot {
+			feed.hub.snapshot(StateSnapshot {
 				topic: "exploration".into(),
 				sequence: snapshot_state.0,
 				system_address: None,
@@ -507,65 +503,82 @@ async fn receive(
 	receipt.processed_through = status.processed_through;
 	Ok(receipt)
 }
-async fn reconcile_journal_indexes(
-	archive: &OnlineArchive,
-	db: &mut Connection,
-	cache: &std::sync::Mutex<crate::journal_indexes::Indexes>,
-	target: u64,
-) -> Result<()> {
-	loop {
-		let after = cache
-			.lock()
-			.map_err(|_poisoned| anyhow::anyhow!("journal index unavailable"))?
-			.through();
-		ensure!(
-			after <= target,
-			"journal index scope changed; rebuild required"
-		);
-		if after == target {
-			return Ok(());
-		}
-		let (processed, records) = archive.read_processed_records(db, after).await?;
-		ensure!(
-			processed == target,
-			"journal checkpoint changed during rebuild"
-		);
-		let mut index = cache
-			.lock()
-			.map_err(|_poisoned| anyhow::anyhow!("journal index unavailable"))?;
-		for stored in records {
-			let parsed = serde_json::from_str(&stored.record.raw_line).ok();
-			index.apply(parsed.as_ref(), &stored)?;
-		}
-	}
+/// Reads committed records into the live journal and publishes what they say.
+struct Feed {
+	hub: Hub,
+	journal: SharedJournal,
+	/// The last record received before this process started. Records up to here
+	/// are replay, not live events.
+	cutoff: u64,
 }
 
-fn snapshot(hub: &Hub, checkpoint: &Checkpoint, incomplete: bool) {
-	hub.snapshot(crate::event_presentation::snapshot(
-		checkpoint,
-		Some(incomplete),
-	));
-}
-fn publish(hub: &Hub, cutoff: u64, tick: TickOutput) {
-	let mut checkpoint = tick.before;
-	for stored in tick.records {
-		let value = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
-		checkpoint.advance(value.as_ref(), &stored);
-		let Some(value) = value else {
-			continue;
-		};
-		let Some(kind) = value.get("event").and_then(Value::as_str) else {
-			continue;
-		};
-		if stored.record.sequence <= cutoff || !valid_event_type(kind) {
-			continue;
+impl Feed {
+	fn journal(&self) -> Result<std::sync::MutexGuard<'_, Journal>> {
+		self.journal.lock().map_err(|_poisoned| {
+			anyhow::anyhow!("reading the journal has failed; restart required")
+		})
+	}
+
+	/// Reads the next records and publishes the live ones. The journal stays
+	/// locked, so nobody sees an event before the state that it leads to.
+	fn read<'a>(&self, records: impl IntoIterator<Item = &'a StoredRecord>) -> Result<()> {
+		let mut journal = self.journal()?;
+		for stored in records {
+			let Reading {
+				event: Some(event), ..
+			} = journal.read(stored)?
+			else {
+				continue;
+			};
+			let Some(kind) = event.get("event").and_then(Value::as_str) else {
+				continue;
+			};
+			if stored.record.sequence <= self.cutoff || !valid_event_type(kind) {
+				continue;
+			}
+			self.hub.publish_record(crate::event_presentation::events(
+				journal.commander().situation(),
+				stored,
+				&event,
+				kind,
+			));
 		}
-		hub.publish_record(crate::event_presentation::events(
-			&checkpoint,
-			&stored,
-			&value,
-			kind,
-		));
+		Ok(())
+	}
+
+	/// Reads committed records back from the archive, up to a sequence.
+	async fn catch_up(
+		&self,
+		archive: &OnlineArchive,
+		db: &mut Connection,
+		through: u64,
+	) -> Result<()> {
+		loop {
+			let after = self.journal()?.processed_through();
+			ensure!(
+				after <= through,
+				"journal was read past its checkpoint; rebuild required"
+			);
+			if after == through {
+				return Ok(());
+			}
+			let (processed, records) = archive.read_processed_records(db, after).await?;
+			ensure!(
+				processed >= through,
+				"journal checkpoint changed during rebuild"
+			);
+			self.read(
+				records
+					.iter()
+					.take_while(|stored| stored.record.sequence <= through),
+			)?;
+		}
+	}
+
+	fn snapshot(&self, incomplete: bool) -> Result<()> {
+		let snapshot = crate::event_presentation::snapshot(&*self.journal()?, Some(incomplete));
+		self.hub.snapshot(snapshot);
+		Ok(())
 	}
 }
 
@@ -584,5 +597,40 @@ mod tests {
 		let stopped = not_queued(&jobs.try_send(()).unwrap_err());
 		assert!(matches!(stopped.kind, FailureKind::Unavailable));
 		assert_eq!(stopped.code, "commander_writer_unavailable");
+	}
+
+	fn stored(sequence: u64, event: &Value) -> StoredRecord {
+		serde_json::from_value(json!({"record":{
+			"sequence":sequence, "file_id":"synthetic", "byte_offset":sequence * 100,
+			"raw_line":format!("{event}\n"), "event_id":format!("event-{sequence}")},
+			"received_at_unix":100 + sequence}))
+		.unwrap()
+	}
+
+	#[tokio::test]
+	async fn only_records_after_startup_are_live_and_the_snapshot_reports_footfalls() {
+		let feed = Feed {
+			hub: Hub::new(1),
+			journal: Arc::new(std::sync::Mutex::new(Journal::new(1))),
+			cutoff: 1,
+		};
+		let jump = json!({"event":"FSDJump","timestamp":"2026-01-01T00:00:00Z",
+			"StarSystem":"Synthetic","SystemAddress":2,"StarPos":[0,0,0],"Population":0});
+		let scan = json!({"event":"Scan","timestamp":"2026-01-01T00:01:00Z","SystemAddress":2,
+			"BodyID":5,"BodyName":"Synthetic 5","Landable":true,"WasFootfalled":false});
+		feed.read(&[stored(1, &jump), stored(2, &scan)]).unwrap();
+		feed.snapshot(false).unwrap();
+
+		let recent = feed.hub.recent_page(None, &[], 10).unwrap();
+		let recent = serde_json::to_value(recent).unwrap();
+		assert_eq!(recent["frames"].as_array().unwrap().len(), 1, "{recent}");
+		assert_eq!(recent["frames"][0]["event"]["kind"], "Scan");
+
+		let mut subscription = feed.hub.subscribe(vec![], 1).unwrap();
+		subscription.recv().await.unwrap();
+		let snapshot = serde_json::to_value(subscription.recv().await.unwrap()).unwrap();
+		let footfall = &snapshot["snapshot"]["payload"]["footfall"];
+		assert_eq!(footfall["uninhabited"], true, "{snapshot}");
+		assert_eq!(footfall["candidates"][0]["body_id"], 5);
 	}
 }

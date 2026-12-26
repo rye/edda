@@ -1,18 +1,13 @@
 //! The private read of construction depots: their latest requirements, their
 //! state at an earlier point, or a page of their history.
+use crate::read_models::Position;
 use anyhow::{Context, Result, ensure};
 use chrono::DateTime;
 use edd_commander::construction::{Construction, Observation, Resource, Site, commodity_key};
 pub use edd_domain::query::ConstructionQuery as Query;
 use serde_json::{Value, json};
 
-pub(crate) fn view(
-	data: &Construction,
-	query: &Query,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-) -> Result<Value> {
+pub(crate) fn view(data: &Construction, query: &Query, position: Position) -> Result<Value> {
 	let (view, limit) = validate(query)?;
 	let at_sequence = query.at_sequence.as_deref().map(sequence).transpose()?;
 	let before = query.before_sequence.as_deref().map(sequence).transpose()?;
@@ -21,9 +16,9 @@ pub(crate) fn view(
 	let mut out = json!({
 		"schema_version": 1,
 		"index_version": 1,
-		"processed_through": processed_through.to_string(),
-		"received_through": received_through.to_string(),
-		"transport_gap": gap,
+		"processed_through": position.processed_through.to_string(),
+		"received_through": position.received_through.to_string(),
+		"transport_gap": position.transport_gap,
 		"history_truncated": data.truncated(),
 		"invalid_reports": data.invalid_reports(),
 		"limits": {
@@ -244,9 +239,8 @@ fn render(observation: &Observation, query: &Query, resources: bool) -> Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::journal_indexes::Indexes;
-	use edd_commander::StoredRecord;
 	use edd_commander::construction::LIMITS;
+	use edd_commander::{Journal, StoredRecord};
 	use edd_journal_protocol::{JournalBatch, JournalRecord, event_id};
 	fn stored(seq: u64, value: &Value) -> StoredRecord {
 		let raw_line = format!("{value}\n");
@@ -272,131 +266,137 @@ mod tests {
 			..Default::default()
 		}
 	}
-	fn read(index: &Indexes, query: &Query, received: u64, gap: bool) -> Result<Value> {
-		view(&index.construction, query, index.through(), received, gap)
+	fn read(journal: &Journal, query: &Query, received: u64, gap: bool) -> Result<Value> {
+		let position = Position::at(journal.processed_through(), received, gap);
+		view(journal.commander().construction(), query, position)
 	}
-	fn apply(index: &mut Indexes, value: &Value) {
-		let stored = stored(index.through() + 1, value);
-		index.apply(Some(value), &stored).unwrap();
+	fn apply(journal: &mut Journal, value: &Value) {
+		let stored = stored(journal.processed_through() + 1, value);
+		journal.read(&stored).unwrap();
 	}
 	#[test]
 	fn periodic_reports_and_delivery_have_exact_latest_asof_and_paged_history() {
-		let mut index = Indexes::default();
+		let mut journal = Journal::new(1);
 		apply(
-			&mut index,
+			&mut journal,
 			&json!({"event":"Docked","MarketID":4_397_861_635_u64,"StationName":"Planetary Construction Site: Crumbling Castle","StarSystem":"HIP 76875"}),
 		);
-		apply(&mut index, &report("2026-10-31T22:46:15Z", 143));
-		apply(&mut index, &report("2026-10-31T22:46:30Z", 143));
-		let site = index.construction.site(4_397_861_635).unwrap();
+		apply(&mut journal, &report("2026-10-31T22:46:15Z", 143));
+		apply(&mut journal, &report("2026-10-31T22:46:30Z", 143));
+		let site = journal
+			.commander()
+			.construction()
+			.site(4_397_861_635)
+			.unwrap();
 		let [first, second] = site.observations().collect::<Vec<_>>()[..] else {
 			panic!("two reports");
 		};
 		assert!(std::ptr::eq(first.status(), second.status()));
 		apply(
-			&mut index,
+			&mut journal,
 			&json!({"event":"ColonisationContribution","MarketID":4_397_861_635_u64,"Contributions":[{"Name":"$StructuralRegulators_name;","Amount":535}]}),
 		);
 		assert_eq!(
-			read(&index, &query(), 4, false).unwrap()["snapshot"]["resources"][0]["remaining"],
+			read(&journal, &query(), 4, false).unwrap()["snapshot"]["resources"][0]["remaining"],
 			535
 		);
-		apply(&mut index, &report("2026-10-31T23:01:15Z", 678));
-		let latest = read(&index, &query(), 5, false).unwrap();
+		apply(&mut journal, &report("2026-10-31T23:01:15Z", 678));
+		let latest = read(&journal, &query(), 5, false).unwrap();
 		assert_eq!(latest["snapshot"]["resources"][0]["remaining"], 0);
 		assert_eq!(latest["snapshot"]["resources"][0]["provided"], 678);
 		assert_eq!(latest["site"]["status_changes"], 2);
 		assert_eq!(latest["site"]["observations_indexed"], 3);
 		let mut q = query();
 		q.at_time = Some("2026-10-31T22:46:30Z".into());
-		let before = read(&index, &q, 5, false).unwrap();
+		let before = read(&journal, &q, 5, false).unwrap();
 		assert_eq!(before["snapshot"]["evidence"]["sequence"], "3");
 		assert_eq!(before["snapshot"]["resources"][0]["remaining"], 535);
 		q.at_time = None;
 		q.at_sequence = Some("4".into());
 		assert_eq!(
-			read(&index, &q, 5, false).unwrap()["snapshot"]["evidence"]["sequence"],
+			read(&journal, &q, 5, false).unwrap()["snapshot"]["evidence"]["sequence"],
 			"3"
 		);
 		q.at_sequence = None;
 		q.view = Some("history".into());
 		q.limit = Some(1);
-		let page = read(&index, &q, 5, false).unwrap();
+		let page = read(&journal, &q, 5, false).unwrap();
 		assert_eq!(page["next_before_sequence"], "5");
 		q.before_sequence = Some("5".into());
 		assert_eq!(
-			read(&index, &q, 5, false).unwrap()["observations"][0]["evidence"]["sequence"],
+			read(&journal, &q, 5, false).unwrap()["observations"][0]["evidence"]["sequence"],
 			"3"
 		);
 		q.changes_only = true;
 		assert_eq!(
-			read(&index, &q, 5, false).unwrap()["observations"][0]["evidence"]["sequence"],
+			read(&journal, &q, 5, false).unwrap()["observations"][0]["evidence"]["sequence"],
 			"2"
 		);
-		let current = read(&index, &Query::default(), 5, false).unwrap();
+		let current = read(&journal, &Query::default(), 5, false).unwrap();
 		assert_eq!(current["status"], "ok");
-		apply(&mut index, &json!({"event":"Undocked"}));
+		apply(&mut journal, &json!({"event":"Undocked"}));
 		assert_eq!(
-			read(&index, &Query::default(), 6, false).unwrap()["status"],
+			read(&journal, &Query::default(), 6, false).unwrap()["status"],
 			"no_observed_depot"
 		);
 	}
 	#[test]
 	fn invalid_reports_unknown_times_ambiguous_sites_and_limits_are_explicit() {
-		let mut index = Indexes::default();
-		apply(&mut index, &report("2026-10-31T22:46:30Z", 143));
+		let mut journal = Journal::new(1);
+		apply(&mut journal, &report("2026-10-31T22:46:30Z", 143));
 		let mut bad = report("2026-10-31T22:46:45Z", 143);
 		bad["ResourcesRequired"][0]["ProvidedAmount"] = json!(-1);
-		apply(&mut index, &bad);
-		let output = read(&index, &query(), 2, false).unwrap();
+		apply(&mut journal, &bad);
+		let output = read(&journal, &query(), 2, false).unwrap();
 		assert_eq!(output["invalid_reports"], 1);
 		assert_eq!(output["site"]["newer_invalid_report"]["sequence"], "2");
 		for _ in 0..LIMITS.observations {
-			apply(&mut index, &report("unknown", 143));
+			apply(&mut journal, &report("unknown", 143));
 		}
 		assert!(
-			index
-				.construction
+			journal
+				.commander()
+				.construction()
 				.site(4_397_861_635)
 				.unwrap()
 				.observations()
 				.len()
 				<= LIMITS.observations
 		);
-		let output = read(&index, &query(), index.through(), false).unwrap();
+		let output = read(&journal, &query(), journal.processed_through(), false).unwrap();
 		assert_eq!(output["history_truncated"], true);
 		assert!(output["snapshot"]["evidence"]["observed_at"].is_null());
 		assert_eq!(output["site"]["status_changes"], 1);
 		assert!(
 			read(
-				&index,
+				&journal,
 				&Query {
 					limit: Some(101),
 					..query()
 				},
-				index.through(),
+				journal.processed_through(),
 				false
 			)
 			.is_err()
 		);
-		let duplicate = stored(index.through(), &report("unknown", 143));
-		assert!(index.apply(None, &duplicate).is_err());
+		let duplicate = stored(journal.processed_through(), &report("unknown", 143));
+		assert!(journal.read(&duplicate).is_err());
 		for id in [1_u64, 2] {
 			apply(
-				&mut index,
+				&mut journal,
 				&json!({"event":"Docked","MarketID":id,"StationName":"Shared Depot Label"}),
 			);
 			let mut value = report("2026-10-31T23:01:30Z", 143);
 			value["MarketID"] = json!(id);
-			apply(&mut index, &value);
+			apply(&mut journal, &value);
 		}
 		let ambiguous = read(
-			&index,
+			&journal,
 			&Query {
 				station_name: Some("Shared Depot Label".into()),
 				..Default::default()
 			},
-			index.through(),
+			journal.processed_through(),
 			false,
 		)
 		.unwrap();
@@ -404,15 +404,15 @@ mod tests {
 		assert_eq!(ambiguous["market_ids"], json!(["1", "2"]));
 		let mut localized = report("2026-10-31T23:02:00Z", 143);
 		localized["ResourcesRequired"][0]["Name_Localised"] = json!("Регуляторы");
-		apply(&mut index, &localized);
+		apply(&mut journal, &localized);
 		assert_eq!(
 			read(
-				&index,
+				&journal,
 				&Query {
 					commodity: Some("!!!".into()),
 					..query()
 				},
-				index.through(),
+				journal.processed_through(),
 				false
 			)
 			.unwrap()["snapshot"]["commodity_match"],
@@ -420,12 +420,12 @@ mod tests {
 		);
 		assert_eq!(
 			read(
-				&index,
+				&journal,
 				&Query {
 					commodity: Some("Регуляторы".into()),
 					..query()
 				},
-				index.through(),
+				journal.processed_through(),
 				false
 			)
 			.unwrap()["snapshot"]["commodity_match"],
@@ -453,7 +453,7 @@ mod tests {
 			.ingest(batch(vec![one.record.clone(), three.record.clone()]))
 			.unwrap();
 		let gap = read(
-			&store.journal_indexes,
+			&store.journal,
 			&query(),
 			store.received_through,
 			store.has_gaps(),
@@ -466,7 +466,7 @@ mod tests {
 		store.ingest(batch(vec![two.record])).unwrap();
 		store.ingest(batch(vec![one.record, three.record])).unwrap();
 		let expected = read(
-			&store.journal_indexes,
+			&store.journal,
 			&query(),
 			store.received_through,
 			store.has_gaps(),
@@ -478,7 +478,7 @@ mod tests {
 		let store = crate::Store::open(root.clone(), "fixture".into()).unwrap();
 		assert_eq!(
 			read(
-				&store.journal_indexes,
+				&store.journal,
 				&query(),
 				store.received_through,
 				store.has_gaps()
@@ -489,7 +489,7 @@ mod tests {
 		std::fs::rename(root.join("batches"), root.join("offline-batches")).unwrap();
 		assert_eq!(
 			read(
-				&store.journal_indexes,
+				&store.journal,
 				&query(),
 				store.received_through,
 				store.has_gaps()

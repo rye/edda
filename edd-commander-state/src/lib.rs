@@ -1,5 +1,12 @@
-//! Pure private journal reduction and checkpoint encoding. No SQL, filesystem
-//! authority, runtime, HTTP or presentation policy belongs here.
+//! What journal events say of a commander, without SQL, files, a runtime, HTTP or
+//! presentation.
+//!
+//! - [`Commander`] is one tree of state. Events update it.
+//! - [`Journal`] reads records in order into a commander and owns the position
+//!   that all of it shares.
+//! - [`Checkpoint`] is the saved part: a [`Progress`] and a [`Situation`].
+//!   Everything else is read again from the records.
+
 /// The first parser, and the default where no version is chosen.
 /// [`MATERIAL_SPEND_PARSER_VERSION`] is the latest.
 pub const LEGACY_PARSER_VERSION: u32 = 1;
@@ -37,11 +44,13 @@ pub fn require_supported_versions(parser: u32, reducer: u32) -> anyhow::Result<(
 pub mod analyzed_organics;
 pub mod body_scans;
 mod checkpoint;
+mod commander;
 pub mod community_goals;
 pub mod construction;
 mod disposition;
 mod event;
 pub mod event_support;
+mod journal;
 mod location;
 mod materials;
 pub mod missions;
@@ -54,8 +63,10 @@ mod situation;
 pub mod technology_brokers;
 pub mod unsold_data;
 pub use checkpoint::{Checkpoint, CheckpointBounds};
+pub use commander::Commander;
 pub use disposition::Disposition;
 pub use edd_journal_archive::StoredRecord;
+pub use journal::{Journal, Reading};
 pub use location::Location;
 pub use materials::{
 	MaterialCategory, MaterialDifference, MaterialEventKind, MaterialEvidence,

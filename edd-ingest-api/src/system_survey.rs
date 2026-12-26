@@ -1,15 +1,11 @@
 //! The private read of how much of the current system the commander has
 //! surveyed.
+use crate::read_models::Position;
 use edd_commander::body_scans::BodyScans;
 use serde_json::{Value, json};
 
-pub(crate) fn view(
-	scans: &BodyScans,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-) -> Value {
-	let pending = gap || processed_through < received_through;
+pub(crate) fn view(scans: &BodyScans, position: Position) -> Value {
+	let pending = position.is_behind();
 	let current = scans.current().map(|mut current| {
 		// Records after a gap wait, and any of them can be a scan.
 		if let Some(survey) = current.survey.as_mut() {
@@ -26,9 +22,9 @@ pub(crate) fn view(
 		"schema_version": 1,
 		"current_system": current,
 		"coverage": {
-			"processed_through": processed_through.to_string(),
-			"received_through": received_through.to_string(),
-			"transport_gap": gap,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
 			"current_system_may_be_outdated": pending || scans.position_may_be_outdated(),
 			"index_truncated": index_truncated,
 			"indexed_systems": scans.systems(),

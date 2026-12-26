@@ -425,7 +425,7 @@ async fn read_routes(
 		.filter(|page| page.as_ref().is_none_or(plotted_routes::Page::valid))
 		.ok_or_else(|| fail(FailureKind::Invalid, "invalid_route_page"))?;
 	let result = app
-		.read_journal_indexes(move |indexes, received, gap| {
+		.read_journal(move |commander, position| {
 			let history = {
 				let _lock = files.lock.lock().map_err(|_poisoned| {
 					fail(FailureKind::Unavailable, "route_history_unavailable")
@@ -435,12 +435,10 @@ async fn read_routes(
 				})?
 			};
 			Ok(plotted_routes::view(
-				&indexes.routes,
+				commander.routes(),
 				&history,
 				page.as_ref(),
-				indexes.through(),
-				received,
-				gap,
+				position,
 			))
 		})
 		.await?;

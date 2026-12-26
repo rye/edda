@@ -368,9 +368,8 @@ pub enum ReceiptStage {
 	IntentCleared,
 }
 pub struct TickOutput {
-	/// Verified checkpoint before this committed step, for ephemeral live-only
-	/// fanout after commit. At most256records/4MiB; never a history replay map.
-	pub before: crate::Checkpoint,
+	/// The records that this step committed as processed. At most 256 records or
+	/// 4 MiB.
 	pub records: Vec<StoredRecord>,
 	pub processed_through: u64,
 }
@@ -695,7 +694,6 @@ impl OnlineArchive {
 			.context("active checkpoint missing")?
 			.checkpoint;
 		let previous = checkpoint.processed_through();
-		let before = checkpoint.clone();
 		let mut processed_records = Vec::new();
 		let page = crate::raw_page(db, previous, 256).await?;
 		let mut cache: Option<(ArtifactDescriptor, Vec<StoredRecord>)> = None;
@@ -743,7 +741,6 @@ impl OnlineArchive {
 			.await?;
 		}
 		Ok(TickOutput {
-			before,
 			records: processed_records,
 			processed_through: checkpoint.processed_through(),
 		})

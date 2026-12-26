@@ -11,7 +11,7 @@ pub enum RouteSignalKind {
 	Clear,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RouteSignal {
 	pub kind: RouteSignalKind,
 	pub sequence: u64,
@@ -19,7 +19,7 @@ pub struct RouteSignal {
 	pub time: DateTime<FixedOffset>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RouteJournal {
 	signals: VecDeque<RouteSignal>,
 	truncated: bool,

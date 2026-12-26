@@ -291,7 +291,7 @@ fn ranks_mark_processing_lag_even_without_a_transport_gap() {
 		ranks.apply(&event, sequence);
 	}
 	for (received, pending) in [(4, true), (3, false)] {
-		let view = crate::ranks::view(&ranks, 3, received, false);
+		let view = crate::ranks::view(&ranks, crate::read_models::Position::at(3, received, false));
 		let coverage = &view["coverage"];
 		assert_eq!(coverage["transport_gap"], false);
 		for flag in [

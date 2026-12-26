@@ -16,7 +16,7 @@ pub enum Reader {
 	Exploration,
 	/// `edd_body_context::BodyContextState`.
 	BodyContext,
-	/// The construction depot index in `edd-ingest-api`.
+	/// [`crate::construction::Construction`].
 	Construction,
 	/// Whether a `Scan` named a body: [`crate::body_scans::BodyScans::scanned`].
 	BodyScans,
@@ -37,11 +37,11 @@ pub enum Reader {
 	CommunityGoals,
 	/// [`crate::powerplay::Powerplay`].
 	Powerplay,
-	/// The broker kinds and unlocks index in `edd-ingest-api`, read by station
+	/// [`crate::technology_brokers::TechnologyBrokers`], read by station
 	/// searches.
 	TechnologyBrokers,
-	/// The analyzed genera index in `edd-ingest-api`, read by body searches that
-	/// hide finished bodies.
+	/// [`crate::analyzed_organics::AnalyzedOrganics`], read by body searches
+	/// that hide finished bodies.
 	AnalyzedOrganics,
 }
 
@@ -770,17 +770,9 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::body_scans::BodyScans as Survey;
-	use crate::community_goals::CommunityGoals as Goals;
-	use crate::missions::Missions as Contracts;
-	use crate::owned_ships::OwnedShips as Ships;
-	use crate::powerplay::Powerplay as Pledge;
-	use crate::ranks::Ranks as Standing;
-	use crate::route_journal::RouteJournal;
-	use crate::unsold_data::UnsoldData as Ledger;
 	use crate::{
-		Checkpoint, Disposition, MATERIAL_SPEND_PARSER_VERSION, REDUCER_VERSION, StoredRecord,
-		require_supported_versions,
+		Checkpoint, Commander, Disposition, Journal, MATERIAL_SPEND_PARSER_VERSION,
+		MaterialCategory, Progress, REDUCER_VERSION, StoredRecord, require_supported_versions,
 	};
 	use serde_json::{Value, json};
 	use std::collections::BTreeSet;
@@ -803,12 +795,18 @@ mod tests {
 			"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 			"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
-			"CGID":9, "CurrentGoals":[], "Reward":1,
+			"CGID":9, "CurrentGoals":[], "Reward":1, "NumBodies":3,
 		});
 		let ship = json!({
 			"MarketID":7, "StationName":"Synthetic", "ShipID":1, "Ship":"adder", "ShipType":"adder",
 			"StoreShipID":1, "StoreOldShip":"adder", "SellShipID":1, "NewShipID":2,
 			"ShipsHere":[], "ShipsRemote":[], "Items":[], "Modules":[], "Option":"rebuy",
+		});
+		let station = json!({
+			"Genus":"$Codex_Ent_Stratum_Genus_Name;",
+			"Docked":true, "ConstructionProgress":0.5,
+			"ResourcesRequired":[{"Name":"$steel_name;","RequiredAmount":10,"ProvidedAmount":5}],
+			"BrokerType":"guardian", "ItemsUnlocked":[{"Name":"Synthetic_Item"}],
 		});
 		let mission = json!({
 			"MissionID":1, "Active":[], "Complete":[], "Failed":[], "NewDestinationSystem":"Synthetic",
@@ -818,9 +816,9 @@ mod tests {
 			"Power":"Synthetic Power", "FromPower":"Synthetic Power", "ToPower":"Synthetic Rival",
 			"Rank":2, "Merits":20, "TimePledged":60, "MeritsGained":5, "TotalMerits":25,
 		});
-		let [ship, mission, pledge] =
-			[&ship, &mission, &pledge].map(|value| value.as_object().unwrap());
-		for (key, value) in ship.iter().chain(mission).chain(pledge) {
+		let [ship, station, mission, pledge] =
+			[&ship, &station, &mission, &pledge].map(|value| value.as_object().unwrap());
+		for (key, value) in ship.iter().chain(station).chain(mission).chain(pledge) {
 			payload[key] = value.clone();
 		}
 		payload
@@ -852,149 +850,146 @@ mod tests {
 		checkpoint
 	}
 
-	/// A death comes first, because `Resurrect` only explains one.
-	fn after_death() -> Ledger {
-		let mut ledger = Ledger::default();
-		ledger.apply(&payload("Died"), 1);
-		ledger
-	}
-
-	/// A ship with a loadout and a list of stored modules, after a death.
-	fn ships() -> Ships {
-		let mut ships = Ships::default();
-		for (sequence, kind) in [
-			(1, "Location"),
-			(2, "Loadout"),
-			(3, "StoredModules"),
-			(4, "Died"),
-		] {
-			ships.apply(&payload(kind), sequence);
+	/// A commander in whom every event read can change something: docked at a
+	/// construction depot that has reported, with a ship, stored modules, an open
+	/// mission, a broker unlock, an analysis on another body, a rank, a joined
+	/// community goal and a Powerplay pledge, after a death that `Resurrect` can
+	/// explain.
+	fn commander() -> Commander {
+		let mut location = payload("Location");
+		location["Population"] = json!(0);
+		let mut materials = payload("Materials");
+		materials["Raw"][0]["Count"] = json!(10);
+		let mut analysis = payload("ScanOrganic");
+		analysis["Body"] = json!(6);
+		let events = [
+			json!({"event":"Rank","Combat":1}),
+			json!({"event":"Powerplay","Power":"Synthetic Power","Rank":1,"Merits":10,"TimePledged":1}),
+			json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":9,"PlayerContribution":0}]}),
+			payload("FSDJump"),
+			location,
+			payload("ApproachBody"),
+			payload("Docked"),
+			payload("ColonisationConstructionDepot"),
+			payload("Loadout"),
+			payload("StoredModules"),
+			payload("MissionAccepted"),
+			payload("TechnologyBroker"),
+			analysis,
+			materials,
+			payload("Died"),
+		];
+		let mut journal = Journal::new(MATERIAL_SPEND_PARSER_VERSION);
+		for (event, sequence) in events.iter().zip(1..) {
+			journal.read(&stored(sequence, event)).unwrap();
 		}
-		ships
+		journal.commander().clone()
 	}
 
-	/// One open mission.
-	fn missions() -> Contracts {
-		let mut missions = Contracts::default();
-		missions.apply(&payload("MissionAccepted"), 1);
-		missions
+	/// The readers whose state one event changes.
+	fn changed(before: &Commander, event: &Value) -> Vec<Reader> {
+		let mut after = before.clone();
+		let mut progress = Progress::new(MATERIAL_SPEND_PARSER_VERSION);
+		after.read(Some(event), &stored(100, event), &mut progress);
+		let [old, new] = [before.situation(), after.situation()];
+		let body = (2, 5);
+		assert!(!before.body_scans().scanned(body));
+		[
+			(Location, old.location() != new.location()),
+			(
+				Materials,
+				MaterialCategory::ALL.iter().any(|&category| {
+					old.materials().evidence(category) != new.materials().evidence(category)
+				}),
+			),
+			(
+				Exploration,
+				json!(old.exploration()) != json!(new.exploration()),
+			),
+			(
+				BodyContext,
+				json!(old.body_context()) != json!(new.body_context()),
+			),
+			(Construction, before.construction() != after.construction()),
+			(BodyScans, after.body_scans().scanned(body)),
+			(SystemSurvey, before.body_scans() != after.body_scans()),
+			(Routes, before.routes() != after.routes()),
+			(UnsoldData, before.unsold_data() != after.unsold_data()),
+			(OwnedShips, before.ships() != after.ships()),
+			(Missions, before.missions() != after.missions()),
+			(Ranks, before.ranks() != after.ranks()),
+			(
+				CommunityGoals,
+				before.community_goals() != after.community_goals(),
+			),
+			(Powerplay, before.powerplay() != after.powerplay()),
+			(
+				TechnologyBrokers,
+				before.technology_brokers() != after.technology_brokers(),
+			),
+			(
+				AnalyzedOrganics,
+				before.analyzed_organics() != after.analyzed_organics(),
+			),
+		]
+		.into_iter()
+		.filter_map(|(reader, changed)| changed.then_some(reader))
+		.collect()
 	}
 
-	/// Ranks from game start.
-	fn standing() -> Standing {
-		let mut standing = Standing::default();
-		standing.apply(&json!({"event":"Rank","Combat":1}), 1);
-		standing
+	#[test]
+	fn readers_are_the_ones_whose_state_changes() {
+		let before = commander();
+		for event in JOURNAL_EVENTS {
+			let changed = changed(&before, &payload(event.kind));
+			assert!(
+				changed.iter().all(|reader| event.readers.contains(reader))
+					&& event.readers.iter().all(|reader| changed.contains(reader)),
+				"{} changed {changed:?}, but names {:?}",
+				event.kind,
+				event.readers
+			);
+		}
 	}
 
-	/// One joined goal in the latest list.
-	fn goals() -> Goals {
-		let mut goals = Goals::default();
-		goals.apply(
-			&json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":9,"PlayerContribution":0}]}),
-			1,
-		);
-		goals
+	/// Tries every quoted word in the source of each part as an event kind, so a
+	/// newly read kind can't be left out of the registry.
+	#[test]
+	fn every_kind_that_a_part_reads_is_registered() {
+		let before = commander();
+		for (readers, source) in [
+			(&[Construction][..], include_str!("construction.rs")),
+			(&[BodyScans, SystemSurvey], include_str!("body_scans.rs")),
+			(&[Routes], include_str!("route_journal.rs")),
+			(&[UnsoldData], include_str!("unsold_data.rs")),
+			(&[OwnedShips], include_str!("owned_ships.rs")),
+			(&[Missions], include_str!("missions.rs")),
+			(&[Ranks], include_str!("ranks.rs")),
+			(&[CommunityGoals], include_str!("community_goals.rs")),
+			(&[Powerplay], include_str!("powerplay.rs")),
+			(&[TechnologyBrokers], include_str!("technology_brokers.rs")),
+			(&[AnalyzedOrganics], include_str!("analyzed_organics.rs")),
+		] {
+			for kind in words(source) {
+				let changed = changed(&before, &payload(kind));
+				let registered = find(kind).map_or(&[][..], |event| event.readers);
+				for reader in readers {
+					assert_eq!(
+						changed.contains(reader),
+						registered.contains(reader),
+						"{kind} {reader:?}"
+					);
+				}
+			}
+		}
 	}
 
-	/// Pledged at game start.
-	fn pledge() -> Pledge {
-		let mut pledge = Pledge::default();
-		pledge.apply(
-			&json!({"event":"Powerplay","Power":"Synthetic Power","Rank":1,"Merits":10,"TimePledged":1}),
-			1,
-		);
-		pledge
-	}
-
-	/// The commander has arrived in a system.
-	fn survey() -> Survey {
-		let mut survey = Survey::default();
-		survey.apply(&payload("FSDJump"), 1);
-		survey
-	}
-
-	/// Tries every quoted word in an index's source as an event kind.
-	fn assert_registered(reader: Reader, source: &str, changes: impl Fn(&str) -> bool) {
-		let read: BTreeSet<&str> = source
+	/// The quoted words in a source file that could be an event kind.
+	fn words(source: &str) -> BTreeSet<&str> {
+		source
 			.split('"')
 			.filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
-			.filter(|word| changes(word))
-			.collect();
-		let registered: BTreeSet<&str> = JOURNAL_EVENTS
-			.iter()
-			.filter(|event| event.readers.contains(&reader))
-			.map(|event| event.kind)
-			.collect();
-		assert_eq!(read, registered);
-	}
-
-	#[test]
-	fn every_kind_the_unsold_data_index_reads_is_registered() {
-		assert_registered(UnsoldData, include_str!("unsold_data.rs"), |word| {
-			let mut ledger = after_death();
-			ledger.apply(&payload(word), 2);
-			ledger != after_death()
-		});
-	}
-
-	#[test]
-	fn every_kind_the_owned_ships_index_reads_is_registered() {
-		assert_registered(OwnedShips, include_str!("owned_ships.rs"), |word| {
-			let mut after = ships();
-			after.apply(&payload(word), 5);
-			after != ships()
-		});
-	}
-
-	#[test]
-	fn every_kind_the_missions_index_reads_is_registered() {
-		assert_registered(Missions, include_str!("missions.rs"), |word| {
-			let mut after = missions();
-			after.apply(&payload(word), 2);
-			after != missions()
-		});
-	}
-
-	#[test]
-	fn every_kind_the_ranks_index_reads_is_registered() {
-		assert_registered(Ranks, include_str!("ranks.rs"), |word| {
-			let mut after = standing();
-			after.apply(&payload(word), 2);
-			after != standing()
-		});
-	}
-
-	#[test]
-	fn every_kind_the_community_goals_index_reads_is_registered() {
-		assert_registered(CommunityGoals, include_str!("community_goals.rs"), |word| {
-			let mut after = goals();
-			after.apply(&payload(word), 2);
-			after != goals()
-		});
-	}
-
-	#[test]
-	fn every_kind_the_powerplay_index_reads_is_registered() {
-		assert_registered(Powerplay, include_str!("powerplay.rs"), |word| {
-			let mut after = pledge();
-			after.apply(&payload(word), 2);
-			after != pledge()
-		});
-	}
-
-	#[test]
-	fn every_kind_the_body_scan_index_reads_is_registered() {
-		assert_registered(SystemSurvey, include_str!("body_scans.rs"), |word| {
-			let mut after = survey();
-			after.apply(&payload(word), 2);
-			after != survey()
-		});
-		assert_registered(BodyScans, include_str!("body_scans.rs"), |word| {
-			let mut after = survey();
-			after.apply(&payload(word), 2);
-			after.scanned((2, 5))
-		});
+			.collect()
 	}
 
 	fn recognized_since(kind: &str) -> Option<u32> {
@@ -1053,79 +1048,20 @@ mod tests {
 	/// newly recognized kind can't be left out of the registry.
 	#[test]
 	fn every_recognized_kind_is_registered() {
-		let words: BTreeSet<&str> = [
+		let recognized: BTreeSet<&str> = [
 			include_str!("situation.rs"),
 			include_str!("materials/events.rs"),
 			include_str!("materials/neutral.rs"),
 		]
 		.into_iter()
-		.flat_map(|source| source.split('"'))
-		.filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
+		.flat_map(words)
+		.filter(|word| recognized_since(word).is_some())
 		.collect();
-		let recognized: BTreeSet<&str> = words
-			.into_iter()
-			.filter(|word| recognized_since(word).is_some())
-			.collect();
 		let registered: BTreeSet<&str> = JOURNAL_EVENTS
 			.iter()
 			.filter(|event| event.recognized_since.is_some())
 			.map(|event| event.kind)
 			.collect();
 		assert_eq!(recognized, registered);
-	}
-
-	#[test]
-	fn readers_are_the_ones_whose_state_changes() {
-		for event in JOURNAL_EVENTS {
-			let before = checkpoint(MATERIAL_SPEND_PARSER_VERSION);
-			let mut after = before.clone();
-			apply(&mut after, &payload(event.kind));
-			let mut routes = RouteJournal::default();
-			routes.apply(&payload(event.kind), 1);
-			let dead = after_death();
-			let mut ledger = dead.clone();
-			ledger.apply(&payload(event.kind), 2);
-			let mut fleet = ships();
-			fleet.apply(&payload(event.kind), 5);
-			let mut contracts = missions();
-			contracts.apply(&payload(event.kind), 2);
-			let mut scans = survey();
-			scans.apply(&payload(event.kind), 2);
-			let mut ranks = standing();
-			ranks.apply(&payload(event.kind), 2);
-			let mut joined = goals();
-			joined.apply(&payload(event.kind), 2);
-			let mut pledged = pledge();
-			pledged.apply(&payload(event.kind), 2);
-			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
-			for (reader, changed) in [
-				(
-					Location,
-					old["confirmed_location"] != new["confirmed_location"],
-				),
-				(
-					Materials,
-					old["inventory_evidence"] != new["inventory_evidence"],
-				),
-				(Exploration, old["exploration"] != new["exploration"]),
-				(BodyContext, old["body_context"] != new["body_context"]),
-				(Routes, routes.signals().next().is_some()),
-				(UnsoldData, ledger != dead),
-				(OwnedShips, fleet != ships()),
-				(Missions, contracts != missions()),
-				(BodyScans, scans.scanned((2, 5))),
-				(SystemSurvey, scans != survey()),
-				(Ranks, ranks != standing()),
-				(CommunityGoals, joined != goals()),
-				(Powerplay, pledged != pledge()),
-			] {
-				assert_eq!(
-					event.readers.contains(&reader),
-					changed,
-					"{} {reader:?}",
-					event.kind
-				);
-			}
-		}
 	}
 }

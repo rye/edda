@@ -41,8 +41,7 @@ fn app(scratch: &Scratch) -> App {
 	.enumerate()
 	{
 		let sequence = index as u64 + 1;
-		store.checkpoint.advance(
-			Some(&value),
+		store.journal.read(
 			&StoredRecord {
 				record: JournalRecord {
 					sequence,
@@ -54,7 +53,8 @@ fn app(scratch: &Scratch) -> App {
 				// Fix age status across both HTTP reads regardless of wall-clock rollover.
 				received_at_unix: u64::MAX,
 			},
-		);
+		)
+		.unwrap();
 		store.received_through = sequence;
 	}
 	with_store(store)

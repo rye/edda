@@ -1,5 +1,6 @@
 //! Private plotted route read model. Journal signals and sampled files retain
 //! independent provenance and can arrive in either order.
+use crate::read_models::Position;
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use edd_commander::route_journal::{RouteJournal, RouteSignal, RouteSignalKind};
 use edd_journal_protocol::{
@@ -267,9 +268,7 @@ pub(crate) fn view(
 	journal: &RouteJournal,
 	history: &RouteSnapshotHistory,
 	page: Option<&Page>,
-	processed: u64,
-	received: u64,
-	gap: bool,
+	position: Position,
 ) -> Value {
 	let (actions, mut matched) = actions(journal, history);
 	let mut routes: Vec<Route<'_>> = Vec::new();
@@ -316,9 +315,9 @@ pub(crate) fn view(
 		}
 	}
 	let coverage = json!({
-		"processed_through": processed.to_string(),
-		"received_through": received.to_string(),
-		"transport_gap": gap,
+		"processed_through": position.processed_through.to_string(),
+		"received_through": position.received_through.to_string(),
+		"transport_gap": position.transport_gap,
 		"history_truncated": journal.truncated() || history.truncated || routes.len() > HISTORY_LIMIT,
 	});
 	if let Some(page) = page {
@@ -349,6 +348,11 @@ pub(crate) fn view(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Everything up to a record was received and read.
+	fn at(sequence: u64) -> Position {
+		Position::at(sequence, sequence, false)
+	}
 	use sha2::{Digest, Sha256};
 
 	#[test]
@@ -388,7 +392,7 @@ mod tests {
 			journal.signals().count(),
 			edd_commander::route_journal::ROUTE_SIGNAL_LIMIT
 		);
-		let report = view(&journal, &history, None, 130, 130, false);
+		let report = view(&journal, &history, None, at(130));
 		assert_eq!(report["routes"].as_array().unwrap().len(), HISTORY_LIMIT);
 		assert_eq!(report["coverage"]["history_truncated"], true);
 		assert_eq!(report["routes"][0]["plot_sequence"], "130");
@@ -399,7 +403,7 @@ mod tests {
 			131,
 		);
 		let page = Page::default();
-		let current = view(&journal, &history, Some(&page), 131, 131, false);
+		let current = view(&journal, &history, Some(&page), at(131));
 		assert_eq!(current["status"], "unobserved");
 		assert!(current["route"]["waypoint_count"].is_null());
 	}
@@ -454,9 +458,7 @@ mod tests {
 			&journal,
 			&load(within.path(), "synthetic").unwrap(),
 			None,
-			1,
-			1,
-			false,
+			at(1),
 		);
 		assert_eq!(
 			routes(&report),
@@ -474,9 +476,7 @@ mod tests {
 			&journal,
 			&load(outside.path(), "synthetic").unwrap(),
 			None,
-			1,
-			1,
-			false,
+			at(1),
 		);
 		assert_eq!(
 			routes(&report),
@@ -527,9 +527,9 @@ mod tests {
 			),
 		];
 		for journal in [&forward, &backfilled] {
-			let report = view(journal, &history, None, 3, 3, false);
+			let report = view(journal, &history, None, at(3));
 			assert_eq!(routes(&report), expected);
-			let current = view(journal, &history, Some(&Page::default()), 3, 3, false);
+			let current = view(journal, &history, Some(&Page::default()), at(3));
 			assert_eq!(current["status"], "cleared");
 		}
 	}
@@ -540,7 +540,7 @@ mod tests {
 		file(root.path(), "2026-01-01T00:00:00Z", &[], 10);
 		let history = load(root.path(), "synthetic").unwrap();
 		let page = Page::default();
-		let report = view(&RouteJournal::default(), &history, Some(&page), 0, 0, false);
+		let report = view(&RouteJournal::default(), &history, Some(&page), at(0));
 		assert_eq!(report["status"], "cleared");
 		assert_eq!(
 			report["clear"],

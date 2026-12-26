@@ -1,4 +1,5 @@
 //! The private read of data that the commander holds and has not sold.
+use crate::read_models::Position;
 use edd_commander::unsold_data::{LIMITS, UnsoldData};
 use edd_domain::query::{UnsoldDataQuery as Query, UnsoldDataView as View};
 use serde::Serialize;
@@ -9,37 +10,17 @@ mod earnings;
 mod tests;
 
 /// `None` when the requested page size or earnings window is invalid.
-pub(crate) fn view(
-	data: &UnsoldData,
-	query: &Query,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-) -> Option<Value> {
+pub(crate) fn view(data: &UnsoldData, query: &Query, position: Position) -> Option<Value> {
 	let now_ms = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
 		.ok()
 		.and_then(|since| i64::try_from(since.as_millis()).ok())
 		.unwrap_or(i64::MAX);
-	view_at(
-		data,
-		query,
-		processed_through,
-		received_through,
-		gap,
-		now_ms,
-	)
+	view_at(data, query, position, now_ms)
 }
 
 /// [`view`] at a read time in Unix milliseconds.
-fn view_at(
-	data: &UnsoldData,
-	query: &Query,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-	now_ms: i64,
-) -> Option<Value> {
+fn view_at(data: &UnsoldData, query: &Query, position: Position, now_ms: i64) -> Option<Value> {
 	let limit = query.rows()?;
 	let window = query.earnings_window().ok()?;
 	let exploration = data.exploration();
@@ -68,11 +49,11 @@ fn view_at(
 		},
 		"page": page(data, query, limit),
 		"coverage": {
-			"processed_through": processed_through.to_string(),
-			"received_through": received_through.to_string(),
-			"transport_gap": gap,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
 			"truncated": omissions.truncated(),
-			"holdings_may_be_overstated": gap || data.may_overstate(),
+			"holdings_may_be_overstated": position.transport_gap || data.may_overstate(),
 			"omitted": omissions,
 		},
 		"limits": {
@@ -92,13 +73,7 @@ fn view_at(
 	if let (Some(window), Some(fields)) = (window, view.as_object_mut()) {
 		fields.insert(
 			"realized_earnings".to_owned(),
-			earnings::realized(
-				data,
-				&window,
-				gap,
-				processed_through < received_through,
-				now_ms,
-			),
+			earnings::realized(data, &window, position, now_ms),
 		);
 	}
 	Some(view)

@@ -3,6 +3,7 @@
 //!
 //! Nothing of it is written to the public galaxy tables, and only the station
 //! IDs of verified brokers reach a galaxy query, as bound parameters.
+use crate::read_models::Position;
 use edd_commander::technology_brokers::{Broker, BrokerKind, LIMITS, TechnologyBrokers};
 use edd_galaxy_search::{
 	BrokerEvidence, BrokerReports, BrokerSource, BrokerType, MAX_BROKER_STATIONS, ObservedUnlock,
@@ -39,12 +40,7 @@ fn station(broker: &Broker) -> StationBroker {
 }
 
 /// The reports, for a station search, with how far they go.
-pub(crate) fn reports(
-	data: &TechnologyBrokers,
-	processed: u64,
-	received: u64,
-	gap: bool,
-) -> BrokerReports {
+pub(crate) fn reports(data: &TechnologyBrokers, position: Position) -> BrokerReports {
 	let known = data.brokers().len();
 	let stations: BTreeMap<_, _> = data
 		.brokers()
@@ -60,10 +56,10 @@ pub(crate) fn reports(
 		coverage: json!({
 			"source": "this commander's TechnologyBroker journal events since the last reset",
 			"stations": known,
-			"processed_through": processed.to_string(),
-			"received_through": received.to_string(),
-			"transport_gap": gap,
-			"reports_may_be_missing": gap || data.reports_may_be_missing() || out_of_range > 0,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
+			"reports_may_be_missing": position.transport_gap || data.reports_may_be_missing() || out_of_range > 0,
 			"omitted": omitted,
 			"limits": {
 				"stations": limits.stations,
@@ -81,6 +77,15 @@ mod tests {
 	use serde_json::Value;
 
 	const MAX_EVENT_ITEMS: usize = 32;
+
+	fn read(
+		brokers: &TechnologyBrokers,
+		processed: u64,
+		received: u64,
+		gap: bool,
+	) -> BrokerReports {
+		reports(brokers, Position::at(processed, received, gap))
+	}
 
 	fn event(kind: &str, market: u64, time: &str, items: &[&str]) -> Value {
 		let items: Vec<_> = items
@@ -119,7 +124,7 @@ mod tests {
 				json!({"event": "Docked", "MarketID": 9}),
 			],
 		);
-		let reports = reports(&brokers, 4, 4, false);
+		let reports = read(&brokers, 4, 4, false);
 		let now = "2026-06-01T00:00:00Z".parse().unwrap();
 		assert_eq!(reports.verified(BrokerType::Guardian, now, None), [4]);
 		assert_eq!(reports.verified(BrokerType::Human, now, None), [1]);
@@ -157,7 +162,7 @@ mod tests {
 				no_time,
 			],
 		);
-		let reports = reports(&brokers, 3, 3, false);
+		let reports = read(&brokers, 3, 3, false);
 		assert!(reports.stations.is_empty());
 		assert_eq!(reports.coverage["omitted"]["invalid_events"], 2);
 		assert_eq!(reports.coverage["omitted"]["unrecognized_broker_types"], 1);
@@ -174,18 +179,18 @@ mod tests {
 				json!({"event": "NewCommander", "Name": "Synthetic"}),
 			],
 		);
-		assert!(reports(&brokers, 2, 2, false).stations.is_empty());
+		assert!(read(&brokers, 2, 2, false).stations.is_empty());
 		assert_eq!(
 			brokers,
 			TechnologyBrokers::default(),
 			"nothing of the old commander"
 		);
 		brokers.apply(&event("guardian", 4, "2026-05-10T00:00:00Z", &[]), 3);
-		let gap = reports(&brokers, 3, 5, true);
+		let gap = read(&brokers, 3, 5, true);
 		assert_eq!(gap.coverage["transport_gap"], true);
 		assert_eq!(gap.coverage["reports_may_be_missing"], true);
 		brokers.unreadable_line(6);
-		let unreadable = reports(&brokers, 6, 6, false);
+		let unreadable = read(&brokers, 6, 6, false);
 		assert_eq!(unreadable.coverage["reports_may_be_missing"], true);
 		assert_eq!(unreadable.coverage["omitted"]["unreadable_lines"], 1);
 	}
@@ -206,7 +211,7 @@ mod tests {
 		);
 		events.push(event("human", u64::MAX, time, &[]));
 		apply(&mut brokers, &events);
-		let reports = reports(&brokers, 1, 1, false);
+		let reports = read(&brokers, 1, 1, false);
 		assert_eq!(reports.stations.len(), LIMITS.stations);
 		assert_eq!(reports.stations[&1].evidence.len(), LIMITS.reports);
 		assert_eq!(reports.stations[&1].observed_unlocks.len(), LIMITS.unlocks);
@@ -229,7 +234,7 @@ mod tests {
 		let mut events = vec![event("guardian", 1, "2025-01-01T00:00:00Z", &[])];
 		events.extend((0..LIMITS.reports).map(|_| event("human", 1, "2026-05-01T00:00:00Z", &[])));
 		apply(&mut brokers, &events);
-		let reports = reports(&brokers, 17, 17, false);
+		let reports = read(&brokers, 17, 17, false);
 		let station = &reports.stations[&1];
 		assert!(
 			station
@@ -246,7 +251,7 @@ mod tests {
 	fn market_ids_beyond_station_ids_are_counted() {
 		let mut brokers = TechnologyBrokers::default();
 		brokers.apply(&event("guardian", u64::MAX, "2026-05-10T00:00:00Z", &[]), 1);
-		let reports = reports(&brokers, 1, 1, false);
+		let reports = read(&brokers, 1, 1, false);
 		assert!(reports.stations.is_empty());
 		assert_eq!(reports.coverage["omitted"]["market_ids_out_of_range"], 1);
 		assert_eq!(reports.coverage["reports_may_be_missing"], true);

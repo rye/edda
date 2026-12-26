@@ -350,6 +350,9 @@ async fn corrected_parser_rebuilds_inactive_state_and_rotates_only_reviewed_auth
 	f.cluster.assert_storage_bound()?;
 	Ok(())
 }
+/// Names the sessions of the worker processes that a test kills.
+const CRASH_WORKER: &str = "edd-crash-worker";
+
 #[tokio::test]
 #[ignore = "owned subprocess worker for32 durable crash windows"]
 async fn parser_upgrade_crash_worker() -> Result<()> {
@@ -365,6 +368,7 @@ async fn parser_upgrade_crash_worker() -> Result<()> {
 		.password("")
 		.database(&std::env::var("EDDINGTON_UPGRADE_DATABASE")?)
 		.ssl_mode(PgSslMode::Disable)
+		.application_name(CRASH_WORKER)
 		.options([
 			("search_path", "pg_catalog,public"),
 			("statement_timeout", "5000"),
@@ -432,6 +436,7 @@ async fn parser_upgrade_recovers_each_real_process_exit_with_the_same_reviewed_t
 			"worker failed before {stage:?}: {}",
 			String::from_utf8_lossy(&output.stderr)
 		);
+		f.database.wait_until_gone(CRASH_WORKER).await?;
 		if stage == ParserUpgradeStage::IntentCleared {
 			ensure!(!f.root.join(".commander-upgrade-intent").exists());
 		} else {

@@ -274,10 +274,20 @@ const READER_REPORTS: [&str; 3] = [
 	"/v1/dashboard/galaxy/write-timing",
 ];
 
+/// Reports about the installation. A new feed beside them is one too, unless it is named here.
+fn is_operational(path: &str) -> bool {
+	path == "/v1/dashboard/database"
+		|| path == "/v1/dashboard/eddn"
+		|| path.starts_with("/v1/dashboard/eddn/")
+		|| (path.starts_with("/v1/dashboard/galaxy/") && path != galaxy::DENSITY)
+}
+
 /// What a request does. Searches have a body, so they are sent with POST, but only read.
 fn needs(method: &Method, path: &str) -> (Operation, Resource) {
 	if path == "/v1/dashboard/maintenance" {
 		(Operation::Change, Resource::Maintenance)
+	} else if is_operational(path) {
+		(Operation::Read, Resource::Maintenance)
 	} else if matches!(*method, Method::GET | Method::HEAD)
 		|| path.starts_with("/v1/dashboard/search/")
 	{

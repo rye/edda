@@ -594,7 +594,7 @@ async fn fill_at(
 			crate::budget::Monitor::load(root)?
 				.check(&mut connection)
 				.await?;
-			maintenance::artifact_status(url, fence, &artifact, "downloading", None).await
+			maintenance::artifact_status(url, fence, &artifact, "downloading", None, None).await
 		})
 		.await?;
 		let slot = cache.join(&id);
@@ -612,7 +612,8 @@ async fn fill_at(
 				// The next pass goes on with this download.
 				return Ok(());
 			}
-			let status = maintenance::artifact_status(url, fence, &artifact, "importing", None);
+			let status =
+				maintenance::artifact_status(url, fence, &artifact, "importing", None, None);
 			unless_stopped(shutdown.as_mut(), status).await?;
 		}
 		let (interrupted, outcome) = import_with_shutdown(

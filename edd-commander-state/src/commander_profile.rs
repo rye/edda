@@ -9,13 +9,15 @@
 //! This state never keeps the player ID in these events. The stored journal has it.
 #[cfg(test)]
 mod tests;
+mod totals;
+pub use totals::{Statistics, Total, Totals};
 
 use crate::Source;
 use crate::event::starts_over;
 use crate::fields::{credits, label};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
 
 /// Counts since the last commander reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -24,6 +26,8 @@ pub struct Omissions {
 	pub invalid_events: u64,
 	/// Journal lines that could not be read as an event.
 	pub unreadable_lines: u64,
+	/// Game starts dropped to stay within the bound.
+	pub starts_dropped: u64,
 }
 
 /// The credits in the last `LoadGame`.
@@ -34,269 +38,21 @@ pub struct Credits {
 	pub loan: Option<u64>,
 }
 
-/// One lifetime total.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum Total {
-	Whole(u64),
-	/// An amount with a fraction. The game writes some credits this way, such as
-	/// `Bounty_Hunting_Profit`.
-	Decimal(f64),
-}
+/// Game starts kept for [`Profile::starts`]. The oldest is dropped.
+pub const MAX_STARTS: usize = 10_000;
 
-/// How a total is written in `Statistics`.
-#[derive(Clone, Copy, Debug)]
-enum Kind {
-	/// How many, or whole seconds. A fraction is unusable.
-	Count,
-	/// Credits or a distance. The journal documentation doesn't say which of
-	/// them can have a fraction, so each can.
-	Amount,
-}
-use Kind::{Amount, Count};
-
-/// A total: its name here, its section and name in `Statistics`, and its kind.
-type Field = (&'static str, &'static str, &'static str, Kind);
-
-/// The totals that are read, by the section they are answered in.
-const TOTALS: &[(&str, &[Field])] = &[
-	(
-		"wealth",
-		&[
-			("current_wealth", "Bank_Account", "Current_Wealth", Amount),
-			("spent_on_ships", "Bank_Account", "Spent_On_Ships", Amount),
-			(
-				"spent_on_outfitting",
-				"Bank_Account",
-				"Spent_On_Outfitting",
-				Amount,
-			),
-			(
-				"spent_on_insurance",
-				"Bank_Account",
-				"Spent_On_Insurance",
-				Amount,
-			),
-			(
-				"insurance_claims",
-				"Bank_Account",
-				"Insurance_Claims",
-				Count,
-			),
-			(
-				"owned_ship_count",
-				"Bank_Account",
-				"Owned_Ship_Count",
-				Count,
-			),
-		],
-	),
-	(
-		"exploration",
-		&[
-			("systems_visited", "Exploration", "Systems_Visited", Count),
-			(
-				"exploration_profits",
-				"Exploration",
-				"Exploration_Profits",
-				Amount,
-			),
-			(
-				"planets_scanned_to_level_2",
-				"Exploration",
-				"Planets_Scanned_To_Level_2",
-				Count,
-			),
-			(
-				"planets_scanned_to_level_3",
-				"Exploration",
-				"Planets_Scanned_To_Level_3",
-				Count,
-			),
-			("efficient_scans", "Exploration", "Efficient_Scans", Count),
-			("highest_payout", "Exploration", "Highest_Payout", Amount),
-			(
-				"hyperspace_distance_ly",
-				"Exploration",
-				"Total_Hyperspace_Distance",
-				Amount,
-			),
-			(
-				"hyperspace_jumps",
-				"Exploration",
-				"Total_Hyperspace_Jumps",
-				Count,
-			),
-			(
-				"greatest_distance_from_start_ly",
-				"Exploration",
-				"Greatest_Distance_From_Start",
-				Amount,
-			),
-			("planet_footfalls", "Exploration", "Planet_Footfalls", Count),
-			("first_footfalls", "Exploration", "First_Footfalls", Count),
-		],
-	),
-	(
-		"trade",
-		&[
-			(
-				"markets_traded_with",
-				"Trading",
-				"Markets_Traded_With",
-				Count,
-			),
-			("market_profits", "Trading", "Market_Profits", Amount),
-			("resources_traded", "Trading", "Resources_Traded", Count),
-			("average_profit", "Trading", "Average_Profit", Amount),
-			(
-				"highest_single_transaction",
-				"Trading",
-				"Highest_Single_Transaction",
-				Amount,
-			),
-		],
-	),
-	(
-		"mining",
-		&[
-			("mining_profits", "Mining", "Mining_Profits", Amount),
-			("quantity_mined", "Mining", "Quantity_Mined", Count),
-			(
-				"materials_collected",
-				"Mining",
-				"Materials_Collected",
-				Count,
-			),
-		],
-	),
-	(
-		"combat",
-		&[
-			("bounties_claimed", "Combat", "Bounties_Claimed", Count),
-			(
-				"bounty_hunting_profit",
-				"Combat",
-				"Bounty_Hunting_Profit",
-				Amount,
-			),
-			("combat_bonds", "Combat", "Combat_Bonds", Count),
-			(
-				"combat_bond_profits",
-				"Combat",
-				"Combat_Bond_Profits",
-				Amount,
-			),
-			("assassinations", "Combat", "Assassinations", Count),
-			(
-				"assassination_profits",
-				"Combat",
-				"Assassination_Profits",
-				Amount,
-			),
-			(
-				"highest_single_reward",
-				"Combat",
-				"Highest_Single_Reward",
-				Amount,
-			),
-			("skimmers_killed", "Combat", "Skimmers_Killed", Count),
-		],
-	),
-	(
-		"exobiology",
-		&[
-			(
-				"organic_genus_encountered",
-				"Exobiology",
-				"Organic_Genus_Encountered",
-				Count,
-			),
-			(
-				"organic_species_encountered",
-				"Exobiology",
-				"Organic_Species_Encountered",
-				Count,
-			),
-			(
-				"organic_variant_encountered",
-				"Exobiology",
-				"Organic_Variant_Encountered",
-				Count,
-			),
-			("organic_data", "Exobiology", "Organic_Data", Count),
-			(
-				"organic_data_profits",
-				"Exobiology",
-				"Organic_Data_Profits",
-				Amount,
-			),
-			("first_logged", "Exobiology", "First_Logged", Count),
-			(
-				"first_logged_profits",
-				"Exobiology",
-				"First_Logged_Profits",
-				Amount,
-			),
-			("organic_systems", "Exobiology", "Organic_Systems", Count),
-			("organic_planets", "Exobiology", "Organic_Planets", Count),
-		],
-	),
-	(
-		"time",
-		&[("played_seconds", "Exploration", "Time_Played", Count)],
-	),
-];
-
-/// Totals by section and name. Every total that is read is there; `None` is
-/// unknown, never zero.
-pub type Totals = BTreeMap<&'static str, BTreeMap<&'static str, Option<Total>>>;
-
-/// What one `Statistics` says.
+/// What one game start said about money. A `Statistics` without a `LoadGame` of its
+/// own is one too. `None` is unknown, never zero.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Statistics {
-	pub totals: Totals,
-	/// Totals, as `section.name`, whose value was there but unusable. They are
-	/// `None`.
-	pub unreadable: Vec<String>,
-}
-
-impl Statistics {
-	/// `None` when the event gives none of the totals.
-	fn read(event: &Value) -> Option<Self> {
-		let mut totals = Totals::new();
-		let mut unreadable = Vec::new();
-		let mut known = false;
-		for (section, fields) in TOTALS {
-			let mut row = BTreeMap::new();
-			for (name, game_section, game_name, kind) in *fields {
-				let value = &event[game_section][game_name];
-				let total = kind.read(value);
-				if total.is_none() && !value.is_null() {
-					unreadable.push(format!("{section}.{name}"));
-				}
-				known |= total.is_some();
-				row.insert(*name, total);
-			}
-			totals.insert(section, row);
-		}
-		known.then_some(Self { totals, unreadable })
-	}
-}
-
-impl Kind {
-	fn read(self, value: &Value) -> Option<Total> {
-		let whole = credits(value).map(Total::Whole);
-		match self {
-			Count => whole,
-			Amount => whole.or_else(|| {
-				value
-					.as_f64()
-					.filter(|total| total.is_finite() && *total >= 0.0)
-					.map(Total::Decimal)
-			}),
-		}
-	}
+pub struct GameStart {
+	pub credits: Option<u64>,
+	pub loan: Option<u64>,
+	/// The `LoadGame` that gave `credits` and `loan`.
+	pub credits_source: Option<Source>,
+	/// `Current_Wealth`: what the game counts as everything the commander owns.
+	pub current_wealth: Option<Total>,
+	/// The `Statistics` that followed.
+	pub wealth_source: Option<Source>,
 }
 
 /// The latest value of one fact, and the event that stated it.
@@ -312,6 +68,10 @@ pub struct Profile {
 	/// The optional fields of the last `LoadGame` whose value was unusable.
 	unreadable_fields: Vec<&'static str>,
 	statistics: Stated<Statistics>,
+	/// Oldest first.
+	starts: VecDeque<GameStart>,
+	/// Those of another name were dropped. This commander may have had some before.
+	starts_cleared: bool,
 	/// The latest record that may have held a fact which is missing here.
 	missed: Option<u64>,
 	omissions: Omissions,
@@ -329,6 +89,7 @@ impl Profile {
 			"Commander" => self.identify(event, source()),
 			"LoadGame" => self.load(event, &source()),
 			"Statistics" => Statistics::read(event).map(|statistics| {
+				self.count_wealth(statistics.current_wealth(), source());
 				self.statistics = Some((statistics, source()));
 			}),
 			kind if starts_over(kind) => {
@@ -370,7 +131,48 @@ impl Profile {
 			.map(|(key, _)| key)
 			.collect();
 		self.mode = Some((mode, source.clone()));
+		self.start(GameStart {
+			credits: Some(balance),
+			loan,
+			credits_source: Some(source.clone()),
+			current_wealth: None,
+			wealth_source: None,
+		});
 		Some(())
+	}
+
+	fn start(&mut self, start: GameStart) {
+		if self.starts.len() == MAX_STARTS {
+			self.starts.pop_front();
+			self.omissions.starts_dropped += 1;
+		}
+		self.starts.push_back(start);
+	}
+
+	/// The wealth belongs to the last `LoadGame`, unless that has one already or
+	/// a later `LoadGame` may have been missed.
+	fn count_wealth(&mut self, wealth: Option<Total>, source: Source) {
+		if wealth.is_none() {
+			return;
+		}
+		let missed = self.missed;
+		let open = self.starts.back_mut().filter(|start| {
+			let loaded = start.credits_source.as_ref();
+			start.wealth_source.is_none()
+				&& loaded.is_some_and(|loaded| missed < Some(loaded.evidence.sequence))
+		});
+		if let Some(start) = open {
+			start.current_wealth = wealth;
+			start.wealth_source = Some(source);
+		} else {
+			self.start(GameStart {
+				credits: None,
+				loan: None,
+				credits_source: None,
+				current_wealth: wealth,
+				wealth_source: Some(source),
+			});
+		}
 	}
 
 	/// Another name can be another commander, so what was known of the last one
@@ -384,6 +186,8 @@ impl Profile {
 			self.mode = None;
 			self.unreadable_fields.clear();
 			self.statistics = None;
+			self.starts.clear();
+			self.starts_cleared = true;
 		}
 		self.name = Some((name, source));
 	}
@@ -435,6 +239,17 @@ impl Profile {
 	#[must_use]
 	pub fn statistics_source(&self) -> Option<&Source> {
 		source(&self.statistics)
+	}
+
+	/// The credits and wealth at each game start, the latest first.
+	pub fn starts(&self) -> impl ExactSizeIterator<Item = &GameStart> {
+		self.starts.iter().rev()
+	}
+
+	/// Whether a game start may be missing between or after the known ones.
+	#[must_use]
+	pub fn may_miss_starts(&self) -> bool {
+		self.starts_cleared || self.missed.is_some()
 	}
 
 	/// Whether the name may be missing or wrong: nothing gave it, or something

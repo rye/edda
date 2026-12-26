@@ -9,7 +9,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
-import { FeedHttpError, forCommander, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
+import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, minDistance, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
@@ -65,9 +65,8 @@ export function ExplorerRoute() {
 	const explorer = useExplorerFeed(credentials);
 	// The coverage snapshot is only the stand-in for tiles. It is megabytes of JSON, and reading it every few
 	// seconds stalls the map for tens of milliseconds, so it is polled only while no tile generation is published.
-	// Only administrators may read it.
-	const coverage = useFeed<CoverageFeed>("coverage", credentials, credentials.canMaintain !== false
-		&& (explorer.feed ? explorer.feed.status !== "available" : explorer.failed));
+	// People who are not administrators get only the map that is in it.
+	const coverage = useFeed<CoverageFeed>(mapFeed(credentials), credentials, explorer.feed ? explorer.feed.status !== "available" : explorer.failed);
 	return <Explorer coverage={coverage.data} explorer={explorer} credentials={credentials} />;
 }
 
@@ -986,7 +985,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	</section>;
 }
 
-/** `mayRead` says whether this person may read the coverage snapshot, which stands in for the tiles. */
+/** `mayRead` says whether this person may read the coverage snapshot, or only the density map in it. Either stands in for the tiles. */
 function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, mayRead: boolean, choice?: SnapshotChoice) {
 	const grid = choice && `the ${choice.kind} snapshot's ${number(choice.layer.cellLy, 0)} ly ${choice.grid === "galaxy" ? "galaxy" : "detail"} grid`;
 	if (source.kind === "tiles") {
@@ -997,7 +996,7 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 			notice: undefined,
 		};
 	}
-	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : mayRead ? " No coverage snapshot grid is available yet." : "";
+	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : mayRead ? " No coverage snapshot grid is available yet." : " No density map is available yet.";
 	const reason = explorer.failed ? "Explorer feed unavailable." : ({
 		not_built: "Map tiles are not built yet.",
 		migration_required: "Explorer tile tables are not installed.",

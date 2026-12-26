@@ -10,6 +10,10 @@ fn coverage(until: &str) -> Value {
 	json!({"chain":{"covered_until":until}})
 }
 
+const fn ended(name: &'static str) -> Outcome {
+	Outcome { name, reason: None }
+}
+
 /// A scheduled pass that found every kind of trouble.
 fn troubled(error: &str) -> Value {
 	json!({
@@ -27,7 +31,7 @@ fn troubled(error: &str) -> Value {
 #[test]
 fn a_check_without_progress_keeps_every_scheduled_finding() {
 	let scheduled = troubled("month: HTTP 503");
-	let unchanged = json!({"at":"now","result":"no newer snapshot","spansh_coverage":{}});
+	let unchanged = json!({"at":"now","result":ALREADY_IMPORTED,"spansh_coverage":{}});
 	let failed = json!({"at":"now","error":"day: HTTP 404","broken_chain":null,"retirements":[]});
 	let error = super::super::cycle_error(&scheduled);
 	for (outcome, report) in [
@@ -35,7 +39,13 @@ fn a_check_without_progress_keeps_every_scheduled_finding() {
 		("failed", &failed),
 		("interrupted", &failed),
 	] {
-		let mut state = merge(&scheduled, "day", outcome, report.clone(), coverage(BEFORE));
+		let mut state = merge(
+			&scheduled,
+			"day",
+			ended(outcome),
+			report.clone(),
+			coverage(BEFORE),
+		);
 		assert_eq!(super::super::cycle_error(&state), error, "{outcome}");
 		let mut chain = coverage(BEFORE);
 		super::super::keep_broken_chain(&mut chain, &state);
@@ -60,8 +70,13 @@ fn a_check_without_progress_keeps_every_scheduled_finding() {
 fn a_manual_failure_is_not_a_failure_of_the_schedule() {
 	let scheduled = json!({"at":"then","result":"no newer snapshot"});
 	let report = json!({"at":"now","error":"week: HTTP 404"});
-	let state = merge(&scheduled, "week", "failed", report, coverage(BEFORE));
+	let gap = Outcome {
+		name: "failed",
+		reason: Some(Reason::Gap),
+	};
+	let state = merge(&scheduled, "week", gap, report, coverage(BEFORE));
 	assert_eq!(super::super::cycle_error(&state), None);
+	assert_eq!(state["manual_request"]["reason"], "gap");
 	assert_eq!(state["result"], "no newer snapshot");
 	assert_eq!(state["manual_request"]["error"], "week: HTTP 404");
 }
@@ -78,7 +93,7 @@ fn new_coverage_ends_the_break_but_not_other_errors() {
 		let state = merge(
 			&scheduled,
 			"week",
-			"completed",
+			ended("completed"),
 			report.clone(),
 			coverage(AFTER),
 		);
@@ -92,11 +107,40 @@ fn new_coverage_ends_the_break_but_not_other_errors() {
 
 #[test]
 fn an_outcome_names_what_the_pass_did() {
-	let skipped = json!({"result": "no newer snapshot"});
-	assert_eq!(outcome(false, false, &skipped), "unchanged");
-	assert_eq!(outcome(false, false, &json!({"kind":"week"})), "completed");
-	assert_eq!(outcome(false, true, &skipped), "failed");
-	assert_eq!(outcome(true, true, &skipped), "interrupted");
+	let skipped = json!({"result": ALREADY_IMPORTED});
+	let elsewhere = json!({"kind":"week","merged_elsewhere":true});
+	let imported = json!({"kind":"week","merged_elsewhere":false});
+	let error = anyhow::anyhow!("week: HTTP 404");
+	assert_eq!(outcome(false, None, &skipped), ended("unchanged"));
+	assert_eq!(outcome(false, None, &elsewhere), ended("unchanged"));
+	assert_eq!(outcome(false, None, &imported), ended("completed"));
+	assert_eq!(outcome(false, Some(&error), &skipped).name, "failed");
+	assert_eq!(outcome(true, Some(&error), &skipped), ended("interrupted"));
+}
+
+#[test]
+fn a_failure_is_told_apart_by_a_code() {
+	let http = || anyhow::anyhow!("HTTP 404 of https://user@host.invalid/week.gz");
+	for (error, code) in [
+		(Reason::Gap.into(), "gap"),
+		(http().context(Reason::CheckFailed), "check_failed"),
+		(
+			http().context("probe").context(Reason::DownloadFailed),
+			"download_failed",
+		),
+		(
+			anyhow::Error::from(NoRoom("disk reserve reached")).context(Reason::DownloadFailed),
+			"no_space",
+		),
+		(
+			anyhow::anyhow!("RESOURCE STOP: /private has 1 free bytes"),
+			"no_space",
+		),
+		(http(), "import_failed"),
+	] {
+		let reason = outcome(false, Some(&error), &Value::Null).reason;
+		assert_eq!(reason.map(Reason::code), Some(code), "{error:#}");
+	}
 }
 
 enum Step {
@@ -145,8 +189,10 @@ impl Table for Script {
 		self.play("take".into()).await
 	}
 
-	async fn finish(&mut self, tier: &str, outcome: &str) -> Result<()> {
-		self.play(format!("{tier} {outcome}")).await.map(|_| ())
+	async fn finish(&mut self, tier: &str, outcome: Outcome) -> Result<()> {
+		self.play(format!("{tier} {}", outcome.name))
+			.await
+			.map(|_| ())
 	}
 
 	fn disconnect(&mut self) {
@@ -229,7 +275,7 @@ async fn an_outcome_is_recorded_before_the_next_claim() -> Result<()> {
 		Step::Nothing,
 		Step::Day,
 	]);
-	requests.finish("week".into(), "completed").await?;
+	requests.finish("week".into(), ended("completed")).await?;
 	assert_eq!(requests.wait(in_minutes(10)).await?.as_deref(), Some("day"));
 	assert_eq!(
 		requests.table.calls,
@@ -253,7 +299,9 @@ async fn a_lost_lease_ends_maintenance() {
 		.wait(in_minutes(10))
 		.await;
 	assert!(taking.unwrap_err().is::<Fenced>());
-	let finishing = script([Step::Lost]).finish("day".into(), "failed").await;
+	let finishing = script([Step::Lost])
+		.finish("day".into(), ended("failed"))
+		.await;
 	assert!(finishing.unwrap_err().is::<Fenced>());
 	let starting = script([Step::Nothing, Step::Lost]).start().await;
 	assert!(starting.unwrap_err().is::<Fenced>());
@@ -276,7 +324,7 @@ async fn a_table_that_appears_later_is_used() -> Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_new_holder_first_ends_dead_requests_and_goes_on_without() -> Result<()> {
+async fn a_new_holder_first_settles_dead_requests_and_goes_on_without() -> Result<()> {
 	for (steps, calls) in [
 		(vec![], vec!["available", "interrupt"]),
 		(vec![Step::Fail], vec!["available", "disconnect"]),

@@ -15,6 +15,27 @@ use std::{
 	sync::{Arc, Mutex},
 };
 
+mod holds;
+#[cfg(test)]
+pub(crate) use holds::tests::views as hold_views;
+
+/// The companion files of one commander.
+#[derive(Clone)]
+pub(crate) struct Companion {
+	/// For the API's own reader.
+	pub(crate) routes: Router,
+	files: Files,
+}
+
+impl Companion {
+	/// The reads that the dashboard has too, for its own reader.
+	pub(crate) fn dashboard(&self, reader: crate::Credential) -> Router {
+		let mut files = self.files.clone();
+		files.credentials.reader = reader;
+		holds::router("/v1/dashboard/commander", files)
+	}
+}
+
 #[derive(Clone)]
 struct Files {
 	root: Arc<PathBuf>,
@@ -27,7 +48,7 @@ struct Files {
 
 #[cfg(test)]
 pub(crate) fn router(root: PathBuf, app: &App) -> anyhow::Result<Router> {
-	routes(root, app, None)
+	Ok(routes(root, app, None)?.routes)
 }
 
 /// The companion routes. `galaxy` is the read-only galaxy database, which only an
@@ -36,7 +57,7 @@ pub(crate) fn routes(
 	root: PathBuf,
 	app: &App,
 	galaxy: Option<crate::database::GalaxyReader>,
-) -> anyhow::Result<Router> {
+) -> anyhow::Result<Companion> {
 	let files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
 	let haul = Router::new()
 		.route("/v1/commander/construction/haul", get(suggest_haul))
@@ -48,7 +69,10 @@ pub(crate) fn routes(
 		.route("/v1/commander/routes/current", get(current_route))
 		.layer(axum::middleware::map_response(no_store))
 		.with_state((app.clone(), files.clone(), galaxy));
-	Ok(file_routes(files).merge(haul))
+	let routes = file_routes(files.clone())
+		.merge(holds::router("/v1/commander", files.clone()))
+		.merge(haul);
+	Ok(Companion { routes, files })
 }
 
 fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> anyhow::Result<Files> {

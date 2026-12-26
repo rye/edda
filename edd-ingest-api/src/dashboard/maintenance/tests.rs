@@ -194,7 +194,43 @@ async fn a_request_needs_a_worker_with_a_current_lease() -> anyhow::Result<()> {
 		.await?;
 	let feed = database.feed(Feed::Progress).await?;
 	assert_eq!(feed["spansh_worker_ready"], true);
-	assert!(database.request_spansh("day").await?);
+	// A reader with access to every status field still cannot enqueue a request.
+	sqlx::raw_sql(
+		"CREATE ROLE sync_dashboard LOGIN;
+		GRANT USAGE ON SCHEMA edda_galaxy TO sync_dashboard;
+		GRANT SELECT ON edda_galaxy.import_progress, edda_galaxy.maintenance_status,
+			edda_galaxy.spansh_request TO sync_dashboard;
+		GRANT SELECT (holder, expires_at) ON edda_galaxy.maintenance_lease TO sync_dashboard;",
+	)
+	.execute(&mut db)
+	.await?;
+	let reader_pool =
+		sqlx::PgPool::connect_with(cluster_database.options().username("sync_dashboard")).await?;
+	let reader = DashboardDatabase::from(reader_pool.clone());
+	let feed = reader.feed(Feed::Progress).await?;
+	assert!(feed.get("maintenance").is_some());
+	assert!(feed.get("spansh_requests").is_none());
+	assert!(!reader.request_spansh("day").await?);
+	sqlx::query("GRANT UPDATE (requested_at) ON edda_galaxy.spansh_request TO sync_dashboard")
+		.execute(&mut db)
+		.await?;
+	assert_eq!(
+		reader.feed(Feed::Progress).await?["spansh_worker_ready"],
+		true
+	);
+	assert!(reader.request_spansh("day").await?);
+	sqlx::query("REVOKE UPDATE (requested_at) ON edda_galaxy.spansh_request FROM sync_dashboard")
+		.execute(&mut db)
+		.await?;
+	assert!(!reader.request_spansh("week").await?);
+	assert!(
+		reader
+			.feed(Feed::Progress)
+			.await?
+			.get("spansh_requests")
+			.is_none()
+	);
+	reader_pool.close().await;
 	assert!(!database.request_spansh("day").await?, "duplicate request");
 	assert!(database.request_spansh("week").await?);
 	assert!(!database.request_spansh("month").await?);

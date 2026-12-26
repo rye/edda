@@ -26,6 +26,8 @@ pub enum Failure {
 	/// The mail server did not accept a message.
 	MailFailed,
 	LastPasskey,
+	/// Administrators can't lock themselves out.
+	OwnAccount,
 	AlreadyRegistered,
 	/// The code of a collector is wrong, too old or already answered.
 	CodeInvalid,
@@ -52,6 +54,7 @@ impl Failure {
 			Self::MailOff => (StatusCode::CONFLICT, "mail_off"),
 			Self::MailFailed => (StatusCode::BAD_GATEWAY, "mail_failed"),
 			Self::LastPasskey => (StatusCode::CONFLICT, "last_passkey"),
+			Self::OwnAccount => (StatusCode::CONFLICT, "own_account"),
 			Self::AlreadyRegistered => (StatusCode::CONFLICT, "already_registered"),
 			Self::CodeInvalid => (StatusCode::NOT_FOUND, "code_invalid"),
 			Self::CollectorRefused => (StatusCode::UNAUTHORIZED, "collector_refused"),

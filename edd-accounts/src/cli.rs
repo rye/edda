@@ -1,30 +1,34 @@
 //! `eddington accounts`: setup, and access when nobody can sign in.
 use crate::{
 	config::Config,
-	database::{Connection, install, operator},
+	database::{Connection, PersonChange, install, operator},
 	secret::{Token, link_url},
 };
 use anyhow::{Context, Result, bail, ensure};
 use edd_config::ConnectionSources;
-use std::{ffi::OsString, path::Path};
+use std::{ffi::OsString, path::Path, process::Command};
 
 const USAGE: &str = "\
 usage: eddington accounts [--config PATH] <command>
 
-  install                        create or update the accounts schema, and let the
-                                 API's login use it
+  install [--login NAME]         create or update the accounts schema, and let the
+                                 API's login use it. Needs DATABASE_URL, for the
+                                 login that owns the database
   add <email> <name> [--admin]   create an account and print its enrollment link
   link <email>                   print a new enrollment link, which replaces an
                                  unused one. Using it ends the account's sessions
   list                           show the accounts
   disable <email>                refuse sign-in and end the account's sessions
   enable <email>                 allow sign-in again
+  make-admin <email>             let the account manage everything
+  remove-admin <email>           make it an ordinary account again
   sign-out <email>               end the account's sessions
   history                        show the latest changes to accounts
 
-It reads [edd-ingest-api.accounts] from the shared configuration, and connects
-with DATABASE_URL, as the owner of the accounts schema. An enrollment link works
-once, for one day. Whoever has it can sign in, so send it privately.";
+Run it with sudo on the server. It reads [edd-ingest-api.accounts] from the shared
+configuration, and connects as the API does, or with DATABASE_URL if that is set.
+An enrollment link works once, for one day. Whoever has it can sign in, so send it
+privately.";
 
 /// Runs the accounts command line.
 /// `input` is the whole command line, including the program name.
@@ -38,18 +42,31 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 		println!("{USAGE}");
 		return Ok(());
 	}
-	let config = config(&options)?;
 	let url = std::env::var("DATABASE_URL").ok();
-	ensure!(
-		url.is_some(),
-		"set DATABASE_URL to the accounts database, with the login that owns the accounts schema"
-	);
-	let mut db = operator::connect(url.as_deref()).await?;
+	if let ["install", login @ ..] = &words[..] {
+		let login = match login {
+			[] => config(&options)?.user,
+			["--login", login] => (*login).to_owned(),
+			_ => bail!("{USAGE}"),
+		};
+		let url = url.context(
+			"set DATABASE_URL to the database of the accounts, with the login that owns it",
+		)?;
+		install(&mut operator::connect(&url).await?, &login).await?;
+		println!("accounts schema is ready for {login}");
+		return Ok(());
+	}
+	let config = config(&options)?;
+	let mut db = if let Some(url) = url {
+		operator::connect(&url).await?
+	} else if config.host.is_none() && system_id(None)? == 0 {
+		return run_as(&config.user);
+	} else {
+		operator::connect_as_api(&config)
+			.await
+			.context("run this with sudo on the server")?
+	};
 	match words[..] {
-		["install"] => {
-			install(&mut db, &config.user).await?;
-			println!("accounts schema is ready for {}", config.user);
-		}
 		["add", email, name] => add(&mut db, &config, email, name, false).await?,
 		["add", email, name, "--admin"] | ["add", "--admin", email, name] => {
 			add(&mut db, &config, email, name, true).await?;
@@ -76,18 +93,23 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 			}
 		}
 		["disable", email] => {
-			let account = find(&mut db, email).await?;
-			operator::set_disabled(&mut db, account, true).await?;
+			change(&mut db, email, PersonChange::Disable).await?;
 			println!("disabled {email}");
 		}
 		["enable", email] => {
-			let account = find(&mut db, email).await?;
-			operator::set_disabled(&mut db, account, false).await?;
+			change(&mut db, email, PersonChange::Enable).await?;
 			println!("enabled {email}");
 		}
+		["make-admin", email] => {
+			change(&mut db, email, PersonChange::MakeAdmin).await?;
+			println!("{email} is an administrator");
+		}
+		["remove-admin", email] => {
+			change(&mut db, email, PersonChange::RemoveAdmin).await?;
+			println!("{email} is no longer an administrator");
+		}
 		["sign-out", email] => {
-			let account = find(&mut db, email).await?;
-			let ended = operator::end_sessions(&mut db, account).await?;
+			let ended = change(&mut db, email, PersonChange::SignOut).await?;
 			println!("ended {ended} sessions of {email}");
 		}
 		["history"] => {
@@ -142,6 +164,58 @@ fn config(options: &[OsString]) -> Result<Config> {
 		.context("invalid [edd-ingest-api.accounts]")?;
 	config.validate()?;
 	Ok(config)
+}
+
+/// The ID of a system user, or of the user that runs this.
+fn system_id(user: Option<&str>) -> Result<u32> {
+	id("-u", user)
+}
+
+fn id(kind: &str, user: Option<&str>) -> Result<u32> {
+	let output = Command::new("id")
+		.arg(kind)
+		.args(user)
+		.output()
+		.context("cannot look up system users")?;
+	ensure!(output.status.success(), "no such system user");
+	String::from_utf8(output.stdout)?
+		.trim()
+		.parse()
+		.context("cannot look up system users")
+}
+
+/// Runs the same command as the API's system user, because PostgreSQL lets local
+/// users in by their name and doesn't know `root`.
+#[cfg(unix)]
+fn run_as(user: &str) -> Result<()> {
+	use std::os::unix::process::CommandExt as _;
+	let missing = || {
+		format!(
+			"PostgreSQL lets {user} in, but the system has no user with that name: \
+			run this as the user of the API"
+		)
+	};
+	let (uid, gid) = (
+		system_id(Some(user)).with_context(missing)?,
+		id("-g", Some(user)).with_context(missing)?,
+	);
+	ensure!(uid != 0, "the API's login must not be root");
+	let error = Command::new(std::env::current_exe()?)
+		.args(std::env::args_os().skip(1))
+		.uid(uid)
+		.gid(gid)
+		.exec();
+	Err(error).with_context(|| format!("cannot continue as {user}"))
+}
+
+#[cfg(not(unix))]
+fn run_as(_user: &str) -> Result<()> {
+	bail!("set DATABASE_URL to the accounts database")
+}
+
+async fn change(db: &mut Connection, email: &str, change: PersonChange) -> Result<usize> {
+	let account = find(db, email).await?;
+	operator::change(db, account, change).await
 }
 
 async fn find(db: &mut Connection, email: &str) -> Result<uuid::Uuid> {

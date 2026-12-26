@@ -27,7 +27,7 @@ fn dashboard_database_options_keep_local_defaults_and_encode_remote_parts() -> R
 	assert_eq!(
 		remote.get_options(),
 		Some(
-			"-c statement_timeout=30000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=40000 -c search_path=pg_catalog,pg_temp"
+			"-c default_transaction_read_only=off -c statement_timeout=30000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=40000 -c search_path=pg_catalog,pg_temp"
 		)
 	);
 	assert_eq!(

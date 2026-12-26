@@ -1,6 +1,8 @@
 //! `/v1/account`: signing in and managing one's own account.
 use crate::{
+	database::PersonChange,
 	failure::Failure,
+	permission::{Operation, Resource},
 	service::{Accounts, Question, set_cookie},
 };
 use axum::{
@@ -39,6 +41,8 @@ impl Accounts {
 			.route("/v1/account/email", post(ask_email))
 			.route("/v1/account/email/confirm", post(change_email))
 			.route("/v1/account/people", get(people).post(invite))
+			.route("/v1/account/people/history", get(history))
+			.route("/v1/account/people/{id}", post(change_person))
 			.route("/v1/account/people/{id}/link", post(send_link))
 			.route("/v1/account/enroll/start", post(start_enrollment))
 			.route("/v1/account/enroll/finish", post(finish_enrollment))
@@ -125,6 +129,12 @@ struct Invite {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Change {
+	change: PersonChange,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Named {
 	name: String,
 }
@@ -174,9 +184,9 @@ fn email(text: &str) -> Result<String, Failure> {
 
 /// Finishes the work even if the browser hangs up, so that no message goes out
 /// for a link that is never stored.
-async fn to_the_end(
-	work: impl Future<Output = Result<(), Failure>> + Send + 'static,
-) -> Result<(), Failure> {
+async fn to_the_end<T: Send + 'static>(
+	work: impl Future<Output = Result<T, Failure>> + Send + 'static,
+) -> Result<T, Failure> {
 	tokio::spawn(work)
 		.await
 		.unwrap_or(Err(Failure::Unavailable))
@@ -212,6 +222,11 @@ async fn overview(
 		"account": {
 			"id": account.id, "email": account.email, "name": account.name,
 			"is_admin": account.is_admin,
+		},
+		// What the page offers. The API checks each request again.
+		"can": {
+			"manage_people": account.can(Operation::Change, Resource::People),
+			"maintain": account.can(Operation::Change, Resource::Maintenance),
 		},
 		"session": overview.session.id,
 		"recently_verified": overview.session.is_recent,
@@ -318,22 +333,43 @@ async fn invite(
 	State(accounts): State<Accounts>,
 	headers: HeaderMap,
 	Body(body): Body<Invite>,
-) -> Result<StatusCode, Failure> {
+) -> Result<impl IntoResponse, Failure> {
 	let session = accounts.session(&Method::POST, &headers).await?;
 	let (email, name) = (email(&body.email)?, name(&body.name)?);
-	to_the_end(async move { accounts.invite(&session, &email, &name).await }).await?;
-	Ok(StatusCode::CREATED)
+	let link = to_the_end(async move { accounts.invite(&session, &email, &name).await }).await?;
+	Ok((StatusCode::CREATED, Json(json!({ "link": link }))))
+}
+
+async fn history(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+) -> Result<Json<Value>, Failure> {
+	let session = accounts.session(&Method::GET, &headers).await?;
+	Ok(Json(json!({ "events": accounts.history(&session).await? })))
+}
+
+async fn change_person(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	path: Id,
+	Body(body): Body<Change>,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	accounts
+		.change_person(&session, id(&path)?, body.change)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
 }
 
 async fn send_link(
 	State(accounts): State<Accounts>,
 	headers: HeaderMap,
 	path: Id,
-) -> Result<StatusCode, Failure> {
+) -> Result<impl IntoResponse, Failure> {
 	let session = accounts.session(&Method::POST, &headers).await?;
 	let id = id(&path)?;
-	to_the_end(async move { accounts.send_link(&session, id).await }).await?;
-	Ok(StatusCode::CREATED)
+	let link = to_the_end(async move { accounts.send_link(&session, id).await }).await?;
+	Ok((StatusCode::CREATED, Json(json!({ "link": link }))))
 }
 
 async fn finish_enrollment(

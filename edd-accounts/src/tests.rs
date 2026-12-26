@@ -1,7 +1,7 @@
 //! Whole requests against a disposable database, with a passkey made in software.
 use crate::{
 	Accounts, Config,
-	database::{Database, install, operator},
+	database::{Database, PersonChange, install, operator},
 	secret::Token,
 };
 use anyhow::{Context, Result, ensure};
@@ -186,9 +186,12 @@ impl Fixture {
 		let login = format!("{}_api", database.name());
 		database.register_role_cleanup(vec![login.clone()])?;
 		let mut db = database.connect().await?;
-		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN")))
-			.execute(&mut db)
-			.await?;
+		// It may also be the login that searches the galaxy.
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+			"CREATE ROLE {login} LOGIN; ALTER ROLE {login} SET default_transaction_read_only = on"
+		)))
+		.execute(&mut db)
+		.await?;
 		install(&mut db, &login).await?;
 		install(&mut db, &login).await.context("installing again")?;
 		let config = Config {
@@ -629,7 +632,7 @@ async fn ended_sessions_are_refused_and_close_their_streams() -> Result<()> {
 	let watch = tokio::spawn(fixture.accounts.clone().watch(shutdown));
 	let mut db = fixture.database.connect().await?;
 	let account = operator::find(&mut db, "ONE@example.com").await?.unwrap();
-	operator::set_disabled(&mut db, account.id, true).await?;
+	operator::change(&mut db, account.id, PersonChange::Disable).await?;
 	assert_eq!(laptop.overview().await?.status, StatusCode::UNAUTHORIZED);
 	tokio::time::timeout(Duration::from_secs(15), own.ended()).await?;
 	stop.send_replace(true);
@@ -640,7 +643,7 @@ async fn ended_sessions_are_refused_and_close_their_streams() -> Result<()> {
 			.await?
 			.is(StatusCode::FORBIDDEN, "passkey_refused")
 	);
-	operator::set_disabled(&mut db, account.id, false).await?;
+	operator::change(&mut db, account.id, PersonChange::Enable).await?;
 	assert_eq!(
 		laptop.sign_in(&passkey).await?.status,
 		StatusCode::NO_CONTENT
@@ -717,12 +720,15 @@ async fn the_database_keeps_no_tokens_and_the_api_cannot_change_the_schema() -> 
 		&fixture.database.options().username(login),
 	)
 	.await?;
+	sqlx::raw_sql("SET default_transaction_read_only = off")
+		.execute(&mut api)
+		.await?;
 	for denied in [
 		"CREATE TABLE edd_account.extra()",
 		"DROP TABLE edd_account.link",
 		"DELETE FROM edd_account.migration",
-		"UPDATE edd_account.account SET is_admin = true",
-		"INSERT INTO edd_account.account(email, name, is_admin) VALUES ('a@example.com', 'A', true)",
+		"DELETE FROM edd_account.account",
+		"UPDATE edd_account.event SET actor_id = NULL",
 		"DELETE FROM edd_account.event",
 	] {
 		sqlx::raw_sql(denied).execute(&mut api).await.unwrap_err();

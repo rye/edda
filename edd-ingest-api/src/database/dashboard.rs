@@ -75,6 +75,8 @@ fn connect_options(chosen: &Options) -> Result<Option<PgConnectOptions>> {
 		connection
 			.application_name("edd-dashboard-maintenance")
 			.options([
+				// The login may be one that otherwise only reads.
+				("default_transaction_read_only", "off"),
 				("statement_timeout", "30000"),
 				("lock_timeout", "1000"),
 				// A request canceled during BEGIN can leave its transaction open.

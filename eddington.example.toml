@@ -40,8 +40,8 @@ collector_id = "example-collector"
 # Optional accounts: people sign in to the dashboard with a passkey. See
 # docs/ACCOUNTS.md. dashboard_trusted_devices must be off.
 # [edd-ingest-api.accounts]
-# database = "example_accounts"
-# user = "example_accounts_api"
+# database = "example"
+# user = "example_api"
 # domain = "example.com"
 # origin = "https://app.example.com"
 # While people move from another domain:

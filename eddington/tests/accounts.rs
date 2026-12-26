@@ -117,16 +117,14 @@ impl Setup {
 	}
 
 	async fn accounts(&self, words: &[&str]) -> Result<String> {
-		let output = self
-			.command("accounts")
-			.args(words)
+		let mut command = self.command("accounts");
+		command.args(words).env_remove("DATABASE_URL");
+		if words == ["install"] {
 			// The connection's other settings come from the environment.
-			.env(
-				"DATABASE_URL",
-				format!("postgres:///{}", self.database.name()),
-			)
-			.output()
-			.await?;
+			let url = format!("postgres:///{}", self.database.name());
+			command.env("DATABASE_URL", url);
+		}
+		let output = command.output().await?;
 		ensure!(
 			output.status.success(),
 			"accounts {words:?}: {}",
@@ -462,7 +460,7 @@ async fn links_by_email_invite_recover_and_confirm_an_address() -> Result<()> {
 	admin.fill("Address", "pilot@example.com").await?;
 	admin.fill("Name of the person", "Test pilot").await?;
 	admin.click("Send invite").await?;
-	admin.shows("Invited pilot@example.com").await?;
+	admin.shows("Sent a link to pilot@example.com").await?;
 	let mail = setup.mail.next().await?;
 	let page = format!("{}/enroll#", setup.origin("localhost"));
 	let invite = mail.word(&page).context("an invite")?.to_owned();
@@ -507,10 +505,27 @@ async fn links_by_email_invite_recover_and_confirm_an_address() -> Result<()> {
 	user.click("Use this address").await?;
 	user.shows("Your address is now moved@example.com").await?;
 	assert_eq!(setup.mail.next().await?.to, "pilot@example.com");
+	admin
+		.go(&format!("{}/account", setup.origin("localhost")))
+		.await?;
+	admin.shows("moved@example.com").await?;
+	admin.run("window.confirm = () => true").await?;
+	assert!(!user.text().await?.contains("Make administrator"));
+	admin.click("Make administrator").await?;
+	admin.shows("Test pilot is an administrator").await?;
 	let listed = setup.accounts(&["list"]).await?;
 	assert!(
-		listed.contains("moved@example.com\tTest pilot\tuser\t2 passkeys\t1 sessions"),
+		listed.contains("moved@example.com\tTest pilot\tadmin\t2 passkeys\t1 sessions"),
 		"{listed}"
+	);
+	setup
+		.accounts(&["remove-admin", "moved@example.com"])
+		.await?;
+	let history = setup.accounts(&["history"]).await?;
+	let latest = history.lines().next().unwrap_or_default();
+	assert!(
+		latest.contains("moved@example.com\tadmin_removed\tby operator"),
+		"{history}"
 	);
 
 	for component in ["ingest-api", "ui"] {

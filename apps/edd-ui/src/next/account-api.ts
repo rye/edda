@@ -15,6 +15,8 @@ export interface Session {
 }
 export interface Account {
 	account: { id: string; email: string; name: string; is_admin: boolean };
+	/** What to offer. The API checks each request again. */
+	can: { manage_people: boolean; maintain: boolean };
 	/** The session of this browser. */
 	session: string;
 	/** A passkey was checked in the last few minutes, which adding and removing passkeys needs. */
@@ -48,6 +50,10 @@ export interface Person {
 	is_ready: boolean;
 	link_expires_at_unix: Numeric | null;
 }
+
+export type PersonChange = "disable" | "enable" | "make_admin" | "remove_admin" | "sign_out";
+/** One change to an account. The operator is whoever used the command line. */
+export interface AccountEvent { at: string; account: string; actor: string; kind: string; detail: string | null }
 
 /** A program on a gaming PC that uploads journals. */
 export interface Collector {
@@ -112,6 +118,7 @@ const codes: Record<string, string> = {
 	verify_again: "Confirm it's you again, then repeat this.",
 	link_invalid: "This link has been used, replaced or has expired. Ask an administrator for a new one.",
 	admin_required: "Only an administrator can do this.",
+	own_account: "Another administrator has to do this to your account.",
 	address_taken: "This address already has an account.",
 	too_soon: "Too many tries. Wait a few minutes, or try again tomorrow.",
 	mail_off: "This server is not set up to send email.",

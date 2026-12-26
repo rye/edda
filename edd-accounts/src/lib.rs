@@ -14,6 +14,7 @@ mod live;
 mod mail;
 #[cfg(test)]
 mod move_tests;
+mod permission;
 mod relying_party;
 mod routes;
 mod secret;
@@ -26,4 +27,5 @@ pub use config::Config;
 pub use database::install;
 pub use failure::Failure;
 pub use live::Guard;
+pub use permission::{Operation, Resource};
 pub use service::{Accounts, AddedCommander, Collector, Decision, Report, Session};

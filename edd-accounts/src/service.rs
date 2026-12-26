@@ -10,6 +10,7 @@ use crate::{
 	failure::Failure,
 	live::{Guard, Live},
 	mail::Mailer,
+	permission::{Operation, Resource},
 	relying_party::{RelyingParty, Sites},
 	secret::{Token, TokenHash},
 };
@@ -64,8 +65,16 @@ pub struct Session {
 
 impl Session {
 	#[must_use]
-	pub fn is_admin(&self) -> bool {
-		self.row.account.is_admin
+	pub fn can(&self, operation: Operation, resource: Resource) -> bool {
+		self.row.account.can(operation, resource)
+	}
+
+	pub(crate) fn require(&self, operation: Operation, resource: Resource) -> Result<(), Failure> {
+		if self.can(operation, resource) {
+			Ok(())
+		} else {
+			Err(Failure::AdminRequired)
+		}
 	}
 
 	/// For anything that outlives the request, such as an event stream.

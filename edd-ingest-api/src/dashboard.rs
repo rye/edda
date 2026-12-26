@@ -11,10 +11,11 @@ use anyhow::Context;
 use axum::{
 	Json, Router,
 	extract::{Query, State},
-	http::{HeaderMap, StatusCode, header},
+	http::{HeaderMap, Method, StatusCode, header},
 	response::{Html, IntoResponse, Response},
 	routing::get,
 };
+use edd_accounts::{Operation, Resource};
 use edd_galaxy_model::address::SystemAddress;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -273,6 +274,19 @@ const READER_REPORTS: [&str; 3] = [
 	"/v1/dashboard/galaxy/write-timing",
 ];
 
+/// What a request does. Searches have a body, so they are sent with POST, but only read.
+fn needs(method: &Method, path: &str) -> (Operation, Resource) {
+	if path == "/v1/dashboard/maintenance" {
+		(Operation::Change, Resource::Maintenance)
+	} else if matches!(*method, Method::GET | Method::HEAD)
+		|| path.starts_with("/v1/dashboard/search/")
+	{
+		(Operation::Read, Resource::Dashboard)
+	} else {
+		(Operation::Change, Resource::Dashboard)
+	}
+}
+
 async fn account_access(
 	State(access): State<AccountAccess>,
 	mut request: axum::extract::Request,
@@ -285,7 +299,8 @@ async fn account_access(
 			Ok(session) => session,
 			Err(refused) => return secured(refused),
 		};
-		if path == "/v1/dashboard/maintenance" && !session.is_admin() {
+		let (operation, resource) = needs(request.method(), path);
+		if !session.can(operation, resource) {
 			return secured((
 				StatusCode::FORBIDDEN,
 				Json(json!({"error":"admin_required"})),

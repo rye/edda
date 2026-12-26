@@ -95,7 +95,7 @@ pub(crate) async fn is_installed(db: &mut PgConnection) -> Result<bool, sqlx::Er
 }
 
 /// Creates or updates the schema, and lets the API's login use it. The caller
-/// owns the schema. The login can't create administrators or change the tables.
+/// owns the schema. The login can't change the tables or the history.
 /// An API that uses the schema can keep running, unless a migration is breaking.
 ///
 /// # Errors
@@ -160,9 +160,9 @@ pub async fn install(db: &mut PgConnection, login: &str) -> Result<()> {
 		GRANT INSERT, UPDATE, DELETE ON edd_account.link TO {role};
 		GRANT INSERT, UPDATE ON edd_account.collector, edd_account.collector_commander TO {role};
 		GRANT INSERT ON edd_account.event TO {role};
-		-- Only an operator makes someone an administrator.
-		GRANT INSERT (email, name) ON edd_account.account TO {role};
-		GRANT UPDATE (email, email_verified_at) ON edd_account.account TO {role};"
+		GRANT INSERT (email, name, is_admin) ON edd_account.account TO {role};
+		GRANT UPDATE (email, email_verified_at, is_admin, disabled_at)
+			ON edd_account.account TO {role};"
 	)))
 	.execute(&mut *tx)
 	.await

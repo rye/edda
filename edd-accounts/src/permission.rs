@@ -1,0 +1,75 @@
+//! What an account may do. Every decision is made here.
+use crate::database::Account;
+use uuid::Uuid;
+
+/// What someone wants to do with a [`Resource`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+	Read,
+	Change,
+}
+
+/// What someone wants to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Resource {
+	/// What the dashboard shows: every commander, the galaxy and the reports.
+	Dashboard,
+	/// The database's maintenance, and imports.
+	Maintenance,
+	/// Everyone's accounts, and their history.
+	People,
+	/// The passkeys, sessions and address of one account.
+	Account(Uuid),
+	/// Everyone's collectors.
+	Collectors,
+	/// A collector that this account has approved, with its commanders.
+	Collector(Uuid),
+}
+
+impl Account {
+	/// Administrators may do everything. Users may read the dashboard, and manage their
+	/// own account and collectors.
+	pub(crate) fn can(&self, operation: Operation, resource: Resource) -> bool {
+		if self.is_admin {
+			return true;
+		}
+		match resource {
+			Resource::Dashboard => operation == Operation::Read,
+			Resource::Account(owner) | Resource::Collector(owner) => owner == self.id,
+			Resource::Maintenance | Resource::People | Resource::Collectors => false,
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn users_read_the_dashboard_and_manage_only_what_is_theirs() {
+		let account = |is_admin| Account {
+			id: Uuid::from_u128(1),
+			email: String::new(),
+			name: String::new(),
+			is_admin,
+		};
+		let (own, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+		for (resource, reads, changes) in [
+			(Resource::Dashboard, true, false),
+			(Resource::Account(own), true, true),
+			(Resource::Collector(own), true, true),
+			(Resource::Account(other), false, false),
+			(Resource::Collector(other), false, false),
+			(Resource::Maintenance, false, false),
+			(Resource::People, false, false),
+			(Resource::Collectors, false, false),
+		] {
+			for (operation, allowed) in [(Operation::Read, reads), (Operation::Change, changes)] {
+				let user = account(false).can(operation, resource);
+				assert_eq!(user, allowed, "{operation:?} {resource:?}");
+				assert!(account(true).can(operation, resource));
+			}
+		}
+	}
+}

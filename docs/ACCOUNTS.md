@@ -7,12 +7,26 @@ no password, and no sign-in through another company's account. Without the
 **Everyone with an account sees every commander on the installation.** Commanders
 do not belong to accounts ([several commanders](COMMANDERS.md)). Give accounts only to people who may see all of it.
 
-## What an account opens
+## What people may do
+
+An account is either an administrator or a user. Each decision asks one function
+whether an account may read or change a resource (`edd-accounts/src/permission.rs`):
+
+| Resource | Users | Administrators |
+| --- | --- | --- |
+| Dashboard: every commander, the galaxy and the reports | Read | Read and change |
+| Their own account: passkeys, sessions and address | Read and change | Read and change |
+| Collectors they approved | Read and change | Read and change |
+| Everyone's collectors | Nothing | Read and change |
+| Everyone's accounts, and their history | Nothing | Read and change |
+| Database maintenance and imports | Nothing | Read and change |
+
+## What a request needs
 
 | Request | Needs |
 | --- | --- |
 | Dashboard pages and their data, event streams included | A signed-in session |
-| `POST /v1/dashboard/maintenance`, and sending links to people | A session of an administrator |
+| `POST /v1/dashboard/maintenance`, and `/v1/account/people` | A session of an administrator |
 | `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session, or the reader token, which the MCP server sends |
 | `/v1/commander/…`, `/v1/galaxy/search/…` and other tool routes | The reader token, as before |
 | Collector uploads | The collector token, as before, or the credential of a [paired collector](#pair-a-collector) |
@@ -38,26 +52,20 @@ front of `eddington ui`, and let it keep the `Host` header.
 Steps 1 to 3 change nothing that a running Eddington uses, so leave it running. Only
 step 4 restarts something.
 
-1. Create a login for the API's accounts, in the database that Eddington already has.
-   Accounts get a schema of their own there, `edd_account`. The login needs no
-   privileges:
+1. Create the accounts schema, `edd_account`, in the database that Eddington already
+   has. `DATABASE_URL` names the login that owns the database, and `--login` the one
+   that the API uses:
 
-   ```sql
-   CREATE ROLE example_accounts_api LOGIN;
+   ```sh
+   DATABASE_URL=postgres:///example eddington accounts install --login example_api
    ```
 
-   Don't use the login that searches the galaxy (`galaxy_user`). That one may only
-   read, and the API refuses it once it can change accounts. The dashboard's login
-   (`dashboard_maintenance_user`) can be the same as this one.
-
-   If PostgreSQL lets local users in by their system name (`peer`), let the API's
-   system user be this login too. Put the first line above the other `local` lines of
-   `pg_hba.conf`, the second one in `pg_ident.conf`, and run `SELECT pg_reload_conf()`:
-
-   ```text
-   local  example  example_accounts_api  peer map=eddington
-   eddington  example-system-user  example_accounts_api
-   ```
+   The two must be different logins, so that the API can't change the tables or the
+   history. The API's login can be the one that it already has for the dashboard
+   (`dashboard_maintenance_user`), or for searching the galaxy (`galaxy_user`). In the
+   second case also set `galaxy_allow_privileged_login = true` in `[edd-ingest-api]`:
+   the API otherwise refuses to search with a login that can write. Searches still run
+   in read-only sessions. With a separate `galaxy_user` you keep that check.
 
 2. Add the table to the shared `eddington.toml` and remove
    `dashboard_trusted_devices` from `[edd-ingest-api]` and `[edd-ui]`. Both
@@ -66,7 +74,7 @@ step 4 restarts something.
    ```toml
    [edd-ingest-api.accounts]
    database = "example"
-   user = "example_accounts_api"
+   user = "example_api"
    # host = "127.0.0.1"
    # port = 5432
    domain = "example.com"
@@ -76,29 +84,26 @@ step 4 restarts something.
    If `eddington ui` reads another file or none, it must have `accounts = true` in
    its `[edd-ui]` table, or start with `--accounts`.
 
-3. Create the schema with a login that can create one in that database, then the
-   first account. The login of step 3 owns the accounts. It must not be the API's
-   login, which can't create administrators or change the schema. It can still change
-   passkeys, links and addresses, so keep it for the API alone.
+3. Create the first administrator. On the server, run
 
    ```sh
-   export DATABASE_URL=postgres:///example
-   eddington accounts install
-   eddington accounts add you@example.com "Your name" --admin
+   sudo eddington accounts --config eddington.toml add you@example.com "Your name" --admin
    ```
 
-   The last command prints an enrollment link. It works once, for one day.
+   It prints an enrollment link. It works once, for one day.
 
 4. Restart the API and the dashboard. Open the link, create a passkey, and add a
-   second one on another device from the **Account** page.
+   second one on another device from the **Account** page. Everyone else can be added
+   there too.
 
 `eddington ui` is the only dashboard server with accounts. The Bun server refuses
 to start when they are configured.
 
 ## Send links by email
 
-Add a mail server, and administrators can invite people and send recovery links
-from the **Account** page:
+Administrators add people and create recovery links on the **Account** page. Without a
+mail server, the page shows each link once, and the administrator passes it on. With
+one, the server sends it:
 
 ```toml
 [edd-ingest-api.accounts.mail]
@@ -122,7 +127,7 @@ certificate has to come from a public authority.
 Every link works once, only for its own purpose, and only until a newer one replaces
 it. Using a link to join or to recover the account ends the others too, and signing
 out ends a link to confirm a new address. Opening a link doesn't use it: the page
-asks first. Administrators never see the links. If the message can't be sent, nothing changes.
+asks first. Administrators never see a link that is sent. If the message can't be sent, nothing changes.
 
 Send a recovery link only after you have made sure who asks for it. Using it signs
 out the person's other browsers, and the page then asks them to remove the passkeys
@@ -219,8 +224,7 @@ do these steps with only your own account before you invite anyone.
 A new version may need a newer schema. Update that first, while the old version keeps
 running:
 
-1. Run `eddington accounts install` of the new version, with `DATABASE_URL` as in the
-   setup.
+1. Run `eddington accounts install` of the new version as in the setup.
 2. Install the new version and restart the API and the dashboard.
 
 The old version also starts again after step 1, so a crash or going back to it is safe.
@@ -229,18 +233,26 @@ avoid breaking it, the old version refuses to start after step 1 instead of fail
 
 ## Manage accounts
 
-Run `eddington accounts` with `DATABASE_URL` as in the setup.
+Administrators do this under **People** on the **Account** page: add people, create or
+send links, make someone an administrator or an ordinary user, sign them out, disable
+and enable them, and look at the history. They can't change their own role or disable
+themselves, so one administrator always remains.
+
+The command line does the same without signing in, for the first account and for when
+nobody can get in. Run it on the server with `sudo eddington accounts`, and with the
+API's `--config`. It connects to PostgreSQL as the API does. When `root` runs it, it
+continues as the system user with the name of the API's login, which PostgreSQL lets in
+by its name (`peer`). If `DATABASE_URL` is set, it uses that instead.
 
 | Command | Effect |
 | --- | --- |
 | `add EMAIL NAME [--admin]` | Creates an account and prints its enrollment link |
 | `link EMAIL` | Prints a new enrollment link, for someone who has lost every passkey. It replaces an unused one. Using it ends the account's other sessions, and keeps its passkeys until they are removed. |
 | `list` | Shows the accounts |
+| `make-admin EMAIL`, `remove-admin EMAIL` | Changes the role |
 | `disable EMAIL`, `enable EMAIL` | Refuses or allows sign-in. Disabling ends sessions and open event streams within ten seconds. |
 | `sign-out EMAIL` | Ends the account's sessions and its unused links |
-| `history` | Shows the latest changes: links sent, recoveries, and changes to passkeys and addresses |
-
-Only `add --admin` makes an administrator.
+| `history` | Shows the latest changes: links, roles, recoveries, and changes to passkeys and addresses |
 
 Whoever has an enrollment link can sign in as that person. Send it privately.
 

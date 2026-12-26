@@ -48,7 +48,7 @@ export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, s
 		<div className={styles.projection} role="group" aria-label="Projection">
 			{(["2d", "3d"] as const).map(one => <button key={one} type="button" aria-pressed={mode === one} onClick={() => setMode(one)}>{one.toUpperCase()}</button>)}
 		</div>
-		<Menu className={styles.menu} icon="layers" label={colorLabel} name={`Color by: ${colorLabel}`}>
+		<Menu className={`${styles.menu} ${styles.color}`} icon="layers" label={colorLabel} name={`Color by: ${colorLabel}`}>
 			<div className={styles.group} role="group" aria-label="Color by">
 				{colorModes.map(([id, label, note]) => <MenuItem key={id} pressed={color === id} note={note} stay={id === "stale"}
 					disabled={(id === "age" || id === "stale") && !steps.length} onClick={() => setColor(id)}>{label}</MenuItem>)}
@@ -72,7 +72,7 @@ export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, s
 			<h3>Landmarks</h3>
 			{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
 		</Menu>
-		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label={<span>Options</span>} button={options}>
+		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options}>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>

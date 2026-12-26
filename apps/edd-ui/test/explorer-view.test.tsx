@@ -619,7 +619,37 @@ test("a commander flight says how old the position is, what is missing and when 
 			await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); await Bun.sleep(30); });
 			focusManager.setFocused(undefined);
 			expect(reads()).toBe(before);
+			context = new Response(null, { status: 503 });
+			await key("c");
+			await waitFor(() => notice()?.includes("Retrying shortly"));
+			expect([button().disabled, search().t]).toEqual([true, home]);
+			expect(button().title).not.toContain("Fixture Deep");
+			context = at("New Lookout", 300, 1);
+			await key("c");
+			await waitFor(() => search().t === "300,0,0");
+			expect(notice()).toContain("New Lookout");
 		});
+}, 10_000);
+
+test("background location failures appear on the map and refusal clears the last flight", async () => {
+	let context: unknown = { confirmed_location: { system_name: "Old Reach", star_pos_ly: [100, 0, 0] } };
+	await explorer("/explorer", { explorer: notBuilt, commander: () => context }, async ({ client, get, key, waitFor }) => {
+		const notice = () => get(".explorer-commander-notice")?.textContent;
+		const poll = () => act(async () => { await client.refetchQueries({ queryKey: ["explorer-commander"] }); });
+		await waitFor(() => get(".explorer-map"));
+		await key("c");
+		await waitFor(() => notice()?.includes("Old Reach"));
+		context = new Response(null, { status: 503 });
+		await poll();
+		await waitFor(() => notice()?.startsWith("Could not refresh"));
+		context = new Response(null, { status: 403 });
+		await poll();
+		await waitFor(() => notice()?.includes("refused"));
+		expect(notice()).not.toContain("Old Reach");
+		context = { confirmed_location: null };
+		await poll();
+		await waitFor(() => !notice());
+	});
 });
 
 test("commander reads retry after a transient failure but not after a refusal", () => {

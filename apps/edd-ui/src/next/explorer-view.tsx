@@ -9,7 +9,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
-import { ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
+import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
@@ -98,7 +98,15 @@ const commanderAnswer = (data: CommanderContext | undefined, error: Error | null
 function useCommanderLocation({ token, revision }: Credentials) {
 	const query = useQuery({
 		queryKey: ["explorer-commander", revision],
-		queryFn: ({ signal }) => readJson<CommanderContext>(commanderContextPath, signal, token, commanderStringKeys),
+		queryFn: async ({ signal, client, queryKey }) => {
+			try {
+				return await readJson<CommanderContext>(commanderContextPath, signal, token, commanderStringKeys);
+			} catch (error) {
+				// A later failed retry must never fall back to a position from before a refusal.
+				if (error instanceof ReaderRefused && !signal.aborted) client.setQueryData(queryKey, null);
+				throw error;
+			}
+		},
 		refetchInterval: query => commanderRefetchMs(query.state.error),
 		refetchOnWindowFocus: query => !(query.state.error instanceof ReaderRefused),
 		refetchOnReconnect: query => !(query.state.error instanceof ReaderRefused),
@@ -736,6 +744,14 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [fullscreen]);
 
 	const [commanderNotice, setCommanderNotice] = useState<string>();
+	const refreshError = commander.error;
+	const failedPoll = refreshError && !(refreshError instanceof FeedHttpError && refreshError.status === 404);
+	const positionNotice = failedPoll
+		? commander.location ? flightText(commander.location, true) : unavailableText(refreshError)
+		: commanderNotice;
+	useEffect(() => {
+		if (refreshError) setCommanderNotice(undefined);
+	}, [refreshError]);
 	useEffect(() => {
 		if (!commanderNotice) return;
 		const timer = window.setTimeout(() => setCommanderNotice(undefined), 10_000);
@@ -744,8 +760,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	/** Flies to the commander's newest confirmed position and selects that system when its address is known. */
 	const flyToCommander = useCallback(async () => {
 		const { location, error } = await commander.latest();
-		if (!location) return setCommanderNotice(unavailableText(error));
-		setCommanderNotice(flightText(location, error !== null));
+		if (!location) return setCommanderNotice(error ? undefined : unavailableText(error));
+		if (!error) setCommanderNotice(flightText(location, false));
 		if (location.address && directory) selectAddress(location.address, location.position, true);
 		else fly(cameraAt(cameraRef.current, location.position));
 	}, [commander.latest, directory, selectAddress, fly]);
@@ -872,7 +888,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				{status.notice && <p className="explorer-notice">{status.notice}</p>}
 				{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
 				{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
-				{commanderNotice && <p className="explorer-notice explorer-commander-notice">{commanderNotice}</p>}
+				{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
 			</div>
 			<div className="explorer-panels">
 				{helpOpen && <ControlsHelp close={closeHelp}>

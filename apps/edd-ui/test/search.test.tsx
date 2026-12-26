@@ -742,6 +742,29 @@ test("submitting an earlier search again asks the API again", async () => {
 	});
 });
 
+test("commodity edits mark the earlier prices until submission or history navigation", async () => {
+	await page("/search?mode=commodities&commodity=Gold", call => Response.json({
+		search_complete: true, rows: [marketRow((call.body!.filter as { commodity: string }).commodity)],
+	}), async ({ router, calls, all, text, set, submit, waitFor }) => {
+		const marked = () => all(".search-outdated").length > 0;
+		await waitFor(() => all("tbody tr").length === 1);
+		await set("commodity", "Silver");
+		expect(text("tbody")).toContain("Gold Port");
+		expect([marked(), calls.length]).toEqual([true, 1]);
+		await submit();
+		await waitFor(() => text("tbody").includes("Silver Port"));
+		expect(marked()).toBe(false);
+		await set("commodity", "Iron");
+		expect(marked()).toBe(true);
+		await act(async () => router.history.back());
+		await waitFor(() => text("tbody").includes("Gold Port"));
+		expect(marked()).toBe(false);
+		await act(async () => router.history.forward());
+		await waitFor(() => text("tbody").includes("Silver Port"));
+		expect(marked()).toBe(false);
+	});
+});
+
 test("results are marked as outdated while the form asks for something else", async () => {
 	await page(`/search?mode=stations&services=Refuel%2CRepair&radius_ly=25&system=${address}`, call => {
 		if (call.path === `/v1/galaxy/system/${address}`) return Response.json({ address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null });

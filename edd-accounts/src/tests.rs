@@ -31,8 +31,8 @@ pub(crate) struct Authenticator {
 	key: SigningKey,
 	id: [u8; 16],
 	user: Vec<u8>,
-	origin: &'static str,
-	domain: &'static str,
+	pub(crate) origin: &'static str,
+	pub(crate) domain: &'static str,
 	flags: u8,
 	counter: u32,
 }
@@ -126,6 +126,7 @@ pub(crate) struct Fixture {
 /// One browser with its cookie.
 pub(crate) struct Browser {
 	routes: Router,
+	origin: String,
 	cookie: Option<String>,
 }
 
@@ -159,6 +160,7 @@ impl Fixture {
 			port: None,
 			domain: DOMAIN.into(),
 			origin: ORIGIN.into(),
+			earlier: Vec::new(),
 			mail: Some(toml::from_str(&format!(
 				"server = '127.0.0.1'\nport = {}\nsecurity = 'none'\n\
 				from = 'Eddington <no-reply@example.com>'",
@@ -206,9 +208,17 @@ impl Fixture {
 		Ok(token.expose().to_owned())
 	}
 
+	/// Restarts the API with other settings.
+	pub(crate) async fn restart(&mut self, change: impl FnOnce(&mut Config)) -> Result<()> {
+		change(&mut self.config);
+		self.accounts = Accounts::open(&self.config).await?;
+		Ok(())
+	}
+
 	pub(crate) fn browser(&self) -> Browser {
 		Browser {
 			routes: self.accounts.routes(),
+			origin: self.config.origin.clone(),
 			cookie: None,
 		}
 	}
@@ -224,6 +234,20 @@ impl Fixture {
 }
 
 impl Browser {
+	/// The same browser after the API has restarted.
+	pub(crate) fn reload(&mut self, fixture: &Fixture) {
+		self.routes = fixture.accounts.routes();
+	}
+
+	/// Sends no `Origin`, as for a plain page load.
+	pub(crate) fn forget_origin(&mut self) {
+		self.origin.clear();
+	}
+
+	pub(crate) fn is_signed_in(&self) -> bool {
+		self.cookie.is_some()
+	}
+
 	pub(crate) async fn send(
 		&mut self,
 		method: Method,
@@ -249,9 +273,11 @@ impl Browser {
 			.method(method)
 			.uri(format!("/v1/account{path}"))
 			.header(header::HOST, host)
-			.header(header::ORIGIN, ORIGIN)
 			.header(header::USER_AGENT, "Test browser")
 			.header(header::CONTENT_TYPE, "application/json");
+		if !self.origin.is_empty() {
+			request = request.header(header::ORIGIN, &self.origin);
+		}
 		if let Some(cookie) = &self.cookie {
 			request = request.header(header::COOKIE, cookie);
 		}
@@ -305,13 +331,13 @@ impl Browser {
 		.await
 	}
 
-	async fn sign_in(&mut self, passkey: &Authenticator) -> Result<Answer> {
+	pub(crate) async fn sign_in(&mut self, passkey: &Authenticator) -> Result<Answer> {
 		let (ceremony, options) = self.start("/sign-in/start", json!({})).await?;
 		self.finish("/sign-in/finish", &ceremony, passkey.answer(&options))
 			.await
 	}
 
-	async fn verify(&mut self, passkey: &Authenticator) -> Result<Answer> {
+	pub(crate) async fn verify(&mut self, passkey: &Authenticator) -> Result<Answer> {
 		let (ceremony, options) = self.start("/verify/start", json!({})).await?;
 		self.finish("/verify/finish", &ceremony, passkey.answer(&options))
 			.await
@@ -606,6 +632,7 @@ async fn an_unfinished_body_does_not_hold_its_connection() {
 		port: None,
 		domain: DOMAIN.into(),
 		origin: ORIGIN.into(),
+		earlier: Vec::new(),
 		mail: None,
 	};
 	let request = Request::post("/v1/account/sign-in/finish")

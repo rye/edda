@@ -9,6 +9,8 @@ mod failure;
 mod link_tests;
 mod live;
 mod mail;
+#[cfg(test)]
+mod move_tests;
 mod relying_party;
 mod routes;
 mod secret;

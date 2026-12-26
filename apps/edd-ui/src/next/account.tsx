@@ -80,7 +80,7 @@ export function AccountAccess({ children }: { children: (credentials: Credential
 	if (refused) {
 		return <p role="alert">The Eddington API refused a request from this dashboard. Retrying shortly. <button type="button" onClick={reconnect}>Retry now</button></p>;
 	}
-	return children({ revision, onRefused, canMaintain: user.data.account.is_admin });
+	return <><MoveNotice user={user.data} refetch={refetch} />{children({ revision, onRefused, canMaintain: user.data.account.is_admin })}</>;
 }
 
 const Incomplete = () => <p role="alert">This link is incomplete. Open it exactly as you received it.</p>;
@@ -112,6 +112,26 @@ const useLink = (link: string) => useQuery({
 	enabled: link !== "", retry: false, staleTime: Infinity,
 });
 
+/** On an earlier sign-in address, offers a passkey for the main one. */
+function MoveNotice({ user, refetch }: { user: Account; refetch: () => Promise<unknown> }) {
+	const { busy, run, status } = useAction();
+	const { moved } = user;
+	if (!moved) return null;
+	return <aside className="panel account" aria-label="New address">
+		<p>Eddington has moved to <strong>{moved.origin}</strong>. This address will stop working.</p>
+		{moved.is_ready ? <a href={moved.origin}>Open the new address</a>
+			: <button type="button" disabled={busy} onClick={() => void run(async () => {
+				if (!user.recently_verified) {
+					await verify();
+					await refetch();
+				}
+				const { url } = await account<{ url: string }>("/move", "POST");
+				location.assign(url);
+			})}>Move my account</button>}
+		{status}
+	</aside>;
+}
+
 export function EnrollView() {
 	const navigate = useNavigate();
 	const client = useQueryClient();
@@ -120,6 +140,7 @@ export function EnrollView() {
 	const { data, error } = useLink(link);
 	const { busy, run, status } = useAction();
 	const recovers = data?.purpose === "recover";
+	const moves = data?.purpose === "move";
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
 		void run(async () => {
@@ -129,12 +150,13 @@ export function EnrollView() {
 		});
 	};
 	return <section className="panel account">
-		<h1>{recovers ? "Get back into your account" : "Create your passkey"}</h1>
+		<h1>{recovers ? "Get back into your account" : moves ? "Move your account here" : "Create your passkey"}</h1>
 		<p>You sign in to Eddington with a passkey, which your device or password manager keeps. There is no password.</p>
 		{!link ? <Incomplete /> : error ? <p role="alert">{failure(error)}</p>
 			: !passkeysSupported() ? <Unsupported />
 			: data && <form className="controls" onSubmit={submit}>
-				<p>This is for <strong>{data.name}</strong>, {data.email}.{recovers && " Every other browser will be signed out."}</p>
+				<p>This is for <strong>{data.name}</strong>, {data.email}.{recovers && " Every other browser will be signed out."}
+					{moves && " Go on only if this is your account. Then sign in here with the new passkey."}</p>
 				<label>Name for this passkey <input type="text" required maxLength={64} value={name} onChange={event => setName(event.target.value)} /></label>
 				<button type="submit" disabled={busy}>Create passkey</button>
 			</form>}
@@ -163,14 +185,14 @@ export function ConfirmView() {
 	</section>;
 }
 
-const linkStatus = (person: Person) => person.is_disabled ? "Disabled"
+const linkStatus = (person: Person, moving: boolean) => person.is_disabled ? "Disabled"
 	: person.link_expires_at_unix !== null ? `Link sent, works until ${time(person.link_expires_at_unix)}`
-	: Number(person.passkeys) ? "" : "Has not joined";
+	: !Number(person.passkeys) ? "Has not joined" : moving && !person.is_ready ? "Has not moved" : "";
 
 function People({ locked, sendsMail }: { locked: boolean; sendsMail: boolean }) {
 	const people = useQuery({
 		queryKey: ["people"],
-		queryFn: async ({ signal }) => (await account<{ people: Person[] }>("/people", "GET", undefined, signal)).people,
+		queryFn: ({ signal }) => account<{ people: Person[]; moving_to: string | null }>("/people", "GET", undefined, signal),
 	});
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
@@ -184,11 +206,13 @@ function People({ locked, sendsMail }: { locked: boolean; sendsMail: boolean }) 
 		<p className="caption">Everyone here can see every commander.{!sendsMail && " This server is not set up to send email, so links come from the command line."}</p>
 		{status}
 		{people.error && <p role="alert">{failure(people.error)}</p>}
+		{people.data?.moving_to && <p>{people.data.people.filter(person => !person.is_disabled && !person.is_ready).length} without
+			a passkey for {people.data.moving_to} yet.</p>}
 		{people.data && <div className="storage-scroll"><table>
 			<thead><tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Passkeys</th><th scope="col">Status</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
-			<tbody>{people.data.map(person => <tr key={person.id}>
+			<tbody>{people.data.people.map(person => <tr key={person.id}>
 				<th scope="row">{person.name}{person.is_admin && " (administrator)"}</th>
-				<td>{person.email}{!person.is_verified && " (not confirmed)"}</td><td>{person.passkeys}</td><td>{linkStatus(person)}</td>
+				<td>{person.email}{!person.is_verified && " (not confirmed)"}</td><td>{person.passkeys}</td><td>{linkStatus(person, Boolean(people.data.moving_to))}</td>
 				<td><button type="button" disabled={off || person.is_disabled} onClick={() => {
 					const recovers = Number(person.passkeys) > 0;
 					if (!recovers || confirm(`Send ${person.name} a link to recover the account? Do this only if they asked for it.`)) {

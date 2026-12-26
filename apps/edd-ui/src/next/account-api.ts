@@ -19,6 +19,8 @@ export interface Account {
 	session: string;
 	/** A passkey was checked in the last few minutes, which adding and removing passkeys needs. */
 	recently_verified: boolean;
+	/** The main sign-in address, for a session on an earlier one. `is_ready` says that a passkey works there. */
+	moved?: { origin: string; is_ready: boolean } | null;
 	/** Links and notices can be sent by email. */
 	sends_mail: boolean;
 	passkeys: Passkey[];
@@ -27,7 +29,7 @@ export interface Account {
 
 /** What a link is for. Asking does not use it. */
 export interface Link {
-	purpose: "enroll" | "invite" | "recover" | "change_email";
+	purpose: "enroll" | "invite" | "recover" | "change_email" | "move";
 	name: string;
 	email: string;
 	/** The address that the link was sent to. */
@@ -42,6 +44,8 @@ export interface Person {
 	is_disabled: boolean;
 	is_verified: boolean;
 	passkeys: Numeric;
+	/** Has a passkey for the main sign-in domain. */
+	is_ready: boolean;
 	link_expires_at_unix: Numeric | null;
 }
 

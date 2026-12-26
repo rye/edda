@@ -1,7 +1,10 @@
 //! The WebAuthn side of one sign-in domain.
-use crate::failure::Failure;
+use crate::{
+	config::{Config, sign_in_origin},
+	failure::Failure,
+};
 use anyhow::{Context, Result};
-use axum::http::{HeaderMap, Method, header};
+use axum::http::{HeaderMap, HeaderValue, Method, header};
 use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
@@ -16,6 +19,80 @@ pub(crate) struct RelyingParty {
 	domain: String,
 	origin: Url,
 	webauthn: Webauthn,
+}
+
+/// The sign-in domain, and the earlier ones that people are moving from.
+pub(crate) struct Sites {
+	pub(crate) main: RelyingParty,
+	pub(crate) earlier: Vec<RelyingParty>,
+	/// Every domain whose passkeys count.
+	pub(crate) domains: Vec<String>,
+}
+
+impl Sites {
+	pub(crate) fn new(config: &Config) -> Result<Self> {
+		let main = RelyingParty::new(&config.domain, config.sign_in_origin()?)?;
+		let earlier = config
+			.earlier
+			.iter()
+			.map(|site| {
+				let origin = sign_in_origin(&site.domain, &site.origin)?;
+				RelyingParty::new(&site.domain, origin)
+			})
+			.collect::<Result<Vec<_>>>()?;
+		let mut sites = Self {
+			main,
+			earlier,
+			domains: Vec::new(),
+		};
+		sites.domains = sites.all().map(|site| site.domain.clone()).collect();
+		Ok(sites)
+	}
+
+	fn all(&self) -> impl Iterator<Item = &RelyingParty> {
+		std::iter::once(&self.main).chain(&self.earlier)
+	}
+
+	/// The site that a request comes from, if it says so. A request that can change
+	/// something or open a socket has to. Any other site is refused.
+	pub(crate) fn asking(
+		&self,
+		method: &Method,
+		headers: &HeaderMap,
+	) -> Result<Option<&RelyingParty>, Failure> {
+		let cross_site = headers
+			.get_all("sec-fetch-site")
+			.iter()
+			.any(|site| site != "same-origin" && site != "same-site" && site != "none");
+		if cross_site {
+			return Err(Failure::WrongOrigin);
+		}
+		let mut origins = headers.get_all(header::ORIGIN).iter();
+		let reads = (method == Method::GET || method == Method::HEAD)
+			&& !headers.contains_key(header::UPGRADE);
+		match (origins.next(), origins.next()) {
+			(None, _) if reads => Ok(None),
+			(Some(origin), None) => self
+				.all()
+				.find(|site| site.has_origin(origin))
+				.map(Some)
+				.ok_or(Failure::WrongOrigin),
+			_ => Err(Failure::WrongOrigin),
+		}
+	}
+
+	/// The site that a request to change something comes from.
+	pub(crate) fn changing(&self, headers: &HeaderMap) -> Result<&RelyingParty, Failure> {
+		self.asking(&Method::POST, headers)?
+			.ok_or(Failure::WrongOrigin)
+	}
+
+	/// The site of a session, which can't outlive the settings.
+	pub(crate) fn of(&self, domain: &str) -> Result<&RelyingParty, Failure> {
+		self.all()
+			.find(|site| site.domain == domain)
+			.ok_or(Failure::SignedOut)
+	}
 }
 
 /// Options for the browser, and what is needed to check its answer.
@@ -37,24 +114,12 @@ impl RelyingParty {
 		&self.domain
 	}
 
-	/// Whether a request may use the session cookie. A request that can change
-	/// something or open a socket has to name this origin. Others must not name another.
-	pub(crate) fn permits(&self, method: &Method, headers: &HeaderMap) -> bool {
-		let cross_site = headers
-			.get_all("sec-fetch-site")
-			.iter()
-			.any(|site| site != "same-origin" && site != "same-site" && site != "none");
-		let mut origins = headers.get_all(header::ORIGIN).iter();
-		let named = match (origins.next(), origins.next()) {
-			(None, _) => None,
-			(Some(origin), None) => {
-				Some(origin.as_bytes() == self.origin.origin().ascii_serialization().as_bytes())
-			}
-			_ => Some(false),
-		};
-		let reads = (method == Method::GET || method == Method::HEAD)
-			&& !headers.contains_key(header::UPGRADE);
-		!cross_site && named.unwrap_or(reads)
+	fn has_origin(&self, origin: &HeaderValue) -> bool {
+		origin.as_bytes() == self.origin.origin().ascii_serialization().as_bytes()
+	}
+
+	pub(crate) fn origin(&self) -> &Url {
+		&self.origin
 	}
 
 	pub(crate) fn start_registration(
@@ -154,23 +219,38 @@ mod tests {
 
 	#[test]
 	fn cookies_count_only_for_requests_from_the_sign_in_page() {
-		let party = RelyingParty::new(
-			"example.com",
-			Url::parse("https://app.example.com").unwrap(),
+		let config = toml::from_str(
+			"database = 'a'\nuser = 'b'\ndomain = 'example.com'\n\
+			origin = 'https://app.example.com'\n\
+			earlier = [{ domain = 'old.test', origin = 'https://old.test' }]",
 		)
 		.unwrap();
+		let sites = Sites::new(&config).unwrap();
 		let permits = |method: Method, fields: &[(&'static str, &str)]| {
 			let mut headers = HeaderMap::new();
 			for (name, value) in fields {
 				headers.append(*name, value.parse().unwrap());
 			}
-			party.permits(&method, &headers)
+			sites
+				.asking(&method, &headers)
+				.map(|site| site.map(|site| site.domain().to_owned()))
 		};
 		let own = ("origin", "https://app.example.com");
-		assert!(permits(Method::GET, &[]));
-		assert!(permits(Method::GET, &[("sec-fetch-site", "same-origin")]));
-		assert!(permits(Method::POST, &[own]));
-		assert!(permits(Method::GET, &[own, ("upgrade", "websocket")]));
+		let same = ("sec-fetch-site", "same-origin");
+		for fields in [&[][..], &[same]] {
+			assert_eq!(permits(Method::GET, fields), Ok(None));
+		}
+		for (origin, domain) in [
+			(own, "example.com"),
+			(("origin", "https://old.test"), "old.test"),
+		] {
+			for (method, fields) in [
+				(Method::POST, &[origin][..]),
+				(Method::GET, &[origin, ("upgrade", "websocket")]),
+			] {
+				assert_eq!(permits(method, fields), Ok(Some(domain.to_owned())));
+			}
+		}
 		for (method, fields) in [
 			(Method::POST, &[][..]),
 			(Method::DELETE, &[("sec-fetch-site", "same-origin")]),
@@ -183,7 +263,8 @@ mod tests {
 			(Method::POST, &[("origin", "http://app.example.com")]),
 			(Method::POST, &[("origin", "null")]),
 		] {
-			assert!(!permits(method.clone(), fields), "{method} {fields:?}");
+			let refused = permits(method.clone(), fields);
+			assert_eq!(refused, Err(Failure::WrongOrigin), "{method} {fields:?}");
 		}
 	}
 }

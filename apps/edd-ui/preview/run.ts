@@ -166,6 +166,12 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
 		await Bun.write(join(out, `${page.name}-${width}.png`), Buffer.from(data, "base64"));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: heights[width], deviceScaleFactor: 1, mobile: width < 700 });
+		// Maintenance has many of these lines, and each has to work with a finger. Names within an event are a dense list.
+		if (page.path.startsWith("/backend")) {
+			const low = await evaluate(`[...document.querySelectorAll("main summary")].filter(line => line.checkVisibility() && !line.closest("details details")
+				&& line.getBoundingClientRect().height < 40).map(line => line.textContent).join(", ")`);
+			if (low) problems.push(`has lines to open that are too low for a finger: ${low}`);
+		}
 		const covered = await evaluate(`(${coveredFocus})()`);
 		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
 	} finally {

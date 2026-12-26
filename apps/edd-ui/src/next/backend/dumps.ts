@@ -1,6 +1,7 @@
 /** What the requested dumps are doing, in the words of the Coverage & imports section. */
-import { day, daysIn, minute, missingIn, parse, tolerance, windowName, type Coverage } from "../coverage-days";
-import { bytes, type SpanshDump } from "../feeds";
+import { day, lostIn, minute, parse, tolerance, windowName, type Coverage, type Lost } from "../coverage-days";
+import { bytes, type ImportFeed, type SpanshDump } from "../feeds";
+import { isBusy } from "./maintenance";
 import type { IconName, Tone } from "../ui";
 import { relativeTime } from "../ui/time";
 import { duration } from "../timeline-data";
@@ -12,6 +13,21 @@ export const tierNames: Record<Tier, string> = { month: "30 days", week: "7 days
 export const importNames: Record<Tier, string> = { month: "30-day import", week: "7-day import", day: "1-day import" };
 
 export const isActive = ({ state, progress }: SpanshDump) => state === "queued" || state === "running" || Boolean(progress);
+
+/** The worker is at it now. The schedule can import a dump whose request still waits. */
+const isRunning = ({ state, progress }: SpanshDump) => state === "running" || Boolean(progress);
+
+/** Whether the worker takes requests now, and if not, why. */
+export type WorkerState = "ready" | "busy" | "maybe-busy" | "empty" | "unreported" | "stopped";
+export function workerState({ spansh_worker_ready, spansh_dumps = [], maintenance }: ImportFeed): WorkerState {
+	if (spansh_worker_ready) return "ready";
+	// Only a worker with a current lease has progress. An earlier one takes requests only between its checks.
+	if (spansh_dumps.some(({ progress }) => progress)) return "busy";
+	if (!maintenance) return "unreported";
+	// A worker that died in the middle of a cycle leaves the same report.
+	if (maintenance.lease_holder && isBusy(maintenance)) return "maybe-busy";
+	return maintenance.chain_state?.chain?.covered_until ? "stopped" : "empty";
+}
 
 /** The dates of a dump, as "Nov 26 to Dec 25". */
 export function datesOf({ latest }: SpanshDump) {
@@ -37,11 +53,20 @@ function arriving(dump: SpanshDump) {
 	return download && (download.all ? "Verifying the download" : `Downloading, ${bytes(download.received)} of ${bytes(download.size)}`);
 }
 
+/** What the card says while the list below it has this word. */
+const phases = {
+	Starting: "The newest one is being looked up", Downloading: "Is being downloaded now", Verifying: "Verifying the download",
+	"On hold": "Is on hold on the server", Importing: "Is being imported now",
+};
+
 /** What the card of a dump says about it. */
 export function noteOf(dump: SpanshDump, now: number): { text: string; tone: Tone; icon?: IconName } {
-	const { latest, state } = dump;
-	if (state === "queued") return { text: "Waits in the queue", tone: "accent", icon: "clock" };
-	if (isActive(dump)) return { text: arriving(dump) ?? "Is being imported now", tone: "accent", icon: "download" };
+	const { latest } = dump;
+	if (isRunning(dump)) {
+		const { word, tone, icon } = running(dump, now);
+		return { text: arriving(dump) ?? phases[word], tone, icon };
+	}
+	if (dump.state === "queued") return { text: "Waits in the queue", tone: "accent", icon: "clock" };
 	if (!latest) return { text: "The newest one is looked up when the import starts", tone: "quiet" };
 	const at = parse(latest.imported_at);
 	const imported = `Already imported${at === undefined ? "" : ` ${relativeTime(at, now)}`}`;
@@ -51,8 +76,8 @@ export function noteOf(dump: SpanshDump, now: number): { text: string; tone: Ton
 
 /** What the import of a dump would do. */
 export interface Effect {
-	/** The days that nothing else covers, by the times at which they end. Undefined if nobody knows. */
-	brings?: number[];
+	/** The days from which nothing else has everything. Undefined if nobody knows. */
+	brings?: Lost[];
 	/** The worker refuses it, because the days between the end of coverage and this dump would stay missing. */
 	refused?: boolean;
 	/** The import that has to come first, if one of these would do. */
@@ -77,7 +102,7 @@ export function effectsOf(dumps: readonly SpanshDump[], coverage: Coverage | und
 		const joins = (start: number) => start <= reached + tolerance;
 		const refused = !dump.latest!.imported && !joins(start);
 		effects[tier] = {
-			brings: daysIn(missingIn(coverage, [start, end])), refused,
+			brings: lostIn(coverage, [start, end]), refused,
 			needs: refused ? windows.findLast(other => other.start < start && joins(other.start))?.tier : undefined,
 		};
 		if (!refused && (isActive(dump) || chosen.has(tier))) reached = Math.max(reached, end);
@@ -126,9 +151,10 @@ function failure(tier: Tier, reason?: string | null, effect?: Effect): Pick<Repo
 	return reason === "no_baseline" ? { text: cause } : { text: cause + text, next };
 }
 
-function running(dump: SpanshDump, now: number): Report {
-	const { tier, latest, progress, started_at } = dump;
-	const report = { tier, word: "Importing", tone: "accent", icon: "download", at: started_at } as const;
+function running(dump: SpanshDump, now: number): Report & { word: keyof typeof phases } {
+	const { tier, state, latest, progress, started_at } = dump;
+	// The times are those of the last request, and the schedule needs none.
+	const report = { tier, word: "Importing", tone: "accent", icon: "download", at: state === "running" ? started_at : undefined } as const;
 	const dates = datesOf(dump);
 	switch (progress?.phase) {
 		case "downloading": {
@@ -155,11 +181,11 @@ function running(dump: SpanshDump, now: number): Report {
 
 function reportOf(dump: SpanshDump, now: number, effect?: Effect, ahead?: Tier, ready = true): Report | undefined {
 	const { tier, state, latest, reason, requested_at, finished_at } = dump;
+	if (isRunning(dump)) return running(dump, now);
 	if (state === "queued") {
 		return { tier, word: "Waiting", tone: "quiet", icon: "clock", at: requested_at,
 			text: !ready ? "It starts when the import worker is back." : ahead ? `Starts after the ${importNames[ahead]}.` : "Starts as soon as the worker is free." };
 	}
-	if (state === "running" || dump.progress) return running(dump, now);
 	const dates = datesOf(dump);
 	const stopped = (cause: string, again?: string) => {
 		const { text, next } = advice(tier, effect, again);
@@ -177,12 +203,11 @@ function reportOf(dump: SpanshDump, now: number, effect?: Effect, ahead?: Tier, 
 
 /** What runs, then what waits in its order, then what ended, the latest first. */
 export function reports(dumps: readonly SpanshDump[], now: number, ready = true, effects: ReturnType<typeof effectsOf> = {}): Report[] {
-	const runs = (dump: SpanshDump) => dump.state !== "queued" && isActive(dump);
 	const time = (value?: string | null) => parse(value) ?? 0;
 	const order = [
-		...dumps.filter(runs),
-		...dumps.filter(({ state }) => state === "queued").sort((a, b) => (parse(a.requested_at) ?? Infinity) - (parse(b.requested_at) ?? Infinity) || 0),
+		...dumps.filter(isRunning),
+		...dumps.filter(dump => dump.state === "queued" && !isRunning(dump)).sort((a, b) => (parse(a.requested_at) ?? Infinity) - (parse(b.requested_at) ?? Infinity) || 0),
 		...dumps.filter(dump => !isActive(dump)).sort((a, b) => time(b.finished_at ?? b.requested_at) - time(a.finished_at ?? a.requested_at)),
 	];
-	return order.flatMap((dump, index) => reportOf(dump, now, effects[dump.tier], dump.state === "queued" ? order[index - 1]?.tier : undefined, ready) ?? []);
+	return order.flatMap((dump, index) => reportOf(dump, now, effects[dump.tier], order[index - 1]?.tier, ready) ?? []);
 }

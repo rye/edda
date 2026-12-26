@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
+import { lastCutoff } from "../src/next/coverage-days";
 import { CoverageView } from "../src/next/backend/coverage";
 import { SpanshSummary } from "../src/next/backend/overview";
 import { sectionSlug } from "../src/backend-paths";
@@ -41,7 +42,7 @@ let context: string | undefined;
 let reads: Set<string>;
 let commands: unknown[];
 /** What the imports feed says about manual requests, if the dashboard has them. */
-let manual: { ready: boolean; requests: SpanshDump[]; coveredUntil?: number } | undefined;
+let manual: { ready: boolean; requests: SpanshDump[]; coveredUntil?: number; maintenance?: object | null } | undefined;
 /** The signed-in person, if the server has accounts. */
 let account: ReturnType<typeof person> | "signed out" | undefined;
 let answer: () => Response | undefined;
@@ -66,8 +67,8 @@ beforeEach(() => {
 			const { pathname } = new URL(path, "http://fixture.test");
 			reads.add(pathname);
 			if (manual && pathname === "/v1/dashboard/galaxy/imports") return Response.json({
-				...fixture.imports, maintenance: { phase: "idle", lease_holder: "owner", next_poll: "2027-01-01T01:00:00Z",
-					chain_state: { chain: { baseline_status: "anchored", covered_until: new Date(manual.coveredUntil ?? Date.now()).toISOString(), gaps: [] } } },
+				...fixture.imports, maintenance: manual.maintenance === null ? undefined : { phase: "idle", lease_holder: "owner", next_poll: "2027-01-01T01:00:00Z",
+					chain_state: { chain: { baseline_status: "anchored", covered_until: new Date(manual.coveredUntil ?? Date.now()).toISOString(), gaps: [] } }, ...manual.maintenance },
 				spansh_dumps: manual.requests, spansh_worker_ready: manual.ready,
 			});
 			if (pathname === "/v1/dashboard/maintenance" && init.method === "POST") {
@@ -406,6 +407,116 @@ test("a worker whose lease expired takes no request although its status row look
 	await open("/backend/coverage");
 	expect(choices().map(({ disabled }) => disabled)).toEqual([true, true, true]);
 	expect(mount.textContent).toContain("The import worker is not running");
+});
+
+const silent = () => requestable().map(item => ({ ...item, can_request: false }));
+const scheduled = { phase: "importing", source_position: 1200, source_total: 1000, eta_seconds: 60, observed_at: new Date().toISOString() } as const;
+
+test("an earlier worker that is busy is not called stopped, and nobody is told to start it", async () => {
+	manual = { ready: false, requests: silent().map((dump, index) => index === 1 ? { ...dump, progress: scheduled } : dump), maintenance: { phase: "importing", tier: "week", next_poll: null } };
+	await open("/backend/coverage");
+	const says = (...texts: string[]) => { for (const text of texts) expect(mount.querySelector("main")!.textContent).toContain(text); };
+	says("The import worker is busy", "Imports can be requested when the worker is done.");
+	expect(mount.textContent).not.toMatch(/not running|Start it/);
+	// Without progress, only its last report says so.
+	Object.assign(manual, { requests: silent(), maintenance: { phase: "polling", next_poll: null } });
+	await refetch();
+	says("was busy at its last report", "Imports can be requested when the worker is done.");
+	manual.maintenance = { phase: "idle", next_poll: null };
+	await refetch();
+	says("was busy at its last report");
+	manual.maintenance = { phase: "stopped", lease_holder: null, next_poll: null };
+	await refetch();
+	says("The import worker is not running. Start it on the server.");
+	manual.maintenance = { chain_state: null };
+	await refetch();
+	says("Nothing is imported yet that these dumps could extend.");
+	// Nobody can tell the two causes apart.
+	manual.maintenance = null;
+	await refetch();
+	says("Either none has run yet, or the dashboard's database login cannot read edda_galaxy.maintenance_status.");
+	expect(mount.textContent).not.toContain("not running");
+});
+
+test("a dump that cannot be requested while the worker is ready says why", async () => {
+	manual = { ready: true, requests: requestable().map((dump, index) => ({ ...dump, can_request: index > 0 })) };
+	await open("/backend/coverage");
+	expect(choices().map(({ disabled }) => disabled)).toEqual([true, false, false]);
+	expect(cards().map(card => card.includes("doesn't support this one yet"))).toEqual([true, false, false]);
+});
+
+test("the card and the list say the same about what the schedule imports, without the times of an older request", async () => {
+	const old = { started_at: "2026-01-02T00:00:00Z", requested_at: "2026-01-02T00:00:00Z", finished_at: "2026-01-02T01:00:00Z" };
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/coverage");
+	for (const [phase, card, word] of [["importing", "Is being imported now", "Importing"], ["held", "Is on hold on the server", "On hold"], ["checking", "The newest one is being looked up", "Starting"], ["downloading", "Is being downloaded now", "Downloading"]] as const) {
+		// The last request was completed long ago, or one waits while the schedule is at it.
+		for (const state of ["completed", "queued"] as const) {
+			manual.requests = [{ ...requestable()[0], ...old, state, can_request: false, progress: { ...phase === "importing" && scheduled, phase } }, ...requestable().slice(1)];
+			await refetch();
+			expect([phase, state, cards()[0]]).toEqual([phase, state, expect.stringContaining(card)]);
+			expect(cards()[0]).not.toContain("Waits");
+			expect(choices()[0].disabled).toBe(true);
+			expect([phase, mount.querySelector('[data-import="month"] header')!.textContent]).toEqual([phase, `30-day import${word}`]);
+		}
+	}
+	// It cannot be more than done.
+	manual.requests = [{ ...requestable()[0], ...old, state: "running", can_request: false, progress: scheduled }, ...requestable().slice(1)];
+	await refetch();
+	expect(activity("month")).toContain("100%");
+	expect(mount.querySelector('[data-import="month"] time')?.getAttribute("datetime")).toBe("2026-01-02T00:00:00.000Z");
+});
+
+test("a request that the server does not understand was not sent into the dark", async () => {
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/coverage");
+	answer = () => Response.json({ error: "invalid_request" }, { status: 400 });
+	for (const choice of choices().slice(0, 2)) await click(choice);
+	await click(button("Import selected"));
+	await settle();
+	expect(announced()).toContain("did not understand the request for the 30-day import, and nothing was requested");
+	expect(announced()).not.toContain("did not answer");
+	expect(commands).toHaveLength(1);
+});
+
+for (const status of [401, 403]) for (const accounts of [true, false]) test(`after a ${status} everyone sees that nothing was requested, ${accounts ? "with" : "without"} accounts`, async () => {
+	if (accounts) account = person(true);
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/coverage");
+	answer = () => {
+		if (accounts) account = status === 401 ? "signed out" : person(false);
+		return Response.json({ error: "refused" }, { status });
+	};
+	await click(choices()[0]);
+	await click(button("Import selected"));
+	await settle();
+	const note = () => [...document.querySelectorAll('[role="alert"]')].map(({ textContent }) => textContent).join(" ");
+	expect(note()).toContain("Nothing was requested for the 30-day import");
+	await act(async () => { [...document.querySelectorAll("button")].find(({ textContent }) => textContent === "Close")!.click(); });
+	expect(note()).not.toContain("Nothing was requested");
+});
+
+test("a dump that ended early is not called missing, and older missing days are not called fine", async () => {
+	const at = (cutoff: number, hours: number) => new Date(cutoff + hours * 3_600_000).toISOString();
+	const latest = lastCutoff(Date.now()), full = { artifact: "full", cutoff: at(latest, -24 * 45) };
+	const generation = { artifact: "day", kind: "day", complete: true, nominal_cutoff: at(latest, 0), effective_cutoff: at(latest, -2), window_start: at(latest, -24) };
+	const chain = { anchor: full, baseline_status: "unanchored", covered_until: at(latest, -2), gaps: [] as object[] };
+	manual = { ready: true, requests: requestable(), maintenance: { chain_state: { chain, generations: [generation] } } };
+	await open("/backend/coverage");
+	const says = () => mount.querySelector("main")!.textContent!;
+	expect(says()).toContain("Its dump is imported, but the newest report in it is from");
+	expect(says()).not.toContain("not imported yet");
+	chain.gaps = [{ from: at(latest, -24 * 40), until: at(latest, -24 * 38) }];
+	await refetch();
+	expect(mount.querySelector("main h2")?.textContent).toBe("The last 30 days are covered, but older days are missing");
+	expect(mount.querySelector("main [data-tone]")?.getAttribute("data-tone")).toBe("warn");
+	expect(says()).not.toContain("Nothing is missing");
+	// A dump from which nothing came does not count.
+	chain.gaps = [];
+	manual.maintenance = { chain_state: { chain, generations: [] } };
+	await refetch();
+	expect(says()).toContain("its dump is not imported yet");
+	expect(mount.querySelector("main [data-tone]")?.getAttribute("data-tone")).toBe("ok");
 });
 
 test("nothing can be requested while the last answer is old or the server does not answer", async () => {

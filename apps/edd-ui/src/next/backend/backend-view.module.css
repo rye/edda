@@ -8,6 +8,9 @@
 .nav a[aria-current=page] { color: var(--accent-strong); border-color: var(--accent); background: var(--accent-wash); }
 .section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; min-width: 0; }
 .section > header p { margin-top: .4rem; max-width: 60ch; color: var(--soft); }
+/* The line that opens the details is as high as a finger needs. */
+.section summary { padding-block: .7rem; margin-block: -.35rem; }
+.section details details > summary { padding-block: .25rem; margin-block: 0; }
 .refused { display: grid; justify-items: start; gap: .9rem; max-width: 34rem; padding-block: clamp(2rem, 10vh, 7rem); }
 .refused > svg { color: var(--accent); }
 .refused p { color: var(--soft); }

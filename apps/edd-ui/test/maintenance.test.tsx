@@ -181,7 +181,7 @@ describe("Spansh alerts", () => {
 		const [alert, archives, ...rest] = alerts(broken(rebootstrap, { last_error: `${brokenError()}; archive recovery: synthetic` }));
 		expect(rest).toEqual([]);
 		expect(alert).toMatchObject({ id: "chain", level: "urgent", title: "Spansh coverage is broken", links: ["coverage", "backfill"] });
-		expect(alert.details.at(-1)).toBe("Estimated gap: Nov 20 to 23, from Nov 20, 00:00 UTC to Nov 23, 00:00 UTC.");
+		expect(alert.details.at(-1)).toBe("Estimated gap: Nov 21 and 22, and part of Nov 20 and 23, from Nov 20, 00:00 UTC to Nov 23, 00:00 UTC.");
 		expect(alert.command?.text).toBe(`eddington galaxy --root "$SYNC_ROOT" ${rebootstrap}`);
 		expect(alert.command?.steps[0]).toContain("On the host that runs the scheduled Spansh worker, stop that worker.");
 		expect(alert.command?.steps[1]).toContain("template");

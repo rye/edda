@@ -43,7 +43,7 @@ export function CoverageView({ coverage, coverageError, imports, importError, ed
 		{waiting ? <Panel><Loading label="Reading the coverage…" lines={5} /></Panel>
 			: <DaysPanel spansh={spansh} now={now} dumps={imports?.spansh_dumps} nextCheck={imports?.maintenance?.lease_holder ? imports.maintenance.next_poll : undefined}
 				asOf={observed ? timeName(Date.parse(observed)) : undefined}
-				unknown={answered ? imports?.maintenance ? "The import worker has not finished an import yet, so there is nothing to measure." : "No import worker has reported to this database yet. Start it on the server, and its coverage appears here."
+				unknown={answered ? imports?.maintenance ? "The import worker has not finished an import yet, so there is nothing to measure." : "There is no report from an import worker. Either none has run yet, or the dashboard's database login cannot read edda_galaxy.maintenance_status."
 					: "Neither the import worker nor a snapshot could be read."} />}
 		<ImportPanel feed={answered ? imports : undefined} coverage={imported} last={last} now={now} unavailable={unavailable} />
 		<CoverageTimeline imports={imports} coverage={coverage} eddn={eddn} eddnError={eddnError} clock={clock} />

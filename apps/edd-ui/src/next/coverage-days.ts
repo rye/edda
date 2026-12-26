@@ -55,19 +55,22 @@ export function coverageOf(spansh?: SpanshCoverage): Coverage | undefined {
 	if (!chain || end === undefined) return;
 	const complete = generationsOf(spansh).filter(generation => generation.complete);
 	const anchored = chain.baseline_status === "anchored";
-	const ends = complete.filter(({ kind }) => kind === "full").map(generation => windowOf(generation)?.end);
+	const ends = complete.filter(({ kind }) => kind === "full")
+		// Without a measured end, nobody knows how far it reaches.
+		.map(generation => parse(generation.effective_cutoff) === undefined ? undefined : windowOf(generation)?.end);
 	if (chain.anchor) {
 		const [cutoff, observed] = [parse(chain.anchor.cutoff), parse(chain.anchor.observed_data_cutoff)];
 		ends.push(cutoff !== undefined && observed !== undefined ? Math.min(cutoff, observed) : cutoff ?? observed);
 	}
 	const known = ends.filter(end => end !== undefined);
 	const since = parse(chain.continuous_since);
-	const full = known.length ? Math.max(...known) : anchored ? since ?? end : undefined;
+	const filled = known.length ? Math.max(...known) : -Infinity;
+	const full = known.length ? filled : anchored ? since ?? end : undefined;
 	const gaps = chain.gaps.flatMap(({ from, until }): Span[] => {
 		const [start, stop] = [parse(from), parse(until)];
 		// Earlier workers still report gaps from before the full dump, and it filled those.
-		if (start === undefined || stop === undefined || full !== undefined && stop <= full + tolerance || anchored && stop <= end) return [];
-		return [[Math.max(start, full ?? start), stop]];
+		if (start === undefined || stop === undefined || stop <= filled + tolerance) return [];
+		return [[Math.max(start, filled), stop]];
 	}).sort((a, b) => a[0] - b[0]);
 	const starts = [since, gaps[0]?.[0], ...complete.map(generation => windowOf(generation)?.start)].filter(start => start !== undefined);
 	// Without any beginning, the end alone does not say what is covered.
@@ -94,11 +97,38 @@ export function piecesOf({ start, end, gaps }: Coverage) {
 	return pieces;
 }
 
-/** The parts of a span that nothing covers. */
-export function missingIn({ start, end, gaps }: Coverage, [from, until]: Span): Span[] {
-	const holes: Span[] = [...start === undefined ? [] : [[-Infinity, start] as Span], ...gaps, [end, Infinity]];
-	return holes.map(([a, b]): Span => [Math.max(a, from), Math.min(b, until)])
-		.filter(([a, b], index) => b - a > (index === holes.length - 1 ? shortfall : tolerance));
+/** A day that something is missing from. */
+export interface Lost {
+	/** 22:00 UTC of the date that names it. */
+	end: number;
+	/** Nothing or nearly nothing of it is there. Otherwise only a part is missing. */
+	whole: boolean;
+	spans: Span[];
+}
+
+/** The days that these gaps take something from, in order. Every gap takes something from at least one day. */
+export function lostDays(gaps: readonly Span[]): Lost[] {
+	const days = new Map<number, Span[]>();
+	for (const [from, until] of gaps) {
+		const pieces: Span[] = [];
+		for (let start = lastCutoff(from); start < until; start += day) pieces.push([Math.max(from, start), Math.min(until, start + day)]);
+		// A dump can end a minute early, so what a longer gap takes from the days beside it does not count.
+		const long = pieces.filter(([start, end]) => end - start > tolerance);
+		for (const piece of long.length ? long : pieces) {
+			const end = lastCutoff(piece[0]) + day;
+			days.set(end, [...days.get(end) ?? [], piece]);
+		}
+	}
+	return [...days].sort(([a], [b]) => a - b).map(([end, spans]) => ({ end, spans, whole: spans.reduce((sum, [from, until]) => sum + until - from, 0) >= day - shortfall }));
+}
+
+/** The days of a dump from which something is missing. */
+export function lostIn({ start, end, gaps }: Coverage, [from, until]: Span) {
+	const sides: Span[] = [
+		...start !== undefined && start > from + tolerance ? [[from, Math.min(start, until)] as Span] : [],
+		...end < until - shortfall ? [[Math.max(end, from), until] as Span] : [],
+	];
+	return lostDays([...sides, ...gaps]).filter(({ end }) => end > from + tolerance && end <= until + tolerance);
 }
 
 /** The coverage as it should be by now: the last 30 days have an end, and what is missing at either side is a gap like the others. */
@@ -117,9 +147,9 @@ export function coverageAt(spansh: SpanshCoverage | undefined, now: number): Cov
 	const coverage = coverageOf(spansh);
 	if (!coverage) return;
 	const latest = lastCutoff(now);
-	const last = missingIn(coverage, [latest - day, latest]).length ? latest - day : latest;
-	const first = last - dayCount * day;
 	const { start, end, gaps, full } = coverage;
+	const last = end >= latest - shortfall || gaps.some(([, until]) => until > latest - day + tolerance) ? latest : latest - day;
+	const first = last - dayCount * day;
 	const begins = start !== undefined && start > first + tolerance;
 	// The end can be a little before the cutoff at which the missing time begins.
 	const from = Math.max(end, lastCutoff(end + shortfall));
@@ -145,19 +175,19 @@ export interface Day {
 export function lastDays(spansh: SpanshCoverage, now: number): Day[] {
 	const coverage = coverageAt(spansh, now);
 	if (!coverage) return [];
-	const last = coverage.days[1];
+	const last = coverage.days[1], lost = new Map(lostDays(coverage.gaps).map(one => [one.end, one]));
 	const complete = generationsOf(spansh).filter(generation => generation.complete);
 	return Array.from({ length: dayCount }, (_, index) => {
 		const end = last - (dayCount - 1 - index) * day, start = end - day;
-		const missing = missingIn(coverage, [start, end]);
+		const { spans: missing = [], whole } = lost.get(end) ?? {};
 		const holds = (kind: string) => complete.some(generation => {
 			const window = generation.kind === kind && windowOf(generation);
-			return window && (window.start ?? -Infinity) <= start + tolerance && window.end >= end - shortfall;
+			return window && window.start! <= start + tolerance && window.end >= end - shortfall;
 		});
 		return {
 			end, missing,
-			state: !missing.length ? "covered" : missing.reduce((sum, [from, until]) => sum + until - from, 0) >= day - shortfall ? "missing" : "partial",
-			by: (["full", "month", "week", "day"] as const).filter(kind => kind === "full" && coverage.full !== undefined && coverage.full >= end - shortfall || holds(kind)),
+			state: !missing.length ? "covered" : whole ? "missing" : "partial",
+			by: (["full", "month", "week", "day"] as const).filter(kind => kind === "full" ? coverage.full !== undefined && coverage.full >= end - shortfall : holds(kind)),
 			accepted: missing.length > 0 && missing.every(([from, until]) => (spansh.accepted_gaps ?? []).some(gap =>
 				(parse(gap.start) ?? Infinity) <= from + tolerance && (parse(gap.end) ?? -Infinity) >= until - tolerance)),
 		};
@@ -197,43 +227,57 @@ export function dayNames(ends: readonly number[]) {
 		: last - first < day * 1.5 ? [name(first), name(last)] : [`${name(first)} to ${name(last)}`]));
 }
 
-/** The days of these spans, by the dates that name them. */
-export const daysIn = (spans: readonly Span[]) => [...new Set(spans.flatMap(([from, until]) => {
-	const ends: number[] = [];
-	for (let end = lastCutoff(from + tolerance) + day; end - day < until - tolerance; end += day) ends.push(end);
-	return ends;
-}))];
-
+type Named = Pick<Lost, "end" | "whole">;
 const count = (days: number) => `${days} ${days === 1 ? "day is" : "days are"}`;
 
-/** The one line that says how the last 30 days are. */
-export function headline(days: readonly Day[]) {
-	if (!days.length) return "Coverage is unknown";
-	const missing = days.filter(({ state }) => state !== "covered");
-	if (!missing.length) return "The last 30 days are fully covered";
-	if (missing.every(({ state }) => state === "partial")) return `Part of ${missing.length === 1 ? "1 day" : `${missing.length} days`} is missing: ${dayNames(missing.map(({ end }) => end))}`;
-	if (days.every(({ state }) => state === "missing")) return "None of the last 30 days are covered";
-	return `${count(missing.length)} missing: ${dayNames(missing.map(({ end }) => end))}`;
+/** "Mar 15 and 16", "part of Mar 10", or "Mar 15 and 16, and part of Mar 17". Every text about missing time takes its dates from here. */
+export function lostNames(days: readonly Named[]) {
+	const names = (whole: boolean) => dayNames(days.filter(day => day.whole === whole).map(({ end }) => end));
+	const [all, some] = [names(true), names(false)];
+	return [...all ? [all] : [], ...some ? [`part of ${some}`] : []].join(", and ");
+}
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** "2 days are missing: Mar 15 and 16", or "Part of 1 day is missing: Mar 10". */
+export function lostCount(days: readonly Named[]) {
+	const whole = days.filter(({ whole }) => whole).length;
+	return whole ? `${count(whole)} missing: ${lostNames(days)}` : `Part of ${days.length === 1 ? "1 day" : `${days.length} days`} is missing: ${dayNames(days.map(({ end }) => end))}`;
 }
 
-export interface Earlier { state: "covered" | "missing" | "open"; text: string }
+/** "Mar 15 and 16 are missing", or "Part of Mar 10 is missing". */
+export const lostSentence = (days: readonly Named[]) => `${capital(lostNames(days))} ${days.length === 1 || !days.some(({ whole }) => whole) ? "is" : "are"} missing`;
+
+/** The one line that says how the last 30 days are. `older` is what is missing before them. */
+export function headline(days: readonly Day[], older: readonly Named[] = []) {
+	if (!days.length) return "Coverage is unknown";
+	const missing = days.filter(({ state }) => state !== "covered").map(({ end, state }) => ({ end, whole: state === "missing" }));
+	if (!missing.length) return older.length ? "The last 30 days are covered, but older days are missing" : "The last 30 days are fully covered";
+	return days.every(({ state }) => state === "missing") ? "None of the last 30 days are covered" : lostCount(missing);
+}
+
+export interface Earlier {
+	state: "covered" | "missing" | "open";
+	text: string;
+	/** The days before the 30 that something is missing from, between the first import and them. */
+	lost: Lost[];
+}
 
 /** One sentence for everything before the 30 days. */
 export function earlier(coverage: Coverage, first: number): Earlier {
 	const date = dayName(first + day), { full, start, gaps } = coverage;
-	const before = gaps.flatMap(([from, until]): Span[] => from < first - tolerance ? [[from, Math.min(until, first)]] : []);
-	const days = daysIn(before);
-	const lost = days.length ? `${count(days.length)} missing: ${dayNames(days)}` : "";
+	const lostUntil = (end: number) => lostDays(gaps.filter(([from]) => from < end)).filter(day => day.end <= first);
+	const lost = lostUntil(first);
 	if (full !== undefined) {
-		if (lost) return { state: "missing", text: `Before ${date}, ${lost}. The full import covers everything up to ${dayName(full)}.` };
-		return { state: "covered", text: `Everything before ${date} is covered by the full import${full >= first - shortfall ? "" : " and the ones after it"}.` };
+		const missing = lostCount(lost);
+		if (lost.length) return { state: "missing", lost, text: `Before ${date}, ${missing.charAt(0).toLowerCase()}${missing.slice(1)}. The full import covers everything up to ${dayName(full)}.` };
+		return { state: "covered", lost, text: `Everything before ${date} is covered by the full import${full >= first - shortfall ? "" : " and the ones after it"}.` };
 	}
 	const none = "No full import is complete.";
-	if (start === undefined || start >= first - tolerance) return { state: "open", text: `Nothing before ${start === undefined ? date : dayName(start + day)} is covered. ${none}` };
-	const last = before.at(-1);
+	if (start === undefined || start >= first - tolerance) return { state: "open", lost: [], text: `Nothing before ${start === undefined ? date : dayName(start + day)} is covered. ${none}` };
+	const last = gaps.findLast(([from]) => from < first - tolerance);
 	// Coverage that ended before the 30 days is not covered up to them.
 	const end = last && last[1] >= first - tolerance ? last[0] : first;
-	const between = daysIn(before.filter(([from]) => from < end));
-	return { state: "open", text: [`${windowName(start, end)} ${end - start > day * 1.5 ? "are" : "is"} covered${between.length ? `, except ${dayNames(between)}` : ""}.`,
-		...end < first ? [`${windowName(end, first)} ${first - end > day * 1.5 ? "are" : "is"} missing.`] : [], `Nothing before ${dayName(start + day)} is covered.`, none].join(" ") };
+	const between = lostUntil(end);
+	return { state: "open", lost, text: [`${windowName(start, end)} ${end - start > day * 1.5 ? "are" : "is"} covered${between.length ? `, except ${lostNames(between)}` : ""}.`,
+		...end < first ? [`${lostSentence(lostDays([[end, first]]))}.`] : [], `Nothing before ${dayName(start + day)} is covered.`, none].join(" ") };
 }

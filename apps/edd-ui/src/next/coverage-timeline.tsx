@@ -3,7 +3,7 @@ import { scaleBand } from "@tanstack/charts/scales/band";
 import { scaleUtc } from "@tanstack/charts/scales/time";
 import { tooltip } from "@tanstack/charts/tooltip";
 import { useMemo, useState } from "react";
-import { day, dayName, dayNames, daysIn, lastCutoff } from "./coverage-days";
+import { day, dayName, lastCutoff, lostDays, lostNames, lostSentence } from "./coverage-days";
 import styles from "./coverage-timeline.module.css";
 import { observe } from "./eddn-health";
 import type { CoverageFeed, EddnStatusFeed, ImportFeed } from "./feeds";
@@ -81,14 +81,14 @@ export function barsOf(timeline: Timeline, live: EddnLane, [from, until]: [numbe
 /** What the chart shows, for someone who does not want to read it. */
 export function summary({ covered, gaps, chainSource }: Timeline) {
 	if (!covered?.pieces.length) return chainSource ? "Nothing has been imported yet." : "What is covered is unknown.";
-	const until = dayName(covered.end), days = (gone: Timeline["gaps"]) => daysIn(gone.map(({ start, end }) => [start, end]));
+	const until = dayName(covered.end), days = (gone: Timeline["gaps"]) => lostDays(gone.map(({ start, end }) => [start, end]));
 	const [{ start }] = covered.pieces;
 	const from = start === undefined ? "from the very beginning" : `from ${dayName(start + day)}`;
 	const between = gaps.filter(gap => gap.start > (start ?? 0) && gap.end <= covered.end);
 	const after = days(gaps.filter(gap => gap.end > covered.end));
-	return [`Covered ${between.length ? "" : "without a break, "}${from} to ${until}${between.length ? `, except ${dayNames(days(between))}` : ""}.`,
+	return [`Covered ${between.length ? "" : "without a break, "}${from} to ${until}${between.length ? `, except ${lostNames(days(between))}` : ""}.`,
 		...start === undefined ? [] : [`Nothing before ${dayName(start + day)} has been imported.`],
-		...after.length ? [`${dayNames(after)} ${after.length === 1 ? "is" : "are"} missing.`] : []].join(" ");
+		...after.length ? [`${lostSentence(after)}.`] : []].join(" ");
 }
 
 const height = 34;

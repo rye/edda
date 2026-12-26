@@ -26,7 +26,7 @@ const dump = (tier: Tier, end: number, extra: Partial<SpanshDump> = {}, imported
 	...extra,
 });
 
-export const scenarios = ["covered", "fresh", "gap", "later-gap", "no-full", "short", "active", "downloading", "everything", "failed", "broken", "stale", "absent", "unknown", "forbidden"] as const;
+export const scenarios = ["covered", "fresh", "gap", "later-gap", "older-gap", "part", "no-full", "short", "active", "downloading", "everything", "failed", "broken", "stale", "absent", "busy", "unsupported", "unknown", "forbidden"] as const;
 export type Scenario = typeof scenarios[number];
 
 /** The imports feed in one state, or an answer without a feed. */
@@ -76,6 +76,14 @@ export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed 
 			maintenance.chain_state = chain([recent, ...days(2, 1, 0)], [[5, 3]], recent);
 			return feed;
 		}
+		// Everything lately is there, and three days before that are not.
+		case "older-gap": {
+			const earlier = generation("full", end, 41, 20);
+			maintenance.chain_state = chain([earlier, ...older, ...days(2, 1, 0)], [[41, 38]], earlier);
+			return feed;
+		}
+		// A short outage across 22:00 UTC, and one within a day.
+		case "part": maintenance.chain_state = chain([full, ...older, ...days(2, 1, 0)], [[6 + 1 / 120, 6 - 1 / 120], [3.5, 3.2]], full); return feed;
 		case "gap": maintenance.chain_state = chain([full, generation("month", end, 14), generation("week", end, 5), ...days(4, 3, 2, 1, 0)], [[14, 12]], full); return feed;
 		case "no-full": maintenance.chain_state = chain([generation("month", end, 1), ...days(0)]); return feed;
 		case "active":
@@ -126,6 +134,15 @@ export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed 
 			feed.spansh_worker_ready = false;
 			feed.spansh_dumps = feed.spansh_dumps!.map(dump => ({ ...dump, can_request: false }));
 			return feed;
+		// A worker from before the queue takes requests only between its checks.
+		case "busy":
+			Object.assign(maintenance, { phase: "importing", tier: "week", next_poll: null });
+			feed.spansh_worker_ready = false;
+			feed.spansh_dumps = [dump("month", end, { can_request: false }), dump("week", end, { can_request: false,
+				progress: { phase: "importing", ordinal: 1_260_000, source_position: 904_000_000, source_total: 2_260_000_000, eta_seconds: 1_020, observed_at: iso(now - 9_000) } }), dump("day", end, { can_request: false }, now - 4.8 * hour)];
+			return feed;
+		// That worker does not know the 30-day dump.
+		case "unsupported": feed.spansh_dumps = feed.spansh_dumps!.map(dump => dump.tier === "month" ? { ...dump, can_request: false, latest: null } : dump); return feed;
 		case "unknown": return { status: "unavailable", sampled_at_unix: Math.floor(now / 1000) };
 		case "forbidden": delete feed.spansh_dumps; delete feed.spansh_worker_ready; return feed;
 	}

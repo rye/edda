@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent } from "react";
-import { coverageAt, coverageOf, day, dayName, dayNames, earlier, headline, lastCutoff, lastDays, timeName, type Coverage, type Day } from "../coverage-days";
+import { coverageAt, coverageOf, day, dayName, dayNames, earlier, generationsOf, headline, lastCutoff, lastDays, parse, timeName, tolerance, windowOf, type Coverage, type Day } from "../coverage-days";
 import type { SpanshCoverage, SpanshDump } from "../feeds";
 import { Icon, type IconName } from "../ui/icon";
 import { relativeTime } from "../ui/time";
@@ -18,13 +18,14 @@ function remedy(days: readonly Day[], dumps: readonly SpanshDump[], coverage?: C
 	if (!dumps.length) return "The days with a cross are in none of the imports.";
 	const effects = effectsOf(dumps, coverage);
 	const best = (["day", "week", "month"] as const).flatMap(tier => dumps.find(dump => dump.tier === tier) ?? [])
-		.map(dump => ({ dump, filled: effects[dump.tier]?.refused ? [] : missing.filter(({ end }) => effects[dump.tier]?.brings?.includes(end)) })).sort((a, b) => b.filled.length - a.filled.length)[0];
+		.map(dump => ({ dump, filled: effects[dump.tier]?.refused ? [] : missing.filter(({ end }) => effects[dump.tier]?.brings?.some(day => day.end === end)) })).sort((a, b) => b.filled.length - a.filled.length)[0];
 	if (!best?.filled.length) return "None of the dumps below fills these days. Status has the steps to repair the coverage.";
 	const name = importNames[best.dump.tier];
 	const [those, them] = best.filled.length === missing.length ? [missing.length === 1 ? "this day" : "these days", missing.length === 1 ? "it" : "them"]
 		: [dayNames(best.filled.map(({ end }) => end)), "them"];
 	return best.dump.state === "queued" ? `The ${name} waits in the queue and fills ${those}.` : isActive(best.dump) ? `The ${name} is running and fills ${those}.`
 		: best.dump.latest?.imported ? `The ${name} should have filled ${those}. Status has more about it.`
+		: !best.dump.can_request && dumps.some(dump => dump.can_request) ? `The ${name} would fill ${those}, but it cannot be requested here yet.`
 		: `The ${name} below fills ${them === "it" ? "it" : best.filled.length === missing.length ? "them" : those}.`;
 }
 
@@ -39,8 +40,11 @@ function explain({ end, state, missing, by, accepted }: Day) {
 }
 
 /** What comes after the last box. */
-function tail(end: number, now: number, nextCheck?: string | null) {
+function tail(end: number, now: number, spansh: SpanshCoverage, nextCheck?: string | null) {
 	const ended = lastCutoff(now);
+	const short = generationsOf(spansh).find(one => one.complete && Math.abs((parse(one.nominal_cutoff) ?? 0) - ended) <= tolerance);
+	const until = short && windowOf(short)?.end;
+	if (ended > end && until !== undefined) return `${dayName(ended)} is over. Its dump is imported, but the newest report in it is from ${timeName(until)}. The rest of the day is not covered yet.`;
 	const next = nextCheck ? Date.parse(nextCheck) : NaN;
 	const check = Number.isFinite(next) && next > now ? ` The worker looks for it ${relativeTime(next, now)}.` : "";
 	return ended > end ? `${dayName(ended)} is over, and its dump is not imported yet.${check}`
@@ -64,7 +68,7 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 		return <Verdict tone="quiet" title="Coverage is unknown" note={unknown} />;
 	}
 	const missing = days.filter(({ state }) => state !== "covered");
-	const before = earlier(coverage, days[0].end - day);
+	const before = earlier(coverage, days[0].end - day), older = !missing.length && before.lost.length > 0;
 	const active = days.find(({ end }) => end === chosen);
 	const focusable = Math.min(Math.max(stop, 0), days.length - 1);
 	// Thirty stops would be tedious, so the row has one, and the arrow keys move in it.
@@ -75,10 +79,10 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 		event.preventDefault();
 		(row.current!.children[to] as HTMLElement).focus();
 	}
-	return <Verdict tone={missing.length ? "danger" : "ok"} title={headline(days).replace(/([A-Z][a-z]{2}) (\d)/g, "$1\u00a0$2")}
-		note={missing.length ? remedy(days, dumps, coverageOf(spansh)) : coverage.full === undefined ? "Each of these days has been imported." : "Nothing is missing."}>
+	return <Verdict tone={missing.length ? "danger" : older ? "warn" : "ok"} title={headline(days, before.lost).replace(/([A-Z][a-z]{2}) (\d)/g, "$1\u00a0$2")}
+		note={missing.length ? remedy(days, dumps, coverageOf(spansh)) : older ? "The dumps below do not reach back to them. A newer full import on the server fills them." : coverage.full === undefined ? "Each of these days has been imported." : "Nothing is missing."}>
 		<div className={styles.time}>
-			<p className={styles.before} data-state={before.state}><Icon name={before.state === "covered" ? "check" : before.state === "missing" ? "x" : "info"} size="1.25rem" />{before.text}</p>
+			<p className={styles.before} data-state={before.lost.length ? "missing" : before.state}><Icon name={before.lost.length ? "x" : before.state === "covered" ? "check" : "info"} size="1.25rem" />{before.text}</p>
 			<div ref={row} className={styles.days} role="group" aria-label="The last 30 days, one box for each">
 				{days.map((one, index) => <button key={one.end} type="button" data-state={one.state} tabIndex={index === focusable ? 0 : -1}
 					aria-label={`${dayName(one.end)}: ${words[one.state].toLowerCase()}`} aria-describedby={chosen === one.end ? "coverage-day" : undefined}
@@ -90,7 +94,7 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 				</button>)}
 			</div>
 			<p id="coverage-day" className={styles.explain}>{active ? explain(active) : "Choose a day to see what covers it."}</p>
-			<p className={styles.after}><Icon name="clock" size="1.25rem" />{tail(days.at(-1)!.end, now!, nextCheck)}</p>
+			<p className={styles.after}><Icon name="clock" size="1.25rem" />{tail(days.at(-1)!.end, now!, spansh!, nextCheck)}</p>
 		</div>
 		<p className={styles.note}>A day runs from 22:00 to 22:00 UTC, like the dumps.{asOf && ` This is from the snapshot of ${asOf}, because there is no current report from the import worker.`}</p>
 	</Verdict>;

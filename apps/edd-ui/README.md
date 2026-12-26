@@ -122,8 +122,9 @@ states, such as `maintenance-coverage-failed`, with the answers in `preview/impo
 `/backend/coverage` answers three questions, from top to bottom: is everything covered, what can
 be imported to change that, and where the coverage comes from.
 
-**The last 30 days.** One headline says that all of them are covered, or which are missing. Each
-day has a box, and one sentence says how the time before them is. All of them, and the chart
+**The last 30 days.** One headline says that all of them are covered, or which are missing. If only
+older days are missing, it says that too, with a warning. Each day has a box, and one sentence says
+how the time before them is. All of them, and the chart
 below, come from `coverageAt` in `src/next/coverage-days.ts`, so they cannot disagree.
 
 - A complete full dump covers everything before its end, from the beginning. Only a gap that
@@ -131,15 +132,22 @@ below, come from `coverageAt` in `src/next/coverage-days.ts`, so they cannot dis
 - A day runs from 22:00 to 22:00 UTC, as in the dumps, and has the date on which it ends.
 - The day that ended last is not missing until the next one has ended too, because its dump
   comes out some hours later. A line below the boxes says what is expected next.
-- A gap that was recorded as accepted is still shown as missing.
+- A gap that was recorded as accepted is still shown as missing, whatever the state of the baseline.
+- A full dump counts only up to its measured end. Without that, it covers nothing here.
+- A day that is only partly missing is always called that, as in "part of Mar 13 and 14".
 - Without a report from the worker, the days are from the latest snapshot, and the page says so.
 
 Choose a day to read which imports cover it. The arrow keys move between the days.
 
 **Import the latest dumps.** The 30-day, 7-day and 1-day dump can be chosen in any combination and
 requested with one button. Each says its dates, its size, whether this very dump was imported, and
-which days it would fill or add. Only a dump that was imported is unavailable. Its dates may be
-covered already.
+which days it would fill or add. Its dates may be covered already. A dump that was
+imported is unavailable, and so is one that the worker or the database login does not support yet,
+and the page says which. If the newest dump is imported but ends early, the page says
+up to when it has reports, and that the rest of the day is not covered yet.
+
+If no import can be requested, the page says why. A worker of an earlier version takes requests only
+between its checks, so while it imports something it is called busy, not stopped.
 
 A dump that starts after the end of coverage would leave days missing, and the worker refuses it.
 Its choice then says which longer dump it needs first, and it can be chosen together with that one.

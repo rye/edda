@@ -1,8 +1,7 @@
-import { parse } from "../coverage-days";
+import { lastCutoff, lostCount, lostDays, lostNames, parse, timeName } from "../coverage-days";
 import { duration, FEED_STALE_SECONDS, verdictLabels, WORKER_STALE_SECONDS, type Assessment, type Verdict } from "../eddn-health";
 import { readOutcomes, summarize } from "../eddn-outcomes";
 import { statusLabel, time, type EddnWorker, type ImportFeed, type MaintenanceStatus } from "../feeds";
-import { dayNames, daysIn, lastCutoff, timeName } from "../coverage-days";
 import { buildTimeline } from "../timeline-data";
 
 /** A check starts as soon as it is due, so a later one means that the worker may have stopped. */
@@ -146,7 +145,7 @@ function brokenChain(status: MaintenanceStatus, error: string | undefined, curre
 	const [from, until] = [parse(broken?.previous_end ?? status.chain_state?.chain?.covered_until), parse(broken?.month_start)];
 	const gap = empty ? "No starting point has been imported yet, so there is no gap to measure."
 		: from !== undefined && until !== undefined && until > from
-			? `Estimated gap: ${dayNames(daysIn([[from, until]]))}, from ${timeName(from)} to ${timeName(until)}.`
+			? `Estimated gap: ${lostNames(lostDays([[from, until]]))}, from ${timeName(from)} to ${timeName(until)}.`
 		: from !== undefined ? `Covered until ${timeName(from)}. The end of the gap is not reported.` : "The bounds of the gap are not reported.";
 	const details = [
 		empty ? "Rolling updates need imported data to continue from."
@@ -187,8 +186,7 @@ export function spanshAlerts(imports: ImportFeed | undefined, current = true): A
 	const cutoff = broken || imports.sampled_at_unix == null ? undefined : lastCutoff(Number(imports.sampled_at_unix) * 1000);
 	const gaps = buildTimeline(imports, undefined, cutoff).gaps.filter(gap => !gap.accepted);
 	if (gaps.length) {
-		const days = daysIn(gaps.map(({ start, end }) => [start, end]));
-		add("gaps", "warning", `${days.length === 1 ? "1 day is" : `${days.length} days are`} missing: ${dayNames(days)}`,
+		add("gaps", "warning", lostCount(lostDays(gaps.map(({ start, end }) => [start, end]))),
 			gaps.map(({ start, end }) => `${timeName(start)} to ${timeName(end)}, ${duration((end - start) / 1000)}`), "coverage");
 	}
 	// The alert about a broken chain already gives the error.

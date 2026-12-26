@@ -2,18 +2,27 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "../access";
-import { dayNames, type Coverage } from "../coverage-days";
+import { lostNames, type Coverage } from "../coverage-days";
 import { bytes, type ImportFeed, type SpanshDump } from "../feeds";
 import { Ago, Badge, Button, Choice, Icon, Meter, Notice, Panel, type Tone } from "../ui";
-import { datesOf, effectsOf, importNames, isActive, isImported, noteOf, reports, tierNames, tiers, type Report, type Tier } from "./dumps";
+import { datesOf, effectsOf, importNames, isActive, isImported, noteOf, reports, tierNames, tiers, workerState, type Report, type Tier, type WorkerState } from "./dumps";
 import styles from "./imports.module.css";
 
-type Outcome = "queued" | "pending" | "unavailable" | "refused" | "unknown";
+type Outcome = "queued" | "pending" | "unavailable" | "refused" | "invalid" | "unknown";
 const answers: Record<Exclude<Outcome, "queued">, (names: string) => string> = {
 	pending: names => `The ${names} was already in the queue.`,
 	unavailable: names => `The ${names} was not accepted. The import worker is stopped or cannot take it yet.`,
 	refused: names => `Nothing was requested for the ${names}, because this account may not do it. Sign in again as an administrator.`,
+	invalid: names => `The server did not understand the request for the ${names}, and nothing was requested. This page and the server may be of different versions. Reload the page, then try again.`,
 	unknown: names => `Nobody knows whether the ${names} was requested, because the server did not answer. Look at the queue below before you try again.`,
+};
+/** Why nothing can be requested, and until when. */
+const waits: Record<Exclude<WorkerState, "ready">, { text: string; until: string }> = {
+	busy: { text: "The import worker is busy, and this version of it takes requests only when it is done.", until: "the worker is done" },
+	"maybe-busy": { text: "The import worker was busy at its last report, and this version of it takes requests only when it is done. If this stays for hours, check on the server that it still runs.", until: "the worker is done" },
+	empty: { text: "Nothing is imported yet that these dumps could extend. The first import runs on the server.", until: "the first import is done" },
+	unreported: { text: "There is no report from an import worker. Either none has run yet, or the dashboard's database login cannot read edda_galaxy.maintenance_status. Check both on the server.", until: "a worker reports" },
+	stopped: { text: "The import worker is not running. Start it on the server. This page notices by itself.", until: "the import worker is back" },
 };
 const list = (tiers: readonly Tier[]) => tiers.map(tier => importNames[tier]).join(" and the ");
 
@@ -42,7 +51,7 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 	const [busy, setBusy] = useState(false);
 	const [answer, setAnswer] = useState<{ tone: Tone; text: string }>();
 	const pending = useRef(false);
-	const ready = Boolean(feed?.spansh_worker_ready);
+	const worker = feed ? workerState(feed) : "unreported", ready = worker === "ready";
 	// A click between the answer and the next render must not send a second request.
 	useEffect(() => { if (!busy) pending.current = false; }, [busy]);
 
@@ -52,7 +61,7 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 		if (answer && !busy && (document.activeElement === document.body || document.activeElement?.matches(":disabled"))) answered.current?.focus({ preventScroll: true });
 	}, [answer, busy]);
 
-	const activity = reports(dumps, now, ready, effectsOf(dumps, coverage));
+	const activity = reports(dumps, now, ready || worker === "busy" || worker === "maybe-busy", effectsOf(dumps, coverage));
 	const [spoken, setSpoken] = useState("");
 	const words = JSON.stringify(activity.map(({ tier, word, text, part }) => [tier, word, part === undefined ? text : ""]));
 	const heard = useRef<Map<Tier, string>>(undefined);
@@ -80,6 +89,7 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 				signal: AbortSignal.timeout(10000),
 			});
 			if (response.status === 401 || response.status === 403) return "refused";
+			if (response.status === 400) return "invalid";
 			const result = await response.json().catch(() => ({}));
 			if (response.status === 409) return result.error === "request_pending" ? "pending" : "unavailable";
 			return response.status === 202 && result.status === "queued" && result.tier === tier ? "queued" : "unknown";
@@ -101,10 +111,10 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 			outcomes.push([tier, outcome]);
 			if (outcome === "queued") accept(tier, feed?.spansh_dumps?.find(dump => dump.tier === tier)?.requested_at ?? null);
 			// The others would get the same answer.
-			if (outcome === "refused" || outcome === "unknown") break;
+			if (outcome === "refused" || outcome === "invalid" || outcome === "unknown") break;
 		}
 		const of = (wanted: Outcome) => outcomes.filter(([, outcome]) => outcome === wanted).map(([tier]) => tier);
-		const problems = (["refused", "unknown", "unavailable", "pending"] as const).filter(outcome => of(outcome).length);
+		const problems = (["refused", "invalid", "unknown", "unavailable", "pending"] as const).filter(outcome => of(outcome).length);
 		const queued = of("queued"), skipped = wanted.filter(tier => !outcomes.some(([asked]) => asked === tier));
 		setAnswer({
 			tone: problems.length ? problems[0] === "pending" ? "info" : "warn" : "ok",
@@ -115,12 +125,12 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 			].join(" "),
 		});
 		setSelected(before => new Set([...before].filter(tier => !queued.includes(tier) && !of("pending").includes(tier))));
-		if (of("refused").length) credentials.onRefused?.();
+		if (of("refused").length) credentials.onRefused?.(answers.refused(list(of("refused"))));
 		else await client.invalidateQueries({ queryKey: ["imports", credentials.revision] });
 		setBusy(false);
 	}
 	const hint = unavailable ? "Imports can be requested when the server answers again."
-		: !ready ? "Imports can be requested when the import worker is back."
+		: worker !== "ready" ? `Imports can be requested when ${waits[worker].until}.`
 		: !dumps.some(may) ? dumps.every(dump => isImported(dump, now)) ? "All three are imported. New dumps come out every day." : dumps.every(({ tier }) => effects[tier]?.refused) ? "None of these can continue the coverage. Status has the steps." : "Nothing more can be requested now."
 		: chosen.length ? `${chosen.map(({ tier }) => tierNames[tier]).join(" and ")}${Number.isFinite(size) ? `, ${bytes(size)} to download` : ""}`
 		: "Choose one or more.";
@@ -129,17 +139,19 @@ export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable 
 			: !dumps.length ? <Notice tone="warn">This dashboard cannot request imports: its database login lacks the permission, or the database was not migrated.
 				On the server, run <code>eddington galaxy migrate --dashboard-login</code> with the name of that login. The scheduled imports go on without it.</Notice>
 			: <div className={styles.imports}>
-				{!ready && !unavailable && <Notice tone="warn">The import worker is not running, or it has nothing imported yet that a dump could extend. Start it on the server. This page notices by itself.</Notice>}
+				{worker !== "ready" && !unavailable && <Notice tone={worker === "busy" ? "info" : "warn"}>{waits[worker].text}</Notice>}
 				<div className={styles.choices}>{tiers.flatMap(tier => dumps.find(dump => dump.tier === tier) ?? []).map(dump => {
 					const { tier, latest } = dump;
 					const note = noteOf(dump, now), effect = isImported(dump, now) || isActive(dump) ? undefined : effects[tier];
-					const filled = effect?.brings?.filter(end => end <= last) ?? [];
+					const filled = effect?.brings?.filter(({ end }) => end <= last) ?? [];
+					const unsupported = ready && !dump.can_request && !isActive(dump) && !isImported(dump, now);
 					return <Choice key={tier} label={tierNames[tier]} checked={selected.has(tier) && may(dump)} disabled={unavailable || busy || !may(dump)}
 						onChange={on => setSelected(before => new Set(on ? [...before, tier] : [...before].filter(one => one !== tier)))}>
 						{latest && <span className={styles.dates}>{datesOf(dump)}<small>{bytes(latest.bytes)}</small></span>}
 						<span className={styles.note} data-tone={note.tone}>{note.icon && <Icon name={note.icon} />}{note.text}</span>
-						{effect?.refused ? <span className={styles.note} data-tone="warn"><Icon name="warning" />{effect.needs ? `Needs the ${importNames[effect.needs]} first` : "Starts after the end of coverage. Status has the steps"}</span>
-							: effect?.brings?.length ? <Badge tone="accent" icon="calendar-check">{filled.length ? `Fills ${dayNames(filled)}` : `Adds ${dayNames(effect.brings)}`}</Badge>
+						{unsupported ? <span className={styles.note} data-tone="warn"><Icon name="warning" />The worker or the dashboard's database login doesn't support this one yet</span>
+							: effect?.refused ? <span className={styles.note} data-tone="warn"><Icon name="warning" />{effect.needs ? `Needs the ${importNames[effect.needs]} first` : "Starts after the end of coverage. Status has the steps"}</span>
+							: effect?.brings?.length ? <Badge tone="accent" icon="calendar-check">{filled.length ? `Fills ${lostNames(filled)}` : `Adds ${lostNames(effect.brings)}`}</Badge>
 							: effect?.brings && <span className={styles.note}><Icon name="check" />Its days are covered already</span>}
 					</Choice>;
 				})}</div>

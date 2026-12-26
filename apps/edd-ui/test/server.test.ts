@@ -149,6 +149,11 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		expect(await page.text()).toContain('src="/next/app.js"');
 	}
 	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write speed");
+	// The orrery is a file of its own, which the page loads when somebody opens a system.
+	const orrery = await fetch(new URL("/next/orrery.js", url));
+	expect([orrery.status, orrery.headers.get("content-type")]).toEqual([200, expect.stringContaining("text/javascript")]);
+	expect(await orrery.text()).toContain("#version 300 es");
+	expect(await (await fetch(new URL("/next/app.js", url))).text()).not.toContain("#version 300 es");
 	const css = await fetch(new URL("/next/app.css", url));
 	expect(css.headers.get("content-type")).toStartWith("text/css");
 	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");

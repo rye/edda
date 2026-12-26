@@ -87,7 +87,12 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 				hover: index => ink.current?.toggleAttribute("data-over", index >= 0),
 				report: report => listeners.current.forEach(listener => listener(report)),
 				leave: amount => latest.current.zoomOut(amount),
-				lost: () => tell("no-graphics"),
+				// The canvas takes over the dark of the sky with its first picture, and not a moment earlier.
+				drawn: () => root.current?.toggleAttribute("data-drawn", true),
+				lost: () => {
+					root.current?.toggleAttribute("data-drawn", false);
+					tell("no-graphics");
+				},
 			});
 			if (!made.working) {
 				made.dispose();
@@ -212,7 +217,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const missing = model ? gaps(model, record!, shown === "orrery") : [];
 	const entry = model?.entries[selected];
 	const there = phase === "system";
-	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-drawn={state === "ready" || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
+	return <div ref={root} className="orr" data-phase={phase} data-view={shown} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
 		<div className="orr-ground" />
 		{shown === "map" && model && frame && model.order.length > 0 && <SystemMap model={model} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
 			frame={frame} names={mapNames} zoomOut={zoomOut} />}

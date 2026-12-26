@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bundle } from "../src/bundle";
+import { bundle, bundleOrrery } from "../src/bundle";
 import { secured } from "../src/http";
 import { answer, pages, type Page, type Persona } from "./fixtures";
 
@@ -21,7 +21,7 @@ interface Size { width: number; height: number; name: string }
 const sizes: Size[] = widths.map(width => ({ width, height: width < 700 ? 844 : width < 1200 ? 1024 : 900, name: `${width}` }));
 /** Small phones, whose browser takes some of the height too. An open menu has to fit there. */
 const small: Size[] = asked ? [] : [[320, 568], [375, 667], [390, 664]].map(([width, height]) => ({ width, height, name: `${width}x${height}` }));
-const sizesOf = (page: Page) => page.press ? [...sizes, ...small] : sizes;
+const sizesOf = ({ press, widest = Infinity }: Page) => (press ? [...sizes, ...small] : sizes).filter(({ width }) => width <= widest);
 /** Pages that are longer are cut off. */
 const longest = 8000;
 const parallel = 5;
@@ -32,7 +32,7 @@ if (!chosen.length) throw new Error(`No such page. There are: ${pages.map(({ nam
 
 const source = join(import.meta.dir, "../src/next");
 const page = await Bun.file(join(source, "page.html")).text();
-const [app, components] = [await bundle(), await bundle(join(import.meta.dir, "components.tsx"))];
+const [app, components, orrery] = [await bundle(), await bundle(join(import.meta.dir, "components.tsx")), await bundleOrrery()];
 const css = { "content-type": "text/css; charset=utf-8" }, js = { "content-type": "text/javascript; charset=utf-8" }, html = { "content-type": "text/html; charset=utf-8" };
 
 /** The dashboard for one kind of person, with the headers of the real server. */
@@ -42,6 +42,7 @@ const serve = (persona: Persona, commanders: number, scenario?: Page["scenario"]
 		const { pathname } = new URL(request.url);
 		if (pathname === "/next/app.js") return secured(app.script, 200, js);
 		if (pathname === "/next/app.css") return secured(app.styles, 200, css);
+		if (pathname === "/next/orrery.js") return secured(orrery, 200, js);
 		if (pathname === "/components/app.js") return secured(components.script, 200, js);
 		if (pathname === "/components/app.css") return secured(components.styles, 200, css);
 		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
@@ -157,7 +158,11 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 	try {
 		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
+		// Several windows are open at once, and each has to act as the one in front.
+		await call("Emulation.setFocusEmulationEnabled", { enabled: true });
 		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+		// Stops the clock of the orrery, and with it the way from the galaxy map into a system.
+		if (page.share !== undefined) await call("Page.addScriptToEvaluateOnNewDocument", { source: `window.orreryHeld = { time: ${Date.now()} };` });
 		await call("Page.navigate", { url: address(page, width) });
 		// Until nothing has been drawn for a moment. Some pages count seconds, so not for long.
 		await evaluate(`new Promise(done => {
@@ -169,6 +174,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 12000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
+		if (page.share !== undefined) await evaluate(`window.orreryHeld.show(${page.share}); new Promise(done => setTimeout(done, 400))`);
 		const press = () => page.press && evaluate(`document.querySelector(${JSON.stringify(page.press)}).click()`);
 		await press();
 		if (page.press) problems.push(...await evaluate(`(${coveredChoice})()`));

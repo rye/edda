@@ -43,6 +43,8 @@ export type Events = {
 	report: (report: Report) => void;
 	/** Somebody zooms out of the system: the logarithm of the factor. */
 	leave: (amount: number) => void;
+	/** The first picture is there. */
+	drawn: () => void;
 	/** The browser took the graphics away. */
 	lost: () => void;
 };
@@ -113,6 +115,7 @@ export class Engine {
 	private approach: Approach = { share: 0 };
 	/** Whether somebody has said how far along the way it is. Nothing shows before that. */
 	private placed = false;
+	private shown = false;
 	private flight: { path: Flight; start: number } | undefined;
 	private morph = { from: 0, to: 0, start: 0 };
 	private squeeze = 0;
@@ -695,6 +698,10 @@ export class Engine {
 			this.renderer = undefined;
 			this.events.lost();
 			return;
+		}
+		if (!this.shown) {
+			this.shown = true;
+			this.events.drawn();
 		}
 		if (this.write(scene, view, detail * Math.max(0, 1 - 4 * flat), elapsed, share === 1 && arrived === 1)) moving = true;
 		if (share < 1 || now - this.reported > reportMs || !moving) {

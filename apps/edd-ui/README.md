@@ -119,6 +119,32 @@ The `components` page shows every part above. `--serve` keeps the pages open on 
 The data and the list of pages are in `preview/fixtures.ts`. Coverage & imports is drawn in each of its
 states, such as `maintenance-coverage-failed`, with the answers in `preview/imports-fixtures.ts`.
 
+The orrery and the flat map of a system have pages of their own, such as `system-orrery-body`. Their systems are
+in `test/orrery-showcase.ts` and `test/orrery-fixtures.ts`. A page with a `share` stops there on the way from the
+galaxy map, `0`, into the system, `1`: `system-on-the-way` is in the middle of the zoom.
+
+To step through that way picture by picture in a browser of your own, define `window.orreryHeld = { time: Date.now() }`
+before the scripts of the page run, for example with `Page.addScriptToEvaluateOnNewDocument` of the Chrome debugger.
+Time then stands still, and once a system is selected, `orreryHeld.show(0.4)` goes to that part of the way. Nothing
+in the dashboard defines it, and no address can.
+
+### A system
+
+Zooming in on a star of the galaxy map goes on into its system, and zooming out goes back. `src/next/orrery` has all of it:
+
+- `handoff.ts` says what shows at each part of the way, and `use-orrery.tsx` moves the camera of the galaxy map and that
+  of the orrery along it. Both use one real distance, so the bar with the scale is right from light-years to light-seconds.
+- The bodies are asked for as soon as a system is selected, before the map moves, and never while somebody pans, hovers or
+  zooms past. Until they are there, the way goes on with the star alone, or waits while the drawing code loads.
+- `orbits.ts` says where a body is, `scene.ts` what is on the screen, and `sizes.ts` how large. Centers and orbits are to
+  scale. Bodies are drawn larger than they are as long as there is room, and get their real size close up.
+- `engine.ts`, `renderer.ts` and `shaders.ts` draw it with WebGL 2. They are a script of their own, `/next/orrery.js`,
+  which loads when a system is selected.
+- `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
+  on it only ever means that ships can land.
+
+The address has the view and the body: `view=orrery` or `view=map`, and `body=` with its number in the system.
+
 ### Coverage & imports
 
 `/backend/coverage` answers three questions, from top to bottom: is everything covered, what can

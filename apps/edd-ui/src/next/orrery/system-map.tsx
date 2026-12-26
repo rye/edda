@@ -338,9 +338,12 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 				const spot = spotOf(event.target);
 				if (!spot || !("body" in spot)) return;
 				setFocused(spot.body);
-				if (!event.target.matches(":focus-visible")) return;
-				pointAt(spot);
-				glide(bringIn(chart, areaOf(frame), at.current.view, chart.bodies.get(spot.body)!));
+				if (event.target.matches(":focus-visible")) pointAt(spot);
+				// A press goes to what is already in sight.
+				if (pointers.current.size) return;
+				// At once, so that what has the focus is never out of sight.
+				halt();
+				show(bringIn(chart, areaOf(frame), at.current.view, chart.bodies.get(spot.body)!));
 			}}
 			onBlur={() => pointAt(undefined)}
 			onClickCapture={event => { if (drag.current.moved && event.detail) event.stopPropagation(); }}

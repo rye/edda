@@ -4,6 +4,8 @@ import { outcomes } from "../test/eddn-fixtures";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
 import { buildPyramid, encodeLeaf, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
+import { largeSystem, missingElements } from "../test/orrery-fixtures";
+import { binary, scanned, showcase, wide } from "../test/orrery-showcase";
 import { importsFeed, type Scenario } from "./imports-fixtures";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or someone at a server without accounts, which may ask for its token. */
@@ -13,6 +15,11 @@ const now = Date.now();
 const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
 const seconds = (days: number) => Math.floor((now - days * 86_400_000) / 1000);
 const system = { address: "7207301546731", name: "Velloran Reach", position_ly: [412.5, -38.25, 1907.75], updated_at: ago(5) };
+
+/** Systems with orbits, all of them in the same place and as if scanned a few days ago. */
+const unplaced = { ...missingElements, bodies: missingElements.bodies.map(({ body_id, parent_id, name, kind, class: type }) => ({ body_id, parent_id, name, kind, class: type })) };
+const orbits = new Map([wide, showcase, binary, largeSystem, unplaced].map(record =>
+	[record.address, { ...JSON.parse(JSON.stringify(record).replaceAll(scanned, ago(5))) as object, position_ly: system.position_ly, updated_at: ago(5) }]));
 
 const age = (days: number) => ({ source_age_seconds: Math.round(days * 86400), source_age_status: "known", receipt_age_seconds: Math.round(days * 86400), receipt_age_status: "known", stale: days > 1 });
 const evidence = (days: number) => ({ observation: { ...age(days), observed_at: ago(days) }, sequence: "4812", observed_at: ago(days), event_kind: "Scan" });
@@ -172,6 +179,8 @@ export function answer(request: Request, persona: Persona, commanders: number, s
 		return view ? reply(view) : undefined;
 	}
 	if (pathname === "/v1/galaxy/systems") return searchParams.size ? reply({ systems: [system], search_complete: true }) : reply({ error: "missing_query" }, 400);
+	const known = orbits.get(pathname.slice("/v1/galaxy/system/".length));
+	if (known) return reply(known);
 	if (pathname.startsWith("/v1/galaxy/system/")) return reply({
 		...system, population: 1_840_000, allegiance: "alliance", body_count: 22,
 		stations: [{ id: "1", name: "Calloway Dock", type: "orbis", updated_at: ago(1) }, { id: "2", name: "Sable Terminal", type: "planetary_port", updated_at: ago(6) }],
@@ -217,7 +226,13 @@ export interface Page { name: string; path: string; as?: Persona; commanders?: n
 	/** A selector of what to press first. */
 	press?: string;
 	/** How long nothing may change before the picture, in milliseconds. */
-	quiet?: number }
+	quiet?: number;
+	/** Wider windows have no such state. */
+	widest?: number;
+	/** Stops at this part of the way from the galaxy map, 0, into the selected system, 1. */
+	share?: number }
+
+const inside = (address: string, view: string) => `/explorer?m=3d&t=${system.position_ly.join(",")}&d=2&yaw=20&pitch=30&system=${address}${view && `&view=${view}`}`;
 
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
@@ -229,6 +244,16 @@ export const pages: Page[] = [
 	{ name: "galaxy-fly-to", path: "/explorer", press: ".explorer-toolbar > :nth-child(3) > button" },
 	{ name: "galaxy-options", path: "/explorer", press: ".explorer-toolbar > :nth-child(4) > button" },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
+	{ name: "system-on-the-way", path: inside(wide.address, ""), share: 0.55 },
+	{ name: "system-orrery", path: inside(wide.address, "orrery") },
+	{ name: "system-orrery-body", path: inside(showcase.address, "orrery&body=5") },
+	{ name: "system-orrery-options", path: inside(wide.address, "orrery"), press: ".orr-more > button", widest: 1100 },
+	{ name: "system-orrery-stars", path: inside(binary.address, "orrery") },
+	{ name: "system-orrery-large", path: inside(largeSystem.address, "orrery") },
+	{ name: "system-map", path: inside(showcase.address, "map") },
+	{ name: "system-map-body", path: inside(showcase.address, "map&body=3") },
+	{ name: "system-map-stars", path: inside(binary.address, "map") },
+	{ name: "system-map-unplaced", path: inside(missingElements.address, "orrery") },
 	{ name: "search", path: "/search" },
 	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },
 	{ name: "commander", path: "/commander" },

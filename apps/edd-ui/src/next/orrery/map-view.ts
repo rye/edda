@@ -45,11 +45,17 @@ export function zoomAt(chart: Chart, area: Area, view: MapView, factor: number, 
 	return inArea(chart, area, { x: at.x - (at.x - view.x) * by, y: at.y - (at.y - view.y) * by, zoom });
 }
 
+/** What the arrows at the edges cover, and a little more. */
+const edges = { across: 72, down: 48 };
 /** The least that a view has to move for a place on the map to be well inside of the area. */
 export function bringIn(chart: Chart, area: Area, view: MapView, { x, y, r }: { x: number; y: number; r: number }): MapView {
-	const room = r * view.zoom + 30;
-	const shift = (at: number, from: number, to: number) => to - from < 2 * room ? (from + to) / 2 - at : clamp(at, from + room, to - room) - at;
-	return inArea(chart, area, { ...view, x: view.x + shift(x * view.zoom + view.x, area.left, area.right), y: view.y + shift(y * view.zoom + view.y, area.top, area.bottom) });
+	const shift = (at: number, from: number, to: number, edge: number) => {
+		const room = Math.min(r * view.zoom + edge, (to - from) / 2);
+		return clamp(at, from + room, to - room) - at;
+	};
+	return inArea(chart, area, {
+		...view, x: view.x + shift(x * view.zoom + view.x, area.left, area.right, edges.across), y: view.y + shift(y * view.zoom + view.y, area.top, area.bottom, edges.down),
+	});
 }
 
 export type Side = "left" | "right" | "top" | "bottom";

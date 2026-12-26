@@ -3,6 +3,7 @@
  *
  *   bun run preview [part of a page's name, or the whole name after "="]… [--widths=320,900]
  *
+ * Add --check-map-buttons to exercise all six controls after the galaxy-system screenshot.
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
  * logs an error, breaks the content security policy, is wider than the window, has text outside of its box or hides what has the focus. `--serve` instead keeps the
  * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
@@ -159,6 +160,37 @@ const coveredChoice = `() => {
 	return hit === last ? [] : ["covers the last choice of its menu: " + (last.textContent || last.type)];
 }`;
 
+// Pan away from the selected system first. Zooming a centered selection
+// would never move its marker across the old button placement thresholds.
+const stationaryButtons = `async () => {
+	const canvas = document.querySelector(".explorer-map");
+	const group = () => document.querySelector('[aria-label="Move the map"]');
+	const key = key => canvas.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+	const press = label => [...document.querySelectorAll(".explorer-toolbar button")].find(b => b.textContent === label).click();
+	key("3");
+	await new Promise(requestAnimationFrame);
+	if (!group()) {
+		press("Options");
+		await Promise.resolve();
+		press("Map buttons");
+		await Promise.resolve();
+	}
+	const buttons = group()?.querySelectorAll("button");
+	if (buttons?.length !== 6 || !document.querySelector('[aria-label="System inspector"]')) return ["missing map buttons or inspector"];
+	const start = group().getBoundingClientRect();
+	key("ArrowLeft");
+	key(innerWidth < 832 ? "ArrowDown" : "ArrowUp");
+	for (const button of buttons) {
+		for (let i = 1; i <= 30; i++) {
+			button.click();
+			await Promise.resolve();
+			const rect = group().getBoundingClientRect();
+			if (rect.x !== start.x || rect.y !== start.y) return ["map buttons moved on " + button.title + " press " + i];
+		}
+	}
+	return [];
+}`;
+
 /** Takes one screenshot, and returns what was wrong with the page. */
 async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, { width, height: visible, name }: Size) {
 	const problems: string[] = [];
@@ -218,6 +250,9 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		await press();
 		const covered = await evaluate(`(${coveredFocus})()`);
 		if (covered.length) problems.push(`hides what has the focus: ${covered.join(", ")}`);
+		if (page.name === "galaxy-system" && process.argv.includes("--check-map-buttons")) {
+			problems.push(...await evaluate(`(${stationaryButtons})()`));
+		}
 	} finally {
 		listeners.delete(sessionId);
 		await send("Target.closeTarget", { targetId });

@@ -52,13 +52,9 @@
 .camera button:focus-visible { outline-offset: -3px; }
 @media (width >= 52rem) {
 	[class~=explorer-panels]:not(:empty) ~ .camera { right: 24.5rem; }
-	[class~=explorer-panels]:empty ~ .camera[data-edge][data-low],
-	[class~=explorer-panels]:not(:empty) ~ .camera[data-panel-edge][data-low] { top: .75rem; bottom: auto; }
 }
 @media (width < 52rem) {
 	/* Leave the center ring visible above the inspector. */
 	[class~=explorer-panels]:not(:empty):has(~ .camera) { max-height: calc(50% - 4rem); }
 	[class~=explorer-panels]:not(:empty) ~ .camera { bottom: calc(50% + 2rem); }
-	[class~=explorer-panels]:not(:empty) ~ .camera[data-edge][data-above],
-	[class~=explorer-panels]:empty ~ .camera[data-edge][data-low] { left: .5rem; right: auto; }
 }

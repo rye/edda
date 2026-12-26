@@ -3,7 +3,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { SystemSearch } from "../system-directory";
 import { Button, Icon, Menu, MenuItem, type IconName } from "../ui";
-import type { Mode, ScreenPoint, Vec3, Viewport } from "./camera";
+import type { Mode, Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
 import { landmarks } from "./overlay";
 import type { AgeStep } from "./region";
@@ -26,21 +26,8 @@ const stepsByKey = [
 	["r", "Tilt up", "chevron-up"], ["v", "Tilt down", "chevron-down"],
 ] as const;
 
-export function MapButtons({ mode, step, selected, viewport }: {
-	mode: Mode;
-	step: (key: string) => void;
-	selected?: ScreenPoint;
-	viewport: Viewport;
-}) {
-	// Keep the ring and the label to its right clear of the controls.
-	// A desktop panel shifts the controls inward by about 23rem.
-	const right = selected ? viewport.width - selected.x : Infinity;
-	const low = selected && viewport.height - selected.y < 220;
-	return <div className={styles.camera} role="group" aria-label="Move the map"
-		data-edge={right < 260 || undefined}
-		data-above={selected && selected.y < viewport.height / 2 - 12 || undefined}
-		data-panel-edge={(right > 350 && right < 650) || undefined}
-		data-low={low || undefined}>
+export function MapButtons({ mode, step }: { mode: Mode; step: (key: string) => void }) {
+	return <div className={styles.camera} role="group" aria-label="Move the map">
 		{stepsByKey.slice(0, mode === "3d" ? 6 : 2).map(([key, label, icon]) =>
 			<CameraButton key={key} label={label} icon={icon} step={() => step(key)} />)}
 	</div>;

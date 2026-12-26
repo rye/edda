@@ -81,6 +81,23 @@ fn request(policy: &str) -> Request {
 		max_bodies: 1000,
 	}
 }
+/// The inventory without its ages, which the server works out from the clock on
+/// every read.
+fn without_ages(mut inventory: Value) -> Result<Value> {
+	for status in inventory["category_status"]
+		.as_object_mut()
+		.context("inventory has no category status")?
+		.values_mut()
+	{
+		let status = status
+			.as_object_mut()
+			.context("category status is not an object")?;
+		for age in ["source_age_seconds", "receipt_age_seconds"] {
+			ensure!(status.remove(age).is_some(), "category status has no {age}");
+		}
+	}
+	Ok(inventory)
+}
 #[expect(
 	clippy::too_many_lines,
 	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
@@ -205,7 +222,10 @@ async fn api_replay(root: &Path, archive: &private::Archive) -> Result<()> {
 		.error_for_status()?
 		.json()
 		.await?;
-	ensure!(after == inventory, "duplicate reapplied a material delta");
+	ensure!(
+		without_ages(after)? == without_ages(inventory)?,
+		"duplicate reapplied a material delta"
+	);
 	child.kill().await?;
 	child.wait().await?;
 	ensure!(

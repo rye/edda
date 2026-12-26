@@ -132,9 +132,7 @@ export function explorerSearch({ system_address: system, coords = [] }: Row) {
 function SystemCell({ row }: { row: Row }) {
 	const name = row.system_name ?? `System ${row.system_address}`;
 	return <>{name}<small>
-		<Link to="/explorer" search={explorerSearch(row)} aria-label={`Show ${name} in the explorer`}>Explorer</Link>
-		{" · "}
-		<Link to="/galaxy" search={{ system: row.system_address }} aria-label={`Show ${name} on the galaxy page`}>Galaxy</Link>
+		<Link to="/explorer" search={explorerSearch(row)} aria-label={`Show ${name} on the galaxy map`}>On the map</Link>
 	</small></>;
 }
 

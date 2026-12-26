@@ -1,0 +1,12 @@
+.button {
+	display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.5rem; padding: .5rem 1.1rem;
+	border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); color: var(--text);
+	font: 600 .9375rem/1.2 var(--font); text-decoration: none; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s;
+}
+.button:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.quiet { background: none; border-color: transparent; color: var(--accent); padding-inline: .6rem; }
+.quiet:hover:not(:disabled) { background: var(--accent-wash); border-color: transparent; color: var(--accent-strong); }
+.square { padding: 0; width: 2.5rem; }
+.button > svg { flex: none; }

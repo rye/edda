@@ -1,0 +1,109 @@
+/* Galaxy explorer: the route fills the viewport below the header. */
+.explorer {
+	--explorer-grid: rgb(160 132 100 / 20%);
+	position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--background);
+}
+.explorer[data-fullscreen=filled] { position: fixed; inset: 0; z-index: 50; }
+.explorer:fullscreen { width: 100%; height: 100%; }
+.explorer-toolbar {
+	display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; padding: .45rem 1rem;
+	background: var(--raised); border-bottom: 1px solid var(--line); font-size: .85rem;
+}
+.explorer-controls { display: contents; }
+.explorer-toolbar label { display: inline-flex; align-items: center; gap: .4rem; }
+.explorer-toolbar button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.explorer-toolbar .system-search { flex: 1 1 13rem; max-width: 22rem; margin-inline-start: auto; }
+.explorer-toolbar .system-search-field input { padding-block: .35rem; }
+.explorer-segments { display: inline-flex; }
+.explorer-segments button { min-width: 2.6rem; }
+.explorer-segments button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.explorer-segments button:last-child { border-start-start-radius: 0; border-end-start-radius: 0; border-inline-start: 0; }
+.explorer-segments button:not(:first-child, :last-child) { border-radius: 0; border-inline-start: 0; }
+.explorer-age input { width: 8rem; }
+.explorer-age output { display: inline-block; min-width: 6.2rem; font-variant-numeric: tabular-nums; }
+.explorer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.explorer-stage > canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.explorer-map { touch-action: none; cursor: grab; }
+.explorer-map:active { cursor: grabbing; }
+.explorer-map[data-drawing] { cursor: crosshair; }
+.explorer-map:focus-visible { outline-offset: -3px; }
+.explorer-overlay { pointer-events: none; }
+/* As wide as the area that a selection searches. */
+.explorer-reticle {
+	display: none; position: absolute; top: 50%; left: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px;
+	border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--background), inset 0 0 0 1.5px var(--background);
+	pointer-events: none;
+}
+.explorer-map:focus-visible ~ .explorer-reticle { display: block; }
+.explorer-notices {
+	position: absolute; top: .75rem; left: .75rem; display: grid; gap: .5rem;
+	/* Clear of the panel column on the right. */
+	max-width: min(30rem, calc(100% - 25.5rem)); pointer-events: none;
+}
+.explorer-notice {
+	padding: .5rem .75rem; font-size: .85rem; background: rgb(23 20 18 / 94%);
+	border: 1px solid var(--line); border-inline-start: 3px solid var(--marker); border-radius: .4rem;
+}
+.explorer-panels {
+	position: absolute; top: .75rem; right: .75rem; bottom: 3.25rem; width: min(23rem, calc(100% - 1.5rem));
+	display: grid; align-content: start; gap: .75rem; overflow: auto; pointer-events: none; overscroll-behavior: contain;
+}
+.explorer-panels > * { pointer-events: auto; box-shadow: 0 .5rem 1.5rem var(--shadow); }
+.explorer-panels .system-results { max-height: 22rem; }
+.explorer-region { border: 0; padding: 0; margin: .5rem 0; display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .85rem; }
+.explorer-region legend { color: var(--muted); padding: 0; }
+.explorer-region .controls { width: 100%; margin-block: .25rem 0; }
+.explorer-stale h2, .explorer-targets h2 { font-size: 1.05rem; }
+.explorer-stale .caption, .explorer-targets .caption { white-space: normal; }
+.explorer-targets .controls select { min-width: 0; max-width: 100%; }
+.explorer-legend {
+	position: absolute; left: .75rem; bottom: 3.25rem; width: 15rem; padding: .45rem .6rem;
+	background: rgb(23 20 18 / 90%); border: 1px solid var(--line); border-radius: .4rem; pointer-events: none;
+}
+.explorer .readout { height: auto; scrollbar-gutter: auto; margin-top: 0; }
+:is(.explorer-legend, .explorer-help-legend) .readout { font-size: 12px; margin: .15rem 0; white-space: normal; }
+:is(.explorer-legend, .explorer-help-legend) .explorer-legend-title { color: inherit; font-weight: 600; }
+.explorer-help { font-size: .85rem; }
+.explorer-help h2 { font-size: 1.05rem; }
+.explorer-help h3 { font-size: .85rem; margin-top: .7rem; }
+.explorer-help dl { margin: .2rem 0 0; }
+.explorer-help dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .6rem; }
+.explorer-help dt { color: var(--muted); }
+.explorer-help dd { margin: 0; }
+.explorer-legend-ends { display: flex; justify-content: space-between; gap: .5rem; }
+.explorer-legend-ends span:last-child { text-align: end; }
+.explorer-legend-key { display: flex; align-items: baseline; gap: .4rem; }
+.explorer-swatch { flex: none; display: inline-block; width: .6rem; height: .6rem; border-radius: .15rem; }
+.explorer-swatch-point { width: .3rem; height: .3rem; border-radius: 50%; margin-inline: .15rem; transform: translateY(-.1rem); }
+.explorer-status {
+	position: absolute; left: 0; right: 0; bottom: 0; min-height: 2.5rem; padding: .35rem 1rem;
+	display: flex; align-items: center; gap: .3rem 1.25rem; background: rgb(13 11 9 / 92%); border-top: 1px solid var(--line);
+	font-variant-numeric: tabular-nums;
+}
+.explorer-status .readout { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.explorer-hover { flex: 1; min-width: 0; }
+.explorer-scale { display: inline-flex; align-items: center; gap: .4rem; flex: none; }
+.explorer-scale span { display: inline-block; height: .45rem; border: 1px solid var(--muted); border-top: 0; }
+@media (width < 52rem) {
+	.explorer-panels { top: auto; left: .5rem; right: .5rem; width: auto; bottom: 2.75rem; max-height: 48%; }
+	.explorer-notices { left: .5rem; max-width: calc(100% - 1rem); }
+	.explorer-legend { display: none; }
+	.explorer-status { flex-wrap: wrap; padding-inline: .6rem; }
+	.explorer-status .readout:first-child { display: none; }
+	/* The controls scroll sideways in one row, below the search. */
+	.explorer-toolbar { padding-inline: .6rem; }
+	.explorer-toolbar .system-search { order: -1; flex-basis: 100%; max-width: none; margin-inline-start: 0; }
+	.explorer-controls { display: flex; align-items: center; gap: .6rem; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+	.explorer-controls > * { flex: none; }
+}
+
+.explorer-performance { display: grid; gap: .75rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.explorer-performance label { display: flex; justify-content: space-between; align-items: center; gap: .4rem; }
+.explorer-profile h2 { font-size: 1rem; margin-bottom: .5rem; }
+.explorer-profile .caption, .explorer-profile .readout { white-space: normal; margin-top: .4rem; }
+.explorer-result { margin-top: .75rem; padding-top: .55rem; border-top: 1px solid var(--line); }
+.explorer-result strong { color: var(--accent); font-size: 1.1rem; }
+.explorer-result button { margin-inline-start: auto; }
+.explorer-spectrum { display: flex; justify-content: space-between; margin-top: .5rem; font: bold .8rem monospace; }
+.explorer-spectrum span { text-shadow: 0 0 8px currentColor; }
+.explorer-frame-times { width: 100%; height: 2.7rem; display: block; color: var(--accent); background: var(--background); margin-top: .5rem; }

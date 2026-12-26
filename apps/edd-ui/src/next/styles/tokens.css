@@ -1,0 +1,69 @@
+/*
+ * The dashboard's colors, type and spacing. Component styles use only these.
+ * manifest.json and page.html repeat --background, which a test compares.
+ */
+:root {
+	--background: #050403;
+	--sunken: #000;
+	--panel: #0d0804;
+	--raised: #1a1007;
+	--hover: #2a1a09;
+	--line: #4a2c0e;
+	--line-strong: #8f5518;
+
+	--text: #f6eee4;
+	--soft: #d6c8b6;
+	--muted: #a8947c;
+
+	--accent: #ff9a2e;
+	--accent-strong: #ffb95f;
+	/* Text on the accent. */
+	--accent-ink: #170b00;
+	--accent-wash: rgb(255 154 46 / 14%);
+
+	/* States always come with a word or an icon. The blue is also for shields and for whatever comes second to the accent. */
+	--ok: #5fd08f;
+	--ok-wash: rgb(95 208 143 / 13%);
+	--warn: #ffcf5c;
+	--warn-wash: rgb(255 207 92 / 12%);
+	--danger: #ff7a6b;
+	--danger-wash: rgb(255 122 107 / 13%);
+	--info: #56aefb;
+	--info-wash: rgb(86 174 251 / 14%);
+
+	/* The selection on the galaxy map, outside its green density ramp. */
+	--marker: #ffc857;
+	--map-selection-fill: rgb(245 238 230 / 15%);
+	--shadow: rgb(0 0 0 / 55%);
+
+	/* Chart series, in the order to use them. On the panel, neighbors differ by a CVD ΔE of 10 or more, and each has a contrast of 3:1 or more. */
+	--series-1: #338ced;
+	--series-2: #e76624;
+	--series-3: #00a888;
+	--series-4: #d28e05;
+	--series-5: #e24d8b;
+	--series-6: #0aac23;
+	--series-7: #9887ef;
+	--series-8: #eb6263;
+
+	/* The browser may load no fonts, so these are ones that systems already have. */
+	--font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--display: "DIN Alternate", Bahnschrift, "Roboto Condensed", "Avenir Next Condensed", system-ui, sans-serif;
+
+	--text-small: .8125rem;
+	--text-large: 1.25rem;
+	--text-title: clamp(1.75rem, 1.35rem + 1.6vw, 2.5rem);
+	--text-hero: clamp(2.75rem, 1.6rem + 4.8vw, 5rem);
+
+	--radius: .1875rem;
+	--radius-large: .25rem;
+	--gutter: clamp(1rem, 3vw, 2.5rem);
+	--page: 84rem;
+	--page-top: clamp(1.25rem, 3vw, 2.25rem);
+	--gap: clamp(1rem, .7rem + 1vw, 1.5rem);
+	/* The bar that phones get at the bottom. */
+	--bottom-bar: 0px;
+}
+@media (width < 48rem) {
+	:root { --bottom-bar: calc(3.75rem + env(safe-area-inset-bottom, 0px)); }
+}

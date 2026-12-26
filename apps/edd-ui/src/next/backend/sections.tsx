@@ -4,6 +4,7 @@ import { EventsView } from "../events";
 import { IngestSection } from "../ingest-view";
 import { StorageView } from "../storage-view";
 import { BackfillSection } from "./backfill";
+import { CoverageSection } from "./coverage";
 import { QueryPerformanceSection } from "./query-performance";
 import { SnapshotsSection } from "./snapshots";
 import { TimingSection } from "./timing";
@@ -20,6 +21,7 @@ export interface Section {
 
 /** Sections in navigation order. `/backend` opens the first. */
 export const sections: Section[] = [
+	{ id: "coverage", label: "Coverage & imports", description: "Which periods the galaxy data covers, where it has gaps, and the imports that fill them.", component: CoverageSection },
 	{ id: "status", label: "Status", description: "What needs attention in live capture and scheduled updates, with links to the detailed reports.", component: Overview },
 	{ id: "ingest", label: "EDDN ingest", description: "Whether capture is healthy, what became of its messages, and public events near your commander.", component: IngestSection },
 	{ id: "events", label: "Live events", description: "Your collector's journal, derived and state events as they arrive, and voice announcement controls.", component: EventsView },

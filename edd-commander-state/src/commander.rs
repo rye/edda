@@ -1,5 +1,6 @@
 use crate::analyzed_organics::AnalyzedOrganics;
 use crate::body_scans::BodyScans;
+use crate::commander_profile::Profile;
 use crate::community_goals::CommunityGoals;
 use crate::construction::Construction;
 use crate::missions::Missions;
@@ -19,6 +20,7 @@ use serde_json::Value;
 #[derive(Clone, Debug, Default)]
 pub struct Commander {
 	situation: Situation,
+	profile: Profile,
 	construction: Construction,
 	routes: RouteJournal,
 	unsold_data: UnsoldData,
@@ -43,6 +45,7 @@ impl Commander {
 	) -> Disposition {
 		let sequence = stored.record.sequence;
 		if let Some(event) = event {
+			self.profile.apply(event, sequence);
 			self.construction.apply(event, stored);
 			self.routes.apply(event, sequence);
 			self.unsold_data.apply(event, sequence);
@@ -55,6 +58,7 @@ impl Commander {
 			self.analyzed_organics.apply(event, sequence);
 			self.body_scans.apply(event, sequence);
 		} else {
+			self.profile.unreadable_line(sequence);
 			self.unsold_data.unreadable_line();
 			self.ships.unreadable_line(sequence);
 			self.missions.unreadable_line(sequence);
@@ -72,6 +76,12 @@ impl Commander {
 	#[must_use]
 	pub fn situation(&self) -> &Situation {
 		&self.situation
+	}
+
+	/// Their name, and their credits and lifetime totals at a game start.
+	#[must_use]
+	pub fn profile(&self) -> &Profile {
+		&self.profile
 	}
 
 	/// Construction depots they docked at.
@@ -153,6 +163,7 @@ mod tests {
 	fn every_part_is_a_registered_reader() {
 		let Commander {
 			situation: _,
+			profile: _,
 			construction: _,
 			routes: _,
 			unsold_data: _,

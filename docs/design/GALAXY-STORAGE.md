@@ -28,9 +28,12 @@ kept once its facts are stored.
 - **Units are in the column name.** `radius_km`, `orbital_period_days`.
 - **Facts are grouped, and a group has one time and source.** A report replaces
   a group only if it carries the whole group and is newer. A partial report
-  fills blanks, and does not move the group's time. So the order in which
-  reports arrive doesn't change the result, unless all reports of a group are
-  partial and disagree.
+  fills blanks, and does not move the group's time. The mean anomaly is an
+  exception: it is only true at the time of the scan, so a partial report fills
+  it only while no whole one has been read, and a newer whole report without one
+  clears it. [Orbits of a system](GALAXY-ORBITS.md#the-time-of-a-mean-anomaly)
+  says why. So the order in which reports arrive doesn't change the result,
+  unless all reports of a group are partial and disagree.
 - **Known values have names; new values are kept and flagged.** Every vocabulary
   is a list of codes in the model crate. An unfamiliar value gets a code of its
   own at run time and is marked as unknown until a release names it.

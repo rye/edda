@@ -2,6 +2,11 @@
 mod analyzed_organics;
 mod announcements;
 mod application;
+#[cfg(test)]
+mod commander_fixtures_tests;
+mod commander_profile;
+#[cfg(test)]
+mod commander_profile_tests;
 mod commanders;
 mod companion;
 mod construction;

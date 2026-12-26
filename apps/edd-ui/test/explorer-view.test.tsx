@@ -234,6 +234,47 @@ test("the projection toggle keeps the target and follows the 2 and 3 keys", asyn
 	});
 });
 
+test("projection interruptions land before switching, zooming or dragging", async () => {
+	await explorer("/explorer?m=3d&t=100,10,200&d=800&yaw=30&pitch=45", { explorer: notBuilt },
+		async ({ get, waitFor, key, pointer, window, search }) => {
+			await waitFor(() => get(".explorer-map"));
+			const canvas = get(".explorer-map")!;
+			const frames = new Map<number, FrameRequestCallback>();
+			let id = 0;
+			Object.defineProperty(window, "requestAnimationFrame", { value: (cb: FrameRequestCallback) => {
+				frames.set(++id, cb);
+				return id;
+			}, configurable: true });
+			Object.defineProperty(window, "cancelAnimationFrame", { value: (n: number) => frames.delete(n), configurable: true });
+			const tick = (now: number) => act(async () => {
+				const queued = [...frames.values()];
+				frames.clear();
+				for (const callback of queued) callback(now);
+			});
+			const tickFlight = (ms: number) => tick(performance.now() + ms);
+			const begin = async () => { await key("2"); await tickFlight(250); };
+			const finish = async () => { await key("3"); await tickFlight(700); };
+			await begin();
+			await finish();
+			await waitFor(() => get('[aria-label="Projection"] [aria-pressed="true"]')?.textContent === "3D");
+			await begin();
+			await key("+");
+			await waitFor(() => search().d === 640);
+			expect(search()).toMatchObject({ m: "2d", yaw: 30, pitch: 45 });
+			await finish();
+			await begin();
+			await pointer(canvas, "pointerdown", 480, 320);
+			await pointer(canvas, "pointermove", 520, 320);
+			await pointer(canvas, "pointerup", 520, 320);
+			await tickFlight(20);
+			await waitFor(() => search().t !== "100,10,200");
+			expect(search()).toMatchObject({ m: "2d", yaw: 30, pitch: 45 });
+			await finish();
+			await waitFor(() => search().m === "3d");
+			expect(search()).toMatchObject({ yaw: 30, pitch: 45 });
+		});
+});
+
 test("clicking a snapshot cell lists its systems through the directory and a row opens the inspector", async () => {
 	const row = { address: "18446744073709551615", name: "Fixture Reach", position_ly: [600, 4, 1400], updated_at: "2025-01-01T00:00:00Z" };
 	const directory = (url: URL) => {

@@ -118,7 +118,8 @@ const coveredFocus = `async () => {
 		if (document.activeElement !== element || right - left < 4 || bottom - top < 4) continue;
 		const seen = [.1, .5, .9].some(x => [.1, .5, .9].some(y => {
 			const hit = document.elementFromPoint(left + x * (right - left), top + y * (bottom - top));
-			return hit && (element.contains(hit) || hit.contains(element));
+			// Marks of one drawing may lie over each other.
+			return hit && (element.contains(hit) || hit.contains(element) || element.ownerSVGElement?.contains(hit));
 		}));
 		if (!seen) names.add(element.tagName.toLowerCase() + " \\"" + (element.getAttribute("aria-label") ?? element.textContent).trim().slice(0, 40) + "\\"");
 	}

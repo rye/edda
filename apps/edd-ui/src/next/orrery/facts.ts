@@ -138,14 +138,14 @@ export function census({ entries }: SystemModel): string {
 }
 
 /** A sentence for each thing that keeps the orrery from being complete. */
-export function gaps(model: SystemModel, { body_count: bodyCount, stations, known_stations: knownStations }: OrreryRecord): string[] {
+export function gaps(model: SystemModel, { body_count: bodyCount, stations, known_stations: knownStations }: OrreryRecord, orbits = true): string[] {
 	const known = model.entries.filter(({ kind }) => kind === "star" || kind === "planet").length;
 	const { withoutOrbit, withoutPlace } = model;
 	return [
 		...bodyCount && known < bodyCount ? [`${whole(bodyCount - known)} of ${count(bodyCount, "body", "bodies")} not reported yet`] : [],
 		...knownStations && stations && stations.length < knownStations ? [`only ${whole(stations.length)} of ${whole(knownStations)} stations listed`] : [],
-		...model.drawable && withoutOrbit ? [`${count(withoutOrbit, "body", "bodies")} without a known orbit`] : [],
-		...model.drawable && withoutPlace ? [`${count(withoutPlace, "orbit")} shown without the body, whose place is unknown`] : [],
+		...orbits && model.drawable && withoutOrbit ? [`${count(withoutOrbit, "body", "bodies")} without a known orbit`] : [],
+		...orbits && model.drawable && withoutPlace ? [`${count(withoutPlace, "orbit")} shown without the body, whose place is unknown`] : [],
 	];
 }
 

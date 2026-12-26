@@ -1,6 +1,5 @@
 import { Disc } from "./disc";
 import { bodyFacts, className, onSurface, placeNote, ringFacts, scanAge, stationType, surfaceSignals } from "./facts";
-import { lightSeconds } from "./settings";
 import { StationIcon } from "./station-icon";
 import type { SystemModel, SystemStation } from "./system";
 
@@ -48,11 +47,4 @@ export function FactsPanel({ model, index, select, close, orrery }: {
 		{stations.length > 0 && <section><h4>{stations.length === 1 ? "Station" : "Stations"}</h4><StationList stations={stations} /></section>}
 		{age && <p className="orr-age" title={age.title}>{age.label} {age.value}</p>}
 	</section>;
-}
-
-export function FreeStations({ stations }: { stations: readonly SystemStation[] }) {
-	return stations.length ? <section className="orr-free"><h3>Stations without a known body</h3>
-		<ul className="orr-stations">{stations.map(station => <li key={station.id}><StationIcon station={station} />
-			<span>{station.name ?? "Unnamed station"}<small>{stationType(station)}{station.arrival_ls != null && ` · ${lightSeconds(station.arrival_ls)}`}</small></span>
-		</li>)}</ul></section> : null;
 }

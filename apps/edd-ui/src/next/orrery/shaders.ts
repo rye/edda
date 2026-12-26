@@ -246,16 +246,19 @@ void main() {
 
 	if (kind == ${surface.star}) {
 		// Boiling cells, threads between them, and a few dark spots. The edge is redder.
-		float near = smoothstep(14., 90., pixels);
+		float near = smoothstep(6., 24., pixels), large = smoothstep(24., 110., pixels);
 		vec3 stir = q + 0.16 * vec3(clouds(q * 4., 3), clouds(q * 4. + 9., 3), clouds(q * 4. + 5., 3));
 		float cells = noise(stir * 11.) + 0.6 * noise(stir * 27.) + (pixels > 160. ? 0.4 * noise(stir * 61.) : 0.);
 		float threads = pow(1. - abs(clouds(stir * 3.4 + 2., 5)) * 1.6, 5.);
 		float spots = smoothstep(0.3, 0.52, clouds(q * 2.6 + 9., 4));
-		vec3 hot = mix(base, vec3(1.), 0.28), limb = base * base * vec3(1., 0.72, 0.5);
-		float heat = 0.84 + near * (0.34 * cells + 0.26 * threads - 0.12) - 0.4 * spots * near;
-		vec3 c = mix(limb, hot, pow(facing, 0.5)) * pow(vec3(max(heat, 0.1)), vec3(0.75, 1.15, 1.9));
-		c = mix(mix(base, vec3(1.), 0.5) * 1.5, c, near);
-		color = vec4(c * (0.62 + 0.42 * glow), 1.) * cover * share;
+		float most = max(base.r, max(base.g, base.b));
+		vec3 pure = pow(base / most, vec3(1.7)) * most, deep = pure * pure * vec3(1., 0.66, 0.42);
+		float heat = 0.62 + 0.55 * cells + 0.42 * threads - 0.75 * spots;
+		vec3 c = mix(deep * 0.75, pure * 0.92, smoothstep(0.05, 0.7, heat));
+		c = mix(c, mix(base, vec3(1.), 0.4), smoothstep(0.7, 1.35, heat));
+		c *= mix(vec3(0.95, 0.62, 0.45), vec3(1.), pow(facing, 0.55));
+		c = mix(mix(base, vec3(1.), 0.5) * 1.5, c * mix(0.95, 0.8, large), near);
+		color = vec4(c * (0.7 + 0.3 * glow), 1.) * cover * share;
 		return;
 	}
 
@@ -372,19 +375,31 @@ void main() {
 	gl_Position = toClip(v);
 	gl_Position.xy += at * size * 2. / screen * v.z;
 }`;
-export const glowFragment = header + depth + `
+export const glowFragment = header + depth + noise + `
 in vec2 at;
 flat in float z;
 uniform vec3 tint;
 uniform float inner; // the star itself, as a part of the size
+uniform float pixels, seed; // of the star
 out vec4 color;
 void main() {
 	float r = length(at);
 	if (r >= 1.) discard;
 	float fall = 1. - max(r - inner * 0.86, 0.) / (1. - inner * 0.86);
 	float shine = 0.8 * pow(fall, 10.) + 0.24 * pow(fall, 3.);
+	vec3 light = tint * shine * fall;
+	float near = smoothstep(26., 80., pixels), high = r / inner - 1.;
+	if (near > 0. && high > -0.1) {
+		// Streamers far out, and close to the edge a few arcs of fire.
+		vec2 way = at / r;
+		float stream = clouds(vec3(way * 2.6, seed * 40. + high * 0.35), 4) + 0.5 * noise(vec3(way * 9., seed * 9. + high * 0.8));
+		light *= 1. + near * clamp(stream * 1.5, -0.55, 0.9) * smoothstep(0., 0.35, high);
+		float place = smoothstep(0.12, 0.42, noise(vec3(way * 3.4, seed * 77.)));
+		float tongue = 1. - abs(clouds(vec3(way * 11. * (1. - 0.3 * high), high * 7. + seed * 5.), 3)) * 2.6;
+		light += near * place * pow(max(tongue, 0.), 3.) * exp(-22. * max(high, 0.)) * smoothstep(-0.06, 0.02, high) * pow(tint, vec3(0.8, 1.8, 2.6)) * 1.5;
+	}
 	gl_FragDepth = depthOf(z);
-	color = vec4(tint * shine * fall, 0.);
+	color = vec4(light, 0.);
 }`;
 
 /**

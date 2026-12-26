@@ -224,7 +224,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				const way = [0, 1, 2].map(axis => from[axis]! + (to[axis]! - from[axis]!) * flat.share) as unknown as Triple;
 				return times(way, 1 / Math.max(length(way), 1e-9));
 			};
-			const side = flat.spots?.down ? seen(-0.3, 0.72, 0.62) : seen(-0.7, 0.34, 0.62);
+			const side = flat.spots?.down ? seen(-0.34, 0.78, 0.5) : seen(-0.78, 0.36, 0.5);
 			const poleOf = (index: number): Triple => {
 				if (!flat.share) return scene.poles[index]!;
 				const roll = (looks[index]!.seed * 7.7 % 1 - 0.5) * 0.62;
@@ -457,6 +457,8 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 				gl.uniform3f(glow.at("center"), ...at(index));
 				gl.uniform1f(glow.at("size"), wide);
 				gl.uniform1f(glow.at("inner"), Math.min(0.95, radius / wide));
+				gl.uniform1f(glow.at("pixels"), radius);
+				gl.uniform1f(glow.at("seed"), look.seed);
 				gl.uniform3f(glow.at("tint"), ...times(starLook(model.entries[index]!.body.class).air, look.glow * star * 0.95));
 				gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 			}

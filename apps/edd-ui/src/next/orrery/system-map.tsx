@@ -166,7 +166,7 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 			layer.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
 			layer.style.setProperty("--zoom", String(zoom));
 			if (current.named !== zoom || current.chart !== chart) {
-				const sides = namesOn(chart, zoom, index => model.entries[index]!.name);
+				const sides = namesOn(chart, zoom, index => model.entries[index]!.name === model.name ? "" : model.entries[index]!.name);
 				for (const button of layer.querySelectorAll<HTMLElement>("[data-index]")) {
 					const { index, level } = button.dataset;
 					const side = sides.get(Number(index));

@@ -39,7 +39,7 @@ export function compressedRadius(entry: Entry) {
 
 /** The largest ring of the drawn body, in radii of it. Wide ones are drawn closer than they are. */
 const widestRing = 3;
-const ringReach = (entry: Entry) => Math.max(1, ...entry.rings.map(ring => ring.outer_radius_km! / radiusKm(entry)));
+export const ringReach = (entry: Entry) => Math.max(1, ...entry.rings.map(ring => ring.outer_radius_km! / radiusKm(entry)));
 const ringScale = (entry: Entry) => Math.min(1, (widestRing - 1) / Math.max(1e-9, ringReach(entry) - 1));
 
 export function trueLayout({ orrery: { nodes }, entries }: SystemModel): Layout {

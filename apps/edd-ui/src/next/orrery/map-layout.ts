@@ -7,7 +7,7 @@
  * It is worked out along and across the line of a star. On a narrow screen that line
  * runs down instead, and all of it is turned over.
  */
-import { radiusKm } from "./layout";
+import { radiusKm, ringReach } from "./layout";
 import { kmPerAu, type Entry, type Ring, type SystemModel, type SystemStation } from "./system";
 
 export type MapBody = {
@@ -22,6 +22,8 @@ export type MapBody = {
 	readonly star: number;
 	/** 0 on the line of a star, 1 below a planet, and so on. */
 	readonly level: number;
+	/** Whether a line leaves it to the right, where its name would be. */
+	readonly branch: boolean;
 };
 export type MapStation = {
 	/** The first of `count` stations that share this mark. */
@@ -60,7 +62,7 @@ export type Chart = {
 type Box = { a0: number; a1: number; c0: number; c1: number };
 type Point = { a: number; c: number };
 type Part =
-	| { kind: "body"; a: number; c: number; index: number; r: number; star: number; level: number }
+	| { kind: "body"; a: number; c: number; index: number; r: number; star: number; level: number; branch: boolean }
 	| { kind: "station"; a: number; c: number; r: number; stations: readonly SystemStation[]; host: number }
 	| { kind: "belt"; a: number; c: number; ring: Ring; star: number; wide: number; high: number }
 	| { kind: "note"; a: number; c: number; text: string }
@@ -74,8 +76,11 @@ const earthRadius = 6_371;
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 /** More stations than this share a mark. */
 const mostStations = 5;
-/** How far rings reach on the map, in radii of their planet. */
-export const mapRings = 2.25;
+/** Half of what a body takes across and down the screen, in radii of it: rings are drawn at a slant, and up to 3 times as wide. */
+const spans = (entry: Entry) => {
+	const reach = Math.min(3, ringReach(entry));
+	return { x: Math.max(1, reach), y: Math.max(1, reach * 0.4) };
+};
 /** The width of a letter of a name, about. */
 const letter = 7;
 
@@ -125,24 +130,28 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 	};
 	const half = (index: number) => {
 		const r = radius(index);
-		const [x, y] = entries[index]!.rings.length ? [r * mapRings, r * 1.12] : [r, r];
+		const span = spans(entries[index]!);
+		const [x, y] = [r * span.x, r * span.y];
 		return down ? { a: y, c: x } : { a: x, c: y };
 	};
 	const way = (level: number) => (level % 2 === 0) !== down ? "x" as const : "y" as const;
 	/** The room for a name, beside or above a mark. */
-	const nameBox = (text: string, level: number, a: number, c: number): Box[] => {
+	const nameBox = (text: string, level: number, a: number, c: number, branch = false): Box[] => {
 		if (!names) return [];
 		const width = text.length * letter + 10;
 		// Names of planets are above them, or to the left if the line runs down. Others are to the right of their mark.
 		if (level === 0) return [down ? { a0: -8, a1: 8, c0: -c - width, c1: 0 } : { a0: -width / 2, a1: width / 2, c0: -c - 22, c1: 0 }];
-		return [down ? { a0: a, a1: a + 16, c0: -width / 2, c1: width / 2 } : { a0: a, a1: a + width, c0: -8, c1: 8 }];
+		const [a0, a1] = branch ? [-a - width - 6, -a] : [a, a + width];
+		return [down ? { a0: -a - 18, a1: -a, c0: -width / 2, c1: width / 2 } : { a0, a1, c0: -8, c1: 8 }];
 	};
 
 	const bodyBlock = (index: number, star: number, level: number): Block => {
 		const { a, c } = half(index);
+		const { children, stations } = entries[index]!;
+		const branch = level % 2 === 1 && children.length + stations.length > 0;
 		return {
-			parts: [{ kind: "body", a: 0, c: 0, index, r: radius(index), star, level }],
-			boxes: [{ a0: -a, a1: a, c0: -c, c1: c }, ...nameBox(entries[index]!.name, level, a, c)], end: 0,
+			parts: [{ kind: "body", a: 0, c: 0, index, r: radius(index), star, level, branch }],
+			boxes: [{ a0: -a, a1: a, c0: -c, c1: c }, ...nameBox(entries[index]!.name, level, a, c, branch)], end: 0,
 		};
 	};
 	const stationBlock = (stations: readonly SystemStation[], host: number, level: number): Block => ({
@@ -203,7 +212,7 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 		}
 		block.end = far;
 		if (both.length > 1) {
-			const edge = Math.max(...both.flatMap(members).map(one => along ? half(one).c : half(one).a)) + (names && along && !down ? 24 : 6);
+			const edge = Math.max(...both.flatMap(members).map(one => along ? half(one).c : half(one).a)) + (level === 0 ? down ? 34 : 25 : 7);
 			// A pair of pairs has its bracket outside of theirs.
 			const deep = both.some(child => entries[child]!.kind === "barycenter") ? 2 : 1;
 			const out = -(edge + unit * 0.014 * deep), foot = -(edge + (deep - 1) * unit * 0.014);
@@ -223,7 +232,7 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 	const row = (index: number, star: number, from: number): Block => {
 		const entry = entries[index]!;
 		const alone = entry.kind === "barycenter";
-		const block: Block = alone ? { parts: [], boxes: [{ a0: from, a1: from + unit * 0.02, c0: -1, c1: 1 }], end: 0 } : bodyBlock(index, index, 0);
+		const block: Block = alone ? { parts: [], boxes: [{ a0: from, a1: widest, c0: -1, c1: 1 }], end: 0 } : bodyBlock(index, index, 0);
 		type Item = { at: number; block: Block; big: number; belt?: boolean };
 		const planets = entry.children.filter(child => !hasStar(model, child));
 		const items: Item[] = [
@@ -316,7 +325,7 @@ function build(model: SystemModel, { unit, star: starSize, body: bodySize, gap: 
 			const at = line.boxes.length ? past(line.boxes, item.boxes, unit * 0.022, "a", unit) : -widest - Math.min(...item.boxes.map(box => box.a0));
 			join(line, move(item, at, 0));
 		}
-		join(block, move(line, 0, 18 - Math.min(...line.boxes.map(box => box.c0))));
+		join(block, move(line, 0, 34 - Math.min(...line.boxes.map(box => box.c0))));
 		if (bodies.length) {
 			lines.push({ along: way(0), bodies });
 			rows.push(bodies[0]!);
@@ -360,9 +369,9 @@ export function chartOf(model: SystemModel, width: number, height: number, names
 	};
 	let star = stars === 1 ? 1 : stars === 2 ? 0.82 : 0.62;
 	for (; star > 0.36 && stars > 1 && tall(make(star, star, 1)) > across; star *= 0.86);
-	const widestBody = stars === 1 ? 1.25 : clamp(star * 1.3, 0.55, 1.1);
+	const widestBody = stars === 1 ? 1.4 : clamp(star * 1.6, 0.55, 1.2);
 	const body = most(0.5, widestBody, value => long(make(star, value, 0.9)) <= along && tall(make(star, value, 0.9)) <= Math.max(across, unit * 0.7));
-	const gap = most(0.7, 2.6, value => long(make(star, body, value)) <= along);
+	const gap = most(0.7, 6, value => long(make(star, body, value)) <= along);
 	const { all, lines, rows, bounds } = make(star, body, gap);
 
 	const turn = ({ a, c }: Point) => down ? { x: c, y: a } : { x: a, y: c };
@@ -370,9 +379,9 @@ export function chartOf(model: SystemModel, width: number, height: number, names
 	for (const part of all.parts) {
 		if ("points" in part) chart.links.push({ kind: part.kind, points: part.points.map(turn) });
 		else if (part.kind === "body") {
-			const { index, r, star, level } = part;
-			const ringed = model.entries[index]!.rings.length > 0;
-			chart.bodies.set(index, { index, ...turn(part), r, halfX: ringed ? r * mapRings : r, halfY: ringed ? r * 1.12 : r, star, level });
+			const { index, r, star, level, branch } = part;
+			const span = spans(model.entries[index]!);
+			chart.bodies.set(index, { index, ...turn(part), r, halfX: r * span.x, halfY: r * span.y, star, level, branch });
 		} else if (part.kind === "station") chart.stations.push({ station: part.stations[0]!, rest: part.stations.slice(1), host: part.host, ...turn(part), r: part.r });
 		else if (part.kind === "belt") chart.belts.push({ star: part.star, ring: part.ring, ...turn(part), wide: part.wide, high: part.high });
 		else chart.notes.push({ text: part.text, ...turn(part) });
@@ -414,15 +423,16 @@ export function namesOn({ bodies, stations, down }: Chart, zoom: number, nameOf:
 	for (const { x, y, halfX, halfY } of bodies.values()) taken.push([x * zoom - halfX * zoom, y * zoom - halfY * zoom, x * zoom + halfX * zoom, y * zoom + halfY * zoom]);
 	for (const { x, y, r } of stations) taken.push([(x - r) * zoom, (y - r) * zoom, (x + r) * zoom, (y + r) * zoom]);
 	const shown = new Map<number, NameSide>();
-	for (const { index, x, y, halfX, halfY, r, level } of [...bodies.values()].sort((a, b) => a.level - b.level || b.r - a.r)) {
-		if (level > 0 && r * zoom < 3.4) continue;
-		const width = nameOf(index).length * letter + 4;
+	for (const { index, x, y, halfX, halfY, r, level, branch } of [...bodies.values()].sort((a, b) => a.level - b.level || b.r - a.r)) {
+		const name = nameOf(index);
+		if (!name || level > 0 && r * zoom < 2.3) continue;
+		const width = name.length * letter + 4;
 		const [cx, cy, hx, hy] = [x * zoom, y * zoom, halfX * zoom + 6, halfY * zoom + 4];
 		const sides: Record<NameSide, Area> = {
 			above: [cx - width / 2, cy - hy - 16, cx + width / 2, cy - hy], below: [cx - width / 2, cy + hy, cx + width / 2, cy + hy + 16],
 			left: [cx - hx - width, cy - 8, cx - hx, cy + 8], right: [cx + hx, cy - 8, cx + hx + width, cy + 8],
 		};
-		const order: NameSide[] = (level % 2 === 0) !== down ? ["above"] : level === 0 ? ["left"] : ["right", "left"];
+		const order: NameSide[] = (level % 2 === 0) !== down ? ["above"] : level === 0 ? ["left"] : branch ? ["left"] : ["right", "left"];
 		const side = order.find(one => !taken.some(([left, top, right, bottom]) => {
 			const area = sides[one];
 			return area[0] < right + 2 && left < area[2] + 2 && area[1] < bottom + 1 && top < area[3] + 1;

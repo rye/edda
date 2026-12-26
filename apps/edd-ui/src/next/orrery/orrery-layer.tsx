@@ -9,12 +9,12 @@ import {
 import { ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen, type View } from "./controls";
 import type { Engine, Report } from "./engine";
 import { census, className, gaps } from "./facts";
-import { FactsPanel, FreeStations } from "./facts-panel";
+import { FactsPanel } from "./facts-panel";
 import { loadEngine } from "./load";
 import { keyZoom, usualOptions } from "./settings";
 import { BodyStrip } from "./strip";
 import { readSystem, type OrreryRecord } from "./system";
-import { SystemMap } from "./system-map";
+import { MapLegend, SystemMap, type Frame } from "./system-map";
 
 /** Why the 3D view can't show: the browser can't draw it, or its script didn't arrive. */
 export type EngineState = "loading" | "ready" | "no-graphics" | "no-script";
@@ -52,6 +52,9 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const [state, setState] = useState<EngineState>("loading");
 	const [options, setOptions] = useState(usualOptions);
 	const [more, setMore] = useState(false);
+	const [mapNames, setMapNames] = useState(false);
+	const [legend, setLegend] = useState(false);
+	const [frame, setFrame] = useState<Frame>();
 	const selected = body === undefined ? -1 : model?.orrery.indexOf.get(body) ?? -1;
 
 	// What the engine calls is always the latest.
@@ -114,10 +117,10 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			const wide = !facts || facts.width < width * 0.6;
 			const above = (head.current?.getBoundingClientRect().bottom ?? top) - top;
 			const below = top + height - Math.min(foot.current?.getBoundingClientRect().top ?? top + height, facts && !wide ? facts.top : Infinity);
-			engine.current?.setInsets({ left: 0, top: above, right: facts && wide ? left + width - facts.left : 0, bottom: below });
-			// The flat map scrolls below the panels, but starts and ends clear of them.
-			box.style.setProperty("--orr-above", `${Math.round(above)}px`);
-			box.style.setProperty("--orr-below", `${Math.round(below)}px`);
+			const right = facts && wide ? left + width - facts.left : 0;
+			engine.current?.setInsets({ left: 0, top: above, right, bottom: below });
+			const next: Frame = { width, height, above: Math.round(above), below: Math.round(below), right: Math.round(right) };
+			setFrame(before => before && (Object.keys(next) as (keyof Frame)[]).every(key => before[key] === next[key]) ? before : next);
 		};
 		measure();
 		const observer = new window.ResizeObserver(measure);
@@ -185,10 +188,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 		if (field) return;
 		if (key === "[" || key === "]") return handled(), step(key === "]" ? 1 : -1);
 		if (key === "m" || key === "M") return handled(), void (noOrrery || setView(shown === "map" ? "orrery" : "map"));
-		if (shown === "map") {
-			if (key === "-" || key === "−") handled(), leave();
-			return;
-		}
+		if (shown === "map") return;
 		if (onCanvas && key === " ") {
 			handled();
 			return engine.current?.setClock({ playing: !engine.current.playing });
@@ -196,10 +196,13 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 		if ((onCanvas || !/^(Arrow| )/.test(key)) && engine.current?.key(key)) handled();
 	};
 
-	const missing = model ? gaps(model, record!) : [];
+	const missing = model ? gaps(model, record!, shown === "orrery") : [];
 	const entry = model?.entries[selected];
 	const there = phase === "system";
 	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-more={more || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
+		<div className="orr-ground" />
+		{shown === "map" && model && frame && model.order.length > 0 && <SystemMap model={model} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
+			frame={frame} names={mapNames} zoomOut={zoomOut} />}
 		<canvas ref={gl} className="orr-canvas" aria-hidden="true" />
 		<canvas ref={ink} className="orr-canvas orr-ink" tabIndex={shown === "orrery" ? 0 : -1} role="application" aria-roledescription="orrery"
 			aria-label={`Orrery of ${name ?? "the system"}. The list of bodies below has the same bodies.`} aria-describedby="orr-help"
@@ -216,16 +219,12 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			Keys: arrows move, plus and minus zoom, Q and E turn, R and V tilt, 0 shows the whole system, left and right brackets go through the bodies,
 			Space stops the time, M switches to the flat map, Escape closes the selection and then the system.
 		</p>
-		{shown === "map" && <div className="orr-map" tabIndex={-1}>
-			{noOrrery && <p className="orr-note">{noOrrery} This map shows what is known.</p>}
-			{model && (model.order.length ? <SystemMap model={model} selected={selected} select={select} /> : <p>Nobody has reported a star or planet here yet.</p>)}
-			{model && <FreeStations stations={model.freeStations} />}
-		</div>}
 		<header ref={head} className="orr-head">
 			<button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>
 			<div className="orr-title">
 				<h2>{record?.name ?? name ?? "System"}</h2>
 				{model && <p>{census(model)}</p>}
+				{noOrrery && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
 				{missing.length > 0 && <p className="orr-missing">{missing.join(" · ")}</p>}
 			</div>
 			<div className="orr-tools">
@@ -234,8 +233,14 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 					<button type="button" className="orr-more" aria-expanded={more} onClick={() => setMore(!more)}>Options</button>
 					<div className="orr-options"><ViewOptions options={options} setOptions={setOptions} /></div>
 				</>}
+				{shown === "map" && <div className="orr-toggles" role="group" aria-label="Show">
+					<button type="button" aria-pressed={mapNames} title="The names of everything, with more room for them" onClick={() => setMapNames(!mapNames)}>Names</button>
+					<button type="button" aria-pressed={legend} title="What the marks mean" onClick={() => setLegend(!legend)}>Legend</button>
+				</div>}
 			</div>
 		</header>
+		{shown === "map" && legend && <MapLegend />}
+		{model && !model.order.length && <div className="orr-wait">Nobody has reported a star or planet here yet.</div>}
 		{!model && <div className="orr-wait" role="status">{trouble ?? "Loading the system…"}</div>}
 		<div ref={side} className="orr-side">
 			{model && entry && <FactsPanel model={model} index={selected} select={select} close={() => setBody()} orrery={shown === "orrery"} />}
@@ -245,7 +250,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 				<TimeBar engine={engine.current} listen={listen} />
 				<ScaleNote model={model} compressed={options.compressed} grid={options.grid} listen={listen} />
 			</div>}
-			{model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
+			{shown === "orrery" && model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
 		</div>
 		<p className="visually-hidden" aria-live="polite">{there && model && (entry ? `${entry.fullName}, ${className(entry.body)}` : `${model.name}: ${census(model)}`)}</p>
 	</div>;

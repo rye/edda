@@ -1,6 +1,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useEffect, useRef, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Icon, type IconName } from "./icon";
+import { useScrollingRow } from "./row";
 import styles from "./tabs.module.css";
 
 export interface Tab<Id extends string = string> { id: Id; label: string; icon?: IconName; count?: ReactNode }
@@ -20,14 +21,8 @@ export function Tabs<Id extends string>({ tabs, label, name = "tab", look = "lin
 	tabs: readonly Tab<Id>[]; label: string; name?: string; look?: "line" | "buttons"; alone?: boolean;
 }) {
 	const open = useTab(tabs, name);
-	const row = useRef<HTMLElement>(null);
-	// On a phone the row scrolls. With the open tab in the middle, those beside it show that there are more.
-	useEffect(() => {
-		const element = row.current;
-		const current = element?.querySelector<HTMLElement>("[aria-current]");
-		if (element && current) element.scrollLeft = current.offsetLeft - element.offsetLeft - (element.clientWidth - current.offsetWidth) / 2;
-	}, [open]);
-	return <nav ref={row} className={look === "line" ? styles.tabs : styles.buttons} aria-label={label}>
+	const row = useScrollingRow(open);
+	return <nav {...row} className={look === "line" ? styles.tabs : styles.buttons} aria-label={label}>
 		{tabs.map(({ id, label, icon, count }, index) => <Link key={id} to="." resetScroll={alone}
 			search={((search: Record<string, unknown>) => ({ ...!alone && search, [name]: index ? id : undefined })) as never}
 			activeOptions={{ exact: true, includeSearch: true, explicitUndefined: true }} aria-current={id === open ? "page" : undefined}>

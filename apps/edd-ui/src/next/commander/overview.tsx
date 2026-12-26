@@ -4,7 +4,7 @@ import { gradeCaps, materials, type Material } from "../names/materials";
 import { shipName } from "../names/ships";
 import { useSystemRecord } from "../system-directory";
 import {
-	Ago, ButtonLink, Empty, Facts, Hero, Icon, Loading, Meter, Panel, planetLook, Rank, Ring, ShipArt, Stat, StatStrip, SystemArt, SystemName, starLook, useNow, type IconName,
+	Ago, ButtonLink, Empty, Facts, Hero, Icon, Loading, Meter, Panel, Rank, Ring, ShipArt, Stat, StatStrip, SystemArt, SystemName, starClass, useNow, type IconName,
 } from "../ui";
 import { LineChart, type Series } from "../ui/chart";
 import { milliseconds } from "../ui/time";
@@ -25,7 +25,7 @@ export function useSystemArt(address?: string | null, name?: string | null) {
 		const star = bodies?.find(({ kind }) => kind === "star");
 		// "Osk Tarrin 4 a" is a moon, and there is no room for those.
 		const planets = bodies?.filter(body => body.kind === "planet" && !/ [a-z]$/.test(body.name ?? "")) ?? [];
-		return <SystemArt name={name} star={starLook(star?.class)} planets={planets.map(body => ({ kind: planetLook(body.class) }))} />;
+		return <SystemArt name={name} star={starClass(star?.class)} planets={planets.map(body => ({ kind: body.class }))} />;
 	}, [bodies, name]);
 }
 

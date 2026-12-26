@@ -5,8 +5,8 @@ import { buildPyramid, random, syntheticGalaxy, type Pyramid } from "../test/exp
 import { feedFixtures } from "../test/next-fixtures";
 import { commanderAnswer, type State } from "./commander";
 
-/** Who opens the page: an administrator, a normal user, nobody yet, or a server without accounts. */
-export type Persona = "admin" | "user" | "signed-out" | "open";
+/** Who opens the page: an administrator, a normal user, nobody yet, or someone at a server without accounts, which may ask for its token. */
+export type Persona = "admin" | "user" | "signed-out" | "open" | "token";
 
 const now = Date.now();
 const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
@@ -85,7 +85,7 @@ const galaxy = () => {
 export function answer(request: Request, persona: Persona, commanders: number, state: State): Response | undefined {
 	const { pathname, searchParams } = new URL(request.url);
 	const reply = (body: unknown, status = 200) => json(JSON.stringify(body), status);
-	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" });
+	if (pathname === "/dashboard/session") return reply({ trusted_devices: persona === "open", accounts: persona !== "open" && persona !== "token" });
 	if (persona === "signed-out") return reply({ error: "signed_out" }, 401);
 	if (pathname === "/v1/account") return reply(person(persona === "admin"));
 	if (pathname === "/v1/account/people") return reply(people);
@@ -176,6 +176,7 @@ export const pages: Page[] = [
 	{ name: "account", path: "/account" },
 	{ name: "account-user", path: "/account", as: "user" },
 	{ name: "sign-in", path: "/", as: "signed-out" },
+	{ name: "reader-token", path: "/explorer", as: "token" },
 	{ name: "administrators-only", path: "/backend", as: "user" },
 	{ name: "maintenance-coverage", path: "/backend/coverage" },
 	{ name: "maintenance-status", path: "/backend/status", as: "open" },

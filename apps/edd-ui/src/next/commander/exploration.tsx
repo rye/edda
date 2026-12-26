@@ -1,6 +1,6 @@
 import type { CommanderReads, Opportunity } from "../commander-api";
 import { readableSymbol } from "../names/readable";
-import { Ago, Badge, ButtonLink, Empty, Facts, Hero, Icon, Panel, Planet, planetLook, Stat, StatStrip, SystemName, useNow } from "../ui";
+import { Ago, Badge, ButtonLink, Empty, Facts, Hero, Icon, Panel, Planet, Stat, StatStrip, SystemName, useNow } from "../ui";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { Survey, useSystemArt } from "./overview";
@@ -69,7 +69,7 @@ function Body({ data }: { data: CommanderReads["bodyContext"] }) {
 	const { dossier } = reference, scan = dossier?.scan, name = reference.body_name ?? dossier?.body_name;
 	const signals = dossier?.signal_reports.find(({ signals }) => signals?.length)?.signals ?? [];
 	return <div className={styles.body}>
-		{scan?.planet_class && <svg viewBox="-60 -60 120 120" aria-hidden="true"><Planet kind={planetLook(scan.planet_class)} r={46} ring={false} /></svg>}
+		{scan?.planet_class && <svg viewBox="-60 -60 120 120" aria-hidden="true"><Planet kind={scan.planet_class} r={46} ring={false} /></svg>}
 		<div className={styles.named}><strong>{name ?? "A body without a name"}</strong><span>{data.current_body ? "" : "Last scanned · "}{scan?.planet_class ? sentence(scan.planet_class) : scan?.star_type ? `Star of class ${scan.star_type}` : "Not scanned"} · <Ago time={reference.evidence.observed_at} /></span></div>
 		{signals.length > 0 && <div className={styles.tags}>{signals.map(({ category, count: many, display_name }) => <Badge key={category} tone={category === "biological" ? "ok" : "accent"} icon={category === "biological" ? "leaf" : undefined}>
 			{many === null ? "" : `${count(many)} `}{(display_name ?? readableSymbol(category)).toLowerCase()}</Badge>)}</div>}

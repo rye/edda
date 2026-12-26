@@ -1,4 +1,4 @@
-.tabs { display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+.tabs { display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 1rem; border-bottom: 1px solid var(--line); }
 .tabs a {
 	position: relative; display: inline-flex; align-items: center; gap: .5rem; padding: .85rem clamp(.8rem, 1.6vw, 1.25rem);
 	color: var(--soft); text-decoration: none; font: 700 1.0625rem/1.2 var(--display); white-space: nowrap; transition: color .12s, background-color .12s;

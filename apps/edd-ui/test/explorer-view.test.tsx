@@ -170,7 +170,7 @@ const tileRequests = (fetched: Fetched[]) => fetched.filter(entry => entry.path.
 
 test("the explorer route fills the page below the header and draws the snapshot grid when tiles are not built", async () => {
 	await explorer("/explorer", { explorer: notBuilt }, async ({ get, all, text, waitFor, search, fetched }) => {
-		await waitFor(() => text().includes("Tiles not built."));
+		await waitFor(() => text().includes("Map tiles are not built yet."));
 		expect(get("canvas.explorer-map")!.getAttribute("role")).toBe("application");
 		expect(get('nav[aria-label="Dashboard"] a[href="/explorer"]')!.getAttribute("aria-current")).toBe("page");
 		// One search box, in the explorer toolbar rather than the header.
@@ -269,7 +269,7 @@ test("tiles replace the fallback when a generation is built, and clicking a draw
 			await waitFor(() => tileRequests(fetched).includes("/v1/dashboard/galaxy/explorer/tiles/7/0/0/0"));
 			await waitFor(() => get(".explorer-status")!.textContent!.includes("Tiles · generation 7 · 4 systems"));
 			await waitFor(() => get(".explorer-status")!.textContent!.includes("1 tile · 4 points"));
-			expect(text()).not.toContain("Tiles not built");
+			expect(text()).not.toContain("Map tiles are not built");
 			const canvas = get("canvas.explorer-map")!;
 			await pointer(canvas, "pointerdown", 480, 320);
 			await pointer(canvas, "pointerup", 480, 320);
@@ -406,7 +406,7 @@ test("a transient unavailable manifest keeps the drawn generation, and a definit
 		expect(get(".explorer-notice")).toBeNull();
 		options.explorer = { status: "not_built" };
 		await refetch();
-		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("Tiles not built."));
+		await waitFor(() => get(".explorer-notice")?.textContent?.startsWith("Map tiles are not built yet."));
 		expect(tileRequests(fetched).length).toBe(requests);
 	});
 });

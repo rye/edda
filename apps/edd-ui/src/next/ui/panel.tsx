@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { classes } from "./classes";
+import { classes, isUnknown } from "./classes";
 import styles from "./panel.module.css";
 
 /**
@@ -26,7 +26,7 @@ export const Grid = ({ min = "20rem", className, children }: { min?: string; cla
 
 export type Fact = [label: string, value: ReactNode];
 /** Says "Unknown" for a value that is missing, and never 0. */
-export const known = (value: ReactNode, unknown = "Unknown") => value == null || value === "" ? <span className={styles.unknown}>{unknown}</span> : value;
+export const known = (value: ReactNode, unknown = "Unknown") => isUnknown(value) ? <span className={styles.unknown}>{unknown}</span> : value;
 
 /** Labels with their values. */
 export const Facts = ({ facts, min = "9rem" }: { facts: readonly Fact[]; min?: string }) =>

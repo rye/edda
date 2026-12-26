@@ -186,4 +186,3 @@ export function reports(dumps: readonly SpanshDump[], now: number, ready = true,
 	];
 	return order.flatMap((dump, index) => reportOf(dump, now, effects[dump.tier], dump.state === "queued" ? order[index - 1]?.tier : undefined, ready) ?? []);
 }
-

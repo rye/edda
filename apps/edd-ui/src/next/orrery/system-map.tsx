@@ -25,7 +25,7 @@ function Body({ entry, selected, select, model }: Props & { entry: Entry }) {
 	return <button type="button" className="orr-map-body" data-kind={entry.moon ? "moon" : entry.kind} aria-pressed={entry.index === selected} title={entry.fullName} onClick={() => select(entry.index)}>
 		<span className="orr-map-disc"><Disc entry={entry} /></span>
 		<span className="orr-map-text"><strong>{entry.name}</strong><small>{className(entry.body)}</small>
-			{node.parent < 0 && entry.kind !== "star" && entry.body.parent_id != null && <small>What it orbits is unknown</small>}</span>
+			{node.parent < 0 && entry.kind !== "star" && <small>What it orbits is unknown</small>}</span>
 	</button>;
 }
 
@@ -76,7 +76,7 @@ function Star(props: Props & { index: number }): ReactNode {
 	const { nodes } = model.orrery;
 	const stars = entry.children.filter(child => hasStar(model, child));
 	const belts = entry.belts.map(belt => ({ at: (belt.inner_radius_km! + belt.outer_radius_km!) / 2 / kmPerAu, item:
-		<li key={`b${belt.ordinal}`} className="orr-map-belt" title={belt.name ?? undefined}><span>{ringClass(belt)} belt</span></li> }));
+		<li key={`b${belt.ordinal}`} className="orr-map-belt" title={belt.name ?? undefined}><i /><span>{ringClass(belt)} belt</span></li> }));
 	const planets = entry.children.filter(child => !stars.includes(child)).map(child => ({
 		at: Number.isFinite(nodes[child]!.semiMajorAxis) ? nodes[child]!.semiMajorAxis : Infinity, item: <Planet key={child} {...props} index={child} />,
 	}));

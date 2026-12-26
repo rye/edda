@@ -2,7 +2,7 @@
 import { words } from "../words";
 import { classKey } from "./looks";
 import { lightSeconds } from "./settings";
-import { kmPerAu, lightSecondsPerAu, type Entry, type Ring, type SystemBody, type SystemModel, type SystemStation } from "./system";
+import { kmPerAu, lightSecondsPerAu, type Entry, type OrreryRecord, type Ring, type SystemBody, type SystemModel, type SystemStation } from "./system";
 
 export type Fact = { label: string; value: string; title?: string };
 
@@ -16,11 +16,14 @@ const [whole, tenth, hundredth] = [format(0), format(1), format(2)];
 export const rounded = (value: number) => (Math.abs(value) >= 100 ? whole : Math.abs(value) >= 10 ? tenth : hundredth)(value);
 const count = (value: number, one: string, many = `${one}s`) => `${whole(value)} ${value === 1 ? one : many}`;
 
+/** Such as `5 days` or `3 months`. */
+export const howLong = (days: number) => days < 60 ? count(Math.round(days), "day") : days < 730 ? count(Math.round(days / 30.44), "month") : count(Math.round(days / 365.25), "year");
+
 /** A time in the past or the future, such as `5 days ago`. */
 export function fromNow(time: number, now = Date.now()): string {
 	const days = Math.round(Math.abs(now - time) / day);
 	if (days === 0) return "today";
-	const said = days < 60 ? count(days, "day") : days < 730 ? count(Math.round(days / 30.44), "month") : count(Math.round(days / 365.25), "year");
+	const said = howLong(days);
 	return time < now ? `${said} ago` : `in ${said}`;
 }
 export const exactTime = (time: number) => `${new Date(time).toISOString().slice(0, 16).replace("T", " ")} UTC`;
@@ -135,11 +138,12 @@ export function census({ entries }: SystemModel): string {
 }
 
 /** A sentence for each thing that keeps the orrery from being complete. */
-export function gaps(model: SystemModel, bodyCount?: number | null): string[] {
+export function gaps(model: SystemModel, { body_count: bodyCount, stations, known_stations: knownStations }: OrreryRecord): string[] {
 	const known = model.entries.filter(({ kind }) => kind === "star" || kind === "planet").length;
 	const { withoutOrbit, withoutPlace } = model;
 	return [
 		...bodyCount && known < bodyCount ? [`${whole(bodyCount - known)} of ${count(bodyCount, "body", "bodies")} not reported yet`] : [],
+		...knownStations && stations && stations.length < knownStations ? [`only ${whole(stations.length)} of ${whole(knownStations)} stations listed`] : [],
 		...model.drawable && withoutOrbit ? [`${count(withoutOrbit, "body", "bodies")} without a known orbit`] : [],
 		...model.drawable && withoutPlace ? [`${count(withoutPlace, "orbit")} shown without the body, whose place is unknown`] : [],
 	];

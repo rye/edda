@@ -6,8 +6,8 @@
  * keep up with the real time.
  */
 import { clamp, clampPitch, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
-import { flight, none, pan, pointAt, refocus, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
-import { leaveFactor, mixAt } from "./handoff";
+import { flight, none, pan, pointAt, refocus, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
+import { approachFactor, leaveFactor, mixAt } from "./handoff";
 import { placeLabels, type Label, type LabelRequest } from "./labels";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
@@ -76,6 +76,8 @@ export class Engine {
 	private gesture: { start: ScreenPoint; moved: boolean; pan: boolean } | undefined;
 	private clicked = { index: -1, at: 0 };
 	private disposed = false;
+	/** Where the camera was in the system when it began to leave. */
+	private leaving: { distance: number; offset: Triple } | undefined;
 	private warmed: Scene | undefined;
 	private colors = { accent: "#ff9a3c", text: "#f4ece4", muted: "#b3a498", ground: "#0b0908" };
 	private font = "system-ui, sans-serif";
@@ -181,13 +183,30 @@ export class Engine {
 	}
 
 	setApproach(approach: Approach, direction?: { yaw: number; pitch: number }) {
+		const { scene } = this;
+		if (scene && approach.share < 1 && this.approach.share === 1) {
+			// Leave from wherever the camera is.
+			const { focus, distance, offset } = this.camera;
+			this.leaving = { distance, offset: refocus({ ...this.camera, offset }, this.home, scene.placeOf(focus) ?? none, scene.placeOf(this.home) ?? none).offset };
+		} else if (approach.share === 0) this.leaving = undefined;
+		if (scene && approach.share === 1 && this.approach.share < 1) {
+			this.camera = { ...this.camera, focus: this.home, offset: this.leaving?.offset ?? none, distance: this.leaving?.distance ?? this.whole };
+			this.leaving = undefined;
+		}
 		this.approach = approach;
 		if (direction) this.camera = { ...this.camera, ...direction };
 		if (approach.share < 1) {
 			this.flight = undefined;
-			// On the way out, the middle of the system is in the middle by the time it is a star.
 			this.camera = { ...this.camera, focus: this.home, offset: none };
 		}
+		this.draw();
+	}
+
+	/** Turns the view, which still shows the whole system if it did. */
+	look(direction: { yaw: number; pitch: number }) {
+		const { fitted } = this;
+		this.camera = { ...this.camera, ...direction };
+		if (fitted) this.camera = { ...this.camera, distance: this.whole };
 		this.draw();
 	}
 
@@ -244,10 +263,15 @@ export class Engine {
 		return { x: left + free.width / 2, y: top + free.height / 2 };
 	}
 
-	/** The distance of a view of the whole system. */
+	/** The distance of a view of the whole system from the current direction. */
 	private get whole() {
 		// The focal length belongs to the whole canvas, so a covered part of it needs a larger distance.
-		return this.scene ? this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height : 1;
+		return this.scene ? this.scene.tight(this.camera, this.free) * this.viewport.height / this.free.height : 1;
+	}
+
+	/** Farther than this, the system is left. The same from all directions, so that turning never leaves it. */
+	private get farthest() {
+		return this.scene ? Math.max(this.whole, this.scene.fit(this.home, this.free) * this.viewport.height / this.free.height) * leaveFactor : 1;
 	}
 
 	private fly(to: OrreryCamera, duration?: number) {
@@ -275,7 +299,7 @@ export class Engine {
 		const { scene, view } = this;
 		if (this.approach.share < 1 || !scene || !view) return this.events.leave(amount);
 		this.stop();
-		const farthest = this.whole * leaveFactor;
+		const { farthest } = this;
 		let under: Triple = none;
 		if (amount > 0) {
 			const near = pixel ? this.at(pixel, 44) : -1;
@@ -443,8 +467,9 @@ export class Engine {
 			moving = true;
 		}
 		const { share, star } = this.approach;
-		const mix = mixAt(share, this.whole);
-		const camera = share < 1 ? { ...this.camera, distance: mix.distance } : this.camera;
+		const { whole } = this;
+		const mix = mixAt(share, this.leaving?.distance ?? whole, whole * approachFactor);
+		const camera = share < 1 ? { ...this.camera, distance: mix.distance, offset: times(this.leaving?.offset ?? none, mix.aside) } : this.camera;
 		const center = this.center;
 		const settling = share < 1 || stillMotion() ? 1 : 1 - Math.exp(-Math.min(elapsed, 50) / 110);
 		let middle = this.middle ?? center;

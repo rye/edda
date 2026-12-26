@@ -21,8 +21,10 @@ export const inSystem: Handoff = { share: 1, from: "system" };
 export const handoffZoom = 1.6;
 /** The part of the way after which it goes on to the other end. */
 export const commitShare = 0.15;
-/** Milliseconds without zooming after which the way finishes on its own. */
+/** Milliseconds without zooming after which the way goes on to the other end. */
 export const handoffIdleMs = 90;
+/** Going back takes longer, so that slow turns of a wheel add up. */
+export const handoffBackMs = 450;
 /** Milliseconds that the whole way takes on its own. */
 export const handoffMs = 1_150;
 /** How much farther than a view of the whole system the camera can go before it leaves. */
@@ -40,6 +42,9 @@ export function zoomed(at: Handoff, amount: number): Handoff {
 export const destination = ({ share, from }: Handoff): 0 | 1 =>
 	from === "galaxy" ? share >= commitShare ? 1 : 0 : share <= 1 - commitShare ? 0 : 1;
 
+/** How long nobody must zoom before the way finishes on its own. */
+export const patience = (at: Handoff) => destination(at) === (at.from === "galaxy" ? 0 : 1) ? handoffBackMs : handoffIdleMs;
+
 /** The way after some time without zooming. */
 export function settled(at: Handoff, elapsed: number, end = destination(at)): Handoff {
 	const step = elapsed / handoffMs;
@@ -53,16 +58,18 @@ const smooth = (from: number, to: number, value: number) => {
 };
 
 /** How the two pictures mix at a part of the way. */
-export function mixAt(share: number, end: number) {
+export function mixAt(share: number, end: number, start = end * approachFactor) {
 	return {
-		/** How much farther away the system is than at the end of the way. */
-		distance: end * approachFactor ** (1 - smooth(0, 1, share) * 0.65 - share * 0.35),
+		/** How far away the system is, from `start` to `end`. */
+		distance: end * (start / end) ** (1 - smooth(0, 1, share) * 0.65 - share * 0.35),
 		/** Of the dark sky of the system over the stars of the galaxy map. */
 		backdrop: smooth(0.3, 0.85, share),
 		/** Of the star itself. The galaxy map already shows it at the start. */
 		star: smooth(0, 0.18, share),
 		/** Of orbits, planets and names. */
 		detail: smooth(0.55, 1, share),
+		/** Of the way from the middle of the system to where the camera was in it. */
+		aside: smooth(0.45, 1, share),
 	};
 }
 

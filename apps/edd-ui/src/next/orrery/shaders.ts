@@ -337,7 +337,7 @@ void main() {
 	vec3 c = toLinear(ground);
 	c = mix(c, vec3(0.86, 0.89, 0.93), veil);
 	// A small one gets some light from the front too, or its dark side would be a hole in the picture.
-	c *= shine * 1.2 * lit + mix(0.1, 0.008, smoothstep(16., 130., pixels)) * (0.35 + 0.65 * facing);
+	c *= shine * 1.2 * lit + mix(0.24, 0.008, smoothstep(12., 130., pixels)) * (0.35 + 0.65 * facing);
 	if (gloss > 0.) {
 		vec3 half_ = normalize(light - ray);
 		c += shine * gloss * (1. - veil) * day * (0.55 * pow(max(dot(n, half_), 0.), 90.) + 0.08 * pow(max(dot(n, half_), 0.), 9.));

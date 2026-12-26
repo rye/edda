@@ -3,7 +3,7 @@
  * its bodies are on the screen, how large, and which of them to show.
  */
 import type { Viewport } from "../explorer/camera";
-import { add, cross, fitDistance, length, lens, minus, none, projectTo, times, type Lens, type OrreryCamera, type Triple } from "./camera";
+import { add, cross, dot, fitDistance, length, lens, minus, none, projectTo, times, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { blankLayout, compressedLayout, mixLayouts, trueLayout, type Layout } from "./layout";
 import { offsetAt } from "./orbits";
 import { hostOf, kmPerAu, type SystemModel } from "./system";
@@ -172,6 +172,32 @@ export class Scene {
 		const rings = Math.max(1, ...entry.rings.map(ring => 1 + (ring.outer_radius_km! / kmPerAu / this.real.radius[index]! - 1) * this.layout.ring[index]!));
 		const body = this.layout.radius[index]! * rings * 1.7;
 		return fitDistance(near ? body : Math.max(body, this.reach(index)), viewport, 0.16);
+	}
+
+	/** The distance from which all orbits just fit into the view when seen in this direction. */
+	tight(direction: Pick<OrreryCamera, "yaw" | "pitch">, { width, height }: Viewport) {
+		const { nodes, root } = this.model.orrery;
+		const view = lens({ ...direction, distance: 1 }, { width, height });
+		const [wide, high] = [width / 2 / view.focal * 0.95, height / 2 / view.focal * 0.97];
+		let distance = 0;
+		// From the middle of the system to where a body can get, and room for what orbits it.
+		const reach = (at: Triple, more: number) => {
+			const depth = dot(at, view.forward) - more;
+			distance = Math.max(distance, (Math.abs(dot(at, view.right)) + more) / wide - depth, (Math.abs(dot(at, view.up)) + more) / high - depth);
+		};
+		reach(none, this.layout.radius[Math.max(0, root)]! * 2);
+		for (let index = 0; index < this.count; index++) {
+			const { parent, orbit, axes, eccentricity } = nodes[index]!;
+			const { moon } = this.model.entries[index]!;
+			const middle = parent >= 0 ? this.placeOf(parent) : undefined;
+			if (moon || orbit === "unknown" || !middle) continue;
+			const by = this.layout.orbit[index]!;
+			for (let step = 0; step < 16; step++) {
+				const [along, across] = [Math.cos(step * Math.PI / 8) - eccentricity, Math.sin(step * Math.PI / 8)];
+				reach([0, 1, 2].map(axis => middle[axis]! + by * (axes[axis]! * along + axes[axis + 3]! * across)) as unknown as Triple, this.layout.extent[index]! * 0.35);
+			}
+		}
+		return distance;
 	}
 
 	/** How close the camera may come to a body. */

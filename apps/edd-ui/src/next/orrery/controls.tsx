@@ -1,7 +1,8 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { Engine, Report } from "./engine";
-import { exactTime, fromNow } from "./facts";
+import { exactTime, fromNow, howLong } from "./facts";
 import { lightSeconds, speeds, type Clock, type Options } from "./settings";
+import { oldPlaces, type SystemModel } from "./system";
 
 export type View = "orrery" | "map";
 /** Takes the reports of the engine without drawing anything else again. */
@@ -49,14 +50,20 @@ export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) 
 		<select aria-label="Speed" value={clock.rate} onChange={event => change({ rate: Number(event.target.value), playing: true })}>
 			{speeds.map(({ rate, name }) => <option key={rate} value={rate}>{name}</option>)}
 		</select>
-		<span className="orr-date" title={exactTime(clock.time)}>
+		<span className="orr-date" data-live={live || undefined} title={exactTime(clock.time)}>
 			{live ? "Where everything is now" : <>{dated.format(clock.time)} <small>{fromNow(clock.time)}</small></>}
 		</span>
 	</div>;
 }
 
-export function ScaleNote({ compressed, grid, listen }: { compressed: boolean; grid: boolean; listen: Listen }) {
+/** What the picture leaves out: how distances are drawn, and how old the places are. */
+export function ScaleNote({ model, compressed, grid, listen }: { model: SystemModel; compressed: boolean; grid: boolean; listen: Listen }) {
 	const [cell, setCell] = useState(0);
-	useEffect(() => listen(report => setCell(report.cell)), [listen]);
-	return <p className="orr-scale">{compressed ? "Distances and sizes are compressed" : `True scale${grid && cell ? ` · ${lightSeconds(cell)} between bright grid lines` : ""}`}</p>;
+	const [old, setOld] = useState<string>();
+	useEffect(() => listen(({ cell, clock }) => {
+		setCell(cell);
+		const days = oldPlaces(model, clock.time);
+		setOld(days === undefined ? undefined : howLong(days));
+	}), [listen, model]);
+	return <p className="orr-scale">{old && <>Places are approximate, worked out from scans up to {old} away<br /></>}{compressed ? "Distances and sizes are compressed" : `True scale${grid && cell ? ` · ${lightSeconds(cell)} between bright grid lines` : ""}`}</p>;
 }

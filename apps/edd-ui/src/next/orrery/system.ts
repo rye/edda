@@ -3,7 +3,7 @@
  * `/v1/galaxy/system/{address}` in the order of its orbits, with short names, and
  * with the stations and moons of each body.
  */
-import { buildOrrery, type OrbitBody, type Orrery } from "./orbits";
+import { ageAt, buildOrrery, KNOWN_DAYS, type OrbitBody, type Orrery } from "./orbits";
 
 export type Ring = {
 	/** Belts of a star have ordinals from 101. */
@@ -19,7 +19,6 @@ export type SystemBody = OrbitBody & {
 	class?: string | null;
 	subclass?: number | null;
 	luminosity?: string | null;
-	main_star?: boolean | null;
 	radius_km?: number | null;
 	arrival_ls?: number | null;
 	gravity_g?: number | null;
@@ -45,6 +44,8 @@ export type OrreryRecord = {
 	body_count?: number | null;
 	bodies?: readonly SystemBody[] | null;
 	stations?: readonly SystemStation[] | null;
+	/** How many stations there are, if the list has only the first ones. */
+	known_stations?: number | null;
 };
 
 export type Entry = {
@@ -146,6 +147,16 @@ export function hostOf(model: SystemModel, index: number): number {
 	let at = index;
 	while (model.entries[at]!.moon) at = model.orrery.nodes[at]!.parent;
 	return at;
+}
+
+/**
+ * How many days a time is from the scans that the places of the bodies come from, if
+ * that is so long that all of them are only approximate.
+ */
+export function oldPlaces({ orrery: { nodes } }: SystemModel, time: number): number | undefined {
+	let most = 0;
+	for (const node of nodes) if (node.place !== "unknown") most = Math.max(most, ageAt(node, time));
+	return most > KNOWN_DAYS ? most : undefined;
 }
 
 export const kmPerAu = 149_597_870.7;

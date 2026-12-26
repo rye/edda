@@ -100,7 +100,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	}, [engine]);
 
 	const noOrrery = state === "no-graphics" ? "This browser can't draw the orrery." : state === "no-script" ? "The orrery couldn't be loaded. Reload the page to try again."
-		: model && !model.drawable ? "Nobody has reported an orbit here yet." : undefined;
+		: model && !model.drawable ? model.orrery.root < 0 && model.order.length ? "Nobody has reported what is in the middle of this system, so its orbits can't be placed." : "Nobody has reported an orbit here yet." : undefined;
 	const shown: View = noOrrery ? "map" : view;
 
 	// Sizes first, so that the first picture of a system fits.
@@ -112,10 +112,12 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			engine.current?.resize({ width, height }, Math.min(maxPixelRatio, window.devicePixelRatio || 1));
 			const facts = side.current?.firstElementChild?.getBoundingClientRect();
 			const wide = !facts || facts.width < width * 0.6;
-			engine.current?.setInsets({
-				left: 0, top: (head.current?.getBoundingClientRect().bottom ?? top) - top, right: facts && wide ? left + width - facts.left : 0,
-				bottom: top + height - Math.min(foot.current?.getBoundingClientRect().top ?? top + height, facts && !wide ? facts.top : Infinity),
-			});
+			const above = (head.current?.getBoundingClientRect().bottom ?? top) - top;
+			const below = top + height - Math.min(foot.current?.getBoundingClientRect().top ?? top + height, facts && !wide ? facts.top : Infinity);
+			engine.current?.setInsets({ left: 0, top: above, right: facts && wide ? left + width - facts.left : 0, bottom: below });
+			// The flat map scrolls below the panels, but starts and ends clear of them.
+			box.style.setProperty("--orr-above", `${Math.round(above)}px`);
+			box.style.setProperty("--orr-below", `${Math.round(below)}px`);
 		};
 		measure();
 		const observer = new window.ResizeObserver(measure);
@@ -194,7 +196,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 		if ((onCanvas || !/^(Arrow| )/.test(key)) && engine.current?.key(key)) handled();
 	};
 
-	const missing = model ? gaps(model, record?.body_count) : [];
+	const missing = model ? gaps(model, record!) : [];
 	const entry = model?.entries[selected];
 	const there = phase === "system";
 	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-more={more || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
@@ -239,9 +241,9 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			{model && entry && <FactsPanel model={model} index={selected} select={select} close={() => setBody()} orrery={shown === "orrery"} />}
 		</div>
 		<div ref={foot} className="orr-foot">
-			{shown === "orrery" && state === "ready" && engine.current && <div className="orr-bar">
+			{shown === "orrery" && state === "ready" && engine.current && model && <div className="orr-bar">
 				<TimeBar engine={engine.current} listen={listen} />
-				<ScaleNote compressed={options.compressed} grid={options.grid} listen={listen} />
+				<ScaleNote model={model} compressed={options.compressed} grid={options.grid} listen={listen} />
 			</div>}
 			{model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
 		</div>

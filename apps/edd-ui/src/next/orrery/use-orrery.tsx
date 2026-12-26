@@ -10,7 +10,7 @@ import type { Camera, ScreenPoint, Vec3, Viewport } from "../explorer/camera";
 import type { View } from "./controls";
 import type { Engine } from "./engine";
 import {
-	approach, atClosest, besideStar, destination, handoffIdleMs, inGalaxy, inSystem, mixAt, settled, starOnScreen, zoomed, type Handoff,
+	approach, atClosest, besideStar, destination, inGalaxy, inSystem, mixAt, patience, settled, starOnScreen, zoomed, type Handoff,
 } from "./handoff";
 import { loadEngine } from "./load";
 import { OrreryLayer, type EngineState } from "./orrery-layer";
@@ -101,15 +101,16 @@ export function useOrrery(props: Props) {
 		if (!cut || next.share === 0 || next.share === 1) show(next.share);
 		setPhase(next.share === 0 ? "galaxy" : next.share === 1 ? "system" : cut ? before.from === "galaxy" ? "galaxy" : "system" : "between");
 		if (next.share === before.share) return;
-		const { commit, focusMap, search } = latest.current;
+		const { commit, focusMap, search, stage } = latest.current;
 		if (next.share === 1 && current.star) {
 			current.forced = undefined;
 			if (!isView(search.view)) commit({ view: current.view }, { camera: besideStar(current.base, current.star) });
-			root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
+			// The keyboard goes along, but only if the map had it.
+			if (stage.current?.contains(document.activeElement)) root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
 		} else if (next.share === 0) {
 			current.forced = undefined;
 			if (isView(search.view)) commit({}, { camera: current.base });
-			focusMap();
+			if (root.current?.contains(document.activeElement)) focusMap();
 		}
 	}, [show]);
 
@@ -119,7 +120,7 @@ export function useOrrery(props: Props) {
 		const elapsed = Math.min(50, now - current.last);
 		current.last = now;
 		const { share } = current.at;
-		if (current.forced !== undefined || performance.now() - current.input >= handoffIdleMs) {
+		if (current.forced !== undefined || performance.now() - current.input >= patience(current.at)) {
 			const end = current.forced ?? destination(current.at);
 			if (stillMotion()) {
 				if (end === 0 || readyRef.current) apply(end ? inSystem : inGalaxy);
@@ -240,6 +241,8 @@ export function useOrrery(props: Props) {
 		if (way.current.at.share === 1) {
 			way.current.star = props.star;
 			show(1);
+			const { mode, yaw, pitch } = latest.current.cameraRef.current;
+			if (mode === "3d") engine.current?.look({ yaw, pitch });
 		} else if (way.current.at.share === 0) engine.current?.setApproach({ share: 0 });
 	}, [props.star?.x, props.star?.y, props.star?.z, engineState]);
 	// The record can't be read: don't wait on the way in.

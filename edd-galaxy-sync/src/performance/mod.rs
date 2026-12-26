@@ -4,31 +4,31 @@
 //! session samples, then turns them into findings. It is diagnostic: it runs on
 //! its own connection with its own timeouts, and nothing it does can fail,
 //! block or delay the process that hosts it.
-mod activity;
-mod plans;
+pub(crate) mod activity;
+pub(crate) mod plans;
 pub(crate) mod report;
 pub(crate) mod rules;
-mod scrub;
-mod statements;
-mod storage;
-mod store;
+pub(crate) mod scrub;
+pub(crate) mod statements;
+pub(crate) mod storage;
 #[cfg(all(test, unix))]
 mod tests;
 
+use crate::database::{
+	Address, Connection,
+	performance::{self as stored, describe, refusal, server},
+};
 use activity::{Activity, Originals};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
-use rules::{Catalog, Facts, RedundantIndex, Table, UnusedIndex};
+use rules::{Catalog, Facts, Table};
 use serde_json::{Value, json};
-use sqlx::{Connection, Executor, PgConnection, Row, postgres::PgConnectOptions};
 use statements::Snapshot;
 use std::{collections::HashMap, panic::AssertUnwindSafe, time::Duration};
 use storage::{Storage, Timed};
 use tokio::{task::JoinHandle, time::timeout};
 
-/// Session advisory lock held by the one collector of a database.
-const COLLECTOR_LOCK: i64 = 3_671_360_060;
 const APPLICATION_NAME: &str = "edd-performance";
 const SAMPLE: Duration = Duration::from_secs(5);
 pub(crate) const WINDOW: Duration = Duration::from_secs(300);
@@ -59,8 +59,8 @@ impl Collector {
 			sample: SAMPLE,
 			window: WINDOW,
 		};
-		match options(url) {
-			Ok(options) => Self(Some(tokio::spawn(supervise(options, timing)))),
+		match address(url) {
+			Ok(address) => Self(Some(tokio::spawn(supervise(address, timing)))),
 			Err(error) => {
 				eprintln!(
 					"warning: query performance: not collecting: {}",
@@ -91,9 +91,8 @@ impl Drop for Collector {
 	}
 }
 
-fn options(url: Option<&str>) -> Result<PgConnectOptions> {
-	let url = url.context("--database-url or DATABASE_URL required")?;
-	Ok(edd_pg_session::connect_options(Some(url))?.application_name(APPLICATION_NAME))
+fn address(url: Option<&str>) -> Result<Address> {
+	Ok(Address::new(url)?.named(APPLICATION_NAME))
 }
 
 /// Why collection is not possible for now, without being an error.
@@ -112,13 +111,13 @@ impl Blocked {
 	}
 }
 
-async fn supervise(options: PgConnectOptions, timing: Timing) {
+async fn supervise(address: Address, timing: Timing) {
 	let mut reported = None;
 	let mut retry = FIRST_RETRY;
 	let mut last_error = None;
 	loop {
 		let mut windows = 0u32;
-		let attempt = run(&options, timing, last_error.as_deref(), &mut windows);
+		let attempt = run(&address, timing, last_error.as_deref(), &mut windows);
 		let outcome = AssertUnwindSafe(attempt).catch_unwind().await;
 		if windows > 0 {
 			// It worked in between, so report the next problem even if it is the same.
@@ -149,12 +148,12 @@ async fn supervise(options: PgConnectOptions, timing: Timing) {
 
 /// Collects until something prevents it. Counts completed windows.
 async fn run(
-	options: &PgConnectOptions,
+	address: &Address,
 	timing: Timing,
 	last_error: Option<&str>,
 	windows: &mut u32,
 ) -> Result<Blocked> {
-	let mut session = match Session::open(options, timing.window).await? {
+	let mut session = match Session::open(address, timing.window).await? {
 		Ok(session) => session,
 		Err(blocked) => return Ok(blocked),
 	};
@@ -171,7 +170,7 @@ async fn run(
 /// # Errors
 /// Returns an error if the database is unreachable or not migrated.
 pub(crate) async fn collect(url: Option<&str>, window: Duration) -> Result<Value> {
-	let mut session = match Session::open(&options(url)?, window).await? {
+	let mut session = match Session::open(&address(url)?, window).await? {
 		Ok(session) => session,
 		Err(Blocked::Busy) => {
 			return Ok(json!({"collected": false, "reason": Blocked::Busy.message()}));
@@ -246,7 +245,7 @@ impl Skipped {
 }
 
 struct Session {
-	db: PgConnection,
+	db: Connection,
 	window: Duration,
 	activity: Activity,
 	originals: Originals,
@@ -264,38 +263,17 @@ struct Session {
 }
 
 impl Session {
-	async fn open(options: &PgConnectOptions, window: Duration) -> Result<Result<Self, Blocked>> {
+	async fn open(address: &Address, window: Duration) -> Result<Result<Self, Blocked>> {
 		timeout(CONNECT_DEADLINE, async {
-			let mut db = PgConnection::connect_with(options).await?;
-			// Losing the last rows in a crash is fine, waiting for a flush is
-			// not. The scrubber relies on standard_conforming_strings.
-			db.execute(
-				"SET /* edd-performance */ statement_timeout = '5s'; SET lock_timeout = '1s';
-				SET idle_in_transaction_session_timeout = '10s'; SET synchronous_commit = off;
-				SET search_path = pg_catalog, public; SET standard_conforming_strings = on;
-				SET max_parallel_workers_per_gather = 0; SET jit = off",
-			)
-			.await?;
-			if !migrated(&mut db).await? {
+			let mut db = address.connect().await?;
+			stored::configure(&mut db).await?;
+			if !stored::is_migrated(&mut db).await? {
 				return Ok(Err(Blocked::Migration));
 			}
-			let locked: bool =
-				sqlx::query_scalar("SELECT /* edd-performance */ pg_try_advisory_lock($1)")
-					.bind(COLLECTOR_LOCK)
-					.fetch_one(&mut db)
-					.await?;
-			if !locked {
+			if !stored::lock(&mut db).await? {
 				return Ok(Err(Blocked::Busy));
 			}
-			let (block_bytes, relation, wal, storage_views): (i32, bool, bool, bool) =
-				sqlx::query_as(
-					"SELECT /* edd-performance */ current_setting('block_size')::integer,
-					current_setting('track_io_timing') = 'on',
-					current_setting('track_wal_io_timing', true) IS NOT DISTINCT FROM 'on',
-					current_setting('server_version_num')::integer >= 170000",
-				)
-				.fetch_one(&mut db)
-				.await?;
+			let settings = server::settings(&mut db).await?;
 			Ok(Ok(Self {
 				db,
 				window,
@@ -307,9 +285,12 @@ impl Session {
 				reference: None,
 				last_end: None,
 				rounds: 0,
-				block_bytes: f64::from(block_bytes),
-				timed: Timed { relation, wal },
-				storage_views,
+				block_bytes: f64::from(settings.block_bytes),
+				timed: Timed {
+					relation: settings.relation_timing,
+					wal: settings.wal_timing,
+				},
+				storage_views: settings.storage_views,
 			}))
 		})
 		.await
@@ -349,21 +330,17 @@ impl Session {
 		let mut extension = self.extension().await?;
 		let mut current = None;
 		if let Some(schema) = extension.schema.clone() {
-			match statements::snapshot(&mut self.db, &schema).await {
+			match server::statements(&mut self.db, &schema).await {
 				Ok(snapshot) => current = Some(snapshot),
 				Err(error) => extension.refused(error)?,
 			}
 			if current.is_some() && extension.can_reset {
-				statements::reset_maxima(&mut self.db, &schema).await?;
+				server::reset_maxima(&mut self.db, &schema).await?;
 			}
 		}
 		let now = match &current {
 			Some(snapshot) => snapshot.taken_at,
-			None => {
-				sqlx::query_scalar("SELECT /* edd-performance */ clock_timestamp()")
-					.fetch_one(&mut self.db)
-					.await?
-			}
+			None => server::now(&mut self.db).await?,
 		};
 		let previous = std::mem::replace(&mut self.previous, current);
 		let activity = self.activity.take();
@@ -377,7 +354,7 @@ impl Session {
 		} else {
 			extension.state
 		};
-		let mut status = store::Status {
+		let mut status = stored::Status {
 			now,
 			state,
 			detail: (!extension.notes.is_empty()).then(|| extension.notes.join(" ")),
@@ -391,15 +368,15 @@ impl Session {
 		let Some(start) = self.last_end.replace(now).filter(|start| *start < now) else {
 			self.reference = Some(now);
 			status.reference = self.reference;
-			store::status(&mut self.db, &status).await?;
+			stored::status(&mut self.db, &status).await?;
 			return Ok(Value::Null);
 		};
-		let span = store::Span { start, end: now };
+		let span = stored::Span { start, end: now };
 		let snapshots = previous.as_ref().zip(self.previous.as_ref());
 		let measured = snapshots.is_some();
 		let window = statements::window(snapshots, &activity, statements::WINDOW_STATEMENTS);
-		store::summary(&mut self.db, &span, window.total_ms, &activity, &storage).await?;
-		let known = store::window(
+		stored::summary(&mut self.db, &span, window.total_ms, &activity, &storage).await?;
+		let known = stored::window(
 			&mut self.db,
 			&span,
 			&window,
@@ -408,10 +385,10 @@ impl Session {
 			extension.schema.as_deref(),
 		)
 		.await?;
-		store::plans(&mut self.db, now, &window, &known, &self.originals).await?;
+		stored::plans(&mut self.db, now, &window, &known, &self.originals).await?;
 		let catalog = self.catalog(tables, now, &mut skipped).await?;
 		let history = skipped.read(
-			store::history(&mut self.db, now, &window).await,
+			stored::history(&mut self.db, now, &window).await,
 			&["regression"],
 		)?;
 		let mut findings = rules::evaluate(&Facts {
@@ -428,7 +405,7 @@ impl Session {
 		let evaluated = skipped.evaluated(measured);
 		// Incomplete facts must not replace what an evaluated window found.
 		findings.retain(|finding| evaluated.contains(&finding.rule));
-		store::findings(&mut self.db, now, &findings, &evaluated).await?;
+		stored::findings(&mut self.db, now, &findings, &evaluated).await?;
 		if let Some((rules, note)) = skipped.note() {
 			extension.notes.push(note);
 			status.detail = Some(extension.notes.join(" "));
@@ -437,7 +414,7 @@ impl Session {
 		status.reference = self.reference;
 		status.span = Some(&span);
 		status.omitted = window.omitted;
-		store::status(&mut self.db, &status).await?;
+		stored::status(&mut self.db, &status).await?;
 		let cleanup_error = self.clean_up(now).await?;
 		Ok(json!({
 			"collected": true, "state": state, "detail": status.detail,
@@ -452,22 +429,20 @@ impl Session {
 	async fn clean_up(&mut self, now: DateTime<Utc>) -> Result<Option<String>> {
 		let full = self.rounds.is_multiple_of(LIMIT_EVERY);
 		self.rounds = self.rounds.wrapping_add(1);
-		let Err(error) = store::retain(&mut self.db, now, full).await else {
+		let Err(error) = stored::retain(&mut self.db, now, full).await else {
 			return Ok(None);
 		};
 		let reason = format!("cleanup: {}", refusal(error)?);
-		store::cleanup_failed(&mut self.db, now, &reason).await?;
+		stored::cleanup_failed(&mut self.db, now, &reason).await?;
 		Ok(Some(reason))
 	}
 
 	async fn extension(&mut self) -> Result<Extension> {
-		let row = sqlx::query(include_str!("extension.sql"))
-			.fetch_one(&mut self.db)
-			.await?;
+		let row = server::extension(&mut self.db).await?;
 		let mut extension = Extension {
 			state: "collecting",
-			schema: row.try_get("schema")?,
-			can_reset: row.try_get("can_reset")?,
+			schema: row.schema,
+			can_reset: row.can_reset,
 			notes: Vec::new(),
 		};
 		if extension.schema.is_none() {
@@ -477,7 +452,7 @@ impl Session {
 			);
 			return Ok(extension);
 		}
-		if !row.try_get::<bool, _>("current")? {
+		if !row.current {
 			extension.state = "extension_outdated";
 			extension.schema = None;
 			extension.notes.push(
@@ -487,23 +462,23 @@ impl Session {
 		}
 		for (missing, note) in [
 			(
-				"blind",
+				row.blind,
 				"The login is not a member of pg_read_all_stats, so only its own statements and sessions are visible.",
 			),
 			(
-				"no_io_timing",
+				row.no_io_timing,
 				"track_io_timing is off, so time spent reading is unknown.",
 			),
 			(
-				"top_only",
+				row.top_only,
 				"pg_stat_statements.track is not 'all', so statements inside functions and triggers are not listed.",
 			),
 			(
-				"short_text",
+				row.short_text,
 				"track_activity_query_size is below 4 kB, so some statements cannot be planned.",
 			),
 		] {
-			if row.try_get(missing)? {
+			if missing {
 				extension.notes.push(note.into());
 			}
 		}
@@ -527,29 +502,26 @@ impl Session {
 	}
 
 	async fn tables(&mut self) -> Result<Vec<Table>> {
-		let rows = sqlx::query(include_str!("tables.sql"))
-			.fetch_all(&mut self.db)
-			.await?;
+		let rows = server::tables(&mut self.db).await?;
 		let mut scans = HashMap::with_capacity(rows.len());
 		let mut tables = Vec::with_capacity(rows.len());
 		for row in rows {
-			let id: i64 = row.try_get("id")?;
-			let total: (i64, i64) = (row.try_get("scans")?, row.try_get("scanned_rows")?);
-			scans.insert(id, total);
+			let total = (row.scans, row.scanned_rows);
+			scans.insert(row.id, total);
 			// A reset lowers the counters. It starts a new reference point.
 			let (scans, scanned_rows) = self
 				.scans
-				.get(&id)
+				.get(&row.id)
 				.map(|earlier| (total.0 - earlier.0, total.1 - earlier.1))
 				.filter(|delta| delta.0 >= 0 && delta.1 >= 0)
 				.unwrap_or_default();
 			tables.push(Table {
-				name: row.try_get("name")?,
-				bytes: row.try_get("bytes")?,
-				live_rows: row.try_get("live_rows")?,
-				dead_rows: row.try_get("dead_rows")?,
-				modified_rows: row.try_get("modified_rows")?,
-				analyzed: row.try_get("analyzed")?,
+				name: row.name,
+				bytes: row.bytes,
+				live_rows: row.live_rows,
+				dead_rows: row.dead_rows,
+				modified_rows: row.modified_rows,
+				analyzed: row.analyzed,
 				scans,
 				scanned_rows,
 				planned_by: Vec::new(),
@@ -566,7 +538,7 @@ impl Session {
 		skipped: &mut Skipped,
 	) -> Result<Catalog> {
 		let mut planned = skipped.read(
-			store::scanned_tables(&mut self.db, now).await,
+			stored::scanned_tables(&mut self.db, now).await,
 			&["sequential_scan"],
 		)?;
 		for table in &mut tables {
@@ -575,11 +547,11 @@ impl Session {
 		Ok(Catalog {
 			tables,
 			unused: skipped.read(
-				unused_indexes(&mut self.db, rules::UNUSED_INDEX_BYTES).await,
+				server::unused_indexes(&mut self.db, rules::UNUSED_INDEX_BYTES).await,
 				&["unused_index"],
 			)?,
 			redundant: skipped.read(
-				redundant_indexes(&mut self.db, rules::REDUNDANT_INDEX_BYTES).await,
+				server::redundant_indexes(&mut self.db, rules::REDUNDANT_INDEX_BYTES).await,
 				&["redundant_index"],
 			)?,
 		})
@@ -589,7 +561,7 @@ impl Session {
 impl Extension {
 	/// Records why the counters could not be read, or passes other errors on.
 	fn refused(&mut self, error: anyhow::Error) -> Result<()> {
-		let code = error.downcast_ref::<sqlx::Error>().and_then(sqlstate);
+		let code = stored::sqlstate(&error);
 		let (state, note) = match code.as_deref() {
 			Some("55000") => (
 				"not_preloaded",
@@ -605,85 +577,5 @@ impl Extension {
 		self.schema = None;
 		self.notes = vec![note.into()];
 		Ok(())
-	}
-}
-
-async fn unused_indexes(db: &mut PgConnection, bytes: i64) -> Result<Vec<UnusedIndex>> {
-	sqlx::query(include_str!("unused_indexes.sql"))
-		.bind(bytes)
-		.fetch_all(db)
-		.await?
-		.into_iter()
-		.map(|row| {
-			Ok(UnusedIndex {
-				name: row.try_get("name")?,
-				table: row.try_get("table_name")?,
-				bytes: row.try_get("bytes")?,
-				watched_since: row.try_get("watched_since")?,
-			})
-		})
-		.collect()
-}
-
-async fn redundant_indexes(db: &mut PgConnection, bytes: i64) -> Result<Vec<RedundantIndex>> {
-	sqlx::query(include_str!("redundant_indexes.sql"))
-		.bind(bytes)
-		.fetch_all(db)
-		.await?
-		.into_iter()
-		.map(|row| {
-			Ok(RedundantIndex {
-				name: row.try_get("name")?,
-				table: row.try_get("table_name")?,
-				covered_by: row.try_get("covered_by")?,
-				bytes: row.try_get("bytes")?,
-			})
-		})
-		.collect()
-}
-
-/// Reads the catalog, which needs no privilege on the schema or the tables.
-async fn migrated(db: &mut PgConnection) -> Result<bool> {
-	Ok(sqlx::query_scalar(
-		"SELECT /* edd-performance */ EXISTS (SELECT 1 FROM pg_catalog.pg_class c
-			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-			WHERE n.nspname = 'edda_galaxy' AND c.relname = 'query_collector_status')",
-	)
-	.fetch_one(db)
-	.await?)
-}
-
-fn sqlstate(error: &sqlx::Error) -> Option<String> {
-	error
-		.as_database_error()
-		.and_then(sqlx::error::DatabaseError::code)
-		.map(std::borrow::Cow::into_owned)
-}
-
-/// Describes an error the server reported. Any other one means the connection is
-/// unusable, and is passed on.
-fn refusal(error: anyhow::Error) -> Result<String> {
-	match error.downcast_ref::<sqlx::Error>() {
-		Some(sqlx::Error::Database(_)) => Ok(describe(&error)),
-		_ => Err(error),
-	}
-}
-
-/// An error without the server's message, which can quote values.
-fn describe(error: &anyhow::Error) -> String {
-	match error.downcast_ref::<sqlx::Error>() {
-		Some(sqlx::Error::Database(error)) => {
-			let code = error.code().unwrap_or_default();
-			let reason = match code.as_ref() {
-				"42501" => "permission denied",
-				"57014" | "55P03" => "a statement or lock timeout expired",
-				_ => "the database refused a statement",
-			};
-			format!("{reason} (SQLSTATE {code})")
-		}
-		Some(sqlx::Error::Io(error)) => format!("connection failed ({})", error.kind()),
-		Some(_) => "database client error".into(),
-		None if error.is::<tokio::time::error::Elapsed>() => error.to_string(),
-		None => "internal error".into(),
 	}
 }

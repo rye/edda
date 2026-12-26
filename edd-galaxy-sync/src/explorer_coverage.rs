@@ -1,13 +1,16 @@
 //! The coverage snapshot that the dashboard shows for the whole galaxy. An
 //! explorer tile build has already read every system, so it stores the summary
 //! too, and no page has to count anything.
-use crate::{coverage, reporting, scope, spansh_chain};
+use crate::{
+	coverage,
+	database::{Connection, archives, coverage as stored},
+	scope, spansh_chain,
+};
 use anyhow::Result;
 use edd_galaxy::explorer::{
 	AGE_MONTHS, AgeEdges, PARTITION_LEVEL, ROOT_EDGE, ROOT_X0, ROOT_Z0, Summary,
 };
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
 use std::path::Path;
 
 /// Version 3: the cells of the grid are cells of the explorer's level-2 tiles, and
@@ -66,54 +69,12 @@ fn grid(cells: &Summary) -> Value {
 	})
 }
 
-/// Reads only named and populated systems, which have small partial indexes.
-async fn landmarks_and_people(db: &mut PgConnection) -> Result<(Value, String)> {
-	let mut read = db.begin().await?;
-	sqlx::query("SET TRANSACTION READ ONLY")
-		.execute(&mut *read)
-		.await?;
-	sqlx::query("SET LOCAL statement_timeout = '10min'")
-		.execute(&mut *read)
-		.await?;
-	let landmarks = sqlx::query_scalar(
-		"SELECT coalesce(jsonb_agg(jsonb_build_object('name', wanted.name, 'x', x, 'y', y, 'z', z)
-			ORDER BY wanted.name COLLATE \"C\"), '[]')
-		FROM unnest($1::text[]) AS wanted(name)
-		CROSS JOIN LATERAL (
-			SELECT x, y, z FROM galaxy.system s
-			WHERE lower(s.name) = lower(wanted.name) AND s.name = wanted.name
-			ORDER BY population DESC NULLS LAST, address LIMIT 1
-		) AS located",
-	)
-	.bind(&coverage::LANDMARKS[..])
-	.fetch_one(&mut *read)
-	.await?;
-	let people = sqlx::query_scalar(
-		"SELECT coalesce(sum(population), 0)::text FROM galaxy.system WHERE population > 0",
-	)
-	.fetch_one(&mut *read)
-	.await?;
-	read.commit().await?;
-	Ok((landmarks, people))
-}
-
 /// When EDDN observations were made. The single observations are not kept, so the
 /// days of live observations come from the previous snapshot. Days of archives
 /// that were read since then come from their receipts.
-async fn evidence(db: &mut PgConnection) -> Result<Value> {
-	let previous: Option<(Option<Value>, String)> = sqlx::query_as(
-		"SELECT data->'evidence', to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')
-		FROM edda_galaxy.coverage_snapshot WHERE kind = 'store' ORDER BY observed_at DESC, id DESC LIMIT 1",
-	)
-	.fetch_optional(&mut *db)
-	.await?;
-	let receipts: (Option<String>, Option<String>) = sqlx::query_as(
-		"SELECT to_char(min(day), 'YYYY-MM-DD\"T00:00:00.000000Z\"'),
-			to_char(max(day) + 1, 'YYYY-MM-DD\"T00:00:00.000000Z\"')
-		FROM edda_galaxy.archive_receipt",
-	)
-	.fetch_one(db)
-	.await?;
+async fn evidence(db: &mut Connection) -> Result<Value> {
+	let previous = stored::previous_evidence(db).await?;
+	let receipts = archives::span(db).await?;
 	Ok(merge_evidence(previous, receipts))
 }
 
@@ -164,13 +125,13 @@ fn spansh(root: &Path) -> Result<Option<Value>> {
 }
 
 pub(crate) async fn snapshot(
-	db: &mut PgConnection,
+	db: &mut Connection,
 	root: &Path,
 	edges: &AgeEdges,
 	cells: &Summary,
 	counts: Counts,
 ) -> Result<Value> {
-	let (landmarks, people) = landmarks_and_people(db).await?;
+	let (landmarks, people) = stored::landmarks_and_people(db, &coverage::LANDMARKS[..]).await?;
 	let mut data = json!({
 		"schema": SCHEMA,
 		"age_reference": format!("{}T00:00:00Z", edges.midnight.format("%Y-%m-%d")),
@@ -193,22 +154,6 @@ pub(crate) async fn snapshot(
 	}
 	coverage::fit_snapshot(&mut data)?;
 	Ok(data)
-}
-
-/// Stores the snapshot under the time at which the build began to read.
-pub(crate) async fn store(db: &mut PgConnection, started_at: &str, data: &Value) -> Result<()> {
-	sqlx::query("SELECT pg_advisory_xact_lock(3671360042)")
-		.execute(&mut *db)
-		.await?;
-	sqlx::query(
-		"INSERT INTO edda_galaxy.coverage_snapshot (kind, observed_at, complete, data)
-		VALUES ('store', $1::text::timestamptz, true, $2)",
-	)
-	.bind(started_at)
-	.bind(data)
-	.execute(&mut *db)
-	.await?;
-	reporting::prune(db, None).await
 }
 
 #[cfg(test)]

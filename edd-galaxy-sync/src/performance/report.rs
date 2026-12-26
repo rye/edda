@@ -3,9 +3,9 @@
 //! `report.sql` builds the whole document, so other readers can serve the same
 //! one without this code.
 use super::rules::{self, Severity, duration, size};
+use crate::database::{Connection, performance as stored};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
 use std::fmt::{self, Write};
 
 /// Exit status when `--fail-on` finds a match. Errors exit with 1 and invalid
@@ -77,8 +77,8 @@ impl std::error::Error for FindingsPresent {}
 /// # Errors
 /// Returns `FindingsPresent` for a `--fail-on` match, or an error if the report
 /// cannot be read or judged.
-pub(crate) async fn run(db: &mut PgConnection, options: &Options) -> Result<()> {
-	let report = read(db, options.hours, options.limit, options.rule.as_deref()).await?;
+pub(crate) async fn run(db: &mut Connection, options: &Options) -> Result<()> {
+	let report = stored::report(db, options.hours, options.limit, options.rule.as_deref()).await?;
 	match options.format {
 		Format::Json => println!("{report}"),
 		Format::Text => print!("{}", render(&report)),
@@ -87,45 +87,6 @@ pub(crate) async fn run(db: &mut PgConnection, options: &Options) -> Result<()> 
 		Some(severity) => judge(&report, severity, options.rule.as_deref()),
 		None => Ok(()),
 	}
-}
-
-pub(super) async fn read(
-	db: &mut PgConnection,
-	hours: i32,
-	limit: i64,
-	rule: Option<&str>,
-) -> Result<Value> {
-	let mut tx = db.begin().await?;
-	sqlx::raw_sql(
-		"SET /* edd-performance */ TRANSACTION READ ONLY; SET LOCAL statement_timeout = '15s'; SET LOCAL lock_timeout = '2s'",
-	)
-	.execute(&mut *tx)
-	.await?;
-	if !super::migrated(&mut tx).await? {
-		return Ok(json!({
-			"collector": {"state": "migration_missing"}, "hours": hours, "windows": 0,
-			"finding_counts": {"critical": 0, "warning": 0, "info": 0},
-			"findings": [], "statements": [], "storage": null,
-		}));
-	}
-	let report = sqlx::query_scalar(SQL)
-		.bind(hours)
-		.bind(limit)
-		.bind(rule)
-		.bind(None::<i64>)
-		.fetch_one(&mut *tx)
-		.await
-		.map_err(|error| {
-			if super::sqlstate(&error).as_deref() == Some("42501") {
-				anyhow::anyhow!(
-					"this login may not read the query performance tables; grant it USAGE on schema edda_galaxy and SELECT on the edda_galaxy.query_* tables"
-				)
-			} else {
-				error.into()
-			}
-		})?;
-	tx.rollback().await?;
-	Ok(report)
 }
 
 fn judge(report: &Value, severity: Severity, rule: Option<&str>) -> Result<()> {

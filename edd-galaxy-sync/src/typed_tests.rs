@@ -1,8 +1,8 @@
 //! Messages, dumps and archives that end up in the same tables.
 use crate::{
 	Artifact, ImportMode, MonthMode, Patience, Progress, ResourceGuard, atomic, checkpoint,
-	configure_scope, db, import_with_shutdown, init, maintenance, replay, reporting, scope::Scope,
-	spansh_chain, spool, storage, store, worker,
+	configure_scope, database, import_with_shutdown, init, maintenance, replay, reporting,
+	scope::Scope, spansh_chain, spool, storage, worker,
 };
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -74,7 +74,7 @@ impl Fixture {
 			database.options().get_username()
 		);
 		let mut db = database.connect().await?;
-		store::migrate(&mut db).await?;
+		database::schema::migrate(&mut db).await?;
 		let directory = tempfile::tempdir()?;
 		let root = directory.path();
 		init(root)?;
@@ -388,7 +388,7 @@ async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {
 		tokio::pin!(import);
 		let wait = tokio::time::timeout(Duration::from_secs(3), &mut import);
 		assert!(wait.await.is_err());
-		let mut other = db(Some(&fixture.url)).await?;
+		let mut other = database::connect(Some(&fixture.url)).await?;
 		let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
 			.fetch_one(&mut other)
 			.await?;
@@ -443,7 +443,7 @@ async fn a_root_goes_on_where_the_tables_are() -> Result<()> {
 	assert_eq!(storage::ack(fixture.root())?, 4);
 	assert_eq!(fixture.count(systems).await?, 2);
 
-	let status = store::status(&mut fixture.db).await?;
+	let status = database::schema::status(&mut fixture.db).await?;
 	let status = &status["galaxy"];
 	assert_eq!(status["ready"], true);
 	assert_eq!(status["tables"]["messages_through"], 4);

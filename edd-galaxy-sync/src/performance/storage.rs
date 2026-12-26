@@ -4,9 +4,9 @@
 //! These counters cover the whole server, and a backend adds its own only when
 //! its transaction ends. They give context for a window; they must not be used
 //! to attribute reads or writes to a statement that is still running.
+use crate::database::{Connection, performance::server};
 use anyhow::Result;
 use serde_json::{Map, Value, json};
-use sqlx::{PgConnection, Row};
 
 const COUNTS: [&str; 6] = [
 	"relation_writes",
@@ -28,43 +28,40 @@ const TIMES: [&str; 7] = [
 
 /// Which times the server measures. Unmeasured ones read as zero.
 #[derive(Clone, Copy)]
-pub(super) struct Timed {
-	pub(super) relation: bool,
-	pub(super) wal: bool,
+pub(crate) struct Timed {
+	pub(crate) relation: bool,
+	pub(crate) wal: bool,
 }
 
 /// Cumulative counters, or their change within a window. `None` when the
 /// server does not report one, or it was reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Storage {
+pub(crate) struct Storage {
 	counts: [Option<i64>; COUNTS.len()],
 	times: [Option<f64>; TIMES.len()],
 }
 
 impl Storage {
-	pub(super) async fn read(db: &mut PgConnection, timed: Timed) -> Result<Self> {
-		let row = sqlx::query(include_str!("storage.sql"))
-			.fetch_one(db)
-			.await?;
-		let mut storage = Self::default();
-		for (slot, name) in storage.counts.iter_mut().zip(COUNTS) {
-			*slot = row.try_get(name)?;
-		}
-		for (slot, name) in storage.times.iter_mut().zip(TIMES) {
+	pub(crate) async fn read(db: &mut Connection, timed: Timed) -> Result<Self> {
+		let (counts, mut durations) = server::storage(db, &COUNTS, &TIMES).await?;
+		for (value, name) in durations.iter_mut().zip(TIMES) {
 			let measured = match name.split_once('_') {
 				Some(("relation", _)) => timed.relation,
 				Some(("wal", _)) => timed.wal,
 				// Checkpoint phases are always timed.
 				_ => true,
 			};
-			if measured {
-				*slot = row.try_get(name)?;
+			if !measured {
+				*value = None;
 			}
 		}
-		Ok(storage)
+		Ok(Self {
+			counts,
+			times: durations,
+		})
 	}
 
-	pub(super) fn since(&self, earlier: &Self) -> Self {
+	pub(crate) fn since(&self, earlier: &Self) -> Self {
 		Self {
 			counts: std::array::from_fn(|index| {
 				let delta = self.counts[index]?.checked_sub(earlier.counts[index]?)?;
@@ -78,7 +75,7 @@ impl Storage {
 	}
 
 	/// Column names and values of the stored window row.
-	pub(super) fn columns(&self) -> Map<String, Value> {
+	pub(crate) fn columns(&self) -> Map<String, Value> {
 		let counts = COUNTS
 			.into_iter()
 			.zip(self.counts.map(|value| json!(value)));
@@ -89,18 +86,18 @@ impl Storage {
 			.collect()
 	}
 
-	pub(super) fn count(&self, name: &str) -> Option<i64> {
+	pub(crate) fn count(&self, name: &str) -> Option<i64> {
 		self.counts[COUNTS.iter().position(|known| *known == name)?]
 	}
 
-	pub(super) fn time(&self, name: &str) -> Option<f64> {
+	pub(crate) fn time(&self, name: &str) -> Option<f64> {
 		self.times[TIMES.iter().position(|known| *known == name)?]
 	}
 }
 
 #[cfg(test)]
 impl Storage {
-	pub(super) fn with(mut self, name: &str, value: i32) -> Self {
+	pub(crate) fn with(mut self, name: &str, value: i32) -> Self {
 		if let Some(index) = COUNTS.iter().position(|known| *known == name) {
 			self.counts[index] = Some(i64::from(value));
 		} else {

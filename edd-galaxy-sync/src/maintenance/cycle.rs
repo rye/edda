@@ -147,7 +147,7 @@ pub(crate) async fn maintain_snapshot(
 async fn hold(
 	root: &Path,
 	url: Option<&str>,
-	fence: Option<&super::Fence>,
+	fence: Option<&crate::database::Fence>,
 	a: &Artifact,
 	shutdown: impl Future<Output = std::io::Result<()>> + Unpin,
 ) -> Result<()> {

@@ -169,7 +169,7 @@ async fn worker_resumes_after_refusals_and_never_acknowledges_past_one() -> Resu
 	// A lasting refusal stops the worker without acknowledging anything, and
 	// keeps no transaction open meanwhile.
 	push(&fixture, 7..=9)?;
-	let mut watcher = db(Some(&fixture.url)).await?;
+	let mut watcher = crate::database::connect(Some(&fixture.url)).await?;
 	for step in [Step::Read, Step::Outcomes, Step::Ack] {
 		let (gate, left) = refusing(&[(step, u64::MAX)]);
 		let mut transactions = 0;

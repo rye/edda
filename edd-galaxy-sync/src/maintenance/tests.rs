@@ -80,7 +80,7 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	assert_eq!(report["pending_days"][0]["day"], "2024-05-01");
 	assert_eq!(report["probed_archives"], 0);
 
-	let lost = std::future::ready(Err(std::io::Error::other(lease::Lost)));
+	let lost = std::future::ready(Err(std::io::Error::other(crate::database::Lost)));
 	let (_, result, signal) = pass(lost).await;
 	assert!(result.is_err());
 	assert!(signal.unwrap().unwrap_err().to_string().contains("lease"));
@@ -328,7 +328,7 @@ mod postgres {
 			fence: Some(fence.clone()),
 			..guard.clone()
 		};
-		let mut status_db = db(Some(&url)).await?;
+		let mut status_db = crate::database::connect(Some(&url)).await?;
 		let (stop, mut stopping) = tokio::sync::watch::channel(false);
 		let mut stopped = stop.subscribe();
 		let running = run_with_messages(

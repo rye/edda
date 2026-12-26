@@ -9,9 +9,11 @@ mod worker;
 
 use crate::{
 	Artifact, ImportInterrupted, ResourceGuard, atomic, budget, check_import_interrupt,
-	configure_scope, coverage, db, download, explorer_tiles, gaps, import, import_hold,
-	import_interrupted, import_signals, init, interruptible_blocking, load, maintenance,
-	performance, replay, reporting, retention, retry_rejected, scope, spool, store,
+	configure_scope, coverage,
+	database::{self, import_progress, schema},
+	download, explorer_tiles, gaps, import, import_hold, import_interrupted, import_signals, init,
+	interruptible_blocking, load, maintenance, performance, replay, reporting, retention,
+	retry_rejected, scope, spool,
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -274,10 +276,10 @@ pub(super) enum ImportProgressCommand {
 	/// equal time buckets between them. Repeating the command deletes nothing.
 	Prune {
 		/// Time buckets kept between the first and last sample of each pruned import.
-		#[arg(long, default_value_t = crate::import_progress::DEFAULT_SAMPLES)]
+		#[arg(long, default_value_t = import_progress::DEFAULT_SAMPLES)]
 		samples: i32,
 		/// Most samples deleted in one run.
-		#[arg(long, default_value_t = crate::import_progress::DEFAULT_LIMIT)]
+		#[arg(long, default_value_t = import_progress::DEFAULT_LIMIT)]
 		limit: i64,
 		#[arg(long)]
 		apply: bool,
@@ -405,8 +407,8 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 	}) = c.command
 	{
 		// Telemetry maintenance needs only the database, not a spool root.
-		let report = crate::import_progress::prune(
-			&mut db(c.database_url.as_deref()).await?,
+		let report = import_progress::prune(
+			&mut database::connect(c.database_url.as_deref()).await?,
 			samples,
 			limit,
 			apply,
@@ -419,7 +421,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		// Like telemetry maintenance, this needs only the database.
 		match command {
 			PerformanceCommand::Report(options) => {
-				let mut db = db(c.database_url.as_deref()).await?;
+				let mut db = database::connect(c.database_url.as_deref()).await?;
 				performance::report::run(&mut db, options).await?;
 			}
 			PerformanceCommand::Collect { window_seconds } => {
@@ -599,8 +601,8 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			explorer_tiles::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
 		Command::Migrate => {
-			let mut db = db(c.database_url.as_deref()).await?;
-			store::migrate(&mut db).await?;
+			let mut db = database::connect(c.database_url.as_deref()).await?;
+			schema::migrate(&mut db).await?;
 		}
 		Command::Status(args) => status::run(&args, &c.root, c.database_url.as_deref()).await?,
 		Command::Preflight(args) => {

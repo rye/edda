@@ -5,6 +5,7 @@ use crate::{
 };
 use clap::Parser;
 use edd_test_support::IsolatedPostgres;
+use sqlx::{Connection as _, PgConnection};
 use std::{io::Write, time::SystemTime};
 
 fn manifest() -> Artifact {

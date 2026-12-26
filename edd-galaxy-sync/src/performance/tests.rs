@@ -3,6 +3,7 @@
 use super::*;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use rules::{Finding, Severity};
+use sqlx::{Connection as _, Executor, PgConnection, Row, postgres::PgConnectOptions};
 
 const PRELOADED: &[&str] = &[
 	"shared_preload_libraries=pg_stat_statements",
@@ -32,7 +33,7 @@ async fn migrated_database(pg: &IsolatedPostgres) -> Result<(IsolatedDatabase, P
 }
 
 async fn open(options: PgConnectOptions) -> Result<Session> {
-	Session::open(&options.application_name(APPLICATION_NAME), WINDOW)
+	Session::open(&options.application_name(APPLICATION_NAME).into(), WINDOW)
 		.await?
 		.map_err(|blocked| anyhow::anyhow!(blocked.message()))
 }
@@ -42,7 +43,7 @@ async fn connect_as(database: &IsolatedDatabase, component: &str) -> Result<PgCo
 }
 
 async fn report(db: &mut PgConnection) -> Result<Value> {
-	report::read(db, 24, 500, None).await
+	stored::report(db, 24, 500, None).await
 }
 
 /// Runs `sql` and takes a session sample once it is seen running.
@@ -267,7 +268,7 @@ async fn temporary_tables_are_left_out() -> Result<()> {
 		.map(|finding| finding["subject"].as_str().unwrap_or_default())
 		.collect();
 	assert_eq!(stale, ["public.kept"]);
-	let unused: Vec<_> = unused_indexes(&mut admin, 0)
+	let unused: Vec<_> = server::unused_indexes(&mut admin, 0)
 		.await?
 		.into_iter()
 		.map(|index| index.name)
@@ -285,7 +286,9 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 	let database = pg.create_database().await?;
 	let mut admin = database.connect().await?;
 	assert_eq!(
-		Session::open(&database.options(), WINDOW).await?.err(),
+		Session::open(&database.options().into(), WINDOW)
+			.await?
+			.err(),
 		Some(Blocked::Migration)
 	);
 	assert_eq!(
@@ -298,7 +301,9 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 	let mut session = open(database.options()).await?;
 	// One collector per database.
 	assert_eq!(
-		Session::open(&database.options(), WINDOW).await?.err(),
+		Session::open(&database.options().into(), WINDOW)
+			.await?
+			.err(),
 		Some(Blocked::Busy)
 	);
 	// Tables are still checked: the second index only repeats the first.
@@ -348,14 +353,14 @@ async fn collection_degrades_without_the_library() -> Result<()> {
 	redundant.sort_unstable();
 	assert_eq!(redundant, ["public.item_narrow", "public.item_sum"]);
 	// Below the size the rule reports, a finer block range is still not covered.
-	let any_size = redundant_indexes(&mut admin, 0).await?;
+	let any_size = server::redundant_indexes(&mut admin, 0).await?;
 	assert!(
 		any_size
 			.iter()
 			.any(|index| index.name == "public.item_narrow")
 	);
 	assert!(!any_size.iter().any(|index| index.name.contains("fine")));
-	let unused: Vec<_> = unused_indexes(&mut admin, 1024 * 1024)
+	let unused: Vec<_> = server::unused_indexes(&mut admin, 1024 * 1024)
 		.await?
 		.into_iter()
 		.map(|index| index.name)
@@ -584,18 +589,18 @@ async fn findings_resolve_and_reopen_and_old_rows_expire() -> Result<()> {
 		.fetch_one(db)
 		.await?)
 	};
-	store::findings(&mut db, at(0), &holds, &["dead_tuples"]).await?;
-	let quiet = i32::from(store::RESOLVE_AFTER);
+	stored::findings(&mut db, at(0), &holds, &["dead_tuples"]).await?;
+	let quiet = i32::from(stored::RESOLVE_AFTER);
 	for window in 1..quiet {
-		store::findings(&mut db, at(window), &[], &["dead_tuples"]).await?;
+		stored::findings(&mut db, at(window), &[], &["dead_tuples"]).await?;
 	}
 	assert_eq!(state(&mut db).await?, (true, 1, at(0)));
 	// A rule that could not be evaluated says nothing about its findings.
-	store::findings(&mut db, at(quiet), &[], &["temp_spill"]).await?;
+	stored::findings(&mut db, at(quiet), &[], &["temp_spill"]).await?;
 	assert_eq!(state(&mut db).await?, (true, 1, at(0)));
-	store::findings(&mut db, at(quiet + 1), &[], &["dead_tuples"]).await?;
+	stored::findings(&mut db, at(quiet + 1), &[], &["dead_tuples"]).await?;
 	assert_eq!(state(&mut db).await?, (false, 1, at(0)));
-	store::findings(&mut db, at(quiet + 2), &holds, &["dead_tuples"]).await?;
+	stored::findings(&mut db, at(quiet + 2), &holds, &["dead_tuples"]).await?;
 	assert_eq!(state(&mut db).await?, (true, 2, at(quiet + 2)));
 
 	db.execute(
@@ -624,7 +629,7 @@ async fn findings_resolve_and_reopen_and_old_rows_expire() -> Result<()> {
 	)
 	.await?;
 	let now = Utc::now();
-	store::retain(&mut db, now, true).await?;
+	stored::retain(&mut db, now, true).await?;
 	let counts: (i64, i64, i64, i64, i64) = sqlx::query_as(
 		"SELECT (SELECT count(*) FROM edda_galaxy.query_statement),
 			(SELECT count(*) FROM edda_galaxy.query_statement WHERE query_id = -1),
@@ -654,7 +659,7 @@ async fn a_failing_collector_stays_inside_its_task() -> Result<()> {
 		window: Duration::from_millis(200),
 	};
 	let options = database.options().application_name(APPLICATION_NAME);
-	let collector = Collector(Some(tokio::spawn(supervise(options, timing))));
+	let collector = Collector(Some(tokio::spawn(supervise(options.into(), timing))));
 	wait(
 		&mut admin,
 		"SELECT count(*) >= 2 FROM edda_galaxy.query_window_summary",

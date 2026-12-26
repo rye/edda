@@ -26,7 +26,7 @@ zstd = { version = "0.13", features = ["zstdmt"] }
 edd-config = { path = "../edd-config" }
 edd-eddn = { path = "../edd-eddn" }
 chrono = { version = "0.4", features = ["serde"] }
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "chrono", "uuid"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json", "chrono", "uuid", "derive"] }
 edd-pg-session = { path = "../edd-pg-session" }
 edd-galaxy = { path = "../edd-galaxy" }
 edd-galaxy-model = { path = "../edd-galaxy-model" }

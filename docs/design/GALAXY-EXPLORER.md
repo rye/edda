@@ -668,7 +668,7 @@ fall back to defaults and are rewritten.
 ### What "seen" means
 
 `seen_at` is `galaxy.system.updated_at`, the time at which somebody last reported
-anything about the system ([scan query](../../edd-galaxy-sync/src/explorer_scan.sql)).
+anything about the system ([scan query](../../edd-galaxy-sync/src/database/explorer_scan.sql)).
 A time later than the scan's or before the game existed is unknown.
 
 - A plotted route does not advance it, because plotting it takes

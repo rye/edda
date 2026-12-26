@@ -1,14 +1,10 @@
 //! Per-window deltas of the cumulative `pg_stat_statements` counters.
 use super::activity::Activity;
-use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, Row};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Rows read per snapshot. The extension keeps 5000 entries by default.
-const SNAPSHOT_ROWS: i64 = 20_000;
 /// Statements stored per window.
-pub(super) const WINDOW_STATEMENTS: usize = 100;
+pub(crate) const WINDOW_STATEMENTS: usize = 100;
 /// Places reserved for the highest total time before spills and long-running
 /// statements are added, so a burst of either cannot hide the main load.
 const TOP_STATEMENTS: usize = 60;
@@ -16,22 +12,22 @@ const TOP_STATEMENTS: usize = 60;
 const LONG_RUNNING_MS: f64 = 5_000.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct Key {
-	pub(super) query_id: i64,
-	pub(super) toplevel: bool,
+pub(crate) struct Key {
+	pub(crate) query_id: i64,
+	pub(crate) toplevel: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Counters {
-	pub(super) calls: i64,
-	pub(super) total_ms: f64,
-	pub(super) rows: i64,
-	pub(super) shared_hit: i64,
-	pub(super) shared_read: i64,
-	pub(super) read_ms: f64,
-	pub(super) temp_read: i64,
-	pub(super) temp_written: i64,
-	pub(super) wal_bytes: i64,
+pub(crate) struct Counters {
+	pub(crate) calls: i64,
+	pub(crate) total_ms: f64,
+	pub(crate) rows: i64,
+	pub(crate) shared_hit: i64,
+	pub(crate) shared_read: i64,
+	pub(crate) read_ms: f64,
+	pub(crate) temp_read: i64,
+	pub(crate) temp_written: i64,
+	pub(crate) wal_bytes: i64,
 }
 
 impl Counters {
@@ -75,22 +71,22 @@ impl Counters {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Entry {
-	counters: Counters,
-	max_ms: f64,
-	stats_since: DateTime<Utc>,
-	minmax_since: DateTime<Utc>,
+pub(crate) struct Entry {
+	pub(crate) counters: Counters,
+	pub(crate) max_ms: f64,
+	pub(crate) stats_since: DateTime<Utc>,
+	pub(crate) minmax_since: DateTime<Utc>,
 }
 
 /// Cumulative counters at one time, per database user and statement.
-pub(super) struct Snapshot {
+pub(crate) struct Snapshot {
 	/// Server time read before the counters, so an entry created in between is
 	/// already in the snapshot and is never counted twice.
-	pub(super) taken_at: DateTime<Utc>,
+	pub(crate) taken_at: DateTime<Utc>,
 	/// Every entry was read, so a missing one had no completed call yet. False
 	/// when the login may not see the statements of other users.
-	complete: bool,
-	entries: HashMap<(i64, Key), Entry>,
+	pub(crate) complete: bool,
+	pub(crate) entries: HashMap<(i64, Key), Entry>,
 }
 
 /// One statement's completed calls in a window, summed over users.
@@ -103,18 +99,18 @@ struct Delta {
 
 /// One statement's row in a window.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Statement {
-	pub(super) key: Key,
-	pub(super) counters: Counters,
-	pub(super) max_ms: Option<f64>,
-	pub(super) longest_running_ms: Option<f64>,
+pub(crate) struct Statement {
+	pub(crate) key: Key,
+	pub(crate) counters: Counters,
+	pub(crate) max_ms: Option<f64>,
+	pub(crate) longest_running_ms: Option<f64>,
 	/// Longest a call was seen executing since it last waited for a lock, not
 	/// counting its commit.
-	pub(super) executing_ms: f64,
+	pub(crate) executing_ms: f64,
 	/// That call was still running when the window ended.
-	pub(super) still_running: bool,
-	pub(super) running_samples: i32,
-	pub(super) lock_wait_samples: i32,
+	pub(crate) still_running: bool,
+	pub(crate) running_samples: i32,
+	pub(crate) lock_wait_samples: i32,
 }
 
 impl Statement {
@@ -122,7 +118,7 @@ impl Statement {
 		clippy::cast_precision_loss,
 		reason = "a mean duration does not need more than 53 bits of calls"
 	)]
-	pub(super) fn mean_ms(&self) -> f64 {
+	pub(crate) fn mean_ms(&self) -> f64 {
 		if self.counters.calls == 0 {
 			0.
 		} else {
@@ -131,7 +127,7 @@ impl Statement {
 	}
 
 	/// No completed call in the window took longer than this.
-	pub(super) fn longest_completed_ms(&self) -> f64 {
+	pub(crate) fn longest_completed_ms(&self) -> f64 {
 		self.max_ms.unwrap_or(self.counters.total_ms)
 	}
 
@@ -145,80 +141,11 @@ impl Statement {
 }
 
 #[derive(Default)]
-pub(super) struct Window {
-	pub(super) statements: Vec<Statement>,
+pub(crate) struct Window {
+	pub(crate) statements: Vec<Statement>,
 	/// Execution time of every top-level statement, including the omitted ones.
-	pub(super) total_ms: f64,
-	pub(super) omitted: usize,
-}
-
-/// Reads the counters of the current database. `schema` is the extension's
-/// schema as a quoted identifier from the server.
-pub(super) async fn snapshot(db: &mut PgConnection, schema: &str) -> Result<Snapshot> {
-	let taken_at = sqlx::query_scalar("SELECT /* edd-performance */ pg_catalog.clock_timestamp()")
-		.fetch_one(&mut *db)
-		.await?;
-	let sql = format!(
-		"SELECT /* edd-performance */ userid::bigint AS user_id, queryid, toplevel, calls,
-			total_exec_time, max_exec_time, rows, shared_blks_hit, shared_blks_read,
-			shared_blk_read_time, temp_blks_read, temp_blks_written,
-			least(wal_bytes, 9223372036854775807)::bigint AS wal_bytes, stats_since, minmax_stats_since
-		FROM {schema}.pg_stat_statements(false)
-		WHERE dbid = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
-		ORDER BY total_exec_time DESC LIMIT $1"
-	);
-	let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
-		.bind(SNAPSHOT_ROWS)
-		.fetch_all(&mut *db)
-		.await?;
-	let mut complete = i64::try_from(rows.len())? < SNAPSHOT_ROWS;
-	let mut entries = HashMap::with_capacity(rows.len());
-	for row in rows {
-		let Some(query_id) = row.try_get("queryid")? else {
-			complete = false;
-			continue;
-		};
-		entries.insert(
-			(
-				row.try_get("user_id")?,
-				Key {
-					query_id,
-					toplevel: row.try_get("toplevel")?,
-				},
-			),
-			Entry {
-				counters: Counters {
-					calls: row.try_get("calls")?,
-					total_ms: row.try_get("total_exec_time")?,
-					rows: row.try_get("rows")?,
-					shared_hit: row.try_get("shared_blks_hit")?,
-					shared_read: row.try_get("shared_blks_read")?,
-					read_ms: row.try_get("shared_blk_read_time")?,
-					temp_read: row.try_get("temp_blks_read")?,
-					temp_written: row.try_get("temp_blks_written")?,
-					wal_bytes: row.try_get("wal_bytes")?,
-				},
-				max_ms: row.try_get("max_exec_time")?,
-				stats_since: row.try_get("stats_since")?,
-				minmax_since: row.try_get("minmax_stats_since")?,
-			},
-		);
-	}
-	Ok(Snapshot {
-		taken_at,
-		complete,
-		entries,
-	})
-}
-
-/// Starts a new min/max period, so the next window's maximum is its own.
-pub(super) async fn reset_maxima(db: &mut PgConnection, schema: &str) -> Result<()> {
-	let sql = format!(
-		"SELECT /* edd-performance */ {schema}.pg_stat_statements_reset(0, oid, 0, true) IS NOT NULL
-		FROM pg_catalog.pg_database WHERE datname = current_database()"
-	);
-	sqlx::query(sqlx::AssertSqlSafe(sql)).execute(db).await?;
-	Ok(())
+	pub(crate) total_ms: f64,
+	pub(crate) omitted: usize,
 }
 
 fn deltas(previous: &Snapshot, current: &Snapshot) -> BTreeMap<Key, Delta> {
@@ -255,7 +182,7 @@ fn deltas(previous: &Snapshot, current: &Snapshot) -> BTreeMap<Key, Delta> {
 }
 
 /// Combines completed calls with the session samples of the same window.
-pub(super) fn window(
+pub(crate) fn window(
 	snapshots: Option<(&Snapshot, &Snapshot)>,
 	activity: &Activity,
 	limit: usize,

@@ -6,6 +6,7 @@ import {
 import { sessionContext } from "./access";
 import { validAddress as validSearchCenter } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
+import { observedTime } from "./ui/time";
 import { words } from "./words";
 
 export type DirectorySystem = {
@@ -103,8 +104,8 @@ export function useSystemSelection() {
 	const raw = new URLSearchParams(location.searchStr).get("system");
 	const address = validAddress(raw);
 	const { available, selection, remember } = useContext(DirectoryContext);
-	// The explorer keeps its own view and selects in place; elsewhere selection opens the galaxy page.
-	const to = location.pathname === "/explorer" ? "/explorer" : "/galaxy";
+	// The map keeps its own view and selects in place. Elsewhere a selection opens the map.
+	const to = "/explorer";
 	function select(row?: DirectorySystem) {
 		if (row) remember(row);
 		void router.navigate({
@@ -126,15 +127,6 @@ type Position3 = { x?: number; y?: number; z?: number };
 export function systemPosition(record?: SystemRecord, summary?: DirectorySystem): Position3 {
 	const [x, y, z] = (record ?? summary)?.position_ly ?? [];
 	return { x, y, z };
-}
-
-export function observedTime(observed?: string | null) {
-	// Eddington records an unknown source time as the year-1 sentinel.
-	if (!observed || observed.startsWith("0001-")) return undefined;
-	// Spansh also emits UTC timestamps with a space separator and no offset.
-	const iso = observed.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
-	const timestamp = Date.parse(/T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`);
-	return Number.isFinite(timestamp) ? timestamp : undefined;
 }
 
 function age(observed?: string | null) {

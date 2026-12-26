@@ -187,8 +187,8 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 	expect(manifest.id).toBe("/events");
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ type: "image/svg+xml" }));
 	expect(manifest.icons).toContainEqual(expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }));
-	expect(manifest.start_url).toBe("/backend/events");
-	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+);/)?.[1]).toBe(manifest.theme_color);
+	expect(manifest.start_url).toBe("/");
+	expect(css.match(/:root\s*\{[^}]*--background:\s*(#[\da-f]+)/)?.[1]).toBe(manifest.theme_color);
 	for (const route of shellPaths) {
 		const html = await (await fetch(new URL(route, url))).text();
 		expect(html).toContain(`<meta name="theme-color" content="${manifest.theme_color}">`);
@@ -214,7 +214,7 @@ test("React PWA scope and theme match the dashboard shell", async () => {
 });
 
 for (const [hash, route] of [["events", "/backend/events"], ["commander", "/commander"], ["ingest", "/backend/ingest"],
-	["storage", "/backend/storage"], ["backfill", "/backend/backfill"], ["galaxy", "/galaxy"]]) {
+	["storage", "/backend/storage"], ["backfill", "/backend/backfill"], ["galaxy", "/explorer"]]) {
 	test(`the injected bridge opens ${route} from a legacy hash or tab click`, async () => {
 		const url = tokenUi.server.url;
 		const html = await (await fetch(new URL(`/dashboard#${hash}`, url))).text();

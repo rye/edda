@@ -1,12 +1,13 @@
 import { dashboardAccess } from "./access";
 import { movedSections, sectionSlug } from "./backend-paths";
+import { bundle, bundleOrrery } from "./bundle";
 import type { Config } from "./config";
 import { explorerPath, explorerTilesPrefix, type ExplorerReader } from "./explorer";
 import { galaxy } from "./galaxy";
 import { dashboardAsset, json, originRefused, secured } from "./http";
 import { proxyHttp, proxyWebSocket, upstreamUnavailable, websocket, type Bridge } from "./proxy";
 
-// The Rust server (edd-ui) compiles in the same two files.
+// The Rust server (edd-ui) compiles in the same files.
 const manifest = await Bun.file(`${import.meta.dir}/next/manifest.json`).text();
 const nextPage = await Bun.file(`${import.meta.dir}/next/page.html`).text();
 
@@ -21,23 +22,11 @@ function isSection(path: string) {
 	return path.startsWith("/backend/") && sectionSlug.test(path.slice("/backend/".length));
 }
 
-async function script(entry: string) {
-	const bundle = await Bun.build({
-		entrypoints: [`${import.meta.dir}/${entry}`],
-		target: "browser",
-		minify: true,
-		define: { "process.env.NODE_ENV": '"production"' },
-	});
-	if (!bundle.success || bundle.outputs.length !== 1) throw new Error(`cannot build ${entry}`);
-	return bundle.outputs[0]!;
-}
-
 // Tests may substitute the explorer's database reader.
 export async function start(config: Config, explorer?: ExplorerReader) {
 	const access = await dashboardAccess(config);
-	const app = await script("next.tsx");
-	// The orrery's 3D view is large, and only loaded by whoever looks at a system.
-	const orrery = await script("next/orrery/engine.ts");
+	const { script, styles } = await bundle();
+	const orrery = await bundleOrrery();
 	const galaxyFeeds = await galaxy(config.database, config.dashboardSyncDir, config.scanTimeoutMs, explorer);
 	const server = Bun.serve<Bridge>({
 		hostname: config.hostname,
@@ -68,12 +57,14 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			if (read && (path === "/dashboard" || path.startsWith("/dashboard/"))) {
 				return dashboardAsset(config.dashboardDir, path, head);
 			}
-			if (read && (path === "/next/app.css" || path === "/next/orrery.css")) {
-				return secured(head ? null : Bun.file(`${import.meta.dir}/next/${path === "/next/app.css" ? "app.css" : "orrery/orrery.css"}`), 200,
-					{ "content-type": "text/css; charset=utf-8" });
+			if (read && path === "/next/app.css") {
+				return secured(head ? null : styles, 200, { "content-type": "text/css; charset=utf-8" });
 			}
-			if (read && (path === "/next/app.js" || path === "/next/orrery.js")) {
-				return secured(head ? null : path === "/next/app.js" ? app : orrery, 200, { "content-type": "text/javascript; charset=utf-8" });
+			if (read && path === "/next/app.js") {
+				return secured(head ? null : script, 200, { "content-type": "text/javascript; charset=utf-8" });
+			}
+			if (read && path === "/next/orrery.js") {
+				return secured(head ? null : orrery, 200, { "content-type": "text/javascript; charset=utf-8" });
 			}
 			if (read && path === "/next/legacy-bridge.js") {
 				return secured(head ? null : Bun.file(`${import.meta.dir}/next/legacy-bridge.js`), 200,

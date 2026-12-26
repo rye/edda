@@ -6,11 +6,15 @@
 	"engines": { "bun": "1.4.5" },
 	"scripts": {
 		"start": "bun --no-env-file src/main.ts",
+		"preview": "bun preview/run.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
+		"@tanstack/charts": "^1.6.1",
+		"@tanstack/react-charts": "^1.6.1",
 		"@tanstack/react-query": "^5",
 		"@tanstack/react-router": "^1",
+		"@tanstack/react-table": "^9.3.8",
 		"react": "^19",
 		"react-dom": "^19"
 	},

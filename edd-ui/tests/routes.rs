@@ -59,7 +59,6 @@ async fn serves_the_react_pages_and_their_assets() {
 		"/next/app.js",
 		"/next/app.css",
 		"/next/orrery.js",
-		"/next/orrery.css",
 		"/next/legacy-bridge.js",
 		"/sw.js",
 		"/manifest.webmanifest",

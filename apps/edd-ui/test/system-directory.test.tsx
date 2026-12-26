@@ -17,7 +17,6 @@ async function dashboard(path: string, scenario: (fixture: {
 	waitFor: (condition: () => unknown) => Promise<void>;
 	type: (value: string) => Promise<void>;
 	key: (name: string, target?: EventTarget, modifiers?: Pick<KeyboardEventInit, "ctrlKey" | "metaKey">) => Promise<void>;
-	pointer: (canvas: Element, event: string, x: number, y: number) => Promise<void>;
 	window: Window;
 	router: ReturnType<typeof dashboardRouter>;
 }) => Promise<void>, directory: (url: URL, signal: AbortSignal) => Response | Promise<Response>) {
@@ -67,11 +66,6 @@ async function dashboard(path: string, scenario: (fixture: {
 			}),
 			key: (key, target = document.body, modifiers = {}) => act(async () => {
 				target.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }) as unknown as Event);
-			}),
-			pointer: (canvas, name, x, y) => act(async () => {
-				canvas.dispatchEvent(new window.PointerEvent(name, {
-					bubbles: true, pointerId: 1, clientX: x, clientY: y, pointerType: "mouse",
-				}) as unknown as Event);
 			}),
 		});
 	} finally {
@@ -140,11 +134,8 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		await key("ArrowDown", input);
 		await key("Enter", input);
 		await waitFor(() => get('[aria-label="System inspector"]')?.textContent?.includes("Independent"));
-		expect(router.history.location.href).toBe(`/galaxy?system=${address}`);
-		const marker = get<HTMLElement>('.galaxy-density .system-marker')!;
-		expect(marker.style.left).toBe("280px");
-		expect(marker.style.top).toBe("280px");
-		expect(get('.galaxy-density .density-stats')!.textContent).not.toStartWith("1.00×");
+		expect(router.history.location.href).toStartWith("/explorer?");
+		expect(new URLSearchParams(router.history.location.search).get("system")).toBe(address);
 		const inspector = get('[aria-label="System inspector"]')!;
 		expect(inspector.querySelector('a[href^="/search?mode=stations"]')?.getAttribute("href")).toBe(`/search?mode=stations&system=${address}`);
 		expect(inspector.querySelector('a[href^="/search?system"]')?.getAttribute("href")).toBe(`/search?system=${address}`);
@@ -164,60 +155,23 @@ test("debounces system search, drops late replies and selects a keyboard result 
 });
 
 test("zero cannot be used as a nearby search center", async () => {
-	await dashboard("/galaxy?system=0", async ({ get, waitFor }) => {
+	await dashboard("/explorer?system=0", async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"] .system-facts'));
 		expect(get('[aria-label="System inspector"] a')).toBeNull();
 	}, () => Response.json({ error: "invalid_system_query" }, { status: 400 }));
 });
 
 test("an invalid selected address offers no searches", async () => {
-	await dashboard("/galaxy?system=18446744073709551616", async ({ get, waitFor }) => {
+	await dashboard("/explorer?system=18446744073709551616", async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"]')?.textContent?.includes("Invalid system address."));
 		expect(get('[aria-label="System inspector"] a')).toBeNull();
 	}, () => Response.json({ error: "invalid_system_query" }, { status: 400 }));
 });
 
-test("clicking a cell sends its exact box and keeps snapshot evidence above the ordered list", async () => {
-	const bounds: URLSearchParams[] = [];
-	await dashboard("/galaxy", async ({ get, waitFor, pointer, router }) => {
-		const selector = '.galaxy-density canvas';
-		await waitFor(() => get(selector)?.getAttribute("aria-describedby") && get('[role="combobox"]'));
-		const canvas = get(selector)!;
-		await pointer(canvas, "pointerdown", 250, 240);
-		await pointer(canvas, "pointermove", 275, 260);
-		await pointer(canvas, "pointerup", 275, 260);
-		expect(get('[aria-label="Systems in cell"]')).toBeNull();
-		await act(async () => get<HTMLButtonElement>('.galaxy-density .controls button')!.click());
-		await pointer(canvas, "pointerdown", 250, 240);
-		await pointer(canvas, "pointerup", 250, 240);
-		await waitFor(() => get('[aria-label="Systems in cell"] li button'));
-		expect(Object.fromEntries(bounds[0])).toEqual({ x0: "-20", z0: "0", x1: "0", z1: "20", limit: "50" });
-		const cell = get('[aria-label="Systems in cell"]')!;
-		expect(cell.querySelector(".system-facts")?.textContent).toContain("Snapshot");
-		expect([...cell.querySelectorAll("li strong")].map(row => row.textContent)).toEqual([second.name, first.name]);
-		await act(async () => cell.querySelector<HTMLButtonElement>("li button")!.click());
-		await waitFor(() => get('[aria-label="System inspector"]')?.textContent?.includes("Independent"));
-		// The galaxy page keeps its header search, selects in place and links to the explorer at the selection.
-		expect(router.history.location.pathname).toBe("/galaxy");
-		expect(get("main")!.className).toBe("");
-		expect(get('.site-header [role="combobox"]')).not.toBeNull();
-		expect(get(".explorer-link a")!.getAttribute("href")).toBe(`/explorer?system=${address}`);
-	}, url => {
-		if (url.pathname === `/v1/galaxy/system/${address}`) return detail();
-		if (url.searchParams.has("x0")) {
-			bounds.push(url.searchParams);
-			return answer([second, first]);
-		}
-		return new Response(null, { status: 400 });
-	});
-});
-
-test("a system deep link restores the full address, details and marker", async () => {
-	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor }) => {
+test("a system deep link restores the full address and details", async () => {
+	await dashboard(`/explorer?system=${address}`, async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"] h2')?.textContent === second.name);
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain(address);
-		const marker = get<HTMLElement>('.galaxy-density .system-marker')!;
-		expect([marker.style.left, marker.style.top]).toEqual(["280px", "280px"]);
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Water world");
 		expect(get('[aria-label="System inspector"]')!.textContent).toContain("Aster Reach 0Barycenter");
 	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail() : new Response(null, { status: 400 }));
@@ -244,21 +198,20 @@ for (const [what, record, summary] of [
 	["no body, and no count", { body_count: null, bodies: null }, "Unknown"],
 	["no body of those reported", { body_count: 3, bodies: null }, "0 of 3 recorded"],
 ] as const) test(`the inspector counts ${what}`, async () => {
-	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor }) => {
+	await dashboard(`/explorer?system=${address}`, async ({ get, waitFor }) => {
 		await waitFor(() => get('[aria-label="System inspector"] details'));
 		expect([...get('[aria-label="System inspector"]')!.querySelectorAll("summary")].at(-1)!.textContent).toBe(`Bodies · ${summary}`);
 	}, url => url.pathname === `/v1/galaxy/system/${address}` ? detail(record) : new Response(null, { status: 400 }));
 });
 
-test("an absent directory hides search and cell inspection while coverage still renders", async () => {
+test("an absent directory hides search and the inspector while the page still renders", async () => {
 	const reads: string[] = [];
-	await dashboard(`/galaxy?system=${address}`, async ({ get, waitFor, key }) => {
-		await waitFor(() => reads.length && get('.galaxy-density canvas'));
+	await dashboard(`/backend/snapshots?system=${address}`, async ({ get, waitFor, key }) => {
+		await waitFor(() => reads.length && get(".snapshots canvas"));
 		await key("k", undefined, { metaKey: true });
 		expect(reads).toEqual([systems]);
 		expect(get('[role="combobox"]')).toBeNull();
 		expect(get('[aria-label="System inspector"]')).toBeNull();
-		expect(get('.galaxy-density .density-stats')?.textContent).toContain("systems in view");
 	}, url => {
 		reads.push(url.pathname);
 		return new Response(null, { status: 404 });

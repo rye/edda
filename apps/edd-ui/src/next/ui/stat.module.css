@@ -1,0 +1,12 @@
+.stat { display: grid; align-content: start; gap: .15rem; min-width: 0; }
+.label { color: var(--muted); font-size: .875rem; }
+.value { font: 700 clamp(1.6rem, 1.2rem + 1.1vw, 2.25rem)/1.1 var(--display); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.value small { margin-inline-start: .3rem; font: 500 1rem/1 var(--font); color: var(--soft); }
+.note { color: var(--soft); font-size: var(--text-small); }
+.unknown { color: var(--muted); font-size: 1.375rem; }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: 1rem 0; }
+.strip > * { padding-inline: clamp(1rem, 2vw, 1.75rem); border-inline-start: 1px solid var(--line); }
+@media (width < 48rem) {
+	.strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.strip > * { padding-inline: .85rem; }
+}

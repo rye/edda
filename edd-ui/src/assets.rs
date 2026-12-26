@@ -7,9 +7,8 @@ use axum::{
 use std::path::Path;
 
 pub(crate) const APP_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.js"));
-pub(crate) const APP_CSS: &str = include_str!("../../apps/edd-ui/src/next/app.css");
+pub(crate) const APP_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/app.css"));
 pub(crate) const ORRERY_JS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/orrery.js"));
-pub(crate) const ORRERY_CSS: &str = include_str!("../../apps/edd-ui/src/next/orrery/orrery.css");
 pub(crate) const SERVICE_WORKER: &str = include_str!("../../apps/edd-ui/src/next/sw.js");
 pub(crate) const LEGACY_BRIDGE: &str = include_str!("../../apps/edd-ui/src/next/legacy-bridge.js");
 pub(crate) const PAGE: &str = include_str!("../../apps/edd-ui/src/next/page.html");
@@ -181,6 +180,7 @@ mod tests {
 		assert!(app.contains("/next/orrery.js"));
 		assert!(!app.contains("#version 300 es\nprecision highp float;\nuniform vec3 right"));
 		assert!(ORRERY_JS.len() < APP_JS.len());
+		assert!(APP_CSS.contains("--background:"));
 	}
 
 	#[cfg(unix)]

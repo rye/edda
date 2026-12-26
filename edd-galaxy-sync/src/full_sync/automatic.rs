@@ -2,15 +2,24 @@
 //! keep half of the binding, so an unrelated store cannot inherit batch numbers.
 use super::{Input, PIN, Pin, check_budget, prepare};
 use crate::{
-	Artifact, ImportInterrupted, ResourceGuard, atomic, configure_scope,
 	database::{
 		Connection,
 		baseline::{self as stored, Creation},
 	},
-	download, init, load, lock, maintenance, spansh_chain, spool, storage,
+	download::{self, Artifact},
+	guard::ResourceGuard,
+	init,
+	interrupt::ImportInterrupted,
+	maintenance,
+	scope::configure_scope,
+	spansh_chain,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
+use edd_eddn::{
+	spool,
+	storage::{self, atomic, load, lock},
+};
 use edd_galaxy_store::{Disk, baseline as store};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -247,7 +256,14 @@ pub(crate) async fn run(
 		reserve_bytes: guard.reserve,
 		..Default::default()
 	};
-	supervise(guard, url, settings, config, crate::import_signals()?).await
+	supervise(
+		guard,
+		url,
+		settings,
+		config,
+		crate::interrupt::import_signals()?,
+	)
+	.await
 }
 
 pub(super) fn initialize(guard: &ResourceGuard) -> Result<fs::File> {

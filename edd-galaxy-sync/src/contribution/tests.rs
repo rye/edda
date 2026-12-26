@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
-	ImportMode, MonthMode, configure_scope, import_with_shutdown, init,
-	spansh_chain::MonthObservations,
-	storage::atomic,
+	import::{ImportMode, import_with_shutdown},
+	init,
+	scope::configure_scope,
+	spansh_chain::{MonthMode, MonthObservations},
 	typed_tests::{Fixture, address, fail_at, jump, record, recover, trade},
 };
 use anyhow::Context;
+use edd_eddn::storage::atomic;
 use edd_galaxy_store::Changes;
 use edd_test_support::IsolatedPostgres;
 use std::fs;

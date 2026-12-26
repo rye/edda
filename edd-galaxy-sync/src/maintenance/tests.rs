@@ -48,7 +48,7 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	let directory = tempfile::tempdir()?;
 	let root = directory.path();
 	crate::init(root)?;
-	crate::configure_scope(root)?;
+	crate::scope::configure_scope(root)?;
 	for (kind, at) in [
 		("capture_receipt", "2024-05-01T02:00:00Z"),
 		("capture_stop", "2024-05-01T03:00:00Z"),
@@ -76,7 +76,7 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	};
 	let (report, result, signal) = pass(std::future::ready(Ok(()))).await;
 	assert!(matches!(signal, Some(Ok(()))));
-	assert!(crate::import_interrupted(&result.unwrap_err()));
+	assert!(crate::interrupt::import_interrupted(&result.unwrap_err()));
 	assert_eq!(report["pending_days"][0]["day"], "2024-05-01");
 	assert_eq!(report["probed_archives"], 0);
 
@@ -93,10 +93,11 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 mod postgres {
 	use super::*;
 	use crate::{
-		import_interrupted, storage,
+		interrupt::import_interrupted,
 		typed_tests::{Fixture, jump, record, until},
 	};
 	use bzip2::write::BzEncoder;
+	use edd_eddn::storage;
 	use edd_test_support::IsolatedPostgres;
 	use std::{
 		collections::{HashMap, HashSet},

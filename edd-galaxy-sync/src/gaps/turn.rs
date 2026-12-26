@@ -5,7 +5,7 @@ use crate::{
 	budget::unreadable_for_now,
 	database::{Cause, Fenced},
 	download::NoRoom,
-	import_interrupted,
+	interrupt::import_interrupted,
 };
 use anyhow::Result;
 use chrono::NaiveDate;

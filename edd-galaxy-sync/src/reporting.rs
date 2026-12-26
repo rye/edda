@@ -1,11 +1,11 @@
 use crate::{
-	Progress,
 	coverage::{self, Detail, GridSpec, Tallies},
 	database::{
 		Address, Cause, Connection, Fence,
 		imports::{self, ImportKey},
 		sizes,
 	},
+	import::Progress,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};

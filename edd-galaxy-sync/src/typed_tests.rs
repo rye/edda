@@ -1,16 +1,32 @@
 //! Messages, dumps and archives that end up in the same tables.
 use crate::{
-	Artifact, ImportMode, MonthMode, Patience, Progress, ResourceGuard, atomic, checkpoint,
-	configure_scope, database, import_with_shutdown, init, maintenance, replay, reporting,
-	scope::Scope, spansh_chain, spool, storage, worker,
+	checkpoint, database,
+	download::Artifact,
+	guard::ResourceGuard,
+	import::{ImportMode, Progress, import_with_shutdown},
+	init, maintenance,
+	patience::Patience,
+	replay, reporting,
+	scope::{Scope, configure_scope},
+	spansh_chain::{self, MonthMode},
+	worker,
 };
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
+use edd_eddn::{
+	spool,
+	storage::{self, atomic},
+};
 use edd_galaxy::write_timing::{Phase, observe};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{fs, io::Write as _, path::Path, time::Duration, time::SystemTime};
+use std::{
+	fs,
+	io::Write as _,
+	path::Path,
+	time::{Duration, SystemTime},
+};
 
 const ADDRESS: u64 = 2_557_351_138_058;
 const PORT: i64 = 128_000_000;
@@ -114,7 +130,7 @@ impl Fixture {
 	}
 
 	pub(crate) async fn work(&self, replay: Option<u64>, patience: Patience) -> Result<()> {
-		Box::pin(worker(
+		Box::pin(worker::run(
 			self.root(),
 			Some(&self.url),
 			true,
@@ -140,7 +156,7 @@ impl Fixture {
 		let end: chrono::DateTime<chrono::Utc> = "2026-12-11T04:00:00Z".parse()?;
 		let artifact = Artifact {
 			url: match kind {
-				"archive" => crate::archive_url(end.date_naive(), "Commodity"),
+				"archive" => crate::archives::archive_url(end.date_naive(), "Commodity"),
 				_ => format!("https://example.invalid/{kind}.gz"),
 			},
 			bytes: bytes.len() as u64,

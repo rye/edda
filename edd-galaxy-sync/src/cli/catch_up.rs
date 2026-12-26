@@ -1,8 +1,13 @@
 use crate::{
-	Artifact, ImportMode, MonthMode, ResourceGuard, atomic, catch_up_artifacts, download,
-	import_signals, import_with_shutdown, load, lock, order_archives,
+	archives::order_archives,
+	download::{self, Artifact},
+	guard::ResourceGuard,
+	import::{ImportMode, import_with_shutdown},
+	interrupt::{ImportInterrupted, import_signals},
+	spansh_chain::MonthMode,
 };
 use anyhow::{Result, ensure};
+use edd_eddn::storage::{atomic, load, lock};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -87,4 +92,53 @@ pub(super) async fn run(
 	atomic(&root.join("catch-up-state.json"), &state)?;
 	println!("{state}");
 	Ok(())
+}
+
+/// Imports the artifacts in order. A signal ends it with an error if some are left.
+async fn catch_up_artifacts(
+	artifacts: &[Artifact],
+	mut import: impl AsyncFnMut(&Artifact) -> Result<bool>,
+) -> Result<()> {
+	for (index, artifact) in artifacts.iter().enumerate() {
+		let stopped_after_completion = import(artifact).await?;
+		if stopped_after_completion && index + 1 < artifacts.len() {
+			return Err(ImportInterrupted.into());
+		}
+	}
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::interrupt::import_interrupted;
+
+	#[tokio::test]
+	async fn catch_up_requires_the_full_list_after_a_signal() {
+		let artifact = Artifact {
+			url: "https://example.invalid/archive.bz2".into(),
+			bytes: 1,
+			sha256: None,
+			etag: "\"test\"".into(),
+			encoding: "bzip2".into(),
+			kind: "archive".into(),
+			coverage_start: chrono::DateTime::UNIX_EPOCH,
+			coverage_end: chrono::DateTime::UNIX_EPOCH + chrono::Duration::days(1),
+		};
+		let artifacts = [artifact.clone(), artifact.clone(), artifact];
+		for signal_after in [Some(1), Some(2), Some(3), None] {
+			let mut completed = 0;
+			let result = catch_up_artifacts(&artifacts, async |_| {
+				completed += 1;
+				Ok(signal_after == Some(completed))
+			})
+			.await;
+			assert_eq!(completed, signal_after.unwrap_or(3));
+			if completed < artifacts.len() {
+				assert!(result.as_ref().is_err_and(import_interrupted));
+			} else {
+				assert!(result.is_ok());
+			}
+		}
+	}
 }

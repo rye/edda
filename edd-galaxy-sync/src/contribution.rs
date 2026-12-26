@@ -3,16 +3,17 @@
 //! The checkpoint of an import keeps the numbers, so they are as durable as its
 //! position. docs/SPANSH-CONTRIBUTIONS.md explains the report.
 use crate::{
-	Artifact, Progress,
 	database::baseline,
+	download::Artifact,
 	eddn_status,
 	gaps::{Interruption, interruptions, read_log},
+	import::Progress,
 	scope::Scope,
 	spansh_chain::{self, Generation},
-	storage::load,
 };
 use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
+use edd_eddn::storage::load;
 use edd_galaxy_store::{Contribution, Outcome, Writer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

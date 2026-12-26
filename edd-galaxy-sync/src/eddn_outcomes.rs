@@ -1,10 +1,11 @@
 //! The outcome totals and spool usage a worker publishes with its status.
-use crate::{patience::Queue, spool::Reader};
+use crate::patience::Queue;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use edd_eddn::{
 	outcomes::{Classification, Ledger},
 	retention,
+	spool::Reader,
 };
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};

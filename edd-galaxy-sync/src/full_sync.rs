@@ -1,13 +1,21 @@
 //! Finish one full baseline and hand it to the existing leased maintenance loop.
 use crate::{
-	Artifact, MonthMode, Progress, ResourceGuard, atomic, budget,
+	budget,
 	database::{self, Connection, baseline as stored, schema},
-	load, lock, maintenance,
+	download::Artifact,
+	guard::ResourceGuard,
+	import::Progress,
+	maintenance,
 	scope::Scope,
-	spansh_chain, spool, storage, typed_import,
+	spansh_chain::{self, MonthMode},
+	typed_import,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
+use edd_eddn::{
+	spool,
+	storage::{self, atomic, load, lock},
+};
 use edd_galaxy::storage_limit::{CONFIG_FILE, StorageLimit};
 use edd_galaxy_store::{Disk, Writer, baseline, finish_load};
 use serde::{Deserialize, Serialize};
@@ -267,10 +275,10 @@ pub(super) async fn handoff(
 		.as_ref()
 		.context("specify --database-volume for the PostgreSQL filesystem")?;
 	guard.database_volume = Some(fs::canonicalize(volume)?);
-	let mut shutdown = std::pin::pin!(crate::import_signals()?);
+	let mut shutdown = std::pin::pin!(crate::interrupt::import_signals()?);
 	tokio::select! {
 		biased;
-		signal = &mut shutdown => { signal?; return Err(crate::ImportInterrupted.into()); },
+		signal = &mut shutdown => { signal?; return Err(crate::interrupt::ImportInterrupted.into()); },
 		result = Box::pin(prepare(&guard, &url, Input::Stdin(batches))) => result?,
 	}
 	require_listener(root)?;

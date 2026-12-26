@@ -4,13 +4,13 @@ mod macos;
 use crate::{
 	database::{self, Cause, Connection, sizes},
 	download::Artifact,
-	storage,
-	storage_limit::{CONFIG_FILE, StorageLimit},
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
+use edd_eddn::storage;
 #[cfg(test)]
 use edd_galaxy::storage_limit::OVERALL_CEILING_BYTES;
+use edd_galaxy::storage_limit::{CONFIG_FILE, StorageLimit};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

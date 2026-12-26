@@ -1,7 +1,8 @@
 use crate::{
-	BOOTSTRAP_PIN, REBOOTSTRAP_PIN,
 	database::{self, schema},
-	gaps, maintenance_coverage_status, scope, spansh_chain, status,
+	gaps,
+	month_pin::{BOOTSTRAP_PIN, REBOOTSTRAP_PIN, maintenance_coverage_status},
+	scope, spansh_chain, status,
 };
 use anyhow::Result;
 use serde_json::json;

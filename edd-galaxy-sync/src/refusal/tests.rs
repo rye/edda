@@ -1,19 +1,16 @@
 use super::*;
 use crate::{
-	Ledger, checkpoint, database,
+	checkpoint,
 	patience::Patience,
-	retry_rejected, spool, storage,
 	typed_tests::{Fixture, envelope, jump},
 };
-use anyhow::Result;
 use edd_eddn::{
-	outcomes::{Classification, Entry},
+	outcomes::{Classification, Entry, Ledger},
 	retry::{Gate, Step},
+	spool, storage,
 };
 use edd_test_support::IsolatedPostgres;
-use serde_json::json;
 use std::{
-	fs,
 	io::Write,
 	sync::{
 		Arc,
@@ -347,7 +344,7 @@ async fn refused_storage_never_records_an_undecided_run() -> Result<()> {
 	fixture.drain().await?;
 	// The size of the second one ends a page, so that the worker reads during the run.
 	let mut large = poison(10);
-	large["message"]["padding"] = json!("x".repeat(crate::PAGE_BYTES));
+	large["message"]["padding"] = json!("x".repeat(crate::worker::PAGE_BYTES));
 	capture(&fixture, &[poison(9), large])?;
 	let mut rest = Some([good(5), good(6)]);
 	let hour = Duration::from_hours(1);

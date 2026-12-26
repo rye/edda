@@ -1,6 +1,6 @@
-use crate::{Patience, ResourceGuard, checkpoint, retention, worker, write_timing};
+use crate::{checkpoint, guard::ResourceGuard, patience::Patience, worker, write_timing};
 use anyhow::Result;
-use edd_eddn::retry;
+use edd_eddn::{retention, retry};
 use edd_galaxy::write_timing::observe;
 use std::{path::Path, time::Duration};
 
@@ -66,7 +66,7 @@ pub(super) async fn run(
 	let (observer, publisher) = write_timing::start(root, database_url, "eddn", None);
 	let result = observe(
 		observer,
-		worker(
+		worker::run(
 			root,
 			database_url,
 			args.once,

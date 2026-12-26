@@ -1,5 +1,5 @@
-use crate::storage::{atomic, load, lock, sync_dir};
 use anyhow::{Context, Result, bail, ensure};
+use edd_eddn::storage::{atomic, load, lock, sync_dir};
 use reqwest::{Client, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -142,18 +142,18 @@ async fn fetch_with_sync(
 			biased;
 			signal = &mut shutdown => {
 				signal?;
-				return Err(crate::ImportInterrupted.into());
+				return Err(crate::interrupt::ImportInterrupted.into());
 			}
 			result = download_part(&dir, &part, &synced, a, reserve, loopback, sync) => result?,
 		}
 	}
 	let a = a.clone();
-	crate::interruptible_artifact(
+	crate::interrupt::interruptible_artifact(
 		shutdown,
 		move |stop| {
 			let _guard = guard;
 			finish_download(&a, &dir, &final_path, &part, &synced, || {
-				crate::check_import_interrupt(stop)
+				crate::interrupt::check_import_interrupt(stop)
 			})?;
 			Ok(final_path)
 		},
@@ -613,7 +613,7 @@ pub(crate) struct ArtifactReader {
 
 impl ArtifactReader {
 	pub(crate) fn finish(self, stop: &AtomicBool) -> Result<()> {
-		self.finish_with_check(|| crate::check_import_interrupt(stop))
+		self.finish_with_check(|| crate::interrupt::check_import_interrupt(stop))
 	}
 
 	fn finish_with_check(mut self, check: impl Fn() -> Result<()>) -> Result<()> {
@@ -802,7 +802,7 @@ mod tests {
 		fs::write(&path, b"abcdef")?;
 		atomic(
 			&path.with_extension("complete.json"),
-			&crate::storage::hash(&path)?,
+			&edd_eddn::storage::hash(&path)?,
 		)?;
 		Ok((root, a, path))
 	}
@@ -824,9 +824,13 @@ mod tests {
 			if checks.get() == 4 {
 				stop.store(true, Ordering::Relaxed);
 			}
-			crate::check_import_interrupt(&stop)
+			crate::interrupt::check_import_interrupt(&stop)
 		});
-		assert!(result.as_ref().is_err_and(crate::import_interrupted));
+		assert!(
+			result
+				.as_ref()
+				.is_err_and(crate::interrupt::import_interrupted)
+		);
 		// A 1 GiB file is 16384 reads; stopping on the fourth check proves the
 		// hash stopped between reads instead of finishing the file.
 		assert_eq!(checks.get(), 4);
@@ -858,11 +862,15 @@ mod tests {
 		let result = finish_download(&a, &dir, &final_path, &part, &synced, || {
 			checks.set(checks.get() + 1);
 			if checks.get() == 5 {
-				return Err(crate::ImportInterrupted.into());
+				return Err(crate::interrupt::ImportInterrupted.into());
 			}
 			Ok(())
 		});
-		assert!(result.as_ref().is_err_and(crate::import_interrupted));
+		assert!(
+			result
+				.as_ref()
+				.is_err_and(crate::interrupt::import_interrupted)
+		);
 		assert_eq!(checks.get(), 5);
 		assert_eq!(fs::read(&part)?, body);
 		assert!(synced.exists());
@@ -882,9 +890,13 @@ mod tests {
 	fn interrupted_rehash_does_not_publish_receipt() -> Result<()> {
 		let (root, a, path) = legacy_fixture()?;
 		let result = verified_with_check(root.path(), &a, false, || {
-			Err(crate::ImportInterrupted.into())
+			Err(crate::interrupt::ImportInterrupted.into())
 		});
-		assert!(result.as_ref().is_err_and(crate::import_interrupted));
+		assert!(
+			result
+				.as_ref()
+				.is_err_and(crate::interrupt::import_interrupted)
+		);
 		assert!(!path.with_extension("verified.json").exists());
 		verified(root.path(), &a, false)?;
 		assert!(path.with_extension("verified.json").exists());
@@ -1172,7 +1184,7 @@ mod adoption_tests {
 			coverage_end: "2026-10-31T00:00:00Z".parse()?,
 		};
 		assert!(adopt(d.path(), &a, &source).is_err());
-		a.sha256 = Some(crate::storage::hash(&source)?);
+		a.sha256 = Some(edd_eddn::storage::hash(&source)?);
 		let p = adopt(d.path(), &a, &source)?;
 		verified(d.path(), &a, false)?;
 		#[cfg(unix)]

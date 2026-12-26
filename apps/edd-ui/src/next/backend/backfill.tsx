@@ -89,7 +89,7 @@ const Imports = memo(function Imports({ data, status }: { data?: ImportFeed; sta
 	return <section className="panel">
 		<h2>Import progress</h2>
 		<FeedStatus data={data} status={status} />
-		<p className="caption">Database size · {data?.database_bytes == null ? "—" : bytes(data.database_bytes)}</p>
+		<p className="caption">Database size at last report · {data?.database_bytes == null ? "—" : bytes(data.database_bytes)}</p>
 		<p className="caption">{local && `Local checkpoints · ${statusLabel(local.status)}${local.truncated ? " · Listing truncated" : ""}`}</p>
 		<button type="button" className="finished-toggle" aria-pressed={showFinished} disabled={!finished.length}
 			onClick={toggleFinished}>

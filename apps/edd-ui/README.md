@@ -48,7 +48,7 @@ and token mode uses authenticated announcement SSE.
 Bun injects an external bridge into the legacy HTML so its tabs and old
 hashes open their React routes.
 
-### Add a Backend section
+### Add a Maintenance section
 
 1. Add a component file under `src/next/backend/`. It takes no props and
    fetches its own feeds, for example
@@ -113,13 +113,19 @@ checked, so a missing or old report never reads as a clean one. A report is old
 30 seconds after this browser last received it, whatever the server's clock says.
 A page that was hidden shows **Checking…** for up to 10 seconds first.
 
-Rejected messages link to [EDDN ingest](#eddn-health). A broken chain shows the
-estimated gap and links to the coverage timeline, and a chain without any
+Every live EDDN worker is checked for warnings, kept rejections and outcomes that
+cannot be read. Alerts about outcomes, or about a worker other than the one the
+health card shows, name the worker. Rejected messages link to
+[EDDN ingest](#eddn-message-outcomes). A broken chain shows the estimated
+gap and links to the coverage timeline, and a chain without any
 imported data is shown as having no starting point. While the worker is in the
 middle of a cycle, the last error is from before its current step. A broken chain
 is then a warning without recovery steps, because the cycle may still change it.
 The status has no time of its own, so the page also says that it cannot confirm
-that a busy worker is still running.
+that a busy worker is still running. The same holds for a worker that was stopped
+in the middle of a cycle: its earlier error stays, without recovery steps, until a
+later cycle ends. A stopped schedule and gaps nobody accepted are listed beside a
+broken chain.
 
 Otherwise a broken chain comes with a recovery command to copy. The page never
 runs it. It is one of two fixed templates, for a first import or a
@@ -139,7 +145,7 @@ a failure of capture hosted by the API.
 Every worker with a current report is judged, and the card shows the one with the
 worst verdict: Not capturing, then Falling behind, Unknown and Healthy. When more
 than one is live, the card names the worker it shows. **Details** lists the
-others with their verdicts, and workers without a current report. If no worker is
+others with their verdicts and warnings, and workers without a current report. If no worker is
 live, the most recently updated one is shown.
 
 | Verdict | Means | Check |
@@ -229,7 +235,9 @@ Below EDDN health, **What became of captured messages** says what the worker did
 with them. It opens with whether any message was rejected, what is unhandled and
 how many messages are kept for a later [replay](../../docs/GALAXY-SYNC.md). It
 describes the worker that the health card shows, reads the same response and
-gives no verdict on capture or the spool.
+gives no verdict on capture or the spool. Every other live worker that keeps
+rejected messages, or whose outcomes cannot be read, has a report of its own
+below it, headed with the worker's name.
 
 | Group | Worker's classes | Means |
 | --- | --- | --- |

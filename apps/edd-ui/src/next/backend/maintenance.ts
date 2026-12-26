@@ -1,4 +1,4 @@
-import { duration, FEED_STALE_SECONDS, verdictLabels, WORKER_STALE_SECONDS, type Assessment } from "../eddn-health";
+import { duration, FEED_STALE_SECONDS, verdictLabels, WORKER_STALE_SECONDS, type Assessment, type Verdict } from "../eddn-health";
 import { readOutcomes, summarize } from "../eddn-outcomes";
 import { statusLabel, time, type EddnWorker, type ImportFeed, type MaintenanceStatus } from "../feeds";
 import { buildTimeline, parse } from "../timeline-data";
@@ -14,9 +14,11 @@ export const tierLabel = (tier: string) => tierLabels[tier] ?? tier;
 const handling: Record<string, string> = { downloading: "Downloading", held: "Import on hold", importing: "Importing" };
 export const isHandling = ({ phase }: MaintenanceStatus) => phase in handling;
 const isSettled = ({ phase }: MaintenanceStatus) => ["idle", "error"].includes(phase);
+/** The worker was stopped in the middle of a cycle, so any error is from before the step it was in. */
+const isInterrupted = ({ phase }: MaintenanceStatus) => phase === "stopped";
 /** A worker that shuts down clears its lease and its next check, but may leave the phase at `idle` or `error`. */
 const isStopped = (status: MaintenanceStatus) =>
-	status.phase === "stopped" || isSettled(status) && !status.lease_holder && !status.next_poll;
+	isInterrupted(status) || isSettled(status) && !status.lease_holder && !status.next_poll;
 /** The dump check has ended, but the worker has not set the next one. Archive recovery runs then. */
 const isFinishing = (status: MaintenanceStatus) => isSettled(status) && Boolean(status.lease_holder) && !status.next_poll;
 /** The worker was in the middle of a cycle, so any error is from before its current step. */
@@ -24,6 +26,7 @@ export const isBusy = (status: MaintenanceStatus) => isHandling(status) || statu
 
 /** What scheduled updates were doing at the last report. */
 export function stateLabel(status: MaintenanceStatus) {
+	if (isInterrupted(status)) return "Stopped in the middle of a cycle";
 	if (isStopped(status)) return status.phase === "error" ? "Stopped after an error" : "Not running";
 	if (isFinishing(status)) return "Finishing the current cycle";
 	return handling[status.phase] ?? ({ polling: "Checking for updates", idle: "Waiting for the next check", error: "Last cycle reported an error" })[status.phase]
@@ -46,13 +49,17 @@ export interface Alert {
 }
 export const levelLabels: Record<Alert["level"], string> = { urgent: "Urgent", warning: "Warning", unknown: "Unknown" };
 
-function rejections(worker: EddnWorker, stale: boolean): Alert | undefined {
-	const { outcomes } = readOutcomes(worker.outcomes);
-	const summary = outcomes && summarize(outcomes, stale);
-	if (!summary?.attention) return;
+function outcomeAlert(worker: EddnWorker, stale: boolean): Alert | undefined {
+	const { outcomes, unavailable } = readOutcomes(worker.outcomes);
+	const source = `Worker ${worker.host}:${worker.root}.`;
+	if (!outcomes) {
+		return { id: `outcomes:${worker.host}:${worker.root}`, level: "unknown", links: ["ingest"], title: "Rejected messages cannot be checked", details: [unavailable, source] };
+	}
+	const summary = summarize(outcomes, stale);
+	if (!summary.attention) return;
 	return {
 		id: `rejected:${worker.host}:${worker.root}`, level: "warning", links: ["rejections"], title: "Rejected messages are kept",
-		details: [`${stale ? "As of the last report: " : ""}${summary.headline}`, `Worker ${worker.host}:${worker.root}.`],
+		details: [`${stale ? "As of the last report: " : ""}${summary.headline}`, source],
 	};
 }
 
@@ -61,16 +68,17 @@ export function feedAlerts(result: Assessment): Alert[] {
 	const { verdict, checking, reason, notes, worker, stale = false, others = [] } = result;
 	if (checking) return [];
 	const alerts: Alert[] = [];
+	const levelOf = (verdict: Verdict, notes: string[]) =>
+		verdict === "not-capturing" ? "urgent" : verdict === "unknown" && !notes.length ? "unknown" : "warning";
 	if (verdict !== "healthy" || notes.length) {
 		alerts.push({
-			id: "feed", links: ["ingest"],
-			level: verdict === "not-capturing" ? "urgent" : verdict === "unknown" && !notes.length ? "unknown" : "warning",
+			id: "feed", links: ["ingest"], level: levelOf(verdict, notes),
 			title: verdict === "healthy" ? "Live galaxy feed has a warning" : `Live galaxy feed: ${verdictLabels[verdict]}`,
 			details: verdict === "healthy" ? notes : [reason, ...notes],
 		});
 	}
 	// The verdict shows one worker. A fault of another one must not disappear behind it.
-	for (const { worker: other, verdict } of others) {
+	for (const { worker: other, verdict, reason, notes } of others) {
 		const id = `feed:${other.host}:${other.root}`;
 		const name = `Worker ${other.host}:${other.root}`;
 		if (!verdict) {
@@ -79,19 +87,18 @@ export function feedAlerts(result: Assessment): Alert[] {
 			if (Number.isFinite(age) && age <= WORKER_STALE_SECONDS) continue;
 			alerts.push({ id, links: ["ingest"], level: "unknown", title: "Another feed worker has no current report",
 				details: [Number.isFinite(age) ? `${name} last reported ${duration(age)} before this status arrived. It may have stopped.` : `${name} gives no usable time.`] });
-		} else if (verdict !== "healthy") {
+		} else if (verdict !== "healthy" || notes.length) {
 			alerts.push({
-				id, links: ["ingest"], level: verdict === "not-capturing" ? "urgent" : verdict === "behind" ? "warning" : "unknown",
-				title: verdict === "unknown" ? "Another feed worker is reporting, but its capture is not confirmed" : `Another feed worker: ${verdictLabels[verdict]}`,
-				details: [`${name}.`],
+				id, links: ["ingest"], level: levelOf(verdict, notes),
+				title: verdict === "healthy" ? "Another feed worker has a warning"
+					: verdict === "unknown" ? "Another feed worker is reporting, but its capture is not confirmed" : `Another feed worker: ${verdictLabels[verdict]}`,
+				details: [`${name}.`, ...verdict === "healthy" ? [] : [reason], ...notes],
 			});
 		}
 	}
 	if (worker) {
-		const { unavailable } = readOutcomes(worker.outcomes);
-		if (unavailable) alerts.push({ id: "outcomes", level: "unknown", links: ["ingest"], title: "Rejected messages cannot be checked", details: [unavailable] });
 		const workers = [{ worker, stale }, ...others.filter(other => other.verdict).map(({ worker }) => ({ worker, stale: false }))];
-		alerts.push(...workers.flatMap(({ worker, stale }) => rejections(worker, stale) ?? []));
+		alerts.push(...workers.flatMap(({ worker, stale }) => outcomeAlert(worker, stale) ?? []));
 	}
 	return alerts;
 }
@@ -132,7 +139,8 @@ function brokenChain(status: MaintenanceStatus, error: string | undefined, curre
 	const command = broken?.recovery_command ?? reported?.[1];
 	const kind = kinds.find(kind => recoveries[kind] === command);
 	const empty = kind === "bootstrap";
-	const busy = isBusy(status);
+	const [busy, interrupted] = [isBusy(status), isInterrupted(status)];
+	const earlier = busy || interrupted;
 	const [from, until] = [parse(broken?.previous_end ?? status.chain_state?.chain?.covered_until), parse(broken?.month_start)];
 	const gap = empty ? "No starting point has been imported yet, so there is no gap to measure."
 		: from !== undefined && until !== undefined && until > from
@@ -146,15 +154,16 @@ function brokenChain(status: MaintenanceStatus, error: string | undefined, curre
 	// `null` says that the worker looked and found none. Older reports lack the field.
 	const waiting = broken?.month_start === null;
 	if (busy) details.push("The worker was busy at the last report, and this is from before its current step. Wait for the cycle to end before any recovery.");
+	else if (interrupted) details.push("The worker was stopped in the middle of a cycle, and this is from before the step it was in. Start it again and wait for the cycle to end before any recovery.");
 	else if (!current) details.push("This report is out of date. Recovery steps appear with a current one.");
 	else if (waiting) details.push("The worker found no newer monthly dump, which recovery needs. Wait for one to be published.");
 	else if (!kind) details.push("The report names no recovery step that this page knows. Check maintenance.json in the worker's root.");
 	const rest = error?.replace(brokenError, "").trim();
-	if (rest) details.push(`Last reported error: ${rest}`);
+	if (rest) details.push(`${earlier ? "Earlier" : "Last"} reported error: ${rest}`);
 	return {
-		id: "chain", level: busy ? "warning" : "urgent", links: ["coverage", "backfill"], details,
-		title: `${empty ? "Spansh coverage has no starting point" : "Spansh coverage is broken"}${busy ? ", as of the last finished check" : ""}`,
-		command: kind && current && !busy && !waiting ? recovery(kind) : undefined,
+		id: "chain", level: earlier ? "warning" : "urgent", links: ["coverage", "backfill"], details,
+		title: `${empty ? "Spansh coverage has no starting point" : "Spansh coverage is broken"}${earlier ? ", as of the last finished check" : ""}`,
+		command: kind && current && !earlier && !waiting ? recovery(kind) : undefined,
 	};
 }
 
@@ -167,20 +176,25 @@ export function spanshAlerts(imports: ImportFeed | undefined, current = true): A
 		alerts.push({ id, level, title, details, links: [...links, "backfill"] });
 	const busy = isBusy(status);
 	const { spansh, archives } = splitError(status.last_error);
-	const reported = (error: string) => busy ? `Error from before the worker's current step: ${error}` : `Last reported error: ${error}`;
+	const interrupted = isInterrupted(status);
+	const reported = (error: string) => busy ? `Error from before the worker's current step: ${error}`
+		: interrupted ? `Error from before the interrupted step: ${error}` : `Last reported error: ${error}`;
 	const broken = brokenChain(status, spansh, current);
 	if (broken) alerts.push(broken);
-	else {
-		const gaps = buildTimeline(imports).gaps.filter(gap => !gap.accepted);
-		if (gaps.length) {
-			add("gaps", "warning", `Spansh coverage has ${gaps.length === 1 ? "a gap" : `${gaps.length} gaps`}`,
-				gaps.map(({ start, end }) => `${time(start / 1000)} to ${time(end / 1000)}, ${duration((end - start) / 1000)}`), "coverage");
-		}
-		if (isStopped(status)) {
-			add("stopped", "warning", "Scheduled Spansh updates are not running",
-				["No worker holds the schedule. Start it on its host to check for updates again.", ...spansh ? [reported(spansh)] : []]);
-		} else if (spansh) add("error", "warning", busy ? "The last finished Spansh check failed" : "The last Spansh check failed", [reported(spansh)]);
+	const gaps = buildTimeline(imports).gaps.filter(gap => !gap.accepted);
+	if (gaps.length) {
+		add("gaps", "warning", `Spansh coverage has ${gaps.length === 1 ? "a gap" : `${gaps.length} gaps`}`,
+			gaps.map(({ start, end }) => `${time(start / 1000)} to ${time(end / 1000)}, ${duration((end - start) / 1000)}`), "coverage");
 	}
+	// The alert about a broken chain already gives the error.
+	const error = broken ? undefined : spansh;
+	if (isStopped(status)) {
+		add("stopped", "warning", "Scheduled Spansh updates are not running", [
+			...interrupted ? ["The worker was stopped in the middle of a cycle."] : [],
+			`No worker holds the schedule. ${broken?.command ? "Follow the recovery steps before you start it again." : "Start it on its host to check for updates again."}`,
+			...error ? [reported(error)] : [],
+		]);
+	} else if (error) add("error", "warning", busy ? "The last finished Spansh check failed" : "The last Spansh check failed", [reported(error)]);
 	if (archives) {
 		add("archives", "warning", "Filling EDDN capture gaps from archives failed",
 			["This is separate from Spansh coverage. The worker tries again in a later cycle.", reported(archives)], "coverage");

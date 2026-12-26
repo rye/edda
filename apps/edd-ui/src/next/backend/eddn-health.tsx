@@ -87,9 +87,10 @@ function Details({ result }: { result: Assessment }) {
 		]} />
 		{others.length > 0 && <>
 			<h3>Other workers</h3>
-			<ul>{others.map(({ worker: other, sampleAge, verdict }) => <li key={workerKey(other)}>
+			<ul>{others.map(({ worker: other, sampleAge, verdict, reason, notes }) => <li key={workerKey(other)}>
 				{name(other)} · {verdict ? `${verdictLabels[verdict]} · ` : "No current report · "}
 				reported {ago(sampleAge)} with {number(other.pending)} waiting
+				{verdict && [...verdict === "healthy" ? [] : [reason], ...notes].map(note => <p key={note}>{note}</p>)}
 			</li>)}</ul>
 		</>}
 	</details>;

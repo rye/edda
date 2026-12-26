@@ -61,7 +61,7 @@ export function OverviewView({ result, ...spansh }: { result: Assessment } & Spa
 		</section>
 		<section className="panel">
 			<h2>Database</h2>
-			<p>{imports?.database_bytes != null ? `Size · ${bytes(imports.database_bytes)}`
+			<p>{imports?.database_bytes != null ? `Size at last report · ${bytes(imports.database_bytes)}`
 				: imports ? statusLabel(imports.status) + " · size unknown" : "Size unknown"}</p>
 			<Link to="/backend/storage">Inspect storage and locks</Link>
 			<Link to="/backend/query-performance">Investigate slow queries</Link>

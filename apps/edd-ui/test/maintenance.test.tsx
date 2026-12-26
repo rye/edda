@@ -5,6 +5,8 @@ import { act, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Alerts } from "../src/next/backend/alerts";
 import { BackfillView } from "../src/next/backend/backfill";
+import { HealthCard } from "../src/next/backend/eddn-health";
+import { OtherOutcomesCards, OutcomesCard } from "../src/next/backend/eddn-outcomes";
 import { OverviewView, SpanshSummary } from "../src/next/backend/overview";
 import { review, spanshAlerts, stateLabel, type Alert } from "../src/next/backend/maintenance";
 import { sections } from "../src/next/backend/sections";
@@ -68,7 +70,7 @@ describe("review", () => {
 		// One failed poll does not outdate a recent report.
 		expect(review({ result: healthy, imports: feed(status()), importStatus: "Feed unavailable.", now }).alerts).toEqual([]);
 		expect(ids(review({ result: health(), imports: feed(status()), now }).alerts)).toEqual(["unknown feed"]);
-		expect(ids(review({ result: health(worker()), imports: feed(status()), now }).alerts)).toEqual(["unknown outcomes"]);
+		expect(ids(review({ result: health(worker()), imports: feed(status()), now }).alerts)).toEqual(["unknown outcomes:worker-a:/spool"]);
 	});
 
 	test("a healthy feed still shows its warnings", () => {
@@ -98,6 +100,41 @@ describe("review", () => {
 		const result = health(worker({ savedAge: 600, outcomes: clean }), worker({ host: "worker-b", savedAge: 600, outcomes: rejecting }));
 		expect(ids(review({ result, imports: feed(status()), now }).alerts))
 			.toEqual(["urgent feed", "urgent feed:worker-b:/spool", "warning rejected:worker-b:/spool"]);
+	});
+
+	test("a healthy second worker keeps its own warnings", () => {
+		const second = worker({ host: "worker-b", outcomes: { ...clean, spool: { bytes: 75, quota_bytes: 100 } } });
+		const result = health(worker({ outcomes: clean }), second);
+		expect(result).toMatchObject({ verdict: "healthy", notes: [], worker: { host: "worker-a" }, others: [{ verdict: "healthy" }] });
+		const { headline, alerts } = review({ result, imports: feed(status()), now });
+		expect(headline).toBe("1 item needs attention");
+		expect(alerts).toEqual([{ id: "feed:worker-b:/spool", level: "warning", links: ["ingest"], title: "Another feed worker has a warning",
+			details: ["Worker worker-b:/spool.", expect.stringContaining("the spool is 75% full")] }]);
+		expect(text(renderToStaticMarkup(<HealthCard result={result} />))).toMatch(/worker-b:\/spool · Healthy .*the spool is 75% full/);
+	});
+
+	test("a healthy second worker without readable outcomes is unknown, not clean", () => {
+		for (const missing of [undefined, null, { version: 2 }]) {
+			const second = { ...worker({ host: "worker-b" }), outcomes: missing as EddnWorker["outcomes"] };
+			const result = health(worker({ outcomes: clean }), second);
+			expect(result.verdict).toBe("healthy");
+			const { headline, alerts } = review({ result, imports: feed(status()), now });
+			expect(headline).toBe("Not everything can be checked");
+			expect(alerts).toMatchObject([{ id: "outcomes:worker-b:/spool", level: "unknown", details: [expect.any(String), "Worker worker-b:/spool."] }]);
+			expect(text(renderToStaticMarkup(<OtherOutcomesCards result={result} />))).toMatch(/captured by worker-b:\/spool .*Unavailable\./);
+		}
+	});
+
+	test("ingest explains the kept rejections of every live worker that has them", () => {
+		const reason = (event: string) => outcomes({ counts: { ...handledOnly, rejected: 3 }, held: 3, kinds: [kind({ event, classification: "rejected", messages: 3, held: 3 })] });
+		const result = health(worker({ savedAge: 600, outcomes: reason("Docked") }), worker({ host: "worker-b", outcomes: reason("Scan") }),
+			worker({ host: "worker-c", outcomes: clean }), worker({ host: "worker-d", sampleAge: 600, savedAge: 601, outcomes: reason("Location") }));
+		expect(result.worker?.host).toBe("worker-a");
+		expect(text(renderToStaticMarkup(<OutcomesCard result={result} />))).toContain("Docked");
+		const markup = renderToStaticMarkup(<OtherOutcomesCards result={result} />);
+		expect(markup.match(/<section/g)).toHaveLength(1);
+		expect(text(markup)).toMatch(/captured by worker-b:\/spool .*3 messages were rejected and need a look\..*Scan Rejected/);
+		expect(text(markup)).not.toMatch(/worker-[acd]|As of the last report/);
 	});
 
 	test("another worker without a current report differs from one whose capture is not confirmed", () => {
@@ -187,6 +224,33 @@ describe("Spansh alerts", () => {
 		expect(alerts(broken(rebootstrap, { next_poll: null, lease_holder: null }))[0].command).toBeDefined();
 	});
 
+	test("an interrupted cycle keeps the earlier error but offers no recovery", () => {
+		const stopped = { phase: "stopped", lease_holder: null, next_poll: null };
+		const chain = { baseline_status: "anchored", covered_until: "2025-11-20T00:00:00Z", gaps: [] };
+		for (const chain_state of [{ chain }, { chain, broken_chain: { recovery_command: rebootstrap } }]) {
+			const found = alerts(status({ ...stopped, last_error: brokenError(), chain_state }));
+			expect(ids(found)).toEqual(["warning chain", "warning stopped"]);
+			expect(found[0].title).toContain("as of the last finished check");
+			expect(found[0].details.join()).toContain("stopped in the middle of a cycle");
+			expect(found.some(({ command }) => command)).toBe(false);
+			expect(found[1].details.join()).toContain("Start it on its host");
+		}
+		expect(alerts(status({ ...stopped, last_error: "first; archive recovery: second" })).map(({ id, details }) => [id, details.at(-1)]))
+			.toEqual([["stopped", "Error from before the interrupted step: first"], ["archives", "Error from before the interrupted step: second"]]);
+	});
+
+	test("a broken chain hides neither a stopped schedule nor gaps nobody accepted", () => {
+		const gap = { from: "2025-10-01T00:00:00Z", until: "2025-10-03T00:00:00Z" };
+		const found = alerts(broken(rebootstrap, { lease_holder: null, next_poll: null, last_error: brokenError(), chain_state: {
+			chain: { baseline_status: "anchored", covered_until: "2025-11-20T00:00:00Z", gaps: [gap] },
+			broken_chain: { previous_end: "2025-11-20T00:00:00Z", month_start: "2025-11-23T00:00:00Z", recovery_command: rebootstrap },
+		} }));
+		expect(ids(found)).toEqual(["urgent chain", "warning gaps", "warning stopped"]);
+		expect(found[0].command).toBeDefined();
+		expect(found[1].details).toEqual(["2025-10-01 00:00:00 UTC to 2025-10-03 00:00:00 UTC, 2 days"]);
+		expect(found[2].details).toEqual(["No worker holds the schedule. Follow the recovery steps before you start it again."]);
+	});
+
 	test("recovery needs a current report and a monthly dump", () => {
 		expect(spanshAlerts(feed(broken(rebootstrap)), false)[0].command).toBeUndefined();
 		const [alert] = alerts(status({ phase: "error", chain_state: { broken_chain: {
@@ -223,7 +287,7 @@ describe("Spansh alerts", () => {
 
 	test("states read as words", () => {
 		const gone = { lease_holder: null, next_poll: null };
-		for (const [extra, label] of [[{}, "Waiting for the next check"], [gone, "Not running"], [{ phase: "error", ...gone }, "Stopped after an error"],
+		for (const [extra, label] of [[{}, "Waiting for the next check"], [gone, "Not running"], [{ phase: "stopped", ...gone }, "Stopped in the middle of a cycle"], [{ phase: "error", ...gone }, "Stopped after an error"],
 			[{ phase: "importing" }, "Importing"], [{ phase: "error" }, "Last cycle reported an error"],
 			[{ phase: "polling", next_poll: null }, "Checking for updates"], [{ next_poll: null }, "Finishing the current cycle"], [{ phase: "held" }, "Import on hold"], [{ phase: "later" }, "later"]] as const) {
 			expect(stateLabel(status(extra))).toBe(label);
@@ -259,9 +323,14 @@ test("Backfill uses readable units, times and durations", () => {
 		root: "/synthetic", scope_hash: "scope", source: "dump", classification: "active", first_observed_at: "2025-12-31T00:00:00+00:00",
 		latest: { observed_at: "2026-01-01T00:00:00+00:00", ordinal: 10, complete: false, eta_seconds: 7200 },
 	}] })} />));
-	for (const part of ["1.5 MiB", "Database size · 1 GiB", "About 2 hours left", "2025-12-31 00:00:00 UTC → 2026-01-01 00:00:00 UTC",
+	for (const part of ["1.5 MiB", "Database size at last report · 1 GiB", "About 2 hours left", "2025-12-31 00:00:00 UTC → 2026-01-01 00:00:00 UTC",
 		"Recently active", "Records read", "Connected to a baseline"]) expect(shown).toContain(part);
 	expect(shown).not.toMatch(/Ordinal|\d{4}-\d\d-\d\dT/);
+});
+
+test("Status says that the database size is from the last report", () => {
+	const html = linked(<OverviewView result={healthy} imports={feed(status(), { database_bytes: 1_073_741_824 })} now={now} />);
+	expect(text(html)).toContain("Size at last report · 1 GiB");
 });
 
 test("Live events mentions voice", () => {

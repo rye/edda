@@ -1,4 +1,4 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
@@ -44,6 +44,8 @@ let manual: { ready: boolean; requests: SpanshRequest[] } | undefined;
 /** The signed-in person, if the server has accounts. */
 let account: ReturnType<typeof person> | "signed out" | undefined;
 let answer: () => Response | undefined;
+/** What the server says about how it lets people in, instead of the usual answer. */
+let session: (() => Promise<Response>) | undefined;
 let previous: Record<string, PropertyDescriptor | undefined>;
 
 beforeEach(() => {
@@ -54,6 +56,7 @@ beforeEach(() => {
 	commands = [];
 	manual = undefined;
 	account = undefined;
+	session = undefined;
 	answer = () => undefined;
 	const fixture = feedFixtures();
 	const globals = {
@@ -71,6 +74,7 @@ beforeEach(() => {
 				commands.push(body);
 				return answer() ?? Response.json({ status: "queued", tier: body.spansh }, { status: 202 });
 			}
+			if (pathname === "/dashboard/session" && session) return session();
 			if (pathname === "/dashboard/session") return Response.json({ trusted_devices: true, accounts: account !== undefined });
 			if (pathname === "/v1/account") return account === "signed out" ? new Response(null, { status: 401 }) : Response.json(account);
 			if (pathname === "/v1/dashboard/commander/context" && context) return new Response(context);
@@ -364,12 +368,47 @@ test("a normal user reaches no maintenance page by navigation or address, and re
 		await open(path);
 		expect([path, links()]).toEqual([path, ["Galaxy", "Search", "Commander", "Account"]]);
 		expect(mount.querySelector('nav[aria-label="Maintenance sections"], a[href^="/backend"]')).toBeNull();
+		// The map does not speak of a coverage grid that this person may not have.
+		if (path === "/explorer") expect(mount.querySelector(".explorer-notice")?.textContent).toBe("Explorer feed unavailable.");
 		if (/^\/(?:backend|ingest)/.test(path)) expect([path, heading()]).toEqual([path, "Administrators only"]);
 		expect([path, maintenanceFeeds()]).toEqual([path, []]);
 		await act(async () => root!.unmount());
 		root = undefined;
 		mount.remove();
 	}
+});
+
+test("Maintenance stays away until the server says who may open it", async () => {
+	for (const unknown of [() => new Promise<Response>(() => {}), async () => new Response(null, { status: 503 })]) {
+		session = unknown;
+		await open("/explorer");
+		expect(links()).toEqual(["Galaxy", "Search", "Commander"]);
+		await act(async () => root!.unmount());
+		root = undefined;
+		mount.remove();
+		client.clear();
+	}
+});
+
+test("a changed permission is noticed when the window gets the focus and when Maintenance opens", async () => {
+	account = person(true);
+	const router = await open("/backend/coverage");
+	expect(heading()).toBe("Coverage & imports");
+	account = person(false);
+	await act(async () => {
+		focusManager.setFocused(false);
+		focusManager.setFocused(true);
+	});
+	await settle();
+	focusManager.setFocused(undefined);
+	expect(heading()).toBe("Administrators only");
+	expect(links()).toEqual(["Galaxy", "Search", "Commander", "Account"]);
+	await act(async () => router.navigate({ to: "/commander" }));
+	account = person(true);
+	await act(async () => router.navigate({ to: "/backend" }));
+	await settle();
+	expect(heading()).toBe("Coverage & imports");
+	expect(links()).toContain("Maintenance");
 });
 
 test("nobody who is signed out sees the navigation", async () => {

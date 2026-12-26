@@ -12,7 +12,7 @@
 .search-field small, .search-results small { display: block; color: var(--muted); }
 .search-field > :is(input, select) { width: 100%; max-width: none; min-height: 2.25rem; }
 .search-field input[type=text] {
-	border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .5rem;
+	border: 1px solid var(--line-strong); border-radius: .35rem; padding: .3rem .5rem;
 	background: var(--background); color: inherit;
 }
 .search-field [aria-invalid=true] { border-color: var(--marker); }
@@ -44,6 +44,7 @@
 .search-coverage { font-size: .85rem; }
 @media (max-width: 52rem) {
 	/* Keep the row's name in view while the rest of the row scrolls. */
+	.search-results { scroll-padding-inline-start: 9.5rem; }
 	.search-results :is(thead th:first-child, th[scope=row]) {
 		position: sticky; left: 0; z-index: 1; background: var(--panel); min-width: 7.5rem; max-width: 9rem; white-space: normal; overflow-wrap: anywhere;
 	}

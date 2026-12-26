@@ -41,6 +41,8 @@ const prices = [wave("gold", "Gold", 1, 48_000, 2_600), wave("silver", "Silver",
 /** Only the changes, and then the last value again for today. */
 const influence: Series[] = ([["Velloran Cooperative", 1, [38, 41, 36.5, 39, 43.8]], ["Free Haulers of Osk", 2, [33, 30.5, 31, 27, 24.1]], ["Praxis Logistics", 3, [12, 14, 17.5, 21, 22.6]], ["Red Lanterns", 5, [17, 14.5, 15, 13, 9.5]]] as const)
 	.map(([label, color, values]) => ({ id: label, label, color, points: [...values.map((value, index) => [now - (30 - index * 6 - color % 3) * day, value] as const), [now, values[4]]] }));
+const single: Series[] = [{ id: "visits", label: "Visits", color: 1, points: [[now - 3 * day, 4]] }];
+const many = Array.from({ length: 10 }, (_, index) => wave(`${index}`, `Line ${index + 1}`, index + 1, 100 + index * 14, 5));
 const percent = (value: number) => `${value.toFixed(1)}%`;
 const wealth = [wave("balance", "Balance", 4, 5.2e8, 4.1e7)];
 
@@ -83,6 +85,11 @@ function Components() {
 			<Panel title="Balance" note="Credits at the end of each day."><LineChart label="Balance" series={wealth} area zero /></Panel>
 		</Grid>
 		<Panel title="Influence of the factions" note="Percent, over the last 30 days."><LineChart label="Influence of the factions" series={influence} format={percent} steps zero height={340} /></Panel>
+		<Grid min="22rem">
+			<Panel title="A single value"><LineChart label="Visits" series={single} height={180} /></Panel>
+			<Panel title="More lines than colors"><LineChart label="Many lines" series={many} height={180} /></Panel>
+			<Panel title="Without values"><LineChart label="Nothing yet" series={[]} height={180} /></Panel>
+		</Grid>
 		<Grid min="17rem">
 			<Panel look="solid" title="Core internal"><Slots>{[
 				<Slot key="1" size="8" title="7B Power plant" aside="64 t" facts={[["Power", "27.5 MW"], ["Integrity", 150]]} note="Armored, grade 3" />,

@@ -856,7 +856,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 	};
 
-	const status = sourceStatus(source, explorer, choice);
+	const status = sourceStatus(source, explorer, credentials.canMaintain !== false, choice);
 	const pxPerLy = projection(camera, viewport).scale;
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
@@ -986,7 +986,8 @@ function Explorer({ coverage, explorer, credentials }: {
 	</section>;
 }
 
-function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, choice?: SnapshotChoice) {
+/** `mayRead` says whether this person may read the coverage snapshot, which stands in for the tiles. */
+function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFeed>, mayRead: boolean, choice?: SnapshotChoice) {
 	const grid = choice && `the ${choice.kind} snapshot's ${number(choice.layer.cellLy, 0)} ly ${choice.grid === "galaxy" ? "galaxy" : "detail"} grid`;
 	if (source.kind === "tiles") {
 		const { feed, manifest } = source;
@@ -996,9 +997,9 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 			notice: undefined,
 		};
 	}
-	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : " No coverage snapshot grid is available yet.";
+	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : mayRead ? " No coverage snapshot grid is available yet." : "";
 	const reason = explorer.failed ? "Explorer feed unavailable." : ({
-		not_built: "Tiles not built.",
+		not_built: "Map tiles are not built yet.",
 		migration_required: "Explorer tile tables are not installed.",
 		not_configured: "Explorer database not configured.",
 		unavailable: "Explorer feed unavailable.",

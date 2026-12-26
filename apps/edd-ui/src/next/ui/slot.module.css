@@ -10,6 +10,6 @@
 .facts dd { font-variant-numeric: tabular-nums; }
 .note { color: var(--info); font-size: var(--text-small); }
 .empty { border-color: var(--line); }
-.empty .size { border-color: var(--line); color: var(--line-strong); }
+.empty .size { border-color: var(--line); color: var(--muted); }
 .empty .body { justify-items: center; color: var(--muted); font-size: .875rem; }
 .slots { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: none; }

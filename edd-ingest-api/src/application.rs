@@ -60,10 +60,14 @@ impl App {
 		query: crate::construction::Query,
 	) -> Result<Value, Failure> {
 		self.read_journal_indexes(move |indexes, received, gap| {
-			indexes
-				.construction
-				.query(&query, received, gap)
-				.map_err(|_invalid| fail(FailureKind::Invalid, "invalid_construction_query"))
+			crate::construction::view(
+				&indexes.construction,
+				&query,
+				indexes.through(),
+				received,
+				gap,
+			)
+			.map_err(|_invalid| fail(FailureKind::Invalid, "invalid_construction_query"))
 		})
 		.await
 	}
@@ -157,7 +161,12 @@ impl App {
 	/// a station search. They stay in this process and the search.
 	pub(crate) async fn broker_reports(&self) -> Result<edd_galaxy_search::BrokerReports, Failure> {
 		self.read_journal_indexes(move |indexes, received, gap| {
-			Ok(indexes.brokers.reports(indexes.through(), received, gap))
+			Ok(crate::technology_brokers::reports(
+				&indexes.brokers,
+				indexes.through(),
+				received,
+				gap,
+			))
 		})
 		.await
 	}
@@ -168,7 +177,12 @@ impl App {
 		&self,
 	) -> Result<edd_galaxy_search::AnalyzedGenera, Failure> {
 		self.read_journal_indexes(move |indexes, received, gap| {
-			Ok(indexes.organics.genera(indexes.through(), received, gap))
+			Ok(crate::analyzed_organics::genera(
+				&indexes.organics,
+				indexes.through(),
+				received,
+				gap,
+			))
 		})
 		.await
 	}

@@ -41,7 +41,9 @@ impl ScanQuery {
 
 #[derive(Default)]
 pub(crate) struct Indexes {
-	pub construction: crate::construction::Index,
+	/// The last record applied.
+	through: u64,
+	pub construction: edd_commander::construction::Construction,
 	pub routes: edd_commander::route_journal::RouteJournal,
 	pub unsold: edd_commander::unsold_data::UnsoldData,
 	pub ships: edd_commander::owned_ships::OwnedShips,
@@ -50,16 +52,16 @@ pub(crate) struct Indexes {
 	pub goals: edd_commander::community_goals::CommunityGoals,
 	pub powerplay: edd_commander::powerplay::Powerplay,
 	/// Private: never written to the public galaxy tables.
-	pub brokers: crate::technology_brokers::Brokers,
+	pub brokers: edd_commander::technology_brokers::TechnologyBrokers,
 	/// Private: genera analyzed on bodies, for searches that hide finished ones.
-	pub organics: crate::analyzed_organics::AnalyzedOrganics,
+	pub organics: edd_commander::analyzed_organics::AnalyzedOrganics,
 	/// Scanned bodies, and the survey of the current system.
 	pub scans: BodyScans,
 }
 
 impl Indexes {
 	pub(crate) fn through(&self) -> u64 {
-		self.construction.through
+		self.through
 	}
 
 	pub(crate) fn apply(
@@ -67,8 +69,12 @@ impl Indexes {
 		value: Option<&Value>,
 		stored: &StoredRecord,
 	) -> anyhow::Result<()> {
-		self.construction.apply(value, stored)?;
+		anyhow::ensure!(
+			self.through.checked_add(1) == Some(stored.record.sequence),
+			"journal indexes require the contiguous processed prefix"
+		);
 		if let Some(event) = value {
+			self.construction.apply(event, stored);
 			self.routes.apply(event, stored.record.sequence);
 			self.unsold.apply(event, stored.record.sequence);
 			self.ships.apply(event, stored.record.sequence);
@@ -90,6 +96,7 @@ impl Indexes {
 			self.organics.unreadable_line(stored.record.sequence);
 			self.scans.unreadable_line(stored.record.sequence);
 		}
+		self.through = stored.record.sequence;
 		Ok(())
 	}
 
@@ -141,6 +148,7 @@ mod tests {
 	#[test]
 	fn every_index_is_a_registered_reader() {
 		let Indexes {
+			through: _,
 			construction: _,
 			routes: _,
 			unsold: _,

@@ -15,5 +15,6 @@ sha2.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 edd-journal-archive = { path = "../edd-journal-archive" }
 edd-exploration = { path = "../edd-exploration" }
+edd-galaxy-model = { path = "../edd-galaxy-model" }
 edd-body-context = { path = "../edd-body-context" }
 edd-exploration-scoring = { path = "../edd-exploration-scoring" }

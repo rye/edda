@@ -1,5 +1,5 @@
 import { createSortedRowModel, rowSortingFeature, tableFeatures, useTable, type ColumnDef, type RowData } from "@tanstack/react-table";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "./button";
 import { classes } from "./classes";
 import { Icon } from "./icon";
@@ -26,28 +26,39 @@ export interface Column<Row> {
 	descending?: boolean;
 }
 
+/** The sort and the length of the tables that asked for it, until the page is loaded again. */
+const memory = new Map<string, { sort?: [id: string, descending: boolean]; shown?: number }>();
+
 /**
  * Rows to read and to sort. The first column names the row. Keep `columns` outside the
  * component or memoize them. On a phone, `narrow="cards"` stacks the cells of each row.
  */
-export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort, narrow = "cards", limit = 100, empty, onActive }: {
+export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort, narrow = "cards", limit = 100, empty, remember, onActive }: {
 	label: string; columns: readonly Column<Row>[]; rows: readonly Row[]; rowKey: (row: Row) => string;
 	/** The first sort: a column's ID, and `true` for high to low. Without it, rows keep their order. */
 	sort?: [id: string, descending?: boolean]; narrow?: "cards" | "scroll";
 	/** Rows to show before someone asks for more. */
 	limit?: number; empty?: ReactNode;
+	/** Its sort and its length are kept under this name, so that they are still there for those who open a row and come back. */
+	remember?: string;
 	/** The row under the pointer or with the focus, and undefined once there is none. It must not matter to those who have no pointer. */
 	onActive?: (row?: Row) => void;
 }) {
-	const [shown, setShown] = useState(limit);
+	const kept = remember === undefined ? undefined : memory.get(remember);
+	const [shown, setShown] = useState(kept?.shown ?? limit);
+	const first = kept?.sort ?? sort;
 	const definitions = useMemo(() => columns.map(({ id, value, descending }): ColumnDef<typeof features, Row> => ({
 		id, accessorFn: row => value?.(row) ?? undefined, enableSorting: value !== undefined, sortDescFirst: descending ?? false,
 		sortFn: (a, b, id) => compare(a.getValue(id), b.getValue(id)), sortUndefined: "last",
 	})), [columns]);
 	const table = useTable({
 		features, columns: definitions, data: rows as Row[], getRowId: rowKey, enableSortingRemoval: false,
-		initialState: { sorting: sort ? [{ id: sort[0], desc: sort[1] ?? false }] : [] },
+		initialState: { sorting: first ? [{ id: first[0], desc: first[1] ?? false }] : [] },
 	});
+	const [order] = table.state.sorting;
+	useEffect(() => {
+		if (remember !== undefined) memory.set(remember, { sort: order && [order.id, order.desc], shown });
+	}, [remember, order, shown]);
 	if (!rows.length) return empty ?? <Empty title="Nothing here yet" />;
 	const [headers] = table.getHeaderGroups();
 	const sorted = table.getRowModel().rows;

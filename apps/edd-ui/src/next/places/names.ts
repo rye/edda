@@ -60,6 +60,18 @@ export function serviceList(offered: readonly string[]) {
 	];
 }
 
+/** Search has the game's names of some services. */
+const gameNames: Record<string, string> = {
+	commodities: "market", universal_cartographics: "cartographics", mission_board: "missions", system_colonisation: "system_colonization", fleet_carrier_fuel: "carrier_fuel",
+	fleet_carrier_vendor: "carrier_vendor", fleet_carrier_management: "carrier_administration",
+};
+/** How to show a service that Search has by its name in the game. */
+export function serviceLook(name: string) {
+	const id = name.toLowerCase().replaceAll(" ", "_");
+	const known = services.find(service => service.id === (gameNames[id] ?? id));
+	return { label: known?.label ?? name, icon: known?.icon ?? "check" as IconName, popular: known?.key };
+}
+
 const planets: Record<string, string> = {
 	earth_like: "Earth-like world", water_world: "Water world", ammonia_world: "Ammonia world", high_metal_content: "High metal content world", metal_rich: "Metal-rich body",
 	rocky: "Rocky body", rocky_ice: "Rocky ice world", icy: "Icy body", water_giant_with_life: "Water giant with life", gas_giant_with_water_life: "Gas giant with water-based life",

@@ -14,6 +14,7 @@ export { StationIcon } from "./icons/station";
 export { Medal, medalTiers, type MedalTier } from "./medal";
 export { FillBox, Meter, Ring } from "./meter";
 export { Facts, Grid, Panel, type Fact } from "./panel";
+export { Segments, type Segment } from "./segments";
 export { Slot, Slots } from "./slot";
 export { Stat, StatStrip } from "./stat";
 export { StationArt } from "./station-art";

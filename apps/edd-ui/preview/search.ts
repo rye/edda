@@ -1,0 +1,92 @@
+// Made-up answers for every search. Every name, number and place in here is invented.
+const now = Date.now();
+const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+
+const names = ["Velloran Reach", "Osk Tarrin", "Hiluwa", "Praxis 41", "Nemora", "Tau Serrat", "Corvane", "Ibis Hollow"];
+const place = (index: number) => ({ address: String(7207301546731n + BigInt(index)), name: names[index % names.length], position_ly: [412.5 + 4 * index, -38.25, 1907.75] });
+const ports = [["Calloway Dock", "orbis"], ["Merrin Hub", "outpost"], ["Ostrava Gate", "coriolis"], ["Sable Terminal", "planetary_port"], ["Nyx Anchorage H0W-41B", "fleet_carrier"], ["Pike's Rest", "settlement"], ["Quill Orbital", "ocellus"], ["Harrow Works", "asteroid_base"]] as const;
+const medium = new Set([1, 5]);
+const station = (index: number) => ({
+	id: String(3_700_000_001 + index), name: ports[index][0], type: ports[index][1], system: place(index), distance_ly: 4.21 * index + (index ? 3.3 : 0), arrival_ls: [421, 1299, 24_826, 418, null, 2288, 36, 7412][index],
+	pads: { small: 4, medium: 6, large: index === 4 ? null : medium.has(index) ? 0 : 8 }, largest_pad: medium.has(index) ? "medium" : "large",
+	updated_at: ago(index * 1.7 + .02), docked_at: ago(index * 1.7 + .02), market_at: ago(index * 1.7 + .02), modules_at: index % 3 ? ago(index * 4) : null, ships_at: ago(index * 6 + 1),
+});
+const prices = [9_214, 8_770, 9_902, 9_015, 11_480, 9_350, 8_996, 10_120], amounts = [41_306, 1_208, 18_455, 760, 312, 24, 96_011, 5_530];
+const market = (index: number) => ({ ...station(index), commodity: "Gold", buy_price: prices[index], sell_price: prices[index] * 5 + 713, supply: amounts[index], demand: amounts[index] });
+
+const system = (index: number) => ({
+	...place(index), distance_ly: 5.37 * index, star_class: ["K", "M", "G", "DA", "neutron_star", null, "F", "TTS"][index], body_count: [17, 6, 31, 9, 2, null, 12, 4][index],
+	population: [1_840_000, 0, 3_270_500_000, 12_400, 0, null, 860, 0][index], allegiance: ["alliance", null, "federation", "independent", null, null, "empire", null][index], updated_at: index === 5 ? null : ago(index * index * 3 + .1),
+});
+const claim = (index: number) => ({
+	...system(index), factions_at: ago(1 + index), controlling_faction: "Velloran Cooperative", power_state: "unoccupied", powers: [], power_at: ago(2),
+	factions: [{ name: "East India Company", influence_percent: 31.8 - index * 4.6, state: "boom", active_states: index % 2 ? [] : ["boom"], pending_states: index ? [] : ["expansion"] }],
+	survey: { rocky: 3 - index % 3, nearest_rocky: `${names[index]} 2 a`, nearest_rocky_ls: 312 + index * 95, classified: 9, high_metal_content: index % 4, unmapped: 6, unknown_claims: index, footfalls: 5 - index % 5, footfalls_within_30_ly: 23 - index * 3, systems_within_30_ly: 7, value_cr: index % 2 ? null : 4_310_000, oldest_claim: ago(31 + index) },
+	departure: { name: "Osk Tarrin", address: "7207301546732", distance_ly: 9.42 + index / 3, controlling_faction: "Free Haulers of Osk", factions_at: ago(1), power: "arissa_lavigny_duval", power_state: "fortified", power_at: ago(3),
+		claim_station: { id: "3700000002", name: "Merrin Hub", faction: "East India Company", largest_pad: "medium", arrival_ls: 1299, docked_at: ago(6) } },
+	support: { name: "Hiluwa", address: "7207301546733", distance_ly: 17.06, power_state: "stronghold", power: "arissa_lavigny_duval", power_at: ago(4), factions_at: null },
+});
+
+const classes = ["rocky", "high_metal_content", "earth_like", "icy", "water_world", "rocky_ice", "ammonia_world", "metal_rich"];
+const labels = ["A 3 a", "2", "B 4", "7 c", "1", "5 b", "C 1", "A 1"];
+const bodyRow = (index: number) => ({
+	system: place(index), distance_ly: 5.37 * index, body_id: index + 3, name: index === 5 ? null : `${names[index]} ${labels[index]}`, class: classes[index], landable: index === 6 ? null : ![2, 4].includes(index),
+	arrival_ls: [418.6, 262, 1840, 96_300, 512, 2205, 88, 14.2][index], gravity_g: [.14, 1.12, .94, .08, 1.31, .22, null, .41][index], atmosphere: ["thin_carbon_dioxide", "none", "earth_like", "thin_ammonia", null, "none", null, "none"][index],
+	terraforming: index === 1 || index === 4 ? "terraformable" : "none", value_cr: [1_204_300, 2_870_000, 3_655_000, 1_020_000, 2_910_000, 1_050_000, 1_730_000, 1_100_000][index],
+	signals: [{ name: "biological", count: 1 + index % 5, ring: null }, ...index % 3 ? [{ name: "stratum", count: null, ring: null }, { name: "bacterium", count: null, ring: null }] : []],
+	claims: { observed_at: ago(index * 5 + 1) }, scanned_at: ago(index * 5 + 1), signals_at: ago(index * 5 + 1), genera_at: index % 3 ? ago(index * 5) : null,
+});
+const vein = (index: number) => ({
+	...bodyRow(index), class: "rocky", landable: true, farming: {
+		method: index === 3 ? null : { collect: "Crystalline Fragments", at: "geological sites" }, geological_sites: (["reported", "reported", "unknown", "none_reported"] as const)[index % 4], geological_signals: index % 4 < 2 ? 3 + index : null,
+		surface_percent: 4.4 - index * .5, pool_share_percent: index === 3 ? null : 38.5 - index * 4, competing_materials: index === 3 ? null : index % 2 ? [] : [{ name: "zinc", surface_percent: 5.8 }, { name: "tin", surface_percent: 1.6 }],
+		reasons: index % 4 < 2 ? [`${3 + index} geological signals reported.`, "Few other materials come from the same source."] : ["Nobody has reported a signal scan, so there may be no sites."],
+	},
+});
+const guide = { title: "A field guide to brain trees", url: "https://example.test/guide", published: "2025-03-14", game_version: "4.0" };
+const farming = {
+	ranking: "Bodies with reported geological signals come first, then those with the largest estimated share.",
+	method: { name: "Crystalline Fragments", found_at: "geological sites", rule: "Shoot the needle crystals and collect what falls.", caveats: ["The share is an estimate from the materials of the body."], sources: [guide] },
+	documented_farms: [{ evidence: "documented_farm", system_address: "7207301546734", distance_ly: 61.7, farm: {
+		material: "selenium", system: "Praxis 41", body: "Praxis 41 2 a", coordinates: [-12.6, 88.1], landmark: "a crater with a dark rim", headings: null, method: "Brain tree patch", also_drops: ["arsenic", "zinc"], reported_yield: "About 90 selenium in an hour", source: guide,
+	} }],
+};
+
+const center_context = { kind: "last_confirmed_commander", transport_gap: false, location: { system_name: "Velloran Reach", observation: { observed_at: ago(.12) } } };
+const limitations = ["Only stations that players visited while they shared their data are known.", "Prices change after every report."];
+
+/** The answer to a search, or undefined if it is not one. "Tea" is too much for the server, and nobody sells "Tritium". */
+export function answerSearch(pathname: string, body: Record<string, unknown>): { status: number; body: unknown } | undefined {
+	const search = pathname.match(/^\/v1\/dashboard\/search\/galaxy\/([a-z]+)$/)?.[1];
+	const filter = (body.filter ?? {}) as Record<string, any>;
+	const ok = (row: (index: number) => object, most = 8, rest: object = {}) => ({ status: 200, body: { rows: Array.from({ length: most }, (_, index) => row(index)), search_complete: true, searched_radius_ly: 100, center_context, limitations, ...rest } });
+	switch (search) {
+		case "terms": return { status: 200, body: { terms: ["Gold", "Palladium", "Silver", "Steel", "Tea", "Tritium"] } };
+		case "markets": return filter.commodity === "Tea" ? { status: 503, body: { error: "galaxy_query_busy" } } : filter.commodity === "Tritium" ? ok(market, 0) :
+			filter.commodity === "Steel" ? ok(market, 3, { search_complete: false, searched_radius_ly: 41.3 }) : ok(market);
+		case "stations": return ok(station);
+		case "systems": return filter.survey || filter.faction || filter.claim_faction ? ok(claim, 6) : ok(system);
+		case "bodies": return ok(bodyRow);
+		case "materials": return ok(vein, 6, farming);
+		default: return undefined;
+	}
+}
+
+const outdated = `(() => { const box = document.querySelector('[name="radius_ly"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, "40"); box.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+export const searchPages = [
+	{ name: "search", path: "/search" },
+	{ name: "search-buy", path: "/search?mode=commodities&commodity=Gold" },
+	{ name: "search-sell", path: "/search?mode=commodities&commodity=Gold&side=sell&quantity=720&min_pad=large&max_age_days=30" },
+	{ name: "search-edited", path: "/search?mode=commodities&commodity=Gold", act: outdated },
+	{ name: "search-partial", path: "/search?mode=commodities&commodity=Steel" },
+	{ name: "search-none", path: "/search?mode=commodities&commodity=Tritium" },
+	{ name: "search-failed", path: "/search?mode=commodities&commodity=Tea" },
+	{ name: "search-invalid", path: "/search?mode=commodities&commodity=Gold&radius_ly=-5&max_age_days=soon" },
+	{ name: "search-stations", path: "/search?mode=stations&services=Refuel,Repair" },
+	{ name: "search-systems", path: "/search?mode=systems&min_population=1" },
+	{ name: "search-colonies", path: "/search?mode=systems&survey=overview&colonizable=true&max_population=0&rocky=true&claim_faction=East+India+Company" },
+	{ name: "search-footfall", path: "/search?mode=exploration" },
+	{ name: "search-life", path: "/search?mode=exploration&kind=biology" },
+	{ name: "search-value", path: "/search?mode=exploration&kind=value" },
+	{ name: "search-farming", path: "/search?mode=farming" },
+];

@@ -4,6 +4,7 @@ import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtur
 import { buildPyramid, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
 import { answerPlace, placePages } from "./places";
+import { answerSearch, searchPages } from "./search";
 
 /** Who opens the page: an administrator, a normal user, nobody yet, or a server without accounts. */
 export type Persona = "admin" | "user" | "signed-out" | "open";
@@ -71,16 +72,6 @@ const people = { moving_to: null, people: [
 const collectors = { collectors: [{ id: "c1", name: "Gaming PC", approved_by: "Maren Holt", approved_at_unix: seconds(30), last_used_at_unix: seconds(.01), is_revoked: false,
 	commanders: [{ frontier_id: "F0000001", name: "Vesper Lane", commander: "vesper", is_accepted: true }] }] };
 
-const place = (index: number, ly: number) => ({ address: String(7207301546731n + BigInt(index)), name: ["Velloran Reach", "Osk Tarrin", "Hiluwa", "Praxis 41", "Nemora", "Tau Serrat"][index % 6], position_ly: [ly, 2, 3] });
-const market = (index: number) => ({
-	id: String(3_700_000_000 + index), name: ["Calloway Dock", "Merrin Hub", "Ostrava Gate", "Sable Terminal", "Pike's Rest", "Nyx Anchorage"][index % 6],
-	type: ["orbis", "coriolis", "outpost", "planetary_port", "ocellus", "fleet_carrier"][index % 6], system: place(index, 4.2 * index), distance_ly: 4.21 * (index + 1), arrival_ls: 180 + index * 733,
-	pads: { small: 4, medium: 6, large: index % 3 === 2 ? 0 : 8 }, largest_pad: index % 3 === 2 ? "medium" : "large",
-	updated_at: ago(index / 3), docked_at: ago(index / 2), market_at: ago(index / 2), modules_at: null, ships_at: null,
-	commodity: "Gold", buy_price: 9200 + index * 317, sell_price: 0, supply: 41_000 - index * 5200, demand: 0,
-});
-const center_context = { kind: "last_confirmed_commander", transport_gap: false, location: { system_name: system.name, observation: { observed_at: ago(.12) } } };
-
 const tables = ["system", "body", "station", "market_offer"].map((name, index) => ({
 	schema: "galaxy", name, total_bytes: 8.4e10 / (index + 1), table_bytes: 6e10 / (index + 1), index_bytes: 2.4e10 / (index + 1),
 	live_rows_estimate: 1.6e8 / (index + 1), dead_rows_estimate: Math.round(1.1e6 / (index + 1)), last_vacuum: null, last_autovacuum: ago(index), last_analyze: null, last_autoanalyze: ago(.4 * index), can_maintain: true,
@@ -133,7 +124,8 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
-	const place = answerPlace(pathname, searchParams, request.method === "POST" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {});
+	const body = request.method === "POST" ? await request.clone().json().catch(() => ({})) as Record<string, unknown> : {};
+	const place = answerPlace(pathname, searchParams, body) ?? answerSearch(pathname, body);
 	if (place) return reply(place.body, place.status);
 	if (pathname.startsWith("/v1/dashboard/commander/")) {
 		const view = commander[pathname.slice("/v1/dashboard/commander/".length)];
@@ -153,9 +145,6 @@ export async function answer(request: Request, persona: Persona, commanders: num
 		const feed = feeds[pathname.slice("/v1/dashboard/galaxy/".length) as keyof typeof feeds];
 		return feed && reply(feed);
 	}
-	if (pathname === "/v1/dashboard/search/galaxy/terms") return reply({ terms: ["Gold", "Palladium", "Silver"] });
-	if (pathname === "/v1/dashboard/search/galaxy/markets") return reply({ rows: Array.from({ length: 6 }, (_, index) => market(index)), search_complete: true, searched_radius_ly: 40, center_context });
-	if (pathname.startsWith("/v1/dashboard/search/")) return reply({ rows: [], search_complete: true, searched_radius_ly: 40, center_context });
 	if (pathname === "/v1/dashboard/database") return reply({
 		status: "available", sampled_at_unix: seconds(0), tables, indexes: [],
 		database: { name: "example", size_bytes: 1.9e11, maintenance_user: "maintainer", connections: 9, cache_hit_ratio: .984, deadlocks: 0 },
@@ -171,15 +160,18 @@ export async function answer(request: Request, persona: Persona, commanders: num
 	}), { headers: { "content-type": "text/event-stream" } });
 }
 
-export interface Page { name: string; path: string; as?: Persona; commanders?: number }
+export interface Page {
+	name: string; path: string; as?: Persona; commanders?: number;
+	/** A script that does something on the page before the screenshot. */
+	act?: string;
+}
 
 /** Every page, and the states that look different. */
 export const pages: Page[] = [
 	{ name: "components", path: "/components" },
 	{ name: "galaxy", path: "/explorer" },
 	{ name: "galaxy-system", path: `/explorer?system=${system.address}` },
-	{ name: "search", path: "/search" },
-	{ name: "search-results", path: "/search?mode=commodities&commodity=Gold" },
+	...searchPages,
 	...placePages,
 	{ name: "commander", path: "/commander" },
 	{ name: "commander-user", path: "/commander", as: "user", commanders: 2 },

@@ -15,7 +15,9 @@ import { bundle } from "../src/bundle";
 import { secured } from "../src/http";
 import { answer, pages, type Page, type Persona } from "./fixtures";
 
-const widths = [390, 768, 1440];
+/** `--width=390` takes only those, for a quick look. */
+const only = process.argv.filter(argument => argument.startsWith("--width=")).map(argument => Number(argument.slice(8)));
+const widths = [390, 768, 1440].filter(width => !only.length || only.includes(width));
 const heights: Record<number, number> = { 390: 844, 768: 1024, 1440: 900 };
 /** Pages that are longer are cut off. */
 const longest = 8000;
@@ -128,6 +130,10 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 9000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
+		if (page.act) {
+			await evaluate(page.act);
+			await evaluate("new Promise(done => setTimeout(done, 300))");
+		}
 		const [wide, height] = await evaluate(`[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`);
 		if (wide > width) {
 			const widest = await evaluate(`[...document.querySelectorAll("main *, header *")].filter(element => element.getBoundingClientRect().right > ${width} + 1

@@ -97,6 +97,8 @@ export function dashboardRouter(history?: RouterHistory) {
 			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${sections[0].id}`),
 			...movedSections.map(id => moved(`/${id}`, `/backend/${id}`)),
 		]),
+		// Going back returns to the row that somebody opened. Without the browser's own history there is nothing to go back in.
+		scrollRestoration: history === undefined,
 		parseSearch: value => {
 			const raw = new URLSearchParams(value);
 			const parsed: Record<string, unknown> = defaultParseSearch(value);

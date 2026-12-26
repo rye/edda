@@ -1,144 +1,34 @@
 // Search modes. Each declares its fields, its request and its columns; the
-// form, URL state, results table and error handling are shared.
-import { Link } from "@tanstack/react-router";
+// form, URL state, results and error handling are shared.
 import type { ReactNode } from "react";
 import { biology, kindFilters, reportedAt, type BodyKind, type FoundBody } from "./bodies";
 import type { SearchRequest } from "./search-api";
-import type { Field, FieldSet, Values } from "./search-fields";
-import { observedTime } from "./ui/time";
+import { bodyColumns, farmingColumns, marketColumns, pocket, sortRows, stationColumns, systemColumns, type Column, type Farming, type PadSize, type Position, type Presence, type Row, type Sort, type Survey } from "./search-columns";
+import type { Draft, Field, FieldSet, Values } from "./search-fields";
+import { colonyPresets, commodityPresets, stationPresets, type Preset } from "./search-presets";
+import { serviceLook } from "./places/names";
+import { Panel, SystemName, type IconName } from "./ui";
 import { words } from "./words";
-
-export type Position = readonly [x: number, y: number, z: number];
-type PadSize = "small" | "medium" | "large";
-
-interface Presence {
-	name: string;
-	influence_percent: number | null;
-	state: string | null;
-	active_states: string[] | null;
-	pending_states: string[] | null;
-}
-
-interface Neighbor {
-	controlling_faction?: string | null;
-	claim_station?: {
-		id: string;
-		name: string | null;
-		faction: string | null;
-		largest_pad: PadSize | null;
-		arrival_ls: number | null;
-		docked_at: string | null;
-	};
-	name: string | null;
-	address: string;
-	distance_ly: number;
-	factions_at: string | null;
-	power_at: string | null;
-	power_state: string | null;
-	power: string | null;
-}
-
-interface Survey {
-	rocky: number;
-	nearest_rocky: string | null;
-	nearest_rocky_ls: number | null;
-	classified: number;
-	high_metal_content: number;
-	unmapped: number;
-	unknown_claims: number;
-	footfalls: number;
-	footfalls_within_30_ly: number;
-	systems_within_30_ly: number;
-	value_cr: number | null;
-	oldest_claim: string | null;
-}
-
-/** One result, as any search reports it. Absent and null fields are unknown. */
-export interface Row {
-	presence?: Presence;
-	factions_at?: string | null;
-	controlling_faction?: string | null;
-	power_state?: string | null;
-	power_at?: string | null;
-	powers?: string[] | null;
-	survey?: Survey;
-	departure?: Neighbor;
-	support?: Neighbor;
-	system_address: string;
-	system_name?: string | null;
-	coords?: readonly (number | null)[];
-	distance_ly?: number | null;
-	market_id?: string;
-	station_name?: string | null;
-	station_type?: string | null;
-	largest_pad?: PadSize | null;
-	/** Nobody reported the pads, but every station of the type has this one. */
-	pad_inferred?: boolean;
-	distance_to_arrival_ls?: number | null;
-	buy_price?: number | null;
-	sell_price?: number | null;
-	supply?: number | null;
-	demand?: number | null;
-	star_class?: string | null;
-	body_count?: number | null;
-	population?: number | null;
-	allegiance?: string | null;
-	body_id?: string;
-	body_name?: string | null;
-	sub_type?: string | null;
-	landable?: boolean | null;
-	terraforming?: string | null;
-	value_cr?: number | null;
-	biological_count?: number | null;
-	/** Genera that a surface scan reported. */
-	genera?: readonly string[];
-	gravity_g?: number | null;
-	atmosphere?: string | null;
-	/** Source time of the observation the search relies on. */
-	observed?: string | null;
-	/** Source times of the services, the outfitting and the shipyard. */
-	docked_at?: string | null;
-	modules_at?: string | null;
-	ships_at?: string | null;
-	/** How a body would be farmed for a material (Material farming). */
-	farming?: Farming;
-	signals_at?: string | null;
-}
-
-/** What the `materials` search with `farming` says about one catalog candidate. */
-export interface Farming {
-	method: { collect: string; at: string } | null;
-	geological_sites: "reported" | "unknown" | "none_reported";
-	geological_signals: number | null;
-	surface_percent: number | null;
-	pool_share_percent: number | null;
-	competing_materials: readonly { name: string; surface_percent: number }[] | null;
-	reasons: readonly string[];
-}
-
-export interface Column {
-	key: string;
-	label: string;
-	numeric?: boolean;
-	/** Sorts by this value. Null is unknown and always sorts last. */
-	value: (row: Row) => string | number | null;
-	/** Shows this instead of the value. */
-	cell?: (row: Row) => ReactNode;
-	/** The first click sorts from the highest value. */
-	highestFirst?: boolean;
-}
-
-export interface Sort { column: string; descending: boolean }
 
 export interface Mode extends FieldSet {
 	label: string;
+	icon: IconName;
+	/** What the search is for, in one sentence. */
+	about: string;
+	/** Shortcuts that fill the form. */
+	presets?: { label: string; items: readonly Preset[] };
+	/** Advice for what the form asks for. */
+	advice?: (draft: Draft) => string | undefined;
 	/** Singular and plural of a result. */
 	noun: readonly [string, string];
 	request: (values: Values, center?: Position) => SearchRequest;
 	rows: (payload: unknown, values: Values) => Row[];
 	/** The most rows the request can return. */
 	limit: (values: Values) => number;
-	columns: (values: Values) => readonly Column[];
+	/** With the rows, the best of them can be marked. */
+	columns: (values: Values, rows?: readonly Row[]) => readonly Column[];
+	/** Too many facts for a table. */
+	cards?: (values: Values) => boolean;
 	/** The order the API returns, in words and as a column when one matches it. */
 	order: (values: Values) => { text: string; sort?: Sort };
 	/** What to try when nothing matches. */
@@ -181,67 +71,18 @@ export const atmospheres = [
 ] as const;
 
 // Fields shared by modes. Switching modes keeps the values of the ones both declare.
-const radius: Field = { key: "radius_ly", label: "Radius (ly)", kind: "number", min: 0, max: 100_000, initial: "100" };
-const limit: Field = { key: "limit", label: "Show up to", kind: "choice", initial: "20", options: [["20", "20 results"], ["50", "50 results"], ["100", "100 results"]] };
+const radius: Field = { key: "radius_ly", label: "Radius (ly)", main: true, kind: "number", min: 0, max: 100_000, initial: "100" };
+const limit: Field = { key: "limit", label: "Results to show", kind: "choice", initial: "20", options: [["20", "20"], ["50", "50"], ["100", "100"]] };
 const minPad: Field = {
-	key: "min_pad", label: "Minimum pad", kind: "choice", initial: "",
+	key: "min_pad", label: "Smallest pad that will do", kind: "choice", initial: "",
 	options: [["", "Any"], ["small", "Small"], ["medium", "Medium"], ["large", "Large"]],
 };
-const maxArrival: Field = { key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out stations with an unknown distance." };
-const maxAge: Field = { key: "max_age_days", label: "Max age (days)", kind: "number", min: 0, max: 36_500, initial: "" };
+const maxArrival: Field = { key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out stations with an unknown distance." };
+const maxAge: Field = { key: "max_age_days", label: "Oldest report (days)", kind: "number", min: 0, max: 36_500, initial: "" };
 const carriers = (initial: "true" | "false"): Field => ({ key: "include_carriers", label: "Include carriers", kind: "toggle", initial });
 /** The API takes whole numbers of 32 bits. */
 const most = 2_147_483_647;
 const buying = (draft: Readonly<Record<string, string>>) => draft.side !== "sell";
-
-const padRank: Record<PadSize, number> = { small: 1, medium: 2, large: 3 };
-
-/** A source clock ahead of this one by more than clock skew says nothing about age. */
-function pastTime(observed: string | null | undefined, now = Date.now()) {
-	const timestamp = observedTime(observed);
-	return timestamp === undefined || timestamp > now + 300_000 ? undefined : timestamp;
-}
-
-export function ageText(observed: string | null | undefined, now = Date.now()) {
-	const timestamp = pastTime(observed, now);
-	if (timestamp === undefined) return undefined;
-	const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
-	const [count, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 2880 ? [Math.floor(minutes / 60), "hour"] : [Math.floor(minutes / 1440), "day"];
-	return count === 0 ? "Just now" : `${count.toLocaleString("en-US")} ${unit}${count === 1 ? "" : "s"} ago`;
-}
-
-const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
-const decimal = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 1 });
-
-// The view adds links to every system cell.
-const system: Column = { key: "system", label: "System", value: row => row.system_name ?? null };
-const station: Column = {
-	key: "station", label: "Station", value: row => row.station_name ?? null,
-	cell: row => <>{row.station_name ?? "Unknown"}{row.station_type && <small>{row.station_type}</small>}</>,
-};
-const distance: Column = { key: "distance", label: "Distance (ly)", numeric: true, value: row => finite(row.distance_ly), cell: row => row.distance_ly != null && decimal(row.distance_ly) };
-const pad: Column = {
-	key: "pad", label: "Largest pad", highestFirst: true, value: row => row.largest_pad ? padRank[row.largest_pad] : null,
-	cell: row => row.largest_pad && <>{words(row.largest_pad)}{row.pad_inferred && <small>Inferred</small>}</>,
-};
-const arrival: Column = {
-	key: "arrival", label: "Arrival (ls)", numeric: true, value: row => finite(row.distance_to_arrival_ls),
-	cell: row => row.distance_to_arrival_ls != null && decimal(row.distance_to_arrival_ls),
-};
-const seen = (key: string, label: string, time: (row: Row) => string | null | undefined): Column => ({
-	key, label,
-	// Sort by age, so ascending means newest first.
-	value: row => { const timestamp = pastTime(time(row)); return timestamp === undefined ? null : -timestamp; },
-	cell: row => {
-		const timestamp = pastTime(time(row));
-		if (timestamp === undefined) return undefined;
-		const iso = new Date(timestamp).toISOString();
-		return <time dateTime={iso} title={`${iso.slice(0, 16).replace("T", " ")} UTC`}>{ageText(iso)}</time>;
-	},
-});
-const observed = seen("observed", "Observed", row => row.observed);
-const amount = (key: string, label: string, value: (row: Row) => unknown, highestFirst = true): Column =>
-	({ key, label, numeric: true, highestFirst, value: row => finite(value(row)) });
 
 const nearest = { text: "Nearest first.", sort: { column: "distance", descending: false } };
 const rowsOf = <Raw,>(payload: unknown, row: (raw: Raw) => Row, list = "results") => {
@@ -276,7 +117,7 @@ const stationRows = (payload: unknown, time: "market_at" | "updated_at") => rows
 	coords: system?.position_ly,
 	market_id: found.id,
 	station_name: found.name,
-	station_type: found.type && words(found.type),
+	station_type: found.type,
 	pad_inferred: pads.large === null,
 	distance_to_arrival_ls: found.arrival_ls,
 	observed: found[time],
@@ -310,23 +151,15 @@ const nearRequest = (search: string, { radius_ly, limit }: Values, center: Posit
 	body: { radius_ly, limit: Number(limit), ...(center && { center }), filter },
 });
 
-/** Sorts a copy. Ties keep the API's order and unknown values stay last both ways. */
-export function sortRows(rows: readonly Row[], { value }: Column, descending: boolean) {
-	const compare = new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare;
-	return rows.map(row => ({ row, key: value(row) })).sort((a, b) => {
-		if (a.key === null || b.key === null) return Number(a.key === null) - Number(b.key === null);
-		const order = typeof a.key === "number" && typeof b.key === "number" ? a.key - b.key : compare(String(a.key), String(b.key));
-		return descending ? -order : order;
-	}).map(({ row }) => row);
-}
-
 const orders = [["distance", "Nearest first"], ["price", "Best price first"]] as const;
 
 const commodities: Mode = {
-	id: "commodities", label: "Commodities", near: true, noun: ["market", "markets"],
+	id: "commodities", label: "Commodities", icon: "store", near: true, noun: ["market", "markets"],
+	about: "Find where to buy or sell a commodity.",
+	presets: { label: "Often looked for", items: commodityPresets },
 	fields: [
-		{ key: "commodity", label: "Commodity", hint: "The full name, for example Gold.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "commodity", required: true, initial: "" },
-		{ key: "side", label: "I want to", kind: "choice", initial: "buy", options: [["buy", "Buy"], ["sell", "Sell"]] },
+		{ key: "side", label: "I want to", main: true, kind: "choice", initial: "buy", options: [["buy", "Buy"], ["sell", "Sell"]] },
+		{ key: "commodity", label: "Commodity", hint: "The full name, for example Gold.", main: true, kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "commodity", required: true, initial: "" },
 		{ key: "min_stock", label: "Minimum stock", kind: "number", min: 0, max: most, integer: true, initial: "1", active: buying },
 		{ key: "min_demand", label: "Minimum demand", kind: "number", min: 0, max: most, integer: true, initial: "1", active: draft => !buying(draft) },
 		{ key: "quantity", label: "Units to sell", hint: "Shows whether demand covers your cargo.", kind: "number", min: 0, integer: true, initial: "", active: draft => !buying(draft) },
@@ -344,25 +177,18 @@ const commodities: Mode = {
 	}),
 	rows: payload => stationRows(payload, "market_at"),
 	limit: values => Number(values.limit),
-	columns: values => values.side === "sell" ? [
-		station, system, distance, amount("price", "Sell price (Cr)", row => row.sell_price), amount("demand", "Demand", row => row.demand),
-		...(values.quantity === undefined ? [] : [{
-			key: "covers", label: "Covers cargo", value: row => row.demand == null ? null : row.demand >= Number(values.quantity) ? "Yes" : "No",
-		} satisfies Column]),
-		pad, arrival, observed,
-	] : [
-		station, system, distance, amount("price", "Buy price (Cr)", row => row.buy_price, false),
-		amount("stock", "Stock", row => row.supply), pad, arrival, observed,
-	],
+	columns: marketColumns,
 	order: ({ side, buy_order, sell_order }) => (buy_order ?? sell_order) !== "price" ? nearest :
 		{ text: side === "sell" ? "Highest price first." : "Lowest price first.", sort: { column: "price", descending: side === "sell" } },
 	widen: "Try a larger radius and looser limits.",
 };
 
 const stations: Mode = {
-	id: "stations", label: "Stations", near: true, noun: ["station", "stations"],
+	id: "stations", label: "Stations", icon: "warehouse", near: true, noun: ["station", "stations"],
+	about: "Find a station by what it offers.",
+	presets: { label: "Shortcuts", items: stationPresets },
 	fields: [
-		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", kind: "many", options: stationServices, initial: "" },
+		{ key: "services", label: "Services", hint: "A station must offer every service you choose.", main: true, kind: "many", options: stationServices, look: serviceLook, initial: "" },
 		{ key: "module", label: "Sells module", hint: "Part of the name, for example Frame Shift Drive.", kind: "text", maxBytes: 128, pattern: /[a-z\d]/i, suggest: "module", initial: "" },
 		{ key: "module_class", label: "Module class", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...Array.from({ length: 9 }, (_, size) => [String(size), String(size)] as const)] },
 		{ key: "module_rating", label: "Module rating", kind: "choice", initial: "", active: draft => draft.module !== "", options: [["", "Any"], ...[..."ABCDEFGHI"].map(rating => [rating, rating] as const)] },
@@ -384,73 +210,23 @@ const stations: Mode = {
 	}),
 	rows: payload => stationRows(payload, "updated_at"),
 	limit: values => Number(values.limit),
-	// Each list has its own clock, and what was searched for decides which ones count.
-	columns: ({ services, module, ship }) => [
-		station, system, distance, pad, arrival,
-		...(services === undefined ? [] : [seen("docked", "Services seen", row => row.docked_at)]),
-		...(module === undefined ? [] : [seen("outfitting", "Outfitting seen", row => row.modules_at)]),
-		...(ship === undefined ? [] : [seen("shipyard", "Shipyard seen", row => row.ships_at)]),
-		...((services ?? module ?? ship) === undefined ? [observed] : []),
-	],
+	columns: stationColumns,
 	order: () => nearest,
 	widen: "Try a larger radius or looser limits.",
 };
 
-const pocket = amount("pocket", "Leads within 30 ly", row => row.survey?.footfalls_within_30_ly);
-const departureColumns: Column[] = [
-	{ key: "departure", label: "Depart from", value: row => row.departure?.name ?? row.departure?.address ?? null },
-	{ ...amount("leg", "Leg (ly)", row => row.departure?.distance_ly, false), cell: row => row.departure?.distance_ly.toFixed(2) },
-	{ key: "origin_owner", label: "System controller", value: row => row.departure?.controlling_faction ?? null },
-	seen("control", "Faction reported", row => row.departure?.factions_at),
-	{ key: "power", label: "Departure power", value: row => row.departure?.power ? words(row.departure.power) : null },
-	seen("power_age", "Power reported", row => row.departure?.power_at),
-];
-const claimColumns: Column[] = [
-	{ key: "claim_port", label: "Claim at", value: row => row.departure?.claim_station?.name ?? row.departure?.claim_station?.id ?? null },
-	{ key: "claim_owner", label: "Station owner", value: row => row.departure?.claim_station?.faction ?? null },
-	{ key: "claim_pad", label: "Largest pad", value: row => row.departure?.claim_station?.largest_pad ?? null },
-	amount("claim_arrival", "Station (ls)", row => row.departure?.claim_station?.arrival_ls, false),
-	seen("claim_age", "Contact reported", row => row.departure?.claim_station?.docked_at),
-];
-const controller: Column = { key: "target_owner", label: "Local faction", value: row => row.controlling_faction ?? null };
-const influenceColumns: Column[] = [
-	amount("influence", "Influence (%)", row => row.presence?.influence_percent),
-	{ key: "active", label: "Faction state", value: row => row.presence?.active_states?.map(words).join(", ") ||
-		(row.presence?.state ? words(row.presence.state) : null) },
-	{ key: "pending", label: "Pending", value: row => row.presence?.pending_states?.map(words).join(", ") || null },
-	seen("local_age", "Faction report", row => row.factions_at),
-];
-const powerColumns: Column[] = [
-	{ key: "state", label: "Target power state", value: row => row.power_state ? words(row.power_state) : null },
-	{ key: "powers", label: "Powers reported", value: row => row.powers?.map(p => words(p)).join(", ") || null },
-	seen("target_power_age", "Target power report", row => row.power_at),
-];
-const supportColumns: Column[] = [
-	{ key: "support", label: "Powerplay support", value: row => row.support?.name ?? row.support?.address ?? null,
-		cell: row => row.support && <>{row.support.name ?? row.support.address}<small>{words(row.support.power_state ?? "")} · {row.support.distance_ly.toFixed(2)} ly</small></> },
-	seen("support_age", "Support reported", row => row.support?.power_at),
-];
-const surveyColumns = [
-	pocket,
-	amount("neighbors", "Systems within 30 ly", row => row.survey?.systems_within_30_ly),
-	amount("leads", "Local leads", row => row.survey?.footfalls),
-	amount("unmapped", "Unmapped", row => row.survey?.unmapped),
-	amount("rocky", "Landable rocky", row => row.survey?.rocky),
-	{ key: "rocky_body", label: "Nearest rocky world", value: row => row.survey?.nearest_rocky ?? null } satisfies Column,
-	amount("rocky_ls", "Rocky world (ls)", row => row.survey?.nearest_rocky_ls),
-	amount("hmc", "High metal content", row => row.survey?.high_metal_content),
-	amount("value", "Est. scan + map (Cr)", row => row.survey?.value_cr),
-	amount("classified", "Classified", row => row.survey?.classified),
-	amount("bodies", "Bodies", row => row.body_count),
-	amount("unknown", "Unknown claims", row => row.survey?.unknown_claims, false),
-	seen("claim", "Oldest claim report", row => row.survey?.oldest_claim),
-];
-
 const systems: Mode = {
-	id: "systems", label: "Systems", near: true, noun: ["system", "systems"],
+	id: "systems", label: "Systems", icon: "orbit", near: true, noun: ["system", "systems"],
+	about: "Find systems by name, faction, power or what is left to explore.",
+	presets: { label: "Fill in", items: colonyPresets },
+	advice: ({ colonizable, survey, rocky }) => colonizable === "true" && survey && rocky === "true" ? "Before claiming, check for an orbital site for a Dodec or another T2/T3 port with outfitting. " +
+		"On the rocky world, look for a Civilian surface port site and room for a Refinery Hub. Keep Refinery in the port’s top two economies for CMM Composite and steel. " +
+		"Eddington can’t verify free sites, production or Powerplay acquisition." : undefined,
+	cards: values => systemColumns(values).length > 8,
 	fields: [
+		{ key: "q", label: "Name starts with", main: true, kind: "text", maxBytes: 256, initial: "" },
 		{
-			key: "survey", label: "Exploration", kind: "choice", initial: "",
+			key: "survey", label: "Exploration", main: true, kind: "choice", initial: "",
 			options: [["", "Any activity"], ["overview", "Survey including unknown footfalls"], ["footfall", "First-footfall pockets"], ["scanned_only", "Scanned only"], ["no_activity_reported", "No maps or footfalls reported (includes gaps)"]],
 			hint: "Scanned only requires a full body count and explicit reports. Pockets can include mapped worlds.",
 		},
@@ -475,7 +251,6 @@ const systems: Mode = {
 		{ key: "rocky", label: "Require a landable rocky world", kind: "toggle", initial: "false", active: draft => draft.survey !== "",
 			hint: "Check surface sites for a Refinery market and orbital sites for a primary port in game. Production and outfitting depend on the build." },
 		{ key: "metal", label: "Require a high metal content world", kind: "toggle", initial: "false", active: draft => draft.survey !== "" },
-		{ key: "q", label: "Name starts with", kind: "text", maxBytes: 256, initial: "" },
 		{ key: "min_population", label: "Minimum population", kind: "number", min: 0, integer: true, initial: "" },
 		{
 			key: "max_population", label: "Maximum population", hint: "0 finds systems observed to have no population.", kind: "number", min: 0, integer: true, initial: "",
@@ -488,10 +263,10 @@ const systems: Mode = {
 		},
 		{ key: "min_age_days", label: "Not seen for (days)", kind: "number", min: 0, max: 36_500, initial: "" },
 		{
-			key: "max_age_days", label: "Max age (days)", kind: "number", min: 0, max: 36_500, initial: "",
+			key: "max_age_days", label: "Oldest report (days)", kind: "number", min: 0, max: 36_500, initial: "",
 			notBelow: { key: "min_age_days", problem: "Enter at least the days it has not been seen." },
 		},
-		{ key: "radius_ly", label: "Radius (ly)", hint: "Blank means 100 ly, or no limit with a name.", kind: "number", min: 0, max: 100_000, initial: "" },
+		{ key: "radius_ly", label: "Radius (ly)", main: true, hint: "Blank means 100 ly, or no limit with a name.", kind: "number", min: 0, max: 100_000, initial: "" },
 		limit,
 		{ key: "star_classes", label: "Main star class", hint: "Any class you choose matches.", kind: "many", options: starClasses, initial: "" },
 		{ key: "allegiances", label: "Allegiance", hint: "Any allegiance you choose matches.", kind: "many", options: allegiances, initial: "" },
@@ -518,21 +293,7 @@ const systems: Mode = {
 		return values.survey === "footfall" ? sortRows(rows, pocket, true) : rows;
 	},
 	limit: values => Number(values.limit),
-	columns: values => [
-		system, distance,
-		...(values.claim_faction || values.claim_allegiance ? claimColumns : []),
-		...(values.departure_faction || values.departure_power || values.claim_faction || values.claim_allegiance ? departureColumns : []),
-		...(values.faction || values.power_states ? [controller] : []),
-		...(values.faction ? influenceColumns : []),
-		...(values.power_states ? powerColumns : []),
-		...(values.acquisition_power ? supportColumns : []),
-		...(values.survey ? surveyColumns : [
-			{ key: "star", label: "Main star", value: row => row.star_class ? words(row.star_class) : null },
-			amount("bodies", "Bodies", row => row.body_count), amount("population", "Population", row => row.population),
-			{ key: "allegiance", label: "Allegiance", value: row => row.allegiance ? words(row.allegiance) : null },
-			observed,
-		] satisfies Column[]),
-	],
+	columns: systemColumns,
 	order: values => values.survey ? {
 		sort: values.survey === "footfall" ? { column: "pocket", descending: true } : nearest.sort,
 		text: (values.survey === "footfall" ? "Most leads first among the nearest matches. " : "Nearest first. ") +
@@ -543,17 +304,6 @@ const systems: Mode = {
 
 const kind = (wanted: string) => (draft: Readonly<Record<string, string>>) => draft.kind === wanted;
 const anyOf = (names: readonly string[]) => [["", "Any"], ...names.map(name => [name, words(name)] as const)] as const;
-
-const body: Column = {
-	key: "body", label: "Body", value: row => row.body_name ?? (row.body_id === undefined ? null : `Body ${row.body_id}`),
-	cell: row => <>{row.body_name ?? `Body ${row.body_id}`}{row.sub_type && <small>{row.sub_type}</small>}</>,
-};
-const landable: Column = { key: "landable", label: "Landable", value: row => row.landable == null ? null : row.landable ? "Yes" : "No" };
-const mapped = amount("value", "Mapped value (Cr)", row => row.value_cr);
-const genusColumn: Column = {
-	key: "genera", label: "Genera",
-	value: row => row.genera?.map(words).join(", ") || "Not reported yet",
-};
 
 /** Genera and their number are separate facts, so each is a filter of its own. */
 const biologyFilter = ({ genus, include_unconfirmed, min_bio_count }: Values) => [
@@ -571,7 +321,7 @@ function bodyRow(found: FoundBody, kind: BodyKind): Row {
 		distance_ly: found.distance_ly,
 		body_id: String(found.body_id),
 		body_name: found.name,
-		sub_type: found.class && words(found.class),
+		sub_type: found.class,
 		landable: found.landable,
 		distance_to_arrival_ls: found.arrival_ls,
 		terraforming: found.terraforming && words(found.terraforming),
@@ -585,13 +335,14 @@ function bodyRow(found: FoundBody, kind: BodyKind): Row {
 }
 
 const exploration: Mode = {
-	id: "exploration", label: "Exploration", near: true, noun: ["body", "bodies"],
+	id: "exploration", label: "Exploration", icon: "telescope", near: true, noun: ["body", "bodies"],
+	about: "Find bodies to be the first on, to scan, or to look for life on.",
 	fields: [
 		{
-			key: "kind", label: "Look for", kind: "choice", initial: "first_footfall",
-			options: [["first_footfall", "No footfall reported"], ["value", "High scan value"], ["biology", "Biological signals"]],
+			key: "kind", label: "Look for", main: true, kind: "choice", initial: "first_footfall",
+			options: [["first_footfall", "No footfall reported", "flag"], ["value", "High scan value", "coins"], ["biology", "Biological signals", "dna"]],
 		},
-		{ key: "genus", label: "Genus", kind: "choice", options: anyOf(genera), initial: "", active: kind("biology") },
+		{ key: "genus", label: "Genus", main: true, kind: "choice", options: anyOf(genera), initial: "", active: kind("biology") },
 		{
 			key: "include_unconfirmed", label: "Include unconfirmed", hint: "Adds bodies with biological signals whose genera are not reported yet.",
 			kind: "toggle", initial: "false", active: draft => draft.kind === "biology" && draft.genus !== "",
@@ -608,7 +359,7 @@ const exploration: Mode = {
 			key: "landable_only", label: "Landable only", hint: "Leaves out bodies not known to be landable.", kind: "toggle", initial: "false",
 			active: draft => draft.kind !== "first_footfall",
 		},
-		{ key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
+		{ key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
 		maxAge, radius, limit,
 	],
 	request: (values, center) => nearRequest("bodies", values, center, {
@@ -624,16 +375,7 @@ const exploration: Mode = {
 	}),
 	rows: (payload, values) => rowsOf<FoundBody>(payload, found => bodyRow(found, values.kind as BodyKind), "rows"),
 	limit: values => Number(values.limit),
-	columns: values => [
-		body, system, distance, arrival,
-		...(values.kind === "value" ? [mapped, { key: "terraform", label: "Terraforming", value: row => row.terraforming || null } satisfies Column, landable] : []),
-		...(values.kind === "biology" ? [
-			genusColumn, amount("signals", "Biological signals", row => row.biological_count),
-			{ ...amount("gravity", "Gravity (g)", row => row.gravity_g, false), cell: row => row.gravity_g?.toLocaleString("en-US", { maximumFractionDigits: 2 }) } satisfies Column,
-			{ key: "atmosphere", label: "Atmosphere", value: row => row.atmosphere || null } satisfies Column, landable,
-		] : []),
-		observed,
-	],
+	columns: bodyColumns,
 	order: values => values.sort === "value" ? { text: "Highest value first.", sort: { column: "value", descending: true } } :
 		values.kind === "first_footfall" ? { ...nearest, text: "Nearest first. A public scan reported no footfall at the time shown; someone may have landed since." } : nearest,
 	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",
@@ -645,36 +387,6 @@ export const rawMaterials = [
 	"nickel", "niobium", "phosphorus", "polonium", "ruthenium", "selenium", "sulfur", "technetium", "tellurium", "tin",
 	"tungsten", "vanadium", "yttrium", "zinc", "zirconium",
 ] as const;
-
-const percent = (value: number | null | undefined) => value == null ? null : `${value.toLocaleString("en-US", { maximumFractionDigits: 1 })}%`;
-const geologyRank = { reported: 0, unknown: 1, none_reported: 2 } as const;
-const geologyText = { reported: "Reported", unknown: "No signal scan", none_reported: "None reported" } as const;
-
-const farmingColumns: readonly Column[] = [
-	{
-		key: "method", label: "Collect", value: row => row.farming?.method?.collect ?? null,
-		cell: row => row.farming?.method && <>{row.farming.method.collect}<small>at {row.farming.method.at}</small></>,
-	},
-	{
-		key: "geology", label: "Geological sites", value: row => row.farming ? geologyRank[row.farming.geological_sites] : null,
-		cell: row => row.farming && <>{geologyText[row.farming.geological_sites]}
-			{row.farming.geological_sites === "reported" && row.farming.geological_signals != null && <small>{row.farming.geological_signals} signals</small>}</>,
-	},
-	{
-		...amount("share", "Estimated pool share", row => row.farming?.pool_share_percent),
-		cell: row => percent(row.farming?.pool_share_percent),
-	},
-	{
-		key: "competing", label: "Competing materials",
-		value: row => row.farming?.competing_materials ? row.farming.competing_materials.map(other => words(other.name)).join(", ") || "None" : null,
-	},
-	{ ...amount("surface", "Surface share", row => row.farming?.surface_percent), cell: row => percent(row.farming?.surface_percent) },
-	{ ...amount("gravity", "Gravity (g)", row => row.gravity_g, false), cell: row => row.gravity_g?.toLocaleString("en-US", { maximumFractionDigits: 2 }) },
-	{
-		key: "reasons", label: "Why this place", value: row => row.farming?.reasons.join(" ") || null,
-		cell: row => <ul className="search-reasons">{row.farming?.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>,
-	},
-];
 
 interface Source { title: string; url: string; published: string; game_version: string | null }
 interface Farm {
@@ -697,16 +409,15 @@ const sourceText = (source: Source) => <><a href={source.url} rel="noreferrer no
 function FarmingNotes({ payload }: { payload: unknown }) {
 	const { ranking, method, documented_farms: farms = [], farm_lookup_complete } = (payload ?? {}) as FarmingAnswer;
 	return <>
-		<section className="panel search-farms" aria-label="Documented farms">
-			<h2>Documented farms</h2>
+		<Panel className="search-farms" title="Documented farms">
 			<p>Places that players reported, with their sources. Eddington has not checked them, and a report does not
 				guarantee the same yield today.</p>
 			{farm_lookup_complete === false && <p>Farm lookup timed out. Some reports may be missing.</p>}
 			{farms.length === 0 && farm_lookup_complete !== false && <p>No documented farm of this material within the radius.</p>}
 			{farms.length > 0 && <ul>{farms.map(({ farm, distance_ly, system_address }) => <li key={farm.body}>
 				<strong>{farm.body}</strong>{" "}
-				{system_address ? <Link to="/explorer" search={{ system: system_address }}>{farm.system}</Link> : farm.system}
-				{" · "}{distance_ly == null ? "Not in Eddington’s catalog, so its distance is unknown" : `${decimal(distance_ly)} ly`}
+				<SystemName name={farm.system} address={system_address} />
+				{" · "}{distance_ly == null ? "Not in Eddington’s catalog, so its distance is unknown" : `${distance_ly.toLocaleString("en-US", { maximumFractionDigits: 1 })} ly`}
 				<br />{farm.method}
 				{farm.coordinates && ` at ${farm.coordinates[0]}, ${farm.coordinates[1]}`}
 				{farm.landmark && `, near the landmark ${farm.landmark}`}
@@ -715,9 +426,8 @@ function FarmingNotes({ payload }: { payload: unknown }) {
 				{farm.reported_yield && <>. Reported: {farm.reported_yield}</>}
 				<br /><small>Source: {sourceText(farm.source)}</small>
 			</li>)}</ul>}
-		</section>
-		<section className="panel search-farms" aria-label="How candidates are ranked">
-			<h2>Catalog candidates</h2>
+		</Panel>
+		<Panel className="search-farms" title="How these are ranked">
 			<p>Landable bodies whose public scans report the material. {ranking}</p>
 			{method ? <>
 				<p>{method.name} at {method.found_at}. {method.rule}</p>
@@ -725,19 +435,21 @@ function FarmingNotes({ payload }: { payload: unknown }) {
 				<p><small>Sources: {method.sources.map((source, index) => <span key={source.url}>{index > 0 && "; "}{sourceText(source)}</span>)}</small></p>
 			</> : <p>No collection method is documented for this material, so the surface share only orders the bodies.</p>}
 			<p>Composition does not give node density, drops per hour or a guaranteed yield.</p>
-		</section>
+		</Panel>
 	</>;
 }
 
 interface FarmingBody extends FoundBody { farming?: Farming }
 
 const farming: Mode = {
-	id: "farming", label: "Material farming", near: true, noun: ["candidate", "candidates"],
+	id: "farming", label: "Material farming", icon: "pickaxe", near: true, noun: ["candidate", "candidates"],
+	about: "Find the best ground for a raw material.",
+	cards: () => true,
 	fields: [
-		{ key: "material", label: "Raw material", kind: "choice", options: rawMaterials.map(name => [name, words(name)] as const), initial: "selenium" },
-		{ key: "farming_order", label: "Order", kind: "choice", options: [["rank", "Best ranked first"], ["distance", "Nearest first"]], initial: "rank" },
+		{ key: "material", label: "Raw material", main: true, kind: "choice", options: rawMaterials.map(name => [name, words(name)] as const), initial: "selenium" },
+		{ key: "farming_order", label: "Order", main: true, kind: "choice", options: [["rank", "Best ranked first"], ["distance", "Nearest first"]], initial: "rank" },
 		{ key: "max_gravity_g", label: "Maximum gravity (g)", kind: "number", min: 0, initial: "" },
-		{ key: "max_arrival_ls", label: "Max arrival distance (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
+		{ key: "max_arrival_ls", label: "Farthest from the star (ls)", kind: "number", min: 0, initial: "", hint: "Leaves out bodies with an unknown distance." },
 		radius, limit,
 	],
 	request: (values, center) => nearRequest("materials", values, center, {
@@ -749,7 +461,7 @@ const farming: Mode = {
 	}),
 	rows: payload => rowsOf<FarmingBody>(payload, found => ({ ...bodyRow(found, "value"), farming: found.farming, signals_at: found.signals_at }), "rows"),
 	limit: values => Number(values.limit),
-	columns: () => [body, system, distance, arrival, ...farmingColumns, seen("observed", "Composition scan", row => row.observed), seen("signals", "Signal scan", row => row.signals_at)],
+	columns: farmingColumns,
 	order: values => values.farming_order === "distance" ? nearest :
 		{ text: "Each row explains its rank. Choose Nearest first to search by distance." },
 	widen: "Try a larger radius or looser cutoffs. Only bodies from public scans are known, and unknown values never match.",

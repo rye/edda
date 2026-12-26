@@ -11,8 +11,10 @@ import { buildOf, depotBuild, percentText, totals } from "../src/next/places/con
 import { influenceOf, spans } from "../src/next/places/influence-data";
 import { arrival, classWords, people, serviceList, serviceLook, siteType, stationName } from "../src/next/places/names";
 import { moduleGroups } from "../src/next/places/station-view";
+import { inTurn, patience } from "../src/next/private-reads";
 import { dashboardRouter } from "../src/next/shell";
 
+patience.wait = 1;
 const day = 86_400_000;
 const system = "7207301546731", building = "3700000007", complete = "3700000012";
 
@@ -202,6 +204,11 @@ test("a system leads to its map, to search and to its stations, and going back r
 		expect(links).toEqual(expect.arrayContaining([`/explorer?system=${system}`, `/search?system=${system}`, `/search?mode=stations&system=${system}`]));
 		// The commander docked at this one, and nobody else reported it.
 		expect(text()).toContain("Hollis Station");
+		const card = (name: string) => all("article").find(card => card.textContent!.includes(name))!.textContent;
+		expect(card("Tamsin Relay")).toContain("Built when you last docked61%");
+		expect(card("Hollis Station")).toContain("ConstructionComplete");
+		// Nobody knows how far this one is.
+		expect(card("Corvane Flats")).not.toMatch(/%|Complete|Built/);
 		await click("article a", "Calloway Dock");
 		await waitFor(() => text("h1") === "Calloway Dock");
 		expect(router.state.location.pathname).toBe("/station/3700000001");
@@ -339,4 +346,147 @@ test("the market says how old it is and finds a commodity", async () => {
 	});
 	await open("/station/3700000004?tab=market", async ({ text, waitFor }) => { await waitFor(() => text().includes("No market here")); });
 	await open("/station/3700000003?tab=market", async ({ text, waitFor }) => { await waitFor(() => text().includes("No prices reported")); });
+});
+
+/** Days before now and the influence from then on, by faction. */
+const shares = { Rising: [[50, 10], [20, 30], [5, 44.5]], Falling: [[50, 60], [20, 41], [12, 38], [5, 30.5]], Steady: [[50, 25]], Gone: [[50, 5], [12, 0]] } as const;
+/** A system whose history is known exactly. */
+const measured = (now: number) => {
+	const at = (days: number) => new Date(now - days * day).toISOString();
+	return (asked: Asked, usual: Answer): Answer => asked.path === "/v1/galaxy/system/5" ? { status: 200, body: {
+		address: "5", name: "Quiet Ex", position_ly: [0, 3, 4], updated_at: at(1), factions_at: at(1), population: 900, controlling_faction: "Falling", bodies: [], stations: [],
+		factions: [{ name: "Steady", influence_percent: 25 }, { name: "Falling", influence_percent: 30.5 }, { name: "Rising", influence_percent: 44.5, active_states: ["war"] }],
+	} } : asked.path.endsWith("/history") ? { status: 200, body: { history: { factions_at: at(1), influence_since: at(50),
+		influence: Object.entries(shares).filter(([faction]) => faction !== "Steady").map(([faction, changes]) => ({ faction, changes: changes.map(([days, influence_percent]) => ({ at: at(days), influence_percent })) })) } } } : usual;
+};
+
+test("the influence graph has the reported shares, from the largest, on the days of the reports", async () => {
+	const now = Date.now();
+	await open("/system/5", async ({ text, all, mount, waitFor }) => {
+		await waitFor(() => all("details").length && text().includes("44.5%"));
+		const factions = () => all("table[aria-label='Minor factions'] tbody tr, [aria-label='Minor factions'] tbody tr");
+		expect(factions().map(row => [row.querySelector("th strong")!.textContent, row.lastElementChild!.textContent])).toEqual([["Rising", "44.5%"], ["Falling", "30.5%"], ["Steady", "25.0%"], ["Gone", "0%"]]);
+		expect(factions().map(row => row.querySelectorAll("td")[1].textContent!.trim())).toEqual(["+34.5", "−29.5", "No change", "−5.0"]);
+		expect(factions().slice(0, 3).map(row => row.querySelector<HTMLElement>("td:last-child i")!.style.width)).toEqual(["44.5%", "30.5%", "25%"]);
+		// A line and its row in the list have one color.
+		expect(factions().map(row => row.querySelector<HTMLElement>("button")!.style.getPropertyValue("--series"))).toEqual([1, 2, 3, 4].map(color => `var(--series-${color})`));
+		expect(factions()[1].textContent).toContain("In charge");
+		expect(factions()[0].textContent).toContain("War");
+		expect(text()).toContain("Gone");
+		const values = all("details").find(details => details.querySelector("summary")?.textContent === "Show as a table") as HTMLDetailsElement;
+		await act(async () => {
+			values.open = true;
+			values.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("toggle"));
+		});
+		expect([...values.querySelectorAll("thead th")].slice(1).map(cell => cell.textContent)).toEqual(["Rising", "Falling", "Steady", "Gone"]);
+		const rows = [...values.querySelectorAll("tbody tr")].map(row => [...row.children].map(cell => cell.textContent!));
+		// The newest first: now, the last report, and each day with a change. No other day is made up.
+		expect(rows.map(([, ...shown]) => shown)).toEqual([
+			["44.5%", "30.5%", "25.0%", "Unknown"], ["44.5%", "30.5%", "25.0%", "Unknown"], ["44.5%", "30.5%", "25.0%", "Unknown"],
+			["30.0%", "38.0%", "25.0%", "0.0%"], ["30.0%", "41.0%", "25.0%", "5.0%"], ["10.0%", "60.0%", "25.0%", "5.0%"],
+		]);
+		const date = (days: number) => new Date(now - days * day).toLocaleDateString("en", { day: "numeric", timeZone: "UTC" });
+		for (const [index, days] of [1, 5, 12, 20, 50].entries()) expect(rows[index + 1][0]).toMatch(new RegExp(`\\b0?${date(days)}\\b`));
+		// Values hold until the next report, so the lines are steps and never slopes.
+		const lines = [...mount.querySelectorAll("path")].filter(path => /^var\(--series-\d\)$/.test(path.getAttribute("stroke") ?? ""));
+		const solid = lines.filter(path => !path.getAttribute("stroke-dasharray")), dotted = lines.filter(path => path.getAttribute("stroke-dasharray") === "1.5 5");
+		expect(solid.map(path => path.getAttribute("stroke"))).toEqual([1, 2, 3, 4].map(color => `var(--series-${color})`));
+		for (const path of solid) expect(path.getAttribute("d")).not.toMatch(/[LC]/);
+		expect(solid[0].getAttribute("d")!.match(/V/g)!.length).toBeGreaterThanOrEqual(2);
+		// Higher shares are drawn higher, and dots follow the last report of those that are still there.
+		const end = (path: Element) => Number(path.getAttribute("d")!.match(/[V,]\s*(-?[\d.]+)(?!.*[V,])/)![1]);
+		expect(end(solid[0])).toBeLessThan(end(solid[1]));
+		expect(end(solid[1])).toBeLessThan(end(solid[2]));
+		expect(end(solid[2])).toBeLessThan(end(solid[3]));
+		expect(dotted.filter(path => /H/.test(path.getAttribute("d") ?? "")).map(path => path.getAttribute("stroke"))).toEqual([1, 2, 3].map(color => `var(--series-${color})`));
+	}, measured(now));
+});
+
+test("a faction whose influence nobody reported is unknown in the list and has no line", async () => {
+	const usual = measured(Date.now());
+	await open("/system/5", async ({ text, all, waitFor }) => {
+		await waitFor(() => text().includes("44.5%"));
+		const row = all("[aria-label='Minor factions'] tbody tr").find(row => row.textContent!.startsWith("Newcomer"))!;
+		expect([...row.querySelectorAll("td")].map(cell => cell.textContent)).toEqual(["Unknown", "Unknown", "Unknown"]);
+		expect(row.querySelector("button")).toBeNull();
+	}, (asked, answer) => {
+		const found = usual(asked, answer);
+		return asked.path === "/v1/galaxy/system/5" ? { status: 200, body: { ...found!.body as SystemRecord, factions: [...(found!.body as SystemRecord).factions!, { name: "Newcomer", influence_percent: null }] } } : found;
+	});
+});
+
+const depot = (progress: Partial<NonNullable<Depot["snapshot"]>>, resources: [string, number, number][]) => (asked: Asked, usual: Answer): Answer => {
+	if (!asked.path.endsWith("/construction")) return usual;
+	const at = new Date(Date.now() - 2 * day).toISOString();
+	const snapshot = { evidence: { observed_at: at }, resources: resources.map(([display_name, required, provided]) => ({ name: display_name, display_name, required, provided, remaining: Math.max(0, required - provided) })), ...progress };
+	return { status: 200, body: asked.query.get("view") === "history" ? { observations: [] } : { status: "ok", site: { market_id: building }, snapshot } };
+};
+test("a site says what is delivered and what is needed, and neither for the other", async () => {
+	const goods: [string, number, number][] = [["Steel", 1000, 250], ["Copper", 40, 40], ["Tea", 10, 30]];
+	await open(`/station/${building}`, async ({ text, all, waitFor }) => {
+		await waitFor(() => text().includes("Under construction"));
+		expect(all("dl div").map(fact => fact.textContent)).toEqual(expect.arrayContaining(["Delivered300 t of 1,050 t", "Still needed750 t", "Commodities done2 of 3"]));
+		const rows = all("[aria-label='Commodities for the construction'] tbody tr").map(row => [...row.children].slice(0, 3).map(cell => cell.textContent));
+		expect(rows).toEqual([["Steel", "250 of 1,000 t", "750 t"], ["Copper", "40 of 40 t", "Done"], ["Tea", "30 of 10 t", "Done"]]);
+		expect(all("[role=progressbar], [role=meter]").map(meter => meter.getAttribute("aria-valuenow"))).toEqual(["29", "25", "100", "100"]);
+		expect(text()).toContain("28% built");
+		expect(text()).toContain("when you docked there, 2 days ago");
+	}, depot({ construction_progress: .289, construction_complete: false, total_remaining: 750 }, goods));
+	// The game's word counts, whatever is beside it.
+	await open(`/station/${building}`, async ({ text, all, waitFor }) => {
+		await waitFor(() => text().includes("Finished"));
+		expect(text()).toContain("Orbital construction siteComplete");
+		expect(text()).not.toMatch(/Under construction|28%|% built|Find sellers/);
+		expect(all("a").filter(link => link.textContent!.startsWith("Find sellers"))).toEqual([]);
+	}, depot({ construction_progress: .289, construction_complete: true, total_remaining: 750 }, goods));
+	await open(`/station/${building}`, async ({ text, waitFor }) => {
+		await waitFor(() => text().includes("Everything is delivered"));
+		expect(text()).toContain("The game had not called the station finished yet.");
+		expect(text()).not.toMatch(/Finished|100%|Complete/);
+	}, depot({ construction_progress: 1, construction_complete: false, total_remaining: 0 }, [["Copper", 40, 40]]));
+	await open(`/station/${building}`, async ({ text, waitFor }) => {
+		await waitFor(() => text().includes("the report did not say how far it was"));
+		expect(text()).not.toMatch(/Finished|\b0%|% built/);
+	}, depot({ construction_progress: null, construction_complete: null, total_remaining: null }, []));
+});
+
+test("pages ask for the commander's data one read at a time, and only for what they show", async () => {
+	for (const [path, words, most] of [[`/system/${system}`, "Factions last reported", ["context"]], [`/system/${system}?tab=stations`, "61%", ["context", "construction"]], [`/station/${building}`, "Progress over time", ["construction", "construction"]]] as const) {
+		await open(path, async ({ text, asked, waitFor }) => {
+			await waitFor(() => text().includes(words));
+			const reads = asked.filter(({ path }) => path.startsWith("/v1/dashboard/commander/")).map(({ path }) => path.split("/").at(-1)!);
+			expect(reads.toSorted()).toEqual([...most].sort());
+		});
+	}
+	let running = 0, together = 0;
+	const read = (answer: string) => inTurn(new AbortController().signal, async () => {
+		together = Math.max(together, ++running);
+		await Bun.sleep(2);
+		running--;
+		if (answer === "bad") throw new Error("failed");
+		return answer;
+	});
+	expect((await Promise.allSettled([read("a"), read("bad"), read("c")])).map(({ status }) => status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+	expect(together).toBe(1);
+	const gone = new AbortController();
+	gone.abort();
+	expect(inTurn(gone.signal, async () => { throw new Error("must not run"); })).rejects.toThrow("abort");
+});
+
+test("a busy server is asked again before a page says that something failed", async () => {
+	const refusals = new Map<string, number>();
+	const busy = (asked: Asked, usual: Answer, times: number): Answer => {
+		const key = `${asked.path}${asked.query}`, before = refusals.get(key) ?? 0;
+		refusals.set(key, before + 1);
+		return before < times ? refused(503, "commander_reader_busy") : usual;
+	};
+	await open(`/station/${building}`, async ({ text, waitFor }) => {
+		await waitFor(() => text().includes("Under construction") && text().includes("Progress over time"));
+		expect(text()).not.toContain("could not be");
+	}, (asked, usual) => busy(asked, usual, 2));
+	refusals.clear();
+	await open(`/system/${system}?tab=stations`, async ({ text, asked, waitFor }) => {
+		await waitFor(() => text().includes("Your construction reports could not be loaded. The server is busy."));
+		expect(asked.filter(({ path }) => path.endsWith("/construction"))).toHaveLength(4);
+	}, (asked, usual) => asked.path.endsWith("/construction") ? busy(asked, usual, 99) : usual);
 });

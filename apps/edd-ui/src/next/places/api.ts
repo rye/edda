@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useContext, useEffect } from "react";
 import { sessionContext } from "../access";
 import { FeedHttpError, forCommander, ReaderRefused, readJson, type Credentials } from "../feeds";
+import { inTurn, whenBusy } from "../private-reads";
 import { failures, runSearch, SearchFailure } from "../search-api";
 
 type Text = string | null;
@@ -79,7 +80,7 @@ export function explain(error: unknown): string {
 function usePlaceQuery<T>(key: readonly unknown[], read: ((signal: AbortSignal, credentials: Credentials) => Promise<T>) | undefined, options?: { keep?: boolean; every?: number }) {
 	const credentials = useContext(sessionContext);
 	const query = useQuery({
-		queryKey: ["place", credentials.revision, ...key], enabled: read !== undefined, retry: false,
+		queryKey: ["place", credentials.revision, ...key], enabled: read !== undefined, ...whenBusy,
 		queryFn: ({ signal }) => read!(signal, credentials),
 		placeholderData: options?.keep ? keepPreviousData : undefined, refetchInterval: options?.every,
 	});
@@ -101,7 +102,7 @@ const construction = "/v1/dashboard/commander/construction";
 /** What the commander's own journal says about a construction site. Null if it says nothing. */
 async function readConstruction<T>(query: string, signal: AbortSignal, { token, commander }: Credentials): Promise<T | null> {
 	try {
-		return await readJson<T>(forCommander(`${construction}?${query}`, commander), signal, token);
+		return await inTurn(signal, signal => readJson<T>(forCommander(`${construction}?${query}`, commander), signal, token));
 	} catch (error) {
 		// An older API has no such answer, and one without commanders has nobody to ask.
 		if (error instanceof FeedHttpError && error.status === 404) return null;
@@ -112,14 +113,14 @@ const minute = 60_000;
 export const useDepot = (id?: string) => usePlaceQuery(["depot", id], id === undefined ? undefined : (signal, credentials) => readConstruction<Depot>(`market_id=${id}`, signal, credentials), { every: minute });
 export const useDepotHistory = (id?: string) => usePlaceQuery(["depot-history", id], id === undefined ? undefined : (signal, credentials) =>
 	readConstruction<DepotHistory>(`market_id=${id}&view=history&changes_only=true&limit=100`, signal, credentials), { every: minute });
-/** Every construction site that the commander has docked at. */
-export const useSites = () => usePlaceQuery(["depots"], async (signal, credentials) => (await readConstruction<{ sites: Site[] }>("view=sites", signal, credentials))?.sites ?? [], { every: minute });
+/** Every construction site that the commander has docked at, for a part of the page that shows them. */
+export const useSites = (shown: boolean) => usePlaceQuery(["depots"], !shown ? undefined : async (signal, credentials) => (await readConstruction<{ sites: Site[] }>("view=sites", signal, credentials))?.sites ?? [], { every: minute });
 
 /** Where the commander was last. Undefined if nobody knows, which is no reason to say anything. */
 export function useCommanderPlace() {
-	const { data } = usePlaceQuery(["position"], (signal, { token, commander }) => readJson<{
+	const { data } = usePlaceQuery(["position"], (signal, { token, commander }) => inTurn(signal, signal => readJson<{
 		confirmed_location?: { system_address?: string | number; star_pos_ly?: (number | string)[] } | null;
-	}>(forCommander("/v1/dashboard/commander/context", commander), signal, token, new Set(["system_address"])), { every: minute });
+	}>(forCommander("/v1/dashboard/commander/context", commander), signal, token, new Set(["system_address"]))), { every: minute });
 	const place = data?.confirmed_location;
 	const position = place?.star_pos_ly?.map(Number);
 	return position?.length === 3 && position.every(Number.isFinite) ? { address: place?.system_address == null ? undefined : String(place.system_address), position: position as Place["position_ly"] } : undefined;

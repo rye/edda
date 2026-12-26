@@ -6,6 +6,7 @@ import {
 import { sessionContext } from "./access";
 import { validAddress as validSearchCenter } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, number, readJson, type Numeric } from "./feeds";
+import { whenBusy } from "./private-reads";
 import type { Body, Station, SystemRecord } from "./places/api";
 import { observedTime } from "./ui/time";
 import { words } from "./words";
@@ -46,13 +47,13 @@ const DirectoryContext = createContext<{
 	remember: (row: DirectorySystem) => void;
 }>({ available: false, remember: () => {} });
 
-function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>) {
+function useDirectoryQuery<T>(path: string | undefined, read: (signal: AbortSignal, token?: string) => Promise<T>, patient = false) {
 	const { revision, token, onRefused } = useContext(sessionContext);
 	const query = useQuery({
 		queryKey: ["system-directory", revision, path],
 		enabled: path !== undefined,
 		queryFn: ({ signal }) => read(signal, token),
-		retry: false,
+		...patient ? whenBusy : { retry: false },
 	});
 	const refused = query.error instanceof ReaderRefused;
 	useEffect(() => {
@@ -102,7 +103,7 @@ export function useSystemSelection() {
 
 export function useSystemRecord(address?: string) {
 	const path = address ? `/v1/galaxy/system/${address}` : undefined;
-	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token));
+	return useDirectoryQuery(path, (signal, token) => readJson<SystemRecord>(path!, signal, token), true);
 }
 
 type Position3 = { x?: number; y?: number; z?: number };

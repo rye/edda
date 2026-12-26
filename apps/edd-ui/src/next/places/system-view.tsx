@@ -69,7 +69,6 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 	const bodies = useMemo(() => (record.bodies ?? []).filter(isBody), [record.bodies]);
 	const art = useMemo(() => artwork(record), [record]);
 	const here = useCommanderPlace();
-	const sites = useSites();
 	const now = useNow();
 	const stations = record.stations ?? [];
 	const tabs: Tab<Part>[] = [
@@ -79,6 +78,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 		{ id: "stations", label: "Stations", icon: "warehouse", count: record.known_stations || stations.length || undefined },
 	];
 	const tab = useTab(tabs);
+	const sites = useSites(tab === "stations");
 	const away = here && distance(here.position, record.position_ly);
 	const reported = milliseconds(record.updated_at);
 	const main = mainStations(stations);
@@ -105,7 +105,7 @@ function System({ record, error, retry }: { record: SystemRecord; error: unknown
 		{tab === "map" && SystemMap && <SystemMap record={record} />}
 		{tab === "bodies" && <BodiesPanel record={record} />}
 		{tab === "stations" && <>
-			{sites.error && stations.some(({ type }) => isDepot(type)) && <ErrorNotice retry={() => void sites.refetch()}>Your construction reports could not be {sites.data ? "refreshed" : "loaded"}. {explain(sites.error)} The stations are not affected.</ErrorNotice>}
+			{sites.error && (!stations.length || stations.some(({ type }) => isDepot(type))) && <ErrorNotice retry={() => void sites.refetch()}>Your construction reports could not be {sites.data ? "refreshed" : "loaded"}. {explain(sites.error)} Sites that only you have seen may be missing here.</ErrorNotice>}
 			<StationsPanel record={record} sites={sites.data ?? []} />
 		</>}
 		{tab === "overview" && <>

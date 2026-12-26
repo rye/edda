@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { sessionContext } from "./access";
+import { whenBusy } from "./private-reads";
 import { runSearch, SearchFailure } from "./search-api";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft, type Draft } from "./search-fields";
 import { SearchForm, useCenter, type Problems } from "./search-form";
@@ -53,7 +54,7 @@ export function SearchView() {
 		enabled: request !== undefined,
 		queryFn: ({ signal }) => runSearch(request!, signal, { token, commander }),
 		// A search runs when asked for. Back and forward show the earlier answer.
-		staleTime: Infinity, gcTime: 300_000, retry: false, networkMode: "always",
+		staleTime: Infinity, gcTime: 300_000, ...whenBusy, networkMode: "always",
 		refetchOnWindowFocus: false, refetchOnReconnect: false,
 	});
 	const asked = useRef(false);

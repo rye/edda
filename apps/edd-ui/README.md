@@ -883,6 +883,11 @@ What a construction site needs comes from the commander's own journal, through
 saw it, and that others may have delivered more since. A site that the commander has not
 visited shows no progress. Only the game's own report makes a site finished.
 
+These private reads share two places in the API with everything else that reads the journal, and
+the API refuses a read at once when both are taken. So `src/next/private-reads.ts` sends one at a
+time, and only what the open tab shows. Queries with `whenBusy` ask a busy server again three
+times, with a longer wait each time, before the page says that something failed.
+
 `system-map-slot.ts` is the place for a map of the system. The page has a "System view" tab as
 soon as it holds a component.
 

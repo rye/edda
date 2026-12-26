@@ -5,12 +5,14 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { carryDraft, decodeSearch, emptyDraft, encodeSearch, readDraft } from "../src/next/search-fields";
 import { explorerSearch, sortRows, type Row } from "../src/next/search-columns";
+import { patience } from "../src/next/private-reads";
 import { atmospheres, genera, modes, rawMaterials, starClasses, stationServices } from "../src/next/search-modes";
 import { dashboardRouter } from "../src/next/shell";
 import { ageText } from "../src/next/ui/time";
 import { postOrigin } from "./next-fixtures";
 import { words } from "../src/next/words";
 
+patience.wait = 1;
 const address = "18446744073709551615";
 const market = "9007199254740993";
 const commodityPath = "/v1/dashboard/search/galaxy/markets";
@@ -499,11 +501,14 @@ test("each failure has its own message and next step", async () => {
 				expect(all("table")).toHaveLength(0);
 				expect(text(".search-coverage")).toContain("players have reported");
 				expect(all(`${status} button`)).toHaveLength(retry ? 1 : 0);
+				// A busy server is asked again before the page says so. Anything else is asked once.
+				const asked = message.startsWith("Search is busy") ? 4 : 1;
+				expect(calls).toHaveLength(asked);
 				if (!retry) return;
 				fail = false;
 				await click(`${status} button`);
 				await waitFor(() => text(status).startsWith("No matches."));
-				expect(calls).toHaveLength(2);
+				expect(calls).toHaveLength(asked + 1);
 			});
 	}
 	await page("/search?commodity=Gold", () => { throw new TypeError("network"); }, async ({ text, waitFor }) => {

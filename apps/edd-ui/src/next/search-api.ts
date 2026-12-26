@@ -40,7 +40,7 @@ export function failureReason(status: number, code?: unknown): FailureReason {
 	if (status === 404 || status === 405) return "missing";
 	if (status === 409 && name.startsWith("center_unavailable")) return "center";
 	if (status === 429) return "busy";
-	if (status === 503 && name === "galaxy_query_busy") return "busy";
+	if (status === 503 && name.endsWith("_busy")) return "busy";
 	if (status === 503 && name === "galaxy_query_timeout") return "timeout";
 	if (status === 503 && name === "typed_galaxy_unavailable") return "unprepared";
 	return "unavailable";

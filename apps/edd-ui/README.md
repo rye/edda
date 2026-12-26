@@ -91,6 +91,10 @@ hashes open their React routes.
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
 | `Ago`, `CopyButton`, `SystemName` | "5 days ago" with the exact time on hover, and names that people paste into the game |
 
+A page that keeps a bar of its own in view sets `--sticky` on `:root` to the height of the bar, for example with
+`:root:has(.bar) { --sticky: 3rem; }`, so that what gets the focus stays clear of it. A row that scrolls sideways uses
+`useScrollingRow`.
+
 A missing value is unknown. Pass `null` or `undefined` and the part says so; do not pass zero.
 
 Colors, type and spacing are in `src/next/styles/tokens.css`, and component styles use only those. Each
@@ -104,8 +108,8 @@ in `src/next/ui/icons/game.tsx`.
 
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
-shows them all, and fails if a page logs an error, breaks the content security policy or is wider
-than the window. Name pages to draw only those, such as `bun run preview components search`.
+shows them all, and fails if a page logs an error, breaks the content security policy, is wider
+than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 The data and the list of pages are in `preview/fixtures.ts`.
 

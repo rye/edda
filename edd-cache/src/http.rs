@@ -93,7 +93,7 @@ async fn read_status(
 	Path(id): Path<String>,
 	Query(_query): Query<StatusQuery>,
 ) -> std::result::Result<Json<edd_cache_client::DemandStatus>, StatusCode> {
-	let id = uuid::Uuid::parse_str(&id).map_err(|_| StatusCode::BAD_REQUEST)?;
+	let id = uuid::Uuid::parse_str(&id).map_err(|_invalid| StatusCode::BAD_REQUEST)?;
 	let Ok(_slot) = app.slots.try_acquire() else {
 		return Ok(Json(edd_cache_client::DemandStatus::unavailable(
 			"demand_store_unavailable",
@@ -126,7 +126,9 @@ async fn demand(
 	State(app): State<App>,
 	Json(request): Json<DemandRequest>,
 ) -> std::result::Result<Json<DemandReceipt>, StatusCode> {
-	request.validate().map_err(|_| StatusCode::BAD_REQUEST)?;
+	request
+		.validate()
+		.map_err(|_invalid| StatusCode::BAD_REQUEST)?;
 	let Ok(_slot) = app.slots.try_acquire() else {
 		return Ok(Json(DemandReceipt::unavailable()));
 	};

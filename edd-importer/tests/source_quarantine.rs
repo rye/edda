@@ -160,7 +160,8 @@ async fn partial_semantic_quarantine_survives_the_real_pipeline_without_certifyi
 				.all(|(_, _, _, unknown)| *unknown >= 1)
 	);
 	let login = format!("{}_quarantine_import", database.name());
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
 	let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edd_runtime::verify_importer_service(&mut importer).await?;
 	edd_ingestion::observe_resources(&mut admin).await?;

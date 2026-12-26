@@ -1,5 +1,6 @@
 #![cfg(unix)]
 //! Searches in a small made-up galaxy in a PostgreSQL server of the test's own.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::{Cube, SystemAddress},

@@ -69,8 +69,18 @@ async fn restricted_importer_and_owner_compute_the_same_pre_tier_proofs() -> Res
 			cleanup.extend([login.clone(), reader_login.clone()]);
 			database.register_role_cleanup(cleanup)?;
 			edd_runtime::configure_roles(&mut admin, &roles).await?;
-			edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
-			edd_runtime::authorize_login(&mut admin, &reader_login, "reader").await?;
+			edd_runtime::authorize_login(
+				&mut admin,
+				&login,
+				edd_runtime::ServiceCapability::Importer,
+			)
+			.await?;
+			edd_runtime::authorize_login(
+				&mut admin,
+				&reader_login,
+				edd_runtime::ServiceCapability::Reader,
+			)
+			.await?;
 			let mut importer =
 				PgConnection::connect_with(&database.options().username(&login)).await?;
 			edd_runtime::verify_importer_service(&mut importer).await?;

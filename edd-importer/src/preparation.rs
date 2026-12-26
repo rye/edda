@@ -122,8 +122,12 @@ pub(crate) fn prepare_extract(
 			}
 		}
 		Source::Edsm => {
+			let path = args
+				.public_system
+				.as_ref()
+				.context("EDSM preparation needs the public system file")?;
 			let mut public_system = HashReader {
-				inner: File::open(args.public_system.as_ref().unwrap())?,
+				inner: File::open(path)?,
 				hash: Sha256::new(),
 				bytes: 0,
 				guard,

@@ -59,8 +59,11 @@ pub(super) async fn run(
 				old["from"] == plan["from"]
 					&& old["until"] == plan["until"]
 					&& old["artifacts"].as_array().is_some_and(|rows| {
-						rows.iter()
-							.all(|a| plan["artifacts"].as_array().unwrap().contains(a))
+						rows.iter().all(|a| {
+							plan["artifacts"]
+								.as_array()
+								.is_some_and(|new| new.contains(a))
+						})
 					})
 			},
 			"one-time catch-up already pinned to another range/list"

@@ -33,7 +33,8 @@ async fn expired_lease_maintenance_remains_available_under_resource_pressure() -
 	let roles = edd_runtime::RoleSet::with_prefix(database.name());
 	let login = format!("{}_expiry_worker", database.name());
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	let lease = edd_ingestion::claim(&mut runtime, "expiring-worker", 1)
 		.await?
@@ -118,8 +119,14 @@ async fn run() -> Result<()> {
 	let login = format!("{}_pressure_worker", database.name());
 	let reader_login = format!("{}_pressure_reader", database.name());
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
-	edd_runtime::authorize_login(&mut admin, &reader_login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
+	edd_runtime::authorize_login(
+		&mut admin,
+		&reader_login,
+		edd_runtime::ServiceCapability::Reader,
+	)
+	.await?;
 	let config = prepare_sql(&mut admin, &root, &cluster, &database).await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edd_runtime::verify_importer_service(&mut runtime).await?;

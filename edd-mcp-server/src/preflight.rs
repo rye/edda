@@ -7,7 +7,7 @@ use std::time::Duration;
 pub(super) async fn run(bridge: &Bridge) -> Result<()> {
 	let mut authorization =
 		HeaderValue::from_str(&format!("Bearer {}", bridge.token.expose_secret()))
-			.map_err(|_| anyhow!("invalid reader credential: check token file contents"))?;
+			.map_err(|_withheld| anyhow!("invalid reader credential: check token file contents"))?;
 	authorization.set_sensitive(true);
 	let response = bridge
 		.http
@@ -40,7 +40,7 @@ async fn assess(
 		_ => bail!("upstream unavailable: check ingestion API readiness, URL and TLS connectivity"),
 	}
 	if let Some(probe) = catalog {
-		probe.await.map_err(|_| {
+		probe.await.map_err(|_withheld| {
 			anyhow!(
 				"catalog reader unavailable: check the configured database, restricted login and read grants"
 			)

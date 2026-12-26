@@ -1,4 +1,5 @@
 //! Real restricted-role SQL boundaries, with disposable admin-filled capacities.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
@@ -6,7 +7,9 @@ mod resources;
 use anyhow::{Context, Result, ensure};
 use edd_domain::SystemAddress;
 use edd_ingestion::{DetailTier, PreparedSource, Request};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_importer_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
+};
 use edd_test_support::TestDatabase;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -51,7 +54,7 @@ impl Boundary {
 		edd_runtime::migrate(&mut admin).await?;
 		let resource_fixture = resources::ResourceFixture::install(&mut admin).await?;
 		configure_roles(&mut admin, &roles).await?;
-		authorize_login(&mut admin, &login, "importer").await?;
+		authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 		let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 		verify_importer_service(&mut importer).await?;
 		let extract = common::Extract::from_systems(

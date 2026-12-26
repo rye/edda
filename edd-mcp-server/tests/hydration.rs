@@ -1,4 +1,5 @@
 //! Isolated real MCP -> independent HTTP -> restricted SQL admission proof.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-cache/tests/support/mod.rs"]
@@ -98,8 +99,18 @@ async fn query_results_survive_admission_retries_rejection_timeout_auth_failure_
 	)?;
 	edd_catalog::load_extract(&mut admin, &public.0).await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &cache_login, "cache").await?;
-	edd_runtime::authorize_login(&mut admin, &reader_login, "reader").await?;
+	edd_runtime::authorize_login(
+		&mut admin,
+		&cache_login,
+		edd_runtime::ServiceCapability::Cache,
+	)
+	.await?;
+	edd_runtime::authorize_login(
+		&mut admin,
+		&reader_login,
+		edd_runtime::ServiceCapability::Reader,
+	)
+	.await?;
 	let pool = PgPoolOptions::new()
 		.max_connections(2)
 		.connect_with(

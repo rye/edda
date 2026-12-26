@@ -1,7 +1,7 @@
 //! Pure, bounded journal-event confirmations. Subscription and delivery are caller-owned.
 //! No raw payload forwarding, state totals, audio, network, or shell execution.
 use serde_json::Value;
-use std::fmt::Write as _;
+use std::{fmt::Write as _, num::NonZeroU64};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Narration {
@@ -9,38 +9,28 @@ pub struct Narration {
 	pub text: String,
 }
 
+/// What to say beyond the event itself. The default adds nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NarrationOptions {
+	/// Cargo capacity in tonnes, to count the loads a construction depot still needs.
+	pub load_tonnes: Option<NonZeroU64>,
+	/// Say how many planetary mining locations a body has. They are routine unless
+	/// somebody is looking for a material.
+	pub mining_locations: bool,
+}
+
 /// Format an explicitly subscribed event; this function does not authorize a subscription.
 /// Unknown kinds expose only their validated kind, never arbitrary payload content.
 #[must_use]
 pub fn narrate(event: &Value) -> Option<Narration> {
-	narrate_inner(event, None, false)
+	narrate_with(event, &NarrationOptions::default())
 }
 
-/// Estimate full cargo loads from a configured, positive capacity in tonnes.
+/// [`narrate`], with more detail.
 #[must_use]
-pub fn narrate_with_load_size(event: &Value, load_tonnes: u64) -> Option<Narration> {
-	narrate_inner(event, Some(load_tonnes).filter(|size| *size > 0), false)
-}
-
-/// Include planetary mining counts only during an explicit material search.
-#[must_use]
-pub fn narrate_with_options(
-	event: &Value,
-	load_tonnes: u64,
-	include_mining_locations: bool,
-) -> Option<Narration> {
-	narrate_inner(
-		event,
-		Some(load_tonnes).filter(|size| *size > 0),
-		include_mining_locations,
-	)
-}
-
-fn narrate_inner(
-	event: &Value,
-	load_tonnes: Option<u64>,
-	include_mining_locations: bool,
-) -> Option<Narration> {
+pub fn narrate_with(event: &Value, options: &NarrationOptions) -> Option<Narration> {
+	let load_tonnes = options.load_tonnes.map(NonZeroU64::get);
+	let include_mining_locations = options.mining_locations;
 	let kind = event.get("event")?.as_str()?;
 	if kind.is_empty()
 		|| kind.len() > 64
@@ -630,6 +620,14 @@ mod tests {
 		narrate(event).unwrap().text
 	}
 
+	fn with_load_size(event: &Value, load_tonnes: u64) -> Option<Narration> {
+		let options = NarrationOptions {
+			load_tonnes: NonZeroU64::new(load_tonnes),
+			..Default::default()
+		};
+		narrate_with(event, &options)
+	}
+
 	#[test]
 	fn depot_loads_use_full_requirements_and_round_up() {
 		let event = json!({"event":"ColonisationConstructionDepot", "ResourcesRequired":[
@@ -637,23 +635,23 @@ mod tests {
 			{"Name":"ceramic", "RequiredAmount":100, "ProvidedAmount":200}
 		], "Contributions":[{"Amount":500}]});
 		assert_eq!(
-			narrate_with_load_size(&event, 1265).unwrap().text,
+			with_load_size(&event, 1265).unwrap().text,
 			"Construction depot update. 2500 tonnes remaining. 2 loads remaining at 1265 tonnes per load, rounded up."
 		);
 		assert!(
-			narrate_with_load_size(&event, 1250)
+			with_load_size(&event, 1250)
 				.unwrap()
 				.text
 				.contains("2 loads remaining")
 		);
 		assert!(
-			narrate_with_load_size(&event, 2501)
+			with_load_size(&event, 2501)
 				.unwrap()
 				.text
 				.contains("1 load remaining")
 		);
 		assert!(
-			narrate_with_load_size(&event, 0)
+			with_load_size(&event, 0)
 				.unwrap()
 				.text
 				.contains("Load count unavailable")
@@ -674,7 +672,7 @@ mod tests {
 		] {
 			let event = json!({"event":"ColonisationConstructionDepot", "ResourcesRequired":rows});
 			assert!(
-				narrate_with_load_size(&event, 1265)
+				with_load_size(&event, 1265)
 					.unwrap()
 					.text
 					.contains("load count unavailable")
@@ -691,7 +689,7 @@ mod tests {
 		let zero = json!({"event":"ColonisationConstructionDepot", "ResourcesRequired":[
 			{"Name":"steel", "RequiredAmount":100, "ProvidedAmount":100}]});
 		assert!(
-			narrate_with_load_size(&zero, 1265)
+			with_load_size(&zero, 1265)
 				.unwrap()
 				.text
 				.contains("0 loads remaining")
@@ -1096,7 +1094,15 @@ mod tests {
 		let mut event = json!({"event":"FSSBodySignals", "BodyName":"Example A 2", "StarSystem":"Example", "Signals":[{"Type":"$PlanetaryMiningLocation_Name;","Count":13}]});
 		assert!(narrate(&event).is_none());
 		assert_eq!(
-			narrate_with_options(&event, 1265, true).unwrap().text,
+			narrate_with(
+				&event,
+				&NarrationOptions {
+					mining_locations: true,
+					..Default::default()
+				}
+			)
+			.unwrap()
+			.text,
 			"Body A 2. Planetary mining locations: 13."
 		);
 		event["Signals"]

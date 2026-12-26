@@ -178,12 +178,10 @@ impl History {
 		// A previous uncertain publication may exist without an in-memory entry.
 		if path.exists() {
 			let old = load(&path)?;
-			ensure!(
-				summary(&old)?.context("invalid retained market snapshot")?["snapshot_id"] == id,
-				"market snapshot conflict"
-			);
+			let retained = summary(&old)?.context("invalid retained market snapshot")?;
+			ensure!(retained["snapshot_id"] == id, "market snapshot conflict");
 			self.bytes += fs::metadata(&path)?.len();
-			self.entries.insert(id, summary(&old)?.unwrap());
+			self.entries.insert(id, retained);
 			sync_directory(&self.root)?;
 			return Ok(());
 		}

@@ -122,7 +122,8 @@ fn decode_table<C: serde::de::DeserializeOwned>(
 			ensure!(value.is_table(), "{table} configuration must be a table");
 			let decoded = value
 				.try_into()
-				.map_err(|_| anyhow::anyhow!("invalid {table} configuration"))?;
+				// The message can quote a value.
+				.map_err(|_withheld| anyhow::anyhow!("invalid {table} configuration"))?;
 			Ok((decoded, path.parent().unwrap_or(Path::new("")).to_owned()))
 		})
 		.transpose()
@@ -346,12 +347,32 @@ fn read_config_text(path: &Path, label: &str) -> Result<String> {
 		.take(CONFIG_SIZE_LIMIT as u64 + 1)
 		.read_to_end(&mut bytes)?;
 	ensure!(bytes.len() <= CONFIG_SIZE_LIMIT, "{label} exceeds 64 KiB");
-	String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("{label} must be UTF-8"))
+	String::from_utf8(bytes)
+		.map_err(|error| error.utf8_error())
+		.with_context(|| format!("{label} must be UTF-8"))
 }
 
 fn parse_config_table(source: &str, label: &str) -> Result<toml::Table> {
-	// TOML diagnostics may include private values.
-	toml::from_str(source).map_err(|_| anyhow::anyhow!("invalid {label}"))
+	parse_private_toml(source, label)
+}
+
+/// Parses a TOML document that can hold private values.
+///
+/// # Errors
+/// Returns an error that names the document and the line, but never quotes the
+/// text as TOML's own message does.
+pub fn parse_private_toml<C: serde::de::DeserializeOwned>(source: &str, label: &str) -> Result<C> {
+	toml::from_str(source).map_err(|error| invalid_toml(source, label, error.span()))
+}
+
+fn invalid_toml(source: &str, label: &str, span: Option<std::ops::Range<usize>>) -> anyhow::Error {
+	match span.and_then(|span| source.get(..span.start)) {
+		Some(before) => {
+			let line = 1 + before.matches('\n').count();
+			anyhow::anyhow!("invalid {label} at line {line}")
+		}
+		None => anyhow::anyhow!("invalid {label}"),
+	}
 }
 
 fn read_table(path: &Path, label: &str) -> Result<toml::Table> {
@@ -561,6 +582,15 @@ mod tests {
 		poll_seconds: u64,
 		#[arg(long, value_delimiter = ',')]
 		events: Vec<String>,
+	}
+
+	#[test]
+	fn an_invalid_document_names_its_line_and_not_its_text() {
+		const SECRET: &str = "synthetic-private-value";
+		let source = format!("a = 1\nb = 'ü'\ntoken = {SECRET}\n");
+		let error = parse_private_toml::<toml::Table>(&source, "configuration").unwrap_err();
+		assert_eq!(error.to_string(), "invalid configuration at line 3");
+		assert!(!format!("{error:?}").contains(SECRET));
 	}
 
 	#[derive(Parser, Debug)]
@@ -934,7 +964,7 @@ mod tests {
 			parse_from::<Settings>("unused", input(&[]))
 				.unwrap_err()
 				.to_string(),
-			"invalid TOML configuration"
+			"invalid TOML configuration at line 1"
 		);
 		assert!(
 			parse_from::<Settings>("unused", input(&["--no-config"]))

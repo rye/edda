@@ -75,8 +75,9 @@ impl RecentEvents {
 			.partition_point(|(frame, _)| frame.sequence <= event.sequence);
 		self.frames.insert(index, (event, bytes));
 		self.bytes += bytes;
-		while self.frames.len() > self.capacity_frames || self.bytes > self.capacity_bytes {
-			let (oldest, bytes) = self.frames.pop_front().unwrap();
+		while (self.frames.len() > self.capacity_frames || self.bytes > self.capacity_bytes)
+			&& let Some((oldest, bytes)) = self.frames.pop_front()
+		{
 			self.bytes -= bytes;
 			self.lost_through = self.lost_through.max(oldest.sequence);
 		}
@@ -114,11 +115,10 @@ impl RecentEvents {
 		if after.is_none() {
 			matches.reverse();
 		}
-		let next_after = if has_more {
-			matches.last().unwrap().sequence
-		} else {
-			self.latest_sequence
-		};
+		let next_after = matches
+			.last()
+			.filter(|_| has_more)
+			.map_or(self.latest_sequence, |frame| frame.sequence);
 		RecentPage {
 			live_only_stream: true,
 			ring: RingStatus {

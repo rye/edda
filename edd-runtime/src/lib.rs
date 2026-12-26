@@ -5,15 +5,19 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
 mod commander_roles;
+mod commander_status;
 mod roles;
+mod service_capability;
 pub use commander_roles::{
 	CommanderCapability, audit_commander_login, audit_commander_profile, authorize_commander_login,
 	configure_commander_profile, verify_commander_service,
 };
+pub use commander_status::CommanderStatus;
 pub use roles::{
-	authorize_login, configure_roles, verify_bound_configuration, verify_cache_service,
-	verify_importer_service,
+	BoundConfiguration, authorize_login, configure_roles, verify_bound_configuration,
+	verify_cache_service, verify_importer_service,
 };
+pub use service_capability::ServiceCapability;
 pub mod backup;
 pub mod commander_lifecycle;
 pub use commander_lifecycle::{

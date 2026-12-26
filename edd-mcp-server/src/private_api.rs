@@ -104,7 +104,7 @@ impl Bridge {
 		}
 		bounded_json(response, MAX_HTTP_BYTES)
 			.await
-			.map_err(|_| "invalid_response".to_owned())
+			.map_err(|_withheld| "invalid_response".to_owned())
 	}
 }
 

@@ -75,7 +75,7 @@ pub fn read_token_file(path: &Path) -> Result<ReaderToken, TokenFileError> {
 	if bytes.len() > MAX_TOKEN_BYTES {
 		return Err(TokenFileError::TooLarge);
 	}
-	let token = std::str::from_utf8(&bytes).map_err(|_| {
+	let token = std::str::from_utf8(&bytes).map_err(|_not_utf8| {
 		TokenFileError::Read(io::Error::new(
 			io::ErrorKind::InvalidData,
 			"stream did not contain valid UTF-8",

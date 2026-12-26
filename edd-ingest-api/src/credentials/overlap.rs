@@ -88,7 +88,7 @@ fn private_file(path: &Path, maximum: u64) -> Result<Vec<u8>> {
 pub(super) fn load(credentials: &mut Credentials, path: &Path) -> Result<()> {
 	let raw = private_file(path, 16384).context("read credential overlap document")?;
 	let document: Document = serde_json::from_slice(&raw)
-		.map_err(|_| anyhow::anyhow!("invalid credential overlap document"))?;
+		.map_err(|_withheld| anyhow::anyhow!("invalid credential overlap document"))?;
 	let monotonic = Instant::now();
 	let now = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
@@ -148,7 +148,7 @@ fn install(
 		let bytes =
 			private_file(&entry.token_file, 4096).context("read previous audience credential")?;
 		let secret = std::str::from_utf8(&bytes)
-			.map_err(|_| anyhow::anyhow!("previous credential is not UTF-8"))?
+			.map_err(|_withheld| anyhow::anyhow!("previous credential is not UTF-8"))?
 			.trim();
 		ensure!(
 			(24..=4096).contains(&secret.len())
@@ -178,7 +178,11 @@ fn install(
 		match audience {
 			"collector" => credentials.collector.previous = Some(previous),
 			"reader" => credentials.reader.previous = Some(previous),
-			"interest" => credentials.interest.as_mut().unwrap().previous = Some(previous),
+			"interest" => {
+				if let Some(interest) = &mut credentials.interest {
+					interest.previous = Some(previous);
+				}
+			}
 			_ => unreachable!(),
 		}
 	}

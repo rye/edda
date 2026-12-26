@@ -137,7 +137,7 @@ struct JournalEvidence {
 impl JournalEvidence {
 	fn from_response(keys: &[BodyKey], response: Value) -> Result<Self, &'static str> {
 		let response: ScanResponse =
-			serde_json::from_value(response).map_err(|_| "invalid_response")?;
+			serde_json::from_value(response).map_err(|_malformed| "invalid_response")?;
 		if response.bodies.len() != keys.len() {
 			return Err("invalid_response");
 		}
@@ -353,7 +353,7 @@ impl Bridge {
 		let mut url = self
 			.base
 			.join("/v1/commander/body-scans")
-			.map_err(|_| "invalid_request")?;
+			.map_err(|_invalid| "invalid_request")?;
 		url.query_pairs_mut().append_pair("bodies", &bodies);
 		JournalEvidence::from_response(keys, self.get_scan_response(url).await?)
 			.map_err(str::to_owned)

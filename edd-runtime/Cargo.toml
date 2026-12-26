@@ -21,6 +21,7 @@ edd-pg-session = { path = "../edd-pg-session" }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 edd-cache = { path = "../edd-cache" }
 edd-ingestion = { path = "../edd-ingestion" }
+edd-domain = { path = "../edd-domain" }
 edd-catalog = { path = "../edd-catalog" }
 edd-private-journal = { path = "../edd-private-journal" }
 edd-commander = { path = "../edd-commander" }
@@ -29,7 +30,6 @@ edd-journal-protocol = { path = "../edd-journal-protocol" }
 [dev-dependencies]
 edd-collector = { path = "../edd-collector" }
 tokio.workspace = true
-edd-domain = { path = "../edd-domain" }
 edd-test-support = { path = "../edd-test-support" }
 uuid.workspace = true
 edd-search = { path = "../edd-search" }

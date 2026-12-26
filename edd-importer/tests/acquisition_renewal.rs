@@ -9,6 +9,7 @@ mod resources;
 use anyhow::{Result, ensure};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy};
 use edd_ingestion::*;
+use edd_runtime::ServiceCapability;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -249,7 +250,11 @@ async fn renewal_requires_idle_operator_and_cannot_broaden_its_capability_or_bou
 	);
 	let roles = edd_runtime::RoleSet::with_prefix(f.database.name());
 	edd_runtime::configure_roles(&mut f.db, &roles).await?;
-	for capability in ["cache", "importer", "reader"] {
+	for capability in [
+		ServiceCapability::Cache,
+		ServiceCapability::Importer,
+		ServiceCapability::Reader,
+	] {
 		let login = format!("{}_renew_{capability}", f.database.name());
 		edd_runtime::authorize_login(&mut f.db, &login, capability).await?;
 		let mut service =

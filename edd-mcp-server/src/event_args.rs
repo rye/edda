@@ -53,7 +53,7 @@ impl EventCursor {
 				);
 				value
 					.parse()
-					.map_err(|_| anyhow::anyhow!("after must be a decimal u64"))
+					.map_err(|_out_of_range| anyhow::anyhow!("after must be a decimal u64"))
 			}
 		}
 	}

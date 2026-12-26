@@ -1,9 +1,9 @@
 //! Bounded acquisition and renewal, preserving owner-specific deadlines.
 use super::{
-	AtomicBool, Connection, Context, Duration, Instant, Json, Mutex, Ordering, Path, PathBuf,
-	PgConnection, ResourceAdmission, ResourcePolicy, Result, Row, Value, device, ensure, json,
-	local_resource_identity, observe_resources, release_resources, reserve_resources,
-	resource_admission, tree_bytes,
+	AtomicBool, Connection, Context, Duration, Instant, Json, Mutex, MutexGuard, Ordering, Path,
+	PathBuf, PgConnection, ResourceAdmission, ResourceGrowth, ResourcePolicy, Result, Row, Value,
+	device, ensure, json, local_resource_identity, observe_resources, release_resources,
+	reserve_resources, resource_admission, tree_bytes,
 };
 /// Acquisition commitment. Dropping/cancellation deliberately keeps the SQL
 /// reservation: partially written bytes must not silently regain free headroom.
@@ -33,27 +33,27 @@ struct AcquisitionLease {
 	fence: i64,
 }
 impl AcquisitionReservation {
+	fn lease(&self) -> Result<MutexGuard<'_, AcquisitionLease>> {
+		self.lease
+			.lock()
+			.map_err(|_poisoned| anyhow::anyhow!("acquisition lease lock failed"))
+	}
 	/// Terminal cancellation is shared by every producer/consumer Arc. It never
 	/// releases a SQL commitment or permits a later acknowledgement to revive it.
 	pub fn cancel(&self) {
 		self.terminal.store(true, Ordering::Release);
 	}
 	/// # Errors
-	/// Returns an error if the reservation has been cancelled or expired.
-	///
-	/// # Panics
-	/// Panics if the renewal midpoint falls outside the platform's representable instant range.
+	/// Returns an error if the reservation has been cancelled or expired, or if the platform
+	/// cannot represent the renewal midpoint.
 	pub fn next_lease_check(&self) -> Result<Instant> {
 		self.check_live()?;
-		let lease = self
-			.lease
-			.lock()
-			.map_err(|_| anyhow::anyhow!("acquisition lease lock failed"))?;
+		let lease = self.lease()?;
 		Ok(match self.renewal_seconds {
 			Some(seconds) if lease.deadline < self.overall_deadline => lease
 				.deadline
 				.checked_sub(Duration::from_secs(u64::from(seconds)) / 2)
-				.unwrap(),
+				.context("the renewal midpoint is out of range")?,
 			_ => lease.deadline,
 		})
 	}
@@ -82,11 +82,7 @@ impl AcquisitionReservation {
 	/// Returns an error if the reservation is cancelled, expired, or past its application
 	/// deadline.
 	pub fn check_live(&self) -> Result<()> {
-		let deadline = self
-			.lease
-			.lock()
-			.map_err(|_| anyhow::anyhow!("acquisition lease lock failed"))?
-			.deadline;
+		let deadline = self.lease()?.deadline;
 		if Instant::now() >= deadline || Instant::now() >= self.overall_deadline {
 			self.cancel();
 		}
@@ -330,11 +326,7 @@ pub async fn renew_acquisition(
 			.renewal_seconds
 			.context("acquisition is not renewable")?;
 		let started = Instant::now();
-		let fence = guard
-			.lease
-			.lock()
-			.map_err(|_| anyhow::anyhow!("acquisition lease lock failed"))?
-			.fence;
+		let fence = guard.lease()?.fence;
 		let observed = observe_resources(db).await?;
 		ensure!(observed.allowed, "renewal resource observation refused");
 		guard.check_live()?;
@@ -366,10 +358,7 @@ pub async fn renew_acquisition(
 		// A successful server extension with a late/lost acknowledgement cannot
 		// revive local work after any producer observed expiry/cancellation.
 		guard.check_live()?;
-		let mut lease = guard
-			.lease
-			.lock()
-			.map_err(|_| anyhow::anyhow!("acquisition lease lock failed"))?;
+		let mut lease = guard.lease()?;
 		// Scheduling or another clone holding the lock may consume the old
 		// lease after the pre-lock check. Expiry wins under the same lock used
 		// to install an extension; no thread needs to notice it first.
@@ -489,7 +478,7 @@ pub async fn require_measured_source(db: &mut PgConnection, directory: &Path) ->
 		checked_target(&canonical, &policy.source_root, &policy.volume_device)? == canonical,
 		"source is outside measured resource root"
 	);
-	let status = resource_admission(db, 0, 0, 0).await?;
+	let status = resource_admission(db, ResourceGrowth::default()).await?;
 	ensure!(
 		status.allowed,
 		"source resource admission refused: {:?}",
@@ -513,7 +502,7 @@ pub async fn require_measured_source_file(db: &mut PgConnection, path: &Path) ->
 		path.starts_with(root) && device(&path)? == policy.volume_device,
 		"broad source is outside measured source root/volume"
 	);
-	let status = resource_admission(db, 0, 0, 0).await?;
+	let status = resource_admission(db, ResourceGrowth::default()).await?;
 	ensure!(status.allowed, "broad source resource admission refused");
 	Ok(path)
 }

@@ -1,6 +1,7 @@
 //! Explicit real-process acceptance with synthetic journals and no speech.
 //! Build the executable first: cargo build -p eddington.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 use anyhow::{Context, Result, ensure};

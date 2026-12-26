@@ -17,10 +17,8 @@ pub fn sync_dir(p: &Path) -> Result<()> {
 	Ok(())
 }
 /// # Errors
-/// Returns an error if the JSON cannot be serialized, written, or synchronized.
-///
-/// # Panics
-/// Panics if the target path has no parent.
+/// Returns an error if the path has no parent, or if the JSON cannot be serialized,
+/// written, or synchronized.
 pub fn atomic<T: Serialize>(p: &Path, value: &T) -> Result<()> {
 	let tmp = p.with_extension("tmp");
 	let mut f = File::create(&tmp)?;
@@ -29,20 +27,18 @@ pub fn atomic<T: Serialize>(p: &Path, value: &T) -> Result<()> {
 	f.write_all(b"\n")?;
 	f.sync_all()?;
 	fs::rename(tmp, p)?;
-	sync_dir(p.parent().unwrap())
+	sync_dir(p.parent().context("the target path has no parent")?)
 }
 /// # Errors
-/// Returns an error if the bytes cannot be written or synchronized.
-///
-/// # Panics
-/// Panics if the target path has no parent.
+/// Returns an error if the path has no parent, or if the bytes cannot be written or
+/// synchronized.
 pub fn atomic_raw(p: &Path, bytes: &[u8]) -> Result<()> {
 	let tmp = p.with_extension("tmp");
 	let mut f = File::create(&tmp)?;
 	f.write_all(bytes)?;
 	f.sync_all()?;
 	fs::rename(tmp, p)?;
-	sync_dir(p.parent().unwrap())
+	sync_dir(p.parent().context("the target path has no parent")?)
 }
 /// # Errors
 /// Returns an error if the file cannot be opened or decoded.

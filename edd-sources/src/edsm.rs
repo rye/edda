@@ -59,7 +59,7 @@ pub fn edsm_system_checked(
 	}
 	let identities = |wrapper: &Value, stage| {
 		let parse = |key| {
-			crate::id(wrapper.get(key)).map_err(|_| {
+			crate::id(wrapper.get(key)).map_err(|_invalid| {
 				failure(
 					context,
 					stage,
@@ -94,7 +94,7 @@ pub fn edsm_system_checked(
 	}
 	// The wrapper date's observation-time meaning is not established. Validate
 	// its supplied shape without turning it into coordinate freshness evidence.
-	crate::text(system, "date").map_err(|_| {
+	crate::text(system, "date").map_err(|_invalid| {
 		failure(
 			context,
 			FailureStage::PublicSystem,
@@ -102,7 +102,7 @@ pub fn edsm_system_checked(
 			FailureReason::InvalidValues,
 		)
 	})?;
-	let position = crate::position(system.get("coords")).map_err(|_| {
+	let position = crate::position(system.get("coords")).map_err(|_invalid| {
 		failure(
 			context,
 			FailureStage::PublicSystem,
@@ -110,21 +110,25 @@ pub fn edsm_system_checked(
 			FailureReason::InvalidValues,
 		)
 	})?;
-	let mut observation = crate::normalize_system(bodies, "edsm", position).map_err(|_| {
-		failure(
-			context,
-			FailureStage::BodyResponse,
-			SourceFailureCode::InvalidRecord,
-			FailureReason::InvalidValues,
-		)
-	})?;
+	let mut observation =
+		crate::normalize_system(bodies, "edsm", position).map_err(|_invalid| {
+			failure(
+				context,
+				FailureStage::BodyResponse,
+				SourceFailureCode::InvalidRecord,
+				FailureReason::InvalidValues,
+			)
+		})?;
 	// Preserve known-field validation in the body wrapper, but never let its
 	// coordinates/date fill absent public coordinate evidence. Body updateTime
 	// is independently retained by normalize_body.
 	observation.position_ly = position;
 	observation.observed_at = None;
 	if observation.system_address.is_none() {
-		observation.system_address = a.map(|v| v.parse()).transpose().map_err(|_| invalid())?;
+		observation.system_address = a
+			.map(|v| v.parse())
+			.transpose()
+			.map_err(|_invalid| invalid())?;
 	}
 	Ok(observation)
 }

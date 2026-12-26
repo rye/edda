@@ -193,7 +193,8 @@ async fn actual_cli_sample_retry_failures_and_readonly_public_workflow() -> Resu
 	cleanup.push(login.clone());
 	database.register_role_cleanup(cleanup)?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Reader)
+		.await?;
 	let read = sample_check::read_check(database.name(), &login, &expected).await?;
 	ensure!(read["results"] == result["results"] && read["query_plan"].is_array());
 	let artifact = temp.0.join("public-result.json");

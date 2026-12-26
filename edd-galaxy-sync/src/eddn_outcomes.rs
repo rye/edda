@@ -103,7 +103,7 @@ impl Outcomes {
 		let usage = queue.read(Reader::usage)?;
 		let untracked = usage
 			.oldest
-			.map_or(Ok(0), |(oldest, _)| ledger.unrecorded(oldest, ack))?;
+			.map_or(Ok(0), |(oldest, _)| ledger.unrecorded(oldest..=ack))?;
 		Ok(json!({
 			"version":1,"tracked_from":totals.tracked_from,"untracked":untracked,
 			"held":totals.held,"held_bytes":totals.held_bytes,"counts":counts,"kinds":kinds,"rejections":rejections,

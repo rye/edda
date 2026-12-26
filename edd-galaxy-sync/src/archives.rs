@@ -31,8 +31,9 @@ pub(crate) fn order_archives(list: &mut [Artifact]) -> Result<()> {
 	// Across ALL dates, establish identity/location before any family without
 	// positions, and carriers before the families that only name one.
 	list.sort_by(|a, b| {
-		(archive_needs(a).unwrap(), a.coverage_start, &a.url, &a.etag).cmp(&(
-			archive_needs(b).unwrap(),
+		let key = |a: &Artifact| archive_needs(a).expect("every family was checked above");
+		(key(a), a.coverage_start, &a.url, &a.etag).cmp(&(
+			key(b),
 			b.coverage_start,
 			&b.url,
 			&b.etag,
@@ -52,7 +53,7 @@ pub(crate) fn archive_url_in(base: &str, day: chrono::NaiveDate, family: &str) -
 }
 
 pub(crate) fn archive_probe(day: chrono::NaiveDate, url: String) -> Artifact {
-	let start = day.and_hms_opt(0, 0, 0).unwrap().and_utc();
+	let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
 	Artifact {
 		url,
 		kind: "archive".into(),

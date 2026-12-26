@@ -1,5 +1,6 @@
 //! Owned loopback process proof; no live proxy, certificates, configuration or SQL.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-http/tests/support/mod.rs"]
 mod certificates;
 mod support;
@@ -537,7 +538,8 @@ async fn public_query_readiness_survives_private_outage_and_recovers_after_datab
 	let roles = edd_runtime::RoleSet::with_prefix(database.name());
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
 	let login = format!("{}_ready", database.name());
-	edd_runtime::authorize_login(&mut admin, &login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Reader)
+		.await?;
 	drop(admin);
 	let reserved = TcpListener::bind("127.0.0.1:0").await?;
 	let address = reserved.local_addr()?;

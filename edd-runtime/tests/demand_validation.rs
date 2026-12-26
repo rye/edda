@@ -2,7 +2,9 @@
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod fixture;
 use anyhow::{Result, ensure};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_cache_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_cache_service,
+};
 use edd_test_support::TestDatabase;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
@@ -44,7 +46,7 @@ async fn restricted_demand_insert_requires_typed_bounded_active_intent() -> Resu
 	policy.max_reserved_bytes = 64 * 1024 * 1024;
 	edd_cache::configure(&mut admin, &policy, None).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "cache").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Cache).await?;
 	let mut cache = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_cache_service(&mut cache).await?;
 	let request = serde_json::to_value(fixture::request(0.0, 0.0, "typed-demand-key-0001"))?;

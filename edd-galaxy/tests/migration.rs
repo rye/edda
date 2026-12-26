@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::Result;
 use edd_galaxy::{grant_reader, migrate};
 use edd_test_support::IsolatedPostgres;

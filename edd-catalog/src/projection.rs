@@ -1,4 +1,4 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
 
@@ -59,11 +59,14 @@ pub(crate) async fn activate(
 	let provider: String = row.get("provider");
 	let snapshot: String = row.get("source_snapshot_key");
 	let families: Value = row.get("families");
+	let families = families
+		.as_array()
+		.context("projection families of a source must be an array")?;
 	for family in ["system", "body"] {
 		if family == "body" && !body {
 			continue;
 		}
-		if !families.as_array().unwrap().iter().any(|v| v == family) {
+		if !families.iter().any(|v| v == family) {
 			continue;
 		}
 		sqlx::query("INSERT INTO edda_catalog.source_projection_activation(provider,source_snapshot_key,system_id,family,active_revision) SELECT $1,$2,$3,$4,max(a.normalizer_revision) FROM edda_catalog.system_source s JOIN edda_catalog.source_artifact a USING(artifact_key) WHERE EXISTS(SELECT 1 FROM edda_catalog.source_system_coverage c WHERE c.artifact_key=s.artifact_key AND c.system_id=s.system_id AND c.tier=CASE WHEN $4='system' THEN 'system_coordinates' ELSE 'body_details' END) AND s.system_id=$3 AND a.provider=$1 AND a.source_snapshot_key=$2 AND (coalesce(a.manifest->'projection_families','[\"system\",\"body\"]'::jsonb) ? $4) ON CONFLICT(provider,source_snapshot_key,system_id,family) DO UPDATE SET active_revision=greatest(edda_catalog.source_projection_activation.active_revision,EXCLUDED.active_revision)")

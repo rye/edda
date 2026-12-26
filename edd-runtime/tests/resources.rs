@@ -16,7 +16,9 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	let mut database = TestDatabase::create().await?;
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
-	let unconfigured = edd_ingestion::resource_admission(&mut admin, 0, 0, 0).await?;
+	let unconfigured =
+		edd_ingestion::resource_admission(&mut admin, edd_ingestion::ResourceGrowth::default())
+			.await?;
 	ensure!(unconfigured.reason == "resource_policy_unconfigured");
 	let roles = RoleSet::with_prefix(database.name());
 	let login = format!("{}_login", database.name());
@@ -24,7 +26,8 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	names.push(login.clone());
 	database.register_role_cleanup(names)?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edd_runtime::verify_importer_service(&mut runtime).await?;
 	let paused = edd_ingestion::run_one(&mut runtime, "unconfigured-worker")
@@ -132,7 +135,7 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	let id = token.reservation_id.context("token missing")?.parse()?;
 	edd_ingestion::release_resources(&mut runtime, id).await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_observation_unknown"
@@ -162,7 +165,7 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	edd_ingestion::validate_acquisition(&mut admin, &guard).await?;
 	edd_ingestion::finish_acquisition(&mut admin, guard).await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_observation_unknown"
@@ -191,7 +194,7 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	drop(expiring);
 	tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_reservation_expired"
@@ -200,7 +203,7 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	edd_ingestion::observe_resources(&mut admin).await?;
 	sqlx::query("UPDATE edda_ingestion.resource_observation SET observed_at=clock_timestamp()-interval '301 seconds'").execute(&mut admin).await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_observation_stale"
@@ -220,7 +223,7 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	.execute(&mut admin)
 	.await?;
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_database_host_unverified"
@@ -230,7 +233,7 @@ async fn bounded_resource_admission_is_explicit_fresh_local_and_non_destructive(
 	edd_ingestion::configure_resource_policy(&mut admin, &fixture.policy).await?;
 	ensure!(edd_ingestion::observe_resources(&mut admin).await.is_err());
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_observation_unknown"
@@ -274,7 +277,8 @@ async fn pressure_is_committed_by_observation_and_hard_runtime_gates_cannot_be_b
 	names.push(login.clone());
 	database.register_role_cleanup(names)?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	// Explicit test tuning relative to measured allocated bytes (no live defaults).
 	let size: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")

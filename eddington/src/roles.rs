@@ -84,15 +84,14 @@ fn load(path: &Path) -> Result<File> {
 		.take(65537)
 		.read_to_end(&mut bytes)?;
 	ensure!(bytes.len() <= 65536, "role configuration exceeds 64 KiB");
-	// Do not propagate TOML diagnostics, which include the input line.
 	let source = std::str::from_utf8(&bytes).context("role configuration must be UTF-8")?;
-	let settings: toml::Table = toml::from_str(source)
-		.map_err(|_| anyhow::anyhow!("invalid TOML in role configuration"))?;
+	let settings: toml::Table =
+		edd_config::parse_private_toml(source, "TOML in role configuration")?;
 	ensure!(
 		settings.contains_key("roles"),
 		"no [roles] table; configure [roles].default or use a direct command (eddington --help)"
 	);
-	settings.try_into().map_err(|_| {
+	settings.try_into().map_err(|_withheld| {
 		anyhow::anyhow!(
 			"invalid role or database profile: check components, bind addresses and profile fields"
 		)
@@ -165,13 +164,13 @@ impl Role {
 					args.push(format!("--galaxy-database-port={port}").into());
 				}
 			}
-			Some(edd_ingest_api::Settings::parse_from(args).map_err(|_|anyhow::anyhow!("invalid [edd-ingest-api]: check bind, data_dir, collector_id, token_file, reader_token_file and paired database options"))?)
+			Some(edd_ingest_api::Settings::parse_from(args).map_err(|_withheld|anyhow::anyhow!("invalid [edd-ingest-api]: check bind, data_dir, collector_id, token_file, reader_token_file and paired database options"))?)
 		} else {
 			None
 		};
 		let ui = if ui {
 			let settings = edd_ui::Settings::parse_from(arguments(path, "ui", self.ui_bind))
-				.map_err(|_| {
+				.map_err(|_withheld| {
 					anyhow::anyhow!("invalid [edd-ui]: check bind, upstream and database settings")
 				})?;
 			ensure!(

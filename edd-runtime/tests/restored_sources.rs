@@ -6,7 +6,7 @@ mod resources;
 use anyhow::{Context, Result, ensure};
 use edd_domain::{PositionLy, SystemAddress};
 use edd_ingestion::{DetailTier, PreparedSource, Request};
-use edd_runtime::{RoleSet, authorize_login, configure_roles};
+use edd_runtime::{RoleSet, ServiceCapability, authorize_login, configure_roles};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -57,7 +57,7 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 	let roles = RoleSet::with_prefix(database.name());
 	let login = format!("{}_login", database.name());
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "importer").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut runtime = PgConnection::connect_with(&database.options().username(&login)).await?;
 	ensure!(
 		edd_ingestion::quiesce_restored_sources(&mut runtime)
@@ -85,7 +85,11 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 		sqlx::query_scalar("SELECT to_jsonb(o) FROM edda_ingestion.resource_observation o")
 			.fetch_one(&mut admin)
 			.await?;
-	ensure!(edd_ingestion::restore_source_readiness(&mut admin).await?["quiescent"] == false);
+	ensure!(
+		!edd_ingestion::restore_source_readiness(&mut admin)
+			.await?
+			.is_quiescent()
+	);
 	ensure!(
 		edd_ingestion::quiesce_restored_sources(&mut admin)
 			.await
@@ -149,14 +153,16 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 	let again = edd_ingestion::quiesce_restored_sources(&mut admin).await?;
 	ensure!(
 		again["sources_marked_missing"] == 0
-			&& edd_ingestion::restore_source_readiness(&mut admin).await?["quiescent"] == true
+			&& edd_ingestion::restore_source_readiness(&mut admin)
+				.await?
+				.is_quiescent()
 	);
 	ensure!(
 		complete.0.join("systems.jsonl").is_file() && pending.0.join("systems.jsonl").is_file(),
 		"restore removed prepared files"
 	);
 	ensure!(
-		edd_ingestion::resource_admission(&mut runtime, 0, 0, 0)
+		edd_ingestion::resource_admission(&mut runtime, edd_ingestion::ResourceGrowth::default())
 			.await?
 			.reason
 			== "resource_observation_unknown"

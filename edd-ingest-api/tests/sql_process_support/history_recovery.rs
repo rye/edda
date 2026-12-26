@@ -171,15 +171,15 @@ pub(super) async fn verify(
 	let bundle = f.root.join("history-backup");
 	let limits = BackupLimits::default();
 	println!("SQL history recovery: capturing quiesced backup");
-	let captured = edd_runtime::backup::backup_with_commander_service_connect(
+	let captured = edd_runtime::backup::backup(
 		&mut f.admin,
 		&BackupOptions {
 			local: tools(&f.cluster),
 			archive_dir: f.raw.clone(),
 			output_dir: bundle.clone(),
 			limits: limits.clone(),
+			service_connect: Some(authorization.clone()),
 		},
-		&authorization,
 	)
 	.await?;
 	ensure!(

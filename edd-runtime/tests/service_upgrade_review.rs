@@ -2,7 +2,9 @@
 //! This is not a reconstruction of an unavailable historical setup binary.
 #![cfg(unix)]
 use anyhow::{Result, ensure};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_bound_configuration};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_bound_configuration,
+};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -327,7 +329,7 @@ async fn migration19_profile_upgrades_with_missing_new_ports_and_preserves_legac
 	let configured = configure_roles(&mut f.db, &f.roles).await?;
 	ensure!(configured["status"] == "configured");
 	let verified = verify_bound_configuration(&mut f.db, &f.roles).await?;
-	ensure!(verified["reader_login"] == true);
+	ensure!(verified.reader_can_log_in);
 	let after:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(t) FROM edda_catalog.system_catalog t WHERE system_address=18446744073709551615").fetch_one(&mut f.db).await?;
 	ensure!(after == before, "upgrade rewrote permanent public identity");
 	for (role, signature) in [
@@ -352,12 +354,12 @@ async fn migration19_profile_upgrades_with_missing_new_ports_and_preserves_legac
 				.await?;
 		ensure!(granted);
 	}
-	for capability in ["cache", "importer"] {
+	for capability in [ServiceCapability::Cache, ServiceCapability::Importer] {
 		let login = format!("{}_upgrade_{capability}", f.database.name());
 		authorize_login(&mut f.db, &login, capability).await?;
 		let mut service =
 			PgConnection::connect_with(&f.database.options().username(&login)).await?;
-		if capability == "cache" {
+		if capability == ServiceCapability::Cache {
 			edd_runtime::verify_cache_service(&mut service).await?;
 		} else {
 			edd_runtime::verify_importer_service(&mut service).await?;

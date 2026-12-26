@@ -51,7 +51,7 @@ pub(super) fn signing_key(secret: &str) -> Result<Vec<u8>> {
 		.ok_or_else(|| invalid("Expected a whsec_ signing secret"))?;
 	let key = STANDARD
 		.decode(encoded)
-		.map_err(|_| invalid("Invalid signing secret"))?;
+		.map_err(|_withheld| invalid("Invalid signing secret"))?;
 	ensure!(
 		(24..=64).contains(&key.len()),
 		invalid("Signing key must contain 24–64 bytes")
@@ -85,7 +85,7 @@ pub(super) fn callback(url: &str) -> Result<Url> {
 		url.len() <= 4096 && url.bytes().all(|byte| byte.is_ascii_graphic()),
 		refused()
 	);
-	let target = Url::parse(url).map_err(|_| refused())?;
+	let target = Url::parse(url).map_err(|_withheld| refused())?;
 	// `port` is None for the scheme's default.
 	ensure!(
 		target.scheme() == "https"

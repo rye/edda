@@ -121,6 +121,7 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 			archive_dir: archive.clone(),
 			output_dir: source.root().join("refused"),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await
@@ -144,6 +145,7 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 			archive_dir: archive,
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await?;
@@ -177,8 +179,9 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	.await?;
 	ensure!(!extension, "restore needs the statistics library");
 	ensure!(
-		edd_runtime::verify_bound_configuration(&mut restored, &roles).await?["reader_login"]
-			== false,
+		!edd_runtime::verify_bound_configuration(&mut restored, &roles)
+			.await?
+			.reader_can_log_in,
 		"source reader LOGIN escaped separate role manifest"
 	);
 	// Corrupt only a declared postflight invariant, retaining valid dump/archive

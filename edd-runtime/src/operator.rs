@@ -1,6 +1,6 @@
-use crate::{RoleSet, authorize_login, configure_roles, role_status};
+use crate::{RoleSet, ServiceCapability, authorize_login, configure_roles, role_status};
 use anyhow::{Result, ensure};
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use std::{fs::File, io::Read, path::PathBuf};
@@ -8,12 +8,6 @@ use std::{fs::File, io::Read, path::PathBuf};
 mod import_readiness;
 pub use import_readiness::ImportGrowth;
 
-#[derive(Debug, Clone, ValueEnum)]
-pub enum Capability {
-	Cache,
-	Importer,
-	Reader,
-}
 #[derive(Debug, clap::Args)]
 pub struct BackupConnection {
 	#[arg(long)]
@@ -114,7 +108,7 @@ pub enum Command {
 		#[arg(long)]
 		login: String,
 		#[arg(long, value_enum)]
-		capability: Capability,
+		capability: ServiceCapability,
 	},
 }
 /// # Errors
@@ -133,22 +127,23 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			output_dir,
 			commander_service_connect_file,
 		} => {
-			if commander_service_connect_file.is_some() {
+			let service_connect = if let Some(file) = commander_service_connect_file {
 				// Authorize before opening any newly selected operator document.
+				edd_pg_session::ensure_idle_connection(db).await?;
 				crate::audit_commander_profile(db).await?;
-			}
+				Some(crate::backup::CommanderServiceConnect::read(&file)?)
+			} else {
+				None
+			};
 			let (local, limits) = connection.options()?;
 			let options = crate::backup::BackupOptions {
 				local,
 				archive_dir,
 				output_dir,
 				limits,
+				service_connect,
 			};
-			if let Some(file) = commander_service_connect_file {
-				crate::backup::backup_with_commander_service_connect_file(db, &options, &file).await
-			} else {
-				crate::backup::backup(db, &options).await
-			}
+			crate::backup::backup(db, &options).await
 		}
 		Command::Restore {
 			connection,
@@ -180,7 +175,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			edd_ingestion::observe_resources(db).await?,
 		)?),
 		Command::ResourceStatus => Ok(serde_json::to_value(
-			edd_ingestion::resource_admission(db, 0, 0, 0).await?,
+			edd_ingestion::resource_admission(db, edd_ingestion::ResourceGrowth::default()).await?,
 		)?),
 		Command::ImportReadiness { growth } => import_readiness::report(db, growth).await,
 		Command::ResourceReservations => edd_ingestion::resource_reservations(db).await,
@@ -202,16 +197,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			configure_roles(db, &roles).await
 		}
 		Command::AuthorizeLogin { login, capability } => {
-			authorize_login(
-				db,
-				&login,
-				match capability {
-					Capability::Cache => "cache",
-					Capability::Importer => "importer",
-					Capability::Reader => "reader",
-				},
-			)
-			.await
+			authorize_login(db, &login, capability).await
 		}
 	}
 }

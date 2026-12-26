@@ -1,7 +1,7 @@
 //! What the receive task hands over to the processing thread.
 use super::{CaptureStatus, Timestamp, status::Stats};
 use std::{
-	sync::{Arc, Mutex, atomic::Ordering::Relaxed, mpsc},
+	sync::{Arc, Mutex, MutexGuard, atomic::Ordering::Relaxed, mpsc},
 	time::{Instant, SystemTime},
 };
 use zeromq::ZmqMessage;
@@ -62,8 +62,14 @@ impl Shared {
 		)
 	}
 
+	pub(super) fn handoff(&self) -> MutexGuard<'_, Handoff> {
+		self.handoff
+			.lock()
+			.expect("no thread panics while it holds the handoff")
+	}
+
 	pub(super) fn close(&self, failure: Option<String>) {
-		let mut handoff = self.handoff.lock().unwrap();
+		let mut handoff = self.handoff();
 		if let Some(failure) = failure {
 			handoff.failure.get_or_insert(failure);
 			self.stats.cancelled.store(true, Relaxed);
@@ -74,7 +80,7 @@ impl Shared {
 	/// Stop receiving without giving up what was received. Returns whether
 	/// input was open.
 	pub(super) fn finish(&self) -> bool {
-		let mut handoff = self.handoff.lock().unwrap();
+		let mut handoff = self.handoff();
 		handoff.finishing = true;
 		handoff.sender.take().is_some()
 	}

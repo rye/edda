@@ -18,6 +18,7 @@ use std::{
 	collections::{BTreeMap, HashSet},
 	fs,
 	io::ErrorKind,
+	ops::RangeInclusive,
 	path::Path,
 	time::Duration,
 };
@@ -190,7 +191,7 @@ fn signed(sequence: u64) -> Result<i64> {
 
 fn unsigned(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
 	let value: i64 = row.get(index)?;
-	u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+	u64::try_from(value).map_err(|_negative| rusqlite::Error::IntegralValueOutOfRange(index, value))
 }
 
 /// A stored name: control characters removed and cut at a character boundary.
@@ -451,14 +452,15 @@ impl Ledger {
 			.map(|range| range.1.unsigned_abs()))
 	}
 
-	/// How many sequences in `from..=through` have no recorded outcome.
+	/// How many sequences in `range` have no recorded outcome.
 	///
 	/// # Errors
 	/// Returns an error if the ledger cannot be read.
-	pub fn unrecorded(&self, from: u64, through: u64) -> Result<u64> {
-		if from > through {
+	pub fn unrecorded(&self, range: RangeInclusive<u64>) -> Result<u64> {
+		if range.is_empty() {
 			return Ok(0);
 		}
+		let (from, through) = range.into_inner();
 		let covered = self.db.query_row(
 			"SELECT coalesce(sum(min(last, ?2) - max(first, ?1) + 1), 0)
 			FROM recorded WHERE first <= ?2 AND last >= ?1",
@@ -468,10 +470,12 @@ impl Ledger {
 		Ok((through - from + 1).saturating_sub(covered))
 	}
 
+	/// What is recorded about the sequences in `range`.
+	///
 	/// # Errors
 	/// Returns an error if the ledger cannot be read.
-	pub fn window(&mut self, from: u64, through: u64) -> Result<Window> {
-		let (from, through) = (signed(from)?, signed(through)?);
+	pub fn window(&mut self, range: RangeInclusive<u64>) -> Result<Window> {
+		let (from, through) = (signed(*range.start())?, signed(*range.end())?);
 		let tx = self.db.transaction()?;
 		let mut recorded: Vec<(u64, u64)> = range_before(&tx, from)?
 			.into_iter()
@@ -492,11 +496,11 @@ impl Ledger {
 		Ok(Window { recorded, held })
 	}
 
-	/// Held messages in sequence order, starting at `from`.
+	/// The first `limit` held messages in `range`, in sequence order.
 	///
 	/// # Errors
 	/// Returns an error if the ledger cannot be read.
-	pub fn held(&self, from: u64, through: u64, limit: usize) -> Result<Vec<Held>> {
+	pub fn held(&self, range: RangeInclusive<u64>, limit: usize) -> Result<Vec<Held>> {
 		Ok(self
 			.db
 			.prepare_cached(
@@ -504,7 +508,11 @@ impl Ledger {
 				WHERE sequence BETWEEN ?1 AND ?2 ORDER BY sequence LIMIT ?3",
 			)?
 			.query_map(
-				params![signed(from)?, signed(through)?, i64::try_from(limit)?],
+				params![
+					signed(*range.start())?,
+					signed(*range.end())?,
+					i64::try_from(limit)?
+				],
 				|r| {
 					Ok(Held {
 						sequence: unsigned(r, 0)?,
@@ -787,12 +795,12 @@ pub(crate) mod tests {
 			ledger.commit(&[entry(sequence, Classification::Applied)])?;
 		}
 		assert_eq!(ranges(&ledger), [(1, 1), (3, 5), (9, 10)]);
-		assert_eq!(ledger.unrecorded(1, 10)?, 4);
-		assert_eq!(ledger.unrecorded(4, 9)?, 3);
-		assert_eq!(ledger.unrecorded(7, 6)?, 0);
+		assert_eq!(ledger.unrecorded(1..=10)?, 4);
+		assert_eq!(ledger.unrecorded(4..=9)?, 3);
+		assert_eq!(ledger.unrecorded(RangeInclusive::new(7, 6))?, 0);
 		ledger.commit(&[entry(2, Classification::Applied)])?;
 		assert_eq!(ranges(&ledger), [(1, 5), (9, 10)]);
-		let window = ledger.window(2, 9)?;
+		let window = ledger.window(2..=9)?;
 		assert_eq!(window.standing(2), Standing::Disposable);
 		assert_eq!(window.standing(6), Standing::Untracked);
 		assert_eq!(window.standing(9), Standing::Disposable);
@@ -827,7 +835,7 @@ pub(crate) mod tests {
 		// A crash after the ledger commit repeats the whole batch.
 		ledger.commit(&batch)?;
 		assert_eq!(ledger.totals()?, first);
-		assert_eq!(ledger.window(1, 5)?.standing(2), Standing::Held);
+		assert_eq!(ledger.window(1..=5)?.standing(2), Standing::Held);
 		// Held messages move; a projected message keeps its first outcome.
 		ledger.commit(&[
 			entry(1, Classification::Applied),
@@ -852,7 +860,7 @@ pub(crate) mod tests {
 		assert_eq!(ledger.release(&[2, 3, 5])?, 2);
 		assert_eq!(ledger.totals()?.held, 0);
 		assert_eq!(ledger.totals()?.counts, moved.counts);
-		assert_eq!(ledger.window(1, 5)?.standing(5), Standing::Disposable);
+		assert_eq!(ledger.window(1..=5)?.standing(5), Standing::Disposable);
 		Ok(())
 	}
 
@@ -873,7 +881,7 @@ pub(crate) mod tests {
 			],
 			&[],
 		)?;
-		let window = ledger.window(1, 4)?;
+		let window = ledger.window(1..=4)?;
 		let standing = [1, 2, 3, 4].map(|sequence| window.standing(sequence));
 		assert_eq!(
 			standing,
@@ -898,7 +906,7 @@ pub(crate) mod tests {
 		ledger.commit_missing(&[], &[(1, 15)])?;
 		assert_eq!(ranges(&ledger), [(1, 15), (20, 30)]);
 		assert_eq!(ledger.totals()?.counts, totals.counts);
-		assert_eq!(ledger.window(1, 15)?.standing(8), Standing::Held);
+		assert_eq!(ledger.window(1..=15)?.standing(8), Standing::Held);
 		assert!(ledger.commit_missing(&[], &[(0, 3)]).is_err());
 		ledger.commit_missing(&[entry(40, Classification::Applied)], &[(32, 39), (41, 41)])?;
 		assert_eq!(ranges(&ledger), [(1, 15), (20, 30), (32, 41)]);
@@ -959,7 +967,7 @@ pub(crate) mod tests {
 			reason: Some("x".repeat(1_000)),
 			..entry(601, Classification::Rejected)
 		}])?;
-		let held = ledger.held(601, 700, 10)?;
+		let held = ledger.held(601..=700, 10)?;
 		assert_eq!(held[0].reason.as_ref().map(String::len), Some(REASON_BYTES));
 		assert_eq!(ledger.totals()?.held, 601);
 		Ok(())

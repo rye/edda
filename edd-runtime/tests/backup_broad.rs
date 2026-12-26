@@ -266,6 +266,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 			archive_dir: archive(&source)?,
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await?;
@@ -365,7 +366,9 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	)))
 	.execute(&mut restored)
 	.await?;
-	let unknown = edd_ingestion::resource_admission(&mut restored, 0, 0, 0).await?;
+	let unknown =
+		edd_ingestion::resource_admission(&mut restored, edd_ingestion::ResourceGrowth::default())
+			.await?;
 	ensure!(!unknown.allowed && unknown.reason == "resource_observation_unknown");
 	ensure!(
 		broad_restore::review_restored(
@@ -390,7 +393,11 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 		),
 	] {
 		sqlx::query(mutation).execute(&mut restored).await?;
-		let admission = edd_ingestion::resource_admission(&mut restored, 0, 0, 0).await?;
+		let admission = edd_ingestion::resource_admission(
+			&mut restored,
+			edd_ingestion::ResourceGrowth::default(),
+		)
+		.await?;
 		ensure!(!admission.allowed && admission.reason == reason);
 		ensure!(
 			broad_restore::review_restored(
@@ -591,6 +598,7 @@ async fn old_format1_empty_broad22_restores_without_silent_migration() -> Result
 			archive_dir: archive(&source)?,
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
+			service_connect: None,
 		},
 	)
 	.await?;

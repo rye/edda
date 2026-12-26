@@ -249,7 +249,7 @@ fn capture_never_waits_long_for_retention_the_ledger_or_commands() -> Result<()>
 	let (left, _) = queued(root)?;
 	assert_eq!(left, HISTORY + captured - deleted);
 	let reader = Reader::open(root)?;
-	for held in Ledger::open(root)?.held(1, u64::MAX >> 1, 100_000)? {
+	for held in Ledger::open(root)?.held(1..=u64::MAX >> 1, 100_000)? {
 		assert!(reader.contains(held.sequence)?, "{held:?}");
 	}
 	Ok(())
@@ -283,7 +283,7 @@ fn manual_retention_backlog_rate() -> Result<()> {
 	let elapsed = started.elapsed().as_secs_f64();
 	let reader = Reader::open(root)?;
 	let deleted = reader
-		.next_retained(1, BACKLOG)?
+		.next_retained(1..=BACKLOG)?
 		.map_or(BACKLOG, |first| first - 1);
 	#[expect(clippy::cast_precision_loss, reason = "a printed rate")]
 	let rate = deleted as f64 / elapsed;

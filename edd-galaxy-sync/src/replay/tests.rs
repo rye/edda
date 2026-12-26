@@ -348,7 +348,7 @@ async fn held_messages_are_merged_once() -> Result<()> {
 
 fn held(root: &Path) -> Result<BTreeMap<u64, (String, Option<String>)>> {
 	Ok(Ledger::open(root)?
-		.held(1, i64::MAX as u64, 1_000)?
+		.held(1..=i64::MAX as u64, 1_000)?
 		.into_iter()
 		.map(|held| (held.sequence, (held.classification, held.reason)))
 		.collect())
@@ -668,7 +668,7 @@ async fn merged_messages_can_be_merged_again() -> Result<()> {
 		assert_eq!(fixture.count(SYSTEMS).await?, 2);
 	}
 	let ledger = Ledger::open(&root)?;
-	assert_eq!((ledger.unrecorded(1, 3)?, ledger.totals()?.held), (1, 0));
+	assert_eq!((ledger.unrecorded(1..=3)?, ledger.totals()?.held), (1, 0));
 	assert!(!root.join("replay.json").exists());
 	drop(fixture);
 	pg.stop().await
@@ -724,7 +724,7 @@ async fn replay_runs_beside_a_worker_and_retention() -> Result<()> {
 	let totals = ledger.totals()?;
 	assert_eq!((totals.held, totals.held_bytes), (0, 0));
 	assert_eq!(totals.counts.values().sum::<u64>(), total);
-	assert_eq!(ledger.unrecorded(1, total)?, 0);
+	assert_eq!(ledger.unrecorded(1..=total)?, 0);
 	let newest = "SELECT count(*) FROM galaxy.system WHERE population = 2";
 	assert_eq!(fixture.count(newest).await?, i64::try_from(HELD)?);
 	drop(fixture);

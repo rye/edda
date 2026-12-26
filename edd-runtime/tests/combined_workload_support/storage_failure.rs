@@ -147,8 +147,14 @@ async fn run() -> Result<()> {
 	let login = format!("{}_storage_worker", database.name());
 	let reader_login = format!("{}_storage_reader", database.name());
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
-	edd_runtime::authorize_login(&mut admin, &reader_login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
+	edd_runtime::authorize_login(
+		&mut admin,
+		&reader_login,
+		edd_runtime::ServiceCapability::Reader,
+	)
+	.await?;
 	let config = prepare_sql(&mut admin, &root, &cluster, &database).await?;
 	let mut children = Children::new(root.clone());
 	let base = children.start_api(Some(&config)).await?;

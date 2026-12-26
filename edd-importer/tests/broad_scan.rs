@@ -11,6 +11,7 @@ mod witness;
 use anyhow::{Result, ensure};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
 use edd_ingestion::broad;
+use edd_runtime::ServiceCapability;
 use edd_test_support::TestDatabase;
 use flate2::{Compression, write::GzEncoder};
 use serde_json::{Value, json};
@@ -238,7 +239,10 @@ async fn source_order_does_not_control_geographic_admission_and_interest_is_froz
 			cleanup.extend([reader.clone(), importer.clone()]);
 			database.register_role_cleanup(cleanup)?;
 			edd_runtime::configure_roles(&mut db, &roles).await?;
-			for (login, capability) in [(&reader, "reader"), (&importer, "importer")] {
+			for (login, capability) in [
+				(&reader, ServiceCapability::Reader),
+				(&importer, ServiceCapability::Importer),
+			] {
 				edd_runtime::authorize_login(&mut db, login, capability).await?;
 				let mut scoped =
 					PgConnection::connect_with(&database.options().username(login)).await?;

@@ -77,7 +77,7 @@ impl Spool {
 	}
 	fn left(&self) -> Vec<u64> {
 		let reader = Reader::open(self.root()).unwrap();
-		let messages = reader.page(1, u64::from(u32::MAX), 100_000, usize::MAX);
+		let messages = reader.page(1..=u64::from(u32::MAX), 100_000, usize::MAX);
 		messages.unwrap().iter().map(|m| m.sequence).collect()
 	}
 	fn usage(&self) -> u64 {

@@ -1,4 +1,5 @@
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;
 use anyhow::{Context, Result, ensure};
@@ -141,6 +142,7 @@ async fn restored_rebound_authority_can_advance_and_be_backed_up_again_without_a
 				archive_dir: current.root.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
+				service_connect: None,
 			},
 		)
 		.await?;

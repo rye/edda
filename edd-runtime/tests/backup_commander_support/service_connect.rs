@@ -1,10 +1,7 @@
 use super::*;
 use edd_runtime::{
 	CommanderCapability, authorize_commander_login,
-	backup::{
-		CommanderServiceConnect, ServiceConnectLogin, backup_with_commander_service_connect,
-		backup_with_commander_service_connect_file,
-	},
+	backup::{CommanderServiceConnect, ServiceConnectLogin},
 };
 use edd_test_support::IsolatedDatabase;
 #[path = "companion.rs"]
@@ -86,6 +83,7 @@ impl Fixture {
 			archive_dir: self.archive.path.clone(),
 			output_dir: self.cluster.root().join(label),
 			limits: BackupLimits::default(),
+			service_connect: Some(self.authorization.clone()),
 		}
 	}
 	async fn metadata(&mut self) -> Result<Value> {
@@ -98,11 +96,12 @@ impl Fixture {
 	) -> Result<()> {
 		let before = self.metadata().await?;
 		let hashes = self.archive.hashes()?;
-		let options = self.options(label);
+		let options = BackupOptions {
+			service_connect: Some(authorization.clone()),
+			..self.options(label)
+		};
 		ensure!(
-			backup_with_commander_service_connect(&mut self.db, &options, authorization)
-				.await
-				.is_err(),
+			backup(&mut self.db, &options).await.is_err(),
 			"unsafe service-CONNECT capture was admitted"
 		);
 		ensure!(
@@ -126,17 +125,21 @@ async fn explicit_connect_capture_preserves_source_and_never_restores_service_ac
 		.context("source checkpoint absent")?;
 	let expected = edd_commander::encode_checkpoint(&context.projection, &f.profile.checkpoint)?;
 	let hashes = f.archive.hashes()?;
-	let default = f.options("default-refused");
+	let default = BackupOptions {
+		service_connect: None,
+		..f.options("default-refused")
+	};
 	ensure!(
 		backup(&mut f.db, &default).await.is_err() && !default.output_dir.exists(),
 		"default backup silently allowed a service CONNECT ACL"
 	);
-	let options = f.options("authorized-bundle");
 	let authorization_file = f.cluster.root().join("service-connect.json");
 	private::private_write(&authorization_file, &serde_json::to_vec(&f.authorization)?)?;
-	let report =
-		backup_with_commander_service_connect_file(&mut f.db, &options, &authorization_file)
-			.await?;
+	let options = BackupOptions {
+		service_connect: Some(CommanderServiceConnect::read(&authorization_file)?),
+		..f.options("authorized-bundle")
+	};
+	let report = backup(&mut f.db, &options).await?;
 	ensure!(
 		report["source_service_connect_excluded"] == 3
 			&& report["source_service_connect_restored"] == false
@@ -297,7 +300,7 @@ async fn service_connect_exceptions_are_not_a_general_role_or_acl_allowlist() ->
 async fn format4_capture_authorization_is_required_and_bound_to_the_snapshot() -> Result<()> {
 	let mut f = Fixture::new().await?;
 	let options = f.options("format4-bundle");
-	backup_with_commander_service_connect(&mut f.db, &options, &f.authorization).await?;
+	backup(&mut f.db, &options).await?;
 	let manifest_path = options.output_dir.join("manifest.json");
 	let original = fs::read(&manifest_path)?;
 	let manifest: Value = serde_json::from_slice(&original)?;

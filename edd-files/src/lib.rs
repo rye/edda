@@ -29,13 +29,13 @@ pub fn publish_new(source: &Path, target: &Path) -> io::Result<()> {
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	{
 		use std::{ffi::CString, os::unix::ffi::OsStrExt};
-		let source = CString::new(source.as_os_str().as_bytes()).map_err(|_| {
+		let source = CString::new(source.as_os_str().as_bytes()).map_err(|_nul| {
 			io::Error::new(
 				io::ErrorKind::InvalidInput,
 				"publication source contains NUL",
 			)
 		})?;
-		let target = CString::new(target.as_os_str().as_bytes()).map_err(|_| {
+		let target = CString::new(target.as_os_str().as_bytes()).map_err(|_nul| {
 			io::Error::new(
 				io::ErrorKind::InvalidInput,
 				"publication target contains NUL",

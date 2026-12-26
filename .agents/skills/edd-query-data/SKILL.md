@@ -43,6 +43,11 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   expired mission as expired, not failed, and no kill progress.
 - Name, credits and lifetime totals: `get_commander_profile`. Credits are those at
   the last game start; give their time and don't add later income.
+- Balance over time: `get_wealth_history`, one row per game start. Don't explain a
+  change between two rows; nothing states its cause.
+- Reputation with a minor faction: `get_faction_reputation`. Give the time of the
+  report; a missing faction is unknown, not neutral.
+- Engineers: `get_engineers`. A missing engineer was not named by the game.
 - Ranks and reputation: `get_ranks`. A `null` progress is unknown, as after a
   promotion; ranks are numbers, not names.
 - Community goals: `get_community_goals`. Numbers are as old as `listed`; a

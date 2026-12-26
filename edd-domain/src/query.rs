@@ -180,6 +180,48 @@ impl OwnedShipsQuery {
 	}
 }
 
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct FactionReputationQuery {
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..100 and default 50.
+	pub limit: Option<usize>,
+}
+
+impl FactionReputationQuery {
+	pub const MAX_ROWS: usize = 100;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(50);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+}
+
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(default, deny_unknown_fields)]
+pub struct WealthQuery {
+	/// Rows to skip; default 0.
+	pub offset: usize,
+	/// Page size, 1..250 and default 100.
+	pub limit: Option<usize>,
+}
+
+impl WealthQuery {
+	pub const MAX_ROWS: usize = 250;
+
+	/// The page size, or `None` when the requested one is out of range.
+	#[must_use]
+	pub fn rows(&self) -> Option<usize> {
+		let rows = self.limit.unwrap_or(100);
+		(1..=Self::MAX_ROWS).contains(&rows).then_some(rows)
+	}
+}
+
 /// The rows that one missions page lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]

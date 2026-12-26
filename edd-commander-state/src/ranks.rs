@@ -13,6 +13,7 @@ mod tests;
 
 use crate::Source;
 use crate::event::starts_over;
+use crate::reputation::{reputation, standing};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -59,6 +60,8 @@ pub struct Rank {
 pub struct Reputation {
 	pub superpower: String,
 	pub reputation: f64,
+	/// The game's word for that reputation.
+	pub standing: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,16 +231,13 @@ impl Ranks {
 	}
 
 	fn state_reputation(&mut self, event: &Value, source: Source) -> Option<()> {
-		let fields = self.fields(event, |value| {
-			value
-				.as_f64()
-				.filter(|reputation| (-100.0..=100.0).contains(reputation))
-		})?;
+		let fields = self.fields(event, reputation)?;
 		self.reputation = fields
 			.into_iter()
 			.map(|(superpower, reputation)| Reputation {
 				superpower,
 				reputation,
+				standing: standing(reputation),
 			})
 			.collect();
 		self.reputed = Some(source);

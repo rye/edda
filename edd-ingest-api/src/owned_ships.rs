@@ -5,6 +5,8 @@ use edd_commander::owned_ships::{LIMITS, OwnedShips, ShipRow};
 use edd_domain::query::{OwnedShipsQuery as Query, OwnedShipsView as View};
 use serde_json::{Value, json};
 
+mod modules;
+
 /// `None` when the page size or the ship ID is not usable.
 pub(crate) fn view(data: &OwnedShips, query: &Query, position: Position) -> Option<Value> {
 	let limit = query.rows()?;
@@ -24,10 +26,10 @@ pub(crate) fn view(data: &OwnedShips, query: &Query, position: Position) -> Opti
 			limit,
 		),
 		View::Modules => {
-			let modules = ship_id.map_or(&[][..], |id| data.fitted_modules(id));
-			rows(modules.iter(), offset, limit)
+			let fitted = ship_id.map_or(&[][..], |id| data.fitted_modules(id));
+			rows(fitted.iter().map(modules::fitted), offset, limit)
 		}
-		View::StoredModules => rows(data.stored_modules(), offset, limit),
+		View::StoredModules => rows(data.stored_modules().map(modules::stored), offset, limit),
 		View::FormerShips => rows(data.former_ships(), offset, limit),
 	};
 	let omissions = data.omissions();
@@ -62,7 +64,7 @@ pub(crate) fn view(data: &OwnedShips, query: &Query, position: Position) -> Opti
 			"stored_modules": LIMITS.stored_modules,
 			"former_ships": LIMITS.former_ships,
 		},
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 	});
 	if query.view == View::Modules {
 		let ship = ship_id.and_then(|id| data.ship(id));

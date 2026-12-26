@@ -90,10 +90,14 @@ async fn send(router: &Router, request: axum::http::request::Builder) -> Respons
 }
 
 /// The reads that the regular commander API answers with the same handler.
-const ALIASES: [(&str, &str); 8] = [
+const ALIASES: [(&str, &str); 12] = [
 	("profile", "/coverage/processed_through"),
+	("wealth?limit=250", "/coverage/processed_through"),
 	("ranks", "/coverage/processed_through"),
+	("factions?limit=100", "/coverage/processed_through"),
+	("engineers", "/coverage/processed_through"),
 	("ships?view=ships&limit=50", "/coverage/processed_through"),
+	("ships?view=modules", "/coverage/processed_through"),
 	("ships?view=stored_modules", "/coverage/processed_through"),
 	("missions?view=ended", "/coverage/processed_through"),
 	("community-goals", "/coverage/processed_through"),

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-	buildOrrery, eccentricAnomaly, offsetAt, orbitPath, positionsAt, type OrbitBody, type Orrery,
+	ageAt, buildOrrery, eccentricAnomaly, KNOWN_DAYS, offsetAt, orbitPath, placeAt, positionsAt, type OrbitBody, type Orrery,
 } from "../src/next/orrery/orbits";
 import { closeBinary, epoch, largeSystem, missingElements, singleStar } from "./orrery-fixtures";
 
@@ -133,6 +133,89 @@ test("what orbits a pair does so in the plane of the pair", () => {
 	expect(alone.nodes.map(one => one.place)).toEqual(["known", "approximate", "approximate"]);
 });
 
+test("the periapsis of a pair turns what orbits it", () => {
+	const center: OrbitBody = { body_id: 0, kind: "barycenter" };
+	const pair = [round(1, 0, { periapsis_deg: 90 }), round(2, 0, { periapsis_deg: 270 })];
+	const orrery = buildOrrery([center, ...pair, round(3, 0, { semi_major_axis_au: 5 })]);
+	near(at(orrery, 1, 0), [0, -1, 0]);
+	near(at(orrery, 3, 0), [0, -5, 0]);
+	near(at(orrery, 3, 1), [5, 0, 0]);
+});
+
+test("only two on one orbit around a barycenter are a pair", () => {
+	const center: OrbitBody = { body_id: 0, kind: "barycenter" };
+	const one = round(1, 0, { eccentricity: 0.2 });
+	const other = round(2, 0, { eccentricity: 0.2, periapsis_deg: 180 });
+	const partners = (...bodies: OrbitBody[]) => [1, 2].map(id => node(buildOrrery(bodies), id).partner);
+	expect(partners(center, one, other)).toEqual([2, 1]);
+	expect(partners(middle, one, other)).toEqual([-1, -1]);
+	for (const different of [
+		{ orbital_period_days: 4.001 }, { orbital_period_days: -4 }, { eccentricity: 0.21 }, { inclination_deg: 1 }, { ascending_node_deg: 1 },
+		{ periapsis_deg: 181 }, { periapsis_deg: 0 }, { orbital_period_days: undefined }, { eccentricity: undefined },
+	]) expect(partners(center, one, { ...other, ...different })).toEqual([-1, -1]);
+});
+
+test("a pair goes by the later scan of the two", () => {
+	const center: OrbitBody = { body_id: 0, kind: "barycenter" };
+	const later = "2026-01-05T00:00:00Z";
+	const early = round(1, 0);
+	const late = round(2, 0, { periapsis_deg: 180, mean_anomaly_deg: 90, mean_anomaly_at: later });
+	for (const bodies of [[center, early, late], [center, { ...late, body_id: 1 }, { ...early, body_id: 2 }]]) {
+		const orrery = buildOrrery(bodies);
+		expect([1, 2].map(id => [node(orrery, id).epoch, node(orrery, id).phase])).toEqual(Array(2).fill([Date.parse(later), 0.25]));
+	}
+	// But an exact time is better than a later one that is only the latest possible.
+	const vague = buildOrrery([center, early, { ...late, mean_anomaly_at: undefined, mean_anomaly_by: later }]);
+	expect([node(vague, 2).epoch, node(vague, 2).phase, node(vague, 2).place]).toEqual([start, 0, "known"]);
+});
+
+test("a moon's orbit is only as certain as the frame that it is in", () => {
+	const moon = round(2, 1);
+	const smaller = round(3, 2);
+	const orbits = (planet: Partial<OrbitBody>, root = middle) =>
+		[1, 2, 3].map(id => node(buildOrrery([root, round(1, 0, planet), moon, smaller]), id)).flatMap(({ orbit, place }) => [orbit, place]);
+	expect(orbits({})).toEqual(Array(6).fill("known"));
+	// Which way the planet's equator lies is unknown, and so is the plane of its moon.
+	expect(orbits({ axial_tilt_deg: undefined })).toEqual(["known", "known", ...Array(4).fill("approximate")]);
+	for (const missing of ["eccentricity", "inclination_deg", "ascending_node_deg", "periapsis_deg"]) {
+		expect(orbits({ [missing]: undefined })).toEqual(Array(6).fill("approximate"));
+	}
+	// The tilt of the root is left out for all, so nothing hangs on it.
+	expect(orbits({}, { body_id: 0, kind: "star" })).toEqual(Array(6).fill("known"));
+	// A barycenter has no tilt that could be missing.
+	expect(orbits({ kind: "barycenter", axial_tilt_deg: undefined }).slice(0, 2)).toEqual(["known", "known"]);
+});
+
+test("a place far from its scan is not called known", () => {
+	const orrery = buildOrrery([
+		middle, round(1, 0), round(2, 1, { mean_anomaly_at: "2026-01-12T00:00:00Z" }),
+		round(3, 0, { mean_anomaly_at: undefined, mean_anomaly_by: epoch }), round(4, 0, { mean_anomaly_at: undefined }), round(5, 4),
+		round(6, 2),
+	]);
+	const after = (id: number, days: number) => {
+		const time = start + days * day;
+		return [placeAt(node(orrery, id), time), ageAt(node(orrery, id), time)];
+	};
+	expect(after(0, 100_000)).toEqual(["known", 0]);
+	for (const days of [0, 1, -1, KNOWN_DAYS, -KNOWN_DAYS]) expect(after(1, days)).toEqual(["known", Math.abs(days)]);
+	for (const days of [KNOWN_DAYS + 0.01, -KNOWN_DAYS - 0.01, 3_000]) expect(after(1, days)[0]).toBe("approximate");
+	// A moon also needs the scan of its planet, ten days before its own.
+	expect(after(2, 0)).toEqual(["known", 10]);
+	expect(after(2, 10)).toEqual(["known", 10]);
+	expect(after(2, 5)).toEqual(["known", 5]);
+	expect(after(2, KNOWN_DAYS + 1)).toEqual(["approximate", KNOWN_DAYS + 1]);
+	expect(after(2, 11 - KNOWN_DAYS)).toEqual(["known", KNOWN_DAYS - 1]);
+	expect(after(2, 9 - KNOWN_DAYS)).toEqual(["approximate", KNOWN_DAYS + 1]);
+	// Both of the scans before its own, of which the nearer one is later than its own.
+	expect(after(6, 0)).toEqual(["known", 10]);
+	expect(after(6, 10)).toEqual(["known", 10]);
+	expect(after(3, 0)).toEqual(["approximate", 0]);
+	expect(after(4, 0)).toEqual(["unknown", NaN]);
+	expect(after(5, 0)).toEqual(["unknown", NaN]);
+	// It still has a position, for those who say that it is an estimate.
+	near(at(orrery, 1, 4_001), [0, 1, 0]);
+});
+
 test("missing elements never become a position", () => {
 	const orrery = buildOrrery(missingElements.bodies);
 	expect(orrery.nodes.map(one => [one.body.body_id, one.orbit, one.place])).toEqual([
@@ -172,9 +255,28 @@ test("lists that make no sense still have an answer", () => {
 	expect([...orrery.indexOf.keys()].sort()).toEqual([0, 1, 2, 3, 4, 5]);
 	expect(orrery.nodes.filter(one => one.place !== "unknown").map(one => one.body.body_id)).toEqual([0, 1]);
 	for (const [index, one] of orrery.nodes.entries()) expect(one.parent).toBeLessThan(index);
-	// The middle is where most bodies are, whatever its number.
-	const later = buildOrrery([{ body_id: 1 }, { body_id: 8, kind: "star" }, round(9, 8)]);
-	expect(later.nodes[later.root]!.body.body_id).toBe(8);
+});
+
+test("the middle is a star or barycenter, and that of the main star if there is one", () => {
+	const root = (...bodies: OrbitBody[]): [number | undefined, number[]] => {
+		const orrery = buildOrrery(bodies);
+		const known = orrery.nodes.filter(one => one.place !== "unknown").map(one => one.body.body_id);
+		return [orrery.nodes[orrery.root]?.body.body_id, known];
+	};
+	const star = (body_id: number, rest: Partial<OrbitBody> = {}): OrbitBody => ({ body_id, kind: "star", ...rest });
+	const planet = (body_id: number): OrbitBody => ({ body_id, kind: "planet" });
+	// Without a main star it is where most bodies are, whatever its number.
+	expect(root(star(1), star(8), round(9, 8))).toEqual([8, [8, 9]]);
+	expect(root(star(1), star(8))).toEqual([1, [1]]);
+	// A planet or something unknown is never in the middle, even with more moons than the star has planets.
+	expect(root(planet(1), round(2, 1), round(3, 1), star(8))).toEqual([8, [8]]);
+	expect(root({ body_id: 1 }, round(2, 1), star(8))).toEqual([8, [8]]);
+	expect(root(planet(1), round(2, 1))).toEqual([undefined, []]);
+	// The main star, or what it orbits, comes before a larger group.
+	expect(root(star(1), round(2, 1), round(3, 1), star(8, { main_star: true }))).toEqual([8, [8]]);
+	const pair = [round(6, 5, { kind: "star", main_star: true }), round(7, 5, { kind: "star", periapsis_deg: 180 })];
+	expect(root(star(1), round(2, 1), round(3, 1), round(4, 1), { body_id: 5, kind: "barycenter" }, ...pair)).toEqual([5, [5, 6, 7]]);
+	expect(buildOrrery([planet(1), round(2, 1)]).root).toBe(-1);
 });
 
 test("a path goes through its body and closes in on itself", () => {

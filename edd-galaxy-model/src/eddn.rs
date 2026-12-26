@@ -1,6 +1,6 @@
 //! EDDN messages.
 use crate::{
-	address::SystemAddress,
+	address::{SystemAddress, is_body_id},
 	names::{Naming, address_of, naming},
 	report::{
 		BodyKind, BodyName, CarrierSighting, Claims, CodexSighting, Composition, Conflict,
@@ -395,9 +395,10 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawModule<'a> {
 ///
 /// # Errors
 /// Returns an error if the message is not valid JSON, has a value of the wrong
-/// type, lacks what identifies its subject, or places a system outside the part
-/// of the galaxy that its address names. Signal lists with contradictory
-/// locations give [`Message::Nothing`] with [`MISPLACED`].
+/// type, lacks what identifies its subject, is about a body with an impossible
+/// ID, or places a system outside the part of the galaxy that its address names.
+/// Signal lists with contradictory locations give [`Message::Nothing`] with
+/// [`MISPLACED`].
 pub fn read(envelope: &[u8]) -> Result<Message> {
 	let envelope: Envelope<'_> = serde_json::from_slice(envelope)?;
 	let Some(schema) = envelope
@@ -697,6 +698,13 @@ fn society(
 	});
 }
 
+/// The ID of the body, barycenter or ring that a message is about.
+fn subject_id(id: Option<i16>) -> Result<i16> {
+	let id = id.context("the body has no ID")?;
+	ensure!(is_body_id(id), "no body can have the ID {id}");
+	Ok(id)
+}
+
 /// The chain of bodies that a body orbits, and whether a belt is among them.
 fn parents(raw: Option<Vec<Pairs<'_, i16>>>, id: i16) -> (Vec<(BodyKind, i16)>, bool) {
 	let mut chain = Vec::new();
@@ -721,7 +729,7 @@ fn parents(raw: Option<Vec<Pairs<'_, i16>>>, id: i16) -> (Vec<(BodyKind, i16)>, 
 fn scan(mut raw: RawScan<'_>) -> Result<Message> {
 	let observed_at = time(raw.observed_at.as_ref())?;
 	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
-	let id = raw.id.context("the body has no ID")?;
+	let id = subject_id(raw.id)?;
 	let subject = format!("body {id}");
 	keep(
 		&mut report.unmapped,
@@ -912,7 +920,7 @@ fn atmosphere(gas: Option<&Text<'_>>, description: Option<&Text<'_>>) -> Option<
 fn barycenter(mut raw: RawScan<'_>) -> Result<Message> {
 	let observed_at = time(raw.observed_at.as_ref())?;
 	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
-	let id = raw.id.context("the body has no ID")?;
+	let id = subject_id(raw.id)?;
 	keep(
 		&mut report.unmapped,
 		&format!("body {id}"),
@@ -940,7 +948,7 @@ fn barycenter(mut raw: RawScan<'_>) -> Result<Message> {
 
 fn body_signals(raw: BodySignals<'_>) -> Result<Message> {
 	let observed_at = time(raw.observed_at.as_ref())?;
-	let id = raw.id.context("the body has no ID")?;
+	let id = subject_id(raw.id)?;
 	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
 	keep(
 		&mut report.unmapped,
@@ -1087,7 +1095,7 @@ fn settlement(raw: Settlement<'_>) -> Result<Message> {
 	);
 	let mut station = StationReport::new(id, observed_at);
 	station.name = raw.name.as_ref().map(boxed);
-	station.body_id = raw.body_id;
+	station.body_id = raw.body_id.filter(|&id| is_body_id(id));
 	station.latitude_deg = raw.latitude.map(real);
 	station.longitude_deg = raw.longitude.map(real);
 	station.faction = raw
@@ -1111,7 +1119,7 @@ fn organism(raw: OrganicScan<'_>) -> Result<Message> {
 	}
 	let observed_at = time(raw.observed_at.as_ref())?;
 	let mut report = system(raw.system.as_ref(), raw.address, raw.position, observed_at)?;
-	let body_id = raw.body_id.context("the body has no ID")?;
+	let body_id = subject_id(raw.body_id)?;
 	keep(
 		&mut report.unmapped,
 		&format!("body {body_id}"),
@@ -1141,7 +1149,7 @@ fn codex(raw: CodexEntry<'_>) -> Result<Message> {
 	let symbol = |text: Option<&Text<'_>>| text.filter(|text| !text.trim().is_empty()).map(boxed);
 	report.codex.push(CodexSighting {
 		entry_id,
-		body_id: raw.body_id,
+		body_id: raw.body_id.filter(|&id| is_body_id(id)),
 		observed_at,
 		name: symbol(raw.name.as_ref()),
 		category: symbol(raw.category.as_ref()),

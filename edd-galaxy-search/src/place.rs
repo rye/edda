@@ -249,6 +249,9 @@ fn whole_system(bodies: bool, stations: bool) -> String {
 /// time of the scan itself, which is `mean_anomaly_at`. A dump has the time of its
 /// latest change, and older imports kept that without the place's own time, so
 /// `mean_anomaly_by` only says that it was no later. Without either, nobody knows.
+///
+/// Older imports also kept the last mean anomaly when a newer message had none.
+/// Nothing in a row says so, and `mean_anomaly_at` is too late for it.
 fn whole_body() -> String {
 	let mut coded = String::from(
 		"'system_address', 'kind', 'class', 'luminosity', 'atmosphere', 'volcanism', 'terraforming',

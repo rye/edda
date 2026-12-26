@@ -56,6 +56,16 @@ impl StoreAuthority {
 }
 
 impl App {
+	/// The stream that its journal store has records of, or `None` if it has none.
+	pub(crate) async fn stream(&self) -> Result<Option<String>, Failure> {
+		if let Some(sql) = self.store.sql() {
+			return Ok(Some(sql.stream().to_owned()));
+		}
+		store_reads::store(self, FailureKind::Unavailable, |store| {
+			Ok(store.stream_id.clone())
+		})
+		.await
+	}
 	pub(crate) async fn construction(
 		&self,
 		query: crate::construction::Query,

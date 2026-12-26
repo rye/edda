@@ -98,6 +98,8 @@ pub(crate) struct Args {
 	pub(crate) speak_exploration: bool,
 }
 
+pub(crate) const MAX_COMMANDERS: usize = 16;
+
 /// One table in `[edd-ingest-api.commanders]`, named by the commander's ID: a
 /// commander beside the one that the main settings describe.
 #[derive(Deserialize)]
@@ -172,7 +174,10 @@ pub(crate) fn commanders(
 	args: &Args,
 	others: BTreeMap<String, CommanderSettings>,
 ) -> anyhow::Result<Vec<(CommanderId, CommanderSettings)>> {
-	ensure!(others.len() < 16, "at most 16 commanders are supported");
+	ensure!(
+		others.len() < MAX_COMMANDERS,
+		"at most {MAX_COMMANDERS} commanders are supported"
+	);
 	let mut all = vec![CommanderSettings::main(args)?];
 	for (id, settings) in others {
 		let id = CommanderId::new(id).context("invalid commander ID")?;

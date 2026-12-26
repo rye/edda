@@ -4,7 +4,9 @@ use crate::{
 	config::{self, CommanderSettings},
 	dashboard::{self, Dashboard},
 	database::{GalaxyConfig, GalaxyReader},
-	eddn_capture, footfall, http_boundary, routes, sql_backend, store_reads,
+	eddn_capture, footfall, http_boundary,
+	pairing::Pairing,
+	routes, sql_backend, store_reads,
 };
 use anyhow::{Context, Result, bail};
 use edd_domain::CommanderId;
@@ -136,16 +138,27 @@ impl Settings {
 			"journal_credentials legacy_shared_development={}",
 			credentials.legacy_shared
 		);
-		let commanders = Opening {
+		let paired_root = args.data_dir.join("commanders");
+		let parser = args.journal_parser_version;
+		let opening = Opening {
 			credentials,
 			freshness: args
 				.private_source_max_age_seconds
 				.map(crate::freshness::SourceAgePolicy::new),
 			galaxy: galaxy_db.clone(),
 			shutdown,
-		}
-		.open(settings)
-		.await?;
+		};
+		let commanders = opening.open(settings).await?;
+		let pairing = match &accounts {
+			Some(accounts) => {
+				let accounts = accounts.clone();
+				let pairing =
+					Pairing::new(accounts, commanders.clone(), opening, paired_root, parser);
+				pairing.open().await?;
+				Some(pairing)
+			}
+			None => None,
+		};
 		let listener = bind_listener(args.bind, tls.is_some())?;
 		let capture_status = capture.as_ref().map(eddn_capture::Capture::status);
 		let routes = all_routes(
@@ -153,6 +166,7 @@ impl Settings {
 			args.dashboard_sync_dir
 				.or_else(|| capture.as_ref().map(|capture| capture.root().to_owned())),
 			galaxy_db,
+			pairing,
 			&dashboard::Options {
 				trusted_devices: args.dashboard_trusted_devices,
 				accounts: accounts.clone(),
@@ -183,6 +197,7 @@ pub(crate) fn all_routes(
 	commanders: &Commanders,
 	sync_dir: Option<std::path::PathBuf>,
 	galaxy: Option<GalaxyReader>,
+	pairing: Option<Pairing>,
 	options: &dashboard::Options,
 ) -> Result<axum::Router> {
 	let dashboard = Dashboard::new(commanders, options)?;
@@ -190,21 +205,24 @@ pub(crate) fn all_routes(
 		.merge(eddn_capture::health(options.capture_status.clone()))
 		.merge(crate::galaxy::api_router(commanders, galaxy.clone()))
 		.merge(dashboard.shared_router(sync_dir, galaxy, options)?)
-		.merge(commanders::routes(commanders, &dashboard)))
+		.merge(commanders::routes(commanders, &dashboard, pairing)))
 }
 
 /// What every commander is opened with.
-struct Opening {
+pub(crate) struct Opening {
 	/// Of the first commander. The others have the same readers.
-	credentials: Credentials,
-	freshness: Option<crate::freshness::SourceAgePolicy>,
-	galaxy: Option<GalaxyReader>,
-	shutdown: watch::Receiver<bool>,
+	pub(crate) credentials: Credentials,
+	pub(crate) freshness: Option<crate::freshness::SourceAgePolicy>,
+	pub(crate) galaxy: Option<GalaxyReader>,
+	pub(crate) shutdown: watch::Receiver<bool>,
 }
 
 impl Opening {
 	/// Opens each commander. One that fails doesn't stop the others.
-	async fn open(self, settings: Vec<(CommanderId, CommanderSettings)>) -> Result<Commanders> {
+	pub(crate) async fn open(
+		&self,
+		settings: Vec<(CommanderId, CommanderSettings)>,
+	) -> Result<Commanders> {
 		let mut entries = Vec::new();
 		let mut failure = None;
 		for (index, (id, settings)) in settings.into_iter().enumerate() {
@@ -215,27 +233,9 @@ impl Opening {
 					.for_commander(&settings)
 					.with_context(|| format!("commander {}", id.as_str()))?
 			};
-			let opened = self.open_one(&id, &settings, &credentials).await;
-			let (app, files) = match opened {
-				Ok((app, files)) => (Some(app), files),
-				Err(error) => {
-					eprintln!(
-						"commander {} is unavailable until the API restarts: {}",
-						id.as_str(),
-						edd_pg_session::safe_cause(&error)
-					);
-					failure.get_or_insert(error);
-					(None, axum::Router::new())
-				}
-			};
-			entries.push(Entry {
-				name: settings.name.unwrap_or_else(|| id.as_str().to_owned()),
-				id,
-				credentials,
-				app,
-				files,
-				voice: footfall::Sources::new(self.galaxy.clone()),
-			});
+			let (entry, error) = self.entry(id, settings, credentials).await?;
+			failure = failure.or(error);
+			entries.push(entry);
 		}
 		Credentials::check_independent(entries.iter().map(|entry| &entry.credentials))?;
 		if entries.iter().all(|entry| entry.app.is_none())
@@ -244,6 +244,38 @@ impl Opening {
 			return Err(failure);
 		}
 		Ok(Commanders::new(self.credentials.reader, entries))
+	}
+
+	/// The commander, and why its data could not be opened.
+	pub(crate) async fn entry(
+		&self,
+		id: CommanderId,
+		settings: CommanderSettings,
+		mut credentials: Credentials,
+	) -> Result<(Entry, Option<anyhow::Error>)> {
+		let paired = credentials.accept_paired()?;
+		let (app, files, failure) = match self.open_one(&id, &settings, &credentials).await {
+			Ok((app, files)) => (Some(app), files, None),
+			Err(error) => {
+				eprintln!(
+					"commander {} is unavailable until the API restarts: {}",
+					id.as_str(),
+					edd_pg_session::safe_cause(&error)
+				);
+				(None, axum::Router::new(), Some(error))
+			}
+		};
+		let entry = Entry {
+			name: settings.name.unwrap_or_else(|| id.as_str().to_owned()),
+			id,
+			credentials,
+			collector: settings.collector_id,
+			paired: Some(paired),
+			app,
+			files,
+			voice: footfall::Sources::new(self.galaxy.clone()),
+		};
+		Ok((entry, failure))
 	}
 
 	async fn open_one(

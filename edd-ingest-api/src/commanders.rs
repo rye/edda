@@ -8,6 +8,7 @@ use crate::{
 	dashboard::Dashboard,
 	failure::{Failure, FailureKind, fail},
 	footfall,
+	pairing::Pairing,
 	routes::{HttpError, private_router},
 	store_reads,
 };
@@ -19,7 +20,10 @@ use axum::{
 };
 use edd_domain::CommanderId;
 use serde_json::{Value, json};
-use std::{borrow::Cow, sync::Arc};
+use std::{
+	borrow::Cow,
+	sync::{Arc, PoisonError, RwLock},
+};
 use tower::ServiceExt;
 
 /// The commander that a response describes.
@@ -29,7 +33,8 @@ const PARAMETER: &str = "commander";
 
 #[derive(Clone)]
 pub(crate) struct Commanders {
-	list: Arc<[Entry]>,
+	/// It only grows, so a place in it stays valid.
+	list: Arc<RwLock<Vec<Arc<Entry>>>>,
 	/// Reads every commander.
 	pub(crate) reader: Credential,
 	/// Limits work that reads no commander's data.
@@ -42,6 +47,10 @@ pub(crate) struct Entry {
 	/// What people call this commander.
 	pub(crate) name: String,
 	pub(crate) credentials: Credentials,
+	/// The collector that its journal comes from.
+	pub(crate) collector: String,
+	/// What an upload of a paired collector is sent on with. Nobody else knows it.
+	pub(crate) paired: Option<HeaderValue>,
 	/// `None` if its data could not be opened. The others still work.
 	pub(crate) app: Option<App>,
 	/// Its companion file routes.
@@ -57,6 +66,8 @@ impl From<App> for Entry {
 			id: app.commander_id.clone(),
 			name: app.commander_id.as_str().to_owned(),
 			credentials: app.credentials.clone(),
+			collector: app.collector_id.to_string(),
+			paired: None,
 			app: Some(app),
 			files: Router::new(),
 			voice: footfall::Sources::new(None),
@@ -80,7 +91,7 @@ impl From<&Self> for Commanders {
 impl Commanders {
 	pub(crate) fn new(reader: Credential, list: Vec<Entry>) -> Self {
 		Self {
-			list: list.into(),
+			list: Arc::new(RwLock::new(list.into_iter().map(Arc::new).collect())),
 			reader,
 			read_slots: store_reads::slots(),
 		}
@@ -94,28 +105,40 @@ impl Commanders {
 		}
 	}
 
+	/// The commanders so far.
+	pub(crate) fn all(&self) -> Vec<Arc<Entry>> {
+		let list = self.list.read().unwrap_or_else(PoisonError::into_inner);
+		list.clone()
+	}
+
+	pub(crate) fn add(&self, entry: Entry) {
+		let mut list = self.list.write().unwrap_or_else(PoisonError::into_inner);
+		list.push(Arc::new(entry));
+	}
+
 	/// The place in the list of the commander with this ID, or of the only one.
 	fn find(&self, id: Option<&str>) -> Result<usize, Failure> {
+		let list = self.all();
 		match id {
-			Some(id) => self
-				.list
+			Some(id) => list
 				.iter()
 				.position(|entry| entry.id.as_str() == id)
 				.ok_or_else(|| fail(FailureKind::NotFound, "unknown_commander")),
-			None if self.list.len() == 1 => Ok(0),
+			None if list.len() == 1 => Ok(0),
 			None => Err(fail(FailureKind::Invalid, "commander_required")),
 		}
 	}
 
 	/// The commander with this ID, or the only one.
-	pub(crate) fn choose(&self, id: Option<&str>) -> Result<&Entry, Failure> {
-		Ok(&self.list[self.find(id)?])
+	pub(crate) fn choose(&self, id: Option<&str>) -> Result<Arc<Entry>, Failure> {
+		let index = self.find(id)?;
+		Ok(self.all().swap_remove(index))
 	}
 
 	/// One commander that can't be read doesn't make the others unavailable.
 	pub(crate) async fn ready(&self) -> Result<Value, Failure> {
 		let mut refused = None;
-		for entry in &*self.list {
+		for entry in self.all() {
 			let ready = match entry.app() {
 				Ok(app) => app.ready().await,
 				Err(failure) => Err(failure),
@@ -148,7 +171,7 @@ pub(crate) async fn list(
 		return Err(unauthorized());
 	}
 	let commanders: Vec<_> = commanders
-		.list
+		.all()
 		.iter()
 		.map(
 			|entry| json!({"id": entry.id, "name": entry.name, "is_available": entry.app.is_some()}),
@@ -208,33 +231,52 @@ fn take_choice(uri: &mut Uri) -> Result<Option<String>, Failure> {
 	Ok(id)
 }
 
+type Build = dyn Fn(&Entry, App) -> Router + Send + Sync;
+
 /// The routers of the commanders, for one audience.
 #[derive(Clone)]
 struct Routes {
 	commanders: Commanders,
-	/// In the order of the commanders.
-	routers: Arc<[Router]>,
+	build: Arc<Build>,
+	/// In the order of the commanders. Each is built once, because it limits uploads.
+	routers: Arc<RwLock<Vec<Router>>>,
 }
 
 impl Routes {
-	fn new(commanders: Commanders, router: impl Fn(&Entry, App) -> Router) -> Self {
-		let router = |entry: &Entry| match &entry.app {
-			Some(app) => router(entry, app.clone()),
-			None => Router::new().fallback(|| async {
-				HttpError::from(fail(FailureKind::Unavailable, "commander_unavailable"))
-			}),
-		};
+	fn new(
+		commanders: Commanders,
+		build: impl Fn(&Entry, App) -> Router + Send + Sync + 'static,
+	) -> Self {
 		Self {
-			routers: commanders.list.iter().map(router).collect(),
 			commanders,
+			build: Arc::new(build),
+			routers: Arc::default(),
 		}
 	}
 
+	fn router(&self, index: usize) -> Router {
+		let built = self.routers.read().unwrap_or_else(PoisonError::into_inner);
+		if let Some(router) = built.get(index) {
+			return router.clone();
+		}
+		drop(built);
+		let mut built = self.routers.write().unwrap_or_else(PoisonError::into_inner);
+		for entry in self.commanders.all().iter().skip(built.len()) {
+			built.push(match &entry.app {
+				Some(app) => (self.build)(entry, app.clone()),
+				None => Router::new().fallback(|| async {
+					HttpError::from(fail(FailureKind::Unavailable, "commander_unavailable"))
+				}),
+			});
+		}
+		built[index].clone()
+	}
+
 	async fn serve(&self, index: usize, mut request: Request) -> Response {
-		let voice = self.commanders.list[index].voice.clone();
-		request.extensions_mut().insert(voice);
-		let mut response = serve(self.routers[index].clone(), request).await;
-		name(&mut response, &self.commanders.list[index].id);
+		let entry = &self.commanders.all()[index];
+		request.extensions_mut().insert(entry.voice.clone());
+		let mut response = serve(self.router(index), request).await;
+		name(&mut response, &entry.id);
 		response
 	}
 
@@ -252,28 +294,72 @@ impl Routes {
 		}
 	}
 
-	/// Serves someone whose credential belongs to one commander.
-	async fn serve_owner(
+	/// The commander that this credential belongs to.
+	fn owner(
 		&self,
-		owns: impl Fn(&Credentials, &HeaderMap) -> bool,
-		request: Request,
-	) -> Response {
-		let headers = request.headers();
-		let mut entries = self.commanders.list.iter();
-		match entries.position(|entry| owns(&entry.credentials, headers)) {
-			Some(index) => self.serve(index, request).await,
-			None => unauthorized().into_response(),
+		own: impl Fn(&Credentials) -> Option<Credential>,
+		headers: &HeaderMap,
+	) -> Option<usize> {
+		let list = self.commanders.all();
+		let owns =
+			|entry: &Arc<Entry>| own(&entry.credentials).is_some_and(|own| own.authorizes(headers));
+		list.iter().position(owns)
+	}
+
+	/// Serves a collector whose token file belongs to one commander, or a paired one,
+	/// which has to name one of its commanders.
+	async fn collect(&self, pairing: Option<&Pairing>, mut request: Request) -> Response {
+		if let Some(index) = self.owner(|own| Some(own.collector), request.headers()) {
+			return self.serve(index, request).await;
+		}
+		let Some(pairing) = pairing else {
+			let is_pairing = request.uri().path() == "/v1/collector/pair";
+			return if is_pairing {
+				HttpError::from(fail(FailureKind::NotFound, "accounts_off")).into_response()
+			} else {
+				unauthorized().into_response()
+			};
+		};
+		let collector = match pairing.collector(request.headers()).await {
+			Ok(collector) => collector,
+			Err(refused) => return refused.into_response(),
+		};
+		if request.uri().path() == "/v1/collector/commanders" {
+			return pairing.report(collector, request).await;
+		}
+		let chosen = take_choice(request.uri_mut()).and_then(|id| {
+			let id = id.ok_or_else(|| fail(FailureKind::Invalid, "commander_required"))?;
+			if !collector.reports(&id) {
+				return Err(fail(FailureKind::Forbidden, "commander_not_linked"));
+			}
+			let index = self.commanders.find(Some(&id))?;
+			let paired = self.commanders.all()[index].paired.clone();
+			let paired =
+				paired.ok_or_else(|| fail(FailureKind::Unavailable, "commander_unavailable"))?;
+			Ok((index, paired))
+		});
+		match chosen {
+			Ok((index, paired)) => {
+				request.headers_mut().insert(header::AUTHORIZATION, paired);
+				self.serve(index, request).await
+			}
+			Err(failure) => HttpError::from(failure).into_response(),
 		}
 	}
 }
 
 /// Every route that reads or changes one commander's data.
-pub(crate) fn routes(commanders: &Commanders, dashboard: &Dashboard) -> Router {
+pub(crate) fn routes(
+	commanders: &Commanders,
+	dashboard: &Dashboard,
+	pairing: Option<Pairing>,
+) -> Router {
 	let api = Routes::new(commanders.clone(), |entry, app| {
 		private_router(app).merge(entry.files.clone())
 	});
-	let signed_in = Routes::new(commanders.with_reader(dashboard.reader), |_, app| {
-		dashboard.private_router(app)
+	let reader = dashboard.reader;
+	let signed_in = Routes::new(commanders.with_reader(reader), move |_, app| {
+		Dashboard::private_router(reader, app)
 	});
 	let signed_in = dashboard.protect(
 		Router::new().fallback(async move |request: Request| signed_in.read(request).await),
@@ -285,14 +371,12 @@ pub(crate) fn routes(commanders: &Commanders, dashboard: &Dashboard) -> Router {
 		} else if path.starts_with("/v1/dashboard/") {
 			serve(signed_in, request).await
 		} else if path.starts_with("/v1/collector/") {
-			let owns = |own: &Credentials, headers: &HeaderMap| own.collector.authorizes(headers);
-			api.serve_owner(owns, request).await
+			api.collect(pairing.as_ref(), request).await
 		} else if path.starts_with("/internal/") {
-			let owns = |own: &Credentials, headers: &HeaderMap| {
-				own.interest
-					.is_some_and(|interest| interest.authorizes(headers))
-			};
-			api.serve_owner(owns, request).await
+			match api.owner(|own| own.interest, request.headers()) {
+				Some(index) => api.serve(index, request).await,
+				None => unauthorized().into_response(),
+			}
 		} else {
 			StatusCode::NOT_FOUND.into_response()
 		}

@@ -27,6 +27,7 @@ mod market_diff;
 mod market_history;
 mod missions;
 mod owned_ships;
+mod pairing;
 mod plotted_routes;
 mod powerplay;
 mod private_views;

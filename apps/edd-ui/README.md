@@ -8,13 +8,14 @@ The dashboard has five pages. `/` opens the first.
 | `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
 | `/search` | [Searches](#search) for markets, stations and systems |
 | `/commander` | The commander's journal-derived state |
-| `/backend` | Operational views, one section per path |
+| `/backend` | Maintenance overview and operational reports |
 
-Backend has these sections. `/backend` opens the first, and an unknown section
+Maintenance has these sections. `/backend` opens the first, and an unknown section
 shows a message with the section links.
 
 | Section | Path | Shows |
 | --- | --- | --- |
+| Status | `/backend/status` | Live capture, Spansh phase, next poll and links to the detailed reports |
 | EDDN ingest | `/backend/ingest` | [Whether capture is healthy](#eddn-health), and public events near the commander |
 | Live events | `/backend/events` | The collector's live event list and inspector, and voice controls |
 | Backfill | `/backend/backfill` | Import progress and Spansh maintenance |

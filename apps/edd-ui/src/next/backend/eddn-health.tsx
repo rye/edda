@@ -178,17 +178,23 @@ function useClock() {
 
 /**
  * Judges EDDN capture from the workers' published status and this page's recent
- * samples. `children` renders more about the worker that the card shows.
+ * samples. Both the overview and detail screens use the same thresholds.
  */
-export function EddnHealth({ children }: { children?: (result: Assessment) => ReactNode }) {
+export function useEddnHealth() {
 	const credentials = useContext(sessionContext);
 	const { data, status } = useFeed<EddnStatusFeed>("eddn-status", credentials);
 	const { capture, receivedAt, retrying } = useCaptureStatus(credentials);
 	const { now, resumed } = useClock();
 	// Safe during render: repeating a sample changes nothing.
 	const result = assess(observe(data?.workers), { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed: now - resumed < RESUME_WAIT_MS, now });
+	return { result, capture, captureAge: (now - receivedAt) / 1000, retrying };
+}
+
+export function EddnHealth({ children }: { children?: (result: Assessment) => ReactNode }) {
+	const health = useEddnHealth();
+	const { result } = health;
 	return <>
-		<HealthCard result={result} capture={capture} captureAge={(now - receivedAt) / 1000} retrying={retrying} />
+		<HealthCard {...health} />
 		{children?.(result)}
 	</>;
 }

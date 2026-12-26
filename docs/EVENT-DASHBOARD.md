@@ -200,7 +200,11 @@ handler, query and answer as the read without `/dashboard`:
 | Alias | Answer |
 | --- | --- |
 | `/v1/dashboard/commander/profile` | [Name, credits at game start and lifetime totals](COMMANDER-PROFILE.md) |
+| `/v1/dashboard/commander/wealth` | [Credits and wealth at each game start](COMMANDER-PROFILE.md#credits-and-wealth-at-each-game-start) |
 | `/v1/dashboard/commander/ranks` | [Ranks and reputation](RANKS.md) |
+| `/v1/dashboard/commander/factions` | [Reputation with minor factions](RANKS.md#minor-factions) |
+| `/v1/dashboard/commander/engineers` | [Engineers](ENGINEERS.md) |
+| `/v1/dashboard/commander/cargo`, `/v1/dashboard/commander/ship-locker` | [The hold and the ship locker](COMPANION-FILES.md) |
 | `/v1/dashboard/commander/ships` | [Ships and modules](OWNED-SHIPS.md) |
 | `/v1/dashboard/commander/missions` | [Missions](MISSIONS.md) |
 | `/v1/dashboard/commander/community-goals` | [Community goals](COMMUNITY-GOALS.md) |

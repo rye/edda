@@ -56,6 +56,21 @@ return 404. Reader credentials cannot upload; collector credentials cannot read.
 The MCP bridge exposes `get_game_file` with a basename, optional top-level `field`
 (for example `Items`), and `offset`/`limit` for bounded array pages. It preserves
 station/system identifiers and file timestamps in the default response.
+
+Two reads answer what the hold and the ship locker contain, with names from the
+game or the public catalogs. `GET /v1/commander/cargo` uses `Cargo.json` and
+`GET /v1/commander/ship-locker` uses `ShipLocker.json`; the dashboard has both
+under `/v1/dashboard/commander/`. They take no query. Over MCP, use
+`get_game_file`.
+
+- `file.status` is `captured`, `not_captured` or `unreadable`. A list is `null`
+  when it is unknown and empty when the game wrote an empty one.
+- While `vessel` is `SRV`, `Cargo.json` lists the SRV's cargo. The ship's cargo is
+  then unknown.
+- The locker leaves out the backpack. It adds up the rows that the game splits by
+  the commander an item was taken from, and never returns those IDs.
+- `unreadable_rows` counts rows without a usable name or count.
+
 `list_market_snapshots` lists retained observations, optionally filtered by exact
 `market_id`; its immutable `snapshot_id` selects history through
 `get_game_file(name="Market.json", snapshot_id=...)`. The corresponding reader-only

@@ -80,10 +80,10 @@ async fn ranks_report_each_fact_with_its_time_and_rebuild_after_a_restart() {
 	assert_eq!(
 		before["reputation"],
 		json!([
-			{"superpower":"Alliance","reputation":-35.25},
-			{"superpower":"Empire","reputation":12.5},
-			{"superpower":"Federation","reputation":91.0},
-			{"superpower":"Independent","reputation":0.0},
+			{"superpower":"Alliance","reputation":-35.25,"standing":"unfriendly"},
+			{"superpower":"Empire","reputation":12.5,"standing":"cordial"},
+			{"superpower":"Federation","reputation":91.0,"standing":"allied"},
+			{"superpower":"Independent","reputation":0.0,"standing":"neutral"},
 		])
 	);
 	assert_eq!(before["statements"]["rank"]["sequence"], "1");
@@ -236,7 +236,7 @@ async fn missing_and_malformed_records_mark_the_answer_until_a_statement_settles
 	assert_eq!(rank(&settled, "Combat")["progress_percent"], 5);
 	assert_eq!(
 		settled["reputation"],
-		json!([{"superpower":"Empire","reputation":13.0}])
+		json!([{"superpower":"Empire","reputation":13.0,"standing":"cordial"}])
 	);
 
 	// Another commander has no ranks yet.

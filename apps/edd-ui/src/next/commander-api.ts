@@ -11,13 +11,21 @@ import type { Material, MaterialCategory } from "./names/materials";
 
 const prefix = "/v1/dashboard/commander/";
 
-/** Wrap a path in `forCommander` when the API has several commanders. */
+/**
+ * Wrap a path in `forCommander` when the API has several commanders. A list with
+ * a `page` can go on: add `&offset=` with its `next_offset`.
+ */
 export const commanderPaths = {
 	profile: `${prefix}profile`,
+	wealth: `${prefix}wealth?limit=250`,
 	ranks: `${prefix}ranks`,
-	ships: `${prefix}ships?view=ships`,
-	fittedModules: `${prefix}ships?view=modules`,
-	storedModules: `${prefix}ships?view=stored_modules`,
+	factions: `${prefix}factions?limit=100`,
+	engineers: `${prefix}engineers`,
+	cargo: `${prefix}cargo`,
+	shipLocker: `${prefix}ship-locker`,
+	ships: `${prefix}ships?view=ships&limit=50`,
+	fittedModules: `${prefix}ships?view=modules&limit=50`,
+	storedModules: `${prefix}ships?view=stored_modules&limit=50`,
 	openMissions: `${prefix}missions?view=open`,
 	endedMissions: `${prefix}missions?view=ended`,
 	communityGoals: `${prefix}community-goals`,
@@ -33,7 +41,12 @@ export const commanderPaths = {
 /** One answer for each path in `commanderPaths`. */
 export interface CommanderReads {
 	profile: CommanderProfile;
+	wealth: WealthHistory;
 	ranks: CommanderRanks;
+	factions: FactionReputations;
+	engineers: Engineers;
+	cargo: Cargo;
+	shipLocker: ShipLocker;
 	ships: OwnedShips;
 	fittedModules: FittedModules;
 	storedModules: StoredModules;
@@ -78,8 +91,9 @@ export interface Page<View extends string, Row> {
 	rows: Row[];
 }
 
-// Profile
+// Profile and wealth
 
+type ProfileOmitted = Omitted & { starts_dropped: Numeric };
 export interface CommanderProfile {
 	schema_version: Numeric;
 	name: string | null;
@@ -99,7 +113,7 @@ export interface CommanderProfile {
 		name_may_be_outdated: boolean;
 		credits_may_be_outdated: boolean;
 		totals_may_be_outdated: boolean;
-		omitted: Omitted;
+		omitted: ProfileOmitted;
 	};
 	caveat: string;
 }
@@ -109,20 +123,51 @@ export interface LifetimeTotals {
 		| "insurance_claims" | "owned_ship_count">;
 	exploration: Totals<"systems_visited" | "exploration_profits" | "planets_scanned_to_level_2"
 		| "planets_scanned_to_level_3" | "efficient_scans" | "highest_payout" | "hyperspace_distance_ly"
-		| "hyperspace_jumps" | "greatest_distance_from_start_ly" | "planet_footfalls" | "first_footfalls">;
+		| "hyperspace_jumps" | "greatest_distance_from_start_ly" | "planet_footfalls" | "first_footfalls"
+		| "settlements_visited" | "shuttle_journeys">;
 	trade: Totals<"markets_traded_with" | "market_profits" | "resources_traded" | "average_profit"
 		| "highest_single_transaction">;
 	mining: Totals<"mining_profits" | "quantity_mined" | "materials_collected">;
 	combat: Totals<"bounties_claimed" | "bounty_hunting_profit" | "combat_bonds" | "combat_bond_profits"
-		| "assassinations" | "assassination_profits" | "highest_single_reward" | "skimmers_killed">;
+		| "assassinations" | "assassination_profits" | "highest_single_reward" | "skimmers_killed"
+		| "on_foot_combat_bonds" | "on_foot_combat_bond_profits" | "conflict_zones" | "conflict_zone_wins"
+		| "settlements_defended" | "settlements_conquered" | "thargoid_encounters" | "thargoids_killed">;
 	exobiology: Totals<"organic_genus_encountered" | "organic_species_encountered" | "organic_variant_encountered"
 		| "organic_data" | "organic_data_profits" | "first_logged" | "first_logged_profits" | "organic_systems"
 		| "organic_planets">;
+	smuggling: Totals<"black_markets_traded_with" | "black_market_profits" | "resources_smuggled" | "average_profit"
+		| "highest_single_transaction">;
+	crime: Totals<"notoriety" | "total_fines" | "bounties_received" | "total_bounties" | "highest_bounty">;
+	passengers: Totals<"missions_accepted" | "bulk" | "vip" | "delivered" | "ejected">;
+	rescue: Totals<"items_traded" | "profit" | "count">;
+	engineering: Totals<"engineers_used" | "recipes_generated" | `recipes_generated_grade_${1 | 2 | 3 | 4 | 5}`
+		| "suit_mods_applied" | "weapon_mods_applied">;
+	material_trading: Totals<"trades_completed" | "materials_traded">;
 	time: Totals<"played_seconds">;
 }
 
-// Ranks
+/** What one game start said about money. No event states it in between. */
+export interface GameStart {
+	credits: Numeric | null;
+	loan: Numeric | null;
+	credits_source: Source | null;
+	/** What the game counts as everything the commander owns. */
+	current_wealth: Numeric | null;
+	wealth_source: Source | null;
+}
+export interface WealthHistory {
+	schema_version: Numeric;
+	/** The latest first. */
+	page: Page<"game_starts", GameStart>;
+	coverage: Coverage & { starts_may_be_missing: boolean; omitted: ProfileOmitted };
+	limits: Record<"page_rows" | "game_starts", Numeric>;
+	caveat: string;
+}
 
+// Ranks and reputation
+
+/** The game's words, by its own thresholds. */
+export type Standing = "hostile" | "unfriendly" | "neutral" | "cordial" | "friendly" | "allied";
 export interface Rank {
 	/** The game's field name, such as `Combat` or `Federation`. */
 	kind: string;
@@ -138,7 +183,7 @@ export interface CommanderRanks {
 	schema_version: Numeric;
 	ranks: Rank[];
 	/** From -100 to +100. */
-	reputation: { superpower: string; reputation: Numeric }[];
+	reputation: { superpower: string; reputation: Numeric; standing: Standing }[];
 	statements: { rank: Source | null; progress: Source | null; reputation: Source | null };
 	coverage: Coverage & {
 		may_be_outdated: boolean;
@@ -148,6 +193,86 @@ export interface CommanderRanks {
 		omitted: Omitted;
 	};
 	limits: { fields: Numeric };
+	caveat: string;
+}
+
+export interface FactionReputation {
+	faction: string;
+	/** From -100 to +100. */
+	reputation: Numeric;
+	standing: Standing;
+	/** The system of the latest report, not the faction's home. */
+	star_system: string | null;
+	/** The first report with this value. */
+	changed: Source;
+	reported: Source;
+}
+/** Only factions that a visited system listed. The others are unknown, not neutral. */
+export interface FactionReputations {
+	schema_version: Numeric;
+	/** The latest change first. */
+	page: Page<"factions", FactionReputation>;
+	coverage: Coverage & { reports_may_be_missing: boolean; omitted: Omitted & { factions_dropped: Numeric } };
+	limits: Record<"page_rows" | "factions", Numeric>;
+	caveat: string;
+}
+
+// Engineers
+
+export interface Engineer {
+	name: string;
+	engineer_id: Numeric | null;
+	/** `Known`, `Invited`, `Acquainted`, `Unlocked`, `Barred`, or a newer word of the game. */
+	progress: string | null;
+	grade: Numeric | null;
+	next_grade_percent: Numeric | null;
+	source: Source;
+	unreadable_fields: string[];
+}
+export interface Engineers {
+	schema_version: Numeric;
+	/** Only those that the game named. */
+	engineers: Engineer[];
+	last_listed: Source | null;
+	coverage: Coverage & { may_be_outdated: boolean; omitted: Omitted };
+	limits: { engineers: Numeric };
+	caveat: string;
+}
+
+// The hold and the ship locker
+
+interface GameFile {
+	status: "captured" | "not_captured" | "unreadable";
+	/** The game's time. */
+	written_at?: string | null;
+	captured_at_unix?: Numeric | null;
+	received_at_unix?: Numeric | null;
+}
+export interface Cargo {
+	schema_version: Numeric;
+	file: GameFile;
+	/** The game's word, `Ship` or `SRV`. The list is that vessel's. */
+	vessel: string | null;
+	total_count: Numeric | null;
+	/** `null` is unknown; an empty list is an empty hold. */
+	items: {
+		symbol: string;
+		name: string | null;
+		category: string | null;
+		count: Numeric;
+		stolen: Numeric | null;
+		mission_id: string | null;
+	}[] | null;
+	unreadable_rows: Numeric;
+	caveat: string;
+}
+export interface LockerItem { symbol: string; name: string | null; count: Numeric; mission_id: string | null }
+export interface ShipLocker {
+	schema_version: Numeric;
+	file: GameFile;
+	/** `null` is unknown; an empty list is empty. */
+	categories: Record<"items" | "components" | "consumables" | "data", LockerItem[] | null>;
+	unreadable_rows: Numeric;
 	caveat: string;
 }
 
@@ -198,8 +323,38 @@ export interface ShipRow {
 	/** `null` when no `Loadout` of this ship was captured. */
 	loadout: LoadoutSummary | null;
 }
+/**
+ * What a ship was worth when the game last said so, or `null`. A stored ship can
+ * have a newer `last_listing` than its `Loadout`.
+ */
+export function shipValue({ loadout, last_listing }: Pick<ShipRow, "loadout" | "last_listing">) {
+	const values: { value: number; source: Source }[] = [];
+	if (loadout && loadout.hull_value !== null && loadout.modules_value !== null) {
+		values.push({ value: Number(loadout.hull_value) + Number(loadout.modules_value), source: loadout.source });
+	}
+	if (last_listing && last_listing.value !== null) {
+		values.push({ value: Number(last_listing.value), source: last_listing.source });
+	}
+	values.sort((a, b) => (BigInt(a.source.sequence) < BigInt(b.source.sequence) ? 1 : -1));
+	return values[0] ?? null;
+}
+
+/** What the catalog knows about a module, or `null` for one it lacks. */
+export interface CatalogModule {
+	name: string | null;
+	category: string | null;
+	/** The size of the module, not of its slot. */
+	class: Numeric | null;
+	rating: string | null;
+	mount: "fixed" | "gimballed" | "turreted" | null;
+}
+/** Empty slots are not listed. */
 export interface FittedModule {
 	slot: string;
+	slot_kind: "core" | "optional" | "military" | "hardpoint" | "utility" | "other";
+	/** `null` where the slot name leaves it out. 0 is a utility mount. */
+	slot_size: Numeric | null;
+	module: CatalogModule | null;
 	item: string;
 	on: boolean | null;
 	priority: Numeric | null;
@@ -219,6 +374,7 @@ export interface FittedModule {
 	} | null;
 }
 export interface StoredModule {
+	module: CatalogModule | null;
 	item: string;
 	item_name: string | null;
 	storage_slot: Numeric | null;

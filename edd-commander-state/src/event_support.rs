@@ -35,6 +35,10 @@ pub enum Reader {
 	Missions,
 	/// [`crate::ranks::Ranks`].
 	Ranks,
+	/// [`crate::faction_reputation::FactionReputation`].
+	FactionReputation,
+	/// [`crate::engineers::Engineers`].
+	Engineers,
 	/// [`crate::community_goals::CommunityGoals`].
 	CommunityGoals,
 	/// [`crate::powerplay::Powerplay`].
@@ -64,6 +68,8 @@ impl Reader {
 			Self::OwnedShips => "owned ships",
 			Self::Missions => "missions",
 			Self::Ranks => "ranks",
+			Self::FactionReputation => "faction reputation",
+			Self::Engineers => "engineers",
 			Self::CommunityGoals => "community goals",
 			Self::Powerplay => "powerplay",
 			Self::TechnologyBrokers => "technology brokers",
@@ -150,7 +156,7 @@ const fn gap(question: &'static str, issues: &'static [u32]) -> Gap {
 }
 
 const ENGINEERING: Gap = gap("What did the engineering on each module take?", &[]);
-const ENGINEERS: Gap = gap("Which engineers are unlocked, and to what grade?", &[]);
+const ENGINEERS: Gap = gap("What did I give each engineer to unlock them?", &[]);
 const MISSION_REWARDS: Gap = gap(
 	"Which permits, commodities and faction effects did this mission give?",
 	&[],
@@ -192,7 +198,7 @@ const CLAIMS: Gap = gap("Which systems have I claimed for colonization?", &[]);
 const DELIVERIES: Gap = gap("How much have I delivered to each depot?", &[]);
 const FOOTFALL: Gap = gap("Which bodies have I walked on?", &[]);
 const STATISTICS: Gap = gap(
-	"What are my lifetime crime, passenger, rescue, engineering and crew totals?",
+	"What are my lifetime crew, theft and suit totals, and what did I spend on fuel and repairs?",
 	&[],
 );
 const CARRIER: Gap = gap("Is a fleet carrier jump pending, and to where?", &[]);
@@ -273,9 +279,9 @@ impl JournalEvent {
 
 use LiveUse::{Alerts, LoadSize, Narrated};
 use Reader::{
-	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, Exploration, Location,
-	Materials, Missions, OwnedShips, Powerplay, Profile, Ranks, Routes, SystemSurvey,
-	TechnologyBrokers, UnsoldData,
+	AnalyzedOrganics, BodyContext, BodyScans, CommunityGoals, Construction, Engineers, Exploration,
+	FactionReputation, Location, Materials, Missions, OwnedShips, Powerplay, Profile, Ranks,
+	Routes, SystemSurvey, TechnologyBrokers, UnsoldData,
 };
 
 /// Sorted by kind.
@@ -316,6 +322,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			FactionReputation,
 			Powerplay,
 		],
 		&[Alerts],
@@ -337,6 +344,8 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			Ranks,
+			FactionReputation,
+			Engineers,
 			CommunityGoals,
 			Powerplay,
 			TechnologyBrokers,
@@ -435,7 +444,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[],
 		Some(ENGINEERING),
 	),
-	open("EngineerProgress", 3, ENGINEERS),
+	modeled("EngineerProgress", 3, &[Engineers], &[], None),
 	raw("EscapeInterdiction", 3, COMBAT_MOMENT),
 	unrecognized_raw(
 		"FCMaterials",
@@ -452,6 +461,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			FactionReputation,
 			Powerplay,
 		],
 		&[Alerts, Narrated],
@@ -532,6 +542,7 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			SystemSurvey,
 			UnsoldData,
 			OwnedShips,
+			FactionReputation,
 			Powerplay,
 		],
 		&[Alerts],
@@ -592,6 +603,8 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 			OwnedShips,
 			Missions,
 			Ranks,
+			FactionReputation,
+			Engineers,
 			CommunityGoals,
 			Powerplay,
 			TechnologyBrokers,
@@ -795,6 +808,8 @@ mod tests {
 			"Commander":"Synthetic", "Credits":1, "Bank_Account":{"Current_Wealth":1},
 			"CGID":9, "CurrentGoals":[], "Reward":1, "NumBodies":3,
 		});
+		payload["Engineer"] = json!("Synthetic");
+		payload["Factions"] = json!([{"Name":"Synthetic","MyReputation":1.5}]);
 		let ship = json!({
 			"MarketID":7, "StationName":"Synthetic", "ShipID":1, "Ship":"adder", "ShipType":"adder",
 			"StoreShipID":1, "StoreOldShip":"adder", "SellShipID":1, "NewShipID":2,
@@ -865,6 +880,7 @@ mod tests {
 			json!({"event":"Rank","Combat":1}),
 			json!({"event":"Powerplay","Power":"Synthetic Power","Rank":1,"Merits":10,"TimePledged":1}),
 			json!({"event":"CommunityGoal","CurrentGoals":[{"CGID":9,"PlayerContribution":0}]}),
+			json!({"event":"EngineerProgress","Engineer":"Synthetic","Progress":"Known"}),
 			payload("FSDJump"),
 			location,
 			payload("ApproachBody"),
@@ -919,6 +935,11 @@ mod tests {
 			(Missions, before.missions() != after.missions()),
 			(Ranks, before.ranks() != after.ranks()),
 			(
+				FactionReputation,
+				before.faction_reputation() != after.faction_reputation(),
+			),
+			(Engineers, before.engineers() != after.engineers()),
+			(
 				CommunityGoals,
 				before.community_goals() != after.community_goals(),
 			),
@@ -947,7 +968,9 @@ mod tests {
 			include_str!("commander_profile.rs"),
 			include_str!("community_goals.rs"),
 			include_str!("construction.rs"),
+			include_str!("engineers.rs"),
 			include_str!("event.rs"),
+			include_str!("faction_reputation.rs"),
 			include_str!("missions.rs"),
 			include_str!("owned_ships.rs"),
 			include_str!("powerplay.rs"),

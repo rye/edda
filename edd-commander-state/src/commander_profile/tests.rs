@@ -223,3 +223,103 @@ fn another_commander_starts_with_nothing_known() {
 	events[3]["Name"] = json!("SYNTHETIC");
 	assert!(reduce(&events).statistics().is_some());
 }
+
+fn wealth(amount: u64) -> Value {
+	json!({"event":"Statistics","Bank_Account":{"Current_Wealth":amount}})
+}
+
+/// Credits, wealth and the sequences that gave them, the latest first.
+fn starts(profile: &Profile) -> Vec<[Option<u64>; 4]> {
+	profile
+		.starts()
+		.map(|start| {
+			[
+				start.credits,
+				start.current_wealth,
+				sequence(start.credits_source.as_ref()),
+				sequence(start.wealth_source.as_ref()),
+			]
+		})
+		.collect()
+}
+
+#[test]
+fn each_game_start_keeps_its_credits_and_wealth() {
+	let profile = reduce(&[
+		load("One", 5),
+		wealth(50),
+		load("One", 6),
+		load("One", 0),
+		wealth(70),
+	]);
+	assert_eq!(
+		starts(&profile),
+		[
+			[Some(0), Some(70), Some(4), Some(5)],
+			[Some(6), None, Some(3), None],
+			[Some(5), Some(50), Some(1), Some(2)],
+		]
+	);
+	assert!(!profile.may_miss_starts());
+}
+
+#[test]
+fn wealth_after_a_lost_record_does_not_join_older_credits() {
+	let profile = reduce(&[load("One", 5), Value::Null, wealth(70), wealth(80)]);
+	assert_eq!(
+		starts(&profile),
+		[
+			[None, Some(80), None, Some(4)],
+			[None, Some(70), None, Some(3)],
+			[Some(5), None, Some(1), None],
+		]
+	);
+	assert!(profile.may_miss_starts());
+}
+
+#[test]
+fn another_commander_has_another_history() {
+	let profile = reduce(&[load("One", 5), wealth(50), load("Two", 6)]);
+	assert_eq!(starts(&profile), [[Some(6), None, Some(3), None]]);
+}
+
+#[test]
+fn the_history_is_bounded() {
+	let mut profile = Profile::default();
+	for sequence in 1..=MAX_STARTS as u64 + 1 {
+		profile.apply(&load("One", sequence), sequence);
+	}
+	assert_eq!(profile.starts().len(), MAX_STARTS);
+	assert_eq!(profile.starts().last().unwrap().credits, Some(2));
+	assert_eq!(profile.omissions().starts_dropped, 1);
+}
+
+#[test]
+fn career_counts_come_from_their_own_sections() {
+	let profile = reduce(&[json!({"event":"Statistics",
+		"Crime":{"Bounties_Received":2},
+		"Passengers":{"Passengers_Missions_Delivered":3},
+		"Search_And_Rescue":{"SearchRescue_Count":0},
+		"Crafting":{"Recipes_Generated_Rank_5":4},
+		"Material_Trader_Stats":{"Trades_Completed":5},
+		"TG_ENCOUNTERS":{"TG_ENCOUNTER_KILLED":6}})]);
+	for (section, name, expected) in [
+		("crime", "bounties_received", Some(Total::Whole(2))),
+		("passengers", "delivered", Some(Total::Whole(3))),
+		("rescue", "count", Some(Total::Whole(0))),
+		(
+			"engineering",
+			"recipes_generated_grade_5",
+			Some(Total::Whole(4)),
+		),
+		(
+			"material_trading",
+			"trades_completed",
+			Some(Total::Whole(5)),
+		),
+		("combat", "thargoids_killed", Some(Total::Whole(6))),
+		("smuggling", "black_market_profits", None),
+	] {
+		assert_eq!(total(&profile, section, name), expected, "{section}.{name}");
+	}
+}

@@ -3,6 +3,8 @@ use crate::body_scans::BodyScans;
 use crate::commander_profile::Profile;
 use crate::community_goals::CommunityGoals;
 use crate::construction::Construction;
+use crate::engineers::Engineers;
+use crate::faction_reputation::FactionReputation;
 use crate::missions::Missions;
 use crate::owned_ships::OwnedShips;
 use crate::powerplay::Powerplay;
@@ -27,6 +29,8 @@ pub struct Commander {
 	ships: OwnedShips,
 	missions: Missions,
 	ranks: Ranks,
+	faction_reputation: FactionReputation,
+	engineers: Engineers,
 	community_goals: CommunityGoals,
 	powerplay: Powerplay,
 	technology_brokers: TechnologyBrokers,
@@ -52,6 +56,8 @@ impl Commander {
 			self.ships.apply(event, sequence);
 			self.missions.apply(event, sequence);
 			self.ranks.apply(event, sequence);
+			self.faction_reputation.apply(event, sequence);
+			self.engineers.apply(event, sequence);
 			self.community_goals.apply(event, sequence);
 			self.powerplay.apply(event, sequence);
 			self.technology_brokers.apply(event, sequence);
@@ -63,6 +69,8 @@ impl Commander {
 			self.ships.unreadable_line(sequence);
 			self.missions.unreadable_line(sequence);
 			self.ranks.unreadable_line(sequence);
+			self.faction_reputation.unreadable_line();
+			self.engineers.unreadable_line(sequence);
 			self.community_goals.unreadable_line(sequence);
 			self.powerplay.unreadable_line(sequence);
 			self.technology_brokers.unreadable_line(sequence);
@@ -119,6 +127,17 @@ impl Commander {
 		&self.ranks
 	}
 
+	/// Their reputation with each minor faction that a system listed.
+	#[must_use]
+	pub fn faction_reputation(&self) -> &FactionReputation {
+		&self.faction_reputation
+	}
+
+	#[must_use]
+	pub fn engineers(&self) -> &Engineers {
+		&self.engineers
+	}
+
 	#[must_use]
 	pub fn community_goals(&self) -> &CommunityGoals {
 		&self.community_goals
@@ -170,6 +189,8 @@ mod tests {
 			ships: _,
 			missions: _,
 			ranks: _,
+			faction_reputation: _,
+			engineers: _,
 			community_goals: _,
 			powerplay: _,
 			technology_brokers: _,

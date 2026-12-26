@@ -129,6 +129,32 @@ impl App {
 		})
 		.await
 	}
+	pub(crate) async fn wealth(
+		&self,
+		query: edd_domain::query::WealthQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			crate::wealth::view(commander.profile(), &query, position)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_wealth_query"))
+		})
+		.await
+	}
+	pub(crate) async fn faction_reputation(
+		&self,
+		query: edd_domain::query::FactionReputationQuery,
+	) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			crate::faction_reputation::view(commander.faction_reputation(), &query, position)
+				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_factions_query"))
+		})
+		.await
+	}
+	pub(crate) async fn engineers(&self) -> Result<Value, Failure> {
+		self.read_journal(move |commander, position| {
+			Ok(crate::engineers::view(commander.engineers(), position))
+		})
+		.await
+	}
 	pub(crate) async fn ranks(&self) -> Result<Value, Failure> {
 		self.read_journal(move |commander, position| {
 			Ok(crate::ranks::view(commander.ranks(), position))

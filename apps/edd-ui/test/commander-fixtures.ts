@@ -24,20 +24,20 @@ export const richCommander: CommanderReads = {
 					"event_kind": "ApproachBody",
 					"observation": {
 						"event_kind": "ApproachBody",
-						"observed_at": "2026-01-02T08:35:00Z",
-						"receipt_age_seconds": 12295,
+						"observed_at": "2026-01-02T08:38:00Z",
+						"receipt_age_seconds": 12115,
 						"receipt_age_status": "known",
-						"received_at_unix": 1767342905,
-						"sequence": "35",
+						"received_at_unix": 1767343085,
+						"sequence": "38",
 						"source": "private_journal",
-						"source_age_seconds": 12300,
+						"source_age_seconds": 12120,
 						"source_age_status": "known",
 						"source_time_status": "reported",
 						"stale": null,
 						"version": 1
 					},
-					"observed_at": "2026-01-02T08:35:00Z",
-					"sequence": 35,
+					"observed_at": "2026-01-02T08:38:00Z",
+					"sequence": 38,
 					"source": "private_journal",
 					"source_time_status": "reported"
 				},
@@ -48,20 +48,20 @@ export const richCommander: CommanderReads = {
 						"event_kind": "Scan",
 						"observation": {
 							"event_kind": "Scan",
-							"observed_at": "2026-01-02T08:29:00Z",
-							"receipt_age_seconds": 12655,
+							"observed_at": "2026-01-02T08:32:00Z",
+							"receipt_age_seconds": 12475,
 							"receipt_age_status": "known",
-							"received_at_unix": 1767342545,
-							"sequence": "29",
+							"received_at_unix": 1767342725,
+							"sequence": "32",
 							"source": "private_journal",
-							"source_age_seconds": 12660,
+							"source_age_seconds": 12480,
 							"source_age_status": "known",
 							"source_time_status": "reported",
 							"stale": null,
 							"version": 1
 						},
-						"observed_at": "2026-01-02T08:29:00Z",
-						"sequence": 29,
+						"observed_at": "2026-01-02T08:32:00Z",
+						"sequence": 32,
 						"source": "private_journal",
 						"source_time_status": "reported"
 					},
@@ -79,20 +79,20 @@ export const richCommander: CommanderReads = {
 							"event_kind": "SAASignalsFound",
 							"observation": {
 								"event_kind": "SAASignalsFound",
-								"observed_at": "2026-01-02T08:34:00Z",
-								"receipt_age_seconds": 12355,
+								"observed_at": "2026-01-02T08:37:00Z",
+								"receipt_age_seconds": 12175,
 								"receipt_age_status": "known",
-								"received_at_unix": 1767342845,
-								"sequence": "34",
+								"received_at_unix": 1767343025,
+								"sequence": "37",
 								"source": "private_journal",
-								"source_age_seconds": 12360,
+								"source_age_seconds": 12180,
 								"source_age_status": "known",
 								"source_time_status": "reported",
 								"stale": null,
 								"version": 1
 							},
-							"observed_at": "2026-01-02T08:34:00Z",
-							"sequence": 34,
+							"observed_at": "2026-01-02T08:37:00Z",
+							"sequence": 37,
 							"source": "private_journal",
 							"source_time_status": "reported"
 						},
@@ -112,20 +112,20 @@ export const richCommander: CommanderReads = {
 				"event_kind": "ApproachBody",
 				"observation": {
 					"event_kind": "ApproachBody",
-					"observed_at": "2026-01-02T08:35:00Z",
-					"receipt_age_seconds": 12295,
+					"observed_at": "2026-01-02T08:38:00Z",
+					"receipt_age_seconds": 12115,
 					"receipt_age_status": "known",
-					"received_at_unix": 1767342905,
-					"sequence": "35",
+					"received_at_unix": 1767343085,
+					"sequence": "38",
 					"source": "private_journal",
-					"source_age_seconds": 12300,
+					"source_age_seconds": 12120,
 					"source_age_status": "known",
 					"source_time_status": "reported",
 					"stale": null,
 					"version": 1
 				},
-				"observed_at": "2026-01-02T08:35:00Z",
-				"sequence": 35,
+				"observed_at": "2026-01-02T08:38:00Z",
+				"sequence": 38,
 				"source": "private_journal",
 				"source_time_status": "reported"
 			},
@@ -160,20 +160,20 @@ export const richCommander: CommanderReads = {
 					"event_kind": "Scan",
 					"observation": {
 						"event_kind": "Scan",
-						"observed_at": "2026-01-02T08:32:00Z",
-						"receipt_age_seconds": 12475,
+						"observed_at": "2026-01-02T08:35:00Z",
+						"receipt_age_seconds": 12295,
 						"receipt_age_status": "known",
-						"received_at_unix": 1767342725,
-						"sequence": "32",
+						"received_at_unix": 1767342905,
+						"sequence": "35",
 						"source": "private_journal",
-						"source_age_seconds": 12480,
+						"source_age_seconds": 12300,
 						"source_age_status": "known",
 						"source_time_status": "reported",
 						"stale": null,
 						"version": 1
 					},
-					"observed_at": "2026-01-02T08:32:00Z",
-					"sequence": 32,
+					"observed_at": "2026-01-02T08:35:00Z",
+					"sequence": 35,
 					"source": "private_journal",
 					"source_time_status": "reported"
 				},
@@ -184,20 +184,20 @@ export const richCommander: CommanderReads = {
 						"event_kind": "Scan",
 						"observation": {
 							"event_kind": "Scan",
-							"observed_at": "2026-01-02T08:32:00Z",
-							"receipt_age_seconds": 12475,
+							"observed_at": "2026-01-02T08:35:00Z",
+							"receipt_age_seconds": 12295,
 							"receipt_age_status": "known",
-							"received_at_unix": 1767342725,
-							"sequence": "32",
+							"received_at_unix": 1767342905,
+							"sequence": "35",
 							"source": "private_journal",
-							"source_age_seconds": 12480,
+							"source_age_seconds": 12300,
 							"source_age_status": "known",
 							"source_time_status": "reported",
 							"stale": null,
 							"version": 1
 						},
-						"observed_at": "2026-01-02T08:32:00Z",
-						"sequence": 32,
+						"observed_at": "2026-01-02T08:35:00Z",
+						"sequence": 35,
 						"source": "private_journal",
 						"source_time_status": "reported"
 					},
@@ -215,20 +215,20 @@ export const richCommander: CommanderReads = {
 							"event_kind": "FSSBodySignals",
 							"observation": {
 								"event_kind": "FSSBodySignals",
-								"observed_at": "2026-01-02T08:31:00Z",
-								"receipt_age_seconds": 12535,
+								"observed_at": "2026-01-02T08:34:00Z",
+								"receipt_age_seconds": 12355,
 								"receipt_age_status": "known",
-								"received_at_unix": 1767342665,
-								"sequence": "31",
+								"received_at_unix": 1767342845,
+								"sequence": "34",
 								"source": "private_journal",
-								"source_age_seconds": 12540,
+								"source_age_seconds": 12360,
 								"source_age_status": "known",
 								"source_time_status": "reported",
 								"stale": null,
 								"version": 1
 							},
-							"observed_at": "2026-01-02T08:31:00Z",
-							"sequence": 31,
+							"observed_at": "2026-01-02T08:34:00Z",
+							"sequence": 34,
 							"source": "private_journal",
 							"source_time_status": "reported"
 						},
@@ -248,20 +248,20 @@ export const richCommander: CommanderReads = {
 				"event_kind": "Scan",
 				"observation": {
 					"event_kind": "Scan",
-					"observed_at": "2026-01-02T08:32:00Z",
-					"receipt_age_seconds": 12475,
+					"observed_at": "2026-01-02T08:35:00Z",
+					"receipt_age_seconds": 12295,
 					"receipt_age_status": "known",
-					"received_at_unix": 1767342725,
-					"sequence": "32",
+					"received_at_unix": 1767342905,
+					"sequence": "35",
 					"source": "private_journal",
-					"source_age_seconds": 12480,
+					"source_age_seconds": 12300,
 					"source_age_status": "known",
 					"source_time_status": "reported",
 					"stale": null,
 					"version": 1
 				},
-				"observed_at": "2026-01-02T08:32:00Z",
-				"sequence": 32,
+				"observed_at": "2026-01-02T08:35:00Z",
+				"sequence": 35,
 				"source": "private_journal",
 				"source_time_status": "reported"
 			},
@@ -271,13 +271,13 @@ export const richCommander: CommanderReads = {
 				"version": 1
 			}
 		},
-		"processed_through": 37,
+		"processed_through": 40,
 		"public_catalog": {
 			"reason": "not implemented in this endpoint",
 			"status": "unavailable"
 		},
 		"receipt_evidence": "Receipt times belong to each retained evidence event; missing legacy receipts remain unknown. Receipt time does not establish source freshness.",
-		"received_through": 37,
+		"received_through": 40,
 		"schema_version": 2,
 		"selected_target": {
 			"reason": "UI selection is not observed by supported journal events",
@@ -289,20 +289,20 @@ export const richCommander: CommanderReads = {
 				"event_kind": "FSDJump",
 				"observation": {
 					"event_kind": "FSDJump",
-					"observed_at": "2026-01-02T08:26:00Z",
-					"receipt_age_seconds": 12835,
+					"observed_at": "2026-01-02T08:29:00Z",
+					"receipt_age_seconds": 12655,
 					"receipt_age_status": "known",
-					"received_at_unix": 1767342365,
-					"sequence": "26",
+					"received_at_unix": 1767342545,
+					"sequence": "29",
 					"source": "private_journal",
-					"source_age_seconds": 12840,
+					"source_age_seconds": 12660,
 					"source_age_status": "known",
 					"source_time_status": "reported",
 					"stale": null,
 					"version": 1
 				},
-				"observed_at": "2026-01-02T08:26:00Z",
-				"sequence": 26,
+				"observed_at": "2026-01-02T08:29:00Z",
+				"sequence": 29,
 				"source": "private_journal",
 				"source_time_status": "reported"
 			},
@@ -310,6 +310,37 @@ export const richCommander: CommanderReads = {
 			"system_name": "Synthetic Verge"
 		},
 		"transport_gap": false
+	},
+	"cargo": {
+		"caveat": "The hold as the game last wrote it to Cargo.json. vessel is the game's word: while it is SRV, the file lists the SRV's cargo and says nothing about the ship's. items null is unknown; an empty list is an empty hold. A commodity has one row for each mission it belongs to. category is null for a commodity that the catalog lacks. written_at is the game's time.",
+		"file": {
+			"captured_at_unix": 7,
+			"received_at_unix": 9,
+			"status": "captured",
+			"written_at": "2026-01-02T08:30:00Z"
+		},
+		"items": [
+			{
+				"category": "Legal Drugs",
+				"count": 16,
+				"mission_id": "9002",
+				"name": "Beer",
+				"stolen": 0,
+				"symbol": "beer"
+			},
+			{
+				"category": "Metals",
+				"count": 5,
+				"mission_id": null,
+				"name": "Gold",
+				"stolen": 2,
+				"symbol": "gold"
+			}
+		],
+		"schema_version": 1,
+		"total_count": 21,
+		"unreadable_rows": 0,
+		"vessel": "Ship"
 	},
 	"communityGoals": {
 		"as_of": "2026-01-02T12:00:00Z",
@@ -321,8 +352,8 @@ export const richCommander: CommanderReads = {
 				"invalid_events": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"transport_gap": false
 		},
 		"ended": [
@@ -334,16 +365,16 @@ export const richCommander: CommanderReads = {
 				"end_may_be_missed": false,
 				"ended": {
 					"event": "CommunityGoalReward",
-					"observed_at": "2026-01-02T08:22:00Z",
-					"sequence": "22"
+					"observed_at": "2026-01-02T08:25:00Z",
+					"sequence": "25"
 				},
 				"expiry": "2026-01-02T10:00:00Z",
 				"is_complete": true,
 				"joined": null,
 				"listed": {
 					"event": "CommunityGoal",
-					"observed_at": "2026-01-02T08:14:00Z",
-					"sequence": "14"
+					"observed_at": "2026-01-02T08:17:00Z",
+					"sequence": "17"
 				},
 				"market": "Trial Dock",
 				"past_deadline": true,
@@ -373,8 +404,8 @@ export const richCommander: CommanderReads = {
 				"joined": null,
 				"listed": {
 					"event": "CommunityGoal",
-					"observed_at": "2026-01-02T08:14:00Z",
-					"sequence": "14"
+					"observed_at": "2026-01-02T08:17:00Z",
+					"sequence": "17"
 				},
 				"market": "Sample Port",
 				"past_deadline": false,
@@ -396,8 +427,8 @@ export const richCommander: CommanderReads = {
 		],
 		"last_list": {
 			"event": "CommunityGoal",
-			"observed_at": "2026-01-02T08:14:00Z",
-			"sequence": "14"
+			"observed_at": "2026-01-02T08:17:00Z",
+			"sequence": "17"
 		},
 		"limits": {
 			"ended_goals": 32,
@@ -410,21 +441,21 @@ export const richCommander: CommanderReads = {
 		"confirmed_location": {
 			"observation": {
 				"event_kind": null,
-				"observed_at": "2026-01-02T08:26:00Z",
-				"receipt_age_seconds": 12835,
+				"observed_at": "2026-01-02T08:29:00Z",
+				"receipt_age_seconds": 12655,
 				"receipt_age_status": "known",
-				"received_at_unix": 1767342365,
-				"sequence": "26",
+				"received_at_unix": 1767342545,
+				"sequence": "29",
 				"source": "private_journal",
-				"source_age_seconds": 12840,
+				"source_age_seconds": 12660,
 				"source_age_status": "known",
 				"source_time_status": "reported",
 				"stale": null,
 				"version": 1
 			},
-			"observed_at": "2026-01-02T08:26:00Z",
-			"received_at_unix": 1767342365,
-			"sequence": 26,
+			"observed_at": "2026-01-02T08:29:00Z",
+			"received_at_unix": 1767342545,
+			"sequence": 29,
 			"source_time_status": "reported",
 			"star_pos_ly": [
 				25.0,
@@ -438,8 +469,8 @@ export const richCommander: CommanderReads = {
 		"location_confidence": "last_confirmed_observation",
 		"malformed_events": 0,
 		"parser_version": 5,
-		"processed_through": 37,
-		"received_through": 37,
+		"processed_through": 40,
+		"received_through": 40,
 		"schema_version": 2,
 		"stale": null,
 		"transport_gap": false,
@@ -456,8 +487,8 @@ export const richCommander: CommanderReads = {
 				"open_missions": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"transport_gap": false,
 			"truncated": false
 		},
@@ -472,8 +503,8 @@ export const richCommander: CommanderReads = {
 			"expired": 1,
 			"last_listed": {
 				"event": "Missions",
-				"observed_at": "2026-01-02T08:10:00Z",
-				"sequence": "10"
+				"observed_at": "2026-01-02T08:13:00Z",
+				"sequence": "13"
 			},
 			"offered_reward": {
 				"credits": 310000,
@@ -488,8 +519,8 @@ export const richCommander: CommanderReads = {
 				{
 					"accepted": {
 						"event": "MissionAccepted",
-						"observed_at": "2026-01-02T08:19:00Z",
-						"sequence": "19"
+						"observed_at": "2026-01-02T08:22:00Z",
+						"sequence": "22"
 					},
 					"cargo": null,
 					"cargo_progress": null,
@@ -498,8 +529,8 @@ export const richCommander: CommanderReads = {
 					"donation": null,
 					"ended": {
 						"event": "MissionFailed",
-						"observed_at": "2026-01-02T08:20:00Z",
-						"sequence": "20"
+						"observed_at": "2026-01-02T08:23:00Z",
+						"sequence": "23"
 					},
 					"expires_at": "2026-01-04T08:00:00Z",
 					"faction": "Fixture Travel",
@@ -523,8 +554,8 @@ export const richCommander: CommanderReads = {
 				{
 					"accepted": {
 						"event": "MissionAccepted",
-						"observed_at": "2026-01-02T08:17:00Z",
-						"sequence": "17"
+						"observed_at": "2026-01-02T08:20:00Z",
+						"sequence": "20"
 					},
 					"cargo": null,
 					"cargo_progress": null,
@@ -539,8 +570,8 @@ export const richCommander: CommanderReads = {
 					"donation": null,
 					"ended": {
 						"event": "MissionCompleted",
-						"observed_at": "2026-01-02T08:18:00Z",
-						"sequence": "18"
+						"observed_at": "2026-01-02T08:21:00Z",
+						"sequence": "21"
 					},
 					"expires_at": "2026-01-06T08:00:00Z",
 					"faction": "Fixture Travel",
@@ -572,8 +603,146 @@ export const richCommander: CommanderReads = {
 		},
 		"schema_version": 1
 	},
+	"engineers": {
+		"caveat": "progress is the game's word: Known, Invited, Acquainted, Unlocked or Barred. null is unknown, not a refusal. grade is the grade this engineer gives access to, and next_grade_percent the way to the next one; null is unknown or not stated, not zero. The game lists engineers at game start and one engineer after a change. An engineer that is missing here was not named by the game: that is no stated progress, not a statement that the engineer is undiscovered. last_listed null means that no full list was captured.",
+		"coverage": {
+			"may_be_outdated": false,
+			"omitted": {
+				"invalid_events": 0,
+				"unreadable_lines": 0
+			},
+			"processed_through": "40",
+			"received_through": "40",
+			"transport_gap": false
+		},
+		"engineers": [
+			{
+				"engineer_id": 3,
+				"grade": null,
+				"name": "Distant Expert",
+				"next_grade_percent": null,
+				"progress": "Known",
+				"source": {
+					"event": "EngineerProgress",
+					"observed_at": "2026-01-02T08:08:00Z",
+					"sequence": "8"
+				},
+				"unreadable_fields": []
+			},
+			{
+				"engineer_id": 1,
+				"grade": 4,
+				"name": "Sample Engineer",
+				"next_grade_percent": 35,
+				"progress": "Unlocked",
+				"source": {
+					"event": "EngineerProgress",
+					"observed_at": "2026-01-02T08:08:00Z",
+					"sequence": "8"
+				},
+				"unreadable_fields": []
+			},
+			{
+				"engineer_id": 2,
+				"grade": null,
+				"name": "Trial Tuner",
+				"next_grade_percent": null,
+				"progress": "Invited",
+				"source": {
+					"event": "EngineerProgress",
+					"observed_at": "2026-01-02T08:08:00Z",
+					"sequence": "8"
+				},
+				"unreadable_fields": []
+			}
+		],
+		"last_listed": {
+			"event": "EngineerProgress",
+			"observed_at": "2026-01-02T08:08:00Z",
+			"sequence": "8"
+		},
+		"limits": {
+			"engineers": 256
+		},
+		"schema_version": 1
+	},
+	"factions": {
+		"caveat": "The game reports this reputation only when the commander arrives in a system, for the factions there. Each value is as old as its reported event: it can have changed since, and no event says so. A faction that is missing has an unknown reputation, not a neutral one. reputation is on the game's scale of -100 to +100, and standing is the game's word for it. changed is the first report with this value; a value lost from the bounded index starts again. Rows have the latest change first.",
+		"coverage": {
+			"omitted": {
+				"factions_dropped": 0,
+				"invalid_events": 0,
+				"unreadable_lines": 0
+			},
+			"processed_through": "40",
+			"received_through": "40",
+			"reports_may_be_missing": false,
+			"transport_gap": false
+		},
+		"limits": {
+			"factions": 20000,
+			"page_rows": 100
+		},
+		"page": {
+			"next_offset": null,
+			"offset": 0,
+			"rows": [
+				{
+					"changed": {
+						"event": "Location",
+						"observed_at": "2026-01-02T08:11:00Z",
+						"sequence": "11"
+					},
+					"faction": "Example Cooperative",
+					"reported": {
+						"event": "Location",
+						"observed_at": "2026-01-02T08:11:00Z",
+						"sequence": "11"
+					},
+					"reputation": 74.25,
+					"standing": "friendly",
+					"star_system": "Example Prime"
+				},
+				{
+					"changed": {
+						"event": "Location",
+						"observed_at": "2026-01-02T08:11:00Z",
+						"sequence": "11"
+					},
+					"faction": "Fixture Travel",
+					"reported": {
+						"event": "Location",
+						"observed_at": "2026-01-02T08:11:00Z",
+						"sequence": "11"
+					},
+					"reputation": 0.0,
+					"standing": "neutral",
+					"star_system": "Example Prime"
+				},
+				{
+					"changed": {
+						"event": "Location",
+						"observed_at": "2026-01-02T08:11:00Z",
+						"sequence": "11"
+					},
+					"faction": "Synthetic Raiders",
+					"reported": {
+						"event": "Location",
+						"observed_at": "2026-01-02T08:11:00Z",
+						"sequence": "11"
+					},
+					"reputation": -41.0,
+					"standing": "unfriendly",
+					"star_system": "Example Prime"
+				}
+			],
+			"total": 3,
+			"view": "factions"
+		},
+		"schema_version": 1
+	},
 	"fittedModules": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -582,8 +751,8 @@ export const richCommander: CommanderReads = {
 				"ships": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"ships_may_be_outdated": false,
 			"stored_modules_may_be_outdated": false,
 			"transport_gap": false,
@@ -603,6 +772,60 @@ export const richCommander: CommanderReads = {
 				{
 					"ammo_in_clip": null,
 					"ammo_in_hopper": null,
+					"engineering": null,
+					"health": 1.0,
+					"item": "python_armour_grade1",
+					"module": {
+						"category": "standard",
+						"class": 1,
+						"mount": null,
+						"name": "Lightweight Alloy",
+						"rating": "I"
+					},
+					"on": true,
+					"priority": 1,
+					"slot": "Armour",
+					"slot_kind": "core",
+					"slot_size": null,
+					"value": null
+				},
+				{
+					"ammo_in_clip": null,
+					"ammo_in_hopper": null,
+					"engineering": null,
+					"health": 1.0,
+					"item": "int_cargorack_size5_class1",
+					"module": {
+						"category": "internal",
+						"class": 5,
+						"mount": null,
+						"name": "Cargo Rack",
+						"rating": "E"
+					},
+					"on": true,
+					"priority": 1,
+					"slot": "Slot01_Size6",
+					"slot_kind": "optional",
+					"slot_size": 6,
+					"value": 111566
+				},
+				{
+					"ammo_in_clip": null,
+					"ammo_in_hopper": null,
+					"engineering": null,
+					"health": 1.0,
+					"item": "synthetic_unlisted_booster",
+					"module": null,
+					"on": true,
+					"priority": 0,
+					"slot": "TinyHardpoint1",
+					"slot_kind": "utility",
+					"slot_size": 0,
+					"value": null
+				},
+				{
+					"ammo_in_clip": null,
+					"ammo_in_hopper": null,
 					"engineering": {
 						"blueprint_name": "PowerPlant_Boosted",
 						"engineer": "Sample Engineer",
@@ -613,9 +836,18 @@ export const richCommander: CommanderReads = {
 					},
 					"health": 1.0,
 					"item": "int_powerplant_size6_class5",
+					"module": {
+						"category": "standard",
+						"class": 6,
+						"mount": null,
+						"name": "Power Plant",
+						"rating": "A"
+					},
 					"on": true,
 					"priority": 1,
 					"slot": "PowerPlant",
+					"slot_kind": "core",
+					"slot_size": null,
 					"value": 13000000
 				},
 				{
@@ -624,9 +856,18 @@ export const richCommander: CommanderReads = {
 					"engineering": null,
 					"health": 0.94,
 					"item": "int_engine_size6_class5",
+					"module": {
+						"category": "standard",
+						"class": 6,
+						"mount": null,
+						"name": "Thrusters",
+						"rating": "A"
+					},
 					"on": true,
 					"priority": 0,
 					"slot": "MainEngines",
+					"slot_kind": "core",
+					"slot_size": null,
 					"value": 13000000
 				},
 				{
@@ -635,13 +876,22 @@ export const richCommander: CommanderReads = {
 					"engineering": null,
 					"health": 1.0,
 					"item": "hpt_beamlaser_gimbal_medium",
+					"module": {
+						"category": "hardpoint",
+						"class": 2,
+						"mount": "gimballed",
+						"name": "Beam Laser",
+						"rating": "D"
+					},
 					"on": false,
 					"priority": 2,
 					"slot": "MediumHardpoint1",
+					"slot_kind": "hardpoint",
+					"slot_size": 2,
 					"value": null
 				}
 			],
-			"total": 3,
+			"total": 6,
 			"view": "modules"
 		},
 		"schema_version": 1,
@@ -658,21 +908,21 @@ export const richCommander: CommanderReads = {
 				"hull_value": 55000000,
 				"max_jump_range_ly": 24.75,
 				"may_be_outdated": false,
-				"module_count": 3,
+				"module_count": 6,
 				"modules_value": 70000000,
 				"rebuy": 6250000,
 				"source": {
 					"event": "Loadout",
-					"observed_at": "2026-01-02T08:11:00Z",
-					"sequence": "11"
+					"observed_at": "2026-01-02T08:14:00Z",
+					"sequence": "14"
 				},
 				"unladen_mass": 540.5
 			},
 			"name": "Fixture Runner",
 			"name_source": {
 				"event": "Loadout",
-				"observed_at": "2026-01-02T08:11:00Z",
-				"sequence": "11"
+				"observed_at": "2026-01-02T08:14:00Z",
+				"sequence": "14"
 			},
 			"place": {
 				"arrival_due_at": null,
@@ -680,8 +930,8 @@ export const richCommander: CommanderReads = {
 				"market_id": null,
 				"source": {
 					"event": "FSDJump",
-					"observed_at": "2026-01-02T08:26:00Z",
-					"sequence": "26"
+					"observed_at": "2026-01-02T08:29:00Z",
+					"sequence": "29"
 				},
 				"star_system": "Synthetic Verge",
 				"station_name": null,
@@ -698,16 +948,16 @@ export const richCommander: CommanderReads = {
 			"active_ship_id": "7",
 			"active_source": {
 				"event": "Loadout",
-				"observed_at": "2026-01-02T08:11:00Z",
-				"sequence": "11"
+				"observed_at": "2026-01-02T08:14:00Z",
+				"sequence": "14"
 			},
 			"former_total": 0,
 			"last_listed": {
 				"market_id": "5001",
 				"source": {
 					"event": "StoredShips",
-					"observed_at": "2026-01-02T08:12:00Z",
-					"sequence": "12"
+					"observed_at": "2026-01-02T08:15:00Z",
+					"sequence": "15"
 				},
 				"star_system": "Example Prime",
 				"station_name": "Sample Port"
@@ -720,8 +970,8 @@ export const richCommander: CommanderReads = {
 				"market_id": "5001",
 				"source": {
 					"event": "StoredModules",
-					"observed_at": "2026-01-02T08:13:00Z",
-					"sequence": "13"
+					"observed_at": "2026-01-02T08:16:00Z",
+					"sequence": "16"
 				},
 				"star_system": "Example Prime",
 				"station_name": "Sample Port"
@@ -741,15 +991,15 @@ export const richCommander: CommanderReads = {
 				"confidence": "complete_applied_prefix",
 				"evidence": {
 					"event_kind": "Materials",
-					"observed_at": "2026-01-02T08:02:00Z",
-					"received_at_unix": 1767340925,
-					"sequence": "2",
+					"observed_at": "2026-01-02T08:04:00Z",
+					"received_at_unix": 1767341045,
+					"sequence": "4",
 					"source": "private_journal",
 					"version": 1
 				},
-				"receipt_age_seconds": 14275,
+				"receipt_age_seconds": 14155,
 				"receipt_age_status": "known",
-				"source_age_seconds": 14280,
+				"source_age_seconds": 14160,
 				"source_age_status": "known",
 				"stale": null
 			},
@@ -758,15 +1008,15 @@ export const richCommander: CommanderReads = {
 				"confidence": "complete_applied_prefix",
 				"evidence": {
 					"event_kind": "Materials",
-					"observed_at": "2026-01-02T08:02:00Z",
-					"received_at_unix": 1767340925,
-					"sequence": "2",
+					"observed_at": "2026-01-02T08:04:00Z",
+					"received_at_unix": 1767341045,
+					"sequence": "4",
 					"source": "private_journal",
 					"version": 1
 				},
-				"receipt_age_seconds": 14275,
+				"receipt_age_seconds": 14155,
 				"receipt_age_status": "known",
-				"source_age_seconds": 14280,
+				"source_age_seconds": 14160,
 				"source_age_status": "known",
 				"stale": null
 			},
@@ -775,15 +1025,15 @@ export const richCommander: CommanderReads = {
 				"confidence": "complete_applied_prefix",
 				"evidence": {
 					"event_kind": "Materials",
-					"observed_at": "2026-01-02T08:02:00Z",
-					"received_at_unix": 1767340925,
-					"sequence": "2",
+					"observed_at": "2026-01-02T08:04:00Z",
+					"received_at_unix": 1767341045,
+					"sequence": "4",
 					"source": "private_journal",
 					"version": 1
 				},
-				"receipt_age_seconds": 14275,
+				"receipt_age_seconds": 14155,
 				"receipt_age_status": "known",
-				"source_age_seconds": 14280,
+				"source_age_seconds": 14160,
 				"source_age_status": "known",
 				"stale": null
 			}
@@ -808,10 +1058,10 @@ export const richCommander: CommanderReads = {
 				"zinc": 0
 			}
 		},
-		"observed_at": "2026-01-02T08:02:00Z",
+		"observed_at": "2026-01-02T08:04:00Z",
 		"observed_at_scope": "latest_inventory_event_across_categories_legacy_field",
-		"processed_through": "37",
-		"received_through": "37",
+		"processed_through": "40",
+		"received_through": "40",
 		"schema_version": 2,
 		"stale": null,
 		"transport_gap": false,
@@ -827,8 +1077,8 @@ export const richCommander: CommanderReads = {
 				"open_missions": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"transport_gap": false,
 			"truncated": false
 		},
@@ -843,8 +1093,8 @@ export const richCommander: CommanderReads = {
 			"expired": 1,
 			"last_listed": {
 				"event": "Missions",
-				"observed_at": "2026-01-02T08:10:00Z",
-				"sequence": "10"
+				"observed_at": "2026-01-02T08:13:00Z",
+				"sequence": "13"
 			},
 			"offered_reward": {
 				"credits": 310000,
@@ -859,8 +1109,8 @@ export const richCommander: CommanderReads = {
 				{
 					"accepted": {
 						"event": "MissionAccepted",
-						"observed_at": "2026-01-02T08:15:00Z",
-						"sequence": "15"
+						"observed_at": "2026-01-02T08:18:00Z",
+						"sequence": "18"
 					},
 					"cargo": {
 						"commodity": "beer",
@@ -876,8 +1126,8 @@ export const richCommander: CommanderReads = {
 						"items_total": 40,
 						"source": {
 							"event": "CargoDepot",
-							"observed_at": "2026-01-02T08:21:00Z",
-							"sequence": "21"
+							"observed_at": "2026-01-02T08:24:00Z",
+							"sequence": "24"
 						},
 						"update_type": "Collect"
 					},
@@ -914,7 +1164,7 @@ export const richCommander: CommanderReads = {
 					"destination": null,
 					"donation": null,
 					"expired": false,
-					"expires_at": "2026-01-03T08:10:00Z",
+					"expires_at": "2026-01-03T08:13:00Z",
 					"faction": null,
 					"influence": null,
 					"kind": "Mission_Courier",
@@ -934,8 +1184,8 @@ export const richCommander: CommanderReads = {
 				{
 					"accepted": {
 						"event": "MissionAccepted",
-						"observed_at": "2026-01-02T08:16:00Z",
-						"sequence": "16"
+						"observed_at": "2026-01-02T08:19:00Z",
+						"sequence": "19"
 					},
 					"cargo": null,
 					"cargo_progress": null,
@@ -975,18 +1225,18 @@ export const richCommander: CommanderReads = {
 		"opportunities": [
 			{
 				"biological_signals": 3,
-				"biology_observed_at": "2026-01-02T08:31:00Z",
+				"biology_observed_at": "2026-01-02T08:34:00Z",
 				"body_id": 3,
 				"body_name": "Synthetic Verge 3",
-				"evidence_change_observed_at": "2026-01-02T08:32:00Z",
-				"evidence_change_sequence": 32,
+				"evidence_change_observed_at": "2026-01-02T08:35:00Z",
+				"evidence_change_sequence": 35,
 				"evidence_key": "4135f93087f0a474831a02c8bd9dc0d9c5bee73c6fca35e700158c8fe334111e",
 				"explanation": "Journal reports a landable body with biological signals, and no recorded DSS completion by this commander. Species, yield and bonuses are not established.",
-				"footfall_observed_at": "2026-01-02T08:32:00Z",
+				"footfall_observed_at": "2026-01-02T08:35:00Z",
 				"footfall_status": "reported_absent",
 				"id": "bio-dss:v1:1002:3",
-				"landable_observed_at": "2026-01-02T08:32:00Z",
-				"observed_at": "2026-01-02T08:32:00Z",
+				"landable_observed_at": "2026-01-02T08:35:00Z",
+				"observed_at": "2026-01-02T08:35:00Z",
 				"reason_codes": [
 					"LANDABLE",
 					"BIOLOGICAL_SIGNALS_REPORTED",
@@ -994,13 +1244,13 @@ export const richCommander: CommanderReads = {
 					"FOOTFALL_REPORTED_ABSENT"
 				],
 				"rule_version": 1,
-				"source_sequence": 32,
+				"source_sequence": 35,
 				"speech_text": "Exploration opportunity. Synthetic Verge 3 has 3 biological signals. Consider a detailed surface scan. A prior scan reported no footfall.",
 				"system_address": "1002",
 				"was_mapped": false
 			}
 		],
-		"processed_through": 37,
+		"processed_through": 40,
 		"rule_version": 1,
 		"speech_delivery": "external_client",
 		"speech_enabled": false,
@@ -1019,9 +1269,9 @@ export const richCommander: CommanderReads = {
 				"unreadable_lines": 0
 			},
 			"pledge_may_be_outdated": false,
-			"processed_through": "37",
+			"processed_through": "40",
 			"rank_may_be_outdated": false,
-			"received_through": "37",
+			"received_through": "40",
 			"time_pledged_may_be_outdated": false,
 			"transport_gap": false
 		},
@@ -1034,15 +1284,15 @@ export const richCommander: CommanderReads = {
 				"power": "Example Power",
 				"source": {
 					"event": "PowerplayMerits",
-					"observed_at": "2026-01-02T08:23:00Z",
-					"sequence": "23"
+					"observed_at": "2026-01-02T08:26:00Z",
+					"sequence": "26"
 				},
 				"system": {
 					"name": "Example Prime",
 					"source": {
 						"event": "Location",
-						"observed_at": "2026-01-02T08:08:00Z",
-						"sequence": "8"
+						"observed_at": "2026-01-02T08:11:00Z",
+						"sequence": "11"
 					},
 					"system_address": "1001"
 				},
@@ -1059,16 +1309,16 @@ export const richCommander: CommanderReads = {
 			"previous": {
 				"source": {
 					"event": "Powerplay",
-					"observed_at": "2026-01-02T08:09:00Z",
-					"sequence": "9"
+					"observed_at": "2026-01-02T08:12:00Z",
+					"sequence": "12"
 				},
 				"value": 20500
 			},
 			"stated": 20620,
 			"statement": {
 				"event": "PowerplayMerits",
-				"observed_at": "2026-01-02T08:23:00Z",
-				"sequence": "23"
+				"observed_at": "2026-01-02T08:26:00Z",
+				"sequence": "26"
 			}
 		},
 		"limits": {
@@ -1081,30 +1331,30 @@ export const richCommander: CommanderReads = {
 			"merits": {
 				"source": {
 					"event": "PowerplayMerits",
-					"observed_at": "2026-01-02T08:23:00Z",
-					"sequence": "23"
+					"observed_at": "2026-01-02T08:26:00Z",
+					"sequence": "26"
 				},
 				"value": 20620
 			},
 			"power": "Example Power",
 			"power_source": {
 				"event": "Powerplay",
-				"observed_at": "2026-01-02T08:09:00Z",
-				"sequence": "9"
+				"observed_at": "2026-01-02T08:12:00Z",
+				"sequence": "12"
 			},
 			"rank": {
 				"source": {
 					"event": "Powerplay",
-					"observed_at": "2026-01-02T08:09:00Z",
-					"sequence": "9"
+					"observed_at": "2026-01-02T08:12:00Z",
+					"sequence": "12"
 				},
 				"value": 14
 			},
 			"time_pledged_seconds": {
 				"source": {
 					"event": "Powerplay",
-					"observed_at": "2026-01-02T08:09:00Z",
-					"sequence": "9"
+					"observed_at": "2026-01-02T08:12:00Z",
+					"sequence": "12"
 				},
 				"value": 3456000
 			},
@@ -1113,8 +1363,8 @@ export const richCommander: CommanderReads = {
 		"schema_version": 1,
 		"settled_by": {
 			"event": "PowerplayMerits",
-			"observed_at": "2026-01-02T08:23:00Z",
-			"sequence": "23"
+			"observed_at": "2026-01-02T08:26:00Z",
+			"sequence": "26"
 		},
 		"status": "pledged"
 	},
@@ -1126,31 +1376,32 @@ export const richCommander: CommanderReads = {
 			"name_may_be_outdated": false,
 			"omitted": {
 				"invalid_events": 0,
+				"starts_dropped": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"totals_may_be_outdated": false,
 			"transport_gap": false
 		},
 		"credits": 123456789,
 		"credits_source": {
 			"event": "LoadGame",
-			"observed_at": "2026-01-02T08:06:00Z",
-			"sequence": "6"
+			"observed_at": "2026-01-02T08:09:00Z",
+			"sequence": "9"
 		},
 		"game_mode": "Open",
 		"game_mode_source": {
 			"event": "LoadGame",
-			"observed_at": "2026-01-02T08:06:00Z",
-			"sequence": "6"
+			"observed_at": "2026-01-02T08:09:00Z",
+			"sequence": "9"
 		},
 		"loan": 0,
 		"name": "Example Pilot",
 		"name_source": {
 			"event": "LoadGame",
-			"observed_at": "2026-01-02T08:06:00Z",
-			"sequence": "6"
+			"observed_at": "2026-01-02T08:09:00Z",
+			"sequence": "9"
 		},
 		"schema_version": 1,
 		"totals": {
@@ -1161,8 +1412,34 @@ export const richCommander: CommanderReads = {
 				"bounty_hunting_profit": 14000000,
 				"combat_bond_profits": 2100000,
 				"combat_bonds": 35,
+				"conflict_zone_wins": null,
+				"conflict_zones": null,
 				"highest_single_reward": 900000,
-				"skimmers_killed": 0
+				"on_foot_combat_bond_profits": null,
+				"on_foot_combat_bonds": null,
+				"settlements_conquered": null,
+				"settlements_defended": null,
+				"skimmers_killed": 0,
+				"thargoid_encounters": null,
+				"thargoids_killed": null
+			},
+			"crime": {
+				"bounties_received": 7,
+				"highest_bounty": null,
+				"notoriety": 0,
+				"total_bounties": 41000,
+				"total_fines": null
+			},
+			"engineering": {
+				"engineers_used": 6,
+				"recipes_generated": 480,
+				"recipes_generated_grade_1": null,
+				"recipes_generated_grade_2": null,
+				"recipes_generated_grade_3": null,
+				"recipes_generated_grade_4": null,
+				"recipes_generated_grade_5": 150,
+				"suit_mods_applied": null,
+				"weapon_mods_applied": null
 			},
 			"exobiology": {
 				"first_logged": 12,
@@ -1186,12 +1463,37 @@ export const richCommander: CommanderReads = {
 				"planet_footfalls": 61,
 				"planets_scanned_to_level_2": 8000,
 				"planets_scanned_to_level_3": 320,
+				"settlements_visited": null,
+				"shuttle_journeys": null,
 				"systems_visited": 2100
+			},
+			"material_trading": {
+				"materials_traded": 2700,
+				"trades_completed": 33
 			},
 			"mining": {
 				"materials_collected": 5200,
 				"mining_profits": 18000000,
 				"quantity_mined": 640
+			},
+			"passengers": {
+				"bulk": null,
+				"delivered": 310,
+				"ejected": null,
+				"missions_accepted": 52,
+				"vip": null
+			},
+			"rescue": {
+				"count": 9,
+				"items_traded": 18,
+				"profit": 240000
+			},
+			"smuggling": {
+				"average_profit": null,
+				"black_market_profits": 800000,
+				"black_markets_traded_with": 4,
+				"highest_single_transaction": null,
+				"resources_smuggled": 120
 			},
 			"time": {
 				"played_seconds": 1814400
@@ -1214,23 +1516,23 @@ export const richCommander: CommanderReads = {
 		},
 		"totals_source": {
 			"event": "Statistics",
-			"observed_at": "2026-01-02T08:07:00Z",
-			"sequence": "7"
+			"observed_at": "2026-01-02T08:10:00Z",
+			"sequence": "10"
 		},
 		"unreadable_totals": []
 	},
 	"ranks": {
-		"caveat": "rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
+		"caveat": "rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100, and standing is the game's word for it. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
 		"coverage": {
 			"may_be_outdated": false,
 			"omitted": {
 				"invalid_events": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
+			"processed_through": "40",
 			"progress_may_be_outdated": false,
 			"ranks_may_be_outdated": false,
-			"received_through": "37",
+			"received_through": "40",
 			"reputation_may_be_outdated": false,
 			"transport_gap": false
 		},
@@ -1244,14 +1546,14 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 0,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 0,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			},
 			{
@@ -1260,14 +1562,14 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 42,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 3,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			},
 			{
@@ -1276,14 +1578,14 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 12,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 4,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			},
 			{
@@ -1292,14 +1594,14 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 65,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 2,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			},
 			{
@@ -1308,14 +1610,14 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 7,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 6,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			},
 			{
@@ -1324,14 +1626,14 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 0,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 0,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			},
 			{
@@ -1340,14 +1642,14 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 0,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 0,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			},
 			{
@@ -1356,32 +1658,36 @@ export const richCommander: CommanderReads = {
 				"progress_percent": 100,
 				"progress_source": {
 					"event": "Progress",
-					"observed_at": "2026-01-02T08:04:00Z",
-					"sequence": "4"
+					"observed_at": "2026-01-02T08:06:00Z",
+					"sequence": "6"
 				},
 				"rank": 8,
 				"rank_source": {
 					"event": "Rank",
-					"observed_at": "2026-01-02T08:03:00Z",
-					"sequence": "3"
+					"observed_at": "2026-01-02T08:05:00Z",
+					"sequence": "5"
 				}
 			}
 		],
 		"reputation": [
 			{
 				"reputation": 91.0,
+				"standing": "allied",
 				"superpower": "Alliance"
 			},
 			{
 				"reputation": 38.5,
+				"standing": "friendly",
 				"superpower": "Empire"
 			},
 			{
 				"reputation": -12.25,
+				"standing": "neutral",
 				"superpower": "Federation"
 			},
 			{
 				"reputation": 0.0,
+				"standing": "neutral",
 				"superpower": "Independent"
 			}
 		],
@@ -1389,23 +1695,61 @@ export const richCommander: CommanderReads = {
 		"statements": {
 			"progress": {
 				"event": "Progress",
-				"observed_at": "2026-01-02T08:04:00Z",
-				"sequence": "4"
+				"observed_at": "2026-01-02T08:06:00Z",
+				"sequence": "6"
 			},
 			"rank": {
 				"event": "Rank",
-				"observed_at": "2026-01-02T08:03:00Z",
-				"sequence": "3"
+				"observed_at": "2026-01-02T08:05:00Z",
+				"sequence": "5"
 			},
 			"reputation": {
 				"event": "Reputation",
-				"observed_at": "2026-01-02T08:05:00Z",
-				"sequence": "5"
+				"observed_at": "2026-01-02T08:07:00Z",
+				"sequence": "7"
 			}
 		}
 	},
+	"shipLocker": {
+		"categories": {
+			"components": [
+				{
+					"count": 11,
+					"mission_id": null,
+					"name": "Graphene",
+					"symbol": "graphene"
+				}
+			],
+			"consumables": [
+				{
+					"count": 40,
+					"mission_id": null,
+					"name": "Medkit",
+					"symbol": "healthpack"
+				}
+			],
+			"data": [],
+			"items": [
+				{
+					"count": 3,
+					"mission_id": null,
+					"name": "Power Regulator",
+					"symbol": "largecapacitypowerregulator"
+				}
+			]
+		},
+		"caveat": "The ship locker as the game last wrote it to ShipLocker.json, without the backpack. A category that is null is unknown; an empty list is empty. An item has one row, and one more for each mission it belongs to; the game's separate rows for the commanders it was taken from are added up. written_at is the game's time.",
+		"file": {
+			"captured_at_unix": 7,
+			"received_at_unix": 9,
+			"status": "captured",
+			"written_at": "2026-01-02T08:01:00Z"
+		},
+		"schema_version": 1,
+		"unreadable_rows": 0
+	},
 	"ships": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -1414,8 +1758,8 @@ export const richCommander: CommanderReads = {
 				"ships": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"ships_may_be_outdated": false,
 			"stored_modules_may_be_outdated": false,
 			"transport_gap": false,
@@ -1445,21 +1789,21 @@ export const richCommander: CommanderReads = {
 						"hull_value": 55000000,
 						"max_jump_range_ly": 24.75,
 						"may_be_outdated": false,
-						"module_count": 3,
+						"module_count": 6,
 						"modules_value": 70000000,
 						"rebuy": 6250000,
 						"source": {
 							"event": "Loadout",
-							"observed_at": "2026-01-02T08:11:00Z",
-							"sequence": "11"
+							"observed_at": "2026-01-02T08:14:00Z",
+							"sequence": "14"
 						},
 						"unladen_mass": 540.5
 					},
 					"name": "Fixture Runner",
 					"name_source": {
 						"event": "Loadout",
-						"observed_at": "2026-01-02T08:11:00Z",
-						"sequence": "11"
+						"observed_at": "2026-01-02T08:14:00Z",
+						"sequence": "14"
 					},
 					"place": {
 						"arrival_due_at": null,
@@ -1467,8 +1811,8 @@ export const richCommander: CommanderReads = {
 						"market_id": null,
 						"source": {
 							"event": "FSDJump",
-							"observed_at": "2026-01-02T08:26:00Z",
-							"sequence": "26"
+							"observed_at": "2026-01-02T08:29:00Z",
+							"sequence": "29"
 						},
 						"star_system": "Synthetic Verge",
 						"station_name": null,
@@ -1488,8 +1832,8 @@ export const richCommander: CommanderReads = {
 						"hot": false,
 						"source": {
 							"event": "StoredShips",
-							"observed_at": "2026-01-02T08:12:00Z",
-							"sequence": "12"
+							"observed_at": "2026-01-02T08:15:00Z",
+							"sequence": "15"
 						},
 						"value": 24000000
 					},
@@ -1497,8 +1841,8 @@ export const richCommander: CommanderReads = {
 					"name": "Long Sample",
 					"name_source": {
 						"event": "StoredShips",
-						"observed_at": "2026-01-02T08:12:00Z",
-						"sequence": "12"
+						"observed_at": "2026-01-02T08:15:00Z",
+						"sequence": "15"
 					},
 					"place": {
 						"arrival_due_at": null,
@@ -1506,8 +1850,8 @@ export const richCommander: CommanderReads = {
 						"market_id": "5001",
 						"source": {
 							"event": "StoredShips",
-							"observed_at": "2026-01-02T08:12:00Z",
-							"sequence": "12"
+							"observed_at": "2026-01-02T08:15:00Z",
+							"sequence": "15"
 						},
 						"star_system": "Example Prime",
 						"station_name": "Sample Port",
@@ -1527,8 +1871,8 @@ export const richCommander: CommanderReads = {
 						"hot": true,
 						"source": {
 							"event": "StoredShips",
-							"observed_at": "2026-01-02T08:12:00Z",
-							"sequence": "12"
+							"observed_at": "2026-01-02T08:15:00Z",
+							"sequence": "15"
 						},
 						"value": 3100000
 					},
@@ -1536,8 +1880,8 @@ export const richCommander: CommanderReads = {
 					"name": null,
 					"name_source": {
 						"event": "StoredShips",
-						"observed_at": "2026-01-02T08:12:00Z",
-						"sequence": "12"
+						"observed_at": "2026-01-02T08:15:00Z",
+						"sequence": "15"
 					},
 					"place": {
 						"arrival_due_at": null,
@@ -1545,8 +1889,8 @@ export const richCommander: CommanderReads = {
 						"market_id": "5002",
 						"source": {
 							"event": "StoredShips",
-							"observed_at": "2026-01-02T08:12:00Z",
-							"sequence": "12"
+							"observed_at": "2026-01-02T08:15:00Z",
+							"sequence": "15"
 						},
 						"star_system": "Fixture Reach",
 						"station_name": null,
@@ -1568,16 +1912,16 @@ export const richCommander: CommanderReads = {
 			"active_ship_id": "7",
 			"active_source": {
 				"event": "Loadout",
-				"observed_at": "2026-01-02T08:11:00Z",
-				"sequence": "11"
+				"observed_at": "2026-01-02T08:14:00Z",
+				"sequence": "14"
 			},
 			"former_total": 0,
 			"last_listed": {
 				"market_id": "5001",
 				"source": {
 					"event": "StoredShips",
-					"observed_at": "2026-01-02T08:12:00Z",
-					"sequence": "12"
+					"observed_at": "2026-01-02T08:15:00Z",
+					"sequence": "15"
 				},
 				"star_system": "Example Prime",
 				"station_name": "Sample Port"
@@ -1590,8 +1934,8 @@ export const richCommander: CommanderReads = {
 				"market_id": "5001",
 				"source": {
 					"event": "StoredModules",
-					"observed_at": "2026-01-02T08:13:00Z",
-					"sequence": "13"
+					"observed_at": "2026-01-02T08:16:00Z",
+					"sequence": "16"
 				},
 				"star_system": "Example Prime",
 				"station_name": "Sample Port"
@@ -1600,7 +1944,7 @@ export const richCommander: CommanderReads = {
 		}
 	},
 	"storedModules": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -1609,8 +1953,8 @@ export const richCommander: CommanderReads = {
 				"ships": 0,
 				"unreadable_lines": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"ships_may_be_outdated": false,
 			"stored_modules_may_be_outdated": false,
 			"transport_gap": false,
@@ -1639,6 +1983,13 @@ export const richCommander: CommanderReads = {
 					"item": "$int_hyperdrive_size5_class5_name;",
 					"item_name": "FSD",
 					"market_id": "5001",
+					"module": {
+						"category": "standard",
+						"class": 5,
+						"mount": null,
+						"name": "Frame Shift Drive",
+						"rating": "A"
+					},
 					"star_system": "Example Prime",
 					"station_name": "Sample Port",
 					"storage_slot": 12,
@@ -1654,6 +2005,13 @@ export const richCommander: CommanderReads = {
 					"item": "$int_cargorack_size4_class1_name;",
 					"item_name": "Cargo Rack",
 					"market_id": "5002",
+					"module": {
+						"category": "internal",
+						"class": 4,
+						"mount": null,
+						"name": "Cargo Rack",
+						"rating": "E"
+					},
 					"star_system": "Fixture Reach",
 					"station_name": null,
 					"storage_slot": 13,
@@ -1670,16 +2028,16 @@ export const richCommander: CommanderReads = {
 			"active_ship_id": "7",
 			"active_source": {
 				"event": "Loadout",
-				"observed_at": "2026-01-02T08:11:00Z",
-				"sequence": "11"
+				"observed_at": "2026-01-02T08:14:00Z",
+				"sequence": "14"
 			},
 			"former_total": 0,
 			"last_listed": {
 				"market_id": "5001",
 				"source": {
 					"event": "StoredShips",
-					"observed_at": "2026-01-02T08:12:00Z",
-					"sequence": "12"
+					"observed_at": "2026-01-02T08:15:00Z",
+					"sequence": "15"
 				},
 				"star_system": "Example Prime",
 				"station_name": "Sample Port"
@@ -1692,8 +2050,8 @@ export const richCommander: CommanderReads = {
 				"market_id": "5001",
 				"source": {
 					"event": "StoredModules",
-					"observed_at": "2026-01-02T08:13:00Z",
-					"sequence": "13"
+					"observed_at": "2026-01-02T08:16:00Z",
+					"sequence": "16"
 				},
 				"star_system": "Example Prime",
 				"station_name": "Sample Port"
@@ -1713,15 +2071,15 @@ export const richCommander: CommanderReads = {
 				"unreadable_lines": 0,
 				"unscoped_scans": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"transport_gap": false
 		},
 		"current_system": {
 			"arrived": {
 				"event": "FSDJump",
-				"observed_at": "2026-01-02T08:26:00Z",
-				"sequence": "26"
+				"observed_at": "2026-01-02T08:29:00Z",
+				"sequence": "29"
 			},
 			"name": "Synthetic Verge",
 			"survey": {
@@ -1733,8 +2091,8 @@ export const richCommander: CommanderReads = {
 				"complete": false,
 				"complete_by": null,
 				"discovery_scan": {
-					"observed_at": "2026-01-02T08:27:00Z",
-					"sequence": "27"
+					"observed_at": "2026-01-02T08:30:00Z",
+					"sequence": "30"
 				},
 				"found_by": {
 					"auto_scan": 1,
@@ -1776,8 +2134,8 @@ export const richCommander: CommanderReads = {
 				"unsold_bodies": 0,
 				"unsold_organisms": 0
 			},
-			"processed_through": "37",
-			"received_through": "37",
+			"processed_through": "40",
+			"received_through": "40",
 			"transport_gap": false,
 			"truncated": false
 		},
@@ -1800,8 +2158,8 @@ export const richCommander: CommanderReads = {
 				"estimated_credits": 1362000,
 				"logged_flag_unknown": 0,
 				"oldest": {
-					"observed_at": "2026-01-02T08:36:00Z",
-					"sequence": "36"
+					"observed_at": "2026-01-02T08:39:00Z",
+					"sequence": "39"
 				},
 				"organisms": 2,
 				"possible_first_logged_bonus": 5448000,
@@ -1818,8 +2176,8 @@ export const richCommander: CommanderReads = {
 				"mapped_bodies": 1,
 				"minimum_credit_bodies": 1,
 				"oldest": {
-					"observed_at": "2026-01-02T08:28:00Z",
-					"sequence": "28"
+					"observed_at": "2026-01-02T08:31:00Z",
+					"sequence": "31"
 				},
 				"possibly_lost_systems": 0,
 				"possibly_sold_systems": 0,
@@ -1829,10 +2187,67 @@ export const richCommander: CommanderReads = {
 			},
 			"last_death": null,
 			"oldest": {
-				"observed_at": "2026-01-02T08:28:00Z",
-				"sequence": "28"
+				"observed_at": "2026-01-02T08:31:00Z",
+				"sequence": "31"
 			}
 		}
+	},
+	"wealth": {
+		"caveat": "One row for each captured game start, the latest first. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null is unknown, not zero. No event states either between game starts, so nothing here is calculated from income or spending.",
+		"coverage": {
+			"omitted": {
+				"invalid_events": 0,
+				"starts_dropped": 0,
+				"unreadable_lines": 0
+			},
+			"processed_through": "40",
+			"received_through": "40",
+			"starts_may_be_missing": false,
+			"transport_gap": false
+		},
+		"limits": {
+			"game_starts": 10000,
+			"page_rows": 250
+		},
+		"page": {
+			"next_offset": null,
+			"offset": 0,
+			"rows": [
+				{
+					"credits": 123456789,
+					"credits_source": {
+						"event": "LoadGame",
+						"observed_at": "2026-01-02T08:09:00Z",
+						"sequence": "9"
+					},
+					"current_wealth": 987654321,
+					"loan": 0,
+					"wealth_source": {
+						"event": "Statistics",
+						"observed_at": "2026-01-02T08:10:00Z",
+						"sequence": "10"
+					}
+				},
+				{
+					"credits": 101000000,
+					"credits_source": {
+						"event": "LoadGame",
+						"observed_at": "2026-01-02T08:01:00Z",
+						"sequence": "1"
+					},
+					"current_wealth": 930000000,
+					"loan": 0,
+					"wealth_source": {
+						"event": "Statistics",
+						"observed_at": "2026-01-02T08:02:00Z",
+						"sequence": "2"
+					}
+				}
+			],
+			"total": 2,
+			"view": "game_starts"
+		},
+		"schema_version": 1
 	}
 };
 
@@ -1892,6 +2307,17 @@ export const sparseCommander: CommanderReads = {
 			"system_name": "Example Prime"
 		},
 		"transport_gap": false
+	},
+	"cargo": {
+		"caveat": "The hold as the game last wrote it to Cargo.json. vessel is the game's word: while it is SRV, the file lists the SRV's cargo and says nothing about the ship's. items null is unknown; an empty list is an empty hold. A commodity has one row for each mission it belongs to. category is null for a commodity that the catalog lacks. written_at is the game's time.",
+		"file": {
+			"status": "not_captured"
+		},
+		"items": null,
+		"schema_version": 1,
+		"total_count": null,
+		"unreadable_rows": 0,
+		"vessel": null
 	},
 	"communityGoals": {
 		"as_of": "2026-01-02T12:00:00Z",
@@ -2034,8 +2460,53 @@ export const sparseCommander: CommanderReads = {
 		},
 		"schema_version": 1
 	},
+	"engineers": {
+		"caveat": "progress is the game's word: Known, Invited, Acquainted, Unlocked or Barred. null is unknown, not a refusal. grade is the grade this engineer gives access to, and next_grade_percent the way to the next one; null is unknown or not stated, not zero. The game lists engineers at game start and one engineer after a change. An engineer that is missing here was not named by the game: that is no stated progress, not a statement that the engineer is undiscovered. last_listed null means that no full list was captured.",
+		"coverage": {
+			"may_be_outdated": true,
+			"omitted": {
+				"invalid_events": 0,
+				"unreadable_lines": 1
+			},
+			"processed_through": "9",
+			"received_through": "9",
+			"transport_gap": false
+		},
+		"engineers": [],
+		"last_listed": null,
+		"limits": {
+			"engineers": 256
+		},
+		"schema_version": 1
+	},
+	"factions": {
+		"caveat": "The game reports this reputation only when the commander arrives in a system, for the factions there. Each value is as old as its reported event: it can have changed since, and no event says so. A faction that is missing has an unknown reputation, not a neutral one. reputation is on the game's scale of -100 to +100, and standing is the game's word for it. changed is the first report with this value; a value lost from the bounded index starts again. Rows have the latest change first.",
+		"coverage": {
+			"omitted": {
+				"factions_dropped": 0,
+				"invalid_events": 0,
+				"unreadable_lines": 1
+			},
+			"processed_through": "9",
+			"received_through": "9",
+			"reports_may_be_missing": true,
+			"transport_gap": false
+		},
+		"limits": {
+			"factions": 20000,
+			"page_rows": 100
+		},
+		"page": {
+			"next_offset": null,
+			"offset": 0,
+			"rows": [],
+			"total": 0,
+			"view": "factions"
+		},
+		"schema_version": 1
+	},
 	"fittedModules": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -2331,6 +2802,7 @@ export const sparseCommander: CommanderReads = {
 			"name_may_be_outdated": true,
 			"omitted": {
 				"invalid_events": 0,
+				"starts_dropped": 0,
 				"unreadable_lines": 1
 			},
 			"processed_through": "9",
@@ -2363,7 +2835,7 @@ export const sparseCommander: CommanderReads = {
 		"unreadable_totals": []
 	},
 	"ranks": {
-		"caveat": "rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
+		"caveat": "rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100, and standing is the game's word for it. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
 		"coverage": {
 			"may_be_outdated": true,
 			"omitted": {
@@ -2418,8 +2890,22 @@ export const sparseCommander: CommanderReads = {
 			"reputation": null
 		}
 	},
+	"shipLocker": {
+		"categories": {
+			"components": null,
+			"consumables": null,
+			"data": null,
+			"items": null
+		},
+		"caveat": "The ship locker as the game last wrote it to ShipLocker.json, without the backpack. A category that is null is unknown; an empty list is empty. An item has one row, and one more for each mission it belongs to; the game's separate rows for the commanders it was taken from are added up. written_at is the game's time.",
+		"file": {
+			"status": "not_captured"
+		},
+		"schema_version": 1,
+		"unreadable_rows": 0
+	},
 	"ships": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -2514,7 +3000,7 @@ export const sparseCommander: CommanderReads = {
 		}
 	},
 	"storedModules": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -2680,6 +3166,44 @@ export const sparseCommander: CommanderReads = {
 			"last_death": null,
 			"oldest": null
 		}
+	},
+	"wealth": {
+		"caveat": "One row for each captured game start, the latest first. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null is unknown, not zero. No event states either between game starts, so nothing here is calculated from income or spending.",
+		"coverage": {
+			"omitted": {
+				"invalid_events": 0,
+				"starts_dropped": 0,
+				"unreadable_lines": 1
+			},
+			"processed_through": "9",
+			"received_through": "9",
+			"starts_may_be_missing": true,
+			"transport_gap": false
+		},
+		"limits": {
+			"game_starts": 10000,
+			"page_rows": 250
+		},
+		"page": {
+			"next_offset": null,
+			"offset": 0,
+			"rows": [
+				{
+					"credits": 0,
+					"credits_source": {
+						"event": "LoadGame",
+						"observed_at": "2026-01-02T08:01:00Z",
+						"sequence": "1"
+					},
+					"current_wealth": null,
+					"loan": null,
+					"wealth_source": null
+				}
+			],
+			"total": 1,
+			"view": "game_starts"
+		},
+		"schema_version": 1
 	}
 };
 
@@ -2715,6 +3239,17 @@ export const emptyCommander: CommanderReads = {
 		"stale": null,
 		"system": null,
 		"transport_gap": false
+	},
+	"cargo": {
+		"caveat": "The hold as the game last wrote it to Cargo.json. vessel is the game's word: while it is SRV, the file lists the SRV's cargo and says nothing about the ship's. items null is unknown; an empty list is an empty hold. A commodity has one row for each mission it belongs to. category is null for a commodity that the catalog lacks. written_at is the game's time.",
+		"file": {
+			"status": "not_captured"
+		},
+		"items": null,
+		"schema_version": 1,
+		"total_count": null,
+		"unreadable_rows": 0,
+		"vessel": null
 	},
 	"communityGoals": {
 		"as_of": "2026-01-02T12:00:00Z",
@@ -2794,8 +3329,53 @@ export const emptyCommander: CommanderReads = {
 		},
 		"schema_version": 1
 	},
+	"engineers": {
+		"caveat": "progress is the game's word: Known, Invited, Acquainted, Unlocked or Barred. null is unknown, not a refusal. grade is the grade this engineer gives access to, and next_grade_percent the way to the next one; null is unknown or not stated, not zero. The game lists engineers at game start and one engineer after a change. An engineer that is missing here was not named by the game: that is no stated progress, not a statement that the engineer is undiscovered. last_listed null means that no full list was captured.",
+		"coverage": {
+			"may_be_outdated": true,
+			"omitted": {
+				"invalid_events": 0,
+				"unreadable_lines": 0
+			},
+			"processed_through": "0",
+			"received_through": "0",
+			"transport_gap": false
+		},
+		"engineers": [],
+		"last_listed": null,
+		"limits": {
+			"engineers": 256
+		},
+		"schema_version": 1
+	},
+	"factions": {
+		"caveat": "The game reports this reputation only when the commander arrives in a system, for the factions there. Each value is as old as its reported event: it can have changed since, and no event says so. A faction that is missing has an unknown reputation, not a neutral one. reputation is on the game's scale of -100 to +100, and standing is the game's word for it. changed is the first report with this value; a value lost from the bounded index starts again. Rows have the latest change first.",
+		"coverage": {
+			"omitted": {
+				"factions_dropped": 0,
+				"invalid_events": 0,
+				"unreadable_lines": 0
+			},
+			"processed_through": "0",
+			"received_through": "0",
+			"reports_may_be_missing": false,
+			"transport_gap": false
+		},
+		"limits": {
+			"factions": 20000,
+			"page_rows": 100
+		},
+		"page": {
+			"next_offset": null,
+			"offset": 0,
+			"rows": [],
+			"total": 0,
+			"view": "factions"
+		},
+		"schema_version": 1
+	},
 	"fittedModules": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -2976,6 +3556,7 @@ export const emptyCommander: CommanderReads = {
 			"name_may_be_outdated": true,
 			"omitted": {
 				"invalid_events": 0,
+				"starts_dropped": 0,
 				"unreadable_lines": 0
 			},
 			"processed_through": "0",
@@ -2996,7 +3577,7 @@ export const emptyCommander: CommanderReads = {
 		"unreadable_totals": []
 	},
 	"ranks": {
-		"caveat": "rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
+		"caveat": "rank is the game's number. name is the journal appendix label or null for an unlisted kind or number. kind and superpower are the game's own field names. progress_percent is the way to the next rank; null is unknown, not zero, as after a promotion until the next Progress. reputation is on the game's scale of -100 to +100, and standing is the game's word for it. Each fact has the event, sequence and game time that stated it. Rank, Progress and Reputation are written at game start, so a value can be from an earlier session. Read coverage first: a *_may_be_outdated flag means that a lost, unreadable or malformed record may have changed it, until the next statement of that kind.",
 		"coverage": {
 			"may_be_outdated": true,
 			"omitted": {
@@ -3022,8 +3603,22 @@ export const emptyCommander: CommanderReads = {
 			"reputation": null
 		}
 	},
+	"shipLocker": {
+		"categories": {
+			"components": null,
+			"consumables": null,
+			"data": null,
+			"items": null
+		},
+		"caveat": "The ship locker as the game last wrote it to ShipLocker.json, without the backpack. A category that is null is unknown; an empty list is empty. An item has one row, and one more for each mission it belongs to; the game's separate rows for the commanders it was taken from are added up. written_at is the game's time.",
+		"file": {
+			"status": "not_captured"
+		},
+		"schema_version": 1,
+		"unreadable_rows": 0
+	},
 	"ships": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -3068,7 +3663,7 @@ export const emptyCommander: CommanderReads = {
 		}
 	},
 	"storedModules": {
-		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured.",
+		"caveat": "Every fact is as old as its source event. Transfer prices and times apply only to the station in last_listed. A total of 0 with last_listed null means that no list was captured. A Loadout lists fitted modules only, so an empty slot is not in the list. slot_kind and slot_size are read from the slot name; slot_size is null where the name leaves it out, as for core and military slots. module is what the catalog knows about item, or null for an item it lacks; class is the size of the module, not of its slot. A special version shares its symbol with the ordinary module, so module.name is the ordinary name.",
 		"coverage": {
 			"omitted": {
 				"former_ships": 0,
@@ -3197,5 +3792,31 @@ export const emptyCommander: CommanderReads = {
 			"last_death": null,
 			"oldest": null
 		}
+	},
+	"wealth": {
+		"caveat": "One row for each captured game start, the latest first. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null is unknown, not zero. No event states either between game starts, so nothing here is calculated from income or spending.",
+		"coverage": {
+			"omitted": {
+				"invalid_events": 0,
+				"starts_dropped": 0,
+				"unreadable_lines": 0
+			},
+			"processed_through": "0",
+			"received_through": "0",
+			"starts_may_be_missing": false,
+			"transport_gap": false
+		},
+		"limits": {
+			"game_starts": 10000,
+			"page_rows": 250
+		},
+		"page": {
+			"next_offset": null,
+			"offset": 0,
+			"rows": [],
+			"total": 0,
+			"view": "game_starts"
+		},
+		"schema_version": 1
 	}
 };

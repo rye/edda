@@ -12,7 +12,8 @@ pub(crate) struct Position {
 	pub processed_through: u64,
 	/// The last record received before a gap.
 	pub received_through: u64,
-	/// Whether records are missing before others that have arrived.
+	/// Whether records may be missing: some arrived after a gap, or the store is
+	/// still settling what it received.
 	pub transport_gap: bool,
 }
 

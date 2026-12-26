@@ -608,7 +608,8 @@ states when the scan started and completed, and the explorer shows it.
   back to the filled viewport where the API is unavailable. `/galaxy` redirects
   here and keeps the selected system.
 - **2D/3D toggle.** A toolbar button and the `2` and `3` keys.
-- **Pointer.** Drag pans in 2D and orbits in 3D. Shift-drag or secondary-button
+- **Mouse.** Drag pans in 2D and orbits in 3D. Dragging right swings the
+  near side of the disk to the right. Shift-drag or secondary-button
   drag pans in 3D. The wheel zooms about the cursor. In 3D, if the cursor
   ray meets the target plane farther from the pivot than the camera's
   orbit radius, the anchor weight falls as the inverse square of that

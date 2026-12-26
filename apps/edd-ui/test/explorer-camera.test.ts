@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import {
-	cameraAt, clampCamera, flyTo, homeCamera, keyStep, maxDistance, minDistance, orbit, panBy, panPixels, project, projection,
+	cameraAt, clampCamera, flyTo, homeCamera, keyStep, maxDistance, minDistance, orbit, orbitPixels, panBy, panPixels, project, projection,
 	scaleAt, toggleMode, unproject, zoomAt, type Camera,
 } from "../src/next/explorer/camera";
 import { parseManifest } from "../src/next/explorer/tile-format";
@@ -156,4 +156,37 @@ test("switching projection eases through an overhead pose and keeps the saved or
 	}
 	expect(flyTo(sol, flat, 1)).toEqual(flat);
 	expect(flyTo(flat, sol, 1)).toEqual(sol);
+});
+
+test("mouse orbit moves the near side right, left, up and down with the pointer on either side of the plane", () => {
+	for (const pitch of [5.1, 30, 65, 88, 89.8, -5.1, -30, -65, -88, -89.8]) for (const yaw of [0, 53, 190, 359]) {
+		const pose = { ...sol, yaw, pitch };
+		const p = projection(pose, viewport);
+		// Project a point toward the eye's ground position, halfway there
+		// at most. Near overhead that footprint is very close to the pivot.
+		const near = {
+			x: pose.target.x + (p.eye.x - pose.target.x) * 0.25,
+			y: pose.target.y,
+			z: pose.target.z + (p.eye.z - pose.target.z) * 0.25,
+		};
+		const before = project(p, near)!;
+		for (const sign of [-1, 1]) {
+			const horizontal = orbitPixels(pose, 12 * sign, 0);
+			const vertical = orbitPixels(pose, 0, 4 * sign);
+			expect(horizontal.target).toEqual(pose.target);
+			expect(vertical.distance).toBe(pose.distance);
+			expect((project(projection(horizontal, viewport), near)!.x - before.x) * sign).toBeGreaterThan(0);
+			expect((project(projection(vertical, viewport), near)!.y - before.y) * sign).toBeGreaterThan(0);
+		}
+	}
+});
+
+test("a mouse orbit dragged past the plane holds at the limit and reverses smoothly", () => {
+	for (const sign of [-1, 1]) {
+		const pose = { ...sol, pitch: 5.1 * sign };
+		const stop = orbitPixels(pose, 0, -500 * sign);
+		expect(stop.pitch).toBe(5 * sign);
+		expect(orbitPixels(stop, 0, -4 * sign)).toEqual(stop);
+		expect(orbitPixels(stop, 0, 1 * sign).pitch).toBe(5.25 * sign);
+	}
 });

@@ -21,7 +21,6 @@ mod galaxy;
 mod http_boundary;
 mod interest_view;
 mod inventory_view;
-mod journal_indexes;
 mod legacy;
 mod market_diff;
 mod market_history;
@@ -97,4 +96,5 @@ mod admin;
 pub use admin::run_admin;
 
 mod audit;
+mod body_scans;
 pub use audit::run_audit;

@@ -364,7 +364,10 @@ fn powerplay_marks_processing_lag_even_without_a_transport_gap() {
 	let mut powerplay = edd_commander::powerplay::Powerplay::default();
 	powerplay.apply(&json!({"event":"PowerplayJoin","Power":"Synthetic"}), 1);
 	for (received, pending) in [(2, true), (1, false)] {
-		let view = crate::powerplay::view(&powerplay, 1, received, false);
+		let view = crate::powerplay::view(
+			&powerplay,
+			crate::read_models::Position::at(1, received, false),
+		);
 		assert_eq!(view["coverage"]["transport_gap"], false);
 		assert_eq!(view["coverage"]["pledge_may_be_outdated"], pending);
 		// Unknown times stay unknown.

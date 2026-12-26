@@ -1,4 +1,5 @@
 //! The private read of the commander's open and recently ended missions.
+use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
 use chrono::{DateTime, SecondsFormat, Utc};
 use edd_commander::missions::{LIMITS, Missions, OpenMission};
@@ -10,9 +11,7 @@ pub(crate) fn view(
 	data: &Missions,
 	query: &Query,
 	now: DateTime<Utc>,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
+	position: Position,
 ) -> Option<Value> {
 	let limit = query.rows()?;
 	let offset = query.offset;
@@ -23,7 +22,7 @@ pub(crate) fn view(
 		View::Open => rows(
 			open.into_iter().map(|row| OpenMission {
 				// Records after a gap wait, and any of them can change a mission.
-				may_be_outdated: row.may_be_outdated || gap,
+				may_be_outdated: row.may_be_outdated || position.transport_gap,
 				..row
 			}),
 			offset,
@@ -43,11 +42,11 @@ pub(crate) fn view(
 		},
 		"page": page_json(query.view, offset, limit, page),
 		"coverage": {
-			"processed_through": processed_through.to_string(),
-			"received_through": received_through.to_string(),
-			"transport_gap": gap,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
 			"truncated": data.truncated(),
-			"missions_may_be_outdated": gap || data.may_be_outdated(),
+			"missions_may_be_outdated": position.transport_gap || data.may_be_outdated(),
 			"omitted": data.omissions(),
 		},
 		"limits": {

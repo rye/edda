@@ -4,10 +4,11 @@ use crate::{
 	failure::{Failure, FailureKind, fail, unavailable},
 	interest_view::InterestProjection,
 	inventory_view, now, private_views,
-	read_models::PrivateState,
+	read_models::{Position, PrivateState},
 	sql_backend, store_reads,
 	work::UploadPermit,
 };
+use edd_commander::Commander;
 use edd_domain::{CoarseInterest, CommanderId};
 use edd_events::Hub;
 use edd_exploration::RULE_VERSION;
@@ -59,24 +60,22 @@ impl App {
 		&self,
 		query: crate::construction::Query,
 	) -> Result<Value, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
-			crate::construction::view(
-				&indexes.construction,
-				&query,
-				indexes.through(),
-				received,
-				gap,
-			)
-			.map_err(|_invalid| fail(FailureKind::Invalid, "invalid_construction_query"))
+		self.read_journal(move |commander, position| {
+			crate::construction::view(commander.construction(), &query, position)
+				.map_err(|_invalid| fail(FailureKind::Invalid, "invalid_construction_query"))
 		})
 		.await
 	}
 	pub(crate) async fn body_scans(
 		&self,
-		keys: Vec<crate::journal_indexes::BodyKey>,
+		keys: Vec<crate::body_scans::BodyKey>,
 	) -> Result<Value, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
-			Ok(indexes.scan_evidence(&keys, received, gap))
+		self.read_journal(move |commander, position| {
+			Ok(crate::body_scans::view(
+				commander.body_scans(),
+				&keys,
+				position,
+			))
 		})
 		.await
 	}
@@ -84,8 +83,8 @@ impl App {
 		&self,
 		query: edd_domain::query::UnsoldDataQuery,
 	) -> Result<Value, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
-			crate::unsold_data::view(&indexes.unsold, &query, indexes.through(), received, gap)
+		self.read_journal(move |commander, position| {
+			crate::unsold_data::view(commander.unsold_data(), &query, position)
 				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_unsold_data_query"))
 		})
 		.await
@@ -94,8 +93,8 @@ impl App {
 		&self,
 		query: edd_domain::query::OwnedShipsQuery,
 	) -> Result<Value, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
-			crate::owned_ships::view(&indexes.ships, &query, indexes.through(), received, gap)
+		self.read_journal(move |commander, position| {
+			crate::owned_ships::view(commander.ships(), &query, position)
 				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_owned_ships_query"))
 		})
 		.await
@@ -105,67 +104,48 @@ impl App {
 		query: edd_domain::query::MissionsQuery,
 	) -> Result<Value, Failure> {
 		let now = std::time::SystemTime::now().into();
-		self.read_journal_indexes(move |indexes, received, gap| {
-			let missions = &indexes.missions;
-			crate::missions::view(missions, &query, now, indexes.through(), received, gap)
+		self.read_journal(move |commander, position| {
+			crate::missions::view(commander.missions(), &query, now, position)
 				.ok_or_else(|| fail(FailureKind::Invalid, "invalid_missions_query"))
 		})
 		.await
 	}
 	pub(crate) async fn ranks(&self) -> Result<Value, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
-			let through = indexes.through();
-			Ok(crate::ranks::view(&indexes.ranks, through, received, gap))
+		self.read_journal(move |commander, position| {
+			Ok(crate::ranks::view(commander.ranks(), position))
 		})
 		.await
 	}
 	pub(crate) async fn powerplay(&self) -> Result<Value, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
-			let through = indexes.through();
-			Ok(crate::powerplay::view(
-				&indexes.powerplay,
-				through,
-				received,
-				gap,
-			))
+		self.read_journal(move |commander, position| {
+			Ok(crate::powerplay::view(commander.powerplay(), position))
 		})
 		.await
 	}
 	pub(crate) async fn community_goals(&self) -> Result<Value, Failure> {
 		let now = std::time::SystemTime::now().into();
-		self.read_journal_indexes(move |indexes, received, gap| {
-			let through = indexes.through();
+		self.read_journal(move |commander, position| {
 			Ok(crate::community_goals::view(
-				&indexes.goals,
+				commander.community_goals(),
 				now,
-				through,
-				received,
-				gap,
+				position,
 			))
 		})
 		.await
 	}
 	pub(crate) async fn system_survey(&self) -> Result<Value, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
-			let through = indexes.through();
-			Ok(crate::system_survey::view(
-				&indexes.scans,
-				through,
-				received,
-				gap,
-			))
+		self.read_journal(move |commander, position| {
+			Ok(crate::system_survey::view(commander.body_scans(), position))
 		})
 		.await
 	}
 	/// The kinds of technology broker that this commander's journal reports, for
 	/// a station search. They stay in this process and the search.
 	pub(crate) async fn broker_reports(&self) -> Result<edd_galaxy_search::BrokerReports, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
+		self.read_journal(move |commander, position| {
 			Ok(crate::technology_brokers::reports(
-				&indexes.brokers,
-				indexes.through(),
-				received,
-				gap,
+				commander.technology_brokers(),
+				position,
 			))
 		})
 		.await
@@ -176,53 +156,49 @@ impl App {
 	pub(crate) async fn analyzed_genera(
 		&self,
 	) -> Result<edd_galaxy_search::AnalyzedGenera, Failure> {
-		self.read_journal_indexes(move |indexes, received, gap| {
+		self.read_journal(move |commander, position| {
 			Ok(crate::analyzed_organics::genera(
-				&indexes.organics,
-				indexes.through(),
-				received,
-				gap,
+				commander.analyzed_organics(),
+				position,
 			))
 		})
 		.await
 	}
-	pub(crate) async fn read_journal_indexes<T: Send + 'static>(
+	/// Reads the commander at one position in the journal. It fails while
+	/// records that are already committed are still being read.
+	pub(crate) async fn read_journal<T: Send + 'static>(
 		&self,
-		read: impl FnOnce(&crate::journal_indexes::Indexes, u64, bool) -> Result<T, Failure>
-		+ Send
-		+ 'static,
+		read: impl FnOnce(&Commander, Position) -> Result<T, Failure> + Send + 'static,
 	) -> Result<T, Failure> {
 		if let Some(sql) = self.store.sql() {
 			if !sql.ready() {
 				return Err(fail(FailureKind::Unavailable, "journal_index_unavailable"));
 			}
-			let context = sql.journal_index_fence().await?;
-			if context.generation_id != sql.generation_id {
+			let committed = sql.committed().await?;
+			if committed.generation_id != sql.generation_id {
 				return Err(fail(
 					FailureKind::Unavailable,
 					"journal_index_scope_changed",
 				));
 			}
-			let cache = sql.journal_indexes.clone();
+			let journal = sql.journal.clone();
 			return store_reads::offload(self, move || {
-				let indexes = cache.lock().map_err(|_poisoned| {
+				let journal = journal.lock().map_err(|_poisoned| {
 					fail(FailureKind::Unavailable, "journal_index_unavailable")
 				})?;
-				if indexes.through() != context.processed_through {
+				if journal.processed_through() != committed.position.processed_through {
 					return Err(fail(FailureKind::Unavailable, "journal_index_rebuilding"));
 				}
-				read(&indexes, context.received_through, context.transport_gap)
+				read(journal.commander(), committed.position)
 			})
 			.await;
 		}
 		store_reads::store(self, FailureKind::Unavailable, move |store| {
-			let indexes = &store.journal_indexes;
-			if indexes.through() != store.checkpoint.processed_through()
-				|| indexes.through() != store.received_through
-			{
+			let position = store.position();
+			if position.processed_through != position.received_through {
 				return Err(fail(FailureKind::Unavailable, "journal_index_rebuilding"));
 			}
-			read(indexes, store.received_through, store.has_gaps())
+			read(store.journal.commander(), position)
 		})
 		.await
 	}
@@ -304,7 +280,7 @@ impl App {
 		}
 		let commander_id = app.commander_id.clone();
 		store_reads::store(&app, FailureKind::Internal, move |store| {
-			let location = store.checkpoint.situation().location();
+			let location = store.situation().location();
 			// The private projection and this interest view share the same applied raw
 			// prefix and mutex. No network/controller work enters journal acceptance.
 			let generation = format!(
@@ -313,14 +289,14 @@ impl App {
 					serde_json::to_vec(&(
 						commander_id.as_str(),
 						store.stream_id.as_deref(),
-						store.checkpoint.parser_version()
+						store.journal.progress().parser_version()
 					))
 					.expect("text and a number always serialize")
 				)
 			);
 			InterestProjection {
 				source_generation: generation,
-				source_revision: store.checkpoint.processed_through(),
+				source_revision: store.journal.progress().processed_through(),
 				confirmed_position: location.map(|l| l.star_pos_ly),
 				observed_at: location.and_then(|l| l.observed_at.clone()),
 				received_at_unix: location.map(|l| l.received_at_unix),
@@ -364,8 +340,8 @@ impl App {
 		}
 		store_reads::store(self, FailureKind::Internal, move |store| {
 			Ok(render(&PrivateState {
-				progress: store.checkpoint.progress(),
-				situation: store.checkpoint.situation(),
+				progress: store.journal.progress(),
+				situation: store.situation(),
 				received_through: store.received_through,
 				transport_gap: store.has_gaps(),
 				now: now(),

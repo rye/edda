@@ -1,15 +1,11 @@
 //! The private read of the commander's Powerplay pledge and merit gains.
+use crate::read_models::Position;
 use edd_commander::powerplay::Powerplay;
 use serde_json::{Value, json};
 
-pub(crate) fn view(
-	data: &Powerplay,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-) -> Value {
+pub(crate) fn view(data: &Powerplay, position: Position) -> Value {
 	// Records after a gap wait, and any of them can change the pledge.
-	let pending = gap || processed_through < received_through;
+	let pending = position.is_behind();
 	let pledge = pending || data.pledge_may_be_outdated();
 	let rank = pending || data.rank_may_be_outdated();
 	let merits = pending || data.merits_may_be_outdated();
@@ -25,9 +21,9 @@ pub(crate) fn view(
 		"last_check": data.last_check(),
 		"discrepancies": data.discrepancies().collect::<Vec<_>>(),
 		"coverage": {
-			"processed_through": processed_through.to_string(),
-			"received_through": received_through.to_string(),
-			"transport_gap": gap,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
 			"may_be_outdated": pledge || rank || merits || duration,
 			"pledge_may_be_outdated": pledge,
 			"rank_may_be_outdated": rank,

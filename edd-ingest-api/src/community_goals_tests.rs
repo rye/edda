@@ -351,7 +351,11 @@ fn goals_mark_processing_lag_even_without_a_transport_gap() {
 	);
 	let now = chrono::Utc::now();
 	for (received, pending) in [(2, true), (1, false)] {
-		let view = crate::community_goals::view(&goals, now, 1, received, false);
+		let view = crate::community_goals::view(
+			&goals,
+			now,
+			crate::read_models::Position::at(1, received, false),
+		);
 		assert_eq!(view["coverage"]["transport_gap"], false);
 		assert_eq!(view["coverage"]["may_be_outdated"], pending);
 		// Unknown times stay unknown.

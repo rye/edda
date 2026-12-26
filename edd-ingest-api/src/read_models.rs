@@ -4,6 +4,36 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// How far a private read goes: the records that were read, and those that have
+/// arrived.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Position {
+	/// The last record read.
+	pub processed_through: u64,
+	/// The last record received before a gap.
+	pub received_through: u64,
+	/// Whether records are missing before others that have arrived.
+	pub transport_gap: bool,
+}
+
+impl Position {
+	/// Whether records have arrived that were not read. They may be any event.
+	pub(crate) fn is_behind(self) -> bool {
+		self.transport_gap || self.processed_through < self.received_through
+	}
+}
+
+#[cfg(test)]
+impl Position {
+	pub(crate) fn at(processed_through: u64, received_through: u64, transport_gap: bool) -> Self {
+		Self {
+			processed_through,
+			received_through,
+			transport_gap,
+		}
+	}
+}
+
 /// What a private read answers from: the commander's situation at one position
 /// in the journal, and how that position compares with what has arrived.
 #[derive(Clone, Copy)]

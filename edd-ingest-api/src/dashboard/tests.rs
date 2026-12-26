@@ -31,8 +31,8 @@ impl Drop for Fixture {
 }
 
 /// A commander at this position, or at none that is known.
-fn located_at(star_pos_ly: Option<[f64; 3]>) -> edd_commander::Checkpoint {
-	let mut checkpoint = edd_commander::Checkpoint::new(1);
+fn located_at(star_pos_ly: Option<[f64; 3]>) -> edd_commander::Journal {
+	let mut journal = edd_commander::Journal::new(1);
 	if let Some(star_pos_ly) = star_pos_ly {
 		let event = json!({"event":"Location","StarSystem":"Current","StarPos":star_pos_ly});
 		let stored = serde_json::from_value(json!({
@@ -41,9 +41,9 @@ fn located_at(star_pos_ly: Option<[f64; 3]>) -> edd_commander::Checkpoint {
 			"received_at_unix":1,
 		}))
 		.unwrap();
-		checkpoint.advance(Some(&event), &stored);
+		journal.read(&stored).unwrap();
 	}
-	checkpoint
+	journal
 }
 
 #[test]
@@ -237,7 +237,7 @@ async fn inspector_auth_assets_and_unconfigured_state() {
 		(Some([0., 0., 0.]), 1, "available"),
 		(Some([100., 0., 0.]), 0, "available"),
 	] {
-		app.store.lock().unwrap().checkpoint = located_at(center);
+		app.store.lock().unwrap().journal = located_at(center);
 		let response = configured
 			.clone()
 			.oneshot(
@@ -749,7 +749,7 @@ async fn remote_worker_status_and_outcomes_come_from_the_database() -> anyhow::R
 	assert_eq!(reset["reset"], true);
 
 	// Nearby delivery filters the excerpt's StarPos.
-	app.store.lock().unwrap().checkpoint = located_at(Some([0., 0., 0.]));
+	app.store.lock().unwrap().journal = located_at(Some([0., 0., 0.]));
 	let nearby = read_eddn(&remote, "after=200").await?;
 	assert_eq!(nearby["events"].as_array().unwrap().len(), 50);
 	assert_eq!(nearby["filter"]["outside_radius"], 50);

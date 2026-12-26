@@ -1,7 +1,8 @@
 //! Filesystem authority: immutable acceptance, indexing and ordered replay.
+use crate::read_models::Position;
 use crate::{now, valid_event_type};
 use anyhow::{Context, Result, bail, ensure};
-use edd_commander::{Checkpoint, StoredRecord};
+use edd_commander::{Journal, Reading, Situation, StoredRecord};
 use edd_events::Hub;
 use edd_journal_archive::ArchiveBatch as StoredBatch;
 use edd_journal_protocol::{
@@ -30,8 +31,7 @@ pub(crate) struct Store {
 	pub(crate) fail_after_commit: bool,
 	events: HashMap<String, u64>,
 	pub(crate) received_through: u64,
-	pub(crate) checkpoint: Checkpoint,
-	pub(crate) journal_indexes: crate::journal_indexes::Indexes,
+	pub(crate) journal: Journal,
 	event_hub: Option<Hub>,
 	pub(crate) event_startup_sequence: u64,
 }
@@ -193,8 +193,7 @@ impl Store {
 			#[cfg(test)]
 			fail_after_commit: false,
 			received_through: 0,
-			checkpoint: Checkpoint::new(parser),
-			journal_indexes: crate::journal_indexes::Indexes::default(),
+			journal: Journal::new(parser),
 			event_hub: None,
 			event_startup_sequence: 0,
 		};
@@ -462,7 +461,7 @@ impl Store {
 		let process_started = Instant::now();
 		self.process_contiguous()?;
 		receipt.received_through = self.received_through;
-		receipt.processed_through = self.checkpoint.processed_through();
+		receipt.processed_through = self.journal.processed_through();
 		eprintln!(
 			"server_ingest accepted={} duplicates={} rejected={} validate_ms={} commit_ms={} process_ms={} total_ms={}",
 			receipt.accepted.len(),
@@ -481,9 +480,9 @@ impl Store {
 			.append(true)
 			.open(self.dir.join("processing.jsonl"))?;
 		let mut output = Vec::new();
-		let before = self.checkpoint.processed_through();
-		while self.checkpoint.processed_through() < self.received_through {
-			let sequence = self.checkpoint.processed_through() + 1;
+		let before = self.journal.processed_through();
+		while self.journal.processed_through() < self.received_through {
+			let sequence = self.journal.processed_through() + 1;
 			let stored = self.read_record(sequence)?;
 			ensure!(
 				stored.record.sequence == sequence,
@@ -491,16 +490,14 @@ impl Store {
 			);
 			// Parse once. Unknown valid event fields remain available to the private
 			// feed even when the current state reducer does not understand them.
-			let parsed = serde_json::from_str::<Value>(&stored.record.raw_line).ok();
-			self.journal_indexes.apply(parsed.as_ref(), &stored)?;
-			let disposition = self.checkpoint.advance(parsed.as_ref(), &stored);
-			if let Some(value) = parsed.as_ref() {
-				self.publish_processed(&stored, value);
+			let Reading { event, disposition } = self.journal.read(&stored)?;
+			if let Some(event) = &event {
+				self.publish_processed(&stored, event);
 			}
 			writeln!(
 				output,
 				"{}",
-				json!({"sequence": sequence, "event_id": stored.record.event_id, "parser_version": self.checkpoint.parser_version(), "disposition": disposition})
+				json!({"sequence": sequence, "event_id": stored.record.event_id, "parser_version": self.journal.progress().parser_version(), "disposition": disposition})
 			)?;
 			// Replay may span a full history: flush bounded derived output buffers.
 			if output.len() >= MAX_BATCH_BYTES {
@@ -511,10 +508,20 @@ impl Store {
 		if !output.is_empty() {
 			dispositions.write_all(&output)?;
 		}
-		if self.checkpoint.processed_through() != before {
+		if self.journal.processed_through() != before {
 			dispositions.sync_all()?;
 		}
 		Ok(())
+	}
+	pub(crate) fn situation(&self) -> &Situation {
+		self.journal.commander().situation()
+	}
+	pub(crate) fn position(&self) -> Position {
+		Position {
+			processed_through: self.journal.processed_through(),
+			received_through: self.received_through,
+			transport_gap: self.has_gaps(),
+		}
 	}
 	pub(crate) fn has_gaps(&self) -> bool {
 		self.sequences
@@ -538,7 +545,7 @@ impl Store {
 		let Some(hub) = &self.event_hub else {
 			return;
 		};
-		if !hub.snapshot(crate::event_presentation::snapshot(&self.checkpoint, None)) {
+		if !hub.snapshot(crate::event_presentation::snapshot(&self.journal, None)) {
 			// Hub replaces oversized snapshots with an explicit empty/incomplete
 			// state so an old eligibility set cannot survive a departure or DSS.
 			eprintln!("event_feed snapshot_omitted=frame_size_limit");
@@ -555,7 +562,7 @@ impl Store {
 		// Old durable records may only become reducible after a new gap-filling
 		// upload. They still are replay, not live event deliveries.
 		if stored.record.sequence > self.event_startup_sequence && valid_event_type(kind) {
-			let events = crate::event_presentation::events(&self.checkpoint, stored, value, kind);
+			let events = crate::event_presentation::events(self.situation(), stored, value, kind);
 			for (index, delivered) in hub.publish_record(events).into_iter().enumerate() {
 				if !delivered {
 					if index == 0 {

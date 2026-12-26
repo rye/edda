@@ -1,28 +1,25 @@
 //! The private read of the commander's ships and modules.
+use crate::read_models::Position;
 use crate::unsold_data::{page_json, rows};
 use edd_commander::owned_ships::{LIMITS, OwnedShips, ShipRow};
 use edd_domain::query::{OwnedShipsQuery as Query, OwnedShipsView as View};
 use serde_json::{Value, json};
 
 /// `None` when the page size or the ship ID is not usable.
-pub(crate) fn view(
-	data: &OwnedShips,
-	query: &Query,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-) -> Option<Value> {
+pub(crate) fn view(data: &OwnedShips, query: &Query, position: Position) -> Option<Value> {
 	let limit = query.rows()?;
 	let offset = query.offset;
 	let active = data.active();
 	let ship_id = match &query.ship_id {
 		Some(_) if query.view != View::Modules => return None,
-		Some(id) => Some(crate::journal_indexes::decimal(id)?),
+		Some(id) => Some(crate::body_scans::decimal(id)?),
 		None => active.map(|active| active.ship_id),
 	};
 	let page = match query.view {
 		View::Ships => rows(
-			data.ships().into_iter().map(|row| with_gap(row, gap)),
+			data.ships()
+				.into_iter()
+				.map(|row| with_gap(row, position.transport_gap)),
 			offset,
 			limit,
 		),
@@ -50,12 +47,12 @@ pub(crate) fn view(
 		},
 		"page": page_json(query.view, offset, limit, page),
 		"coverage": {
-			"processed_through": processed_through.to_string(),
-			"received_through": received_through.to_string(),
-			"transport_gap": gap,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
 			"truncated": omissions.truncated(),
-			"ships_may_be_outdated": gap || data.ships_may_be_outdated(),
-			"stored_modules_may_be_outdated": gap || data.modules_may_be_outdated(),
+			"ships_may_be_outdated": position.transport_gap || data.ships_may_be_outdated(),
+			"stored_modules_may_be_outdated": position.transport_gap || data.modules_may_be_outdated(),
 			"omitted": omissions,
 		},
 		"limits": {
@@ -69,7 +66,7 @@ pub(crate) fn view(
 	});
 	if query.view == View::Modules {
 		let ship = ship_id.and_then(|id| data.ship(id));
-		view["ship"] = json!(ship.map(|row| with_gap(row, gap)));
+		view["ship"] = json!(ship.map(|row| with_gap(row, position.transport_gap)));
 	}
 	Some(view)
 }

@@ -1,0 +1,139 @@
+use crate::analyzed_organics::AnalyzedOrganics;
+use crate::body_scans::BodyScans;
+use crate::community_goals::CommunityGoals;
+use crate::construction::Construction;
+use crate::missions::Missions;
+use crate::owned_ships::OwnedShips;
+use crate::powerplay::Powerplay;
+use crate::ranks::Ranks;
+use crate::route_journal::RouteJournal;
+use crate::technology_brokers::TechnologyBrokers;
+use crate::unsold_data::UnsoldData;
+use crate::{Disposition, Progress, Situation, StoredRecord};
+use serde_json::Value;
+
+/// Everything that journal events say of one commander.
+///
+/// Events are the only thing that changes it. It doesn't know which journal
+/// they come from or how far that was read; a [`Journal`](crate::Journal) does.
+#[derive(Clone, Debug, Default)]
+pub struct Commander {
+	situation: Situation,
+	construction: Construction,
+	routes: RouteJournal,
+	unsold_data: UnsoldData,
+	ships: OwnedShips,
+	missions: Missions,
+	ranks: Ranks,
+	community_goals: CommunityGoals,
+	powerplay: Powerplay,
+	technology_brokers: TechnologyBrokers,
+	analyzed_organics: AnalyzedOrganics,
+	body_scans: BodyScans,
+}
+
+impl Commander {
+	/// Updates every part from the event in a record. `None` means the record is
+	/// not JSON, so it may have been any event.
+	pub(crate) fn read(
+		&mut self,
+		event: Option<&Value>,
+		stored: &StoredRecord,
+		progress: &mut Progress,
+	) -> Disposition {
+		let sequence = stored.record.sequence;
+		if let Some(event) = event {
+			self.construction.apply(event, stored);
+			self.routes.apply(event, sequence);
+			self.unsold_data.apply(event, sequence);
+			self.ships.apply(event, sequence);
+			self.missions.apply(event, sequence);
+			self.ranks.apply(event, sequence);
+			self.community_goals.apply(event, sequence);
+			self.powerplay.apply(event, sequence);
+			self.technology_brokers.apply(event, sequence);
+			self.analyzed_organics.apply(event, sequence);
+			self.body_scans.apply(event, sequence);
+		} else {
+			self.unsold_data.unreadable_line();
+			self.ships.unreadable_line(sequence);
+			self.missions.unreadable_line(sequence);
+			self.ranks.unreadable_line(sequence);
+			self.community_goals.unreadable_line(sequence);
+			self.powerplay.unreadable_line(sequence);
+			self.technology_brokers.unreadable_line(sequence);
+			self.analyzed_organics.unreadable_line(sequence);
+			self.body_scans.unreadable_line(sequence);
+		}
+		self.situation.read(event, stored, progress)
+	}
+
+	/// Where they are, what is around them, and the materials they hold.
+	#[must_use]
+	pub fn situation(&self) -> &Situation {
+		&self.situation
+	}
+
+	/// Construction depots they docked at.
+	#[must_use]
+	pub fn construction(&self) -> &Construction {
+		&self.construction
+	}
+
+	/// Routes they plotted and cleared.
+	#[must_use]
+	pub fn routes(&self) -> &RouteJournal {
+		&self.routes
+	}
+
+	/// Exploration and exobiology data they hold but did not sell.
+	#[must_use]
+	pub fn unsold_data(&self) -> &UnsoldData {
+		&self.unsold_data
+	}
+
+	/// Their ships and stored modules.
+	#[must_use]
+	pub fn ships(&self) -> &OwnedShips {
+		&self.ships
+	}
+
+	#[must_use]
+	pub fn missions(&self) -> &Missions {
+		&self.missions
+	}
+
+	/// Their ranks and their reputation with each superpower.
+	#[must_use]
+	pub fn ranks(&self) -> &Ranks {
+		&self.ranks
+	}
+
+	#[must_use]
+	pub fn community_goals(&self) -> &CommunityGoals {
+		&self.community_goals
+	}
+
+	#[must_use]
+	pub fn powerplay(&self) -> &Powerplay {
+		&self.powerplay
+	}
+
+	/// Technology brokers where they unlocked something.
+	#[must_use]
+	pub fn technology_brokers(&self) -> &TechnologyBrokers {
+		&self.technology_brokers
+	}
+
+	/// Genera they analyzed, by body.
+	#[must_use]
+	pub fn analyzed_organics(&self) -> &AnalyzedOrganics {
+		&self.analyzed_organics
+	}
+
+	/// Bodies they scanned, and the survey of the current system.
+	#[must_use]
+	pub fn body_scans(&self) -> &BodyScans {
+		&self.body_scans
+	}
+}

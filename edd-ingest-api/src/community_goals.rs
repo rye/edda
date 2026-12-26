@@ -1,17 +1,12 @@
 //! The private read of the community goals the commander joined.
+use crate::read_models::Position;
 use chrono::{DateTime, SecondsFormat, Utc};
 use edd_commander::community_goals::CommunityGoals;
 use serde_json::{Value, json};
 
-pub(crate) fn view(
-	data: &CommunityGoals,
-	now: DateTime<Utc>,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-) -> Value {
+pub(crate) fn view(data: &CommunityGoals, now: DateTime<Utc>, position: Position) -> Value {
 	// Records after a gap wait, and any of them can be a list.
-	let pending = gap || processed_through < received_through;
+	let pending = position.is_behind();
 	let limits = data.limits();
 	json!({
 		"schema_version": 1,
@@ -20,9 +15,9 @@ pub(crate) fn view(
 		"ended": data.ended(now),
 		"last_list": data.last_list(),
 		"coverage": {
-			"processed_through": processed_through.to_string(),
-			"received_through": received_through.to_string(),
-			"transport_gap": gap,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
 			"may_be_outdated": pending || data.may_be_outdated(),
 			"omitted": data.omissions(),
 		},

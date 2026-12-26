@@ -33,7 +33,7 @@ fn reduce(limits: Limits, events: &[Value]) -> UnsoldData {
 }
 
 fn read(data: &UnsoldData, text: &str, gap: bool) -> Option<Value> {
-	view_at(data, &query(text), 9, 9, gap, NOW_MS)
+	view_at(data, &query(text), Position::at(9, 9, gap), NOW_MS)
 }
 
 const WINDOW: &str = "earnings_from=2026-12-01T10:00:00Z&earnings_to=2026-12-01T12:00:00Z";
@@ -241,7 +241,7 @@ fn pending_journal_events_can_hide_sales() {
 		"Systems":["Synthetic"], "TotalEarnings":300});
 	let data = reduce(LIMITS, &[sale]);
 	let bounds = "earnings_from=2026-12-01T11:00:00%2B01:00&earnings_to=2026-12-01T12:00:00Z";
-	let view = view_at(&data, &query(bounds), 1, 2, false, NOW_MS).unwrap();
+	let view = view_at(&data, &query(bounds), Position::at(1, 2, false), NOW_MS).unwrap();
 	let earned = &view["realized_earnings"];
 	assert_eq!(earned["credits_per_hour"], 150);
 	assert_eq!(earned["credits_are_lower_bound"], true);

@@ -1,15 +1,11 @@
 //! The private read of the commander's ranks, rank progress and reputation.
+use crate::read_models::Position;
 use edd_commander::ranks::Ranks;
 use serde_json::{Value, json};
 
-pub(crate) fn view(
-	data: &Ranks,
-	processed_through: u64,
-	received_through: u64,
-	gap: bool,
-) -> Value {
+pub(crate) fn view(data: &Ranks, position: Position) -> Value {
 	// Records after a gap wait, and any of them can be a statement.
-	let pending = gap || processed_through < received_through;
+	let pending = position.is_behind();
 	let ranks = pending || data.ranks_may_be_outdated();
 	let progress = pending || data.progress_may_be_outdated();
 	let reputation = pending || data.reputation_may_be_outdated();
@@ -23,9 +19,9 @@ pub(crate) fn view(
 			"reputation": data.reputation_statement(),
 		},
 		"coverage": {
-			"processed_through": processed_through.to_string(),
-			"received_through": received_through.to_string(),
-			"transport_gap": gap,
+			"processed_through": position.processed_through.to_string(),
+			"received_through": position.received_through.to_string(),
+			"transport_gap": position.transport_gap,
 			"may_be_outdated": ranks || progress || reputation,
 			"ranks_may_be_outdated": ranks,
 			"progress_may_be_outdated": progress,

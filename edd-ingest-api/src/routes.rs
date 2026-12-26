@@ -57,7 +57,7 @@ pub(crate) async fn construction(
 async fn body_scans(
 	State(app): State<App>,
 	headers: HeaderMap,
-	query: std::result::Result<Query<crate::journal_indexes::ScanQuery>, QueryRejection>,
+	query: std::result::Result<Query<crate::body_scans::ScanQuery>, QueryRejection>,
 ) -> std::result::Result<Json<Value>, HttpError> {
 	if !authorized(&headers, &app.credentials.reader) {
 		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));

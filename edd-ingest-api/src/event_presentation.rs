@@ -1,10 +1,10 @@
 //! Pure live-feed presentation. Callers retain replay cutoffs and commit ordering.
 use crate::{decimal_address, timestamp};
-use edd_commander::{Checkpoint, StoredRecord};
+use edd_commander::{Journal, Situation, StoredRecord};
 use edd_events::{JournalEvent, StateSnapshot};
 use serde_json::{Value, json};
-pub(crate) fn snapshot(checkpoint: &Checkpoint, incomplete: Option<bool>) -> StateSnapshot {
-	let situation = checkpoint.situation();
+pub(crate) fn snapshot(journal: &Journal, incomplete: Option<bool>) -> StateSnapshot {
+	let situation = journal.commander().situation();
 	let mut opportunities = if incomplete == Some(true) {
 		vec![]
 	} else {
@@ -29,18 +29,17 @@ pub(crate) fn snapshot(checkpoint: &Checkpoint, incomplete: Option<bool>) -> Sta
 	}
 	StateSnapshot {
 		topic: "exploration".into(),
-		sequence: checkpoint.processed_through(),
+		sequence: journal.processed_through(),
 		system_address: situation.system_address().map(str::to_owned),
 		payload,
 	}
 }
 pub(crate) fn events(
-	checkpoint: &Checkpoint,
+	situation: &Situation,
 	stored: &StoredRecord,
 	value: &Value,
 	kind: &str,
 ) -> Vec<JournalEvent> {
-	let situation = checkpoint.situation();
 	let mut events = vec![JournalEvent {
 		id: stored.record.event_id.clone(),
 		sequence: stored.record.sequence,

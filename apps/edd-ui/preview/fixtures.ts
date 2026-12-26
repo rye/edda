@@ -90,7 +90,7 @@ Object.assign(feeds.imports, {
 	maintenance: {
 		phase: "idle", tier: "day", lease_holder: "worker", next_poll: new Date(now + 9 * 3_600_000).toISOString(), last_error: null,
 		chain_state: {
-			chain: { anchor: null, baseline_status: "anchored", continuous_since: ago(31), covered_until: ago(.4), gaps: [{ from: ago(12), until: ago(10.5) }] },
+			chain: { anchor: { artifact: "full", cutoff: ago(33) }, baseline_status: "unanchored", continuous_since: ago(10.5), covered_until: ago(.4), gaps: [{ from: ago(12), until: ago(10.5) }] },
 			latest_generations: [
 				{ kind: "full", complete: true, artifact: "full", window_start: null, nominal_cutoff: ago(33), effective_cutoff: ago(33) },
 				{ kind: "month", complete: true, artifact: "month", window_start: ago(38), nominal_cutoff: ago(8), effective_cutoff: ago(8) },
@@ -99,7 +99,11 @@ Object.assign(feeds.imports, {
 			],
 		},
 	},
-	spansh_requests: [{ tier: "day", state: "ready", requested_at: null }, { tier: "week", state: "completed", requested_at: ago(2) }], spansh_worker_ready: true,
+	spansh_dumps: [
+		{ tier: "month", state: "running", can_request: false, requested_at: ago(.02), progress: { phase: "downloading", bytes_received: 3.1e9, bytes_total: 9e9 } },
+		{ tier: "week", state: "completed", can_request: true, requested_at: ago(2) },
+		{ tier: "day", state: "ready", can_request: true, requested_at: null },
+	], spansh_worker_ready: true,
 	database_bytes: 1.9e11,
 });
 const workers = liveFeed([liveWorker({ at: now, capture: capture(-60 + (now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000, [gap((now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000 - 20, 5400, "disconnected")]) })], now);
@@ -128,7 +132,7 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 	if (pathname === "/v1/account") return reply(person(persona === "admin"));
 	if (pathname === "/v1/account/people") return reply(people);
 	if (pathname === "/v1/account/collectors") return reply(collectors);
-	if (persona === "user" && /^\/v1\/dashboard\/(?:eddn|database|maintenance|galaxy\/(?!explorer))/.test(pathname)) return reply({ error: "administrators_only" }, 403);
+	if (persona === "user" && /^\/v1\/dashboard\/(?:eddn|database|maintenance|galaxy\/(?!explorer|density))/.test(pathname)) return reply({ error: "admin_required" }, 403);
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
@@ -154,6 +158,7 @@ export function answer(request: Request, persona: Persona, commanders: number): 
 		return bytes && new Response(bytes.slice(0));
 	}
 	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers);
+	if (pathname === "/v1/dashboard/galaxy/density") return reply(feeds.coverage);
 	if (pathname.startsWith("/v1/dashboard/galaxy/")) {
 		const feed = feeds[pathname.slice("/v1/dashboard/galaxy/".length) as keyof typeof feeds];
 		return feed && reply(feed);

@@ -242,7 +242,7 @@ impl Server {
 		let base = format!("http://{}", listener.local_addr()?);
 		let app = Router::new()
 			.route("/v1/collector/events", post(deliver))
-			.with_state(state.clone());
+			.with_state(Arc::clone(&state));
 		let task = tokio::spawn(async move {
 			axum::serve(listener, app).await.unwrap();
 		});

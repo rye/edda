@@ -378,7 +378,7 @@ mod tests {
 		let mut quarantine = Quarantine::new(root);
 		assert!(quarantine.store(1, b"raw", &json!({"error": "one"}))?);
 		assert!(quarantine.store(1, b"raw", &json!({"error": "two"}))?);
-		assert!(quarantine.store(1, b"other", &json!({})).is_err());
+		quarantine.store(1, b"other", &json!({})).unwrap_err();
 		fs::write(root.join("listener.json"), b"{}")?;
 		let mut capture = Other::start(root);
 		capture.begin();

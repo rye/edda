@@ -42,13 +42,13 @@ impl Server {
 		let listener = TcpListener::bind("127.0.0.1:0").await?;
 		let url = format!("http://{}", listener.local_addr()?);
 		let requests = Arc::new(Mutex::new(Vec::new()));
-		let log = requests.clone();
+		let log = Arc::clone(&requests);
 		let task = tokio::spawn(async move {
 			let mut clients = JoinSet::new();
 			loop {
 				tokio::select! {
 					accepted=listener.accept()=>match accepted {
-						Ok((socket,_))=>{let mode=mode.clone();let log=log.clone();clients.spawn(async move {let _=serve(socket,mode,log).await;});}
+						Ok((socket,_))=>{let mode=mode.clone();let log=Arc::clone(&log);clients.spawn(async move {let _=serve(socket,mode,log).await;});}
 						Err(_)=>break,
 					},
 					_=clients.join_next(),if !clients.is_empty()=>{},

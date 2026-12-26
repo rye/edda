@@ -3,15 +3,13 @@ use crate::{Bridge, MAX_HTTP_BYTES};
 use anyhow::{Context, Result, ensure};
 use reqwest::{Response, StatusCode};
 use serde_json::Value;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 impl Bridge {
 	pub(crate) async fn get(&self, path: &str) -> Result<Value> {
 		self.get_limit(path, MAX_HTTP_BYTES).await
 	}
 	pub(crate) async fn get_limit(&self, path: &str, limit: usize) -> Result<Value> {
-		let _permit = self
-			.slots
-			.clone()
+		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		self.get_response_limit(path, limit).await
@@ -26,9 +24,7 @@ impl Bridge {
 	/// Posts a search of the typed tables. It passes on why the API refused a
 	/// request, because that says what to ask instead.
 	pub(crate) async fn post_search(&self, kind: &str, body: &Value) -> Result<Value> {
-		let _permit = self
-			.slots
-			.clone()
+		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		let url = self.base.join("/v1/galaxy/search/")?.join(kind)?;
@@ -50,9 +46,7 @@ impl Bridge {
 		url: reqwest::Url,
 		codes: &[(StatusCode, &str)],
 	) -> Result<Value> {
-		let _permit = self
-			.slots
-			.clone()
+		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		let response = self

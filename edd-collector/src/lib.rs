@@ -37,14 +37,14 @@ struct LimitedWriter<W> {
 	exceeded: bool,
 }
 impl<W: Write> Write for LimitedWriter<W> {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		if bytes.len() > self.remaining {
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		if buf.len() > self.remaining {
 			self.exceeded = true;
 			return Err(std::io::Error::other(
 				"collector snapshot byte bound exceeded",
 			));
 		}
-		let written = self.inner.write(bytes)?;
+		let written = self.inner.write(buf)?;
 		self.remaining -= written;
 		Ok(written)
 	}
@@ -277,7 +277,7 @@ mod tests {
 			format!("{} space", "a".repeat(24)),
 		] {
 			fs::write(&path, value).unwrap();
-			assert!(read_credential_file(&path).is_err());
+			read_credential_file(&path).unwrap_err();
 		}
 	}
 
@@ -303,8 +303,8 @@ mod tests {
 		let generation = store.generation;
 		assert_eq!(store.set_paused(true).unwrap()["changed"], false);
 		assert_eq!(store.generation, generation);
-		assert!(store.capture(&f.root.join("missing"), CAP).is_err());
-		assert!(store.next_batch().is_err());
+		store.capture(&f.root.join("missing"), CAP).unwrap_err();
+		store.next_batch().unwrap_err();
 		assert!(store.enroll("different-collector").is_err());
 		let receipt = BatchReceipt {
 			schema_version: SCHEMA_VERSION,
@@ -376,7 +376,7 @@ mod tests {
 			.directory
 			.join(format!("snapshot-{:020}.json", store.generation + 1));
 		fs::write(&collision, b"owned collision").unwrap();
-		assert!(store.set_paused(true).is_err());
+		store.set_paused(true).unwrap_err();
 		assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
 		assert_eq!(fs::read(&collision).unwrap(), b"owned collision");
 		fs::remove_file(collision).unwrap();
@@ -400,12 +400,12 @@ mod tests {
 		let mut store = f.store();
 		store.set_paused(false).unwrap();
 		assert_eq!(store.status()["rejection"], rejection);
-		assert!(store.next_batch().is_err());
+		store.next_batch().unwrap_err();
 		store.set_paused(true).unwrap();
 		let id = rejection["id"].as_str().unwrap().parse().unwrap();
 		store.retry_rejections(id).unwrap();
 		assert!(store.is_paused());
-		assert!(store.next_batch().is_err());
+		store.next_batch().unwrap_err();
 	}
 
 	#[test]
@@ -504,7 +504,7 @@ mod tests {
 		let before = serde_json::to_value(&store.state).unwrap();
 		fs::remove_file(f.journal()).unwrap();
 		store.generation = u64::MAX;
-		assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+		store.capture(&f.root.join("journals"), CAP).unwrap_err();
 		assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
 		drop(store);
 		let store = f.store();
@@ -634,7 +634,7 @@ mod tests {
 		fs::write(f.journal(), b"opaque\r\n").unwrap();
 		fs::create_dir(f.root.join("journals/Journal.z.log")).unwrap();
 		let mut store = f.store();
-		assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+		store.capture(&f.root.join("journals"), CAP).unwrap_err();
 		assert_eq!(store.state.pending.len(), 1);
 		assert_eq!(store.state.pending[0].raw_line, "opaque\r\n");
 		assert_eq!(store.state.next_sequence, 2);
@@ -642,7 +642,7 @@ mod tests {
 		drop(store);
 		let mut store = f.store();
 		assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
-		assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+		store.capture(&f.root.join("journals"), CAP).unwrap_err();
 		assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
 	}
 
@@ -661,7 +661,7 @@ mod tests {
 		symlink(&target, f.journal()).unwrap();
 		let mut store = f.store();
 		let before = serde_json::to_value(&store.state).unwrap();
-		assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+		store.capture(&f.root.join("journals"), CAP).unwrap_err();
 		assert_eq!(serde_json::to_value(&store.state).unwrap(), before);
 		fs::remove_file(f.journal()).unwrap();
 		let name = CString::new(f.journal().as_os_str().as_bytes()).unwrap();
@@ -838,7 +838,7 @@ mod tests {
 		bytes.push(b'\n');
 		fs::write(f.journal(), bytes).unwrap();
 		let mut store = f.store();
-		assert!(store.capture(&f.root.join("journals"), CAP).is_err());
+		store.capture(&f.root.join("journals"), CAP).unwrap_err();
 		assert_eq!(store.state.pending.len(), 1);
 		assert_eq!(store.state.pending[0].raw_line, "header\n");
 		drop(store);
@@ -851,7 +851,7 @@ mod tests {
 	fn simultaneous_collectors_cannot_share_state() {
 		let f = Fixture::new();
 		let _store = f.store();
-		assert!(Store::open(&f.root.join("state")).is_err());
+		Store::open(&f.root.join("state")).unwrap_err();
 	}
 
 	#[cfg(unix)]
@@ -902,9 +902,9 @@ mod tests {
 		assert!(!text.contains("PRIVATE_RAW_LINE"));
 		assert!(!text.contains("SECRET_SERVER_BODY"));
 		let id: Uuid = status["rejection"]["id"].as_str().unwrap().parse().unwrap();
-		assert!(store.next_batch().is_err());
-		assert!(store.capture(&f.root.join("journals"), CAP).is_err());
-		assert!(store.retry_rejections(Uuid::new_v4()).is_err());
+		store.next_batch().unwrap_err();
+		store.capture(&f.root.join("journals"), CAP).unwrap_err();
+		store.retry_rejections(Uuid::new_v4()).unwrap_err();
 		drop(store);
 		let mut store = f.store();
 		assert_eq!(store.state.pending, original);
@@ -952,7 +952,7 @@ mod tests {
 	#[test]
 	fn owned_snapshot_cleanup_preserves_unrelated_files_and_new_state_is_private() {
 		let f = Fixture::new();
-		assert!(Store::open_existing(&f.root.join("missing")).is_err());
+		Store::open_existing(&f.root.join("missing")).unwrap_err();
 		assert!(!f.root.join("missing").exists());
 		let mut store = f.store();
 		let state = f.root.join("state");
@@ -1037,11 +1037,9 @@ mod tests {
 		assert!(writer.exceeded);
 		assert!(bytes.len() <= 128);
 		assert_eq!(store.state.pending[0].raw_line, "\"".repeat(4096) + "\n");
-		assert!(
-			store
-				.capture(&f.root.join("journals"), MAX_SPOOL_BYTES + 1)
-				.is_err()
-		);
+		store
+			.capture(&f.root.join("journals"), MAX_SPOOL_BYTES + 1)
+			.unwrap_err();
 	}
 }
 

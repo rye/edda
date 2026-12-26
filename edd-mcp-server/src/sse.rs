@@ -74,10 +74,8 @@ mod tests {
 			decoder.feed(b"event: edda\ndata: partial\n").unwrap(),
 			[] as [String; 0]
 		);
-		assert!(
-			Decoder::default()
-				.feed(&vec![b'x'; edd_events::MAX_FRAME_BYTES + 1])
-				.is_err()
-		);
+		Decoder::default()
+			.feed(&vec![b'x'; edd_events::MAX_FRAME_BYTES + 1])
+			.unwrap_err();
 	}
 }

@@ -106,8 +106,8 @@ impl VerifiedReader {
 	}
 }
 impl Read for VerifiedReader {
-	fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-		if out.is_empty() {
+	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+		if buf.is_empty() {
 			return Ok(0);
 		}
 		self.guard.check_live().map_err(std::io::Error::other)?;
@@ -140,8 +140,8 @@ impl Read for VerifiedReader {
 			}
 			self.index += 1;
 		}
-		let length = out.len().min(self.block.len() - self.position);
-		out[..length].copy_from_slice(&self.block[self.position..self.position + length]);
+		let length = buf.len().min(self.block.len() - self.position);
+		buf[..length].copy_from_slice(&self.block[self.position..self.position + length]);
 		self.position += length;
 		Ok(length)
 	}

@@ -100,7 +100,7 @@ fn original_manifest_bytes_and_source_ids_remain_exact_across_supported_revision
 fn eof_digest_never_certifies_a_partial_failed_or_resynchronized_stream() -> Result<()> {
 	let mut partial = JsonlReader::new(Cursor::new(b"a\nb\n"), 4, None)?;
 	assert_eq!(partial.read_record()?.unwrap(), b"a\n");
-	assert!(partial.finish().is_err());
+	partial.finish().unwrap_err();
 	for (input, record, total) in [
 		(b"1234\n{}\n".as_slice(), 3, None),
 		(b"{}".as_slice(), 4, None),
@@ -108,8 +108,8 @@ fn eof_digest_never_certifies_a_partial_failed_or_resynchronized_stream() -> Res
 	] {
 		let mut reader = JsonlReader::new(Cursor::new(input), record, total)?;
 		while reader.read_record().is_ok_and(|line| line.is_some()) {}
-		assert!(reader.read_record().is_err());
-		assert!(reader.finish().is_err());
+		reader.read_record().unwrap_err();
+		reader.finish().unwrap_err();
 	}
 	let mut complete = JsonlReader::new(Cursor::new(LINE), LINE.len(), Some(LINE.len() as u64))?;
 	assert_eq!(complete.read_record()?.unwrap(), LINE);
@@ -140,7 +140,7 @@ fn cancellation_checks_and_finite_manifest_limits_do_not_publish_or_change_files
 		t.0.join("manifest.json"),
 		vec![b' '; MAX_MANIFEST_BYTES + 1],
 	)?;
-	assert!(read_manifest(&t.0).is_err());
+	read_manifest(&t.0).unwrap_err();
 	Ok(())
 }
 #[test]

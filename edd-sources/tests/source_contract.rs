@@ -236,12 +236,12 @@ fn malformed_known_fields_fail_and_safe_diagnostics_have_only_bounded_context() 
 			SourceFailureCode::InvalidRecord
 		);
 	}
-	assert!(SourceDigest::parse(secret).is_err());
+	SourceDigest::parse(secret).unwrap_err();
 	assert_eq!(
 		SourceDigest::of(b"abc").as_str(),
 		"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	);
-	assert!(SourceDigest::parse(&"a".repeat(65)).is_err());
+	SourceDigest::parse(&"a".repeat(65)).unwrap_err();
 	assert_eq!(
 		SourceDigest::parse(&"A".repeat(64)).unwrap().as_str(),
 		"a".repeat(64)
@@ -279,9 +279,9 @@ struct FaultReader {
 	kind: io::ErrorKind,
 }
 impl Read for FaultReader {
-	fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+	fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
 		if self.before.position() < (self.before.get_ref().len() as u64) {
-			return self.before.read(out);
+			return self.before.read(buf);
 		}
 		Err(io::Error::new(
 			self.kind,

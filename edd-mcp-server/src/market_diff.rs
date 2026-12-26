@@ -156,7 +156,7 @@ mod tests {
 			},
 		];
 		for args in &refused {
-			assert!(url(base(), args).is_err());
+			url(base(), args).unwrap_err();
 		}
 	}
 }

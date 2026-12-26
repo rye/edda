@@ -95,12 +95,12 @@ mod tests {
 		for (state, current, other) in [("prepared", &old, &new), ("applied", &new, &old)] {
 			let previous = unfinished(&row(state), Some(&bytes), current).unwrap();
 			assert_eq!(previous.as_ref(), Some(&old), "{state}");
-			assert!(unfinished(&row(state), Some(&bytes), other).is_err());
-			assert!(unfinished(&row(state), None, current).is_err());
+			unfinished(&row(state), Some(&bytes), other).unwrap_err();
+			unfinished(&row(state), None, current).unwrap_err();
 			let another = serde_json::to_vec(&json!({"previous": old, "next": old})).unwrap();
-			assert!(unfinished(&row(state), Some(&another), current).is_err());
+			unfinished(&row(state), Some(&another), current).unwrap_err();
 		}
-		assert!(unfinished(&row("other"), Some(&bytes), &new).is_err());
-		assert!(unfinished(&json!({}), None, &new).is_err());
+		unfinished(&row("other"), Some(&bytes), &new).unwrap_err();
+		unfinished(&json!({}), None, &new).unwrap_err();
 	}
 }

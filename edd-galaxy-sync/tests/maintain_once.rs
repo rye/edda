@@ -514,11 +514,9 @@ async fn standby_takes_over_after_killed_process_lease_expires() -> Result<()> {
 	BufReader::new(&mut first).read_line(&mut request).await?;
 	assert!(request.starts_with("HEAD /holder/day "));
 	let mut standby = runners[1].spawn()?;
-	assert!(
-		tokio::time::timeout(Duration::from_millis(500), server.accept())
-			.await
-			.is_err()
-	);
+	tokio::time::timeout(Duration::from_millis(500), server.accept())
+		.await
+		.unwrap_err();
 	holder.kill().await?;
 	// Keep the expiry in the future while checking that killing the process
 	// alone does not transfer ownership. Shorten the fixture's remaining wait.
@@ -527,11 +525,9 @@ async fn standby_takes_over_after_killed_process_lease_expires() -> Result<()> {
 	)
 	.execute(&mut db)
 	.await?;
-	assert!(
-		tokio::time::timeout(Duration::from_millis(500), server.accept())
-			.await
-			.is_err()
-	);
+	tokio::time::timeout(Duration::from_millis(500), server.accept())
+		.await
+		.unwrap_err();
 	let (socket, _) = tokio::time::timeout(Duration::from_secs(10), server.accept()).await??;
 	request.clear();
 	BufReader::new(socket).read_line(&mut request).await?;

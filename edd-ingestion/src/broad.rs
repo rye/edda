@@ -300,7 +300,7 @@ fn broad_progress_rejects_overflowing_deferred_count() {
 		deferred_systems: 1,
 		..Progress::default()
 	};
-	assert!(check_progress(&run, &next).is_ok());
+	check_progress(&run, &next).unwrap();
 	next.deferred_systems = u64::MAX;
 	assert_eq!(
 		check_progress(&run, &next).unwrap_err().to_string(),

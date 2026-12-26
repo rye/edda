@@ -135,7 +135,7 @@ mod tests {
 			let system = json!({"date": "2026-01-02 12:00:00", "timestamps": clocks});
 			assert_eq!(at(system), expected);
 		}
-		assert!(spansh_system_observed_at(&json!({"date": "?"})).is_err());
+		spansh_system_observed_at(&json!({"date": "?"})).unwrap_err();
 	}
 
 	#[test]
@@ -153,7 +153,7 @@ mod tests {
 			("navbeaconscan/1", "StarSystem"),
 		] {
 			let mut v = json!({"$schemaRef":format!("https://eddn.edcd.io/schemas/{schema}#"),"message":{}});
-			assert!(eddn_system_name(&v).is_err());
+			eddn_system_name(&v).unwrap_err();
 			v["message"][field] = json!("Canonical System");
 			assert_eq!(eddn_system_name(&v).unwrap(), "Canonical System");
 			for alias in ["systemName", "SystemName", "System", "StarSystem"] {

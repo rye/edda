@@ -66,11 +66,11 @@ impl HostileProxy {
 	async fn start() -> Result<Self> {
 		let calls = Arc::new(AtomicUsize::new(0));
 		let saw_auth = Arc::new(AtomicBool::new(false));
-		let recorded = calls.clone();
-		let credentials = saw_auth.clone();
+		let recorded = Arc::clone(&calls);
+		let credentials = Arc::clone(&saw_auth);
 		let app = Router::new().fallback(move |headers: HeaderMap| {
-			let calls = recorded.clone();
-			let credentials = credentials.clone();
+			let calls = Arc::clone(&recorded);
+			let credentials = Arc::clone(&credentials);
 			async move {
 				calls.fetch_add(1, Ordering::SeqCst);
 				credentials.fetch_or(headers.contains_key("authorization"), Ordering::SeqCst);
@@ -270,17 +270,17 @@ async fn direct_https_keeps_static_bearer_host_origin_and_upstream_scope() -> Re
 async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_input() -> Result<()>
 {
 	let calls = Arc::new(AtomicUsize::new(0));
-	let recorded = calls.clone();
+	let recorded = Arc::clone(&calls);
 	let dependency_ready = Arc::new(AtomicBool::new(true));
-	let ready_state = dependency_ready.clone();
+	let ready_state = Arc::clone(&dependency_ready);
 	let upstream = Router::new().route("/health/ready", get(move |headers: HeaderMap| {
-        let ready = ready_state.clone();
+        let ready = Arc::clone(&ready_state);
         async move {
             assert!(!headers.contains_key("authorization"));
             if ready.load(Ordering::SeqCst) { axum::http::StatusCode::OK } else { axum::http::StatusCode::SERVICE_UNAVAILABLE }
         }
     })).route("/v1/commander/context", get(move |headers: HeaderMap| {
-        let calls = recorded.clone();
+        let calls = Arc::clone(&recorded);
         async move {
             assert_eq!(headers["authorization"], format!("Bearer {READER}"));
             calls.fetch_add(1, Ordering::SeqCst);
@@ -674,11 +674,11 @@ async fn direct_demand_constructor_bypasses_an_effective_hostile_proxy() -> Resu
 		return Ok(());
 	}
 	let calls = Arc::new(AtomicUsize::new(0));
-	let recorded = calls.clone();
+	let recorded = Arc::clone(&calls);
 	let app = Router::new().route(
 		"/internal/v1/hydration-demands/{id}",
 		get(move |headers: HeaderMap| {
-			let calls = recorded.clone();
+			let calls = Arc::clone(&recorded);
 			async move {
 				assert_eq!(
 					headers["authorization"],

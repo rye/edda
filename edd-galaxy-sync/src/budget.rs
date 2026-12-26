@@ -587,9 +587,9 @@ pub(crate) mod tests {
 			let over = [charges[0] + 1, 10, 10, 10, margin];
 			assert!(!limit.admits(totals(&limit, bytes, over)?));
 		}
-		assert!(totals(&limit, OVERALL_CEILING_BYTES + 1, [0; 5]).is_err());
-		assert!(totals(&limit, 0, [0; 5]).is_err());
-		assert!(totals(&limit, 1, [u64::MAX, 1, 0, 0, 0]).is_err());
+		totals(&limit, OVERALL_CEILING_BYTES + 1, [0; 5]).unwrap_err();
+		totals(&limit, 0, [0; 5]).unwrap_err();
+		totals(&limit, 1, [u64::MAX, 1, 0, 0, 0]).unwrap_err();
 		Ok(())
 	}
 
@@ -677,10 +677,10 @@ pub(crate) mod tests {
 			.write(true)
 			.open(&source)?
 			.set_len(a.bytes + 1)?;
-		assert!(filesystem_report(&root, &c).is_err());
+		filesystem_report(&root, &c).unwrap_err();
 		fs::remove_file(&source)?;
 		fs::write(&source, [0])?;
-		assert!(filesystem_report(&root, &c).is_err());
+		filesystem_report(&root, &c).unwrap_err();
 		Ok(())
 	}
 	#[test]
@@ -697,7 +697,7 @@ pub(crate) mod tests {
 		let c = storage::load(&d.path().join(CONFIG_FILE))?;
 		assert_eq!(filesystem_report(d.path(), &c)?.1, 0);
 		fs::write(&source, [0])?;
-		assert!(filesystem_report(d.path(), &c).is_err());
+		filesystem_report(d.path(), &c).unwrap_err();
 		Ok(())
 	}
 
@@ -787,7 +787,7 @@ pub(crate) mod tests {
 	#[test]
 	fn audit_deadline_and_sample_age_bound_the_next_check() -> Result<()> {
 		let d = tempfile::tempdir()?;
-		assert!(allocated_until(d.path(), &mut HashSet::new(), Some(Instant::now())).is_err());
+		allocated_until(d.path(), &mut HashSet::new(), Some(Instant::now())).unwrap_err();
 		let source = d.path().join("full.gz.part");
 		fs::write(&source, [0u8])?;
 		configure(

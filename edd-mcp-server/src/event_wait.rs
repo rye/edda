@@ -3,7 +3,7 @@ use crate::{Bridge, MAX_HTTP_BYTES, event_args::WaitArgs, sse};
 use anyhow::{Context, Result, ensure};
 use edd_events::{JournalEvent, RecentPage, STREAM_SCHEMA_VERSION, StreamMessage};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 /// A refused event stream. The response body is withheld.
 #[derive(Debug, thiserror::Error)]
 #[error("event stream returned HTTP {0}; response body withheld")]
@@ -42,9 +42,7 @@ impl Bridge {
 	}
 
 	pub(crate) async fn wait(&self, args: WaitArgs) -> Result<Value> {
-		let _permit = self
-			.slots
-			.clone()
+		let _permit = Arc::clone(&self.slots)
 			.try_acquire_owned()
 			.context("too many concurrent bridge calls")?;
 		let mut url = self.base.join("/v1/commander/events")?;

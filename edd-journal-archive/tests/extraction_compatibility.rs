@@ -48,8 +48,8 @@ fn strictness_is_top_level_only_and_archive_codec_does_not_interpret_raw_game_da
 	let mut extended: serde_json::Value = serde_json::from_slice(bytes)?;
 	extended["future_batch_field"] = serde_json::json!(true);
 	let extended = serde_json::to_vec(&extended)?;
-	assert!(decode_batch(&extended, DecodeMode::Compatible).is_ok());
-	assert!(decode_batch(&extended, DecodeMode::Strict).is_err());
+	decode_batch(&extended, DecodeMode::Compatible).unwrap();
+	decode_batch(&extended, DecodeMode::Strict).unwrap_err();
 	Ok(())
 }
 
@@ -59,15 +59,15 @@ fn capped_reader_consumes_only_the_limit_plus_one_byte() {
 		consumed: usize,
 	}
 	impl Read for Source {
-		fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
-			bytes.fill(b'x');
-			self.consumed += bytes.len();
-			Ok(bytes.len())
+		fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+			buf.fill(b'x');
+			self.consumed += buf.len();
+			Ok(buf.len())
 		}
 	}
 	let mut source = Source { consumed: 0 };
-	assert!(read_bytes(&mut source, 32).is_err());
+	read_bytes(&mut source, 32).unwrap_err();
 	assert_eq!(source.consumed, 33);
-	assert!(read_bytes(&mut source, 0).is_err());
+	read_bytes(&mut source, 0).unwrap_err();
 	assert_eq!(source.consumed, 33);
 }

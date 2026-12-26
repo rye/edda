@@ -16,9 +16,9 @@ use tower::ServiceExt;
 const TOKEN: &str = "synthetic-demand-credential-12345";
 #[tokio::test]
 async fn clients_reject_credential_urls_and_protected_network_downgrades() {
-	assert!(DemandClient::new("http://example.test", TOKEN.into(), true).is_err());
-	assert!(DemandClient::new("https://user:secret@example.test", TOKEN.into(), false).is_err());
-	assert!(DemandClient::new("http://127.0.0.1:9", TOKEN.into(), false).is_err());
+	DemandClient::new("http://example.test", TOKEN.into(), true).unwrap_err();
+	DemandClient::new("https://user:secret@example.test", TOKEN.into(), false).unwrap_err();
+	DemandClient::new("http://127.0.0.1:9", TOKEN.into(), false).unwrap_err();
 	let client = DemandClient::new("http://127.0.0.1:9", TOKEN.into(), true).unwrap();
 	assert_eq!(
 		client

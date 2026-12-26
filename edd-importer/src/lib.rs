@@ -98,11 +98,11 @@ struct HashReader<'a, R> {
 	guard: Option<&'a edd_ingestion::AcquisitionReservation>,
 }
 impl<R: Read> Read for HashReader<'_, R> {
-	fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+	fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
 		acquisition::check(self.guard).map_err(std::io::Error::other)?;
-		let n = self.inner.read(buffer)?;
+		let n = self.inner.read(buf)?;
 		acquisition::check(self.guard).map_err(std::io::Error::other)?;
-		self.hash.update(&buffer[..n]);
+		self.hash.update(&buf[..n]);
 		self.bytes += n as u64;
 		Ok(n)
 	}
@@ -515,7 +515,7 @@ mod tests {
 						.contains("PRIVATE")
 				);
 				if selected == 0 {
-					assert!(edd_ingestion::PreparedSource::inspect(&t.0.join("extract")).is_err());
+					edd_ingestion::PreparedSource::inspect(&t.0.join("extract")).unwrap_err();
 				}
 			} else {
 				assert!(!t.0.join("extract").exists());

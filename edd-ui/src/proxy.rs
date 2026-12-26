@@ -221,10 +221,10 @@ impl http_body::Body for Upload {
 
 	fn poll_frame(
 		mut self: Pin<&mut Self>,
-		context: &mut Context<'_>,
+		cx: &mut Context<'_>,
 	) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
 		let body = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
-		Pin::new(body).poll_frame(context)
+		Pin::new(body).poll_frame(cx)
 	}
 
 	fn is_end_stream(&self) -> bool {

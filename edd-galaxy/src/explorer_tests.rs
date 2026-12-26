@@ -794,40 +794,40 @@ fn aggregate_layout_aligns_and_is_bucket_major() -> Result<()> {
 #[test]
 fn encoders_and_decoder_reject_malformed_tiles() -> Result<()> {
 	let records = [system(9, 0., 0., 0., 0, 0), system(3, 0., 0., 0., 0, 0)];
-	assert!(encode_leaf(TileId::ROOT, 2, &records).is_err());
-	assert!(encode_leaf(TileId::ROOT, 1, &records[..1]).is_ok());
-	assert!(encode_leaf(TileId::ROOT, 0, &records[..1]).is_err());
+	encode_leaf(TileId::ROOT, 2, &records).unwrap_err();
+	encode_leaf(TileId::ROOT, 1, &records[..1]).unwrap();
+	encode_leaf(TileId::ROOT, 0, &records[..1]).unwrap_err();
 	let bad_id = TileId {
 		level: 2,
 		x: 4,
 		z: 0,
 	};
-	assert!(encode_leaf(bad_id, 0, &[]).is_err());
-	assert!(encode_leaf(TileId::ROOT, 0, &[]).is_ok());
-	assert!(encode_leaf(TileId::ROOT.child(0), 0, &[]).is_err());
-	assert!(encode_leaf(TileId::ROOT, 1, &[system(1, f32::NAN, 0., 0., 0, 0)]).is_err());
-	assert!(encode_leaf(TileId::ROOT, 1, &[system(1, 0., f32::INFINITY, 0., 0, 0)]).is_err());
-	assert!(encode_leaf(TileId::ROOT, 1, &[system(1, 0., 0., 0., 0, 4)]).is_err());
+	encode_leaf(bad_id, 0, &[]).unwrap_err();
+	encode_leaf(TileId::ROOT, 0, &[]).unwrap();
+	encode_leaf(TileId::ROOT.child(0), 0, &[]).unwrap_err();
+	encode_leaf(TileId::ROOT, 1, &[system(1, f32::NAN, 0., 0., 0, 0)]).unwrap_err();
+	encode_leaf(TileId::ROOT, 1, &[system(1, 0., f32::INFINITY, 0., 0, 0)]).unwrap_err();
+	encode_leaf(TileId::ROOT, 1, &[system(1, 0., 0., 0., 0, 4)]).unwrap_err();
 	let mut tall = cell(0, 0., 0., 0, ages(&[(0, 1)]));
 	tall.mean_y = f32::NAN;
-	assert!(encode_aggregate(TileId::ROOT, 1, &[tall]).is_err());
+	encode_aggregate(TileId::ROOT, 1, &[tall]).unwrap_err();
 	tall.mean_y = 0.;
 	tall.std_y = -1.;
-	assert!(encode_aggregate(TileId::ROOT, 1, &[tall]).is_err());
+	encode_aggregate(TileId::ROOT, 1, &[tall]).unwrap_err();
 	let good = cell(0, 0., 0., 0, ages(&[(0, 1)]));
-	assert!(encode_aggregate(TileId::ROOT, 0, &[good]).is_err());
-	assert!(encode_aggregate(TileId::ROOT, 2, &[good]).is_err());
-	assert!(encode_aggregate(TileId::ROOT, 1, &[]).is_err());
-	assert!(encode_aggregate(TileId::ROOT, 1, &[good, good]).is_err());
+	encode_aggregate(TileId::ROOT, 0, &[good]).unwrap_err();
+	encode_aggregate(TileId::ROOT, 2, &[good]).unwrap_err();
+	encode_aggregate(TileId::ROOT, 1, &[]).unwrap_err();
+	encode_aggregate(TileId::ROOT, 1, &[good, good]).unwrap_err();
 	let mut uneven = good;
 	uneven.systems = 2;
-	assert!(encode_aggregate(TileId::ROOT, 1, &[uneven]).is_err());
+	encode_aggregate(TileId::ROOT, 1, &[uneven]).unwrap_err();
 	let leaf_at_max = TileId {
 		level: MAX_LEVEL,
 		x: 0,
 		z: 0,
 	};
-	assert!(encode_aggregate(leaf_at_max, 1, &[good]).is_err());
+	encode_aggregate(leaf_at_max, 1, &[good]).unwrap_err();
 
 	let aggregate = encode_aggregate(TileId::ROOT, 1, &[good])?;
 	let leaf = encode_leaf(TileId::ROOT, 1, &records[..1])?;
@@ -860,8 +860,8 @@ fn gzip_round_trips_and_bounds_the_output() -> Result<()> {
 	let raw = encode_leaf(TileId::ROOT, 1, &[system(1, 0., 0., 0., 0, 0)])?;
 	assert_eq!(decompress(&compress(&raw)?)?, raw);
 	let oversized = compress(&vec![0; MAX_RAW_BYTES + 1])?;
-	assert!(decompress(&oversized).is_err());
-	assert!(decompress(b"not gzip").is_err());
+	decompress(&oversized).unwrap_err();
+	decompress(b"not gzip").unwrap_err();
 	Ok(())
 }
 

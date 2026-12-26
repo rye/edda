@@ -146,6 +146,10 @@ mod tests {
 	/// `event_support::Reader` and add it to the tests there, so that the
 	/// published event table names it. Then list it here.
 	#[test]
+	#[expect(
+		clippy::unneeded_field_pattern,
+		reason = "naming every field is what makes a new part fail to compile"
+	)]
 	fn every_part_is_a_registered_reader() {
 		let Commander {
 			situation: _,

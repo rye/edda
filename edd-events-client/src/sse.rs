@@ -134,22 +134,18 @@ mod tests {
 
 	#[test]
 	fn malformed_utf8_and_unbounded_lines_or_frames_are_rejected() {
-		assert!(Decoder::new().feed(b"data: \xff\n\n").is_err());
-		assert!(
-			Decoder::new()
-				.feed(&vec![b'x'; MAX_FRAME_BYTES + 1])
-				.is_err()
-		);
+		Decoder::new().feed(b"data: \xff\n\n").unwrap_err();
+		Decoder::new()
+			.feed(&vec![b'x'; MAX_FRAME_BYTES + 1])
+			.unwrap_err();
 		let mut decoder = Decoder::new();
 		for _ in 0..(MAX_FRAME_BYTES / 1006) {
 			decoder
 				.feed(format!("data: {}\n", "x".repeat(1000)).as_bytes())
 				.unwrap();
 		}
-		assert!(
-			decoder
-				.feed(format!("data: {}\n", "x".repeat(1000)).as_bytes())
-				.is_err()
-		);
+		decoder
+			.feed(format!("data: {}\n", "x".repeat(1000)).as_bytes())
+			.unwrap_err();
 	}
 }

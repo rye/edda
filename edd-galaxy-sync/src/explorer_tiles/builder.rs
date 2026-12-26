@@ -329,5 +329,8 @@ pub(crate) async fn build(
 	}
 	fs::create_dir_all(scratch)?;
 	let _lock = lock(scratch, "build.lock").context("another build uses this scratch directory")?;
-	builder.run().await
+	let outcome = builder.run().await;
+	// If that fails, the connection is gone, and the lock with it.
+	let _ = stored::unlock(&mut builder.db).await;
+	outcome
 }

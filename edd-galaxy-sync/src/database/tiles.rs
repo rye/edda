@@ -19,13 +19,23 @@ pub(crate) async fn exists(db: &mut Connection) -> Result<bool> {
 	.await?)
 }
 
-/// Whether this connection now is the only builder. It stays so until it disconnects.
+/// Whether this connection now is the only builder. It stays so until it
+/// unlocks or disconnects.
 pub(crate) async fn lock(db: &mut Connection) -> Result<bool> {
 	Ok(sqlx::query_scalar(
 		"SELECT pg_try_advisory_lock(hashtextextended('edda_galaxy.explorer_tiles', 0))",
 	)
 	.fetch_one(db)
 	.await?)
+}
+
+/// Gives the lock of [`lock`] back now. Closing the connection does that too, but a
+/// moment later, so that the next build could still be refused.
+pub(crate) async fn unlock(db: &mut Connection) -> Result<()> {
+	sqlx::query("SELECT pg_advisory_unlock(hashtextextended('edda_galaxy.explorer_tiles', 0))")
+		.execute(db)
+		.await?;
+	Ok(())
 }
 
 /// The blocks of the system table, and the bytes of one.

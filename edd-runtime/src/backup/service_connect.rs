@@ -169,19 +169,19 @@ mod tests {
 		file.write_all(&serde_json::to_vec(&valid)?)?;
 		assert_eq!(CommanderServiceConnect::read(&path)?, valid);
 		fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
-		assert!(CommanderServiceConnect::read(&path).is_err());
+		CommanderServiceConnect::read(&path).unwrap_err();
 		fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
 		let link = root.join("linked.json");
 		fs::hard_link(&path, &link)?;
-		assert!(CommanderServiceConnect::read(&path).is_err());
+		CommanderServiceConnect::read(&path).unwrap_err();
 		fs::remove_file(&link)?;
 		symlink(&path, &link)?;
-		assert!(CommanderServiceConnect::read(&link).is_err());
-		assert!(CommanderServiceConnect::read(&root).is_err());
+		CommanderServiceConnect::read(&link).unwrap_err();
+		CommanderServiceConnect::read(&root).unwrap_err();
 		file.set_len(16385)?;
-		assert!(CommanderServiceConnect::read(&path).is_err());
+		CommanderServiceConnect::read(&path).unwrap_err();
 		file.set_len(0)?;
-		assert!(CommanderServiceConnect::read(&path).is_err());
+		CommanderServiceConnect::read(&path).unwrap_err();
 		Ok(())
 	}
 	#[test]
@@ -196,7 +196,7 @@ mod tests {
 				})
 				.collect(),
 		};
-		assert!(authorization.validate().is_ok());
+		authorization.validate().unwrap();
 		authorization.logins.push(authorization.logins[0].clone());
 		assert!(authorization.validate().is_err());
 		authorization.logins.pop();

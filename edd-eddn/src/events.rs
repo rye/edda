@@ -311,11 +311,9 @@ mod tests {
 		assert_eq!(fs::read_dir(d.path().join("rejected"))?.count(), 2);
 		rejected(12).retain(d.path(), 0, &gate)?;
 		assert_eq!(fs::read_dir(d.path().join("rejected"))?.count(), 4);
-		assert!(
-			rejected(3)
-				.retain(d.path(), u64::MAX - 4096, &gate)
-				.is_err()
-		);
+		rejected(3)
+			.retain(d.path(), u64::MAX - 4096, &gate)
+			.unwrap_err();
 		Ok(())
 	}
 
@@ -333,7 +331,7 @@ mod tests {
 	/// A log whose `step` fails while the returned flag is set.
 	fn failing(root: &Path, step: Step) -> (EventLog, Arc<AtomicBool>) {
 		let refuse = Arc::new(AtomicBool::new(true));
-		let seen = refuse.clone();
+		let seen = Arc::clone(&refuse);
 		let gate = Gate::new(move |at| {
 			if at == step && seen.load(Relaxed) {
 				return Err(std::io::ErrorKind::PermissionDenied.into());

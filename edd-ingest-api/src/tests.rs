@@ -129,15 +129,13 @@ fn immutable_raw_publication_never_replaces_existing_files_or_symlinks() {
 fn audience_configuration_rejects_reused_malformed_or_unbounded_credentials() {
 	let collector = "synthetic-collector-audience-token";
 	let reader = "synthetic-reader-audience-token";
-	assert!(
-		Credentials::new(
-			collector,
-			reader,
-			Some("synthetic-interest-audience-token"),
-			false
-		)
-		.is_ok()
-	);
+	Credentials::new(
+		collector,
+		reader,
+		Some("synthetic-interest-audience-token"),
+		false,
+	)
+	.unwrap();
 	assert!(Credentials::new(collector, collector, None, false).is_err());
 	assert!(
 		Credentials::new(collector, collector, None, true)
@@ -752,9 +750,9 @@ fn event_type_filters_are_bounded_and_literal() {
 		"a\nb",
 		&"x".repeat(65),
 	] {
-		assert!(event_filter(Some(invalid)).is_err());
+		event_filter(Some(invalid)).unwrap_err();
 	}
-	assert!(event_filter(Some(&vec!["Bounty"; 65].join(","))).is_err());
+	event_filter(Some(&vec!["Bounty"; 65].join(","))).unwrap_err();
 }
 
 #[tokio::test]
@@ -841,19 +839,17 @@ async fn sse_requires_auth_valid_filters_and_a_subscriber_slot() {
 		StatusCode::TOO_MANY_REQUESTS
 	);
 	drop(subscriptions);
-	assert!(
-		events(
-			None,
-			None,
-			State(app),
-			headers,
-			Query(EventQuery {
-				types: Some("Bounty".into())
-			})
-		)
-		.await
-		.is_ok()
-	);
+	let _stream = events(
+		None,
+		None,
+		State(app),
+		headers,
+		Query(EventQuery {
+			types: Some("Bounty".into()),
+		}),
+	)
+	.await
+	.unwrap();
 }
 
 #[tokio::test]
@@ -897,11 +893,9 @@ async fn live_feed_is_ordered_preserves_unknown_fields_and_skips_malformed_json(
 		Some(StreamMessage::Snapshot { .. })
 	));
 	store.ingest(batch(vec![rec(2, r#"{"event":"FutureEvent","timestamp":"2026-10-25T01:02:03Z","unknown":{"unsigned":18446744073709551615}}"#), rec(3, "malformed JSON")])).unwrap();
-	assert!(
-		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-			.await
-			.is_err()
-	);
+	tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+		.await
+		.unwrap_err();
 	let receipt = store
 		.ingest(batch(vec![rec(
 			1,
@@ -925,11 +919,9 @@ async fn live_feed_is_ordered_preserves_unknown_fields_and_skips_malformed_json(
 	);
 	assert_eq!(event.observed_at.as_deref(), Some("2026-10-25T01:02:03Z"));
 	assert!(!event.replay);
-	assert!(
-		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-			.await
-			.is_err()
-	);
+	tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+		.await
+		.unwrap_err();
 	assert_eq!(store.journal.progress().malformed_events(), 1);
 }
 
@@ -965,11 +957,9 @@ async fn pre_start_gap_records_never_publish_but_new_state_still_supersedes() {
 		panic!("missing gap-fill state");
 	};
 	assert_eq!(snapshot.system_address.as_deref(), Some("42"));
-	assert!(
-		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-			.await
-			.is_err()
-	);
+	tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+		.await
+		.unwrap_err();
 	store
 		.ingest(batch(vec![rec(3, r#"{"event":"FutureEvent"}"#)]))
 		.unwrap();
@@ -1025,11 +1015,9 @@ async fn derived_changes_and_unfiltered_dss_snapshot_have_distinct_delivery() {
 		subscription.recv().await,
 		Some(StreamMessage::Snapshot { .. })
 	));
-	assert!(
-		tokio::time::timeout(Duration::from_millis(20), subscription.recv())
-			.await
-			.is_err()
-	);
+	tokio::time::timeout(Duration::from_millis(20), subscription.recv())
+		.await
+		.unwrap_err();
 	store
 		.ingest(batch(vec![rec(
 			5,
@@ -1456,7 +1444,7 @@ fn uncertain_commit_stops_writes_then_recovers_without_double_delta() {
 			)]))
 			.unwrap();
 		store.fail_after_commit = true;
-		assert!(store.ingest(batch(vec![delta.clone()])).is_err());
+		store.ingest(batch(vec![delta.clone()])).unwrap_err();
 		assert!(store.failed);
 		assert!(
 			store
@@ -2491,9 +2479,9 @@ async fn recent_events_route_requires_a_reader_and_uses_no_live_subscriber_slot(
 			"gap": null,
 		})
 	);
-	assert!(hub.subscribe(vec![], 1).is_err());
+	hub.subscribe(vec![], 1).unwrap_err();
 	drop(subscriptions);
-	assert!(hub.subscribe(vec![], 1).is_ok());
+	hub.subscribe(vec![], 1).unwrap();
 }
 
 #[tokio::test]
@@ -2825,7 +2813,7 @@ async fn plotted_routes_follow_the_processed_archive_and_survive_restart() {
 			Store::open(temp.0.clone(), "collector".into()).unwrap(),
 		));
 		let app = App {
-			store: store.clone().into(),
+			store: Arc::clone(&store).into(),
 			read_slots: store_reads::slots(),
 			freshness: None,
 			credentials: Credentials::new(COLLECTOR, READER, None, false).unwrap(),

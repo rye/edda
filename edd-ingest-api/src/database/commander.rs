@@ -255,7 +255,7 @@ impl Config {
 			.idle_timeout(Some(Duration::from_secs(30)))
 			.after_connect(move |db, _| {
 				let expected = expected.clone();
-				let log = log.clone();
+				let log = Arc::clone(&log);
 				Box::pin(async move {
 					// The pool keeps this error to itself and tries again until its
 					// timeout, so a refusal would look like a busy pool.

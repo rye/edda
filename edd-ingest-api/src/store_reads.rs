@@ -14,9 +14,7 @@ where
 	T: Send + 'static,
 	F: FnOnce() -> Result<T, Failure> + Send + 'static,
 {
-	let permit = app
-		.read_slots
-		.clone()
+	let permit = Arc::clone(&app.read_slots)
 		.try_acquire_owned()
 		.map_err(|_busy| fail(FailureKind::Unavailable, "store_read_busy"))?;
 	let worker = tokio::task::spawn_blocking(move || {

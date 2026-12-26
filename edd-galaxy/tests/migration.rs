@@ -122,11 +122,9 @@ async fn a_reader_gets_the_map_tiles_and_nothing_else() -> Result<()> {
 	.fetch_all(&mut db)
 	.await?;
 	assert_eq!(readable, ["explorer_generation", "explorer_tile"]);
-	assert!(
-		raw_sql("SET ROLE \"galaxy reader\"; DELETE FROM edda_galaxy.explorer_tile")
-			.execute(&mut db)
-			.await
-			.is_err()
-	);
+	raw_sql("SET ROLE \"galaxy reader\"; DELETE FROM edda_galaxy.explorer_tile")
+		.execute(&mut db)
+		.await
+		.unwrap_err();
 	pg.stop().await
 }

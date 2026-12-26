@@ -349,7 +349,7 @@ mod tests {
 		assert_eq!(matched(&mixed, Severity::Warning), Some(3));
 		assert_eq!(matched(&mixed, Severity::Info), Some(7));
 		let ad_hoc = report("collecting", 0, 0, 4, 1);
-		assert!(judge(&ad_hoc, Severity::Warning, None).is_ok());
+		judge(&ad_hoc, Severity::Warning, None).unwrap();
 	}
 
 	#[test]
@@ -368,7 +368,7 @@ mod tests {
 		// Windows of the last day prove nothing once the collector has stopped.
 		let mut stopped = report("collecting", 0, 0, 0, 200);
 		stopped["collector"]["last_window_age_seconds"] = json!(1_800);
-		assert!(judge(&stopped, Severity::Warning, None).is_ok());
+		judge(&stopped, Severity::Warning, None).unwrap();
 		stopped["collector"]["last_window_age_seconds"] = json!(1_801);
 		assert!(judge(&stopped, Severity::Warning, None).is_err());
 		// Neither does a rule the server refused to evaluate.

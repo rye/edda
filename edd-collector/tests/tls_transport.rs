@@ -67,7 +67,7 @@ async fn collector_additional_ca_is_explicit_and_preserves_tls_name_checks_and_r
 	let calls = Arc::new(AtomicUsize::new(0));
 	let app = Router::new()
 		.route("/v1/collector/events", post(receive))
-		.with_state(calls.clone());
+		.with_state(Arc::clone(&calls));
 	let (stop, shutdown) = watch::channel(false);
 	let tls = edd_http::TlsConfig::load(&certs.cert, &certs.key, Duration::from_secs(1))?;
 	let server = tokio::spawn(edd_http::serve_transport(

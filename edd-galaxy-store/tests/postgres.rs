@@ -783,7 +783,7 @@ fn each_kind() -> Vec<(&'static str, Value, Option<i64>, bool)> {
 			true,
 		),
 		("scanbarycentre/1", json!({"BodyID": 1}), None, true),
-		("fssbodysignals/1", body.clone(), None, true),
+		("fssbodysignals/1", body, None, true),
 		("fssdiscoveryscan/1", json!({"BodyCount": 2}), None, true),
 		("fssallbodiesfound/1", json!({"Count": 2}), None, true),
 		("navbeaconscan/1", json!({"NumBodies": 2}), None, true),
@@ -1231,7 +1231,7 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 	let full = Disk::find(&mut db, u64::MAX).await?;
 	assert!(full.is_some());
 	let refused = load(&database.options(), &dump(&lines)[..], 1, 1, full.as_ref()).await;
-	assert!(refused.is_err());
+	refused.unwrap_err();
 	// The first run ends early, after two whole batches.
 	let first = load(&database.options(), &dump(&lines)[..], 2, 1, None).await;
 	assert_eq!(first?.systems, 12_000);
@@ -1273,11 +1273,9 @@ async fn a_load_goes_on_where_it_stopped() -> Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	assert_eq!(counts, (12_000, 12_000));
-	assert!(
-		load(&database.options(), &b""[..], 1, 1, None)
-			.await
-			.is_err()
-	);
+	load(&database.options(), &b""[..], 1, 1, None)
+		.await
+		.unwrap_err();
 
 	// What was loaded is what merging gives.
 	let (_other, mut merged, mut writer) = store(&pg).await?;
@@ -1487,7 +1485,7 @@ async fn a_plain_owner_can_finish_a_load() -> Result<()> {
 	let loaded = load(&options, &dump(&stars(100)?)[..], 2, 1, None).await?;
 	assert_eq!((loaded.batches, loaded.rejected), (1, 0));
 	// It may not know where the server has its data.
-	assert!(Disk::find(&mut db, 0).await.is_err());
+	Disk::find(&mut db, 0).await.unwrap_err();
 	let volume = Disk::new(pg.data_dir(), 0);
 	finish_load(&mut db, 1, Some(&volume)).await?;
 	assert!(is_ready(&mut db).await?);

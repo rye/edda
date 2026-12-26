@@ -18,8 +18,7 @@ use rmcp::{
 	tool, tool_handler, tool_router,
 };
 use serde_json::Value;
-use std::fmt::Write as _;
-use std::time::Duration;
+use std::{fmt::Write as _, sync::Arc, time::Duration};
 pub(crate) fn json_result(result: Result<Value>) -> Result<CallToolResult, McpError> {
 	match result {
 		Ok(value) => {
@@ -277,9 +276,7 @@ impl Bridge {
 				edd_journal_protocol::valid_companion_name(&args.name),
 				"invalid game filename"
 			);
-			let _permit = self
-				.slots
-				.clone()
+			let _permit = Arc::clone(&self.slots)
 				.try_acquire_owned()
 				.context("too many concurrent bridge calls")?;
 			let path = if let Some(id) = &args.snapshot_id {
@@ -429,9 +426,7 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
-			let _permit = self
-				.slots
-				.clone()
+			let _permit = Arc::clone(&self.slots)
 				.try_acquire_owned()
 				.context("too many concurrent bridge calls")?;
 			self.catalog
@@ -459,9 +454,7 @@ impl Bridge {
 		ctx: RequestContext<RoleServer>,
 	) -> Result<CallToolResult, McpError> {
 		let operation = async {
-			let _permit = self
-				.slots
-				.clone()
+			let _permit = Arc::clone(&self.slots)
 				.try_acquire_owned()
 				.context("too many concurrent bridge calls")?;
 			self.catalog
@@ -496,9 +489,7 @@ impl Bridge {
 					"invalid demand receipt UUID"
 				);
 			}
-			let _permit = self
-				.slots
-				.clone()
+			let _permit = Arc::clone(&self.slots)
 				.try_acquire_owned()
 				.context("too many concurrent bridge calls")?;
 			let coverage = tokio::time::timeout_at(
@@ -538,7 +529,7 @@ impl Bridge {
 	) -> Result<CallToolResult, McpError> {
 		// The permit covers center lookup, SQL and post-query admission together.
 		// Fast SQL must not permit an unbounded pile of slow HTTP demand calls.
-		let Ok(_permit) = self.slots.clone().try_acquire_owned() else {
+		let Ok(_permit) = Arc::clone(&self.slots).try_acquire_owned() else {
 			return json_result(Err(anyhow::anyhow!("too many concurrent bridge calls")));
 		};
 		let operation = self.search(&args);

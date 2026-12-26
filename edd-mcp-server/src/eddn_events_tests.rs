@@ -228,7 +228,7 @@ fn unknown_position_unconfigured_feed_busy_and_unavailable_are_distinct() {
 	// Unknown codes are not relayed.
 	let other = http_state(unavailable, Some(&body("private detail"))).unwrap();
 	assert_eq!(other["code"], "http_503");
-	assert!(http_state(StatusCode::UNAUTHORIZED, None).is_err());
+	http_state(StatusCode::UNAUTHORIZED, None).unwrap_err();
 }
 
 #[test]
@@ -241,13 +241,13 @@ fn a_cursor_must_name_its_source_and_bounds_are_checked_locally() {
 		route_path(args(Some("18446744073709551615"), Some(SOURCE))).unwrap(),
 		format!("/v1/dashboard/eddn?scope=nearby&source={SOURCE}&after=18446744073709551615")
 	);
-	assert!(route_path(args(Some("5"), None)).is_err());
-	assert!(route_path(args(Some("-5"), Some(SOURCE))).is_err());
-	assert!(route_path(args(None, Some("../x"))).is_err());
+	route_path(args(Some("5"), None)).unwrap_err();
+	route_path(args(Some("-5"), Some(SOURCE))).unwrap_err();
+	route_path(args(None, Some("../x"))).unwrap_err();
 	for radius in [0.5, 501.0, f64::NAN] {
 		let mut bad = args(None, None);
 		bad.radius_ly = Some(radius);
-		assert!(route_path(bad).is_err());
+		route_path(bad).unwrap_err();
 	}
 	let mut all = args(None, None);
 	all.scope = Scope::All;

@@ -855,7 +855,7 @@ mod tests {
 		let environment = parse(&[], Some("environment.toml")).unwrap();
 		assert_eq!(environment.server, "env");
 		assert_eq!(environment.token_file, root.join("env.token"));
-		assert!(parse(&[], Some("missing.toml")).is_err());
+		parse(&[], Some("missing.toml")).unwrap_err();
 		assert_eq!(parse(&[], None).unwrap().server, "shared");
 		assert_eq!(
 			parse(

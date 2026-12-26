@@ -153,7 +153,7 @@ fn a_body_must_belong_to_its_system() {
 	let mut planet = planet(json!({}));
 	planet["id64"] = json!(ADDRESS + (3_u64 << 55));
 	let system = json!({"id64": ADDRESS, "date": "2026-01-02T03:04:05Z", "bodies": [planet]});
-	assert!(read(system.to_string().as_bytes()).is_err());
+	read(system.to_string().as_bytes()).unwrap_err();
 }
 
 #[test]

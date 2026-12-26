@@ -711,7 +711,7 @@ mod tests {
 		);
 		let mut none = ring_filter(None, vec![]);
 		none.signals.clear();
-		assert!(none.ring_rank().is_err());
+		none.ring_rank().unwrap_err();
 	}
 
 	#[test]

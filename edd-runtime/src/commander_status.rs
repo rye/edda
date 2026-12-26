@@ -118,12 +118,12 @@ mod tests {
 	fn an_unreported_change_passes_only_before_its_migration() {
 		let old = status(&json!({})).unwrap();
 		assert!(!pending(old.physical_rebind_pending, false).unwrap());
-		assert!(pending(old.physical_rebind_pending, true).is_err());
+		pending(old.physical_rebind_pending, true).unwrap_err();
 		let new = json!({"physical_rebind_pending": true, "authority_upgrade_pending": false});
 		let new = status(&new).unwrap();
 		assert!(pending(new.physical_rebind_pending, true).unwrap());
 		assert!(!pending(new.authority_upgrade_pending, true).unwrap());
-		assert!(status(&json!({"physical_rebind_pending": "true"})).is_err());
+		status(&json!({"physical_rebind_pending": "true"})).unwrap_err();
 	}
 
 	#[test]

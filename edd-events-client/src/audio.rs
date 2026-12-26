@@ -279,7 +279,7 @@ impl Audio {
 			ledger.attempted.pop_front();
 		}
 		let shared = Arc::new(Shared::default());
-		let worker = shared.clone();
+		let worker = Arc::clone(&shared);
 		let activation = super::now();
 		let thread = std::thread::Builder::new()
 			.name("edd-events-audio".into())
@@ -549,7 +549,7 @@ mod tests {
 		let shared = Shared::default();
 		let cancelled = Arc::new(AtomicBool::new(false));
 		let mut job = FakeJob {
-			cancelled: cancelled.clone(),
+			cancelled: Arc::clone(&cancelled),
 		};
 		drive(&mut job, &shared, &item(), Duration::from_secs(1)).unwrap();
 		assert!(cancelled.load(Ordering::SeqCst));

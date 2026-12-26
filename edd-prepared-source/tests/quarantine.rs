@@ -49,12 +49,12 @@ fn partial_dispositions_verify_exact_bytes_and_taint_all_source_scopes() -> Resu
 	let mut bytes = fs::read(t.0.join("quarantine.jsonl"))?;
 	bytes.push(b' ');
 	fs::write(t.0.join("quarantine.jsonl"), &bytes)?;
-	assert!(PreparedSource::inspect(&t.0).is_err());
+	PreparedSource::inspect(&t.0).unwrap_err();
 	let mut m = manifest(&t)?;
 	m["quarantine"]["bytes"] = json!(bytes.len());
 	m["quarantine"]["sha256"] = json!(sha256_hex(&bytes));
 	fs::write(t.0.join("manifest.json"), serde_json::to_vec(&m)?)?;
-	assert!(PreparedSource::inspect(&t.0).is_err());
+	PreparedSource::inspect(&t.0).unwrap_err();
 	assert_ne!(before, "");
 	Ok(())
 }
@@ -86,7 +86,7 @@ fn diagnostics_are_closed_redacted_and_summary_limits_are_not_bypassable() -> Re
 	] {
 		let mut altered = manifest(&t)?;
 		altered[key] = json!(!altered[key].as_bool().unwrap());
-		assert!(manifest_quarantine(&altered).is_err());
+		manifest_quarantine(&altered).unwrap_err();
 	}
 	Ok(())
 }

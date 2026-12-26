@@ -181,7 +181,7 @@ impl App {
 					"journal_index_scope_changed",
 				));
 			}
-			let journal = sql.journal.clone();
+			let journal = Arc::clone(&sql.journal);
 			return store_reads::offload(self, move || {
 				let journal = journal.lock().map_err(|_poisoned| {
 					fail(FailureKind::Unavailable, "journal_index_unavailable")

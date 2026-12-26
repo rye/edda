@@ -442,7 +442,7 @@ mod tests {
 		};
 		let mut writer = Worker::open(d.path(), "scope".into(), 0, policy)?;
 		let publications = Arc::new(AtomicU64::new(0));
-		let counted = publications.clone();
+		let counted = Arc::clone(&publications);
 		edd_galaxy::write_timing::observe_blocking(
 			Box::new(move |sample| {
 				if let Some((Phase::Checkpoint, ..)) = sample {
@@ -602,7 +602,7 @@ mod tests {
 	/// first `refusals` times.
 	fn refused(root: &Path, failing: Step, refusals: u64) -> Result<(Worker, Arc<AtomicU64>)> {
 		let calls = Arc::new(AtomicU64::new(0));
-		let counted = calls.clone();
+		let counted = Arc::clone(&calls);
 		let mut writer =
 			Worker::open(root, "scope".into(), 0, LEGACY)?.with_gate(Gate::new(move |step| {
 				if step == failing && counted.fetch_add(1, Relaxed) < refusals {

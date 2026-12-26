@@ -335,7 +335,7 @@ mod tests {
 			"api:/spool"
 		);
 		// The requested source is kept while live, even when another is newer.
-		let both = [other.clone(), remote.clone()];
+		let both = [other.clone(), remote];
 		assert_eq!(chosen(None, &both, None), "other:/elsewhere");
 		assert_eq!(chosen(None, &both, Some(&remote_id)), "worker:/spool");
 		assert_eq!(

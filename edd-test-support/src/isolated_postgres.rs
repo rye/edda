@@ -694,7 +694,7 @@ mod footprint_tests {
 			2 * b"fixture allocation".len() as u64
 		);
 		symlink(&file, root.join("unexpected-link"))?;
-		assert!(bounded_tree_bytes(&root, true).is_err());
+		bounded_tree_bytes(&root, true).unwrap_err();
 		Ok(())
 	}
 
@@ -716,7 +716,7 @@ mod footprint_tests {
 		// Mimic PostgreSQL's temporary files and directories that are renamed
 		// or removed while a sample lists them.
 		let churn = {
-			let (root, stop) = (root.clone(), stop.clone());
+			let (root, stop) = (root.clone(), std::sync::Arc::clone(&stop));
 			std::thread::spawn(move || -> std::io::Result<()> {
 				while !stop.load(std::sync::atomic::Ordering::Relaxed) {
 					for n in 0..16 {

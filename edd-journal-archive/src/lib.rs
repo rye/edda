@@ -234,12 +234,12 @@ mod tests {
 	#[test]
 	fn bounded_codec_preserves_extension_policy_and_refuses_excess_records() -> Result<()> {
 		let mut value = serde_json::json!({"archive_version":1,"records":[],"extension":true});
-		assert!(decode_batch(&serde_json::to_vec(&value)?, DecodeMode::Compatible).is_ok());
-		assert!(decode_batch(&serde_json::to_vec(&value)?, DecodeMode::Strict).is_err());
+		decode_batch(&serde_json::to_vec(&value)?, DecodeMode::Compatible).unwrap();
+		decode_batch(&serde_json::to_vec(&value)?, DecodeMode::Strict).unwrap_err();
 		value.as_object_mut().unwrap().remove("extension");
 		value["records"] = serde_json::to_value(vec![stored(); MAX_BATCH_RECORDS + 1])?;
-		assert!(decode_batch(&serde_json::to_vec(&value)?, DecodeMode::Compatible).is_err());
-		assert!(read_bytes(&mut &b"12345"[..], 4).is_err());
+		decode_batch(&serde_json::to_vec(&value)?, DecodeMode::Compatible).unwrap_err();
+		read_bytes(&mut &b"12345"[..], 4).unwrap_err();
 		assert_eq!(read_bytes(&mut &b"1234"[..], 4)?, b"1234");
 		Ok(())
 	}

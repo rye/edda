@@ -252,7 +252,7 @@ impl State {
 			types: types.into_iter().collect(),
 			events: sender,
 			snapshots,
-			dropped: dropped.clone(),
+			dropped: Arc::clone(&dropped),
 		};
 		let subscription = Subscription {
 			ready: Some(StreamMessage::Ready {
@@ -283,12 +283,12 @@ impl State {
 		.map(|encoded| encoded.len())
 		.filter(|&bytes| bytes <= MAX_FRAME_BYTES - 1024);
 		let event = Arc::new(event);
-		self.recent.record(event.clone(), bytes);
+		self.recent.record(Arc::clone(&event), bytes);
 		for subscriber in &self.subscribers {
 			if !subscriber.types.is_empty() && !subscriber.types.contains(&event.kind) {
 				continue;
 			}
-			if bytes.is_none() || subscriber.events.try_send(event.clone()).is_err() {
+			if bytes.is_none() || subscriber.events.try_send(Arc::clone(&event)).is_err() {
 				subscriber.dropped.fetch_add(1, Ordering::Relaxed);
 			}
 		}
@@ -410,13 +410,13 @@ mod tests {
 	#[test]
 	fn subscriptions_are_bounded_and_bad_filters_fail() {
 		let hub = Hub::new(0);
-		assert!(hub.subscribe(vec!["bad,name".into()], 1).is_err());
+		hub.subscribe(vec!["bad,name".into()], 1).unwrap_err();
 		let subscriptions = (0..MAX_SUBSCRIBERS)
 			.map(|_| hub.subscribe(vec![], 1).unwrap())
 			.collect::<Vec<_>>();
-		assert!(hub.subscribe(vec![], 1).is_err());
+		hub.subscribe(vec![], 1).unwrap_err();
 		drop(subscriptions);
-		assert!(hub.subscribe(vec![], 1).is_ok());
+		hub.subscribe(vec![], 1).unwrap();
 	}
 
 	#[tokio::test]

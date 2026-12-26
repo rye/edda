@@ -341,7 +341,7 @@ mod tests {
 		})?;
 		assert!(capture.insert().unwrap_err().contains("locked"));
 		let watched = tokio::time::timeout(CHECK_INTERVAL * 2, connections.watch()).await;
-		assert!(watched.is_err());
+		watched.unwrap_err();
 		insert(&mut capture)
 	}
 

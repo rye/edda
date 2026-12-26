@@ -142,9 +142,9 @@ async fn wait_worker<T>(
 }
 struct Hasher<'a>(&'a mut Sha256);
 impl Write for Hasher<'_> {
-	fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-		self.0.update(b);
-		Ok(b.len())
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		self.0.update(buf);
+		Ok(buf.len())
 	}
 	fn flush(&mut self) -> std::io::Result<()> {
 		Ok(())
@@ -157,7 +157,7 @@ fn produce(
 	artifact: &str,
 	sender: &mpsc::Sender<Record>,
 ) -> Result<bool> {
-	let mut verified = witness.reader(guard.clone());
+	let mut verified = witness.reader(Arc::clone(guard));
 	let mut buffered = BufReader::with_capacity(65536, &mut verified);
 	let gzip = buffered.fill_buf()?.starts_with(&[0x1f, 0x8b]);
 	let decoded: Box<dyn Read + '_> = if gzip {
@@ -210,13 +210,13 @@ struct Limited {
 	exceeded: bool,
 }
 impl Write for Limited {
-	fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-		if self.bytes.len() + bytes.len() > self.limit {
+	fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+		if self.bytes.len() + buf.len() > self.limit {
 			self.exceeded = true;
 			return Err(std::io::Error::other("bounded record output exceeded"));
 		}
-		self.bytes.extend_from_slice(bytes);
-		Ok(bytes.len())
+		self.bytes.extend_from_slice(buf);
+		Ok(buf.len())
 	}
 	fn flush(&mut self) -> std::io::Result<()> {
 		Ok(())
@@ -476,7 +476,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	let mut stage = Staging::create(guard.staging_target().into())?;
 	// Drops before the staging owner, so cancelled async work terminalizes every
 	// cloned producer guard before cleaning only its unpublished temporary tree.
-	let cancellation = CancelOnDrop(guard.clone());
+	let cancellation = CancelOnDrop(Arc::clone(&guard));
 	if let Some(parent) = guard.source_target().parent() {
 		fs::create_dir_all(parent)?;
 	}
@@ -516,7 +516,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 	);
 	let operation = async {
 		let witness_path = stage.path.join("byte-witness.bin");
-		let input_guard = guard.clone();
+		let input_guard = Arc::clone(&guard);
 		let expected = artifact.clone();
 		let worker = tokio::task::spawn_blocking(move || {
 			witness::build(
@@ -531,7 +531,7 @@ async fn execute(db: &mut PgConnection, args: ScanArgs) -> Result<Value> {
 		let source_bytes = witness.bytes;
 		let witness_bytes = source_bytes.div_ceil(witness::BLOCK as u64) * 32;
 		let (sender, receiver) = mpsc::channel(1);
-		let source_guard = guard.clone();
+		let source_guard = Arc::clone(&guard);
 		let source_limits = run.plan.limits.clone();
 		let source_artifact = artifact.clone();
 		let producer = tokio::task::spawn_blocking(move || {

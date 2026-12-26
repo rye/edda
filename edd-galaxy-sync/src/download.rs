@@ -1033,7 +1033,7 @@ mod tests {
 		// Receipt avoids a second request, and catches corruption.
 		assert_eq!(fetch_fixture(d.path(), &a).await?, p);
 		fs::write(&p, b"abcdeg")?;
-		assert!(fetch_fixture(d.path(), &a).await.is_err());
+		fetch_fixture(d.path(), &a).await.unwrap_err();
 		Ok(())
 	}
 	#[tokio::test]
@@ -1081,7 +1081,7 @@ mod tests {
 		let p = d.path().join("artifacts").join(format!("{}.part", a.id()));
 		fs::write(&p, b"abc")?;
 		atomic(&p.with_extension("part.synced"), &3u64)?;
-		assert!(fetch_fixture(d.path(), &a).await.is_err());
+		fetch_fixture(d.path(), &a).await.unwrap_err();
 		t.join().unwrap();
 		assert_eq!(fs::read(p)?, b"abc");
 		Ok(())
@@ -1092,7 +1092,7 @@ mod tests {
 		let a = artifact(url);
 		let d = tempfile::tempdir()?;
 		fs::create_dir(d.path().join("artifacts"))?;
-		assert!(fetch_fixture(d.path(), &a).await.is_err());
+		fetch_fixture(d.path(), &a).await.unwrap_err();
 		t.join().unwrap();
 		assert!(
 			!d.path()
@@ -1113,7 +1113,7 @@ mod tests {
 			.join(format!("{}.artifact", a.id()));
 		fs::write(&p, b"abcdef")?;
 		assert_eq!(fetch_fixture(d.path(), &a).await?, p);
-		assert!(verified(d.path(), &a, false).is_ok());
+		verified(d.path(), &a, false).unwrap();
 		Ok(())
 	}
 }
@@ -1174,7 +1174,7 @@ mod adoption_tests {
 			coverage_start: "2026-10-30T00:00:00Z".parse()?,
 			coverage_end: "2026-10-31T00:00:00Z".parse()?,
 		};
-		assert!(adopt(d.path(), &a, &source).is_err());
+		adopt(d.path(), &a, &source).unwrap_err();
 		a.sha256 = Some(edd_eddn::storage::hash(&source)?);
 		let p = adopt(d.path(), &a, &source)?;
 		verified(d.path(), &a, false)?;

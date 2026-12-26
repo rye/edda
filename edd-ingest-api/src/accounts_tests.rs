@@ -203,7 +203,7 @@ async fn streams_end_with_their_session() -> Result<()> {
 	for path in ["/v1/dashboard/events", "/v1/dashboard/announcements"] {
 		let socket = format!("{path}/ws");
 		for refused in [&[][..], &signed_in[..1], &signed_in[1..]] {
-			assert!(setup.fixture.connect(&socket, refused).await.is_err());
+			setup.fixture.connect(&socket, refused).await.unwrap_err();
 		}
 		let mut socket = setup.fixture.connect(&socket, &signed_in).await?;
 		socket.next().await.context("the first frame")??;
@@ -235,12 +235,10 @@ async fn streams_end_with_their_session() -> Result<()> {
 	})
 	.await
 	.context("a stream outlived its session")?;
-	assert!(
-		setup
-			.fixture
-			.connect("/v1/dashboard/events/ws", &signed_in)
-			.await
-			.is_err()
-	);
+	setup
+		.fixture
+		.connect("/v1/dashboard/events/ws", &signed_in)
+		.await
+		.unwrap_err();
 	Ok(())
 }

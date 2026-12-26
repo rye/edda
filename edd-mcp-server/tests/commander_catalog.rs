@@ -527,7 +527,7 @@ async fn private_api_and_mcp_centers_preserve_source_age_scope_and_partial_publi
 	let base = format!("http://{}", listener.local_addr()?);
 	let app = Router::new()
 		.route("/v1/commander/context", get(fake_context))
-		.with_state(location.clone());
+		.with_state(Arc::clone(&location));
 	let _server = Server(tokio::spawn(async move {
 		let _ = axum::serve(listener, app).await;
 	}));

@@ -10,7 +10,7 @@ use reqwest::StatusCode;
 use rmcp::schemars;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// The route reads up to 1 MiB of input and serializes both message and
 /// envelope, plus up to 64 KiB of worker state, so a full page can exceed the
@@ -101,7 +101,7 @@ pub(crate) fn route_path(args: NearbyArgs) -> Result<String> {
 impl Bridge {
 	pub(crate) async fn read_eddn_inspector(&self, args: NearbyArgs) -> Result<Value> {
 		let path = route_path(args)?;
-		let Ok(_permit) = self.slots.clone().try_acquire_owned() else {
+		let Ok(_permit) = Arc::clone(&self.slots).try_acquire_owned() else {
 			return Ok(state("busy", "bridge_calls_busy"));
 		};
 		let response = self

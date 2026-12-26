@@ -113,12 +113,10 @@ async fn write_timing_postgres_migration_retention_and_missing_table() -> Result
 	assert_eq!((row.0, row.1, row.2, row.3, row.4), (1, 1, 10, 10, 10));
 	assert_eq!(row.5.len(), 32);
 	assert_eq!(row.5[4], 1);
-	assert!(
-		sqlx::query("UPDATE edda_galaxy.write_timing SET histogram=ARRAY[1]")
-			.execute(&mut db)
-			.await
-			.is_err()
-	);
+	sqlx::query("UPDATE edda_galaxy.write_timing SET histogram=ARRAY[1]")
+		.execute(&mut db)
+		.await
+		.unwrap_err();
 	sqlx::query(
 		"INSERT INTO edda_galaxy.write_timing
 		SELECT window_start - interval '8 days', window_end - interval '8 days',

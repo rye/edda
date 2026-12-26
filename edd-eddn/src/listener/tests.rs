@@ -7,7 +7,7 @@ use crate::{
 use flate2::{Compression, write::ZlibEncoder};
 use serde_json::json;
 use std::{
-	sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
+	sync::{Mutex, atomic::AtomicBool, mpsc},
 	time::{Instant, SystemTime},
 };
 use zeromq::{PubSocket, Socket, SocketRecv, SocketSend};
@@ -120,7 +120,7 @@ async fn shutdown_fixture(exit: Exit) -> Result<()> {
 			Queue::open_locked(lock, max, 0)
 		},
 		move |mut inbox| async move {
-			let _ = online.send(inbox.shared.clone());
+			let _ = online.send(Arc::clone(&inbox.shared));
 			start_reading.await?;
 			let at = chrono::Utc::now();
 			inbox.transition(at, None)?;
@@ -303,7 +303,7 @@ fn coalesced_reconnects_preserve_gap_start_and_last_attempt() -> Result<()> {
 	let dir = tempfile::tempdir()?;
 	let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 	let inbox = Inbox {
-		shared: shared.clone(),
+		shared: Arc::clone(&shared),
 		byte_limit: 1024,
 		record_bound: 64,
 	};
@@ -335,7 +335,7 @@ fn coalesced_reconnects_preserve_gap_start_and_last_attempt() -> Result<()> {
 fn counts_frame_received_after_input_closes() -> Result<()> {
 	let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 	let mut inbox = Inbox {
-		shared: shared.clone(),
+		shared: Arc::clone(&shared),
 		byte_limit: 1024,
 		record_bound: 64,
 	};
@@ -483,7 +483,7 @@ fn sink_panic_accounts_for_pending_and_queued_frames() -> Result<()> {
 	let status = CaptureStatus::default();
 	let (shared, incoming) = Shared::with_status(status.clone());
 	let mut inbox = Inbox {
-		shared: shared.clone(),
+		shared: Arc::clone(&shared),
 		byte_limit: 1024 * 1024,
 		record_bound: 1024,
 	};
@@ -532,7 +532,7 @@ fn test_schemas_are_discarded_without_a_loss() -> Result<()> {
 	let status = CaptureStatus::default();
 	let (shared, incoming) = Shared::with_status(status.clone());
 	let mut inbox = Inbox {
-		shared: shared.clone(),
+		shared: Arc::clone(&shared),
 		byte_limit: 1024 * 1024,
 		record_bound: 1024,
 	};
@@ -555,7 +555,7 @@ fn test_schemas_are_discarded_without_a_loss() -> Result<()> {
 	shared.close(None);
 	let stored = Arc::new(Mutex::new(Vec::new()));
 	Processor::new(dir.path(), "synthetic", 0, 1024, 1024 * 1024).run(
-		Schemas(stored.clone()),
+		Schemas(Arc::clone(&stored)),
 		incoming,
 		&shared,
 	)?;
@@ -632,12 +632,12 @@ async fn pub_burst_is_durable_and_ordered() -> Result<()> {
 	let (mut pub_socket, mut sub_socket) = connected_pair().await?;
 	let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 	let mut inbox = Inbox {
-		shared: shared.clone(),
+		shared: Arc::clone(&shared),
 		byte_limit: 8 * 1024 * 1024,
 		record_bound: 1024,
 	};
 	inbox.transition(chrono::Utc::now(), None)?;
-	let worker_shared = shared.clone();
+	let worker_shared = Arc::clone(&shared);
 	let path = root.to_owned();
 	let worker = tokio::task::spawn_blocking(move || {
 		let queue = Queue::open(&path, 1_000_000, 0)?;
@@ -692,7 +692,7 @@ async fn blocked_sqlite_sink_reports_receive_overflow() -> Result<()> {
 	let (shared, incoming) = Shared::with_status(CaptureStatus::default());
 	let byte_limit = 1024;
 	let mut inbox = Inbox {
-		shared: shared.clone(),
+		shared: Arc::clone(&shared),
 		byte_limit,
 		record_bound: 512,
 	};
@@ -700,7 +700,7 @@ async fn blocked_sqlite_sink_reports_receive_overflow() -> Result<()> {
 	let received_at = SystemTime::UNIX_EPOCH + Duration::from_secs(123);
 	inbox.enqueue(wire(1)?.into(), received_at, Instant::now())?;
 	let path = root.to_owned();
-	let worker_shared = shared.clone();
+	let worker_shared = Arc::clone(&shared);
 	let worker = tokio::task::spawn_blocking(move || {
 		Processor::new(&path, "loopback", 0, 1024, byte_limit).run(queue, incoming, &worker_shared)
 	});

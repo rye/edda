@@ -62,7 +62,7 @@ async fn migrate_prepares_a_database_and_status_reports_it() -> Result<()> {
 	run(&[&guarded[..], &budget].concat())?;
 	let before = store(&run(&["status"])?).context("status")?;
 	assert_eq!(before, json!({"galaxy": {"ready": false, "tables": null}}));
-	assert!(run(&[&guarded[..], &["worker", "--once"]].concat()).is_err());
+	run(&[&guarded[..], &["worker", "--once"]].concat()).unwrap_err();
 	run(&["migrate"])?;
 	let mut db = database.connect().await?;
 

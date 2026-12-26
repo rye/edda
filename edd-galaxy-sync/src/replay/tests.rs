@@ -554,7 +554,7 @@ async fn a_database_that_refuses_everything_leaves_recorded_outcomes_alone() -> 
 	let error = format!("{error:#}");
 	assert!(error.contains("continue with --from 4:"), "{error}");
 	let again = replay(&fixture, &["--apply", "--from", "4"]).await;
-	assert!(again.is_err());
+	again.unwrap_err();
 	let after = held(&root)?;
 	for (sequence, outcome) in &after {
 		assert_eq!(outcome == &before[sequence], *sequence > 3, "{sequence}");

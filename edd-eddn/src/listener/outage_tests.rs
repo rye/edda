@@ -226,7 +226,7 @@ async fn a_refused_volume_delays_messages_without_losing_or_repeating_them() -> 
 		fixture
 			.run(
 				move |mut inbox| async move {
-					let counters = inbox.shared.stats.clone();
+					let counters = Arc::clone(&inbox.shared.stats);
 					inbox.transition(chrono::Utc::now(), None)?;
 					enqueue(&mut inbox, 1..=20)?;
 					faults.wait(refused, 2).await?;
@@ -366,7 +366,7 @@ async fn capture_gives_up_when_the_buffer_is_nearly_full() -> Result<()> {
 	let error = fixture
 		.run(
 			move |mut inbox| async move {
-				let stats = inbox.shared.stats.clone();
+				let stats = Arc::clone(&inbox.shared.stats);
 				enqueue(&mut inbox, 1..=1)?;
 				faults.wait(Step::Begin, 3).await?;
 				let mut count = 1;
@@ -655,7 +655,7 @@ async fn shutdown_ends_a_refused_start() -> Result<()> {
 		.await?;
 	let fixture = Fixture::new()?;
 	let attempts = Arc::new(AtomicUsize::new(0));
-	let seen = attempts.clone();
+	let seen = Arc::clone(&attempts);
 	let mut signaled = false;
 	fixture
 		.run_with(
@@ -843,7 +843,7 @@ mod executable {
 		let faults = fixture.faults.clone();
 		let spool = fixture.root().to_owned();
 		let started = Arc::new(Mutex::new(None));
-		let start = started.clone();
+		let start = Arc::clone(&started);
 		let error = fixture
 			.run(
 				move |mut inbox| async move {
@@ -856,7 +856,7 @@ mod executable {
 					};
 					other.execute_batch("BEGIN IMMEDIATE")?;
 					enqueue(&mut inbox, 11..=20)?;
-					let status = CaptureStatus(inbox.shared.stats.clone());
+					let status = CaptureStatus(Arc::clone(&inbox.shared.stats));
 					until(|| Ok(status.snapshot().storage_retrying_since.is_some())).await?;
 					faults.refuse(Step::Commit, refusals);
 					*start.lock().unwrap() = Some(Instant::now());

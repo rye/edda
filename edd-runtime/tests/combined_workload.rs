@@ -253,7 +253,7 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	// Bounded writer future is polled alongside search/sampling, so cancellation
 	// cannot leave a detached task touching a dropped fixture.
 	let appended = Arc::new(Mutex::new(Vec::<(u64, Instant)>::new()));
-	let writer_observations = appended.clone();
+	let writer_observations = Arc::clone(&appended);
 	let writer = async {
 		for batch in 0..BATCHES {
 			let mut file = OpenOptions::new().append(true).open(&journal)?;

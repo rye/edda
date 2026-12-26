@@ -33,7 +33,7 @@ fn checkpoint_roundtrip_preserves_unsigned_counts_and_escaped_nul_and_rejects_co
 	let hash = format!("{:x}", Sha256::digest(&bytes));
 	let decoded = Checkpoint::decode(&bytes, &hash, &bounds())?;
 	ensure!(decoded.materials().count(Raw, "opaque\u{0}key") == Some(u64::MAX));
-	let mut corrupt = bytes.clone();
+	let mut corrupt = bytes;
 	corrupt[0] ^= 1;
 	ensure!(Checkpoint::decode(&corrupt, &hash, &bounds()).is_err());
 	let mut impossible = serde_json::to_value(&checkpoint)?;

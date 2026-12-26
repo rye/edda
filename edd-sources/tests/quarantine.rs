@@ -39,15 +39,13 @@ fn semantic_complete_records_are_counted_and_quarantined_without_raw_diagnostics
 	assert_eq!(error.record_sha256, Some(SourceDigest::of(bad.as_bytes())));
 	assert_eq!(error.record_digest_scope, Some(DigestScope::CompleteRecord));
 	assert!(!format!("{error} {error:?}").contains("PRIVATE"));
-	assert!(
-		stream_spansh_checked(
-			&mut Cursor::new(raw.as_bytes()),
-			4096,
-			&ArtifactContext::default(),
-			|_| Ok::<_, ()>(())
-		)
-		.is_err()
-	);
+	stream_spansh_checked(
+		&mut Cursor::new(raw.as_bytes()),
+		4096,
+		&ArtifactContext::default(),
+		|_| Ok::<_, ()>(()),
+	)
+	.unwrap_err();
 }
 #[test]
 fn duplicate_keys_require_independent_full_json_grammar_before_recovery() {
@@ -66,19 +64,17 @@ fn duplicate_keys_require_independent_full_json_grammar_before_recovery() {
 	assert_eq!(dispositions, [true, false]);
 	assert_eq!(report.quarantined, 1);
 	let mut called = 0;
-	assert!(
-		stream_spansh_quarantined(
-			&mut Cursor::new(br#"[{"name":"bad","id64":-1,"id64":2,"broken":},{"name":"never"}]"#),
-			4096,
-			&ArtifactContext::default(),
-			limits(),
-			|_| {
-				called += 1;
-				Ok::<_, ()>(())
-			}
-		)
-		.is_err()
-	);
+	stream_spansh_quarantined(
+		&mut Cursor::new(br#"[{"name":"bad","id64":-1,"id64":2,"broken":},{"name":"never"}]"#),
+		4096,
+		&ArtifactContext::default(),
+		limits(),
+		|_| {
+			called += 1;
+			Ok::<_, ()>(())
+		},
+	)
+	.unwrap_err();
 	assert_eq!(called, 0);
 }
 #[test]
@@ -90,16 +86,14 @@ fn corrupted_or_truncated_framing_and_record_bounds_never_certify_eof() {
 		br#"[{"name":false},{"name":"mismatched"}]{}"#,
 		br#"[{"name":false},{"name":} ]"#,
 	] {
-		assert!(
-			stream_spansh_quarantined(
-				&mut Cursor::new(raw),
-				4096,
-				&ArtifactContext::default(),
-				limits(),
-				|_| Ok::<_, ()>(())
-			)
-			.is_err()
-		);
+		stream_spansh_quarantined(
+			&mut Cursor::new(raw),
+			4096,
+			&ArtifactContext::default(),
+			limits(),
+			|_| Ok::<_, ()>(()),
+		)
+		.unwrap_err();
 	}
 	let error = stream_spansh_quarantined(
 		&mut Cursor::new(br#"[{"name":"over budget"}]"#),

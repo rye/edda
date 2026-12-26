@@ -136,8 +136,8 @@ mod tests {
 
 	#[test]
 	fn allows_https_and_explicit_development_http() {
-		assert!(server_url("https://example.test", false).is_ok());
-		assert!(server_url("http://192.0.2.1:8733", true).is_ok());
+		server_url("https://example.test", false).unwrap();
+		server_url("http://192.0.2.1:8733", true).unwrap();
 	}
 
 	#[test]

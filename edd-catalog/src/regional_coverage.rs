@@ -469,7 +469,7 @@ mod tests {
 		] {
 			assert!(invalid.validate().is_err());
 		}
-		assert!(sphere(-1.0, 0.0).validate().is_ok());
+		sphere(-1.0, 0.0).validate().unwrap();
 	}
 
 	#[test]

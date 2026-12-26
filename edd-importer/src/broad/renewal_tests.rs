@@ -67,7 +67,7 @@ async fn renewed(db: &mut PgConnection, id: Uuid) -> Result<()> {
 #[ignore = "owned isolated renewal timer remains active while initial blocking witness-style worker is pending"]
 async fn renewable_hash_worker_wait_services_real_lease() -> Result<()> {
 	let mut f = setup().await?;
-	let producer = f.guard.clone();
+	let producer = Arc::clone(&f.guard);
 	wait_worker(
 		&mut f.db,
 		&f.guard,
@@ -109,7 +109,7 @@ async fn renewable_parser_receiver_wait_services_real_lease() -> Result<()> {
 	};
 	let mut run = broad::begin(&mut f.db, &"a".repeat(64), 3, Some(&plan), None, &f.guard).await?;
 	let (sender, receiver) = mpsc::channel(1);
-	let producer = f.guard.clone();
+	let producer = Arc::clone(&f.guard);
 	let worker = tokio::task::spawn_blocking(move || {
 		bounded_wait(&producer)?;
 		drop(sender);
@@ -130,13 +130,13 @@ async fn renewable_parser_receiver_wait_services_real_lease() -> Result<()> {
 async fn renewable_async_cancellation_keeps_commitment_and_stops_producer() -> Result<()> {
 	let f = setup().await?;
 	let id = f.guard.id();
-	let guard = f.guard.clone();
+	let guard = Arc::clone(&f.guard);
 	let done = Arc::new(AtomicBool::new(false));
-	let finished = done.clone();
+	let finished = Arc::clone(&done);
 	let mut db = f.db;
 	let owner = tokio::spawn(async move {
-		let _cancellation = CancelOnDrop(guard.clone());
-		let producer = guard.clone();
+		let _cancellation = CancelOnDrop(Arc::clone(&guard));
+		let producer = Arc::clone(&guard);
 		let worker = tokio::task::spawn_blocking(move || {
 			let result = bounded_wait(&producer);
 			finished.store(true, Ordering::Release);

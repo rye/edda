@@ -54,7 +54,7 @@ async fn slow_store_reads_keep_tokio_live_and_capacity_owned_after_abort_and_tim
 	)?));
 	let (_sender, shutdown) = tokio::sync::watch::channel(false);
 	let app = App {
-		store: store.clone().into(),
+		store: Arc::clone(&store).into(),
 		read_slots: slots(),
 		freshness: None,
 		credentials: Credentials::new(
@@ -68,11 +68,11 @@ async fn slow_store_reads_keep_tokio_live_and_capacity_owned_after_abort_and_tim
 		hub: Hub::new(0),
 		shutdown,
 	};
-	let capacity = app.read_slots.clone();
+	let capacity = Arc::clone(&app.read_slots);
 	let routes = router(app);
 	let (held_sender, held) = tokio::sync::oneshot::channel();
 	let (release_sender, release) = std::sync::mpsc::channel();
-	let locked_store = store.clone();
+	let locked_store = Arc::clone(&store);
 	let blocker = tokio::task::spawn_blocking(move || {
 		let _lock = locked_store.lock().unwrap();
 		let _ = held_sender.send(());

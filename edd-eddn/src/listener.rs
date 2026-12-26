@@ -10,7 +10,11 @@ use handoff::{CloseInputOnPanic, Shared};
 use processor::Processor;
 use receiver::{Inbox, receive};
 use status::{Running, Stats};
-use std::{pin::Pin, sync::atomic::Ordering::Relaxed, time::Duration};
+use std::{
+	pin::Pin,
+	sync::{Arc, atomic::Ordering::Relaxed},
+	time::Duration,
+};
 use tokio::sync::oneshot;
 
 mod handoff;
@@ -178,14 +182,14 @@ where
 	let Some(capture_lock) = processor.acquire(&mut shutdown).await? else {
 		return Ok(());
 	};
-	let events = processor.events.clone();
+	let events = Arc::clone(&processor.events);
 	let writer_lock = capture_lock.clone();
 	status.0.begin_attempt();
 	let byte_limit = processor.byte_limit;
 	let record_bound = processor.bound;
 	let drain_limit = processor.drain_limit;
 	let (shared, incoming) = Shared::with_status(status);
-	let _close_input = CloseInputOnPanic(shared.clone());
+	let _close_input = CloseInputOnPanic(Arc::clone(&shared));
 	let (admit, admitted) = oneshot::channel();
 	let (ready, started) = oneshot::channel();
 	let mut budget = std::pin::pin!(budget(admit));
@@ -203,7 +207,7 @@ where
 		result = shutdown() => return Ok(result?),
 	}
 
-	let worker_shared = shared.clone();
+	let worker_shared = Arc::clone(&shared);
 	let mut worker = tokio::task::spawn_blocking(move || {
 		let Some(queue) = processor.start(&writer_lock, open_sink, &worker_shared)? else {
 			return Ok(());
@@ -217,7 +221,7 @@ where
 		let read = async {
 			started.await.context("capture processor failed to start")?;
 			receiver.spawn(receive(Inbox {
-				shared: shared.clone(),
+				shared: Arc::clone(&shared),
 				byte_limit,
 				record_bound,
 			}));

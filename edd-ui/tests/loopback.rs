@@ -119,7 +119,7 @@ async fn with_options(options: &[&str], api_has_accounts: bool) -> Fixture {
 		.route("/v1/account/sign-out", post(|body: Bytes| async { body }))
 		.route(
 			"/v1/account/session",
-			get(session).with_state(asked.clone()),
+			get(session).with_state(Arc::clone(&asked)),
 		);
 	tokio::spawn(async move { axum::serve(listener, routes).await });
 
@@ -334,5 +334,5 @@ async fn bridges_web_sockets_until_the_sender_is_dropped() {
 	let Fixture { stop, server, .. } = fixture;
 	drop(stop);
 	timeout(SOON, server).await.unwrap().unwrap().unwrap();
-	assert!(timeout(SOON, socket.read_u8()).await.unwrap().is_err());
+	timeout(SOON, socket.read_u8()).await.unwrap().unwrap_err();
 }

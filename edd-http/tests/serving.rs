@@ -102,9 +102,9 @@ async fn physical_slots_survive_inflight_requests_then_recover() -> Result<()> {
 	let app = Router::new().route(
 		"/",
 		get({
-			let gate = gate.clone();
+			let gate = Arc::clone(&gate);
 			move || {
-				let gate = gate.clone();
+				let gate = Arc::clone(&gate);
 				let started = started.clone();
 				async move {
 					started.send(()).await.unwrap();
@@ -180,9 +180,9 @@ async fn graceful_shutdown_drains_a_response_without_imposing_a_lifetime() -> Re
 	let app = Router::new().route(
 		"/",
 		get({
-			let gate = gate.clone();
+			let gate = Arc::clone(&gate);
 			move || {
-				let gate = gate.clone();
+				let gate = Arc::clone(&gate);
 				let started = started.clone();
 				async move {
 					started.send(()).await.unwrap();

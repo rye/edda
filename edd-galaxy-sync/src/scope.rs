@@ -115,7 +115,7 @@ mod tests {
 		let error = format!("{:#}", Scope::load(root.path()).unwrap_err());
 		assert!(error.contains("limited to a region"), "{error}");
 		std::fs::write(root.path().join(FILE), r#"{"all":false}"#)?;
-		assert!(Scope::load(root.path()).is_err());
+		Scope::load(root.path()).unwrap_err();
 		Ok(())
 	}
 

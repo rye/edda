@@ -102,12 +102,10 @@ impl TryFrom<FenceRow> for Committed {
 
 impl Backend {
 	pub(super) async fn committed(self: &Arc<Self>) -> std::result::Result<Committed, Failure> {
-		let permit = self
-			.reader_slots
-			.clone()
+		let permit = Arc::clone(&self.reader_slots)
 			.try_acquire_owned()
 			.map_err(|_busy| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
-		let backend = self.clone();
+		let backend = Arc::clone(self);
 		let work = tokio::spawn(async move {
 			let _permit = permit;
 			let mut db = backend
@@ -158,7 +156,7 @@ impl Backend {
 		let (jobs, receiver) = mpsc::channel(2);
 		let (started, ready) = oneshot::channel();
 		let available = Arc::new(AtomicBool::new(false));
-		let flag = available.clone();
+		let flag = Arc::clone(&available);
 		let handle = tokio::runtime::Handle::current();
 		tokio::task::spawn_blocking(move || {
 			handle.block_on(worker(
@@ -210,12 +208,10 @@ impl Backend {
 			.map_err(|error| unavailable("commander_receipt_unavailable", error))
 	}
 	pub(super) async fn context(self: &Arc<Self>) -> std::result::Result<RuntimeContext, Failure> {
-		let permit = self
-			.reader_slots
-			.clone()
+		let permit = Arc::clone(&self.reader_slots)
 			.try_acquire_owned()
 			.map_err(|_busy| fail(FailureKind::Unavailable, "commander_reader_busy"))?;
-		let backend = self.clone();
+		let backend = Arc::clone(self);
 		let work = tokio::spawn(async move {
 			let _permit = permit;
 			backend.context_query().await
@@ -237,12 +233,10 @@ impl Backend {
 			.ok_or_else(|| fail(FailureKind::Unavailable, "commander_checkpoint_missing"))
 	}
 	pub(super) async fn interest(self: &Arc<Self>) -> std::result::Result<CoarseInterest, Failure> {
-		let permit = self
-			.interest_slots
-			.clone()
+		let permit = Arc::clone(&self.interest_slots)
 			.try_acquire_owned()
 			.map_err(|_busy| fail(FailureKind::Unavailable, "commander_interest_busy"))?;
-		let backend = self.clone();
+		let backend = Arc::clone(self);
 		let work = tokio::spawn(async move {
 			let _permit = permit;
 			backend.interest_query().await
@@ -308,7 +302,7 @@ async fn worker(
 	available: Arc<AtomicBool>,
 	started: oneshot::Sender<Result<(Hub, SharedJournal)>>,
 ) {
-	let _guard = Availability(available.clone());
+	let _guard = Availability(Arc::clone(&available));
 	let initialize = async {
 		let mut db = pool.acquire().await?;
 		let archive = OnlineArchive::open(&mut db, &path, &authority).await?;
@@ -338,7 +332,7 @@ async fn worker(
 		}
 	};
 	available.store(true, Ordering::Release);
-	let _ = started.send(Ok((feed.hub.clone(), feed.journal.clone())));
+	let _ = started.send(Ok((feed.hub.clone(), Arc::clone(&feed.journal))));
 	let mut delay = Duration::ZERO;
 	let log = CauseLog::default();
 	loop {

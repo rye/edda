@@ -105,14 +105,14 @@ mod tests {
 	use super::{active_samples, idle_samples};
 	#[test]
 	fn transaction_probe_refuses_outer_transaction_or_backend_switch() {
-		assert!(idle_samples((1, "3/1"), (1, "3/2")).is_ok());
+		idle_samples((1, "3/1"), (1, "3/2")).unwrap();
 		assert!(idle_samples((1, "3/1"), (1, "3/1")).is_err());
 		assert!(idle_samples((1, "3/1"), (2, "4/2")).is_err());
 		assert!(idle_samples((1, ""), (1, "3/2")).is_err());
 	}
 	#[test]
 	fn active_probe_requires_matching_nonempty_backend_transaction_samples() {
-		assert!(active_samples((1, "3/1"), (1, "3/1")).is_ok());
+		active_samples((1, "3/1"), (1, "3/1")).unwrap();
 		assert!(active_samples((1, "3/1"), (1, "3/2")).is_err());
 		assert!(active_samples((1, "3/1"), (2, "3/1")).is_err());
 		assert!(active_samples((1, ""), (1, "")).is_err());

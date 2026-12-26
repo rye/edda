@@ -1,10 +1,23 @@
 //! Deduplicate by address before choosing spatial partitions. An update during
 //! a block walk can move the same address across a level-6 boundary.
 use super::{
-	AtomicBool, BTreeMap, Cells, Context, Digest, Duration, Encoded, Instant, LEAF_RECORD_BYTES,
-	NodeCounts, OpenOptions, Ordering, PARTITION_LEVEL, PARTITIONS, Path, Phase, Pyramid, Result,
-	Sha256, State, System, TileId, Write, check_space, dedupe, ensure, fs, partition_file,
-	read_records, read_summary, replace_scratch, save_state,
+	format::Cells,
+	nodes::NodeCounts,
+	state::{Phase, State, save_state},
+};
+use anyhow::{Context, Result, ensure};
+use edd_galaxy::{
+	explorer::{Encoded, LEAF_RECORD_BYTES, PARTITION_LEVEL, PARTITIONS, Pyramid, System, TileId},
+	storage_limit::check_space,
+};
+use sha2::{Digest, Sha256};
+use std::{
+	collections::BTreeMap,
+	fs::{self, OpenOptions},
+	io::Write,
+	path::{Path, PathBuf},
+	sync::atomic::{AtomicBool, Ordering},
+	time::{Duration, Instant},
 };
 
 /// Fibonacci hashing, using the high byte to spread nearby addresses.
@@ -180,4 +193,68 @@ pub(super) fn top_node(
 		}
 	}
 	cells.aggregate(pyramid, id, mask, out)
+}
+
+/// Sorts records by address and keeps the last read of each one, which is the
+/// newest version of its row. Returns the number removed.
+pub(super) fn dedupe(systems: &mut Vec<System>) -> usize {
+	let read = systems.len();
+	// The stable sort keeps the last read of an address first.
+	systems.reverse();
+	systems.sort_by_key(|system| system.address);
+	systems.dedup_by_key(|system| system.address);
+	read - systems.len()
+}
+
+pub(super) fn partition_file(scratch: &Path, dir: &str, partition: u16) -> PathBuf {
+	scratch.join(dir).join(format!("{partition:04}.bin"))
+}
+
+/// Scratch data files are not synced one by one: the checkpoint records
+/// their lengths and is synced, and every read checks the length. A file lost
+/// to a system crash stops the build and asks for a restart.
+fn read_scratch(path: &Path, expected: u64) -> Result<Vec<u8>> {
+	ensure!(
+		fs::metadata(path)?.len() == expected,
+		"unexpected scratch length, pass --restart"
+	);
+	let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+	ensure!(
+		bytes.len() as u64 == expected,
+		"{} has {} bytes, not the {expected} its checkpoint records; scratch data was lost, pass --restart",
+		path.display(),
+		bytes.len()
+	);
+	Ok(bytes)
+}
+
+/// Replaces a scratch file by rename, so a reader never sees a partial file.
+fn replace_scratch(path: &Path, bytes: &[u8]) -> Result<()> {
+	let tmp = path.with_extension("tmp");
+	fs::write(&tmp, bytes)?;
+	fs::rename(tmp, path)?;
+	Ok(())
+}
+
+pub(super) fn read_records(path: &Path, systems: u64) -> Result<Vec<System>> {
+	let bytes = read_scratch(path, systems * LEAF_RECORD_BYTES as u64)?;
+	Ok(bytes
+		.as_chunks::<LEAF_RECORD_BYTES>()
+		.0
+		.iter()
+		.map(|record| System::from_bytes(record))
+		.collect())
+}
+
+pub(super) fn read_summary(scratch: &Path, state: &State, partition: u16) -> Result<Cells> {
+	let p = &state.partitions[&partition];
+	let bytes = read_scratch(
+		&partition_file(scratch, "summary", partition),
+		p.summary_bytes,
+	)?;
+	ensure!(
+		<[u8; 32]>::from(Sha256::digest(&bytes)) == p.summary_digest,
+		"scratch summary changed"
+	);
+	state.codec.restore(partition, &bytes)
 }

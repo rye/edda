@@ -1,0 +1,333 @@
+//! One build invocation: start or resume a generation and run its phases.
+use super::{
+	format::Format,
+	options::BuildOptions,
+	progress::Progress,
+	scratch::{self, read_summary},
+	state::{
+		PartitionState, Phase, STATE, STATE_VERSION, State, current_state, save_state, stored_state,
+	},
+};
+use crate::{
+	database::{self, Connection, tiles as stored},
+	explorer_coverage,
+};
+use anyhow::{Context, Result, ensure};
+use edd_eddn::storage::lock;
+use edd_galaxy::explorer::{self, AgeEdges, CellSum, Pyramid, Summary, TileCounts, v2};
+use serde_json::{Value, json};
+use std::{
+	collections::BTreeMap,
+	fs,
+	path::{Path, PathBuf},
+	sync::atomic::{AtomicBool, Ordering},
+	time::Duration,
+};
+
+/// One build invocation.
+pub(super) struct Builder<'a> {
+	pub(super) db: Connection,
+	pub(super) options: &'a BuildOptions,
+	/// Spool root whose Spansh coverage goes in the coverage snapshot.
+	root: &'a Path,
+	pub(super) scratch: PathBuf,
+	pub(super) volume: Option<&'a Path>,
+	pub(super) reserve: u64,
+	pub(super) stop: &'a AtomicBool,
+	pub(super) batches: u64,
+	pub(super) ranges: u64,
+	pub(super) progress: Progress,
+}
+
+/// Outcome of one invocation: whether every phase finished.
+pub(crate) struct Outcome {
+	pub(crate) complete: bool,
+	pub(crate) report: Value,
+}
+
+impl Builder<'_> {
+	pub(super) fn stopped(&self) -> bool {
+		self.stop.load(Ordering::Relaxed)
+	}
+	pub(super) fn save(&self, state: &State) -> Result<()> {
+		save_state(&self.scratch, state)
+	}
+	pub(super) async fn delay(&self) {
+		if self.options.delay_ms != 0 && !self.stopped() {
+			tokio::time::sleep(Duration::from_millis(self.options.delay_ms)).await;
+		}
+	}
+	/// Deletes a generation's tiles in batches, then its row. Returns false if stopped.
+	pub(super) async fn delete_generation(&mut self, generation: i64) -> Result<bool> {
+		loop {
+			if self.stopped() {
+				return Ok(false);
+			}
+			let deleted = stored::delete_some(&mut self.db, generation).await?;
+			if deleted == 0 {
+				break;
+			}
+			self.delay().await;
+		}
+		stored::delete_generation(&mut self.db, generation).await?;
+		eprintln!("Deleted explorer generation {generation}");
+		Ok(true)
+	}
+	pub(super) fn clear_scratch(&self) -> Result<()> {
+		for dir in ["raw", "sorted", "summary"] {
+			let dir = self.scratch.join(dir);
+			if dir.try_exists()? {
+				fs::remove_dir_all(dir)?;
+			}
+		}
+		Ok(())
+	}
+	/// A checkpoint resumes only its own generation, in the status its phase implies.
+	async fn verify_resume(&mut self, state: &mut State) -> Result<()> {
+		ensure!(
+			state.codec == Format::new(self.options.format)?
+				&& state.leaf_cap == self.options.leaf_cap,
+			"checkpoint format or leaf cap mismatch"
+		);
+		let found = stored::newest(&mut self.db, &state.stored())
+			.await?
+			.context("generation does not match checkpoint")?;
+		if found.status == "ready" {
+			// COMMIT can succeed just before the process loses its scratch checkpoint.
+			ensure!(
+				matches!(state.phase, Phase::Publish | Phase::Prune)
+					&& found.manifest == state.codec.manifest(state.manifest()?, state.midnight)?,
+				"ready manifest does not match checkpoint"
+			);
+			state.completed_at = found.completed_at;
+			state.phase = Phase::Prune;
+		} else {
+			ensure!(
+				state.phase < Phase::Prune && found.manifest == state.codec.binding(state.leaf_cap),
+				"generation format or edges changed"
+			);
+		}
+		Ok(())
+	}
+	/// Loads the checkpoint, or starts a generation. `None` if stopped while discarding.
+	async fn start(&mut self) -> Result<Option<State>> {
+		let path = self.scratch.join(STATE);
+		let active = if self.options.restart {
+			None
+		} else {
+			stored_state(&path)?
+				.filter(|stored| stored["phase"] != json!(Phase::Done))
+				.map(current_state)
+				.transpose()?
+		};
+		if let Some(generation) = self.options.publish_generation {
+			ensure!(
+				self.options.confirm_compatible_reader
+					&& self.options.format == v2::FORMAT
+					&& active.as_ref().is_some_and(|s| s.generation == generation
+						&& matches!(s.phase, Phase::Publish | Phase::Prune)),
+				"publication requires the named staged format-2 generation and compatible reader confirmation"
+			);
+		}
+		if self.options.restart {
+			for generation in stored::unfinished(&mut self.db).await? {
+				if !self.delete_generation(generation).await? {
+					return Ok(None);
+				}
+			}
+			self.clear_scratch()?;
+			if path.try_exists()? {
+				fs::remove_file(&path)?;
+			}
+		} else if let Some(mut state) = active {
+			self.verify_resume(&mut state).await?;
+			return Ok(Some(state));
+		} else {
+			let unfinished = stored::unfinished(&mut self.db).await?;
+			ensure!(
+				unfinished.is_empty(),
+				"unfinished explorer generation(s) {unfinished:?} exist; resume with their scratch directory or pass --restart to discard them"
+			);
+		}
+		self.clear_scratch()?;
+		fs::create_dir_all(self.scratch.join("raw"))?;
+		let (blocks, block_size) = stored::heap_blocks(&mut self.db).await?;
+		let codec = Format::new(self.options.format)?;
+		let binding = codec.binding(self.options.leaf_cap);
+		let stored::Generation {
+			number: generation,
+			started_at,
+			midnight,
+			..
+		} = stored::create(&mut self.db, codec.format, &binding).await?;
+		AgeEdges::new(midnight)?;
+		let state = State {
+			codec,
+			raw: BTreeMap::new(),
+			next_bucket: 0,
+			duplicates: 0,
+			without_coordinates: 0,
+			version: STATE_VERSION,
+			generation,
+			started_at,
+			midnight,
+			leaf_cap: self.options.leaf_cap,
+			block_size,
+			end_block: blocks,
+			next_block: 0,
+			phase: Phase::Scan,
+			rows: 0,
+			outside: 0,
+			invalid_keys: 0,
+			scan_seconds: 0.,
+			partitions: BTreeMap::new(),
+			top_tiles: TileCounts::default(),
+			top_digest: [0; 32],
+			top_payload_bytes: 0,
+			completed_at: None,
+		};
+		self.save(&state)?;
+		eprintln!(
+			"{}",
+			json!({"event": "explorer_generation_started", "generation": generation.to_string(),
+				"end_block": state.end_block, "heap_bytes": state.end_block * block_size})
+		);
+		Ok(Some(state))
+	}
+	/// The coverage snapshot of the systems in this build.
+	pub(super) async fn coverage(&mut self, state: &State) -> Result<Value> {
+		let mut cells = Summary::new();
+		for &partition in state.partitions.keys() {
+			explorer_coverage::add(
+				&mut cells,
+				&read_summary(&self.scratch, state, partition)?.into_base(),
+			);
+		}
+		let count = |f: fn(&PartitionState) -> u64| state.partitions.values().map(f).sum::<u64>();
+		ensure!(
+			cells.values().map(CellSum::systems).sum::<u64>() == state.systems()
+				&& cells.values().map(CellSum::populated).sum::<u64>() == count(|p| p.populated),
+			"coverage totals mismatch"
+		);
+		explorer_coverage::snapshot(
+			&mut self.db,
+			self.root,
+			&AgeEdges::new(state.midnight)?,
+			&cells,
+			explorer_coverage::Counts {
+				systems: state.systems(),
+				populated: count(|p| p.populated),
+				population_unknown: count(|p| p.population_unknown),
+			},
+		)
+		.await
+	}
+	async fn run(&mut self) -> Result<Outcome> {
+		let Some(mut state) = self.start().await? else {
+			return Ok(Outcome {
+				complete: false,
+				report: json!({"phase": "restart", "interrupted": true}),
+			});
+		};
+		let mut pyramid = Pyramid::new(AgeEdges::new(state.midnight)?);
+		pyramid.leaf_cap = state.leaf_cap;
+		while !self.stopped() {
+			let before = state.phase;
+			#[cfg(test)]
+			if self.options.stop_before == Some(before) {
+				break;
+			}
+			if before == Phase::Publish
+				&& state.codec.format == v2::FORMAT
+				&& !self.options.confirm_compatible_reader
+			{
+				break;
+			}
+			match state.phase {
+				Phase::Scan => self.scan(&mut state).await?,
+				Phase::Dedupe => {
+					scratch::redistribute(&self.scratch, &mut state, self.reserve, self.stop)?;
+				}
+				Phase::Summarize => scratch::summarize(
+					&self.scratch,
+					&mut state,
+					&pyramid,
+					self.reserve,
+					self.stop,
+				)?,
+				Phase::Partitions => self.partitions(&mut state, &pyramid).await?,
+				Phase::Top => self.top(&mut state, &pyramid).await?,
+				Phase::Publish => self.publish(&mut state).await?,
+				Phase::Prune => self.prune(&mut state).await?,
+				Phase::Done => break,
+			}
+			if state.phase == before {
+				// Bounded by --limit-ranges or stopped.
+				break;
+			}
+		}
+		let mut report = state.report();
+		report["ranges_this_run"] = json!(self.ranges);
+		report["elapsed_seconds"] = json!(self.progress.started.elapsed().as_secs_f64());
+		report["interrupted"] = json!(self.stopped());
+		Ok(Outcome {
+			complete: state.phase == Phase::Done,
+			report,
+		})
+	}
+}
+
+pub(super) async fn preflight(db: &mut Connection) -> Result<()> {
+	ensure!(
+		edd_galaxy_store::is_ready(db).await?,
+		"explorer tiles read the galaxy schema, which is missing or out of date; run edd-galaxy-store"
+	);
+	ensure!(
+		stored::exists(db).await?,
+		"explorer tile tables are missing; run eddington galaxy migrate"
+	);
+	Ok(())
+}
+
+/// Runs one `build` invocation against `url`.
+pub(crate) async fn build(
+	url: Option<&str>,
+	options: &BuildOptions,
+	root: &Path,
+	scratch: &Path,
+	volume: Option<&Path>,
+	reserve: u64,
+	stop: &AtomicBool,
+) -> Result<Outcome> {
+	ensure!(
+		(1..=explorer::MAX_LEAF_RECORDS).contains(&options.leaf_cap),
+		"leaf cap must be 1..{}",
+		explorer::MAX_LEAF_RECORDS
+	);
+	let mut db = database::connect(url).await?;
+	preflight(&mut db).await?;
+	if !options.dry_run {
+		ensure!(
+			stored::lock(&mut db).await?,
+			"another explorer tile build holds the database lock"
+		);
+	}
+	let mut builder = Builder {
+		db,
+		options,
+		root,
+		scratch: scratch.to_path_buf(),
+		volume,
+		reserve,
+		stop,
+		batches: 0,
+		ranges: 0,
+		progress: Progress::new(),
+	};
+	if options.dry_run {
+		return builder.sample().await;
+	}
+	fs::create_dir_all(scratch)?;
+	let _lock = lock(scratch, "build.lock").context("another build uses this scratch directory")?;
+	builder.run().await
+}

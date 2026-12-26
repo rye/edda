@@ -1,7 +1,21 @@
 //! Sample-based planning numbers, not hard limits. See EXPLORER-HEIGHT-BUILD.md.
 use super::{
-	BTreeMap, Encoded, FLUSH_BYTES, Format, LEAF_RECORD_BYTES, PARTITION_LEVEL, PARTITIONS,
-	Pyramid, Result, System, TileCounts, TileId, Value, WRITE_BATCH_BYTES, explorer, json, scratch,
+	builder::{Builder, Outcome},
+	format::Format,
+	scan::{FLUSH_BYTES, Read, classify, read_range},
+	scratch::{self, dedupe},
+	writing::WRITE_BATCH_BYTES,
+};
+use crate::database::tiles as stored;
+use anyhow::Result;
+use edd_galaxy::explorer::{
+	self, AgeEdges, Encoded, LEAF_RECORD_BYTES, PARTITION_LEVEL, PARTITIONS, Pyramid, System,
+	TileCounts, TileId,
+};
+use serde_json::{Value, json};
+use std::{
+	collections::BTreeMap,
+	time::{Duration, Instant},
 };
 
 #[derive(Default)]
@@ -114,4 +128,92 @@ pub(super) struct Budget {
 	pub range_bytes: u64,
 	pub existing: u64,
 	pub reserve: u64,
+}
+
+impl Builder<'_> {
+	/// Reads ranges spread across the heap and builds tiles in memory.
+	pub(super) async fn sample(&mut self) -> Result<Outcome> {
+		let (blocks, block_size) = stored::heap_blocks(&mut self.db).await?;
+		let midnight = stored::today(&mut self.db).await?;
+		let total_ranges = blocks.div_ceil(self.options.range_blocks);
+		let wanted = self.options.limit_ranges.unwrap_or(64).min(total_ranges);
+		let mut systems = Vec::new();
+		let mut missing = 0u64;
+		let (mut rows, mut outside, mut invalid, mut read_blocks) = (0u64, 0, 0, 0);
+		let started = Instant::now();
+		let mut reading = Duration::ZERO;
+		for i in 0..wanted {
+			if self.stopped() {
+				break;
+			}
+			let start = i * total_ranges / wanted * self.options.range_blocks;
+			let end = (start + self.options.range_blocks).min(blocks);
+			let read = Instant::now();
+			let (batch, end) =
+				read_range(&mut self.db, start, end, self.options, self.stop).await?;
+			reading += read.elapsed();
+			read_blocks += end - start;
+			self.ranges += 1;
+			for row in &batch {
+				rows += 1;
+				match classify(row)? {
+					Read::Placed(system) => systems.push(system),
+					Read::Missing => missing += 1,
+					Read::Outside => outside += 1,
+					Read::InvalidKey => invalid += 1,
+				}
+			}
+			self.delay().await;
+		}
+		let read = systems.len();
+		let duplicates = dedupe(&mut systems);
+		let mut pyramid = Pyramid::new(AgeEdges::new(midnight)?);
+		pyramid.leaf_cap = self.options.leaf_cap;
+		let codec = Format::new(self.options.format)?;
+		let sample = Sample::measure(codec, &pyramid, &systems)?;
+		let existing = stored::bytes(&mut self.db).await?;
+		#[expect(clippy::cast_precision_loss, reason = "approximate projections")]
+		let report = {
+			let fraction = if blocks == 0 {
+				0.
+			} else {
+				read_blocks as f64 / blocks as f64
+			};
+			let seconds = reading.as_secs_f64();
+			let rate = (seconds > 0.).then(|| (read_blocks * block_size) as f64 / seconds);
+			let projected_rows = (fraction > 0.).then(|| rows as f64 / fraction);
+			let projected_systems = (fraction > 0.).then(|| systems.len() as f64 / fraction);
+			let mut report = json!({
+				"dry_run": true,"format":codec.format,"without_coordinates":missing, "interrupted": self.stopped(), "heap_blocks": blocks, "block_size": block_size,
+				"heap_bytes": blocks * block_size, "ranges": self.ranges, "range_blocks": self.options.range_blocks,
+				"blocks_read": read_blocks, "bytes_read": read_blocks * block_size, "read_seconds": seconds,
+				"elapsed_seconds": started.elapsed().as_secs_f64(),
+				"read_bytes_per_second": rate, "rows_per_second": (seconds > 0.).then(|| rows as f64 / seconds),
+				"rows": rows, "placed": read, "duplicates": duplicates, "outside": outside,
+				"invalid_keys": invalid,
+				"projected_rows": projected_rows, "projected_systems": projected_systems,
+				"projected_scan_seconds": rate.map(|rate| (blocks * block_size) as f64 / rate),
+				"note":"Sample density, memory and database/WAL overhead vary. Budget headroom before building."
+			});
+			if fraction > 0. || blocks == 0 {
+				sample.project(
+					&mut report,
+					codec,
+					&systems,
+					Budget {
+						scale: if blocks == 0 { 1. } else { 1. / fraction },
+						read,
+						range_bytes: self.options.range_blocks * block_size,
+						existing: u64::try_from(existing)?,
+						reserve: self.reserve,
+					},
+				);
+			}
+			report
+		};
+		Ok(Outcome {
+			complete: !self.stopped(),
+			report,
+		})
+	}
 }

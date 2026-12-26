@@ -43,7 +43,7 @@ export type Explorer = { status: "not_built" | "migration_required" | "unavailab
 export type Fetched = { path: string; signal: AbortSignal };
 export type TileTraffic = { inflight: number; max: number };
 
-export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; exploration?: (body: Record<string, unknown>) => Response },
+export async function explorer(path: string, options: { explorer: Explorer; directory?: (url: URL) => Response | Promise<Response>; tileDelayMs?: number; busyOnce?: boolean; tile?: (key: string) => Response | Promise<Response> | undefined; stars?: (body: Record<string, unknown>) => Response; commander?: () => unknown; maintain?: boolean; density?: boolean; /** Where everything is. Nothing has a size without it. */ boxes?: (element: Element) => readonly [x: number, y: number, width: number, height: number]; exploration?: (body: Record<string, unknown>) => Response },
 	scenario: (fixture: {
 		get: <T extends Element>(selector: string) => T | null;
 		all: (selector: string) => Element[];
@@ -64,6 +64,9 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 	}) => Promise<void>) {
 	const window = new Window({ url: `http://fixture.test${path}` });
 	window.HTMLCanvasElement.prototype.getContext = () => null;
+	// All windows share what their elements inherit.
+	const { prototype } = window.HTMLElement, unmeasured = Object.getOwnPropertyDescriptor(prototype, "getBoundingClientRect");
+	if (options.boxes) prototype.getBoundingClientRect = function () { return new window.DOMRect(...options.boxes!(this as never)); };
 	const fetched: Fetched[] = [];
 	const tiles: TileTraffic = { inflight: 0, max: 0 };
 	const directory = options.directory ?? ((url: URL) => url.searchParams.size ? Response.json([]) : Response.json({ error: "missing_query" }, { status: 400 }));
@@ -159,6 +162,8 @@ export async function explorer(path: string, options: { explorer: Explorer; dire
 		});
 	} finally {
 		await act(async () => root.unmount());
+		if (unmeasured) Object.defineProperty(prototype, "getBoundingClientRect", unmeasured);
+		else Reflect.deleteProperty(prototype, "getBoundingClientRect");
 		client.clear();
 		notifyManager.setScheduler(callback => setTimeout(callback, 0));
 		for (const [key, descriptor] of Object.entries(previous)) {

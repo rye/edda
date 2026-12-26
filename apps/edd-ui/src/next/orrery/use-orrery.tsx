@@ -8,15 +8,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Camera, ScreenPoint, Vec3, Viewport } from "../explorer/camera";
 import { FeedHttpError } from "../feeds";
-import type { View } from "./controls";
 import type { Engine } from "./engine";
 import {
-	aimed, aimLy, along, approach, atClosest, auPerLy, besideStar, closerTo, depthOf, destination, distanceAt, inGalaxy, inSystem, mixAt, noAim, patience, starOnScreen, target, usualEnd, waitShare, zoomed, type Handoff,
+	aimed, aimLy, along, approach, atClosest, auPerLy, besideStar, closerTo, depthOf, destination, distanceAt, inGalaxy, inSystem, mixAt, noAim, patience, starOnScreen, starPlace, target, usualEnd, waitShare, zoomed, type Handoff,
 } from "./handoff";
 import { held } from "./held";
 import { loadEngine } from "./load";
 import { OrreryLayer, type EngineState } from "./orrery-layer";
-import { stillMotion } from "./settings";
+import { readPlace, stillMotion, type View } from "./settings";
 import type { OrreryRecord } from "./system";
 
 export type Change = { view?: View; body?: number };
@@ -56,12 +55,11 @@ const openFlightMs = 850;
 const endSettles = 0.12;
 /** Zooming in within this many pixels of the selected star is meant for it. */
 const nearStar = 110;
-const isView = (value: unknown): value is View => value === "orrery" || value === "map";
 
 export function useOrrery(props: Props) {
 	const { available, address, record, search, camera } = props;
-	const view = isView(search.view) && available ? search.view : undefined;
-	const body = /^\d{1,6}$/.test(String(search.body ?? "")) ? Number(search.body) : undefined;
+	const { view: asked, body } = readPlace(search);
+	const view = available ? asked : undefined;
 	const [phase, setPhase] = useState<"galaxy" | "between" | "system">(view && address ? "system" : "galaxy");
 	const latest = useRef(props);
 	latest.current = props;
@@ -117,7 +115,7 @@ export function useOrrery(props: Props) {
 			if (share > 0 && share < 1) near = distance(engine.current?.end ?? usualEnd) / auPerLy;
 			map = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, near, viewport, rest);
 			if (share < 1) setCamera(map);
-			at = starOnScreen(map, viewport, star);
+			at = starPlace(map, viewport, star);
 			if (at) at = { x: at.x + left, y: at.y + top };
 		}
 		const { mode, yaw, pitch } = current.base;
@@ -150,13 +148,13 @@ export function useOrrery(props: Props) {
 		if (next.share === 1 && current.star) {
 			current.forced = undefined;
 			const beside = besideStar(current.base, current.star);
-			if (isView(search.view)) latest.current.setCamera(beside);
+			if (readPlace(search).view) latest.current.setCamera(beside);
 			else commit({ view: current.view }, { camera: beside });
 			// The keyboard goes along, but only if the map had it.
 			if (stage.current?.contains(document.activeElement)) root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
 		} else if (next.share === 0) {
 			current.forced = undefined;
-			if (isView(search.view)) commit({}, { camera: current.base });
+			if (readPlace(search).view) commit({}, { camera: current.base });
 			if (root.current?.contains(document.activeElement)) focusMap();
 		}
 	}, [show]);

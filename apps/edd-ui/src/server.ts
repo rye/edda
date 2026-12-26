@@ -17,6 +17,9 @@ const aliases = new Map([
 	...movedSections.map((id): [string, string] => [`/${id}`, `/backend/${id}`]),
 ]);
 
+/** The page of one system or station. */
+const isPlace = (path: string) => /^\/(?:system|station)\/\d{1,20}$/.test(path);
+
 /** The client names unknown sections, so any well-formed one gets the shell. */
 function isSection(path: string) {
 	return path.startsWith("/backend/") && sectionSlug.test(path.slice("/backend/".length));
@@ -72,7 +75,7 @@ export async function start(config: Config, explorer?: ExplorerReader) {
 			}
 			const alias = aliases.get(path) ?? (path.endsWith("/") && isSection(path.slice(0, -1)) ? path.slice(0, -1) : undefined);
 			if (read && alias) return secured(null, 302, { location: alias + incoming.search });
-			if (read && (reactRoutes.has(path) || isSection(path))) {
+			if (read && (reactRoutes.has(path) || isSection(path) || isPlace(path))) {
 				return secured(head ? null : nextPage, 200, { "content-type": "text/html; charset=utf-8" });
 			}
 

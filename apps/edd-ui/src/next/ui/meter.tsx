@@ -35,10 +35,10 @@ export function Ring({ label, value, max = 100, text, tone = "accent", size = "6
 }
 
 /** A share as a bar, with its label and reading above it. */
-export function Meter({ label, value, max = 100, text, tone = "accent" }: Reading) {
+export function Meter({ label, value, max = 100, text, tone = "accent", bare }: Reading & { /** Leaves the label to a table's header. Screen readers still get it. */ bare?: boolean }) {
 	const part = share(value, max);
 	return <div className={classes(styles.meter, styles[tone])}>
-		<div aria-hidden="true"><span>{label}</span><span>{part === undefined ? "Unknown" : text ?? percent(part)}</span></div>
+		<div aria-hidden="true">{!bare && <span>{label}</span>}<span>{part === undefined ? "Unknown" : text ?? percent(part)}</span></div>
 		<span className={classes(styles.track, part === undefined && styles.missing)} {...spoken(label, part, text)}>
 			{part !== undefined && <i style={{ width: `${part * 100}%` }} />}
 		</span>
@@ -54,4 +54,16 @@ export function FillBox({ label, value, max }: { label: string; value: number | 
 		{...reading}>
 		{Boolean(part) && <i style={{ height: `${part! * 100}%` }} />}{unknown ? "?" : value}
 	</span>;
+}
+
+/** A value between two opposites, such as hostile and allied. It starts in the middle, which is neither. */
+export function Scale({ label, value, max = 100, text, tone = Number(value) < 0 ? "danger" : "ok" }: { label: string; value: number | null | undefined; max?: number; text: string; tone?: Tone }) {
+	if (isUnknown(value)) return <Meter label={label} value={null} />;
+	const part = Math.min(1, Math.max(-1, value! / max)) * 50;
+	return <div className={classes(styles.meter, styles.scale, styles[tone])}>
+		<div aria-hidden="true"><span>{label}</span><span>{text}</span></div>
+		<span className={styles.track} role="meter" aria-label={label} aria-valuemin={-max} aria-valuemax={max} aria-valuenow={value!} aria-valuetext={text}>
+			<i style={{ width: `${Math.abs(part)}%`, marginInlineStart: `${50 + Math.min(0, part)}%` }} />
+		</span>
+	</div>;
 }

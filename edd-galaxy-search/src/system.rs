@@ -545,6 +545,7 @@ pub(crate) fn answer(s: &str) -> String {
 			'star_class', {star_class},
 			'body_count', {s}.body_count,
 			'factions', (SELECT jsonb_agg(jsonb_build_object('name', n.name,
+					'allegiance', {faction_allegiance}, 'government', {faction_government},
 					'influence_percent', round((p.influence * 100)::numeric, 2), 'state', {state},
 					'active_states', {active_states}, 'pending_states', {pending_states},
 					'recovering_states', {recovering_states})
@@ -573,6 +574,8 @@ pub(crate) fn answer(s: &str) -> String {
 		powers = names_of(&POWER, &format!("{s}.powers")),
 		power_state = name_of(&POWER_STATE, &format!("{s}.power_state")),
 		star_class = name_of(&BODY_CLASS, &format!("{s}.star_class")),
+		faction_allegiance = name_of(&ALLEGIANCE, "n.allegiance"),
+		faction_government = name_of(&GOVERNMENT, "n.government"),
 		state = name_of(&FACTION_STATE, "p.state"),
 		active_states = names_of(&FACTION_STATE, "p.active_states"),
 		pending_states = names_of(&FACTION_STATE, "p.pending_states"),

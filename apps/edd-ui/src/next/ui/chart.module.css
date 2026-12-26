@@ -14,13 +14,16 @@
 .plot svg { display: block; overflow: visible; }
 .plot text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 .tag {
-	position: absolute; right: 0; transform: translateY(-50%); display: flex; align-items: center; gap: .35rem; padding: .1rem .45rem; pointer-events: none;
+	position: absolute; max-width: 13rem; transform: translateY(-50%); display: flex; align-items: center; gap: .35rem; padding: .1rem .45rem; pointer-events: none;
 	background: var(--raised); border: 1px solid var(--line); border-inline-start: 3px solid var(--series); border-radius: .2rem;
 	font: 600 .75rem/1.35 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.tag { transition: opacity .12s; }
+.tag > span { overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-weight: 500; }
+.dim { opacity: .3; }
 .tip { display: grid; gap: .3rem; min-width: 9rem; font: 500 .8125rem/1.4 var(--font); font-variant-numeric: tabular-nums; color: var(--text); }
 .tip strong { color: var(--soft); font-weight: 600; }
 .tip span { display: grid; grid-template-columns: .7rem 1fr auto; align-items: center; gap: .45rem; }
 .tip i { height: .2rem; background: var(--swatch); }
 .values { max-height: 20rem; overflow: auto; margin-top: .6rem; }
-.chart summary { font-size: .875rem; }
+.chart summary { width: fit-content; padding-block: .5rem; font-size: .875rem; }

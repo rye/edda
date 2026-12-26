@@ -94,7 +94,7 @@ function detail(more?: object) {
 
 test("debounces system search, drops late replies and selects a keyboard result on the map", async () => {
 	const queries: { q: string; signal: AbortSignal; reply: (response: Response) => void }[] = [];
-	await dashboard("/backend/backfill", async ({ get, key, type, waitFor, window, router }) => {
+	await dashboard("/explorer", async ({ get, key, type, waitFor, window, router }) => {
 		await waitFor(() => get('[role="combobox"]'));
 		const input = get<HTMLInputElement>('[role="combobox"]')!;
 		await key("k", undefined, { metaKey: true });
@@ -160,6 +160,20 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(url.searchParams.get("limit")).toBe("20");
 		return new Promise(resolve => queries.push({ q, signal, reply: resolve }));
 	});
+});
+
+test("away from the map, the header search opens the page of the system", async () => {
+	await dashboard("/backend/backfill", async ({ get, key, type, waitFor, router }) => {
+		await waitFor(() => get('[role="combobox"]'));
+		const input = get<HTMLInputElement>('[role="combobox"]')!;
+		await type("Aster");
+		await waitFor(() => get('[role="option"]'));
+		await key("ArrowDown", input);
+		await key("Enter", input);
+		await waitFor(() => get("h1")?.textContent === second.name);
+		expect(router.history.location.pathname).toBe(`/system/${address}`);
+	}, url => url.pathname === "/v1/galaxy/systems" ? answer([second])
+		: url.pathname === `/v1/galaxy/system/${address}` ? detail() : new Response(null, { status: 404 }));
 });
 
 test("zero cannot be used as a nearby search center", async () => {

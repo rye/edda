@@ -1,10 +1,10 @@
 /**
  * Screenshots of every page from made-up data, without a server or a database:
  *
- *   bun run preview [part of a page's name]… [--widths=320,900]
+ *   bun run preview [part of a page's name, or the whole name after "="]… [--widths=320,900]
  *
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
- * logs an error, breaks the content security policy, is wider than the window or hides what has the focus. `--serve` instead keeps the
+ * logs an error, breaks the content security policy, is wider than the window, has text outside of its box or hides what has the focus. `--serve` instead keeps the
  * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
  */
 import { existsSync } from "node:fs";
@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundle, bundleOrrery } from "../src/bundle";
 import { secured } from "../src/http";
+import type { State } from "./commander";
 import { answer, pages, type Page, type Persona } from "./fixtures";
 
 const asked = process.argv.find(argument => argument.startsWith("--widths="))?.slice("--widths=".length).split(",").map(Number);
@@ -27,7 +28,7 @@ const longest = 8000;
 const parallel = 5;
 const out = join(import.meta.dir, "../.preview");
 const filters = process.argv.slice(2).filter(argument => !argument.startsWith("--"));
-const chosen = pages.filter(({ name }) => !filters.length || filters.some(filter => name.includes(filter)));
+const chosen = pages.filter(({ name }) => !filters.length || filters.some(filter => filter.startsWith("=") ? name === filter.slice(1) : name.includes(filter)));
 if (!chosen.length) throw new Error(`No such page. There are: ${pages.map(({ name }) => name).join(", ")}`);
 
 const source = join(import.meta.dir, "../src/next");
@@ -36,7 +37,7 @@ const [app, components, orrery] = [await bundle(), await bundle(join(import.meta
 const css = { "content-type": "text/css; charset=utf-8" }, js = { "content-type": "text/javascript; charset=utf-8" }, html = { "content-type": "text/html; charset=utf-8" };
 
 /** The dashboard for one kind of person, with the headers of the real server. */
-const serve = (persona: Persona, commanders: number, scenario?: Page["scenario"], asked = 0) => Bun.serve({
+const serve = (persona: Persona, commanders: number, state: State, scenario?: Page["scenario"], asked = 0) => Bun.serve({
 	hostname: "127.0.0.1", port: 0, idleTimeout: 0,
 	fetch(request) {
 		const { pathname } = new URL(request.url);
@@ -48,15 +49,15 @@ const serve = (persona: Persona, commanders: number, scenario?: Page["scenario"]
 		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
 		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
 		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
-		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders, scenario, pathname.endsWith("/imports") ? asked++ : 0) ?? secured(null, 404);
+		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders, state, scenario, pathname.endsWith("/imports") ? asked++ : 0).then(found => found ?? secured(null, 404));
 		return secured(page, 200, html);
 	},
 });
 const servers = new Map<string, ReturnType<typeof serve>>();
-const address = ({ path, as = "admin", commanders = 1, scenario }: Page, width?: number) => {
+const address = ({ path, as = "admin", commanders = 1, state = "full", scenario }: Page, width?: number) => {
 	// The answers of this scenario get worse with time, so each window needs its own.
-	const key = `${as} ${commanders} ${scenario} ${scenario === "stale" ? width : ""}`;
-	if (!servers.has(key)) servers.set(key, serve(as, commanders, scenario));
+	const key = `${as} ${commanders} ${state} ${scenario} ${scenario === "stale" ? width : ""}`;
+	if (!servers.has(key)) servers.set(key, serve(as, commanders, state, scenario));
 	return new URL(path, servers.get(key)!.url).href;
 };
 
@@ -130,6 +131,23 @@ const coveredFocus = `async () => {
 	return [...names];
 }`;
 
+/** Runs in the page: names the texts that are wider than the box they are in, and so run into what is next to them. */
+const spilledText = `() => {
+	const names = new Set();
+	const text = document.createTreeWalker(document.querySelector("main") ?? document.body, NodeFilter.SHOW_TEXT);
+	for (const range = document.createRange(); text.nextNode();) {
+		let box = text.currentNode.parentElement;
+		if (!text.currentNode.data.trim() || box.closest("svg, option, select, .visually-hidden, pre") || !box.checkVisibility()) continue;
+		while (["inline", "contents"].includes(getComputedStyle(box).display)) box = box.parentElement;
+		range.selectNodeContents(text.currentNode);
+		const { right } = range.getBoundingClientRect();
+		let scrolls = false;
+		for (let parent = box; parent; parent = parent.parentElement) scrolls ||= ["auto", "scroll"].includes(getComputedStyle(parent).overflowX) || getComputedStyle(parent).textOverflow === "ellipsis";
+		if (right > box.getBoundingClientRect().right + 1 && getComputedStyle(box).overflowX === "visible" || right > innerWidth && !scrolls) names.add(box.tagName.toLowerCase() + " \\"" + box.textContent.trim().slice(0, 40) + "\\"");
+	}
+	return [...names];
+}`;
+
 /** Runs in the page: whether a finger reaches the last control of the menu that is open, after scrolling to it. */
 const coveredChoice = `() => {
 	const panel = document.getElementById(document.querySelector("[aria-expanded=true][aria-controls]")?.getAttribute("aria-controls"));
@@ -158,11 +176,11 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 	try {
 		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
-		// Several windows are open at once, and each has to act as the one in front.
-		await call("Emulation.setFocusEmulationEnabled", { enabled: true });
 		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 		// Stops the clock of the orrery, and with it the way from the galaxy map into a system.
 		if (page.share !== undefined) await call("Page.addScriptToEvaluateOnNewDocument", { source: `window.orreryHeld = { time: ${Date.now()} };` });
+		// Several pages are open at once. Each has to go on as if someone looked at it, or it does not repeat what the server refused.
+		await call("Emulation.setFocusEmulationEnabled", { enabled: true });
 		await call("Page.navigate", { url: address(page, width) });
 		// Until nothing has been drawn for a moment. Some pages count seconds, so not for long.
 		await evaluate(`new Promise(done => {
@@ -170,11 +188,15 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			let changed = started, size = -1;
 			const look = setInterval(() => {
 				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
-				if (Math.abs(next - size) > 200) { size = next; changed = now; }
-				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 12000) { clearInterval(look); done(); }
+				if (Math.abs(next - size) > 200 || document.querySelector("main [aria-busy=true], main [role=status][aria-label^=Loading]")) { size = next; changed = now; }
+				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 15_000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
 		if (page.share !== undefined) await evaluate(`window.orreryHeld.show(${page.share}); new Promise(done => setTimeout(done, 400))`);
+		if (page.act) {
+			await evaluate(page.act);
+			await evaluate("new Promise(done => setTimeout(done, 300))");
+		}
 		const press = () => page.press && evaluate(`document.querySelector(${JSON.stringify(page.press)}).click()`);
 		await press();
 		if (page.press) problems.push(...await evaluate(`(${coveredChoice})()`));
@@ -184,6 +206,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 				&& !element.closest("svg")).slice(0, 3).map(element => element.tagName.toLowerCase() + "." + element.className).join(", ")`);
 			problems.push(`is ${wide - width} px wider than the window: ${widest}`);
 		}
+		const spilled = await evaluate(`(${spilledText})()`);
+		if (spilled.length) problems.push(`has text outside of its box: ${spilled.join(", ")}`);
 		// The window grows to the length of the page, because Chrome does not always draw correctly what is outside of it.
 		if (height > visible) {
 			await call("Emulation.setDeviceMetricsOverride", { width, height: Math.min(longest, height), deviceScaleFactor: 1, mobile: width < 700 });
@@ -194,6 +218,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
 		await Bun.write(join(out, `${page.name}-${name}.png`), Buffer.from(data, "base64"));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
+		if (height > visible) await evaluate("new Promise(done => setTimeout(done, 150))");
 		// Maintenance has many of these lines, and each has to work with a finger. Names within an event are a dense list.
 		if (page.path.startsWith("/backend")) {
 			const low = await evaluate(`[...document.querySelectorAll("main summary")].filter(line => line.checkVisibility() && !line.closest("details details")

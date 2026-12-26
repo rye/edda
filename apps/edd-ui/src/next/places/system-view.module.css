@@ -1,0 +1,7 @@
+.title { display: inline; }
+.title > button { font-size: 1.25rem; margin-inline-start: .4rem; width: 2.5rem; height: 2.5rem; }
+.section { display: grid; gap: .9rem; }
+.section > header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.position { display: flex; flex-wrap: wrap; gap: 0 .8rem; }
+.position span { white-space: nowrap; }
+.position small { color: var(--muted); font-weight: 400; }

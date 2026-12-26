@@ -4,7 +4,7 @@ import { cameraOnWay, middleOnWay } from "../src/next/orrery/engine";
 import { flight, lens, pointAt, projectTo, zoom, type OrreryCamera } from "../src/next/orrery/camera";
 import {
 	aimed, aimLy, aimMs, aimZoom, along, approach, atClosest, auPerLy, blendEnd, besideStar, closerTo, commitShare, destination, handoffBackMs, handoffIdleMs, handoffMs, handoffZoom, inGalaxy, inSystem,
-	depthOf, distanceAt, mixAt, noAim, patience, settled, starOnScreen, target, waitShare, zoomed, type Handoff,
+	depthOf, distanceAt, mixAt, noAim, patience, settled, starOnScreen, starPlace, target, waitShare, zoomed, type Handoff,
 } from "../src/next/orrery/handoff";
 import { Scene } from "../src/next/orrery/scene";
 import { readSystem } from "../src/next/orrery/system";
@@ -195,7 +195,7 @@ function starOnBoth(scene: Scene, base: Camera, view: { width: number; height: n
 	const { focus } = scene.frame(Math.max(0, scene.model.orrery.root), view);
 	const away = distanceAt(share, depthOf(base, star, view), 14 / auPerLy);
 	const map = approach(base, star, share, away, view, rest);
-	const onMap = starOnScreen(map, view, star)!;
+	const onMap = starPlace(map, view, star)!;
 	const camera = cameraOnWay(scene, { focus, offset: [0, 0, 0], distance: 14, yaw: base.yaw, pitch: base.pitch }, share, away * auPerLy);
 	scene.view(camera, view, middleOnWay(share, onMap, rest), mixAt(share).grown);
 	const at = scene.model.order[0]! * 3;

@@ -1,5 +1,5 @@
 .ring { position: relative; display: inline-grid; place-items: center; text-align: center; flex: none; }
-.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring > svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .ring circle { fill: none; stroke: var(--line); }
 .ring .arc { stroke: var(--tone); stroke-linecap: round; transition: stroke-dashoffset .5s ease-out; }
 .ring .missing { stroke-dasharray: 2 5; stroke: var(--line-strong); }
@@ -27,3 +27,7 @@
 .full { border-color: var(--accent); color: var(--accent-ink); }
 .full i { background: var(--accent); }
 .none { color: var(--muted); font-weight: 500; }
+
+/* The mark in the middle. */
+.scale .track { position: relative; }
+.scale .track::after { content: ""; position: absolute; inset: 0 auto 0 calc(50% - 1px); width: 2px; background: var(--soft); }

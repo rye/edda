@@ -5,9 +5,9 @@ import { scaleUtc } from "@tanstack/charts/scales/time";
 import { renderChartSvg } from "@tanstack/charts/svg";
 import { tooltip } from "@tanstack/charts/tooltip";
 import { Chart as LibraryChart, type ChartProps } from "@tanstack/react-charts/tooltip";
-import { useCallback, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import styles from "./chart.module.css";
-import { isUnknown } from "./classes";
+import { classes, isUnknown } from "./classes";
 import { Empty } from "./states";
 import { exactTime } from "./time";
 
@@ -26,8 +26,10 @@ export const Chart = <Row, >(props: ChartProps<Row>) => <div className={styles.p
 export interface Series {
 	id: string;
 	label: string;
-	/** Milliseconds since 1970 with a value, in order. Null is unknown, and leaves a gap. A time without a point has no sample. */
-	points: readonly (readonly [time: number, value: number | null])[];
+	/** Milliseconds since 1970 with a value, in order. Null is unknown, and a word says why there is no value. Both leave a gap. A time without a point has no sample. */
+	points: readonly (readonly [time: number, value: number | string | null])[];
+	/** No report is known between these times, so the line has dots there. It needs points at both. */
+	assumed?: readonly [from: number, to: number];
 	/** Its place in the palette, from 1. It must not change when other series are hidden. After 8 the colors repeat with dashed lines. */
 	color: number;
 }
@@ -45,15 +47,30 @@ const swatch = (series: Tint) => {
 	return pattern ? `repeating-linear-gradient(90deg, ${color(series)} 0 ${pattern[0] / 2}px, transparent 0 ${(pattern[0] + pattern[1]) / 2}px)` : color(series);
 };
 const tinted = (series?: Tint) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
-const known = (value: number | null | undefined) => isUnknown(value) ? null : value!;
+/** What shows the color of a series elsewhere, such as in a table that is the legend. */
+export const seriesStyle = tinted;
+const known = (value: number | string | null | undefined) => typeof value === "string" || isUnknown(value) ? null : value!;
 
-/** The value at a time: null if it is unknown, and undefined without a sample. With `steps`, a value holds until the next one. */
+/** The value at a time: null if it is unknown, a word if there is none, and undefined without a sample. With `steps`, a value holds until the next one. */
 export function valueAt({ points }: Series, time: number, steps = false) {
 	const point = steps ? points.findLast(([at]) => at <= time) : points.find(([at]) => at === time);
-	return point && known(point[1]);
+	return point && (typeof point[1] === "string" ? point[1] : known(point[1]));
 }
-const reading = (value: number | null | undefined, format: (value: number) => string) => value === undefined ? "No sample" : value === null ? "Unknown" : format(value);
+const reading = (value: number | string | null | undefined, format: (value: number) => string) => value === undefined ? "No sample" : value === null ? "Unknown" : typeof value === "string" ? value : format(value);
 const tagHeight = 22;
+
+/** How much larger than usual the page's text is. */
+const textScale = () => (typeof getComputedStyle === "undefined" ? 0 : parseFloat(getComputedStyle(document.documentElement).fontSize)) / 16 || 1;
+
+const phone = "(width < 48rem)";
+const usePhone = () => useSyncExternalStore(changed => {
+	const query = window.matchMedia(phone);
+	query.addEventListener("change", changed);
+	return () => query.removeEventListener("change", changed);
+}, () => window.matchMedia(phone).matches);
+
+/** Those from one time to another, with both. */
+const part = (rows: Point[], from = -Infinity, to = Infinity) => rows.filter(({ time }) => time.getTime() >= from && time.getTime() <= to);
 
 type Pixels = readonly (readonly [x: number, y: number])[];
 const stairs = (points: Pixels) => points.map(([x, y], index) => index ? `H${x}V${y}` : `${x},${y}`).join("");
@@ -90,7 +107,10 @@ export function toggled(set: ReadonlySet<string>, id: string) {
  * Values over time. Each line ends in a tag with its last value, the legend turns lines off,
  * and a table below holds every value. One chart has one unit.
  */
-export function LineChart({ label, series, format = value => compact.format(value), height = 300, area = false, zero = false, steps = false }: {
+export function LineChart({
+	label, series, format = value => compact.format(value), height = 300, area = false, zero = false, steps = false,
+	named = false, from, until, hidden: chosen, emphasis,
+}: {
 	label: string; series: readonly Series[]; format?: (value: number) => string; height?: number;
 	/** Fills below the line. Only for a single series. */
 	area?: boolean;
@@ -98,9 +118,26 @@ export function LineChart({ label, series, format = value => compact.format(valu
 	steps?: boolean;
 	/** Starts the axis at zero. */
 	zero?: boolean;
+	/** The tags name their lines too, where there is room. */
+	named?: boolean;
+	/** Where the time axis starts, in milliseconds. It then ends at the last point. Without it, the axis fits the points. */
+	from?: number;
+	/** Nobody has reported anything after this. The lines go on with dots, up to their last points. */
+	until?: number;
+	/** The series that are off, if a legend elsewhere decides that. The chart then has none. */
+	hidden?: ReadonlySet<string>;
+	/** The series to bring out. */
+	emphasis?: string;
 }) {
-	const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+	const [own, setHidden] = useState<ReadonlySet<string>>(new Set());
 	const [tags, setTags] = useState<Tag[]>([]);
+	/** Where the lines end. */
+	const [edge, setEdge] = useState(0);
+	/** How large the text is, and how wide the plot is in units of it. */
+	const [{ scale, room }, setSize] = useState(() => ({ scale: textScale(), room: Infinity }));
+	const plot = useRef<HTMLDivElement>(null);
+	const names = !usePhone() && named && room >= 40;
+	const hidden = chosen ?? own;
 	const drawn = useMemo(() => series.filter(({ id }) => !hidden.has(id)), [series, hidden]);
 	const filled = drawn.some(({ points }) => points.some(([, value]) => known(value) !== null));
 	// A line that ends in an unknown value has no current one to show.
@@ -109,6 +146,7 @@ export function LineChart({ label, series, format = value => compact.format(valu
 		return value === null ? [] : [[id, value] as const];
 	})), [drawn]);
 	const widest = Math.max(4, ...series.map(({ points }) => format(known(points.at(-1)?.[1]) ?? 0).length));
+	const to = Math.max(...series.map(({ points }) => points.at(-1)?.[0] ?? 0));
 	const definition = useMemo(() => {
 		const lines = drawn.map(one => ({ one, rows: one.points.flatMap(([time, value], index): Point[] => {
 			const row = { key: `${one.id} ${time}`, time: new Date(time), value: known(value), series: one.id };
@@ -116,32 +154,42 @@ export function LineChart({ label, series, format = value => compact.format(valu
 			// A step holds its value until the time from which it is unknown.
 			return steps && row.value === null && before !== null ? [{ ...row, key: `${row.key} before`, value: before }, row] : [row];
 		}) }));
+		const look = (one: Series) => ({
+			key: "key", x: "time", y: "value", z: "series", stroke: color(one), strokeWidth: emphasis === one.id ? 3 : 2, strokeOpacity: emphasis === undefined || emphasis === one.id ? 1 : .22,
+			...steps && { curve: stepped },
+		} as const);
+		const dots = (one: Series, name: string, rows: Point[]) => lineY(rows, { ...look(one), id: `${one.id} ${name}`, strokeDasharray: "1.5 5" });
 		return defineChart({
 			marks: [
 				...area && lines.length === 1 ? lines.map(({ one, rows }) => areaY(rows, { id: "area", key: "key", x: "time", y: "value", fill: color(one), fillOpacity: .14, ...steps && { curve: stepped } })) : [],
-				...lines.map(({ one, rows }) => lineY(rows, { id: one.id, key: "key", x: "time", y: "value", z: "series", stroke: color(one), strokeWidth: 2, strokeDasharray: dash(one), ...steps && { curve: stepped } })),
+				...lines.map(({ one, rows }) => lineY(part(rows, one.assumed?.[1], until), { ...look(one), id: one.id, strokeDasharray: dash(one) })),
+				...lines.flatMap(({ one, rows }) => one.assumed ? [dots(one, "before", part(rows, ...one.assumed))] : []),
+				...until === undefined ? [] : lines.map(({ one, rows }) => dots(one, "since", part(rows, until))),
 				// A value without neighbors makes no line.
 				...lines.map(({ one, rows }) => dot(rows.filter(({ value }, index) => value !== null && (rows[index - 1]?.value ?? null) === null && (rows[index + 1]?.value ?? null) === null),
 					{ id: `${one.id} alone`, key: "key", x: "time", y: "value", z: "series", r: 4, fill: color(one), stroke: "none" })),
 				crosshair({ x: true, y: false }),
 			],
 			scales: {
-				x: { scale: scaleUtc },
-				y: { scale: scaleLinear, nice: true, grid: true, ...zero && { zero: true }, axis: { ticks: { format: (value: unknown) => format(Number(value)) } } },
+				x: from === undefined ? { scale: scaleUtc } : { scale: scaleUtc().domain([new Date(from), new Date(to)]) },
+				y: { scale: scaleLinear, nice: true, grid: true, ...zero && { zero: true }, axis: { ticks: { format: (value: unknown) => format(Number(value)).replace(/\.0+(?=\D|$)/, "") } } },
 			},
-			margin: { right: widest * 7.5 + 22 },
+			margin: { right: (widest * 7.5 + (names ? 172 : 22)) * scale },
 			theme: chartTheme, focus: "group-x", maxFocusDistance: Number.POSITIVE_INFINITY, tooltip,
 		});
-	}, [drawn, area, zero, steps, widest, format]);
+	}, [drawn, area, zero, steps, widest, format, from, until, to, names, emphasis, scale]);
 	const placeTags = useCallback(({ scene }: { scene: ChartScene<Point> }) => {
 		const last = new Map(scene.points.filter(({ datum, markId }) => datum?.value != null && markId !== "area" && ends.has(datum.series)).map(point => [point.datum.series, point]));
 		const next = spread([...last].map(([id, { y, datum }]) => ({ id, y, text: format(datum.value!) })), scene.chart.y + scene.chart.height, scene.chart.y);
 		setTags(before => JSON.stringify(before) === JSON.stringify(next) ? before : next);
+		setEdge(scene.chart.x + scene.chart.width);
+		const scale = textScale(), room = (plot.current?.clientWidth || Infinity) / (16 * scale);
+		setSize(before => before.scale === scale && before.room === room ? before : { scale, room });
 	}, [format, ends]);
 	const byId = useMemo(() => new Map(series.map(one => [one.id, one])), [series]);
 	return <div className={styles.chart}>
-		{series.length > 1 && <Legend label={`Lines of ${label}`} series={series} hidden={hidden} onToggle={id => setHidden(before => toggled(before, id))} />}
-		{filled ? <div className={styles.plot}>
+		{series.length > 1 && !chosen && <Legend label={`Lines of ${label}`} series={series} hidden={hidden} onToggle={id => setHidden(before => toggled(before, id))} />}
+		{filled ? <div ref={plot} className={styles.plot}>
 			<LibraryChart definition={definition as never} renderSvg={renderSvg as never} ariaLabel={label} height={height} onRender={placeTags as never}
 				renderTooltipBody={({ points }) => {
 					const time = (points as readonly { datum: Point }[])[0]?.datum.time.getTime();
@@ -150,7 +198,8 @@ export function LineChart({ label, series, format = value => compact.format(valu
 						{drawn.map(one => [one, valueAt(one, time, steps)] as const).filter(([, value]) => value !== undefined).map(([one, value]) =>
 							<span key={one.id} style={tinted(one)}><i />{one.label}<b>{reading(value, format)}</b></span>)}</div>;
 				}} />
-			{tags.map(({ id, y, text }) => <span key={id} className={styles.tag} style={{ top: y, ...tinted(byId.get(id)) }} aria-hidden="true">{text}</span>)}
+			{tags.map(({ id, y, text }) => <span key={id} className={classes(styles.tag, emphasis !== undefined && emphasis !== id && styles.dim)} aria-hidden="true"
+				style={{ top: y, ...names ? { left: edge + 8 } : { right: 0 }, ...tinted(byId.get(id)) }}>{names && <span>{byId.get(id)?.label}</span>}{text}</span>)}
 		</div> : <div className={styles.nothing} style={{ minHeight: height }}>{series.length > 0 && !drawn.length
 			? <Empty title="Every line is hidden" icon="activity">Choose one above to see it.</Empty> : <Empty title="No values yet" icon="activity" />}</div>}
 		{series.some(({ points }) => points.length > 0) && <Values label={label} series={series} format={format} steps={steps} />}

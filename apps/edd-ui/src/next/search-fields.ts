@@ -1,5 +1,6 @@
 // Search form fields: one declaration drives the form, the URL and validation.
 import { validAddress } from "./explorer/url-state";
+import type { IconName, Segment } from "./ui";
 
 /** Raw form text by field key, plus the center system's decimal address under `system`. */
 export type Draft = Readonly<Record<string, string>>;
@@ -13,6 +14,8 @@ export type Field = {
 	hint?: string;
 	initial: string;
 	required?: boolean;
+	/** In view from the start. The others are behind "More filters". */
+	main?: boolean;
 	/** Whether the field applies to the rest of the form. Inactive fields are hidden and never sent. */
 	active?: (draft: Draft) => boolean;
 } & (
@@ -26,9 +29,13 @@ export type Field = {
 		/** A value below this other number field's value can match nothing. */
 		notBelow?: { key: string; problem: string };
 	}
-	| { kind: "choice"; options: readonly (readonly [value: string, label: string])[] }
+	| { kind: "choice"; options: readonly Segment[] }
 	| { kind: "toggle" }
-	| { kind: "many"; options: readonly string[] });
+	| {
+		kind: "many"; options: readonly string[];
+		/** How to show an option. Without it, its own words do. Those that are not `popular` come after a click. */
+		look?: (option: string) => { label: string; icon?: IconName; popular?: boolean };
+	});
 
 /** What the form and the URL need to know about a search mode. */
 export interface FieldSet {

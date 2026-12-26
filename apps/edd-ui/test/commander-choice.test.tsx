@@ -6,6 +6,8 @@ import { act } from "react";
 import { forCommander } from "../src/next/feeds";
 import { dashboardRouter } from "../src/next/shell";
 import { start } from "../src/server";
+import { emptyCommander } from "./commander-fixtures";
+import { commanderReply } from "./commander-page";
 
 const event = (commander: string) => `event: edda\ndata: ${JSON.stringify({ type: "ready", latest_sequence: 1 })}\n\n`
 	+ `event: edda\ndata: ${JSON.stringify({ type: "event", event: { id: commander, sequence: 2, kind: "FSDJump", observed_at: null,
@@ -33,12 +35,12 @@ function api(commanders: object[] | undefined) {
 			const commander = searchParams.get("commander");
 			seen.push(`${pathname} ${commander}`);
 			if ((commanders?.length ?? 1) > 1 && !commander) return Response.json({ error: "commander_required" }, { status: 400 });
-			if (pathname.endsWith("/context")) return Response.json({ confirmed_location: { system_name: `${commander} home` } });
+			if (pathname.endsWith("/context")) return Response.json({ ...emptyCommander.context, confirmed_location: { system_name: `${commander} home` } });
 			if (pathname === "/v1/dashboard/events") {
 				const body = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(event(commander!))); } });
 				return new Response(body, { headers: { "content-type": "text/event-stream" } });
 			}
-			return Response.json({});
+			return Response.json(commanderReply(emptyCommander, request.url)?.body ?? {});
 		},
 	});
 	return { server, seen, state };

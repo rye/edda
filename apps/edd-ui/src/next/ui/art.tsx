@@ -132,7 +132,8 @@ export function Star({ type = "G", x = 0, y = 0, r, glow = 3.4 }: { type?: StarC
 	</g>;
 }
 
-export interface ArtPlanet { kind: PlanetKind | (string & {}) | null | undefined; label?: string }
+/** What orbits: a planet by its `kind`, or another star by its class. */
+export type ArtPlanet = { label?: string; ring?: boolean } & ({ kind: PlanetKind | (string & {}) | null | undefined; star?: undefined } | { star: StarClass | (string & {}); kind?: undefined });
 
 /**
  * A star and its planets on tilted orbits, as artwork for a hero. It shows the kinds and the order of
@@ -148,16 +149,18 @@ export function SystemArt({ name, star = "G", planets, children }: { name: strin
 			const angle = turn * Math.PI / 180;
 			const rx = 138 + index * (560 / Math.max(5, Math.min(8, planets.length)));
 			const near = Math.sin(angle);
-			const giant = planet.kind?.toLowerCase().includes("giant");
-			return { ...planet, rx, ry: rx * .3, x: rx * Math.cos(angle), y: rx * .3 * near, r: (giant ? 23 : 11 + roll() * 5) * (1 + .28 * near), front: near > 0 };
+			const giant = planet.star || planet.kind?.toLowerCase().includes("giant");
+			// The far left is where a hero has its title.
+			const across = rx * Math.cos(angle);
+			return { ...planet, rx, ry: rx * .3, x: across < -300 ? -across : across, y: rx * .3 * near, r: (giant ? 23 : 11 + roll() * 5) * (1 + .28 * near), front: near > 0 };
 		});
 	}, [name, planets]);
 	const orbits = (front: boolean) => placed.map(({ rx, ry }) => <path key={rx} d={`M${-rx} 0A${rx} ${ry} 0 0 ${front ? 0 : 1} ${rx} 0`} opacity={front ? .5 : .22} />);
-	const bodies = (front: boolean) => placed.filter(planet => planet.front === front).map(({ kind, x, y, r, rx, label }) => <g key={rx}>
-		<Planet kind={kind} x={x} y={y} r={r} sun={Math.atan2(-y, -x) * 180 / Math.PI} />
+	const bodies = (front: boolean) => placed.filter(planet => planet.front === front).map(({ kind, star, ring, x, y, r, rx, label }) => <g key={rx}>
+		{star ? <Star type={star} x={x} y={y} r={r} /> : <Planet kind={kind} x={x} y={y} r={r} ring={ring} sun={Math.atan2(-y, -x) * 180 / Math.PI} />}
 		{label && <text x={x} y={y + r + 20} transform={`rotate(12 ${x} ${y})`} textAnchor="middle" fill="var(--soft)" fontSize="15" fontFamily="var(--font)">{label}</text>}
 	</g>);
-	return <svg viewBox="-520 -300 1040 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+	return <svg viewBox="-590 -300 1040 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 		<g transform="rotate(-12)">
 			<g fill="none" stroke="var(--accent-strong)" strokeWidth="1.2">{orbits(false)}</g>
 			{bodies(false)}

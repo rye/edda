@@ -18,6 +18,12 @@ const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
 /** Light-seconds in a few digits. */
 export const lightSeconds = (value: number) => `${value >= 10 ? number.format(value) : small.format(value)} ls`;
 
+export type View = "orrery" | "map";
+/** What the URL says about the view of a system. */
+export const readPlace = ({ view, body }: Record<string, unknown>): { view?: View; body?: number } => ({
+	view: view === "orrery" || view === "map" ? view : undefined, body: /^\d{1,6}$/.test(String(body ?? "")) ? Number(body) : undefined,
+});
+
 /** Whether somebody asked their device for less motion. */
 export const stillMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 /** The zoom of one press of a key, as the logarithm of its factor. */

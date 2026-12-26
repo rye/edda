@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState } from "react";
 import { number, type Credentials } from "./feeds";
 import { failures, runSearch, SearchFailure, type SearchRequest } from "./search-api";
-import { ageText } from "./search-modes";
+import { ageText } from "./ui/time";
 import type { BodyKind } from "./bodies";
 import type { Vec3 } from "./explorer/camera";
 import {
@@ -22,7 +22,7 @@ function bodyLine(body: TargetBody, now: number) {
 	const age = ageText(body.observedAt, now);
 	return [
 		body.name ?? `Body ${body.id}`, body.subType, body.arrivalLs !== undefined && `${number(Math.round(body.arrivalLs))} ls`,
-		body.fact, age ? `scanned ${age.toLowerCase()}` : "scan age unknown",
+		body.fact, age ? `scanned ${age}` : "scan age unknown",
 	].filter(Boolean).join(" · ");
 }
 
@@ -31,7 +31,7 @@ function originText(answer: TargetAnswer, from: string) {
 	const commander = answer.commander;
 	if (!commander) return `Measured from ${from}.`;
 	const age = ageText(commander.observedAt);
-	return `Measured from your last confirmed position, ${commander.system ?? "an unnamed system"} (${age ? `seen ${age.toLowerCase()}` : "age unknown"}).` +
+	return `Measured from your last confirmed position, ${commander.system ?? "an unnamed system"} (${age ? `seen ${age}` : "age unknown"}).` +
 		(commander.gap ? " Some journal data is missing, so you may have moved since." : "");
 }
 

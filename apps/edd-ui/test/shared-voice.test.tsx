@@ -3,8 +3,7 @@ import { Window } from "happy-dom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { sessionContext } from "../src/next/access";
-import { CommanderView } from "../src/next/commander-view";
-import { EventsSession, EventsView } from "../src/next/events";
+import { EventsSession, EventsView, SharedVoice } from "../src/next/events";
 
 let window: Window;
 let root: Root;
@@ -62,13 +61,14 @@ const render = (page: ReactNode) => act(async () => {
 	await Bun.sleep(20);
 });
 const click = (target: HTMLElement) => act(async () => { target.click(); await Bun.sleep(20); });
-const voice = () => mount.querySelector('section[aria-labelledby="shared-voice"]');
+const voice = () => mount.querySelector('[role="group"][aria-label="Voice"]');
+const menu = () => mount.querySelector("button[aria-expanded]")!;
 const enabled = () => [...mount.querySelectorAll("label")]
 	.find(label => label.textContent?.includes("Voice announcements"))!.querySelector("input")!;
 const opened = (path: string) => requests.filter(request => request === path).length;
 
-test("Commander controls the session's voice and shares it with Live events", async () => {
-	await render(<EventsSession><CommanderView /></EventsSession>);
+test("the voice menu controls the session's voice and shares it with Live events", async () => {
+	await render(<EventsSession><SharedVoice /></EventsSession>);
 	expect(voice()?.querySelector('[role="status"]')?.textContent).toBe("Voice off");
 	expect(enabled().checked).toBe(false);
 	expect(opened(announcements)).toBe(0);
@@ -87,16 +87,27 @@ test("Commander controls the session's voice and shares it with Live events", as
 	expect(opened("/v1/dashboard/events")).toBe(1);
 
 	await click(enabled());
-	await render(<EventsSession><CommanderView /></EventsSession>);
+	await render(<EventsSession><SharedVoice /></EventsSession>);
 	expect(enabled().checked).toBe(false);
 	expect(voice()?.querySelector('[role="status"]')?.textContent).toBe("Voice off");
 	expect(opened(announcements)).toBe(1);
 });
 
-test("Commander works without a voice session", async () => {
-	await render(<CommanderView />);
-	expect(mount.querySelector("h1")?.textContent).toBe("Commander");
-	expect(mount.querySelectorAll(".commander-grid > section")).toHaveLength(5);
-	expect(voice()).toBeNull();
+test("the voice menu is closed until someone opens it, and says if the voice is on", async () => {
+	await render(<EventsSession><SharedVoice /></EventsSession>);
+	expect(voice()!.closest("[hidden]") !== null).toBe(true);
+	expect(menu().textContent).toBe("Voice off");
+	await click(menu() as HTMLElement);
+	expect(voice()!.closest("[hidden]") !== null).toBe(false);
+	await click(enabled());
+	expect(menu().textContent).toBe("Voice on");
+	await act(async () => { document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }) as unknown as Event); });
+	expect(voice()!.closest("[hidden]") !== null).toBe(true);
+	expect(document.activeElement).toBe(menu());
+});
+
+test("without a session there is no voice menu", async () => {
+	await render(<SharedVoice />);
+	expect(mount.textContent).toBe("");
 	expect(opened(announcements)).toBe(0);
 });

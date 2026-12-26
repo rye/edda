@@ -6,6 +6,8 @@ The dashboard has these pages. `/` opens the first.
 | --- | --- |
 | `/explorer` | Galaxy: the full-screen [galaxy explorer](#galaxy-explorer) |
 | `/search` | [Searches](#search) for markets, stations and systems |
+| `/system/{address}` | [One system](#systems-and-stations): its factions and their influence, bodies and stations |
+| `/station/{id}` | [One station](#systems-and-stations): services, market, outfitting and shipyard, or the progress of a construction site |
 | `/commander` | The commander's journal-derived state, material filter and shared voice controls |
 | `/backend` | Maintenance: coverage, imports and operational reports |
 | `/account` | The signed-in person's [account](../../docs/ACCOUNTS.md), if the server has accounts |
@@ -17,9 +19,10 @@ Without accounts, everyone may open it.
 
 `/galaxy` was an earlier page. It redirects to `/explorer` and keeps the selected system.
 
-The system inspector on the galaxy map opens nearby station and market
-searches at that system. Commander links its last confirmed location to the
-map and nearby stations, when its address is known. Service choices on the station
+The system inspector on the galaxy map opens the page of the system, and nearby station and
+market searches there. Commander links its last confirmed location to the same places, when
+its address is known. The search in the header flies to a system on the map, and opens its
+page from anywhere else. Service choices on the station
 search replace only the selected services. Adjust pad size, carrier access and
 arrival distance, then submit the search.
 
@@ -59,13 +62,39 @@ parsed payload fields, payload JSON, or the envelope. Selecting an event moves
 focus to its details. Use the back button there to return to the selected row
 or, if it has left the list, to the list itself.
 
-Commander shows when the dashboard fetched each card separately from when the
-game recorded the observation and the collector received it. Source and receipt
-ages continue to advance between refreshes. A journal gap can hide later movement.
-The material filter searches journal names across categories, including items
-whose last known quantity was zero.
+Commander has a section for each part of a player's life, in `src/next/commander`.
+The open one is in the address as `?tab=`, and what is open inside it as `view`,
+`ship`, `kind` or `look`. The names of systems and stations open their own pages, where the game says which ones they are.
 
-Commander and Live events share one voice player. Enabling voice on either page
+| Section | Address | Shows |
+| --- | --- | --- |
+| Overview | `/commander` | The commander, ship and system, what to do next, balance and the closest promotions |
+| Ships | `?tab=ships` | The fleet, stored modules (`view=modules`) and one ship with its modules (`ship=<id>`) |
+| Materials | `?tab=inventory` | Materials by grade or as a list, cargo (`view=cargo`) and the ship locker (`view=locker`) |
+| Ranks & reputation | `?tab=ranks` | Ranks, reputation, engineers and milestones from the lifetime totals |
+| Missions | `?tab=missions` | Active missions, community goals and past missions |
+| Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
+| Travel | `?tab=travel` | What happened lately, and the live journal (`view=live`) with a filter and details |
+
+A section reads only what it shows, once a minute and after the game writes something
+that can change it. `changes.ts` has the reads that each event can change, and a test
+compares it with the [event table](../../docs/JOURNAL-EVENT-SUPPORT.md). An event
+renews a read at most every 12 seconds, and an event that is not in the map renews
+nothing. A hidden page asks for nothing.
+
+The server answers only two to four private reads at once and refuses the others with
+503. So they all go through `src/next/private-reads.ts`, which has two on the way at
+most over the whole page and starts with what it still lacks. It asks again up to three
+times, after a growing, slightly random wait, while the old values stay. Factions and past missions
+are read a page at a time. The others come with a search or on request, and until then
+the page says how many are missing.
+
+Each part of a section says how old the newest journal entry behind it is. If a read
+fails, the section keeps the last answer, says how old that is, and offers another
+try. A fact that no journal entry states is unknown and never zero, and a gap in the
+journal is said once.
+
+The voice menu on Commander and the controls on Live events share one voice player. Enabling voice on either page
 opts in for the current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
@@ -82,14 +111,18 @@ hashes open their React routes.
 | `Hero`, `SystemArt`, `StarField`, `Star`, `Planet` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
 | `Banner` | The top of a page about a person: an insignia, a name and a few facts |
 | `Panel`, `Grid`, `Facts` | One subject on its own surface. `look="solid"` is for pages with many numbers, and `look="blue"` for shields |
-| `Stat`, `StatStrip`, `Ring`, `Meter`, `FillBox` | Single numbers, shares and counts |
-| `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=` |
+| `Stat`, `StatStrip`, `Ring`, `Meter`, `Scale`, `FillBox` | Single numbers, shares, values on both sides of zero, and counts |
+| `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=`. With `alone`, each part opens at its top and drops the rest of the address |
+| `Choices`, `useChoice` | What a part of the page shows, such as a time span. Also in the address |
+| `Segments` | One of a few values in a form, all in view |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
-| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does |
-| `Table` | Rows that sort. On a phone each row becomes a card |
+| `Menu`, `MenuItem` | A button that opens a panel of choices, each with a note about what it does, or of a few settings |
+| `Table` | Rows that sort. On a phone each row becomes a card. `card` draws every row as a card at any width, and `remember` keeps the sort while people are on another page |
 | `Choice` | One of several large choices, each with a few words about it |
 | `Verdict` | The one sentence at the top of a page of reports: is it fine, and what is not |
-| `LineChart`, `Chart`, `Legend` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look |
+| `LineChart`, `Chart`, `Legend` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look. `named` puts names in the tags, `from` sets the start of the axis, and dots follow `until`, the last report, or fill a series' `assumed`, a time without any. A table can be the legend with `hidden`, `emphasis` and `seriesStyle` |
+| `StationIcon`, `StationArt` | A station by its type, small or at the top of a page. `built` draws a part of a construction site |
+| `ShipArt` | A drawing of a ship. Related types share a hull, and an unknown type gets a plain one |
 | `Slot`, `Slots` | Modules on a ship, and empty places |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
@@ -113,15 +146,17 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 Pages that open a menu are also drawn on three small phones, and there a finger has to reach the last choice of the menu.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
-The data and the list of pages are in `preview/fixtures.ts`. Coverage & imports is drawn in each of its
-states, such as `maintenance-coverage-failed`, with the answers in `preview/imports-fixtures.ts`.
+An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, with systems and stations in `preview/places.ts`,
+searches in `preview/search.ts`, and the commander, who can also be `empty`, `old`, `failing`, `down` or `long`, which has only names without a place to break them, in `preview/commander.ts`.
+A page can have an `act`, a script that runs before the picture is taken, for example to edit a form.
+Coverage & imports is drawn in each of its states, such as `maintenance-coverage-failed`, with the answers in `preview/imports-fixtures.ts`.
 
-The orrery and the flat map of a system have pages of their own, such as `system-orrery-body`. Their systems are
+The orrery and the flat map of a system have pages of their own, such as `orrery-body`. Their systems are
 in `test/orrery-showcase.ts` and `test/orrery-fixtures.ts`. A page with a `share` stops there on the way from the
-galaxy map, `0`, into the system, `1`: `system-on-the-way` is in the middle of the zoom.
+galaxy map, `0`, into the system, `1`: `orrery-on-the-way` is in the middle of the zoom.
 
 To step through that way picture by picture in a browser of your own, define `window.orreryHeld = { time: Date.now() }`
 before the scripts of the page run, for example with `Page.addScriptToEvaluateOnNewDocument` of the Chrome debugger.
@@ -142,6 +177,9 @@ Zooming in on a star of the galaxy map goes on into its system, and zooming out 
   which loads when a system is selected.
 - `system-map.tsx` is the flat map. It is not to scale, and also stands in when there are no orbits or no WebGL 2. A blue arc
   on it only ever means that ships can land.
+
+- `embedded.tsx` puts both into the "System view" tab of a system's page. There the wheel scrolls the page until somebody
+  presses the view, and on a phone so does a finger that goes up or down.
 
 The address has the view and the body: `view=orrery` or `view=map`, and `body=` with its number in the system.
 
@@ -370,7 +408,8 @@ The Bun server must be restarted to serve the new routes and bundle,
 including `/backend`, `/explorer`, the explorer feeds and `/search`. Restart the Rust API
 as well before using `/search`: it serves the two
 [dashboard search routes](../../docs/GALAXY-QUERY.md#dashboard-routes). Search
-needs no migration. The dashboard database login
+needs no migration. The system and station pages need the restarted API too: an older one has
+no construction reports for them and no start of the influence history. The dashboard database login
 needs `SELECT` on `edda_galaxy.explorer_generation` and
 `edda_galaxy.explorer_tile`, which `migrate` grants to
 nobody. The EDDN health and outcomes cards and the
@@ -901,10 +940,45 @@ The URL holds the whole search, with defaults left out, for example
 the center's address. A link with an unusable value shows the problem and waits
 for a corrected search.
 
+The form shows the few fields that most searches need. The rest are under "More filters",
+and those that are set stay in view as chips that remove them. If a search that worked
+before fails, the earlier results stay with their age and the reason.
+
 Each search is a declaration in `src/next/search-modes.tsx`: its fields, request
-builder, row mapping and columns. The form, URL state, results table and error
-messages are shared. The services, genera and atmospheres there must be names
+builder, quick picks and results. `search-form.tsx` has the form, `search-columns.tsx` the
+rows and columns, `search-results.tsx` the list and messages, and `search-presets.ts` the
+quick picks. The services, genera and atmospheres there must be names
 in `edd-galaxy-model/src/vocabulary/lists.rs`; a test compares them.
+
+### Systems and stations
+
+`/system/{address}` and `/station/{id}` are in `src/next/places`. They read
+`GET /v1/galaxy/system/{address}`, and `history` and `read-station` of the
+[galaxy search](../../docs/GALAXY-SEARCH.md). `?tab=` is the open part of the page, `?days=`
+the time span of the influence chart, and `?show=` the bodies or offers to bring out.
+
+The influence chart draws stored changes as steps, because a value holds until the next one.
+Eddington stores changes and not every report, so a steady line can also be a time without any,
+and the chart says so. The first change of a faction stores the value before it as well, with
+the time of the report that had it. A line begins at that value, and one of a faction that never
+changed at the first change stored for the system. It has dots until the next known report, which
+can be years later, and again after the last one. It stops when the faction leaves and goes on if
+it comes back. The list of factions is the legend.
+
+What a construction site needs comes from the commander's own journal, through
+[construction queries](../../docs/CONSTRUCTION-QUERIES.md). The page says when the commander
+saw it, and that others may have delivered more since. A report that lists no requirements does
+not mean that everything was delivered. A site that the commander has not
+visited shows no progress. Only the game's own report makes a site finished.
+
+These private reads share a few places in the API with everything else that reads the journal, two
+with a database and four with files, and the API refuses a read at once when all are taken. So `src/next/private-reads.ts` sends two at a
+time over all parts of the page, and none from a window that nobody sees. A tab asks only for what
+it shows. Queries with `whenBusy` ask a busy server again three
+times, with a longer wait each time, before the page says that something failed.
+
+`system-map-slot.ts` holds what the "System view" tab shows: the orrery and the flat map of
+[a system](#a-system), from the answer that the page already has.
 
 ### Galaxy explorer
 

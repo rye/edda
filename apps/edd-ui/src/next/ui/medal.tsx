@@ -19,15 +19,15 @@ function rim(tier: number) {
  * An award: in metal once it is earned, and a dim outline before that. `count` says how far it is, in
  * words, and `progress` is the share of the next tier.
  */
-export function Medal({ icon, name, tier, count, progress }: { icon: IconName; name: string; tier: MedalTier; count?: ReactNode; progress?: number | null }) {
-	const id = useId();
+export function Medal({ icon, name, tier, count, progress }: { icon: IconName; name: string; /** Null if nobody knows. */ tier: MedalTier | null; count?: ReactNode; progress?: number | null }) {
+	const id = useId(), metal = tier ?? 0;
 	const emblem = lucide[icon].map(([tag, attributes], index) => createElement(tag, { key: index, ...attributes }));
-	return <div className={classes(styles.medal, styles[`tier${tier}`])}>
-		<svg viewBox="-50 -50 100 100" role="img" aria-label={medalTiers[tier]} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+	return <div className={classes(styles.medal, styles[`tier${metal}`])}>
+		<svg viewBox="-50 -50 100 100" role="img" aria-label={tier === null ? "Unknown" : medalTiers[tier]} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
 			<defs><radialGradient id={id} cy=".28" r=".8"><stop offset="0" stopColor="currentColor" stopOpacity=".5" /><stop offset="1" stopColor="currentColor" stopOpacity=".06" /></radialGradient></defs>
-			<path d={rim(tier)} strokeWidth="1.5" strokeDasharray={tier ? undefined : "3 4"} fill={tier ? "currentColor" : "none"} fillOpacity=".9" />
+			<path d={rim(metal)} strokeWidth="1.5" strokeDasharray={tier ? undefined : "3 4"} fill={tier ? "currentColor" : "none"} fillOpacity=".9" />
 			<circle r="36" fill={tier ? "var(--panel)" : "none"} strokeWidth="1.5" />
-			{tier > 0 && <circle r="32" fill={`url(#${id})`} strokeWidth="1.2" />}
+			{metal > 0 && <circle r="32" fill={`url(#${id})`} strokeWidth="1.2" />}
 			<g transform="translate(-19 -19) scale(1.583)" strokeWidth="1.7">{emblem}</g>
 		</svg>
 		<strong>{name}</strong>

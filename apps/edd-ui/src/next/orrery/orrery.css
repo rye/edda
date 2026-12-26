@@ -9,6 +9,8 @@
 	--orr-muted: var(--muted, #a8947c);
 	--orr-link: color-mix(in srgb, var(--orr-accent) 55%, transparent);
 	/* The way into the system sets both. Until then nothing covers the galaxy map. */
+	/* The height of the window that it fills, with the bar above it. */
+	--orr-high: 100dvh;
 	--orr-detail: 0;
 	--orr-backdrop: 0;
 	position: absolute; inset: 0; z-index: 5; overflow: clip; color: var(--orr-text); font-size: 14px; accent-color: var(--orr-accent);
@@ -45,6 +47,8 @@
 .orr-head > *, .orr-head button { pointer-events: auto; }
 .orr-title { min-width: 0; margin-inline-end: auto; pointer-events: none; text-shadow: 0 0 .5rem var(--orr-ground); }
 .orr-title h2 { font-family: var(--display); font-size: clamp(1.35rem, 2.6vw, 2.1rem); font-weight: 700; line-height: 1.12; letter-spacing: .01em; overflow-wrap: anywhere; }
+.orr-title h2 a { text-decoration-color: transparent; pointer-events: auto; }
+.orr-title h2 a:hover { text-decoration-color: currentColor; }
 .orr-title p { color: var(--orr-muted); font-size: .86rem; }
 .orr-title .orr-missing { font-size: .78rem; opacity: .85; }
 .orr .orr-back { white-space: nowrap; }
@@ -120,10 +124,10 @@
 
 .orr-side { position: absolute; z-index: 3; top: 5.6rem; right: 1.1rem; width: min(21rem, max(34vw, 18rem)); pointer-events: none; }
 .orr-facts {
-	pointer-events: auto; max-height: calc(100dvh - 21rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
+	pointer-events: auto; max-height: calc(var(--orr-high) - 21rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--orr-line) transparent; padding: .9rem 1rem;
 	background: var(--orr-panel); border: 1px solid var(--orr-line); border-radius: var(--radius); backdrop-filter: blur(10px);
 }
-.orr[data-view=map] .orr-facts { max-height: calc(100dvh - 11.5rem); }
+.orr[data-view=map] .orr-facts { max-height: calc(var(--orr-high) - 11.5rem); }
 .orr-facts header { display: flex; align-items: center; gap: .9rem; }
 .orr-facts header > .orr-disc:first-child { margin-inline: .2rem; }
 .orr-facts header > .orr-disc[data-ringed]:first-child { margin-inline: 1.2rem; }
@@ -194,6 +198,8 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-spot-name[data-side=right] { --tx: 0; --ty: -50%; top: 50%; left: calc(50% + var(--hx) + 7px / var(--zoom)); transform-origin: 0 50%; }
 .orr-spot-name[data-side=left] { --tx: 0; --ty: -50%; top: 50%; right: calc(50% + var(--hx) + 9px / var(--zoom)); transform-origin: 100% 50%; }
 .orr-map-note { position: absolute; transform: translateY(-50%) scale(calc(1 / var(--zoom))); transform-origin: 0 50%; color: var(--orr-muted); font-size: 12px; white-space: nowrap; }
+/* On a phone it stands above what it is about, where there is little room to the side. */
+.orr-map-note[data-down] { width: 7.3rem; transform: translateY(calc(-100% - 10px)) scale(calc(1 / var(--zoom))); transform-origin: 0 100%; line-height: 1.25; white-space: normal; }
 /* The keys go on by themselves, and nothing may cover the body that they are at. */
 .orr-map:has(.orr-spot:focus-visible) .orr-map-more { opacity: 0; pointer-events: none; }
 .orr .orr-map-more {
@@ -221,6 +227,14 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 .orr-legend-body { fill: #a9907a; }
 .orr-legend p { margin-top: .5rem; color: var(--orr-muted); }
 .orr-station-ground { fill: var(--orr-ground, #050403); }
+
+/* As a part of a page. */
+.orr-page { position: relative; isolation: isolate; height: clamp(27rem, 78dvh, 58rem); border: 1px solid var(--line); border-radius: var(--radius-large); overflow: clip; }
+.orr[data-embedded] { --orr-high: calc(clamp(27rem, 78dvh, 58rem) + 3.5rem); --orr-detail: 1; --orr-backdrop: 1; --orr-away: 1; }
+/* A finger that goes up or down scrolls the page. Sideways it turns, and two zoom. */
+.orr[data-embedded] :is(.orr-ink, .orr-map) { touch-action: pan-y; }
+.orr-hint { position: absolute; z-index: 6; inset: auto 0 50%; width: max-content; margin-inline: auto; padding: .5rem 1rem; border-radius: 999px; background: rgb(8 6 5 / 85%); color: var(--text); opacity: 0; transition: opacity .25s; pointer-events: none; }
+.orr-hint[data-on] { opacity: 1; }
 
 /* What belongs to the galaxy map makes room. */
 .explorer:has(> .orr) { position: relative; }
@@ -253,7 +267,9 @@ ul.orr-stations { display: grid; gap: .4rem; margin: 0; padding: 0; list-style: 
 	.orr-date small, .orr-date[data-live] { display: none; }
 	.orr-time select { max-width: 9.5rem; }
 	.orr-side { top: auto; right: .5rem; left: .5rem; bottom: 6.6rem; width: auto; }
-	.orr-facts, .orr[data-view=map] .orr-facts { max-height: 38dvh; padding: .7rem .8rem; }
+	.orr-facts, .orr[data-view=map] .orr-facts { max-height: calc(var(--orr-high) * .38); padding: .7rem .8rem; }
+	/* In a page the view is lower than the window, and more than half of it stays free. */
+	.orr[data-embedded] .orr-facts { max-height: calc(var(--orr-high) * .3); }
 	.orr-facts dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.orr-facts dd { font-size: .88rem; }
 	/* The panel takes the place of the time bar. */

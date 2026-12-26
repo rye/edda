@@ -187,15 +187,20 @@ export function aimed(before: Aim, distance: number, address: string | undefined
 /** The star that zooming is clearly meant for. */
 export const target = ({ address, zoomed }: Aim) => zoomed >= aimZoom ? address : undefined;
 
+/** Where the map draws a star, which can be past the edges of the screen, and how far it is from the eye. From above, that is no distance. */
+export function starPlace(camera: Camera, viewport: Viewport, star: Vec3): ScreenPoint & { depth?: number } | undefined {
+	const { eye, right, up, forward, focal, scale, cx, cy } = projection(camera, viewport);
+	const [dx, dy, dz] = [star.x - eye.x, star.y - eye.y, star.z - eye.z];
+	const depth = camera.mode === "2d" ? undefined : dx * forward.x + dy * forward.y + dz * forward.z;
+	if (depth !== undefined && !(depth > 0)) return undefined;
+	const by = depth === undefined ? scale : focal / depth;
+	return { x: cx + (dx * right.x + dz * right.z) * by, y: cy - (dx * up.x + dy * up.y + dz * up.z) * by, depth };
+}
 /** Where a star is on the screen, unless it is out of view or too far behind it to be meant. */
 export function starOnScreen(camera: Camera, viewport: Viewport, star: Vec3): ScreenPoint | undefined {
-	const view = projection(camera, viewport);
-	const [dx, dy, dz] = [star.x - view.eye.x, star.y - view.eye.y, star.z - view.eye.z];
-	const depth = dx * view.forward.x + dy * view.forward.y + dz * view.forward.z;
-	const flat = camera.mode === "2d";
-	if (!flat && !(depth > view.near && depth < camera.distance * 6)) return undefined;
-	const by = flat ? view.scale : view.focal / depth;
-	const x = view.cx + (dx * view.right.x + dz * view.right.z) * by;
-	const y = view.cy - (dx * view.up.x + dy * view.up.y + dz * view.up.z) * by;
-	return x >= 0 && y >= 0 && x <= view.width && y <= view.height ? { x, y } : undefined;
+	const place = starPlace(camera, viewport, star);
+	if (!place) return undefined;
+	const { x, y, depth } = place, { width, height, near } = projection(camera, viewport);
+	if (depth !== undefined && !(depth > near && depth < camera.distance * 6)) return undefined;
+	return x >= 0 && y >= 0 && x <= width && y <= height ? { x, y } : undefined;
 }

@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { Disc } from "./disc";
 import { bodyFacts, className, onSurface, placeNote, ringFacts, scanAge, stationType, surfaceSignals } from "./facts";
 import { StationIcon } from "./station-icon";
@@ -6,7 +7,7 @@ import type { SystemModel, SystemStation } from "./system";
 export function StationList({ stations }: { stations: readonly SystemStation[] }) {
 	return <ul className="orr-stations">{stations.map(station => <li key={station.id}>
 		<StationIcon station={station} />
-		<span>{station.name ?? "Unnamed station"}<small>{stationType(station)}{onSurface(station) ? " on the surface" : ""}</small></span>
+		<span><Link to="/station/$id" params={{ id: station.id }}>{station.name ?? "Unnamed station"}</Link><small>{stationType(station)}{onSurface(station) ? " on the surface" : ""}</small></span>
 	</li>)}</ul>;
 }
 

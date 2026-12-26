@@ -516,6 +516,21 @@ Bodies have their orbits: `parent_id`, the elements, and either `mean_anomaly_at
 [Orbits of a system](design/GALAXY-ORBITS.md) says what the numbers mean and how to get
 a position from them.
 
+Each faction has its `allegiance` and `government`, and those are null until somebody
+reports them.
+
+### Influence over time
+
+`history` with a `system` returns the changes of influence of each faction for the last
+`days`, and the value before them. Only changes are stored, so a value holds until the next
+one, and a faction that has not changed has none. An `influence_percent` of 0 means that the
+faction left.
+
+- `influence_since` is the first change stored for any faction of the system, whatever
+  `days` is. Nothing is known about earlier times. It is null if none was stored.
+- `factions_at` is when somebody last reported the factions. After that the last value is
+  an assumption.
+
 `POST /v1/galaxy/systems:batch` gives a few facts about up to 256 systems, for
 example to annotate a route:
 

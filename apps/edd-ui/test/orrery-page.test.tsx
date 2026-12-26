@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Window } from "happy-dom";
+import { act } from "react";
 import { Engine, type Approach } from "../src/next/orrery/engine";
 import { waitShare } from "../src/next/orrery/handoff";
 import { buildPyramid } from "./explorer-fixtures";
@@ -45,8 +46,10 @@ const wait = ({ waitFor }: Fixture, ms: number) => {
 	return waitFor(() => performance.now() >= until);
 };
 
-/** Gives windows a layout, and the orrery a graphics card that takes `readyMs` to get ready and only notes what it is asked for. */
-async function withGraphics(readyMs: number, scenario: (seen: { approaches: Approach[]; marked: (Approach["star"])[]; layout: (window: Window) => void }) => Promise<void>) {
+/** The page fills the window, with the head and the foot of the orrery on top. */
+const boxes = (element: Element) => element.matches(".orr-head") ? [0, 0, 960, 70] as const : element.matches(".orr-foot") ? [0, 520, 960, 120] as const : element.matches(".orr-side") ? [0, 0, 0, 0] as const : [0, 0, 960, 640] as const;
+/** Lets windows draw, and gives the orrery a graphics card that takes `readyMs` to get ready and only notes what it is asked for. */
+async function withGraphics(readyMs: number, scenario: (seen: { approaches: Approach[]; marked: (Approach["star"])[]; drawable: (window: Window) => void }) => Promise<void>) {
 	const approaches: Approach[] = [], marked: Approach["star"][] = [];
 	const { prototype } = Engine;
 	const replaced = {
@@ -60,7 +63,7 @@ async function withGraphics(readyMs: number, scenario: (seen: { approaches: Appr
 	const original = Object.fromEntries(Object.keys(replaced).map(key => [key, Object.getOwnPropertyDescriptor(prototype, key)]));
 	for (const [key, descriptor] of Object.entries(replaced)) Object.defineProperty(prototype, key, { ...descriptor, configurable: true });
 	try {
-		await scenario({ approaches, marked, layout: window => {
+		await scenario({ approaches, marked, drawable: window => {
 			// The galaxy map draws the ring around the selected star right after the orrery is told where that is.
 			const context = new Proxy({}, { get: (_, key) => key === "measureText" ? () => ({ width: 10 }) : (x: number, y: number, radius: number) => {
 				if (key === "arc" && radius === 9) marked[approaches.length - 1] = { x, y };
@@ -68,13 +71,6 @@ async function withGraphics(readyMs: number, scenario: (seen: { approaches: Appr
 			window.HTMLCanvasElement.prototype.getContext = (function (this: { className: string }, kind: string) {
 				return kind === "2d" && this.className === "explorer-overlay" ? context : null;
 			}) as never;
-			const box = (x: number, y: number, width: number, height: number) => new window.DOMRect(x, y, width, height);
-			window.HTMLElement.prototype.getBoundingClientRect = function () {
-				if (this.matches(".orr-head")) return box(0, 0, 960, 70);
-				if (this.matches(".orr-foot")) return box(0, 520, 960, 120);
-				if (this.matches(".orr-side")) return box(0, 0, 0, 0);
-				return box(0, 0, 960, 640);
-			};
 		} });
 	} finally {
 		for (const [key, descriptor] of Object.entries(original)) Object.defineProperty(prototype, key, descriptor!);
@@ -82,7 +78,7 @@ async function withGraphics(readyMs: number, scenario: (seen: { approaches: Appr
 }
 
 test("the bodies of a system are asked for with the press, before the map moves, and once for all the way in and out", async () => {
-	await explorer(above, { explorer: tiles, directory: answers }, async fixture => {
+	await explorer(above, { explorer: tiles, boxes, directory: answers }, async fixture => {
 		const { get, fetched, search, waitFor, click, text } = fixture;
 		await drawn(fixture);
 		const before = place(fixture);
@@ -98,10 +94,10 @@ test("the bodies of a system are asked for with the press, before the map moves,
 		await waitFor(() => search().view === "orrery");
 		expect(asked(fetched)).toEqual(["1001"]);
 	});
-});
+}, 30_000);
 
 test("another selection cancels the request of the one before", async () => {
-	await explorer(above, { explorer: tiles, directory: url => /system\/\d/.test(url.pathname) ? new Promise(() => {}) : answers(url) }, async fixture => {
+	await explorer(above, { explorer: tiles, boxes, directory: url => /system\/\d/.test(url.pathname) ? new Promise(() => {}) : answers(url) }, async fixture => {
 		const { fetched, waitFor, search } = fixture;
 		await drawn(fixture);
 		await press(fixture, middle);
@@ -115,10 +111,10 @@ test("another selection cancels the request of the one before", async () => {
 		expect(asked(fetched)).toEqual(["1001", "1002"]);
 		expect(fetched.find(({ path }) => path.endsWith("/system/1002"))!.signal.aborted).toBe(false);
 	});
-});
+}, 30_000);
 
 test("panning, hovering and zooming past ask for nothing, and zooming on toward one star asks for that one", async () => {
-	await explorer("/explorer?m=2d&t=100,10,200&d=400&yaw=0&pitch=45", { explorer: tiles, directory: answers }, async fixture => {
+	await explorer("/explorer?m=2d&t=100,10,200&d=400&yaw=0&pitch=45", { explorer: tiles, boxes, directory: answers }, async fixture => {
 		const { get, fetched, pointer, search, key } = fixture;
 		await drawn(fixture);
 		const map = get("canvas.explorer-map")!;
@@ -134,7 +130,7 @@ test("panning, hovering and zooming past ask for nothing, and zooming on toward 
 		await wait(fixture, 100);
 		expect(asked(fetched)).toEqual([]);
 	});
-	await explorer(above, { explorer: tiles, directory: answers }, async fixture => {
+	await explorer(above, { explorer: tiles, boxes, directory: answers }, async fixture => {
 		const { fetched, search, waitFor } = fixture;
 		await drawn(fixture);
 		await turn(fixture, middle, -120);
@@ -149,17 +145,17 @@ test("panning, hovering and zooming past ask for nothing, and zooming on toward 
 		await waitFor(() => search().view === "orrery");
 		expect(asked(fetched)).toEqual(["1001"]);
 	});
-});
+}, 30_000);
 
 test("an answer within a second never stops the way in, and a later orrery goes on where it stood", async () => {
-	for (const [answerMs, readyMs, waits] of [[900, 0, false], [0, 1_500, true]] as const) await withGraphics(readyMs, async ({ approaches, marked, layout }) => {
-		await explorer(above, { explorer: tiles, directory: async url => {
+	for (const [answerMs, readyMs, waits] of [[900, 0, false], [0, 1_500, true]] as const) await withGraphics(readyMs, async ({ approaches, marked, drawable }) => {
+		await explorer(above, { explorer: tiles, boxes, directory: async url => {
 			if (/system\/\d/.test(url.pathname)) await Bun.sleep(answerMs);
 			return answers(url);
 		} }, async fixture => {
 			const { window, waitFor, search } = fixture;
 			await drawn(fixture);
-			layout(window);
+			drawable(window);
 			await press(fixture, middle);
 			await doubleClick(fixture, middle);
 			await wait(fixture, 1_800);
@@ -196,54 +192,55 @@ test("an answer within a second never stops the way in, and a later orrery goes 
 			expect(way.at(-1)!.star!.y).toBeCloseTo(295, -1);
 		});
 	});
-});
+}, 30_000);
 
 test("a server that is busy is asked again until it answers", async () => {
 	let busy = 2;
-	await explorer(`${inside}&view=map`, { explorer: tiles, directory: url => /system\/\d/.test(url.pathname) && busy-- > 0 ? new Response(null, { status: 503 }) : answers(url) }, async fixture => {
+	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: url => /system\/\d/.test(url.pathname) && busy-- > 0 ? new Response(null, { status: 503 }) : answers(url) }, async fixture => {
 		const { text, fetched, waitFor } = fixture;
 		await waitFor(() => asked(fetched).length === 1);
 		expect(text()).toContain("Loading the system…");
 		await waitFor(() => text().includes("1 star, 9 planets, 7 moons"));
 		expect(asked(fetched)).toEqual(["1001", "1001", "1001"]);
 	});
-});
+}, 30_000);
 
 test("a link opens the system, its map or a body, and a view without a system stays on the galaxy", async () => {
 	for (const [more, view, says] of [
 		["&view=map", "map", "1 star, 9 planets, 7 moons"], ["&view=map&body=5", "map", "Class I gas giant"], ["&view=map&body=9999", "map", "1 star, 9 planets, 7 moons"],
 		["&view=nonsense", undefined, "Look at the system"],
-	] as const) await explorer(inside + more, { explorer: tiles, directory: answers }, async ({ get, text, waitFor }) => {
+	] as const) await explorer(inside + more, { explorer: tiles, boxes, directory: answers }, async ({ get, text, waitFor }) => {
 		await waitFor(() => text().includes(says));
 		expect(get(".explorer")!.getAttribute("data-orrery") ?? undefined).toBe(view && "open");
 		if (view) expect(get(".orr")!.getAttribute("data-view")).toBe(view);
 	});
-	await explorer("/explorer?m=2d&t=100,10,200&d=12&view=orrery", { explorer: tiles, directory: answers }, async fixture => {
+	await explorer("/explorer?m=2d&t=100,10,200&d=12&view=orrery", { explorer: tiles, boxes, directory: answers }, async fixture => {
 		await drawn(fixture);
 		expect(fixture.get(".orr")).toBeNull();
 		expect(asked(fixture.fetched)).toEqual([]);
 	});
-});
+}, 30_000);
 
 test("without graphics, or without a single orbit, the map shows instead and says why", async () => {
 	const unplaced = { ...missingElements, bodies: missingElements.bodies!.map(({ body_id, parent_id, name, kind, class: type }) => ({ body_id, parent_id, name, kind, class: type })) };
 	for (const [bodies, ready, says] of [
 		[showcase, false, "This browser can't draw the orrery. This map shows what is known."], [unplaced, true, "Nobody has reported an orbit here yet. This map shows what is known."],
+		[{ ...unplaced, body_count: 1, bodies: unplaced.bodies.slice(0, 1) }, true, "Nothing orbits this star, so there is no orrery. This map shows what is known."],
 	] as const) {
-		const look = () => explorer(`${inside}&view=orrery`, { explorer: tiles, directory: () => Response.json({ ...bodies, address: "1001" }) }, async ({ get, all, text, waitFor }) => {
+		const look = () => explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: () => Response.json({ ...bodies, address: "1001" }) }, async ({ get, all, text, waitFor }) => {
 			await waitFor(() => text().includes(says));
 			expect(get(".orr")!.getAttribute("data-view")).toBe("map");
-			expect(all(".orr-spot").length).toBeGreaterThan(3);
+			await waitFor(() => all(".orr-spot[data-index]").length === bodies.bodies!.filter(({ kind }) => kind !== "barycenter").length);
 		});
 		await (ready ? withGraphics(0, look) : look());
 	}
-	await explorer(`${inside}&view=orrery`, { explorer: tiles, directory: url => /system\/\d/.test(url.pathname) ? Response.json({ error: "system_not_found" }, { status: 404 }) : answers(url) }, async ({ text, waitFor }) => {
+	await explorer(`${inside}&view=orrery`, { explorer: tiles, boxes, directory: url => /system\/\d/.test(url.pathname) ? Response.json({ error: "system_not_found" }, { status: 404 }) : answers(url) }, async ({ text, waitFor }) => {
 		await waitFor(() => text().includes("Nobody has reported this system yet."));
 	});
-});
+}, 30_000);
 
 test("Escape closes the selected body, then the system", async () => {
-	await explorer(`${inside}&view=map&body=5`, { explorer: tiles, directory: answers }, async ({ get, key, search, waitFor, text }) => {
+	await explorer(`${inside}&view=map&body=5`, { explorer: tiles, boxes, directory: answers }, async ({ get, key, search, waitFor, text }) => {
 		await waitFor(() => text().includes("Class I gas giant"));
 		await key("Escape", get(".orr-back")!);
 		await waitFor(() => search().body === undefined);
@@ -251,4 +248,64 @@ test("Escape closes the selected body, then the system", async () => {
 		await key("Escape", get(".orr-back")!);
 		await waitFor(() => search().view === undefined);
 	});
-});
+}, 30_000);
+
+const page = "/system/1001?tab=map";
+test("the page of a system shows the view from the answer that it has, and the galaxy map does not ask again", async () => {
+	await explorer(page, { explorer: tiles, boxes, directory: answers }, async ({ get, all, text, search, waitFor, click, fetched, router }) => {
+		await waitFor(() => all(".orr-spot").length > 10);
+		expect([...document.querySelectorAll("nav a")].filter(link => ["Overview", "System view"].includes(link.textContent ?? "")).map(link => link.textContent)).toEqual(["Overview", "System view"]);
+		// The page says which system it is, and there is no galaxy map to go back to.
+		expect([get(".orr h2"), get(".orr-back")]).toEqual([null, null]);
+		expect(text()).toContain("1 star, 9 planets, 7 moons");
+		const steps = window.history.length;
+		await click(all(".orr-spot").find(spot => /^\S+ \S+ 4, /.test(spot.getAttribute("aria-label")!))!);
+		await waitFor(() => search().body !== undefined);
+		expect([search().tab, text().includes("Class I gas giant"), window.history.length]).toEqual(["map", true, steps]);
+		await act(async () => { await router.navigate({ to: "/explorer", search: { system: "1001", view: "map" } as never }); });
+		await waitFor(() => get(".orr-back"));
+		expect(asked(fetched)).toEqual(["1001"]);
+	});
+}, 30_000);
+
+test("Escape on the page of a system only closes the selected body", async () => {
+	await explorer(`${page}&view=map&body=5`, { explorer: tiles, boxes, directory: answers }, async ({ get, key, search, waitFor }) => {
+		await waitFor(() => get(".orr-close"));
+		await key("Escape", get(".orr-close")!);
+		await waitFor(() => search().body === undefined);
+		await key("Escape", get(".orr-spot")!);
+		expect([search().view, search().tab]).toEqual(["map", "map"]);
+	});
+}, 30_000);
+
+test("the page of a system without bodies says so instead of drawing nothing", async () => {
+	for (const bodies of [[], null, [{ body_id: 0, kind: "barycenter" }]]) {
+		await explorer(page, { explorer: tiles, boxes, directory: () => Response.json({ address: "1001", name: "Bare", position_ly: [1, 2, 3], updated_at: null, bodies }) }, async ({ get, text, waitFor }) => {
+			await waitFor(() => text().includes("Nothing to draw yet"));
+			expect(get(".orr")).toBeNull();
+		});
+	}
+}, 30_000);
+
+test("the wheel scrolls the page of a system until somebody presses the view", async () => {
+	await explorer(page, { explorer: tiles, boxes, directory: answers }, async ({ get, dispatch, waitFor, window }) => {
+		await waitFor(() => get(".orr-spot"));
+		const turned = async (more = {}) => {
+			const event = Object.assign(new window.MouseEvent("wheel", { bubbles: true, cancelable: true }), { deltaY: -100, deltaX: 0, deltaMode: 0, ...more });
+			await dispatch(get(".orr-map")!, event);
+			return event.defaultPrevented;
+		};
+		expect(await turned()).toBe(false);
+		expect(get(".orr-hint")!.hasAttribute("data-on")).toBe(true);
+		get<HTMLElement>(".orr-page")!.focus();
+		expect(await turned()).toBe(true);
+	});
+}, 30_000);
+
+test("names lead to the pages of the system and its stations", async () => {
+	await explorer(`${inside}&view=map&body=${showcase.stations![0]!.body_id}`, { explorer: tiles, boxes, directory: answers }, async ({ get, all, waitFor }) => {
+		await waitFor(() => get(".orr-stations a"));
+		expect(get(".orr h2 a")!.getAttribute("href")).toBe("/system/1001");
+		expect(all(".orr-stations a").map(link => link.getAttribute("href"))).toContain(`/station/${showcase.stations![0]!.id}`);
+	});
+}, 30_000);

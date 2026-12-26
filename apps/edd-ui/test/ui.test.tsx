@@ -6,9 +6,13 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-	Ago, Facts, Planet, Star, planetLook, planetLooks, starClass, SystemArt, FillBox, MaterialGrade, Medal, Meter, Rank, Ring, Slot, Stat, Table, Tabs, careers, relativeTime, useTab, type Career, type Column, type Grade, type Tab,
+	Ago, Choices, Facts, FillBox, MaterialGrade, Medal, Menu, Meter, Planet, Rank, Ring, Scale, Segments, ShipArt, Slot, Star, Stat, StationArt, StationIcon, SystemArt, Table, Tabs, careers, planetLook, planetLooks,
+	relativeTime, starClass, useChoice, useTab,
+	type Career, type Column, type Grade, type Option, type Segment, type Tab,
 } from "../src/next/ui";
 import { LineChart, spread, valueAt, type Series } from "../src/next/ui/chart";
+import { shipSymbols } from "../src/next/names/ships";
+import { drawnShips } from "../src/next/ui/ship-art";
 
 let cleanUp = () => {};
 afterEach(() => cleanUp());
@@ -156,6 +160,45 @@ test("the open tab is in the address, and the first needs none", async () => {
 	expect(state().slice(0, 2)).toEqual(["overview", "Overview"]);
 });
 
+test("a tab that is a page of its own leaves behind what the address says about the one before", async () => {
+	const tabs: Tab[] = [{ id: "ships", label: "Ships" }, { id: "missions", label: "Missions" }];
+	const { mount, router, click } = await open(() => <Tabs tabs={tabs} label="Parts" alone />, "/?ship=7");
+	await click(mount.querySelectorAll("a")[1]);
+	expect(router.state.location.search as unknown).toEqual({ tab: "missions" });
+	await click(mount.querySelectorAll("a")[0]);
+	expect(router.state.location.search as unknown).toEqual({});
+});
+
+test("a menu opens on its button and closes on Escape or a click elsewhere", async () => {
+	const { mount, click } = await open(() => <><Menu icon="volume-2" label="Voice">Settings</Menu><p>Elsewhere</p></>);
+	const button = mount.querySelector("button")!;
+	const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
+	const events = window as unknown as { KeyboardEvent: typeof KeyboardEvent; Event: typeof Event };
+	expect([button.getAttribute("aria-expanded"), button.getAttribute("aria-controls"), panel.hasAttribute("hidden")]).toEqual(["false", panel.id, true]);
+	await click(button);
+	expect([button.getAttribute("aria-expanded"), panel.hasAttribute("hidden")]).toEqual(["true", false]);
+	await act(async () => document.dispatchEvent(new events.KeyboardEvent("keydown", { key: "Escape" })));
+	expect(panel.hasAttribute("hidden")).toBe(true);
+	expect(document.activeElement).toBe(button);
+	await click(button);
+	await act(async () => { mount.querySelector("p")!.dispatchEvent(new events.Event("pointerdown", { bubbles: true })); });
+	expect(panel.hasAttribute("hidden")).toBe(true);
+});
+
+test("a scale goes both ways from its middle, and an unknown value has no bar", () => {
+	const bar = (value: number | null) => renderToStaticMarkup(<Scale label="Empire" value={value} text={`Reputation ${value}`} />);
+	expect(bar(-40)).toContain('aria-valuenow="-40"');
+	expect(bar(-40)).not.toBe(bar(40));
+	expect(bar(null)).toContain('aria-label="Empire: unknown"');
+});
+
+test("every ship has a drawing, and one that nobody knows gets a plain one", () => {
+	const drawing = (type: string) => renderToStaticMarkup(<ShipArt type={type} />);
+	expect(shipSymbols.filter(symbol => !drawnShips.includes(symbol))).toEqual([]);
+	expect(drawing("a_ship_of_tomorrow")).toContain("<path");
+	expect(new Set(["sidewinder", "type9", "anaconda", "mandalay"].map(drawing)).size).toBe(4);
+});
+
 test("tags at the ends of lines never cover each other", () => {
 	const tags = (...ys: number[]) => ys.map((y, index) => ({ id: String(index), y, text: "" }));
 	const places = (ys: number[], bottom: number) => spread(tags(...ys), bottom).map(({ id, y }) => [id, y]);
@@ -240,4 +283,63 @@ test("an unknown value is a gap and not zero, a lone value is a dot, and a line 
 	expect([isolated.dots, isolated.tags]).toEqual([1, []]);
 	expect((await show([[0, 5], [day, 6]], { color: 9 })).html).toContain('stroke-dasharray="7 4"');
 	expect((await show([[0, 5], [day, 6]], { color: 9 })).html).not.toContain("--series-9");
+});
+
+test("a choice is in the address, except the one that needs none", async () => {
+	const choices: Option<number | "all">[] = [{ id: 30, label: "30 days" }, { id: "all", label: "All", count: 7 }];
+	const { mount, router, click } = await open(function Parts() {
+		return <><Choices choices={choices} label="Time" name="days" initial="all" /><p>{useChoice(choices, "days", "all")}</p></>;
+	}, "/?tab=bodies&days=30");
+	const state = () => [mount.querySelector("p")!.textContent, [...mount.querySelectorAll("[aria-current]")].map(link => link.textContent), router.state.location.search as unknown];
+	expect(state()).toEqual(["30", ["30 days"], { tab: "bodies", days: 30 }]);
+	await click(mount.querySelectorAll("a")[1]);
+	expect(state()).toEqual(["all", ["All7"], { tab: "bodies" }]);
+	await act(async () => router.navigate({ to: ".", search: { days: "no such span" } as never }));
+	expect(state().slice(0, 2)).toEqual(["all", ["All7"]]);
+});
+
+test("segments are radio buttons with a name, and say what is wrong", async () => {
+	const options: Segment[] = [["buy", "Buy", "store"], ["sell", "Sell"]];
+	const chosen: string[] = [];
+	const { mount, click } = await open(() => <Segments label="I want to" name="side" options={options} value="buy" onChange={value => chosen.push(value)} problem="Choose one." />);
+	const buttons = [...mount.querySelectorAll("input")];
+	expect(mount.querySelector("legend")!.textContent).toBe("I want to");
+	expect(buttons.map(({ type, name, value, checked }) => [type, name, value, checked])).toEqual([["radio", "side", "buy", true], ["radio", "side", "sell", false]]);
+	expect(buttons[0].getAttribute("aria-invalid")).toBe("true");
+	expect(mount.querySelector(`[id="${mount.querySelector("fieldset")!.getAttribute("aria-describedby")}"]`)!.textContent).toBe("Choose one.");
+	await click(buttons[1]);
+	expect(chosen).toEqual(["sell"]);
+});
+
+test("a table can keep its sort while people are away, and can draw its rows as cards", async () => {
+	const names = (mount: HTMLElement) => [...mount.querySelectorAll("li")].map(card => card.textContent);
+	const show = (remember: string) => open(() => <Table label="Ports" columns={columns} rows={ports} rowKey={port => port.name} remember={remember} card={port => <b>{port.name}</b>} />);
+	const first = await show("one search");
+	expect(names(first.mount)).toEqual(["Dock 10", "Dock 9", "Alpha"]);
+	const select = first.mount.querySelector("select")!;
+	await act(async () => {
+		select.value = "price";
+		select.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("change", { bubbles: true }));
+	});
+	expect(names(first.mount)).toEqual(["Alpha", "Dock 10", "Dock 9"]);
+	cleanUp();
+	expect(names((await show("one search")).mount)).toEqual(["Alpha", "Dock 10", "Dock 9"]);
+	cleanUp();
+	expect(names((await show("another search")).mount)).toEqual(["Dock 10", "Dock 9", "Alpha"]);
+});
+
+test("another part of the page can be the legend of a chart, and what is only assumed has dots", async () => {
+	const two = [chart([[0, 1], [day, 2], [2 * day, 2]]), chart([[0, 3], [day, 4], [2 * day, 4]], { id: "two", label: "Two", color: 2 })];
+	const strokes = (mount: HTMLElement) => [...mount.querySelectorAll("path")].filter(path => path.getAttribute("stroke")?.startsWith("var(--series"));
+	const { mount } = await open(() => <LineChart label="Shares" series={two} until={day} hidden={new Set(["two"])} emphasis="one" />);
+	expect(mount.querySelector('[role="group"]')).toBeNull();
+	expect(strokes(mount).map(path => [path.getAttribute("stroke"), path.getAttribute("stroke-dasharray")])).toEqual([["var(--series-1)", null], ["var(--series-1)", "1.5 5"]]);
+	expect(tags(mount)).toEqual(["2"]);
+});
+
+test("every type of station has an icon and a drawing, and an unknown one does not break the page", () => {
+	for (const type of ["orbis", "outpost", "fleet_carrier", "settlement", "space_construction_depot", "something new", null]) {
+		expect(renderToStaticMarkup(<StationIcon type={type} />)).toMatch(/<(?:path|circle|rect)/);
+		expect(renderToStaticMarkup(<StationArt type={type} built={.5} />)).not.toMatch(/NaN|undefined/);
+	}
 });

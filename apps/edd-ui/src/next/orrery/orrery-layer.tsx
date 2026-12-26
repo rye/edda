@@ -6,12 +6,13 @@ import {
 	useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
 	type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
-import { ScaleBar, ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen, type View } from "./controls";
+import { Link } from "@tanstack/react-router";
+import { ScaleBar, ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen } from "./controls";
 import type { Engine, Report } from "./engine";
 import { census, className, gaps } from "./facts";
 import { FactsPanel } from "./facts-panel";
 import { loadEngine } from "./load";
-import { keyZoom, rememberedOptions, rememberOptions } from "./settings";
+import { keyZoom, rememberedOptions, rememberOptions, type View } from "./settings";
 import { BodyStrip } from "./strip";
 import { readSystem, type OrreryRecord } from "./system";
 import { MapLegend, SystemMap, type Frame } from "./system-map";
@@ -37,12 +38,14 @@ export type LayerProps = {
 	/** Zooming out of the system, as the logarithm of the factor. */
 	zoomOut: (amount: number) => void;
 	onEngine: (state: EngineState) => void;
+	/** A part of a page that already says which system this is. There is nothing to go back to. */
+	embedded?: boolean;
 };
 
 const maxPixelRatio = 2;
 const clickButton = (event: PointerEvent) => event.button === 0 || event.button === 2;
 
-export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine }: LayerProps) {
+export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine, embedded = false }: LayerProps) {
 	const model = useMemo(() => record && readSystem(record), [record]);
 	// Until the record arrives, the star is all there is to show.
 	const stand = useMemo(() => readSystem({ address: "", name: name ?? "System", bodies: [{ body_id: 0, kind: "star", name: name ?? "" }] }), [name]);
@@ -112,7 +115,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	}, [engine]);
 
 	const noOrrery = state === "no-graphics" ? "This browser can't draw the orrery." : state === "no-script" ? "The orrery couldn't be loaded. Reload the page to try again."
-		: model && !model.drawable ? model.orrery.root < 0 && model.order.length ? "Nobody has reported what is in the middle of this system, so its orbits can't be placed." : "Nobody has reported an orbit here yet." : undefined;
+		: model && !model.drawable ? model.orrery.root < 0 && model.order.length ? "Nobody has reported what is in the middle of this system, so its orbits can't be placed." : record?.body_count === 1 ? "Nothing orbits this star, so there is no orrery." : "Nobody has reported an orbit here yet." : undefined;
 	const shown: View = noOrrery ? "map" : view;
 
 	// Sizes first, so that the first picture of a system fits.
@@ -200,6 +203,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			event.stopPropagation();
 		};
 		if (key === "Escape") {
+			if (embedded && selected < 0) return;
 			handled();
 			return selected >= 0 ? setBody() : leave();
 		}
@@ -217,7 +221,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 	const missing = model ? gaps(model, record!, shown === "orrery") : [];
 	const entry = model?.entries[selected];
 	const there = phase === "system";
-	return <div ref={root} className="orr" data-phase={phase} data-view={shown} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
+	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-embedded={embedded || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
 		<div className="orr-ground" />
 		{shown === "map" && model && frame && model.order.length > 0 && <SystemMap model={model} selected={selected} select={select} engine={engine} drawn={state === "loading" ? undefined : state === "ready"}
 			frame={frame} names={mapNames} zoomOut={zoomOut} />}
@@ -233,14 +237,14 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onPointerLeave={() => engine.current?.hover(-1)}
 			onContextMenu={event => event.preventDefault()} />
 		<p id="orr-help" className="visually-hidden">
-			Drag turns, shift-drag or right-drag moves, scroll or pinch zooms. Zooming out of the whole system goes back to the galaxy.
+			Drag turns, shift-drag or right-drag moves, scroll or pinch zooms.{!embedded && " Zooming out of the whole system goes back to the galaxy."}
 			Keys: arrows move, plus and minus zoom, Q and E turn, R and V tilt, 0 shows the whole system, left and right brackets go through the bodies,
-			Space stops the time, M switches to the flat map, Escape closes the selection and then the system.
+			Space stops the time, M switches to the flat map, Escape closes the selection{!embedded && " and then the system"}.
 		</p>
 		<header ref={head} className="orr-head">
-			<button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>
+			{!embedded && <button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>}
 			<div className="orr-title">
-				<h2>{record?.name ?? name ?? "System"}</h2>
+				{!embedded && <h2>{record ? <Link to="/system/$address" params={{ address: record.address }} title="Everything about this system">{record.name}</Link> : name ?? "System"}</h2>}
 				{model && <p>{census(model)}</p>}
 				{noOrrery && <p className="orr-missing">{noOrrery} This map shows what is known.</p>}
 				{missing.length > 0 && <p className="orr-missing">{missing.join(" · ")}</p>}

@@ -31,6 +31,17 @@ export function relativeTime(time: number, now: number) {
 	return unit ? words.format(Math.trunc(seconds / unit[1]), unit[0]) : "just now";
 }
 
+/** When something was observed. A time ahead of this clock by more than clock skew says nothing. */
+export function pastTime(time: Time, now = Date.now()) {
+	const at = milliseconds(time);
+	return at === undefined || at > now + 300_000 ? undefined : at;
+}
+/** The age of an observation in words, or undefined if nobody knows. */
+export function ageText(time: Time, now = Date.now()) {
+	const at = pastTime(time, now);
+	return at === undefined ? undefined : relativeTime(Math.min(at, now), now);
+}
+
 export const exactTime = (time: number) => new Date(time).toLocaleString("en", {
 	dateStyle: "full", timeStyle: "medium", timeZone: "UTC",
 }) + " UTC";

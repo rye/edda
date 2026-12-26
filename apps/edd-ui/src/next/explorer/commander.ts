@@ -1,7 +1,7 @@
 // The commander's last confirmed position, as the private context feed reports
 // it, and what the explorer says about it. It is never a live position.
 import { FeedHttpError, ReaderRefused } from "../feeds";
-import { ageText } from "../search-modes";
+import { ageText } from "../ui/time";
 import type { Vec3 } from "./camera";
 import { maxCoordinate, validAddress } from "./url-state";
 
@@ -45,13 +45,16 @@ export const commanderRetryMs = 15_000;
 export const commanderRefetchMs = (error: unknown) =>
 	error instanceof ReaderRefused ? false : error ? commanderRetryMs : commanderPollMs;
 
-/** Names the position and how old it is. */
-export function commanderPlace({ name, observedAt }: CommanderLocation, now = Date.now()) {
+/** Says how old the position is. */
+export function seenText({ observedAt }: CommanderLocation, now = Date.now()) {
 	const age = ageText(observedAt, now);
-	return `${name ?? "an unnamed system"} (${age ? `seen ${age.toLowerCase()}` : "age unknown"})`;
+	return age ? `seen ${age}` : "age unknown";
 }
 
-const gapText = " Some journal data is missing, so you may have moved since.";
+/** Names the position and how old it is. */
+export const commanderPlace = (location: CommanderLocation, now = Date.now()) => `${location.name ?? "an unnamed system"} (${seenText(location, now)})`;
+
+export const gapText = " Some journal data is missing, so you may have moved since.";
 
 /** Says where a flight went and how far the position can be trusted. */
 export function flightText(location: CommanderLocation, failed: boolean) {

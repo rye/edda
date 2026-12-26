@@ -15,6 +15,7 @@ pub struct Status {
 	pub construction_failed: Option<bool>,
 	/// By name.
 	pub resources: Vec<Resource>,
+	/// `None` if the report lists no requirements, which does not mean that nothing is left.
 	pub total_remaining: Option<u64>,
 }
 
@@ -52,9 +53,13 @@ impl Status {
 				.filter(|progress| (0.0..=1.0).contains(progress)),
 			construction_complete: event["ConstructionComplete"].as_bool(),
 			construction_failed: event["ConstructionFailed"].as_bool(),
-			total_remaining: resources
-				.iter()
-				.try_fold(0_u64, |sum, row| sum.checked_add(row.remaining)),
+			total_remaining: if resources.is_empty() {
+				None
+			} else {
+				resources
+					.iter()
+					.try_fold(0_u64, |sum, row| sum.checked_add(row.remaining))
+			},
 			resources,
 		})
 	}

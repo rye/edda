@@ -2,10 +2,9 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { Menu, MenuItem } from "../ui";
 import type { Engine, Report } from "./engine";
 import { exactTime, fromNow, howLong } from "./facts";
-import { lightSeconds, speeds, type Clock, type Options } from "./settings";
+import { lightSeconds, speeds, type Clock, type Options, type View } from "./settings";
 import { oldPlaces, type SystemModel } from "./system";
 
-export type View = "orrery" | "map";
 /** Takes the reports of the engine without drawing anything else again. */
 export type Listen = (listener: (report: Report) => void) => () => void;
 

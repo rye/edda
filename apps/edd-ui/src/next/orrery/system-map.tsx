@@ -123,7 +123,7 @@ const Buttons = memo(function Buttons({ chart, model, selected, tab, all }: { ch
 			{(all || ground) && <span className="orr-spot-name" data-side={side}>{ground ? groundText(rest.length + 1) : rest.length ? `${rest.length + 1} more stations` : station.name ?? "Unnamed station"}</span>}
 		</span>)}
 		{chart.belts.map(({ x, y, wide, high }, place) => <span key={place} className="orr-spot-belt" data-belt={place} style={{ left: x, top: y, width: chart.down ? high * 2 : wide, height: chart.down ? wide : high * 2 }} />)}
-		{chart.notes.map(({ text, x, y }) => <span key={text} className="orr-map-note" style={{ left: x, top: y }}>{text}</span>)}
+		{chart.notes.map(({ text, x, y }) => <span key={text} className="orr-map-note" data-down={chart.down || undefined} style={{ left: x, top: y }}>{text}</span>)}
 	</>;
 });
 
@@ -344,6 +344,8 @@ export function SystemMap({ model, selected, select, engine, drawn, frame, names
 				// At once, so that what has the focus is never out of sight.
 				halt();
 				show(bringIn(chart, areaOf(frame), at.current.view, chart.bodies.get(spot.body)!));
+				// The map can be a part of a page, which scrolled to where the body was before.
+				event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 			}}
 			onBlur={() => pointAt(undefined)}
 			onClickCapture={event => { if (drag.current.moved && event.detail) event.stopPropagation(); }}

@@ -190,6 +190,7 @@ fn add_history(out: &mut Value, site: &Site, query: &Query, before: Option<u64>,
 
 fn summary(id: u64, site: &Site) -> Value {
 	let mut retained = site.observations();
+	let status = site.latest().map(Observation::status);
 	json!({
 		"market_id": id.to_string(),
 		"identity": site.station(),
@@ -198,6 +199,10 @@ fn summary(id: u64, site: &Site) -> Value {
 		"observations_retained": retained.len(),
 		"first_retained_sequence": retained.next().map(|first| first.evidence().sequence.to_string()),
 		"latest_observation": site.latest().map(Observation::evidence),
+		"construction_progress": status.and_then(|status| status.construction_progress),
+		"construction_complete": status.and_then(|status| status.construction_complete),
+		"construction_failed": status.and_then(|status| status.construction_failed),
+		"total_remaining": status.and_then(|status| status.total_remaining),
 		"history_truncated": site.truncated(),
 		"newer_invalid_report": site.invalid_report(),
 		"latest_contribution": site.latest_contribution(),
@@ -306,6 +311,22 @@ mod tests {
 		assert_eq!(latest["snapshot"]["resources"][0]["provided"], 678);
 		assert_eq!(latest["site"]["status_changes"], 2);
 		assert_eq!(latest["site"]["observations_indexed"], 3);
+		let mut finished = report("2026-10-31T23:05:15Z", 678);
+		finished["ConstructionComplete"] = json!(true);
+		let mut complete = journal.clone();
+		apply(&mut complete, &finished);
+		let sites = Query {
+			view: Some("sites".into()),
+			..Query::default()
+		};
+		for (journal, complete, remaining) in [(&journal, false, 0), (&complete, true, 0)] {
+			let listed = read(journal, &sites, 6, false).unwrap();
+			let site = &listed["sites"][0];
+			assert_eq!(site["construction_progress"], 0.034_348);
+			assert_eq!(site["construction_complete"], complete);
+			assert_eq!(site["construction_failed"], false);
+			assert_eq!(site["total_remaining"], remaining);
+		}
 		let mut q = query();
 		q.at_time = Some("2026-10-31T22:46:30Z".into());
 		let before = read(&journal, &q, 5, false).unwrap();

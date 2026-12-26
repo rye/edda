@@ -96,7 +96,7 @@ fn aggregate_fixture(file: &'static str, cells: &[v2::Cell]) -> Result<Value> {
 	let raw = v2::encode_aggregate(id, child_mask, cells)?;
 	if file == "aggregate-full-v2.bin.gz" {
 		assert_eq!(raw.len(), v2::MAX_AGGREGATE_BYTES);
-		assert_eq!(std::mem::size_of_val(cells), 688_128);
+		assert_eq!(size_of_val(cells), 688_128);
 	}
 	assert!(decode(&raw).is_err());
 	assert_eq!(

@@ -1,3 +1,4 @@
+#![allow(dead_code, reason = "each test uses part of this module")]
 use edd_cache::{DemandRequest, Policy};
 use edd_domain::{CommanderId, PositionLy};
 use edd_ingestion::DetailTier;

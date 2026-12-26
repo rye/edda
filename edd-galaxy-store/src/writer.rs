@@ -88,6 +88,12 @@ pub struct Writer {
 	has_copies: bool,
 }
 
+impl std::fmt::Debug for Writer {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Writer").finish_non_exhaustive()
+	}
+}
+
 /// A station and facts without a place in the model, as a message reports them.
 type Station = (Box<StationReport>, Vec<Unmapped>);
 

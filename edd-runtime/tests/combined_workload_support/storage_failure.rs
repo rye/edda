@@ -72,7 +72,7 @@ fn extract(
 	}
 	Ok(command.spawn()?)
 }
-async fn open_gate(path: &Path, child: &mut Child) -> Result<std::fs::File> {
+async fn open_gate(path: &Path, child: &mut Child) -> Result<fs::File> {
 	tokio::time::timeout(Duration::from_secs(5), async {
 		loop {
 			ensure!(
@@ -93,7 +93,7 @@ async fn open_gate(path: &Path, child: &mut Child) -> Result<std::fs::File> {
 	})
 	.await?
 }
-async fn write_gate(file: &mut std::fs::File, bytes: &[u8]) -> Result<()> {
+async fn write_gate(file: &mut fs::File, bytes: &[u8]) -> Result<()> {
 	tokio::time::timeout(Duration::from_secs(5), async {
 		let mut offset = 0;
 		while offset < bytes.len() {

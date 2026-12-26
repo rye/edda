@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ConstructionQuery {
-	#[allow(
+	#[expect(
 		clippy::doc_markdown,
 		reason = "preserve the published JSON Schema description"
 	)]
@@ -308,7 +308,7 @@ impl QueryPerformanceQuery {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConstructionHaulQuery {
-	#[allow(
+	#[expect(
 		clippy::doc_markdown,
 		reason = "preserve the published JSON Schema description"
 	)]
@@ -392,7 +392,7 @@ fn validate_depot_selector(
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ConstructionSourcesQuery {
-	#[allow(
+	#[expect(
 		clippy::doc_markdown,
 		reason = "preserve the published JSON Schema description"
 	)]
@@ -693,7 +693,7 @@ mod tests {
 			json!({"cargo_capacity":1.5}),
 			json!({"cargo_capacity":1,"unexpected":true}),
 		] {
-			assert!(serde_json::from_value::<ConstructionHaulQuery>(missing_or_invalid).is_err());
+			assert!(from_value::<ConstructionHaulQuery>(missing_or_invalid).is_err());
 		}
 		for invalid in [
 			json!({"cargo_capacity":0}),
@@ -710,7 +710,7 @@ mod tests {
 			json!({"cargo_capacity":1,"public_supply":true,"max_arrival_ls":0.0}),
 		] {
 			assert!(
-				serde_json::from_value::<ConstructionHaulQuery>(invalid)
+				from_value::<ConstructionHaulQuery>(invalid)
 					.unwrap()
 					.validate()
 					.is_err()
@@ -724,7 +724,7 @@ mod tests {
 			json!({"cargo_capacity":1,"public_supply":true,"radius_ly":250.0,"min_pad":"medium","max_arrival_ls":5000.0}),
 		] {
 			assert!(
-				serde_json::from_value::<ConstructionHaulQuery>(valid)
+				from_value::<ConstructionHaulQuery>(valid)
 					.unwrap()
 					.validate()
 					.is_ok()

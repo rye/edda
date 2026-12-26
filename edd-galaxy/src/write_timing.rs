@@ -10,7 +10,7 @@ tokio::task_local! {
 	static OBSERVER: RefCell<Observer>;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub enum Phase {
 	Decode,
 	Apply,

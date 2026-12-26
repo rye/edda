@@ -10,6 +10,15 @@ pub struct Record {
 	pub captured_at: chrono::DateTime<chrono::Utc>,
 }
 
+impl std::fmt::Debug for Record {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Record")
+			.field("captured_at", &self.captured_at)
+			.field("payload_len", &self.payload.len())
+			.finish_non_exhaustive()
+	}
+}
+
 impl Record {
 	/// # Errors
 	/// Returns an error if the record cannot be encoded or the timestamp precedes the Unix epoch.

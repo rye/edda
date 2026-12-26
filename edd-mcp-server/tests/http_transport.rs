@@ -412,7 +412,7 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 			.status()
 			== 400
 	);
-	let mut duplicate = reqwest::header::HeaderMap::new();
+	let mut duplicate = HeaderMap::new();
 	duplicate.append("authorization", format!("Bearer {INBOUND}").parse()?);
 	duplicate.append("authorization", format!("Bearer {INBOUND}").parse()?);
 	ensure!(

@@ -358,7 +358,7 @@ mod tests {
 			sequence,
 			schema: None,
 			event: None,
-			classification: edd_eddn::outcomes::Classification::Applied,
+			classification: Classification::Applied,
 			reason: None,
 			bytes: 1,
 			captured_at: 0,
@@ -441,12 +441,12 @@ mod tests {
 			interval: Duration::from_secs(3_600),
 		};
 		let mut writer = Worker::open(d.path(), "scope".into(), 0, policy)?;
-		let publications = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+		let publications = Arc::new(AtomicU64::new(0));
 		let counted = publications.clone();
 		edd_galaxy::write_timing::observe_blocking(
 			Box::new(move |sample| {
 				if let Some((Phase::Checkpoint, ..)) = sample {
-					counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+					counted.fetch_add(1, Relaxed);
 				}
 			}),
 			|| -> Result<()> {
@@ -456,7 +456,7 @@ mod tests {
 				Ok(())
 			},
 		)?;
-		assert_eq!(publications.load(std::sync::atomic::Ordering::Relaxed), 2);
+		assert_eq!(publications.load(Relaxed), 2);
 		assert_eq!(storage::ack(d.path())?, 6);
 		let state: Value = storage::load(&d.path().join("worker-state.json"))?;
 		assert_eq!(state["checkpoint_policy"], json!(policy.describe()));

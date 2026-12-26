@@ -9,6 +9,7 @@ pub struct BodyMessage {
 	pub followup: String,
 }
 
+#[derive(Debug)]
 pub struct Continuation<T = Instant> {
 	last: Option<(String, String, T)>,
 }
@@ -19,6 +20,7 @@ impl<T> Default for Continuation<T> {
 	}
 }
 
+/// A clock reading that a [`Continuation`] can compare.
 pub trait Moment: Copy {
 	fn elapsed_since(self, earlier: Self) -> Duration;
 }

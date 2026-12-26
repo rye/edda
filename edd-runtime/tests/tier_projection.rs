@@ -1,7 +1,6 @@
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
-#[allow(dead_code)]
 mod resources;
 #[path = "../../edd-catalog/tests/common/tier.rs"]
 mod tier;

@@ -152,7 +152,7 @@ pub struct StationBroker {
 /// Reports of brokers from a private source, by station (market) ID, and how
 /// complete that source is. A search only reads them; they are never part of a
 /// request.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrokerReports {
 	pub stations: BTreeMap<i64, StationBroker>,
 	/// Says how far the source goes. Answers carry it as it is.

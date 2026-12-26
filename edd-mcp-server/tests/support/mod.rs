@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 #[path = "../../../edd-test-support/src/eddington.rs"]
 pub(crate) mod eddington;
 use anyhow::{Context, Result, ensure};

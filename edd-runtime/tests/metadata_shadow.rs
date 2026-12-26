@@ -1,5 +1,4 @@
 //! Metadata checks must not resolve operators/types through caller-selected schemas.
-#[allow(dead_code)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod fixture;
 use anyhow::{Result, ensure};

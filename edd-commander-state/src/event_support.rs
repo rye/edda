@@ -1100,30 +1100,24 @@ mod tests {
 			let [old, new] = [&before, &after].map(|state| serde_json::to_value(state).unwrap());
 			for (reader, changed) in [
 				(
-					Reader::Location,
+					Location,
 					old["confirmed_location"] != new["confirmed_location"],
 				),
 				(
-					Reader::Materials,
+					Materials,
 					old["inventory_evidence"] != new["inventory_evidence"],
 				),
-				(
-					Reader::Exploration,
-					old["exploration"] != new["exploration"],
-				),
-				(
-					Reader::BodyContext,
-					old["body_context"] != new["body_context"],
-				),
-				(Reader::Routes, routes.signals().next().is_some()),
-				(Reader::UnsoldData, ledger != dead),
-				(Reader::OwnedShips, fleet != ships()),
-				(Reader::Missions, contracts != missions()),
-				(Reader::BodyScans, scans.scanned((2, 5))),
-				(Reader::SystemSurvey, scans != survey()),
-				(Reader::Ranks, ranks != standing()),
-				(Reader::CommunityGoals, joined != goals()),
-				(Reader::Powerplay, pledged != pledge()),
+				(Exploration, old["exploration"] != new["exploration"]),
+				(BodyContext, old["body_context"] != new["body_context"]),
+				(Routes, routes.signals().next().is_some()),
+				(UnsoldData, ledger != dead),
+				(OwnedShips, fleet != ships()),
+				(Missions, contracts != missions()),
+				(BodyScans, scans.scanned((2, 5))),
+				(SystemSurvey, scans != survey()),
+				(Ranks, ranks != standing()),
+				(CommunityGoals, joined != goals()),
+				(Powerplay, pledged != pledge()),
 			] {
 				assert_eq!(
 					event.readers.contains(&reader),

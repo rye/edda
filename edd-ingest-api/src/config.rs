@@ -228,7 +228,7 @@ galaxy_user = "example_galaxy_reader"
 	fn galaxy_pool_config_accepts_flat_toml() -> anyhow::Result<()> {
 		let fixture = Fixture::new();
 		let config = fixture.0.join("config.toml");
-		std::fs::write(
+		fs::write(
 			&config,
 			r#"
 data_dir = "synthetic"
@@ -273,14 +273,14 @@ dashboard_maintenance_user = "dashboard_fixture"
 dashboard_database_host = "db.example.invalid"
 dashboard_database_port = 6543
 "#;
-		std::fs::write(&config, values)?;
+		fs::write(&config, values)?;
 		let parse = |overrides: &[&str]| {
 			let mut args = vec![
 				"edd-ingest-api".into(),
 				"--config".into(),
 				config.clone().into_os_string(),
 			];
-			args.extend(overrides.iter().map(std::ffi::OsString::from));
+			args.extend(overrides.iter().map(OsString::from));
 			edd_config::try_parse_from::<Args>("edd-ingest-api", args)
 		};
 		let args = parse(&[])?;
@@ -297,7 +297,7 @@ dashboard_database_port = 6543
 		assert_eq!(args.dashboard_database_port, Some(5544));
 		assert!(parse(&["--dashboard-database-port=0"]).is_err());
 
-		std::fs::write(
+		fs::write(
 			&config,
 			format!("{values}\ndashboard_database_password = 'fixture'\n"),
 		)?;

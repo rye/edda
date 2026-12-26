@@ -985,7 +985,7 @@ pub struct Manifest {
 	pub scan: ScanStats,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Root {
 	pub x0: i64,
 	pub z0: i64,

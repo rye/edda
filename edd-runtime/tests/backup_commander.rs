@@ -380,7 +380,7 @@ async fn prepared_commander_restores_exact_private_state_without_activating_auth
 			);
 
 			let mut mismatched = manifest.clone();
-			mismatched["commander"]["metadata_sha256"] = serde_json::Value::String("0".repeat(64));
+			mismatched["commander"]["metadata_sha256"] = Value::String("0".repeat(64));
 			private::private_write(
 				&bundle.join("manifest.json"),
 				&serde_json::to_vec(&mismatched)?,

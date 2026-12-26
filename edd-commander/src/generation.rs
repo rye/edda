@@ -18,6 +18,7 @@ pub async fn save_runtime_projection(
 	crate::require_supported_versions(projection.parser_version, crate::REDUCER_VERSION)?;
 	save_projection(db, generation, previous, prefix_sha256, projection, bounds).await
 }
+#[derive(Debug)]
 pub struct RuntimeContext {
 	pub projection: Projection,
 	pub received_through: u64,
@@ -120,6 +121,7 @@ pub async fn save_projection(
 		}
 	}
 }
+#[derive(Debug)]
 pub struct GenerationCheckpoint {
 	pub id: uuid::Uuid,
 	pub parser_version: u32,

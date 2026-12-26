@@ -31,7 +31,7 @@ const RETRY: Duration = Duration::from_secs(5);
 const RENEW: Duration = Duration::from_secs(TTL.unsigned_abs() / 3);
 
 /// Opt-in maintenance settings. The root holds local artifacts and checkpoints.
-#[derive(Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 #[expect(
 	clippy::struct_excessive_bools,
@@ -117,6 +117,14 @@ pub struct Config {
 	guard: ResourceGuard,
 	invocation: Invocation,
 	archives: gaps::Source,
+}
+
+impl std::fmt::Debug for Config {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Config")
+			.field("settings", &self.settings)
+			.finish_non_exhaustive()
+	}
 }
 
 impl Config {

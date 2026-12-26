@@ -321,7 +321,7 @@ fn connect_options(database: &str) -> Result<PgConnectOptions> {
 /// # Errors
 /// Returns an error if the configuration is invalid or the selected command fails.
 pub fn run_cli(command_line: Vec<std::ffi::OsString>) -> Result<()> {
-	let env_file = std::path::Path::new(".env");
+	let env_file = Path::new(".env");
 	if !edd_config::help_requested(&command_line) && env_file.try_exists()? {
 		// Load before starting Tokio. Keep values out of dotenv parse errors.
 		dotenvy::from_path(env_file).map_err(|_| anyhow::anyhow!("could not load .env"))?;

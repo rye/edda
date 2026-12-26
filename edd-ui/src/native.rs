@@ -281,7 +281,7 @@ async fn workers(pool: &PgPool) -> sqlx::Result<Status> {
 /// when the listener's clock is ahead.
 fn durable_age(at: &str, now: f64) -> Option<f64> {
 	let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
-	#[allow(
+	#[expect(
 		clippy::cast_precision_loss,
 		reason = "microseconds since 1970 fit a double"
 	)]

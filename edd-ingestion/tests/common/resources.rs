@@ -1,4 +1,5 @@
 //! Explicit disposable-fixture tuning, never installed by migrations/startup.
+#![allow(dead_code, reason = "each test uses part of this module")]
 use anyhow::{Result, ensure};
 use edd_ingestion::ResourcePolicy;
 use sqlx::PgConnection;

@@ -1,7 +1,7 @@
 //! What one worker step did.
 use serde_json::{Value, json};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkOutcome {
 	/// No job was ready.
 	Idle,

@@ -5,7 +5,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Binding {
 	section: &'static str,
 	key: &'static str,
@@ -194,6 +194,14 @@ pub struct ConnectionSources {
 	profile: Option<Profile>,
 	/// The other application tables in the shared file that was used, if any.
 	applications: toml::Table,
+}
+
+impl std::fmt::Debug for ConnectionSources {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("ConnectionSources")
+			.field("config_path", &self.config_path)
+			.finish_non_exhaustive()
+	}
 }
 
 impl ConnectionSources {

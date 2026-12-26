@@ -31,10 +31,28 @@ pub struct IsolatedPostgres {
 	/// Server settings beyond the fixture's own, kept across restarts.
 	settings: &'static [&'static str],
 }
+
+impl std::fmt::Debug for IsolatedPostgres {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("IsolatedPostgres")
+			.field("root", &self.root)
+			.finish_non_exhaustive()
+	}
+}
+
 pub struct IsolatedDatabase {
 	name: String,
 	options: PgConnectOptions,
 }
+
+impl std::fmt::Debug for IsolatedDatabase {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("IsolatedDatabase")
+			.field("name", &self.name)
+			.finish_non_exhaustive()
+	}
+}
+
 impl IsolatedDatabase {
 	#[must_use]
 	pub fn name(&self) -> &str {

@@ -69,6 +69,7 @@ impl Config {
 }
 
 /// Register the process shutdown signals before starting capture.
+#[derive(Debug)]
 pub struct ShutdownSignals {
 	#[cfg(unix)]
 	interrupt: tokio::signal::unix::Signal,

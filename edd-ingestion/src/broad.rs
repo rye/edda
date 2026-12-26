@@ -234,6 +234,7 @@ pub async fn begin(
 	tx.commit().await?;
 	read(db, id).await
 }
+#[derive(Debug)]
 pub struct Chunk<'a> {
 	pub identities: &'a Path,
 	pub details: Option<&'a Path>,

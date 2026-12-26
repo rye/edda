@@ -43,6 +43,14 @@ pub struct ArchiveIndex {
 	cache: Option<(PathBuf, Vec<StoredRecord>)>,
 }
 
+impl std::fmt::Debug for ArchiveIndex {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("ArchiveIndex")
+			.field("records", &self.records.len())
+			.finish_non_exhaustive()
+	}
+}
+
 fn identifier(value: &str, max: usize) -> bool {
 	!value.is_empty() && value.len() <= max && !value.contains('\0')
 }
@@ -689,7 +697,7 @@ mod tests {
 		assert_eq!(archive.contiguous_batch(0, 1).unwrap().len(), 1);
 		assert_eq!(
 			archive.contiguous_batch(2, 256).unwrap(),
-			[] as [edd_journal_archive::StoredRecord; 0]
+			[] as [StoredRecord; 0]
 		);
 		temp.batch(vec![record(3, r#"{"event":"Bounty","TotalReward":12}"#)]);
 		let mut reopened = ArchiveIndex::scan(&temp.0, 100).unwrap();

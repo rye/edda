@@ -1,7 +1,7 @@
 //! Deterministic announcement rules for live event frames.
 mod continuation;
 mod footfall;
-pub use continuation::{BodyMessage, Continuation};
+pub use continuation::{BodyMessage, Continuation, Moment};
 
 use anyhow::{Context, Result, ensure};
 use edd_events::{STREAM_SCHEMA_VERSION, StreamMessage};
@@ -38,6 +38,7 @@ pub const DEFAULT_CONSTRUCTION_LOAD_TONNES: u64 = 1265;
 pub const DEFAULT_MAX_AGE_SECONDS: u64 = 120;
 pub const DEFAULT_EVENTS: &str = "Bounty,CommitCrime,CrimeBountyPayoff,Touchdown,Docked,FSDJump,LaunchSRV,DockSRV,Scan,FSSDiscoveryScan,FSSBodySignals,FSSAllBodiesFound,SAAScanComplete,SAASignalsFound,ScanOrganic,ColonisationConstructionDepot,ColonisationContribution";
 
+#[derive(Debug)]
 pub struct Config {
 	pub events: Vec<String>,
 	pub construction_load_tonnes: u64,
@@ -82,7 +83,7 @@ pub trait Seen: Send {
 	fn remember(&mut self, id: &str) -> bool;
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct RecentIds(VecDeque<String>);
 
 impl Seen for RecentIds {
@@ -124,7 +125,7 @@ pub struct Utterance {
 	pub body: Option<BodyMessage>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Update {
 	pub reset_continuation: bool,
 	pub snapshot_keys: Option<BTreeSet<String>>,
@@ -133,6 +134,7 @@ pub struct Update {
 	pub observations: Vec<Observation>,
 }
 
+#[derive(Debug)]
 pub struct Observation {
 	pub kind: String,
 	pub display: String,
@@ -300,6 +302,16 @@ pub struct Policy {
 	snapshot_keys: BTreeSet<String>,
 	scoring_keys: BTreeSet<String>,
 	retractable: BTreeMap<String, (String, u64)>,
+}
+
+impl std::fmt::Debug for Policy {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Policy")
+			.field("args", &self.args)
+			.field("cutoff", &self.cutoff)
+			.field("activation", &self.activation)
+			.finish_non_exhaustive()
+	}
 }
 
 impl Policy {

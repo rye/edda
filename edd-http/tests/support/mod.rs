@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 //! Public synthetic TLS fixture only. Never enrolls a real CA or changes trust.
 use anyhow::{Context, Result, ensure};
 use std::{

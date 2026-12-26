@@ -113,7 +113,7 @@ pub(crate) async fn fetch_with_policy(
 		reserve,
 		policy,
 		shutdown,
-		(SYNC_BYTES, fs::File::sync_all),
+		(SYNC_BYTES, File::sync_all),
 	)
 	.await
 }
@@ -311,11 +311,7 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-async fn request_range(
-	c: &reqwest::Client,
-	a: &Artifact,
-	offset: u64,
-) -> Result<reqwest::Response> {
+async fn request_range(c: &Client, a: &Artifact, offset: u64) -> Result<reqwest::Response> {
 	let mut request = c
 		.get(&a.url)
 		.header(header::ACCEPT_ENCODING, "identity")
@@ -703,17 +699,12 @@ async fn discover_metadata(
 		);
 	}
 	let r = request.send().await?;
-	if (allow_missing && r.status() == reqwest::StatusCode::NOT_FOUND)
-		|| ((etag.is_some() || modified.is_some())
-			&& r.status() == reqwest::StatusCode::NOT_MODIFIED)
+	if (allow_missing && r.status() == StatusCode::NOT_FOUND)
+		|| ((etag.is_some() || modified.is_some()) && r.status() == StatusCode::NOT_MODIFIED)
 	{
 		return Ok(None);
 	}
-	ensure!(
-		r.status() == reqwest::StatusCode::OK,
-		"metadata HTTP {}",
-		r.status()
-	);
+	ensure!(r.status() == StatusCode::OK, "metadata HTTP {}", r.status());
 	a.bytes = r
 		.headers()
 		.get(header::CONTENT_LENGTH)
@@ -1024,10 +1015,7 @@ mod tests {
 			"def",
 		);
 		let mut a = artifact(url);
-		a.sha256 = Some(format!(
-			"{:x}",
-			<sha2::Sha256 as sha2::Digest>::digest(b"abcdef")
-		));
+		a.sha256 = Some(format!("{:x}", <Sha256 as Digest>::digest(b"abcdef")));
 		let d = tempfile::tempdir()?;
 		fs::create_dir(d.path().join("artifacts"))?;
 		let part = d.path().join("artifacts").join(format!("{}.part", a.id()));

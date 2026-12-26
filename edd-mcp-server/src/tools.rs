@@ -659,9 +659,7 @@ impl Bridge {
 			}
 			// The API bounds serialized frames to 1 MiB. Allow room for
 			// JSON separators and page metadata within the upstream read.
-			let page = self
-				.get_limit(url.as_str(), crate::MAX_HTTP_BYTES + 1024)
-				.await?;
+			let page = self.get_limit(url.as_str(), MAX_HTTP_BYTES + 1024).await?;
 			crate::event_wait::compact_recent_page(page)
 		};
 		let result = tokio::select! {() = ctx.ct.cancelled()=>Err(anyhow::anyhow!("request cancelled")),result=operation=>result};

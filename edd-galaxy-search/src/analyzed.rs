@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_ANALYZED_BODIES: usize = 50_000;
 
 /// The genera analyzed on each body, and how far the journal that says so goes.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AnalyzedGenera {
 	/// The codes in `BODY_SIGNAL` of the genera analyzed on a body, by the system
 	/// address as stored in `galaxy` and the body ID.

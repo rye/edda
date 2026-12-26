@@ -14,6 +14,12 @@ use tokio::{sync::watch, task::JoinHandle};
 /// Validated API arguments and optional embedded services, before opening any storage.
 pub struct Settings(config::Args, config::Services);
 
+impl std::fmt::Debug for Settings {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Settings").finish_non_exhaustive()
+	}
+}
+
 impl Settings {
 	/// # Errors
 	/// Returns configuration errors or the original Clap help/error.

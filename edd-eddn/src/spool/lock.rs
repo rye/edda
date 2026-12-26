@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Exclusive ownership of one capture spool, shared with its writer.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CaptureLock {
 	pub(super) root: PathBuf,
 	_file: Arc<fs::File>,

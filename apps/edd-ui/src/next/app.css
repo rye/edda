@@ -31,6 +31,7 @@ h3, figcaption { font-size: 1rem; font-weight: 650; }
 .maintenance-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; }
 .maintenance-grid .panel { display: grid; align-content: start; gap: .55rem; overflow-wrap: anywhere; }
 .maintenance-grid a { color: var(--accent); }
+.spansh-requests .attention { color: var(--marker); }
 .maintenance-alerts { grid-column: 1 / -1; }
 .alerts { display: grid; gap: .8rem; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .alerts li { --alert: #f18a59; display: grid; gap: .35rem; min-width: 0; padding-inline-start: .7rem; border-inline-start: 3px solid var(--alert); }

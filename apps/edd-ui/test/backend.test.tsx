@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SpanshSummary } from "../src/next/backend/overview";
 import { sectionSlug } from "../src/backend-paths";
 import { sections } from "../src/next/backend/sections";
+import type { SpanshRequest } from "../src/next/feeds";
 import { dashboardRouter } from "../src/next/shell";
 import { feedFixtures } from "./next-fixtures";
 
@@ -31,6 +32,10 @@ let mount: HTMLDivElement;
 /** The commander context feed's body, as text so that addresses keep every digit. */
 let context: string | undefined;
 let reads: Set<string>;
+let commands: unknown[];
+/** What the imports feed says about manual requests, if the dashboard has them. */
+let manual: { ready: boolean; requests: SpanshRequest[] } | undefined;
+let answer: () => Response | undefined;
 let previous: Record<string, PropertyDescriptor | undefined>;
 
 beforeEach(() => {
@@ -38,12 +43,25 @@ beforeEach(() => {
 	window.HTMLCanvasElement.prototype.getContext = () => null;
 	context = undefined;
 	reads = new Set();
+	commands = [];
+	manual = undefined;
+	answer = () => undefined;
 	const fixture = feedFixtures();
 	const globals = {
 		window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {},
-		fetch: async (path: string) => {
+		fetch: async (path: string, init: RequestInit = {}) => {
 			const { pathname } = new URL(path, "http://fixture.test");
 			reads.add(pathname);
+			if (manual && pathname === "/v1/dashboard/galaxy/imports") return Response.json({
+				...fixture.imports, maintenance: { phase: "idle", lease_holder: "owner", next_poll: "2027-01-01T01:00:00Z",
+					chain_state: { chain: { covered_until: "2026-12-30T22:00:00Z", gaps: [] } } },
+				spansh_requests: manual.requests, spansh_worker_ready: manual.ready,
+			});
+			if (pathname === "/v1/dashboard/maintenance" && init.method === "POST") {
+				const body = JSON.parse(String(init.body));
+				commands.push(body);
+				return answer() ?? Response.json({ status: "queued", tier: body.spansh }, { status: 202 });
+			}
 			if (pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
 			if (pathname === "/v1/dashboard/commander/context" && context) return new Response(context);
 			const feed = fixture[pathname.split("/").at(-1) as keyof typeof fixture];
@@ -169,6 +187,7 @@ test("status links every section and tells an unknown schedule from an idle one"
 	expect(heading()).toBe("Status");
 	expect(mount.textContent).toContain("No maintenance report");
 	expect(mount.querySelector(".maintenance-alerts h2")?.textContent).toBe("Not everything can be checked");
+	expect(mount.querySelector(".maintenance-grid button")).toBeNull();
 	for (const section of sections.slice(1)) {
 		expect(mount.querySelector(`.maintenance-grid a[href="/backend/${section.id}"]`)).not.toBeNull();
 	}
@@ -181,6 +200,70 @@ test("status links every section and tells an unknown schedule from an idle one"
 	} };
 	const html = renderToStaticMarkup(<SpanshSummary data={data} status="Offline" />);
 	for (const note of ["Waiting for the next check", "08:00:00 UTC", "Offline · stale", "2026-12-25 20:00:00 UTC", "No daily import reported"]) expect(html).toContain(note);
+});
+
+const requestable = (): SpanshRequest[] => [
+	{ tier: "day", state: "ready", requested_at: null }, { tier: "week", state: "completed", requested_at: "2026-12-24T00:00:00Z" },
+];
+const syncButtons = () => [...mount.querySelectorAll<HTMLButtonElement>(".spansh-requests button")];
+const announced = () => mount.querySelector('.spansh-requests [role="status"]')?.textContent;
+const refetch = async () => {
+	await act(async () => { await client.invalidateQueries({ queryKey: ["imports"] }); });
+	await settle();
+};
+
+test("an accepted request is pending at once although the feed repeats an older sample", async () => {
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/status");
+	expect(commands).toEqual([]);
+	expect(announced()).toBe("");
+	for (const [index, name] of ["Daily", "Weekly"].entries()) {
+		await act(async () => { syncButtons()[index].click(); syncButtons()[index].click(); });
+		await settle();
+		expect(syncButtons()[index].disabled).toBe(true);
+		expect(announced()).toContain(`${name} sync: Queued.`);
+		await act(async () => syncButtons()[index].click());
+	}
+	await refetch();
+	expect(syncButtons().map(button => button.disabled)).toEqual([true, true]);
+	expect(commands).toEqual([{ spansh: "day", apply: true }, { spansh: "week", apply: true }]);
+});
+
+test("each transition is announced and a failed or expired request explains itself", async () => {
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/status");
+	await act(async () => syncButtons()[0].click());
+	await settle();
+	for (const [state, text, disabled] of [
+		["running", "Backfill shows", true], ["failed", "maintenance.json have the cause", false],
+		["expired", "within 15 minutes", false], ["interrupted", "worker stopped", false],
+	] as const) {
+		manual.requests = [{ tier: "day", state, requested_at: "2026-12-25T00:00:00Z" }, requestable()[1]];
+		await refetch();
+		expect(announced()).toContain(text);
+		expect(mount.querySelector("#spansh-day")?.textContent).toContain(text);
+		expect(syncButtons()[0].disabled).toBe(disabled);
+	}
+});
+
+test("a refused or unconfirmed request stays possible and says why", async () => {
+	manual = { ready: true, requests: requestable() };
+	await open("/backend/status");
+	for (const [status, text] of [[409, "No new request accepted"], [503, "Could not confirm"]] as const) {
+		answer = () => Response.json({ error: "fixture" }, { status });
+		await act(async () => syncButtons()[0].click());
+		await settle();
+		expect(announced()).toContain(text);
+		expect(syncButtons()[0].disabled).toBe(false);
+	}
+	expect(commands).toHaveLength(2);
+});
+
+test("a worker whose lease expired takes no request although its status row looks idle", async () => {
+	manual = { ready: false, requests: requestable() };
+	await open("/backend/status");
+	expect(syncButtons().map(button => button.disabled)).toEqual([true, true]);
+	expect(mount.textContent).toContain("busy or stopped");
 });
 
 test("switching sections unmounts the previous one and keeps the shell", async () => {

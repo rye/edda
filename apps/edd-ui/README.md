@@ -64,6 +64,79 @@ and token mode uses authenticated announcement SSE.
 Bun injects an external bridge into the legacy HTML so its tabs and old
 hashes open their React routes.
 
+### Manual Spansh requests
+
+Where the imports feed of the Rust API reports request slots, Maintenance → Status
+offers **Request daily sync** and **Request weekly sync**. They send `{"spansh":"day","apply":true}`, or
+`week`, to the authenticated `POST /v1/dashboard/maintenance` of the Rust API.
+
+| Answer | Meaning |
+| --- | --- |
+| 202 | The request is queued. The page shows it as queued at once, although the imports feed can repeat a sample for up to 20 seconds. |
+| 409 | Not accepted: one is already pending, or the worker is busy, stopped or without a baseline. |
+| 503 | Unknown. Check the status before another try. |
+
+The page announces each change of state. **Failed** means that the dump could not
+be fetched or imported, or does not reach the existing coverage. The worker's log
+has the cause, and so does `manual_request` in `maintenance.json` until the next
+scheduled check. **Expired** means that no worker took the request within 15
+minutes. **Interrupted** means that the worker stopped or lost its lease.
+
+The buttons work only while the worker holds a lease that has not expired, waits
+for its next scheduled check and has a baseline. The database's clock decides that.
+
+#### Enable requests
+
+**Everyone with access to the dashboard, including trusted devices, can request
+imports when this is on.** Keep it off on shared reader deployments. Automatic
+maintenance needs no change without it.
+
+1. As the owner of the galaxy maintenance tables, run
+   [spansh-requests.sql](../../ops/galaxy-import/spansh-requests.sql) once. It creates
+   two request slots and grants no access. If the worker uses a different login,
+   grant that login `SELECT, UPDATE` on `edda_galaxy.spansh_request`. The worker
+   checks for a missing table or privileges again every minute. Its scheduled
+   checks continue while manual requests are unavailable.
+2. Give the Rust API a dashboard login that does not own these tables. An owner has
+   every privilege without a grant, so a dashboard that connects as the owner offers
+   requests as soon as the table exists.
+3. Beside its usual reads, the login needs these grants (`dashboard_login` is an
+   example):
+
+   ```sql
+   GRANT SELECT ON edda_galaxy.maintenance_status TO dashboard_login;
+   GRANT SELECT (holder, expires_at) ON edda_galaxy.maintenance_lease TO dashboard_login;
+   GRANT SELECT, UPDATE (requested_at) ON edda_galaxy.spansh_request TO dashboard_login;
+   ```
+
+To stop new requests, revoke `UPDATE (requested_at)`. Queued requests stay. The
+storage page's `ANALYZE` and `VACUUM` need the owner of the `galaxy` tables, so a
+login for requests alone cannot run them.
+
+Use the Rust dashboard (`eddington ui`) with an upstream `eddington api`.
+Configure the [dashboard database on the API](../../docs/UI-CLI.md#upgrade-notes)
+so the UI can read request status and submit requests through the same API.
+
+**The Bun server does not offer the buttons yet.** It passes the `POST` on to the
+Rust API, but always answers `/v1/dashboard/galaxy/imports` itself, with or without a
+database. That answer has no request states, so the page says that manual sync is
+unavailable. The buttons need the Rust API's answer to that path. The Rust API's own
+embedded page has no buttons either. The file-only imports view cannot offer them.
+
+#### What the worker does
+
+The holder of the lease looks for a request every five seconds between scheduled
+checks. It tries again after a database error. Only a lost lease ends maintenance.
+It checks the one selected URL, skips unchanged or covered data, and refuses a
+window that cannot bridge the gap. A request does not bootstrap, re-bootstrap,
+start archive recovery or move the next scheduled check. A check that comes due
+during an import runs after it.
+
+A manual check adds its report to `maintenance.json` as `manual_request`. Errors of
+the last scheduled check, archive recovery and the recovery command of a broken
+chain stay there and in the status row. A manual import that extends coverage past
+the break removes the break. Other errors stay until the next scheduled check.
+
 ### Add a Maintenance section
 
 1. Add a component file under `src/next/backend/`. It takes no props and

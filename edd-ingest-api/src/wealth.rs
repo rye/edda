@@ -24,6 +24,6 @@ pub(crate) fn view(data: &Profile, query: &Query, position: Position) -> Option<
 			"page_rows": Query::MAX_ROWS,
 			"game_starts": MAX_STARTS,
 		},
-		"caveat": "One row for each captured game start, the latest first. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null is unknown, not zero. No event states either between game starts, so nothing here is calculated from income or spending.",
+		"caveat": "One row for each captured LoadGame, the latest first. A Statistics that has no LoadGame of its own, because a record was lost or a second one followed the same LoadGame, has a row with null credits. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null is unknown, not zero. No event states either between game starts, so nothing here is calculated from income or spending.",
 	}))
 }

@@ -336,6 +336,7 @@ fn wealth_after_a_lost_record_does_not_join_older_credits() {
 fn another_commander_has_another_history() {
 	let profile = reduce(&[load("One", 5), wealth(50), load("Two", 6)]);
 	assert_eq!(starts(&profile), [[Some(6), None, Some(3), None]]);
+	assert!(profile.may_miss_starts());
 }
 
 #[test]
@@ -350,33 +351,97 @@ fn the_history_is_bounded() {
 }
 
 #[test]
-fn career_counts_come_from_their_own_sections() {
-	let profile = reduce(&[json!({"event":"Statistics",
-		"Crime":{"Bounties_Received":2},
-		"Passengers":{"Passengers_Missions_Delivered":3},
-		"Search_And_Rescue":{"SearchRescue_Count":0},
-		"Crafting":{"Recipes_Generated_Rank_5":4},
-		"Material_Trader_Stats":{"Trades_Completed":5},
-		"TG_ENCOUNTERS":{"TG_ENCOUNTER_KILLED":6}})]);
-	for (section, name, expected) in [
-		("crime", "bounties_received", Some(Total::Whole(2))),
-		("passengers", "delivered", Some(Total::Whole(3))),
-		("rescue", "count", Some(Total::Whole(0))),
-		(
-			"engineering",
-			"recipes_generated_grade_5",
-			Some(Total::Whole(4)),
-		),
-		(
-			"material_trading",
-			"trades_completed",
-			Some(Total::Whole(5)),
-		),
-		("combat", "thargoids_killed", Some(Total::Whole(6))),
-		("smuggling", "black_market_profits", None),
-	] {
-		assert_eq!(total(&profile, section, name), expected, "{section}.{name}");
+fn a_second_statistics_after_one_load_is_its_own_row() {
+	let profile = reduce(&[load("One", 5), wealth(50), wealth(60)]);
+	assert_eq!(
+		starts(&profile),
+		[
+			[None, Some(60), None, Some(3)],
+			[Some(5), Some(50), Some(1), Some(2)],
+		]
+	);
+	assert!(!profile.may_miss_starts());
+}
+
+/// The section and field of `Statistics`, and the total that comes from it or `-`.
+const CAREER_FIELDS: &str = "
+	Combat OnFoot_Combat_Bonds combat.on_foot_combat_bonds
+	Combat OnFoot_Combat_Bonds_Profits combat.on_foot_combat_bond_profits
+	Combat ConflictZone_High -
+	Combat ConflictZone_Total combat.conflict_zones
+	Combat ConflictZone_High_Wins -
+	Combat ConflictZone_Total_Wins combat.conflict_zone_wins
+	Combat Settlement_Defended combat.settlements_defended
+	Combat Settlement_Conquered combat.settlements_conquered
+	TG_ENCOUNTERS TG_ENCOUNTER_TOTAL combat.thargoid_encounters
+	TG_ENCOUNTERS TG_ENCOUNTER_KILLED combat.thargoids_killed
+	Exploration Settlements_Visited exploration.settlements_visited
+	Exploration Shuttle_Journeys exploration.shuttle_journeys
+	Exploration Shuttle_Distance_Travelled -
+	Smuggling Black_Markets_Traded_With smuggling.black_markets_traded_with
+	Smuggling Black_Markets_Profits smuggling.black_market_profits
+	Smuggling Resources_Smuggled smuggling.resources_smuggled
+	Smuggling Average_Profit smuggling.average_profit
+	Smuggling Highest_Single_Transaction smuggling.highest_single_transaction
+	Trading Average_Profit trade.average_profit
+	Trading Highest_Single_Transaction trade.highest_single_transaction
+	Crime Notoriety crime.notoriety
+	Crime Fines -
+	Crime Total_Fines crime.total_fines
+	Crime Bounties_Received crime.bounties_received
+	Crime Total_Bounties crime.total_bounties
+	Crime Highest_Bounty crime.highest_bounty
+	Passengers Passengers_Missions_Accepted passengers.missions_accepted
+	Passengers Passengers_Missions_Bulk passengers.bulk
+	Passengers Passengers_Missions_VIP passengers.vip
+	Passengers Passengers_Missions_Delivered passengers.delivered
+	Passengers Passengers_Missions_Ejected passengers.ejected
+	Search_And_Rescue SearchRescue_Traded rescue.items_traded
+	Search_And_Rescue SearchRescue_Profit rescue.profit
+	Search_And_Rescue SearchRescue_Count rescue.count
+	Crafting Count_Of_Used_Engineers engineering.engineers_used
+	Crafting Recipes_Generated engineering.recipes_generated
+	Crafting Recipes_Generated_Rank_1 engineering.recipes_generated_grade_1
+	Crafting Recipes_Generated_Rank_2 engineering.recipes_generated_grade_2
+	Crafting Recipes_Generated_Rank_3 engineering.recipes_generated_grade_3
+	Crafting Recipes_Generated_Rank_4 engineering.recipes_generated_grade_4
+	Crafting Recipes_Generated_Rank_5 engineering.recipes_generated_grade_5
+	Crafting Suit_Mods_Applied engineering.suit_mods_applied
+	Crafting Weapon_Mods_Applied engineering.weapon_mods_applied
+	Crafting Suit_Mods_Applied_Full -
+	Material_Trader_Stats Trades_Completed material_trading.trades_completed
+	Material_Trader_Stats Materials_Traded material_trading.materials_traded
+	Material_Trader_Stats Raw_Materials_Traded -
+";
+
+/// Every field of the journal manual's sections, so a total that is read from a
+/// neighbor such as `Fines` has the wrong number.
+#[test]
+fn career_totals_come_from_the_fields_of_their_name() {
+	let mut event = json!({"event":"Statistics"});
+	let mut expected = std::collections::BTreeMap::new();
+	for (line, value) in CAREER_FIELDS.trim().lines().zip(1..) {
+		let row: Vec<_> = line.split_whitespace().collect();
+		let [section, field, name] = row[..] else {
+			panic!("not a section, a field and a total: {line}");
+		};
+		event[section][field] = json!(value);
+		if name != "-" {
+			expected.insert(name.to_owned(), Total::Whole(value));
+		}
 	}
+	let profile = reduce(&[event]);
+	let read = profile.statistics().unwrap();
+	let known: std::collections::BTreeMap<_, _> = read
+		.totals
+		.iter()
+		.flat_map(|(section, totals)| {
+			totals
+				.iter()
+				.filter_map(move |(name, total)| Some((format!("{section}.{name}"), (*total)?)))
+		})
+		.collect();
+	assert_eq!(known, expected);
 }
 
 #[test]

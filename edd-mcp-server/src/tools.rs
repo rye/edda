@@ -161,7 +161,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "List what each game start said about the commander's money, the latest first, rebuilt from their own journal since the last commander reset. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null means unknown, not zero. No event states either between game starts, and nothing is calculated from income or spending, so a change between two rows has no stated cause. credits_source and wealth_source give the event, sequence and game time. Follow page.next_offset for older rows. Read coverage first: starts_may_be_missing means that a lost, unreadable or malformed record may have held a game start.",
+		description = "List what each game start said about the commander's money, the latest first, rebuilt from their own journal since the last commander reset. credits and loan are what LoadGame stated, and current_wealth is what the following Statistics counts as everything the commander owns. null means unknown, not zero. A Statistics without a LoadGame of its own has a row with null credits. No event states either between game starts, and nothing is calculated from income or spending, so a change between two rows has no stated cause. credits_source and wealth_source give the event, sequence and game time. Follow page.next_offset for older rows. Read coverage first: starts_may_be_missing means that a lost, unreadable or malformed record may have held a game start, or that rows were dropped when the commander name changed.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,
@@ -181,7 +181,7 @@ impl Bridge {
 	}
 
 	#[tool(
-		description = "List the commander's reputation with minor factions, the latest change first, rebuilt from their own journal since the last commander reset. The game reports it only when the commander arrives in a system, for the factions there, so each value is as old as reported.observed_at and can have changed since. A faction that is missing has an unknown reputation, not a neutral one. reputation is on the game's scale of -100 to +100, and standing is the game's word for it: hostile, unfriendly, neutral, cordial, friendly or allied. star_system is the system of the latest report, not the faction's home. changed is the first report with this value. Follow page.next_offset for more rows. Superpower reputation is in get_ranks. Read coverage first: reports_may_be_missing means that a lost, unreadable or malformed record may have held a later report.",
+		description = "List the commander's reputation with minor factions, the latest change first, rebuilt from their own journal since the last commander reset. The game reports it only when the commander arrives in a system, for the factions there, so each value is as old as reported.observed_at and can have changed since. A faction that is missing has an unknown reputation, not a neutral one. reputation is on the game's scale of -100 to +100, and standing is the game's word for it: hostile, unfriendly, neutral, cordial, friendly or allied. star_system is the system of the latest report, not the faction's home. changed is the first report with this value. Follow page.next_offset for more rows. Superpower reputation is in get_ranks. Read coverage first: reports_may_be_missing means that a lost, unreadable or malformed record may have held a later report, or that factions were dropped when the commander name changed.",
 		annotations(
 			read_only_hint = true,
 			destructive_hint = false,

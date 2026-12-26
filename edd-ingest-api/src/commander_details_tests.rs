@@ -1,5 +1,6 @@
 //! The wealth, faction and engineer reads, from synthetic journals only.
 //! Requests go to the router in process; nothing listens or connects.
+use crate::read_models::Position;
 use crate::routes::router;
 use crate::tests::{Temp, batch, query_test_app, read_private, rec};
 use axum::http::StatusCode;
@@ -136,4 +137,36 @@ async fn nothing_captured_is_unknown_and_bad_queries_are_refused() {
 		read(&router, "engineers").await["coverage"]["omitted"]["invalid_events"],
 		1
 	);
+}
+
+#[test]
+fn records_that_wait_behind_a_gap_mark_every_answer() {
+	use edd_commander::commander_profile::Profile;
+	use edd_commander::engineers::Engineers;
+	use edd_commander::faction_reputation::FactionReputation;
+	use edd_domain::query::{FactionReputationQuery, WealthQuery};
+
+	let mut engineers = Engineers::default();
+	engineers.apply(&json!({"event":"EngineerProgress","Engineers":[]}), 1);
+	for (position, behind) in [
+		(Position::at(1, 1, false), false),
+		(Position::at(1, 1, true), true),
+		(Position::at(1, 2, false), true),
+	] {
+		let wealth = crate::wealth::view(&Profile::default(), &WealthQuery::default(), position);
+		let factions = crate::faction_reputation::view(
+			&FactionReputation::default(),
+			&FactionReputationQuery::default(),
+			position,
+		);
+		let engineers = crate::engineers::view(&engineers, position);
+		assert_eq!(
+			[
+				&wealth.unwrap()["coverage"]["starts_may_be_missing"],
+				&factions.unwrap()["coverage"]["reports_may_be_missing"],
+				&engineers["coverage"]["may_be_outdated"],
+			],
+			[behind; 3]
+		);
+	}
 }

@@ -6,7 +6,7 @@
 //! while the commander is elsewhere, so each value is as old as the last arrival
 //! in a system with that faction.
 use crate::Source;
-use crate::event::starts_over;
+use crate::event::{Owner, starts_over};
 use crate::fields::label;
 use crate::reputation::{reputation, standing};
 use serde::Serialize;
@@ -14,7 +14,8 @@ use serde_json::Value;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-/// Factions kept. The one reported longest ago is dropped.
+/// Factions kept. Beyond it, the twentieth reported longest ago is dropped at once,
+/// so that a new faction seldom costs a search.
 pub const MAX_FACTIONS: usize = 20_000;
 
 /// Counts since the last commander reset.
@@ -46,6 +47,7 @@ pub struct Faction {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FactionReputation {
 	limit: usize,
+	owner: Owner,
 	factions: BTreeMap<String, Faction>,
 	missed: bool,
 	omissions: Omissions,
@@ -62,6 +64,7 @@ impl FactionReputation {
 	pub fn with_limit(limit: usize) -> Self {
 		Self {
 			limit,
+			owner: Owner::default(),
 			factions: BTreeMap::new(),
 			missed: false,
 			omissions: Omissions::default(),
@@ -74,6 +77,11 @@ impl FactionReputation {
 			self.unreadable_line();
 			return;
 		};
+		if self.owner.changes_with(kind, event) {
+			self.factions.clear();
+			// This commander may have been here before the last one.
+			self.missed = true;
+		}
 		match kind {
 			"Location" | "FSDJump" | "CarrierJump" => {
 				let source = Source::new(kind, event, sequence);
@@ -141,18 +149,25 @@ impl FactionReputation {
 	}
 
 	fn make_room(&mut self) {
-		if self.factions.len() < self.limit {
+		if self.factions.len() < self.limit || self.factions.is_empty() {
 			return;
 		}
-		let oldest = self
+		let mut reports: Vec<_> = self
 			.factions
 			.values()
-			.min_by_key(|faction| faction.reported.evidence.sequence)
-			.map(|faction| faction.faction.clone());
-		if let Some(oldest) = oldest {
-			self.factions.remove(&oldest);
-			self.omissions.factions_dropped += 1;
-		}
+			.map(|faction| faction.reported.evidence.sequence)
+			.collect();
+		let last = (self.limit / 20).min(reports.len().saturating_sub(1));
+		let (older, &mut newest, _) = reports.select_nth_unstable(last);
+		// One arrival reports many factions, so some with this sequence can stay.
+		let mut ties = last + 1 - older.iter().filter(|report| **report < newest).count();
+		self.factions.retain(|_, faction| {
+			let report = faction.reported.evidence.sequence;
+			let tie = report == newest && ties > 0;
+			ties -= usize::from(tie);
+			report > newest || (report == newest && !tie)
+		});
+		self.omissions.factions_dropped += last as u64 + 1;
 	}
 
 	/// Every faction reported, the latest change first.
@@ -280,5 +295,49 @@ mod tests {
 			]
 		);
 		assert_eq!(data.omissions().factions_dropped, 1);
+	}
+
+	#[test]
+	fn a_full_index_drops_a_twentieth_at_once() {
+		let mut data = FactionReputation::with_limit(40);
+		for sequence in 1..=41 {
+			let faction = json!([{"Name":format!("Faction {sequence}"),"MyReputation":1}]);
+			data.apply(&arrival("A", &faction), sequence);
+		}
+		let reported: Vec<_> = rows(&data).iter().map(|row| row.4).collect();
+		assert_eq!(reported, (4..=41).rev().collect::<Vec<_>>());
+		assert_eq!(data.omissions().factions_dropped, 3);
+	}
+
+	#[test]
+	fn a_full_index_drops_the_oldest_report_before_those_of_one_arrival() {
+		let mut data = FactionReputation::with_limit(40);
+		data.apply(&arrival("A", &json!([{"Name":"Z","MyReputation":1}])), 1);
+		let names = |from: usize, to: usize| -> Value {
+			(from..to)
+				.map(|n| json!({"Name":format!("F{n}"),"MyReputation":1}))
+				.collect()
+		};
+		data.apply(&arrival("A", &names(0, 39)), 2);
+		data.apply(&arrival("A", &names(39, 40)), 3);
+		assert_eq!(data.factions().len(), 38);
+		assert!(data.factions().iter().all(|row| row.faction != "Z"));
+		assert_eq!(data.omissions().factions_dropped, 3);
+	}
+
+	#[test]
+	fn another_commander_has_other_reputations() {
+		let known = arrival("A", &json!([{"Name":"One","MyReputation":1}]));
+		for (named, kept) in [
+			(json!({"event":"Commander","Name":"Other"}), 0),
+			(json!({"event":"LoadGame","Commander":"Other"}), 0),
+			(json!({"event":"Commander","Name":"SYNTHETIC"}), 1),
+			(json!({"event":"LoadGame"}), 1),
+		] {
+			let first = json!({"event":"Commander","Name":"Synthetic"});
+			let data = reduce(9, &[first, known.clone(), named.clone()]);
+			assert_eq!(data.factions().len(), kept, "{named}");
+			assert_eq!(data.may_miss_reports(), kept == 0, "{named}");
+		}
 	}
 }

@@ -69,6 +69,8 @@ under `/v1/dashboard/commander/`. They take no query. Over MCP, use
   then unknown.
 - The locker leaves out the backpack. It adds up the rows that the game splits by
   the commander an item was taken from, and never returns those IDs.
+- `mission_id` is `null` for an item without a mission, which the game can write as
+  the largest number.
 - `unreadable_rows` counts rows without a usable name or count.
 
 `list_market_snapshots` lists retained observations, optionally filtered by exact

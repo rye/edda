@@ -57,7 +57,7 @@ export function barsOf(timeline: Timeline, live: EddnLane, [from, until]: [numbe
 		// Nothing was received after now, however narrow the bar.
 		const last = bar.row.startsWith("eddn") ? Math.min(until, now) : until;
 		const right = Math.min(last, Math.max(end, (start ?? -Infinity) + narrowest * scale));
-		bars.push({ ...bar, ...(start === undefined || start < from) && { open: start === undefined ? "beginning" : "earlier" }, end: right, start: Math.max(from, Math.min(start ?? from, right - narrowest * scale)) });
+		bars.push({ ...bar, ...(start === undefined || start < from) && bar.look !== "unknown" && { open: start === undefined ? "beginning" : "earlier" }, end: right, start: Math.max(from, Math.min(start ?? from, right - narrowest * scale)) });
 	}
 	for (const { start, end } of timeline.covered?.pieces ?? []) {
 		add({ id: `covered:${end}`, row: "covered", look: "covered", title: "Covered",
@@ -126,11 +126,11 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError, clock }: 
 				const x = (at: number) => margin.left + plot * (at - range[0]) / (range[1] - range[0]);
 				const all = barsOf(timeline, live, range, now, x).filter(({ row }) => ids.includes(row));
 				const bars = all.map(bar => bar.open ? { ...bar, start: fades(bar) } : bar);
-				const heads = all.flatMap(bar => bar.open ? [{ ...bar, id: `${bar.id}:head`, end: fades(bar) }] : []);
+				const heads = all.flatMap(bar => bar.open ? [{ ...bar, id: `${bar.id}:head`, end: fades(bar) + 2 * (range[1] - range[0]) / plot }] : []);
 				function fades({ start, end }: Bar) {
 					return Math.min((start + end) / 2, start + fade * (range[1] - range[0]) / plot);
 				}
-				const options = { x1: (bar: Bar) => new Date(bar.start), x2: (bar: Bar) => new Date(bar.end), y: "row", key: "id", radius: 2 } as const;
+				const options = { x1: (bar: Bar) => new Date(bar.start), x2: (bar: Bar) => new Date(bar.end), y: "row", key: "id", radius: (bar: Bar) => bar.open ? 0 : 2 } as const;
 				const of = (look: Look, row?: string) => bars.filter(bar => bar.look === look && (!row || bar.row === row));
 				const wide = (bar: Bar, pixels: number) => x(bar.end) - x(bar.start) >= pixels;
 				const complete = !timeline.gaps.length;
@@ -151,8 +151,8 @@ export function CoverageTimeline({ imports, coverage, eddn, eddnError, clock }: 
 						...[...new Set(heads.map(({ look, row }) => `${look} ${row}`))].map(kind => {
 							const [look, row] = kind.split(" ") as [Look, string];
 							const color = look === "done" || look === "partial" ? lanes.find(({ id }) => id === row)!.color : look;
-							return rect(heads.filter(bar => bar.look === look && bar.row === row), { ...options, id: `head-${look}-${row}`, radius: 0, fill: `url(#${gradient(String(color))})`, fillOpacity: opacity[look],
-								inset: look === "partial" ? 3 : look === "unknown" ? 6 : 0 });
+							return rect(heads.filter(bar => bar.look === look && bar.row === row), { ...options, id: `head-${look}-${row}`, fill: `url(#${gradient(String(color))})`, fillOpacity: opacity[look],
+								inset: look === "partial" ? 3 : 0 });
 						}),
 						rect(of("covered"), { ...options, id: "covered", fill: fills.covered }),
 						rect(of("missing"), { ...options, id: "missing", fill: fills.missing, fillOpacity: opacity.missing, stroke: fills.missing, strokeWidth: 2 }),

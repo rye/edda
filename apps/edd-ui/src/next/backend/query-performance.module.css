@@ -6,10 +6,10 @@
 .findings h3 { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; font-size: 1.125rem; }
 .findings details > * + * { margin-top: .75rem; }
 .subject { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
-.statements th { width: 100%; max-width: 0; min-width: 17rem; vertical-align: top; }
+.statements tbody th { width: 100%; max-width: 0; min-width: 17rem; vertical-align: top; }
 .statements td { vertical-align: top; }
 .statements summary { width: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .statements summary small { display: block; color: var(--muted); font-weight: 400; }
 .statements th > details > * + * { margin-top: .6rem; font-weight: 400; }
 .plan { margin: 0; padding-inline-start: 1.1rem; font-size: .875rem; font-weight: 400; overflow-wrap: anywhere; white-space: normal; }
-@media (width < 48rem) { .statements th { max-width: none; min-width: 0; } }
+@media (width < 48rem) { .statements tbody th { max-width: none; min-width: 0; } }

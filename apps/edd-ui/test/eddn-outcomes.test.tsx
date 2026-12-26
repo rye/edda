@@ -44,8 +44,8 @@ test("system conflicts count as handled, and a worker without that class has non
 	expect(groups(outcomes({ counts: { identity_conflict: 7 } })).Handled).toBe(990_007n);
 	const conflict = kind({ schema: "fsssignaldiscovered/1", event: "FSSSignalDiscovered", classification: "identity_conflict", messages: 7, held: 0 });
 	const shown = show(outcomes({ counts: { ...handledOnly, identity_conflict: 7 }, held: 0, kinds: [conflict] }));
-	expect(text(shown)).toContain("FSSSignalDiscovered Skipped because system details conflict");
-	expect(shown).not.toMatch(/outcome-warning|Unhandled kinds/);
+	expect(text(shown)).toContain("FSSSignalDiscovered fsssignaldiscovered/1 Skipped because system details conflict");
+	expect(shown).not.toMatch(/data-warning|Kinds that could not be used/);
 });
 
 test("the ingest report explains a location mismatch without displaying raw errors", () => {
@@ -54,11 +54,11 @@ test("the ingest report explains a location mismatch without displaying raw erro
 });
 
 test("only rejected messages are marked, and not by color alone", () => {
-	expect(show(outcomes())).toContain("outcome-warning");
-	expect(show(outcomes({ counts: { rejected: 0 }, kinds: without("rejected") }))).not.toContain("outcome-warning");
+	expect(show(outcomes())).toContain("data-warning");
+	expect(show(outcomes({ counts: { rejected: 0 }, kinds: without("rejected") }))).not.toContain("data-warning");
 	// The kinds that need a look come first, and the rest keep the worker's order.
-	const rows = text(show(outcomes())).split("Last seen")[1];
-	expect(["Scan", "codexentry/1", "CodexEntry", "commodity/3"].map(name => rows.indexOf(name)).every((at, index, all) => at > (all[index - 1] ?? 0))).toBe(true);
+	const rows = text(show(outcomes())).split("Kept Last seen")[1];
+	expect(["Scan", "Not given codexentry/1", "CodexEntry", "Not given commodity/3"].map(name => rows.indexOf(name)).every((at, index, all) => at > (all[index - 1] ?? 0))).toBe(true);
 });
 
 test("the warning covers exactly the rejected messages that are still kept", () => {
@@ -67,14 +67,14 @@ test("the warning covers exactly the rejected messages that are still kept", () 
 	expect(text(show(column(3)))).toContain("To list the errors of rejected messages, run eddington galaxy --root <spool> replay --errors");
 	// The total keeps discarded messages.
 	expect(summarize(ready(column(0)))).toMatchObject({ headline: "Nothing is wrong here: no rejected message is still kept.", attention: false });
-	expect(show(column(0))).not.toMatch(/outcome-warning|the errors of/);
+	expect(show(column(0))).not.toMatch(/data-warning|the errors of/);
 	expect(groups(column(0)).Rejected).toBe(12n);
 	// A repeated projection can reject a message that was counted as handled.
 	for (const [counts, held, start] of [[handledOnly, 1, "1 message was"], [{ rejected: 2 }, 3, "3 messages were"],
 		[{ ...handledOnly, applied: 0, duplicate: 0, ignored: 0, test_message: 0, ignored_outside_scope: 0 }, 2, "2 messages were"]] as const) {
 		const value = outcomes({ counts, held, kinds: [rejection(held, 0)] });
 		expect(summarize(ready(value)).headline).toStartWith(`${start} rejected and need`);
-		expect(show(value)).toContain("outcome-warning");
+		expect(show(value)).toContain("data-warning");
 	}
 	const uncounted = summarize(ready(outcomes({ counts: handledOnly, held: 5, kinds: [kind({ messages: 0, held: 5 })] })));
 	expect(uncounted).toMatchObject({ headline: "Nothing is wrong here: no message was rejected.", attention: false });
@@ -94,7 +94,7 @@ test("a full list warns of rejected messages it may omit, and only then", () => 
 test("a worker with nothing unhandled says so and lists no unhandled kinds", () => {
 	const shown = text(show(outcomes({ counts: handledOnly, held: 0, held_bytes: 0, kinds: [kind({ classification: "applied", held: 0 })] })));
 	expect(shown).toContain("Nothing is wrong here: every message with a recorded outcome was handled or is not for live data.");
-	expect(shown).not.toMatch(/Unhandled kinds|not lost|on arrival\. \d|still kept/);
+	expect(shown).not.toMatch(/Kinds that could not be used|not lost|on arrival\. \d|still kept/);
 	const empty = text(show(outcomes({
 		tracked_from: null, held: 0, held_bytes: 0, kinds: [], counts: { ...handledOnly, applied: 0, duplicate: 0, ignored: 0, test_message: 0, ignored_outside_scope: 0 },
 	})));
@@ -130,14 +130,14 @@ test("totals that cannot be read say why and show no figures", () => {
 test("without a worker the card points to the health card instead of repeating it", () => {
 	expect(text(card())).toContain("Waiting for the first status report.");
 	for (const shown of [card(undefined, { error: "Feed unavailable" }), card(statusFeed([])), ...["not_configured", "migration_required", "no_worker_status"].map(status => card({ status }))]) {
-		expect(text(shown)).toContain("Unavailable. There is no worker status to read. EDDN capture health, above, says why.");
+		expect(text(shown)).toContain("Unavailable. No worker reports, so nobody knows. The top of this page says why.");
 		expect(shown).not.toContain("<dl");
 	}
 });
 
 test("each figure of a kind is in its own column", () => {
 	const shown = text(show(outcomes({ kinds: [kind({ messages: 321, held: 123, last_at: "2026-01-02T03:04:05Z" })] })));
-	expect(shown).toMatch(/codexentry\/1 — Unsupported schema 321 123 2026-01-02 03:04:05/);
+	expect(shown).toMatch(/Not given codexentry\/1 Unsupported schema 321 123 /);
 });
 
 test("an old report keeps its figures and says when they are from", () => {
@@ -162,7 +162,7 @@ test("a small share never reads as none, and a large one never as all", () => {
 	expect(share(1n, 1_000_000n)).toBe("under 0.1%");
 	expect(share(999_999n, 1_000_000n)).toBe("99.9%");
 	expect([share(0n, 5n), share(0n, 0n), share(5n, 5n)]).toEqual(["0%", "0%", "100%"]);
-	expect(show(outcomes()).match(/<span class="outcome-(?!key)[^>]*style/g)).toHaveLength(5);
+	expect(show(outcomes()).match(/<span data-outcome="[^"]+" style/g)).toHaveLength(5);
 });
 
 test("a full list of kinds may be incomplete and never changes a total", () => {
@@ -196,8 +196,8 @@ test("unknown rejection reasons stay private while other unknown categories rema
 	expect(markup).not.toContain("<value>");
 	expect(shown).not.toContain(error);
 	expect(shown).toContain("merged: twin_message");
-	expect(shown).toContain("Other kinds — Unsupported schema");
-	expect(shown).toContain("— — Unsupported schema");
+	expect(shown).toContain("Not given Other kinds Unsupported schema");
+	expect(shown).toContain("Not given Not given Unsupported schema");
 	expect(shown).toContain("10 messages have an outcome this page does not know.");
 	expect(groups(outcomes({ counts: { merged: 7, retired: 0 } }))).toMatchObject({ merged: 7n, Handled: 990_000n });
 	expect(groups(outcomes({ counts: { retired: 0 } }))).not.toHaveProperty("retired");
@@ -246,7 +246,8 @@ test("retained errors have exact message numbers and safe explanations even outs
 	})));
 	expect(shown).toContain("3 messages were rejected and need a look");
 	expect(shown).toContain("Showing 2 of 3 kept rejections");
-	expect(shown).toContain("9007199254740993 ApproachSettlement · approachsettlement/1 the coordinates fall outside the region encoded by the system address 2026-01-02 03:04:05");
+	expect(shown).toContain("ApproachSettlement approachsettlement/1 the coordinates fall outside the region encoded by the system address");
+	expect(shown).toContain("9007199254740993");
 	expect(shown).toContain("Unclassified error");
 	expect(shown).not.toContain("raw private error");
 	expect(shown).toContain("replay --errors");

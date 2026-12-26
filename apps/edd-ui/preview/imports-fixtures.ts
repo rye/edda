@@ -26,7 +26,7 @@ const dump = (tier: Tier, end: number, extra: Partial<SpanshDump> = {}, imported
 	...extra,
 });
 
-export const scenarios = ["covered", "fresh", "gap", "later-gap", "no-full", "short", "active", "downloading", "everything", "failed", "stale", "absent", "unknown", "forbidden"] as const;
+export const scenarios = ["covered", "fresh", "gap", "later-gap", "no-full", "short", "active", "downloading", "everything", "failed", "broken", "stale", "absent", "unknown", "forbidden"] as const;
 export type Scenario = typeof scenarios[number];
 
 /** The imports feed in one state, or an answer without a feed. */
@@ -43,7 +43,15 @@ export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed 
 	const full = generation("full", end, 33, 20);
 	const older = [generation("month", end, 8), generation("week", end, 3)];
 	const feed: ImportFeed = {
-		status: "available", sampled_at_unix: Math.floor(now / 1000), database_bytes: 1.9e11, spansh_worker_ready: true, imports: [],
+		status: "available", sampled_at_unix: Math.floor(now / 1000), database_bytes: 1.9e11, spansh_worker_ready: true,
+		imports: [
+			{ root: "/data/spansh", scope_hash: "scope", source: "week-0", classification: "active", first_observed_at: iso(now - .7 * hour), latest: {
+				observed_at: iso(now - 9_000), ordinal: 1_260_000, selected: 1_244_000, outside: 0, deferred: 310, skipped_future_patches: 0, items_per_second: 1_850, complete: false,
+				source_position: 904_000_000, source_total: 2_260_000_000, eta_seconds: 1_020 } },
+			{ root: "/data/spansh", scope_hash: "scope", source: "day-0", classification: "complete", first_observed_at: iso(now - 5 * hour), latest: {
+				observed_at: iso(now - 4.8 * hour), ordinal: 241_000, selected: 240_600, outside: 0, deferred: 41, skipped_future_patches: 0, items_per_second: 2_020, complete: true,
+				source_position: 412_000_000, source_total: 412_000_000, eta_seconds: 0 } },
+		],
 		maintenance: { phase: "idle", tier: "day", etag: null, last_modified: null, bytes: null, ordinal: null, next_poll: iso(now + 5.4 * hour), last_error: null, lease_holder: "worker",
 			chain_state: chain([full, ...older, ...days(2, 1, 0)], [], full) },
 		spansh_dumps: [dump("month", end), dump("week", end), dump("day", end, { state: "completed", requested_at: iso(now - 5 * hour), finished_at: iso(now - 4.8 * hour) }, now - 4.8 * hour)],
@@ -101,6 +109,17 @@ export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed 
 				dump("day", end, { state: "interrupted", requested_at: iso(now - 9 * hour), finished_at: iso(now - 8 * hour) }),
 			];
 			return feed;
+		// Coverage ended before the oldest dump that can still be had.
+		case "broken": {
+			const previous_end = iso(end - 41 * day);
+			maintenance.phase = "error";
+			maintenance.last_error = "broken Spansh coverage chain; no rolling tier bridges it. Run maintain --rebootstrap month --once";
+			maintenance.chain_state = { ...chain([generation("month", end, 41)]), broken_chain: { previous_end, month_start: iso(end - 30 * day), recovery_command: "maintain --rebootstrap month --once" } };
+			Object.assign(maintenance.chain_state!.chain!, { covered_until: previous_end, continuous_since: iso(end - 71 * day) });
+			feed.imports = [];
+			feed.spansh_dumps = [dump("month", end, { state: "failed", requested_at: iso(now - 2 * hour), finished_at: iso(now - 1.9 * hour), reason: "gap" }), dump("week", end), dump("day", end)];
+			return feed;
+		}
 		case "stale": return feed;
 		case "absent":
 			Object.assign(maintenance, { lease_holder: null, next_poll: null });

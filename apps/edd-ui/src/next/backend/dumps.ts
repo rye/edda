@@ -93,20 +93,22 @@ const failures: Record<string, string> = {
 	month_pending: "A 30-day import that was started on the server has to finish first.",
 	check_failed: "The dump site did not answer, and nothing was changed.",
 	download_failed: "The download did not finish, and nothing was imported.",
-	no_space: "The server has no room for this dump, and nothing was imported. Free some space on it first.",
+	no_space: "The server has no room for this dump, and nothing was imported.",
 	import_failed: "The import stopped with an error. What it stored so far stays. The worker's log has the cause.",
 };
 /** The end of a report on something that did not work: what to do now. */
 function advice(tier: Tier, { refused, needs }: Effect = {}, again = " Try again."): Pick<Report, "text" | "next"> {
 	if (!refused) return { text: again, next: tier };
-	return needs ? { text: ` It needs the ${importNames[needs]} first.`, next: needs } : { text: " Now it starts after the end of coverage. Status has the steps for a new start." };
+	return needs ? { text: ` This dump needs the ${importNames[needs]} first.`, next: needs } : { text: " Now it starts after the end of coverage. Status has the steps for a new start." };
 }
 
 function failure(tier: Tier, reason?: string | null, effect?: Effect): Pick<Report, "text" | "next"> {
-	const { text, next } = advice(tier, effect);
+	const { text, next } = advice(tier, effect, reason === "no_space" ? " Free some space on it, then try again." : undefined);
 	if (reason === "gap") {
-		const now = !effect ? "" : effect.refused ? text : " It would not now. Try again.";
-		return { text: `Days between the end of coverage and this dump would have stayed missing, so nothing was imported.${now}`, next: effect && next };
+		// Without the dates of the dump, a longer one is the best guess.
+		const guess = tier === "month" ? undefined : "month";
+		const now = !effect ? guess ? " Import a longer one." : "" : effect.refused ? text : " It would not now. Try again.";
+		return { text: `Days between the end of coverage and this dump would have stayed missing, so nothing was imported.${now}`, next: effect ? next : guess };
 	}
 	const cause = failures[reason ?? ""] ?? "It failed, and the cause is not known here. The worker's log has it.";
 	return reason === "no_baseline" ? { text: cause } : { text: cause + text, next };

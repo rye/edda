@@ -35,15 +35,16 @@ interface Point { key: string; time: Date; value: number | null; series: string 
 interface Tag { id: string; y: number; text: string }
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const color = (series: Series) => `var(--series-${(series.color - 1) % 8 + 1})`;
+type Tint = Pick<Series, "color">;
+const color = (series: Tint) => `var(--series-${(series.color - 1) % 8 + 1})`;
 /** The second cue for series that share a color. */
 const dashes = [undefined, "7 4", "2 4"];
-const dash = (series: Series) => dashes[Math.floor((series.color - 1) / 8) % dashes.length];
-const swatch = (series: Series) => {
+const dash = (series: Tint) => dashes[Math.floor((series.color - 1) / 8) % dashes.length];
+const swatch = (series: Tint) => {
 	const pattern = dash(series)?.split(" ").map(Number);
 	return pattern ? `repeating-linear-gradient(90deg, ${color(series)} 0 ${pattern[0] / 2}px, transparent 0 ${(pattern[0] + pattern[1]) / 2}px)` : color(series);
 };
-const tinted = (series?: Series) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
+const tinted = (series?: Tint) => (series ? { "--series": color(series), "--swatch": swatch(series) } : {}) as CSSProperties;
 const known = (value: number | null | undefined) => isUnknown(value) ? null : value!;
 
 /** The value at a time: null if it is unknown, and undefined without a sample. With `steps`, a value holds until the next one. */
@@ -75,8 +76,7 @@ export function spread(tags: Tag[], bottom: number, top = 0) {
 export const Legend = ({ label, series, hidden, onToggle }: {
 	label: string; series: readonly Pick<Series, "id" | "label" | "color">[]; hidden: ReadonlySet<string>; onToggle: (id: string) => void;
 }) => <div className={styles.legend} role="group" aria-label={label}>
-	{series.map(({ id, label, color }) => <button key={id} type="button" style={{ "--series": `var(--series-${color})` } as CSSProperties}
-		aria-pressed={!hidden.has(id)} onClick={() => onToggle(id)}>{label}</button>)}
+	{series.map(one => <button key={one.id} type="button" style={tinted(one)} aria-pressed={!hidden.has(one.id)} onClick={() => onToggle(one.id)}>{one.label}</button>)}
 </div>;
 
 /** The same set with one more or one less. */

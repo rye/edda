@@ -39,8 +39,8 @@ test("the card ticks without requests, announces only a changed verdict and keep
 		await Bun.sleep(5);
 	});
 	const live = () => mount.querySelectorAll('[role="status"]');
-	const figure = (label: string) => [...mount.querySelectorAll(".health-figures > div")]
-		.find(row => row.querySelector("dt")?.textContent === label)?.querySelector(".figure-value")?.textContent;
+	const figure = (label: string) => [...mount.querySelectorAll("[data-figures] > div")]
+		.find(row => row.querySelector("dt")?.textContent === label)?.querySelector("[data-value]")?.textContent;
 	try {
 		await render();
 		expect(live()).toHaveLength(1);

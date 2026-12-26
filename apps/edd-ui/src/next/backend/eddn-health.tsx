@@ -87,7 +87,7 @@ function Details({ result }: { result: Assessment }) {
 			...(spool?.file_bytes != null ? [["Spool file size", size(spool.file_bytes)]] satisfies Fact[] : []),
 		]} />
 		<h3>What the numbers count</h3>
-		<Facts min="16rem" facts={meanings} />
+		<Facts min="16rem" facts={spool ? meanings : meanings.slice(0, -1)} />
 		{others.length > 0 && <>
 			<h3>Other workers</h3>
 			<ul>{others.map(({ worker: other, sampleAge, verdict, reason, notes }) => <li key={workerKey(other)}>

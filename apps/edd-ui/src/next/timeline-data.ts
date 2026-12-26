@@ -189,7 +189,8 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed, cut
 	const until = parse(spansh?.chain?.covered_until);
 	const pieces = chain && piecesOf(chain);
 	const covered = pieces?.length ? { start: pieces[0].start, end: pieces.at(-1)!.end, pieces } : undefined;
-	const next = until === undefined ? undefined : nextCutoff(until);
+	// While days are missing at the end, the next one is not the news.
+	const next = until === undefined || current && covered && covered.end < current.days[1] - day / 2 ? undefined : nextCutoff(until);
 	const extent = extentOf([...segments, ...segments.flatMap(({ start, end }) => start === undefined ? [{ end: end - room }] : []), ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }]), ...(current ? [{ end: current.days[0] }] : [])]);
 	return {
 		segments, gaps, eddnDays: eddnObservations(coverage), covered, next, extent, chainSource,

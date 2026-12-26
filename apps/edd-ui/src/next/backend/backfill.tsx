@@ -2,11 +2,11 @@ import { memo, useContext, useState } from "react";
 import { sessionContext } from "../access";
 import { duration, RESUME_WAIT_MS } from "../eddn-health";
 import { bytes, number, statusLabel, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint, type SpanshChain } from "../feeds";
-import { Ago, Badge, Chip, Empty, Facts, Meter, Panel, type Tone } from "../ui";
+import { Ago, Badge, Chip, Empty, Facts, Meter, Panel, type Fact, type Tone } from "../ui";
 import { Alerts } from "./alerts";
 import styles from "./backfill.module.css";
 import { moment, useClock } from "./eddn-health";
-import { FeedNotice, Updated } from "./freshness";
+import { FeedNotice, since, Updated } from "./freshness";
 import { busyNote, isBusy, isHandling, reviewSpansh, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
 import reports from "./report.module.css";
 import { TimingLink } from "./timing";
@@ -99,11 +99,11 @@ const Imports = memo(function Imports({ data, status }: { data?: ImportFeed; sta
 });
 
 const baselineLabels: Record<string, string> = {
-	anchored: "Connected to a baseline", "baseline incomplete": "Baseline incomplete", unanchored: "No baseline",
+	anchored: "Complete since the full import", "baseline incomplete": "The full import is not complete", unanchored: "No full import",
 };
 
 const baselineLabel = ({ anchor, baseline_status }: SpanshChain) =>
-	anchor && baseline_status !== "anchored" ? "Gaps after the full dump" : baselineLabels[baseline_status] ?? baseline_status;
+	anchor && baseline_status !== "anchored" ? "Gaps after the full import" : baselineLabels[baseline_status] ?? baseline_status;
 
 function Maintenance({ linked, ...input }: SpanshInput & { linked?: boolean }) {
 	const { checking, alerts } = reviewSpansh(input);
@@ -124,11 +124,11 @@ function Report({ data }: { data: NonNullable<ImportFeed["maintenance"]> }) {
 		<p className={reports.lead}>{stateLabel(data)}</p>
 		{isBusy(data) && <p className={reports.quiet}>{busyNote}</p>}
 		<Facts facts={[
-			["Next check", <Ago time={data.next_poll} unknown="Not planned" />],
-			["Covered until", <Ago time={chain?.covered_until} />],
+			["Next check", since(data.next_poll) ?? "Not planned"],
+			["Covered until", since(chain?.covered_until)],
 			["Coverage", data.chain_state?.broken_chain ? "Broken" : chain ? baselineLabel(chain) : undefined],
-			[update, data.tier ? tierLabel(data.tier) : "None"], [`${update} has data until`, <Ago time={data.last_modified} />],
-			[`${update} size`, data.bytes == null ? undefined : bytes(data.bytes)], [`${update} records read`, count(data.ordinal)],
+			[update, data.tier ? tierLabel(data.tier) : "None"], ...data.last_modified ? [["Its data ends", since(data.last_modified)] satisfies Fact] : [],
+			...data.bytes == null ? [] : [["Its size", bytes(data.bytes)] satisfies Fact], ...data.ordinal == null ? [] : [["Records read", count(data.ordinal)] satisfies Fact],
 		]} />
 		<details>
 			<summary>Details</summary>

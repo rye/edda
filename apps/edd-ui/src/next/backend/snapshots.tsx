@@ -51,7 +51,7 @@ function SnapshotCard({ kind, snapshot, colors, setColors }: { kind: "import" | 
 				<Facts min="12rem" facts={[
 					["Source", snapshot.source], ["Counted", moment(snapshot.observed_at)], ["Records read", count(snapshot.ordinal)], ["Population unknown", count(data?.population_unknown)],
 					...chain ? [
-						["Starts from", baselines[chain.baseline_status] ?? chain.baseline_status], ["Full import", chain.anchor?.artifact ?? "None"],
+						["Starts from", chain.anchor && chain.baseline_status === "unanchored" ? "A full import, with gaps after it" : baselines[chain.baseline_status] ?? chain.baseline_status], ["Full import", chain.anchor?.artifact ?? "None"],
 						["Continuous since", chain.baseline_status === "anchored" ? "The very beginning" : moment(chain.continuous_since)],
 						["Covered until", moment(chain.covered_until)],
 						...nominalEnd && nominalEnd !== chain.covered_until ? [["Nominal end", moment(nominalEnd)]] satisfies Fact[] : [],

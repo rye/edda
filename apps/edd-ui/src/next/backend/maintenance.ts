@@ -2,6 +2,7 @@ import { parse } from "../coverage-days";
 import { duration, FEED_STALE_SECONDS, verdictLabels, WORKER_STALE_SECONDS, type Assessment, type Verdict } from "../eddn-health";
 import { readOutcomes, summarize } from "../eddn-outcomes";
 import { statusLabel, time, type EddnWorker, type ImportFeed, type MaintenanceStatus } from "../feeds";
+import { dayNames, daysIn, lastCutoff } from "../coverage-days";
 import { buildTimeline } from "../timeline-data";
 
 /** A check starts as soon as it is due, so a later one means that the worker may have stopped. */
@@ -182,9 +183,12 @@ export function spanshAlerts(imports: ImportFeed | undefined, current = true): A
 		: interrupted ? `Error from before the interrupted step: ${error}` : `Last reported error: ${error}`;
 	const broken = brokenChain(status, spansh, current);
 	if (broken) alerts.push(broken);
-	const gaps = buildTimeline(imports).gaps.filter(gap => !gap.accepted);
+	// As of this report, so that the time since then does not count. The alert about a broken chain tells what is missing at the end.
+	const cutoff = broken || imports.sampled_at_unix == null ? undefined : lastCutoff(Number(imports.sampled_at_unix) * 1000);
+	const gaps = buildTimeline(imports, undefined, cutoff).gaps.filter(gap => !gap.accepted);
 	if (gaps.length) {
-		add("gaps", "warning", `Spansh coverage has ${gaps.length === 1 ? "a gap" : `${gaps.length} gaps`}`,
+		const days = daysIn(gaps.map(({ start, end }) => [start, end]));
+		add("gaps", "warning", `${days.length === 1 ? "1 day is" : `${days.length} days are`} missing: ${dayNames(days)}`,
 			gaps.map(({ start, end }) => `${time(start / 1000)} to ${time(end / 1000)}, ${duration((end - start) / 1000)}`), "coverage");
 	}
 	// The alert about a broken chain already gives the error.
@@ -253,7 +257,7 @@ export function review({ result, ...spansh }: { result: Assessment } & SpanshInp
 	const headline = known ? `${known} ${known === 1 ? "item needs" : "items need"} attention`
 		: alerts.length ? "Not everything can be checked"
 		: pending ? "Checking…"
-		: maintenance && isBusy(maintenance) ? "No problem is reported. Spansh maintenance was busy at the last report"
-		: "The live feed and Spansh updates need no attention";
+		: maintenance && isBusy(maintenance) ? "No problem is reported. An import was running at the last report"
+		: "Nothing needs attention";
 	return { headline, pending, alerts };
 }

@@ -4,10 +4,10 @@ import { sessionContext } from "../access";
 import { verdictLabels, type Assessment } from "../eddn-health";
 import { readOutcomes } from "../eddn-outcomes";
 import { bytes, number, statusLabel, useFeed, type ImportFeed } from "../feeds";
-import { Ago, Badge, Facts, Grid, Icon, Panel, Verdict, type Fact } from "../ui";
+import { Badge, Facts, Grid, Icon, Panel, Verdict, type Fact } from "../ui";
 import { Alerts } from "./alerts";
 import { healthLooks, useEddnHealth } from "./eddn-health";
-import { FeedNotice } from "./freshness";
+import { FeedNotice, since, Updated } from "./freshness";
 import { busyNote, isBusy, isHandling, review, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
 import styles from "./report.module.css";
 
@@ -22,8 +22,8 @@ export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: st
 			<p className={styles.lead}>{stateLabel(maintenance)}</p>
 			{isBusy(maintenance) && <p className={styles.quiet}>{busyNote}</p>}
 			<Facts facts={[
-				["Covered until", <Ago time={maintenance.chain_state?.chain?.covered_until} />],
-				["Next check", <Ago time={maintenance.next_poll} unknown="Not planned" />],
+				["Covered until", since(maintenance.chain_state?.chain?.covered_until)],
+				["Next check", since(maintenance.next_poll) ?? "Not planned"],
 				...maintenance.tier ? [[`${isHandling(maintenance) ? "Current" : "Last"} update`, tierLabel(maintenance.tier)] satisfies Fact] : [],
 			]} />
 		</> : data?.status === "available" && <p className={styles.lead}>No report from the import worker</p>}
@@ -41,6 +41,7 @@ export function OverviewView({ result, ...spansh }: { result: Assessment } & Spa
 	const as = (label: string) => stale ? `${label} at the last report` : label;
 	return <>
 		<Verdict tone={alerts.length ? tones[alerts[0].level] : pending ? "quiet" : "ok"}
+			note={!alerts.length && !pending && "The live feed and the imports report no problem."}
 			title={<span role="status" aria-busy={pending}>{headline}</span>}>
 			<Alerts alerts={alerts} linked />
 		</Verdict>
@@ -57,7 +58,7 @@ export function OverviewView({ result, ...spansh }: { result: Assessment } & Spa
 				<SpanshSummary data={imports} status={importStatus} />
 				<nav aria-label="Imports"><More to="/backend/coverage">Coverage &amp; imports</More><More to="/backend/backfill">Import worker</More></nav>
 			</Panel>
-			<Panel title="Database">
+			<Panel title="Database" note={imports?.database_bytes != null && <Updated data={imports} />}>
 				<p className={styles.lead}>{imports?.database_bytes != null ? <>{bytes(imports.database_bytes)} in use</>
 					: imports && imports.status !== "available" ? `${statusLabel(imports.status)}, size unknown` : "Size unknown"}</p>
 				<nav aria-label="Database"><More to="/backend/storage">Storage</More><More to="/backend/query-performance">Slow queries</More></nav>

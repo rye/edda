@@ -4,6 +4,7 @@
 .density-colorbar > .readout { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; }
 .density figcaption span { margin-inline-start: .45rem; color: var(--muted); font-size: .8rem; font-weight: 400; }
 .map-frame { aspect-ratio: 1; }
+.map-frame + .readout { margin-top: .5rem; }
 .map-frame canvas { display: block; width: 100%; height: 100%; }
 .density .map-frame { background: var(--panel); }
 .density canvas { touch-action: none; cursor: grab; }

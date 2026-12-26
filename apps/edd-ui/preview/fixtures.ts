@@ -1,5 +1,6 @@
 // Made-up answers for every feed that a page reads. No name, number or place in here is from a real journal.
 import { json } from "../src/http";
+import { outcomes } from "../test/eddn-fixtures";
 import { capture, gap, liveFeed, liveWorker } from "../test/eddn-timeline-fixtures";
 import { buildPyramid, random, syntheticGalaxy, type Pyramid } from "../test/explorer-fixtures";
 import { feedFixtures } from "../test/next-fixtures";
@@ -83,11 +84,28 @@ const center_context = { kind: "last_confirmed_commander", transport_gap: false,
 
 const tables = ["system", "body", "station", "market_offer"].map((name, index) => ({
 	schema: "galaxy", name, total_bytes: 8.4e10 / (index + 1), table_bytes: 6e10 / (index + 1), index_bytes: 2.4e10 / (index + 1),
-	live_rows_estimate: 1.6e8 / (index + 1), dead_rows_estimate: Math.round(1.1e6 / (index + 1)), last_vacuum: null, last_autovacuum: ago(index), last_analyze: null, last_autoanalyze: ago(.4 * index), can_maintain: true,
+	live_rows_estimate: Math.round(1.6e8 / (index + 1)), dead_rows_estimate: Math.round(1.1e6 / (index + 1)), last_vacuum: null, last_autovacuum: ago(index), last_analyze: null, last_autoanalyze: ago(.4 * index), can_maintain: true,
 }));
 
-const feeds = feedFixtures();
-const workers = liveFeed([liveWorker({ at: now, capture: capture(-60 + (now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000, [gap((now - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000 - 20, 5400, "disconnected")]) })], now);
+const indexes = [["system", "system_pkey", 18_400, 91_250_000], ["system", "system_name_idx", 14_900, 1_204_000], ["market_offer", "market_offer_commodity_idx", 9_300, 402_000],
+	["body", "body_pkey", 8_700, 73_100_000], ["body", "body_ring_idx", 2_100, 0], ["station", "station_system_idx", 310, 5_480_000]]
+	.map(([table, name, megabytes, scans]) => ({ schema: "edda_galaxy", table, name, bytes: Number(megabytes) * 1e6, scans }));
+
+/** Every answer has a new sample time, as a running server gives. */
+const feeds = () => {
+	const all = feedFixtures();
+	const { store } = all.coverage.snapshots!;
+	store!.source = "Galaxy database";
+	Object.assign(store!.data, { systems: 162_400_000, populated: 21_300, people: "6804000000000" });
+	// Coverage & imports has a current chain. This one is older.
+	store!.data.spansh_coverage = undefined;
+	return all;
+};
+const workers = (scenario: Scenario) => {
+	const at = Date.now(), since = (at - Date.parse("2026-12-13T12:00:00Z")) / 3_600_000;
+	const worker = liveWorker({ at, capture: capture(-60 + since, [gap(since - 20, 5400, "disconnected")]) });
+	return liveFeed([{ ...worker, outcomes: outcomes({ counts: { rejected: scenario === "broken" ? 12 : 0 }, ...scenario !== "broken" && { kinds: outcomes().kinds!.filter(({ classification }) => classification !== "rejected") } }) }], at);
+};
 
 let pyramid: Pyramid | undefined;
 /** A disc that is bright in the middle, with a bar and two arms. Each system stands for 400, which gives the map its usual brightness. */
@@ -139,16 +157,16 @@ export function answer(request: Request, persona: Persona, commanders: number, s
 		return bytes && new Response(bytes.slice(0));
 	}
 	if (pathname === "/v1/dashboard/galaxy/imports") return scenario === "stale" && asked ? reply({ error: "unavailable" }, 503) : reply(importsFeed(scenario, now));
-	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers);
+	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers(scenario));
 	if (pathname.startsWith("/v1/dashboard/galaxy/")) {
-		const feed = feeds[pathname.slice("/v1/dashboard/galaxy/".length) as keyof typeof feeds];
+		const feed = feeds()[pathname.slice("/v1/dashboard/galaxy/".length) as keyof ReturnType<typeof feeds>];
 		return feed && reply(feed);
 	}
 	if (pathname === "/v1/dashboard/search/galaxy/terms") return reply({ terms: ["Gold", "Palladium", "Silver"] });
 	if (pathname === "/v1/dashboard/search/galaxy/markets") return reply({ rows: Array.from({ length: 6 }, (_, index) => market(index)), search_complete: true, searched_radius_ly: 40, center_context });
 	if (pathname.startsWith("/v1/dashboard/search/")) return reply({ rows: [], search_complete: true, searched_radius_ly: 40, center_context });
 	if (pathname === "/v1/dashboard/database") return reply({
-		status: "available", sampled_at_unix: seconds(0), tables, indexes: [],
+		status: "available", sampled_at_unix: seconds(0), tables, indexes,
 		database: { name: "example", size_bytes: 1.9e11, maintenance_user: "maintainer", connections: 9, cache_hit_ratio: .984, deadlocks: 0 },
 		activity: { active: 2, waiting: 0, idle_in_transaction: 0, autovacuum: 1 },
 	});
@@ -192,10 +210,16 @@ export const pages: Page[] = [
 	{ name: "maintenance-coverage-absent", path: "/backend/coverage", scenario: "absent" },
 	{ name: "maintenance-coverage-unknown", path: "/backend/coverage", scenario: "unknown" },
 	{ name: "maintenance-coverage-forbidden", path: "/backend/coverage", scenario: "forbidden" },
+	{ name: "maintenance-coverage-fresh", path: "/backend/coverage", scenario: "fresh" },
+	{ name: "maintenance-coverage-short", path: "/backend/coverage", scenario: "short" },
+	{ name: "maintenance-coverage-broken", path: "/backend/coverage", scenario: "broken" },
 	{ name: "maintenance-status", path: "/backend/status", as: "open" },
+	{ name: "maintenance-status-broken", path: "/backend/status", scenario: "broken" },
 	{ name: "maintenance-ingest", path: "/backend/ingest" },
+	{ name: "maintenance-ingest-rejected", path: "/backend/ingest", scenario: "broken" },
 	{ name: "maintenance-events", path: "/backend/events" },
 	{ name: "maintenance-backfill", path: "/backend/backfill" },
+	{ name: "maintenance-backfill-broken", path: "/backend/backfill", scenario: "broken" },
 	{ name: "maintenance-timing", path: "/backend/timing" },
 	{ name: "maintenance-queries", path: "/backend/query-performance" },
 	{ name: "maintenance-snapshots", path: "/backend/snapshots" },

@@ -1,9 +1,12 @@
 import { duration, FEED_STALE_SECONDS } from "../eddn-health";
 import { statusLabel, type Feed } from "../feeds";
-import { Ago, Loading, Notice, useNow } from "../ui";
+import { Ago, Loading, Notice, useNow, type Time } from "../ui";
 
 /** How old a report is, for the quiet note of a panel. */
 export const Updated = ({ data }: { data?: Feed }) => data?.sampled_at_unix == null ? null : <>Updated <Ago time={data.sampled_at_unix} /></>;
+
+/** The time as an age, or nothing, so that a list of facts can say that it is unknown in its own way. */
+export const since = (time?: Time) => time == null ? undefined : <Ago time={time} />;
 
 /** What to do about a report that the server cannot give. */
 const remedies: Record<string, string> = {

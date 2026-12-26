@@ -41,7 +41,7 @@ let context: string | undefined;
 let reads: Set<string>;
 let commands: unknown[];
 /** What the imports feed says about manual requests, if the dashboard has them. */
-let manual: { ready: boolean; requests: SpanshDump[] } | undefined;
+let manual: { ready: boolean; requests: SpanshDump[]; coveredUntil?: number } | undefined;
 /** The signed-in person, if the server has accounts. */
 let account: ReturnType<typeof person> | "signed out" | undefined;
 let answer: () => Response | undefined;
@@ -67,7 +67,7 @@ beforeEach(() => {
 			reads.add(pathname);
 			if (manual && pathname === "/v1/dashboard/galaxy/imports") return Response.json({
 				...fixture.imports, maintenance: { phase: "idle", lease_holder: "owner", next_poll: "2027-01-01T01:00:00Z",
-					chain_state: { chain: { baseline_status: "anchored", covered_until: new Date().toISOString(), gaps: [] } } },
+					chain_state: { chain: { baseline_status: "anchored", covered_until: new Date(manual.coveredUntil ?? Date.now()).toISOString(), gaps: [] } } },
 				spansh_dumps: manual.requests, spansh_worker_ready: manual.ready,
 			});
 			if (pathname === "/v1/dashboard/maintenance" && init.method === "POST") {
@@ -192,7 +192,7 @@ for (const { id, label, description } of sections) {
 		expect(current("Maintenance sections")).toEqual([label]);
 		expect([...reads].sort()).toEqual([...shared, ...feeds[id]].sort());
 		expect(mount.querySelectorAll('[data-metric="latency"]')).toHaveLength(id === "timing" ? 1 : 0);
-		const link = mount.querySelector('main .caption a[href="/backend/timing"]');
+		const link = mount.querySelector('main p > a[href="/backend/timing"]');
 		if (id === "backfill" || id === "ingest") expect(link?.getAttribute("href")).toBe("/backend/timing");
 	});
 }
@@ -200,11 +200,14 @@ for (const { id, label, description } of sections) {
 test("status links every section and tells an unknown schedule from an idle one", async () => {
 	await open("/backend/status");
 	expect(heading()).toBe("Status");
-	expect(mount.textContent).toContain("No maintenance report");
-	expect(mount.querySelector(".maintenance-alerts h2")?.textContent).toBe("Not everything can be checked");
-	expect(mount.querySelector(".maintenance-grid button")).toBeNull();
+	expect(mount.textContent).toContain("No report from the import worker");
+	// The summary comes before the panels, and nothing on this page changes anything.
+	const summary = mount.querySelector("main section[data-tone]")!;
+	expect(summary.querySelector("h2")?.textContent).toBe("Not everything can be checked");
+	expect(mount.querySelector("main h2") === summary.querySelector("h2")).toBe(true);
+	expect(mount.querySelector("main section button")).toBeNull();
 	for (const section of sections.filter(({ id }) => id !== "status")) {
-		expect(mount.querySelector(`.maintenance-grid a[href="/backend/${section.id}"]`)).not.toBeNull();
+		expect(mount.querySelector(`main section a[href="/backend/${section.id}"]`)).not.toBeNull();
 	}
 	const data = { ...feedFixtures().imports, maintenance: {
 		phase: "idle", tier: null, etag: null, last_modified: null, bytes: null, ordinal: null, lease_holder: null,
@@ -214,7 +217,7 @@ test("status links every section and tells an unknown schedule from an idle one"
 		}] },
 	} };
 	const html = renderToStaticMarkup(<SpanshSummary data={data} status="Offline" />);
-	for (const note of ["Waiting for the next check", "08:00:00 UTC", "Offline · stale", "2026-12-25 20:00:00 UTC", "No daily import reported"]) expect(html).toContain(note);
+	for (const note of ["Waiting for the next check", "2026-12-26T08:00:00.000Z", "The last request failed", "import report is from"]) expect(html).toContain(note);
 });
 
 const requestable = (): SpanshDump[] => [
@@ -266,7 +269,7 @@ test("each change is announced, and what went wrong comes with the next safe ste
 	await settle();
 	const progress = { phase: "importing", source_position: 400, source_total: 1000, eta_seconds: 5400, observed_at: new Date().toISOString() } as const;
 	for (const [state, reason, text, next] of [
-		["running", null, "40%, about 90 minutes left", undefined], ["failed", "gap", "Even this dump starts after the end of coverage", undefined],
+		["running", null, "40%, about 90 minutes left", undefined],
 		["completed", null, "is imported", undefined], ["failed", "download_failed", "nothing was imported", "Try again"], ["failed", "a_later_code", "the cause is not known here", "Try again"],
 		["failed", "no_baseline", "The first import runs on the server", undefined], ["expired", null, "did not take it in time", "Try again"], ["interrupted", null, "goes on where it was", "Try again"],
 	] as const) {
@@ -284,6 +287,59 @@ test("each change is announced, and what went wrong comes with the next safe ste
 	await click(button("Import 30 days instead"));
 	await settle();
 	expect(commands.at(-1)).toEqual({ spansh: "month", apply: true });
+});
+
+const dayMs = 86_400_000;
+/** The dumps of each length that end at the same time. */
+const latestDumps = (extra: Partial<SpanshDump>[] = []): SpanshDump[] => requestable().map((dump, index) => {
+	const latest = found();
+	return { ...dump, state: "ready", requested_at: null, latest: { ...latest, window_start: new Date(Date.parse(latest.window_end!) - [30, 7, 1][index] * dayMs).toISOString() }, ...extra[index] };
+});
+const cards = () => choices().map(choice => choice.closest("label")!.textContent!);
+
+test("a dump that would leave days missing says what it needs before anyone asks for it, and goes out after that", async () => {
+	manual = { ready: true, requests: latestDumps([{}, { state: "failed", reason: "gap", requested_at: "2026-12-25T00:00:00Z" }]) };
+	manual.coveredUntil = Date.parse(manual.requests[0].latest!.window_end!) - 9 * dayMs;
+	await open("/backend/coverage");
+	expect(choices().map(({ disabled }) => disabled)).toEqual([false, true, true]);
+	expect(cards()[0]).toContain("Fills ");
+	for (const card of cards().slice(1)) {
+		expect(card).toContain("Needs the 30-day import first");
+		expect(card).not.toMatch(/Fills|Adds|covered already/);
+	}
+	expect(activity("week")).toContain("This dump needs the 30-day import first.");
+	// With the longer one, the shorter ones work too.
+	await click(choices()[0]);
+	expect(choices().map(({ disabled }) => disabled)).toEqual([false, false, false]);
+	expect(cards()[1]).toContain("Fills ");
+	await click(choices()[1]);
+	// Without it, the choice of a shorter one does not count.
+	await click(choices()[0]);
+	expect(choices().map(({ checked }) => checked)).toEqual([false, false, false]);
+	expect(button("Import selected").disabled).toBe(true);
+	await click(choices()[0]);
+	// If the longer one is not accepted, the shorter one is not sent.
+	answer = () => Response.json({ error: "request_unavailable" }, { status: 409 });
+	await click(button("Import selected"));
+	await settle();
+	expect(commands).toEqual([{ spansh: "month", apply: true }]);
+	expect(announced()).toContain("The 7-day import was not requested.");
+	answer = () => undefined;
+	await click(button("Import selected"));
+	await settle();
+	expect(commands.slice(1).map(command => (command as { spansh: string }).spansh)).toEqual(["month", "week"]);
+});
+
+test("when no dump reaches the end of coverage, each says so and Status has the next step", async () => {
+	manual = { ready: true, requests: latestDumps([{ state: "failed", reason: "gap", requested_at: "2026-12-25T00:00:00Z" }]) };
+	manual.coveredUntil = Date.parse(manual.requests[0].latest!.window_end!) - 45 * dayMs;
+	await open("/backend/coverage");
+	expect(choices().map(({ disabled }) => disabled)).toEqual([true, true, true]);
+	for (const card of cards()) expect(card).toContain("Starts after the end of coverage. Status has the steps");
+	expect(mount.querySelector("main h2")?.textContent).toBe("None of the last 30 days are covered");
+	expect(activity("month")).toContain("Status has the steps for a new start.");
+	expect(mount.querySelector('[data-import="month"] a')?.getAttribute("href")).toBe("/backend/status");
+	expect(mount.querySelector('[data-import="month"] button')).toBeNull();
 });
 
 test("a download shows how much has arrived, and no made-up percentage", async () => {
@@ -319,7 +375,7 @@ test("only the very dump that was imported before is unavailable, and it says so
 	expect(cards[0]).toContain("Already imported 5 hours ago");
 	// Dumps come out every day, so one that was found longer ago may have a successor.
 	expect(cards[1]).toContain("A newer one may be out");
-	expect(cards[2]).toContain("Not imported yet");
+	expect(cards[2]).toContain("This dump isn't imported");
 });
 
 test("a refused or unconfirmed request stays possible, says why, and stops the rest", async () => {
@@ -382,13 +438,13 @@ test("the days can be read one by one with the arrow keys, and each says what co
 
 test("switching sections unmounts the previous one and keeps the shell", async () => {
 	const router = await open("/backend/backfill?note=kept");
-	expect(current("Maintenance sections")).toEqual(["Backfill"]);
+	expect(current("Maintenance sections")).toEqual(["Import worker"]);
 	const header = mount.querySelector("header");
 	reads.clear();
 	await act(async () => { await router.navigate({ to: "/backend/timing" }); });
 	await settle();
-	expect(heading()).toBe("Write timing");
-	expect(mount.querySelector(".import-list")).toBeNull();
+	expect(heading()).toBe("Write speed");
+	expect(mount.querySelector('main [aria-label="Read so far"]')).toBeNull();
 	expect(mount.querySelector("header")).toBe(header);
 	expect([...reads]).toEqual(feeds.timing);
 	// One chart covers both sources and names EDDN.
@@ -522,10 +578,10 @@ test("nobody who is signed out sees the navigation", async () => {
 
 test("Snapshots shows both cards with metrics, coverage, gaps and maps", async () => {
 	await open("/backend/snapshots");
-	const card = (kind: string) => mount.querySelector(`.snapshots > [data-snapshot="${kind}"]`)!;
-	for (const text of ["Store snapshot", "Population unknown", "Spansh coverage", "Covered until", "Gaps (1)"]) {
+	const card = (kind: string) => mount.querySelector(`[data-snapshot="${kind}"]`)!;
+	for (const text of ["Everything stored", "Population unknown", "Covered until", "Continuous since", "1 gap"]) {
 		expect(card("store").textContent).toContain(text);
 	}
-	expect(card("import").textContent).toContain("Ordinal50");
-	expect(mount.querySelectorAll(".snapshots figure.density canvas")).toHaveLength(2);
+	expect(card("import").textContent).toContain("Records read50");
+	expect(mount.querySelectorAll("[data-snapshot] figure.density canvas")).toHaveLength(2);
 });

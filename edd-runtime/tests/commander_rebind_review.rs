@@ -298,7 +298,7 @@ async fn rebind_retries_one_frozen_operation_and_forces_new_cache_generation() -
 		pending["projection"] == serde_json::to_value(&old)?
 			&& pending["pending"] == new.source_generation
 	);
-	ensure!(edd_cache::refresh_protection(&mut f.db).await?["complete"] == false);
+	ensure!(!edd_cache::refresh_protection(&mut f.db).await?.complete);
 	ensure!(
 		OnlineArchive::open(&mut f.db, &f.source, &f.authority)
 			.await

@@ -1,60 +1,89 @@
 //! Bounded controller ticks and operator status.
 use super::{
-	BTreeMap, Connection, Context, DetailTier, PIN_SCORE, PgConnection, Policy, Result, Row,
-	SystemAddress, SystemId, Value, cache_data, ensure, expire, interest, interest_score, json,
-	lock, read_policy, reconcile_demand, refresh_protection, stale,
+	BTreeMap, Connection, Deserialize, DetailTier, PIN_SCORE, PgConnection, Policy, Protection,
+	Result, Row, Serialize, SystemAddress, SystemId, Value, cache_data, ensure, expire, interest,
+	interest_score, json, lock, read_policy, reconcile_demand, refresh_protection, stale,
 };
+use edd_ingestion::ResourceAdmission;
+use sqlx::types::Json;
 use std::cmp::Reverse;
 
+/// Why a [`tick`] chose no background work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pause {
+	/// An operator must review a new generation of the commander's interest.
+	ReconciliationRequired,
+	ResourceDeferred,
+}
+
+/// What one [`tick`] did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Tick {
+	/// Demands are deferred unless this allows them.
+	pub resources: ResourceAdmission,
+	#[serde(rename = "status", skip_serializing_if = "Option::is_none")]
+	pub pause: Option<Pause>,
+	pub expired_demands: u64,
+	pub checked_demands: usize,
+	pub deferred_demands: u64,
+	pub background_jobs: u64,
+	/// Systems around the commander that miss details. There can be more.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub protected_gaps_lower_bound: Option<usize>,
+	/// Absent without a known interest.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub interest_stale: Option<bool>,
+	pub protection: Protection,
+}
+
 /// One pass of the controller: expires old demands, checks the active ones, and picks
-/// the background work. The result is a report for the log.
+/// the background work.
 ///
 /// # Errors
 /// Returns an error if the database transaction, resource checks, or work reconciliation
 /// fails.
-pub async fn tick(db: &mut PgConnection) -> Result<Value> {
+pub async fn tick(db: &mut PgConnection) -> Result<Tick> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
 	let (policy, _) = read_policy(&mut tx).await?;
-	let expired = expire(&mut tx).await?;
+	let expired_demands = expire(&mut tx).await?;
 	let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.interest WHERE commander_id=$1 AND pending_generation IS NOT NULL)")
 		.bind(policy.commander_id.as_str()).fetch_one(&mut *tx).await?;
 	let resources = crate::resources::gate(&mut tx, 0).await?;
-	let mut report = json!({"resources": resources, "expired_demands": expired});
-	if resources.allowed {
-		report["checked_demands"] = reconcile_demands(&mut tx).await?.into();
-		if pending {
-			// Withdraw old background interests; explicit bounded demands remain
-			// independent of the private generation under operator review.
-			set_background_work(&mut tx, &[]).await?;
-			report["status"] = "reconciliation_required".into();
-			report["background_jobs"] = 0.into();
-		} else {
-			let background = Background::choose(&mut tx, &policy).await?;
-			report["background_jobs"] = set_background_work(&mut tx, &background.systems)
-				.await?
-				.into();
-			report["protected_gaps_lower_bound"] = background.gaps.into();
-			report["interest_stale"] = background.interest_stale.into();
-		}
+	let (checked_demands, deferred_demands) = if resources.allowed {
+		(reconcile_demands(&mut tx).await?, 0)
 	} else {
-		let deferred = defer_demands(&mut tx).await?;
-		set_background_work(&mut tx, &[]).await?;
-		report["status"] = if pending {
-			"reconciliation_required"
-		} else {
-			"resource_deferred"
-		}
-		.into();
-		report["hydration_deferred"] = true.into();
-		report["checked_demands"] = 0.into();
-		report["deferred_demands"] = deferred.into();
-		report["background_jobs"] = 0.into();
-	}
+		(0, defer_demands(&mut tx).await?)
+	};
+	let pause = if pending {
+		Some(Pause::ReconciliationRequired)
+	} else if resources.allowed {
+		None
+	} else {
+		Some(Pause::ResourceDeferred)
+	};
+	let background = if pause.is_none() {
+		Background::choose(&mut tx, &policy).await?
+	} else {
+		// Withdraw old background interests; explicit bounded demands remain
+		// independent of the private generation under operator review.
+		Background::default()
+	};
+	let background_jobs = set_background_work(&mut tx, &background.systems).await?;
 	tx.commit().await?;
-	report["protection"] = refresh_protection(db).await?;
-	Ok(report)
+	Ok(Tick {
+		resources,
+		pause,
+		expired_demands,
+		checked_demands,
+		deferred_demands,
+		background_jobs,
+		protected_gaps_lower_bound: pause.is_none().then_some(background.gaps),
+		interest_stale: background.interest_stale,
+		protection: refresh_protection(db).await?,
+	})
 }
 
 async fn defer_demands(db: &mut PgConnection) -> Result<u64> {
@@ -74,19 +103,22 @@ async fn reconcile_demands(db: &mut PgConnection) -> Result<usize> {
 
 /// Replaces the background work, and returns the number of jobs.
 async fn set_background_work(db: &mut PgConnection, systems: &[SystemAddress]) -> Result<u64> {
-	let receipt: Value =
+	#[derive(Deserialize)]
+	struct Receipt {
+		count: u64,
+	}
+	let Json(Receipt { count }) =
 		sqlx::query_scalar("SELECT edda_cache.set_background_work(($1::text[])::numeric[])")
 			.bind(systems.iter().map(ToString::to_string).collect::<Vec<_>>())
 			.fetch_one(db)
 			.await?;
-	receipt["count"]
-		.as_u64()
-		.context("invalid background work receipt")
+	Ok(count)
 }
 
 /// Work without a demand: pinned systems, and gaps around the commander. It has its own
 /// fixed reservation inside the global budget. No new public identity is inferred from
 /// a private center.
+#[derive(Default)]
 struct Background {
 	/// The most important first, as many as the policy has slots.
 	systems: Vec<SystemAddress>,

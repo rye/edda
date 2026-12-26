@@ -245,7 +245,7 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 		"adoption did not fence old eviction plan"
 	);
 	let guard = edd_cache::refresh_protection(&mut cache).await?;
-	ensure!(guard["guarded_systems"] == 1);
+	ensure!(guard.guarded_systems == Some(1));
 	let protected: bool = sqlx::query_scalar(
 		"SELECT EXISTS(SELECT 1 FROM edda_retention.system_guard WHERE system_id=$1)",
 	)

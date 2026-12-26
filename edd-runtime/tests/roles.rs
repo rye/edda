@@ -165,7 +165,7 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 			.await?;
 	edd_cache::set_pin(&mut admin, SystemId::new(id)?, true).await?;
 	let guards = edd_cache::tick(&mut cache).await?;
-	ensure!(guards["background_jobs"] == 1 && guards["protection"]["guarded_systems"] == 2);
+	ensure!(guards.background_jobs == 1 && guards.protection.guarded_systems == Some(2));
 	let scope = AuthScope::authenticated("mcp", CommanderId::new("synthetic")?)?;
 	let receipt = edd_cache::admit(
 		&mut cache,
@@ -176,7 +176,10 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	ensure!(receipt.status == "accepted");
 	sqlx::raw_sql("CREATE TEMP TABLE pin(system_id bigint);CREATE TEMP TABLE system_positions(system_id bigint,x_ly float8,y_ly float8,z_ly float8);SET search_path=pg_temp,public;").execute(&mut cache).await?;
 	ensure!(
-		edd_cache::refresh_protection(&mut cache).await?["guarded_systems"] == 2,
+		edd_cache::refresh_protection(&mut cache)
+			.await?
+			.guarded_systems
+			== Some(2),
 		"temporary lookup shadowing changed protection"
 	);
 	let mut invalid = cache.begin().await?;

@@ -393,7 +393,11 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		retained["projection"] == serde_json::to_value(&old_interest)?
 			&& retained["pending"] == latest.source_generation
 	);
-	ensure!(edd_cache::refresh_protection(&mut current.db).await?["complete"] == false);
+	ensure!(
+		!edd_cache::refresh_protection(&mut current.db)
+			.await?
+			.complete
+	);
 	current.db.close().await?;
 	current.cluster.assert_storage_bound()?;
 	Ok(())

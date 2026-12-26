@@ -156,7 +156,7 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 			&& invalidated["revision"].as_i64() > prior_guards["revision"].as_i64()
 	);
 	for _ in 0..2 {
-		ensure!(edd_cache::refresh_protection(&mut cache).await?["complete"] == false);
+		ensure!(!edd_cache::refresh_protection(&mut cache).await?.complete);
 	}
 	ensure!(
 		guards(&mut admin).await? == invalidated,
@@ -214,9 +214,9 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 	}
 	let tick = edd_cache::tick(&mut cache).await?;
 	ensure!(
-		tick["status"] == "reconciliation_required"
-			&& tick["background_jobs"] == 0
-			&& tick["protection"]["complete"] == false
+		tick.pause == Some(edd_cache::Pause::ReconciliationRequired)
+			&& tick.background_jobs == 0
+			&& !tick.protection.complete
 	);
 	// Runtime cannot clear fixed columns, manufacture adoption, or read its audit.
 	for sql in [
@@ -334,7 +334,7 @@ async fn pending_generation_persists_until_matching_atomic_operator_adoption() -
 		audit_count(&mut admin).await? == 1
 			&& reconcile_interest(&mut admin, &reviewed).await.is_err()
 	);
-	ensure!(edd_cache::refresh_protection(&mut cache).await?["complete"] == true);
+	ensure!(edd_cache::refresh_protection(&mut cache).await?.complete);
 	ensure!(edd_cache::status(&mut cache).await?["reconciliation_required"] == false);
 	ensure!(
 		edd_cache::execute_eviction(&mut cache, plan.plan_id, plan.catalog_generation)

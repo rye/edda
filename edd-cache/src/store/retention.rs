@@ -1,7 +1,7 @@
 //! Pins, protection and guarded eviction.
 use super::{
-	Connection, EvictionTier, PgConnection, Result, SystemId, Value, ensure, lock, read_policy,
-	retention,
+	Connection, Deserialize, EvictionTier, PgConnection, Result, Serialize, SystemId, ensure, lock,
+	read_policy, retention,
 };
 use edd_catalog::retention::{Eviction, EvictionPlan};
 use sqlx::types::Json;
@@ -49,12 +49,37 @@ pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> R
 	tx.commit().await?;
 	Ok(changed)
 }
+/// The systems that eviction must keep. The counts are present if it is complete.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Protection {
+	/// Without it nothing may be evicted.
+	pub complete: bool,
+	/// Why it is not complete.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub reason: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub protection_revision: Option<i64>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub catalog_generation: Option<i64>,
+	/// All of them, each counted once.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub guarded_systems: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub pinned_systems: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub commander_protected_systems: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub active_lease_systems: Option<u32>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub valid_until: Option<String>,
+}
 /// # Errors
 /// Returns an error if the database cannot refresh the protection set.
-pub async fn refresh_protection(db: &mut PgConnection) -> Result<Value> {
-	Ok(sqlx::query_scalar("SELECT edda_cache.refresh_protection()")
+pub async fn refresh_protection(db: &mut PgConnection) -> Result<Protection> {
+	let Json(protection) = sqlx::query_scalar("SELECT edda_cache.refresh_protection()")
 		.fetch_one(db)
-		.await?)
+		.await?;
+	Ok(protection)
 }
 /// # Errors
 /// Returns an error if protection cannot be refreshed or the database refuses the plan.

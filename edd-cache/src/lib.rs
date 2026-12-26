@@ -14,9 +14,9 @@ pub use watermark::{WatermarkSelection, select_watermark_plan};
 mod store;
 pub use resources::{plan_watermark, resource_readiness};
 pub use store::{
-	InterestReconciliation, admit, configure, execute_eviction, interest_reconciliations,
-	plan_eviction, prune_demands, read_policy, reconcile_interest, refresh_protection, set_pin,
-	status, tick, update_interest,
+	InterestReconciliation, Pause, Protection, Tick, admit, configure, execute_eviction,
+	interest_reconciliations, plan_eviction, prune_demands, read_policy, reconcile_interest,
+	refresh_protection, set_pin, status, tick, update_interest,
 };
 pub mod http;
 pub mod operator;

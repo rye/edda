@@ -21,7 +21,7 @@ mod interest;
 mod policy;
 #[path = "store/retention.rs"]
 mod retention_work;
-pub use controller::{status, tick};
+pub use controller::{Pause, Tick, status, tick};
 pub use demand::{admit, prune_demands};
 use demand::{expire, reconcile_demand};
 pub use interest::{
@@ -29,4 +29,6 @@ pub use interest::{
 };
 use interest::{interest, stale};
 pub use policy::{configure, read_policy};
-pub use retention_work::{execute_eviction, plan_eviction, refresh_protection, set_pin};
+pub use retention_work::{
+	Protection, execute_eviction, plan_eviction, refresh_protection, set_pin,
+};

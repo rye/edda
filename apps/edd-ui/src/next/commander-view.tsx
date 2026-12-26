@@ -10,7 +10,7 @@ type Age = {
 	source_age_status?: string;
 	receipt_age_seconds?: Numeric | null;
 	receipt_age_status?: string;
-	stale?: boolean;
+	stale?: boolean | null;
 };
 type Observation = Age & { source?: string; observed_at?: string; source_time_status?: string };
 type Evidence = { observation?: Observation; event_kind?: string };
@@ -87,14 +87,17 @@ export function duration(value: Numeric) {
  */
 export function advanceAges<T>(view: T, elapsed: number): T {
 	const policy = (view as { freshness_policy?: Policy | null } | null)?.freshness_policy;
-	const max = Number(policy?.version) === 1 && policy?.basis === "source_observation_age" && policy.max_age_seconds != null
-		? Number(policy.max_age_seconds) : NaN;
+	const limit = policy?.max_age_seconds;
+	const max = typeof limit === "number" || (typeof limit === "string" && /^\d+$/.test(limit)) ? Number(limit) : NaN;
+	const supported = (policy?.version === 1 || policy?.version === "1") && policy.basis === "source_observation_age"
+		&& Number.isInteger(max) && max > 0 && max <= 0xffff_ffff;
 	const known = (seconds: unknown, status: unknown): seconds is Numeric => seconds != null && (status == null || status === "known");
 	function advance(value: unknown): unknown {
 		if (Array.isArray(value)) return value.map(advance);
 		if (value === null || typeof value !== "object") return value;
 		const next: Record<string, unknown> = {};
 		for (const [key, child] of Object.entries(value)) next[key] = advance(child);
+		if (!supported && typeof next.stale === "boolean") next.stale = null;
 		if (known(next.receipt_age_seconds, next.receipt_age_status)) {
 			next.receipt_age_seconds = Number(next.receipt_age_seconds) + elapsed;
 		}
@@ -199,7 +202,7 @@ function MaterialCategory({ category, view, query }: { category: Category; view:
 		<summary onClick={event => {
 			event.preventDefault();
 			setOpen(!event.currentTarget.parentElement?.hasAttribute("open"));
-		}}>{[category, completeness, summary].filter(Boolean).join(" · ")}</summary>
+		}}>{[category, completeness, summary, status?.stale && "Stale"].filter(Boolean).join(" · ")}</summary>
 		<Fields values={[...ages(status), ["Stale under source-age policy", status?.stale]]} />
 		{matches.length > 0 ? <Fields values={matches} />
 			: Boolean(counts?.length) && <p className="note">No material in this category matches the filter.</p>}

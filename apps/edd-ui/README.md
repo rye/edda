@@ -7,7 +7,7 @@ The dashboard has five pages. `/` opens the first.
 | `/galaxy` | Coverage timeline and the system density map |
 | `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
 | `/search` | [Searches](#search) for markets, stations and systems |
-| `/commander` | The commander's journal-derived state |
+| `/commander` | The commander's journal-derived state, material filter and shared voice controls |
 | `/backend` | Operational views, one section per path |
 
 Backend has these sections. `/backend` opens the first, and an unknown section
@@ -40,8 +40,18 @@ and selection. The collector stream starts at a live watermark
 and does not replay activity missed during a disconnect.
 
 The Live events inspector filters by text, source, and event type and shows
-parsed payload fields, payload JSON, or the envelope. Voice is opt-in for the
-current shell session. Trusted-device mode uses the announcement WebSocket,
+parsed payload fields, payload JSON, or the envelope. Selecting an event moves
+focus to its details. Use the back button there to return to the selected row
+or, if it has left the list, to the list itself.
+
+Commander shows when the dashboard fetched each card separately from when the
+game recorded the observation and the collector received it. Source and receipt
+ages continue to advance between refreshes. A journal gap can hide later movement.
+The material filter searches journal names across categories, including items
+whose last known quantity was zero.
+
+Commander and Live events share one voice player. Enabling voice on either page
+opts in for the current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
 Bun injects an external bridge into the legacy HTML so its tabs and old

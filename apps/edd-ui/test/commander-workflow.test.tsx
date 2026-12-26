@@ -89,8 +89,12 @@ test("advancing ages applies the reported policy and keeps unknown values unknow
 	expect(at(known, 100)).toMatchObject({ source_age_seconds: 3600, receipt_age_seconds: 130, stale: false });
 	expect(at(known, 101).stale).toBe(true);
 	expect(at({ ...known, stale: null }, 9999).stale).toBeNull();
-	expect(at(known, 9999, null).stale).toBe(false);
-	expect(at(known, 9999, { ...policy, version: 2 }).stale).toBe(false);
+	for (const invalid of [null, { ...policy, version: 2 }, { ...policy, basis: "receipt_age" },
+		...[0, -1, 1.5, 4294967296, true, "abc"].map(max_age_seconds => ({ ...policy, max_age_seconds }))]) {
+		expect(at(known, 9999, invalid).stale).toBeNull();
+		expect(at({ ...known, stale: true }, 9999, invalid).stale).toBeNull();
+	}
+	expect(at(known, 101, { ...policy, version: "1", max_age_seconds: "3600" }).stale).toBe(true);
 	const future = { source_age_seconds: null, source_age_status: "future_timestamp", receipt_age_seconds: 5, receipt_age_status: "known", stale: null };
 	expect(at(future, 10)).toEqual({ ...future, receipt_age_seconds: 15 });
 });
@@ -197,4 +201,12 @@ test("an unobserved inventory is not a filter without matches", async () => {
 	await refresh();
 	expect(matchCount()).toBe("0 of 0 materials match");
 	expect(summaries()[0]).toBe("Raw · Unknown · Observed empty");
+});
+
+test("a collapsed empty inventory category warns when its observation goes stale", async () => {
+	replies.inventory = { materials: { Raw: {} }, category_status: { Raw: known }, freshness_policy: policy };
+	await render();
+	expect(summaries()[0]).toBe("Raw · Unknown · Observed empty");
+	await tick(101);
+	expect(summaries()[0]).toBe("Raw · Unknown · Observed empty · Stale");
 });

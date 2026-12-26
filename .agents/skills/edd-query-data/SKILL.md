@@ -41,6 +41,8 @@ tool schemas; documentation does not prove a tool is exposed in this session.
   with a place, loadout or transfer price.
 - Missions: `get_missions`. `accepted: null` means unknown details. Report an
   expired mission as expired, not failed, and no kill progress.
+- Name, credits and lifetime totals: `get_commander_profile`. Credits are those at
+  the last game start; give their time and don't add later income.
 - Ranks and reputation: `get_ranks`. A `null` progress is unknown, as after a
   promotion; ranks are numbers, not names.
 - Community goals: `get_community_goals`. Numbers are as old as `listed`; a

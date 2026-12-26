@@ -367,8 +367,9 @@ async fn actual_http_process_authenticates_fixed_scope_and_times_out_incomplete_
 		.json()
 		.await?;
 	ensure!(modern["result"]["tools"].as_array().is_some_and(|rows| {
-		rows.len() == 41
+		rows.len() == 42
 			&& rows.iter().any(|r| r["name"] == "get_system_survey")
+			&& rows.iter().any(|r| r["name"] == "get_commander_profile")
 			&& rows.iter().any(|r| r["name"] == "get_ranks")
 			&& rows.iter().any(|r| r["name"] == "get_community_goals")
 			&& rows.iter().any(|r| r["name"] == "get_powerplay")

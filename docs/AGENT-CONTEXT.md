@@ -19,6 +19,7 @@ ignored `.eddington/plans/`.
 | Unsold scans and samples, exploration sales | [unsold data](UNSOLD-DATA.md) | `edd-commander-state`, `edd-ingest-api` |
 | Owned ships, loadouts, stored modules | [owned ships](OWNED-SHIPS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Open and recently ended missions | [missions](MISSIONS.md) | `edd-commander-state`, `edd-ingest-api` |
+| Commander name, credits at game start, lifetime totals | [commander profile](COMMANDER-PROFILE.md) | `edd-commander-state`, `edd-ingest-api` |
 | Ranks, rank progress and reputation | [ranks](RANKS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Joined community goals and rewards | [community goals](COMMUNITY-GOALS.md) | `edd-commander-state`, `edd-ingest-api` |
 | Powerplay pledge, rank and merit gains | [Powerplay](POWERPLAY.md) | `edd-commander-state`, `edd-ingest-api` |

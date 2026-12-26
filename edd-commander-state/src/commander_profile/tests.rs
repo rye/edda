@@ -1,0 +1,225 @@
+//! Synthetic journals only.
+use super::*;
+use serde_json::json;
+
+/// The event at position `n` gets sequence `n + 1` and minute `n + 1`. A null
+/// stands for an unreadable line.
+fn reduce(events: &[Value]) -> Profile {
+	let mut profile = Profile::default();
+	for (event, sequence) in events.iter().zip(1..) {
+		if event.is_null() {
+			profile.unreadable_line(sequence);
+			continue;
+		}
+		let mut event = event.clone();
+		event["timestamp"] = json!(format!("2026-01-01T00:{sequence:02}:00Z"));
+		profile.apply(&event, sequence);
+	}
+	profile
+}
+
+fn load(name: &str, credits: u64) -> Value {
+	json!({"event":"LoadGame","Commander":name,"FID":"F0000000","Credits":credits,"Loan":0,
+		"GameMode":"Group","Group":"Synthetic Group"})
+}
+
+fn start() -> [Value; 3] {
+	[
+		json!({"event":"Commander","Name":"Synthetic","FID":"F0000000"}),
+		load("Synthetic", 1_500),
+		json!({"event":"Statistics","Bank_Account":{"Current_Wealth":9_000_000_000_u64,"Owned_Ship_Count":0},
+			"Exploration":{"Time_Played":3600,"Greatest_Distance_From_Start":65222.472},
+			"Trading":{"Average_Profit":12.5}}),
+	]
+}
+
+fn total(profile: &Profile, section: &str, name: &str) -> Option<Total> {
+	profile.statistics().unwrap().totals[section][name]
+}
+
+fn sequence(source: Option<&Source>) -> Option<u64> {
+	source.map(|source| source.evidence.sequence)
+}
+
+#[test]
+fn a_game_start_states_every_fact_with_its_time() {
+	let profile = reduce(&start());
+	assert_eq!(profile.name(), Some("Synthetic"));
+	assert_eq!(
+		profile.credits(),
+		Some(Credits {
+			balance: 1_500,
+			loan: Some(0)
+		})
+	);
+	assert_eq!(profile.game_mode(), Some("Group"));
+	let source = profile.credits_source().unwrap();
+	assert_eq!(source.event, "LoadGame");
+	assert_eq!(
+		source.evidence.observed_at.as_deref(),
+		Some("2026-01-01T00:02:00Z")
+	);
+	// LoadGame states the name again.
+	assert_eq!(sequence(profile.name_source()), Some(2));
+	assert_eq!(sequence(profile.statistics_source()), Some(3));
+	assert_eq!(
+		total(&profile, "wealth", "current_wealth"),
+		Some(Total::Whole(9_000_000_000))
+	);
+	// Zero is a stated amount. A total that is left out is unknown.
+	assert_eq!(
+		total(&profile, "wealth", "owned_ship_count"),
+		Some(Total::Whole(0))
+	);
+	assert_eq!(total(&profile, "exobiology", "organic_data"), None);
+	assert_eq!(
+		total(&profile, "time", "played_seconds"),
+		Some(Total::Whole(3600))
+	);
+	assert_eq!(
+		total(&profile, "exploration", "greatest_distance_from_start_ly"),
+		Some(Total::Decimal(65222.472))
+	);
+	assert!(!profile.name_may_be_outdated());
+	assert!(!profile.credits_may_be_outdated());
+	assert!(!profile.statistics_may_be_outdated());
+	assert_eq!(profile.omissions(), Omissions::default());
+}
+
+#[test]
+fn nothing_is_known_before_the_first_game_start() {
+	let profile = reduce(&[]);
+	assert_eq!(profile, Profile::default());
+	assert_eq!(profile.name(), None);
+	assert_eq!(profile.credits(), None);
+	assert_eq!(profile.game_mode(), None);
+	assert_eq!(profile.statistics(), None);
+	assert!(profile.name_may_be_outdated());
+	assert!(profile.credits_may_be_outdated());
+	assert!(profile.statistics_may_be_outdated());
+}
+
+#[test]
+fn neither_the_player_id_nor_the_group_name_is_kept() {
+	let text = format!("{:?}", reduce(&start()));
+	assert!(!text.contains("F0000000"), "{text}");
+	assert!(!text.contains("Synthetic Group"), "{text}");
+}
+
+#[test]
+fn later_income_does_not_change_the_credits() {
+	let mut events = start().to_vec();
+	events.push(json!({"event":"MarketSell","TotalSale":1_000}));
+	events.push(json!({"event":"RedeemVoucher","Amount":500}));
+	assert_eq!(reduce(&events), reduce(&start()));
+}
+
+#[test]
+fn a_load_replaces_the_mode_and_the_loan_that_it_leaves_out() {
+	let mut events = start().to_vec();
+	events.push(json!({"event":"LoadGame","Commander":"Synthetic","Credits":7}));
+	let profile = reduce(&events);
+	assert_eq!(
+		profile.credits(),
+		Some(Credits {
+			balance: 7,
+			loan: None
+		})
+	);
+	assert_eq!(profile.game_mode(), None);
+	assert_eq!(sequence(profile.game_mode_source()), Some(4));
+	// The totals are still those of the earlier start.
+	assert_eq!(sequence(profile.statistics_source()), Some(3));
+}
+
+#[test]
+fn malformed_events_change_nothing_and_are_flagged_until_the_next_statement() {
+	let known = reduce(&start());
+	for malformed in [
+		json!({"event":"Commander"}),
+		json!({"event":"Commander","Name":""}),
+		json!({"event":"Commander","Name":"bad\nname"}),
+		json!({"event":"LoadGame","Commander":"Synthetic"}),
+		json!({"event":"LoadGame","Commander":"Synthetic","Credits":-1}),
+		json!({"event":"LoadGame","Commander":"Synthetic","Credits":1,"Loan":"none"}),
+		json!({"event":"LoadGame","Commander":"Synthetic","Credits":1,"GameMode":3}),
+		json!({"event":"LoadGame","Credits":1}),
+		json!({"event":"Statistics"}),
+		json!({"event":"Statistics","Bank_Account":[],"Trading":"none"}),
+	] {
+		let mut events = start().to_vec();
+		events.push(malformed.clone());
+		let profile = reduce(&events);
+		assert_eq!(profile.name(), known.name(), "{malformed}");
+		assert_eq!(profile.credits(), known.credits(), "{malformed}");
+		assert_eq!(profile.statistics(), known.statistics(), "{malformed}");
+		assert_eq!(profile.omissions().invalid_events, 1, "{malformed}");
+		assert!(profile.name_may_be_outdated(), "{malformed}");
+		assert!(profile.credits_may_be_outdated(), "{malformed}");
+		assert!(profile.statistics_may_be_outdated(), "{malformed}");
+
+		// Each statement settles its own facts.
+		events.push(load("Synthetic", 2));
+		let settled = reduce(&events);
+		assert!(!settled.name_may_be_outdated());
+		assert!(!settled.credits_may_be_outdated());
+		assert!(settled.statistics_may_be_outdated());
+	}
+}
+
+#[test]
+fn an_unreadable_line_flags_everything() {
+	let mut events = start().to_vec();
+	events.push(Value::Null);
+	events.push(json!({"no_event":true}));
+	let profile = reduce(&events);
+	assert_eq!(profile.omissions().unreadable_lines, 2);
+	assert_eq!(profile.name(), Some("Synthetic"));
+	assert!(profile.name_may_be_outdated());
+	assert!(profile.credits_may_be_outdated());
+	assert!(profile.statistics_may_be_outdated());
+}
+
+#[test]
+fn an_unusable_total_is_unknown_and_named() {
+	let profile = reduce(&[json!({"event":"Statistics",
+		"Bank_Account":{"Current_Wealth":-5,"Spent_On_Ships":10.0},
+		"Exploration":{"Systems_Visited":1.5,"Total_Hyperspace_Distance":-1}})]);
+	let statistics = profile.statistics().unwrap();
+	assert_eq!(
+		statistics.unreadable,
+		[
+			"wealth.current_wealth",
+			"exploration.systems_visited",
+			"exploration.hyperspace_distance_ly"
+		]
+	);
+	assert_eq!(total(&profile, "wealth", "current_wealth"), None);
+	assert_eq!(
+		total(&profile, "wealth", "spent_on_ships"),
+		Some(Total::Whole(10))
+	);
+	assert_eq!(profile.omissions().invalid_events, 0);
+}
+
+#[test]
+fn another_commander_starts_with_nothing_known() {
+	for kind in ["ClearSavedGame", "NewCommander"] {
+		let mut events = start().to_vec();
+		events.push(Value::Null);
+		events.push(json!({"event":kind,"Name":"Synthetic","FID":"F0000000"}));
+		assert_eq!(reduce(&events), Profile::default(), "{kind}");
+	}
+	// Another name without a reset: only the name is known.
+	let mut events = start().to_vec();
+	events.push(json!({"event":"Commander","Name":"Other"}));
+	let other = reduce(&events);
+	assert_eq!(other.name(), Some("Other"));
+	assert_eq!(other.credits(), None);
+	assert_eq!(other.game_mode(), None);
+	assert_eq!(other.statistics(), None);
+	assert!(other.credits_may_be_outdated());
+	// The same name in other letters is the same commander.
+	events[3]["Name"] = json!("SYNTHETIC");
+	assert!(reduce(&events).statistics().is_some());
+}

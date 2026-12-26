@@ -288,6 +288,9 @@ pub(super) async fn reconcile_demand(db: &mut PgConnection, id: &str) -> Result<
 		.await?;
 	Ok(())
 }
+/// Removes demands that expired this long ago, and returns their IDs. A dry run only
+/// returns them.
+///
 /// # Errors
 /// Returns an error for invalid pruning bounds or if pruning fails in the database.
 pub async fn prune_demands(
@@ -295,7 +298,7 @@ pub async fn prune_demands(
 	older_than_seconds: u32,
 	limit: u32,
 	dry_run: bool,
-) -> Result<Value> {
+) -> Result<Vec<String>> {
 	ensure!(
 		(3600..=30 * 86400).contains(&older_than_seconds) && (1..=256).contains(&limit),
 		"invalid finite demand-history prune bounds"
@@ -329,7 +332,5 @@ pub async fn prune_demands(
 			.await?;
 	}
 	tx.commit().await?;
-	Ok(
-		json!({"dry_run":dry_run,"candidate_demand_ids":ids,"removed":if dry_run{0}else{ids.len()},"minimum_age_seconds":older_than_seconds,"limit":limit,"job_and_catalog_history_preserved":true}),
-	)
+	Ok(ids)
 }

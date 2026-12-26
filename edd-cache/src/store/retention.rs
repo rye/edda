@@ -1,14 +1,16 @@
 //! Pins, protection and guarded eviction.
 use super::{
-	Connection, EvictionTier, PgConnection, Result, SystemId, Value, ensure, json, lock,
-	read_policy, retention,
+	Connection, EvictionTier, PgConnection, Result, SystemId, Value, ensure, lock, read_policy,
+	retention,
 };
 use edd_catalog::retention::{Eviction, EvictionPlan};
 use sqlx::types::Json;
 use uuid::Uuid;
+/// Returns whether that changed anything.
+///
 /// # Errors
 /// Returns an error if the pin cannot be updated, including when the pin limit is reached.
-pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> Result<Value> {
+pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> Result<bool> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	lock(&mut tx).await?;
@@ -44,7 +46,7 @@ pub async fn set_pin(db: &mut PgConnection, system: SystemId, pinned: bool) -> R
 		retention::invalidate_guards_in_transaction(&mut tx).await?;
 	}
 	tx.commit().await?;
-	Ok(json!({"system_id":system,"pinned":pinned,"changed":changed}))
+	Ok(changed)
 }
 /// # Errors
 /// Returns an error if the database cannot refresh the protection set.

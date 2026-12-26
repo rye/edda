@@ -1,16 +1,17 @@
 //! Bounded controller ticks and operator status.
 use super::{
-	BTreeMap, Connection, Context, DetailTier, PIN_SCORE, PgConnection, Result, Row, SystemAddress,
-	SystemId, Value, cache_data, ensure, expire, interest, interest_score, json, lock, read_policy,
-	reconcile_demand, refresh_protection, stale,
+	BTreeMap, Connection, Context, DetailTier, PIN_SCORE, PgConnection, Policy, Result, Row,
+	SystemAddress, SystemId, Value, cache_data, ensure, expire, interest, interest_score, json,
+	lock, read_policy, reconcile_demand, refresh_protection, stale,
 };
+use std::cmp::Reverse;
+
+/// One pass of the controller: expires old demands, checks the active ones, and picks
+/// the background work. The result is a report for the log.
+///
 /// # Errors
 /// Returns an error if the database transaction, resource checks, or work reconciliation
 /// fails.
-#[expect(
-	clippy::too_many_lines,
-	reason = "the transaction keeps policy, protection, work expiry, and reconciliation in their required order"
-)]
 pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
@@ -18,111 +19,148 @@ pub async fn tick(db: &mut PgConnection) -> Result<Value> {
 	let (policy, _) = read_policy(&mut tx).await?;
 	let expired = expire(&mut tx).await?;
 	let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM edda_cache.interest WHERE commander_id=$1 AND pending_generation IS NOT NULL)")
-        .bind(policy.commander_id.as_str()).fetch_one(&mut *tx).await?;
+		.bind(policy.commander_id.as_str()).fetch_one(&mut *tx).await?;
 	let resources = crate::resources::gate(&mut tx, 0).await?;
-	if !resources.allowed {
-		let deferred=sqlx::query("UPDATE edda_cache.demand SET phase='budget_deferred',checked_at=clock_timestamp() WHERE state='active' AND expires_at>clock_timestamp()")
-            .execute(&mut *tx).await?.rows_affected();
-		sqlx::query("SELECT edda_cache.set_background_work('{}'::numeric[])")
-			.execute(&mut *tx)
-			.await?;
-		tx.commit().await?;
-		let protection = refresh_protection(db).await?;
-		return Ok(
-			json!({"status":if pending {"reconciliation_required"}else{"resource_deferred"},"hydration_deferred":true,"resources":resources,"expired_demands":expired,"checked_demands":0,"deferred_demands":deferred,"background_jobs":0,"protection":protection}),
-		);
+	let mut report = json!({"resources": resources, "expired_demands": expired});
+	if resources.allowed {
+		report["checked_demands"] = reconcile_demands(&mut tx).await?.into();
+		if pending {
+			// Withdraw old background interests; explicit bounded demands remain
+			// independent of the private generation under operator review.
+			set_background_work(&mut tx, &[]).await?;
+			report["status"] = "reconciliation_required".into();
+			report["background_jobs"] = 0.into();
+		} else {
+			let background = Background::choose(&mut tx, &policy).await?;
+			report["background_jobs"] = set_background_work(&mut tx, &background.systems)
+				.await?
+				.into();
+			report["protected_gaps_lower_bound"] = background.gaps.into();
+			report["interest_stale"] = background.interest_stale.into();
+		}
+	} else {
+		let deferred = defer_demands(&mut tx).await?;
+		set_background_work(&mut tx, &[]).await?;
+		report["status"] = if pending {
+			"reconciliation_required"
+		} else {
+			"resource_deferred"
+		}
+		.into();
+		report["hydration_deferred"] = true.into();
+		report["checked_demands"] = 0.into();
+		report["deferred_demands"] = deferred.into();
+		report["background_jobs"] = 0.into();
 	}
-	let ids:Vec<String>=sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp() ORDER BY checked_at,id LIMIT 32").fetch_all(&mut *tx).await?;
+	tx.commit().await?;
+	report["protection"] = refresh_protection(db).await?;
+	Ok(report)
+}
+
+async fn defer_demands(db: &mut PgConnection) -> Result<u64> {
+	Ok(sqlx::query("UPDATE edda_cache.demand SET phase='budget_deferred',checked_at=clock_timestamp() WHERE state='active' AND expires_at>clock_timestamp()")
+		.execute(db).await?.rows_affected())
+}
+
+/// Checks the active demands that have waited longest, and returns how many.
+async fn reconcile_demands(db: &mut PgConnection) -> Result<usize> {
+	let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM edda_cache.demand WHERE state='active' AND expires_at>clock_timestamp() ORDER BY checked_at,id LIMIT 32")
+		.fetch_all(&mut *db).await?;
 	for id in &ids {
-		reconcile_demand(&mut tx, id).await?;
+		reconcile_demand(db, id).await?;
 	}
-	if pending {
-		// Withdraw old background interests; explicit bounded demands remain
-		// independent of the private generation under operator review.
-		sqlx::query("SELECT edda_cache.set_background_work('{}'::numeric[])")
-			.execute(&mut *tx)
+	Ok(ids.len())
+}
+
+/// Replaces the background work, and returns the number of jobs.
+async fn set_background_work(db: &mut PgConnection, systems: &[SystemAddress]) -> Result<u64> {
+	let receipt: Value =
+		sqlx::query_scalar("SELECT edda_cache.set_background_work(($1::text[])::numeric[])")
+			.bind(systems.iter().map(ToString::to_string).collect::<Vec<_>>())
+			.fetch_one(db)
 			.await?;
-		tx.commit().await?;
-		let protection = refresh_protection(db).await?;
-		return Ok(
-			json!({"status":"reconciliation_required","resources":resources,"expired_demands":expired,"checked_demands":ids.len(),"background_jobs":0,"protection":protection}),
-		);
+	receipt["count"]
+		.as_u64()
+		.context("invalid background work receipt")
+}
+
+/// Work without a demand: pinned systems, and gaps around the commander. It has its own
+/// fixed reservation inside the global budget. No new public identity is inferred from
+/// a private center.
+struct Background {
+	/// The most important first, as many as the policy has slots.
+	systems: Vec<SystemAddress>,
+	/// Systems around the commander that miss details. There can be more.
+	gaps: usize,
+	/// Absent without a known interest.
+	interest_stale: Option<bool>,
+}
+impl Background {
+	async fn choose(db: &mut PgConnection, policy: &Policy) -> Result<Self> {
+		let mut scores = pinned_systems(db, policy).await?;
+		let mut gaps = 0;
+		let mut interest_stale = None;
+		if let Some(value) = interest(db, policy).await? {
+			let is_stale = stale(&value, policy);
+			interest_stale = Some(is_stale);
+			if let Some(center) = value.confirmed_position {
+				let (systems, truncated) = cache_data::gaps_within(
+					db,
+					center,
+					policy.protected_radius_ly,
+					DetailTier::BodyMaterials,
+					policy.minimum_normalizer_revision,
+					policy.max_scope_systems,
+				)
+				.await?;
+				// Priority admission may be partial; guard projection never is.
+				gaps = usize::from(truncated);
+				for system in systems.into_iter().filter(|system| system.needs_work) {
+					gaps += 1;
+					scores.entry(system.address).or_insert_with(|| {
+						interest_score(
+							system.position.map(|position| position.distance_ly(center)),
+							is_stale,
+							policy.protected_radius_ly,
+						)
+					});
+				}
+			}
+		}
+		let mut ranked = scores.into_iter().collect::<Vec<_>>();
+		ranked.sort_by_key(|(address, score)| (Reverse(*score), *address));
+		ranked.truncate(policy.background_job_slots as usize);
+		Ok(Self {
+			systems: ranked.into_iter().map(|(address, _)| address).collect(),
+			gaps,
+			interest_stale,
+		})
 	}
-	// Background work has its own fixed reservation inside the global budget.
-	// No new public identity is inferred from a private center.
-	let mut ranked: BTreeMap<SystemAddress, u32> = BTreeMap::new();
-	let mut protected_gap_count = 0;
-	let mut interest_stale = None;
+}
+
+async fn pinned_systems(
+	db: &mut PgConnection,
+	policy: &Policy,
+) -> Result<BTreeMap<SystemAddress, u32>> {
 	let pins: Vec<i64> =
 		sqlx::query_scalar("SELECT system_id FROM edda_cache.pin ORDER BY system_id LIMIT 4097")
-			.fetch_all(&mut *tx)
+			.fetch_all(&mut *db)
 			.await?;
 	ensure!(
 		pins.len() <= policy.max_pins as usize,
 		"pins exceed policy bound"
 	);
-	for address in cache_data::addresses_for_ids(
-		&mut tx,
-		&pins
-			.into_iter()
-			.map(SystemId::new)
-			.collect::<Result<Vec<_>>>()?,
-	)
-	.await?
-	{
-		ranked.insert(address, PIN_SCORE);
-	}
-	if let Some(value) = interest(&mut tx, &policy).await? {
-		let is_stale = stale(&value, &policy);
-		interest_stale = Some(is_stale);
-		if let Some(center) = value.confirmed_position {
-			let (systems, truncated) = cache_data::gaps_within(
-				&mut tx,
-				center,
-				policy.protected_radius_ly,
-				DetailTier::BodyMaterials,
-				policy.minimum_normalizer_revision,
-				policy.max_scope_systems,
-			)
-			.await?;
-			// Priority admission may be partial; guard projection never is.
-			protected_gap_count = systems.iter().filter(|s| s.needs_work).count();
-			for s in systems.into_iter().filter(|s| s.needs_work) {
-				ranked.entry(s.address).or_insert_with(|| {
-					interest_score(
-						s.position.map(|p| p.distance_ly(center)),
-						is_stale,
-						policy.protected_radius_ly,
-					)
-				});
-			}
-			if truncated {
-				protected_gap_count += 1;
-			}
-		}
-	}
-	let mut ranked = ranked.into_iter().collect::<Vec<_>>();
-	ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-	ranked.truncate(policy.background_job_slots as usize);
-	let background: Value =
-		sqlx::query_scalar("SELECT edda_cache.set_background_work(($1::text[])::numeric[])")
-			.bind(
-				ranked
-					.iter()
-					.map(|(address, _)| address.to_string())
-					.collect::<Vec<_>>(),
-			)
-			.fetch_one(&mut *tx)
-			.await?;
-	let background_count = background["count"]
-		.as_u64()
-		.context("invalid background work receipt")?;
-	tx.commit().await?;
-	let protection = refresh_protection(db).await?;
-	Ok(
-		json!({"resources":resources,"expired_demands":expired,"checked_demands":ids.len(),"background_jobs":background_count,"protected_gaps_lower_bound":protected_gap_count,"interest_stale":interest_stale,"protection":protection}),
-	)
+	let pins = pins
+		.into_iter()
+		.map(SystemId::new)
+		.collect::<Result<Vec<_>>>()?;
+	Ok(cache_data::addresses_for_ids(db, &pins)
+		.await?
+		.into_iter()
+		.map(|address| (address, PIN_SCORE))
+		.collect())
 }
+
 /// # Errors
 /// Returns an error if the controller status query fails.
 pub async fn status(db: &mut PgConnection) -> Result<Value> {

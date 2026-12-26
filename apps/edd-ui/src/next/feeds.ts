@@ -381,9 +381,10 @@ export async function readJson<T>(path: string, signal: AbortSignal, token?: str
 		redirect: "error",
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,
 	});
-	if (response.status === 401 || response.status === 403) throw new ReaderRefused();
-	if (!response.ok) throw new FeedHttpError(response.status,
-		await response.json().then(body => body?.error, () => undefined));
+	const code = response.ok ? undefined : await response.json().then(body => body?.error, () => undefined);
+	// The session is good, and only this feed is for administrators.
+	if ((response.status === 401 || response.status === 403) && code !== "admin_required") throw new ReaderRefused();
+	if (!response.ok) throw new FeedHttpError(response.status, code);
 	return parseExact<T>(await response.text(), stringKeys);
 }
 
@@ -437,6 +438,9 @@ class TemporaryFeedError extends Error {
 	}
 }
 
+/** The feed with the density map. Users who may not read the coverage report get only its map. */
+export const mapFeed = ({ canMaintain }: Credentials) => canMaintain === false ? "density" : "coverage";
+
 /** Polls a dashboard feed while `enabled`; a disabled feed keeps the data it has. */
 export function useFeed<T extends Feed>(path: string, { token, revision, onRefused }: Credentials, enabled = true) {
 	const query = useQuery({
@@ -448,7 +452,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 			if (feed.status === "busy" || feed.status === "unavailable") throw new TemporaryFeedError(feed);
 			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
 			if (path === "eddn-status" || path === "imports") feed.received_at_ms = Date.now();
-			if (path === "coverage") await expandCoverageGrids(feed as CoverageFeed);
+			if (path === "coverage" || path === "density") await expandCoverageGrids(feed as CoverageFeed);
 			return feed;
 		},
 		refetchInterval: query => query.state.error instanceof ReaderRefused ? false : 5000,

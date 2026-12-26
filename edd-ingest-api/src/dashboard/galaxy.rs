@@ -51,6 +51,7 @@ pub(super) fn router(
 		Router::new()
 			.route("/v1/dashboard/galaxy/imports", get(progress))
 			.route("/v1/dashboard/galaxy/coverage", get(coverage))
+			.route(DENSITY, get(density))
 			.route("/v1/dashboard/galaxy/write-timing", get(write_timing))
 			.route(
 				"/v1/dashboard/galaxy/query-performance",
@@ -118,6 +119,50 @@ async fn coverage(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
 	secured(Json(
 		snapshot(state.database.as_ref(), &state.coverage, Feed::Coverage).await,
 	))
+}
+
+/// The map in the coverage snapshots, which everyone with access to the dashboard may read.
+pub(super) const DENSITY: &str = "/v1/dashboard/galaxy/density";
+
+/// What the map is drawn from. The rest tells of imports, capture and the host.
+const MAP: [&str; 12] = [
+	"schema",
+	"age_reference",
+	"age_months",
+	"age_edges",
+	"systems",
+	"populated",
+	"population_unknown",
+	"people",
+	"truncated",
+	"detail_grid",
+	"galaxy_grid",
+	"landmarks",
+];
+
+async fn density(State(state): State<Galaxy>, headers: HeaderMap) -> Response {
+	if !state.commanders.reader.authorizes(&headers) {
+		return secured(StatusCode::UNAUTHORIZED);
+	}
+	let feed = snapshot(state.database.as_ref(), &state.coverage, Feed::Coverage).await;
+	secured(Json(map_of(feed)))
+}
+
+fn map_of(mut feed: Value) -> Value {
+	for snapshot in feed["snapshots"]
+		.as_object_mut()
+		.into_iter()
+		.flat_map(serde_json::Map::values_mut)
+	{
+		if let Some(snapshot) = snapshot.as_object_mut() {
+			snapshot
+				.retain(|field, _| matches!(field.as_str(), "observed_at" | "complete" | "data"));
+			if let Some(data) = snapshot.get_mut("data").and_then(Value::as_object_mut) {
+				data.retain(|field, _| MAP.contains(&field.as_str()));
+			}
+		}
+	}
+	feed
 }
 
 /// The available response contains `status`, `sampled_at_unix` and `phases`.

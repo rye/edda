@@ -29,6 +29,7 @@ use tokio::{
 
 const TOKEN: &str = "synthetic-reader-token-0123456789";
 const COOKIE: &str = "__Host-eddington_session=synthetic";
+const ADMIN: &str = "__Host-eddington_session=administrator";
 const SOON: Duration = Duration::from_secs(4);
 
 /// Reports the headers that the access rules depend on.
@@ -96,6 +97,14 @@ async fn session(State(asked): State<Arc<AtomicUsize>>, headers: HeaderMap) -> S
 	}
 }
 
+async fn maintenance_session(headers: HeaderMap) -> (StatusCode, &'static str) {
+	if headers.get("cookie").is_some_and(|value| value == ADMIN) {
+		(StatusCode::NO_CONTENT, "")
+	} else {
+		(StatusCode::FORBIDDEN, r#"{"error":"admin_required"}"#)
+	}
+}
+
 async fn fixture() -> Fixture {
 	with_options(&[], false).await
 }
@@ -120,7 +129,8 @@ async fn with_options(options: &[&str], api_has_accounts: bool) -> Fixture {
 		.route(
 			"/v1/account/session",
 			get(session).with_state(Arc::clone(&asked)),
-		);
+		)
+		.route("/v1/account/session/maintenance", get(maintenance_session));
 	tokio::spawn(async move { axum::serve(listener, routes).await });
 
 	let directory = tempfile::tempdir().unwrap();
@@ -207,6 +217,31 @@ async fn proxies_under_the_right_identity() {
 		.await
 		.unwrap();
 	assert_eq!(echoed.bytes().await.unwrap(), upload);
+	fixture.stop.send(true).unwrap();
+	fixture.ends().await;
+}
+
+#[tokio::test]
+async fn worker_status_needs_permission_to_read_maintenance() {
+	let fixture = with_options(&["--accounts"], true).await;
+	let status = "/v1/dashboard/galaxy/eddn-status";
+	// An answer about the session alone does not open it.
+	let tiles = fixture.get("/v1/dashboard/galaxy/explorer");
+	let tiles = tiles.header("cookie", COOKIE).send().await.unwrap();
+	assert_eq!(tiles.status(), 200);
+	for (cookie, expected) in [(COOKIE, 403), (ADMIN, 200), (COOKIE, 403)] {
+		for method in [reqwest::Method::GET, reqwest::Method::HEAD] {
+			let answer = client()
+				.request(method, format!("http://{}{status}", fixture.ui))
+				.header("cookie", cookie)
+				.send()
+				.await
+				.unwrap();
+			assert_eq!(answer.status(), expected, "{cookie}");
+		}
+	}
+	let refused = text(fixture.get(status).header("cookie", COOKIE)).await;
+	assert_eq!(refused, r#"{"error":"admin_required"}"#);
 	fixture.stop.send(true).unwrap();
 	fixture.ends().await;
 }

@@ -4,7 +4,7 @@ The dashboard has five pages. `/` opens the first.
 
 | Page | Shows |
 | --- | --- |
-| `/galaxy` | Coverage timeline and the system density map |
+| `/galaxy` | System density map, with the coverage timeline for those who may read it |
 | `/explorer` | Full-screen [galaxy explorer](#galaxy-explorer) |
 | `/search` | [Searches](#search) for markets, stations and systems |
 | `/commander` | The commander's journal-derived state, material filter and shared voice controls |
@@ -519,6 +519,11 @@ a classification stay visible. See
 [import classification](../../docs/GALAXY-SYNC.md#import-classification).
 
 ### Coverage timeline
+
+With [accounts](../../docs/ACCOUNTS.md#what-a-request-needs), only administrators can read
+the feeds of the timeline and of the Maintenance pages. For users, Galaxy has no
+timeline, and Galaxy and the explorer read the density map from
+`/v1/dashboard/galaxy/density`. None of the other feeds is requested.
 
 The Galaxy page opens with one coverage timeline. It reads the imports feed for
 the live Spansh chain from the maintenance status. When that is unavailable, it

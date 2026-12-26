@@ -34,6 +34,8 @@ let context: string | undefined;
 let reads: Set<string>;
 let commands: unknown[];
 /** What the imports feed says about manual requests, if the dashboard has them. */
+/** Whether the signed-in account is an administrator, if the server has accounts. */
+let admin: boolean | undefined;
 let manual: { ready: boolean; requests: SpanshDump[] } | undefined;
 let answer: () => Response | undefined;
 let previous: Record<string, PropertyDescriptor | undefined>;
@@ -45,6 +47,7 @@ beforeEach(() => {
 	reads = new Set();
 	commands = [];
 	manual = undefined;
+	admin = undefined;
 	answer = () => undefined;
 	const fixture = feedFixtures();
 	const globals = {
@@ -62,7 +65,12 @@ beforeEach(() => {
 				commands.push(body);
 				return answer() ?? Response.json({ status: "queued", tier: body.spansh }, { status: 202 });
 			}
-			if (pathname === "/dashboard/session") return Response.json({ trusted_devices: true });
+			if (pathname === "/dashboard/session") return Response.json({ trusted_devices: admin === undefined, accounts: admin !== undefined });
+			if (pathname === "/v1/account") return Response.json({
+				account: { id: "1", email: "one@example.com", name: "One", is_admin: admin }, can: { manage_people: admin, maintain: admin },
+				session: "1", recently_verified: true, passkeys: [], sessions: [],
+			});
+			if (pathname === "/v1/dashboard/galaxy/density") return Response.json(fixture.coverage);
 			if (pathname === "/v1/dashboard/commander/context" && context) return new Response(context);
 			const feed = fixture[pathname.split("/").at(-1) as keyof typeof fixture];
 			return feed ? Response.json(feed) : new Response(null, { status: 404 });
@@ -324,6 +332,30 @@ test("the client router replaces earlier paths and keeps their query", async () 
 		mount.remove();
 	}
 });
+
+for (const isAdmin of [true, false]) {
+	test(`${isAdmin ? "administrators" : "users"} ask only for the feeds that they may read`, async () => {
+		admin = isAdmin;
+		const operational = Object.values(feeds).flat();
+		// The next page opens its own event stream, so this one has to end.
+		const leave = async () => {
+			await act(async () => root!.unmount());
+			root = undefined;
+			mount.remove();
+		};
+		await open("/galaxy");
+		expect(mount.querySelector("figure.density")).not.toBeNull();
+		expect(mount.querySelector(".coverage-timeline") !== null).toBe(isAdmin);
+		expect(reads.has("/v1/dashboard/galaxy/density")).toBe(!isAdmin);
+		for (const { id } of isAdmin ? sections.slice(0, 1) : sections) {
+			await leave();
+			const router = await open(`/backend/${id}`);
+			expect(router.state.location.pathname).toBe(`/backend/${id}`);
+			expect(mount.textContent!.includes("Only an administrator can open these pages.")).toBe(!isAdmin);
+		}
+		expect(operational.some(path => reads.has(path))).toBe(isAdmin);
+	});
+}
 
 test("Galaxy shows the timeline and one live density map without snapshot bookkeeping", async () => {
 	await open("/galaxy");

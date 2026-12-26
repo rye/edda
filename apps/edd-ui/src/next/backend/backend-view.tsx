@@ -1,8 +1,15 @@
 import { Link, useParams } from "@tanstack/react-router";
+import { useContext } from "react";
+import { sessionContext } from "../access";
 import { sections } from "./sections";
 
 export function BackendView() {
 	const { section: id } = useParams({ strict: false }) as { section?: string };
+	const { canMaintain } = useContext(sessionContext);
+	if (canMaintain === false) return <section className="backend-section" aria-labelledby="backend-heading">
+		<h1 id="backend-heading">Maintenance</h1>
+		<p>Only an administrator can open these pages.</p>
+	</section>;
 	const section = sections.find(section => section.id === id);
 	const Component = section?.component;
 	return <>

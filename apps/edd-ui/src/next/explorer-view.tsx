@@ -9,7 +9,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
-import { FeedHttpError, forCommander, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
+import { FeedHttpError, forCommander, mapFeed, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
@@ -63,7 +63,7 @@ export function ExplorerRoute() {
 	const explorer = useExplorerFeed(credentials);
 	// The coverage snapshot is only the stand-in for tiles. It is megabytes of JSON, and reading it every few
 	// seconds stalls the map for tens of milliseconds, so it is polled only while no tile generation is published.
-	const coverage = useFeed<CoverageFeed>("coverage", credentials, explorer.feed ? explorer.feed.status !== "available" : explorer.failed);
+	const coverage = useFeed<CoverageFeed>(mapFeed(credentials), credentials, explorer.feed ? explorer.feed.status !== "available" : explorer.failed);
 	return <Explorer coverage={coverage.data} explorer={explorer} credentials={credentials} />;
 }
 

@@ -11,7 +11,7 @@ import { CommanderView } from "./commander-view";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
-import { useFeed, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "./feeds";
+import { mapFeed, useFeed, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "./feeds";
 import { GalaxyDirectoryView } from "./galaxy-view";
 import { SearchView } from "./search-view";
 import { SystemDirectory, SystemSearch } from "./system-directory";
@@ -57,11 +57,12 @@ function Dashboard() {
 
 function GalaxyRoute() {
 	const credentials = useContext(sessionContext);
-	const coverage = useFeed<CoverageFeed>("coverage", credentials);
+	const coverage = useFeed<CoverageFeed>(mapFeed(credentials), credentials);
 	// The timeline reads the live Spansh chain and import states from the imports feed.
-	const imports = useFeed<ImportFeed>("imports", credentials);
-	const eddn = useFeed<EddnStatusFeed>("eddn-status", credentials);
-	return <GalaxyDirectoryView {...coverage} imports={imports.data} eddn={eddn.data} eddnError={eddn.status} />;
+	const timeline = credentials.canMaintain !== false;
+	const imports = useFeed<ImportFeed>("imports", credentials, timeline);
+	const eddn = useFeed<EddnStatusFeed>("eddn-status", credentials, timeline);
+	return <GalaxyDirectoryView {...coverage} timeline={timeline} imports={imports.data} eddn={eddn.data} eddnError={eddn.status} />;
 }
 
 export function dashboardRouter(history?: RouterHistory) {

@@ -6,7 +6,7 @@ import { supportedData, type CoverageFeed, type EddnStatusFeed, type ImportFeed 
 import { FeedStatus } from "./shared";
 import { CellSystems, SystemInspector, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 
-type CoverageProps = { data?: CoverageFeed; status?: string; imports?: ImportFeed; eddn?: EddnStatusFeed; eddnError?: string };
+type CoverageProps = { data?: CoverageFeed; status?: string; timeline?: boolean; imports?: ImportFeed; eddn?: EddnStatusFeed; eddnError?: string };
 
 export function GalaxyDirectoryView(props: CoverageProps) {
 	const { available, address, invalid, summary, revision, select } = useSystemSelection();
@@ -27,7 +27,7 @@ export function GalaxyDirectoryView(props: CoverageProps) {
 		sidebar={available && (address || invalid || cell) ? sidebar : undefined} />;
 }
 
-export function GalaxyView({ data, status, imports, eddn, eddnError, marker, inspectCell, sidebar, explore }:
+export function GalaxyView({ data, status, timeline = true, imports, eddn, eddnError, marker, inspectCell, sidebar, explore }:
 	CoverageProps & DirectoryMap & { sidebar?: ReactNode; explore?: ReactNode }) {
 	const colors = useDensityColors();
 	const store = data?.snapshots?.store;
@@ -36,7 +36,7 @@ export function GalaxyView({ data, status, imports, eddn, eddnError, marker, ins
 		<h1 id="galaxy-heading">Galaxy coverage</h1>
 		{explore}
 		<FeedStatus data={data} status={status} />
-		<CoverageTimeline imports={imports} coverage={data} eddn={eddn} eddnError={eddnError} />
+		{timeline && <CoverageTimeline imports={imports} coverage={data} eddn={eddn} eddnError={eddnError} />}
 		<div className={sidebar ? "galaxy-exploration" : undefined}>
 			<section className="panel galaxy-density" aria-label="System density">
 				<Density data={map} {...colors} marker={marker}

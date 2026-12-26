@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import type { CommanderReads } from "../commander-api";
-import { Ago, Empty, Hero, Icon, Panel, Stat, StatStrip, Tabs, useTab, type IconName } from "../ui";
+import { Ago, Empty, Hero, Icon, Loading, Panel, Stat, StatStrip, Tabs, useTab, type IconName } from "../ui";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { LiveJournal } from "./journal";
-import { Loaded, SystemLinks, Trust, usable } from "./parts";
+import { Dated, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
 import { count, credits, place, shipTitle, short } from "./words";
 
@@ -44,12 +44,15 @@ export function moments(of: { context?: CommanderReads["context"]; survey?: Comm
 function Recent({ profile, context }: { profile: ReturnType<typeof useRead<"profile">>; context: ReturnType<typeof useRead<"context">> }) {
 	const survey = useRead("survey"), ended = useRead("endedMissions"), powerplay = useRead("powerplay"), goals = useRead("communityGoals"), ships = useRead("ships"), wealth = useRead("wealth");
 	const list = moments({ context: context.data, survey: survey.data, ended: ended.data, powerplay: powerplay.data, goals: goals.data, ships: ships.data, wealth: wealth.data });
+	const asked = [context, survey, ended, powerplay, goals, ships, wealth], loading = asked.some(({ data, error }) => !data && !error), failed = asked.some(({ data, error }) => !data && error);
 	const address = usable(context.data?.confirmed_location?.system_address);
 	return <>
 		<Trust of={{ "your lifetime totals": profile, "your location": context, "your last arrival": survey, "your past missions": ended, "your power": powerplay, "your community goals": goals, "your ships": ships, "your game starts": wealth }} />
+		<Dated of={profile.data?.totals_source} says="The totals above are from the game's start" />
 		<Panel title="Recent" actions={address && <span className={styles.tags}><SystemLinks address={address} /></span>}>
-			<Loaded read={ended} lines={8}>{() => list.length ? <ol className={styles.timeline}>{list.slice(0, 15).map(({ at, icon, title, detail }, index) => <li key={`${at} ${index}`}><Icon name={icon} /><div><strong>{title}</strong>{detail && <span>{detail}</span>}</div><Ago time={new Date(at)} /></li>)}</ol>
-				: <Empty title="Nothing yet" icon="route">Play, and what you do shows up here.</Empty>}</Loaded>
+			{list.length ? <><ol className={styles.timeline}>{list.slice(0, 15).map(({ at, icon, title, detail }, index) => <li key={`${at} ${index}`}><Icon name={icon} /><div><strong>{title}</strong>{detail && <span>{detail}</span>}</div><Ago time={new Date(at)} /></li>)}</ol>
+				{failed && <p className={styles.quiet}>This is not all of it, because a part could not be loaded.</p>}</>
+				: loading ? <Loading lines={8} /> : failed ? <p className={styles.quiet}>Not available right now.</p> : <Empty title="Nothing yet" icon="route">Play, and what you do shows up here.</Empty>}
 		</Panel>
 	</>;
 }

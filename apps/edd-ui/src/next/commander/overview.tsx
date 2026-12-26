@@ -9,7 +9,7 @@ import {
 import { LineChart, type Series } from "../ui/chart";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
-import { Loaded, serviceSearch, SystemLinks, Trust, usable } from "./parts";
+import { Dated, Loaded, maybeChanged, serviceSearch, SystemLinks, Trust, usable } from "./parts";
 import { closest, highest } from "./ranks";
 import { useRead } from "./reads";
 import { amount, count, credits, destination, exactCredits, missionsNow, newest, percent, plural, shipTitle, short, span } from "./words";
@@ -45,7 +45,7 @@ export function nextTasks(of: {
 	}).sort((a, b) => a.end - b.end) ?? [];
 	if (soon.length) tasks.push({
 		key: "mission", icon: "clock", title: soon[0].mission.title ?? "A mission ends soon",
-		detail: <>Ends <Ago time={new Date(soon[0].end)} />{destination(soon[0].mission.destination) && <> · {destination(soon[0].mission.destination)}</>}{soon.length > 1 && ` · ${soon.length - 1} more end today`}</>,
+		detail: <>Ends <Ago time={new Date(soon[0].end)} />{destination(soon[0].mission.destination) && <> · {destination(soon[0].mission.destination)}</>}{soon.length > 1 && ` · ${soon.length - 1} more within a day`}</>,
 		link: <ButtonLink to="/commander" search={section("missions")}>See missions</ButtonLink>,
 	});
 	for (const [kind, title, service] of [["exploration", "Sell your exploration data", "Universal Cartographics"], ["exobiology", "Sell your samples", "Vista Genomics"]] as const) {
@@ -86,11 +86,15 @@ export function nextTasks(of: {
 const fullMaterials = (inventory: CommanderReads["inventory"]): Material[] => materials.filter(({ grade, category, symbol }) =>
 	grade !== null && Number(inventory.materials[category]?.[symbol] ?? 0) >= gradeCaps[grade]);
 
-/** "Flying Fixture Runner, a Python, in Osk Tarrin." with only the parts that are known. */
-function Whereabouts({ ship, system, address, station }: { ship?: ShipRow; system?: string | null; address?: string | null; station?: string | null }) {
+/**
+ * "Flying Fixture Runner, a Python, in Osk Tarrin." with only the parts that are known. A taxi or somebody else's ship
+ * takes the commander away from their own, and then the ship and its station say nothing about where the commander is.
+ */
+function Whereabouts({ ship: own, system, address }: { ship?: ShipRow; system?: string | null; address?: string | null }) {
+	const ship = own && (!system || own.place.star_system === system) ? own : undefined, station = system && ship?.place.station_name;
 	const type = ship && shipName(ship.ship_type, ship.ship_type_name);
 	if (!ship && !system) return <>Your ship and where it is show up here.</>;
-	return <>{ship && <>Flying {ship.name ? <><b>{ship.name}</b>, {/^[aeio]/i.test(type!) ? "an" : "a"} {type},</> : <b>{type}</b>} </>}
+	return <>{ship && <>{system ? "Flying" : "Your ship is"} {ship.name ? <><b>{ship.name}</b>, {/^[aeio]/i.test(type!) ? "an" : "a"} {type}{system && ","}</> : <b>{type}</b>} </>}
 		{system && <>{ship ? "in " : "In "}<SystemName name={system} address={address} />{station && <> at <b>{station}</b></>}</>}</>;
 }
 
@@ -126,7 +130,7 @@ export function Overview() {
 	return <>
 		<Hero seed={system ?? "commander"} art={art} title={profile.data?.name ?? "Commander"}
 			eyebrow={best && <span className={styles.best}><Rank career={best.career} rank={best.rank} label={best.name} size="3.25rem" /><span>{best.name}<small>{best.label}</small></span></span>}
-			lede={ships.data || context.data ? <Whereabouts ship={ship} system={system} address={address} station={ship?.place.station_name} /> : undefined}
+			lede={ships.data || context.data ? <Whereabouts ship={ship} system={system} address={address} /> : undefined}
 			actions={address && <SystemLinks address={address} primary />}
 			strip={!blank && (profile.data || wealth.data || unsold.data || missions.data) && <StatStrip>
 				<Stat label="Credits" value={money?.credits == null ? null : <span title={exactCredits(money.credits)!}>{short(money.credits)}</span>} unit="Cr"
@@ -145,17 +149,17 @@ export function Overview() {
 						: asked.some(({ data, error }) => !data && !error) ? <Loading /> : <p className={styles.quiet}>Not available right now.</p>}
 			</Panel>
 			<Panel title="Balance" note="What the game said each time it started."><Loaded read={wealth} lines={8}>{data => <Balance wealth={data} />}</Loaded></Panel>
-			{ranks.data && closest(ranks.data.ranks).length > 0 && <Panel title="Closest promotions" actions={<ButtonLink look="quiet" to="/commander" search={section("ranks")}>All ranks</ButtonLink>}>
+			{ranks.data && closest(ranks.data.ranks).length > 0 && <Panel title="Closest promotions" note={<Dated of={ranks.data.ranks} />} actions={<ButtonLink look="quiet" to="/commander" search={section("ranks")}>All ranks</ButtonLink>}>
 			<div className={styles.promotions}>{closest(ranks.data.ranks).slice(0, 3).map(({ career, rank, name, label, progress }) => <div key={career}>
-				<Rank career={career} rank={rank} label={name} size="3.75rem" /><Meter label={`${label} · ${name}`} value={progress} />
+				<Rank career={career} rank={rank} label={name} size="3.75rem" /><Meter label={`${label} · ${name}`} value={progress} text={progress === 100 ? "Ready" : undefined} />
 			</div>)}</div>
 		</Panel>}
 		</div><div className={styles.stack}>
-			<Panel title="Your ship" className={styles.ship}>
+			<Panel title="Your ship" note={ship && <Dated of={ship} />} className={styles.ship}>
 				<Loaded read={ships}>{() => ship ? <>
 					<ShipArt type={ship.ship_type} />
 					<div className={styles.named}><strong>{shipTitle(ship)}</strong>{ship.name && <span>{shipName(ship.ship_type, ship.ship_type_name)}</span>}</div>
-					<Facts min="9rem" facts={[["Jump range", amount(ship.loadout?.max_jump_range_ly, "ly")], ["Cargo space", amount(ship.loadout?.cargo_capacity, "t")], ["Hull", percent(ship.loadout?.hull_health)], ["Value", credits(shipValue(ship)?.value)]]} />
+					<Facts min="9rem" facts={[["Jump range", maybeChanged(amount(ship.loadout?.max_jump_range_ly, "ly"), ship.loadout)], ["Cargo space", amount(ship.loadout?.cargo_capacity, "t")], ["Hull", percent(ship.loadout?.hull_health)], ["Value", maybeChanged(credits(shipValue(ship)?.value), ship.loadout, shipValue(ship)?.source)]]} />
 					<ButtonLink to="/commander" search={section("ships", { ship: ship.ship_id })}>See its modules</ButtonLink>
 				</> : <Empty title="No ship yet" icon="rocket">It appears when you board one.</Empty>}</Loaded>
 			</Panel>

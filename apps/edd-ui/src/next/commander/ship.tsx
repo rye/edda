@@ -54,17 +54,18 @@ export function Ship({ id, moved }: { id: string; /** Someone just came here fro
 	const rows = read.data?.page.rows ?? [];
 	const type = ship && shipName(ship.ship_type, ship.ship_type_name), where = ship && place(ship.place);
 	const unknown = !ship && read.data && fleet.data;
+	const changed = loadout?.may_be_outdated && "before you changed a module";
 	return <>
 		<Hero size="small" seed={ship?.ship_type ?? "hangar"} art={ship && <span className={styles.hangar}><ShipArt type={ship.ship_type} /></span>}
 			eyebrow={<Link to="/commander" search={{ tab: "ships" } as never} className={styles.back}><Icon name="chevron-right" />All ships</Link>}
 			title={<span ref={title} tabIndex={-1}>{ship ? shipTitle(ship) : unknown ? "No such ship" : "Ship"}</span>}
-			lede={ship && <>{[ship.name && type, ship.ident].filter(Boolean).join(" · ")}{(ship.name || ship.ident) && <br />}{ship.active ? "You are flying it" : ship.place.kind === "in_transit" ? "On its way" : "Stored"}{where && <> {ship.place.kind === "in_transit" ? "to" : ship.active ? "in" : "at"} {where}</>}.</>}
+			lede={ship && <>{[ship.name && type, ship.ident].filter(Boolean).join(" · ")}{(ship.name || ship.ident) && <br />}{ship.active ? "You are flying it" : ship.place.kind === "in_transit" ? "On its way" : "Stored"}{where && <> {ship.place.kind === "in_transit" ? "to" : ship.active ? "in" : "at"} {where}</>}.{ship.possibly_lost && <><br /><Badge tone="warn" icon="warning">May be lost</Badge> You died, and the game has not said yet what became of it.</>}</>}
 			strip={ship && <StatStrip>
-				<Stat label="Jump range" value={decimal(loadout?.max_jump_range_ly)} unit="ly" note="at most, as fitted" />
-				<Stat label="Cargo space" value={count(loadout?.cargo_capacity)} unit="t" />
+				<Stat label="Jump range" value={decimal(loadout?.max_jump_range_ly)} unit="ly" note={changed || "at most, as fitted"} />
+				<Stat label="Cargo space" value={count(loadout?.cargo_capacity)} unit="t" note={changed} />
 				<Stat label="Fuel" value={decimal(loadout?.fuel_capacity_main)} unit="t" />
 				<Stat label="Hull" value={percent(loadout?.hull_health)} />
-				<Stat label="Value" value={value ? short(value.value) : null} unit="Cr" />
+				<Stat label="Value" value={value ? short(value.value) : null} unit="Cr" note={value?.source.sequence === loadout?.source.sequence && changed} />
 				<Stat label="Insurance" value={short(loadout?.rebuy)} unit="Cr" note="to replace it" />
 			</StatStrip>} />
 		<Trust of={{ "the modules": read }} about="this ship and its modules" />

@@ -54,8 +54,11 @@ export const missionKind = (kind: string | null) => kind && sentence(readableSym
 export const careerOf: Readonly<Record<string, Career>> = {
 	Combat: "combat", Trade: "trade", Explore: "explorer", Soldier: "mercenary", Exobiologist: "exobiologist", CQC: "cqc", Empire: "empire", Federation: "federation",
 };
+const isNavy = (career: Career) => career === "empire" || career === "federation";
 /** The way to the last rank, for comparing careers. Navy ranks go to 14, the others to 8 and then on to Elite V. */
-export const careerShare = (career: Career, rank: number) => rank / (career === "empire" || career === "federation" ? 14 : 8);
+export const careerShare = (career: Career, rank: number) => rank / (isNavy(career) ? 14 : 8);
+/** King, Admiral or Elite V, which nothing follows. */
+export const isLastRank = (career: Career, rank: number) => rank >= (isNavy(career) ? 14 : 13);
 
 /**
  * The newest time in the game at which something in these answers was written, in milliseconds.
@@ -76,11 +79,15 @@ export function newest(answers: readonly unknown[], now: number) {
 	return latest;
 }
 
-/** True if a part of the journal is missing, so that a fact may no longer hold. */
-export function mayBeIncomplete(answer: Partial<CommanderReads[keyof CommanderReads]> | undefined) {
-	if (!answer) return false;
-	const gap = "transport_gap" in answer && answer.transport_gap === true;
-	const coverage = "coverage" in answer ? answer.coverage as Record<string, unknown> | undefined : undefined;
-	return gap || Boolean(coverage && Object.entries(coverage).some(([key, value]) => value === true && (key === "transport_gap" || key === "truncated"
-		|| key.endsWith("may_be_outdated") || key.endsWith("may_be_missing") || key.endsWith("may_be_overstated"))));
+/**
+ * Why a fact in an answer may no longer hold: entries of the journal are `missing`, or a later one `changed` something
+ * without saying what is there now. The two lists about ships share their flags, and each only counts for its own.
+ */
+export function doubt(answer: Partial<CommanderReads[keyof CommanderReads]> | undefined): "missing" | "changed" | undefined {
+	if (!answer) return undefined;
+	const { transport_gap, coverage = {}, page } = answer as { transport_gap?: boolean; coverage?: Record<string, unknown>; page?: { view: string } };
+	const other = page?.view === "stored_modules" ? "ships_may_be_outdated" : "stored_modules_may_be_outdated";
+	const flags = Object.entries(coverage).flatMap(([key, value]) => value === true && key !== other ? [key] : []);
+	if (transport_gap || flags.some(key => key === "transport_gap" || key === "truncated" || key.endsWith("may_be_missing"))) return "missing";
+	return flags.some(key => key.endsWith("may_be_outdated") || key.endsWith("may_be_overstated")) ? "changed" : undefined;
 }

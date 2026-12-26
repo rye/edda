@@ -4,8 +4,8 @@ import { readableSymbol } from "../names/readable";
 import { Ago, Badge, CopyButton, Empty, Facts, Grid, Hero, Icon, Meter, Panel, Stat, StatStrip, Table, Tabs, useNow, useTab, type Column, type Fact, type IconName, type Tone } from "../ui";
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
-import { Loaded, Trust } from "./parts";
-import { useRead } from "./reads";
+import { Loaded, Rest, Trust } from "./parts";
+import { useList, useRead } from "./reads";
 import { count, credits, destination, isOver, missionKind, missionsNow, plural, short } from "./words";
 
 const views = [{ id: "active", label: "Active" }, { id: "goals", label: "Community goals" }, { id: "history", label: "History" }] as const;
@@ -13,7 +13,7 @@ const day = 86_400_000;
 
 export function Missions() {
 	const view = useTab(views, "view"), now = useNow();
-	const open = useRead("openMissions"), goals = useRead("communityGoals"), ended = useRead("endedMissions", "", view === "history");
+	const open = useRead("openMissions"), goals = useRead("communityGoals");
 	const missions = open.data?.missions;
 	const { active, late, reward, unstated } = missionsNow(open.data?.page.rows ?? [], now);
 	const next = Math.min(...active.flatMap(({ expires_at }) => { const at = milliseconds(expires_at); return at !== undefined && at > now ? [at] : []; }));
@@ -36,11 +36,17 @@ export function Missions() {
 		</> : view === "goals" ? <>
 			<Trust of={{ "your community goals": goals }} />
 			<Loaded read={goals} lines={8}>{data => <Goals data={data} now={now} />}</Loaded>
-		</> : <>
-			<Trust of={{ "your past missions": ended }} />
-			<Loaded read={ended} lines={8}>{({ page: { rows } }) => <Table label="Past missions" columns={endedColumns} rows={rows} rowKey={row => row.mission_id} limit={50}
-				empty={<Empty title="No past missions yet" icon="scroll-text">Those that you finish show up here.</Empty>} />}</Loaded>
-		</>}
+		</> : <Past />}
+	</>;
+}
+
+function Past() {
+	const list = useList("endedMissions");
+	return <>
+		<Trust of={{ "your past missions": list.read }} />
+		<Loaded read={list.read} lines={8}>{() => <><Table label="Past missions" columns={endedColumns} rows={list.rows} rowKey={row => row.mission_id} limit={50}
+			empty={<Empty title="No past missions yet" icon="scroll-text">Those that you finish show up here.</Empty>} />
+			<Rest list={list} what="mission" first="that ended last" /></>}</Loaded>
 	</>;
 }
 

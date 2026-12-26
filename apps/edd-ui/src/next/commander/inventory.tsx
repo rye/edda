@@ -123,7 +123,7 @@ function OtherGroup({ group, list, all }: { group: string; list: readonly Held[]
 	const have = list.filter(({ held }) => held), shown = all && !open ? have : list;
 	return <section className={styles.others} aria-label={group}>
 		<h3>{group}{all && have.length < list.length && <Button look="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Only what you have" : `Show all ${list.length}`}</Button>}</h3>
-		{shown.length ? <div className={styles.flow}>{shown.map(held => <Cell key={held.material.symbol} {...held} />)}</div> : <p className={styles.quiet}>You have none of these.</p>}
+		{shown.length ? <div className={styles.flow}>{shown.map(held => <Cell key={held.material.symbol} {...held} />)}</div> : <p className={styles.quiet}>{list.some(({ held }) => held === null) ? "The game has not said yet if you have any of these." : "You have none of these."}</p>}
 	</section>;
 }
 
@@ -141,8 +141,8 @@ function Cargo({ read }: { read: ReturnType<typeof useRead<"cargo">> }) {
 		<Trust of={{ "your cargo": read }} dated />
 		<Loaded read={read} lines={6}>{({ items, total_count, file, unreadable_rows }) => items === null ? <Unread file={file} what="cargo" /> : <>
 			{items.length > 0 && <Panel title={`${count(total_count) ?? "Unknown"} t on board`}><Table label="Cargo" columns={cargoColumns} rows={items} rowKey={row => `${row.symbol} ${row.mission_id}`} sort={["count", true]} /></Panel>}
-			{!items.length && <Empty title="The hold is empty" icon="package" />}
-			{Number(unreadable_rows) > 0 && <p className={styles.quiet}>{plural(unreadable_rows, "row")} could not be read, so more may be on board.</p>}
+			{!items.length && (Number(unreadable_rows) > 0 ? <Empty title="What is in the hold could not be read" icon="warning" /> : <Empty title="The hold is empty" icon="package" />)}
+			{Number(unreadable_rows) > 0 && <p className={styles.quiet}>{plural(unreadable_rows, "row")} of the list could not be read{items.length > 0 && ", so more is on board"}.</p>}
 			<Written file={file} />
 		</>}</Loaded>
 	</>;
@@ -157,7 +157,7 @@ function Locker({ read }: { read: ReturnType<typeof useRead<"shipLocker">> }) {
 	const name = (row: LockerItem) => row.name ?? readableSymbol(row.symbol);
 	return <>
 		<Trust of={{ "your ship locker": read }} dated />
-		<Loaded read={read} lines={8}>{({ categories, file }) => Object.values(categories).every(rows => rows === null) ? <Unread file={file} what="ship locker" /> : <>
+		<Loaded read={read} lines={8}>{({ categories, file, unreadable_rows }) => Object.values(categories).every(rows => rows === null) ? <Unread file={file} what="ship locker" /> : <>
 			<div className={styles.find}><Field label="Find something" hint={query ? `${Object.values(categories).flatMap(rows => rows ?? []).filter(row => name(row).toLowerCase().includes(query)).length} match` : undefined}><input type="search" value={find} onChange={event => setFind(event.target.value)} /></Field></div>
 			<Grid min="19rem">{(Object.keys(lockerNames) as (keyof typeof lockerNames)[]).map(id => {
 				const rows = categories[id], shown = rows?.filter(row => name(row).toLowerCase().includes(query)).sort((a, b) => name(a).localeCompare(name(b)));
@@ -166,6 +166,7 @@ function Locker({ read }: { read: ReturnType<typeof useRead<"shipLocker">> }) {
 						: <p className={styles.quiet}>{rows!.length ? "No match" : "Empty"}</p>}
 				</Panel>;
 			})}</Grid>
+			{Number(unreadable_rows) > 0 && <p className={styles.quiet}>{plural(unreadable_rows, "row")} of the list could not be read, so you have more than this.</p>}
 			<Written file={file} />
 		</>}</Loaded>
 	</>;

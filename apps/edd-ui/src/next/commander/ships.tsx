@@ -37,11 +37,12 @@ function Fleet() {
 	const tabs = [{ id: "fleet", label: "Fleet", count: rows.length > 0 && count(ships.data!.ships.total) }, { id: "modules", label: "Stored modules", count: ships.data?.stored_modules.last_listed && count(ships.data.stored_modules.total) }];
 	const view = useTab(tabs, "view");
 	const values = rows.flatMap(ship => shipValue(ship)?.value ?? []);
-	const places = new Set(rows.filter(({ place }) => place.kind === "stored").map(({ place }) => place.star_system));
+	const parked = rows.filter(({ place }) => place.kind !== "in_transit"), systems = new Set(parked.flatMap(({ place }) => place.star_system ?? []));
+	const somewhere = parked.some(({ place }) => place.star_system === null);
 	const total = values.reduce((sum, value) => sum + value, 0);
 	return <>
 		<Hero size="small" seed="hangar" title="Ships" art={rows.length > 0 && <span className={`${styles.hangar} ${styles.withTabs}`}><ShipArt type={(active ?? rows[0]).ship_type} /></span>}
-			lede={rows.length > 0 && <>{plural(rows.length, "ship")}{places.size > 0 && <> in {plural(places.size + Number(Boolean(active && !places.has(active.place.star_system))), "system")}</>}.</>}
+			lede={rows.length > 0 && <>{plural(rows.length, "ship")}{systems.size > 0 && <> in {somewhere && "at least "}{plural(systems.size, "system")}</>}.</>}
 			strip={rows.length > 0 && <StatStrip>
 				<Stat label="Fleet value" value={values.length ? short(total) : null} unit="Cr" note={values.length < rows.length && values.length > 0 && `without ${plural(rows.length - values.length, "ship")} of unknown value`} />
 				<Stat label="Flying now" value={active ? shipTitle(active) : null} />

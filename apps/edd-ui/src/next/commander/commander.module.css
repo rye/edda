@@ -4,9 +4,12 @@
 .bar > div { display: flex; align-items: stretch; gap: 1rem; width: min(100% - 2 * var(--gutter), var(--page)); margin-inline: auto; }
 .bar nav { flex: 1; min-width: 0; border: 0; }
 .who { display: flex; align-items: center; gap: .6rem; padding-inline-end: 1rem; border-inline-end: 1px solid var(--line); --icon-gap: var(--sunken); }
-.who strong { font: 700 1.0625rem/1.1 var(--display); max-width: 9rem; }
+.who strong { font: 700 1.0625rem/1.1 var(--display); max-width: 9rem; overflow-wrap: anywhere; }
 .frame { display: contents; --page-top: var(--gap); }
 :where(.frame > *) { grid-column: page; min-width: 0; }
+/* The game and its players make up names of any length. */
+.frame { overflow-wrap: anywhere; }
+.frame time { white-space: nowrap; }
 
 .trust { color: var(--muted); font-size: var(--text-small); }
 .quiet { color: var(--muted); }
@@ -17,7 +20,7 @@
 .stack { display: grid; align-content: start; gap: var(--gap); min-width: 0; }
 .halves { display: grid; gap: var(--gap); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .named { display: grid; gap: .1rem; }
-.named strong { font: 700 1.5rem/1.15 var(--display); overflow-wrap: anywhere; }
+.named strong { font: 700 1.5rem/1.15 var(--display); }
 .named span { color: var(--soft); }
 
 .tasks { display: grid; margin: 0; padding: 0; list-style: none; }
@@ -26,7 +29,7 @@
 .tasks li:last-child { padding-bottom: 0; }
 .tasks li > svg { color: var(--accent); }
 .tasks li > div { display: grid; gap: .1rem; }
-.tasks strong { font: 700 1.1875rem/1.25 var(--display); overflow-wrap: anywhere; }
+.tasks strong { font: 700 1.1875rem/1.25 var(--display); }
 .tasks span { color: var(--soft); font-size: .9375rem; }
 
 .ship { display: grid; align-content: start; gap: .9rem; overflow: hidden; }
@@ -53,6 +56,7 @@
 .log span { color: var(--soft); }
 .log time { margin-inline-start: auto; color: var(--muted); font-size: var(--text-small); }
 .find { max-width: 30rem; margin-bottom: 1.25rem; }
+.rest { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-top: 1.25rem; color: var(--muted); }
 .engineer { display: grid; gap: .9rem; align-content: start; }
 .engineer header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem; }
 .grades { display: grid; grid-template-columns: repeat(5, 1fr); gap: .3rem; }
@@ -85,7 +89,7 @@
 .shipCard:hover { border-color: var(--accent); background-color: var(--raised); }
 .shipCard:hover > svg { transform: scale(1.05); }
 .shipCard[data-active] { border-color: var(--line-strong); }
-.shipCard > strong { font: 700 1.375rem/1.2 var(--display); overflow-wrap: anywhere; }
+.shipCard > strong { font: 700 1.375rem/1.2 var(--display); }
 .badges { position: absolute; inset: .9rem .9rem auto; display: flex; flex-wrap: wrap; gap: .4rem; }
 .cardFacts { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; color: var(--soft); }
 .cardFacts b { flex: none; color: var(--accent-strong); font-variant-numeric: tabular-nums; }
@@ -122,7 +126,7 @@
 .byGrade > * { display: grid; grid-template-columns: 7rem var(--columns); gap: .5rem; }
 .gradeHead > span { display: flex; align-items: center; flex-wrap: wrap; gap: .15rem .5rem; padding-inline: .8rem; font: 700 .9375rem/1.2 var(--display); }
 .gradeHead small { color: var(--muted); font: 400 var(--text-small)/1.2 var(--font); }
-.byGrade h3, .others h3 { align-self: center; color: var(--soft); font-size: .9375rem; overflow-wrap: anywhere; }
+.byGrade h3, .others h3 { align-self: center; color: var(--soft); font-size: .9375rem; }
 .material { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; align-content: space-between; padding: .65rem .8rem .7rem; background: var(--raised); border: 1px solid transparent; border-radius: var(--radius); }
 .byGrade:not(.matches) .material > svg { display: none; }
 .materialName { font-size: .875rem; line-height: 1.25; color: var(--soft); overflow-wrap: anywhere; }
@@ -165,7 +169,6 @@
 .mission > header { display: flex; gap: .9rem; }
 .mission > header > svg { flex: none; color: var(--accent); }
 .mission header div { display: grid; gap: .15rem; min-width: 0; }
-.mission h2 { overflow-wrap: anywhere; }
 .mission header span { color: var(--soft); font-size: .9375rem; }
 .tags { display: flex; flex-wrap: wrap; gap: .45rem; }
 .tags:empty { display: none; }
@@ -190,7 +193,7 @@
 .timeline li:last-child::before { display: none; }
 .timeline svg { width: 2.2rem; height: 2.2rem; padding: .5rem; border: 1px solid var(--line-strong); border-radius: 50%; color: var(--accent); background: var(--raised); }
 .timeline div { display: grid; padding-top: .3rem; }
-.timeline strong { font-weight: 600; overflow-wrap: anywhere; }
+.timeline strong { font-weight: 600; }
 .timeline div span { color: var(--soft); font-size: .9375rem; }
 .timeline time { padding-top: .35rem; color: var(--muted); font-size: var(--text-small); }
 .journalTools { display: grid; grid-template-columns: minmax(0, 30rem) minmax(0, 15rem) auto; gap: 1rem; align-items: start; }

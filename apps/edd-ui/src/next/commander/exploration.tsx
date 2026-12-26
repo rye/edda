@@ -4,7 +4,7 @@ import { Ago, Badge, ButtonLink, Empty, Facts, Hero, Icon, Panel, Planet, Stat, 
 import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { Survey, useSystemArt } from "./overview";
-import { Loaded, serviceSearch, SystemLinks, Trust, usable } from "./parts";
+import { Dated, Loaded, serviceSearch, SystemLinks, Trust, usable } from "./parts";
 import { useRead } from "./reads";
 import { amount, count, credits, plural, sentence, short, span } from "./words";
 
@@ -29,7 +29,7 @@ export function Exploration() {
 		<Trust of={{ "your unsold data": unsold, "the system survey": survey, "bodies worth a visit": targets, "the body you are at": bodies }} />
 		<div className={styles.halves}>
 			<Panel title={system?.name ? `Survey of ${system.name}` : "This system"} note={system && <>You arrived <Ago time={system.arrived.observed_at} />.</>}><Loaded read={survey} lines={6}>{({ current_system }) => <Survey system={current_system} link={false} />}</Loaded></Panel>
-			<Panel title="Worth a visit here" note="Bodies that you can land on, with signs of life.">
+			<Panel title="Worth a visit here" note={<>Bodies that you can land on, with signs of life. <Dated of={targets.data?.opportunities} /></>}>
 				<Loaded read={targets} lines={5}>{({ opportunities }) => opportunities.length ? <ul className={styles.tasks}>{opportunities.map(target => <Target key={target.id} target={target} />)}</ul>
 					: <Empty title="Nothing found yet" icon="leaf" action={address && <ButtonLink to="/search" search={{ mode: "exploration", kind: "biology", system: address } as never}>Look for life nearby</ButtonLink>}>Scan more bodies, or look in other systems.</Empty>}</Loaded>
 			</Panel>

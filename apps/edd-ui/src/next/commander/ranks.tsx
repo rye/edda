@@ -5,9 +5,9 @@ import {
 	Ago, Badge, careers, Empty, Facts, Field, Grid, Hero, Medal, Meter, Panel, Rank, Scale, Table, Tabs, useTab, type Career, type Column, type IconName, type MedalTier, type Tone,
 } from "../ui";
 import styles from "./commander.module.css";
-import { Loaded, Trust } from "./parts";
-import { useRead } from "./reads";
-import { careerOf, careerShare, count, mayBeIncomplete, plural, sentence, short, span } from "./words";
+import { Dated, Loaded, Rest, Trust } from "./parts";
+import { useList, useRead } from "./reads";
+import { careerOf, careerShare, count, doubt, isLastRank, plural, sentence, short, span } from "./words";
 
 export interface CareerRank { career: Career; label: string; rank: number; name: string; progress: number | null }
 const known = (ranks: readonly RankRow[] = []) => ranks.flatMap(({ kind, rank, name, progress_percent }): CareerRank[] => {
@@ -17,8 +17,8 @@ const known = (ranks: readonly RankRow[] = []) => ranks.flatMap(({ kind, rank, n
 /** The rank that is furthest along its career, or undefined without one above the lowest. */
 export const highest = (ranks?: readonly RankRow[]) => known(ranks).filter(({ rank }) => rank > 0)
 	.sort((a, b) => careerShare(b.career, b.rank) - careerShare(a.career, a.rank) || (b.progress ?? 0) - (a.progress ?? 0))[0];
-/** Ranks with a next one, the closest first. */
-export const closest = (ranks: readonly RankRow[]) => known(ranks).filter(({ progress }) => progress !== null && progress > 0 && progress < 100).sort((a, b) => b.progress! - a.progress!);
+/** Ranks with a next one, the closest first. At 100% only the promotion itself is missing. */
+export const closest = (ranks: readonly RankRow[]) => known(ranks).filter(({ career, rank, progress }) => progress !== null && progress > 0 && !isLastRank(career, rank)).sort((a, b) => b.progress! - a.progress!);
 
 const as: Readonly<Record<Career, string>> = { combat: "in combat", trade: "as a trader", explorer: "as an explorer", mercenary: "as a mercenary", exobiologist: "as an exobiologist", cqc: "in CQC", empire: "in the Imperial Navy", federation: "in the Federal Navy" };
 
@@ -45,16 +45,17 @@ function Careers({ ranks }: { ranks: ReturnType<typeof useRead<"ranks">> }) {
 		return <div key={kind} className={styles.career}>
 			<Rank career={career} rank={rank?.rank == null ? null : Number(rank.rank)} label={rank?.name ?? "Unknown"} size="7rem" />
 			<strong>{rank?.rank == null ? "Unknown" : rank.name ?? `Rank ${rank.rank}`}</strong><span>{careers[career]}</span>
-			{rank?.rank != null && (rank.progress_percent === null ? <small>Progress is known at your next game start</small>
-				: <Meter label="Next rank" value={Number(rank.progress_percent)} />)}
+			{rank?.rank != null && (isLastRank(career, Number(rank.rank)) ? <small>The highest there is</small> : rank.progress_percent === null ? <small>Progress is known at your next game start</small>
+				: <Meter label="Next rank" value={Number(rank.progress_percent)} text={Number(rank.progress_percent) === 100 ? "Ready" : undefined} />)}
 		</div>;
 	})}</div>;
+	const age = (kinds: readonly string[]) => <Dated of={ranks.data?.ranks.filter(({ kind }) => kinds.includes(kind))} />;
 	return <>
 		<Trust of={{ "your ranks": ranks, "your power": powerplay }} />
-		<Panel title="Pilots Federation"><Loaded read={ranks} lines={6}>{data => row(pilots, data.ranks)}</Loaded></Panel>
+		<Panel title="Pilots Federation" note={age(pilots)}><Loaded read={ranks} lines={6}>{data => row(pilots, data.ranks)}</Loaded></Panel>
 		<div className={styles.halves}>
-			<Panel title="Navies"><Loaded read={ranks} lines={5}>{data => row(navies, data.ranks)}</Loaded></Panel>
-			<Panel title="Powerplay"><Loaded read={powerplay} lines={5}>{data => <Power data={data} />}</Loaded></Panel>
+			<Panel title="Navies" note={age(navies)}><Loaded read={ranks} lines={5}>{data => row(navies, data.ranks)}</Loaded></Panel>
+			<Panel title="Powerplay" note={<Dated of={powerplay.data} />}><Loaded read={powerplay} lines={5}>{data => <Power data={data} />}</Loaded></Panel>
 		</div>
 	</>;
 }
@@ -81,21 +82,22 @@ const factionColumns: readonly Column<FactionReputation>[] = [
 ];
 
 function Reputation({ ranks }: { ranks: ReturnType<typeof useRead<"ranks">> }) {
-	const factions = useRead("factions");
+	const list = useList("factions"), { read: factions, rows, total } = list;
 	const [find, setFind] = useState("");
-	const rows = factions.data?.page.rows ?? [], query = find.trim().toLowerCase();
+	const query = find.trim().toLowerCase();
 	const found = rows.filter(row => `${row.faction} ${row.star_system}`.toLowerCase().includes(query));
 	return <>
 		<Trust of={{ "your reputation": ranks, "the minor factions": factions }} />
-		<Panel title="Superpowers"><Loaded read={ranks}>{({ reputation }) => reputation.length ? <Grid min="16rem">{reputation.map(({ superpower, reputation, standing }) =>
+		<Panel title="Superpowers" note={<Dated of={ranks.data?.statements.reputation} />}><Loaded read={ranks}>{({ reputation }) => reputation.length ? <Grid min="16rem">{reputation.map(({ superpower, reputation, standing }) =>
 			<Scale key={superpower} label={superpower} value={Number(reputation)} tone={tones[standing] === "quiet" ? "accent" : tones[standing]} text={`${sentence(standing)} · ${signed(reputation)}`} />)}</Grid>
 			: <Empty title="No reputation yet" icon="users">The game says it when it starts.</Empty>}</Loaded></Panel>
-		<Panel title="Minor factions" note="Those in systems you have been to. The others are not known.">
+		<Panel title="Minor factions" note={<>Those in systems you have been to. The others are not known. <Dated of={rows} /></>}>
 			<Loaded read={factions} lines={6}>{() => <>
-				{rows.length > 8 && <div className={styles.find}><Field label="Find a faction" hint={query ? `${found.length} of ${plural(rows.length, "faction")}` : `${plural(rows.length, "faction")}`}>
-					<input type="search" value={find} onChange={event => setFind(event.target.value)} /></Field></div>}
+				{rows.length > 8 && <div className={styles.find}><Field label="Find a faction" hint={query ? `${found.length} of ${plural(rows.length, "faction")}${list.complete ? "" : ` that are here, and there are ${count(total)}`}` : plural(total, "faction")}>
+					<input type="search" value={find} onChange={event => { setFind(event.target.value); if (event.target.value.trim()) list.readAll(); }} /></Field></div>}
 				<Table label="Minor factions" columns={factionColumns} rows={found} rowKey={row => row.faction} limit={25}
-					empty={<Empty title={query ? "No faction has that in its name" : mayBeIncomplete(factions.data) ? "Your factions are not known" : "No factions yet"} icon="users">{!query && "They appear when you arrive in a system with people."}</Empty>} />
+					empty={query && !list.complete ? <Empty title="Not found so far" icon="search">Not all of your factions are here yet.</Empty> : <Empty title={query ? "No faction has that in its name" : doubt(factions.data) ? "Your factions are not known" : "No factions yet"} icon="users">{!query && "They appear when you arrive in a system with people."}</Empty>} />
+				<Rest list={list} what="faction" first="that changed last" />
 			</>}</Loaded>
 		</Panel>
 	</>;
@@ -118,7 +120,7 @@ function EngineerList() {
 					{grade > 0 && grade < 5 && engineer.next_grade_percent !== null && <Meter label={`To grade ${grade + 1}`} value={Number(engineer.next_grade_percent)} />}
 				</Panel>;
 			})}
-		</Grid> : <Empty title={mayBeIncomplete(data) ? "Your engineers are not known" : "No engineers yet"} icon="wrench">The game lists them when it starts. One that it never named does not show here.</Empty>}</Loaded>
+		</Grid> : <Empty title={doubt(data) ? "Your engineers are not known" : "No engineers yet"} icon="wrench">The game lists them when it starts. One that it never named does not show here.</Empty>}</Loaded>
 	</>;
 }
 
@@ -162,11 +164,11 @@ function Milestones() {
 		return { one, value: value === null ? null : Number(value) };
 	}) })), [totals]);
 	return <>
-		<Trust of={{ "your lifetime totals": read }} />
+		<Trust of={{ "your lifetime totals": read }} from={read.data?.totals_source} />
 		<Loaded read={read} lines={8}>{() => earned ? earned.map(({ title, list }) => <Panel key={title} title={title}>
 			<div className={styles.medals}>{list.map(({ one, value }) => {
 				const { tier, next, progress } = award(one, value ?? 0);
-				return <Medal key={one.name} icon={one.icon} name={one.name} tier={value === null ? 0 : tier} progress={value === null ? null : progress}
+				return <Medal key={one.name} icon={one.icon} name={one.name} tier={value === null ? null : tier} progress={value === null ? null : progress}
 					count={value === null ? `Unknown ${one.what}` : next === undefined ? `${short(value)} ${one.what}` : `${short(value)} of ${short(next)} ${one.what}`} />;
 			})}</div>
 		</Panel>) : <Empty title="No milestones yet" icon="trophy">The game states your lifetime totals when it starts.</Empty>}</Loaded>

@@ -95,14 +95,14 @@ test("the voice menu controls the session's voice and shares it with Live events
 
 test("the voice menu is closed until someone opens it, and says if the voice is on", async () => {
 	await render(<EventsSession><SharedVoice /></EventsSession>);
-	expect(voice()!.hasAttribute("hidden")).toBe(true);
-	expect(menu().textContent).toBe("Voiceoff");
+	expect(voice()!.closest("[hidden]") !== null).toBe(true);
+	expect(menu().textContent).toBe("Voice off");
 	await click(menu() as HTMLElement);
-	expect(voice()!.hasAttribute("hidden")).toBe(false);
+	expect(voice()!.closest("[hidden]") !== null).toBe(false);
 	await click(enabled());
-	expect(menu().textContent).toBe("Voiceon");
+	expect(menu().textContent).toBe("Voice on");
 	await act(async () => { document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }) as unknown as Event); });
-	expect(voice()!.hasAttribute("hidden")).toBe(true);
+	expect(voice()!.closest("[hidden]") !== null).toBe(true);
 	expect(document.activeElement).toBe(menu());
 });
 

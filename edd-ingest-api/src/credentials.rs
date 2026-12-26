@@ -24,15 +24,53 @@ pub(crate) struct Credential {
 	digest: [u8; 32],
 	previous: Option<Previous>,
 }
-#[derive(Clone, Copy)]
-pub(crate) struct Authorization(Option<Expiry>);
+/// How long a stream may stay open.
+#[derive(Clone)]
+pub(crate) struct Authorization {
+	expiry: Option<Expiry>,
+	session: Option<edd_accounts::Guard>,
+}
 impl Authorization {
-	pub(crate) fn valid(self) -> bool {
-		self.0
-			.is_none_or(|expiry| expiry.live(crate::now(), std::time::Instant::now()))
+	fn until(expiry: Option<Expiry>) -> Self {
+		Self {
+			expiry,
+			session: None,
+		}
 	}
-	pub(crate) fn deadline(self) -> Option<std::time::Instant> {
-		self.0.map(|expiry| expiry.deadline)
+	/// It also ends with the session that opened the stream.
+	pub(crate) fn with_session(mut self, session: Option<edd_accounts::Guard>) -> Self {
+		self.session = session;
+		self
+	}
+	pub(crate) fn valid(&self) -> bool {
+		self.expiry
+			.is_none_or(|expiry| expiry.live(crate::now(), std::time::Instant::now()))
+			&& self
+				.session
+				.as_ref()
+				.is_none_or(edd_accounts::Guard::is_valid)
+	}
+	/// Waits until it is no longer valid.
+	pub(crate) async fn ended(&self) {
+		if !self.valid() {
+			return;
+		}
+		let expired = async {
+			match self.expiry {
+				Some(expiry) => tokio::time::sleep_until(expiry.deadline.into()).await,
+				None => std::future::pending().await,
+			}
+		};
+		let signed_out = async {
+			match &self.session {
+				Some(session) => session.ended().await,
+				None => std::future::pending().await,
+			}
+		};
+		tokio::select! {
+			() = expired => {}
+			() = signed_out => {}
+		}
 	}
 }
 fn equal(left: &[u8; 32], right: &[u8; 32]) -> bool {
@@ -92,9 +130,9 @@ impl Credential {
 			equal(&previous.digest, &other.digest) && previous.expiry.live(unix, monotonic)
 		});
 		if current {
-			Some(Authorization(None))
+			Some(Authorization::until(None))
 		} else {
-			previous.map(|previous| Authorization(Some(previous.expiry)))
+			previous.map(|previous| Authorization::until(Some(previous.expiry)))
 		}
 	}
 }

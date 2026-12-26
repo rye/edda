@@ -21,7 +21,7 @@ export interface CaptureSnapshot {
 export async function readCaptureStatus(signal: AbortSignal, token?: string): Promise<CaptureSnapshot | null> {
 	const response = await fetch("/v1/dashboard/eddn/capture", {
 		signal,
-		credentials: "omit",
+		credentials: "same-origin",
 		cache: "no-store",
 		redirect: "error",
 		headers: token ? { authorization: `Bearer ${token}` } : undefined,

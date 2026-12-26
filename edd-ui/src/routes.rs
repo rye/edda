@@ -3,6 +3,7 @@ use crate::{
 	assets::{self, json, secured, typed},
 	native::Native,
 	proxy::{Identity, Proxy, is_websocket, unavailable},
+	sessions::{ApiAccounts, Sessions},
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -17,12 +18,18 @@ use sha2::{Digest, Sha256};
 use std::{
 	path::{Path, PathBuf},
 	sync::Arc,
+	time::Duration,
 };
 use subtle::ConstantTimeEq;
-use tokio::sync::watch;
+use tokio::{sync::watch, time::timeout};
+
+/// As in the API, which would otherwise wait for a slow body on one of its few connections.
+const MAX_ACCOUNT_BODY: usize = 64 * 1024;
+const ACCOUNT_BODY_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct App {
 	upstream: Option<Url>,
+	api_accounts: ApiAccounts,
 	dashboard_dir: Option<PathBuf>,
 	access: Access,
 	native: Native,
@@ -36,10 +43,14 @@ enum Access {
 	/// Holders of the reader token. Without a token file, the feeds served
 	/// here refuse everyone.
 	Token { digest: Option<[u8; 32]> },
+	/// Users with a session. The API keeps those, so it is asked first.
+	Accounts(Sessions),
 }
 
 pub(crate) fn router(settings: Settings, shutdown: watch::Receiver<bool>) -> Result<Router> {
-	let access = if settings.trusted_devices {
+	let access = if settings.accounts {
+		Access::Accounts(Sessions::default())
+	} else if settings.trusted_devices {
 		Access::Open {
 			token_file: settings.reader_token_file,
 		}
@@ -53,6 +64,7 @@ pub(crate) fn router(settings: Settings, shutdown: watch::Receiver<bool>) -> Res
 	};
 	let app = App {
 		upstream: settings.upstream,
+		api_accounts: ApiAccounts::default(),
 		dashboard_dir: settings.dashboard_dir,
 		access,
 		native: Native::new(settings.database.as_ref())?,
@@ -74,7 +86,7 @@ fn reader_token(path: &Path) -> Result<String> {
 impl Access {
 	fn allows(&self, headers: &HeaderMap, native: bool) -> bool {
 		match self {
-			Self::Open { .. } => true,
+			Self::Open { .. } | Self::Accounts(_) => true,
 			// The API checks the token on the routes proxied to it.
 			Self::Token { .. } if !native => headers.contains_key(header::AUTHORIZATION),
 			Self::Token { digest } => {
@@ -89,9 +101,11 @@ impl Access {
 	}
 
 	/// Reads the token for each request, so a replaced one needs no restart.
-	/// An API that trusts its devices needs none.
-	async fn identity(&self, headers: &HeaderMap) -> Identity {
+	/// An API that trusts its devices needs none. With accounts, the API has to
+	/// see the browser's own cookie and origin.
+	async fn identity(&self, headers: &HeaderMap) -> Option<Identity> {
 		let authorization = match self {
+			Self::Accounts(_) => return None,
 			Self::Token { .. } => headers.get(header::AUTHORIZATION).cloned(),
 			Self::Open { token_file: None } => None,
 			Self::Open {
@@ -109,7 +123,7 @@ impl Access {
 					})
 			}
 		};
-		Identity { authorization }
+		Some(Identity { authorization })
 	}
 }
 
@@ -176,14 +190,14 @@ async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
 		"/next/legacy-bridge.js" => typed(SCRIPT, assets::LEGACY_BRIDGE),
 		"/dashboard/session" => {
 			let trusted = matches!(app.access, Access::Open { .. });
+			let accounts = matches!(app.access, Access::Accounts(_));
 			json(
 				StatusCode::OK,
-				format!(r#"{{"trusted_devices":{trusted}}}"#),
+				format!(r#"{{"trusted_devices":{trusted},"accounts":{accounts}}}"#),
 			)
 		}
-		"/" | "/galaxy" | "/explorer" | "/search" | "/commander" | "/backend" => {
-			typed(assets::HTML, assets::PAGE)
-		}
+		"/" | "/galaxy" | "/explorer" | "/search" | "/commander" | "/backend" | "/account"
+		| "/enroll" => typed(assets::HTML, assets::PAGE),
 		_ if is_section(path) => typed(assets::HTML, assets::PAGE),
 		_ if path == "/dashboard" || path.starts_with("/dashboard/") => {
 			assets::legacy(app.dashboard_dir.as_deref(), path).await
@@ -252,6 +266,21 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
 		if !app.access.allows(headers, native) {
 			return secured(StatusCode::UNAUTHORIZED, Body::empty());
 		}
+		if let Access::Accounts(sessions) = &app.access {
+			let Some(upstream) = &app.upstream else {
+				return unavailable();
+			};
+			if let Err(refused) = sessions.check(&app.proxy, upstream, headers).await {
+				return refused;
+			}
+		} else if let Some(upstream) = &app.upstream
+			&& app.api_accounts.exist(&app.proxy, upstream).await
+		{
+			return json(
+				StatusCode::FORBIDDEN,
+				r#"{"error":"dashboard_needs_accounts"}"#,
+			);
+		}
 		if native {
 			return app.native.respond(method, request.uri()).await;
 		}
@@ -259,10 +288,27 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
 	if app.upstream.is_none() {
 		return unavailable();
 	}
+	if !read && path.starts_with("/v1/account/") {
+		return change_account(&app, request, url).await;
+	}
 	let identity = if dashboard {
-		Some(app.access.identity(headers).await)
+		app.access.identity(headers).await
 	} else {
 		None
 	};
 	app.proxy.forward(request, url, identity).await
+}
+
+async fn change_account(app: &App, request: Request, url: Url) -> Response {
+	let (parts, body) = request.into_parts();
+	let body = axum::body::to_bytes(body, MAX_ACCOUNT_BODY);
+	let Ok(Ok(body)) = timeout(ACCOUNT_BODY_TIMEOUT, body).await else {
+		return json(StatusCode::BAD_REQUEST, r#"{"error":"invalid_request"}"#);
+	};
+	let request = Request::from_parts(parts, Body::from(body));
+	let response = app.proxy.forward(request, url, None).await;
+	if let Access::Accounts(sessions) = &app.access {
+		sessions.forget();
+	}
+	response
 }

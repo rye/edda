@@ -40,6 +40,7 @@ fn commands() -> Command {
 				"ingest-api",
 				"Serve journal ingestion and authenticated reads",
 			),
+			("accounts", "Manage dashboard accounts and sign-in"),
 			("admin", "Manage API credentials and query private views"),
 			("journal-audit", "Audit copied journal records"),
 			("journal-projector", "Project journal records"),
@@ -137,6 +138,8 @@ async fn dispatch(name: &str, input: Vec<OsString>) -> Result<ExitCode> {
 		}
 		#[cfg(feature = "clients")]
 		"events" => edd_events_client::run_cli(input).await?,
+		#[cfg(feature = "services")]
+		"accounts" => edd_accounts::run_cli(input).await?,
 		#[cfg(feature = "services")]
 		"admin" => edd_ingest_api::run_admin(input).await?,
 		#[cfg(feature = "services")]

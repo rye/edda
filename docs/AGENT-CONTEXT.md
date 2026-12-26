@@ -32,6 +32,7 @@ ignored `.eddington/plans/`.
 | Slow queries, locks, unused indexes | [query performance](QUERY-PERFORMANCE.md) | `edd-galaxy-sync` |
 | Bounded prepared imports/hydration | [source contract](SOURCE-CONTRACT.md), [prepared format](PREPARED-SOURCE-FORMAT.md), [BroadScan](BROAD-SCAN.md), [cache](CACHE-CONTROLLER.md) | `edd-importer`, `edd-ingestion`, `edd-cache` |
 | API/MCP behavior and authorization | [MCP bridge](MCP-BRIDGE.md), [reader scope](READER-SCOPE.md), [crate boundaries](CRATE-BOUNDARIES.md) | `edd-ingest-api`, `edd-mcp-server` |
+| Accounts, passkeys and sessions | [accounts](ACCOUNTS.md) | `edd-accounts`, `edd-ingest-api`, `edd-ui` |
 
 ## Two storage contexts
 

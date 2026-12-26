@@ -240,7 +240,7 @@ function sleep(ms, signal) {
 	});
 }
 async function request(path, session, options = {}, signal = session.controller.signal) {
-	const response = await fetchDashboard(path, { ...options, headers: { ...options.headers, ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) }, signal, cache: "no-store", credentials: "omit", redirect: "error" });
+	const response = await fetchDashboard(path, { ...options, headers: { ...options.headers, ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}) }, signal, cache: "no-store", credentials: "same-origin", redirect: "error" });
 	if (state.session !== session || signal.aborted) throw new DOMException("Session closed", "AbortError");
 	if (response.status === 401 || response.status === 403) {
 		rememberToken(null);
@@ -408,7 +408,8 @@ async function initializeAccess() {
 	try {
 		const config = await response.json();
 		if (state.session) return;
-		state.trustedDevices = config.trusted_devices === true;
+		// A signed-in browser needs no token either.
+		state.trustedDevices = config.trusted_devices === true || config.accounts === true;
 		if (state.trustedDevices) {
 			rememberToken(null);
 			$("connection-form").classList.add("trusted");

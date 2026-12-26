@@ -109,6 +109,7 @@ impl Settings {
 			);
 		}
 		let credentials = Credentials::load(&args)?;
+		let accounts = open_accounts(services.accounts, args.dashboard_trusted_devices).await?;
 		let galaxy_db = GalaxyReader::new(GalaxyConfig {
 			database: args.galaxy_database.as_deref(),
 			user: args.galaxy_user.as_deref(),
@@ -118,7 +119,7 @@ impl Settings {
 		})?;
 		let companion_root = args.data_dir.join("companion");
 		let tls = tls_config(args.tls_cert_file.as_deref(), args.tls_key_file.as_deref())?;
-		let commander_id = CommanderId::new(args.commander_id)?;
+		let commander_id = CommanderId::new(args.commander_id.clone())?;
 		if args.collector_id.is_empty() || args.collector_id.len() > 128 {
 			bail!("collector ID must contain 1–128 characters");
 		}
@@ -126,27 +127,7 @@ impl Settings {
 
 		let network_shutdown = shutdown.clone();
 		let shutdown_services = shutdown_sender.clone();
-		let (store, hub) = if let Some(config) = &args.commander_sql_config {
-			let (backend, hub) = sql_backend::Backend::start(
-				config,
-				args.data_dir,
-				commander_id.clone(),
-				&args.collector_id,
-				shutdown.clone(),
-			)
-			.await?;
-			(StoreAuthority::Sql(backend), hub)
-		} else {
-			let mut store = Store::open_with_parser(
-				args.data_dir,
-				args.collector_id.clone(),
-				args.journal_parser_version
-					.unwrap_or(edd_commander::LEGACY_PARSER_VERSION),
-			)?;
-			let hub = Hub::new(store.highest_stored_sequence());
-			store.attach_hub(hub.clone());
-			(StoreAuthority::Legacy(Arc::new(Mutex::new(store))), hub)
-		};
+		let (store, hub) = open_store(&args, &commander_id, shutdown.clone()).await?;
 		eprintln!(
 			"journal_credentials legacy_shared_development={}",
 			credentials.legacy_shared
@@ -173,6 +154,7 @@ impl Settings {
 			galaxy_db.clone(),
 			&crate::dashboard::Options {
 				trusted_devices: args.dashboard_trusted_devices,
+				accounts: accounts.clone(),
 				database: args.dashboard_database,
 				database_host: args.dashboard_database_host,
 				database_port: args.dashboard_database_port,
@@ -188,6 +170,7 @@ impl Settings {
 			.merge(galaxy)
 			.merge(crate::companion::routes(companion_root, app, galaxy_db)?)
 			.layer(axum::Extension(voice));
+		let routes = with_accounts(routes, accounts, &network_shutdown);
 		let (capture_shutdown, _) = watch::channel(0);
 		let signal_task = watch_shutdown(shutdown_sender.clone(), capture_shutdown.clone(), stop);
 		let serve = eddn_capture::serve_with_capture(capture, capture_shutdown, async move {
@@ -200,6 +183,61 @@ impl Settings {
 		signal_task.abort();
 		result
 	}
+}
+
+async fn open_store(
+	args: &config::Args,
+	commander_id: &CommanderId,
+	shutdown: watch::Receiver<bool>,
+) -> Result<(StoreAuthority, Hub)> {
+	if let Some(config) = &args.commander_sql_config {
+		let (backend, hub) = sql_backend::Backend::start(
+			config,
+			args.data_dir.clone(),
+			commander_id.clone(),
+			&args.collector_id,
+			shutdown,
+		)
+		.await?;
+		return Ok((StoreAuthority::Sql(backend), hub));
+	}
+	let mut store = Store::open_with_parser(
+		args.data_dir.clone(),
+		args.collector_id.clone(),
+		args.journal_parser_version
+			.unwrap_or(edd_commander::LEGACY_PARSER_VERSION),
+	)?;
+	let hub = Hub::new(store.highest_stored_sequence());
+	store.attach_hub(hub.clone());
+	Ok((StoreAuthority::Legacy(Arc::new(Mutex::new(store))), hub))
+}
+
+async fn open_accounts(
+	config: Option<edd_accounts::Config>,
+	trusted_devices: bool,
+) -> Result<Option<edd_accounts::Accounts>> {
+	let Some(config) = config else {
+		return Ok(None);
+	};
+	if trusted_devices {
+		bail!(
+			"dashboard_trusted_devices lets everyone in without an account: remove it, or [edd-ingest-api.accounts]"
+		);
+	}
+	edd_accounts::Accounts::open(&config).await.map(Some)
+}
+
+fn with_accounts(
+	routes: axum::Router,
+	accounts: Option<edd_accounts::Accounts>,
+	shutdown: &watch::Receiver<bool>,
+) -> axum::Router {
+	let Some(accounts) = accounts else {
+		return routes;
+	};
+	let routes = routes.merge(accounts.routes());
+	tokio::spawn(accounts.watch(shutdown.clone()));
+	routes
 }
 
 type Maintenance = (edd_galaxy_sync::maintenance::Settings, String);

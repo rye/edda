@@ -9,7 +9,7 @@ export const performanceReport = resolve(import.meta.dir, "../../../edd-galaxy-s
 const databaseKeys = [
 	"dashboard_database", "dashboard_database_host", "dashboard_database_port", "dashboard_maintenance_user",
 ] as const;
-const keys = new Set<string>(["bind", "upstream", "dashboard_dir", "dashboard_sync_dir", "reader_token_file",
+const keys = new Set<string>(["bind", "accounts", "upstream", "dashboard_dir", "dashboard_sync_dir", "reader_token_file",
 	"dashboard_trusted_devices", ...databaseKeys]);
 
 export interface DatabaseConfig {
@@ -189,6 +189,9 @@ export async function loadConfig(args: string[], cwd = process.cwd(), env = proc
 	const app = table(shared["edd-ui"] ?? shared["edda-ui"]);
 	const reader = table(shared.reader);
 	const ingest = table(shared["edd-ingest-api"] ?? shared["edda-ingest-api"]);
+	if (ingest.accounts !== undefined || app.accounts === true) {
+		throw new Error("this server does not support accounts: run `eddington ui` instead");
+	}
 	const fileDir = path ? dirname(path) : cwd;
 	for (const key of Object.keys(app)) {
 		if (!keys.has(key)) throw new Error("unknown edd-ui configuration key");

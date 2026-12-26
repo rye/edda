@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useState, type ReactNode } from "react";
+import { AccountAccess } from "./account";
 import { ReaderRefused, readJson, type Credentials } from "./feeds";
 
 const rememberedToken = "edda.readerToken";
@@ -14,13 +15,22 @@ function forgetSavedToken() {
 	try { localStorage.removeItem(rememberedToken); } catch { /* The browser may disable persistence. */ }
 }
 
+/** How this server lets people in. */
+export const useAccessMode = () => useQuery({
+	queryKey: ["session"],
+	queryFn: ({ signal }) => readJson<{ trusted_devices: boolean; accounts?: boolean }>("/dashboard/session", signal),
+	staleTime: Infinity,
+	refetchInterval: query => query.state.status === "error" ? 5000 : false,
+});
+
 export function DashboardAccess({ children }: { children: ReactNode }) {
-	const session = useQuery({
-		queryKey: ["session"],
-		queryFn: ({ signal }) => readJson<{ trusted_devices: boolean }>("/dashboard/session", signal),
-		staleTime: Infinity,
-		refetchInterval: query => query.state.status === "error" ? 5000 : false,
-	});
+	const mode = useAccessMode();
+	if (!mode.data?.accounts) return <TokenAccess session={mode}>{children}</TokenAccess>;
+	return <AccountAccess>{credentials =>
+		<sessionContext.Provider value={credentials}>{children}</sessionContext.Provider>}</AccountAccess>;
+}
+
+function TokenAccess({ session, children }: { session: ReturnType<typeof useAccessMode>; children: ReactNode }) {
 	const [input, setInput] = useState(savedToken);
 	const [token, setToken] = useState(input);
 	const [remember, setRemember] = useState(input !== "");

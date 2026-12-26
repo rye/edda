@@ -53,33 +53,42 @@ pub fn try_parse_from<T: Parser>(
 	})
 }
 
-/// Two decoded application tables and their configuration directories.
-pub type ApplicationTables<A, B> = (Option<(A, PathBuf)>, Option<(B, PathBuf)>);
+/// An optional table inside an application's own table.
+#[derive(Debug)]
+pub struct NestedTable<'a> {
+	name: &'a str,
+	found: Option<(toml::Value, PathBuf)>,
+}
 
-/// Read two optional application tables from the same configuration as the CLI.
+impl NestedTable<'_> {
+	/// The table's settings, and the directory of the file they came from.
+	///
+	/// # Errors
+	/// Returns an error that names the table, but no value, if a setting is invalid.
+	pub fn decode<C: serde::de::DeserializeOwned>(self) -> Result<Option<(C, PathBuf)>> {
+		decode_table(self.name, self.found)
+	}
+}
+
+/// Reads optional nested tables from the same configuration as the CLI.
 ///
 /// # Errors
 /// Returns an error if the command line or configuration is invalid.
-pub fn try_parse_with_tables_from<T, A, B>(
+pub fn try_parse_with_tables_from<'a, T: Parser, const N: usize>(
 	application: &str,
-	(first, second): (&str, &str),
+	names: [&'a str; N],
 	input: impl IntoIterator<Item = OsString>,
-) -> Result<(T, ApplicationTables<A, B>)>
-where
-	T: Parser,
-	A: serde::de::DeserializeOwned,
-	B: serde::de::DeserializeOwned,
-{
-	let (mut a, mut b) = (None, None);
+) -> Result<(T, [NestedTable<'a>; N])> {
+	let mut tables = names.map(|name| NestedTable { name, found: None });
 	let args = parse_settings(
 		application,
 		Path::new(""),
 		input,
 		None,
-		&mut [(first, &mut a), (second, &mut b)],
+		&mut tables,
 		|key| std::env::var_os(key),
 	)?;
-	Ok((args, (decode_table(first, a)?, decode_table(second, b)?)))
+	Ok((args, tables))
 }
 
 /// Read a shared application table for a host whose existing CLI is parsed separately.
@@ -128,8 +137,6 @@ fn decode_table<C: serde::de::DeserializeOwned>(
 		})
 		.transpose()
 }
-
-type NestedTable<'a> = (&'a str, &'a mut Option<(toml::Value, PathBuf)>);
 
 #[derive(Debug)]
 pub struct SubcommandBindings<'a> {
@@ -475,10 +482,10 @@ fn parse_settings<T: Parser>(
 	let files = ConfigFiles::extract(&mut args, profile.is_some())?;
 	let mut sources =
 		ConnectionSources::new(application, directory, &files, profile.is_some(), &env)?;
-	for (table, output) in nested {
-		**output = sources
+	for table in nested {
+		table.found = sources
 			.config
-			.remove(*table)
+			.remove(table.name)
 			.map(|value| (value, sources.config_path.clone()));
 	}
 	let Bindings { root, subcommand } = profile.unwrap_or_default();

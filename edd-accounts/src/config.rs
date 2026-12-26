@@ -1,0 +1,134 @@
+//! The `[edd-ingest-api.accounts]` table.
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use url::Url;
+
+/// Where accounts are stored and the one address where people sign in.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+	pub(crate) database: String,
+	/// The login of the API. `eddington accounts install` grants it what it needs.
+	pub(crate) user: String,
+	pub(crate) host: Option<String>,
+	pub(crate) port: Option<u16>,
+	/// The relying party ID. A passkey works only for the domain it was made for.
+	pub(crate) domain: String,
+	/// The exact origin of the sign-in page, on `domain` or below it.
+	pub(crate) origin: String,
+}
+
+impl Config {
+	/// # Errors
+	/// Returns an error if a name could change the connection, or if browsers
+	/// would refuse passkeys for the domain and origin.
+	pub fn validate(&self) -> Result<()> {
+		self.sign_in_origin()?;
+		ensure!(
+			!["postgres", "template0", "template1"].contains(&self.database.as_str())
+				&& [&self.database, &self.user].into_iter().all(|name| {
+					!name.is_empty()
+						&& !name
+							.chars()
+							.any(|ch| ch.is_control() || matches!(ch, ':' | '=' | '/' | '?' | '#'))
+				}),
+			"accounts need a database and a login with plain names"
+		);
+		ensure!(self.port != Some(0), "invalid accounts database port");
+		ensure!(
+			self.host.as_ref().is_none_or(|host| {
+				host.parse::<std::net::IpAddr>().is_ok()
+					|| (!host.is_empty()
+						&& host
+							.bytes()
+							.all(|ch| ch.is_ascii_alphanumeric() || b".-_".contains(&ch)))
+			}),
+			"invalid accounts database host"
+		);
+		Ok(())
+	}
+
+	/// Browsers allow passkeys only over HTTPS, or on `localhost` for development.
+	pub(crate) fn sign_in_origin(&self) -> Result<Url> {
+		let origin = Url::parse(&self.origin).context("invalid accounts origin")?;
+		ensure!(
+			origin.origin().ascii_serialization() == self.origin,
+			"the accounts origin must be a scheme and host without a path, such as https://app.example.com"
+		);
+		let host = origin.domain().context(
+			"the accounts origin needs a host name, because passkeys do not work on IP addresses",
+		)?;
+		let local = host == "localhost" || host.ends_with(".localhost");
+		ensure!(
+			origin.scheme() == "https" || (origin.scheme() == "http" && local),
+			"the accounts origin must use https"
+		);
+		ensure!(
+			host == self.domain
+				|| host
+					.strip_suffix(&self.domain)
+					.is_some_and(|rest| !self.domain.is_empty() && rest.ends_with('.')),
+			"the accounts origin must be on the accounts domain"
+		);
+		Ok(origin)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn config(domain: &str, origin: &str) -> Config {
+		Config {
+			database: "accounts".into(),
+			user: "api".into(),
+			host: None,
+			port: None,
+			domain: domain.into(),
+			origin: origin.into(),
+		}
+	}
+
+	#[test]
+	fn accepts_only_origins_that_browsers_allow_for_the_domain() {
+		for (domain, origin) in [
+			("example.com", "https://app.example.com"),
+			("app.example.com", "https://app.example.com"),
+			("app.example.com", "https://app.example.com:8443"),
+			("localhost", "http://localhost:8740"),
+			("one.localhost", "http://one.localhost:8740"),
+		] {
+			assert!(config(domain, origin).validate().is_ok(), "{origin}");
+		}
+		for (domain, origin) in [
+			("example.com", "http://app.example.com"),
+			("example.com", "https://badexample.com"),
+			("example.com", "https://example.com.evil.test"),
+			("app.example.com", "https://example.com"),
+			("example.com", "https://app.example.com/"),
+			("example.com", "https://app.example.com/path"),
+			("example.com", "https://user@app.example.com"),
+			("192.0.2.1", "https://192.0.2.1"),
+			("", "https://example.com"),
+			("example.com", "app.example.com"),
+		] {
+			assert!(config(domain, origin).validate().is_err(), "{origin}");
+		}
+	}
+
+	#[test]
+	fn refuses_names_that_change_the_connection() {
+		let good = config("example.com", "https://example.com");
+		for change in [
+			|config: &mut Config| config.database = "postgres".into(),
+			|config: &mut Config| config.database = "a?host=evil".into(),
+			|config: &mut Config| config.user = String::new(),
+			|config: &mut Config| config.host = Some("a&b".into()),
+			|config: &mut Config| config.port = Some(0),
+		] {
+			let mut bad = good.clone();
+			change(&mut bad);
+			assert!(bad.validate().is_err());
+		}
+	}
+}

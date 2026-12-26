@@ -44,6 +44,7 @@ export function SpanshControls({ feed, unavailable }: { feed: ImportFeed; unavai
 		if (changed.length) setNotice(changed.map(([tier, state]) => `${label[tier]} sync: ${explanation[state]}`).join(" "));
 	}, [states]);
 
+	if (credentials.canMaintain === false) return <p>Only an administrator can request a sync.</p>;
 	if (!requests?.length) return <p>Manual sync is unavailable for this dashboard.</p>;
 
 	async function request(tier: Tier) {
@@ -54,7 +55,7 @@ export function SpanshControls({ feed, unavailable }: { feed: ImportFeed; unavai
 		const refresh = () => client.invalidateQueries({ queryKey: ["imports", credentials.revision] });
 		try {
 			const response = await fetch("/v1/dashboard/maintenance", {
-				method: "POST", mode: "same-origin", referrerPolicy: "same-origin", credentials: "omit", redirect: "error",
+				method: "POST", mode: "same-origin", referrerPolicy: "same-origin", credentials: "same-origin", redirect: "error",
 				headers: { "content-type": "application/json",
 					...(credentials.token && { authorization: `Bearer ${credentials.token}` }) },
 				body: JSON.stringify({ spansh: tier, apply: true }),

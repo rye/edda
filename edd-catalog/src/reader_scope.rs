@@ -170,7 +170,7 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
   WHERE n.nspname NOT IN('pg_catalog','information_schema')
     AND n.nspname !~ '^pg_(toast|temp_[0-9]+|toast_temp_[0-9]+)$'
     AND (pg_catalog.has_schema_privilege(s.role_name,n.oid,'CREATE')
-     OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
+     OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander','edd_account')
          AND pg_catalog.has_schema_privilege(s.role_name,n.oid,'USAGE')))))
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_database WHERE datdba::bigint=ANY($2::bigint[]))
  OR EXISTS(SELECT 1 FROM pg_catalog.pg_tablespace WHERE spcowner::bigint=ANY($2::bigint[]))
@@ -193,11 +193,11 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
    OR pg_catalog.has_any_column_privilege(s.role_name,c.oid,'INSERT,REFERENCES')
    OR EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
     AND pg_catalog.has_column_privilege(s.role_name,c.oid,a.attnum,'UPDATE'))
-   OR ((n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
+   OR ((n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander','edd_account')
         OR (n.nspname='edda_catalog' AND c.relname='source_sphere'))
        AND pg_catalog.has_any_column_privilege(s.role_name,c.oid,'SELECT')))
  WHEN c.relkind='S' THEN (pg_catalog.has_sequence_privilege(s.role_name,c.oid,'USAGE,UPDATE')
-   OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
+   OR (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander','edd_account')
        AND pg_catalog.has_sequence_privilege(s.role_name,c.oid,'SELECT')))
  ELSE false END)
 ").bind(&names).fetch_one(&mut *tx).await?;
@@ -224,7 +224,7 @@ SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
 	let routines:bool=sqlx::query_scalar(r"
 SELECT EXISTS(SELECT 1 FROM pg_catalog.unnest($1::text[]) s(role_name)
  JOIN pg_catalog.pg_proc p ON true JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
- WHERE (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander')
+ WHERE (n.nspname IN('edda_retention','edda_ingestion','edda_cache','edda_runtime','edda_private','edda_commander','edd_account')
    OR (n.nspname IN('public','edda_catalog','edda_read') AND p.prosecdef))
  AND pg_catalog.has_function_privilege(s.role_name,p.oid,'EXECUTE'))
 ").bind(&names).fetch_one(&mut *tx).await?;

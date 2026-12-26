@@ -52,6 +52,17 @@ impl Fixture {
 		trusted_devices: bool,
 		previous_deadline: Option<Instant>,
 	) -> Self {
+		let options = dashboard::Options {
+			trusted_devices,
+			..Default::default()
+		};
+		Self::with_options(&options, previous_deadline).await
+	}
+
+	pub(crate) async fn with_options(
+		options: &dashboard::Options,
+		previous_deadline: Option<Instant>,
+	) -> Self {
 		let temp = Temp::new();
 		let store = Store::open(temp.0.clone(), "collector".into()).unwrap();
 		let hub = Hub::new(10);
@@ -72,18 +83,8 @@ impl Fixture {
 			hub: hub.clone(),
 			shutdown: receiver.clone(),
 		};
-		let routes = routes::router(app.clone()).merge(
-			dashboard::router_with_options(
-				app,
-				None,
-				None,
-				&dashboard::Options {
-					trusted_devices,
-					..Default::default()
-				},
-			)
-			.unwrap(),
-		);
+		let routes = routes::router(app.clone())
+			.merge(dashboard::router_with_options(app, None, None, options).unwrap());
 		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let address = listener.local_addr().unwrap();
 		let server = tokio::spawn(http_boundary::serve(

@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+edd-accounts = { path = "../edd-accounts" }
 edd-galaxy-sync = { path = "../edd-galaxy-sync" }
 edd-galaxy = { path = "../edd-galaxy" }
 edd-galaxy-model = { path = "../edd-galaxy-model" }

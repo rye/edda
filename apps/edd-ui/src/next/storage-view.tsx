@@ -159,7 +159,7 @@ function Maintenance({ credentials, available, tables, onApplied }: { credential
 				mode: "same-origin",
 				// The page's no-referrer policy would make this POST send `Origin: null`, which the API refuses.
 				referrerPolicy: "same-origin",
-				credentials: "omit",
+				credentials: "same-origin",
 				redirect: "error",
 				headers: {
 					"content-type": "application/json",
@@ -229,6 +229,7 @@ export function StorageView() {
 		if (query.error instanceof ReaderRefused) onRefused?.();
 	}, [query.error, onRefused]);
 	const available = query.data?.status === "available";
+	const permitted = credentials.canMaintain !== false;
 	return <div className="storage-view">
 		<section className="panel">
 			<div className="controls"><h2>Database storage</h2>
@@ -238,7 +239,8 @@ export function StorageView() {
 			{query.isError && <p role="alert">Storage snapshot unavailable.{available && " Showing the last successful snapshot."}</p>}
 			{available && query.data ? <StorageSnapshot data={query.data} /> : query.data && <p>{statusLabel(query.data.status)}</p>}
 		</section>
-		<Maintenance key={revision} credentials={credentials} available={available && !query.isError}
-			tables={(query.data?.tables ?? []).filter(table => table.can_maintain).map(table => table.name).sort()} onApplied={() => void query.refetch()} />
+		{!permitted && <section className="panel"><h2>Maintenance</h2><p>Only an administrator can run maintenance.</p></section>}
+		{permitted && <Maintenance key={revision} credentials={credentials} available={available && !query.isError}
+			tables={(query.data?.tables ?? []).filter(table => table.can_maintain).map(table => table.name).sort()} onApplied={() => void query.refetch()} />}
 	</div>;
 }

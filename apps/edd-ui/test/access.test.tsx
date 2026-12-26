@@ -41,7 +41,7 @@ async function fixture(
 			const credentials = useContext(sessionContext);
 			const coverage = useFeed("coverage", credentials);
 			useFeed("write-timing", credentials);
-			return <p data-feed>{coverage.data?.status}</p>;
+			return <p data-feed data-maintain={String(credentials.canMaintain)}>{coverage.data?.status}</p>;
 		}
 		try {
 			await act(async () => root.render(<QueryClientProvider client={client}>
@@ -134,6 +134,47 @@ for (const refusal of [401, 403]) {
 			await act(async () => mount.querySelector("button")!.click());
 			expect(mount.querySelector('[role="alert"]')).toBeNull();
 			expect(mount.querySelector("[data-feed]")?.textContent).toBe("available");
+		});
+	});
+}
+
+for (const admin of [true, false]) {
+	test(`accounts open the dashboard for a session, ${admin ? "with" : "without"} maintenance`, async () => {
+		let signedIn = false;
+		let feeds = 0;
+		await fixture(async (path, init) => {
+			if (path === "/dashboard/session") return Response.json({ trusted_devices: false, accounts: true });
+			expect(new Headers(init.headers).has("authorization")).toBe(false);
+			expect(init.credentials).toBe("same-origin");
+			if (path === "/v1/account") {
+				return signedIn ? Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: admin },
+					session: "1", recently_verified: true, passkeys: [], sessions: [] })
+					: Response.json({ error: "signed_out" }, { status: 401 });
+			}
+			feeds++;
+			return Response.json({ status: "available" }, { status: signedIn ? 200 : 401 });
+		}, async (mount, _poll, activePolls) => {
+			expect(mount.querySelector("h1")?.textContent).toBe("Sign in");
+			expect(mount.querySelector("[data-feed]")).toBeNull();
+			expect(feeds).toBe(0);
+			expect(activePolls()).toBe(0);
+			signedIn = true;
+		});
+		await fixture(async path => {
+			if (path === "/dashboard/session") return Response.json({ trusted_devices: false, accounts: true });
+			if (path === "/v1/account") {
+				return signedIn ? Response.json({ account: { id: "1", email: "one@example.com", name: "One", is_admin: admin },
+					session: "1", recently_verified: true, passkeys: [], sessions: [] })
+					: Response.json({ error: "signed_out" }, { status: 401 });
+			}
+			return Response.json({ status: "available" }, { status: signedIn ? 200 : 401 });
+		}, async (mount, poll) => {
+			expect(mount.querySelector("[data-feed]")?.textContent).toBe("available");
+			expect(mount.querySelector("[data-feed]")?.getAttribute("data-maintain")).toBe(String(admin));
+			signedIn = false;
+			await poll();
+			expect(mount.querySelector("h1")?.textContent).toBe("Sign in");
+			expect(mount.querySelector("[data-feed]")).toBeNull();
 		});
 	});
 }

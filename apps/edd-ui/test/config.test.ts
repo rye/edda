@@ -54,6 +54,8 @@ dashboard_dir="assets"
 test("validates known keys, UTF-8, file size, and upstream policy with redacted errors", async () => {
 	const file = join(root, "eddington.toml");
 	for (const [source, message] of [
+		['[edd-ingest-api.accounts]\ndatabase="synthetic-private-value"', "run `eddington ui`"],
+		["[edd-ui]\naccounts=true", "run `eddington ui`"],
 		['[edd-ui]\nunknown="synthetic-private-value"', "unknown edd-ui configuration key"],
 		['[edd-ui]\ndashboard_trusted_devices="true"', "invalid dashboard_trusted_devices"],
 		['[edd-ui]\nupstream="http://example.test"', "upstream requires HTTPS"],

@@ -304,13 +304,15 @@ pub(crate) fn encode_event(message: &StreamMessage) -> Option<String> {
 pub(crate) async fn subscribe_events(
 	app: &App,
 	headers: &HeaderMap,
+	session: Option<Extension<edd_accounts::Guard>>,
 	query: EventQuery,
 ) -> Result<(Subscription, Authorization), HttpError> {
 	let authorization = app
 		.credentials
 		.reader
 		.authorization(headers)
-		.ok_or_else(|| error(StatusCode::UNAUTHORIZED, "unauthorized"))?;
+		.ok_or_else(|| error(StatusCode::UNAUTHORIZED, "unauthorized"))?
+		.with_session(session.map(|Extension(guard)| guard));
 	if headers.contains_key("last-event-id") {
 		return Err(error(StatusCode::BAD_REQUEST, "replay_not_supported"));
 	}
@@ -336,6 +338,7 @@ pub(crate) async fn subscribe_events(
 
 pub(crate) async fn events(
 	voice: Option<Extension<crate::footfall::Sources>>,
+	session: Option<Extension<edd_accounts::Guard>>,
 	State(app): State<App>,
 	headers: HeaderMap,
 	Query(query): Query<EventQuery>,
@@ -347,7 +350,7 @@ pub(crate) async fn events(
 		.types
 		.as_deref()
 		.is_some_and(|types| types.split(',').any(|kind| kind == "FootfallContext"));
-	let (subscription, authorization) = subscribe_events(&app, &headers, query).await?;
+	let (subscription, authorization) = subscribe_events(&app, &headers, session, query).await?;
 	let subscription =
 		crate::footfall::Stream::new(subscription, voice.filter(|_| enabled).map(|v| v.0));
 	// The initial Ready frame states live-only delivery and a sequence watermark;
@@ -358,14 +361,10 @@ pub(crate) async fn events(
 			if !authorization.valid() {
 				return None;
 			}
-			let message = if let Some(deadline) = authorization.deadline() {
-				tokio::select! {
-					biased;
-					()=tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => return None,
-					message=receive_event(&mut subscription,&mut shutdown) => message?,
-				}
-			} else {
-				receive_event(&mut subscription, &mut shutdown).await?
+			let message = tokio::select! {
+				biased;
+				() = authorization.ended() => return None,
+				message = receive_event(&mut subscription, &mut shutdown) => message?,
 			};
 			if !authorization.valid() {
 				return None;

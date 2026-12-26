@@ -1,0 +1,284 @@
+/**
+ * Zooming from the galaxy map into a system and back. `handoff.ts` has the rules of
+ * the way; this moves the galaxy camera and the orrery along it, together.
+ *
+ * The URL says where the user is: `view` is there only inside a system, so a link
+ * opens there and Back leaves again.
+ */
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { Camera, ScreenPoint, Vec3, Viewport } from "../explorer/camera";
+import type { View } from "./controls";
+import type { Engine } from "./engine";
+import {
+	approach, atClosest, besideStar, destination, handoffIdleMs, inGalaxy, inSystem, mixAt, settled, starOnScreen, zoomed, type Handoff,
+} from "./handoff";
+import { loadEngine } from "./load";
+import { OrreryLayer, type EngineState } from "./orrery-layer";
+import { stillMotion } from "./settings";
+import type { OrreryRecord } from "./system";
+
+export type Change = { view?: View; body?: number };
+type Props = {
+	/** Whether the server can say what is in a system. */
+	available: boolean;
+	address?: string;
+	name?: string;
+	/** Where the selected system is. */
+	star?: Vec3;
+	record: { data?: OrreryRecord; error: Error | null; refetch: () => unknown };
+	/** `view` and `body` of the URL. */
+	search: Record<string, unknown>;
+	camera: Camera;
+	cameraRef: RefObject<Camera>;
+	/** The camera when it last stood still. */
+	settled: Camera;
+	viewport: Viewport;
+	stage: RefObject<HTMLElement | null>;
+	/** Moves the galaxy map at once, wherever to. */
+	setCamera: (camera: Camera) => void;
+	flyTo: (star: Vec3) => void;
+	/** The system near a pixel of the galaxy map. */
+	pick: (pixel: ScreenPoint) => { address: string; position: Vec3 } | undefined;
+	select: (address: string, position: Vec3) => void;
+	/** Puts the way's end into the URL. `camera` is that of the galaxy map there. */
+	commit: (change: Change, how: { camera?: Camera; replace?: boolean }) => void;
+	/** Gives the galaxy map the keyboard again. */
+	focusMap: () => void;
+};
+
+/** Within this distance the next zoom may already go into the system, so get ready. */
+const nearLy = 14;
+/** The part of the way that shows nothing yet, so that it can wait there for the data. */
+const waitShare = 0.28;
+const openWaitMs = 4_000;
+const isView = (value: unknown): value is View => value === "orrery" || value === "map";
+
+export function useOrrery(props: Props) {
+	const { available, address, record, search, camera, settled: still } = props;
+	const view = isView(search.view) && available ? search.view : undefined;
+	const body = /^\d{1,6}$/.test(String(search.body ?? "")) ? Number(search.body) : undefined;
+	const [phase, setPhase] = useState<"galaxy" | "between" | "system">(view && address ? "system" : "galaxy");
+	const latest = useRef(props);
+	latest.current = props;
+	const root = useRef<HTMLDivElement>(null);
+	const engine = useRef<Engine>(undefined);
+	const [engineState, setEngineState] = useState<EngineState>("loading");
+	const way = useRef({
+		at: view && address ? inSystem : inGalaxy, base: camera, star: undefined as Vec3 | undefined, forced: undefined as 0 | 1 | undefined,
+		input: 0, last: 0, frame: 0, view: "orrery" as View, opening: 0,
+	});
+
+	const data = record.data?.address === address ? record.data : undefined;
+	const ready = !!data && engineState !== "loading";
+	const readyRef = useRef(ready);
+	readyRef.current = ready;
+
+	/** Shows a part of the way: the galaxy camera, the orrery, and how much of its frame there is. */
+	const show = useCallback((share: number) => {
+		const { current } = way;
+		const { viewport, stage, setCamera } = latest.current;
+		const { star } = current;
+		let at: ScreenPoint | undefined;
+		if (star) {
+			const next = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share);
+			if (share < 1) setCamera(next);
+			at = starOnScreen(next, viewport, star);
+			const [outer, inner] = [root.current?.getBoundingClientRect(), stage.current?.getBoundingClientRect()];
+			if (at && outer && inner) at = { x: at.x + inner.left - outer.left, y: at.y + inner.top - outer.top };
+		}
+		const { mode, yaw, pitch } = current.base;
+		engine.current?.setApproach({ share, star: at }, share < 1 ? { yaw: mode === "2d" ? 0 : yaw, pitch: mode === "2d" ? 89.9 : pitch } : undefined);
+		const { backdrop, detail } = mixAt(share, 1);
+		root.current?.style.setProperty("--orr-detail", detail.toFixed(3));
+		root.current?.style.setProperty("--orr-backdrop", backdrop.toFixed(3));
+	}, []);
+
+	const apply = useCallback((next: Handoff) => {
+		const { current } = way;
+		const before = current.at;
+		current.at = next;
+		const cut = stillMotion();
+		if (!cut || next.share === 0 || next.share === 1) show(next.share);
+		setPhase(next.share === 0 ? "galaxy" : next.share === 1 ? "system" : cut ? before.from === "galaxy" ? "galaxy" : "system" : "between");
+		if (next.share === before.share) return;
+		const { commit, focusMap, search } = latest.current;
+		if (next.share === 1 && current.star) {
+			current.forced = undefined;
+			if (!isView(search.view)) commit({ view: current.view }, { camera: besideStar(current.base, current.star) });
+			root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
+		} else if (next.share === 0) {
+			current.forced = undefined;
+			if (isView(search.view)) commit({}, { camera: current.base });
+			focusMap();
+		}
+	}, [show]);
+
+	const tick = useCallback((now: number) => {
+		const { current } = way;
+		current.frame = 0;
+		const elapsed = Math.min(50, now - current.last);
+		current.last = now;
+		const { share } = current.at;
+		if (current.forced !== undefined || performance.now() - current.input >= handoffIdleMs) {
+			const end = current.forced ?? destination(current.at);
+			if (stillMotion()) {
+				if (end === 0 || readyRef.current) apply(end ? inSystem : inGalaxy);
+			} else {
+				const next = settled(current.at, elapsed, end);
+				apply(end && !readyRef.current && next.share > waitShare ? { ...next, share: Math.min(share, waitShare) || waitShare, from: current.at.from } : next);
+			}
+		}
+		if (current.at.share > 0 && current.at.share < 1 || current.forced !== undefined && current.at.share !== current.forced) run();
+	}, [apply]);
+	const run = () => {
+		const { current } = way;
+		if (!current.frame) {
+			current.last = performance.now();
+			current.frame = window.requestAnimationFrame(tick);
+		}
+	};
+	useEffect(() => () => window.cancelAnimationFrame(way.current.frame), []);
+
+	/** Leaves an end of the way. */
+	const begin = (star: Vec3) => {
+		const { current } = way;
+		current.star = star;
+		current.opening = 0;
+		if (current.at.share === 1) {
+			const { yaw, pitch } = engine.current?.direction ?? latest.current.cameraRef.current;
+			const from = latest.current.cameraRef.current;
+			current.base = besideStar(from.mode === "3d" ? { ...from, yaw, pitch } : from, star);
+		} else {
+			current.base = latest.current.cameraRef.current;
+			current.view = "orrery";
+		}
+	};
+	const push = (amount: number) => {
+		const { current } = way;
+		let next = zoomed(current.at, amount);
+		if (!readyRef.current && next.share > waitShare) next = { ...next, share: Math.max(Math.min(current.at.share, 0.999), waitShare) };
+		current.forced = undefined;
+		current.input = performance.now();
+		apply(next);
+		run();
+	};
+	const go = (end: 0 | 1) => {
+		const { current } = way;
+		const { star } = latest.current;
+		if (current.at.share === end) return;
+		if (!star) {
+			current.star = undefined;
+			return apply(end ? inSystem : inGalaxy);
+		}
+		if (current.at.share === 0 || current.at.share === 1) begin(star);
+		current.forced = end;
+		run();
+	};
+
+	/** The system that zooming in at a pixel goes to. */
+	const lock = (pixel?: ScreenPoint): Vec3 | undefined => {
+		const { available, address, star, cameraRef, viewport, pick, select } = latest.current;
+		if (!available) return undefined;
+		if (address && star && starOnScreen(cameraRef.current, viewport, star)) return star;
+		const found = pick(pixel ?? { x: viewport.width / 2, y: viewport.height / 2 });
+		if (!found) return undefined;
+		select(found.address, found.position);
+		return found.position;
+	};
+	/** Zooming on the galaxy map, as the logarithm of the factor. False if the map should zoom itself. */
+	const zoom = useCallback((amount: number, pixel?: ScreenPoint): boolean => {
+		const { at } = way.current;
+		way.current.opening = 0;
+		if (at.share === 0) {
+			if (amount <= 0 || !atClosest(latest.current.cameraRef.current)) return false;
+			const star = lock(pixel);
+			if (!star) return false;
+			begin(star);
+		}
+		push(amount);
+		return true;
+	}, []);
+
+	/** Goes to the selected system from anywhere on the map: first to its star, then in. */
+	const open = useCallback((chosen: View = "orrery", star = latest.current.star) => {
+		if (!star || way.current.at.share !== 0) return;
+		const { cameraRef, flyTo } = latest.current;
+		way.current.opening = performance.now() + openWaitMs;
+		if (stillMotion() || atClosest(cameraRef.current) && way.current.star === star) return enter(chosen, star);
+		way.current.view = chosen;
+		way.current.star = star;
+		flyTo(star);
+	}, []);
+	const enter = (chosen: View, star: Vec3) => {
+		begin(star);
+		way.current.view = chosen;
+		way.current.forced = 1;
+		run();
+	};
+	useEffect(() => {
+		const { opening, star, view } = way.current;
+		if (!opening || !star) return;
+		if (performance.now() > opening) way.current.opening = 0;
+		else if (atClosest(camera) && Math.hypot(camera.target.x - star.x, camera.target.y - star.y, camera.target.z - star.z) < 0.05) enter(view, star);
+	}, [camera]);
+
+	// The URL: Back, forward and links.
+	const wanted = !!view && !!address;
+	const first = useRef(true);
+	useEffect(() => {
+		const { current } = way;
+		const opened = first.current;
+		first.current = false;
+		if (wanted && current.at.share === 0) {
+			current.view = view;
+			if (opened || !props.star) apply(inSystem);
+			else go(1);
+		} else if (!wanted && current.at.share === 1) go(0);
+	}, [wanted, address]);
+	// Another system without leaving, or one whose place was still unknown.
+	useEffect(() => {
+		if (way.current.at.share === 1) {
+			way.current.star = props.star;
+			show(1);
+		} else if (way.current.at.share === 0) engine.current?.setApproach({ share: 0 });
+	}, [props.star?.x, props.star?.y, props.star?.z, engineState]);
+	// The record can't be read: don't wait on the way in.
+	const { error } = record;
+	useEffect(() => {
+		if (error && phase === "between") way.current.forced = way.current.at.from === "galaxy" ? 0 : way.current.forced;
+	}, [error, phase]);
+
+	const near = available && !!address && still.distance <= nearLy;
+	useEffect(() => { if (near) loadEngine().catch(() => {}); }, [near]);
+	const mounted = near || phase !== "galaxy" || way.current.opening > 0;
+
+	const leave = useCallback(() => go(0), []);
+	const zoomOut = useCallback((amount: number) => {
+		const { star } = latest.current;
+		if (way.current.at.share === 1) {
+			if (amount >= 0) return;
+			if (!star) return leave();
+			begin(star);
+		}
+		push(amount);
+	}, []);
+	const setView = useCallback((next: View) => latest.current.commit({ view: next, body: currentBody.current }, {}), []);
+	const currentBody = useRef(body);
+	currentBody.current = body;
+	const currentView = useRef(view);
+	currentView.current = view;
+	const setBody = useCallback((next?: number, step = false) => {
+		if (next !== currentBody.current) latest.current.commit({ view: currentView.current ?? "orrery", body: next }, { replace: step });
+	}, []);
+
+	const layer: ReactNode = mounted && <OrreryLayer root={root} engine={engine} phase={phase} name={props.name} record={data}
+		trouble={error && <>This system can't be read right now. <button type="button" onClick={() => void record.refetch()}>Try again</button></>}
+		view={view ?? way.current.view} body={phase === "system" ? body : undefined} setView={setView} setBody={setBody} leave={leave} zoomOut={zoomOut} onEngine={setEngineState} />;
+	return {
+		zoom, open, layer,
+		/** On the way: the galaxy map must not write its URL, nor move on its own. */
+		moving: phase === "between",
+		/** The system covers the galaxy map. */
+		covered: phase === "system",
+	};
+}

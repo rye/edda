@@ -15,19 +15,25 @@ fn main() {
 		app.join("node_modules/react-dom/package.json").is_file(),
 		"the dashboard dependencies are not installed: {setup}"
 	);
-	let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets this")).join("app.js");
-	let status = Command::new("bun")
-		.current_dir(&app)
-		.env("NODE_ENV", "production")
-		.args(["--no-env-file", "build", "src/next.tsx"])
-		.args(["--target=browser", "--minify", "--env=disable"])
-		.args(["--define", "process.env.NODE_ENV=\"production\""])
-		.arg("--outfile")
-		.arg(&output)
-		.status()
-		.unwrap_or_else(|error| {
-			panic!("cannot run Bun ({error}): install the version in mise.toml")
-		});
-	assert!(status.success(), "Bun cannot bundle the dashboard: {setup}");
-	assert!(output.is_file(), "Bun wrote no dashboard bundle");
+	let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets this"));
+	for (entry, name) in [
+		("src/next.tsx", "app.js"),
+		("src/next/orrery/engine.ts", "orrery.js"),
+	] {
+		let output = output.join(name);
+		let status = Command::new("bun")
+			.current_dir(&app)
+			.env("NODE_ENV", "production")
+			.args(["--no-env-file", "build", entry])
+			.args(["--target=browser", "--minify", "--env=disable"])
+			.args(["--define", "process.env.NODE_ENV=\"production\""])
+			.arg("--outfile")
+			.arg(&output)
+			.status()
+			.unwrap_or_else(|error| {
+				panic!("cannot run Bun ({error}): install the version in mise.toml")
+			});
+		assert!(status.success(), "Bun cannot bundle the dashboard: {setup}");
+		assert!(output.is_file(), "Bun wrote no {name}");
+	}
 }

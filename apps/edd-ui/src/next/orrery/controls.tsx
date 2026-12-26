@@ -1,0 +1,62 @@
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import type { Engine, Report } from "./engine";
+import { exactTime, fromNow } from "./facts";
+import { lightSeconds, speeds, type Clock, type Options } from "./settings";
+
+export type View = "orrery" | "map";
+/** Takes the reports of the engine without drawing anything else again. */
+export type Listen = (listener: (report: Report) => void) => () => void;
+
+export function ViewSwitch({ view, setView, noOrrery }: { view: View; setView: (view: View) => void; noOrrery?: string }) {
+	return <div className="orr-segments" role="group" aria-label="View">
+		<button type="button" aria-pressed={view === "orrery"} disabled={!!noOrrery} title={noOrrery ?? "Orbits in three dimensions"} onClick={() => setView("orrery")}>Orrery</button>
+		<button type="button" aria-pressed={view === "map"} title="What orbits what, in a flat map" onClick={() => setView("map")}>Map</button>
+	</div>;
+}
+
+export function ViewOptions({ options, setOptions }: { options: Options; setOptions: Dispatch<SetStateAction<Options>> }) {
+	const set = (change: Partial<Options>) => setOptions(before => ({ ...before, ...change }));
+	return <>
+		<div className="orr-segments" role="group" aria-label="Distances">
+			<button type="button" aria-pressed={options.compressed} title="Moves everything closer together, so that you can see all of it" onClick={() => set({ compressed: true })}>Compressed</button>
+			<button type="button" aria-pressed={!options.compressed} title="Real distances and sizes" onClick={() => set({ compressed: false })}>True scale</button>
+		</div>
+		<div className="orr-toggles" role="group" aria-label="Show">
+			{([["names", "Names", "Names of the bodies"], ["grid", "Grid", "The plane of reference"], ["stalks", "Stalks", "How far above or below the plane each body is"]] as const).map(([key, label, title]) =>
+				<button key={key} type="button" aria-pressed={options[key]} title={title} onClick={() => set({ [key]: !options[key] })}>{label}</button>)}
+		</div>
+	</>;
+}
+
+const dated = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/** Closer than this to the real time, it is the real time. */
+const nowMs = 3_000;
+
+export function TimeBar({ engine, listen }: { engine: Engine; listen: Listen }) {
+	const [clock, setClock] = useState<Clock>(() => ({ time: Date.now(), rate: 1, playing: true }));
+	useEffect(() => listen(({ clock: next }) => setClock(before =>
+		before.playing === next.playing && before.rate === next.rate && Math.abs(before.time - next.time) < 500 ? before : next)), [listen]);
+	const live = clock.playing && clock.rate === 1 && Math.abs(clock.time - Date.now()) < nowMs;
+	const change = (next: Partial<Clock>) => {
+		engine.setClock(next);
+		setClock(before => ({ ...before, ...next }));
+	};
+	return <div className="orr-time" role="group" aria-label="Time">
+		<button type="button" aria-pressed={live} onClick={() => change({ time: Date.now(), rate: 1, playing: true })}>Now</button>
+		<button type="button" className="orr-play" aria-label={clock.playing ? "Pause" : "Play"} onClick={() => change({ playing: !clock.playing })}>
+			<svg viewBox="0 0 12 12" aria-hidden="true">{clock.playing ? <path d="M2 1h3v10H2zM7 1h3v10H7z" /> : <path d="M2.5 1 11 6l-8.5 5z" />}</svg>
+		</button>
+		<select aria-label="Speed" value={clock.rate} onChange={event => change({ rate: Number(event.target.value), playing: true })}>
+			{speeds.map(({ rate, name }) => <option key={rate} value={rate}>{name}</option>)}
+		</select>
+		<span className="orr-date" title={exactTime(clock.time)}>
+			{live ? "Where everything is now" : <>{dated.format(clock.time)} <small>{fromNow(clock.time)}</small></>}
+		</span>
+	</div>;
+}
+
+export function ScaleNote({ compressed, grid, listen }: { compressed: boolean; grid: boolean; listen: Listen }) {
+	const [cell, setCell] = useState(0);
+	useEffect(() => listen(report => setCell(report.cell)), [listen]);
+	return <p className="orr-scale">{compressed ? "Distances and sizes are compressed" : `True scale${grid && cell ? ` · ${lightSeconds(cell)} between bright grid lines` : ""}`}</p>;
+}

@@ -187,6 +187,8 @@ async fn shell(app: &App, path: &str, query: Option<&str>) -> Option<Response> {
 		"/sw.js" => typed(SCRIPT, assets::SERVICE_WORKER),
 		"/next/app.js" => typed(SCRIPT, assets::APP_JS),
 		"/next/app.css" => typed("text/css; charset=utf-8", assets::APP_CSS),
+		"/next/orrery.js" => typed(SCRIPT, assets::ORRERY_JS),
+		"/next/orrery.css" => typed("text/css; charset=utf-8", assets::ORRERY_CSS),
 		"/next/legacy-bridge.js" => typed(SCRIPT, assets::LEGACY_BRIDGE),
 		"/dashboard/session" => {
 			let trusted = matches!(app.access, Access::Open { .. });

@@ -1,0 +1,250 @@
+/**
+ * A system over the galaxy map: the orrery or the flat map, and everything around
+ * them. `use-orrery.tsx` decides when it shows and how far along the way in it is.
+ */
+import {
+	useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+	type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject,
+} from "react";
+import { ScaleNote, TimeBar, ViewOptions, ViewSwitch, type Listen, type View } from "./controls";
+import type { Engine, Report } from "./engine";
+import { census, className, gaps } from "./facts";
+import { FactsPanel, FreeStations } from "./facts-panel";
+import { loadEngine } from "./load";
+import { keyZoom, usualOptions } from "./settings";
+import { BodyStrip } from "./strip";
+import { readSystem, type OrreryRecord } from "./system";
+import { SystemMap } from "./system-map";
+
+/** Why the 3D view can't show: the browser can't draw it, or its script didn't arrive. */
+export type EngineState = "loading" | "ready" | "no-graphics" | "no-script";
+
+export type LayerProps = {
+	root: RefObject<HTMLDivElement | null>;
+	engine: RefObject<Engine | undefined>;
+	/** On the way in or out, or there. */
+	phase: "galaxy" | "between" | "system";
+	name?: string;
+	record?: OrreryRecord;
+	/** Why there is no record. */
+	trouble?: ReactNode;
+	view: View;
+	/** The body in the URL. */
+	body?: number;
+	setView: (view: View) => void;
+	setBody: (body?: number, step?: boolean) => void;
+	leave: () => void;
+	/** Zooming out of the system, as the logarithm of the factor. */
+	zoomOut: (amount: number) => void;
+	onEngine: (state: EngineState) => void;
+};
+
+const maxPixelRatio = 2;
+const clickButton = (event: PointerEvent) => event.button === 0 || event.button === 2;
+
+export function OrreryLayer({ root, engine, phase, name, record, trouble, view, body, setView, setBody, leave, zoomOut, onEngine }: LayerProps) {
+	const model = useMemo(() => record && readSystem(record), [record]);
+	const gl = useRef<HTMLCanvasElement>(null);
+	const ink = useRef<HTMLCanvasElement>(null);
+	const head = useRef<HTMLElement>(null);
+	const foot = useRef<HTMLDivElement>(null);
+	const side = useRef<HTMLDivElement>(null);
+	const [state, setState] = useState<EngineState>("loading");
+	const [options, setOptions] = useState(usualOptions);
+	const [more, setMore] = useState(false);
+	const selected = body === undefined ? -1 : model?.orrery.indexOf.get(body) ?? -1;
+
+	// What the engine calls is always the latest.
+	const latest = useRef({ model, setBody, zoomOut, onEngine });
+	latest.current = { model, setBody, zoomOut, onEngine };
+	const select = useCallback((index: number) => {
+		const chosen = latest.current.model?.entries[index]?.body.body_id;
+		latest.current.setBody(chosen);
+	}, []);
+	const listeners = useRef(new Set<(report: Report) => void>());
+	const listen = useCallback<Listen>(listener => {
+		listeners.current.add(listener);
+		return () => { listeners.current.delete(listener); };
+	}, []);
+
+	useEffect(() => {
+		let gone = false;
+		const tell = (next: EngineState) => {
+			setState(next);
+			latest.current.onEngine(next);
+		};
+		loadEngine().then(({ Engine }) => {
+			if (gone || !gl.current || !ink.current) return;
+			const made = new Engine(gl.current, ink.current, {
+				select: index => {
+					const chosen = latest.current.model?.entries[index]?.body.body_id;
+					latest.current.setBody(chosen);
+				},
+				hover: index => ink.current?.toggleAttribute("data-over", index >= 0),
+				report: report => listeners.current.forEach(listener => listener(report)),
+				leave: amount => latest.current.zoomOut(amount),
+				lost: () => tell("no-graphics"),
+			});
+			if (!made.working) {
+				made.dispose();
+				return tell("no-graphics");
+			}
+			engine.current = made;
+			tell("ready");
+		}, () => { if (!gone) tell("no-script"); });
+		return () => {
+			gone = true;
+			engine.current?.dispose();
+			engine.current = undefined;
+		};
+	}, [engine]);
+
+	const noOrrery = state === "no-graphics" ? "This browser can't draw the orrery." : state === "no-script" ? "The orrery couldn't be loaded. Reload the page to try again."
+		: model && !model.drawable ? "Nobody has reported an orbit here yet." : undefined;
+	const shown: View = noOrrery ? "map" : view;
+
+	// Sizes first, so that the first picture of a system fits.
+	useLayoutEffect(() => {
+		const box = root.current!;
+		const measure = () => {
+			const { width, height, top, left } = box.getBoundingClientRect();
+			if (!(width > 0 && height > 0)) return;
+			engine.current?.resize({ width, height }, Math.min(maxPixelRatio, window.devicePixelRatio || 1));
+			const facts = side.current?.firstElementChild?.getBoundingClientRect();
+			const wide = !facts || facts.width < width * 0.6;
+			engine.current?.setInsets({
+				left: 0, top: (head.current?.getBoundingClientRect().bottom ?? top) - top, right: facts && wide ? left + width - facts.left : 0,
+				bottom: top + height - Math.min(foot.current?.getBoundingClientRect().top ?? top + height, facts && !wide ? facts.top : Infinity),
+			});
+		};
+		measure();
+		const observer = new window.ResizeObserver(measure);
+		for (const element of [box, head.current, foot.current, side.current]) if (element) observer.observe(element);
+		return () => observer.disconnect();
+	}, [root, engine, state, selected, shown]);
+	useEffect(() => {
+		const style = root.current && window.getComputedStyle(root.current);
+		if (!style || state !== "ready") return;
+		const token = (key: string, fallback: string) => style.getPropertyValue(key).trim() || fallback;
+		engine.current?.setStyle({
+			accent: token("--orr-accent", "#ff9a3c"), text: token("--orr-text", "#f4ece4"), muted: token("--orr-muted", "#b3a498"), ground: token("--orr-ground", "#0b0908"),
+		}, style.fontFamily || "system-ui, sans-serif");
+	}, [root, engine, state]);
+	useEffect(() => { if (model) engine.current?.setSystem(model); }, [engine, model, state]);
+	useEffect(() => engine.current?.setOptions(options), [engine, options, state]);
+	useEffect(() => engine.current?.setOpen(shown === "orrery"), [engine, shown, state]);
+	useEffect(() => { if (model) engine.current?.select(selected, selected >= 0); }, [engine, model, selected, state]);
+
+	const step = (by: 1 | -1) => {
+		if (!model?.order.length) return;
+		const at = model.order.indexOf(selected);
+		const next = model.order[at < 0 ? by > 0 ? 0 : model.order.length - 1 : (at + by + model.order.length) % model.order.length]!;
+		setBody(model.entries[next]!.body.body_id, true);
+	};
+	const pixelOf = (event: { clientX: number; clientY: number }) => {
+		const rect = ink.current!.getBoundingClientRect();
+		return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+	};
+	useEffect(() => {
+		const canvas = ink.current!;
+		const wheel = (event: WheelEvent) => {
+			event.preventDefault();
+			const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+			const amount = -event.deltaY * scale * 0.0015;
+			if (engine.current) engine.current.zoomBy(amount, pixelOf(event));
+			else latest.current.zoomOut(amount);
+		};
+		canvas.addEventListener("wheel", wheel, { passive: false });
+		return () => canvas.removeEventListener("wheel", wheel);
+	}, [engine]);
+	const pointerEnd = (event: PointerEvent<HTMLCanvasElement>) => {
+		event.currentTarget.releasePointerCapture?.(event.pointerId);
+		engine.current?.pointerUp(event.pointerId, pixelOf(event), event.type === "pointerup" && event.button === 0);
+	};
+	const onKeyDown = (event: KeyboardEvent) => {
+		if (event.altKey || event.ctrlKey || event.metaKey) return;
+		if (phase !== "system") {
+			const amount = "+=".includes(event.key) ? 1 : "-−_".includes(event.key) ? -1 : 0;
+			if (amount) event.preventDefault(), zoomOut(amount * keyZoom);
+			return;
+		}
+		const target = event.target as HTMLElement;
+		const field = target.closest("input, select, textarea");
+		const onCanvas = target === ink.current;
+		const { key } = event;
+		const handled = () => {
+			event.preventDefault();
+			event.stopPropagation();
+		};
+		if (key === "Escape") {
+			handled();
+			return selected >= 0 ? setBody() : leave();
+		}
+		if (field) return;
+		if (key === "[" || key === "]") return handled(), step(key === "]" ? 1 : -1);
+		if (key === "m" || key === "M") return handled(), void (noOrrery || setView(shown === "map" ? "orrery" : "map"));
+		if (shown === "map") {
+			if (key === "-" || key === "−") handled(), leave();
+			return;
+		}
+		if (onCanvas && key === " ") {
+			handled();
+			return engine.current?.setClock({ playing: !engine.current.playing });
+		}
+		if ((onCanvas || !/^(Arrow| )/.test(key)) && engine.current?.key(key)) handled();
+	};
+
+	const missing = model ? gaps(model, record?.body_count) : [];
+	const entry = model?.entries[selected];
+	const there = phase === "system";
+	return <div ref={root} className="orr" data-phase={phase} data-view={shown} data-more={more || undefined} inert={phase === "galaxy"} onKeyDown={onKeyDown}>
+		<canvas ref={gl} className="orr-canvas" aria-hidden="true" />
+		<canvas ref={ink} className="orr-canvas orr-ink" tabIndex={shown === "orrery" ? 0 : -1} role="application" aria-roledescription="orrery"
+			aria-label={`Orrery of ${name ?? "the system"}. The list of bodies below has the same bodies.`} aria-describedby="orr-help"
+			onPointerDown={event => {
+				if (!clickButton(event)) return;
+				event.currentTarget.setPointerCapture?.(event.pointerId);
+				engine.current?.pointerDown(event.pointerId, pixelOf(event), event.shiftKey || event.button === 2);
+			}}
+			onPointerMove={event => engine.current?.pointerMove(event.pointerId, pixelOf(event), event.pointerType === "mouse")}
+			onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onPointerLeave={() => engine.current?.hover(-1)}
+			onContextMenu={event => event.preventDefault()} />
+		<p id="orr-help" className="visually-hidden">
+			Drag turns, shift-drag or right-drag moves, scroll or pinch zooms. Zooming out of the whole system goes back to the galaxy.
+			Keys: arrows move, plus and minus zoom, Q and E turn, R and V tilt, 0 shows the whole system, left and right brackets go through the bodies,
+			Space stops the time, M switches to the flat map, Escape closes the selection and then the system.
+		</p>
+		{shown === "map" && <div className="orr-map" tabIndex={-1}>
+			{noOrrery && <p className="orr-note">{noOrrery} This map shows what is known.</p>}
+			{model && (model.order.length ? <SystemMap model={model} selected={selected} select={select} /> : <p>Nobody has reported a star or planet here yet.</p>)}
+			{model && <FreeStations stations={model.freeStations} />}
+		</div>}
+		<header ref={head} className="orr-head">
+			<button type="button" className="orr-back" onClick={leave}><span aria-hidden="true">‹</span> Galaxy</button>
+			<div className="orr-title">
+				<h2>{record?.name ?? name ?? "System"}</h2>
+				{model && <p>{census(model)}</p>}
+				{missing.length > 0 && <p className="orr-missing">{missing.join(" · ")}</p>}
+			</div>
+			<div className="orr-tools">
+				<ViewSwitch view={shown} setView={setView} noOrrery={noOrrery} />
+				{shown === "orrery" && <>
+					<button type="button" className="orr-more" aria-expanded={more} onClick={() => setMore(!more)}>Options</button>
+					<div className="orr-options"><ViewOptions options={options} setOptions={setOptions} /></div>
+				</>}
+			</div>
+		</header>
+		{!model && <div className="orr-wait" role="status">{trouble ?? "Loading the system…"}</div>}
+		<div ref={side} className="orr-side">
+			{model && entry && <FactsPanel model={model} index={selected} select={select} close={() => setBody()} orrery={shown === "orrery"} />}
+		</div>
+		<div ref={foot} className="orr-foot">
+			{shown === "orrery" && state === "ready" && engine.current && <div className="orr-bar">
+				<TimeBar engine={engine.current} listen={listen} />
+				<ScaleNote compressed={options.compressed} grid={options.grid} listen={listen} />
+			</div>}
+			{model && model.order.length > 0 && <BodyStrip model={model} selected={selected} select={select} />}
+		</div>
+		<p className="visually-hidden" aria-live="polite">{there && model && (entry ? `${entry.fullName}, ${className(entry.body)}` : `${model.name}: ${census(model)}`)}</p>
+	</div>;
+}

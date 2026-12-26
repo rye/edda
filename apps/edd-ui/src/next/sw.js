@@ -2,9 +2,9 @@
 
 // Bump the version when changing the shell. Leave unrelated origin caches alone.
 const CACHE_PREFIX = "edd-react-shell-";
-const CACHE_NAME = CACHE_PREFIX + "v4";
+const CACHE_NAME = CACHE_PREFIX + "v5";
 const SHELL_PATHS = [
-	"/", "/next/app.js", "/next/app.css",
+	"/", "/next/app.js", "/next/app.css", "/next/orrery.js", "/next/orrery.css",
 	"/manifest.webmanifest", "/dashboard/icons/icon.svg",
 	"/dashboard/icons/icon-192.png", "/dashboard/icons/icon-512.png",
 ];

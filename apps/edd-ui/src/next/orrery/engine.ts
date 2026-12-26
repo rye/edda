@@ -5,27 +5,18 @@
  * Nothing is drawn while nothing moves, except for a picture a few times a second to
  * keep up with the real time.
  */
-import { clamp, clampPitch, panStep, pitchStep, yawStep, zoomStep, type ScreenPoint, type Viewport } from "../explorer/camera";
+import { clamp, clampPitch, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
 import { flight, none, pan, pointAt, refocus, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { leaveFactor, mixAt } from "./handoff";
 import { placeLabels, type Label, type LabelRequest } from "./labels";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
 import { Scene } from "./scene";
+import { keyZoom, lightSeconds, stillMotion, usualOptions, type Clock, type Options } from "./settings";
 import { hostOf, type SystemModel } from "./system";
-
-export type Options = { compressed: boolean; grid: boolean; stalks: boolean; names: boolean };
-export const usualOptions: Options = { compressed: true, grid: true, stalks: false, names: true };
-
-/** Simulated seconds in a second. 1 is the real time. */
-export const speeds = [
-	{ rate: 1, name: "Real time" }, { rate: 3_600, name: "1 hour a second" }, { rate: 21_600, name: "6 hours a second" }, { rate: 86_400, name: "1 day a second" },
-	{ rate: 604_800, name: "1 week a second" }, { rate: 2_592_000, name: "30 days a second" }, { rate: 31_536_000, name: "1 year a second" },
-] as const;
 
 /** Part of the canvas that panels cover, in CSS pixels. */
 export type Insets = { left: number; top: number; right: number; bottom: number };
-export type Clock = { time: number; rate: number; playing: boolean };
 /** The way from or to the galaxy map: how far along, and where that map shows the star. */
 export type Approach = { share: number; star?: ScreenPoint };
 export type Report = {
@@ -50,12 +41,6 @@ const idleMs = 400;
 const reportMs = 200;
 const labelFade = 8;
 const doubleClickMs = 350;
-const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
-/** Light-seconds in a few digits. */
-export const lightSeconds = (value: number) => `${value >= 10 ? number.format(value) : small.format(value)} ls`;
-
-const stillMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 export class Engine {
 	private renderer: Renderer | undefined;
@@ -66,6 +51,8 @@ export class Engine {
 	private viewport: Viewport = { width: 1, height: 1 };
 	private ratio = 1;
 	private insets: Insets = { left: 0, top: 0, right: 0, bottom: 0 };
+	/** The middle of the view follows the panels a little later. */
+	private middle: ScreenPoint | undefined;
 	private options = usualOptions;
 	private selected = -1;
 	private hovered = -1;
@@ -89,6 +76,7 @@ export class Engine {
 	private gesture: { start: ScreenPoint; moved: boolean; pan: boolean } | undefined;
 	private clicked = { index: -1, at: 0 };
 	private disposed = false;
+	private warmed: Scene | undefined;
 	private colors = { accent: "#ff9a3c", text: "#f4ece4", muted: "#b3a498", ground: "#0b0908" };
 	private font = "system-ui, sans-serif";
 
@@ -164,15 +152,24 @@ export class Engine {
 	}
 
 	resize(viewport: Viewport, ratio: number) {
-		const fitted = this.scene && !this.flight && this.camera.focus === this.home && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
+		const { fitted } = this;
 		[this.viewport, this.ratio] = [viewport, ratio];
 		if (fitted) this.camera = { ...this.camera, distance: this.whole };
 		this.draw();
 	}
 
+	/** Whether the view is of the whole system, and nobody has changed it. */
+	private get fitted() {
+		return !!this.scene && !this.flight && this.camera.focus === this.home && Math.abs(this.camera.distance / this.whole - 1) < 0.02;
+	}
+
 	/** Moves what is in the middle out from under the panels. */
 	setInsets(insets: Insets) {
+		const { left, top, right, bottom } = this.insets;
+		if (left === insets.left && top === insets.top && right === insets.right && bottom === insets.bottom) return;
+		const fitted = this.fitted;
 		this.insets = insets;
+		if (fitted) this.camera = { ...this.camera, distance: this.whole };
 		this.draw();
 	}
 
@@ -197,6 +194,10 @@ export class Engine {
 	/** The direction in which the galaxy map goes on. */
 	get direction() {
 		return { yaw: this.camera.yaw, pitch: clampPitch(this.camera.pitch) };
+	}
+
+	get playing() {
+		return this.clock.playing;
 	}
 
 	setClock(change: Partial<Clock>) {
@@ -384,8 +385,8 @@ export class Engine {
 			case "ArrowRight": return move(pan(this.camera, view, -panStep, 0));
 			case "ArrowUp": return move(pan(this.camera, view, 0, panStep));
 			case "ArrowDown": return move(pan(this.camera, view, 0, -panStep));
-			case "+": case "=": this.zoomBy(Math.log(zoomStep) * 1.6); return true;
-			case "-": case "−": case "_": this.zoomBy(-Math.log(zoomStep) * 1.6); return true;
+			case "+": case "=": this.zoomBy(keyZoom); return true;
+			case "-": case "−": case "_": this.zoomBy(-keyZoom); return true;
 			case "q": case "Q": return move(turn(this.camera, -yawStep, 0));
 			case "e": case "E": return move(turn(this.camera, yawStep, 0));
 			case "r": case "R": return move(turn(this.camera, 0, pitchStep));
@@ -418,6 +419,7 @@ export class Engine {
 			moving = clock.rate > 1;
 		}
 		if (!scene) return;
+		if (this.approach.share <= 0) return this.warm(scene, renderer);
 		if (this.squeeze !== this.morph.to) {
 			const share = stillMotion() ? 1 : clamp((performance.now() - this.morph.start) / morphMs, 0, 1);
 			const eased = share * share * (3 - 2 * share);
@@ -443,7 +445,13 @@ export class Engine {
 		const { share, star } = this.approach;
 		const mix = mixAt(share, this.whole);
 		const camera = share < 1 ? { ...this.camera, distance: mix.distance } : this.camera;
-		let middle = this.center;
+		const center = this.center;
+		const settling = share < 1 || stillMotion() ? 1 : 1 - Math.exp(-Math.min(elapsed, 50) / 110);
+		let middle = this.middle ?? center;
+		middle = { x: middle.x + (center.x - middle.x) * settling, y: middle.y + (center.y - middle.y) * settling };
+		if (Math.hypot(center.x - middle.x, center.y - middle.y) < 0.3) middle = center;
+		else moving = true;
+		this.middle = middle;
 		if (share < 1 && star) {
 			const by = clamp((share - 0.3) / 0.7, 0, 1) ** 2;
 			middle = { x: star.x + (middle.x - star.x) * by, y: star.y + (middle.y - star.y) * by };
@@ -472,6 +480,18 @@ export class Engine {
 		}
 		if (moving) this.draw();
 		else if (clock.playing) this.timer = window.setTimeout(() => this.draw(), idleMs);
+	}
+
+	/** Gets the graphics card ready while nobody sees it, so that the way into the system doesn't start with a pause. */
+	private warm(scene: Scene, renderer: Renderer) {
+		if (this.warmed === scene) return;
+		this.warmed = scene;
+		scene.move(this.clock.time);
+		const camera = { ...this.camera, focus: this.home, offset: none, distance: this.whole };
+		renderer.draw({
+			scene, camera, view: scene.view(camera, this.viewport, this.center), viewport: this.viewport, ratio: this.ratio, time: this.clock.time,
+			backdrop: 1, star: 1, detail: 1, grid: true, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1,
+		});
 	}
 
 	/** Writes names next to their bodies. True while some of them fade. */

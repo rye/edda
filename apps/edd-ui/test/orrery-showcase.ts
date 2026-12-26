@@ -28,10 +28,10 @@ export const showcase: OrreryRecord = {
 		body(1, 0, "Halcyon Drift 1", "metal_rich", 1_900, 1, [0.12, 0.18, 6, 10, 80, 300], { landable: true, temperature_k: 1_140, gravity_g: 0.62 }),
 		body(2, 0, "Halcyon Drift 2", "ammonia_world", 7_300, 1, [0.45, 0.02, 2, 60, 20, 160], { atmosphere: "ammonia", temperature_k: 231, gravity_g: 1.1 }),
 		body(3, 0, "Halcyon Drift 3", "earth_like", 6_480, 1, [1.05, 0.03, -1.5, -130, 300, 238], {
-			atmosphere: "suitable_for_water_based_life", temperature_k: 287, gravity_g: 1.04, axial_tilt_deg: 21,
+			atmosphere: "earth_like", temperature_k: 287, gravity_g: 1.04, axial_tilt_deg: 21,
 		}),
 		body(4, 3, "Halcyon Drift 3 a", "rocky", 1_580, 3e-6, [0.0025, 0.04, 5, 60, 10, 95], {
-			landable: true, temperature_k: 254, gravity_g: 0.15, terraforming: "terraformable", volcanism: "silicate_vapour_geysers",
+			landable: true, temperature_k: 254, gravity_g: 0.15, terraforming: "terraformable", volcanism: "silicate_vapor_geysers",
 			signals: [{ name: "biological", count: 3, ring: null }, { name: "bacterium", count: null, ring: null }, { name: "geological", count: 2, ring: null }],
 		}),
 		body(5, 0, "Halcyon Drift 4", "gas_giant_class_1", 69_800, 1, [4.1, 0.05, 1.2, 100, 270, 35], {

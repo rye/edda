@@ -12,7 +12,7 @@ import { TargetsPanel } from "./explorer-targets";
 import { FeedHttpError, forCommander, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials, type Revision } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
-	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
+	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, minDistance, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
 	unproject, zoomAt, type Camera, type Mode, type ScreenPoint, type Vec3, type Viewport,
 } from "./explorer/camera";
 import { runSearch } from "./search-api";
@@ -38,6 +38,8 @@ import { TileCache } from "./explorer/tile-cache";
 import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
+import { keyZoom } from "./orrery/settings";
+import { useOrrery, type Change } from "./orrery/use-orrery";
 import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
 
 export const commanderContextPath = "/v1/dashboard/commander/context";
@@ -300,11 +302,13 @@ function Explorer({ coverage, explorer, credentials }: {
 	const sync = useRef({ written: encodeViewSearch(initial) as Record<string, unknown>, first: true, open: false, timer: 0, settle: 0 });
 	const locationRef = useRef(location);
 	locationRef.current = location;
+	/** The way into a system and back is one entry in the history. The map writes nothing in between. */
+	const [entering, setEntering] = useState(false);
 	const viewRef = useRef(view);
 	viewRef.current = view;
 	useEffect(() => {
 		const state = sync.current;
-		if (profile.playing) {
+		if (profile.playing || entering) {
 			window.clearTimeout(state.timer);
 			return;
 		}
@@ -329,7 +333,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		state.settle = window.setTimeout(() => { state.open = false; }, 600);
 		window.clearTimeout(state.timer);
 		state.timer = window.setTimeout(write, urlThrottleMs);
-	}, [encoded, router, profile.playing]);
+	}, [encoded, router, profile.playing, entering]);
 	useEffect(() => () => {
 		window.clearTimeout(sync.current.timer);
 		window.clearTimeout(sync.current.settle);
@@ -479,6 +483,39 @@ function Explorer({ coverage, explorer, credentials }: {
 		const hit = pickCell(frame, current, viewport, pixel);
 		if (hit) openPickedCell(hit);
 	}, [source, frame, viewport, selectAddress, openPickedCell]);
+
+	// Closer than the map can come: into the system itself.
+	const commitOrrery = useCallback((change: Change, { camera, replace = false }: { camera?: Camera; replace?: boolean }) => {
+		const state = sync.current;
+		if (camera) moveCamera(camera, true);
+		const view = encodeViewSearch({ ...viewRef.current, camera: cameraRef.current });
+		window.clearTimeout(state.timer);
+		window.clearTimeout(state.settle);
+		// A write that is already on its way belongs to the same entry.
+		Object.assign(state, { written: view, first: false, open: true, settle: window.setTimeout(() => { state.open = false; }, 600) });
+		const { view: _, body: __, ...search } = locationRef.current.search as Record<string, unknown>;
+		void router.navigate({ to: "/explorer", search: { ...search, ...view, ...change }, replace });
+	}, [router, moveCamera]);
+	const setOrreryCamera = useCallback((next: Camera) => {
+		cancelReplay();
+		cancelFlight();
+		cameraRef.current = next;
+		if (!commitFrame.current) commitFrame.current = window.requestAnimationFrame(commit);
+	}, [cancelReplay, cancelFlight, commit]);
+	const orrery = useOrrery({
+		available: directory, address, name: record.data?.name ?? summary?.name, star: selectedPosition, record, search: location.search as Record<string, unknown>,
+		camera, cameraRef, settled, viewport, stage: stageRef, setCamera: setOrreryCamera, commit: commitOrrery,
+		flyTo: useCallback((star: Vec3) => fly(cameraAt(cameraRef.current, star, minDistance)), [fly]),
+		pick: useCallback((pixel: ScreenPoint) => source.kind === "tiles" ? pickSystem(frame, cameraRef.current, viewport, pixel, 48) : undefined, [source, frame, viewport]),
+		select: useCallback((next: string, position: Vec3) => selectAddress(next, position, false), [selectAddress]),
+		focusMap: useCallback(() => canvasRef.current?.focus({ preventScroll: true }), []),
+	});
+	const { zoom: zoomInto, open: openOrrery } = orrery;
+	useEffect(() => setEntering(orrery.moving), [orrery.moving]);
+	useEffect(() => {
+		// Fingers that zoomed into the system no longer belong to the map.
+		if (orrery.covered) pointers.current.clear();
+	}, [orrery.covered]);
 
 	// Region for the staleness search.
 	const [region, setRegion] = useState<"view" | "box">("view");
@@ -674,6 +711,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			pointers.current.set(event.pointerId, pixel);
 			return;
 		}
+		if (orrery.moving && pointers.current.size === 1) return;
 		if (pointers.current.size === 1) {
 			const camera = cameraRef.current;
 			moveCamera(current.pan ? panPixels(camera, viewport, previous, pixel) : orbitPixels(camera, pixel.x - previous.x, pixel.y - previous.y));
@@ -688,6 +726,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		const span = (points: ScreenPoint[]) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
 		const mid = (points: ScreenPoint[]) => ({ x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 });
 		const angle = (points: ScreenPoint[]) => Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
+		if (span(before) > 0 && span(after) > 0 && zoomInto(Math.log(span(after) / span(before)), mid(after))) return;
 		let next = cameraRef.current;
 		if (span(before) > 0 && span(after) > 0) next = zoomAt(next, viewport, mid(after), span(after) / span(before));
 		next = panPixels(next, viewport, mid(before), mid(after));
@@ -722,11 +761,12 @@ function Explorer({ coverage, explorer, credentials }: {
 			const rect = canvas.getBoundingClientRect();
 			const pixel = { x: event.clientX - rect.left, y: event.clientY - rect.top };
 			const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-			moveCamera(zoomAt(cameraRef.current, viewport, pixel, Math.exp(-event.deltaY * scale * 0.0015)));
+			const amount = -event.deltaY * scale * 0.0015;
+			if (!zoomInto(amount, pixel)) moveCamera(zoomAt(cameraRef.current, viewport, pixel, Math.exp(amount)));
 		};
 		canvas.addEventListener("wheel", wheel, { passive: false });
 		return () => canvas.removeEventListener("wheel", wheel);
-	}, [viewport, moveCamera]);
+	}, [viewport, moveCamera, zoomInto]);
 
 	// Full screen, with the filled viewport as the fallback.
 	const [fullscreen, setFullscreen] = useState<"none" | "native" | "filled">("none");
@@ -805,6 +845,8 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.key === "?") return handled(), setHelpOpen(open => !open);
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
+		if (event.key === "o" || event.key === "O") return handled(), openOrrery();
+		if ("+=".includes(event.key) && zoomInto(keyZoom) || "-−_".includes(event.key) && zoomInto(-keyZoom)) return handled();
 		const next = keyStep(cameraRef.current, viewport, event.key, home);
 		if (next) {
 			handled();
@@ -826,9 +868,10 @@ function Explorer({ coverage, explorer, credentials }: {
 		setRegion("box");
 	};
 
-	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}>
+	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}
+		data-orrery={orrery.covered ? "open" : orrery.moving ? "between" : undefined}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<div className="explorer-toolbar" role="toolbar" aria-label="Explorer controls">
+		<div className="explorer-toolbar" role="toolbar" aria-label="Explorer controls" inert={orrery.covered}>
 			<div className="explorer-segments" role="group" aria-label="Projection">
 				{(["2d", "3d"] as const).map(mode => <button key={mode} type="button" aria-pressed={camera.mode === mode}
 					onClick={() => setMode(mode)}>{mode.toUpperCase()}</button>)}
@@ -867,7 +910,7 @@ function Explorer({ coverage, explorer, credentials }: {
 				title="Show the map's controls and legend">Help</button>
 			<SystemSearch />
 		</div>
-		<div ref={stageRef} className="explorer-stage">
+		<div ref={stageRef} className="explorer-stage" inert={orrery.covered}>
 			<canvas ref={canvasRef} className="explorer-map" tabIndex={0} role="application" aria-roledescription="galaxy map"
 				aria-label="Galaxy map. X increases to the right and Z increases upward in 2D." aria-describedby={help}
 				data-drawing={drawing || undefined}
@@ -875,13 +918,17 @@ function Explorer({ coverage, explorer, credentials }: {
 				onPointerLeave={event => {
 					if (!pointers.current.has(event.pointerId)) queueHover(null);
 				}}
-				onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown} />
+				onContextMenu={event => event.preventDefault()} onKeyDown={onKeyDown}
+				onDoubleClick={event => {
+					const hit = !drawing && source.kind === "tiles" && pickSystem(frame, cameraRef.current, viewport, pixelOf(event), 10);
+					if (hit && directory) openOrrery("orrery", hit.position);
+				}} />
 			<canvas ref={glRef} className="explorer-overlay" aria-hidden="true" />
 			<canvas ref={overlayRef} className="explorer-overlay" aria-hidden="true" />
 			<p id={help} className="visually-hidden">
 				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
-				C flies to the commander, T opens the nearest targets,
+				C flies to the commander, T opens the nearest targets, O goes into the selected system,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
 			</p>
 			{/* Marks the point that Enter selects. The style sheet shows it only while the map has keyboard focus. */}
@@ -905,7 +952,8 @@ function Explorer({ coverage, explorer, credentials }: {
 					</select></label>
 					{profile.panel}
 				</div>}
-				{(address || invalid) && directory && <SystemInspector address={address} summary={summary} record={record} close={() => select()} />}
+				{(address || invalid) && directory && <SystemInspector address={address} summary={summary} record={record} close={() => select()}
+					open={selectedPosition && (() => openOrrery())} />}
 				{cell && (directory ? <CellSystems cell={cell} select={select} close={() => setCell(undefined)} />
 					: <section className="panel" aria-label="Systems in cell"><p role="status">System directory unavailable.</p></section>)}
 				{targetsOpen && <TargetsPanel credentials={credentials} commanderKnown={commander.location !== undefined}
@@ -930,6 +978,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			</div>
 			<p className="visually-hidden" aria-live="polite">{announce}</p>
 		</div>
+		{orrery.layer}
 	</section>;
 }
 

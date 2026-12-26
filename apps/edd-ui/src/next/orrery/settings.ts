@@ -1,0 +1,24 @@
+/** What the controls and the drawing both need. */
+import { zoomStep } from "../explorer/camera";
+
+export type Options = { compressed: boolean; grid: boolean; stalks: boolean; names: boolean };
+export const usualOptions: Options = { compressed: true, grid: true, stalks: false, names: true };
+
+/** Simulated seconds in a second. 1 is the real time. */
+export const speeds = [
+	{ rate: 1, name: "Real time" }, { rate: 3_600, name: "1 hour a second" }, { rate: 21_600, name: "6 hours a second" }, { rate: 86_400, name: "1 day a second" },
+	{ rate: 604_800, name: "1 week a second" }, { rate: 2_592_000, name: "30 days a second" }, { rate: 31_536_000, name: "1 year a second" },
+] as const;
+
+/** Milliseconds, like `Date.now()`, and simulated seconds in a second. */
+export type Clock = { time: number; rate: number; playing: boolean };
+
+const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 });
+/** Light-seconds in a few digits. */
+export const lightSeconds = (value: number) => `${value >= 10 ? number.format(value) : small.format(value)} ls`;
+
+/** Whether somebody asked their device for less motion. */
+export const stillMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+/** The zoom of one press of a key, as the logarithm of its factor. */
+export const keyZoom = Math.log(zoomStep) * 1.6;

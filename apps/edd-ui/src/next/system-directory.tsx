@@ -279,11 +279,13 @@ function Bodies({ bodies, total }: { bodies: Body[]; total?: number | null }) {
 	</details>;
 }
 
-export function SystemInspector({ address, summary, record, close }: {
+export function SystemInspector({ address, summary, record, close, open }: {
 	address?: string;
 	summary?: DirectorySystem;
 	record: ReturnType<typeof useSystemRecord>;
 	close: () => void;
+	/** Goes into the system, where the page can do that. */
+	open?: () => void;
 }) {
 	const data = record.data;
 	const observed = data?.updated_at ?? summary?.updated_at;
@@ -293,6 +295,7 @@ export function SystemInspector({ address, summary, record, close }: {
 		<div className="system-panel-header"><h2>{data?.name ?? summary?.name ?? "System inspector"}</h2>
 			<button type="button" onClick={close} aria-label="Close system inspector">×</button></div>
 		{address ? <>
+			{open && <button type="button" className="system-open" onClick={open}>Look at the system</button>}
 			{validSearchCenter(address) && <p className="controls">
 				<Link to="/search" search={{ mode: "stations", system: address }}>Find stations nearby</Link>
 				<Link to="/search" search={{ system: address }}>Search markets nearby</Link>

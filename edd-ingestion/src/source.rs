@@ -77,8 +77,13 @@ async fn register_source(
 		.iter()
 		.map(ToString::to_string)
 		.collect::<Vec<_>>();
+	let field = |name: &str| {
+		source.manifest()[name]
+			.as_str()
+			.with_context(|| format!("prepared source manifest has no {name}"))
+	};
 	sqlx::query("INSERT INTO edda_ingestion.source_reference(id,provider,manifest_sha256,output_sha256,upstream_sha256,normalizer_revision,manifest,bytes,systems,bodies) VALUES($1,$2,$3,$4,$5,$6,$7,$8,($9::text[])::numeric[],$10) ON CONFLICT DO NOTHING")
-        .bind(source.id()).bind(source.manifest()["source"].as_str().unwrap()).bind(source.manifest_hash()).bind(source.manifest()["output_sha256"].as_str().unwrap()).bind(source.manifest()["source_sha256"].as_str().unwrap()).bind(source.normalizer_revision()).bind(source.manifest()).bind(bytes).bind(systems).bind(i64::try_from(source.bodies())?).execute(&mut *tx).await?;
+        .bind(source.id()).bind(field("source")?).bind(source.manifest_hash()).bind(field("output_sha256")?).bind(field("source_sha256")?).bind(source.normalizer_revision()).bind(source.manifest()).bind(bytes).bind(systems).bind(i64::try_from(source.bodies())?).execute(&mut *tx).await?;
 	for (address, tier, time, unknown) in source.scopes() {
 		sqlx::query("INSERT INTO edda_ingestion.source_scope VALUES($1,($2::text)::numeric,$3,($4::text)::timestamptz,$5) ON CONFLICT DO NOTHING")
             .bind(source.id()).bind(address.to_string()).bind(tier).bind(time).bind(unknown).execute(&mut *tx).await?;

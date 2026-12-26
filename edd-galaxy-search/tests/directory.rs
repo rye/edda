@@ -1,6 +1,7 @@
 #![cfg(unix)]
 //! Systems by name and area in a PostgreSQL server of the test's own. It has only
 //! the `galaxy` schema, so nothing here can read other tables.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::{Cube, SystemAddress},

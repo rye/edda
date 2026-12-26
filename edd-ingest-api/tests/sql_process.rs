@@ -1,5 +1,6 @@
 //! Opt-in SQL authority over actual HTTP, isolated PostgreSQL and owned child.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "sql_process_support/construction.rs"]
 mod construction;
 #[path = "../../edd-test-support/src/eddington.rs"]

@@ -364,13 +364,14 @@ struct Boundary {
 }
 fn rejection(code: StatusCode) -> Response {
 	let mut response = code.into_response();
-	response
-		.headers_mut()
-		.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+	response.headers_mut().insert(
+		header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
 	if code == StatusCode::UNAUTHORIZED {
 		response.headers_mut().insert(
 			header::WWW_AUTHENTICATE,
-			"Bearer realm=\"edd-mcp\"".parse().unwrap(),
+			axum::http::HeaderValue::from_static("Bearer realm=\"edd-mcp\""),
 		);
 	}
 	response
@@ -428,9 +429,10 @@ async fn protect(State(state): State<Boundary>, mut request: Request, next: Next
 	let Ok(mut response) = tokio::time::timeout_at(deadline, next.run(request)).await else {
 		return rejection(StatusCode::GATEWAY_TIMEOUT);
 	};
-	response
-		.headers_mut()
-		.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+	response.headers_mut().insert(
+		header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
 	if response.body().size_hint().lower() > MAX_RESPONSE as u64 {
 		return rejection(StatusCode::BAD_GATEWAY);
 	}
@@ -638,6 +640,7 @@ pub(crate) async fn serve(bridge: Bridge, config: Config) -> Result<()> {
 }
 
 #[cfg(all(test, unix))]
+#[expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 mod tests {
 	use super::*;
 	use axum::http::Request as HttpRequest;

@@ -69,7 +69,11 @@ pub(crate) fn open(path: &Path) -> Result<Arc<Index>> {
 		file: Mutex::new(File::open(path)?),
 		writing: Mutex::new(()),
 	});
-	let metadata = index.file.lock().unwrap().metadata();
+	let metadata = index
+		.file
+		.lock()
+		.unwrap_or_else(PoisonError::into_inner)
+		.metadata();
 	let metadata = match metadata {
 		Ok(metadata) => metadata,
 		Err(error) => {

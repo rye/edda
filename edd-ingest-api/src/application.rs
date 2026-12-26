@@ -299,7 +299,7 @@ impl App {
 						store.stream_id.as_deref(),
 						store.projection.parser_version
 					))
-					.unwrap()
+					.expect("text and a number always serialize")
 				)
 			);
 			InterestProjection {

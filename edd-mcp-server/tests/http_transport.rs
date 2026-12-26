@@ -1,5 +1,6 @@
 //! Owned loopback process proof; no live proxy, certificates, configuration or SQL.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-http/tests/support/mod.rs"]
 mod certificates;
 mod support;

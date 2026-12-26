@@ -5,7 +5,7 @@ use crate::archive::read_file;
 use crate::backup::AuditMode;
 use crate::online::{bounded_json, publish};
 use crate::{ApiAuthority, BackupSnapshot, GenerationPolicyFence, RebindLimits};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
@@ -230,18 +230,11 @@ async fn release<T>(db: &mut PgConnection, result: Result<T>) -> Result<T> {
 	}
 }
 fn remaining(start: Instant, limits: &RebindLimits) -> Result<u32> {
-	let elapsed = start.elapsed();
-	ensure!(
-		elapsed < Duration::from_secs(u64::from(limits.max_seconds)),
-		"parser upgrade audit budget exhausted"
-	);
-	Ok(u32::try_from(
-		Duration::from_secs(u64::from(limits.max_seconds))
-			.checked_sub(elapsed)
-			.unwrap()
-			.as_secs()
-			.max(1),
-	)?)
+	let left = Duration::from_secs(u64::from(limits.max_seconds))
+		.checked_sub(start.elapsed())
+		.filter(|left| !left.is_zero())
+		.context("parser upgrade audit budget exhausted")?;
+	Ok(u32::try_from(left.as_secs().max(1))?)
 }
 async fn audit(
 	db: &mut PgConnection,

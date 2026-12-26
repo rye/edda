@@ -48,11 +48,10 @@ pub fn validate_body_tree(bodies: &[BodyObservation]) -> Result<BodyTreeValidati
 		};
 		let mut seen = BTreeSet::new();
 		for (depth, entry) in parents.iter().enumerate() {
-			ensure!(
-				entry.len() == 1,
-				"parent entry must have exactly one kind/ID"
-			);
-			let (kind, &raw) = entry.first_key_value().unwrap();
+			let mut kinds = entry.iter();
+			let (Some((kind, &raw)), None) = (kinds.next(), kinds.next()) else {
+				anyhow::bail!("parent entry must have exactly one kind/ID");
+			};
 			let parent = GameBodyId(raw);
 			ensure!(parent != child, "body cannot be its own ancestor");
 			ensure!(

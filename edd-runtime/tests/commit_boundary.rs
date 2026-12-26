@@ -1,4 +1,5 @@
 //! Explicitly distinguish deferred-trigger timing from a protected COMMIT gate.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]

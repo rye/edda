@@ -44,10 +44,8 @@ impl AcquisitionReservation {
 		self.terminal.store(true, Ordering::Release);
 	}
 	/// # Errors
-	/// Returns an error if the reservation has been cancelled or expired.
-	///
-	/// # Panics
-	/// Panics if the renewal midpoint falls outside the platform's representable instant range.
+	/// Returns an error if the reservation has been cancelled or expired, or if the platform
+	/// cannot represent the renewal midpoint.
 	pub fn next_lease_check(&self) -> Result<Instant> {
 		self.check_live()?;
 		let lease = self.lease()?;
@@ -55,7 +53,7 @@ impl AcquisitionReservation {
 			Some(seconds) if lease.deadline < self.overall_deadline => lease
 				.deadline
 				.checked_sub(Duration::from_secs(u64::from(seconds)) / 2)
-				.unwrap(),
+				.context("the renewal midpoint is out of range")?,
 			_ => lease.deadline,
 		})
 	}

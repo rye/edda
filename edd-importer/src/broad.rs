@@ -399,16 +399,16 @@ async fn consume(
 		};
 		let detail_bytes = detail.as_ref().map_or(0, Vec::len);
 		let bytes = detail_bytes as u64;
-		let admitted = candidate
-			&& detail.is_some()
-			&& batch.progress.admitted_systems < limits.max_detail_systems
-			&& batch.progress.admitted_bodies + body_count <= limits.max_detail_bodies
-			&& batch.progress.admitted_bytes + bytes <= limits.max_detail_bytes;
-		let added = identity.len() + if admitted { detail_bytes } else { 0 };
+		let admitted = detail.filter(|_| {
+			batch.progress.admitted_systems < limits.max_detail_systems
+				&& batch.progress.admitted_bodies + body_count <= limits.max_detail_bodies
+				&& batch.progress.admitted_bytes + bytes <= limits.max_detail_bytes
+		});
+		let added = identity.len() + admitted.as_ref().map_or(0, Vec::len);
 		if batch.records > 0
 			&& (batch.records >= limits.chunk_records
 				|| batch.identities.len() + batch.details.len() + added > chunk_bytes
-				|| (admitted && batch.detail_bodies + body_count > 1024))
+				|| (admitted.is_some() && batch.detail_bodies + body_count > 1024))
 		{
 			flush(db, run, guard, stage, witness_bytes, &mut batch).await?;
 		}
@@ -418,8 +418,8 @@ async fn consume(
 		);
 		batch.identities.extend_from_slice(&identity);
 		batch.records += 1;
-		if admitted {
-			batch.details.extend_from_slice(detail.as_ref().unwrap());
+		if let Some(detail) = admitted {
+			batch.details.extend_from_slice(&detail);
 			batch.detail_records += 1;
 			batch.detail_bodies += body_count;
 			batch.progress.admitted_systems += 1;

@@ -44,7 +44,10 @@ fn gzip() -> String {
 }
 impl Artifact {
 	pub(crate) fn id(&self) -> String {
-		format!("{:x}", Sha256::digest(serde_json::to_vec(self).unwrap()))
+		format!(
+			"{:x}",
+			Sha256::digest(serde_json::to_vec(self).expect("plain data always serializes"))
+		)
 	}
 	pub(crate) fn validate(&self, loopback: bool) -> Result<()> {
 		ensure!(

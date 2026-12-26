@@ -49,9 +49,10 @@ pub(crate) fn protect_with_body_limit<S: Clone + Send + Sync + 'static>(
 }
 fn reject(status: StatusCode) -> Response {
 	let mut response = status.into_response();
-	response
-		.headers_mut()
-		.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+	response.headers_mut().insert(
+		header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
 	response
 }
 async fn upload(State(boundary): State<UploadBoundary>, request: Request, next: Next) -> Response {
@@ -92,9 +93,10 @@ async fn upload(State(boundary): State<UploadBoundary>, request: Request, next: 
 	request.extensions_mut().insert(permit.clone());
 	let mut response = next.run(request).await;
 	drop(permit);
-	response
-		.headers_mut()
-		.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+	response.headers_mut().insert(
+		header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
 	response
 }
 

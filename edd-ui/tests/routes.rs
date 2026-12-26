@@ -1,4 +1,5 @@
 //! Requests to the router itself: no listener, upstream or database.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use axum::{
 	Router,
 	body::{Body, to_bytes},

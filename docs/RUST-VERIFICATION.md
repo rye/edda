@@ -36,7 +36,7 @@ python3 scripts/verify.py fast
 
 All workspace packages inherit Clippy's pedantic lints and the lints that
 [`Cargo.toml`](../Cargo.toml) names, and the fast lane treats those warnings as
-errors. Three of them need a choice:
+errors. Four of them need a choice:
 
 - Every public type needs `Debug`. Derive it for plain values. For a type that
   holds a connection, a credential, a message payload or journal data, write it by hand,
@@ -49,6 +49,10 @@ errors. Three of them need a choice:
   cause with `context`, or log it with `edd_pg_session::safe_cause` if the client
   gets a fixed code. If the cause says nothing, or can quote private text, give the
   parameter a name that says so, such as `_elapsed`, `_poisoned` or `_withheld`.
+- `unwrap` is refused outside tests. Return an error if the value depends on a file, a
+  row or a response. If the program itself guarantees the value, use `expect` and
+  say what guarantees it. `clippy.toml` allows `unwrap` in tests. A helper outside a
+  `#[test]` function needs the exception at the top of its file.
 
 `clippy::cognitive_complexity` is not part of the gate. To list the functions above its threshold, run:
 

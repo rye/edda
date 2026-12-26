@@ -265,7 +265,7 @@ impl PreparedSource {
 			}
 		}
 		ensure!(
-			stream.sha256 == manifest["output_sha256"].as_str().unwrap(),
+			manifest["output_sha256"] == stream.sha256.as_str(),
 			"prepared source checksum mismatch"
 		);
 		check()?;

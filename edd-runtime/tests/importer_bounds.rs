@@ -1,4 +1,5 @@
 //! Real restricted-role SQL boundaries, with disposable admin-filled capacities.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]

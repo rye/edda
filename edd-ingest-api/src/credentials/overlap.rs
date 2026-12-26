@@ -178,7 +178,11 @@ fn install(
 		match audience {
 			"collector" => credentials.collector.previous = Some(previous),
 			"reader" => credentials.reader.previous = Some(previous),
-			"interest" => credentials.interest.as_mut().unwrap().previous = Some(previous),
+			"interest" => {
+				if let Some(interest) = &mut credentials.interest {
+					interest.previous = Some(previous);
+				}
+			}
 			_ => unreachable!(),
 		}
 	}

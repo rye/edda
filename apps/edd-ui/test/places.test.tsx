@@ -304,7 +304,7 @@ test("what nobody reported is unknown and never zero", async () => {
 		await waitFor(() => text("h1") === "Tau Serrat");
 		expect(text()).toContain("Nobody has reported whether people live here.");
 		for (const label of ["Population", "Economy", "Security", "Bodies", "Last report"]) expect(text()).toContain(`${label}Unknown`);
-		expect(mount.querySelector("nav[aria-label='Parts of the system']")!.textContent).toBe("OverviewBodiesStations");
+		expect(mount.querySelector("nav[aria-label='Parts of the system']")!.textContent).toBe("OverviewSystem viewBodiesStations");
 	});
 	const empty: SystemRecord = { address: "5", name: "Quiet Ex", position_ly: [0, 3, 4], updated_at: new Date().toISOString(), population: 0, body_count: 0, factions: [], bodies: [], stations: [] };
 	await open("/system/5", async ({ text, waitFor }) => {

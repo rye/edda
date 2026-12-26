@@ -3,6 +3,7 @@ import type { Window } from "happy-dom";
 import { act } from "react";
 import { Engine, type Approach } from "../src/next/orrery/engine";
 import { waitShare } from "../src/next/orrery/handoff";
+import { patience } from "../src/next/private-reads";
 import { buildPyramid } from "./explorer-fixtures";
 import { explorer, today, type Explorer, type Fetched } from "./explorer-page";
 import { missingElements } from "./orrery-fixtures";
@@ -88,8 +89,11 @@ test("the bodies of a system are asked for with the press, before the map moves,
 		await doubleClick(fixture, middle);
 		await waitFor(() => search().view === "orrery");
 		await waitFor(() => text().includes("1 star, 9 planets, 7 moons"));
+		// The keyboard goes along both ways.
+		await waitFor(() => document.activeElement === get(".orr-ink"));
 		await click(get(".orr-back")!);
 		await waitFor(() => !("view" in search()));
+		await waitFor(() => document.activeElement === get("canvas.explorer-map"));
 		await click([...document.querySelectorAll("button")].find(button => button.textContent === "Look at the system")!);
 		await waitFor(() => search().view === "orrery");
 		expect(asked(fetched)).toEqual(["1001"]);
@@ -196,13 +200,15 @@ test("an answer within a second never stops the way in, and a later orrery goes 
 
 test("a server that is busy is asked again until it answers", async () => {
 	let busy = 2;
+	const { wait: usual } = patience;
+	patience.wait = 100;
 	await explorer(`${inside}&view=map`, { explorer: tiles, boxes, directory: url => /system\/\d/.test(url.pathname) && busy-- > 0 ? new Response(null, { status: 503 }) : answers(url) }, async fixture => {
 		const { text, fetched, waitFor } = fixture;
 		await waitFor(() => asked(fetched).length === 1);
 		expect(text()).toContain("Loading the system…");
 		await waitFor(() => text().includes("1 star, 9 planets, 7 moons"));
 		expect(asked(fetched)).toEqual(["1001", "1001", "1001"]);
-	});
+	}).finally(() => { patience.wait = usual; });
 }, 30_000);
 
 test("a link opens the system, its map or a body, and a view without a system stays on the galaxy", async () => {

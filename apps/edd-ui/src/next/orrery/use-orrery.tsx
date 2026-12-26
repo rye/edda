@@ -144,20 +144,28 @@ export function useOrrery(props: Props) {
 		if (!cut || next.share === 0 || next.share === 1) show(next.share);
 		setPhase(next.share === 0 ? "galaxy" : next.share === 1 ? "system" : cut ? before.from === "galaxy" ? "galaxy" : "system" : "between");
 		if (next.share === before.share) return;
-		const { commit, focusMap, search, stage } = latest.current;
+		const { commit, search } = latest.current;
 		if (next.share === 1 && current.star) {
 			current.forced = undefined;
 			const beside = besideStar(current.base, current.star);
 			if (readPlace(search).view) latest.current.setCamera(beside);
 			else commit({ view: current.view }, { camera: beside });
-			// The keyboard goes along, but only if the map had it.
-			if (stage.current?.contains(document.activeElement)) root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
 		} else if (next.share === 0) {
 			current.forced = undefined;
 			if (readPlace(search).view) commit({}, { camera: current.base });
-			if (root.current?.contains(document.activeElement)) focusMap();
 		}
 	}, [show]);
+
+	// The keyboard goes along, unless something outside of the map has it. What was pressed to go in can't have it any more.
+	const settledIn = useRef(phase);
+	useEffect(() => {
+		if (phase === "between" || phase === settledIn.current) return;
+		settledIn.current = phase;
+		const { focusMap, stage } = latest.current, has = document.activeElement;
+		if (has && has !== document.body && !stage.current?.contains(has) && !root.current?.contains(has)) return;
+		if (phase === "system") root.current?.querySelector<HTMLElement>(".orr-ink")?.focus({ preventScroll: true });
+		else focusMap();
+	}, [phase]);
 
 	const tick = useCallback((now: number) => {
 		const { current } = way;

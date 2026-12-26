@@ -306,8 +306,9 @@ impl<'a> Worker<'a> {
 	}
 }
 
-/// Moves the ACK to where projection starts: `position`, up to which the
-/// database has the messages, or an earlier message to replay from.
+/// Returns the ACK that projection goes on from. It moves back if it is past
+/// `position`, up to which the database has the messages, or to replay from an
+/// earlier message.
 fn starting_ack(
 	root: &Path,
 	queue: &patience::Queue,

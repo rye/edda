@@ -265,13 +265,18 @@ async fn import_verified(
 		}
 		.run(progress)
 	};
-	let result = tokio::task::spawn_blocking(move || observe_blocking(observer, work)).await;
-	publisher.finish().await;
-	let outcome = result??;
-	if local_checkpoint && !import.is_archive() {
-		import.record(&Progress::load(&import.progress_path, &import.scope_hash)?)?;
+	let finished = async {
+		let outcome =
+			tokio::task::spawn_blocking(move || observe_blocking(observer, work)).await??;
+		if local_checkpoint && !import.is_archive() {
+			import.record(&Progress::load(&import.progress_path, &import.scope_hash)?)?;
+		}
+		Ok(outcome)
 	}
-	Ok(outcome)
+	.await;
+	// This can take a while, so the import is recorded before.
+	publisher.finish().await;
+	finished
 }
 
 pub(crate) fn timed_checkpoint(write: impl FnOnce() -> Result<()>) -> Result<()> {

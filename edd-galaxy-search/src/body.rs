@@ -606,6 +606,26 @@ fn body_row(f: &str, per_ring: bool) -> String {
 	)
 }
 
+/// One entry of the `signals` of a [`body_row`].
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Signal {
+	pub name: Option<String>,
+	pub count: Option<i64>,
+	/// Absent for a signal on the surface.
+	pub ring: Option<i64>,
+}
+
+impl Signal {
+	/// The signals of a row, which has none if they are unknown.
+	pub(crate) fn of(row: &serde_json::Value) -> Vec<Self> {
+		Vec::deserialize(&row["signals"]).unwrap_or_default()
+	}
+
+	pub(crate) fn name(&self) -> &str {
+		self.name.as_deref().unwrap_or_default()
+	}
+}
+
 /// Return a bounded set of public leads and contradictions for one visit.
 /// The private journal supplies the additional zero-population requirement.
 /// # Errors

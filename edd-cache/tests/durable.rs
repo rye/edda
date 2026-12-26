@@ -148,7 +148,7 @@ async fn admission_coalescing_rate_scope_bytes_and_expiry_are_durable() -> Resul
 	.execute(&mut db)
 	.await?;
 	let result = tick(&mut db).await?;
-	ensure!(result["expired_demands"] == 1 && status(&mut db).await?["interest_stale"] == true);
+	ensure!(result.expired_demands == 1 && status(&mut db).await?["interest_stale"] == true);
 	ensure!(
 		count(
 			&mut db,
@@ -211,7 +211,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	update_interest(&mut db, &interest(0.0, 1)).await?;
 	let protection = refresh_protection(&mut db).await?;
 	ensure!(
-		protection["commander_protected_systems"] == 2,
+		protection.commander_protected_systems == Some(2),
 		"guard radius used a cube or excluded exact boundary"
 	);
 	let ids: Vec<i64> =
@@ -245,7 +245,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 		"old plan evicted newly pinned data"
 	);
 	let protected = refresh_protection(&mut db).await?;
-	ensure!(protected["pinned_systems"] == 1 && protected["guarded_systems"] == 3);
+	ensure!(protected.pinned_systems == Some(1) && protected.guarded_systems == Some(3));
 	let source = edd_ingestion::PreparedSource::inspect(&fixture.0)?;
 	edd_ingestion::register_prepared_source(&mut db, &source).await?;
 	let request = edd_ingestion::Request {
@@ -266,7 +266,7 @@ async fn confirmed_interest_pins_and_leases_protect_detail_atomically() -> Resul
 	let lease = edd_ingestion::claim(&mut db, "synthetic-worker", 60)
 		.await?
 		.unwrap();
-	ensure!(refresh_protection(&mut db).await?["active_lease_systems"] == 1);
+	ensure!(refresh_protection(&mut db).await?.active_lease_systems == Some(1));
 	let leased = edd_cache::plan_eviction(
 		&mut db,
 		&[SystemId::new(ids[3])?],
@@ -475,7 +475,7 @@ async fn movement_staleness_and_pins_update_bounded_background_priority() -> Res
 			.fetch_one(&mut db)
 			.await?;
 	set_pin(&mut db, SystemId::new(pinned)?, true).await?;
-	ensure!(tick(&mut db).await?["background_jobs"] == 1);
+	ensure!(tick(&mut db).await?.background_jobs == 1);
 	ensure!(count(&mut db,"SELECT count(*) FROM edda_ingestion.work WHERE systems=ARRAY[44]::numeric[] AND priority=100 AND state='waiting_for_source'").await?==1);
 	set_pin(&mut db, SystemId::new(pinned)?, false).await?;
 	tick(&mut db).await?;

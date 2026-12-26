@@ -6,7 +6,7 @@ mod resources;
 #[path = "support/mod.rs"]
 mod support;
 use anyhow::{Result, ensure};
-use edd_cache::{AuthScope, admit, configure, plan_watermark, tick, update_interest};
+use edd_cache::{AuthScope, Pause, admit, configure, plan_watermark, tick, update_interest};
 use edd_catalog::{
 	read::{SystemSelector, read_body},
 	retention::EvictionTier,
@@ -168,10 +168,10 @@ async fn resources_fail_closed_without_disabling_retained_reads_or_expiry() -> R
 	.await?;
 	let tick = tick(&mut db).await?;
 	ensure!(
-		tick["status"] == "resource_deferred"
-			&& tick["expired_demands"] == 1
-			&& tick["background_jobs"] == 0,
-		"pressure prevented expiry/backpressure: {tick}"
+		tick.pause == Some(Pause::ResourceDeferred)
+			&& tick.expired_demands == 1
+			&& tick.background_jobs == 0,
+		"pressure prevented expiry/backpressure: {tick:?}"
 	);
 	let identities: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_catalog")
 		.fetch_one(&mut db)

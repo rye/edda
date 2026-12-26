@@ -3,6 +3,7 @@
 //!
 //! Nothing here measures drops. Composition says which materials a body has, not
 //! how many nodes a site holds or how many drops an hour gives.
+use crate::body::Signal;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -148,12 +149,10 @@ enum Geology {
 
 impl Geology {
 	fn of(row: &Value) -> (Self, Option<i64>) {
-		let count = row["signals"].as_array().and_then(|signals| {
-			signals
-				.iter()
-				.find(|signal| signal["name"] == "geological" && signal["ring"].is_null())
-				.and_then(|signal| signal["count"].as_i64())
-		});
+		let count = Signal::of(row)
+			.into_iter()
+			.find(|signal| signal.name() == "geological" && signal.ring.is_none())
+			.and_then(|signal| signal.count);
 		match count {
 			Some(count) if count > 0 => (Self::Reported, Some(count)),
 			_ if !row["signals_at"].is_null() => (Self::NoneReported, count),

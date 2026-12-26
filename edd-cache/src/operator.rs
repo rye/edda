@@ -147,7 +147,7 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 				crate::set_pin(db, edd_domain::SystemId::new(system_id)?, !remove).await?;
 			Ok(json!({"system_id": system_id, "pinned": !remove, "changed": changed}))
 		}
-		Command::Tick => crate::tick(db).await,
+		Command::Tick => Ok(serde_json::to_value(crate::tick(db).await?)?),
 		Command::Plan {
 			system_id,
 			tier,

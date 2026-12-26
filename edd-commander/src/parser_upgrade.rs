@@ -3,6 +3,7 @@
 //! history and the authority marker agree durably. Raw records never move.
 use crate::archive::read_file;
 use crate::backup::AuditMode;
+use crate::commanders::WriterLock;
 use crate::online::{bounded_json, publish};
 use crate::{ApiAuthority, BackupSnapshot, GenerationPolicyFence, RebindLimits};
 use anyhow::{Context, Result, ensure};
@@ -197,37 +198,15 @@ async fn acquire(
 	db: &mut PgConnection,
 	path: &Path,
 	limits: &RebindLimits,
-) -> Result<(PathBuf, File)> {
+) -> Result<(PathBuf, File, WriterLock)> {
 	edd_pg_session::ensure_idle_connection(db).await?;
 	limits.validate()?;
 	crate::rebind::operator(db).await?;
 	let (root, held) = crate::rebind::root_lock(path)?;
-	ensure!(
-		sqlx::query_scalar::<_, bool>(
-			"SELECT pg_catalog.pg_try_advisory_lock(734781944::pg_catalog.int8)"
-		)
-		.fetch_one(db)
-		.await?,
-		"another writer session prevents parser upgrade"
-	);
-	Ok((root, held))
-}
-async fn release<T>(db: &mut PgConnection, result: Result<T>) -> Result<T> {
-	let released = sqlx::query_scalar::<_, bool>(
-		"SELECT pg_catalog.pg_advisory_unlock(734781944::pg_catalog.int8)",
-	)
-	.fetch_one(db)
-	.await;
-	match result {
-		Ok(v) => {
-			ensure!(released?, "parser upgrade writer exclusion was not owned");
-			Ok(v)
-		}
-		Err(e) => {
-			let _ = released;
-			Err(e)
-		}
-	}
+	let lock = WriterLock::try_acquire(db)
+		.await?
+		.context("another writer session prevents parser upgrade")?;
+	Ok((root, held, lock))
 }
 fn remaining(start: Instant, limits: &RebindLimits) -> Result<u32> {
 	let left = Duration::from_secs(u64::from(limits.max_seconds))
@@ -263,7 +242,7 @@ pub async fn setup_parser_upgrade(
 	path: &Path,
 	limits: &RebindLimits,
 ) -> Result<Value> {
-	let (root, held) = acquire(db, path, limits).await?;
+	let (root, held, lock) = acquire(db, path, limits).await?;
 	let start = Instant::now();
 	let result=async{
  let before=audit(db,&root,&held,limits,start,None).await?;before.authority.verify_archive(&root,&held)?;
@@ -279,7 +258,7 @@ pub async fn setup_parser_upgrade(
  let after=audit(db,&root,&held,limits,start,None).await?;ensure!(before.authority==after.authority&&before.prefix_sha256==after.prefix_sha256,"parser setup changed active authority");
  Ok(json!({"status":"parser_upgrade_ready","authority":after.authority,"supported_parser_versions":[1,2,3,4,5],"default_parser_version":1,"authority_transition_count":after.authority_transition_count,"services_activated":false}))
  }.await;
-	release(db, result).await
+	lock.release(db, result).await
 }
 /// # Errors
 ///
@@ -291,7 +270,7 @@ pub async fn plan_parser_upgrade(
 	limits: &RebindLimits,
 	generation: Uuid,
 ) -> Result<ParserUpgradePlan> {
-	let (root, held) = acquire(db, path, limits).await?;
+	let (root, held, lock) = acquire(db, path, limits).await?;
 	let start = Instant::now();
 	let result = async {
 		ensure!(
@@ -313,7 +292,7 @@ pub async fn plan_parser_upgrade(
 		Ok(plan)
 	}
 	.await;
-	release(db, result).await
+	lock.release(db, result).await
 }
 /// # Errors
 ///
@@ -346,7 +325,7 @@ where
 	F: FnMut(ParserUpgradeStage) -> Result<()>,
 {
 	plan.validate()?;
-	let (root, held) = acquire(db, path, limits).await?;
+	let (root, held, lock) = acquire(db, path, limits).await?;
 	let start = Instant::now();
 	let result = async {
 		plan.next.verify_archive(&root, &held)?;
@@ -456,5 +435,5 @@ where
 		Ok(plan.outcome(false))
 	}
 	.await;
-	release(db, result).await
+	lock.release(db, result).await
 }

@@ -288,11 +288,12 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 	let expected_hashes = raw.hashes()?;
 	let generation = edd_catalog::catalog_generation(&mut db).await?;
 	let options = BackupOptions {
+		further: Vec::new(),
 		local: local(&source),
 		archive_dir: raw.path.clone(),
 		output_dir: source.root().join("backup"),
 		limits: BackupLimits::default(),
-		service_connect: None,
+		service_connect: Vec::new(),
 	};
 	let locked = OpenOptions::new()
 		.read(true)
@@ -332,11 +333,12 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 	let mut tiny = options.limits.clone();
 	tiny.max_archive_bytes = 1;
 	let tiny_options = BackupOptions {
+		further: Vec::new(),
 		local: local(&source),
 		archive_dir: raw.path.clone(),
 		output_dir: source.root().join("tiny-backup"),
 		limits: tiny,
-		service_connect: None,
+		service_connect: Vec::new(),
 	};
 	ensure!(
 		backup(&mut db, &tiny_options).await.is_err() && !tiny_options.output_dir.exists(),
@@ -347,11 +349,12 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		let mut limits = options.limits.clone();
 		limits.min_free_bytes = available + 1;
 		let low = BackupOptions {
+			further: Vec::new(),
 			local: local(&source),
 			archive_dir: raw.path.clone(),
 			output_dir: source.root().join("low-space-backup"),
 			limits,
-			service_connect: None,
+			service_connect: Vec::new(),
 		};
 		ensure!(
 			backup(&mut db, &low)
@@ -367,6 +370,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 	let restored = target.create_database().await?;
 	let mut destination = restored.connect().await?;
 	let restore_options = RestoreOptions {
+		further: Vec::new(),
 		local: local(&target),
 		bundle_dir: options.output_dir.clone(),
 		archive_dir: target.root().join("restored-raw"),
@@ -455,6 +459,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 		"existing restore target was replaced"
 	);
 	let nonempty = RestoreOptions {
+		further: Vec::new(),
 		local: local(&target),
 		bundle_dir: options.output_dir.clone(),
 		archive_dir: target.root().join("nonempty-target-raw"),
@@ -467,6 +472,7 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 	let empty = target.create_database().await?;
 	let mut empty_db = empty.connect().await?;
 	let corrupt = RestoreOptions {
+		further: Vec::new(),
 		local: local(&target),
 		bundle_dir: options.output_dir.clone(),
 		archive_dir: target.root().join("corrupt-target-raw"),
@@ -543,11 +549,12 @@ async fn trusted_snapshot_restores_original_ownership_private_input_and_safe_off
 	sqlx::query("INSERT INTO edda_ingestion.broad_scan_run(id,artifact_sha256,normalizer_revision,frozen_plan,plan_sha256,execution_token,fence,state,reason,prefix_sha256) VALUES(pg_catalog.gen_random_uuid(),$1,3,'{}'::jsonb,$2,pg_catalog.gen_random_uuid(),1,'failed','synthetic_failed',$3)")
         .bind("b".repeat(64)).bind("c".repeat(64)).bind("d".repeat(64)).execute(&mut db).await?;
 	let broad = BackupOptions {
+		further: Vec::new(),
 		local: local(&source),
 		archive_dir: raw.path.clone(),
 		output_dir: source.root().join("unsupported-broad-backup"),
 		limits: BackupLimits::default(),
-		service_connect: None,
+		service_connect: Vec::new(),
 	};
 	ensure!(
 		backup(&mut db, &broad)

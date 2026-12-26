@@ -231,11 +231,12 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		backup(
 			&mut current.db,
 			&BackupOptions {
+				further: Vec::new(),
 				local: local(&current.cluster),
 				archive_dir: current.root.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
-				service_connect: None,
+				service_connect: Vec::new(),
 			},
 		)
 		.await?;
@@ -255,6 +256,7 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 		let report = restore(
 			&mut restored,
 			&RestoreOptions {
+				further: Vec::new(),
 				local: local(&target),
 				bundle_dir: bundle,
 				archive_dir: root.clone(),

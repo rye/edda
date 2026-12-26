@@ -69,6 +69,18 @@ impl CommanderRoles {
 			interest: format!("{prefix}_cmd_interest"),
 		}
 	}
+	/// Roles for a further commander in the same database. The owner is shared,
+	/// because it owns the one schema; each service role belongs to one commander.
+	#[must_use]
+	pub fn for_another(&self, profile_id: uuid::Uuid) -> Self {
+		let id = &profile_id.simple().to_string()[..8];
+		Self {
+			owner: self.owner.clone(),
+			ingest: format!("{}_{id}", self.ingest),
+			reader: format!("{}_{id}", self.reader),
+			interest: format!("{}_{id}", self.interest),
+		}
+	}
 	#[must_use]
 	pub fn names(&self) -> [&str; 4] {
 		[&self.owner, &self.ingest, &self.reader, &self.interest]

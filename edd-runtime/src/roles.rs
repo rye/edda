@@ -552,12 +552,7 @@ async fn check_commander_roles(db: &mut PgConnection, roles: &RoleSet) -> Result
 	.fetch_one(&mut *db)
 	.await?;
 	if commander_binding {
-		let bound: Option<Value> =
-			sqlx::query_scalar("SELECT roles FROM edda_commander.role_binding WHERE singleton")
-				.fetch_optional(&mut *db)
-				.await?;
-		if let Some(bound) = bound {
-			let private: edd_commander::CommanderRoles = serde_json::from_value(bound)?;
+		for private in crate::commander_roles::all_bound_roles(&mut *db).await? {
 			private.validate()?;
 			ensure!(
 				roles

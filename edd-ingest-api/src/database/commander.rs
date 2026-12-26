@@ -221,6 +221,7 @@ impl Config {
 				raw.trim_end_matches(['\r', '\n']).to_owned()
 			}
 		};
+		let commander = self.authority.profile_id.to_string();
 		let socket = fs::canonicalize(&self.socket_dir)?;
 		Ok(options
 			.host(socket.to_str().context("SQL socket path must be UTF8")?)
@@ -233,6 +234,7 @@ impl Config {
 			.application_name("edd-private-commander-api")
 			.options([
 				("search_path", "pg_catalog,public"),
+				("edda.commander", &commander),
 				("statement_timeout", "5000"),
 				("lock_timeout", "500"),
 				("idle_in_transaction_session_timeout", "5000"),

@@ -11,7 +11,12 @@ pub use edd_journal_archive::StoredRecord;
 mod archive;
 mod authority_history;
 mod backup;
+mod commanders;
 pub use backup::{BackupMigration, BackupSnapshot, verify_backup_archive};
+pub use commanders::{
+	EnrolledCommander, choose_commander, enrolled_commanders, ensure_enrollable,
+	lock_commander_metadata, setup_several_commanders, several_commanders, use_commander,
+};
 mod generation;
 mod generation_abort;
 mod generation_lifecycle;

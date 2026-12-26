@@ -79,11 +79,12 @@ impl Fixture {
 	}
 	fn options(&self, label: &str) -> BackupOptions {
 		BackupOptions {
+			further: Vec::new(),
 			local: local(&self.cluster),
 			archive_dir: self.archive.path.clone(),
 			output_dir: self.cluster.root().join(label),
 			limits: BackupLimits::default(),
-			service_connect: Some(self.authorization.clone()),
+			service_connect: vec![self.authorization.clone()],
 		}
 	}
 	async fn metadata(&mut self) -> Result<Value> {
@@ -97,7 +98,7 @@ impl Fixture {
 		let before = self.metadata().await?;
 		let hashes = self.archive.hashes()?;
 		let options = BackupOptions {
-			service_connect: Some(authorization.clone()),
+			service_connect: vec![authorization.clone()],
 			..self.options(label)
 		};
 		ensure!(
@@ -126,7 +127,8 @@ async fn explicit_connect_capture_preserves_source_and_never_restores_service_ac
 	let expected = context.checkpoint.encode(&f.profile.checkpoint)?;
 	let hashes = f.archive.hashes()?;
 	let default = BackupOptions {
-		service_connect: None,
+		further: Vec::new(),
+		service_connect: Vec::new(),
 		..f.options("default-refused")
 	};
 	ensure!(
@@ -136,7 +138,8 @@ async fn explicit_connect_capture_preserves_source_and_never_restores_service_ac
 	let authorization_file = f.cluster.root().join("service-connect.json");
 	private::private_write(&authorization_file, &serde_json::to_vec(&f.authorization)?)?;
 	let options = BackupOptions {
-		service_connect: Some(CommanderServiceConnect::read(&authorization_file)?),
+		further: Vec::new(),
+		service_connect: vec![CommanderServiceConnect::read(&authorization_file)?],
 		..f.options("authorized-bundle")
 	};
 	let report = backup(&mut f.db, &options).await?;
@@ -163,6 +166,7 @@ async fn explicit_connect_capture_preserves_source_and_never_restores_service_ac
 	let result = restore(
 		&mut db,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(&target),
 			bundle_dir: options.output_dir,
 			archive_dir: restored.clone(),
@@ -332,6 +336,7 @@ async fn format4_capture_authorization_is_required_and_bound_to_the_snapshot() -
 			restore(
 				&mut db,
 				&RestoreOptions {
+					further: Vec::new(),
 					local: local(&target),
 					bundle_dir: options.output_dir.clone(),
 					archive_dir: path.clone(),

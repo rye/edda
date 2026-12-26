@@ -68,6 +68,7 @@ async fn rust_cli_enrolls_only_the_requested_private_scope_and_rejects_a_stale_p
 	)?;
 	edd_runtime::commander_operator::execute(
 		&mut db,
+		None,
 		CommanderCommand::Configure {
 			profile_file: file,
 			role_file: None,
@@ -294,6 +295,7 @@ async fn rust_cli_aborts_an_empty_build_only_after_explicit_setup_and_reviewed_p
 	)?;
 	edd_runtime::commander_operator::execute(
 		&mut db,
+		None,
 		CommanderCommand::Configure {
 			profile_file: profile,
 			role_file: None,

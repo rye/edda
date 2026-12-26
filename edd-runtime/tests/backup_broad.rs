@@ -262,11 +262,12 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	backup::backup(
 		&mut db,
 		&BackupOptions {
+			further: Vec::new(),
 			local: local(&source),
 			archive_dir: archive(&source)?,
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
-			service_connect: None,
+			service_connect: Vec::new(),
 		},
 	)
 	.await?;
@@ -293,6 +294,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	let result = backup::restore(
 		&mut restored,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(&target),
 			bundle_dir: bundle.clone(),
 			archive_dir: target.root().join("restored-private-authority"),
@@ -550,6 +552,7 @@ async fn broad_state_and_catalog25_restore_without_reactivating_old_execution_or
 	let error = backup::restore(
 		&mut failed,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(&target),
 			bundle_dir: bundle,
 			archive_dir: failed_raw.clone(),
@@ -594,11 +597,12 @@ async fn old_format1_empty_broad22_restores_without_silent_migration() -> Result
 	backup::backup(
 		&mut db,
 		&BackupOptions {
+			further: Vec::new(),
 			local: local(&source),
 			archive_dir: archive(&source)?,
 			output_dir: bundle.clone(),
 			limits: BackupLimits::default(),
-			service_connect: None,
+			service_connect: Vec::new(),
 		},
 	)
 	.await?;
@@ -612,6 +616,7 @@ async fn old_format1_empty_broad22_restores_without_silent_migration() -> Result
 	let result = backup::restore(
 		&mut db,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local(&target),
 			bundle_dir: bundle,
 			archive_dir: target.root().join("legacy-raw"),

@@ -20,6 +20,9 @@ eddington catalog --database <restored-database> runtime commander rebind-physic
   --limits-file <explicit-limits.json>
 ```
 
+The authority document names the commander, so this command needs no `--commander`
+if the database holds [several](COMMANDER-DATABASE.md). Each one is rebound alone.
+
 The limits document has four required fields: `max_files`, `max_records`,
 `max_archive_bytes` and `max_seconds`. They have no production defaults. Supported
 operator audit maxima are 32,768 files, 1,000,000 records, 128 GiB and 60 seconds.
@@ -42,6 +45,8 @@ PID and different virtual transaction IDs. The probe assigns no global XID,
 commits none of the caller's work and preserves the caller's search path.
 Missing or ambiguous metadata fails closed. Transaction-pooling middleware is
 outside this session contract.
+
+With several commanders both fences below have a key for each commander.
 
 The raw `store.lock` and database-session fence `734781944` remain held throughout
 an attempt. SQL phases use transaction fence `734781943`, bounded lock/statement

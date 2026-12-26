@@ -62,7 +62,10 @@ are distinct. `edd-commander-state` is pure reduction; `edd-journal-archive`
 owns format/codec, while workflow callers own storage and publication policy.
 See [crate boundaries](CRATE-BOUNDARIES.md),
 [private projection](PRIVATE-JOURNAL-PROJECTION.md) and
-[commander checkpoints](COMMANDER-CHECKPOINTS.md).
+[commander checkpoints](COMMANDER-CHECKPOINTS.md). In a database with
+[several commanders](COMMANDER-DATABASE.md) every row of `edda_commander` has the
+commander's `profile_id` in its keys, and the views under the old table names show one
+commander.
 
 Companion latest state is latest received, not necessarily latest game-observed.
 Immutable `Market.json` history is digest keyed and indexed by stable market ID

@@ -3,6 +3,7 @@
 use crate::GenerationPolicyFence;
 use crate::archive::read_file;
 use crate::backup::AuditMode;
+use crate::commanders::WriterLock;
 use crate::online::{bounded_json, publish};
 use crate::repository::{lock, sha};
 use crate::{ApiAuthority, ArchiveIdentity, BackupSnapshot};
@@ -525,29 +526,11 @@ where
 	let (root, held) = root_lock(path)?;
 	// Claim exactly one session-lock level and release exactly that level,
 	// preserving any caller-owned exclusion on the same dedicated backend.
-	let acquired: bool = sqlx::query_scalar("SELECT pg_catalog.pg_try_advisory_lock($1)")
-		.bind(734_781_944_i64)
-		.fetch_one(&mut *db)
-		.await?;
-	ensure!(
-		acquired,
-		"another database writer session prevents physical rebind"
-	);
+	let lock = WriterLock::try_acquire(db)
+		.await?
+		.context("another database writer session prevents physical rebind")?;
 	let result = perform(db, &root, &held, expected, q, limits, started, &mut hook).await;
-	let released = sqlx::query_scalar::<_, bool>("SELECT pg_catalog.pg_advisory_unlock($1)")
-		.bind(734_781_944_i64)
-		.fetch_one(db)
-		.await;
-	match result {
-		Ok(value) => {
-			ensure!(released?, "physical rebind session exclusion was not owned");
-			Ok(value)
-		}
-		Err(error) => {
-			let _ = released;
-			Err(error)
-		}
-	}
+	lock.release(db, result).await
 }
 #[expect(
 	clippy::too_many_arguments,

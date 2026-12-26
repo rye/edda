@@ -340,6 +340,7 @@ async fn backup_never_treats_cancelled_or_expired_renewed_tokens_as_free_capacit
 	let row = f.row(id).await?;
 	let output = f.cluster.root().join("bundle");
 	let options = BackupOptions {
+		further: Vec::new(),
 		local: LocalTools {
 			bin_dir: f.cluster.bin_dir().to_owned(),
 			socket_dir: f.cluster.socket_dir(),
@@ -348,7 +349,7 @@ async fn backup_never_treats_cancelled_or_expired_renewed_tokens_as_free_capacit
 		archive_dir: archive.path,
 		output_dir: output.clone(),
 		limits: BackupLimits::default(),
-		service_connect: None,
+		service_connect: Vec::new(),
 	};
 	ensure!(backup(&mut f.db, &options).await.is_err() && !output.exists());
 	ensure!(

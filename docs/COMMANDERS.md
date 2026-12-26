@@ -36,6 +36,9 @@ data_dir = "path/to/second-server-data"
   with another ID, so directories that were swapped by mistake are noticed.
 - `interest_token_file`, `commander_sql_config` and `journal_parser_version` mean the
   same as in the main settings.
+- `commander_sql_config` files may name the same database once it can
+  [hold several commanders](COMMANDER-DATABASE.md). The filesystem store needs no
+  preparation.
 - An installation can have 16 commanders.
 
 Restart the API, then start the second collector with its own token and

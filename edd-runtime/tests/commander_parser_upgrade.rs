@@ -767,6 +767,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 	ensure!(ids.len() == 5 && generation_usage(&mut f.db).await?.resident_generations == 2);
 	let bundle = f.cluster.root().join("bundle");
 	let options = BackupOptions {
+		further: Vec::new(),
 		local: LocalTools {
 			bin_dir: f.cluster.bin_dir().into(),
 			socket_dir: f.cluster.socket_dir(),
@@ -775,7 +776,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 		archive_dir: f.root.clone(),
 		output_dir: bundle.clone(),
 		limits: BackupLimits::default(),
-		service_connect: None,
+		service_connect: Vec::new(),
 	};
 	backup(&mut f.db, &options).await?;
 	let manifest: serde_json::Value =
@@ -804,6 +805,7 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 	restore(
 		&mut db,
 		&RestoreOptions {
+			further: Vec::new(),
 			local: local.clone(),
 			bundle_dir: bundle,
 			archive_dir: root.clone(),
@@ -863,11 +865,12 @@ async fn authority_history_survives_repeated_upgrade_append_prune_and_physical_r
 	backup(
 		&mut db,
 		&BackupOptions {
+			further: Vec::new(),
 			local,
 			archive_dir: root.clone(),
 			output_dir: final_bundle.clone(),
 			limits: BackupLimits::default(),
-			service_connect: None,
+			service_connect: Vec::new(),
 		},
 	)
 	.await?;

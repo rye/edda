@@ -10,7 +10,7 @@ mod roles;
 mod service_capability;
 pub use commander_roles::{
 	CommanderCapability, audit_commander_login, audit_commander_profile, authorize_commander_login,
-	configure_commander_profile, verify_commander_service,
+	configure_commander_profile, default_commander_roles, verify_commander_service,
 };
 pub use commander_status::CommanderStatus;
 pub use roles::{

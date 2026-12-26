@@ -9,6 +9,8 @@ mod eddington;
 mod history_replay;
 #[path = "sql_process_support/parser_upgrade.rs"]
 mod parser_upgrade;
+#[path = "sql_process_support/several_commanders.rs"]
+mod several_commanders;
 use anyhow::{Context, Result, ensure};
 use edd_commander::*;
 use edd_domain::{CollectorId, CommanderId};
@@ -48,6 +50,16 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 	file.write_all(bytes)?;
 	file.sync_all()?;
 	Ok(())
+}
+fn empty_archive(raw: &Path, collector: &str, stream: &str) -> Result<()> {
+	directory(raw)?;
+	directory(&raw.join("records"))?;
+	directory(&raw.join("batches"))?;
+	write(&raw.join("store.lock"), b"")?;
+	write(
+		&raw.join("enrollment.json"),
+		&serde_json::to_vec(&json!({"collector_id":collector,"stream_id":stream}))?,
+	)
 }
 fn record(sequence: u64, mut event: Value) -> JournalRecord {
 	event
@@ -150,6 +162,8 @@ struct Fixture {
 	root: PathBuf,
 	raw: PathBuf,
 	config: PathBuf,
+	/// The file with the settings of further commanders.
+	settings: Option<PathBuf>,
 	authority: ApiAuthority,
 	writer_login: String,
 	reader_login: String,
@@ -228,14 +242,7 @@ impl Fixture {
 			.await?;
 		}
 		let raw = root.join("raw");
-		directory(&raw)?;
-		directory(&raw.join("records"))?;
-		directory(&raw.join("batches"))?;
-		write(&raw.join("store.lock"), b"")?;
-		write(
-			&raw.join("enrollment.json"),
-			&serde_json::to_vec(&json!({"collector_id":COLLECTOR,"stream_id":stream}))?,
-		)?;
+		empty_archive(&raw, COLLECTOR, &stream)?;
 		bootstrap_archive(&mut admin, &raw, 60).await?;
 		let generation = new_generation(&mut admin, 1, 1).await?;
 		replay_generation(&mut admin, &raw, generation, 60).await?;
@@ -267,6 +274,7 @@ impl Fixture {
 			root,
 			raw,
 			config,
+			settings: None,
 			authority,
 			writer_login,
 			reader_login,
@@ -285,9 +293,13 @@ impl Fixture {
 				.arg("--private-source-max-age-seconds")
 				.arg(maximum.to_string());
 		}
+		command.env_clear();
+		if let Some(settings) = &self.settings {
+			command.arg("--config").arg(settings);
+		} else {
+			command.arg("--no-config");
+		}
 		command
-			.env_clear()
-			.arg("--no-config")
 			.args([
 				"--bind",
 				&self.bind.to_string(),

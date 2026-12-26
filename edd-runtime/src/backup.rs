@@ -1,21 +1,26 @@
 //! Explicit quiesced backups. This never stops services or activates a restore.
 use crate::RoleSet;
 use anyhow::{Context, Result, ensure};
-use edd_commander::{BackupSnapshot, RebindLimits};
+use edd_commander::{BackupSnapshot, CommanderRoles, EnrolledCommander, RebindLimits};
+use edd_domain::CommanderId;
 use edd_private_journal::ArchiveIndex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
 use std::{
+	collections::BTreeSet,
+	collections::HashSet,
 	fs::{self, File, OpenOptions},
 	io::{Read, Write},
 	path::{Path, PathBuf},
 };
 mod companion;
 mod files;
+mod further;
 mod roles;
 mod service_connect;
 mod tools;
+pub use further::CommanderArchive;
 pub use service_connect::{CommanderServiceConnect, ServiceConnectLogin};
 /// Says where retained JSON is invalid. The parser's own message can quote it.
 fn malformed(message: &'static str, error: serde_json::Error) -> anyhow::Error {
@@ -102,19 +107,24 @@ pub struct LocalTools {
 #[derive(Debug)]
 pub struct BackupOptions {
 	pub local: LocalTools,
+	/// The archive of the only commander, or of the one that was enrolled first.
 	pub archive_dir: PathBuf,
+	/// The archives of all other commanders.
+	pub further: Vec<CommanderArchive>,
 	pub output_dir: PathBuf,
 	pub limits: BackupLimits,
 	/// Commander service logins that may keep CONNECT on the source database.
 	/// The backup leaves those grants out, and a restore does not recreate them.
-	/// Without this, such a grant makes the backup fail.
-	pub service_connect: Option<CommanderServiceConnect>,
+	/// Without this, such a grant makes the backup fail. One for each commander.
+	pub service_connect: Vec<CommanderServiceConnect>,
 }
 #[derive(Debug)]
 pub struct RestoreOptions {
 	pub local: LocalTools,
 	pub bundle_dir: PathBuf,
 	pub archive_dir: PathBuf,
+	/// Where to put the archives of all commanders but the first.
+	pub further: Vec<CommanderArchive>,
 	pub limits: BackupLimits,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +168,26 @@ struct Manifest {
 	source_service_connect: Option<CommanderServiceConnect>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	companion: Option<companion::Snapshot>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	further: Vec<further::Further>,
+}
+impl Manifest {
+	fn commander_roles(&self) -> Vec<&CommanderRoles> {
+		self.commander
+			.iter()
+			.chain(self.further.iter().map(|further| &further.commander))
+			.map(|commander| &commander.roles)
+			.collect()
+	}
+	fn service_logins(&self) -> usize {
+		let first = self.source_service_connect.as_ref();
+		first.map_or(0, |authorization| authorization.logins.len())
+			+ self
+				.further
+				.iter()
+				.map(further::Further::service_logins)
+				.sum::<usize>()
+	}
 }
 fn digest(value: &str) -> bool {
 	value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
@@ -219,11 +249,13 @@ async fn commander_present(db: &mut PgConnection) -> Result<bool> {
 }
 async fn commander_snapshot(
 	db: &mut PgConnection,
+	profile_id: uuid::Uuid,
 	path: &Path,
 	lock: &File,
 	limits: &BackupLimits,
 	marker: Option<&[u8]>,
 ) -> Result<BackupSnapshot> {
+	edd_commander::use_commander(&mut *db, profile_id).await?;
 	edd_commander::verify_backup_archive(
 		db,
 		path,
@@ -239,6 +271,7 @@ async fn commander_snapshot(
 	.await
 }
 async fn commander_role_audit(db: &mut PgConnection, expected: &BackupSnapshot) -> Result<()> {
+	edd_commander::use_commander(&mut *db, expected.profile.profile_id).await?;
 	let status = crate::audit_commander_profile(db).await?;
 	ensure!(
 		status.roles == expected.roles && status.profile_id == expected.profile.profile_id,
@@ -273,7 +306,16 @@ async fn verify_copied_commander(
 	marker_file.sync_all()?;
 	files::sync(path)?;
 	ensure!(
-		commander_snapshot(db, path, &lock, limits, Some(marker.as_bytes())).await? == *expected,
+		commander_snapshot(
+			db,
+			expected.profile.profile_id,
+			path,
+			&lock,
+			limits,
+			Some(marker.as_bytes())
+		)
+		.await?
+			== *expected,
 		"copied commander authority differs from SQL snapshot"
 	);
 	// These two files were created only in our unpublished private staging tree.
@@ -287,6 +329,44 @@ async fn verify_copied_commander(
 	Ok(())
 }
 
+/// Locks the archive of every commander but the first.
+fn further_sources<'a>(
+	enrolled: &'a [EnrolledCommander],
+	options: &'a BackupOptions,
+) -> Result<Vec<further::Source<'a>>> {
+	let others = enrolled.get(1..).unwrap_or_default();
+	ensure!(
+		others.len() <= MAX_FURTHER,
+		"a backup holds at most {} commanders",
+		1 + MAX_FURTHER
+	);
+	let ids: Vec<_> = others.iter().map(|other| &other.commander_id).collect();
+	let paths = further::directories(&ids, &options.further)?;
+	ensure!(
+		options.service_connect.iter().all(|authorization| enrolled
+			.iter()
+			.any(|commander| commander.profile_id == authorization.profile_id)),
+		"service-CONNECT authorization profile changed"
+	);
+	let authorized: HashSet<_> = options
+		.service_connect
+		.iter()
+		.map(|authorization| authorization.profile_id)
+		.collect();
+	ensure!(
+		authorized.len() == options.service_connect.len(),
+		"a commander has more than one service-CONNECT authorization"
+	);
+	others
+		.iter()
+		.zip(paths)
+		.map(|(commander, path)| {
+			further::Source::open(commander, path, &options.service_connect, &options.limits)
+				.with_context(|| further::named(&commander.commander_id))
+		})
+		.collect()
+}
+
 /// Writes a bundle of the quiesced database and raw archive to a new directory.
 ///
 /// # Errors
@@ -297,8 +377,7 @@ async fn verify_copied_commander(
 	reason = "locks, one exported snapshot, artifact checks, and durable publication share a single backup workflow"
 )]
 pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Value> {
-	let service_connect = options.service_connect.as_ref();
-	if let Some(authorization) = service_connect {
+	for authorization in &options.service_connect {
 		authorization.validate()?;
 	}
 	options.limits.validate()?;
@@ -312,12 +391,25 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 	let endpoint = tools::Endpoint::read(db, &options.local).await?;
 	let has_commander = commander_present(db).await?;
 	ensure!(
-		service_connect.is_none() || has_commander,
+		options.service_connect.is_empty() || has_commander,
 		"service-CONNECT capture requires a prepared commander authority"
 	);
+	let enrolled = edd_commander::enrolled_commanders(db).await?;
+	let sources = further_sources(&enrolled, options)?;
+	let service_connect = match enrolled.first() {
+		Some(first) => options
+			.service_connect
+			.iter()
+			.find(|authorization| authorization.profile_id == first.profile_id),
+		None => None,
+	};
 	let archive_lock = archive_lock(&options.archive_dir)?;
 	files::paths(&options.archive_dir, &options.limits, has_commander)?;
-	files::space_preflight(parent(&options.output_dir)?, None, &options.limits)?;
+	let mut total = options.limits.clone();
+	total.max_archive_bytes = total
+		.max_archive_bytes
+		.saturating_mul(1 + u64::try_from(sources.len())?);
+	files::space_preflight(parent(&options.output_dir)?, None, &total)?;
 	let temp = files::Temp::new(parent(&options.output_dir)?)?;
 	tools::versions(&endpoint, &temp.path).await?;
 	alone(db).await?;
@@ -343,15 +435,20 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		let readiness = edd_ingestion::restore_source_readiness(&mut snapshot).await?;
 		let broad = edd_ingestion::broad_restore::snapshot(&mut snapshot).await?;
 		let commander = if has_commander {
+			let first = enrolled
+				.first()
+				.context("the commander schema has no profile")?;
 			Some(
 				commander_snapshot(
 					&mut snapshot,
+					first.profile_id,
 					&options.archive_dir,
 					&archive_lock,
 					&options.limits,
 					None,
 				)
-				.await?,
+				.await
+				.with_context(|| further::named(&first.commander_id))?,
 			)
 		} else {
 			None
@@ -367,7 +464,7 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 			readiness.is_quiescent(),
 			"backup has active leases/attempts/acquisition commitments"
 		);
-		let services = if let Some(authorization) = service_connect {
+		let mut services = if let Some(authorization) = service_connect {
 			service_connect::audit(
 				&mut snapshot,
 				authorization,
@@ -380,13 +477,22 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		} else {
 			Vec::new()
 		};
-		let (roles, reader_login) = roles::read(
-			&mut snapshot,
-			&endpoint,
-			commander.as_ref().map(|snapshot| &snapshot.roles),
-			&services,
-		)
-		.await?;
+		let mut further = Vec::new();
+		for source in &sources {
+			let (state, logins) = source
+				.audit(&mut snapshot, &options.limits, &endpoint)
+				.await
+				.with_context(|| further::named(source.commander_id()))?;
+			further.push(state);
+			services.extend(logins);
+		}
+		let commander_roles: Vec<_> = commander
+			.iter()
+			.chain(further.iter().map(|further| &further.commander))
+			.map(|commander| &commander.roles)
+			.collect();
+		let (roles, reader_login) =
+			roles::read(&mut snapshot, &endpoint, &commander_roles, &services).await?;
 		let audit = crate::verify_bound_configuration(&mut snapshot, &roles).await?;
 		ensure!(
 			audit.reader_can_log_in == reader_login,
@@ -467,6 +573,12 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 			)
 			.await?;
 		}
+		for (source, further) in sources.iter().zip(&mut further) {
+			source
+				.copy(&mut snapshot, further, &bundle, &options.limits, backup_id)
+				.await
+				.with_context(|| further::named(source.commander_id()))?;
+		}
 		if needs_index {
 			let (count, copied) =
 				mirror_snapshot(&mut snapshot, &bundle.join("archive"), &options.limits).await?;
@@ -516,8 +628,15 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 			)? == companion,
 			"source companion authority changed during capture"
 		);
+		for (source, further) in sources.iter().zip(&further) {
+			source
+				.verify_unchanged(further, &options.limits)
+				.with_context(|| further::named(source.commander_id()))?;
+		}
 		let manifest = Manifest {
-			format_version: if companion.is_some() {
+			format_version: if !further.is_empty() {
+				6
+			} else if companion.is_some() {
 				5
 			} else if service_connect.is_some() {
 				4
@@ -548,10 +667,11 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 			limits: options.limits.clone(),
 			source_service_connect: service_connect.cloned(),
 			companion,
+			further,
 		};
 		let bytes = serde_json::to_vec_pretty(&manifest)?;
 		ensure!(
-			bytes.len() <= 8 * 1024 * 1024,
+			bytes.len() <= manifest_bound(manifest.further.len()),
 			"backup manifest exceeds bound"
 		);
 		let mut file = files::private_file(&bundle.join("manifest.json"))?;
@@ -578,37 +698,55 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 	files::publish(&bundle, &options.output_dir)?;
 	files::sync(parent(&options.output_dir)?)?;
 	Ok(
-		json!({"status":"backed_up","backup_id":manifest.backup_id,"database_bytes":manifest.database.bytes,"raw_records":manifest.raw_records,"raw_files":manifest.archive.iter().filter(|entry|!entry.path.starts_with("companion/")).count(),"archive_files":manifest.archive.len(),"quiesced":true,"ownership_and_acl_preserved":manifest.source_service_connect.is_none(),"managed_object_ownership_and_acl_preserved":true,"credentials_copied":false,"activated":false,
-            "source_service_connect_excluded":manifest.source_service_connect.as_ref().map_or(0,|authorization|authorization.logins.len()),
+		json!({"status":"backed_up","backup_id":manifest.backup_id,"database_bytes":manifest.database.bytes,"raw_records":manifest.raw_records,"raw_files":manifest.archive.iter().filter(|entry|!entry.path.starts_with("companion/")).count(),"archive_files":manifest.archive.len(),"further_commanders":manifest.further.len(),"quiesced":true,"ownership_and_acl_preserved":manifest.service_logins()==0,"managed_object_ownership_and_acl_preserved":true,"credentials_copied":false,"activated":false,
+            "source_service_connect_excluded":manifest.service_logins(),
             "source_service_connect_restored":false,
             "companion_directory_included":manifest.companion.is_some(),"companion_files":manifest.companion.as_ref().map_or(0,|state|state.files),"companion_bytes":manifest.companion.as_ref().map_or(0,|state|state.bytes),"market_history_files":manifest.companion.as_ref().and_then(|state|state.market_history.as_ref()).map_or(0,|history|history.files)}),
 	)
 }
 
-fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
+/// The most commanders in one bundle beside the first one.
+const MAX_FURTHER: usize = 15;
+
+/// The size limit of a manifest, which lists the files of every archive.
+const fn manifest_bound(further: usize) -> usize {
+	8 * 1024 * 1024 * (1 + further)
+}
+
+fn parse_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 	files::directory(root)?;
 	let path = root.join("manifest.json");
-	files::regular(&path, 8 * 1024 * 1024)?;
+	// How many commanders the bundle has is known only after reading it.
+	let most = u64::try_from(manifest_bound(MAX_FURTHER))?;
+	files::regular(&path, most)?;
 	let mut bytes = vec![];
-	File::open(path)?
-		.take(8 * 1024 * 1024 + 1)
-		.read_to_end(&mut bytes)?;
+	File::open(path)?.take(most + 1).read_to_end(&mut bytes)?;
 	ensure!(
-		bytes.len() <= 8 * 1024 * 1024,
+		bytes.len() <= manifest_bound(MAX_FURTHER),
 		"backup manifest exceeds bound"
 	);
 	let m: Manifest = serde_json::from_slice(&bytes)?;
+	ensure!(
+		bytes.len() <= manifest_bound(m.further.len()),
+		"backup manifest exceeds bound"
+	);
 	validate_manifest_metadata(&m, limits)?;
+	Ok(m)
+}
+
+fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
+	let m = parse_manifest(root, limits)?;
 	let names = fs::read_dir(root)?
 		.map(|entry| entry.map(|e| e.file_name()))
 		.collect::<std::io::Result<Vec<_>>>()?;
 	ensure!(
-		names.len() == 3
+		names.len() == 3 + m.further.len()
 			&& names
 				.iter()
 				.all(|n| ["manifest.json", "database.dump", "archive"]
 					.iter()
-					.any(|v| n == v)),
+					.any(|v| n == v)
+					|| m.further.iter().any(|further| *n == *further.folder())),
 		"unexpected backup bundle entry"
 	);
 	let (bytes, sha) = files::hash(&root.join("database.dump"), limits.max_dump_bytes)?;
@@ -641,7 +779,23 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 		)? == m.companion,
 		"companion authority differs from explicit manifest"
 	);
+	for further in &m.further {
+		further
+			.verify_bundle(root, limits)
+			.with_context(|| further::named(further.commander_id()))?;
+	}
 	Ok(m)
+}
+
+/// The commanders in a bundle, the first one first.
+pub(crate) fn bundled_commanders(root: &Path, limits: &BackupLimits) -> Result<Vec<CommanderId>> {
+	let manifest = parse_manifest(root, limits)?;
+	Ok(manifest
+		.commander
+		.iter()
+		.chain(manifest.further.iter().map(|further| &further.commander))
+		.map(|commander| commander.profile.commander_id.clone())
+		.collect())
 }
 
 fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()> {
@@ -653,11 +807,12 @@ fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()>
 				&& m.broad.is_some()
 				&& m.commander.is_some()
 				&& m.source_service_connect.is_some())
-			|| (m.format_version == 5 && m.broad.is_some() && m.companion.is_some()))
-			&& ((m.format_version == 4 || m.format_version == 5)
-				|| m.source_service_connect.is_none())
+			|| (m.format_version == 5 && m.broad.is_some() && m.companion.is_some())
+			|| (m.format_version == 6 && m.broad.is_some() && m.commander.is_some()))
+			&& (m.format_version == 6) != m.further.is_empty()
+			&& (matches!(m.format_version, 4..=6) || m.source_service_connect.is_none())
 			&& (m.source_service_connect.is_none() || m.commander.is_some())
-			&& (m.format_version == 5 || m.companion.is_none())
+			&& (matches!(m.format_version, 5 | 6) || m.companion.is_none())
 			&& tools::name(&m.source_database)
 			&& tools::name(&m.source_operator)
 			&& m.source_system_identifier.len() <= 20
@@ -686,7 +841,20 @@ fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()>
 			"commander snapshot exceeds restore bounds"
 		);
 	}
-	roles::names(&m.roles, m.commander.as_ref().map(|c| &c.roles))?;
+	for further in &m.further {
+		further.validate(&m.roles, &m.source_operator, limits)?;
+	}
+	let profiles: BTreeSet<_> = m
+		.commander
+		.iter()
+		.chain(m.further.iter().map(|further| &further.commander))
+		.map(|commander| commander.profile.profile_id)
+		.collect();
+	ensure!(
+		profiles.len() == m.further.len() + usize::from(m.commander.is_some()),
+		"backup manifest names a commander twice"
+	);
+	roles::names(&m.roles, &m.commander_roles())?;
 	if let Some(authorization) = &m.source_service_connect {
 		authorization.validate_manifest(
 			m.commander
@@ -702,14 +870,21 @@ fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()>
 			&& m.database.bytes <= limits.max_dump_bytes
 			&& digest(&m.database.sha256)
 			&& m.database_bytes <= limits.max_database_bytes
-			&& m.archive.len() <= limits.max_files as usize
 			&& m.migrations.len() <= 64,
 		"backup manifest exceeds explicit restore limits"
 	);
+	validate_entries(&m.archive, m.companion.is_some(), limits)
+}
+
+fn validate_entries(entries: &[Entry], companion: bool, limits: &BackupLimits) -> Result<()> {
 	ensure!(
-		m.archive.windows(2).all(|v| v[0].path < v[1].path)
-			&& m.archive.iter().all(|e| files::valid_path(&e.path)
-				&& (!e.path.starts_with("companion/") || m.companion.is_some())
+		entries.len() <= limits.max_files as usize,
+		"backup manifest exceeds explicit restore limits"
+	);
+	ensure!(
+		entries.windows(2).all(|v| v[0].path < v[1].path)
+			&& entries.iter().all(|e| files::valid_path(&e.path)
+				&& (!e.path.starts_with("companion/") || companion)
 				&& e.bytes <= limits.max_file_bytes
 				&& digest(&e.sha256)),
 		"invalid or duplicate archive manifest entry"
@@ -734,6 +909,12 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		"restore raw directory already exists; never replaced"
 	);
 	let manifest = read_manifest(&options.bundle_dir, &options.limits)?;
+	let further_ids: Vec<_> = manifest
+		.further
+		.iter()
+		.map(|further| &further.commander.profile.commander_id)
+		.collect();
+	let further_paths = further::directories(&further_ids, &options.further)?;
 	let endpoint = tools::Endpoint::read(db, &options.local).await?;
 	ensure!(
 		endpoint.operator == manifest.source_operator && endpoint.major == manifest.postgres_major,
@@ -802,17 +983,26 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	let mut marker_file = files::private_file(&raw.join(".restore-incomplete"))?;
 	marker_file.write_all(marker.as_bytes())?;
 	marker_file.sync_all()?;
+	let targets = manifest
+		.further
+		.iter()
+		.zip(further_paths)
+		.map(|(further, path)| {
+			further::Target::prepare(further, &options.bundle_dir, path, &options.limits, &marker)
+				.with_context(|| further::named(further.commander_id()))
+		})
+		.collect::<Result<Vec<_>>>()?;
 	let list = tools::restore_list(&endpoint, &dump, &temp.path).await?;
-	let commander_roles = manifest.commander.as_ref().map(|snapshot| &snapshot.roles);
+	let commander_roles = manifest.commander_roles();
 	let mut preparation = metadata_scope(db).await?;
 	let prepared = async {
 		roles::empty_target(&mut preparation, &endpoint).await?;
-		roles::prepare(&mut preparation, &manifest.roles, commander_roles).await?;
+		roles::prepare(&mut preparation, &manifest.roles, &commander_roles).await?;
 		roles::close_connect(
 			&mut preparation,
 			&endpoint,
 			&manifest.roles,
-			commander_roles,
+			&commander_roles,
 		)
 		.await?;
 		alone(&mut preparation).await?;
@@ -835,6 +1025,11 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	files::sync(&raw)?;
 	files::publish(&raw, &options.archive_dir)?;
 	files::sync(parent(&options.archive_dir)?)?;
+	for target in &targets {
+		target
+			.publish()
+			.with_context(|| further::named(target.commander_id()))?;
+	}
 	let mut command = endpoint.command("pg_restore")?;
 	command
 		.arg("--no-password")
@@ -857,7 +1052,13 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	// any operator inspection; no service enrollment/activation is performed.
 	let mut postflight = metadata_scope(db).await?;
 	let checked = async {
-		roles::close_connect(&mut postflight, &endpoint, &manifest.roles, commander_roles).await?;
+		roles::close_connect(
+			&mut postflight,
+			&endpoint,
+			&manifest.roles,
+			&commander_roles,
+		)
+		.await?;
 		let audit = crate::verify_bound_configuration(&mut postflight, &manifest.roles).await?;
 		ensure!(
 			!audit.reader_can_log_in,
@@ -867,7 +1068,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 			&mut postflight,
 			&manifest.roles,
 			&endpoint,
-			commander_roles,
+			&commander_roles,
 			&[],
 		)
 		.await?;
@@ -878,6 +1079,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		if let Some(commander) = &manifest.commander {
 			let verified = commander_snapshot(
 				&mut postflight,
+				commander.profile.profile_id,
 				&options.archive_dir,
 				&lock,
 				&options.limits,
@@ -889,6 +1091,12 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 				"restored commander checkpoint differs from backup"
 			);
 			commander_role_audit(&mut postflight, commander).await?;
+		}
+		for target in &targets {
+			target
+				.verify(&mut postflight, &options.limits, &marker)
+				.await
+				.with_context(|| further::named(target.commander_id()))?;
 		}
 		ensure!(
 			migrations(&mut postflight).await? == manifest.migrations
@@ -959,12 +1167,13 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		fs::remove_file(options.archive_dir.join(".restore-incomplete"))?;
 		files::sync(&options.archive_dir)?;
 	}
+	drop(targets);
 	drop(lock);
 	Ok(
-		json!({"status":if manifest.commander.is_some(){"restored_commander_quarantined"}else{"restored_offline"},"backup_id":manifest.backup_id,"raw_records":manifest.raw_records,"catalog_generation":manifest.catalog_generation,"ownership_and_acl_preserved":manifest.source_service_connect.is_none(),"managed_object_ownership_and_acl_preserved":true,
+		json!({"status":if manifest.commander.is_some(){"restored_commander_quarantined"}else{"restored_offline"},"backup_id":manifest.backup_id,"raw_records":manifest.raw_records,"further_commanders":manifest.further.len(),"catalog_generation":manifest.catalog_generation,"ownership_and_acl_preserved":manifest.service_logins()==0,"managed_object_ownership_and_acl_preserved":true,
         "service_connect_open":false,"reader_login":false,"credentials_copied":false,"automatic_enrollment":false,"activated":false,"source_readiness":readiness,"fresh_resource_host_review_required":true,
         "owner_metadata_connect_activation_required":true,"service_enrollment_requires_explicit_target_connect":true,
-        "source_service_connect_excluded":manifest.source_service_connect.as_ref().map_or(0,|authorization|authorization.logins.len()),"source_service_connect_restored":false,
+        "source_service_connect_excluded":manifest.service_logins(),"source_service_connect_restored":false,
         "companion_directory_included":manifest.companion.is_some(),"companion_files":manifest.companion.as_ref().map_or(0,|state|state.files),"companion_bytes":manifest.companion.as_ref().map_or(0,|state|state.bytes),"market_history_files":manifest.companion.as_ref().and_then(|state|state.market_history.as_ref()).map_or(0,|history|history.files),"companion_receipts_preserved":manifest.companion.is_some(),
         "broad_recovery":broad_recovery,
         "commander_rebind_required":manifest.commander.is_some(),"quarantine_marker_retained":manifest.commander.is_some(),

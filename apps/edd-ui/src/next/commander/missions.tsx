@@ -6,7 +6,7 @@ import { milliseconds } from "../ui/time";
 import styles from "./commander.module.css";
 import { Loaded, Trust } from "./parts";
 import { useRead } from "./reads";
-import { count, credits, destination, missionKind, plural, short } from "./words";
+import { count, credits, destination, isOver, missionKind, missionsNow, plural, short } from "./words";
 
 const views = [{ id: "active", label: "Active" }, { id: "goals", label: "Community goals" }, { id: "history", label: "History" }] as const;
 const day = 86_400_000;
@@ -15,28 +15,27 @@ export function Missions() {
 	const view = useTab(views, "view"), now = useNow();
 	const open = useRead("openMissions"), goals = useRead("communityGoals"), ended = useRead("endedMissions", "", view === "history");
 	const missions = open.data?.missions;
-	const active = open.data?.page.rows.filter(({ expired }) => expired !== true) ?? [];
+	const { active, late, reward, unstated } = missionsNow(open.data?.page.rows ?? [], now);
 	const next = Math.min(...active.flatMap(({ expires_at }) => { const at = milliseconds(expires_at); return at !== undefined && at > now ? [at] : []; }));
 	const known = missions && (Number(missions.open) > 0 || missions.last_listed);
-	const reward = missions?.offered_reward;
 	return <>
 		<Hero size="small" seed="missions" title="Missions" lede={known ? active.length ? `${plural(active.length, "job")} to do.` : "Nothing on your list." : undefined}
 			strip={missions && <StatStrip>
 				<Stat label="Active" value={known ? count(active.length) : null} />
-				<Stat label="To earn" value={!known || active.length > 0 && reward?.credits == null ? null : active.length ? short(reward!.credits) : 0} unit="Cr"
-					note={active.length > 0 && Number(reward?.missions_without_stated_reward) > 0 && `without ${plural(reward!.missions_without_stated_reward, "mission")} of unknown reward`} />
+				<Stat label="To earn" value={known ? short(reward) : null} unit="Cr"
+					note={reward !== null && unstated > 0 && `without ${plural(unstated, "mission")} of unknown reward`} />
 				<Stat label="Next deadline" value={Number.isFinite(next) ? <Ago time={new Date(next)} /> : active.length || !known ? null : "None"} />
 			</StatStrip>} tabs={<Tabs tabs={views} label="Missions" name="view" />} />
 		{view === "active" ? <>
 			<Trust of={{ "your missions": open }} />
 			<Loaded read={open} lines={8}>{({ page: { rows } }) => rows.length ? <>
 				{active.length ? <Grid min="23rem">{active.map(mission => <MissionCard key={mission.mission_id} mission={mission} now={now} />)}</Grid> : null}
-				{rows.length > active.length && <Panel title="Past their deadline" note="They stay on this list until the game takes them off."><ul className={styles.log}>
-					{rows.filter(({ expired }) => expired === true).map(mission => <li key={mission.mission_id}><strong>{titleOf(mission)}</strong><span>{mission.faction}</span><Ago time={mission.expires_at} /></li>)}</ul></Panel>}
+				{late.length > 0 && <Panel title="Past their deadline" note="They stay on this list until the game takes them off."><ul className={styles.log}>
+					{late.map(mission => <li key={mission.mission_id}><strong>{titleOf(mission)}</strong><span>{mission.faction}</span><Ago time={mission.expires_at} /></li>)}</ul></Panel>}
 			</> : <Empty title={known ? "No missions" : "No missions yet"} icon="scroll-text">{known ? "Take one at a mission board, and it shows up here." : "The game lists them when it starts."}</Empty>}</Loaded>
 		</> : view === "goals" ? <>
 			<Trust of={{ "your community goals": goals }} />
-			<Loaded read={goals} lines={8}>{data => <Goals data={data} />}</Loaded>
+			<Loaded read={goals} lines={8}>{data => <Goals data={data} now={now} />}</Loaded>
 		</> : <>
 			<Trust of={{ "your past missions": ended }} />
 			<Loaded read={ended} lines={8}>{({ page: { rows } }) => <Table label="Past missions" columns={endedColumns} rows={rows} rowKey={row => row.mission_id} limit={50}
@@ -80,15 +79,15 @@ const endedColumns: readonly Column<EndedMission>[] = [
 ];
 
 const goalWords: Readonly<Record<CommunityGoal["status"], string>> = { joined: "Joined", discarded: "Left", rewarded: "Rewarded", not_listed: "Over" };
-function Goals({ data }: { data: CommanderReads["communityGoals"] }) {
+function Goals({ data, now }: { data: CommanderReads["communityGoals"]; now: number }) {
 	if (!data.joined.length && !data.ended.length) return <Empty title="No community goals yet" icon="users">Sign up for one in the game, and your part in it shows up here.</Empty>;
 	return <>
 		{data.joined.map(goal => <Panel key={goal.cgid} title={goal.title ?? "A community goal"} note={[goal.market, goal.system].filter(Boolean).join(", ")}
-			actions={goal.past_deadline ? <Badge>Over</Badge> : goal.is_complete ? <Badge tone="ok">Complete</Badge> : <Badge tone="accent" icon="clock">Ends <Ago time={goal.expiry} unknown="at an unknown time" /></Badge>}>
+			actions={isOver(goal.expiry, goal.past_deadline, now) ? <Badge>Over</Badge> : goal.is_complete ? <Badge tone="ok">Complete</Badge> : <Badge tone="accent" icon="clock">Ends <Ago time={goal.expiry} unknown="at an unknown time" /></Badge>}>
 			<div className={styles.goal}>
 				<Facts min="8rem" facts={[["You brought", count(goal.player_contribution)], ["Your place", place(goal)], ["Reward so far", goal.bonus === null && goal.tier_reached === null && goal.listed ? "None yet" : credits(goal.bonus)],
 					["Reached", goal.tier_reached ?? (goal.listed ? "No tier yet" : null)], ["Everyone together", short(goal.current_total)], ["Pilots", count(goal.contributors)]]} />
-				{goal.listed && <p className={styles.trust}>Numbers from <Ago time={goal.listed.observed_at} />. Others go on in the meantime.</p>}
+				{goal.listed && <p className={styles.trust}>Numbers from <Ago time={goal.listed.observed_at} />. {!isOver(goal.expiry, goal.past_deadline, now) && " Others go on in the meantime."}</p>}
 			</div>
 		</Panel>)}
 		{data.ended.length > 0 && <Panel title="Earlier goals"><ul className={styles.log}>{data.ended.map(goal => <li key={goal.cgid}><strong>{goal.title ?? "A community goal"}</strong>

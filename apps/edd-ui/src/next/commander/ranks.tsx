@@ -20,6 +20,8 @@ export const highest = (ranks?: readonly RankRow[]) => known(ranks).filter(({ ra
 /** Ranks with a next one, the closest first. */
 export const closest = (ranks: readonly RankRow[]) => known(ranks).filter(({ progress }) => progress !== null && progress > 0 && progress < 100).sort((a, b) => b.progress! - a.progress!);
 
+const as: Readonly<Record<Career, string>> = { combat: "in combat", trade: "as a trader", explorer: "as an explorer", mercenary: "as a mercenary", exobiologist: "as an exobiologist", cqc: "in CQC", empire: "in the Imperial Navy", federation: "in the Federal Navy" };
+
 const views = [{ id: "ranks", label: "Ranks" }, { id: "reputation", label: "Reputation" }, { id: "engineers", label: "Engineers" }, { id: "milestones", label: "Milestones" }] as const;
 
 export function Ranks() {
@@ -27,7 +29,7 @@ export function Ranks() {
 	const ranks = useRead("ranks");
 	const best = highest(ranks.data?.ranks);
 	return <>
-		<Hero size="small" seed="ranks" title="Ranks & reputation" lede={best ? <>Your highest rank is <b>{best.name}</b>, as {/^[aeiou]/i.test(best.label) ? "an" : "a"} {best.label.toLowerCase()}.</> : "What you have earned, and who noticed."}
+		<Hero size="small" seed="ranks" title="Ranks & reputation" lede={best ? <>Your highest rank is <b>{best.name}</b>, {as[best.career]}.</> : "What you have earned, and who noticed."}
 			tabs={<Tabs tabs={views} label="Ranks & reputation" name="view" />} />
 		{view === "ranks" ? <Careers ranks={ranks} /> : view === "reputation" ? <Reputation ranks={ranks} /> : view === "engineers" ? <EngineerList /> : <Milestones />}
 	</>;

@@ -6,8 +6,9 @@ import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
-	Ago, Facts, FillBox, MaterialGrade, Medal, Meter, Rank, Ring, Slot, Stat, Table, Tabs, careers, relativeTime, useTab, type Career, type Column, type Grade, type Tab,
+	Ago, Facts, FillBox, MaterialGrade, Medal, Menu, Meter, planetLook, Rank, Ring, Scale, ShipArt, Slot, starLook, Stat, Table, Tabs, careers, drawnShips, relativeTime, useTab, type Career, type Column, type Grade, type Tab,
 } from "../src/next/ui";
+import { shipSymbols } from "../src/next/names/ships";
 import { LineChart, spread, type Series } from "../src/next/ui/chart";
 
 let cleanUp = () => {};
@@ -107,6 +108,53 @@ test("the open tab is in the address, and the first needs none", async () => {
 	expect(state()).toEqual(["overview", "Overview", { system: 1 }]);
 	await act(async () => router.navigate({ to: ".", search: { tab: "no such tab" } as never }));
 	expect(state().slice(0, 2)).toEqual(["overview", "Overview"]);
+});
+
+test("a tab that is a page of its own leaves behind what the address says about the one before", async () => {
+	const tabs: Tab[] = [{ id: "ships", label: "Ships" }, { id: "missions", label: "Missions" }];
+	const { mount, router, click } = await open(() => <Tabs tabs={tabs} label="Parts" alone />, "/?ship=7");
+	await click(mount.querySelectorAll("a")[1]);
+	expect(router.state.location.search as unknown).toEqual({ tab: "missions" });
+	await click(mount.querySelectorAll("a")[0]);
+	expect(router.state.location.search as unknown).toEqual({});
+});
+
+test("a menu opens on its button and closes on Escape or a click elsewhere", async () => {
+	const { mount, click } = await open(() => <><Menu icon="volume-2" label="Voice" state="off">Settings</Menu><p>Elsewhere</p></>);
+	const button = mount.querySelector("button")!, panel = mount.querySelector('[role="group"]')!;
+	const events = window as unknown as { KeyboardEvent: typeof KeyboardEvent; Event: typeof Event };
+	expect([button.getAttribute("aria-expanded"), button.getAttribute("aria-controls"), panel.hasAttribute("hidden")]).toEqual(["false", panel.id, true]);
+	await click(button);
+	expect([button.getAttribute("aria-expanded"), panel.hasAttribute("hidden")]).toEqual(["true", false]);
+	await act(async () => document.dispatchEvent(new events.KeyboardEvent("keydown", { key: "Escape" })));
+	expect(panel.hasAttribute("hidden")).toBe(true);
+	expect(document.activeElement).toBe(button);
+	await click(button);
+	await act(async () => { mount.querySelector("p")!.dispatchEvent(new events.Event("pointerdown", { bubbles: true })); });
+	expect(panel.hasAttribute("hidden")).toBe(true);
+});
+
+test("a scale goes both ways from its middle, and an unknown value has no bar", () => {
+	const bar = (value: number | null) => renderToStaticMarkup(<Scale label="Empire" value={value} />);
+	expect(bar(-40)).toContain('aria-valuenow="-40"');
+	expect(bar(-40)).not.toBe(bar(40));
+	expect(bar(null)).toContain('aria-label="Empire: unknown"');
+});
+
+test("every ship has a drawing, and one that nobody knows gets a plain one", () => {
+	const drawing = (type: string) => renderToStaticMarkup(<ShipArt type={type} />);
+	expect(shipSymbols.filter(symbol => !drawnShips.includes(symbol))).toEqual([]);
+	expect(drawing("a_ship_of_tomorrow")).toContain("<path");
+	expect(new Set(["sidewinder", "type9", "anaconda", "mandalay"].map(drawing)).size).toBe(4);
+});
+
+test("planets and stars look like what they are, by the names of the journal and of the map", () => {
+	for (const [journal, map] of [["Earthlike body", "earth_like"], ["Water world", "water_world"], ["High metal content body", "high_metal_content"], ["Icy body", "icy"], ["Sudarsky class III gas giant", "gas_giant_class_3"]]) {
+		expect(planetLook(journal), journal).toBe(planetLook(map));
+	}
+	expect(new Set(["Earthlike body", "Icy body", "Sudarsky class III gas giant"].map(planetLook)).size).toBe(3);
+	expect(starLook("M")).not.toBe(starLook("B"));
+	expect([planetLook(null), starLook(undefined)]).not.toContain(undefined);
 });
 
 test("tags at the ends of lines never cover each other", () => {

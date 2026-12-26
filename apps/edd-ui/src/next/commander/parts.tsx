@@ -35,7 +35,7 @@ export function Trust({ of, dated, about }: { of: Named; dated?: boolean; about?
 		{answers.length > 0 && (!dated || at !== undefined && (incomplete || kept.length + missing.length > 0)) && <p className={styles.trust}>
 			{at === undefined ? "Your journal says nothing about this yet." : <>{about ? `Your journal last mentioned ${about}` : "From your journal,"} <Ago time={new Date(at)} />.</>}
 			{incomplete && at !== undefined && " Some entries are missing, so a few facts may be out of date."}
-			{Number.isFinite(checked) && ` Checked ${relativeTime(checked, now)}.`}
+			{Number.isFinite(checked) && ` Checked ${relativeTime(Math.min(checked, now), now)}.`}
 			{missing.length > 0 && ` This server is too old to know ${list(missing)}.`}
 		</p>}
 	</>;

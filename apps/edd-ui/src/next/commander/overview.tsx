@@ -12,7 +12,7 @@ import styles from "./commander.module.css";
 import { Loaded, serviceSearch, SystemLinks, Trust } from "./parts";
 import { closest, highest } from "./ranks";
 import { useRead } from "./reads";
-import { amount, count, credits, destination, exactCredits, newest, percent, plural, shipTitle, short, span } from "./words";
+import { amount, count, credits, destination, exactCredits, missionsNow, newest, percent, plural, shipTitle, short, span } from "./words";
 
 const hour = 3600_000;
 const section = (tab: string, more: Record<string, string> = {}) => ({ tab, ...more }) as never;
@@ -110,7 +110,7 @@ export function Overview() {
 	const last = newest(Object.values(reads).map(({ data }) => data), now);
 	const start = wealth.data?.page.rows.find(({ credits }) => credits !== null);
 	const money = start ?? profile.data;
-	const open = missions.data && Number(missions.data.missions.open) - Number(missions.data.missions.expired);
+	const doing = missions.data && missionsNow(missions.data.page.rows, now), open = doing?.active.length;
 	const unknownMissions = missions.data && !Number(missions.data.missions.open) && !missions.data.missions.last_listed && missions.data.coverage.missions_may_be_outdated;
 	const sold = unsold.data?.unsold;
 	const nothingHeld = sold && !Number(sold.exploration.systems) && !Number(sold.exobiology.organisms);
@@ -130,7 +130,7 @@ export function Overview() {
 					note={money?.credits != null && <>when the game started <Ago time={money.credits_source?.observed_at} unknown="at an unknown time" /></>} />
 				<Stat label="Unsold data" value={!sold || last === undefined ? null : nothingHeld ? "None" : sold.estimated_credits === null ? null : <span title={exactCredits(sold.estimated_credits)!}>{short(sold.estimated_credits)}</span>}
 					unit={sold?.estimated_credits != null && !nothingHeld ? "Cr" : undefined} note={!nothingHeld && heldSince !== undefined && heldSince < now && `estimated, held for ${span((now - heldSince) / 1000)}`} />
-				<Stat label="Active missions" value={open === undefined || unknownMissions ? null : count(open)} note={Boolean(open) && missions.data?.missions.offered_reward.credits != null && `${credits(missions.data.missions.offered_reward.credits)} to earn`} />
+				<Stat label="Active missions" value={open === undefined || unknownMissions ? null : count(open)} note={Boolean(open) && doing!.reward !== null && `${credits(doing!.reward)} to earn`} />
 				<Stat label="Last journal entry" value={last === undefined ? null : <Ago time={new Date(last)} />} />
 			</StatStrip>} />
 		<Trust of={reads} dated />

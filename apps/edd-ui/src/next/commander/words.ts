@@ -1,5 +1,5 @@
 /** Numbers and facts in the words that the Commander pages use. */
-import type { CommanderReads, LoadoutSummary, MissionDestination, ShipPlace, ShipRow } from "../commander-api";
+import type { CommanderReads, MissionDestination, OpenMission, ShipPlace, ShipRow } from "../commander-api";
 import type { Numeric } from "../feeds";
 import { shipName } from "../names/ships";
 import { readableSymbol } from "../names/readable";
@@ -38,8 +38,14 @@ export const place = (where: Pick<ShipPlace, "star_system" | "station_name"> | n
 	where && [where.station_name, where.star_system].filter(Boolean).join(", ") || null;
 export const destination = (where: MissionDestination | null) =>
 	where && [where.settlement_name ?? where.station_name, where.star_systems.join(" or ")].filter(Boolean).join(", ") || null;
-/** What a ship cost with its modules, only if both are known. */
-export const isWhole = (loadout: LoadoutSummary | null) => loadout?.hull_health == null ? null : Number(loadout.hull_health);
+/** The server compared a deadline with its clock when it answered, and an answer can be on screen for long. */
+export const isOver = (deadline: string | null, stated: boolean | null, now: number) => stated === true || milliseconds(deadline)! <= now;
+/** The missions that can still be done, those that are late, and what the first pay as far as they say it. */
+export function missionsNow(rows: readonly OpenMission[], now: number) {
+	const late = rows.filter(({ expires_at, expired }) => isOver(expires_at, expired, now)), active = rows.filter(row => !late.includes(row));
+	const stated = active.flatMap(({ reward }) => reward === null ? [] : [Number(reward)]);
+	return { active, late, reward: stated.length || !active.length ? stated.reduce((sum, reward) => sum + reward, 0) : null, unstated: active.length - stated.length };
+}
 
 /** `Mission_Massacre_Conflict` is "Massacre conflict". */
 export const missionKind = (kind: string | null) => kind && sentence(readableSymbol(kind.replace(/^Mission_/i, "").replace(/_name$/i, "")).toLowerCase());

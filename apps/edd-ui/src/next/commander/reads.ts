@@ -92,11 +92,5 @@ export function useJournalRefresh() {
 	}, [subscribe, client]);
 }
 
-/** Why there is nothing, in one sentence. */
-export function failure(error: Error, what: string) {
-	if (error instanceof FeedHttpError && error.status === 404) return `This server is too old to know ${what}.`;
-	if (error instanceof FeedHttpError && error.code?.startsWith("journal_index_")) return `Eddington is still reading your journal. ${what[0].toUpperCase()}${what.slice(1)} will appear here by itself.`;
-	return `${what[0].toUpperCase()}${what.slice(1)} could not be loaded. The next try is in a few seconds.`;
-}
 export const isWaiting = (error: Error | null) => error instanceof FeedHttpError && Boolean(error.code?.startsWith("journal_index_"));
 export const isMissing = (error: Error | null) => error instanceof FeedHttpError && error.status === 404;

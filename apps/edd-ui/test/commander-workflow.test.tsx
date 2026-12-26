@@ -145,3 +145,56 @@ test("unknown clocks, an absent policy and journal gaps stay visible", async () 
 	await refresh();
 	expect(status("context")).toBe("Showing last available data · Unavailable. Retrying automatically.");
 });
+
+const search = (value: string) => act(async () => {
+	const input = card("inventory").querySelector<HTMLInputElement>('input[type="search"]')!;
+	expect(input.closest("label")?.textContent).toContain("Filter materials");
+	Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+	input.dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+});
+const matchCount = () => card("inventory").querySelector('.controls [role="status"]')?.textContent;
+const summaries = () => [...card("inventory").querySelectorAll("summary")].map(summary => summary.textContent);
+
+test("the material filter counts matches and keeps zero, empty and unobserved apart", async () => {
+	replies.inventory = { materials: { Raw: { carbon: 0, iron: 12 }, Manufactured: {} } };
+	await render();
+	expect(matchCount()).toBe("2 materials listed");
+	expect(summaries()).toEqual(["Raw · Unknown", "Manufactured · Unknown · Observed empty", "Encoded · Unknown · Not observed"]);
+
+	await search(" CARB ");
+	expect(matchCount()).toBe("1 of 2 materials match");
+	expect(metric(card("inventory"), "carbon")).toBe("0");
+	expect(metric(card("inventory"), "iron")).toBeUndefined();
+
+	// The filter outlives a successful, a failed and an empty refresh.
+	replies.inventory = { materials: { Raw: { carbon: 3, iron: 12 }, Manufactured: { carbonfixture: 0 } } };
+	await refresh();
+	expect(matchCount()).toBe("2 of 3 materials match");
+	expect(metric(card("inventory"), "carbon")).toBe("3");
+	expect(metric(card("inventory"), "carbonfixture")).toBe("0");
+	for (const failed of [undefined, null]) {
+		replies.inventory = failed;
+		await refresh();
+		expect(status("inventory")).toContain("Showing last available data");
+		expect(matchCount()).toBe("2 of 3 materials match");
+	}
+
+	await search("12");
+	expect(matchCount()).toBe("0 of 3 materials match");
+	expect(summaries()).toEqual(["Raw · Unknown · No match", "Manufactured · Unknown · No match", "Encoded · Unknown · Not observed"]);
+	expect(card("inventory").textContent).toContain("No material in this category matches the filter.");
+	await search("");
+	expect(matchCount()).toBe("3 materials listed");
+});
+
+test("an unobserved inventory is not a filter without matches", async () => {
+	replies.inventory = {};
+	await render();
+	await search("carbon");
+	expect(matchCount()).toBe("No materials observed yet");
+	expect(summaries().every(summary => summary?.endsWith("Not observed"))).toBe(true);
+	replies.inventory = { materials: { Raw: {} } };
+	await refresh();
+	expect(matchCount()).toBe("0 of 0 materials match");
+	expect(summaries()[0]).toBe("Raw · Unknown · Observed empty");
+});

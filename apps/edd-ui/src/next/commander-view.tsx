@@ -168,25 +168,41 @@ function ConfirmedLocation({ view }: { view: Location }) {
 	]} />;
 }
 function MaterialInventory({ view }: { view: Inventory }) {
-	return <>{categories.map(category => <MaterialCategory key={category} category={category} view={view} />)}</>;
+	const [filter, setFilter] = useState("");
+	const query = filter.trim().toLowerCase();
+	const observed = categories.map(category => view.materials?.[category]).filter(value => value != null);
+	const names = observed.flatMap(value => Object.keys(value));
+	const matches = names.filter(name => name.toLowerCase().includes(query));
+	return <>
+		<div className="controls">
+			<label>Filter materials <input type="search" value={filter} onChange={event => setFilter(event.target.value)} /></label>
+			<span role="status">{observed.length === 0 ? "No materials observed yet"
+				: query ? `${matches.length} of ${names.length} materials match` : `${names.length} materials listed`}</span>
+		</div>
+		{categories.map(category => <MaterialCategory key={category} category={category} view={view} query={query} />)}
+	</>;
 }
-function MaterialCategory({ category, view }: { category: Category; view: Inventory }) {
+function MaterialCategory({ category, view, query }: { category: Category; view: Inventory; query: string }) {
 	const status = view.category_status?.[category];
 	const complete = view.category_complete?.[category];
 	const materials = view.materials?.[category];
 	const counts = materials == null ? null : Object.entries(materials);
+	// The journal's own names, as displayed. Only the name is matched, never the count.
+	const matches = counts?.filter(([name]) => name.toLowerCase().includes(query)) ?? [];
 	const [open, setOpen] = useState<boolean>();
 	const incomplete = status?.confidence === "incomplete" || status?.complete === false || complete === false || view.transport_gap === true;
 	const confirmed = status?.confidence === "complete_applied_prefix" || status?.complete === true || complete === true;
 	const completeness = incomplete ? "Incomplete" : confirmed ? "Complete for applied journal" : "Unknown";
-	const summary = counts == null ? "Not observed" : counts.length === 0 ? "Observed empty" : "";
+	const summary = counts == null ? "Not observed" : counts.length === 0 ? "Observed empty"
+		: !query ? "" : matches.length === 0 ? "No match" : `${matches.length} of ${counts.length} match`;
 	return <details open={open ?? Boolean(counts?.length)}>
 		<summary onClick={event => {
 			event.preventDefault();
 			setOpen(!event.currentTarget.parentElement?.hasAttribute("open"));
 		}}>{[category, completeness, summary].filter(Boolean).join(" · ")}</summary>
 		<Fields values={[...ages(status), ["Stale under source-age policy", status?.stale]]} />
-		{counts && counts.length > 0 && <Fields values={counts} />}
+		{matches.length > 0 ? <Fields values={matches} />
+			: Boolean(counts?.length) && <p className="note">No material in this category matches the filter.</p>}
 	</details>;
 }
 function ExplorationOpportunities({ view, now }: { view: Opportunities; now: number }) {

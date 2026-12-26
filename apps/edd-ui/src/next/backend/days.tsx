@@ -3,6 +3,7 @@ import { coverageOf, day, dayName, dayNames, earlier, headline, lastCutoff, last
 import type { SpanshCoverage, SpanshDump } from "../feeds";
 import { Icon, type IconName } from "../ui/icon";
 import { relativeTime } from "../ui/time";
+import { Verdict } from "../ui/verdict";
 import styles from "./days.module.css";
 import { fills, importNames, isActive, tiers } from "./dumps";
 
@@ -59,10 +60,7 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 	const [stop, setStop] = useState(days.length - 1);
 	const row = useRef<HTMLDivElement>(null);
 	if (!days.length || !coverage) {
-		return <section className={styles.panel} data-state="unknown" aria-labelledby="coverage-headline">
-			<header className={styles.headline}><span className={styles.sign}><Icon name="info" size="100%" /></span>
-				<div><h2 id="coverage-headline">Coverage is unknown</h2><p>{unknown}</p></div></header>
-		</section>;
+		return <Verdict tone="quiet" title="Coverage is unknown" note={unknown} />;
 	}
 	const missing = days.filter(({ state }) => state !== "covered");
 	const before = earlier(coverage, days[0].end - day);
@@ -76,12 +74,8 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 		event.preventDefault();
 		(row.current!.children[to] as HTMLElement).focus();
 	}
-	return <section className={styles.panel} data-state={missing.length ? "missing" : "covered"} aria-labelledby="coverage-headline">
-		<header className={styles.headline}>
-			<span className={styles.sign}><Icon name={missing.length ? "warning" : "check"} size="100%" /></span>
-			<div><h2 id="coverage-headline">{headline(days).replace(/([A-Z][a-z]{2}) (\d)/g, "$1\u00a0$2")}</h2>
-				<p>{missing.length ? remedy(days, dumps) : coverage.full === undefined ? "Each of these days has been imported." : "Nothing is missing."}</p></div>
-		</header>
+	return <Verdict tone={missing.length ? "danger" : "ok"} title={headline(days).replace(/([A-Z][a-z]{2}) (\d)/g, "$1\u00a0$2")}
+		note={missing.length ? remedy(days, dumps) : coverage.full === undefined ? "Each of these days has been imported." : "Nothing is missing."}>
 		<div className={styles.time}>
 			<p className={styles.before} data-state={before.state}><Icon name={before.state === "covered" ? "check" : before.state === "missing" ? "x" : "info"} size="1.25rem" />{before.text}</p>
 			<div ref={row} className={styles.days} role="group" aria-label="The last 30 days, one box for each">
@@ -98,5 +92,5 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 			<p className={styles.after}><Icon name="clock" size="1.25rem" />{tail(days.at(-1)!.end, now!, nextCheck)}</p>
 		</div>
 		<p className={styles.note}>A day runs from 22:00 to 22:00 UTC, like the dumps.{asOf && ` This is from the snapshot of ${asOf}, because there is no current report from the import worker.`}</p>
-	</section>;
+	</Verdict>;
 }

@@ -5,6 +5,7 @@ export { Badge, type Tone } from "./badge";
 export { Banner } from "./banner";
 export { Button, ButtonLink } from "./button";
 export { Choice } from "./choice";
+export { classes } from "./classes";
 export { CopyButton, SystemName } from "./copy";
 export { Chip, ChipLink, Chips, Field, Has } from "./field";
 export { Hero } from "./hero";
@@ -19,5 +20,6 @@ export { Empty, ErrorNotice, Loading, Notice } from "./states";
 export { Table, type Column } from "./table";
 export { Tabs, useTab, type Tab } from "./tabs";
 export { Tile } from "./tile";
+export { Verdict } from "./verdict";
 export { exactTime, relativeTime, useNow, type Time } from "./time";
 // Charts are in "./chart", because their library is large and only some pages have any.

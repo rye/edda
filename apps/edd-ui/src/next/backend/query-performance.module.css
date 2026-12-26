@@ -1,0 +1,15 @@
+.severities { display: flex; flex-wrap: wrap; gap: .5rem; }
+.findings { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.findings li { --tone: var(--info); display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding: 1rem 1.15rem; border: 1px solid var(--line); border-inline-start: 4px solid var(--tone); border-radius: var(--radius); background: var(--raised); overflow-wrap: anywhere; }
+.findings [data-severity=critical] { --tone: var(--danger); }
+.findings [data-severity=warning] { --tone: var(--warn); }
+.findings h3 { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; font-size: 1.125rem; }
+.findings details > * + * { margin-top: .75rem; }
+.subject { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.statements th { width: 100%; max-width: 0; min-width: 17rem; vertical-align: top; }
+.statements td { vertical-align: top; }
+.statements summary { width: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.statements summary small { display: block; color: var(--muted); font-weight: 400; }
+.statements th > details > * + * { margin-top: .6rem; font-weight: 400; }
+.plan { margin: 0; padding-inline-start: 1.1rem; font-size: .875rem; font-weight: 400; overflow-wrap: anywhere; white-space: normal; }
+@media (width < 48rem) { .statements th { max-width: none; min-width: 0; } }

@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { useContext, useEffect, useMemo, useState } from "react";
 import { sessionContext } from "../access";
-import { bucketResolution, latency, latencyFields, phaseFamily, seriesNames, tableFields, windows } from "../chart-data";
+import { latency, latencyFields, phaseFamily, seriesNames, tableFields, windows } from "../chart-data";
 import { time, useFeed, type Phase, type TimingFeed, type TimingPoint } from "../feeds";
-import { FeedStatus } from "../shared";
 import { seriesClass, TimingChart, type TimingSeries } from "../timing-chart";
+import { Button, Field, Panel } from "../ui";
+import { FeedNotice, Updated } from "./freshness";
+import reports from "./report.module.css";
 
 const noPoints: TimingPoint[] = [];
 const preferredPhases = ["apply", "commit", "checkpoint"];
@@ -97,7 +99,7 @@ function savedSeries() {
 
 function TimingTable({ phases }: { phases: TimingPhase[] }) {
 	return <details>
-		<summary>Latency data</summary>
+		<summary>Show as a table</summary>
 		<div className="table-frame" tabIndex={0} role="region" aria-label="Latency data table">
 			<table>
 				<thead><tr><th scope="col">Phase</th><th scope="col">Family</th><th scope="col">Window</th><th scope="col">Ended (UTC)</th>{tableFields.map(field =>
@@ -135,8 +137,8 @@ function TimingLegend({ phases, selected, update, defaults }: {
 
 	return <section className="legend" aria-label="Latency series">
 		<div className="legend-heading">
-			<h3>Latency series</h3>
-			<button type="button" disabled={!phases.length} onClick={() => update(defaults)}>Reset to defaults</button>
+			<h3>What the chart shows</h3>
+			<Button look="quiet" disabled={!phases.length} onClick={() => update(defaults)}>Reset to defaults</Button>
 		</div>
 		<div className="legend-frame" role="region" aria-label="Series toggles" tabIndex={0}>
 			<table>
@@ -164,9 +166,7 @@ export function TimingSection() {
 }
 
 /** Points other sections at the one write timing chart. */
-export function TimingLink() {
-	return <p className="caption"><Link to="/backend/$section" params={{ section: "timing" }}>Write timing</Link> · latency and throughput by phase</p>;
-}
+export const TimingLink = () => <p className={reports.quiet}>How long each step of a write takes is under <Link to="/backend/$section" params={{ section: "timing" }}>Write speed</Link>.</p>;
 
 export function WriteTiming({ data, status }: { data?: TimingFeed; status?: string }) {
 	const phases = useMemo(() => timingPhases(data?.phases ?? []), [data?.phases]);
@@ -212,26 +212,26 @@ export function WriteTiming({ data, status }: { data?: TimingFeed; status?: stri
 		return { latency, throughput };
 	}, [phases, selected]);
 
-	return <section className="panel">
-		<h2>Phase timing</h2>
-		<FeedStatus data={data} status={status} />
-		<div className="controls">
-			<label>Layout <select value={layout} onChange={event => updateLayout(event.target.value === "family" ? "family" : "combined")}>
-				<option value="combined">Combined</option><option value="family">By family</option>
-			</select></label>
-			<label>Latency scale <select value={logarithmic ? "log" : "linear"}
-				onChange={event => setLogarithmic(event.target.value === "log")}>
-				<option value="log">Logarithmic</option><option value="linear">Linear</option>
-			</select></label>
+	return <Panel title="Time per write" note={<Updated data={data} />}>
+		<div className={reports.stack}>
+			<FeedNotice data={data} status={status} subject="The write timing report" />
+			<div className={reports.filters} data-timing-options>
+				<Field label="Layout"><select value={layout} onChange={event => updateLayout(event.target.value === "family" ? "family" : "combined")}>
+					<option value="combined">Everything in one chart</option><option value="family">A chart for each group</option>
+				</select></Field>
+				<Field label="Scale"><select value={logarithmic ? "log" : "linear"} onChange={event => setLogarithmic(event.target.value === "log")}>
+					<option value="log">Logarithmic</option><option value="linear">Linear</option>
+				</select></Field>
+			</div>
+			<TimingChart title="Write latency" series={visible.latency} times={times} metric="latency" logarithmic={logarithmic}
+				hasPhases={phases.length > 0} families={layout === "family" ? families : undefined} />
+			<TimingLegend phases={phases} selected={selected} update={update} defaults={defaults} />
+			<p className={reports.quiet}>p50, p90 and p99 are the times that 50%, 90% and 99% of the writes stayed under. They are the upper end of a range, so the true time can be down to half of it.</p>
+			<TimingTable phases={phases} />
+			<details>
+				<summary>Rows per second</summary>
+				<TimingChart title="Rows per second" series={visible.throughput} times={times} metric="throughput" hasPhases={phases.length > 0} />
+			</details>
 		</div>
-		<p className="resolution">{bucketResolution}</p>
-		<TimingChart title="Write latency" series={visible.latency} times={times} metric="latency" logarithmic={logarithmic}
-			hasPhases={phases.length > 0} families={layout === "family" ? families : undefined} />
-		<TimingLegend phases={phases} selected={selected} update={update} defaults={defaults} />
-		<TimingTable phases={phases} />
-		<details className="throughput">
-			<summary>Throughput (rows/s)</summary>
-			<TimingChart title="Rows per second" series={visible.throughput} times={times} metric="throughput" hasPhases={phases.length > 0} />
-		</details>
-	</section>;
+	</Panel>;
 }

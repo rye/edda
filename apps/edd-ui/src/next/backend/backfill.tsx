@@ -1,64 +1,60 @@
 import { memo, useContext, useState } from "react";
 import { sessionContext } from "../access";
 import { duration, RESUME_WAIT_MS } from "../eddn-health";
-import { bytes, number, statusLabel, time, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint } from "../feeds";
-import { FeedStatus, Metrics } from "../shared";
+import { bytes, number, statusLabel, useFeed, type Checkpoint, type ImportFeed, type ImportProgress, type LocalCheckpoint } from "../feeds";
+import { Ago, Badge, Chip, Empty, Facts, Meter, Panel, type Tone } from "../ui";
 import { Alerts } from "./alerts";
+import styles from "./backfill.module.css";
 import { moment, useClock } from "./eddn-health";
+import { FeedNotice, Updated } from "./freshness";
 import { busyNote, isBusy, isHandling, reviewSpansh, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
+import reports from "./report.module.css";
 import { TimingLink } from "./timing";
 
 const byName = (a: string, b: string) => a.localeCompare(b);
+const count = (value: Parameters<typeof number>[0]) => value == null ? undefined : number(value);
 
-function ImportMetrics({ sample }: { sample: Checkpoint }) {
-	return <Metrics values={[
-		["Records read", number(sample.ordinal)], ["In scope", number(sample.selected)],
-		["Outside scope", number(sample.outside)], ["Deferred", number(sample.deferred)],
-		["Future patches skipped", number(sample.skipped_future_patches)], ["Records per second", number(sample.items_per_second)],
-	]} />;
-}
+const ImportFacts = ({ sample }: { sample: Checkpoint }) => <Facts min="8rem" facts={[
+	["Records read", count(sample.ordinal)], ["Records per second", count(sample.items_per_second)], ["In scope", count(sample.selected)],
+	["Outside scope", count(sample.outside)], ["Deferred", count(sample.deferred)], ["Future patches skipped", count(sample.skipped_future_patches)],
+]} />;
 
 const classificationLabels: Record<string, string> = {
 	// The feed also calls an import active for 30 minutes after its last sample.
 	active: "Recently active", complete: "Complete", superseded: "Superseded", stopped: "Stopped",
 };
+const tones: Record<string, Tone> = { active: "accent", complete: "ok", stopped: "warn" };
 const finishedKey = "edda-backfill-show-finished";
 
 /** Imports without a classification (older feeds) stay visible as active. */
 export const isActive = (item: ImportProgress) => (item.classification ?? "active") === "active";
 
 function DatabaseImport({ item }: { item: ImportProgress }) {
-	const { latest } = item;
-	const state = item.classification ? classificationLabels[item.classification] ?? item.classification
-		: latest.complete ? "Complete" : "Incomplete";
+	const { latest, classification } = item;
+	const state = classification ? classificationLabels[classification] ?? classification : latest.complete ? "Complete" : "Incomplete";
 	const position = latest.source_position == null ? null : BigInt(latest.source_position);
 	const total = latest.source_total == null ? null : BigInt(latest.source_total);
 	const progress = position != null && total != null && total > 0n && position >= 0n && position <= total
 		? Number(position * 10000n / total) / 100 : undefined;
-	const range = `${moment(item.first_observed_at)} → ${moment(latest.observed_at)}`;
 	const remaining = latest.complete || latest.eta_seconds == null ? undefined : Number(latest.eta_seconds);
-	return <article className="card" data-import data-classification={item.classification}>
-		<h3 className="caption" title={item.source}>{item.source}</h3>
-		<p className="caption" title={`${item.root} · ${item.scope_hash}`}>{item.root} · {item.scope_hash}</p>
-		<p className="caption" title={range}><span className={`import-state state-${item.classification ?? "unknown"}`}>{state}</span> · {range}</p>
-		<ImportMetrics sample={latest} />
-		<div className="progress-row">
-			{progress === undefined ? "Source progress unavailable" : <>
-				<progress max={100} value={progress} aria-label="Source progress" />
-				{progress.toFixed(2)}%
-			</>}
-		</div>
-		{remaining !== undefined && <p className="caption">About {duration(remaining)} left at the last sample's speed</p>}
+	return <article className={styles.item} data-import data-classification={classification}>
+		<header>
+			<h3>{item.source}</h3><Badge tone={classification ? tones[classification] : "quiet"}>{state}</Badge>
+			<p>{moment(item.first_observed_at)} → {moment(latest.observed_at)}</p>
+		</header>
+		<Meter label="Read so far" value={progress} text={progress === undefined ? undefined : `${progress.toFixed(1)}%`} />
+		{remaining !== undefined && <p className={reports.note}>About {duration(remaining)} left at the last sample's speed.</p>}
+		<ImportFacts sample={latest} />
+		<p className={reports.quiet}>{item.root} · {item.scope_hash}</p>
 	</article>;
 }
 
 function LocalImport({ item }: { item: LocalCheckpoint }) {
 	const state = item.restarted ? "Restarted" : item.status !== "available" ? statusLabel(item.status)
 		: item.complete === true ? "Complete" : item.complete === false ? "Incomplete" : "Completion unknown";
-	return <article className="card" data-checkpoint>
-		<h3 className="caption" title={item.name}>{item.name}</h3>
-		<p className="caption">{state} · Modified {time(item.modified_at_unix)}</p>
-		<ImportMetrics sample={item} />
+	return <article className={styles.item} data-checkpoint>
+		<header><h3>{item.name}</h3><Badge tone={item.complete === true ? "ok" : "quiet"}>{state}</Badge><p>Changed <Ago time={item.modified_at_unix} unknown="at an unknown time" /></p></header>
+		<ImportFacts sample={item} />
 	</article>;
 }
 
@@ -86,21 +82,20 @@ const Imports = memo(function Imports({ data, status }: { data?: ImportFeed; sta
 		}
 	}
 	const local = data?.local;
-	return <section className="panel">
-		<h2>Import progress</h2>
-		<FeedStatus data={data} status={status} />
-		<p className="caption">Database size at last report · {data?.database_bytes == null ? "—" : bytes(data.database_bytes)}</p>
-		<p className="caption">{local && `Local checkpoints · ${statusLabel(local.status)}${local.truncated ? " · Listing truncated" : ""}`}</p>
-		<button type="button" className="finished-toggle" aria-pressed={showFinished} disabled={!finished.length}
-			onClick={toggleFinished}>
-			{showFinished ? "Hide" : "Show"} finished imports ({finished.length})
-		</button>
-		<div className="import-list">
+	return <Panel title="Imports" note={<><Updated data={data} />{data?.database_bytes != null && <>. The database had {bytes(data.database_bytes)}.</>}</>}
+		actions={<Chip pressed={showFinished} disabled={!finished.length} onClick={toggleFinished}>
+			{showFinished ? "Hide" : "Show"} finished imports ({finished.length})</Chip>}>
+		<div className={reports.stack}>
+			<FeedNotice data={data} status={status} subject="The import report" />
 			{rows.map(item => <DatabaseImport key={key(item)} item={item} />)}
+			{local && local.imports.length > 0 && <h3>Checkpoints on this server</h3>}
 			{local?.imports.map(item => <LocalImport key={item.name} item={item} />)}
-			{!rows.length && !local?.imports.length && <p className="empty">{finished.length ? "No recently active imports" : "No import samples"}</p>}
+			{local?.truncated && <p className={reports.quiet}>There are more checkpoints than this page lists.</p>}
+			{local && !["available", "not_configured", "missing"].includes(local.status) && <p className={reports.quiet}>Checkpoints on this server: {statusLabel(local.status)}.</p>}
+			{data && !rows.length && !local?.imports.length && <Empty title={finished.length ? "No import is running" : "No import has reported yet"} icon="clock">
+				{finished.length ? "The finished ones are behind the button above." : "An import appears here as soon as it starts."}</Empty>}
 		</div>
-	</section>;
+	</Panel>;
 });
 
 const baselineLabels: Record<string, string> = {
@@ -110,29 +105,34 @@ const baselineLabels: Record<string, string> = {
 function Maintenance({ linked, ...input }: SpanshInput & { linked?: boolean }) {
 	const { checking, alerts } = reviewSpansh(input);
 	const data = input.imports?.maintenance;
-	return <section className="panel" aria-labelledby="maintenance-heading">
-		<h2 id="maintenance-heading">Spansh maintenance</h2>
-		{checking && <p role="status">Checking…</p>}
-		<Alerts alerts={alerts} linked={linked} here="backfill" />
-		{data && <Report data={data} />}
-	</section>;
+	return <Panel title="Scheduled updates">
+		<div className={reports.stack}>
+			{checking && <p role="status">Checking…</p>}
+			<Alerts alerts={alerts} linked={linked} here="backfill" />
+			{data && <Report data={data} />}
+		</div>
+	</Panel>;
 }
 
 function Report({ data }: { data: NonNullable<ImportFeed["maintenance"]> }) {
 	const chain = data.chain_state?.chain;
 	const update = isHandling(data) ? "Current update" : "Last update";
 	return <>
-		{isBusy(data) && <p className="caption">{busyNote}</p>}
-		<Metrics values={[
-			["State at last report", stateLabel(data)], ["Next check", moment(data.next_poll)],
-			["Covered until", moment(chain?.covered_until)],
-			["Coverage", data.chain_state?.broken_chain ? "Broken" : chain ? baselineLabels[chain.baseline_status] ?? chain.baseline_status : "—"],
-			[update, data.tier ? tierLabel(data.tier) : "—"], [`${update} data until`, moment(data.last_modified)],
-			[`${update} size`, data.bytes == null ? "—" : bytes(data.bytes)], [`${update} records read`, number(data.ordinal)],
+		<p className={reports.lead}>{stateLabel(data)}</p>
+		{isBusy(data) && <p className={reports.quiet}>{busyNote}</p>}
+		<Facts facts={[
+			["Next check", <Ago time={data.next_poll} unknown="Not planned" />],
+			["Covered until", <Ago time={chain?.covered_until} />],
+			["Coverage", data.chain_state?.broken_chain ? "Broken" : chain ? baselineLabels[chain.baseline_status] ?? chain.baseline_status : undefined],
+			[update, data.tier ? tierLabel(data.tier) : "None"], [`${update} has data until`, <Ago time={data.last_modified} />],
+			[`${update} size`, data.bytes == null ? undefined : bytes(data.bytes)], [`${update} records read`, count(data.ordinal)],
 		]} />
 		<details>
 			<summary>Details</summary>
-			<Metrics values={[["Version tag (ETag)", data.etag ?? "—"], ["Lease holder", data.lease_holder ?? "—"]]} />
+			<Facts min="16rem" facts={[
+				["Next check", moment(data.next_poll)], ["Covered until", moment(chain?.covered_until)], ["Data until", moment(data.last_modified)],
+				["Version tag (ETag)", data.etag], ["Lease holder", data.lease_holder],
+			]} />
 		</details>
 	</>;
 }
@@ -141,15 +141,15 @@ export function BackfillSection() {
 	const imports = useFeed<ImportFeed>("imports", useContext(sessionContext));
 	const { now, resumed } = useClock();
 	return <>
-		<TimingLink />
 		<BackfillView imports={imports.data} importStatus={imports.status} now={now} resumed={now - resumed < RESUME_WAIT_MS} linked />
+		<TimingLink />
 	</>;
 }
 
 /** `linked` needs a router. */
 export function BackfillView({ now = Date.now(), ...input }: Partial<SpanshInput> & { linked?: boolean }) {
-	return <div className="backfill">
+	return <>
 		<Maintenance {...input} now={now} />
 		<Imports data={input.imports} status={input.importStatus} />
-	</div>;
+	</>;
 }

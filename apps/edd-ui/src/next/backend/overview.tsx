@@ -1,78 +1,73 @@
 import { Link } from "@tanstack/react-router";
-import { useContext } from "react";
+import { useContext, type ReactNode } from "react";
 import { sessionContext } from "../access";
 import { verdictLabels, type Assessment } from "../eddn-health";
 import { readOutcomes } from "../eddn-outcomes";
 import { bytes, number, statusLabel, useFeed, type ImportFeed } from "../feeds";
-import { FeedStatus } from "../shared";
+import { Ago, Badge, Facts, Grid, Icon, Panel, Verdict, type Fact } from "../ui";
 import { Alerts } from "./alerts";
-import { moment, useEddnHealth } from "./eddn-health";
+import { healthLooks, useEddnHealth } from "./eddn-health";
+import { FeedNotice } from "./freshness";
 import { busyNote, isBusy, isHandling, review, stateLabel, tierLabel, type SpanshInput } from "./maintenance";
+import styles from "./report.module.css";
+
+const More = ({ to, children }: { to: string; children: ReactNode }) =>
+	<Link to={to}>{children}<Icon name="chevron-right" /></Link>;
 
 export function SpanshSummary({ data, status }: { data?: ImportFeed; status?: string }) {
 	const maintenance = data?.maintenance;
-	const chain = maintenance?.chain_state;
 	return <>
-		<h2>Spansh updates</h2>
-		<FeedStatus data={data} status={status} />
+		<FeedNotice data={data} status={status} subject="The import report" lines={3} />
 		{maintenance ? <>
-			<p><strong>{stateLabel(maintenance)}</strong> · as last reported</p>
-			{isBusy(maintenance) && <p className="caption">{busyNote}</p>}
-			{maintenance.tier && <p>{isHandling(maintenance) ? "Current" : "Last"} update · {tierLabel(maintenance.tier)}</p>}
-			<p>Next check · {moment(maintenance.next_poll)}</p>
-			<p>Covered until · {moment(chain?.chain?.covered_until)}</p>
-			<details>
-				<summary>Daily and weekly import windows</summary>
-				{(["day", "week"] as const).map(kind => {
-					const generation = chain?.latest_generations?.find(item => item.kind === kind);
-					const label = tierLabel(kind).toLowerCase();
-					return <p key={kind}>{generation ? <>
-						Latest {label} import · {generation.complete ? "Complete" : "Incomplete"}<br />
-						{moment(generation.window_start)} → {moment(generation.effective_cutoff)}
-					</> : `No ${label} import reported`}</p>;
-				})}
-				<p className="caption">Reported imports only. A missing date means the worker has no verified bound.</p>
-			</details>
-		</> : <p>{data ? "No maintenance report" : status ? "Status unavailable" : "Checking schedule…"}</p>}
+			<p className={styles.lead}>{stateLabel(maintenance)}</p>
+			{isBusy(maintenance) && <p className={styles.quiet}>{busyNote}</p>}
+			<Facts facts={[
+				["Covered until", <Ago time={maintenance.chain_state?.chain?.covered_until} />],
+				["Next check", <Ago time={maintenance.next_poll} unknown="Not planned" />],
+				...maintenance.tier ? [[`${isHandling(maintenance) ? "Current" : "Last"} update`, tierLabel(maintenance.tier)] satisfies Fact] : [],
+			]} />
+		</> : data?.status === "available" && <p className={styles.lead}>No report from the import worker</p>}
 	</>;
 }
+
+const tones = { urgent: "danger", warning: "warn", unknown: "quiet" } as const;
 
 export function OverviewView({ result, ...spansh }: { result: Assessment } & SpanshInput) {
 	const { headline, pending, alerts } = review({ result, ...spansh });
 	const { imports, importStatus } = spansh;
-	const { backlog, checking, stale } = result;
-	const held = readOutcomes(result.worker?.outcomes).outcomes?.held;
-	return <div className="maintenance-grid">
-		<section className="panel maintenance-alerts" aria-label="What needs attention">
-			<h2><span role="status" aria-busy={pending}>{headline}</span></h2>
+	const { backlog, checking, stale, verdict, reason, worker } = result;
+	const held = readOutcomes(worker?.outcomes).outcomes?.held;
+	const look = healthLooks[verdict];
+	const as = (label: string) => stale ? `${label} at the last report` : label;
+	return <>
+		<Verdict tone={alerts.length ? tones[alerts[0].level] : pending ? "quiet" : "ok"}
+			title={<span role="status" aria-busy={pending}>{headline}</span>}>
 			<Alerts alerts={alerts} linked />
-		</section>
-		<section className="panel">
-			<h2>Live galaxy feed</h2>
-			<p><strong>{checking ? "Checking…" : verdictLabels[result.verdict]}</strong> · {result.reason}</p>
-			{backlog && <p>Waiting to be processed{stale && " at the last report"} · {number(backlog.pending.toString())}</p>}
-			{held !== undefined && <p>Kept for replay{stale && " at the last report"} · {number(held.toString())}</p>}
-			<Link to="/backend/ingest">Inspect EDDN messages</Link>
-		</section>
-		<section className="panel">
-			<SpanshSummary data={imports} status={importStatus} />
-			<Link to="/backend/backfill">View imports and schedule</Link>
-			<Link to="/backend/coverage">Inspect coverage and request imports</Link>
-		</section>
-		<section className="panel">
-			<h2>Database</h2>
-			<p>{imports?.database_bytes != null ? `Size at last report · ${bytes(imports.database_bytes)}`
-				: imports ? statusLabel(imports.status) + " · size unknown" : "Size unknown"}</p>
-			<Link to="/backend/storage">Inspect storage and locks</Link>
-			<Link to="/backend/query-performance">Investigate slow queries</Link>
-			<Link to="/backend/timing">Check write speed</Link>
-		</section>
-		<section className="panel">
-			<h2>Evidence</h2>
-			<Link to="/backend/events">Inspect the commander journal</Link>
-			<Link to="/backend/snapshots">Compare store and import snapshots</Link>
-		</section>
-	</div>;
+		</Verdict>
+		<Grid min="22rem" className={styles.equal}>
+			<Panel title="Live capture" actions={!checking && <Badge tone={look.tone} icon={look.icon}>{verdictLabels[verdict]}</Badge>}>
+				<p className={styles.lead}>{checking ? "Checking…" : reason}</p>
+				{(backlog || held !== undefined) && <Facts facts={[
+					...backlog ? [[as("Waiting to be processed"), number(backlog.pending.toString())] satisfies Fact] : [],
+					...held !== undefined ? [[as("Kept for replay"), number(held.toString())] satisfies Fact] : [],
+				]} />}
+				<nav aria-label="Live capture"><More to="/backend/ingest">Live capture</More><More to="/backend/timing">Write speed</More></nav>
+			</Panel>
+			<Panel title="Imports">
+				<SpanshSummary data={imports} status={importStatus} />
+				<nav aria-label="Imports"><More to="/backend/coverage">Coverage &amp; imports</More><More to="/backend/backfill">Import worker</More></nav>
+			</Panel>
+			<Panel title="Database">
+				<p className={styles.lead}>{imports?.database_bytes != null ? <>{bytes(imports.database_bytes)} in use</>
+					: imports && imports.status !== "available" ? `${statusLabel(imports.status)}, size unknown` : "Size unknown"}</p>
+				<nav aria-label="Database"><More to="/backend/storage">Storage</More><More to="/backend/query-performance">Slow queries</More></nav>
+			</Panel>
+			<Panel title="Look closer">
+				<p className={styles.lead}>The raw data behind the pages</p>
+				<nav aria-label="Look closer"><More to="/backend/events">Live events</More><More to="/backend/snapshots">Snapshots</More></nav>
+			</Panel>
+		</Grid>
+	</>;
 }
 
 export function Overview() {

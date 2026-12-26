@@ -8,7 +8,9 @@ mod rows;
 #[cfg(test)]
 mod tests;
 
-use crate::unsold_data::{Evidence, Vehicle, evidence, label, vehicle_after};
+use crate::event::starts_over;
+use crate::fields::label;
+use crate::{Source, Vehicle};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 pub use rows::{
 	Engineering, FittedModule, FormerReason, FormerShip, Listing, LoadoutSummary, Place, PlaceKind,
@@ -36,14 +38,6 @@ pub const LIMITS: Limits = Limits {
 	markets: 20_000,
 	former_ships: 256,
 };
-
-/// The journal event that states a fact.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Source {
-	pub event: String,
-	#[serde(flatten)]
-	pub evidence: Evidence,
-}
 
 /// The ship that the commander flew last.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,10 +152,7 @@ impl OwnedShips {
 			self.unreadable_line(sequence);
 			return;
 		};
-		let source = || Source {
-			event: kind.to_owned(),
-			evidence: evidence(event, sequence),
-		};
+		let source = || Source::new(kind, event, sequence);
 		if matches!(
 			kind,
 			"Location"
@@ -175,7 +166,7 @@ impl OwnedShips {
 				| "Liftoff"
 				| "JoinACrew"
 		) {
-			self.vehicle = vehicle_after(self.vehicle, kind, event);
+			self.vehicle = self.vehicle.after(kind, event);
 			self.died_in = None;
 		}
 		let applied = match kind {
@@ -211,7 +202,7 @@ impl OwnedShips {
 			}
 			"Resurrect" => self.resurrect(event, &source()),
 			// Another commander starts with other ships.
-			"ClearSavedGame" | "NewCommander" => {
+			kind if starts_over(kind) => {
 				*self = Self::with_limits(self.limits);
 				Some(())
 			}

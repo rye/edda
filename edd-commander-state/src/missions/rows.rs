@@ -1,6 +1,6 @@
 //! One mission as the journal states it, and the rows that a read returns.
-use crate::owned_ships::Source;
-use crate::unsold_data::{credits, decimal, label};
+use crate::Source;
+use crate::fields::{credits, decimal, label};
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use serde::{Serialize, Serializer};
 use serde_json::Value;

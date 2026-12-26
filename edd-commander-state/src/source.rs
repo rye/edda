@@ -1,0 +1,42 @@
+use crate::fields::decimal;
+use chrono::DateTime;
+use serde::Serialize;
+use serde_json::Value;
+
+/// The journal record that a fact comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Evidence {
+	#[serde(serialize_with = "decimal")]
+	pub sequence: u64,
+	/// The game's time. Missing or invalid times stay unknown.
+	pub observed_at: Option<String>,
+}
+
+impl Evidence {
+	pub(crate) fn new(event: &Value, sequence: u64) -> Self {
+		Self {
+			sequence,
+			observed_at: event["timestamp"]
+				.as_str()
+				.filter(|time| time.len() <= 64 && DateTime::parse_from_rfc3339(time).is_ok())
+				.map(str::to_owned),
+		}
+	}
+}
+
+/// The journal event that states a fact.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Source {
+	pub event: String,
+	#[serde(flatten)]
+	pub evidence: Evidence,
+}
+
+impl Source {
+	pub(crate) fn new(kind: &str, event: &Value, sequence: u64) -> Self {
+		Self {
+			event: kind.to_owned(),
+			evidence: Evidence::new(event, sequence),
+		}
+	}
+}

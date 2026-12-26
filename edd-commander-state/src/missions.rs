@@ -7,8 +7,9 @@ mod rows;
 #[cfg(test)]
 mod tests;
 
-use crate::owned_ships::Source;
-use crate::unsold_data::{credits, evidence, label};
+use crate::Source;
+use crate::event::starts_over;
+use crate::fields::{credits, label};
 use chrono::{DateTime, Utc};
 pub use rows::{
 	Cargo, Destination, EndedMission, ListedAs, Mission, OpenMission, Outcome, Passengers,
@@ -92,10 +93,7 @@ impl Missions {
 			self.unreadable_line(sequence);
 			return;
 		};
-		let source = || Source {
-			event: kind.to_owned(),
-			evidence: evidence(event, sequence),
-		};
+		let source = || Source::new(kind, event, sequence);
 		let applied = match kind {
 			"Missions" => self.list(event, &source()),
 			"MissionAccepted" => self.accept(event, source()),
@@ -105,7 +103,7 @@ impl Missions {
 			"MissionFailed" => self.end_by_event(event, Outcome::Failed, source()),
 			"MissionAbandoned" => self.end_by_event(event, Outcome::Abandoned, source()),
 			// Another commander starts with other missions.
-			"ClearSavedGame" | "NewCommander" => {
+			kind if starts_over(kind) => {
 				*self = Self::with_limits(self.limits);
 				Some(())
 			}

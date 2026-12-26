@@ -1,5 +1,5 @@
 use crate::StoredRecord;
-use crate::unsold_data::decimal;
+use crate::fields::decimal;
 use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;

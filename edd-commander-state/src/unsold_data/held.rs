@@ -1,5 +1,7 @@
 //! Held items, their estimates and the rows and totals reported for them.
-use super::{BodyValueInput, Evidence, count, decimal};
+use super::{BodyValueInput, count};
+use crate::Evidence;
+use crate::fields::decimal;
 use edd_exploration_scoring::body_value::{Body as BodyKind, estimate_body_value};
 use serde::Serialize;
 use serde_json::Value;

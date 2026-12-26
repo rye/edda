@@ -9,6 +9,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::event::starts_over;
 use edd_galaxy_model::{address::SystemAddress, vocabulary::BODY_SIGNAL};
 use serde::Serialize;
 use serde_json::Value;
@@ -86,7 +87,7 @@ impl AnalyzedOrganics {
 				}
 			},
 			// Another commander, or the same one starting over, analyzed nothing yet.
-			Some("ClearSavedGame" | "NewCommander") => *self = Self::with_limits(self.limits),
+			Some(kind) if starts_over(kind) => *self = Self::with_limits(self.limits),
 			Some(_) => {}
 			None => self.unreadable_line(sequence),
 		}

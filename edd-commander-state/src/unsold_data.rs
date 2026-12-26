@@ -8,11 +8,14 @@ mod held;
 #[cfg(test)]
 mod tests;
 
+use crate::event::starts_over;
+use crate::fields::{credits, label, optional_decimal};
+use crate::{Evidence, Vehicle};
 use chrono::DateTime;
 use edd_exploration_scoring::body_value::BodyValueInput;
 use held::{Body, Organism, System};
 pub use held::{ExobiologyTotals, ExplorationTotals, OrganismRow, SystemRow, Unvalued};
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -43,15 +46,6 @@ pub const LIMITS: Limits = Limits {
 	losses: 64,
 	lost_items: 110_000,
 };
-
-/// The journal record that a fact comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Evidence {
-	#[serde(serialize_with = "decimal")]
-	pub sequence: u64,
-	/// The game's time. Missing or invalid times stay unknown.
-	pub observed_at: Option<String>,
-}
 
 /// What became of one system named in a sale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -130,18 +124,6 @@ pub struct Sale {
 	pub reported_minus_estimated: Option<i64>,
 	#[serde(flatten)]
 	pub detail: SaleDetail,
-}
-
-/// What the commander was in, as far as the journal says.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Vehicle {
-	Ship,
-	Srv,
-	OnFoot,
-	/// No evidence yet, or aboard a taxi or another commander's ship.
-	#[default]
-	Unknown,
 }
 
 /// What a death was taken to cost. Player reports, not an official rule.
@@ -306,7 +288,7 @@ impl UnsoldData {
 		let applied = match kind {
 			"Location" | "FSDJump" | "CarrierJump" | "Embark" | "Disembark" | "LaunchSRV"
 			| "DockSRV" | "SRVDestroyed" | "Liftoff" | "JoinACrew" => {
-				self.vehicle = vehicle_after(self.vehicle, kind, event);
+				self.vehicle = self.vehicle.after(kind, event);
 				Some(())
 			}
 			"FSSDiscoveryScan" => self.discovery_scan(event),
@@ -318,7 +300,7 @@ impl UnsoldData {
 			}
 			"SellOrganicData" => self.sell_organisms(event, sequence),
 			"Died" => {
-				self.die(evidence(event, sequence));
+				self.die(Evidence::new(event, sequence));
 				Some(())
 			}
 			"Resurrect" => {
@@ -328,7 +310,7 @@ impl UnsoldData {
 				Some(())
 			}
 			// Another commander starts with nothing. This is no sale or loss.
-			"ClearSavedGame" | "NewCommander" => {
+			kind if starts_over(kind) => {
 				*self = Self::with_limits(self.limits);
 				Some(())
 			}
@@ -448,7 +430,7 @@ impl UnsoldData {
 			return Some(());
 		}
 		let value = held::scan_value(event);
-		if let Some(body) = self.body(address, body_id, evidence(event, sequence)) {
+		if let Some(body) = self.body(address, body_id, Evidence::new(event, sequence)) {
 			body.scanned(value, held::is_arrival_star(event));
 		}
 		Some(())
@@ -467,7 +449,7 @@ impl UnsoldData {
 			.as_u64()
 			.zip(event["EfficiencyTarget"].as_u64())
 			.is_some_and(|(used, target)| used <= target);
-		if let Some(body) = self.body(address, body_id, evidence(event, sequence)) {
+		if let Some(body) = self.body(address, body_id, Evidence::new(event, sequence)) {
 			body.mapped(efficient);
 		}
 		Some(())
@@ -488,7 +470,7 @@ impl UnsoldData {
 			species_name: label(event, "Species_Localised"),
 			variant: label(event, "Variant"),
 			was_logged: event["WasLogged"].as_bool(),
-			evidence: evidence(event, sequence),
+			evidence: Evidence::new(event, sequence),
 			body_ambiguous: false,
 		};
 		if self
@@ -550,7 +532,7 @@ impl UnsoldData {
 			systems_unknown_name,
 		] = counts;
 		self.record_sale(
-			evidence(event, sequence),
+			Evidence::new(event, sequence),
 			reported(
 				credits(&event["BaseValue"]),
 				credits(&event["Bonus"]),
@@ -630,7 +612,7 @@ impl UnsoldData {
 		// Value the sale before learning from it, so the comparison is honest.
 		let held = held::exobiology_totals(&cleared, &self.species_values);
 		self.record_sale(
-			evidence(event, sequence),
+			Evidence::new(event, sequence),
 			reported(
 				listed.iter().try_fold(0_u64, |total, (_, _, row)| {
 					total.checked_add(credits(&row["Value"])?)
@@ -895,59 +877,6 @@ fn address(event: &Value) -> Option<u64> {
 	event["SystemAddress"].as_u64()
 }
 
-pub(crate) fn vehicle_after(before: Vehicle, kind: &str, event: &Value) -> Vehicle {
-	let flag = |key: &str| event[key].as_bool();
-	let elsewhere = flag("Taxi") == Some(true) || flag("Multicrew") == Some(true);
-	match kind {
-		"Disembark" => Vehicle::OnFoot,
-		_ if flag("OnFoot") == Some(true) => Vehicle::OnFoot,
-		_ if elsewhere => Vehicle::Unknown,
-		"Embark" if flag("SRV") == Some(true) => Vehicle::Srv,
-		"Liftoff" if flag("PlayerControlled") != Some(true) => before,
-		"Embark" | "FSDJump" | "Liftoff" => Vehicle::Ship,
-		"Location" if flag("InSRV") == Some(true) => Vehicle::Srv,
-		// The game leaves out the flags that are false, except for these two.
-		"Location" if flag("Taxi").or(flag("Multicrew")).is_some() => Vehicle::Ship,
-		// After losing an SRV, the commander is back in the ship or about to die.
-		"Location" | "SRVDestroyed" | "JoinACrew" => Vehicle::Unknown,
-		"LaunchSRV" if flag("PlayerControlled") != Some(false) => Vehicle::Srv,
-		"DockSRV" if before != Vehicle::OnFoot => Vehicle::Ship,
-		_ => before,
-	}
-}
-
-pub(crate) fn label(event: &Value, key: &str) -> Option<String> {
-	event[key]
-		.as_str()
-		.filter(|text| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control))
-		.map(str::to_owned)
-}
-
-pub(crate) fn evidence(event: &Value, sequence: u64) -> Evidence {
-	Evidence {
-		sequence,
-		observed_at: event["timestamp"]
-			.as_str()
-			.filter(|time| time.len() <= 64 && DateTime::parse_from_rfc3339(time).is_ok())
-			.map(str::to_owned),
-	}
-}
-
-/// Whole credits, also when written as `0.0`.
-#[expect(
-	clippy::cast_possible_truncation,
-	clippy::cast_sign_loss,
-	reason = "checked to be a whole number in the exact f64 range"
-)]
-pub(crate) fn credits(value: &Value) -> Option<u64> {
-	value.as_u64().or_else(|| {
-		value
-			.as_f64()
-			.filter(|n| (0.0..9_007_199_254_740_992.0).contains(n) && n.fract() == 0.0)
-			.map(|n| n as u64)
-	})
-}
-
 fn reported(
 	base_value: Option<u64>,
 	bonus: Option<u64>,
@@ -960,27 +889,5 @@ fn reported(
 			.zip(bonus)
 			.and_then(|(base, bonus)| base.checked_add(bonus)),
 		total_earnings,
-	}
-}
-
-#[expect(
-	clippy::trivially_copy_pass_by_ref,
-	reason = "serde passes serialize_with fields by reference"
-)]
-pub(crate) fn decimal<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
-	serializer.collect_str(value)
-}
-
-#[expect(
-	clippy::ref_option,
-	reason = "serde passes serialize_with fields by reference"
-)]
-pub(crate) fn optional_decimal<S: Serializer>(
-	value: &Option<u64>,
-	serializer: S,
-) -> Result<S::Ok, S::Error> {
-	match value {
-		Some(value) => serializer.collect_str(value),
-		None => serializer.serialize_none(),
 	}
 }

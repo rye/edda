@@ -12,8 +12,9 @@
 #[cfg(test)]
 mod tests;
 
-use crate::owned_ships::Source;
-use crate::unsold_data::{Evidence, decimal, evidence, label};
+use crate::event::starts_over;
+use crate::fields::{decimal, label};
+use crate::{Evidence, Source};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -299,7 +300,7 @@ impl BodyScans {
 			"NavBeaconScan" => self.nav_beacon(event, sequence),
 			"FSDJump" | "Location" | "CarrierJump" => self.arrive(kind, event, sequence),
 			// Another commander has surveyed nothing yet.
-			"ClearSavedGame" | "NewCommander" => {
+			kind if starts_over(kind) => {
 				self.epoch = self.epoch.saturating_add(1);
 				self.current = None;
 				self.previous_system = None;
@@ -423,7 +424,7 @@ impl BodyScans {
 		let non_body_count = count(&event["NonBodyCount"]);
 		let stated = Stated {
 			count: Some(body_count),
-			evidence: evidence(event, sequence),
+			evidence: Evidence::new(event, sequence),
 		};
 		if let Some(system) = self.system_mut(system) {
 			system.discovery = Some((stated, non_body_count));
@@ -435,7 +436,7 @@ impl BodyScans {
 		let system = address(event)?;
 		let stated = Stated {
 			count: Some(count(&event["Count"])?),
-			evidence: evidence(event, sequence),
+			evidence: Evidence::new(event, sequence),
 		};
 		if let Some(system) = self.system_mut(system) {
 			system.all_found = Some(stated);
@@ -447,7 +448,7 @@ impl BodyScans {
 		let system = address(event)?;
 		let stated = Stated {
 			count: Some(count(&event["NumBodies"])?),
-			evidence: evidence(event, sequence),
+			evidence: Evidence::new(event, sequence),
 		};
 		if let Some(system) = self.system_mut(system) {
 			system.nav_beacon = Some(stated);
@@ -469,10 +470,7 @@ impl BodyScans {
 		self.current = Some(Arrival {
 			system_address,
 			name: label(event, "StarSystem"),
-			source: Source {
-				event: kind.to_owned(),
-				evidence: evidence(event, sequence),
-			},
+			source: Source::new(kind, event, sequence),
 		});
 		if let Some(missed) = self.pending_missed.take() {
 			self.miss(missed, Some(system_address));

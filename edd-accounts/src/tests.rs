@@ -123,6 +123,44 @@ pub(crate) struct Fixture {
 	pub(crate) mail: MailServer,
 }
 
+/// The schema is updated before the new program starts, and the old one may have to
+/// start again meanwhile.
+#[tokio::test]
+#[ignore = "disposable PostgreSQL required"]
+async fn an_older_program_accepts_newer_migrations_that_do_not_break_it() -> Result<()> {
+	let fixture = Fixture::new().await?;
+	let mut db = fixture.database.connect().await?;
+	let digest = "0".repeat(64);
+	let newer =
+		"INSERT INTO edd_account.migration(version, sha256, is_breaking) VALUES ($1, $2, $3)";
+	sqlx::query(newer)
+		.bind(9998)
+		.bind(&digest)
+		.bind(false)
+		.execute(&mut db)
+		.await?;
+	Accounts::open(&fixture.config).await?;
+	// The older program doesn't know what the newer one granted.
+	install(&mut db, &fixture.config.user).await.unwrap_err();
+
+	sqlx::query(newer)
+		.bind(9999)
+		.bind(&digest)
+		.bind(true)
+		.execute(&mut db)
+		.await?;
+	let refused = Accounts::open(&fixture.config).await.err();
+	refused.context("a breaking migration was accepted")?;
+
+	// A schema that lacks something is refused as before.
+	sqlx::raw_sql("DELETE FROM edd_account.migration WHERE version > 91")
+		.execute(&mut db)
+		.await?;
+	let refused = Accounts::open(&fixture.config).await.err();
+	refused.context("a missing migration was accepted")?;
+	Ok(())
+}
+
 /// One browser with its cookie.
 pub(crate) struct Browser {
 	routes: Router,

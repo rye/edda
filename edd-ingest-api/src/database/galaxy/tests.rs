@@ -121,6 +121,46 @@ async fn galaxy_pool_owner_login_requires_opt_in_and_rejects_writes() -> Result<
 	Ok(())
 }
 
+/// Accounts are a schema beside the galaxy, with a login of their own.
+#[tokio::test]
+#[ignore = "disposable PostgreSQL required"]
+async fn galaxy_and_accounts_share_a_database_but_not_a_login() -> Result<()> {
+	let mut database = edd_test_support::TestDatabase::create().await?;
+	let mut db = database.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	let logins = ["reader", "accounts"].map(|name| format!("{}_{name}", database.name()));
+	database.register_role_cleanup(logins.to_vec())?;
+	for login in &logins {
+		sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE ROLE {login} LOGIN")))
+			.execute(&mut db)
+			.await?;
+		edd_galaxy::grant_reader(&mut db, login).await?;
+	}
+	let [reader, accounts] = &logins;
+	let connect = |user| {
+		GalaxyReader::new(GalaxyConfig {
+			database: Some(database.name()),
+			user: Some(user),
+			..Default::default()
+		})
+	};
+	let before = connect(reader)?.unwrap();
+	let mut running = before.acquire().await?;
+
+	edd_accounts::install(&mut db, accounts).await?;
+	sqlx::query("SELECT count(*) FROM edda_galaxy.explorer_tile")
+		.execute(&mut *running)
+		.await?;
+	drop(running);
+	connect(reader)?.unwrap().acquire().await?;
+	let refused = connect(accounts)?.unwrap().acquire().await.err();
+	assert!(
+		refused.is_some(),
+		"a login that can write searched the galaxy"
+	);
+	Ok(())
+}
+
 fn assert_lazy_pool(pool: &PgPool, gucs: &str) {
 	let options = pool.connect_options();
 	assert_eq!(options.get_database(), Some("fixture_galaxy"));

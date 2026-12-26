@@ -35,12 +35,27 @@ front of `eddington ui`, and let it keep the `Host` header.
 
 ## Set up
 
-1. Create a database for the accounts, or choose one, and a login for the API. The
-   login needs no privileges of its own:
+Steps 1 to 3 change nothing that a running Eddington uses, so leave it running. Only
+step 4 restarts something.
+
+1. Create a login for the API's accounts, in the database that Eddington already has.
+   Accounts get a schema of their own there, `edd_account`. The login needs no
+   privileges:
 
    ```sql
-   CREATE DATABASE example_accounts;
    CREATE ROLE example_accounts_api LOGIN;
+   ```
+
+   Don't use the login that searches the galaxy (`galaxy_user`). That one may only
+   read, and the API refuses it once it can change accounts.
+
+   If PostgreSQL lets local users in by their system name (`peer`), let the API's
+   system user be this login too. Put the first line above the other `local` lines of
+   `pg_hba.conf`, the second one in `pg_ident.conf`, and run `SELECT pg_reload_conf()`:
+
+   ```text
+   local  example  example_accounts_api  peer map=eddington
+   eddington  example-system-user  example_accounts_api
    ```
 
 2. Add the table to the shared `eddington.toml` and remove
@@ -49,7 +64,7 @@ front of `eddington ui`, and let it keep the `Host` header.
 
    ```toml
    [edd-ingest-api.accounts]
-   database = "example_accounts"
+   database = "example"
    user = "example_accounts_api"
    # host = "127.0.0.1"
    # port = 5432
@@ -66,7 +81,7 @@ front of `eddington ui`, and let it keep the `Host` header.
    passkeys, links and addresses, so keep it for the API alone.
 
    ```sh
-   export DATABASE_URL=postgres:///example_accounts
+   export DATABASE_URL=postgres:///example
    eddington accounts install
    eddington accounts add you@example.com "Your name" --admin
    ```
@@ -138,9 +153,8 @@ revoked alone. Both kinds work at the same time.
    where it stopped. Otherwise it waits until you add its commander on the **Account**
    page, under **Collectors**.
 
-If an earlier version installed the accounts, stop the API and run
-`eddington accounts install` again first. It adds the tables for collectors, and the API
-doesn't start without them.
+If an earlier version installed the accounts, [update their schema](#update) first. The
+API doesn't start without the tables for collectors.
 
 A code works once, for ten minutes, and at most 64 collectors can wait at a time. Anyone who
 reaches the API can ask for codes, so limit that if the API is on the internet. An
@@ -199,6 +213,19 @@ once, restart, and ask people to check their passkeys for unknown ones.
 Every domain and origin in the settings must be a different one. To rehearse a move,
 do these steps with only your own account before you invite anyone.
 
+## Update
+
+A new version may need a newer schema. Update that first, while the old version keeps
+running:
+
+1. Run `eddington accounts install` of the new version, with `DATABASE_URL` as in the
+   setup.
+2. Install the new version and restart the API and the dashboard.
+
+The old version also starts again after step 1, so a crash or going back to it is safe.
+What the old version still needs is removed only in a later version. If a change can't
+avoid breaking it, the old version refuses to start after step 1 instead of failing later.
+
 ## Manage accounts
 
 Run `eddington accounts` with `DATABASE_URL` as in the setup.
@@ -235,7 +262,12 @@ The schema `edd_account` holds names, email addresses, public keys and the brows
 name of each session, and a history of changes. It also has the name of each paired collector, with the names
 and Frontier IDs of its commanders. Private keys never leave the user's device. Session, link
 and collector tokens are stored as SHA-256 hashes, so a copy of the database does not let anyone
-sign in. Include this database in backups: without it, everyone needs a new link.
+sign in.
+
+Include this schema in backups: without it, everyone needs a new link. The
+[backup of the galaxy](../scripts/galaxy-backup.py) leaves it out, so save it with
+`pg_dump --format=custom --schema=edd_account`. `eddington catalog … runtime backup`
+refuses a database with schemas that it doesn't know, this one included.
 
 The checks of passkey answers come from the
 [webauthn-rs](https://docs.rs/webauthn-rs) library. User verification, such as a

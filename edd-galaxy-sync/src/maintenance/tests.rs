@@ -87,7 +87,7 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	Ok(())
 }
 
-/// Neither pass gets as far as the network.
+/// Neither pass gets as far as the network. The default URLs of a test end at this computer.
 #[tokio::test]
 async fn a_failure_beside_a_requested_pass_stays_a_failure_of_maintenance() -> Result<()> {
 	let directory = tempfile::tempdir()?;
@@ -136,6 +136,7 @@ async fn a_failure_beside_a_requested_pass_stays_a_failure_of_maintenance() -> R
 mod postgres {
 	use super::*;
 	use crate::{
+		download::Artifact,
 		interrupt::import_interrupted,
 		typed_tests::{Fixture, jump, record, until},
 	};
@@ -172,7 +173,7 @@ mod postgres {
 		/// Archives with records. Any other is empty.
 		archives: HashMap<&'static str, Vec<u8>>,
 		missing: HashSet<&'static str>,
-		/// Archives whose download fails, or stops halfway and never ends.
+		/// Archives and dumps whose download fails, or an archive that stops halfway and never ends.
 		failing: HashSet<&'static str>,
 		stalled: HashSet<&'static str>,
 		requests: Vec<String>,
@@ -182,6 +183,8 @@ mod postgres {
 		/// Dumps whose answer waits, or is an error.
 		held: HashSet<&'static str>,
 		refused: HashSet<&'static str>,
+		/// Dumps whose download waits in the middle.
+		halfway: HashSet<&'static str>,
 		dump_downloads: Vec<String>,
 	}
 
@@ -250,7 +253,7 @@ mod postgres {
 				std::thread::sleep(Duration::from_millis(20));
 			}
 			let mut site = site.lock().unwrap();
-			if site.refused.contains(path) {
+			if site.refused.contains(path) || (method == "GET" && site.failing.contains(path)) {
 				write!(
 					socket,
 					"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
@@ -274,6 +277,13 @@ mod postgres {
 			socket.write_all(&body[..body.len() / 2])?;
 			// The client has to give up, which closes its side.
 			let _ = std::io::Read::read(&mut socket, &mut [0])?;
+		} else if method == "GET" && site.lock().unwrap().halfway.contains(path) {
+			let (first, second) = body.split_at(body.len() / 2);
+			socket.write_all(first)?;
+			while site.lock().unwrap().halfway.contains(path) {
+				std::thread::sleep(Duration::from_millis(20));
+			}
+			socket.write_all(second)?;
 		} else if method == "GET" {
 			socket.write_all(&body)?;
 		}
@@ -528,10 +538,7 @@ mod postgres {
 		Ok(())
 	}
 
-	/// Asks for a dump whose answer waits, and returns once the worker has claimed it.
-	async fn ask(db: &mut Connection, site: &Shared, path: &'static str) -> Result<()> {
-		let tier = &path[1..];
-		site.lock().unwrap().held.insert(path);
+	async fn queue(db: &mut Connection, tier: &str) -> Result<()> {
 		let queued: bool = sqlx::query_scalar(
 			"UPDATE edda_galaxy.spansh_request SET requested_at = clock_timestamp() WHERE tier = $1
 			RETURNING outcome IS DISTINCT FROM 'running'
@@ -541,6 +548,14 @@ mod postgres {
 		.fetch_one(&mut *db)
 		.await?;
 		assert!(queued, "{tier}");
+		Ok(())
+	}
+
+	/// Asks for a dump whose answer waits, and returns once the worker has claimed it.
+	async fn ask(db: &mut Connection, site: &Shared, path: &'static str) -> Result<()> {
+		let tier = &path[1..];
+		site.lock().unwrap().held.insert(path);
+		queue(db, tier).await?;
 		let running = format!(
 			"SELECT r.outcome = 'running' AND r.started_at > r.requested_at AND s.phase = 'polling'
 			FROM edda_galaxy.spansh_request r, edda_galaxy.maintenance_status s
@@ -614,7 +629,11 @@ mod postgres {
 			fence: Some(fence.clone()),
 			..fixture.guard.clone()
 		};
-		let archives = gaps::Source::default();
+		let archives = gaps::Source {
+			base: format!("{address}/EDDN"),
+			loopback: true,
+			now: Utc::now,
+		};
 		let mut status_db = database::connect(Some(&url)).await?;
 		let (fail, mut failing) = tokio::sync::watch::channel(false);
 		let running = run_with_messages(
@@ -649,26 +668,72 @@ mod postgres {
 
 			let next = dump("2026-12-11T21:59:00Z", 1_200)?;
 			let at = "Sat, 12 Dec 2026 04:39:29 GMT";
+			let after_a_gap = "Tue, 15 Dec 2026 04:39:29 GMT";
+			let pin = root.join(crate::month_pin::BOOTSTRAP_PIN);
+			let month = Artifact {
+				url: settings.month_url.clone(),
+				bytes: 1,
+				sha256: None,
+				etag: "\"pinned\"".into(),
+				encoding: "gzip".into(),
+				kind: "month".into(),
+				coverage_start: DateTime::UNIX_EPOCH,
+				coverage_end: "2026-12-12T04:39:29Z".parse()?,
+			};
 			for (path, expected, reason) in [
 				("/week", "unchanged", None),
 				("/month", "unchanged", None),
 				("/day", "completed", None),
 				("/day", "unchanged", None),
 				("/week", "failed", Some("check_failed")),
+				("/week", "failed", Some("download_failed")),
+				("/day", "failed", Some("gap")),
+				("/month", "failed", Some("month_pending")),
 			] {
 				let tier = &path[1..];
-				ask(&mut fixture.db, &site, path).await?;
+				if reason == Some("month_pending") {
+					// It ends before the site is asked for anything.
+					atomic(&pin, &month)?;
+					queue(&mut fixture.db, tier).await?;
+				} else {
+					ask(&mut fixture.db, &site, path).await?;
+				}
 				{
 					let mut site = site.lock().unwrap();
-					if expected == "completed" {
-						site.published.insert(path, (next.clone(), at));
-					} else if expected == "failed" {
-						site.refused.insert(path);
+					site.refused.clear();
+					match reason {
+						None if expected == "completed" => {
+							site.published.insert(path, (next.clone(), at));
+							site.halfway.insert(path);
+						}
+						Some("check_failed") => {
+							site.refused.insert(path);
+						}
+						Some("download_failed") => {
+							site.published.insert(path, (next.clone(), at));
+							site.failing.insert(path);
+						}
+						Some("gap") => {
+							site.published.insert(path, (next.clone(), after_a_gap));
+						}
+						_ => {}
 					}
 					site.held.clear();
 				}
+				if expected == "completed" {
+					let half = format!(
+						"SELECT phase = 'downloading' AND bytes = {}
+							AND chain_state->'bytes_received' = to_jsonb({})
+						FROM edda_galaxy.maintenance_status",
+						next.len(),
+						next.len() / 2
+					);
+					until(&mut fixture.db, &half).await?;
+					site.lock().unwrap().halfway.clear();
+				}
 				let ended = format!(
-					"SELECT outcome <> 'running' FROM edda_galaxy.spansh_request WHERE tier = '{tier}'"
+					"SELECT outcome <> 'running' AND finished_at > requested_at
+					FROM edda_galaxy.spansh_request WHERE tier = '{tier}'"
 				);
 				until(&mut fixture.db, &ended).await?;
 				let ended: (String, Option<String>, bool) = sqlx::query_as(
@@ -689,6 +754,7 @@ mod postgres {
 				assert_eq!(manual["outcome"], expected);
 				assert_eq!(manual["reason"], json!(reason));
 			}
+			std::fs::remove_file(&pin)?;
 			assert_eq!(fixture.population(9).await?, 1_200);
 			// Nothing that was already imported is read again.
 			assert_eq!(
@@ -699,8 +765,8 @@ mod postgres {
 			// All at once: the day has not changed, and covers the dates of the others.
 			{
 				let mut site = site.lock().unwrap();
-				site.refused.clear();
-				for path in ["/week", "/month"] {
+				site.failing.clear();
+				for path in ["/day", "/week", "/month"] {
 					site.published.insert(path, (next.clone(), at));
 				}
 			}
@@ -736,6 +802,7 @@ mod postgres {
 					.fetch_one(&mut fixture.db)
 					.await?;
 			assert_eq!(chain["queues_requests"], true);
+			assert_eq!(chain["bytes_received"], Value::Null);
 			for tier in ["day", "week", "month"] {
 				let latest = &chain["dumps"][tier];
 				assert_eq!(latest["published_at"], "2026-12-12T04:39:29Z", "{tier}");

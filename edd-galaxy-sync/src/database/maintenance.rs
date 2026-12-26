@@ -76,8 +76,9 @@ pub(crate) async fn set_artifact(
 	sqlx::query(
 		"UPDATE edda_galaxy.maintenance_status SET phase = $1, tier = $2, etag = $3,
 			last_modified = $4, bytes = $5, ordinal = $6, chain_state = CASE
-				WHEN $7 IS NULL OR jsonb_typeof(chain_state) <> 'object' THEN chain_state
-				ELSE jsonb_set(chain_state, '{dumps}', $7) END
+				WHEN jsonb_typeof(chain_state) <> 'object' THEN chain_state
+				WHEN $7 IS NULL THEN chain_state - 'bytes_received'
+				ELSE jsonb_set(chain_state - 'bytes_received', '{dumps}', $7) END
 		WHERE singleton",
 	)
 	.bind(phase)
@@ -87,6 +88,31 @@ pub(crate) async fn set_artifact(
 	.bind(i64::try_from(artifact.bytes)?)
 	.bind(ordinal)
 	.bind(dumps)
+	.execute(&mut *tx)
+	.await?;
+	tx.commit().await?;
+	Ok(())
+}
+
+/// How much of a download is on disk. It is in the JSON, which every schema has. A write
+/// that comes late says nothing about what happens by then.
+pub(crate) async fn set_received(
+	db: &mut Connection,
+	fence: &Fence,
+	artifact: &Artifact,
+	received: u64,
+) -> Result<()> {
+	let mut tx = db.begin().await?;
+	fence.check(&mut tx).await?;
+	sqlx::query(
+		"UPDATE edda_galaxy.maintenance_status
+		SET chain_state = jsonb_set(chain_state, '{bytes_received}', to_jsonb($3::bigint))
+		WHERE singleton AND phase = 'downloading' AND tier = $1 AND etag = $2
+			AND jsonb_typeof(chain_state) = 'object'",
+	)
+	.bind(&artifact.kind)
+	.bind(&artifact.etag)
+	.bind(i64::try_from(received)?)
 	.execute(&mut *tx)
 	.await?;
 	tx.commit().await?;
@@ -135,8 +161,26 @@ pub(crate) async fn interrupt_requests(db: &mut Connection, fence: &Fence) -> Re
 	let mut tx = db.begin().await?;
 	fence.check(&mut tx).await?;
 	let keeps_queue = keeps_queue(&mut tx).await?;
+	if keeps_queue {
+		end_expired(&mut tx).await?;
+	}
 	interrupt_running(&mut tx, keeps_queue).await?;
 	tx.commit().await?;
+	Ok(())
+}
+
+/// A worker from before the queue let a request end after 15 minutes. What ended that way
+/// since the migration must not run now. The status row still is the one of that worker.
+async fn end_expired(db: &mut Connection) -> Result<()> {
+	sqlx::query(
+		"UPDATE edda_galaxy.spansh_request SET requested_at = started_at
+		WHERE requested_at <= clock_timestamp() - interval '15 minutes'
+			AND (started_at IS NULL OR requested_at > started_at)
+			AND EXISTS (SELECT FROM edda_galaxy.maintenance_status
+				WHERE chain_state->'queues_requests' IS DISTINCT FROM 'true')",
+	)
+	.execute(db)
+	.await?;
 	Ok(())
 }
 

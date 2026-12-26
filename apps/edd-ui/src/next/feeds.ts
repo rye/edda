@@ -25,8 +25,9 @@ export interface DensityGrid {
 	cells_gzip?: string;
 }
 export interface SpanshChain {
-	/** `anchored`: a complete full dump begins the chain, so it covers everything before `covered_until`. */
+	/** The newest complete full dump. With one, everything before `covered_until` is covered except `gaps`. */
 	anchor?: { artifact: string; cutoff: string; observed_data_cutoff?: string | null } | null;
+	/** `anchored`: no gap after the full dump. It says nothing else about coverage. */
 	baseline_status: string;
 	/** Start of the dated dumps. A lower bound of coverage only without an anchor. */
 	continuous_since?: string | null;
@@ -157,6 +158,9 @@ export interface SpanshLatest {
 }
 export interface SpanshProgress {
 	phase: "checking" | "downloading" | "held" | "importing";
+	/** With `downloading`. */
+	bytes_received?: Numeric | null;
+	bytes_total?: Numeric | null;
 	ordinal?: Numeric | null;
 	source_position?: Numeric | null;
 	source_total?: Numeric | null;

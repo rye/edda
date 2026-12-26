@@ -67,7 +67,10 @@ ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;
 
 Migration 0094 adds columns and the 30-day dump to the requests. Services from before it
 run and start on it. A request for a 30-day dump needs the new worker and the new
-API. Before going back to an earlier API, delete the row that it does not know:
+API. An earlier worker still lets a request expire after 15 minutes, and what expired never
+runs, also not when the new worker starts. The new worker keeps a request for as long as
+needed. An earlier dashboard calls that one expired too, so restart both. Before going
+back to an earlier API, delete the row that it does not know:
 
 ```sql
 DELETE FROM edda_galaxy.spansh_request WHERE tier = 'month';
@@ -1009,8 +1012,9 @@ Abutting windows and gaps of up to 15 minutes count as continuous. A scheduled
 cutoff within that tolerance of the covered end is already current for selection.
 
 A complete full dump covers everything before the earlier of its cutoff and its newest
-observation. When it begins the chain, `baseline_status` is `anchored` and coverage has
-no lower bound. `continuous_since` is then only the start of the dated windows,
+observation. It is the chain's `anchor`. With one, everything before `covered_until` is
+covered except `gaps`, whatever `baseline_status` says: that is `anchored` only while no gap
+comes after the full dump. `continuous_since` is then only the start of the dated windows,
 and `gaps` has none from before the end of the full dump.
 
 The chain is written atomically to `typed-coverage.json` in the sync root.
@@ -1144,7 +1148,9 @@ keeps manifests, download receipts, import checkpoints, and chain records. It
 retires older rolling bytes once this root records a complete checkpoint and
 chain entry for the artifact or marks a month bootstrap superseded. It also
 removes superseded partial downloads and their durable offsets when a probe
-reports a different ETag for the same rolling URL. Full dumps and inputs referenced by unreadable checkpoints remain protected.
+reports a different ETag for the same rolling URL. A finished download goes then too, with
+its receipt, if its import never began, for example for lack of space. It stays while it is
+pinned or an [import hold](#hold-an-import) is in force. Full dumps and inputs referenced by unreadable checkpoints remain protected.
 Incomplete checkpoints protect their inputs, with two exceptions in the same scope: a
 completed bootstrap supersedes that month, and a later completed dump of the same tier
 and URL supersedes a partial import, unless it is pinned. When another process holds the

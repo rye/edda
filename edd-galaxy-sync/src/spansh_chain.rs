@@ -450,8 +450,8 @@ pub(crate) fn leaves_gap(artifact: &Artifact, generations: &[Generation]) -> boo
 		return true;
 	};
 	let is_after = chain.covered_until.is_none_or(|until| !joins(start, until));
-	// The full dump has everything before it.
-	let is_before = chain.baseline_status != "anchored"
+	// A full dump has everything before it, whatever gaps come after it.
+	let is_before = chain.anchor.is_none()
 		&& chain
 			.continuous_since
 			.is_some_and(|since| !joins(since, end));
@@ -718,6 +718,13 @@ mod tests {
 			assert!(leaves_gap(&artifact("day", 3), &generations));
 			assert!(!leaves_gap(&artifact("week", 3), &generations));
 		}
+		// With a full dump before the gap, a dump that ends in the gap still leaves less of it.
+		let with_gap = [
+			generation(&artifact("full", 0), true),
+			generation(&artifact("day", 9), true),
+		];
+		assert_eq!(Chain::from_generations(&with_gap).gaps.len(), 1);
+		assert!(!leaves_gap(&artifact("week", 5), &with_gap));
 		assert!(leaves_gap(&artifact("day", 1), &[]));
 		// A window before the first one, with nothing in between.
 		let week = [generation(&artifact("week", 20), true)];

@@ -115,7 +115,7 @@ Times are RFC 3339. The types are in [`feeds.ts`](src/next/feeds.ts).
 | `unchanged` | The latest dump had been imported before. `latest.imported_at` has the time. |
 | `failed` | Nothing more happens until another request. `reason` tells why. |
 | `interrupted` | The worker stopped during this import three times. Another request continues it. |
-| `expired` | Only with a worker or a schema from before migration 0094: not taken within 15 minutes. |
+| `expired` | Only with a worker or a schema from before migration 0094: not taken within 15 minutes. It never runs, also not after an upgrade. |
 
 | `reason` | Meaning |
 | --- | --- |
@@ -143,8 +143,14 @@ text of an error. The worker's log has it, and so does `manual_request` in
 | `imported_at` | Null if it is not imported, or if the time is not known |
 
 `progress` has a `phase`: `checking`, `downloading`, `held` (an operator
-[holds imports](../../docs/GALAXY-SYNC.md#hold-an-import)) or `importing`. While it is
-`importing`, `ordinal`, `source_position`, `source_total`, `eta_seconds` and `observed_at`
+[holds imports](../../docs/GALAXY-SYNC.md#hold-an-import)) or `importing`.
+
+While it is `downloading`, `bytes_received` is how much is on disk, and `bytes_total` is the
+size of the dump. The worker updates it about every ten seconds. A resumed download does not
+begin at zero. `bytes_received` is null before the first update and with an earlier worker.
+When it reaches `bytes_total`, the worker verifies the download.
+
+While it is `importing`, `ordinal`, `source_position`, `source_total`, `eta_seconds` and `observed_at`
 are those of the newest sample, and are null or absent before there is one.
 `source_position / source_total` is the part that is done.
 
@@ -210,8 +216,8 @@ embedded page has no buttons either. The file-only imports view cannot offer the
 
 The holder of the lease looks for a request every five seconds between scheduled
 checks. It tries again after a database error. Only a lost lease ends maintenance.
-It checks the one selected URL, skips unchanged or covered data, and refuses a
-window that cannot bridge the gap. A request does not bootstrap, re-bootstrap,
+It checks the one URL of that length, skips only a dump that was imported before, and
+refuses one that starts after the end of coverage. A request does not bootstrap, re-bootstrap,
 start archive recovery or move the next scheduled check. A check that comes due
 during an import runs after it.
 
@@ -574,9 +580,12 @@ toggles hide or show each lane, the covered band, gaps, Now and the next marker.
 The browser remembers both the zoom and the layers. **Timeline data** lists every
 segment, gap and marker as a table.
 
-A complete full dump covers everything before its cutoff. While `baseline_status` of the
-chain is `anchored`, the covered band therefore begins at the left edge, whatever
-`continuous_since` says, and gaps before the covered end are not drawn.
+If the chain has an `anchor`, which is a complete full dump, everything before
+`covered_until` is covered except the chain's `gaps`. The covered band then begins at the
+left edge and is left out only in the gaps. `continuous_since` and `baseline_status` do not
+change that: a gap after the full dump makes them name only the last part. Without an
+`anchor`, coverage begins at `continuous_since`. A gap from before the end of the full dump,
+which earlier workers still report, is not drawn.
 
 #### Live EDDN capture
 

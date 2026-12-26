@@ -31,26 +31,24 @@ export function movingBudgets(distance: number, measured: boolean) {
 /** Ignore pointer jitter and small corrections. Measure translation against
  * the scale at the target, and take the short turn across north. */
 export function diskMoving(camera: Camera, settled: Camera, measured = false) {
-	if (camera === settled || camera.mode !== "3d" || settled.mode !== "3d" || (!measured && camera.distance <= 250)) return false;
+	if (camera === settled || camera.mode !== settled.mode || (camera.mode === "3d" && !measured && camera.distance <= 250)) return false;
 	const a = camera.target, b = settled.target;
 	const yaw = Math.abs(camera.yaw - settled.yaw);
 	return Math.min(yaw, 360 - yaw) > 1 || Math.abs(camera.pitch - settled.pitch) > 1
 		|| Math.abs(camera.distance - settled.distance) > settled.distance * 0.03
 		|| Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > settled.distance * 0.02;
 }
-/**
- * Budgets of the 2D realistic view. Its cloud is a faint haze behind the stars,
- * so cells may be twice as wide on screen and half as many points are drawn;
- * systems near the eye still reach their leaves.
- */
-export const hazeBudgets: Partial<Budgets> = { points: 150_000, cellPx: 8 };
+
+/** Match the settled disk's cell size within the smaller flat point budget. */
+export const hazeBudgets: Partial<Budgets> = { points: 150_000, cellPx: defaultBudgets.cellPx };
+export const flatMotionBudgets: Partial<Budgets> = { points: motionBudgets.points, cellPx: 8 };
 
 /** Synchronous cache read: a decoded tile, "absent" (404), or undefined while not loaded. */
 export type TileLookup = (key: string) => Tile | "absent" | undefined;
 
 export interface DrawTile {
 	key: string;
-	/** Visibility of individual systems as this leaf approaches the 3D refinement limit. */
+	/** Visibility of individual systems as this leaf approaches the refinement limit. */
 	detail?: number;
 	tile: Tile;
 	/** Realistic 3D only. Maximum span of band centers that fits below one CSS pixel. */
@@ -317,7 +315,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 			continue;
 		}
 		for (const request of wanted) requests.set(request.key, request);
-		if (camera.mode === "3d") refinements.push({ size: candidate.size, cost: nextTiles - tiles, points: nextPoints - points });
+		if (realistic || camera.mode === "3d") refinements.push({ size: candidate.size, cost: nextTiles - tiles, points: nextPoints - points });
 		tiles = nextTiles;
 		points = nextPoints;
 		if (parentGone) draws.delete(candidate.key);
@@ -328,7 +326,7 @@ export function selectTiles(manifest: Manifest, camera: Camera, viewport: Viewpo
 		for (const child of added) {
 			draws.set(child.key, {
 				key: child.key, tile: child.tile, hidden: 0, points: cost(child.tile),
-				detail: child.tile.kind === "leaf" && camera.mode === "3d" ? candidate.size : undefined,
+				detail: child.tile.kind === "leaf" && (realistic || camera.mode === "3d") ? candidate.size : undefined,
 			});
 			consider(child.id, child.key, child.tile);
 		}

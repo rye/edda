@@ -5,7 +5,7 @@
 import { project, projection, type Camera, type Vec3, type Viewport } from "./camera";
 import type { Box } from "./stale";
 
-export interface OverlayLandmark { name: string; position: Vec3 }
+export interface OverlayLandmark { priority?: boolean; name: string; position: Vec3 }
 export interface OverlayInput {
 	camera: Camera;
 	viewport: Viewport;
@@ -86,22 +86,16 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 	}
 	ctx.font = "12px system-ui, sans-serif";
 	ctx.lineJoin = "round";
-	const label = (text: string, x: number, y: number) => {
-		const left = Math.max(2, Math.min(x + 7, viewport.width - ctx.measureText(text).width - 4));
-		const top = y < 18 ? y + 16 : y - 6;
-		ctx.lineWidth = 3;
-		ctx.strokeStyle = colors.halo;
-		ctx.strokeText(text, left, top);
-		ctx.fillStyle = colors.text;
-		ctx.fillText(text, left, top);
-	};
+	// Lay text out after the markers. Reserve the selection and commander
+	// first, then fit the nearest target numbers and ordinary landmarks.
+	const labels: { text: string; x: number; y: number; priority: number }[] = [];
 	const inside = (point: { x: number; y: number }) => point.x >= -20 && point.y >= -20 && point.x <= viewport.width + 20 && point.y <= viewport.height + 20;
 	for (const mark of input.landmarks) {
 		const point = at(mark.position);
 		if (!point || !inside(point)) continue;
 		ctx.fillStyle = colors.text;
 		ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
-		label(mark.name, point.x, point.y);
+		labels.push({ text: mark.name, ...point, priority: mark.priority ? 2 : 0 });
 	}
 	// Later targets are drawn first, so the nearest stay on top where they overlap.
 	for (const target of [...input.targets ?? []].reverse()) {
@@ -119,7 +113,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 		ctx.lineWidth = 1.5;
 		ctx.strokeStyle = colors.box;
 		ctx.stroke();
-		label(target.label, point.x + 2, point.y);
+		labels.push({ text: target.label, x: point.x + 2, y: point.y, priority: 1 });
 	}
 	if (input.selected) {
 		const { position } = input.selected;
@@ -140,7 +134,29 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, input: OverlayInput) 
 			ctx.lineWidth = 2;
 			ctx.strokeStyle = colors.marker;
 			ctx.stroke();
-			label(input.selected.label, point.x + 6, point.y - 4);
+			labels.push({ text: input.selected.label, x: point.x + 6, y: point.y - 4, priority: 3 });
+		}
+	}
+	const occupied: { left: number; right: number; baseline: number }[] = [];
+	const maxWidth = Math.max(1, viewport.width - 8);
+	for (const { text, x, y, priority } of labels.reverse().sort((a, b) => b.priority - a.priority)) {
+		const width = Math.min(maxWidth, ctx.measureText(text).width);
+		const above = Math.max(14, Math.min(viewport.height - 5, y < 18 ? y + 16 : y - 6));
+		place: for (const step of [0, 1, -1, 2, -2, 3, -3]) {
+			const baseline = above + step * 19;
+			if (baseline < 14 || baseline > viewport.height - 5) continue;
+			for (const start of [x + 7, x - width - 7]) {
+				const left = Math.max(4, Math.min(start, viewport.width - width - 4));
+				const right = left + width;
+				if (occupied.some(box => Math.abs(box.baseline - baseline) < 18 && left < box.right + 6 && right + 6 > box.left)) continue;
+				occupied.push({ left, right, baseline });
+				ctx.lineWidth = 3;
+				ctx.strokeStyle = colors.halo;
+				ctx.strokeText(text, left, baseline, maxWidth);
+				ctx.fillStyle = colors.text;
+				ctx.fillText(text, left, baseline, maxWidth);
+				break place;
+			}
 		}
 	}
 }

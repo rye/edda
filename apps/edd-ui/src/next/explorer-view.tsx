@@ -26,10 +26,10 @@ import { createGalaxyGL } from "./explorer/webgl";
 import { cellCenter, layerFromAggregate, type CellLayer } from "./explorer/layers";
 import { drawOverlay, landmarks, scaleBar } from "./explorer/overlay";
 import { boxFrom, manifestSteps, snapshotChoice, snapshotSteps, staleCells, stepFor, viewBox, type AgeStep, type SnapshotChoice } from "./explorer/region";
-import { diskBudgets, diskMoving, drawSignature, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
+import { diskBudgets, diskMoving, drawSignature, flatMotionBudgets, hazeBudgets, movingBudgets, selectTiles, type Selection } from "./explorer/select";
 import type { TargetSystem } from "./explorer/targets";
 import {
-	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, hazeStops, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
+	ageStops, brightDensity, buildFrame, hazeLimit, hazeLift, diskStops, hazeOpacity, createFrame, createSplatState, densityStops, deviceSize, frameMode, frameSources, gridSource, pickCell,
 	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
@@ -380,7 +380,7 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	// Scene: tiles chosen by level of detail, or the snapshot grid.
 	const moving = colorMode === "realistic" && !orbitAnchor && diskMoving(camera, settled, format === 2);
-	const budget = colorMode !== "realistic" ? undefined : camera.mode === "2d" ? hazeBudgets
+	const budget = colorMode !== "realistic" ? undefined : camera.mode === "2d" ? (moving ? flatMotionBudgets : hazeBudgets)
 		: moving ? movingBudgets(camera.distance, format === 2) : cpuOnly || glUnavailable || orbitAnchor ? undefined : diskBudgets;
 	// A new camera always selects against the latest cache. Hold the last
 	// moving map still during the debounce, even as more tiles arrive.
@@ -501,7 +501,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
 	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, label: String(index + 1) })), [targets]);
 	const commanderAt = commander.location?.position;
-	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", position: commanderAt }] : landmarks,
+	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", priority: true, position: commanderAt }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
 	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
 	const [landing] = useState(() => new LandingTimer());
@@ -783,7 +783,10 @@ function Explorer({ coverage, explorer, credentials }: {
 		setHelpOpen(false);
 		helpButton.current?.focus();
 	};
-	const setMode = (mode: Mode) => moveCamera(toggleMode(cameraRef.current, mode), true);
+	const setMode = (mode: Mode) => {
+		const from = cameraRef.current;
+		if (mode !== from.mode) fly(toggleMode(from, mode));
+	};
 	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -801,6 +804,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			else return;
 			return handled();
 		}
+		if (event.key === "2" || event.key === "3") return handled(), setMode(event.key === "2" ? "2d" : "3d");
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
 		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
@@ -1007,9 +1011,9 @@ function Legend({ mode, step, steps, classified, camera }: { camera: Camera; cla
 	return <>
 		{mode === "realistic" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
-			<div className="density-ramp" style={{ ...gradient(disk ? diskStops : hazeStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
+			<div className="density-ramp" style={{ ...gradient(diskStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
 			<p className="readout explorer-legend-ends"><span>{perArea(haze / toneRange)}</span><span>{perArea(haze)} or more</span></p>
-			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.{disk && " Fine specks sample the cloud."}</p>
+			<p className="readout">The haze is systems too many to tell apart, per square light year of the view.{" Fine specks sample the cloud."}</p>
 		</> : mode === "density" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
 			<div className="density-ramp" style={gradient(densityStops)} aria-hidden="true" />

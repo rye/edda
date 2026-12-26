@@ -4,8 +4,8 @@ import { ageValue, layerFromAggregate, layerFromGrid, staleCount, unknownCount, 
 import { defaultBudgets, hazeBudgets, selectTiles } from "../src/next/explorer/select";
 import {
 	accumulate, ageTable, backgroundPixel, brightDensity, buildFrame, cellCrowding, cloudDim, cloudFade, cloudFloor, collapse, createFrame,
-	createSplatState, densityTable, frameMode, frameSources, gridSource, leafCrowding, leafGrid, maxCellStars, pickCell, pickSystem,
-	closeRange, closeness, hazeBright, hazeGlowRange, hazeLift, hazeLimit, hazeTable, nightPixel, populatedPixel, rangeFade, renderFrame, toneMap, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
+	createSplatState, densityTable, frameMode, frameSources, gridSource, leafCrowding, leafGrid, pickCell, pickSystem,
+	closeRange, closeness, hazeBright, hazeGlowRange, hazeLift, hazeLimit, diskTable, nightPixel, populatedPixel, rangeFade, renderFrame, toneMap, starFade, starPixel, starShare, toneOf, unknownPixel, type FrameSource, type FrameStyle, type SplatState,
 } from "../src/next/explorer/splat";
 import { stellarLight, stellarResults } from "../src/next/explorer/stellar";
 import { instanceStride, packInstances } from "../src/next/explorer/webgl";
@@ -131,17 +131,14 @@ describe("stars", () => {
 		expect(renderFrame(createSplatState(), frame, { ...camera, mode: "2d" }, view).starCount).toBe(3);
 	});
 
-	test("the realistic view is stars on a dark ground with a warm gray haze, and draws less", () => {
+	test("the realistic view is stars on a dark ground with a cool disk and a warm core, and draws less", () => {
 		expect(frameMode({ layer: "realistic", threshold: null })).toBe("realistic");
 		expect(frameMode({ layer: "density", threshold: null })).toBe("density");
-		expect(hazeBudgets.cellPx!).toBeGreaterThan(defaultBudgets.cellPx);
+		expect(hazeBudgets.cellPx).toBe(defaultBudgets.cellPx);
 		expect(hazeBudgets.points!).toBeLessThan(defaultBudgets.points);
-		// The haze never turns green or bright: no channel leads red by more than the cool ground does, and all stay well short of white.
-		for (const pixel of hazeTable) {
-			const [r, g, b] = channelsOf(pixel);
-			expect(r + 4 >= g && g + 6 >= b && r < 140).toBe(true);
-		}
-		expect(hazeTable[0]).toBe(nightPixel);
+		const [thinRed, , blue] = channelsOf(diskTable[64]);
+		expect(blue).toBeGreaterThan(thinRed);
+		expect(diskTable[0]).toBe(nightPixel);
 		const view = { width: 64, height: 64 };
 		const realistic: FrameStyle = { layer: "realistic", threshold: null };
 		// A lone system: a star on the night ground. A crowd of 4,000 in the same place: haze and no stars.
@@ -357,29 +354,17 @@ describe("stars", () => {
 		}
 	});
 
-	test("a sparse cell draws its systems at fixed places inside the cell", () => {
+	test("unresolved cells never invent unpickable stars", () => {
 		// Root cells are 2048 ly; cell (32, 16) spans X 0–2048, Z 0–2048.
 		const cell = (count: number) => aggregate({ level: 0, x: 0, z: 0 }, 2, [{ index: 64 * 16 + 32, meanY: 0, stdY: 0, systems: count, populated: 0, ages: ages(0, count) }]);
 		const view = { width: 200, height: 200 };
 		// 100 px per cell, centered on the cell.
 		const camera = flatAt(100 / 2048, 200, { x: 1024, y: 0, z: 1024 });
 		const state = createSplatState();
-		const placed = (count: number) => {
-			renderFrame(state, buildFrame(createFrame(), [cell(count)], density), camera, view);
-			return Array.from({ length: state.starCount }, (_, n) => [state.stars[4 * n], state.stars[4 * n + 1]]);
-		};
-		const three = placed(3);
-		expect(three.length).toBe(3);
-		for (const [x, y] of three) {
-			expect(x).toBeGreaterThanOrEqual(50);
-			expect(x).toBeLessThanOrEqual(150);
-			expect(y).toBeGreaterThanOrEqual(50);
-			expect(y).toBeLessThanOrEqual(150);
+		for (const count of [1, 3, 40]) for (const style of [density, { layer: "realistic", threshold: null } as const]) {
+			renderFrame(state, buildFrame(createFrame(), [cell(count)], style), camera, view);
+			expect(state.starCount).toBe(0);
 		}
-		expect(new Set(three.map(([x, y]) => `${x},${y}`)).size).toBe(3);
-		expect(placed(3)).toEqual(three);
-		expect(placed(5).slice(0, 3)).toEqual(three);
-		expect(placed(40).length).toBe(maxCellStars);
 	});
 });
 
@@ -435,6 +420,24 @@ describe("cloud", () => {
 		const mean = values.reduce((a, b) => a + b, 0) / values.length;
 		return { mean, worst: Math.max(...values.map(value => Math.abs(value / mean - 1))) };
 	};
+
+	test("the realistic disk stays continuous across a half-loaded tile boundary", () => {
+		for (const footprint of [4, 8, 16]) for (const per of [4, 4000, perCell]) {
+			const sources = mixed.map(source => {
+				if (source.kind !== "cells") throw new Error("Expected aggregate");
+				const systems = source.layer.systems.map(n => n * per / perCell);
+				return { ...source, layer: { ...source.layer, systems } };
+			});
+			const frame = buildFrame(createFrame(), sources, { layer: "realistic", threshold: null });
+			const camera = flatAt(footprint / 2048, 256, center);
+			const state = renderFrame(createSplatState(), frame, camera, view);
+			expect(state.starCount).toBe(0);
+			const across = Array.from({ length: 32 }, (_, i) => state.pixels[128 * 256 + 112 + i]);
+			expect(Math.max(...across.map(pixel => apart(pixel, across[0])))).toBeLessThanOrEqual(6);
+			const overhead = renderFrame(createSplatState(), frame, { ...camera, mode: "3d", pitch: 89.9 }, view);
+			expect(apart(across[16], overhead.pixels[128 * 256 + 128])).toBeLessThanOrEqual(6);
+		}
+	});
 
 	test("a field looks the same from coarse cells, fine cells, and a mix of both", () => {
 		// 6 px per root cell, 3 px per child cell.
@@ -741,9 +744,17 @@ describe("selections", () => {
 
 describe("picking", () => {
 	const tile = leaf(systems);
-	const frame = buildFrame(createFrame(), [points(tile, 1e-6)], density);
+	const frame = buildFrame(createFrame(), [points(tile, 20 * leafGrid)], density);
 	const camera = flatAt(1, 70);
 	const view = { width: 90, height: 70 };
+
+	test("a system still in the haze cannot take a visible star's click", () => {
+		const hidden = points(leaf([systems[0]]), leafGrid);
+		const visible = points(leaf([systems[1]]), 20 * leafGrid);
+		const mixed = buildFrame(createFrame(), [hidden, visible], { layer: "realistic", threshold: null });
+		expect(renderFrame(createSplatState(), mixed, camera, view).starCount).toBe(1);
+		expect(pickSystem(mixed, camera, view, { x: 47, y: 34 })?.address).toBe(String(systems[1].address));
+	});
 
 	test("selects the nearest drawn system within the radius", () => {
 		// 1 px per ly; the first system is at (45 + 2, 35 − 1).

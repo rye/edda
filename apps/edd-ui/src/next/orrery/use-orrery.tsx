@@ -11,7 +11,7 @@ import { FeedHttpError } from "../feeds";
 import type { View } from "./controls";
 import type { Engine } from "./engine";
 import {
-	aimed, aimLy, approach, atClosest, auPerLy, besideStar, closerTo, depthOf, destination, distanceAt, inGalaxy, inSystem, mixAt, noAim, patience, settled, starOnScreen, target, zoomed, type Handoff,
+	aimed, aimLy, along, approach, atClosest, auPerLy, besideStar, closerTo, depthOf, destination, distanceAt, inGalaxy, inSystem, mixAt, noAim, patience, starOnScreen, target, usualEnd, waitShare, zoomed, type Handoff,
 } from "./handoff";
 import { held } from "./held";
 import { loadEngine } from "./load";
@@ -49,13 +49,11 @@ type Props = {
 
 /** Within this distance the zoom may go on into the system, so get ready. */
 const nearLy = 24;
-/** The part of the way that shows nothing yet, so that it can wait there for the data. */
-const waitShare = 0.28;
 const openWaitMs = 4_000;
 /** How long the flight to a star takes while its record is still on its way, which mostly arrives in that time. */
 const openFlightMs = 850;
-/** How far away a system is assumed to end up until its record is there, in astronomical units, and in how many seconds a known one takes over. */
-const usualEnd = 15, endSettles = 0.12;
+/** In how many seconds the real distance of a system takes over from `usualEnd`. */
+const endSettles = 0.12;
 /** Zooming in within this many pixels of the selected star is meant for it. */
 const nearStar = 110;
 const isView = (value: unknown): value is View => value === "orrery" || value === "map";
@@ -72,7 +70,7 @@ export function useOrrery(props: Props) {
 	const [engineState, setEngineState] = useState<EngineState>("loading");
 	const way = useRef({
 		at: view && address ? inSystem : inGalaxy, base: camera, star: undefined as Vec3 | undefined, forced: undefined as 0 | 1 | undefined,
-		input: 0, last: 0, frame: 0, end: 0, ended: 0, view: "orrery" as View, opening: 0,
+		input: 0, last: 0, frame: 0, end: 0, ended: 0, rest: undefined as ScreenPoint | undefined, view: "orrery" as View, opening: 0,
 	});
 
 	const data = record.data?.address === address ? record.data : undefined;
@@ -88,20 +86,26 @@ export function useOrrery(props: Props) {
 		const { star } = current;
 		let at: ScreenPoint | undefined;
 		const depth = star ? depthOf(current.base, star, viewport) : 1;
+		// The size of a system and the room for it can become known on the way, which must not move the stars at once.
+		const seconds = Math.min(0.1, (performance.now() - current.ended) / 1000);
+		current.ended = performance.now();
+		const stays = held() || share === 0 ? 0 : Math.exp(-seconds / endSettles);
+		const late = Math.max(0, share - 0.6) / 0.4;
 		const distance = (end: number) => {
-			// The size of a system can become known on the way, which must not move the other stars at once.
-			const seconds = Math.min(0.1, (performance.now() - current.ended) / 1000);
-			current.ended = performance.now();
-			current.end = held() || !current.end || share === 0 ? end : end * (current.end / end) ** Math.exp(-seconds / endSettles);
-			const late = Math.max(0, share - 0.6) / 0.4;
+			current.end = current.end ? end * (current.end / end) ** stays : end;
 			return distanceAt(share, depth * auPerLy, end * (current.end / end) ** (1 - late));
+		};
+		const settle = ({ x, y }: ScreenPoint): ScreenPoint => {
+			const before = current.rest ?? { x, y };
+			current.rest = { x: x + (before.x - x) * stays, y: y + (before.y - y) * stays };
+			return { x: x + (current.rest.x - x) * (1 - late), y: y + (current.rest.y - y) * (1 - late) };
 		};
 		let near = depth;
 		const center = engine.current?.center;
 		if (star) {
 			const [outer, inner] = [root.current?.getBoundingClientRect(), stage.current?.getBoundingClientRect()];
 			const [left, top] = outer && inner ? [inner.left - outer.left, inner.top - outer.top] : [0, 0];
-			const rest = center && { x: center.x - left, y: center.y - top };
+			const rest = settle(center ? { x: center.x - left, y: center.y - top } : { x: viewport.width / 2, y: viewport.height / 2 });
 			if (share > 0 && share < 1) near = distance(engine.current?.end ?? usualEnd) / auPerLy;
 			const next = share <= 0 ? current.base : share >= 1 ? besideStar(current.base, star) : approach(current.base, star, share, near, viewport, rest);
 			if (share < 1) setCamera(next);
@@ -147,14 +151,12 @@ export function useOrrery(props: Props) {
 		current.frame = 0;
 		const elapsed = Math.min(50, now - current.last);
 		current.last = now;
-		const { share } = current.at;
 		if (!held() && (current.forced !== undefined || performance.now() - current.input >= patience(current.at))) {
 			const end = current.forced ?? destination(current.at);
 			if (stillMotion()) {
 				if (end === 0 || readyRef.current) apply(end ? inSystem : inGalaxy);
 			} else {
-				const next = settled(current.at, elapsed, end);
-				apply(end && !readyRef.current && next.share > waitShare ? { ...next, share: Math.min(share, waitShare) || waitShare, from: current.at.from } : next);
+				apply(along(current.at, elapsed, end, readyRef.current));
 			}
 		}
 		if (current.at.share > 0 && current.at.share < 1 || current.forced !== undefined && current.at.share !== current.forced) run();
@@ -298,6 +300,7 @@ export function useOrrery(props: Props) {
 			const { mode, yaw } = latest.current.cameraRef.current;
 			engine.current?.look(mode === "3d" ? yaw : 0);
 		} else if (way.current.at.share === 0) engine.current?.setApproach({ share: 0 });
+		else show(way.current.at.share);
 	}, [props.star?.x, props.star?.y, props.star?.z, engineState]);
 	const { error } = record;
 	useEffect(() => { setHint(false); }, [address, atClosest(camera)]);

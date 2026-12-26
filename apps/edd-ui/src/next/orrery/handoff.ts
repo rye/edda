@@ -13,6 +13,8 @@ export type Handoff = {
 	readonly share: number;
 	/** The end that it came from. */
 	readonly from: "galaxy" | "system";
+	/** Whether it stands still because there is nothing to show yet. */
+	readonly waits?: boolean;
 };
 export const inGalaxy: Handoff = { share: 0, from: "galaxy" };
 export const inSystem: Handoff = { share: 1, from: "system" };
@@ -27,6 +29,11 @@ export const handoffIdleMs = 90;
 export const handoffBackMs = 450;
 /** Milliseconds that the whole way takes on its own. */
 export const handoffMs = 1_150;
+/** The part of the way that shows nothing of the system yet, so that it can wait there until something can. */
+export const waitShare = 0.28;
+/** Milliseconds between two pictures. After a wait the way goes on by as much, however long ago the last one was. */
+const ordinaryStep = 1000 / 60;
+
 /** How much farther than a view of the whole system the camera can go before it leaves. */
 export const leaveFactor = 1.2;
 
@@ -48,6 +55,17 @@ export function settled(at: Handoff, elapsed: number, end = destination(at)): Ha
 	const step = elapsed / handoffMs;
 	const share = end ? Math.min(1, at.share + step) : Math.max(0, at.share - step);
 	return share === 0 ? inGalaxy : share === 1 ? inSystem : { ...at, share };
+}
+
+/**
+ * The next picture of a way that ends by itself. As long as the system isn't `ready`, it
+ * waits at `waitShare`, or wherever it is behind that, and then goes on from the
+ * very picture that was there.
+ */
+export function along(at: Handoff, elapsed: number, end: 0 | 1, ready: boolean): Handoff {
+	const next = settled(at, at.waits ? Math.min(elapsed, ordinaryStep) : elapsed, end);
+	if (!end || ready || next.share <= waitShare) return next.waits ? { share: next.share, from: next.from } : next;
+	return { share: Math.max(at.share, waitShare), from: at.from, waits: true };
 }
 
 const smooth = (from: number, to: number, value: number) => {
@@ -78,8 +96,8 @@ export function mixAt(share: number) {
 		star: smooth(0, 0.12, share),
 		/** Of the least size of a star, from a dot like the others. */
 		grown: 0.28 + 0.72 * smooth(0, 0.6, share),
-		/** Of what surrounds the galaxy map. */
-		away: smooth(0, 0.3, share),
+		/** Of what surrounds the galaxy map, all of which is gone where the way can wait. */
+		away: smooth(0, waitShare, share),
 		/** Of orbits, planets and names. */
 		detail: smooth(0.36, 0.85, share),
 		/** Of the way from the direction of the galaxy map to that of the system. */
@@ -92,6 +110,8 @@ export function mixAt(share: number) {
 /** How close to the star the eye of the galaxy map comes, in light years. From there on, no other star moves visibly. */
 const closest = 0.012;
 export const auPerLy = 63_241.077;
+/** How far away a system is assumed to end up until somebody knows what is in it, in astronomical units. */
+export const usualEnd = 15;
 
 /** How far the eye of a galaxy camera is from a star along the view, in light years. */
 export function depthOf(camera: Camera, star: Vec3, viewport: Viewport) {

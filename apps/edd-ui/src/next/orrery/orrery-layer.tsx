@@ -77,7 +77,7 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 			setState(next);
 			latest.current.onEngine(next);
 		};
-		loadEngine().then(({ Engine }) => {
+		loadEngine().then(async ({ Engine }) => {
 			if (gone || !gl.current || !ink.current) return;
 			const made = new Engine(gl.current, ink.current, {
 				select: index => {
@@ -93,6 +93,9 @@ export function OrreryLayer({ root, engine, phase, name, record, trouble, view, 
 				made.dispose();
 				return tell("no-graphics");
 			}
+			await made.prepare();
+			if (gone) return made.dispose();
+			if (!made.working) return;
 			engine.current = made;
 			tell("ready");
 		}, () => { if (!gone) tell("no-script"); });

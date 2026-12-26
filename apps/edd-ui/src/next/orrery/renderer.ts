@@ -68,6 +68,9 @@ export const drawnPixels = ({ width, height }: Viewport, ratio: number) => {
 	return { width: Math.max(1, Math.round(width * by)), height: Math.max(1, Math.round(height * by)), ratio: by };
 };
 
+/** Milliseconds after which it goes on even if the graphics card never says that it is done. */
+const longestFinish = 2_000;
+
 type Program = { use: () => void; at: (name: string) => WebGLUniformLocation | null };
 type Target = { texture: WebGLTexture; frame: WebGLFramebuffer; width: number; height: number };
 
@@ -509,7 +512,22 @@ export function createRenderer(canvas: HTMLCanvasElement) {
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 			return true;
 		};
-		return { draw, dispose };
+		/** Clears the picture, and resolves once the graphics card is done with all that it was asked for. */
+		const finish = () => new Promise<void>(resolve => {
+			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+			gl.clearColor(0, 0, 0, 0);
+			gl.clear(gl.COLOR_BUFFER_BIT);
+			const done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+			gl.flush();
+			const until = performance.now() + longestFinish;
+			const look = () => {
+				if (done && !gl.isContextLost() && performance.now() < until && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) return void window.setTimeout(look, 8);
+				gl.deleteSync(done);
+				resolve();
+			};
+			look();
+		});
+		return { draw, finish, dispose };
 	} catch (error) {
 		dispose();
 		console.warn(error);

@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { minDistance, project, projection, type Camera } from "../src/next/explorer/camera";
 import { flight, lens, pointAt, projectTo, zoom, type OrreryCamera } from "../src/next/orrery/camera";
 import {
-	approach, atClosest, besideStar, closerTo, commitShare, destination, handoffBackMs, handoffIdleMs, handoffMs, handoffZoom, inGalaxy, inSystem,
-	depthOf, distanceAt, mixAt, patience, settled, starOnScreen, zoomed, type Handoff,
+	along, approach, atClosest, besideStar, closerTo, commitShare, destination, handoffBackMs, handoffIdleMs, handoffMs, handoffZoom, inGalaxy, inSystem,
+	depthOf, distanceAt, mixAt, patience, settled, starOnScreen, waitShare, zoomed, type Handoff,
 } from "../src/next/orrery/handoff";
 
 const viewport = { width: 1_200, height: 800 };
@@ -41,6 +41,41 @@ test("a way that nobody pushes ends where it was going, so an end never flickers
 		expect(at).toEqual(end ? inSystem : inGalaxy);
 		expect(seen).toEqual(seen.toSorted((a, b) => end ? a - b : b - a));
 	}
+});
+
+test("after a wait the way goes on from the picture that was there, by one ordinary step", () => {
+	const step = 1000 / 60;
+	// How long the wait is, and how late the first picture after it.
+	for (const wait of [1, 7, 40, 400]) for (const late of [step, 50]) {
+		let at: Handoff = inGalaxy;
+		const share = () => at.share;
+		while (share() < waitShare) at = along(at, step, 1, false);
+		const stood = at;
+		for (let picture = 0; picture < wait; picture++) at = along(at, step, 1, false);
+		expect(at).toEqual(stood);
+		expect(share()).toBe(waitShare);
+		at = along(at, late, 1, true);
+		expect(share()).toBeCloseTo(waitShare + step / handoffMs, 12);
+		const [before, after, usual] = [mixAt(waitShare), mixAt(share()), mixAt(waitShare + step / handoffMs)];
+		expect(after).toEqual(usual);
+		for (const key of Object.keys(before) as (keyof typeof before)[]) expect(Math.abs(after[key] - before[key])).toBeLessThan(0.03);
+		// From then on it goes as if it had never waited.
+		at = along(at, 30, 1, true);
+		expect(share()).toBeCloseTo(waitShare + (step + 30) / handoffMs, 12);
+	}
+	// It also stops where somebody zoomed to in the middle of the blend, and never goes back.
+	const middle: Handoff = { share: 0.5, from: "galaxy" };
+	const held = along(along(middle, 50, 1, false), 50, 1, false);
+	expect(held.share).toBe(0.5);
+	expect(along(held, 50, 1, true).share).toBeCloseTo(0.5 + step / handoffMs, 12);
+	// What is ready in time never waits, and neither does the way back.
+	expect(along({ share: waitShare - 0.01, from: "galaxy" }, 30, 1, true)).toEqual({ share: waitShare - 0.01 + 30 / handoffMs, from: "galaxy" });
+	expect(along({ share: 0.5, from: "system" }, 30, 0, false).share).toBeCloseTo(0.5 - 30 / handoffMs, 12);
+});
+
+test("nothing of the galaxy map's panels is left where the way can wait", () => {
+	expect(mixAt(waitShare).away).toBe(1);
+	expect(mixAt(waitShare).detail).toBe(0);
 });
 
 test("everything that mixes on the way changes in small steps", () => {

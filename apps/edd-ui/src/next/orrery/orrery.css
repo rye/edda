@@ -21,6 +21,7 @@
 /* The canvas has a sky of its own, which is dark in finer steps. */
 .orr[data-phase=between][data-view=orrery][data-drawn] .orr-ground { opacity: 0; }
 .orr-canvas[aria-hidden] { pointer-events: none; }
+.orr:not([data-drawn]) .orr-canvas[aria-hidden] { visibility: hidden; }
 .orr-ink { touch-action: none; cursor: grab; }
 .orr[data-view=map] .orr-ink { pointer-events: none; }
 .orr-ink:active { cursor: grabbing; }
@@ -55,7 +56,7 @@
 .orr .orr-more { display: none; }
 /* What shows until the system arrives: first only its star, then a ring around it, and words after a second. */
 .orr-ring {
-	position: absolute; left: var(--orr-x, 50%); top: var(--orr-y, 50%); width: 7rem; aspect-ratio: 1; margin: -3.5rem; border: 1px solid var(--orr-accent); border-radius: 50%; opacity: 0; transition: opacity .35s; pointer-events: none;
+	position: absolute; left: var(--orr-x, 50%); top: var(--orr-y, 50%); width: 7rem; aspect-ratio: 1; margin: -3.5rem; border: 1px solid var(--orr-accent); border-radius: 50%; opacity: 0; transition: opacity .1s; pointer-events: none;
 }
 .orr-ring[data-on] { opacity: .45; transition: opacity .6s .5s; animation: orr-pulse 2.6s ease-in-out infinite; }
 .orr-wait { position: absolute; inset: calc(var(--orr-y, 50%) + 4.6rem) 0 auto; z-index: 2; padding-inline: 1rem; text-align: center; color: var(--orr-muted); }

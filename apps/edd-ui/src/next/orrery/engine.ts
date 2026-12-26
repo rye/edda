@@ -8,7 +8,7 @@
 import { clamp, clampPitch, normalizeYaw, panStep, pitchStep, yawStep, type ScreenPoint, type Viewport } from "../explorer/camera";
 import { add, flight, minus, none, pan, pointAt, refocus, tanHalf, times, turn, zoom, type Flight, type Lens, type OrreryCamera, type Triple } from "./camera";
 import { held } from "./held";
-import { auPerLy, leaveFactor, mixAt } from "./handoff";
+import { auPerLy, leaveFactor, mixAt, usualEnd } from "./handoff";
 import { placeLabels, Traces, type Label, type LabelRequest } from "./labels";
 import { pick, type Target } from "./pick";
 import { createRenderer, gridCell, type Renderer } from "./renderer";
@@ -16,7 +16,7 @@ import type { Chart } from "./map-layout";
 import { Scene, type Spots } from "./scene";
 import { keyZoom, lightSeconds, stillMotion, usualOptions, type Clock, type Options } from "./settings";
 import type { Frame } from "./sizes";
-import { hostOf, lightSecondsPerAu, type SystemModel } from "./system";
+import { hostOf, lightSecondsPerAu, readSystem, type OrreryRecord, type SystemModel } from "./system";
 
 /** Part of the canvas that panels cover, in CSS pixels. */
 export type Insets = { left: number; top: number; right: number; bottom: number };
@@ -50,6 +50,7 @@ export type Events = {
 const clickReach = 5;
 const morphMs = 900;
 const appearMs = 700;
+const litMs = 250;
 const flattenMs = 850;
 /** How long it takes from the star alone to its whole system, once that is known. */
 const arriveMs = 1_300;
@@ -72,6 +73,15 @@ export function barOf(scale: number): Report["bar"] {
 	const value = [5, 2, 1].map(step => step * power).find(value => value <= most) ?? power;
 	return { value, unit, pixels: value / most * longestBar };
 }
+
+/** A star with a belt, and a planet with a ring and a moon. */
+const sample: OrreryRecord = {
+	address: "0", name: "", bodies: [
+		{ body_id: 0, kind: "star", class: "G", radius_km: 700_000, rings: [{ ordinal: 101, inner_radius_km: 1.2e8, outer_radius_km: 1.6e8 }] },
+		{ body_id: 1, parent_id: 0, kind: "planet", class: "gas_giant_class_1", radius_km: 70_000, semi_major_axis_au: 3, orbital_period_days: 1_898, rings: [{ ordinal: 1, class: "icy", inner_radius_km: 90_000, outer_radius_km: 130_000 }] },
+		{ body_id: 2, parent_id: 1, kind: "planet", class: "earth_like", radius_km: 6_000, semi_major_axis_au: 0.01, orbital_period_days: 11 },
+	],
+};
 
 export class Engine {
 	private renderer: Renderer | undefined;
@@ -98,6 +108,8 @@ export class Engine {
 	private open = { now: 1, to: 1 };
 	/** Whether there is more than a name. */
 	private known = false;
+	/** From 0 to 1 while the star appears over that of the galaxy map, if that is on its way already. */
+	private lit = 0;
 	/** The direction at the system's end of the way from or to the galaxy map. */
 	private slope = { yaw: 0, pitch: 30 };
 	/** Where the only star that was known had been drawn, before the system arrived. */
@@ -131,6 +143,24 @@ export class Engine {
 		this.renderer = createRenderer(canvas);
 		canvas.addEventListener("webglcontextlost", this.lost);
 		canvas.addEventListener("webglcontextrestored", this.restored);
+	}
+
+	/**
+	 * Draws one of everything where nobody sees it. A browser completes its programs only
+	 * when it draws with them, and a way that goes on meanwhile would skip a part of itself.
+	 */
+	async prepare() {
+		const { renderer } = this;
+		if (!renderer) return;
+		const scene = new Scene(readSystem(sample)), viewport = { width: 640, height: 400 };
+		scene.move(0);
+		const { focus, limit } = scene.frame(this.home, viewport);
+		const camera = { ...this.camera, focus, distance: scene.tight(this.camera, viewport, { focus, limit }) };
+		renderer.draw({
+			scene, camera, view: scene.view(camera, viewport, { x: 320, y: 200 }), viewport, ratio: 1, time: 0,
+			backdrop: 1, star: 1, grown: 1, detail: 1, grid: 1, measured: false, stalks: true, plane: 0, selected: -1, hovered: -1, flat: { share: 0 },
+		});
+		await renderer.finish();
 	}
 
 	get working() {
@@ -374,7 +404,7 @@ export class Engine {
 	}
 	/** The distance of the first view of the system, and of a view of all of it. */
 	private get whole() {
-		return this.framed(this.start);
+		return this.known ? this.framed(this.start) : usualEnd;
 	}
 	private get everything() {
 		return this.framed({ focus: this.home, limit: Infinity });
@@ -560,7 +590,14 @@ export class Engine {
 			moving = clock.rate > 1;
 		}
 		if (!scene) return;
-		if (this.approach.share <= 0) return this.warm(scene, renderer);
+		if (this.approach.share <= 0) {
+			this.lit = 1;
+			return this.warm(scene, renderer);
+		}
+		if (this.lit < 1) {
+			this.lit = this.approach.share === 1 || stillMotion() ? 1 : Math.min(1, this.lit + clamp(elapsed, 8, 17) / litMs);
+			moving = true;
+		}
 		if (this.squeeze !== this.morph.to) {
 			const share = stillMotion() ? 1 : clamp((performance.now() - this.morph.start) / morphMs, 0, 1);
 			const eased = share * share * (3 - 2 * share);
@@ -607,7 +644,7 @@ export class Engine {
 		}
 		// On the way the star has the size that it ends up with, rather than one that shrinks again to make room for its planets.
 		const focal = this.viewport.height / 2 / tanHalf;
-		const most = share === 1 ? Infinity : this.known ? scene.starPixels(focal / whole, this.viewport) : unknownStar;
+		const most = !this.known ? unknownStar : share === 1 ? Infinity : scene.starPixels(focal / whole, this.viewport);
 		let view = scene.view(camera, this.viewport, middle, mix.grown, most);
 		// On the way to the galaxy the bodies leave the map for their orbits.
 		const spots = this.open.now < 1 ? this.spotsOf(scene) : undefined;
@@ -629,9 +666,9 @@ export class Engine {
 		const ground = scene.placeOf(host) ?? none;
 		const drawn = renderer.draw({
 			scene, camera, view, viewport: this.viewport, ratio: this.ratio, time: clock.time,
-			backdrop: mix.backdrop * (1 - flat), star: mix.star, grown: mix.grown, detail, flat: { share: flat, spots },
-			// Beside a body, the grid would be in front of what somebody came for.
-			grid: this.options.grid ? 0.3 + 0.55 * clamp(1 + Math.log10(view.distance / whole) / 1.5, 0, 1) : 0, measured: this.squeeze < 0.02, stalks: this.options.stalks,
+			backdrop: mix.backdrop * (1 - flat), star: mix.star * this.lit, grown: mix.grown, detail, flat: { share: flat, spots },
+			// Beside a body, the grid would be in front of what somebody came for. It comes with the orbits, and not before.
+			grid: this.options.grid && this.known ? 0.3 + 0.55 * clamp(1 + Math.log10(view.distance / whole) / 1.5, 0, 1) : 0, measured: this.squeeze < 0.02, stalks: this.options.stalks,
 			plane: ground[2] - scene.middle(camera)[2], selected: this.selected, hovered: this.hovered,
 		});
 		if (!drawn) {

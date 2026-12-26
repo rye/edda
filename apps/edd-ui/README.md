@@ -558,7 +558,9 @@ Every search is measured from the commander's last confirmed position unless a
 center system is chosen. The result names the center that was used and how old
 that position is. The answers and the names that the form suggests come from the
 [typed galaxy tables](../../docs/GALAXY-SEARCH.md). A search runs on submit, or
-on arrival with a complete link, and never while typing. Back and forward show
+on arrival with a complete link, and never while typing. Editing the form keeps
+the earlier results visible with a reminder to search again. Reverting the
+edits or submitting the new search clears the reminder. Back and forward show
 the earlier answer. Results start in the API's order, and each column header
 sorts the rows already loaded. Unknown values sort last.
 
@@ -582,10 +584,15 @@ in 3D. The wheel and pinch zoom about the pointer, and a two-finger twist turns
 the 3D view. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
-Enter selects at the center and Escape closes the selection. `/` focuses the explorer's system search; choosing
-a result flies to the system. **Commander** and `C` fly to the commander's
-confirmed location from `/v1/dashboard/commander/context`; the button is
-disabled when that feed has no location.
+and Enter selects at the center ring shown with keyboard focus. Escape closes
+the selection. Choose **Help** or press `?` with the map focused to see the
+controls and legend. Use `/` to search for a system and fly to it.
+
+**Commander** and `C` check the commander's last confirmed location in
+`/v1/dashboard/commander/context` and fly there. The notice gives the age
+when known and flags missing journal data. If a refresh fails, it says when
+the flight used an older position. A refused read hides the position.
+The button is disabled when there is no location.
 
 Enable **Orbit selection** in 3D to zoom toward the current selection or
 the next system you pick. After a 1.2-second approach the camera turns
@@ -613,6 +620,8 @@ threshold. The legend names the current reading.
 
 When a tile generation is available, the explorer draws tiles by level of
 detail, up to 128 tiles per frame with four concurrent view requests.
+A notice warns when the view is missing detail because a tile failed or the
+map has been still for eight seconds with tiles still loading.
 The ordinary point budget is 300,000. Realistic 3D on WebGL allows
 360,000 at rest. The browser can reuse immutable tiles for a year. Each
 in-memory cache keeps up to 640 decoded tiles or 128 MiB of tile buffers,

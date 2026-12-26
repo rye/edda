@@ -470,6 +470,13 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .explorer-map[data-drawing] { cursor: crosshair; }
 .explorer-map:focus-visible { outline-offset: -3px; }
 .explorer-overlay { pointer-events: none; }
+/* As wide as the area that a selection searches. */
+.explorer-reticle {
+	display: none; position: absolute; top: 50%; left: 50%; width: 20px; height: 20px; margin: -10px 0 0 -10px;
+	border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--background), inset 0 0 0 1.5px var(--background);
+	pointer-events: none;
+}
+.explorer-map:focus-visible ~ .explorer-reticle { display: block; }
 .explorer-notices {
 	position: absolute; top: .75rem; left: .75rem; display: grid; gap: .5rem;
 	/* Clear of the panel column on the right. */
@@ -496,8 +503,15 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 	background: rgb(20 34 51 / 88%); border: 1px solid var(--line); border-radius: .4rem; pointer-events: none;
 }
 .explorer .readout { height: auto; scrollbar-gutter: auto; margin-top: 0; }
-.explorer-legend .readout { font-size: 12px; margin: .15rem 0; white-space: normal; }
-.explorer-legend .explorer-legend-title { color: inherit; font-weight: 600; }
+:is(.explorer-legend, .explorer-help-legend) .readout { font-size: 12px; margin: .15rem 0; white-space: normal; }
+:is(.explorer-legend, .explorer-help-legend) .explorer-legend-title { color: inherit; font-weight: 600; }
+.explorer-help { font-size: .85rem; }
+.explorer-help h2 { font-size: 1.05rem; }
+.explorer-help h3 { font-size: .85rem; margin-top: .7rem; }
+.explorer-help dl { margin: .2rem 0 0; }
+.explorer-help dl > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .6rem; }
+.explorer-help dt { color: var(--muted); }
+.explorer-help dd { margin: 0; }
 .explorer-legend-ends { display: flex; justify-content: space-between; gap: .5rem; }
 .explorer-legend-ends span:last-child { text-align: end; }
 .explorer-legend-key { display: flex; align-items: baseline; gap: .4rem; }
@@ -552,6 +566,7 @@ main.explorer-main > :not(.explorer) { margin: .75rem 1rem 0; }
 .search-center .system-search-field input { padding-inline-end: .85rem; }
 .search-center .system-search-popover { inset-inline: 0 auto; width: min(29rem, calc(100vw - 4rem)); }
 .search-submit { padding: .45rem 1.4rem; border-color: var(--accent); cursor: pointer; }
+.search-outdated { color: var(--marker); }
 .search-form > [role=alert] { color: var(--marker); }
 .search-results th[scope=row] { font-weight: 620; }
 .search-results td { vertical-align: top; }

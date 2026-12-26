@@ -190,7 +190,7 @@ async fn query_performance_lists_and_selects_stored_statements() -> anyhow::Resu
 		.connect_with(database.options())
 		.await?;
 	let fixture = Fixture::new();
-	let router = router(test_app(&fixture), None, Some(pool));
+	let router = router(test_app(&fixture), None, Some(pool.into()));
 	let missing = read_feed(&router, "query-performance?hours=1").await?;
 	assert_eq!(missing["status"], "migration_required");
 	edd_galaxy::migrate(&mut db).await?;
@@ -240,6 +240,7 @@ async fn galaxy_progress_and_snapshots_use_published_rows() -> anyhow::Result<()
 	let pool = PgPoolOptions::new()
 		.connect_with(database.options())
 		.await?;
+	let pool = DashboardDatabase::from(pool);
 	let fixture = Fixture::new();
 	std::fs::create_dir(fixture.0.join("imports"))?;
 	fixture.write("imports/file.json", &json!({"ordinal":9,"complete":false}));
@@ -384,7 +385,7 @@ async fn write_timing_postgres_feed_aggregates_processes_and_bounds_trends() -> 
 		.await?;
 	let fixture = Fixture::new();
 	let app = test_app(&fixture);
-	let new_router = || router(app.clone(), None, Some(pool.clone()));
+	let new_router = || router(app.clone(), None, Some(pool.clone().into()));
 
 	let missing = read_feed(&new_router(), "write-timing").await?;
 	assert_eq!(missing["status"], "migration_required");
@@ -490,7 +491,7 @@ async fn galaxy_imports_classify_sources_from_maintenance_status() -> anyhow::Re
 		.await?;
 	let fixture = Fixture::new();
 	let app = test_app(&fixture);
-	let new_router = || router(app.clone(), None, Some(pool.clone()));
+	let new_router = || router(app.clone(), None, Some(pool.clone().into()));
 	sqlx::raw_sql(
 		r"
 		INSERT INTO edda_galaxy.import_progress

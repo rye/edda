@@ -528,7 +528,7 @@ async fn coarse_interest_has_independent_scope_and_replays_confirmed_prefix() {
 
 #[tokio::test]
 async fn coarse_interest_filesystem_replay_matches_sql_view_rows() {
-	use crate::sql_backend::{InterestRow, interest_from_row};
+	use crate::{database::InterestRow, sql_backend::interest_from_row};
 
 	let temp = Temp::new();
 	let open = || Store::open(temp.0.clone(), "collector".into()).unwrap();
@@ -629,7 +629,7 @@ async fn coarse_interest_filesystem_replay_matches_sql_view_rows() {
 
 #[test]
 fn coarse_interest_sql_distinguishes_unlocated_unavailable_and_invalid() {
-	use crate::sql_backend::{InterestRow, interest_from_row};
+	use crate::{database::InterestRow, sql_backend::interest_from_row};
 
 	let commander = CommanderId::new("synthetic").unwrap();
 	let unlocated = || InterestRow {
@@ -2662,9 +2662,10 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 	let mut pg = edd_test_support::IsolatedPostgres::start().await?;
 	let database = pg.create_database().await?;
 	directory_galaxy(&database).await?;
-	let pool = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
+	let galaxy = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
+	let galaxy = crate::database::GalaxyReader::from(galaxy);
 	let temp = Temp::new();
-	let router = crate::galaxy::directory_router(query_test_app(&temp), Some(pool.clone()));
+	let router = crate::galaxy::directory_router(query_test_app(&temp), Some(galaxy.clone()));
 	for (path, status, count) in [
 		("/v1/galaxy/systems?q=fIXTure&limit=3", 200, Some(3)),
 		("/v1/galaxy/systems?q=Fixture&limit=1000", 200, Some(50)),
@@ -2730,20 +2731,23 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 		.await?;
 	assert_eq!(response.status().as_u16(), 401);
 
-	galaxy_directory_trusted_access(&temp, pool).await?;
+	galaxy_directory_trusted_access(&temp, galaxy).await?;
 	pg.stop().await?;
 	Ok(())
 }
 
 /// Trusted-device dashboards reach the directory like their other feeds.
-async fn galaxy_directory_trusted_access(temp: &Temp, pool: sqlx::PgPool) -> anyhow::Result<()> {
+async fn galaxy_directory_trusted_access(
+	temp: &Temp,
+	galaxy: crate::database::GalaxyReader,
+) -> anyhow::Result<()> {
 	use axum::{body::Body, http::Request};
 	use tower::ServiceExt;
 
 	let trusted = crate::dashboard::router_with_options(
 		query_test_app(temp),
 		None,
-		Some(pool),
+		Some(galaxy),
 		&crate::dashboard::Options {
 			trusted_devices: true,
 			..Default::default()

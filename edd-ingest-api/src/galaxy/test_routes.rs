@@ -1,6 +1,6 @@
 //! Requests to the searches as the server mounts them.
-use super::router_with_pool;
-use crate::{App, dashboard};
+use super::api_router;
+use crate::{App, dashboard, database::GalaxyReader};
 use axum::{
 	Router,
 	body::{Body, to_bytes},
@@ -8,7 +8,6 @@ use axum::{
 	response::Response,
 };
 use serde_json::Value;
-use sqlx::PgPool;
 use tower::ServiceExt;
 
 pub(super) const READER: &str = "synthetic-reader-audience-token";
@@ -33,6 +32,6 @@ pub(super) async fn json_body(response: Response) -> Value {
 }
 
 /// The routes of the API and the dashboard, with a shared-secret dashboard.
-pub(super) fn routes(app: &App, pool: Option<PgPool>) -> Router {
-	router_with_pool(app.clone(), pool.clone()).merge(dashboard::router(app.clone(), None, pool))
+pub(super) fn routes(app: &App, galaxy: Option<GalaxyReader>) -> Router {
+	api_router(app.clone(), galaxy.clone()).merge(dashboard::router(app.clone(), None, galaxy))
 }

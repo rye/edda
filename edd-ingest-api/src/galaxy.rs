@@ -1,17 +1,18 @@
 //! Galaxy searches and reads through a dedicated pool.
-use crate::{App, failure::log_cause};
+#[cfg(test)]
+use crate::database::GalaxyConfig;
+use crate::{
+	App,
+	database::{Cause, GalaxyReader},
+	failure::log_cause,
+};
 use axum::{
 	Json, Router,
 	extract::DefaultBodyLimit,
 	http::StatusCode,
 	routing::{get, post},
 };
-use edd_catalog::reader_scope::IDLE_TRANSACTION_TIMEOUT;
 use serde_json::{Value, json};
-use sqlx::{
-	PgPool,
-	postgres::{PgConnectOptions, PgPoolOptions},
-};
 use std::time::Duration;
 
 mod batch;
@@ -26,7 +27,7 @@ const DEADLINE: Duration = Duration::from_secs(7);
 #[derive(Clone)]
 struct Galaxy {
 	app: App,
-	pool: Option<PgPool>,
+	reader: Option<GalaxyReader>,
 }
 #[cfg(test)]
 pub(crate) fn router(
@@ -34,81 +35,15 @@ pub(crate) fn router(
 	database: Option<&str>,
 	user: Option<&str>,
 ) -> anyhow::Result<Router> {
-	let pool = reader_pool(PoolConfig {
+	let reader = GalaxyReader::new(GalaxyConfig {
 		database,
 		user,
-		..PoolConfig::default()
+		..GalaxyConfig::default()
 	})?;
-	Ok(router_with_pool(app, pool))
+	Ok(api_router(app, reader))
 }
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct PoolConfig<'a> {
-	pub(crate) database: Option<&'a str>,
-	pub(crate) user: Option<&'a str>,
-	pub(crate) host: Option<&'a str>,
-	pub(crate) port: Option<u16>,
-	pub(crate) allow_privileged_login: bool,
-}
-pub(crate) fn reader_pool(config: PoolConfig<'_>) -> anyhow::Result<Option<PgPool>> {
-	match (config.database, config.user) {
-		(None, None)
-			if config.host.is_none() && config.port.is_none() && !config.allow_privileged_login =>
-		{
-			Ok(None)
-		}
-		(Some(database), Some(user)) => {
-			anyhow::ensure!(
-				!database.is_empty()
-					&& !["postgres", "template0", "template1"].contains(&database)
-					&& !user.is_empty(),
-				"use a dedicated galaxy database and an existing login"
-			);
-			Ok(Some(pool_with_options(
-				crate::postgres_options::connect_options(
-					"galaxy",
-					database,
-					user,
-					config.host,
-					config.port,
-				)?,
-				config.allow_privileged_login,
-			)))
-		}
-		_ => anyhow::bail!("galaxy database and reader user must be configured together"),
-	}
-}
-pub(crate) fn pool_with_options(options: PgConnectOptions, allow_privileged_login: bool) -> PgPool {
-	let options = options.application_name("edd-api-galaxy-reader");
-	if allow_privileged_login {
-		return PgPoolOptions::new()
-			.max_connections(2)
-			.acquire_timeout(Duration::from_secs(3))
-			.connect_lazy_with(options.options([
-				("default_transaction_read_only", "on"),
-				("edda.galaxy_layout", "legacy"),
-				("statement_timeout", "5000"),
-				IDLE_TRANSACTION_TIMEOUT,
-				("work_mem", "4MB"),
-				("search_path", "pg_catalog,public"),
-			]));
-	}
-	edd_catalog::reader_scope::public_reader_pool(
-		options.options([("edda.galaxy_layout", "legacy"), ("work_mem", "4MB")]),
-		"galaxy reader capability audit refused",
-		Some(|db| Box::pin(verify_legacy_galaxy_reader(db))),
-	)
-}
-
-async fn verify_legacy_galaxy_reader(db: &mut sqlx::PgConnection) -> anyhow::Result<()> {
-	let unsafe_function: bool = sqlx::query_scalar("WITH RECURSIVE reachable(oid) AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN(current_user,session_user) UNION SELECT m.roleid FROM pg_catalog.pg_auth_members m JOIN reachable r ON m.member=r.oid) SELECT EXISTS(SELECT 1 FROM reachable r JOIN pg_catalog.pg_roles role ON role.oid=r.oid CROSS JOIN pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='edda_galaxy' AND p.prosecdef AND pg_catalog.has_function_privilege(role.rolname,p.oid,'EXECUTE'))")
-		.fetch_one(db)
-		.await?;
-	anyhow::ensure!(!unsafe_function, "galaxy reader definer capability refused");
-	Ok(())
-}
-
-pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
+pub(crate) fn api_router(app: App, reader: Option<GalaxyReader>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/search/{kind}", post(typed::find))
@@ -123,13 +58,13 @@ pub(crate) fn router_with_pool(app: App, pool: Option<PgPool>) -> Router {
 		app.credentials.reader,
 		batch::REQUEST_BYTES,
 	))
-	.with_state(Galaxy { app, pool })
+	.with_state(Galaxy { app, reader })
 }
 
 /// Galaxy searches for the dashboard, with the API routes' handlers and bounds.
 /// The dashboard mounts these with its own reader credential, so trusted-device
 /// sessions authorize them like other feeds.
-pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
+pub(crate) fn search_router(app: App, reader: Option<GalaxyReader>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/dashboard/search/galaxy/{kind}", post(typed::find))
@@ -137,12 +72,12 @@ pub(crate) fn search_router(app: App, pool: Option<PgPool>) -> Router {
 		app.credentials.reader,
 		4096,
 	)
-	.with_state(Galaxy { app, pool })
+	.with_state(Galaxy { app, reader })
 }
 
 /// System directory reads. The dashboard mounts these with its own reader
 /// credential, so trusted-device sessions authorize them like other feeds.
-pub(crate) fn directory_router(app: App, pool: Option<PgPool>) -> Router {
+pub(crate) fn directory_router(app: App, reader: Option<GalaxyReader>) -> Router {
 	crate::http_boundary::protect_with_body_limit(
 		Router::new()
 			.route("/v1/galaxy/systems", get(directory::systems))
@@ -151,7 +86,7 @@ pub(crate) fn directory_router(app: App, pool: Option<PgPool>) -> Router {
 		app.credentials.reader,
 		4096,
 	)
-	.with_state(Galaxy { app, pool })
+	.with_state(Galaxy { app, reader })
 }
 type Error = (StatusCode, Json<Value>);
 fn error(status: StatusCode, code: &str) -> Error {
@@ -168,19 +103,14 @@ fn directory_unavailable(cause: impl Into<anyhow::Error>) -> Error {
 /// the request deadline. Report both as a timeout: a smaller search can succeed.
 /// Waiting too long for a pool connection means other searches hold them all.
 fn query_failure(failure: &anyhow::Error) -> Error {
-	let database = failure.downcast_ref::<sqlx::Error>();
-	let canceled = database
-		.and_then(sqlx::Error::as_database_error)
-		.and_then(sqlx::error::DatabaseError::code)
-		.is_some_and(|code| code == "57014");
-	let code = if canceled {
-		"galaxy_query_timeout"
-	} else if matches!(database, Some(sqlx::Error::PoolTimedOut)) {
-		"galaxy_query_busy"
-	} else {
-		let cause = edd_pg_session::safe_cause(failure);
-		eprintln!("galaxy_query_unavailable: {cause}");
-		"galaxy_query_unavailable"
+	let code = match Cause::from(failure) {
+		Cause::Canceled => "galaxy_query_timeout",
+		Cause::Busy => "galaxy_query_busy",
+		Cause::NotPermitted | Cause::Other => {
+			let cause = edd_pg_session::safe_cause(failure);
+			eprintln!("galaxy_query_unavailable: {cause}");
+			"galaxy_query_unavailable"
+		}
 	};
 	error(StatusCode::SERVICE_UNAVAILABLE, code)
 }
@@ -213,42 +143,4 @@ async fn resolve_center(
 		)
 	};
 	Ok(resolved)
-}
-
-#[cfg(test)]
-#[path = "galaxy_pool_tests.rs"]
-mod pool_tests;
-
-#[cfg(test)]
-mod reader_pool_tests {
-	use super::*;
-
-	fn assert_lazy_pool(pool: &PgPool, gucs: &str) {
-		let options = pool.connect_options();
-		assert_eq!(options.get_database(), Some("fixture_galaxy"));
-		assert_eq!(options.get_username(), "fixture_reader");
-		assert_eq!(
-			options.get_application_name(),
-			Some("edd-api-galaxy-reader")
-		);
-		assert_eq!(options.get_options(), Some(gucs));
-		assert_eq!(pool.options().get_max_connections(), 2);
-		assert_eq!(pool.options().get_acquire_timeout(), Duration::from_secs(3));
-		assert_eq!(pool.size(), 0);
-	}
-
-	#[tokio::test]
-	async fn legacy_galaxy_uses_the_lazy_public_reader_baseline() {
-		let pool = reader_pool(PoolConfig {
-			database: Some("fixture_galaxy"),
-			user: Some("fixture_reader"),
-			..PoolConfig::default()
-		})
-		.unwrap()
-		.unwrap();
-		assert_lazy_pool(
-			&pool,
-			"-c edda.galaxy_layout=legacy -c work_mem=4MB -c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=10000 -c search_path=pg_catalog,public",
-		);
-	}
 }

@@ -1,10 +1,8 @@
 use super::*;
 use crate::{
 	App, dashboard,
-	galaxy::{
-		pool_with_options,
-		test_routes::{READER, call, json_body, request, routes},
-	},
+	database::GalaxyReader,
+	galaxy::test_routes::{READER, call, json_body, request, routes},
 	tests::{Temp, query_test_app, record_journal, record_location},
 };
 use axum::{
@@ -108,7 +106,7 @@ async fn station_searches_get_broker_reports_from_the_journal_only() {
 	let temp = Temp::new();
 	let state = Galaxy {
 		app: brokers_app(&temp),
-		pool: None,
+		reader: None,
 	};
 	let mut strict: StationSearch =
 		serde_json::from_value(json!({"technology_broker_type": "guardian"})).unwrap();
@@ -161,7 +159,7 @@ async fn a_reset_journal_verifies_nothing() {
 		],
 	)
 	.unwrap();
-	let state = Galaxy { app, pool: None };
+	let state = Galaxy { app, reader: None };
 	let mut strict: StationSearch =
 		serde_json::from_value(json!({"technology_broker_type": "guardian"})).unwrap();
 	add_brokers(&state, &mut strict, false).await.unwrap();
@@ -256,7 +254,7 @@ async fn only_a_search_that_hides_finished_bodies_reads_the_analyses() {
 	let temp = Temp::new();
 	let state = Galaxy {
 		app: organics_app(&temp),
-		pool: None,
+		reader: None,
 	};
 	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
 	// Whatever a caller could have set is replaced.
@@ -294,7 +292,7 @@ async fn a_reset_journal_hides_nothing() {
 		],
 	)
 	.unwrap();
-	let state = Galaxy { app, pool: None };
+	let state = Galaxy { app, reader: None };
 	let mut hide: BodySearch = serde_json::from_value(json!({"hide_completed": true})).unwrap();
 	add_analyses(&state, &mut hide).await.unwrap();
 	assert!(hide.analyzed_genera.unwrap().bodies.is_empty());
@@ -389,7 +387,7 @@ async fn a_restricted_reader_searches_the_typed_tables() -> anyhow::Result<()> {
 		.await?;
 	edd_galaxy::grant_reader(&mut db, "typed_reader").await?;
 	let options = database.options().options([("lock_timeout", "0")]);
-	let pool = pool_with_options(options.username("typed_reader"), false);
+	let pool = GalaxyReader::with_options(options.username("typed_reader"), false);
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
 	let router = routes(&app, Some(pool));
@@ -611,7 +609,7 @@ async fn readers_with_other_rights_are_refused(
 		] {
 			sqlx::raw_sql(sql).execute(&mut *db).await?;
 			let options = database.options().username("typed_reader");
-			let router = routes(app, Some(pool_with_options(options, false)));
+			let router = routes(app, Some(GalaxyReader::with_options(options, false)));
 			let response = call(&router, &format!("{API}/systems"), query).await;
 			assert_eq!(response.status(), expected, "{sql}");
 		}

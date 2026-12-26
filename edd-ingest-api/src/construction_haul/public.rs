@@ -2,13 +2,13 @@
 //! tables. They stay separate from the commander's own snapshots: each
 //! candidate names its source and its own observation time.
 use super::{Assessed, Depot, Limits, Market, Outcome, Requirement, Source};
+use crate::database::{Connection, GalaxyReader};
 use chrono::{DateTime, FixedOffset, Utc};
 use edd_domain::query::LandingPad;
 use edd_galaxy_search::{
 	self as search, MarketOrder, MarketSearch, Near, Pad, Refused, Side, StationRead, StationSearch,
 };
 use serde_json::{Value, json};
-use sqlx::{PgPool, Postgres, pool::PoolConnection};
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	time::Duration,
@@ -313,7 +313,7 @@ fn left(deadline: Instant) -> Duration {
 /// markets with stock are checked against the pad and arrival filters; one
 /// that cannot be checked is excluded as `dock_unverified`.
 pub(crate) async fn gather(
-	pool: Option<PgPool>,
+	galaxy: Option<GalaxyReader>,
 	depot: &Depot,
 	private: &mut [Market],
 	options: Options,
@@ -333,11 +333,11 @@ pub(crate) async fn gather(
 		private[*at].dock = Some("dock_unverified");
 	}
 	let context = Context::new(options);
-	let Some(pool) = pool else {
+	let Some(galaxy) = galaxy else {
 		return (context.unavailable("galaxy_not_configured"), Vec::new());
 	};
 	let deadline = Instant::now() + BUDGET;
-	let Ok(Ok(mut db)) = timeout(left(deadline), pool.acquire()).await else {
+	let Ok(Ok(mut db)) = timeout(left(deadline), galaxy.acquire()).await else {
 		return (context.unavailable("galaxy_query_busy"), Vec::new());
 	};
 	if !matches!(
@@ -359,7 +359,7 @@ pub(crate) async fn gather(
 }
 
 async fn read_station(
-	db: &mut PoolConnection<Postgres>,
+	db: &mut Connection,
 	id: u64,
 	deadline: Instant,
 ) -> Result<Option<Value>, ()> {
@@ -379,7 +379,7 @@ async fn read_station(
 /// The depot's position: its own station report, or else the system that the
 /// commander's docking evidence names. Never the commander's location.
 async fn depot_position(
-	db: &mut PoolConnection<Postgres>,
+	db: &mut Connection,
 	depot: &Depot,
 	deadline: Instant,
 ) -> Result<Option<([f64; 3], Value)>, ()> {
@@ -419,7 +419,7 @@ fn coverage(complete: bool, rows: usize, limit: usize) -> &'static str {
 }
 
 async fn search_near(
-	mut db: PoolConnection<Postgres>,
+	mut db: Connection,
 	depot: &Depot,
 	mut context: Context,
 	options: Options,

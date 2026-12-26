@@ -1,6 +1,7 @@
 use crate::{
-	App, Credentials, Store, StoreAuthority, config, eddn_capture, http_boundary, router,
-	sql_backend, store_reads,
+	App, Credentials, Store, StoreAuthority, config,
+	database::{GalaxyConfig, GalaxyReader},
+	eddn_capture, http_boundary, router, sql_backend, store_reads,
 };
 use anyhow::{Result, bail};
 use edd_domain::CommanderId;
@@ -102,7 +103,7 @@ impl Settings {
 			);
 		}
 		let credentials = Credentials::load(&args)?;
-		let galaxy_pool = crate::galaxy::reader_pool(crate::galaxy::PoolConfig {
+		let galaxy_db = GalaxyReader::new(GalaxyConfig {
 			database: args.galaxy_database.as_deref(),
 			user: args.galaxy_user.as_deref(),
 			host: args.galaxy_database_host.as_deref(),
@@ -156,14 +157,14 @@ impl Settings {
 			hub,
 			shutdown,
 		};
-		let voice = crate::footfall::Sources::new(galaxy_pool.clone());
-		let galaxy = crate::galaxy::router_with_pool(app.clone(), galaxy_pool.clone());
+		let voice = crate::footfall::Sources::new(galaxy_db.clone());
+		let galaxy = crate::galaxy::api_router(app.clone(), galaxy_db.clone());
 		let listener = bind_listener(args.bind, tls.is_some())?;
 		let dashboard = crate::dashboard::router_with_options(
 			app.clone(),
 			args.dashboard_sync_dir
 				.or_else(|| capture.as_ref().map(|capture| capture.root().to_owned())),
-			galaxy_pool.clone(),
+			galaxy_db.clone(),
 			&crate::dashboard::Options {
 				trusted_devices: args.dashboard_trusted_devices,
 				database: args.dashboard_database,
@@ -179,7 +180,7 @@ impl Settings {
 			))
 			.merge(dashboard)
 			.merge(galaxy)
-			.merge(crate::companion::routes(companion_root, app, galaxy_pool)?)
+			.merge(crate::companion::routes(companion_root, app, galaxy_db)?)
 			.layer(axum::Extension(voice));
 		let (capture_shutdown, _) = watch::channel(0);
 		let signal_task = watch_shutdown(shutdown_sender.clone(), capture_shutdown.clone(), stop);

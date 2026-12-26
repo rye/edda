@@ -30,12 +30,12 @@ pub(crate) fn router(root: PathBuf, app: App) -> anyhow::Result<Router> {
 	routes(root, app, None)
 }
 
-/// The companion routes. `galaxy` is the read-only galaxy pool, which only an
+/// The companion routes. `galaxy` is the read-only galaxy database, which only an
 /// explicit public construction-supply request reads.
 pub(crate) fn routes(
 	root: PathBuf,
 	app: App,
-	galaxy: Option<sqlx::PgPool>,
+	galaxy: Option<crate::database::GalaxyReader>,
 ) -> anyhow::Result<Router> {
 	let files = open_files(root, app.credentials.clone(), app.collector_id.to_string())?;
 	let haul = Router::new()
@@ -99,7 +99,7 @@ async fn no_store(mut response: axum::response::Response) -> axum::response::Res
 	response
 }
 
-type HaulState = (App, Files, Option<sqlx::PgPool>);
+type HaulState = (App, Files, Option<crate::database::GalaxyReader>);
 type HaulError = (StatusCode, Json<Value>);
 
 fn private_reader(files: &Files, headers: &HeaderMap) -> Result<(), HaulError> {

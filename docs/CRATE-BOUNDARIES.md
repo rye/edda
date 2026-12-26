@@ -72,6 +72,11 @@ than another layer of packages:
   request cancellation. Application failures carry safe categories/codes; only
   the route adapter maps them to HTTP. Legacy store conflict/restart failures
   are downcast by type, never classified from diagnostic text.
+- The ingest API's `database` module holds its SQL, connection pools and login
+  checks. Each type there is one database as one login sees it: `GalaxyReader`,
+  `DashboardDatabase` and `CommanderDatabase`. Their functions return plain
+  values, and routes turn `Cause` into an HTTP response. The queries that several
+  crates share stay in `edd-galaxy-search`.
 - `event_presentation` builds events/snapshots without publishing them. Legacy
   and SQL callers retain their existing replay cutoffs, commit ordering and
   differing incomplete-snapshot fields. Shared private read dispatch avoids

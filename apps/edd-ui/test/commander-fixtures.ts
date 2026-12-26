@@ -1369,7 +1369,7 @@ export const richCommander: CommanderReads = {
 		"status": "pledged"
 	},
 	"profile": {
-		"caveat": "credits and loan are what the last LoadGame stated when a game started, not the current balance: later income and spending are not added. game_mode is the game's word in the same event, such as Open, Solo or Group. totals are the lifetime totals that the game wrote to Statistics at a game start: credits, counts, distances in light-years (_ly) and seconds (_seconds). null is unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals whose value was there but unusable. Each fact has the event, sequence and game time that stated it. credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they don't say whether money moved since.",
+		"caveat": "credits and loan are what the last LoadGame stated when a game started, not the current balance: later income and spending are not added. game_mode is the game's word in the same event, such as Open, Solo or Group. totals are the lifetime totals that the game wrote to Statistics at a game start: credits, distances in light-years (_ly), seconds (_seconds) and counts. In credits, which can have a fraction, are current_wealth, spent_on_*, total_fines, total_bounties, highest_bounty and every name with profit, payout, reward or transaction. Every other name without _ly or _seconds is a count, also combat_bonds, on_foot_combat_bonds, bounties_received, organic_data and first_logged; notoriety is a level. combat_bonds leaves out on_foot_combat_bonds, and on-foot kills are not read. null is unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals, and unreadable_fields fields of that LoadGame, whose value was there but unusable. Each fact has the event, sequence and game time that stated it. credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they don't say whether money moved since.",
 		"coverage": {
 			"credits_may_be_outdated": false,
 			"may_be_outdated": false,
@@ -1409,7 +1409,7 @@ export const richCommander: CommanderReads = {
 				"assassination_profits": 5000000,
 				"assassinations": 8,
 				"bounties_claimed": 120,
-				"bounty_hunting_profit": 14000000,
+				"bounty_hunting_profit": 14000000.5,
 				"combat_bond_profits": 2100000,
 				"combat_bonds": 35,
 				"conflict_zone_wins": null,
@@ -1458,7 +1458,7 @@ export const richCommander: CommanderReads = {
 				"first_footfalls": 14,
 				"greatest_distance_from_start_ly": 5120.75,
 				"highest_payout": 2400000,
-				"hyperspace_distance_ly": 84210.0,
+				"hyperspace_distance_ly": 84210,
 				"hyperspace_jumps": 3150,
 				"planet_footfalls": 61,
 				"planets_scanned_to_level_2": 8000,
@@ -1519,6 +1519,7 @@ export const richCommander: CommanderReads = {
 			"observed_at": "2026-01-02T08:10:00Z",
 			"sequence": "10"
 		},
+		"unreadable_fields": [],
 		"unreadable_totals": []
 	},
 	"ranks": {
@@ -2795,7 +2796,7 @@ export const sparseCommander: CommanderReads = {
 		"status": "pledged"
 	},
 	"profile": {
-		"caveat": "credits and loan are what the last LoadGame stated when a game started, not the current balance: later income and spending are not added. game_mode is the game's word in the same event, such as Open, Solo or Group. totals are the lifetime totals that the game wrote to Statistics at a game start: credits, counts, distances in light-years (_ly) and seconds (_seconds). null is unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals whose value was there but unusable. Each fact has the event, sequence and game time that stated it. credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they don't say whether money moved since.",
+		"caveat": "credits and loan are what the last LoadGame stated when a game started, not the current balance: later income and spending are not added. game_mode is the game's word in the same event, such as Open, Solo or Group. totals are the lifetime totals that the game wrote to Statistics at a game start: credits, distances in light-years (_ly), seconds (_seconds) and counts. In credits, which can have a fraction, are current_wealth, spent_on_*, total_fines, total_bounties, highest_bounty and every name with profit, payout, reward or transaction. Every other name without _ly or _seconds is a count, also combat_bonds, on_foot_combat_bonds, bounties_received, organic_data and first_logged; notoriety is a level. combat_bonds leaves out on_foot_combat_bonds, and on-foot kills are not read. null is unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals, and unreadable_fields fields of that LoadGame, whose value was there but unusable. Each fact has the event, sequence and game time that stated it. credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they don't say whether money moved since.",
 		"coverage": {
 			"credits_may_be_outdated": true,
 			"may_be_outdated": true,
@@ -2832,6 +2833,7 @@ export const sparseCommander: CommanderReads = {
 		"schema_version": 1,
 		"totals": null,
 		"totals_source": null,
+		"unreadable_fields": [],
 		"unreadable_totals": []
 	},
 	"ranks": {
@@ -3549,7 +3551,7 @@ export const emptyCommander: CommanderReads = {
 		"status": "unknown"
 	},
 	"profile": {
-		"caveat": "credits and loan are what the last LoadGame stated when a game started, not the current balance: later income and spending are not added. game_mode is the game's word in the same event, such as Open, Solo or Group. totals are the lifetime totals that the game wrote to Statistics at a game start: credits, counts, distances in light-years (_ly) and seconds (_seconds). null is unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals whose value was there but unusable. Each fact has the event, sequence and game time that stated it. credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they don't say whether money moved since.",
+		"caveat": "credits and loan are what the last LoadGame stated when a game started, not the current balance: later income and spending are not added. game_mode is the game's word in the same event, such as Open, Solo or Group. totals are the lifetime totals that the game wrote to Statistics at a game start: credits, distances in light-years (_ly), seconds (_seconds) and counts. In credits, which can have a fraction, are current_wealth, spent_on_*, total_fines, total_bounties, highest_bounty and every name with profit, payout, reward or transaction. Every other name without _ly or _seconds is a count, also combat_bonds, on_foot_combat_bonds, bounties_received, organic_data and first_logged; notoriety is a level. combat_bonds leaves out on_foot_combat_bonds, and on-foot kills are not read. null is unknown, not zero, and totals is null when no Statistics was captured. unreadable_totals names totals, and unreadable_fields fields of that LoadGame, whose value was there but unusable. Each fact has the event, sequence and game time that stated it. credits_may_be_outdated and totals_may_be_outdated mean that a lost, unreadable or malformed record may have held a later statement; they don't say whether money moved since.",
 		"coverage": {
 			"credits_may_be_outdated": true,
 			"may_be_outdated": true,
@@ -3574,6 +3576,7 @@ export const emptyCommander: CommanderReads = {
 		"schema_version": 1,
 		"totals": null,
 		"totals_source": null,
+		"unreadable_fields": [],
 		"unreadable_totals": []
 	},
 	"ranks": {

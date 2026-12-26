@@ -246,7 +246,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `SquadronCreated` | raw only | | | | 3 | Social activity involving other players. |
 | `SquadronStartup` | raw only | | | | 3 | Social activity involving other players. |
 | `StartJump` | modeled | body context, construction | | | 1 | |
-| `Statistics` | modeled | profile | | | 3 | Not read yet: What are my lifetime crew, theft and suit totals, and what did I spend on fuel and repairs? |
+| `Statistics` | modeled | profile | | | 3 | Not read yet: What are my lifetime crew, theft, suit and on-foot kill totals, and what did I spend on fuel and repairs? |
 | `StoredModules` | modeled | owned ships | | | 3 | |
 | `StoredShips` | modeled | owned ships | | | 3 | |
 | `SuitLoadout` | raw only | | | | 3 | On-foot gear; no read covers on-foot play. |

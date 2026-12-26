@@ -141,8 +141,6 @@ fn malformed_events_change_nothing_and_are_flagged_until_the_next_statement() {
 		json!({"event":"Commander","Name":"bad\nname"}),
 		json!({"event":"LoadGame","Commander":"Synthetic"}),
 		json!({"event":"LoadGame","Commander":"Synthetic","Credits":-1}),
-		json!({"event":"LoadGame","Commander":"Synthetic","Credits":1,"Loan":"none"}),
-		json!({"event":"LoadGame","Commander":"Synthetic","Credits":1,"GameMode":3}),
 		json!({"event":"LoadGame","Credits":1}),
 		json!({"event":"Statistics"}),
 		json!({"event":"Statistics","Bank_Account":[],"Trading":"none"}),
@@ -178,6 +176,56 @@ fn an_unreadable_line_flags_everything() {
 	assert!(profile.name_may_be_outdated());
 	assert!(profile.credits_may_be_outdated());
 	assert!(profile.statistics_may_be_outdated());
+}
+
+#[test]
+fn an_unusable_optional_field_leaves_the_rest_of_the_load_good() {
+	for (field, value, loan, mode) in [
+		("GameMode", json!(""), Some(3), None),
+		("GameMode", json!(3), Some(3), None),
+		("Loan", json!("none"), None, Some("Open")),
+		("Loan", json!(-1), None, Some("Open")),
+	] {
+		let mut event = json!({"event":"LoadGame","Commander":"Synthetic","Credits":9,"Loan":3,"GameMode":"Open"});
+		event[field] = value;
+		let mut events = start().to_vec();
+		events.push(event.clone());
+		let profile = reduce(&events);
+		assert_eq!(
+			profile.credits(),
+			Some(Credits { balance: 9, loan }),
+			"{event}"
+		);
+		assert_eq!(profile.game_mode(), mode, "{event}");
+		assert_eq!(profile.unreadable_fields(), [field], "{event}");
+		assert_eq!(profile.omissions().invalid_events, 0, "{event}");
+		assert!(!profile.credits_may_be_outdated(), "{event}");
+		events.push(load("Synthetic", 2));
+		assert!(reduce(&events).unreadable_fields().is_empty(), "{event}");
+	}
+}
+
+#[test]
+fn an_amount_can_have_a_fraction_and_a_count_cannot() {
+	let profile = reduce(&[json!({"event":"Statistics",
+		"Bank_Account":{"Current_Wealth":7.0},
+		"Combat":{"Bounty_Hunting_Profit":174_831.5,"Combat_Bond_Profits":0.25,"Combat_Bonds":2.5}})]);
+	assert_eq!(
+		total(&profile, "combat", "bounty_hunting_profit"),
+		Some(Total::Decimal(174_831.5))
+	);
+	assert_eq!(
+		total(&profile, "combat", "combat_bond_profits"),
+		Some(Total::Decimal(0.25))
+	);
+	assert_eq!(
+		total(&profile, "wealth", "current_wealth"),
+		Some(Total::Whole(7))
+	);
+	assert_eq!(
+		profile.statistics().unwrap().unreadable,
+		["combat.combat_bonds"]
+	);
 }
 
 #[test]
@@ -228,6 +276,13 @@ fn wealth(amount: u64) -> Value {
 	json!({"event":"Statistics","Bank_Account":{"Current_Wealth":amount}})
 }
 
+fn whole(total: Total) -> u64 {
+	match total {
+		Total::Whole(total) => total,
+		Total::Decimal(total) => panic!("{total}"),
+	}
+}
+
 /// Credits, wealth and the sequences that gave them, the latest first.
 fn starts(profile: &Profile) -> Vec<[Option<u64>; 4]> {
 	profile
@@ -235,7 +290,7 @@ fn starts(profile: &Profile) -> Vec<[Option<u64>; 4]> {
 		.map(|start| {
 			[
 				start.credits,
-				start.current_wealth,
+				start.current_wealth.map(whole),
 				sequence(start.credits_source.as_ref()),
 				sequence(start.wealth_source.as_ref()),
 			]
@@ -322,4 +377,23 @@ fn career_counts_come_from_their_own_sections() {
 	] {
 		assert_eq!(total(&profile, section, name), expected, "{section}.{name}");
 	}
+}
+
+#[test]
+fn a_fractional_wealth_stays_in_the_history() {
+	let mut event = wealth(0);
+	event["Bank_Account"]["Current_Wealth"] = json!(70.5);
+	event["Crime"] = json!({"Total_Bounties":1.5,"Bounties_Received":1.5});
+	let profile = reduce(&[load("One", 5), event]);
+	let start = profile.starts().next().unwrap();
+	assert_eq!(start.credits, Some(5));
+	assert_eq!(start.current_wealth, Some(Total::Decimal(70.5)));
+	assert_eq!(
+		total(&profile, "crime", "total_bounties"),
+		Some(Total::Decimal(1.5))
+	);
+	assert_eq!(
+		profile.statistics().unwrap().unreadable,
+		["crime.bounties_received"]
+	);
 }

@@ -198,7 +198,7 @@ const CLAIMS: Gap = gap("Which systems have I claimed for colonization?", &[]);
 const DELIVERIES: Gap = gap("How much have I delivered to each depot?", &[]);
 const FOOTFALL: Gap = gap("Which bodies have I walked on?", &[]);
 const STATISTICS: Gap = gap(
-	"What are my lifetime crew, theft and suit totals, and what did I spend on fuel and repairs?",
+	"What are my lifetime crew, theft, suit and on-foot kill totals, and what did I spend on fuel and repairs?",
 	&[],
 );
 const CARRIER: Gap = gap("Is a fleet carrier jump pending, and to where?", &[]);

@@ -8,19 +8,22 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Total {
-	/// A count, credits or seconds.
 	Whole(u64),
-	/// A distance or an average.
+	/// An amount with a fraction. The game writes some credits this way, such as
+	/// `Bounty_Hunting_Profit`.
 	Decimal(f64),
 }
 
 /// How a total is written in `Statistics`.
 #[derive(Clone, Copy, Debug)]
 enum Kind {
-	Whole,
-	Decimal,
+	/// How many, or whole seconds. A fraction is unusable.
+	Count,
+	/// Credits or a distance. The journal documentation doesn't say which of
+	/// them can have a fraction, so each can.
+	Amount,
 }
-use Kind::{Decimal, Whole};
+use Kind::{Amount, Count};
 
 /// A total: its name here, its section and name in `Statistics`, and its kind.
 type Field = (&'static str, &'static str, &'static str, Kind);
@@ -30,85 +33,85 @@ const TOTALS: &[(&str, &[Field])] = &[
 	(
 		"wealth",
 		&[
-			("current_wealth", "Bank_Account", "Current_Wealth", Whole),
-			("spent_on_ships", "Bank_Account", "Spent_On_Ships", Whole),
+			("current_wealth", "Bank_Account", "Current_Wealth", Amount),
+			("spent_on_ships", "Bank_Account", "Spent_On_Ships", Amount),
 			(
 				"spent_on_outfitting",
 				"Bank_Account",
 				"Spent_On_Outfitting",
-				Whole,
+				Amount,
 			),
 			(
 				"spent_on_insurance",
 				"Bank_Account",
 				"Spent_On_Insurance",
-				Whole,
+				Amount,
 			),
 			(
 				"insurance_claims",
 				"Bank_Account",
 				"Insurance_Claims",
-				Whole,
+				Count,
 			),
 			(
 				"owned_ship_count",
 				"Bank_Account",
 				"Owned_Ship_Count",
-				Whole,
+				Count,
 			),
 		],
 	),
 	(
 		"exploration",
 		&[
-			("systems_visited", "Exploration", "Systems_Visited", Whole),
+			("systems_visited", "Exploration", "Systems_Visited", Count),
 			(
 				"exploration_profits",
 				"Exploration",
 				"Exploration_Profits",
-				Whole,
+				Amount,
 			),
 			(
 				"planets_scanned_to_level_2",
 				"Exploration",
 				"Planets_Scanned_To_Level_2",
-				Whole,
+				Count,
 			),
 			(
 				"planets_scanned_to_level_3",
 				"Exploration",
 				"Planets_Scanned_To_Level_3",
-				Whole,
+				Count,
 			),
-			("efficient_scans", "Exploration", "Efficient_Scans", Whole),
-			("highest_payout", "Exploration", "Highest_Payout", Whole),
+			("efficient_scans", "Exploration", "Efficient_Scans", Count),
+			("highest_payout", "Exploration", "Highest_Payout", Amount),
 			(
 				"hyperspace_distance_ly",
 				"Exploration",
 				"Total_Hyperspace_Distance",
-				Decimal,
+				Amount,
 			),
 			(
 				"hyperspace_jumps",
 				"Exploration",
 				"Total_Hyperspace_Jumps",
-				Whole,
+				Count,
 			),
 			(
 				"greatest_distance_from_start_ly",
 				"Exploration",
 				"Greatest_Distance_From_Start",
-				Decimal,
+				Amount,
 			),
-			("planet_footfalls", "Exploration", "Planet_Footfalls", Whole),
-			("first_footfalls", "Exploration", "First_Footfalls", Whole),
+			("planet_footfalls", "Exploration", "Planet_Footfalls", Count),
+			("first_footfalls", "Exploration", "First_Footfalls", Count),
 			(
 				"settlements_visited",
 				"Exploration",
 				"Settlements_Visited",
-				Whole,
+				Count,
 			),
-			("shuttle_journeys", "Exploration", "Shuttle_Journeys", Whole),
+			("shuttle_journeys", "Exploration", "Shuttle_Journeys", Count),
 		],
 	),
 	(
@@ -118,105 +121,105 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"markets_traded_with",
 				"Trading",
 				"Markets_Traded_With",
-				Whole,
+				Count,
 			),
-			("market_profits", "Trading", "Market_Profits", Whole),
-			("resources_traded", "Trading", "Resources_Traded", Whole),
-			("average_profit", "Trading", "Average_Profit", Decimal),
+			("market_profits", "Trading", "Market_Profits", Amount),
+			("resources_traded", "Trading", "Resources_Traded", Count),
+			("average_profit", "Trading", "Average_Profit", Amount),
 			(
 				"highest_single_transaction",
 				"Trading",
 				"Highest_Single_Transaction",
-				Whole,
+				Amount,
 			),
 		],
 	),
 	(
 		"mining",
 		&[
-			("mining_profits", "Mining", "Mining_Profits", Whole),
-			("quantity_mined", "Mining", "Quantity_Mined", Whole),
+			("mining_profits", "Mining", "Mining_Profits", Amount),
+			("quantity_mined", "Mining", "Quantity_Mined", Count),
 			(
 				"materials_collected",
 				"Mining",
 				"Materials_Collected",
-				Whole,
+				Count,
 			),
 		],
 	),
 	(
 		"combat",
 		&[
-			("bounties_claimed", "Combat", "Bounties_Claimed", Whole),
+			("bounties_claimed", "Combat", "Bounties_Claimed", Count),
 			(
 				"bounty_hunting_profit",
 				"Combat",
 				"Bounty_Hunting_Profit",
-				Whole,
+				Amount,
 			),
-			("combat_bonds", "Combat", "Combat_Bonds", Whole),
+			("combat_bonds", "Combat", "Combat_Bonds", Count),
 			(
 				"combat_bond_profits",
 				"Combat",
 				"Combat_Bond_Profits",
-				Whole,
+				Amount,
 			),
-			("assassinations", "Combat", "Assassinations", Whole),
+			("assassinations", "Combat", "Assassinations", Count),
 			(
 				"assassination_profits",
 				"Combat",
 				"Assassination_Profits",
-				Whole,
+				Amount,
 			),
 			(
 				"highest_single_reward",
 				"Combat",
 				"Highest_Single_Reward",
-				Whole,
+				Amount,
 			),
-			("skimmers_killed", "Combat", "Skimmers_Killed", Whole),
+			("skimmers_killed", "Combat", "Skimmers_Killed", Count),
 			(
 				"on_foot_combat_bonds",
 				"Combat",
 				"OnFoot_Combat_Bonds",
-				Whole,
+				Count,
 			),
 			(
 				"on_foot_combat_bond_profits",
 				"Combat",
 				"OnFoot_Combat_Bonds_Profits",
-				Whole,
+				Amount,
 			),
-			("conflict_zones", "Combat", "ConflictZone_Total", Whole),
+			("conflict_zones", "Combat", "ConflictZone_Total", Count),
 			(
 				"conflict_zone_wins",
 				"Combat",
 				"ConflictZone_Total_Wins",
-				Whole,
+				Count,
 			),
 			(
 				"settlements_defended",
 				"Combat",
 				"Settlement_Defended",
-				Whole,
+				Count,
 			),
 			(
 				"settlements_conquered",
 				"Combat",
 				"Settlement_Conquered",
-				Whole,
+				Count,
 			),
 			(
 				"thargoid_encounters",
 				"TG_ENCOUNTERS",
 				"TG_ENCOUNTER_TOTAL",
-				Whole,
+				Count,
 			),
 			(
 				"thargoids_killed",
 				"TG_ENCOUNTERS",
 				"TG_ENCOUNTER_KILLED",
-				Whole,
+				Count,
 			),
 		],
 	),
@@ -227,36 +230,36 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"organic_genus_encountered",
 				"Exobiology",
 				"Organic_Genus_Encountered",
-				Whole,
+				Count,
 			),
 			(
 				"organic_species_encountered",
 				"Exobiology",
 				"Organic_Species_Encountered",
-				Whole,
+				Count,
 			),
 			(
 				"organic_variant_encountered",
 				"Exobiology",
 				"Organic_Variant_Encountered",
-				Whole,
+				Count,
 			),
-			("organic_data", "Exobiology", "Organic_Data", Whole),
+			("organic_data", "Exobiology", "Organic_Data", Count),
 			(
 				"organic_data_profits",
 				"Exobiology",
 				"Organic_Data_Profits",
-				Whole,
+				Amount,
 			),
-			("first_logged", "Exobiology", "First_Logged", Whole),
+			("first_logged", "Exobiology", "First_Logged", Count),
 			(
 				"first_logged_profits",
 				"Exobiology",
 				"First_Logged_Profits",
-				Whole,
+				Amount,
 			),
-			("organic_systems", "Exobiology", "Organic_Systems", Whole),
-			("organic_planets", "Exobiology", "Organic_Planets", Whole),
+			("organic_systems", "Exobiology", "Organic_Systems", Count),
+			("organic_planets", "Exobiology", "Organic_Planets", Count),
 		],
 	),
 	(
@@ -266,37 +269,37 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"black_markets_traded_with",
 				"Smuggling",
 				"Black_Markets_Traded_With",
-				Whole,
+				Count,
 			),
 			(
 				"black_market_profits",
 				"Smuggling",
 				"Black_Markets_Profits",
-				Whole,
+				Amount,
 			),
 			(
 				"resources_smuggled",
 				"Smuggling",
 				"Resources_Smuggled",
-				Whole,
+				Count,
 			),
-			("average_profit", "Smuggling", "Average_Profit", Decimal),
+			("average_profit", "Smuggling", "Average_Profit", Amount),
 			(
 				"highest_single_transaction",
 				"Smuggling",
 				"Highest_Single_Transaction",
-				Whole,
+				Amount,
 			),
 		],
 	),
 	(
 		"crime",
 		&[
-			("notoriety", "Crime", "Notoriety", Whole),
-			("total_fines", "Crime", "Total_Fines", Whole),
-			("bounties_received", "Crime", "Bounties_Received", Whole),
-			("total_bounties", "Crime", "Total_Bounties", Whole),
-			("highest_bounty", "Crime", "Highest_Bounty", Whole),
+			("notoriety", "Crime", "Notoriety", Count),
+			("total_fines", "Crime", "Total_Fines", Amount),
+			("bounties_received", "Crime", "Bounties_Received", Count),
+			("total_bounties", "Crime", "Total_Bounties", Amount),
+			("highest_bounty", "Crime", "Highest_Bounty", Amount),
 		],
 	),
 	(
@@ -306,21 +309,21 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"missions_accepted",
 				"Passengers",
 				"Passengers_Missions_Accepted",
-				Whole,
+				Count,
 			),
-			("bulk", "Passengers", "Passengers_Missions_Bulk", Whole),
-			("vip", "Passengers", "Passengers_Missions_VIP", Whole),
+			("bulk", "Passengers", "Passengers_Missions_Bulk", Count),
+			("vip", "Passengers", "Passengers_Missions_VIP", Count),
 			(
 				"delivered",
 				"Passengers",
 				"Passengers_Missions_Delivered",
-				Whole,
+				Count,
 			),
 			(
 				"ejected",
 				"Passengers",
 				"Passengers_Missions_Ejected",
-				Whole,
+				Count,
 			),
 		],
 	),
@@ -331,10 +334,10 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"items_traded",
 				"Search_And_Rescue",
 				"SearchRescue_Traded",
-				Whole,
+				Count,
 			),
-			("profit", "Search_And_Rescue", "SearchRescue_Profit", Whole),
-			("count", "Search_And_Rescue", "SearchRescue_Count", Whole),
+			("profit", "Search_And_Rescue", "SearchRescue_Profit", Amount),
+			("count", "Search_And_Rescue", "SearchRescue_Count", Count),
 		],
 	),
 	(
@@ -344,45 +347,45 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"engineers_used",
 				"Crafting",
 				"Count_Of_Used_Engineers",
-				Whole,
+				Count,
 			),
-			("recipes_generated", "Crafting", "Recipes_Generated", Whole),
+			("recipes_generated", "Crafting", "Recipes_Generated", Count),
 			(
 				"recipes_generated_grade_1",
 				"Crafting",
 				"Recipes_Generated_Rank_1",
-				Whole,
+				Count,
 			),
 			(
 				"recipes_generated_grade_2",
 				"Crafting",
 				"Recipes_Generated_Rank_2",
-				Whole,
+				Count,
 			),
 			(
 				"recipes_generated_grade_3",
 				"Crafting",
 				"Recipes_Generated_Rank_3",
-				Whole,
+				Count,
 			),
 			(
 				"recipes_generated_grade_4",
 				"Crafting",
 				"Recipes_Generated_Rank_4",
-				Whole,
+				Count,
 			),
 			(
 				"recipes_generated_grade_5",
 				"Crafting",
 				"Recipes_Generated_Rank_5",
-				Whole,
+				Count,
 			),
-			("suit_mods_applied", "Crafting", "Suit_Mods_Applied", Whole),
+			("suit_mods_applied", "Crafting", "Suit_Mods_Applied", Count),
 			(
 				"weapon_mods_applied",
 				"Crafting",
 				"Weapon_Mods_Applied",
-				Whole,
+				Count,
 			),
 		],
 	),
@@ -393,19 +396,19 @@ const TOTALS: &[(&str, &[Field])] = &[
 				"trades_completed",
 				"Material_Trader_Stats",
 				"Trades_Completed",
-				Whole,
+				Count,
 			),
 			(
 				"materials_traded",
 				"Material_Trader_Stats",
 				"Materials_Traded",
-				Whole,
+				Count,
 			),
 		],
 	),
 	(
 		"time",
-		&[("played_seconds", "Exploration", "Time_Played", Whole)],
+		&[("played_seconds", "Exploration", "Time_Played", Count)],
 	),
 ];
 
@@ -444,22 +447,22 @@ impl Statistics {
 		known.then_some(Self { totals, unreadable })
 	}
 
-	pub(super) fn current_wealth(&self) -> Option<u64> {
-		match self.totals["wealth"]["current_wealth"]? {
-			Total::Whole(wealth) => Some(wealth),
-			Total::Decimal(_) => None,
-		}
+	pub(super) fn current_wealth(&self) -> Option<Total> {
+		self.totals["wealth"]["current_wealth"]
 	}
 }
 
 impl Kind {
 	fn read(self, value: &Value) -> Option<Total> {
+		let whole = credits(value).map(Total::Whole);
 		match self {
-			Whole => credits(value).map(Total::Whole),
-			Decimal => value
-				.as_f64()
-				.filter(|total| total.is_finite() && *total >= 0.0)
-				.map(Total::Decimal),
+			Count => whole,
+			Amount => whole.or_else(|| {
+				value
+					.as_f64()
+					.filter(|total| total.is_finite() && *total >= 0.0)
+					.map(Total::Decimal)
+			}),
 		}
 	}
 }

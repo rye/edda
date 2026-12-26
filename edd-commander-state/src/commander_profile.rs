@@ -6,7 +6,7 @@
 //! so each is as old as that start. Later events are never added to the credits:
 //! the journal doesn't state every payment.
 //!
-//! The player ID in these events is never kept.
+//! This state never keeps the player ID in these events. The stored journal has it.
 #[cfg(test)]
 mod tests;
 mod totals;
@@ -42,14 +42,14 @@ pub struct Credits {
 pub const MAX_STARTS: usize = 10_000;
 
 /// What one game start said about money. `None` is unknown, never zero.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GameStart {
 	pub credits: Option<u64>,
 	pub loan: Option<u64>,
 	/// The `LoadGame` that gave `credits` and `loan`.
 	pub credits_source: Option<Source>,
 	/// `Current_Wealth`: what the game counts as everything the commander owns.
-	pub current_wealth: Option<u64>,
+	pub current_wealth: Option<Total>,
 	/// The `Statistics` that followed.
 	pub wealth_source: Option<Source>,
 }
@@ -64,6 +64,8 @@ pub struct Profile {
 	credits: Stated<Credits>,
 	/// The value is `None` when the last `LoadGame` left it out.
 	mode: Stated<Option<String>>,
+	/// The optional fields of the last `LoadGame` whose value was unusable.
+	unreadable_fields: Vec<&'static str>,
 	statistics: Stated<Statistics>,
 	/// Oldest first.
 	starts: VecDeque<GameStart>,
@@ -114,17 +116,17 @@ impl Profile {
 	fn load(&mut self, event: &Value, source: &Source) -> Option<()> {
 		let name = label(event, "Commander")?;
 		let balance = credits(&event["Credits"])?;
-		// Absent is unknown. Present and unusable is malformed.
-		let loan = match &event["Loan"] {
-			Value::Null => None,
-			loan => Some(credits(loan)?),
-		};
-		let mode = match &event["GameMode"] {
-			Value::Null => None,
-			_ => Some(label(event, "GameMode")?),
-		};
+		let loan = credits(&event["Loan"]);
+		let mode = label(event, "GameMode");
+		let unusable = |key: &str, known: bool| !known && !event[key].is_null();
 		self.set_name(name, source.clone());
 		self.credits = Some((Credits { balance, loan }, source.clone()));
+		// One unusable optional field leaves the others good.
+		self.unreadable_fields = [("Loan", loan.is_some()), ("GameMode", mode.is_some())]
+			.into_iter()
+			.filter(|&(key, known)| unusable(key, known))
+			.map(|(key, _)| key)
+			.collect();
 		self.mode = Some((mode, source.clone()));
 		self.start(GameStart {
 			credits: Some(balance),
@@ -146,7 +148,7 @@ impl Profile {
 
 	/// The wealth belongs to the last `LoadGame`, unless that has one already or
 	/// a later `LoadGame` may have been missed.
-	fn count_wealth(&mut self, wealth: Option<u64>, source: Source) {
+	fn count_wealth(&mut self, wealth: Option<Total>, source: Source) {
 		if wealth.is_none() {
 			return;
 		}
@@ -179,6 +181,7 @@ impl Profile {
 		{
 			self.credits = None;
 			self.mode = None;
+			self.unreadable_fields.clear();
 			self.statistics = None;
 			self.starts.clear();
 		}
@@ -215,6 +218,13 @@ impl Profile {
 	#[must_use]
 	pub fn game_mode_source(&self) -> Option<&Source> {
 		source(&self.mode)
+	}
+
+	/// Fields of the last `LoadGame`, by the game's name, whose value was there
+	/// but unusable. They are `None`.
+	#[must_use]
+	pub fn unreadable_fields(&self) -> &[&'static str] {
+		&self.unreadable_fields
 	}
 
 	#[must_use]

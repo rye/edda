@@ -139,7 +139,15 @@ export interface MaintenanceStatus {
 	lease_holder: string | null;
 	chain_state: SpanshCoverage | null;
 }
+export interface SpanshRequest {
+	tier: "day" | "week";
+	requested_at: string | null;
+	state: "ready" | "queued" | "running" | "unchanged" | "completed" | "failed" | "expired" | "interrupted";
+}
 export interface ImportFeed extends Feed {
+	spansh_requests?: SpanshRequest[];
+	/** The worker holds a current lease, waits for its next scheduled check and has a baseline. */
+	spansh_worker_ready?: boolean;
 	database_bytes?: Numeric;
 	imports?: ImportProgress[];
 	maintenance?: MaintenanceStatus;

@@ -37,7 +37,15 @@ fn companion_of(
 	companion::snapshot(path, limits, Some(commander.profile.collector_id.as_str()))
 }
 
+/// Says in an error whose archive or rows it is about.
+pub(super) fn named(id: &CommanderId) -> String {
+	format!("commander {}", id.as_str())
+}
+
 impl Further {
+	pub(super) fn commander_id(&self) -> &CommanderId {
+		&self.commander.profile.commander_id
+	}
 	/// The archive's directory in the bundle.
 	pub(super) fn folder(&self) -> String {
 		format!("archive-{}", self.commander.profile.profile_id)
@@ -116,14 +124,14 @@ pub(super) fn directories<'a>(
 
 /// The archive of a further commander, locked while the backup reads it.
 pub(super) struct Source<'a> {
-	profile_id: Uuid,
+	commander: &'a EnrolledCommander,
 	path: &'a Path,
 	lock: File,
 	authorization: Option<&'a CommanderServiceConnect>,
 }
 impl<'a> Source<'a> {
 	pub(super) fn open(
-		commander: &EnrolledCommander,
+		commander: &'a EnrolledCommander,
 		path: &'a Path,
 		authorizations: &'a [CommanderServiceConnect],
 		limits: &BackupLimits,
@@ -131,13 +139,16 @@ impl<'a> Source<'a> {
 		let lock = archive_lock(path)?;
 		files::paths(path, limits, true)?;
 		Ok(Self {
-			profile_id: commander.profile_id,
+			commander,
 			path,
 			lock,
 			authorization: authorizations
 				.iter()
 				.find(|authorization| authorization.profile_id == commander.profile_id),
 		})
+	}
+	pub(super) fn commander_id(&self) -> &CommanderId {
+		&self.commander.commander_id
 	}
 	/// Audits the commander, and returns the logins that may keep CONNECT.
 	pub(super) async fn audit(
@@ -146,8 +157,15 @@ impl<'a> Source<'a> {
 		limits: &BackupLimits,
 		endpoint: &Endpoint,
 	) -> Result<(Further, Vec<String>)> {
-		let commander =
-			commander_snapshot(db, self.profile_id, self.path, &self.lock, limits, None).await?;
+		let commander = commander_snapshot(
+			db,
+			self.commander.profile_id,
+			self.path,
+			&self.lock,
+			limits,
+			None,
+		)
+		.await?;
 		let services = match self.authorization {
 			Some(authorization) => {
 				service_connect::audit(db, authorization, &commander, endpoint).await?
@@ -234,6 +252,9 @@ impl<'a> Target<'a> {
 			lock,
 			temp,
 		})
+	}
+	pub(super) fn commander_id(&self) -> &CommanderId {
+		self.further.commander_id()
 	}
 	pub(super) fn publish(&self) -> Result<()> {
 		ensure!(

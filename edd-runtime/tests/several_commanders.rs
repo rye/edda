@@ -22,7 +22,7 @@ use edd_runtime::{
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
-use std::fs;
+use std::{fs, os::unix::fs::PermissionsExt};
 use support::{Fixture, Pilot, limits, local};
 use uuid::Uuid;
 
@@ -217,6 +217,10 @@ async fn maintenance_of_one_commander_leaves_the_other_alone() -> Result<()> {
 	use_commander(&mut f.db, second.profile.profile_id).await?;
 	let other = answers(&mut f.db, &second).await?;
 
+	// Its writer stays open while the first one is rebuilt, upgraded and rebound.
+	let mut second_db = f.database.connect().await?;
+	use_commander(&mut second_db, second.profile.profile_id).await?;
+	let online = OnlineArchive::open(&mut second_db, &second.root, &second.authority).await?;
 	use_commander(&mut f.db, f.first.profile.profile_id).await?;
 	let upgraded = f.upgraded_parser().await?;
 	let q = format!("edda-restore-v1:{}\n", Uuid::new_v4()).into_bytes();
@@ -225,6 +229,11 @@ async fn maintenance_of_one_commander_leaves_the_other_alone() -> Result<()> {
 	ensure!(generation_usage(&mut f.db).await?.total_metadata == 3);
 	use_commander(&mut f.db, second.profile.profile_id).await?;
 	ensure!(answers(&mut f.db, &second).await? == other);
+	online.append(&mut second_db, &[collected(5, 7)]).await?;
+	online.tick(&mut second_db).await?;
+	online.close(&mut second_db).await?;
+	second_db.close().await?;
+	ensure!(polonium(&mut f.db, &second).await? == Some(22));
 
 	// The other one has its own history: the same steps start from its beginning.
 	let target = new_generation(&mut f.db, 2, 1).await?;
@@ -239,7 +248,7 @@ async fn maintenance_of_one_commander_leaves_the_other_alone() -> Result<()> {
 	.fetch_all(&mut f.db)
 	.await?;
 	ensure!(ordinals == [1, 2], "{ordinals:?}");
-	ensure!(polonium(&mut f.db, &second).await? == Some(15));
+	ensure!(polonium(&mut f.db, &second).await? == Some(22));
 	Ok(())
 }
 
@@ -252,9 +261,9 @@ async fn the_database_refuses_a_row_that_names_another_commander() -> Result<()>
 	let ours = f.first.authority.generation_id;
 	let theirs = f.second().authority.generation_id;
 	// The history of the first commander, with this authority and generation in it.
-	let transition = |authority: Uuid, generation: &Uuid| {
+	let transition = |authority: Uuid, previous: &Uuid, generation: &Uuid| {
 		format!(
-			"INSERT INTO edda_commander.authority_transition_all(profile_id,ordinal,operation_id,kind,previous,next,previous_generation,next_generation,through,prefix_sha256,previous_state_sha256,target_state_sha256,previous_parser,previous_reducer,target_parser,target_reducer,receipt,receipt_sha256) SELECT '{first}',1,gen_random_uuid(),'physical',authority,authority,'{generation}','{generation}',1,h,h,h,1,1,1,1,'{{}}',h FROM edda_commander.authority_anchor_all,repeat('a',64) h WHERE profile_id='{authority}'"
+			"INSERT INTO edda_commander.authority_transition_all(profile_id,ordinal,operation_id,kind,previous,next,previous_generation,next_generation,through,prefix_sha256,previous_state_sha256,target_state_sha256,previous_parser,previous_reducer,target_parser,target_reducer,receipt,receipt_sha256) SELECT '{first}',1,gen_random_uuid(),'physical',authority,authority,'{previous}','{generation}',1,h,h,h,1,1,1,1,'{{}}',h FROM edda_commander.authority_anchor_all,repeat('a',64) h WHERE profile_id='{authority}'"
 		)
 	};
 	// The key of this batch is random, so only the second commander has it.
@@ -289,8 +298,9 @@ async fn the_database_refuses_a_row_that_names_another_commander() -> Result<()>
 				"UPDATE edda_commander.raw_index_all SET profile_id='{first}',source_sequence=99,event_id=repeat('a',64),record_index=99 WHERE profile_id='{second}' AND source_sequence=5"
 			),
 		),
-		("23503", transition(first, &theirs)),
-		("23514", transition(second, &ours)),
+		("23503", transition(first, &theirs, &ours)),
+		("23503", transition(first, &ours, &theirs)),
+		("23514", transition(second, &ours, &ours)),
 		(
 			"23514",
 			format!(
@@ -447,6 +457,17 @@ async fn a_backup_restores_every_commander() -> Result<()> {
 		.context("two authorizations for one commander")?;
 	ensure!(error.to_string().contains("more than one"), "{error}");
 	options.service_connect = Vec::new();
+	// An error in one archive says whose it is.
+	fs::set_permissions(&second.root, fs::Permissions::from_mode(0o755))?;
+	let error = backup(&mut f.db, &options)
+		.await
+		.err()
+		.context("an archive that others can read")?;
+	ensure!(
+		format!("{error:#}").contains("commander second"),
+		"{error:#}"
+	);
+	fs::set_permissions(&second.root, fs::Permissions::from_mode(0o700))?;
 	backup(&mut f.db, &options).await?;
 
 	let target = IsolatedPostgres::start().await?;

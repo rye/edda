@@ -14,7 +14,9 @@ Migration 90 is not installed by default. It needs the migrations of
 
 1. Stop the API. Take a [backup](BACKUP-RESTORE.md) and restore it into another database
    to verify it.
-2. Run the setup. The limits file is the one that
+2. Check that the history is within the limits: at most 1,000,000 records, 32,768 archive
+   files, and 60 seconds for one comparison. A larger one is refused and stays as it is.
+3. Run the setup. The limits file is the one that
    [the rebind](COMMANDER-REBIND.md) uses.
 
    ```sh
@@ -22,7 +24,7 @@ Migration 90 is not installed by default. It needs the migrations of
      --archive-dir <private-archive> --limits-file <audit-limits.json>
    ```
 
-3. Update every program that opens this database, then start the API.
+4. Update every program that opens this database, then start the API.
 
 The setup compares the archive with the database, changes the schema in one
 transaction, compares again and commits only if every count, digest, checkpoint and
@@ -32,8 +34,9 @@ nothing.
 No journal row is copied, but the indexes and foreign keys are built again. The tables
 are locked for all of that time and for the second comparison; the output gives the time
 as `locked_ms`. On a laptop the schema change took under 2 seconds for 400,000 journal
-records, so expect a few seconds for each million. The comparison takes as long as the
-one before it, at most `max_seconds` of the limits file. Until the commit the old indexes
+records, so expect a few seconds for each million. The comparison
+after it takes up to half as long again as the one before it, and at most `max_seconds`
+of the limits file. Until the commit the old indexes
 stay on disk beside the new ones: allow about 250 MB for each million records, and as much
 for the write-ahead log.
 
@@ -49,6 +52,9 @@ Enroll it with a profile file and its own archive, exactly as the first one:
 eddington catalog --database <database> runtime commander configure --profile-file <second.json>
 eddington catalog --database <database> runtime commander list
 ```
+
+Enrolling is permanent, and a [backup](#back-up-and-restore) fails until the new commander
+is prepared too. Take a backup before you enroll one, and don't stop before `prepare-api`.
 
 `commander_id` and `profile_id` must differ from those of the others. Every other command
 under `runtime commander` then needs the name, for example:
@@ -98,11 +104,15 @@ Two advisory locks were global and are now separate for each commander: the writ
 `734781944` and the metadata lock `734781943`. The key is the old number in the upper 32
 bits and the commander's number in the lower 32 bits. One commander's writer, rebuild or
 audit doesn't wait for another's. The enrollment of a commander still uses the plain
-`734781943`.
+`734781943`. PostgreSQL lets any login take any advisory lock, so a login of one
+commander's service could keep another's writer from starting. It could not read or change
+anything.
 
 ## Back up and restore
 
-A backup always covers every commander in the database. With several, name each archive:
+A backup always covers every commander in the database, at most 16. If one of them isn't
+prepared or its archive is damaged, there is no backup; the error names that commander.
+With several, name each archive:
 
 ```sh
 eddington catalog --database <database> runtime backup ... \
@@ -113,4 +123,5 @@ eddington catalog --database <database> runtime backup ... \
 quarantined until [its own rebind](COMMANDER-REBIND.md). Repeat
 `--commander-service-connect-file` for each commander whose logins may keep their access
 to the source database. Such a bundle has format 6, which an older program refuses. The
-size limits hold for each archive, not for their sum.
+limits on files, records and bytes of an archive hold for each one, not for their sum. The
+limits on the database and its dump hold for all commanders together.

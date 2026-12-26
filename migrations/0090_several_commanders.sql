@@ -92,7 +92,8 @@ ALTER TABLE edda_commander.authority_transition_all ADD PRIMARY KEY(profile_id,o
 	ADD CHECK((previous->>'profile_id' IS NOT DISTINCT FROM profile_id::text) AND (next->>'profile_id' IS NOT DISTINCT FROM profile_id::text));
 ANALYZE edda_commander.raw_index_all,edda_commander.artifact_all;
 
--- One view per table, under the old name and with the old columns.
+-- One view per table, under the old name and with the old columns. The subquery
+-- finds the commander once for each query. A plain call would run for each row of a join.
 DO $$
 DECLARE relation REGCLASS; name TEXT; columns TEXT; old_columns TEXT; owner_name TEXT; service RECORD; context TEXT; interest TEXT;
 BEGIN
@@ -104,7 +105,7 @@ BEGIN
 		SELECT string_agg(quote_ident(attname),',' ORDER BY attnum) INTO columns FROM pg_attribute
 			WHERE attrelid=relation AND attnum>0 AND NOT attisdropped
 				AND (attname<>'profile_id' OR name IN('progress','role_binding','api_authority')) AND (attname<>'number' OR name<>'profile');
-		EXECUTE format('CREATE VIEW edda_commander.%I AS SELECT %s FROM %s WHERE %I=edda_commander.current_commander()',name,columns,relation,CASE name WHEN 'profile' THEN 'id' ELSE 'profile_id' END);
+		EXECUTE format('CREATE VIEW edda_commander.%I AS SELECT %s FROM %s WHERE %I=(SELECT edda_commander.current_commander())',name,columns,relation,CASE name WHEN 'profile' THEN 'id' ELSE 'profile_id' END);
 		IF name<>'profile' THEN EXECUTE format('ALTER TABLE %s ALTER COLUMN profile_id SET DEFAULT edda_commander.current_commander()',relation); END IF;
 		-- These three show profile_id, so a caller could write another one.
 		IF name IN('progress','role_binding','api_authority') THEN EXECUTE format('ALTER VIEW edda_commander.%I SET(check_option=cascaded)',name); END IF;

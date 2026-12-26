@@ -331,10 +331,15 @@ async fn verify_copied_commander(
 
 /// Locks the archive of every commander but the first.
 fn further_sources<'a>(
-	enrolled: &[EnrolledCommander],
+	enrolled: &'a [EnrolledCommander],
 	options: &'a BackupOptions,
 ) -> Result<Vec<further::Source<'a>>> {
 	let others = enrolled.get(1..).unwrap_or_default();
+	ensure!(
+		others.len() <= MAX_FURTHER,
+		"a backup holds at most {} commanders",
+		1 + MAX_FURTHER
+	);
 	let ids: Vec<_> = others.iter().map(|other| &other.commander_id).collect();
 	let paths = further::directories(&ids, &options.further)?;
 	ensure!(
@@ -357,6 +362,7 @@ fn further_sources<'a>(
 		.zip(paths)
 		.map(|(commander, path)| {
 			further::Source::open(commander, path, &options.service_connect, &options.limits)
+				.with_context(|| further::named(&commander.commander_id))
 		})
 		.collect()
 }
@@ -429,19 +435,20 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		let readiness = edd_ingestion::restore_source_readiness(&mut snapshot).await?;
 		let broad = edd_ingestion::broad_restore::snapshot(&mut snapshot).await?;
 		let commander = if has_commander {
+			let first = enrolled
+				.first()
+				.context("the commander schema has no profile")?;
 			Some(
 				commander_snapshot(
 					&mut snapshot,
-					enrolled
-						.first()
-						.context("the commander schema has no profile")?
-						.profile_id,
+					first.profile_id,
 					&options.archive_dir,
 					&archive_lock,
 					&options.limits,
 					None,
 				)
-				.await?,
+				.await
+				.with_context(|| further::named(&first.commander_id))?,
 			)
 		} else {
 			None
@@ -474,7 +481,8 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		for source in &sources {
 			let (state, logins) = source
 				.audit(&mut snapshot, &options.limits, &endpoint)
-				.await?;
+				.await
+				.with_context(|| further::named(source.commander_id()))?;
 			further.push(state);
 			services.extend(logins);
 		}
@@ -568,7 +576,8 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		for (source, further) in sources.iter().zip(&mut further) {
 			source
 				.copy(&mut snapshot, further, &bundle, &options.limits, backup_id)
-				.await?;
+				.await
+				.with_context(|| further::named(source.commander_id()))?;
 		}
 		if needs_index {
 			let (count, copied) =
@@ -620,7 +629,9 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 			"source companion authority changed during capture"
 		);
 		for (source, further) in sources.iter().zip(&further) {
-			source.verify_unchanged(further, &options.limits)?;
+			source
+				.verify_unchanged(further, &options.limits)
+				.with_context(|| further::named(source.commander_id()))?;
 		}
 		let manifest = Manifest {
 			format_version: if !further.is_empty() {
@@ -660,7 +671,7 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 		};
 		let bytes = serde_json::to_vec_pretty(&manifest)?;
 		ensure!(
-			bytes.len() <= 8 * 1024 * 1024,
+			bytes.len() <= manifest_bound(manifest.further.len()),
 			"backup manifest exceeds bound"
 		);
 		let mut file = files::private_file(&bundle.join("manifest.json"))?;
@@ -694,19 +705,31 @@ pub async fn backup(db: &mut PgConnection, options: &BackupOptions) -> Result<Va
 	)
 }
 
+/// The most commanders in one bundle beside the first one.
+const MAX_FURTHER: usize = 15;
+
+/// The size limit of a manifest, which lists the files of every archive.
+const fn manifest_bound(further: usize) -> usize {
+	8 * 1024 * 1024 * (1 + further)
+}
+
 fn parse_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 	files::directory(root)?;
 	let path = root.join("manifest.json");
-	files::regular(&path, 8 * 1024 * 1024)?;
+	// How many commanders the bundle has is known only after reading it.
+	let most = u64::try_from(manifest_bound(MAX_FURTHER))?;
+	files::regular(&path, most)?;
 	let mut bytes = vec![];
-	File::open(path)?
-		.take(8 * 1024 * 1024 + 1)
-		.read_to_end(&mut bytes)?;
+	File::open(path)?.take(most + 1).read_to_end(&mut bytes)?;
 	ensure!(
-		bytes.len() <= 8 * 1024 * 1024,
+		bytes.len() <= manifest_bound(MAX_FURTHER),
 		"backup manifest exceeds bound"
 	);
 	let m: Manifest = serde_json::from_slice(&bytes)?;
+	ensure!(
+		bytes.len() <= manifest_bound(m.further.len()),
+		"backup manifest exceeds bound"
+	);
 	validate_manifest_metadata(&m, limits)?;
 	Ok(m)
 }
@@ -757,7 +780,9 @@ fn read_manifest(root: &Path, limits: &BackupLimits) -> Result<Manifest> {
 		"companion authority differs from explicit manifest"
 	);
 	for further in &m.further {
-		further.verify_bundle(root, limits)?;
+		further
+			.verify_bundle(root, limits)
+			.with_context(|| further::named(further.commander_id()))?;
 	}
 	Ok(m)
 }
@@ -964,6 +989,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		.zip(further_paths)
 		.map(|(further, path)| {
 			further::Target::prepare(further, &options.bundle_dir, path, &options.limits, &marker)
+				.with_context(|| further::named(further.commander_id()))
 		})
 		.collect::<Result<Vec<_>>>()?;
 	let list = tools::restore_list(&endpoint, &dump, &temp.path).await?;
@@ -1000,7 +1026,9 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 	files::publish(&raw, &options.archive_dir)?;
 	files::sync(parent(&options.archive_dir)?)?;
 	for target in &targets {
-		target.publish()?;
+		target
+			.publish()
+			.with_context(|| further::named(target.commander_id()))?;
 	}
 	let mut command = endpoint.command("pg_restore")?;
 	command
@@ -1067,7 +1095,8 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		for target in &targets {
 			target
 				.verify(&mut postflight, &options.limits, &marker)
-				.await?;
+				.await
+				.with_context(|| further::named(target.commander_id()))?;
 		}
 		ensure!(
 			migrations(&mut postflight).await? == manifest.migrations

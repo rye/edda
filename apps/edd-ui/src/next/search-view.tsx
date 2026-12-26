@@ -217,6 +217,12 @@ function Limitations({ answer }: { answer: Answer }) {
 const without = (problems: Problems, keys: readonly string[]): Problems =>
 	Object.fromEntries(Object.entries(problems).filter(([key]) => !keys.includes(key)));
 
+/** Whether two drafts ask for different things. Hidden fields and spelled-out defaults do not count. */
+function differs(mode: Mode, a: Draft, b: Draft) {
+	const asked = (draft: Draft) => JSON.stringify([encodeSearch(mode, draft), readDraft(mode, draft).problems]);
+	return asked(a) !== asked(b);
+}
+
 export function SearchView() {
 	const router = useRouter();
 	const client = useQueryClient();
@@ -293,6 +299,7 @@ export function SearchView() {
 	// An edit can hide a field along with its problem.
 	const unfit = Object.keys(problems).some(key => mode.fields.every(field => field.key !== key || isActive(field, form)));
 	const rows = query.isSuccess && request ? mode.rows(query.data, values) : [];
+	const outdated = query.isSuccess && request !== undefined && differs(mode, form, submitted);
 	return <div className="search-view">
 		<h1>Search</h1>
 		<nav className="search-modes" aria-label="Search for">{modes.map(item => {
@@ -330,6 +337,7 @@ export function SearchView() {
 			{request ? <QueryStatus mode={mode} values={values} center={center} query={query} /> :
 				usable && center && <p>{center.pending ? "Looking up the center system…" : center.problem}{" "}
 					{center.retry && <button type="button" onClick={center.retry}>Try again</button>}</p>}
+			{outdated && <p className="search-outdated">The form has changed. These results are for the previous search. Search again to update them.</p>}
 		</div>
 		{rows.length > 0 && <section className="panel" aria-label="Results">
 			<ResultsTable key={JSON.stringify(request)} mode={mode} values={values} rows={rows} />

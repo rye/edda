@@ -1,0 +1,58 @@
+// The explorer's "Map help" panel: every way to move the map, and the legend,
+// which small screens have no room to show beside the map.
+import { useId, type ReactNode } from "react";
+
+const pointer: readonly (readonly [string, string])[] = [
+	["Drag", "Pan in 2D, orbit in 3D"],
+	["Shift-drag or right-drag", "Pan in 3D"],
+	["Scroll", "Zoom"],
+	["Click", "Select a system or open a cell"],
+];
+const touch: readonly (readonly [string, string])[] = [
+	["One finger", "Pan in 2D, orbit in 3D"],
+	["Two fingers", "Pan"],
+	["Pinch", "Zoom"],
+	["Twist", "Turn in 3D"],
+	["Tap", "Select a system or open a cell"],
+];
+const keys: readonly (readonly [string, string])[] = [
+	["Arrows", "Pan"],
+	["+ and −", "Zoom"],
+	["Q and E", "Turn in 3D"],
+	["R and V", "Tilt in 3D"],
+	["2 and 3", "Switch projection"],
+	["0", "Reset the view"],
+	["Enter", "Select at the ring in the center"],
+	["Escape", "Close the selection or panel"],
+	["/", "Search for a system"],
+	["C", "Fly to your last confirmed position"],
+	["T", "Nearest targets"],
+	["[ and ]", "Change the age threshold"],
+	["F", "Full screen"],
+	["?", "Show or hide this help"],
+];
+
+function Controls({ title, rows }: { title: string; rows: readonly (readonly [string, string])[] }) {
+	return <>
+		<h3>{title}</h3>
+		<dl>{rows.map(([input, effect]) => <div key={input}><dt>{input}</dt><dd>{effect}</dd></div>)}</dl>
+	</>;
+}
+
+export function ControlsHelp({ close, children }: { close: () => void; children: ReactNode }) {
+	const heading = useId();
+	return <section className="panel explorer-help" aria-labelledby={heading} onKeyDown={event => {
+		if (event.key !== "Escape") return;
+		event.preventDefault();
+		event.stopPropagation();
+		close();
+	}}>
+		<div className="system-panel-header"><h2 id={heading}>Map help</h2>
+			<button type="button" onClick={close} aria-label="Close map help">×</button></div>
+		<Controls title="Touch" rows={touch} />
+		<Controls title="Mouse" rows={pointer} />
+		<Controls title="Keyboard, with the map focused" rows={keys} />
+		<h3>Legend</h3>
+		<div className="explorer-help-legend">{children}</div>
+	</section>;
+}

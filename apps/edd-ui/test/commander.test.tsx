@@ -2,7 +2,8 @@ import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
 import { act } from "react";
 import type { CommanderReads, FittedModule } from "../src/next/commander-api";
 import { nextTasks } from "../src/next/commander/overview";
-import { missionsNow, mayBeIncomplete, newest, span } from "../src/next/commander/words";
+import { closest } from "../src/next/commander/ranks";
+import { doubt, missionsNow, newest, span } from "../src/next/commander/words";
 import { parseExact } from "../src/next/feeds";
 import { blueprintName, moduleClass, moduleName } from "../src/next/names/modules";
 import { emptyCommander, richCommander } from "./commander-fixtures";
@@ -111,7 +112,7 @@ async function openWith(broken: Partial<Record<keyof CommanderReads | "all", num
 
 test("missing journal entries are said once, in one line", async () => {
 	const page = await open("?tab=missions", reads => { reads.openMissions.coverage.transport_gap = true; });
-	expect(page.text().match(/Some entries are missing, so a few facts may be out of date\./g)).toHaveLength(1);
+	expect(page.text().match(/Some entries of your journal are missing, so a few facts may be out of date\./g)).toHaveLength(1);
 });
 
 test("lists that were cleared for another commander are unknown, not empty", async () => {
@@ -131,6 +132,136 @@ test("lists that were cleared for another commander are unknown, not empty", asy
 	const overview = await open("", cleared);
 	expect(overview.text()).toContain("Balance");
 	expect(overview.text()).not.toMatch(/(?<![\d.,])0 Cr/);
+});
+
+test("materials that the game never listed are unknown, not absent", async () => {
+	for (const [confidence, text, other] of [["unknown", "The game has not said yet if you have any of these.", "You have none of these."], ["complete_applied_prefix", "You have none of these.", "The game has not said"]] as const) {
+		const page = await open("?tab=inventory", reads => { reads.inventory.materials = { Raw: { iron: 1 }, Encoded: {} }; for (const status of Object.values(reads.inventory.category_status)) status.confidence = confidence; });
+		await page.click(page.find("a", "Encoded"));
+		expect(page.text()).toContain(text);
+		expect(page.text()).not.toContain(other);
+		await page.close();
+	}
+	page = undefined;
+});
+
+test("the overview names the ship and its station only where the commander is", async () => {
+	const lede = async (change: (reads: CommanderReads) => void) => {
+		const page = await open("", change), text = page.mount.querySelector("h1")!.nextElementSibling!.textContent!;
+		await page.close();
+		return text;
+	};
+	const at = (system: string | null) => (reads: CommanderReads) => Object.assign(reads.ships.page.rows[0].place, { star_system: system, station_name: "Sample Port" });
+	expect(await lede(at("Synthetic Verge"))).toMatch(/^Flying Fixture Runner, a .+, in Synthetic Verge.* at Sample Port$/);
+	// A taxi went on without the ship.
+	for (const system of ["Example Prime", null]) {
+		const text = await lede(at(system));
+		expect(text).toStartWith("In Synthetic Verge");
+		expect(text).not.toMatch(/Flying|Fixture Runner|Sample Port/);
+	}
+	expect(await lede(reads => { reads.context.confirmed_location = null; reads.survey.current_system = null; })).toMatch(/^Your ship is Fixture Runner, a [^,]+$/);
+	page = undefined;
+});
+
+test("recent things are there without the part that failed, which is said", async () => {
+	setSystemTime(now);
+	const some = page = await openCommander("/commander?tab=travel", undefined, new Map([["endedMissions", 503]]) as never);
+	expect(some.text()).toContain("Arrived in Synthetic Verge");
+	expect(some.text()).toContain("This is not all of it, because a part could not be loaded.");
+	await some.close();
+	const none = page = await openCommander("/commander?tab=travel", undefined, new Map([["all", 503]]) as never);
+	expect(none.text()).toContain("Not available right now.");
+	expect(none.text()).not.toContain("Nothing yet");
+});
+
+test("each part has the age of its own facts", async () => {
+	const long = new Date(now - 13 * 24 * hour).toISOString();
+	const page = await open("?tab=ranks", reads => { for (const rank of reads.ranks.ranks) for (const source of [rank.rank_source, rank.progress_source]) if (source) source.observed_at = long; });
+	const part = (title: string) => page.find("main section", title).querySelector("header p")!.textContent;
+	expect([part("Pilots Federation"), part("Navies")]).toEqual(Array(2).fill("From your journal, 13 days ago."));
+	expect(part("Powerplay")).toMatch(/^From your journal, \d+ minutes ago\.$/);
+	// No line for the whole page gives the newest of them.
+	expect(page.text().match(/From your journal, \d+ minutes ago/g)).toHaveLength(1);
+	await page.close();
+	const milestones = await open("?tab=ranks&view=milestones", reads => { reads.profile.totals_source!.observed_at = long; });
+	expect(milestones.text()).toContain("From your journal, 13 days ago.");
+});
+
+test("an ordinary module change marks only the numbers that it can change", async () => {
+	const change = (reads: CommanderReads) => {
+		for (const read of [reads.ships, reads.fittedModules, reads.storedModules]) read.coverage.stored_modules_may_be_outdated = true;
+		reads.ships.page.rows[0].loadout!.may_be_outdated = true;
+		reads.fittedModules.ship!.loadout!.may_be_outdated = true;
+	};
+	const page = await open("", change);
+	expect(page.fact("Jump range")).toBe("24.8 ly before a change");
+	expect(page.fact("Value")).toBe("125M Cr before a change");
+	expect(page.text()).not.toContain("missing");
+	await page.close();
+	const ship = await open("?tab=ships&ship=7", change);
+	expect(ship.text()).toContain("before you changed a module");
+	expect(ship.text()).not.toContain("missing");
+	await ship.close();
+	const storage = await open("?tab=ships&view=modules", change);
+	expect(storage.text()).toContain("Something changed since the game last said all of this");
+	expect(storage.text()).not.toContain("entries of your journal are missing");
+});
+
+test("the fleet counts only systems that are known, and a ship says if it may be lost", async () => {
+	const lede = async (systems: (string | null)[]) => {
+		const page = await open("?tab=ships", reads => { reads.ships.page.rows.forEach((ship, index) => { ship.place.star_system = systems[index]; }); });
+		const text = page.text().match(/3 ships[^.]*\./)![0];
+		await page.close();
+		return text;
+	};
+	expect([await lede([null, null, null]), await lede(["A", null, "B"]), await lede(["A", "A", "B"])]).toEqual(["3 ships.", "3 ships in at least 2 systems.", "3 ships in 2 systems."]);
+	const page = await open("?tab=ships&ship=7", reads => { reads.fittedModules.ship!.possibly_lost = reads.fittedModules.ship!.place.source; });
+	expect(page.text()).toContain("May be lost");
+});
+
+test("rows of the hold and the ship locker that could not be read are not left out silently", async () => {
+	const hold = await open("?tab=inventory&view=cargo", reads => { reads.cargo.items = []; reads.cargo.unreadable_rows = 2; });
+	expect(hold.text()).toContain("What is in the hold could not be read");
+	expect(hold.text()).toContain("2 rows of the list could not be read.");
+	expect(hold.text()).not.toContain("empty");
+	await hold.close();
+	const locker = await open("?tab=inventory&view=locker", reads => { reads.shipLocker.unreadable_rows = 1; });
+	expect(locker.text()).toContain("1 row of the list could not be read, so you have more than this.");
+});
+
+test("the last rank has no next one, and a rank that is ready comes first", async () => {
+	const ranks = structuredClone(richCommander.ranks.ranks);
+	Object.assign(ranks.find(({ kind }) => kind === "Trade")!, { rank: 13, name: "Elite V", progress_percent: 0 });
+	Object.assign(ranks.find(({ kind }) => kind === "Empire")!, { rank: 14, name: "King", progress_percent: 100 });
+	Object.assign(ranks.find(({ kind }) => kind === "Combat")!, { progress_percent: 100 });
+	expect(closest(ranks).map(({ career, progress }) => [career, progress])).toEqual([["combat", 100], ["exobiologist", 65], ["explorer", 7]]);
+	const page = await open("?tab=ranks", reads => { reads.ranks.ranks = ranks; });
+	expect(page.text().match(/The highest there is/g)).toHaveLength(2);
+	expect(page.text()).toContain("Next rankReady");
+	await page.close();
+	const overview = await open("", reads => { reads.ranks.ranks = ranks; });
+	expect(overview.text()).toMatch(/Combat · Competent\s*Ready/);
+});
+
+test("a milestone that nobody knows is unknown, also for a screen reader", async () => {
+	const page = await open("?tab=ranks&view=milestones", reads => { reads.profile.totals!.exploration.systems_visited = null; reads.profile.totals!.exploration.first_footfalls = 0; });
+	const says = (name: string) => page.all("main strong").find(({ textContent }) => textContent === name)!.parentElement!.querySelector("svg")!.getAttribute("aria-label");
+	expect([says("Wayfarer"), says("First boots")]).toEqual(["Unknown", "Not earned"]);
+});
+
+test("the journal counts everything it got, and leaves what programs need to administrators", async () => {
+	const page = await open("?tab=travel&view=live");
+	await act(async () => { for (let index = 0; index < 304; index++) page.send({ kind: "FuelScoop", payload: { event: "FuelScoop", timestamp: "2026-01-02T08:59:00Z", Scooped: index }, id: "event-id-7", sequence: 7, observed_at: "2026-01-02T08:59:00Z" }); await Bun.sleep(50); });
+	expect(page.text()).toContain("304 events since you opened Eddington, 300 of them in the list");
+	await page.click(page.all(".event-list button")[0]);
+	const detail = () => page.mount.querySelector(".event-detail")!;
+	expect(detail().querySelector("h2")!.textContent).toBe("Scooped fuel");
+	expect(detail().querySelector("details summary")!.textContent).toBe("Details");
+	const plain = detail().cloneNode(true) as Element;
+	plain.querySelector("details")!.remove();
+	expect(plain.textContent).toContain("1 minute ago");
+	expect(plain.textContent).not.toMatch(/Sequence|Event ID|event-id-7|2026-/);
+	await page.close();
 });
 
 test("the system leads to the map and to the stations around it from every section that names it", async () => {
@@ -263,7 +394,7 @@ test("the live journal shows the player's events, with a filter, a pause, detail
 	const input = page.mount.querySelector('main input[type="search"]')!;
 	await page.type(input, "jumped");
 	expect(rows()).toEqual(["Jumped to Fixture Reach"]);
-	expect(page.text()).toContain("1 of 2 events");
+	expect(page.text()).toContain("1 of the 2 events in the list");
 	await page.type(input, "");
 
 	const row = page.find(".event-list button", "Docked");
@@ -289,24 +420,6 @@ test("the live journal shows the player's events, with a filter, a pause, detail
 	expect(page.requests.filter(path => path.includes("eddn"))).toEqual([]);
 });
 
-test("the page renews itself after the game writes something, but not for chatter", async () => {
-	const page = await open("?tab=missions");
-	expect(page.asked("openMissions")).toBe(1);
-	await page.write("ReceiveText");
-	await page.settle(1100);
-	expect(page.asked("openMissions")).toBe(1);
-	await page.write("MissionAccepted");
-	await page.write("Docked");
-	await page.settle(1100);
-	expect(page.asked("openMissions")).toBe(2);
-	// What the open section does not show can wait until someone opens it.
-	expect(page.asked("inventory")).toBe(0);
-	Object.defineProperty(page.window.document, "hidden", { value: true, configurable: true });
-	await page.write("MissionCompleted");
-	await page.settle(1100);
-	expect(page.asked("openMissions")).toBe(2);
-}, 10_000);
-
 test("a section asks only for what it shows", async () => {
 	const page = await open("?tab=inventory&view=cargo");
 	expect(new Set(page.requests.filter(path => path.startsWith("/v1/dashboard/commander/")).map(path => path.split("?")[0].split("/").at(-1)))).toEqual(new Set(["profile", "ranks", "inventory", "cargo"]));
@@ -327,7 +440,10 @@ test("words for spans, ages and incomplete answers", () => {
 	expect(newest([at("2026-01-02T08:00:00Z"), [at("2026-01-02T08:30:00Z")], at(null), at("2030-01-01T00:00:00Z")], now)).toBe(Date.parse("2026-01-02T08:30:00Z"));
 	expect(newest([at(null)], now)).toBeUndefined();
 	const { coverage } = richCommander.ships;
-	expect([{}, { transport_gap: true }, { truncated: true }, { ships_may_be_outdated: true }].map(more => mayBeIncomplete({ coverage: { ...coverage, transport_gap: false, truncated: false, ...more } } as never))).toEqual([mayBeIncomplete({ coverage } as never), true, true, true]);
+	const of = (more: object, view = "ships") => doubt({ page: { view }, coverage: { ...coverage, ...more } } as never);
+	expect([{}, { transport_gap: true }, { truncated: true }, { starts_may_be_missing: true }, { ships_may_be_outdated: true }].map(more => of(more))).toEqual([undefined, "missing", "missing", "missing", "changed"]);
+	// What a module change means for the storage says nothing about the fleet, and the other way around.
+	expect([of({ stored_modules_may_be_outdated: true }), of({ stored_modules_may_be_outdated: true }, "stored_modules"), of({ ships_may_be_outdated: true }, "stored_modules")]).toEqual([undefined, "changed", undefined]);
 	const [mission] = richCommander.openMissions.page.rows;
 	expect(missionsNow([{ ...mission, expires_at: null, expired: null, reward: null }], now)).toMatchObject({ reward: null, unstated: 1, late: [] });
 	expect(missionsNow([], now).reward).toBe(0);

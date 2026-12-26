@@ -5,6 +5,7 @@ import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { commanderPaths, type CommanderReads } from "../src/next/commander-api";
+import { patience } from "../src/next/private-reads";
 import { dashboardRouter } from "../src/next/shell";
 import { richCommander } from "./commander-fixtures";
 
@@ -29,7 +30,11 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 		/** What a read answers instead: a status, or a status with an error code. */
 		broken,
 	};
+	/** The server answers this many private reads at once, for as long as `delay`, and refuses the others, as the real one. */
+	const server = { places: 2, delay: 0, busy: 0, most: 0, refused: 0 };
 	change(page.reads);
+	// A refused read is tried again at once, so that no test waits for it.
+	patience.wait = 1;
 	const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
 	const line = (message: object) => new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`);
 	const answer = (path: string, init?: RequestInit) => {
@@ -59,7 +64,13 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 		clearInterval: (timer: never) => { if (!clocks.delete(timer)) clearInterval(timer); },
 		window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, navigator: { userAgent: "test", clipboard: { writeText: async (text: string) => { page.copied.push(text); } } },
 		IS_REACT_ACT_ENVIRONMENT: true, scrollTo: () => {}, SpeechSynthesisUtterance: Utterance,
-		fetch: async (path: string, init?: RequestInit) => { page.requests.push(path); return answer(path, init); },
+		fetch: async (path: string, init?: RequestInit) => {
+			page.requests.push(path);
+			if (!path.startsWith("/v1/dashboard/commander/")) return answer(path, init);
+			if (server.busy >= server.places) { server.refused++; return Response.json({ error: "commander_reader_busy" }, { status: 503 }); }
+			server.most = Math.max(server.most, ++server.busy);
+			try { await Bun.sleep(server.delay); return answer(path, init); } finally { server.busy--; }
+		},
 	};
 	const previous = Object.fromEntries(Object.keys(globals).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
 	for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, writable: true, configurable: true });
@@ -75,7 +86,7 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 
 	const all = <T extends Element = HTMLElement>(selector: string) => [...mount.querySelectorAll<T>(selector)];
 	return Object.assign(page, {
-		mount, router, settle, all,
+		mount, router, settle, all, server,
 		/** The text of the page below the header. */
 		text: () => mount.querySelector("main")!.textContent!,
 		find(selector: string, text: string) {
@@ -101,10 +112,14 @@ export async function openCommander(address = "/commander", change: (reads: Comm
 			await act(async () => clocks.forEach(renew => renew()));
 			await this.refresh();
 		},
+		/** Waits for something, but not forever. */
+		async until(holds: () => boolean) { for (let tries = 0; tries < 200 && !holds(); tries++) await settle(5); },
 		async refresh() {
 			await act(async () => { await client.refetchQueries({ queryKey: ["commander"] }); });
 			await settle();
 		},
+		/** Events as the stream has them, for many at once. */
+		send(event: object) { for (const stream of streams) stream.enqueue(line({ type: "event", event })); },
 		/** The game writes to the journal. */
 		async write(kind: string, payload: object = {}) {
 			await act(async () => { for (const stream of streams) stream.enqueue(line({ type: "event", event: { kind, payload } })); await Bun.sleep(20); });

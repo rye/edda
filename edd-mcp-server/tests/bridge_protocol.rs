@@ -285,6 +285,20 @@ async fn serve(mut socket: TcpStream, mode: Mode, log: Arc<Mutex<Vec<String>>>) 
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"name":"Synthetic","credits":1500,"loan":null,"totals":{"time":{"played_seconds":3600},"combat":{"bounties_claimed":null}}})
 		}
+		"/v1/commander/wealth" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(params.len() == 2 && params["offset"] == "2" && params["limit"] == "1");
+			json!({"schema_version":1,"page":{"view":"game_starts","offset":2,"total":3,"next_offset":null,"rows":[{"credits":null,"current_wealth":900}]}})
+		}
+		"/v1/commander/factions" => {
+			let params: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+			ensure!(params.len() == 2 && params["offset"] == "0" && params["limit"] == "1");
+			json!({"schema_version":1,"page":{"view":"factions","total":1,"rows":[{"faction":"Synthetic","reputation":-41.0,"standing":"unfriendly"}]}})
+		}
+		"/v1/commander/engineers" => {
+			ensure!(url.query().is_none());
+			json!({"schema_version":1,"engineers":[{"name":"Synthetic","progress":"Invited","grade":null}],"last_listed":null})
+		}
 		"/v1/commander/ranks" => {
 			ensure!(url.query().is_none());
 			json!({"schema_version":1,"ranks":[{"kind":"Combat","rank":4,"name":"Expert","progress_percent":null}],"reputation":[{"superpower":"Empire","reputation":-35.25}]})
@@ -497,6 +511,24 @@ async fn actual_stdio_handshake_tool_inventory_views_events_and_failures() -> Re
 			&& profile["loan"].is_null()
 			&& profile["totals"]["time"]["played_seconds"] == 3600
 			&& profile["totals"]["combat"]["bounties_claimed"].is_null()
+	);
+	let wealth = call(
+		&mut client,
+		"get_wealth_history",
+		json!({"offset":2,"limit":1}),
+	)
+	.await?;
+	ensure!(
+		wealth["page"]["rows"][0]["credits"].is_null()
+			&& wealth["page"]["rows"][0]["current_wealth"] == 900
+	);
+	let factions = call(&mut client, "get_faction_reputation", json!({"limit":1})).await?;
+	ensure!(factions["page"]["rows"][0]["standing"] == "unfriendly");
+	let engineers = call(&mut client, "get_engineers", json!({})).await?;
+	ensure!(
+		engineers["engineers"][0]["progress"] == "Invited"
+			&& engineers["engineers"][0]["grade"].is_null()
+			&& engineers["last_listed"].is_null()
 	);
 	let ranks = call(&mut client, "get_ranks", json!({})).await?;
 	ensure!(

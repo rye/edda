@@ -5,7 +5,8 @@ use crate::tests::rec;
 use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use edd_commander::{Commander, Journal, StoredRecord};
 use edd_domain::query::{
-	MissionsQuery, MissionsView, OwnedShipsQuery, OwnedShipsView, UnsoldDataQuery,
+	FactionReputationQuery, MissionsQuery, MissionsView, OwnedShipsQuery, OwnedShipsView,
+	UnsoldDataQuery, WealthQuery,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -55,6 +56,7 @@ fn journal(events: Vec<Value>) -> Journal {
 fn ships(commander: &Commander, view: OwnedShipsView, position: Position) -> Value {
 	let query = OwnedShipsQuery {
 		view,
+		limit: Some(OwnedShipsQuery::MAX_ROWS),
 		..Default::default()
 	};
 	crate::owned_ships::view(commander.ships(), &query, position).unwrap()
@@ -68,8 +70,15 @@ fn missions(commander: &Commander, view: MissionsView, position: Position) -> Va
 	crate::missions::view(commander.missions(), &query, now(), position).unwrap()
 }
 
+/// The files that the game keeps beside the journal.
+#[derive(Default)]
+struct Holds {
+	cargo: Option<Value>,
+	locker: Option<Value>,
+}
+
 /// Every read of the page, by its name in `commanderPaths`.
-fn reads(journal: &Journal) -> Map<String, Value> {
+fn reads(journal: &Journal, holds: &Holds) -> Map<String, Value> {
 	let commander = journal.commander();
 	let through = journal.processed_through();
 	let at = Position::at(through, through, false);
@@ -82,9 +91,24 @@ fn reads(journal: &Journal) -> Map<String, Value> {
 	};
 	let unsold =
 		crate::unsold_data::view(commander.unsold_data(), &UnsoldDataQuery::default(), at).unwrap();
+	let wealth = WealthQuery {
+		limit: Some(WealthQuery::MAX_ROWS),
+		..Default::default()
+	};
+	let factions = FactionReputationQuery {
+		limit: Some(FactionReputationQuery::MAX_ROWS),
+		..Default::default()
+	};
+	let (cargo, ship_locker) =
+		crate::companion::hold_views(holds.cargo.as_ref(), holds.locker.as_ref());
 	let reads = json!({
 		"profile": crate::commander_profile::view(commander.profile(), at),
+		"wealth": crate::wealth::view(commander.profile(), &wealth, at).unwrap(),
 		"ranks": crate::ranks::view(commander.ranks(), at),
+		"factions": crate::faction_reputation::view(commander.faction_reputation(), &factions, at).unwrap(),
+		"engineers": crate::engineers::view(commander.engineers(), at),
+		"cargo": cargo,
+		"shipLocker": ship_locker,
 		"ships": ships(commander, OwnedShipsView::Ships, at),
 		"fittedModules": ships(commander, OwnedShipsView::Modules, at),
 		"storedModules": ships(commander, OwnedShipsView::StoredModules, at),
@@ -116,12 +140,40 @@ fn at_home(mut event: Value) -> Value {
 
 /// A commander with something in every read.
 fn rich() -> Vec<Value> {
-	[game_start(), at_the_station(), exploring()].concat()
+	[last_session(), game_start(), at_the_station(), exploring()].concat()
+}
+
+/// An earlier game start, for the history of the balance.
+fn last_session() -> Vec<Value> {
+	vec![
+		json!({"event":"LoadGame", "Commander":"Example Pilot", "FID":"F0000000", "Credits":101_000_000, "Loan":0, "GameMode":"Open"}),
+		json!({"event":"Statistics", "Bank_Account":{"Current_Wealth":930_000_000}}),
+	]
+}
+
+fn rich_holds() -> Holds {
+	Holds {
+		cargo: Some(
+			json!({"timestamp":"2026-01-02T08:30:00Z", "event":"Cargo", "Vessel":"Ship", "Count":21, "Inventory":[
+			{"Name":"beer", "Count":16, "Stolen":0, "MissionID":9002},
+			{"Name":"gold", "Count":5, "Stolen":2}]}),
+		),
+		locker: Some(
+			json!({"timestamp":"2026-01-02T08:01:00Z", "event":"ShipLocker",
+			"Items":[{"Name":"largecapacitypowerregulator", "Name_Localised":"Power Regulator", "OwnerID":0, "Count":3}],
+			"Components":[{"Name":"graphene", "OwnerID":0, "Count":11}],
+			"Consumables":[{"Name":"healthpack", "Name_Localised":"Medkit", "OwnerID":0, "Count":40}],
+			"Data":[]}),
+		),
+	}
 }
 
 /// What the game writes when it starts, and the lists at a station.
 fn game_start() -> Vec<Value> {
 	let modules = json!([
+		{"Slot":"Armour", "Item":"python_armour_grade1", "On":true, "Priority":1, "Health":1.0},
+		{"Slot":"Slot01_Size6", "Item":"int_cargorack_size5_class1", "On":true, "Priority":1, "Health":1.0, "Value":111_566},
+		{"Slot":"TinyHardpoint1", "Item":"synthetic_unlisted_booster", "On":true, "Priority":0, "Health":1.0},
 		{"Slot":"PowerPlant", "Item":"int_powerplant_size6_class5", "On":true, "Priority":1, "Health":1.0, "Value":13_000_000,
 			"Engineering":{"Engineer":"Sample Engineer", "EngineerID":1, "BlueprintID":2, "BlueprintName":"PowerPlant_Boosted",
 				"Level":3, "Quality":0.75, "ExperimentalEffect":"special_powerplant_highcharge", "ExperimentalEffect_Localised":"Monstered"}},
@@ -141,6 +193,10 @@ fn game_start() -> Vec<Value> {
 		json!({"event":"Rank", "Combat":3, "Trade":8, "Explore":6, "Soldier":0, "Exobiologist":2, "Empire":4, "Federation":0, "CQC":0}),
 		json!({"event":"Progress", "Combat":42, "Trade":100, "Explore":7, "Soldier":0, "Exobiologist":65, "Empire":12, "Federation":0, "CQC":0}),
 		json!({"event":"Reputation", "Empire":38.5, "Federation":-12.25, "Independent":0.0, "Alliance":91.0}),
+		json!({"event":"EngineerProgress", "Engineers":[
+			{"Engineer":"Sample Engineer", "EngineerID":1, "Progress":"Unlocked", "Rank":4, "RankProgress":35},
+			{"Engineer":"Trial Tuner", "EngineerID":2, "Progress":"Invited"},
+			{"Engineer":"Distant Expert", "EngineerID":3, "Progress":"Known"}]}),
 		json!({"event":"LoadGame", "Commander":"Example Pilot", "FID":"F0000000", "Ship":"python", "ShipID":7,
 			"Credits":123_456_789, "Loan":0, "GameMode":"Open"}),
 		json!({"event":"Statistics",
@@ -157,9 +213,17 @@ fn game_start() -> Vec<Value> {
 				"Time_Played":1_814_400, "Planet_Footfalls":61, "First_Footfalls":14},
 			"Exobiology":{"Organic_Genus_Encountered":9, "Organic_Species_Encountered":22, "Organic_Variant_Encountered":31,
 				"Organic_Data":60, "Organic_Data_Profits":150_000_000, "First_Logged":12, "First_Logged_Profits":88_000_000,
-				"Organic_Systems":19, "Organic_Planets":27}}),
+				"Organic_Systems":19, "Organic_Planets":27},
+			"Smuggling":{"Black_Markets_Traded_With":4, "Black_Markets_Profits":800_000, "Resources_Smuggled":120},
+			"Crime":{"Notoriety":0, "Bounties_Received":7, "Total_Bounties":41_000},
+			"Passengers":{"Passengers_Missions_Accepted":52, "Passengers_Missions_Delivered":310},
+			"Search_And_Rescue":{"SearchRescue_Traded":18, "SearchRescue_Profit":240_000, "SearchRescue_Count":9},
+			"Crafting":{"Count_Of_Used_Engineers":6, "Recipes_Generated":480, "Recipes_Generated_Rank_5":150},
+			"Material_Trader_Stats":{"Trades_Completed":33, "Materials_Traded":2700}}),
 		at_home(
-			json!({"event":"Location", "Docked":true, "Taxi":false, "Multicrew":false, "StarPos":[10.5, -4.25, 33.0]}),
+			json!({"event":"Location", "Docked":true, "Taxi":false, "Multicrew":false, "StarPos":[10.5, -4.25, 33.0],
+				"Factions":[{"Name":"Example Cooperative", "MyReputation":74.25}, {"Name":"Synthetic Raiders", "MyReputation":-41.0},
+					{"Name":"Fixture Travel", "MyReputation":0.0}]}),
 		),
 		json!({"event":"Powerplay", "Power":"Example Power", "Rank":14, "Merits":20_500, "TimePledged":3_456_000}),
 		json!({"event":"Missions", "Active":[
@@ -288,9 +352,15 @@ fn opening(name: &str) -> String {
 #[test]
 fn the_dashboard_fixtures_are_what_the_reads_answer() {
 	let commanders = [
-		("richCommander", reads(&journal(rich()))),
-		("sparseCommander", reads(&journal(sparse()))),
-		("emptyCommander", reads(&journal(Vec::new()))),
+		("richCommander", reads(&journal(rich()), &rich_holds())),
+		(
+			"sparseCommander",
+			reads(&journal(sparse()), &Holds::default()),
+		),
+		(
+			"emptyCommander",
+			reads(&journal(Vec::new()), &Holds::default()),
+		),
 	];
 	if std::env::var_os("EDDINGTON_WRITE_DOCS").is_some() {
 		let mut file = HEAD.to_owned();

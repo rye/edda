@@ -5,6 +5,7 @@
 //! choice. A rule for who may read which commander belongs in this module.
 use crate::{
 	App, Credential, Credentials,
+	companion::Companion,
 	dashboard::Dashboard,
 	failure::{Failure, FailureKind, fail},
 	footfall,
@@ -53,8 +54,8 @@ pub(crate) struct Entry {
 	pub(crate) paired: Option<HeaderValue>,
 	/// `None` if its data could not be opened. The others still work.
 	pub(crate) app: Option<App>,
-	/// Its companion file routes.
-	pub(crate) files: Router,
+	/// Its companion files. `None` without `app`.
+	pub(crate) companion: Option<Companion>,
 	/// What only its announcement streams follow.
 	pub(crate) voice: footfall::Sources,
 }
@@ -69,7 +70,7 @@ impl From<App> for Entry {
 			collector: app.collector_id.to_string(),
 			paired: None,
 			app: Some(app),
-			files: Router::new(),
+			companion: None,
 			voice: footfall::Sources::new(None),
 		}
 	}
@@ -365,11 +366,14 @@ pub(crate) fn routes(
 	pairing: Option<Pairing>,
 ) -> Router {
 	let api = Routes::new(commanders.clone(), |entry, app| {
-		private_router(app).merge(entry.files.clone())
+		let companion = entry.companion.as_ref();
+		private_router(app).merge(companion.map_or_else(Router::new, |own| own.routes.clone()))
 	});
 	let reader = dashboard.reader;
-	let signed_in = Routes::new(commanders.with_reader(reader), move |_, app| {
+	let signed_in = Routes::new(commanders.with_reader(reader), move |entry, app| {
+		let companion = entry.companion.as_ref();
 		Dashboard::private_router(reader, app)
+			.merge(companion.map_or_else(Router::new, |own| own.dashboard(reader)))
 	});
 	let signed_in = dashboard.protect(
 		Router::new().fallback(async move |request: Request| signed_in.read(request).await),

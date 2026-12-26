@@ -207,7 +207,7 @@ header .trust { font-size: inherit; }
 .journalTools { display: grid; grid-template-columns: minmax(0, 30rem) minmax(0, 15rem) auto; gap: 1rem; align-items: start; }
 .journalTools > div:last-child { display: flex; gap: .4rem; margin-top: 1.9rem; }
 .journalTools button { min-height: 3rem; }
-.journal :global(.event-list) button { min-height: 2.75rem; }
+.journal [aria-pressed] { min-height: 2.75rem; }
 .event { display: flex !important; justify-content: space-between; align-items: baseline; gap: 1rem; color: var(--text) !important; }
 .event strong { font-weight: 600; }
 .event time { color: var(--muted); font-size: var(--text-small); }

@@ -431,7 +431,8 @@ export interface Credentials {
 	commander?: string;
 	/** Different for everything that a refusal or another commander makes stale. */
 	revision: Revision;
-	onRefused?: () => void;
+	/** The page gives way to the sign-in or a notice. `note` is what the person still has to know. */
+	onRefused?: (note?: string) => void;
 	/** False for a signed-in user who is not an administrator. */
 	canMaintain?: boolean;
 }

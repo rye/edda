@@ -303,7 +303,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 			if (scenario === "keyboard") {
 				render();
 				expect(caption()).toBe(full);
-				expect(mount.textContent).toContain("Age data unavailable");
+				expect(mount.textContent).toContain("This snapshot has no ages.");
 				expect(get<HTMLSelectElement>("label:has(option[value='0']) select").disabled).toBe(true);
 				expect(get<HTMLSelectElement>("label:has(option[value=newer]) select").disabled).toBe(true);
 				expect(mount.querySelectorAll("canvas")).toHaveLength(1);
@@ -342,7 +342,7 @@ async function verifyMap(scenario: "keyboard" | "pointer" | "colors" | "shared" 
 				key("0");
 				expect(caption()).toBe(full);
 				key("+");
-				act(() => get<HTMLButtonElement>(".density button").click());
+				act(() => ([...mount.querySelectorAll("button")].find(button => button.textContent === "Reset view") as HTMLButtonElement).click());
 				expect(caption()).toBe(full);
 				key("+");
 				change(".density select", "galaxy");

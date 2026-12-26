@@ -52,7 +52,7 @@ export function Density({ data, colors, setColors }: { data?: CoverageData } & C
 	const grid = data?.[`${layout}_grid`] ? layout : data?.detail_grid ? "detail" : "galaxy";
 	const map = data?.[`${grid}_grid`];
 	return <figure className="density">
-		<figcaption>System density <span>X/Z plane</span></figcaption>
+		<figcaption>Where the systems are <span>seen from above</span></figcaption>
 		<div className="controls">
 			<label>Grid <select value={grid} onChange={event => setLayout(event.target.value === "detail" ? "detail" : "galaxy")}>
 				<option value="detail" disabled={!data?.detail_grid}>Detail grid</option>
@@ -62,7 +62,8 @@ export function Density({ data, colors, setColors }: { data?: CoverageData } & C
 				<option value="all">All systems</option><option value="populated">Populated</option>
 			</select></label>
 		</div>
-		{data && <>
+		{data && <details>
+			<summary>Choose by age</summary>
 			<div className="controls">
 				<label>Last observed <select value={edge} disabled={!ageAvailable} onChange={event => setEdge(Number(event.target.value))}>
 					<option value={0}>Any</option>
@@ -73,8 +74,8 @@ export function Density({ data, colors, setColors }: { data?: CoverageData } & C
 					<option value="older">Older than</option><option value="newer">Newer than</option>
 				</select></label>
 			</div>
-			{!ageAvailable && <p className="caption">Age data unavailable</p>}
-		</>}
+			{!ageAvailable && <p className="caption">This snapshot has no ages.</p>}
+		</details>}
 		{map ? <DensityMaps key={grid} fine={Number(data?.schema) === 3} map={map} scheme={scheme} landmarks={data?.landmarks ?? noLandmarks} ageReference={data?.age_reference}
 			filter={ageAvailable ? filter : undefined} populated={populated} colors={colors} setColors={setColors} /> :
 			<div className="map-frame"><p className="empty">No density grid</p></div>}
@@ -292,11 +293,12 @@ function DensityMap({ baseMap, map, landmarks, populated, interaction, filtered,
 
 function DensityOptions({ colors, setColors, reset, scale }: ColorProps & { reset: () => void; scale: DensityScale }) {
 	return <>
+		<details>
+			<summary>Change the colors</summary>
 		<div className="controls">
 			<label>Scale <select value={colors.scale} onChange={event => setColors({ ...colors, scale: event.target.value as Scale })}>
 				<option value="log">Log</option><option value="sqrt">Square root</option><option value="linear">Linear</option>
 			</select></label>
-			<button type="button" onClick={reset}>Reset view</button>
 		</div>
 		<form className="controls density-clips" onSubmit={event => {
 			event.preventDefault();
@@ -313,8 +315,9 @@ function DensityOptions({ colors, setColors, reset, scale }: ColorProps & { rese
 				placeholder="Auto" defaultValue={colors.high ?? ""} onInput={event => clearClipValidity(event.currentTarget.form)} /></label>
 			<button type="submit">Apply clips</button>
 		</form>
+		</details>
 		<div className="density-colorbar">
-			<p className="readout">Systems per cell</p>
+			<p className="readout">Systems per cell <button type="button" onClick={reset}>Reset view</button></p>
 			<div aria-hidden="true" className="density-ramp" style={{ background: `linear-gradient(to right, ${rampStops.join(", ")})` }} />
 			<div className="density-ticks">{scale.ticks.map((tick, index) => <span key={tick}
 				style={{ left: `${100 * scale.position(tick)}%`, transform: index === 0 ? undefined :

@@ -253,9 +253,9 @@ test("the journal counts everything it got, and leaves what programs need to adm
 	const page = await open("?tab=travel&view=live");
 	await act(async () => { for (let index = 0; index < 304; index++) page.send({ kind: "FuelScoop", payload: { event: "FuelScoop", timestamp: "2026-01-02T08:59:00Z", Scooped: index }, id: "event-id-7", sequence: 7, observed_at: "2026-01-02T08:59:00Z" }); await Bun.sleep(50); });
 	expect(page.text()).toContain("304 events since you opened Eddington, 300 of them in the list");
-	await page.click(page.all(".event-list button")[0]);
-	const detail = () => page.mount.querySelector(".event-detail")!;
-	expect(detail().querySelector("h2")!.textContent).toBe("Scooped fuel");
+	await page.click(page.all("[aria-label='Event list'] button")[0]);
+	const detail = () => page.mount.querySelector("[data-event-detail]")!;
+	expect(detail().querySelector("h3")!.textContent).toBe("Scooped fuel");
 	expect(detail().querySelector("details summary")!.textContent).toBe("Details");
 	const plain = detail().cloneNode(true) as Element;
 	plain.querySelector("details")!.remove();
@@ -388,7 +388,7 @@ test("the live journal shows the player's events, with a filter, a pause, detail
 	expect(page.text()).toContain("What you do in the game shows up here, as it happens.");
 	await page.write("FSDJump", { StarSystem: "Fixture Reach" });
 	await page.write("Docked", { StationName: "Sample Port" });
-	const rows = () => page.all(".event-list button strong").map(({ textContent }) => textContent);
+	const rows = () => page.all("[aria-label='Event list'] button strong").map(({ textContent }) => textContent);
 	expect(rows()).toEqual(["Docked at Sample Port", "Jumped to Fixture Reach"]);
 
 	const input = page.mount.querySelector('main input[type="search"]')!;
@@ -397,13 +397,13 @@ test("the live journal shows the player's events, with a filter, a pause, detail
 	expect(page.text()).toContain("1 of the 2 events in the list");
 	await page.type(input, "");
 
-	const row = page.find(".event-list button", "Docked");
+	const row = page.find("[aria-label='Event list'] button", "Docked");
 	await page.click(row);
-	expect(document.activeElement?.tagName).toBe("H2");
+	expect(document.activeElement?.tagName).toBe("H3");
 	// What comes in while someone reads does not take the focus or the details away.
 	await page.write("FuelScoop");
-	expect(document.activeElement?.tagName).toBe("H2");
-	expect(page.mount.querySelector(".event-detail")!.textContent).toContain("Sample Port");
+	expect(document.activeElement?.tagName).toBe("H3");
+	expect(page.mount.querySelector("[data-event-detail]")!.textContent).toContain("Sample Port");
 	await page.click(page.find("button", "Copy JSON"));
 	expect(page.copied).toEqual([JSON.stringify({ StationName: "Sample Port" }, null, 2)]);
 	await page.click(page.find("button", "Back to selected event"));

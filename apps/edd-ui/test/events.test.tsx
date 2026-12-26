@@ -69,10 +69,10 @@ for (const trusted of [true, false]) {
 				await act(async () => { await Bun.sleep(10); });
 			}
 			expect(mount.textContent).toContain("FixtureJump");
-			expect(mount.textContent).toContain("9007199254740993");
 			expect(mount.textContent).toContain("Speech unavailable in this browser");
 			expect([...mount.querySelectorAll("button")].find(button => button.textContent === "Test voice")?.disabled).toBe(true);
-			await act(async () => mount.querySelector<HTMLButtonElement>(".event-list button")!.click());
+			await act(async () => mount.querySelector<HTMLButtonElement>('[aria-label="Event list"] button')!.click());
+			expect(mount.querySelector("[data-event-detail]")?.textContent).toContain("9007199254740993");
 			await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Copy JSON")!.click());
 			expect(JSON.parse(copied)).toMatchObject({ Count: 3, ID: "9007199254740993" });
 			const header = mount.querySelector("header");
@@ -115,13 +115,13 @@ for (const trusted of [true, false]) {
 						if (connections > 1) throw new Error("Collector retried without backoff");
 					}
 				});
-				expect(mount.textContent).toContain("Reconnecting in 1s · live events are not replayed");
-				for (let attempt = 0; attempt < 200 && !mount.textContent?.includes("Collector feed lagged"); attempt++) {
+				expect(mount.textContent).toContain("Reconnecting in 1s. What happens until then is not shown here.");
+				for (let attempt = 0; attempt < 200 && !mount.textContent?.includes("Events came faster than this browser could take them"); attempt++) {
 					await act(async () => { await Bun.sleep(10); });
 				}
 				expect(connections).toBe(2);
-				expect(mount.textContent).toContain("Collector stream reconnected at a new live watermark. Offline activity is not replayed.");
-				expect(mount.textContent).toContain("Collector feed lagged.");
+				expect(mount.textContent).toContain("The connection was lost and is back. What happened in between is not shown here.");
+				expect(mount.textContent).toContain("Events came faster than this browser could take them");
 			}
 		} finally {
 			await act(async () => root.unmount());

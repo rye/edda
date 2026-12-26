@@ -4,11 +4,11 @@ import { useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import shell from "../src/next/shell.module.css";
 import {
-	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Chips, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu, MenuItem, Meter,
-	Notice, Panel, Planet, Rank, Ring, Scale, ShipArt, Slot, Slots, Star, Stat, StatStrip, SystemArt, SystemName, Table, Tabs, Tile, careers, materialGrades, materialKinds, planetLooks, starColors, useTab,
+	Ago, Badge, Banner, Button, ButtonLink, Chip, ChipLink, Choice, Chips, CopyButton, Empty, ErrorNotice, Facts, Field, FillBox, Grid, Has, Hero, Icon, Loading, MaterialGrade, MaterialKind, Medal, Menu, MenuItem, Meter,
+	Notice, Panel, Planet, Rank, Ring, Scale, ShipArt, Slot, Slots, Star, Stat, StatStrip, SystemArt, SystemName, Table, Tabs, Tile, careers, materialGrades, materialKinds, planetLooks, starColors, useTab, Verdict,
 	type Career, type Column, type Grade, type IconName, type Kind, type PlanetKind, type StarClass, type Tab,
 } from "../src/next/ui";
-import { LineChart, type Series } from "../src/next/ui/chart";
+import { LineChart, toggled, type Series } from "../src/next/ui/chart";
 import { lucide } from "../src/next/ui/icons/lucide";
 import { shipName, shipSymbols } from "../src/next/names/ships";
 
@@ -55,6 +55,7 @@ const Row = ({ children, min = "6rem", align = "end" }: { children: ReactNode; m
 const pilots = ["Harmless", "Mostly harmless", "Novice", "Competent", "Expert", "Master", "Dangerous", "Deadly", "Elite", "Elite I", "Elite II", "Elite III", "Elite IV", "Elite V"];
 
 function Components() {
+	const [choices, setChoices] = useState<ReadonlySet<string>>(new Set(["small"]));
 	const [side, setSide] = useState("sell");
 	const part = useTab(parts), section = useTab(sections, "section");
 	return <main className={shell.main}>
@@ -101,6 +102,12 @@ function Components() {
 			]}</Slots></Panel>
 			<Panel look="blue" title="Shield"><Facts facts={[["Strength", "640 MJ"], ["Recharge", "4 min 5 s"], ["Recovery", null]]} /></Panel>
 		</Grid>
+		<Verdict tone="ok" title="Every sample is stored" note="The answer that a page gives first. At most one on a page." />
+		<Panel title="Choices" note="More than one can be on."><Grid min="14rem">
+			<Choice label="Small" checked={choices.has("small")} onChange={() => setChoices(toggled(choices, "small"))}>12 samples</Choice>
+			<Choice label="Large" checked={choices.has("large")} onChange={() => setChoices(toggled(choices, "large"))}>900 samples</Choice>
+			<Choice label="Everything" checked={false} disabled onChange={() => {}}>Stored already</Choice>
+		</Grid></Panel>
 		<Panel title="Services"><div style={{ display: "flex", flexWrap: "wrap", gap: ".5rem" }}><Has icon="store">Market</Has><Has icon="wrench">Outfitting</Has><Has icon="ship" off>Shipyard</Has><Has icon="dna">Vista Genomics</Has><Has off>Black market</Has></div></Panel>
 		<Panel title="Medals"><Row min="9rem" align="start">
 			<Medal icon="telescope" name="Cartographer" tier={3} count="380 of 1,000 systems" progress={.38} /><Medal icon="dna" name="Botanist" tier={1} count="43 of 100 species" progress={.43} />

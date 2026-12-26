@@ -19,6 +19,22 @@ pub(super) fn router(app: App) -> Router {
 			"/v1/dashboard/commander/unsold-data",
 			get(routes::dashboard_unsold_totals),
 		)
+		.route(
+			"/v1/dashboard/commander/profile",
+			get(routes::commander_profile),
+		)
+		.route("/v1/dashboard/commander/ranks", get(routes::ranks))
+		.route("/v1/dashboard/commander/ships", get(routes::owned_ships))
+		.route("/v1/dashboard/commander/missions", get(routes::missions))
+		.route(
+			"/v1/dashboard/commander/community-goals",
+			get(routes::community_goals),
+		)
+		.route("/v1/dashboard/commander/powerplay", get(routes::powerplay))
+		.route(
+			"/v1/dashboard/commander/system-survey",
+			get(routes::system_survey),
+		)
 		.with_state(app)
 }
 

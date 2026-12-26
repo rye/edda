@@ -168,3 +168,33 @@ fn a_time_in_the_future_never_wins() {
 	let report = read(odd.to_string().as_bytes()).unwrap();
 	assert_eq!(report.observed_at, EARLIEST);
 }
+
+#[test]
+fn a_mean_anomaly_moves_to_the_time_of_the_scan() {
+	let anomaly = |fields: Value| {
+		let report = system(json!([planet(fields)]), json!([]));
+		report.bodies[&2]
+			.scan
+			.clone()
+			.unwrap()
+			.orbit
+			.mean_anomaly_deg
+	};
+	let known = |at: &str, period: Option<f64>| json!({"meanAnomaly": 350.0, "orbitalPeriod": period, "timestamps": {"meanAnomaly": at}});
+	// The scan is from 03:04:05 on January 2.
+	let day_before = "2026-01-01T03:04:05Z";
+	assert_eq!(anomaly(json!({"meanAnomaly": 350.0})), Some(350.0));
+	assert_eq!(anomaly(known("2026-01-02T03:04:05Z", None)), Some(350.0));
+	// A quarter of an orbit in a day, and four orbits and a half.
+	assert_eq!(anomaly(known(day_before, Some(4.0))), Some(80.0));
+	assert_eq!(anomaly(known(day_before, Some(1.0 / 4.5))), Some(170.0));
+	// A negative period runs the other way.
+	assert_eq!(anomaly(known(day_before, Some(-4.0))), Some(260.0));
+	assert_eq!(
+		anomaly(known("2026-01-03T03:04:05Z", Some(4.0))),
+		Some(260.0)
+	);
+	assert_eq!(anomaly(known(day_before, None)), None);
+	assert_eq!(anomaly(known(day_before, Some(0.0))), None);
+	assert_eq!(anomaly(json!({"orbitalPeriod": 4.0})), None);
+}

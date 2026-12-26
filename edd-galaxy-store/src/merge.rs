@@ -302,6 +302,13 @@ fn update_bodies() -> String {
 		&[("is_newer", newer("scanned_at", "scan_source"))],
 		|column| match column {
 			"scanned_at" | "signals_at" | "genera_at" => Rule::Greatest,
+			// The body moves, so its place is only worth something together with the
+			// time of the same scan. Everything else about an orbit stays as it is.
+			"mean_anomaly_deg" => Rule::Is(
+				"CASE WHEN s.is_newer THEN s.mean_anomaly_deg
+					WHEN t.scanned_at IS NULL THEN coalesce(t.mean_anomaly_deg, s.mean_anomaly_deg)
+					ELSE t.mean_anomaly_deg END",
+			),
 			_ => Rule::Newer("s.is_newer"),
 		},
 	)

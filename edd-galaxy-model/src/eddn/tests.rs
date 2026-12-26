@@ -243,6 +243,68 @@ fn scans_are_in_the_units_of_the_model() {
 }
 
 #[test]
+fn only_ids_that_fit_an_address_name_a_body() {
+	let about = |id: i16| {
+		[
+			(
+				"journal/1",
+				json!({"event": "Scan", "BodyID": id, "StarType": "K"}),
+			),
+			("scanbarycentre/1", json!({"BodyID": id})),
+			("fssbodysignals/1", json!({"BodyID": id, "Signals": []})),
+			(
+				"journal/1",
+				json!({"event": "SAASignalsFound", "BodyID": id, "Signals": [],
+					"BodyName": "Col 359 Sector IL-V c3-9 1 B Ring"}),
+			),
+			(
+				"scanorganic/1",
+				json!({"BodyID": id, "ScanType": "Log", "Species": "Example"}),
+			),
+		]
+	};
+	// These say something without their body too.
+	let site = |id: i16| {
+		let report = system("approachsettlement/1", json!({"BodyID": id, "MarketID": 5}));
+		report.stations[0].body_id
+	};
+	let sighting = |id: i16| {
+		let report = system(
+			"codexentry/1",
+			json!({"System": "Col 359 Sector IL-V c3-9", "BodyID": id, "EntryID": 5}),
+		);
+		report.codex[0].body_id
+	};
+	let parent = |id: i16| {
+		let mut report = system(
+			"journal/1",
+			json!({"event": "Scan", "BodyID": 2, "PlanetClass": "Rocky body",
+				"Parents": [{"Planet": 1}, {"Null": id}]}),
+		);
+		let body = report.bodies.remove(&2).unwrap();
+		(body.parent, report.bodies.into_keys().collect::<Vec<_>>())
+	};
+	for id in [0, 511] {
+		for (schema, fields) in about(id) {
+			system(schema, fields);
+		}
+		assert_eq!((site(id), sighting(id)), (Some(id), Some(id)));
+		assert_eq!(parent(id).0, Some(1));
+	}
+	for id in [-5, 512, 1500] {
+		for (schema, fields) in about(id) {
+			let error = message(schema, fields).unwrap_err();
+			assert!(
+				format!("{error:#}").contains("no body can have the ID"),
+				"{schema}"
+			);
+		}
+		assert_eq!((site(id), sighting(id)), (None, None));
+		assert_eq!(parent(id), (None, vec![]));
+	}
+}
+
+#[test]
 fn signals_of_a_ring_belong_to_the_body_around() {
 	let report = system(
 		"journal/1",

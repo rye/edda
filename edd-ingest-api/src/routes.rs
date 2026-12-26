@@ -100,19 +100,13 @@ pub(crate) async fn dashboard_unsold_totals(
 		limit: Some(1),
 		..Default::default()
 	};
-	let mut view = app.unsold_data(query).await?;
-	if let Some(view) = view.as_object_mut() {
-		view.remove("page");
-		if let Some(Value::Object(limits)) = view.get_mut("limits") {
-			limits.remove("page_rows");
-		}
-	}
+	let view = crate::unsold_data::without_page(app.unsold_data(query).await?);
 	Ok((
 		[(axum::http::header::CACHE_CONTROL, "no-store")],
 		Json(view),
 	))
 }
-async fn owned_ships(
+pub(crate) async fn owned_ships(
 	State(app): State<App>,
 	headers: HeaderMap,
 	query: std::result::Result<Query<edd_domain::query::OwnedShipsQuery>, QueryRejection>,
@@ -127,7 +121,7 @@ async fn owned_ships(
 		Json(app.owned_ships(query).await?),
 	))
 }
-async fn missions(
+pub(crate) async fn missions(
 	State(app): State<App>,
 	headers: HeaderMap,
 	query: std::result::Result<Query<edd_domain::query::MissionsQuery>, QueryRejection>,
@@ -143,7 +137,27 @@ async fn missions(
 	))
 }
 /// The whole answer is small, so a query is refused.
-async fn ranks(
+pub(crate) async fn commander_profile(
+	State(app): State<App>,
+	headers: HeaderMap,
+	RawQuery(query): RawQuery,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	if query.is_some() {
+		return Err(error(
+			StatusCode::BAD_REQUEST,
+			"invalid_commander_profile_query",
+		));
+	}
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(app.commander_profile().await?),
+	))
+}
+/// The whole answer is small, so a query is refused.
+pub(crate) async fn ranks(
 	State(app): State<App>,
 	headers: HeaderMap,
 	RawQuery(query): RawQuery,
@@ -160,7 +174,7 @@ async fn ranks(
 	))
 }
 /// The whole answer is bounded, so a query is refused.
-async fn community_goals(
+pub(crate) async fn community_goals(
 	State(app): State<App>,
 	headers: HeaderMap,
 	RawQuery(query): RawQuery,
@@ -180,7 +194,7 @@ async fn community_goals(
 	))
 }
 /// The whole answer is bounded, so a query is refused.
-async fn powerplay(
+pub(crate) async fn powerplay(
 	State(app): State<App>,
 	headers: HeaderMap,
 	RawQuery(query): RawQuery,
@@ -197,7 +211,7 @@ async fn powerplay(
 	))
 }
 /// The current system only, so a query is refused.
-async fn system_survey(
+pub(crate) async fn system_survey(
 	State(app): State<App>,
 	headers: HeaderMap,
 	RawQuery(query): RawQuery,
@@ -435,6 +449,7 @@ pub(crate) fn private_router(app: App) -> Router {
 		.route("/v1/commander/ships", get(owned_ships))
 		.route("/v1/commander/missions", get(missions))
 		.route("/v1/commander/system-survey", get(system_survey))
+		.route("/v1/commander/profile", get(commander_profile))
 		.route("/v1/commander/ranks", get(ranks))
 		.route("/v1/commander/community-goals", get(community_goals))
 		.route("/v1/commander/powerplay", get(powerplay))

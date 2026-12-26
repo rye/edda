@@ -1,12 +1,14 @@
-//! Manual requests for a daily or weekly dump, taken between scheduled passes.
+//! Manual requests for a daily, weekly or monthly dump. They wait in the database and are
+//! taken one after another between scheduled passes.
 //!
 //! They are optional. Nothing that goes wrong with them may end the schedule or replace
 //! what the last scheduled pass reported. Only a lost lease ends maintenance.
 use super::{
 	Ended, RETRY,
+	cycle::ALREADY_IMPORTED,
 	database::{self, Connection, Fence, Fenced, Lost, maintenance as stored},
 };
-use crate::{interrupt::is_clean_import_stop, spansh_chain};
+use crate::{database::Cause, download::NoRoom, interrupt::is_clean_import_stop, spansh_chain};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -20,14 +22,89 @@ fn lease_lost(error: &anyhow::Error) -> bool {
 	error.is::<Fenced>() || error.is::<Lost>()
 }
 
+/// Why a request failed. The dashboard shows the code, so it says nothing about this
+/// computer. The worker's log has the whole error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reason {
+	NoBaseline,
+	/// The import of a pinned month has to end first.
+	MonthPending,
+	Gap,
+	CheckFailed,
+	DownloadFailed,
+	NoSpace,
+	ImportFailed,
+}
+
+impl Reason {
+	pub(super) fn code(self) -> &'static str {
+		match self {
+			Self::NoBaseline => "no_baseline",
+			Self::MonthPending => "month_pending",
+			Self::Gap => "gap",
+			Self::CheckFailed => "check_failed",
+			Self::DownloadFailed => "download_failed",
+			Self::NoSpace => "no_space",
+			Self::ImportFailed => "import_failed",
+		}
+	}
+
+	fn of(error: &anyhow::Error) -> Self {
+		let no_space = |cause: &(dyn std::error::Error + 'static)| {
+			cause.is::<NoRoom>() || cause.to_string().starts_with("RESOURCE STOP:")
+		};
+		if error.chain().any(no_space) || Cause::of(error) == Some(Cause::OutOfResources) {
+			return Self::NoSpace;
+		}
+		error.downcast_ref().copied().unwrap_or(Self::ImportFailed)
+	}
+}
+
+impl std::fmt::Display for Reason {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(match self {
+			Self::NoBaseline => "a requested dump needs dumps before it that are imported",
+			Self::MonthPending => "a pinned month import has to end first",
+			Self::Gap => "the requested dump would leave a gap in the coverage",
+			Self::CheckFailed => "the site could not be asked for its latest dump",
+			Self::DownloadFailed => "the dump could not be downloaded",
+			Self::NoSpace => "there is too little space",
+			Self::ImportFailed => "the dump could not be imported",
+		})
+	}
+}
+
+impl std::error::Error for Reason {}
+
+/// How a request ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Outcome {
+	pub(super) name: &'static str,
+	/// Only for a failed one.
+	pub(super) reason: Option<Reason>,
+}
+
+impl Outcome {
+	/// The log is the only place that has the whole error for good.
+	pub(super) fn log(self, tier: &str, error: Option<&anyhow::Error>) {
+		if let Some(error) = error {
+			eprintln!(
+				"The manual Spansh {tier} request ended as {}: {error:#}",
+				self.name
+			);
+		}
+	}
+}
+
 /// The request table, as the holder of the lease uses it.
 pub(super) trait Table {
 	/// Whether the table is there and this login may use it.
 	async fn available(&mut self) -> Result<bool>;
-	/// Ends the requests that a former holder left running.
+	/// Puts the request that a former holder left running back into the queue, or ends it
+	/// if that has happened too often.
 	async fn interrupt(&mut self) -> Result<()>;
 	async fn take(&mut self) -> Result<Option<String>>;
-	async fn finish(&mut self, tier: &str, outcome: &str) -> Result<()>;
+	async fn finish(&mut self, tier: &str, outcome: Outcome) -> Result<()>;
 	/// Forget a connection that an abandoned statement may still use.
 	fn disconnect(&mut self);
 }
@@ -72,9 +149,10 @@ impl Table for Stored<'_> {
 		stored::take_request(self.db().await?, fence).await
 	}
 
-	async fn finish(&mut self, tier: &str, outcome: &str) -> Result<()> {
+	async fn finish(&mut self, tier: &str, outcome: Outcome) -> Result<()> {
 		let fence = self.fence;
-		stored::finish_request(self.db().await?, fence, tier, outcome).await
+		let reason = outcome.reason.map(Reason::code);
+		stored::finish_request(self.db().await?, fence, tier, outcome.name, reason).await
 	}
 
 	fn disconnect(&mut self) {
@@ -97,7 +175,7 @@ pub(super) struct Requests<T> {
 	access: Access,
 	/// An outcome that is not in the table yet. It goes there before another request is
 	/// taken, which would mark this one as interrupted.
-	unrecorded: Option<(String, &'static str)>,
+	unrecorded: Option<(String, Outcome)>,
 	failing: bool,
 }
 
@@ -111,7 +189,7 @@ impl<T: Table> Requests<T> {
 		}
 	}
 
-	/// Ends what a former holder left running. Without this, such a request looks alive
+	/// Settles what a former holder left running. Without this, such a request looks alive
 	/// again as soon as the status row names the new lease. The first poll makes up for a
 	/// failure.
 	pub(super) async fn start(&mut self) -> Result<()> {
@@ -141,7 +219,7 @@ impl<T: Table> Requests<T> {
 	}
 
 	/// Records an outcome, now or before the next request is taken.
-	pub(super) async fn finish(&mut self, tier: String, outcome: &'static str) -> Result<()> {
+	pub(super) async fn finish(&mut self, tier: String, outcome: Outcome) -> Result<()> {
 		self.unrecorded = Some((tier, outcome));
 		let recorded = tokio::time::timeout(RETRY, self.record()).await;
 		self.settle(recorded).map(|_| ())
@@ -176,7 +254,7 @@ impl<T: Table> Requests<T> {
 
 	async fn record(&mut self) -> Result<()> {
 		if let Some((tier, outcome)) = &self.unrecorded {
-			self.table.finish(tier, outcome).await?;
+			self.table.finish(tier, *outcome).await?;
 			self.unrecorded = None;
 		}
 		Ok(())
@@ -307,16 +385,15 @@ pub(super) fn with_live(result: Result<()>, live: Result<()>) -> Result<()> {
 	}
 }
 
-pub(super) fn outcome(interrupted: bool, failed: bool, report: &Value) -> &'static str {
-	if interrupted {
-		"interrupted"
-	} else if failed {
-		"failed"
-	} else if report["result"] == "no newer snapshot" {
-		"unchanged"
-	} else {
-		"completed"
-	}
+pub(super) fn outcome(interrupted: bool, error: Option<&anyhow::Error>, report: &Value) -> Outcome {
+	let had_it = report["result"] == ALREADY_IMPORTED || report["merged_elsewhere"] == true;
+	let (name, reason) = match error {
+		_ if interrupted => ("interrupted", None),
+		Some(error) => ("failed", Some(Reason::of(error))),
+		None if had_it => ("unchanged", None),
+		None => ("completed", None),
+	};
+	Outcome { name, reason }
 }
 
 /// The state after a manual pass: what the last scheduled pass reported, with the
@@ -328,7 +405,7 @@ pub(super) fn outcome(interrupted: bool, failed: bool, report: &Value) -> &'stat
 pub(super) fn merge(
 	scheduled: &Value,
 	tier: &str,
-	outcome: &str,
+	outcome: Outcome,
 	mut report: Value,
 	coverage: Value,
 ) -> Value {
@@ -350,7 +427,8 @@ pub(super) fn merge(
 		report.remove("broken_chain");
 		report.remove("spansh_coverage");
 		report.insert("tier".into(), json!(tier));
-		report.insert("outcome".into(), json!(outcome));
+		report.insert("outcome".into(), json!(outcome.name));
+		report.insert("reason".into(), json!(outcome.reason.map(Reason::code)));
 	}
 	state.insert("spansh_coverage".into(), coverage);
 	state.insert("manual_request".into(), report);

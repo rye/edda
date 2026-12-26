@@ -1,9 +1,9 @@
 use crate::{
 	Settings,
 	assets::{self, json, secured, typed},
-	native::Native,
+	native::{EDDN_STATUS, Native},
 	proxy::{Identity, Proxy, is_websocket, unavailable},
-	sessions::{ApiAccounts, Sessions},
+	sessions::{ApiAccounts, Need, Sessions},
 };
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -270,7 +270,13 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response {
 			let Some(upstream) = &app.upstream else {
 				return unavailable();
 			};
-			if let Err(refused) = sessions.check(&app.proxy, upstream, headers).await {
+			// The API decides about its own routes, and about the one answered here.
+			let need = if path == EDDN_STATUS {
+				Need::Maintenance
+			} else {
+				Need::SignedIn
+			};
+			if let Err(refused) = sessions.check(&app.proxy, upstream, headers, need).await {
 				return refused;
 			}
 		} else if let Some(upstream) = &app.upstream

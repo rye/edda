@@ -14,22 +14,32 @@ whether an account may read or change a resource (`edd-accounts/src/permission.r
 
 | Resource | Users | Administrators |
 | --- | --- | --- |
-| Dashboard: every commander, the galaxy and the reports | Read | Read and change |
+| Dashboard: every commander, and the galaxy | Read | Read and change |
 | Their own account: passkeys, sessions and address | Read and change | Read and change |
 | Collectors they approved | Read and change | Read and change |
 | Everyone's collectors | Nothing | Read and change |
 | Everyone's accounts, and their history | Nothing | Read and change |
-| Database maintenance and imports | Nothing | Read and change |
+| Maintenance: imports, coverage, live capture, and the database with its speed | Nothing | Read and change |
 
 ## What a request needs
 
 | Request | Needs |
 | --- | --- |
 | Dashboard pages and their data, event streams included | A signed-in session |
-| `POST /v1/dashboard/maintenance`, and `/v1/account/people` | A session of an administrator |
-| `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session, or the reader token, which the MCP server sends |
+| The reports about the installation, `POST /v1/dashboard/maintenance`, and `/v1/account/people` | A session of an administrator |
+| `/v1/dashboard/eddn`, and `query-performance` and `write-timing` under `/v1/dashboard/galaxy/` | A session of an administrator, or the reader token, which the MCP server sends |
 | `/v1/commander/…`, `/v1/galaxy/search/…` and other tool routes | The reader token, as before |
 | Collector uploads | The collector token, as before, or the credential of a [paired collector](#pair-a-collector) |
+
+The reports about the installation are `/v1/dashboard/database`, `/v1/dashboard/eddn` with
+`capture` below it, and `imports`, `coverage`, `write-timing`, `query-performance` and
+`eddn-status` under `/v1/dashboard/galaxy/`. Anyone else gets 403 with `admin_required`.
+The explorer's tiles are for everyone who is signed in, and so is
+`/v1/dashboard/galaxy/density`. It has only the density map of the coverage report.
+
+The dashboard server answers `eddn-status` itself. It asks the API first, with
+`/v1/account/session/maintenance`. An API from before that address refuses, so the
+status of live capture is missing until the API is updated too.
 
 The reader token no longer opens the dashboard. A dashboard server that was started
 without accounts asks the API whether it has them, and then refuses its dashboard

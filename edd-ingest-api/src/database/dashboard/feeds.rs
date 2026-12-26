@@ -31,35 +31,91 @@ async fn can_request(db: &mut PgConnection) -> Result<bool> {
 #[derive(sqlx::FromRow)]
 struct Worker {
 	alive: bool,
-	/// It is between two scheduled passes and has coverage that a request can extend.
+	/// It takes every request in its turn, however long it is busy before, and also those
+	/// for a month. An earlier version, or a database without migration 0094, lets a request
+	/// expire after 15 minutes.
+	keeps_queue: bool,
+	/// It takes requests, and has coverage that they can add to.
 	ready: bool,
 }
 
 async fn worker(db: &mut PgConnection) -> Result<Worker> {
 	Ok(sqlx::query_as(
-		"SELECT count(*) > 0 AS alive,
-			coalesce(bool_or(s.next_poll > clock_timestamp()
-				AND s.chain_state->'chain'->>'covered_until' IS NOT NULL), false) AS ready
-		FROM edda_galaxy.maintenance_status s
-		JOIN edda_galaxy.maintenance_lease l ON l.holder = s.lease_holder
-		WHERE l.expires_at > clock_timestamp()",
+		"SELECT coalesce(alive, false) AS alive, coalesce(keeps_queue, false) AS keeps_queue,
+			coalesce(alive AND covers AND (keeps_queue OR next_poll > clock_timestamp()), false) AS ready
+		FROM (SELECT) AS one LEFT JOIN (
+			SELECT EXISTS (SELECT FROM edda_galaxy.maintenance_lease l
+					WHERE l.holder = s.lease_holder AND l.expires_at > clock_timestamp()) AS alive,
+				s.chain_state->'queues_requests' = 'true' AND EXISTS (SELECT FROM pg_attribute
+					WHERE attrelid = 'edda_galaxy.spansh_request'::regclass
+						AND attname = 'attempts' AND NOT attisdropped) AS keeps_queue,
+				s.chain_state->'chain'->>'covered_until' IS NOT NULL AS covers, s.next_poll
+			FROM edda_galaxy.maintenance_status s
+		) AS status ON true",
 	)
 	.fetch_one(db)
 	.await?)
 }
 
+/// What became of a request for a dump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Requested {
+	Queued,
+	/// One for the same kind of dump waits or runs.
+	Pending,
+	/// No worker takes it.
+	Unavailable,
+}
+
 impl DashboardDatabase {
-	pub(crate) async fn request_spansh(&self, tier: &str) -> Result<bool> {
+	pub(crate) async fn request_spansh(&self, tier: &str) -> Result<Requested> {
 		let mut db = self.0.acquire().await?;
-		if !can_request(&mut db).await? || !worker(&mut db).await?.ready {
-			return Ok(false);
+		if !can_request(&mut db).await? {
+			return Ok(Requested::Unavailable);
+		}
+		let worker = worker(&mut db).await?;
+		if !worker.ready || (tier == "month" && !worker.keeps_queue) {
+			return Ok(Requested::Unavailable);
+		}
+		if tier == "month" {
+			let permitted: bool = sqlx::query_scalar(
+				"SELECT has_column_privilege('edda_galaxy.spansh_request', 'tier', 'INSERT')",
+			)
+			.fetch_one(&mut *db)
+			.await?;
+			if permitted {
+				// An earlier dashboard reads two rows, so it must not find a third.
+				sqlx::query(
+					"INSERT INTO edda_galaxy.spansh_request (tier) VALUES ('month') ON CONFLICT DO NOTHING",
+				)
+				.execute(&mut *db)
+				.await?;
+			}
 		}
 		let queued = sqlx::query(
 			"UPDATE edda_galaxy.spansh_request SET requested_at = clock_timestamp()
 			WHERE tier=$1 AND outcome IS DISTINCT FROM 'running'
-				AND (requested_at IS NULL OR requested_at <= started_at OR requested_at <= clock_timestamp() - interval '15 minutes')"
-		).bind(tier).execute(&mut *db).await?;
-		Ok(queued.rows_affected() == 1)
+				AND (requested_at IS NULL OR requested_at <= started_at
+					OR (NOT $2 AND requested_at <= clock_timestamp() - interval '15 minutes'))",
+		)
+		.bind(tier)
+		.bind(worker.keeps_queue)
+		.execute(&mut *db)
+		.await?;
+		if queued.rows_affected() == 1 {
+			return Ok(Requested::Queued);
+		}
+		let exists: bool = sqlx::query_scalar(
+			"SELECT EXISTS (SELECT FROM edda_galaxy.spansh_request WHERE tier = $1)",
+		)
+		.bind(tier)
+		.fetch_one(&mut *db)
+		.await?;
+		Ok(if exists {
+			Requested::Pending
+		} else {
+			Requested::Unavailable
+		})
 	}
 
 	pub(crate) async fn feed(&self, feed: Feed) -> Result<Value> {
@@ -115,6 +171,28 @@ async fn begin_snapshot(db: &mut PgConnection) -> Result<Transaction<'_, Postgre
 	Ok(tx)
 }
 
+/// How far the import of a dump is, from its newest sample.
+fn add_progress(dump: &mut Value, scope: &Value, imports: &[Value]) {
+	if dump["progress"]["phase"] != "importing" {
+		return;
+	}
+	let artifact = &dump["latest"]["artifact"];
+	let Some(import) = imports.iter().find(|import| {
+		artifact.is_string() && import["source"] == *artifact && import["scope_hash"] == *scope
+	}) else {
+		return;
+	};
+	for field in [
+		"ordinal",
+		"source_position",
+		"source_total",
+		"eta_seconds",
+		"observed_at",
+	] {
+		dump["progress"][field] = import["latest"][field].clone();
+	}
+}
+
 async fn read_progress(tx: &mut Transaction<'_, Postgres>) -> Result<Value> {
 	let (exists, size): (bool, i64) = sqlx::query_as(
 		"SELECT to_regclass('edda_galaxy.import_progress') IS NOT NULL,
@@ -146,28 +224,27 @@ async fn read_progress(tx: &mut Transaction<'_, Postgres>) -> Result<Value> {
 				.fetch_all(&mut **tx)
 				.await?;
 		value["status"] = json!("available");
-		value["imports"] = json!(imports);
-		if let Some(maintenance) = maintenance {
-			value["maintenance"] = serde_json::from_str(&maintenance)?;
+		if let Some(maintenance) = &maintenance {
+			value["maintenance"] = serde_json::from_str(maintenance)?;
 			if can_request(tx).await? {
 				let worker = worker(tx).await?;
-				// Nobody finishes a request that ran under an expired lease.
-				let requests: Vec<Value> = sqlx::query_scalar(
-					"SELECT jsonb_build_object('tier', tier, 'requested_at', requested_at,
-						'state', CASE WHEN requested_at IS NULL THEN 'ready'
-							WHEN started_at >= requested_at THEN
-								CASE WHEN outcome = 'running' AND NOT $1 THEN 'interrupted' ELSE outcome END
-							WHEN requested_at <= clock_timestamp() - interval '15 minutes' THEN 'expired'
-							ELSE 'queued' END)
-					FROM edda_galaxy.spansh_request ORDER BY tier LIMIT 2",
-				)
-				.bind(worker.alive)
-				.fetch_all(&mut **tx)
-				.await?;
-				value["spansh_requests"] = json!(requests);
+				let mut dumps: Vec<Value> =
+					sqlx::query_scalar(include_str!("../../dashboard/galaxy/spansh_dumps.sql"))
+						.bind(worker.alive)
+						.bind(worker.keeps_queue)
+						.bind(worker.ready)
+						.bind(maintenance)
+						.fetch_all(&mut **tx)
+						.await?;
+				for dump in &mut dumps {
+					let scope = &value["maintenance"]["chain_state"]["scope_hash"];
+					add_progress(dump, scope, &imports);
+				}
+				value["spansh_dumps"] = json!(dumps);
 				value["spansh_worker_ready"] = json!(worker.ready);
 			}
 		}
+		value["imports"] = json!(imports);
 	}
 	Ok(value)
 }

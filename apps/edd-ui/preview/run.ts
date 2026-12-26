@@ -1,7 +1,7 @@
 /**
  * Screenshots of every page from made-up data, without a server or a database:
  *
- *   bun run preview [part of a page's name]…
+ *   bun run preview [part of a page's name, or the whole name after "="]…
  *
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
  * logs an error, breaks the content security policy or is wider than the window. `--serve` instead keeps the
@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundle } from "../src/bundle";
 import { secured } from "../src/http";
+import type { State } from "./commander";
 import { answer, pages, type Page, type Persona } from "./fixtures";
 
 const widths = [390, 768, 1440];
@@ -22,7 +23,7 @@ const longest = 8000;
 const parallel = 5;
 const out = join(import.meta.dir, "../.preview");
 const filters = process.argv.slice(2).filter(argument => !argument.startsWith("--"));
-const chosen = pages.filter(({ name }) => !filters.length || filters.some(filter => name.includes(filter)));
+const chosen = pages.filter(({ name }) => !filters.length || filters.some(filter => filter.startsWith("=") ? name === filter.slice(1) : name.includes(filter)));
 if (!chosen.length) throw new Error(`No such page. There are: ${pages.map(({ name }) => name).join(", ")}`);
 
 const source = join(import.meta.dir, "../src/next");
@@ -31,7 +32,7 @@ const [app, components] = [await bundle(), await bundle(join(import.meta.dir, "c
 const css = { "content-type": "text/css; charset=utf-8" }, js = { "content-type": "text/javascript; charset=utf-8" }, html = { "content-type": "text/html; charset=utf-8" };
 
 /** The dashboard for one kind of person, with the headers of the real server. */
-const serve = (persona: Persona, commanders: number) => Bun.serve({
+const serve = (persona: Persona, commanders: number, state: State) => Bun.serve({
 	hostname: "127.0.0.1", port: 0, idleTimeout: 0,
 	fetch(request) {
 		const { pathname } = new URL(request.url);
@@ -42,14 +43,14 @@ const serve = (persona: Persona, commanders: number) => Bun.serve({
 		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
 		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
 		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
-		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders) ?? secured(null, 404);
+		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders, state) ?? secured(null, 404);
 		return secured(page, 200, html);
 	},
 });
 const servers = new Map<string, ReturnType<typeof serve>>();
-const address = ({ path, as = "admin", commanders = 1 }: Page) => {
-	const key = `${as} ${commanders}`;
-	if (!servers.has(key)) servers.set(key, serve(as, commanders));
+const address = ({ path, as = "admin", commanders = 1, state = "full" }: Page) => {
+	const key = `${as} ${commanders} ${state}`;
+	if (!servers.has(key)) servers.set(key, serve(as, commanders, state));
 	return new URL(path, servers.get(key)!.url).href;
 };
 

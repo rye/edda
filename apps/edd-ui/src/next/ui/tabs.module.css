@@ -19,6 +19,10 @@
 .buttons a[aria-current] { background: var(--accent-wash); border-color: var(--accent); color: var(--accent-strong); }
 .buttons svg { flex: none; }
 @media (width < 48rem) {
+	/* The row fades where it goes on. */
+	.tabs { padding-inline-end: 2.5rem; mask-image: linear-gradient(90deg, #000 calc(100% - 3rem), transparent); }
 	.buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.buttons:has(> :last-child:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 	.buttons a { font-size: 1rem; }
+	.buttons:has(> :last-child:nth-child(3)) a { padding-inline: .4rem; font-size: .9375rem; }
 }

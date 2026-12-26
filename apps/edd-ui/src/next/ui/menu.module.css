@@ -1,0 +1,18 @@
+.menu { position: relative; display: grid; align-items: center; }
+.button {
+	display: inline-flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: .4rem .8rem; border-color: transparent; background: none;
+	color: var(--soft); font: 600 .9375rem/1.2 var(--font); white-space: nowrap;
+}
+.button[aria-expanded=true] { background: var(--raised); border-color: var(--line-strong); color: var(--text); }
+.on > svg { color: var(--ok); }
+.label { display: inline-flex; align-items: baseline; gap: .4rem; }
+.label small { color: var(--muted); font-size: var(--text-small); font-weight: 400; }
+.panel {
+	position: absolute; z-index: 25; inset: calc(100% + .35rem) 0 auto auto; width: max-content; max-width: min(24rem, calc(100vw - 2rem)); padding: 1.1rem;
+	background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-large); box-shadow: 0 1rem 3rem var(--shadow);
+}
+.panel[hidden] { display: none; }
+@media (width < 48rem) {
+	.button { width: 2.75rem; min-height: 2.75rem; padding: 0; justify-content: center; }
+	.label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

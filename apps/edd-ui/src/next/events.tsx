@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { sessionContext } from "./access";
 import { forCommander } from "./feeds";
 import { reconnect, readStream } from "./stream";
+import { Menu } from "./ui/menu";
 import { useVoice, VoiceControls } from "./voice";
 
 const sources = { collector: "Collector", derived: "Derived", snapshot: "State", eddn: "EDDN" };
@@ -23,7 +24,7 @@ type Message =
 	| { type: "event"; event: Omit<Envelope, "source"> }
 	| { type: "snapshot"; snapshot: Omit<Envelope, "kind" | "source"> & { topic: string } }
 	| { type: "lagged"; dropped: number };
-type Row = { envelope: Envelope; arrived: Date; key: number; search: string; bytes: number };
+export type Row = { envelope: Envelope; arrived: Date; key: number; search: string; bytes: number };
 
 type JournalListener = (message: Message) => void;
 export const journalContext = createContext<(listener: JournalListener) => () => void>(() => () => {});
@@ -109,13 +110,13 @@ export function EventsSession({ children }: { children: ReactNode }) {
 	}}>{children}</eventsContext.Provider></journalContext.Provider>;
 }
 
+/** The journal events that came in while the page was open. Null outside a session. */
+export const useLiveEvents = () => useContext(eventsContext);
+
 /** The session's one voice player, for pages other than Live events. Renders nothing outside a session. */
 export function SharedVoice() {
 	const voice = useContext(eventsContext)?.voice;
-	return voice && <section className="panel" aria-labelledby="shared-voice">
-		<h2 id="shared-voice">Voice</h2>
-		<VoiceControls voice={voice} />
-	</section>;
+	return voice && <Menu icon="volume-2" label="Voice" state={voice.enabled ? "on" : "off"} on={voice.enabled}><VoiceControls voice={voice} /></Menu>;
 }
 
 function summary({ payload, source }: Envelope) {
@@ -143,7 +144,7 @@ function Detail({ row, heading, listed, back }: {
 }) {
 	const [view, setView] = useState("Fields");
 	const [notice, setNotice] = useState("");
-	if (!row) return <section className="panel"><h2>Event details</h2><p>Select an event to inspect it.</p></section>;
+	if (!row) return <section className="panel"><h2>Event details</h2><p>Choose an event to see all of it.</p></section>;
 	const event = row.envelope;
 	const received = event.received_at_unix == null ? null : new Date(Number(event.received_at_unix) * 1000);
 	const json = JSON.stringify(view === "Envelope" ? event : event.payload, null, 2);
@@ -217,8 +218,10 @@ export function EventsView() {
 	</>;
 }
 
-export function EventWorkspace({ rows, selected, select, emptyMessage }: {
+export function EventWorkspace({ rows, selected, select, emptyMessage, describe }: {
 	rows: Row[]; selected: Row | null; select: (row: Row) => void; emptyMessage: string;
+	/** What a row says, instead of the event's own name and source. */
+	describe?: (row: Row) => ReactNode;
 }) {
 	const heading = useRef<HTMLHeadingElement>(null);
 	const list = useRef<HTMLElement>(null);
@@ -237,8 +240,8 @@ export function EventWorkspace({ rows, selected, select, emptyMessage }: {
 			{rows.length === 0 && <p>{emptyMessage}</p>}
 			{rows.map(row => <button key={row.key} aria-pressed={row === selected}
 				ref={row === selected ? selectedButton : undefined} onClick={() => open(row)}>
-				<strong>{row.envelope.kind}</strong> · {sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}
-				<span>{summary(row.envelope)}</span>
+				{describe ? describe(row) : <><strong>{row.envelope.kind}</strong> · {sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}
+					<span>{summary(row.envelope)}</span></>}
 			</button>)}
 		</section>
 		<Detail key={selected?.key} row={selected} heading={heading} listed={selected !== null && rows.includes(selected)}

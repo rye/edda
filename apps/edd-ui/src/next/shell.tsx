@@ -8,7 +8,7 @@ import { signedOut, useAccount } from "./account-state";
 import { BackendView } from "./backend/backend-view";
 import { sections } from "./backend/sections";
 import { PairView } from "./collectors";
-import { CommanderView } from "./commander-view";
+import { CommanderView } from "./commander/page";
 import { CommanderAccess, CommanderSelect } from "./commander-choice";
 import { EventsSession } from "./events";
 import { ExplorerRoute } from "./explorer-view";
@@ -88,6 +88,8 @@ export function dashboardRouter(history?: RouterHistory) {
 	const confirm = createRoute({ getParentRoute: () => root, path: "/confirm", component: ConfirmView });
 	return createRouter({
 		history,
+		// Going back returns to the same place in a list.
+		scrollRestoration: true,
 		routeTree: root.addChildren([
 			commander, explorer, search, backend, account, pair, enroll, confirm,
 			moved("/", "/explorer"), moved("/galaxy", "/explorer"), moved("/backend", `/backend/${sections[0].id}`),

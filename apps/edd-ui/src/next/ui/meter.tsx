@@ -53,3 +53,14 @@ export function FillBox({ label, value, max }: { label: string; value: number | 
 		{Boolean(part) && <i style={{ height: `${part! * 100}%` }} />}{value ?? "?"}
 	</span>;
 }
+
+/** A value between two opposites, such as hostile and allied. It starts in the middle, which is neither. */
+export function Scale({ label, value, max = 100, text, tone = value < 0 ? "danger" : "ok" }: { label: string; value: number; max?: number; text: string; tone?: Tone }) {
+	const part = Math.min(1, Math.max(-1, value / max)) * 50;
+	return <div className={classes(styles.meter, styles.scale, styles[tone])}>
+		<div aria-hidden="true"><span>{label}</span><span>{text}</span></div>
+		<span className={styles.track} role="meter" aria-label={label} aria-valuemin={-max} aria-valuemax={max} aria-valuenow={value} aria-valuetext={text}>
+			<i style={{ width: `${Math.abs(part)}%`, marginInlineStart: `${50 + Math.min(0, part)}%` }} />
+		</span>
+	</div>;
+}

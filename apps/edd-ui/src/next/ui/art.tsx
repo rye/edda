@@ -47,6 +47,23 @@ export type PlanetKind = keyof typeof planetLooks;
 export const starColors = { O: "#9db8ff", B: "#b6caff", A: "#dbe5ff", F: "#fff6e8", G: "#ffe4a8", K: "#ffb765", M: "#ff8552", L: "#e0573a", T: "#b0456b", Y: "#7a4a86", D: "#eef4ff", N: "#a9d4ff" } as const;
 export type StarClass = keyof typeof starColors;
 
+const looks: readonly (readonly [RegExp, PlanetKind])[] = [
+	[/^earth/, "earthlike_world"], [/^water_giant|gas_giant_class_[23]|class_(?:ii|iii)_gas/, "class_iii_gas_giant"], [/^helium|gas_giant_class_4|class_iv_gas/, "helium_rich_gas_giant"], [/gas_giant/, "gas_giant"],
+	[/^water/, "water_world"], [/^ammonia/, "ammonia_world"], [/^high_metal/, "high_metal_content_world"], [/^metal_rich/, "metal_rich_body"], [/^rocky_ice/, "rocky_ice_world"], [/^icy/, "icy_body"],
+];
+/** The look for a class of planet, as the galaxy's records name it or as the journal does. One that nobody stated looks like rock. */
+export function planetLook(name?: string | null): PlanetKind {
+	const plain = name?.toLowerCase().replace(/^sudarsky /, "").replaceAll(" ", "_") ?? "";
+	return looks.find(([pattern]) => pattern.test(plain))?.[1] ?? "rocky_body";
+}
+/** The color for a class of star as the galaxy's records name it, such as "K_giant" or "neutron_star". */
+export const starLook = (name?: string | null): StarClass => {
+	if (!name) return "G";
+	if (name.includes("black_hole")) return "Y";
+	const first = name === "neutron_star" ? "N" : name === "TTS" || name === "S" || name === "MS" || name.startsWith("C") ? "M" : name === "AeBe" ? "A" : name.startsWith("W") ? "O" : name[0];
+	return Object.hasOwn(starColors, first) ? first as StarClass : "G";
+};
+
 /**
  * A planet at a place in a drawing. `sun` is the direction of the light, in degrees clockwise from the right.
  * Its colors are the same in every size, and small ones leave out what nobody could see.
@@ -111,7 +128,9 @@ export function SystemArt({ name, star = "G", planets, children }: { name: strin
 			const rx = 138 + index * (560 / Math.max(5, Math.min(8, planets.length)));
 			const near = Math.sin(angle);
 			const giant = planet.kind.endsWith("gas_giant");
-			return { ...planet, rx, ry: rx * .3, x: rx * Math.cos(angle), y: rx * .3 * near, r: (giant ? 23 : 11 + roll() * 5) * (1 + .28 * near), front: near > 0 };
+			// The far left is where a hero has its title.
+			const across = rx * Math.cos(angle);
+			return { ...planet, rx, ry: rx * .3, x: across < -300 ? -across : across, y: rx * .3 * near, r: (giant ? 23 : 11 + roll() * 5) * (1 + .28 * near), front: near > 0 };
 		});
 	}, [name, planets]);
 	const orbits = (front: boolean) => placed.map(({ rx, ry }) => <path key={rx} d={`M${-rx} 0A${rx} ${ry} 0 0 ${front ? 0 : 1} ${rx} 0`} opacity={front ? .5 : .22} />);

@@ -106,6 +106,9 @@ impl Writer {
 		// are, because the temporary tables have no statistics, and would read all of
 		// a large table for them.
 		db.execute("SET enable_seqscan = off").await?;
+		// Compiling the wide body update can cost more than applying a small
+		// batch. Keep JIT off across all merges on this writer connection.
+		db.execute("SET jit = off").await?;
 		Ok(Self {
 			db,
 			names: Names::default(),

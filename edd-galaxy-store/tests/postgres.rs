@@ -286,6 +286,26 @@ fn messages() -> Vec<Message> {
 
 #[tokio::test]
 #[ignore = "starts an isolated PostgreSQL server"]
+async fn only_the_writer_disables_jit_across_merges() -> Result<()> {
+	let pg = IsolatedPostgres::start().await?;
+	let database = pg.create_database().await?;
+	let mut other = database.connect().await?;
+	install(&mut other).await?;
+	let mut db = database.connect().await?;
+	for connection in [&mut db, &mut other] {
+		sqlx::query("SET jit = on").execute(connection).await?;
+	}
+	let mut writer = Writer::new(db).await?;
+	writer.messages(messages()).await?;
+	for (connection, expected) in [(writer.connection(), "off"), (&mut other, "on")] {
+		let jit: String = sqlx::query_scalar("SHOW jit").fetch_one(connection).await?;
+		assert_eq!(jit, expected);
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
 async fn any_order_gives_the_same_rows() -> Result<()> {
 	let pg = IsolatedPostgres::start().await?;
 	let (_first, mut db, mut writer) = store(&pg).await?;

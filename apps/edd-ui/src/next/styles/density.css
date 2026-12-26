@@ -1,6 +1,10 @@
-.density { margin-top: .8rem; }
+.density { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem; }
+.density .controls { margin-block: 0; }
+.density details .controls { margin-top: .6rem; }
+.density-colorbar > .readout { display: flex; justify-content: space-between; align-items: center; margin-bottom: .4rem; }
 .density figcaption span { margin-inline-start: .45rem; color: var(--muted); font-size: .8rem; font-weight: 400; }
 .map-frame { aspect-ratio: 1; }
+.map-frame + .readout { margin-top: .5rem; }
 .map-frame canvas { display: block; width: 100%; height: 100%; }
 .density .map-frame { background: var(--panel); }
 .density canvas { touch-action: none; cursor: grab; }
@@ -23,7 +27,7 @@
 .density-ramp { height: .65rem; border-radius: .2rem; }
 .density-ticks { position: relative; height: 1.5rem; color: var(--muted); font-size: 12px; }
 .density-ticks span { position: absolute; font-variant-numeric: tabular-nums; }
-.density-cell { min-height: 1.5rem; font-variant-numeric: tabular-nums; }
+.density-cell { min-height: 2.5rem; margin-top: .4rem; color: var(--soft); }
 .density-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .75rem; align-items: start; }
 .density-primary h3, .density-filtered h3, .density-ages h3 { margin: .5rem 0; font-size: 12px; }
 .density-ages ul { list-style: none; margin: 0; padding: 0; }

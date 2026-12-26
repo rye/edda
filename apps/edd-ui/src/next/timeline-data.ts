@@ -1,30 +1,20 @@
+import { coverageAt, coverageOf, day, generationsOf, minute, parse, piecesOf, timeName, tolerance, windowOf, type Span } from "./coverage-days";
 import { number, type CoverageFeed, type GenerationBounds, type ImportFeed, type ImportProgress,
-	type SpanshChain, type SpanshCoverage } from "./feeds";
+	type SpanshCoverage } from "./feeds";
 
-export const minute = 60_000;
 const hour = 60 * minute;
-export const day = 24 * hour;
-/** Matches `spansh_chain::TOLERANCE`: windows this close still join. */
-const tolerance = 15 * minute;
-const windowDays: Record<string, number> = { day: 1, week: 7, month: 30 };
+/** How much of something without a beginning shows at least, when everything is shown. */
+const room = 9 * day;
 
 export type LaneId = "full" | "month" | "week" | "day" | "eddn-live" | "eddn-archive";
-export type LayerId = LaneId | "covered" | "gaps" | "now" | "next";
-// Fixed categorical slots by source family (validated order in app.css).
-export const lanes: { id: LaneId; label: string; tone: string; spansh: boolean }[] = [
-	{ id: "full", label: "Full dump", tone: "hue-0", spansh: true },
-	{ id: "month", label: "1-month", tone: "hue-1", spansh: true },
-	{ id: "week", label: "7-day", tone: "hue-2", spansh: true },
-	{ id: "day", label: "1-day", tone: "hue-3", spansh: true },
-	{ id: "eddn-live", label: "EDDN live", tone: "hue-6", spansh: false },
-	{ id: "eddn-archive", label: "EDDN archives", tone: "hue-4", spansh: false },
-];
-export const layers: { id: LayerId; label: string }[] = [
-	...lanes.map(({ id, label }) => ({ id, label })),
-	{ id: "covered", label: "Covered band" },
-	{ id: "gaps", label: "Gaps" },
-	{ id: "now", label: "Now" },
-	{ id: "next", label: "Next expected" },
+/** Rows in order. `color` is the place in the palette, which never changes when another row is hidden. */
+export const lanes: { id: LaneId; label: string; short: string; one: string; color: number; spansh: boolean }[] = [
+	{ id: "full", label: "Full import", short: "Full", one: "Full import", color: 1, spansh: true },
+	{ id: "month", label: "30-day imports", short: "30 days", one: "30-day import", color: 2, spansh: true },
+	{ id: "week", label: "7-day imports", short: "7 days", one: "7-day import", color: 3, spansh: true },
+	{ id: "day", label: "1-day imports", short: "1 day", one: "1-day import", color: 4, spansh: true },
+	{ id: "eddn-live", label: "Live messages", short: "Live", one: "Live messages", color: 7, spansh: false },
+	{ id: "eddn-archive", label: "EDDN archives", short: "Archives", one: "EDDN archives", color: 5, spansh: false },
 ];
 
 export type SegmentStatus = "complete" | "incomplete" | "active" | "superseded" | "stopped" | "observed"
@@ -55,8 +45,8 @@ export interface Timeline {
 	gaps: Gap[];
 	/** UTC days with live EDDN observations, oldest first. `eddnLane` draws those before the live capture record. */
 	eddnDays: EddnDays;
-	/** Without a start, a full dump covers everything before the end but the gaps between the pieces. */
-	covered?: { start?: number; end: number; pieces: [number, number][] };
+	/** Without a start, a full dump covers everything from the beginning. Gaps split it into its pieces. */
+	covered?: { start?: number; end: number; pieces: { start?: number; end: number }[] };
 	next?: number;
 	/** Earliest and latest instants the data mentions, before padding. */
 	extent?: [number, number];
@@ -66,18 +56,14 @@ export interface Timeline {
 }
 
 export const iso = (at: number) => `${new Date(at).toISOString().slice(0, -5)}Z`;
-export const parse = (value?: string | null) => {
-	if (!value) return undefined;
-	const at = Date.parse(value);
-	return Number.isFinite(at) ? at : undefined;
-};
 
-export function statusLabel(status: SegmentStatus) {
-	return {
-		complete: "Complete", incomplete: "Incomplete", active: "Active", superseded: "Superseded",
-		stopped: "Stopped", observed: "Observed", captured: "Captured", unknown: "Unknown",
-	}[status];
-}
+export const statusLabel = (status: SegmentStatus) => ({
+	complete: "Imported", incomplete: "Not finished", active: "Importing now", superseded: "Replaced by a newer one",
+	stopped: "Stopped before its end", observed: "Messages seen", captured: "Captured", unknown: "Unknown",
+})[status];
+
+/** "Dec 12, 22:00 UTC to Dec 13, 22:00 UTC". */
+export const reach = (start: number | undefined, end: number) => `${start === undefined ? "From the beginning" : timeName(start)} to ${timeName(end)}`;
 
 export function duration(milliseconds: number) {
 	if (milliseconds >= 2 * day) return `${number(milliseconds / day, 1)} days`;
@@ -105,30 +91,20 @@ function progressPercent(progress?: ImportProgress) {
 
 function generationSegment(generation: GenerationBounds, progress?: ImportProgress): Segment | undefined {
 	const lane = lanes.find(lane => lane.spansh && lane.id === generation.kind)?.id;
-	const nominal = parse(generation.nominal_cutoff);
-	if (!lane || nominal === undefined) return;
-	const end = parse(generation.effective_cutoff) ?? nominal;
-	const days = windowDays[generation.kind];
-	const start = lane === "full" ? undefined
-		: parse(generation.window_start) ?? (generation.kind === "month" ? nominal : end) - days * day;
+	const nominal = parse(generation.nominal_cutoff), window = windowOf(generation);
+	if (!lane || nominal === undefined || !window) return;
+	const { start, end } = window;
 	const status: SegmentStatus = generation.complete ? "complete" : progress?.classification ?? "incomplete";
 	const percent = progressPercent(progress);
-	const details: [string, string][] = [
-		["Artifact", generation.artifact],
-		["Status", statusLabel(status)],
-		["Nominal cutoff", iso(nominal)],
-		["Observed data cutoff", generation.observed_data_cutoff ?? "—"],
-		["Window", start === undefined ? `Through ${iso(end)}` : `${iso(start)} → ${iso(end)}`],
-	];
-	if (progress) {
-		details.push(["Ordinal", number(progress.latest.ordinal)]);
-		if (percent !== undefined) details.push(["Source progress", `${percent.toFixed(2)}%`]);
-		details.push(["Last sample", progress.latest.observed_at]);
-	}
-	const name = lanes.find(entry => entry.id === lane)!.label;
+	const imported = parse(generation.imported_at);
 	return {
-		id: `${lane}:${generation.artifact}`, lane, start, end, status, details,
-		label: `${name} ${statusLabel(status).toLowerCase()}${percent !== undefined && !generation.complete ? ` at ${percent.toFixed(2)}%` : ""}`,
+		id: `${lane}:${generation.artifact}`, lane, start, end, status, label: lanes.find(entry => entry.id === lane)!.one,
+		details: [
+			["Covers", reach(start, end)],
+			["State", `${statusLabel(status)}${percent !== undefined && !generation.complete ? `, ${percent.toFixed(1)}% done` : ""}`],
+			...imported === undefined ? [] : [["Imported", timeName(imported)] as [string, string]],
+			["File", generation.artifact],
+		],
 	};
 }
 
@@ -149,9 +125,9 @@ function archiveSegment(coverage?: CoverageFeed): Segment[] {
 	const archive = coverage?.snapshots?.store?.data.evidence?.sources?.find(source => source.label === "EDDN archives");
 	const [start, end] = [parse(archive?.first_seen), parse(archive?.last_seen)];
 	return archive && start !== undefined && end !== undefined ? [{
-		id: "eddn-archive", lane: "eddn-archive", start, end, status: "observed", label: "EDDN archive catch-up",
+		id: "eddn-archive", lane: "eddn-archive", start, end, status: "observed", label: "EDDN archives",
 		details: [...archive.observations === undefined ? [] : [["Observations", number(archive.observations)] as [string, string]],
-			["First observation", archive.first_seen!], ["Last observation", archive.last_seen!]],
+			["First", timeName(start)], ["Last", timeName(end)]],
 	}] : [];
 }
 
@@ -162,80 +138,64 @@ export function chainOf(imports?: ImportFeed, coverage?: CoverageFeed): [SpanshC
 	return snapshot ? [snapshot, "snapshot"] : [undefined, undefined];
 }
 
-/** Where the newest complete full dump ends, which has everything before that. */
-function anchorEnd(chain?: SpanshChain) {
-	const ends = [parse(chain?.anchor?.cutoff), parse(chain?.anchor?.observed_data_cutoff)].filter(end => end !== undefined);
-	return ends.length ? Math.min(...ends) : undefined;
-}
-
-/** Everything but the live EDDN lane and the current time, which change between polls. */
-export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Timeline {
+/**
+ * Everything but the live EDDN lane and the current time, which change between polls. With `cutoff`, the last
+ * 22:00 UTC, whatever should be covered by then and is not is a gap, as in the boxes.
+ */
+export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed, cutoff?: number): Timeline {
 	const [spansh, chainSource] = chainOf(imports, coverage);
 	// Import progress for the chain's own scope; another scope may import the same artifact.
 	const scope = spansh?.scope_hash;
 	const progress = new Map((imports?.imports ?? []).filter(item => !scope || item.scope_hash === scope)
 		.map(item => [item.source, item]));
-	// The newest of each kind joins the recent list, which may omit an old full dump or bootstrap.
-	const generations = [...new Map([...spansh?.generations ?? [], ...spansh?.latest_generations ?? []]
-		.map(generation => [`${generation.kind}:${generation.artifact}`, generation])).values()]
-		.sort((a, b) => (parse(a.nominal_cutoff) ?? 0) - (parse(b.nominal_cutoff) ?? 0));
+	const generations = generationsOf(spansh).sort((a, b) => (parse(a.nominal_cutoff) ?? 0) - (parse(b.nominal_cutoff) ?? 0));
 	const segments = generations.flatMap(generation => generationSegment(generation, progress.get(generation.artifact)) ?? []);
 	segments.push(...archiveSegment(coverage));
 	const accepted = (spansh?.accepted_gaps ?? []).flatMap(gap => {
 		const [start, end] = [parse(gap.start), parse(gap.end)];
 		return start === undefined || end === undefined ? [] : [{ start, end }];
 	});
-	const [since, until] = [parse(spansh?.chain?.continuous_since), parse(spansh?.chain?.covered_until)];
-	// `baseline_status` does not tell: a gap after the full dump changes it.
-	const anchor = anchorEnd(spansh?.chain);
+	const current = cutoff === undefined ? undefined : coverageAt(spansh, cutoff);
+	const chain = current ?? coverageOf(spansh);
 	const gaps: Gap[] = [];
 	const covers = (outer: { start: number; end: number }, start: number, end: number) =>
 		outer.start <= start + tolerance && outer.end >= end - tolerance;
-	for (const gap of spansh?.chain?.gaps ?? []) {
-		const [from, end] = [parse(gap.from), parse(gap.until)];
-		// Earlier workers still list the gaps that the full dump filled.
-		if (from === undefined || end === undefined || (anchor !== undefined && end <= anchor)) continue;
-		const start = Math.max(from, anchor ?? from);
-		const isAccepted = accepted.some(outer => covers(outer, start, end));
+	const reported = (spansh?.chain?.gaps ?? []).flatMap(({ from, until }): Span[] => {
+		const [start, end] = [parse(from), parse(until)];
+		return start === undefined || end === undefined ? [] : [[start, end]];
+	});
+	// A chain without bounds can still have gaps, and someone should know.
+	for (const [start, end] of chain?.gaps ?? reported) {
+		const outer = accepted.find(outer => covers(outer, start, end));
+		const isAccepted = outer !== undefined;
+		// The accepted gap below reaches further back than the 30 days.
+		if (outer && start === current?.days[0] && outer.start < start) continue;
 		gaps.push({
 			id: `gap:${start}`, start, end, accepted: isAccepted,
-			label: isAccepted ? "Accepted gap" : "Unaccepted gap",
-			details: [["Gap", `${iso(start)} → ${iso(end)}`], ["Length", duration(end - start)],
-				["Status", isAccepted ? "Accepted by operator" : "Not accepted; the chain restarts after it"]],
+			label: isAccepted ? "Missing, accepted" : "Missing",
+			details: [["Missing", `${timeName(start)} to ${timeName(end)}`], ["Length", duration(end - start)],
+				...isAccepted ? [["Note", "Recorded as accepted"] as [string, string]] : []],
 		});
 	}
-	const start = anchor === undefined ? since : undefined;
-	const covered = until !== undefined && (anchor !== undefined || start !== undefined)
-		? { start, end: until, pieces: between(start ?? -Infinity, until, gaps) } : undefined;
-	// Accepted gaps before the chain began (a bootstrap) are not chain gaps. With a full dump,
-	// the chain has every gap that is left before its end.
+	// Accepted gaps before the first import are not chain gaps. A full dump that arrived later filled them.
 	for (const outer of accepted) {
-		if ((anchor !== undefined && until !== undefined && outer.end <= until) || gaps.some(gap => covers(outer, gap.start, gap.end))) continue;
+		if (chain?.full !== undefined && outer.end <= chain.full + tolerance || gaps.some(gap => covers(outer, gap.start, gap.end))) continue;
 		gaps.push({
-			id: `accepted:${outer.start}`, start: outer.start, end: outer.end, accepted: true, label: "Accepted gap",
-			details: [["Gap", `${outer.start <= 0 ? "Start of history" : iso(outer.start)} → ${iso(outer.end)}`],
-				["Status", "Accepted by operator"]],
+			id: `accepted:${outer.start}`, start: outer.start, end: outer.end, accepted: true, label: "Missing, accepted",
+			details: [["Missing", outer.start <= 0 ? `Everything before ${timeName(outer.end)}` : `${timeName(outer.start)} to ${timeName(outer.end)}`],
+				["Note", "Recorded as accepted"]],
 		});
 	}
-	const next = until === undefined ? undefined : nextCutoff(until);
-	const extent = extentOf([...segments, ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }])]);
+	const until = parse(spansh?.chain?.covered_until);
+	const pieces = chain && piecesOf(chain);
+	const covered = pieces?.length ? { start: pieces[0].start, end: pieces.at(-1)!.end, pieces } : undefined;
+	// While days are missing at the end, the next one is not the news.
+	const next = until === undefined || current && covered && covered.end < current.days[1] - day / 2 ? undefined : nextCutoff(until);
+	const extent = extentOf([...segments, ...segments.flatMap(({ start, end }) => start === undefined ? [{ end: end - room }] : []), ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }]), ...(current ? [{ end: current.days[0] }] : [])]);
 	return {
 		segments, gaps, eddnDays: eddnObservations(coverage), covered, next, extent, chainSource,
 		truncated: Boolean(spansh?.generations_truncated),
 	};
-}
-
-/** The parts of a span that no gap takes. */
-function between(start: number, end: number, gaps: Gap[]): [number, number][] {
-	const pieces: [number, number][] = [];
-	let from = start;
-	for (const gap of [...gaps].sort((a, b) => a.start - b.start)) {
-		if (gap.end <= from || gap.start >= end) continue;
-		if (gap.start > from) pieces.push([from, gap.start]);
-		from = gap.end;
-	}
-	if (from < end) pieces.push([from, end]);
-	return pieces;
 }
 
 export function extentOf(spans: { start?: number; end: number }[]): [number, number] | undefined {
@@ -269,54 +229,3 @@ export function viewRange(extent: [number, number] | undefined, zoom: ZoomId, no
 /** How far `at` is from `now`, as a detail: "Due in 3.2 hours" or "Overdue by 2 days". */
 export const due = (at: number, now: number): [string, string] =>
 	at >= now ? ["Due", `in ${duration(at - now)}`] : ["Overdue", `by ${duration(now - at)}`];
-
-/** Approximate width of the chart's 11px system-ui text, for collision checks. */
-export const textWidth = (text: string) => text.length * 6.8;
-
-export interface Label {
-	id: string;
-	text: string;
-	x: number;
-	priority: number;
-	/** How far the label may move sideways to clear others. */
-	slide?: number;
-}
-
-/**
- * Places one row of centered labels without overlap: lower `priority` first, then
- * left to right. Each label is shifted to fit within [min, max]. One that would
- * overlap a placed label takes the nearest free spot within its `slide`, or is
- * dropped; its item stays focusable and in the data table.
- */
-export function placeLabels(labels: Label[], min: number, max: number, space = 6) {
-	const placed: [number, number][] = [];
-	const positions = new Map<string, number>();
-	for (const label of [...labels].sort((a, b) => a.priority - b.priority || a.x - b.x)) {
-		const half = textWidth(label.text) / 2;
-		if (2 * half > max - min) continue;
-		const wanted = Math.min(max - half, Math.max(min + half, label.x));
-		const x = [wanted, ...placed.flatMap(([left, right]) => [left - space - half, right + space + half])]
-			.filter(x => x === wanted || (Math.abs(x - label.x) <= (label.slide ?? 0) && x - half >= min && x + half <= max))
-			.sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))
-			.find(x => !placed.some(([left, right]) => x - half < right + space && x + half > left - space));
-		if (x === undefined) continue;
-		placed.push([x - half, x + half]);
-		positions.set(label.id, x);
-	}
-	return positions;
-}
-
-const tickSteps = [hour, 3 * hour, 6 * hour, 12 * hour, day, 2 * day, 7 * day, 14 * day, 30 * day, 91 * day, 365 * day];
-
-/** UTC-aligned ticks, about one per `spacing` pixels. */
-export function timeTicks([start, end]: [number, number], width: number, spacing = 90) {
-	const wanted = Math.max(2, Math.floor(width / spacing));
-	const step = tickSteps.find(step => (end - start) / step <= wanted) ?? tickSteps.at(-1)!;
-	const ticks: number[] = [];
-	for (let at = Math.ceil(start / step) * step; at <= end; at += step) ticks.push(at);
-	const label = (at: number) => {
-		const text = iso(at);
-		return step < day ? `${text.slice(5, 10)} ${text.slice(11, 16)}` : step < 365 * day ? text.slice(0, 10) : text.slice(0, 7);
-	};
-	return ticks.map(at => ({ at, label: label(at) }));
-}

@@ -1,8 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { sessionContext } from "./access";
-import { forCommander } from "./feeds";
+import reports from "./backend/report.module.css";
+import styles from "./events.module.css";
+import { forCommander, time } from "./feeds";
 import { reconnect, readStream } from "./stream";
+import { Ago, Button, Chip, Empty, Facts, Field, Notice, Panel } from "./ui";
 import { useVoice, VoiceControls } from "./voice";
 
 const sources = { collector: "Collector", derived: "Derived", snapshot: "State", eddn: "EDDN" };
@@ -82,7 +85,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 			if (message.type === "ready") {
 				if (connected) setReconnected(true);
 				connected = true;
-				setStatus(`Connected · live watermark ${message.latest_sequence}`);
+				setStatus("Connected. Events appear as they happen.");
 				return;
 			}
 			for (const listener of listeners.current) listener(message);
@@ -100,7 +103,7 @@ export function EventsSession({ children }: { children: ReactNode }) {
 					replay: null, processing: "Current state snapshot" };
 			} else return;
 			setBuffer(previous => retainEvent(previous, envelope));
-		}), seconds => setStatus(`Reconnecting in ${seconds}s · live events are not replayed`), onRefused);
+		}), seconds => setStatus(`Reconnecting in ${seconds}s. What happens until then is not shown here.`), onRefused);
 		return () => controller.abort();
 	}, [token, commander, revision, onRefused]);
 
@@ -133,43 +136,43 @@ function fields(value: unknown, depth = 0, budget = { remaining: 1000 }): ReactN
 		if (budget.remaining-- <= 0) return <>{rows}<p>Use Payload JSON to see the remaining fields.</p></>;
 		rows.push(child !== null && typeof child === "object" && depth < 12
 			? <details key={key}><summary>{key}</summary>{fields(child, depth + 1, budget)}</details>
-			: <div key={key}><strong>{key}</strong> {typeof child === "string" ? child : JSON.stringify(child)}</div>);
+			: <div key={key}><span>{key}</span> {typeof child === "string" ? child : JSON.stringify(child)}</div>);
 	}
 	return rows;
 }
 
+const views = ["Fields", "Payload JSON", "Envelope"];
+
 function Detail({ row, heading, listed, back }: {
 	row: Row | null; heading: RefObject<HTMLHeadingElement | null>; listed: boolean; back: () => void;
 }) {
-	const [view, setView] = useState("Fields");
+	const [view, setView] = useState(views[0]);
 	const [notice, setNotice] = useState("");
-	if (!row) return <section className="panel"><h2>Event details</h2><p>Select an event to inspect it.</p></section>;
+	if (!row) return <section className={styles.detail} aria-label="Event details"><Empty title="Choose an event" icon="info">Its contents appear here.</Empty></section>;
 	const event = row.envelope;
-	const received = event.received_at_unix == null ? null : new Date(Number(event.received_at_unix) * 1000);
+	const received = event.received_at_unix == null ? undefined : time(event.received_at_unix);
 	const json = JSON.stringify(view === "Envelope" ? event : event.payload, null, 2);
-	return <section className="panel event-detail">
-		<h2 ref={heading} tabIndex={-1}>{event.kind} · {sources[event.source]}</h2>
-		<button onClick={back}>{listed ? "Back to selected event" : "Back to event list"}</button>
-		<p>{summary(event)}</p>
-		<dl className="metrics">
-			<div><dt>Sequence</dt><dd>{event.sequence ?? "—"}</dd></div>
-			<div><dt>Event ID</dt><dd title={event.id}>{event.id ?? "—"}</dd></div>
-			<div><dt>Observed</dt><dd>{event.observed_at ?? "—"}</dd></div>
-			<div><dt>Received</dt><dd>{received?.toLocaleString() ?? "—"}</dd></div>
-			<div><dt>Arrival</dt><dd>{row.arrived.toLocaleTimeString()}</dd></div>
-			<div><dt>Replay</dt><dd>{event.replay == null ? "Unknown" : event.replay ? "Yes" : "No"}</dd></div>
-		</dl>
-		{event.processing && <p>{event.processing}</p>}
-		<div className="controls">
-			{["Fields", "Payload JSON", "Envelope"].map(value => <button key={value} aria-pressed={view === value}
-				onClick={() => { setView(value); setNotice(""); }}>{value}</button>)}
-			<button onClick={async () => {
+	return <section className={styles.detail} aria-label="Event details" data-event-detail>
+		<header>
+			<h3 ref={heading} tabIndex={-1}>{event.kind}</h3>
+			<Button look="quiet" onClick={back}>{listed ? "Back to selected event" : "Back to event list"}</Button>
+			<p>{sources[event.source]} · {summary(event)}</p>
+		</header>
+		<Facts facts={[
+			["Observed", event.observed_at ? <Ago time={event.observed_at} /> : undefined], ["Received", received],
+			["Arrived here", row.arrived.toLocaleTimeString()], ["Replay", event.replay == null ? undefined : event.replay ? "Yes" : "No"],
+			["Sequence", event.sequence], ["Event ID", event.id],
+		]} />
+		{event.processing && <p className={reports.quiet}>{event.processing}</p>}
+		<div className={styles.views}>
+			{views.map(value => <Chip key={value} pressed={view === value} onClick={() => { setView(value); setNotice(""); }}>{value}</Chip>)}
+			<Button icon="copy" look="quiet" onClick={async () => {
 				try { await navigator.clipboard.writeText(json); setNotice("JSON copied"); }
 				catch { setNotice("Clipboard unavailable. Copy from the JSON view."); }
-			}}>Copy JSON</button>
+			}}>Copy JSON</Button>
+			<span role="status">{notice}</span>
 		</div>
-		<p role="status">{notice}</p>
-		{view === "Fields" ? fields(event.payload) : <pre>{json}</pre>}
+		{view === views[0] ? <div className={styles.fields}>{fields(event.payload)}</div> : <pre className={reports.code}>{json}</pre>}
 	</section>;
 }
 
@@ -186,34 +189,34 @@ export function EventsView() {
 	const visible = rows.filter(({ envelope, search }) =>
 		(!source || source === envelope.source) && (!kind || kind === envelope.kind) && search.includes(query));
 	return <>
-		<p role="status">{status}</p>
-		{reconnected && <p role="status">Collector stream reconnected at a new live watermark. Offline activity is not replayed.</p>}
-		{lagged && <p role="status">Collector feed lagged. Some live events were dropped.</p>}
-		<dl className="metrics">
-			<div><dt>Received</dt><dd>{buffer.total.toLocaleString()}</dd></div>
-			<div><dt>Dropped</dt><dd>{buffer.gaps.toLocaleString()}</dd></div>
-			<div><dt>Retained</dt><dd>{buffer.rows.length}</dd></div>
-			<div><dt>Evicted</dt><dd>{buffer.evicted.toLocaleString()}</dd></div>
-			<div><dt>Last arrival</dt><dd>{buffer.last?.toLocaleTimeString() ?? "—"}</dd></div>
-		</dl>
-		<VoiceControls voice={voice} />
-		<div className="controls">
-			<label>Search <input type="search" value={search} onChange={event => setSearch(event.target.value)} /></label>
-			<label>Source <select value={source} onChange={event => setSource(event.target.value)}>
-				<option value="">All sources</option>
-				{Object.entries(sources).filter(([value]) => value !== "eddn")
-					.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-			</select></label>
-			<label>Type <select value={kind} onChange={event => setKind(event.target.value)}>
-				<option value="">All event types</option>
-				{kinds.map(value => <option key={value}>{value}</option>)}
-			</select></label>
-			<button aria-pressed={frozen !== null} onClick={() => freeze(frozen ? null : buffer.rows)}>{frozen ? "Resume list" : "Freeze list"}</button>
-			<button onClick={() => { clear(); if (frozen) freeze([]); select(null); }}>Clear</button>
-			<span>{visible.length} events{frozen && " · Frozen, intake continues"}</span>
-		</div>
-		<EventWorkspace rows={visible} selected={selected} select={select}
-			emptyMessage={rows.length ? "No matching events" : "Waiting for live events"} />
+		<Panel title="Events" note={<span role="status">{status}</span>} actions={<>
+			<Button icon={frozen ? "refresh-cw" : "pause"} aria-pressed={frozen !== null} onClick={() => freeze(frozen ? null : buffer.rows)}>{frozen ? "Resume list" : "Freeze list"}</Button>
+			<Button onClick={() => { clear(); if (frozen) freeze([]); select(null); }}>Clear</Button>
+		</>}>
+			<div className={reports.stack}>
+				{lagged && <Notice tone="warn">Events came faster than this browser could take them, so some are not shown here.</Notice>}
+				{reconnected && <Notice>The connection was lost and is back. What happened in between is not shown here.</Notice>}
+				<div className={reports.filters}>
+					<Field label="Search"><input type="search" value={search} onChange={event => setSearch(event.target.value)} /></Field>
+					<Field label="Source"><select value={source} onChange={event => setSource(event.target.value)}>
+						<option value="">All sources</option>
+						{Object.entries(sources).filter(([value]) => value !== "eddn")
+							.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+					</select></Field>
+					<Field label="Type"><select value={kind} onChange={event => setKind(event.target.value)}>
+						<option value="">All event types</option>
+						{kinds.map(value => <option key={value}>{value}</option>)}
+					</select></Field>
+				</div>
+				<p className={reports.note}>{visible.length.toLocaleString()} {visible.length === 1 ? "event" : "events"} listed
+					{frozen ? ". The list is frozen, and new events still arrive." : `, of ${buffer.total.toLocaleString()} received since you opened the dashboard.`}
+					{buffer.gaps > 0 && ` ${buffer.gaps.toLocaleString()} were dropped on the way.`}
+					{buffer.evicted > 0 && ` ${buffer.evicted.toLocaleString()} older ones had to make room.`}</p>
+				<EventWorkspace rows={visible} selected={selected} select={select}
+					emptyMessage={rows.length ? "No matching events" : "Waiting for live events. They arrive while the game and the collector run."} />
+			</div>
+		</Panel>
+		<Panel title="Voice" note="The browser reads important events aloud while the dashboard is open."><VoiceControls voice={voice} /></Panel>
 	</>;
 }
 
@@ -232,16 +235,16 @@ export function EventWorkspace({ rows, selected, select, emptyMessage }: {
 		const { top, bottom } = target.getBoundingClientRect();
 		if (top < 0 || bottom > document.documentElement.clientHeight) target.scrollIntoView({ block: "start" });
 	}
-	return <div className="event-grid">
-		<section className="panel event-list" aria-label="Event list" ref={list} tabIndex={-1}>
+	return <div className={styles.workspace}>
+		<section className={styles.list} aria-label="Event list" ref={list} tabIndex={-1}>
 			{rows.length === 0 && <p>{emptyMessage}</p>}
-			{rows.map(row => <button key={row.key} aria-pressed={row === selected}
+			{rows.map(row => <button key={row.key} type="button" aria-pressed={row === selected}
 				ref={row === selected ? selectedButton : undefined} onClick={() => open(row)}>
-				<strong>{row.envelope.kind}</strong> · {sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}
+				<strong>{row.envelope.kind}</strong> <small>{sources[row.envelope.source]} · {row.arrived.toLocaleTimeString()}</small>
 				<span>{summary(row.envelope)}</span>
 			</button>)}
 		</section>
-		<Detail key={selected?.key} row={selected} heading={heading} listed={selected !== null && rows.includes(selected)}
-			back={() => (selectedButton.current ?? list.current)?.focus()} />
+		{(rows.length > 0 || selected) && <Detail key={selected?.key} row={selected} heading={heading} listed={selected !== null && rows.includes(selected)}
+			back={() => (selectedButton.current ?? list.current)?.focus()} />}
 	</div>;
 }

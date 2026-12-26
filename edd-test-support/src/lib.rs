@@ -4,10 +4,12 @@ use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::time::Duration;
 #[cfg(unix)]
 mod isolated_postgres;
+mod mail;
 #[cfg(unix)]
 mod signal;
 #[cfg(unix)]
 pub use isolated_postgres::{IsolatedDatabase, IsolatedPostgres};
+pub use mail::{Mail, MailServer};
 #[cfg(unix)]
 pub use signal::signal;
 

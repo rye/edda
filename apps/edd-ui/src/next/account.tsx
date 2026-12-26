@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account } from "./account-api";
+import { account, addPasskey, deviceName, enroll, failure, passkeysSupported, signIn, verify, type Account, type Link, type Person } from "./account-api";
 import { FeedHttpError, time, type Credentials } from "./feeds";
 
 const refusedRetryMs = 5000;
@@ -42,7 +42,7 @@ function SignIn({ onDone }: { onDone: () => Promise<unknown> }) {
 		{passkeysSupported() ? <button type="button" autoFocus disabled={busy}
 			onClick={() => void run(async () => { await signIn(); await onDone(); })}>Sign in with a passkey</button> : <Unsupported />}
 		{status}
-		<p className="caption">New here, or lost your passkeys? Ask an administrator for an enrollment link.</p>
+		<p className="caption">New here, or lost your passkeys? Ask an administrator for a link.</p>
 	</section>;
 }
 
@@ -83,27 +83,58 @@ export function AccountAccess({ children }: { children: (credentials: Credential
 	return children({ revision, onRefused, canMaintain: user.data.account.is_admin });
 }
 
+const Incomplete = () => <p role="alert">This link is incomplete. Open it exactly as you received it.</p>;
+
+/**
+ * The token of the link that opened this page. Browsers send the fragment to no server.
+ * The page keeps the token to itself, because a used-up address in the history helps nobody.
+ */
+function useToken() {
+	const [token, setToken] = useState(() => location.hash.slice(1));
+	useEffect(() => {
+		const take = () => {
+			const next = location.hash.slice(1);
+			if (!next) return;
+			setToken(next);
+			history.replaceState(history.state, "", location.pathname);
+		};
+		take();
+		addEventListener("hashchange", take);
+		return () => removeEventListener("hashchange", take);
+	}, []);
+	return token;
+}
+
+/** Looks at a link without using it, because mail scanners open links too. */
+const useLink = (link: string) => useQuery({
+	queryKey: ["link", link],
+	queryFn: ({ signal }) => account<Link>("/link", "POST", { link }, signal),
+	enabled: link !== "", retry: false, staleTime: Infinity,
+});
+
 export function EnrollView() {
 	const navigate = useNavigate();
 	const client = useQueryClient();
-	// Browsers send the fragment to no server, so the token stays here until it is used.
-	const [link] = useState(() => location.hash.slice(1));
+	const link = useToken();
 	const [name, setName] = useState(deviceName);
+	const { data, error } = useLink(link);
 	const { busy, run, status } = useAction();
+	const recovers = data?.purpose === "recover";
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
 		void run(async () => {
 			await enroll(link, name);
 			client.removeQueries({ queryKey: ["account"] });
-			await navigate({ to: "/account", replace: true });
+			await navigate({ to: "/account", hash: recovers ? "recovered" : undefined, replace: true });
 		});
 	};
 	return <section className="panel account">
-		<h1>Create your passkey</h1>
+		<h1>{recovers ? "Get back into your account" : "Create your passkey"}</h1>
 		<p>You sign in to Eddington with a passkey, which your device or password manager keeps. There is no password.</p>
-		{!link ? <p role="alert">This link is incomplete. Open it exactly as you received it.</p>
+		{!link ? <Incomplete /> : error ? <p role="alert">{failure(error)}</p>
 			: !passkeysSupported() ? <Unsupported />
-			: <form className="controls" onSubmit={submit}>
+			: data && <form className="controls" onSubmit={submit}>
+				<p>This is for <strong>{data.name}</strong>, {data.email}.{recovers && " Every other browser will be signed out."}</p>
 				<label>Name for this passkey <input type="text" required maxLength={64} value={name} onChange={event => setName(event.target.value)} /></label>
 				<button type="submit" disabled={busy}>Create passkey</button>
 			</form>}
@@ -111,10 +142,82 @@ export function EnrollView() {
 	</section>;
 }
 
+/** Confirms a new address. The person may be signed in on another device, or not at all. */
+export function ConfirmView() {
+	const link = useToken();
+	const { data, error } = useLink(link);
+	const [done, setDone] = useState(false);
+	const { busy, run, status } = useAction();
+	return <section className="panel account">
+		<h1>Confirm your address</h1>
+		{!link ? <Incomplete /> : error ? <p role="alert">{failure(error)}</p>
+			: done ? <p role="status">Your address is now {data?.sent_to}.</p>
+			: data?.purpose === "change_email" ? <>
+				<p>Use <strong>{data.sent_to}</strong> for the Eddington account of {data.name}, instead of {data.email}?</p>
+				<button type="button" disabled={busy} onClick={() => void run(async () => {
+					await account("/email/confirm", "POST", { link });
+					setDone(true);
+				})}>Use this address</button>
+			</> : data && <p role="alert">This link is not for an address.</p>}
+		{status}
+	</section>;
+}
+
+const linkStatus = (person: Person) => person.is_disabled ? "Disabled"
+	: person.link_expires_at_unix !== null ? `Link sent, works until ${time(person.link_expires_at_unix)}`
+	: Number(person.passkeys) ? "" : "Has not joined";
+
+function People({ locked, sendsMail }: { locked: boolean; sendsMail: boolean }) {
+	const people = useQuery({
+		queryKey: ["people"],
+		queryFn: async ({ signal }) => (await account<{ people: Person[] }>("/people", "GET", undefined, signal)).people,
+	});
+	const [name, setName] = useState("");
+	const [email, setEmail] = useState("");
+	const { busy, run, status } = useAction();
+	const change = (action: () => Promise<unknown>, done: string) => run(async () => {
+		try { await action(); } finally { await people.refetch(); }
+	}, done);
+	const off = locked || busy || !sendsMail;
+	return <section className="panel">
+		<h2>People</h2>
+		<p className="caption">Everyone here can see every commander.{!sendsMail && " This server is not set up to send email, so links come from the command line."}</p>
+		{status}
+		{people.error && <p role="alert">{failure(people.error)}</p>}
+		{people.data && <div className="storage-scroll"><table>
+			<thead><tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Passkeys</th><th scope="col">Status</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
+			<tbody>{people.data.map(person => <tr key={person.id}>
+				<th scope="row">{person.name}{person.is_admin && " (administrator)"}</th>
+				<td>{person.email}{!person.is_verified && " (not confirmed)"}</td><td>{person.passkeys}</td><td>{linkStatus(person)}</td>
+				<td><button type="button" disabled={off || person.is_disabled} onClick={() => {
+					const recovers = Number(person.passkeys) > 0;
+					if (!recovers || confirm(`Send ${person.name} a link to recover the account? Do this only if they asked for it.`)) {
+						void change(() => account(`/people/${person.id}/link`, "POST"), `Sent a link to ${person.email}.`);
+					}
+				}}>{Number(person.passkeys) ? "Send recovery link" : "Send invite again"}</button></td>
+			</tr>)}</tbody>
+		</table></div>}
+		<form className="controls" onSubmit={event => {
+			event.preventDefault();
+			void change(async () => {
+				await account("/people", "POST", { name, email });
+				setName("");
+				setEmail("");
+			}, `Invited ${email}.`);
+		}}>
+			<label>Name of the person <input type="text" required maxLength={64} disabled={off} value={name} onChange={event => setName(event.target.value)} /></label>
+			<label>Address <input type="email" required maxLength={254} disabled={off} value={email} onChange={event => setEmail(event.target.value)} /></label>
+			<button type="submit" disabled={off}>Send invite</button>
+		</form>
+	</section>;
+}
+
 export function AccountView() {
 	const client = useQueryClient();
 	const { data, refetch } = useAccount();
+	const recovered = useRouterState({ select: state => state.location.hash === "recovered" });
 	const [name, setName] = useState(deviceName);
+	const [email, setEmail] = useState("");
 	const { busy, run, status } = useAction();
 	if (!data) return null;
 	const change = (action: () => Promise<unknown>, done: string) => run(async () => {
@@ -129,14 +232,22 @@ export function AccountView() {
 					await client.resetQueries({ queryKey: ["account"] });
 				})}>Sign out</button></div>
 			<p className="caption">{data.account.email}{data.account.is_admin && " · administrator"}</p>
+			{!data.recently_verified && <p className="controls">
+				<button type="button" disabled={busy} onClick={() => void change(verify, "Confirmed. You can make changes for five minutes.")}>Confirm it's you</button>
+				<span>to make changes.</span></p>}
 			{status}
+			{data.sends_mail && <form className="controls" onSubmit={event => {
+				event.preventDefault();
+				void change(() => account("/email", "POST", { email }), `Open the link that was sent to ${email} to confirm it.`);
+			}}>
+				<label>New address <input type="email" required maxLength={254} disabled={locked} value={email} onChange={event => setEmail(event.target.value)} /></label>
+				<button type="submit" disabled={locked}>Change address</button>
+			</form>}
 		</section>
 		<section className="panel">
 			<h2>Passkeys</h2>
+			{recovered && data.passkeys.length > 1 && <p role="alert">You're back in. Remove every passkey below that you no longer have, so that nobody else can use it.</p>}
 			<p className="caption">Add one on every device you use, so that losing a device does not lock you out.</p>
-			{!data.recently_verified && <p className="controls">
-				<button type="button" disabled={busy} onClick={() => void change(verify, "Confirmed. You can change your passkeys for five minutes.")}>Confirm it's you</button>
-				<span>to add or remove passkeys.</span></p>}
 			<div className="storage-scroll"><table>
 				<thead><tr><th scope="col">Name</th><th scope="col">Works on</th><th scope="col">Added</th><th scope="col">Last used</th><th scope="col"><span className="visually-hidden">Actions</span></th></tr></thead>
 				<tbody>{data.passkeys.map(key => <tr key={key.id}>
@@ -167,5 +278,6 @@ export function AccountView() {
 				</tr>)}</tbody>
 			</table></div>
 		</section>
+		{data.account.is_admin && <People locked={!data.recently_verified} sendsMail={data.sends_mail} />}
 	</div>;
 }

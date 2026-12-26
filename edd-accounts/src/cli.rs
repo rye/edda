@@ -2,12 +2,11 @@
 use crate::{
 	config::Config,
 	database::{Connection, install, operator},
-	secret::Token,
+	secret::{Token, link_url},
 };
 use anyhow::{Context, Result, bail, ensure};
 use edd_config::ConnectionSources;
 use std::{ffi::OsString, path::Path};
-use url::Url;
 
 const USAGE: &str = "\
 usage: eddington accounts [--config PATH] <command>
@@ -21,6 +20,7 @@ usage: eddington accounts [--config PATH] <command>
   disable <email>                refuse sign-in and end the account's sessions
   enable <email>                 allow sign-in again
   sign-out <email>               end the account's sessions
+  history                        show the latest changes to accounts
 
 It reads [edd-ingest-api.accounts] from the shared configuration, and connects
 with DATABASE_URL, as the owner of the accounts schema. An enrollment link works
@@ -90,6 +90,18 @@ pub async fn run_cli(input: Vec<OsString>) -> Result<()> {
 			let ended = operator::end_sessions(&mut db, account).await?;
 			println!("ended {ended} sessions of {email}");
 		}
+		["history"] => {
+			for row in operator::history(&mut db).await? {
+				println!(
+					"{}\t{}\t{}\tby {}\t{}",
+					row.at,
+					row.account,
+					row.kind,
+					row.actor,
+					row.detail.unwrap_or_default()
+				);
+			}
+		}
 		_ => bail!("{USAGE}"),
 	}
 	Ok(())
@@ -156,14 +168,6 @@ async fn add(
 async fn link(db: &mut Connection, config: &Config, account: uuid::Uuid) -> Result<()> {
 	let token = Token::new()?;
 	operator::create_link(db, account, token.hash()).await?;
-	println!("{}", enrollment_url(&config.sign_in_origin()?, &token));
+	println!("{}", link_url(&config.sign_in_origin()?, "/enroll", &token));
 	Ok(())
-}
-
-/// The token is in the fragment, which browsers send to no server.
-fn enrollment_url(origin: &Url, token: &Token) -> String {
-	let mut url = origin.clone();
-	url.set_path("/enroll");
-	url.set_fragment(Some(token.expose()));
-	url.into()
 }

@@ -23,6 +23,7 @@ const MAX_BODY: usize = 64 * 1024;
 /// Anyone can send a body, and each one holds a connection until it is complete.
 const BODY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_NAME: usize = 64;
+const MAX_EMAIL: usize = 254;
 
 impl Accounts {
 	pub fn routes(&self) -> Router {
@@ -31,6 +32,11 @@ impl Accounts {
 			.route("/v1/account/session", get(session))
 			.route("/v1/account/sign-in/start", post(start_sign_in))
 			.route("/v1/account/sign-in/finish", post(finish_sign_in))
+			.route("/v1/account/link", post(link))
+			.route("/v1/account/email", post(ask_email))
+			.route("/v1/account/email/confirm", post(change_email))
+			.route("/v1/account/people", get(people).post(invite))
+			.route("/v1/account/people/{id}/link", post(send_link))
 			.route("/v1/account/enroll/start", post(start_enrollment))
 			.route("/v1/account/enroll/finish", post(finish_enrollment))
 			.route("/v1/account/verify/start", post(start_check))
@@ -88,6 +94,25 @@ struct Enrollment {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LinkToken {
+	link: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewEmail {
+	email: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invite {
+	email: String,
+	name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Named {
 	name: String,
 }
@@ -99,6 +124,30 @@ fn name(text: &str) -> Result<String, Failure> {
 		return Err(Failure::Invalid);
 	}
 	Ok(text.to_owned())
+}
+
+/// An address that the database and a mail server accept.
+fn email(text: &str) -> Result<String, Failure> {
+	let text = text.trim();
+	let odd = |ch: char| ch.is_whitespace() || ch.is_control() || ch == '"';
+	if text.chars().count() > MAX_EMAIL
+		|| text.contains(odd)
+		|| text.matches('@').count() != 1
+		|| text.parse::<lettre::Address>().is_err()
+	{
+		return Err(Failure::Invalid);
+	}
+	Ok(text.to_owned())
+}
+
+/// Finishes the work even if the browser hangs up, so that no message goes out
+/// for a link that is never stored.
+async fn to_the_end(
+	work: impl Future<Output = Result<(), Failure>> + Send + 'static,
+) -> Result<(), Failure> {
+	tokio::spawn(work)
+		.await
+		.unwrap_or(Err(Failure::Unavailable))
 }
 
 type Id = Result<Path<Uuid>, PathRejection>;
@@ -134,6 +183,7 @@ async fn overview(
 		},
 		"session": overview.session.id,
 		"recently_verified": overview.session.is_recent,
+		"sends_mail": accounts.has_mail(),
 		"passkeys": overview.passkeys,
 		"sessions": overview.sessions,
 	})))
@@ -168,12 +218,71 @@ async fn start_enrollment(
 	State(accounts): State<Accounts>,
 	Body(body): Body<Enrollment>,
 ) -> Result<Json<Value>, Failure> {
-	let (question, email) = accounts
+	let asked = accounts
 		.start_enrollment(&body.link, name(&body.name)?)
 		.await?;
+	Ok(question(&asked))
+}
+
+/// What a link is for, so that its page can ask before it uses the link.
+async fn link(
+	State(accounts): State<Accounts>,
+	Body(body): Body<LinkToken>,
+) -> Result<Json<Value>, Failure> {
+	let link = accounts.link(&body.link).await?;
 	Ok(Json(json!({
-		"ceremony": question.ceremony, "options": question.options, "email": email,
+		"purpose": link.purpose, "name": link.account.name, "email": link.account.email,
+		"sent_to": link.sent_to,
 	})))
+}
+
+async fn ask_email(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	Body(body): Body<NewEmail>,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	let email = email(&body.email)?;
+	to_the_end(async move { accounts.ask_email(&session, &email).await }).await?;
+	Ok(StatusCode::ACCEPTED)
+}
+
+async fn change_email(
+	State(accounts): State<Accounts>,
+	Body(body): Body<LinkToken>,
+) -> Result<StatusCode, Failure> {
+	accounts.change_email(&body.link).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+async fn people(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+) -> Result<Json<Value>, Failure> {
+	let session = accounts.session(&Method::GET, &headers).await?;
+	Ok(Json(json!({ "people": accounts.people(&session).await? })))
+}
+
+async fn invite(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	Body(body): Body<Invite>,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	let (email, name) = (email(&body.email)?, name(&body.name)?);
+	to_the_end(async move { accounts.invite(&session, &email, &name).await }).await?;
+	Ok(StatusCode::CREATED)
+}
+
+async fn send_link(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+	path: Id,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::POST, &headers).await?;
+	let id = id(&path)?;
+	to_the_end(async move { accounts.send_link(&session, id).await }).await?;
+	Ok(StatusCode::CREATED)
 }
 
 async fn finish_enrollment(

@@ -1,6 +1,8 @@
 //! The `[edd-ingest-api.accounts]` table.
+use crate::mail::MailConfig;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
+use std::path::Path;
 use url::Url;
 
 /// Where accounts are stored and the one address where people sign in.
@@ -16,14 +18,28 @@ pub struct Config {
 	pub(crate) domain: String,
 	/// The exact origin of the sign-in page, on `domain` or below it.
 	pub(crate) origin: String,
+	/// Lets administrators send links by email.
+	pub(crate) mail: Option<MailConfig>,
 }
 
 impl Config {
+	/// Resolves the paths of files against the directory of the configuration.
+	#[must_use]
+	pub fn rebased(mut self, directory: &Path) -> Self {
+		if let Some(mail) = &mut self.mail {
+			mail.rebase(directory);
+		}
+		self
+	}
+
 	/// # Errors
 	/// Returns an error if a name could change the connection, or if browsers
 	/// would refuse passkeys for the domain and origin.
 	pub fn validate(&self) -> Result<()> {
 		self.sign_in_origin()?;
+		if let Some(mail) = &self.mail {
+			mail.validate()?;
+		}
 		ensure!(
 			!["postgres", "template0", "template1"].contains(&self.database.as_str())
 				&& [&self.database, &self.user].into_iter().all(|name| {
@@ -86,6 +102,7 @@ mod tests {
 			port: None,
 			domain: domain.into(),
 			origin: origin.into(),
+			mail: None,
 		}
 	}
 

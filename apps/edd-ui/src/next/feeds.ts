@@ -5,6 +5,8 @@ export type Numeric = number | string;
 export interface Feed {
 	status: string;
 	sampled_at_unix?: Numeric;
+	/** Browser clock, in milliseconds, when this response arrived. Only the feeds judged by their age have it. */
+	received_at_ms?: number;
 }
 export interface Landmark {
 	name: string;
@@ -52,7 +54,8 @@ export interface SpanshCoverage {
 	generations?: GenerationBounds[];
 	generations_truncated?: boolean;
 	superseded_bootstraps?: string[];
-	broken_chain?: { recovery_command?: string } | null;
+	/** `previous_end` is null when nothing is imported, and `month_start` when no newer monthly dump exists. */
+	broken_chain?: { previous_end?: string | null; month_start?: string | null; recovery_command?: string } | null;
 }
 export interface EvidenceSource {
 	label: string;
@@ -235,8 +238,6 @@ export interface EddnWorker {
 export interface EddnStatusFeed extends Feed {
 	/** Most recently updated first. */
 	workers?: EddnWorker[];
-	/** Browser clock, in milliseconds, when this response arrived. Add the time since to each age. */
-	received_at_ms?: number;
 }
 
 export type Severity = "critical" | "warning" | "info";
@@ -389,7 +390,7 @@ export function useFeed<T extends Feed>(path: string, { token, revision, onRefus
 			// Keep the last sample and its mounted controls during transient failures.
 			if (feed.status === "busy" || feed.status === "unavailable") throw new TemporaryFeedError(feed);
 			if (path === "imports" && (feed as ImportFeed).local?.status === "busy") throw new TemporaryFeedError(feed);
-			if (path === "eddn-status") (feed as EddnStatusFeed).received_at_ms = Date.now();
+			if (path === "eddn-status" || path === "imports") feed.received_at_ms = Date.now();
 			if (path === "coverage") await expandCoverageGrids(feed as CoverageFeed);
 			return feed;
 		},

@@ -77,7 +77,7 @@ test("Commander renders proxied sections, isolates failures, and navigates in th
 		expect(section("inventory")).toContain("Not observed");
 		const header = mount.querySelector("header");
 		expect(header?.querySelector('[aria-current="page"]')?.textContent).toBe("Commander");
-		for (const [to, path] of [["/backend", "/backend/ingest"], ["/backend/events"], ["/galaxy"], ["/commander"]]) {
+		for (const [to, path] of [["/backend", "/backend/status"], ["/backend/events"], ["/galaxy"], ["/commander"]]) {
 			const link = mount.querySelector<HTMLAnchorElement>(`a[href="${to}"]`);
 			await act(async () => {
 				link!.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);

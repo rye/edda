@@ -23,4 +23,4 @@
 .tip span { display: grid; grid-template-columns: .7rem 1fr auto; align-items: center; gap: .45rem; }
 .tip i { height: .2rem; background: var(--swatch); }
 .values { max-height: 20rem; overflow: auto; margin-top: .6rem; }
-.chart summary { font-size: .875rem; }
+.chart summary { width: fit-content; padding-block: .5rem; font-size: .875rem; }

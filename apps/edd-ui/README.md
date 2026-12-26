@@ -58,13 +58,28 @@ parsed payload fields, payload JSON, or the envelope. Selecting an event moves
 focus to its details. Use the back button there to return to the selected row
 or, if it has left the list, to the list itself.
 
-Commander shows when the dashboard fetched each card separately from when the
-game recorded the observation and the collector received it. Source and receipt
-ages continue to advance between refreshes. A journal gap can hide later movement.
-The material filter searches journal names across categories, including items
-whose last known quantity was zero.
+Commander has a section for each part of a player's life, in `src/next/commander`.
+The open one is in the address as `?tab=`, and what is open inside it as `view`,
+`ship`, `kind` or `look`.
 
-Commander and Live events share one voice player. Enabling voice on either page
+| Section | Address | Shows |
+| --- | --- | --- |
+| Overview | `/commander` | The commander, ship and system, what to do next, balance and the closest promotions |
+| Ships | `?tab=ships` | The fleet, stored modules (`view=modules`) and one ship with its modules (`ship=<id>`) |
+| Materials | `?tab=inventory` | Materials by grade or as a list, cargo (`view=cargo`) and the ship locker (`view=locker`) |
+| Ranks & reputation | `?tab=ranks` | Ranks, reputation, engineers and milestones from the lifetime totals |
+| Missions | `?tab=missions` | Active missions, community goals and past missions |
+| Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
+| Travel | `?tab=travel` | What happened lately, and the live journal (`view=live`) with a filter and details |
+
+A section reads only what it shows, once a minute and a second after the game
+writes something that can change it. `reads.ts` reads long lists to their end.
+A line at the top of each section says how old the newest journal entry behind it
+is, and when the dashboard last asked. If a read fails, the section keeps the last
+answer, says how old that is, and offers another try. A fact that no journal entry
+states is unknown and never zero, and a gap in the journal is said once.
+
+The voice menu on Commander and the controls on Live events share one voice player. Enabling voice on either page
 opts in for the current shell session. Trusted-device mode uses the announcement WebSocket,
 and token mode uses authenticated announcement SSE.
 
@@ -81,11 +96,13 @@ hashes open their React routes.
 | `Hero`, `SystemArt`, `StarField`, `Star`, `Planet` | The top of a page about one place or person. A hero is a direct child of the page and spans the window |
 | `Banner` | The top of a page about a person: an insignia, a name and a few facts |
 | `Panel`, `Grid`, `Facts` | One subject on its own surface. `look="solid"` is for pages with many numbers, and `look="blue"` for shields |
-| `Stat`, `StatStrip`, `Ring`, `Meter`, `FillBox` | Single numbers, shares and counts |
-| `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=` |
+| `Stat`, `StatStrip`, `Ring`, `Meter`, `Scale`, `FillBox` | Single numbers, shares, values on both sides of zero, and counts |
+| `Tabs`, `useTab` | The parts of a page. The open one is in the address, as `?tab=`. With `alone`, each part opens at its top and drops the rest of the address |
 | `Tile`, `Button`, `ButtonLink`, `Chip`, `ChipLink`, `Has`, `Field` | Links, actions, filters, services and form fields |
 | `Table` | Rows that sort. On a phone each row becomes a card |
 | `LineChart`, `Chart` | Values over time with a legend and a tag at the end of each line, or any other chart in the same look |
+| `Menu` | A button with a small panel for settings that people rarely change |
+| `ShipArt` | A drawing of a ship. Related types share a hull, and an unknown type gets a plain one |
 | `Slot`, `Slots` | Modules on a ship, and empty places |
 | `Medal`, `Rank`, `MaterialGrade`, `MaterialKind`, `Icon` | Awards, insignia and icons |
 | `Empty`, `Loading`, `Notice`, `ErrorNotice` | What to show without data |
@@ -111,7 +128,8 @@ database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with 
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
 than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
-The data and the list of pages are in `preview/fixtures.ts`.
+An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, and those of the commander,
+who can also be `empty`, `old`, `failing` or `down`, in `preview/commander.ts`.
 
 ### Manual Spansh requests
 

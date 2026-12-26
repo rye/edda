@@ -88,7 +88,7 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 	ensure!(
 		!edd_ingestion::restore_source_readiness(&mut admin)
 			.await?
-			.quiescent()
+			.is_quiescent()
 	);
 	ensure!(
 		edd_ingestion::quiesce_restored_sources(&mut admin)
@@ -155,7 +155,7 @@ async fn restored_paths_and_physical_observations_are_invalidated_without_identi
 		again["sources_marked_missing"] == 0
 			&& edd_ingestion::restore_source_readiness(&mut admin)
 				.await?
-				.quiescent()
+				.is_quiescent()
 	);
 	ensure!(
 		complete.0.join("systems.jsonl").is_file() && pending.0.join("systems.jsonl").is_file(),

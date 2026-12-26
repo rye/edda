@@ -448,13 +448,13 @@ pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<V
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundConfiguration {
 	/// Whether the reader role can log in itself. A restored target must refuse this.
-	pub reader_login: bool,
+	pub reader_can_log_in: bool,
 }
 
 /// Operator-only read audit for backup/restore. Never repairs grants, changes
 /// ownership, migrates schemas, creates roles or enrolls login identities.
 /// Source installations may retain a legacy reader LOGIN; restored targets
-/// additionally require the returned [`BoundConfiguration::reader_login`] to be false.
+/// additionally require the returned [`BoundConfiguration::reader_can_log_in`] to be false.
 ///
 /// # Errors
 /// Returns an error if the stored role binding or privileges differ from the requested
@@ -496,8 +496,8 @@ async fn verify_bound_configuration_mode(
             let unsafe_objects:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','S','f') AND pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text<>$2) OR EXISTS(SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND (pg_catalog.pg_get_userbyid(p.proowner)::pg_catalog.text<>$2 OR (p.prosecdef AND NOT EXISTS(SELECT 1 FROM pg_catalog.unnest(p.proconfig) setting WHERE setting~'^search_path=pg_catalog, ?pg_temp$'))))").bind(schema).bind(owner).fetch_one(&mut *tx).await?;
             ensure!(!unsafe_objects,"managed table/function ownership or security-definer metadata is unsafe");
         }
-        let reader_login:bool=sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1").bind(&roles.public_reader).fetch_one(&mut *tx).await?;
-        Ok::<_,anyhow::Error>(BoundConfiguration{reader_login})
+        let reader_can_log_in:bool=sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1").bind(&roles.public_reader).fetch_one(&mut *tx).await?;
+        Ok::<_,anyhow::Error>(BoundConfiguration{reader_can_log_in})
     }.await;
 	match result {
 		Ok(value) => {

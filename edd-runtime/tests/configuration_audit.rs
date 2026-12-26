@@ -18,7 +18,7 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 	let roles = RoleSet::with_prefix(database.name());
 	configure_roles(&mut admin, &roles).await?;
 	let audit = verify_bound_configuration(&mut admin, &roles).await?;
-	ensure!(!audit.reader_login);
+	ensure!(!audit.reader_can_log_in);
 	sqlx::query("SET search_path=public,pg_catalog")
 		.execute(&mut admin)
 		.await?;
@@ -96,7 +96,7 @@ async fn audit_refuses_stale_acl_owner_binding_and_service_without_repair() -> R
 	ensure!(
 		verify_bound_configuration(&mut admin, &roles)
 			.await?
-			.reader_login,
+			.reader_can_log_in,
 		"legacy source reader LOGIN was rejected"
 	);
 	sqlx::query(sqlx::AssertSqlSafe(format!(

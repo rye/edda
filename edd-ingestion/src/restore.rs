@@ -25,7 +25,7 @@ impl SourceReadiness {
 	/// Whether nothing uses the sources. Expired leases don't count: they still
 	/// need the fenced recovery.
 	#[must_use]
-	pub fn quiescent(&self) -> bool {
+	pub fn is_quiescent(&self) -> bool {
 		self.active_leases == 0 && self.running_attempts == 0 && self.reservations == 0
 	}
 }
@@ -79,7 +79,7 @@ pub async fn quiesce_restored_sources(db: &mut PgConnection) -> Result<Value> {
 	let mut tx = db.begin().await?;
 	let result=tokio::time::timeout(std::time::Duration::from_secs(10),async {
         crate::lock(&mut tx).await?;operator(&mut tx).await?;
-        let before=readiness(&mut tx).await?;ensure!(before.quiescent(),"restored source recovery refuses active leases/attempts or acquisition commitments");
+        let before=readiness(&mut tx).await?;ensure!(before.is_quiescent(),"restored source recovery refuses active leases/attempts or acquisition commitments");
         let sources:Vec<String>=sqlx::query_scalar("SELECT source_id FROM edda_ingestion.source_access WHERE state='available' ORDER BY source_id LIMIT 4097").fetch_all(&mut *tx).await?;
         ensure!(sources.len()<=4096,"restored source path inventory exceeds finite bound");
         let invalidated=sqlx::query("UPDATE edda_ingestion.resource_observation SET valid=false WHERE singleton").execute(&mut *tx).await?.rows_affected();

@@ -386,7 +386,7 @@ async fn capture(
 				.map(|snapshot| snapshot.profile.collector_id.as_str()),
 		)?;
 		ensure!(
-			readiness.quiescent(),
+			readiness.is_quiescent(),
 			"backup has active leases/attempts/acquisition commitments"
 		);
 		let services = if let Some(authorization) = service_connect {
@@ -411,7 +411,7 @@ async fn capture(
 		.await?;
 		let audit = crate::verify_bound_configuration(&mut snapshot, &roles).await?;
 		ensure!(
-			audit.reader_login == reader_login,
+			audit.reader_can_log_in == reader_login,
 			"backup role audit changed"
 		);
 		if let Some(commander) = &commander {
@@ -882,7 +882,7 @@ pub async fn restore(db: &mut PgConnection, options: &RestoreOptions) -> Result<
 		roles::close_connect(&mut postflight, &endpoint, &manifest.roles, commander_roles).await?;
 		let audit = crate::verify_bound_configuration(&mut postflight, &manifest.roles).await?;
 		ensure!(
-			!audit.reader_login,
+			!audit.reader_can_log_in,
 			"restored reader unexpectedly permits direct login"
 		);
 		roles::audit(

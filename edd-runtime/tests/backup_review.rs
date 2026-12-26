@@ -179,7 +179,7 @@ async fn restore_excludes_database_access_and_durably_marks_failed_postflight() 
 	ensure!(
 		!edd_runtime::verify_bound_configuration(&mut restored, &roles)
 			.await?
-			.reader_login,
+			.reader_can_log_in,
 		"source reader LOGIN escaped separate role manifest"
 	);
 	// Corrupt only a declared postflight invariant, retaining valid dump/archive

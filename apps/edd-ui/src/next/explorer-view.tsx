@@ -472,7 +472,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			ages, ageLabels: layerOf.scheme.bucketLabels, source: cellSource, observed,
 		});
 	}, []);
-	const cellSource = source.kind === "tiles" ? "Tile cell" : "Snapshot";
+	const cellSource = source.kind === "tiles" ? "On the map" : "Snapshot";
 	const observedAt = source.kind === "tiles" ? source.feed.startedAt : source.kind === "snapshot" ? source.choice.snapshot.observed_at : undefined;
 	const openPickedCell = useCallback((hit: PickedCell) => {
 		const found = frame.sources.find(candidate => candidate.key === hit.key);
@@ -910,7 +910,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				<Legend specks={specks} camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
 			</div>
 			<div className="explorer-status">
-				<p className="readout">{status.caption}{maintains && scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}`}{trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : loading ? " · loading tiles…" : ""}{maintains && scene.selection?.limited ? " · budget reached" : ""}</p>
+				<p className="readout">{status.caption}{trouble ? " · Some of the map could not be loaded" : loading ? " · Loading more detail…" : ""}{maintains && scene.selection
+					&& ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}${trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : ""}${scene.selection.limited ? " · budget reached" : ""}`}</p>
 				<p className="readout explorer-hover">{hover ?? <><span className="explorer-distance">{camera.mode.toUpperCase()} · {ly(camera.distance)} from </span>{`X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</>}</p>
 				{bar && <p className="readout explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</p>}
 			</div>
@@ -933,16 +934,17 @@ function sourceStatus(source: Source, explorer: ReturnType<typeof useExplorerFee
 			notice: undefined,
 		};
 	}
-	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : maintains ? " No coverage snapshot grid is available yet." : "";
-	const reason = explorer.failed ? "Explorer feed unavailable." : ({
-		not_built: "Map tiles are not built yet.",
-		migration_required: "Explorer tile tables are not installed.",
-		not_configured: "Explorer database not configured.",
-		unavailable: "Explorer feed unavailable.",
-	} as Record<string, string>)[explorer.feed?.status ?? ""];
+	const showing = grid ? ` Showing ${grid}: cells only, with no heights or single systems.` : " No coverage snapshot grid is available yet.";
+	const failed = ["The map could not be loaded.", "The explorer feed is unavailable."] as const;
+	const [reason, detail] = explorer.failed ? failed : ({
+		not_built: ["The detailed map is not ready yet.", "Its tiles are not built."],
+		migration_required: ["The detailed map is not ready yet.", "The tables for its tiles are not installed."],
+		not_configured: ["The detailed map is not available.", "No explorer database is configured."],
+		unavailable: failed,
+	} as Record<string, readonly [string, string]>)[explorer.feed?.status ?? ""] ?? [];
 	return {
 		caption: grid ? `Snapshot grid · ${choice!.snapshot.observed_at}` : "No data",
-		notice: reason ? reason + showing : source.kind === "none" ? "Loading galaxy data…" : undefined,
+		notice: reason ? maintains ? `${reason} ${detail}${showing}` : reason : source.kind === "none" ? "Loading galaxy data…" : undefined,
 	};
 }
 
@@ -1098,7 +1100,7 @@ function TileStaleList({ manifest, cache, step, box, center, centerLabel, region
 		} catch (error) {
 			if (id === request.current) setState({
 				key, running: false, rows: previous?.rows ?? [],
-				error: error instanceof ReaderRefused ? error.message : "Tiles unavailable. Try again.",
+				error: error instanceof ReaderRefused ? error.message : "The search could not read the map. Try again.",
 			});
 		}
 	};
@@ -1106,14 +1108,14 @@ function TileStaleList({ manifest, cache, step, box, center, centerLabel, region
 	const result = state?.result;
 	const now = Date.now();
 	return <>
-		<p className="readout">Nearest to {centerLabel} in {regionText}. Last seen as of the tile scan.</p>
+		<p className="readout">Nearest to {centerLabel} in {regionText}. Last seen when the map was updated.</p>
 		<div className="controls">
 			<button type="button" disabled={state?.running} onClick={() => void run(false)}>{state ? "Search again" : "Find systems"}</button>
 			{result?.frontier && !outdated && <button type="button" disabled={state?.running} onClick={() => void run(true)}>Continue search</button>}
 		</div>
-		<p className="caption" role="status">{state?.running ? "Searching tiles…" : state?.error ? state.error : !state ? "Search the loaded region for stale systems."
+		<p className="caption" role="status">{state?.running ? "Searching…" : state?.error ? state.error : !state ? "Search the loaded region for stale systems."
 			: `${number(state.rows.length)} ${state.rows.length === 1 ? "system" : "systems"}${result && Number.isFinite(result.coveredRadiusLy) ? ` · complete within ${ly(result.coveredRadiusLy)}` : ""}${outdated ? " · region or threshold changed" : ""}`}</p>
-		{result && (result.truncated || result.absent.length > 0) && <p className="readout">Some tiles were truncated or missing; results may omit systems.</p>}
+		{result && (result.truncated || result.absent.length > 0) && <p className="readout">Some of the map could not be read, so systems may be missing here.</p>}
 		{state && state.rows.length > 0 && <ul className="system-results explorer-stale-list">{state.rows.map(row => <li key={row.address}>
 			<button type="button" onClick={() => selectRow(row)}>
 				<strong>System {row.address}</strong>

@@ -369,7 +369,7 @@ test("a normal user reaches no maintenance page by navigation or address, and re
 		expect([path, links()]).toEqual([path, ["Galaxy", "Search", "Commander", "Account"]]);
 		expect(mount.querySelector('nav[aria-label="Maintenance sections"], a[href^="/backend"]')).toBeNull();
 		// The map does not speak of a coverage grid that this person may not have.
-		if (path === "/explorer") expect(mount.querySelector(".explorer-notice")?.textContent).toBe("Explorer feed unavailable.");
+		if (path === "/explorer") expect(mount.querySelector(".explorer-notice")?.textContent).toBe("The map could not be loaded.");
 		if (/^\/(?:backend|ingest)/.test(path)) expect([path, heading()]).toEqual([path, "Administrators only"]);
 		expect([path, maintenanceFeeds()]).toEqual([path, []]);
 		await act(async () => root!.unmount());

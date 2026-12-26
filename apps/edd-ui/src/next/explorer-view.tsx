@@ -9,7 +9,7 @@ import {
 } from "react";
 import { sessionContext } from "./access";
 import { TargetsPanel } from "./explorer-targets";
-import { ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
+import { FeedHttpError, ReaderRefused, number, readJson, useFeed, type CoverageFeed, type Credentials } from "./feeds";
 import { CellSystems, SystemInspector, SystemSearch, systemPosition, useSystemRecord, useSystemSelection, type MapCell } from "./system-directory";
 import {
 	cameraAt, clamp, clampCamera, flyDurationMs, flyTo, homeCamera, keyStep, orbit, orbitPixels, panPixels, projection, systemDistance, toggleMode,
@@ -18,6 +18,8 @@ import {
 import { runSearch } from "./search-api";
 import { starClasses } from "./search-modes";
 import { spectrum, stellarResults } from "./explorer/stellar";
+import { commanderLocation, commanderPlace, commanderRefetchMs, flightText, unavailableText, type CommanderContext } from "./explorer/commander";
+import { ControlsHelp } from "./explorer/controls-help";
 import { LandingTimer } from "./explorer/landing";
 import { useProfile } from "./explorer/profile";
 import { createGalaxyGL } from "./explorer/webgl";
@@ -31,11 +33,12 @@ import {
 	pickSystem, populatedColor, renderFrame, starColor, toneRange, unknownColor, type FrameMode, type FrameSource, type PickedCell,
 } from "./explorer/splat";
 import { formatAge, formatDay, searchStale, stepThreshold, type Box, type StaleResult, type StaleRow } from "./explorer/stale";
+import { slowTileMs, tileNotice } from "./explorer/tile-notice";
 import { TileCache } from "./explorer/tile-cache";
 import { canvasTileImages, maxFadePixels, TileFade } from "./explorer/tile-fade";
 import { explorerFeedPath, tileFetcher } from "./explorer/tile-fetch";
 import { parseExplorerFeed, type ExplorerFeed, type Manifest } from "./explorer/tile-format";
-import { decodeViewState, encodeViewSearch, maxCoordinate, validAddress, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
+import { decodeViewState, encodeViewSearch, maxCoordinate, viewKeys, type Layer, type ViewState } from "./explorer/url-state";
 
 export const commanderContextPath = "/v1/dashboard/commander/context";
 /** Viewport used until the stage has been measured (and in tests without layout). */
@@ -85,34 +88,38 @@ function useExplorerFeed({ token, revision, onRefused }: Credentials) {
 	return { feed: data?.status === "unavailable" && kept ? kept : data, failed: query.isError };
 }
 
-export interface CommanderLocation { name?: string; address?: string; position: Vec3 }
-type CommanderContext = { confirmed_location?: { system_name?: string; system_address?: string; star_pos_ly?: unknown[] } | null } | null;
 const commanderStringKeys = new Set(["system_address", "sequence", "received_through", "processed_through"]);
 
-/** The commander's confirmed location from the private context feed, or undefined without one. */
-export function commanderLocation(context: CommanderContext | undefined): CommanderLocation | undefined {
-	const location = context?.confirmed_location;
-	const coordinates = location?.star_pos_ly;
-	if (!location || !Array.isArray(coordinates) || coordinates.length !== 3) return;
-	const [x, y, z] = coordinates.map(value => typeof value === "number" || typeof value === "string" ? Number(value) : NaN);
-	if (![x, y, z].every(value => Number.isFinite(value) && Math.abs(value) <= maxCoordinate)) return;
-	const address = typeof location.system_address === "string" && validAddress(location.system_address) ? location.system_address : undefined;
-	return { name: typeof location.system_name === "string" ? location.system_name : undefined, address, position: { x, y, z } };
-}
+/** A refused reader is shown nothing, not even an answer from before the refusal. */
+const commanderAnswer = (data: CommanderContext | undefined, error: Error | null) =>
+	({ location: error instanceof ReaderRefused ? undefined : commanderLocation(data), error });
 
 /** Polls the commander's location; `latest` re-reads it so a fly-to uses the newest position. */
 function useCommanderLocation({ token, revision }: Credentials) {
 	const query = useQuery({
 		queryKey: ["explorer-commander", revision],
-		queryFn: ({ signal }) => readJson<CommanderContext>(commanderContextPath, signal, token, commanderStringKeys),
-		refetchInterval: query => query.state.error ? false : 60_000,
+		queryFn: async ({ signal, client, queryKey }) => {
+			try {
+				return await readJson<CommanderContext>(commanderContextPath, signal, token, commanderStringKeys);
+			} catch (error) {
+				// A later failed retry must never fall back to a position from before a refusal.
+				if (error instanceof ReaderRefused && !signal.aborted) client.setQueryData(queryKey, null);
+				throw error;
+			}
+		},
+		refetchInterval: query => commanderRefetchMs(query.state.error),
+		refetchOnWindowFocus: query => !(query.state.error instanceof ReaderRefused),
+		refetchOnReconnect: query => !(query.state.error instanceof ReaderRefused),
 		retry: false,
 	});
-	const location = useMemo(() => commanderLocation(query.data), [query.data]);
+	const current = useMemo(() => commanderAnswer(query.data, query.error), [query.data, query.error]);
 	const { refetch } = query;
 	// A failed read keeps the last answer as its data, so a brief outage still flies to the last known position.
-	const latest = useCallback(async () => commanderLocation((await refetch()).data), [refetch]);
-	return { location, latest };
+	const latest = useCallback(async () => {
+		const { data, error } = await refetch();
+		return commanderAnswer(data, error);
+	}, [refetch]);
+	return { ...current, latest };
 }
 
 const sameCameraKeys = (a: Record<string, unknown>, b: Record<string, unknown>, keys: readonly string[]) =>
@@ -492,7 +499,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const [targets, setTargets] = useState<readonly TargetSystem[]>([]);
 	const targetMarks = useMemo(() => targets.map((system, index) => ({ position: system.position, label: String(index + 1) })), [targets]);
 	const commanderAt = commander.location?.position;
-	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander", position: commanderAt }] : landmarks,
+	const marks = useMemo(() => commanderAt ? [...landmarks, { name: "Commander (last confirmed)", position: commanderAt }] : landmarks,
 		[commanderAt?.x, commanderAt?.y, commanderAt?.z]);
 	const gpu = useRef<ReturnType<typeof createGalaxyGL>>(undefined);
 	const [landing] = useState(() => new LandingTimer());
@@ -737,15 +744,27 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [fullscreen]);
 
 	const [commanderNotice, setCommanderNotice] = useState<string>();
+	const refreshError = commander.error;
+	// A missing optional feed stays quiet until asked for, unless a cached marker remains visible.
+	const missingFeed = refreshError instanceof FeedHttpError && refreshError.status === 404;
+	const failedPoll = refreshError && (!missingFeed || commander.location);
+	const positionNotice = failedPoll
+		? commander.location ? flightText(commander.location, true) : unavailableText(refreshError)
+		: commanderNotice;
+	useEffect(() => {
+		if (refreshError && !missingFeed) setCommanderNotice(undefined);
+	}, [refreshError, missingFeed]);
 	useEffect(() => {
 		if (!commanderNotice) return;
-		const timer = window.setTimeout(() => setCommanderNotice(undefined), 4000);
+		const timer = window.setTimeout(() => setCommanderNotice(undefined), 10_000);
 		return () => window.clearTimeout(timer);
 	}, [commanderNotice]);
 	/** Flies to the commander's newest confirmed position and selects that system when its address is known. */
 	const flyToCommander = useCallback(async () => {
-		const location = await commander.latest();
-		if (!location) return setCommanderNotice("Commander location unavailable.");
+		const { location, error } = await commander.latest();
+		if (!location) return setCommanderNotice(!error || error instanceof FeedHttpError && error.status === 404
+			? unavailableText(error) : undefined);
+		if (!error) setCommanderNotice(flightText(location, false));
 		if (location.address && directory) selectAddress(location.address, location.position, true);
 		else fly(cameraAt(cameraRef.current, location.position));
 	}, [commander.latest, directory, selectAddress, fly]);
@@ -756,6 +775,12 @@ function Explorer({ coverage, explorer, credentials }: {
 	}, [directory, selectAddress, fly]);
 	const viewCenter = useCallback(() => cameraRef.current.target, []);
 	const closeTargets = useCallback(() => setTargetsOpen(false), []);
+	const [helpOpen, setHelpOpen] = useState(false);
+	const helpButton = useRef<HTMLButtonElement>(null);
+	const closeHelp = () => {
+		setHelpOpen(false);
+		helpButton.current?.focus();
+	};
 	const setMode = (mode: Mode) => moveCamera(toggleMode(cameraRef.current, mode), true);
 	const stepAge = (direction: 1 | -1) => setAge(stepThreshold(steps.map(s => s.months), step?.months ?? null, direction));
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
@@ -766,7 +791,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			if (drawing) {
 				setDrawing(false);
 				setDraft(undefined);
-			} else if (address || invalid) select();
+			} else if (helpOpen) setHelpOpen(false);
+			else if (address || invalid) select();
 			else if (cell) setCell(undefined);
 			else if (targetsOpen) setTargetsOpen(false);
 			else if (fullscreen === "filled") setFullscreen("none");
@@ -776,6 +802,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		if (event.key === "f" || event.key === "F") return handled(), toggleFullscreen();
 		if (event.key === "c" || event.key === "C") return handled(), void flyToCommander();
 		if (event.key === "t" || event.key === "T") return handled(), setTargetsOpen(open => !open);
+		if (event.key === "?") return handled(), setHelpOpen(open => !open);
 		if (event.key === "[" || event.key === "]") return handled(), stepAge(event.key === "]" ? 1 : -1);
 		if (event.key === "Enter" || event.key === " ") return handled(), activate({ x: viewport.width / 2, y: viewport.height / 2 });
 		const next = keyStep(cameraRef.current, viewport, event.key, home);
@@ -790,7 +817,10 @@ function Explorer({ coverage, explorer, credentials }: {
 	const bar = scaleBar(pxPerLy);
 	const announce = useMemo(() => `${settled.mode.toUpperCase()} view centered at X ${number(Math.round(settled.target.x))}, Z ${number(Math.round(settled.target.z))}, ${number(Math.round(settled.distance))} ly away.`, [settled]);
 	const loading = source.kind === "tiles" && scene.requests.length > 0;
-	const failing = source.kind === "tiles" && loading && source.cache.failures > 0 && source.cache.retryDelay(scene.requests) !== undefined;
+	const trouble = source.kind === "tiles" ? source.cache.trouble(scene.requests) : undefined;
+	// Time only a view that stands still. A moving one asks for new tiles all the time.
+	const slow = useOverdue(loading && viewCamera === settled, slowTileMs, settled);
+	const tileText = tileNotice(trouble, slow);
 	const recenterBox = () => {
 		setBox(viewBox(cameraRef.current, viewport));
 		setRegion("box");
@@ -824,7 +854,8 @@ function Explorer({ coverage, explorer, credentials }: {
 				{landmarks.map(mark => <option key={mark.name} value={mark.name}>{mark.name}</option>)}
 			</select></label>
 			<button type="button" disabled={!commander.location} onClick={() => void flyToCommander()}
-				title={commander.location ? `Fly to the commander's position${commander.location.name ? `: ${commander.location.name}` : ""}` : "Commander location unavailable"}>Commander</button>
+				title={commander.location ? `Fly to the commander's last confirmed position: ${commanderPlace(commander.location)}${commander.error ? ". The last refresh failed" : ""}`
+					: unavailableText(commander.error)}>Commander</button>
 			<button type="button" aria-pressed={targetsOpen} onClick={() => setTargetsOpen(open => !open)}
 				title="Find the nearest exploration targets">Targets</button>
 			<button type="button" aria-pressed={orbitEnabled} disabled={camera.mode !== "3d"} onClick={toggleOrbit}
@@ -832,6 +863,8 @@ function Explorer({ coverage, explorer, credentials }: {
 			<button type="button" onClick={() => fly(home)}>Reset view</button>
 			<button type="button" aria-pressed={fullscreen !== "none"} onClick={toggleFullscreen}>Full screen</button>
 			<button type="button" aria-pressed={profile.open} disabled={!!profile.active} onClick={() => profile.setOpen(!profile.open)}>Profile</button>
+			<button ref={helpButton} type="button" aria-pressed={helpOpen} onClick={() => setHelpOpen(open => !open)}
+				title="Show the map's controls and legend">Help</button>
 			<SystemSearch />
 		</div>
 		<div ref={stageRef} className="explorer-stage">
@@ -849,14 +882,21 @@ function Explorer({ coverage, explorer, credentials }: {
 				Drag pans in 2D and orbits in 3D; shift-drag or right-drag pans in 3D. Scroll or pinch to zoom; twist two fingers to turn in 3D.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets,
-				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches.
+				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.
 			</p>
-			<div className="explorer-notices">
-				{status.notice && <p className="explorer-notice" role="status">{status.notice}</p>}
-				{drawing && <p className="explorer-notice" role="status">Drag on the map to draw a box. Escape cancels.</p>}
-				{commanderNotice && <p className="explorer-notice" role="status">{commanderNotice}</p>}
+			{/* Marks the point that Enter selects. The style sheet shows it only while the map has keyboard focus. */}
+			<span className="explorer-reticle" aria-hidden="true" />
+			{/* One live region that outlives its notices, so each new one is announced. */}
+			<div className="explorer-notices" role="status" aria-atomic="false">
+				{status.notice && <p className="explorer-notice">{status.notice}</p>}
+				{tileText && <p className="explorer-notice explorer-tile-notice">{tileText}</p>}
+				{drawing && <p className="explorer-notice">Drag on the map to draw a box. Escape cancels.</p>}
+				{positionNotice && <p className="explorer-notice explorer-commander-notice">{positionNotice}</p>}
 			</div>
 			<div className="explorer-panels">
+				{helpOpen && <ControlsHelp close={closeHelp}>
+					<Legend camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
+				</ControlsHelp>}
 				{profile.open && <div className="panel explorer-performance">
 					<label>Renderer <select aria-label="Explorer renderer" value={cpuOnly ? "cpu" : "auto"} disabled={profile.playing}
 						onChange={event => setCpuOnly(event.target.value === "cpu")}>
@@ -880,9 +920,11 @@ function Explorer({ coverage, explorer, credentials }: {
 						openCell(target, index, cellSource, observedAt);
 					}} />}
 			</div>
-			<Legend camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
+			<div className="explorer-legend" aria-label="Legend" role="group">
+				<Legend camera={camera} classified={frame.lights.size} mode={colorMode} step={step} steps={steps} />
+			</div>
 			<div className="explorer-status">
-				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}`}{failing ? " · some tiles failed, retrying" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
+				<p className="readout">{status.caption}{scene.selection && ` · ${plural(scene.selection.tiles, "tile")} · ${plural(frame.count, "point")}`}{trouble === "retrying" ? " · some tiles failed, retrying" : trouble === "failed" ? " · some tiles could not be read" : loading ? " · loading tiles…" : ""}{scene.selection?.limited ? " · budget reached" : ""}</p>
 				<p className="readout explorer-hover">{hover ?? `${camera.mode.toUpperCase()} · ${ly(camera.distance)} from X ${number(Math.round(camera.target.x))} · Z ${number(Math.round(camera.target.z))}`}</p>
 				{bar && <p className="readout explorer-scale"><span style={{ width: bar.px }} aria-hidden="true" />{ly(bar.ly)}</p>}
 			</div>
@@ -926,6 +968,20 @@ function useSettled<T>(value: T, delay: number, capture: { current: (() => void)
 	return settled;
 }
 
+/** Whether `waiting` has lasted `delay` for the same `subject`. */
+function useOverdue(waiting: boolean, delay: number, subject: unknown) {
+	const [overdue, setOverdue] = useState(false);
+	useEffect(() => {
+		if (!waiting) return;
+		const timer = window.setTimeout(() => setOverdue(true), delay);
+		return () => {
+			window.clearTimeout(timer);
+			setOverdue(false);
+		};
+	}, [waiting, delay, subject]);
+	return waiting && overdue;
+}
+
 /** Hue readings offered by the toolbar, with what each one shows. */
 const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 	["realistic", "Realistic", "Systems as points on a dark ground, with a faint haze where they are too many to tell apart."],
@@ -943,7 +999,7 @@ function Legend({ mode, step, steps, classified, camera }: { camera: Camera; cla
 	const haze = hazeLimit(hazeLift(camera.distance), disk ? camera.pitch : 90);
 	const gradient = (stops: readonly string[]) => ({ background: `linear-gradient(to right, ${stops.join(", ")})` });
 	const oldest = steps.at(-1);
-	return <div className="explorer-legend" aria-label="Legend" role="group">
+	return <>
 		{mode === "realistic" ? <>
 			<p className="readout explorer-legend-title">Known systems</p>
 			<div className="density-ramp" style={{ ...gradient(disk ? diskStops : hazeStops), opacity: 0.5 + hazeOpacity / 2 }} aria-hidden="true" />
@@ -978,7 +1034,7 @@ function Legend({ mode, step, steps, classified, camera }: { camera: Camera; cla
 		<p className="readout">{disk && mode === "realistic"
 			? "Within 80 ly, the density haze gives way to nearby stars and a soft background glow. The glow is illustrative."
 			: "Within 80 ly of the target, 3D shows nearby stars alone."}</p>
-	</div>;
+	</>;
 }
 
 type StaleSearchState = { key: string; running: boolean; rows: StaleRow[]; result?: StaleResult; error?: string };

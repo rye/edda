@@ -87,9 +87,10 @@ function Details({ result }: { result: Assessment }) {
 		]} />
 		{others.length > 0 && <>
 			<h3>Other workers</h3>
-			<ul>{others.map(({ worker: other, sampleAge, verdict }) => <li key={workerKey(other)}>
+			<ul>{others.map(({ worker: other, sampleAge, verdict, reason, notes }) => <li key={workerKey(other)}>
 				{name(other)} · {verdict ? `${verdictLabels[verdict]} · ` : "No current report · "}
 				reported {ago(sampleAge)} with {number(other.pending)} waiting
+				{verdict && [...verdict === "healthy" ? [] : [reason], ...notes].map(note => <p key={note}>{note}</p>)}
 			</li>)}</ul>
 		</>}
 	</details>;
@@ -156,7 +157,7 @@ export function HealthCard({ result, capture, retrying, captureAge }: {
  * The browser clock, each second while the page is visible. `resumed` is when it
  * last started again after a pause, such as a hidden tab or a sleeping computer.
  */
-function useClock() {
+export function useClock() {
 	const [clock, setClock] = useState(() => ({ now: Date.now(), resumed: 0 }));
 	useEffect(() => {
 		const tick = () => {
@@ -178,17 +179,24 @@ function useClock() {
 
 /**
  * Judges EDDN capture from the workers' published status and this page's recent
- * samples. `children` renders more about the worker that the card shows.
+ * samples. Both the overview and detail screens use the same thresholds.
  */
-export function EddnHealth({ children }: { children?: (result: Assessment) => ReactNode }) {
+export function useEddnHealth() {
 	const credentials = useContext(sessionContext);
 	const { data, status } = useFeed<EddnStatusFeed>("eddn-status", credentials);
 	const { capture, receivedAt, retrying } = useCaptureStatus(credentials);
-	const { now, resumed } = useClock();
+	const { now, resumed: resumedAt } = useClock();
+	const resumed = now - resumedAt < RESUME_WAIT_MS;
 	// Safe during render: repeating a sample changes nothing.
-	const result = assess(observe(data?.workers), { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed: now - resumed < RESUME_WAIT_MS, now });
+	const result = assess(observe(data?.workers), { feed: data, error: status, capture, captureReceivedAt: receivedAt, resumed, now });
+	return { result, capture, captureAge: (now - receivedAt) / 1000, retrying, now, resumed };
+}
+
+export function EddnHealth({ children }: { children?: (result: Assessment) => ReactNode }) {
+	const health = useEddnHealth();
+	const { result } = health;
 	return <>
-		<HealthCard result={result} capture={capture} captureAge={(now - receivedAt) / 1000} retrying={retrying} />
+		<HealthCard {...health} />
 		{children?.(result)}
 	</>;
 }

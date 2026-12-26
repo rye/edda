@@ -134,7 +134,7 @@ export function answer(request: Request, persona: Persona, commanders: number, s
 	if (pathname === "/v1/account") return reply(person(persona === "admin"));
 	if (pathname === "/v1/account/people") return reply(people);
 	if (pathname === "/v1/account/collectors") return reply(collectors);
-	if (persona === "user" && /^\/v1\/dashboard\/(?:eddn|database|maintenance|galaxy\/(?!explorer))/.test(pathname)) return reply({ error: "administrators_only" }, 403);
+	if (persona === "user" && /^\/v1\/dashboard\/(?:eddn|database|maintenance|galaxy\/(?!explorer|density))/.test(pathname)) return reply({ error: "admin_required" }, 403);
 	if (pathname === "/v1/dashboard/commanders") return reply({ commanders: [
 		{ id: "vesper", name: "Vesper Lane", is_available: true }, { id: "ines", name: "Ines Corvane", is_available: true },
 	].slice(0, commanders) });
@@ -161,6 +161,7 @@ export function answer(request: Request, persona: Persona, commanders: number, s
 	}
 	if (pathname === "/v1/dashboard/galaxy/imports") return scenario === "stale" && asked ? reply({ error: "unavailable" }, 503) : reply(importsFeed(scenario, now));
 	if (pathname === "/v1/dashboard/galaxy/eddn-status") return reply(workers(scenario));
+	if (pathname === "/v1/dashboard/galaxy/density") return reply(feeds().coverage);
 	if (pathname.startsWith("/v1/dashboard/galaxy/")) {
 		const feed = feeds()[pathname.slice("/v1/dashboard/galaxy/".length) as keyof ReturnType<typeof feeds>];
 		return feed && reply(feed);

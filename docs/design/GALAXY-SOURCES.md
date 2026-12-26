@@ -49,6 +49,7 @@ and the mean anomaly change with time.
 | Spansh | No `volcanismType` on a complete scan of a planet | No volcanism. EDDN agreed for all 24,991 planets compared. |
 | Spansh | No `terraformingState` | Unknown. Some of these planets are terraformable. |
 | Spansh | `rotationalPeriodTidallyLocked` is `false` on a star | Unknown. The game does not say it of stars. |
+| Spansh | A `meanAnomaly` from another time than the scan | Where the body was at the time of the scan. [Without a period](GALAXY-ORBITS.md#the-time-of-a-mean-anomaly) it is unknown. |
 | Spansh | Names of barycenters | Nothing. Spansh makes them up. |
 | Spansh | A time before the game existed, or in the future | Unknown. The computer that reported it had a wrong clock. Messages with such a time are rejected. |
 | EDDN | A jump without factions, conflicts or a power | There are none. A jump always lists them. |

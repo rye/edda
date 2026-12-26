@@ -372,7 +372,8 @@ impl Page {
 #[ignore = "disposable PostgreSQL database and Chrome"]
 async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 	const NATIVE: &str = "/v1/dashboard/galaxy/explorer";
-	const PROXIED: &str = "/v1/dashboard/eddn/capture";
+	const PROXIED: &str = "/v1/dashboard/galaxy/density";
+	const ADMINISTRATORS: &str = "/v1/dashboard/eddn/capture";
 	let setup = Setup::new().await?;
 	setup.accounts(&["install"]).await?;
 	let link = setup
@@ -386,7 +387,7 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 	let authenticator = page.add_authenticator().await?;
 	page.go(&setup.origin("localhost")).await?;
 	page.shows("Sign in with a passkey").await?;
-	for path in [NATIVE, PROXIED] {
+	for path in [NATIVE, PROXIED, ADMINISTRATORS] {
 		assert_eq!(page.status(path).await?, 401, "{path}");
 	}
 
@@ -400,6 +401,7 @@ async fn a_new_user_enrolls_signs_in_and_can_be_shut_out() -> Result<()> {
 	for path in [NATIVE, PROXIED] {
 		assert_eq!(page.status(path).await?, 200, "{path}");
 	}
+	assert_eq!(page.status(ADMINISTRATORS).await?, 403);
 	assert_eq!(
 		page.run("document.cookie").await?,
 		"",

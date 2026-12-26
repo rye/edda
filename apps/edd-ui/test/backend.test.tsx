@@ -78,6 +78,7 @@ beforeEach(() => {
 			if (pathname === "/dashboard/session" && session) return session();
 			if (pathname === "/dashboard/session") return Response.json({ trusted_devices: true, accounts: account !== undefined });
 			if (pathname === "/v1/account") return account === "signed out" ? new Response(null, { status: 401 }) : Response.json(account);
+			if (pathname === "/v1/dashboard/galaxy/density") return Response.json(fixture.coverage);
 			if (pathname === "/v1/dashboard/commander/context" && context) return new Response(context);
 			const feed = fixture[pathname.split("/").at(-1) as keyof typeof fixture];
 			return feed ? Response.json(feed) : new Response(null, { status: 404 });
@@ -501,7 +502,9 @@ test("Coverage & imports shows the timeline and the import buttons, and opens fi
 });
 
 const links = () => [...mount.querySelectorAll('nav[aria-label="Dashboard"] a')].map(link => link.textContent);
-const maintenanceFeeds = () => [...reads].filter(path => /^\/v1\/dashboard\/(?:eddn|database|galaxy|maintenance)/.test(path) && path !== "/v1/dashboard/galaxy/explorer");
+const density = "/v1/dashboard/galaxy/density";
+const maintenanceFeeds = () => [...reads].filter(path => /^\/v1\/dashboard\/(?:eddn|database|galaxy|maintenance)/.test(path)
+	&& path !== "/v1/dashboard/galaxy/explorer" && path !== density);
 
 test("without accounts everyone may open Maintenance", async () => {
 	await open("/commander");
@@ -510,6 +513,12 @@ test("without accounts everyone may open Maintenance", async () => {
 
 test("an administrator gets Maintenance and Account", async () => {
 	account = person(true);
+	await open("/explorer");
+	expect(maintenanceFeeds()).toEqual(["/v1/dashboard/galaxy/coverage"]);
+	expect(reads.has(density)).toBe(false);
+	await act(async () => root!.unmount());
+	root = undefined;
+	mount.remove();
 	const router = await open("/commander");
 	expect(links()).toEqual(["Galaxy", "Search", "Commander", "Maintenance", "Account"]);
 	await act(async () => mount.querySelector<HTMLAnchorElement>('nav[aria-label="Dashboard"] a[href="/backend"]')!.click());
@@ -525,8 +534,11 @@ test("a normal user reaches no maintenance page by navigation or address, and re
 		await open(path);
 		expect([path, links()]).toEqual([path, ["Galaxy", "Search", "Commander", "Account"]]);
 		expect(mount.querySelector('nav[aria-label="Maintenance sections"], a[href^="/backend"]')).toBeNull();
-		// The map does not speak of a coverage grid that this person may not have.
-		if (path === "/explorer") expect(mount.querySelector(".explorer-notice")?.textContent).toBe("Explorer feed unavailable.");
+		// Without tiles, the map draws the density feed, which has nothing else about the installation.
+		if (path === "/explorer") {
+			expect(reads.has(density)).toBe(true);
+			expect(mount.querySelector(".explorer-notice")?.textContent).toMatch(/^Explorer feed unavailable\. Showing the store snapshot's .* galaxy grid/);
+		}
 		if (/^\/(?:backend|ingest)/.test(path)) expect([path, heading()]).toEqual([path, "Administrators only"]);
 		expect([path, maintenanceFeeds()]).toEqual([path, []]);
 		await act(async () => root!.unmount());

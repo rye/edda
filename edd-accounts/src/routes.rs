@@ -34,6 +34,7 @@ impl Accounts {
 		Router::new()
 			.route("/v1/account", get(overview))
 			.route("/v1/account/session", get(session))
+			.route("/v1/account/session/maintenance", get(maintenance_session))
 			.route("/v1/account/sign-in/start", post(start_sign_in))
 			.route("/v1/account/sign-in/finish", post(finish_sign_in))
 			.route("/v1/account/link", post(link))
@@ -244,6 +245,17 @@ async fn session(
 	headers: HeaderMap,
 ) -> Result<StatusCode, Failure> {
 	accounts.session(&Method::GET, &headers).await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+/// Whether the request may read how the installation runs. An address of its own, so that
+/// an API that cannot tell refuses instead.
+async fn maintenance_session(
+	State(accounts): State<Accounts>,
+	headers: HeaderMap,
+) -> Result<StatusCode, Failure> {
+	let session = accounts.session(&Method::GET, &headers).await?;
+	session.require(Operation::Read, Resource::Maintenance)?;
 	Ok(StatusCode::NO_CONTENT)
 }
 

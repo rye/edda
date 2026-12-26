@@ -15,7 +15,7 @@ use std::time::Duration;
 use tower::ServiceExt;
 
 pub(crate) const ORIGIN: &str = "https://app.example.com";
-const FEED: &str = "/v1/dashboard/eddn/capture";
+const FEED: &str = "/v1/dashboard/galaxy/density";
 const EDDN: &str = "/v1/dashboard/eddn";
 const REPORT: &str = "/v1/dashboard/galaxy/write-timing";
 const MAINTENANCE: &str = "/v1/dashboard/maintenance";
@@ -158,7 +158,8 @@ async fn only_a_session_opens_the_dashboard() -> Result<()> {
 			vec![("authorization", "Bearer wrong")],
 			401,
 		),
-		(Method::GET, REPORT, vec![("cookie", user.as_str())], 200),
+		(Method::GET, REPORT, vec![("cookie", user.as_str())], 403),
+		(Method::GET, REPORT, vec![("cookie", admin.as_str())], 200),
 		(
 			Method::POST,
 			MAINTENANCE,
@@ -198,6 +199,50 @@ async fn only_a_session_opens_the_dashboard() -> Result<()> {
 			.send(Method::GET, "/v1/commander/context", &[credential])
 			.await?;
 		assert_eq!(response.status(), status);
+	}
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL database"]
+async fn only_administrators_read_how_the_installation_runs() -> Result<()> {
+	let setup = Setup::new().await?;
+	let user = signed_in(&setup.database, "user@example.com", false).await?;
+	let admin = signed_in(&setup.database, "admin@example.com", true).await?;
+	for method in [Method::GET, Method::HEAD] {
+		for (path, for_users) in [
+			("/v1/dashboard/database", false),
+			("/v1/dashboard/eddn", false),
+			("/v1/dashboard/eddn/capture", false),
+			("/v1/dashboard/galaxy/coverage", false),
+			("/v1/dashboard/galaxy/imports", false),
+			("/v1/dashboard/galaxy/query-performance", false),
+			("/v1/dashboard/galaxy/write-timing", false),
+			("/v1/dashboard/galaxy/density", true),
+			("/v1/dashboard/commanders", true),
+			("/v1/dashboard/commander/context", true),
+			("/v1/dashboard/commander/inventory", true),
+		] {
+			for (cookie, allowed) in [(&user, for_users), (&admin, true)] {
+				let answer = setup
+					.send(method.clone(), path, &[("cookie", cookie)])
+					.await?;
+				let refused = answer.status() == StatusCode::FORBIDDEN;
+				assert_eq!(refused, !allowed, "{method} {path} {}", answer.status());
+				if refused && method == Method::GET {
+					let body = axum::body::to_bytes(answer.into_body(), 1024).await?;
+					assert_eq!(&body[..], br#"{"error":"admin_required"}"#);
+				}
+			}
+		}
+	}
+	// What a dashboard server asks for the feeds that it answers itself.
+	for (cookie, status) in [(&user, 403), (&admin, 204)] {
+		let request = Request::get("/v1/account/session/maintenance")
+			.header(header::COOKIE, cookie)
+			.body(Body::empty())?;
+		let answer = setup.accounts.routes().oneshot(request).await?;
+		assert_eq!(answer.status(), status);
 	}
 	Ok(())
 }

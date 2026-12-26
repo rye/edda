@@ -12,6 +12,7 @@ The dashboard has these pages. `/` opens the first.
 
 With accounts, only administrators see Maintenance. Anyone else who opens one of its
 addresses reads that it is for administrators, and the page requests none of its feeds.
+The server [refuses those feeds](../../docs/ACCOUNTS.md#what-a-request-needs) to them too.
 Without accounts, everyone may open it.
 
 `/galaxy` was an earlier page. It redirects to `/explorer` and keeps the selected system.
@@ -907,7 +908,8 @@ in-memory cache keeps up to 640 decoded tiles or 128 MiB of tile buffers,
 whichever comes first, plus any tiles the current view still needs.
 Clicking a drawn system opens the inspector. Without a
 generation, it draws the coverage snapshot's galaxy grid as one flat layer of
-cells and says why tiles are absent. Clicking a cell in either source lists up
+cells and says why tiles are absent. People who are not administrators may not read that
+snapshot, so for them the map comes from `/v1/dashboard/galaxy/density`. Clicking a cell in either source lists up
 to 50 of its systems through `GET /v1/galaxy/systems`.
 
 "Not seen in" colors the map by the share of systems older than the chosen

@@ -37,7 +37,7 @@ Other events apply between them, or only mark a statement as older:
 
 Module changes are not applied, because the game writes a full statement soon
 after them. Cosmetic changes have no event, so only the next `Loadout` shows
-them. `LoadGame` is not used: it can name an SRV or a suit, and `Loadout`
+them. `LoadGame` is not used for ships: it can name an SRV or a suit, and `Loadout`
 follows it with the ship.
 
 Every fact has a `source` with the event, its sequence and the game's time.

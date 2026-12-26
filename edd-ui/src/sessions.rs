@@ -32,6 +32,23 @@ const JUDGED: [HeaderName; 3] = [
 #[derive(Default)]
 pub(crate) struct Sessions(Mutex<HashMap<[u8; 32], Instant>>);
 
+/// What a session has to be allowed to do, by the address that answers it.
+#[derive(Clone, Copy)]
+pub(crate) enum Need {
+	SignedIn,
+	/// Read how the installation runs. An earlier API has no answer, which refuses.
+	Maintenance,
+}
+
+impl Need {
+	const fn path(self) -> &'static str {
+		match self {
+			Self::SignedIn => "/v1/account/session",
+			Self::Maintenance => "/v1/account/session/maintenance",
+		}
+	}
+}
+
 impl Sessions {
 	/// Asks the API about the request's session. Its refusal is the response to send.
 	#[expect(
@@ -43,9 +60,10 @@ impl Sessions {
 		proxy: &Proxy,
 		upstream: &Url,
 		headers: &HeaderMap,
+		need: Need,
 	) -> Result<(), Response> {
 		let mut asked = Request::new(Body::empty());
-		let mut digest = Sha256::new();
+		let mut digest = Sha256::new_with_prefix(need.path());
 		for name in JUDGED {
 			for value in headers.get_all(&name) {
 				digest.update(name.as_str());
@@ -59,7 +77,7 @@ impl Sessions {
 			return Ok(());
 		}
 		let mut url = upstream.clone();
-		url.set_path("/v1/account/session");
+		url.set_path(need.path());
 		url.set_query(None);
 		let response = proxy.forward(asked, url, None).await;
 		// Anything else, such as a redirect or an API without accounts, is no session.

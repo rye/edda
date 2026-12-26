@@ -76,7 +76,7 @@ for (const trusted of [true, false]) {
 			await act(async () => [...mount.querySelectorAll("button")].find(button => button.textContent === "Copy JSON")!.click());
 			expect(JSON.parse(copied)).toMatchObject({ Count: 3, ID: "9007199254740993" });
 			const header = mount.querySelector("header");
-			expect(header?.querySelector('[aria-current="page"]')?.textContent).toBe("Backend");
+			expect(header?.querySelector('[aria-current="page"]')?.textContent).toBe("Maintenance");
 			for (const to of ["/backend/backfill", "/galaxy", "/backend/events", "/commander", "/events"]) {
 				await act(async () => {
 					await router.navigate({ to });

@@ -6,7 +6,7 @@ export function BackendView() {
 	const section = sections.find(section => section.id === id);
 	const Component = section?.component;
 	return <>
-		<nav className="backend-nav" aria-label="Backend sections">
+		<nav className="backend-nav" aria-label="Maintenance sections">
 			{sections.map(({ id, label }) => <Link key={id} to="/backend/$section" params={{ section: id }}
 				activeOptions={{ includeSearch: false }}>{label}</Link>)}
 		</nav>

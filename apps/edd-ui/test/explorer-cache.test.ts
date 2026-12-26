@@ -122,6 +122,7 @@ test("the cache evicts the least recently used tile and retries failures after a
 	calls.at(-1)!.reject(new Error("503"));
 	await settle();
 	expect(cache.failures).toBe(1);
+	expect([cache.trouble(["3/0/0"]), cache.trouble(["2/0/0"])]).toEqual(["retrying", undefined]);
 	const before = calls.length;
 	cache.want(["3/0/0"]);
 	expect(calls).toHaveLength(before);
@@ -135,6 +136,7 @@ test("the cache evicts the least recently used tile and retries failures after a
 	cache.want(["3/0/0"]);
 	expect(calls).toHaveLength(before + 1);
 	expect(cache.failures).toBe(2);
+	expect(cache.trouble(["3/0/0"])).toBe("failed");
 });
 
 test("the cache keeps every tile the latest selection read, even beyond its capacity", async () => {

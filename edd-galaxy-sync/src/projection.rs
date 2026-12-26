@@ -1,14 +1,20 @@
 //! Merges the messages of the spool.
 use crate::{
-	Projected, eddn_status, keep_rejected, ledger_entry, patience::Patience, projection_db,
+	database::{self, Connection},
+	eddn_status,
+	patience::Patience,
 };
 use anyhow::{Context, Result, ensure};
-use edd_eddn::{Quarantine, outcomes::Classification, retry::Step, spool::Message};
+use edd_eddn::{
+	Quarantine,
+	outcomes::{Classification, Entry},
+	retry::Step,
+	spool::Message,
+};
 use edd_galaxy::write_timing::{Phase, record};
 use edd_galaxy_model::eddn;
 use edd_galaxy_store::{Outcome, Writer, is_ready};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
 use std::time::Instant;
 
 /// Messages in one merge into the typed tables. Dumps wait for it, and so does
@@ -22,10 +28,12 @@ pub(crate) struct Projection(Box<Writer>);
 
 impl Projection {
 	pub(crate) async fn open(url: Option<&str>) -> Result<Self> {
-		Ok(Self(Box::new(writer(projection_db(url).await?).await?)))
+		Ok(Self(Box::new(
+			writer(database::connect_asynchronous(url).await?).await?,
+		)))
 	}
 
-	pub(crate) fn connection(&mut self) -> &mut PgConnection {
+	pub(crate) fn connection(&mut self) -> &mut Connection {
 		self.0.connection()
 	}
 
@@ -53,7 +61,7 @@ impl Projection {
 }
 
 /// A writer to the typed tables, which must exist.
-pub(crate) async fn writer(mut db: PgConnection) -> Result<Writer> {
+pub(crate) async fn writer(mut db: Connection) -> Result<Writer> {
 	ensure!(
 		is_ready(&mut db).await?,
 		"the galaxy schema is not ready; run migrate"
@@ -174,4 +182,51 @@ fn a_misplaced_report_replaces_its_old_rejection_once() -> Result<()> {
 		assert_eq!(totals.counts.values().sum::<u64>(), 1);
 	}
 	Ok(())
+}
+
+/// The ledger entry for one processed message. An outcome this version does not
+/// know is held, never assumed handled.
+fn ledger_entry(
+	message: &Message,
+	schema: Option<&str>,
+	event: Option<&str>,
+	report: &Value,
+) -> Entry {
+	let text = eddn_status::classification(report);
+	let known = Classification::parse(&text);
+	let reason = match known {
+		Some(Classification::Rejected) => report["error"].as_str().map(str::to_owned),
+		Some(Classification::Ignored) => report["report"]["report"]["reason"]
+			.as_str()
+			.map(str::to_owned),
+		Some(_) => None,
+		None => Some(format!("unknown outcome {text}")),
+	};
+	Entry {
+		sequence: message.sequence,
+		schema: schema.map(|schema| edd_galaxy::eddn_short_schema(schema).to_owned()),
+		event: event.map(str::to_owned),
+		classification: known.unwrap_or(Classification::Rejected),
+		reason,
+		bytes: message.payload.len() as u64,
+		captured_at: message.captured_at,
+		checksum: message.checksum,
+	}
+}
+
+fn keep_rejected(quarantine: &mut Quarantine, message: &Message, report: &Value) -> Result<()> {
+	if !quarantine.store(message.sequence, &message.payload, report)? {
+		eprintln!(
+			"message {} was rejected; its quarantine copy was skipped so capture is not delayed, and the message stays in the queue",
+			message.sequence
+		);
+	}
+	Ok(())
+}
+
+/// One message that went through [`Projection::project`].
+pub(crate) struct Projected {
+	pub(crate) report: Value,
+	pub(crate) observed: eddn_status::Observed,
+	pub(crate) entry: Entry,
 }

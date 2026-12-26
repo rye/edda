@@ -1,6 +1,8 @@
 use crate::{
-	BOOTSTRAP_PIN, REBOOTSTRAP_PIN, db, gaps, maintenance_coverage_status, scope, spansh_chain,
-	status, store,
+	database::{self, schema},
+	gaps,
+	month_pin::{BOOTSTRAP_PIN, REBOOTSTRAP_PIN, maintenance_coverage_status},
+	scope, spansh_chain, status,
 };
 use anyhow::Result;
 use serde_json::json;
@@ -29,7 +31,7 @@ pub(super) async fn run(args: &Args, root: &Path, database_url: Option<&str>) ->
 		println!("{}", json!({"spansh_coverage":coverage}));
 	}
 	let mut connection = if database_url.is_some() {
-		Some(db(database_url).await?)
+		Some(database::connect(database_url).await?)
 	} else {
 		None
 	};
@@ -37,7 +39,7 @@ pub(super) async fn run(args: &Args, root: &Path, database_url: Option<&str>) ->
 		println!("{report}");
 	}
 	if let Some(connection) = connection.as_mut() {
-		println!("{}", store::status(connection).await?);
+		println!("{}", schema::status(connection).await?);
 	}
 	Ok(())
 }

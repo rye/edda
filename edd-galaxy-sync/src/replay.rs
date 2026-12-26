@@ -13,12 +13,11 @@
 //! database refuses good messages too, so refusals are recorded only once it
 //! accepted a message in the same run.
 use crate::{
-	Patience, Projected, ResourceGuard, budget, checkpoint,
-	patience::Queue,
-	projection::{self, Projection},
+	budget, database,
+	guard::ResourceGuard,
+	patience::{Patience, Queue},
+	projection::{self, Projected, Projection},
 	refusal,
-	spool::{Message, Reader},
-	storage,
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -26,6 +25,8 @@ use edd_eddn::{
 	outcomes::{self, Classification, Entry, Held, Ledger, Standing},
 	reservation::Reservation,
 	retention,
+	spool::{Message, Reader},
+	storage,
 };
 use edd_galaxy::{eddn_short_schema, storage_limit::StorageLimit};
 use serde::Deserialize;
@@ -539,7 +540,7 @@ impl<'a> Projector<'a> {
 	/// Make the projections durable, then record their outcomes.
 	async fn record(&mut self, ledger: &mut Ledger) -> Result<()> {
 		if std::mem::take(&mut self.dirty) {
-			let _flushed = checkpoint::flush_wal(self.projection.connection()).await?;
+			let _flushed = database::flush_wal(self.projection.connection()).await?;
 		}
 		self.recorded_at = Instant::now();
 		if self.entries.is_empty() {

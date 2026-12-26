@@ -10,9 +10,12 @@ use super::{
 	activity::Original,
 	scrub::{Quoting, is_single_plannable_statement, scrub},
 };
+use crate::database::{
+	Connection,
+	performance::server::{self, Explained},
+};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
-use sqlx::{Connection, Executor, PgConnection, Row};
 
 /// Nodes kept from one plan.
 const NODES: usize = 64;
@@ -20,77 +23,30 @@ const NODES: usize = 64;
 /// spaces PostgreSQL adds.
 const PLAN_BYTES: usize = 24 * 1024;
 
-pub(super) const NO_TEXT: &str = "No plan: the statement's original text was not seen in a session sample. Very short statements are easily missed.";
-pub(super) const AD_HOC: &str = "No plan: only ad hoc sessions were seen running this statement.";
-pub(super) const TRUNCATED: &str =
+pub(crate) const NO_TEXT: &str = "No plan: the statement's original text was not seen in a session sample. Very short statements are easily missed.";
+pub(crate) const AD_HOC: &str = "No plan: only ad hoc sessions were seen running this statement.";
+pub(crate) const TRUNCATED: &str =
 	"No plan: the server cut the statement's text. Raise track_activity_query_size.";
 const NOT_PLANNABLE: &str =
 	"No plan: this is not a single SELECT, INSERT, UPDATE, DELETE, MERGE or WITH statement.";
-pub(super) const OTHER_LOGIN: &str = "No plan: another login runs this statement. Only statements of the collector's own login are planned.";
+pub(crate) const OTHER_LOGIN: &str = "No plan: another login runs this statement. Only statements of the collector's own login are planned.";
 const LOGGED: &str = "No plan: the collector's login may not set log_min_messages, so a failed EXPLAIN could write the statement's values to the server log.";
 
 /// The outcome of one planning attempt: a reduced plan, or why there is none.
-pub(super) async fn plan(
-	db: &mut PgConnection,
+pub(crate) async fn plan(
+	db: &mut Connection,
 	original: &Original,
 ) -> Result<Result<Value, String>> {
 	if !is_single_plannable_statement(&original.text) {
 		return Ok(Err(NOT_PLANNABLE.into()));
 	}
-	let mut tx = db.begin().await?;
-	tx.execute(
-		"SET /* edd-performance */ TRANSACTION READ ONLY; SET LOCAL statement_timeout = '2s'; SET LOCAL lock_timeout = '250ms'",
-	)
-	.await?;
-	let outcome = if let Err(error) = silence(&mut tx).await {
-		refused(error, LOGGED.into())
-	} else {
-		// The extended protocol would resolve `$1` as a parameter to bind, which
-		// EXPLAIN (GENERIC_PLAN) exists to avoid, so this uses the simple one.
-		// The text is one plannable statement, as checked above, so nothing can
-		// follow it, and EXPLAIN without ANALYZE doesn't run it.
-		let sql = format!(
-			"EXPLAIN /* edd-performance */ (GENERIC_PLAN, VERBOSE, FORMAT JSON) {}",
-			original.text
-		);
-		match (&mut *tx).fetch_one(sqlx::AssertSqlSafe(sql)).await {
-			Ok(row) => {
-				let plan: Value = row.try_get(0)?;
-				Ok(Ok(
-					reduced(&plan).context("unexpected EXPLAIN output shape")?
-				))
-			}
-			Err(error) => {
-				let code = super::sqlstate(&error).unwrap_or_default();
-				refused(
-					error,
-					format!("No plan: the server could not plan the statement (SQLSTATE {code})."),
-				)
-			}
-		}
-	};
-	tx.rollback().await?;
-	outcome
-}
-
-/// An error the server reported is a reason to store; anything else means the
-/// connection is unusable.
-fn refused(error: sqlx::Error, note: String) -> Result<Result<Value, String>> {
-	if error.as_database_error().is_some() {
-		Ok(Err(note))
-	} else {
-		Err(error.into())
-	}
-}
-
-/// The server logs the text of a statement that fails, and its error message
-/// can quote a value. Both stay out of the log for the rest of the transaction.
-async fn silence(db: &mut PgConnection) -> sqlx::Result<()> {
-	db.execute(
-		"SET /* edd-performance */ LOCAL log_min_error_statement = 'panic'; SET LOCAL log_min_messages = 'panic'",
-	)
-	.await?;
-	Ok(())
+	Ok(match server::explain(db, &original.text).await? {
+		Explained::Plan(plan) => Ok(reduced(&plan).context("unexpected EXPLAIN output shape")?),
+		Explained::Logged => Err(LOGGED.into()),
+		Explained::Refused(code) => Err(format!(
+			"No plan: the server could not plan the statement (SQLSTATE {code})."
+		)),
+	})
 }
 
 /// Keeps the plan's structure, estimates and scrubbed conditions. Conditions

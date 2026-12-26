@@ -37,11 +37,11 @@ const STILL_RUNNING_MS: f64 = 30_000.;
 const INCOMPLETE_RATIO: f64 = 5.;
 /// Calls per window, windows of history and slowdown a regression needs, so
 /// that one cold cache or a rare statement does not trigger it.
-pub(super) const REGRESSION_CALLS: i64 = 20;
+pub(crate) const REGRESSION_CALLS: i64 = 20;
 const REGRESSION_WINDOWS: i64 = 12;
 const REGRESSION_RATIO: f64 = 2.;
 /// Smaller slowdowns do not matter in practice.
-pub(super) const REGRESSION_EXCESS_MS: f64 = 20.;
+pub(crate) const REGRESSION_EXCESS_MS: f64 = 20.;
 const REGRESSION_CRITICAL_RATIO: f64 = 10.;
 const REGRESSION_CRITICAL_MS: f64 = 1_000.;
 /// Temporary data per window worth changing a query or `work_mem` for.
@@ -53,8 +53,8 @@ const LARGE_TABLE_ROWS: i64 = 1_000_000;
 /// one stopped early by a limit.
 const SCANNED_ROWS: i64 = 100_000;
 /// Smaller indexes cost little to keep.
-pub(super) const UNUSED_INDEX_BYTES: i64 = 10 * 1024 * 1024;
-pub(super) const REDUNDANT_INDEX_BYTES: i64 = 1024 * 1024;
+pub(crate) const UNUSED_INDEX_BYTES: i64 = 10 * 1024 * 1024;
+pub(crate) const REDUNDANT_INDEX_BYTES: i64 = 1024 * 1024;
 /// A week covers daily and weekly jobs before an index is called unused.
 const UNUSED_WATCH_DAYS: i64 = 7;
 /// Autovacuum starts at 20% dead rows by default; this is past that point on
@@ -89,18 +89,18 @@ const MIB: f64 = 1024. * 1024.;
 /// bytes: bytes count as the time to read them at 1 GB/s.
 const BYTES_PER_MS: f64 = 1_000_000.;
 
-pub(super) const EDDINGTON_PREFIX: &str = "edd-";
+pub(crate) const EDDINGTON_PREFIX: &str = "edd-";
 
 /// Rules that need `pg_stat_statements` windows.
-pub(super) const STATEMENT_RULES: &[&str] = &[
+pub(crate) const STATEMENT_RULES: &[&str] = &[
 	"top_total_time",
 	"slow_statement",
 	"incomplete_statement",
 	"regression",
 	"temp_spill",
 ];
-pub(super) const ACTIVITY_RULES: &[&str] = &["long_transaction", "lock_wait", "io_stall"];
-pub(super) const CATALOG_RULES: &[&str] = &[
+pub(crate) const ACTIVITY_RULES: &[&str] = &["long_transaction", "lock_wait", "io_stall"];
+pub(crate) const CATALOG_RULES: &[&str] = &[
 	"sequential_scan",
 	"unused_index",
 	"redundant_index",
@@ -117,30 +117,30 @@ pub(crate) enum Severity {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub(super) struct Finding {
-	pub(super) rule: &'static str,
-	pub(super) subject: String,
-	pub(super) severity: Severity,
-	pub(super) impact: f64,
-	pub(super) evidence: Value,
-	pub(super) explanation: String,
-	pub(super) suggestion: String,
+pub(crate) struct Finding {
+	pub(crate) rule: &'static str,
+	pub(crate) subject: String,
+	pub(crate) severity: Severity,
+	pub(crate) impact: f64,
+	pub(crate) evidence: Value,
+	pub(crate) explanation: String,
+	pub(crate) suggestion: String,
 }
 
 /// What is stored about a statement besides its window counters.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Known {
+pub(crate) struct Known {
 	/// The collector's own statement.
-	pub(super) collector: bool,
+	pub(crate) collector: bool,
 	/// It only takes an advisory lock, so its time is spent waiting for one.
-	pub(super) advisory_lock: bool,
-	pub(super) components: Vec<String>,
+	pub(crate) advisory_lock: bool,
+	pub(crate) components: Vec<String>,
 }
 
 /// Whether a statement does nothing but take an advisory lock. Its counters
 /// hold the wait, which says nothing about its plan. The `pg_try_` functions
 /// never wait.
-pub(super) fn only_locks(text: &str) -> bool {
+pub(crate) fn only_locks(text: &str) -> bool {
 	let text = text.trim().trim_end_matches(';').to_ascii_lowercase();
 	let Some((head, arguments)) = text.split_once('(') else {
 		return false;
@@ -165,65 +165,65 @@ pub(super) fn only_locks(text: &str) -> bool {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct History {
-	pub(super) windows: i64,
-	pub(super) median_ms: f64,
+pub(crate) struct History {
+	pub(crate) windows: i64,
+	pub(crate) median_ms: f64,
 }
 
 /// Cumulative table counters, and their change within the window.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Table {
-	pub(super) name: String,
-	pub(super) bytes: i64,
-	pub(super) live_rows: i64,
-	pub(super) dead_rows: i64,
-	pub(super) modified_rows: i64,
-	pub(super) analyzed: bool,
-	pub(super) scans: i64,
-	pub(super) scanned_rows: i64,
+pub(crate) struct Table {
+	pub(crate) name: String,
+	pub(crate) bytes: i64,
+	pub(crate) live_rows: i64,
+	pub(crate) dead_rows: i64,
+	pub(crate) modified_rows: i64,
+	pub(crate) analyzed: bool,
+	pub(crate) scans: i64,
+	pub(crate) scanned_rows: i64,
 	/// Statements of this window whose stored plan scans the table whole.
-	pub(super) planned_by: Vec<i64>,
+	pub(crate) planned_by: Vec<i64>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct UnusedIndex {
-	pub(super) name: String,
-	pub(super) table: String,
-	pub(super) bytes: i64,
+pub(crate) struct UnusedIndex {
+	pub(crate) name: String,
+	pub(crate) table: String,
+	pub(crate) bytes: i64,
 	/// When this index was first reported, if it still is.
-	pub(super) watched_since: Option<DateTime<Utc>>,
+	pub(crate) watched_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct RedundantIndex {
-	pub(super) name: String,
-	pub(super) table: String,
-	pub(super) covered_by: String,
-	pub(super) bytes: i64,
+pub(crate) struct RedundantIndex {
+	pub(crate) name: String,
+	pub(crate) table: String,
+	pub(crate) covered_by: String,
+	pub(crate) bytes: i64,
 }
 
 #[derive(Default)]
-pub(super) struct Catalog {
-	pub(super) tables: Vec<Table>,
-	pub(super) unused: Vec<UnusedIndex>,
-	pub(super) redundant: Vec<RedundantIndex>,
+pub(crate) struct Catalog {
+	pub(crate) tables: Vec<Table>,
+	pub(crate) unused: Vec<UnusedIndex>,
+	pub(crate) redundant: Vec<RedundantIndex>,
 }
 
-pub(super) struct Facts<'a> {
-	pub(super) now: DateTime<Utc>,
-	pub(super) window: &'a Window,
-	pub(super) activity: &'a Activity,
-	pub(super) known: &'a HashMap<i64, Known>,
-	pub(super) history: &'a HashMap<Key, History>,
-	pub(super) catalog: &'a Catalog,
-	pub(super) storage: &'a Storage,
-	pub(super) block_bytes: f64,
+pub(crate) struct Facts<'a> {
+	pub(crate) now: DateTime<Utc>,
+	pub(crate) window: &'a Window,
+	pub(crate) activity: &'a Activity,
+	pub(crate) known: &'a HashMap<i64, Known>,
+	pub(crate) history: &'a HashMap<Key, History>,
+	pub(crate) catalog: &'a Catalog,
+	pub(crate) storage: &'a Storage,
+	pub(crate) block_bytes: f64,
 	/// Whether the server measures read time.
-	pub(super) io_timing: bool,
+	pub(crate) io_timing: bool,
 }
 
 /// Findings of every rule, the most severe and costly first within each rule.
-pub(super) fn evaluate(facts: &Facts<'_>) -> Vec<Finding> {
+pub(crate) fn evaluate(facts: &Facts<'_>) -> Vec<Finding> {
 	let mut all = Vec::new();
 	let mut rows = Vec::new();
 	for statement in &facts.window.statements {
@@ -287,7 +287,7 @@ fn bounded(mut findings: Vec<Finding>) -> Vec<Finding> {
 	findings
 }
 
-pub(super) fn is_eddington(component: &str) -> bool {
+pub(crate) fn is_eddington(component: &str) -> bool {
 	component.starts_with(EDDINGTON_PREFIX)
 }
 
@@ -985,7 +985,7 @@ fn io_stall(activity: &Activity, storage: &Storage) -> Option<Finding> {
 	clippy::cast_precision_loss,
 	reason = "ratios, sizes and durations here do not need more than 53 bits"
 )]
-pub(super) fn float(value: i64) -> f64 {
+pub(crate) fn float(value: i64) -> f64 {
 	value as f64
 }
 
@@ -1005,7 +1005,7 @@ fn blocks(per_call: f64) -> String {
 	}
 }
 
-pub(super) fn duration(ms: f64) -> String {
+pub(crate) fn duration(ms: f64) -> String {
 	if ms < 10. {
 		format!("{ms:.1} ms")
 	} else if ms < 1_000. {
@@ -1019,7 +1019,7 @@ pub(super) fn duration(ms: f64) -> String {
 	}
 }
 
-pub(super) fn size(bytes: f64) -> String {
+pub(crate) fn size(bytes: f64) -> String {
 	if bytes < MIB {
 		format!("{:.0} KiB", bytes / 1024.)
 	} else if bytes < 1024. * MIB {

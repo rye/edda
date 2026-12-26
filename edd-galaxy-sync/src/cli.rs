@@ -8,13 +8,27 @@ mod status;
 mod worker;
 
 use crate::{
-	Artifact, ImportInterrupted, ResourceGuard, atomic, budget, check_import_interrupt,
-	configure_scope, coverage, db, download, explorer_tiles, gaps, import, import_hold,
-	import_interrupted, import_signals, init, interruptible_blocking, load, maintenance,
-	performance, replay, reporting, retention, retry_rejected, scope, spool, store,
+	budget, coverage,
+	database::{self, import_progress, schema},
+	download::{self, Artifact},
+	explorer_tiles, gaps,
+	guard::ResourceGuard,
+	import, import_hold, init,
+	interrupt::{
+		ImportInterrupted, check_import_interrupt, import_interrupted, import_signals,
+		interruptible_blocking,
+	},
+	maintenance, performance,
+	refusal::retry_rejected,
+	replay, reporting,
+	scope::{self, configure_scope},
 };
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use edd_eddn::{
+	retention, spool,
+	storage::{atomic, load},
+};
 use serde_json::json;
 use std::{path::PathBuf, time::Duration};
 
@@ -274,10 +288,10 @@ pub(super) enum ImportProgressCommand {
 	/// equal time buckets between them. Repeating the command deletes nothing.
 	Prune {
 		/// Time buckets kept between the first and last sample of each pruned import.
-		#[arg(long, default_value_t = crate::import_progress::DEFAULT_SAMPLES)]
+		#[arg(long, default_value_t = import_progress::DEFAULT_SAMPLES)]
 		samples: i32,
 		/// Most samples deleted in one run.
-		#[arg(long, default_value_t = crate::import_progress::DEFAULT_LIMIT)]
+		#[arg(long, default_value_t = import_progress::DEFAULT_LIMIT)]
 		limit: i64,
 		#[arg(long)]
 		apply: bool,
@@ -405,8 +419,8 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 	}) = c.command
 	{
 		// Telemetry maintenance needs only the database, not a spool root.
-		let report = crate::import_progress::prune(
-			&mut db(c.database_url.as_deref()).await?,
+		let report = import_progress::prune(
+			&mut database::connect(c.database_url.as_deref()).await?,
 			samples,
 			limit,
 			apply,
@@ -419,7 +433,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 		// Like telemetry maintenance, this needs only the database.
 		match command {
 			PerformanceCommand::Report(options) => {
-				let mut db = db(c.database_url.as_deref()).await?;
+				let mut db = database::connect(c.database_url.as_deref()).await?;
 				performance::report::run(&mut db, options).await?;
 			}
 			PerformanceCommand::Collect { window_seconds } => {
@@ -599,8 +613,8 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			explorer_tiles::run(&args, &c.root, c.database_url.as_deref(), &guard).await?;
 		}
 		Command::Migrate => {
-			let mut db = db(c.database_url.as_deref()).await?;
-			store::migrate(&mut db).await?;
+			let mut db = database::connect(c.database_url.as_deref()).await?;
+			schema::migrate(&mut db).await?;
 		}
 		Command::Status(args) => status::run(&args, &c.root, c.database_url.as_deref()).await?,
 		Command::Preflight(args) => {
@@ -625,7 +639,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 			manifest,
 			max_record_bytes,
 		} => {
-			import(
+			import::run(
 				&c.root,
 				c.database_url.as_deref(),
 				&load(&manifest)?,
@@ -699,6 +713,7 @@ async fn dispatch(input: Vec<std::ffi::OsString>) -> Result<()> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::checkpoint;
 
 	#[test]
 	fn coverage_detail_takes_three_values_once() -> Result<()> {
@@ -712,5 +727,75 @@ mod tests {
 		let error = parse(2)?.coverage_detail().unwrap_err();
 		assert!(error.to_string().contains("only once"));
 		Ok(())
+	}
+
+	#[test]
+	fn archive_family_defaults_match_projector() {
+		let cli = Cli::try_parse_from([
+			"edd-galaxy-sync",
+			"discover-archives",
+			"--from",
+			"2026-12-01",
+			"--until",
+			"2026-12-02",
+			"--output",
+			"archives.json",
+		])
+		.unwrap();
+		let Command::DiscoverArchives(args) = cli.command else {
+			panic!("expected archive discovery");
+		};
+		let families = args.families;
+		assert_eq!(
+			families,
+			edd_galaxy::projected_archive_families().collect::<Vec<_>>()
+		);
+		for family in [
+			"Location",
+			"SAASignalsFound",
+			"CarrierJump",
+			"FSSSignalDiscovered",
+			"ApproachSettlement",
+			"NavBeaconScan",
+			"NavRoute",
+			"DockingGranted",
+			"DockingDenied",
+			"ScanOrganic",
+			"FCMaterials",
+		] {
+			assert!(families.contains(&format!("Journal.{family}")));
+		}
+		for family in [
+			"Commodity",
+			"Outfitting",
+			"Outfitting3",
+			"Shipyard",
+			"CAPI.FCMaterials",
+		] {
+			assert_eq!(families.iter().filter(|f| *f == family).count(), 1);
+		}
+	}
+
+	#[test]
+	fn worker_checkpoint_flags_default_to_the_policy_and_override_it() {
+		let parse = |extra: &[&str]| {
+			let cli = Cli::try_parse_from(["edd-galaxy-sync", "worker"].iter().chain(extra))?;
+			let Command::Worker(args) = cli.command else {
+				panic!("expected worker");
+			};
+			Ok::<_, clap::Error>((args.checkpoint_records, args.checkpoint_seconds))
+		};
+		let defaults = checkpoint::Policy::default();
+		assert_eq!(
+			parse(&[]).unwrap(),
+			(defaults.records, defaults.interval.as_secs())
+		);
+		assert_eq!(parse(&[]).unwrap(), (2_000, 10));
+		assert_eq!(
+			parse(&["--checkpoint-records", "50", "--checkpoint-seconds", "3"]).unwrap(),
+			(50, 3)
+		);
+		assert!(parse(&["--checkpoint-records", "0"]).is_err());
+		assert!(parse(&["--checkpoint-seconds", "0"]).is_err());
 	}
 }

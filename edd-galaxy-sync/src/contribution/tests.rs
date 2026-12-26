@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
-	ImportMode, MonthMode, configure_scope, import_with_shutdown, init,
-	spansh_chain::MonthObservations,
-	storage::atomic,
+	import::{ImportMode, import_with_shutdown},
+	init,
+	scope::configure_scope,
+	spansh_chain::{MonthMode, MonthObservations},
 	typed_tests::{Fixture, address, fail_at, jump, record, recover, trade},
 };
 use anyhow::Context;
+use edd_eddn::storage::atomic;
 use edd_galaxy_store::Changes;
 use edd_test_support::IsolatedPostgres;
 use std::fs;
@@ -533,7 +535,7 @@ async fn an_import_that_stops_between_parts_loses_no_numbers() -> Result<()> {
 	.execute(&mut fixture.db)
 	.await?;
 	let dump = fixture.artifact("day", &records(1_500))?;
-	let mut other = crate::db(Some(&fixture.url)).await?;
+	let mut other = crate::database::connect(Some(&fixture.url)).await?;
 	let shutdown = async move {
 		let merged = async {
 			loop {

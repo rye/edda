@@ -1,10 +1,9 @@
-use crate::{
-	contribution,
-	scope::Scope,
+use crate::{contribution, scope::Scope};
+use anyhow::Result;
+use edd_eddn::{
 	spool::{QueueSummary, Reader},
 	storage::{self, load},
 };
-use anyhow::Result;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};

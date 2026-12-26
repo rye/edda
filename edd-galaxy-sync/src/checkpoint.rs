@@ -9,16 +9,20 @@
 //! ledger, and only then renames the ACK. A crash in between leaves a recorded
 //! outcome without an ACK, which replay repeats harmlessly; an ACK without a
 //! recorded outcome would make a message look untracked.
-use crate::{patience::Patience, refusal, storage};
+use crate::{
+	database::{Connection, WalFlushed, flush_wal},
+	patience::Patience,
+	refusal,
+};
 use anyhow::{Context, Result, ensure};
 use edd_eddn::{
 	Connections,
 	outcomes::{Classification, Entry, Ledger},
 	retry::{Gate, Step},
+	storage,
 };
 use edd_galaxy::write_timing::{Phase, record};
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
 use std::{
 	path::{Path, PathBuf},
 	time::{Duration, Instant},
@@ -50,41 +54,6 @@ impl Default for Policy {
 			interval: Duration::from_secs(Self::DEFAULT_INTERVAL_SECONDS),
 		}
 	}
-}
-
-/// Evidence that one synchronous commit flushed WAL through `lsn`, a position
-/// after every commit issued earlier on the same connection. Only
-/// [`flush_wal`] constructs it, so an ACK cannot be published without it.
-#[must_use]
-pub(crate) struct WalFlushed {
-	lsn: String,
-}
-
-/// Commit one transaction with `synchronous_commit = on`. PostgreSQL commits
-/// a transaction that wrote no WAL asynchronously regardless of the setting,
-/// so the transaction emits one transactional logical message: its commit
-/// record then waits until WAL is flushed through it, which covers every
-/// earlier asynchronous commit on the server.
-pub(crate) async fn flush_wal(db: &mut PgConnection) -> Result<WalFlushed> {
-	let start = Instant::now();
-	let result = async {
-		let mut tx = db.begin().await?;
-		let (setting, lsn): (String, String) = sqlx::query_as(
-			"SELECT pg_catalog.set_config('synchronous_commit', 'on', true), \
-			 pg_catalog.pg_logical_emit_message(true, 'edd-galaxy-sync', 'ack')::text",
-		)
-		.fetch_one(&mut *tx)
-		.await?;
-		ensure!(
-			setting == "on",
-			"WAL flush requires synchronous_commit = on"
-		);
-		tx.commit().await?;
-		Ok(WalFlushed { lsn })
-	}
-	.await;
-	record(Phase::Commit, start, &result, |_| 0);
-	result
 }
 
 pub(crate) struct Cadence {
@@ -233,7 +202,7 @@ impl Worker {
 	/// the worker with the whole run unrecorded.
 	pub(crate) async fn watch_refusals(
 		&mut self,
-		db: &mut PgConnection,
+		db: &mut Connection,
 		patience: &mut Patience,
 		report: &Value,
 	) -> Result<()> {
@@ -300,7 +269,7 @@ impl Worker {
 	}
 	pub(crate) async fn publish_if_due(
 		&mut self,
-		db: &mut PgConnection,
+		db: &mut Connection,
 		patience: &mut Patience,
 	) -> Result<()> {
 		if self.cadence.due() {
@@ -313,7 +282,7 @@ impl Worker {
 	/// transaction first, so none is open while storage refuses the publication.
 	pub(crate) async fn publish(
 		&mut self,
-		db: &mut PgConnection,
+		db: &mut Connection,
 		patience: &mut Patience,
 	) -> Result<()> {
 		if self.latest.is_some() && !self.held_back() {
@@ -342,7 +311,7 @@ impl Worker {
 						"processed_through": sequence, "scope_hash": self.scope_hash,
 						"last_outcome": report,
 						"checkpoint_policy": self.policy.describe(),
-						"wal_flushed_lsn": wal.lsn,
+						"wal_flushed_lsn": wal.lsn(),
 						"retention": "unsupported, deferred and rejected messages stay in the queue until they are projected or discarded; handled messages expire"
 					}),
 				)
@@ -408,7 +377,7 @@ mod tests {
 			Ok(())
 		}
 		fn flush_tail(&mut self) -> Result<()> {
-			self.flush(&WalFlushed { lsn: "0/0".into() })
+			self.flush(&WalFlushed::nothing())
 		}
 	}
 
@@ -646,7 +615,7 @@ mod tests {
 	}
 
 	async fn publish(writer: &mut Worker, limit: Duration) -> Result<()> {
-		let wal = WalFlushed { lsn: "0/0".into() };
+		let wal = WalFlushed::nothing();
 		Patience::new(limit, std::future::pending())
 			.run("publishing the ACK", async || writer.flush(&wal))
 			.await

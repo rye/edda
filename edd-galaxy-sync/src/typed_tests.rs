@@ -1,16 +1,32 @@
 //! Messages, dumps and archives that end up in the same tables.
 use crate::{
-	Artifact, ImportMode, MonthMode, Patience, Progress, ResourceGuard, atomic, checkpoint,
-	configure_scope, db, import_with_shutdown, init, maintenance, replay, reporting, scope::Scope,
-	spansh_chain, spool, storage, store, worker,
+	checkpoint, database,
+	download::Artifact,
+	guard::ResourceGuard,
+	import::{ImportMode, Progress, import_with_shutdown},
+	init, maintenance,
+	patience::Patience,
+	replay, reporting,
+	scope::{Scope, configure_scope},
+	spansh_chain::{self, MonthMode},
+	worker,
 };
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
+use edd_eddn::{
+	spool,
+	storage::{self, atomic},
+};
 use edd_galaxy::write_timing::{Phase, observe};
 use edd_test_support::IsolatedPostgres;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use std::{fs, io::Write as _, path::Path, time::Duration, time::SystemTime};
+use std::{
+	fs,
+	io::Write as _,
+	path::Path,
+	time::{Duration, SystemTime},
+};
 
 const ADDRESS: u64 = 2_557_351_138_058;
 const PORT: i64 = 128_000_000;
@@ -74,7 +90,7 @@ impl Fixture {
 			database.options().get_username()
 		);
 		let mut db = database.connect().await?;
-		store::migrate(&mut db).await?;
+		database::schema::migrate(&mut db).await?;
 		let directory = tempfile::tempdir()?;
 		let root = directory.path();
 		init(root)?;
@@ -114,7 +130,7 @@ impl Fixture {
 	}
 
 	pub(crate) async fn work(&self, replay: Option<u64>, patience: Patience) -> Result<()> {
-		Box::pin(worker(
+		Box::pin(worker::run(
 			self.root(),
 			Some(&self.url),
 			true,
@@ -140,7 +156,7 @@ impl Fixture {
 		let end: chrono::DateTime<chrono::Utc> = "2026-12-11T04:00:00Z".parse()?;
 		let artifact = Artifact {
 			url: match kind {
-				"archive" => crate::archive_url(end.date_naive(), "Commodity"),
+				"archive" => crate::archives::archive_url(end.date_naive(), "Commodity"),
 				_ => format!("https://example.invalid/{kind}.gz"),
 			},
 			bytes: bytes.len() as u64,
@@ -388,7 +404,7 @@ async fn a_dump_waits_while_a_worker_is_behind() -> Result<()> {
 		tokio::pin!(import);
 		let wait = tokio::time::timeout(Duration::from_secs(3), &mut import);
 		assert!(wait.await.is_err());
-		let mut other = db(Some(&fixture.url)).await?;
+		let mut other = database::connect(Some(&fixture.url)).await?;
 		let systems: i64 = sqlx::query_scalar("SELECT count(*) FROM galaxy.system")
 			.fetch_one(&mut other)
 			.await?;
@@ -443,7 +459,7 @@ async fn a_root_goes_on_where_the_tables_are() -> Result<()> {
 	assert_eq!(storage::ack(fixture.root())?, 4);
 	assert_eq!(fixture.count(systems).await?, 2);
 
-	let status = store::status(&mut fixture.db).await?;
+	let status = database::schema::status(&mut fixture.db).await?;
 	let status = &status["galaxy"];
 	assert_eq!(status["ready"], true);
 	assert_eq!(status["tables"]["messages_through"], 4);

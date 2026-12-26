@@ -1,10 +1,14 @@
 //! The live side of `maintain` for the typed tables: it merges the messages of
 //! the spool, acknowledges them, and thins old history.
 use crate::{
-	Patience, ResourceGuard, checkpoint, is_final, projection_db, retention, worker, write_timing,
+	checkpoint, database,
+	guard::ResourceGuard,
+	patience::Patience,
+	worker::{self, is_final},
+	write_timing,
 };
 use anyhow::Result;
-use edd_eddn::retry::DEFAULT_PATIENCE_SECONDS;
+use edd_eddn::{retention, retry::DEFAULT_PATIENCE_SECONDS};
 use edd_galaxy::write_timing::observe;
 use edd_galaxy_store::{DAYS_KEPT, thin_history};
 use std::{path::Path, time::Duration};
@@ -121,7 +125,7 @@ async fn messages(
 				stopped(stopping.clone()),
 			);
 			let policy = checkpoint::Policy::default();
-			let run = Box::pin(worker(
+			let run = Box::pin(worker::run(
 				root, url, once, None, policy, retention, guard, patience,
 			));
 			let Err(error) = run.await else {
@@ -147,7 +151,7 @@ async fn messages(
 
 /// Thins the history of days that are long over, soon after another one is.
 async fn thin(url: Option<&str>, once: bool) -> Result<()> {
-	let mut db = projection_db(url).await?;
+	let mut db = database::connect_asynchronous(url).await?;
 	loop {
 		let deleted = thin_history(&mut db, DAYS_KEPT).await?;
 		if deleted > 0 {

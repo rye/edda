@@ -6,11 +6,12 @@
 //! samples plus the newest sample in each of `samples` equal time buckets
 //! between them. The buckets depend only on the first and last samples, which
 //! are always kept, so a second run deletes nothing.
+use super::Connection;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{Connection, PgConnection};
+use sqlx::Connection as _;
 
 pub(crate) const DEFAULT_SAMPLES: i32 = 120;
 pub(crate) const DEFAULT_LIMIT: i64 = 100_000;
@@ -55,14 +56,14 @@ type Row = (
 	i64,
 );
 
-async fn transaction_timeout(tx: &mut PgConnection) -> Result<()> {
+async fn transaction_timeout(tx: &mut Connection) -> Result<()> {
 	sqlx::query("SET LOCAL statement_timeout = '30s'")
 		.execute(tx)
 		.await?;
 	Ok(())
 }
 
-async fn classify(db: &mut PgConnection) -> Result<Vec<Row>> {
+async fn classify(db: &mut Connection) -> Result<Vec<Row>> {
 	let mut tx = db.begin().await?;
 	sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
 		.execute(&mut *tx)
@@ -104,7 +105,7 @@ async fn classify(db: &mut PgConnection) -> Result<Vec<Row>> {
 /// # Errors
 /// Returns an error if the arguments are out of range or a query fails.
 pub(crate) async fn prune(
-	db: &mut PgConnection,
+	db: &mut Connection,
 	samples: i32,
 	limit: i64,
 	apply: bool,
@@ -220,7 +221,7 @@ mod tests {
 
 	#[test]
 	fn import_progress_prune_classifies_like_the_dashboard_feed() {
-		let feed = include_str!("../../edd-ingest-api/src/dashboard/galaxy/progress.sql");
+		let feed = include_str!("../../../edd-ingest-api/src/dashboard/galaxy/progress.sql");
 		for name in ["import-classification", "import-classification-case"] {
 			let shared = block(super::CLASSIFY, name);
 			assert!(shared.len() > 3, "{name} block is missing");

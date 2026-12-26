@@ -1,18 +1,27 @@
 //! The typed tables of the `galaxy` schema, which messages, dumps and archives
 //! go to.
+use super::Connection;
 use anyhow::Result;
 use edd_galaxy_store::{install, is_ready};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::Connection as _;
 
 /// Creates both schemas, or brings them up to date with this program.
-pub(crate) async fn migrate(db: &mut PgConnection) -> Result<()> {
+pub(crate) async fn migrate(db: &mut Connection) -> Result<()> {
 	edd_galaxy::migrate(db).await?;
 	install(db).await
 }
 
+/// Whether the migrations of the operations tables would work. Changes nothing.
+pub(crate) async fn try_operations(db: &mut Connection) -> Result<()> {
+	let mut trial = db.begin().await?;
+	edd_galaxy::migrate(&mut trial).await?;
+	trial.rollback().await?;
+	Ok(())
+}
+
 /// How far the tables are, if they exist.
-pub(crate) async fn status(db: &mut PgConnection) -> Result<Value> {
+pub(crate) async fn status(db: &mut Connection) -> Result<Value> {
 	let exists: bool =
 		sqlx::query_scalar("SELECT to_regclass('galaxy.source_position') IS NOT NULL")
 			.fetch_one(&mut *db)

@@ -10,6 +10,12 @@ The dashboard has five pages. `/` opens the first.
 | `/commander` | The commander's journal-derived state, material filter and shared voice controls |
 | `/backend` | Maintenance overview and operational reports |
 
+The system inspector on Coverage and Explorer opens nearby station and market
+searches at that system. Commander links its last confirmed location to Explorer
+and nearby stations, when its address is known. Service choices on the station
+search replace only the selected services. Adjust pad size, carrier access and
+arrival distance, then submit the search.
+
 Maintenance has these sections. `/backend` opens the first, and an unknown section
 shows a message with the section links.
 

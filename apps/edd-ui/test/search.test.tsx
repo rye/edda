@@ -579,6 +579,40 @@ test("systems show the facts behind each cutoff, and a search that stopped early
 	});
 });
 
+test("service choices change only the services, wait for a submit and mark the earlier results", async () => {
+	const place = { address, name: "Far Reach", position_ly: [1, 2, 3], updated_at: null };
+	await page(`/search?mode=stations&services=Shipyard&radius_ly=25&min_pad=large&max_arrival_ls=1000&include_carriers=true&system=${address}`, call =>
+		call.path === `/v1/galaxy/system/${address}` ? Response.json(place) : Response.json({ search_complete: true, rows: [stationRow("Near")] }),
+	async ({ all, calls, click, get, router, submit, text, waitFor }) => {
+		await waitFor(() => all("tbody tr").length === 1);
+		const first = calls[0].body as { filter: object };
+		expect(first).toMatchObject({ center: place.position_ly, radius_ly: 25, filter: { services: ["Shipyard"], min_pad: "large", max_arrival_ls: 1000 } });
+		const pressed = () => all('.search-form button[aria-pressed="true"]').map(button => button.textContent);
+		expect(pressed()).toEqual([]);
+		for (const [label, services] of [
+			["Repair and refuel", ["Refuel", "Repair"]],
+			["Sell exploration data", ["Universal Cartographics"]],
+			["Sell biological samples", ["Vista Genomics"]],
+			["Trade materials", ["Material Trader"]],
+			["Find Interstellar Factors", ["Interstellar Factors"]],
+		] as const) {
+			const [before, href] = [calls.length, router.history.location.href];
+			await click(".search-form button", label);
+			expect([calls.length, router.history.location.href]).toEqual([before, href]);
+			expect([all(`${status} .search-outdated`).length, all("tbody tr").length]).toEqual([1, 1]);
+			expect(pressed()).toEqual([label]);
+			expect(get<HTMLSelectElement>('[name="min_pad"]').value).toBe("large");
+			expect(text(".search-center")).toContain("Far Reach");
+			await submit();
+			await waitFor(() => calls.length === before + 1 && all("tbody tr").length === 1);
+			expect(calls[before].body as object).toEqual({ ...first, filter: { ...first.filter, services: [...services] } });
+			expect(all(".search-outdated")).toHaveLength(0);
+			expect(pressed()).toEqual([label]);
+			expect(router.history.location.href).toContain(`system=${address}`);
+		}
+	});
+});
+
 test("expansion presets separate claim ownership, Imperial allegiance and populated acquisitions", async () => {
 	const arissa = "arissa_lavigny_duval";
 	const colony = { max_population: 0, colonizable: true, survey: "overview",

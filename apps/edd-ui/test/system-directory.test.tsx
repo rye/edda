@@ -146,6 +146,8 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(marker.style.top).toBe("280px");
 		expect(get('.galaxy-density .density-stats')!.textContent).not.toStartWith("1.00×");
 		const inspector = get('[aria-label="System inspector"]')!;
+		expect(inspector.querySelector('a[href^="/search?mode=stations"]')?.getAttribute("href")).toBe(`/search?mode=stations&system=${address}`);
+		expect(inspector.querySelector('a[href^="/search?system"]')?.getAttribute("href")).toBe(`/search?system=${address}`);
 		expect(inspector.textContent).toContain("9,007,199,254,740,991");
 		expect(inspector.textContent).toContain("X 10 · Y 2 · Z 10 ly");
 		expect(inspector.querySelector("time")?.getAttribute("datetime")).toBe("2026-01-01T00:00:00.000Z");
@@ -159,6 +161,13 @@ test("debounces system search, drops late replies and selects a keyboard result 
 		expect(url.searchParams.get("limit")).toBe("20");
 		return new Promise(resolve => queries.push({ q, signal, reply: resolve }));
 	});
+});
+
+test("an invalid selected address offers no searches", async () => {
+	await dashboard("/galaxy?system=18446744073709551616", async ({ get, waitFor }) => {
+		await waitFor(() => get('[aria-label="System inspector"]')?.textContent?.includes("Invalid system address."));
+		expect(get('[aria-label="System inspector"] a')).toBeNull();
+	}, () => Response.json({ error: "invalid_system_query" }, { status: 400 }));
 });
 
 test("clicking a cell sends its exact box and keeps snapshot evidence above the ordered list", async () => {

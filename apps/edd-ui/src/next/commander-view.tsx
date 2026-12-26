@@ -1,6 +1,8 @@
+import { Link } from "@tanstack/react-router";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
 import { journalContext, SharedVoice } from "./events";
+import { validAddress } from "./explorer/url-state";
 import { FeedHttpError, ReaderRefused, readJson, time, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
 import { heldFor, UnsoldData, unsoldDataPath, unsoldStringKeys, type UnsoldDataView } from "./unsold-data";
@@ -151,6 +153,14 @@ function LocationFreshness({ view }: { view: Location }) {
 		</>}
 		{view.transport_gap === true ? " · journal gap detected, so later movement may be missing"
 			: view.transport_gap == null && " · journal gaps unknown"}
+	</p>;
+}
+/** Opens other pages at the confirmed system. An unknown or invalid address has nowhere to open. */
+function LocationShortcuts({ system }: { system?: string | null }) {
+	if (!system || !validAddress(system)) return null;
+	return <p className="controls">
+		<Link to="/explorer" search={{ system }}>Explore system</Link>
+		<Link to="/search" search={{ mode: "stations", system }}>Find nearby stations</Link>
 	</p>;
 }
 function ConfirmedLocation({ view }: { view: Location }) {
@@ -417,7 +427,8 @@ function CommanderSections() {
 	const bodies = view("body-context");
 	const unsold = view("unsold-data");
 	const content: Record<keyof Payloads, ReactNode> = {
-		context: location && <><LocationFreshness view={location} /><ConfirmedLocation view={location} /></>,
+		context: location && <><LocationFreshness view={location} />
+			<LocationShortcuts system={location.confirmed_location?.system_address} /><ConfirmedLocation view={location} /></>,
 		inventory: inventory && <MaterialInventory view={inventory} />,
 		opportunities: opportunities && <ExplorationOpportunities view={opportunities} now={now} />,
 		"body-context": bodies && <BodyContext view={bodies} />,

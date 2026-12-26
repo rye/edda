@@ -218,6 +218,11 @@ export interface EddnOutcomes {
 	counts?: Record<string, Numeric>;
 	/** The most held first. */
 	kinds?: EddnOutcomeKind[];
+	/** Optional on older workers. Only fixed diagnostic codes, never raw errors. */
+	rejections?: {
+		held: Numeric;
+		sample: { sequence: string; schema: string | null; event: string | null; recorded_at: string | null; reason: string | null }[];
+	} | null;
 	spool?: EddnSpool | null;
 }
 /** One worker's published status. Ages were current when the response was sent. */

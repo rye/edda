@@ -1,5 +1,5 @@
 /** What the requested dumps are doing, in the words of the Coverage & imports section. */
-import { day, minute, parse, tolerance, windowName, type Day } from "../coverage-days";
+import { day, daysIn, minute, missingIn, parse, tolerance, windowName, type Coverage } from "../coverage-days";
 import { bytes, type SpanshDump } from "../feeds";
 import type { IconName, Tone } from "../ui";
 import { relativeTime } from "../ui/time";
@@ -34,14 +34,43 @@ export function noteOf(dump: SpanshDump, now: number): { text: string; tone: Ton
 	const at = parse(latest.imported_at);
 	const imported = `Already imported${at === undefined ? "" : ` ${relativeTime(at, now)}`}`;
 	if (isImported(dump, now)) return { text: imported, tone: "ok", icon: "check" };
-	return latest.imported ? { text: `${imported}. A newer one may be out`, tone: "quiet" } : { text: "Not imported yet", tone: "quiet" };
+	return latest.imported ? { text: `${imported}. A newer one may be out`, tone: "quiet" } : { text: "This dump isn't imported", tone: "quiet" };
 }
 
-/** The missing days that a dump would fill. */
-export function fills({ latest }: SpanshDump, days: readonly Day[]) {
-	const [start, end] = [parse(latest?.window_start), parse(latest?.window_end)];
-	if (start === undefined || end === undefined) return [];
-	return days.filter(({ missing }) => missing.length && missing.every(([from, until]) => from >= start - tolerance && until <= end + tolerance));
+/** What the import of a dump would do. */
+export interface Effect {
+	/** The days that nothing else covers, by the times at which they end. Undefined if nobody knows. */
+	brings?: number[];
+	/** The worker refuses it, because the days between the end of coverage and this dump would stay missing. */
+	refused?: boolean;
+	/** The import that has to come first, if one of these would do. */
+	needs?: Tier;
+}
+
+/**
+ * What each dump would do now. The worker takes them in this order, so a longer one that is chosen or waits
+ * already makes way for a shorter one. `coverage` is what is imported, without the gap at its end.
+ */
+export function effectsOf(dumps: readonly SpanshDump[], coverage: Coverage | undefined, chosen: ReadonlySet<Tier> = new Set()) {
+	const effects: Partial<Record<Tier, Effect>> = {};
+	if (!coverage) return effects;
+	const windows = tiers.flatMap(tier => {
+		const dump = dumps.find(dump => dump.tier === tier);
+		const [start, end] = [parse(dump?.latest?.window_start), parse(dump?.latest?.window_end)];
+		return dump && start !== undefined && end !== undefined ? [{ tier, dump, start, end }] : [];
+	});
+	let reached = coverage.end;
+	for (const { tier, dump, start, end } of windows) {
+		// The same rule as `spansh_chain::leaves_gap`.
+		const joins = (start: number) => start <= reached + tolerance;
+		const refused = !dump.latest!.imported && !joins(start);
+		effects[tier] = {
+			brings: daysIn(missingIn(coverage, [start, end])), refused,
+			needs: refused ? windows.findLast(other => other.start < start && joins(other.start))?.tier : undefined,
+		};
+		if (!refused && (isActive(dump) || chosen.has(tier))) reached = Math.max(reached, end);
+	}
+	return effects;
 }
 
 export interface Report {
@@ -61,21 +90,26 @@ export interface Report {
 
 const failures: Record<string, string> = {
 	no_baseline: "Nothing is imported yet that this dump could extend. The first import runs on the server.",
-	month_pending: "A 30-day import that was started on the server has to finish first. Try again after it.",
-	check_failed: "The dump site did not answer, and nothing was changed. Try again in a few minutes.",
-	download_failed: "The download did not finish, and nothing was imported. Try again.",
-	no_space: "The server has no room for this dump, and nothing was imported. Free some space on it, then try again.",
-	import_failed: "The import stopped with an error. What it stored so far stays. Try again. If it fails again, the worker's log has the cause.",
+	month_pending: "A 30-day import that was started on the server has to finish first.",
+	check_failed: "The dump site did not answer, and nothing was changed.",
+	download_failed: "The download did not finish, and nothing was imported.",
+	no_space: "The server has no room for this dump, and nothing was imported. Free some space on it first.",
+	import_failed: "The import stopped with an error. What it stored so far stays. The worker's log has the cause.",
 };
-const longer: Partial<Record<Tier, Tier>> = { day: "week", week: "month" };
+/** The end of a report on something that did not work: what to do now. */
+function advice(tier: Tier, { refused, needs }: Effect = {}, again = " Try again."): Pick<Report, "text" | "next"> {
+	if (!refused) return { text: again, next: tier };
+	return needs ? { text: ` It needs the ${importNames[needs]} first.`, next: needs } : { text: " Now it starts after the end of coverage. Status has the steps for a new start." };
+}
 
-function failure(tier: Tier, reason?: string | null): Pick<Report, "text" | "next"> {
+function failure(tier: Tier, reason?: string | null, effect?: Effect): Pick<Report, "text" | "next"> {
+	const { text, next } = advice(tier, effect);
 	if (reason === "gap") {
-		return longer[tier] ? { text: "This dump starts after the end of coverage, so days between them would stay missing. Import a longer one.", next: "month" }
-			: { text: "Even this dump starts after the end of coverage, so days between them would stay missing. Status has the steps for a new start." };
+		const now = !effect ? "" : effect.refused ? text : " It would not now. Try again.";
+		return { text: `Days between the end of coverage and this dump would have stayed missing, so nothing was imported.${now}`, next: effect && next };
 	}
-	const text = failures[reason ?? ""];
-	return { text: text ?? "It failed, and the cause is not known here. Try again. The worker's log has the cause.", next: reason === "no_baseline" ? undefined : tier };
+	const cause = failures[reason ?? ""] ?? "It failed, and the cause is not known here. The worker's log has it.";
+	return reason === "no_baseline" ? { text: cause } : { text: cause + text, next };
 }
 
 function running({ tier, latest, progress, started_at }: SpanshDump, now: number): Report {
@@ -104,7 +138,7 @@ function running({ tier, latest, progress, started_at }: SpanshDump, now: number
 	}
 }
 
-function reportOf(dump: SpanshDump, now: number, ahead?: Tier, ready = true): Report | undefined {
+function reportOf(dump: SpanshDump, now: number, effect?: Effect, ahead?: Tier, ready = true): Report | undefined {
 	const { tier, state, latest, reason, requested_at, finished_at } = dump;
 	if (state === "queued") {
 		return { tier, word: "Waiting", tone: "quiet", icon: "clock", at: requested_at,
@@ -112,18 +146,22 @@ function reportOf(dump: SpanshDump, now: number, ahead?: Tier, ready = true): Re
 	}
 	if (state === "running" || dump.progress) return running(dump, now);
 	const dates = datesOf(dump);
+	const stopped = (cause: string, again?: string) => {
+		const { text, next } = advice(tier, effect, again);
+		return { text: cause + text, next };
+	};
 	switch (state) {
 		case "ready": return;
 		case "completed": return { tier, word: "Imported", tone: "ok", icon: "check", at: finished_at, text: dates && latest?.imported ? `${dates} is imported.` : "The dump is imported." };
 		case "unchanged": return { tier, word: "Nothing new", tone: "ok", icon: "check", at: finished_at, text: `This very dump was imported before${latest?.imported_at ? `, ${relativeTime(parse(latest.imported_at)!, now)}` : ""}. There was nothing to do.` };
-		case "interrupted": return { tier, word: "Stopped", tone: "danger", icon: "warning", at: finished_at, text: "The worker stopped several times during this import. Try again, and it goes on where it was.", next: tier };
-		case "expired": return { tier, word: "Not started", tone: "danger", icon: "warning", at: finished_at ?? requested_at, text: "The worker did not take it in time, and nothing was imported. Try again.", next: tier };
-		default: return { tier, word: "Failed", tone: "danger", icon: "warning", at: finished_at, ...failure(tier, reason) };
+		case "interrupted": return { tier, word: "Stopped", tone: "danger", icon: "warning", at: finished_at, ...stopped("The worker stopped several times during this import.", " Try again, and it goes on where it was.") };
+		case "expired": return { tier, word: "Not started", tone: "danger", icon: "warning", at: finished_at ?? requested_at, ...stopped("The worker did not take it in time, and nothing was imported.") };
+		default: return { tier, word: "Failed", tone: "danger", icon: "warning", at: finished_at, ...failure(tier, reason, effect) };
 	}
 }
 
 /** What runs, then what waits in its order, then what ended, the latest first. */
-export function reports(dumps: readonly SpanshDump[], now: number, ready = true): Report[] {
+export function reports(dumps: readonly SpanshDump[], now: number, ready = true, effects: ReturnType<typeof effectsOf> = {}): Report[] {
 	const runs = (dump: SpanshDump) => dump.state !== "queued" && isActive(dump);
 	const time = (value?: string | null) => parse(value) ?? 0;
 	const order = [
@@ -131,6 +169,6 @@ export function reports(dumps: readonly SpanshDump[], now: number, ready = true)
 		...dumps.filter(({ state }) => state === "queued").sort((a, b) => (parse(a.requested_at) ?? Infinity) - (parse(b.requested_at) ?? Infinity) || 0),
 		...dumps.filter(dump => !isActive(dump)).sort((a, b) => time(b.finished_at ?? b.requested_at) - time(a.finished_at ?? a.requested_at)),
 	];
-	return order.flatMap((dump, index) => reportOf(dump, now, dump.state === "queued" ? order[index - 1]?.tier : undefined, ready) ?? []);
+	return order.flatMap((dump, index) => reportOf(dump, now, effects[dump.tier], dump.state === "queued" ? order[index - 1]?.tier : undefined, ready) ?? []);
 }
 

@@ -6,6 +6,7 @@
 .note { display: flex; align-items: center; gap: .4rem; color: var(--muted); }
 .note > svg { flex: none; }
 .note[data-tone=ok] { color: var(--ok); }
+.note[data-tone=warn] { color: var(--warn); }
 .note[data-tone=accent] { color: var(--accent-strong); }
 .go { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.1rem; }
 .go > button { min-height: 3rem; padding-inline: 1.6rem; font-size: 1.0625rem; }

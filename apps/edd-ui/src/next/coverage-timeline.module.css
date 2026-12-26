@@ -6,3 +6,4 @@
 .tip dt { color: var(--muted); }
 .basis { color: var(--muted); font-size: .875rem; margin-top: .6rem; }
 .timeline summary { font-size: .875rem; }
+.gradients { position: absolute; }

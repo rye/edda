@@ -26,7 +26,8 @@ const dump = (tier: Tier, end: number, extra: Partial<SpanshDump> = {}, imported
 	...extra,
 });
 
-export type Scenario = "covered" | "gap" | "later-gap" | "no-full" | "active" | "downloading" | "everything" | "failed" | "stale" | "absent" | "unknown" | "forbidden";
+export const scenarios = ["covered", "fresh", "gap", "later-gap", "no-full", "short", "active", "downloading", "everything", "failed", "stale", "absent", "unknown", "forbidden"] as const;
+export type Scenario = typeof scenarios[number];
 
 /** The imports feed in one state, or an answer without a feed. */
 export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed {
@@ -50,6 +51,17 @@ export function importsFeed(scenario: Scenario, now: number): ImportFeed | Feed 
 	const maintenance = feed.maintenance!;
 	switch (scenario) {
 		case "covered": return feed;
+		// A new dump is out, and the worker has not looked for it yet.
+		case "fresh":
+			maintenance.chain_state = chain([full, ...older, ...days(2, 1)], [], full);
+			maintenance.chain_state!.chain!.covered_until = generation("day", end, 1).effective_cutoff;
+			feed.spansh_dumps = [dump("month", end), dump("week", end), dump("day", end)];
+			return feed;
+		// The first import was a short one.
+		case "short":
+			maintenance.chain_state = chain([generation("week", end, 1), ...days(0)]);
+			maintenance.chain_state!.chain!.continuous_since = iso(end - 8 * day);
+			return feed;
 		// The usual gap: a full dump, a pause of two days, and dumps since then.
 		case "later-gap": {
 			const recent = generation("full", end, 5, 20);

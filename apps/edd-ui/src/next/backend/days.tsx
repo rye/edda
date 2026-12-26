@@ -1,11 +1,11 @@
 import { useRef, useState, type KeyboardEvent } from "react";
-import { coverageOf, day, dayName, dayNames, earlier, headline, lastCutoff, lastDays, timeName, type Day } from "../coverage-days";
+import { coverageAt, coverageOf, day, dayName, dayNames, earlier, headline, lastCutoff, lastDays, timeName, type Coverage, type Day } from "../coverage-days";
 import type { SpanshCoverage, SpanshDump } from "../feeds";
 import { Icon, type IconName } from "../ui/icon";
 import { relativeTime } from "../ui/time";
 import { Verdict } from "../ui/verdict";
 import styles from "./days.module.css";
-import { fills, importNames, isActive, tiers } from "./dumps";
+import { effectsOf, importNames, isActive, tiers } from "./dumps";
 
 const icons: Record<Day["state"], IconName> = { covered: "check", partial: "warning", missing: "x" };
 const words: Record<Day["state"], string> = { covered: "Covered", partial: "Partly missing", missing: "Missing" };
@@ -13,12 +13,13 @@ const sources: Record<Day["by"][number], string> = { full: "the full import", mo
 const month = (end: number) => dayName(end).split(" ")[0];
 
 /** What fills the missing days: the shortest dump that has them all, or the longest one. */
-function remedy(days: readonly Day[], dumps: readonly SpanshDump[]) {
+function remedy(days: readonly Day[], dumps: readonly SpanshDump[], coverage?: Coverage) {
 	const missing = days.filter(({ missing }) => missing.length);
 	if (!dumps.length) return "The days with a cross are in none of the imports.";
+	const effects = effectsOf(dumps, coverage);
 	const best = (["day", "week", "month"] as const).flatMap(tier => dumps.find(dump => dump.tier === tier) ?? [])
-		.map(dump => ({ dump, filled: fills(dump, missing) })).sort((a, b) => b.filled.length - a.filled.length)[0];
-	if (!best?.filled.length) return "None of the dumps below has these days. Status has the steps to repair the coverage.";
+		.map(dump => ({ dump, filled: effects[dump.tier]?.refused ? [] : missing.filter(({ end }) => effects[dump.tier]?.brings?.includes(end)) })).sort((a, b) => b.filled.length - a.filled.length)[0];
+	if (!best?.filled.length) return "None of the dumps below fills these days. Status has the steps to repair the coverage.";
 	const name = importNames[best.dump.tier];
 	const [those, them] = best.filled.length === missing.length ? [missing.length === 1 ? "this day" : "these days", missing.length === 1 ? "it" : "them"]
 		: [dayNames(best.filled.map(({ end }) => end)), "them"];
@@ -55,7 +56,7 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 	asOf?: string;
 }) {
 	const days = spansh && now !== undefined ? lastDays(spansh, now) : [];
-	const coverage = coverageOf(spansh);
+	const coverage = now === undefined ? undefined : coverageAt(spansh, now);
 	const [chosen, setChosen] = useState<number>();
 	const [stop, setStop] = useState(days.length - 1);
 	const row = useRef<HTMLDivElement>(null);
@@ -75,7 +76,7 @@ export function DaysPanel({ spansh, now, dumps = [], nextCheck, unknown, asOf }:
 		(row.current!.children[to] as HTMLElement).focus();
 	}
 	return <Verdict tone={missing.length ? "danger" : "ok"} title={headline(days).replace(/([A-Z][a-z]{2}) (\d)/g, "$1\u00a0$2")}
-		note={missing.length ? remedy(days, dumps) : coverage.full === undefined ? "Each of these days has been imported." : "Nothing is missing."}>
+		note={missing.length ? remedy(days, dumps, coverageOf(spansh)) : coverage.full === undefined ? "Each of these days has been imported." : "Nothing is missing."}>
 		<div className={styles.time}>
 			<p className={styles.before} data-state={before.state}><Icon name={before.state === "covered" ? "check" : before.state === "missing" ? "x" : "info"} size="1.25rem" />{before.text}</p>
 			<div ref={row} className={styles.days} role="group" aria-label="The last 30 days, one box for each">

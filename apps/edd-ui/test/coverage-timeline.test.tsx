@@ -113,7 +113,7 @@ test("builds lanes, gaps, the covered band and the next cutoff from a synthetic 
 	expect(timeline.covered!.pieces.map(({ start, end }) => [iso(start!), iso(end)])).toEqual([
 		["2026-10-21T22:00:00Z", "2026-11-20T21:59:00Z"], ["2026-11-25T21:59:00Z", "2026-11-26T21:59:00Z"], ["2026-12-11T21:59:00Z", "2026-12-12T21:59:00Z"],
 	]);
-	expect(summary(timeline, timeline.gaps)).toBe("Covered from Oct 22 to Dec 12, with 2 breaks: Nov 21 to 25 and 27 to Dec 11.");
+	expect(summary(timeline)).toBe("Covered from Oct 22 to Dec 12, except Nov 21 to 25 and 27 to Dec 11. Nothing before Oct 22 has been imported.");
 	expect(iso(timeline.next!)).toBe("2026-12-13T22:00:00Z");
 	// The epoch sentinel of a bootstrap gap never stretches the axis.
 	expect(timeline.extent!.map(iso)).toEqual(["2026-10-21T22:00:00Z", "2026-12-13T22:00:00Z"]);
@@ -135,7 +135,7 @@ test("a full dump and a later day cover everything before the day's end", () => 
 		expect(shown).toEqual([]);
 		expect(extent![1]).toBe(Date.parse("2026-12-13T22:00:00Z"));
 		const timeline = buildTimeline(anchored, coverage);
-		expect(summary(timeline, timeline.gaps)).toBe("Covered without a break, from the very beginning to Dec 12.");
+		expect(summary(timeline)).toBe("Covered without a break, from the very beginning to Dec 12.");
 		// The bar begins where the plot does, whatever the range.
 		const range: [number, number] = [now - 7 * 86_400_000, now + 86_400_000];
 		expect(bars(timeline, undefined, range).filter(({ row }) => row === "covered").map(({ look, start }) => [look, start])).toEqual([["covered", range[0]]]);
@@ -250,7 +250,7 @@ test("the bars say what is covered, what is missing and what each source has", (
 	expect(of("full")).toEqual([["partial", "Full import", "2026-11-01T22:00:00Z"]]);
 	expect(of("month")).toEqual([["done", "30-day import", "2026-11-20T21:59:00Z"], ["partial", "30-day import", "2026-11-21T22:00:00Z"]]);
 	expect(of("day").map(([look]) => look)).toEqual(["done", "done"]);
-	expect(all.find(bar => bar.row === "full")!.details).toEqual([["Covers", "Everything before Nov 1, 22:00 UTC"], ["State", "Stopped before its end, 40.0% done"], ["File", "full-a"]]);
+	expect(all.find(bar => bar.row === "full")!.details).toEqual([["Covers", "From the beginning to Nov 1, 22:00 UTC"], ["State", "Stopped before its end, 40.0% done"], ["File", "full-a"]]);
 	// Even a day in a year is wide enough to see, and nothing leaves the range.
 	const year: [number, number] = [now - 365 * 86_400_000, now + 86_400_000];
 	for (const { start, end } of bars(buildTimeline(imports, coverage), undefined, year)) {
@@ -306,7 +306,7 @@ test("one chart shows every source, hides those that are turned off, and remembe
 	await click(button("7 days"));
 	expect(button("7 days").getAttribute("aria-pressed")).toBe("true");
 	expect(window.localStorage.getItem("edda-coverage-timeline-zoom")).toBe('"7d"');
-	expect(note()).toStartWith("Covered from Oct 22 to Dec 12, with 2 breaks");
+	expect(note()).toStartWith("Covered from Oct 22 to Dec 12, except Nov 21 to 25");
 });
 
 test("the table has everything, with exact times", async () => {

@@ -1,6 +1,6 @@
 import { useContext, useMemo } from "react";
 import { sessionContext } from "../access";
-import { lastDays, timeName } from "../coverage-days";
+import { coverageAt, coverageOf, lastCutoff, timeName } from "../coverage-days";
 import { CoverageTimeline } from "../coverage-timeline";
 import { duration, FEED_STALE_SECONDS } from "../eddn-health";
 import { statusLabel, useFeed, type CoverageFeed, type EddnStatusFeed, type ImportFeed } from "../feeds";
@@ -27,7 +27,8 @@ export function CoverageView({ coverage, coverageError, imports, importError, ed
 	const clock = useServerClock(eddn, imports, coverage);
 	const now = clock?.now ?? tick;
 	const [spansh, source] = useMemo(() => chainOf(imports, coverage), [imports, coverage]);
-	const days = useMemo(() => spansh ? lastDays(spansh, now) : [], [spansh, now]);
+	const imported = useMemo(() => coverageOf(spansh), [spansh]);
+	const last = coverageAt(spansh, lastCutoff(now))?.days[1];
 	const age = imports?.received_at_ms == null ? undefined : (tick - imports.received_at_ms) / 1000;
 	const stale = age === undefined || age > FEED_STALE_SECONDS;
 	const answered = imports?.status === "available";
@@ -44,7 +45,7 @@ export function CoverageView({ coverage, coverageError, imports, importError, ed
 				asOf={observed ? timeName(Date.parse(observed)) : undefined}
 				unknown={answered ? imports?.maintenance ? "The import worker has not finished an import yet, so there is nothing to measure." : "No import worker has reported to this database yet. Start it on the server, and its coverage appears here."
 					: "Neither the import worker nor a snapshot could be read."} />}
-		<ImportPanel feed={answered ? imports : undefined} days={days} now={now} unavailable={unavailable} />
+		<ImportPanel feed={answered ? imports : undefined} coverage={imported} last={last} now={now} unavailable={unavailable} />
 		<CoverageTimeline imports={imports} coverage={coverage} eddn={eddn} eddnError={eddnError} clock={clock} />
 	</>;
 }

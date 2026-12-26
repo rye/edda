@@ -12,6 +12,7 @@ export const day = 24 * hour;
 export const tolerance = 15 * minute;
 /** The newest report in a dump can be a little older than its cutoff, and the next dump begins there. */
 const shortfall = hour;
+export const dayCount = 30;
 export const windowDays: Record<string, number> = { day: 1, week: 7, month: 30 };
 
 export type Span = [start: number, end: number];
@@ -100,6 +101,35 @@ export function missingIn({ start, end, gaps }: Coverage, [from, until]: Span): 
 		.filter(([a, b], index) => b - a > (index === holes.length - 1 ? shortfall : tolerance));
 }
 
+/** The coverage as it should be by now: the last 30 days have an end, and what is missing at either side is a gap like the others. */
+export interface CoverageNow extends Coverage {
+	/** The time of the 30 days. */
+	days: Span;
+}
+
+/**
+ * The headline, the boxes, the sentences and the chart are all made from this, so they agree.
+ *
+ * A dump comes out some hours after its day has ended, so the day that ended last counts only once it is
+ * covered. It is missing when the next one has ended too.
+ */
+export function coverageAt(spansh: SpanshCoverage | undefined, now: number): CoverageNow | undefined {
+	const coverage = coverageOf(spansh);
+	if (!coverage) return;
+	const latest = lastCutoff(now);
+	const last = missingIn(coverage, [latest - day, latest]).length ? latest - day : latest;
+	const first = last - dayCount * day;
+	const { start, end, gaps, full } = coverage;
+	const begins = start !== undefined && start > first + tolerance;
+	// The end can be a little before the cutoff at which the missing time begins.
+	const from = Math.max(end, lastCutoff(end + shortfall));
+	const stops = from < last;
+	return {
+		start: begins ? first : start, end: stops ? last : end, full, days: [first, last],
+		gaps: [...begins ? [[first, start] as Span] : [], ...gaps, ...stops ? [[from, last] as Span] : []],
+	};
+}
+
 export interface Day {
 	/** 22:00 UTC of the date that names it. */
 	end: number;
@@ -111,17 +141,11 @@ export interface Day {
 	accepted: boolean;
 }
 
-export const dayCount = 30;
-
-/**
- * The last 30 days that have a dump. A dump comes out some hours after its day has ended, so the day that
- * ended last counts only once it is covered. It is missing when the next one has ended too.
- */
+/** The last 30 days that have a dump, the oldest first. */
 export function lastDays(spansh: SpanshCoverage, now: number): Day[] {
-	const coverage = coverageOf(spansh);
+	const coverage = coverageAt(spansh, now);
 	if (!coverage) return [];
-	const latest = lastCutoff(now);
-	const last = missingIn(coverage, [latest - day, latest]).length ? latest - day : latest;
+	const last = coverage.days[1];
 	const complete = generationsOf(spansh).filter(generation => generation.complete);
 	return Array.from({ length: dayCount }, (_, index) => {
 		const end = last - (dayCount - 1 - index) * day, start = end - day;

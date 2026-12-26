@@ -1,8 +1,10 @@
-import { coverageOf, day, generationsOf, minute, parse, piecesOf, timeName, tolerance, windowOf, type Span } from "./coverage-days";
+import { coverageAt, coverageOf, day, generationsOf, minute, parse, piecesOf, timeName, tolerance, windowOf, type Span } from "./coverage-days";
 import { number, type CoverageFeed, type GenerationBounds, type ImportFeed, type ImportProgress,
 	type SpanshCoverage } from "./feeds";
 
 const hour = 60 * minute;
+/** How much of something without a beginning shows at least, when everything is shown. */
+const room = 9 * day;
 
 export type LaneId = "full" | "month" | "week" | "day" | "eddn-live" | "eddn-archive";
 /** Rows in order. `color` is the place in the palette, which never changes when another row is hidden. */
@@ -60,6 +62,9 @@ export const statusLabel = (status: SegmentStatus) => ({
 	stopped: "Stopped before its end", observed: "Messages seen", captured: "Captured", unknown: "Unknown",
 })[status];
 
+/** "Dec 12, 22:00 UTC to Dec 13, 22:00 UTC". */
+export const reach = (start: number | undefined, end: number) => `${start === undefined ? "From the beginning" : timeName(start)} to ${timeName(end)}`;
+
 export function duration(milliseconds: number) {
 	if (milliseconds >= 2 * day) return `${number(milliseconds / day, 1)} days`;
 	if (milliseconds >= 2 * hour) return `${number(milliseconds / hour, 1)} hours`;
@@ -95,7 +100,7 @@ function generationSegment(generation: GenerationBounds, progress?: ImportProgre
 	return {
 		id: `${lane}:${generation.artifact}`, lane, start, end, status, label: lanes.find(entry => entry.id === lane)!.one,
 		details: [
-			["Covers", start === undefined ? `Everything before ${timeName(end)}` : `${timeName(start)} to ${timeName(end)}`],
+			["Covers", reach(start, end)],
 			["State", `${statusLabel(status)}${percent !== undefined && !generation.complete ? `, ${percent.toFixed(1)}% done` : ""}`],
 			...imported === undefined ? [] : [["Imported", timeName(imported)] as [string, string]],
 			["File", generation.artifact],
@@ -133,8 +138,11 @@ export function chainOf(imports?: ImportFeed, coverage?: CoverageFeed): [SpanshC
 	return snapshot ? [snapshot, "snapshot"] : [undefined, undefined];
 }
 
-/** Everything but the live EDDN lane and the current time, which change between polls. */
-export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Timeline {
+/**
+ * Everything but the live EDDN lane and the current time, which change between polls. With `cutoff`, the last
+ * 22:00 UTC, whatever should be covered by then and is not is a gap, as in the boxes.
+ */
+export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed, cutoff?: number): Timeline {
 	const [spansh, chainSource] = chainOf(imports, coverage);
 	// Import progress for the chain's own scope; another scope may import the same artifact.
 	const scope = spansh?.scope_hash;
@@ -147,7 +155,8 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 		const [start, end] = [parse(gap.start), parse(gap.end)];
 		return start === undefined || end === undefined ? [] : [{ start, end }];
 	});
-	const chain = coverageOf(spansh);
+	const current = cutoff === undefined ? undefined : coverageAt(spansh, cutoff);
+	const chain = current ?? coverageOf(spansh);
 	const gaps: Gap[] = [];
 	const covers = (outer: { start: number; end: number }, start: number, end: number) =>
 		outer.start <= start + tolerance && outer.end >= end - tolerance;
@@ -157,7 +166,10 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 	});
 	// A chain without bounds can still have gaps, and someone should know.
 	for (const [start, end] of chain?.gaps ?? reported) {
-		const isAccepted = accepted.some(outer => covers(outer, start, end));
+		const outer = accepted.find(outer => covers(outer, start, end));
+		const isAccepted = outer !== undefined;
+		// The accepted gap below reaches further back than the 30 days.
+		if (outer && start === current?.days[0] && outer.start < start) continue;
 		gaps.push({
 			id: `gap:${start}`, start, end, accepted: isAccepted,
 			label: isAccepted ? "Missing, accepted" : "Missing",
@@ -175,9 +187,10 @@ export function buildTimeline(imports?: ImportFeed, coverage?: CoverageFeed): Ti
 		});
 	}
 	const until = parse(spansh?.chain?.covered_until);
-	const covered = chain && { start: chain.start, end: chain.end, pieces: piecesOf(chain) };
+	const pieces = chain && piecesOf(chain);
+	const covered = pieces?.length ? { start: pieces[0].start, end: pieces.at(-1)!.end, pieces } : undefined;
 	const next = until === undefined ? undefined : nextCutoff(until);
-	const extent = extentOf([...segments, ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }])]);
+	const extent = extentOf([...segments, ...segments.flatMap(({ start, end }) => start === undefined ? [{ end: end - room }] : []), ...gaps, ...(covered ? [covered] : []), ...(next === undefined ? [] : [{ end: next }]), ...(current ? [{ end: current.days[0] }] : [])]);
 	return {
 		segments, gaps, eddnDays: eddnObservations(coverage), covered, next, extent, chainSource,
 		truncated: Boolean(spansh?.generations_truncated),

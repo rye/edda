@@ -2,10 +2,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "../access";
-import { dayNames, type Day } from "../coverage-days";
+import { dayNames, type Coverage } from "../coverage-days";
 import { bytes, type ImportFeed, type SpanshDump } from "../feeds";
 import { Ago, Badge, Button, Choice, Icon, Meter, Notice, Panel, type Tone } from "../ui";
-import { datesOf, fills, importNames, isActive, isImported, noteOf, reports, tierNames, tiers, type Report, type Tier } from "./dumps";
+import { datesOf, effectsOf, importNames, isActive, isImported, noteOf, reports, tierNames, tiers, type Report, type Tier } from "./dumps";
 import styles from "./imports.module.css";
 
 type Outcome = "queued" | "pending" | "unavailable" | "refused" | "unknown";
@@ -26,8 +26,12 @@ function useDumps(feed?: ImportFeed) {
 }
 
 /** Three large choices, one button, and below it what the worker does with them. */
-export function ImportPanel({ feed, days, now, unavailable }: {
-	feed?: ImportFeed; days: readonly Day[]; now: number;
+export function ImportPanel({ feed, coverage, last = Infinity, now, unavailable }: {
+	feed?: ImportFeed; now: number;
+	/** What is imported. */
+	coverage?: Coverage;
+	/** The end of the last day that should be covered by now. A dump can bring a newer one. */
+	last?: number;
 	/** The state may have changed since the last answer, so nothing may be requested. */
 	unavailable: boolean;
 }) {
@@ -42,7 +46,7 @@ export function ImportPanel({ feed, days, now, unavailable }: {
 	// A click between the answer and the next render must not send a second request.
 	useEffect(() => { if (!busy) pending.current = false; }, [busy]);
 
-	const activity = reports(dumps, now, ready);
+	const activity = reports(dumps, now, ready, effectsOf(dumps, coverage));
 	const [spoken, setSpoken] = useState("");
 	const words = JSON.stringify(activity.map(({ tier, word, text, part }) => [tier, word, part === undefined ? text : ""]));
 	const heard = useRef<Map<Tier, string>>(undefined);
@@ -54,7 +58,9 @@ export function ImportPanel({ feed, days, now, unavailable }: {
 	}, [words]);
 
 	if (credentials.canMaintain === false) return null;
-	const may = (dump: SpanshDump) => dump.can_request && !isActive(dump) && !isImported(dump, now);
+	const isFree = (dump: SpanshDump) => dump.can_request && !isActive(dump) && !isImported(dump, now);
+	const effects = effectsOf(dumps, coverage, new Set(dumps.filter(dump => isFree(dump) && selected.has(dump.tier)).map(({ tier }) => tier)));
+	const may = (dump: SpanshDump) => isFree(dump) && !effects[dump.tier]?.refused;
 	const chosen = tiers.flatMap(tier => dumps.find(dump => dump.tier === tier && selected.has(tier) && may(dump)) ?? []);
 	const sizes = chosen.map(({ latest }) => latest ? Number(latest.bytes) : NaN);
 	const size = sizes.reduce((sum, one) => sum + one, 0);
@@ -82,6 +88,9 @@ export function ImportPanel({ feed, days, now, unavailable }: {
 		setAnswer(undefined);
 		const outcomes: [Tier, Outcome][] = [];
 		for (const tier of wanted) {
+			const accepted = new Set(outcomes.filter(([, outcome]) => outcome === "queued" || outcome === "pending").map(([tier]) => tier));
+			// It builds on a longer one that was not accepted.
+			if (effectsOf(dumps, coverage, accepted)[tier]?.refused) continue;
 			const outcome = await ask(tier);
 			outcomes.push([tier, outcome]);
 			if (outcome === "queued") accept(tier, feed?.spansh_dumps?.find(dump => dump.tier === tier)?.requested_at ?? null);
@@ -90,7 +99,7 @@ export function ImportPanel({ feed, days, now, unavailable }: {
 		}
 		const of = (wanted: Outcome) => outcomes.filter(([, outcome]) => outcome === wanted).map(([tier]) => tier);
 		const problems = (["refused", "unknown", "unavailable", "pending"] as const).filter(outcome => of(outcome).length);
-		const queued = of("queued"), skipped = wanted.slice(outcomes.length);
+		const queued = of("queued"), skipped = wanted.filter(tier => !outcomes.some(([asked]) => asked === tier));
 		setAnswer({
 			tone: problems.length ? problems[0] === "pending" ? "info" : "warn" : "ok",
 			text: [
@@ -117,12 +126,15 @@ export function ImportPanel({ feed, days, now, unavailable }: {
 				{!ready && !unavailable && <Notice tone="warn">The import worker is not running, or it has nothing imported yet that a dump could extend. Start it on the server. This page notices by itself.</Notice>}
 				<div className={styles.choices}>{tiers.flatMap(tier => dumps.find(dump => dump.tier === tier) ?? []).map(dump => {
 					const { tier, latest } = dump;
-					const note = noteOf(dump, now), filled = isImported(dump, now) || isActive(dump) ? [] : fills(dump, days);
+					const note = noteOf(dump, now), effect = isImported(dump, now) || isActive(dump) ? undefined : effects[tier];
+					const filled = effect?.brings?.filter(end => end <= last) ?? [];
 					return <Choice key={tier} label={tierNames[tier]} checked={selected.has(tier) && may(dump)} disabled={unavailable || busy || !may(dump)}
 						onChange={on => setSelected(before => new Set(on ? [...before, tier] : [...before].filter(one => one !== tier)))}>
 						{latest && <span className={styles.dates}>{datesOf(dump)}<small>{bytes(latest.bytes)}</small></span>}
 						<span className={styles.note} data-tone={note.tone}>{note.icon && <Icon name={note.icon} />}{note.text}</span>
-						{filled.length > 0 && <Badge tone="accent" icon="calendar-check">Fills {dayNames(filled.map(({ end }) => end))}</Badge>}
+						{effect?.refused ? <span className={styles.note} data-tone="warn"><Icon name="warning" />{effect.needs ? `Needs the ${importNames[effect.needs]} first` : "Starts after the end of coverage. Status has the steps"}</span>
+							: effect?.brings?.length ? <Badge tone="accent" icon="calendar-check">{filled.length ? `Fills ${dayNames(filled)}` : `Adds ${dayNames(effect.brings)}`}</Badge>
+							: effect?.brings && <span className={styles.note}><Icon name="check" />Its days are covered already</span>}
 					</Choice>;
 				})}</div>
 				<div className={styles.go}>

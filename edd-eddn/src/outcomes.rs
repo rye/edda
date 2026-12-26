@@ -938,7 +938,7 @@ pub(crate) mod tests {
 				.any(|k| k.reason.as_deref() == Some("position_address_mismatch") && k.held == 1)
 		);
 		assert!(kinds.iter().any(|k| k.reason.is_none() && k.held == 2));
-		assert_eq!(ledger.held(1, 3, 3)?[0].reason.as_deref(), Some(error));
+		assert_eq!(ledger.held(1..=3, 3)?[0].reason.as_deref(), Some(error));
 		Ok(())
 	}
 

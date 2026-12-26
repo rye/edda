@@ -183,6 +183,6 @@ fn status_explains_pre_category_rejections_without_copying_errors() -> Result<()
 	assert_eq!(rows[3]["event"], "ApproachSettlement");
 	assert!(rows[3]["recorded_at"].is_string());
 	assert!(!next.to_string().contains("private detail"));
-	assert_eq!(ledger.held(1, 1, 1)?[0].reason.as_deref(), Some(known));
+	assert_eq!(ledger.held(1..=1, 1)?[0].reason.as_deref(), Some(known));
 	Ok(())
 }

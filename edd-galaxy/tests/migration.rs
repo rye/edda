@@ -37,7 +37,7 @@ async fn the_schema_is_created_once_and_checked_afterwards() -> Result<()> {
 	let (first, second) = tokio::join!(migrate(&mut one), migrate(&mut two));
 	first?;
 	second?;
-	assert_eq!(versions(&mut one).await?, [85, 93]);
+	assert_eq!(versions(&mut one).await?, [85, 93, 94]);
 
 	let mut tx = one.begin().await?;
 	raw_sql("ALTER TABLE edda_galaxy.write_timing SET (autovacuum_vacuum_scale_factor = 0.01)")
@@ -101,7 +101,7 @@ async fn a_schema_without_the_replaced_tables_is_taken_over() -> Result<()> {
 
 	for _ in 0..2 {
 		migrate(&mut db).await?;
-		assert_eq!(versions(&mut db).await?, [36, 67, 82, 85, 93]);
+		assert_eq!(versions(&mut db).await?, [36, 67, 82, 85, 93, 94]);
 	}
 	let (phase, trial): (String, bool) = sqlx::query_as(
 		"SELECT phase, to_regnamespace('edd_galaxy_expected') IS NOT NULL
@@ -123,12 +123,14 @@ async fn requests_are_added_beside_a_program_that_reads_the_schema() -> Result<(
 	migrate(&mut db).await?;
 	let requests = "SELECT array_agg(tier || coalesce(outcome, '') ORDER BY tier)
 		FROM edda_galaxy.spansh_request";
-	let older = "DELETE FROM edda_galaxy.migration WHERE version = 93;
+	let older = "DELETE FROM edda_galaxy.migration WHERE version > 85;
 		ALTER TABLE edda_galaxy.migration DROP COLUMN is_breaking;";
 	for (change, expected) in [
 		("DROP TABLE edda_galaxy.spansh_request", ["day", "week"]),
 		(
-			"UPDATE edda_galaxy.spansh_request SET outcome = 'failed' WHERE tier = 'day'",
+			"ALTER TABLE edda_galaxy.spansh_request DROP COLUMN attempts, DROP COLUMN finished_at,
+				DROP COLUMN reason;
+			UPDATE edda_galaxy.spansh_request SET outcome = 'failed' WHERE tier = 'day'",
 			["dayfailed", "week"],
 		),
 	] {
@@ -146,6 +148,66 @@ async fn requests_are_added_beside_a_program_that_reads_the_schema() -> Result<(
 		reading.rollback().await?;
 		let found: Vec<String> = sqlx::query_scalar(requests).fetch_one(&mut db).await?;
 		assert_eq!(found, expected);
+	}
+	pg.stop().await
+}
+
+/// The worker and the dashboard from before migration 0094 go on beside the new table.
+#[tokio::test]
+#[ignore = "explicit isolated PostgreSQL galaxy migration"]
+async fn months_can_be_requested_without_disturbing_older_programs() -> Result<()> {
+	let mut pg = IsolatedPostgres::start().await?;
+	let mut db = pg.create_database().await?.connect().await?;
+	migrate(&mut db).await?;
+	raw_sql(
+		"DELETE FROM edda_galaxy.migration WHERE version = 94;
+		ALTER TABLE edda_galaxy.spansh_request DROP CONSTRAINT spansh_request_tier_check,
+			DROP COLUMN attempts, DROP COLUMN finished_at, DROP COLUMN reason,
+			ADD CONSTRAINT spansh_request_tier_check CHECK (tier IN ('day', 'week'));
+		CREATE ROLE \"the dashboard\";
+		GRANT USAGE ON SCHEMA edda_galaxy TO \"the dashboard\";
+		GRANT SELECT, UPDATE (requested_at) ON edda_galaxy.spansh_request TO \"the dashboard\";
+		-- One that expired before it ever ran, one that did so after another, and one that waits.
+		UPDATE edda_galaxy.spansh_request SET requested_at = now() - interval '16 minutes'
+			WHERE tier = 'day';
+		UPDATE edda_galaxy.spansh_request SET requested_at = now() - interval '1 minute',
+			started_at = now() - interval '1 day', outcome = 'completed' WHERE tier = 'week'",
+	)
+	.execute(&mut db)
+	.await?;
+	migrate(&mut db).await?;
+	migrate(&mut db).await?;
+	let waiting = "SELECT array_agg(tier) FROM edda_galaxy.spansh_request
+		WHERE requested_at IS NOT NULL AND (started_at IS NULL OR requested_at > started_at)";
+	let waits: Vec<String> = sqlx::query_scalar(waiting).fetch_one(&mut db).await?;
+	assert_eq!(waits, ["week"]);
+
+	// What an earlier dashboard reads, and what an earlier worker writes.
+	let tiers = "SELECT tier FROM edda_galaxy.spansh_request ORDER BY tier LIMIT 2";
+	let tiers: Vec<String> = sqlx::query_scalar(tiers).fetch_all(&mut db).await?;
+	assert_eq!(tiers, ["day", "week"]);
+	raw_sql(
+		"UPDATE edda_galaxy.spansh_request SET started_at=clock_timestamp(), outcome='running'
+			WHERE tier = 'week';
+		UPDATE edda_galaxy.spansh_request SET outcome='unchanged' WHERE tier = 'week';
+		SET ROLE \"the dashboard\";
+		INSERT INTO edda_galaxy.spansh_request (tier) VALUES ('month') ON CONFLICT DO NOTHING;
+		UPDATE edda_galaxy.spansh_request SET requested_at = now() WHERE tier = 'month'",
+	)
+	.execute(&mut db)
+	.await?;
+	for refused in [
+		"INSERT INTO edda_galaxy.spansh_request (tier, outcome) VALUES ('month', 'completed')",
+		"UPDATE edda_galaxy.spansh_request SET outcome = 'completed'",
+	] {
+		raw_sql(refused).execute(&mut db).await.unwrap_err();
+	}
+	raw_sql("RESET ROLE").execute(&mut db).await?;
+	for refused in [
+		"INSERT INTO edda_galaxy.spansh_request (tier) VALUES ('full')",
+		"UPDATE edda_galaxy.spansh_request SET reason = 'https://host.invalid failed'",
+	] {
+		raw_sql(refused).execute(&mut db).await.unwrap_err();
 	}
 	pg.stop().await
 }

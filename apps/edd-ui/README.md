@@ -111,24 +111,104 @@ The data and the list of pages are in `preview/fixtures.ts`.
 
 ### Manual Spansh requests
 
-Where the imports feed of the Rust API reports request slots, Maintenance → Coverage & imports
-offers **Request daily sync** and **Request weekly sync**. They send `{"spansh":"day","apply":true}`, or
-`week`, to the authenticated `POST /v1/dashboard/maintenance` of the Rust API.
+Maintenance → Coverage & imports offers the latest 30-day, 7-day and 1-day dump. Several
+can be requested at once. The worker runs them one after another, in the order of the
+requests, and between its scheduled checks. A request keeps its place while the worker is
+busy, and when it restarts.
+
+A request imports the latest dump of its length, even if all of its dates are covered.
+Newer data stays: each stored fact is only replaced by a newer report of it. Only a dump
+that was imported before, which has the same ETag, is skipped. A full dump cannot be
+requested. A dump that starts after the end of coverage is refused, because it would leave
+a gap. The automatic schedule does not change.
+
+#### Ask for a dump
+
+Send `{"spansh":"month","apply":true}`, or `week` or `day`, to the authenticated
+`POST /v1/dashboard/maintenance` of the Rust API.
 
 | Answer | Meaning |
 | --- | --- |
-| 202 | The request is queued. The page shows it as queued at once, although the imports feed can repeat a sample for up to 20 seconds. |
-| 409 | Not accepted: one is already pending, or the worker is busy, stopped or without a baseline. |
-| 503 | Unknown. Check the status before another try. |
+| 202 `{"status":"queued","tier":"month"}` | The request is queued. The imports feed can repeat an earlier sample for up to 20 seconds. |
+| 409 `{"error":"request_pending"}` | A request for this length is queued or running already. |
+| 409 `{"error":"request_unavailable"}` | The worker is stopped or has no baseline, the login may not ask, or an earlier worker or schema does not know this request. |
+| 503 | Unknown. Read the feed before another try. |
 
-The page announces each change of state. **Failed** means that the dump could not
-be fetched or imported, or does not reach the existing coverage. The worker's log
-has the cause, and so does `manual_request` in `maintenance.json` until the next
-scheduled check. **Expired** means that no worker took the request within 15
-minutes. **Interrupted** means that the worker stopped or lost its lease.
+#### `spansh_dumps` in the imports feed
 
-The buttons work only while the worker holds a lease that has not expired, waits
-for its next scheduled check and has a baseline. The database's clock decides that.
+`GET /v1/dashboard/galaxy/imports` has `spansh_dumps`, an array with one entry for each
+length, in the order `month`, `week`, `day`. It is absent if this dashboard cannot ask for
+dumps. `spansh_worker_ready` beside it is true while a worker holds a current lease and has a baseline.
+Times are RFC 3339. The types are in [`feeds.ts`](src/next/feeds.ts).
+
+| Field | Meaning |
+| --- | --- |
+| `tier` | `month` (30 days), `week` or `day` |
+| `state` | See the next table. |
+| `can_request` | A request would be accepted now. |
+| `requested_at`, `started_at`, `finished_at` | Times of the last request, or null. |
+| `reason` | With `failed`: a code from the table below, or null. |
+| `latest` | The newest dump that the worker found, whoever asked for it. Null before its first check. |
+| `progress` | What the worker does with this length now, for a request or on its schedule. Otherwise null. |
+
+| `state` | Meaning |
+| --- | --- |
+| `ready` | Never requested. |
+| `queued` | Waits for its turn. |
+| `running` | The worker checks, downloads or imports it. |
+| `completed` | Imported. |
+| `unchanged` | The latest dump had been imported before. `latest.imported_at` has the time. |
+| `failed` | Nothing more happens until another request. `reason` tells why. |
+| `interrupted` | The worker stopped during this import three times. Another request continues it. |
+| `expired` | Only with a worker or a schema from before migration 0094: not taken within 15 minutes. |
+
+| `reason` | Meaning |
+| --- | --- |
+| `no_baseline` | Nothing is imported yet that this dump could extend. |
+| `month_pending` | A pinned monthly import has to finish first. |
+| `gap` | The dump starts after the end of coverage. |
+| `check_failed` | The dump site did not answer as expected. |
+| `download_failed` | The download or its verification did not finish. |
+| `no_space` | The disk reserve or the storage budget has no room. |
+| `import_failed` | The import stopped with an error. |
+
+Treat a code that is not listed as a failure with an unknown cause. The feed never has the
+text of an error. The worker's log has it, and so does `manual_request` in
+`maintenance.json` until the next scheduled check.
+
+`latest` has:
+
+| Field | Meaning |
+| --- | --- |
+| `artifact` | Its id, as in `imports[].source` and in the generations of the chain |
+| `published_at`, `bytes` | As the dump site reports them |
+| `window_start`, `window_end` | The dates that it should cover. The import measures the real ones. |
+| `checked_at` | When the worker last found it to be the latest |
+| `imported` | This very dump is imported. Its dates can be covered without it. |
+| `imported_at` | Null if it is not imported, or if the time is not known |
+
+`progress` has a `phase`: `checking`, `downloading`, `held` (an operator
+[holds imports](../../docs/GALAXY-SYNC.md#hold-an-import)) or `importing`. While it is
+`importing`, `ordinal`, `source_position`, `source_total`, `eta_seconds` and `observed_at`
+are those of the newest sample, and are null or absent before there is one.
+`source_position / source_total` is the part that is done.
+
+```json
+{
+	"tier": "month", "state": "running", "can_request": false,
+	"requested_at": "2026-12-26T09:00:00+00:00", "started_at": "2026-12-26T09:00:04+00:00",
+	"finished_at": null, "reason": null,
+	"latest": {
+		"artifact": "5b2e…", "published_at": "2026-12-26T04:39:29Z", "bytes": 9000000000,
+		"window_start": "2026-11-25T22:00:00Z", "window_end": "2026-12-25T22:00:00Z",
+		"checked_at": "2026-12-26T09:00:05Z", "imported": false, "imported_at": null
+	},
+	"progress": {
+		"phase": "importing", "ordinal": 120000, "source_position": 400, "source_total": 1000,
+		"eta_seconds": 5400, "observed_at": "2026-12-26T09:50:00+00:00"
+	}
+}
+```
 
 #### Who can request
 
@@ -146,6 +226,10 @@ Run it with the root and the database of the maintenance worker, as the owner of
 tables. Nothing has to stop or restart: the worker looks for requests again within a
 minute. A worker that uses another login than the owner needs `SELECT, UPDATE` on
 `edda_galaxy.spansh_request`.
+
+The option grants `UPDATE (requested_at)` and `INSERT (tier)` on that table. The second is
+for the first request of a 30-day dump. Migration 0094 also grants it to the logins that
+have the first.
 
 **Don't use the login of the galaxy search (`galaxy_user`)** unless
 `galaxy_allow_privileged_login = true` is set in `[edd-ingest-api]`. The search otherwise
@@ -529,6 +613,10 @@ before Now. Each range ends a little after the later of Now and Next. Layer
 toggles hide or show each lane, the covered band, gaps, Now and the next marker.
 The browser remembers both the zoom and the layers. **Timeline data** lists every
 segment, gap and marker as a table.
+
+A complete full dump covers everything before its cutoff. While `baseline_status` of the
+chain is `anchored`, the covered band therefore begins at the left edge, whatever
+`continuous_since` says, and gaps before the covered end are not drawn.
 
 #### Live EDDN capture
 

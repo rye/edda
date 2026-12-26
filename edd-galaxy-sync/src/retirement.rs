@@ -1,6 +1,7 @@
 use crate::{
 	download::{self, Artifact},
 	import::Progress,
+	month_pin::load_month_pin,
 	spansh_chain,
 };
 use anyhow::Result;
@@ -52,7 +53,7 @@ fn try_lock(acquire: impl FnOnce() -> Result<File>) -> Result<Option<File>> {
 fn checkpoints(
 	root: &Path,
 	scope: &str,
-	superseded_bootstraps: &HashSet<&str>,
+	superseded: &HashMap<&str, &'static str>,
 ) -> Result<(HashSet<String>, HashSet<String>)> {
 	let mut incomplete = HashSet::new();
 	let mut complete_in_scope = HashSet::new();
@@ -79,7 +80,7 @@ fn checkpoints(
 			Ok(progress)
 				if checkpoint_scope == scope
 					&& progress.scope_hash == scope
-					&& superseded_bootstraps.contains(id) => {}
+					&& superseded.contains_key(id) => {}
 			_ => {
 				incomplete.insert(id.to_owned());
 			}
@@ -103,6 +104,26 @@ fn covered_superseded_bootstraps(state: &spansh_chain::State) -> HashSet<&str> {
 		.collect()
 }
 
+/// Imports that stopped halfway and that nobody can go on with. The site offers only the
+/// latest dump of each tier, and a later one of the same tier is complete. A pinned month
+/// goes on whatever the site offers.
+fn overtaken<'a>(state: &'a spansh_chain::State, pinned: Option<&str>) -> HashSet<&'a str> {
+	let is_overtaken = |partial: &&spansh_chain::Generation| {
+		!partial.complete
+			&& rolling(&partial.kind)
+			&& Some(partial.artifact.as_str()) != pinned
+			&& state.generations.iter().any(|g| {
+				g.complete
+					&& g.kind == partial.kind
+					&& g.source_url == partial.source_url
+					&& g.cutoff > partial.cutoff
+					&& g.covered_end().is_some()
+			})
+	};
+	let generations = state.generations.iter().filter(is_overtaken);
+	generations.map(|g| g.artifact.as_str()).collect()
+}
+
 /// Retire rolling bytes that are no longer needed. The newest `keep` completed
 /// generations of each tier are always kept, and `keep` is at least one.
 pub(crate) fn prune(
@@ -124,8 +145,15 @@ pub(crate) fn prune(
 	};
 	let dir = root.join("artifacts");
 	let state = spansh_chain::State::load(root, scope)?;
-	let superseded_bootstraps = covered_superseded_bootstraps(&state);
-	let (incomplete, complete_in_scope) = checkpoints(root, scope, &superseded_bootstraps)?;
+	let pin = load_month_pin(root)?.map(|(_, artifact)| artifact.id());
+	let mut superseded = HashMap::new();
+	for id in overtaken(&state, pin.as_deref()) {
+		superseded.insert(id, "superseded partial import");
+	}
+	for id in covered_superseded_bootstraps(&state) {
+		superseded.insert(id, "superseded month bootstrap");
+	}
+	let (incomplete, complete_in_scope) = checkpoints(root, scope, &superseded)?;
 
 	let mut completed: Vec<_> = state
 		.generations
@@ -166,24 +194,21 @@ pub(crate) fn prune(
 		if !rolling(&a.kind) || a.id() != id {
 			continue;
 		}
-		let superseded_bootstrap = a.kind == "month" && superseded_bootstraps.contains(id);
-		let reason = if (superseded_bootstrap
+		let superseded = superseded.get(id).copied();
+		let reason = if (superseded.is_some()
 			|| (complete_in_scope.contains(id) && obsolete.contains(id)))
 			&& dir.join(format!("{id}.complete.json")).is_file()
 			&& artifact_path
 				.symlink_metadata()
 				.is_ok_and(|metadata| metadata.is_file())
 		{
-			// The coverage chain records completed generations and superseded bootstraps.
+			// The coverage chain records completed and superseded generations.
 			let Some(_verify) = try_lock(|| download::receipt_lock(&artifact_path))? else {
 				eprintln!("Retirement of {id} deferred: verification in progress");
 				continue;
 			};
-			remove_file(&artifact_path)?.then_some(if superseded_bootstrap {
-				"superseded month bootstrap"
-			} else {
-				"completed rolling generation"
-			})
+			remove_file(&artifact_path)?
+				.then_some(superseded.unwrap_or("completed rolling generation"))
 		} else if current
 			.iter()
 			.any(|latest| latest.kind == a.kind && latest.url == a.url && latest.etag != a.etag)
@@ -343,6 +368,48 @@ mod tests {
 		assert_eq!(events[0].artifact, old.id());
 		assert!(!bytes(&old).exists());
 		assert!(bytes(&latest).exists() && bytes(&unreadable).exists());
+		Ok(())
+	}
+
+	#[test]
+	fn a_partial_import_keeps_its_bytes_until_a_later_dump_of_its_tier_is_complete() -> Result<()> {
+		let test = tempfile::tempdir()?;
+		let root = test.path();
+		crate::init(root)?;
+		let dir = root.join("artifacts");
+		let import = |item: &Artifact, complete: bool| -> Result<()> {
+			pin(root, item, "artifact")?;
+			atomic(&dir.join(format!("{}.complete.json", item.id())), &"digest")?;
+			checkpoint(root, item, "scope", complete)?;
+			let progress = Progress {
+				scope_hash: "scope".into(),
+				observed_data_cutoff: Some(item.coverage_end),
+				complete,
+				..Progress::default()
+			};
+			spansh_chain::record(root, item, &progress, MonthMode::Normal)
+		};
+		let bytes = |a: &Artifact| dir.join(format!("{}.artifact", a.id()));
+		import(&artifact("full", 0), true)?;
+		// The chain covers this week already, and it is still being imported.
+		import(&artifact("day", 5), true)?;
+		let (week, month) = (artifact("week", 4), artifact("month", 4));
+		import(&week, false)?;
+		import(&month, false)?;
+		let mut events = Vec::new();
+		prune(root, "scope", 1, std::slice::from_ref(&week), &mut events)?;
+		assert!(events.is_empty() && bytes(&week).exists() && bytes(&month).exists());
+
+		atomic(&root.join(crate::month_pin::BOOTSTRAP_PIN), &month)?;
+		import(&artifact("week", 6), true)?;
+		import(&artifact("month", 6), true)?;
+		prune(root, "scope", 1, &[], &mut events)?;
+		assert_eq!(events.len(), 1);
+		assert_eq!(events[0].reason, "superseded partial import");
+		assert!(!bytes(&week).exists() && bytes(&month).exists());
+		fs::remove_file(root.join(crate::month_pin::BOOTSTRAP_PIN))?;
+		prune(root, "scope", 1, &[], &mut events)?;
+		assert!(!bytes(&month).exists());
 		Ok(())
 	}
 

@@ -1,3 +1,4 @@
+use super::{dumps, requests::Reason};
 use crate::{
 	download::{self, Artifact},
 	guard::ResourceGuard,
@@ -21,6 +22,22 @@ pub(crate) struct MaintenancePolicy {
 	pub(crate) retain_completed_per_tier: usize,
 	pub(crate) month_mode: MonthMode,
 	pub(crate) loopback: bool,
+	/// Someone asked for this dump.
+	pub(crate) is_requested: bool,
+}
+
+impl MaintenancePolicy {
+	/// Names the step that failed, for the answer to a request. Interrupts and resource
+	/// stops keep their text for callers that match on it.
+	fn because(self, reason: Reason) -> impl Fn(anyhow::Error) -> anyhow::Error {
+		move |error| {
+			if self.is_requested && !is_clean_import_stop(&error) {
+				error.context(reason)
+			} else {
+				error
+			}
+		}
+	}
 }
 
 pub(super) fn maintenance_error(root: &Path, error: &anyhow::Error) -> Result<Value> {
@@ -87,7 +104,11 @@ pub(crate) async fn maintain_snapshot(
 	};
 	let resumed = month_mode.pin_file().is_some() && load_month_pin(root)?.is_some();
 	let fence = guard.fence.as_ref();
-	super::artifact_status(url, fence, &a, "downloading", None).await?;
+	let known = {
+		let intake = scope::Scope::load(root)?.intake();
+		dumps::report(root, &spansh_chain::State::load(root, &intake)?)
+	};
+	super::artifact_status(url, fence, &a, "downloading", None, Some(&known)).await?;
 	let fetched = download::fetch_with_policy(
 		root,
 		&a,
@@ -104,7 +125,7 @@ pub(crate) async fn maintain_snapshot(
 		atomic(&root.join(file), &a)?;
 		eprintln!("Pinned month artifact {}", a.id());
 	} else {
-		fetched?;
+		fetched.map_err(policy.because(Reason::DownloadFailed))?;
 	}
 	// The verified dump is on disk, so it can be read while its import waits.
 	hold(root, url, fence, &a, &mut shutdown).await?;
@@ -113,7 +134,7 @@ pub(crate) async fn maintain_snapshot(
 		.join("imports")
 		.join(format!("{}-{scope_hash}.json", a.id()));
 	let ordinal = Progress::load(&checkpoint, &scope_hash)?.ordinal;
-	super::artifact_status(url, fence, &a, "importing", Some(ordinal)).await?;
+	super::artifact_status(url, fence, &a, "importing", Some(ordinal), None).await?;
 	let (stopped, _) = import_with_shutdown(
 		root,
 		url,
@@ -125,8 +146,8 @@ pub(crate) async fn maintain_snapshot(
 	)
 	.await
 	.map_err(pinned)?;
-	let ordinal = Progress::load(&checkpoint, &scope_hash)?.ordinal;
-	super::artifact_status(url, fence, &a, "importing", Some(ordinal)).await?;
+	let progress = Progress::load(&checkpoint, &scope_hash)?;
+	super::artifact_status(url, fence, &a, "importing", Some(progress.ordinal), None).await?;
 	if let Some(file) = month_mode.pin_file() {
 		// Successful import has durably published both checkpoint and chain entry.
 		fs::remove_file(root.join(file))?;
@@ -142,6 +163,7 @@ pub(crate) async fn maintain_snapshot(
 	let state = spansh_chain::State::load(root, &scope_hash)?;
 	Ok((
 		json!({"at":chrono::Utc::now(),"artifact":a.id(),"kind":a.kind,
+		"merged_elsewhere":progress.merged_elsewhere,
 		"data_cutoff":state.generation(&a).and_then(spansh_chain::Generation::covered_end),
 		"generation":state.generation(&a).map(spansh_chain::Generation::bounds),
 		"rebootstrapped": matches!(month_mode, MonthMode::Rebootstrap),
@@ -165,7 +187,7 @@ async fn hold(
 			hold.until,
 			hold.reason
 		);
-		super::artifact_status(url, fence, a, "held", None).await
+		super::artifact_status(url, fence, a, "held", None, None).await
 	})
 	.await
 }
@@ -211,24 +233,11 @@ pub(super) async fn prepare_snapshot(
 	urls: [&str; 4],
 	reserve: u64,
 	mut policy: MaintenancePolicy,
-	requested: Option<&str>,
 	retirements: &mut Vec<retirement::Retirement>,
 ) -> Result<MaintenanceSnapshot> {
 	let scope_hash = scope::Scope::load(root)?.intake();
 	let state = spansh_chain::State::load(root, &scope_hash)?;
-	if let Some(tier) = requested {
-		ensure!(matches!(tier, "day" | "week"), "invalid rolling tier");
-		ensure!(
-			spansh_chain::Chain::from_generations(&state.generations)
-				.covered_until
-				.is_some(),
-			"a rolling request requires an established baseline"
-		);
-		policy.month_mode = MonthMode::Normal;
-		policy.allow_full = false;
-	}
 	if let Some((mode, artifact)) = load_month_pin(root)? {
-		ensure!(requested.is_none(), "a month import is pinned");
 		match mode {
 			MonthMode::Rebootstrap => ensure!(
 				matches!(policy.month_mode, MonthMode::Rebootstrap),
@@ -264,32 +273,20 @@ pub(super) async fn prepare_snapshot(
 			reserve,
 		});
 	}
-	let list = discover_snapshots(root, urls, policy, &state.generations, requested).await?;
+	let list = discover_snapshots(root, urls, policy, &state.generations, None).await?;
 	let selected = spansh_chain::select(
 		&list,
 		&state.generations,
 		policy.allow_full,
 		policy.month_mode,
 	);
-	// A one-tier probe cannot establish that other downloads are obsolete.
-	if let Some(tier) = requested {
-		if selected
-			.as_ref()
-			.is_err_and(anyhow::Error::is::<spansh_chain::BrokenChain>)
-		{
-			anyhow::bail!(
-				"the requested {tier} dump cannot bridge the gap; automatic selection is unchanged"
-			);
-		}
-	} else {
-		retirement::prune(
-			root,
-			&scope_hash,
-			policy.retain_completed_per_tier,
-			&list,
-			retirements,
-		)?;
-	}
+	retirement::prune(
+		root,
+		&scope_hash,
+		policy.retain_completed_per_tier,
+		&list,
+		retirements,
+	)?;
 	let Some(a) = selected? else {
 		return Ok(MaintenanceSnapshot::Current(
 			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
@@ -306,6 +303,46 @@ pub(super) async fn prepare_snapshot(
 	})
 }
 
+/// The latest dump of one tier, whether or not the chain covers it already. The chain, the
+/// pins and other downloads stay as they are.
+pub(super) async fn prepare_request(
+	root: &Path,
+	urls: [&str; 4],
+	reserve: u64,
+	mut policy: MaintenancePolicy,
+	tier: &str,
+) -> Result<MaintenanceSnapshot> {
+	policy.month_mode = MonthMode::Normal;
+	policy.allow_full = false;
+	policy.is_requested = true;
+	let state = spansh_chain::State::load(root, &scope::Scope::load(root)?.intake())?;
+	let chain = spansh_chain::Chain::from_generations(&state.generations);
+	ensure!(chain.covered_until.is_some(), Reason::NoBaseline);
+	ensure!(load_month_pin(root)?.is_none(), Reason::MonthPending);
+	let latest = discover_snapshots(root, urls, policy, &state.generations, Some(tier))
+		.await
+		.map_err(policy.because(Reason::CheckFailed))?
+		.pop();
+	let is_complete = |dump: &Artifact| state.generation(dump).is_some_and(|dump| dump.complete);
+	let Some(artifact) = latest.filter(|dump| !is_complete(dump)) else {
+		return Ok(MaintenanceSnapshot::Current(
+			json!({"at":chrono::Utc::now(),"result":ALREADY_IMPORTED}),
+		));
+	};
+	ensure!(
+		!spansh_chain::leaves_gap(&artifact, &state.generations),
+		Reason::Gap
+	);
+	Ok(MaintenanceSnapshot::Ready {
+		artifact,
+		policy,
+		reserve,
+	})
+}
+
+/// The result of a request for a dump that was imported before.
+pub(super) const ALREADY_IMPORTED: &str = "already imported";
+
 fn sources(
 	urls: [&str; 4],
 	allow_full: bool,
@@ -314,7 +351,7 @@ fn sources(
 	urls.into_iter()
 		.zip(["full", "day", "week", "month"])
 		.filter(|(_, kind)| match requested {
-			Some(tier) => matches!(tier, "day" | "week") && *kind == tier,
+			Some(tier) => *kind != "full" && *kind == tier,
 			None => *kind != "full" || allow_full,
 		})
 		.map(|(url, kind)| (url.to_owned(), kind))
@@ -326,7 +363,7 @@ fn sources(
 fn manual_requests_probe_only_the_configured_tier() {
 	let urls = ["full.gz", "day.gz", "week.gz", "month.gz"];
 	for full in [false, true] {
-		for tier in ["day", "week"] {
+		for tier in ["day", "week", "month"] {
 			assert_eq!(
 				sources(urls, full, Some(tier)),
 				[(format!("{tier}.gz"), tier)]
@@ -382,9 +419,8 @@ async fn discover_snapshots(
 		)
 		.await?
 		else {
-			if requested.is_none()
-				&& let Some(previous) = previous
-			{
+			if let Some(previous) = previous {
+				remember(root, &previous);
 				list.push(previous);
 			}
 			continue;
@@ -395,9 +431,22 @@ async fn discover_snapshots(
 				.join(format!("{}.discovered.json", a.id())),
 			&a,
 		)?;
+		remember(root, &a);
 		list.push(a);
 	}
 	Ok(list)
+}
+
+/// Only the dashboard needs it, so a failure does not end the pass.
+fn remember(root: &Path, artifact: &Artifact) {
+	if artifact.kind != "full"
+		&& let Err(error) = dumps::remember(root, artifact)
+	{
+		eprintln!(
+			"Cannot remember the latest Spansh {} dump: {error:#}",
+			artifact.kind
+		);
+	}
 }
 
 #[cfg(test)]
@@ -450,8 +499,8 @@ async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump()
 			month_mode: MonthMode::Bootstrap,
 			loopback: false,
 			retain_completed_per_tier: 1,
+			is_requested: false,
 		},
-		None,
 		&mut retired,
 	)
 	.await?;

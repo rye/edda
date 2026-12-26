@@ -1,6 +1,7 @@
 //! Scheduled Spansh maintenance shared by the CLI and service hosts.
 
 pub(crate) mod cycle;
+mod dumps;
 mod requests;
 
 use crate::{
@@ -15,7 +16,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
-use cycle::{MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_snapshot};
+use cycle::{
+	MaintenancePolicy, maintain_snapshot, maintenance_error, prepare_request, prepare_snapshot,
+};
 use edd_eddn::{
 	spool,
 	storage::{atomic, lock},
@@ -186,6 +189,7 @@ impl Invocation {
 			month_mode: self.mode(config),
 			retain_completed_per_tier: config.retain_completed_per_tier,
 			loopback: config.allow_loopback_http,
+			is_requested: false,
 		}
 	}
 
@@ -428,7 +432,7 @@ async fn run_owned(
 	let mut scheduled = Utc::now();
 	loop {
 		let manual = requested.is_some();
-		let mut chain = spansh_chain::State::load(root, &intake)?.status();
+		let mut chain = published_chain(root, &intake)?;
 		if manual {
 			keep_broken_chain(&mut chain, &standing);
 		}
@@ -477,15 +481,13 @@ async fn run_owned(
 			error = error.or(result.err());
 		}
 		let finished = requested.take().map(|tier| {
-			let outcome = requests::outcome(stopped || signaled, error.is_some(), &state);
+			let outcome = requests::outcome(stopped || signaled, error.as_ref(), &state);
 			(tier, outcome)
 		});
 		if let Some((tier, outcome)) = &finished {
-			if let Some(error) = &error {
-				eprintln!("The manual Spansh {tier} request ended as {outcome}: {error:#}");
-			}
+			outcome.log(tier, error.as_ref());
 			let coverage = spansh_chain::State::load(root, &intake)?.status();
-			state = requests::merge(&standing, tier, outcome, state, coverage);
+			state = requests::merge(&standing, tier, *outcome, state, coverage);
 		} else {
 			scheduled =
 				Utc::now() + chrono::TimeDelta::seconds(config.interval_seconds.cast_signed());
@@ -553,20 +555,18 @@ async fn check_dumps(
 			cycle_shutdown,
 			retirements,
 			async |retirements| {
-				prepare_snapshot(
-					&config.root,
-					[
-						&config.full_url,
-						&config.day_url,
-						&config.week_url,
-						&config.month_url,
-					],
-					config.reserve_bytes,
-					invocation.policy(config),
-					requested,
-					retirements,
-				)
-				.await
+				let (root, reserve) = (&config.root, config.reserve_bytes);
+				let policy = invocation.policy(config);
+				let urls: [&str; 4] = [
+					&config.full_url,
+					&config.day_url,
+					&config.week_url,
+					&config.month_url,
+				];
+				match requested {
+					Some(tier) => prepare_request(root, urls, reserve, policy, tier).await,
+					None => prepare_snapshot(root, urls, reserve, policy, retirements).await,
+				}
 			},
 		)
 		.await
@@ -625,6 +625,16 @@ async fn recover_gaps(
 	}
 }
 
+/// What the status row says about the chain, and about the latest dumps of the site.
+fn published_chain(root: &Path, intake: &str) -> Result<Value> {
+	let state = spansh_chain::State::load(root, intake)?;
+	let mut chain = state.status();
+	chain["dumps"] = dumps::report(root, &state);
+	// Earlier programs let a request expire while they were busy, and take no month.
+	chain["queues_requests"] = true.into();
+	Ok(chain)
+}
+
 /// The status row and `maintenance.json` name the same break in the chain.
 fn keep_broken_chain(chain: &mut Value, state: &Value) {
 	if let Some(broken) = state.get("broken_chain") {
@@ -643,7 +653,7 @@ async fn record_cycle(
 ) -> Result<()> {
 	// Record the local outcome even if the database status cannot be written.
 	atomic(&root.join("maintenance.json"), state)?;
-	let mut chain = spansh_chain::State::load(root, intake)?.status();
+	let mut chain = published_chain(root, intake)?;
 	keep_broken_chain(&mut chain, state);
 	let error = cycle_error(state);
 	let finish = requests::Status {
@@ -680,6 +690,7 @@ pub(crate) async fn artifact_status(
 	artifact: &crate::download::Artifact,
 	phase: &str,
 	ordinal: Option<u64>,
+	dumps: Option<&Value>,
 ) -> Result<()> {
 	let Some(fence) = fence else { return Ok(()) };
 	tokio::time::timeout(RETRY, async {
@@ -689,6 +700,7 @@ pub(crate) async fn artifact_status(
 			phase,
 			artifact,
 			ordinal.map(i64::try_from).transpose()?,
+			dumps,
 		)
 		.await
 	})

@@ -175,6 +175,7 @@ async fn maintenance_sigterm_checkpoint() -> Result<()> {
 					month_mode: MonthMode::Normal,
 					loopback: true,
 					retain_completed_per_tier: 1,
+					is_requested: false,
 				},
 				reserve: 0,
 			})

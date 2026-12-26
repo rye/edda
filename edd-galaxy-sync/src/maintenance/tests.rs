@@ -586,9 +586,10 @@ mod postgres {
 		let mut pg = IsolatedPostgres::start().await?;
 		let mut fixture = Fixture::start(&pg).await?;
 		let root = fixture.root().to_owned();
-		// A worker died in the middle of this one.
-		sqlx::query(
-			"UPDATE edda_galaxy.spansh_request SET outcome = 'running',
+		// A worker died in the middle of the week. The dashboard adds the month.
+		sqlx::raw_sql(
+			"INSERT INTO edda_galaxy.spansh_request (tier) VALUES ('month');
+			UPDATE edda_galaxy.spansh_request SET outcome = 'running', attempts = 1,
 				requested_at = now() - interval '2 minutes', started_at = now() - interval '1 minute'
 			WHERE tier = 'week'",
 		)
@@ -629,33 +630,38 @@ mod postgres {
 			},
 		);
 		let checks = async {
-			// The first pass still waits for its answer.
-			let interrupted = "SELECT s.phase = 'polling' AND r.outcome = 'interrupted'
+			// The first pass still waits for its answer, and the request keeps its place.
+			let waiting = "SELECT s.phase = 'polling' AND r.outcome IS NULL
+					AND r.started_at IS NULL AND r.attempts = 1
 				FROM edda_galaxy.maintenance_status s, edda_galaxy.spansh_request r
 				WHERE r.tier = 'week'";
-			until(&mut fixture.db, interrupted).await?;
+			until(&mut fixture.db, waiting).await?;
 			site.lock().unwrap().held.clear();
-			let idle = "SELECT phase = 'idle' AND next_poll IS NOT NULL
-				FROM edda_galaxy.maintenance_status";
+			// The month covers all dates of this week.
+			let idle = "SELECT s.phase = 'idle' AND s.next_poll IS NOT NULL
+					AND r.outcome = 'completed' AND r.attempts = 2
+				FROM edda_galaxy.maintenance_status s, edda_galaxy.spansh_request r
+				WHERE r.tier = 'week'";
 			until(&mut fixture.db, idle).await?;
 			assert_eq!(fixture.population(9).await?, 1_100);
 			let scheduled = schedule(&mut fixture.db).await?;
 			assert_eq!(scheduled.2, None);
 
-			for (path, expected) in [
-				("/week", "unchanged"),
-				("/day", "completed"),
-				("/day", "unchanged"),
-				("/week", "failed"),
+			let next = dump("2026-12-11T21:59:00Z", 1_200)?;
+			let at = "Sat, 12 Dec 2026 04:39:29 GMT";
+			for (path, expected, reason) in [
+				("/week", "unchanged", None),
+				("/month", "unchanged", None),
+				("/day", "completed", None),
+				("/day", "unchanged", None),
+				("/week", "failed", Some("check_failed")),
 			] {
 				let tier = &path[1..];
 				ask(&mut fixture.db, &site, path).await?;
 				{
 					let mut site = site.lock().unwrap();
 					if expected == "completed" {
-						let next = dump("2026-12-11T21:59:00Z", 1_200)?;
-						let at = "Sat, 12 Dec 2026 04:39:29 GMT";
-						site.published.insert(path, (next, at));
+						site.published.insert(path, (next.clone(), at));
 					} else if expected == "failed" {
 						site.refused.insert(path);
 					}
@@ -665,16 +671,79 @@ mod postgres {
 					"SELECT outcome <> 'running' FROM edda_galaxy.spansh_request WHERE tier = '{tier}'"
 				);
 				until(&mut fixture.db, &ended).await?;
-				let outcome = outcome(&mut fixture.db, tier).await?;
-				assert_eq!(outcome.as_deref(), Some(expected), "{path}");
+				let ended: (String, Option<String>, bool) = sqlx::query_as(
+					"SELECT outcome, reason, finished_at >= started_at
+					FROM edda_galaxy.spansh_request WHERE tier = $1",
+				)
+				.bind(tier)
+				.fetch_one(&mut fixture.db)
+				.await?;
+				assert_eq!(
+					ended,
+					(expected.into(), reason.map(str::to_owned), true),
+					"{path}"
+				);
 				assert_eq!(schedule(&mut fixture.db).await?, scheduled, "{path}");
 				let manual = state(&root)?["manual_request"].clone();
 				assert_eq!(manual["tier"], tier);
 				assert_eq!(manual["outcome"], expected);
+				assert_eq!(manual["reason"], json!(reason));
 			}
 			assert_eq!(fixture.population(9).await?, 1_200);
-			// Nothing that was already stored is read again.
-			assert_eq!(site.lock().unwrap().dump_downloads, ["/month", "/day"]);
+			// Nothing that was already imported is read again.
+			assert_eq!(
+				site.lock().unwrap().dump_downloads,
+				["/month", "/week", "/day"]
+			);
+
+			// All at once: the day has not changed, and covers the dates of the others.
+			{
+				let mut site = site.lock().unwrap();
+				site.refused.clear();
+				for path in ["/week", "/month"] {
+					site.published.insert(path, (next.clone(), at));
+				}
+			}
+			sqlx::query(
+				"UPDATE edda_galaxy.spansh_request SET requested_at = clock_timestamp()
+					+ CASE tier WHEN 'month' THEN interval '0' WHEN 'day' THEN interval '1 ms'
+						ELSE interval '2 ms' END",
+			)
+			.execute(&mut fixture.db)
+			.await?;
+			let done = "SELECT bool_and(outcome NOT IN ('running') AND finished_at > requested_at)
+				FROM edda_galaxy.spansh_request";
+			until(&mut fixture.db, done).await?;
+			let order: Vec<(String, String, Option<String>)> = sqlx::query_as(
+				"SELECT tier, outcome, reason FROM edda_galaxy.spansh_request ORDER BY started_at",
+			)
+			.fetch_all(&mut fixture.db)
+			.await?;
+			let expected = [
+				("month", "completed"),
+				("day", "unchanged"),
+				("week", "completed"),
+			];
+			let expected = expected.map(|(tier, end)| (tier.to_owned(), end.to_owned(), None));
+			assert_eq!(order, expected);
+			assert_eq!(schedule(&mut fixture.db).await?, scheduled);
+			assert_eq!(
+				site.lock().unwrap().dump_downloads[3..],
+				["/month", "/week"]
+			);
+			let chain: Value =
+				sqlx::query_scalar("SELECT chain_state FROM edda_galaxy.maintenance_status")
+					.fetch_one(&mut fixture.db)
+					.await?;
+			assert_eq!(chain["queues_requests"], true);
+			for tier in ["day", "week", "month"] {
+				let latest = &chain["dumps"][tier];
+				assert_eq!(latest["published_at"], "2026-12-12T04:39:29Z", "{tier}");
+				assert_eq!(latest["window_end"], "2026-12-11T22:00:00Z", "{tier}");
+				assert_eq!(latest["bytes"], next.len(), "{tier}");
+				assert_eq!(latest["imported"], true, "{tier}");
+				assert!(latest["imported_at"].is_string(), "{tier}");
+			}
 
 			// Something else fails while a request runs.
 			ask(&mut fixture.db, &site, "/day").await
@@ -696,7 +765,7 @@ mod postgres {
 		assert_eq!(phase, "error");
 		assert_eq!(last_error, Some(format!("{error:#}")));
 
-		// The next holder ends what this one left.
+		// The next holder goes on with what this one left.
 		let left = outcome(&mut fixture.db, "day").await?;
 		assert_eq!(left.as_deref(), Some("running"));
 		fence.release(&mut fixture.db).await?;
@@ -704,7 +773,7 @@ mod postgres {
 		let table = requests::Stored::new(Some(&url), &next);
 		Requests::new(table).start().await?;
 		let left = outcome(&mut fixture.db, "day").await?;
-		assert_eq!(left.as_deref(), Some("interrupted"));
+		assert_eq!(left, None);
 		drop(fixture);
 		pg.stop().await?;
 		Ok(())

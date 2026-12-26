@@ -54,6 +54,10 @@ pub(crate) struct Generation {
 	#[serde(default)]
 	month_observations: Option<MonthObservations>,
 	pub complete: bool,
+	/// When this program finished the import. Unknown for one that an earlier version
+	/// recorded, or that another program merged.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub imported_at: Option<Instant>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -104,6 +108,7 @@ impl Generation {
 			"shortfall_seconds": self.observed_data_cutoff.map(|observed| {
 				(self.cutoff - observed).num_seconds().max(0)
 			}),
+			"imported_at": self.imported_at,
 		})
 	}
 }
@@ -113,6 +118,8 @@ pub(crate) struct Chain<'a> {
 	pub anchor: Option<&'a Generation>,
 	pub baseline_status: &'static str,
 	pub incomplete_baseline: Option<&'a Generation>,
+	/// Where the windows begin that lead to `covered_until` without a gap. If the chain is
+	/// anchored, everything before that is covered too, by the full dump.
 	pub continuous_since: Option<Instant>,
 	pub covered_until: Option<Instant>,
 	pub gaps: Vec<Gap>,
@@ -138,6 +145,9 @@ impl<'a> Chain<'a> {
 			.filter(|g| g.kind == "full" && g.covered_end().is_some())
 			.max_by_key(|g| g.covered_end());
 		chain.incomplete_baseline = latest("full", false);
+		// It has everything before its end, so nothing before that is a gap.
+		chain.covered_until = chain.anchor.and_then(Generation::covered_end);
+		chain.continuous_since = chain.covered_until;
 		let mut windows: Vec<_> = generations.iter().filter_map(Generation::window).collect();
 		windows.sort_unstable();
 		for (start, end) in windows {
@@ -149,6 +159,7 @@ impl<'a> Chain<'a> {
 					});
 					chain.continuous_since = Some(start);
 				}
+				chain.continuous_since = chain.continuous_since.min(Some(start));
 			} else {
 				chain.continuous_since = Some(start);
 			}
@@ -346,6 +357,7 @@ pub(crate) fn record(
 	} else {
 		None
 	};
+	let imported_at = (!progress.merged_elsewhere).then(Utc::now);
 	let scan_complete = !progress.merged_elsewhere
 		&& (progress.ordinal == 0 || progress.observation_scan_start == Some(1));
 	let observed = progress.observed_data_cutoff.filter(|_| scan_complete);
@@ -362,6 +374,7 @@ pub(crate) fn record(
 			observation_scan_complete: false,
 			month_observations: None,
 			complete: false,
+			imported_at: None,
 		});
 		state
 			.generations
@@ -370,7 +383,9 @@ pub(crate) fn record(
 	};
 	if progress.complete {
 		generation.artifact = a.id();
-		generation.complete = true;
+		if !std::mem::replace(&mut generation.complete, true) {
+			generation.imported_at = imported_at;
+		}
 		generation.observation_scan_complete |= scan_complete;
 		generation.observed_data_cutoff = generation.observed_data_cutoff.max(observed);
 		if let Some(month) = &progress.month_observations {
@@ -425,6 +440,23 @@ impl std::fmt::Display for BrokenChain {
 }
 
 impl std::error::Error for BrokenChain {}
+
+/// Whether time without coverage would remain around the window of a dump. The window of a
+/// covered dump always joins the others.
+pub(crate) fn leaves_gap(artifact: &Artifact, generations: &[Generation]) -> bool {
+	let chain = Chain::from_generations(generations);
+	let end = cutoff(artifact.coverage_end);
+	let Some(start) = window_start(&artifact.kind, end) else {
+		return true;
+	};
+	let is_after = chain.covered_until.is_none_or(|until| !joins(start, until));
+	// The full dump has everything before it.
+	let is_before = chain.baseline_status != "anchored"
+		&& chain
+			.continuous_since
+			.is_some_and(|since| !joins(since, end));
+	is_after || is_before
+}
 
 pub(crate) fn select<'a>(
 	artifacts: &'a [Artifact],
@@ -543,6 +575,7 @@ mod tests {
 			observation_scan_complete: false,
 			month_observations: None,
 			complete,
+			imported_at: None,
 		}
 	}
 
@@ -623,6 +656,100 @@ mod tests {
 		let repaired = Chain::from_generations(&generations);
 		assert_eq!(repaired.baseline_status, "anchored");
 		assert!(repaired.gaps.is_empty());
+	}
+
+	#[test]
+	fn a_full_dump_covers_everything_before_its_cutoff() {
+		let mut generations = vec![
+			generation(&artifact("day", -40), true),
+			generation(&artifact("day", -20), true),
+		];
+		assert_eq!(Chain::from_generations(&generations).gaps.len(), 1);
+		assert_eq!(
+			Chain::from_generations(&generations).baseline_status,
+			"unanchored"
+		);
+		generations.push(generation(&artifact("full", 0), true));
+		let chain = Chain::from_generations(&generations);
+		assert!(chain.gaps.is_empty());
+		assert_eq!(chain.baseline_status, "anchored");
+		assert_eq!(chain.covered_until, Some(cutoff(publication(0))));
+		// An older window inside of it does not end the coverage earlier.
+		assert_eq!(
+			chain.continuous_since,
+			window_start("day", cutoff(publication(-40)))
+		);
+		// What is missing after it is still a gap, and only that.
+		generations.push(generation(&artifact("day", 3), true));
+		let chain = Chain::from_generations(&generations);
+		assert_eq!(chain.baseline_status, "unanchored");
+		assert_eq!(chain.gaps.len(), 1);
+		assert_eq!(chain.gaps[0].from, cutoff(publication(0)));
+		assert_eq!(chain.gaps[0].until, cutoff(publication(2)));
+	}
+
+	#[test]
+	fn a_covered_dump_leaves_no_gap_and_never_shortens_coverage() {
+		let anchored = vec![
+			generation(&artifact("full", 0), true),
+			generation(&artifact("day", 1), true),
+		];
+		let month_only = vec![generation(&artifact("month", 1), true)];
+		for mut generations in [anchored, month_only] {
+			let before = Chain::from_generations(&generations).covered_until;
+			for (kind, day) in [
+				("day", 1),
+				("week", 1),
+				("month", 1),
+				("month", 0),
+				("day", 0),
+			] {
+				let dump = artifact(kind, day);
+				assert!(!leaves_gap(&dump, &generations), "{kind} {day}");
+				let mut imported = generation(&dump, true);
+				// Its newest observation can be well before its cutoff.
+				imported.observed_data_cutoff = Some(imported.cutoff - TimeDelta::hours(9));
+				generations.push(imported);
+				let chain = Chain::from_generations(&generations);
+				assert_eq!(chain.covered_until, before, "{kind} {day}");
+				assert!(chain.gaps.is_empty(), "{kind} {day}");
+			}
+			assert!(!leaves_gap(&artifact("day", 2), &generations));
+			assert!(leaves_gap(&artifact("day", 3), &generations));
+			assert!(!leaves_gap(&artifact("week", 3), &generations));
+		}
+		assert!(leaves_gap(&artifact("day", 1), &[]));
+		// A window before the first one, with nothing in between.
+		let week = [generation(&artifact("week", 20), true)];
+		assert!(leaves_gap(&artifact("day", 1), &week));
+	}
+
+	#[test]
+	fn the_time_of_an_import_is_kept_and_only_known_for_its_own_work() -> Result<()> {
+		let dir = tempfile::tempdir()?;
+		for (kind, merged_elsewhere) in [("day", false), ("week", true)] {
+			let dump = artifact(kind, 0);
+			let progress = Progress {
+				scope_hash: "scope".into(),
+				complete: true,
+				merged_elsewhere,
+				..Progress::default()
+			};
+			record(dir.path(), &dump, &progress, MonthMode::Normal)?;
+			let first = State::load(dir.path(), "scope")?
+				.generation(&dump)
+				.unwrap()
+				.imported_at;
+			assert_eq!(first.is_none(), merged_elsewhere);
+			// Startup records a finished import again.
+			record(dir.path(), &dump, &progress, MonthMode::Normal)?;
+			let again = State::load(dir.path(), "scope")?
+				.generation(&dump)
+				.unwrap()
+				.imported_at;
+			assert_eq!(first, again);
+		}
+		Ok(())
 	}
 
 	#[test]

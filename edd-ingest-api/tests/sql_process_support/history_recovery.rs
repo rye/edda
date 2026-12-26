@@ -72,7 +72,7 @@ fn companion_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
 	Ok(hashes)
 }
 
-fn tools(cluster: &IsolatedPostgres) -> LocalTools {
+pub(crate) fn tools(cluster: &IsolatedPostgres) -> LocalTools {
 	LocalTools {
 		bin_dir: cluster.bin_dir().into(),
 		socket_dir: cluster.socket_dir(),
@@ -94,27 +94,11 @@ async fn closed_roles(db: &mut PgConnection, names: &[String]) -> Result<()> {
 	Ok(())
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
-)]
-pub(super) async fn verify(
+/// Gives the database what a backup needs, and says which logins it may leave out.
+pub(crate) async fn prepare_backup(
 	f: &mut Fixture,
-	profile: &CommanderProfile,
-	expected: &[Proof],
-	source: &Checkpoint,
-) -> Result<Value> {
-	ensure!(
-		f.child.is_none(),
-		"backup proof requires its owned API stopped"
-	);
-	let source_companions = companion_hashes(&f.raw)?;
-	ensure!(
-		source_companions.len() == 4
-			&& source_companions.contains_key("companion/Status.json")
-			&& source_companions.contains_key("companion/Market.json"),
-		"actual companion upload did not retain latest and immutable observations"
-	);
+	profile_id: uuid::Uuid,
+) -> Result<(RoleSet, CommanderServiceConnect)> {
 	// Install only the empty public operator foundation required by the real
 	// backup contract. Explicit CONNECT grants model separately enrolled source
 	// services; capture must audit them without changing source enrollment/ACLs.
@@ -129,7 +113,7 @@ pub(super) async fn verify(
 	.await?;
 	let authorization = CommanderServiceConnect {
 		version: 1,
-		profile_id: profile.profile_id,
+		profile_id,
 		logins: [
 			(&f.writer_login, edd_runtime::CommanderCapability::Ingest),
 			(&f.reader_login, edd_runtime::CommanderCapability::Reader),
@@ -154,6 +138,31 @@ pub(super) async fn verify(
 		.execute(&mut f.admin)
 		.await?;
 	}
+	Ok((public, authorization))
+}
+
+#[expect(
+	clippy::too_many_lines,
+	reason = "the fixture carries one owned state through the proof and its intermediate assertions"
+)]
+pub(super) async fn verify(
+	f: &mut Fixture,
+	profile: &CommanderProfile,
+	expected: &[Proof],
+	source: &Checkpoint,
+) -> Result<Value> {
+	ensure!(
+		f.child.is_none(),
+		"backup proof requires its owned API stopped"
+	);
+	let source_companions = companion_hashes(&f.raw)?;
+	ensure!(
+		source_companions.len() == 4
+			&& source_companions.contains_key("companion/Status.json")
+			&& source_companions.contains_key("companion/Market.json"),
+		"actual companion upload did not retain latest and immutable observations"
+	);
+	let (public, authorization) = prepare_backup(f, profile.profile_id).await?;
 	let source_acl: String = sqlx::query_scalar(
 		"SELECT datacl::text FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database()",
 	)

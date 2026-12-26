@@ -166,6 +166,7 @@ impl Fixture {
 				from = 'Eddington <no-reply@example.com>'",
 				mail.port()
 			))?),
+			commanders_dir: None,
 		};
 		Ok(Self {
 			accounts: Accounts::open(&config).await?,
@@ -634,6 +635,7 @@ async fn an_unfinished_body_does_not_hold_its_connection() {
 		origin: ORIGIN.into(),
 		earlier: Vec::new(),
 		mail: None,
+		commanders_dir: None,
 	};
 	let request = Request::post("/v1/account/sign-in/finish")
 		.header(header::ORIGIN, ORIGIN)

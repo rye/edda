@@ -120,6 +120,10 @@ impl Settings {
 			);
 		}
 		let credentials = Credentials::load(&args)?;
+		let added_root = match &services.accounts {
+			Some(accounts) => accounts.commanders_dir.clone(),
+			None => None,
+		};
 		let accounts = open_accounts(services.accounts, args.dashboard_trusted_devices).await?;
 		let galaxy_db = GalaxyReader::new(GalaxyConfig {
 			database: args.galaxy_database.as_deref(),
@@ -138,7 +142,7 @@ impl Settings {
 			"journal_credentials legacy_shared_development={}",
 			credentials.legacy_shared
 		);
-		let paired_root = args.data_dir.join("commanders");
+		let added_root = config::added_commanders(added_root, &settings);
 		let parser = args.journal_parser_version;
 		let opening = Opening {
 			credentials,
@@ -153,7 +157,7 @@ impl Settings {
 			Some(accounts) => {
 				let accounts = accounts.clone();
 				let pairing =
-					Pairing::new(accounts, commanders.clone(), opening, paired_root, parser);
+					Pairing::new(accounts, commanders.clone(), opening, added_root?, parser);
 				pairing.open().await?;
 				Some(pairing)
 			}

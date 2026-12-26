@@ -46,6 +46,8 @@ collector_id = "example-collector"
 # origin = "https://app.example.com"
 # While people move from another domain:
 # earlier = [{ domain = "old.example.net", origin = "https://old.example.net" }]
+# Journals of commanders that paired collectors add. Beside data_dir by default.
+# commanders_dir = "path/to/server-data-commanders"
 # Lets administrators send links by email.
 # [edd-ingest-api.accounts.mail]
 # server = "smtp.example.com"

@@ -80,7 +80,7 @@ impl Setup {
 		};
 		let commanders = opening.open(vec![(CommanderId::new("local")?, main)]);
 		let commanders = commanders.await?;
-		let root = self.directory.0.join("commanders");
+		let root = self.directory.0.join("added");
 		let accounts = self.accounts.clone();
 		let pairing = Pairing::new(accounts, commanders.clone(), opening, root, None);
 		pairing.open().await?;
@@ -352,7 +352,7 @@ async fn a_commander_that_could_not_be_opened_is_opened_later() -> Result<()> {
 	let own = ("deck", "own");
 	assert_eq!(setup.report(&deck, "F1", "own").await?.status(), "waiting");
 	setup.accept().await?;
-	let root = setup.directory.0.join("commanders");
+	let root = setup.directory.0.join("added");
 	std::fs::write(&root, "not a directory")?;
 	let refused = setup.report(&deck, "F1", "own").await?;
 	assert!(refused.is(503, "commander_unavailable"), "{}", refused.1);

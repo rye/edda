@@ -63,8 +63,15 @@ commanders in its journal folder and says so. The API then does one of these:
 | Any other new commander | Once added, the API gives it an ID such as `jameson-1a2b3c4d` |
 
 An added commander needs no table in the settings and no restart. Its journal is a file
-store in `commanders/ID` below the first commander's `data_dir`. Back up the accounts
-database and `data_dir` together, because the first says which journals to open.
+store in a directory of its own, `ID`, in `commanders_dir` of
+`[edd-ingest-api.accounts]`. The default is a directory beside the first commander's
+`data_dir`: `path/to/server-data-commanders` for `path/to/server-data`.
+
+**Back up** that directory yourself, for example with a copy while the API is stopped.
+Copy the accounts database at the same time, because it says which journals to open.
+`eddington catalog runtime backup` covers only commanders in a SQL store and doesn't
+include added ones, which is why their directory can't be inside a `data_dir`.
+
 The limit of 16 commanders includes them. If a journal can't be opened, the API runs
 without that commander and tries again when its collector sends something.
 
@@ -75,7 +82,7 @@ history has events of both. That includes lines that the collector had read but 
 The other one starts with a complete history of their own.
 
 To give an added commander other settings, such as a SQL store, add a table with its
-ID and the same `data_dir`. It then needs a `token_file` too. The settings win.
+ID and its directory as `data_dir`. It then needs a `token_file` too. The settings win.
 
 ## Choose a commander
 

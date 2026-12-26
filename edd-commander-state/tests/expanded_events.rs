@@ -1,4 +1,5 @@
 //! Synthetic fixtures: never commit private commander journal payloads.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use edd_commander_state::{
 	EXPANDED_PARSER_VERSION, MATERIAL_NEUTRAL_PARSER_VERSION, MATERIAL_SPEND_PARSER_VERSION,
 	Projection, StoredRecord,

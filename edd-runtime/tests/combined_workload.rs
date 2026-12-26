@@ -1,5 +1,6 @@
 //! Opt-in warm synthetic measurement; never connects to the host PostgreSQL.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 mod combined_workload_support;
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;

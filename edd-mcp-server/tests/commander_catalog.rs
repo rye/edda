@@ -1,4 +1,5 @@
 //! Actual private API -> MCP -> restricted catalog proof; no live setup or speech.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]

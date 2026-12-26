@@ -292,7 +292,7 @@ where
 			],
 		)
 		.await?;
-	identity(&center)?;
+	let (_, center_name, _) = identity(&center)?;
 	let center_file = sources.join("center.json");
 	write_bytes(&center_file, &raw, guard, &mut used)?;
 	api.staged_bytes = used;
@@ -302,7 +302,7 @@ where
 		api.get(
 			"/api-v1/sphere-systems",
 			&[
-				("systemName", center["name"].as_str().unwrap().into()),
+				("systemName", center_name.into()),
 				("radius", args.radius_ly.to_string()),
 				("showId", "1".into()),
 				("showCoordinates", "1".into()),

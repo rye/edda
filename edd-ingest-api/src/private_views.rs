@@ -63,7 +63,9 @@ fn normalize_evidence(evidence: &mut Value, now: u64) {
 	evidence["observed_at"] = typed["observed_at"].clone();
 	evidence["source_time_status"] = typed["source_time_status"].clone();
 	evidence["observation"] = typed;
-	evidence.as_object_mut().unwrap().remove("receipt");
+	if let Some(fields) = evidence.as_object_mut() {
+		fields.remove("receipt");
+	}
 }
 fn identity(body: &mut Value, system_address: Option<&str>) {
 	if !body.is_object() {

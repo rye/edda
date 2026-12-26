@@ -229,10 +229,6 @@ impl ScoringState {
 	}
 
 	/// Observing does not acknowledge alerts. Only acknowledge after delivery.
-	///
-	/// # Panics
-	///
-	/// Panics if the body evidence inserted for the observation is missing before assessment.
 	pub fn observe(&mut self, event: &Value) -> Option<Observation> {
 		let kind = event.get("event")?.as_str()?;
 		if !matches!(
@@ -296,8 +292,7 @@ impl ScoringState {
 				body.biology_time.clone()
 			});
 		}
-		let eligibility_key =
-			self.key(body_id, &assessment.alerts(self.evidence(body_id).unwrap()));
+		let eligibility_key = self.key(body_id, &assessment.alerts(self.evidence(body_id)?));
 		Some(Observation {
 			body_id,
 			assessment,

@@ -46,15 +46,16 @@ impl Inbox {
 			message = prefix.into();
 			bytes = charge(&message);
 		}
-		let mut handoff = self.shared.handoff.lock().unwrap();
+		let mut handoff = self.shared.handoff();
+		let handoff = &mut *handoff;
 		let stats = &self.shared.stats;
-		if handoff.sender.is_none() {
+		let Some(sender) = &handoff.sender else {
 			stats.record_drop(&stats.closed_input_drops);
 			if handoff.finishing {
 				return Ok(());
 			}
 			anyhow::bail!("capture input closed");
-		}
+		};
 		let depth = stats.queued_bytes.load(Relaxed);
 		if bytes > self.byte_limit - depth {
 			handoff.drop_times.get_or_insert((at, at)).1 = at;
@@ -63,10 +64,7 @@ impl Inbox {
 		}
 		let previous = stats.queued_bytes.fetch_add(bytes, Relaxed);
 		stats.high_water_bytes.fetch_max(previous + bytes, Relaxed);
-		if handoff
-			.sender
-			.as_ref()
-			.unwrap()
+		if sender
 			.send(Input::Frame(Frame {
 				message,
 				oversized,
@@ -84,7 +82,7 @@ impl Inbox {
 	}
 
 	pub(super) fn transition(&self, at: Timestamp, reason: Option<&'static str>) -> Result<()> {
-		let mut handoff = self.shared.handoff.lock().unwrap();
+		let mut handoff = self.shared.handoff();
 		let new_marker =
 			handoff.lifecycle.connected.is_none() && handoff.lifecycle.reconnect.is_none();
 		self.shared.stats.connected.store(reason.is_none(), Relaxed);

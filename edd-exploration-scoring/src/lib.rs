@@ -137,14 +137,10 @@ pub struct Alert {
 
 impl Assessment {
 	/// Only actionable high-priority findings interrupt routine narration.
-	///
-	/// # Panics
-	///
-	/// Panics if an assessment score disappears after being selected for an alert.
 	#[must_use]
 	pub fn alerts(&self, evidence: &BodyEvidence) -> Vec<Alert> {
 		let mut alerts = Vec::new();
-		if self.cartography.score.is_some_and(|score| score >= 70)
+		if let Some(score) = self.cartography.score.filter(|score| *score >= 70)
 			&& self.cartography.action == Action::Map
 		{
 			let reason = if terraformable(evidence) {
@@ -154,12 +150,12 @@ impl Assessment {
 			};
 			alerts.push(Alert {
 				category: Category::Cartography,
-				score: self.cartography.score.unwrap(),
+				score,
 				action: Action::Map,
 				text: format!("Alert: Cartography priority. {reason}. Suggest DSS scan."),
 			});
 		}
-		if self.biology.score.is_some_and(|score| score >= 70)
+		if let Some(score) = self.biology.score.filter(|score| *score >= 70)
 			&& self.biology.action != Action::None
 		{
 			let details = if let Some(value) = self.biology.known_species_base_credits {
@@ -182,7 +178,7 @@ impl Assessment {
 			};
 			alerts.push(Alert {
 				category: Category::Biology,
-				score: self.biology.score.unwrap(),
+				score,
 				action: self.biology.action,
 				text: format!("Alert: Biology priority. {details}{action}"),
 			});

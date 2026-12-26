@@ -22,9 +22,10 @@ pub(crate) async fn recent_events(
 	query: Result<Query<RecentQuery>, QueryRejection>,
 ) -> Response {
 	let mut response = page(app, headers, query).await;
-	response
-		.headers_mut()
-		.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+	response.headers_mut().insert(
+		header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
 	response
 }
 

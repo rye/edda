@@ -193,8 +193,8 @@ impl IsolatedPostgres {
 		let log = fixture.log_file()?;
 		init.stdout(Stdio::from(log.try_clone()?))
 			.stderr(Stdio::from(log));
-		fixture.child = Some(init.spawn().context("start fixture-owned initdb")?);
-		if let Err(error) = wait_exit(fixture.child.as_mut().unwrap(), init_timeout).await {
+		let child = init.spawn().context("start fixture-owned initdb")?;
+		if let Err(error) = wait_exit(fixture.child.insert(child), init_timeout).await {
 			if let Some(mut child) = fixture.child.take() {
 				kill_group(&mut child);
 			}
@@ -359,7 +359,9 @@ impl IsolatedPostgres {
 		);
 		let deadline = Instant::now() + Duration::from_secs(10);
 		loop {
-			if let Some(status) = self.child.as_mut().unwrap().try_wait()? {
+			if let Some(child) = &mut self.child
+				&& let Some(status) = child.try_wait()?
+			{
 				self.child = None;
 				bail!("owned PostgreSQL exited during startup ({status}); inspect fixture log");
 			}

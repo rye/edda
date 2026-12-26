@@ -1,5 +1,6 @@
 //! Independent optional checkpoint-lifecycle review; owned SQL/raw only.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::{Result, ensure};
 use edd_commander::*;
 use edd_domain::{CoarseInterest, CollectorId, CommanderId, PositionLy};

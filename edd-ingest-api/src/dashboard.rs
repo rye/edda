@@ -219,9 +219,18 @@ const CONTENT_SECURITY_POLICY: &str = concat!(
 fn secured(body: impl IntoResponse) -> Response {
 	let mut response = body.into_response();
 	let headers = response.headers_mut();
-	headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-	headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-	headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+	headers.insert(
+		header::CACHE_CONTROL,
+		axum::http::HeaderValue::from_static("no-store"),
+	);
+	headers.insert(
+		header::X_CONTENT_TYPE_OPTIONS,
+		axum::http::HeaderValue::from_static("nosniff"),
+	);
+	headers.insert(
+		header::REFERRER_POLICY,
+		axum::http::HeaderValue::from_static("no-referrer"),
+	);
 	headers.insert(
 		header::CONTENT_SECURITY_POLICY,
 		header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
@@ -324,7 +333,11 @@ async fn inspect(state: Inspector, query: Cursor) -> Result<Value, crate::failur
 		return Ok(batch);
 	}
 	if let Some(center) = center {
-		let mut events = std::mem::take(batch["events"].as_array_mut().unwrap());
+		let mut events = std::mem::take(
+			batch["events"]
+				.as_array_mut()
+				.expect("an available batch has events"),
+		);
 		let resolved = resolve_positions(state.galaxy.as_ref(), &events).await;
 		let mut outside = 0;
 		let mut unlocated = 0;

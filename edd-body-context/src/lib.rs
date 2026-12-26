@@ -269,28 +269,22 @@ impl BodyContextState {
 		};
 		let name = text(v, "BodyName").or_else(|| text(v, "Body"));
 		let ev = evidence(v, sequence, received_at_unix);
-		if !self.bodies.contains_key(&id) {
-			if self.bodies.len() >= MAX_BODIES {
-				self.truncated = true;
-				if kind == "Scan" {
-					self.last_scanned_body = None;
-				} else if !matches!(kind, "SAASignalsFound" | "FSSBodySignals") {
-					self.current_body = None;
-				}
-				return;
+		if !self.bodies.contains_key(&id) && self.bodies.len() >= MAX_BODIES {
+			self.truncated = true;
+			if kind == "Scan" {
+				self.last_scanned_body = None;
+			} else if !matches!(kind, "SAASignalsFound" | "FSSBodySignals") {
+				self.current_body = None;
 			}
-			self.bodies.insert(
-				id,
-				Dossier {
-					body_id: id,
-					body_name: name.clone(),
-					name_evidence: None,
-					scan: None,
-					signal_reports: vec![],
-				},
-			);
+			return;
 		}
-		let body = self.bodies.get_mut(&id).unwrap();
+		let body = self.bodies.entry(id).or_insert_with(|| Dossier {
+			body_id: id,
+			body_name: name.clone(),
+			name_evidence: None,
+			scan: None,
+			signal_reports: vec![],
+		});
 		if name.is_some() {
 			body.body_name.clone_from(&name);
 			body.name_evidence = Some(ev.clone());
@@ -355,8 +349,8 @@ impl BodyContextState {
 		match r {
 			None => Value::Null,
 			Some(r) => {
-				let mut value = serde_json::to_value(r).unwrap();
-				value["dossier"] = serde_json::to_value(self.bodies.get(&r.body_id)).unwrap();
+				let mut value = json!(r);
+				value["dossier"] = json!(self.bodies.get(&r.body_id));
 				value
 			}
 		}

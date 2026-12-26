@@ -16,7 +16,7 @@ pub(crate) const STATUS_GENERATIONS: usize = 256;
 pub(crate) fn cutoff(published: Instant) -> Instant {
 	let scheduled = published
 		.date_naive()
-		.and_time(NaiveTime::from_hms_opt(22, 0, 0).unwrap())
+		.and_time(NaiveTime::from_hms_opt(22, 0, 0).expect("22:00 is a time"))
 		.and_utc();
 	if scheduled > published {
 		return scheduled

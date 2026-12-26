@@ -1,4 +1,5 @@
 //! Isolated real MCP -> independent HTTP -> restricted SQL admission proof.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
 #[path = "../../edd-cache/tests/support/mod.rs"]

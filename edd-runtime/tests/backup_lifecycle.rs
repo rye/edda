@@ -1,5 +1,6 @@
 //! Actual format3 recovery with pruned derived payloads and retained lineage.
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]

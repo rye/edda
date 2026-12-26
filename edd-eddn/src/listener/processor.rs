@@ -203,7 +203,7 @@ impl Processor {
 
 	fn stopping(&self, shared: &Shared) -> bool {
 		shared.stats.cancelled.load(Relaxed)
-			|| (!self.capturing && shared.handoff.lock().unwrap().sender.is_none())
+			|| (!self.capturing && shared.handoff().sender.is_none())
 	}
 
 	fn buffer_full(&self, shared: &Shared) -> bool {
@@ -260,7 +260,7 @@ impl Processor {
 
 	fn report_losses(&mut self, shared: &Shared) {
 		if shared.stats.dropped_messages.load(Relaxed) > self.reported_drops {
-			let mut handoff = shared.handoff.lock().unwrap();
+			let mut handoff = shared.handoff();
 			let total = shared.stats.dropped_messages.load(Relaxed);
 			let now = chrono::Utc::now();
 			let (first, last) = handoff.drop_times.take().unwrap_or((now, now));
@@ -294,7 +294,7 @@ impl Processor {
 		if let Err(error) = self.events.flush() {
 			self.outage.note("writing capture-events.jsonl", &error);
 		}
-		shared.stats.retry.lock().unwrap().storage_retrying_since = self.outage.since();
+		shared.stats.retry().storage_retrying_since = self.outage.since();
 		let Some(started_at) = self.started_at else {
 			return;
 		};
@@ -419,10 +419,10 @@ impl Processor {
 
 	fn decode(&mut self, frame: &Frame, shared: &Shared) -> Result<Option<Record>> {
 		let first = frame.message.get(0);
-		if frame.oversized
-			|| frame.message.len() != 1
-			|| first.is_none_or(|part| part.len() > self.bound)
-		{
+		let whole = first.filter(|part| {
+			!frame.oversized && frame.message.len() == 1 && part.len() <= self.bound
+		});
+		let Some(part) = whole else {
 			shared.stats.loss_events.fetch_add(1, Relaxed);
 			if let Some(part) = first {
 				self.retain_rejected(
@@ -436,8 +436,7 @@ impl Processor {
 				"multipart/oversized compressed record; record lost",
 			);
 			return Ok(None);
-		}
-		let part = first.unwrap();
+		};
 		match decompress(part, self.bound) {
 			Ok(value) if is_test(&value) => Ok(None),
 			Ok(value) => Ok(Some(Record::encode(&value, frame.received_at)?)),
@@ -450,7 +449,7 @@ impl Processor {
 	}
 
 	pub(super) fn publish_transitions(&mut self, shared: &Shared) {
-		let lifecycle = std::mem::take(&mut shared.handoff.lock().unwrap().lifecycle);
+		let lifecycle = std::mem::take(&mut shared.handoff().lifecycle);
 		if let Some((last, reason)) = lifecycle.reconnect {
 			let (first, first_reason) = lifecycle.first_reconnect.unwrap_or((last, reason));
 			let detail = format!(
@@ -516,7 +515,7 @@ impl Processor {
 			);
 		}
 		let (failure, orphaned) = {
-			let mut handoff = shared.handoff.lock().unwrap();
+			let mut handoff = shared.handoff();
 			(handoff.failure.take(), handoff.orphaned)
 		};
 		let result = result.and_then(|()| match (failure, self.outage.unfinished()) {
@@ -589,9 +588,9 @@ impl Processor {
 				self.confirm_recovery(shared, batch);
 				self.last_batch_size = batch.len();
 				self.max_batch_size = self.max_batch_size.max(batch.len());
-				self.max_durable_ms = self
-					.max_durable_ms
-					.max(oldest.take().unwrap().elapsed().as_millis());
+				if let Some(oldest) = oldest.take() {
+					self.max_durable_ms = self.max_durable_ms.max(oldest.elapsed().as_millis());
+				}
 				batch.clear();
 				bytes = 0;
 				flush_at = None;

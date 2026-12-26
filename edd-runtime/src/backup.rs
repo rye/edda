@@ -395,7 +395,9 @@ async fn capture(
 			service_connect::audit(
 				&mut snapshot,
 				authorization,
-				commander.as_ref().unwrap(),
+				commander
+					.as_ref()
+					.context("service-CONNECT authorization needs a commander snapshot")?,
 				&endpoint,
 			)
 			.await?
@@ -422,7 +424,13 @@ async fn capture(
 		}
 		let needs_index = commander.is_none()
 			|| edd_private_journal::archive_mirror_present(&mut snapshot).await?;
-		let (raw_records, mirror) = if needs_index {
+		let unmirrored = commander.as_ref().filter(|_| !needs_index);
+		let (raw_records, mirror) = if let Some(commander) = unmirrored {
+			(
+				commander.indexed_records,
+				json!({"present":false,"raw_authority":"filesystem_archive"}),
+			)
+		} else {
 			let (count, mirror) =
 				mirror_snapshot(&mut snapshot, &options.archive_dir, &options.limits).await?;
 			if let Some(commander) = &commander {
@@ -432,11 +440,6 @@ async fn capture(
 				);
 			}
 			(count, mirror)
-		} else {
-			(
-				commander.as_ref().unwrap().indexed_records,
-				json!({"present":false,"raw_authority":"filesystem_archive"}),
-			)
 		};
 		ensure!(
 			serde_json::to_vec(&mirror)?.len() <= 16384,
@@ -710,7 +713,9 @@ fn validate_manifest_metadata(m: &Manifest, limits: &BackupLimits) -> Result<()>
 	roles::names(&m.roles, m.commander.as_ref().map(|c| &c.roles))?;
 	if let Some(authorization) = &m.source_service_connect {
 		authorization.validate_manifest(
-			m.commander.as_ref().unwrap(),
+			m.commander
+				.as_ref()
+				.context("service-CONNECT authorization needs a commander snapshot")?,
 			&m.roles,
 			&m.source_operator,
 		)?;

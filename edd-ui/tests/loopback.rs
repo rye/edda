@@ -1,4 +1,5 @@
 //! The whole server against a synthetic API, both on ephemeral loopback ports.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use axum::{
 	Router,
 	body::{Body, Bytes},

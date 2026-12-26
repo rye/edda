@@ -1,3 +1,4 @@
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "support/bridge_check.rs"]
 mod bridge_check;
 mod support;

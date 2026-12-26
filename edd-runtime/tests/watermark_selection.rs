@@ -1,4 +1,5 @@
 #![cfg(unix)]
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod cache_support;
 #[path = "../../edd-catalog/tests/common/mod.rs"]

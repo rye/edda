@@ -1,7 +1,7 @@
 //! What a host can read about capture at any time.
 use super::Timestamp;
 use std::sync::{
-	Arc, Mutex,
+	Arc, Mutex, MutexGuard,
 	atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::Relaxed},
 };
 
@@ -22,6 +22,12 @@ pub(super) struct Stats {
 }
 
 impl Stats {
+	pub(super) fn retry(&self) -> MutexGuard<'_, RetryStatus> {
+		self.retry
+			.lock()
+			.expect("no thread panics while it holds the retry status")
+	}
+
 	pub(super) fn begin_attempt(&self) {
 		self.cancelled.store(false, Relaxed);
 		self.queued_bytes.store(0, Relaxed);
@@ -79,7 +85,7 @@ impl CaptureStatus {
 	pub fn snapshot(&self) -> Snapshot {
 		let stats = &self.0;
 		let last_frame_ms = stats.last_frame_ms.load(Relaxed);
-		let retry = stats.retry.lock().unwrap().clone();
+		let retry = stats.retry().clone();
 		Snapshot {
 			running: stats.running.load(Relaxed),
 			connected: stats.connected.load(Relaxed),
@@ -101,7 +107,7 @@ impl CaptureStatus {
 	/// # Panics
 	/// Panics if the capture status lock is poisoned.
 	pub fn retry_scheduled(&self, error: String, next_retry_at: Timestamp) {
-		let mut status = self.0.retry.lock().unwrap();
+		let mut status = self.0.retry();
 		status.failed = true;
 		status.last_error = Some(error);
 		status.next_retry_at = Some(next_retry_at);
@@ -110,7 +116,7 @@ impl CaptureStatus {
 	/// # Panics
 	/// Panics if the capture status lock is poisoned.
 	pub fn retry_started(&self) {
-		let mut status = self.0.retry.lock().unwrap();
+		let mut status = self.0.retry();
 		status.failed = false;
 		status.restarts += 1;
 		status.next_retry_at = None;
@@ -119,7 +125,7 @@ impl CaptureStatus {
 	/// # Panics
 	/// Panics if the capture status lock is poisoned.
 	pub fn retry_cancelled(&self) {
-		self.0.retry.lock().unwrap().next_retry_at = None;
+		self.0.retry().next_retry_at = None;
 	}
 }
 

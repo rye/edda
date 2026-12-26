@@ -1,4 +1,5 @@
 //! SQL/CLI/follow parity for the former Python private-projection harness.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 mod support;

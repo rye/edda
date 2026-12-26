@@ -1,6 +1,7 @@
 #![cfg(unix)]
 //! Searches for stations, their markets and what they sell, compared with plain
 //! filters over the same made-up stations.
+#![expect(clippy::unwrap_used, reason = "a failed step fails the test")]
 use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::{Cube, SystemAddress},

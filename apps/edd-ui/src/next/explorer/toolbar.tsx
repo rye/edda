@@ -20,7 +20,7 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 
 interface Toggle { on: boolean; toggle: () => void }
 
-export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options }: {
+export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
 	mode: Mode;
 	setMode: (mode: Mode) => void;
 	color: FrameMode;
@@ -40,9 +40,11 @@ export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, s
 	help: Toggle;
 	/** The button of the menu that has the help, which gets the focus back. */
 	options: RefObject<HTMLButtonElement | null>;
+	/** While something else covers the map. */
+	inert?: boolean;
 }) {
 	const colorLabel = colorModes.find(([id]) => id === color)![1];
-	return <div className={`explorer-toolbar ${styles.toolbar}`} role="group" aria-label="Explorer controls">
+	return <div className={`explorer-toolbar ${styles.toolbar}`} role="group" aria-label="Explorer controls" inert={inert}>
 		<div className={styles.projection} role="group" aria-label="Projection">
 			{(["2d", "3d"] as const).map(one => <button key={one} type="button" aria-pressed={mode === one} onClick={() => setMode(one)}>{one.toUpperCase()}</button>)}
 		</div>

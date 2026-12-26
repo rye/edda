@@ -1,8 +1,8 @@
 // The bar above the galaxy map. What people use all the time is in view, and the
 // rest is in three menus, which a finger and the Tab key reach alike.
-import type { RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { SystemSearch } from "../system-directory";
-import { Menu, MenuItem } from "../ui";
+import { Button, Menu, MenuItem } from "../ui";
 import type { Mode, Vec3 } from "./camera";
 import { commanderPlace, unavailableText, type CommanderLocation } from "./commander";
 import { landmarks } from "./overlay";
@@ -20,7 +20,42 @@ const colorModes: readonly (readonly [FrameMode, string, string])[] = [
 
 interface Toggle { on: boolean; toggle: () => void }
 
-export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
+const stepsByKey = [
+	["+", "Zoom in"], ["-", "Zoom out"], ["q", "Turn left"], ["e", "Turn right"], ["r", "Tilt up"], ["v", "Tilt down"],
+] as const;
+
+function CameraButton({ label, step }: { label: string; step: () => void }) {
+	const timer = useRef(0);
+	const repeated = useRef(false);
+	const stop = () => window.clearTimeout(timer.current);
+	useEffect(() => {
+		window.addEventListener("blur", stop);
+		return () => {
+			stop();
+			window.removeEventListener("blur", stop);
+		};
+	}, []);
+	return <Button onPointerDown={event => {
+		if (event.button !== 0 || !event.isPrimary) return;
+		stop();
+		repeated.current = false;
+		const button = event.currentTarget;
+		button.setPointerCapture?.(event.pointerId);
+		const repeat = () => {
+			if (button.closest("[hidden]")) return;
+			repeated.current = true;
+			step();
+			timer.current = window.setTimeout(repeat, 160);
+		};
+		timer.current = window.setTimeout(repeat, 380);
+	}} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onBlur={stop}
+		onContextMenu={event => event.preventDefault()} onClick={event => {
+			if (!event.detail || !repeated.current) step();
+		}}>{label}</Button>;
+}
+
+export function ExplorerToolbar({ stepCamera, mode, setMode, color, setColor, steps, step, setAge, commander, flyToCommander, flyTo, reset, targets, orbit, fullscreen, performance, help, options, inert }: {
+	stepCamera: (key: string) => void;
 	mode: Mode;
 	setMode: (mode: Mode) => void;
 	color: FrameMode;
@@ -73,6 +108,10 @@ export function ExplorerToolbar({ mode, setMode, color, setColor, steps, step, s
 			{landmarks.map(({ name, position }) => <MenuItem key={name} icon="map-pin" onClick={() => flyTo(position)}>{name}</MenuItem>)}
 		</Menu>
 		<Menu className={`${styles.menu} ${styles.options}`} icon="sliders-horizontal" label="Options" button={options}>
+			<div className={styles.camera} role="group" aria-label="Move the map">
+				{stepsByKey.slice(0, mode === "3d" ? 6 : 2).map(([key, label]) =>
+					<CameraButton key={key} label={label} step={() => stepCamera(key)} />)}
+			</div>
 			<MenuItem icon="orbit" pressed={orbit.on} disabled={mode !== "3d"} onClick={orbit.toggle}
 				note={`Zoom in and slowly orbit each selected system. ${mode === "3d" ? "Move the camera to stop." : "Only in 3D."}`}>Orbit selection</MenuItem>
 			<MenuItem icon="maximize" hotkey="F" pressed={fullscreen.on} onClick={fullscreen.toggle}>Full screen</MenuItem>

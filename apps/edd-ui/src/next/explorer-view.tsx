@@ -207,6 +207,7 @@ function Explorer({ coverage, explorer, credentials }: {
 	const cameraRef = useRef(camera);
 	const commitFrame = useRef(0);
 	const flight = useRef(0);
+	const gliding = useRef(false);
 	const projectionGoal = useRef<Camera | undefined>(undefined);
 	const [orbitEnabled, setOrbitEnabled] = useState(false);
 	const orbitAddress = useRef<string | undefined>(undefined);
@@ -242,6 +243,7 @@ function Explorer({ coverage, explorer, credentials }: {
 		}
 		if (flight.current) window.cancelAnimationFrame(flight.current);
 		flight.current = 0;
+		gliding.current = false;
 		if (orbitAddress.current) {
 			orbitAddress.current = undefined;
 			setOrbitAnchor(undefined);
@@ -662,13 +664,15 @@ function Explorer({ coverage, explorer, credentials }: {
 	};
 	const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (event.button !== 0 && event.button !== 2) return;
+		if (drawing && pointers.current.size) return;
+		const select = event.button === 0 && !gliding.current;
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const pixel = pixelOf(event);
 		cancelReplay();
 		cancelFlight();
 		if (!drawing && (event.pointerType === "touch" || event.pointerType === "pen")) {
 			flushTouch();
-			touch.down(event.pointerId, pixel, event.timeStamp);
+			touch.down(event.pointerId, pixel, event.timeStamp, select);
 			return;
 		}
 		pointers.current.set(event.pointerId, pixel);
@@ -710,19 +714,6 @@ function Explorer({ coverage, explorer, credentials }: {
 			pointers.current.set(event.pointerId, pixel);
 			return;
 		}
-		// Two fingers: pinch zooms about the midpoint, the midpoint pans and a twist yaws in 3D.
-		const [a, b] = [...pointers.current.entries()].slice(0, 2);
-		const before = [a[1], b[1]];
-		pointers.current.set(event.pointerId, pixel);
-		const after = [pointers.current.get(a[0])!, pointers.current.get(b[0])!];
-		const span = (points: ScreenPoint[]) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-		const mid = (points: ScreenPoint[]) => ({ x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 });
-		const angle = (points: ScreenPoint[]) => Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x);
-		let next = cameraRef.current;
-		if (span(before) > 0 && span(after) > 0) next = zoomAt(next, viewport, mid(after), span(after) / span(before));
-		next = panPixels(next, viewport, mid(before), mid(after));
-		if (next.mode === "3d") next = orbit(next, (angle(after) - angle(before)) * 180 / Math.PI, 0);
-		moveCamera(next);
 	};
 	const onPointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
 		if (touch.has(event.pointerId)) {
@@ -730,10 +721,12 @@ function Explorer({ coverage, explorer, credentials }: {
 			const { tap, coast } = touch.end(event.pointerId, pixelOf(event), event.timeStamp, event.type !== "pointerup", reducedMotion());
 			if (tap) activate(tap);
 			if (coast) {
+				gliding.current = true;
 				const from = cameraRef.current;
 				const tick = (now: number) => {
 					const step = coast(from, viewport, now);
 					moveCamera(step.camera, true);
+					gliding.current = !step.done;
 					if (!step.done) flight.current = window.requestAnimationFrame(tick);
 				};
 				flight.current = window.requestAnimationFrame(tick);
@@ -881,7 +874,10 @@ function Explorer({ coverage, explorer, credentials }: {
 
 	return <section ref={rootRef} className="explorer" aria-label="Galaxy explorer" data-fullscreen={fullscreen}>
 		<h1 className="visually-hidden">Galaxy explorer</h1>
-		<ExplorerToolbar mode={camera.mode} setMode={setMode} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
+		<ExplorerToolbar mode={camera.mode} setMode={setMode} stepCamera={key => {
+			const next = keyStep(projectionGoal.current ?? cameraRef.current, viewport, key, home);
+			if (next) moveCamera(next, true);
+		}} color={colorMode} setColor={chooseColor} steps={steps} step={step} setAge={setAge}
 			commander={commander} flyToCommander={() => void flyToCommander()} flyTo={position => fly(cameraAt(projectionGoal.current ?? cameraRef.current, position, 400))} reset={() => fly(home)}
 			targets={{ on: targetsOpen, toggle: () => setTargetsOpen(open => !open) }} orbit={{ on: orbitEnabled, toggle: toggleOrbit }}
 			fullscreen={{ on: fullscreen !== "none", toggle: toggleFullscreen }}
@@ -902,7 +898,7 @@ function Explorer({ coverage, explorer, credentials }: {
 			<p id={help} className="visually-hidden">
 				Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag pans in 3D. Scroll to zoom.
 				With a finger or pen, tap to select, drag to pan or flick to glide. Touch to stop.
-				Pinch to zoom. In 3D, twist to turn around the midpoint or slide two fingers up toward the horizon and down for an overhead view.
+				Pinch to zoom. In 3D, twist to turn around the midpoint or slide two fingers side by side up toward the horizon and down for an overhead view. Options has buttons for zoom, turn and tilt.
 				Keys: arrows pan, plus and minus zoom, Q and E turn, R and V tilt, 2 and 3 switch projection, 0 resets, F toggles full screen,
 				C flies to the commander, T opens the nearest targets,
 				left and right brackets change the age threshold, Enter selects at the center, Escape closes the selection, slash searches, question mark shows these controls.

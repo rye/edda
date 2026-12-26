@@ -918,8 +918,10 @@ restores it. Mouse drag pans in 2D and orbits in 3D. Shift-drag or right-drag
 pans in 3D. The wheel zooms about the pointer. With a finger or pen, tap to
 select, drag to pan or flick to glide. Touch to stop. Reduced motion disables
 gliding. Pinch to zoom and twist in 3D to turn around the moving midpoint.
-Slide two fingers together up to tilt toward the horizon or down to look
-more directly at the plane. In 2D this pans. With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
+Slide two fingers side by side up to tilt toward the horizon or down to look
+more directly at the plane. In 2D this pans. In **Options**, tap or hold
+the zoom buttons in either view or the turn and tilt buttons in 3D.
+With the map focused, arrows pan, `+` and `−` zoom, `Q`/`E` turn,
 `R`/`V` tilt, `2` and `3` switch projection, `0` resets, `F` toggles full
 screen, `T` opens the nearest targets, `[` and `]` step the age threshold,
 and Enter selects at the center ring shown with keyboard focus. Escape closes

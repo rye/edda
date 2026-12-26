@@ -142,6 +142,10 @@ test("crossing the horizon from either side stays finite with bounded per-pixel 
 		for (let y = 479; y >= -50; y--) {
 			input.move(0, point(750, y), (480 - y) * 10);
 			const next = input.frame(pose, view)!;
+			if (y >= 476) {
+				expect(next).toBeUndefined();
+				continue;
+			}
 			const travel = Math.hypot(next.target.x - pose.target.x, next.target.z - pose.target.z);
 			expect(travel).toBeGreaterThan(0);
 			expect(travel).toBeLessThan(20 / projection(pose, view).scale);

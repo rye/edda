@@ -912,7 +912,7 @@ test("map help lists touch and keyboard controls with the legend, and the map ke
 		await click(button);
 		expect(button.getAttribute("aria-pressed")).toBe("true");
 		const text = get(".explorer-help")!.textContent!;
-		for (const part of ["Touch", "Pinch", "EnterSelect at the ring in the center", "Known systems"]) expect(text).toContain(part);
+		for (const part of ["Touch", "Pinch", "Two fingers side by side", "Tap or hold", "EnterSelect at the ring in the center", "Known systems"]) expect(text).toContain(part);
 		await click(get('[aria-label="Close map help"]')!);
 		expect(get(".explorer-help")).toBeNull();
 		// The menu that it was opened from has closed, so its button gets the focus.
@@ -1129,5 +1129,74 @@ test("a pen flick glides until a touch interrupts it", async () => {
 			await send("pointercancel", 535, 110, "touch");
 			await waitFor(() => search().t !== "100,10,200");
 			expect(search()).toMatchObject({ yaw: 30, pitch: 45, d: 800 });
+		});
+});
+
+for (const stop of [true, false]) test(stop ? "a tap to stop a glide does not select" : "a pen side button does not select", async () => {
+	await explorer("/explorer?m=2d&t=500,0,1500&d=3000&yaw=0&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, waitFor, window }) => {
+			await waitFor(() => get(".explorer-notice"));
+			const canvas = get(".explorer-map")!;
+			const send = (type: string, x: number, time: number, button = 0) => act(async () => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: stop ? "touch" : "pen", clientX: x, clientY: 320, button });
+				Object.defineProperty(event, "timeStamp", { value: time });
+				canvas.dispatchEvent(event as unknown as Event);
+			});
+			if (stop) {
+				Object.defineProperty(window, "requestAnimationFrame", { value: () => 123, configurable: true });
+				await send("pointerdown", 460, 1);
+				await send("pointermove", 480, 30);
+				await send("pointerup", 480, 35);
+			}
+			await send("pointerdown", 480, 95, stop ? 0 : 2);
+			await send("pointerup", 480, 145, stop ? 0 : 2);
+			expect(!!get('[aria-label="Systems in cell"]')).toBe(false);
+			await send("pointerdown", 480, 200);
+			await send("pointerup", 480, 235);
+			expect(get('[aria-label="Systems in cell"]')).not.toBeNull();
+		});
+});
+
+test("drawing a box ignores a second contact", async () => {
+	await explorer("/explorer?m=3d&t=0,0,0&d=9000&yaw=30&pitch=45", { explorer: notBuilt, directory: emptyDirectory },
+		async ({ get, waitFor, window, search, setRange, click }) => {
+			await waitFor(() => get(".explorer-notice"));
+			await setRange(get(".explorer-age input")!, "3");
+			await click(get(".explorer-region button")!);
+			const canvas = get(".explorer-map")!;
+			await waitFor(() => canvas.hasAttribute("data-drawing"));
+			const send = (type: string, pointerId: number, clientY: number) => act(async () => {
+				const event = new window.PointerEvent(type, { bubbles: true, pointerId, pointerType: "touch", clientX: 300 + pointerId * 140, clientY, button: 0 });
+				canvas.dispatchEvent(event as unknown as Event);
+			});
+			await send("pointerdown", 1, 320);
+			await send("pointerdown", 2, 320);
+			await send("pointermove", 2, 415);
+			await send("pointerup", 2, 415);
+			await send("pointermove", 1, 340);
+			await send("pointerup", 1, 340);
+			await act(async () => { await Bun.sleep(350); });
+			expect(search()).toMatchObject({ yaw: 30, pitch: 45, d: 9000 });
+		});
+});
+
+for (const mode of ["2d", "3d"]) test(`Options offers repeatable camera buttons in ${mode}`, async () => {
+	await explorer(`/explorer?m=${mode}&d=9000&yaw=30&pitch=45`, { explorer: notBuilt },
+		async ({ all, waitFor, window, click, search }) => {
+			await waitFor(() => all(".explorer-notice").length);
+			const options = all(".explorer-toolbar button").find(button => button.textContent === "Options")!;
+			await click(options);
+			const buttons = all('[aria-label="Move the map"] button');
+			expect(buttons.map(b => b.textContent)).toEqual(["Zoom in", "Zoom out", "Turn left", "Turn right", "Tilt up", "Tilt down"].slice(0, mode === "3d" ? 6 : 2));
+			const press = (type: string) => act(async () => {
+				buttons[0].dispatchEvent(new window.PointerEvent(type, { isPrimary: true, bubbles: true, pointerId: 3, button: 0 }) as unknown as Event);
+			});
+			await press("pointerdown");
+			await act(async () => { await Bun.sleep(630); });
+			await press("pointerup");
+			await waitFor(() => Number(search().d) < 7200);
+			expect(options.getAttribute("aria-expanded")).toBe("true");
+			await click(buttons[1]);
+			expect(options.getAttribute("aria-expanded")).toBe("true");
 		});
 });

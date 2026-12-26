@@ -172,7 +172,7 @@ pub async fn observe_resources(db: &mut PgConnection) -> Result<ResourceAdmissio
 	// admission rejection and SQL-trigger rollback never pretend to persist it.
 	sqlx::query("INSERT INTO edda_ingestion.resource_observation SELECT true,$1,clock_timestamp(),pg_catalog.pg_postmaster_start_time(),$2,$3,$4,true,pg_catalog.pg_database_size(pg_catalog.current_database())>=(p.max_database_bytes*p.high_percent/100) OR $2<p.min_free_bytes+p.wal_temp_backup_reserve_bytes OR $3>p.max_source_bytes OR $4>p.max_staging_bytes FROM edda_ingestion.resource_policy p WHERE singleton ON CONFLICT(singleton) DO UPDATE SET policy_revision=EXCLUDED.policy_revision,observed_at=EXCLUDED.observed_at,pg_started_at=EXCLUDED.pg_started_at,filesystem_available_bytes=EXCLUDED.filesystem_available_bytes,source_used_bytes=EXCLUDED.source_used_bytes,staging_used_bytes=EXCLUDED.staging_used_bytes,valid=true,pressure_latched=EXCLUDED.pressure_latched OR (edda_ingestion.resource_observation.pressure_latched AND (pg_catalog.pg_database_size(pg_catalog.current_database())>(SELECT max_database_bytes*low_percent/100 FROM edda_ingestion.resource_policy WHERE singleton)))")
         .bind(revision).bind(i64::try_from(free)?).bind(i64::try_from(source)?).bind(i64::try_from(staging)?).execute(&mut *tx).await?;
-	let result = resource_admission(&mut tx, 0, 0, 0).await?;
+	let result = resource_admission(&mut tx, ResourceGrowth::default()).await?;
 	tx.commit().await?;
 	Ok(result)
 }
@@ -272,20 +272,28 @@ pub(super) fn tree_bytes(root: &Path, max_entries: u32) -> Result<u64> {
 	}
 	Ok(bytes)
 }
+/// How many bytes planned work would add to each storage area. The default is
+/// no growth, which asks about the resources as they are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResourceGrowth {
+	pub database_bytes: u64,
+	pub source_bytes: u64,
+	pub staging_bytes: u64,
+}
+/// Whether the resource policy admits work that adds `growth`.
+///
 /// # Errors
 /// Returns an error if input resource values or the database admission query fail.
 pub async fn resource_admission(
 	db: &mut PgConnection,
-	database_growth: u64,
-	source_growth: u64,
-	staging_growth: u64,
+	growth: ResourceGrowth,
 ) -> Result<ResourceAdmission> {
 	let mut tx = db.begin().await?;
 	crate::lock(&mut tx).await?;
 	let Json(value) = sqlx::query_scalar("SELECT edda_ingestion.resource_admission($1,$2,$3)")
-		.bind(i64::try_from(database_growth)?)
-		.bind(i64::try_from(source_growth)?)
-		.bind(i64::try_from(staging_growth)?)
+		.bind(i64::try_from(growth.database_bytes)?)
+		.bind(i64::try_from(growth.source_bytes)?)
+		.bind(i64::try_from(growth.staging_bytes)?)
 		.fetch_one(&mut *tx)
 		.await?;
 	tx.commit().await?;

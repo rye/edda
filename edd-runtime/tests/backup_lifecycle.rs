@@ -234,6 +234,7 @@ async fn pruned_payload_history_survives_backup_restore_and_new_authorities_beyo
 				archive_dir: current.root.clone(),
 				output_dir: bundle.clone(),
 				limits: BackupLimits::default(),
+				service_connect: None,
 			},
 		)
 		.await?;

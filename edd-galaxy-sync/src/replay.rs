@@ -204,7 +204,7 @@ impl Selection<'_> {
 	}
 
 	fn held(&mut self, ledger: &Ledger) -> Result<Vec<Selected>> {
-		let rows = ledger.held(self.next, self.through, PAGE_MESSAGES)?;
+		let rows = ledger.held(self.next..=self.through, PAGE_MESSAGES)?;
 		let end = rows
 			.last()
 			.filter(|_| rows.len() == PAGE_MESSAGES)
@@ -238,14 +238,14 @@ impl Selection<'_> {
 	fn retained(&mut self, ledger: &mut Ledger) -> Result<Vec<Selected>> {
 		let messages = self
 			.queue
-			.read(|queue| queue.page(self.next, self.through, PAGE_MESSAGES, PAGE_BYTES))?;
+			.read(|queue| queue.page(self.next..=self.through, PAGE_MESSAGES, PAGE_BYTES))?;
 		let Some(end) = messages.last().map(|message| message.sequence) else {
 			self.next = self.through + 1;
 			return Ok(Vec::new());
 		};
-		let window = ledger.window(self.next, end)?;
+		let window = ledger.window(self.next..=end)?;
 		let mut held: HashMap<_, _> = ledger
-			.held(self.next, end, messages.len())?
+			.held(self.next..=end, messages.len())?
 			.into_iter()
 			.map(|held| (held.sequence, held))
 			.collect();

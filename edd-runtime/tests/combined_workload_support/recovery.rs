@@ -169,8 +169,14 @@ async fn run(fault: Fault) -> Result<()> {
 	let login = format!("{}_worker_login", database.name());
 	let reader_login = format!("{}_query", database.name());
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
-	edd_runtime::authorize_login(&mut admin, &reader_login, "reader").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
+	edd_runtime::authorize_login(
+		&mut admin,
+		&reader_login,
+		edd_runtime::ServiceCapability::Reader,
+	)
+	.await?;
 	let config = prepare_sql(&mut admin, root, &cluster, &database).await?;
 	let mut reader =
 		PgConnection::connect_with(&database.options().username(&reader_login)).await?;

@@ -11,11 +11,11 @@ mod interest;
 mod resources;
 mod restore;
 pub use resources::{
-	AcquisitionReservation, HostIdentity, Measured, Renewal, ResourceAdmission, ResourcePolicy,
-	begin_acquisition, begin_renewable_acquisition, configure_resource_policy, finish_acquisition,
-	local_resource_identity, observe_resources, registered_resource_summary, release_resources,
-	renew_acquisition, require_measured_source, require_measured_source_file, reserve_resources,
-	resource_admission, resource_reservations, validate_acquisition,
+	AcquisitionReservation, HostIdentity, Measured, Renewal, ResourceAdmission, ResourceGrowth,
+	ResourcePolicy, begin_acquisition, begin_renewable_acquisition, configure_resource_policy,
+	finish_acquisition, local_resource_identity, observe_resources, registered_resource_summary,
+	release_resources, renew_acquisition, require_measured_source, require_measured_source_file,
+	reserve_resources, resource_admission, resource_reservations, validate_acquisition,
 };
 pub use restore::{SourceReadiness, quiesce_restored_sources, restore_source_readiness};
 pub mod operator;

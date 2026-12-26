@@ -191,8 +191,18 @@ async fn sample(sql_authority: bool) -> Result<()> {
 	let importer_login = format!("{}_worker", database.name());
 	let reader_login = format!("{}_query", database.name());
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &importer_login, "importer").await?;
-	edd_runtime::authorize_login(&mut admin, &reader_login, "reader").await?;
+	edd_runtime::authorize_login(
+		&mut admin,
+		&importer_login,
+		edd_runtime::ServiceCapability::Importer,
+	)
+	.await?;
+	edd_runtime::authorize_login(
+		&mut admin,
+		&reader_login,
+		edd_runtime::ServiceCapability::Reader,
+	)
+	.await?;
 	let sql_config = if sql_authority {
 		Some(prepare_sql(&mut admin, root, &cluster, &database).await?)
 	} else {

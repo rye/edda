@@ -1,6 +1,8 @@
 //! Scoped parameter grants must not undermine a service's trigger boundary.
 use anyhow::{Context, Result, ensure};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_importer_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_importer_service,
+};
 use edd_test_support::TestDatabase;
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::time::Duration;
@@ -121,7 +123,7 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 	let mut admin = database.connect().await?;
 	edd_runtime::migrate(&mut admin).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "importer").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Importer).await?;
 	let mut importer = PgConnection::connect_with(&database.options().username(&login)).await?;
 	verify_importer_service(&mut importer).await?;
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema};CREATE TABLE {schema}.guarded(value integer);CREATE FUNCTION {schema}.reject_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic trigger rejected insert';END $$;CREATE TRIGGER reject_insert BEFORE INSERT ON {schema}.guarded FOR EACH ROW EXECUTE FUNCTION {schema}.reject_insert();GRANT USAGE ON SCHEMA {schema} TO {login};GRANT INSERT ON {schema}.guarded TO {login};REVOKE ALL ON FUNCTION {schema}.reject_insert() FROM PUBLIC;"))).execute(&mut admin).await?;
@@ -198,7 +200,7 @@ async fn parameter_grants_cannot_disable_trigger_or_expand_cluster_capabilities(
 		"origin session with dangerous SET grant passed audit"
 	);
 	ensure!(
-		authorize_login(&mut admin, &login, "importer")
+		authorize_login(&mut admin, &login, ServiceCapability::Importer)
 			.await
 			.is_err(),
 		"enrollment accepted dangerous SET grant"

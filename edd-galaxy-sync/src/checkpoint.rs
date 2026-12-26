@@ -213,7 +213,7 @@ impl Worker {
 		if let Some(n) = report["sequence"].as_u64() {
 			let held = patience
 				.run("reading an earlier outcome", async || {
-					self.ledger(|_, ledger| ledger.held(n, n, 1))
+					self.ledger(|_, ledger| ledger.held(n..=n, 1))
 				})
 				.await?;
 			if let [held] = held.as_slice()

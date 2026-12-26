@@ -131,7 +131,8 @@ impl Fixture {
 			.await?
 			.context("active lease control missing")?;
 		let login = format!("{}_cache_login", database.name());
-		edd_runtime::authorize_login(&mut admin, &login, "cache").await?;
+		edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Cache)
+			.await?;
 		let mut cache = PgConnection::connect_with(&database.options().username(&login)).await?;
 		edd_runtime::verify_cache_service(&mut cache).await?;
 		Ok(Self {
@@ -466,7 +467,8 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 				local: local(&f.cluster),
 				archive_dir: archive,
 				output_dir: bundle.clone(),
-				limits: BackupLimits::default()
+				limits: BackupLimits::default(),
+				service_connect: None,
 			}
 		)
 		.await?["status"]

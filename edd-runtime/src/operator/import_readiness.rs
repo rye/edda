@@ -29,9 +29,11 @@ pub(super) async fn report(db: &mut PgConnection, growth: ImportGrowth) -> Resul
 	let mut tx = db.begin_with("BEGIN READ ONLY").await?;
 	let admission = edd_ingestion::resource_admission(
 		&mut tx,
-		growth.database_growth_bytes,
-		growth.source_growth_bytes,
-		growth.staging_growth_bytes,
+		edd_ingestion::ResourceGrowth {
+			database_bytes: growth.database_growth_bytes,
+			source_bytes: growth.source_growth_bytes,
+			staging_bytes: growth.staging_growth_bytes,
+		},
 	)
 	.await?;
 	tx.commit().await?;

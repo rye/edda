@@ -29,16 +29,16 @@ fn retained_pages_skip_deleted_sequences_and_stay_in_range() -> Result<()> {
 		.db()?
 		.execute("DELETE FROM messages WHERE sequence IN (1, 3)", [])?;
 	let reader = Reader::open(dir.path())?;
-	let page = |after, limit| -> Result<Vec<u64>> {
+	let page = |from, limit| -> Result<Vec<u64>> {
 		Ok(reader
-			.retained_after(after, 5, limit)?
+			.page(from..=5, limit, usize::MAX)?
 			.into_iter()
-			.map(|(sequence, _)| sequence)
+			.map(|message| message.sequence)
 			.collect())
 	};
-	assert_eq!(page(0, 2)?, [2, 4]);
-	assert_eq!(page(4, 2)?, [5]);
-	assert_eq!(page(5, 2)?, Vec::<u64>::new());
+	assert_eq!(page(1, 2)?, [2, 4]);
+	assert_eq!(page(5, 2)?, [5]);
+	assert_eq!(page(6, 2)?, Vec::<u64>::new());
 	Ok(())
 }
 

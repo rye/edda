@@ -74,7 +74,7 @@ async fn completed_selector_retry_survives_normal_resource_refresh() -> Result<(
 			== Some(&true)
 	);
 	let login = format!("{}_retry_cache", database.name());
-	edd_runtime::authorize_login(&mut admin, &login, "cache").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Cache).await?;
 	let mut cache = PgConnection::connect_with(&database.options().username(&login)).await?;
 	edd_runtime::verify_cache_service(&mut cache).await?;
 	let selected = select_watermark_plan(

@@ -37,9 +37,9 @@ Add this flag to the existing quiesced `runtime backup` invocation:
 ```
 
 The CLI verifies operator authority before opening the selected document.
-Library callers can use `backup_with_commander_service_connect_file`, or provide
-a typed `CommanderServiceConnect` to `backup_with_commander_service_connect`.
-The original `backup` API retains its strict behavior.
+Library callers set `BackupOptions::service_connect` to a `CommanderServiceConnect`,
+which `CommanderServiceConnect::read` loads from such a file. They must verify
+operator authority before reading it. Without the option, `backup` stays strict.
 
 Opted-in bundles without companion files use manifest format 4 and record `source_service_connect` with
 the exact profile/list. Missing metadata, a mismatched profile, bound-role aliases

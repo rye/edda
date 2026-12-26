@@ -51,7 +51,7 @@ fn resume_after(root: &Path, queue: &spool::Reader, through: u64) -> Result<u64>
 	if ack <= through {
 		return Ok(0);
 	}
-	match queue.next_retained(through + 1, ack)? {
+	match queue.next_retained(through + 1..=ack)? {
 		Some(next) => {
 			rewind(root, queue, next)?;
 			Ok(next - through - 1)
@@ -141,7 +141,7 @@ async fn start_worker(
 
 /// The messages from `from` on, without a gap between them.
 fn next_page(queue: &spool::Reader, from: u64, through: u64) -> Result<Vec<spool::Message>> {
-	let mut page = queue.page(from, through, projection::PAGE, PAGE_BYTES)?;
+	let mut page = queue.page(from..=through, projection::PAGE, PAGE_BYTES)?;
 	let together = page
 		.iter()
 		.zip(from..)
@@ -172,7 +172,7 @@ async fn skip_deleted(
 ) -> Result<u64> {
 	patience
 		.run(READING, async || {
-			let next = queue.read(|queue| queue.next_retained(n, through))?;
+			let next = queue.read(|queue| queue.next_retained(n..=through))?;
 			checkpoint.skip_deleted(n, next, through)
 		})
 		.await?

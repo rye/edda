@@ -2,7 +2,9 @@
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod fixture;
 use anyhow::{Result, ensure};
-use edd_runtime::{RoleSet, authorize_login, configure_roles, verify_cache_service};
+use edd_runtime::{
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_cache_service,
+};
 use edd_test_support::TestDatabase;
 use sqlx::{Connection, PgConnection};
 
@@ -24,7 +26,7 @@ async fn metadata_audits_pin_operators_and_restore_caller_search_path() -> Resul
 	edd_runtime::migrate(&mut admin).await?;
 	edd_cache::configure(&mut admin, &fixture::policy(), None).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "cache").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Cache).await?;
 	sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
 		.execute(&mut admin)
 		.await?;
@@ -60,7 +62,7 @@ async fn metadata_audits_pin_operators_and_restore_caller_search_path() -> Resul
 	.await?;
 	let admin_path = path(&mut admin).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "cache").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Cache).await?;
 	ensure!(
 		path(&mut admin).await? == admin_path,
 		"successful operator setup changed caller path"
@@ -77,7 +79,9 @@ async fn metadata_audits_pin_operators_and_restore_caller_search_path() -> Resul
 		"caller operator hid a private column grant"
 	);
 	ensure!(
-		authorize_login(&mut admin, &login, "cache").await.is_err(),
+		authorize_login(&mut admin, &login, ServiceCapability::Cache)
+			.await
+			.is_err(),
 		"caller operator hid a private enrollment grant"
 	);
 	ensure!(

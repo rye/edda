@@ -3,7 +3,8 @@
 mod fixture;
 use anyhow::{Result, ensure};
 use edd_runtime::{
-	RoleSet, authorize_login, configure_roles, verify_cache_service, verify_importer_service,
+	RoleSet, ServiceCapability, authorize_login, configure_roles, verify_cache_service,
+	verify_importer_service,
 };
 use edd_test_support::TestDatabase;
 use sqlx::{Connection, PgConnection};
@@ -41,9 +42,9 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	edd_cache::configure(&mut admin, &fixture::policy(), None).await?;
 	sql(&mut admin,"CREATE SCHEMA edda_private;CREATE TABLE edda_private.raw_secret(payload text);CREATE SCHEMA edda_commander;CREATE TABLE edda_commander.state_secret(payload text);REVOKE ALL ON SCHEMA edda_private,edda_commander FROM PUBLIC;".into()).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &cache_login, "cache").await?;
-	authorize_login(&mut admin, &reader_login, "reader").await?;
-	authorize_login(&mut admin, &importer_login, "importer").await?;
+	authorize_login(&mut admin, &cache_login, ServiceCapability::Cache).await?;
+	authorize_login(&mut admin, &reader_login, ServiceCapability::Reader).await?;
+	authorize_login(&mut admin, &importer_login, ServiceCapability::Importer).await?;
 	let mut cache = PgConnection::connect_with(&database.options().username(&cache_login)).await?;
 	let mut reader =
 		PgConnection::connect_with(&database.options().username(&reader_login)).await?;
@@ -61,8 +62,12 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	);
 	sql(&mut admin, format!("CREATE ROLE {unrelated} NOLOGIN")).await?;
 	for (capability, name, login) in [
-		("cache", &roles.cache_runtime, &cache_login),
-		("importer", &roles.importer_runtime, &importer_login),
+		(ServiceCapability::Cache, &roles.cache_runtime, &cache_login),
+		(
+			ServiceCapability::Importer,
+			&roles.importer_runtime,
+			&importer_login,
+		),
 	] {
 		sql(&mut admin, format!("ALTER ROLE {name} LOGIN")).await?;
 		ensure!(
@@ -76,7 +81,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 			"enrollment accepted a LOGIN capability"
 		);
 		let mut direct = PgConnection::connect_with(&database.options().username(name)).await?;
-		let verified = if capability == "cache" {
+		let verified = if capability == ServiceCapability::Cache {
 			verify_cache_service(&mut direct).await
 		} else {
 			verify_importer_service(&mut direct).await
@@ -107,7 +112,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"startup accepted a direct source-path column read"
 	);
 	ensure!(
-		authorize_login(&mut admin, &cache_login, "cache")
+		authorize_login(&mut admin, &cache_login, ServiceCapability::Cache)
 			.await
 			.is_err(),
 		"enrollment accepted a direct source-path column read"
@@ -136,7 +141,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"startup accepted an inherited source-path read"
 	);
 	ensure!(
-		authorize_login(&mut admin, &cache_login, "cache")
+		authorize_login(&mut admin, &cache_login, ServiceCapability::Cache)
 			.await
 			.is_err(),
 		"enrollment accepted an inherited source-path read"
@@ -192,7 +197,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"startup accepted a coordinate column write"
 	);
 	ensure!(
-		authorize_login(&mut admin, &cache_login, "cache")
+		authorize_login(&mut admin, &cache_login, ServiceCapability::Cache)
 			.await
 			.is_err(),
 		"enrollment accepted a coordinate column write"
@@ -241,7 +246,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"test did not establish a dormant private column grant"
 	);
 	ensure!(
-		authorize_login(&mut admin, &reader_login, "reader")
+		authorize_login(&mut admin, &reader_login, ServiceCapability::Reader)
 			.await
 			.is_err(),
 		"reader enrollment accepted a dormant manifest read"
@@ -252,7 +257,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"configuration accepted a dormant reader capability read"
 	);
 	ensure!(
-		authorize_login(&mut admin, &reader_login, "reader")
+		authorize_login(&mut admin, &reader_login, ServiceCapability::Reader)
 			.await
 			.is_err(),
 		"reader enrollment accepted inherited dormant manifest read"
@@ -265,7 +270,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		),
 	)
 	.await?;
-	authorize_login(&mut admin, &reader_login, "reader").await?;
+	authorize_login(&mut admin, &reader_login, ServiceCapability::Reader).await?;
 
 	for relation in ["edda_private.raw_secret", "edda_commander.state_secret"] {
 		sql(
@@ -299,7 +304,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	)
 	.await?;
 	ensure!(
-		authorize_login(&mut admin, &importer_login, "importer")
+		authorize_login(&mut admin, &importer_login, ServiceCapability::Importer)
 			.await
 			.is_err(),
 		"importer enrollment accepted dormant cache-private reads"
@@ -346,7 +351,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"configuration accepted delegating capability membership"
 	);
 	ensure!(
-		authorize_login(&mut admin, &cache_login, "cache")
+		authorize_login(&mut admin, &cache_login, ServiceCapability::Cache)
 			.await
 			.is_err(),
 		"enrollment accepted role ADMIN OPTION"
@@ -383,7 +388,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"startup accepted table grant option"
 	);
 	ensure!(
-		authorize_login(&mut admin, &cache_login, "cache")
+		authorize_login(&mut admin, &cache_login, ServiceCapability::Cache)
 			.await
 			.is_err(),
 		"enrollment accepted table grant option"
@@ -481,7 +486,7 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 		"startup accepted an unrelated transitive membership"
 	);
 	ensure!(
-		authorize_login(&mut admin, &cache_login, "cache")
+		authorize_login(&mut admin, &cache_login, ServiceCapability::Cache)
 			.await
 			.is_err(),
 		"enrollment accepted an unrelated transitive membership"
@@ -493,6 +498,6 @@ async fn enrollment_configuration_and_startup_refuse_stale_effective_grants() ->
 	.await?;
 	configure_roles(&mut admin, &roles).await?;
 	verify_cache_service(&mut cache).await?;
-	authorize_login(&mut admin, &cache_login, "cache").await?;
+	authorize_login(&mut admin, &cache_login, ServiceCapability::Cache).await?;
 	Ok(())
 }

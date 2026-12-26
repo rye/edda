@@ -132,7 +132,8 @@ async fn cancelled_and_killed_workers_recover_fenced_work_without_partial_public
 	edd_ingestion::register_prepared_source(&mut admin, &PreparedSource::inspect(&public.0)?)
 		.await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
 	let rejected = tokio::time::timeout(
 		Duration::from_secs(8),
 		command(database.name(), "operator-worker", 3).output(),
@@ -262,7 +263,8 @@ async fn an_interrupt_between_two_jobs_stops_the_worker() -> Result<()> {
 	edd_runtime::migrate(&mut admin).await?;
 	let _resources = resources::ResourceFixture::install(&mut admin).await?;
 	edd_runtime::configure_roles(&mut admin, &roles).await?;
-	edd_runtime::authorize_login(&mut admin, &login, "importer").await?;
+	edd_runtime::authorize_login(&mut admin, &login, edd_runtime::ServiceCapability::Importer)
+		.await?;
 
 	// The worker reports each outcome before it looks for the next job. Output
 	// that cannot be written holds it there.

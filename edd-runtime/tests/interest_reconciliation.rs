@@ -5,7 +5,7 @@ mod common;
 use anyhow::{Result, ensure};
 use edd_cache::{InterestReconciliation, reconcile_interest, update_interest};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy, SystemId};
-use edd_runtime::{RoleSet, authorize_login, configure_roles};
+use edd_runtime::{RoleSet, ServiceCapability, authorize_login, configure_roles};
 use edd_test_support::TestDatabase;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
 mod resources;
@@ -94,7 +94,7 @@ async fn generation_adoption_is_explicit_audited_fenced_private_and_atomic() -> 
 	edd_catalog::load_extract(&mut admin, &a.0).await?;
 	edd_catalog::load_extract(&mut admin, &b.0).await?;
 	configure_roles(&mut admin, &roles).await?;
-	authorize_login(&mut admin, &login, "cache").await?;
+	authorize_login(&mut admin, &login, ServiceCapability::Cache).await?;
 	let mut cache = PgConnection::connect_with(&database.options().username(&login)).await?;
 	let old = projection('b', 9, 0.0)?;
 	let adopted = projection('c', 1, 300.0)?;

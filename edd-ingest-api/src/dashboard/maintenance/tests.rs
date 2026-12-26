@@ -1,5 +1,5 @@
 use super::*;
-use crate::database::TABLES;
+use crate::database::{Feed, TABLES};
 use axum::{
 	body::{Body, to_bytes},
 	http::Request,
@@ -41,6 +41,13 @@ async fn assert_maintenance_response(app: &Router, body: String, accepted: bool)
 async fn maintenance_takes_one_command_and_one_typed_table() {
 	let app = router(Credential::new("synthetic-dashboard-token"), None);
 	for (body, accepted) in [
+		(r#"{"spansh":"day","apply":true}"#, true),
+		(r#"{"spansh":"week","apply":true}"#, true),
+		(r#"{"spansh":"day"}"#, false),
+		(r#"{"spansh":"day","apply":false}"#, false),
+		(r#"{"spansh":"full","apply":true}"#, false),
+		(r#"{"spansh":"month","apply":true}"#, false),
+		(r#"{"spansh":"day","apply":true,"url":"other"}"#, false),
 		(r#"{"action":"vacuum","table":"system"}"#, true),
 		(
 			r#"{"action":"analyze","table":"market","apply":true}"#,
@@ -145,6 +152,100 @@ async fn storage_is_reported_and_maintained() -> anyhow::Result<()> {
 	.fetch_one(&mut db)
 	.await?;
 	assert_eq!(counts, (1, 2), "a preview runs nothing");
+	pool.close().await;
+	pg.stop().await?;
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_request_needs_a_worker_with_a_current_lease() -> anyhow::Result<()> {
+	let mut pg = edd_test_support::IsolatedPostgres::start().await?;
+	let cluster_database = pg.create_database().await?;
+	let mut db = cluster_database.connect().await?;
+	edd_galaxy::migrate(&mut db).await?;
+	let pool = sqlx::PgPool::connect_with(cluster_database.options()).await?;
+	let database = DashboardDatabase::from(pool.clone());
+	assert!(!database.request_spansh("week").await?, "no request table");
+	sqlx::raw_sql(include_str!(
+		"../../../../ops/galaxy-import/spansh-requests.sql"
+	))
+	.execute(&mut db)
+	.await?;
+	assert!(
+		!database.request_spansh("day").await?,
+		"no scheduled worker"
+	);
+	sqlx::query("INSERT INTO edda_galaxy.maintenance_status(phase,lease_holder,next_poll,chain_state)
+		VALUES ('idle',gen_random_uuid(),now()+interval '1 hour',jsonb_build_object('chain',jsonb_build_object('covered_until',now())))")
+		.execute(&mut db).await?;
+	assert!(!database.request_spansh("day").await?, "no lease");
+	sqlx::query(
+		"INSERT INTO edda_galaxy.maintenance_lease(holder,host,expires_at,fencing_token)
+		SELECT lease_holder,'fixture',now()-interval '1 second',1 FROM edda_galaxy.maintenance_status",
+	)
+	.execute(&mut db)
+	.await?;
+	assert!(!database.request_spansh("day").await?, "expired lease");
+	let feed = database.feed(Feed::Progress).await?;
+	assert_eq!(feed["spansh_worker_ready"], false);
+	sqlx::query("UPDATE edda_galaxy.maintenance_lease SET expires_at=now()+interval '1 minute'")
+		.execute(&mut db)
+		.await?;
+	let feed = database.feed(Feed::Progress).await?;
+	assert_eq!(feed["spansh_worker_ready"], true);
+	// A reader with access to every status field still cannot enqueue a request.
+	sqlx::raw_sql(
+		"CREATE ROLE sync_dashboard LOGIN;
+		GRANT USAGE ON SCHEMA edda_galaxy TO sync_dashboard;
+		GRANT SELECT ON edda_galaxy.import_progress, edda_galaxy.maintenance_status,
+			edda_galaxy.spansh_request TO sync_dashboard;
+		GRANT SELECT (holder, expires_at) ON edda_galaxy.maintenance_lease TO sync_dashboard;",
+	)
+	.execute(&mut db)
+	.await?;
+	let reader_pool =
+		sqlx::PgPool::connect_with(cluster_database.options().username("sync_dashboard")).await?;
+	let reader = DashboardDatabase::from(reader_pool.clone());
+	let feed = reader.feed(Feed::Progress).await?;
+	assert!(feed.get("maintenance").is_some());
+	assert!(feed.get("spansh_requests").is_none());
+	assert!(!reader.request_spansh("day").await?);
+	sqlx::query("GRANT UPDATE (requested_at) ON edda_galaxy.spansh_request TO sync_dashboard")
+		.execute(&mut db)
+		.await?;
+	assert_eq!(
+		reader.feed(Feed::Progress).await?["spansh_worker_ready"],
+		true
+	);
+	assert!(reader.request_spansh("day").await?);
+	sqlx::query("REVOKE UPDATE (requested_at) ON edda_galaxy.spansh_request FROM sync_dashboard")
+		.execute(&mut db)
+		.await?;
+	assert!(!reader.request_spansh("week").await?);
+	assert!(
+		reader
+			.feed(Feed::Progress)
+			.await?
+			.get("spansh_requests")
+			.is_none()
+	);
+	reader_pool.close().await;
+	assert!(!database.request_spansh("day").await?, "duplicate request");
+	assert!(database.request_spansh("week").await?);
+	assert!(!database.request_spansh("month").await?);
+	sqlx::query("UPDATE edda_galaxy.spansh_request SET started_at=clock_timestamp(), outcome='running' WHERE tier='day'")
+		.execute(&mut db)
+		.await?;
+	for (expiry, state) in [("1 minute", "running"), ("-1 second", "interrupted")] {
+		sqlx::query("UPDATE edda_galaxy.maintenance_lease SET expires_at=now()+$1::text::interval")
+			.bind(expiry)
+			.execute(&mut db)
+			.await?;
+		let feed = database.feed(Feed::Progress).await?;
+		assert_eq!(feed["spansh_requests"][0]["state"], state);
+		assert_eq!(feed["spansh_requests"][1]["state"], "queued");
+	}
 	pool.close().await;
 	pg.stop().await?;
 	Ok(())

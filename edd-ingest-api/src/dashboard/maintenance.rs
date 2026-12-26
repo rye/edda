@@ -83,6 +83,20 @@ struct Operation {
 	apply: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Tier {
+	Day,
+	Week,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpanshRequest {
+	spansh: Tier,
+	apply: bool,
+}
+
 async fn maintenance(
 	State(state): State<Maintenance>,
 	headers: HeaderMap,
@@ -98,6 +112,34 @@ async fn maintenance(
 			.is_ok_and(|s| s.split(';').next() == Some("application/json"))
 	}) {
 		return secured(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+	}
+	if let Ok(request) = serde_json::from_slice::<SpanshRequest>(&body)
+		&& request.apply
+	{
+		let Some(database) = &state.database else {
+			return failure("database_not_configured");
+		};
+		let tier = match request.spansh {
+			Tier::Day => "day",
+			Tier::Week => "week",
+		};
+		return match tokio::time::timeout(Duration::from_secs(5), database.request_spansh(tier))
+			.await
+		{
+			Ok(Ok(true)) => secured((
+				StatusCode::ACCEPTED,
+				Json(json!({"status":"queued","tier":tier})),
+			)),
+			Ok(Ok(false)) => secured((
+				StatusCode::CONFLICT,
+				Json(json!({"error":"request_unavailable"})),
+			)),
+			Ok(Err(error)) => {
+				crate::failure::log_cause("spansh_request_unconfirmed", error);
+				failure("spansh_request_unconfirmed")
+			}
+			Err(_) => failure("spansh_request_unconfirmed"),
+		};
 	}
 	let Ok(operation) = serde_json::from_slice::<Operation>(&body) else {
 		return secured((

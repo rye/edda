@@ -211,11 +211,24 @@ pub(super) async fn prepare_snapshot(
 	urls: [&str; 4],
 	reserve: u64,
 	mut policy: MaintenancePolicy,
+	requested: Option<&str>,
 	retirements: &mut Vec<retirement::Retirement>,
 ) -> Result<MaintenanceSnapshot> {
 	let scope_hash = scope::Scope::load(root)?.intake();
 	let state = spansh_chain::State::load(root, &scope_hash)?;
+	if let Some(tier) = requested {
+		ensure!(matches!(tier, "day" | "week"), "invalid rolling tier");
+		ensure!(
+			spansh_chain::Chain::from_generations(&state.generations)
+				.covered_until
+				.is_some(),
+			"a rolling request requires an established baseline"
+		);
+		policy.month_mode = MonthMode::Normal;
+		policy.allow_full = false;
+	}
 	if let Some((mode, artifact)) = load_month_pin(root)? {
+		ensure!(requested.is_none(), "a month import is pinned");
 		match mode {
 			MonthMode::Rebootstrap => ensure!(
 				matches!(policy.month_mode, MonthMode::Rebootstrap),
@@ -251,20 +264,32 @@ pub(super) async fn prepare_snapshot(
 			reserve,
 		});
 	}
-	let list = discover_snapshots(root, urls, policy, &state.generations).await?;
+	let list = discover_snapshots(root, urls, policy, &state.generations, requested).await?;
 	let selected = spansh_chain::select(
 		&list,
 		&state.generations,
 		policy.allow_full,
 		policy.month_mode,
 	);
-	retirement::prune(
-		root,
-		&scope_hash,
-		policy.retain_completed_per_tier,
-		&list,
-		retirements,
-	)?;
+	// A one-tier probe cannot establish that other downloads are obsolete.
+	if let Some(tier) = requested {
+		if selected
+			.as_ref()
+			.is_err_and(anyhow::Error::is::<spansh_chain::BrokenChain>)
+		{
+			anyhow::bail!(
+				"the requested {tier} dump cannot bridge the gap; automatic selection is unchanged"
+			);
+		}
+	} else {
+		retirement::prune(
+			root,
+			&scope_hash,
+			policy.retain_completed_per_tier,
+			&list,
+			retirements,
+		)?;
+	}
 	let Some(a) = selected? else {
 		return Ok(MaintenanceSnapshot::Current(
 			json!({"at":chrono::Utc::now(),"result":"no newer snapshot","spansh_coverage":state.status()}),
@@ -281,17 +306,46 @@ pub(super) async fn prepare_snapshot(
 	})
 }
 
+fn sources(
+	urls: [&str; 4],
+	allow_full: bool,
+	requested: Option<&str>,
+) -> Vec<(String, &'static str)> {
+	urls.into_iter()
+		.zip(["full", "day", "week", "month"])
+		.filter(|(_, kind)| match requested {
+			Some(tier) => matches!(tier, "day" | "week") && *kind == tier,
+			None => *kind != "full" || allow_full,
+		})
+		.map(|(url, kind)| (url.to_owned(), kind))
+		.collect()
+}
+
+#[cfg(test)]
+#[test]
+fn manual_requests_probe_only_the_configured_tier() {
+	let urls = ["full.gz", "day.gz", "week.gz", "month.gz"];
+	for full in [false, true] {
+		for tier in ["day", "week"] {
+			assert_eq!(
+				sources(urls, full, Some(tier)),
+				[(format!("{tier}.gz"), tier)]
+			);
+		}
+		assert_eq!(sources(urls, full, Some("full")).len(), 0);
+		assert_eq!(sources(urls, full, None).len(), 3 + usize::from(full));
+	}
+}
+
 async fn discover_snapshots(
 	root: &Path,
 	urls: [&str; 4],
 	policy: MaintenancePolicy,
 	generations: &[spansh_chain::Generation],
+	requested: Option<&str>,
 ) -> Result<Vec<Artifact>> {
 	let mut list = Vec::new();
-	for (url, kind) in urls.into_iter().zip(["full", "day", "week", "month"]) {
-		if kind == "full" && !policy.allow_full {
-			continue;
-		}
+	for (url, kind) in sources(urls, policy.allow_full, requested) {
 		let imported = generations
 			.iter()
 			.filter(|generation| {
@@ -313,7 +367,7 @@ async fn discover_snapshots(
 		});
 		let Some(a) = download::discover_changed(
 			Artifact {
-				url: url.into(),
+				url,
 				kind: kind.into(),
 				encoding: "gzip".into(),
 				bytes: 1,
@@ -328,7 +382,9 @@ async fn discover_snapshots(
 		)
 		.await?
 		else {
-			if let Some(previous) = previous {
+			if requested.is_none()
+				&& let Some(previous) = previous
+			{
 				list.push(previous);
 			}
 			continue;
@@ -395,6 +451,7 @@ async fn legacy_bootstrap_pins_furthest_checkpoint_and_retires_superseded_dump()
 			loopback: false,
 			retain_completed_per_tier: 1,
 		},
+		None,
 		&mut retired,
 	)
 	.await?;

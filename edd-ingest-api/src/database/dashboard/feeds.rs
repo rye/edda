@@ -11,7 +11,57 @@ pub(crate) enum Feed {
 	WriteTiming,
 }
 
+async fn can_request(db: &mut PgConnection) -> Result<bool> {
+	Ok(sqlx::query_scalar(
+		"SELECT coalesce(has_table_privilege(request, 'SELECT')
+			AND has_column_privilege(request, 'requested_at', 'UPDATE')
+			AND has_table_privilege(status, 'SELECT')
+			AND has_column_privilege(lease, 'holder', 'SELECT')
+			AND has_column_privilege(lease, 'expires_at', 'SELECT'), false)
+		FROM (SELECT to_regclass('edda_galaxy.spansh_request') AS request,
+			to_regclass('edda_galaxy.maintenance_status') AS status,
+			to_regclass('edda_galaxy.maintenance_lease') AS lease) AS relations",
+	)
+	.fetch_one(db)
+	.await?)
+}
+
+/// The scheduled worker, by the lease that it has to renew and the database's clock. A
+/// process that died leaves its name and next check in the status row.
+#[derive(sqlx::FromRow)]
+struct Worker {
+	alive: bool,
+	/// It is between two scheduled passes and has coverage that a request can extend.
+	ready: bool,
+}
+
+async fn worker(db: &mut PgConnection) -> Result<Worker> {
+	Ok(sqlx::query_as(
+		"SELECT count(*) > 0 AS alive,
+			coalesce(bool_or(s.next_poll > clock_timestamp()
+				AND s.chain_state->'chain'->>'covered_until' IS NOT NULL), false) AS ready
+		FROM edda_galaxy.maintenance_status s
+		JOIN edda_galaxy.maintenance_lease l ON l.holder = s.lease_holder
+		WHERE l.expires_at > clock_timestamp()",
+	)
+	.fetch_one(db)
+	.await?)
+}
+
 impl DashboardDatabase {
+	pub(crate) async fn request_spansh(&self, tier: &str) -> Result<bool> {
+		let mut db = self.0.acquire().await?;
+		if !can_request(&mut db).await? || !worker(&mut db).await?.ready {
+			return Ok(false);
+		}
+		let queued = sqlx::query(
+			"UPDATE edda_galaxy.spansh_request SET requested_at = clock_timestamp()
+			WHERE tier=$1 AND outcome IS DISTINCT FROM 'running'
+				AND (requested_at IS NULL OR requested_at <= started_at OR requested_at <= clock_timestamp() - interval '15 minutes')"
+		).bind(tier).execute(&mut *db).await?;
+		Ok(queued.rows_affected() == 1)
+	}
+
 	pub(crate) async fn feed(&self, feed: Feed) -> Result<Value> {
 		let mut db = self.0.acquire().await?;
 		let mut tx = begin_snapshot(&mut db).await?;
@@ -99,6 +149,24 @@ async fn read_progress(tx: &mut Transaction<'_, Postgres>) -> Result<Value> {
 		value["imports"] = json!(imports);
 		if let Some(maintenance) = maintenance {
 			value["maintenance"] = serde_json::from_str(&maintenance)?;
+			if can_request(tx).await? {
+				let worker = worker(tx).await?;
+				// Nobody finishes a request that ran under an expired lease.
+				let requests: Vec<Value> = sqlx::query_scalar(
+					"SELECT jsonb_build_object('tier', tier, 'requested_at', requested_at,
+						'state', CASE WHEN requested_at IS NULL THEN 'ready'
+							WHEN started_at >= requested_at THEN
+								CASE WHEN outcome = 'running' AND NOT $1 THEN 'interrupted' ELSE outcome END
+							WHEN requested_at <= clock_timestamp() - interval '15 minutes' THEN 'expired'
+							ELSE 'queued' END)
+					FROM edda_galaxy.spansh_request ORDER BY tier LIMIT 2",
+				)
+				.bind(worker.alive)
+				.fetch_all(&mut **tx)
+				.await?;
+				value["spansh_requests"] = json!(requests);
+				value["spansh_worker_ready"] = json!(worker.ready);
+			}
 		}
 	}
 	Ok(value)

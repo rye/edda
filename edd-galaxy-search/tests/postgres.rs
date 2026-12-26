@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use edd_galaxy_model::{
 	address::{Cube, SystemAddress},
+	eddn,
 	names::generated_name,
 	spansh,
 };
@@ -1129,6 +1130,179 @@ async fn positions_need_the_exact_name_of_one_system() -> Result<()> {
 	let found = positions(&mut galaxy.db, &named).await?;
 	assert_eq!(found, asked.map(|(.., at)| at));
 	assert_eq!(positions(&mut galaxy.db, &[]).await?, []);
+	Ok(())
+}
+
+/// A barycenter with a pair of stars, a planet around both, and its moon, which
+/// nobody scanned closely.
+fn binary(at: [f64; 3]) -> Value {
+	let orbit = |parents: Value, axis: f64, period: f64, periapsis: f64| {
+		json!({"parents": parents, "semiMajorAxis": axis, "orbitalPeriod": period, "orbitalEccentricity": 0.25,
+			"orbitalInclination": -5.0, "ascendingNode": 40.0, "argOfPeriapsis": periapsis, "meanAnomaly": 90.0,
+			"axialTilt": 0.5, "updateTime": AT, "timestamps": {"meanAnomaly": "2026-01-01T00:00:00Z"}})
+	};
+	let star = |id: u8, letter: &str, periapsis: f64, main: bool| {
+		with(
+			json!({"bodyId": id, "name": format!("Pair {letter}"), "type": "Star", "spectralClass": "K5",
+				"subType": "K (Yellow-Orange) Star", "luminosity": "V", "mainStar": main, "solarMasses": 0.7,
+				"solarRadius": 0.7, "distanceToArrival": if main { 0.0 } else { 1000.0 }}),
+			&orbit(json!([{"Null": 0}]), 1.0, 4.0, periapsis),
+		)
+	};
+	let around = with(
+		orbit(json!([{"Null": 0}]), 6.0, 100.0, 0.0),
+		&json!({"radius": 6000.0, "rings": [{"name": "Pair 3 A Ring", "type": "Icy", "mass": 1.0,
+			"innerRadius": 7.0e6, "outerRadius": 8.0e6}],
+			"signals": {"signals": {"$SAA_SignalType_Geological;": 3}, "updateTime": AT}}),
+	);
+	let moon = json!({"parents": [{"Planet": 3}, {"Null": 0}], "semiMajorAxis": 0.01, "earthMasses": null,
+		"meanAnomaly": 5.0, "updateTime": AT, "isLandable": null});
+	system(
+		"Pair",
+		1,
+		at,
+		&json!({"bodies": [
+			star(1, "A", 100.0, true),
+			star(2, "B", 280.0, false),
+			planet("Pair", 3, &around),
+			planet("Pair", 4, &moon),
+		]}),
+	)
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_system_has_the_orbits_of_its_bodies() -> Result<()> {
+	let at = [10.0, 0.0, 0.0];
+	let mut galaxy = Galaxy::new(&[binary(at)]).await?;
+	let id = address(at, 1);
+	let found = read_system(&mut galaxy.db, id.to_i64())
+		.await?
+		.context("a system")?;
+	assert_eq!(found["address"], id.to_string());
+	assert_eq!(found["known_bodies"], 5);
+	let [center, first, second, around, moon] = &found["bodies"].as_array().unwrap()[..] else {
+		panic!("five bodies");
+	};
+	assert_eq!(center, &json!({"body_id": 0, "kind": "barycenter"}));
+	let fields = |body: &Value, names: &[&str]| -> Vec<Value> {
+		names.iter().map(|name| body[name].clone()).collect()
+	};
+	let elements = [
+		"parent_id",
+		"semi_major_axis_au",
+		"orbital_period_days",
+		"eccentricity",
+		"inclination_deg",
+		"ascending_node_deg",
+		"periapsis_deg",
+		"mean_anomaly_deg",
+	];
+	// A quarter of an orbit after the time that Spansh gives for the place.
+	for (star, periapsis) in [(first, 100), (second, 280)] {
+		assert_eq!(
+			json!(fields(star, &elements)),
+			json!([0, 1, 4, 0.25, -5, 40, periapsis, 180])
+		);
+		assert_eq!(
+			json!(fields(star, &["kind", "class", "subclass", "luminosity"])),
+			json!(["star", "K", 5, "V"])
+		);
+		// The record does not promise that the place is from the same time.
+		assert_eq!(star["mean_anomaly_by"], star["scanned_at"]);
+		assert_eq!(star.get("mean_anomaly_at"), None);
+	}
+	assert_eq!(first["main_star"], true);
+	assert_eq!(second["arrival_ls"], 1000);
+	assert!((first["axial_tilt_deg"].as_f64().unwrap() - 28.647_89).abs() < 1e-4);
+	assert_eq!(
+		json!(fields(
+			around,
+			&["parent_id", "kind", "landable", "radius_km"]
+		)),
+		json!([0, "planet", true, 6000])
+	);
+	assert_eq!(around["rings"][0]["outer_radius_km"], 8000);
+	assert_eq!(around["signals"][0]["count"], 3);
+	// What nobody reported is not there, and neither is a time for the place.
+	assert_eq!(
+		json!(fields(
+			moon,
+			&["parent_id", "semi_major_axis_au", "mean_anomaly_deg"]
+		)),
+		json!([3, 0.01, 5])
+	);
+	for missing in [
+		"scanned_at",
+		"mean_anomaly_at",
+		"mean_anomaly_by",
+		"orbital_period_days",
+		"eccentricity",
+		"landable",
+		"radius_km",
+	] {
+		assert_eq!(moon.get(missing), None, "{missing}");
+	}
+
+	// The time of a journal event is the time of the place.
+	let scan = json!({
+		"$schemaRef": "https://eddn.edcd.io/schemas/journal/1",
+		"header": {"gameversion": "4.5.0.0", "uploaderID": "example"},
+		"message": {"timestamp": "2026-01-03T00:00:00Z", "event": "Scan", "StarSystem": "Pair",
+			"SystemAddress": id.get(), "StarPos": at, "BodyID": 4, "BodyName": "Pair 4",
+			"Parents": [{"Planet": 3}, {"Null": 0}], "PlanetClass": "Icy body", "MassEM": 0.01,
+			"SemiMajorAxis": 1.0e9, "OrbitalPeriod": -86_400.0, "MeanAnomaly": 45.0},
+	});
+	let message = eddn::read(scan.to_string().as_bytes())?;
+	galaxy.writer.messages(vec![message]).await?;
+	let found = read_system(&mut galaxy.db, id.to_i64())
+		.await?
+		.context("a system")?;
+	let moon = &found["bodies"][4];
+	assert_eq!(moon["mean_anomaly_at"], "2026-01-03T00:00:00+00:00");
+	assert_eq!(moon.get("mean_anomaly_by"), None);
+	assert_eq!(moon["mean_anomaly_deg"], 45);
+	assert_eq!(moon["orbital_period_days"], -1);
+	Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts an isolated PostgreSQL server"]
+async fn a_system_is_read_by_key_and_bounded() -> Result<()> {
+	let at = [10.0, 0.0, 0.0];
+	let mut galaxy = Galaxy::new(&[large_system(at)]).await?;
+	let db = &mut galaxy.db;
+	let id = address(at, 1).to_i64();
+	// Enough others that reading a whole table would cost more.
+	sqlx::raw_sql(
+		"INSERT INTO galaxy.body (system_address, body_id, parent_id, semi_major_axis_au)
+			SELECT s, b, 0, 1 FROM generate_series(1, 4000) AS s, generate_series(1, 10) AS b;
+		INSERT INTO galaxy.ring (system_address, body_id, ordinal)
+			SELECT s, b, 1 FROM generate_series(1, 4000) AS s, generate_series(1, 5) AS b;
+		INSERT INTO galaxy.body_signal (system_address, body_id, ring, signal, count)
+			SELECT s, b, 0, 1, 1 FROM generate_series(1, 4000) AS s, generate_series(1, 5) AS b;",
+	)
+	.execute(&mut *db)
+	.await?;
+	sqlx::query(
+		"INSERT INTO galaxy.station (id, system_address, x, y, z, updated_at, source)
+			SELECT 100000 + n, $1, 10, 0, 0, now(), 1 FROM generate_series(1, 1500) AS n",
+	)
+	.bind(id)
+	.execute(&mut *db)
+	.await?;
+	sqlx::raw_sql("ANALYZE").execute(&mut *db).await?;
+	let scans = "SELECT coalesce(sum(seq_scan), 0)::bigint FROM pg_stat_xact_user_tables
+		WHERE schemaname = 'galaxy' AND relname IN ('body', 'ring', 'body_signal')";
+	sqlx::raw_sql("BEGIN").execute(&mut *db).await?;
+	let before: i64 = sqlx::query_scalar(scans).fetch_one(&mut *db).await?;
+	let found = read_system(db, id).await?.context("a system")?;
+	let after: i64 = sqlx::query_scalar(scans).fetch_one(&mut *db).await?;
+	sqlx::raw_sql("ROLLBACK").execute(&mut *db).await?;
+	assert_eq!(after, before);
+	assert_eq!(found["bodies"].as_array().map(Vec::len), Some(131));
+	assert_eq!(found["stations"].as_array().map(Vec::len), Some(1000));
+	assert_eq!(found["known_stations"], 1590);
 	Ok(())
 }
 

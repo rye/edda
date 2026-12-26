@@ -9,7 +9,7 @@
 //! missing.
 mod codes;
 use crate::{
-	address::SystemAddress,
+	address::{SystemAddress, is_body_id},
 	names::Naming,
 	vocabulary::{Code, FIRST_NEW_CODE},
 };
@@ -656,7 +656,11 @@ impl SystemReport {
 
 	/// Adds the bodies that a chain of parents mentions, from the nearest to the
 	/// root, and returns the nearest one. Sources often leave barycenters out.
+	/// A chain with an ID that no body can have says nothing.
 	pub(crate) fn add_ancestors(&mut self, chain: &[(BodyKind, i16)]) -> Option<i16> {
+		if !chain.iter().all(|&(_, id)| is_body_id(id)) {
+			return None;
+		}
 		for (place, &(kind, id)) in chain.iter().enumerate() {
 			let parent = chain.get(place + 1).map(|&(_, parent)| parent);
 			let body = self.bodies.entry(id).or_default();

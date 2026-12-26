@@ -149,7 +149,10 @@ export interface LifetimeTotals {
 	time: Totals<"played_seconds">;
 }
 
-/** What one game start said about money. No event states it in between. */
+/**
+ * What one game start said about money. No event states it in between. Credits are
+ * `null` for a `Statistics` without a `LoadGame` of its own.
+ */
 export interface GameStart {
 	credits: Numeric | null;
 	loan: Numeric | null;

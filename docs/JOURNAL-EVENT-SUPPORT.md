@@ -96,7 +96,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `ColonisationConstructionDepot` | modeled | construction | narrated | | 3 | |
 | `ColonisationContribution` | modeled | construction | narrated | | 3 | Not read yet: How much have I delivered to each depot? |
 | `ColonisationSystemClaim` | unsupported | | | | 3 | Which systems have I claimed for colonization? |
-| `Commander` | modeled | profile | | | 1 | |
+| `Commander` | modeled | profile, faction reputation, engineers | | | 1 | |
 | `CommitCrime` | unsupported | | narrated | | 3 | Which fines and bounties do I owe, and to whom? |
 | `CommunityGoal` | modeled | community goals | | | 3 | |
 | `CommunityGoalDiscard` | modeled | community goals | | | 3 | |
@@ -154,7 +154,7 @@ EDDINGTON_WRITE_DOCS=1 cargo test -p edd-ingest-api --lib event_support
 | `LaunchSRV` | modeled | unsold data, owned ships | narrated | | 3 | |
 | `LeaveBody` | modeled | body context | | | 1 | |
 | `Liftoff` | modeled | body context, unsold data, owned ships | | | 1 | |
-| `LoadGame` | modeled | profile | | | 1 | |
+| `LoadGame` | modeled | profile, faction reputation, engineers | | | 1 | |
 | `Loadout` | modeled | owned ships | load size | | 3 | |
 | `Location` | modeled | location, exploration, body context, construction, system survey, unsold data, owned ships, faction reputation, powerplay | alerts | `journal/1` | 1 | |
 | `Market` | raw only | | | | 3 | Announces Market.json, which holds the prices. |

@@ -41,7 +41,8 @@ pub struct Credits {
 /// Game starts kept for [`Profile::starts`]. The oldest is dropped.
 pub const MAX_STARTS: usize = 10_000;
 
-/// What one game start said about money. `None` is unknown, never zero.
+/// What one game start said about money. A `Statistics` without a `LoadGame` of its
+/// own is one too. `None` is unknown, never zero.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GameStart {
 	pub credits: Option<u64>,
@@ -69,6 +70,8 @@ pub struct Profile {
 	statistics: Stated<Statistics>,
 	/// Oldest first.
 	starts: VecDeque<GameStart>,
+	/// Those of another name were dropped. This commander may have had some before.
+	starts_cleared: bool,
 	/// The latest record that may have held a fact which is missing here.
 	missed: Option<u64>,
 	omissions: Omissions,
@@ -184,6 +187,7 @@ impl Profile {
 			self.unreadable_fields.clear();
 			self.statistics = None;
 			self.starts.clear();
+			self.starts_cleared = true;
 		}
 		self.name = Some((name, source));
 	}
@@ -245,7 +249,7 @@ impl Profile {
 	/// Whether a game start may be missing between or after the known ones.
 	#[must_use]
 	pub fn may_miss_starts(&self) -> bool {
-		self.missed.is_some()
+		self.starts_cleared || self.missed.is_some()
 	}
 
 	/// Whether the name may be missing or wrong: nothing gave it, or something

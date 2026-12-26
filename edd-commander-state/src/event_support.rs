@@ -378,7 +378,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		Some(DELIVERIES),
 	),
 	open("ColonisationSystemClaim", 3, CLAIMS),
-	modeled("Commander", 1, &[Profile], &[], None),
+	modeled(
+		"Commander",
+		1,
+		&[Profile, FactionReputation, Engineers],
+		&[],
+		None,
+	),
 	open("CommitCrime", 3, CRIME).live(&[Narrated]),
 	modeled("CommunityGoal", 3, &[CommunityGoals], &[], None),
 	modeled("CommunityGoalDiscard", 3, &[CommunityGoals], &[], None),
@@ -529,7 +535,13 @@ pub const JOURNAL_EVENTS: &[JournalEvent] = &[
 		&[],
 		None,
 	),
-	modeled("LoadGame", 1, &[Profile], &[], None),
+	modeled(
+		"LoadGame",
+		1,
+		&[Profile, FactionReputation, Engineers],
+		&[],
+		None,
+	),
 	modeled("Loadout", 3, &[OwnedShips], &[LoadSize], None),
 	modeled(
 		"Location",
@@ -805,7 +817,7 @@ mod tests {
 			"ProbesUsed":1, "EfficiencyTarget":4, "BodyCount":3,
 			"Systems":["Synthetic"], "Discovered":[{"SystemName":"Synthetic","NumBodies":1}],
 			"BioData":[{"Species":"$Synthetic_Name;","Value":1,"Bonus":0}],
-			"Commander":"Synthetic", "Credits":1, "Bank_Account":{"Current_Wealth":1},
+			"Commander":"Synthetic Other", "Credits":1, "Bank_Account":{"Current_Wealth":1},
 			"CGID":9, "CurrentGoals":[], "Reward":1, "NumBodies":3,
 		});
 		payload["Engineer"] = json!("Synthetic");

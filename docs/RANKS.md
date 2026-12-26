@@ -107,9 +107,12 @@ where it is present.
   usable name or with a reputation outside -100 to +100 makes the event count in
   `omitted.invalid_events`; the other factions of that event still apply.
 - `coverage.reports_may_be_missing` says that a lost, unreadable or malformed
-  record may have held a report. It stays true until a commander reset.
-- The index keeps 20,000 factions and then drops the one reported longest ago.
-  `omitted.factions_dropped` counts them.
+  record may have held a report, or that a change of commander name dropped
+  factions. It stays true until a commander reset.
+- A `Commander` or `LoadGame` with another name, by more than its case, clears the
+  factions. So does a commander reset.
+- The index keeps 20,000 factions. When it is full, it drops the twentieth of them
+  that was reported longest ago. `omitted.factions_dropped` counts them.
 
 The index assumes one commander per journal. The read returns HTTP 503 while it
 is behind the processed records.

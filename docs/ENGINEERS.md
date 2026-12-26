@@ -14,6 +14,7 @@ processed records and needs no table, migration or particular parser version.
 | --- | --- |
 | `EngineerProgress` with `Engineers` | A full list at game start. Replaces every engineer. |
 | `EngineerProgress` with `Engineer` | Changes that engineer. |
+| `Commander`, `LoadGame` | Another name, by more than its case, removes every engineer until the game names them again. |
 | `ClearSavedGame`, `NewCommander` | Clears the index. |
 
 See the [journal reference](https://elite-journal.readthedocs.io/en/latest/Startup.html#engineerprogress).

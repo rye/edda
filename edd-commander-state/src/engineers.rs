@@ -5,7 +5,7 @@
 //! engineer when something changes. An engineer that the list leaves out has no
 //! stated progress.
 use crate::Source;
-use crate::event::starts_over;
+use crate::event::{Owner, starts_over};
 use crate::fields::label;
 use serde::Serialize;
 use serde_json::Value;
@@ -43,6 +43,7 @@ pub struct Engineer {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Engineers {
+	owner: Owner,
 	rows: BTreeMap<String, Engineer>,
 	listed: Option<Source>,
 	/// The latest record that may have held a fact which is missing here.
@@ -57,6 +58,10 @@ impl Engineers {
 			self.unreadable_line(sequence);
 			return;
 		};
+		if self.owner.changes_with(kind, event) {
+			self.rows.clear();
+			self.listed = None;
+		}
 		match kind {
 			"EngineerProgress" => {
 				let source = Source::new(kind, event, sequence);
@@ -236,5 +241,21 @@ mod tests {
 		data.apply(&json!({"event":"ClearSavedGame"}), 5);
 		assert_eq!(data, Engineers::default());
 		assert!(data.may_be_outdated());
+	}
+
+	#[test]
+	fn another_commander_has_other_engineers() {
+		let known = list(&json!([{"Engineer":"One","Progress":"Unlocked"}]));
+		for (named, kept) in [
+			(json!({"event":"Commander","Name":"Other"}), 0),
+			(json!({"event":"LoadGame","Commander":"Other"}), 0),
+			(json!({"event":"LoadGame","Commander":"SYNTHETIC"}), 1),
+		] {
+			let first = json!({"event":"Commander","Name":"Synthetic"});
+			let data = reduce(&[first, known.clone(), named.clone()]);
+			assert_eq!(data.engineers().len(), kept, "{named}");
+			assert_eq!(data.listed().is_some(), kept == 1, "{named}");
+			assert_eq!(data.may_be_outdated(), kept == 0, "{named}");
+		}
 	}
 }

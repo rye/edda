@@ -27,10 +27,11 @@ async fn cargo(
 	headers: HeaderMap,
 	RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, HttpError> {
+	reader(&files, &headers)?;
 	if query.is_some() {
 		return Err(fail(FailureKind::Invalid, "invalid_cargo_query").into());
 	}
-	read(files, &headers, "Cargo.json", cargo_view).await
+	read(files, "Cargo.json", cargo_view).await
 }
 
 async fn ship_locker(
@@ -38,25 +39,29 @@ async fn ship_locker(
 	headers: HeaderMap,
 	RawQuery(query): RawQuery,
 ) -> Result<Json<Value>, HttpError> {
+	reader(&files, &headers)?;
 	if query.is_some() {
 		return Err(fail(FailureKind::Invalid, "invalid_ship_locker_query").into());
 	}
-	read(files, &headers, "ShipLocker.json", locker_view).await
+	read(files, "ShipLocker.json", locker_view).await
 }
 
-/// `view` gets `None` when the file was never captured.
-async fn read(
-	files: Files,
-	headers: &HeaderMap,
-	name: &'static str,
-	view: fn(Option<&Value>) -> Value,
-) -> Result<Json<Value>, HttpError> {
+fn reader(files: &Files, headers: &HeaderMap) -> Result<(), HttpError> {
 	if !files.credentials.reader.authorizes(headers) {
 		return Err((
 			StatusCode::UNAUTHORIZED,
 			Json(json!({"error": "unauthorized"})),
 		));
 	}
+	Ok(())
+}
+
+/// `view` gets `None` when the file was never captured.
+async fn read(
+	files: Files,
+	name: &'static str,
+	view: fn(Option<&Value>) -> Value,
+) -> Result<Json<Value>, HttpError> {
 	let permit = Arc::clone(&files.reads)
 		.try_acquire_owned()
 		.map_err(|_busy| fail(FailureKind::Busy, "companion_reads_busy"))?;
@@ -106,6 +111,11 @@ fn identity(row: &Value) -> Option<(String, Option<&str>)> {
 	Some((symbol.to_ascii_lowercase(), row["Name_Localised"].as_str()))
 }
 
+/// The mission that an item belongs to. The game writes the largest number for none.
+fn mission(row: &Value) -> Option<u64> {
+	row["MissionID"].as_u64().filter(|id| *id != u64::MAX)
+}
+
 /// The usable rows, and how many were not. `None` without a list.
 fn rows<'a, T>(list: &'a Value, read: impl Fn(&'a Value) -> Option<T>) -> (Option<Vec<T>>, usize) {
 	let Some(list) = list.as_array() else {
@@ -129,7 +139,7 @@ fn cargo_view(stored: Option<&Value>) -> Value {
 			"category": known.and_then(|item| item.category),
 			"count": row["Count"].as_u64()?,
 			"stolen": row["Stolen"].as_u64(),
-			"mission_id": row["MissionID"].as_u64().map(|id| id.to_string()),
+			"mission_id": mission(row).map(|id| id.to_string()),
 		}))
 	});
 	json!({
@@ -160,7 +170,7 @@ fn locker_view(stored: Option<&Value>) -> Value {
 			let (rows, unreadable) = rows(&content[list], |row| {
 				let (symbol, stated) = identity(row)?;
 				Some(Held {
-					key: (symbol, row["MissionID"].as_u64()),
+					key: (symbol, mission(row)),
 					name: stated,
 					count: row["Count"].as_u64()?,
 				})
@@ -248,8 +258,8 @@ pub(crate) mod tests {
 	fn cargo_keeps_its_missions_and_names() {
 		let content = json!({"timestamp":"2026-01-01T00:00:00Z","event":"Cargo","Vessel":"SRV","Count":5,"Inventory":[
 			{"Name":"gold","Count":2,"Stolen":1},
-			{"Name":"Platinum","Name_Localised":"Stated Name","MissionID":u64::MAX,"Count":3,"Stolen":0},
-			{"Name":"newthing","Count":1},
+			{"Name":"Platinum","Name_Localised":"Stated Name","MissionID":u64::MAX - 1,"Count":3,"Stolen":0},
+			{"Name":"newthing","MissionID":u64::MAX,"Count":1},
 			{"Name":"gold","Count":-1},
 		]});
 		let view = cargo_view(Some(&stored(&content.to_string())));
@@ -263,7 +273,7 @@ pub(crate) mod tests {
 			view["items"],
 			json!([
 				{"symbol":"gold","name":"Gold","category":"Metals","count":2,"stolen":1,"mission_id":null},
-				{"symbol":"platinum","name":"Stated Name","category":"Metals","count":3,"stolen":0,"mission_id":u64::MAX.to_string()},
+				{"symbol":"platinum","name":"Stated Name","category":"Metals","count":3,"stolen":0,"mission_id":(u64::MAX - 1).to_string()},
 				{"symbol":"newthing","name":null,"category":null,"count":1,"stolen":null,"mission_id":null},
 			])
 		);
@@ -273,7 +283,7 @@ pub(crate) mod tests {
 	fn the_locker_adds_up_owners_and_never_names_them() {
 		let content = json!({"event":"ShipLocker","Items":[],"Components":[
 			{"Name":"graphene","OwnerID":0,"Count":4},
-			{"Name":"graphene","OwnerID":987_654,"Count":3},
+			{"Name":"graphene","OwnerID":987_654,"MissionID":u64::MAX,"Count":3},
 			{"Name":"graphene","OwnerID":0,"MissionID":5,"Count":1},
 		],"Consumables":[{"Name":"healthpack","Name_Localised":"Medkit","OwnerID":0,"Count":"two"}]});
 		let view = locker_view(Some(&stored(&content.to_string())));
@@ -291,5 +301,47 @@ pub(crate) mod tests {
 		);
 		assert_eq!(view["unreadable_rows"], 1);
 		assert!(!view.to_string().contains("987654"));
+	}
+
+	/// The routes themselves, without the check that a commander's router adds.
+	#[tokio::test]
+	async fn only_the_reader_gets_an_answer() {
+		use crate::{Credential, Credentials};
+		use axum::{body::Body, http::Request};
+		use tower::ServiceExt;
+
+		const COLLECTOR: &str = "synthetic-collector-audience-token";
+		const READER: &str = "synthetic-reader-audience-token";
+		const DASHBOARD: &str = "synthetic-dashboard-audience-token";
+		let root = std::env::temp_dir().join(format!("edd-holds-{}", uuid::Uuid::new_v4()));
+		let credentials = Credentials::new(COLLECTOR, READER, None, false).unwrap();
+		let files =
+			super::super::open_files(root.clone(), credentials, "synthetic".into()).unwrap();
+		let companion = super::super::Companion {
+			routes: router("/v1/commander", files.clone()),
+			files,
+		};
+		let dashboard = companion.dashboard(Credential::new(DASHBOARD));
+		for (router, prefix, own) in [
+			(&companion.routes, "/v1/commander", READER),
+			(&dashboard, "/v1/dashboard/commander", DASHBOARD),
+		] {
+			for path in ["cargo", "ship-locker", "cargo?limit=1"] {
+				for token in ["", COLLECTOR, READER, DASHBOARD] {
+					let request = Request::get(format!("{prefix}/{path}"))
+						.header("authorization", format!("Bearer {token}"))
+						.body(Body::empty())
+						.unwrap();
+					let status = router.clone().oneshot(request).await.unwrap().status();
+					let expected = match (token == own, path.contains('?')) {
+						(false, _) => StatusCode::UNAUTHORIZED,
+						(true, true) => StatusCode::BAD_REQUEST,
+						(true, false) => StatusCode::OK,
+					};
+					assert_eq!(status, expected, "{prefix}/{path} {token}");
+				}
+			}
+		}
+		let _ = std::fs::remove_dir_all(root);
 	}
 }

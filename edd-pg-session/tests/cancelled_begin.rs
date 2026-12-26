@@ -23,15 +23,25 @@ async fn a_cancelled_begin_leaves_no_transaction_open() -> Result<()> {
 	let backend: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
 		.fetch_one(&mut *connection)
 		.await?;
-	{
+	// Now and then the server answers within the one poll. Nothing was cancelled
+	// then, so that transaction is rolled back and the next BEGIN gets a try.
+	let mut cancelled = false;
+	for _ in 0..50 {
 		let mut begin = pin!(connection.begin());
 		// One poll sends BEGIN and then waits for the answer.
 		let mut context = task::Context::from_waker(task::Waker::noop());
-		ensure!(
-			matches!(begin.as_mut().poll(&mut context), Poll::Pending),
-			"BEGIN finished before it could be cancelled"
-		);
+		match begin.as_mut().poll(&mut context) {
+			Poll::Pending => {
+				cancelled = true;
+				break;
+			}
+			Poll::Ready(transaction) => transaction?.rollback().await?,
+		}
 	}
+	ensure!(
+		cancelled,
+		"BEGIN always finished before it could be cancelled"
+	);
 	drop(connection);
 
 	let mut connection = pool.acquire().await?;

@@ -6,7 +6,7 @@ use serde_json::{Map, Number, Value};
 
 /// A refusal can hold only `allowed` and `reason`, so the other fields are optional.
 /// `details` keeps every key that Rust does not read, so a printed receipt is complete.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceAdmission {
 	pub allowed: bool,
 	pub reason: String,

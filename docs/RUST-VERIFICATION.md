@@ -34,9 +34,19 @@ cargo fmt --all -- --check
 python3 scripts/verify.py fast
 ```
 
-All workspace packages inherit Clippy's pedantic lints, and the fast lane
-treats those warnings as errors. `clippy::cognitive_complexity` is not part of
-the gate. To list the functions above its threshold, run:
+All workspace packages inherit Clippy's pedantic lints and the lints that
+[`Cargo.toml`](../Cargo.toml) names, and the fast lane treats those warnings as
+errors. Two of them need a choice:
+
+- Every public type needs `Debug`. Derive it for plain values. For a type that
+  holds a connection, a credential, a message payload or journal data, write it by hand,
+  show only the fields that are safe in a log, and end with
+  `finish_non_exhaustive`.
+- An exception to a lint uses `#[expect(..., reason = "...")]`, which reports when
+  it is no longer needed. Test modules that several tests share use
+  `#![allow(..., reason = "...")]`, because each test needs a different part.
+
+`clippy::cognitive_complexity` is not part of the gate. To list the functions above its threshold, run:
 
 ```sh
 cargo clippy --workspace --all-targets --locked -- -W clippy::cognitive_complexity

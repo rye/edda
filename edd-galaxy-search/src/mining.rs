@@ -258,7 +258,10 @@ pub enum FarmingOrder {
 }
 
 impl FarmingOrder {
-	#[allow(clippy::trivially_copy_pass_by_ref)]
+	#[expect(
+		clippy::trivially_copy_pass_by_ref,
+		reason = "`skip_serializing_if` passes the field by reference"
+	)]
 	fn is_rank(&self) -> bool {
 		*self == Self::Rank
 	}

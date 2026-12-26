@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn dashboard_database_options_keep_local_defaults_and_encode_remote_parts() -> anyhow::Result<()> {
+fn dashboard_database_options_keep_local_defaults_and_encode_remote_parts() -> Result<()> {
 	let mut chosen = Options {
 		database: Some("galaxy warehouse".into()),
 		maintenance_user: Some("dash@fixture".into()),

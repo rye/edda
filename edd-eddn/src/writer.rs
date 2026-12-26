@@ -221,6 +221,12 @@ impl Writer {
 /// cannot be written without delaying capture is skipped.
 pub struct Quarantine(Connections);
 
+impl std::fmt::Debug for Quarantine {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Quarantine").finish_non_exhaustive()
+	}
+}
+
 impl Quarantine {
 	const PATIENCE: Duration = Duration::from_secs(2);
 

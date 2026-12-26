@@ -30,6 +30,15 @@ pub struct ManifestDocument {
 	value: Value,
 	sha256: String,
 }
+
+impl std::fmt::Debug for ManifestDocument {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("ManifestDocument")
+			.field("sha256", &self.sha256)
+			.finish_non_exhaustive()
+	}
+}
+
 impl ManifestDocument {
 	#[must_use]
 	pub fn bytes(&self) -> &[u8] {
@@ -112,6 +121,18 @@ pub struct JsonlReader<R, F = fn() -> Result<()>> {
 	eof: bool,
 	failed: bool,
 }
+
+impl<R, F> std::fmt::Debug for JsonlReader<R, F> {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("JsonlReader")
+			.field("bytes", &self.bytes)
+			.field("eof", &self.eof)
+			.field("failed", &self.failed)
+			.finish_non_exhaustive()
+	}
+}
+
+#[derive(Debug)]
 pub struct StreamDigest {
 	pub bytes: u64,
 	pub sha256: String,

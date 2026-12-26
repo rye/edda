@@ -94,12 +94,14 @@ pub struct LocalTools {
 	pub socket_dir: PathBuf,
 	pub same_host_untunneled_unix_socket: bool,
 }
+#[derive(Debug)]
 pub struct BackupOptions {
 	pub local: LocalTools,
 	pub archive_dir: PathBuf,
 	pub output_dir: PathBuf,
 	pub limits: BackupLimits,
 }
+#[derive(Debug)]
 pub struct RestoreOptions {
 	pub local: LocalTools,
 	pub bundle_dir: PathBuf,

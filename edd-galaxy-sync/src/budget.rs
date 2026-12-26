@@ -626,8 +626,8 @@ pub(crate) mod tests {
 			etag: "\"pin\"".into(),
 			encoding: "gzip".into(),
 			kind: "full".into(),
-			coverage_start: chrono::DateTime::UNIX_EPOCH,
-			coverage_end: chrono::DateTime::UNIX_EPOCH,
+			coverage_start: DateTime::UNIX_EPOCH,
+			coverage_end: DateTime::UNIX_EPOCH,
 		}
 	}
 	#[test]

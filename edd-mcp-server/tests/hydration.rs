@@ -1,7 +1,6 @@
 //! Isolated real MCP -> independent HTTP -> restricted SQL admission proof.
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;
-#[allow(dead_code)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod fixture;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]

@@ -245,7 +245,7 @@ async fn run(fault: Fault) -> Result<()> {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }).await??;
-		let log_file = std::fs::File::open(cluster.root().join("postgres.log"))?;
+		let log_file = fs::File::open(cluster.root().join("postgres.log"))?;
 		ensure!(
 			log_file.metadata()?.len() <= 1_048_576,
 			"owned PostgreSQL log exceeds proof bound"

@@ -26,7 +26,7 @@ fn is_default(ceiling: &Option<u64>) -> bool {
 	*ceiling == default_ceiling()
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorageLimit {
 	#[serde(default = "default_ceiling", skip_serializing_if = "is_default")]
 	pub ceiling_bytes: Option<u64>,
@@ -99,7 +99,7 @@ impl StorageLimit {
 	}
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiskFloor {
 	pub database_volume: PathBuf,
 	pub reserve_bytes: u64,

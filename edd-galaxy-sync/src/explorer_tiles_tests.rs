@@ -1274,10 +1274,7 @@ fn streaming_height_build_deduplicates_before_truncation_and_estimates_space() -
 	{
 		assert!(number("projected_scratch_bytes") >= (scratch + raw) as f64);
 		assert!((number("projected_payload_bytes") - bytes as f64).abs() < 1.);
-		assert!(
-			number("projected_peak_memory_bytes")
-				> std::mem::size_of_val(retained.as_slice()) as f64
-		);
+		assert!(number("projected_peak_memory_bytes") > size_of_val(retained.as_slice()) as f64);
 	}
 	assert!(number("projected_database_growth_bytes") > number("projected_payload_bytes"));
 	assert!(number("projected_overlap_bytes") >= number("projected_database_growth_bytes") + 1000.);

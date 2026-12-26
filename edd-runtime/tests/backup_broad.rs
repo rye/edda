@@ -1,6 +1,5 @@
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache;
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
@@ -88,7 +87,10 @@ async fn run(mut command: Command, success: bool) -> Result<Output> {
 	);
 	Ok(output)
 }
-#[allow(clippy::too_many_arguments)]
+#[expect(
+	clippy::too_many_arguments,
+	reason = "one argument for each part of the scan command"
+)]
 async fn scan(
 	pg: &IsolatedPostgres,
 	db: &IsolatedDatabase,

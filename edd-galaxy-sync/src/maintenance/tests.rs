@@ -48,7 +48,7 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	let directory = tempfile::tempdir()?;
 	let root = directory.path();
 	crate::init(root)?;
-	crate::scope::configure_scope(root)?;
+	scope::configure_scope(root)?;
 	for (kind, at) in [
 		("capture_receipt", "2024-05-01T02:00:00Z"),
 		("capture_stop", "2024-05-01T03:00:00Z"),
@@ -80,7 +80,7 @@ async fn a_signal_and_a_lost_lease_end_a_pass() -> Result<()> {
 	assert_eq!(report["pending_days"][0]["day"], "2024-05-01");
 	assert_eq!(report["probed_archives"], 0);
 
-	let lost = std::future::ready(Err(std::io::Error::other(crate::database::Lost)));
+	let lost = std::future::ready(Err(std::io::Error::other(Lost)));
 	let (_, result, signal) = pass(lost).await;
 	assert!(result.is_err());
 	assert!(signal.unwrap().unwrap_err().to_string().contains("lease"));
@@ -329,7 +329,7 @@ mod postgres {
 			fence: Some(fence.clone()),
 			..guard.clone()
 		};
-		let mut status_db = crate::database::connect(Some(&url)).await?;
+		let mut status_db = database::connect(Some(&url)).await?;
 		let (stop, mut stopping) = tokio::sync::watch::channel(false);
 		let mut stopped = stop.subscribe();
 		let running = run_with_messages(

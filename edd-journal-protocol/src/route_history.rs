@@ -14,11 +14,28 @@ pub struct RouteSnapshotHistory {
 	pub observations: Vec<RouteSnapshotObservation>,
 }
 
+impl std::fmt::Debug for RouteSnapshotHistory {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("RouteSnapshotHistory")
+			.field("truncated", &self.truncated)
+			.field("observations", &self.observations.len())
+			.finish_non_exhaustive()
+	}
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RouteSnapshotObservation {
 	pub snapshot: CompanionSnapshot,
 	pub received_at_unix: u64,
+}
+
+impl std::fmt::Debug for RouteSnapshotObservation {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("RouteSnapshotObservation")
+			.field("received_at_unix", &self.received_at_unix)
+			.finish_non_exhaustive()
+	}
 }
 
 impl RouteSnapshotHistory {

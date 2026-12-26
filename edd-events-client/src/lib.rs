@@ -254,7 +254,7 @@ async fn connection(
 	let mut ready = false;
 	let mut status = tokio::time::interval(Duration::from_secs(30));
 	status.tick().await;
-	let mut last_chunk = std::time::Instant::now();
+	let mut last_chunk = Instant::now();
 	let mut last_status_count = session.received_count;
 	loop {
 		let chunk = tokio::select! {
@@ -271,7 +271,7 @@ async fn connection(
 		let Some(chunk) = chunk else {
 			bail!("event stream disconnected");
 		};
-		last_chunk = std::time::Instant::now();
+		last_chunk = Instant::now();
 		ensure!(
 			chunk.len() <= edd_events::MAX_FRAME_BYTES * 2,
 			"event stream chunk exceeds limit"

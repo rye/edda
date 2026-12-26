@@ -451,7 +451,7 @@ async fn a_dump_is_compared_with_what_messages_left() -> Result<()> {
 	assert!(found.processing > Duration::ZERO);
 	assert_eq!(found.records.merged, 4);
 	let now = Utc::now();
-	let report = super::report(fixture.root(), now)?.context("no report")?;
+	let report = report(fixture.root(), now)?.context("no report")?;
 	let generation = &report["spansh_contributions"]["generations"][0];
 	assert_eq!(generation["measurement"], "complete");
 	assert_eq!(generation["added"], json!(expected));

@@ -90,6 +90,12 @@ struct State {
 #[derive(Clone)]
 pub struct Hub(Arc<Mutex<State>>);
 
+impl std::fmt::Debug for Hub {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Hub").finish_non_exhaustive()
+	}
+}
+
 fn fits(message: &StreamMessage) -> bool {
 	serde_json::to_vec(message).is_ok_and(|v| v.len() <= MAX_FRAME_BYTES - 1024)
 }
@@ -297,6 +303,15 @@ pub struct Subscription {
 	snapshots: watch::Receiver<Option<StateSnapshot>>,
 	dropped: Arc<AtomicU64>,
 }
+
+impl std::fmt::Debug for Subscription {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Subscription")
+			.field("dropped", &self.dropped)
+			.finish_non_exhaustive()
+	}
+}
+
 impl Subscription {
 	pub async fn recv(&mut self) -> Option<StreamMessage> {
 		if let Some(ready) = self.ready.take() {

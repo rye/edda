@@ -50,7 +50,7 @@ pub(crate) struct Detail {
 	pub half_extent_ly: f64,
 }
 impl Detail {
-	#[allow(
+	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,
 		reason = "the validated extent and ceiling bound the grid dimension"
@@ -81,7 +81,7 @@ pub(crate) fn detail(configured: Option<Detail>) -> Result<Option<GridSpec>> {
 	configured.map(Detail::grid).transpose()
 }
 
-#[allow(
+#[expect(
 	clippy::cast_possible_truncation,
 	clippy::cast_sign_loss,
 	reason = "the grid index is rounded down and clamped before conversion"

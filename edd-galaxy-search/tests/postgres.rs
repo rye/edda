@@ -647,7 +647,7 @@ async fn markets_pair_and_rank() -> Result<()> {
 	};
 	let farms = find_material_farms(db, &farming, &near(100.0), DEFAULT_TIME).await?;
 	assert_eq!(names(&farms.candidates.rows), ["Beta 1", "Alpha 1"]);
-	assert_eq!(farms.documented_farms, Vec::<serde_json::Value>::new());
+	assert_eq!(farms.documented_farms, Vec::<Value>::new());
 	for row in &farms.candidates.rows {
 		assert_eq!(row["farming"]["evidence"], "catalog_candidate");
 		assert!(row["farming"]["pool_share_percent"].is_null());

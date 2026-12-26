@@ -1,10 +1,8 @@
 //! Controlled worker waits, not a source-throughput benchmark or fake clock.
 use super::*;
 #[path = "../../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache_fixture;
 #[path = "../../../edd-ingestion/tests/common/resources.rs"]
-#[allow(dead_code)]
 mod resources;
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
 use std::{

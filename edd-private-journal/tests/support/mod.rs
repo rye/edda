@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 //! Synthetic private archives and owned-child helpers shared by Rust proofs.
 use anyhow::{Context, Result, ensure};
 use edd_journal_protocol::{JournalRecord, event_id};

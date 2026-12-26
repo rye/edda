@@ -57,7 +57,7 @@ pub(crate) async fn budgeted_capture(
 	url: Option<&str>,
 	interval: Duration,
 	patience: Duration,
-	reader: impl std::future::Future<Output = Result<()>>,
+	reader: impl Future<Output = Result<()>>,
 ) -> Result<()> {
 	const READING: &str = "reading the combined budget";
 	let mut outage =

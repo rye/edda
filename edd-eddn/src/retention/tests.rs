@@ -194,7 +194,7 @@ fn a_capture_stopped_at_its_quota_gets_space_again() -> Result<()> {
 	// Capture keeps retrying and reporting, but commits nothing that would
 	// restart the checkpointed WAL.
 	let mut retention = spool.retention(10_000);
-	crate::writer::Writer::open(spool.root())?.checkpoint()?;
+	Writer::open(spool.root())?.checkpoint()?;
 	fs::write(spool.root().join("listener.json"), b"{}")?;
 	assert_eq!(settle(&mut retention), 6);
 	assert_eq!(spool.queue.push_batch(&next)?, 11);
@@ -396,7 +396,7 @@ fn messages_survive_a_failed_pass_and_go_in_the_next() -> Result<()> {
 		spool.add(100, 2 * DAY, Some(Classification::Applied));
 	}
 	let execute = |file: &str, sql: &str| -> Result<()> {
-		Ok(rusqlite::Connection::open(spool.root().join(file))?.execute_batch(sql)?)
+		Ok(Connection::open(spool.root().join(file))?.execute_batch(sql)?)
 	};
 	let mut retention = spool.retention(1_000_000);
 	// The second batch fails: the first 32 messages are already gone.
@@ -524,7 +524,7 @@ fn the_smaller_quota_applies_and_a_stopped_capture_is_reported() -> Result<()> {
 	assert!(retention.warned_capture.is_some());
 	// A listener that reports its quota settles the question.
 	fs::write(&status, br#"{"queue_bytes":100000}"#)?;
-	crate::writer::Writer::open(spool.root())?.checkpoint()?;
+	Writer::open(spool.root())?.checkpoint()?;
 	spool.add(1_000, 2 * HOUR, Some(Classification::Applied));
 	assert_eq!(settle(&mut retention), 21);
 	assert_eq!(retention.quota, Some(100_000));

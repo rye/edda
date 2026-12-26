@@ -382,7 +382,7 @@ async fn router_enforces_collector_reader_and_interest_audiences() {
 	let bytes = axum::body::to_bytes(response.into_body(), 4096)
 		.await
 		.unwrap();
-	let scan: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+	let scan: Value = serde_json::from_slice(&bytes).unwrap();
 	assert_eq!(scan["coverage"]["processed_through"], "1");
 	assert_eq!(
 		scan["bodies"][0]["status"],
@@ -646,10 +646,7 @@ fn coarse_interest_sql_distinguishes_unlocated_unavailable_and_invalid() {
 	assert_eq!(interest.source_revision, 0);
 	let missing = interest_from_row(None, &commander).unwrap_err();
 	assert_eq!(missing.code, "commander_interest_unavailable");
-	assert!(matches!(
-		missing.kind,
-		crate::failure::FailureKind::Unavailable
-	));
+	assert!(matches!(missing.kind, failure::FailureKind::Unavailable));
 	for invalid in [
 		InterestRow {
 			received_at_unix: Some("0".into()),
@@ -666,10 +663,7 @@ fn coarse_interest_sql_distinguishes_unlocated_unavailable_and_invalid() {
 	] {
 		let invalid = interest_from_row(Some(invalid), &commander).unwrap_err();
 		assert_eq!(invalid.code, "commander_interest_invalid");
-		assert!(matches!(
-			invalid.kind,
-			crate::failure::FailureKind::Unavailable
-		));
+		assert!(matches!(invalid.kind, failure::FailureKind::Unavailable));
 	}
 }
 
@@ -753,11 +747,8 @@ async fn body_context_is_authenticated_and_rebuilt_from_durable_archive() {
 
 #[test]
 fn event_type_filters_are_bounded_and_literal() {
-	assert_eq!(event_filter(None).unwrap(), [] as [std::string::String; 0]);
-	assert_eq!(
-		event_filter(Some("")).unwrap(),
-		[] as [std::string::String; 0]
-	);
+	assert_eq!(event_filter(None).unwrap(), [] as [String; 0]);
+	assert_eq!(event_filter(Some("")).unwrap(), [] as [String; 0]);
 	assert_eq!(
 		event_filter(Some("Bounty,CommitCrime,Bounty")).unwrap(),
 		vec!["Bounty", "CommitCrime"]
@@ -880,7 +871,7 @@ async fn shutdown_closes_an_idle_sse_subscription_without_a_hub_event() {
 	let mut subscription = hub.subscribe(Vec::new(), 1).unwrap();
 	subscription.recv().await; // drain Ready; the feed now has nothing to send
 	let (sender, mut shutdown) = tokio::sync::watch::channel(false);
-	let mut subscription = crate::footfall::Stream::new(subscription, None);
+	let mut subscription = footfall::Stream::new(subscription, None);
 	let waiting =
 		tokio::spawn(async move { receive_event(&mut subscription, &mut shutdown).await });
 	tokio::task::yield_now().await;
@@ -1444,7 +1435,7 @@ fn pending_conflicts_and_batch_retries_commit_only_new_records() {
 	assert_eq!(receipt.rejected[0].reason, "sequence_conflict");
 	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
 	let receipt = store.ingest(request).unwrap();
-	assert_eq!(receipt.accepted, [] as [std::string::String; 0]);
+	assert_eq!(receipt.accepted, [] as [String; 0]);
 	assert_eq!(receipt.duplicates.len(), 3);
 	assert_eq!(fs::read_dir(temp.0.join("batches")).unwrap().count(), 1);
 	assert_eq!(store.projection.processed_through, 2);
@@ -1567,7 +1558,7 @@ fn expanded_parser_replays_raw_history_with_versioned_dispositions_and_no_double
 		.unwrap()
 		.lines()
 	{
-		let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
+		let disposition: Value = serde_json::from_str(line).unwrap();
 		assert_eq!(disposition["parser_version"], 3);
 	}
 	drop(recovered);
@@ -1605,7 +1596,7 @@ fn material_neutral_parser_replays_data_sales_without_invalidating_inventory() {
 		.unwrap()
 		.lines()
 	{
-		let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
+		let disposition: Value = serde_json::from_str(line).unwrap();
 		assert_eq!(disposition["parser_version"], 4);
 	}
 	let expanded = Store::open_with_parser(temp.0.clone(), "collector".into(), 3).unwrap();
@@ -1664,7 +1655,7 @@ fn material_spend_parser_replays_engineer_spending_and_keeps_inventory_complete(
 		.unwrap()
 		.lines()
 	{
-		let disposition: serde_json::Value = serde_json::from_str(line).unwrap();
+		let disposition: Value = serde_json::from_str(line).unwrap();
 		assert_eq!(disposition["parser_version"], 5);
 	}
 	// The same archive replays under parser 4 with its earlier meaning.
@@ -1730,7 +1721,7 @@ async fn galaxy_routes_check_authorization_and_bodies_first() {
 	use tower::ServiceExt;
 	let temp = Temp::new();
 	let app = query_test_app(&temp);
-	let router = crate::galaxy::router(app, None, None).unwrap();
+	let router = galaxy::router(app, None, None).unwrap();
 	let gold = r#"{"center":[0,0,0],"filter":{"commodity":"gold"}}"#;
 	let reader = Some("synthetic-reader-audience-token");
 	for (token, payload, status, code) in [
@@ -1776,7 +1767,7 @@ async fn galaxy_routes_check_authorization_and_bodies_first() {
 		>())
 	};
 	let response = tokio::time::timeout(
-		std::time::Duration::from_secs(1),
+		Duration::from_secs(1),
 		router.clone().oneshot(
 			Request::post("/v1/galaxy/search/markets")
 				.body(pending_body())
@@ -1804,8 +1795,8 @@ async fn galaxy_routes_check_authorization_and_bodies_first() {
 	let mut first = Box::pin(router.clone().oneshot(authorized(pending_body())));
 	let mut second = Box::pin(router.clone().oneshot(authorized(pending_body())));
 	std::future::poll_fn(|cx| {
-		assert!(std::future::Future::poll(first.as_mut(), cx).is_pending());
-		assert!(std::future::Future::poll(second.as_mut(), cx).is_pending());
+		assert!(Future::poll(first.as_mut(), cx).is_pending());
+		assert!(Future::poll(second.as_mut(), cx).is_pending());
 		std::task::Poll::Ready(())
 	})
 	.await;
@@ -1816,7 +1807,7 @@ async fn galaxy_routes_check_authorization_and_bodies_first() {
 		.unwrap();
 	assert_eq!(response.status(), 429);
 	drop(second);
-	let response = tokio::time::timeout(std::time::Duration::from_secs(6), first)
+	let response = tokio::time::timeout(Duration::from_secs(6), first)
 		.await
 		.expect("incomplete body lacked a deadline")
 		.unwrap();
@@ -1917,7 +1908,7 @@ async fn read_missions(router: &axum::Router, query: &str) -> (StatusCode, Value
 	if status == StatusCode::OK {
 		// The only value that differs between two identical reads.
 		let as_of = body["missions"].as_object_mut().unwrap().remove("as_of");
-		assert!(super::event_unix(as_of.unwrap().as_str()).unwrap() > 1_700_000_000);
+		assert!(event_unix(as_of.unwrap().as_str()).unwrap() > 1_700_000_000);
 	}
 	(status, body)
 }
@@ -2511,7 +2502,7 @@ async fn construction_haul_reader_route_uses_captured_stock_without_changing_rep
 		shutdown,
 	};
 	let router =
-		router(app.clone()).merge(crate::companion::router(temp.0.join("companion"), app).unwrap());
+		router(app.clone()).merge(companion::router(temp.0.join("companion"), app).unwrap());
 	let get = |suffix: &str, token: &str| {
 		Request::get(format!("{HAUL}{suffix}"))
 			.header("authorization", format!("Bearer {token}"))
@@ -2540,7 +2531,7 @@ async fn construction_haul_reader_route_uses_captured_stock_without_changing_rep
 		assert_eq!(response.headers()["cache-control"], "no-store");
 	}
 
-	let timestamp: chrono::DateTime<chrono::Utc> = std::time::SystemTime::now().into();
+	let timestamp: chrono::DateTime<chrono::Utc> = SystemTime::now().into();
 	let content = json!({
 		"MarketID":u64::MAX, "StationName":"Supply", "StarSystem":"Synthetic",
 		"timestamp":timestamp.to_rfc3339(),
@@ -2663,9 +2654,9 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 	let database = pg.create_database().await?;
 	directory_galaxy(&database).await?;
 	let galaxy = sqlx::PgPool::connect_lazy_with(database.options().username("directory_reader"));
-	let galaxy = crate::database::GalaxyReader::from(galaxy);
+	let galaxy = database::GalaxyReader::from(galaxy);
 	let temp = Temp::new();
-	let router = crate::galaxy::directory_router(query_test_app(&temp), Some(galaxy.clone()));
+	let router = galaxy::directory_router(query_test_app(&temp), Some(galaxy.clone()));
 	for (path, status, count) in [
 		("/v1/galaxy/systems?q=fIXTure&limit=3", 200, Some(3)),
 		("/v1/galaxy/systems?q=Fixture&limit=1000", 200, Some(50)),
@@ -2739,16 +2730,16 @@ async fn galaxy_directory_routes() -> anyhow::Result<()> {
 /// Trusted-device dashboards reach the directory like their other feeds.
 async fn galaxy_directory_trusted_access(
 	temp: &Temp,
-	galaxy: crate::database::GalaxyReader,
+	galaxy: database::GalaxyReader,
 ) -> anyhow::Result<()> {
 	use axum::{body::Body, http::Request};
 	use tower::ServiceExt;
 
-	let trusted = crate::dashboard::router_with_options(
+	let trusted = dashboard::router_with_options(
 		query_test_app(temp),
 		None,
 		Some(galaxy),
-		&crate::dashboard::Options {
+		&dashboard::Options {
 			trusted_devices: true,
 			..Default::default()
 		},
@@ -2813,7 +2804,7 @@ async fn plotted_routes_follow_the_processed_archive_and_survive_restart() {
 			shutdown: shutdown.clone(),
 		};
 		(
-			crate::companion::router(temp.0.join("companion"), app).unwrap(),
+			companion::router(temp.0.join("companion"), app).unwrap(),
 			store,
 		)
 	};

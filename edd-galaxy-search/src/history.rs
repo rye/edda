@@ -14,7 +14,7 @@ use sqlx::{PgConnection, QueryBuilder};
 use std::time::Duration;
 
 /// Whose history. Name either a system or a station.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct HistorySearch {

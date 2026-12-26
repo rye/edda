@@ -1,7 +1,6 @@
 //! Actual format3 recovery with pruned derived payloads and retained lineage.
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;

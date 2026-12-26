@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 use crate::eddington;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::IsolatedPostgres;

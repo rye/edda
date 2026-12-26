@@ -549,8 +549,8 @@ where
 		}
 	}
 }
-#[allow(clippy::too_many_arguments)]
 #[expect(
+	clippy::too_many_arguments,
 	clippy::too_many_lines,
 	reason = "The ordered rebind must preserve the authority and on-disk recovery fences at each stage"
 )]

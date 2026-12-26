@@ -191,7 +191,7 @@ impl Loss {
 	}
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LossRow {
 	#[serde(flatten)]
 	pub death: Death,
@@ -200,7 +200,7 @@ pub struct LossRow {
 }
 
 /// A lost system or organism, with the death that lost it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Lost<T> {
 	pub lost: Evidence,
 	#[serde(flatten)]

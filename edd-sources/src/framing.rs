@@ -10,6 +10,7 @@ pub struct QuarantineLimits {
 	pub max_records: u32,
 	pub max_diagnostic_bytes: u64,
 }
+#[derive(Debug)]
 pub enum SourceRecord {
 	Accepted(SystemObservation),
 	Quarantined(SourceFailure),

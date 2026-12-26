@@ -1,6 +1,5 @@
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache_fixture;
 #[path = "commander_parser_upgrade_support/review.rs"]
 mod independent_review;

@@ -56,7 +56,7 @@ impl Trader {
 }
 
 /// A module for sale. What is left out may be anything.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct ModuleFilter {
@@ -168,7 +168,7 @@ pub async fn find_stations(
 }
 
 // Verified stations are then read by ID, whatever the radius.
-#[allow(clippy::cast_possible_wrap, reason = "both are small constants")]
+#[expect(clippy::cast_possible_wrap, reason = "both are small constants")]
 const _: () = assert!(MAX_BROKER_STATIONS as i64 <= FEW);
 
 /// How old the newest report of a broker may be.

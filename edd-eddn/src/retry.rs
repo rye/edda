@@ -272,6 +272,17 @@ pub struct Outage {
 	last_attempts: Option<LastAttempts>,
 }
 
+impl std::fmt::Debug for Outage {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Outage")
+			.field("name", &self.name)
+			.field("attempts", &self.attempts)
+			.field("retries", &self.retries)
+			.field("since", &self.since)
+			.finish_non_exhaustive()
+	}
+}
+
 /// What is left to do once the executable is gone.
 struct LastAttempts {
 	since: Instant,
@@ -524,6 +535,12 @@ pub enum Step {
 #[doc(hidden)]
 #[derive(Clone, Default)]
 pub struct Gate(Option<std::sync::Arc<Check>>);
+
+impl std::fmt::Debug for Gate {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Gate").finish_non_exhaustive()
+	}
+}
 
 type Check = dyn Fn(Step) -> std::io::Result<()> + Send + Sync;
 

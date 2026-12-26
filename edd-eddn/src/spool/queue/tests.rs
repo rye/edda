@@ -69,10 +69,9 @@ fn batch(numbers: std::ops::RangeInclusive<u64>) -> Result<Vec<Record>> {
 /// A queue whose commit took effect but reported an error.
 fn doubtful(root: &Path, records: &[Record]) -> Result<Queue> {
 	initialize(root)?;
-	let failed = std::sync::atomic::AtomicBool::new(false);
+	let failed = AtomicBool::new(false);
 	let gate = Gate::new(move |step| {
-		let first =
-			step == Step::Committed && !failed.swap(true, std::sync::atomic::Ordering::Relaxed);
+		let first = step == Step::Committed && !failed.swap(true, Relaxed);
 		if first {
 			return Err(std::io::ErrorKind::TimedOut.into());
 		}
@@ -81,7 +80,7 @@ fn doubtful(root: &Path, records: &[Record]) -> Result<Queue> {
 	let mut queue =
 		Queue::open(root, 1_000_000, 0)?.with_faults(gate, Duration::from_millis(50))?;
 	let error = queue.push_batch(records).unwrap_err();
-	assert!(crate::retry::is_transient(&error), "{error:#}");
+	assert!(retry::is_transient(&error), "{error:#}");
 	Ok(queue)
 }
 
@@ -126,7 +125,7 @@ fn a_commit_of_unknown_result_is_settled_before_the_next_write() -> Result<()> {
 		db.execute(change, [])?;
 		let error = queue.push_batch(&records).unwrap_err();
 		assert!(format!("{error:#}").contains("queue changed"), "{error:#}");
-		assert!(!crate::retry::is_transient(&error));
+		assert!(!retry::is_transient(&error));
 	}
 	Ok(())
 }

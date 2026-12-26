@@ -352,6 +352,13 @@ pub struct OnlineArchive {
 	profile: CommanderProfile,
 	authority: ApiAuthority,
 }
+
+impl std::fmt::Debug for OnlineArchive {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("OnlineArchive").finish_non_exhaustive()
+	}
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiptStage {
 	Prepared,
@@ -367,6 +374,16 @@ pub struct TickOutput {
 	pub records: Vec<StoredRecord>,
 	pub processed_through: u64,
 }
+
+impl std::fmt::Debug for TickOutput {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("TickOutput")
+			.field("records", &self.records.len())
+			.field("processed_through", &self.processed_through)
+			.finish_non_exhaustive()
+	}
+}
+
 impl OnlineArchive {
 	/// # Errors
 	///

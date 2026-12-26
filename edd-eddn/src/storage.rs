@@ -273,23 +273,11 @@ mod retention_tests {
 		let d = tempfile::tempdir()?;
 		let p = d.path().join("row");
 		let f = File::create(&p)?;
-		let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100_000);
+		let stamp = std::time::UNIX_EPOCH + Duration::from_secs(100_000);
 		f.set_modified(stamp)?;
-		assert!(!old_enough(
-			&p,
-			86400,
-			stamp + std::time::Duration::from_secs(86399)
-		)?);
-		assert!(old_enough(
-			&p,
-			86400,
-			stamp + std::time::Duration::from_hours(24)
-		)?);
-		assert!(!old_enough(
-			&p,
-			86400,
-			stamp - std::time::Duration::from_secs(1)
-		)?);
+		assert!(!old_enough(&p, 86400, stamp + Duration::from_secs(86399))?);
+		assert!(old_enough(&p, 86400, stamp + Duration::from_hours(24))?);
+		assert!(!old_enough(&p, 86400, stamp - Duration::from_secs(1))?);
 		assert!(old_enough(&d.path().join("missing"), 86400, stamp).is_err());
 		Ok(())
 	}

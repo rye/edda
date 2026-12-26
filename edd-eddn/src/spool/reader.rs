@@ -17,7 +17,16 @@ pub enum Reader {
 	Legacy(PathBuf),
 }
 
-#[derive(Serialize)]
+impl std::fmt::Debug for Reader {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Sqlite(_) => f.write_str("Sqlite"),
+			Self::Legacy(root) => f.debug_tuple("Legacy").field(root).finish(),
+		}
+	}
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "format")]
 pub enum QueueSummary {
 	#[serde(rename = "sqlite-wal-v2")]
@@ -363,6 +372,7 @@ impl Reader {
 	}
 }
 
+#[derive(Debug)]
 pub struct SpoolUsage {
 	/// Payload bytes, which the capture quota limits.
 	pub bytes: u64,

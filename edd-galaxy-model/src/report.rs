@@ -233,8 +233,7 @@ pub enum BodyName {
 
 impl BodyName {
 	/// Splits a reported name.
-	#[must_use]
-	pub fn new(system: &str, body: &str) -> Self {
+	pub(crate) fn new(system: &str, body: &str) -> Self {
 		match body.strip_prefix(system) {
 			Some("") => Self::Designation("".into()),
 			Some(rest) if rest.starts_with(' ') => Self::Designation(rest[1..].into()),
@@ -397,7 +396,7 @@ pub const MATERIALS: [&str; 25] = [
 /// A ring of a body or a belt of a star.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ring {
-	/// See [`ring_ordinal`].
+	/// 1 for `A Ring`, 2 for `B Ring`, 101 for `A Belt`. See [`FIRST_BELT`].
 	pub ordinal: i16,
 	/// The name, unless the ordinal and the body's name give it.
 	pub name: Option<Box<str>>,
@@ -416,8 +415,7 @@ pub const FIRST_BELT: i16 = 101;
 
 /// The place of a ring: 1 for `A Ring`, 2 for `B Ring`, 101 for `A Belt`. The
 /// flag tells whether the body's name and the ordinal give the name back.
-#[must_use]
-pub fn ring_ordinal(body: &str, ring: &str) -> Option<(i16, bool)> {
+pub(crate) fn ring_ordinal(body: &str, ring: &str) -> Option<(i16, bool)> {
 	let (rest, kind) = ring.rsplit_once(' ')?;
 	let first = match kind {
 		"Ring" => 1,

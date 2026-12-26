@@ -526,7 +526,7 @@ impl Ledger {
 			.collect::<rusqlite::Result<_>>()?)
 	}
 
-	/// Totals over at most [`MAX_KINDS`] counter rows; never counts messages.
+	/// Totals over at most `MAX_KINDS` counter rows; never counts messages.
 	///
 	/// # Errors
 	/// Returns an error if the ledger cannot be read.

@@ -1,5 +1,5 @@
 use super::{
-	CaptureLock, Queue, QueueSummary, Reader, connection, exists, initialize, name_refusal,
+	CaptureLock, Limits, Queue, QueueSummary, Reader, connection, exists, initialize, name_refusal,
 };
 use crate::{retry::Refused, storage};
 use anyhow::{Context, Result, ensure};
@@ -11,7 +11,7 @@ use std::{fs, path::Path};
 fn committed_rows_are_visible_and_files_do_not_grow_per_message() -> Result<()> {
 	let d = tempfile::tempdir()?;
 	initialize(d.path())?;
-	let mut capture = Queue::open(d.path(), 1_000_000, 0)?;
+	let mut capture = Queue::open(d.path(), Limits::quota(1_000_000))?;
 	let reader = Reader::open(d.path())?;
 	for n in 1..=250 {
 		assert_eq!(capture.push(&json!({"n":n,"id":u64::MAX}))?, n);
@@ -105,7 +105,7 @@ fn incomplete_conversion_fences_clients_and_real_converter_preserves_bytes() -> 
 	for n in 1..=4 {
 		fs::write(d.path().join("queue").join(format!("{n:020}.json")), raw)?;
 	}
-	Queue::open(d.path(), 10000, 0).unwrap_err();
+	Queue::open(d.path(), Limits::quota(10000)).unwrap_err();
 	let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/galaxy-queue-migrate.py");
 	let output = std::process::Command::new("python3")
 		.arg(&tool)
@@ -124,7 +124,7 @@ fn incomplete_conversion_fences_clients_and_real_converter_preserves_bytes() -> 
 		String::from_utf8_lossy(&output.stderr)
 	);
 	Reader::open(d.path()).unwrap_err();
-	Queue::open(d.path(), 10000, 0).unwrap_err();
+	Queue::open(d.path(), Limits::quota(10000)).unwrap_err();
 	let output = std::process::Command::new("python3")
 		.arg(tool)
 		.args([
@@ -148,7 +148,7 @@ fn incomplete_conversion_fences_clients_and_real_converter_preserves_bytes() -> 
 		QueueSummary::Sqlite { pending: 2, .. }
 	));
 	assert_eq!(
-		Queue::open(d.path(), 10000, 0)?.push(&json!({"next":true}))?,
+		Queue::open(d.path(), Limits::quota(10000))?.push(&json!({"next":true}))?,
 		5
 	);
 	Ok(())

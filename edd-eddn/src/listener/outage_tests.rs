@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
 	retry::{Gate, Step},
-	spool::{self, Queue, Reader, Record, Usage},
+	spool::{self, Limits, Queue, Reader, Record, Usage},
 };
 use serde_json::{Value, json};
 use std::{
@@ -107,7 +107,9 @@ impl Fixture {
 	) -> Result<()> {
 		let (gate, quota) = (self.faults.gate(), self.quota);
 		self.run_with(
-			move |lock| Queue::open_locked(lock, quota, 0)?.with_faults(gate.clone(), LOCK_WAIT),
+			move |lock| {
+				Queue::open_locked(lock, Limits::quota(quota))?.with_faults(gate.clone(), LOCK_WAIT)
+			},
 			receive,
 			shutdown,
 		)
@@ -599,7 +601,7 @@ async fn a_refused_start_is_retried() -> Result<()> {
 					refusals -= 1;
 					return Err(refusal().into());
 				}
-				Queue::open_locked(lock, 1_000_000, 0)
+				Queue::open_locked(lock, Limits::quota(1_000_000))
 			},
 			move |mut inbox| async move {
 				inbox.transition(chrono::Utc::now(), None)?;

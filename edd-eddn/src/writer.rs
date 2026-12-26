@@ -292,7 +292,10 @@ impl Quarantine {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{locks::tests::Other, spool::Queue};
+	use crate::{
+		locks::tests::Other,
+		spool::{Limits, Queue},
+	};
 	use serde_json::json;
 
 	#[test]
@@ -300,7 +303,7 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let root = d.path();
 		spool::initialize(root)?;
-		let mut queue = Queue::open(root, 10_000, 0)?;
+		let mut queue = Queue::open(root, Limits::quota(10_000))?;
 		queue.push(&json!({"n": 1}))?;
 		let mut writer = Writer::open(root)?;
 		let write = |writer: &mut Writer| {
@@ -347,7 +350,7 @@ mod tests {
 		std::os::unix::fs::symlink(&status, &status)?;
 		assert_eq!(Capture::read(root), Capture::Unknown);
 		spool::initialize(root)?;
-		let mut queue = Queue::open(root, 10_000, 0)?;
+		let mut queue = Queue::open(root, Limits::quota(10_000))?;
 		queue.push(&json!({"n": 1}))?;
 		let mut writer = Writer::open(root)?;
 		writer.checkpoint()?;
@@ -361,7 +364,7 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let root = d.path();
 		spool::initialize(root)?;
-		let _queue = Queue::open(root, 10_000, 0)?;
+		let _queue = Queue::open(root, Limits::quota(10_000))?;
 		let first = Writer::open(root)?;
 		let second = Writer::open(root)?;
 		assert!(Arc::ptr_eq(&first.index.0, &second.index.0));
@@ -373,7 +376,7 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let root = d.path();
 		spool::initialize(root)?;
-		let mut queue = Queue::open(root, 10_000, 0)?;
+		let mut queue = Queue::open(root, Limits::quota(10_000))?;
 		queue.push(&json!({"n": 1}))?;
 		let mut quarantine = Quarantine::new(root);
 		assert!(quarantine.store(1, b"raw", &json!({"error": "one"}))?);

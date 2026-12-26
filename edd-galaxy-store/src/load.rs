@@ -41,8 +41,29 @@ impl std::ops::AddAssign for Loaded {
 	}
 }
 
+/// How to read a dump.
+#[derive(Clone, Copy, Debug)]
+pub struct LoadOptions<'a> {
+	/// Connections that store batches at the same time.
+	pub workers: usize,
+	/// Take only every nth batch, which is a sample.
+	pub every: usize,
+	/// The disk to watch.
+	pub disk: Option<&'a Disk>,
+}
+
+impl Default for LoadOptions<'_> {
+	fn default() -> Self {
+		Self {
+			workers: 1,
+			every: 1,
+			disk: None,
+		}
+	}
+}
+
 /// Copies the records of a Spansh dump, one per line, into empty tables without
-/// indexes. With `every` above 1 it takes only every nth batch, which is a sample.
+/// indexes.
 ///
 /// Each batch is stored together with its number. If a load is interrupted, run
 /// it again with the same dump, and it goes on where it stopped.
@@ -53,13 +74,11 @@ impl std::ops::AddAssign for Loaded {
 /// cannot be read, if the disk gets full, or if a statement fails. Records that
 /// cannot be read are counted and printed to standard error.
 pub async fn load(
-	options: &PgConnectOptions,
+	database: &PgConnectOptions,
 	input: impl BufRead + Send,
-	workers: usize,
-	every: usize,
-	disk: Option<&Disk>,
+	options: LoadOptions<'_>,
 ) -> Result<Loaded> {
-	load_inner(options, input, workers, every, disk, None).await
+	load_inner(database, input, options, None).await
 }
 
 /// Load canonical one-system-per-line input, with no framing lines or sampling.
@@ -68,12 +87,17 @@ pub async fn load(
 /// # Errors
 /// As for [`load`]. Also refuses to mix in progress from a different stream.
 pub async fn load_pinned(
-	options: &PgConnectOptions,
+	database: &PgConnectOptions,
 	input: impl BufRead + Send,
 	disk: &Disk,
 	identity: &str,
 ) -> Result<Loaded> {
-	load_inner(options, input, 2, 1, Some(disk), Some(identity)).await
+	let options = LoadOptions {
+		workers: 2,
+		every: 1,
+		disk: Some(disk),
+	};
+	load_inner(database, input, options, Some(identity)).await
 }
 
 fn fingerprint(lines: &[u8]) -> String {
@@ -110,14 +134,17 @@ async fn replay(db: &mut PgConnection, identity: Option<&str>) -> Result<HashMap
 }
 
 async fn load_inner(
-	options: &PgConnectOptions,
+	database: &PgConnectOptions,
 	input: impl BufRead + Send,
-	workers: usize,
-	every: usize,
-	disk: Option<&Disk>,
+	options: LoadOptions<'_>,
 	identity: Option<&str>,
 ) -> Result<Loaded> {
-	let mut db = PgConnection::connect_with(options).await?;
+	let LoadOptions {
+		workers,
+		every,
+		disk,
+	} = options;
+	let mut db = PgConnection::connect_with(database).await?;
 	lock(&mut db).await?;
 	let (installed, indexed): (bool, bool) = sqlx::query_as(
 		"SELECT to_regclass('galaxy.progress') IS NOT NULL,
@@ -145,7 +172,7 @@ async fn load_inner(
 			.map(|_| {
 				let giver = giver.clone();
 				let receiver = Arc::clone(&receiver);
-				scope.spawn(move || work(options, &receiver, &giver, disk, pinned))
+				scope.spawn(move || work(database, &receiver, &giver, disk, pinned))
 			})
 			.collect();
 		// Sending fails when the last worker stops, and does not wait forever.

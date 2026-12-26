@@ -23,7 +23,7 @@ impl std::fmt::Debug for Message {
 }
 
 impl Message {
-	/// Check the payload of a message read by [`Reader::page`].
+	/// Check the payload of a message read by [`Reader::page`](super::Reader::page).
 	///
 	/// # Errors
 	/// Returns an error if the payload does not have its recorded checksum.

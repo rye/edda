@@ -110,8 +110,7 @@ impl Hub {
 		)
 	}
 
-	#[must_use]
-	pub fn with_recent_capacity(
+	fn with_recent_capacity(
 		latest_sequence: u64,
 		capacity_frames: usize,
 		capacity_bytes: usize,

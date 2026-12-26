@@ -51,7 +51,7 @@ fn capture(fixture: &Fixture, messages: &[Value]) -> Result<()> {
 		.iter()
 		.map(|message| spool::Record::encode(message, SystemTime::now()))
 		.collect::<Result<Vec<_>>>()?;
-	spool::Queue::open(fixture.root(), u64::MAX, 0)?.push_batch(&records)?;
+	spool::Queue::open(fixture.root(), spool::Limits::quota(u64::MAX))?.push_batch(&records)?;
 	Ok(())
 }
 

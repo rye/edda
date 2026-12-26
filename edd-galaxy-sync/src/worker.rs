@@ -434,7 +434,7 @@ mod tests {
 		let d = tempfile::tempdir()?;
 		let root = d.path();
 		init(root)?;
-		let mut queue = spool::Queue::open(root, u64::MAX, 0)?;
+		let mut queue = spool::Queue::open(root, spool::Limits::quota(u64::MAX))?;
 		for _ in 0..5 {
 			queue.push_batch(&[spool::Record::encode(
 				&json!({}),

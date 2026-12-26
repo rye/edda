@@ -4,7 +4,7 @@ use crate::{
 	scope::Scope,
 	typed_tests::{self, Fixture, envelope, trade},
 };
-use edd_eddn::spool::{Queue, Record};
+use edd_eddn::spool::{Limits, Queue, Record};
 use edd_test_support::IsolatedPostgres;
 use std::time::SystemTime;
 
@@ -21,7 +21,7 @@ fn push(root: &Path, messages: &[Value]) -> Result<u64> {
 		.iter()
 		.map(|value| Record::encode(value, SystemTime::now()))
 		.collect::<Result<Vec<_>>>()?;
-	Queue::open(root, u64::MAX, 0)?.push_batch(&records)
+	Queue::open(root, Limits::quota(u64::MAX))?.push_batch(&records)
 }
 
 fn spool_root() -> Result<tempfile::TempDir> {
@@ -428,7 +428,7 @@ async fn a_held_message_never_replaces_newer_prices() -> Result<()> {
 	.iter()
 	.map(|value| Record::encode(value, old))
 	.collect::<Result<Vec<_>>>()?;
-	Queue::open(&root, u64::MAX, 0)?.push_batch(&records)?;
+	Queue::open(&root, Limits::quota(u64::MAX))?.push_batch(&records)?;
 	fixture.drain().await?;
 	for sequence in [2, 4] {
 		hold(

@@ -209,7 +209,7 @@ async fn listen_drains_on_sigint_and_sigterm() -> Result<()> {
 		);
 		let events = fs::read_to_string(root.join("capture-events.jsonl"))?;
 		assert!(events.contains("\"kind\":\"capture_stop\""));
-		edd_eddn::spool::Queue::open(&root, 1_048_576, 0)?;
+		edd_eddn::spool::Queue::open(&root, edd_eddn::spool::Limits::quota(1_048_576))?;
 	}
 	Ok(())
 }

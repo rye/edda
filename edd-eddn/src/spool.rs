@@ -11,7 +11,7 @@ mod tests;
 
 pub use lock::CaptureLock;
 pub use message::Message;
-pub use queue::{Queue, Usage};
+pub use queue::{Limits, Queue, Usage};
 pub use reader::{QueueSummary, Reader, SpoolUsage};
 pub use record::Record;
 pub(crate) use sqlite::{

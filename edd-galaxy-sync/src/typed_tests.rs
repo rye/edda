@@ -119,7 +119,7 @@ impl Fixture {
 	}
 
 	pub(crate) fn push(&self, message: &Value) -> Result<()> {
-		let mut queue = spool::Queue::open(self.root(), u64::MAX, 0)?;
+		let mut queue = spool::Queue::open(self.root(), spool::Limits::quota(u64::MAX))?;
 		queue.push_batch(&[spool::Record::encode(message, SystemTime::now())?])?;
 		Ok(())
 	}

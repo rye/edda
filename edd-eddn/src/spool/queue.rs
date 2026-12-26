@@ -40,6 +40,23 @@ struct Doubt {
 	checksums: Vec<[u8; 32]>,
 }
 
+/// How much capture may store, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+	/// The most that waiting messages take.
+	pub quota: u64,
+	/// What must stay free on the disk.
+	pub reserve: u64,
+}
+
+impl Limits {
+	/// The disk may fill up.
+	#[must_use]
+	pub const fn quota(quota: u64) -> Self {
+		Self { quota, reserve: 0 }
+	}
+}
+
 pub struct Queue {
 	root: PathBuf,
 	/// `None` until a failed connection could be replaced.
@@ -67,13 +84,13 @@ impl std::fmt::Debug for Queue {
 impl Queue {
 	/// # Errors
 	/// Returns an error if the capture lock or queue database cannot be opened.
-	pub fn open(root: &Path, max: u64, reserve: u64) -> Result<Self> {
-		Self::open_locked(&CaptureLock::acquire(root)?, max, reserve)
+	pub fn open(root: &Path, limits: Limits) -> Result<Self> {
+		Self::open_locked(&CaptureLock::acquire(root)?, limits)
 	}
 
 	/// # Errors
 	/// Returns an error if the queue database cannot be opened for this capture lock.
-	pub fn open_locked(lock: &CaptureLock, max: u64, reserve: u64) -> Result<Self> {
+	pub fn open_locked(lock: &CaptureLock, limits: Limits) -> Result<Self> {
 		let root = lock.root.as_path();
 		let db = Self::connect(root, CAPTURE_LOCK_WAIT)?;
 		let bytes = counters(&db.0)?.1;
@@ -82,8 +99,11 @@ impl Queue {
 			db: Some(db),
 			failed: false,
 			doubt: None,
-			usage: Usage { bytes, quota: max },
-			reserve,
+			usage: Usage {
+				bytes,
+				quota: limits.quota,
+			},
+			reserve: limits.reserve,
 			lock_wait: CAPTURE_LOCK_WAIT,
 			gate: Gate::default(),
 			_lock: lock.clone(),

@@ -137,3 +137,29 @@ impl Commander {
 		&self.body_scans
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::Commander;
+
+	/// Fails to compile when a part is added. Read events into it, give it an
+	/// `event_support::Reader` and add it to the tests there, so that the
+	/// published event table names it. Then list it here.
+	#[test]
+	fn every_part_is_a_registered_reader() {
+		let Commander {
+			situation: _,
+			construction: _,
+			routes: _,
+			unsold_data: _,
+			ships: _,
+			missions: _,
+			ranks: _,
+			community_goals: _,
+			powerplay: _,
+			technology_brokers: _,
+			analyzed_organics: _,
+			body_scans: _,
+		} = Commander::default();
+	}
+}

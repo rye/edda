@@ -39,6 +39,12 @@ pub struct Listener {
 	admission: Admission,
 }
 
+impl std::fmt::Debug for Listener {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Listener").finish_non_exhaustive()
+	}
+}
+
 impl Listener {
 	/// # Errors
 	/// Returns an error if the spool root or record bound is invalid.

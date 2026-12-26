@@ -11,6 +11,7 @@ pub use isolated_postgres::{IsolatedDatabase, IsolatedPostgres};
 #[cfg(unix)]
 pub use signal::signal;
 
+#[derive(Debug)]
 pub struct TestDatabase {
 	name: String,
 	roles: Vec<String>,

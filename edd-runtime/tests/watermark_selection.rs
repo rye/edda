@@ -1,6 +1,5 @@
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache_support;
 #[path = "../../edd-catalog/tests/common/mod.rs"]
 mod common;

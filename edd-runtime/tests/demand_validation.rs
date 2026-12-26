@@ -1,5 +1,4 @@
 //! SQL callers cannot bypass the bounded demand DTO through JSON null/history.
-#[allow(dead_code)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod fixture;
 use anyhow::{Result, ensure};

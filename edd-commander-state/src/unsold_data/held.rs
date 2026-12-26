@@ -393,7 +393,7 @@ pub(super) fn exobiology_totals(
 	}
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SystemRow {
 	#[serde(serialize_with = "decimal")]
 	pub system_address: u64,
@@ -441,7 +441,7 @@ pub(super) fn system_rows(systems: &BTreeMap<u64, System>) -> Vec<SystemRow> {
 	rows
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OrganismRow {
 	#[serde(serialize_with = "decimal")]
 	pub system_address: u64,

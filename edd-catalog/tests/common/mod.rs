@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 use anyhow::{Context, Result};
 use edd_domain::PositionLy;
 use serde_json::{Value, json};

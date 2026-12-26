@@ -53,7 +53,7 @@ fn companion_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
 			}
 			ensure!(
 				entry.file_type()?.is_file()
-					&& entry.metadata()?.len() <= edd_journal_protocol::MAX_BATCH_BYTES as u64
+					&& entry.metadata()?.len() <= MAX_BATCH_BYTES as u64
 					&& hashes.len() < 64
 			);
 			let bytes = fs::read(entry.path())?;

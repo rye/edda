@@ -319,6 +319,7 @@ pub async fn after_load(db: &mut PgConnection) -> Result<()> {
 }
 
 /// The disk of a database server on this machine, and how much has to stay free.
+#[derive(Debug)]
 pub struct Disk {
 	path: PathBuf,
 	reserve: u64,

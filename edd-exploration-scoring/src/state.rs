@@ -2,7 +2,7 @@ use crate::{Action, Alert, Assessment, BodyEvidence, Category, assess_with_targe
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Body {
 	evidence: BodyEvidence,
 	scan_time: Option<String>,
@@ -12,13 +12,14 @@ struct Body {
 }
 
 /// Bounded, current-system evidence join. Callers own freshness and delivery.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct ScoringState {
 	system: Option<String>,
 	bodies: BTreeMap<u64, Body>,
 	material_target: Option<String>,
 }
 
+#[derive(Debug)]
 pub struct Observation {
 	pub body_id: u64,
 	pub assessment: Assessment,

@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 use crate::common::{Extract, body};
 use anyhow::Result;
 use edd_catalog::{

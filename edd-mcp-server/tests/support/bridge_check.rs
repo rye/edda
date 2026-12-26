@@ -1,6 +1,6 @@
 //! Bounded maintenance client for the actual pinned rmcp stdio server.
 //! Deliberately uses wire JSON-RPC so stdout contamination also fails the proof.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs::File, io::Read, path::Path, process::Stdio, time::Duration};

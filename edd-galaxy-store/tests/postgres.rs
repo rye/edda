@@ -1597,7 +1597,7 @@ async fn reads(db: &mut PgConnection) -> Result<(i64, i64)> {
 	.fetch_one(&mut *db)
 	.await?
 	{
-		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+		tokio::time::sleep(Duration::from_millis(10)).await;
 	}
 	Ok(sqlx::query_as(
 		"SELECT sum(seq_scan)::bigint, sum(idx_scan)::bigint FROM pg_stat_user_tables

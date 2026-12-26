@@ -3,10 +3,8 @@ mod common;
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod fixture;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
-#[allow(dead_code)]
 mod resources;
 #[path = "../src/broad/witness.rs"]
 mod witness;

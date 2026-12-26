@@ -332,6 +332,7 @@ pub async fn read_body(
 pub const MAX_ROUTE_SYSTEMS: usize = 8;
 pub const MAX_ROUTE_BODIES_PER_SYSTEM: usize = 100;
 
+#[derive(Debug)]
 pub struct RouteBody {
 	pub body_id: u64,
 	pub name: String,
@@ -339,6 +340,7 @@ pub struct RouteBody {
 	pub observed_at: Option<String>,
 }
 
+#[derive(Debug)]
 pub struct RouteBodyList {
 	pub bodies: Vec<RouteBody>,
 	pub source_complete: bool,

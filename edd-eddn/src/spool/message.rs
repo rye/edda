@@ -12,6 +12,16 @@ pub struct Message {
 	pub checksum: [u8; 32],
 }
 
+impl std::fmt::Debug for Message {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Message")
+			.field("sequence", &self.sequence)
+			.field("captured_at", &self.captured_at)
+			.field("payload_len", &self.payload.len())
+			.finish_non_exhaustive()
+	}
+}
+
 impl Message {
 	/// Check the payload of a message read by [`Reader::page`].
 	///

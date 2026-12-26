@@ -256,7 +256,7 @@ async fn prepare_controlled<F, Fut>(
 ) -> Result<Value>
 where
 	F: FnOnce() -> Fut,
-	Fut: std::future::Future<Output = Result<()>>,
+	Fut: Future<Output = Result<()>>,
 {
 	validate_args(args)?;
 	let guard = api.guard;

@@ -1,5 +1,5 @@
 //! Read-only public sample maintenance shared by explicit example and fixtures.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test uses part of this module")]
 use anyhow::{Context, Result, ensure};
 use edd_domain::PositionLy;
 use serde_json::{Value, json};

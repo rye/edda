@@ -55,7 +55,7 @@ async fn status_is_principal_bound_readonly_and_available_while_admission_is_deg
 			y: 0.0,
 			z: 0.0,
 		},
-		serde_json::Value::Null,
+		Value::Null,
 		"status-fixture",
 	)?;
 	edd_catalog::load_extract(&mut db, &public.0).await?;

@@ -41,6 +41,12 @@ impl Stats {
 #[derive(Clone, Default)]
 pub struct CaptureStatus(pub(super) Arc<Stats>);
 
+impl std::fmt::Debug for CaptureStatus {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("CaptureStatus").finish_non_exhaustive()
+	}
+}
+
 #[derive(Clone, Default)]
 pub(super) struct RetryStatus {
 	failed: bool,

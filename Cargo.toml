@@ -9,11 +9,17 @@ edition = "2024"
 publish = false
 
 [workspace.lints.rust]
+missing_debug_implementations = "warn"
 redundant_imports = "warn"
+unnameable_types = "warn"
 unreachable_pub = "warn"
+unused_qualifications = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+derive_partial_eq_without_eq = "warn"
 undocumented_unsafe_blocks = "warn"
 
 [workspace.dependencies]

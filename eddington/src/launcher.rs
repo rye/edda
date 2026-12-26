@@ -305,7 +305,7 @@ mod tests {
 		let args = workspace
 			.command_args(&["events"], &[("EDDINGTON_CONFIG", "shared.toml")])
 			.unwrap();
-		assert_eq!(args, [] as [std::ffi::OsString; 0]);
+		assert_eq!(args, [] as [OsString; 0]);
 	}
 
 	#[test]

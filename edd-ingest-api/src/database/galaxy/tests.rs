@@ -1,8 +1,8 @@
 use super::*;
 
 #[tokio::test]
-async fn galaxy_pool_connection_options_preserve_defaults_and_accept_remote_endpoint()
--> anyhow::Result<()> {
+async fn galaxy_pool_connection_options_preserve_defaults_and_accept_remote_endpoint() -> Result<()>
+{
 	let config = |host, port| GalaxyConfig {
 		database: Some("galaxy warehouse"),
 		user: Some("reader@fixture"),
@@ -11,7 +11,7 @@ async fn galaxy_pool_connection_options_preserve_defaults_and_accept_remote_endp
 		..Default::default()
 	};
 	assert!(GalaxyReader::new(GalaxyConfig::default())?.is_none());
-	let baseline = sqlx::postgres::PgConnectOptions::new();
+	let baseline = PgConnectOptions::new();
 	let local = GalaxyReader::new(config(None, None))?.unwrap();
 	let local = local.0.connect_options();
 	assert_eq!(local.get_host(), baseline.get_host());
@@ -56,7 +56,7 @@ async fn galaxy_pool_connection_options_preserve_defaults_and_accept_remote_endp
 
 #[tokio::test]
 #[ignore = "explicit disposable PostgreSQL owner-login fixture"]
-async fn galaxy_pool_owner_login_requires_opt_in_and_rejects_writes() -> anyhow::Result<()> {
+async fn galaxy_pool_owner_login_requires_opt_in_and_rejects_writes() -> Result<()> {
 	let database = edd_test_support::TestDatabase::create().await?;
 	let mut owner = database.connect().await?;
 	let login: String = sqlx::query_scalar(

@@ -52,7 +52,7 @@ pub struct Offered {
 	pub missions_without_stated_reward: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missions {
 	limits: Limits,
 	open: BTreeMap<u64, Mission>,

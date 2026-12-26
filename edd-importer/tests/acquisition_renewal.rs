@@ -1,12 +1,10 @@
 //! Explicit short-TTL renewal proof; no production clocks or large source caps.
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache_fixture;
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
-#[allow(dead_code)]
 mod resources;
 use anyhow::{Result, ensure};
 use edd_domain::{CoarseInterest, CommanderId, PositionLy};

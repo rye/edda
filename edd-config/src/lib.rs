@@ -101,7 +101,7 @@ pub fn shared_application_table<C: serde::de::DeserializeOwned>(
 	let Some(path) = path else {
 		return Ok(None);
 	};
-	let mut document = profile::Profile::read(path)?;
+	let mut document = Profile::read(path)?;
 	let Some((path, mut settings)) = document.take_application(application) else {
 		return Ok(None);
 	};
@@ -130,6 +130,7 @@ fn decode_table<C: serde::de::DeserializeOwned>(
 
 type NestedTable<'a> = (&'a str, &'a mut Option<(toml::Value, PathBuf)>);
 
+#[derive(Debug)]
 pub struct SubcommandBindings<'a> {
 	pub name: &'a str,
 	pub bindings: &'a [Binding],
@@ -137,7 +138,7 @@ pub struct SubcommandBindings<'a> {
 	pub opt_out_flag: &'a str,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Bindings<'a> {
 	pub root: &'a [Binding],
 	pub subcommand: Option<SubcommandBindings<'a>>,

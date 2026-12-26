@@ -49,6 +49,14 @@ pub struct Vocabulary {
 	index: OnceLock<Index>,
 }
 
+impl std::fmt::Debug for Vocabulary {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Vocabulary")
+			.field("name", &self.name)
+			.finish_non_exhaustive()
+	}
+}
+
 struct Index {
 	terms: Vec<Term>,
 	codes: HashMap<String, i16>,

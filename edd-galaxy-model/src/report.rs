@@ -117,7 +117,7 @@ pub struct SystemReport {
 }
 
 /// A fact that the model has no place for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unmapped {
 	/// What the fact is about, such as `body 4`. Empty for the system.
 	pub subject: Box<str>,
@@ -127,7 +127,7 @@ pub struct Unmapped {
 }
 
 /// The inhabited side of a system.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Society {
 	pub observed_at: Time,
 	pub complete: bool,
@@ -163,14 +163,14 @@ pub struct FactionPresence {
 	pub recovering_states: Vec<Code>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
 	pub kind: Option<Code>,
 	pub status: Option<Code>,
 	pub sides: [ConflictSide; 2],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictSide {
 	pub faction: Box<str>,
 	/// What the side loses with the conflict.
@@ -435,7 +435,7 @@ pub fn ring_ordinal(body: &str, ring: &str) -> Option<(i16, bool)> {
 }
 
 /// What surface scans found on a body or ring.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signals {
 	pub observed_at: Time,
 	/// The number of signals of each kind.
@@ -445,7 +445,7 @@ pub struct Signals {
 }
 
 /// Signals of a ring whose body is known only by name.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RingSignals {
 	pub body: BodyName,
 	pub ordinal: i16,
@@ -577,7 +577,7 @@ pub struct Pads {
 }
 
 /// Everything that a station trades.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Market {
 	pub observed_at: Time,
 	pub items: Vec<MarketItem>,

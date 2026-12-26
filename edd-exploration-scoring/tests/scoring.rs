@@ -125,7 +125,7 @@ fn acknowledgements_deduplicate_and_mapping_changes_the_action_then_retracts_old
 	assert!(repeat.alerts.is_empty());
 	assert_eq!(repeat.assessment.cartography.action, Action::None);
 	state.observe(&json!({"event":"FSDJump","SystemAddress":43}));
-	assert_eq!(state.eligible_keys(), [] as [std::string::String; 0]);
+	assert_eq!(state.eligible_keys(), [] as [String; 0]);
 	assert!(state.evidence(15).is_none());
 }
 

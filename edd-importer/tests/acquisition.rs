@@ -3,7 +3,6 @@ mod common;
 #[path = "../../edd-test-support/src/eddington.rs"]
 mod eddington;
 #[path = "../../edd-ingestion/tests/common/resources.rs"]
-#[allow(dead_code)]
 mod resources;
 use anyhow::{Context, Result, ensure};
 use edd_test_support::TestDatabase;
@@ -306,7 +305,7 @@ impl Server {
 					}
 					if invalidate {
 						use sqlx::Connection;
-						let mut db = sqlx::PgConnection::connect_with(
+						let mut db = PgConnection::connect_with(
 							&sqlx::postgres::PgConnectOptions::new().database(&database),
 						)
 						.await?;

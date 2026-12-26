@@ -1,5 +1,4 @@
 //! Existing direct/inherited column grants must not weaken a service profile.
-#[allow(dead_code)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
 mod fixture;
 use anyhow::{Result, ensure};

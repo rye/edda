@@ -673,8 +673,8 @@ async fn audit(
 	Ok(snapshot)
 }
 
-#[allow(clippy::too_many_arguments)]
 #[expect(
+	clippy::too_many_arguments,
 	clippy::too_many_lines,
 	reason = "The ordered backup audit reconciles SQL metadata with immutable archive evidence in one snapshot"
 )]

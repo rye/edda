@@ -18,6 +18,7 @@ pub const LOCK: &str = "replay.lock";
 const FILE: &str = "replay.json";
 
 /// The right to replay messages of one spool, held by one process at a time.
+#[derive(Debug)]
 pub struct Reservation {
 	root: PathBuf,
 	_lock: fs::File,

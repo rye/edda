@@ -19,7 +19,7 @@ pub struct RouteSignal {
 	pub time: DateTime<FixedOffset>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct RouteJournal {
 	signals: VecDeque<RouteSignal>,
 	truncated: bool,

@@ -243,7 +243,7 @@ pub const RAW_MATERIALS: &[(&str, u8)] = &[
 	("zirconium", 2),
 ];
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", content = "value", rename_all = "snake_case")]
 pub enum Presence<T> {
 	Unknown,

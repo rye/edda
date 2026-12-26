@@ -204,6 +204,15 @@ pub struct Store {
 	state: State,
 }
 
+impl std::fmt::Debug for Store {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Store")
+			.field("directory", &self.directory)
+			.field("generation", &self.generation)
+			.finish_non_exhaustive()
+	}
+}
+
 fn digest(bytes: &[u8]) -> String {
 	format!("{:x}", Sha256::digest(bytes))
 }
@@ -453,10 +462,7 @@ mod tests {
 		store.acknowledge(&batch, &receipt).unwrap();
 		fs::write(f.journal(), b"first\nsecond\n").unwrap();
 		assert_eq!(store.capture(&f.root.join("journals"), CAP).unwrap(), 0);
-		assert_eq!(
-			store.state.pending,
-			[] as [edd_journal_protocol::JournalRecord; 0]
-		);
+		assert_eq!(store.state.pending, [] as [JournalRecord; 0]);
 		assert_eq!(store.state.next_sequence, 3);
 		drop(store);
 		let mut store = f.store();
@@ -777,10 +783,7 @@ mod tests {
 			processed_through: 2,
 		};
 		store.acknowledge(&batch, &receipt).unwrap();
-		assert_eq!(
-			store.state.pending,
-			[] as [edd_journal_protocol::JournalRecord; 0]
-		);
+		assert_eq!(store.state.pending, [] as [JournalRecord; 0]);
 	}
 
 	#[test]

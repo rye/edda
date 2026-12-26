@@ -192,6 +192,7 @@ fn rows(db: &Connection, after: u64, through: u64, limit: usize) -> Result<Vec<R
 		.collect::<rusqlite::Result<_>>()?)
 }
 
+#[derive(Debug)]
 pub struct Cleanup {
 	pub older_than_seconds: u64,
 	pub limit: usize,
@@ -502,6 +503,16 @@ pub struct Retention {
 	warned_capture: Option<Instant>,
 	max_pending_frames: u32,
 	pass_time: Duration,
+}
+
+impl std::fmt::Debug for Retention {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Retention")
+			.field("root", &self.root)
+			.field("cursor", &self.cursor)
+			.field("kept", &self.kept)
+			.finish_non_exhaustive()
+	}
 }
 
 impl Retention {
@@ -994,6 +1005,14 @@ pub struct Running {
 	started: Instant,
 	signal: Arc<(Mutex<bool>, Condvar)>,
 	thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl std::fmt::Debug for Running {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Running")
+			.field("started", &self.started)
+			.finish_non_exhaustive()
+	}
 }
 
 impl Running {

@@ -32,8 +32,8 @@ fn write_timing_rollover_and_bounds() {
 	assert_eq!(recorder.active.start, 120);
 	assert_eq!(recorder.active.phases[phase].count, 0);
 	assert!(recorder.advance(now + Duration::from_secs(600)).is_none());
-	assert_eq!(std::mem::size_of::<Histogram>(), 168);
-	assert!(std::mem::size_of::<Window>() <= 4608);
+	assert_eq!(size_of::<Histogram>(), 168);
+	assert!(size_of::<Window>() <= 4608);
 	let (send, _recv) = mpsc::channel(QUEUED_WINDOWS);
 	for _ in 0..QUEUED_WINDOWS {
 		send.try_send(Window::default()).ok().unwrap();

@@ -54,6 +54,16 @@ pub struct Queue {
 	_lock: CaptureLock,
 }
 
+impl std::fmt::Debug for Queue {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Queue")
+			.field("root", &self.root)
+			.field("failed", &self.failed)
+			.field("usage", &self.usage)
+			.finish_non_exhaustive()
+	}
+}
+
 impl Queue {
 	/// # Errors
 	/// Returns an error if the capture lock or queue database cannot be opened.

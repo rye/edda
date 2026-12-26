@@ -40,7 +40,7 @@ struct Filter {
 	types: Vec<String>,
 }
 
-#[allow(
+#[expect(
 	clippy::unnecessary_wraps,
 	reason = "serde needs the default to have the type of the field"
 )]
@@ -86,7 +86,7 @@ fn unix_now() -> f64 {
 }
 
 fn iso(unix: f64) -> String {
-	#[allow(
+	#[expect(
 		clippy::cast_possible_truncation,
 		reason = "microseconds of any real date fit, and a cast of others saturates"
 	)]

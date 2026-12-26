@@ -98,9 +98,12 @@ pub(crate) fn open(path: &Path) -> Result<Arc<Index>> {
 
 /// Lock types as `flock` holds them.
 #[cfg(unix)]
-#[allow(
-	clippy::cast_possible_truncation,
-	reason = "small constants whose type is c_int on Linux and c_short on macOS"
+#[cfg_attr(
+	not(target_vendor = "apple"),
+	expect(
+		clippy::cast_possible_truncation,
+		reason = "small constants whose type is c_int here and c_short on Apple systems"
+	)
 )]
 pub(crate) mod kind {
 	use libc::c_short;

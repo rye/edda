@@ -38,7 +38,7 @@ impl From<Arc<Mutex<Store>>> for StoreAuthority {
 	}
 }
 impl StoreAuthority {
-	pub(crate) fn lock(&self) -> std::result::Result<std::sync::MutexGuard<'_, Store>, ()> {
+	pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, Store>, ()> {
 		match self {
 			Self::Legacy(store) => store.lock().map_err(|_| ()),
 			Self::Sql(_) => Err(()),

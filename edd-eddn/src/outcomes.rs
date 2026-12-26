@@ -153,6 +153,7 @@ pub enum Standing {
 }
 
 /// Ledger evidence for one span of sequences, read in one snapshot.
+#[derive(Debug)]
 pub struct Window {
 	recorded: Vec<(u64, u64)>,
 	held: HashSet<u64>,
@@ -175,6 +176,12 @@ impl Window {
 
 pub struct Ledger {
 	db: Connection,
+}
+
+impl std::fmt::Debug for Ledger {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Ledger").finish_non_exhaustive()
+	}
 }
 
 fn signed(sequence: u64) -> Result<i64> {
@@ -1011,13 +1018,13 @@ pub(crate) mod tests {
 	fn foreign_files_are_refused_and_an_interrupted_creation_is_finished() -> Result<()> {
 		let d = tempfile::tempdir()?;
 		assert!(Ledger::open_existing(d.path())?.is_none());
-		std::fs::write(d.path().join(UNFINISHED), b"interrupted")?;
+		fs::write(d.path().join(UNFINISHED), b"interrupted")?;
 		assert!(Ledger::open_existing(d.path())?.is_none());
 		Ledger::open(d.path())?;
 		assert!(Ledger::open_existing(d.path())?.is_some());
 
 		let other = tempfile::tempdir()?;
-		std::fs::write(
+		fs::write(
 			other.path().join(FILE),
 			b"not a database, but long enough to fail",
 		)?;

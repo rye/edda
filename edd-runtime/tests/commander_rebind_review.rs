@@ -1,7 +1,6 @@
 //! Independent offline rebind CAS, phase recovery and cache-generation review.
 #![cfg(unix)]
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache_fixture;
 #[path = "../../edd-private-journal/tests/support/mod.rs"]
 mod private;

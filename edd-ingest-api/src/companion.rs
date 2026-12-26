@@ -58,7 +58,7 @@ fn open_files(root: PathBuf, credentials: Credentials, collector: String) -> any
 		use std::os::unix::fs::PermissionsExt;
 		fs::set_permissions(&root, fs::Permissions::from_mode(0o700))?;
 		if let Some(parent) = root.parent() {
-			std::fs::File::open(parent)?.sync_all()?;
+			fs::File::open(parent)?.sync_all()?;
 		}
 	}
 	let mut history = crate::market_history::History::open(root.join("market-history"))?;
@@ -384,7 +384,7 @@ pub(crate) fn publish(
 	file.sync_all()?;
 	fs::rename(&temp, path)?;
 	#[cfg(unix)]
-	std::fs::File::open(root)?.sync_all()?;
+	fs::File::open(root)?.sync_all()?;
 	Ok(())
 }
 
@@ -586,7 +586,7 @@ pub(crate) fn load_bounded(path: &std::path::Path, maximum: usize) -> anyhow::Re
 		"invalid stored companion"
 	);
 	let mut bytes = Vec::new();
-	std::fs::File::open(path)?
+	fs::File::open(path)?
 		.take(maximum as u64 + 1)
 		.read_to_end(&mut bytes)?;
 	ensure!(bytes.len() <= maximum, "oversize stored companion");

@@ -4,7 +4,6 @@ use anyhow::{Result, ensure};
 use edd_commander::*;
 use edd_domain::{CoarseInterest, CollectorId, CommanderId, PositionLy};
 #[path = "../../edd-cache/tests/support/mod.rs"]
-#[allow(dead_code)]
 mod cache_fixture;
 use edd_journal_protocol::{JournalRecord, event_id};
 use edd_test_support::{IsolatedDatabase, IsolatedPostgres};
@@ -47,7 +46,6 @@ fn record(n: u64, event: &str) -> StoredRecord {
 		received_at_unix: 100,
 	}
 }
-#[allow(dead_code)]
 struct Fixture {
 	db: PgConnection,
 	database: IsolatedDatabase,

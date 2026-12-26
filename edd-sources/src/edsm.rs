@@ -134,6 +134,7 @@ pub struct EdsmPairContext {
 	pub public_system: ArtifactContext,
 	pub bodies: ArtifactContext,
 }
+#[derive(Debug)]
 pub struct EdsmPair {
 	pub observation: SystemObservation,
 	pub public_system_json_sha256: SourceDigest,

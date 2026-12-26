@@ -261,35 +261,22 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 		);
 		ensure!(body["body"]["evidence"]["reconciliation_version"] == "whole-observation-v3");
 		let generation = edd_catalog::catalog_generation(&mut db).await?;
-		let revision = edd_catalog::retention::protection_revision(&mut db).await?;
-		edd_catalog::retention::replace_guards(
-			&mut db,
-			generation,
-			revision,
-			"tier-proof-v1",
-			60,
-			&[],
-		)
-		.await?;
+		let revision = protection_revision(&mut db).await?;
+		replace_guards(&mut db, generation, revision, "tier-proof-v1", 60, &[]).await?;
 		let id: i64 = sqlx::query_scalar(
 			"SELECT id FROM edda_catalog.system_catalog WHERE system_address=42",
 		)
 		.fetch_one(&mut db)
 		.await?;
-		let plan = edd_catalog::retention::plan_eviction(
+		let plan = plan_eviction(
 			&mut db,
 			&[SystemId::new(id)?],
-			edd_catalog::retention::EvictionTier::BodyMaterials,
+			EvictionTier::BodyMaterials,
 			100,
 			60,
 		)
 		.await?;
-		edd_catalog::retention::execute_eviction(
-			&mut db,
-			plan["plan_id"].as_str().unwrap(),
-			generation,
-		)
-		.await?;
+		execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation).await?;
 		let retained: i64 =
 			sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_material_observation")
 				.fetch_one(&mut db)
@@ -319,30 +306,17 @@ async fn equivalent_snapshot_retained_materials_survive_wrapper_tie_break() -> R
 			"same-source material rehydration stayed hidden"
 		);
 		let generation = edd_catalog::catalog_generation(&mut db).await?;
-		let revision = edd_catalog::retention::protection_revision(&mut db).await?;
-		edd_catalog::retention::replace_guards(
-			&mut db,
-			generation,
-			revision,
-			"tier-proof-v1",
-			60,
-			&[],
-		)
-		.await?;
-		let plan = edd_catalog::retention::plan_eviction(
+		let revision = protection_revision(&mut db).await?;
+		replace_guards(&mut db, generation, revision, "tier-proof-v1", 60, &[]).await?;
+		let plan = plan_eviction(
 			&mut db,
 			&[SystemId::new(id)?],
-			edd_catalog::retention::EvictionTier::BodyDetails,
+			EvictionTier::BodyDetails,
 			100,
 			60,
 		)
 		.await?;
-		edd_catalog::retention::execute_eviction(
-			&mut db,
-			plan["plan_id"].as_str().unwrap(),
-			generation,
-		)
-		.await?;
+		execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation).await?;
 		let observation_count: i64 =
 			sqlx::query_scalar("SELECT count(*) FROM edda_catalog.body_observation")
 				.fetch_one(&mut db)

@@ -410,8 +410,7 @@ async fn a_restricted_reader_resolves_positions() -> anyhow::Result<()> {
 		)?])
 		.await?;
 	let options = database.options().options([("lock_timeout", "0")]);
-	let pool =
-		crate::database::GalaxyReader::with_options(options.username("position_reader"), false);
+	let pool = GalaxyReader::with_options(options.username("position_reader"), false);
 	let event = |name: &str, version: &str| json!({"payload":{"systemName":name},"envelope":{"header":{"gameversion":version}}});
 	let events = [
 		event("Elsewhere", "4.2"),
@@ -812,7 +811,7 @@ async fn remote_worker_status_and_outcomes_come_from_the_database() -> anyhow::R
 		.into_string()
 		.unwrap();
 	let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-	fs::File::options()
+	File::options()
 		.write(true)
 		.open(fixture.0.join("ack.json"))?
 		.set_modified(old)?;

@@ -235,7 +235,7 @@ async fn reports_bad_lines_and_ignores_legacy_history() -> Result<()> {
 	let root = root.path();
 	capture(root, "capture_start", "2024-01-01T01:00:00Z")?;
 	capture(root, "reconnect", "2024-02-01T01:00:00Z")?;
-	let legacy = super::status(root, None).await?.unwrap();
+	let legacy = status(root, None).await?.unwrap();
 	assert_eq!(legacy["archive_gaps"]["has_receipt_history"], false);
 	assert_eq!(legacy["archive_gaps"]["pending_days"], json!([]));
 	capture(root, "capture_receipt", "2024-05-01T12:00:00Z")?;
@@ -246,7 +246,7 @@ async fn reports_bad_lines_and_ignores_legacy_history() -> Result<()> {
 	let now = Utc::now();
 	capture_at(root, "capture_loss", now - Duration::days(1))?;
 	log.write_all(b"{\"kind\":\"capture_rece")?;
-	let report = super::status(root, None).await?.unwrap();
+	let report = status(root, None).await?.unwrap();
 	let gaps = &report["archive_gaps"];
 	assert_eq!(gaps["has_receipt_history"], true);
 	assert_eq!(gaps["invalid_capture_event_lines"], 1);
@@ -942,7 +942,7 @@ mod postgres {
 		fixture.drain_requests();
 		assert_eq!(run().await?["completed_artifacts"], 0);
 
-		let status = super::super::status(&root, Some(&mut galaxy.db))
+		let status = status(&root, Some(&mut galaxy.db))
 			.await?
 			.context("status")?;
 		assert_eq!(status["archive_gaps"]["pending_days"], json!([]));

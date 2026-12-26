@@ -91,15 +91,15 @@ pub fn try_parse_with_tables_from<'a, T: Parser, const N: usize>(
 	Ok((args, tables))
 }
 
-/// Read a shared application table for a host whose existing CLI is parsed separately.
+/// Read an application's settings from the shared file alone, for a host without
+/// configuration files of its own. Also returns the path of the shared file.
 ///
 /// # Errors
-/// Returns an error if the shared file or selected table cannot be read or decoded.
-pub fn shared_application_table<C: serde::de::DeserializeOwned>(
+/// Returns an error if the shared file cannot be looked for, read or decoded.
+pub fn shared_application(
 	application: &str,
-	table: &str,
 	config: Option<&Path>,
-) -> Result<Option<(C, PathBuf)>> {
+) -> Result<Option<(PathBuf, toml::Table)>> {
 	let path = match config
 		.map(Path::to_owned)
 		.or_else(|| environment("EDDINGTON_CONFIG").map(PathBuf::from))
@@ -110,8 +110,21 @@ pub fn shared_application_table<C: serde::de::DeserializeOwned>(
 	let Some(path) = path else {
 		return Ok(None);
 	};
-	let mut document = Profile::read(path)?;
-	let Some((path, mut settings)) = document.take_application(application) else {
+	let mut document =
+		Profile::read(path.clone()).with_context(|| format!("cannot use {}", path.display()))?;
+	Ok(document.take_application(application))
+}
+
+/// Read a shared application table for a host whose existing CLI is parsed separately.
+///
+/// # Errors
+/// Returns an error if the shared file or selected table cannot be read or decoded.
+pub fn shared_application_table<C: serde::de::DeserializeOwned>(
+	application: &str,
+	table: &str,
+	config: Option<&Path>,
+) -> Result<Option<(C, PathBuf)>> {
+	let Some((path, mut settings)) = shared_application(application, config)? else {
 		return Ok(None);
 	};
 	let nested = settings.remove(table);
@@ -272,14 +285,10 @@ impl ConfigFiles {
 		let messages = (!self.inspect_only).then_some(&mut stderr as &mut dyn std::io::Write);
 		if let Some(name) = application.strip_prefix("edd-") {
 			let old = format!("edda-{name}");
-			if !directory
-				.join(application)
-				.join("config.toml")
-				.try_exists()?
-			{
+			if !exists(&directory.join(application).join("config.toml"))? {
 				for base in [directory.to_owned(), directory.join("apps")] {
 					let path = base.join(&old).join("config.toml");
-					if path.try_exists()? {
+					if exists(&path)? {
 						eprintln!(
 							"warning: {old}/config.toml is deprecated, use {application}/config.toml"
 						);
@@ -304,16 +313,21 @@ pub fn discover_shared(directory: &Path) -> Result<Option<PathBuf>> {
 	})?;
 	for ancestor in directory.ancestors() {
 		let path = ancestor.join("eddington.toml");
-		if path.try_exists()? {
+		if exists(&path)? {
 			return Ok(Some(path));
 		}
 		let old = ancestor.join("edda.toml");
-		if old.try_exists()? {
+		if exists(&old)? {
 			eprintln!("warning: edda.toml is deprecated, use eddington.toml");
 			return Ok(Some(old));
 		}
 	}
 	Ok(None)
+}
+
+fn exists(path: &Path) -> Result<bool> {
+	path.try_exists()
+		.with_context(|| format!("cannot look for {}", path.display()))
 }
 
 /// Select the existing state tree without copying or creating anything.

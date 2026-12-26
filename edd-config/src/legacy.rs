@@ -1,5 +1,6 @@
 use super::{
-	CONFIG_SIZE_LIMIT, is_config_path_flag, parse_config_table, read_config_text, read_table,
+	CONFIG_SIZE_LIMIT, exists, is_config_path_flag, parse_config_table, read_config_text,
+	read_table,
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -162,7 +163,7 @@ fn is_missing(error: &anyhow::Error) -> bool {
 }
 
 fn read_current(path: PathBuf) -> Result<(PathBuf, toml::Table)> {
-	let settings = if path.try_exists()? {
+	let settings = if exists(&path)? {
 		read_table(&path, CONFIG_LABEL)?
 	} else {
 		toml::Table::new()

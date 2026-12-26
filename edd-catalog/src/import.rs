@@ -1,9 +1,18 @@
-//! Frozen, bounded catalog admission supplied by the ingestion owner.
+//! Merging prepared public data into the catalog.
 use anyhow::{Result, ensure};
 pub use edd_domain::DetailTier;
 use edd_domain::SystemAddress;
 use std::collections::BTreeSet;
+mod extract;
+mod prepared;
+mod receipt;
+pub use extract::{
+	BroadChunkKind, load_broad_chunk, load_extract, load_scoped_extract, reconcile_extract,
+};
+pub use receipt::{ImportCoverage, ImportReceipt};
 
+/// The systems that a caller asked for, and the limits it set. The ingestion owner
+/// freezes both before the import starts.
 #[derive(Debug, Clone)]
 pub struct ExtractSelection {
 	pub systems: BTreeSet<SystemAddress>,

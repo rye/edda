@@ -60,7 +60,7 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 	)?;
 	let result = load_extract(&mut db, &pending.0).await?;
 	ensure!(
-		result["unresolved_systems"] == 1,
+		result.unresolved_systems == 1,
 		"provider-only system was guessed instead of quarantined"
 	);
 	let selector = SystemSelector::Provider {
@@ -164,7 +164,7 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 	let selected = edd_catalog::select_position(
 		&mut db,
 		SystemAddress::new(42),
-		known["artifact_key"].as_str().unwrap(),
+		&known.artifact_key,
 		generation,
 		"verified public source preference",
 	)
@@ -193,8 +193,8 @@ async fn exact_alias_quarantine_resolution_ambiguity_and_coordinate_audit() -> R
 		edd_catalog::select_position(
 			&mut db,
 			SystemAddress::new(42),
-			known["artifact_key"].as_str().unwrap(),
-			selected["catalog_generation"].as_i64().unwrap(),
+			&known.artifact_key,
+			selected.catalog_generation,
 			"stale"
 		)
 		.await

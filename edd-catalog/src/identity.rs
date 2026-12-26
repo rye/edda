@@ -2,6 +2,7 @@
 use crate::{catalog_generation, increment_catalog_generation};
 use anyhow::{Context, Result, ensure};
 use edd_domain::{BodyObservation, GameBodyId, PositionLy, SystemAddress, SystemObservation};
+use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, PgConnection, Row};
@@ -243,7 +244,7 @@ async fn reconcile_position(db: &mut PgConnection, system: i64, generation: i64)
 			db,
 			system,
 			&artifact,
-			"source-coordinate-v2",
+			SOURCE_POLICY,
 			false,
 			generation,
 			"deterministic_public_source_selection",
@@ -264,6 +265,22 @@ async fn reconcile_position(db: &mut PgConnection, system: i64, generation: i64)
 	}
 	Ok(())
 }
+const OPERATOR_POLICY: &str = "operator-position-v1";
+const SOURCE_POLICY: &str = "source-coordinate-v2";
+
+/// How the coordinates of a system are chosen from now on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PositionSelection {
+	pub system_address: SystemAddress,
+	/// The artifact that an operator chose.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub selected_artifact_key: Option<String>,
+	pub catalog_generation: i64,
+	pub policy_version: &'static str,
+	/// Newer sources don't replace the coordinates.
+	pub forced: bool,
+}
+
 /// Operator mutation: select only an existing public observation. No coordinates
 /// can be supplied here, so private locations cannot become public corrections.
 ///
@@ -277,7 +294,7 @@ pub async fn select_position(
 	artifact: &str,
 	expected_generation: i64,
 	reason: &str,
-) -> Result<Value> {
+) -> Result<PositionSelection> {
 	ensure!(
 		artifact.len() == 64 && artifact.bytes().all(|b| b.is_ascii_hexdigit()),
 		"invalid source artifact key"
@@ -312,7 +329,7 @@ pub async fn select_position(
 		&mut tx,
 		system,
 		artifact,
-		"operator-position-v1",
+		OPERATOR_POLICY,
 		true,
 		next_generation,
 		reason,
@@ -322,9 +339,13 @@ pub async fn select_position(
 		.execute(&mut *tx)
 		.await?;
 	tx.commit().await?;
-	Ok(
-		json!({"system_address":address,"selected_artifact_key":artifact,"catalog_generation":next_generation,"policy_version":"operator-position-v1","forced":true}),
-	)
+	Ok(PositionSelection {
+		system_address: address,
+		selected_artifact_key: Some(artifact.to_owned()),
+		catalog_generation: next_generation,
+		policy_version: OPERATOR_POLICY,
+		forced: true,
+	})
 }
 
 /// # Errors
@@ -335,7 +356,7 @@ pub async fn resume_position_selection(
 	db: &mut PgConnection,
 	address: SystemAddress,
 	expected_generation: i64,
-) -> Result<Value> {
+) -> Result<PositionSelection> {
 	edd_pg_session::ensure_typed_or_idle_connection(db).await?;
 	let mut tx = db.begin().await?;
 	sqlx::query("SET LOCAL lock_timeout='2s'")
@@ -367,9 +388,13 @@ pub async fn resume_position_selection(
 		.execute(&mut *tx)
 		.await?;
 	tx.commit().await?;
-	Ok(
-		json!({"system_address":address,"catalog_generation":next_generation,"policy_version":"source-coordinate-v2","forced":false}),
-	)
+	Ok(PositionSelection {
+		system_address: address,
+		selected_artifact_key: None,
+		catalog_generation: next_generation,
+		policy_version: SOURCE_POLICY,
+		forced: false,
+	})
 }
 
 #[cfg(test)]

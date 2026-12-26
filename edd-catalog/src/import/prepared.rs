@@ -1,5 +1,6 @@
 //! Checks of a prepared extract that need no database.
-use crate::{BroadChunkKind, import::ExtractSelection, projection};
+use super::ExtractSelection;
+use crate::projection;
 use anyhow::{Context, Result, ensure};
 use edd_prepared_source::{QuarantineSummary, read_manifest};
 use serde_json::Value;
@@ -20,10 +21,12 @@ pub(crate) struct PreparedExtract {
 	pub(crate) snapshot: String,
 }
 impl PreparedExtract {
+	/// `chunk` says that the extract is a part of a source that has not been read to
+	/// its end.
 	pub(crate) fn read(
 		directory: &Path,
 		selection: Option<&ExtractSelection>,
-		broad: Option<BroadChunkKind>,
+		chunk: bool,
 	) -> Result<Self> {
 		let metadata = read_manifest(directory)?;
 		if let Some(selection) = selection {
@@ -33,10 +36,10 @@ impl PreparedExtract {
 			);
 		}
 		let manifest = metadata.into_value();
-		let quarantine = if broad.is_none() {
-			edd_prepared_source::manifest_quarantine(&manifest)?
-		} else {
+		let quarantine = if chunk {
 			None
+		} else {
+			edd_prepared_source::manifest_quarantine(&manifest)?
 		};
 		if let Some(summary) = &quarantine {
 			edd_prepared_source::verify_quarantine(directory, summary, &|| Ok(()))?;
@@ -45,7 +48,7 @@ impl PreparedExtract {
 			(manifest["format_version"] == 1
 				|| manifest["format_version"] == 2
 				|| quarantine.is_some())
-				&& (quarantine.is_some() || manifest["source_scan_complete"] == broad.is_none()),
+				&& (quarantine.is_some() || manifest["source_scan_complete"] == !chunk),
 			"unsupported or unfinished extract"
 		);
 		ensure!(

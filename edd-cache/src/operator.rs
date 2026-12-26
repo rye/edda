@@ -86,7 +86,7 @@ pub enum Command {
 	/// Execute only a saved unchanged plan when configured policy permits it.
 	Execute {
 		#[arg(long)]
-		plan_id: String,
+		plan_id: uuid::Uuid,
 		#[arg(long)]
 		expected_generation: i64,
 	},
@@ -140,21 +140,19 @@ pub async fn execute(db: &mut PgConnection, command: Command) -> Result<Value> {
 			tier,
 			max_rows,
 		} => {
-			crate::plan_eviction(
-				db,
-				&system_id
-					.into_iter()
-					.map(edd_domain::SystemId::new)
-					.collect::<Result<Vec<_>>>()?,
-				tier.into(),
-				max_rows,
-			)
-			.await
+			let systems = system_id
+				.into_iter()
+				.map(edd_domain::SystemId::new)
+				.collect::<Result<Vec<_>>>()?;
+			let plan = crate::plan_eviction(db, &systems, tier.into(), max_rows).await?;
+			Ok(serde_json::to_value(plan)?)
 		}
 		Command::Execute {
 			plan_id,
 			expected_generation,
-		} => crate::execute_eviction(db, &plan_id, expected_generation).await,
+		} => Ok(serde_json::to_value(
+			crate::execute_eviction(db, plan_id, expected_generation).await?,
+		)?),
 		Command::WatermarkPlan {
 			system_id,
 			tier,

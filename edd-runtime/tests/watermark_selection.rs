@@ -160,10 +160,13 @@ impl Fixture {
 	async fn plan(&mut self) -> Result<Value> {
 		select_watermark_plan(&mut self.cache, EvictionTier::BodyMaterials, &limits()).await
 	}
-	async fn execute(&mut self, plan: &Value) -> Result<Value> {
+	async fn execute(&mut self, plan: &Value) -> Result<edd_catalog::retention::Eviction> {
 		edd_cache::execute_eviction(
 			&mut self.cache,
-			plan["plan"]["plan_id"].as_str().context("plan missing")?,
+			plan["plan"]["plan_id"]
+				.as_str()
+				.context("plan missing")?
+				.parse()?,
 			plan["plan"]["catalog_generation"].as_i64().unwrap(),
 		)
 		.await
@@ -333,10 +336,7 @@ async fn frozen_evidence_and_existing_guards_are_rechecked_before_explicit_execu
 	ensure!(f.counts().await? == before);
 	let plan = f.plan().await?;
 	let result = f.execute(&plan).await?;
-	ensure!(
-		result["permanent_identities_preserved"] == true
-			&& result["affected_rows"].as_i64().unwrap() > 0
-	);
+	ensure!(result.permanent_identities_preserved == Some(true) && result.affected_rows > 0);
 	let after = f.counts().await?;
 	ensure!(after.0 == before.0 && after.1 == before.1 && after.2 == before.2 - 2);
 	let frozen: Value =
@@ -496,7 +496,7 @@ async fn offline_backup_retains_frozen_metadata_but_never_activates_restored_pla
 	ensure!(frozen == restored_frozen);
 	let error = edd_cache::execute_eviction(
 		&mut restored,
-		id,
+		id.parse()?,
 		plan["plan"]["catalog_generation"].as_i64().unwrap(),
 	)
 	.await

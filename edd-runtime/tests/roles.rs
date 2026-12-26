@@ -253,18 +253,11 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 		1000,
 	)
 	.await?;
+	ensure!(plan.system_ids.is_empty(), "runtime bypassed a pin");
 	ensure!(
-		plan["system_ids"].as_array().unwrap().is_empty(),
-		"runtime bypassed a pin"
-	);
-	ensure!(
-		edd_cache::execute_eviction(
-			&mut cache,
-			plan["plan_id"].as_str().unwrap(),
-			plan["catalog_generation"].as_i64().unwrap()
-		)
-		.await
-		.is_err(),
+		edd_cache::execute_eviction(&mut cache, plan.plan_id, plan.catalog_generation)
+			.await
+			.is_err(),
 		"policy-disabled execution succeeded"
 	);
 	// An unpinned plan is invalid as soon as a real interest update changes scope.
@@ -280,13 +273,9 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	policy.allow_eviction = true;
 	edd_cache::configure(&mut admin, &policy, Some(1)).await?;
 	ensure!(
-		edd_cache::execute_eviction(
-			&mut cache,
-			plan["plan_id"].as_str().unwrap(),
-			plan["catalog_generation"].as_i64().unwrap()
-		)
-		.await
-		.is_err()
+		edd_cache::execute_eviction(&mut cache, plan.plan_id, plan.catalog_generation)
+			.await
+			.is_err()
 	);
 	edd_cache::update_interest(&mut cache, &interest(0.0, 3)).await?;
 	let plan = edd_cache::plan_eviction(
@@ -297,14 +286,9 @@ async fn real_cache_login_uses_narrow_ports_and_cannot_mutate_or_read_other_owne
 	)
 	.await?;
 	ensure!(
-		edd_cache::execute_eviction(
-			&mut cache,
-			plan["plan_id"].as_str().unwrap(),
-			plan["catalog_generation"].as_i64().unwrap()
-		)
-		.await?["affected_rows"]
-			.as_i64()
-			.unwrap()
+		edd_cache::execute_eviction(&mut cache, plan.plan_id, plan.catalog_generation)
+			.await?
+			.affected_rows
 			> 0
 	);
 	let permanent: i64 = sqlx::query_scalar("SELECT count(*) FROM edda_catalog.system_positions")

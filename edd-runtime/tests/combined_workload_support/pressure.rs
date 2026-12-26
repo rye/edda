@@ -262,7 +262,7 @@ async fn run() -> Result<()> {
 	ensure!(completed["attempts"] == 1 && completed["fence"] == 1);
 	ensure!(edd_catalog::catalog_generation(&mut admin).await? == generation + 1);
 	let counts = edd_catalog::resource_counts(&mut admin).await?;
-	ensure!(counts["systems"] == 5 && counts["body_observations"] == 4 * BODIES);
+	ensure!(counts.systems == 5 && counts.body_observations == i64::try_from(4 * BODIES)?);
 	let inventory: Value = http
 		.get(format!("{base}/v1/commander/inventory"))
 		.bearer_auth(READER)

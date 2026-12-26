@@ -2,7 +2,7 @@
 use crate::common::{Extract, body};
 use anyhow::Result;
 use edd_catalog::{
-	import::{DetailTier, ExtractSelection},
+	import::{DetailTier, ExtractSelection, ImportReceipt},
 	load_extract, load_scoped_extract,
 };
 use edd_domain::{PositionLy, SystemAddress};
@@ -43,7 +43,7 @@ pub(crate) async fn load_tier(
 	db: &mut PgConnection,
 	directory: &Path,
 	tier: DetailTier,
-) -> Result<Value> {
+) -> Result<ImportReceipt> {
 	load_scoped_extract(
 		db,
 		directory,
@@ -89,7 +89,7 @@ pub(crate) async fn preflight_first_wins(
 	let a = load_extract(&mut tx, &first.0).await?;
 	load_extract(&mut tx, &second.0).await?;
 	let winner = sql_winner(&mut tx).await?;
-	let first_wins = a["artifact_key"] == winner;
+	let first_wins = a.artifact_key == winner;
 	tx.rollback().await?;
 	Ok(first_wins)
 }

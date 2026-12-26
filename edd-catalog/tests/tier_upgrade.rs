@@ -135,7 +135,7 @@ async fn upgrade_fences_old_queries_and_guards_without_guessing_legacy_equivalen
 		"migration retained certified old guards"
 	);
 	ensure!(
-		retention::execute_eviction(&mut db, plan["plan_id"].as_str().unwrap(), generation)
+		retention::execute_eviction(&mut db, plan.plan_id, generation)
 			.await
 			.is_err(),
 		"migration allowed a saved old-generation deletion plan"

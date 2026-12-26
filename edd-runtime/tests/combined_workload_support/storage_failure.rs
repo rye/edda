@@ -288,7 +288,7 @@ async fn run() -> Result<()> {
 	.await??;
 	ensure!(edd_catalog::catalog_generation(&mut admin).await? == generation + 1);
 	let counts = edd_catalog::resource_counts(&mut admin).await?;
-	ensure!(counts["systems"] == 2 && counts["body_observations"] == 128);
+	ensure!(counts.systems == 2 && counts.body_observations == 128);
 	let inventory: Value = http
 		.get(format!("{base}/v1/commander/inventory"))
 		.bearer_auth(READER)

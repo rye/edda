@@ -215,12 +215,7 @@ async fn restricted_stream_preserves_public_privacy_stable_identity_and_correcte
 		100,
 	)
 	.await?;
-	edd_cache::execute_eviction(
-		&mut admin,
-		plan["plan_id"].as_str().unwrap(),
-		plan["catalog_generation"].as_i64().unwrap(),
-	)
-	.await?;
+	edd_cache::execute_eviction(&mut admin, plan.plan_id, plan.catalog_generation).await?;
 	let mut rehydrate = request(42, DetailTier::BodyMaterials);
 	rehydrate.required_generation = 2;
 	let restored = run_registered(&mut importer, &base, &rehydrate).await?;

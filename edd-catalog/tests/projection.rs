@@ -84,7 +84,7 @@ async fn corrected_projection_wins_before_time_and_is_scoped_per_system() -> Res
 			edd_catalog::select_position(
 				&mut db,
 				SystemAddress::new(42),
-				old_receipt["artifact_key"].as_str().unwrap(),
+				&old_receipt.artifact_key,
 				generation,
 				"public source preference",
 			)
@@ -133,7 +133,7 @@ async fn corrected_projection_wins_before_time_and_is_scoped_per_system() -> Res
 			edd_catalog::select_position(
 				&mut db,
 				SystemAddress::new(42),
-				old_receipt["artifact_key"].as_str().unwrap(),
+				&old_receipt.artifact_key,
 				generation,
 				"superseded"
 			)
@@ -152,7 +152,7 @@ async fn corrected_projection_wins_before_time_and_is_scoped_per_system() -> Res
 		std::fs::write(new.0.join("manifest.json"), serde_json::to_vec(&meta)?)?;
 		let next = load_extract(&mut db, &new.0).await?;
 		ensure!(
-			next["artifact_key"] != prior && next["already_loaded"] == false,
+			next.artifact_key != prior && !next.already_loaded,
 			"normalizer-only revision reused old immutable artifact identity"
 		);
 		revision(&new, 2)?;

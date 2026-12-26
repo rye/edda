@@ -1,21 +1,22 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sessionContext } from "./access";
-import { journalContext } from "./events";
+import { journalContext, SharedVoice } from "./events";
 import { FeedHttpError, ReaderRefused, readJson, time, type Numeric } from "./feeds";
 import { Metrics } from "./shared";
-import { UnsoldData, unsoldDataPath, unsoldStringKeys, type UnsoldDataView } from "./unsold-data";
+import { heldFor, UnsoldData, unsoldDataPath, unsoldStringKeys, type UnsoldDataView } from "./unsold-data";
 
 type Age = {
 	source_age_seconds?: Numeric | null;
 	source_age_status?: string;
 	receipt_age_seconds?: Numeric | null;
 	receipt_age_status?: string;
-	stale?: boolean;
+	stale?: boolean | null;
 };
 type Observation = Age & { source?: string; observed_at?: string; source_time_status?: string };
 type Evidence = { observation?: Observation; event_kind?: string };
 type System = { system_name?: string; system_address?: string };
 type Gap = { transport_gap?: boolean };
+type Policy = { version?: Numeric; basis?: string; max_age_seconds?: Numeric };
 type Location = Gap & {
 	confirmed_location?: System & { star_pos_ly?: Numeric[]; observation?: Observation };
 	location_confidence?: string;
@@ -69,8 +70,47 @@ function display(value: Value) {
 function label(value?: string, labels: Record<string, string> = {}) {
 	return value == null ? "Unknown" : Object.hasOwn(labels, value) ? labels[value] : value.replaceAll("_", " ");
 }
+/** A whole number of seconds in at most two units, such as "2 d 3 h". */
+export function duration(value: Numeric) {
+	const seconds = Math.floor(Number(value));
+	if (!Number.isFinite(seconds) || seconds < 0) return "Unknown";
+	if (seconds < 60) return `${seconds} s`;
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes} min`;
+	const hours = Math.floor(minutes / 60);
+	return hours < 24 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+/**
+ * A response with its ages moved forward by the time since it was fetched. An
+ * unknown age stays unknown. An observation that was within the reported policy
+ * becomes stale once its source age passes the maximum; unknown staleness stays unknown.
+ */
+export function advanceAges<T>(view: T, elapsed: number): T {
+	const policy = (view as { freshness_policy?: Policy | null } | null)?.freshness_policy;
+	const limit = policy?.max_age_seconds;
+	const max = typeof limit === "number" || (typeof limit === "string" && /^\d+$/.test(limit)) ? Number(limit) : NaN;
+	const supported = (policy?.version === 1 || policy?.version === "1") && policy.basis === "source_observation_age"
+		&& Number.isInteger(max) && max > 0 && max <= 0xffff_ffff;
+	const known = (seconds: unknown, status: unknown): seconds is Numeric => seconds != null && (status == null || status === "known");
+	function advance(value: unknown): unknown {
+		if (Array.isArray(value)) return value.map(advance);
+		if (value === null || typeof value !== "object") return value;
+		const next: Record<string, unknown> = {};
+		for (const [key, child] of Object.entries(value)) next[key] = advance(child);
+		if (!supported && typeof next.stale === "boolean") next.stale = null;
+		if (known(next.receipt_age_seconds, next.receipt_age_status)) {
+			next.receipt_age_seconds = Number(next.receipt_age_seconds) + elapsed;
+		}
+		if (known(next.source_age_seconds, next.source_age_status)) {
+			next.source_age_seconds = Number(next.source_age_seconds) + elapsed;
+			if (next.stale === false && Math.floor(Number(next.source_age_seconds)) > max) next.stale = true;
+		}
+		return next;
+	}
+	return advance(view) as T;
+}
 function age(seconds?: Numeric | null, status?: string) {
-	if (seconds != null && (status == null || status === "known")) return `${seconds} s`;
+	if (seconds != null && (status == null || status === "known")) return duration(seconds);
 	if (status === "future_timestamp") return "Unknown (future timestamp)";
 	if (status === "out_of_range") return "Unknown (out of range)";
 	return "Unknown";
@@ -94,6 +134,25 @@ const gap = (value?: boolean) => value === true ? "Incomplete (gap detected)" : 
 function Fields({ values }: { values: Field[] }) {
 	return <Metrics values={values.map(([name, value]) => [name, display(value)])} />;
 }
+/** The location's own clocks in one line, separate from when this page last fetched them. */
+function LocationFreshness({ view }: { view: Location }) {
+	const observation = view.confirmed_location?.observation;
+	const clock = (seconds?: Numeric | null, status?: string) => {
+		const text = age(seconds, status);
+		return text.startsWith("Unknown") ? text.replace("Unknown", "time unknown") : `${text} ago`;
+	};
+	return <p className="note" data-freshness="location">
+		{view.confirmed_location == null ? "No confirmed location, so its age is unknown" : <>
+			Location observed {observation?.source_time_status === "invalid" ? "time unknown (invalid timestamp)"
+				: clock(observation?.source_age_seconds, observation?.source_age_status)}
+			{" · "}received {clock(observation?.receipt_age_seconds, observation?.receipt_age_status)}
+			{" · "}{observation?.stale == null ? "staleness unknown"
+				: observation.stale ? "stale under source-age policy" : "within source-age policy"}
+		</>}
+		{view.transport_gap === true ? " · journal gap detected, so later movement may be missing"
+			: view.transport_gap == null && " · journal gaps unknown"}
+	</p>;
+}
 function ConfirmedLocation({ view }: { view: Location }) {
 	const location = view.confirmed_location;
 	return <Fields values={[
@@ -112,28 +171,44 @@ function ConfirmedLocation({ view }: { view: Location }) {
 	]} />;
 }
 function MaterialInventory({ view }: { view: Inventory }) {
-	return <>{categories.map(category => <MaterialCategory key={category} category={category} view={view} />)}</>;
+	const [filter, setFilter] = useState("");
+	const query = filter.trim().toLowerCase();
+	const observed = categories.map(category => view.materials?.[category]).filter(value => value != null);
+	const names = observed.flatMap(value => Object.keys(value));
+	const matches = names.filter(name => name.toLowerCase().includes(query));
+	return <>
+		<div className="controls">
+			<label>Filter materials <input type="search" value={filter} onChange={event => setFilter(event.target.value)} /></label>
+			<span role="status">{observed.length === 0 ? "No materials observed yet"
+				: query ? `${matches.length} of ${names.length} materials match` : `${names.length} materials listed`}</span>
+		</div>
+		{categories.map(category => <MaterialCategory key={category} category={category} view={view} query={query} />)}
+	</>;
 }
-function MaterialCategory({ category, view }: { category: Category; view: Inventory }) {
+function MaterialCategory({ category, view, query }: { category: Category; view: Inventory; query: string }) {
 	const status = view.category_status?.[category];
 	const complete = view.category_complete?.[category];
 	const materials = view.materials?.[category];
 	const counts = materials == null ? null : Object.entries(materials);
+	// The journal's own names, as displayed. Only the name is matched, never the count.
+	const matches = counts?.filter(([name]) => name.toLowerCase().includes(query)) ?? [];
 	const [open, setOpen] = useState<boolean>();
 	const incomplete = status?.confidence === "incomplete" || status?.complete === false || complete === false || view.transport_gap === true;
 	const confirmed = status?.confidence === "complete_applied_prefix" || status?.complete === true || complete === true;
 	const completeness = incomplete ? "Incomplete" : confirmed ? "Complete for applied journal" : "Unknown";
-	const summary = counts == null ? "Not observed" : counts.length === 0 ? "Observed empty" : "";
+	const summary = counts == null ? "Not observed" : counts.length === 0 ? "Observed empty"
+		: !query ? "" : matches.length === 0 ? "No match" : `${matches.length} of ${counts.length} match`;
 	return <details open={open ?? Boolean(counts?.length)}>
 		<summary onClick={event => {
 			event.preventDefault();
 			setOpen(!event.currentTarget.parentElement?.hasAttribute("open"));
-		}}>{[category, completeness, summary].filter(Boolean).join(" · ")}</summary>
+		}}>{[category, completeness, summary, status?.stale && "Stale"].filter(Boolean).join(" · ")}</summary>
 		<Fields values={[...ages(status), ["Stale under source-age policy", status?.stale]]} />
-		{counts && counts.length > 0 && <Fields values={counts} />}
+		{matches.length > 0 ? <Fields values={matches} />
+			: Boolean(counts?.length) && <p className="note">No material in this category matches the filter.</p>}
 	</details>;
 }
-function ExplorationOpportunities({ view }: { view: Opportunities }) {
+function ExplorationOpportunities({ view, now }: { view: Opportunities; now: number }) {
 	return <>
 		<Fields values={[["System address", view.system_address], ["Transport gap", gap(view.transport_gap)]]} />
 		{(view.system_address == null || view.opportunities == null) ? <p className="note">Not observed</p>
@@ -147,7 +222,7 @@ function ExplorationOpportunities({ view }: { view: Opportunities }) {
 					unreliable_populated_system: "Unreliable in populated system",
 					unknown_population: "Unknown population", unknown: "Unknown",
 				})],
-				["Source time", item.observed_at],
+				["Source time", item.observed_at], ["Source age", heldFor(item.observed_at, now)],
 			]} />
 			{item.explanation && <p className="note">{item.explanation}</p>}
 		</div>)}
@@ -271,7 +346,7 @@ function useCommander() {
 					if (visible() && !signal.aborted) {
 						setResults(previous => ({
 							...previous,
-							[name]: data == null ? { error: "Unavailable. Retrying automatically." } : { data, updated: Date.now() / 1000 },
+							[name]: data == null ? { ...previous[name], error: "Unavailable. Retrying automatically." } : { data, updated: Date.now() / 1000 },
 						}));
 					}
 				} catch (error) {
@@ -313,24 +388,53 @@ function useCommander() {
 	return results;
 }
 
+/** The current time in milliseconds, renewed often enough for displayed ages to advance between refreshes. */
+function useNow() {
+	const [, tick] = useState(0);
+	useEffect(() => {
+		const update = () => { if (!document.hidden) tick(value => value + 1); };
+		const timer = setInterval(update, 10000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
+	}, []);
+	return Date.now();
+}
+
 function CommanderSections() {
 	const results = useCommander();
+	const now = useNow();
+	const sinceFetch = (updated?: number) => Math.max(0, now / 1000 - (updated ?? 0));
+	function view<K extends keyof Payloads>(name: K): Payloads[K] | undefined {
+		const result = results[name];
+		return result?.data && advanceAges(result.data as Payloads[K], sinceFetch(result.updated));
+	}
+	const location = view("context");
+	const inventory = view("inventory");
+	const opportunities = view("opportunities");
+	const bodies = view("body-context");
+	const unsold = view("unsold-data");
 	const content: Record<keyof Payloads, ReactNode> = {
-		context: results.context?.data && <ConfirmedLocation view={results.context.data} />,
-		inventory: results.inventory?.data && <MaterialInventory view={results.inventory.data} />,
-		opportunities: results.opportunities?.data && <ExplorationOpportunities view={results.opportunities.data} />,
-		"body-context": results["body-context"]?.data && <BodyContext view={results["body-context"].data} />,
-		"unsold-data": results["unsold-data"]?.data && <UnsoldData view={results["unsold-data"].data} />,
+		context: location && <><LocationFreshness view={location} /><ConfirmedLocation view={location} /></>,
+		inventory: inventory && <MaterialInventory view={inventory} />,
+		opportunities: opportunities && <ExplorationOpportunities view={opportunities} now={now} />,
+		"body-context": bodies && <BodyContext view={bodies} />,
+		"unsold-data": unsold && <UnsoldData view={unsold} now={now} />,
 	};
 	return <div className="commander-grid">
 		{sections.map(([name, title]) => {
 			const result = results[name];
-			const state = !result ? "Loading…" : !result.error ? "Current"
+			// A successful fetch says nothing about the age of what it returned.
+			const state = !result ? "Loading…" : !result.error ? "Last refresh succeeded"
 				: result.data ? `Showing last available data · ${result.error}` : result.error;
 			return <section key={name} className="panel" aria-labelledby={`commander-${name}`}>
 				<h2 id={`commander-${name}`}>{title}</h2>
-				<p className="feed-status" title={state}>
-					<span role="status">{state}</span><span>Updated {time(result?.updated)}</span>
+				<p className="feed-status">
+					<span role="status" title={state}>{state}</span>
+					{result?.updated == null ? <span>Not fetched yet</span>
+						: <span title={time(result.updated)}>Fetched {duration(sinceFetch(result.updated))} ago</span>}
 				</p>
 				{content[name]}
 			</section>;
@@ -342,6 +446,7 @@ export function CommanderView() {
 	const { revision } = useContext(sessionContext);
 	return <>
 		<h1>Commander</h1>
+		<SharedVoice />
 		<CommanderSections key={revision} />
 	</>;
 }

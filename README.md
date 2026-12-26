@@ -31,7 +31,16 @@ Install the pinned tools with `mise install`, then install the dashboard
 dependencies once with `(cd apps/edd-ui && bun install --frozen-lockfile)`.
 The default build embeds the React dashboard. Installed binaries need no Bun.
 
+Every build of `eddington` embeds its full Git commit. Use `eddington --version`
+to identify the base commit, including on a collector-only installation.
+Local edits can still differ from that commit. Checkouts read Git HEAD and
+`git archive HEAD` fills in `SOURCE-REVISION.txt`. For other source exports,
+set `EDDINGTON_GIT_SHA` to the full 40-digit commit SHA or write it to
+`SOURCE-REVISION.txt` at the workspace root. Missing, invalid or conflicting
+revisions stop the build.
+
 ```sh
+cargo run -- --version
 cargo run -- --help
 cargo run -- ingest-api --help
 cargo run -- ui --help

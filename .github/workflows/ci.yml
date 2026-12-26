@@ -73,6 +73,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check binary source revisions
+        run: python3 scripts/test-build-revision.py
+
       - name: Check crate boundaries
         env:
           CARGO_NET_OFFLINE: "true"

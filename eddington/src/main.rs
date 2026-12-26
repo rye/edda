@@ -13,6 +13,12 @@ mod roles;
 fn commands() -> Command {
 	let app = Command::new("eddington")
 		.about("Elite Dangerous journal and galaxy services")
+		.version(concat!(
+			env!("CARGO_PKG_VERSION"),
+			" (",
+			env!("EDDINGTON_BUILD_SHA"),
+			")"
+		))
 		.subcommand_required(true);
 	#[cfg(feature = "clients")]
 	let app = app.subcommands([

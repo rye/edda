@@ -28,18 +28,16 @@ try {
     $Metadata = $MetadataText | ConvertFrom-Json
     $Compiler = & rustc -vV
     if ($LASTEXITCODE -ne 0) { throw 'Rust compiler is unavailable.' }
-    $SourceRevision = 'unrecorded'
-    if (Test-Path -LiteralPath (Join-Path $Repository 'SOURCE-REVISION.txt')) {
-        $SourceRevision = (Get-Content -Raw -LiteralPath (Join-Path $Repository 'SOURCE-REVISION.txt')).Trim()
-    } elseif ((Test-Path -LiteralPath (Join-Path $Repository '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-        $SourceRevision = & git rev-parse HEAD
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot identify source revision.' }
-    }
     & cargo build --locked --release --target $Target -p eddington --no-default-features --features collector
     if ($LASTEXITCODE -ne 0) { throw 'Collector build failed; check target and MSVC build tools.' }
     & cargo test --locked --target $Target -p edd-collector --lib
     if ($LASTEXITCODE -ne 0) { throw 'Native collector unit tests failed.' }
     $BinaryDirectory = Join-Path $Metadata.target_directory "$Target/release"
+    $Version = & (Join-Path $BinaryDirectory 'eddington.exe') --version
+    if ($LASTEXITCODE -ne 0 -or $Version -cnotmatch '^eddington \S+ \(([0-9a-f]{40})\)$') {
+        throw 'Cannot read the commit SHA from the built collector.'
+    }
+    $SourceRevision = $Matches[1]
     New-Item -ItemType Directory -Path $Output | Out-Null
     Copy-Item -LiteralPath (Join-Path $BinaryDirectory 'eddington.exe') -Destination $Output
     Copy-Item -LiteralPath (Join-Path $Repository 'edd-collector/README.md') -Destination (Join-Path $Output 'COLLECTOR.md')

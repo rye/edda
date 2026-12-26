@@ -1,13 +1,16 @@
 //! Scheduled Spansh maintenance shared by the CLI and service hosts.
 
 pub(crate) mod cycle;
+mod requests;
 
 use crate::{
 	database::{self, Connection, Fence, Lost, TTL, maintenance as stored},
 	gaps,
 	guard::ResourceGuard,
 	interrupt::is_clean_import_stop,
-	live, parser, performance, reporting, scope,
+	live, parser, performance, reporting,
+	retirement::Retirement,
+	scope,
 	spansh_chain::{self, MonthMode},
 };
 use anyhow::{Context, Result, ensure};
@@ -18,6 +21,7 @@ use edd_eddn::{
 	storage::{atomic, lock},
 };
 use futures_util::FutureExt;
+use requests::{Change, Requests};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -291,6 +295,7 @@ pub async fn run(
 		let mut connection = database::connect(url).await?;
 		if let Err(error) = &result
 			&& !is_clean_import_stop(error)
+			&& !error.is::<requests::ManualPass>()
 			&& let Err(status) = stored::record_failure(&mut connection, &fence, error).await
 		{
 			eprintln!("Spansh maintenance could not record its failure: {status:#}");
@@ -394,8 +399,7 @@ async fn run_with_messages(
 		result
 	};
 	let result = run_owned(config, url, guard, invocation, archives, status_db, ends).await;
-	let ended = live.stop().await;
-	result.and(ended)
+	requests::with_live(result, live.stop().await)
 }
 
 async fn run_owned(
@@ -409,61 +413,58 @@ async fn run_owned(
 ) -> Result<()> {
 	let root = &config.root;
 	let intake = scope::Scope::load(root)?.intake();
-	let interval = Duration::from_secs(config.interval_seconds);
 	let fence = guard
 		.fence
 		.as_ref()
 		.expect("owned maintenance requires fencing");
 	tokio::pin!(shutdown);
 	let mut turn = gaps::Turn::default();
+	let mut requests = Requests::new(requests::Stored::new(url, fence));
+	// The status row is about to name this lease, which would revive a dead request.
+	requests.start().await?;
+	let mut requested: Option<String> = None;
+	// What the last scheduled pass reported. A manual pass adds to it.
+	let mut standing = Value::Null;
+	let mut scheduled = Utc::now();
 	loop {
-		let chain = spansh_chain::State::load(root, &intake)?.status();
-		tokio::time::timeout(RETRY, stored::begin(status_db, fence, &chain)).await??;
-		let mut signaled = false;
-		let mut retirements = Vec::new();
-		let cycle = {
-			let cycle_shutdown = async {
-				let result = (&mut shutdown).await;
-				signaled = true;
-				result
-			};
-			tokio::pin!(cycle_shutdown);
-			Box::pin(maintain_snapshot(
-				root,
-				url,
-				config.max_record_bytes,
-				guard,
-				cycle_shutdown,
-				&mut retirements,
-				async |retirements| {
-					prepare_snapshot(
-						root,
-						[
-							&config.full_url,
-							&config.day_url,
-							&config.week_url,
-							&config.month_url,
-						],
-						config.reserve_bytes,
-						invocation.policy(config),
-						retirements,
-					)
-					.await
-				},
-			))
-			.await
+		let manual = requested.is_some();
+		let mut chain = spansh_chain::State::load(root, &intake)?.status();
+		if manual {
+			keep_broken_chain(&mut chain, &standing);
+		}
+		let begin = requests::Status {
+			db: status_db,
+			url,
+			fence,
+			chain: &chain,
+			change: Change::Begin,
 		};
+		requests::write_status(manual, begin).await?;
+		let mut retirements = Vec::new();
+		let (cycle, ended) = Box::pin(check_dumps(
+			config,
+			url,
+			guard,
+			invocation,
+			requested.as_deref(),
+			&mut retirements,
+			&mut shutdown,
+		))
+		.await;
+		let signaled = ended.is_some();
 		if signaled && cycle.is_err() && !invocation.once() && retirements.is_empty() {
-			return cycle.map(|_| ());
+			return cycle
+				.map(|_| ())
+				.map_err(|error| requests::failed_pass(manual, ended, error));
 		}
 		let (mut state, stopped, mut error) = match cycle {
 			Ok((state, stopped)) => (state, stopped, None),
 			Err(error) => (maintenance_error(root, &error)?, false, Some(error)),
 		};
 		state["retirements"] = serde_json::to_value(retirements)?;
-		if config.fill_gaps && !stopped && !signaled {
+		if !manual && config.fill_gaps && !stopped && !signaled {
 			// Filling a day can take hours, so the dump cycle is reported first.
-			record_cycle(status_db, fence, root, &intake, &state, None).await?;
+			record_cycle(status_db, url, fence, root, &intake, &state, None).await?;
 			let (report, result, signal) =
 				recover_gaps(config, url, guard, archives, &mut turn, &mut shutdown).await;
 			state["archive_recovery"] = report;
@@ -475,24 +476,102 @@ async fn run_owned(
 			// The next cycle looks for dumps as usual and tries the archives again.
 			error = error.or(result.err());
 		}
-		let next_poll = (!invocation.once() && !stopped && !signaled).then(|| {
-			Utc::now() + chrono::TimeDelta::seconds(config.interval_seconds.cast_signed())
+		let finished = requested.take().map(|tier| {
+			let outcome = requests::outcome(stopped || signaled, error.is_some(), &state);
+			(tier, outcome)
 		});
-		record_cycle(status_db, fence, root, &intake, &state, next_poll).await?;
+		if let Some((tier, outcome)) = &finished {
+			if let Some(error) = &error {
+				eprintln!("The manual Spansh {tier} request ended as {outcome}: {error:#}");
+			}
+			let coverage = spansh_chain::State::load(root, &intake)?.status();
+			state = requests::merge(&standing, tier, outcome, state, coverage);
+		} else {
+			scheduled =
+				Utc::now() + chrono::TimeDelta::seconds(config.interval_seconds.cast_signed());
+		}
+		let next_poll = (!invocation.once() && !stopped && !signaled).then_some(scheduled);
+		record_cycle(status_db, url, fence, root, &intake, &state, next_poll).await?;
+		if let Some((tier, outcome)) = finished {
+			requests.finish(tier, outcome).await?;
+		}
 		if (invocation.once() || signaled)
 			&& let Some(error) = error
 		{
-			return Err(error);
+			return Err(requests::failed_pass(manual, ended, error));
 		}
 		println!("{state}");
 		if invocation.once() || stopped {
 			return Ok(());
 		}
 		tokio::select! {
+			biased;
 			signal = &mut shutdown => return Ok(signal?),
-			() = tokio::time::sleep(interval) => {}
+			result = requests.wait(scheduled) => requested = result?,
 		}
+		standing = state;
 	}
+}
+
+/// How `shutdown` ended during a pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ended {
+	/// Someone asked maintenance to stop.
+	Asked,
+	/// Something beside the pass failed, such as the lease or the merge of live messages.
+	Failed,
+}
+
+/// Looks for a dump and imports it, of the requested tier if there is one. Also tells
+/// whether and how `shutdown` ended meanwhile.
+async fn check_dumps(
+	config: &Settings,
+	url: Option<&str>,
+	guard: &ResourceGuard,
+	invocation: Invocation,
+	requested: Option<&str>,
+	retirements: &mut Vec<Retirement>,
+	shutdown: impl Future<Output = std::io::Result<()>>,
+) -> (Result<(Value, bool)>, Option<Ended>) {
+	let mut ended = None;
+	let cycle_shutdown = async {
+		let result = shutdown.await;
+		ended = Some(if result.is_ok() {
+			Ended::Asked
+		} else {
+			Ended::Failed
+		});
+		result
+	};
+	let cycle = {
+		tokio::pin!(cycle_shutdown);
+		maintain_snapshot(
+			&config.root,
+			url,
+			config.max_record_bytes,
+			guard,
+			cycle_shutdown,
+			retirements,
+			async |retirements| {
+				prepare_snapshot(
+					&config.root,
+					[
+						&config.full_url,
+						&config.day_url,
+						&config.week_url,
+						&config.month_url,
+					],
+					config.reserve_bytes,
+					invocation.policy(config),
+					requested,
+					retirements,
+				)
+				.await
+			},
+		)
+		.await
+	};
+	(cycle, ended)
 }
 
 /// Runs one pass of archive recovery on a thread of its own, since it reads and
@@ -546,8 +625,16 @@ async fn recover_gaps(
 	}
 }
 
+/// The status row and `maintenance.json` name the same break in the chain.
+fn keep_broken_chain(chain: &mut Value, state: &Value) {
+	if let Some(broken) = state.get("broken_chain") {
+		chain["broken_chain"] = broken.clone();
+	}
+}
+
 async fn record_cycle(
 	status_db: &mut Connection,
+	url: Option<&str>,
 	fence: &Fence,
 	root: &Path,
 	intake: &str,
@@ -557,15 +644,19 @@ async fn record_cycle(
 	// Record the local outcome even if the database status cannot be written.
 	atomic(&root.join("maintenance.json"), state)?;
 	let mut chain = spansh_chain::State::load(root, intake)?.status();
-	if let Some(broken) = state.get("broken_chain") {
-		chain["broken_chain"] = broken.clone();
-	}
+	keep_broken_chain(&mut chain, state);
 	let error = cycle_error(state);
-	tokio::time::timeout(
-		RETRY,
-		stored::finish(status_db, fence, error.as_deref(), &chain, next_poll),
-	)
-	.await?
+	let finish = requests::Status {
+		db: status_db,
+		url,
+		fence,
+		chain: &chain,
+		change: Change::Finish {
+			error: error.as_deref(),
+			next_poll,
+		},
+	};
+	requests::write_status(state.get("manual_request").is_some(), finish).await
 }
 
 /// The errors of the dump cycle and of the archive recovery after it. A day that

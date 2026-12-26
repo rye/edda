@@ -73,9 +73,9 @@ Documentation/skill changes: validate local links, skill frontmatter and
 `git diff --check`; no application restart is needed.
 
 Rust changes: run `cargo fmt --all`, focused tests and scoped Clippy. The checked-in
-`scripts/verify.py` defines `boundaries`, `fast`, `process`, `postgres` and `platform`
+`scripts/verify.py` defines `boundaries`, `fast`, `database`, `roles` and `platform`
 lanes. Inspect a lane before running it: ordinary MCP proofs also launch fixture
-servers; the process/PostgreSQL lanes start owned children/clusters. Follow the
+servers; the database lane starts owned children/clusters. Follow the
 server ownership rule and task-specific consent. Never select `edda-dev` as an
 integration-test scratch database. See [Rust verification](RUST-VERIFICATION.md).
 

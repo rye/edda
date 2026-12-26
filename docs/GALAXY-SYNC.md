@@ -1414,7 +1414,7 @@ short file and asks for `--restart`.
 ### Size and cost
 
 These estimates are for 190 million systems on storage that reads about 70 MB/s
-sequentially. Tile sizes come from the ignored `measure_synthetic_pyramid` test in
+sequentially. Tile sizes come from the ignored `manual_synthetic_pyramid` test in
 `edd-galaxy`: 16 million synthetic systems with random addresses gave 18.3 bytes
 of leaf payload and 6.4 bytes of aggregate payload per system, about 2,400 systems
 per leaf, and 27 seconds of encoding on one core. Real addresses share sector

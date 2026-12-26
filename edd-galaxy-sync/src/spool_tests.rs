@@ -256,10 +256,10 @@ fn capture_never_waits_long_for_retention_the_ledger_or_commands() -> Result<()>
 }
 
 /// Prints how fast the background thread clears a backlog with its normal
-/// pacing: `cargo test --release -- --ignored --nocapture retention_backlog_rate`.
+/// pacing: `cargo test --release -- --ignored --nocapture manual_retention_backlog_rate`.
 #[test]
 #[ignore = "measurement over a hundred thousand synthetic messages"]
-fn retention_backlog_rate() -> Result<()> {
+fn manual_retention_backlog_rate() -> Result<()> {
 	const BACKLOG: u64 = 100_000;
 	let d = tempfile::tempdir()?;
 	let root = d.path();

@@ -460,7 +460,7 @@ fn measure<T>(name: &str, bytes: &[u8], decode: fn(&[u8]) -> Result<T>) -> Resul
 
 #[test]
 #[ignore = "manual release-mode size and decode comparison"]
-fn compare_height_layouts() -> Result<()> {
+fn manual_height_layouts() -> Result<()> {
 	for full in [false, true] {
 		let cells = grid(full)?;
 		let base: Vec<_> = cells.iter().map(|c| c.base).collect();

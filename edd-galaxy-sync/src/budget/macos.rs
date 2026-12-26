@@ -284,7 +284,7 @@ mod tests {
 
 	#[test]
 	#[ignore = "read-only retained-tree benchmark; set EDDINGTON_BUDGET_BENCH_PATH"]
-	fn retained_tree_measurement() -> Result<()> {
+	fn manual_retained_tree() -> Result<()> {
 		let path = edd_config::environment("EDDINGTON_BUDGET_BENCH_PATH")
 			.context("set EDDINGTON_BUDGET_BENCH_PATH")?;
 		let path = Path::new(&path);

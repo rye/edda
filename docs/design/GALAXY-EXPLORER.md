@@ -274,7 +274,7 @@ reads at most one byte past the raw limit to detect excess output.
 #### Layout comparison
 
 Run the [comparison test](../../edd-galaxy/src/explorer/v2_tests.rs) with
-`cargo test -p edd-galaxy --release --lib compare_height_layouts -- --ignored --nocapture`.
+`cargo test -p edd-galaxy --release --lib manual_height_layouts -- --ignored --nocapture`.
 Both synthetic grids fill 4,096 X/Z cells, with either one occupied band
 per cell or all 24. Each occupied band has 1–4 systems. The dense
 experiment appends 24 little-endian u32 counts per cell. Both decoders

@@ -1,4 +1,4 @@
-//! Explicit copied-history acceptance. The ordinary opt-in process lane uses
+//! Explicit copied-history acceptance. The ordinary opt-in database lane uses
 //! synthetic input; private source paths are selected only by an explicit env var.
 use super::*;
 #[path = "history_collector.rs"]

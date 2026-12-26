@@ -1,5 +1,6 @@
-//! Run existing TestDatabase-based tests against a private owned cluster.
-//! Usage: cargo run -p edd-test-support --example verify-postgres --offline -- -p edd-search --tests -- --include-ignored --test-threads=1
+//! Runs a Cargo command against a private PostgreSQL server, which the tests that
+//! use `TestDatabase` connect to.
+//! Usage: `cargo run -p edd-test-support --example verify-postgres -- test -p edd-search -- --ignored`
 #[cfg(unix)]
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -9,12 +10,12 @@ async fn main() -> anyhow::Result<()> {
 	let args: Vec<_> = std::env::args_os().skip(1).collect();
 	ensure!(
 		!args.is_empty(),
-		"supply explicit cargo test package/target arguments"
+		"supply a Cargo command, such as `test -p edd-search -- --ignored`"
 	);
-	let cluster = IsolatedPostgres::start().await?;
+	let cluster = IsolatedPostgres::start_with_settings(&["max_connections=100"]).await?;
 	let options = cluster.options();
 	let mut command = tokio::process::Command::new("cargo");
-	command.args(["test", "--offline"]).args(args);
+	command.args(args);
 	for (name, _) in std::env::vars_os() {
 		if name.to_string_lossy().starts_with("PG") {
 			command.env_remove(name);
@@ -32,9 +33,9 @@ async fn main() -> anyhow::Result<()> {
 		.env("PGCONNECT_TIMEOUT", "3")
 		.stdin(Stdio::null())
 		.kill_on_drop(true);
-	let status = tokio::time::timeout(Duration::from_secs(600), command.status())
+	let status = tokio::time::timeout(Duration::from_mins(40), command.status())
 		.await
-		.context("isolated test command exceeded ten-minute deadline")??;
+		.context("isolated test command exceeded its 40-minute deadline")??;
 	ensure!(status.success(), "isolated test command failed: {status}");
 	cluster.assert_storage_bound()?;
 	Ok(())

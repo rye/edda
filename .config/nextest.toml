@@ -1,0 +1,12 @@
+# The database and process tests are the ones marked `#[ignore]`, so an ordinary run
+# leaves them out. `scripts/verify.py database` runs them with this profile.
+# A test whose name starts with `manual_` measures something or needs data that only
+# some computers have. It runs only when asked for by name.
+[profile.database]
+default-filter = "not test(/(^|::)manual_/)"
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+# These hold leases that expire within seconds, so nothing may run beside them.
+[[profile.database.overrides]]
+filter = "binary(acquisition_renewal)"
+threads-required = "num-test-threads"

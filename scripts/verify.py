@@ -38,42 +38,45 @@ def boundaries():
     visit('edd-collector', server, ['edd-collector'])
     print('Architecture dependency checks passed (normal/build, all target conditions).', flush=True)
 
-def tests(package, *targets):
-    args = ['cargo', 'test', '--offline', '-p', package]
-    for target in targets:
-        args += ['--test', target]
-    run(*args, '--', '--include-ignored', '--test-threads=1')
-
 def clippy():
     run('cargo', 'clippy', '--workspace', '--all-targets', '--offline', '--', '-D', 'warnings')
 
-def workspace_tests():
+def require_nextest():
     version = '0.9.152'
     installed = subprocess.run(['cargo', 'nextest', '--version'], cwd=ROOT,
                                capture_output=True, text=True)
     if installed.returncode or f'release: {version}' not in installed.stdout.splitlines():
         raise SystemExit(f'Install the runner with: cargo install cargo-nextest --locked --version {version}')
+
+def workspace_tests():
+    require_nextest()
     suite = run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast', check=False)
     run('cargo', 'test', '--workspace', '--doc', '--locked', '--offline', '--no-fail-fast')
     suite.check_returncode()
 
-def performance_tests():
-    # The query performance fixtures preload pg_stat_statements, which the installed
-    # PostgreSQL must provide. The tests of finishing a galaxy load and of archive
-    # recovery only need a server. Nextest reuses the build of the test lane.
-    selected = ['package(edd-galaxy-sync) and (test(/^performance::tests::/) or test(/^full_sync::tests::/) or test(/^maintenance::tests::/) or test(/^gaps::tests::/) or test(/^download::stream::tests::/) or binary(performance_cli))',
-                'package(edd-runtime) and binary(backup_review)',
-                'package(edd-galaxy-store) and binary(postgres) and (test(/finish/) or test(=a_load_goes_on_where_it_stopped) or test(/^contribution::/) or test(=any_order_gives_the_same_rows) or test(=one_bad_record_does_not_stop_the_others))',
-                'package(edd-galaxy-sync) and test(/^contribution::tests::/)']
-    run('cargo', 'nextest', 'run', '--workspace', '--locked', '--offline', '--no-fail-fast',
-        '--run-ignored', 'only', '--test-threads', '2',
-        '-E', ' or '.join(f'({part})' for part in selected))
+def database_tests(partition):
+    # Every ignored test, except the manual ones that .config/nextest.toml leaves out.
+    # A test never has to be listed here. The private server is for `TestDatabase`,
+    # and the other fixtures start their own.
+    require_nextest()
+    run('cargo', 'run', '--locked', '--offline', '-p', 'edd-test-support', '--example', 'verify-postgres', '--',
+        'nextest', 'run', '--profile', 'database', '--run-ignored', 'only', '--workspace', '--locked', '--offline',
+        '--no-fail-fast', *(['--partition', partition] if partition else []))
+
+def role_checks():
+    executable = os.environ['EDDINGTON_TEST_BINARY']
+    run('python3', 'scripts/check-roles.py', executable)
+    run('python3', 'scripts/check-tunnel-role.py', executable)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('lane', choices=['boundaries', 'clippy', 'test', 'fast', 'process', 'postgres', 'performance', 'platform'])
-    lane = parser.parse_args().lane
-    if lane in ('fast', 'test', 'performance', 'process', 'postgres'):
+    parser.add_argument('lane', choices=['boundaries', 'clippy', 'test', 'fast', 'roles', 'database', 'platform'])
+    parser.add_argument('--partition', help='run one part of the database tests, such as count:1/2')
+    options = parser.parse_args()
+    lane = options.lane
+    if options.partition and lane != 'database':
+        parser.error('--partition is only for the database lane')
+    if lane in ('fast', 'test', 'roles', 'database'):
         run('cargo', 'build', '--locked', '--offline', '-p', 'eddington')
         metadata = json.loads(subprocess.check_output(
             ['cargo', 'metadata', '--offline', '--no-deps', '--format-version', '1'], cwd=ROOT))
@@ -87,42 +90,16 @@ def main():
     if lane == 'test':
         workspace_tests()
         return
-    if lane == 'performance':
-        performance_tests()
+    if lane == 'roles':
+        role_checks()
+        return
+    if lane == 'database':
+        database_tests(options.partition)
         return
     boundaries()
     if lane == 'fast':
         clippy()
         workspace_tests()
-    elif lane in ('process', 'postgres'):
-        if lane == 'process':
-            run('python3', 'scripts/check-roles.py', os.environ['EDDINGTON_TEST_BINARY'])
-            run('python3', 'scripts/check-tunnel-role.py', os.environ['EDDINGTON_TEST_BINARY'])
-            tests('edd-ingest-api', 'credential_audiences', 'ingress', 'journal_process', 'sql_process', 'tls_transport')
-            tests('edd-mcp-server', 'bridge_protocol', 'http_transport')
-            tests('edd-reader-client')
-            tests('edd-collector', 'outage_recovery', 'rejection_recovery', 'tls_transport')
-        else:
-            tests('edd-galaxy')
-            tests('edd-galaxy-store', 'postgres')
-            tests('edd-galaxy-search', 'directory', 'exploration', 'postgres', 'stations')
-            tests('edd-galaxy-sync')
-            tests('edd-pg-session', 'cancelled_begin', 'transactions')
-            tests('edd-runtime', 'public_transactions', 'commit_boundary', 'acquisition_renewal_review',
-                  'watermark_selection', 'watermark_selection_review', 'commander_parser_upgrade',
-                  'commander_aborted_builds', 'commander_abort_review', 'backup_rebind', 'combined_workload')
-            tests('edd-importer', 'acquisition', 'acquisition_renewal', 'source_quarantine',
-                  'edsm_identity_revision', 'broad_scan', 'recovery')
-            # Legacy TestDatabase fixtures get an owned server, never ambient PGHOST.
-            for package, targets in (
-                ('edd-search', ['material_query', 'center', 'spatial_plan']),
-                ('edd-cache', ['durable', 'resources', 'http', 'demand_status']),
-                ('edd-mcp-server', ['search_query', 'center_selectors', 'reader_scope', 'commander_catalog', 'hydration']),
-            ):
-                args = ['cargo', 'run', '-p', 'edd-test-support', '--example', 'verify-postgres', '--offline', '--', '-p', package]
-                for target in targets:
-                    args += ['--test', target]
-                run(*args, '--', '--include-ignored', '--test-threads=1')
 
 if __name__ == '__main__':
     main()

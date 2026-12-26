@@ -21,6 +21,10 @@ description = "Run routine verification without PostgreSQL"
 depends = ["fmt"]
 run = "python3 scripts/verify.py fast"
 
+[tasks.database]
+description = "Run the database and process tests on private PostgreSQL servers"
+run = "python3 scripts/verify.py database"
+
 [tasks.ui]
 description = "Check the Bun dashboard"
 dir = "{{config_root}}/apps/edd-ui"
@@ -38,7 +42,7 @@ bun test --timeout 30000
 description = "Run the catalog CLI smoke test in a disposable PostgreSQL cluster"
 run = """
 cargo run --locked --offline -p edd-test-support --example verify-postgres -- \
-	-p edd-catalog-cli --test sample_proof -- \
+	test --offline -p edd-catalog-cli --test sample_proof -- \
 	--ignored --exact actual_cli_sample_retry_failures_and_readonly_public_workflow
 """
 

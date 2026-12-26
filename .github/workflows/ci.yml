@@ -167,25 +167,6 @@ jobs:
           CARGO_NET_OFFLINE: "true"
         run: python3 scripts/verify.py test
 
-      # The runner image has PostgreSQL 16. Query performance needs 17 or later.
-      - name: Install PostgreSQL 18 for the database fixtures
-        run: |
-          sudo install -d /etc/postgresql-common
-          echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf
-          # An outage of any apt source fails the refresh. The image adds some,
-          # such as Microsoft's, that these packages do not come from.
-          test -f /etc/apt/sources.list.d/ubuntu.sources
-          sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -print -delete
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y --no-install-recommends postgresql-18
-          test -f /usr/lib/postgresql/18/lib/pg_stat_statements.so
-          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
-
-      - name: Query performance and galaxy load fixtures
-        env:
-          CARGO_NET_OFFLINE: "true"
-        run: python3 scripts/verify.py performance
-
       - name: Drop workspace builds from the cache
         if: ${{ github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         run: python3 scripts/ci-prune-target.py
@@ -200,6 +181,93 @@ jobs:
             ~/.cargo/git/db
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # Documentation alone skips the database tests. Any other path counts as code, because
+  # those tests start the program that contains every crate.
+  changes:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          # A pull request is checked out as a merge, whose first parent is the base.
+          fetch-depth: 2
+
+      - name: Look for changes to code
+        id: changes
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            git diff --quiet HEAD^1 HEAD -- . ':!docs' ':!specs' ':!.agents' ':(exclude,glob)*.md'; then
+            code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  database:
+    name: Database tests (${{ matrix.part }} of 2)
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install tools pinned in mise.toml
+        uses: ./.github/actions/setup-mise
+
+      - name: Install dashboard build dependencies
+        working-directory: apps/edd-ui
+        run: bun install --frozen-lockfile
+
+      # The workspace test job saves this cache. Both jobs build the same dependencies.
+      - name: Restore Cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('mise.lock') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-test-${{ runner.os }}-${{ hashFiles('mise.lock') }}-
+
+      - name: Fetch locked dependencies
+        run: cargo fetch --locked
+
+      # The runner image has PostgreSQL 16. The query performance tests need 17 or later.
+      - name: Install PostgreSQL 18 for the database fixtures
+        run: |
+          sudo install -d /etc/postgresql-common
+          echo "create_main_cluster = false" | sudo tee /etc/postgresql-common/createcluster.conf
+          # An outage of any apt source fails the refresh. The image adds some,
+          # such as Microsoft's, that these packages do not come from.
+          test -f /etc/apt/sources.list.d/ubuntu.sources
+          sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -print -delete
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-18
+          test -f /usr/lib/postgresql/18/lib/pg_stat_statements.so
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+
+      - name: Database and process tests
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py database --partition count:${{ matrix.part }}/2
+
+      - name: Role lifecycle checks
+        if: ${{ matrix.part == 2 }}
+        env:
+          CARGO_NET_OFFLINE: "true"
+        run: python3 scripts/verify.py roles
 
   windows-collector:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
@@ -245,7 +313,7 @@ jobs:
   # when every job above passed, so the ruleset needs no update when jobs change.
   verify:
     if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    needs: [lint, clippy, test, windows-collector]
+    needs: [lint, clippy, test, changes, database, windows-collector]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -254,7 +322,12 @@ jobs:
           LINT: ${{ needs.lint.result }}
           CLIPPY: ${{ needs.clippy.result }}
           TEST: ${{ needs.test.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          DATABASE: ${{ needs.database.result }}
           WINDOWS: ${{ needs.windows-collector.result }}
         run: |
-          echo "lint=$LINT clippy=$CLIPPY test=$TEST"
-          test "$LINT" = success && test "$CLIPPY" = success && test "$TEST" = success && test "$WINDOWS" = success
+          echo "lint=$LINT clippy=$CLIPPY test=$TEST database=$DATABASE windows=$WINDOWS"
+          # Only a change without code may skip the database tests.
+          if [ "$CODE" = false ]; then DATABASE=${DATABASE/skipped/success}; fi
+          test "$LINT" = success && test "$CLIPPY" = success && test "$TEST" = success &&
+            test "$DATABASE" = success && test "$WINDOWS" = success

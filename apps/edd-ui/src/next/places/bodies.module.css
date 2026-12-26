@@ -38,8 +38,8 @@
 .rings li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
 .quiet { color: var(--muted); font-size: .875rem; }
 .tree .ports { display: flex; flex-wrap: wrap; gap: .2rem 1.1rem; padding: .35rem .5rem .5rem 4.15rem; font-size: .9375rem; }
-.ports li { display: inline-flex; align-items: center; gap: .4rem; color: var(--info); }
-.ports a { color: var(--info); text-decoration-color: transparent; }
+.ports li { max-width: 100%; display: inline-flex; align-items: center; gap: .4rem; color: var(--info); }
+.ports a { min-width: 0; overflow-wrap: anywhere; color: var(--info); text-decoration-color: transparent; }
 
 @media (width < 60rem) {
 	.body summary { grid-template-columns: 2.75rem minmax(0, 1fr) auto 1.2rem; }
@@ -47,8 +47,11 @@
 	.marks:empty { display: none; }
 }
 @media (width < 48rem) {
-	.tree { --step: .9rem; }
-	.body summary { gap: .3rem .6rem; padding-inline: .15rem; }
-	.tree .ports { padding-inline-start: 3.5rem; }
+	.tree { --step: min(.9rem, 4vw); }
+	/* The drawing and the distance make room when the text is very large. */
+	.body summary { grid-template-columns: min(2.75rem, 12vw) minmax(0, 1fr) auto min(1.2rem, 5vw); gap: .3rem min(.6rem, 2.5vw); padding-inline: .15rem; }
+	.body .art { max-width: 100%; }
+	.body .far { white-space: normal; text-align: end; }
+	.tree .ports { padding-inline-start: min(3.5rem, 15vw); }
 	.ports a { padding-block: .3rem; }
 }

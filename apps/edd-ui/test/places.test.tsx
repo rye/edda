@@ -684,6 +684,20 @@ test("a failed read of the commander's reports is not a station that nobody know
 	}, (asked, usual) => fail && asked.path.endsWith("/construction") ? refused(503) : usual);
 });
 
+test("nobody is said to know a station while the commander's own reports are still on their way", async () => {
+	const { held, release } = later();
+	await open(`/station/${complete}`, async ({ text, asked, waitFor }) => {
+		await waitFor(() => asked.some(({ path }) => path.endsWith("/read-station")));
+		await act(async () => { await Bun.sleep(20); });
+		expect(text("h1")).toBe("Loading…");
+		release();
+		await waitFor(() => text("h1") === "Hollis Station");
+	}, async (asked, usual) => {
+		if (asked.path.endsWith("/construction")) await held;
+		return usual;
+	});
+});
+
 test("progress over time says what is missing from it", async () => {
 	const observations = (amount: number) => Array.from({ length: amount }, (_, index) => ({ construction_progress: (amount - index) / 200, evidence: { observed_at: new Date(Date.now() - (2 + index) * day).toISOString() } }));
 	const goods = depot({ construction_progress: .5, total_remaining: 750 }, [["Steel", 1000, 250]]);

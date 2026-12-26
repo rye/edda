@@ -57,16 +57,18 @@ export function SearchView() {
 		staleTime: Infinity, gcTime: 300_000, ...whenBusy, networkMode: "always",
 		refetchOnWindowFocus: false, refetchOnReconnect: false,
 	});
+	// A repeat of a refused search pauses while nobody sees the window.
+	const searching = query.fetchStatus !== "idle";
 	const asked = useRef(false);
 	const status = useRef<HTMLDivElement>(null);
 	const formId = useId();
 	const row = useScrollingRow(mode);
 	useEffect(() => {
 		// On a phone the form fills the screen, so a search that was just asked for brings its results into view.
-		if (!query.isFetching || !asked.current) return;
+		if (!searching || !asked.current) return;
 		asked.current = false;
 		if (status.current && status.current.getBoundingClientRect().top > window.innerHeight * .7) status.current.scrollIntoView?.({ block: "start" });
-	}, [query.isFetching]);
+	}, [searching]);
 	const unauthorized = query.error instanceof SearchFailure && query.error.reason === "unauthorized";
 	useEffect(() => {
 		if (unauthorized) onRefused?.();
@@ -131,7 +133,7 @@ export function SearchView() {
 			}}><Icon name={item.icon} />{item.label}</a>;
 		})}</nav>} />
 		<SearchForm id={formId} mode={mode} draft={form} problems={problems} center={formCenter} edit={edit} fill={fill} pick={pick} submit={submit} />
-		<section className="search-found" aria-label="Results" aria-busy={query.isFetching || undefined}>
+		<section className="search-found" aria-label="Results" aria-busy={searching || undefined}>
 			{/* One live region that outlives each search, so every change of state is announced. */}
 			<div ref={status} className="search-status" role="status">
 				{request ? <QueryStatus mode={mode} values={values} center={center} query={query} /> :
@@ -140,7 +142,7 @@ export function SearchView() {
 				{outdated && <div className="search-outdated"><Icon name="warning" /><p>The form has changed. These results are for the previous search.</p>
 					<Button type="submit" form={formId}>Search again</Button></div>}
 			</div>
-			{request && query.isFetching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
+			{request && searching && !answered && <Panel><Loading label="Searching" lines={9} /></Panel>}
 			{rows.length > 0 && <div className="search-results" data-outdated={outdated || undefined}><Results key={name} mode={mode} values={values} rows={rows} name={name} /></div>}
 			{answered && mode.extra?.(query.data)}
 			{!request && missing && <Empty icon={mode.icon} title={`Which ${mode.label.toLowerCase().replace(/ies$/, "y")} are you after?`}>{mode.presets ? "Type its name above, or choose a quick pick." : "Fill in the form above."}</Empty>}

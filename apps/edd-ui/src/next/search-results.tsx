@@ -63,11 +63,12 @@ function centerText(answer: Answer, center?: Center) {
 		(context.transport_gap ? " Some journal data is missing, so you may have moved since." : "");
 }
 
-type Query = { data?: unknown; dataUpdatedAt: number; error: Error | null; isFetching: boolean; refetch: () => unknown };
+type Query = { data?: unknown; dataUpdatedAt: number; error: Error | null; fetchStatus: string; refetch: () => unknown };
 
 /** The state of a search whose request is known. */
 export function QueryStatus({ mode, values, center, query }: { mode: Mode; values: Values; center?: Center; query: Query }) {
-	if (query.isFetching) return <p>Searching…</p>;
+	// A repeat waits while nobody sees the window. There is no answer yet then, and no failure either.
+	if (query.fetchStatus !== "idle") return <p>Searching…</p>;
 	if (query.error) {
 		const { reason, detail } = query.error instanceof SearchFailure ? query.error : new SearchFailure("unavailable");
 		const failure = failures[reason];

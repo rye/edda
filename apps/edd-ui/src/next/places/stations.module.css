@@ -4,7 +4,10 @@
 	transition: background-color .15s, border-color .15s;
 }
 .card:hover { background: var(--raised); border-color: var(--accent); }
-.card header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .8rem; color: var(--accent); }
+.card header { display: flex; flex-wrap: wrap; gap: .2rem .8rem; color: var(--accent); }
+.card header > svg { flex: none; }
+/* With very large text the distance goes below the name. */
+.card header > div { flex: 1 1 8rem; min-width: 0; }
 .card h3 { font: 700 1.25rem/1.2 var(--display); color: var(--text); overflow-wrap: anywhere; }
 .card header small { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; color: var(--soft); font-size: .875rem; }
 /* The link covers the card. */
@@ -12,10 +15,10 @@
 .cover::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-large); }
 .cover:focus-visible { outline: none; }
 .cover:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
-.far { color: var(--text); font: 700 1.125rem/1.4 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.far { margin-inline-start: auto; color: var(--text); font: 700 1.125rem/1.4 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .build { display: grid; gap: .35rem; }
 .build small { color: var(--muted); font-size: .8125rem; }
-.services { display: grid; grid-template-columns: repeat(12, minmax(0, 1.85rem)); gap: .25rem; width: 100%; min-width: 12.5rem; min-height: 0; padding: 0; border: 0; background: none; }
+.services { display: grid; grid-template-columns: repeat(12, minmax(0, 1.85rem)); gap: .25rem; width: 100%; min-width: min(100%, 12.5rem); min-height: 0; padding: 0; border: 0; background: none; }
 .services:hover:not(:disabled) { background: none; }
 /* Above the link that covers the card. */
 .offer { position: relative; z-index: 1; display: grid; gap: .5rem; }

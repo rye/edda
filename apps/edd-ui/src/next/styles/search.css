@@ -1,5 +1,5 @@
 /* The search form, its results and their columns. */
-.search-form { display: grid; gap: 1.1rem; }
+.search-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; }
 .search-form small { color: var(--muted); font-size: var(--text-small); }
 .search-form .search-problem { color: var(--danger); }
 .search-form [aria-invalid=true] { border-color: var(--danger); }
@@ -31,7 +31,9 @@
 	position: relative; display: inline-flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: .3rem .85rem; border: 1px solid var(--line-strong); border-radius: var(--radius);
 	color: var(--soft); font-size: .9375rem; cursor: pointer; transition: background-color .12s, border-color .12s, color .12s;
 }
-.search-options svg { color: var(--accent); font-size: 1.1rem; }
+/* With very large text a long name breaks before it is wider than the form. */
+.search-options label { max-width: 100%; overflow-wrap: anywhere; }
+.search-options svg { flex: none; color: var(--accent); font-size: 1.1rem; }
 .search-options label:hover { background: var(--hover); color: var(--text); }
 .search-options label:has(:checked) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .search-options label:has(:checked) svg { color: inherit; }

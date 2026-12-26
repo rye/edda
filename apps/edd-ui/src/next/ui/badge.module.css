@@ -7,3 +7,4 @@
 .danger { color: var(--danger); background: var(--danger-wash); }
 .info { color: var(--info); background: var(--info-wash); }
 .accent { color: var(--accent-strong); background: var(--accent-wash); }
+@media (width < 48rem) { .badge { white-space: normal; } }

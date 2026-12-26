@@ -99,6 +99,13 @@ const stations: StationRecord[] = [
 	station("3700000009", "Lantern of Nemora K3X-72Z", "fleet_carrier", { arrival_ls: 1310, docking_access: "all", largest_pad: "large", services: ["market", "refuel", "repair", "restock", "carrier_management"], updated_at: ago(1.2) }),
 	station("3700000010", "Nyx Anchorage H0W-41B", "fleet_carrier", { arrival_ls: 2, docking_access: "squadron_friends", largest_pad: "large", services: ["refuel"], updated_at: ago(26) }),
 ];
+/** It has the type of a surface port, and only its services say that it is a construction site. */
+const ship = station("3700000013", "Colony Ship Wren", "planetary_outpost", { arrival_ls: 96, largest_pad: "large", services: ["dock", "construction", "market"], updated_at: ago(33), docked_at: ago(33), system: { address: "7207301546803", name: "Ardent Hollow" } });
+/** Nobody reported anything for almost two years. Since then one faction arrived, and another left and came back. */
+const sparse: History = { factions_at: ago(1), influence_since: ago(700), influence: Object.entries({
+	"Hollow Wardens": [[700, 58.2], [64, 49.6], [20, 41.3]], "Ardent Union": [[700, 29.4], [64, 33.1], [6, 38.9]], "Wren Settlers": [[20, 4.1], [6, 9.7]], "Free Haulers of Osk": [[700, 12.4], [48, 0], [20, 7.2], [6, 4.4]],
+	"Red Lanterns": [[6, 5.7]],
+}).map(([faction, changes]) => ({ faction, changes: changes.map(([days, influence_percent]) => ({ at: ago(days), influence_percent })) })) };
 const listed = stations.map(({ market: _market, modules: _modules, ships: _ships, prohibited: _prohibited, system: _system, ...rest }) => rest);
 
 const place = (index: number, name: string) => ({ address: String(7207301546800 + index), name, position_ly: [418.2, -31.4, 1911.6] as [number, number, number] });
@@ -118,6 +125,10 @@ const systems: Record<string, SystemRecord | "failed"> = {
 		stations: [{ id: "3700000011", name: "Holt's Landing", type: null, updated_at: ago(214) }],
 	},
 	"7207301546802": "failed",
+	"7207301546803": {
+		...place(3, "Ardent Hollow"), updated_at: ago(1), factions_at: ago(1), population: 3_900, government: "democracy", controlling_faction: "Hollow Wardens", star_class: "G",
+		factions: sparse.influence!.map(({ faction, changes }) => ({ name: faction, influence_percent: changes.at(-1)!.influence_percent })), stations: [ship],
+	},
 };
 
 const need = (display_name: string, required: number, provided: number, payment: number): Requirement => ({ name: display_name.toLowerCase().replaceAll(" ", ""), display_name, required, provided, remaining: Math.max(0, required - provided), payment });
@@ -134,6 +145,7 @@ export const sites: Site[] = [
 ];
 const depots: Record<string, Depot> = {
 	"3700000007": { status: "ok", site: sites[0], snapshot: { ...sites[0], evidence: { observed_at: ago(1.1) }, resources } },
+	"3700000013": { status: "ok", site: { market_id: "3700000013" }, snapshot: { construction_progress: .07, construction_complete: false, construction_failed: false, total_remaining: null, evidence: { observed_at: ago(2) }, resources: [] } },
 	"3700000012": { status: "ok", site: sites[1], snapshot: { ...sites[1], evidence: { observed_at: ago(8) }, resources: resources.map(row => ({ ...row, provided: row.required, remaining: 0 })) } },
 };
 
@@ -146,19 +158,20 @@ export function answerPlace(pathname: string, search: URLSearchParams, body: Rec
 		return record === "failed" ? { status: 503, body: { error: "galaxy_unavailable" } } : record ? ok(record) : { status: 404, body: { error: "system_not_found" } };
 	}
 	if (pathname === "/v1/dashboard/search/galaxy/history") {
+		if (body.system === "7207301546803") return ok({ history: sparse });
 		if (body.system !== address) return ok({ history: { factions_at: ago(214), influence_since: null, influence: null } });
 		return ok({ history: influence(Number(body.days), 64) });
 	}
 	if (pathname === "/v1/dashboard/search/galaxy/read-station") {
-		const found = stations.find(({ id }) => id === body.id);
+		const found = [...stations, ship].find(({ id }) => id === body.id);
 		return body.id === "3700000099" ? { status: 503, body: { error: "galaxy_query_timeout" } } : ok({ station: found ?? null });
 	}
 	if (pathname === "/v1/dashboard/commander/construction") {
 		if (search.get("view") === "sites") return ok({ status: "ok", sites });
 		const id = search.get("market_id")!;
 		if (search.get("view") !== "history") return ok(depots[id] ?? { status: "no_observed_depot" });
-		const steps = id === "3700000012" ? [.12, .3, .52, .77, 1] : [0, .004, .09, .21, .24, .38, .47, share];
-		return ok({ status: "ok", has_more: false, observations: depots[id] ? steps.map((construction_progress, index) => ({ construction_progress, construction_complete: construction_progress === 1, evidence: { observed_at: ago((id === "3700000012" ? 8 : 1.1) + (steps.length - 1 - index) * 2.3) } })).toReversed() : [] });
+		const steps = id === "3700000013" ? [0, .02, .07] : id === "3700000012" ? [.12, .3, .52, .77, 1] : [0, .004, .09, .21, .24, .38, .47, share];
+		return ok({ status: "ok", has_more: false, observations: depots[id] ? steps.map((construction_progress, index) => ({ construction_progress, construction_complete: construction_progress === 1, evidence: { observed_at: ago((id === "3700000012" ? 8 : id === "3700000013" ? 2 : 1.1) + (steps.length - 1 - index) * 2.3) } })).toReversed() : [] });
 	}
 }
 
@@ -169,6 +182,7 @@ export const placePages = [
 	{ name: "system-stations", path: `/system/${address}?tab=stations` },
 	{ name: "system-empty", path: "/system/7207301546800" },
 	{ name: "system-old", path: "/system/7207301546801" },
+	{ name: "system-sparse", path: "/system/7207301546803?days=all" },
 	{ name: "system-failed", path: "/system/7207301546802" },
 	{ name: "system-missing", path: "/system/7207301546899" },
 	{ name: "station", path: "/station/3700000001" },
@@ -177,6 +191,7 @@ export const placePages = [
 	{ name: "station-shipyard", path: "/station/3700000001?tab=shipyard" },
 	{ name: "station-partial", path: "/station/3700000006" },
 	{ name: "station-building", path: "/station/3700000007" },
+	{ name: "station-ship", path: "/station/3700000013" },
 	{ name: "station-unseen", path: "/station/3700000008" },
 	{ name: "station-complete", path: "/station/3700000012" },
 	{ name: "station-failed", path: "/station/3700000099" },

@@ -1,4 +1,4 @@
-import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { focusManager, notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { expect, test } from "bun:test";
 import { Window } from "happy-dom";
@@ -409,6 +409,27 @@ test("typing does not search; submitting does, and back, forward and links resto
 		expect(calls[4]).toMatchObject({ path: stationPath, body: { radius_ly: 25, filter: { services: ["Refuel", "Repair"], include_carriers: false } } });
 		expect(router.history.location.href).toBe("/search?mode=stations&services=Refuel%2CRepair&radius_ly=25");
 	});
+});
+
+test("a search that is to be repeated waits until someone looks at the window", async () => {
+	let asked = 0;
+	try {
+		await page("/search?mode=commodities&commodity=Gold", () => {
+			// The window goes to the background while the server is still thinking.
+			if (asked++) return Response.json({ rows: [], center_context: confirmed });
+			focusManager.setFocused(false);
+			return new Response(JSON.stringify({ error: "galaxy_query_busy" }), { status: 503 });
+		}, async ({ text, waitFor }) => {
+			await waitFor(() => asked === 1);
+			await act(async () => { await Bun.sleep(30); });
+			expect(text(status)).toBe("Searching…");
+			expect(asked).toBe(1);
+			await act(async () => focusManager.setFocused(true));
+			await waitFor(() => text(status).startsWith("No matches."));
+		});
+	} finally {
+		focusManager.setFocused(undefined);
+	}
 });
 
 test("an unusable link explains itself and waits for a corrected search", async () => {

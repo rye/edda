@@ -158,6 +158,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
 		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+		// Several pages are open at once. Each has to go on as if someone looked at it, or it does not repeat what the server refused.
+		await call("Emulation.setFocusEmulationEnabled", { enabled: true });
 		await call("Page.navigate", { url: address(page, width) });
 		// Until nothing has been drawn for a moment. Some pages count seconds, so not for long.
 		await evaluate(`new Promise(done => {
@@ -165,7 +167,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			let changed = started, size = -1;
 			const look = setInterval(() => {
 				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
-				if (Math.abs(next - size) > 200) { size = next; changed = now; }
+				if (Math.abs(next - size) > 200 || document.querySelector("main [aria-busy=true], main [role=status][aria-label^=Loading]")) { size = next; changed = now; }
 				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 12000) { clearInterval(look); done(); }
 			}, 50);
 		})`);

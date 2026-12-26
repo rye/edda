@@ -2,13 +2,13 @@
 //! implicitly creates a login/credential. Login enrollment is a separate explicit
 //! operator action. No default application authority switch occurs.
 use crate::{
-	quote,
+	CommanderStatus, quote,
 	roles::{
 		function_grants, metadata_scope, own_schema, safe_role, verify_nondelegating,
 		verify_parameter_grants,
 	},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use edd_commander::{CommanderProfile, CommanderRoles};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -74,36 +74,6 @@ async fn operator(db: &mut PgConnection) -> Result<()> {
 		"commander profile setup/audit requires current and session operator authority"
 	);
 	Ok(())
-}
-async fn binding(db: &mut PgConnection) -> Result<(CommanderRoles, Value)> {
-	let value: Value = sqlx::query_scalar("SELECT edda_commander.configuration_status()")
-		.fetch_one(db)
-		.await?;
-	ensure!(
-		value["version"] == 1,
-		"commander role profile is not configured"
-	);
-	let roles: CommanderRoles = serde_json::from_value(value["roles"].clone())?;
-	roles.validate()?;
-	Ok((roles, value))
-}
-/// Whether `configuration_status()` reports an unfinished change under `key`.
-/// The migration that adds `table` also adds the key.
-async fn unfinished(db: &mut PgConnection, status: &Value, key: &str, table: &str) -> Result<bool> {
-	let installed: bool = sqlx::query_scalar("SELECT pg_catalog.to_regclass($1) IS NOT NULL")
-		.bind(format!("edda_commander.{table}"))
-		.fetch_one(db)
-		.await?;
-	reported(status, key, installed)
-}
-/// An absent key is an error once the change is installed. Otherwise a renamed
-/// key would read as "nothing pending".
-fn reported(status: &Value, key: &str, installed: bool) -> Result<bool> {
-	match status.get(key) {
-		Some(Value::Bool(pending)) => Ok(*pending),
-		None if !installed => Ok(false),
-		_ => anyhow::bail!("commander status lacks a valid {key}"),
-	}
 }
 async fn audit_capability(
 	db: &mut PgConnection,
@@ -242,24 +212,25 @@ pub async fn configure_commander_profile(
 }
 /// # Errors
 /// Returns an error if the binding, role graph, or required privileges cannot be verified.
-pub async fn audit_commander_profile(db: &mut PgConnection) -> Result<Value> {
+pub async fn audit_commander_profile(db: &mut PgConnection) -> Result<CommanderStatus> {
 	let mut tx = metadata_scope(db).await?;
 	let result = async {
 		operator(&mut tx).await?;
-		let (roles, value) = binding(&mut tx).await?;
-		owners(&mut tx, &roles).await?;
+		let status = CommanderStatus::read(&mut tx).await?;
+		let roles = &status.roles;
+		owners(&mut tx, roles).await?;
 		for cap in [
 			CommanderCapability::Ingest,
 			CommanderCapability::Reader,
 			CommanderCapability::Interest,
 		] {
 			ensure!(
-				safe_role(&mut tx, cap.role(&roles), false, false).await?,
+				safe_role(&mut tx, cap.role(roles), false, false).await?,
 				"commander capability missing"
 			);
-			audit_capability(&mut tx, cap.role(&roles), cap, &roles).await?;
+			audit_capability(&mut tx, cap.role(roles), cap, roles).await?;
 		}
-		Ok::<_, anyhow::Error>(value)
+		Ok::<_, anyhow::Error>(status)
 	}
 	.await;
 	match result {
@@ -277,7 +248,7 @@ async fn login_context(
 	db: &mut PgConnection,
 	login: &str,
 	expected_profile_id: uuid::Uuid,
-) -> Result<(CommanderRoles, Value)> {
+) -> Result<CommanderRoles> {
 	sqlx::query("SET LOCAL statement_timeout='5s'")
 		.execute(&mut *db)
 		.await?;
@@ -292,13 +263,14 @@ async fn login_context(
 	sqlx::query("SELECT pg_catalog.pg_advisory_xact_lock(734781943::pg_catalog.int8)")
 		.execute(&mut *db)
 		.await?;
-	let (roles, value) = binding(db).await?;
+	let status = CommanderStatus::read(db).await?;
+	let roles = &status.roles;
 	ensure!(
-		value["profile_id"] == expected_profile_id.to_string(),
+		status.profile_id == expected_profile_id,
 		"commander enrollment profile changed"
 	);
 	ensure!(
-		!unfinished(db, &value, "physical_rebind_pending", "physical_rebind").await?,
+		status.physical_rebind_finished(db).await?,
 		"commander enrollment refuses unfinished physical rebind"
 	);
 	ensure!(
@@ -325,19 +297,19 @@ async fn login_context(
 	}
 	// Audit before any role mutation. Existing unsafe grants are refused,
 	// rather than repaired by enrollment.
-	owners(db, &roles).await?;
+	owners(db, roles).await?;
 	for capability in [
 		CommanderCapability::Ingest,
 		CommanderCapability::Reader,
 		CommanderCapability::Interest,
 	] {
 		ensure!(
-			safe_role(db, capability.role(&roles), false, false).await?,
+			safe_role(db, capability.role(roles), false, false).await?,
 			"bound commander capability is missing"
 		);
-		audit_capability(db, capability.role(&roles), capability, &roles).await?;
+		audit_capability(db, capability.role(roles), capability, roles).await?;
 	}
-	Ok((roles, value))
+	Ok(status.roles)
 }
 async fn existing_login_identity(db: &mut PgConnection, login: &str) -> Result<bool> {
 	let old=sqlx::query("SELECT oid,rolcanlogin,rolinherit,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_catalog.pg_roles WHERE rolname=$1").bind(login).fetch_optional(&mut *db).await?;
@@ -406,7 +378,7 @@ pub async fn audit_commander_login(
 	crate::identifier(login)?;
 	let mut tx = metadata_scope(db).await?;
 	let result=async {
-        let (roles,_)=login_context(&mut tx,login,expected_profile_id).await?;
+        let roles=login_context(&mut tx,login,expected_profile_id).await?;
         ensure!(existing_login_identity(&mut tx,login).await?,"existing commander login required; audit never creates enrollment");
         login_defaults(&mut tx,login).await?;
         audit_capability(&mut tx,login,cap,&roles).await?;
@@ -444,7 +416,7 @@ pub async fn authorize_commander_login(
 	crate::identifier(login)?;
 	let mut tx = metadata_scope(db).await?;
 	let result = async {
-        let (roles,_)=login_context(&mut tx,login,expected_profile_id).await?;
+        let roles=login_context(&mut tx,login,expected_profile_id).await?;
         let created = !existing_login_identity(&mut tx,login).await?;
         if created {
             sqlx::query(sqlx::AssertSqlSafe(format!("CREATE ROLE {} LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS",quote(login)?))).execute(&mut *tx).await?;
@@ -479,7 +451,7 @@ pub async fn authorize_commander_login(
 pub async fn verify_commander_service(
 	db: &mut PgConnection,
 	cap: CommanderCapability,
-) -> Result<Value> {
+) -> Result<CommanderStatus> {
 	let mut tx = metadata_scope(db).await?;
 	let result = async {
 		let online: bool = sqlx::query_scalar(
@@ -491,34 +463,23 @@ pub async fn verify_commander_service(
 			online,
 			"commander runtime requires explicit operator migration27"
 		);
-		let (roles, value) = binding(&mut tx).await?;
+		let status = CommanderStatus::read(&mut tx).await?;
 		ensure!(
-			!unfinished(
-				&mut tx,
-				&value,
-				"physical_rebind_pending",
-				"physical_rebind"
-			)
-			.await?,
+			status.physical_rebind_finished(&mut tx).await?,
 			"physical authority rebind must finish before service startup"
 		);
 		ensure!(
-			!unfinished(
-				&mut tx,
-				&value,
-				"authority_upgrade_pending",
-				"parser_upgrade"
-			)
-			.await?,
+			status.authority_upgrade_finished(&mut tx).await?,
 			"parser authority transition must finish before service startup"
 		);
-		owners(&mut tx, &roles).await?;
-		let bound = cap.role(&roles);
+		let roles = &status.roles;
+		owners(&mut tx, roles).await?;
+		let bound = cap.role(roles);
 		ensure!(
 			safe_role(&mut tx, bound, false, false).await?,
 			"selected commander capability is missing or unsafe"
 		);
-		audit_capability(&mut tx, bound, cap, &roles).await?;
+		audit_capability(&mut tx, bound, cap, roles).await?;
 		let identities =
 			sqlx::query("SELECT current_user::text AS current,session_user::text AS session")
 				.fetch_one(&mut *tx)
@@ -537,26 +498,10 @@ pub async fn verify_commander_service(
 				.fetch_one(&mut *tx)
 				.await?;
 			ensure!(member, "login lacks bound commander capability");
-			audit_capability(&mut tx, &identity, cap, &roles).await?;
+			audit_capability(&mut tx, &identity, cap, roles).await?;
 		}
-		if !value["active_generation"].is_null() {
-			edd_commander::require_supported_versions(
-				u32::try_from(
-					value["active_parser_version"]
-						.as_u64()
-						.context("missing active parser version")?,
-				)?,
-				u32::try_from(
-					value["active_reducer_version"]
-						.as_u64()
-						.context("missing active reducer version")?,
-				)?,
-			)?;
-		}
-		let _ = value
-			.get("profile_id")
-			.context("commander profile identity missing")?;
-		Ok::<_, anyhow::Error>(value)
+		status.require_supported_generation()?;
+		Ok::<_, anyhow::Error>(status)
 	}
 	.await;
 	match result {
@@ -568,21 +513,5 @@ pub async fn verify_commander_service(
 			tx.rollback().await?;
 			Err(error)
 		}
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn an_unreported_change_passes_only_before_its_migration() {
-		let status = json!({"rebind": true, "upgrade": false, "text": "true"});
-		assert!(reported(&status, "rebind", true).unwrap());
-		assert!(!reported(&status, "upgrade", true).unwrap());
-		assert!(!reported(&status, "renamed", false).unwrap());
-		assert!(reported(&status, "renamed", true).is_err());
-		assert!(reported(&status, "text", true).is_err());
-		assert!(reported(&status, "text", false).is_err());
 	}
 }

@@ -443,22 +443,33 @@ pub async fn configure_roles(db: &mut PgConnection, roles: &RoleSet) -> Result<V
 	}
 }
 
+/// What the audit of a bound configuration found. The audit itself refuses any
+/// other difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoundConfiguration {
+	/// Whether the reader role can log in itself. A restored target must refuse this.
+	pub reader_login: bool,
+}
+
 /// Operator-only read audit for backup/restore. Never repairs grants, changes
 /// ownership, migrates schemas, creates roles or enrolls login identities.
 /// Source installations may retain a legacy reader LOGIN; restored targets
-/// additionally require the returned `reader_login` flag to be false.
+/// additionally require the returned [`BoundConfiguration::reader_login`] to be false.
 ///
 /// # Errors
 /// Returns an error if the stored role binding or privileges differ from the requested
 /// configuration.
-pub async fn verify_bound_configuration(db: &mut PgConnection, roles: &RoleSet) -> Result<Value> {
+pub async fn verify_bound_configuration(
+	db: &mut PgConnection,
+	roles: &RoleSet,
+) -> Result<BoundConfiguration> {
 	verify_bound_configuration_mode(db, roles, true).await
 }
 async fn verify_bound_configuration_mode(
 	db: &mut PgConnection,
 	roles: &RoleSet,
 	require_all_functions: bool,
-) -> Result<Value> {
+) -> Result<BoundConfiguration> {
 	roles.validate()?;
 	let mut tx = metadata_scope(db).await?;
 	let result=async {
@@ -486,7 +497,7 @@ async fn verify_bound_configuration_mode(
             ensure!(!unsafe_objects,"managed table/function ownership or security-definer metadata is unsafe");
         }
         let reader_login:bool=sqlx::query_scalar("SELECT rolcanlogin FROM pg_catalog.pg_roles WHERE rolname=$1").bind(&roles.public_reader).fetch_one(&mut *tx).await?;
-        Ok::<_,anyhow::Error>(json!({"status":"verified","mutations_performed":false,"role_binding_version":1,"reader_login":reader_login,"restored_target_requires_reader_nologin":true}))
+        Ok::<_,anyhow::Error>(BoundConfiguration{reader_login})
     }.await;
 	match result {
 		Ok(value) => {

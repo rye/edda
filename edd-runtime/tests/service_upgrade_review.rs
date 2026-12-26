@@ -327,7 +327,7 @@ async fn migration19_profile_upgrades_with_missing_new_ports_and_preserves_legac
 	let configured = configure_roles(&mut f.db, &f.roles).await?;
 	ensure!(configured["status"] == "configured");
 	let verified = verify_bound_configuration(&mut f.db, &f.roles).await?;
-	ensure!(verified["reader_login"] == true);
+	ensure!(verified.reader_login);
 	let after:Value=sqlx::query_scalar("SELECT pg_catalog.to_jsonb(t) FROM edda_catalog.system_catalog t WHERE system_address=18446744073709551615").fetch_one(&mut f.db).await?;
 	ensure!(after == before, "upgrade rewrote permanent public identity");
 	for (role, signature) in [

@@ -4,7 +4,7 @@
  *   bun run preview [part of a page's name, or the whole name after "="]… [--widths=320,900]
  *
  * Writes `.preview/<page>-<width>.png` and `.preview/index.html`, which shows them all. It fails if a page
- * logs an error, breaks the content security policy, is wider than the window or hides what has the focus. `--serve` instead keeps the
+ * logs an error, breaks the content security policy, is wider than the window, has text outside of its box or hides what has the focus. `--serve` instead keeps the
  * pages open on a local port for a browser. Set CHROME to use another Chrome or Chromium.
  */
 import { existsSync } from "node:fs";
@@ -122,6 +122,19 @@ const coveredFocus = `async () => {
 	return [...names];
 }`;
 
+/** Runs in the page: names the texts that are wider than the box they are in, and so run into what is next to them. */
+const spilledText = `() => {
+	const names = new Set();
+	const text = document.createTreeWalker(document.querySelector("main") ?? document.body, NodeFilter.SHOW_TEXT);
+	for (const range = document.createRange(); text.nextNode();) {
+		const box = text.currentNode.parentElement;
+		if (!text.currentNode.data.trim() || box.closest("svg, option, select, .visually-hidden, pre") || !box.checkVisibility() || getComputedStyle(box).display === "inline") continue;
+		range.selectNodeContents(text.currentNode);
+		if (range.getBoundingClientRect().right > box.getBoundingClientRect().right + 1 && getComputedStyle(box).overflowX === "visible") names.add(box.tagName.toLowerCase() + " \\"" + box.textContent.trim().slice(0, 40) + "\\"");
+	}
+	return [...names];
+}`;
+
 /** Takes one screenshot, and returns what was wrong with the page. */
 async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, page: Page, width: number) {
 	const problems: string[] = [];
@@ -146,8 +159,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			let changed = started, size = -1;
 			const look = setInterval(() => {
 				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
-				if (Math.abs(next - size) > 200) { size = next; changed = now; }
-				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 9000) { clearInterval(look); done(); }
+				if (Math.abs(next - size) > 200 || document.querySelector("main [role=status][aria-label^=Loading]")) { size = next; changed = now; }
+				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 15_000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
 		const [wide, height] = await evaluate(`[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`);
@@ -156,6 +169,8 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 				&& !element.closest("svg")).slice(0, 3).map(element => element.tagName.toLowerCase() + "." + element.className).join(", ")`);
 			problems.push(`is ${wide - width} px wider than the window: ${widest}`);
 		}
+		const spilled = await evaluate(`(${spilledText})()`);
+		if (spilled.length) problems.push(`has text outside of its box: ${spilled.join(", ")}`);
 		// The window grows to the length of the page, because Chrome does not always draw correctly what is outside of it.
 		if (height > heights[width]) {
 			await call("Emulation.setDeviceMetricsOverride", { width, height: Math.min(longest, height), deviceScaleFactor: 1, mobile: width < 700 });

@@ -7,8 +7,8 @@ import { gradeCaps, materials } from "../src/next/names/materials";
 import { emptyCommander, richCommander } from "../test/commander-fixtures";
 import { random } from "../test/explorer-fixtures";
 
-/** `failing` has some reads that fail, and `down` has only those. */
-export type State = "full" | "empty" | "old" | "failing" | "down";
+/** `failing` has some reads that fail, and `down` has only those. `long` has only names without a place to break them. */
+export type State = "full" | "empty" | "old" | "failing" | "down" | "long";
 
 const day = 86_400_000, hour = 1 / 24;
 export const place = { address: "7207301546731", name: "Velloran Reach" };
@@ -161,6 +161,17 @@ function modules(): FittedModule[] {
 	];
 }
 
+/** The fields that hold a name that the game or a player made up. */
+const named = new Set(["name", "title", "faction", "station_name", "settlement_name", "star_system", "system_name", "body_name", "power", "superpower", "market", "system", "commodity_name", "item_name", "ship_type_name", "ident", "experimental_effect_name"]);
+/** Gives everything a name of 51 letters. */
+function stretch(value: unknown): void {
+	if (value === null || typeof value !== "object") return;
+	for (const [key, child] of Object.entries(value)) {
+		if (typeof child === "string" && named.has(key)) Object.assign(value, { [key]: (child.replace(/[^A-Za-z]/g, "") + "wandererofthefarthestandquietestreachesbeyondeverymap").slice(0, 51) });
+		else stretch(child);
+	}
+}
+
 const paths = new Map(Object.entries(commanderPaths).map(([name, path]) => [path.replace(/&?\blimit=\d+/, "").replace(/\?$/, ""), name as keyof CommanderReads]));
 const made = new Map<State, CommanderReads>();
 
@@ -173,6 +184,7 @@ export function commanderAnswer(url: URL, state: State): { body: unknown; status
 	if (!made.has(state)) {
 		const reads = state === "empty" ? emptyCommander : full(state === "old" ? 41 : 0);
 		if (state === "old") for (const read of [reads.profile, reads.ranks, reads.ships, reads.openMissions]) read.coverage.transport_gap = true;
+		if (state === "long") stretch(reads);
 		made.set(state, reads);
 	}
 	const reads = made.get(state)!;

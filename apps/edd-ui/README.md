@@ -73,12 +73,23 @@ The open one is in the address as `?tab=`, and what is open inside it as `view`,
 | Exploration | `?tab=exploration` | Unsold data, the survey of the system, bodies worth a visit and the body at hand |
 | Travel | `?tab=travel` | What happened lately, and the live journal (`view=live`) with a filter and details |
 
-A section reads only what it shows, once a minute and a second after the game
-writes something that can change it. `reads.ts` reads long lists to their end.
-A line at the top of each section says how old the newest journal entry behind it
-is, and when the dashboard last asked. If a read fails, the section keeps the last
-answer, says how old that is, and offers another try. A fact that no journal entry
-states is unknown and never zero, and a gap in the journal is said once.
+A section reads only what it shows, once a minute and after the game writes something
+that can change it. `changes.ts` has the reads that each event can change, and a test
+compares it with the [event table](../../docs/JOURNAL-EVENT-SUPPORT.md). An event
+renews a read at most every 12 seconds, and an event that is not in the map renews
+nothing. A hidden page asks for nothing.
+
+The server answers only two to four private reads at once and refuses the others with
+503. So they all go through `src/next/private-reads.ts`, which has two on the way at
+most over the whole page and starts with what it still lacks. It asks again up to three
+times, after a growing, slightly random wait, while the old values stay. Factions and past missions
+are read a page at a time. The others come with a search or on request, and until then
+the page says how many are missing.
+
+Each part of a section says how old the newest journal entry behind it is. If a read
+fails, the section keeps the last answer, says how old that is, and offers another
+try. A fact that no journal entry states is unknown and never zero, and a gap in the
+journal is said once.
 
 The voice menu on Commander and the controls on Live events share one voice player. Enabling voice on either page
 opts in for the current shell session. Trusted-device mode uses the announcement WebSocket,
@@ -127,10 +138,10 @@ in `src/next/ui/icons/game.tsx`.
 `bun run preview` opens every page in headless Chrome with made-up data, and needs no server or
 database. It writes screenshots at 390, 768 and 1440 pixels to `.preview`, with an `index.html` that
 shows them all, and fails if a page logs an error, breaks the content security policy, is wider
-than the window, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
+than the window, has text outside of its box, or hides what has the keyboard focus. Name pages to draw only those, such as `bun run preview components search`, and add `--widths=320,900` for other widths.
 The `components` page shows every part above. `--serve` keeps the pages open on local ports instead.
 An `=` in front asks for exactly that name. The data and the list of pages are in `preview/fixtures.ts`, and those of the commander,
-who can also be `empty`, `old`, `failing` or `down`, in `preview/commander.ts`.
+who can also be `empty`, `old`, `failing`, `down` or `long`, which has only names without a place to break them, in `preview/commander.ts`.
 
 ### Manual Spansh requests
 

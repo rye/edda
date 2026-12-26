@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useState, type ReactNode } from "react";
 import { AccountAccess } from "./account";
 import { ReaderRefused, readJson, type Credentials } from "./feeds";
+import { useRefusalNote } from "./refusal";
 
 const rememberedToken = "edda.readerToken";
 const refusedRetryMs = 5000;
@@ -44,12 +45,14 @@ function TokenAccess({ session, children }: { session: ReturnType<typeof useAcce
 		setRemember(false);
 	}, []);
 	const { refetch } = session;
-	const onRefused = useCallback(() => {
+	const { keep, clear, note } = useRefusalNote();
+	const onRefused = useCallback((note?: string) => {
+		keep(note);
 		// The server may have changed its access mode since this page loaded.
 		void refetch();
 		if (!trusted) forget();
 		setRefused(true);
-	}, [forget, refetch, trusted]);
+	}, [forget, refetch, trusted, keep]);
 	const reconnect = useCallback(() => {
 		setRefused(false);
 		refresh(value => value + 1);
@@ -65,6 +68,7 @@ function TokenAccess({ session, children }: { session: ReturnType<typeof useAcce
 	return <>
 		{session.isPending && <p role="status">Loading session…</p>}
 		{session.isError && <p role="alert">{session.error instanceof ReaderRefused ? session.error.message : "Session unavailable."}</p>}
+		{note}
 		{refused && !trusted && <p role="alert">Reader authentication was refused. Enter a valid reader token to reconnect.</p>}
 		{refused && trusted && <p role="alert">The Eddington API refused a request from this dashboard. Retrying shortly. <button type="button" onClick={reconnect}>Retry now</button></p>}
 		{session.isSuccess && !trusted && <form className="controls auth" onSubmit={event => {
@@ -75,6 +79,7 @@ function TokenAccess({ session, children }: { session: ReturnType<typeof useAcce
 				if (remember) localStorage.setItem(rememberedToken, secret);
 				else localStorage.removeItem(rememberedToken);
 			} catch { /* The browser may disable persistence. */ }
+			clear();
 			setToken(secret);
 			setRefused(false);
 			refresh(value => value + 1);

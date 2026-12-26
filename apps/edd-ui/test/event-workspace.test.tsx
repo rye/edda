@@ -52,16 +52,16 @@ function Workspace({ rows }: { rows: typeof buffer.rows }) {
 	return <EventWorkspace rows={rows} selected={selected} select={select} emptyMessage="No matching events" />;
 }
 const render = (rows = buffer.rows) => act(async () => root.render(<Workspace rows={rows} />));
-const row = (kind: string) => [...mount.querySelectorAll<HTMLButtonElement>(".event-list button")]
+const row = (kind: string) => [...mount.querySelectorAll<HTMLButtonElement>('[aria-label="Event list"] button')]
 	.find(button => button.querySelector("strong")?.textContent === kind)!;
-const heading = () => mount.querySelector<HTMLHeadingElement>(".event-detail h2")!;
+const heading = () => mount.querySelector<HTMLHeadingElement>("[data-event-detail] h3")!;
 const button = (label: string) => [...mount.querySelectorAll("button")].find(item => item.textContent === label)!;
 const click = (target: HTMLElement) => act(async () => target.click());
 
 test("selecting an event focuses its heading and offers a way back to the row", async () => {
 	expect(document.activeElement).toBe(document.body);
 	await click(row("First"));
-	expect(heading().textContent).toBe("First · Collector");
+	expect(heading().textContent).toBe("First");
 	expect(document.activeElement).toBe(heading());
 	expect(scrolled).toEqual([]);
 	await click(button("Back to selected event"));
@@ -70,7 +70,7 @@ test("selecting an event focuses its heading and offers a way back to the row", 
 	await click(row("First"));
 	expect(document.activeElement).toBe(heading());
 	await click(row("Second"));
-	expect(heading().textContent).toBe("Second · Collector");
+	expect(heading().textContent).toBe("Second");
 	expect(document.activeElement).toBe(heading());
 });
 
@@ -103,8 +103,8 @@ test("arriving events neither move focus nor scroll", async () => {
 test("a selected event that left the list returns focus to the list", async () => {
 	await click(row("First"));
 	await render(buffer.rows.filter(item => item.envelope.kind !== "First"));
-	expect(heading().textContent).toBe("First · Collector");
+	expect(heading().textContent).toBe("First");
 	expect(button("Back to selected event")).toBeUndefined();
 	await click(button("Back to event list"));
-	expect(document.activeElement).toBe(mount.querySelector(".event-list"));
+	expect(document.activeElement).toBe(mount.querySelector('[aria-label="Event list"]'));
 });

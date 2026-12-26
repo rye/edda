@@ -22,6 +22,8 @@ export interface Column<Row> {
 	end?: boolean;
 	/** For sentences. */
 	wrap?: boolean;
+	/** For the first column: a short name for the row, if the cell holds more than that. Screen readers repeat it at each cell. */
+	name?: (row: Row) => string;
 	/** The first sort goes from high to low. */
 	descending?: boolean;
 }
@@ -74,7 +76,7 @@ export function Table<Row extends RowData>({ label, columns, rows, rowKey, sort,
 				<tbody>{sorted.slice(0, shown).map(row => <tr key={row.id}>{columns.map((column, index) => {
 					const content = column.cell ? column.cell(row.original) : column.value?.(row.original);
 					const Cell = index ? "td" : "th";
-					return <Cell key={column.id} scope={index ? undefined : "row"} data-label={column.label}
+					return <Cell key={column.id} scope={index ? undefined : "row"} aria-label={index ? undefined : column.name?.(row.original)} data-label={column.label}
 						className={classes(column.end && styles.end, column.wrap && styles.wrap)}>
 						{isUnknown(content) ? <span className={styles.unknown}>Unknown</span> : content}</Cell>;
 				})}</tr>)}</tbody>

@@ -21,13 +21,13 @@ export interface Section {
 
 /** Sections in navigation order. `/backend` opens the first. */
 export const sections: Section[] = [
-	{ id: "coverage", label: "Coverage & imports", description: "Which periods the galaxy data covers, where it has gaps, and the imports that fill them.", component: CoverageSection },
-	{ id: "status", label: "Status", description: "What needs attention in live capture and scheduled updates, with links to the detailed reports.", component: Overview },
-	{ id: "ingest", label: "EDDN ingest", description: "Whether capture is healthy, what became of its messages, and public events near your commander.", component: IngestSection },
-	{ id: "events", label: "Live events", description: "Your collector's journal, derived and state events as they arrive, and voice announcement controls.", component: EventsView },
-	{ id: "backfill", label: "Backfill", description: "Scheduled Spansh maintenance, how to recover it, and import progress.", component: BackfillSection },
-	{ id: "timing", label: "Write timing", description: "Latency and throughput by write phase for imports and EDDN.", component: TimingSection },
-	{ id: "query-performance", label: "Query performance", description: "Slow and costly database queries, what is likely behind them and what to try next.", component: QueryPerformanceSection },
-	{ id: "snapshots", label: "Snapshots", description: "Store and import snapshot totals, Spansh coverage and density.", component: SnapshotsSection },
-	{ id: "storage", label: "Storage & maintenance", description: "Database sizes, activity and maintenance operations.", component: StorageView },
+	{ id: "coverage", label: "Coverage & imports", description: "What is covered, what is missing, and the imports that fill it.", component: CoverageSection },
+	{ id: "status", label: "Status", description: "What needs attention now, and where to look closer.", component: Overview },
+	{ id: "ingest", label: "Live capture", description: "Whether live messages from EDDN are saved, what became of them, and the ones near your commander.", component: IngestSection },
+	{ id: "events", label: "Live events", description: "What your own collector sends as you play, and the voice announcements.", component: EventsView },
+	{ id: "backfill", label: "Import worker", description: "What the worker that imports the Spansh dumps is doing, and how to get it going again.", component: BackfillSection },
+	{ id: "timing", label: "Write speed", description: "How long each step of a write takes, for imports and for live messages.", component: TimingSection },
+	{ id: "query-performance", label: "Slow queries", description: "Slow and costly database queries, what is likely behind them and what to try next.", component: QueryPerformanceSection },
+	{ id: "snapshots", label: "Snapshots", description: "The daily counts of what is stored, and where in the galaxy it is.", component: SnapshotsSection },
+	{ id: "storage", label: "Storage", description: "How large the database is, what it is doing, and the upkeep of its tables.", component: StorageView },
 ];

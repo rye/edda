@@ -8,7 +8,6 @@ import { Alerts } from "../src/next/backend/alerts";
 import { BackfillView } from "../src/next/backend/backfill";
 import { HealthCard } from "../src/next/backend/eddn-health";
 import { OtherOutcomesCards, OutcomesCard } from "../src/next/backend/eddn-outcomes";
-import { RequestImports } from "../src/next/backend/coverage";
 import { OverviewView, SpanshSummary } from "../src/next/backend/overview";
 import { review, spanshAlerts, stateLabel, type Alert } from "../src/next/backend/maintenance";
 import { sections } from "../src/next/backend/sections";
@@ -47,7 +46,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 describe("review", () => {
 	test("says nothing needs attention only when both reports are current and clean", () => {
 		expect(review({ result: healthy, imports: feed(status()), now }))
-			.toEqual({ headline: "The live feed and Spansh updates need no attention", pending: false, alerts: [] });
+			.toEqual({ headline: "Nothing needs attention", pending: false, alerts: [] });
 	});
 
 	test("is pending while loading, and a known fault still shows", () => {
@@ -92,7 +91,7 @@ describe("review", () => {
 			details: ["3 messages were rejected and need a look.", "Worker worker-a:/spool."] }]);
 		const html = linked(<OverviewView {...input} />);
 		expect(html).toMatch(/href="\/backend\/ingest"[^>]*>See why messages were rejected</);
-		expect(html).not.toMatch(/class="command"|eddington galaxy|Copy command/);
+		expect(html).not.toMatch(/data-command|eddington galaxy|Copy command/);
 		const discarded = health(worker({ outcomes: outcomes({ held: 0, held_bytes: 0, kinds: [] }) }));
 		expect(review({ result: discarded, imports: feed(status()), now }).alerts).toEqual([]);
 		const old = health(worker({ outcomes: rejecting, sampleAge: 720, savedAge: 721 }));
@@ -125,7 +124,7 @@ describe("review", () => {
 			const { headline, alerts } = review({ result, imports: feed(status()), now });
 			expect(headline).toBe("Not everything can be checked");
 			expect(alerts).toMatchObject([{ id: "outcomes:worker-b:/spool", level: "unknown", details: [expect.any(String), "Worker worker-b:/spool."] }]);
-			expect(text(renderToStaticMarkup(<OtherOutcomesCards result={result} />))).toMatch(/captured by worker-b:\/spool .*Unavailable\./);
+			expect(text(renderToStaticMarkup(<OtherOutcomesCards result={result} />))).toMatch(/messages of worker-b:\/spool .*Unavailable\./);
 		}
 	});
 
@@ -137,7 +136,7 @@ describe("review", () => {
 		expect(text(renderToStaticMarkup(<OutcomesCard result={result} />))).toContain("Docked");
 		const markup = renderToStaticMarkup(<OtherOutcomesCards result={result} />);
 		expect(markup.match(/<section/g)).toHaveLength(1);
-		expect(text(markup)).toMatch(/captured by worker-b:\/spool .*3 messages were rejected and need a look\..*Scan Rejected/);
+		expect(text(markup)).toMatch(/messages of worker-b:\/spool .*3 messages were rejected and need a look\..*Scan codexentry\/1 Rejected/);
 		expect(text(markup)).not.toMatch(/worker-[acd]|As of the last report/);
 	});
 
@@ -162,7 +161,7 @@ describe("review", () => {
 
 	test("a busy worker is never called clean, because its report has no time", () => {
 		const imports = feed(status({ phase: "importing", next_poll: null }));
-		expect(review({ result: healthy, imports, now })).toMatchObject({ headline: expect.stringContaining("was busy at the last report"), alerts: [] });
+		expect(review({ result: healthy, imports, now })).toMatchObject({ headline: expect.stringContaining("was running at the last report"), alerts: [] });
 		expect(text(renderToStaticMarkup(<SpanshSummary data={imports} />))).toContain("cannot confirm that the worker is still running");
 		expect(ids(spanshAlerts(feed(status({ phase: "importing", next_poll: null, lease_holder: null }))))).toEqual(["unknown unconfirmed"]);
 	});
@@ -175,15 +174,6 @@ describe("review", () => {
 	});
 });
 
-test("manual requests wait for a fresh imports response even if the worker looked ready", () => {
-	const imports = feed(status(), { spansh_worker_ready: true, spansh_dumps: [{ tier: "day", state: "ready", can_request: true, requested_at: null }] });
-	const show = (age: number) => linked(<RequestImports imports={imports} now={now + age} />);
-	expect(show(0)).toContain("Import latest 1-day dump");
-	expect(show(0)).not.toContain("Requests need a current imports feed");
-	expect(show(31_000)).toContain("Requests need a current imports feed");
-	expect(show(31_000)).toMatch(/<button[^>]*disabled[^>]*>Import latest 1-day dump/);
-});
-
 describe("Spansh alerts", () => {
 	const alerts = (maintenance: MaintenanceStatus) => spanshAlerts(feed(maintenance));
 
@@ -191,7 +181,7 @@ describe("Spansh alerts", () => {
 		const [alert, archives, ...rest] = alerts(broken(rebootstrap, { last_error: `${brokenError()}; archive recovery: synthetic` }));
 		expect(rest).toEqual([]);
 		expect(alert).toMatchObject({ id: "chain", level: "urgent", title: "Spansh coverage is broken", links: ["coverage", "backfill"] });
-		expect(alert.details.at(-1)).toBe("Estimated gap: 2025-11-20 00:00:00 UTC to 2025-11-23 00:00:00 UTC, 3 days.");
+		expect(alert.details.at(-1)).toBe("Estimated gap: Nov 21 and 22, and part of Nov 20 and 23, from Nov 20, 00:00 UTC to Nov 23, 00:00 UTC.");
 		expect(alert.command?.text).toBe(`eddington galaxy --root "$SYNC_ROOT" ${rebootstrap}`);
 		expect(alert.command?.steps[0]).toContain("On the host that runs the scheduled Spansh worker, stop that worker.");
 		expect(alert.command?.steps[1]).toContain("template");
@@ -199,7 +189,7 @@ describe("Spansh alerts", () => {
 		expect(archives).toMatchObject({ id: "archives", level: "warning", details: [expect.any(String), "Last reported error: synthetic"] });
 		const html = linked(<Alerts alerts={[alert]} linked />);
 		expect(html).toContain('href="/backend/coverage"');
-		expect(html.indexOf("Estimated gap")).toBeLessThan(html.indexOf('class="command"'));
+		expect(html.indexOf("Estimated gap")).toBeLessThan(html.indexOf('data-command'));
 	});
 
 	test("an empty chain is a missing starting point, not a gap", () => {
@@ -228,7 +218,7 @@ describe("Spansh alerts", () => {
 				const found = alerts(status({ phase, next_poll: null, last_error: brokenError(), chain_state }));
 				expect(ids(found)).toEqual(["warning chain"]);
 				expect(found[0].title).toContain("as of the last finished check");
-				expect(found[0].details.join()).toContain("Covered until 2025-11-20 00:00:00 UTC");
+				expect(found[0].details.join()).toContain("Covered until Nov 20, 00:00 UTC");
 				expect(found[0].command).toBeUndefined();
 			}
 		}
@@ -260,7 +250,7 @@ describe("Spansh alerts", () => {
 		} }));
 		expect(ids(found)).toEqual(["urgent chain", "warning gaps", "warning stopped"]);
 		expect(found[0].command).toBeDefined();
-		expect(found[1].details).toEqual(["2025-10-01 00:00:00 UTC to 2025-10-03 00:00:00 UTC, 2 days"]);
+		expect(found[1].details).toEqual(["Oct 1, 00:00 UTC to Oct 3, 00:00 UTC, 2 days"]);
 		expect(found[2].details).toEqual(["No worker holds the schedule. Follow the recovery steps before you start it again."]);
 	});
 
@@ -278,14 +268,14 @@ describe("Spansh alerts", () => {
 		expect(both.map(({ id, details }) => [id, details.at(-1)])).toEqual([["error", "Last reported error: first; part"], ["archives", "Last reported error: second"]]);
 		const [busy] = alerts(status({ phase: "polling", next_poll: null, last_error: "synthetic" }));
 		expect(busy).toMatchObject({ title: "The last finished Spansh check failed", details: ["Error from before the worker's current step: synthetic"] });
-		expect(text(renderToStaticMarkup(<SpanshSummary data={feed(status({ phase: "importing", tier: "archive" }))} />))).toMatch(/Importing .*Current update · EDDN archive/);
+		expect(text(renderToStaticMarkup(<SpanshSummary data={feed(status({ phase: "importing", tier: "archive" }))} />))).toMatch(/Importing .*Current update EDDN archive/);
 	});
 
 	test("only gaps that nobody accepted are alerts", () => {
 		const gap = { from: "2025-12-01T00:00:00Z", until: "2025-12-03T00:00:00Z" };
 		const chain = { baseline_status: "anchored", gaps: [gap] };
 		expect(alerts(status({ chain_state: { chain } })))
-			.toMatchObject([{ id: "gaps", links: ["coverage", "backfill"], details: ["2025-12-01 00:00:00 UTC to 2025-12-03 00:00:00 UTC, 2 days"] }]);
+			.toMatchObject([{ id: "gaps", links: ["coverage", "backfill"], details: ["Dec 1, 00:00 UTC to Dec 3, 00:00 UTC, 2 days"] }]);
 		expect(alerts(status({ chain_state: { chain, accepted_gaps: [{ start: gap.from, end: gap.until }] } }))).toEqual([]);
 	});
 
@@ -336,14 +326,14 @@ test("Backfill uses readable units, times and durations", () => {
 		root: "/synthetic", scope_hash: "scope", source: "dump", classification: "active", first_observed_at: "2025-12-31T00:00:00+00:00",
 		latest: { observed_at: "2026-01-01T00:00:00+00:00", ordinal: 10, complete: false, eta_seconds: 7200 },
 	}] })} />));
-	for (const part of ["1.5 MiB", "Database size at last report · 1 GiB", "About 2 hours left", "2025-12-31 00:00:00 UTC → 2026-01-01 00:00:00 UTC",
-		"Recently active", "Records read", "Connected to a baseline"]) expect(shown).toContain(part);
+	for (const part of ["1.5 MiB", "The database had 1 GiB", "About 2 hours left", "First report", "latest",
+		"Recently active", "Records read", "Complete since the full import"]) expect(shown).toContain(part);
 	expect(shown).not.toMatch(/Ordinal|\d{4}-\d\d-\d\dT/);
 });
 
 test("Status says that the database size is from the last report", () => {
 	const html = linked(<OverviewView result={healthy} imports={feed(status(), { database_bytes: 1_073_741_824 })} now={now} />);
-	expect(text(html)).toContain("Size at last report · 1 GiB");
+	expect(text(html)).toContain("1 GiB in use");
 });
 
 test("Live events mentions voice", () => {
@@ -371,7 +361,7 @@ describe("copying a command", () => {
 		const mount = document.createElement("div");
 		const root = createRoot(mount);
 		await act(async () => root.render(<Alerts alerts={spanshAlerts(feed(broken(rebootstrap)))} />));
-		const command = mount.querySelector(".command")!.textContent!;
+		const command = mount.querySelector("[data-command]")!.textContent!;
 		await act(async () => mount.querySelector("button")!.click());
 		expect(copied).toEqual(works ? [command] : []);
 		expect(mount.querySelector('[role="status"]')?.textContent).toBe(works ? "Command copied" : "Clipboard unavailable. Select the command and copy it.");

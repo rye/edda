@@ -36,7 +36,7 @@ const [app, components] = [await bundle(), await bundle(join(import.meta.dir, "c
 const css = { "content-type": "text/css; charset=utf-8" }, js = { "content-type": "text/javascript; charset=utf-8" }, html = { "content-type": "text/html; charset=utf-8" };
 
 /** The dashboard for one kind of person, with the headers of the real server. */
-const serve = (persona: Persona, commanders: number) => Bun.serve({
+const serve = (persona: Persona, commanders: number, scenario?: Page["scenario"], asked = 0) => Bun.serve({
 	hostname: "127.0.0.1", port: 0, idleTimeout: 0,
 	fetch(request) {
 		const { pathname } = new URL(request.url);
@@ -47,14 +47,15 @@ const serve = (persona: Persona, commanders: number) => Bun.serve({
 		if (pathname === "/components") return secured(page.replaceAll("/next/app.", "/components/app."), 200, html);
 		if (pathname === "/manifest.webmanifest") return secured(Bun.file(join(source, "manifest.json")), 200, { "content-type": "application/manifest+json" });
 		if (pathname.startsWith("/dashboard/icons/") && !pathname.includes("..")) return secured(Bun.file(join(import.meta.dir, "../../../edd-ingest-api/src/dashboard", pathname.slice("/dashboard/".length))));
-		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders) ?? secured(null, 404);
+		if (pathname.startsWith("/v1/") || pathname === "/dashboard/session") return answer(request, persona, commanders, scenario, pathname.endsWith("/imports") ? asked++ : 0) ?? secured(null, 404);
 		return secured(page, 200, html);
 	},
 });
 const servers = new Map<string, ReturnType<typeof serve>>();
-const address = ({ path, as = "admin", commanders = 1 }: Page) => {
-	const key = `${as} ${commanders}`;
-	if (!servers.has(key)) servers.set(key, serve(as, commanders));
+const address = ({ path, as = "admin", commanders = 1, scenario }: Page, width?: number) => {
+	// The answers of this scenario get worse with time, so each window needs its own.
+	const key = `${as} ${commanders} ${scenario} ${scenario === "stale" ? width : ""}`;
+	if (!servers.has(key)) servers.set(key, serve(as, commanders, scenario));
 	return new URL(path, servers.get(key)!.url).href;
 };
 
@@ -157,7 +158,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		await Promise.all(["Page.enable", "Runtime.enable", "Log.enable"].map(method => call(method)));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
 		await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-		await call("Page.navigate", { url: address(page) });
+		await call("Page.navigate", { url: address(page, width) });
 		// Until nothing has been drawn for a moment. Some pages count seconds, so not for long.
 		await evaluate(`new Promise(done => {
 			const started = performance.now();
@@ -165,7 +166,7 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 			const look = setInterval(() => {
 				const now = performance.now(), next = document.getElementById("app")?.innerHTML.length ?? 0;
 				if (Math.abs(next - size) > 200) { size = next; changed = now; }
-				if (next && now - changed > ${page.path.startsWith("/explorer") ? 2500 : 700} || now - started > 9000) { clearInterval(look); done(); }
+				if (next && now - changed > ${page.quiet ?? (page.path.startsWith("/explorer") ? 2500 : 700)} || now - started > 12000) { clearInterval(look); done(); }
 			}, 50);
 		})`);
 		const press = () => page.press && evaluate(`document.querySelector(${JSON.stringify(page.press)}).click()`);
@@ -187,6 +188,12 @@ async function shoot({ send, listeners }: Awaited<ReturnType<typeof connect>>, p
 		const { data } = await call("Page.captureScreenshot", { format: "png" });
 		await Bun.write(join(out, `${page.name}-${name}.png`), Buffer.from(data, "base64"));
 		await call("Emulation.setDeviceMetricsOverride", { width, height: visible, deviceScaleFactor: 1, mobile: width < 700 });
+		// Maintenance has many of these lines, and each has to work with a finger. Names within an event are a dense list.
+		if (page.path.startsWith("/backend")) {
+			const low = await evaluate(`[...document.querySelectorAll("main summary")].filter(line => line.checkVisibility() && !line.closest("details details")
+				&& line.getBoundingClientRect().height < 40).map(line => line.textContent).join(", ")`);
+			if (low) problems.push(`has lines to open that are too low for a finger: ${low}`);
+		}
 		// An open menu covers the page until the focus leaves it.
 		await press();
 		const covered = await evaluate(`(${coveredFocus})()`);

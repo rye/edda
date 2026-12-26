@@ -1,6 +1,7 @@
+import { day, minute, parse, timeName } from "./coverage-days";
 import { assess, CAPTURE_STALE_SECONDS, FEED_STALE_SECONDS, WORKER_STALE_SECONDS, workerKey, type History } from "./eddn-health";
 import type { EddnListener, EddnStatusFeed, EddnWorker } from "./feeds";
-import { day, duration, iso, minute, parse, type EddnDays, type Segment } from "./timeline-data";
+import { duration, type EddnDays, type Segment } from "./timeline-data";
 
 /** Shorter capture gaps are ticks, so a routine reconnect does not look like an outage. */
 export const OUTAGE_MS = minute;
@@ -44,14 +45,14 @@ const causes: Record<string, string> = {
 
 /** Where a gap ends, in words. */
 export const gapEnd = ({ open, end }: Pick<CaptureGap, "open" | "end">) =>
-	open === "now" ? "still open" : open ? `still open at the last report, ${iso(end)}` : iso(end);
+	open === "now" ? "still open" : open ? `still open at the last report, ${timeName(end)}` : timeName(end);
 
 function captureGap(start: number, end: number, cause: string, open?: CaptureGap["open"]): CaptureGap {
 	const length = duration(end - start);
 	return {
 		id: `capture-gap:${start}`, start, end, open, cause,
 		details: [
-			["Gap", `${iso(start)} → ${gapEnd({ open, end })}`],
+			["Missing", `${timeName(start)} to ${gapEnd({ open, end })}`],
 			["Length", open === "now" ? `${length} so far` : open ? `${length} at the last report` : length], ["Cause", cause],
 		],
 	};
@@ -59,8 +60,8 @@ function captureGap(start: number, end: number, cause: string, open?: CaptureGap
 
 function unknown(reason: string, end: number, start?: number, faint?: boolean): Segment {
 	return {
-		id: `eddn-unknown:${start ?? "start"}`, lane: "eddn-live", start, end, status: "unknown", faint, label: "EDDN capture unknown",
-		details: [["Reason", reason], ["Unknown", start === undefined ? `Through ${iso(end)}` : `${iso(start)} → ${iso(end)}`]],
+		id: `eddn-unknown:${start ?? "start"}`, lane: "eddn-live", start, end, status: "unknown", faint, label: "No record",
+		details: [["Reason", reason], ["Unknown", start === undefined ? `Everything before ${timeName(end)}` : `${timeName(start)} to ${timeName(end)}`]],
 	};
 }
 
@@ -109,10 +110,10 @@ function dayRuns({ days, firstSeen, snapshotAt }: EddnDays, now: number, record?
 	}
 	return runs.map((run, index) => ({
 		id: `eddn-days:${run.start}`, lane: "eddn-live", start: run.start, end: run.end, status: "observed",
-		label: `EDDN observations on ${run.days} ${run.days === 1 ? "day" : "days"}`,
+		label: "Live messages",
 		details: [
 			["Days", String(run.days)], ["Observations", run.count.toLocaleString()],
-			["Span", `${iso(run.start)} → ${iso(run.end)}`],
+			["Span", `${timeName(run.start)} to ${timeName(run.end)}`],
 			["Basis", "UTC days with observations in the store snapshot; gaps within a day are not known"],
 			...(index === 0 && firstSeen ? [["Capture start", firstSeen] as [string, string]] : []),
 		],
@@ -125,13 +126,13 @@ const inOrder = (segments: Segment[]) => segments.sort((a, b) => (a.start ?? -In
 function missing(feed?: EddnStatusFeed, error?: string): [string, string] | undefined {
 	switch (feed?.status) {
 		case "available":
-			if (feed.workers?.length) return ["No EDDN listener report", "The EDDN worker reports no listener"];
+			if (feed.workers?.length) return ["The live feed worker reports no listener", "The live feed worker reports no listener"];
 		// falls through
-		case "no_worker_status": return ["No EDDN worker status", "No EDDN worker has reported to this database"];
-		case "migration_required": return ["No EDDN worker status", "The database has no EDDN worker status table"];
-		case "not_configured": return ["No EDDN worker status", "This dashboard has no database"];
+		case "no_worker_status": return ["No live feed worker has reported", "No live feed worker has reported to this database"];
+		case "migration_required": return ["The live feed is unknown", "The database has no table for the live feed worker"];
+		case "not_configured": return ["The live feed is unknown", "This dashboard has no database"];
 	}
-	return feed || error ? ["EDDN worker status unavailable", "The EDDN status feed is not answering"] : undefined;
+	return feed || error ? ["The live feed is unknown", "The status of the live feed cannot be read"] : undefined;
 }
 
 /**
@@ -182,11 +183,11 @@ export function eddnLane({ feed, error, days, clock, history = new Map() }: {
 	const listener = chosen?.worker.listener;
 	// An old response says nothing about the time since, whatever it reported.
 	const old = clock && feed?.received_at_ms !== undefined && clock.elapsed > FEED_STALE_SECONDS
-		? clock.resumed && !error ? ["Checking EDDN worker status", "Waiting for a current status report"]
-			: [`EDDN status last received ${duration(clock.elapsed * 1000)} ago`, `This page last received a status ${duration(clock.elapsed * 1000)} ago`]
+		? clock.resumed && !error ? ["Checking the live feed", "Waiting for a current status report"]
+			: [`The status of the live feed is from ${duration(clock.elapsed * 1000)} ago`, `This page last received a status ${duration(clock.elapsed * 1000)} ago`]
 		: undefined;
 	if (!clock || !chosen || !listener) {
-		const [note, reason] = old ?? missing(feed, error) ?? ["EDDN worker status loading"];
+		const [note, reason] = old ?? missing(feed, error) ?? ["Reading the live feed"];
 		if (!clock) return { note, segments: [], gaps: [] };
 		const runs = dayRuns(days, clock.now);
 		return { note, gaps: [], segments: reason ? inOrder([...runs, ...unknownSpans(runs, clock.now, runs.at(-1)?.end ?? -Infinity, reason)]) : runs };
@@ -208,12 +209,12 @@ export function eddnLane({ feed, error, days, clock, history = new Map() }: {
 	const gaps = closed.map(gap => captureGap(gap.start, gap.end, gap.cause));
 	const segments: Segment[] = [];
 	let end = last;
-	let note = "EDDN capture current";
+	let note = "Live messages arrive now";
 	/** Why nothing is known from `known` on. */
 	let reason: string | undefined;
 	let known: number | undefined = now;
 	if (old || silent > WORKER_STALE_SECONDS) {
-		[note, reason] = old ?? [`EDDN worker last reported ${duration(silent * 1000)} ago`, `The EDDN worker last reported ${duration(silent * 1000)} ago`];
+		[note, reason] = old ?? [`The live feed worker last reported ${duration(silent * 1000)} ago`, `The live feed worker last reported ${duration(silent * 1000)} ago`];
 		if (open) {
 			end = open.start;
 			const reportedAt = Math.max(open.start, Math.min(now, parse(worker.updated_at) ?? open.start));
@@ -222,7 +223,7 @@ export function eddnLane({ feed, error, days, clock, history = new Map() }: {
 		} else known = last;
 	} else if (!open && saved === undefined && (last !== undefined || reported !== undefined || connected === undefined)) {
 		// The last receipt on record may be long past, so the time since is not a gap.
-		note = "EDDN capture time not known";
+		note = "The time of the last live message is not known";
 		known = last;
 		reason = (worker.last_durable_age_seconds ?? 0) < 0 ? "The listener's last save time is ahead of the database clock"
 			: "The listener has not reported a usable time for its last saved message";
@@ -235,9 +236,9 @@ export function eddnLane({ feed, error, days, clock, history = new Map() }: {
 		if (stopped !== undefined) {
 			end = stopped;
 			gaps.push(captureGap(stopped, now, open?.cause ?? "not recorded", "now"));
-			if (now - stopped >= OUTAGE_MS) note = `No EDDN capture for ${duration(now - stopped)}`;
+			if (now - stopped >= OUTAGE_MS) note = `No live messages for ${duration(now - stopped)}`;
 		} else if (last === undefined) {
-			note = "EDDN listener just connected";
+			note = "The live feed has just connected";
 			known = connected!;
 			reason = "The listener has just connected and has not saved a message yet";
 		} else end = now;
@@ -254,17 +255,17 @@ export function eddnLane({ feed, error, days, clock, history = new Map() }: {
 		}
 		if (from < end) pieces.push([from, end]);
 		segments.unshift({
-			id: "eddn-live", lane: "eddn-live", start, end, pieces, status: "captured", label: "EDDN live capture",
+			id: "eddn-live", lane: "eddn-live", start, end, pieces, status: "captured", label: "Live messages",
 			details: [
 				["Captured", duration(end - start - lost)],
-				["Span", `${iso(start)} → ${end === now ? "now" : iso(end)}`],
-				...(saved === undefined ? [] : [["Last saved message", savedBound ? `${savedBound === "under" ? "After" : "Before"} ${iso(saved)}, from the message count` : iso(saved)] as [string, string]]),
+				["Span", `${timeName(start)} to ${end === now ? "now" : timeName(end)}`],
+				...(saved === undefined ? [] : [["Last saved message", savedBound ? `${savedBound === "under" ? "After" : "Before"} ${timeName(saved)}, from the message count` : timeName(saved)] as [string, string]]),
 				...(since === undefined ? [
-					...(connected === undefined ? [] : [["Connected since", iso(connected)]]),
+					...(connected === undefined ? [] : [["Connected since", timeName(connected)]]),
 					["Gaps", "Not reported by this worker"], ["Earlier", "Earlier capture history is not reported"],
 				] as [string, string][] : [
 					["Gaps", gaps.length ? `${gaps.length}, ${duration(gaps.reduce((sum, gap) => sum + gap.end - gap.start, 0))} in all` : "None recorded"],
-					["Earlier", `No capture record before ${iso(since)}${listener.capture?.truncated ? "; older history was left out" : ""}`],
+					["Earlier", `No capture record before ${timeName(since)}${listener.capture?.truncated ? "; older history was left out" : ""}`],
 				] as [string, string][]),
 				...(feed!.workers!.length > 1 ? [["Worker", `${worker.host}:${worker.root}`] as [string, string]] : []),
 			],
@@ -307,15 +308,15 @@ export function gapMarks(gaps: CaptureGap[], x: (at: number) => number): GapMark
 		const outage = lengths.some(length => length >= OUTAGE_MS);
 		const [first, final] = [gaps[0], gaps.at(-1)!];
 		if (gaps.length === 1) {
-			return { id: first.id, gaps, left, right, outage, label: outage ? "EDDN capture gap" : "Short EDDN capture gap", details: first.details };
+			return { id: first.id, gaps, left, right, outage, label: outage ? "No live messages" : "Short break in live messages", details: first.details };
 		}
 		const counts = new Map<string, number>();
 		for (const { cause } of gaps) counts.set(cause, (counts.get(cause) ?? 0) + 1);
 		return {
-			id: first.id, gaps, left, right, outage, label: `${gaps.length} ${outage ? "" : "short "}EDDN capture gaps`,
+			id: first.id, gaps, left, right, outage, label: `${gaps.length} ${outage ? "" : "short "}breaks in live messages`,
 			details: [
 				["Total length", duration(lengths.reduce((sum, length) => sum + length, 0))], ["Longest", duration(Math.max(...lengths))],
-				["Between", `${iso(first.start)} → ${gapEnd(final)}`],
+				["Between", `${timeName(first.start)} to ${gapEnd(final)}`],
 				["Causes", [...counts].map(([cause, count]) => `${cause} (${count})`).join(", ")],
 			],
 		};

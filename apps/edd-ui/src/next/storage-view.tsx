@@ -1,8 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { sessionContext } from "./access";
-import { bytes, number, parseExact, ReaderRefused, readJson, statusLabel, time, type Credentials, type Feed, type Numeric } from "./feeds";
-import { Metrics } from "./shared";
+import { bytes, number, parseExact, ReaderRefused, readJson, type Credentials, type Feed, type Numeric } from "./feeds";
+import { FeedNotice, Updated } from "./backend/freshness";
+import reports from "./backend/report.module.css";
+import styles from "./storage-view.module.css";
+import { Ago, Button, classes, Empty, ErrorNotice, Facts, Field, Loading, Notice, Panel, Stat, StatStrip, Table, type Column } from "./ui";
 
 const endpoint = "/v1/dashboard/database";
 const actions = {
@@ -12,10 +15,7 @@ const actions = {
 type Action = keyof typeof actions;
 interface Operation { action: Action; table: string }
 
-const sizeColumns = [
-	["table_bytes", "Table size"], ["index_bytes", "Index size"], ["total_bytes", "Total size"],
-] as const;
-type Size = typeof sizeColumns[number][0];
+type Size = "table_bytes" | "index_bytes" | "total_bytes";
 type StorageTable = Record<Size, Numeric> & {
 	schema: string; name: string; description?: string | null; can_maintain: boolean; live_rows_estimate: Numeric; dead_rows_estimate: Numeric;
 	last_vacuum: string | null; last_autovacuum: string | null;
@@ -36,67 +36,54 @@ function total(tables: StorageTable[], field: Size) {
 	return tables.reduce((sum, table) => sum + BigInt(table[field]), 0n).toString();
 }
 
+/** The later of the two, for a table that someone and PostgreSQL itself may have cleaned. */
 function latest(first: string | null, second: string | null) {
-	const timestamp = Math.max(first ? Date.parse(first) : -Infinity, second ? Date.parse(second) : -Infinity);
-	return Number.isFinite(timestamp) ? time(timestamp / 1000) : "—";
+	return first && second ? Date.parse(first) > Date.parse(second) ? first : second : first ?? second;
 }
 
-function Named({ item }: { item: { schema: string; name: string; description?: string | null } }) {
-	const id = useId();
-	const name = `${item.schema}.${item.name}`;
-	if (!item.description) return <th scope="row">{name}</th>;
-	// Screen readers repeat a row header for its cells, so name the row without the description.
-	return <th scope="row" aria-labelledby={`${id}name`} aria-describedby={`${id}use`}>
-		<span id={`${id}name`}>{name}</span><small id={`${id}use`}>{item.description}</small>
-	</th>;
-}
+const key = (item: { schema: string; name: string }) => `${item.schema}.${item.name}`;
+const named = ({ schema, name, description }: { schema: string; name: string; description?: string | null }) =>
+	<>{schema}.{name}{description && <small className={styles.use}>{description}</small>}</>;
+const size = (field: Size, label: string): Column<StorageTable> =>
+	({ id: field, label, end: true, descending: true, value: row => String(row[field]), cell: row => bytes(row[field]) });
+const rows = (value: Numeric) => number(value, 0);
 
-function StorageSnapshot({ data }: { data: Snapshot }) {
-	const [sort, setSort] = useState<{ field: Size; descending: boolean }>({ field: "total_bytes", descending: true });
-	const rows = [...(data.tables ?? [])].sort((a, b) => {
-		const difference = BigInt(a[sort.field]) - BigInt(b[sort.field]);
-		return (sort.descending ? -1 : 1) * Math.sign(Number(difference)) || a.name.localeCompare(b.name) || a.schema.localeCompare(b.schema);
-	});
-	const database = data.database;
-	const identity = `${database?.name ?? "Database"} · Maintenance login ${database?.maintenance_user ?? "—"}`;
-	return <>
-		<p className="feed-status"><span title={identity}>{identity}</span><span>Sampled {time(data.sampled_at_unix)}</span></p>
-		<Metrics values={[
-			["Database size", database ? bytes(database.size_bytes) : "—"],
-			["Galaxy tables + TOAST", bytes(total(data.tables ?? [], "table_bytes"))],
-			["Galaxy indexes", bytes(total(data.tables ?? [], "index_bytes"))],
-			["Connections", number(database?.connections)],
-			["Active sessions", number(data.activity?.active)],
-			["Lock waits", number(data.activity?.waiting)],
-			["Idle transactions", number(data.activity?.idle_in_transaction)],
-			["Autovacuum workers", number(data.activity?.autovacuum)],
-			["Cache hit ratio", database?.cache_hit_ratio == null ? "—" : `${(Number(database.cache_hit_ratio) * 100).toFixed(2)}%`],
-			["Deadlocks", number(database?.deadlocks)],
-		]} />
-		{data.accounting && <p className="feed-status">{data.accounting}</p>}
-		<h3>Galaxy tables</h3>
-		{rows.length === 0 ? <p>No galaxy tables reported.</p> : <div className="storage-scroll"><table className="storage-table">
-			<thead><tr><th scope="col">Table</th>
-				{sizeColumns.map(([field, label]) => <th key={field} scope="col" className="num" aria-sort={sort.field === field ? sort.descending ? "descending" : "ascending" : undefined}>
-					<button type="button" onClick={() => setSort({ field, descending: sort.field !== field || !sort.descending })}>
-						{label}{sort.field === field && (sort.descending ? " ↓" : " ↑")}
-					</button>
-				</th>)}
-				<th scope="col" className="num">Live rows (estimate)</th><th scope="col" className="num">Dead rows (estimate)</th>
-				<th scope="col">Last vacuum</th><th scope="col">Last analyze</th>
-			</tr></thead>
-			<tbody>{rows.map(row => <tr key={`${row.schema}.${row.name}`}><Named item={row} />
-				{sizeColumns.map(([field]) => <td key={field} className="num">{bytes(row[field])}</td>)}
-				<td className="num">{number(row.live_rows_estimate)}</td><td className="num">{number(row.dead_rows_estimate)}</td>
-				<td>{latest(row.last_vacuum, row.last_autovacuum)}</td><td>{latest(row.last_analyze, row.last_autoanalyze)}</td>
-			</tr>)}</tbody>
-		</table></div>}
-		<h3>Galaxy indexes</h3>
-		{!data.indexes?.length ? <p>No galaxy indexes reported.</p> : <div className="storage-scroll"><table className="storage-table">
-			<thead><tr><th scope="col">Index</th><th scope="col">Table</th><th scope="col" className="num">Size</th><th scope="col" className="num">Scans</th></tr></thead>
-			<tbody>{data.indexes.map(index => <tr key={`${index.schema}.${index.name}`}><Named item={index} /><td>{index.schema}.{index.table}</td><td className="num">{bytes(index.bytes)}</td><td className="num">{number(index.scans)}</td></tr>)}</tbody>
-		</table></div>}
-	</>;
+const tableColumns: Column<StorageTable>[] = [
+	{ id: "name", label: "Table", value: row => `${row.name}.${row.schema}`, cell: named, name: key },
+	size("total_bytes", "Total size"), size("table_bytes", "Table size"), size("index_bytes", "Index size"),
+	{ id: "live", label: "Rows", end: true, descending: true, value: row => String(row.live_rows_estimate), cell: row => rows(row.live_rows_estimate) },
+	{ id: "dead", label: "Dead rows", end: true, descending: true, value: row => String(row.dead_rows_estimate), cell: row => rows(row.dead_rows_estimate) },
+	{ id: "vacuum", label: "Last vacuum", value: row => latest(row.last_vacuum, row.last_autovacuum), cell: row => <Ago time={latest(row.last_vacuum, row.last_autovacuum)} unknown="Never" /> },
+	{ id: "analyze", label: "Last analyze", value: row => latest(row.last_analyze, row.last_autoanalyze), cell: row => <Ago time={latest(row.last_analyze, row.last_autoanalyze)} unknown="Never" /> },
+];
+type StorageIndex = NonNullable<Snapshot["indexes"]>[number];
+const indexColumns: Column<StorageIndex>[] = [
+	{ id: "name", label: "Index", value: row => `${row.name}.${row.schema}`, cell: named, name: key },
+	{ id: "table", label: "Table", value: row => row.table, cell: row => `${row.schema}.${row.table}` },
+	{ id: "bytes", label: "Size", end: true, descending: true, value: row => String(row.bytes), cell: row => bytes(row.bytes) },
+	{ id: "scans", label: "Scans", end: true, descending: true, value: row => String(row.scans), cell: row => number(row.scans) },
+];
+
+function Overview({ data: { database, tables = [], activity, accounting } }: { data: Snapshot }) {
+	return <div className={reports.stack}>
+		<StatStrip>
+			<Stat label="Whole database" value={database && bytes(database.size_bytes)} />
+			<Stat label="Galaxy tables" value={bytes(total(tables, "table_bytes"))} />
+			<Stat label="Galaxy indexes" value={bytes(total(tables, "index_bytes"))} />
+			<Stat label="Waiting for a lock" value={activity && number(activity.waiting)} note={activity && Number(activity.waiting) > 0 ? "Something blocks them" : undefined} />
+		</StatStrip>
+		<details>
+			<summary>Details</summary>
+			<Facts facts={[
+				["Connections", database && number(database.connections)], ["Active sessions", activity && number(activity.active)],
+				["Idle transactions", activity && number(activity.idle_in_transaction)], ["Autovacuum workers", activity && number(activity.autovacuum)],
+				["Cache hit ratio", database?.cache_hit_ratio == null ? undefined : `${(Number(database.cache_hit_ratio) * 100).toFixed(2)}%`],
+				["Deadlocks", database?.deadlocks == null ? undefined : number(database.deadlocks)],
+				["Database", database?.name], ["Maintenance login", database?.maintenance_user],
+			]} />
+			{accounting && <p className={reports.quiet}>{accounting}</p>}
+		</details>
+	</div>;
 }
 
 class MaintenanceFailed extends Error {
@@ -192,28 +179,29 @@ function Maintenance({ credentials, available, tables, onApplied }: { credential
 		}
 	}
 
-	return <section className="panel">
-		<h2>Maintenance</h2>
-		<fieldset className="controls storage-controls" disabled={busy || !available || !tables.length}>
-			<label>Operation <select value={action} onChange={event => {
-				setAction(event.target.value as Action);
-				clear();
-			}}>{Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-			<label>Table <select value={table} onChange={event => {
-				setTable(event.target.value);
-				clear();
-			}}>{tables.map(value => <option key={value}>{value}</option>)}</select></label>
-			<button type="button" disabled={!operation} onClick={() => void submit(false)}>Preview</button>
-			<button type="button" disabled={!preview} onClick={() => void submit(true)}>Apply</button>
-		</fieldset>
-		<p role={failed ? "alert" : "status"}>{message || (!available ? "Maintenance requires an available storage snapshot."
-			: tables.length ? "Preview an operation to enable Apply." : "The maintenance login does not own the galaxy tables.")}</p>
-		{preview && <p className="storage-confirmation"><strong>{actions[preview.action]}</strong> · {preview.table}</p>}
-		{result && <>
-			{typeof result.effect === "string" && <p>{result.effect}</p>}
-			<details><summary>Result details</summary><pre className="storage-result">{JSON.stringify(result, null, 2)}</pre></details>
-		</>}
-	</section>;
+	return <Panel title="Clean up a table" note="A preview changes nothing. It says what will run, and only then can you run it.">
+		<div className={reports.stack}>
+			<fieldset className={classes(reports.filters, styles.controls)} disabled={busy || !available || !tables.length} aria-label="Clean up a table">
+				<Field label="Operation"><select value={action} onChange={event => {
+					setAction(event.target.value as Action);
+					clear();
+				}}>{Object.entries(actions).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field>
+				<Field label="Table"><select value={table} onChange={event => {
+					setTable(event.target.value);
+					clear();
+				}}>{tables.map(value => <option key={value}>{value}</option>)}</select></Field>
+				<Button disabled={!operation} onClick={() => void submit(false)}>Preview</Button>
+				<Button look="primary" disabled={!preview} onClick={() => void submit(true)}>Apply</Button>
+			</fieldset>
+			{failed ? <Notice tone="danger">{message}</Notice> : <p role="status">{message || (!available ? "This needs a current storage report."
+				: tables.length ? "Preview an operation to enable Apply." : "The maintenance login does not own the galaxy tables.")}</p>}
+			{preview && <p className={styles.chosen}><strong>{actions[preview.action]}</strong> · {preview.table}</p>}
+			{result && <>
+				{typeof result.effect === "string" && <p>{result.effect}</p>}
+				<details><summary>Result details</summary><pre className={reports.code}>{JSON.stringify(result, null, 2)}</pre></details>
+			</>}
+		</div>
+	</Panel>;
 }
 
 export function StorageView() {
@@ -228,19 +216,31 @@ export function StorageView() {
 	useEffect(() => {
 		if (query.error instanceof ReaderRefused) onRefused?.();
 	}, [query.error, onRefused]);
-	const available = query.data?.status === "available";
+	const data = query.data?.status === "available" ? query.data : undefined;
 	const permitted = credentials.canMaintain !== false;
-	return <div className="storage-view">
-		<section className="panel">
-			<div className="controls"><h2>Database storage</h2>
-				<button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh</button>
+	return <>
+		<Panel title="Database" note={<><Updated data={data} />{data && ". It does not refresh by itself."}</>}
+			actions={<Button icon="refresh-cw" disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh</Button>}>
+			<div className={reports.stack}>
+				<span className="visually-hidden" role="status">{query.isFetching && !query.isPending && "Refreshing storage…"}</span>
+				{query.isPending ? <Loading label="Loading storage…" lines={4} />
+					: query.isError ? <ErrorNotice>The storage report could not be loaded.{data ? <> What you see is from <Ago time={data.sampled_at_unix} />.</> : " Refresh to try again."}</ErrorNotice>
+					: !data && query.data && <FeedNotice data={query.data} subject="The storage report" />}
+				{data && <Overview data={data} />}
 			</div>
-			{query.isFetching && <p role="status">{query.isPending ? "Loading storage…" : "Refreshing storage…"}</p>}
-			{query.isError && <p role="alert">Storage snapshot unavailable.{available && " Showing the last successful snapshot."}</p>}
-			{available && query.data ? <StorageSnapshot data={query.data} /> : query.data && <p>{statusLabel(query.data.status)}</p>}
-		</section>
-		{!permitted && <section className="panel"><h2>Maintenance</h2><p>Only an administrator can run maintenance.</p></section>}
-		{permitted && <Maintenance key={revision} credentials={credentials} available={available && !query.isError}
-			tables={(query.data?.tables ?? []).filter(table => table.can_maintain).map(table => table.name).sort()} onApplied={() => void query.refetch()} />}
-	</div>;
+		</Panel>
+		{permitted ? <Maintenance key={revision} credentials={credentials} available={Boolean(data) && !query.isError}
+			tables={(query.data?.tables ?? []).filter(table => table.can_maintain).map(table => table.name).sort()} onApplied={() => void query.refetch()} />
+			: <Panel title="Clean up a table"><p>Only an administrator can run maintenance.</p></Panel>}
+		{data && <>
+			<Panel title="Galaxy tables" note="Row counts are PostgreSQL's estimates.">
+				<Table label="Galaxy tables" columns={tableColumns} rows={data.tables ?? []} rowKey={key} sort={["total_bytes", true]} limit={12}
+					empty={<Empty title="No galaxy tables reported" icon="layers">The database login may not see them, or the galaxy schema is not there yet.</Empty>} />
+			</Panel>
+			<Panel title="Galaxy indexes" note="An index that is never scanned only costs space, unless a rare job needs it.">
+				<Table label="Galaxy indexes" columns={indexColumns} rows={data.indexes ?? []} rowKey={key} sort={["bytes", true]} limit={12}
+					empty={<Empty title="No galaxy indexes reported" icon="layers" />} />
+			</Panel>
+		</>}
+	</>;
 }

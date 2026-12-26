@@ -1,0 +1,22 @@
+/* Gray for what needs nothing, then a hue each: all pairs CVD ΔE ≥ 14.6 and contrast ≥ 3:1 on the panel. */
+[data-outcome=handled] { --outcome: #8fa5b8; }
+[data-outcome=not-live] { --outcome: #5f7890; }
+[data-outcome=unsupported] { --outcome: #338ced; }
+[data-outcome=waiting] { --outcome: #d28e05; }
+[data-outcome=rejected] { --outcome: #e24d8b; }
+[data-outcome=unknown] { --outcome: var(--text); }
+.bar { display: flex; gap: 2px; height: .75rem; border-radius: var(--radius); overflow: hidden; margin-bottom: 1.1rem; }
+.bar span { flex: 0 1 0; min-width: 4px; background: var(--outcome); }
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: 1.1rem 1.5rem; }
+.totals dt { color: var(--muted); font-size: .875rem; }
+.totals i { display: inline-block; width: .6rem; height: .6rem; margin-inline-end: .45rem; border-radius: 2px; background: var(--outcome); }
+.totals dt + dd { font: 700 1.5rem/1.25 var(--display); font-variant-numeric: tabular-nums; }
+.totals dd + dd { color: var(--soft); font-size: var(--text-small); }
+.lead { font-size: 1.1875rem; }
+.warning { margin-inline-end: .4rem; color: var(--warn); }
+.warning svg { vertical-align: -.15em; }
+.schema { display: block; color: var(--muted); font-weight: 400; }
+.classes { width: auto; white-space: normal; }
+.classes code { display: block; color: var(--muted); }
+.classes td { text-align: end; vertical-align: top; font-variant-numeric: tabular-nums; }
+@media (width < 36rem) { .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } }

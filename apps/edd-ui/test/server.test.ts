@@ -148,7 +148,7 @@ test("legacy allowlist, secured headers, reloads, session, and React routes", as
 		expect(page.headers.get("content-security-policy")).toBe(shell.headers.get("content-security-policy"));
 		expect(await page.text()).toContain('src="/next/app.js"');
 	}
-	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write timing");
+	expect(await (await fetch(new URL("/next/app.js", url))).text()).toContain("Write speed");
 	const css = await fetch(new URL("/next/app.css", url));
 	expect(css.headers.get("content-type")).toStartWith("text/css");
 	expect(css.headers.get("content-security-policy")).toContain("style-src 'self'");

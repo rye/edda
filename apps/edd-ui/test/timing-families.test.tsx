@@ -54,7 +54,7 @@ const render = (key = "initial") => act(async () => root.render(<WriteTiming key
 const get = <T extends Element>(selector: string) => mount.querySelector<T>(selector)!;
 const plots = () => [...mount.querySelectorAll('[data-metric="latency"]')];
 const chart = (family: string) => get<SVGSVGElement>(`svg[aria-label="Write latency: ${family}"]`);
-const layout = () => get<HTMLSelectElement>(".controls select");
+const layout = () => get<HTMLSelectElement>("[data-timing-options] select");
 const click = (label: string) => act(async () => get<HTMLButtonElement>(`button[aria-label="${label}"]`).click());
 const change = (select: HTMLSelectElement, value: string) => act(async () => {
 	select.value = value;
@@ -102,7 +102,7 @@ test("family plots use independent ranges and follow the latency scale", async (
 	const logTicks = ticks("record");
 	expect(logTicks.at(-1)).toBeDefined();
 	expect(logTicks.at(-1)).not.toBe(ticks("transaction").at(-1));
-	await change(get(".controls label:nth-child(2) select"), "linear");
+	await change(mount.querySelectorAll<HTMLSelectElement>("[data-timing-options] select")[1], "linear");
 	expect(ticks("record")).not.toEqual(logTicks);
 });
 

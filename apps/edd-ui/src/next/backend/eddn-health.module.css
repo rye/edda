@@ -1,0 +1,8 @@
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 1.25rem 1.75rem; }
+.figures dt { color: var(--muted); font-size: .875rem; }
+.figures [data-value] { font: 700 1.625rem/1.2 var(--display); font-variant-numeric: tabular-nums; }
+.figureNote { margin-top: .15rem; color: var(--soft); font-size: var(--text-small); }
+.notes { display: grid; gap: .5rem; margin: 0; padding: .8rem 1rem; list-style: none; border-inline-start: 4px solid var(--warn); border-radius: var(--radius); background: var(--warn-wash); }
+.notes li { display: flex; gap: .6rem; }
+.notes svg { flex: none; margin-top: .2rem; color: var(--warn); }
+@media (width < 36rem) { .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.1rem 1rem; } }

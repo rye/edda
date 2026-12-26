@@ -265,9 +265,9 @@ impl Opening {
 		mut credentials: Credentials,
 	) -> Result<(Entry, Option<anyhow::Error>)> {
 		let paired = credentials.accept_paired()?;
-		let (app, files, failure) = match self.open_one(&id, &settings, &credentials).await {
-			Ok((app, files)) => (Some(app), files, None),
-			Err(error) => (None, axum::Router::new(), Some(error)),
+		let (app, companion, failure) = match self.open_one(&id, &settings, &credentials).await {
+			Ok((app, companion)) => (Some(app), Some(companion), None),
+			Err(error) => (None, None, Some(error)),
 		};
 		let entry = Entry {
 			name: settings.name.unwrap_or_else(|| id.as_str().to_owned()),
@@ -276,7 +276,7 @@ impl Opening {
 			collector: settings.collector_id,
 			paired: Some(paired),
 			app,
-			files,
+			companion,
 			voice: footfall::Sources::new(self.galaxy.clone()),
 		};
 		Ok((entry, failure))
@@ -287,7 +287,7 @@ impl Opening {
 		id: &CommanderId,
 		settings: &CommanderSettings,
 		credentials: &Credentials,
-	) -> Result<(App, axum::Router)> {
+	) -> Result<(App, crate::companion::Companion)> {
 		let (store, hub) = open_store(id, settings, self.shutdown.clone()).await?;
 		let app = App {
 			store,
@@ -300,8 +300,8 @@ impl Opening {
 			shutdown: self.shutdown.clone(),
 		};
 		let files = settings.data_dir.join("companion");
-		let files = crate::companion::routes(files, &app, self.galaxy.clone())?;
-		Ok((app, files))
+		let companion = crate::companion::routes(files, &app, self.galaxy.clone())?;
+		Ok((app, companion))
 	}
 }
 

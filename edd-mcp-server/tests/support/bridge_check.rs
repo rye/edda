@@ -10,7 +10,7 @@ use tokio::{
 };
 
 pub(crate) const MAX_LINE_BYTES: usize = 1024 * 1024;
-pub(crate) const TOOLS: [&str; 42] = [
+pub(crate) const TOOLS: [&str; 45] = [
 	"list_commanders",
 	"get_construction_depot",
 	"suggest_construction_haul",
@@ -19,7 +19,10 @@ pub(crate) const TOOLS: [&str; 42] = [
 	"get_missions",
 	"get_system_survey",
 	"get_commander_profile",
+	"get_wealth_history",
 	"get_ranks",
+	"get_faction_reputation",
+	"get_engineers",
 	"get_powerplay",
 	"get_community_goals",
 	"get_query_performance",

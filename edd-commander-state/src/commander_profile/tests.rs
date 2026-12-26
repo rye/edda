@@ -271,3 +271,194 @@ fn another_commander_starts_with_nothing_known() {
 	events[3]["Name"] = json!("SYNTHETIC");
 	assert!(reduce(&events).statistics().is_some());
 }
+
+fn wealth(amount: u64) -> Value {
+	json!({"event":"Statistics","Bank_Account":{"Current_Wealth":amount}})
+}
+
+fn whole(total: Total) -> u64 {
+	match total {
+		Total::Whole(total) => total,
+		Total::Decimal(total) => panic!("{total}"),
+	}
+}
+
+/// Credits, wealth and the sequences that gave them, the latest first.
+fn starts(profile: &Profile) -> Vec<[Option<u64>; 4]> {
+	profile
+		.starts()
+		.map(|start| {
+			[
+				start.credits,
+				start.current_wealth.map(whole),
+				sequence(start.credits_source.as_ref()),
+				sequence(start.wealth_source.as_ref()),
+			]
+		})
+		.collect()
+}
+
+#[test]
+fn each_game_start_keeps_its_credits_and_wealth() {
+	let profile = reduce(&[
+		load("One", 5),
+		wealth(50),
+		load("One", 6),
+		load("One", 0),
+		wealth(70),
+	]);
+	assert_eq!(
+		starts(&profile),
+		[
+			[Some(0), Some(70), Some(4), Some(5)],
+			[Some(6), None, Some(3), None],
+			[Some(5), Some(50), Some(1), Some(2)],
+		]
+	);
+	assert!(!profile.may_miss_starts());
+}
+
+#[test]
+fn wealth_after_a_lost_record_does_not_join_older_credits() {
+	let profile = reduce(&[load("One", 5), Value::Null, wealth(70), wealth(80)]);
+	assert_eq!(
+		starts(&profile),
+		[
+			[None, Some(80), None, Some(4)],
+			[None, Some(70), None, Some(3)],
+			[Some(5), None, Some(1), None],
+		]
+	);
+	assert!(profile.may_miss_starts());
+}
+
+#[test]
+fn another_commander_has_another_history() {
+	let profile = reduce(&[load("One", 5), wealth(50), load("Two", 6)]);
+	assert_eq!(starts(&profile), [[Some(6), None, Some(3), None]]);
+	assert!(profile.may_miss_starts());
+}
+
+#[test]
+fn the_history_is_bounded() {
+	let mut profile = Profile::default();
+	for sequence in 1..=MAX_STARTS as u64 + 1 {
+		profile.apply(&load("One", sequence), sequence);
+	}
+	assert_eq!(profile.starts().len(), MAX_STARTS);
+	assert_eq!(profile.starts().last().unwrap().credits, Some(2));
+	assert_eq!(profile.omissions().starts_dropped, 1);
+}
+
+#[test]
+fn a_second_statistics_after_one_load_is_its_own_row() {
+	let profile = reduce(&[load("One", 5), wealth(50), wealth(60)]);
+	assert_eq!(
+		starts(&profile),
+		[
+			[None, Some(60), None, Some(3)],
+			[Some(5), Some(50), Some(1), Some(2)],
+		]
+	);
+	assert!(!profile.may_miss_starts());
+}
+
+/// The section and field of `Statistics`, and the total that comes from it or `-`.
+const CAREER_FIELDS: &str = "
+	Combat OnFoot_Combat_Bonds combat.on_foot_combat_bonds
+	Combat OnFoot_Combat_Bonds_Profits combat.on_foot_combat_bond_profits
+	Combat ConflictZone_High -
+	Combat ConflictZone_Total combat.conflict_zones
+	Combat ConflictZone_High_Wins -
+	Combat ConflictZone_Total_Wins combat.conflict_zone_wins
+	Combat Settlement_Defended combat.settlements_defended
+	Combat Settlement_Conquered combat.settlements_conquered
+	TG_ENCOUNTERS TG_ENCOUNTER_TOTAL combat.thargoid_encounters
+	TG_ENCOUNTERS TG_ENCOUNTER_KILLED combat.thargoids_killed
+	Exploration Settlements_Visited exploration.settlements_visited
+	Exploration Shuttle_Journeys exploration.shuttle_journeys
+	Exploration Shuttle_Distance_Travelled -
+	Smuggling Black_Markets_Traded_With smuggling.black_markets_traded_with
+	Smuggling Black_Markets_Profits smuggling.black_market_profits
+	Smuggling Resources_Smuggled smuggling.resources_smuggled
+	Smuggling Average_Profit smuggling.average_profit
+	Smuggling Highest_Single_Transaction smuggling.highest_single_transaction
+	Trading Average_Profit trade.average_profit
+	Trading Highest_Single_Transaction trade.highest_single_transaction
+	Crime Notoriety crime.notoriety
+	Crime Fines -
+	Crime Total_Fines crime.total_fines
+	Crime Bounties_Received crime.bounties_received
+	Crime Total_Bounties crime.total_bounties
+	Crime Highest_Bounty crime.highest_bounty
+	Passengers Passengers_Missions_Accepted passengers.missions_accepted
+	Passengers Passengers_Missions_Bulk passengers.bulk
+	Passengers Passengers_Missions_VIP passengers.vip
+	Passengers Passengers_Missions_Delivered passengers.delivered
+	Passengers Passengers_Missions_Ejected passengers.ejected
+	Search_And_Rescue SearchRescue_Traded rescue.items_traded
+	Search_And_Rescue SearchRescue_Profit rescue.profit
+	Search_And_Rescue SearchRescue_Count rescue.count
+	Crafting Count_Of_Used_Engineers engineering.engineers_used
+	Crafting Recipes_Generated engineering.recipes_generated
+	Crafting Recipes_Generated_Rank_1 engineering.recipes_generated_grade_1
+	Crafting Recipes_Generated_Rank_2 engineering.recipes_generated_grade_2
+	Crafting Recipes_Generated_Rank_3 engineering.recipes_generated_grade_3
+	Crafting Recipes_Generated_Rank_4 engineering.recipes_generated_grade_4
+	Crafting Recipes_Generated_Rank_5 engineering.recipes_generated_grade_5
+	Crafting Suit_Mods_Applied engineering.suit_mods_applied
+	Crafting Weapon_Mods_Applied engineering.weapon_mods_applied
+	Crafting Suit_Mods_Applied_Full -
+	Material_Trader_Stats Trades_Completed material_trading.trades_completed
+	Material_Trader_Stats Materials_Traded material_trading.materials_traded
+	Material_Trader_Stats Raw_Materials_Traded -
+";
+
+/// Every field of the journal manual's sections, so a total that is read from a
+/// neighbor such as `Fines` has the wrong number.
+#[test]
+fn career_totals_come_from_the_fields_of_their_name() {
+	let mut event = json!({"event":"Statistics"});
+	let mut expected = std::collections::BTreeMap::new();
+	for (line, value) in CAREER_FIELDS.trim().lines().zip(1..) {
+		let row: Vec<_> = line.split_whitespace().collect();
+		let [section, field, name] = row[..] else {
+			panic!("not a section, a field and a total: {line}");
+		};
+		event[section][field] = json!(value);
+		if name != "-" {
+			expected.insert(name.to_owned(), Total::Whole(value));
+		}
+	}
+	let profile = reduce(&[event]);
+	let read = profile.statistics().unwrap();
+	let known: std::collections::BTreeMap<_, _> = read
+		.totals
+		.iter()
+		.flat_map(|(section, totals)| {
+			totals
+				.iter()
+				.filter_map(move |(name, total)| Some((format!("{section}.{name}"), (*total)?)))
+		})
+		.collect();
+	assert_eq!(known, expected);
+}
+
+#[test]
+fn a_fractional_wealth_stays_in_the_history() {
+	let mut event = wealth(0);
+	event["Bank_Account"]["Current_Wealth"] = json!(70.5);
+	event["Crime"] = json!({"Total_Bounties":1.5,"Bounties_Received":1.5});
+	let profile = reduce(&[load("One", 5), event]);
+	let start = profile.starts().next().unwrap();
+	assert_eq!(start.credits, Some(5));
+	assert_eq!(start.current_wealth, Some(Total::Decimal(70.5)));
+	assert_eq!(
+		total(&profile, "crime", "total_bounties"),
+		Some(Total::Decimal(1.5))
+	);
+	assert_eq!(
+		profile.statistics().unwrap().unreadable,
+		["crime.bounties_received"]
+	);
+}

@@ -156,6 +156,53 @@ pub(crate) async fn commander_profile(
 		Json(app.commander_profile().await?),
 	))
 }
+pub(crate) async fn wealth(
+	State(app): State<App>,
+	headers: HeaderMap,
+	query: std::result::Result<Query<edd_domain::query::WealthQuery>, QueryRejection>,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	let Query(query) =
+		query.map_err(|_invalid| error(StatusCode::BAD_REQUEST, "invalid_wealth_query"))?;
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(app.wealth(query).await?),
+	))
+}
+pub(crate) async fn faction_reputation(
+	State(app): State<App>,
+	headers: HeaderMap,
+	query: std::result::Result<Query<edd_domain::query::FactionReputationQuery>, QueryRejection>,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	let Query(query) =
+		query.map_err(|_invalid| error(StatusCode::BAD_REQUEST, "invalid_factions_query"))?;
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(app.faction_reputation(query).await?),
+	))
+}
+/// The whole answer is bounded, so a query is refused.
+pub(crate) async fn engineers(
+	State(app): State<App>,
+	headers: HeaderMap,
+	RawQuery(query): RawQuery,
+) -> std::result::Result<impl axum::response::IntoResponse, HttpError> {
+	if !authorized(&headers, &app.credentials.reader) {
+		return Err(error(StatusCode::UNAUTHORIZED, "unauthorized"));
+	}
+	if query.is_some() {
+		return Err(error(StatusCode::BAD_REQUEST, "invalid_engineers_query"));
+	}
+	Ok((
+		[(axum::http::header::CACHE_CONTROL, "no-store")],
+		Json(app.engineers().await?),
+	))
+}
 /// The whole answer is small, so a query is refused.
 pub(crate) async fn ranks(
 	State(app): State<App>,
@@ -450,7 +497,10 @@ pub(crate) fn private_router(app: App) -> Router {
 		.route("/v1/commander/missions", get(missions))
 		.route("/v1/commander/system-survey", get(system_survey))
 		.route("/v1/commander/profile", get(commander_profile))
+		.route("/v1/commander/wealth", get(wealth))
 		.route("/v1/commander/ranks", get(ranks))
+		.route("/v1/commander/factions", get(faction_reputation))
+		.route("/v1/commander/engineers", get(engineers))
 		.route("/v1/commander/community-goals", get(community_goals))
 		.route("/v1/commander/powerplay", get(powerplay))
 		.route("/internal/v1/commander-interest", get(coarse_interest))
